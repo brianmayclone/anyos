@@ -143,38 +143,55 @@ Special known_special(Thread& t, u64 address) {
   return k.special;
 }
 
+// Only signal handlers of this very thread look at running and pending.
+void set_running(Thread& t, bool running) {
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
+  t.running = running;
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
+}
+
+void deliver_pending(Thread& t) {
+  if (!__atomic_load_n(&t.pending, __ATOMIC_RELAXED)) return;
+  // The app may look at errno later. Nothing in between may change it.
+  const int error = errno;
+  while (const u64 pending = __atomic_exchange_n(&t.pending, 0, __ATOMIC_SEQ_CST)) {
+    for (int s = 1; s < 64; s++) if (pending >> s & 1) deliver_signal(t, s, nullptr);
+  }
+  errno = error;
+}
+
+// The guest calls a native function, without leaving a64_run. That function
+// may run the guest again.
+int guest_calls(void* user, a64_cpu*, uint64_t pc) {
+  Thread& t = *static_cast<Thread*>(user);
+  if (pc == guest_return) return 0;
+  set_running(t, false);
+  deliver_pending(t);
+  const u64 back = t.x(30);
+  if (const Special special = known_special(t, pc)) {
+    t.x(A64_PC, back);
+    t.called = pc;
+    special(t);
+  } else {
+    if (pc < 4096) die("jump to %#llx from %#llx", (long long)pc, (long long)back);
+    call_native(t, reinterpret_cast<void*>(pc));
+    t.x(A64_PC, back);
+  }
+  set_running(t, true);
+  return 1;
+}
+
 void run(Thread& t, u64 pc) {
   t.x(A64_PC, pc);
   for (;;) {
-    // Only signal handlers of this very thread look at these two.
-    t.running = true;
-    __atomic_signal_fence(__ATOMIC_SEQ_CST);
+    set_running(t, true);
     const int why = a64_run(t.cpu);
-    __atomic_signal_fence(__ATOMIC_SEQ_CST);
-    t.running = false;
-    __atomic_signal_fence(__ATOMIC_SEQ_CST);
-    // The app may look at errno later. Nothing in between may change it.
-    const int error = errno;
-    while (__atomic_load_n(&t.pending, __ATOMIC_RELAXED)) {
-      const u64 pending = __atomic_exchange_n(&t.pending, 0, __ATOMIC_SEQ_CST);
-      for (int s = 1; s < 64; s++) if (pending >> s & 1) deliver_signal(t, s, nullptr);
-    }
-    pc = t.x(A64_PC);
-    if (why == A64_NO_CODE) {
-      if (pc == guest_return) return;
-      const u64 back = t.x(30);
-      if (const Special special = known_special(t, pc)) {
-        t.x(A64_PC, back);
-        t.called = pc;
-        errno = error;
-        special(t);
-      } else {
-        if (pc < 4096) die("jump to %#llx from %#llx", (long long)pc, (long long)back);
-        errno = error;
-        call_native(t, reinterpret_cast<void*>(pc));
-        t.x(A64_PC, back);
-      }
-    } else if (why == A64_BREAKPOINT || why == A64_UNDEFINED) {
+    set_running(t, false);
+    deliver_pending(t);
+    if (why == A64_NO_CODE) return;  // guest_return
+    if (why == A64_BREAKPOINT || why == A64_UNDEFINED) {
+      const int error = errno;
+      pc = t.x(A64_PC);
       u32 word;
       memcpy(&word, reinterpret_cast<void*>(pc), 4);
       if (why == A64_UNDEFINED && processor_register(t, word)) {
@@ -256,6 +273,7 @@ Thread& start_thread_state(char* stack, size_t size) {
   c.size = sizeof c;
   c.user = t;
   c.svc = system_call;
+  c.call = guest_calls;
   c.fetch = [](void*, u64 address, u32* word) {
     if (!is_guest(address)) return 0;
     memcpy(word, reinterpret_cast<void*>(address), 4);

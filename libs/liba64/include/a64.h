@@ -53,6 +53,11 @@ typedef struct {
     int verify;        /* for tests: abort if a cached block is not what a new translation gives */
     int exact_faults;  /* 1: a64_fault works. Loops that only copy take about 1.4
                         * times as long, so it is off unless asked for. */
+    /* Optional: called when fetch refused an address, usually because it is a
+     * native function. All registers can be read and changed, also by a64_run
+     * for this cpu. Return 1 to go on at the program counter, which has to be
+     * set, usually to X30. Return 0 to make a64_run return A64_NO_CODE. */
+    int (*call)(void *user, a64_cpu *cpu, uint64_t pc);
 } a64_config;
 
 a64_cpu *a64_create(const a64_config *config); /* NULL without memory */

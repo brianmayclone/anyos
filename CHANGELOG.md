@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Android and Mac programs for ARM64:** translated code runs faster. In our measurements on a Linux host it needs 1.75 times as long as native code on average, before 2.9 times.
 - **Menu bar:** an open menu for network, sound, Bluetooth, keyboard or battery follows a change of the display scale. All have the same edge and shadow.
 
 ## 0.5.6435 (2026-12-26)

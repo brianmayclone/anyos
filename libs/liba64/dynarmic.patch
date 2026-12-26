@@ -1,5 +1,5 @@
 diff --git a/src/dynarmic/CMakeLists.txt b/src/dynarmic/CMakeLists.txt
-index b234cd2..eb2b08d 100644
+index b234cd2..2a5017b 100644
 --- a/src/dynarmic/CMakeLists.txt
 +++ b/src/dynarmic/CMakeLists.txt
 @@ -216,6 +216,7 @@ if ("A64" IN_LIST DYNARMIC_FRONTENDS)
@@ -10,7 +10,15 @@ index b234cd2..eb2b08d 100644
          frontend/A64/translate/impl/load_store_exclusive.cpp
          frontend/A64/translate/impl/load_store_load_literal.cpp
          frontend/A64/translate/impl/load_store_multiple_structures.cpp
-@@ -489,7 +490,8 @@ elseif (UNIX)
+@@ -256,6 +257,7 @@ if ("A64" IN_LIST DYNARMIC_FRONTENDS)
+         interface/A64/a64.h
+         interface/A64/config.h
+         ir/opt/a64_callback_config_pass.cpp
++        ir/opt/a64_address_pass.cpp
+         ir/opt/a64_get_set_elimination_pass.cpp
+         ir/opt/a64_merge_interpret_blocks.cpp
+     )
+@@ -489,7 +491,8 @@ elseif (UNIX)
      if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
          target_link_libraries(dynarmic PRIVATE rt)
      endif()
@@ -110,7 +118,7 @@ index 3706b30..463c4b3 100644
      void EmitCondPrelude(const A32EmitContext& ctx);
  
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64.cpp b/src/dynarmic/backend/x64/a64_emit_x64.cpp
-index cec7813..6b844f4 100644
+index cec7813..8d126db 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/a64_emit_x64.cpp
 @@ -5,6 +5,10 @@
@@ -124,7 +132,15 @@ index cec7813..6b844f4 100644
  #include <fmt/format.h>
  #include <fmt/ostream.h>
  #include <mcl/assert.hpp>
-@@ -52,7 +56,14 @@ FP::FPCR A64EmitContext::FPCR(bool fpcr_controlled) const {
+@@ -22,6 +26,7 @@
+ #include "dynarmic/backend/x64/stack_layout.h"
+ #include "dynarmic/frontend/A64/a64_location_descriptor.h"
+ #include "dynarmic/frontend/A64/a64_types.h"
++#include "dynarmic/ir/acc_type.h"
+ #include "dynarmic/ir/basic_block.h"
+ #include "dynarmic/ir/cond.h"
+ #include "dynarmic/ir/microinstruction.h"
+@@ -52,7 +57,14 @@ FP::FPCR A64EmitContext::FPCR(bool fpcr_controlled) const {
  A64EmitX64::A64EmitX64(BlockOfCode& code, A64::UserConfig conf, A64::Jit* jit_interface)
          : EmitX64(code), conf(conf), jit_interface{jit_interface} {
      GenMemory128Accessors();
@@ -140,7 +156,7 @@ index cec7813..6b844f4 100644
      GenTerminalHandlers();
      code.PreludeComplete();
      ClearFastDispatchTable();
-@@ -62,7 +73,11 @@ A64EmitX64::A64EmitX64(BlockOfCode& code, A64::UserConfig conf, A64::Jit* jit_in
+@@ -62,7 +74,11 @@ A64EmitX64::A64EmitX64(BlockOfCode& code, A64::UserConfig conf, A64::Jit* jit_in
      });
  }
  
@@ -153,7 +169,16 @@ index cec7813..6b844f4 100644
  
  A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
      if (conf.very_verbose_debugging_output) {
-@@ -91,12 +106,76 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+@@ -79,7 +95,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+         if (conf.page_table) {
+             gprs.erase(std::find(gprs.begin(), gprs.end(), HostLoc::R14));
+         }
+-        if (conf.fastmem_pointer) {
++        if (conf.fastmem_pointer && !DirectMemory()) {
+             gprs.erase(std::find(gprs.begin(), gprs.end(), HostLoc::R13));
+         }
+         return gprs;
+@@ -91,12 +107,91 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
      // Start emitting.
      code.align();
      const u8* const entrypoint = code.getCurr();
@@ -161,8 +186,15 @@ index cec7813..6b844f4 100644
  
      ASSERT(block.GetCondition() == IR::Cond::AL);
  
-+    // Host and guest distance of every access to memory.
-+    std::vector<std::pair<u32, u32>> accesses;
++    // Every access to memory: the distances of host and guest, and of the code
++    // that writes the remaining registers if it faults.
++    struct Place {
++        u32 host, guest, stores;
++        std::shared_ptr<Leaving> leaving;
++    };
++    std::vector<Place> accesses;
++
++    sets_fpcr = std::any_of(block.begin(), block.end(), [](const IR::Inst& inst) { return inst.GetOpcode() == IR::Opcode::A64SetFPCR; });
 +
 +    // The value whose flags the host has right now.
 +    const IR::Inst* flags_of = nullptr;
@@ -199,6 +231,7 @@ index cec7813..6b844f4 100644
 +            next_flags = flags_of;
 +            keeps_flags = flags_of != nullptr;
 +            break;
++        case IR::Opcode::A64ExitIf:
 +        case IR::Opcode::ConditionalSelect32:
 +        case IR::Opcode::ConditionalSelect64:
 +            next_flags = ctx.flags_in_host ? flags_of : nullptr;
@@ -224,21 +257,32 @@ index cec7813..6b844f4 100644
 +                    return A64::LocationDescriptor{IR::LocationDescriptor{inst->GetArg(0).GetU64()}}.PC() - start;
 +                }
 +            }();
-+            accesses.push_back({static_cast<u32>(code.getCurr() - entrypoint), static_cast<u32>(distance)});
++            accesses.push_back({static_cast<u32>(code.getCurr() - entrypoint), static_cast<u32>(distance), 0, std::make_shared<Leaving>()});
++        }
++
++        if (ctx.exit_flags == EmitContext::ExitFlags::None) {
++            ctx.exit_cond = OnlyForExit(ctx, block, iter);
++        } else {
++            // They have to stay until the exit.
++            reg_alloc.keep_flags = true;
 +        }
 +
          // Call the relevant Emit* member function.
          switch (inst->GetOpcode()) {
  #define OPCODE(name, type, ...)            \
-@@ -119,6 +198,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+@@ -119,6 +214,11 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
          }
  
          ctx.reg_alloc.EndOfAllocScope();
 +        flags_of = next_flags;
++        if (conf.precise_faults && inst->IsMemoryReadOrWrite()) {
++            leaving = accesses.back().leaving;
++            leaving->flags = ctx.exit_flags;
++        }
  
          if (conf.very_verbose_debugging_output) {
              EmitVerboseDebuggingOutput(reg_alloc);
-@@ -127,6 +207,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+@@ -127,6 +227,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
  
      reg_alloc.AssertNoMoreUses();
  
@@ -246,15 +290,34 @@ index cec7813..6b844f4 100644
      if (conf.enable_cycle_counting) {
          EmitAddCycles(block.CycleCount());
      }
-@@ -137,32 +218,155 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+@@ -136,37 +237,193 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+     for (auto& deferred_emit : ctx.deferred_emits) {
          deferred_emit();
      }
++    for (size_t n = 0; n < accesses.size(); n++) {
++        Place& access = accesses[n];
++        if (access.leaving->stores.empty() && !access.leaving->writes_flags) {
++            continue;
++        }
++        // Often the same as for one shortly before.
++        for (size_t before = n; before-- > 0 && n - before <= 8 && !access.stores;) {
++            if (accesses[before].stores && *accesses[before].leaving == *access.leaving) {
++                access.stores = accesses[before].stores;
++            }
++        }
++        if (!access.stores) {
++            access.stores = static_cast<u32>(code.getCurr() - entrypoint);
++            EmitExitStores(reg_alloc, *access.leaving);
++            code.ForceReturnFromRunCode();
++        }
++    }
      code.int3();
 +    code.EndBlock();
 +    // The accesses stand behind the code, so that a stored block has them too.
-+    for (const auto& [host, guest] : accesses) {
-+        code.dd(host);
-+        code.dd(guest);
++    for (const auto& access : accesses) {
++        code.dd(access.host);
++        code.dd(access.guest);
++        code.dd(access.stores);
 +    }
 +    code.dd(static_cast<u32>(accesses.size()));
  
@@ -267,14 +330,14 @@ index cec7813..6b844f4 100644
 -    block_ranges.AddRange(range, descriptor);
 +    const u32 number = blocks.Get(descriptor);
 +    block_pages.Add(descriptor.PC(), end_location.PC() - 1, number, blocks[number].offset != 0);
-+
+ 
+-    return RegisterBlock(descriptor, entrypoint, size);
 +    if (conf.block_store && !ctx.IsSingleStep() && end_location.PC() > descriptor.PC()) {
 +        const auto& fixes = code.Fixes();
 +        conf.block_store->Add({IR::LocationDescriptor{descriptor}.Value(), static_cast<u32>(end_location.PC() - descriptor.PC()),
 +                               static_cast<u32>(size), static_cast<u32>(fixes.size()), entrypoint, fixes.data()});
 +    }
- 
--    return RegisterBlock(descriptor, entrypoint, size);
++
 +    const auto registered = RegisterBlock(descriptor, entrypoint, size);
 +    GrowFastDispatchTable();
 +    return registered;
@@ -344,7 +407,7 @@ index cec7813..6b844f4 100644
 +    return registered;
 +}
 +
-+std::optional<u64> A64EmitX64::FindAccess(const void* place) const {
++std::optional<A64EmitX64::Access> A64EmitX64::FindAccess(const void* place) const {
 +    const auto at = static_cast<const u8*>(place);
 +    for (const auto& block : blocks) {
 +        const auto start = CodeStart() + block.offset;
@@ -356,10 +419,11 @@ index cec7813..6b844f4 100644
 +            std::memcpy(&value, start + offset, sizeof value);
 +            return value;
 +        };
-+        const size_t count = word(block.size - 4), table = block.size - 4 - count * 8;
++        const size_t count = word(block.size - 4), table = block.size - 4 - count * 12;
 +        for (size_t n = count; n-- > 0;) {
-+            if (word(table + n * 8) <= static_cast<size_t>(at - start)) {
-+                return A64::LocationDescriptor{block.Location()}.PC() + word(table + n * 8 + 4);
++            if (word(table + n * 12) <= static_cast<size_t>(at - start)) {
++                const u32 stores = word(table + n * 12 + 8);
++                return Access{A64::LocationDescriptor{block.Location()}.PC() + word(table + n * 12 + 4), stores ? start + stores : nullptr};
 +            }
 +        }
 +        break;
@@ -408,7 +472,25 @@ index cec7813..6b844f4 100644
      }
  }
  
-@@ -183,7 +387,7 @@ void A64EmitX64::GenTerminalHandlers() {
+ void A64EmitX64::GenTerminalHandlers() {
++    if (conf.native_calls) {
++        // Not in the block: what the function runs may drop all blocks.
++        code.align();
++        code.handlers[BlockOfCode::NativeCallHandler] = code.getCurr<const void*>();
++        code.SwitchMxcsrOnExit();
++        Devirtualize<&A64::UserCallbacks::NativeCall>(conf.callbacks).EmitCall(code, [&](RegList param) {
++            code.mov(param[0], qword[r15 + offsetof(A64JitState, pc)]);
++        });
++        code.SwitchMxcsrOnEntry();
++        code.cmp(dword[r15 + offsetof(A64JitState, halt_reason)], 0);
++        code.jne(code.GetForceReturnFromRunCodeAddress());
++        // Usually back to the caller, which is the next handler.
++    }
++
+     // PC ends up in rbp, location_descriptor ends up in rbx
+     const auto calculate_location_descriptor = [this] {
+         // This calculation has to match up with A64::LocationDescriptor::UniqueHash
+@@ -183,7 +440,7 @@ void A64EmitX64::GenTerminalHandlers() {
      Xbyak::Label fast_dispatch_cache_miss, rsb_cache_miss;
  
      code.align();
@@ -417,7 +499,7 @@ index cec7813..6b844f4 100644
      calculate_location_descriptor();
      code.mov(eax, dword[r15 + offsetof(A64JitState, rsb_ptr)]);
      code.sub(eax, 1);
-@@ -201,15 +405,17 @@ void A64EmitX64::GenTerminalHandlers() {
+@@ -201,15 +458,17 @@ void A64EmitX64::GenTerminalHandlers() {
  
      if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
          code.align();
@@ -441,7 +523,7 @@ index cec7813..6b844f4 100644
          code.lea(rbp, ptr[r12 + rbp]);
          code.cmp(rbx, qword[rbp + offsetof(FastDispatchEntry, location_descriptor)]);
          code.jne(fast_dispatch_cache_miss);
-@@ -223,11 +429,12 @@ void A64EmitX64::GenTerminalHandlers() {
+@@ -223,11 +482,12 @@ void A64EmitX64::GenTerminalHandlers() {
  
          code.align();
          fast_dispatch_table_lookup = code.getCurr<FastDispatchEntry& (*)(u64)>();
@@ -459,7 +541,671 @@ index cec7813..6b844f4 100644
          code.lea(code.ABI_RETURN, code.ptr[code.ABI_PARAM2 + code.ABI_PARAM1]);
          code.ret();
          PerfMapRegister(fast_dispatch_table_lookup, code.getCurr(), "a64_fast_dispatch_table_lookup");
-@@ -517,8 +724,12 @@ void A64EmitX64::EmitA64DataSynchronizationBarrier(A64EmitContext&, IR::Inst*) {
+@@ -248,6 +508,608 @@ void A64EmitX64::EmitA64SetCheckBit(A64EmitContext& ctx, IR::Inst* inst) {
+     code.mov(code.byte[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, check_bit)], to_store);
+ }
+ 
++// Leaves the block behind its code, where it does not disturb the expected way.
++void A64EmitX64::EmitExit(A64EmitContext& ctx, const SharedLabel& leave, u64 target) {
++    leaving = std::make_shared<Leaving>();
++    leaving->flags = std::exchange(ctx.exit_flags, EmitContext::ExitFlags::None);
++    ctx.deferred_emits.emplace_back([=, this, &reg_alloc = ctx.reg_alloc, location = ctx.Location(), leaving = leaving] {
++        code.L(*leave);
++        EmitExitStores(reg_alloc, *leaving);
++        EmitTerminal(IR::Term::LinkBlock{IR::LocationDescriptor{target}}, location, false);
++    });
++}
++
++void A64EmitX64::AddLeave(A64EmitContext& ctx, IR::Inst* inst, size_t offset, size_t arg) {
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    const bool immediate = args[arg].IsImmediate();
++    leaving->stores.push_back({inst->GetOpcode(), offset, immediate,
++                               immediate ? args[arg].GetImmediateU64() : 0,
++                               immediate ? HostLoc::RAX : ctx.reg_alloc.LocationOf(args[arg])});
++}
++
++// Every register of the host still belongs to a value here. Only xmm0 is free.
++void A64EmitX64::EmitExitStores(RegAlloc& reg_alloc, const Leaving& leaving) {
++    using Op = IR::Opcode;
++    const auto address = [&](const Leaving::Store& s) { return r15 + s.offset; };
++    const auto clear_above = [&](int bits, const Xbyak::Xmm& from) {
++        if (bits == 64) {
++            code.movq(xmm0, from);
++        } else if (code.HasHostFeature(HostFeature::AVX)) {
++            code.vinsertps(xmm0, from, from, 0b0000'1110);
++        } else {
++            code.xorps(xmm0, xmm0);
++            code.movss(xmm0, from);
++        }
++    };
++    const auto vector = [&](const Leaving::Store& s, const Xbyak::Xmm& from) {
++        switch (s.kind) {
++        case Op::A64LeaveQ:
++            code.movaps(xword[address(s)], from);
++            break;
++        case Op::A64LeaveS:
++        case Op::A64LeaveScalar32:
++            clear_above(32, from);
++            code.movaps(xword[address(s)], xmm0);
++            break;
++        default:
++            clear_above(64, from);
++            code.movaps(xword[address(s)], xmm0);
++            break;
++        }
++    };
++    const auto is_vector = [](Op op) {
++        return op == Op::A64LeaveQ || op == Op::A64LeaveS || op == Op::A64LeaveD || op == Op::A64LeaveScalar32 || op == Op::A64LeaveScalar64;
++    };
++
++    // Values in registers. Clearing the upper half of one comes last, another store may need it.
++    for (const bool words : {false, true}) {
++        for (const auto& s : leaving.stores) {
++            if (s.immediate || !HostLocIsRegister(s.place) || (s.kind == Op::A64LeaveW) != words) {
++                continue;
++            }
++            if (is_vector(s.kind)) {
++                if (HostLocIsXMM(s.place)) {
++                    vector(s, HostLocToXmm(s.place));
++                } else {
++                    if (s.kind == Op::A64LeaveScalar32) {
++                        code.movd(xmm0, HostLocToReg64(s.place).cvt32());
++                    } else {
++                        code.movq(xmm0, HostLocToReg64(s.place));
++                    }
++                    code.movaps(xword[address(s)], xmm0);
++                }
++            } else if (HostLocIsXMM(s.place)) {
++                const Xbyak::Xmm from = HostLocToXmm(s.place);
++                if (s.kind == Op::A64LeaveNZCV) {
++                    code.movd(dword[address(s)], from);
++                } else if (s.kind == Op::A64LeaveW) {
++                    clear_above(32, from);
++                    code.movq(qword[address(s)], xmm0);
++                } else {
++                    code.movq(qword[address(s)], from);
++                }
++            } else {
++                const Xbyak::Reg64 from = HostLocToReg64(s.place);
++                if (s.kind == Op::A64LeaveNZCV) {
++                    code.mov(dword[address(s)], from.cvt32());
++                } else {
++                    if (words) {
++                        code.mov(from.cvt32(), from.cvt32());
++                    }
++                    code.mov(qword[address(s)], from);
++                }
++            }
++        }
++    }
++    // Now they are free.
++    for (const auto& s : leaving.stores) {
++        if (s.immediate) {
++            const u64 value = s.kind == Op::A64LeaveW || s.kind == Op::A64LeaveScalar32 || s.kind == Op::A64LeaveNZCV ? static_cast<u32>(s.value) : s.value;
++            if (s.kind == Op::A64LeaveNZCV) {
++                code.mov(dword[address(s)], static_cast<u32>(value));
++                continue;
++            }
++            if (static_cast<u64>(static_cast<s64>(static_cast<s32>(value))) == value) {
++                code.mov(qword[address(s)], value);
++            } else {
++                code.mov(rax, value);
++                code.mov(qword[address(s)], rax);
++            }
++            if (is_vector(s.kind)) {
++                code.mov(qword[address(s) + 8], 0);
++            }
++        } else if (HostLocIsSpill(s.place)) {
++            const auto from = reg_alloc.SpillToOpArg(s.place).getRegExp();
++            if (is_vector(s.kind)) {
++                switch (s.kind) {
++                case Op::A64LeaveQ:
++                    code.movaps(xmm0, xword[from]);
++                    break;
++                case Op::A64LeaveS:
++                case Op::A64LeaveScalar32:
++                    code.movd(xmm0, dword[from]);
++                    break;
++                default:
++                    code.movq(xmm0, qword[from]);
++                    break;
++                }
++                code.movaps(xword[address(s)], xmm0);
++            } else if (s.kind == Op::A64LeaveX || s.kind == Op::A64LeaveSP) {
++                code.mov(rax, qword[from]);
++                code.mov(qword[address(s)], rax);
++            } else {
++                code.mov(eax, dword[from]);
++                if (s.kind == Op::A64LeaveNZCV) {
++                    code.mov(dword[address(s)], eax);
++                } else {
++                    code.mov(qword[address(s)], rax);
++                }
++            }
++        }
++    }
++    if (leaving.writes_flags) {
++        const auto nzcv = dword[r15 + offsetof(A64JitState, cpsr_nzcv)];
++        switch (leaving.flags) {
++        case EmitContext::ExitFlags::Borrow:
++            code.cmc();
++            [[fallthrough]];
++        case EmitContext::ExitFlags::Carry:
++            code.lahf();
++            code.seto(code.al);
++            code.and_(eax, NZCV::x64_mask);
++            code.mov(nzcv, eax);
++            break;
++        case EmitContext::ExitFlags::Float:
++        case EmitContext::ExitFlags::FloatSwapped:
++            // See SetFpscrNzcvFromFlags.
++            code.mov(rax, leaving.flags == EmitContext::ExitFlags::Float ? 0x0101'4100'8000'0100 : 0x0101'4100'0100'8000);
++            code.sete(cl);
++            code.rcl(cl, 5);
++            code.shr(rax, cl);
++            code.mov(nzcv, eax);
++            break;
++        default:
++            UNREACHABLE();
++        }
++    }
++}
++
++void A64EmitX64::EmitA64LeaveW(A64EmitContext& ctx, IR::Inst* inst) {
++    AddLeave(ctx, inst, offsetof(A64JitState, reg) + sizeof(u64) * static_cast<size_t>(inst->GetArg(0).GetA64RegRef()), 1);
++}
++
++void A64EmitX64::EmitA64LeaveX(A64EmitContext& ctx, IR::Inst* inst) {
++    AddLeave(ctx, inst, offsetof(A64JitState, reg) + sizeof(u64) * static_cast<size_t>(inst->GetArg(0).GetA64RegRef()), 1);
++}
++
++void A64EmitX64::EmitA64LeaveSP(A64EmitContext& ctx, IR::Inst* inst) {
++    AddLeave(ctx, inst, offsetof(A64JitState, sp), 0);
++}
++
++void A64EmitX64::EmitA64LeaveS(A64EmitContext& ctx, IR::Inst* inst) {
++    AddLeave(ctx, inst, offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(inst->GetArg(0).GetA64VecRef()), 1);
++}
++
++void A64EmitX64::EmitA64LeaveD(A64EmitContext& ctx, IR::Inst* inst) {
++    EmitA64LeaveS(ctx, inst);
++}
++
++void A64EmitX64::EmitA64LeaveQ(A64EmitContext& ctx, IR::Inst* inst) {
++    EmitA64LeaveS(ctx, inst);
++}
++
++void A64EmitX64::EmitA64LeaveScalar32(A64EmitContext& ctx, IR::Inst* inst) {
++    EmitA64LeaveS(ctx, inst);
++}
++
++void A64EmitX64::EmitA64LeaveScalar64(A64EmitContext& ctx, IR::Inst* inst) {
++    EmitA64LeaveS(ctx, inst);
++}
++
++void A64EmitX64::EmitA64LeaveNZCV(A64EmitContext& ctx, IR::Inst* inst) {
++    if (leaving->flags != EmitContext::ExitFlags::None) {
++        leaving->writes_flags = true;
++        if (ctx.exit_flags != EmitContext::ExitFlags::None && --ctx.flag_uses == 0) {
++            ctx.exit_flags = EmitContext::ExitFlags::None;
++        }
++        return;
++    }
++    AddLeave(ctx, inst, offsetof(A64JitState, cpsr_nzcv), 0);
++}
++
++// Are the flags of this operation only for the exit behind it? Then its condition.
++std::optional<IR::Cond> A64EmitX64::OnlyForExit(A64EmitContext& ctx, IR::Block& block, IR::Block::iterator iter) const {
++    const IR::Inst* flags = nullptr;
++    switch (iter->GetOpcode()) {
++    case IR::Opcode::Add32:
++    case IR::Opcode::Add64:
++    case IR::Opcode::Sub32:
++    case IR::Opcode::Sub64:
++        flags = iter->GetAssociatedPseudoOperation(IR::Opcode::GetNZCVFromOp);
++        break;
++    case IR::Opcode::GetNZCVFromOp:
++    case IR::Opcode::FPCompare32:
++    case IR::Opcode::FPCompare64:
++        flags = &*iter;
++        break;
++    default:
++        break;
++    }
++    if (!flags) {
++        return std::nullopt;
++    }
++    const bool integers = iter->GetOpcode() != IR::Opcode::FPCompare32 && iter->GetOpcode() != IR::Opcode::FPCompare64;
++    std::optional<IR::Cond> cond;
++    size_t uses = 0;
++    for (bool more = true; more && ++iter != block.end();) {
++        switch (iter->GetOpcode()) {
++        // Of an access to memory.
++        case IR::Opcode::A64LeaveNZCV:
++            uses += !iter->GetArg(0).IsImmediate() && iter->GetArg(0).GetInst() == flags;
++            break;
++        case IR::Opcode::A64LeaveW:
++        case IR::Opcode::A64LeaveX:
++        case IR::Opcode::A64LeaveSP:
++        case IR::Opcode::A64LeaveS:
++        case IR::Opcode::A64LeaveD:
++        case IR::Opcode::A64LeaveQ:
++        case IR::Opcode::A64LeaveScalar32:
++        case IR::Opcode::A64LeaveScalar64:
++            break;
++        case IR::Opcode::GetNZCVFromOp:
++            more = &*iter == flags;
++            break;
++        // Only moves.
++        case IR::Opcode::Void:
++        case IR::Opcode::A64Address:
++        case IR::Opcode::A64GetW:
++        case IR::Opcode::A64GetX:
++        case IR::Opcode::A64GetSP:
++        case IR::Opcode::A64GetQ:
++        case IR::Opcode::A64SetW:
++        case IR::Opcode::A64SetX:
++        case IR::Opcode::A64SetSP:
++        case IR::Opcode::A64SetQ:
++        case IR::Opcode::A64SetScalar32:
++        case IR::Opcode::A64SetScalar64:
++        case IR::Opcode::LeastSignificantWord:
++        case IR::Opcode::ZeroExtendWordToLong:
++            break;
++        // Vectors of integers have no flags.
++        case IR::Opcode::VectorAdd8:
++        case IR::Opcode::VectorAdd16:
++        case IR::Opcode::VectorAdd32:
++        case IR::Opcode::VectorAdd64:
++        case IR::Opcode::VectorSub8:
++        case IR::Opcode::VectorSub16:
++        case IR::Opcode::VectorSub32:
++        case IR::Opcode::VectorSub64:
++        case IR::Opcode::VectorAnd:
++        case IR::Opcode::VectorAndNot:
++        case IR::Opcode::VectorOr:
++        case IR::Opcode::VectorEor:
++        case IR::Opcode::VectorNot:
++        case IR::Opcode::VectorMultiply8:
++        case IR::Opcode::VectorMultiply16:
++        case IR::Opcode::VectorMultiply32:
++        case IR::Opcode::VectorZeroExtend8:
++        case IR::Opcode::VectorZeroExtend16:
++        case IR::Opcode::VectorZeroExtend32:
++        case IR::Opcode::VectorSignExtend8:
++        case IR::Opcode::VectorSignExtend16:
++        case IR::Opcode::VectorSignExtend32:
++        case IR::Opcode::VectorLogicalShiftRight8:
++        case IR::Opcode::VectorLogicalShiftRight16:
++        case IR::Opcode::VectorLogicalShiftRight32:
++        case IR::Opcode::VectorLogicalShiftRight64:
++        case IR::Opcode::VectorLogicalShiftLeft8:
++        case IR::Opcode::VectorLogicalShiftLeft16:
++        case IR::Opcode::VectorLogicalShiftLeft32:
++        case IR::Opcode::VectorLogicalShiftLeft64:
++        case IR::Opcode::VectorArithmeticShiftRight16:
++        case IR::Opcode::VectorArithmeticShiftRight32:
++        case IR::Opcode::VectorDeinterleaveEven8:
++        case IR::Opcode::VectorDeinterleaveEven16:
++        case IR::Opcode::VectorDeinterleaveEven32:
++        case IR::Opcode::VectorDeinterleaveEven64:
++        case IR::Opcode::VectorInterleaveLower8:
++        case IR::Opcode::VectorInterleaveLower16:
++        case IR::Opcode::VectorInterleaveLower32:
++        case IR::Opcode::VectorInterleaveLower64:
++        case IR::Opcode::VectorInterleaveUpper8:
++        case IR::Opcode::VectorInterleaveUpper16:
++        case IR::Opcode::VectorInterleaveUpper32:
++        case IR::Opcode::VectorInterleaveUpper64:
++        case IR::Opcode::VectorBroadcast8:
++        case IR::Opcode::VectorBroadcast16:
++        case IR::Opcode::VectorBroadcast32:
++        case IR::Opcode::VectorBroadcast64:
++        case IR::Opcode::VectorZeroUpper:
++        case IR::Opcode::VectorGetElement32:
++        case IR::Opcode::VectorGetElement64:
++        case IR::Opcode::ZeroExtendLongToQuad:
++            break;
++        case IR::Opcode::A64ReadMemory8:
++        case IR::Opcode::A64ReadMemory16:
++        case IR::Opcode::A64ReadMemory32:
++        case IR::Opcode::A64ReadMemory64:
++        case IR::Opcode::A64WriteMemory8:
++        case IR::Opcode::A64WriteMemory16:
++        case IR::Opcode::A64WriteMemory32:
++        case IR::Opcode::A64WriteMemory64:
++            more = DirectMemory();
++            break;
++        case IR::Opcode::A64ReadMemory128:
++        case IR::Opcode::A64WriteMemory128: {
++            const auto type = iter->GetArg(iter->GetOpcode() == IR::Opcode::A64ReadMemory128 ? 2 : 3).GetAccType();
++            more = DirectMemory() && (type == IR::AccType::NORMAL || type == IR::AccType::VEC);
++            break;
++        }
++        case IR::Opcode::Add32:
++        case IR::Opcode::Add64:
++        case IR::Opcode::Sub32:
++        case IR::Opcode::Sub64:
++            more = KeepsHostFlags(*iter);
++            break;
++        case IR::Opcode::A64Select32:
++        case IR::Opcode::A64Select64:
++            if (iter->GetArg(3).IsImmediate() || iter->GetArg(3).GetInst() != flags) {
++                more = false;
++                break;
++            }
++            if (!integers) {
++                return std::nullopt;
++            }
++            cond = iter->GetArg(0).GetCond();
++            uses++;
++            break;
++        case IR::Opcode::A64ExitIfNZCV:
++            more = false;
++            if (iter->GetArg(2).IsImmediate() || iter->GetArg(2).GetInst() != flags) {
++                break;
++            }
++            cond = iter->GetArg(0).GetCond();
++            uses++;
++            while (++iter != block.end() && (iter->IsLeave() || iter->GetOpcode() == IR::Opcode::Void)) {
++                uses += iter->GetOpcode() == IR::Opcode::A64LeaveNZCV;
++            }
++            break;
++        default:
++            more = false;
++            break;
++        }
++    }
++    ctx.flag_uses = uses;
++    return cond && flags->UseCount() == uses ? cond : std::nullopt;
++}
++
++// The access that uses it calculates it.
++void A64EmitX64::EmitA64Address(A64EmitContext&, IR::Inst*) {}
++
++void A64EmitX64::EmitSelect(A64EmitContext& ctx, IR::Inst* inst, int bitsize) {
++    using Flags = EmitContext::ExitFlags;
++    const IR::Cond cond = inst->GetArg(0).GetCond();
++    // Another selection may stand between the flags and their exit.
++    const bool in_host = ctx.exit_flags != Flags::None;
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst, in_host);
++    if (!in_host) {
++        ctx.reg_alloc.UseScratch(args[3], HostLoc::RAX);
++    }
++    const Xbyak::Reg then_ = ctx.reg_alloc.UseGpr(args[1]).changeBit(bitsize);
++    const Xbyak::Reg else_ = ctx.reg_alloc.UseScratchGpr(args[2]).changeBit(bitsize);
++    if (!in_host) {
++        code.LoadRequiredFlagsForCondFromRax(cond);
++    } else if (ctx.exit_flags == Flags::Carry && (cond == IR::Cond::HI || cond == IR::Cond::LS)) {
++        code.cmc();
++        ctx.exit_flags = Flags::Borrow;
++    }
++    const bool borrow = ctx.exit_flags == Flags::Borrow;
++    switch (cond) {
++    case IR::Cond::EQ:
++        code.cmovz(else_, then_);
++        break;
++    case IR::Cond::NE:
++        code.cmovnz(else_, then_);
++        break;
++    case IR::Cond::CS:
++        borrow ? code.cmovnc(else_, then_) : code.cmovc(else_, then_);
++        break;
++    case IR::Cond::CC:
++        borrow ? code.cmovc(else_, then_) : code.cmovnc(else_, then_);
++        break;
++    case IR::Cond::MI:
++        code.cmovs(else_, then_);
++        break;
++    case IR::Cond::PL:
++        code.cmovns(else_, then_);
++        break;
++    case IR::Cond::VS:
++        code.cmovo(else_, then_);
++        break;
++    case IR::Cond::VC:
++        code.cmovno(else_, then_);
++        break;
++    case IR::Cond::HI:
++        code.cmova(else_, then_);
++        break;
++    case IR::Cond::LS:
++        code.cmovna(else_, then_);
++        break;
++    case IR::Cond::GE:
++        code.cmovge(else_, then_);
++        break;
++    case IR::Cond::LT:
++        code.cmovl(else_, then_);
++        break;
++    case IR::Cond::GT:
++        code.cmovg(else_, then_);
++        break;
++    case IR::Cond::LE:
++        code.cmovle(else_, then_);
++        break;
++    default:
++        code.mov(else_, then_);
++        break;
++    }
++    if (in_host && --ctx.flag_uses == 0) {
++        ctx.exit_flags = Flags::None;
++    }
++    ctx.reg_alloc.DefineValue(inst, else_);
++}
++
++void A64EmitX64::EmitA64Select32(A64EmitContext& ctx, IR::Inst* inst) { EmitSelect(ctx, inst, 32); }
++
++void A64EmitX64::EmitA64Select64(A64EmitContext& ctx, IR::Inst* inst) { EmitSelect(ctx, inst, 64); }
++
++void A64EmitX64::EmitA64ExitIfNZCV(A64EmitContext& ctx, IR::Inst* inst) {
++    using Flags = EmitContext::ExitFlags;
++    const IR::Cond cond = inst->GetArg(0).GetCond();
++    const u64 target = inst->GetArg(1).GetU64();
++    const auto leave = GenSharedLabel();
++    const auto near = code.T_NEAR;
++    Xbyak::Label stay;
++
++    if (ctx.exit_flags == Flags::None) {
++        auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++        ctx.reg_alloc.UseScratch(args[2], HostLoc::RAX);
++        code.LoadRequiredFlagsForCondFromRax(cond);
++        *leave = EmitCond(cond, true, true, false);
++        EmitExit(ctx, leave, target);
++        return;
++    }
++
++    if (ctx.exit_flags == Flags::Float || ctx.exit_flags == Flags::FloatSwapped) {
++        // Unordered sets ZF, PF and CF.
++        switch (cond) {
++        case IR::Cond::EQ:
++            code.jp(stay);
++            code.je(*leave, near);
++            break;
++        case IR::Cond::NE:
++            code.jp(*leave, near);
++            code.jne(*leave, near);
++            break;
++        case IR::Cond::VS:
++            code.jp(*leave, near);
++            break;
++        case IR::Cond::VC:
++            code.jnp(*leave, near);
++            break;
++        case IR::Cond::GE:
++            code.jae(*leave, near);
++            break;
++        case IR::Cond::GT:
++            code.ja(*leave, near);
++            break;
++        case IR::Cond::LT:
++            code.jb(*leave, near);
++            break;
++        case IR::Cond::LE:
++            code.jbe(*leave, near);
++            break;
++        // The other way round.
++        case IR::Cond::MI:
++        case IR::Cond::CC:
++            code.ja(*leave, near);
++            break;
++        case IR::Cond::PL:
++        case IR::Cond::CS:
++            code.jbe(*leave, near);
++            break;
++        case IR::Cond::LS:
++            code.jae(*leave, near);
++            break;
++        case IR::Cond::HI:
++            code.jb(*leave, near);
++            break;
++        default:
++            UNREACHABLE();
++        }
++    } else {
++        const bool borrow = ctx.exit_flags == Flags::Borrow;
++        switch (cond) {
++        case IR::Cond::CS:
++            borrow ? code.jnc(*leave, near) : code.jc(*leave, near);
++            break;
++        case IR::Cond::CC:
++            borrow ? code.jc(*leave, near) : code.jnc(*leave, near);
++            break;
++        case IR::Cond::HI:
++            if (borrow) {
++                code.ja(*leave, near);
++            } else {
++                code.jnc(stay);
++                code.jnz(*leave, near);
++            }
++            break;
++        case IR::Cond::LS:
++            if (borrow) {
++                code.jbe(*leave, near);
++            } else {
++                code.jnc(*leave, near);
++                code.jz(*leave, near);
++            }
++            break;
++        default:
++            *leave = EmitCond(cond, true, true);
++            break;
++        }
++    }
++    code.L(stay);
++    EmitExit(ctx, leave, target);
++}
++
++void A64EmitX64::EmitA64ExitIf(A64EmitContext& ctx, IR::Inst* inst) {
++    const IR::Cond cond = inst->GetArg(0).GetCond();
++    if (!ctx.flags_in_host) {
++        ctx.reg_alloc.ScratchGpr(HostLoc::RAX);
++    }
++    const auto leave = GenSharedLabel();
++    *leave = EmitCond(cond, ctx.flags_in_host, true);
++    if (cond == IR::Cond::HI || cond == IR::Cond::LS) {
++        ctx.flags_in_host = false;
++    }
++    EmitExit(ctx, leave, inst->GetArg(1).GetU64());
++}
++
++static void EmitExitIfZero(BlockOfCode& code, A64EmitContext& ctx, IR::Inst* inst, int bitsize, Xbyak::Label& leave) {
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    const Xbyak::Reg value = ctx.reg_alloc.UseGpr(args[0]).changeBit(bitsize);
++    code.test(value, value);
++    if (args[1].GetImmediateU1()) {
++        code.jz(leave, code.T_NEAR);
++    } else {
++        code.jnz(leave, code.T_NEAR);
++    }
++}
++
++void A64EmitX64::EmitA64ExitIfZero32(A64EmitContext& ctx, IR::Inst* inst) {
++    const auto leave = GenSharedLabel();
++    EmitExitIfZero(code, ctx, inst, 32, *leave);
++    EmitExit(ctx, leave, inst->GetArg(2).GetU64());
++}
++
++void A64EmitX64::EmitA64ExitIfZero64(A64EmitContext& ctx, IR::Inst* inst) {
++    const auto leave = GenSharedLabel();
++    EmitExitIfZero(code, ctx, inst, 64, *leave);
++    EmitExit(ctx, leave, inst->GetArg(2).GetU64());
++}
++
++void A64EmitX64::EmitA64ExitIfBit(A64EmitContext& ctx, IR::Inst* inst) {
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    const Xbyak::Reg64 value = ctx.reg_alloc.UseGpr(args[0]);
++    const u8 bit = args[1].GetImmediateU8();
++    const auto leave = GenSharedLabel();
++    if (bit < 32) {
++        code.test(value.cvt32(), u32(1) << bit);
++        args[2].GetImmediateU1() ? code.jnz(*leave, code.T_NEAR) : code.jz(*leave, code.T_NEAR);
++    } else {
++        code.bt(value, bit);
++        args[2].GetImmediateU1() ? code.jc(*leave, code.T_NEAR) : code.jnc(*leave, code.T_NEAR);
++    }
++    EmitExit(ctx, leave, inst->GetArg(3).GetU64());
++}
++
+ void A64EmitX64::EmitA64GetCFlag(A64EmitContext& ctx, IR::Inst* inst) {
+     const Xbyak::Reg32 result = ctx.reg_alloc.ScratchGpr().cvt32();
+     code.mov(result, dword[r15 + offsetof(A64JitState, cpsr_nzcv)]);
+@@ -370,13 +1232,38 @@ void A64EmitX64::EmitA64SetW(A64EmitContext& ctx, IR::Inst* inst) {
+     if (args[1].FitsInImmediateS32()) {
+         code.mov(addr, args[1].GetImmediateS32());
+     } else {
+-        // TODO: zext tracking, xmm variant
+-        const Xbyak::Reg64 to_store = ctx.reg_alloc.UseScratchGpr(args[1]);
+-        code.mov(to_store.cvt32(), to_store.cvt32());
++        const Xbyak::Reg64 value = ctx.reg_alloc.UseGpr(args[1]);
++        if (!args[1].IsImmediate() && HasClearUpperHalf(*inst->GetArg(1).GetInst(), false)) {
++            code.mov(addr, value);
++            return;
++        }
++        const Xbyak::Reg64 to_store = ctx.reg_alloc.ScratchGpr();
++        code.mov(to_store.cvt32(), value.cvt32());
+         code.mov(addr, to_store);
+     }
+ }
+ 
++void A64EmitX64::EmitA64SetScalar32(A64EmitContext& ctx, IR::Inst* inst) {
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    const auto addr = xword[r15 + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(inst->GetArg(0).GetA64VecRef())];
++    const Xbyak::Xmm value = ctx.reg_alloc.UseXmm(args[1]);
++    if (code.HasHostFeature(HostFeature::AVX)) {
++        code.vinsertps(xmm0, value, value, 0b0000'1110);
++    } else {
++        code.xorps(xmm0, xmm0);
++        code.movss(xmm0, value);
++    }
++    code.movaps(addr, xmm0);
++}
++
++void A64EmitX64::EmitA64SetScalar64(A64EmitContext& ctx, IR::Inst* inst) {
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    const auto addr = xword[r15 + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(inst->GetArg(0).GetA64VecRef())];
++    const Xbyak::Xmm value = ctx.reg_alloc.UseXmm(args[1]);
++    code.movq(xmm0, value);
++    code.movaps(addr, xmm0);
++}
++
+ void A64EmitX64::EmitA64SetX(A64EmitContext& ctx, IR::Inst* inst) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+     const A64::Reg reg = inst->GetArg(0).GetA64RegRef();
+@@ -494,6 +1381,12 @@ void A64EmitX64::EmitA64ExceptionRaised(A64EmitContext& ctx, IR::Inst* inst) {
+     ASSERT(args[0].IsImmediate() && args[1].IsImmediate());
+     const u64 pc = args[0].GetImmediateU64();
+     const u64 exception = args[1].GetImmediateU64();
++    if (conf.native_calls && static_cast<A64::Exception>(exception) == A64::Exception::NoExecuteFault) {
++        code.mov(rax, pc);
++        code.mov(qword[r15 + offsetof(A64JitState, pc)], rax);
++        code.JmpHandler(BlockOfCode::NativeCallHandler);
++        return;
++    }
+     Devirtualize<&A64::UserCallbacks::ExceptionRaised>(conf.callbacks).EmitCall(code, [&](RegList param) {
+         code.mov(param[0], pc);
+         code.mov(param[1], exception);
+@@ -517,8 +1410,12 @@ void A64EmitX64::EmitA64DataSynchronizationBarrier(A64EmitContext&, IR::Inst*) {
      code.lfence();
  }
  
@@ -474,7 +1220,7 @@ index cec7813..6b844f4 100644
  }
  
  void A64EmitX64::EmitA64InstructionSynchronizationBarrier(A64EmitContext& ctx, IR::Inst*) {
-@@ -559,7 +770,7 @@ void A64EmitX64::EmitA64GetDCZID(A64EmitContext& ctx, IR::Inst* inst) {
+@@ -559,7 +1456,7 @@ void A64EmitX64::EmitA64GetDCZID(A64EmitContext& ctx, IR::Inst* inst) {
  void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
      const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr();
      if (conf.tpidr_el0) {
@@ -483,7 +1229,7 @@ index cec7813..6b844f4 100644
          code.mov(result, qword[result]);
      } else {
          code.xor_(result.cvt32(), result.cvt32());
-@@ -570,7 +781,7 @@ void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
+@@ -570,7 +1467,7 @@ void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
  void A64EmitX64::EmitA64GetTPIDRRO(A64EmitContext& ctx, IR::Inst* inst) {
      const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr();
      if (conf.tpidrro_el0) {
@@ -492,7 +1238,7 @@ index cec7813..6b844f4 100644
          code.mov(result, qword[result]);
      } else {
          code.xor_(result.cvt32(), result.cvt32());
-@@ -583,7 +794,7 @@ void A64EmitX64::EmitA64SetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
+@@ -583,7 +1480,7 @@ void A64EmitX64::EmitA64SetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
      const Xbyak::Reg64 value = ctx.reg_alloc.UseGpr(args[0]);
      const Xbyak::Reg64 addr = ctx.reg_alloc.ScratchGpr();
      if (conf.tpidr_el0) {
@@ -501,7 +1247,7 @@ index cec7813..6b844f4 100644
          code.mov(qword[addr], value);
      }
  }
-@@ -620,7 +831,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
+@@ -620,7 +1517,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
      if (conf.enable_cycle_counting) {
          code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
  
@@ -510,7 +1256,7 @@ index cec7813..6b844f4 100644
          if (const auto next_bb = GetBasicBlock(terminal.next)) {
              EmitPatchJg(terminal.next, next_bb->entrypoint);
          } else {
-@@ -629,7 +840,8 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
+@@ -629,7 +1526,8 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
      } else {
          code.cmp(dword[r15 + offsetof(A64JitState, halt_reason)], 0);
  
@@ -520,7 +1266,7 @@ index cec7813..6b844f4 100644
          if (const auto next_bb = GetBasicBlock(terminal.next)) {
              EmitPatchJz(terminal.next, next_bb->entrypoint);
          } else {
-@@ -650,7 +862,8 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
+@@ -650,7 +1548,8 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
          return;
      }
  
@@ -530,25 +1276,65 @@ index cec7813..6b844f4 100644
      if (auto next_bb = GetBasicBlock(terminal.next)) {
          EmitPatchJmp(terminal.next, next_bb->entrypoint);
      } else {
-@@ -664,7 +877,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::PopRSBHint, IR::LocationDescriptor,
-         return;
+@@ -658,22 +1557,52 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
      }
- 
--    code.jmp(terminal_handler_pop_rsb_hint);
-+    code.JmpHandler(BlockOfCode::PopRSBHandler);
  }
  
- void A64EmitX64::EmitTerminalImpl(IR::Term::FastDispatchHint, IR::LocationDescriptor, bool is_single_step) {
-@@ -673,7 +886,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::FastDispatchHint, IR::LocationDescri
+-void A64EmitX64::EmitTerminalImpl(IR::Term::PopRSBHint, IR::LocationDescriptor, bool is_single_step) {
++// Is the location of the next block just its address?
++bool A64EmitX64::PlainLocation(const IR::LocationDescriptor& location) const {
++    return conf.HasOptimization(OptimizationFlag::FastDispatch) && !sets_fpcr && A64::LocationDescriptor{location}.FPCR().Value() == 0;
++}
++
++void A64EmitX64::EmitTerminalImpl(IR::Term::PopRSBHint, IR::LocationDescriptor location, bool is_single_step) {
+     if (!conf.HasOptimization(OptimizationFlag::ReturnStackBuffer) || is_single_step) {
+         code.ReturnFromRunCode();
+         return;
+     }
+-
+-    code.jmp(terminal_handler_pop_rsb_hint);
++    if (!PlainLocation(location)) {
++        code.JmpHandler(BlockOfCode::PopRSBHandler);
++        return;
++    }
++    // Every place has a jump of its own, which the processor predicts better.
++    code.mov(eax, dword[r15 + offsetof(A64JitState, rsb_ptr)]);
++    code.mov(rbx, qword[r15 + offsetof(A64JitState, pc)]);
++    code.sub(eax, 1);
++    code.and_(eax, u32(A64JitState::RSBPtrMask));
++    code.mov(dword[r15 + offsetof(A64JitState, rsb_ptr)], eax);
++    code.cmp(rbx, qword[r15 + offsetof(A64JitState, rsb_location_descriptors) + rax * sizeof(u64)]);
++    code.JneHandler(BlockOfCode::FastDispatchHandler);
++    code.jmp(qword[r15 + offsetof(A64JitState, rsb_codeptrs) + rax * sizeof(u64)]);
+ }
+ 
+-void A64EmitX64::EmitTerminalImpl(IR::Term::FastDispatchHint, IR::LocationDescriptor, bool is_single_step) {
++void A64EmitX64::EmitTerminalImpl(IR::Term::FastDispatchHint, IR::LocationDescriptor location, bool is_single_step) {
+     if (!conf.HasOptimization(OptimizationFlag::FastDispatch) || is_single_step) {
+         code.ReturnFromRunCode();
          return;
      }
  
 -    code.jmp(terminal_handler_fast_dispatch_hint);
-+    code.JmpHandler(BlockOfCode::FastDispatchHandler);
++    if (!PlainLocation(location)) {
++        code.JmpHandler(BlockOfCode::FastDispatchHandler);
++        return;
++    }
++    // The same as the handler, which also does what is left if this finds nothing.
++    code.mov(rbx, qword[r15 + offsetof(A64JitState, pc)]);
++    code.mov(r12, qword[r15 + offsetof(A64JitState, dispatch_table)]);
++    code.mov(rbp, rbx);
++    code.shr(rbp, 20);
++    code.xor_(rbp, rbx);
++    code.shl(rbp, 2);
++    code.and_(ebp, dword[r12 - sizeof(FastDispatchEntry)]);
++    code.cmp(rbx, qword[r12 + rbp + offsetof(FastDispatchEntry, location_descriptor)]);
++    code.JneHandler(BlockOfCode::FastDispatchHandler);
++    code.jmp(qword[r12 + rbp + offsetof(FastDispatchEntry, code_ptr)]);
  }
  
  void A64EmitX64::EmitTerminalImpl(IR::Term::If terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
-@@ -683,16 +896,21 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::If terminal, IR::LocationDescriptor
+@@ -683,16 +1612,21 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::If terminal, IR::LocationDescriptor
          EmitTerminal(terminal.then_, initial_location, is_single_step);
          break;
      default:
@@ -573,7 +1359,7 @@ index cec7813..6b844f4 100644
      code.cmp(code.byte[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, check_bit)], u8(0));
      code.jz(fail);
      EmitTerminal(terminal.then_, initial_location, is_single_step);
-@@ -701,8 +919,9 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::CheckBit terminal, IR::LocationDescr
+@@ -701,8 +1635,9 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::CheckBit terminal, IR::LocationDescr
  }
  
  void A64EmitX64::EmitTerminalImpl(IR::Term::CheckHalt terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
@@ -585,10 +1371,10 @@ index cec7813..6b844f4 100644
  }
  
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64.h b/src/dynarmic/backend/x64/a64_emit_x64.h
-index ed49315..ab3741b 100644
+index ed49315..a929885 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64.h
 +++ b/src/dynarmic/backend/x64/a64_emit_x64.h
-@@ -10,7 +10,6 @@
+@@ -10,10 +10,10 @@
  #include <optional>
  #include <tuple>
  
@@ -596,7 +1382,20 @@ index ed49315..ab3741b 100644
  #include "dynarmic/backend/x64/a64_jitstate.h"
  #include "dynarmic/backend/x64/emit_x64.h"
  #include "dynarmic/frontend/A64/a64_location_descriptor.h"
-@@ -47,6 +46,13 @@ public:
++#include "dynarmic/ir/basic_block.h"
+ #include "dynarmic/interface/A64/a64.h"
+ #include "dynarmic/interface/A64/config.h"
+ #include "dynarmic/ir/terminal.h"
+@@ -34,6 +34,8 @@ struct A64EmitContext final : public EmitContext {
+     }
+ 
+     const A64::UserConfig& conf;
++    /// How often the flags that only the host has are still used. An exit is the last use.
++    size_t flag_uses = 0;
+ };
+ 
+ class A64EmitX64 final : public EmitX64 {
+@@ -47,6 +49,22 @@ public:
       */
      BlockDescriptor Emit(IR::Block& block);
  
@@ -605,12 +1404,21 @@ index ed49315..ab3741b 100644
 +
 +    /// The guest instruction whose access to memory has code at this place.
 +    /// For a handler of signals: it does not allocate and takes no lock.
-+    std::optional<u64> FindAccess(const void* place) const;
++    struct Access {
++        u64 pc;
++        const void* stores;  // code that writes the remaining registers and returns
++    };
++    std::optional<Access> FindAccess(const void* place) const;
++
++    const void* DispatchTable() const { return fast_dispatch_table; }
++
++    /// Guest memory is accessed at its place, without another way if that fails.
++    bool DirectMemory() const { return conf.fastmem_pointer && *conf.fastmem_pointer == 0 && !HasFastmemFallbacks() && !conf.check_halt_on_memory_access; }
 +
      void ClearCache() override;
  
      void InvalidateCacheRanges(const boost::icl::interval_set<u64>& ranges);
-@@ -54,16 +60,24 @@ public:
+@@ -54,16 +72,24 @@ public:
  protected:
      const A64::UserConfig conf;
      A64::Jit* jit_interface;
@@ -639,7 +1447,7 @@ index ed49315..ab3741b 100644
      void ClearFastDispatchTable();
  
      void (*memory_read_128)();
-@@ -75,6 +89,11 @@ protected:
+@@ -75,6 +101,11 @@ protected:
      std::map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;
      std::map<std::tuple<bool, size_t, int, int>, void (*)()> exclusive_write_fallbacks;
      void GenFastmemFallbacks();
@@ -651,22 +1459,59 @@ index ed49315..ab3741b 100644
  
      const void* terminal_handler_pop_rsb_hint;
      const void* terminal_handler_fast_dispatch_hint = nullptr;
-@@ -123,6 +142,8 @@ protected:
+@@ -123,6 +154,36 @@ protected:
      void EmitExclusiveWriteMemoryInline(A64EmitContext& ctx, IR::Inst* inst);
  
      // Terminal instruction emitters
 +    /// The flags still are in the host when the terminal of the block is emitted.
 +    bool terminal_flags_in_host = false;
++    /// The block changes FPCR, a part of the location of the next one.
++    bool sets_fpcr = false;
++    /// What an exit still has to write, and where the values are at that point.
++    struct Leaving {
++        struct Store {
++            IR::Opcode kind;
++            size_t offset;
++            bool immediate;
++            u64 value;
++            HostLoc place;
++            bool operator==(const Store&) const = default;
++        };
++        std::vector<Store> stores;
++        EmitContext::ExitFlags flags = EmitContext::ExitFlags::None;
++        bool writes_flags = false;
++        bool operator==(const Leaving&) const = default;
++    };
++    std::shared_ptr<Leaving> leaving;
++    template<std::size_t bitsize>
++    bool EmitDirectRead(A64EmitContext& ctx, IR::Inst* inst);
++    template<std::size_t bitsize>
++    bool EmitDirectWrite(A64EmitContext& ctx, IR::Inst* inst);
++    bool PlainLocation(const IR::LocationDescriptor& location) const;
++    void EmitSelect(A64EmitContext& ctx, IR::Inst* inst, int bitsize);
++    void EmitExit(A64EmitContext& ctx, const SharedLabel& leave, u64 target);
++    void EmitExitStores(RegAlloc& reg_alloc, const Leaving& leaving);
++    void AddLeave(A64EmitContext& ctx, IR::Inst* inst, size_t offset, size_t arg);
++    std::optional<IR::Cond> OnlyForExit(A64EmitContext& ctx, IR::Block& block, IR::Block::iterator iter) const;
      void EmitTerminalImpl(IR::Term::Interpret terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
      void EmitTerminalImpl(IR::Term::ReturnToDispatch terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
      void EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp b/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
-index 450b16d..5c626be 100644
+index 450b16d..6ecc9e3 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
 +++ b/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
-@@ -323,13 +323,267 @@ void A64EmitX64::EmitA64WriteMemory128(A64EmitContext& ctx, IR::Inst* inst) {
-     EmitMemoryWrite<128, &A64::UserCallbacks::MemoryWrite64>(ctx, inst);
- }
+@@ -22,6 +22,8 @@
+ #include "dynarmic/common/spin_lock_x64.h"
+ #include "dynarmic/common/x64_disassemble.h"
+ #include "dynarmic/interface/exclusive_monitor.h"
++#include "dynarmic/ir/microinstruction.h"
++#include "dynarmic/ir/opcodes.h"
+ 
+ namespace Dynarmic::Backend::X64 {
+ 
+@@ -283,53 +285,416 @@ void A64EmitX64::GenFastmemFallbacks() {
+ #include "dynarmic/backend/x64/emit_x64_memory.cpp.inc"
+ #undef Axx
  
 +namespace {
 +
@@ -700,8 +1545,157 @@ index 450b16d..5c626be 100644
 +/// the owner of the address space.
 +Xbyak::RegExp DirectAddress(A64EmitContext& ctx, const Xbyak::Reg64& vaddr) {
 +    ASSERT(ctx.conf.fastmem_pointer && ctx.conf.fastmem_address_space_bits == 64);
-+    return r13 + vaddr;
++    return *ctx.conf.fastmem_pointer ? r13 + vaddr : Xbyak::RegExp{vaddr};
 +}
++
++}  // namespace
++
++static Xbyak::RegExp FoldedAddress(A64EmitContext& ctx, IR::Inst* inst, RegAlloc::ArgumentInfo& args) {
++    const IR::Value address = inst->GetArg(1);
++    if (address.IsImmediate() || address.GetInst()->GetOpcode() != IR::Opcode::A64Address) {
++        return DirectAddress(ctx, ctx.reg_alloc.UseGpr(args[1]));
++    }
++    auto parts = ctx.reg_alloc.GetArgumentInfo(address.GetInst());
++    const Xbyak::Reg64 base = ctx.reg_alloc.UseGpr(parts[0]);
++    const auto constant = static_cast<size_t>(parts[3].GetImmediateU64());
++    if (parts[1].IsImmediate()) {
++        return DirectAddress(ctx, base) + constant;
++    }
++    const Xbyak::Reg64 index = ctx.reg_alloc.UseGpr(parts[1]);
++    return base + index * (1 << parts[2].GetImmediateU8()) + constant;
++}
++
++template<std::size_t bitsize>
++bool A64EmitX64::EmitDirectRead(A64EmitContext& ctx, IR::Inst* inst) {
++    if (!DirectMemory()) {
++        return false;
++    }
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    const IR::AccType type = args[2].GetImmediateAccType();
++    if constexpr (bitsize == 128) {
++        if (IsOrdered(type)) {
++            for (const HostLoc loc : {HostLoc::RAX, HostLoc::RBX, HostLoc::RCX, HostLoc::RDX}) {
++                ctx.reg_alloc.ScratchGpr(loc);
++            }
++        }
++    }
++    const auto address = FoldedAddress(ctx, inst, args);
++    if constexpr (bitsize == 128) {
++        const Xbyak::Xmm value = ctx.reg_alloc.ScratchXmm();
++        EmitReadMemoryMov<bitsize>(code, value.getIdx(), address, IsOrdered(type));
++        ctx.reg_alloc.DefineValue(inst, value);
++        return true;
++    } else if constexpr (bitsize >= 32) {
++        if (type == IR::AccType::VEC) {
++            const Xbyak::Xmm value = ctx.reg_alloc.ScratchXmm();
++            if constexpr (bitsize == 32) {
++                code.movd(value, dword[address]);
++            } else {
++                code.movq(value, qword[address]);
++            }
++            ctx.reg_alloc.DefineValue(inst, value);
++            return true;
++        }
++    }
++    if constexpr (bitsize != 128) {
++        const Xbyak::Reg64 value = ctx.reg_alloc.ScratchGpr();
++        EmitReadMemoryMov<bitsize>(code, value.getIdx(), address, false);
++        ctx.reg_alloc.DefineValue(inst, value);
++    }
++    return true;
++}
++
++template<std::size_t bitsize>
++bool A64EmitX64::EmitDirectWrite(A64EmitContext& ctx, IR::Inst* inst) {
++    if (!DirectMemory()) {
++        return false;
++    }
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    const bool ordered = IsOrdered(args[3].GetImmediateAccType());
++    if constexpr (bitsize == 128) {
++        if (ordered) {
++            for (const HostLoc loc : {HostLoc::RAX, HostLoc::RBX, HostLoc::RCX, HostLoc::RDX}) {
++                ctx.reg_alloc.ScratchGpr(loc);
++            }
++        }
++    }
++    const auto address = FoldedAddress(ctx, inst, args);
++    if constexpr (bitsize == 128) {
++        EmitWriteMemoryMov<bitsize>(code, address, ctx.reg_alloc.UseXmm(args[2]).getIdx(), ordered);
++        return true;
++    } else {
++        if constexpr (bitsize >= 32) {
++            if (!ordered && args[2].IsInXmm()) {
++                const Xbyak::Xmm value = ctx.reg_alloc.UseXmm(args[2]);
++                if constexpr (bitsize == 32) {
++                    code.movd(dword[address], value);
++                } else {
++                    code.movq(qword[address], value);
++                }
++                return true;
++            }
++            if (!ordered && args[2].FitsInImmediateS32()) {
++                code.mov(SizedMem<bitsize>(code, address), args[2].GetImmediateU64());
++                return true;
++            }
++        }
++        const Xbyak::Reg64 value = ordered ? ctx.reg_alloc.UseScratchGpr(args[2]) : ctx.reg_alloc.UseGpr(args[2]);
++        EmitWriteMemoryMov<bitsize>(code, address, value.getIdx(), ordered);
++        return true;
++    }
++}
++
+ void A64EmitX64::EmitA64ReadMemory8(A64EmitContext& ctx, IR::Inst* inst) {
++    if (EmitDirectRead<8>(ctx, inst)) return;
+     EmitMemoryRead<8, &A64::UserCallbacks::MemoryRead8>(ctx, inst);
+ }
+ 
+ void A64EmitX64::EmitA64ReadMemory16(A64EmitContext& ctx, IR::Inst* inst) {
++    if (EmitDirectRead<16>(ctx, inst)) return;
+     EmitMemoryRead<16, &A64::UserCallbacks::MemoryRead16>(ctx, inst);
+ }
+ 
+ void A64EmitX64::EmitA64ReadMemory32(A64EmitContext& ctx, IR::Inst* inst) {
++    if (EmitDirectRead<32>(ctx, inst)) return;
+     EmitMemoryRead<32, &A64::UserCallbacks::MemoryRead32>(ctx, inst);
+ }
+ 
+ void A64EmitX64::EmitA64ReadMemory64(A64EmitContext& ctx, IR::Inst* inst) {
++    if (EmitDirectRead<64>(ctx, inst)) return;
+     EmitMemoryRead<64, &A64::UserCallbacks::MemoryRead64>(ctx, inst);
+ }
+ 
+ void A64EmitX64::EmitA64ReadMemory128(A64EmitContext& ctx, IR::Inst* inst) {
++    if (EmitDirectRead<128>(ctx, inst)) return;
+     EmitMemoryRead<128, &A64::UserCallbacks::MemoryRead128>(ctx, inst);
+ }
+ 
+ void A64EmitX64::EmitA64WriteMemory8(A64EmitContext& ctx, IR::Inst* inst) {
++    if (EmitDirectWrite<8>(ctx, inst)) return;
+     EmitMemoryWrite<8, &A64::UserCallbacks::MemoryWrite8>(ctx, inst);
+ }
+ 
+ void A64EmitX64::EmitA64WriteMemory16(A64EmitContext& ctx, IR::Inst* inst) {
++    if (EmitDirectWrite<16>(ctx, inst)) return;
+     EmitMemoryWrite<16, &A64::UserCallbacks::MemoryWrite16>(ctx, inst);
+ }
+ 
+ void A64EmitX64::EmitA64WriteMemory32(A64EmitContext& ctx, IR::Inst* inst) {
++    if (EmitDirectWrite<32>(ctx, inst)) return;
+     EmitMemoryWrite<32, &A64::UserCallbacks::MemoryWrite32>(ctx, inst);
+ }
+ 
+ void A64EmitX64::EmitA64WriteMemory64(A64EmitContext& ctx, IR::Inst* inst) {
++    if (EmitDirectWrite<64>(ctx, inst)) return;
+     EmitMemoryWrite<64, &A64::UserCallbacks::MemoryWrite64>(ctx, inst);
+ }
+ 
+ void A64EmitX64::EmitA64WriteMemory128(A64EmitContext& ctx, IR::Inst* inst) {
++    if (EmitDirectWrite<128>(ctx, inst)) return;
+     EmitMemoryWrite<128, &A64::UserCallbacks::MemoryWrite64>(ctx, inst);
+ }
+ 
++namespace {
 +
 +// The exclusive monitor of one thread, without a lock shared by all threads:
 +// a store succeeds if memory still holds what the load has seen. Like other
@@ -933,7 +1927,7 @@ index 450b16d..5c626be 100644
      } else {
          EmitExclusiveReadMemory<8, &A64::UserCallbacks::MemoryRead8>(ctx, inst);
      }
-@@ -337,7 +591,7 @@ void A64EmitX64::EmitA64ExclusiveReadMemory8(A64EmitContext& ctx, IR::Inst* inst
+@@ -337,7 +702,7 @@ void A64EmitX64::EmitA64ExclusiveReadMemory8(A64EmitContext& ctx, IR::Inst* inst
  
  void A64EmitX64::EmitA64ExclusiveReadMemory16(A64EmitContext& ctx, IR::Inst* inst) {
      if (conf.fastmem_exclusive_access) {
@@ -942,7 +1936,7 @@ index 450b16d..5c626be 100644
      } else {
          EmitExclusiveReadMemory<16, &A64::UserCallbacks::MemoryRead16>(ctx, inst);
      }
-@@ -345,7 +599,7 @@ void A64EmitX64::EmitA64ExclusiveReadMemory16(A64EmitContext& ctx, IR::Inst* ins
+@@ -345,7 +710,7 @@ void A64EmitX64::EmitA64ExclusiveReadMemory16(A64EmitContext& ctx, IR::Inst* ins
  
  void A64EmitX64::EmitA64ExclusiveReadMemory32(A64EmitContext& ctx, IR::Inst* inst) {
      if (conf.fastmem_exclusive_access) {
@@ -951,7 +1945,7 @@ index 450b16d..5c626be 100644
      } else {
          EmitExclusiveReadMemory<32, &A64::UserCallbacks::MemoryRead32>(ctx, inst);
      }
-@@ -353,7 +607,7 @@ void A64EmitX64::EmitA64ExclusiveReadMemory32(A64EmitContext& ctx, IR::Inst* ins
+@@ -353,7 +718,7 @@ void A64EmitX64::EmitA64ExclusiveReadMemory32(A64EmitContext& ctx, IR::Inst* ins
  
  void A64EmitX64::EmitA64ExclusiveReadMemory64(A64EmitContext& ctx, IR::Inst* inst) {
      if (conf.fastmem_exclusive_access) {
@@ -960,7 +1954,7 @@ index 450b16d..5c626be 100644
      } else {
          EmitExclusiveReadMemory<64, &A64::UserCallbacks::MemoryRead64>(ctx, inst);
      }
-@@ -361,7 +615,7 @@ void A64EmitX64::EmitA64ExclusiveReadMemory64(A64EmitContext& ctx, IR::Inst* ins
+@@ -361,7 +726,7 @@ void A64EmitX64::EmitA64ExclusiveReadMemory64(A64EmitContext& ctx, IR::Inst* ins
  
  void A64EmitX64::EmitA64ExclusiveReadMemory128(A64EmitContext& ctx, IR::Inst* inst) {
      if (conf.fastmem_exclusive_access) {
@@ -969,7 +1963,7 @@ index 450b16d..5c626be 100644
      } else {
          EmitExclusiveReadMemory<128, &A64::UserCallbacks::MemoryRead128>(ctx, inst);
      }
-@@ -369,7 +623,7 @@ void A64EmitX64::EmitA64ExclusiveReadMemory128(A64EmitContext& ctx, IR::Inst* in
+@@ -369,7 +734,7 @@ void A64EmitX64::EmitA64ExclusiveReadMemory128(A64EmitContext& ctx, IR::Inst* in
  
  void A64EmitX64::EmitA64ExclusiveWriteMemory8(A64EmitContext& ctx, IR::Inst* inst) {
      if (conf.fastmem_exclusive_access) {
@@ -978,7 +1972,7 @@ index 450b16d..5c626be 100644
      } else {
          EmitExclusiveWriteMemory<8, &A64::UserCallbacks::MemoryWriteExclusive8>(ctx, inst);
      }
-@@ -377,7 +631,7 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory8(A64EmitContext& ctx, IR::Inst* ins
+@@ -377,7 +742,7 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory8(A64EmitContext& ctx, IR::Inst* ins
  
  void A64EmitX64::EmitA64ExclusiveWriteMemory16(A64EmitContext& ctx, IR::Inst* inst) {
      if (conf.fastmem_exclusive_access) {
@@ -987,7 +1981,7 @@ index 450b16d..5c626be 100644
      } else {
          EmitExclusiveWriteMemory<16, &A64::UserCallbacks::MemoryWriteExclusive16>(ctx, inst);
      }
-@@ -385,7 +639,7 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory16(A64EmitContext& ctx, IR::Inst* in
+@@ -385,7 +750,7 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory16(A64EmitContext& ctx, IR::Inst* in
  
  void A64EmitX64::EmitA64ExclusiveWriteMemory32(A64EmitContext& ctx, IR::Inst* inst) {
      if (conf.fastmem_exclusive_access) {
@@ -996,7 +1990,7 @@ index 450b16d..5c626be 100644
      } else {
          EmitExclusiveWriteMemory<32, &A64::UserCallbacks::MemoryWriteExclusive32>(ctx, inst);
      }
-@@ -393,7 +647,7 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory32(A64EmitContext& ctx, IR::Inst* in
+@@ -393,7 +758,7 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory32(A64EmitContext& ctx, IR::Inst* in
  
  void A64EmitX64::EmitA64ExclusiveWriteMemory64(A64EmitContext& ctx, IR::Inst* inst) {
      if (conf.fastmem_exclusive_access) {
@@ -1005,7 +1999,7 @@ index 450b16d..5c626be 100644
      } else {
          EmitExclusiveWriteMemory<64, &A64::UserCallbacks::MemoryWriteExclusive64>(ctx, inst);
      }
-@@ -401,7 +655,7 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory64(A64EmitContext& ctx, IR::Inst* in
+@@ -401,7 +766,7 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory64(A64EmitContext& ctx, IR::Inst* in
  
  void A64EmitX64::EmitA64ExclusiveWriteMemory128(A64EmitContext& ctx, IR::Inst* inst) {
      if (conf.fastmem_exclusive_access) {
@@ -1015,7 +2009,7 @@ index 450b16d..5c626be 100644
          EmitExclusiveWriteMemory<128, &A64::UserCallbacks::MemoryWriteExclusive128>(ctx, inst);
      }
 diff --git a/src/dynarmic/backend/x64/a64_interface.cpp b/src/dynarmic/backend/x64/a64_interface.cpp
-index b9373f7..3397e47 100644
+index b9373f7..1be604e 100644
 --- a/src/dynarmic/backend/x64/a64_interface.cpp
 +++ b/src/dynarmic/backend/x64/a64_interface.cpp
 @@ -3,6 +3,7 @@
@@ -1026,7 +2020,37 @@ index b9373f7..3397e47 100644
  #include <cstring>
  #include <memory>
  #include <mutex>
-@@ -135,6 +136,14 @@ public:
+@@ -63,17 +64,20 @@ public:
+             , emitter(block_of_code, conf, jit)
+             , polyfill_options(GenPolyfillOptions(block_of_code)) {
+         ASSERT(conf.page_table_address_space_bits >= 12 && conf.page_table_address_space_bits <= 64);
++        jit_state.dispatch_table = emitter.DispatchTable();
+     }
+ 
+     ~Impl() = default;
+ 
+     HaltReason Run() {
+-        ASSERT(!is_executing);
++        // Only a native call may run something in between.
++        ASSERT(!is_executing || conf.native_calls);
++        const bool was_executing = is_executing;
+         PerformRequestedCacheInvalidation(static_cast<HaltReason>(Atomic::Load(&jit_state.halt_reason)));
+ 
+         is_executing = true;
+         SCOPE_EXIT {
+-            this->is_executing = false;
++            this->is_executing = was_executing;
+         };
+ 
+         // TODO: Check code alignment
+@@ -129,12 +133,21 @@ public:
+     void Reset() {
+         ASSERT(!is_executing);
+         jit_state = {};
++        jit_state.dispatch_table = emitter.DispatchTable();
+     }
+ 
+     void HaltExecution(HaltReason hr) {
          Atomic::Or(&jit_state.halt_reason, static_cast<u32>(hr));
      }
  
@@ -1034,14 +2058,14 @@ index b9373f7..3397e47 100644
 +        if (!conf.precise_faults || !is_executing) return nullptr;
 +        const auto found = emitter.FindAccess(place);
 +        if (!found) return nullptr;
-+        pc = *found;
-+        return block_of_code.GetForceReturnFromRunCodeAddress();
++        pc = found->pc;
++        return found->stores ? found->stores : block_of_code.GetForceReturnFromRunCodeAddress();
 +    }
 +
      void ClearHalt(HaltReason hr) {
          Atomic::And(&jit_state.halt_reason, ~static_cast<u32>(hr));
      }
-@@ -167,6 +176,9 @@ public:
+@@ -167,6 +180,9 @@ public:
          jit_state.reg.at(index) = value;
      }
  
@@ -1051,7 +2075,7 @@ index b9373f7..3397e47 100644
      std::array<u64, 31> GetRegisters() const {
          return jit_state.reg;
      }
-@@ -260,6 +272,12 @@ private:
+@@ -260,6 +276,12 @@ private:
          if (auto block = emitter.GetBasicBlock(current_location))
              return block->entrypoint;
  
@@ -1064,7 +2088,7 @@ index b9373f7..3397e47 100644
          constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
          if (block_of_code.SpaceRemaining() < MINIMUM_REMAINING_CODESIZE) {
              // Immediately evacuate cache
-@@ -268,15 +286,31 @@ private:
+@@ -268,15 +290,33 @@ private:
          }
          block_of_code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
  
@@ -1094,16 +2118,22 @@ index b9373f7..3397e47 100644
          Optimization::NamingPass(ir_block);
          if (conf.HasOptimization(OptimizationFlag::GetSetElimination) && !conf.check_halt_on_memory_access) {
 -            Optimization::A64GetSetElimination(ir_block);
-+            Optimization::A64GetSetElimination(ir_block, conf.precise_faults);
++            Optimization::A64GetSetElimination(ir_block, !conf.precise_faults      ? Optimization::A64Faults::Ignored
++                                                        : emitter.DirectMemory() ? Optimization::A64Faults::Remembered
++                                                                                 : Optimization::A64Faults::Written);
              Optimization::DeadCodeElimination(ir_block);
          }
          if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
-@@ -287,8 +321,13 @@ private:
+@@ -287,8 +327,17 @@ private:
              Optimization::A64MergeInterpretBlocksPass(ir_block, conf.callbacks);
          }
          Optimization::IdentityRemovalPass(ir_block);
 -        Optimization::VerificationPass(ir_block);
 -        return emitter.Emit(ir_block).entrypoint;
++        if (emitter.DirectMemory()) {
++            Optimization::A64AddressPass(ir_block);
++            Optimization::DeadCodeElimination(ir_block);
++        }
 +        // No VerificationPass: it checks the translator itself, not the program.
 +        const auto made = emitter.Emit(ir_block);
 +        if (stored) {
@@ -1114,7 +2144,7 @@ index b9373f7..3397e47 100644
      }
  
      void PerformRequestedCacheInvalidation(HaltReason hr) {
-@@ -355,6 +394,10 @@ void Jit::HaltExecution(HaltReason hr) {
+@@ -355,6 +404,10 @@ void Jit::HaltExecution(HaltReason hr) {
      impl->HaltExecution(hr);
  }
  
@@ -1125,7 +2155,7 @@ index b9373f7..3397e47 100644
  void Jit::ClearHalt(HaltReason hr) {
      impl->ClearHalt(hr);
  }
-@@ -383,6 +426,14 @@ void Jit::SetRegister(size_t index, u64 value) {
+@@ -383,6 +436,14 @@ void Jit::SetRegister(size_t index, u64 value) {
      impl->SetRegister(index, value);
  }
  
@@ -1141,7 +2171,7 @@ index b9373f7..3397e47 100644
      return impl->GetRegisters();
  }
 diff --git a/src/dynarmic/backend/x64/a64_jitstate.h b/src/dynarmic/backend/x64/a64_jitstate.h
-index 0929e81..6c1ef77 100644
+index 0929e81..2b9173f 100644
 --- a/src/dynarmic/backend/x64/a64_jitstate.h
 +++ b/src/dynarmic/backend/x64/a64_jitstate.h
 @@ -30,6 +30,8 @@ struct A64JitState {
@@ -1163,6 +2193,16 @@ index 0929e81..6c1ef77 100644
  
      static constexpr size_t RSBSize = 8;  // MUST be a power of 2.
      static constexpr size_t RSBPtrMask = RSBSize - 1;
+@@ -60,6 +65,9 @@ struct A64JitState {
+         rsb_codeptrs.fill(0);
+     }
+ 
++    // Where blocks look for the next one. Belongs to the emitter.
++    const void* dispatch_table = nullptr;
++
+     u32 fpsr_exc = 0;
+     u32 fpsr_qc = 0;
+     u32 fpcr = 0;
 diff --git a/src/dynarmic/backend/x64/block_of_code.cpp b/src/dynarmic/backend/x64/block_of_code.cpp
 index 22d9868..e5507c8 100644
 --- a/src/dynarmic/backend/x64/block_of_code.cpp
@@ -1303,7 +2343,7 @@ index 22d9868..e5507c8 100644
  }
  
 diff --git a/src/dynarmic/backend/x64/block_of_code.h b/src/dynarmic/backend/x64/block_of_code.h
-index 3f7573a..44adbf3 100644
+index 3f7573a..a9b3d14 100644
 --- a/src/dynarmic/backend/x64/block_of_code.h
 +++ b/src/dynarmic/backend/x64/block_of_code.h
 @@ -13,6 +13,11 @@
@@ -1331,7 +2371,7 @@ index 3f7573a..44adbf3 100644
 +    /// Code emitter: Loads a value that differs between processes
 +    void MovRecorded(Xbyak::Reg64 reg, u64 value, A64::StoredFix::Kind kind);
 +    /// Common code: 0 to 3 return from run code, then the terminal handlers
-+    enum : u8 { PopRSBHandler = 4, FastDispatchHandler, HandlerCount };
++    enum : u8 { PopRSBHandler = 4, FastDispatchHandler, NativeCallHandler, HandlerCount };
 +    std::array<const void*, HandlerCount> handlers{};
 +    /// Code emitter: Jumps to common code
 +    void JmpHandler(u8 index);
@@ -1555,7 +2595,7 @@ index 1ecd830..f30fae1 100644
      code.CallFunction(fn);
  }
 diff --git a/src/dynarmic/backend/x64/emit_x64.cpp b/src/dynarmic/backend/x64/emit_x64.cpp
-index 902ddef..59d34d0 100644
+index 902ddef..1430838 100644
 --- a/src/dynarmic/backend/x64/emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/emit_x64.cpp
 @@ -48,11 +48,11 @@ EmitX64::EmitX64(BlockOfCode& code)
@@ -1595,13 +2635,39 @@ index 902ddef..59d34d0 100644
      EmitPatchMovRcx(target_code_ptr);
  
      code.mov(qword[r15 + index_reg * 8 + code.GetJitStateInfo().offsetof_rsb_location_descriptors], loc_desc_reg);
-@@ -276,12 +277,15 @@ void EmitX64::EmitAddCycles(size_t cycles) {
+@@ -193,8 +194,8 @@ void EmitX64::EmitGetNZFromOp(EmitContext& ctx, IR::Inst* inst) {
+ }
+ 
+ void EmitX64::EmitGetNZCVFromOp(EmitContext& ctx, IR::Inst* inst) {
+-    if (ctx.reg_alloc.IsValueLive(inst)) {
+-        ctx.reg_alloc.RegisterPseudoOperation(inst);
++    if (ctx.reg_alloc.IsValueLive(inst) || ctx.exit_flags != EmitContext::ExitFlags::None) {
++        ctx.reg_alloc.RegisterPseudoOperation(inst, ctx.exit_flags != EmitContext::ExitFlags::None);
+         return;
+     }
+ 
+@@ -215,6 +216,13 @@ void EmitX64::EmitGetNZCVFromOp(EmitContext& ctx, IR::Inst* inst) {
+         }
+     }();
+ 
++    if (ctx.exit_cond) {
++        const Xbyak::Reg value = ctx.reg_alloc.UseGpr(args[0]).changeBit(bitsize);
++        code.test(value, value);
++        ctx.exit_flags = EmitContext::ExitFlags::Carry;
++        return;
++    }
++
+     const Xbyak::Reg64 nzcv = ctx.reg_alloc.ScratchGpr(HostLoc::RAX);
+     const Xbyak::Reg value = ctx.reg_alloc.UseGpr(args[0]).changeBit(bitsize);
+     code.test(value, value);
+@@ -276,55 +284,59 @@ void EmitX64::EmitAddCycles(size_t cycles) {
      code.sub(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], static_cast<u32>(cycles));
  }
  
 -Xbyak::Label EmitX64::EmitCond(IR::Cond cond) {
-+Xbyak::Label EmitX64::EmitCond(IR::Cond cond, bool flags_in_host) {
++Xbyak::Label EmitX64::EmitCond(IR::Cond cond, bool flags_in_host, bool far, bool complement) {
      Xbyak::Label pass;
++    const auto type = far ? code.T_NEAR : code.T_AUTO;
  
 -    code.mov(eax, dword[r15 + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
 -
@@ -1609,13 +2675,70 @@ index 902ddef..59d34d0 100644
 +    if (!flags_in_host) {
 +        code.mov(eax, dword[r15 + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
 +        code.LoadRequiredFlagsForCondFromRax(cond);
-+    } else if (cond == IR::Cond::HI || cond == IR::Cond::LS) {
++    } else if (complement && (cond == IR::Cond::HI || cond == IR::Cond::LS)) {
 +        code.cmc();
 +    }
  
      switch (cond) {
      case IR::Cond::EQ:
-@@ -338,9 +342,10 @@ EmitX64::BlockDescriptor EmitX64::RegisterBlock(const IR::LocationDescriptor& de
+-        code.jz(pass);
++        code.jz(pass, type);
+         break;
+     case IR::Cond::NE:
+-        code.jnz(pass);
++        code.jnz(pass, type);
+         break;
+     case IR::Cond::CS:
+-        code.jc(pass);
++        code.jc(pass, type);
+         break;
+     case IR::Cond::CC:
+-        code.jnc(pass);
++        code.jnc(pass, type);
+         break;
+     case IR::Cond::MI:
+-        code.js(pass);
++        code.js(pass, type);
+         break;
+     case IR::Cond::PL:
+-        code.jns(pass);
++        code.jns(pass, type);
+         break;
+     case IR::Cond::VS:
+-        code.jo(pass);
++        code.jo(pass, type);
+         break;
+     case IR::Cond::VC:
+-        code.jno(pass);
++        code.jno(pass, type);
+         break;
+     case IR::Cond::HI:
+-        code.ja(pass);
++        code.ja(pass, type);
+         break;
+     case IR::Cond::LS:
+-        code.jna(pass);
++        code.jna(pass, type);
+         break;
+     case IR::Cond::GE:
+-        code.jge(pass);
++        code.jge(pass, type);
+         break;
+     case IR::Cond::LT:
+-        code.jl(pass);
++        code.jl(pass, type);
+         break;
+     case IR::Cond::GT:
+-        code.jg(pass);
++        code.jg(pass, type);
+         break;
+     case IR::Cond::LE:
+-        code.jle(pass);
++        code.jle(pass, type);
+         break;
+     default:
+         ASSERT_MSG(false, "Unknown cond {}", static_cast<size_t>(cond));
+@@ -338,9 +350,10 @@ EmitX64::BlockDescriptor EmitX64::RegisterBlock(const IR::LocationDescriptor& de
      PerfMapRegister(entrypoint, code.getCurr(), LocationDescriptorToFriendlyName(descriptor));
      Patch(descriptor, entrypoint);
  
@@ -1629,7 +2752,7 @@ index 902ddef..59d34d0 100644
  }
  
  void EmitX64::EmitTerminal(IR::Terminal terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
-@@ -354,61 +359,58 @@ void EmitX64::EmitTerminal(IR::Terminal terminal, IR::LocationDescriptor initial
+@@ -354,61 +367,58 @@ void EmitX64::EmitTerminal(IR::Terminal terminal, IR::LocationDescriptor initial
      });
  }
  
@@ -1719,7 +2842,7 @@ index 902ddef..59d34d0 100644
  }
  
 diff --git a/src/dynarmic/backend/x64/emit_x64.h b/src/dynarmic/backend/x64/emit_x64.h
-index 5a46f04..b5ff4fe 100644
+index 5a46f04..b994ca7 100644
 --- a/src/dynarmic/backend/x64/emit_x64.h
 +++ b/src/dynarmic/backend/x64/emit_x64.h
 @@ -6,6 +6,7 @@
@@ -1744,17 +2867,37 @@ index 5a46f04..b5ff4fe 100644
  #include "dynarmic/backend/x64/reg_alloc.h"
  #include "dynarmic/common/fp/fpcr.h"
  #include "dynarmic/ir/location_descriptor.h"
-@@ -63,6 +63,9 @@ struct EmitContext {
+@@ -63,8 +63,29 @@ struct EmitContext {
      IR::Block& block;
  
      std::vector<std::function<void()>> deferred_emits;
 +
 +    /// SF, ZF, CF and OF of the host are N, Z, C and V of the guest.
 +    bool flags_in_host = false;
++
++    /// What the flags of the host say after an operation whose flags only the exit behind it needs.
++    enum class ExitFlags {
++        None,
++        Carry,         // like the guest
++        Borrow,        // CF is the opposite of C
++        Float,         // of a comparison of a with b
++        FloatSwapped,  // of b with a
++    };
++    /// Set while such an operation is emitted: the condition of the exit.
++    std::optional<IR::Cond> exit_cond;
++    ExitFlags exit_flags = ExitFlags::None;
  };
  
++/// Is this addition or subtraction done without changing the flags of the host?
++bool KeepsHostFlags(const IR::Inst& inst);
++
++/// Did the instruction that made this value of 32 bits clear the rest of the register?
++bool HasClearUpperHalf(const IR::Inst& inst, bool in_xmm);
++
  using SharedLabel = std::shared_ptr<Xbyak::Label>;
-@@ -88,7 +91,7 @@ public:
+ 
+ inline SharedLabel GenSharedLabel() {
+@@ -88,7 +109,7 @@ public:
      virtual void ClearCache();
  
      /// Invalidates a selection of basic blocks.
@@ -1763,16 +2906,16 @@ index 5a46f04..b5ff4fe 100644
  
  protected:
      // Microinstruction emitters
-@@ -103,7 +106,7 @@ protected:
+@@ -103,7 +124,7 @@ protected:
      // Helpers
      virtual std::string LocationDescriptorToFriendlyName(const IR::LocationDescriptor&) const = 0;
      void EmitAddCycles(size_t cycles);
 -    Xbyak::Label EmitCond(IR::Cond cond);
-+    Xbyak::Label EmitCond(IR::Cond cond, bool flags_in_host = false);
++    Xbyak::Label EmitCond(IR::Cond cond, bool flags_in_host = false, bool far = false, bool complement = true);
      BlockDescriptor RegisterBlock(const IR::LocationDescriptor& location_descriptor, CodePtr entrypoint, size_t size);
      void PushRSBHelper(Xbyak::Reg64 loc_desc_reg, Xbyak::Reg64 index_reg, IR::LocationDescriptor target);
  
-@@ -122,12 +125,14 @@ protected:
+@@ -122,12 +143,14 @@ protected:
      virtual void EmitTerminalImpl(IR::Term::CheckHalt terminal, IR::LocationDescriptor initial_location, bool is_single_step) = 0;
  
      // Patching
@@ -1792,7 +2935,7 @@ index 5a46f04..b5ff4fe 100644
      void Patch(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr);
      virtual void Unpatch(const IR::LocationDescriptor& target_desc);
      virtual void EmitPatchJg(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) = 0;
-@@ -138,8 +143,10 @@ protected:
+@@ -138,8 +161,10 @@ protected:
      // State
      BlockOfCode& code;
      ExceptionHandler exception_handler;
@@ -1806,10 +2949,24 @@ index 5a46f04..b5ff4fe 100644
  
  }  // namespace Dynarmic::Backend::X64
 diff --git a/src/dynarmic/backend/x64/emit_x64_data_processing.cpp b/src/dynarmic/backend/x64/emit_x64_data_processing.cpp
-index 98197c2..7bdb608 100644
+index 98197c2..b850da1 100644
 --- a/src/dynarmic/backend/x64/emit_x64_data_processing.cpp
 +++ b/src/dynarmic/backend/x64/emit_x64_data_processing.cpp
-@@ -136,13 +136,19 @@ void EmitX64::EmitTestBit(EmitContext& ctx, IR::Inst* inst) {
+@@ -53,11 +53,8 @@ void EmitX64::EmitPack2x64To1x128(EmitContext& ctx, IR::Inst* inst) {
+ void EmitX64::EmitLeastSignificantWord(EmitContext& ctx, IR::Inst* inst) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+ 
+-    // TODO: DefineValue directly on Argument
+-    const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr();
+-    const Xbyak::Reg64 source = ctx.reg_alloc.UseGpr(args[0]);
+-    code.mov(result.cvt32(), source.cvt32());
+-    ctx.reg_alloc.DefineValue(inst, result);
++    // Whoever needs clear upper bits clears them.
++    ctx.reg_alloc.DefineValue(inst, args[0]);
+ }
+ 
+ void EmitX64::EmitMostSignificantWord(EmitContext& ctx, IR::Inst* inst) {
+@@ -136,13 +133,19 @@ void EmitX64::EmitTestBit(EmitContext& ctx, IR::Inst* inst) {
  
  static void EmitConditionalSelect(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bitsize) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
@@ -1833,31 +2990,337 @@ index 98197c2..7bdb608 100644
  
      switch (args[0].GetImmediateCond()) {
      case IR::Cond::EQ:
-@@ -1514,6 +1520,12 @@ void EmitX64::EmitZeroExtendHalfToLong(EmitContext& ctx, IR::Inst* inst) {
+@@ -916,6 +919,19 @@ static Xbyak::Reg64 DoNZCV(BlockOfCode& code, RegAlloc& reg_alloc, IR::Inst* nzc
+     return nzcv;
+ }
  
++bool KeepsHostFlags(const IR::Inst& inst) {
++    const bool add = inst.GetOpcode() == IR::Opcode::Add32 || inst.GetOpcode() == IR::Opcode::Add64;
++    const IR::Value value = inst.GetArg(1), carry = inst.GetArg(2);
++    if (inst.HasAssociatedPseudoOperation() || !carry.IsImmediate() || carry.GetU1() == add) {
++        return false;
++    }
++    if (add) {
++        return true;
++    }
++    const s64 constant = value.IsImmediate() ? static_cast<s64>(value.GetImmediateAsU64()) : s64{0x7fffffff} + 1;
++    return -s64{0x80000000} < constant && constant <= s64{0x7fffffff};
++}
++
+ static void EmitAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bitsize) {
+     const auto carry_inst = inst->GetAssociatedPseudoOperation(IR::Opcode::GetCarryFromOp);
+     const auto overflow_inst = inst->GetAssociatedPseudoOperation(IR::Opcode::GetOverflowFromOp);
+@@ -925,7 +941,7 @@ static void EmitAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bit
+     auto& carry_in = args[2];
+ 
+     // Consider using LEA.
+-    if (!carry_inst && !overflow_inst && !nzcv_inst && carry_in.IsImmediate() && !carry_in.GetImmediateU1()) {
++    if (KeepsHostFlags(*inst)) {
+         if (args[1].IsImmediate() && args[1].FitsInImmediateS32()) {
+             const Xbyak::Reg op1 = ctx.reg_alloc.UseGpr(args[0]).changeBit(bitsize);
+             const Xbyak::Reg result = ctx.reg_alloc.ScratchGpr().changeBit(bitsize);
+@@ -945,7 +961,7 @@ static void EmitAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bit
+         return;
+     }
+ 
+-    const Xbyak::Reg64 nzcv = DoNZCV(code, ctx.reg_alloc, nzcv_inst);
++    const Xbyak::Reg64 nzcv = DoNZCV(code, ctx.reg_alloc, ctx.exit_cond ? nullptr : nzcv_inst);
+     const Xbyak::Reg result = ctx.reg_alloc.UseScratchGpr(args[0]).changeBit(bitsize);
+     const Xbyak::Reg8 carry = DoCarry(ctx.reg_alloc, carry_in, carry_inst);
+     const Xbyak::Reg8 overflow = overflow_inst ? ctx.reg_alloc.ScratchGpr().cvt8() : Xbyak::Reg8{-1};
+@@ -979,7 +995,9 @@ static void EmitAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bit
+         }
+     }
+ 
+-    if (nzcv_inst) {
++    if (ctx.exit_cond) {
++        ctx.exit_flags = EmitContext::ExitFlags::Carry;
++    } else if (nzcv_inst) {
+         code.lahf();
+         code.seto(code.al);
+         ctx.reg_alloc.DefineValue(nzcv_inst, nzcv);
+@@ -1014,7 +1032,7 @@ static void EmitSub(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bit
+     const bool is_cmp = inst->UseCount() == size_t(!!carry_inst + !!overflow_inst + !!nzcv_inst) && carry_in.IsImmediate() && carry_in.GetImmediateU1();
+ 
+     // Consider using LEA.
+-    if (!carry_inst && !overflow_inst && !nzcv_inst && carry_in.IsImmediate() && carry_in.GetImmediateU1() && args[1].IsImmediate() && args[1].FitsInImmediateS32() && args[1].GetImmediateS32() != 0xffff'ffff'8000'0000) {
++    if (KeepsHostFlags(*inst)) {
+         const Xbyak::Reg op1 = ctx.reg_alloc.UseGpr(args[0]).changeBit(bitsize);
+         const Xbyak::Reg result = ctx.reg_alloc.ScratchGpr().changeBit(bitsize);
+ 
+@@ -1024,7 +1042,7 @@ static void EmitSub(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bit
+         return;
+     }
+ 
+-    const Xbyak::Reg64 nzcv = DoNZCV(code, ctx.reg_alloc, nzcv_inst);
++    const Xbyak::Reg64 nzcv = DoNZCV(code, ctx.reg_alloc, ctx.exit_cond ? nullptr : nzcv_inst);
+     const Xbyak::Reg result = (is_cmp ? ctx.reg_alloc.UseGpr(args[0]) : ctx.reg_alloc.UseScratchGpr(args[0])).changeBit(bitsize);
+     const Xbyak::Reg8 carry = DoCarry(ctx.reg_alloc, carry_in, carry_inst);
+     const Xbyak::Reg8 overflow = overflow_inst ? ctx.reg_alloc.ScratchGpr().cvt8() : Xbyak::Reg8{-1};
+@@ -1073,7 +1091,9 @@ static void EmitSub(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bit
+         }
+     }
+ 
+-    if (nzcv_inst) {
++    if (ctx.exit_cond) {
++        ctx.exit_flags = invert_output_carry ? EmitContext::ExitFlags::Borrow : EmitContext::ExitFlags::Carry;
++    } else if (nzcv_inst) {
+         if (invert_output_carry) {
+             code.cmc();
+         }
+@@ -1490,6 +1510,10 @@ void EmitX64::EmitSignExtendWordToLong(EmitContext& ctx, IR::Inst* inst) {
+ 
+ void EmitX64::EmitZeroExtendByteToWord(EmitContext& ctx, IR::Inst* inst) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    if (args[0].IsInGpr() && inst->GetArg(0).GetInst()->GetOpcode() == IR::Opcode::A64ReadMemory8) {
++        ctx.reg_alloc.DefineValue(inst, args[0]);
++        return;
++    }
+     const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(args[0]);
+     code.movzx(result.cvt32(), result.cvt8());
+     ctx.reg_alloc.DefineValue(inst, result);
+@@ -1497,6 +1521,10 @@ void EmitX64::EmitZeroExtendByteToWord(EmitContext& ctx, IR::Inst* inst) {
+ 
+ void EmitX64::EmitZeroExtendHalfToWord(EmitContext& ctx, IR::Inst* inst) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    if (args[0].IsInGpr() && inst->GetArg(0).GetInst()->GetOpcode() == IR::Opcode::A64ReadMemory16) {
++        ctx.reg_alloc.DefineValue(inst, args[0]);
++        return;
++    }
+     const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(args[0]);
+     code.movzx(result.cvt32(), result.cvt16());
+     ctx.reg_alloc.DefineValue(inst, result);
+@@ -1512,23 +1540,77 @@ void EmitX64::EmitZeroExtendHalfToLong(EmitContext& ctx, IR::Inst* inst) {
+     EmitZeroExtendHalfToWord(ctx, inst);
+ }
+ 
++bool HasClearUpperHalf(const IR::Inst& inst, bool in_xmm) {
++    switch (inst.GetOpcode()) {
++    case IR::Opcode::A64ReadMemory32:
++        return true;
++    case IR::Opcode::Add32:
++    case IR::Opcode::Sub32:
++    case IR::Opcode::Mul32:
++    case IR::Opcode::And32:
++    case IR::Opcode::Eor32:
++    case IR::Opcode::Or32:
++    case IR::Opcode::ZeroExtendByteToWord:
++    case IR::Opcode::ZeroExtendHalfToWord:
++    case IR::Opcode::A64GetW:
++    case IR::Opcode::A64ReadMemory8:
++    case IR::Opcode::A64ReadMemory16:
++        return !in_xmm;
++    case IR::Opcode::LogicalShiftLeft32:
++    case IR::Opcode::LogicalShiftRight32:
++    case IR::Opcode::ArithmeticShiftRight32:
++    case IR::Opcode::RotateRight32:
++        return !in_xmm && !inst.HasAssociatedPseudoOperation() && inst.GetArg(1).IsImmediate() && inst.GetArg(1).GetU8() != 0;
++    default:
++        return false;
++    }
++}
++
  void EmitX64::EmitZeroExtendWordToLong(EmitContext& ctx, IR::Inst* inst) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+-    const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(args[0]);
+-    code.mov(result.cvt32(), result.cvt32());  // x64 zeros upper 32 bits on a 32-bit move
++    if ((args[0].IsInGpr() || args[0].IsInXmm()) && HasClearUpperHalf(*inst->GetArg(0).GetInst(), args[0].IsInXmm())) {
++        ctx.reg_alloc.DefineValue(inst, args[0]);
++        return;
++    }
 +    if (args[0].IsInXmm() && code.HasHostFeature(HostFeature::SSE41)) {
 +        const Xbyak::Xmm value = ctx.reg_alloc.UseScratchXmm(args[0]);
 +        code.insertps(value, value, 0b0000'1110);  // zeros everything above the lowest element
 +        ctx.reg_alloc.DefineValue(inst, value);
 +        return;
 +    }
-     const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(args[0]);
-     code.mov(result.cvt32(), result.cvt32());  // x64 zeros upper 32 bits on a 32-bit move
++    const Xbyak::Reg64 source = ctx.reg_alloc.UseGpr(args[0]);
++    const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr();
++    code.mov(result.cvt32(), source.cvt32());  // x64 zeros upper 32 bits on a 32-bit move
      ctx.reg_alloc.DefineValue(inst, result);
-@@ -1528,7 +1540,10 @@ void EmitX64::EmitZeroExtendLongToQuad(EmitContext& ctx, IR::Inst* inst) {
+ }
+ 
++// The same for 64 bits in a vector register.
++static bool HasClearUpperLane(const IR::Inst& inst) {
++    switch (inst.GetOpcode()) {
++    case IR::Opcode::A64ReadMemory64:
++        return true;
++    case IR::Opcode::VectorGetElement64:
++        return inst.GetArg(1).GetU8() == 1;
++    default:
++        return false;
++    }
++}
++
+ void EmitX64::EmitZeroExtendLongToQuad(EmitContext& ctx, IR::Inst* inst) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+-    if (args[0].IsInGpr()) {
++    if (args[0].IsInXmm() && HasClearUpperLane(*inst->GetArg(0).GetInst())) {
++        ctx.reg_alloc.DefineValue(inst, args[0]);
++    } else if (args[0].IsInGpr()) {
+         const Xbyak::Reg64 source = ctx.reg_alloc.UseGpr(args[0]);
+         const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm();
+         code.movq(result, source);
          ctx.reg_alloc.DefineValue(inst, result);
      } else {
          const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(args[0]);
 -        code.movq(result, result);
 +        const IR::Value source = inst->GetArg(0);
-+        if (source.IsImmediate() || source.GetInst()->GetOpcode() != IR::Opcode::ZeroExtendWordToLong) {
++        if (source.IsImmediate() || (source.GetInst()->GetOpcode() != IR::Opcode::ZeroExtendWordToLong && source.GetInst()->GetOpcode() != IR::Opcode::A64ReadMemory64)) {
 +            code.movq(result, result);
 +        }
          ctx.reg_alloc.DefineValue(inst, result);
      }
  }
+diff --git a/src/dynarmic/backend/x64/emit_x64_floating_point.cpp b/src/dynarmic/backend/x64/emit_x64_floating_point.cpp
+index 182c887..eadf0a5 100644
+--- a/src/dynarmic/backend/x64/emit_x64_floating_point.cpp
++++ b/src/dynarmic/backend/x64/emit_x64_floating_point.cpp
+@@ -297,8 +297,10 @@ void FPTwoOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn) {
+     ctx.reg_alloc.DefineValue(inst, result);
+ }
+ 
++using VexFunction = void (Xbyak::CodeGenerator::*)(const Xbyak::Xmm&, const Xbyak::Operand&, const Xbyak::Operand&);
++
+ template<size_t fsize, typename Function>
+-void FPThreeOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn) {
++void FPThreeOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn, VexFunction vex = nullptr) {
+     using FPT = mcl::unsigned_integer_of_size<fsize>;
+ 
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+@@ -328,11 +330,15 @@ void FPThreeOp(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, Function fn)
+ 
+     SharedLabel end = GenSharedLabel(), nan = GenSharedLabel();
+ 
+-    code.movaps(result, op1);
+-    if constexpr (std::is_member_function_pointer_v<Function>) {
+-        (code.*fn)(result, op2);
++    if (vex && code.HasHostFeature(HostFeature::AVX)) {
++        (code.*vex)(result, op1, op2);
+     } else {
+-        fn(result, op2);
++        code.movaps(result, op1);
++        if constexpr (std::is_member_function_pointer_v<Function>) {
++            (code.*fn)(result, op2);
++        } else {
++            fn(result, op2);
++        }
+     }
+     FCODE(ucomis)(result, result);
+     code.jp(*nan, code.T_NEAR);
+@@ -409,19 +415,19 @@ void EmitX64::EmitFPNeg64(EmitContext& ctx, IR::Inst* inst) {
+ }
+ 
+ void EmitX64::EmitFPAdd32(EmitContext& ctx, IR::Inst* inst) {
+-    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::addss);
++    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::addss, &Xbyak::CodeGenerator::vaddss);
+ }
+ 
+ void EmitX64::EmitFPAdd64(EmitContext& ctx, IR::Inst* inst) {
+-    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::addsd);
++    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::addsd, &Xbyak::CodeGenerator::vaddsd);
+ }
+ 
+ void EmitX64::EmitFPDiv32(EmitContext& ctx, IR::Inst* inst) {
+-    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::divss);
++    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::divss, &Xbyak::CodeGenerator::vdivss);
+ }
+ 
+ void EmitX64::EmitFPDiv64(EmitContext& ctx, IR::Inst* inst) {
+-    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::divsd);
++    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::divsd, &Xbyak::CodeGenerator::vdivsd);
+ }
+ 
+ template<size_t fsize, bool is_max>
+@@ -617,11 +623,11 @@ void EmitX64::EmitFPMinNumeric64(EmitContext& ctx, IR::Inst* inst) {
+ }
+ 
+ void EmitX64::EmitFPMul32(EmitContext& ctx, IR::Inst* inst) {
+-    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::mulss);
++    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::mulss, &Xbyak::CodeGenerator::vmulss);
+ }
+ 
+ void EmitX64::EmitFPMul64(EmitContext& ctx, IR::Inst* inst) {
+-    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::mulsd);
++    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::mulsd, &Xbyak::CodeGenerator::vmulsd);
+ }
+ 
+ template<size_t fsize, bool negate_product>
+@@ -1421,11 +1427,11 @@ void EmitX64::EmitFPSqrt64(EmitContext& ctx, IR::Inst* inst) {
+ }
+ 
+ void EmitX64::EmitFPSub32(EmitContext& ctx, IR::Inst* inst) {
+-    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::subss);
++    FPThreeOp<32>(code, ctx, inst, &Xbyak::CodeGenerator::subss, &Xbyak::CodeGenerator::vsubss);
+ }
+ 
+ void EmitX64::EmitFPSub64(EmitContext& ctx, IR::Inst* inst) {
+-    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::subsd);
++    FPThreeOp<64>(code, ctx, inst, &Xbyak::CodeGenerator::subsd, &Xbyak::CodeGenerator::vsubsd);
+ }
+ 
+ static Xbyak::Reg64 SetFpscrNzcvFromFlags(BlockOfCode& code, EmitContext& ctx) {
+@@ -1455,16 +1461,38 @@ static Xbyak::Reg64 SetFpscrNzcvFromFlags(BlockOfCode& code, EmitContext& ctx) {
+     return nzcv;
+ }
+ 
++// Conditions that one jump can only test after comparing the other way round.
++static bool SwapsComparison(IR::Cond cond) {
++    switch (cond) {
++    case IR::Cond::MI:
++    case IR::Cond::PL:
++    case IR::Cond::CS:
++    case IR::Cond::CC:
++    case IR::Cond::HI:
++    case IR::Cond::LS:
++        return true;
++    default:
++        return false;
++    }
++}
++
+ void EmitX64::EmitFPCompare32(EmitContext& ctx, IR::Inst* inst) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+     const Xbyak::Xmm reg_a = ctx.reg_alloc.UseXmm(args[0]);
+     const Xbyak::Xmm reg_b = ctx.reg_alloc.UseXmm(args[1]);
+     const bool exc_on_qnan = args[2].GetImmediateU1();
+ 
++    const bool swapped = ctx.exit_cond && SwapsComparison(*ctx.exit_cond);
++    const Xbyak::Xmm first = swapped ? reg_b : reg_a, second = swapped ? reg_a : reg_b;
++
+     if (exc_on_qnan) {
+-        code.comiss(reg_a, reg_b);
++        code.comiss(first, second);
+     } else {
+-        code.ucomiss(reg_a, reg_b);
++        code.ucomiss(first, second);
++    }
++    if (ctx.exit_cond) {
++        ctx.exit_flags = swapped ? EmitContext::ExitFlags::FloatSwapped : EmitContext::ExitFlags::Float;
++        return;
+     }
+ 
+     const Xbyak::Reg64 nzcv = SetFpscrNzcvFromFlags(code, ctx);
+@@ -1477,10 +1505,17 @@ void EmitX64::EmitFPCompare64(EmitContext& ctx, IR::Inst* inst) {
+     const Xbyak::Xmm reg_b = ctx.reg_alloc.UseXmm(args[1]);
+     const bool exc_on_qnan = args[2].GetImmediateU1();
+ 
++    const bool swapped = ctx.exit_cond && SwapsComparison(*ctx.exit_cond);
++    const Xbyak::Xmm first = swapped ? reg_b : reg_a, second = swapped ? reg_a : reg_b;
++
+     if (exc_on_qnan) {
+-        code.comisd(reg_a, reg_b);
++        code.comisd(first, second);
+     } else {
+-        code.ucomisd(reg_a, reg_b);
++        code.ucomisd(first, second);
++    }
++    if (ctx.exit_cond) {
++        ctx.exit_flags = swapped ? EmitContext::ExitFlags::FloatSwapped : EmitContext::ExitFlags::Float;
++        return;
+     }
+ 
+     const Xbyak::Reg64 nzcv = SetFpscrNzcvFromFlags(code, ctx);
 diff --git a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
 index 272b896..8462b21 100644
 --- a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
@@ -1935,7 +3398,7 @@ index c99980d..4371878 100644
              code.xor_(Xbyak::Reg32{value_idx}, Xbyak::Reg32{value_idx});
          } else {
 diff --git a/src/dynarmic/backend/x64/emit_x64_vector.cpp b/src/dynarmic/backend/x64/emit_x64_vector.cpp
-index 0018237..c251687 100644
+index 0018237..917e39a 100644
 --- a/src/dynarmic/backend/x64/emit_x64_vector.cpp
 +++ b/src/dynarmic/backend/x64/emit_x64_vector.cpp
 @@ -234,7 +234,11 @@ void EmitX64::EmitVectorGetElement32(EmitContext& ctx, IR::Inst* inst) {
@@ -1945,30 +3408,87 @@ index 0018237..c251687 100644
 -    // TODO: DefineValue directly on Argument for index == 0
 +    if (index == 0) {
 +        // Scalar floating point keeps its values in vector registers.
-+        ctx.reg_alloc.DefineValue(inst, ctx.reg_alloc.UseScratchXmm(args[0]));
++        ctx.reg_alloc.DefineValue(inst, args[0]);
 +        return;
 +    }
  
      const Xbyak::Reg32 dest = ctx.reg_alloc.ScratchGpr().cvt32();
  
-@@ -256,11 +260,7 @@ void EmitX64::EmitVectorGetElement64(EmitContext& ctx, IR::Inst* inst) {
+@@ -256,11 +260,16 @@ void EmitX64::EmitVectorGetElement64(EmitContext& ctx, IR::Inst* inst) {
      const u8 index = args[1].GetImmediateU8();
  
      if (index == 0) {
 -        // TODO: DefineValue directly on Argument for index == 0
 -        const Xbyak::Reg64 dest = ctx.reg_alloc.ScratchGpr().cvt64();
--        const Xbyak::Xmm source = ctx.reg_alloc.UseXmm(args[0]);
++        ctx.reg_alloc.DefineValue(inst, args[0]);
++        return;
++    }
++
++    if (code.HasHostFeature(HostFeature::AVX)) {
++        // It often stays a vector. The upper half is clear.
+         const Xbyak::Xmm source = ctx.reg_alloc.UseXmm(args[0]);
 -        code.movq(dest, source);
 -        ctx.reg_alloc.DefineValue(inst, dest);
-+        ctx.reg_alloc.DefineValue(inst, ctx.reg_alloc.UseScratchXmm(args[0]));
++        const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm();
++        code.vpsrldq(result, source, 8);
++        ctx.reg_alloc.DefineValue(inst, result);
          return;
      }
  
 diff --git a/src/dynarmic/backend/x64/reg_alloc.cpp b/src/dynarmic/backend/x64/reg_alloc.cpp
-index 61a3a6c..5f645d6 100644
+index 61a3a6c..f4c6cbb 100644
 --- a/src/dynarmic/backend/x64/reg_alloc.cpp
 +++ b/src/dynarmic/backend/x64/reg_alloc.cpp
-@@ -408,6 +408,14 @@ HostLoc RegAlloc::UseScratchImpl(IR::Value use_value, const std::vector<HostLoc>
+@@ -17,6 +17,7 @@
+ #include "dynarmic/backend/x64/abi.h"
+ #include "dynarmic/backend/x64/stack_layout.h"
+ #include "dynarmic/backend/x64/verbose_debugging_output.h"
++#include "dynarmic/ir/opcodes.h"
+ 
+ namespace Dynarmic::Backend::X64 {
+ 
+@@ -259,12 +260,16 @@ RegAlloc::RegAlloc(BlockOfCode& code, std::vector<HostLoc> gpr_order, std::vecto
+         , hostloc_info(NonSpillHostLocCount + SpillCount)
+         , code(code) {}
+ 
+-RegAlloc::ArgumentInfo RegAlloc::GetArgumentInfo(IR::Inst* inst) {
++RegAlloc::ArgumentInfo RegAlloc::GetArgumentInfo(IR::Inst* inst, bool only_in_flags) {
+     ArgumentInfo ret = {Argument{*this}, Argument{*this}, Argument{*this}, Argument{*this}};
+     for (size_t i = 0; i < inst->NumArgs(); i++) {
+         const IR::Value arg = inst->GetArg(i);
+         ret[i].value = arg;
+-        if (!arg.IsImmediate() && !IsValuelessType(arg.GetType())) {
++        if (only_in_flags && arg.GetType() == IR::Type::NZCVFlags) {
++            continue;
++        }
++        // An address is calculated by the access that uses it.
++        if (!arg.IsImmediate() && !IsValuelessType(arg.GetType()) && arg.GetInst()->GetOpcode() != IR::Opcode::A64Address) {
+             ASSERT_MSG(ValueLocation(arg.GetInst()), "argument must already been defined");
+             LocInfo(*ValueLocation(arg.GetInst())).AddArgReference();
+         }
+@@ -272,8 +277,8 @@ RegAlloc::ArgumentInfo RegAlloc::GetArgumentInfo(IR::Inst* inst) {
+     return ret;
+ }
+ 
+-void RegAlloc::RegisterPseudoOperation(IR::Inst* inst) {
+-    ASSERT(IsValueLive(inst) || !inst->HasUses());
++void RegAlloc::RegisterPseudoOperation(IR::Inst* inst, bool only_in_flags) {
++    ASSERT(only_in_flags || IsValueLive(inst) || !inst->HasUses());
+ 
+     for (size_t i = 0; i < inst->NumArgs(); i++) {
+         const IR::Value arg = inst->GetArg(i);
+@@ -290,6 +295,10 @@ bool RegAlloc::IsValueLive(IR::Inst* inst) const {
+     return !!ValueLocation(inst);
+ }
+ 
++HostLoc RegAlloc::LocationOf(const Argument& arg) const {
++    return *ValueLocation(arg.value.GetInst());
++}
++
+ Xbyak::Reg64 RegAlloc::UseGpr(Argument& arg) {
+     ASSERT(!arg.allocated);
+     arg.allocated = true;
+@@ -408,6 +417,14 @@ HostLoc RegAlloc::UseScratchImpl(IR::Value use_value, const std::vector<HostLoc>
      const bool can_use_current_location = std::find(desired_locations.begin(), desired_locations.end(), current_location) != desired_locations.end();
      if (can_use_current_location && !LocInfo(current_location).IsLocked()) {
          if (!LocInfo(current_location).IsLastUse()) {
@@ -1983,7 +3503,7 @@ index 61a3a6c..5f645d6 100644
              MoveOutOfTheWay(current_location);
          } else {
              LocInfo(current_location).SetLastUse();
-@@ -575,7 +583,7 @@ HostLoc RegAlloc::LoadImmediate(IR::Value imm, HostLoc host_loc) {
+@@ -575,7 +592,7 @@ HostLoc RegAlloc::LoadImmediate(IR::Value imm, HostLoc host_loc) {
      if (HostLocIsGPR(host_loc)) {
          const Xbyak::Reg64 reg = HostLocToReg64(host_loc);
          const u64 imm_value = imm.GetImmediateAsU64();
@@ -1993,19 +3513,45 @@ index 61a3a6c..5f645d6 100644
          } else {
              code.mov(reg, imm_value);
 diff --git a/src/dynarmic/backend/x64/reg_alloc.h b/src/dynarmic/backend/x64/reg_alloc.h
-index 19debf5..ebe3efe 100644
+index 19debf5..6d8dfa6 100644
 --- a/src/dynarmic/backend/x64/reg_alloc.h
 +++ b/src/dynarmic/backend/x64/reg_alloc.h
-@@ -109,6 +109,9 @@ public:
+@@ -109,9 +109,16 @@ public:
  
      explicit RegAlloc(BlockOfCode& code, std::vector<HostLoc> gpr_order, std::vector<HostLoc> xmm_order);
  
+-    ArgumentInfo GetArgumentInfo(IR::Inst* inst);
+-    void RegisterPseudoOperation(IR::Inst* inst);
 +    /// The flags of the host are still needed: allocating must not change them.
 +    bool keep_flags = false;
 +
-     ArgumentInfo GetArgumentInfo(IR::Inst* inst);
-     void RegisterPseudoOperation(IR::Inst* inst);
++    /// If only_in_flags, an argument that is the flags has no other place than those of the host.
++    ArgumentInfo GetArgumentInfo(IR::Inst* inst, bool only_in_flags = false);
++    /// If only_in_flags, the operation has left its result in the flags of the host.
++    void RegisterPseudoOperation(IR::Inst* inst, bool only_in_flags = false);
      bool IsValueLive(IR::Inst* inst) const;
++    /// Where this value is right now. Emits nothing.
++    HostLoc LocationOf(const Argument& arg) const;
+ 
+     Xbyak::Reg64 UseGpr(Argument& arg);
+     Xbyak::Xmm UseXmm(Argument& arg);
+@@ -149,6 +156,8 @@ public:
+ 
+     void EmitVerboseDebuggingOutput();
+ 
++    Xbyak::Address SpillToOpArg(HostLoc loc);
++
+ private:
+     friend struct Argument;
+ 
+@@ -182,7 +191,6 @@ private:
+     void EmitMove(size_t bit_width, HostLoc to, HostLoc from);
+     void EmitExchange(HostLoc a, HostLoc b);
+ 
+-    Xbyak::Address SpillToOpArg(HostLoc loc);
+ };
+ 
+ }  // namespace Dynarmic::Backend::X64
 diff --git a/src/dynarmic/frontend/A64/a64_ir_emitter.cpp b/src/dynarmic/frontend/A64/a64_ir_emitter.cpp
 index 3f5a70b..af0d876 100644
 --- a/src/dynarmic/frontend/A64/a64_ir_emitter.cpp
@@ -2177,6 +3723,170 @@ index 23f8b71..2e51597 100644
  
  // Data Processing - FP and SIMD - Floating point data processing
  INST(FMOV_float,             "FMOV (register)",                           "00011110yy100000010000nnnnnddddd")
+diff --git a/src/dynarmic/frontend/A64/translate/a64_translate.cpp b/src/dynarmic/frontend/A64/translate/a64_translate.cpp
+index 05996ae..d0ad59a 100644
+--- a/src/dynarmic/frontend/A64/translate/a64_translate.cpp
++++ b/src/dynarmic/frontend/A64/translate/a64_translate.cpp
+@@ -5,14 +5,103 @@
+ 
+ #include "dynarmic/frontend/A64/translate/a64_translate.h"
+ 
++#include <optional>
++
++#include <boost/variant/get.hpp>
++
+ #include "dynarmic/frontend/A64/a64_location_descriptor.h"
+ #include "dynarmic/frontend/A64/decoder/a64.h"
+ #include "dynarmic/frontend/A64/translate/impl/impl.h"
+ #include "dynarmic/ir/basic_block.h"
++#include "dynarmic/ir/opcodes.h"
+ #include "dynarmic/ir/terminal.h"
+ 
+ namespace Dynarmic::A64 {
+ 
++namespace {
++
++// How far a block goes on behind a conditional branch. The way it expects is part of
++// the block, the other one leaves it. So values stay in registers of the host.
++constexpr size_t most_instructions = 128;
++constexpr size_t most_exits = 16;
++
++/// Where the block goes on, if it does. Turns the terminal into an exit.
++std::optional<LocationDescriptor> GoOn(IR::Block& block, TranslatorVisitor& visitor, size_t instructions, size_t exits) {
++    const LocationDescriptor start{block.Location()};
++    const LocationDescriptor next = visitor.ir.current_location->AdvancePC(4);
++    const IR::Terminal terminal = block.GetTerminal();
++
++    const auto linked = [](const IR::Terminal& t) -> std::optional<LocationDescriptor> {
++        const auto* link = boost::get<IR::Term::LinkBlock>(&t);
++        return link ? std::optional{LocationDescriptor{link->next}} : std::nullopt;
++    };
++    // Another round has to fit completely. The end of a page may be the end of the code.
++    const auto fits = [&](const LocationDescriptor& to) {
++        if (to == start) {
++            const size_t round = (next.PC() - start.PC()) / 4;
++            return instructions + round <= most_instructions && exits < most_exits;
++        }
++        return to == next && instructions < most_instructions && exits < most_exits && next.PC() % 4096 != 0;
++    };
++    const auto choose = [&](const std::optional<LocationDescriptor>& a, const std::optional<LocationDescriptor>& b) -> int {
++        if (!a || !b || *a == *b) return -1;
++        if (*a == start || *b == start) return *a == start ? (fits(*a) ? 0 : -1) : (fits(*b) ? 1 : -1);
++        // A loop that begins behind the start gets a block of its own.
++        const auto inside = [&](const LocationDescriptor& l) { return l.PC() > start.PC() && l.PC() < next.PC(); };
++        if (inside(*a) || inside(*b)) return -1;
++        return *a == next && fits(*a) ? 0 : *b == next && fits(*b) ? 1 : -1;
++    };
++
++    if (const auto direct = linked(terminal)) {
++        if (*direct == start && fits(*direct)) {
++            block.ClearTerminal();
++            return direct;
++        }
++        return std::nullopt;
++    }
++    if (const auto* branch = boost::get<IR::Term::If>(&terminal)) {
++        const auto then_ = linked(branch->then_), else_ = linked(branch->else_);
++        const int stay = branch->if_ == IR::Cond::AL || branch->if_ == IR::Cond::NV ? -1 : choose(then_, else_);
++        if (stay < 0) return std::nullopt;
++        const IR::Cond leave = stay ? branch->if_ : static_cast<IR::Cond>(static_cast<size_t>(branch->if_) ^ 1);
++        block.AppendNewInst(IR::Opcode::A64ExitIf, {IR::Value{leave}, IR::Value{(stay ? then_ : else_)->UniqueHash()}});
++        block.ClearTerminal();
++        return stay ? else_ : then_;
++    }
++    if (const auto* branch = boost::get<IR::Term::CheckBit>(&terminal)) {
++        const auto then_ = linked(branch->then_), else_ = linked(branch->else_);
++        const int stay = choose(then_, else_);
++        IR::Inst& check = block.back();
++        if (stay < 0 || check.GetOpcode() != IR::Opcode::A64SetCheckBit || check.GetArg(0).IsImmediate()) return std::nullopt;
++        const IR::Inst* bit = check.GetArg(0).GetInst();
++        const IR::Value leave{(stay ? then_ : else_)->UniqueHash()};
++        const auto exit = [&](IR::Opcode op, std::initializer_list<IR::Value> args) {
++            block.AppendNewInst(op, args);
++            check.Invalidate();
++        };
++        // Leave if the bit is set, or if it is not.
++        const IR::Value set{stay != 0};
++        switch (bit->GetOpcode()) {
++        case IR::Opcode::IsZero32:
++            exit(IR::Opcode::A64ExitIfZero32, {bit->GetArg(0), set, leave});
++            break;
++        case IR::Opcode::IsZero64:
++            exit(IR::Opcode::A64ExitIfZero64, {bit->GetArg(0), set, leave});
++            break;
++        case IR::Opcode::TestBit:
++            exit(IR::Opcode::A64ExitIfBit, {bit->GetArg(0), bit->GetArg(1), set, leave});
++            break;
++        default:
++            return std::nullopt;
++        }
++        block.ClearTerminal();
++        return stay ? else_ : then_;
++    }
++    return std::nullopt;
++}
++
++}  // namespace
++
+ IR::Block Translate(LocationDescriptor descriptor, MemoryReadCodeFuncType memory_read_code, TranslationOptions options) {
+     const bool single_step = descriptor.SingleStepping();
+ 
+@@ -20,21 +109,44 @@ IR::Block Translate(LocationDescriptor descriptor, MemoryReadCodeFuncType memory
+     TranslatorVisitor visitor{block, descriptor, std::move(options)};
+ 
+     bool should_continue = true;
++    size_t exits = 0;
++    LocationDescriptor end = descriptor;
+     do {
+         const u64 pc = visitor.ir.current_location->PC();
+ 
+         if (const auto instruction = memory_read_code(pc)) {
+-            if (auto decoder = Decode<TranslatorVisitor>(*instruction)) {
++            auto decoder = Decode<TranslatorVisitor>(*instruction);
++            if (!decoder && exits) {
++                // Perhaps data, which the branch before goes around.
++                visitor.ir.SetTerm(IR::Term::LinkBlock{*visitor.ir.current_location});
++                break;
++            }
++            if (decoder) {
+                 should_continue = decoder->get().call(visitor, *instruction);
+             } else {
+                 should_continue = visitor.InterpretThisInstruction();
+             }
++        } else if (exits) {
++            visitor.ir.SetTerm(IR::Term::LinkBlock{*visitor.ir.current_location});
++            break;
+         } else {
+             should_continue = visitor.RaiseException(Exception::NoExecuteFault);
+         }
+ 
+-        visitor.ir.current_location = visitor.ir.current_location->AdvancePC(4);
+         block.CycleCount()++;
++        const LocationDescriptor next = visitor.ir.current_location->AdvancePC(4);
++        if (next.PC() > end.PC()) {
++            end = next;
++        }
++        if (!should_continue && !single_step) {
++            if (const auto on = GoOn(block, visitor, block.CycleCount(), exits)) {
++                exits++;
++                should_continue = true;
++                visitor.ir.current_location = *on;
++                continue;
++            }
++        }
++        visitor.ir.current_location = next;
+     } while (should_continue && !single_step);
+ 
+     if (single_step && should_continue) {
+@@ -43,7 +155,7 @@ IR::Block Translate(LocationDescriptor descriptor, MemoryReadCodeFuncType memory
+ 
+     ASSERT_MSG(block.HasTerminal(), "Terminal has not been set");
+ 
+-    block.SetEndLocation(*visitor.ir.current_location);
++    block.SetEndLocation(end);
+ 
+     return block;
+ }
 diff --git a/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp b/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp
 index 3484a1e..f68d43a 100644
 --- a/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp
@@ -2553,10 +4263,21 @@ index a150da8..28fc49f 100644
      void SetRegisters(const std::array<std::uint64_t, 31>& value);
  
 diff --git a/src/dynarmic/interface/A64/config.h b/src/dynarmic/interface/A64/config.h
-index c8ed623..ea4869d 100644
+index c8ed623..560fc4f 100644
 --- a/src/dynarmic/interface/A64/config.h
 +++ b/src/dynarmic/interface/A64/config.h
-@@ -135,7 +135,51 @@ struct UserCallbacks {
+@@ -121,6 +121,10 @@ struct UserCallbacks {
+     // This callback is called whenever a SVC instruction is executed.
+     virtual void CallSVC(std::uint32_t swi) = 0;
+ 
++    /// There is no code at pc, but perhaps a function of the host. All registers are
++    /// complete. Goes on at the PC that is set afterwards. May call Jit::Run.
++    virtual void NativeCall(VAddr /*pc*/) {}
++
+     virtual void ExceptionRaised(VAddr pc, Exception exception) = 0;
+     virtual void DataCacheOperationRaised(DataCacheOperation /*op*/, VAddr /*value*/) {}
+     virtual void InstructionCacheOperationRaised(InstructionCacheOperation /*op*/, VAddr /*value*/) {}
+@@ -135,7 +139,53 @@ struct UserCallbacks {
      virtual std::uint64_t GetCNTPCT() = 0;
  };
  
@@ -2602,6 +4323,8 @@ index c8ed623..ea4869d 100644
 +    BlockStore* block_store = nullptr;
 +    /// For tests: translate every block found as well and compare.
 +    bool verify_block_store = false;
++    /// Calls UserCallbacks::NativeCall instead of raising NoExecuteFault.
++    bool native_calls = false;
 +    /// Registers are complete before every access to memory, for Jit::Fault.
 +    bool precise_faults = false;
 +
@@ -2631,7 +4354,7 @@ index f259660..e77c62b 100644
 +
  }  // namespace Dynarmic::IR
 diff --git a/src/dynarmic/ir/basic_block.cpp b/src/dynarmic/ir/basic_block.cpp
-index cc7eb48..b891b3b 100644
+index cc7eb48..2bc0eb3 100644
 --- a/src/dynarmic/ir/basic_block.cpp
 +++ b/src/dynarmic/ir/basic_block.cpp
 @@ -22,7 +22,8 @@
@@ -2644,8 +4367,32 @@ index cc7eb48..b891b3b 100644
  
  Block::~Block() = default;
  
+@@ -108,6 +109,10 @@ void Block::ReplaceTerminal(Terminal term) {
+     terminal = std::move(term);
+ }
+ 
++void Block::ClearTerminal() {
++    terminal = Term::Invalid{};
++}
++
+ bool Block::HasTerminal() const {
+     return terminal.which() != 0;
+ }
+diff --git a/src/dynarmic/ir/basic_block.h b/src/dynarmic/ir/basic_block.h
+index 18d7fad..5c89ac3 100644
+--- a/src/dynarmic/ir/basic_block.h
++++ b/src/dynarmic/ir/basic_block.h
+@@ -131,6 +131,8 @@ public:
+     void SetTerminal(Terminal term);
+     /// Replaces the terminal instruction for this basic block.
+     void ReplaceTerminal(Terminal term);
++    /// Takes the terminal instruction away, more instructions follow.
++    void ClearTerminal();
+     /// Determines whether or not this basic block has a terminal instruction.
+     bool HasTerminal() const;
+ 
 diff --git a/src/dynarmic/ir/microinstruction.cpp b/src/dynarmic/ir/microinstruction.cpp
-index 50af036..5dcd259 100644
+index 50af036..89cf564 100644
 --- a/src/dynarmic/ir/microinstruction.cpp
 +++ b/src/dynarmic/ir/microinstruction.cpp
 @@ -129,6 +129,9 @@ bool Inst::IsExclusiveMemoryWrite() const {
@@ -2658,7 +4405,57 @@ index 50af036..5dcd259 100644
          return true;
  
      default:
-@@ -556,6 +559,7 @@ bool Inst::MayHaveSideEffects() const {
+@@ -230,6 +233,8 @@ bool Inst::WritesToCoreRegister() const {
+     case Opcode::A64SetS:
+     case Opcode::A64SetD:
+     case Opcode::A64SetQ:
++    case Opcode::A64SetScalar32:
++    case Opcode::A64SetScalar64:
+     case Opcode::A64SetSP:
+     case Opcode::A64SetPC:
+         return true;
+@@ -536,6 +541,31 @@ bool Inst::IsCoprocessorInstruction() const {
+     }
+ }
+ 
++bool Inst::IsExit() const {
++    return op == Opcode::A64ExitIf
++        || op == Opcode::A64ExitIfNZCV
++        || op == Opcode::A64ExitIfZero32
++        || op == Opcode::A64ExitIfZero64
++        || op == Opcode::A64ExitIfBit;
++}
++
++bool Inst::IsLeave() const {
++    switch (op) {
++    case Opcode::A64LeaveW:
++    case Opcode::A64LeaveX:
++    case Opcode::A64LeaveSP:
++    case Opcode::A64LeaveS:
++    case Opcode::A64LeaveD:
++    case Opcode::A64LeaveQ:
++    case Opcode::A64LeaveScalar32:
++    case Opcode::A64LeaveScalar64:
++    case Opcode::A64LeaveNZCV:
++        return true;
++    default:
++        return false;
++    }
++}
++
+ bool Inst::IsSetCheckBitOperation() const {
+     return op == Opcode::A32SetCheckBit
+         || op == Opcode::A64SetCheckBit;
+@@ -547,6 +577,8 @@ bool Inst::MayHaveSideEffects() const {
+         || op == Opcode::A64DataCacheOperationRaised
+         || op == Opcode::A64InstructionCacheOperationRaised
+         || IsSetCheckBitOperation()
++        || IsExit()
++        || IsLeave()
+         || IsBarrier()
+         || CausesCPUException()
+         || WritesToCoreRegister()
+@@ -556,6 +588,7 @@ bool Inst::MayHaveSideEffects() const {
          || WritesToFPSR()
          || AltersExclusiveState()
          || IsMemoryWrite()
@@ -2666,11 +4463,54 @@ index 50af036..5dcd259 100644
          || IsCoprocessorInstruction();
  }
  
+diff --git a/src/dynarmic/ir/microinstruction.h b/src/dynarmic/ir/microinstruction.h
+index 26b6b89..dafe985 100644
+--- a/src/dynarmic/ir/microinstruction.h
++++ b/src/dynarmic/ir/microinstruction.h
+@@ -105,6 +105,12 @@ public:
+     /// Determines whether or not this instruction is a SetCheckBit operation.
+     bool IsSetCheckBitOperation() const;
+ 
++    /// Determines whether or not this instruction may leave the block before its end.
++    bool IsExit() const;
++
++    /// Determines whether or not this instruction is what the exit before it still has to write.
++    bool IsLeave() const;
++
+     /// Determines whether or not this instruction may have side-effects.
+     bool MayHaveSideEffects() const;
+ 
 diff --git a/src/dynarmic/ir/opcodes.inc b/src/dynarmic/ir/opcodes.inc
-index dd060e0..e60c89c 100644
+index dd060e0..806ad65 100644
 --- a/src/dynarmic/ir/opcodes.inc
 +++ b/src/dynarmic/ir/opcodes.inc
-@@ -69,7 +69,7 @@ A64OPC(ExceptionRaised,                                     Void,           U64,
+@@ -43,6 +43,25 @@ A32OPC(SetFpscrNZCV,                                        Void,           NZCV
+ 
+ // A64 Context getters/setters
+ A64OPC(SetCheckBit,                                         Void,           U1                                                              )
++A64OPC(ExitIf,                                              Void,           Cond,           U64                                             )
++A64OPC(ExitIfNZCV,                                          Void,           Cond,           U64,            NZCV                            )
++A64OPC(LeaveW,                                              Void,           A64Reg,         U32                                             )
++A64OPC(LeaveX,                                              Void,           A64Reg,         U64                                             )
++A64OPC(LeaveSP,                                             Void,           U64                                                             )
++A64OPC(LeaveS,                                              Void,           A64Vec,         U128                                            )
++A64OPC(LeaveD,                                              Void,           A64Vec,         U128                                            )
++A64OPC(LeaveQ,                                              Void,           A64Vec,         U128                                            )
++A64OPC(LeaveScalar32,                                       Void,           A64Vec,         U32                                             )
++A64OPC(LeaveScalar64,                                       Void,           A64Vec,         U64                                             )
++A64OPC(LeaveNZCV,                                           Void,           NZCV                                                            )
++A64OPC(Select32,                                            U32,            Cond,           U32,            U32,            NZCV            )
++A64OPC(Select64,                                            U64,            Cond,           U64,            U64,            NZCV            )
++A64OPC(Address,                                             U64,            U64,            U64,            U8,             U64             )
++A64OPC(SetScalar32,                                         Void,           A64Vec,         U32                                             )
++A64OPC(SetScalar64,                                         Void,           A64Vec,         U64                                             )
++A64OPC(ExitIfZero32,                                        Void,           U32,            U1,             U64                             )
++A64OPC(ExitIfZero64,                                        Void,           U64,            U1,             U64                             )
++A64OPC(ExitIfBit,                                           Void,           U64,            U8,             U1,             U64             )
+ A64OPC(GetCFlag,                                            U1,                                                                             )
+ A64OPC(GetNZCVRaw,                                          U32,                                                                            )
+ A64OPC(SetNZCVRaw,                                          Void,           U32                                                             )
+@@ -69,7 +88,7 @@ A64OPC(ExceptionRaised,                                     Void,           U64,
  A64OPC(DataCacheOperationRaised,                            Void,           U64,            U64,            U64                             )
  A64OPC(InstructionCacheOperationRaised,                     Void,           U64,            U64                                             )
  A64OPC(DataSynchronizationBarrier,                          Void,                                                                           )
@@ -2679,7 +4519,7 @@ index dd060e0..e60c89c 100644
  A64OPC(InstructionSynchronizationBarrier,                   Void,                                                                           )
  A64OPC(GetCNTFRQ,                                           U32,                                                                            )
  A64OPC(GetCNTPCT,                                           U64,                                                                            )
-@@ -756,6 +756,9 @@ A64OPC(ExclusiveWriteMemory8,                               U32,            U64,
+@@ -756,6 +775,9 @@ A64OPC(ExclusiveWriteMemory8,                               U32,            U64,
  A64OPC(ExclusiveWriteMemory16,                              U32,            U64,            U64,            U16,            AccType         )
  A64OPC(ExclusiveWriteMemory32,                              U32,            U64,            U64,            U32,            AccType         )
  A64OPC(ExclusiveWriteMemory64,                              U32,            U64,            U64,            U64,            AccType         )
@@ -2689,33 +4529,450 @@ index dd060e0..e60c89c 100644
  A64OPC(ExclusiveWriteMemory128,                             U32,            U64,            U64,            U128,           AccType         )
  
  // Coprocessor
+diff --git a/src/dynarmic/ir/opt/a64_address_pass.cpp b/src/dynarmic/ir/opt/a64_address_pass.cpp
+new file mode 100644
+index 0000000..9687bcd
+--- /dev/null
++++ b/src/dynarmic/ir/opt/a64_address_pass.cpp
+@@ -0,0 +1,122 @@
++/* This file is part of the dynarmic project.
++ * Copyright (c) 2026 anyOS contributors
++ * SPDX-License-Identifier: 0BSD
++ */
++
++#include <optional>
++#include <utility>
++
++#include "dynarmic/ir/acc_type.h"
++#include "dynarmic/ir/basic_block.h"
++#include "dynarmic/ir/opcodes.h"
++#include "dynarmic/ir/opt/passes.h"
++
++namespace Dynarmic::Optimization {
++
++namespace {
++
++IR::Value Resolve(IR::Value value) {
++    while (value.IsIdentity()) {
++        value = value.GetInst()->GetArg(0);
++    }
++    return value;
++}
++
++const IR::Inst* Producer(const IR::Value& value, IR::Opcode op) {
++    return !value.IsImmediate() && value.GetInst()->GetOpcode() == op ? value.GetInst() : nullptr;
++}
++
++/// value = the returned value + a constant
++std::optional<std::pair<IR::Value, s64>> SplitConstant(const IR::Value& value) {
++    for (const auto op : {IR::Opcode::Add64, IR::Opcode::Sub64}) {
++        const IR::Inst* inst = Producer(value, op);
++        const bool add = op == IR::Opcode::Add64;
++        if (!inst || !inst->GetArg(2).IsImmediate() || inst->GetArg(2).GetU1() == add) {
++            continue;
++        }
++        const IR::Value a = Resolve(inst->GetArg(0)), b = Resolve(inst->GetArg(1));
++        if (b.IsImmediate() && !a.IsImmediate()) {
++            return std::pair{a, static_cast<s64>(add ? b.GetU64() : 0 - b.GetU64())};
++        }
++        if (add && a.IsImmediate() && !b.IsImmediate()) {
++            return std::pair{b, static_cast<s64>(a.GetU64())};
++        }
++    }
++    return std::nullopt;
++}
++
++}  // namespace
++
++// Accesses to memory calculate base + index * scale + constant themselves.
++void A64AddressPass(IR::Block& block) {
++    for (auto inst = block.begin(); inst != block.end(); ++inst) {
++        switch (inst->GetOpcode()) {
++        case IR::Opcode::A64ReadMemory8:
++        case IR::Opcode::A64ReadMemory16:
++        case IR::Opcode::A64ReadMemory32:
++        case IR::Opcode::A64ReadMemory64:
++        case IR::Opcode::A64WriteMemory8:
++        case IR::Opcode::A64WriteMemory16:
++        case IR::Opcode::A64WriteMemory32:
++        case IR::Opcode::A64WriteMemory64:
++            break;
++        case IR::Opcode::A64ReadMemory128:
++        case IR::Opcode::A64WriteMemory128: {
++            const auto type = inst->GetArg(inst->GetOpcode() == IR::Opcode::A64ReadMemory128 ? 2 : 3).GetAccType();
++            if (type == IR::AccType::NORMAL || type == IR::AccType::VEC) {
++                break;
++            }
++            continue;
++        }
++        default:
++            continue;
++        }
++
++        IR::Value base = Resolve(inst->GetArg(1));
++        if (base.IsImmediate()) {
++            continue;
++        }
++        s64 constant = 0;
++        IR::Value index{u64(0)};
++        u8 shift = 0;
++        const auto take_constant = [&](IR::Value& from) {
++            for (int i = 0; i < 4; i++) {
++                const auto split = SplitConstant(from);
++                if (!split) return;
++                const s64 sum = static_cast<s64>(static_cast<u64>(constant) + static_cast<u64>(split->second));
++                if (split->second != static_cast<s32>(split->second) || sum != static_cast<s32>(sum)) return;
++                constant = sum;
++                from = split->first;
++            }
++        };
++        take_constant(base);
++        if (const IR::Inst* sum = Producer(base, IR::Opcode::Add64); sum && sum->GetArg(2).IsImmediate() && !sum->GetArg(2).GetU1()) {
++            IR::Value a = Resolve(sum->GetArg(0)), b = Resolve(sum->GetArg(1));
++            if (!a.IsImmediate() && !b.IsImmediate()) {
++                const auto scaled = [](const IR::Value& v) {
++                    const IR::Inst* s = Producer(v, IR::Opcode::LogicalShiftLeft64);
++                    return s && s->GetArg(1).IsImmediate() && s->GetArg(1).GetU8() <= 3 && !Resolve(s->GetArg(0)).IsImmediate();
++                };
++                if (scaled(a) && !scaled(b)) {
++                    std::swap(a, b);
++                }
++                base = a;
++                index = b;
++                take_constant(base);
++                if (scaled(index)) {
++                    shift = index.GetInst()->GetArg(1).GetU8();
++                    index = Resolve(index.GetInst()->GetArg(0));
++                } else {
++                    take_constant(index);
++                }
++            }
++        }
++        if (constant == 0 && index.IsImmediate()) {
++            continue;
++        }
++        const auto address = block.PrependNewInst(inst, IR::Opcode::A64Address, {base, index, IR::Value{shift}, IR::Value{static_cast<u64>(constant)}});
++        inst->SetArg(1, IR::Value{&*address});
++    }
++}
++
++}  // namespace Dynarmic::Optimization
 diff --git a/src/dynarmic/ir/opt/a64_get_set_elimination_pass.cpp b/src/dynarmic/ir/opt/a64_get_set_elimination_pass.cpp
-index f492015..f92b5c1 100644
+index f492015..d71e0fa 100644
 --- a/src/dynarmic/ir/opt/a64_get_set_elimination_pass.cpp
 +++ b/src/dynarmic/ir/opt/a64_get_set_elimination_pass.cpp
-@@ -15,7 +15,7 @@
+@@ -4,10 +4,12 @@
+  */
+ 
+ #include <array>
++#include <vector>
+ 
+ #include <mcl/stdint.hpp>
+ 
+ #include "dynarmic/frontend/A64/a64_types.h"
++#include "dynarmic/ir/acc_type.h"
+ #include "dynarmic/ir/basic_block.h"
+ #include "dynarmic/ir/opcodes.h"
+ #include "dynarmic/ir/opt/passes.h"
+@@ -15,7 +17,29 @@
  
  namespace Dynarmic::Optimization {
  
 -void A64GetSetElimination(IR::Block& block) {
-+void A64GetSetElimination(IR::Block& block, bool precise_faults) {
++// One instruction of the host does it, nothing changes before a fault.
++static bool IsOrdinaryAccess(const IR::Inst& inst) {
++    switch (inst.GetOpcode()) {
++    case IR::Opcode::A64ReadMemory8:
++    case IR::Opcode::A64ReadMemory16:
++    case IR::Opcode::A64ReadMemory32:
++    case IR::Opcode::A64ReadMemory64:
++    case IR::Opcode::A64WriteMemory8:
++    case IR::Opcode::A64WriteMemory16:
++    case IR::Opcode::A64WriteMemory32:
++    case IR::Opcode::A64WriteMemory64:
++        return true;
++    case IR::Opcode::A64ReadMemory128:
++    case IR::Opcode::A64WriteMemory128: {
++        const auto type = inst.GetArg(inst.GetOpcode() == IR::Opcode::A64ReadMemory128 ? 2 : 3).GetAccType();
++        return type == IR::AccType::NORMAL || type == IR::AccType::VEC;
++    }
++    default:
++        return false;
++    }
++}
++
++void A64GetSetElimination(IR::Block& block, A64Faults faults) {
      using Iterator = IR::Block::iterator;
  
      enum class TrackingType {
-@@ -144,6 +144,13 @@ void A64GetSetElimination(IR::Block& block) {
+@@ -32,28 +56,67 @@ void A64GetSetElimination(IR::Block& block) {
+         IR::Value register_value;
+         TrackingType tracking_type;
+         bool set_instruction_present = false;
++        bool written = false;  // by this block, not only read
+         Iterator last_set_instruction;
++        // Exits before which nothing was written. Not needed if the instruction stays.
++        std::vector<IR::Inst*> leaves;
+     };
+     std::array<RegisterInfo, 31> reg_info;
+     std::array<RegisterInfo, 32> vec_info;
+     RegisterInfo sp_info;
+     RegisterInfo nzcv_info;
+ 
++    const auto resolve = [](IR::Value value) {
++        while (value.IsIdentity()) {
++            value = value.GetInst()->GetArg(0);
++        }
++        return value;
++    };
++
++    // The register is written where the program does it.
++    const auto keep = [](RegisterInfo& info) {
++        for (IR::Inst* leave : info.leaves) {
++            leave->Invalidate();
++        }
++        info.leaves.clear();
++        info.set_instruction_present = false;
++    };
++    const auto forget = [&keep](RegisterInfo& info) {
++        keep(info);
++        info = {};
++    };
++
+     const auto do_set = [&block](RegisterInfo& info, IR::Value value, Iterator set_inst, TrackingType tracking_type) {
+         if (info.set_instruction_present) {
+             info.last_set_instruction->Invalidate();
+             block.Instructions().erase(info.last_set_instruction);
++            info.leaves.clear();
+         }
+ 
+         info.register_value = value;
+         info.tracking_type = tracking_type;
+         info.set_instruction_present = true;
++        info.written = true;
+         info.last_set_instruction = set_inst;
+     };
+ 
+-    const auto do_get = [](RegisterInfo& info, Iterator get_inst, TrackingType tracking_type) {
++    // The vector with a cleared upper half.
++    const auto lower_half = [&block, &resolve](Iterator before, IR::Value vector) {
++        vector = resolve(vector);
++        switch (vector.GetInst()->GetOpcode()) {
++        case IR::Opcode::ZeroExtendLongToQuad:
++        case IR::Opcode::VectorZeroUpper:
++        case IR::Opcode::A64GetD:
++        case IR::Opcode::A64GetS:
++            return vector;
++        default:
++            return IR::Value{&*block.PrependNewInst(before, IR::Opcode::VectorZeroUpper, {vector})};
++        }
++    };
++
++    const auto do_get = [&block, &forget, &lower_half](RegisterInfo& info, Iterator get_inst, TrackingType tracking_type) {
+         const auto do_nothing = [&] {
+-            info = {};
++            forget(info);
+             info.register_value = IR::Value(&*get_inst);
+             info.tracking_type = tracking_type;
+         };
+@@ -67,10 +130,75 @@ void A64GetSetElimination(IR::Block& block) {
+             get_inst->ReplaceUsesWith(info.register_value);
+             return;
+         }
++        // The other size of the same register. Reading the lower half says nothing about the upper one.
++        if (info.tracking_type == TrackingType::X && tracking_type == TrackingType::W) {
++            get_inst->ReplaceUsesWith(IR::Value{&*block.PrependNewInst(get_inst, IR::Opcode::LeastSignificantWord, {info.register_value})});
++            return;
++        }
++        if (info.written && info.tracking_type == TrackingType::W && tracking_type == TrackingType::X) {
++            get_inst->ReplaceUsesWith(IR::Value{&*block.PrependNewInst(get_inst, IR::Opcode::ZeroExtendWordToLong, {info.register_value})});
++            return;
++        }
++
++        // The lower half of a vector.
++        if (tracking_type == TrackingType::D && info.tracking_type == TrackingType::Q) {
++            get_inst->ReplaceUsesWith(lower_half(get_inst, info.register_value));
++            return;
++        }
++        if (info.written && tracking_type == TrackingType::Q && info.tracking_type == TrackingType::D) {
++            get_inst->ReplaceUsesWith(lower_half(get_inst, info.register_value));
++            return;
++        }
+ 
+         do_nothing();
+     };
+ 
++    // Behind an instruction where the program may leave: what is still to be written then.
++    const auto leave_all = [&](Iterator inst) {
++        size_t room = 40;
++        const auto leave = [&](RegisterInfo& info) {
++            if (!info.set_instruction_present) return;
++            const IR::Inst& set = *info.last_set_instruction;
++            const IR::Opcode op = [&] {
++                switch (set.GetOpcode()) {
++                case IR::Opcode::A64SetW:
++                    return IR::Opcode::A64LeaveW;
++                case IR::Opcode::A64SetX:
++                    return IR::Opcode::A64LeaveX;
++                case IR::Opcode::A64SetSP:
++                    return IR::Opcode::A64LeaveSP;
++                case IR::Opcode::A64SetS:
++                    return IR::Opcode::A64LeaveS;
++                case IR::Opcode::A64SetD:
++                    return IR::Opcode::A64LeaveD;
++                case IR::Opcode::A64SetQ:
++                    return IR::Opcode::A64LeaveQ;
++                case IR::Opcode::A64SetScalar32:
++                    return IR::Opcode::A64LeaveScalar32;
++                case IR::Opcode::A64SetScalar64:
++                    return IR::Opcode::A64LeaveScalar64;
++                case IR::Opcode::A64SetNZCV:
++                    return IR::Opcode::A64LeaveNZCV;
++                default:
++                    return IR::Opcode::Void;
++                }
++            }();
++            if (op == IR::Opcode::Void || !room) {
++                keep(info);
++                return;
++            }
++            room--;
++            const auto after = std::next(inst);
++            const auto made = set.NumArgs() == 1 ? block.PrependNewInst(after, op, {set.GetArg(0)})
++                                                 : block.PrependNewInst(after, op, {set.GetArg(0), set.GetArg(1)});
++            info.leaves.push_back(&*made);
++        };
++        for (auto& info : reg_info) leave(info);
++        for (auto& info : vec_info) leave(info);
++        leave(sp_info);
++        leave(nzcv_info);
++    };
++
+     for (auto inst = block.begin(); inst != block.end(); ++inst) {
+         switch (inst->GetOpcode()) {
+         case IR::Opcode::A64GetW: {
+@@ -128,7 +256,78 @@ void A64GetSetElimination(IR::Block& block) {
+         }
+         case IR::Opcode::A64SetQ: {
+             const size_t index = A64::VecNumber(inst->GetArg(0).GetA64VecRef());
+-            do_set(vec_info.at(index), inst->GetArg(1), inst, TrackingType::Q);
++            const IR::Value value = resolve(inst->GetArg(1));
++            // Clearing the rest of the register can wait until it is written.
++            if (!value.IsImmediate() && value.GetInst()->GetOpcode() == IR::Opcode::ZeroExtendLongToQuad) {
++                const IR::Value low = resolve(value.GetInst()->GetArg(0));
++                const bool word = !low.IsImmediate() && low.GetInst()->GetOpcode() == IR::Opcode::ZeroExtendWordToLong;
++                const auto scalar = word ? block.PrependNewInst(inst, IR::Opcode::A64SetScalar32, {inst->GetArg(0), low.GetInst()->GetArg(0)})
++                                         : block.PrependNewInst(inst, IR::Opcode::A64SetScalar64, {inst->GetArg(0), low});
++                inst->Invalidate();
++                block.Instructions().erase(inst);
++                inst = scalar;
++            }
++            do_set(vec_info.at(index), value, inst, TrackingType::Q);
++            break;
++        }
++        case IR::Opcode::VectorZeroExtend8:
++        case IR::Opcode::VectorZeroExtend16:
++        case IR::Opcode::VectorZeroExtend32:
++        case IR::Opcode::VectorSignExtend8:
++        case IR::Opcode::VectorSignExtend16:
++        case IR::Opcode::VectorSignExtend32:
++        case IR::Opcode::VectorBroadcast8:
++        case IR::Opcode::VectorBroadcast16:
++        case IR::Opcode::VectorBroadcast32:
++        case IR::Opcode::VectorBroadcast64: {
++            // They only read the lower half.
++            const IR::Value vector = resolve(inst->GetArg(0));
++            if (!vector.IsImmediate() && vector.GetInst()->GetOpcode() == IR::Opcode::VectorZeroUpper) {
++                inst->SetArg(0, vector.GetInst()->GetArg(0));
++            }
++            break;
++        }
++        case IR::Opcode::VectorGetElement32:
++        case IR::Opcode::VectorGetElement64: {
++            const IR::Value vector = resolve(inst->GetArg(0));
++            if (inst->GetArg(1).GetU8() != 0 || vector.IsImmediate() || vector.GetInst()->GetOpcode() != IR::Opcode::ZeroExtendLongToQuad) {
++                break;
++            }
++            const IR::Value low = resolve(vector.GetInst()->GetArg(0));
++            if (inst->GetOpcode() == IR::Opcode::VectorGetElement64) {
++                inst->ReplaceUsesWith(low);
++            } else if (!low.IsImmediate() && low.GetInst()->GetOpcode() == IR::Opcode::ZeroExtendWordToLong) {
++                inst->ReplaceUsesWith(low.GetInst()->GetArg(0));
++            }
++            break;
++        }
++        case IR::Opcode::A64ExitIf:
++        case IR::Opcode::A64ExitIfZero32:
++        case IR::Opcode::A64ExitIfZero64:
++        case IR::Opcode::A64ExitIfBit: {
++            if (inst->GetOpcode() == IR::Opcode::A64ExitIf) {
++                if (nzcv_info.tracking_type == TrackingType::NZCV && !nzcv_info.register_value.IsEmpty()) {
++                    const auto exit = block.PrependNewInst(inst, IR::Opcode::A64ExitIfNZCV, {inst->GetArg(0), inst->GetArg(1), nzcv_info.register_value});
++                    inst->Invalidate();
++                    block.Instructions().erase(inst);
++                    inst = exit;
++                } else {
++                    keep(nzcv_info);
++                }
++            }
++            // What the program has written so far is only written if it leaves here.
++            leave_all(inst);
++            break;
++        }
++        case IR::Opcode::ConditionalSelect32:
++        case IR::Opcode::ConditionalSelect64: {
++            if (nzcv_info.tracking_type != TrackingType::NZCV || nzcv_info.register_value.IsEmpty()) {
++                keep(nzcv_info);
++                break;
++            }
++            const auto op = inst->GetOpcode() == IR::Opcode::ConditionalSelect32 ? IR::Opcode::A64Select32 : IR::Opcode::A64Select64;
++            const auto select = block.PrependNewInst(inst, op, {inst->GetArg(0), inst->GetArg(1), inst->GetArg(2), nzcv_info.register_value});
++            inst->ReplaceUsesWith(IR::Value{&*select});
+             break;
+         }
+         case IR::Opcode::A64SetSP: {
+@@ -144,18 +343,36 @@ void A64GetSetElimination(IR::Block& block) {
              break;
          }
          default: {
-+            if (precise_faults && inst->IsMemoryReadOrWrite()) {
-+                // If it faults, the registers have to be as the program left them.
-+                for (auto& info : reg_info) info.set_instruction_present = false;
-+                for (auto& info : vec_info) info.set_instruction_present = false;
-+                sp_info.set_instruction_present = false;
-+                nzcv_info.set_instruction_present = false;
+-            if (inst->ReadsFromCPSR() || inst->WritesToCPSR()) {
+-                nzcv_info = {};
++            if (faults == A64Faults::Remembered && IsOrdinaryAccess(*inst)) {
++                leave_all(inst);
++                break;
 +            }
-             if (inst->ReadsFromCPSR() || inst->WritesToCPSR()) {
-                 nzcv_info = {};
++            if (faults != A64Faults::Ignored && inst->IsMemoryReadOrWrite()) {
++                // If it faults, the registers have to be as the program left them.
++                for (auto& info : reg_info) keep(info);
++                for (auto& info : vec_info) keep(info);
++                keep(sp_info);
++                keep(nzcv_info);
++            }
++            if (inst->WritesToCPSR()) {
++                forget(nzcv_info);
++            } else if (inst->ReadsFromCPSR()) {
++                keep(nzcv_info);
              }
+             if (inst->ReadsFromCoreRegister() || inst->WritesToCoreRegister()) {
+-                reg_info = {};
+-                vec_info = {};
+-                sp_info = {};
++                for (auto& info : reg_info) forget(info);
++                for (auto& info : vec_info) forget(info);
++                forget(sp_info);
+             }
+             break;
+         }
+         }
+     }
++
++    for (auto& info : reg_info) keep(info);
++    for (auto& info : vec_info) keep(info);
++    keep(sp_info);
++    keep(nzcv_info);
+ }
+ 
+ }  // namespace Dynarmic::Optimization
 diff --git a/src/dynarmic/ir/opt/constant_propagation_pass.cpp b/src/dynarmic/ir/opt/constant_propagation_pass.cpp
 index 83ed849..27c0953 100644
 --- a/src/dynarmic/ir/opt/constant_propagation_pass.cpp
@@ -2738,15 +4995,25 @@ index 83ed849..27c0953 100644
          }
      }
 diff --git a/src/dynarmic/ir/opt/passes.h b/src/dynarmic/ir/opt/passes.h
-index 703145b..b18d608 100644
+index 703145b..32b4e25 100644
 --- a/src/dynarmic/ir/opt/passes.h
 +++ b/src/dynarmic/ir/opt/passes.h
-@@ -36,7 +36,7 @@ void PolyfillPass(IR::Block& block, const PolyfillOptions& opt);
+@@ -35,8 +35,17 @@ struct A32GetSetEliminationOptions {
+ void PolyfillPass(IR::Block& block, const PolyfillOptions& opt);
  void A32ConstantMemoryReads(IR::Block& block, A32::UserCallbacks* cb);
  void A32GetSetElimination(IR::Block& block, A32GetSetEliminationOptions opt);
++void A64AddressPass(IR::Block& block);
  void A64CallbackConfigPass(IR::Block& block, const A64::UserConfig& conf);
 -void A64GetSetElimination(IR::Block& block);
-+void A64GetSetElimination(IR::Block& block, bool precise_faults = false);
++/// What an access to memory needs that may fault, so that the registers are exact.
++enum class A64Faults {
++    Ignored,
++    /// All registers are written before.
++    Written,
++    /// Ordinary accesses remember what is left to write.
++    Remembered,
++};
++void A64GetSetElimination(IR::Block& block, A64Faults faults = A64Faults::Ignored);
  void A64MergeInterpretBlocksPass(IR::Block& block, A64::UserCallbacks* cb);
  void ConstantPropagation(IR::Block& block);
  void DeadCodeElimination(IR::Block& block);

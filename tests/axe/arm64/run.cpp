@@ -20,8 +20,11 @@
 
 #include "a64.h"
 
-struct Thread { bool ended = false; };
+struct Thread { bool ended = false; uint64_t* fault_pc = nullptr; uint64_t go_on = 0; };
 static std::function<void()> finish;
+
+static void segv(int n, siginfo_t*, void* context);
+static thread_local a64_cpu* faulty;
 
 static void svc(void* user, a64_cpu* cpu, uint32_t) {
     const long n = a64_get(cpu, 8), a = a64_get(cpu, 0), b = a64_get(cpu, 1), c = a64_get(cpu, 2);
@@ -29,6 +32,14 @@ static void svc(void* user, a64_cpu* cpu, uint32_t) {
         a64_set(cpu, 0, write(a, (void*)b, c));
     } else if (n == 113) {
         a64_set(cpu, 0, clock_gettime(a, (timespec*)b));
+    } else if (n == 5001) {
+        // After a fault: its place to *b, go on at a. The page at c is not accessible.
+        auto& thread = *(Thread*)user;
+        thread.go_on = a; thread.fault_pc = (uint64_t*)b; faulty = cpu;
+        struct sigaction action{};
+        action.sa_sigaction = segv; action.sa_flags = SA_SIGINFO;
+        sigaction(SIGSEGV, &action, nullptr);
+        a64_set(cpu, 0, mprotect((void*)c, 4096, PROT_NONE));
     } else if (a) {
         ((Thread*)user)->ended = true;
         a64_stop(cpu);
@@ -47,7 +58,6 @@ static int fetch(void*, uint64_t address, uint32_t* word) {
     return 1;
 }
 
-static a64_cpu* faulty;
 static void segv(int n, siginfo_t*, void* context) {
     auto& ip = ((ucontext_t*)context)->uc_mcontext.gregs[REG_RIP];
     uint64_t at = ip;
@@ -94,6 +104,51 @@ static void faults(a64_cpu* cpu, uint32_t* code) {
     }
     CHECK(a64_run(cpu) == A64_BREAKPOINT && a64_get(cpu, A64_PC) == (uint64_t)(code + 20) && a64_get(cpu, 0) == 9);
     signal(SIGSEGV, SIG_DFL);
+}
+
+// Native functions called without leaving a64_run.
+struct Native { int calls = 0; uint32_t* code; };
+static int native(void* user, a64_cpu* cpu, uint64_t pc) {
+    auto& n = *(Native*)user;
+    CHECK(pc == hidden && a64_get(cpu, A64_PC) == hidden);
+    const uint64_t back = a64_get(cpu, 30), x0 = a64_get(cpu, 0);
+    n.calls++;
+    if (x0 == 100) return 0;
+    if (x0 == 50) a64_stop(cpu);
+    if (x0 % 10 == 3) {
+        // The function calls the guest, which calls a function. Afterwards no translation is left.
+        a64_set(cpu, 0, 7);
+        a64_set(cpu, A64_PC, (uint64_t)(n.code + 16));
+        CHECK(a64_run(cpu) == A64_BREAKPOINT && a64_get(cpu, A64_PC) == (uint64_t)(n.code + 20) && a64_get(cpu, 0) == 9);
+        a64_discard(cpu, 0, SIZE_MAX);
+    }
+    a64_set(cpu, 0, x0 + 1);
+    a64_set(cpu, 30, back);
+    a64_set(cpu, A64_PC, back);
+    return 1;
+}
+
+static void calls(uint32_t* code) {
+    Native n;
+    n.code = code;
+    a64_config c{};
+    c.size = sizeof c; c.user = &n; c.svc = svc; c.fetch = fetch; c.call = native; c.exact_faults = 1;
+    a64_cpu* cpu = a64_create(&c);
+    CHECK(cpu);
+    // 0: blr x2; add x3,x3,x0; cmp x0,x4; b.ne 0; brk #1
+    const uint32_t loop[] = {0xd63f0040, 0x8b000063, 0xeb04001f, 0x54ffffa1, 0xd4200020};
+    // 16: mov x5,x30; blr x2; add x0,x0,#1; mov x30,x5; brk #1
+    const uint32_t inner[] = {0xaa1e03e5, 0xd63f0040, 0x91000400, 0xaa0503fe, 0xd4200020};
+    memcpy(code, loop, sizeof loop);
+    memcpy(code + 16, inner, sizeof inner);
+    a64_set(cpu, 2, hidden); a64_set(cpu, 4, 40); a64_set(cpu, A64_PC, (uint64_t)code);
+    CHECK(a64_run(cpu) == A64_BREAKPOINT && a64_get(cpu, A64_PC) == (uint64_t)(code + 4));
+    CHECK(a64_get(cpu, 0) == 40 && a64_get(cpu, 3) == 820 && n.calls == 44);
+    // Stopping inside the function: a64_run returns behind the call.
+    a64_set(cpu, 4, 200); a64_set(cpu, A64_PC, (uint64_t)code);
+    CHECK(a64_run(cpu) == A64_STOPPED && a64_get(cpu, 0) == 51 && a64_get(cpu, A64_PC) == (uint64_t)(code + 1));
+    CHECK(a64_run(cpu) == A64_NO_CODE && a64_get(cpu, 0) == 100 && a64_get(cpu, A64_PC) == hidden);
+    a64_destroy(cpu);
 }
 
 static void self() {
@@ -157,6 +212,7 @@ static void self() {
     CHECK(w[0] == 1 && w[1] == 2);
     faults(cpu, code + 512);
     a64_destroy(cpu);
+    calls(code + 1024);
     puts("interface ok");
 }
 
@@ -202,6 +258,11 @@ int main(int argc, char** argv) {
         a64_set(cpu, 0, id);
         while (!thread.ended) {
             const int why = a64_run(cpu);
+            if (why == A64_FAULT && thread.fault_pc) {
+                *thread.fault_pc = a64_get(cpu, A64_PC);
+                a64_set(cpu, A64_PC, thread.go_on);
+                continue;
+            }
             if (why != A64_STOPPED) {
                 const unsigned long pc = a64_get(cpu, A64_PC);
                 fprintf(stderr, "stopped (%d) at %lx: %08x\n", why, pc, *(uint32_t*)pc);
