@@ -385,6 +385,10 @@ pub fn sys_set_identity(uid: u32) -> u32 {
     }
 
     let uid16 = uid as u16;
+    // Only the kernel starts programs with this account.
+    if uid16 == crate::task::users::windows_setup::UID && crate::task::users::windows_setup::available() {
+        return u32::MAX;
+    }
 
     // Look up gid from user database
     let gid = crate::task::users::lookup_gid_for_uid(uid16);

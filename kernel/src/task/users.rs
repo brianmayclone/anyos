@@ -5,6 +5,7 @@
 
 mod profile_digest;
 mod provision;
+pub mod windows_setup;
 pub use provision::secret as system_secret;
 pub use provision::{configure, disable, disabled_profile, domain, sync_rights};
 #[cfg(feature = "kunit")]
@@ -350,12 +351,10 @@ pub fn lookup_uid(uid: u16) -> Option<UserEntry> {
     None
 }
 
-/// Look up the primary gid for a given uid. Returns 0 if not found.
+/// Look up the primary gid for a given uid. An unknown account has a group of
+/// its own: group 0 stands for administrators.
 pub fn lookup_gid_for_uid(uid: u16) -> u16 {
-    match lookup_uid(uid) {
-        Some(entry) => entry.gid,
-        None => 0,
-    }
+    lookup_uid(uid).map_or(uid, |entry| entry.gid)
 }
 
 /// Look up a user by username.
@@ -378,6 +377,7 @@ pub fn add_user(
     fullname: &str,
     homedir: &str,
 ) -> bool {
+    if windows_setup::reserved(username, uid, gid) { return false; }
     let Some(_guard) = provision::begin() else { return false; };
     let mut users = USERS.lock();
 
@@ -453,6 +453,7 @@ fn update_password_hash(username: &str, new_hash: &str) -> bool {
 
 /// Add a new group. Returns true on success.
 pub fn add_group(name: &str, gid: u16) -> bool {
+    if windows_setup::reserved(name, gid, gid) { return false; }
     let Some(_guard) = provision::begin() else { return false; };
     let mut groups = GROUPS.lock();
     for group in groups.iter() {
@@ -585,6 +586,11 @@ pub fn get_username(uid: u16, buf: &mut [u8]) -> usize {
             buf[..len].copy_from_slice(&name.as_bytes()[..len]);
             return len;
         }
+    }
+    if uid == windows_setup::UID {
+        let len = windows_setup::NAME.len().min(buf.len());
+        buf[..len].copy_from_slice(&windows_setup::NAME.as_bytes()[..len]);
+        return len;
     }
     0
 }

@@ -101,7 +101,7 @@ static QUEUE: Spinlock<Queue> = Spinlock::new(Queue {
     slots: [None; 8],
 });
 
-fn administrator(uid: u16, gid: u16) -> bool {
+pub(crate) fn administrator(uid: u16, gid: u16) -> bool {
     uid == 0 || gid == 0 || users::is_member(uid, 0)
 }
 
