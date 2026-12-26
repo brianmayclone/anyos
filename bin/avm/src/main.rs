@@ -14,6 +14,7 @@ mod kick_test;
 mod slot_test;
 use libavm::systems;
 mod transfer;
+mod usb_test;
 use avm::{profile, vm::MachineOptions};
 type Result<T> = core::result::Result<T, &'static str>;
 
@@ -129,6 +130,7 @@ fn self_test() -> Result<()> {
                 kick_test::run()?;
                 slot_test::run()?;
                 break_test::run()?;
+                usb_test::run()?;
                 println!("AVM TEST PASS  RAM=42 OUT=42 RDSEED=off HLT");
                 return Ok(());
             }
@@ -354,6 +356,7 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
         cmdline: &cmd,
         ..opts
     };
+    let mut usb = avm::vm::UsbWorker::default();
     loop {
         let mut inst = avm::vm::start_machine(machine).map_err(|e| {
             println!("AVM CAUSE {}", e.message());
@@ -375,7 +378,7 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
             println!("AVM 3D {}", if graphics.is_some() { "on" } else { "unavailable" });
         }
         let crew = avm::vm::Crew::new(inst, debugger.is_some());
-        let result = drive(&crew, &mut screen, debugger.as_mut());
+        let result = drive(&crew, &mut screen, &mut usb, debugger.as_mut());
         let mut inst = crew.finish();
         if let Some(network) = network {
             network.stop()
@@ -404,6 +407,7 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
 fn drive(
     crew: &avm::vm::Crew,
     screen: &mut Option<display::Display>,
+    usb: &mut avm::vm::UsbWorker,
     mut debugger: Option<&mut avm::vm::Debugger>,
 ) -> Result<()> {
     let mut parser = display::Input::default();
@@ -415,6 +419,9 @@ fn drive(
         let inst = &mut *access;
         if n > 0 && !parser.consume(inst, &bytes[..n as usize]) {
             return Ok(());
+        }
+        for (number, lend) in inst.take_lend_wishes() {
+            usb.lend(number, lend);
         }
         if let Some(display) = screen {
             display.receive(inst);
@@ -459,6 +466,7 @@ fn run() -> Result<()> {
         }
         "test" if input.split_whitespace().nth(1) == Some("hoard") => slot_test::hoard(),
         "test" if input.split_whitespace().nth(1) == Some("watched") => break_test::watched(),
+        "test" if input.split_whitespace().nth(1) == Some("usb") => usb_test::run(),
         "test"=>self_test(),
         "linux"=>linux(input),
         "boot"=>boot(input),

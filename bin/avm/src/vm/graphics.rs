@@ -4,13 +4,13 @@
 //! results with it and never wait.
 use super::{
     crew,
+    mailbox::Mailbox,
     virtio::gpu::renderer::{Done, Host, Instance, Job, Order, Renderer},
     VmError, VmInstance,
 };
 use alloc::{format, vec::Vec};
 use anyos_std::{ipc, process};
 use core::{
-    cell::UnsafeCell,
     ptr::read_volatile,
     sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*},
 };
@@ -24,27 +24,7 @@ const STACK: usize = 256 * 1024;
 const LOOK_MS: u32 = 10;
 const REST_MS: u32 = 1000;
 
-struct Mailbox {
-    busy: AtomicBool,
-    content: UnsafeCell<(Vec<Job>, Vec<Done>)>,
-}
-// Only the owner of `busy` reaches the content.
-unsafe impl Sync for Mailbox {}
-
-impl Mailbox {
-    fn open<R>(&self, f: impl FnOnce(&mut Vec<Job>, &mut Vec<Done>) -> R) -> R {
-        while self.busy.compare_exchange_weak(false, true, Acquire, Relaxed).is_err() {
-            process::yield_cpu();
-        }
-        // SAFETY: this thread owns the mailbox, and `f` keeps no reference.
-        let (jobs, done) = unsafe { &mut *self.content.get() };
-        let result = f(jobs, done);
-        self.busy.store(false, Release);
-        result
-    }
-}
-
-static BOX: Mailbox = Mailbox { busy: AtomicBool::new(false), content: UnsafeCell::new((Vec::new(), Vec::new())) };
+static BOX: Mailbox<(Vec<Job>, Vec<Done>)> = Mailbox::new((Vec::new(), Vec::new()));
 static RUNS: AtomicBool = AtomicBool::new(false);
 /// Results wait for the machine.
 static NEWS: AtomicBool = AtomicBool::new(false);
@@ -101,7 +81,7 @@ impl Worker {
         self.0.join();
         close_channel();
         NEWS.store(false, Release);
-        BOX.open(|jobs, done| {
+        BOX.open(|(jobs, done)| {
             jobs.clear();
             done.clear();
         });
@@ -118,7 +98,7 @@ fn wake() {
 
 pub(super) fn send(orders: Vec<Job>) {
     if !orders.is_empty() {
-        BOX.open(|jobs, _| jobs.extend(orders));
+        BOX.open(|(jobs, _)| jobs.extend(orders));
         wake();
     }
 }
@@ -127,7 +107,7 @@ pub(super) fn results() -> Vec<Done> {
     if !NEWS.load(Acquire) {
         return Vec::new();
     }
-    BOX.open(|_, done| {
+    BOX.open(|(_, done)| {
         NEWS.store(false, Release);
         core::mem::take(done)
     })
@@ -138,7 +118,7 @@ fn serve() {
     let events = ipc::evt_chan_subscribe(channel, 0);
     let mut renderer = Renderer::new(Anyos { machine: AvmVm::from_raw_handle(MACHINE.load(Acquire)), channel });
     while RUNS.load(Acquire) {
-        for job in BOX.open(|jobs, _| core::mem::take(jobs)) {
+        for job in BOX.open(|(jobs, _)| core::mem::take(jobs)) {
             let done = renderer.carry_out(job);
             tell(done);
         }
@@ -157,7 +137,7 @@ fn tell(results: impl IntoIterator<Item = Done>) {
     if results.is_empty() {
         return;
     }
-    BOX.open(|_, done| {
+    BOX.open(|(_, done)| {
         done.extend(results);
         NEWS.store(true, Release);
     });

@@ -128,7 +128,7 @@ impl Input {
                         inst.press_power_button();
                         continue;
                     }
-                    0xff | 0xfe | 0xfd | 0xfc | libavm::DISPLAY_SIZE => {}
+                    0xff | 0xfe | 0xfd | 0xfc | libavm::DISPLAY_SIZE | libavm::USB_LEND | libavm::USB_BACK => {}
                     _ => {
                         inst.console_input(&[b]);
                         continue;
@@ -142,6 +142,10 @@ impl Input {
                 self.len = 0;
             } else if self.pending[0] == 0xfc && self.len == 5 {
                 inst.select_pad(u32::from_le_bytes(self.pending[1..5].try_into().unwrap()));
+                self.len = 0;
+            } else if matches!(self.pending[0], libavm::USB_LEND | libavm::USB_BACK) && self.len == 5 {
+                let number = u32::from_le_bytes(self.pending[1..5].try_into().unwrap());
+                inst.lend_usb(number, self.pending[0] == libavm::USB_LEND);
                 self.len = 0;
             } else if self.pending[0] == libavm::DISPLAY_SIZE && self.len == 5 {
                 inst.resize_display(

@@ -349,6 +349,11 @@ Tested with Fedora 45 (UEFI, GNOME) and Alpine 3.25 (BIOS, text console).
 
 Programs in a Linux guest can also draw with Vulkan, see [3D](avm/graphics.md).
 
+## USB devices of the computer
+
+A machine can have a USB device for itself, for example a drive, after you
+agree. See [USB devices](avm/usb.md).
+
 ## Interrupt messages
 
 The virtio devices support MSI-X. A driver that uses it, as Linux does, gets

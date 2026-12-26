@@ -6,7 +6,7 @@
     session.py stop
 
 `start` runs until `stop`. `do` executes Python in it with these names:
-guest, mouse, click, move, drag, wheel, shot, text, key, wait, tail.
+guest, mouse, click, move, drag, wheel, shot, text, key, wait, tail, unplug.
 A lock keeps a second machine from starting. DISK is a private qcow2 overlay
 or an image that is opened as a snapshot.
 """
@@ -14,6 +14,7 @@ import argparse
 import contextlib
 import fcntl
 import io
+import json
 import os
 from pathlib import Path
 import socket
@@ -47,6 +48,20 @@ def names(guest, qmp):
         guest.screenshot(name)
         print(guest.log.with_name(f"{guest.log.stem}-{name}.png"))
 
+    def unplug(device):
+        # QEMU takes one connection at a time, and `pointer` closes its own.
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(10)
+            sock.connect(str(qmp))
+            with sock.makefile("rb") as stream:
+                stream.readline()
+                for order in ({"execute": "qmp_capabilities"},
+                              {"execute": "device_del", "arguments": {"id": device}}):
+                    sock.sendall(json.dumps(order).encode() + b"\n")
+                    while "return" not in (answer := json.loads(stream.readline())):
+                        if "error" in answer:
+                            raise RuntimeError(answer["error"]["desc"])
+
     def tail(count=30, match=""):
         lines = guest.log.read_text(errors="replace").splitlines()
         print("\n".join([line for line in lines if match in line][-count:]))
@@ -54,7 +69,7 @@ def names(guest, qmp):
     return dict(guest=guest, mouse=mouse, click=click, move=lambda x, y: mouse((x, y)),
                 drag=drag, wheel=wheel, shot=shot, text=guest.text, enter=guest.enter,
                 key=lambda *keys: [guest.key(k) for k in keys] and None,
-                wait=guest.wait, tail=tail, time=time)
+                wait=guest.wait, tail=tail, unplug=unplug, time=time)
 
 
 def serve(args):
@@ -74,6 +89,21 @@ def serve(args):
         for number, disk in enumerate(args.data, 1):
             cmd += ["-drive", f"if=none,id=data{number},format=raw,cache=unsafe,file={disk.resolve()}",
                     "-device", f"ide-hd,drive=data{number},bus=ahci0.{number}"]
+        if args.usb:
+            # Made-up devices only: a drive and a serial adapter, each at the
+            # controller itself and behind a hub
+            args.usb.mkdir(parents=True, exist_ok=True)
+            cmd += ["-device", "qemu-xhci,id=lend", "-device", "usb-hub,id=hub,bus=lend.0,port=4"]
+            for name, port in (("near", "1"), ("far", "4.1")):
+                image = (args.usb / f"{name}.img").resolve()
+                if not image.exists():
+                    with image.open("wb") as f:
+                        f.truncate(64 << 20)
+                cmd += ["-drive", f"if=none,id=usb-{name},format=raw,cache=unsafe,file={image}",
+                        "-device", f"usb-storage,id=stick-{name},drive=usb-{name},bus=lend.0,port={port}"]
+            for name, port in (("near", "2"), ("far", "4.2")):
+                cmd += ["-chardev", f"file,id=serial-{name},path={(args.usb / name).resolve()}.txt",
+                        "-device", f"usb-serial,id=adapter-{name},chardev=serial-{name},bus=lend.0,port={port}"]
         if args.microphone:
             from synthetic_microphone import microphone
             cmd += microphone(args.microphone.resolve())
@@ -138,6 +168,8 @@ if __name__ == "__main__":
     start.add_argument("--audio", type=Path, help="record the sound of anyOS as WAV")
     start.add_argument("--microphone", type=Path, metavar="FOLDER",
                        help="a microphone that hears 1 kHz, what anyOS plays goes to FOLDER/played.raw")
+    start.add_argument("--usb", type=Path, metavar="FOLDER",
+                       help="made-up USB devices to lend to a guest, with their data in this folder")
     start.add_argument("--nvme", action="store_true")
     start.add_argument("--offline", dest="online", action="store_false")
     commands.add_parser("do").add_argument("code")

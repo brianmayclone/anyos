@@ -21,6 +21,8 @@ mod firmware;
 mod graphics;
 #[cfg(not(target_os = "linux"))]
 pub use graphics::Worker as GraphicsWorker;
+#[cfg(not(target_os = "linux"))]
+pub use lending::Worker as UsbWorker;
 mod flash;
 #[cfg(not(target_os = "linux"))]
 mod crew;
@@ -28,6 +30,9 @@ mod crew;
 pub use crew::Crew;
 mod ide;
 mod layout;
+mod lending;
+#[cfg(not(target_os = "linux"))]
+mod mailbox;
 mod memory;
 mod mmio;
 mod msr;
@@ -55,6 +60,7 @@ mod uhci;
 mod vcpu;
 mod vga;
 mod virtio;
+mod xhci;
 use apic::ApicState;
 #[cfg(not(target_os = "linux"))]
 use apic::{apic_mmio_action, is_apic_mmio};
@@ -123,6 +129,12 @@ pub struct VmInstance {
     platform_io: PlatformIoState,
     pci: PciBus,
     usb: Vec<uhci::Controller>,
+    /// For devices that the user lends to the guest
+    fast_usb: Option<xhci::Controller>,
+    /// Lent devices and their ports
+    lent: Vec<(u32, usize)>,
+    /// Devices that the user wants to hand over (true) or have back
+    lend_wishes: Vec<(u32, bool)>,
     networks: Vec<Network>,
     ide: IdeController,
     display: vga::GuestFramebuffer,
@@ -306,6 +318,14 @@ impl VmInstance {
     }
     pub fn console_bytes(&mut self) -> &mut Vec<u8> {
         &mut self.direct_console
+    }
+
+    /// Hand a USB device of the computer to the guest, or take it back.
+    pub fn lend_usb(&mut self, number: u32, lend: bool) {
+        self.lend_wishes.push((number, lend));
+    }
+    pub fn take_lend_wishes(&mut self) -> Vec<(u32, bool)> {
+        core::mem::take(&mut self.lend_wishes)
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -562,6 +582,11 @@ fn start_with_plan(
         pci.add_adapter();
         usb.push(uhci::Controller::peripherals(false));
     }
+    let fast_usb = options.kernel.is_empty().then(|| {
+        pci.add_fast_usb();
+        lending::new_machine();
+        xhci::Controller::default()
+    });
     let gpu = options.virtio_graphics.then(|| {
         pci.use_virtio_graphics();
         let mut gpu = virtio::gpu::Gpu::new(options.window.0, options.window.1);
@@ -675,6 +700,9 @@ fn start_with_plan(
         platform_io,
         pci,
         usb,
+        fast_usb,
+        lent: Vec::new(),
+        lend_wishes: Vec::new(),
         networks,
         ide,
         display: vga::GuestFramebuffer::default(),
@@ -927,6 +955,9 @@ fn handle_emulated_exit(
         return Ok(true);
     }
     if handle_virtio_exit(instance, vcpu, exit)? {
+        return Ok(true);
+    }
+    if handle_fast_usb_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
     if handle_network_exit(instance, vcpu, exit)? {
@@ -1451,6 +1482,76 @@ fn handle_virtio_exit(
 }
 
 #[cfg(not(target_os = "linux"))]
+fn handle_fast_usb_exit(
+    instance: &mut VmInstance,
+    vcpu: &libavm::AvmVcpu,
+    exit: &VmExitInfo,
+) -> Result<bool, VmError> {
+    let base = instance.pci.fast_usb().and_then(|slot| slot.base);
+    let Some(base) = base.filter(|base| {
+        exit.reason == exit_reason::EPT_VIOLATION && exit.guest_phys_addr.wrapping_sub(*base) < xhci::BYTES
+    }) else {
+        return Ok(false);
+    };
+    handle_mmio_exit(instance, vcpu, exit, |instance, access| {
+        let Some(controller) = &mut instance.fast_usb else { return Ok(None) };
+        let (offset, width) = ((access.guest_phys_addr - base) as u32, access.access_size);
+        if access.is_read != 0 {
+            return Ok(Some(controller.read(offset, width)));
+        }
+        controller.write(offset, width, access.io_data);
+        Ok(None)
+    })?;
+    Ok(true)
+}
+
+/// Lets the controller for lent devices work and returns its interrupt line.
+#[cfg(not(target_os = "linux"))]
+fn run_fast_usb(instance: &mut VmInstance, now: u32) -> Option<u8> {
+    let controller = instance.fast_usb.as_mut()?;
+    let slot = instance.pci.fast_usb()?;
+    if instance.guest_memory_addr == 0 {
+        return None;
+    }
+    // One thread at a time works on the devices.
+    let ram = unsafe {
+        core::slice::from_raw_parts_mut(instance.guest_memory_addr as *mut u8, instance.guest_memory_size)
+    };
+    let lent = &mut instance.lent;
+    for news in lending::news() {
+        match news {
+            lending::News::Here(number, speed) => match controller.plug(speed) {
+                Some(port) => lent.push((number, port)),
+                None => lending::order([lending::Order::Back(number)]),
+            },
+            lending::News::Gone(number) => {
+                if let Some(at) = lent.iter().position(|l| l.0 == number) {
+                    controller.unplug(lent.swap_remove(at).1, ram);
+                }
+            }
+            lending::News::Answer(id, answer) => controller.answer(id, answer, ram),
+        }
+    }
+    if !slot.dma {
+        return None;
+    }
+    controller.tick(now, ram);
+    for (number, port) in instance.lent.iter() {
+        let asks = controller.take_asks(*port).into_iter();
+        lending::order(asks.map(|(id, ask)| lending::Order::Do(*number, id, ask)));
+    }
+    match slot.messages {
+        Some(allowed) => {
+            if let Some((address, data)) = controller.take_message(allowed) {
+                smp::message(instance, address, data);
+            }
+            None
+        }
+        None => slot.line.filter(|_| controller.irq()),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 #[derive(Clone, Copy)]
 enum VirtioDevice {
     Graphics,
@@ -1644,6 +1745,7 @@ fn inject_pending_device_irqs(
     let graphics = run_graphics(instance);
     let disks = run_disks(instance);
     let channel = run_channel(instance);
+    let fast_usb = run_fast_usb(instance, now);
     let [timer, ps2, rtc, power] = instance.platform_io.pending_irqs(now);
     let mut usb = [None; 3];
     for (i, controller) in instance.usb.iter_mut().enumerate() {
@@ -1667,7 +1769,7 @@ fn inject_pending_device_irqs(
     let [ata, cd] = instance.ide.pending_irqs();
     let serial = instance.serial.pending_irq().then_some(SERIAL_IRQ);
     let mut pic = None;
-    for line in [timer, ps2, rtc, power, serial, ata, cd, usb[0], usb[1], usb[2], networks[0], networks[1], graphics, channel]
+    for line in [timer, ps2, rtc, power, serial, ata, cd, usb[0], usb[1], usb[2], networks[0], networks[1], graphics, channel, fast_usb]
         .into_iter()
         .chain(disks)
         .flatten()

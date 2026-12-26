@@ -16,7 +16,7 @@ const STOP: u32 = 9;
 const REMOVE: u32 = 10;
 const IMPORT: u32 = 12;
 const FULL: u32 = 13;
-const GAMEPAD: u32 = 14;
+const USB: u32 = 14;
 const POWER: u32 = 15;
 const SHUT_DOWN: u32 = 16;
 
@@ -65,9 +65,7 @@ impl App {
                 if self.console.import.enabled {
                     actions.push(Action::new(IMPORT, "file-import", t("Pass on files")));
                 }
-                if self.console.prefer_screen {
-                    actions.push(Action::new(GAMEPAD, "device-gamepad-2", t("USB gamepad")));
-                }
+                actions.push(Action::new(USB, "usb", t("USB devices")));
                 actions.push(Action::new(SERIAL, "terminal", t("Text output")));
                 actions.push(Action::new(KEYS, "keyboard", t("Send keys")));
                 actions.push(Action::new(FULL, "arrows-maximize", t("Full screen")));
@@ -113,61 +111,32 @@ impl App {
         }
     }
 
-    fn gamepad_menu(&mut self) {
+    /// Devices of the computer that the machine can have, or has already
+    fn usb_menu(&mut self) {
         self.release_input();
         let Some(display) = self.session.as_ref().and_then(|s| s.display.as_ref()) else {
             return;
         };
-        let active = display.gamepad();
-        let options = &mut self.console.pad_choices;
-        options.clear();
-        let mut labels = String::new();
-        if active != 0 && active != u32::MAX {
-            options.push(0);
-            labels.push_str(t("Disconnect USB gamepad"));
-        } else {
-            if active == u32::MAX {
-                labels.push_str("\u{1d}");
-                labels.push_str(t("Gamepad unavailable"));
-                labels.push('|');
-                options.push(u32::MAX);
-            }
-            let mut candidates = [libavm::gamepad::Candidate::default(); 8];
-            let n = libavm::gamepad::available(&mut candidates);
-            if n == 0 {
-                labels.push_str("\u{1d}");
-                labels.push_str(t("No compatible USB gamepad"));
-            }
-            for (i, pad) in candidates[..n].iter().enumerate() {
-                if i > 0 {
-                    labels.push('|');
-                }
-                options.push(pad.token);
-                labels.push_str(&format!(
-                    "{} {}   ·   {:04X}:{:04X}",
-                    t("Connect gamepad"),
-                    i + 1,
-                    pad.vendor,
-                    pad.product
-                ));
-            }
-        }
-        self.console.pad_menu.set_text(&labels);
-        self.console.pad_anchor.open_popup();
+        let pad = display.gamepad();
+        let mut pads = [libavm::gamepad::Candidate::default(); 8];
+        let n = libavm::gamepad::available(&mut pads);
+        let (choices, labels) = crate::devices::menu(pad, &pads[..n], &crate::devices::list(), &self.console.lent);
+        self.console.usb_choices = choices;
+        self.console.usb_menu.set_text(&labels);
+        self.console.usb_anchor.open_popup();
     }
 
-    pub fn select_pad(&mut self, index: u32) {
-        let Some(token) = self.console.pad_choices.get(index as usize).copied() else {
+    pub fn select_usb(&mut self, index: u32) {
+        let choice = self.console.usb_choices.get(index as usize).copied().flatten();
+        self.console.usb_choices.clear();
+        let (Some(choice), Some(session)) = (choice, self.session.as_ref()) else {
             return;
         };
-        if token == u32::MAX {
+        if !session.send(&choice.packet()) {
             return;
         }
-        self.console.pad_choices.clear();
-        let mut packet = [0xfc; 5];
-        packet[1..].copy_from_slice(&token.to_le_bytes());
-        if let Some(session) = self.session.as_mut() {
-            let _ = session.send(&packet);
+        if let crate::devices::Choice::Lend(number) = choice {
+            self.console.lent.push(number);
         }
     }
 
@@ -190,7 +159,7 @@ impl App {
             }
             SERIAL if guest => self.console_mode(Mode::Text),
             SCREEN if guest && self.display_ready() => self.console_mode(Mode::Screen),
-            GAMEPAD if guest => self.gamepad_menu(),
+            USB if guest => self.usb_menu(),
             KEYS if guest => {
                 self.release_input();
                 self.console.key_menu.open_popup();

@@ -20,6 +20,8 @@ const WIDTH: u32 = 290;
 const ROW: i32 = 62;
 /// Height of a request or a running recording
 const CAPTURE: i32 = 98;
+/// Height of the question of a virtual machine for a USB device
+const USB: i32 = 116;
 const LEFT: i32 = 60;
 const RIGHT: i32 = WIDTH as i32 - 24;
 
@@ -64,6 +66,7 @@ fn glyph(s: &mut Surface, x: i32, y: i32, input: bool, level: u8, color: u32) {
 struct Levels {
     /// Microphone and camera
     captures: [Option<audio::CaptureRequest>; 2],
+    usb: Option<audio::UsbRequest>,
     has_audio: bool,
     output: u8,
     input: Option<(InputSource, u8)>,
@@ -71,13 +74,15 @@ struct Levels {
 impl Levels {
     fn read() -> Option<Self> {
         let captures = audio::capture_requests();
+        let usb = audio::usb_request();
         let has_audio = audio::audio_is_available();
         let input = audio::input_gain(None);
-        if !has_audio && input.is_none() && captures == [None, None] {
+        if !has_audio && input.is_none() && captures == [None, None] && usb.is_none() {
             return None;
         }
         Some(Self {
             captures,
+            usb,
             has_audio,
             output: if has_audio {
                 audio::audio_get_volume().min(100)
@@ -102,8 +107,26 @@ impl Levels {
         self.captures.into_iter().rev().flatten()
     }
     fn height(self) -> u32 {
-        12 + ROW as u32 * self.rows() as u32 + (CAPTURE * self.captures().count() as i32) as u32
+        let usb = if self.usb.is_some() { USB } else { 0 };
+        (self.usb_top() + usb + 6) as u32
     }
+    /// Where the question for a USB device starts, below everything else
+    fn usb_top(self) -> i32 {
+        6 + ROW * self.rows() as i32 + CAPTURE * self.captures().count() as i32
+    }
+}
+
+/// Names come from programs and devices, so only plain characters.
+fn plain(name: &[u8], most: usize) -> anyos_std::String {
+    let bytes = name.iter().copied().take_while(|v| *v != 0).take(most);
+    bytes.map(|ch| if ch.is_ascii_graphic() { ch as char } else { ' ' }).collect()
+}
+
+/// A button 30 logical pixels high
+fn action(s: &mut Surface, y: i32, x: i32, w: u32, label: &str, color: u32, ink: u32) {
+    s.fill_rounded_rect_aa(x, y, w, 30, 10, color);
+    let start = x + (w as i32 - s.text_width(0, 13, label) as i32) / 2;
+    s.text(start, y + 15 - s.line_height(0, 13) / 2, ink, 0, 13, label);
 }
 
 fn draw(win: &Popup, levels: Levels, light: bool) {
@@ -129,23 +152,12 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
             _ => t("Allow microphone access?"),
         };
         s.text(36, y + 20 - s.line_height(0, 14) / 2, fg, 0, 14, title);
-        let mut name = anyos_std::String::new();
-        for ch in r.name.iter().copied().take_while(|v| *v != 0).take(16) {
-            name.push(if ch.is_ascii_graphic() {
-                ch as char
-            } else {
-                ' '
-            });
-        }
-        let label = anyos_std::format!("{} · #{}", name, r.tid);
+        let label = anyos_std::format!("{} · #{}", plain(&r.name, 16), r.tid);
         s.text(18, y + 41 - s.line_height(0, 12) / 2, dim, 0, 12, &label);
-        let mut action = |x: i32, w: u32, label: &str, color: u32, ink: u32| {
-            s.fill_rounded_rect_aa(x, y + 58, w, 30, 10, color);
-            let start = x + (w as i32 - s.text_width(0, 13, label) as i32) / 2;
-            s.text(start, y + 73 - s.line_height(0, 13) / 2, ink, 0, 13, label);
-        };
         if r.active {
             action(
+                &mut s,
+                y + 58,
                 18,
                 254,
                 if r.camera {
@@ -157,9 +169,24 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
                 0xffffffff,
             );
         } else {
-            action(18, 112, t("Deny"), button, fg);
-            action(138, 134, t("Allow once"), 0xff156de1, 0xffffffff);
+            action(&mut s, y + 58, 18, 112, t("Deny"), button, fg);
+            action(&mut s, y + 58, 138, 134, t("Allow once"), 0xff156de1, 0xffffffff);
         }
+    }
+    if let Some(r) = levels.usb {
+        let y = levels.usb_top();
+        if y > 6 {
+            s.fill_rect(18, y, WIDTH - 36, 1, track);
+        }
+        s.fill_circle_aa(23, y + 20, 5, 0xffffad27);
+        s.text(36, y + 20 - s.line_height(0, 14) / 2, fg, 0, 14, t("Hand over USB device?"));
+        let mut device = plain(&r.device, 47);
+        while s.text_width(0, 13, &device) > WIDTH - 36 && device.pop().is_some() {}
+        s.text(18, y + 42 - s.line_height(0, 13) / 2, fg, 0, 13, &device);
+        let label = anyos_std::format!("{} · {} #{}", t("Virtual machine"), plain(&r.program, 12), r.tid);
+        s.text(18, y + 60 - s.line_height(0, 12) / 2, dim, 0, 12, &label);
+        action(&mut s, y + 76, 18, 112, t("Deny"), button, fg);
+        action(&mut s, y + 76, 138, 134, t("Allow once"), 0xff156de1, 0xffffffff);
     }
     for row in 0..levels.rows() {
         let y = 6 + row as i32 * ROW;
@@ -237,11 +264,17 @@ fn main() {
     loop {
         language.apply();
         if ticks == 0 {
+            if let Some(name) = audio::usb_lost() {
+                let text = t("Plug this device in again");
+                client.show_notification(text, &plain(&name, 47), None, 10_000);
+            }
             let next = Levels::read();
             let theme = anyos_std::ui::window::get_theme() != 0;
             if next != levels || light != theme {
                 let old = levels.map_or([None, None], |v| v.captures);
-                let changed = next.map_or([None, None], |v| v.captures) != old;
+                let asked = levels.and_then(|v| v.usb);
+                let changed = next.map_or([None, None], |v| v.captures) != old
+                    || next.and_then(|v| v.usb) != asked;
                 if changed
                     || next.map(|v| v.has_audio) != levels.map(|v| v.has_audio)
                     || next.map(|v| v.input.map(|m| m.0)) != levels.map(|v| v.input.map(|m| m.0))
@@ -263,7 +296,7 @@ fn main() {
                     } else {
                         glyph(&mut icon, 8, 8, !v.has_audio, v.value(0), ink);
                     }
-                    if changed && v.captures().any(|r| !r.active) {
+                    if changed && (v.usb.is_some() || v.captures().any(|r| !r.active)) {
                         popup = Popup::open(&client, WIDTH, v.height(), 1);
                         prompt_time = anyos_std::sys::uptime_ms();
                     }
@@ -320,6 +353,17 @@ fn main() {
                         }
                         let row = ((y - 6) / ROW) as usize;
                         if row >= v.rows() {
+                            let usb = y - v.usb_top();
+                            if let Some(r) = v.usb.filter(|_| usb >= 0) {
+                                let old = anyos_std::sys::uptime_ms().wrapping_sub(prompt_time);
+                                if (76..106).contains(&usb) && (18..130).contains(&x) {
+                                    audio::decide_usb(r.id, false);
+                                } else if (76..106).contains(&usb) && (138..272).contains(&x) && old >= 600 {
+                                    audio::decide_usb(r.id, true);
+                                }
+                                ticks = 0;
+                                continue;
+                            }
                             let below = y - 6 - ROW * v.rows() as i32;
                             if let Some(r) = v.captures().nth((below / CAPTURE) as usize) {
                                 let local = below % CAPTURE;

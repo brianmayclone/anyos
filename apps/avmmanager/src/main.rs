@@ -8,6 +8,7 @@ mod assistant;
 #[path = "../../../bin/avm/src/clipboard.rs"]
 mod clipboard;
 mod console;
+mod devices;
 mod disc;
 mod display;
 mod download;
@@ -390,7 +391,8 @@ impl App {
             }
         };
         if task != Task::Probe {
-            self.console.pad_choices.clear();
+            self.console.usb_choices.clear();
+            self.console.lent.clear();
             self.console.output.set_text("");
             self.console.input.set_text("");
             self.log_of = vm.map(|v| v.name.clone());

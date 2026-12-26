@@ -24,9 +24,11 @@ pub struct Console {
     pub input: ui::TextField,
     pub import: crate::import::Import,
     pub key_menu: ui::View,
-    pub pad_anchor: ui::View,
-    pub pad_menu: ui::ContextMenu,
-    pub pad_choices: Vec<u32>,
+    pub usb_anchor: ui::View,
+    pub usb_menu: ui::ContextMenu,
+    pub usb_choices: Vec<Option<crate::devices::Choice>>,
+    /// Devices that this machine was to get
+    pub lent: Vec<u32>,
     pub power_menu: ui::View,
     pub mode: Mode,
     pub viewing: bool,
@@ -95,6 +97,8 @@ impl Console {
         output.set_dock(ui::DOCK_FILL);
         output.set_margin(20, 16, 20, 4);
         output.set_read_only(true);
+        // Wraps long lines.
+        output.set_state(3);
         output.set_font(2);
         output.set_font_size(13);
         text.add(&output);
@@ -114,11 +118,11 @@ impl Console {
         let menu = ui::ContextMenu::new(&keys);
         menu.on_item_click(|e| app().guest_shortcut(e.index));
         key_menu.set_context_menu(&menu);
-        let pad_anchor = ui::View::new();
-        attach(&root, &pad_anchor, 0, 0, 1, 1);
-        let pad_menu = ui::ContextMenu::new("");
-        pad_menu.on_item_click(|e| app().select_pad(e.index));
-        pad_anchor.set_context_menu(&pad_menu);
+        let usb_anchor = ui::View::new();
+        attach(&root, &usb_anchor, 0, 0, 1, 1);
+        let usb_menu = ui::ContextMenu::new("");
+        usb_menu.on_item_click(|e| app().select_usb(e.index));
+        usb_anchor.set_context_menu(&usb_menu);
         let power_menu = ui::View::new();
         attach(&root, &power_menu, 0, 0, 1, 1);
         let menu = ui::ContextMenu::new(&format!("{}|{}", t("Shut down"), t("Turn off…")));
@@ -137,9 +141,10 @@ impl Console {
             entry,
             input,
             key_menu,
-            pad_anchor,
-            pad_menu,
-            pad_choices: Vec::new(),
+            usb_anchor,
+            usb_menu,
+            usb_choices: Vec::new(),
+            lent: Vec::new(),
             power_menu,
             mode: Mode::Text,
             viewing: false,
@@ -205,7 +210,7 @@ impl Console {
         self.waiting.set_position((w - 400) / 2, h / 2 - 14);
         self.hint.set_position((w - 420) / 2, 12);
         self.key_menu.set_position(w - 200, 0);
-        self.pad_anchor.set_position(w - 320, 0);
+        self.usb_anchor.set_position(w - 320, 0);
         self.power_menu.set_position(w - 170, 0);
         self.import.center((w, h));
     }

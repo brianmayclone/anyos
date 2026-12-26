@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use super::{exit_reason, virtio, VmExitInfo};
+use super::{exit_reason, virtio, xhci, VmExitInfo};
 
 const PCI_CONFIG_ADDRESS: u16 = 0x0cf8;
 const PCI_CONFIG_DATA_START: u16 = 0x0cfc;
@@ -47,6 +47,7 @@ const WINDOW: u8 = 0xa0;
 const WINDOW_KIND: u32 = 0xc;
 const DISK_SLOTS: [u8; 3] = [8, 9, 10];
 const CHANNEL_SLOT: u8 = 11;
+const USB_SLOT: u8 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TrainingSlot {
@@ -65,7 +66,8 @@ pub(super) struct NetworkSlot {
     pub line: Option<u8>,
 }
 
-/// Where a virtio device answers now and what it may do.
+/// Where a device with messages answers now and what it may do. That is every
+/// virtio device and the USB controller of `xhci.rs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct VirtioSlot {
     pub base: Option<u64>,
@@ -181,7 +183,20 @@ impl PciBus {
     }
 
     fn virtio(&self, slot: u8, bar: usize) -> Option<VirtioSlot> {
-        let dev = self.find_device(0, slot, 0).filter(|dev| read_u16(&dev.config, 0) == 0x1af4)?;
+        self.with_messages(self.find_device(0, slot, 0).filter(|dev| read_u16(&dev.config, 0) == 0x1af4)?, bar)
+    }
+
+    /// The controller of `xhci.rs`.
+    pub(super) fn add_fast_usb(&mut self) {
+        self.devices.push(PciDevice::fast_usb());
+    }
+
+    pub(super) fn fast_usb(&self) -> Option<VirtioSlot> {
+        self.with_messages(self.find_device(0, USB_SLOT, 0)?, 0)
+    }
+
+    fn with_messages(&self, dev: &PciDevice, bar: usize) -> Option<VirtioSlot> {
+        let slot = dev.device;
         let bar = &dev.bars[bar];
         let control = read_u16(&dev.config, MESSAGES + 2);
         let irq = self.find_device(0, 1, 0)?.config[0x60 + (slot as usize - 1) % 4];
@@ -468,6 +483,34 @@ impl PciDevice {
         dev
     }
 
+    /// The controller of `xhci.rs` with its one message. Systems have a driver
+    /// for every controller of this class.
+    fn fast_usb() -> Self {
+        let mut dev = Self::new(0, USB_SLOT, 0);
+        dev.write_ro16(0, 0x1b36);
+        dev.write_ro16(2, 0x000d);
+        dev.write_rw16(4, 0, 0x406);
+        dev.write_ro16(6, 0x10);
+        dev.write_ro8(8, 1);
+        dev.write_ro8(9, 0x30);
+        dev.write_ro8(10, 3);
+        dev.write_ro8(11, 12);
+        dev.write_ro16(0x2c, 0x1af4);
+        dev.write_ro16(0x2e, 0x1100);
+        dev.write_rw16(0x3c, 0x0100, 0xff);
+        let size_mask = !(xhci::BYTES as u32 - 1);
+        dev.write_rw32(0x10, 0, size_mask);
+        dev.bars[0] = PciBar { offset: 0x10, value: 0, size_mask, probe: false };
+        // USB 3.0 and the usual length of a frame
+        dev.write_ro16(0x60, 0x2030);
+        dev.write_ro8(0x34, MESSAGES);
+        dev.write_ro16(MESSAGES, 0x11);
+        dev.write_rw16(MESSAGES + 2, 0, 0xc000);
+        dev.write_ro32(MESSAGES + 4, xhci::MESSAGES);
+        dev.write_ro32(MESSAGES + 8, xhci::WAITING);
+        dev
+    }
+
     /// A virtio device of its own, not one that is also something else.
     fn virtio(slot: u8, kind: u16, class: u8, queues: u16) -> Self {
         let mut dev = Self::new(0, slot, 0);
@@ -733,6 +776,25 @@ mod tests {
 
         outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_1800);
         assert_eq!(inl(&mut bus, PCI_CONFIG_DATA_START), 0x7020_8086);
+    }
+
+    #[test]
+    fn the_usb_controller_says_what_it_is() {
+        let mut bus = PciBus::default();
+        assert_eq!(bus.fast_usb(), None);
+        bus.add_fast_usb();
+        let mut write = |reg: u32, value| {
+            outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_6000 | reg);
+            let old = inl(&mut bus, PCI_CONFIG_DATA_START);
+            outl(&mut bus, PCI_CONFIG_DATA_START, value);
+            (old, bus.fast_usb().unwrap())
+        };
+        assert_eq!(write(8, u32::MAX).0, 0x0c03_3001);
+        write(0x10, 0xe010_1234);
+        let slot = write(4, 6).1;
+        assert_eq!((slot.base, slot.dma, slot.line, slot.messages), (Some(0xe010_0000), true, Some(11), None));
+        assert_eq!(write(0x90, 0x8000_0000).0, 0x11);
+        assert_eq!(write(0, 0).1.messages, Some(true));
     }
 
     #[test]

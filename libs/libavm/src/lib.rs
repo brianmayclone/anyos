@@ -12,10 +12,17 @@ pub mod systems;
 pub mod lan;
 #[cfg(not(target_os = "linux"))]
 pub mod gamepad;
+#[cfg(not(target_os = "linux"))]
+pub mod usb;
 
 /// Exit code of `avm boot` when the guest wants to start from its disk next
 /// time: it restarted during an installation or ejected the medium.
 pub const EXIT_DISK_NEXT: u32 = 3;
+
+/// Bytes on the standard input of `avm boot` before the number of a USB device
+/// of `usb::list` in four bytes: hand it to the guest, or take it back.
+pub const USB_LEND: u8 = 0xf9;
+pub const USB_BACK: u8 = 0xf8;
 
 /// Byte on the standard input of `avm boot` that presses the power button of
 /// the machine. It never occurs in UTF-8 text.

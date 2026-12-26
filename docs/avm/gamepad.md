@@ -1,6 +1,6 @@
 # USB game controllers in AVM
 
-Start the guest and open **USB gamepad** in the window title bar. Choose
+Start the guest and open **USB devices** in the window title bar. Choose
 **Connect gamepad** for the intended device. The menu displays USB vendor
 and product IDs to distinguish controllers. To give it back, open the same
 menu and select **Disconnect USB gamepad**. Reopen the menu to refresh
