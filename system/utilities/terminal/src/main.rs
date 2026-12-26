@@ -762,7 +762,7 @@ fn recovery_file_path() -> String {
 /// Extract scrollback text from a terminal buffer (last MAX_SCROLLBACK lines).
 fn extract_scrollback(buf: &TerminalBuffer) -> String {
     let mut text = String::new();
-    for line in &buf.lines {
+    for line in buf.main_lines() {
         for cell in line {
             if cell.ch != '\0' && cell.width > 0 {
                 text.push(cell.ch);

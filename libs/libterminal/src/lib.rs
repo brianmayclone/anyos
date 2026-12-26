@@ -343,6 +343,12 @@ impl TerminalBuffer {
         }
     }
 
+    /// The lines of the main screen, also while a program such as an editor
+    /// shows its own. What it shows is gone when it ends.
+    pub fn main_lines(&self) -> &[Vec<Cell>] {
+        self.alt_lines.as_deref().unwrap_or(&self.lines)
+    }
+
     pub fn write_char(&mut self, ch: char) {
         // Capture mode: redirect output to capture buffer
         if let Some(ref mut cap) = self.capture {
@@ -1582,6 +1588,8 @@ mod tests {
     fn full_screen_programs_give_the_screen_back() {
         let mut t = screen(&[b"before\x1b[?1049h\x1b[2J\x1b[Hinside"]);
         assert_eq!(line(&t, t.cursor_row).trim_end(), "inside");
+        let kept: String = t.main_lines().iter().flatten().map(|cell| cell.ch).collect();
+        assert_eq!(kept.trim_end(), "before");
         t.feed(b"\x1b[?1049l");
         assert_eq!(line(&t, 0), "before");
     }
