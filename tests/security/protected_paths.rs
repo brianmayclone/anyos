@@ -36,6 +36,10 @@ mod task {
             pub fn available() -> bool {
                 true
             }
+            pub fn manages() -> bool {
+                crate::task::scheduler::current_thread_uid() == UID && !SANDBOX.get()
+            }
+            std::thread_local!(pub static SANDBOX: std::cell::Cell<bool> = std::cell::Cell::new(false));
         }
     }
     pub mod scheduler {

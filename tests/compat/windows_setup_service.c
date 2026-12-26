@@ -3,6 +3,9 @@
 // can install programs, but it does not reach the rest of anyOS. Use a clean test
 // guest. The user of the desktop creates /tmp/wxe-setup-user with mode 600 and
 // may start the program with `look`. Then root starts it without an argument.
+// With `stays` the service remains and starts with the computer. It and a task of
+// the machine with `task` leave a file below C:\Windows\Temp, whose owner shows
+// the account.
 // Exit code 0 is success, 1 to 8 is a failure of this program or of the look at
 // the endpoints, 100 and more name the step of the service.
 #include <stdint.h>
@@ -57,9 +60,9 @@ U API RpcBindingFree(H *);
 U API RpcMgmtIsServerListening(H);
 
 static const W name[] = L"WXE.Setup.Account";
-static const W folder[] = L"C:\\Program Files\\WXE Setup Test";
-static const W image[] = L"C:\\Program Files\\WXE Setup Test\\service.exe";
-static const W file[] = L"C:\\Program Files\\WXE Setup Test\\data.txt";
+static const W folder[] = L"C:\\Program Files\\Common Files\\WXE Setup Test";
+static const W image[] = L"C:\\Program Files\\Common Files\\WXE Setup Test\\service.exe";
+static const W file[] = L"C:\\Program Files\\Common Files\\WXE Setup Test\\data.txt";
 static const W library[] = L"C:\\Windows\\System32\\wxe-setup-test.dll";
 enum { MACHINE = 0x80000002u, WRITES = 0x40000000, READS = 0x80000000u, NONE = -1, DONE = 200 };
 
@@ -223,6 +226,7 @@ static void __stdcall service_main(U count, W **args) {
     U status[7] = {16, 4};
     SetServiceStatus(self, status);
     status[3] = work();
+    opens(status[3] == DONE ? L"C:\\Windows\\Temp\\wxe-setup-good" : L"C:\\Windows\\Temp\\wxe-setup-bad", WRITES, 2);
     SetServiceStatus(self, status);
     Sleep(3000);
     if (sandbox) TerminateProcess(sandbox, 0);
@@ -247,6 +251,8 @@ void mainCRTStartup(void) {
         Sleep(60000);
         ExitProcess(0);
     }
+    if (called(L"task")) ExitProcess(!opens(L"C:\\Windows\\Temp\\wxe-setup-task", WRITES, 2));
+    int stays = called(L"stays");
     if (called(L"look")) {
         for (U i = 0; i < 12000 && !machine_found(); ++i) Sleep(10);
         ExitProcess(!machine_found() ? 8 : sandbox_found() ? 7 : 0);
@@ -264,11 +270,12 @@ void mainCRTStartup(void) {
     if (!manager) ExitProcess(2);
     H service = OpenServiceW(manager, name, 0xf01ff);
     if (!service)
-        service = CreateServiceW(manager, name, name, 0xf01ff, 16, 3, 1, L"\"C:\\Program Files\\WXE Setup Test\\service.exe\"",
+        service = CreateServiceW(manager, name, name, 0xf01ff, 16, stays ? 2 : 3, 1, L"\"C:\\Program Files\\Common Files\\WXE Setup Test\\service.exe\"",
                                  0, 0, 0, 0, 0);
     if (!service) ExitProcess(3);
     SetEnvironmentVariableW(L"SETUP_TEST_PRIVATE", L"x");
     U result = StartServiceW(service, 0, 0) ? ends(service, 1) : 4;
+    if (stays) ExitProcess(result == DONE ? 0 : result ? result : 5);
     DeleteService(service);
     DeleteFileW(image);
     RemoveDirectoryW(folder);

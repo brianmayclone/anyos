@@ -122,7 +122,7 @@ offers the same commands through `wxe schtasks`. For example, with a Windows
 reporting tool already installed in `C:\Tools`, use the following commands.
 
 ```text
-wxe schtasks /create /tn Reports /sc daily /st 09:00 /tr C:\Tools\Report.exe
+wxe schtasks /create /tn Reports /sc daily /st 09:00 /tr 'C:\Tools\Report.exe'
 wxe schtasks /query /tn Reports
 wxe schtasks /run /tn Reports
 wxe schtasks /change /tn Reports /disable
@@ -149,7 +149,7 @@ definition from a local UTF-8 or UTF-16LE XML file. For example, a test
 definition on drive C can be imported with the following command.
 
 ```text
-wxe schtasks /create /tn Maintenance /xml C:\Tasks\Maintenance.xml
+wxe schtasks /create /tn Maintenance /xml 'C:\Tasks\Maintenance.xml'
 ```
 
 The system runner starts after WXE prepares its default runtime at boot.
@@ -157,6 +157,8 @@ It reads the system scope of CONFD independently of the desktop user.
 Only a single Exec action under Windows System32 or the Common Files
 directories is accepted. WXE checks the protected executable path at
 registration and again at launch. System tasks can run without a login.
+They run as the account of approved Windows installations, not as root. The
+Terminal takes a backslash for itself, so put Windows paths in quotes.
 
 The XML subset covers one-time, daily and weekly schedules, minute-based
 repetition, delayed logon and the transition to ten minutes of inactivity.
