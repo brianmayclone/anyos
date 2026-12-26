@@ -7,7 +7,7 @@ use super::frames::Frames;
 use crate::fs::file::{FileDescriptor, FileFlags};
 use crate::fs::vfs;
 use crate::sync::mutex::Mutex;
-use alloc::{boxed::Box, vec};
+use alloc::{boxed::Box, string::String, vec};
 use core::sync::atomic::{AtomicBool, Ordering};
 use libregstore::{Answer, Batch, Bytes, Error, Hive, No, Store, PAGE};
 
@@ -31,6 +31,7 @@ pub(super) struct State {
 }
 pub(super) struct Disk {
     file: FileDescriptor,
+    path: String,
     state: Mutex<State>,
     gate: Mutex<()>,
     writing: Mutex<()>,
@@ -79,7 +80,7 @@ impl Disk {
         let present = vfs::open_registry(path, flags);
         let file = match present {
             Ok(file) => match Self::present(file, limit) {
-                Ok(Some(hive)) => return Ok((Self::with(file, hive), false)),
+                Ok(Some(hive)) => return Ok((Self::with(file, path, hive), false)),
                 // Take over from the beginning.
                 Ok(None) => file,
                 Err(e) => {
@@ -92,21 +93,22 @@ impl Disk {
             }
             Err(_) => return Err(IO),
         };
-        let fresh = vfs::ftruncate_to(file, 0)
-            .and_then(|_| vfs::ftruncate_to(file, u64::from(STEP) * PAGE64))
+        let fresh = vfs::resize_registry(path, 0)
+            .and_then(|_| vfs::resize_registry(path, u64::from(STEP) * PAGE64))
             .map_err(failure)
             .and_then(|_| Store::create(Frames, limit, STEP).map_err(error));
         match fresh {
-            Ok(store) => Ok((Self::with(file, Hive::create(store)), true)),
+            Ok(store) => Ok((Self::with(file, path, Hive::create(store)), true)),
             Err(e) => {
                 let _ = vfs::close(file);
                 Err(e)
             }
         }
     }
-    fn with(file: FileDescriptor, hive: Hive<Frames>) -> Self {
+    fn with(file: FileDescriptor, path: &str, hive: Hive<Frames>) -> Self {
         Self {
             file,
+            path: path.into(),
             state: Mutex::new(State { hive, commits: 0 }),
             gate: Mutex::new(()),
             writing: Mutex::new(()),
@@ -178,9 +180,13 @@ impl Disk {
             }
             state.hive.store.most()
         };
-        let more = (most + STEP + (bytes / PAGE) as u32).min(MOST);
-        if more > most && vfs::ftruncate_to(self.file, u64::from(more) * PAGE64).is_ok() {
-            self.state.lock().hive.store.set_most(more);
+        let data = (bytes / PAGE) as u32;
+        for step in [STEP, STEP / 4, STEP / 16] {
+            let more = (most + step + data).min(MOST);
+            if more > most && vfs::resize_registry(&self.path, u64::from(more) * PAGE64).is_ok() {
+                self.state.lock().hive.store.set_most(more);
+                break;
+            }
         }
         Ok(())
     }

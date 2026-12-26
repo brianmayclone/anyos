@@ -84,6 +84,12 @@ fn full() -> Result<Vec<bool>, u32> {
     let (disk, _) = Disk::open(&path, LIMIT)?;
     disk.complete()?;
     make(&disk, "K8")?;
+    // More than the file has at first
+    let long = vec![9u8; 70_000];
+    for i in 0..14 {
+        put(&disk, &format!("K8\\Vlong{i}"), &long)?;
+    }
+    let grows = disk.commit().is_ok() && vfs::stat(&path).is_ok_and(|s| s.size > 1 << 20);
     let flags = FileFlags { write: true, create: true, ..FileFlags::READ_ONLY };
     let fd = vfs::open_posix(&format!("{MOUNT}/rest"), flags, None).map_err(|_| 1u32)?;
     let (mut size, mut step) = (0u64, 1u64 << 20);
@@ -115,7 +121,7 @@ fn full() -> Result<Vec<bool>, u32> {
     drop(disk);
     let (disk, _) = Disk::open(&path, LIMIT)?;
     let left = there(&disk, count / 2) && get(&disk, "K8\\Vmore")? == data && get(&disk, &format!("K8\\V{:05}", count - 1)) == Err(2);
-    Ok(vec![end == 112 && count > 100, accepted, kept, refused, removed, again && left])
+    Ok(vec![grows, end == 112 && count > 20, accepted, kept, refused, removed, again && left])
 }
 
 /// The folders of older versions. An interrupted takeover begins again.
@@ -172,7 +178,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
     };
     run("stays", &["a new file is empty, an old one is not", "memory stays below the limit", "changes are visible at once and wait",
         "everything written is there after opening", "what was not written is not", "errors are those of Windows", "damage is reported"], stays);
-    run("full disk", &["a full disk refuses changes", "everything accepted can be written", "and is there after opening",
+    run("full disk", &["the file grows", "a full disk refuses changes", "everything accepted can be written", "and is there after opening",
         "reading goes on, changes stay refused", "removing works", "and makes room"], full);
     run("takes over", &["an interrupted takeover begins again", "it counts what it takes", "keys, values and lists are there",
         "not those of others", "the old files stay"], takes_over);

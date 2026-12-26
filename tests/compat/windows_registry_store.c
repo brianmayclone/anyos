@@ -137,16 +137,24 @@ static void tell(const char *head, unsigned n) {
     WriteFile(GetStdHandle((unsigned)-11), line, (unsigned)(p - line), &n, 0);
 }
 static const W POWER[] = L"Software\\WXEPowerProbe";
+static void step(W *out, unsigned n) {
+    const W *head = L"Step ";
+    while (*head) *out++ = *head++;
+    for (unsigned d = 100000; d; d /= 10) *out++ = '0' + n / d % 10;
+    *out = 0;
+}
 // Step i makes key i, then writes i to one value and to another one.
 static void always(void) {
     H key, child;
     W name[64];
-    RegDeleteTreeW(USER, POWER);
+    unsigned begin = 0, bytes = 4;
     CHECK(!RegCreateKeyExW(USER, POWER, 0, 0, 0, 0xf003f, 0, &key, 0));
-    for (unsigned i = 0; i < 10000; ++i) {
-        number(name, L"Step ", i);
+    // Goes on after the last complete step.
+    if (!RegQueryValueExW(key, L"Second", 0, 0, &begin, &bytes)) ++begin;
+    for (unsigned i = begin; i < 900000; ++i) {
+        step(name, i);
         CHECK(!RegCreateKeyExW(key, name, 0, 0, 0, 0xf003f, 0, &child, 0));
-        CHECK(!RegSetValueExW(child, L"Data", 0, 3, large + i, 100 + i % 5000) && !RegCloseKey(child));
+        CHECK(!RegSetValueExW(child, L"Data", 0, 3, large + i % 200000, 100 + i % 1000) && !RegCloseKey(child));
         CHECK(!RegSetValueExW(key, L"First", 0, 4, &i, 4) && !RegSetValueExW(key, L"Second", 0, 4, &i, 4));
         if (i % 50) continue;
         CHECK(!RegFlushKey(key));
@@ -164,14 +172,14 @@ static void verify(void) {
     CHECK((first == second || first == second + 1) && (keys == first + 1 || (keys == first + 2 && first == second)));
     for (unsigned i = 0; i < keys; ++i) {
         units = 64;
-        number(other, L"Step ", i);
+        step(other, i);
         CHECK(!RegEnumKeyExW(key, i, name, &units, 0, 0, 0, 0) && same(name, other));
         CHECK(!RegOpenKeyExW(key, name, 0, 1, &child));
         bytes = LARGE;
         long err = RegQueryValueExW(child, L"Data", 0, &type, found, &bytes);
         if (err == 2 && i == first + 1) continue; // the key came, its value did not
-        CHECK(!err && type == 3 && bytes == 100 + i % 5000);
-        for (unsigned j = 0; j < bytes; ++j) CHECK(found[j] == large[i + j]);
+        CHECK(!err && type == 3 && bytes == 100 + i % 1000);
+        for (unsigned j = 0; j < bytes; ++j) CHECK(found[j] == large[i % 200000 + j]);
         CHECK(!RegCloseKey(child));
     }
     tell("left: ", first);

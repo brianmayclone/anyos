@@ -2377,6 +2377,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 pub(crate) fn open_registry(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
     open_backing(path, flags, None, 0)
 }
+/// Changes its size, on behalf of any program that changes a key.
+pub(crate) fn resize_registry(path: &str, size: u64) -> Result<(), FsError> { truncate_backing(path, size) }
 
 /// Open the file behind a shared mapping to write its pages back. The path
 /// comes from an open file, which has passed all checks. `on_disk` tells that
