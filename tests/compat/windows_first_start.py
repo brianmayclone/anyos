@@ -33,8 +33,10 @@ if args.kernel:
 
 for start, steps in enumerate((("write", "check"), ("check", "write", "check"))):
     with boot(args, disk, fresh=start == 0, online=False, standard_user=True) as guest:
-        guest.wait(rb"wxe: (offline runtime ready|automatic setup deferred)", 120)
-        check(b"automatic setup deferred" not in guest.log.read_bytes(), "WXE could not set itself up")
+        # That can be before or after the sign-in.
+        guest.offset = 0
+        done = guest.wait(rb"wxe: (offline runtime ready|automatic setup deferred)", 120)
+        check(b"automatic setup deferred" not in done, "WXE could not set itself up")
         guest.open_terminal()
         for step in steps:
             guest.offset = guest.log.stat().st_size
