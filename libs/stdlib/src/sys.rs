@@ -243,9 +243,13 @@ pub fn random_strong(buf: &mut [u8]) -> bool {
         && syscall2(SYS_RANDOM_STRONG, buf.as_mut_ptr() as u64, buf.len() as u64) as usize == buf.len()
 }
 
-/// Enable or disable verbose serial output (driver/subsystem messages).
-/// When disabled (default), only core kernel messages appear on the serial console.
-/// When enabled, all driver and subsystem messages are also shown.
+/// Whether driver and subsystem messages appear on the serial console, not only
+/// those of the core kernel.
+pub fn serial_verbose() -> bool {
+    syscall1(SYS_SET_SERIAL_VERBOSE, 2) == 1
+}
+
+/// Enable or disable verbose serial output (see [`serial_verbose`]).
 pub fn set_serial_verbose(enable: bool) -> u32 {
     syscall1(SYS_SET_SERIAL_VERBOSE, if enable { 1 } else { 0 })
 }

@@ -251,6 +251,7 @@ pub struct Child {
 | `screen_record::stop` | `fn stop()` | End the recording. |
 | `set_critical` | `fn set_critical()` | Mark current thread as critical (won't be killed by OOM). |
 | `random` | `fn random(buf: &mut [u8]) -> u32` | Fill buffer with random bytes (max 256). Returns bytes written. |
+| `serial_verbose` | `fn serial_verbose() -> bool` | Whether verbose serial output is enabled. It slows programs down that start many others. |
 | `set_serial_verbose` | `fn set_serial_verbose(enable: bool) -> u32` | Enable/disable verbose serial output (driver messages). |
 | `usb_media_modes` | `fn usb_media_modes() -> Option<Vec<UsbMediaMode>>` | Read up to 32 representative USB audio and camera modes using sysinfo command 11. Requires device access. This passive snapshot does not indicate stream availability or grant recording permission. |
 | `devlist` | `fn devlist(buf: &mut [u8]) -> u32` | List detected devices (64-byte entries). Returns device count. |

@@ -26,6 +26,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Linux programs can record the screen:** a program such as OBS Studio gets the picture of the screen after you have allowed it. An indicator stays visible while it records, and you can stop it there.
 - **Reading the screen needs your consent:** every program that wants a picture of the whole screen has to ask, as for camera and microphone. Only Screenshot and the servers for VNC and RDP do without.
 - **VNC:** the server keeps the connection after the first picture, and the client follows when the resolution of the screen changes.
+- **Settings:** the switch for the detailed kernel log shows whether it is on.
 
 ## 0.5.6435 (2026-12-26)
 

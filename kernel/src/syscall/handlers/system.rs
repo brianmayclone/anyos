@@ -1264,8 +1264,11 @@ fn x86_reboot_sequence() -> ! {
 
 /// SYS_SET_SERIAL_VERBOSE (283): Enable or disable verbose serial output.
 /// arg1: 0 = disable (default, kernel-only output), 1 = enable (all driver/subsystem messages).
-/// Returns 0 on success.
+/// 2 = only ask: returns 1 while it is enabled. Otherwise returns 0 on success.
 pub fn sys_set_serial_verbose(enable: u32) -> u32 {
+    if enable == 2 {
+        return crate::drivers::serial::is_verbose() as u32;
+    }
     if !super::authorization::existing_right() {
         return u32::MAX;
     }

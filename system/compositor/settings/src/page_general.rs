@@ -240,7 +240,7 @@ fn build_preferences_card(panel: &ui::View) {
     // Serial Verbose toggle — controls whether userspace stdout/stderr
     // and driver messages are forwarded to the serial console.
     let serial_row = layout::build_setting_row(&card, i18n::t("Serial Verbose"), false);
-    let serial_toggle = layout::add_toggle_to_row(&serial_row, false);
+    let serial_toggle = layout::add_toggle_to_row(&serial_row, sys::serial_verbose());
     serial_toggle.on_checked_changed(|e| {
         sys::set_serial_verbose(e.checked);
     });
