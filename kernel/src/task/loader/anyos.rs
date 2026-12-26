@@ -120,6 +120,9 @@ pub fn exec_current_process(data: alloc::vec::Vec<u8>, args: &str) -> &'static s
     // Map DLLs into new address space
     crate::task::dll::map_all_dlls_into(new_pd);
 
+    // The rights of a program of the system are not for another one.
+    crate::task::scheduler::set_system_image(tid, 0);
+
     // Set new args (clear old args first)
     crate::task::scheduler::set_thread_args(tid, args);
 

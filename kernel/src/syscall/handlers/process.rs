@@ -1507,6 +1507,7 @@ pub(crate) fn sys_fork_scoped(
 
     // Capabilities, identity
     scheduler::set_thread_capabilities(child_tid, snap.capabilities);
+    scheduler::set_system_image(child_tid, snap.system_image);
     scheduler::set_thread_app_id(child_tid, core::str::from_utf8(&snap.app_id[..snap.app_id.iter().position(|b| *b == 0).unwrap_or(snap.app_id.len())]).unwrap_or(""));
     scheduler::set_thread_identity(child_tid, snap.uid, snap.gid);
     scheduler::set_process_linux_ids(
@@ -1699,6 +1700,7 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
     }
 
     scheduler::set_thread_capabilities(child_tid, snap.capabilities);
+    scheduler::set_system_image(child_tid, snap.system_image);
     scheduler::set_thread_app_id(child_tid, core::str::from_utf8(&snap.app_id[..snap.app_id.iter().position(|b| *b == 0).unwrap_or(snap.app_id.len())]).unwrap_or(""));
     scheduler::set_thread_identity(child_tid, snap.uid, snap.gid);
     scheduler::set_process_linux_ids(
