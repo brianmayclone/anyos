@@ -15,15 +15,15 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Pictures open faster**, in Surf and in every other program: JPEG pictures take about a quarter of the time, PNG and WebP pictures about half. PNG pictures with 16 bits per colour can be opened, and some black-and-white JPEG pictures are no longer garbled.
 - **Linux programs:** links in folders that several programs change at the same time are followed more strictly. This makes the separation of the Linux base from the rest of the system safer.
 - **Surf:** the next page of the same website arrives sooner. Surf keeps the connection open for a minute, so the second page starts in about 95 instead of 230 milliseconds in our test.
+- **Linux programs can record the screen:** a program such as OBS Studio gets the picture of the screen after you have allowed it. An indicator stays visible while it records, and you can stop it there.
+- **Reading the screen needs your consent:** every program that wants a picture of the whole screen has to ask, as for camera and microphone. Only Screenshot and the servers for VNC and RDP do without.
+- **VNC:** the server keeps the connection after the first picture, and the client follows when the resolution of the screen changes.
 
 ## 0.5.6435 (2026-12-26)
 
 - **VNC:** Return, Backspace, the arrows and the function keys work, and letters such as Y and L no longer act as other keys.
 - **Microsoft Office:** the setup no longer fails near its end when an administrator installs from the account of another user.
 - **Sound for more Linux programs:** programs that need PulseAudio, such as OBS Studio, can play sound and record from the microphone. anyOS asks before each recording and shows the name of the program.
-- **Linux programs can record the screen:** a program such as OBS Studio gets the picture of the screen after you have allowed it. An indicator stays visible while it records, and you can stop it there.
-- **Reading the screen needs your consent:** every program that wants a picture of the whole screen has to ask, as for camera and microphone. Only Screenshot and the servers for VNC and RDP do without.
-- **VNC:** the server keeps the connection after the first picture.
 - **Changed files show the right time:** a file that a program overwrites without changing its size gets a new modification time. Before, it kept the old one, and build tools could take it for unchanged.
 - **AVM, USB devices:** a running machine can have a USB device of the computer for itself, such as a drive or a serial adapter. anyOS asks first, and the device comes back when the machine ends. This was tested with Debian and made-up devices. Keyboards, sound devices, cameras and network adapters stay with anyOS.
 - **AVM, 3D:** programs in a Linux machine can draw with Vulkan if *3D acceleration* is on. This was tested with Fedora 45.
