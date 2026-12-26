@@ -7651,7 +7651,7 @@
   "Option B": "Opzione B",
   "Regular text field": "Campo di testo normale",
   "Password field": "Campo password",
-  "Tag or branch": "Tag o branch",
+  "Tag or branch": "Tag, branch",
   "Autocomplete: type 'mi', 'an' or 'de'": "Suggerimenti: scrivi \"mi\", \"an\" o \"de\"",
   "Editable text area with selection, drag selection and keyboard navigation.\nTry Ctrl+A, Shift+Arrow or copy/paste here.": "Area di testo modificabile con mouse e tastiera.\nProva Ctrl+A, Maiusc+freccia o copia e incolla.",
   "Read-only text area.\nUseful for logs, paths, generated commands and diagnostics.": "Area di testo protetta.\nUtile per registri, percorsi e comandi.",

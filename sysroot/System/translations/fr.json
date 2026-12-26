@@ -7653,7 +7653,7 @@
   "Option B": "Option B",
   "Regular text field": "Champ de texte simple",
   "Password field": "Mot de passe",
-  "Tag or branch": "Tag ou branche",
+  "Tag or branch": "Tag, branche",
   "Autocomplete: type 'mi', 'an' or 'de'": "Suggestions : tapez « mi », « an » ou « de »",
   "Editable text area with selection, drag selection and keyboard navigation.\nTry Ctrl+A, Shift+Arrow or copy/paste here.": "Zone de texte modifiable, à la souris et au clavier.\nEssayez Ctrl+A, Maj+flèche ou copier-coller.",
   "Read-only text area.\nUseful for logs, paths, generated commands and diagnostics.": "Zone de texte protégée.\nUtile pour les journaux, chemins et commandes.",

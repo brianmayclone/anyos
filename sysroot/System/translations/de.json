@@ -7960,7 +7960,7 @@
   "Option B": "Option B",
   "Regular text field": "Normales Textfeld",
   "Password field": "Passwortfeld",
-  "Tag or branch": "Tag oder Branch",
+  "Tag or branch": "Tag, Branch",
   "Autocomplete: type 'mi', 'an' or 'de'": "Vorschläge: tippe „mi“, „an“ oder „de“",
   "Editable text area with selection, drag selection and keyboard navigation.\nTry Ctrl+A, Shift+Arrow or copy/paste here.": "Textfeld zum Bearbeiten, mit Maus und Tastatur.\nProbiere Strg+A, Umschalt+Pfeil oder Kopieren und Einfügen.",
   "Read-only text area.\nUseful for logs, paths, generated commands and diagnostics.": "Schreibgeschütztes Textfeld.\nGut für Protokolle, Pfade und Befehle.",

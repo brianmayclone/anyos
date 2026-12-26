@@ -212,7 +212,7 @@ fn main() {
 
     // Checkbox
     let cb = ui::Checkbox::new(i18n::t("Enable notifications"));
-    cb.set_size(220, 20);
+    cb.set_size(440, 20);
     cb.set_margin(0, 0, 0, 6);
     cb.set_state(0);
     inp_stack.add(&cb);
@@ -348,8 +348,8 @@ fn main() {
     vol_row.add(&sl_label);
 
     let slider = ui::Slider::new(65);
-    slider.set_position(70, 0);
-    slider.set_size(370, 20);
+    slider.set_position(86, 0);
+    slider.set_size(354, 20);
     vol_row.add(&slider);
 
     // Progress bar row
@@ -363,8 +363,8 @@ fn main() {
     prog_row.add(&pb_label);
 
     let progress = ui::ProgressBar::new(65);
-    progress.set_position(70, 6);
-    progress.set_size(370, 8);
+    progress.set_position(86, 6);
+    progress.set_size(354, 8);
     prog_row.add(&progress);
 
     slider.on_value_changed(move |e| {
@@ -680,10 +680,10 @@ fn main() {
     grid.set_position(0, 0);
     grid.set_size(286, 182);
     grid.set_columns(&[
-        ui::ColumnDef::new(i18n::t("File")).width(118),
-        ui::ColumnDef::new(i18n::t("State")).width(74),
+        ui::ColumnDef::new(i18n::t("File")).width(96),
+        ui::ColumnDef::new(i18n::t("State")).width(104),
         ui::ColumnDef::new(i18n::t("Lines"))
-            .width(70)
+            .width(62)
             .align(ui::ALIGN_RIGHT)
             .numeric(),
     ]);
@@ -748,7 +748,7 @@ fn main() {
     ctx_btn.set_context_menu(&menu);
 
     let notify = ui::Button::new(i18n::t("Show notification"));
-    notify.set_size(160, 32);
+    notify.set_size(220, 32);
     notify.set_margin(0, 0, 0, 8);
     misc_content.add(&notify);
     notify.on_click(|_| {
