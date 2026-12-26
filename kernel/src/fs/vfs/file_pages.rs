@@ -234,7 +234,6 @@ fn any() -> bool {
 
 /// `data` has just been written. `offset` None means up to the position.
 pub(super) fn written(slot: FileDescriptor, offset: Option<u64>, data: &[u8]) {
-    mapped::written(slot);
     if !any() || data.is_empty() {
         return;
     }
@@ -271,7 +270,7 @@ pub(super) fn read(slot: FileDescriptor, offset: Option<u64>, data: &mut [u8]) {
 /// The file now ends at `size`. What follows reads as zero, also if the file
 /// grows again.
 pub(super) fn truncated(path: &str, size: u64) {
-    mapped::changed(path);
+    mapped::changed(path, None);
     if !any() {
         return;
     }

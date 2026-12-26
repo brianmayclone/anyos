@@ -167,9 +167,10 @@ fn bring_steady(pd: PhysAddr, page: u64, file: Option<&Arc<MappedFile>>) -> Opti
     Some(true)
 }
 
-/// The file has new content. Views that only read load their pages again.
-/// In rounds, so that no processor waits long for the registry.
-pub(crate) fn renew(file: &Arc<MappedFile>) {
+/// This part of the file has new content. Views that only read load its pages
+/// again. In rounds, so that no processor waits long for the registry.
+pub(crate) fn renew(file: &Arc<MappedFile>, range: core::ops::Range<u64>) {
+    let (first, last) = (range.start & !(PAGE - 1), range.end.checked_next_multiple_of(PAGE).unwrap_or(u64::MAX));
     let mut spaces = Vec::new();
     loop {
         let reg = VMA_REGISTRY.lock();
@@ -189,8 +190,14 @@ pub(crate) fn renew(file: &Arc<MappedFile>) {
             let next = proc.lazy.0[proc.lazy.0.partition_point(|m| m.end <= at)..].iter()
                 .find(|m| m.view && m.prot & 2 == 0 && Arc::ptr_eq(&m.file, file));
             let Some(mapping) = next else { break };
-            let start = at.max(mapping.start);
-            at = mapping.end.min(start + ROUND);
+            // Where this part of the file is in the mapping.
+            let place = |offset: u64| mapping.end.min(mapping.start.saturating_add(offset.saturating_sub(mapping.offset)));
+            let (start, end) = (at.max(place(first)), place(last));
+            if start >= end {
+                at = mapping.end;
+                continue;
+            }
+            at = end.min(start + ROUND);
             let count = virtual_mem::foreign::discard(pd, start, at);
             drop(reg);
             if count != 0 {

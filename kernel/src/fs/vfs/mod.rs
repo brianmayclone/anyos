@@ -4575,15 +4575,26 @@ pub(crate) fn write_mapped(slot: FileDescriptor, offset: u64, buf: &[u8]) -> Res
     protected::descriptor(slot)?;
     flush_exfat_append_locked(slot, &writer)?;
     match write_detached(slot, buf, Some(offset), false)? {
-        DetachedWritten::Bytes(written) => Ok(written),
+        DetachedWritten::Bytes(written) => {
+            drop(writer);
+            mapped::written(slot, Some(offset), written);
+            Ok(written)
+        }
         _ => Err(FsError::IoError),
     }
 }
 
 pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
+    #[cfg(target_arch = "x86_64")]
+    let start = mapped::position(slot_id);
     let n = write_back(slot_id, buf)?;
     #[cfg(target_arch = "x86_64")]
-    file_pages::written(slot_id, None, &buf[..n]);
+    {
+        // If the position moved in another way, nobody knows the place.
+        let start = start.filter(|&start| mapped::position(slot_id) == Some(start + n as u64));
+        mapped::written(slot_id, start, n);
+        file_pages::written(slot_id, None, &buf[..n]);
+    }
     Ok(n)
 }
 
@@ -4665,7 +4676,10 @@ pub(crate) fn write_at(slot_id: FileDescriptor, offset: u64, buf: &[u8]) -> Resu
     }
     let n = write_back_at(slot_id, offset, buf)?;
     #[cfg(target_arch = "x86_64")]
-    file_pages::written(slot_id, Some(offset), &buf[..n]);
+    {
+        mapped::written(slot_id, Some(offset), n);
+        file_pages::written(slot_id, Some(offset), &buf[..n]);
+    }
     Ok(n)
 }
 

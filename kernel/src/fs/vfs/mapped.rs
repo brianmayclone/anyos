@@ -244,25 +244,36 @@ fn close_unused(mut stays: impl FnMut(&MappedFile, &OpenFile) -> bool) {
     }
 }
 
-/// The content behind this description was written. Its new pages must not
-/// mix with kept ones. Pages that are already mapped stay as they are.
-pub(super) fn written(slot: FileDescriptor) {
+/// Path and position of an open file, if somebody maps a file like it.
+fn watched(slot: FileDescriptor) -> Option<(String, u64)> {
     if LIVE.load(Ordering::Acquire) == 0 {
-        return;
+        return None;
     }
-    let path = {
-        let vfs = vfs_lock();
-        let Some(file) = vfs.as_ref().and_then(|state| state.open_files.get(slot as usize)?.as_ref()) else { return };
-        let (word, bit) = mark(file.inode);
-        if word.load(Ordering::Acquire) & bit == 0 {
-            return;
-        }
-        file.path.clone()
-    };
-    changed(&path);
+    let vfs = vfs_lock();
+    let file = vfs.as_ref()?.open_files.get(slot as usize)?.as_ref()?;
+    let (word, bit) = mark(file.inode);
+    (word.load(Ordering::Acquire) & bit != 0).then(|| (file.path.clone(), file.position))
 }
 
-pub(super) fn changed(path: &str) {
+/// Where the next write goes, None if that does not matter to anybody here.
+pub(super) fn position(slot: FileDescriptor) -> Option<u64> {
+    watched(slot).map(|(_, position)| position)
+}
+
+/// The content behind this description was written, from `start` on if that
+/// is known. Its new pages must not mix with kept ones. Pages that LXE has
+/// mapped stay as they are.
+pub(super) fn written(slot: FileDescriptor, start: Option<u64>, len: usize) {
+    if len == 0 {
+        return;
+    }
+    if let Some((path, _)) = watched(slot) {
+        changed(&path, start.map(|start| start..start.saturating_add(len as u64)));
+    }
+}
+
+/// None for `range` means all of the file.
+pub(super) fn changed(path: &str, range: Option<core::ops::Range<u64>>) {
     if LIVE.load(Ordering::Acquire) == 0 {
         return;
     }
@@ -284,7 +295,9 @@ pub(super) fn changed(path: &str) {
     dropped.iter().filter(|file| file.views.load(Ordering::Acquire) != 0)
         .for_each(|file| {
             drop(file.steady.lock());
-            crate::memory::vma::lazy_files::renew(file);
+            // The parts of an image are elsewhere than in the file.
+            let range = range.clone().filter(|_| file.layout.is_none());
+            crate::memory::vma::lazy_files::renew(file, range.unwrap_or(0..u64::MAX));
         });
     // The references go first, `files` is still held.
     drop(dropped);
