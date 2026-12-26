@@ -67,6 +67,9 @@ fn x2apic() -> bool {
 /// Firmware of recent computers can hand over in x2APIC mode. Go back to
 /// registers in memory where the processor permits it: that leads through the
 /// disabled state. Some lock the mode, and all processors then stay in it.
+/// In a virtual machine every access to the registers in memory can lead to
+/// the host, about four for one interrupt to another processor. There, the
+/// kernel chooses the mode itself: it needs a single access.
 /// Each processor calls this before its first access.
 pub(super) fn select_mode() {
     use super::cpuid::cpuid;
@@ -80,6 +83,13 @@ pub(super) fn select_mode() {
         let base = rdmsr(APIC_BASE);
         if x2apic() {
             enter_x2apic(base | ENABLED | EXTENDED);
+            return;
+        }
+        let virtual_machine = cpuid(1, 0).2 & 1 << 31 != 0;
+        // Interrupts from devices carry eight bits of the destination.
+        if virtual_machine && cpuid(1, 0).1 >> 24 < 255 && !has_large_ids() {
+            enter_x2apic(base | ENABLED | EXTENDED);
+            X2APIC_ACTIVE.store(true, Ordering::SeqCst);
             return;
         }
         if base & EXTENDED == 0 {
@@ -101,6 +111,12 @@ pub(super) fn select_mode() {
     LEFT_X2APIC.store(true, Ordering::Relaxed);
 }
 static LEFT_X2APIC: AtomicBool = AtomicBool::new(false);
+
+/// Whether this processor has an ID that does not fit into eight bits.
+fn has_large_ids() -> bool {
+    use super::cpuid::cpuid;
+    cpuid(0, 0).0 >= 0xB && cpuid(0xB, 0).1 != 0 && cpuid(0xB, 0).3 >= 255
+}
 
 /// The way into x2APIC mode leads through the enabled xAPIC mode.
 unsafe fn enter_x2apic(base: u64) {
@@ -149,7 +165,7 @@ pub fn init_bsp(lapic_phys: u32) {
     if LEFT_X2APIC.load(Ordering::Relaxed) {
         crate::serial_println!("  LAPIC: left the x2APIC mode of the firmware");
     } else if x2apic() {
-        crate::serial_println!("  LAPIC: x2APIC mode is locked, using it");
+        crate::serial_println!("  LAPIC: using x2APIC mode");
     }
     crate::serial_verbose_println!(
         "  LAPIC: BSP id={} version={:#x} at virt {:#010x}",
