@@ -145,7 +145,7 @@ class PreviewTests(unittest.TestCase):
                 video.assert_called_once_with(root, key)
                 self.assertEqual(video.return_value.write.call_count, 2)
                 video.return_value.close.assert_called_once()
-            self.assertEqual(samples, [".ppm", ".ppm", ".png"])
+            self.assertEqual(samples, [".ppm"] * 3)
             self.assertEqual(sorted(f.name for f in root.iterdir()), ["enabled", "watching"])
 
     def test_capture_cadence_and_static_frames(self):
@@ -163,7 +163,7 @@ class PreviewTests(unittest.TestCase):
                 nonlocal now
                 self.assertTrue(lock.locked())
                 samples.append(now)
-                Path(command.split('"')[1]).write_bytes(b"first" if len(samples) <= 5 else b"changed")
+                Path(command.split('"')[1]).write_bytes(b"P6\n1 1\n255\n" + (b"old" if len(samples) <= 5 else b"new"))
                 now += 0.125
 
             def sleep(delay):
@@ -181,7 +181,7 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(samples, [0, .5, 1, 1.5, 2, 2.5])
             self.assertEqual(published[:4], [published[0]] * 4)
             self.assertNotEqual(published[4][0], published[0][0])
-            self.assertEqual(published[5][1], b"changed")
+            self.assertNotEqual(published[5][1], published[0][1])
             self.assertFalse(list(root.glob("*.png")))
 
 

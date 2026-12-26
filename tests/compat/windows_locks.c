@@ -43,7 +43,7 @@ API void CALL WakeAllConditionVariable(void *);
 int _fltused; // the compiler refers to it for floating point
 enum { THREADS = 6, FOREVER = 20000, TIMEOUT = 258 };
 static uintptr_t section[8], srw, filled, emptied;
-static volatile U plain, readers, writers, wrong, items, taken, late;
+static volatile U plain, readers, writers, wrong, items, taken, late, longest;
 static H mutex, semaphore, ping, pong, stop, pair[3];
 static volatile U rounds;
 
@@ -172,6 +172,10 @@ static U CALL echo(void *p) {
         if (which != 1 || !SetEvent(pong)) return 6;
     }
 }
+static void waited(U us, U limit) {
+    if (us > longest) longest = us;
+    if (us > limit) ++late;
+}
 static U CALL set_later(void *p) {
     Sleep(20);
     SetEvent((H)p);
@@ -220,7 +224,7 @@ void __stdcall start(void) {
     for (rounds = 0; rounds < 3000; ++rounds) {
         begin = now();
         CHECK(21, SetEvent(ping) && WaitForSingleObject(pong, FOREVER) == 0);
-        if (now() - begin > 60000) ++late;
+        waited(now() - begin, 60000);
     }
     say("3000 events and back us", now() - all);
     CHECK(22, SetEvent(stop) && WaitForSingleObject(thread, FOREVER) == 0);
@@ -232,7 +236,7 @@ void __stdcall start(void) {
         begin = now();
         H either[2] = {stop, thread};
         CHECK(24, ResetEvent(stop) && WaitForMultipleObjects(2, either, 0, FOREVER) == 1);
-        if (now() - begin > 60000) ++late;
+        waited(now() - begin, 60000);
         CloseHandle(thread);
     }
     say("200 threads us", now() - all);
@@ -250,7 +254,7 @@ void __stdcall start(void) {
     begin = now();
     CHECK(37, thread = CreateThread(0, 0, set_later, (void *)pair[2], 0, &id));
     CHECK(38, WaitForMultipleObjects(3, pair, 1, FOREVER) == 0);
-    if (now() - begin > 80000) ++late;
+    waited(now() - begin, 80000);
     CHECK(39, WaitForMultipleObjects(3, pair, 0, 0) == TIMEOUT);
     CHECK(40, WaitForSingleObject(thread, FOREVER) == 0);
     H twice[2] = {pair[0], pair[0]}, bad[2] = {pair[0], 0x52345670};
@@ -261,6 +265,7 @@ void __stdcall start(void) {
     H objects[2] = {pair[0], mutex};
     CHECK(44, WaitForMultipleObjects(2, objects, 0, FOREVER) == 0x81 && ReleaseMutex(mutex));
     DeleteCriticalSection(section);
+    say("longest wait us", longest);
     say("late", late);
     ExitProcess(late ? 50 : 0);
 }

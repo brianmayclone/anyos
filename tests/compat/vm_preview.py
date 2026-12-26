@@ -162,12 +162,23 @@ def publish(guest, root, details):
             if watching and guest.monitor_lock.acquire(blocking=False):
                 try:
                     fast = interval == FOCUS_INTERVAL and Image is not None
-                    if fast:
+                    # QEMU holds the machine while it writes a picture. For a
+                    # PNG that takes up to 100 ms, so it only gets the pixels.
+                    if Image is not None:
                         guest.send(f'screendump "{raw}"')
                     else:
                         guest.send(f'screendump "{temp}" -f png')
                 finally:
                     guest.monitor_lock.release()
+                if not fast and Image is not None:
+                    try:
+                        with Image.open(raw, formats=["PPM"]) as image:
+                            image.save(temp, "PNG", compress_level=1)
+                    except (OSError, ValueError):
+                        Image = None
+                        temp.unlink(missing_ok=True)
+                    finally:
+                        raw.unlink(missing_ok=True)
                 # Avoid compressing a full desktop inside the monitor lock.
                 # A missing encoder or failed PPM capture falls back to PNG.
                 if fast:
