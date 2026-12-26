@@ -64,6 +64,7 @@ typedef struct {
     int imc_detached, text_kind; // TEXT_ANSI, TEXT_WIDE
     uintptr_t menu;
     u32 ending; // see ending.h
+    u32 shown, first_size; // see first_size32.h
 } Owner;
 static u32 generation;
 static Owner owners[WINDOWS];
@@ -880,6 +881,8 @@ int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumChildProc callback
 #include "keynames32.h"
 #include "window_state32.h"
 #include "window_enable32.h"
+int __stdcall GetClientRect(u32, void *);
+#include "first_size32.h"
 #include "clipboard64.h"
 #endif
 
@@ -1598,6 +1601,11 @@ static int poll_native(uintptr_t painting) {
                 return POLL_STAGED;
             }
         }
+    }
+#else
+    if (msg == 5 && event[0] && first_size_told((u32)event[0], (u32)event[3])) {
+        leave();
+        return POLL_STAGED;
     }
 #endif
     if (trackers && msg >= 0x200 && msg <= 0x209) {

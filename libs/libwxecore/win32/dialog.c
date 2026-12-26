@@ -172,11 +172,13 @@ int wxe_destruction_refused(u32);
 int wxe_focus_refused(u32, u32);
 // A child hears of its first size and place right after WM_CREATE. Panels lay
 // out their contents then.
+void wxe_first_shown(u32); // first_size32.h
 static u32 created(u32 h, u32 style, u32 x, u32 y) {
     int r[4];
     DialogProc proc = style & 0x40000000 ? wxe_own_proc(h) : NULL;
     if (proc && WxeClientRect(h, r)) proc(h, 5, 0, (u16)r[2] | (u32)(u16)r[3] << 16);
     if (proc && (proc = wxe_own_proc(h))) proc(h, 3, 0, (u16)x | (u32)(u16)y << 16);
+    if ((style & 0x50000000) == 0x10000000) wxe_first_shown(h);
     return window_proc(h) ? h : 0;
 }
 static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx, u32 cy,
@@ -425,7 +427,11 @@ int __stdcall IsWindowEnabled(u32);
 int wxe_startup_show(u32 style, int mode);
 int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
     if (hwnd >= 0x40000000 && wxe_elsewhere(hwnd)) return SendMessageW(hwnd, SHOW_WINDOW, show, 0);
-    return wxe_call(0x117, hwnd, wxe_startup_show(GetWindowLongW(hwnd, -16), show), 0, 0);
+    show = wxe_startup_show(GetWindowLongW(hwnd, -16), show);
+    int before = wxe_call(0x117, hwnd, show, 0, 0);
+    // Hidden and minimized windows (0, 2, 6, 7, 11) have no size to tell yet.
+    if (!before && show > 0 && show <= 10 && !(0xc5 >> show & 1)) wxe_first_shown(hwnd);
+    return before;
 }
 u32 WIN(GetFocus, 0) GetFocus(void) { return wxe_call(0x156, 0, 0, 0, 0); }
 uintptr_t __stdcall GetFocus(void);
@@ -776,14 +782,13 @@ int WIN(IsDialogMessageA, 8) IsDialogMessageA(u32 window, const u32 *msg) {
 
 // The first show follows WM_INITDIALOG and tells the dialog its size and
 // place. Programs arrange their controls then.
-int __stdcall ClientToScreen(u32, int *);
 static void first_shown(Session *s, u32 window, u32 x, u32 y) {
-    int r[4], at[2] = {0, 0};
-    if (s->done || !IsWindowVisible(window) || !WxeClientRect(window, r)) return;
-    if (s->parent) at[0] = (int)x, at[1] = (int)y;
-    else ClientToScreen(window, at);
+    int r[4];
+    if (s->done || !IsWindowVisible(window)) return;
+    if (!s->parent) return wxe_first_shown(window);
+    if (!WxeClientRect(window, r)) return;
     tell(window, 5, 0, (u16)r[2] | (u32)(u16)r[3] << 16);
-    if (!s->done) tell(window, 3, 0, (u16)at[0] | (u32)(u16)at[1] << 16);
+    if (!s->done) tell(window, 3, 0, (u16)x | (u32)(u16)y << 16);
 }
 
 static int modal(Template *t, Session *s, u32 instance, u32 param) {
