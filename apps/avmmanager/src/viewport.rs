@@ -66,6 +66,26 @@ impl Viewport {
     }
 }
 
+/// The size that a guest should draw in to fill this area without a border.
+/// A larger area keeps its shape. Drivers only know widths in steps of eight.
+pub fn wanted_size((w, h): (u32, u32)) -> Option<(u32, u32)> {
+    if !(1..=MAX_AREA.0).contains(&w) || !(1..=MAX_AREA.1).contains(&h) {
+        return None;
+    }
+    let (w, h) = if w > MAX_WIDTH || h > MAX_HEIGHT {
+        (MAX_WIDTH.min(w * MAX_HEIGHT / h), MAX_HEIGHT.min(h * MAX_WIDTH / w))
+    } else {
+        (w, h)
+    };
+    Some((w.max(640) & !7, h.max(480)))
+}
+
+/// Starts with `libavm::DISPLAY_SIZE`.
+pub fn size_packet((w, h): (u32, u32)) -> [u8; 5] {
+    let ([wl, wh], [hl, hh]) = ((w as u16).to_le_bytes(), (h as u16).to_le_bytes());
+    [0xfa, wl, wh, hl, hh]
+}
+
 /// A fast drag can cross the whole image between callbacks. PS/2 uses
 /// signed bytes, so break up large movements without losing distance.
 pub const PACKET_BYTES: usize = 4 * MAX_WIDTH.div_ceil(127) as usize;

@@ -31,6 +31,12 @@ pub struct Console {
     pub mode: Mode,
     pub viewing: bool,
     pub wheel_pending: bool,
+    /// The mouse is over the picture of the guest.
+    pub hovered: bool,
+    /// Menus take the focus. The compositor then forgets a hidden pointer.
+    pub focused: bool,
+    /// The guest shows a pointer, so that of anyOS is hidden.
+    pub pointer_hidden: bool,
     pub prefer_screen: bool,
     pub fullscreen: bool,
 }
@@ -132,6 +138,9 @@ impl Console {
             mode: Mode::Text,
             viewing: false,
             wheel_pending: false,
+            hovered: false,
+            focused: true,
+            pointer_hidden: false,
             prefer_screen: false,
             fullscreen: false,
         }

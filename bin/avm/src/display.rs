@@ -55,9 +55,9 @@ impl Display {
         }
     }
 
-    pub fn update(&mut self, inst: &VmInstance) {
+    pub fn update(&mut self, inst: &mut VmInstance) {
         let now = sys::uptime_ms();
-        if now.wrapping_sub(self.last) < 50 {
+        if now.wrapping_sub(self.last) < if inst.reports_changes() { 16 } else { 50 } {
             return;
         }
         self.last = now;
@@ -77,7 +77,8 @@ impl Display {
                 let base = self.address as *mut u32;
                 let seq = &*(base as *const AtomicU32);
                 seq.swap(self.seq.wrapping_add(1), Ordering::AcqRel);
-                base.add(1).write_volatile(w as u32);
+                let pointer = if inst.has_pointer() { libavm::OWN_POINTER } else { 0 };
+                base.add(1).write_volatile(w as u32 | pointer);
                 base.add(2).write_volatile(h as u32);
                 core::ptr::copy_nonoverlapping(self.frame.as_ptr(), base.add(4), w * h);
                 self.seq = self.seq.wrapping_add(2).max(2);
@@ -112,7 +113,7 @@ impl Input {
                         inst.press_power_button();
                         continue;
                     }
-                    0xff | 0xfe | 0xfd | 0xfc => {}
+                    0xff | 0xfe | 0xfd | 0xfc | libavm::DISPLAY_SIZE => {}
                     _ => {
                         inst.console_input(&[b]);
                         continue;
@@ -126,6 +127,12 @@ impl Input {
                 self.len = 0;
             } else if self.pending[0] == 0xfc && self.len == 5 {
                 inst.select_pad(u32::from_le_bytes(self.pending[1..5].try_into().unwrap()));
+                self.len = 0;
+            } else if self.pending[0] == libavm::DISPLAY_SIZE && self.len == 5 {
+                inst.resize_display(
+                    u16::from_le_bytes([self.pending[1], self.pending[2]]),
+                    u16::from_le_bytes([self.pending[3], b]),
+                );
                 self.len = 0;
             } else if self.pending[0] == 0xfd && self.len == 5 {
                 inst.pointer_position(

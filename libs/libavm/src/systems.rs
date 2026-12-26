@@ -35,6 +35,13 @@ impl Family {
     pub const fn local_clock(self) -> bool {
         matches!(self, Self::Windows | Self::WindowsServer)
     }
+
+    /// Linux and others bring a driver for the virtio graphics card. It works
+    /// as a VGA card for systems without one. Windows has no driver, and keeps
+    /// the card that it was tested with.
+    pub const fn virtio_graphics(self) -> bool {
+        !matches!(self, Self::Windows | Self::WindowsServer)
+    }
 }
 
 pub struct System {

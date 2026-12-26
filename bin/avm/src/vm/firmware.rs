@@ -27,7 +27,9 @@ impl Firmware {
         let mut count = 0u32;
         for (name, data) in [
             ("etc/show-boot-menu", 0u32.to_le_bytes().to_vec()),
-            ("pci1234,1111.rom", video),
+            // The BIOS looks for the numbers of the graphics card, see `pci.rs`.
+            ("pci1234,1111.rom", video.clone()),
+            ("pci1af4,1050.rom", video),
         ]
         .into_iter()
         .chain(extra)
@@ -155,7 +157,7 @@ fn files_have_big_endian_records() {
     let mut fw = Firmware::new(4, 512, alloc::vec![1, 2, 3], Vec::new());
     fw.selector = 0x19;
     let d: Vec<u8> = (0..132).map(|_| fw.next_byte()).collect();
-    assert_eq!(&d[..4], &2u32.to_be_bytes());
+    assert_eq!(&d[..4], &3u32.to_be_bytes());
     assert_eq!(&d[68..72], &3u32.to_be_bytes());
     assert_eq!(&d[72..74], &0x21u16.to_be_bytes());
 }

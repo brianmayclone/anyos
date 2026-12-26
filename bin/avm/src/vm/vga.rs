@@ -455,7 +455,29 @@ impl super::VmInstance {
     /// Return dimensions and whether the caller needs to publish the
     /// packed frame. Only the calling thread executes guest vCPUs.
     #[cfg(not(target_os = "linux"))]
-    pub fn render_frame(&self, pixels: &mut [u32]) -> Option<(usize, usize, bool)> {
+    /// The picture contains the pointer of the guest.
+    pub fn has_pointer(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| gpu.has_pointer())
+    }
+
+    /// The guest reports what it changed, so that looking for a new picture
+    /// costs nothing.
+    pub fn reports_changes(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| gpu.shows())
+    }
+
+    /// Ask the guest to draw in the size of its window. Only the virtio card
+    /// can do that.
+    pub fn resize_display(&mut self, width: u16, height: u16) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.resize(width.into(), height.into());
+        }
+    }
+
+    pub fn render_frame(&mut self, pixels: &mut [u32]) -> Option<(usize, usize, bool)> {
+        if let Some(frame) = self.gpu.as_mut().and_then(|gpu| gpu.render(pixels)) {
+            return Some(frame);
+        }
         if self.guest_memory_addr == 0
             || self.allocation_size < self.guest_memory_size + 4096 + VGA_FB_SIZE as usize
         {

@@ -70,9 +70,21 @@ pub fn register(win: &ui::Window, screen: ui::Canvas) {
             app().key(sc, false);
         }
     });
-    win.on_blur(|_| app().release_input());
+    win.on_focus(|_| {
+        app().console.focused = true;
+        app().choose_pointer();
+    });
+    win.on_blur(|_| {
+        app().console.focused = false;
+        app().choose_pointer();
+        app().release_input();
+    });
     screen.set_console_input();
-    screen.on_mouse_move(|x, y| app().mouse(x, y, None));
+    screen.on_mouse_move(|x, y| {
+        app().console.hovered = true;
+        app().choose_pointer();
+        app().mouse(x, y, None);
+    });
     screen.on_wheel(|dz| {
         // anyUI dispatches a legacy mouse-down immediately after every
         // typed wheel callback. It must not latch a guest mouse button.
@@ -95,7 +107,11 @@ pub fn register(win: &ui::Window, screen: ui::Canvas) {
         app().mouse(x, y, Some((b & 7) as u8));
     });
     screen.on_mouse_up(|x, y, _| app().mouse(x, y, Some(0)));
-    screen.on_mouse_leave(|_| app().release_pointer());
+    screen.on_mouse_leave(|_| {
+        app().console.hovered = false;
+        app().choose_pointer();
+        app().release_pointer();
+    });
 }
 
 impl App {
@@ -160,6 +176,24 @@ impl App {
             let d = s.display.as_mut().unwrap();
             d.pointer = Some(pos);
             d.buttons = mask;
+        }
+    }
+
+    /// Two pointers would run after each other: hide that of anyOS over a guest
+    /// that shows one.
+    pub fn choose_pointer(&mut self) {
+        let display = self.session.as_ref().and_then(|s| s.display.as_ref());
+        let hide = self.console.viewing
+            && self.console.hovered
+            && self.console.focused
+            && display.is_some_and(|d| d.own_pointer);
+        if hide != self.console.pointer_hidden {
+            self.console.pointer_hidden = hide;
+            if hide {
+                self.win.use_software_cursor();
+            } else {
+                self.win.set_cursor_visible(true);
+            }
         }
     }
 

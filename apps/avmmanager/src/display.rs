@@ -1,8 +1,9 @@
 //! Single-producer display mapped for the lifetime of an avm child.
-//! Header words are sequence (zero = idle, odd = writing), width, height and
+//! Header words are sequence (zero = idle, odd = writing), width with
+//! `libavm::OWN_POINTER`, height and
 //! attached gamepad token (zero = none). The worker stores a tightly packed 32-bit image after the header.
-use crate::viewport::{Viewport, MAX_HEIGHT, MAX_WIDTH};
-use anyos_std::{ipc, Vec};
+use crate::viewport::{size_packet, wanted_size, Viewport, MAX_HEIGHT, MAX_WIDTH};
+use anyos_std::{ipc, sys, Vec};
 use core::sync::atomic::{fence, AtomicU32, Ordering};
 use libanyui_client::{dpi, theme, Canvas};
 
@@ -17,9 +18,15 @@ pub struct Display {
     scale: u32,
     pixels: Vec<u32>,
     pub viewport: Option<Viewport>,
+    /// The picture contains the pointer of the guest.
+    pub own_pointer: bool,
     pub pointer: Option<(i32, i32)>,
     pub buttons: u8,
     pub keys: [bool; 256],
+    /// Size that the guest was last asked for
+    asked: Option<(u32, u32)>,
+    /// Size of the area and since when it has it
+    area: ((u32, u32), u32),
 }
 
 impl Display {
@@ -46,9 +53,12 @@ impl Display {
             scale: 0,
             pixels: Vec::new(),
             viewport: None,
+            own_pointer: false,
             pointer: None,
             buttons: 0,
             keys: [false; 256],
+            asked: None,
+            area: ((0, 0), 0),
         })
     }
 
@@ -57,6 +67,22 @@ impl Display {
     }
     pub fn ready(&self) -> bool {
         self.last != 0
+    }
+
+    /// Ask the guest to fill the window, but not while the user still drags its
+    /// edge: every new size makes the guest rebuild its desktop.
+    pub fn follow(&mut self, area: (u32, u32), send: impl FnOnce(&[u8]) -> bool) {
+        let now = sys::uptime_ms();
+        if self.area.0 != area {
+            self.area = (area, now);
+        }
+        let wanted = wanted_size(area);
+        let settled = self.asked.is_none() || now.wrapping_sub(self.area.1) >= 300;
+        if let Some(size) = wanted.filter(|_| settled && wanted != self.asked) {
+            if send(&size_packet(size)) {
+                self.asked = wanted;
+            }
+        }
     }
 
     pub fn refresh(&mut self, canvas: Canvas, area: (u32, u32)) {
@@ -80,6 +106,8 @@ impl Display {
                 self.base.add(2).read_volatile(),
             )
         };
+        let own_pointer = w & libavm::OWN_POINTER != 0;
+        let w = w & !libavm::OWN_POINTER;
         let Some(viewport) = Viewport::fit(w, h, area) else {
             return;
         };
@@ -137,6 +165,7 @@ impl Display {
         }
         // A state change invalidates this canvas without blanking it first.
         canvas.set_state(frame);
+        self.own_pointer = own_pointer;
         self.last = frame;
         self.scale = scale;
     }

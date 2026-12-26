@@ -44,6 +44,7 @@ mod uhci;
 #[cfg(not(target_os = "linux"))]
 mod vcpu;
 mod vga;
+mod virtio;
 use apic::ApicState;
 #[cfg(not(target_os = "linux"))]
 use apic::{apic_mmio_action, is_apic_mmio};
@@ -117,6 +118,8 @@ pub struct VmInstance {
     networks: Vec<Network>,
     ide: IdeController,
     display: vga::GuestFramebuffer,
+    /// The graphics card of guests with a virtio driver
+    gpu: Option<virtio::gpu::Gpu>,
     apic: ApicState,
     msrs: MsrState,
     processors: Vec<smp::Processor>,
@@ -173,6 +176,8 @@ pub struct MachineOptions<'a> {
     pub secure: bool,
     /// File of the security chip (TPM 2.0), or empty.
     pub tpm: &'a str,
+    /// Offer the virtio graphics card.
+    pub virtio_graphics: bool,
     pub read_only: bool,
     /// Driver file that anyOS as the guest loads at its start.
     pub driver: &'a str,
@@ -506,6 +511,10 @@ fn start_with_plan(
         pci.add_adapter();
         usb.push(uhci::Controller::peripherals(false));
     }
+    let gpu = options.virtio_graphics.then(|| {
+        pci.use_virtio_graphics();
+        virtio::gpu::Gpu::new(1024, 768)
+    });
     let mut networks = Vec::new();
     if options.kernel.is_empty() {
         for (slot, mode) in options.nics.into_iter().enumerate().filter(|(_, mode)| *mode != 0) {
@@ -589,6 +598,7 @@ fn start_with_plan(
         networks,
         ide,
         display: vga::GuestFramebuffer::default(),
+        gpu,
         apic: ApicState::default(),
         msrs: {
             let mut msrs = MsrState::default();
@@ -828,6 +838,9 @@ fn handle_emulated_exit(
         return Ok(true);
     }
     if handle_apic_mmio_exit(instance, vcpu, exit)? {
+        return Ok(true);
+    }
+    if handle_graphics_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
     if handle_network_exit(instance, vcpu, exit)? {
@@ -1274,6 +1287,51 @@ fn handle_network_exit(
     Ok(false)
 }
 
+#[cfg(not(target_os = "linux"))]
+fn handle_graphics_exit(
+    instance: &mut VmInstance,
+    vcpu: &libavm::AvmVcpu,
+    exit: &VmExitInfo,
+) -> Result<bool, VmError> {
+    if instance.gpu.is_none() || exit.reason != exit_reason::EPT_VIOLATION {
+        return Ok(false);
+    }
+    let Some(base) = instance.pci.graphics().and_then(|slot| slot.base) else { return Ok(false) };
+    if exit.guest_phys_addr.wrapping_sub(base) >= virtio::BYTES {
+        return Ok(false);
+    }
+    handle_mmio_exit(instance, vcpu, exit, |instance, access| {
+        let Some(gpu) = &mut instance.gpu else { return Ok(None) };
+        let offset = (access.guest_phys_addr - base) as u32;
+        if access.is_read != 0 {
+            return Ok(Some(gpu.read(offset, access.access_size)));
+        }
+        gpu.write(offset, access.access_size, access.io_data);
+        Ok(None)
+    })?;
+    Ok(true)
+}
+
+/// Lets the virtio graphics card work and returns its interrupt line.
+#[cfg(not(target_os = "linux"))]
+fn run_graphics(instance: &mut VmInstance) -> Option<u8> {
+    let gpu = instance.gpu.as_mut()?;
+    let slot = instance.pci.graphics()?;
+    let ram = if slot.dma && instance.guest_memory_addr != 0 {
+        // One thread at a time works on the devices.
+        unsafe {
+            core::slice::from_raw_parts_mut(
+                instance.guest_memory_addr as *mut u8,
+                instance.guest_memory_size,
+            )
+        }
+    } else {
+        &mut []
+    };
+    gpu.tick(ram);
+    slot.line.filter(|_| gpu.transport.irq())
+}
+
 /// Lets the training device work and passes on its interrupt.
 #[cfg(not(target_os = "linux"))]
 fn run_training(instance: &mut VmInstance, now: u32) {
@@ -1354,6 +1412,7 @@ fn inject_pending_device_irqs(
     }
     run_training(instance, now);
     let networks = run_networks(instance, now);
+    let graphics = run_graphics(instance);
     let [timer, ps2, rtc, power] = instance.platform_io.pending_irqs(now);
     let mut usb = [None; 3];
     for (i, controller) in instance.usb.iter_mut().enumerate() {
@@ -1377,7 +1436,7 @@ fn inject_pending_device_irqs(
     let [ata, cd] = instance.ide.pending_irqs();
     let serial = instance.serial.pending_irq().then_some(SERIAL_IRQ);
     let mut pic = None;
-    for line in [timer, ps2, rtc, power, serial, ata, cd, usb[0], usb[1], usb[2], networks[0], networks[1]]
+    for line in [timer, ps2, rtc, power, serial, ata, cd, usb[0], usb[1], usb[2], networks[0], networks[1], graphics]
         .into_iter()
         .flatten()
     {

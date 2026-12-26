@@ -60,6 +60,8 @@ fn only_windows_gets_the_time_of_day() {
         vm.system = system.id.into();
         let local = vm.boot_config().unwrap().contains("\nclock=local\n");
         assert_eq!(local, system.id.starts_with("windows"));
+        let virtio = vm.boot_config().unwrap().contains("\ngraphics=virtio\n");
+        assert_eq!(virtio, !local);
     }
 }
 
@@ -193,14 +195,14 @@ fn boot_profiles_preserve_all_choices() {
     let mut vm = installer();
     assert_eq!(vm.source.label(), "Windows");
     assert_eq!(vm.boot_config().unwrap(),
-        "memory=2048\ncpus=4\ndisk=/Lab/System.avm/Disk.avmdisk\ndisk2=/Lab/Data.img\nboot=iso\niso=/Volumes/disk1/Installer.iso\n");
+        "memory=2048\ncpus=4\ndisk=/Lab/System.avm/Disk.avmdisk\ndisk2=/Lab/Data.img\nboot=iso\niso=/Volumes/disk1/Installer.iso\ngraphics=virtio\n");
     vm.iso_first = false;
     assert!(vm
         .boot_config()
         .unwrap()
-        .ends_with("boot=disk\niso=/Volumes/disk1/Installer.iso\n"));
+        .ends_with("boot=disk\niso=/Volumes/disk1/Installer.iso\ngraphics=virtio\n"));
     vm.medium.clear();
-    assert!(vm.boot_config().unwrap().ends_with("boot=disk\n"));
+    assert!(vm.boot_config().unwrap().ends_with("boot=disk\ngraphics=virtio\n"));
     vm.disk.clear();
     assert!(vm.boot_config().is_err());
     vm.source = Source::Linux;
@@ -239,7 +241,7 @@ fn installer_ejection_persists_a_disk_only_cold_boot() {
             );
             assert_eq!(
                 saved[1].boot_config().unwrap(),
-                "memory=2048\ncpus=4\ndisk=/Lab/System.avm/Disk.avmdisk\ndisk2=/Lab/Data.img\nboot=disk\n"
+                "memory=2048\ncpus=4\ndisk=/Lab/System.avm/Disk.avmdisk\ndisk2=/Lab/Data.img\nboot=disk\ngraphics=virtio\n"
             );
         }
     }
@@ -419,6 +421,24 @@ fn fast_mouse_drags_keep_distance_and_buttons() {
         }
         assert_eq!((dx, dy), (x, y));
     }
+}
+
+#[test]
+fn a_guest_is_asked_to_fill_its_window() {
+    use viewport::{size_packet, wanted_size, Viewport};
+    for (area, size) in [
+        ((940, 600), (936, 600)),
+        ((1920, 1080), (1920, 1080)),
+        ((3840, 2160), (1920, 1080)),
+        ((7680, 1080), (1920, 480)),
+        ((2000, 4000), (640, 1080)),
+        ((1, 1), (640, 480)),
+    ] {
+        assert_eq!(wanted_size(area), Some(size), "{area:?}");
+        assert!(Viewport::fit(size.0, size.1, area).is_some());
+    }
+    assert_eq!(wanted_size((0, 600)), None);
+    assert_eq!(size_packet((1920, 1080)), [0xfa, 0x80, 7, 0x38, 4]);
 }
 
 #[test]

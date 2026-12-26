@@ -263,6 +263,9 @@ impl Machine {
             if crate::systems::by_id(&self.system).family.local_clock() {
                 out.push_str("clock=local\n");
             }
+            if crate::systems::by_id(&self.system).family.virtio_graphics() {
+                out.push_str("graphics=virtio\n");
+            }
         }
         Ok(out)
     }

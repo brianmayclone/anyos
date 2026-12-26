@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use super::{exit_reason, VmExitInfo};
+use super::{exit_reason, virtio, VmExitInfo};
 
 const PCI_CONFIG_ADDRESS: u16 = 0x0cf8;
 const PCI_CONFIG_DATA_START: u16 = 0x0cfc;
@@ -58,6 +58,14 @@ pub(super) struct NetworkSlot {
     pub line: Option<u8>,
 }
 
+/// Where a virtio device answers now and what it may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct VirtioSlot {
+    pub base: Option<u64>,
+    pub dma: bool,
+    pub line: Option<u8>,
+}
+
 impl Default for PciBus {
     fn default() -> Self {
         let mut bus = Self {
@@ -98,6 +106,41 @@ impl PciBus {
         let dev = self.find_device(0, 2, 0)?;
         let base = dev.bars[0].value & dev.bars[0].size_mask;
         (dev.config[4] & 2 != 0 && base != 0 && !dev.bars[0].probe).then_some(base as u64)
+    }
+
+    /// Replace the graphics card by the one of `virtio/gpu.rs`, which is also
+    /// the old one until the guest has a driver.
+    pub(super) fn use_virtio_graphics(&mut self) {
+        if let Some(dev) = self.find_device_mut(0, 2, 0) {
+            dev.write_ro16(0, 0x1af4);
+            dev.write_ro16(2, 0x1050);
+            dev.write_ro8(8, 1);
+            dev.write_ro16(0x2c, 0x1af4);
+            dev.write_ro16(0x2e, 0x1100);
+            dev.write_rw16(4, 0, 0x407);
+            dev.write_rw16(0x3c, 0x0100, 0xff);
+            dev.write_rw32(0x14, 0, !(virtio::BYTES as u32 - 1));
+            dev.bars[1] =
+                PciBar { offset: 0x14, value: 0, size_mask: !(virtio::BYTES as u32 - 1), probe: false };
+            dev.add_virtio_places(1);
+        }
+    }
+
+    /// Where the registers of the virtio graphics card are now.
+    pub(super) fn graphics(&self) -> Option<VirtioSlot> {
+        self.virtio(2, 1)
+    }
+
+    fn virtio(&self, slot: u8, bar: usize) -> Option<VirtioSlot> {
+        let dev = self.find_device(0, slot, 0).filter(|dev| read_u16(&dev.config, 0) == 0x1af4)?;
+        let bar = &dev.bars[bar];
+        let irq = self.find_device(0, 1, 0)?.config[0x60 + (slot as usize - 1) % 4];
+        let line = matches!(irq, 3..=7 | 9..=12 | 14..=15) && dev.config[5] & 4 == 0;
+        Some(VirtioSlot {
+            base: (dev.config[4] & 2 != 0 && bar.value != 0 && !bar.probe).then_some(bar.value.into()),
+            dma: dev.config[4] & 4 != 0,
+            line: line.then_some(irq),
+        })
     }
 
     pub(super) fn network(&self, index: usize) -> Option<NetworkSlot> {
@@ -374,6 +417,26 @@ impl PciDevice {
         dev
     }
 
+    /// Say in which part of a BAR the registers of a virtio device are.
+    fn add_virtio_places(&mut self, bar: u8) {
+        let places = [(1, virtio::COMMON), (3, virtio::INTERRUPT), (4, virtio::DEVICE), (2, virtio::NOTIFY)];
+        self.write_ro16(6, 0x10);
+        self.write_ro8(0x34, 0x40);
+        for (index, (kind, offset)) in places.into_iter().enumerate() {
+            let at = 0x40 + 0x10 * index as u8;
+            let last = index + 1 == places.len();
+            // Vendor capability, next one, length, kind
+            self.write_ro8(at, 9);
+            self.write_ro8(at + 1, if last { 0 } else { at + 0x10 });
+            self.write_ro8(at + 2, if last { 20 } else { 16 });
+            self.write_ro8(at + 3, kind);
+            self.write_ro8(at + 4, bar);
+            write_u32(&mut self.config, at + 8, offset);
+            write_u32(&mut self.config, at + 12, 0x1000);
+        }
+        write_u32(&mut self.config, 0x80, virtio::NOTIFY_STEP);
+    }
+
     fn new(bus: u8, device: u8, function: u8) -> Self {
         Self {
             bus,
@@ -515,6 +578,10 @@ fn merge_width(original: u32, offset: u8, access_size: u8, value: u32) -> u32 {
     (original & !mask) | ((value << shift) & mask)
 }
 
+fn read_u16(config: &[u8; 256], offset: u8) -> u16 {
+    u16::from_le_bytes([config[offset as usize], config[offset as usize + 1]])
+}
+
 fn read_u32(buffer: &[u8; 256], offset: u8) -> u32 {
     let base = offset as usize;
     u32::from_le_bytes([
@@ -569,6 +636,36 @@ mod tests {
 
         outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_1800);
         assert_eq!(inl(&mut bus, PCI_CONFIG_DATA_START), 0x7020_8086);
+    }
+
+    #[test]
+    fn virtio_graphics_say_where_their_registers_are() {
+        let mut bus = PciBus::default();
+        assert_eq!(bus.graphics(), None);
+        bus.use_virtio_graphics();
+        let read = |bus: &mut PciBus, at: u32| {
+            outl(bus, PCI_CONFIG_ADDRESS, 0x8000_1000 | at);
+            inl(bus, PCI_CONFIG_DATA_START)
+        };
+        assert_eq!(read(&mut bus, 0), 0x1050_1af4);
+        let (mut at, mut kinds) = (read(&mut bus, 0x34) & 0xff, alloc::vec::Vec::new());
+        while at != 0 {
+            let head = read(&mut bus, at);
+            assert_eq!((head & 0xff, read(&mut bus, at + 4)), (9, 1));
+            kinds.push((head >> 24, read(&mut bus, at + 8)));
+            at = head >> 8 & 0xff;
+        }
+        assert_eq!(kinds, [(1, 0), (3, 0x1000), (4, 0x2000), (2, 0x3000)]);
+        // It answers only where and when the guest wants it.
+        outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_1014);
+        outl(&mut bus, PCI_CONFIG_DATA_START, u32::MAX);
+        assert_eq!(inl(&mut bus, PCI_CONFIG_DATA_START), !0x3fff);
+        outl(&mut bus, PCI_CONFIG_DATA_START, 0xe000_1234);
+        assert_eq!(bus.graphics().unwrap().base, None);
+        outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_1004);
+        outl(&mut bus, PCI_CONFIG_DATA_START, 6);
+        let slot = bus.graphics().unwrap();
+        assert_eq!((slot.base, slot.dma, slot.line), (Some(0xe000_0000), true, Some(10)));
     }
 
     #[test]

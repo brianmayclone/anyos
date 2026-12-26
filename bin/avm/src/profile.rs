@@ -21,6 +21,8 @@ pub struct Profile<'a> {
     pub secure: bool,
     /// File of the security chip (TPM 2.0), or empty.
     pub tpm: &'a str,
+    /// The graphics card is a virtio one.
+    pub virtio_graphics: bool,
     pub nics: [u8; 2],
     /// The clock of the machine shows the time of day instead of UTC.
     pub local_clock: bool,
@@ -50,6 +52,7 @@ impl<'a> Profile<'a> {
             uefi: "",
             secure: false,
             tpm: "",
+            virtio_graphics: false,
             nics: [1, 0],
             local_clock: false,
             debug: "",
@@ -146,6 +149,14 @@ impl<'a> Profile<'a> {
                 "tpm" => {
                     profile.tpm = value;
                     1 << 18
+                }
+                "graphics" => {
+                    profile.virtio_graphics = match value {
+                        "virtio" => true,
+                        "vga" => false,
+                        _ => return Err("graphics must be vga or virtio"),
+                    };
+                    1 << 19
                 }
                 "display_shm" => {
                     profile.display_shm = value.parse().map_err(|_| "invalid display handle")?;

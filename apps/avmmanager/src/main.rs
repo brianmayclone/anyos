@@ -414,7 +414,7 @@ impl App {
     }
 
     fn watch(&mut self, s: Session) {
-        let interval = if s.task == Task::Guest { 33 } else { 96 };
+        let interval = if s.task == Task::Guest { 16 } else { 96 };
         self.session = Some(s);
         self.timer = ui::set_timer(interval, || app().poll());
     }
@@ -425,6 +425,7 @@ impl App {
             self.win.exit_fullscreen();
         }
         self.console.show(mode, self.running.is_some());
+        self.choose_pointer();
         self.title();
     }
 
@@ -440,13 +441,16 @@ impl App {
         };
         let (changed, exit) = s.poll();
         let mut appeared = false;
-        if let Some(display) = s.display.as_mut() {
+        if let Some(mut display) = s.display.take() {
             self.console.import.poll(&display.tray);
             let first = !display.ready();
             if first || self.console.viewing {
-                display.refresh(self.console.screen, self.console.backdrop.get_size());
+                let area = self.console.backdrop.get_size();
+                display.follow(area, |packet| s.send(packet));
+                display.refresh(self.console.screen, area);
             }
             appeared = first && display.ready();
+            s.display = Some(display);
         }
         if s.task == Task::Fetch {
             if changed {
@@ -459,6 +463,7 @@ impl App {
         if let Some(code) = exit {
             return self.finished(code);
         }
+        self.choose_pointer();
         if appeared {
             anyos_std::println!("avmmanager: guest display ready");
             if self.page.get() == Page::Console && self.console.mode == Mode::Waiting {
@@ -473,6 +478,7 @@ impl App {
         self.console.import.hide();
         ui::kill_timer(self.timer);
         let s = self.session.take().unwrap();
+        self.choose_pointer();
         // The worker writes to a private pipe. Repeat the fixed result of the
         // self-test for diagnostics without exposing arbitrary guest output.
         let test_passed = s.task == Task::Test && code == 0 && s.log.contains("AVM TEST PASS");

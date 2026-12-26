@@ -20,6 +20,12 @@ pub const EXIT_DISK_NEXT: u32 = 3;
 /// Byte on the standard input of `avm boot` that presses the power button of
 /// the machine. It never occurs in UTF-8 text.
 pub const POWER_BUTTON: u8 = 0xfb;
+/// Starts the size in which a guest should draw: width and height, 16 bits each.
+/// The packets that start with 0xfc to 0xff carry gamepad, pointer and keys.
+pub const DISPLAY_SIZE: u8 = 0xfa;
+
+/// Bit in the width of a shared picture: it contains the pointer of the guest.
+pub const OWN_POINTER: u32 = 1 << 31;
 
 pub const AVM_SYSTEM_HANDLE: u64 = 0;
 pub const AVM_API_VERSION: u32 = 1;

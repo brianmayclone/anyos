@@ -58,6 +58,7 @@ disk2=/VMs/Data.avmdisk
 | `uefi` | File with the settings of the UEFI firmware. The machine then starts with UEFI instead of a BIOS. AVM creates the file at the first start. |
 | `secure` | `yes` gives a new machine with UEFI the public keys of Microsoft, so that only signed systems start. See `third_party/ovmf/README.md` for the limits. |
 | `tpm` | File of the security chip (TPM 2.0). Needs `uefi`. AVM creates the file at the first start. It holds the secrets of the chip in the clear, see `docs/libtpm.md`. |
+| `graphics` | `virtio` gives the machine a virtio graphics card, default `vga`. It is also a VGA card, so firmware and systems without a driver keep their picture. No 3D yet. |
 | `cpus` | 1 to 16 virtual processors, default 1. Start with one for an untested OS. |
 | `boot` | `disk` by default, or `iso` for the first boot from optical media. |
 | `iso` | Read-only El Torito installation image for the virtual ATAPI drive. Use a legacy BIOS compatible ISO. |
@@ -231,14 +232,16 @@ initrd=/initrd
 
 The front end maps a shared region of at least `16 + 1920*1080*4` bytes.
 The first four little-endian 32-bit words contain the sequence, width,
-height and a reserved word. A tightly packed ARGB8888 frame follows.
+height and the attached gamepad. Bit 31 of the width says that the frame
+contains the pointer of the guest, so the front end hides its own. A tightly packed ARGB8888 frame follows.
 The producer sets the sequence to an odd value while writing and publishes
 an even value with a release store. Readers acquire the counter before and
 after a bounded copy, accepting only matching even nonzero values.
 
 The child receives a byte stream on standard input. `ff` followed by a
 set-1 scancode supplies keyboard input. `fe`, button mask, signed delta X
-and signed delta Y encode relative mouse movement. An unframed `03`
+and signed delta Y encode relative mouse movement. `fa`, width and height
+with 16 bits each ask the guest to draw in this size. An unframed `03`
 stops the VM. Remaining input goes to COM1. Output contains guest console
 data and diagnostic messages. Guest output never controls shared memory.
 
@@ -311,7 +314,31 @@ Not tested yet: a computer on which anyOS runs without another virtual machine
 around it, and taking memory away from a guest while several of its processors
 run. `avm` itself never does the latter, Linux programs that use `/dev/kvm` can.
 
+## Graphics
+
+Windows guests have a standard VGA card with a linear framebuffer. All other
+systems get the virtio card, which the front end selects through
+`graphics=virtio`. It is a VGA card as well: firmware, boot menus and systems
+without a driver use the old registers and see no difference. Linux has a
+driver, and with it
+
+- the desktop takes the size of the window, also after a change and in full
+  screen, at most 1920 x 1080 pixels,
+- AVM learns which parts changed, instead of searching the video memory,
+- the pointer has the shape that the guest chose, and only one is visible.
+
+The size is counted in the pixels of the anyOS desktop before scaling, so
+text in the guest is as large as elsewhere on a display with 200 %.
+
+The device is `bin/avm/src/vm/virtio/gpu.rs`, on top of the registers in
+`virtio.rs` and the queues in `virtio/queue.rs`, which follow the virtio 1.2
+specification. Everything a guest sends is untrusted: addresses, sizes and the
+number of pictures are checked before use, and all pictures together may take
+256 MiB. The host tests send broken values on purpose.
+
+Tested with Fedora 45 (UEFI, GNOME) and Alpine 3.25 (BIOS, text console).
+
 ## Limits
 
-The machine has no accelerated GPU, USB redirection or PCI passthrough. Use
+The machine has no 3D acceleration, USB redirection or PCI passthrough. Use
 trusted guests and disposable images while this backend is experimental.

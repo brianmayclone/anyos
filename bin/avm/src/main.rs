@@ -289,6 +289,7 @@ fn boot(input: &str) -> Result<()> {
         uefi: profile.uefi,
         secure: profile.secure,
         tpm: profile.tpm,
+        virtio_graphics: profile.virtio_graphics,
         read_only: false,
         driver: profile.driver,
         program: "",
