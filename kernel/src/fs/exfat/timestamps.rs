@@ -42,6 +42,15 @@ pub(super) fn read(entry: &[u8]) -> FileTimes {
     }
 }
 
+/// The content of a file changes now. exFAT keeps hundredths of a second, and
+/// programs compare the times of files that were written shortly one after the
+/// other.
+pub(super) fn changed_now(read: bool) -> TimeUpdate {
+    let now = crate::time::wall_clock_unix_ns();
+    let seconds = u32::try_from(now / 1_000_000_000).unwrap_or(u32::MAX);
+    TimeUpdate { atime: read.then_some(seconds), mtime: Some((seconds, (now % 1_000_000_000) as u32)) }
+}
+
 pub(super) fn apply(entry: &mut [u8], change: TimeUpdate) -> bool {
     if change.mtime.is_some_and(|(_, ns)| ns >= 1_000_000_000) {
         return false;

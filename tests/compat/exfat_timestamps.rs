@@ -11,6 +11,12 @@ mod fs {
     pub use crate::{fat, timestamps};
 }
 
+mod time {
+    pub fn wall_clock_unix_ns() -> u64 {
+        1_700_000_003_129_999_999
+    }
+}
+
 // The timestamp conversions share a module with FAT's wall clock reader.
 mod drivers {
     pub mod rtc {
@@ -29,6 +35,17 @@ mod drivers {
 }
 
 use timestamps::{FileTimes, TimeUpdate};
+
+#[test]
+fn a_change_keeps_the_hundredths() {
+    let mut entry = [0; 32];
+    assert!(exfat::apply(&mut entry, exfat::changed_now(false)));
+    let times = exfat::read(&entry);
+    assert_eq!((times.atime, times.mtime, times.mtime_nsec), (0, 1_700_000_003, 120_000_000));
+    assert!(exfat::apply(&mut entry, exfat::changed_now(true)));
+    // exFAT has no field for the hundredths of the last access.
+    assert_eq!(exfat::read(&entry).atime, 1_700_000_002);
+}
 
 #[test]
 fn odd_seconds_and_fractional_precision() {

@@ -657,6 +657,26 @@ fn time_of_overwritten() -> Result<(), String> {
     if data.len() != 4096 || data.chunks(512).zip(expected).any(|(part, byte)| part.iter().any(|&b| b != byte)) {
         return Err(String::from("wrong content"));
     }
+    delete(&path).map_err(step("delete"))?;
+
+    // Overwriting and growing a file shortly after the last change is seen.
+    let mut last = (0, 0);
+    for round in 0..6 {
+        let fd = open(&path, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(step("open"))?;
+        write(fd, if round % 2 == 0 { round * 512 } else { 0 }, round as u8)?;
+        close(fd).map_err(step("close"))?;
+        let times = stat(&path).map_err(step("stat"))?.times;
+        if (times.mtime, times.mtime_nsec) <= last { return Err(format!("change {round}: {times:?} after {last:?}")); }
+        last = (times.mtime, times.mtime_nsec);
+        let start = crate::time::wall_clock_unix_ms();
+        while crate::time::wall_clock_unix_ms() < start + 20 { core::hint::spin_loop(); }
+    }
+    // The entry on the disk has the same time, and its checksum is right.
+    unmount().map_err(step("unmount"))?;
+    crate::fs::blockcache::invalidate_disk(DISK);
+    mount().map_err(step("mount again"))?;
+    let times = stat(&path).map_err(step("stat after mounting"))?.times;
+    if (times.mtime, times.mtime_nsec) != last { return Err(format!("{times:?} after mounting again, before {last:?}")); }
     delete(&path).map_err(step("delete"))
 }
 

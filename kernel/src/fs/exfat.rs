@@ -279,30 +279,6 @@ fn align_up_u64(value: u64, align: u64) -> u64 {
 // exFAT timestamp conversion
 // =====================================================================
 
-/// Get current RTC time as exFAT 32-bit timestamp.
-#[cfg(target_arch = "x86_64")]
-fn current_exfat_timestamp() -> u32 {
-    let rtc = crate::drivers::rtc::recent_time();
-    let year = if rtc.year >= 1980 {
-        rtc.year as u32 - 1980
-    } else {
-        0
-    };
-    (year << 25)
-        | ((rtc.month as u32) << 21)
-        | ((rtc.day as u32) << 16)
-        | ((rtc.hours as u32) << 11)
-        | ((rtc.minutes as u32) << 5)
-        | (rtc.seconds as u32 / 2)
-}
-
-/// ARM64 stub: returns a fixed timestamp (2024-01-01 00:00:00) until an RTC driver is available.
-#[cfg(target_arch = "aarch64")]
-fn current_exfat_timestamp() -> u32 {
-    // 2024-01-01 00:00:00 in exFAT format (year=44 since 1980)
-    (44u32 << 25) | (1u32 << 21) | (1u32 << 16)
-}
-
 /// Bit flag stored in the VFS `inode` field to indicate a contiguous file.
 /// Since exFAT volumes realistically have far fewer than 2^31 clusters,
 /// we use bit 31 to encode the NoFatChain flag alongside the first cluster.
@@ -2392,9 +2368,7 @@ impl ExFatFs {
         set[8..10].copy_from_slice(&gid.to_le_bytes());
         set[10..12].copy_from_slice(&mode.to_le_bytes());
         // [12..15] = LastModifiedTimestamp (exFAT format)
-        let now = current_exfat_timestamp();
-        set[12..16].copy_from_slice(&now.to_le_bytes());
-        set[16..20].copy_from_slice(&now.to_le_bytes());
+        timestamps::apply(&mut set[..32], timestamps::changed_now(true));
 
         // -- Stream Extension (0xC0) --
         let s = 32;
@@ -2633,12 +2607,9 @@ impl ExFatFs {
     /// Everything else in the entry stays: `update_entry` would also give up
     /// that the clusters are contiguous.
     pub(crate) fn touch(&mut self, parent_cluster: u32, name: &str) -> Result<(), FsError> {
-        let now = current_exfat_timestamp().to_le_bytes();
+        let now = timestamps::changed_now(false);
         let patch = |entry: &mut [u8], _: FoundEntry| {
-            entry[12..16].copy_from_slice(&now);
-            // Never retain an earlier caller-supplied fraction or offset.
-            entry[21] = 0;
-            entry[23] = 0;
+            timestamps::apply(entry, now);
             Ok(())
         };
         match self.patch_metadata_in_dir(parent_cluster, name, patch) {
@@ -3762,12 +3733,7 @@ impl ExFatFs {
                 let sz = new_size;
 
                 // Update LastModifiedTimestamp in File Directory Entry
-                let now = current_exfat_timestamp();
-                cbuf[off + 12..off + 16].copy_from_slice(&now.to_le_bytes());
-                cbuf[off + 16..off + 20].copy_from_slice(&now.to_le_bytes());
-                // Never retain an earlier caller-supplied fraction or offset.
-                cbuf[off + 21] = 0;
-                cbuf[off + 23..off + 25].fill(0);
+                timestamps::apply(&mut cbuf[off..off + 32], timestamps::changed_now(true));
 
                 cbuf[s + 8..s + 16].copy_from_slice(&sz.to_le_bytes()); // ValidDataLength
                 cbuf[s + 20..s + 24].copy_from_slice(&new_cluster.to_le_bytes());
