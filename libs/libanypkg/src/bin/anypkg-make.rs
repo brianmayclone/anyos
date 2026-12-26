@@ -25,7 +25,8 @@ fn new_key(path: &str) -> Result<()> {
 fn key(path: &str) -> Result<[u8; 32]> {
     Ok(libanypkg::manifest::unhex(fs::read_to_string(path)?.trim()).ok_or("the key file is damaged")?)
 }
-fn collect(dir: &Path, inside: &str, content: &mut build::Content) -> Result<()> {
+/// `exec` is a program without the mark of one: anyOS also starts plain code.
+fn collect(dir: &Path, inside: &str, exec: &str, content: &mut build::Content) -> Result<()> {
     let mut all = fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
     all.sort_by_key(|e| e.file_name());
     for entry in all {
@@ -34,10 +35,10 @@ fn collect(dir: &Path, inside: &str, content: &mut build::Content) -> Result<()>
         let kind = entry.file_type()?;
         if kind.is_dir() {
             content.folder(&path);
-            collect(&entry.path(), &format!("{path}/"), content)?;
+            collect(&entry.path(), &format!("{path}/"), exec, content)?;
         } else if kind.is_file() {
             let data = fs::read(entry.path())?;
-            content.file(&path, &data, data.starts_with(b"\x7fELF"));
+            content.file(&path, &data, path == exec || data.starts_with(b"\x7fELF"));
         } else {
             return Err(format!("{path} is a link. A package has only files and folders.").into());
         }
@@ -68,7 +69,7 @@ fn make(app: &str, secret: &str, out: &str, options: &[String]) -> Result<()> {
         items: Vec::new(),
     };
     let mut content = build::Content::default();
-    collect(Path::new(app), "", &mut content)?;
+    collect(Path::new(app), "", &value("exec"), &mut content)?;
     fs::write(out, build::package(manifest, content, &key(secret)?)?)?;
     show(out)
 }
