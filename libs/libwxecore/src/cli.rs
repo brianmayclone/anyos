@@ -801,7 +801,8 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
         return None;
     }
     wait_for_services();
-    crate::environment::publish(&WxeConfig::load().drive_c);
+    let config = WxeConfig::load();
+    crate::environment::publish(&config.drive_c);
     let tid = process::wxe_spawn(native_path, &join_args(args));
     if tid == u32::MAX {
         log_fatal!("wxe run: failed to start '{}'", native_path);
@@ -813,7 +814,7 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
     let status = alloc::format!("wxe run: process {} exited with {}\n", tid, code);
     anyos_std::io::_print_str(&status);
     // It may have been a setup program.
-    crate::start_menu::sync(&WxeConfig::load(), false);
+    crate::start_menu::sync(&config, false);
     Some(code)
 }
 

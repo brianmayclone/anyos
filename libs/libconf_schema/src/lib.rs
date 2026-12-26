@@ -4,7 +4,7 @@ extern crate alloc;
 pub mod bundles;
 
 use alloc::format;
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 
 pub use libconf::{
     ConfClient, ConfError, ConfItem, ConfValue, ConfValueRef, DefaultEntry, MigrationEntry,
@@ -173,6 +173,20 @@ impl<'a> ServiceSchema<'a> {
     pub fn register(&self) -> Result<(u32, u32), ConfError> {
         let mut client = ConfClient::connect(self.client_name)?;
         client.register_manifest(self.manifest)
+    }
+
+    /// Everything that is stored for the service, with one request.
+    pub fn read_all(&self) -> Result<Vec<ConfItem>, ConfError> {
+        ConfClient::connect(self.client_name)?.list(self.manifest.scope, self.manifest.namespace)
+    }
+
+    /// The text of a setting from `read_all`.
+    pub fn string_in<'b>(&self, items: &'b [ConfItem], rel_path: &str) -> Option<&'b str> {
+        let path = self.full_path(rel_path);
+        match items.iter().find(|item| item.path == path)?.value.as_ref()? {
+            ConfValue::String(value) => Some(value),
+            _ => None,
+        }
     }
 
     pub fn read_i64(&self, rel_path: &str) -> Option<i64> {

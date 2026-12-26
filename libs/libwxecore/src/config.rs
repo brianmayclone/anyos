@@ -1,5 +1,5 @@
-use alloc::string::String;
-use libconf_schema::{default_string, manifest, migration_string, RegistryScope, ServiceSchema};
+use alloc::{string::String, vec::Vec};
+use libconf_schema::{ConfItem, default_string, manifest, migration_string, RegistryScope, ServiceSchema};
 
 const DEFAULT_ROOT: &str = "/System/var/wxe";
 const DEFAULT_DRIVE_C: &str = "/System/var/wxe/drive_c";
@@ -84,17 +84,21 @@ impl WxeConfig {
 
     pub fn load() -> Self {
         let mut cfg = Self::defaults();
-        let _ = WXE_SCHEMA.register();
-        read_confd_string("paths/root", &mut cfg.root);
-        read_confd_string("paths/drive_c", &mut cfg.drive_c);
-        read_confd_string("paths/cache", &mut cfg.cache);
-        read_confd_string("paths/db", &mut cfg.db);
-        read_confd_string("profile/nt", &mut cfg.nt_profile);
-        read_confd_string("drives/c", &mut cfg.drive_c);
-        read_confd_string("drives/z", &mut cfg.drive_z);
-        read_confd_string("shell/default_drive", &mut cfg.default_drive);
-        read_confd_string("shell/default_cwd", &mut cfg.default_cwd);
-        read_confd_string("shell/comspec", &mut cfg.comspec);
+        let items = stored();
+        for (path, target) in [
+            ("paths/root", &mut cfg.root),
+            ("paths/drive_c", &mut cfg.drive_c),
+            ("paths/cache", &mut cfg.cache),
+            ("paths/db", &mut cfg.db),
+            ("profile/nt", &mut cfg.nt_profile),
+            ("drives/z", &mut cfg.drive_z),
+            ("shell/default_drive", &mut cfg.default_drive),
+            ("shell/default_cwd", &mut cfg.default_cwd),
+            ("shell/comspec", &mut cfg.comspec),
+        ] {
+            take(&items, path, target);
+        }
+        take(&items, "drives/c", &mut cfg.drive_c);
         trim_trailing_slashes(&mut cfg.root);
         trim_trailing_slashes(&mut cfg.drive_c);
         trim_trailing_slashes(&mut cfg.cache);
@@ -108,11 +112,20 @@ impl WxeConfig {
     }
 }
 
-fn read_confd_string(path: &str, target: &mut String) {
-    if let Some(value) = WXE_SCHEMA.read_string(path) {
-        if !value.trim().is_empty() {
-            *target = value;
-        }
+/// The settings of WXE. Registering them writes to the database of the system,
+/// so this only happens if one is missing, such as at the first start.
+fn stored() -> Vec<ConfItem> {
+    let complete = |items: &Vec<ConfItem>| WXE_DEFAULTS.iter().all(|d| WXE_SCHEMA.string_in(items, d.path).is_some());
+    if let Some(items) = WXE_SCHEMA.read_all().ok().filter(complete) {
+        return items;
+    }
+    let _ = WXE_SCHEMA.register();
+    WXE_SCHEMA.read_all().unwrap_or_default()
+}
+
+fn take(items: &[ConfItem], path: &str, target: &mut String) {
+    if let Some(value) = WXE_SCHEMA.string_in(items, path).filter(|value| !value.trim().is_empty()) {
+        *target = String::from(value);
     }
 }
 
