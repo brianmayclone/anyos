@@ -3341,6 +3341,7 @@ dependencies = [
  "dynlink",
  "libaccounts",
  "libanyui_client",
+ "libaxe",
  "libconf_schema",
  "libdisplay_client",
  "libimage_client",

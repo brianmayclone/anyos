@@ -78,6 +78,7 @@ These daemons are started directly by the compositor, sessionhost, or init — n
 | **btmon** | `/System/btmon` | Bluetooth menu with adapter status and user-initiated classic discovery |
 | **audiomon** | `/System/audiomon` | Audio monitoring service |
 | **storekeeper** | `/System/storekeeper` | Keeps the catalogs of the App Store and installed Android apps current, see [App Store](app-store.md#android-apps-stay-current). Each source is one entry in `system/compositor/storekeeper/src/source.rs` |
+| **axe keep** | `/System/bin/axe` | Runs the services that all Android apps share, and starts a closed app when a message for it arrives. After signing in it ends at once unless the user allowed messages. See [AXE](axe/README.md) |
 
 **Compositor-spawned** — launched directly by the compositor:
 

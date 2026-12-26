@@ -40,11 +40,17 @@ final class Gate extends Binder {
     /** Without apps the services end after this time. The next app starts them again. */
     private static final long IDLE_MS = 120_000;
     private static final Runnable idle = () -> {
-        synchronized (clients) { if (!clients.isEmpty()) return; }
+        synchronized (clients) { if (!clients.isEmpty() || Push.stays() && !Gate.alone) return; }
         Log.i("AXE", "AXE_SERVICES idle");
         System.exit(0);
     };
-    private static void rest() {
+    private static volatile boolean alone;
+    /** The program that kept the services running has ended. */
+    static void alone() {
+        alone = true;
+        rest();
+    }
+    static void rest() {
         Activities.main.removeCallbacks(idle);
         Activities.main.postDelayed(idle, IDLE_MS);
     }
@@ -55,6 +61,7 @@ final class Gate extends Binder {
     static void open() {
         rest();
         Host.offerPeers(new Gate());
+        Keeper.open();
         Push.begin();
         Thread t = new Thread(() -> {
             for (Object[] news; (news = Host.accept()) != null; ) {
@@ -128,11 +135,28 @@ final class Gate extends Binder {
         }
     }
 
-    /** Pass a broadcast on to the app it names. False if that one is not connected. */
+    /** Pass a broadcast on to the app it names. Messages for a closed app wait. False if nobody gets it. */
     static boolean broadcast(String name, Intent i) {
         if (!Processes.first()) return Processes.tell(name, i);
+        if (Mailbox.takes(i) && !Mailbox.fresh(i)) {
+            Log.i("AXE", "AXE_MESSAGE again for " + name);
+            return true;
+        }
         Client c = client(name);
         IBinder to = c == null ? null : c.guest;
+        if (deliver(to, i)) return true;
+        if (!Mailbox.takes(i) || !Push.stays()) return false;
+        Mailbox.put(name, i);
+        // It may have come in between, and found nothing.
+        c = client(name);
+        if (c != null && c.guest != null) hand(c);
+        return true;
+    }
+    /** Give an app what has waited for it. */
+    private static void hand(Client c) {
+        for (Intent i : Mailbox.take(c.info.packageName)) if (!deliver(c.guest, i)) Mailbox.keep(c.info.packageName, i);
+    }
+    private static boolean deliver(IBinder to, Intent i) {
         if (to == null) return false;
         Parcel p = Partner.parcel();
         try {
@@ -199,6 +223,7 @@ final class Gate extends Binder {
             c.guest = guest;
             reply.writeNoException();
             reply.writeStrongBinder(this);
+            hand(c);
             return true;
         }
         if (code == ACCOUNTS) {

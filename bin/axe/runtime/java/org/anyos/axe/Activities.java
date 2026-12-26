@@ -397,6 +397,8 @@ final class Activities {
     static int start(Intent intent, String type, IBinder resultTo, String who, int request, Bundle options) {
         intent = new Intent(intent);
         if (!Processes.first()) return Processes.activity(intent, type, resultTo, who, request);
+        // Only what the user sees may open windows.
+        if (Wake.unseen()) return ActivityManager.START_ABORTED;
         List<ResolveInfo> found = Packages.activities(intent, type);
         Record source = find(resultTo);
         if ("android.content.pm.action.REQUEST_PERMISSIONS".equals(intent.getAction())) {
@@ -726,7 +728,8 @@ final class Activities {
             if (System.getenv("AXE_GATE_FD") != null) main.post(Gate::open);  // once the application is there
             // The desktop passes a document to begin with.
             else if (System.getenv("AXE_OPEN") != null) Documents.expect("share".equals(System.getenv("AXE_OPEN")));
-            else if (!Restart.begin()) begin(java.util.Collections.emptyList(), false);
+            else if (!Wake.unseen() && !Restart.begin()) begin(java.util.Collections.emptyList(), false);
+            main.post(Wake::begin);
         }
         void finishAttachApplication(long seq) {}
         void handleApplicationCrash(IBinder app, ApplicationErrorReport.ParcelableCrashInfo c) {

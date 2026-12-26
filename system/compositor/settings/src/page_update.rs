@@ -112,22 +112,36 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     id
 }
 
-/// The programs of the App Store. /System/storekeeper reads the switch.
+/// The programs of the App Store. /System/storekeeper reads the first switch.
 fn build_apps(panel: &ui::View) {
     let profile = || libconf_schema::profile("settings");
     let card = layout::build_auto_card(panel);
+    let update = profile().read_bool("store/update_apps").unwrap_or(true);
+    build_app_switch(&card, t("Update Android apps automatically"), update, move |on| {
+        profile().write_bool("store/update_apps", on).is_ok()
+    });
+    // Only if an app has asked for messages.
+    if let Some(on) = libaxe::messages() {
+        build_app_switch(&card, t("Receive messages for Android apps through Google"), on, |on| {
+            let tid = process::spawn("/System/bin/axe", if on { "axe messages on" } else { "axe messages off" });
+            tid != 0 && tid != u32::MAX && process::waitpid(tid) == 0
+        });
+    }
+}
+
+fn build_app_switch(card: &ui::Card, text: &str, on: bool, save: impl Fn(bool) -> bool + 'static) {
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(552, 44);
     row.set_margin(20, 4, 20, 4);
-    let label = ui::Label::new(t("Update Android apps automatically"));
+    let label = ui::Label::new(text);
     label.set_position(0, 12);
     label.set_size(400, 20);
     row.add(&label);
     card.add(&row);
-    let toggle = layout::add_toggle_to_row(&row, profile().read_bool("store/update_apps").unwrap_or(true));
+    let toggle = layout::add_toggle_to_row(&row, on);
     toggle.on_checked_changed(move |e| {
-        if profile().write_bool("store/update_apps", e.checked).is_err() {
+        if !save(e.checked) {
             ui::show_notification(t("Settings"), t("Could not save your preference."), None, 3500);
         }
     });

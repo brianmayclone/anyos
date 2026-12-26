@@ -341,11 +341,13 @@ int main(int argc, char** argv) {
       if (code & 1) arm = 1;
       else env[i] = "AXE_ARM64=0";
     }
-  char* args[14];
+  char* args[16];
   args[a++] = "/apex/com.android.runtime/bin/linker64";
   args[a++] = "/system/bin/app_process64";
   args[a++] = "-Xuse-stderr-logger";
   args[a++] = "-Ximage:/system/framework/boot.art";
+  // It is for developers only, and its thread waits in every process.
+  args[a++] = "-XX:PerfettoHprof=false";
   if (arm) {
     // The second option turns the first one on outside of a zygote.
     args[a++] = "-XX:NativeBridge=libaxebridge.so";

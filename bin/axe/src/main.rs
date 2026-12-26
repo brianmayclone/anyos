@@ -7,6 +7,7 @@ mod apps;
 mod camera;
 mod folders;
 mod installer;
+mod keeper;
 mod microphone;
 mod library;
 mod nearby;
@@ -17,6 +18,7 @@ mod services;
 mod session;
 mod signature;
 mod store;
+mod wake;
 use anyos_std::{println, process};
 use core::sync::atomic::Ordering;
 
@@ -170,6 +172,22 @@ fn main() {
         ["services"] => {
             if let Err(message) = services::show() {
                 println!("AXE_FAILED {}", message);
+                process::exit(1)
+            }
+        }
+        // For the desktop and for launchers of apps.
+        ["keep"] => keeper::run(false),
+        ["keep", "login"] => keeper::run(true),
+        ["wake", id] if repo::valid_id(id) => {
+            if let Err(message) = wake::run(id) {
+                println!("AXE_FAILED {}", message);
+                process::exit(1)
+            }
+        }
+        // The switch in Settings.
+        ["messages", answer @ ("on" | "off")] => {
+            if let Err(message) = services::set_messages(*answer == "on") {
+                println!("axe: {}", message);
                 process::exit(1)
             }
         }

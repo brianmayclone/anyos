@@ -562,6 +562,16 @@ Then open and close another app that uses the services and has a long package
 description, such as 2FAS, and send a message again. It must arrive, too: answers
 of more than 16 KiB between processes once got lost there, and the services hung.
 
+For a message to the closed app, the app leaves two lines in its private file
+`later.txt`: the address and the authorization, valid for one hour. Close the app and send
+an empty `POST` to `https://fcm.googleapis.com/fcm/send/` and the address, with the headers
+`TTL: 600`, `Urgency: high` and `Authorization`. Expected: `AXE_WAKE org.anyos.test.partner`,
+a notification with the name of the app, no window, and `AXE_WAKE_ENDED` about 15
+seconds later. The app also tries to open its window, which must not work. Open the app
+while it still runs this way: its window appears as usual. The same after restarting
+anyOS and signing in, without opening any Android app. After `axe messages off` no
+message arrives, and `axe messages on` brings them back.
+
 ## Isolated processes
 
 `isolate.cpp` builds the view of an app, starts an isolated process in it and tries to

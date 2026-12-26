@@ -66,8 +66,30 @@ impl Running {
         Err("The app is already open, but does not respond.".into())
     }
 
+    /// Run without a window. None if the app already runs. A start by the user
+    /// waits until this has ended, see `wanted`.
+    pub fn unseen(package: &str) -> Option<Self> {
+        let dir = format!("{}/running", libaxe::store_dir()?);
+        Some(Self { lock: Some(Self::closed(package)?), dir, package: package.into() })
+    }
+
+    /// Whether another start waits.
+    pub fn wanted(&self) -> bool {
+        !self.waiting().is_empty()
+    }
+
     /// What other starts have asked for since the last call.
     pub fn requests(&self) -> Vec<String> {
+        self.waiting().into_iter()
+            .filter_map(|path| {
+                let text = fs::read_to_string(&path).ok();
+                fs::unlink(&path);
+                text
+            })
+            .collect()
+    }
+
+    fn waiting(&self) -> Vec<String> {
         if self.lock.is_none() {
             return Vec::new();
         }
@@ -78,12 +100,7 @@ impl Running {
                 item.name.strip_prefix(self.package.as_str()).and_then(|rest| rest.strip_prefix('.'))
                     .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             })
-            .filter_map(|item| {
-                let path = format!("{}/{}", self.dir, item.name);
-                let text = fs::read_to_string(&path).ok();
-                fs::unlink(&path);
-                text
-            })
+            .map(|item| format!("{}/{}", self.dir, item.name))
             .collect()
     }
 }

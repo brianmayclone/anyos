@@ -79,6 +79,12 @@ final class Components {
         return s.info.getComponentName();
     }
 
+    /** Whether a service still has work that the app gave it. */
+    static synchronized boolean working() {
+        for (Service s : services.values()) if (s.started) return true;
+        return false;
+    }
+
     private static void release(Service s) {
         if (s.started) return;
         for (Binding b : s.bindings.values()) if (!b.clients.isEmpty()) return;

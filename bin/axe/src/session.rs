@@ -30,9 +30,9 @@ use devices::{listen, look_around, watch};
 use files::{offer, pick, reply, Document, Wish};
 use input::connect_window;
 use layout::{place, reshape, shape, work_area, PICTURE};
-use notice::{badge, notify, MAX_NOTICES};
+pub use notice::{badge, Notices};
 use picture::{receive_buffer, receive_frame, show};
-use protocol::{event, message, text, word, MAX_MESSAGE};
+pub(crate) use protocol::{event, message, text, word, MAX_MESSAGE};
 
 pub static ARM64: AtomicBool = AtomicBool::new(false);
 
@@ -64,8 +64,7 @@ struct State {
     library: Library,
     /// Small picture of the app for its notifications.
     badge: Option<[u32; 256]>,
-    /// How many notifications the app may still show, and since when it waits for one more.
-    notices: (u32, u32),
+    notices: Notices,
     package: String,
     /// How often the app changed which files it takes.
     changes: u32,
@@ -143,7 +142,7 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
                 nearby::question(&a.name, |yes| app().nearby.answer(yes));
             }
         }
-        message::NOTIFY => notify(&text(data, 200)),
+        message::NOTIFY => a.notices.show(&a.name, a.badge.as_ref(), &text(data, 200)),
         message::OPENS if a.changes < 20 => {
             a.changes += 1;
             if let Some(store) = libaxe::store_dir() {
@@ -286,12 +285,22 @@ fn pass(head: [i32; 4], text: &str, file: Option<u32>) {
 }
 
 /// The name server while there is a connection, 0 without one.
-fn network() -> i32 {
+pub fn network() -> i32 {
     let mut config = [0; 24];
     if anyos_std::net::get_config(&mut config) != 0 || config[..4] == [0; 4] || config[22] == 0 {
         return 0;
     }
     i32::from_le_bytes([config[12], config[13], config[14], config[15]])
+}
+
+/// What every app learns about the system.
+pub fn system(online: i32) -> String {
+    format!(
+        "+NETWORK={online} +WIFI={} +LOCALE={} +TIMEZONE={}",
+        anyos_std::net::wifi_available() as u32,
+        locale(),
+        anyos_std::timezone::system_id()
+    )
 }
 
 /// Show an app until it ends. The package was verified by the caller. `icon`
@@ -339,14 +348,8 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     let listener = LxeStream::listen(&socket).map_err(|code| format!("Window connection failed ({code})"))?;
     let data = format!("/home/axe-{}", process::getuid());
     let mut online = network();
-    let system = |online| format!(
-        "+NETWORK={online} +WIFI={} +LOCALE={} +TIMEZONE={}",
-        anyos_std::net::wifi_available() as u32,
-        locale(),
-        anyos_std::timezone::system_id()
-    );
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} +WIDE={}x{} {}{}{}{}{}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} +WIDE={}x{} {}{}{}{}{}{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
         160 * scale / 100,
@@ -356,6 +359,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         if shared { " +OPEN=share" } else if !documents.is_empty() { " +OPEN=1" } else { "" },
         if ARM64.load(Ordering::Relaxed) { " +ARM64=1" } else { "" },
         if crate::services::provides(package) { " +SHOW=1" } else { "" },
+        if libaxe::messages() == Some(true) { " +MESSAGES=1" } else { "" },
         anyos_std::camera::available().map_or(String::new(), |m| format!(" +CAMERA={}x{}", m.width, m.height))
     );
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
@@ -381,7 +385,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             nearby: Nearby::default(),
             library: Library::default(),
             badge: None,
-            notices: (MAX_NOTICES, 0),
+            notices: Notices::new(),
             package: String::from(package),
             changes: 0,
             requests: Vec::new(),
@@ -430,7 +434,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
                 if a.stream.is_none() {
                     a.stream = Some(stream);
                 } else {
-                    crate::services::answer(&stream, &system(online));
+                    crate::services::answer(&stream, true);
                 }
             }
         }

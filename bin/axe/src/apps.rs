@@ -418,7 +418,8 @@ pub fn installed() -> alloc::collections::BTreeMap<String, Record> {
 }
 
 /// Run an installed app until its window closes.
-pub fn open(id: &str, file: Option<&str>) -> Result<()> {
+/// The record of an app whose package is still what was installed.
+pub fn verified(id: &str) -> Result<Record> {
     let record = find(id).ok_or("This app is not installed.")?;
     let package = native(&package_file(id));
     let read = |path: &str| fs::read_to_vec(path).map_err(|_| String::from("The app could not be read."));
@@ -426,7 +427,11 @@ pub fn open(id: &str, file: Option<&str>) -> Result<()> {
     if digest(&read(&package)?, &parts) != record.digest || info(&part_file(&package, record.parts + 1)).is_some() {
         return Err("The app was changed after its installation. Install it again.".into());
     }
-    drop(parts);
+    Ok(record)
+}
+
+pub fn open(id: &str, file: Option<&str>) -> Result<()> {
+    let record = verified(id)?;
     let store = libaxe::store_dir();
     if let Some(entry) = store.as_ref().and_then(|store| crate::store::desktop::renew(store, id)) {
         // This process still has the rights of the old entry.

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libaxe = { path = "../../../libs/libaxe" }
 libaccounts = { path = "../../../libs/libaccounts" }
 anyos_std = { path = "../../../libs/stdlib" }
 dynlink = { path = "../../../libs/dynlink" }

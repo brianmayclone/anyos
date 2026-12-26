@@ -70,6 +70,8 @@ pub fn autostart() -> Vec<Program> {
         collect_program_lines(&text, "[autostart]").into_iter().map(|line| Program::new(line, "")).collect();
     // Not part of the stored list, so that updated systems have it, too.
     programs.push(Program::new("/System/storekeeper", ""));
+    // Messages for Android apps. Ends at once unless the user allowed them.
+    programs.push(Program::new("/System/bin/axe", "axe keep login"));
     // The index for the search, with the rights of this user.
     programs.push(Program::new("/System/bin/searchd", ""));
     // This is a one-shot login check. Skip it before setup, including

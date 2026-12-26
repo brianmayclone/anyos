@@ -8,11 +8,14 @@ import android.widget.*;
 
 /** Opens windows of the shared services and shows what comes back. No account is needed. */
 public final class Main extends Activity {
+    /** Null while the app runs without a window. */
+    static Main shown;
     private TextView text;
     private int left;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        shown = this;
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         l.addView(text = new TextView(this));

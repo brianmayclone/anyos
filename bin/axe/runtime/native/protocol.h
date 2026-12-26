@@ -21,6 +21,7 @@ enum {
   AXE_NOTIFY = 18,  // text of a notification.
   AXE_SHARED = 19,  // "text": it is in the clipboard, "failed": a file could not be passed on.
   AXE_CAMERA = 20,  // "1": the app wants pictures of the camera, "0": no longer. The user is asked first.
+  AXE_WAKE = 21,    // only from the services that all apps share: a message waits for this closed app.
   AXE_RESTART = 14, // only from a further process of the app to the first: start again.
 };
 struct axe_frame { uint32_t surface_width, surface_height, x, y, width, height; };
@@ -63,6 +64,8 @@ enum {
   AXE_PICTURE = 15,
   // Files for request 0 follow. a: 1 to open one, 2 to share them with the app.
   AXE_FILES = 16,
+  // Only to the services that all apps share: a: whether the user allows messages.
+  AXE_MESSAGES = 17,
   AXE_FRAME_DONE = 100,
   AXE_SHOW = 101,   // only from the first process of the app to another: draw everything again.
 };

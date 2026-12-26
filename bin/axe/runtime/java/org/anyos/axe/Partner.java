@@ -370,7 +370,8 @@ final class Partner {
         @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
             if (code != Gate.BROADCAST && code != Gate.ACTIVITY) return super.onTransact(code, p, reply, flags);
             p.enforceInterface(Gate.TOKEN);
-            if (code == Gate.ACTIVITY) { Host.partnerWindow(); return true; }
+            if (code == Gate.ACTIVITY) { if (!Wake.unseen()) Host.partnerWindow(); return true; }
+            Wake.heard();
             Intent i = p.readTypedObject(Intent.CREATOR);
             i.prepareToEnterProcess(true, android.content.AttributionSource.myAttributionSource());
             Components.broadcast(i.setPackage(i.getComponent() == null ? Packages.app.packageName : null), null, 0, null, null, false);

@@ -10,6 +10,7 @@ import android.os.Binder;
 import android.os.Parcel;
 import android.os.SystemClock;
 import android.util.Log;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -34,7 +35,7 @@ final class Push {
             synchronized (waiting) {
                 // One question at a time. Without an answer the request goes on and fails, and the app tries again.
                 if (c.info.packageName.equals(asking)) { waiting.add(then); return; }
-                if (asking == null && !on() && !refused(c.info.packageName) && ask(c)) {
+                if (asking == null && answer() != '0' && !on() && !refused(c.info.packageName) && ask(c)) {
                     asking = c.info.packageName;
                     waiting.add(then);
                     return;
@@ -74,14 +75,17 @@ final class Push {
         List<Runnable> all;
         synchronized (waiting) {
             if (asking == null) return;
-            if (yes != null && !yes) asked().edit().putBoolean(asking, true).apply();
+            if (yes != null && !yes) {
+                asked().edit().putBoolean(asking, true).apply();
+                if (answer() == 0) answer('?');
+            }
             Log.i("AXE", "AXE_PUSH " + yes);
             asking = null;
             all = new ArrayList<>(waiting);
             waiting.clear();
         }
         new Thread(() -> {
-            if (yes != null && yes) allow();
+            if (yes != null && yes) { answer('1'); allow(); }
             Activities.main.post(() -> { for (Runnable r : all) r.run(); });
         }, "axe-push").start();
     }
@@ -100,20 +104,61 @@ final class Push {
         }
     }
     private static boolean on() { return on(CHECKIN, CHECKIN_ON) && on(CLOUD, CLOUD_ON); }
-    private static void turnOn(String part, String key) {
+    private static void turn(String part, String key, boolean on) {
         ContentValues v = new ContentValues();
-        v.put(key, true);
+        v.put(key, on);
         context().getContentResolver().update(setting(part), v, null, null);
     }
     private static void allow() {
-        turnOn(CHECKIN, CHECKIN_ON);
-        turnOn(CLOUD, CLOUD_ON);
+        stays = true;
+        turn(CHECKIN, CHECKIN_ON, true);
+        turn(CLOUD, CLOUD_ON, true);
         // This registers the device. The services give up on that sooner than it can take.
         Components.startService(new Intent().setClassName(Partner.NAME, "org.microg.gms.checkin.CheckinService").putExtra("force", true), false);
         long end = SystemClock.elapsedRealtime() + 45_000;
         while (!registered() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(250);
         connect();
     }
+    private static void forbid() {
+        stays = false;
+        turn(CLOUD, CLOUD_ON, false);
+        turn(CHECKIN, CHECKIN_ON, false);
+        Components.stopService(new Intent().setClassName(Partner.NAME, "org.microg.gms.gcm.McsService"));
+        Gate.rest();
+    }
+
+    /** What the user has said, for the desktop, too: 1 yes, 0 not any more, ? only no for single apps. */
+    private static final File ANSWER = new File("/data/axe-messages");
+    private static volatile boolean stays;
+    /** The services run all the time, because messages can arrive. */
+    static boolean stays() { return stays; }
+    private static char answer() {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(ANSWER)) {
+            return (char) Math.max(in.read(), 0);
+        } catch (java.io.IOException e) {
+            return 0;
+        }
+    }
+    private static void answer(char c) {
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(ANSWER)) {
+            out.write(c);
+        } catch (java.io.IOException e) {
+            Log.w("AXE", "push", e);
+        }
+    }
+    /** The user has used the switch in the settings of the desktop. */
+    static void changed(boolean yes) {
+        new Thread(() -> {
+            try { follow(yes); } catch (RuntimeException e) { Log.w("AXE", "push", e); }
+        }, "axe-push").start();
+    }
+    private static synchronized void follow(boolean yes) {
+        if (yes == on()) { stays = yes; return; }
+        Log.i("AXE", "AXE_PUSH switch " + yes);
+        if (yes) { asked().edit().clear().apply(); allow(); }
+        else forbid();
+    }
+
     private static boolean registered() {
         try (Cursor c = context().getContentResolver().query(setting(CHECKIN), new String[] {"lastCheckin"}, null, null, null)) {
             return c != null && c.moveToNext() && c.getLong(0) > 0;
@@ -122,7 +167,14 @@ final class Push {
     /** The services have just started. A device connects when it starts, so they do it now. */
     static void begin() {
         new Thread(() -> {
-            try { if (on()) connect(); } catch (RuntimeException e) { Log.w("AXE", "push", e); }
+            try {
+                char said = answer();
+                if (said == 0 && on()) answer(said = '1');  // from before this file
+                if (said != '1' && said != '0') return;
+                boolean before = on();
+                follow(said == '1');
+                if (before && said == '1') connect();
+            } catch (RuntimeException e) { Log.w("AXE", "push", e); }
         }, "axe-push").start();
     }
     private static void connect() {

@@ -38,7 +38,7 @@ final class Echo {
                 new Thread(() -> {
                     // A new address can be refused for some seconds.
                     for (int left = 6; ; left--) {
-                        String done = send(to.substring(to.lastIndexOf('|') + 1).replaceFirst("^:", ""), key, keys.getPrivate());
+                        String done = send(c, to.substring(to.lastIndexOf('|') + 1).replaceFirst("^:", ""), key, keys.getPrivate());
                         say.accept(done);
                         if (left == 1 || !done.startsWith("refused")) return;
                         SystemClock.sleep(5000);
@@ -50,7 +50,7 @@ final class Echo {
             say.accept("asked for messages to itself");
         } catch (GeneralSecurityException e) { say.accept("failed " + e); }
     }
-    private static String send(String to, String key, PrivateKey own) {
+    private static String send(Context c, String to, String key, PrivateKey own) {
         try {
             String head = text("{\"typ\":\"JWT\",\"alg\":\"ES256\"}".getBytes()) + "." + text(("{\"aud\":\"https://fcm.googleapis.com\",\"exp\":"
                     + (System.currentTimeMillis() / 1000 + 3600) + ",\"sub\":\"mailto:test@example.invalid\"}").getBytes());
@@ -61,11 +61,14 @@ final class Echo {
             int r = der[3];
             copy(java.util.Arrays.copyOfRange(der, 4, 4 + r), raw, 0);
             copy(java.util.Arrays.copyOfRange(der, 6 + r, der.length), raw, 32);
+            String may = "vapid t=" + head + "." + text(raw) + ", k=" + key;
+            // For a message while the app is closed. Only this app can read it.
+            try (java.io.FileOutputStream out = c.openFileOutput("later.txt", 0)) { out.write((to + "\n" + may + "\n").getBytes()); }
             HttpURLConnection h = (HttpURLConnection) new URL("https://fcm.googleapis.com/fcm/send/" + to).openConnection();
             h.setRequestMethod("POST");
             h.setRequestProperty("TTL", "60");
             h.setRequestProperty("Urgency", "high");
-            h.setRequestProperty("Authorization", "vapid t=" + head + "." + text(raw) + ", k=" + key);
+            h.setRequestProperty("Authorization", may);
             h.setDoOutput(true);
             h.setFixedLengthStreamingMode(0);
             h.getOutputStream().close();

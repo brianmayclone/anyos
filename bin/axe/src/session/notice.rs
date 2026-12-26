@@ -1,14 +1,13 @@
 //! Notifications of the app on the desktop.
-use super::app;
 use anyos_std::{format, sys, String};
 use libanyui_client as ui;
 
 /// Notifications an app can show at once. It gets one more every few seconds.
-pub(super) const MAX_NOTICES: u32 = 5;
-pub(super) const NOTICE_MS: u32 = 4_000;
+const MAX_NOTICES: u32 = 5;
+const NOTICE_MS: u32 = 4_000;
 
 /// Icon of a notification from one with 128 x 128 pixels.
-pub(super) fn badge(data: &[u8]) -> [u32; 256] {
+pub fn badge(data: &[u8]) -> [u32; 256] {
     core::array::from_fn(|i| {
         let (x, y) = (i % 16 * 8, i / 16 * 8);
         let mut sum = [0u32; 4];
@@ -25,7 +24,7 @@ pub(super) fn badge(data: &[u8]) -> [u32; 256] {
 }
 
 /// The beginning of a text in at most `limit` bytes.
-pub(super) fn short(text: &str, limit: usize) -> String {
+fn short(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return String::from(text);
     }
@@ -33,20 +32,32 @@ pub(super) fn short(text: &str, limit: usize) -> String {
     format!("{}…", text[..end].trim_end())
 }
 
-/// A notification of the app. The title is always its verified name, so that
-/// it cannot pretend to be another one or the system.
-pub(super) fn notify(text: &str) {
-    let a = app();
-    let now = sys::uptime_ms();
-    if a.notices.0 == MAX_NOTICES {
-        a.notices.1 = now;
+/// How many notifications an app may still show.
+pub struct Notices {
+    left: u32,
+    /// Since when it waits for one more.
+    since: u32,
+}
+
+impl Notices {
+    pub const fn new() -> Self {
+        Self { left: MAX_NOTICES, since: 0 }
     }
-    let more = now.wrapping_sub(a.notices.1) / NOTICE_MS;
-    a.notices.0 = (a.notices.0 + more).min(MAX_NOTICES);
-    a.notices.1 = a.notices.1.wrapping_add(more * NOTICE_MS);
-    if a.notices.0 == 0 || text.trim().is_empty() {
-        return;
+
+    /// Show one. The title is always the verified name of the app, so that it
+    /// cannot pretend to be another one or the system.
+    pub fn show(&mut self, name: &str, badge: Option<&[u32; 256]>, text: &str) {
+        let now = sys::uptime_ms();
+        if self.left == MAX_NOTICES {
+            self.since = now;
+        }
+        let more = now.wrapping_sub(self.since) / NOTICE_MS;
+        self.left = (self.left + more).min(MAX_NOTICES);
+        self.since = self.since.wrapping_add(more * NOTICE_MS);
+        if self.left == 0 || text.trim().is_empty() {
+            return;
+        }
+        self.left -= 1;
+        ui::show_notification(&short(name, 64), &short(text.trim(), 128), badge, 5000);
     }
-    a.notices.0 -= 1;
-    ui::show_notification(&short(&a.name, 64), &short(text.trim(), 128), a.badge.as_ref(), 5000);
 }
