@@ -29,6 +29,8 @@ const MOVE: u32 = 6;
 const KEYS: u32 = 7;
 const VALUES: u32 = 8;
 const FLUSH: u32 = 9;
+/// Whether there is a volatile key of this name
+const VOLATILE: u32 = 10;
 /// Flag of `PUT`: only if there is none
 const FRESH: u32 = 1;
 
@@ -170,6 +172,9 @@ fn serve(at: u64) -> Result<u64, u32> {
     let call = Call::read(at).ok_or(87u32)?;
     if call.op == FLUSH {
         return writer::flush().map(|_| 0);
+    }
+    if call.op == VOLATILE {
+        return if super::registry::present(&call.path) { Ok(0) } else { Err(2) };
     }
     // The folder of all hives is always there.
     if call.path.is_empty() {

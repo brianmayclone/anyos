@@ -487,7 +487,7 @@ static int key_component(Key *key, unsigned marker, const Unit *name, int create
     if (!key->temporary) {
         copy(path, ram_root, ROOT_UNITS * sizeof(Unit));
         path[marker] = 'T';
-        if (is_directory(path)) {
+        if (volatile_key(path)) {
             key->temporary = 1;
             return 0;
         }

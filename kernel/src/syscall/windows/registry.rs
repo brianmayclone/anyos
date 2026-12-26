@@ -58,3 +58,15 @@ pub(crate) fn route(path: &str) -> Option<Route> {
     };
     Some(Route::Ram(volume, relative.to_string()))
 }
+
+/// Whether the caller finds this volatile key. Nearly every search for a key
+/// that is missing asks this, so it does not go through the names of files.
+pub(super) fn present(path: &str) -> bool {
+    let path = alloc::format!("{ROOT}/{}", path.replace('\\', "/"));
+    match route(&path) {
+        Some(Route::Ram(volume, relative)) => {
+            volume.node(&relative).is_ok_and(|node| node.stat().file_type == crate::fs::file::FileType::Directory)
+        }
+        _ => false,
+    }
+}

@@ -13,7 +13,7 @@ static unsigned registry_store(const void *call) { return WxeRegistryStore(call)
 #endif
 
 enum { STORE_FIND = 1, STORE_GET, STORE_PUT, STORE_MAKE, STORE_REMOVE, STORE_MOVE, STORE_KEYS, STORE_VALUES,
-       STORE_FLUSH, STORE_FRESH = 1, STORE_LIST = 8192, STORE_FINDS = 64, STORE_FIND_FIRST = 0x5d000000 };
+       STORE_FLUSH, STORE_VOLATILE, STORE_FRESH = 1, STORE_LIST = 8192, STORE_FINDS = 64, STORE_FIND_FIRST = 0x5d000000 };
 // The same for programs of 32 and 64 bits
 typedef struct {
     uint32_t op, flags, length, skip;
@@ -45,6 +45,12 @@ static __attribute__((noinline)) unsigned store_call(StoreCall *call, const Unit
 }
 static int store_find(const Unit *path, StoreFound *found) {
     StoreCall call = {.op = STORE_FIND, .out = (uintptr_t)found, .room = sizeof *found};
+    return store_call(&call, path) != ~0u;
+}
+
+// Whether a key of the volatile part exists
+static int volatile_key(const Unit *path) {
+    StoreCall call = {.op = STORE_VOLATILE};
     return store_call(&call, path) != ~0u;
 }
 
