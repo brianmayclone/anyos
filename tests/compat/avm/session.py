@@ -74,6 +74,9 @@ def serve(args):
         for number, disk in enumerate(args.data, 1):
             cmd += ["-drive", f"if=none,id=data{number},format=raw,cache=unsafe,file={disk.resolve()}",
                     "-device", f"ide-hd,drive=data{number},bus=ahci0.{number}"]
+        if args.microphone:
+            from synthetic_microphone import microphone
+            cmd += microphone(args.microphone.resolve())
         return cmd
 
     options = types.SimpleNamespace(
@@ -133,6 +136,8 @@ if __name__ == "__main__":
     start.add_argument("--cpus", type=int, default=4)
     start.add_argument("--data", type=Path, action="append", default=[], help="a further raw disk")
     start.add_argument("--audio", type=Path, help="record the sound of anyOS as WAV")
+    start.add_argument("--microphone", type=Path, metavar="FOLDER",
+                       help="a microphone that hears 1 kHz, what anyOS plays goes to FOLDER/played.raw")
     start.add_argument("--nvme", action="store_true")
     start.add_argument("--offline", dest="online", action="store_false")
     commands.add_parser("do").add_argument("code")

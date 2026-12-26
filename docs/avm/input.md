@@ -27,4 +27,4 @@ grep -E 'Name|Phys' /proc/bus/input/devices
 
 The two HID input devices should appear on the two ports of the first USB controller. Check that keystrokes appear once and that motion across the entire image reaches the intended target.
 
-The second UHCI controller supplies [stereo playback](audio.md). It does not replace the first controller's input devices.
+The second UHCI controller supplies [sound](audio.md). It does not replace the first controller's input devices.

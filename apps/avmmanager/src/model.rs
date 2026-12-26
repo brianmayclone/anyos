@@ -73,6 +73,10 @@ pub struct Machine {
     pub fast_devices: bool,
     /// Copied text goes to the guest and back.
     pub clipboard: bool,
+    /// The guest can record, anyOS asks each time.
+    pub microphone: bool,
+    /// Loudness in percent
+    pub volume: u8,
 }
 
 impl Machine {
@@ -107,6 +111,8 @@ impl Machine {
             secure: false,
             fast_devices: false,
             clipboard: false,
+            microphone: false,
+            volume: 100,
         }
     }
 
@@ -279,6 +285,12 @@ impl Machine {
             if self.clipboard {
                 out.push_str("clipboard=yes\n");
             }
+            if self.microphone {
+                out.push_str("microphone=yes\n");
+            }
+            if self.volume != 100 {
+                let _ = writeln!(out, "volume={}", self.volume);
+            }
         }
         Ok(out)
     }
@@ -320,6 +332,12 @@ pub fn encode(vms: &[Machine]) -> String {
         }
         if vm.clipboard {
             s.push_str(":c");
+        }
+        if vm.microphone {
+            s.push_str(":m");
+        }
+        if vm.volume != 100 {
+            let _ = write!(s, ":l{}", vm.volume);
         }
         if vm.uefi {
             s.push_str(if vm.secure { ":p" } else { ":u" });
@@ -363,6 +381,11 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
             (_, Some(rest)) => (rest, true, true),
             _ => (line, false, false),
         };
+        let (line, volume) = match line.rsplit_once(":l") {
+            Some((rest, percent)) => (rest, percent.parse().ok().filter(|v| *v < 100)?),
+            None => (line, 100),
+        };
+        let (line, microphone) = line.strip_suffix(":m").map_or((line, false), |rest| (rest, true));
         let (line, clipboard) = line.strip_suffix(":c").map_or((line, false), |rest| (rest, true));
         let (line, fast_devices) = line.strip_suffix(":v").map_or((line, false), |rest| (rest, true));
         let mut f = line.split(':');
@@ -372,6 +395,8 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
             secure,
             fast_devices,
             clipboard,
+            microphone,
+            volume,
             source: Source::from_index(f.next()?.parse().ok()?)?,
             ram: f.next()?.parse().ok()?,
             cpus: f.next()?.parse().ok()?,

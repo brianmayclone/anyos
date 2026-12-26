@@ -295,12 +295,14 @@ fn boot(input: &str) -> Result<()> {
         virtio_disks: profile.virtio_disks,
         virtio_network: profile.virtio_network,
         clipboard: profile.clipboard,
+        microphone: profile.microphone,
         read_only: false,
         driver: profile.driver,
         program: "",
         arguments: "",
         kernel_test: false,
     };
+    avm::vm::sound::set_volume(profile.volume);
     let debugger = if profile.debug.is_empty() {
         None
     } else {

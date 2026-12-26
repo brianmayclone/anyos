@@ -5748,6 +5748,8 @@
   "Windows has no drivers for them and does not start.": "Windows hät defür kei Triiber und startet demit nöd.",
   "Share the clipboard": "Zwüscheablag gmeinsam bruuche",
   "Copied text goes both ways. Linux needs spice-vdagent for this, Windows the SPICE guest tools.": "Kopierte Text gilt uf beidne Siite. Linux bruucht defür spice-vdagent, Windows d SPICE-Gasttools.",
+  "anyOS asks you when the machine records.": "anyOS fragt dich, wenn d Maschine ufnimmt.",
+  "Microphone": "Mikrofon",
   "Fast disks and network for Linux": "Schnälli Feschtplatte und schnälls Netzwerk für Linux",
   "Disks": "Feschtplatte",
   "Disks and installation files are kept.": "Feschtplatte u Installationsdateie blybe erhalte.",

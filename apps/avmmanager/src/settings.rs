@@ -21,6 +21,9 @@ pub struct Settings {
     secure: (ui::View, ui::Toggle),
     virtio: (ui::View, ui::Toggle),
     clipboard: (ui::View, ui::Toggle),
+    sound: (ui::Label, ui::Card, ui::Label),
+    volume: (ui::Slider, ui::Label),
+    microphone: ui::Toggle,
     network: (ui::Label, ui::Card),
     nics: [ui::DropDown; 2],
     kernel: (ui::Label, ui::Card),
@@ -132,6 +135,25 @@ impl Settings {
             list
         });
 
+        let (caption, card) = form::section(&body, t("Sound"));
+        let row = form::line(&card, t("Volume"), false);
+        let percent = ui::Label::new("");
+        percent.set_dock(ui::DOCK_RIGHT);
+        percent.set_size(52, 20);
+        percent.set_margin(12, 14, 0, 11);
+        percent.set_text_color(colors().text_secondary);
+        row.add(&percent);
+        let slider = ui::Slider::new(100);
+        slider.set_dock(ui::DOCK_RIGHT);
+        slider.set_size(196, 24);
+        slider.set_margin(8, 10, 0, 11);
+        slider.on_value_changed(move |e| percent.set_text(&format!("{} %", e.value.min(100))));
+        row.add(&slider);
+        let volume = (slider, percent);
+        let (_, microphone) = switch(&card, t("Microphone"), true);
+        let note = form::note(&body, t("anyOS asks you when the machine records."));
+        let sound = (caption, card, note);
+
         let kernel = form::section(&body, t("Linux kernel"));
         let (_, initrd) = path_line(
             &kernel.1,
@@ -161,6 +183,9 @@ impl Settings {
             secure,
             virtio,
             clipboard,
+            sound,
+            volume,
+            microphone,
             network,
             nics,
             kernel,
@@ -215,6 +240,12 @@ impl Settings {
         self.clipboard.0.set_visible(!direct);
         self.virtio.1.set_state(vm.fast_devices as u32);
         self.clipboard.1.set_state(vm.clipboard as u32);
+        self.sound.0.set_visible(!direct);
+        self.sound.1.set_visible(!direct);
+        self.sound.2.set_visible(!direct);
+        self.volume.0.set_state(vm.volume.into());
+        self.volume.1.set_text(&format!("{} %", vm.volume));
+        self.microphone.set_state(vm.microphone as u32);
         self.show_buttons();
         self.network.0.set_visible(!direct);
         self.network.1.set_visible(!direct);
@@ -247,6 +278,8 @@ impl Settings {
             secure: old.source != Source::Kernel && self.uefi.1.get_state() != 0 && self.secure.1.get_state() != 0,
             fast_devices: old.source != Source::Kernel && self.virtio.1.get_state() != 0,
             clipboard: old.source != Source::Kernel && self.clipboard.1.get_state() != 0,
+            microphone: old.source != Source::Kernel && self.microphone.get_state() != 0,
+            volume: self.volume.0.get_state().min(100) as u8,
         }
     }
 }

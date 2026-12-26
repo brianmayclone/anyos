@@ -28,6 +28,7 @@ pub(super) struct Controller {
     peripheral: bool,
     audio: bool,
     speaker: audio::Speaker,
+    microphone: bool,
     pad: Option<gamepad::Pad>,
     pad_error: bool,
     devices: [Device; 2],
@@ -50,6 +51,7 @@ impl Default for Controller {
             peripheral: false,
             audio: false,
             speaker: audio::Speaker::default(),
+            microphone: false,
             pad: None,
             pad_error: false,
             devices: [Device::new(true), Device::new(false)],
@@ -74,6 +76,9 @@ fn write(ram: &mut [u8], addr: usize, data: u32) -> Option<()> {
 impl Controller {
     // The Windows UHCI driver scans only the two standard root ports.
     // Present a second host controller for full-speed peripherals.
+    pub fn sound(microphone: bool) -> Self {
+        Self { speaker: audio::Speaker::new(microphone), microphone, ..Self::peripherals(true) }
+    }
     pub fn peripherals(audio: bool) -> Self {
         Self {
             port: [0x80, if audio { 0x83 } else { 0x80 }],
@@ -158,7 +163,8 @@ impl Controller {
                 if let Some(v) = value {
                     if v & 6 != 0 {
                         *self = if self.peripheral {
-                            let mut reset = Self::peripherals(self.audio);
+                            let mut reset =
+                                if self.audio { Self::sound(self.microphone) } else { Self::peripherals(false) };
                             if let Some(mut pad) = self.pad.take() {
                                 pad.reset();
                                 reset.pad = Some(pad);
@@ -225,7 +231,7 @@ impl Controller {
                                 if let Some(pad) = self.pad.as_mut() {
                                     pad.reset();
                                 }
-                                self.speaker = audio::Speaker::default();
+                                self.speaker = audio::Speaker::new(self.microphone);
                             }
                         } else {
                             self.devices[p] = Device::new(p == 0);
@@ -276,9 +282,10 @@ impl Controller {
         self.last = now.wrapping_sub(left);
         #[cfg(not(target_os = "linux"))]
         if elapsed != 0 && self.audio {
-            self.speaker.flush(done, |bytes| {
-                anyos_std::audio::audio_write(bytes) as usize
-            });
+            self.speaker.flush(done, super::sound::play);
+            if self.speaker.listens() {
+                super::sound::listen(now);
+            }
             let step = self.speaker.pace(now, || {
                 anyos_std::audio::audio_pending_frames()
             });
@@ -294,8 +301,24 @@ impl Controller {
         let Some(first) = read(ram, self.base as usize + 4 * usize::from(self.frame & 1023)) else {
             return false;
         };
-        first & 3 != 0
-            || read(ram, (first & !15) as usize + 4).is_some_and(|flags| flags & ACTIVE == 0)
+        // Packets of the microphone may come first.
+        let mut link = first;
+        for _ in 0..4 {
+            if link & 3 != 0 {
+                break;
+            }
+            let transfer = (link & !15) as usize;
+            let (Some(follow), Some(flags), Some(token)) =
+                (read(ram, transfer), read(ram, transfer + 4), read(ram, transfer + 8))
+            else {
+                return false;
+            };
+            if flags & ACTIVE != 0 && token as u8 == 0xe1 {
+                return false;
+            }
+            link = follow;
+        }
+        true
     }
     fn schedule(&mut self, ram: &mut [u8]) -> Option<()> {
         let mut link = read(ram, self.base as usize + 4 * usize::from(self.frame & 1023))?;

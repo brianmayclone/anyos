@@ -85,6 +85,22 @@ fn fast_devices_are_a_choice_that_older_profiles_do_not_have() {
 }
 
 #[test]
+fn sound_settings_survive_saving() {
+    let vm = Machine { clipboard: true, uefi: true, ..from_iso() };
+    let config = vm.boot_config().unwrap();
+    assert!(!config.contains("microphone=") && !config.contains("volume="));
+    for (volume, microphone, fast_devices) in [(0, false, true), (5, true, false), (99, true, true), (100, true, false)] {
+        let vm = Machine { volume, microphone, fast_devices, ..vm.clone() };
+        assert_eq!(decode(&encode(&[vm.clone(), vm.clone()])).unwrap(), [vm.clone(), vm.clone()]);
+        assert_eq!(vm.boot_config().unwrap().contains("microphone=yes\n"), microphone);
+        assert_eq!(vm.boot_config().unwrap().contains(&format!("volume={volume}\n")), volume != 100);
+    }
+    let saved = encode(&[Machine { volume: 50, ..vm }]);
+    assert!(decode(&saved.replace(":l50", ":l101")).is_none());
+    assert!(decode(&saved.replace(":l50", ":l-1")).is_none());
+}
+
+#[test]
 fn installers_need_an_iso_and_a_disk() {
     let mut vm = from_iso();
     let config = vm.boot_config().unwrap();

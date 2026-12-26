@@ -27,6 +27,9 @@ pub struct Profile<'a> {
     pub virtio_disks: bool,
     pub virtio_network: bool,
     pub clipboard: bool,
+    pub microphone: bool,
+    /// In percent
+    pub volume: u8,
     pub nics: [u8; 2],
     /// The clock of the machine shows the time of day instead of UTC.
     pub local_clock: bool,
@@ -60,6 +63,8 @@ impl<'a> Profile<'a> {
             virtio_disks: false,
             virtio_network: false,
             clipboard: false,
+            microphone: false,
+            volume: 100,
             nics: [1, 0],
             local_clock: false,
             debug: "",
@@ -189,6 +194,19 @@ impl<'a> Profile<'a> {
                     };
                     1 << 22
                 }
+                "microphone" => {
+                    profile.microphone = match value {
+                        "yes" => true,
+                        "no" => false,
+                        _ => return Err("microphone must be yes or no"),
+                    };
+                    1 << 23
+                }
+                "volume" => {
+                    profile.volume =
+                        value.parse().ok().filter(|v| *v <= 100).ok_or("volume must be 0 to 100")?;
+                    1 << 24
+                }
                 "display_shm" => {
                     profile.display_shm = value.parse().map_err(|_| "invalid display handle")?;
                     512
@@ -301,6 +319,16 @@ mod tests {
         let p = Profile::parse("disk=/a\nuefi=/a.nvram\nsecure=yes\ntpm=/a.tpm").unwrap();
         assert_eq!((p.secure, p.tpm), (true, "/a.tpm"));
         for wrong in ["disk=/a\ntpm=/a.tpm", "disk=/a\nsecure=yes", "disk=/a\nuefi=/n\ntpm=/N", "disk=/a\nuefi=/n\ntpm=/a"] {
+            assert!(Profile::parse(wrong).is_err());
+        }
+    }
+    #[test]
+    fn sound_settings() {
+        let p = Profile::parse("disk=/a").unwrap();
+        assert_eq!((p.microphone, p.volume), (false, 100));
+        let p = Profile::parse("disk=/a\nmicrophone=yes\nvolume=0").unwrap();
+        assert_eq!((p.microphone, p.volume), (true, 0));
+        for wrong in ["disk=/a\nvolume=101", "disk=/a\nvolume=-1", "disk=/a\nvolume=300", "disk=/a\nmicrophone=1"] {
             assert!(Profile::parse(wrong).is_err());
         }
     }

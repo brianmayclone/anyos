@@ -1,5 +1,7 @@
-//! USB Audio Class 1, output only. One full-speed frame carries 48 stereo
-//! S16_LE samples per channel, already in the native anyOS mixer format.
+//! USB Audio Class 1: speakers and, if the machine has one, a microphone. One
+//! full-speed frame carries 48 stereo S16_LE samples per channel in each
+//! direction, already in the native format of anyOS.
+use super::super::sound;
 use alloc::{vec, vec::Vec};
 const PACKET: usize = 48 * 4;
 /// Sound kept ahead of the sound card, in packets of 1 ms, and the time over
@@ -17,6 +19,29 @@ const CONFIG: &[u8] = &[
     2, 2, 16, 1, 0x80, 0xbb, 0, // Adaptive isochronous OUT, fixed rate.
     9, 5, 1, 9, 192, 0, 1, 0, 0, 7, 0x25, 1, 0, 0, 0, 0,
 ];
+/// The same with a microphone.
+const CONFIG_MICROPHONE: &[u8] = &[
+    9, 2, 184, 0, 3, 1, 0, 0x80, 50,
+    9, 4, 0, 0, 0, 1, 1, 0, 0, 10, 0x24, 1, 0, 1, 62, 0, 2, 1, 2,
+    12, 0x24, 2, 1, 1, 1, 0, 2, 3, 0, 0, 0,
+    10, 0x24, 6, 3, 1, 1, 3, 0, 0, 0,
+    9, 0x24, 3, 2, 1, 3, 0, 3, 0,
+    // Microphone 4 -> output terminal 5.
+    12, 0x24, 2, 4, 1, 2, 0, 2, 3, 0, 0, 0,
+    9, 0x24, 3, 5, 1, 1, 0, 4, 0,
+    9, 4, 1, 0, 0, 1, 2, 0, 0, 9, 4, 1, 1, 1, 1, 2, 0, 0, 7, 0x24, 1, 1, 1, 1, 0, 11, 0x24, 2, 1,
+    2, 2, 16, 1, 0x80, 0xbb, 0,
+    9, 5, 1, 9, 192, 0, 1, 0, 0, 7, 0x25, 1, 0, 0, 0, 0,
+    9, 4, 2, 0, 0, 1, 2, 0, 0, 9, 4, 2, 1, 1, 1, 2, 0, 0, 7, 0x24, 1, 5, 1, 1, 0, 11, 0x24, 2, 1,
+    2, 2, 16, 1, 0x80, 0xbb, 0, // Isochronous IN in step with the frames.
+    9, 5, 0x82, 13, 192, 0, 1, 0, 0, 7, 0x25, 1, 0, 0, 0, 0,
+];
+/// Packets that a guest fetches before anyOS asks the user, and the pause that
+/// ends this. Systems try out the microphone for a moment when they start.
+const EARNEST: u32 = 300;
+const SILENT_MS: u32 = 500;
+/// Internal request: SET_INTERFACE of the microphone.
+const SET_MICROPHONE: u8 = 0xf0;
 
 // UAC1 master controls. Volume ranges from -60 to 0 dB in 1 dB steps.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,8 +70,22 @@ pub(super) struct Speaker {
     watched: u32,
     asked: u32,
     lowest: u32,
+    microphone: bool,
+    recording: bool,
+    /// Packets fetched from the microphone, and the time since the last one.
+    fetched: u32,
+    unheard: u32,
 }
 impl Speaker {
+    pub fn new(microphone: bool) -> Self {
+        Self { microphone, ..Self::default() }
+    }
+
+    /// Whether the guest records in earnest.
+    pub fn listens(&self) -> bool {
+        self.recording && self.fetched >= EARNEST && self.unheard < SILENT_MS
+    }
+
     fn setup(&mut self, b: &[u8]) -> Option<()> {
         self.pending = None;
         self.feature = None;
@@ -76,12 +115,13 @@ impl Speaker {
                 vec![]
             }
             (0x80, 6, 0x100, 0) => vec![
-                18, 1, 0x10, 1, 0, 0, 0, 64, 255, 254, 4, 0, 0, 1, 0, 1, 0, 1,
+                // Systems remember what a product consists of.
+                18, 1, 0x10, 1, 0, 0, 0, 64, 255, 254, 4 + self.microphone as u8, 0, 0, 1, 0, 1, 0, 1,
             ],
-            (0x80, 6, 0x200, 0) => CONFIG.to_vec(),
+            (0x80, 6, 0x200, 0) => if self.microphone { CONFIG_MICROPHONE } else { CONFIG }.to_vec(),
             (0x80, 6, 0x300, _) => vec![4, 3, 9, 4],
             (0x80, 6, 0x301, _) => {
-                let name = b"AVM Speakers";
+                let name: &[u8] = if self.microphone { b"AVM Sound" } else { b"AVM Speakers" };
                 let mut out = vec![(name.len() * 2 + 2) as u8, 3];
                 for &c in name {
                     out.extend_from_slice(&[c, 0]);
@@ -91,6 +131,7 @@ impl Speaker {
             (0x80..=0x82, 0, 0, _) => vec![0, 0],
             (0x80, 8, 0, 0) => vec![self.configured as u8],
             (0x81, 10, 0, 0..=1) => vec![(self.active && index == 1) as u8],
+            (0x81, 10, 0, 2) if self.microphone => vec![self.recording as u8],
             (0, 5, 0..=127, 0) | (0, 9, 0..=1, 0) if n == 0 => {
                 self.pending = Some((b[1], b[2]));
                 vec![]
@@ -99,7 +140,12 @@ impl Speaker {
                 self.pending = Some((11, b[2]));
                 vec![]
             }
+            (1, 11, 0..=1, 2) if self.configured && self.microphone && n == 0 => {
+                self.pending = Some((SET_MICROPHONE, b[2]));
+                vec![]
+            }
             (1, 11, 0, 0) | (2, 1, 0, 1) if n == 0 => vec![],
+            (2, 1, 0, 0x82) if self.microphone && n == 0 => vec![],
             _ => return None,
         };
         self.reply.truncate(n);
@@ -137,6 +183,7 @@ impl Speaker {
                         self.configured = v == 1;
                         self.active = false;
                         self.playing = false;
+                        self.recording = false;
                         self.pcm.clear()
                     }
                     Some((11, v)) => {
@@ -145,6 +192,7 @@ impl Speaker {
                             self.idle = 12
                         }
                     }
+                    Some((SET_MICROPHONE, v)) => (self.recording, self.fetched) = (v == 1, 0),
                     _ => {}
                 }
                 let n = buf.len().min(self.reply.len());
@@ -161,6 +209,13 @@ impl Speaker {
                 self.pcm.extend_from_slice(buf);
                 self.idle = 0;
                 Ok(buf.len())
+            }
+            (0x69, 2) if self.recording => {
+                let n = buf.len().min(PACKET);
+                sound::hear(&mut buf[..n]);
+                self.fetched = if self.unheard < SILENT_MS { self.fetched.saturating_add(1) } else { 1 };
+                self.unheard = 0;
+                Ok(n)
             }
             _ => Err(true),
         }
@@ -181,6 +236,7 @@ impl Speaker {
         // Prime the mixer before starting a new stream. The vCPU may be
         // descheduled between USB frames. Drain short effects on idle or
         // when the guest selects alternate setting zero.
+        self.unheard = self.unheard.saturating_add(elapsed);
         let drain = self.idle >= 12;
         self.idle = self.idle.saturating_add(elapsed);
         if drain {
@@ -246,6 +302,9 @@ impl Speaker {
 #[cfg(test)]
 #[path = "../../../../../drivers/usb/audio/format.rs"]
 mod driver;
+#[cfg(test)]
+#[path = "../../../../../drivers/usb/audio/input.rs"]
+mod input;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +434,52 @@ mod tests {
         dev.transact(0x69, 0, &mut []).unwrap();
         dev.flush(1, |buf| buf.len());
         assert!(dev.pcm.is_empty() && !dev.active)
+    }
+
+    #[test]
+    fn a_microphone_is_there_only_on_request() {
+        let ask = |dev: &mut Speaker, setup: [u8; 8]| {
+            dev.transact(0x2d, 0, &mut setup.clone())?;
+            dev.transact(0x69, 0, &mut [])
+        };
+        assert_eq!(CONFIG_MICROPHONE.len(), CONFIG_MICROPHONE[2] as usize);
+        // Every descriptor ends where the next one starts.
+        let mut at = 0;
+        while at < CONFIG_MICROPHONE.len() {
+            at += CONFIG_MICROPHONE[at] as usize;
+        }
+        assert_eq!(at, CONFIG_MICROPHONE.len());
+        assert_eq!(driver::select(CONFIG_MICROPHONE, false).unwrap().endpoint, 1);
+
+        let mode = input::select(CONFIG_MICROPHONE, false).unwrap();
+        assert_eq!((mode.interface, mode.alternate, mode.endpoint, mode.channels), (2, 1, 0x82, 2));
+        assert!(input::select(CONFIG, false).is_none());
+
+        let (configure, record) = ([0, 9, 1, 0, 0, 0, 0, 0], [1, 11, 1, 0, 2, 0, 0, 0]);
+        let mut dev = Speaker::new(false);
+        ask(&mut dev, configure).unwrap();
+        assert_eq!(ask(&mut dev, record), Err(true));
+        assert_eq!(dev.transact(0x69, 2, &mut [0; 192]), Err(true));
+
+        let mut dev = Speaker::new(true);
+        assert_eq!(ask(&mut dev, record), Err(true));
+        ask(&mut dev, configure).unwrap();
+        assert_eq!(dev.transact(0x69, 2, &mut [0; 192]), Err(true));
+        ask(&mut dev, record).unwrap();
+        // More than a packet does not fit into a frame.
+        assert_eq!(dev.transact(0x69, 2, &mut [7; 1023]), Ok(192));
+        for _ in 0..EARNEST - 2 {
+            dev.transact(0x69, 2, &mut [0; 192]).unwrap();
+            dev.flush(1, |b| b.len());
+        }
+        assert!(!dev.listens());
+        dev.transact(0x69, 2, &mut [0; 192]).unwrap();
+        assert!(dev.listens());
+        dev.flush(SILENT_MS, |b| b.len());
+        assert!(!dev.listens());
+        dev.transact(0x69, 2, &mut [0; 192]).unwrap();
+        assert!(!dev.listens());
+        ask(&mut dev, [1, 11, 0, 0, 2, 0, 0, 0]).unwrap();
+        assert_eq!(dev.transact(0x69, 2, &mut [0; 192]), Err(true));
     }
 }

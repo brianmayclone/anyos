@@ -39,6 +39,7 @@ mod registers;
 mod serial;
 mod smbios;
 mod smp;
+pub mod sound;
 mod sparse;
 mod storage;
 mod tpm;
@@ -196,6 +197,8 @@ pub struct MachineOptions<'a> {
     pub window: (u32, u32),
     /// Programs in the guest can share the clipboard.
     pub clipboard: bool,
+    /// The guest can record. anyOS asks the user when it does.
+    pub microphone: bool,
     /// Virtio network cards instead of the Intel ones.
     pub virtio_network: bool,
     /// Attach the disks as virtio disks. The DVD drive stays an IDE one.
@@ -548,7 +551,7 @@ fn start_with_plan(
     let mut pci = PciBus::default();
     let mut usb = alloc::vec![uhci::Controller::default()];
     if options.kernel.is_empty() {
-        usb.push(uhci::Controller::peripherals(true));
+        usb.push(uhci::Controller::sound(options.microphone));
         // The third bus also exposes a hot-pluggable gamepad slot.
         pci.add_adapter();
         usb.push(uhci::Controller::peripherals(false));
@@ -1614,6 +1617,7 @@ fn inject_pending_device_irqs(
         if let Some(chip) = &mut instance.tpm {
             chip.save(false);
         }
+        sound::tend(now);
     }
     run_training(instance, now);
     let networks = run_networks(instance, now);
