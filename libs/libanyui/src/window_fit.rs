@@ -52,11 +52,17 @@ pub(crate) fn container(st: &AnyuiState, id: ControlId) -> ControlId {
 /// The smallest size of the content.
 pub(crate) fn least(st: &AnyuiState, wi: usize) -> Size {
     let cw = &st.comp_windows[wi];
-    if applies(cw.flags) {
+    let full_screen = cw.saved_logical_size_fs.is_some();
+    if applies(cw.flags) && !full_screen {
         return cw.wanted;
     }
     let Some(i) = control::find_idx(&st.controls, st.windows[wi]) else { return (0, 0) };
     let base = st.controls[i].base();
+    if full_screen {
+        // The program covers the screen itself. The size it asked for belongs
+        // to the window it comes back to.
+        return (base.min_w, base.min_h);
+    }
     let adapts = st.controls[i].get_event_callback(control::EVENT_RESIZE).is_some();
     if !adapts && rigid(st, container(st, base.id)) {
         return (cw.wanted.0.max(base.min_w), cw.wanted.1.max(base.min_h));
@@ -108,6 +114,12 @@ fn settle(st: &mut AnyuiState, wi: usize, wanted: Size) {
     let least = middle.map_or(wanted, |(_, fixed)| room::elastic(wanted, fixed));
     let short = view.0 < least.0 || view.1 < least.1;
     let page = if short { room::page(view, least) } else { view };
+    if let Some(outer) = control::cast_mut::<crate::controls::scroll_view::ScrollView>(
+        &mut st.controls[scroll], ControlKind::ScrollView,
+    ) {
+        // Nothing else tells that the window goes on below.
+        outer.always_show_bars = short;
+    }
     if let Some(i) = control::find_idx(&st.controls, frame.page) {
         if st.controls[i].size() != page {
             st.controls[i].set_size(page.0, page.1);
@@ -179,12 +191,6 @@ fn insert(st: &mut AnyuiState, wi: usize, win: ControlId) {
     }
     if let Some(i) = at(st, scroll) {
         st.controls[i].base_mut().children.push(page);
-        if let Some(view) = control::cast_mut::<crate::controls::scroll_view::ScrollView>(
-            &mut st.controls[i], ControlKind::ScrollView,
-        ) {
-            // Nothing else tells that the window goes on below.
-            view.always_show_bars = true;
-        }
     }
     st.comp_windows[wi].frame = Some(Frame { scroll, page });
 }

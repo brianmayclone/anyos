@@ -1801,10 +1801,10 @@ pub fn run_once() -> u32 {
                             compositor::exit_fullscreen(st.channel_id, comp_window_id);
                             continue;
                         }
-                        // Update control tree size and re-layout
-                        if let Some(idx) = control::find_idx(&st.controls, win_id) {
-                            st.controls[idx].set_size(logical_w, logical_h);
-                        }
+                        // Update control tree size and re-layout. Content that
+                        // scrolled in the small window fits now.
+                        let least = crate::window_fit::least(st, wi);
+                        crate::window_fit::arrange(st, wi, (logical_w, logical_h), least);
                         crate::layout::perform_layout(&mut st.controls, win_id);
                     }
 
@@ -1830,9 +1830,8 @@ pub fn run_once() -> u32 {
                                 continue;
                             }
                             // Update control tree size and re-layout
-                            if let Some(idx) = control::find_idx(&st.controls, win_id) {
-                                st.controls[idx].set_size(orig_lw, orig_lh);
-                            }
+                            let least = crate::window_fit::least(st, wi);
+                            crate::window_fit::arrange(st, wi, (orig_lw, orig_lh), least);
                             crate::layout::perform_layout(&mut st.controls, win_id);
                         }
                     }
