@@ -73,6 +73,9 @@ pub struct GlProgram {
     pub vs_ir: Option<compiler::ir::Program>,
     /// Compiled fragment shader IR.
     pub fs_ir: Option<compiler::ir::Program>,
+    /// Linked uniform slot of each sampler the fragment shader reads and
+    /// whether it is an array. Kept, as finding them walks the whole shader.
+    pub samplers: Vec<(Option<u32>, bool)>,
     /// Manual attribute location bindings (glBindAttribLocation).
     pub attrib_bindings: Vec<(String, i32)>,
     /// JIT-compiled vertex shader (cached, compiled on first draw).
@@ -158,6 +161,7 @@ impl ShaderStore {
             varying_count: 0,
             vs_ir: None,
             fs_ir: None,
+            samplers: Vec::new(),
             attrib_bindings: Vec::new(),
             vs_jit: None,
             fs_jit: None,
@@ -346,6 +350,9 @@ impl ShaderStore {
         prog.vs_jit = vs_jit;
         prog.fs_jit = fs_jit;
         prog.vs_ir = Some(vs_ir);
+        let (slots, count) = compiler::backend_tgsi::sampler_uniforms(&fs_ir);
+        let arrays = compiler::backend_tgsi::sampler_arrays(&fs_ir);
+        prog.samplers = slots[..count].iter().copied().zip(arrays).collect();
         prog.fs_ir = Some(fs_ir);
         prog.hw_program_id = hw_program_id;
     }

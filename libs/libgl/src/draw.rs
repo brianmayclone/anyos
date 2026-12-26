@@ -68,13 +68,10 @@ fn upload_levels(drv: &GpuDrv, id: u32, t: &crate::texture::GlTexture) -> Option
 /// binding must never inherit the previous draw's view (possibly a depth map).
 fn bind_textures_hw(ctx: &GlContext, drv: &GpuDrv) -> Result<(), GLenum> {
     let prog = ctx.shaders.get_program(ctx.current_program).ok_or(GL_INVALID_OPERATION)?;
-    let Some(fs_ir) = &prog.fs_ir else { return Ok(()); };
-    let (slots, count) = crate::compiler::backend_tgsi::sampler_uniforms(fs_ir);
-    let arrays = crate::compiler::backend_tgsi::sampler_arrays(fs_ir);
-    if count == 0 { return Ok(()); }
+    if prog.samplers.is_empty() { return Ok(()); }
     let upload = drv.drv_upload_texture.ok_or(GL_INVALID_OPERATION)?;
 
-    for (slot, &uniform) in slots[..count].iter().enumerate() {
+    for (slot, &(uniform, array)) in prog.samplers.iter().enumerate() {
         let tgsi_slot = slot as u32;
         // A depth sampler bound to GL unit 7 may occupy TGSI slot 1 or 0.
         let mut base = 0;
@@ -83,7 +80,7 @@ fn bind_textures_hw(ctx: &GlContext, drv: &GpuDrv) -> Result<(), GLenum> {
             base += match u.size { 16 => 4, 9 => 3, _ => 1 };
             (Some(at) == uniform).then_some(u.sampler_unit as usize)
         }).and_then(|unit| {
-            let table = if arrays[slot] { &ctx.bound_arrays } else { &ctx.bound_textures };
+            let table = if array { &ctx.bound_arrays } else { &ctx.bound_textures };
             table.get(unit).copied()
         }).unwrap_or(0);
         let shadow = tex_id != 0 && tex_id == ctx.shadow_depth_tex_id;
@@ -97,9 +94,9 @@ fn bind_textures_hw(ctx: &GlContext, drv: &GpuDrv) -> Result<(), GLenum> {
         let mut wrap = None;
         let texture = ctx.textures.get(tex_id)
             .filter(|t| !shadow && (t.stored != 0 || !t.data.is_empty()) && t.width > 0 && t.height > 0)
-            .filter(|t| arrays[slot] == (t.layers != 0));
+            .filter(|t| array == (t.layers != 0));
         // There is no replacement for a missing array.
-        if arrays[slot] && texture.is_none() { return Err(GL_INVALID_OPERATION); }
+        if array && texture.is_none() { return Err(GL_INVALID_OPERATION); }
         let (res_id, min, mag) = if let Some(t) = texture {
             let id = if t.stored != 0 {
                 t.stored
