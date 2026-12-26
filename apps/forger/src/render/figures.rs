@@ -3,6 +3,7 @@
 use super::faces::Look;
 use super::flesh::Stand;
 use super::movers::Movers;
+use crate::survival::Outfit;
 use crate::block;
 use crate::life::{Creature, Species};
 use crate::math::*;
@@ -45,12 +46,12 @@ impl Movers {
 
     pub fn person(&mut self, p: &Shown, pull: f32, swims: bool, now: u32) {
         // Everybody wears another shirt.
-        self.human(p.pos, crate::net::server::turned(p.yaw), p.stride, -p.pitch * 0.7, if p.gear { DARK } else { SHIRT + (p.id % 5) as block::Id }, None, Look::default(), false, if swims { Pose::Swims((now % 1_000_000) as f32 * 0.0021 + p.id as f32, p.gear) } else if pull > 0.0 { Pose::Aims(-p.pitch, pull) } else { Pose::Walks });
-        if p.gear {
+        self.human(p.pos, crate::net::server::turned(p.yaw), p.stride, -p.pitch * 0.7, if p.gear == Outfit::Diving { DARK } else if p.gear == Outfit::Suit { SHIRT + 2 } else { SHIRT + (p.id % 5) as block::Id }, None, Look { covered: p.gear == Outfit::Suit, ..Look::default() }, false, if swims { Pose::Swims((now % 1_000_000) as f32 * 0.0021 + p.id as f32, p.gear == Outfit::Diving) } else if pull > 0.0 { Pose::Aims(-p.pitch, pull) } else { Pose::Walks });
+        if p.gear != Outfit::None {
             let (nod, sides) = (-p.pitch * 0.7, if length(sub(p.pos, self.eye)) < 14.0 { 14 } else { 7 });
             let on = Stand { pos: p.pos, turn: Turn::facing(crate::net::server::turned(p.yaw)), size: 1.0, hurt: false, sides };
             let (on, nod) = if swims { (lying(on), nod + LEAN * 0.8) } else { (on, nod) };
-            self.diving_gear(&on, nod);
+            if p.gear == Outfit::Suit { self.suit(&on, nod) } else { self.diving_gear(&on, nod) }
         }
     }
 
@@ -61,7 +62,7 @@ impl Movers {
         let on = Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt, sides: super::detail::sides(far) };
         let (on, nod, stride) = if let Pose::Swims(beat, _) = pose { (lying(on), nod + LEAN * 0.8, beat) } else { (on, nod, stride) };
         // Whoever wears diving gear is in black rubber from head to foot.
-        let (look, arms, trousers) = if shirt == DARK { (Look { hair: DARK, ..Look::default() }, DARK, DARK) } else { (look, SKIN, TROUSERS) };
+        let (look, arms, trousers) = if shirt == DARK { (Look { hair: DARK, ..Look::default() }, DARK, DARK) } else if look.covered { (look, DARK, SHIRT + 2) } else { (look, SKIN, TROUSERS) };
         let swims = matches!(pose, Pose::Swims(..));
         let phase = stride * 3.0;
         let (step, lift) = sin_cos(phase);

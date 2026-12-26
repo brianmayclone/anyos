@@ -34,11 +34,19 @@ fn get(world: &World, [x, y, z]: Cell) -> block::Id {
     world.get_block(x, y, z)
 }
 
-/// Look around in the room a bed stands in.
-pub fn room(world: &World, bed: Cell) -> Result<Room, Lack> {
-    let mut cells = alloc::vec![bed];
-    let mut seen: BTreeSet<Cell> = [bed].into();
-    let (mut doors, mut light) = (BTreeSet::new(), false);
+/// A closed room: the cells one can be in, what stands around them, the
+/// lower halves of its doors and whether there is light.
+pub struct Space {
+    pub free: BTreeSet<Cell>,
+    pub rim: BTreeSet<Cell>,
+    pub doors: BTreeSet<Cell>,
+    pub light: bool,
+}
+
+/// Look around in a room, from something that stands in it.
+pub fn explore(world: &World, start: Cell, most: usize) -> Result<Space, Lack> {
+    let mut cells = alloc::vec![start];
+    let mut room = Space { free: [start].into(), rim: BTreeSet::new(), doors: BTreeSet::new(), light: false };
     let mut i = 0;
     while i < cells.len() {
         for s in SIDES {
@@ -47,26 +55,34 @@ pub fn room(world: &World, bed: Cell) -> Result<Room, Lack> {
             // A door ends the room, open or not.
             if block::item(id) == DOOR {
                 let below = step(next, [0, -1, 0]);
-                doors.insert(if block::item(get(world, below)) == DOOR { below } else { next });
+                room.doors.insert(if block::item(get(world, below)) == DOOR { below } else { next });
             } else if block::item(id) == LAMP {
-                light = true;
-            } else if !block::is_solid(id) && seen.insert(next) {
-                light |= block::is_light_source(id);
+                room.light = true;
+            } else if block::is_solid(id) {
+                room.rim.insert(next);
+            } else if room.free.insert(next) {
+                room.light |= block::is_light_source(id);
                 cells.push(next);
             }
         }
-        if cells.len() > *ROOM.end() {
+        if cells.len() > most {
             return Err(Lack::Walls);
         }
         i += 1;
     }
+    Ok(room)
+}
+
+/// Look around in the room a bed stands in.
+pub fn room(world: &World, bed: Cell) -> Result<Room, Lack> {
+    let Space { free: cells, doors, light, .. } = explore(world, bed, *ROOM.end())?;
     if cells.len() < *ROOM.start() {
         return Err(Lack::Space);
     }
     let stands = |c: Cell| get(world, c) == block::AIR && get(world, step(c, [0, 1, 0])) == block::AIR && block::is_solid(get(world, step(c, [0, -1, 0])));
     let way = doors.iter().find_map(|&door| {
         // From one side to the other.
-        SIDES[2..].iter().find(|s| seen.contains(&step(door, **s))).map(|s| (door, step(door, s.map(|v| -v))))
+        SIDES[2..].iter().find(|s| cells.contains(&step(door, **s))).map(|s| (door, step(door, s.map(|v| -v))))
     });
     let (door, step_out) = way.filter(|w| stands(w.1)).ok_or(Lack::Door)?;
     if !light {

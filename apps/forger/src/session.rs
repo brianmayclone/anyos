@@ -45,7 +45,7 @@ pub struct Shown {
     pub yaw: f32,
     pub pitch: f32,
     pub stride: f32,
-    pub gear: bool,
+    pub gear: crate::survival::Outfit,
 }
 
 impl Session {
@@ -463,6 +463,10 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         return true;
     }
     let id = s.sim.world.get_block(x, y, z);
+    if id == block::JOURNAL {
+        crate::campaign::ruin::read(s, at);
+        return true;
+    }
     let hand = s.inventory.selected_block().unwrap_or(block::AIR);
     if tend(s, at, id, hand) {
         return true;
@@ -791,6 +795,8 @@ pub fn step(s: &mut GameState) {
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut effects = Vec::new();
     let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival }];
+    s.sim.shielded.clear();
+    s.sim.shielded.extend(s.vitals.suit.then_some(HOST));
     match &mut session {
         Session::Guest { link, client } => {
             client.hold(s.inventory.selected_block().unwrap_or(block::AIR));
@@ -802,6 +808,7 @@ pub fn step(s: &mut GameState) {
         Session::Host { door, server } => {
             effects = door.step(server, &mut s.sim, hour);
             people.extend(server.people());
+            s.sim.shielded.extend(server.shielded());
         }
         Session::Alone => {}
     }
@@ -834,7 +841,7 @@ pub fn step(s: &mut GameState) {
         }
     }
     if let Session::Host { server, .. } = &mut session {
-        let me = Look { id: HOST, pos, yaw, pitch, gear: s.vitals.breath.worn };
+        let me = Look { id: HOST, pos, yaw, pitch, gear: s.vitals.outfit() };
         server.step(&mut s.sim, &effects, Some(me), hour, STEP);
         for (name, notice) in core::mem::take(&mut server.news) {
             match notice {
@@ -1017,20 +1024,25 @@ fn moor(s: &mut GameState, at: Cell) -> bool {
     true
 }
 
-/// Put the diving gear in the hand on or take it off. False if it is none.
+/// Put on what is in the hand, or take it off. False if it cannot be worn.
 pub fn wear(s: &mut GameState) -> bool {
-    if s.inventory.selected_block() != Some(block::GEAR) {
-        return false;
-    }
-    let on = !s.vitals.breath.worn;
-    s.vitals.breath.worn = on;
+    use crate::survival::Outfit;
+    let Some(outfit) = s.inventory.selected_block().and_then(Outfit::of) else { return false };
+    let on = s.vitals.outfit() != outfit;
+    let now = if on { outfit } else { Outfit::None };
+    s.vitals.wear(now);
     if let Session::Guest { client, .. } = &mut s.session {
-        client.send(ToServer::Gear(on));
+        client.send(ToServer::Gear(now));
     }
     if let Some(sound) = &mut s.sound {
         sound.near(crate::audio::sounds::CLICK, 0.8);
     }
-    say(s, "", t(if on { "Diving gear on. The bottle lasts four minutes." } else { "Diving gear off." }));
+    say(s, "", t(match (outfit, on) {
+        (Outfit::Suit, true) => "Protective suit on. Radiation hardly gets through.",
+        (Outfit::Suit, false) => "Protective suit off.",
+        (_, true) => "Diving gear on. The bottle lasts four minutes.",
+        _ => "Diving gear off.",
+    }));
     true
 }
 

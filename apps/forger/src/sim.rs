@@ -69,6 +69,8 @@ pub struct Sim {
     streets: science::Streets,
     /// Seconds until radiation harms again.
     dose: f32,
+    /// Who wears a suit against it.
+    pub shielded: Vec<u32>,
     /// What helpers have to say with the next step.
     words: Vec<Effect>,
     /// Seconds until heat hurts again.
@@ -202,7 +204,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -519,7 +521,7 @@ impl Sim {
         if self.dose <= 0.0 && !self.reactors.units.is_empty() {
             self.dose = 1.0;
             let harm = |pos: V3| self.reactors.rays(pos) * 5.0;
-            out.extend(people.iter().map(|p| (p, harm(p.pos))).filter(|h| h.1 > 0.05).map(|(p, damage)| Effect::Strike { person: p.id, damage, from: p.pos }));
+            out.extend(people.iter().map(|p| (p, harm(p.pos) * if self.shielded.contains(&p.id) { crate::survival::LEAKS } else { 1.0 })).filter(|h| h.1 > 0.05).map(|(p, damage)| Effect::Strike { person: p.id, damage, from: p.pos }));
             let hurt: Vec<(u32, f32, V3)> = self.life.creatures.iter().map(|c| (c.id, harm(c.pos), c.pos)).filter(|h| h.1 > 0.2).collect();
             for (id, damage, pos) in hurt {
                 out.extend(self.hit(id, damage, add(pos, [0.3, 0.0, 0.2])));

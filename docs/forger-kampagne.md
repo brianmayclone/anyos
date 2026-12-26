@@ -1,7 +1,7 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
-Stand: Kapitel 1 bis 4 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
-Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 5 bis 8, die Geschichte für Gäste im
+Stand: Kapitel 1 bis 5 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
+Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 6 bis 8, die Geschichte für Gäste im
 Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
@@ -156,8 +156,21 @@ Beide Trassen berechnet `land/route.rs` aus dem Gelände. Im Mittel über 60 Wel
 fünf der gewählten Trasse vorbei bis an den Bahnsteig im Norden führen. Es beginnt am westlichen
 Ende des Bahnsteigs in Eikdal, eine Weiche braucht es nicht.
 
-Fertig: die alte Karte, Vermessung, Entscheidung 5 und die Prüfung der Strecke. Offen: die
-Bahnhöfe, das Werk im Nebel und Entscheidung 6.
+**Bahnhöfe:** einer am Bahnsteig im Norden, einer an der dritten Markierung der gewählten Trasse.
+Jeder besteht aus drei Teilen, die einzeln zählen (`life/depot.rs`): Warteraum (geschlossener Raum
+mit Tür, Licht, 40 freien Feldern und vier Stühlen), Lager (ebenso, mit sechs Regalen) und
+Lokschuppen (14 Schienen in einer Linie unter einem Dach, 4 bis 9 Felder hoch, mit Wänden auf
+beiden Seiten).
+
+**Das Werk** (`land/ruin.rs`) liegt 460 bis 980 Felder nördlich des letzten Bahnhofs auf möglichst
+ebenem, trockenem Boden. Die Kampagne legt es als Änderung in die Welt, sobald beide Trassen
+abgesteckt sind. So bleibt das Land bestehender Spielstände gleich, und was Spieler dort gebaut
+haben, bleibt stehen. Im geplatzten Hallenbau liegt ein echter geschmolzener Kern: Ohne Schutzanzug
+kostet er fünf Felder daneben rund 1,5 Punkte Gesundheit in der Sekunde, mit Anzug 0,06.
+Vier Tagebücher liegen am Tor, im Schlafhaus, im Büro und im Raum neben der Halle.
+
+**Entscheidung 6** führt zu drei verschiedenen Aufgaben: die Seiten in vier Dörfern vorlesen, dem
+Norden ohne Erklärung Holz und Brot bringen, oder Runa mit Zement und Glas beginnen lassen.
 
 ### Kapitel 6: Der glühende Stein (22 h)
 

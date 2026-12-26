@@ -5,6 +5,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::survival::Outfit;
 use crate::angling::{fish, News as Bite, State};
 use crate::archery::{Arrow, Held};
 use crate::block;
@@ -29,7 +30,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 26;
+pub const VERSION: u16 = 27;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -88,8 +89,8 @@ pub enum ToServer {
     Loose(Option<V3>),
     /// Something at a laboratory.
     Work(Cell, Deed),
-    /// Puts diving gear on or off.
-    Gear(bool),
+    /// Changes what is worn.
+    Gear(Outfit),
     /// Finish a topic at a desk.
     Study(Cell, u8),
     /// Where the rods of a reactor are to go, in hundredths, at its panel.
@@ -104,8 +105,7 @@ pub struct Look {
     pub pos: V3,
     pub yaw: f32,
     pub pitch: f32,
-    /// Wears diving gear.
-    pub gear: bool,
+    pub gear: Outfit,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -447,7 +447,7 @@ impl ToServer {
             24 => Self::Cast(r.place().filter(|v| (0.5..1.5).contains(&length(*v)))?),
             25 => Self::Reel(r.flag()?),
             26 => Self::Draw,
-            29 => Self::Gear(r.flag()?),
+            29 => Self::Gear(Outfit::from_u8(r.u8()?)?),
             30 => Self::Study(r.cell()?, r.u8().filter(|t| (*t as usize) < crate::research::STUDIES.len())?),
             32 => {
                 let c = r.cell()?;
@@ -733,7 +733,7 @@ impl ToGuest {
             4 => Self::Joined { id: r.u32()?, name: r.text(NAME)? },
             5 => Self::Left(r.u32()?),
             6 => Self::People(r.list(25, |r| {
-                Some(Look { id: r.u32()?, pos: r.place()?, yaw: r.f32()?, pitch: r.f32()?, gear: r.flag()? })
+                Some(Look { id: r.u32()?, pos: r.place()?, yaw: r.f32()?, pitch: r.f32()?, gear: Outfit::from_u8(r.u8()?)? })
             })?),
             7 => Self::Beasts(r.list(39, |r| {
                 Some(Beast {

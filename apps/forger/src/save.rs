@@ -438,6 +438,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         bottle: (root["player"]["bottle"].as_f64().unwrap_or(bottle as f64) as f32).clamp(0.0, bottle),
         worn: root["player"]["gear"].as_bool().unwrap_or(false),
     };
+    vitals.suit = root["player"]["suit"].as_bool().unwrap_or(false);
     vitals.rescues = root["player"]["rescues"].as_u64().unwrap_or(0) as u32;
     let player = PlayerSnapshot {
         new_spawn: root["player"]["new_spawn"].as_bool().unwrap_or(false),
@@ -581,6 +582,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     player.set("air", (snapshot.player.vitals.breath.air as f64).into());
     player.set("bottle", (snapshot.player.vitals.breath.bottle as f64).into());
     player.set("gear", snapshot.player.vitals.breath.worn.into());
+    player.set("suit", snapshot.player.vitals.suit.into());
     player.set("rescues", snapshot.player.vitals.rescues.into());
     root.set("player", player);
     if let Some(w) = snapshot.weather {

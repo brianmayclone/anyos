@@ -267,3 +267,26 @@ fn cores_far_away_stay_as_they_are_built() {
     let now = &again.reactors.units[&CORE_AT];
     assert_eq!((now.core.fuel, now.pumps), (1.0, [4, 4]));
 }
+
+/// The core of the old plant makes ill, and a suit keeps nearly all away.
+#[test]
+fn a_suit_keeps_the_radiation_of_the_ruin_away() {
+    let harm = |suit: bool, off: f32| {
+        let mut s = table(0);
+        s.world.lay(&[(CORE_AT, MELT)]);
+        s.shielded.extend(suit.then_some(1));
+        let who = life::Person { id: 1, pos: [CORE_AT[0] as f32 + off, Y as f32, 0.5], ahead: [0.0, 0.0, 1.0], hand: 0, mortal: true };
+        let mut sum = 0.0;
+        for _ in 0..600 {
+            for e in s.step(&[who], false, 1.0 / 60.0) {
+                if let sim::Effect::Strike { damage, .. } = e {
+                    sum += damage;
+                }
+            }
+        }
+        sum / 10.0
+    };
+    let (near, far, suited) = (harm(false, 5.0), harm(false, 40.0), harm(true, 5.0));
+    println!("a second: {near} near, {far} at the fence, {suited} in a suit");
+    assert!(near > 1.0 && far < 0.1 && suited < 0.12, "{near} {far} {suited}");
+}

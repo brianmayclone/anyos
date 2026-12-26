@@ -151,6 +151,7 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, open: f32)
         }
         PADDOCK => paddock(&mut p),
         STAKE => stake(&mut p),
+        JOURNAL => journal(&mut p),
         HAY => hay(&mut p, block::portions(id).unwrap_or(4)),
         _ => mast(&mut p, world, id),
     }
@@ -173,6 +174,30 @@ fn stake(p: &mut Piece) {
     }
     // Trodden earth around its foot.
     p.part([0.41, 0.0, 0.41], [0.59, 0.035, 0.59], block::DIRT);
+}
+
+/// An open book with a pen, on a crate somebody pulled up as a desk.
+fn journal(p: &mut Piece) {
+    p.part([0.12, 0.05, 0.16], [0.88, 0.6, 0.84], WOOD_PLANKS);
+    for (x, z) in [(0.08, 0.12), (0.84, 0.12), (0.08, 0.8), (0.84, 0.8)] {
+        p.part([x, 0.0, z], [x + 0.08, 0.64, z + 0.08], WOOD_LOG);
+    }
+    p.part([0.08, 0.6, 0.12], [0.92, 0.65, 0.88], WOOD_PLANKS);
+    // The cover, and pages that rise towards the fold.
+    p.part([0.2, 0.65, 0.29], [0.8, 0.665, 0.71], textures::RED);
+    for i in 0..5 {
+        let (x, high) = (i as f32 * 0.054, 0.68 + i as f32 * 0.007);
+        p.part([0.225 + x, 0.665, 0.31], [0.279 + x, high, 0.69], textures::WOOL);
+        p.part([0.721 - x, 0.665, 0.31], [0.775 - x, high, 0.69], textures::WOOL);
+    }
+    for i in 0..6 {
+        let z = 0.36 + i as f32 * 0.048;
+        p.part([0.26, 0.69, z], [0.45, 0.706, z + 0.008], textures::DARK);
+        if i < 4 {
+            p.part([0.55, 0.69, z], [0.72, 0.706, z + 0.008], textures::DARK);
+        }
+    }
+    p.part([0.56, 0.7, 0.56], [0.74, 0.716, 0.575], textures::METAL);
 }
 
 /// Height and depth of the hinges of a chest.
@@ -505,6 +530,18 @@ fn laboratory(p: &mut Piece) {
     p.part([0.775, 0.95, 0.67], [0.93, 0.968, 0.87], textures::WOOL);
 }
 
+/// A suit as it is carried: folded cloth with its hood on top.
+fn folded_suit(out: &mut Vec<f32>) {
+    let cloth = textures::SHIRT + 2;
+    beam(out, [0.14, 0.14, 0.5], [0.86, 0.14, 0.5], 0.24, 0.56, cloth);
+    beam(out, [0.18, 0.37, 0.5], [0.82, 0.37, 0.5], 0.2, 0.5, cloth);
+    beam(out, [0.5, 0.02, 0.5], [0.5, 0.49, 0.5], 0.09, 0.6, textures::DARK);
+    beam(out, [0.32, 0.64, 0.5], [0.68, 0.64, 0.5], 0.34, 0.38, cloth);
+    beam(out, [0.36, 0.67, 0.72], [0.64, 0.67, 0.72], 0.18, 0.08, textures::DARK);
+    beam(out, [0.39, 0.67, 0.765], [0.61, 0.67, 0.765], 0.13, 0.03, textures::TROUSERS);
+    beam(out, [0.5, 0.51, 0.7], [0.5, 0.51, 0.82], 0.11, 0.11, textures::METAL);
+}
+
 /// A bottle with straps and a mask in front of it.
 fn diving_gear(out: &mut Vec<f32>) {
     let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
@@ -835,6 +872,7 @@ pub fn shown(id: block::Id) -> Vec<f32> {
         }
         FISH | GRILLED => fish(&mut out, id),
         GEAR => diving_gear(&mut out),
+        SUIT => folded_suit(&mut out),
         WHEAT => super::crops::sheaf(&mut out),
         SAPLING | PINE_SAPLING => super::crops::plant(&mut out, [0, 0, 0], id),
         BREAD => super::crops::loaf(&mut out),

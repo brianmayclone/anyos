@@ -7,6 +7,8 @@ use alloc::collections::BTreeMap;
 pub mod cover;
 #[path = "world/flood.rs"]
 pub mod flood;
+#[path = "world/lay.rs"]
+mod lay;
 #[path = "world/sea.rs"]
 pub mod sea;
 #[path = "world/skyline.rs"]

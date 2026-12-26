@@ -159,6 +159,7 @@ fn simulate(s: &mut crate::state::GameState) {
     let climbs = !rides && !wet && (ladder(y + 0.1) || ladder(y + 1.0));
     // Whoever gives the gear away does not wear it any more.
     s.vitals.breath.worn &= s.inventory.count(block::GEAR) > 0;
+    s.vitals.suit &= s.inventory.count(block::SUIT) > 0;
     s.player.fins = s.vitals.breath.worn;
     s.player.carried = s.sim.carries([x, y, z]);
     let floor = s.sim.machines.lifts.floor([x, y, z]);
@@ -324,7 +325,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     others.retain(|o| crate::math::length(crate::math::sub(o.pos, [x, y, z])) > 0.7);
     if s.outside {
         let (id, name) = (crate::session::own(s), alloc::string::String::new());
-        others.push(crate::session::Shown { id, name, pos: [x, y, z], yaw: s.player.yaw, pitch: 0.0, stride: 0.0, gear: s.vitals.breath.worn });
+        others.push(crate::session::Shown { id, name, pos: [x, y, z], yaw: s.player.yaw, pitch: 0.0, stride: 0.0, gear: s.vitals.outfit() });
     }
     let me = (crate::session::own(s), [x, y, z], crate::net::server::turned(s.player.yaw));
     // Rods of everybody who fishes, and the own one as soon as it is in the hand.
@@ -359,7 +360,7 @@ fn show_breath(s: &mut crate::state::GameState, others: &[crate::session::Shown]
     let mut divers: alloc::vec::Vec<_> = others
         .iter()
         .filter(|o| crate::angling::dives(world, o.pos))
-        .map(|o| Diver { id: o.id, mouth: crate::render::figures::mouth(o.pos, ahead(o.yaw)), bottle: o.gear })
+        .map(|o| Diver { id: o.id, mouth: crate::render::figures::mouth(o.pos, ahead(o.yaw)), bottle: o.gear == crate::survival::Outfit::Diving })
         .collect();
     let breath = s.vitals.breath;
     let (x, y, z) = s.player.position();
@@ -369,7 +370,7 @@ fn show_breath(s: &mut crate::state::GameState, others: &[crate::session::Shown]
         divers.push(Diver { id: me, mouth, bottle: breath.worn && breath.bottle > 0.0 });
     }
     let out = s.renderer.bubbles.step(world, &divers, now);
-    s.renderer.mask = breath.worn && dives && !s.outside;
+    s.renderer.mask = (breath.worn && dives || s.vitals.suit) && !s.outside;
     s.renderer.faint = if s.vitals.survival { breath.faint() } else { 0.0 };
     if let Some(sound) = s.sound.as_mut().filter(|_| out.contains(&me)) {
         sound.near(crate::audio::sounds::BUBBLES, 0.5);
@@ -488,7 +489,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     s.renderer.phases.mark(10);
 
     let (ex, ey, ez) = s.player.eye_position();
-    s.outside &= s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn;
+    s.outside &= s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn || s.vitals.suit;
     let ([hx, hy, hz], yaw, pitch) = crate::session::sight(s);
     let ray_hit = player::raycast(&s.sim.world, hx, hy, hz, yaw, pitch);
     update_mining(s, ray_hit.as_ref(), STEP * steps as f32);
@@ -542,6 +543,7 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
         s.sim.world.chunks.values_mut().for_each(|c| c.dirty = true);
     }
     s.renderer.set_weather(weather, &s.sim.world, x, z, now);
+    s.renderer.set_mist(crate::campaign::ruin::mist(s, eye));
     s.renderer.look_far(&s.sim.world, x, z);
     s.renderer.spread_light(&s.sim.world, eye, now);
 }

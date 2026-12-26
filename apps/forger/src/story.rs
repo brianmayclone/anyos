@@ -4,6 +4,8 @@
 
 #[path = "story/choices.rs"]
 pub mod choices;
+#[path = "story/pages.rs"]
+pub mod pages;
 #[path = "story/tasks.rs"]
 pub mod tasks;
 
@@ -49,6 +51,8 @@ impl From<Who> for Taker {
 
 /// Marks on each way to the north.
 pub const MARKS: usize = 5;
+/// Parts of a station: a waiting room, a store and a shed.
+pub const PARTS: u32 = 3;
 /// How far trust goes, up and down.
 pub const TRUST: i8 = 10;
 
@@ -85,6 +89,10 @@ pub struct Facts<'a> {
     pub staked: [u16; 2],
     /// Marks the rails to the north have passed, and the station there.
     pub line: u16,
+    /// Parts of both stations of the northern line, a bit for each.
+    pub built: [u16; 2],
+    /// Diaries that were read, a bit for each.
+    pub read: u16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -231,7 +239,12 @@ impl Story {
 
     /// Marks of a way that got their stake, a bit for each.
     pub fn surveyed(&self, way: u8) -> u16 {
-        self.open().find_map(|t| t.needs.iter().position(|n| *n == Need::Survey(way)).map(|i| self.handed(t.number, i))).unwrap_or(0)
+        self.counted(Need::Survey(way))
+    }
+
+    /// Bits that count for an open need.
+    pub fn counted(&self, need: Need) -> u16 {
+        self.open().find_map(|t| t.needs.iter().position(|n| *n == need).map(|i| self.handed(t.number, i))).unwrap_or(0)
     }
 
     /// How far a need is: what there is and what it takes.
@@ -245,7 +258,7 @@ impl Story {
             Need::Depth(n) => (f.depth.clamp(0.0, n as f32) as u32, n as u32),
             Need::Ride => (f.rides as u32, 1),
             Need::Homes(n) => (f.homes.min(n) as u32, n as u32),
-            Need::Water(_) | Need::Storm | Need::Catch => (self.handed(task.number, need).min(1) as u32, 1),
+            Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) => (self.handed(task.number, need).min(1) as u32, 1),
             Need::Works(_, n) | Need::Power(n) | Need::Lit(n) => {
                 let there = match task.needs[need] {
                     _ if self.handed(task.number, need) > 0 => n,
@@ -257,6 +270,8 @@ impl Story {
             }
             Need::Places(n) => (f.places.min(n) as u32, n as u32),
             Need::Survey(_) => (self.handed(task.number, need).count_ones(), MARKS as u32),
+            Need::Station(_) => (self.handed(task.number, need).count_ones(), PARTS),
+            Need::Read => (self.handed(task.number, need).count_ones(), pages::PAGES.len() as u32),
             Need::Line(_) => (f.line.count_ones(), MARKS as u32 + 1),
             Need::Decide(c) => (self.way(c).is_some() as u32, 1),
         }
@@ -271,14 +286,14 @@ impl Story {
             .map(|(t, i, _)| (t, i as u8))
             .collect();
         seen.into_iter().for_each(|(t, i)| self.note(t, i, 1));
-        // Every stake counts for itself, and stays counted.
-        let stakes: Vec<(u8, u8, u16)> = self
+        // Every stake, part and page counts for itself, and stays counted.
+        let marks: Vec<(u8, u8, u16)> = self
             .open()
             .flat_map(|t| t.needs.iter().enumerate().map(move |(i, n)| (t.number, i, n)))
-            .filter_map(|(t, i, n)| if let Need::Survey(way) = n { Some((t, i as u8, f.staked[*way as usize] & !self.handed(t, i))) } else { None })
+            .filter_map(|(t, i, n)| n.marks(f).map(|seen| (t, i as u8, seen & !self.handed(t, i))))
             .filter(|s| s.2 != 0)
             .collect();
-        stakes.into_iter().for_each(|(t, i, new)| self.note(t, i, new));
+        marks.into_iter().for_each(|(t, i, new)| self.note(t, i, new));
         let over: Vec<&'static Task> = self.open().filter(|t| (0..t.needs.len()).all(|i| { let (has, all) = self.progress(t, i, f); has >= all })).collect();
         for t in &over {
             self.done |= 1 << t.number;

@@ -88,7 +88,7 @@ pub fn slot(id: block::Id) -> usize {
             block::ROAST | block::HIDE => HAIR,
             block::FEATHER | block::SALT | block::LIME | block::SOAP => WOOL,
             block::ASH => block::STONE,
-            block::SULFUR | block::GOLD | block::GEAR => SHIRT + 2,
+            block::SULFUR | block::GOLD | block::GEAR | block::SUIT => SHIRT + 2,
             block::ACID | block::LYE | block::IRON => METAL,
             block::FERTILIZER => block::DIRT,
             block::LAB | block::DESK => block::WOOD_PLANKS,
@@ -102,7 +102,7 @@ pub fn slot(id: block::Id) -> usize {
             block::WOOL | block::EGG | block::SAIL => WOOL,
             block::FENCE | block::CAMPFIRE => block::WOOD_LOG,
             block::PADDOCK => block::WOOD_PLANKS,
-            block::BED | block::STAKE => RED,
+            block::BED | block::STAKE | block::JOURNAL => RED,
             // The yellow of machines.
             block::LAYER => SHIRT + 2,
             block::RAM => METAL,

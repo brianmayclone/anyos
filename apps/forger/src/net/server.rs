@@ -48,8 +48,7 @@ pub struct Guest {
     pub inventory: Inventory,
     /// The material in the hand.
     hand: block::Id,
-    /// Wears diving gear.
-    pub gear: bool,
+    pub gear: crate::survival::Outfit,
     frames: Frames,
     pub out: Vec<u8>,
     /// Bytes the connection has not sent yet.
@@ -139,7 +138,7 @@ impl Server {
             pitch: 0.0,
             inventory: Inventory::new(),
             hand: block::AIR,
-            gear: false,
+            gear: Default::default(),
             frames: Frames::default(),
             out: Vec::new(),
             waiting: 0,
@@ -166,6 +165,11 @@ impl Server {
         self.absent.push(Absent { name: name.clone(), pos: guest.pos, counts: guest.inventory.counts_snapshot() });
         self.tell(&ToGuest::Left(guest.id), 0);
         self.news.push((name, Notice::Left));
+    }
+
+    /// Guests in protective suits.
+    pub fn shielded(&self) -> impl Iterator<Item = u32> + '_ {
+        self.guests.iter().filter(|g| g.gear == crate::survival::Outfit::Suit).map(|g| g.id)
     }
 
     /// Everybody who plays as a guest.
@@ -372,7 +376,7 @@ impl Server {
                     Use::Boarded | Use::Nothing => {}
                 }
             }
-            ToServer::Gear(on) => guest.gear = on && guest.inventory.count(block::GEAR) > 0,
+            ToServer::Gear(outfit) => guest.gear = if outfit.item().is_none_or(|id| guest.inventory.count(id) > 0) { outfit } else { Default::default() },
             ToServer::Hand(id) => guest.hand = id,
             ToServer::Care { animal, with } => {
                 let close = sim.life.creatures.iter().any(|c| c.id == animal && length(sub(c.pos, guest.pos)) < REACH);

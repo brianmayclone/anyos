@@ -25,7 +25,7 @@ pub struct Other {
     pub yaw: f32,
     pub pitch: f32,
     pub stride: f32,
-    pub gear: bool,
+    pub gear: crate::survival::Outfit,
     goal: V3,
     seen: bool,
 }
@@ -136,7 +136,7 @@ impl Client {
             }
             ToGuest::Joined { id, name } => {
                 self.others.retain(|o| o.id != id);
-                self.others.push(Other { id, name, pos: [0.0; 3], yaw: 0.0, pitch: 0.0, stride: 0.0, gear: false, goal: [0.0; 3], seen: false });
+                self.others.push(Other { id, name, pos: [0.0; 3], yaw: 0.0, pitch: 0.0, stride: 0.0, gear: Default::default(), goal: [0.0; 3], seen: false });
             }
             ToGuest::Left(id) => self.others.retain(|o| o.id != id),
             ToGuest::People(list) => {

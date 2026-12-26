@@ -20,11 +20,46 @@ impl Clock {
     }
 }
 
+/// What somebody wears over their clothes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(u8)]
+pub enum Outfit {
+    #[default]
+    None,
+    Diving,
+    /// Against radiation.
+    Suit,
+}
+
+/// Part of the radiation that gets through a suit.
+pub const LEAKS: f32 = 0.04;
+
+impl Outfit {
+    pub fn from_u8(n: u8) -> Option<Self> {
+        [Self::None, Self::Diving, Self::Suit].get(n as usize).copied()
+    }
+
+    /// What has to be in the bag for it.
+    pub fn item(self) -> Option<crate::block::Id> {
+        match self {
+            Self::None => None,
+            Self::Diving => Some(crate::block::GEAR),
+            Self::Suit => Some(crate::block::SUIT),
+        }
+    }
+
+    pub fn of(item: crate::block::Id) -> Option<Self> {
+        [Self::Diving, Self::Suit].into_iter().find(|o| o.item() == Some(item))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Vitals {
     pub survival: bool,
     pub health: f32,
     pub breath: Breath,
+    /// Wears a protective suit.
+    pub suit: bool,
     pub rescues: u32,
     pub recovering: f32,
     fall_start: Option<f32>,
@@ -36,6 +71,7 @@ impl Vitals {
             survival,
             health: 100.0,
             breath: Breath::default(),
+            suit: false,
             rescues: 0,
             recovering: 0.0,
             fall_start: None,
@@ -67,6 +103,19 @@ impl Vitals {
             self.fall_start = Some(self.fall_start.unwrap_or(y).max(y));
         }
         self.health <= 0.0 || y < -16.0
+    }
+
+    pub fn outfit(&self) -> Outfit {
+        match () {
+            _ if self.breath.worn => Outfit::Diving,
+            _ if self.suit => Outfit::Suit,
+            _ => Outfit::None,
+        }
+    }
+
+    pub fn wear(&mut self, outfit: Outfit) {
+        self.breath.worn = outfit == Outfit::Diving;
+        self.suit = outfit == Outfit::Suit;
     }
 
     /// A night in a bed.

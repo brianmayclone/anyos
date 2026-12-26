@@ -12,6 +12,7 @@ use crate::paint::{wrap, Painter};
 use crate::campaign::Speaker;
 use crate::state::GameState;
 use crate::story::choices::{CHOICES, NORTH};
+use crate::story::pages::PAGES;
 use crate::story::tasks::{Need, Task, CHAPTERS};
 use crate::story::{Facts, Story, Taker};
 
@@ -53,6 +54,9 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Places(_) => (String::from(t("Old places visited")), count),
         Need::Survey(way) => (String::from(t(CHOICES[NORTH as usize].ways[*way as usize].name)), count),
         Need::Line(_) => (String::from(t("Marks reached by the rails")), count),
+        Need::Station(which) => (String::from(t(crate::campaign::stations::name(*which))), count),
+        Need::Read => (String::from(t("Diaries read")), count),
+        Need::Tell(_) => (String::new(), mark(has)),
         Need::Storm => (String::from(t("Get through the storm")), mark(has)),
     }
 }
@@ -82,6 +86,9 @@ fn needs(p: &Painter, x: i32, mut y: i32, w: i32, s: &GameState, story: &Story, 
         }
         if let Need::Water(stop) = n {
             what = tf("A fountain in {}", &[&place(s, *stop)]);
+        }
+        if let Need::Tell(stop) = n {
+            what = place(s, *stop);
         }
         p.fill(x, y + 5, 6, 6, 3, if has >= all { ACCENT } else { 0x50FFFFFF });
         p.text(x + 14, y, 12, if has >= all { QUIET } else { 0xFFFFFFFF }, &what);
@@ -140,7 +147,7 @@ pub fn draw(s: &GameState) -> Option<i32> {
     let words = tale.task.and_then(|t| t.told).filter(|(by, _)| tale.who == Speaker::Cast(*by)).map(|t| t.1);
     let words = if let Speaker::Local(_, stop) = tale.who { Some(LOCALS[stop as usize % LOCALS.len()]) } else { words };
     let shown = tale.task.map_or(Vec::new(), |t| rows(&c.story, t, if matches!(tale.who, Speaker::Local(..)) { tale.who.taker() } else { None }));
-    let words = wrap(t(match tale.task { None => LETTER, Some(task) => words.unwrap_or(task.hint) }), 14, inner);
+    let words = wrap(t(match tale.task { None => if let Speaker::Page(n) = tale.who { PAGES[n as usize % PAGES.len()] } else { LETTER }, Some(task) => words.unwrap_or(task.hint) }), 14, inner);
     let asked = crate::campaign::asks(s).map(|c| &crate::story::choices::CHOICES[c as usize]);
     let ways: Vec<(&str, Vec<String>)> = asked.map_or(Vec::new(), |c| c.ways.iter().map(|w| (t(w.name), wrap(t(w.means), 12, inner - 44))).collect());
     let count = shown.len() as i32;
@@ -151,7 +158,9 @@ pub fn draw(s: &GameState) -> Option<i32> {
     let p = Painter::new(&s.canvas);
     p.panel(x, y, w, h, 14, 0xEC242B32, 0xF2171C21);
     p.frame(x, y, w, h, 14, 1.0, 0x30FFFFFF);
+    let page = if let Speaker::Page(n) = tale.who { tf("Diary {} of {}", &[&(n + 1), &(PAGES.len() as u32)]) } else { String::new() };
     p.text(x + 20, y + 14, 17, 0xFFFFFFFF, match tale.who {
+        Speaker::Page(_) => &page,
         Speaker::Letter => t("The last rail"),
         Speaker::Cast(w) => w.name(),
         Speaker::Local(name, _) => name,

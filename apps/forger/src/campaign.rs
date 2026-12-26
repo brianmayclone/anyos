@@ -3,8 +3,14 @@
 
 #[path = "campaign/night.rs"]
 pub mod night;
+#[path = "campaign/ruin.rs"]
+pub mod ruin;
 #[path = "campaign/signs.rs"]
 mod signs;
+#[path = "campaign/stations.rs"]
+pub mod stations;
+#[path = "campaign/targets.rs"]
+pub mod targets;
 #[path = "campaign/survey.rs"]
 pub mod survey;
 
@@ -42,12 +48,14 @@ pub enum Speaker {
     Cast(Who),
     /// Somebody at a stop who waits for the train.
     Local(&'static str, i32),
+    /// A diary of the plant.
+    Page(u8),
 }
 
 impl Speaker {
     pub fn taker(self) -> Option<Taker> {
         match self {
-            Self::Letter => None,
+            Self::Letter | Self::Page(_) => None,
             Self::Cast(who) => Some(Taker::Cast(who)),
             Self::Local(_, stop) => Some(Taker::Stop(stop)),
         }
@@ -72,6 +80,8 @@ pub struct Campaign {
     pub storm: Storm,
     pub night: night::Night,
     pub survey: survey::Survey,
+    pub stations: stations::Stations,
+    pub site: ruin::Site,
     /// When it was last looked at.
     then: u32,
 }
@@ -104,15 +114,17 @@ struct Seen {
     dark: bool,
     staked: [u16; 2],
     line: u16,
+    built: [u16; 2],
+    read: u16,
 }
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
-        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line }
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read }
     }
 }
 
@@ -233,6 +245,8 @@ pub fn tick(s: &mut GameState) {
     homes(s);
     night::tick(s, dt);
     survey::tick(s);
+    stations::tick(s);
+    ruin::tick(s);
     look(s);
 }
 
@@ -345,6 +359,8 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         places: s.sim.charts.get(&crate::session::own(s)).map_or(0, |c| c.iter().filter(|c| c.seen).count()) as u16,
         staked: seen.staked,
         line: seen.line,
+        built: seen.built,
+        read: seen.read,
     })
 }
 

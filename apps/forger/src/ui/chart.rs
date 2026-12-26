@@ -8,6 +8,7 @@ use anyos_std::i18n::t;
 use crate::land::atlas::Atlas;
 use crate::land::hoard::{name, Chart};
 use crate::campaign::survey;
+use crate::campaign::targets::targets;
 use crate::land::{self, dice, Origin};
 use crate::math::*;
 use crate::paint::{mix, Painter};
@@ -48,7 +49,7 @@ impl Sheet {
     /// surveyed and built.
     pub fn open(s: &GameState) -> Self {
         let world = &s.sim.world;
-        match world.lines.home().zip(world.lines.north()).filter(|_| !survey::shown(s).is_empty()) {
+        match world.lines.home().zip(world.lines.north()).filter(|_| !survey::shown(s).is_empty() || !targets(s).is_empty()) {
             Some((home, north)) => Self::far(world, [(home[0] + north.pos[0]) / 2, (home[2] + north.pos[2]) / 2]),
             None => Self::new(world, crate::session::place(s)),
         }
@@ -224,7 +225,14 @@ pub fn draw(s: &GameState) {
             p.fill(x as i32 + 1, y as i32 - 12, 8, 5, 1, color);
         }
     }
-    for chart in charts(s).iter().filter(|_| ways.is_empty()) {
+    let goals = targets(s);
+    for goal in &goals {
+        let ([x, y], _) = on(goal.at[0] as f32, goal.at[1] as f32);
+        stroke(&p, [x - 6.0, y - 6.0], [x + 6.0, y + 6.0], 3, 0xFFA8281E);
+        stroke(&p, [x + 6.0, y - 6.0], [x - 6.0, y + 6.0], 3, 0xFFA8281E);
+        label(x as i32, y as i32 + 9, t(goal.name));
+    }
+    for chart in charts(s).iter().filter(|_| ways.is_empty() && goals.is_empty()) {
         let ([x, y], beyond) = on(chart.at[0] as f32, chart.at[2] as f32);
         if chart.seen {
             if !beyond {
@@ -247,7 +255,7 @@ pub fn draw(s: &GameState) {
     }
     label(x0 + SIZE - 30, y0 + 14, t("N"));
     stroke(&p, [(x0 + SIZE - 30) as f32, (y0 + 44) as f32], [(x0 + SIZE - 30) as f32, (y0 + 30) as f32], 2, INK);
-    label(x0 + SIZE / 2, y0 + SIZE - 18, if !ways.is_empty() { t("Flags mark where the line to the north may run.") } else if charts(s).iter().any(|c| !c.seen) { t("Crosses mark old places. Something may still lie there.") } else { t("Old chests and friends in the villages show you more places.") });
+    label(x0 + SIZE / 2, y0 + SIZE - 18, if !ways.is_empty() { t("Flags mark where the line to the north may run.") } else if !goals.is_empty() { t("Crosses mark where your tasks lead you.") } else if charts(s).iter().any(|c| !c.seen) { t("Crosses mark old places. Something may still lie there.") } else { t("Old chests and friends in the villages show you more places.") });
 }
 
 /// Way and direction to the nearest place that has not been visited.
@@ -255,11 +263,11 @@ fn pointer(s: &GameState) {
     let (px, _, pz) = s.player.position();
     let way = |x: i32, z: i32| [x as f32 - px, 0.0, z as f32 - pz];
     // Marks of the survey come before old places.
-    let ways = survey::shown(s);
+    let (ways, goals) = (survey::shown(s), targets(s));
     let flags = ways.iter().flat_map(|(r, left)| r.marks.iter().enumerate().filter(move |(i, _)| left >> i & 1 == 1)).map(|(_, m)| (way(m[0], m[1]), "Next mark"));
     let nearest = |a: &(V3, &'static str), b: &(V3, &'static str)| length(a.0).total_cmp(&length(b.0));
     let old = charts(s).iter().filter(|c| !c.seen).map(|c| (way(c.at[0], c.at[2]), name(c.kind)));
-    let Some((to, title)) = flags.min_by(nearest).or_else(|| old.min_by(nearest)) else { return };
+    let Some((to, title)) = flags.min_by(nearest).or_else(|| goals.iter().map(|g| (way(g.at[0], g.at[1]), g.name)).min_by(nearest)).or_else(|| old.min_by(nearest)) else { return };
     // Those who drive or fight a fish have other things to read there.
     if s.backpack || s.orders || crate::session::engine(s).is_some() || s.sim.angling.line(crate::session::own(s)).is_some() {
         return;

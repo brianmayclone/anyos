@@ -2,7 +2,7 @@ use crate::block;
 use crate::research::Topic;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [block::Id; 113] = [
+pub const MATERIALS: [block::Id; 114] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -100,6 +100,7 @@ pub const MATERIALS: [block::Id; 113] = [
     block::SAIL,
     block::DESK,
     block::COUNTER,
+    block::SUIT,
     block::PITCH,
     block::FUEL_ROD,
     block::CORE,
@@ -151,7 +152,7 @@ const fn after(topic: Topic, needs: &'static [(block::Id, u16)], product: block:
     Recipe { needs, product, yield_count, bench: true, topic: Some(topic) }
 }
 
-pub const RECIPES: [Recipe; 78] = [
+pub const RECIPES: [Recipe; 79] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -206,6 +207,7 @@ pub const RECIPES: [Recipe; 78] = [
     at_bench(&[(block::WOOD_PLANKS, 4), (block::HIDE, 2)], block::BED, 1),
     at_bench(&[(block::WOOD_PLANKS, 4), (block::GLASS, 3), (block::IRON_ORE, 1)], block::LAB, 1),
     at_bench(&[(block::IRON, 3), (block::HIDE, 3), (block::GLASS, 1)], block::GEAR, 1),
+    at_bench(&[(block::HIDE, 6), (block::IRON, 4), (block::GOLD, 2), (block::GLASS, 2)], block::SUIT, 1),
     // Better ways with what a laboratory makes.
     at_bench(&[(block::IRON, 1), (block::ACID, 2)], block::BATTERY, 4),
     at_bench(&[(block::GOLD, 1), (block::CLAY, 2)], block::GATE_AND, 4),
@@ -235,7 +237,7 @@ pub const RECIPES: [Recipe; 78] = [
 
 /// Recipes of one page: things of a house, or technology.
 pub fn on_page(technology: bool) -> impl Iterator<Item = usize> {
-    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::POLE | block::LAB | block::GEAR | block::WATER_WHEEL | block::BELT | block::LIFT | block::SAIL | block::DESK..=block::TAP);
+    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::POLE | block::LAB | block::GEAR | block::SUIT | block::WATER_WHEEL | block::BELT | block::LIFT | block::SAIL | block::DESK..=block::TAP);
     (0..RECIPES.len()).filter(move |&i| of(RECIPES[i].product) == technology)
 }
 

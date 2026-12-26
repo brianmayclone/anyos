@@ -38,11 +38,13 @@ pub struct Look {
     pub moustache: bool,
     pub glasses: bool,
     pub hat: Hat,
+    /// Wears the hood of a suit, see `overall.rs`.
+    pub covered: bool,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { hair: HAIR, cut: Hair::Short, beard: false, moustache: false, glasses: false, hat: Hat::None }
+        Self { hair: HAIR, cut: Hair::Short, beard: false, moustache: false, glasses: false, hat: Hat::None, covered: false }
     }
 }
 
@@ -77,6 +79,9 @@ impl Look {
 impl Movers {
     /// A head on a neck. `head` turns a place on it with its nod.
     pub(super) fn head(&mut self, on: &Stand, head: &dyn Fn(f32, f32, f32) -> V3, look: Look) {
+        if look.covered {
+            return;
+        }
         self.tube(on, &[([0.0, 1.42, 0.0], 0.065, 0.065), (head(0.0, 0.08, 0.0), 0.06, 0.06)], SKIN, 0.0);
         self.tube(on, &[
             (head(0.0, 0.045, -0.02), 0.05, 0.055),

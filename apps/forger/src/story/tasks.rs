@@ -1,7 +1,7 @@
 //! What there is to do, chapter by chapter. Numbers are kept in saves and
 //! never change; new tasks take new ones.
 
-use super::choices::{COAL, NORTH, OWNER, POWER, RAILS};
+use super::choices::{COAL, NORTH, OWNER, POWER, RAILS, TRUTH};
 use super::{Facts, Taker, Who, Who::*};
 use crate::block::{self, Id};
 
@@ -41,6 +41,12 @@ pub enum Need {
     Survey(u8),
     /// Rails along a way to the north, without a gap.
     Line(u8),
+    /// All parts of a station: 0 in the north, 1 halfway.
+    Station(u8),
+    /// Every diary in the ruin of the plant.
+    Read,
+    /// Be at a stop once, with something to tell.
+    Tell(i32),
 }
 
 impl Need {
@@ -49,6 +55,16 @@ impl Need {
         match *self {
             Self::Bring(who, id, n) => Some((Taker::Cast(who), id, n)),
             Self::Supply(stop, id, n) => Some((Taker::Stop(stop), id, n)),
+            _ => None,
+        }
+    }
+
+    /// Bits seen now, where every one counts for itself.
+    pub fn marks(&self, f: &Facts) -> Option<u16> {
+        match *self {
+            Self::Survey(way) => Some(f.staked[way as usize]),
+            Self::Station(which) => Some(f.built[which as usize]),
+            Self::Read => Some(f.read),
             _ => None,
         }
     }
@@ -62,6 +78,7 @@ impl Need {
             Self::Power(n) => f.power >= n as f32,
             Self::Lit(n) => f.lit >= n,
             Self::Catch => f.caught,
+            Self::Tell(stop) => f.stop == Some(stop),
             _ => false,
         }
     }
@@ -95,6 +112,9 @@ pub const DARK: u8 = 38;
 /// Levin is caught, and stays at the station.
 pub const WATCH: u8 = 40;
 
+/// Both ways to the north are marked.
+pub const STAKES: u8 = 44;
+
 pub const CHAPTERS: [&str; 8] = ["End of the line", "Silent tracks", "What a village is worth", "The first light", "The line to the north", "The glowing stone", "High water", "A sun in a ring"];
 
 const fn main(number: u8, chapter: u8, name: &'static str, hint: &'static str, after: &'static [u8], needs: &'static [Need]) -> Task {
@@ -126,7 +146,7 @@ pub fn by_number(n: u8) -> Option<&'static Task> {
 
 use Need::*;
 
-pub const TASKS: [Task; 48] = [
+pub const TASKS: [Task; 54] = [
     // Chapter 1: the end of the line.
     main(0, 1, "The last train", "The line ends here. Make a workbench and torches before it gets dark.", &[], &[Stand(block::WORKBENCH, 1), Stand(block::TORCH, 2)]).by(Mara, "You came on the last train. There will be no other: somebody has taken up the rails. Make yourself a workbench and light before night falls."),
     main(1, 1, "An engine without rails", "Jorin wants to mend the boiler. Bring him iron and coal.", &[0], &[Bring(Jorin, block::IRON_ORE, 40), Bring(Jorin, block::COAL_ORE, 60)]).earns(&[(Jorin, 1)]).by(Jorin, "She has pulled forty years. Now her boiler is torn. Iron and coal, and I bring her back to life. Not that there is anywhere to go."),
@@ -181,6 +201,12 @@ pub const TASKS: [Task; 48] = [
     main(45, 5, "Mountain or water?", "You have seen both ways. Decide where the rails go.", &[44], &[Decide(NORTH)]).by(Runa, "I know the mountain. We drilled there, and it holds. The way along the lakes is longer, and water takes what it wants. Jorin would build bridges all his life, if one let him. You have walked it, so you say it."),
     main(46, 5, "Under the mountain", "Lay the line along the stakes to the station in the north. It begins at the western end of the platform in Eikdal.", &[45], &[Line(0)]).if_way(NORTH, 0).earns(&[(Levin, 2), (Runa, 1)]).by(Jorin, "Then through it. Keep the tunnels level, light them, and look up before you hammer. Start behind the platform, in the west. When you see light at the other end, whistle."),
     main(47, 5, "Over the water", "Lay the line along the stakes to the station in the north. It begins at the western end of the platform in Eikdal.", &[45], &[Line(1)]).if_way(NORTH, 1).earns(&[(Levin, 2), (Jorin, 1)]).by(Jorin, "Along the water, then. A pillar every few steps, down to the rock, and not a single one less. Start behind the platform, in the west. I want to hear the waves when I drive over them."),
+    main(48, 5, "Two stations in the north", "Build a station beside the platform in the north and one halfway. Each needs a waiting room with four chairs, a store with six shelves, and a shed above fourteen of your rails.", &[46, 47], &[Station(0), Station(1)]).earns(&[(Jorin, 1), (Levin, 2)]).by(Jorin, "Six kilometres in one go, and at the end she stands in the snow? No. A railway needs places to arrive at. A warm room for people, shelves for the goods, a roof over the rails for her. One in the north, and one halfway, where your third stake stands."),
+    main(49, 5, "The plant in the fog", "North of the last station lies the company's plant. Wear a protective suit, take a counter along and read the four diaries.", &[48], &[Carry(block::SUIT, 1), Carry(block::COUNTER, 1), Read]).earns(&[(Runa, 2)]).by(Runa, "You see the fog behind the station? It never lifts. I worked there. Do not go without a suit, and carry a counter: when it clicks fast, you have been there long enough. We all kept diaries. Read them before you ask me anything."),
+    main(50, 5, "Why the rails are gone", "You know now who gave the order. Decide who else is told.", &[49], &[Decide(TRUTH)]).by(Runa, "So you have read it. Then you know what I know, and what Mara has carried with her for years. She was afraid, for four hundred people. That was no reason, and yet it was one. I have kept silent long enough. What do you do?"),
+    main(51, 5, "Read it aloud", "Take the diaries to four villages along the line and read them out at the station.", &[50], &[Tell(1), Tell(2), Tell(3), Tell(4)]).if_way(TRUTH, 0).earns(&[(Levin, 2), (Jorin, 2)]).by(Levin, "Mara has laid her key on the table and gone home. Nobody shouted. Now the others have to hear it, and not from me. Drive to them and read it aloud, every page. Jorin wants to come along. He has read the second one, and has not said a word since."),
+    main(52, 5, "Behind closed doors", "The council sends help to the north and gives no reason. Bring Levin logs and bread.", &[50], &[Bring(Levin, block::WOOD_LOG, 200), Bring(Levin, block::BREAD, 60)]).if_way(TRUTH, 1).earns(&[(Levin, 1), (Mara, 1)]).by(Levin, "Logs and bread, from the council, with kind regards. And why just now? You look at the floor. So there is something. I take it, because people are freezing. But I do not forget that you did not tell me."),
+    main(53, 5, "What the river says", "Runa has measured the water below the plant. Bring her cement and glass.", &[50], &[Bring(Runa, block::CEMENT, 40), Bring(Runa, block::GLASS, 12)]).if_way(TRUTH, 2).gives(block::RAIL, 600).earns(&[(Runa, 1)]).by(Runa, "Mara sends you six hundred rails and does not say what for. We both know it. I have measured the river, and it does not keep silent. Bring me cement and glass, then I can at least begin."),
     Task { number: 16, chapter: 1, side: true, name: "The great fish", hint: "Jorin's lunch is thin. Catch him five.", after: &[0], only: None, needs: &[Bring(Jorin, block::FISH, 5)], trust: &[(Jorin, 1)], gift: None, told: Some((Jorin, "Bread again. What I would give for a fish.")) },
     Task { number: 17, chapter: 2, side: true, name: "Salt and soap", hint: "Runa visits the sick. Bring her what she needs from your laboratory.", after: &[7], only: None, needs: &[Bring(Runa, block::SOAP, 12), Bring(Runa, block::SALT, 12)], trust: &[(Runa, 2)], gift: None, told: Some((Runa, "Three houses with fever. Soap helps more than any medicine, and salt when they cannot keep anything down.")) },
 ];

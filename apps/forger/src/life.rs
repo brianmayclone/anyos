@@ -13,6 +13,8 @@ pub mod family;
 pub mod farm;
 #[path = "life/crowd.rs"]
 mod crowd;
+#[path = "life/depot.rs"]
+pub mod depot;
 #[path = "life/homes.rs"]
 pub mod homes;
 #[path = "life/learn.rs"]

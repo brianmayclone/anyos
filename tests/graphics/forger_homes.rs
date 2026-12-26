@@ -3,6 +3,8 @@
 extern crate alloc;
 #[path = "../../apps/forger/src/block.rs"]
 mod block;
+#[path = "../../apps/forger/src/life/depot.rs"]
+mod depot;
 #[path = "../../apps/forger/src/life/homes.rs"]
 mod homes;
 #[path = "../../apps/forger/src/land.rs"]
@@ -94,4 +96,49 @@ fn every_door_counts_once_and_the_own_bed_not() {
     assert_eq!((homes.len(), lacks.len()), (2, 0));
     assert_eq!(around(&w, [0, Y, 0], 30, Some([-10, Y, 0])).0.len(), 1);
     assert_eq!(around(&w, [60, Y, 0], 30, None).0.len(), 0);
+}
+
+/// A hall of 9 by 9 with a door and light.
+fn hall(w: &mut World, x: i32) {
+    for (dx, dz) in (-5..=5).flat_map(|a| (-5..=5).map(move |b| (a, b))) {
+        w.set_block(x + dx, Y - 1, dz, WOOD_PLANKS);
+        w.set_block(x + dx, Y + 3, dz, WOOD_PLANKS);
+        (Y..Y + 3).for_each(|y| w.set_block(x + dx, y, dz, if dx.abs() == 5 || dz.abs() == 5 { BRICK } else { AIR }));
+    }
+    put(w, DOOR, [x, Y, 5], 0, false);
+    put(w, DOOR, [x, Y + 1, 5], 0, true);
+    w.set_block(x, Y, -4, TORCH);
+}
+
+#[test]
+fn a_station_needs_a_waiting_room_a_store_and_a_shed() {
+    let mut w = land();
+    let parts = |w: &World| depot::parts(w, [0, 0], 40);
+    hall(&mut w, -8);
+    hall(&mut w, 8);
+    assert_eq!(parts(&w), 0);
+    (0..3).for_each(|i| put(&mut w, CHAIR, [-11 + i * 2, Y, 0], 0, false));
+    assert_eq!(parts(&w), 0, "three chairs are too few");
+    put(&mut w, CHAIR, [-5, Y, 0], 0, false);
+    assert_eq!(parts(&w), depot::HALL);
+    (0..6).for_each(|i| put(&mut w, SHELF, [5 + i, Y, -2], 0, false));
+    assert_eq!(parts(&w), depot::HALL | depot::STORE);
+    // Rails alone, with a roof, and with walls.
+    (0..16).for_each(|i| w.set_block(i - 8, Y, 20, RAIL));
+    assert_eq!(parts(&w) & depot::SHED, 0);
+    for (x, z) in (-9..=8).flat_map(|x| (17..=23).map(move |z| (x, z))) {
+        w.set_block(x, Y + 5, z, WOOD_PLANKS);
+    }
+    assert_eq!(parts(&w) & depot::SHED, 0, "a roof on nothing");
+    for (x, y) in (-9..=8).flat_map(|x| (Y..Y + 5).map(move |y| (x, y))) {
+        [17, 23].into_iter().for_each(|z| w.set_block(x, y, z, BRICK));
+    }
+    assert_eq!(parts(&w), 7);
+    w.set_block(0, Y, 20, AIR);
+    assert_eq!(parts(&w), 3, "a gap in the track");
+    w.set_block(0, Y, 20, RAIL);
+    // Without its light a room does not count.
+    w.set_block(-8, Y, -4, AIR);
+    assert_eq!(parts(&w), 6);
+    assert_eq!(depot::parts(&w, [300, 0], 40), 0);
 }

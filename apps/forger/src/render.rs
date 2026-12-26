@@ -81,6 +81,8 @@ mod gpu_shaders;
 pub mod smoke;
 #[path = "render/trains.rs"]
 mod trains;
+#[path = "render/overall.rs"]
+mod overall;
 #[path = "render/movers.rs"]
 pub mod movers;
 #[path = "render/faces.rs"]
@@ -240,6 +242,8 @@ pub struct Renderer {
     sea: crate::world::sea::Sea,
     /// Behind a mask, and how far the senses fade.
     pub mask: bool,
+    /// Fog that lies over a place, 0 to 1.
+    mist: f32,
     pub faint: f32,
     pub bubbles: bubbles::Bubbles,
     air: air::Air,
@@ -732,6 +736,7 @@ impl Renderer {
             rise: 0.0,
             sea: Default::default(),
             mask: false,
+            mist: 0.0,
             faint: 0.0,
             bubbles: bubbles::Bubbles::new(),
             air: air::Air::default(),
@@ -861,6 +866,7 @@ impl Renderer {
         let day_progress = day_phase(now);
         let mut sun = compute_sun_state(day_progress);
         overcast(&mut sun, &self.weather);
+        shroud(&mut sun, self.mist);
         if self.under {
             dive(&mut sun);
         }
@@ -874,6 +880,8 @@ impl Renderer {
         self.wide = self.horizon > self.fog_distance;
         let clear = 1.0 - 0.55 * self.weather.fall;
         let (fog_start, fog_end) = if self.wide { (self.horizon * 0.145 * clear, self.horizon * clear) } else { (self.fog_distance * 0.41, self.fog_distance) };
+        let hidden = |clear, thick| self.hidden(clear, thick);
+        let (fog_start, fog_end) = (hidden(fog_start, MIST[0]), hidden(fog_end, MIST[1]));
         let (fog_start, fog_end) = if self.under { (0.5, DIM) } else { (fog_start, fog_end) };
         let shadow_radius = (self.fog_distance * 0.9).max(18.0).min(42.0);
         // Anchor the shadow volume to the player. Keep its origin stable
@@ -1326,6 +1334,7 @@ impl Renderer {
         }
         let w = &self.weather;
         let (reach, thick) = if self.wide { (self.horizon, 1.5 + 26.0 * w.fall + 3.0 * w.cloud) } else { (self.fog_distance.max(16.0), 1.1 + 4.5 * w.fall + 0.8 * w.cloud) };
+        let (reach, thick) = (self.hidden(reach, MIST[1]), self.hidden(thick, 8.0));
         let (reach, thick) = if self.under { (DIM, 3.0) } else { (reach, thick) };
         let air = [thick / (reach * reach), reach];
         gl::uniform2f(self.u_rich[5], air[0], air[1]);
@@ -1440,6 +1449,17 @@ impl Renderer {
     }
 
     /// Take over the weather of the world, `None` for eternal summer.
+    /// A value of clear air on its way to that of thick fog.
+    fn hidden(&self, clear: f32, thick: f32) -> f32 {
+        clear + (thick - clear) * smoothstep(0.0, 0.5, self.mist)
+    }
+
+    /// Fog around the eye. The sky disappears in it as well.
+    pub fn set_mist(&mut self, mist: f32) {
+        self.mist = mist;
+        self.weather.cloud = self.weather.cloud.max(mist);
+    }
+
     pub fn set_weather(&mut self, weather: Option<&Weather>, world: &World, x: f32, z: f32, now: u32) {
         self.weather = weather.cloned().unwrap_or_else(|| Weather::new(1));
         self.rise = world.rise;
@@ -1663,6 +1683,8 @@ fn compute_sun_state(day_progress: f32) -> SunState {
     }
 }
 
+/// Where thick fog begins to hide things, and where nothing is left.
+const MIST: [f32; 2] = [5.0, 74.0];
 /// How far one sees under water, in blocks.
 const DIM: f32 = 26.0;
 
@@ -1675,6 +1697,19 @@ fn dive(sun: &mut SunState) {
     sun.sky_bottom = [0.03 * day, 0.16 * day, 0.21 * day];
     sun.color = [sun.color[0] * 0.55, sun.color[1] * 0.85, sun.color[2] * 0.95];
     sun.visible_opacity = 0.0;
+}
+
+/// In thick fog the whole sky has the colour of the air, a sallow grey.
+fn shroud(sun: &mut SunState, mist: f32) {
+    let k = smoothstep(0.1, 0.8, mist);
+    let air = [0.90, 0.90, 0.80];
+    for (c, tone) in sun.sky_horizon.iter_mut().zip(air) {
+        *c *= 1.0 - (1.0 - tone) * k;
+    }
+    sun.sky_top = lerp3(sun.sky_top, sun.sky_horizon, k);
+    sun.sky_bottom = lerp3(sun.sky_bottom, sun.sky_horizon, k);
+    sun.visible_opacity *= 1.0 - k;
+    sun.direct *= 1.0 - 0.7 * k;
 }
 
 /// Clouds take colour and light from the day, lightning gives some back.

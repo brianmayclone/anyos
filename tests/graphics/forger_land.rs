@@ -463,3 +463,53 @@ fn the_wide_map_shows_mountains_and_water() {
     println!("of 24: mountains straight and beside water {higher:?}, water bluer {bluer}");
     assert!(higher[0] * 2 > higher[1] * 3 && bluer >= 16, "{higher:?} {bluer}");
 }
+
+/// The plant lies on level ground north of the last station, nobody's house
+/// is in its way, and its diaries can be reached.
+#[test]
+fn the_plant_fits_into_every_story() {
+    for seed in [42, 3, 164, 77_777, 5] {
+        let of = land::for_story(seed);
+        let lines = land::Lines::new(of);
+        let begin = std::time::Instant::now();
+        let ruin = land::ruin::Ruin::of(&lines).expect("no place for the plant");
+        let north = lines.north().unwrap().pos;
+        let away = north[2] - ruin.middle[2];
+        assert!((400..1100).contains(&away), "{seed}: {away}");
+        let mut paper = World::with_land(of.seed, of.land);
+        let [x, y, z] = ruin.middle;
+        paper.ensure_chunks_around(x, z, 4);
+        let cells = ruin.cells(&|x, z| paper.height(x, z), &|[x, y, z]| paper.get_block(x, y, z));
+        println!("{seed}: {:?}, {} cells, {:?}", ruin.middle, cells.len(), begin.elapsed());
+        assert!((3000..40_000).contains(&cells.len()), "{}", cells.len());
+        let mut w = World::with_land(of.seed, of.land);
+        // Somebody has been here before.
+        w.modifications.insert((x + 2, y + 5, z + 2), block::DIAMOND_ORE);
+        w.lay(&cells);
+        w.ensure_chunks_around(x, z, 4);
+        assert_eq!(w.get_block(x + 2, y + 5, z + 2), block::DIAMOND_ORE);
+        let [cx, cy, cz] = ruin.core();
+        assert_eq!(w.get_block(cx, cy, cz), block::MELT);
+        assert!(w.cores.contains(&ruin.core()));
+        // From the gate to every diary on foot, a step up or down at most.
+        let free = |[x, y, z]: [i32; 3]| !block::is_solid(w.get_block(x, y, z));
+        let stands = |c: [i32; 3]| free(c) && free([c[0], c[1] + 1, c[2]]) && !free([c[0], c[1] - 1, c[2]]);
+        let mut way = vec![[x + 7, y + 1, z + 23]];
+        let mut seen: std::collections::BTreeSet<_> = way.iter().copied().collect();
+        assert!(stands(way[0]), "{seed}: the gate is shut");
+        while let Some([px, py, pz]) = way.pop() {
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                for dy in -1..=1 {
+                    let to = [px + dx, py + dy, pz + dz];
+                    if (to[0] - x).abs() < 34 && (to[2] - z).abs() < 30 && stands(to) && seen.insert(to) {
+                        way.push(to);
+                    }
+                }
+            }
+        }
+        for [jx, jy, jz] in ruin.journals() {
+            assert_eq!(w.get_block(jx, jy, jz), block::JOURNAL);
+            assert!([(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| seen.contains(&[jx + dx, jy, jz + dz])), "{seed}: no way to {jx} {jy} {jz}");
+        }
+    }
+}
