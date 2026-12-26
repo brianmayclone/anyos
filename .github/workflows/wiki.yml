@@ -1,0 +1,51 @@
+name: Wiki
+# Writes the pages of docs/wiki into the wiki of this repository.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - docs/wiki/**
+      - scripts/build_wiki.py
+      - .github/workflows/wiki.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # The wiki has no permission of its own.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A run that waited, or was started again, publishes the newest pages.
+          ref: main
+          persist-credentials: false
+      - name: Check
+        run: python3 tests/build_wiki.py
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: build/wiki
+      - name: Publish
+        run: |
+          revision=$(git rev-parse --short=9 HEAD)
+          python3 scripts/build_wiki.py build/wiki
+          cd build/wiki
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The wiki is up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update from docs/wiki at $revision"
+          git push

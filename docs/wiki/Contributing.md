@@ -37,15 +37,12 @@ python3 tests/build_wiki.py
 Write relative links, such as `First-steps.md` or `../dock.md`. A new page also needs a
 line in `_Sidebar.md`.
 
-To publish, write the pages into a clone of the wiki, look at the difference and push it:
+When the change is on `main`, the workflow
+[Wiki](https://github.com/brianmayclone/anyos/actions/workflows/wiki.yml) publishes it
+within a few minutes. To look at the pages before, write them into a folder:
 
 ```sh
-git clone https://github.com/brianmayclone/anyos.wiki.git build/wiki
 python3 scripts/build_wiki.py build/wiki
-git -C build/wiki add -A
-git -C build/wiki diff --cached
-git -C build/wiki commit -m "Update from docs/wiki"
-git -C build/wiki push
 ```
 
 ## Releases
