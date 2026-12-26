@@ -257,6 +257,15 @@ fn hotbar_width() -> i32 {
     HOTBAR_SLOTS as i32 * (SLOT_W + SLOT_GAP) - SLOT_GAP
 }
 
+/// The slot of the bar at this place of the picture.
+#[cfg(target_family = "wasm")]
+pub fn hotbar_slot(w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
+    let x = x - (w as i32 - hotbar_width()) / 2;
+    // Fingers are wide, so everything below the upper edge counts.
+    let inside = (0..hotbar_width()).contains(&x) && y >= h as i32 - 64;
+    inside.then_some((x / (SLOT_W + SLOT_GAP)) as usize)
+}
+
 fn draw_hotbar(
     canvas: &libanyui_client::Canvas,
     canvas_w: u32,

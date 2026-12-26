@@ -63,6 +63,8 @@ mod story;
 mod surface;
 mod survival;
 mod textures;
+#[cfg(target_family = "wasm")]
+mod touch;
 mod ui;
 mod update;
 mod weather;

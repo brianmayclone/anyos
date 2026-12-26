@@ -507,6 +507,14 @@ pub fn look_for_games(s: &mut GameState, now: u32) {
     }
 }
 
+#[cfg(target_family = "wasm")]
+impl Menu {
+    /// Whether a field for text has the focus.
+    pub fn writes(&self) -> bool {
+        self.writing
+    }
+}
+
 /// A page has just been opened.
 pub fn refresh_menu_state(s: &mut GameState) {
     let mut config = [0u8; 24];
