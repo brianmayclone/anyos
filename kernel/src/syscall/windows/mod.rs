@@ -21,6 +21,12 @@ mod atoms;
 mod codepage;
 pub(crate) mod console;
 mod trace;
+#[cfg(target_arch = "x86_64")]
+mod durations;
+#[cfg(target_arch = "x86_64")]
+mod frees;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod samples;
 mod stalls;
 mod crt;
 mod files;
@@ -449,6 +455,7 @@ pub fn cleanup_process(pd: u64) {
         crate::task::jobs::cleanup(pd);
         debugger::process_ended(pd);
         handles::record_times(pd);
+        samples::ended(pd);
     }
     // Dropping the last section reference can close a VFS descriptor.
     let removed = {
@@ -529,11 +536,18 @@ fn trace_service(nr: u32, op: u64, size: u64) -> bool {
 
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     if !crate::drivers::serial::is_verbose() {
+        #[cfg(target_arch = "x86_64")]
+        if samples::active() {
+            return durations::measured(regs.rax as u32, || serve(regs));
+        }
         return serve(regs);
     }
     let (nr, a1, a2) = (regs.rax as u32, regs.r10, regs.rdx);
     let error = || read_user_u32(last_error_address()).unwrap_or(0);
     let before = error();
+    #[cfg(target_arch = "x86_64")]
+    let result = durations::measured(nr, || serve(regs));
+    #[cfg(not(target_arch = "x86_64"))]
     let result = serve(regs);
     let after = error();
     if after != before && after != 0 {
@@ -1342,6 +1356,11 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             }
             status
         }
+        #[cfg(target_arch = "x86_64")]
+        WXE_NT_FREE_VIRTUAL_MEMORY => {
+            frees::measured(regs.rsp, a2, a3, a4, || nt_free_virtual_memory(a1, a2, a3, a4))
+        }
+        #[cfg(not(target_arch = "x86_64"))]
         WXE_NT_FREE_VIRTUAL_MEMORY => nt_free_virtual_memory(a1, a2, a3, a4),
         WXE_NT_PROTECT_VIRTUAL_MEMORY => nt_protect_virtual_memory(regs, a1, a2, a3, a4),
         WXE_NT_QUERY_INFORMATION_PROCESS => {

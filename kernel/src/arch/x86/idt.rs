@@ -2234,6 +2234,9 @@ pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
     // where the timer handler only receives the IRQ number.
     if irq == 16 || (irq == 0 && !crate::arch::x86::apic::is_initialized()) {
         crate::task::scheduler::record_timer_origin(frame.cs & 3 == 3);
+        if crate::task::scheduler::debug_is_current_user() {
+            crate::syscall::windows::samples::tick(frame.cs & 3 == 3, frame.rip);
+        }
     }
 
     // LAPIC timer (IRQ 16): per-tick safety checks + debug tick-rate output.

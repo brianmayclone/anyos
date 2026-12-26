@@ -376,6 +376,7 @@ cover planned components.
   staged bridge through `libanyui` to the anyOS compositor.
 - [Waiting and locks](waiting.md)
 - [Debugging](debugging.md)
+- [Where a program spends its time](profiling.md)
   describes tracing, loader diagnostics, missing DLL/export reporting and
   smoke-test expectations.
 - [Microsoft Payload Policy](microsoft-payloads.md)
