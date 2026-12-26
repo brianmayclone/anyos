@@ -574,7 +574,13 @@ pub fn run(args: &str) {
             related = relation;
         }
         if show {
-            let request = surface.show_request.swap(0, Ordering::AcqRel);
+            // The place that a program sets before it maximizes the window is the
+            // one to come back to. Sent afterwards it would move the maximized
+            // window, so this request waits for the next pass.
+            let place_first = !fullscreen && !desktop_client && !embedded
+                && surface.show_request.load(Ordering::Acquire) == 3
+                && (moved_while_hidden || surface.move_pending.load(Ordering::Acquire) != 0);
+            let request = if place_first { 0 } else { surface.show_request.swap(0, Ordering::AcqRel) };
             if request == 6 { win.minimize(); }
             let action = match request { 3 => 2, 9 => 1, 0xf012 => 3, 0xf030 => 4, _ => 0 };
             // The user cannot maximize a window without these abilities, the
@@ -678,7 +684,11 @@ pub fn run(args: &str) {
             {
                 let (w, h) = (lw.min(aw), lh.min(available));
                 win.resize(w, h);
-                win.move_to((left + (aw - w) / 2) as i32, top as i32);
+                let place = ((left + (aw - w) / 2) as i32, top as i32);
+                let _ = surface.window_position.compare_exchange(
+                    project(win.get_position()), project(place), Ordering::AcqRel, Ordering::Acquire,
+                );
+                win.move_to(place.0, place.1);
                 resized.set(true); // the next pass tells the program
             }
             first_show = false;
