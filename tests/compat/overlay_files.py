@@ -30,7 +30,7 @@ class Partition:
         self.size = 512 * (end - start + 1)
         self.position = 0
         self.pages = set()
-        # mkimage allocates the bitmap as one contiguous run starting at
+        # mkimage allocates the bitmap as one contiguous run, usually at
         # cluster 2. FATtools expects an explicit chain for the bitmap.
         fat, _, heap, count, root = struct.unpack_from("<5I", data, offset + 80)
         # Legacy mkimage computes its VBR checksum with the initial root
@@ -50,7 +50,7 @@ class Partition:
         self.prepare_directory(root)
         bitmap = offset + 512 * (heap + (root - 2) * 8)
         first, length = struct.unpack_from("<IQ", data, bitmap + 20)
-        if data[bitmap] != 0x81 or first != 2 or length != (count + 7) // 8:
+        if data[bitmap] != 0x81 or first < 2 or length != (count + 7) // 8:
             raise ValueError("unexpected anyOS allocation bitmap")
         clusters = (length + 4095) // 4096
         where = offset + 512 * fat + first * 4
