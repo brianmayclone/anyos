@@ -1450,7 +1450,7 @@ capabilities=filesystem,dll # Comma-separated capability list
 - **Archive**: tar, zip, unzip, gzip
 - **Network**: ping, ssh, sshd, scp, wget, ftp, ftpd, dhcp, dns, ifconfig, arp, netstat, httpd, vncd, curl, ntp, ntpd, wifi
 - **System**: ps, top, htop, mount, umount, eject, swapon, swapoff, sysinfo, dmesg, neofetch, stat, df, free, fdisk, devlist, reboot, sync, mode, uptime
-- **User management**: adduser, deluser, listuser, addgroup, delgroup, listgroups, passwd, su, sudo, whoami
+- **User management**: adduser, deluser, listuser, addgroup, delgroup, listgroups, passwd, su, sudo, whoami, id
 - **Version control**: git
 - **Package manager**: ami, apkg
 - **Dev tools**: jscript (JavaScript REPL), make

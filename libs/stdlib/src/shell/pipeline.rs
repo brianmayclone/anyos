@@ -1,6 +1,6 @@
 //! Starting programs with pipes.
 
-use crate::shell_line::{split_pipe_segments, Redirect};
+use crate::shell_line::{split_command, split_pipe_segments, Redirect};
 use crate::{format, ipc, process, String, Vec};
 use super::{expand_args, join, resolve_cmd_path, FileOutput};
 
@@ -106,9 +106,8 @@ pub fn run_pipeline_err(
         if segment.is_empty() {
             continue;
         }
-        let mut parts = segment.splitn(2, ' ');
-        let cmd = parts.next().unwrap_or("").trim();
-        let raw_args = parts.next().unwrap_or("").trim();
+        let (cmd, raw_args) = split_command(segment);
+        let cmd = cmd.as_str();
         if cmd.is_empty() {
             continue;
         }
@@ -133,10 +132,11 @@ pub fn run_pipeline_err(
 
         let path = resolve_cmd_path(cmd, cwd);
         let quoted_args = join(&arg_tokens);
+        let name = join(&[String::from(cmd)]);
         let full_args = if quoted_args.is_empty() {
-            String::from(cmd)
+            name
         } else {
-            format!("{} {}", cmd, quoted_args)
+            format!("{} {}", name, quoted_args)
         };
 
         let stdin_pipe = if i > 0 { pipes[i - 1] } else { first_stdin };

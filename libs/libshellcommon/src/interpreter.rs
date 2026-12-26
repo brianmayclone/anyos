@@ -499,9 +499,8 @@ impl ShellState {
             (line, false)
         };
 
-        let mut bg_parts = cmd_line.splitn(2, ' ');
-        let mut bg_cmd = bg_parts.next().unwrap_or("");
-        let raw_bg_args = bg_parts.next().unwrap_or("");
+        let (command, raw_bg_args) = shell::split_command(cmd_line);
+        let mut bg_cmd = command.as_str();
         let mut bg_tokens = shell::expand_args(raw_bg_args, &self.cwd);
         if crate::is_shell_script_name(bg_cmd) {
             bg_tokens.insert(0, String::from(bg_cmd));
@@ -515,10 +514,11 @@ impl ShellState {
 
         let path = shell::resolve_cmd_path(bg_cmd, &self.cwd);
         let bg_args_quoted = shell::join(&bg_tokens);
+        let name = shell::join(&[String::from(bg_cmd)]);
         let full_args = if bg_args_quoted.is_empty() {
-            String::from(bg_cmd)
+            name
         } else {
-            format!("{} {}", bg_cmd, bg_args_quoted)
+            format!("{} {}", name, bg_args_quoted)
         };
 
         if background {
@@ -541,8 +541,12 @@ impl ShellState {
     // ── Builtin: cd ─────────────────────────────────────────────────────
 
     fn cmd_cd(&mut self, args: &str, out: &mut dyn ShellOutput, app: &mut dyn AppBuiltins) {
-        let target = args.trim();
-        if target.is_empty() || target == "/" {
+        let home = shell::home_folder();
+        let target = match args.trim() {
+            "" | "~" => home.as_str(),
+            target => target,
+        };
+        if target == "/" {
             self.cwd = String::from("/");
             env::set("PWD", "/");
             fs::chdir("/");
@@ -552,14 +556,6 @@ impl ShellState {
 
         let new_path = if target.starts_with('/') {
             String::from(target)
-        } else if target == "~" {
-            let mut home_buf = [0u8; 128];
-            let hlen = env::get("HOME", &mut home_buf);
-            if hlen != u32::MAX && hlen > 0 {
-                String::from(core::str::from_utf8(&home_buf[..hlen as usize]).unwrap_or("/"))
-            } else {
-                String::from("/")
-            }
         } else if target == ".." {
             if self.cwd == "/" {
                 return;

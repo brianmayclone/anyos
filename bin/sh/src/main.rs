@@ -162,7 +162,7 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
         let dir = args
             .get(1)
             .map(|s| shell::expand_tilde(s))
-            .unwrap_or_else(|| String::from("/"));
+            .unwrap_or_else(shell::home_folder);
         if args.len() > 2 || fs::chdir(&dir) != 0 {
             println!("sh: cannot change directory to {}", dir);
             return 1;

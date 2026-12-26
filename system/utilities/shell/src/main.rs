@@ -1275,7 +1275,7 @@ fn main() {
                                                     None => ipc::pipe_create(&stdin_name),
                                                 };
 
-                                                let (tid, output) = if path.starts_with("/Applications/") {
+                                                let (tid, output) = if anyos_std::shell::is_app(&path) {
                                                     ipc::pipe_close(stdout_pipe);
                                                     ipc::pipe_close(stdin_pipe);
                                                     (process::launch_app(&path, &args), None)
@@ -1285,12 +1285,12 @@ fn main() {
                                                 if tid == u32::MAX {
                                                     let msg = format!("shell: {}: command not found\n", command);
                                                     buf.feed(msg.as_bytes());
-                                                    if !path.starts_with("/Applications/") {
+                                                    if !anyos_std::shell::is_app(&path) {
                                                         ipc::pipe_close(stdout_pipe);
                                                         ipc::pipe_close(stdin_pipe);
                                                     }
                                                     show_prompt = true;
-                                                } else if path.starts_with("/Applications/") {
+                                                } else if anyos_std::shell::is_app(&path) {
                                                     // GUI app launched via launch_app — fire and forget,
                                                     // pipes are already closed; return prompt immediately.
                                                     show_prompt = true;
@@ -1311,7 +1311,7 @@ fn main() {
                                             }
                                         }
                                         libshellcommon::interpreter::ShellAction::RunBackground { path, args, command } => {
-                                            let tid = if path.starts_with("/Applications/") {
+                                            let tid = if anyos_std::shell::is_app(&path) {
                                                 process::launch_app(&path, &args)
                                             } else {
                                                 // Without a pipe, as nobody would read it.

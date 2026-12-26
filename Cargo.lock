@@ -1673,6 +1673,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "id"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
 name = "ifconfig"
 version = "0.1.0"
 dependencies = [

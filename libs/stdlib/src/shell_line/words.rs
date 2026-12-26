@@ -28,6 +28,34 @@ pub fn tokenize(input: &str) -> Vec<String> {
     split(input, false)
 }
 
+/// The command of a line without its quotes, and everything behind it.
+/// `"/Applications/Font Viewer.app" a.ttf` is `/Applications/Font Viewer.app`
+/// and `a.ttf`.
+pub fn split_command(line: &str) -> (String, &str) {
+    let mut quote = None;
+    let mut escaped = false;
+    let end = line
+        .char_indices()
+        .find(|&(_, c)| {
+            if escaped {
+                escaped = false;
+                return false;
+            }
+            match (quote, c) {
+                (Some('\''), '\\') => {}
+                (_, '\\') => escaped = true,
+                (Some(q), _) if q == c => quote = None,
+                (None, '"' | '\'') => quote = Some(c),
+                (None, ' ' | '\t') => return true,
+                _ => {}
+            }
+            false
+        })
+        .map_or(line.len(), |(at, _)| at);
+    let word = tokenize(&line[..end]).into_iter().next().unwrap_or_default();
+    (word, line[end..].trim_start_matches([' ', '\t']))
+}
+
 /// Like [`tokenize`], but quoted characters that an expansion would replace
 /// have a [`LITERAL`] in front. Double quotes still allow `$` and `` ` ``.
 pub(crate) fn split_marked(input: &str) -> Vec<String> {
@@ -171,6 +199,18 @@ mod tests {
     #[test]
     fn tokens_keep_characters() {
         assert_eq!(tokenize("cat 'Größe 1' \"日本\" ä\\ö"), ["cat", "Größe 1", "日本", "äö"]);
+    }
+
+    #[test]
+    fn quoted_commands() {
+        let check = |line: &str, command: &str, rest: &str| assert_eq!(split_command(line), (command.into(), rest));
+        check("ls -l  a", "ls", "-l  a");
+        check("\"/Applications/Font Viewer.app\" 'a b.ttf'", "/Applications/Font Viewer.app", "'a b.ttf'");
+        check("/a/Font\\ Viewer.app  x", "/a/Font Viewer.app", "x");
+        check("'it\\' x", "it\\", "x");
+        check("", "", "");
+        check("\"open end", "open end", "");
+        check("Grö'ß e' ä", "Größ e", "ä");
     }
 
     #[test]

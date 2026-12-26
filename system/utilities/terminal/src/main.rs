@@ -2809,9 +2809,8 @@ impl Shell {
                 };
 
                 // Re-parse cmd and args from the (possibly trimmed) line
-                let mut bg_parts = cmd_line.splitn(2, ' ');
-                let mut bg_cmd = bg_parts.next().unwrap_or("");
-                let raw_bg_args = bg_parts.next().unwrap_or("");
+                let (command, raw_bg_args) = anyos_std::shell::split_command(cmd_line);
+                let mut bg_cmd = command.as_str();
 
                 // POSIX-style expansions: tilde and glob
                 let mut bg_tokens = expand_args(raw_bg_args, &self.cwd);
@@ -2851,11 +2850,12 @@ impl Shell {
                 // Build full args string with program name as argv[0],
                 // quoting tokens that contain spaces (POSIX-compliant).
                 let full_args_buf;
+                let name = shell_join(&[String::from(bg_cmd)]);
                 let bg_args_quoted = shell_join(&bg_tokens);
                 let full_args = if bg_args_quoted.is_empty() {
-                    bg_cmd
+                    name.as_str()
                 } else {
-                    full_args_buf = format!("{} {}", bg_cmd, bg_args_quoted);
+                    full_args_buf = format!("{} {}", name, bg_args_quoted);
                     &full_args_buf
                 };
 
@@ -2868,7 +2868,7 @@ impl Shell {
                 if background {
                     // Only output for a file needs pipes, `poll_session` empties them.
                     let (mut pipe_id, mut stdin_pipe, mut output) = (0, 0, None);
-                    let tid = if path.starts_with("/Applications/") {
+                    let tid = if anyos_std::shell::is_app(&path) {
                         process::launch_app(&path, full_args)
                     } else if redirect.is_some() {
                         pipe_id = anyos_std::shell::create_job_pipe();
@@ -2909,7 +2909,7 @@ impl Shell {
                         let msg = format!("[{}] {}\n", job_id, tid);
                         buf.write_str(&msg);
                     }
-                } else if path.starts_with("/Applications/") {
+                } else if anyos_std::shell::is_app(&path) {
                     // GUI app: launch via sessionhost, return prompt immediately (fire-and-forget)
                     let tid = process::launch_app(&path, full_args);
                     if tid == u32::MAX {
@@ -3485,8 +3485,12 @@ impl Shell {
     }
 
     fn cmd_cd(&mut self, args: &str, buf: &mut TerminalBuffer) {
-        let target = args.trim();
-        if target.is_empty() || target == "/" {
+        let home = anyos_std::shell::home_folder();
+        let target = match args.trim() {
+            "" => home.as_str(),
+            target => target,
+        };
+        if target == "/" {
             self.cwd = String::from("/");
             anyos_std::env::set("PWD", "/");
             fs::chdir("/");

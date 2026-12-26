@@ -6,6 +6,12 @@ use super::arithmetic::eval_arithmetic;
 use super::glob::expand_globs_vec;
 use super::substitution::capture_command_output;
 
+/// The folder of the signed-in user, where `cd` alone leads. "/" without one.
+pub fn home_folder() -> String {
+    let home = expand_tilde("~");
+    if home.starts_with('/') { home } else { String::from("/") }
+}
+
 /// Expand `~` or `~/` to the HOME env var value.
 pub fn expand_tilde(token: &str) -> String {
     if !token.starts_with('~') {

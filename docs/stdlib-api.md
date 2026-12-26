@@ -1587,6 +1587,7 @@ pub struct PipelineResult {
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
+| `split_command` | `fn split_command(line: &str) -> (String, &str)` | The command of a line without its quotes, and everything behind it. |
 | `tokenize` | `fn tokenize(input: &str) -> Vec<String>` | Tokenize shell command respecting POSIX quoting (single/double quotes, backslash). |
 | `join` | `fn join(tokens: &[String]) -> String` | Re-join tokens into shell-safe string (quotes tokens with spaces). |
 
@@ -1609,8 +1610,10 @@ pub struct PipelineResult {
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
+| `home_folder` | `fn home_folder() -> String` | The folder of the signed-in user, where `cd` alone leads. |
 | `expand_tilde` | `fn expand_tilde(token: &str) -> String` | Expand `~` or `~/` to HOME env var. |
 | `expand_vars` | `fn expand_vars(token: &str) -> String` | Expand `$VAR`, `${VAR}`, `$(cmd)`, backticks, `$$`, `$?`. |
+| `is_app` | `fn is_app(path: &str) -> bool` | Whether a program is an app, which starts through `launch_app` and may ask for permissions. |
 | `expand_args` | `fn expand_args(raw: &str, cwd: &str) -> Vec<String>` | Full expansion pipeline: tokenize + vars + tildes + globs. |
 
 ### Command Substitution

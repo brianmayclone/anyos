@@ -42,6 +42,11 @@ pub fn resolve_from_applications(cmd: &str) -> Option<String> {
     }
 }
 
+/// Whether a program opens its own window and may ask for permissions.
+pub fn is_app(path: &str) -> bool {
+    path.starts_with("/Applications/") || path.trim_end_matches('/').ends_with(".app")
+}
+
 /// Resolve command to full path (absolute, relative ./, or PATH search).
 pub fn resolve_cmd_path(cmd: &str, cwd: &str) -> String {
     if cmd.starts_with('/') {
