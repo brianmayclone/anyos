@@ -267,8 +267,15 @@ fn shared_clock_idles_reverses_and_wraps() {
     assert_eq!(clock.wait_ms(middle + 90), None);
     assert_eq!(tween.value(true), 0);
 }
+/// The theme is one for all tests. Who changes it or compares pictures holds this.
+fn keep_theme() -> std::sync::MutexGuard<'static, ()> {
+    static THEME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    THEME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn control_pixels_stay_in_bounds_at_fractional_and_high_dpi() {
+    let _theme = keep_theme();
     const W: usize = 1120;
     const H: usize = 800;
     let mut pixels = vec![0u32; W * H];

@@ -66,6 +66,7 @@ fn a_click_on_a_heading_goes_there() {
 
 #[test]
 fn headings_are_drawn_over_the_text() {
+    let _theme = crate::keep_theme();
     let mut e = editor(60);
     e.set_palette([0xFF101010, 0xFFE0E0E0, 0xFF303030, 0xFF202020, 0xFF808080]);
     e.handle_scroll(-10);
@@ -76,7 +77,6 @@ fn headings_are_drawn_over_the_text() {
         pixels
     };
     let (with, without) = (paint(true), paint(false));
-    // Other tests change the theme meanwhile, so only the text is compared.
     let row = |y: usize| y * 600 + 100..y * 600 + 500;
     assert!((0..42).any(|y| with[row(y)] != without[row(y)]));
     assert!((60..400).all(|y| with[row(y)] == without[row(y)]));
