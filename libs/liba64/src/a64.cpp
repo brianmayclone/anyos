@@ -60,6 +60,10 @@ struct a64_cpu final : Direct, A64::BlockStore {
         }
         if (config.cache) {
             // What the block is made from, in case the memory changes meanwhile.
+            // A block may contain several rounds of a loop.
+            if (address >= words_at && address < words_at + words.size() * 4) {
+                return word;
+            }
             if (address != words_at + words.size() * 4) {
                 words.clear();
                 words_at = address;
@@ -69,6 +73,9 @@ struct a64_cpu final : Direct, A64::BlockStore {
         return word;
     }
     void CallSVC(std::uint32_t immediate) override { config.svc(config.user, this, immediate); }
+    void NativeCall(A64::VAddr pc) override {
+        if (!config.call(config.user, this, pc)) halt(A64_NO_CODE, pc);
+    }
     void InterpreterFallback(A64::VAddr pc, size_t) override { halt(A64_UNDEFINED, pc); }
     void ExceptionRaised(A64::VAddr pc, A64::Exception exception) override {
         halt(exception == A64::Exception::NoExecuteFault ? A64_NO_CODE : exception == A64::Exception::Breakpoint ? A64_BREAKPOINT : A64_UNDEFINED, pc);
@@ -137,6 +144,7 @@ a64_cpu* a64_create(const a64_config* config) try {
     c.enable_cycle_counting = false;
     c.wall_clock_cntpct = true;
     c.precise_faults = config->exact_faults;
+    c.native_calls = config->call != nullptr;
     if (config->cache) {
         c.block_store = cpu;
         c.verify_block_store = config->verify;

@@ -44,6 +44,25 @@ inline std::uint64_t translator_identity() {
         dl_iterate_phdr([](dl_phdr_info* info, size_t, void* data) {
             auto& s = *static_cast<State*>(data);
             for (int pass = 0; pass < 2; pass++) {
+                // The build ID of the linker covers the whole content, and strip keeps it.
+                for (int i = 0; pass && i < info->dlpi_phnum; i++) {
+                    const auto& h = info->dlpi_phdr[i];
+                    if (h.p_type != PT_NOTE) continue;
+                    const auto* note = reinterpret_cast<const unsigned char*>(info->dlpi_addr + h.p_vaddr);
+                    for (std::uint64_t at = 0; at + 12 <= h.p_memsz;) {
+                        std::uint32_t n[3];  // sizes of name and content, kind
+                        std::memcpy(n, note + at, sizeof n);
+                        const std::uint64_t align = h.p_align == 8 ? 7 : 3;
+                        const std::uint64_t content = (at + 12 + n[0] + align) & ~align, end = content + n[1];
+                        if (end > h.p_memsz) break;
+                        // Shorter ones are not made from the content.
+                        if (n[2] == NT_GNU_BUILD_ID && n[0] == 4 && !std::memcmp(note + at + 12, "GNU", 4) && n[1] >= 16) {
+                            s.hash = mix(note + content, n[1], s.hash);
+                            return 1;
+                        }
+                        at = (end + align) & ~align;
+                    }
+                }
                 for (int i = 0; i < info->dlpi_phnum; i++) {
                     const auto& h = info->dlpi_phdr[i];
                     const std::uint64_t start = info->dlpi_addr + h.p_vaddr;

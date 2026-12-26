@@ -32,6 +32,14 @@ pinned sources, for Linux or for Android. `dynarmic.patch` holds our changes:
 - Branches and conditional selects use the flags of the processor while they
   still belong to the last comparison, instead of reading them from memory.
   The way back to the start of a loop comes first.
+- Translation goes on behind a conditional branch, up to 128 instructions and 16 ways
+  out. Short loops are repeated inside one block. Registers are then written back
+  only where a block is left, in code of its own that is rarely run.
+- Address calculations become part of the load or store, and flags survive
+  instructions that do not change them.
+- Every indirect jump and every return looks for its target itself, which the
+  processor predicts better than one shared jump.
+- Halves of vectors stay in vector registers.
 - A value that is needed again is copied to a free register, not to memory.
 - `yield` no longer raises an exception.
 - Unknown instructions stop at once. Before, the translator read on behind
@@ -48,8 +56,14 @@ pinned sources, for Linux or for Android. `dynarmic.patch` holds our changes:
   code to memory it changes the instruction pointer, and `a64_run` returns
   `A64_FAULT` with all registers as before that instruction. This has to be
   asked for with `exact_faults` in `a64_config`: then every translated block has
-  a table behind its code, and loops that only copy take about 1.4 times as
-  long. Without it `a64_fault` returns 0. A shared cache can hold both kinds.
+  a table behind its code. Registers are not written before each access, the table
+  names the code that writes them after a fault. In the measurement below this
+  costs about a tenth on average, a loop that only copies takes twice as long.
+  Without it `a64_fault` returns 0. A shared cache can hold both kinds.
+
+Native functions can be called without leaving `a64_run`: with `call` in
+`a64_config` the owner gets every address that `fetch` refused, with all registers
+complete, and may run the guest again inside. This saves about 10 ns per call.
 
 An exclusive store compares the value, not whether the address was written
 in between. A value that changed and changed back is not noticed (ABA). The
@@ -59,7 +73,8 @@ usual loops made by compilers are not affected.
 77 atomic cases, every condition after 35 kinds of comparison and random data processing
 instructions against QEMU, and
 four threads that share counters, a lock and a store-load ordering test.
-Loads and stores are only covered by the test programs.
+`blocks.py` compares random programs with branches, loops, loads, stores, vectors
+and conditional selects, once more with exact faults, and once more with memory that is not accessible.
 
 ## Measurement
 
@@ -67,26 +82,26 @@ Loads and stores are only covered by the test programs.
 was also busy with other work. Values are multiples of the native time.
 All results were identical to native code.
 
-| Test | native (ms) | QEMU 10.2.1 | liba64 on 23 December | liba64 |
-|---|---:|---:|---:|---:|
-| hash | 60 | 2.4x | 2.8x | 2.4x |
-| sort | 92 | 2.3x | 2.2x | 1.9x |
-| calls | 23 | 8.9x | 3.6x | 3.5x |
-| interp | 43 | 24.5x | 3.2x | 3.1x |
-| virtual | 64 | 12.7x | 2.1x | 1.9x |
-| copy | 43 | 6.2x | 3.5x | 2.4x |
-| table | 20 | 3.8x | 3.8x | 3.5x |
-| nbody | 42 | 21.3x | 3.5x | 3.1x |
-| mandel | 22 | 6.9x | 5.1x | 3.8x |
-| blend | 31 | 19.0x | 3.2x | 3.2x |
-| matrix | 101 | 22.2x | 2.1x | 1.7x |
-| atomic | 109 | 0.5x | 2.1x | 2.1x |
+| Test | native (ms) | 23 December | 26 December, before | now | now, `exact_faults` |
+|---|---:|---:|---:|---:|---:|
+| hash | 85 | 2.8x | 2.5x | 1.8x | 1.8x |
+| sort | 112 | 2.2x | 1.9x | 1.5x | 1.5x |
+| calls | 31 | 3.6x | 3.8x | 2.5x | 2.9x |
+| interp | 62 | 3.2x | 2.8x | 2.0x | 2.2x |
+| virtual | 78 | 2.1x | 2.4x | 1.9x | 2.0x |
+| copy | 49 | 3.5x | 3.5x | 1.1x | 2.3x |
+| table | 28 | 3.8x | 3.7x | 1.5x | 2.0x |
+| nbody | 50 | 3.5x | 3.5x | 2.6x | 2.6x |
+| mandel | 24 | 5.1x | 3.8x | 1.7x | 1.7x |
+| blend | 42 | 3.2x | 3.6x | 1.9x | 1.7x |
+| matrix | 108 | 2.1x | 1.7x | 1.3x | 1.3x |
+| atomic | 128 | 2.1x | 1.8x | 1.7x | 1.9x |
 
-Geometric mean without `atomic`: QEMU 8.8x, liba64 before 3.1x, now 2.7x.
+Geometric mean without `atomic`: 2.9x before, now 1.75x. With `exact_faults` 3.2x
+before and now 1.95x. The first column of results is from an earlier run. QEMU 10.2.1
+was at 8.8x there.
 dynarmic without our changes was at 3.2x in an earlier run, and at 15.0x in
-`atomic`. QEMU leaves out the bus lock while a program has one thread, so its
-`atomic` value says nothing about apps, which always have several.
-
+`atomic`. 
 Apps start hardly faster: in one comparison with kept translations OpenTTD
 used 2.2 instead of 2.5 s of processor time and Unciv 1.5 instead of 1.6 s.
 Most of a start is not translated code.
@@ -110,7 +125,7 @@ ART, libc, graphics and every other system library stay native.
 - The app sees an ARM64 device in `Build` and `os.arch`.
 
 `tests/axe/bridge` calls a library in both directions. A call out of
-translated code takes about 30 ns, a callback about 230 ns on the machine above.
+translated code takes about 27 ns (before 37 ns), a callback about 290 ns on the machine above while it was busy.
 
 ## Translated code is kept
 
