@@ -78,6 +78,7 @@ def main():
     cli.add_argument("--base", type=Path, default=ROOT / "current", help="published LXE baseline")
     cli.add_argument("--program", action="append", default=[], metavar="NAME=FILE")
     cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
+    cli.add_argument("--file", action="append", default=[], help="SOURCE=TARGET, one more file for the guest. A kernel needs the desktop of its own version")
     cli.add_argument("--command", type=Path, help="mxe command of anyOS: also run programs as an own process type")
     args = cli.parse_args()
     programs = dict(item.split("=", 1) for item in args.program)
@@ -89,6 +90,7 @@ def main():
     files = [(args.host.resolve(strict=True), f"{GUEST}/bin/mxe-host")]
     files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
     files += [(Path(path).resolve(strict=True), f"{GUEST}/{name}") for name, path in programs.items()]
+    files += [(Path(source).resolve(strict=True), target) for source, target in (item.split("=", 1) for item in args.file)]
     libraries = []
     if args.root:
         libraries = [(p.resolve(strict=True), str(p.relative_to(args.root))) for p in sorted(args.root.rglob("*")) if p.is_file()]
