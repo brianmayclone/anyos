@@ -697,6 +697,10 @@ Starts Settings on the page that looks for updates of the system and installs
 them, see [system updates](system-updates.md). It shows a message if Settings
 cannot be opened.
 
+Settings has one window per user. Starting it again, also with a page such as
+`settings --update`, shows that page in the open window. Only a certificate
+opened from Finder gets its own window.
+
 ---
 
 ### Video Player

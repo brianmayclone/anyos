@@ -31,6 +31,7 @@ mod page_profile;
 mod page_rdp;
 mod page_sound;
 mod page_update;
+mod single_window;
 #[allow(dead_code)]
 #[path = "../../../../apps/devicemanager/src/icons.rs"]
 mod icons;
@@ -128,6 +129,12 @@ fn main() {
         "--certificates" => BuiltinId::Certificates,
         _ => BuiltinId::Dashboard,
     };
+    // A certificate comes with a file, which stays in its own window.
+    let named = mode.starts_with("--").then_some(start_page);
+    let shared = certificate.is_none();
+    if shared && single_window::hand_over(named) {
+        return;
+    }
     let initial = pages.iter().position(|page| page.id == start_page).unwrap_or(0);
 
     let (width, height) = preferred_size(ui::screen_size());
@@ -312,6 +319,9 @@ fn main() {
         quit();
     });
 
+    if shared {
+        single_window::listen();
+    }
     ui::run();
 }
 
@@ -330,6 +340,7 @@ fn build_menu() {
 }
 
 fn quit() {
+    single_window::stop();
     app().bluetooth_watch = None;
     app().media_watch = None;
     app().mixer_watch = None;
