@@ -1724,6 +1724,8 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_SOURCE_DIR}/sysroot
     ${SYSROOT_DIR}
+  COMMAND python3 "${CMAKE_SOURCE_DIR}/scripts/build_translations.py"
+    "${CMAKE_SOURCE_DIR}/sysroot/System/translations" "${SYSROOT_DIR}/System/translations"
   # An incremental overlay copy does not remove previously shipped files.
   COMMAND ${CMAKE_COMMAND} -E rm -rf
     "${SYSROOT_DIR}/Applications/ASL Manager.app"
@@ -1747,7 +1749,7 @@ add_custom_command(
     ${SYSROOT_DIR}/System/var/asl/firmware/seabios.bin
     ${SYSROOT_DIR}/System/var/asl/firmware/vgabios-stdvga.bin
   COMMAND ${CMAKE_COMMAND} -E touch ${SYSROOT_DIR}/.stamp
-  DEPENDS ${SYSROOT_FILES}
+  DEPENDS ${SYSROOT_FILES} "${CMAKE_SOURCE_DIR}/scripts/build_translations.py"
   COMMENT "Populating sysroot from tools/sysroot"
 )
 

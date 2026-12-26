@@ -1526,6 +1526,8 @@ Number and hex formatting utilities for `no_std` environments. Buffer-based func
 
 Simple translation system based on JSON files stored in `/System/translations/{lang}.json`. English strings are used as keys -- if no translation is found, the original English text is returned.
 
+The build also writes a sorted catalogue next to each JSON file, `{lang}.cat` (`scripts/build_translations.py`). Programs only look up in it instead of taking the JSON file apart at every start. A catalogue only counts as long as the JSON files have the sizes it was made from. After a change to a JSON file on an installed system programs read the JSON file again.
+
 ### Language Detection Order
 
 1. `LANG` environment variable (e.g. `"de"`)

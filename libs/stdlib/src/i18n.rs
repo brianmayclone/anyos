@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 //! Internationalization (i18n) support for anyOS.
 //!
-//! Provides a simple translation system based on JSON files stored in
-//! `/System/translations/{lang}.json`. English strings are used as keys,
+//! The translations are JSON files, `/System/translations/{lang}.json`. The
+//! build also stores them as sorted catalogues, `{lang}.cat`, in which a
+//! program only looks up what it shows. If a catalogue is missing or a JSON
+//! file was changed, the JSON file counts. English strings are used as keys,
 //! so if no translation is found the original English text is returned.
 //!
 //! # Usage
@@ -23,6 +25,7 @@
 //! 2. `/System/settings/language.conf` file contents
 //! 3. Fallback: `"en"`
 
+use crate::catalog::Catalog;
 use crate::hashmap::HashMap;
 use crate::{env, fs, json};
 use alloc::string::String;
@@ -35,7 +38,12 @@ const TRANSLATIONS_DIR: &str = "/System/translations";
 
 // ── Global state ─────────────────────────────────────────────────────────
 
-static mut TRANSLATIONS: Option<HashMap<String, String>> = None;
+enum Texts {
+    Catalog(Catalog),
+    Parsed(HashMap<String, String>),
+}
+
+static mut TRANSLATIONS: Option<Texts> = None;
 static mut CURRENT_LANG: Option<String> = None;
 
 // ── Public API ───────────────────────────────────────────────────────────
@@ -58,26 +66,15 @@ pub fn init() {
         return;
     }
 
-    // Load translation file
-    let path = alloc::format!("{}/{}.json", TRANSLATIONS_DIR, lang);
-    let mut map = load_translations(&path);
-    if lang == "gsw" {
-        // What has no Swiss German wording yet appears in German.
-        let german = load_translations(&alloc::format!("{}/de.json", TRANSLATIONS_DIR));
-        map = match (map, german) {
-            (Some(own), Some(mut all)) => {
-                for (key, text) in own.iter() {
-                    all.insert(key.clone(), text.clone());
-                }
-                Some(all)
-            }
-            (own, german) => own.or(german),
-        };
-    }
+    // What has no Swiss German wording yet appears in German.
+    let fallback = if lang == "gsw" { Some("de") } else { None };
+    let texts = load_catalog(&lang, fallback)
+        .map(Texts::Catalog)
+        .or_else(|| parse_translations(&lang, fallback).map(Texts::Parsed));
 
     unsafe {
         CURRENT_LANG = Some(String::from(lang.as_str()));
-        TRANSLATIONS = map;
+        TRANSLATIONS = texts;
     }
 }
 
@@ -138,13 +135,13 @@ impl Changes {
 #[inline]
 pub fn t(key: &str) -> &str {
     unsafe {
-        if let Some(ref map) = TRANSLATIONS {
-            if let Some(val) = map.get(&String::from(key)) {
-                return val.as_str();
-            }
+        match &*core::ptr::addr_of!(TRANSLATIONS) {
+            Some(Texts::Catalog(catalog)) => catalog.get(key),
+            Some(Texts::Parsed(map)) => map.get(&String::from(key)).map(String::as_str),
+            None => None,
         }
     }
-    key
+    .unwrap_or(key)
 }
 
 /// A text whose German wording is part of the program. The other languages
@@ -262,6 +259,32 @@ fn detect_language() -> String {
 
     // 3. Fallback
     String::from("en")
+}
+
+fn json_path(lang: &str) -> String {
+    alloc::format!("{}/{}.json", TRANSLATIONS_DIR, lang)
+}
+
+fn load_catalog(lang: &str, fallback: Option<&str>) -> Option<Catalog> {
+    let size = |lang: &str| {
+        let mut stat = [0u32; 7];
+        (fs::stat(&json_path(lang), &mut stat) == 0).then_some(stat[1])
+    };
+    let own = size(lang)?;
+    let other = fallback.map_or(Some(0), size)?;
+    let bytes = fs::read_to_vec(&alloc::format!("{}/{}.cat", TRANSLATIONS_DIR, lang)).ok()?;
+    Catalog::new(bytes, own, other)
+}
+
+fn parse_translations(lang: &str, fallback: Option<&str>) -> Option<HashMap<String, String>> {
+    let own = load_translations(&json_path(lang));
+    let Some(mut all) = fallback.and_then(|other| load_translations(&json_path(other))) else {
+        return own;
+    };
+    for (key, text) in own.iter().flat_map(|own| own.iter()) {
+        all.insert(key.clone(), text.clone());
+    }
+    Some(all)
 }
 
 /// Load translations from a JSON file. Returns None if the file can't be

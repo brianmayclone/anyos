@@ -71,6 +71,7 @@ pub mod env;
 // ── Platform-independent modules ─────────────────────────────────────────────
 
 pub mod args;
+pub mod catalog;
 pub mod collections;
 pub mod crypto;
 pub mod error;
