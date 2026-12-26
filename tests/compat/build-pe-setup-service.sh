@@ -25,6 +25,7 @@ for bits in 32 64; do
         QueryServiceStatus@8 StartServiceW@12 OpenProcessToken@12 CreateRestrictedToken@36 CreateProcessAsUserW@44 \
         GetNamedSecurityInfoW@32 GetSecurityInfo@32 OpenThreadToken@16 SetThreadToken@8 GetSecurityDescriptorDacl@16 SetNamedSecurityInfoW@28 DuplicateTokenEx@24 GetTokenInformation@20 ImpersonateLoggedOnUser@4 ImpersonateNamedPipeClient@4 RevertToSelf@0 ConvertStringSecurityDescriptorToSecurityDescriptorW@16
     make_import ntdll NtQueryInformationProcess@20 NtOpenKey@12 NtClose@4 RtlFormatCurrentUserKeyPath@4
+    make_import ole32 CoInitializeEx@8 CoRegisterClassObject@20 CoGetClassObject@20 CoGetCallContext@8
     make_import wtsapi32 WTSQueryUserToken@8
     make_import rpcrt4 RpcServerUseProtseqEpW@16 RpcServerListen@12 RpcBindingFromStringBindingW@8 \
         RpcBindingFree@4 RpcMgmtIsServerListening@4 \

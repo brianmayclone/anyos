@@ -84,6 +84,10 @@ typedef struct { U length; H root; const NAME *name; U flags; void *descriptor, 
 U API NtOpenKey(H *, U, const OBJECT *);
 U API NtClose(H);
 U API RtlFormatCurrentUserKeyPath(NAME *);
+U API CoInitializeEx(void *, U);
+U API CoRegisterClassObject(const void *, void *, U, U, U *);
+U API CoGetClassObject(const void *, U, void *, const void *, void **);
+U API CoGetCallContext(const void *, void **);
 U API GetNamedSecurityInfoW(const W *, U, U, void **, void **, void **, void **, void **);
 U API GetSecurityInfo(H, U, U, void **, void **, void **, void **, void **);
 int API GetTokenInformation(H, U, void *, U, U *);
@@ -551,12 +555,56 @@ static U __stdcall who_connects(void *pipe) {
     RevertToSelf();
     return result;
 }
+// The same through COM, with a second process of the service as the server.
+typedef struct { const H *vt; } OBJ;
+static const uint8_t com_class[16] = {0xb0, 0x57, 0x1e, 0x7c, 3, 0, 0x2d, 0x4b, 0x9a, 0x3f, 1, 2, 3, 4, 5, 9};
+static const uint8_t factory_id[16] = {1, [8] = 0xc0, [15] = 0x46}, unknown_id[16] = {[8] = 0xc0, [15] = 0x46};
+static const uint8_t security_id[16] = {0x3e, 1, [8] = 0xc0, [15] = 0x46};
+enum { SEEN = 0x80040200u }; // an error of the class, so the caller gets no object
+static U __stdcall com_query(OBJ *o, const uint8_t *id, OBJ **out) {
+    int factory = 1, unknown = 1;
+    for (int i = 0; i < 16; ++i) factory &= id[i] == factory_id[i], unknown &= id[i] == unknown_id[i];
+    *out = factory || unknown ? o : 0;
+    return *out ? 0 : 0x80004002u;
+}
+static U __stdcall com_count(OBJ *o) { return (void)o, 2; }
+static U __stdcall com_make(OBJ *o, void *outer, const void *id, void **out) {
+    (void)o, (void)outer, (void)id;
+    OBJ *call;
+    H token;
+    *out = 0;
+    if (CoGetCallContext(security_id, (void **)&call)) return SEEN + 3;
+    if (((U(__stdcall *)(void *))call->vt[4])(call) || !OpenThreadToken((H)-2, 8, 1, &token)) return SEEN + 4;
+    const U result = whose(token);
+    ((U(__stdcall *)(void *))call->vt[5])(call);
+    return SEEN + result;
+}
+static U __stdcall com_lock(OBJ *o, int on) { return (void)o, (void)on, 0; }
+static const H com_methods[] = {(H)com_query, (H)com_count, (H)com_count, (H)com_make, (H)com_lock};
+static void com_server(void) {
+    static OBJ object = {com_methods};
+    U cookie;
+    if (CoInitializeEx(0, 0) || CoRegisterClassObject(com_class, &object, 4, 1, &cookie)) ExitProcess(1);
+    Sleep(20000);
+    ExitProcess(0);
+}
+static U com_sees(void) {
+    OBJ *factory, *object;
+    U error = 0x80040154u;
+    if (CoInitializeEx(0, 0)) return 5;
+    for (int i = 0; i < 100 && error == 0x80040154u; ++i, Sleep(100)) error = CoGetClassObject(com_class, 4, 0, factory_id, (void **)&factory);
+    if (error) return 6;
+    return ((U(__stdcall *)(void *, void *, const void *, void **))factory->vt[3])(factory, 0, unknown_id, (void **)&object) - SEEN;
+}
 static U asks(U uid);
 static U __stdcall names_later(void *token) {
     H now;
     U code = 0;
     const H pipe = CreateNamedPipeW(WHO_PIPE, 3, 0, 1, 0, 0, 0, 0);
     const H server = CreateThread(0, 0, who_connects, (void *)pipe, 0, 0);
+    static W com[] = L"service.exe com";
+    H own;
+    if (!OpenProcessToken((H)-1, 0xf01ff, &own) || !starts(own, com)) return later = 9;
     Sleep(1000); // the call is over
     if (!SetThreadToken(0, (H)token)) return later = 2;
     if (!OpenThreadToken((H)-2, 8, 1, &now) || token_user(now)) return later = 3;
@@ -564,6 +612,9 @@ static U __stdcall names_later(void *token) {
     if (asks(WHO) != 1) return later = 6;
     if (CreateFileW(WHO_PIPE, READS | WRITES, 0, 0, 3, 0, 0) == (H)NONE) return later = 7;
     if (WaitForSingleObject(server, 20000) || !GetExitCodeThread(server, &code) || code != 1) return later = 8;
+    if (com_sees() != 1) return later = 10;
+    // Programs of anyOS see the owner of this file, `ls -l` shows the account.
+    if (!opens(L"C:\\Windows\\Temp\\wxe-setup-named", WRITES, 2)) return later = 11;
     return later = RevertToSelf() && !stores(0) ? 1 : 5;
 }
 static U starts_later(void) {
@@ -766,7 +817,7 @@ static U ends(H service, int looks) {
             if (asks(LENDS | GetCurrentProcessId()) != 1) result = 18;
             // No other call of root meanwhile, it could help.
             const U started = asks(LATER);
-            Sleep(4000);
+            Sleep(started == 1 && sizeof(H) == 8 ? 9000 : 4000);
             const U was = asks(WAS_LATER);
             if (started != 1 || was != 1) result = 250 + was;
             for (U i = 0; i < 8; ++i)
@@ -923,6 +974,7 @@ void mainCRTStartup(void) {
         Sleep(60000);
         ExitProcess(0);
     }
+    if (called(L"com")) com_server();
     if (called(L"task")) ExitProcess(!opens(L"C:\\Windows\\Temp\\wxe-setup-task", WRITES, 2));
     const W *end = GetCommandLineW();
     while (*end) ++end;
