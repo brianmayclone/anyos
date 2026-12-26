@@ -87,7 +87,7 @@ The translator, `libs/liba64`, is shared with AXE
 
 ## Metal
 
-In progress, so programs see no Metal device yet. For tests, `MXE_METAL=1` shows it to one program.
+In progress. Programs see a Metal device only with `MXE_METAL=1`.
 Metal is mapped to Vulkan, so the graphics driver of anyOS does the work. MXE never
 runs shaders as processor code by itself.
 
@@ -99,8 +99,9 @@ runs shaders as processor code by itself.
 | Compiled shaders to SPIR-V | [`metal/air.cpp`](../../system/mxe/metal/air.cpp) |
 | Shaders as text to compiled ones | [`msl`](../../system/mxe/msl) |
 
-Missing: depth, cube and multisample textures, function constants, tessellation,
-heaps, argument encoders and `MTKView`.
+Missing: tessellation, argument encoders, indirect command buffers, texture buffers,
+function constants in compiled libraries, tile functions for targets with several
+samples, and `MetalPerformanceShaders`.
 
 MXE knows Vulkan only, no card and no maker. Which card does the work is decided
 by anyOS behind that interface.
@@ -108,7 +109,7 @@ by anyOS behind that interface.
 | Way | State |
 |---|---|
 | [Graphics interface of anyOS](../graphics-api.md) with Mesa's Venus, for all cards | Planned for MXE. It serves virtual machines today, real cards are planned there. |
-| Lavapipe on the processor, if there is nothing else | [Used by AXE](../axe/graphics.md), first step in MXE |
+| Lavapipe on the processor, if there is nothing else | Works in MXE, also [used by AXE](../axe/graphics.md) |
 
 - Compiled shaders (`.metallib`) hold LLVM bitcode. The LLVM in `mxe-host` reads
   it, and a translator of MXE writes SPIR-V for Vulkan.
@@ -123,6 +124,21 @@ by anyOS behind that interface.
 - One function hands a finished picture to the compositor: picture, size, distance of
   the lines, format, and when the buffer is free again. Today the processor copies each
   picture once, since the compositor cannot show a buffer of the card yet.
+
+Without a graphics card the threads of Lavapipe run at a lower priority than the
+program, so its sound goes first.
+
+## Films
+
+VideoToolbox decodes H.264, HEVC and ProRes with FFmpeg and encodes H.264 with
+[OpenH264](../../third_party/openh264) and ProRes with FFmpeg. Both are built into
+`mxe-host` from [`system/mxe/video`](../../system/mxe/video), under the LGPL and the BSD licence.
+A decoded picture becomes a Metal texture without a copy. There is no encoder for HEVC.
+
+## Linear algebra
+
+BLAS and LAPACK in Accelerate come from [CLAPACK](../../third_party/clapack),
+unchanged and with a small Fortran runtime of MXE.
 
 ## Alternatives and licences
 

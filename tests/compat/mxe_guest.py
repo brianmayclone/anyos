@@ -19,7 +19,7 @@ NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
          "values", "editor", "panel", "layout", "arrange", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
-         "share", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "watch", "events", "ports", "zones", "surfaces", "places", "libs")
+         "share", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "watch", "events", "ports", "zones", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
 
 # Shell commands for programs that --program may supply, and their output.
@@ -66,6 +66,7 @@ def main():
     cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
     cli.add_argument("--tests", type=Path, required=True, help="output directory of tests/mxe/build.sh")
     cli.add_argument("--root", type=Path, help="libraries built by system/mxe/libraries.py: also run the C++, Objective-C, libdispatch, Foundation and signal tests")
+    cli.add_argument("--metal-library", type=Path, help="compiled shaders, see tests/mxe/metal/library.py: also run the test of Metal")
     cli.add_argument("--base", type=Path, default=ROOT / "current", help="published LXE baseline")
     cli.add_argument("--program", action="append", default=[], metavar="NAME=FILE")
     cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
@@ -88,6 +89,8 @@ def main():
         # Linux programs do not see the fonts of anyOS.
         files += [(font, f"{GUEST}/fonts/{font.name}") for font in sorted((Path(__file__).resolve().parents[2] / "sysroot/System/fonts").glob("[ij]*.ttf"))]
         files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", *TESTS)]
+        if args.metal_library:
+            files += [((args.tests / "metal").resolve(strict=True), f"{GUEST}/metal"), (args.metal_library.resolve(strict=True), f"{GUEST}/test.metallib")]
     if args.command:
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
@@ -138,6 +141,8 @@ def main():
                    ("mac more | grep -i -e checks -e fail", "more: 122 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
+        if args.metal_library:
+            checks.append(("MXE_METAL=1 mac metal /opt/mxe/test.metallib | grep -i -e checks -e fail", "metal: 124 checks, 0 failures"))
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
     script = args.output / "run.sh"

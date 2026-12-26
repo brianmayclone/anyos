@@ -28,8 +28,8 @@ static Device *start() {
   // Without a graphics card, threads of the driver do the work. They get what
   // the program leaves, or its sound has gaps. They take over the priority of
   // this thread, which is lowered only if it may go up again.
-  bool behind = !setpriority(PRIO_PROCESS, 0, -20) && !setpriority(PRIO_PROCESS, 0, 0);
-  VkResult made = CreateDevice(d->physical, &c, nullptr, &d->device); if (behind) setpriority(PRIO_PROCESS, 0, -20);
+  bool behind = !setpriority(PRIO_PROCESS, 0, -1) && !setpriority(PRIO_PROCESS, 0, 1);
+  VkResult made = CreateDevice(d->physical, &c, nullptr, &d->device); if (behind) setpriority(PRIO_PROCESS, 0, 0);
   if (made) { delete d; return nullptr; } GetDeviceQueue(d->device, f, 0, &d->queue);
 #define F(n) if (!(d->n = reinterpret_cast<PFN_vk##n>(get("vk" #n)))) { delete d; return nullptr; }
   MXE_VULKAN(F)

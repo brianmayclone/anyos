@@ -32,7 +32,9 @@ tracked in issue #2224.
 | OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | also in layers (`CAOpenGLLayer`); drawn by the processor with Mesa's llvmpipe, OpenGL 4.x core and 2.1; the test program passes in the guest on both processors; not on the graphics card |
 | Drag and drop with the desktop | files and text into and out of the views of a program; the test passes in the guest |
 | Printing (`NSPrintOperation`, PDF from views, print dialog; the `PM` functions, which programs with Qt use) | the test prints two copies on a test printer and saves a PDF file in the guest, DB Browser for SQLite prints a table; only what was confirmed in the dialog reaches the printer; views that a program adds to the dialog are not shown; not tried with a real printer |
-| Metal | missing |
+| Metal | on Vulkan, for now with the processor; the Metal test passes on the host with Intel and ARM64 code; in progress, so programs see a device only with `MXE_METAL=1`, see [architecture](architecture.md#metal) |
+| Films (VideoToolbox, CoreMedia, CoreVideo) | H.264, HEVC and ProRes are decoded, H.264 and ProRes encoded; the tests pass on the host, and DaVinci Resolve exports H.264 in the guest; no encoder for HEVC |
+| Accelerate | arrays, Fourier transforms, filters, BLAS and LAPACK; the tests pass on the host; no sparse matrices |
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
