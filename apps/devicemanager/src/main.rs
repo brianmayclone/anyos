@@ -19,9 +19,6 @@ use ui::Widget;
 
 anyos_std::entry!(main);
 
-fn de() -> bool {
-    matches!(i18n::lang(), "de" | "gsw")
-}
 fn t(en: &'static str, german: &'static str) -> &'static str {
     i18n::either(en, german)
 }

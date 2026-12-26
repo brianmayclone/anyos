@@ -239,17 +239,19 @@ pub fn usb([major, sub, protocol]: [u8; 3]) -> Class {
 }
 
 /// A Bluetooth adapter has one interface for data and more for voice. All carry
-/// the name of the device, which often is only "Bluetooth".
-pub fn usb_name(name: String, class: [u8; 3], interface: u8, german: bool) -> String {
+/// the name of the device, which often is only "Bluetooth". `texts` are the
+/// words for an adapter and for voice in the language of the user.
+pub fn usb_name(name: String, class: [u8; 3], interface: u8, texts: [&str; 2]) -> String {
     if usb(class) != Class::Bluetooth {
         return name;
     }
     let mut name = match name.trim() {
-        "" | "Bluetooth" => String::from(if german { "Bluetooth-Adapter" } else { "Bluetooth adapter" }),
+        "" | "Bluetooth" => String::from(texts[0]),
         _ => name,
     };
     if interface > 0 {
-        name.push_str(if german { " · Sprache" } else { " · Voice" });
+        name.push_str(" · ");
+        name.push_str(texts[1]);
     }
     name
 }
