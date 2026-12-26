@@ -1,5 +1,6 @@
 // Metal as a program uses it: metal LIBRARY. The shaders are in metal/shaders.ll.
 #import <Foundation/Foundation.h>
+#include <dlfcn.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <sys/mman.h>
@@ -296,9 +297,21 @@ static void passes(id<Metal> d, id<Metal> queue) {
   for (int i = 0; i < 5000; i++) { int at = i % 100, other = at / 32 * 32 + 31 - at % 32; float far = other + 7 - (other > 99); bool same = a[i * 4] == at + 7.25f && a[i * 4 + 1] == .5f && a[i * 4 + 2] == .75f && b[i] == far * 2 + at + 7; if (!same && bad < 0) bad = i; right &= same; }
   check(right, "a kernel changes what was drawn"); if (!right) printf("at %d: %g %g %g, %g\n", bad, a[bad * 4], a[bad * 4 + 1], a[bad * 4 + 2], b[bad]); check(*(uint32_t *)[count contents] == 4 * 2 * 1024, "threads of all tiles");
 }
+@protocol Card - (uint64_t)registryID; @end
 int main(int argc, char **argv) {
   @autoreleasepool {
-    id<Metal, NSObject> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]); check([d supportsFamily:1001], "family"); NSError *e = nil;
+    id<Metal, NSObject> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]); 
+#ifdef __aarch64__
+    check([d supportsFamily:1001], "family");
+#else
+    check(![d supportsFamily:1001] && [d supportsFamily:2002], "family");
+#endif
+    // Programs look the device up in the registry of IOKit, to learn whose it is
+    {
+      void *io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY); CFMutableDictionaryRef (*matching)(uint64_t) = dlsym(io, "IORegistryEntryIDMatching"); mach_port_t (*find)(mach_port_t, CFDictionaryRef) = dlsym(io, "IOServiceGetMatchingService"); CFTypeRef (*property)(mach_port_t, const char *, CFStringRef, CFAllocatorRef, uint32_t) = dlsym(io, "IORegistryEntrySearchCFProperty");
+      mach_port_t entry = matching && find ? find(0, matching([(id<Card>)d registryID])) : 0; check(entry, "device in the registry"); NSData *maker = entry && property ? (__bridge_transfer NSData *)property(entry, "IOService", CFSTR("vendor-id"), NULL, 3) : nil; check([maker length] == 4, "its maker"); if ([maker length] == 4) printf("maker %x\n", *(const uint32_t *)[maker bytes]);
+    }
+     NSError *e = nil;
     id<Metal> l = [d newLibraryWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&e]; check(l && [[l functionNames] count] == 5, "library"); id f = [l newFunctionWithName:@"plain"]; check([(id<Metal>)f functionType] == 2, "fragment function"); check(![l newFunctionWithName:@"none"], "unknown function");
     dispatch_data_t junk = dispatch_data_create("MTLBxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", 100, NULL, NULL); check(![d newLibraryWithData:junk error:&e] && e, "broken library");
     MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:80 width:64 height:48 mipmapped:YES]; check(t.mipmapLevelCount == 7, "mipmaps"); t.mipmapLevelCount = 1; t.usage = 5; id<Metal> tex = [d newTextureWithDescriptor:t];

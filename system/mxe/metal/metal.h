@@ -7,7 +7,7 @@
 
 enum MXEMetalCall {
   MXE_METAL_OPEN,          /* () -> 1 if there is a device */
-  MXE_METAL_NAME,          /* (text, bytes) */
+  MXE_METAL_NAME,          /* (text, bytes, two uint32_t or 0): name, numbers of the maker and of the card */
   MXE_METAL_BUFFER,        /* (MXEMetalBuffer *) -> object */
   MXE_METAL_TEXTURE,       /* (const MXEMetalTexture *) -> object */
   MXE_METAL_INSIDE,        /* (buffer, const MXEMetalTexture *, offset, bytes per row) -> texture that lies in the buffer */

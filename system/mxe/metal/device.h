@@ -23,7 +23,7 @@ namespace metal {
   F(CmdSetCullMode) F(CmdSetFrontFace) F(CmdSetPrimitiveTopology) F(CmdSetPrimitiveRestartEnable) F(CmdSetDepthTestEnable) F(CmdSetDepthWriteEnable) F(CmdSetDepthCompareOp) F(CmdSetStencilTestEnable) F(CmdSetStencilOp) F(CmdSetDepthBiasEnable)
 
 struct Device {
-  PFN_vkVoidFunction (*driver)(VkInstance, const char *); VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; uint32_t family; char name[256];
+  PFN_vkVoidFunction (*driver)(VkInstance, const char *); VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; uint32_t family; char name[256]; uint32_t vendor, model;
   VkPhysicalDeviceMemoryProperties memory;
   bool fetch, ordered;  // VK_KHR_dynamic_rendering_local_read: functions read the target they write to; VK_EXT_rasterization_order_attachment_access: one after the other without a barrier
   bool card;    // a graphics card with an arrangement of its own for pictures

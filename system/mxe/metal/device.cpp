@@ -15,7 +15,7 @@ static Device *start(decltype(Device::driver) driver) {
   if (CreateInstance(&in, nullptr, &d->instance)) { delete d; return nullptr; }
   I(EnumeratePhysicalDevices) I(GetPhysicalDeviceFeatures2) I(GetPhysicalDeviceProperties) I(GetPhysicalDeviceMemoryProperties) I(GetPhysicalDeviceQueueFamilyProperties) I(CreateDevice) I(GetDeviceQueue) I(EnumerateDeviceExtensionProperties)
   uint32_t n = 1; if (EnumeratePhysicalDevices(d->instance, &n, &d->physical) < 0 || !n) { delete d; return nullptr; }
-  VkPhysicalDeviceProperties p; GetPhysicalDeviceProperties(d->physical, &p); strncpy(d->name, p.deviceName, sizeof d->name - 1); GetPhysicalDeviceMemoryProperties(d->physical, &d->memory);
+  VkPhysicalDeviceProperties p; GetPhysicalDeviceProperties(d->physical, &p); strncpy(d->name, p.deviceName, sizeof d->name - 1); d->vendor = p.vendorID; d->model = p.deviceID; GetPhysicalDeviceMemoryProperties(d->physical, &d->memory);
   VkQueueFamilyProperties families[16]; n = 16; GetPhysicalDeviceQueueFamilyProperties(d->physical, &n, families); uint32_t f = 0; while (f < n && (families[f].queueFlags & 3) != 3) f++; if (p.apiVersion < VK_API_VERSION_1_3 || f == n) { delete d; return nullptr; } d->family = f;
   // Shaders of Metal follow addresses, so a device without them is of no use.
   VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES}; VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13}; VkPhysicalDeviceVulkan11Features v11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12}; VkPhysicalDeviceFeatures2 all{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};

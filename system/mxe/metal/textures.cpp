@@ -155,7 +155,7 @@ extern "C" uint64_t mxe_metal(uint64_t call, uint64_t a, uint64_t b, uint64_t c,
     case MXE_METAL_OPEN: return !d->lost;
     case MXE_METAL_COMPILE: mxe_msl_compile(reinterpret_cast<const MXESource *>(a), reinterpret_cast<MXECompiled *>(b)); return 1;
     case MXE_METAL_COMPILED_FREE: mxe_msl_free(reinterpret_cast<MXECompiled *>(a)); return 1;
-    case MXE_METAL_NAME: if (b) { strncpy(reinterpret_cast<char *>(a), d->name, b - 1); reinterpret_cast<char *>(a)[b - 1] = 0; } return 1;
+    case MXE_METAL_NAME: if (c) { auto n = reinterpret_cast<uint32_t *>(c); n[0] = d->vendor; n[1] = d->model; } if (b) { strncpy(reinterpret_cast<char *>(a), d->name, b - 1); reinterpret_cast<char *>(a)[b - 1] = 0; } return 1;
     case MXE_METAL_BUFFER: { auto *m = reinterpret_cast<MXEMetalBuffer *>(a); Buffer *x = buffer(m->bytes, m->contents); if (x) { m->contents = x->contents; m->address = x->address; } return uint64_t(x); }
     case MXE_METAL_TEXTURE: return uint64_t(texture(*reinterpret_cast<const MXEMetalTexture *>(a)));
     case MXE_METAL_INSIDE: { auto *x = of<Buffer>(a, Kind::Buffer); return x ? uint64_t(inside(x, *reinterpret_cast<const MXEMetalTexture *>(b), c, e)) : 0; }
