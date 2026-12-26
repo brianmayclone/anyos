@@ -598,6 +598,25 @@ pub(crate) fn map_thread_storage(size: u64, high: bool) -> u64 {
     sys_mmap_impl(size, high, crate::memory::virtual_mem::page_nx_flag())
 }
 
+/// The same for a stack. Its pages appear on first use.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn map_thread_stack(size: u64, high: bool) -> u64 {
+    use crate::memory::vma;
+    let Some(size) = size.checked_add(4095).map(|end| end & !4095).filter(|&size| size != 0) else {
+        return u64::MAX;
+    };
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return u64::MAX };
+    let base = if high {
+        vma::alloc_region64(pd, size)
+    } else {
+        u32::try_from(size).ok().and_then(|size| vma::alloc_region(pd, size)).map(u64::from)
+    };
+    let Some(base) = base else { return u64::MAX };
+    // Readable and writable, never executable
+    vma::edit_maps(pd, |maps| maps.insert(base, size, 3, false, 0, None));
+    base
+}
+
 /// sys_munmap_u64 - Unmap pages mapped via sys_mmap_u64 (high-VA region).
 pub fn sys_munmap_u64(addr: u64, size: u64) -> u64 {
     sys_munmap_impl(addr, size, true)

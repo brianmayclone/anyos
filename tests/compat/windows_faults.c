@@ -202,6 +202,17 @@ static U faults(void) {
         : "=&r"(back), "=m"(next.ip), "=m"(next.sp) : : "ecx", "memory", "cc");
 #endif
     CHECK(next.code == 0xc0000005 && !next.address && !next.params[1] && (!next.params[0] || next.params[0] == 8));
+    // A page of the stack that nothing has touched yet must not run either.
+    P unused = ((P)&back - 0x9000) & ~(P)4095;
+    expect(0);
+#ifdef _M_X64
+    __asm__ volatile("leaq 1f(%%rip), %0; movq %0, %1; movq %%rsp, %2; call *%%rcx; 1:"
+        : "=&r"(back), "=m"(next.ip), "=m"(next.sp) : "c"(unused) : "memory", "cc");
+#else
+    __asm__ volatile("movl $1f, %0; movl %0, %1; movl %%esp, %2; call *%%ecx; 1:"
+        : "=&r"(back), "=m"(next.ip), "=m"(next.sp) : "c"(unused) : "memory", "cc");
+#endif
+    CHECK(next.code == 0xc0000005 && (P)next.address == unused && next.params[1] == unused && next.params[0] == 8);
     next.armed = 0;
     return 0;
 }

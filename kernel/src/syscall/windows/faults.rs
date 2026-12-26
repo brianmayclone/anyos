@@ -22,6 +22,12 @@ pub(crate) const fn initial_guard(low: u64) -> u64 {
     low + RESERVE
 }
 
+/// Take away all access. The page must exist for that: the first access to one
+/// that is still missing would add it, with access.
+pub(super) fn close_page(page: u64) -> bool {
+    helpers::is_user_range_writable(page, 8) && vm::protect_user_pages(page, page + PAGE_SIZE, 0)
+}
+
 pub(super) struct StackGuard {
     teb: u64,
     low: u64,
@@ -67,7 +73,7 @@ impl StackGuard {
         }
         let old = self.page();
         if old != page {
-            if !vm::protect_user_pages(page, page + PAGE_SIZE, 0) {
+            if !close_page(page) {
                 return false;
             }
             self.page.store(page, Ordering::Release);

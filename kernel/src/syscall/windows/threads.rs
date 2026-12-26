@@ -236,9 +236,7 @@ fn publish_plugin(pd: u64, module: ThreadModule, main32: Option<u64>) -> Result<
 /// Neither the page below a stack nor its guard page may be touched. An
 /// unmapped page would not do: demand paging fills it again.
 fn protect_stack(lower: u64, guard: u64) -> bool {
-    [lower - PAGE_SIZE, guard]
-        .iter()
-        .all(|&page| crate::memory::virtual_mem::protect_user_pages(page, page + PAGE_SIZE, 0))
+    [lower - PAGE_SIZE, guard].iter().all(|&page| faults::close_page(page))
 }
 
 impl Storage {
@@ -404,7 +402,7 @@ fn try_create(regs: &SyscallRegs) -> Option<u64> {
             .clone()
     };
     // A nonzero reservation replaces the default stack size and rounds
-    // to the Windows allocation granularity. WXE maps this range eagerly.
+    // to the Windows allocation granularity. Pages appear on first use.
     let stack = if flags & STACK_SIZE_PARAM_IS_A_RESERVATION != 0 && regs.rdx != 0 {
         align_up(regs.rdx, 64 * 1024)
     } else {
@@ -417,7 +415,7 @@ fn try_create(regs: &SyscallRegs) -> Option<u64> {
         data += align_up(m.size, 16) + m.calls.len() as u64 * 16;
     }
     let size = align_up(data, PAGE_SIZE) + stack;
-    let start = handlers::map_thread_storage(size, !compat);
+    let start = handlers::map_thread_stack(size, !compat);
     if start == u64::MAX || start == 0 {
         return None;
     }
