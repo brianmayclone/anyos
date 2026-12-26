@@ -3524,6 +3524,8 @@ pub extern "C" fn anyui_texteditor_set_option(id: ControlId, option: u32, value:
     match option {
         0 => te.indents_with_tabs = [None, Some(false), Some(true)].get(value as usize).copied().flatten(),
         1 => te.show_blanks = value != 0,
+        // The text only moves when something changes.
+        2 if te.wraps == (value != 0) => return,
         2 => {
             te.wraps = value != 0;
             te.ensure_line_visible(te.cursor_row as u32);
