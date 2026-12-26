@@ -116,7 +116,8 @@ static RPC: Spinlock<Bus> = Spinlock::new(Bus {
 impl Bus {
     fn next_id(&mut self) -> u32 {
         loop {
-            self.sequence = self.sequence.wrapping_add(1).max(1);
+            // 0 stands for no call and u32::MAX for one that does not exist.
+            self.sequence = (self.sequence.wrapping_add(1) % u32::MAX).max(1);
             if !self
                 .calls
                 .iter()

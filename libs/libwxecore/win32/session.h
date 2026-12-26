@@ -209,15 +209,17 @@ DuplicateTokenEx(uintptr_t handle, u32 access, const void *attributes, u32 level
 // account can also act as another user, and the kernel then checks that
 // user's rights. Any other program fails, as on Windows without the
 // impersonate privilege.
-static int impersonate(const Token *token, u32 level) {
+// `call` is the RPC call that may lend its rights, 0 for any of that user.
+static int impersonate(const Token *token, u32 level, u32 call) {
     u32 own;
     if (!process_identity(&own))
         return error(5);
 #ifdef _M_IX86
+    (void)call;
     if (own != token->principal) return error(5);
 #else
     if (own != token->principal) {
-        const uint64_t result = WxeRestrict(RUN_AS_USER, token->principal | (uint64_t)wxe_rpc_call_number() << 32, token->limits | (uint64_t)level << ACTING_SHIFT);
+        const uint64_t result = WxeRestrict(RUN_AS_USER, token->principal | (uint64_t)call << 32, token->limits | (uint64_t)level << ACTING_SHIFT);
         if (result == 2 && !token->principal) {
             *thread_level() = NAMES_ROOT | 1;
             return 1;
@@ -235,7 +237,9 @@ static int impersonate(const Token *token, u32 level) {
 }
 int wxe_impersonate_caller(u32 principal, uint64_t limits, u32 level) {
     const Token token = {.principal = principal, .limits = limits, .session = own_session()};
-    return impersonate(&token, level);
+    // The client of a pipe made no RPC call. One that is open by chance must
+    // not decide whether this works, so name one that does not exist.
+    return impersonate(&token, level, ~0u);
 }
 int WIN(ImpersonateLoggedOnUser, 4) ImpersonateLoggedOnUser(uintptr_t handle) {
     Token token;
@@ -244,7 +248,7 @@ int WIN(ImpersonateLoggedOnUser, 4) ImpersonateLoggedOnUser(uintptr_t handle) {
     u32 need = token.type == 1 ? 10 : 12;
     if ((token.rights & need) != need)
         return error(5);
-    return impersonate(&token, token.type == 1 ? 2 : token.level);
+    return impersonate(&token, token.type == 1 ? 2 : token.level, wxe_rpc_call_number());
 }
 int WIN(SetThreadToken, 8) SetThreadToken(const uintptr_t *thread, uintptr_t handle) {
 #ifndef _M_IX86
@@ -260,5 +264,5 @@ int WIN(SetThreadToken, 8) SetThreadToken(const uintptr_t *thread, uintptr_t han
         return error(1349); // ERROR_BAD_TOKEN_TYPE
     if (!(token.rights & 4))
         return error(5);
-    return impersonate(&token, token.level);
+    return impersonate(&token, token.level, wxe_rpc_call_number());
 }
