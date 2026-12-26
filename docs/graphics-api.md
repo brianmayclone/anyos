@@ -242,6 +242,23 @@ as long, and Vulkan was faster in each round that was recorded. At most 42 of 48
 differed by more than 15 of 255 steps. This is one simple scene without textures and shadows.
 Forger and other programs still use libgl. Real cards are not tested.
 
+With a third number the program first replaces a vertex buffer of so many KiB in each
+picture, as for things that move: `vulkanwindow 3 100 3072`. Vulkan writes into memory that
+stays mapped, libgl calls `glBufferData`. One start with the virtual card, median of each round:
+
+| Buffer | Vulkan | libgl |
+|---|---|---|
+| 0.5 MiB | 2.1 to 5.6 ms | 6.2 to 18.9 ms |
+| 3 MiB | 1.6 to 2.2 ms | 7.5 to 14.2 ms |
+| 6 MiB | 1.7 to 1.9 ms | 14.9 to 18.7 ms |
+
+The buffer is not what makes libgl slow here. Timed alone, `glBufferData` with 3 MiB took
+0.2 to 0.3 ms and the draw call that sends it to the card 0.7 to 1.0 ms (medians, best tenth
+0.5 to 0.6 ms). The rest of a picture, mostly drawing and reading it back, took 2.2 to 3.4 ms.
+The totals in the table are higher, for a reason that is not known yet. A driver that kept
+three buffers in turn and sent them as memory transfers instead of commands was not faster
+in four alternating pairs, so it was dropped.
+
 ## Speed and fallback
 
 Both are requirements, not extras.

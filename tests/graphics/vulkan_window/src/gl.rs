@@ -1,5 +1,5 @@
 //! The scene through libgl, today's way of native programs.
-use crate::scene::{Matrix, VERTEX_FLOATS};
+use crate::scene::{Matrix, DRAWN, VERTEX_FLOATS};
 use anyos_std::println;
 use libgl_client as gl;
 
@@ -48,10 +48,14 @@ impl Gl {
             gl::vertex_attrib_pointer(slot, 3, gl::GL_FLOAT, false, 4 * VERTEX_FLOATS as i32, at);
         }
         println!("WINDOW gl uses the {}", if gl::get_hw_backend() { "card" } else { "processor" });
-        Some(Self { all: gl::get_uniform_location(program, "all"), count: (vertices.len() / VERTEX_FLOATS) as i32, size })
+        Some(Self { all: gl::get_uniform_location(program, "all"), count: DRAWN as i32, size })
     }
 
-    pub fn draw(&self, all: &Matrix) -> bool {
+    /// With `moved` the whole buffer gets new contents first.
+    pub fn draw(&self, all: &Matrix, moved: Option<&[f32]>) -> bool {
+        if let Some(vertices) = moved {
+            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, vertices, gl::GL_STATIC_DRAW);
+        }
         gl::clear_color(0.1, 0.12, 0.15, 1.0);
         gl::clear(gl::GL_COLOR_BUFFER_BIT | gl::GL_DEPTH_BUFFER_BIT);
         gl::uniform_matrix4fv(self.all, false, all);

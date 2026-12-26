@@ -1,5 +1,5 @@
 //! The scene through Vulkan with an ordinary swapchain.
-use crate::scene::{Matrix, VERTEX_FLOATS};
+use crate::scene::{Matrix, DRAWN, VERTEX_FLOATS};
 use anyos_std::{println, vec, Vec};
 use ash::{ext, khr, vk};
 use core::ffi::c_void;
@@ -24,8 +24,8 @@ pub struct Vulkan {
     pass: vk::RenderPass,
     layout: vk::PipelineLayout,
     pipeline: vk::Pipeline,
-    vertices: vk::Buffer,
-    count: u32,
+    /// One for each picture under way, mapped for ever.
+    vertices: [(vk::Buffer, *mut f32); PICTURES],
     size: vk::Extent2D,
     pictures: Vec<Picture>,
     lists: Vec<vk::CommandBuffer>,
@@ -83,13 +83,16 @@ impl Vulkan {
         };
 
         let bytes = core::mem::size_of_val(corners);
-        let vertices = device.create_buffer(
-            &vk::BufferCreateInfo::default().size(bytes as u64).usage(vk::BufferUsageFlags::VERTEX_BUFFER), None)?;
-        let place = memory(device.get_buffer_memory_requirements(vertices),
-            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)?;
-        device.bind_buffer_memory(vertices, place, 0)?;
-        let at = device.map_memory(place, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())?;
-        core::ptr::copy_nonoverlapping(corners.as_ptr().cast::<u8>(), at.cast::<u8>(), bytes);
+        let mut vertices = [(vk::Buffer::null(), core::ptr::null_mut()); PICTURES];
+        for (buffer, at) in &mut vertices {
+            *buffer = device.create_buffer(
+                &vk::BufferCreateInfo::default().size(bytes as u64).usage(vk::BufferUsageFlags::VERTEX_BUFFER), None)?;
+            let place = memory(device.get_buffer_memory_requirements(*buffer),
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)?;
+            device.bind_buffer_memory(*buffer, place, 0)?;
+            *at = device.map_memory(place, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())?.cast::<f32>();
+            core::ptr::copy_nonoverlapping(corners.as_ptr(), *at, corners.len());
+        }
 
         let depth = device.create_image(&vk::ImageCreateInfo::default().image_type(vk::ImageType::TYPE_2D).format(DEPTH)
             .extent(size.into()).mip_levels(1).array_layers(1).samples(vk::SampleCountFlags::TYPE_1)
@@ -174,25 +177,31 @@ impl Vulkan {
             taken[i] = device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None)?;
             done[i] = device.create_fence(&vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED), None)?;
         }
-        Ok(Self { chains, surfaces, surface, chain, queue, pass, layout, pipeline, vertices, count: (corners.len() / VERTEX_FLOATS) as u32,
+        Ok(Self { chains, surfaces, surface, chain, queue, pass, layout, pipeline, vertices,
             size, pictures, lists, taken, drawn, done, turn: 0, instance, device })
     }
 
-    /// `all` as for OpenGL, whose depth goes from -1 to 1.
-    pub fn draw(&mut self, all: &Matrix) -> Result<()> {
+    /// `all` as for OpenGL, whose depth goes from -1 to 1. With `moved` the whole
+    /// buffer gets new contents first.
+    pub fn draw(&mut self, all: &Matrix, moved: Option<&[f32]>) -> Result<()> {
         let mut all = *all;
         for column in all.chunks_exact_mut(4) {
             column[2] = (column[2] + column[3]) * 0.5;
         }
-        unsafe { self.commands(&all) }
+        unsafe { self.commands(&all, moved) }
     }
 
-    unsafe fn commands(&mut self, all: &Matrix) -> Result<()> {
+    unsafe fn commands(&mut self, all: &Matrix, moved: Option<&[f32]>) -> Result<()> {
         let (d, turn) = (&self.device, self.turn);
         self.turn = (turn + 1) % PICTURES;
         d.wait_for_fences(&[self.done[turn]], true, u64::MAX)?;
         let (index, _) = self.chains.acquire_next_image(self.chain, u64::MAX, self.taken[turn], vk::Fence::null())?;
         d.reset_fences(&[self.done[turn]])?;
+        // The fence says that nothing reads this one any more.
+        let (buffer, at) = self.vertices[turn];
+        if let Some(vertices) = moved {
+            core::ptr::copy_nonoverlapping(vertices.as_ptr(), at, vertices.len());
+        }
         let list = self.lists[turn];
         d.begin_command_buffer(list, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))?;
         let empty = [vk::ClearValue { color: vk::ClearColorValue { float32: [0.1, 0.12, 0.15, 1.0] } },
@@ -201,10 +210,10 @@ impl Vulkan {
             .framebuffer(self.pictures[index as usize].frame).clear_values(&empty)
             .render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent: self.size }), vk::SubpassContents::INLINE);
         d.cmd_bind_pipeline(list, vk::PipelineBindPoint::GRAPHICS, self.pipeline);
-        d.cmd_bind_vertex_buffers(list, 0, &[self.vertices], &[0]);
+        d.cmd_bind_vertex_buffers(list, 0, &[buffer], &[0]);
         let bytes = core::slice::from_raw_parts(all.as_ptr().cast::<u8>(), 64);
         d.cmd_push_constants(list, self.layout, vk::ShaderStageFlags::VERTEX, 0, bytes);
-        d.cmd_draw(list, self.count, 1, 0, 0);
+        d.cmd_draw(list, DRAWN as u32, 1, 0, 0);
         d.cmd_end_render_pass(list);
         d.end_command_buffer(list)?;
         let (taken, drawn) = ([self.taken[turn]], [self.drawn[index as usize]]);

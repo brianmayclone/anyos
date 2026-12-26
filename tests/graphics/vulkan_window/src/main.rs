@@ -1,6 +1,7 @@
 //! One scene in one window, in turn through Vulkan and through libgl, the way
 //! of native programs so far. Prints how long a picture takes until the canvas
-//! has it. `vulkanwindow [ROUNDS [PICTURES]]`, see docs/graphics-api.md.
+//! has it. `vulkanwindow [ROUNDS [PICTURES [KIB]]]`, see docs/graphics-api.md. With KIB
+//! every picture first replaces a vertex buffer of that size, as for things that move.
 #![no_std]
 #![no_main]
 
@@ -59,12 +60,17 @@ fn clock() -> u64 {
 }
 
 /// Microseconds per picture, sorted.
-fn measure(first: u32, pictures: u32, size: (u32, u32), mut draw: impl FnMut(&scene::Matrix) -> bool) -> Option<Vec<u32>> {
+fn measure(first: u32, pictures: u32, size: (u32, u32), mut moving: Option<&mut Vec<f32>>,
+    mut draw: impl FnMut(&scene::Matrix, Option<&[f32]>) -> bool) -> Option<Vec<u32>> {
     let mut took = Vec::new();
     for picture in first..first + pictures {
         let all = scene::view(picture, size);
+        if let Some(vertices) = &mut moving {
+            scene::step(vertices, picture);
+        }
+        let moved = moving.as_ref().map(|vertices| vertices.as_slice());
         let start = clock();
-        if !draw(&all) {
+        if !draw(&all, moved) {
             println!("WINDOW FAIL at picture {}", picture);
             return None;
         }
@@ -108,7 +114,8 @@ fn same(a: &[u32], b: &[u32], (w, h): (u32, u32)) -> bool {
 fn main() {
     let mut buffer = [0u8; 256];
     let mut numbers = process::args(&mut buffer).split_ascii_whitespace().filter_map(|n| n.parse::<u32>().ok());
-    let (rounds, pictures) = (numbers.next().unwrap_or(4), numbers.next().unwrap_or(200));
+    let (rounds, pictures) = (numbers.next().unwrap_or(4), numbers.next().unwrap_or(200) & !1);
+    let moving = numbers.next().unwrap_or(0) as usize * 1024;
     if !anyui::init() {
         println!("WINDOW FAIL no window");
         return;
@@ -123,7 +130,11 @@ fn main() {
         anyui::run_once();
     }
     let size = libvulkan_client::Target::size(&VIEW);
-    let vertices = scene::vertices();
+    let mut vertices = scene::vertices();
+    if moving != 0 {
+        vertices.resize((moving / 4).max(vertices.len()), 0.0);
+        println!("WINDOW {} KiB of vertices in each picture", vertices.len() / 256);
+    }
     let Some(gl) = gl::Gl::new(&vertices, size) else {
         println!("WINDOW FAIL libgl");
         return;
@@ -141,20 +152,21 @@ fn main() {
         let first = round * pictures;
         for way in ["vulkan", "libgl"] {
             let result = if way == "vulkan" {
-                measure(first, pictures, size, |all| vulkan.draw(all).is_ok())
+                measure(first, pictures, size, (moving != 0).then_some(&mut vertices), |all, moved| vulkan.draw(all, moved).is_ok())
             } else {
-                measure(first, pictures, size, |all| gl.draw(all))
+                measure(first, pictures, size, (moving != 0).then_some(&mut vertices), |all, moved| gl.draw(all, moved))
             };
             let Some(took) = result else { return };
             let at = |share: usize| took[(took.len() - 1) * share / 100];
-            println!("WINDOW {} round {}: median {} us, 95% {} us, longest {} us", way, round, at(50), at(95), at(100));
+            println!("WINDOW {} round {}: 10% {} us, median {} us, 95% {} us, longest {} us", way, round, at(10), at(50), at(95), at(100));
         }
     }
     for number in [0, 100, 250] {
         let all = scene::view(number, size);
-        let good = vulkan.draw(&all).is_ok();
+        scene::step(&mut vertices, 1);
+        let good = vulkan.draw(&all, Some(&vertices)).is_ok();
         let first = picture(size);
-        if !good || !gl.draw(&all) || !same(&first, &picture(size), size) {
+        if !good || !gl.draw(&all, Some(&vertices)) || !same(&first, &picture(size), size) {
             println!("WINDOW FAIL picture {}", number);
             return;
         }
@@ -164,7 +176,7 @@ fn main() {
         anyui::run_once();
     }
     let size = libvulkan_client::Target::size(&VIEW);
-    match vulkan.draw(&scene::view(0, size)) {
+    match vulkan.draw(&scene::view(0, size), None) {
         Err(ash::vk::Result::ERROR_OUT_OF_DATE_KHR) => println!("WINDOW {}x{}, the old swapchain is out of date", size.0, size.1),
         other => {
             println!("WINDOW FAIL after a new size {:?}: {:?}", size, other);
@@ -179,7 +191,7 @@ fn main() {
             return;
         }
     };
-    if measure(0, pictures, size, |all| vulkan.draw(all).is_ok()).is_none() {
+    if measure(0, pictures, size, None, |all, moved| vulkan.draw(all, moved).is_ok()).is_none() {
         return;
     }
     println!("WINDOW PASS");

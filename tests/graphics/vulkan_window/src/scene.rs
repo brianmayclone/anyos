@@ -3,6 +3,8 @@ use anyos_std::Vec;
 use libgl_client as math;
 
 pub const VERTEX_FLOATS: usize = 6;
+/// Vertices of the cubes. The buffer may hold more, which only costs the way there.
+pub const DRAWN: usize = 400 * 36;
 pub type Matrix = [f32; 16];
 
 /// Place and normal of each corner, counterclockwise from outside.
@@ -29,6 +31,14 @@ pub fn vertices() -> Vec<f32> {
         }
     }
     all
+}
+
+/// Every second picture stands a bit higher.
+pub fn step(vertices: &mut [f32], picture: u32) {
+    let by = if picture % 2 == 0 { -0.5 } else { 0.5 };
+    for vertex in vertices[..DRAWN * VERTEX_FLOATS].chunks_exact_mut(VERTEX_FLOATS) {
+        vertex[1] += by;
+    }
 }
 
 fn times(a: &Matrix, b: &Matrix) -> Matrix {
