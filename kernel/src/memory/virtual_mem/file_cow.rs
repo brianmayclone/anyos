@@ -248,6 +248,16 @@ impl Kept {
         }
     }
 
+    /// These pages have new content.
+    pub fn forget(&mut self, pages: core::ops::Range<u64>) {
+        let count = self.0.len() as u64;
+        for slot in &mut self.0[pages.start.min(count) as usize..pages.end.min(count) as usize] {
+            if *slot != 0 {
+                Self::release(core::mem::take(slot));
+            }
+        }
+    }
+
     /// A reference to a kept page for a new mapping, with its leaf flags.
     fn share(&self, page: u64, prot: u8) -> Option<(PhysAddr, u64)> {
         let frame = (*self.0.get(page as usize)? as u64) << 12;

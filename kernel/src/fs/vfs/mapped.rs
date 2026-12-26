@@ -40,8 +40,12 @@ pub(crate) struct MappedFile {
     layout: Option<Layout>,
     /// Where `file_cow` looks for the pages of this file.
     pub tag: u32,
-    /// The pages that were read so far, None once the content has changed.
+    /// The pages that were read so far, None once this is not the file any
+    /// more that a new mapping would show.
     pub kept: Mutex<Option<Kept>>,
+    /// Counts writes, under the lock of `kept`. Pages that were read before
+    /// one of them are not kept.
+    pub changes: AtomicU64,
     /// Held while a page that is not kept is read and mapped. A change passes
     /// it before it looks for mapped pages, so none with old content follows.
     /// Its owner may wait for the VFS, but not for `FILES`.
@@ -153,7 +157,7 @@ fn arranged(slot: FileDescriptor, layout: Option<Layout>) -> Option<Arc<MappedFi
     word.fetch_or(bit, Ordering::AcqRel);
     own.fd = slot;
     state.open_files[slot as usize] = Some(own);
-    let entry = Arc::new(MappedFile { slot, size, layout, tag, kept: Mutex::new(Some(Kept::default())), steady: Mutex::new(()), unused: AtomicU32::new(0), views: AtomicU32::new(0) });
+    let entry = Arc::new(MappedFile { slot, size, layout, tag, kept: Mutex::new(Some(Kept::default())), changes: AtomicU64::new(0), steady: Mutex::new(()), unused: AtomicU32::new(0), views: AtomicU32::new(0) });
     files.push(entry.clone());
     LIVE.store(files.len(), Ordering::Release);
     Some(entry)
@@ -277,31 +281,36 @@ pub(super) fn changed(path: &str, range: Option<core::ops::Range<u64>>) {
     if LIVE.load(Ordering::Acquire) == 0 {
         return;
     }
-    let files = FILES.lock();
-    let vfs = vfs_lock();
-    let Some(state) = vfs.as_ref() else { return };
-    let mut dropped = Vec::new();
-    for file in files.iter() {
-        if state.open_files[file.slot as usize].as_ref()
-            .is_some_and(|own| !own.path_retired && own.path.eq_ignore_ascii_case(path))
+    let mut found = Vec::new();
+    {
+        let files = FILES.lock();
+        let vfs = vfs_lock();
+        let Some(state) = vfs.as_ref() else { return };
+        found.extend(files.iter().filter(|file| {
+            state.open_files[file.slot as usize].as_ref()
+                .is_some_and(|own| !own.path_retired && own.path.eq_ignore_ascii_case(path))
+        }).cloned());
+    }
+    // `FILES` is free again. Its entries stay while somebody refers to them.
+    for file in found {
+        // The parts of an image are elsewhere than in the file. A file that
+        // grows gets a new entry, this one knows the old size.
+        let part = range.clone().filter(|range| file.layout.is_none() && range.end <= file.size);
         {
-            dropped.push(file.clone());
+            let mut kept = file.kept.lock();
+            file.changes.fetch_add(1, Ordering::AcqRel);
+            match (&part, kept.as_mut()) {
+                (Some(range), Some(kept)) => kept.forget(range.start / 4096..range.end.div_ceil(4096)),
+                _ => *kept = None,
+            }
+        }
+        // Views of Windows programs show what was written. LXE's private
+        // mappings may keep what they have.
+        if file.views.load(Ordering::Acquire) != 0 {
+            drop(file.steady.lock());
+            crate::memory::vma::lazy_files::renew(&file, part.unwrap_or(0..u64::MAX));
         }
     }
-    drop(vfs);
-    dropped.iter().for_each(|file| *file.kept.lock() = None);
-    // Views of Windows programs show what was written. LXE's private mappings
-    // may keep what they have.
-    dropped.iter().filter(|file| file.views.load(Ordering::Acquire) != 0)
-        .for_each(|file| {
-            drop(file.steady.lock());
-            // The parts of an image are elsewhere than in the file.
-            let range = range.clone().filter(|_| file.layout.is_none());
-            crate::memory::vma::lazy_files::renew(file, range.unwrap_or(0..u64::MAX));
-        });
-    // The references go first, `files` is still held.
-    drop(dropped);
-    drop(files);
 }
 
 /// Whether the current thread holds the lock that a read needs. Waiting for

@@ -132,6 +132,17 @@ fn views(path: &str) -> Result<(), String> {
     expect(lazy_files::peek(pd, start - page, &mut word).is_none(), "and nothing beside the view")?;
     let program = file_cow::Program::load(view.file()).ok_or("the pages are kept")?;
     expect(program.map(pd, start) == Ok(PAGES as u32), "all pages are mapped")?;
+    // The end of page 6 and the start of page 7.
+    let flags = FileFlags { write: true, ..FileFlags::READ_ONLY };
+    let fd = open(path, flags).map_err(fail)?;
+    let written = write_at(fd, 7 * page - 4, &[9; 8]);
+    close(fd).map_err(fail)?;
+    expect(matches!(written, Ok(8)), "a part of the file is written")?;
+    let there = |n: u64| virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(start + n * page));
+    expect(!there(6) && !there(7), "the written pages are taken away")?;
+    expect(there(5) && there(8), "their neighbours stay")?;
+    expect(view.file().kept.lock().as_ref().map(file_cow::Kept::pages) == Some(PAGES - 2), "the others are still kept")?;
+    expect(lazy_files::peek(pd, start + 7 * page - 8, &mut word) == Some(true) && word == [4, 4, 4, 4, 9, 9, 9, 9], "both contents are seen")?;
     create("library", 8).map_err(fail)?;
     expect(!virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(start + page)), "a change takes old pages away")?;
     expect(lazy_files::peek(pd, start + page, &mut word) == Some(true) && word == [8; 8], "the view has the new content")?;

@@ -91,21 +91,16 @@ fn settle_part(pd: PhysAddr, start: u64, end: u64) -> bool {
             proc.lazy.0.get(first).filter(|m| m.start < end && tries >= 4).map(|m| m.file.clone())
         };
         tries += 1;
-        let loaded = match &file {
-            Some(file) => {
-                let _steady = file.steady.lock();
-                pages().all(|page| there(page) || bring_steady(pd, page, Some(file)) == Some(true)) && take(pd, start, end)
-            }
-            None => {
-                if !pages().all(|page| there(page) || fault(pd, page) == Some(true)) {
-                    return false;
-                }
-                take(pd, start, end)
-            }
-        };
-        if loaded {
+        if !pages().all(|page| there(page) || fault(pd, page) == Some(true)) {
+            return false;
+        }
+        let steady = file.as_ref().map(|file| file.steady.lock());
+        if (file.is_none() || pages().all(|page| there(page) || bring_steady(pd, page, file.as_ref()) == Some(true)))
+            && take(pd, start, end)
+        {
             return true;
         }
+        drop(steady);
         // A change of the file has removed pages meanwhile.
         if tries > 16 {
             return false;
@@ -274,13 +269,17 @@ pub(in crate::memory) fn fault(pd: PhysAddr, addr: u64) -> Option<bool> {
         let file = &mapping.file;
         let number = place(page) / PAGE;
         let mut installed = 0;
-        let known = file.kept.lock().as_ref().map(|kept| kept.has(number));
+        let (known, changes) = {
+            let kept = file.kept.lock();
+            (kept.as_ref().map(|kept| kept.has(number)), file.changes.load(core::sync::atomic::Ordering::Acquire))
+        };
         if known == Some(false) {
             let (start, end) = around(READ);
             let Some((data, size)) = load(file, place(start), end - start, place(page)) else { return Some(false) };
             frames = physical::UserFrames::new((end - start) / PAGE);
-            // A write in the meantime has taken the kept pages away.
-            if let Some(kept) = file.kept.lock().as_mut() {
+            // What was read before a write is not kept.
+            let mut kept = file.kept.lock();
+            if let Some(kept) = kept.as_mut().filter(|_| file.changes.load(core::sync::atomic::Ordering::Acquire) == changes) {
                 for (i, bytes) in data.chunks_exact(FRAME_SIZE).enumerate() {
                     if i * FRAME_SIZE < size {
                         let n = place(start) / PAGE + i as u64;
