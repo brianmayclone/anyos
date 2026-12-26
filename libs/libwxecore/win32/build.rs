@@ -9,6 +9,7 @@ pub fn inflater(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
         let name = format!("{unit}{suffix}.obj");
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
             .arg(format!("--target={target}"))
+            .args(target.starts_with("i686").then_some("-msse2"))
             .args([
                 "-Os", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
                 "-DZ_SOLO", "-DNO_GZIP", "-DNO_DIVIDE", "-c",
@@ -72,6 +73,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
                 "-idirafter", "../libc64/include", "-c",
             ])
             .arg(format!("--target={target}"))
+            .args(target.starts_with("i686").then_some("-msse2"))
             .arg(format!("-I{bear}/inc"))
             .arg(format!("-I{bear}/src"))
             .arg(format!("{bear}/src/{unit}.c"))
@@ -342,6 +344,8 @@ pub fn build() {
             Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
                 .args([
                     "--target=i686-pc-windows-msvc",
+                    // Newer versions of Clang take it for granted, 18 does not.
+                    "-msse2",
                     "-Os",
                     "-ffreestanding",
                     "-fno-builtin",
@@ -353,8 +357,6 @@ pub fn build() {
                 ])
                 // COM methods and client callbacks are __stdcall throughout.
                 .args(matches!(unit, "dwrite32" | "wic" | "wic_encode").then_some("-mrtd"))
-                // Clang 18 does not take SSE2 for granted on this target.
-                .args((unit == "memory_blocks").then_some("-msse2"))
                 .arg("-I")
                 .arg(&dir)
                 .arg(format!("-I{bear}/inc"))
