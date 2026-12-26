@@ -4,26 +4,51 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-- **Forger:** storms break badly supported parts of buildings, rivers rise after heavy rain, and snow lies on roofs until it melts and slides off. Distant trees no longer fall through the picture: with a 3D graphics card the land up to 600 m away now consists of the same blocks and materials as nearby, also what players have built, and only gets coarser with the distance. With a 3D graphics card blocks can be drawn up to 500 m away. At a research desk sixteen topics lead step by step to a nuclear reactor, which can also melt, and to a Tokamak that burns heavy water and gives light to many villages. Power lines now have real limits, so a line goes dark when its parts need more than its sources give, and villages can be supplied with electric light. All players of a network game need the same version.
-- **Security:** programs of a standard user can no longer end programs or services of other users or change their priority. Administrators still can. What a program started itself, also with `sudo`, it can still stop.
-- **Signing out:** after a standard user has signed out, any other user can sign in, also an administrator. Before, this needed a restart. Every sign-in now starts its own desktop, and programs left behind lose access to the screen.
-- **Large downloads:** the desktop no longer freezes while something downloads for a long time or many programs are busy. `wget` counts correctly beyond 4 GB and notices if such a download was cut off.
-- **Terminal:** `program > file &` now writes the output to the file.
-- **Large files:** files above 4 GB show their real size everywhere, and Finder no longer discards a finished copy of them. Finder copies and moves in the background, shows the progress and can be stopped.
+- **Forger:** at a research desk sixteen topics lead step by step to a nuclear reactor, which can also melt, and to a Tokamak that burns heavy water and gives light to many villages. Power lines now have real limits, so a line goes dark when its parts need more than its sources give, and villages can be supplied with electric light. All players of a network game need the same version.
 - **Starting programs while others write:** a program no longer waits for seconds until another one has finished writing a large file. In a test with two writers the usual wait fell from 7.6 seconds to 11 milliseconds.
 - **Starting the same program again** no longer reads its file from the disk, and its running copies share memory.
-- **Quick search** opens at once, keeps what you type meanwhile and finds files and their content again. Every user has a private index.
-- **Linux apps:** a right click on the icon of a Linux app in the menu bar shows its menu. An app that keeps running after its window was closed, such as Claude, can be ended there.
 - **Linux services:** a database server such as PostgreSQL goes on after the command that started it. LXE creates the users and folders that a package needs. Before anyOS switches off, it asks Linux programs to end and waits up to 10 seconds for them, for services up to 30.
 - **Faster Linux windows:** programs with GTK 3 draw blended pictures several times faster. DBeaver no longer hangs while it connects.
+- **Visual Studio:** Community 2026 builds a C# console program and runs it with Ctrl+F5. The program appears in a console window of its own. This was tested with a small project and without a signed-in account. .NET Framework 4.8 has to be installed first. Breakpoints, Windows Forms and C++ are not tested yet.
+- **anyOS Studio** shows parameters while typing, who calls a function and which types are derived from another. While a program is stopped, values stand behind the lines.
+- **Font Viewer** opens font files again.
+
+## 0.5.5874 (2026-12-26)
+
+**Please update if you copy or move files above 4 GB in Finder.** In 0.5.5768, Finder could discard a finished copy of such a file.
+
+- **Large files:** files above 4 GB show their real size everywhere, and Finder no longer discards a finished copy of them. Finder copies and moves in the background, shows the progress and can be stopped.
+- **Large downloads:** the desktop no longer freezes while something downloads for a long time or many programs are busy. `wget` counts correctly beyond 4 GB and notices if such a download was cut off.
+- **Security:** anyOS now checks the user before a program ends another one or changes its priority. Before, every user could end programs and services of others. Administrators still can. What a program started itself, also with `sudo`, it can still stop.
+- **Signing out:** after a standard user has signed out, any other user can sign in, also an administrator. Before, this needed a restart. Every sign-in now starts its own desktop, and programs left behind lose access to the screen.
+- **Linux apps:** a right click on the icon of a Linux app in the menu bar shows its menu. An app that keeps running after its window was closed, such as Claude, can be ended there.
 - **Java:** `jstack` and `jcmd` can read the state of a running Java program.
 - **Windows apps:** dialogs stay above the window they belong to. PowerPoint shows the slide, its text, notes and preview, but its window sometimes stays dark at the start. Word can write PDF files. All of this was tested with scripts and without a signed-in account.
-- **Visual Studio:** Community 2026 builds a C# console program and runs it with Ctrl+F5. The program appears in a console window of its own. This was tested with a small project and without a signed-in account. .NET Framework 4.8 has to be installed first. Breakpoints, Windows Forms and C++ are not tested yet.
-- **Android apps:** an app no longer freezes when a surface closes while a picture arrives. Compressed textures load faster without a graphics card.
 - **AVM:** sound without gaps, drives that work in the background, and Secure Boot with a security chip (TPM 2.0) for guests. This was tested on AMD processors only.
-- **anyOS Studio:** Git branches, who changed a line, back and forward, several text cursors, parameters while typing and breakpoints that count or write a message. It shows who calls a function and which types are derived from another, and while a program is stopped, values stand behind the lines.
+- **Android apps:** an app no longer freezes when a surface closes while a picture arrives. Compressed textures load faster without a graphics card.
+- **Quick search** opens at once, keeps what you type meanwhile and finds files and their content again. Every user has a private index.
+- **anyOS Studio:** Git branches, who changed a line, back and forward, several text cursors, the same file side by side, and breakpoints that count or write a message.
 - **Surf** draws more vector graphics correctly, and the first click into the address field selects the address.
 - **Settings and language:** a new language applies to the menu bar, Dock and desktop at once. The light design is easier to read, and the first setup fits on low screens.
+- **Terminal:** `program > file &` now writes the output to the file.
+- **Forger:** storms break badly supported parts of buildings, rivers rise after heavy rain, and snow lies on roofs until it melts and slides off. Distant trees no longer fall through the picture: with a 3D graphics card the land up to 600 m away now consists of the same blocks and materials as nearby, also what players have built, and only gets coarser with the distance. Blocks can be drawn up to 500 m away there. All players of a network game need the same version.
+
+### Known issues
+
+- Font Viewer crashes when it opens a file, and some Windows programs made with WPF show empty windows. Both are already fixed for the next version.
+- PowerPoint's window sometimes stays dark at the start.
+- Starting a program can take several seconds while others write large files.
+- The issues listed for 0.5.5768 below still apply, except for sound and Secure Boot in AVM, PDF files in Word, hidden dialogs in Office, the slide in PowerPoint and the size of large files.
+
+### How this was tested
+
+All tests ran in virtual machines on an AMD processor.
+
+- This ISO was installed on an empty NVMe drive and on an empty SATA drive. Claude Code was installed from the App Store and started on the NVMe system.
+- An installation of 0.5.5768 was updated with the signed files of this release. It restarted, and Claude Code still worked.
+- Finder copied a file of 5 GB, and the copy was identical.
+- The other changes were tested by their own runs during development. The full run with Linux and Windows programs was not repeated for this version.
+- Not tested with this version: real computers.
 
 ## 0.5.5768 (2026-12-25)
 
