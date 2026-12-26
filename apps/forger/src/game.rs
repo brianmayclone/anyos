@@ -436,7 +436,9 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
         }
     }
     // What has molten is a flame among the others and lights as one.
-    s.renderer.traced.glows = crate::render::traced::glows(shining.clone().filter(|c| !c.2).map(|(c, strength, _)| (crate::sim::middle(c), strength)), eye);
+    let cores = shining.clone().filter(|c| !c.2).map(|(c, strength, _)| (crate::sim::middle(c), strength));
+    let rings = s.sim.rings.units.iter().map(|(c, u)| (crate::sim::middle(*c), u.glow()));
+    s.renderer.traced.glows = crate::render::traced::glows(cores, rings, eye);
     s.renderer.smoke.shines = shining.filter(|(c, strength, _)| *strength > 0.02 && crate::sim::plant::seen_from(&s.sim.world, *c, eye)).map(|(c, strength, molten)| (crate::sim::middle(c), strength, molten)).collect();
     for (&cell, unit) in s.sim.reactors.units.iter().filter(|(_, u)| u.core.heat > 420.0) {
         // It boils the water above, the steam rises from its surface.

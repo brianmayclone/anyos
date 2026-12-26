@@ -32,7 +32,8 @@ pub struct View {
     pub glows: Glows,
 }
 
-/// Wide lights with a colour: place and radius, then what they give.
+/// Wide lights with a colour: place and radius, then what they give and the
+/// size of a hoop of eight, 0 for a single one.
 pub type Glows = [[[f32; 4]; 2]; 4];
 
 #[cfg(feature = "native")]
@@ -107,7 +108,7 @@ pub struct Traced {
     pub on: bool,
     /// The shader of the land knows it.
     pub ready: bool,
-    /// Cores in water, the nearest first.
+    /// Cores in water and burning rings, the nearest first.
     pub glows: Glows,
     colours: bool,
     /// How wide the eyes are open, 1 out in the open.
@@ -122,19 +123,26 @@ pub struct Traced {
 const BLUE: [f32; 3] = [0.3, 1.6, 4.4];
 /// The water around it shines too, so the light comes from a wide ball.
 const WIDE: f32 = 1.5;
+/// What each of the eight windows of a burning ring gives, and where they are:
+/// before the walls of the ring, or it would stand in its own light.
+const VIOLET: [f32; 3] = [0.8, 0.2, 1.1];
+const WINDOWS: [f32; 2] = [3.72, 0.62];
+const SMALL: f32 = 0.3;
 /// Beyond this distance to the player nothing of it matters.
 const REACH: f32 = 48.0;
 
-/// The nearest cores as lights, from their places and strengths.
-pub fn glows(cores: impl Iterator<Item = ([f32; 3], f32)>, eye: [f32; 3]) -> Glows {
+/// The nearest cores and rings as lights, from their places and strengths.
+pub fn glows(cores: impl Iterator<Item = ([f32; 3], f32)>, rings: impl Iterator<Item = ([f32; 3], f32)>, eye: [f32; 3]) -> Glows {
     let far = |at: [f32; 3]| gl::sqrt((0..3).map(|k| (at[k] - eye[k]) * (at[k] - eye[k])).sum());
-    let mut near: Vec<_> = cores.filter(|c| c.1 > 0.0).map(|(at, strength)| (far(at), at, strength)).filter(|c| c.0 < REACH).collect();
+    let cores = cores.map(|(at, strength)| (at, strength, BLUE, WIDE, 0.0));
+    let rings = rings.map(|([x, y, z], strength)| ([x, y + WINDOWS[1], z], strength, VIOLET, SMALL, WINDOWS[0]));
+    let mut near: Vec<_> = cores.chain(rings).filter(|l| l.1 > 0.0).map(|l| (far(l.0), l)).filter(|l| l.0 < REACH).collect();
     near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut all = Glows::default();
-    for (glow, (far, [x, y, z], strength)) in all.iter_mut().zip(near) {
+    for (glow, (far, ([x, y, z], strength, colour, radius, hoop))) in all.iter_mut().zip(near) {
         // Fade in from afar instead of switching on.
-        let bright = strength * ((REACH - far) * 0.1).min(1.0);
-        *glow = [[x, y, z, WIDE], [BLUE[0] * bright, BLUE[1] * bright, BLUE[2] * bright, 0.0]];
+        let [r, g, b] = colour.map(|c| c * strength * ((REACH - far) * 0.1).min(1.0));
+        *glow = [[x, y, z, radius], [r, g, b, hoop]];
     }
     all
 }
