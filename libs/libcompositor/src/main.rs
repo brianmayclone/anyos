@@ -3,6 +3,7 @@
 
 mod syscall;
 mod exports;
+mod lent;
 
 /// Dummy entry point (DLL has no entry — code is called via export table).
 #[no_mangle]

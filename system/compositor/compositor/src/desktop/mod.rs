@@ -10,6 +10,7 @@ pub mod drag;
 pub(crate) mod farewell;
 pub mod drawing;
 pub mod input;
+mod handed_over;
 pub mod ipc;
 mod minipng;
 mod motion;

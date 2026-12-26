@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 use crate::compositor::Rect;
 use crate::ipc_protocol as proto;
 use proto::title_actions::{ActionPage, CMD_SET_TITLE_ACTIONS, EVT_TITLE_ACTION};
-use crate::menu::MenuBarDef;
 
 #[path = "../../../shared/src/window_previews.rs"]
 mod window_previews;
@@ -25,7 +24,7 @@ impl Desktop {
         }
     }
 
-    fn redraw_menu_of(&mut self, window_id: u32) {
+    pub(super) fn redraw_menu_of(&mut self, window_id: u32) {
         if let Some(focused) = self.focused_window {
             // The first menu of a window that is already in front.
             self.update_menu_window(focused);
@@ -296,41 +295,8 @@ impl Desktop {
                 None
             }
             proto::CMD_SET_MENU => {
-                let window_id = cmd[1];
-                let shm_id = cmd[2];
-                if shm_id == 0 {
-                    anyos_std::println!("[ipc] SET_MENU rejected: shm_id=0 for win={}", window_id);
-                    return None;
-                }
-                let shm_addr = anyos_std::ipc::shm_map(shm_id);
-                if shm_addr == 0 {
-                    anyos_std::println!("[ipc] SET_MENU shm_map failed for shm_id={}", shm_id);
-                    return None;
-                }
-                let bytes = (anyos_std::ipc::shm_size(shm_id) as usize).min(crate::menu::MENU_BYTES);
-                let data = unsafe { core::slice::from_raw_parts(shm_addr as *const u8, bytes) };
-                if let Some(def) = MenuBarDef::parse(data) {
-                    let (title, owner) = self
-                        .windows
-                        .iter()
-                        .find(|w| w.id == window_id)
-                        .map_or(("App", 0), |w| (w.title.as_str(), w.owner_tid));
-                    let program = self.program_names.of_owner(owner);
-                    self.menu_bar.set_menu(window_id, def, program, title);
-                    self.menu_bar.refresh_open(window_id, &mut self.compositor);
-                    self.redraw_menu_of(window_id);
-                } else {
-                    anyos_std::println!("[ipc] SET_MENU rejected: win={}", window_id);
-                }
-                anyos_std::ipc::shm_unmap(shm_id);
-                let owner_tid = self
-                    .windows
-                    .iter()
-                    .find(|w| w.id == window_id)
-                    .map(|w| w.owner_tid)
-                    .unwrap_or(0);
-                let target = self.get_ipc_target_for_tid(owner_tid);
-                Some((target, [proto::RESP_MENU_SET, window_id, 0, owner_tid, 0]))
+                self.take_menu(cmd[1], cmd[2]);
+                self.has_read(cmd[2], cmd[3])
             }
             proto::CMD_ADD_STATUS_ICON => {
                 let app_tid = cmd[1];
@@ -771,33 +737,8 @@ impl Desktop {
                 }
             }
             proto::CMD_SET_CLIPBOARD => {
-                let shm_id = cmd[1];
-                let len = cmd[2] as usize;
-                let format = cmd[3];
-                // Format 2 = HTML companion of the current text (up to 16 MiB).
-                let is_html = format == proto::CLIPBOARD_FORMAT_HTML;
-                let max = if is_html { 16 * 1024 * 1024 } else { 65536 };
-                if shm_id == 0 || len == 0 || len > max {
-                    anyos_std::println!("[clipboard] SET rejected: shm={} len={}", shm_id, len);
-                    return None;
-                }
-                let shm_addr = anyos_std::ipc::shm_map(shm_id);
-                if shm_addr == 0 {
-                    anyos_std::println!("[clipboard] SET shm_map failed for shm_id={}", shm_id);
-                    return None;
-                }
-                let data = unsafe { core::slice::from_raw_parts(shm_addr as *const u8, len) };
-                if is_html {
-                    self.clipboard_html = data.to_vec();
-                } else {
-                    self.clipboard_data = data.to_vec();
-                    self.clipboard_format = format;
-                    // A new text invalidates the companion of the old one.
-                    self.clipboard_html = Vec::new();
-                }
-                anyos_std::ipc::shm_unmap(shm_id);
-                anyos_std::process::publish_clipboard_change();
-                None
+                self.take_clipboard(cmd[1], cmd[2] as usize, cmd[3]);
+                self.has_read(cmd[1], cmd[4])
             }
             proto::CMD_GET_CLIPBOARD => {
                 // cmd[1] is ignored (legacy: was app-created shm_id, now unused)
@@ -884,30 +825,8 @@ impl Desktop {
                 ))
             }
             proto::CMD_SET_WALLPAPER => {
-                let shm_id = cmd[1];
-                if shm_id == 0 {
-                    anyos_std::println!("[ipc] SET_WALLPAPER rejected: shm_id=0");
-                    return None;
-                }
-                let shm_addr = anyos_std::ipc::shm_map(shm_id);
-                if shm_addr == 0 {
-                    anyos_std::println!("[ipc] SET_WALLPAPER shm_map failed for shm_id={}", shm_id);
-                    return None;
-                }
-                let data = unsafe { core::slice::from_raw_parts(shm_addr as *const u8, 256) };
-                let path_len = data.iter().position(|&b| b == 0).unwrap_or(256);
-                if path_len < self.wallpaper_path.len() {
-                    if let Ok(path) = core::str::from_utf8(&data[..path_len]) {
-                        if path.starts_with('/') && self.load_wallpaper(path) {
-                            self.wallpaper_path[..path_len].copy_from_slice(path.as_bytes());
-                            self.wallpaper_path_len = path_len;
-                            self.wallpaper_to_save = Some(alloc::string::String::from(path));
-                            self.compositor.damage_all();
-                        }
-                    }
-                }
-                anyos_std::ipc::shm_unmap(shm_id);
-                None
+                self.take_wallpaper(cmd[1]);
+                self.has_read(cmd[1], cmd[2])
             }
             proto::CMD_SHOW_NOTIFICATION => {
                 // Handled by notifyd daemon (subscribes to compositor channel directly)

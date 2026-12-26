@@ -7,6 +7,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **The sign-in screen appears sooner**, because preparing the parts for Windows and Android programs no longer comes before it. The services of the system are ready earlier, too, and programs in other languages than English start with less reading. Settings no longer waits for a window that is not there.
 - **anyOS Studio, large files and projects:** typing in a file with many thousand lines is as quick as in a short one, and undo keeps only what changed instead of whole copies of the text. A large folder opens without waiting for the search for names, which now goes on beside your work.
 - **anyOS Studio, Git:** a single change of a file can go into the next commit while the others wait (*Code > Stage or Unstage Change at Cursor*).
+- **anyOS Studio, Python:** hints and errors stay in the right place behind an emoji, and only the wrong name is marked instead of the rest of the line.
+- **Programs start a little faster:** a program no longer waits 32 ms each time it sets its menu or copies something.
 - **Windows programs start with less reading.** Before each start, anyOS read about 30 MB of its own system files to check them. It now does so when the system starts, and afterwards only looks for changes.
 - **3D programs of anyOS** such as Forger bring finished pictures into the window faster. Without a graphics card, this step took about 0.4 instead of 0.8 ms in a window of 1600x860.
 - **3D programs of anyOS** draw through Vulkan if a graphics card does the work. This was tested in a virtual machine that shares an RTX 5090.

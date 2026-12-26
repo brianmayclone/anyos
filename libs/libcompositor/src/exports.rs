@@ -4,7 +4,7 @@
 //! Apps create windows backed by shared memory, draw directly to the surface,
 //! and signal the compositor to composite via `present()`.
 
-use crate::syscall;
+use crate::{lent, syscall};
 
 // IPC protocol constants (must match compositor's ipc_protocol.rs)
 const CMD_CREATE_WINDOW: u32 = 0x1001;
@@ -51,6 +51,8 @@ static mut PENDING_EVENT_HEAD: usize = 0;
 static mut PENDING_EVENT_LEN: usize = 0;
 static mut REPLY_CHANNEL_ID: u32 = 0;
 static mut REPLY_SUB_ID: u32 = 0;
+/// The thread under which the desktop knows this program.
+static mut REPLY_TID: u32 = 0;
 
 fn set_reply_channel_id(channel_id: u32) {
     unsafe {
@@ -113,7 +115,7 @@ fn poll_response(sub_id: u32, response: &mut [u32;5]) -> bool {
     while syscall::evt_chan_poll(reply_channel_id(), sub_id, response) {
         if response[0] >= 0x3000 || response[0] < 0x1000 {
             stash_pending_event(*response);
-        } else {
+        } else if !lent::arrived(response) {
             return true;
         }
     }
@@ -418,6 +420,7 @@ extern "C" fn export_init(out_sub_id: *mut u32) -> u32 {
     set_reply_channel_id(reply_channel_id);
     unsafe {
         REPLY_SUB_ID = sub_id;
+        REPLY_TID = tid;
         *out_sub_id = sub_id;
     }
 
@@ -562,6 +565,8 @@ extern "C" fn export_poll_event(
         }
         if tmp[0] >= 0x3000 {
             stash_pending_event(tmp);
+        } else {
+            lent::arrived(&tmp);
         }
     }
     0
@@ -636,14 +641,9 @@ extern "C" fn export_set_wallpaper(channel_id: u32, path_ptr: *const u8, path_le
         *dst.add(path_len as usize) = 0; // null terminator
     }
 
-    // Send CMD_SET_WALLPAPER: [CMD, shm_id, 0, 0, 0]
-    let cmd: [u32; 5] = [CMD_SET_WALLPAPER, shm_id, 0, 0, 0];
-    syscall::evt_chan_emit(channel_id, &cmd);
-
-    // Wait for compositor to read the SHM, then free it
-    syscall::sleep(32);
-    syscall::shm_unmap(shm_id);
-    syscall::shm_destroy(shm_id);
+    // Send CMD_SET_WALLPAPER: [CMD, shm_id, app_tid, 0, 0]
+    let cmd: [u32; 5] = [CMD_SET_WALLPAPER, shm_id, unsafe { REPLY_TID }, 0, 0];
+    lent::send(channel_id, &cmd, shm_id);
 }
 
 extern "C" fn export_move_window(channel_id: u32, window_id: u32, x: i32, y: i32) {
@@ -679,15 +679,9 @@ extern "C" fn export_set_menu(
         core::ptr::copy_nonoverlapping(menu_data, dst, menu_len as usize);
     }
 
-    // Send CMD_SET_MENU: [CMD, window_id, shm_id, 0, 0]
-    let cmd: [u32; 5] = [CMD_SET_MENU, window_id, shm_id, 0, 0];
-    syscall::evt_chan_emit(channel_id, &cmd);
-
-    // Wait for compositor to read the SHM, then free it.
-    // 32ms ≈ 2 compositor frames — enough for the compositor to process.
-    syscall::sleep(32);
-    syscall::shm_unmap(shm_id);
-    syscall::shm_destroy(shm_id);
+    // Send CMD_SET_MENU: [CMD, window_id, shm_id, app_tid, 0]
+    let cmd: [u32; 5] = [CMD_SET_MENU, window_id, shm_id, unsafe { REPLY_TID }, 0];
+    lent::send(channel_id, &cmd, shm_id);
 }
 
 extern "C" fn export_add_status_icon(channel_id: u32, icon_id: u32, pixels: *const u32) {
@@ -825,12 +819,13 @@ extern "C" fn export_tray_poll_event(
         }
     }
     let mut tmp = [0u32; 5];
-    if syscall::evt_chan_poll(reply_channel_id(), sub_id, &mut tmp) {
-        unsafe { *buf = tmp; }
-        1
-    } else {
-        0
+    while syscall::evt_chan_poll(reply_channel_id(), sub_id, &mut tmp) {
+        if !lent::arrived(&tmp) {
+            unsafe { *buf = tmp; }
+            return 1;
+        }
     }
+    0
 }
 
 extern "C" fn export_set_blur_behind(channel_id: u32, window_id: u32, radius: u32) {
@@ -864,13 +859,31 @@ fn clipboard_send(channel_id: u32, data_ptr: *const u8, data_len: u32, format: u
         core::ptr::copy_nonoverlapping(data_ptr, dst, data_len as usize);
     }
 
-    let cmd: [u32; 5] = [CMD_SET_CLIPBOARD, shm_id, data_len, format, 0];
-    syscall::evt_chan_emit(channel_id, &cmd);
+    let ui_thread = unsafe { REPLY_TID };
+    let cmd: [u32; 5] = [CMD_SET_CLIPBOARD, shm_id, data_len, format, ui_thread];
+    if ui_thread == 0 {
+        // Large payloads need longer for the compositor to copy them out.
+        return lent::send_unanswered(channel_id, &cmd, shm_id, if data_len > 1_000_000 { 200 } else { 32 });
+    }
+    lent::send(channel_id, &cmd, shm_id);
 
-    // Large payloads need longer for the compositor to copy them out.
-    syscall::sleep(if data_len > 1_000_000 { 200 } else { 32 });
-    syscall::shm_unmap(shm_id);
-    syscall::shm_destroy(shm_id);
+    // A program may end right after this, and its memory with it. So it waits
+    // until the desktop has the data. Only the UI thread may take messages.
+    let reads = syscall::get_tid() == ui_thread;
+    let sub_id = unsafe { REPLY_SUB_ID };
+    let start = syscall::uptime_ms();
+    loop {
+        // An answer to something else came too late, nobody waits for it.
+        while reads && poll_response(sub_id, &mut [0; 5]) {}
+        if !lent::is_lent(shm_id) || !within(start, 500) {
+            break;
+        }
+        if reads {
+            pause(sub_id);
+        } else {
+            syscall::sleep(1);
+        }
+    }
 }
 
 extern "C" fn export_set_clipboard(channel_id: u32, data_ptr: *const u8, data_len: u32, format: u32) {

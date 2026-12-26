@@ -45,9 +45,10 @@ pub const RESP_WINDOW_CREATED: u32 = 0x2001;
 /// Window destroyed: [RESP, window_id, app_tid, 0, 0]
 pub const RESP_WINDOW_DESTROYED: u32 = 0x2002;
 
-/// Menu set acknowledged: [RESP, window_id, 0, app_tid, 0]
-/// Sent after the compositor has parsed the menu SHM, so the app can free it.
-pub const RESP_MENU_SET: u32 = 0x2003;
+/// Shared memory read: [RESP, shm_id, 0, app_tid, 0]
+/// Answers CMD_SET_MENU, CMD_SET_WALLPAPER and CMD_SET_CLIPBOARD that name a
+/// thread. The app can free the memory now.
+pub const RESP_SHM_READ: u32 = 0x2003;
 
 /// VRAM window created: [RESP, window_id, stride_pixels, app_tid, surface_va]
 /// stride_pixels = fb_pitch/4 (the row stride for the VRAM surface).
@@ -108,9 +109,9 @@ pub const EVT_WINDOW_CLOSE: u32 = 0x3007;
 // ── App → Compositor: Menu & Status Icon Commands ───────────────────────────
 
 /// Set a window's menu bar definition via SHM.
-/// [CMD, window_id, shm_id, 0, 0]
+/// [CMD, window_id, shm_id, app_tid, 0]
 /// The SHM region contains a flat MenuBarDef structure (see menu.rs).
-/// Compositor reads and parses the SHM, then unmaps it. App can free SHM after.
+/// Compositor reads and parses the SHM, then answers app_tid with RESP_SHM_READ.
 pub const CMD_SET_MENU: u32 = 0x1006;
 
 /// Register a status icon in the menubar.
@@ -163,14 +164,16 @@ pub const CMD_SET_BLUR_BEHIND: u32 = 0x100E;
 pub const CMD_CREATE_VRAM_WINDOW: u32 = 0x1010;
 
 /// Set desktop wallpaper by file path.
-/// [CMD, shm_id, 0, 0, 0]
+/// [CMD, shm_id, app_tid, 0, 0]
 /// SHM contains a null-terminated UTF-8 path string (e.g. "/media/wallpapers/mountains.jpg").
-/// Compositor maps SHM, reads path, loads wallpaper, unmaps SHM, damages all.
+/// Compositor maps SHM, reads path, loads wallpaper, unmaps SHM, damages all,
+/// answers app_tid with RESP_SHM_READ.
 pub const CMD_SET_WALLPAPER: u32 = 0x100F;
 
 /// Set clipboard contents.
-/// [CMD, shm_id, len, format, 0]
-/// SHM contains raw clipboard data (text or binary). Compositor copies data internally.
+/// [CMD, shm_id, len, format, app_tid]
+/// SHM contains raw clipboard data (text or binary). Compositor copies data internally
+/// and answers app_tid with RESP_SHM_READ.
 /// format: 0 = text/plain, 1 = text/uri-list
 pub const CMD_SET_CLIPBOARD: u32 = 0x1011;
 
