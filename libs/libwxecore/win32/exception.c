@@ -16,11 +16,52 @@ typedef struct {
 int __stdcall UnhandledExceptionFilter(void *);
 __declspec(noreturn) void __stdcall ExitProcess(u32);
 void __stdcall OutputDebugStringA(const char *);
+int __stdcall GetModuleHandleExW(u32, const u16 *, u32 *);
+u32 __stdcall GetModuleFileNameW(u32, u16 *, u32);
 
 static void report(u32 code) {
     char text[] = "WXE32: unhandled exception 0x00000000\n";
     for (unsigned i = 0; i < 8; i++)
         text[sizeof text - 3 - i] = "0123456789ABCDEF"[(code >> (i * 4)) & 15];
+    OutputDebugStringA(text);
+}
+static char *put_hex(char *to, u32 value) {
+    for (int shift = 28; shift >= 0; shift -= 4)
+        *to++ = "0123456789ABCDEF"[value >> shift & 15];
+    return to;
+}
+// Addresses change with every start. A file and a place in it do not.
+static void report_module(const Context *c, u32 caller) {
+    const u32 places[] = {c->eip, caller};
+    const u32 registers[] = {c->eax, c->ebx, c->ecx, c->edx, c->esi, c->edi, c->esp, c->ebp};
+    for (unsigned i = 0; i < 2; i++) {
+        u16 path[260];
+        u32 module = 0, n = 0;
+        if (places[i] && GetModuleHandleExW(4 | 2, PTR(places[i]), &module))
+            n = GetModuleFileNameW(module, path, 260);
+        if (!n || n >= 260)
+            continue;
+        char text[100] = "WXE32: ", *to = text + 7;
+        for (const char *what = i ? "called from " : "in "; *what;)
+            *to++ = *what++;
+        u32 name = n;
+        while (name && path[name - 1] != '\\')
+            name--;
+        for (; name < n && to < text + 80; name++)
+            *to++ = path[name] < 128 ? (char)path[name] : '?';
+        *to++ = '+';
+        to = put_hex(to, places[i] - module);
+        *to++ = '\n';
+        *to = 0;
+        OutputDebugStringA(text);
+    }
+    char text[128] = "WXE32: ax bx cx dx si di sp bp:", *to = text + 31;
+    for (unsigned i = 0; i < 8; i++) {
+        *to++ = ' ';
+        to = put_hex(to, registers[i]);
+    }
+    *to++ = '\n';
+    *to = 0;
     OutputDebugStringA(text);
 }
 // Name the faulting instruction, the data address and the caller chain.
@@ -51,6 +92,7 @@ static void report_context(const Record *r, const Context *c) {
     text[n++] = '\n';
     text[n] = 0;
     OutputDebugStringA(text);
+    report_module(c, count > 2 ? values[2] : 0);
 }
 static Context capture(const Saved *s) {
     Context c = {0};
