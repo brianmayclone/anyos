@@ -4,6 +4,8 @@ extern crate alloc;
 mod drawable;
 #[path = "../../bin/lxegui/src/x11/background/timing.rs"]
 mod background;
+#[path = "../../bin/lxegui/src/x11/crossing.rs"]
+mod crossing;
 #[path = "../../bin/lxegui/src/x11/keyring.rs"]
 mod keyring;
 #[path = "../../bin/lxegui/src/x11/present.rs"]
@@ -3323,4 +3325,83 @@ fn pictures_are_fetched_into_writable_segments_only() {
     assert_eq!(shm::get(7, &b, Some(&Memory(store.clone(), true)), Some(24)).unwrap_err()[1], 10);
     put32(&mut b, 28, 20);
     assert_eq!(shm::get(7, &b, Some(&memory), Some(24)).unwrap_err()[1], 10);
+}
+
+/// Window 4 with the rows 5 and 6, row 5 holds 7. Window 8 is a menu.
+fn crossing_tree(events: u32) -> Drawables {
+    let mut tree = Drawables::managed();
+    for (xid, parent, x, y, w, h) in [
+        (4, 1, 100, 50, 80, 60), (5, 4, 0, 0, 80, 20), (6, 4, 0, 20, 80, 20),
+        (7, 5, 10, 5, 10, 10), (8, 1, 120, 60, 40, 40),
+    ] {
+        tree.create(&window(xid, parent, w, h)).unwrap();
+        let s = tree.get_mut(xid).unwrap();
+        (s.x, s.y, s.mapped, s.events) = (x, y, true, events);
+    }
+    tree
+}
+
+fn crossed(events: &[[u8; 32]]) -> Vec<(u8, u32, u8, u8, u32)> {
+    events.iter().map(|e| (e[0], id(e, 12), e[1], e[30], id(e, 16))).collect()
+}
+
+const BOTH: u32 = 0x30;
+fn moment(root: (i32, i32)) -> crossing::Moment {
+    crossing::Moment { seq: 9, time: 7, root, state: 0x100, focus: 4 }
+}
+
+#[test]
+fn pointer_crossings_follow_the_window_tree() {
+    let tree = crossing_tree(BOTH);
+    assert_eq!(crossing::window_at(&tree, 4, (15, 10)), 7);
+    assert_eq!(crossing::window_at(&tree, 4, (5, 30)), 6);
+    assert_eq!(crossing::window_at(&tree, 4, (5, 55)), 4);
+    assert_eq!(crossing::window_at(&tree, 4, (-1, 5)), 1);
+    let mut c = crossing::Crossings::default();
+    // From the root window down to the innermost window.
+    let first = c.moved(&tree, None, 7, &moment((115, 60)));
+    assert_eq!(crossed(&first), [(7, 4, 1, 0, 5), (7, 5, 1, 0, 7), (7, 7, 0, 0, 0)]);
+    let e = &first[2];
+    assert_eq!((word(e, 2), id(e, 4), id(e, 8), word(e, 28), e[31]), (9, 7, 1, 0x100, 3));
+    assert_eq!((word(e, 20), word(e, 22), word(e, 24), word(e, 26)), (115, 60, 5, 5));
+    assert!(c.moved(&tree, None, 7, &moment((116, 60))).is_empty());
+    // To a neighbour, to the parent and out of the window.
+    assert_eq!(crossed(&c.moved(&tree, None, 6, &moment((105, 80)))),
+        [(8, 7, 3, 0, 0), (8, 5, 4, 0, 7), (7, 6, 3, 0, 0)]);
+    assert_eq!(crossed(&c.moved(&tree, None, 4, &moment((105, 105)))),
+        [(8, 6, 0, 0, 0), (7, 4, 2, 0, 6)]);
+    assert!(c.left(&tree, None, 8, &moment((0, 0))).is_empty());
+    assert_eq!(crossed(&c.left(&tree, None, 4, &moment((0, 0)))), [(8, 4, 0, 0, 0)]);
+}
+
+#[test]
+fn pointer_crossings_respect_masks_and_grabs() {
+    let tree = crossing_tree(0);
+    let mut c = crossing::Crossings::default();
+    assert!(c.moved(&tree, None, 6, &moment((105, 80))).is_empty());
+    // Only the grab window hears of the pointer without owner_events.
+    let tree = crossing_tree(BOTH);
+    let mut c = crossing::Crossings::default();
+    c.moved(&tree, None, 6, &moment((105, 80)));
+    let grab = Some((8, BOTH as u16, false));
+    assert_eq!(crossed(&c.moved(&tree, grab, 6, &moment((105, 80)))),
+        [(8, 6, 3, 1, 0), (8, 4, 4, 1, 6), (7, 8, 3, 1, 0)]);
+    assert!(c.moved(&tree, grab, 5, &moment((105, 55))).is_empty());
+    assert_eq!(crossed(&c.moved(&tree, grab, 8, &moment((125, 65)))), [(7, 8, 3, 0, 0)]);
+    // A menu with owner_events marks its rows during the grab.
+    let menu = Some((8, BOTH as u16, true));
+    assert_eq!(crossed(&c.moved(&tree, menu, 6, &moment((105, 80)))),
+        [(8, 8, 3, 0, 0), (7, 4, 4, 0, 6), (7, 6, 3, 0, 0)]);
+    // The end of the grab returns the pointer to the window below it.
+    assert_eq!(crossed(&c.moved(&tree, None, 6, &moment((105, 80)))),
+        [(8, 8, 3, 2, 0), (7, 4, 4, 2, 6), (7, 6, 3, 2, 0)]);
+}
+
+#[test]
+fn a_client_below_its_title_bar_stays_where_it_asks_to_be() {
+    // Content of a window whose 28 pixel title bar starts below the menu bar.
+    let place = |pos| protocol::work_position(pos, (1018, 641), (1024, 768), (0, 25 + 28, 1024, 669 - 28));
+    assert_eq!(place((3, 53)), (3, 53));
+    assert_eq!(place((3, 25)), (3, 53));
+    assert_eq!(place((0, 0)), (0, 53));
 }

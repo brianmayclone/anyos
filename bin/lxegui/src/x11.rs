@@ -15,6 +15,7 @@ static SEQUENCE: AtomicU16 = AtomicU16::new(0);
 mod dock_icon;
 mod background;
 mod buttons;
+mod crossing;
 mod xi;
 mod drawable;
 mod keyring;
@@ -153,6 +154,7 @@ struct View {
     fullscreen_event: Rc<Cell<Option<bool>>>,
     windowed: Option<(i32, i32, u32, u32)>,
     drag_anchor: Cell<Option<(i32, i32)>>,
+    title: u32,
     display_size: Cell<(u32, u32)>,
     window: ui::Window,
     canvas: ui::Canvas,
@@ -164,7 +166,22 @@ struct View {
 impl View {
     fn move_client(&self, x: i32, y: i32, scale: u32) {
         let (cx, cy) = self.canvas.get_abs_position();
+        let y = y - self.title() as i32;
         self.window.move_to(dpi::logical_edge(x, scale) - cx, dpi::logical_edge(y, scale) - cy);
+    }
+
+    /// Where the picture of the program starts on the screen.
+    fn client_origin(&self, scale: u32) -> (i32, i32) {
+        // The window reports its frame in real pixels, the canvas its
+        // place below the title bar in logical ones.
+        let (x, y) = self.window.get_position();
+        let (cx, cy) = self.canvas.get_abs_position();
+        (x + dpi::edge(cx, scale), y + dpi::edge(cy, scale) + self.title() as i32)
+    }
+
+    /// Height of the title bar above the picture. Fullscreen hides it.
+    fn title(&self) -> u32 {
+        if self.windowed.is_some() { 0 } else { self.title }
     }
 
     fn set_pointer_lock(&self, locked: bool) {
@@ -223,7 +240,8 @@ struct Display {
     confine: u32,
     freeze: buttons::Freeze,
     replay: Option<(u32, u32)>,
-    pointer_grab: Option<(u32, u16, bool)>,
+    pointer_grab: crossing::Grab,
+    crossings: crossing::Crossings,
     keyboard_grab: Option<(u32, bool)>,
     selection_events: protocol::SelectionEvents,
     gc: BTreeMap<u32, GraphicsContext>,
@@ -375,6 +393,16 @@ impl Display {
             }
         };
         let win = ui::Window::new_with_flags(&title, x, y, lw, lh, flags);
+        let title = if flags & ui::WIN_FLAG_BORDERLESS != 0 { 0 } else {
+            dpi::scale_size(28, self.desktop.scale)
+        };
+        if title != 0 {
+            // A new window reports the place of its content, a moved one the
+            // place of its frame. Put it where it is, so it is always the frame.
+            let (x, y) = win.get_position();
+            win.move_to(dpi::logical_edge(x, self.desktop.scale),
+                dpi::logical_edge(y - title as i32, self.desktop.scale));
+        }
         if surface.depth == 32 && flags & ui::WIN_FLAG_BORDERLESS != 0 {
             win.set_color(0);
         }
@@ -480,6 +508,8 @@ impl Display {
         let events = inputs.clone();
         canvas.on_mouse_delta(move |dx, dy| events.borrow_mut().push((6, 0, dx, dy, 0)));
         let events = inputs.clone();
+        canvas.on_mouse_leave(move |_| events.borrow_mut().push((7, 0, 0, 0, 0)));
+        let events = inputs.clone();
         win.on_close_request(move |_| events.borrow_mut().push((0, 0, 0, 0, 0)));
         let events = inputs.clone();
         if !surface.override_redirect {
@@ -512,6 +542,7 @@ impl Display {
                 fullscreen_event,
                 windowed: None,
                 drag_anchor: Cell::new(None),
+                title,
                 window: win,
                 display_size: Cell::new((cw, ch)),
                 canvas,
@@ -668,13 +699,7 @@ impl Display {
             // client origin in sync before a menu can query its anchor.
             let surface = self.tree.get_mut(xid)?;
             if !surface.override_redirect {
-                // Window position is physical, canvas offsets are logical.
-                let (wx, wy) = view.window.get_position();
-                let (cx, cy) = view.canvas.get_abs_position();
-                let origin = (
-                    wx + dpi::edge(cx, self.desktop.scale),
-                    wy + dpi::edge(cy, self.desktop.scale),
-                );
+                let origin = view.client_origin(self.desktop.scale);
                 if (surface.x, surface.y) != origin {
                     (surface.x, surface.y) = origin;
                     self.configure_notify(fd, xid)?;
@@ -731,6 +756,23 @@ impl Display {
                             }
                             Self::set_focus(&self.tree, &mut self.focus, &self.xi, self.pointer, fd, ROOT, 0)?;
                         }
+                    }
+                    continue;
+                }
+                if kind == 7 {
+                    if view.locked.get() {
+                        continue;
+                    }
+                    let (x, y, buttons) = self.pointer;
+                    let now = crossing::Moment {
+                        seq: SEQUENCE.load(Ordering::Relaxed),
+                        time: sys::uptime_ms(),
+                        root: (x, y),
+                        state: buttons | self.state.modifiers(),
+                        focus: self.focus.map_or(0, |f| f.0),
+                    };
+                    for e in self.crossings.left(&self.tree, self.pointer_grab, top, &now) {
+                        send(fd, &e)?;
                     }
                     continue;
                 }
@@ -820,6 +862,15 @@ impl Display {
                         send(fd, &e)?;
                     }
                     if kind >= 4 {
+                        // A captured cursor stays where the program put it.
+                        if !view.locked.get() {
+                            let to = crossing::window_at(&self.tree, top, (x, y));
+                            let focus = self.focus.map_or(0, |f| f.0);
+                            let moment = crossing::Moment { seq, time: now, root, state, focus };
+                            for e in self.crossings.moved(&self.tree, self.pointer_grab, to, &moment) {
+                                send(fd, &e)?;
+                            }
+                        }
                         if let Some(previous) = self.xi.hover(top) {
                             for (win, crossing) in [(previous, 8), (top, 7)] {
                                 if win != 0 {
@@ -1252,11 +1303,9 @@ impl Display {
         let dx = dpi::edge(cx, self.desktop.scale).max(0) as u32;
         let dy = dpi::edge(cy, self.desktop.scale).max(0) as u32;
         // The compositor draws its title bar inside the same work area.
-        let title = if self.state.borderless(xid) { 0 } else {
-            dpi::scale_size(28, self.desktop.scale)
-        };
+        let title = view.title();
         let area = [((left + dx) as i32, width.saturating_sub(dx)),
-                    ((top + dy) as i32, height.saturating_sub(dy + title))];
+                    ((top + dy + title) as i32, height.saturating_sub(dy + title))];
         let mut geometry = [(s.x, s.w as u32), (s.y, s.h as u32)];
         let mut restore = view.restore;
         let events = s.events;
@@ -1767,11 +1816,10 @@ impl Display {
                     && !(self.state.borderless(xid) && (w, h) == self.desktop.screen)
                 {
                     let (cw, ch) = self.display_size(xid, w, h);
-                    let title = if self.state.borderless(xid) { 0 } else {
-                        dpi::scale_size(28, self.desktop.scale)
-                    };
-                    protocol::work_position(position, (cw, ch + title),
-                        self.desktop.screen, self.desktop.area)
+                    let title = self.views[&xid].title();
+                    let (left, top, aw, ah) = self.desktop.area;
+                    protocol::work_position(position, (cw, ch), self.desktop.screen,
+                        (left, top + title, aw, ah.saturating_sub(title)))
                 } else {
                     position
                 };

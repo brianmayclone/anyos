@@ -153,13 +153,9 @@ impl Display {
 
     /// Dragging the left or upper edge also moves the window.
     fn sync_origin(&mut self, xid: u32) -> Result<()> {
-        let view = &self.views[&xid];
+        let origin = self.views[&xid].client_origin(self.desktop.scale);
         let surface = self.tree.get_mut(xid)?;
-        // Window position is physical, canvas offsets are logical.
-        let (wx, wy) = view.window.get_position();
-        let (cx, cy) = view.canvas.get_abs_position();
-        surface.x = wx + dpi::edge(cx, self.desktop.scale);
-        surface.y = wy + dpi::edge(cy, self.desktop.scale);
+        (surface.x, surface.y) = origin;
         Ok(())
     }
 }
