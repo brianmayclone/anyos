@@ -508,6 +508,20 @@ pub(super) fn linux_log_path_error(
     }
 }
 
+/// A link of a Linux base would take the VFS to a native path outside of it.
+/// Links are resolved here before the VFS gets a name. If it still meets one,
+/// the program has put it there in between, and must not get past its root.
+/// `link` has no slash in front.
+pub(crate) fn link_leads_out(link: &str, target: &str) -> bool {
+    if !crate::task::scheduler::current_thread_abi().is_linux() {
+        return false;
+    }
+    let mut buf = [0; 512];
+    let root = linux_rootfs_in(&mut buf);
+    let Some(inside) = root.strip_prefix('/').filter(|root| !root.is_empty()) else { return false };
+    linux_path_under_rootfs(inside, link) && !linux_path_under_rootfs(root, target)
+}
+
 pub(super) fn current_linux_rootfs() -> String {
     String::from(linux_rootfs_in(&mut [0; 512]))
 }

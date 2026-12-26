@@ -194,7 +194,9 @@ fn resolve_exfat_inner(
             let target = exfat.readlink(inode, size)?;
             let components: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
             let next_path = resolve_symlink_target_path(&components, idx, &target);
-            if crate::fs::exfat::links::hidden(&next_path) {
+            if crate::fs::exfat::links::hidden(&next_path)
+                || crate::syscall::linux::link_leads_out(path, &next_path)
+            {
                 return Err(FsError::NotFound);
             }
             if let Some(leaf) = write_leaf {
