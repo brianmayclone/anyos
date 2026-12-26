@@ -290,7 +290,8 @@ The first Windows installation stopped during restart with bug check
 0x109. A fresh installation after the PIIX3 and local APIC changes
 completed setup, shut down and booted from the disk without the ISO.
 The rerun did not isolate the cause of the earlier crash. Long-running
-workloads and Intel hosts still need validation.
+workloads and Intel hosts still need validation, see the
+[open points](avm/open-points.md).
 
 ## Processors
 
@@ -363,5 +364,8 @@ ignores addresses outside of the interrupt controller.
 
 ## Limits
 
-The machine has no 3D acceleration, USB redirection or PCI passthrough. Use
-trusted guests and disposable images while this backend is experimental.
+The machine cannot have PCI devices of the computer, such as a graphics card.
+[3D acceleration](avm/graphics.md) covers Vulkan in Linux guests, and only some
+[USB devices](avm/usb.md) can be handed over. There are no snapshots, so keep a
+copy of a disk image that matters. What is still open stands in the
+[list of open points](avm/open-points.md).

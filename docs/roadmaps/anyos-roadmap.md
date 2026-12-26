@@ -65,6 +65,21 @@ in a previously working task deserves the same attention as a new app.
   [System Update](../system-updates.md) and activate it without a restart
   where the device allows. Test recovery from an unsuccessful update.
 
+## Paused · Virtual machines
+
+Work on [AVM](../avm.md) pauses since 26 December 2026. When it goes on, these
+come first. The [full list](../avm/open-points.md) says whom they affect.
+
+- **Intel processors.** Windows Server stopped at once on an Intel computer
+  ([#1114](https://github.com/brianmayclone/anyos/issues/1114)). Verify the
+  corrections there, then let the processors of a guest run at the same time.
+- **Real computers.** All tests so far ran inside another virtual machine.
+  Repeat them with anyOS installed directly, with real USB devices and sleep.
+- **Windows 10 and 11.** Install both and check network, sound, restart and
+  shutdown, as with Windows Server 2022.
+- **Safe data.** Add snapshots, and test a full disk and a power loss while a
+  guest writes.
+
 ## How we track progress
 
 For each release, compare the same workflows on a clean installation and an
