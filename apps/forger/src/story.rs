@@ -1,0 +1,224 @@
+//! The campaign "The last rail": which tasks are open, what somebody decided
+//! and what comes of it. Rules only: no drawing, no network, no files. What
+//! there is to do stands in `story/tasks.rs`, the questions in `story/choices.rs`.
+
+#[path = "story/choices.rs"]
+pub mod choices;
+#[path = "story/tasks.rs"]
+pub mod tasks;
+
+use alloc::vec::Vec;
+
+use crate::block;
+use choices::{Choice, End, CHOICES};
+use tasks::{Need, Task, TASKS};
+
+/// People with a part in the story.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Who {
+    Mara = 0,
+    Jorin = 1,
+    Kasper = 2,
+    Runa = 3,
+    Levin = 4,
+}
+
+impl Who {
+    pub const ALL: [Who; 5] = [Self::Mara, Self::Jorin, Self::Kasper, Self::Runa, Self::Levin];
+    pub fn name(self) -> &'static str {
+        ["Mara", "Jorin", "Kasper", "Runa", "Levin"][self as usize]
+    }
+}
+
+/// How far trust goes, up and down.
+pub const TRUST: i8 = 10;
+
+/// What the tasks look at. All of it is counted by the game, never by the story.
+pub struct Facts<'a> {
+    pub carries: &'a dyn Fn(block::Id) -> u16,
+    /// Blocks of a kind close to the player.
+    pub stands: &'a dyn Fn(block::Id) -> u16,
+    /// Metres of track without a gap, east of the first station.
+    pub track: u32,
+    /// The stop of the line somebody stands at, counted from the first one.
+    pub stop: Option<i32>,
+    /// Blocks below the ground.
+    pub depth: f32,
+    pub rides: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refused {
+    /// Not open, or not one for this person.
+    NotNow,
+    /// So many of these are still missing.
+    Lacks(block::Id, u16),
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Story {
+    /// One bit for each task, by its number.
+    done: u128,
+    /// Answer to each question, 0 while it is open.
+    chosen: [u8; CHOICES.len()],
+    trust: [i8; Who::ALL.len()],
+    /// What has been handed over for open tasks: task, which need, how many.
+    given: Vec<(u8, u8, u16)>,
+}
+
+impl Story {
+    pub fn is_done(&self, task: u8) -> bool {
+        self.done >> task & 1 == 1
+    }
+
+    /// The way taken at a question, `None` while it is open.
+    pub fn way(&self, choice: u8) -> Option<u8> {
+        self.chosen[choice as usize].checked_sub(1)
+    }
+
+    pub fn trust(&self, who: Who) -> i8 {
+        self.trust[who as usize]
+    }
+
+    fn moves(&mut self, by: &[(Who, i8)]) {
+        for &(who, n) in by {
+            let t = &mut self.trust[who as usize];
+            *t = (*t + n).clamp(-TRUST, TRUST);
+        }
+    }
+
+    /// Belongs to the way somebody has taken.
+    fn fits(&self, task: &Task) -> bool {
+        task.only.is_none_or(|(choice, way)| self.way(choice) == Some(way))
+    }
+
+    /// Whether what comes before is over. A task of a way not taken never
+    /// holds anything up.
+    fn free(&self, task: &Task) -> bool {
+        task.after.iter().all(|&n| self.is_done(n) || tasks::by_number(n).is_some_and(|t| self.closed(t)))
+    }
+
+    /// Can no longer come, as somebody decided otherwise.
+    fn closed(&self, task: &Task) -> bool {
+        task.only.is_some_and(|(choice, way)| self.way(choice).is_some_and(|w| w != way))
+    }
+
+    /// Everything there is to do now, the main story first.
+    pub fn open(&self) -> impl Iterator<Item = &'static Task> + '_ {
+        let of = move |side: bool| TASKS.iter().filter(move |t| t.side == side && !self.is_done(t.number) && self.fits(t) && self.free(t));
+        of(false).chain(of(true))
+    }
+
+    /// The question of an open task.
+    pub fn question(&self) -> Option<(u8, &'static Choice)> {
+        self.open().flat_map(|t| t.needs).find_map(|n| match n {
+            Need::Decide(c) if self.way(*c).is_none() => Some((*c, &CHOICES[*c as usize])),
+            _ => None,
+        })
+    }
+
+    /// Decide. It cannot be taken back.
+    pub fn decide(&mut self, choice: u8, way: u8) -> bool {
+        let Some((open, c)) = self.question() else { return false };
+        let Some(w) = c.ways.get(way as usize).filter(|_| open == choice) else { return false };
+        self.chosen[choice as usize] = way + 1;
+        self.moves(w.trust);
+        true
+    }
+
+    pub fn handed(&self, task: u8, need: usize) -> u16 {
+        self.given.iter().find(|g| (g.0, g.1) == (task, need as u8)).map_or(0, |g| g.2)
+    }
+
+    /// Give somebody what they wait for. What changes hands comes out; it is
+    /// kept, so a long list can be brought in several loads.
+    pub fn hand(&mut self, who: Who, carries: impl Fn(block::Id) -> u16) -> Result<(block::Id, u16), Refused> {
+        let mut lacks = Refused::NotNow;
+        let mut found = None;
+        'search: for task in self.open() {
+            for (i, need) in task.needs.iter().enumerate() {
+                let Need::Bring(to, id, most) = *need else { continue };
+                let left = most.saturating_sub(self.handed(task.number, i));
+                if to != who || left == 0 {
+                    continue;
+                }
+                let n = carries(id).min(left);
+                if n > 0 {
+                    found = Some((task.number, i as u8, id, n));
+                    break 'search;
+                }
+                if lacks == Refused::NotNow {
+                    lacks = Refused::Lacks(id, left);
+                }
+            }
+        }
+        let (task, need, id, n) = found.ok_or(lacks)?;
+        match self.given.iter_mut().find(|g| (g.0, g.1) == (task, need)) {
+            Some(g) => g.2 += n,
+            None => self.given.push((task, need, n)),
+        }
+        Ok((id, n))
+    }
+
+    /// How far a need is: what there is and what it takes.
+    pub fn progress(&self, task: &Task, need: usize, f: &Facts) -> (u32, u32) {
+        match task.needs[need] {
+            Need::Bring(_, _, n) => (self.handed(task.number, need) as u32, n as u32),
+            Need::Carry(id, n) => ((f.carries)(id).min(n) as u32, n as u32),
+            Need::Stand(id, n) => ((f.stands)(id).min(n) as u32, n as u32),
+            Need::Track(n) => (f.track.min(n), n),
+            Need::Reach(stop) => ((f.stop == Some(stop)) as u32, 1),
+            Need::Depth(n) => (f.depth.clamp(0.0, n as f32) as u32, n as u32),
+            Need::Ride => (f.rides as u32, 1),
+            Need::Decide(c) => (self.way(c).is_some() as u32, 1),
+        }
+    }
+
+    /// Note what is over. The finished tasks come out.
+    pub fn check(&mut self, f: &Facts) -> Vec<&'static Task> {
+        let over: Vec<&'static Task> = self.open().filter(|t| (0..t.needs.len()).all(|i| { let (has, all) = self.progress(t, i, f); has >= all })).collect();
+        for t in &over {
+            self.done |= 1 << t.number;
+            self.given.retain(|g| g.0 != t.number);
+            self.moves(t.trust);
+        }
+        over
+    }
+
+    /// The chapter of the main story, from 1.
+    pub fn chapter(&self) -> u8 {
+        self.open().find(|t| !t.side).map_or_else(|| TASKS.iter().filter(|t| self.is_done(t.number)).map(|t| t.chapter).max().unwrap_or(1), |t| t.chapter)
+    }
+
+    /// How it ends, once the last question is answered.
+    pub fn end(&self) -> Option<End> {
+        choices::end(self)
+    }
+
+    /// Everything as small numbers, for saves and the network.
+    pub fn pack(&self) -> Vec<u8> {
+        let mut out = self.done.to_le_bytes().to_vec();
+        out.extend(self.chosen);
+        out.extend(self.trust.map(|t| t as u8));
+        for &(task, need, n) in &self.given {
+            out.extend([task, need, n as u8, (n >> 8) as u8]);
+        }
+        out
+    }
+
+    /// `None` if this cannot come from `pack`.
+    pub fn unpack(b: &[u8]) -> Option<Self> {
+        let (done, b) = b.split_at_checked(16)?;
+        let (chosen, b) = b.split_at_checked(CHOICES.len())?;
+        let (trust, b) = b.split_at_checked(Who::ALL.len())?;
+        let mut s = Self { done: u128::from_le_bytes(done.try_into().ok()?), ..Self::default() };
+        s.chosen.copy_from_slice(chosen);
+        s.trust.iter_mut().zip(trust).for_each(|(t, v)| *t = (*v as i8).clamp(-TRUST, TRUST));
+        if CHOICES.iter().zip(&s.chosen).any(|(c, w)| *w as usize > c.ways.len()) || b.len() % 4 != 0 {
+            return None;
+        }
+        s.given = b.chunks_exact(4).map(|g| (g[0], g[1], g[2] as u16 | (g[3] as u16) << 8)).collect();
+        Some(s)
+    }
+}
