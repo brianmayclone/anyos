@@ -92,6 +92,9 @@ mod fs {
     pub fn chmod(_: &str, _: u16) -> u32 {
         0
     }
+    pub fn chmod_unix(_: &str, _: u16) -> u32 {
+        0
+    }
     pub fn open(p: &str, _: u32) -> u32 {
         if let Ok(f) = File::open(p) {
             let mut v = FILES.lock().unwrap();
