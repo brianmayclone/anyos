@@ -308,3 +308,18 @@ fn a_stone_rolls_down_a_hill_and_sand_does_not() {
     assert!(steep.1 > stone.1);
     assert!(sand.0 < 1.5);
 }
+
+#[test]
+fn a_block_that_loses_its_hold_in_a_wall_does_not_climb_it() {
+    let mut w = land();
+    table(&mut w);
+    // A cable leads through a wall, wet concrete above it has no hold.
+    (151..=160).for_each(|y| w.set_block(0, y, 0, block::CONCRETE));
+    w.set_block(0, 151, 0, block::CABLE);
+    w.set_block(0, 152, 0, block::CONCRETE_WET);
+    let mut b = Bodies::new(7);
+    b.collapse(&mut w, &mut Flow::default(), &[[0, 152, 0]], [0.0; 3]);
+    run(&mut w, &mut b, 5.0);
+    assert_eq!(w.get_block(0, 161, 0), block::AIR);
+    assert_eq!(count(&w, block::CONCRETE_WET), 1);
+}

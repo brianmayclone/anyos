@@ -94,6 +94,9 @@ pub struct Chunk {
     natural: [u8; 256],
     /// Highest cell of sand that somebody or gravity moved, zero for none.
     poured: [u8; 256],
+    /// Height of the land per column as it was reckoned, before trees, houses
+    /// and rails. Reckoning it again is slow.
+    pub ground: Option<[i16; 256]>,
 }
 
 impl Chunk {
@@ -104,6 +107,7 @@ impl Chunk {
             max_y: 0,
             natural: [0; 256],
             poured: [0; 256],
+            ground: None,
         }
     }
 
@@ -492,7 +496,12 @@ impl World {
 
     /// Highest block of the ground as it was made.
     pub fn height(&self, x: i32, z: i32) -> i32 {
-        if self.land == 0 { terrain_height(x, z, self.seed) } else { self.lines.height(x, z) }
+        let known = self.chunks.get(&(chunk_coord(x), chunk_coord(z))).and_then(|c| c.ground.as_ref());
+        match known {
+            Some(ground) => ground[local_coord(z) * 16 + local_coord(x)] as i32,
+            None if self.land == 0 => terrain_height(x, z, self.seed),
+            None => self.lines.height(x, z),
+        }
     }
 
     /// The village around a place, if there is one in its part of the map.

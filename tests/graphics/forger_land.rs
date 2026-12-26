@@ -195,3 +195,16 @@ fn worlds_without_crypts_keep_their_land() {
 
 const LAND_2: [u32; 3] = [641057396, 2070074979, 158588266];
 const LAND_1: [u32; 3] = [100400750, 2532587467, 2773023546];
+
+#[test]
+fn the_height_kept_with_a_chunk_is_the_one_of_the_land() {
+    for land in 0..=3 {
+        let mut w = World::with_land(42, land);
+        let (x0, z0) = w.start;
+        let paper = World::with_land(42, land);
+        w.ensure_chunks_around(x0, z0, 9);
+        for (x, z) in (-140..140).flat_map(|x| (-140..140).map(move |z| (x0 + x, z0 + z))) {
+            assert_eq!(w.height(x, z), paper.height(x, z), "land {land} at {x}, {z}");
+        }
+    }
+}

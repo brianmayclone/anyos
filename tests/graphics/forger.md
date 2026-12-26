@@ -338,6 +338,11 @@ lights the ring. It fails if something cannot be had. It also adds up the time: 
 of pure work without looking around, building nicely or getting lost. Two things are
 reckoned and not played: riding (10 blocks a second) and the power the villages take.
 
+Reactor and Tokamak are also built block by block at the nearest flat shore, with wet
+concrete on forms and water that comes by a ditch. Water never rises above the lake, so
+the ditch has to lie at its surface. `--way --land=3 --seed=42` shows the same in the
+guest, only faster.
+
 ## Diving
 
 `--showcase --land=2 --seed=42 --dive` goes below with gear, looks at the diver

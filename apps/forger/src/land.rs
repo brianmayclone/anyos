@@ -222,6 +222,7 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
             ground(seed, x0 + lx, z0 + lz, at(lx, lz), steep, site.as_ref(), lines.bed(x0 + lx, z0 + lz), shallow, chunk, (lx as usize, lz as usize));
         }
     }
+    chunk.ground = Some(core::array::from_fn(|i| at(i as i32 % 16, i as i32 / 16).height as i16));
     plant(seed, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
     if let Some(site) = &site {
         chunk.survey();

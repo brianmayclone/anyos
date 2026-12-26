@@ -27,11 +27,12 @@ pub fn build(w: &mut World, [x, y, z]: [i32; 3]) {
             set([i, 3, k], COIL);
         }
     }
-    // Pumps and a still over a ditch.
+    // Pumps and a still in the ground beside a ditch, their cable on top.
     for i in -4..=5 {
-        set([i, 0, 7], WATER);
-        set([i, 1, 7], if i == 5 { STILL } else if i == 4 { AIR } else { PUMP });
-        set([i, -1, 7], CONCRETE);
+        set([i, 0, 7], if i == 5 { STILL } else if i == 4 { CONCRETE } else { PUMP });
+        set([i, 1, 7], CABLE);
+        set([i, 0, 8], WATER);
+        (7..=8).for_each(|k| set([i, -1, k], CONCRETE));
     }
     for i in [-3, -1, 1, 3] {
         set([-7, 1, i], COOLER);
@@ -53,3 +54,19 @@ pub fn build(w: &mut World, [x, y, z]: [i32; 3]) {
         }
     }
 }
+
+/// The yard with a ditch from a lake to the pumps.
+pub fn plan(at: [i32; 3]) -> super::builder::Plan {
+    let ditch = (9..=HALF + 1).map(|k| [0, 0, k]);
+    let mut plan = super::builder::Plan::read(at, ditch, |c| (0..=8).contains(&c[1]) && !(c[0] == 0 && c[1] == 0 && c[2] > 8), build);
+    // Nothing else stands in the yard.
+    for (i, k) in (-HALF..=HALF).flat_map(|i| (-HALF..=HALF).map(move |k| (i, k))) {
+        (1..=16).for_each(|h| {
+            plan.want.entry([at[0] + i, at[1] + h, at[2] + k]).or_insert(AIR);
+        });
+    }
+    plan
+}
+
+/// Where the lake has to be, seen from the middle.
+pub const LAKE: [i32; 3] = [0, 0, HALF + 2];

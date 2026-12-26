@@ -59,6 +59,8 @@ use tokamak::{Event, Wish};
 use world::World;
 
 
+#[path = "../../apps/forger/src/demo/builder.rs"]
+mod builder;
 #[path = "../../apps/forger/src/demo/ring_yard.rs"]
 mod ring_yard;
 

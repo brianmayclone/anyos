@@ -66,6 +66,8 @@ use sim::Sim;
 use tokamak::{Event, Wish};
 use world::World;
 
+#[path = "../../apps/forger/src/demo/builder.rs"]
+mod builder;
 #[path = "../../apps/forger/src/demo/ring_yard.rs"]
 mod ring_yard;
 #[path = "../../apps/forger/src/demo/plant_yard.rs"]
@@ -436,33 +438,8 @@ fn from_the_first_ore_to_a_burning_ring() {
     println!("Tokamak");
     let mut s = yard(|w| ring_yard::build(w, [0, 151, 0]));
     way.pay(&s.world, [0, 151, 0], ring_yard::HALF);
-    let heart = [0, 153, 0];
-    // The still fills the flasks, the coolers work meanwhile.
-    let mut seconds = 0.0;
-    let mut flasks = 0;
-    while flasks < 4 || s.rings.units[&heart].ring.cold > 19.0 {
-        run(&mut s, 5.0);
-        seconds += 5.0;
-        assert!(seconds < 1200.0);
-        while flasks < s.bodies.lying().filter(|l| l.0 == DROPS).count() {
-            assert_eq!(s.tend(heart, DROPS), Some(true));
-            flasks += 1;
-        }
-    }
-    s.rings.ask(heart, Wish { field: 1.0, gas: 0.0, heating: 0.0 });
-    run(&mut s, 30.0);
-    s.rings.ask(heart, Wish { field: 1.0, gas: 0.8, heating: 0.75 });
-    while !s.rings.units[&heart].ring.lit() {
-        run(&mut s, 1.0);
-        seconds += 1.0;
-        assert!(seconds < 1300.0);
-    }
-    s.rings.ask(heart, Wish { field: 1.0, gas: 0.8, heating: 0.0 });
-    run(&mut s, 60.0);
-    let u = &s.rings.units[&heart];
-    assert!(u.out.power > 3000.0 && u.news.1 == Some(Event::Lights), "{u:?}");
+    let seconds = light(&mut s, [0, 153, 0]);
     way.spend("machines run by themselves", seconds + 90.0);
-    println!("burns after {} minutes with {} kW", seconds / 60.0, u.out.power);
     let mut all = 0.0;
     for (what, t) in &way.hands {
         println!("{:6.1} h {what}", t / 3600.0);
@@ -486,4 +463,85 @@ fn prices_of_work() {
     for (id, n) in [(RAIL, 3072), (BRICK, 1000), (WOOD_PLANKS, 2000), (GLASS, 200), (CONCRETE_WET, 1000), (CABLE, 600), (POLE, 300), (IRON, 200), (GOLD, 60), (DIAMOND_ORE, 40), (PITCH, 40), (STATION, 4), (LOCO, 2), (HOPPER, 4), (TURBINE, 4), (CORE, 2), (VESSEL, 16)] {
         println!("{:7.2} s for one {}", cost(&mut way, id, n), name(id));
     }
+}
+
+/// Build it with the rules players have and see that all of it stands.
+fn raise(plan: builder::Plan) -> (Sim, Cell) {
+    let mut w = World::with_land(SEED, 3);
+    let middle = *plan.want.iter().find(|w| matches!(*w.1, CORE | HEART)).unwrap().0;
+    w.ensure_chunks_around(middle[0], middle[2], 3);
+    let mut s = Sim::new(w);
+    let mut b = builder::Builder::new(plan);
+    let by = [middle[0] as f32, middle[1] as f32 + 30.0, middle[2] as f32];
+    let mut seconds = 0.0;
+    let mut stage = b.stage;
+    while b.stage != builder::Stage::Done {
+        b.work(&mut s, by, 6, &mut |_| true, DT);
+        s.step(&[], false, DT);
+        seconds += DT;
+        if b.stage != stage {
+            stage = b.stage;
+            println!("  {stage:?} after {seconds:.0} s, {} not right", b.wrong(&s.world).len());
+        }
+        assert!(seconds < 4000.0, "{stage:?}");
+    }
+    let wrong = b.wrong(&s.world);
+    println!("  used: {:?}", b.used.iter().map(|(id, n)| format!("{n} {}", name(*id))).collect::<Vec<_>>());
+    assert!(wrong.is_empty(), "{} wrong, {:?}", wrong.len(), wrong.iter().take(8).map(|(c, a, b)| (step_from(middle, *c), name(*a), name(*b))).collect::<Vec<_>>());
+    b.stoke(&mut s, &mut |_| true);
+    (s, middle)
+}
+
+fn step_from(a: Cell, b: Cell) -> Cell {
+    [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+}
+
+#[test]
+fn a_reactor_can_be_built_at_a_shore() {
+    let world = World::with_land(SEED, 3);
+    let (mut s, core) = raise(builder::Plan::shore(&world, [0, 0], 62, plant_yard::LAKE, plant_yard::plan).expect("a shore"));
+    run(&mut s, 3.0);
+    (0..4).for_each(|_| assert!(s.reactors.load(&s.world, core)));
+    s.reactors.rods(core, 0.0);
+    run(&mut s, 120.0);
+    let u = &s.reactors.units[&core];
+    assert!(u.out.power > 600.0 && u.core.alarm() == reactor::Alarm::Quiet && u.plant.hull > 0.9, "{u:?}");
+}
+
+#[test]
+fn a_tokamak_can_be_built_at_a_shore() {
+    let world = World::with_land(SEED, 3);
+    let (mut s, heart) = raise(builder::Plan::shore(&world, [0, 0], 64, ring_yard::LAKE, ring_yard::plan).expect("a shore"));
+    run(&mut s, 3.0);
+    light(&mut s, heart);
+}
+
+/// Cool it, fill it from its own still and light it. Seconds until it burns.
+fn light(s: &mut Sim, heart: Cell) -> f32 {
+    // The still fills the flasks, the coolers work meanwhile.
+    let mut seconds = 0.0;
+    let mut flasks = 0;
+    while flasks < 4 || s.rings.units[&heart].ring.cold > 19.0 {
+        run(s, 5.0);
+        seconds += 5.0;
+        assert!(seconds < 1200.0);
+        while flasks < s.bodies.lying().filter(|l| l.0 == DROPS).count() {
+            assert_eq!(s.tend(heart, DROPS), Some(true));
+            flasks += 1;
+        }
+    }
+    s.rings.ask(heart, Wish { field: 1.0, gas: 0.0, heating: 0.0 });
+    run(s, 30.0);
+    s.rings.ask(heart, Wish { field: 1.0, gas: 0.8, heating: 0.75 });
+    while !s.rings.units[&heart].ring.lit() {
+        run(s, 1.0);
+        seconds += 1.0;
+        assert!(seconds < 1300.0);
+    }
+    s.rings.ask(heart, Wish { field: 1.0, gas: 0.8, heating: 0.0 });
+    run(s, 60.0);
+    let u = &s.rings.units[&heart];
+    assert!(u.out.power > 3000.0 && u.news.1 == Some(Event::Lights), "{u:?}");
+    println!("burns after {} minutes with {} kW", seconds / 60.0, u.out.power);
+    seconds
 }

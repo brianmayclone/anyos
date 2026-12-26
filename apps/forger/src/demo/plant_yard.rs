@@ -51,3 +51,13 @@ pub fn build(w: &mut crate::world::World, [x, y, z]: Cell) {
     // Light in the hall.
     set([-1, 3, 2], AIR);
 }
+
+/// The hall with its pool below the surface of a lake beside it.
+pub fn plan(at: Cell) -> super::builder::Plan {
+    let ditch = [[-3, 2, 1], [-4, 2, 1]];
+    let keep = |c: Cell| c[0].abs().max(c[2].abs()) <= HALL && c[1] <= HIGH || (5..=8).contains(&c[0]) && c[2].abs() <= 4 && c[1] <= 6;
+    super::builder::Plan::read(at, ditch.into_iter(), keep, build)
+}
+
+/// Where the lake has to be, seen from the middle.
+pub const LAKE: Cell = [-HALL - 1, 2, 1];

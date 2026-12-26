@@ -849,6 +849,9 @@ pub fn put(s: &mut GameState, at: Cell) {
     }
     crate::game::learn(s, crate::lessons::Deed::Put);
     s.inventory.consume_selected();
+    if id == block::CORE {
+        say(s, "", t("Water does not climb. Dig the pool beside a lake or river, no higher than its surface, and let it in by a ditch."));
+    }
     if let Some(sound) = &mut s.sound {
         sound.at(crate::audio::sounds::material(id).touch, crate::sim::middle(at), 1.0, 8.0);
     }

@@ -24,8 +24,12 @@ pub mod apprentice;
 pub mod ring;
 #[path = "demo/ring_yard.rs"]
 mod ring_yard;
+#[path = "demo/builder.rs"]
+mod builder;
 #[path = "demo/plant_yard.rs"]
 mod plant_yard;
+#[path = "demo/way.rs"]
+pub mod way;
 #[path = "demo/plant.rs"]
 pub mod plant;
 #[path = "demo/works.rs"]
@@ -96,6 +100,8 @@ enum Scene {
     Plant,
     /// A Tokamak from the first cold on.
     Ring,
+    /// Both of them built block by block.
+    Way(way::Way),
     Mason,
     Sandbox,
     /// A helper watches and builds the same.
@@ -381,6 +387,7 @@ impl Demo {
                 self.stage = second / 3;
                 return rolling::release(s, top, way);
             }
+            Scene::Way(ref mut way) => return way.step(s),
             Scene::Ring if second != self.stage => {
                 return self.missed(second).for_each(|second| ring::act(s, second));
             }

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use super::flow::Flow;
 use super::structure::Group;
 use super::heap::{self, Heaps};
-use super::{structure, Cell};
+use super::{step, structure, Cell, SIDES};
 use crate::relief;
 use crate::block;
 use crate::math::*;
@@ -320,6 +320,11 @@ impl Bodies {
         }
     }
 
+    /// Whether blocks are on their way down.
+    pub fn moving(&self) -> bool {
+        self.bodies.iter().any(|b| b.craft.is_none()) || self.cubes.iter().any(|c| c.kind == Kind::Loose)
+    }
+
     /// Things to pick up that have come to rest.
     pub fn lying(&self) -> impl Iterator<Item = (block::Id, V3)> + '_ {
         self.cubes.iter().filter(|c| c.kind == Kind::Item && c.age > 0.5 && length(c.vel) < 1.5).map(|c| (c.id, c.pos))
@@ -408,15 +413,25 @@ fn solid(world: &World, p: V3) -> bool {
     world.is_solid(x, y, z)
 }
 
-/// Put a block back into the world, on top of what is there.
-/// The first free cell from here up, as far as that makes sense.
-fn raised(world: &World, [x, y, z]: Cell) -> i32 {
-    (y..y + 12).find(|&y| world.can_place(x, y, z)).unwrap_or(y)
+/// A free cell for something that came down here, on top of what is there.
+/// Nothing climbs a wall: below one it crushes what is slim, or lies beside.
+fn raised(world: &World, [x, y, z]: Cell) -> Cell {
+    let free = |[x, y, z]: Cell| world.can_place(x, y, z);
+    let up = (0..12).find(|up| free([x, y + up, z])).unwrap_or(0);
+    if up <= 3 {
+        return [x, y + up, z];
+    }
+    if block::is_slim(world.get_block(x, y, z)) {
+        return [x, y, z];
+    }
+    let beside = SIDES[2..].iter().map(|side| step([x, y, z], *side)).find(|c| free(*c));
+    beside.unwrap_or([x, y + up, z])
 }
 
-fn settle(world: &mut World, flow: &mut Flow, [mut x, y, mut z]: Cell, id: block::Id, slide: bool) -> Option<Cell> {
+/// Put a block back into the world, on top of what is there.
+fn settle(world: &mut World, flow: &mut Flow, at: Cell, id: block::Id, slide: bool) -> Option<Cell> {
     // On soft ground the middle of a block is still within the cell below it.
-    let mut y = raised(world, [x, y.max(1), z]);
+    let [mut x, mut y, mut z] = raised(world, [at[0], at[1].max(1), at[2]]);
     // Down, and over the edge of a heap that is steeper than a stair.
     for turn in 0..64 {
         if y > 1 && world.can_place(x, y - 1, z) {
@@ -507,7 +522,7 @@ impl Cube {
             return false;
         }
         let [x, y, z] = cell(self.pos);
-        let from = [x, raised(world, [x, y, z]), z];
+        let from = raised(world, [x, y, z]);
         let Some(side) = heap::way(world, from, self.id, self.key as usize) else { return false };
         self.vel = [side[0] as f32 * SLIP, 1.6, side[2] as f32 * SLIP];
         self.resting = 0.0;

@@ -414,6 +414,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--plant") {
                 s.demo = Some(demo::plant::plant(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--way") {
+                s.demo = Some(demo::way::way(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--ring") {
                 s.demo = Some(demo::ring::ring(s));
             }
