@@ -70,6 +70,8 @@ struct AppState {
     rewrite_grid: ui::DataGrid,
     status_label: ui::Label,
     right_panel: ui::View,
+    /// Shown instead of the form while no site is selected.
+    empty_hint: ui::Label,
 
     // Toolbar buttons (for enable/disable)
     btn_delete: ui::IconButton,
@@ -340,12 +342,14 @@ fn load_site_into_form() {
         _ => {
             // No selection — hide the right panel content
             s.right_panel.set_visible(false);
+            s.empty_hint.set_visible(true);
             s.btn_delete.set_enabled(false);
             s.btn_apply.set_enabled(false);
             return;
         }
     };
 
+    s.empty_hint.set_visible(false);
     s.right_panel.set_visible(true);
     s.btn_delete.set_enabled(true);
     s.btn_apply.set_enabled(true);
@@ -556,7 +560,16 @@ fn main() {
     // ── Right: Properties panel ──
     let right_panel = ui::View::new();
     right_panel.set_color(tc.window_bg);
-    main_split.add(&right_panel);
+    let content = ui::View::new();
+    content.set_color(tc.window_bg);
+    main_split.add(&content);
+    let empty_hint = ui::Label::new(i18n::t("Add a site to publish a folder."));
+    empty_hint.set_dock(ui::DOCK_FILL);
+    empty_hint.set_text_align(ui::TEXT_ALIGN_CENTER);
+    empty_hint.set_text_color(tc.text_secondary);
+    content.add(&empty_hint);
+    right_panel.set_dock(ui::DOCK_FILL);
+    content.add(&right_panel);
 
     // ── Site Configuration Card ──
     let props_card = ui::Card::new();
@@ -705,6 +718,7 @@ fn main() {
         ColumnDef::new(i18n::t("Target")).width(300),
     ]);
     rewrite_grid.set_row_height(22);
+    rewrite_grid.set_empty_text(i18n::t("Rules send one address to another file."));
     rewrite_grid.set_selection_mode(ui::SELECTION_SINGLE);
     right_panel.add(&rewrite_grid);
 
@@ -730,6 +744,7 @@ fn main() {
             rewrite_grid,
             status_label,
             right_panel,
+            empty_hint,
             btn_delete: btn_delete,
             btn_apply: btn_apply,
             sites_root: 0,
@@ -773,7 +788,7 @@ fn main() {
                 let s = app();
                 let filename = generate_unique_filename(&s.sites);
                 let mut site = SiteConfig::new_default(&filename);
-                site.name = format!("New Site {}", s.sites.len() + 1);
+                site.name = format!("{} {}", i18n::t("New Site"), s.sites.len() + 1);
                 save_site(&site);
                 s.sites.push(site);
                 s.selected_site = Some(s.sites.len() - 1);
@@ -850,7 +865,7 @@ fn main() {
         let s = app();
         let filename = generate_unique_filename(&s.sites);
         let mut site = SiteConfig::new_default(&filename);
-        site.name = format!("New Site {}", s.sites.len() + 1);
+        site.name = format!("{} {}", i18n::t("New Site"), s.sites.len() + 1);
         save_site(&site);
         s.sites.push(site);
         s.selected_site = Some(s.sites.len() - 1);

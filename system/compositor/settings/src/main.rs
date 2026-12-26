@@ -300,9 +300,8 @@ fn main() {
     // ── Keyboard shortcuts ──────────────────────────────────────────
     win.on_key_down(|e| {
         if e.keycode == ui::KEY_ESCAPE {
-            if search_text().is_empty() {
-                quit();
-            } else {
+            // Escape only clears the search. The window stays open like the Finder.
+            if !search_text().is_empty() {
                 ui::Control::from_id(app().search.id()).set_text("");
                 filter_pages();
             }

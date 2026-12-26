@@ -2618,6 +2618,16 @@ fn fit_icon_rows() {
     }
 }
 
+/// One selected object under the name that the list shows.
+fn selection_text(entry: &FileEntry, folder: &str) -> String {
+    let name = entry.shown_name(folder);
+    if entry.entry_type == TYPE_DIR {
+        anyos_std::format!("{} {}", name, i18n::t("selected"))
+    } else {
+        anyos_std::format!("{}    ·    {}", name, fmt_size(entry.size))
+    }
+}
+
 fn update_selection_status_multi() {
     let s = app();
     let sel_count = s.icon_selected.iter().filter(|&&b| b).count();
@@ -2627,13 +2637,7 @@ fn update_selection_status_multi() {
         // Find the single selected entry
         if let Some(idx) = s.icon_selected.iter().position(|&b| b) {
             if idx < s.entries.len() {
-                let name = s.entries[idx].name_str();
-                let text = if s.entries[idx].entry_type == TYPE_DIR {
-                    anyos_std::format!("\"{}\" {}", name, i18n::t("selected"))
-                } else {
-                    anyos_std::format!("\"{}\" — {}", name, fmt_size(s.entries[idx].size))
-                };
-                s.sb_sel_label.set_text(&text);
+                s.sb_sel_label.set_text(&selection_text(&s.entries[idx], &s.cwd));
             }
         }
     } else {
@@ -2645,13 +2649,7 @@ fn update_selection_status_multi() {
 fn update_selection_status(idx: usize) {
     let s = app();
     if idx < s.entries.len() {
-        let name = s.entries[idx].name_str();
-        let text = if s.entries[idx].entry_type == TYPE_DIR {
-            anyos_std::format!("\"{}\" {}", name, i18n::t("selected"))
-        } else {
-            anyos_std::format!("\"{}\" — {}", name, fmt_size(s.entries[idx].size))
-        };
-        s.sb_sel_label.set_text(&text);
+        s.sb_sel_label.set_text(&selection_text(&s.entries[idx], &s.cwd));
     } else {
         s.sb_sel_label.set_text("");
     }
