@@ -89,6 +89,10 @@ fn page_access(pd: PhysAddr, address: u64, data: &mut [u8], write: bool) -> Resu
             }
             Access::Busy => core::hint::spin_loop(),
             Access::Denied => return Err(ACCESS_DENIED),
+            // Not loaded from its file so far.
+            Access::Absent if !write && let Some(read) = vma::lazy_files::peek(pd, address, data) => {
+                return read.then_some(()).ok_or(PARTIAL_COPY);
+            }
             Access::Absent => match virtual_mem::demand_foreign_page(pd, address) {
                 Some(true) => scheduler::adjust_space_user_pages(pd, 1),
                 Some(false) => {}

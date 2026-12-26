@@ -8,6 +8,11 @@ use super::*;
 use crate::memory::virtual_mem::file_cow::Kept;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize};
 
+mod layout;
+mod viewed;
+pub(crate) use layout::Layout;
+pub(crate) use viewed::{viewed, Viewed};
+
 /// Leave most of the table of open files to the programs.
 const MOST: usize = MAX_OPEN_FILES / 4;
 /// Seconds until a file that nobody maps is closed.
@@ -31,22 +36,34 @@ pub(crate) struct MappedFile {
     slot: FileDescriptor,
     /// Size at the first mapping. Less than that later means truncation.
     size: u64,
+    /// The file appears as this image of a program.
+    layout: Option<Layout>,
     /// Where `file_cow` looks for the pages of this file.
     pub tag: u32,
     /// The pages that were read so far, None once the content has changed.
     pub kept: Mutex<Option<Kept>>,
     /// For how many calls of `age` nobody has mapped it.
     unused: AtomicU32,
+    /// Windows sections of it, see `Viewed`.
+    views: AtomicU32,
 }
 
 impl MappedFile {
+    /// Bytes that a mapping of all of it shows.
+    pub fn size(&self) -> u64 {
+        self.layout.as_ref().map_or(self.size, |layout| layout.size)
+    }
+
     pub fn pages(&self) -> u64 {
-        self.size.div_ceil(4096)
+        self.size().div_ceil(4096)
     }
 
     /// Fill `buf` from `offset` on. Returns the bytes before the end of the
     /// file, or None after an error or if `page` was cut off.
     pub fn read(&self, offset: u64, page: u64, buf: &mut [u8]) -> Option<usize> {
+        if let Some(layout) = &self.layout {
+            return layout.read(self.slot, offset, page, buf);
+        }
         let mut n = 0;
         while n < buf.len() {
             match read_at(self.slot, offset + n as u64, &mut buf[n..]) {
@@ -63,6 +80,10 @@ impl MappedFile {
 /// None if its pages have to be loaded at once: other file systems, files
 /// that somebody may write, or too many files.
 pub(crate) fn of(slot: FileDescriptor) -> Option<Arc<MappedFile>> {
+    arranged(slot, None)
+}
+
+fn arranged(slot: FileDescriptor, layout: Option<Layout>) -> Option<Arc<MappedFile>> {
     if LIVE.load(Ordering::Acquire) >= MOST {
         sweep();
     }
@@ -79,7 +100,7 @@ pub(crate) fn of(slot: FileDescriptor) -> Option<Arc<MappedFile>> {
     if state.open_files.iter().flatten().any(|other| other.flags.write && same(other)) {
         return None;
     }
-    if let Some(known) = files.iter().find(|known| {
+    if let Some(known) = files.iter().find(|known| known.layout == layout && {
         state.open_files[known.slot as usize].as_ref().is_some_and(|other| same(other)) && known.kept.lock().is_some()
     }) {
         known.unused.store(0, Ordering::Relaxed);
@@ -88,7 +109,8 @@ pub(crate) fn of(slot: FileDescriptor) -> Option<Arc<MappedFile>> {
     if files.len() >= MOST || files.try_reserve(1).is_err() {
         return None;
     }
-    let tag = file.path.bytes().fold(0x811c_9dc5u32, |hash, b| {
+    let first = if layout.is_some() { 0x1b87_3593 } else { 0x811c_9dc5u32 };
+    let tag = file.path.bytes().fold(first, |hash, b| {
         (hash ^ b.to_ascii_lowercase() as u32).wrapping_mul(0x0100_0193)
     });
     let mut own = OpenFile {
@@ -127,7 +149,7 @@ pub(crate) fn of(slot: FileDescriptor) -> Option<Arc<MappedFile>> {
     word.fetch_or(bit, Ordering::AcqRel);
     own.fd = slot;
     state.open_files[slot as usize] = Some(own);
-    let entry = Arc::new(MappedFile { slot, size, tag, kept: Mutex::new(Some(Kept::default())), unused: AtomicU32::new(0) });
+    let entry = Arc::new(MappedFile { slot, size, layout, tag, kept: Mutex::new(Some(Kept::default())), unused: AtomicU32::new(0), views: AtomicU32::new(0) });
     files.push(entry.clone());
     LIVE.store(files.len(), Ordering::Release);
     Some(entry)
@@ -253,6 +275,10 @@ pub(super) fn changed(path: &str) {
     }
     drop(vfs);
     dropped.iter().for_each(|file| *file.kept.lock() = None);
+    // Views of Windows programs show what was written. LXE's private mappings
+    // may keep what they have.
+    dropped.iter().filter(|file| file.views.load(Ordering::Acquire) != 0)
+        .for_each(crate::memory::vma::lazy_files::renew);
     // The references go first, `files` is still held.
     drop(dropped);
     drop(files);

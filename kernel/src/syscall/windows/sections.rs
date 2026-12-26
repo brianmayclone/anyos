@@ -21,6 +21,8 @@ pub(super) const MAP: u32 = 0x026e;
 pub(super) const MAP_AT: u32 = 0x0315;
 pub(super) const UNMAP: u32 = 0x026f;
 const GRANULARITY: u64 = 65536;
+/// Smaller files are read at once.
+const ON_DEMAND: u64 = 256 << 10;
 const SEC_FILE: u32 = 0x0080_0000;
 const SEC_IMAGE: u32 = 0x0100_0000;
 const PAGE_WRITECOPY: u32 = 8;
@@ -81,6 +83,8 @@ impl Section {
 
 enum Backing {
     Fixed(vfs::shm::Object),
+    /// Pages load on first access.
+    File(vfs::mapped::Viewed),
     Image(Image),
     Reserved(u64, Arc<vma::reservation::SharedPages>),
 }
@@ -277,6 +281,7 @@ pub(super) fn query_basic(regs: &SyscallRegs) -> u32 {
     }
     let size = match &section.data {
         Backing::Fixed(data) => data.size,
+        Backing::File(viewed) => viewed.file().size(),
         Backing::Image(image) => image.size,
         Backing::Reserved(limit, _) => *limit,
     };
@@ -327,11 +332,23 @@ fn file_section(
         return Err(1006);
     }
     if image {
+        if len >= ON_DEMAND && virtual_mem::file_cow::prepare() {
+            let layout = crate::task::loader::windows_inspection_layout(id, len)?;
+            if let Some(viewed) = layout.and_then(|layout| vfs::mapped::Viewed::new(id, len, Some(layout))) {
+                return Ok((Backing::File(viewed), None));
+            }
+        }
         // MapViewOfFile maps the immutable frames of the image with the
         // regular read-only NX flags.
         return Ok((Backing::Image(Image::new(pin, len)?), None));
     }
     let size = if limit == 0 { len } else { limit };
+    // Views of a writable section share their pages with those that write.
+    if !writable && size == len && len >= ON_DEMAND && virtual_mem::file_cow::prepare() {
+        if let Some(viewed) = vfs::mapped::Viewed::new(id, len, None) {
+            return Ok((Backing::File(viewed), None));
+        }
+    }
     let data = vfs::shm::Object::load_section(id, size, filled).map_err(|_| 8u32)?;
     Ok((Backing::Fixed(data), writable.then_some(pin)))
 }
@@ -390,11 +407,15 @@ pub(super) fn query_fixed(pd: u64, page: u64) -> Option<(u64, u64, u32, u32, u32
         return Some((base, end, initial, initial, kind));
     }
     let space = crate::memory::address::PhysAddr::new(pd);
-    let protection = |page| page_protection(if virtual_mem::foreign::is_foreign(space) {
+    let protection = |page| match if virtual_mem::foreign::is_foreign(space) {
         vma::with_space(space, || virtual_mem::foreign::entry(space, page)).unwrap_or(0)
     } else {
         virtual_mem::read_pte(VirtAddr::new(page))
-    });
+    } {
+        // Not loaded so far, so nobody has changed it.
+        0 => initial,
+        entry => page_protection(entry),
+    };
     let first = protection(page);
     let run = (page + PAGE_SIZE..end).step_by(PAGE_SIZE as usize).find(|&p| protection(p) != first);
     Some((base, run.unwrap_or(end), initial, first, kind))
@@ -424,6 +445,9 @@ pub(super) fn protect(pd: u64, addr: u64, size: u64, wanted: u32) -> Option<Resu
     if !image && (access & 4 != 0 || (access & 2 != 0 && wanted != initial)) {
         return Some(Err(SECTION_PROTECTION));
     }
+    if !vma::lazy_files::settle(crate::memory::address::PhysAddr::new(pd), start, end) {
+        return Some(Err(0xc000_0006)); // STATUS_IN_PAGE_ERROR
+    }
     let old = page_protection(virtual_mem::read_pte(VirtAddr::new(start)));
     let known = with_views(|views| {
         views.iter_mut().find(|v| start >= v.base && start - v.base < v.size).map(|v| v.changed = true)
@@ -452,6 +476,7 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
     let offset = pair(regs.r8, regs.r9);
     let capacity = match &section.data {
         Backing::Fixed(data) => data.size,
+        Backing::File(viewed) => viewed.file().size(),
         Backing::Image(image) => image.size,
         Backing::Reserved(limit, _) => *limit,
     };
@@ -491,6 +516,14 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
     let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
     let base = match &section.data {
         Backing::Fixed(data) => map_fixed(pd, size, data, offset, mode, narrow, wanted),
+        Backing::File(viewed) => reserve(pd, size, narrow, wanted).and_then(|base| {
+            let prot = if mode == ViewMode::Copy { 3 } else { 1 };
+            let known = vma::lazy_files::insert(pd, base, base + size, offset, prot, true, viewed.file().clone());
+            if !known {
+                vma::free_region64(pd, base, size);
+            }
+            known.then_some(base)
+        }),
         Backing::Image(image) => match image.load() {
             Ok(pages) => map_fixed(pd, size, &pages, offset, mode, narrow, wanted),
             Err(error) => {
@@ -532,19 +565,12 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
     Some(base)
 }
 
-fn map_fixed(
-    pd: crate::memory::address::PhysAddr,
-    size: u64,
-    data: &vfs::shm::Object,
-    offset: u64,
-    mode: ViewMode,
-    narrow: bool,
-    wanted: Option<u64>,
-) -> Option<u64> {
+/// Address space for a view, at `wanted` or anywhere.
+fn reserve(pd: crate::memory::address::PhysAddr, size: u64, narrow: bool, wanted: Option<u64>) -> Option<u64> {
     let total = size + GRANULARITY - PAGE_SIZE;
     // A PE32 view must be addressable by the caller. Truncating a
     // high mapping would also leak its reservation and frame references.
-    let base = if let Some(base) = wanted {
+    if let Some(base) = wanted {
         let end = base.checked_add(size)?;
         let image = with_modules(|modules| {
             modules.iter().any(|m| m.base < end && base < m.base + u64::from(m.size))
@@ -556,7 +582,7 @@ fn map_fixed(
             vma::free_region64(pd, base, size);
             return None;
         }
-        base
+        Some(base)
     } else {
         let start = if narrow {
             vma::alloc_region(pd, u32::try_from(total).ok()?).map(u64::from)
@@ -566,8 +592,20 @@ fn map_fixed(
         let base = align_up(start, GRANULARITY);
         vma::free_region64(pd, start, base - start);
         vma::free_region64(pd, base + size, start + total - (base + size));
-        base
-    };
+        Some(base)
+    }
+}
+
+fn map_fixed(
+    pd: crate::memory::address::PhysAddr,
+    size: u64,
+    data: &vfs::shm::Object,
+    offset: u64,
+    mode: ViewMode,
+    narrow: bool,
+    wanted: Option<u64>,
+) -> Option<u64> {
+    let base = reserve(pd, size, narrow, wanted)?;
 
     // retain_shared_frame uses the same reference count as the fault
     // handler. The section keeps a separate pin while the first write
@@ -596,7 +634,7 @@ fn map_fixed(
 impl View {
     fn unmap(&self) -> bool {
         match &self.section.data {
-            Backing::Fixed(_) | Backing::Image(_) => unmap(self.base, self.size),
+            Backing::Fixed(_) | Backing::File(_) | Backing::Image(_) => unmap(self.base, self.size),
             Backing::Reserved(..) => scheduler::current_thread_page_directory()
                 .is_some_and(|pd| vma::reservation::unmap_shared(pd, self.base)),
         }

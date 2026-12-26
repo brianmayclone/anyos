@@ -81,6 +81,7 @@ const STATUS_CONFLICTING_ADDRESSES: u32 = 0xC000_0018;
 const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
 const STATUS_OBJECT_NAME_NOT_FOUND: u32 = 0xC000_0034;
 const STATUS_OBJECT_NAME_COLLISION: u32 = 0xC000_0035;
+const STATUS_USER_MAPPED_FILE: u32 = 0xc000_0243;
 pub const STATUS_NOT_IMPLEMENTED: u32 = 0xC000_0002;
 const STATUS_NOT_SUPPORTED: u32 = 0xC000_00BB;
 
@@ -2421,6 +2422,7 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
                 STATUS_OBJECT_NAME_NOT_FOUND => 2,
                 STATUS_OBJECT_NAME_COLLISION => 80,
                 sharing::VIOLATION => 32,
+                STATUS_USER_MAPPED_FILE => 1224,
                 STATUS_INVALID_PARAMETER => 87,
                 STATUS_NO_MEMORY => 8,
                 _ => 5,
@@ -2636,6 +2638,9 @@ fn open_wxe_file_handle(
     let truncate = matches!(creation, CREATE_ALWAYS | TRUNCATE_EXISTING);
     if truncate && !wants_write {
         return Err(STATUS_ACCESS_DENIED);
+    }
+    if truncate && crate::fs::vfs::mapped::viewed(&native) {
+        return Err(STATUS_USER_MAPPED_FILE);
     }
     if creation == CREATE_NEW {
         match crate::fs::vfs::stat(&native) {

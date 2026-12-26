@@ -2261,6 +2261,18 @@ pub(crate) fn inspection_image_size(id: u32, file_len: u64) -> Result<u64, u32> 
     inspect_image(id, file_len).map(|image| image.size)
 }
 
+/// The same with the places of its parts, to load them on first access.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn inspection_layout(id: u32, file_len: u64) -> Result<Option<crate::fs::vfs::mapped::Layout>, u32> {
+    let image = inspect_image(id, file_len)?;
+    let mut parts = Vec::new();
+    parts.try_reserve_exact(image.sections.len() + 1).map_err(|_| 8u32)?;
+    parts.push((0, 0, image.headers as u64));
+    let sections = image.sections.iter().filter(|section| section.raw_size != 0);
+    parts.extend(sections.map(|s| (s.virtual_address as u64, s.raw_ptr as u64, s.raw_size as u64)));
+    Ok(crate::fs::vfs::mapped::Layout::new(parts, image.size, file_len))
+}
+
 /// Make a file-inspection image only. No imports, relocation, TLS, code
 /// execution or loader registration occur for these read-only mappings.
 #[cfg(target_arch = "x86_64")]

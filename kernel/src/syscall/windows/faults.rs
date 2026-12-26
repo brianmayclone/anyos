@@ -126,6 +126,8 @@ pub(super) fn service(op: u64, value: u64, sp: u64) -> u64 {
 const NOWHERE: u64 = u64::MAX;
 
 const ACCESS_VIOLATION: u32 = 0xc0000005;
+/// A page of a mapped file could not be read.
+const IN_PAGE_ERROR: u32 = 0xc0000006;
 const STACK_OVERFLOW: u32 = 0xc00000fd;
 
 /// Exception code, distance from the reported to the saved instruction,
@@ -179,6 +181,8 @@ fn prepare(frame: &mut InterruptFrame, vector: u64, address: u64) -> Option<()> 
     }
     if vector == 14 && guard.overflow(address) {
         code = STACK_OVERFLOW;
+    } else if vector == 14 && frame.err_code & 1 == 0 && crate::memory::vma::lazy_files::allowed(address) {
+        code = IN_PAGE_ERROR;
     }
     let flags = frame.rflags & if vector == 1 { !0x100 } else { u64::MAX };
     if guard.compat {

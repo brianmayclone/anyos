@@ -153,6 +153,9 @@ pub(super) fn set_end(handle: u64, size: Option<u64>) -> Result<u64, u32> {
     if sharing::ranges::resize_denied(&io, old.into(), new) {
         return Err(33); // ERROR_LOCK_VIOLATION
     }
+    if new < old.into() && vfs::get_fd_path(id).is_ok_and(|path| vfs::mapped::viewed(&path)) {
+        return Err(1224); // ERROR_USER_MAPPED_FILE
+    }
     vfs::ftruncate_to(id, new).map_err(file_error)?;
     Ok(1)
 }

@@ -95,6 +95,54 @@ fn programs(path: &str) -> Result<(), String> {
     expect(run(path).map_err(fail)?.0 == 7, "its next start has the new content")
 }
 
+/// A view of a Windows section in a process that is not running: read by
+/// others, renewed after a change, given up half loaded.
+fn views(path: &str) -> Result<(), String> {
+    use crate::memory::{address::VirtAddr, virtual_mem, vma, vma::lazy_files};
+    let fail = |e: FsError| format!("{e:?}");
+    let expect = |ok: bool, what: &str| if ok { Ok(()) } else { Err(String::from(what)) };
+    let page = FRAME_SIZE as u64;
+    let size = PAGES as u64 * page;
+    let fd = open(path, FileFlags::READ_ONLY).map_err(fail)?;
+    let short = mapped::Viewed::new(fd, size - 1, None).is_none();
+    let view = mapped::Viewed::new(fd, size, None);
+    // The same file as an image: a head, a gap, and a part from the middle of a page.
+    let parts = vec![(0, 0, 100), (page, 512, 2 * page - 7)];
+    let bad = mapped::Layout::new(vec![(0, size - 5, 6)], page, size).is_none()
+        && mapped::Layout::new(vec![(0, 0, 9), (8, 0, 9)], page, size).is_none();
+    let image = mapped::Layout::new(parts, 4 * page, size).and_then(|layout| mapped::Viewed::new(fd, size, Some(layout)));
+    close(fd).map_err(fail)?;
+    expect(bad, "parts outside the file or on top of each other are refused")?;
+    let image = image.ok_or("the file can be an image")?;
+    let mut data = vec![1u8; 4 * FRAME_SIZE];
+    expect(image.file().size() == 4 * page && image.file().read(0, 0, &mut data) == Some(data.len()), "the image is read")?;
+    let filled = |at: usize| at < 100 || (FRAME_SIZE..3 * FRAME_SIZE - 7).contains(&at);
+    expect(data.iter().enumerate().all(|(at, &b)| b == if filled(at) { 4 } else { 0 }), "each part is at its place")?;
+    expect(image.file().read(4 * page, 4 * page, &mut data).is_none(), "nothing follows the image")?;
+    drop(image);
+    let view = view.ok_or("the file can be viewed")?;
+    expect(short, "the size has to match")?;
+    expect(mapped::viewed(path), "the file is known as viewed")?;
+    let pd = virtual_mem::create_user_page_directory_no_low_identity().ok_or("an address space")?;
+    vma::init_process(pd, 0x7000_0000);
+    let start = vma::alloc_region64(pd, size).ok_or("room for the view")?;
+    expect(lazy_files::insert(pd, start, start + size, 0, 1, true, view.file().clone()), "the view is known")?;
+    let mut word = [0u8; 8];
+    expect(lazy_files::peek(pd, start + 5 * page + 8, &mut word) == Some(true) && word == [4; 8], "others read pages that are not loaded")?;
+    expect(lazy_files::peek(pd, start - page, &mut word).is_none(), "and nothing beside the view")?;
+    let program = file_cow::Program::load(view.file()).ok_or("the pages are kept")?;
+    expect(program.map(pd, start) == Ok(PAGES as u32), "all pages are mapped")?;
+    create("library", 8).map_err(fail)?;
+    expect(!virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(start + page)), "a change takes old pages away")?;
+    expect(lazy_files::peek(pd, start + page, &mut word) == Some(true) && word == [8; 8], "the view has the new content")?;
+    vma::free_region64(pd, start, size);
+    expect(lazy_files::peek(pd, start, &mut word).is_none(), "the view has ended")?;
+    vma::destroy_process(pd);
+    virtual_mem::destroy_user_page_directory(pd);
+    drop(view);
+    expect(!mapped::viewed(path), "without a section the file can be cut off")
+}
+
 fn all() -> Result<(), String> {
     let fail = |e: FsError| format!("{e:?}");
     let expect = |ok: bool, what: &str| if ok { Ok(()) } else { Err(String::from(what)) };
@@ -123,6 +171,8 @@ fn all() -> Result<(), String> {
     create("library", 4).map_err(fail)?;
     expect(run(&path).map_err(fail)? == (4, 0), "a file that was written again has its new content")?;
 
+    views(&path)?;
+    create("library", 4).map_err(fail)?;
     programs(&path)?;
 
     shm::unlink(&path).map_err(fail)?;

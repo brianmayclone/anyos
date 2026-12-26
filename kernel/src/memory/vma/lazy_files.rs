@@ -17,6 +17,8 @@ struct Mapping {
     offset: u64,
     /// Until the mapping is listed in `linux_maps`, which knows mprotect.
     prot: u8,
+    /// A view of a Windows section. It shows later changes of the file.
+    view: bool,
     file: Arc<MappedFile>,
 }
 
@@ -53,7 +55,7 @@ impl Table {
 }
 
 /// Record a mapping of whole pages that are reserved and not present.
-pub(crate) fn insert(pd: PhysAddr, start: u64, end: u64, offset: u64, prot: u8, file: Arc<MappedFile>) -> bool {
+pub(crate) fn insert(pd: PhysAddr, start: u64, end: u64, offset: u64, prot: u8, view: bool, file: Arc<MappedFile>) -> bool {
     let mut reg = VMA_REGISTRY.lock();
     let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else { return false };
     if !proc.vmas.next(start).is_some_and(|(lo, hi)| lo <= start && end <= hi)
@@ -63,8 +65,55 @@ pub(crate) fn insert(pd: PhysAddr, start: u64, end: u64, offset: u64, prot: u8, 
     }
     proc.lazy.remove(start, end);
     let i = proc.lazy.0.partition_point(|m| m.end <= start);
-    proc.lazy.0.insert(i, Mapping { start, end, offset, prot, file });
+    proc.lazy.0.insert(i, Mapping { start, end, offset, prot, view, file });
     true
+}
+
+/// Load the rest of a range. From then on its pages are ordinary ones, whose
+/// protection can change. Only for the current address space.
+pub(crate) fn settle(pd: PhysAddr, start: u64, end: u64) -> bool {
+    let loaded = (start..end).step_by(FRAME_SIZE)
+        .all(|page| virtual_mem::is_page_mapped(VirtAddr::new(page)) || fault(pd, page) == Some(true));
+    let mut reg = VMA_REGISTRY.lock();
+    let Some(proc) = reg.iter_mut().find(|p| p.pd == pd).filter(|_| loaded) else { return false };
+    if proc.lazy.0.try_reserve(2).is_err() {
+        return false;
+    }
+    proc.lazy.remove(start, end);
+    true
+}
+
+/// Read a page of another process that it has not needed so far, or a part
+/// of one. None if the address belongs to no file.
+pub(crate) fn peek(pd: PhysAddr, addr: u64, out: &mut [u8]) -> Option<bool> {
+    let mapping = {
+        let reg = VMA_REGISTRY.lock();
+        let proc = reg.iter().find(|p| p.pd == pd)?;
+        proc.lazy.find(addr)?.clone()
+    };
+    let offset = mapping.offset + (addr - mapping.start);
+    out.fill(0);
+    Some(mapping.file.read(offset, offset & !(PAGE - 1), out).is_some())
+}
+
+/// The file has new content. Views that only read load their pages again.
+pub(crate) fn renew(file: &Arc<MappedFile>) {
+    let mut given = Vec::new();
+    {
+        let reg = VMA_REGISTRY.lock();
+        for proc in reg.iter() {
+            let mut count = 0;
+            for m in proc.lazy.0.iter().filter(|m| m.view && m.prot & 2 == 0 && Arc::ptr_eq(&m.file, file)) {
+                count += virtual_mem::foreign::discard(proc.pd, m.start, m.end);
+            }
+            if count != 0 {
+                given.push((proc.pd, count));
+            }
+        }
+    }
+    for (pd, count) in given {
+        crate::task::scheduler::adjust_space_user_pages(pd, -count);
+    }
 }
 
 /// Access that is allowed at an address of this mapping now.

@@ -350,7 +350,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         let loaded = if let Some(file) = lazy {
             match crate::task::scheduler::current_thread_page_directory() {
                 Some(pd) if crate::memory::vma::lazy_files::insert(
-                    pd, mapped, mapped + whole, offset, prot as u8, file) => Ok(()),
+                    pd, mapped, mapped + whole, offset, prot as u8, false, file) => Ok(()),
                 _ => Err(ENOMEM),
             }
         } else { match (source, &pages) {
