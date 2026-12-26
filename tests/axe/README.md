@@ -545,9 +545,22 @@ sign-in page. Its **Cancel** leads back to the choice, or without any account to
 **Messages** asks for push messages, which always ends with an error without
 network. What counts is the log of the services: `AXE_CREATOR
 org.anyos.test.partner`. **Messages for nobody** passes a request that no app
-made: `AXE_CREATOR null`, and microG refuses it. Both lines only come if the
-device registration is switched on in microG. It is off by default, so switch it
-on for this test only without network and with an invented device number.
+made: `AXE_CREATOR null`, and microG refuses it. Both lines only come after the
+question was answered with **Allow**.
+
+The question comes once for each app. After **Don't Allow** the app gets an error,
+also the next time, without a question. If you close the window instead, anyOS asks
+again next time.
+
+**Message to itself** needs a network and registers the test machine at Google with
+a new device number, without an account. Use a throw-away machine. The app then
+sends an empty web push to its own address. Expected on the first try: `registered`,
+maybe `refused 410` for some seconds, `sent 201`, and at last
+`push com.google.android.c2dm.intent.RECEIVE`.
+
+Then open and close another app that uses the services and has a long package
+description, such as 2FAS, and send a message again. It must arrive, too: answers
+of more than 16 KiB between processes once got lost there, and the services hung.
 
 ## Isolated processes
 

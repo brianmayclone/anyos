@@ -26,6 +26,8 @@ final class Gate extends Binder {
         final int uid;
         final PackageInfo info;
         IBinder guest;
+        /** What the user knows it by. */
+        String label;
         final List<IServiceConnection> connections = new ArrayList<>();
         Client(int uid, PackageInfo info) { this.uid = uid; this.info = info; }
         boolean requests(String permission) {
@@ -53,6 +55,7 @@ final class Gate extends Binder {
     static void open() {
         rest();
         Host.offerPeers(new Gate());
+        Push.begin();
         Thread t = new Thread(() -> {
             for (Object[] news; (news = Host.accept()) != null; ) {
                 String name = (String) news[0];
@@ -88,7 +91,19 @@ final class Gate extends Binder {
         PackageInfo i = PackageParser.generatePackageInfo(p, new int[0], Packages.ALL, 0, 0,
                 new java.util.HashSet<>(p.requestedPermissions), android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
         i.applicationInfo = p.applicationInfo;
-        return new Client(uid, i);
+        Client c = new Client(uid, i);
+        c.label = label(i.applicationInfo, apk);
+        return c;
+    }
+    private static String label(ApplicationInfo a, File apk) {
+        CharSequence name = a.nonLocalizedLabel;
+        if (a.labelRes != 0) try {
+            android.content.res.AssetManager assets = new android.content.res.AssetManager.Builder()
+                    .addApkAssets(android.content.res.ApkAssets.loadFromPath(apk.getPath())).build();
+            name = new android.content.res.Resources(assets, Display.metrics(), Display.configuration()).getText(a.labelRes);
+        } catch (java.io.IOException | RuntimeException e) { /* then the package has to do */ }
+        String s = String.valueOf(name == null ? a.packageName : name).replaceAll("\\s+", " ").trim();
+        return s.length() > 40 ? s.substring(0, 40) : s;
     }
 
     static Client client(int uid) {
@@ -127,6 +142,18 @@ final class Gate extends Binder {
             return to.transact(BROADCAST, p, null, FLAG_ONEWAY);
         } catch (RemoteException e) {
             return false;
+        } finally {
+            p.recycle();
+        }
+    }
+
+    /** Only the launcher of an app can open the window of the services. */
+    static void window(Client c) {
+        IBinder to = c.guest;
+        Parcel p = Partner.parcel();
+        try {
+            if (to != null) to.transact(ACTIVITY, p, null, FLAG_ONEWAY);
+        } catch (RemoteException e) { /* it has just ended */
         } finally {
             p.recycle();
         }
@@ -216,18 +243,30 @@ final class Gate extends Binder {
             List<ResolveInfo> found = Packages.receivers(i, null);
             for (ResolveInfo r : found) allow(r.activityInfo, r.activityInfo.permission, c);
             // Those that code registers cannot say who may call them, so only the declared ones hear apps.
-            for (ResolveInfo r : found) Components.broadcast(new Intent(i).setComponent(r.activityInfo.getComponentName()), null, 0, null, null, false);
+            Push.when(i, c, () -> {
+                for (ResolveInfo r : found) Components.broadcast(new Intent(i).setComponent(r.activityInfo.getComponentName()), null, 0, null, null, false);
+            });
             done = found.size();
         } else {
             List<ResolveInfo> found = Packages.services(i, null);
             if (!found.isEmpty()) {
                 ServiceInfo info = found.get(0).serviceInfo;
                 allow(info, info.permission, c);
-                if (code == START) done = Components.startService(i, false) != null ? 1 : 0;
+                if (code == START) {
+                    done = 1;
+                    Push.when(i, c, () -> Components.startService(i, false));
+                }
                 else {
                     IServiceConnection s = IServiceConnection.Stub.asInterface(client);
-                    done = Components.bind(i, s, how);
-                    if (done != 0) synchronized (clients) { c.connections.add(s); }
+                    synchronized (clients) { c.connections.add(s); }
+                    int[] bound = {1};
+                    Push.when(i, c, () -> {
+                        // The app may have given up while the user was asked.
+                        synchronized (clients) { if (!c.connections.contains(s)) return; }
+                        bound[0] = Components.bind(i, s, how);
+                        if (bound[0] == 0) synchronized (clients) { c.connections.remove(s); }
+                    });
+                    done = bound[0];
                 }
             }
         }

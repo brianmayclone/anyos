@@ -44,6 +44,7 @@ final class Screen {
                 return;
             }
             String[] n = size.split("x");
+            Activities.main.removeCallbacks(late);
             shown = true;
             life = stays;
             Input.resize(Integer.parseInt(n[0]), Integer.parseInt(n[1]), Integer.parseInt(n[2]));

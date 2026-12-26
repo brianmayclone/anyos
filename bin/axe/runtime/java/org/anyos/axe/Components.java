@@ -217,7 +217,11 @@ final class Components {
             }
             // An implicit broadcast reaches manifest receivers of the same app
             // only when addressed to the package, as on Android 8 and later.
-            if (only != null || i.getAction() == null) for (ResolveInfo r : Packages.receivers(i, null)) d.targets.add(r.activityInfo);
+            if (only != null || i.getAction() == null) for (ResolveInfo r : Packages.receivers(i, null)) {
+                String process = r.activityInfo.processName;
+                if (process.equals(Processes.name())) d.targets.add(r.activityInfo);
+                else Processes.call(process, Processes.RECEIVE, new Intent(i).setComponent(r.activityInfo.getComponentName()), null, 0);
+            }
         }
         synchronized (queue) { queue.add(d); }
         Activities.main.post(Components::pump);

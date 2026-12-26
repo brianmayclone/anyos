@@ -74,6 +74,8 @@ public final class Main extends Activity {
             sendBroadcast(i);
             say("asked for messages");
         });
+        // Needs a network, and registers the device with Google.
+        button(l, "Message to itself").setOnClickListener(v -> Echo.run(this, s -> runOnUiThread(() -> say(s))));
         add(l, "Again and again", 4, new Intent("com.google.android.gms.common.account.CHOOSE_ACCOUNT").setPackage("com.google.android.gms"));
         add(l, "Not for apps", 3, new Intent().setClassName("com.google.android.gms", "org.microg.gms.ui.AskPushPermission"));
         setContentView(l);

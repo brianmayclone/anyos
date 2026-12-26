@@ -19,7 +19,7 @@ import java.util.Map;
  * hands them to the right one.
  */
 final class Processes {
-    static final int ATTACH = 1, START = 2, STOP = 3, BIND = 4, UNBIND = 5, PROVIDER = 6, ACTIVITY = 7, NETWORK = 8, CLIENT = 9, GATE = 10, GUEST = 11, TELL = 12, ACCOUNTS = 13;
+    static final int ATTACH = 1, START = 2, STOP = 3, BIND = 4, UNBIND = 5, PROVIDER = 6, ACTIVITY = 7, NETWORK = 8, CLIENT = 9, GATE = 10, GUEST = 11, TELL = 12, ACCOUNTS = 13, RECEIVE = 14;
     private static final int ISOLATED = 99000;
     private static final String TOKEN = "org.anyos.axe.Processes";
 
@@ -299,7 +299,7 @@ final class Processes {
 
     private static final class Requests extends Binder {
         @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
-            if (code < ATTACH || code > ACCOUNTS) return super.onTransact(code, p, reply, flags);
+            if (code < ATTACH || code > RECEIVE) return super.onTransact(code, p, reply, flags);
             p.enforceInterface(TOKEN);
             String process = p.readString();
             int user = getCallingUid();
@@ -382,6 +382,7 @@ final class Processes {
                 return true;
             }
             switch (code) {
+                case RECEIVE: Components.broadcast(i, null, 0, null, null, false); break;
                 case START: Components.startHere(i); break;
                 case STOP: Components.stopHere(i); break;
                 case BIND: Components.bindHere(i, IServiceConnection.Stub.asInterface(client), bind); break;

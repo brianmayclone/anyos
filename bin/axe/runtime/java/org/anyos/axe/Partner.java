@@ -149,9 +149,15 @@ final class Partner {
         if (gate != null && gate.isBinderAlive()) return gate;
         gate = null;
         if (!Processes.first()) return gate = Processes.gate();
+        // The services may just be ending. The next try reaches new ones.
+        for (int left = 3; connect() && --left > 0; ) android.os.SystemClock.sleep(300);
+        return gate;
+    }
+    /** Whether they were there but ended before they answered. */
+    private static boolean connect() {
         int socket = Host.partner();
         IBinder root = socket < 0 ? null : Host.peer(socket, UID);
-        if (root == null) { Log.w("AXE", "AXE_NO_PARTNER"); return null; }
+        if (root == null) { Log.w("AXE", "AXE_NO_PARTNER"); return false; }
         Parcel p = parcel(), r = Parcel.obtain();
         try {
             p.writeStrongBinder(new Guest());
@@ -159,13 +165,17 @@ final class Partner {
             r.readException();
             gate = r.readStrongBinder();
             Log.i("AXE", "AXE_PARTNER ready");
+            return false;
+        } catch (android.os.DeadObjectException e) {
+            Log.i("AXE", "AXE_PARTNER ended");
+            return true;
         } catch (RemoteException | RuntimeException e) {
             Log.w("AXE", "partner", e);
+            return false;
         } finally {
             p.recycle();
             r.recycle();
         }
-        return gate;
     }
     /** Who keeps the accounts. Null if the services cannot be reached. */
     static IBinder accounts() {
@@ -193,6 +203,22 @@ final class Partner {
         return ask(code, i, client, flags, more, null);
     }
     private static boolean ask(int code, Intent i, IBinder client, long flags, String more, IBinder reply) {
+        try {
+            return pass(code, i, client, flags, more, reply);
+        } catch (android.os.DeadObjectException e) {
+            Log.i("AXE", "AXE_PARTNER ended");
+        }
+        // They ended before this request. What they knew of the app is gone, so only a new request makes sense.
+        if (code == Gate.UNBIND) return false;
+        try {
+            return pass(code, i, client, flags, more, reply);
+        } catch (android.os.DeadObjectException e) {
+            Log.w("AXE", "partner", e);
+            return false;
+        }
+    }
+    private static boolean pass(int code, Intent i, IBinder client, long flags, String more, IBinder reply)
+            throws android.os.DeadObjectException {
         IBinder to = gate();
         if (to == null) return false;
         Parcel p = parcel(), r = Parcel.obtain();
@@ -207,6 +233,8 @@ final class Partner {
             to.transact(code, p, r, 0);
             r.readException();
             return r.readInt() != 0;
+        } catch (android.os.DeadObjectException e) {
+            throw e;
         } catch (RemoteException | RuntimeException e) {
             Log.w("AXE", "partner", e);
             return false;
@@ -340,8 +368,9 @@ final class Partner {
     /** What the services may ask of the app. */
     private static final class Guest extends Binder {
         @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
-            if (code != Gate.BROADCAST) return super.onTransact(code, p, reply, flags);
+            if (code != Gate.BROADCAST && code != Gate.ACTIVITY) return super.onTransact(code, p, reply, flags);
             p.enforceInterface(Gate.TOKEN);
+            if (code == Gate.ACTIVITY) { Host.partnerWindow(); return true; }
             Intent i = p.readTypedObject(Intent.CREATOR);
             i.prepareToEnterProcess(true, android.content.AttributionSource.myAttributionSource());
             Components.broadcast(i.setPackage(i.getComponent() == null ? Packages.app.packageName : null), null, 0, null, null, false);

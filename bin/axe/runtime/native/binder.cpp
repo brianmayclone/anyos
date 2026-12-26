@@ -49,7 +49,8 @@ using u32 = uint32_t;
 using u64 = uint64_t;
 using Lock = std::unique_lock<std::mutex>;
 
-enum { INLINE = 32 << 10, DESCRIPTORS = 250, LIMIT = 16 << 20 };
+// anyOS takes packets of up to 16 KiB, with the head. Longer parcels travel in a file.
+enum { INLINE = 12 << 10, DESCRIPTORS = 250, LIMIT = 16 << 20 };
 
 struct Frame { u32 process; u64 call; u32 depth; Step chain[CHAIN]; };
 struct Work {
@@ -596,9 +597,15 @@ void transaction(Thread &me, const binder_transaction_data &t, bool reply) {
   }
   send_all(before);
   m.head.from = self;
-  if (!post(l, m) && wants) {
+  if (post(l, m)) return;
+  if (wants) {
     Lock g(lock);
     finish(m.head.call, word(BR_DEAD_REPLY));
+  } else if (reply && sent) {
+    // The caller waits for an answer, even for a bad one.
+    WARN("an answer of %zu bytes was not sent", m.payload.size());
+    m = Message{{.kind = LOST, .from = self, .to = m.head.to, .call = m.head.call}};
+    post(l, m);
   }
 }
 
