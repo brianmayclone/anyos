@@ -365,7 +365,7 @@ Use `svc start logd` to restore logging.
 
 ### Boot Integration
 
-Services are started at boot by `init`, which launches `svc start-all`.
+Services are started at boot by `init`, which launches `svc start-all --boot`. The sign-in screen appears while they start. With `--boot`, `svc` then also gets the parts for Windows and Android programs ready.
 
 When `svc start-all` runs, it:
 1. Reads all service config files from `/System/etc/svc/`

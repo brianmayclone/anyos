@@ -116,7 +116,8 @@ fn get_status(buf: &mut [u8; 128]) -> usize {
 
 fn run_service_manager() {
     let path = "/System/bin/svc";
-    let args = "/System/bin/svc start-all";
+    // It also prepares what the sign-in screen must not wait for.
+    let args = "/System/bin/svc start-all --boot";
 
     println!("init: spawning '{}' in background", args);
     let tid = process::spawn(path, args);
@@ -307,29 +308,6 @@ fn worker_entry() {
     PROGRESS.store(15, Ordering::Release);
     run_service_manager();
 
-    // Warm the stock offline runtime without holding up the login screen.
-    // Custom layouts and failed updates still use the normal launch path.
-    #[cfg(target_arch = "x86_64")]
-    {
-        let tid = process::spawn("/System/bin/wxe", "wxe --prepare-system");
-        if tid == 0 || tid == u32::MAX || !process::detach(tid) {
-            println!("init: WXE preparation deferred to first launch");
-        }
-    }
-
-    // AXE is optional. Only warm locally installed runtime files. There
-    // is no network access, package execution or login dependency here.
-    #[cfg(target_arch = "x86_64")]
-    {
-        let mut info = [0; 7];
-        if anyos_std::fs::stat("/System/axe/system/bin/activity", &mut info) == 0 {
-            let tid = process::spawn("/System/bin/axe", "axe prepare");
-            if tid == 0 || tid == u32::MAX || !process::detach(tid) {
-                println!("init: AXE preparation deferred to first launch");
-            }
-        }
-    }
-
     // Done
     set_status("Ready");
     PROGRESS.store(100, Ordering::Release);
@@ -438,11 +416,16 @@ fn main() {
     // ── Timer: update status label from worker state ──
     let status_id = status_label.id();
 
-    ui::set_timer(150, move || {
-        let mut buf = [0u8; 128];
-        let len = get_status(&mut buf);
-        if let Ok(msg) = core::str::from_utf8(&buf[..len]) {
-            ui::Control::from_id(status_id).set_text(t(msg));
+    let mut shown = 0;
+    ui::set_timer(20, move || {
+        let message = STATUS_PTR.load(Ordering::Acquire);
+        if message != shown {
+            shown = message;
+            let mut buf = [0u8; 128];
+            let len = get_status(&mut buf);
+            if let Ok(msg) = core::str::from_utf8(&buf[..len]) {
+                ui::Control::from_id(status_id).set_text(t(msg));
+            }
         }
 
         if WORKER_DONE.load(Ordering::Acquire) {

@@ -38,7 +38,7 @@ Boot behavior:
 5. With swap enabled, `init` calls `SYS_SWAPON` with the configured path
    and the requested size in MiB encoded as `0x80000000 | size_mb`.
 6. With swap disabled, `init` calls `SYS_SWAPOFF` for the configured path.
-7. The service manager runs `svc start-all`.
+7. The service manager runs `svc start-all --boot`.
 
 ### Storage and lifetime
 

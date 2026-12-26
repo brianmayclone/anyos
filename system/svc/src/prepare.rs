@@ -1,0 +1,25 @@
+//! Gets the parts that run Windows and Android programs ready after a start.
+//!
+//! This happens once the services are up. Loading these big programs takes
+//! longer than everything else before the sign-in screen, so nothing that a
+//! user waits for may depend on it.
+
+use anyos_std::{fs, println, process};
+
+/// The first start of such a program does the same work if this did not happen.
+pub fn run() {
+    // Custom layouts and failed updates still use the normal launch path.
+    spawn("/System/bin/wxe", "wxe --prepare-system", "WXE");
+    // AXE is optional. Only locally installed runtime files are read. There
+    // is no network access and no package is run.
+    if fs::stat("/System/axe/system/bin/activity", &mut [0; 7]) == 0 {
+        spawn("/System/bin/axe", "axe prepare", "AXE");
+    }
+}
+
+fn spawn(path: &str, args: &str, name: &str) {
+    let tid = process::spawn(path, args);
+    if tid == 0 || tid == u32::MAX || !process::detach(tid) {
+        println!("svc: {} preparation deferred to first launch", name);
+    }
+}

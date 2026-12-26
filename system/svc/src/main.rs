@@ -11,6 +11,8 @@ use libconf_schema::{default_bool, default_int, default_string, manifest, Servic
 
 anyos_std::entry!(main);
 
+#[cfg(target_arch = "x86_64")]
+mod prepare;
 mod recovery;
 
 const SVC_NAMESPACE: &str = "services";
@@ -1426,6 +1428,10 @@ fn main() {
     }
     if cmd == "start-all" {
         cmd_start_all();
+        #[cfg(target_arch = "x86_64")]
+        if parts.get(1) == Some(&"--boot") {
+            prepare::run();
+        }
         return;
     }
 
