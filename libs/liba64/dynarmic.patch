@@ -3435,6 +3435,62 @@ index 0018237..917e39a 100644
          return;
      }
  
+diff --git a/src/dynarmic/backend/x64/perf_map.cpp b/src/dynarmic/backend/x64/perf_map.cpp
+index 88691dbff..b304d2715 100644
+--- a/src/dynarmic/backend/x64/perf_map.cpp
++++ b/src/dynarmic/backend/x64/perf_map.cpp
+@@ -8,7 +8,7 @@
+ #include <cstddef>
+ #include <string>
+ 
+-#ifdef __linux__
++#ifdef DYNARMIC_PERF_MAP
+ 
+ #    include <cstdio>
+ #    include <cstdlib>
+@@ -79,16 +79,4 @@ void PerfMapClear() {
+ 
+ }  // namespace Dynarmic::Backend::X64
+ 
+-#else
+-
+-namespace Dynarmic::Backend::X64 {
+-
+-namespace detail {
+-void PerfMapRegister(const void*, const void*, std::string_view) {}
+-}  // namespace detail
+-
+-void PerfMapClear() {}
+-
+-}  // namespace Dynarmic::Backend::X64
+-
+ #endif
+diff --git a/src/dynarmic/backend/x64/perf_map.h b/src/dynarmic/backend/x64/perf_map.h
+index 7d739ae63..39869c7d5 100644
+--- a/src/dynarmic/backend/x64/perf_map.h
++++ b/src/dynarmic/backend/x64/perf_map.h
+@@ -5,6 +5,15 @@
+ 
+ #pragma once
+ 
++// Names of translated code for perf. It takes a lock for each block and has to
++// write a name for it, so it is only there if asked for.
++#ifndef DYNARMIC_PERF_MAP
++
++#    define PerfMapRegister(...) static_cast<void>(0)
++#    define PerfMapClear() static_cast<void>(0)
++
++#else
++
+ #include <string_view>
+ 
+ #include <mcl/bit_cast.hpp>
+@@ -23,3 +32,5 @@ void PerfMapRegister(T start, const void* end, std::string_view friendly_name) {
+ void PerfMapClear();
+ 
+ }  // namespace Dynarmic::Backend::X64
++
++#endif
 diff --git a/src/dynarmic/backend/x64/reg_alloc.cpp b/src/dynarmic/backend/x64/reg_alloc.cpp
 index 61a3a6c..f4c6cbb 100644
 --- a/src/dynarmic/backend/x64/reg_alloc.cpp
