@@ -9,6 +9,8 @@ const PASS: u32 = 8;
 const BACKLOG: u32 = 250;
 /// How long the frames wait for a guest that has no sound ready yet.
 const PATIENCE: u32 = 40;
+/// How many frames a guest may leave out before sound it has queued already.
+const LEFT_OUT: u16 = 8;
 const ACTIVE: u32 = 1 << 23;
 const IOC: u32 = 1 << 24;
 const SPD: u32 = 1 << 29;
@@ -267,10 +269,20 @@ impl Controller {
         while left > 0 && done < PASS {
             // A guest queues only some 20 ms of sound. Frames that run ahead of
             // it stay empty, and their sound is lost.
-            if left <= PATIENCE && self.awaits_sound(ram) {
-                break;
+            if self.awaits_sound(ram) {
+                // After a hitch Windows leaves some frames out and goes on
+                // behind them, and does so again with each buffer. Nothing will
+                // come for these frames. They take no time, or their share
+                // would be missing in the sound from then on.
+                if !(1..=LEFT_OUT).any(|n| self.sound_in(ram, n) == Some(true)) {
+                    if left <= PATIENCE {
+                        break;
+                    }
+                    left -= 1;
+                }
+            } else {
+                left -= 1;
             }
-            left -= 1;
             done += 1;
             if self.schedule(ram).is_none() {
                 self.status |= 8;
@@ -293,32 +305,28 @@ impl Controller {
         }
     }
     /// Whether the guest is playing but has nothing in the frame that is next.
-    /// Sound sits at the very start of a frame, ahead of all queues.
     fn awaits_sound(&self, ram: &[u8]) -> bool {
-        if !self.audio || !self.speaker.streams() {
-            return false;
-        }
-        let Some(first) = read(ram, self.base as usize + 4 * usize::from(self.frame & 1023)) else {
-            return false;
-        };
+        self.audio && self.speaker.streams() && self.sound_in(ram, 0) == Some(false)
+    }
+    /// Whether there is sound in the frame that comes after `ahead` others.
+    /// Sound sits at the very start of a frame, ahead of all queues.
+    fn sound_in(&self, ram: &[u8], ahead: u16) -> Option<bool> {
+        let frame = usize::from(self.frame.wrapping_add(ahead) & 1023);
+        let mut link = read(ram, self.base as usize + 4 * frame)?;
         // Packets of the microphone may come first.
-        let mut link = first;
         for _ in 0..4 {
             if link & 3 != 0 {
                 break;
             }
             let transfer = (link & !15) as usize;
-            let (Some(follow), Some(flags), Some(token)) =
-                (read(ram, transfer), read(ram, transfer + 4), read(ram, transfer + 8))
-            else {
-                return false;
-            };
+            let (follow, flags, token) =
+                (read(ram, transfer)?, read(ram, transfer + 4)?, read(ram, transfer + 8)?);
             if flags & ACTIVE != 0 && token as u8 == 0xe1 {
-                return false;
+                return Some(true);
             }
             link = follow;
         }
-        true
+        Some(false)
     }
     fn schedule(&mut self, ram: &mut [u8]) -> Option<()> {
         let mut link = read(ram, self.base as usize + 4 * usize::from(self.frame & 1023))?;
@@ -498,6 +506,29 @@ mod tests {
             u.tick(now, &mut ram);
         }
         assert!(u.frame > 100);
+    }
+    #[test]
+    fn frames_that_the_guest_leaves_out_take_no_time() {
+        let mut u = Controller { audio: true, peripheral: true, ..Controller::default() };
+        let mut ram = vec![0u8; 65536];
+        // Twenty packets, five frames without any, as Windows does it.
+        for n in 0..1024usize {
+            let td = 8192 + n * 16;
+            write(&mut ram, 4096 + n * 4, if n % 25 < 20 { td as u32 } else { 1 }).unwrap();
+            write(&mut ram, td, 1).unwrap();
+            write(&mut ram, td + 4, ACTIVE | 1 << 25).unwrap();
+            write(&mut ram, td + 8, 191 << 21 | 1 << 15 | 0xe1).unwrap();
+            write(&mut ram, td + 12, 32768).unwrap();
+        }
+        u.port[1] = 4;
+        u.speaker.play_for_test();
+        u.io(8, 4, Some(4096));
+        u.io(0, 2, Some(1));
+        for now in 1..=80 {
+            u.tick(now, &mut ram);
+        }
+        assert_eq!(u.speaker.frames_for_test(), 80);
+        assert!((95..=100).contains(&u.frame), "{}", u.frame);
     }
     #[test]
     fn ps2_fallback_then_usb_deferred_address_and_ordered_input() {

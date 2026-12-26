@@ -62,7 +62,18 @@ For the microphone, `session.py start … --microphone FOLDER` in `tests/compat/
 
 On 26 December 2026 Fedora 45 recorded 20 seconds with `arecord`. From the permission on, the file had no silent sample gap and both channels were right. A refused recording was silent, and the next one did not ask again. The volume of 48 percent from the settings appeared in the mixer of anyOS. Windows Server 2022 installed *AVM Sound* by itself and listed the microphone and the speakers. A recording in Windows has not been tried.
 
-Playback in Windows Server 2022 is not free of gaps. Of two plays of a 15 second tone the first had one gap of 2.7 ms and the second about 280, and a run of 72 seconds had 1691, mostly 2.7 ms each. In that run the guest delivered roughly 700 to 880 of 1000 packets per second and the queue ran empty. The computer was busy, and a preview stopped the test machine for 50 to 140 ms twice per second. Whether that explains all of it is open until a run without the preview.
+### Playback on a busy computer
+
+AVM ran nested on 26 December 2026, with 34 to 69 programs competing for 32 processors and a preview that stopped the test machine for 50 to 140 ms twice per second.
+
+| Guest | Before | After |
+|---|---|---|
+| Windows Server 2022, tone of 15 seconds, repeated | 1691 gaps in 72 seconds, 3061 in 76 seconds in another run | 20 gaps of 2.7 ms within the tones in 150 seconds |
+| Fedora 45, `speaker-test` of 12 seconds | 28, 43 and 53 gaps | 19 to 23 gaps in four runs |
+
+After an interruption Windows leaves five frames of the bus out before each further buffer. AVM counted them as time, and up to a fifth of the sound was missing until playback ended. These frames now take no time. The runs of Fedora do not show an improvement, because the computer was busier during the earlier ones.
+
+What remains in Fedora are gaps of 2.7 ms and of about 43 ms. In two earlier runs under the same preview there were none. How AVM plays without the interruptions of the test setup, on a computer of its own, has not been measured.
 
 Debian 13.8 Xfce and Windows Server 2022 Standard Evaluation with Desktop Experience booted from installed AVM disks. Debian used `speaker-test`. Windows played the generated WAV from the temporary data DVD after starting Windows Audio. The AC'97 capture of the outer anyOS VM passed the channel order check in both runs.
 
