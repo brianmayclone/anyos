@@ -83,6 +83,29 @@ mod aml {
         sized(&[0x12], &[&[items.len() as u8], &items.concat()[..]].concat())
     }
 
+    pub fn buffer(bytes: &[u8]) -> Vec<u8> {
+        sized(&[0x11], &[&integer(bytes.len() as u64)[..], bytes].concat())
+    }
+
+    /// The method through which a system asks a device for what no standard
+    /// name covers. `answers` belong to the numbers of the functions. The
+    /// first question of a system is which of them exist.
+    pub fn questions(uuid: &[u8; 16], answers: &[(u8, Vec<u8>)]) -> Vec<u8> {
+        const ARGUMENT_0: u8 = 0x68;
+        const ARGUMENT_2: u8 = 0x6a;
+        let reply = |value: &[u8]| [&[0xa4][..], value].concat();
+        let when = |argument: u8, value: &[u8], then: &[u8]| {
+            sized(&[0xa0], &[&[0x93, argument][..], value, then].concat())
+        };
+        let known = answers.iter().fold(1u16, |bits, (number, _)| bits | 1 << number);
+        let mut inside = when(ARGUMENT_2, &integer(0), &reply(&buffer(&known.to_le_bytes())));
+        for (number, answer) in answers {
+            inside.extend(when(ARGUMENT_2, &integer(*number as u64), &reply(answer)));
+        }
+        let body = [when(ARGUMENT_0, &buffer(uuid), &inside), reply(&buffer(&[0]))].concat();
+        sized(&[0x14], &[&b"_DSM\x04"[..], &body].concat())
+    }
+
     /// A list of resources, closed by its end tag.
     pub fn resources(items: &[Vec<u8>]) -> Vec<u8> {
         let mut list = items.concat();
@@ -195,11 +218,33 @@ fn devices(cpus: u32, low_memory: u32, tpm: bool) -> Vec<u8> {
             name(b"_HID", &text("MSFT0101")),
             name(b"_STA", &integer(15)),
             name(b"_CRS", &resources(&[fixed(super::tpm::BASE as u32, super::tpm::BYTES as u32)])),
+            presence(),
         ]));
     }
     // The type that turns the machine off, see the power module.
     let off = name(b"_S5_", &package(&[integer(0), integer(0), integer(0), integer(0)]));
     [system(&content), off].concat()
+}
+
+/// Physical Presence Interface 1.3 of the TCG: a system may ask the firmware to
+/// change the chip at the next start, after somebody at the machine agrees.
+/// This firmware does not do that, and says so. Windows needs the answers all
+/// the same, `Get-Tpm` fails without them.
+fn presence() -> Vec<u8> {
+    use aml::{integer, package, questions, text};
+    // 3dddfaa6-361b-4eb4-a424-8d10089d1653
+    const UUID: [u8; 16] =
+        [0xa6, 0xfa, 0xdd, 0x3d, 0x1b, 0x36, 0xb4, 0x4e, 0xa4, 0x24, 0x8d, 0x10, 0x08, 0x9d, 0x16, 0x53];
+    let nothing = |values: usize| package(&vec![integer(0); values]);
+    questions(&UUID, &[
+        (1, text("1.3")),
+        (2, integer(1)), // Ask for a change: not supported
+        (3, nothing(2)), // The change that waits: none
+        (4, integer(0)), // What has to happen for it: nothing
+        (5, nothing(3)), // The last change: none
+        (7, integer(1)), // Like 2, with a parameter
+        (8, integer(0)), // Is this change possible: no
+    ])
 }
 
 fn interrupts(cpus: u32) -> Vec<u8> {
