@@ -85,3 +85,12 @@ fn every_step_has_its_own_bit_and_every_text_a_translation() {
         }
     }
 }
+
+#[test]
+fn fingers_have_words_of_their_own_for_every_step() {
+    let touch = include_str!("../../apps/forger/src/touch.rs");
+    let words = touch.split("const WORDS").nth(1).and_then(|t| t.split("];").next()).expect("the list of words");
+    for lesson in &LESSONS {
+        assert!(words.contains(&format!("    ({:?}, ", lesson.hint)), "touch.rs has nothing for: {}", lesson.hint);
+    }
+}
