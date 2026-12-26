@@ -476,6 +476,14 @@ pub fn go_to_conflict(step: i32) {
     show_conflicts();
 }
 
+/// Shows both versions beside each other.
+pub fn compare_conflicts() {
+    if let Some((index, _)) = conflicted() {
+        let line = app().editor_view.get_cursor(index).0 as usize;
+        crate::ui::merge_window::show(index, line);
+    }
+}
+
 /// Tells Git that the merge of this file is done.
 pub fn finish_conflicts() {
     commands::save();

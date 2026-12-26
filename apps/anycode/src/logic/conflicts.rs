@@ -64,6 +64,59 @@ pub fn resolve(text: &str, conflict: &Conflict, choice: Choice) -> String {
     out
 }
 
+/// One version of the whole file.
+pub struct Side {
+    pub text: String,
+    /// First line and number of lines of every place.
+    pub places: Vec<(usize, usize)>,
+}
+
+/// The file as if every place were decided for this version.
+pub fn side(text: &str, found: &[Conflict], choice: Choice) -> Side {
+    let mut side = Side { text: String::new(), places: Vec::new() };
+    let mut places = found.iter().peekable();
+    let (mut line, mut behind) = (0, 0);
+    for (i, content) in text.split('\n').enumerate() {
+        if let Some(place) = places.next_if(|place| place.start == i) {
+            let new = resolve(text, place, choice);
+            let lines = new.matches('\n').count();
+            side.places.push((line, lines));
+            side.text.push_str(&new);
+            line += lines;
+            behind = place.end + 1;
+        }
+        if i >= behind {
+            side.text.push_str(content);
+            side.text.push('\n');
+            line += 1;
+        }
+    }
+    // What comes behind the last end of line is no line of its own.
+    side.text.pop();
+    side
+}
+
+/// What the current branch and the other one have at this place.
+pub fn versions(text: &str, conflict: &Conflict) -> [String; 2] {
+    [Choice::Ours, Choice::Theirs].map(|choice| resolve(text, conflict, choice))
+}
+
+/// Which place of the beginning each of those is that are left. The user may
+/// have changed one of them, then nobody knows.
+pub fn origins(places: &[[String; 2]], left: &[[String; 2]]) -> Vec<Option<usize>> {
+    let mut from = 0;
+    left.iter().map(|now| {
+        let at = from + places.get(from..)?.iter().position(|place| place == now)?;
+        from = at + 1;
+        Some(at)
+    }).collect()
+}
+
+/// How Git calls both versions, such as names of branches.
+pub fn names<'a>(text: &'a str, conflict: &Conflict) -> [&'a str; 2] {
+    [conflict.start, conflict.end].map(|line| text.split('\n').nth(line).and_then(|l| l.get(7..)).unwrap_or("").trim())
+}
+
 /// The place at the cursor, else the next one, else the last one.
 pub fn at(conflicts: &[Conflict], line: usize) -> Option<usize> {
     conflicts.iter().position(|c| line <= c.end).or(conflicts.len().checked_sub(1))
@@ -85,6 +138,27 @@ mod tests {
         assert_eq!(resolve(TEXT, &found[1], Choice::Ours), "f\n");
         assert_eq!(resolve(TEXT, &found[1], Choice::Theirs), "");
         assert_eq!((at(&found, 0), at(&found, 7), at(&found, 20), at(&[], 0)), (Some(0), Some(1), Some(1), None));
+    }
+
+    #[test]
+    fn both_versions_as_whole_files() {
+        let found = find(TEXT);
+        let ours = side(TEXT, &found, Choice::Ours);
+        assert_eq!((ours.text.as_str(), &ours.places[..]), ("a\nb\ne\nf\n", &[(1, 1), (3, 1)][..]));
+        let theirs = side(TEXT, &found, Choice::Theirs);
+        assert_eq!((theirs.text.as_str(), &theirs.places[..]), ("a\nc\nd\ne\n", &[(1, 2), (4, 0)][..]));
+        assert_eq!(side("a\nb", &[], Choice::Ours).text, "a\nb");
+        assert_eq!(names(TEXT, &found[0]), ["HEAD", "other"]);
+    }
+
+    #[test]
+    fn places_that_are_left() {
+        let pair = |a: &str, b: &str| [String::from(a), String::from(b)];
+        let all = [pair("a", "b"), pair("c", "d"), pair("a", "b")];
+        assert_eq!(origins(&all, &all), [Some(0), Some(1), Some(2)]);
+        assert_eq!(origins(&all, &all[1..]), [Some(1), Some(2)]);
+        assert_eq!(origins(&all, &[pair("x", "d"), pair("a", "b")]), [None, Some(0)]);
+        assert!(origins(&all, &[]).is_empty());
     }
 
     #[test]

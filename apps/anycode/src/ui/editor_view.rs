@@ -706,7 +706,7 @@ impl Config {
     }
 
     /// The rules of the project come before the settings.
-    fn apply_to_file(&self, editor: &ui::TextEditor, file: &str) {
+    pub fn apply_to_file(&self, editor: &ui::TextEditor, file: &str) {
         self.apply_to_editor(editor);
         let rules = crate::logic::editorconfig::of_file(file);
         editor.set_tab_width(rules.width(self.tab_width));

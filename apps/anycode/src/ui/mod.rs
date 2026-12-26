@@ -27,6 +27,7 @@ pub mod pick_dialog;
 pub mod output_panel;
 pub mod problems_panel;
 pub mod menu;
+pub mod merge_window;
 pub mod project_properties_dialog;
 pub mod rename_dialog;
 pub mod run_panel;

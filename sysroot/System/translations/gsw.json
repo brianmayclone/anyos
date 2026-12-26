@@ -6409,5 +6409,10 @@
   "There is not enough space.": "Es hät nöd gnueg Platz.",
   "There is no repository at this address.": "Under dere Adrässe git's keis Repository.",
   "No folder is open": "Kei Ordner offe",
-  "Versions of your files, and repositories on servers": "Versione vo dine Dateie und Repositorys uf Server"
+  "Versions of your files, and repositories on servers": "Versione vo dine Dateie und Repositorys uf Server",
+  "Merge {}": "{} zämefüehre",
+  "My Version": "Mini Fassig",
+  "Other Version": "Anderi Fassig",
+  "Result": "Ergäbnis",
+  "Compare Side by Side": "Näbenand vergliiche"
 }

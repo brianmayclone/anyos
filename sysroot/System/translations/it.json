@@ -8314,5 +8314,10 @@
   "There is not enough space.": "Non c'è abbastanza spazio.",
   "There is no repository at this address.": "A questo indirizzo non c'è alcun repository.",
   "No folder is open": "Nessuna cartella aperta",
-  "Versions of your files, and repositories on servers": "Versioni dei file e repository sui server"
+  "Versions of your files, and repositories on servers": "Versioni dei file e repository sui server",
+  "Merge {}": "Unisci {}",
+  "My Version": "La mia versione",
+  "Other Version": "Altra versione",
+  "Result": "Risultato",
+  "Compare Side by Side": "Confronta affiancati"
 }

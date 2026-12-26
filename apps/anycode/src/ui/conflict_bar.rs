@@ -38,22 +38,23 @@ impl ConflictBar {
 
         let choices = ui::View::new();
         choices.set_dock(ui::DOCK_RIGHT);
-        choices.set_size(432, 40);
+        choices.set_size(464, 40);
         choices.set_color(tc.sidebar_bg);
         panel.add(&choices);
-        let step = |icon: &str, tooltip: &str, step: i32| {
+        let icon_button = |icon: &str, tooltip: &str, action: fn()| {
             let button = ui::PlainButton::new("");
             button.set_dock(ui::DOCK_RIGHT);
             button.set_size(28, 28);
             button.set_margin(0, 6, 4, 6);
             button.set_system_icon(icon, IconType::Outline, tc.text, 17);
             button.set_tooltip(tooltip);
-            button.on_click(move |_| source_control::go_to_conflict(step));
+            button.on_click(move |_| action());
             choices.add(&button);
         };
         // The first one is at the right end.
-        step("chevron-down", t("Next Conflict"), 1);
-        step("chevron-up", t("Previous Conflict"), -1);
+        icon_button("columns", t("Compare Side by Side"), source_control::compare_conflicts);
+        icon_button("chevron-down", t("Next Conflict"), || source_control::go_to_conflict(1));
+        icon_button("chevron-up", t("Previous Conflict"), || source_control::go_to_conflict(-1));
         choices.add(&button(t("Keep Both"), 108, tc.control_bg, || source_control::resolve(Choice::Both)));
         choices.add(&button(t("Take Theirs"), 116, tc.control_bg, || source_control::resolve(Choice::Theirs)));
         choices.add(&button(t("Keep Mine"), 108, tc.control_bg, || source_control::resolve(Choice::Ours)));
