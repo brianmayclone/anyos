@@ -452,6 +452,28 @@ impl TextEditor {
         }
     }
 
+    /// Replaces a range by a text with places to fill in, as one undoable step.
+    /// Tab leads from one to the next. Each has one or more ranges of bytes
+    /// within the text; what is typed goes to all of them.
+    pub fn insert_with_stops(&self, start: (u32, u32), end: (u32, u32), text: &str, stops: &[alloc::vec::Vec<(usize, usize)>]) {
+        let Some(insert) = lib().texteditor_insert_with_stops else {
+            return self.replace_range(start, end, text);
+        };
+        let mut data = alloc::vec::Vec::new();
+        for ranges in stops {
+            data.push(ranges.len() as u32);
+            data.extend(ranges.iter().flat_map(|r| [r.0 as u32, r.1 as u32]));
+        }
+        let range = [start.0, start.1, end.0, end.1];
+        insert(self.ctrl.id, range.as_ptr(), text.as_ptr(), text.len() as u32, data.as_ptr(), data.len() as u32);
+    }
+
+    /// Goes to the next place of `insert_with_stops`, as Tab does. False if
+    /// there is none.
+    pub fn next_stop(&self) -> bool {
+        lib().texteditor_next_stop.is_some_and(|next| next(self.ctrl.id) != 0)
+    }
+
     /// Shows small hints between the characters, each with its row, the byte of
     /// the character behind it, and its text. Replaces all earlier ones. They
     /// are no part of the text and move along while it is edited.

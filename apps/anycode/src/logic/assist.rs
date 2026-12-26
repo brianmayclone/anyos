@@ -1,6 +1,6 @@
 //! Code assistance with language servers: suggestions, problems, hints,
 //! navigation and changes across files.
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::i18n::{t, tf};
 use libanyui_client as anyui;
 
@@ -669,7 +669,7 @@ fn show_words(kind: Kind, context: Context, list: Vec<Completion>) {
     };
     all.retain(|f| f.0 != kind);
     all.push((kind, list));
-    let list = all.iter().flat_map(|f| f.1.iter().cloned()).collect();
+    let mut list: Vec<Completion> = all.iter().flat_map(|f| f.1.iter().cloned()).collect();
     s.assist.found = Some((context, all));
     let word = &line[suggest::word_start(&line, column)..column];
     // The names of pages have hyphens, there the server knows where one begins.
@@ -678,6 +678,11 @@ fn show_words(kind: Kind, context: Context, list: Vec<Completion>) {
         let start = c.range.filter(|r| page && r.start.line == context_line).map(|r| r.start.column as usize);
         start.and_then(|start| line.get(start..column)).unwrap_or(word)
     };
+    // Behind a dot only members make sense.
+    let start = suggest::word_start(&line, column);
+    if start < column && !line[..start].ends_with(['.', ':', '>']) {
+        add_snippets(word, &mut list);
+    }
     let words = suggest::select(typed, list, SUGGESTIONS);
     if words.is_empty() || (words.len() == 1 && words[0].insert == word) {
         hide_offer();
@@ -707,6 +712,14 @@ pub fn detail(index: usize) -> Option<String> {
         Offer::Words(list) => list.get(index).map(|w| w.detail.clone()),
         _ => None,
     }
+}
+
+/// Tells whether an entry of the list is what already stands at the caret.
+pub fn is_typed(index: usize) -> bool {
+    let Offer::Words(list) = &app().assist.offer else { return false };
+    let Some((line, column)) = line_before_caret() else { return false };
+    let word = &line[suggest::word_start(&line, column)..column];
+    list.get(index).is_some_and(|c| c.insert == word && !c.snippet && c.extra.is_empty())
 }
 
 /// Takes an entry of the open list. False when it is not from a server.
@@ -746,33 +759,101 @@ fn insert(active: usize, word: Completion) {
     let Some(editor) = s.editor_view.editor_widget(active) else {
         return;
     };
-    let (row, column) = editor.cursor();
+    let (mut row, column) = editor.cursor();
     let start = match word.range {
         Some(r) if r.start.line == row => r.start.column,
         _ => line_before_caret().map_or(column, |(l, c)| suggest::word_start(&l, c) as u32),
     };
-    editor.replace_range((row, start.min(column)), (row, column), &word.insert);
-    if word.back > 0 {
-        let (row, column) = editor.cursor();
-        editor.set_cursor(row, column.saturating_sub(word.back));
-    }
+    let start = start.min(column);
     // Imports go above the caret and move it down.
-    let (mut row, column) = editor.cursor();
     let mut extra = word.extra;
     extra.sort_by(|a, b| b.range.start.cmp(&a.range.start));
-    for edit in &extra {
-        let (from, to) = (edit.range.start, edit.range.end);
-        editor.replace_range((from.line, from.column), (to.line, to.column), &edit.text);
-        if from.line < row {
-            let added = edit.text.matches('\n').count() as u32;
-            row = (row + added).saturating_sub(to.line - from.line);
+    let import = |mut row: u32| {
+        for edit in &extra {
+            let (from, to) = (edit.range.start, edit.range.end);
+            editor.replace_range((from.line, from.column), (to.line, to.column), &edit.text);
+            if from.line < row {
+                let added = edit.text.matches('\n').count() as u32;
+                row = (row + added).saturating_sub(to.line - from.line);
+            }
         }
+        row
+    };
+    if word.snippet {
+        // Tab only knows its way as long as nothing else changes.
+        row = import(row);
+        let opened = insert_snippet(active, (row, start), (row, column), &word.insert);
+        changed(active);
+        if opened {
+            super::parameters::ask();
+        }
+        return;
     }
+    editor.replace_range((row, start), (row, column), &word.insert);
+    let (row, column) = editor.cursor();
+    let row = import(row);
     editor.set_cursor(row, column);
     changed(active);
     if line_before_caret().is_some_and(|(line, column)| line.get(..column).is_some_and(|l| l.ends_with('('))) {
         super::parameters::ask();
     }
+}
+
+/// Inserts a text with places to fill in. Tells whether the first one is an
+/// argument of a function.
+pub fn insert_snippet(active: usize, start: (u32, u32), end: (u32, u32), body: &str) -> bool {
+    let s = app();
+    let Some(editor) = s.editor_view.editor_widget(active) else { return false };
+    let path = s.file_mgr.files[active].path.clone();
+    let text = editor_text(active).unwrap_or_default();
+    let line = text.split('\n').nth(start.0 as usize).unwrap_or("");
+    let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+    let rules = super::editorconfig::of_file(&path);
+    let tabs = rules.tabs.unwrap_or_else(|| {
+        let first = text.lines().find(|l| l.starts_with('\t') || l.starts_with("  "));
+        first.is_some_and(|l| l.starts_with('\t'))
+    });
+    let tab = if tabs { String::from("\t") } else { " ".repeat(rules.width(s.config.tab_width) as usize) };
+    let selected = editor.selected_text();
+    let known = |name: &str| {
+        let file = path::basename(&path);
+        let now = || anyos_std::timezone::now();
+        Some(match name {
+            "TM_FILENAME" => String::from(file),
+            "TM_FILENAME_BASE" => String::from(file.rsplit_once('.').map_or(file, |f| f.0)),
+            "TM_FILEPATH" => path.clone(),
+            "TM_DIRECTORY" => String::from(path::parent(&path)),
+            "TM_SELECTED_TEXT" => Some(selected.clone()).filter(|t| !t.is_empty())?,
+            "TM_CURRENT_LINE" => String::from(line),
+            "CLIPBOARD" => {
+                let mut buf = vec![0u8; 64 * 1024];
+                let n = (anyui::clipboard_get(&mut buf) as usize).min(buf.len());
+                String::from_utf8_lossy(&buf[..n]).into_owned()
+            },
+            "CURRENT_YEAR" => format!("{:04}", now().year),
+            "CURRENT_MONTH" => format!("{:02}", now().month),
+            "CURRENT_DATE" => format!("{:02}", now().day),
+            "CURRENT_HOUR" => format!("{:02}", now().hour),
+            "CURRENT_MINUTE" => format!("{:02}", now().minute),
+            _ => return None,
+        })
+    };
+    let filled = super::snippets::fill(body, indent, &tab, &known);
+    editor.insert_with_stops(start, end, &filled.text, &filled.stops);
+    filled.stops.first().is_some_and(|s| filled.text[..s[0].0].ends_with('('))
+}
+
+/// Adds the user's own snippets and those of Studio.
+fn add_snippets(typed: &str, known: &mut Vec<Completion>) {
+    let s = app();
+    let Some(file) = s.file_mgr.active_file() else { return };
+    let info = super::language::language_for_filename(path::basename(&file.path));
+    // In comments and texts servers know nothing, there Studio is quiet too.
+    let usual = if known.is_empty() { &[] } else { info.snippets };
+    super::snippets::offer(&s.config.snippets, usual, info.id.display_name(), known);
+    // Their words are short, letters in between fit too often.
+    let begins = |c: &Completion| c.filter.get(..typed.len()).is_some_and(|b| b.eq_ignore_ascii_case(typed));
+    known.retain(|c| c.kind != 15 || begins(c))
 }
 
 /// Changes made by us do not raise the text event of the editor.

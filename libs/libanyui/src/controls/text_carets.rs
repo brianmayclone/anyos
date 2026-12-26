@@ -163,6 +163,20 @@ impl TextEditor {
         self.base.mark_dirty();
     }
 
+    /// Selects several ranges. The first one has the main caret.
+    pub(super) fn select_ranges(&mut self, ranges: &[(Place, Place)]) {
+        let caret = |&(from, to): &(Place, Place)| {
+            let selection = Selection { start_row: from.0, start_col: from.1, end_row: to.0, end_col: to.1 };
+            Caret { at: to, selection: (from != to).then_some(selection), goal: None }
+        };
+        if let Some((first, others)) = ranges.split_first() {
+            for &((row, _), _) in ranges {
+                self.folded_ranges.retain(|fold| row <= fold.start || row > fold.end);
+            }
+            self.set_carets(others.iter().chain([first]).map(caret).collect());
+        }
+    }
+
     /// Back to the main caret. Tells whether there were others.
     pub(super) fn drop_carets(&mut self) -> bool {
         self.base.mark_dirty();

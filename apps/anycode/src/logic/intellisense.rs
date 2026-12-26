@@ -14,6 +14,7 @@ const MAX_COMPLETIONS: usize = 64;
 #[derive(Clone)]
 pub struct CompletionItem {
     pub label: String,
+    /// It may have places to fill in, see `snippets`.
     pub insert_text: String,
     pub detail: String,
 }
@@ -185,7 +186,7 @@ fn push_completion(
     }
     items.push(CompletionItem {
         label: String::from(label),
-        insert_text: strip_placeholders(insert_text),
+        insert_text: String::from(insert_text),
         detail: String::from(detail),
     });
 }
@@ -846,31 +847,4 @@ fn is_ident_byte(b: u8) -> bool {
 
 fn starts_with_ascii_ci(value: &str, prefix: &str) -> bool {
     value.len() >= prefix.len() && value[..prefix.len()].eq_ignore_ascii_case(prefix)
-}
-
-fn strip_placeholders(template: &str) -> String {
-    let mut out = String::new();
-    let mut chars = template.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '$' && chars.peek() == Some(&'{') {
-            chars.next();
-            while let Some(inner) = chars.next() {
-                if inner == ':' {
-                    break;
-                }
-                if inner == '}' {
-                    break;
-                }
-            }
-            while let Some(inner) = chars.next() {
-                if inner == '}' {
-                    break;
-                }
-                out.push(inner);
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }

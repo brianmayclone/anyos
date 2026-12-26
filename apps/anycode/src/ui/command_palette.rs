@@ -169,6 +169,8 @@ impl CommandPalette {
             (259, "Word Wrap", "View", ""),
             (281, "Keep Block Headings in View", "View", ""),
             (286, "Hints within the Code", "View", ""),
+            (287, "Code Snippets...", "Edit", ""),
+            (288, "New Snippet from Selection...", "Edit", ""),
             (258, "Show Spaces and Tabs", "View", ""),
             (266, "Reopen Closed Tab", "File", "Ctrl+Shift+T"),
             (267, "Fold or Unfold Block", "View", "Ctrl+M"),

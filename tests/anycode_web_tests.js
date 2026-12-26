@@ -62,13 +62,12 @@ test('elements, attributes and files of a page', async () => {
   assert.ok((await labels(open('d.html', '<link href="|">'))).includes('style.css'));
 });
 
-test('places to fill in become text and the cursor goes there', async () => {
+test('places to fill in reach the editor', async () => {
   const item = async (place, label) => (await link.request('textDocument/completion', place)).items.find((one) => one.label === label);
   const type = await item(open('j.html', '<input ty|>'), 'type');
-  assert.deepStrictEqual([type.textEdit.newText, type.data.back], ['type=""', 1]);
+  assert.deepStrictEqual([type.textEdit.newText, type.insertTextFormat], ['type="$1"', 2]);
   const color = await item(open('j.css', 'p { colo| }'), 'color');
-  assert.doesNotMatch(color.textEdit.newText, /\$/);
-  assert.match(color.textEdit.newText, /^color: ?;?$/);
+  assert.match(color.textEdit.newText, /^color: ?(\$0)?;?$/);
 });
 
 test('style blocks know CSS, the rest of the page does not', async () => {

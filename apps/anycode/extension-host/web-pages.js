@@ -4,7 +4,6 @@
 
 const { createRequire } = require('module');
 const path = require('path');
-const { plain } = require('./documents');
 const { Connection } = require('./protocol');
 
 const load = createRequire(path.join(path.resolve(process.argv[2]), 'index.js'));
@@ -162,30 +161,13 @@ hear('textDocument/didClose', ({ textDocument: { uri } }) => {
   connection.notify('textDocument/publishDiagnostics', { uri, diagnostics: [] });
 });
 
-// Places to fill in become plain text. The cursor goes back to the first empty
-// one, which the editor is told in "back".
-function filled(item) {
-  if (item.insertTextFormat !== 2) return item;
-  const text = item.textEdit?.newText ?? item.insertText ?? item.label;
-  const newText = plain(text);
-  const stop = text.search(/(?<!\\)\$(\d|\{\d+\})/);
-  const back = stop < 0 ? 0 : newText.length - plain(text.slice(0, stop)).length;
-  const reachable = !newText.slice(newText.length - back).includes('\n');
-  return {
-    ...item,
-    insertTextFormat: 1,
-    ...(item.textEdit ? { textEdit: { ...item.textEdit, newText } } : { insertText: newText }),
-    data: { back: reachable ? back : 0 },
-  };
-}
-
 ask('textDocument/completion', async ({ textDocument, position }) => {
   const entry = parsed(textDocument.uri);
   const style = styleAt(entry, position);
   const list = style
     ? await style.service.doComplete2(style.document, position, style.tree, references)
     : await pages.doComplete2(entry.document, position, entry.tree, references);
-  return { ...list, items: list.items.map(filled) };
+  return list;
 });
 
 ask('textDocument/hover', ({ textDocument, position }) => {

@@ -54,6 +54,8 @@ mod text_find;
 mod text_lines;
 #[path = "../libs/libanyui/src/controls/text_carets.rs"]
 mod text_carets;
+#[path = "../libs/libanyui/src/controls/text_stops.rs"]
+mod text_stops;
 #[path = "../libs/libanyui/src/controls/text_wrap.rs"]
 mod text_wrap;
 #[path = "../libs/libanyui/src/controls/text_names.rs"]

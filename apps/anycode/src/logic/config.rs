@@ -53,6 +53,7 @@ pub struct Config {
     /// Folders whose programs extensions may run.
     pub trusted_projects: Vec<String>,
     pub session_project: String,
+    pub snippets: Vec<super::snippets::Snippet>,
     pub session_files: Vec<String>,
     pub session_pinned: Vec<String>,
     pub session_active_file: String,
@@ -225,6 +226,7 @@ impl Config {
             recent_projects: json_str_array(&val, "recent_projects"),
             trusted_projects: json_str_array(&val, "trusted_projects"),
             session_project: json_str(&val, "session_project", ""),
+            snippets: super::snippets::read(&val["snippets"]),
             session_files: json_str_array(&val, "session_files"),
             session_pinned: json_str_array(&val, "session_pinned"),
             session_active_file: json_str(&val, "session_active_file", ""),
@@ -322,6 +324,7 @@ impl Config {
             "session_project",
             Value::String(self.session_project.clone()),
         );
+        obj.set("snippets", super::snippets::write(&self.snippets));
         obj.set("session_files", json_string_array(&self.session_files));
         obj.set("session_pinned", json_string_array(&self.session_pinned));
         obj.set(
@@ -400,6 +403,7 @@ impl Config {
             recent_projects: Vec::new(),
             trusted_projects: Vec::new(),
             session_project: String::new(),
+            snippets: Vec::new(),
             session_files: Vec::new(),
             session_pinned: Vec::new(),
             session_active_file: String::new(),

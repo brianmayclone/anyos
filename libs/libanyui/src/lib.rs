@@ -3607,6 +3607,43 @@ pub extern "C" fn anyui_texteditor_set_hints(id: ControlId, data: *const u8, len
     }
 }
 
+/// Replace a range by a text with places to fill in, as one undoable step. Tab
+/// leads from one place to the next. `range` as in replace_range. `stops` holds
+/// for each place a count and as many pairs of start and end within the text.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_insert_with_stops(
+    id: ControlId,
+    range: *const u32,
+    data: *const u8,
+    len: u32,
+    stops: *const u32,
+    stops_len: u32,
+) {
+    if range.is_null() || (data.is_null() && len > 0) || (stops.is_null() && stops_len > 0) {
+        return;
+    }
+    let at = unsafe { core::slice::from_raw_parts(range, 4) };
+    let text = if len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, len as usize) } };
+    let mut rest = if stops_len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(stops, stops_len as usize) } };
+    let mut groups = alloc::vec::Vec::new();
+    while let Some((&count, tail)) = rest.split_first() {
+        let (own, tail) = tail.split_at((count as usize).saturating_mul(2).min(tail.len()));
+        groups.push(own.chunks_exact(2).map(|r| (r[0] as usize, r[1] as usize)).collect());
+        rest = tail;
+    }
+    if let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) {
+        te.insert_with_stops((at[0] as usize, at[1] as usize), (at[2] as usize, at[3] as usize), text, groups);
+    }
+}
+
+/// Go to the next place of a text from insert_with_stops, as Tab does. Returns 0
+/// if there is none.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_next_stop(id: ControlId) -> u32 {
+    let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
+    editor.is_some_and(|te| te.step_stop(false)) as u32
+}
+
 /// Copy the selected text into `buf`. Returns its whole length.
 #[no_mangle]
 pub extern "C" fn anyui_texteditor_get_selected_text(id: ControlId, buf: *mut u8, max_len: u32) -> u32 {

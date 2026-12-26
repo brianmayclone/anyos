@@ -1217,6 +1217,23 @@ fn ai_symbols_context(file_path: &str) -> String {
     out
 }
 
+/// Makes a snippet of the selected text.
+pub fn snippet_from_selection() {
+    let s = app();
+    let active = s.file_mgr.active;
+    let text = s.editor_view.editor_widget(active).map(|e| e.selected_text()).unwrap_or_default();
+    if text.trim().is_empty() {
+        s.status.set_analysis_status(anyos_std::i18n::t("Select the code for the snippet first"));
+        return;
+    }
+    let language = s.file_mgr.active_file().map(|f| crate::logic::language::language_for_filename(path::basename(&f.path)));
+    crate::ui::snippets_window::show(Some(crate::logic::snippets::Snippet {
+        language: language.map_or("", |l| l.id.display_name()).into(),
+        body: crate::logic::snippets::from_selection(&text),
+        ..Default::default()
+    }));
+}
+
 /// Open the AI settings dialog.
 pub fn ai_settings() {
     crate::ui::ai_settings_dialog::show();
@@ -1236,7 +1253,7 @@ pub fn show_completion_list() {
         None => return,
     };
 
-    let set = intellisense::completions_for_cursor(
+    let mut set = intellisense::completions_for_cursor(
         &file_path,
         &text,
         row,
@@ -1244,6 +1261,15 @@ pub fn show_completion_list() {
         &s.symbol_index,
         s.current_project.as_ref(),
     );
+    // The user's own ones stand first.
+    if !set.prefix.is_empty() {
+        let language = crate::logic::language::language_for_filename(path::basename(&file_path)).id.display_name();
+        let typed = set.prefix.to_lowercase();
+        let mut own = alloc::vec::Vec::new();
+        crate::logic::snippets::offer(&s.config.snippets, &[], language, &mut own);
+        let own = own.into_iter().filter(|c| c.label.to_lowercase().starts_with(&typed));
+        set.items.splice(0..0, own.map(|c| intellisense::CompletionItem { label: c.label, insert_text: c.insert, detail: c.detail }));
+    }
     if set.items.is_empty() {
         s.editor_view.hide_completions();
         s.status.set_analysis_status("No suggestions");
@@ -1279,18 +1305,11 @@ pub fn accept_completion(index: usize) {
         return;
     }
 
-    let insert_text = s.active_completions[index].insert_text.clone();
-    let prefix_len = s.active_completion_prefix.len();
-    let suffix = if insert_text.len() >= prefix_len
-        && insert_text[..prefix_len].eq_ignore_ascii_case(&s.active_completion_prefix)
-    {
-        String::from(&insert_text[prefix_len..])
-    } else {
-        insert_text
-    };
-
+    let word = s.active_completions[index].insert_text.clone();
     if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
-        editor.insert_text(&suffix);
+        let (row, column) = editor.cursor();
+        let start = column.saturating_sub(s.active_completion_prefix.len() as u32);
+        assist::insert_snippet(s.file_mgr.active, (row, start), (row, column), &word);
         editor.focus();
     }
     s.editor_view.hide_completions();

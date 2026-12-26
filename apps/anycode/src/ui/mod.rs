@@ -33,6 +33,7 @@ pub mod relations_panel;
 pub mod search_panel;
 pub mod settings_dialog;
 pub mod sidebar;
+pub mod snippets_window;
 pub mod status_bar;
 pub mod storyboard_event_dialog;
 pub mod storyboard_surface;

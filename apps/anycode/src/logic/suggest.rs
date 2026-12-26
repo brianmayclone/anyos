@@ -148,7 +148,7 @@ mod tests {
             sort: String::new(),
             insert: name.into(),
             range: None,
-            back: 0,
+            snippet: false,
             extra: Vec::new(),
         }
     }

@@ -417,6 +417,8 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         259 => commands::toggle_word_wrap(),
         281 => commands::toggle_block_headings(),
         286 => commands::toggle_inline_hints(),
+        287 => crate::ui::snippets_window::show(None),
+        288 => commands::snippet_from_selection(),
         282 => {
             tabs::others().map(tabs::close);
         }
@@ -1226,6 +1228,10 @@ pub fn wire_editor_text_changed(editor_index: usize) {
                         commands::update_completion_detail(next as usize);
                     }
                 }
+                // Nothing to add to the word: on to the next place to fill in.
+                anyui::KEY_TAB if assist::is_typed(marked as usize) && view.editor_widget(app().file_mgr.active).is_some_and(|e| e.next_stop()) => {
+                    assist::hide_offer()
+                }
                 anyui::KEY_ENTER | anyui::KEY_TAB => commands::accept_completion(marked as usize),
                 // The text is no longer the one the list was made for.
                 anyui::KEY_LEFT | anyui::KEY_RIGHT | anyui::KEY_HOME | anyui::KEY_END => {
@@ -1390,6 +1396,8 @@ fn execute_palette_command(cmd_id: u32) {
         259 => commands::toggle_word_wrap(),
         281 => commands::toggle_block_headings(),
         286 => commands::toggle_inline_hints(),
+        287 => crate::ui::snippets_window::show(None),
+        288 => commands::snippet_from_selection(),
         282 => {
             tabs::others().map(tabs::close);
         }

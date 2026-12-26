@@ -126,8 +126,8 @@ pub struct Completion {
     pub insert: String,
     /// Replaces this range. Without one the word before the cursor.
     pub range: Option<Range>,
-    /// How far the cursor goes back into the text, for values in quotes.
-    pub back: u32,
+    /// The text has places to fill in, see `snippets`.
+    pub snippet: bool,
     /// Further changes, such as a missing import.
     pub extra: Vec<TextEdit>,
 }
@@ -345,7 +345,7 @@ impl Client {
             "textDocument":{
               "synchronization":{"didSave":true},
               "publishDiagnostics":{"versionSupport":true},
-              "completion":{"completionItem":{"snippetSupport":false,"insertReplaceSupport":false,
+              "completion":{"completionItem":{"snippetSupport":true,"insertReplaceSupport":false,
                 "documentationFormat":["plaintext"]}},
               "hover":{"contentFormat":["plaintext"]},
               "signatureHelp":{"signatureInformation":{"documentationFormat":["plaintext"],
@@ -1045,7 +1045,7 @@ impl Client {
             detail,
             insert,
             range,
-            back: item["data"]["back"].as_i64().unwrap_or(0) as u32,
+            snippet: item["insertTextFormat"].as_i64() == Some(2),
             extra: self.text_edits(path, &item["additionalTextEdits"]),
             label,
         }

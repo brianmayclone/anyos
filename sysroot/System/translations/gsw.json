@@ -6278,5 +6278,17 @@
   "Received: format {}, {} bytes": "Empfange: Format {}, {} Byte",
   "move": "Verschiebe",
   "link": "Verchnüpfe",
-  "Hints within the Code": "Hiwiis im Code"
+  "Hints within the Code": "Hiwiis im Code",
+  "Code Snippets": "Textbaustäi",
+  "Code Snippets...": "Textbaustäi ...",
+  "New Snippet from Selection...": "Neue Textbaustei us de Uswahl ...",
+  "Snippets": "Baustäi",
+  "New Snippet": "Neue Baustei",
+  "Delete Snippet": "Baustei lösche",
+  "Word to type": "Wort zum Tippe",
+  "All languages": "Alli Sprache",
+  "A snippet is a block of code behind a short word.\nType the word and press Tab to insert it.": "En Baustei isch es Stück Code hinter emene churze Wort.\nTipped Sie s Wort und drucked Sie Tab, zum en iizfüege.",
+  "Tab goes from ${1:name} to ${2:type} and on to $0.": "Tab springt vo ${1:Name} zu ${2:Typ} und wiiter zu $0.",
+  "The same number at several places: all of them change together.": "Die gliich Nummere a mehrere Stelle: Alli ändered sich zäme.",
+  "Select the code for the snippet first": "Zersch de Code für de Baustei uswähle"
 }

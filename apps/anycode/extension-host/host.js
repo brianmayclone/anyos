@@ -175,13 +175,11 @@ class Host {
         items ??= read();
         const line = document.lineAt(position.line).text.slice(0, position.character);
         const typed = /\S*$/.exec(line)[0];
-        const indent = /^\s*/.exec(line)[0];
         // A prefix may have signs that are no part of a word.
         return items
           .filter((i) => typed && i.label.toLowerCase().startsWith(typed.toLowerCase()))
           .map((i) => ({
             ...i,
-            insertText: new t.SnippetString(i.insertText.value.replace(/\n/g, `\n${indent}`)),
             range: new t.Range(position.line, position.character - typed.length, position.line, position.character),
           }));
       },

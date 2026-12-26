@@ -287,6 +287,8 @@ pub struct TextEditor {
     pub(super) names: Vec<super::text_names::LineNames>,
     pub(super) notes: Vec<super::text_notes::Note>,
     pub(super) hints: Vec<super::text_hints::LineHints>,
+    /// Where Tab leads to in a text that was just inserted.
+    pub(super) stops: Option<super::text_stops::Stops>,
     /// So many lines the text had when they were told.
     pub(super) hinted_lines: usize,
     /// Background, text, selection, current line, line numbers. 0 is unset.
@@ -338,6 +340,7 @@ impl TextEditor {
             names: Vec::new(),
             notes: Vec::new(),
             hints: Vec::new(),
+            stops: None,
             hinted_lines: 0,
             palette: [0; 5],
             find: None,
@@ -618,6 +621,7 @@ impl TextEditor {
     /// Undo the last edit.
     fn undo(&mut self) -> bool {
         self.typed = None;
+        self.stops = None;
         if let Some(state) = self.undo_stack.pop() {
             // Save current state to redo stack.
             self.redo_stack.push(UndoState {
@@ -674,6 +678,7 @@ impl TextEditor {
     }
 
     pub fn set_text(&mut self, text: &[u8]) {
+        self.stops = None;
         self.lines.clear();
         let mut line = Vec::new();
         for &b in text {
@@ -2072,7 +2077,10 @@ impl Control for TextEditor {
             return EventResponse::CONSUMED;
         }
 
-        if keycode == KEY_ESCAPE && self.drop_carets() {
+        if keycode == KEY_TAB && !has_ctrl && !has_alt && self.step_stop(has_shift) {
+            return EventResponse::CONSUMED;
+        }
+        if keycode == KEY_ESCAPE && (self.stops.take().is_some() | self.drop_carets()) {
             return EventResponse::CONSUMED;
         }
 

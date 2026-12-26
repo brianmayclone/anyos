@@ -141,7 +141,7 @@ class Providers {
     const word = document.getWordRangeAtPosition(at);
     const start = word && word.contains(at) ? new t.Range(word.start, at) : new t.Range(at, at);
     const items = lists.flatMap((l) => (Array.isArray(l) ? l : (l.items ?? [])));
-    return { isIncomplete: true, items: items.slice(0, 5000).map((i) => completion(i, document, start)) };
+    return { isIncomplete: true, items: items.slice(0, 5000).map((i) => completion(i, start)) };
   }
 
   async codeActions(document, where, wanted, token) {
@@ -283,10 +283,12 @@ class Providers {
   }
 }
 
-function completion(item, document, start) {
+function completion(item, start) {
   const label = typeof item.label === 'string' ? item.label : item.label.label;
   let insert = item.insertText ?? item.textEdit?.newText ?? label;
-  if (typeof insert === 'object') insert = plain(insert.value, document);
+  // The editor leads through the places to fill in.
+  const snippet = typeof insert === 'object';
+  if (snippet) insert = insert.value;
   const place = item.range?.replacing ?? item.range ?? item.textEdit?.range ?? start;
   const out = {
     label,
@@ -295,6 +297,7 @@ function completion(item, document, start) {
     filterText: item.filterText,
     sortText: item.sortText,
     insertText: insert,
+    insertTextFormat: snippet ? 2 : 1,
     textEdit: { range: range(place), newText: insert },
   };
   if (item.additionalTextEdits?.length) out.additionalTextEdits = item.additionalTextEdits.map(textEdit);
