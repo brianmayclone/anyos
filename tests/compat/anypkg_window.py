@@ -90,14 +90,15 @@ def exercise(guest, socket):
     print("PASS see the pictures")
 
 
-HELLO = (383, 224)
+HELLO = (337, 256)
 
 
-def files(out, user, make):
+def files(out, calculator, make):
     """Keys, packages and what an interruption left behind."""
     def run(*words):
         return subprocess.run([make, *map(str, words)], check=True, capture_output=True, text=True).stdout.strip()
 
+    rights = next(l for l in (calculator / "Info.conf").read_text().splitlines() if l.startswith("capabilities="))
     root, own, other = (run("key", out / f"{n}.key") for n in ("root", "own", "other"))
     text = out / "publishers.txt"
     text.write_text(f"anypkg-publishers 1\nserial 1\npublisher {own} org.anyos.* - anyOS\n")
@@ -107,8 +108,8 @@ def files(out, user, make):
     for name, version, key in [("Hello", "1.0", "own"), ("Hello2", "1.1", "own"), ("Stranger", "1.0", "other")]:
         app = out / name / "Hello.app"
         app.mkdir(parents=True)
-        (app / "Info.conf").write_text(f"id=org.anyos.hello\nname=Hello\nexec=Hello\nversion={version}\ncapabilities=display\n")
-        (app / "Hello").write_bytes((user / "button_demo").read_bytes())
+        (app / "Info.conf").write_text(f"id=org.anyos.hello\nname=Hello\nexec=Hello\nversion={version}\n{rights}\n")
+        (app / "Hello").write_bytes((calculator / "Calculator").read_bytes())
         (app / "Icon.ico").write_bytes((SOURCE / "apps/calc/Icon.ico").read_bytes())
         run("build", app, out / f"{key}.key", out / f"{name}.anypkg", "--publisher", "anyOS", "--system", "0.5")
         put.append((out / f"{name}.anypkg", f"/check/{name}.anypkg"))
@@ -146,7 +147,7 @@ def main():
     args.output.mkdir(parents=True)
     user = args.user.resolve(strict=True)
     disk = args.output / "test.qcow2"
-    put = files(args.output, user, args.make.resolve(strict=True))
+    put = files(args.output, base / "sysroot/Applications/Calculator.app", args.make.resolve(strict=True))
     overlay(base, disk, [*((user / name, place) for name, place in REPLACED.items()), *put])
     if args.kernel:
         flat = args.output / "kernel.bin"
