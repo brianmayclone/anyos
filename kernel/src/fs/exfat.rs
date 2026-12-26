@@ -2,6 +2,9 @@
 //! Supports reading and writing files/directories on an exFAT partition.
 //! Designed to coexist with the FAT16 driver — VFS auto-detects which to use.
 
+pub(crate) mod adopt;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod adopt_test;
 mod dir_part;
 mod dir_size;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]

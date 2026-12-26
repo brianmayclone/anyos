@@ -51,6 +51,7 @@ pub(crate) const SYS_CAMERA: u32 = 719;
 pub(crate) const SYS_PIPE2: u32 = 240;
 pub(crate) const SYS_LXE_UNIX: u32 = 712;
 pub(crate) const SYS_WXE_SPAWN: u32 = 711;
+pub(crate) const SYS_WXE_ADOPT: u32 = 731;
 pub(crate) const SYS_MXE_SPAWN: u32 = 727;
 pub(crate) const SYS_KILL: u32 = 13;
 pub(crate) const SYS_SPAWN: u32 = 27;

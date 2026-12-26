@@ -68,6 +68,7 @@ pub fn run_cli(raw: &str) {
             process::exit(1);
         }
         install_providers(&stock);
+        adopt_installations();
         log_ok!("wxe: offline runtime ready");
         return;
     }
@@ -409,6 +410,22 @@ fn inspect_file(path: &str) -> Result<crate::pe::PeInfo, &'static str> {
 fn install_providers(config: &WxeConfig) {
     for problem in crate::providers::install(config) {
         log_warn!("wxe: {}", problem);
+    }
+}
+
+/// Files that installations closed for others while they still ran as root.
+/// Services update them with an account of their own. This is done at every
+/// start, so an interrupted run or a restored backup needs no care.
+fn adopt_installations() {
+    match process::wxe_adopt() {
+        None => log_warn!("wxe: the files of older installations keep their owner"),
+        Some([0, 0, 0]) => {}
+        Some([changed, linked, unread]) => {
+            log_ok!("wxe: {} files of older installations belong to {} now", changed, "windows-setup");
+            if linked + unread != 0 {
+                log_warn!("wxe: {} files with several names and {} folders stay as they are", linked, unread);
+            }
+        }
     }
 }
 

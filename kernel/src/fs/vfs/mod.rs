@@ -44,6 +44,7 @@ pub(crate) use mounts::folds_case;
 mod types;
 pub(crate) mod tmpfs;
 pub(crate) mod dos;
+pub(crate) mod windows_shared;
 
 use self::path::{dev_name, enter_submount, find_submount, is_dev_path, resolve_exfat_path, split_parent_name};
 pub use self::types::{Filesystem, FsError, FsType, StatFs, StatResult};

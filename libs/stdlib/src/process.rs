@@ -413,6 +413,15 @@ pub fn wxe_spawn_service(path: &str, args: &str) -> u32 {
     wxe_spawn_as(path, args, true)
 }
 
+/// Give closed files of older Windows installations to the account of approved
+/// ones, so that a service can update them. Only root may do this. Returns how
+/// many files changed, how many stay because they have several names, and how
+/// many folders could not be read.
+pub fn wxe_adopt() -> Option<[u32; 3]> {
+    let mut counts = [0u32; 3];
+    (syscall1(SYS_WXE_ADOPT, counts.as_mut_ptr() as u64) == 0).then_some(counts)
+}
+
 fn wxe_spawn_as(path: &str, args: &str, service: bool) -> u32 {
     let (Some(path_buf), Some(args_buf)) = (c_string(path), c_string(args)) else { return u32::MAX };
 

@@ -1,0 +1,60 @@
+//! The folders on drive C: that all users of Windows programs share, and the
+//! change of older installations in them. They ran as root and closed some
+//! files for everybody else. Approved installations and services have an
+//! account of their own now and could not update these files.
+use super::*;
+use crate::task::users::windows_setup::{GID, UID};
+
+const DRIVE: &str = "/System/var/wxe/drive_c";
+const SHARED: [&str; 4] = ["Windows", "Program Files", "Program Files (x86)", "ProgramData"];
+
+/// Whether a name in this folder is part of an installation. The settings of
+/// a user are not, also not those of root.
+fn part(folder: &str, name: &str) -> bool {
+    if folder == DRIVE {
+        return SHARED.iter().any(|s| s.eq_ignore_ascii_case(name));
+    }
+    let registry = folder.strip_prefix(DRIVE).is_some_and(|f| f.eq_ignore_ascii_case("/Windows/WXERegistry"));
+    !(registry && name.get(..8) == Some("80000001"))
+}
+
+/// Give the closed files of root there to approved installations. Returns the
+/// number of changed files, of files with several names, and of folders that
+/// could not be read.
+pub(crate) fn adopt() -> Result<[u32; 3], FsError> {
+    let mut counts = [0; 3];
+    let mut folders = alloc::vec![String::from(DRIVE)];
+    while let Some(folder) = folders.pop() {
+        match adopt_folder(&folder) {
+            Ok(Some(found)) => {
+                counts[0] += found.changed;
+                counts[1] += found.linked;
+                folders.extend(found.folders.iter().map(|name| alloc::format!("{folder}/{name}")));
+            }
+            Ok(None) => {}
+            // Somebody removed or replaced it since.
+            Err(FsError::NotFound | FsError::NotADirectory) if folder != DRIVE => {}
+            Err(e) if folder == DRIVE => return Err(e),
+            Err(_) => counts[2] += 1,
+        }
+    }
+    if counts[0] != 0 {
+        mounts::rights_changed(DRIVE);
+    }
+    Ok(counts)
+}
+
+/// `None` for a folder on another volume, such as the volatile registry.
+fn adopt_folder(folder: &str) -> Result<Option<crate::fs::exfat::adopt::Adopted>, FsError> {
+    if !matches!(tmpfs::route(folder), tmpfs::Route::Native) {
+        return Ok(None);
+    }
+    protected::change(folder)?;
+    match prepare_detached_stat(folder, false) {
+        Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path, .. }) if path == folder => {
+            driver.lock_inner().adopt(folder, (UID, GID), |name| part(folder, name)).map(Some)
+        }
+        _ if folder == DRIVE => Err(FsError::NotSupported),
+        _ => Ok(None),
+    }
+}

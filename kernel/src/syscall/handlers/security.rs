@@ -136,6 +136,26 @@ pub fn sys_chown(path_ptr: u64, uid: u32, gid: u32) -> u32 {
     }
 }
 
+/// SYS_WXE_ADOPT: Give closed files of older Windows installations to the
+/// account of approved ones. Root only.
+/// arg1 = where to store [files changed, files with several names, folders not read] as u32
+pub fn sys_wxe_adopt(out: u64) -> u32 {
+    use crate::task::users::windows_setup;
+    if !crate::task::scheduler::current_thread_is_root() || !windows_setup::available() {
+        return u32::MAX;
+    }
+    match crate::fs::vfs::windows_shared::adopt() {
+        Ok(counts) => {
+            let mut bytes = [0u8; 12];
+            for (to, n) in bytes.chunks_exact_mut(4).zip(counts) {
+                to.copy_from_slice(&n.to_le_bytes());
+            }
+            if copy_to_user_bytes(out, &bytes, bytes.len()) { 0 } else { u32::MAX }
+        }
+        Err(e) => fs_err(e),
+    }
+}
+
 /// SYS_ADDUSER: Add a user. Root only.
 /// arg1 = ptr to packed struct: [username_ptr: u64, password_ptr: u64, fullname_ptr: u64, homedir_ptr: u64]
 pub fn sys_adduser(data_ptr: u64) -> u32 {

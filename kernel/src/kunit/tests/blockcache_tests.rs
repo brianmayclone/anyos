@@ -34,6 +34,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "exfat_new_owner_for_closed_files",
+            run: crate::fs::exfat::adopt_test::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "exfat_rename_keeps_both_files_on_failure",
             run: crate::fs::exfat::rename_test::test,
         },
