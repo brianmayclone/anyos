@@ -250,8 +250,11 @@ private:
     if (one == 8) { Id both = s.value(sv::Bitcast, vector(u32, 2), {v}); for (unsigned i = 0; i < 2; i++) s.stmt(sv::Store, {word(space, move(at, i * 4, true)), s.value(sv::CompositeExtract, u32, {both, i})}); return; }
     if (one == 4) { s.stmt(sv::Store, {word(space, at), type(t) == u32 ? v : s.value(sv::Bitcast, u32, {v})}); return; }
     Id small = integer(one * 8), w = word(space, at), by = bits(at); if (small != type(t)) v = s.value(sv::Bitcast, small, {v});
-    Id kept = s.value(sv::BitwiseAnd, u32, {s.value(sv::Load, u32, {w}), s.value(sv::Not, u32, {s.value(sv::ShiftLeftLogical, u32, {number(one == 1 ? 255 : 65535), by})})});
-    s.stmt(sv::Store, {w, s.value(sv::BitwiseOr, u32, {kept, s.value(sv::ShiftLeftLogical, u32, {s.value(sv::UConvert, u32, {v}), by})})});
+    Id rest = s.value(sv::Not, u32, {s.value(sv::ShiftLeftLogical, u32, {number(one == 1 ? 255 : 65535), by})}), own = s.value(sv::ShiftLeftLogical, u32, {s.value(sv::UConvert, u32, {v}), by});
+    // Other threads write the bytes beside it at the same time, so only these bits may change. What was there before is
+    // not read, as nobody may have written it yet, and such memory has no defined value.
+    if (space == Group) { s.value(sv::AtomicAnd, u32, {w, number(2), number(0), rest}); s.value(sv::AtomicOr, u32, {w, number(2), number(0), own}); return; }
+    s.stmt(sv::Store, {w, s.value(sv::BitwiseOr, u32, {s.value(sv::BitwiseAnd, u32, {s.value(sv::Load, u32, {w}), rest}), own})});
   }
 
   // ---- what a function receives
@@ -427,7 +430,7 @@ private:
     case Instruction::FPTrunc: case Instruction::FPExt: return set(i, sv::FConvert, {a(0)});
     case Instruction::FPToUI: case Instruction::FPToSI:
       if (logic) return set(i, sv::FUnordNotEqual, {a(0), constant(Constant::getNullValue(from))});  // No conversion goes to a truth value.
-      return set(i, i.getOpcode() == Instruction::FPToUI ? sv::ConvertFToU : sv::ConvertFToS, {a(0)});
+      return same(i, whole(t, from, i.getOpcode() == Instruction::FPToSI, a(0)));
     case Instruction::AddrSpaceCast: if (pictures.count(i.getOperand(0)->stripPointerCasts())) return;
       // Atomic functions look for the address before the cast.
       if (all_of(i.users(), [](const User *u) { auto *c = dyn_cast<CallInst>(u); return c && c->getCalledFunction() && c->getCalledFunction()->getName().starts_with("air.atomic."); })) return;
@@ -464,6 +467,17 @@ private:
   }
 
   // ---- functions of Metal
+  // A number beyond the range of the integer becomes the nearest one, as on Apple's processors, and NaN becomes 0.
+  // Vulkan leaves both open, and small integers would keep the lower bits only: 256 would be 0.
+  Id whole(Type *t, Type *from, bool sign, Id v) {
+    const unsigned bits = t->getScalarSizeInBits(); if (bits < 64) {
+      const APInt least = sign ? APInt::getSignedMinValue(bits) : APInt::getZero(bits), most = sign ? APInt::getSignedMaxValue(bits) : APInt::getMaxValue(bits);
+      auto real = [&](const APInt &n) { APFloat x(from->getScalarType()->getFltSemantics()); x.convertFromAPInt(n, sign, APFloat::rmTowardZero); return constant(ConstantFP::get(from, x)); };
+      if (sign) v = s.value(sv::Select, type(from), {s.value(sv::IsNan, type(from->getWithNewType(Type::getInt1Ty(from->getContext()))), {v}), constant(Constant::getNullValue(from)), v});
+      v = math(81, type(from), {v, real(least), real(most)});
+    }
+    return s.value(sign ? sv::ConvertFToS : sv::ConvertFToU, type(t), {v});
+  }
   Id math(uint32_t which, Id t, const Words &a) { Words w{glsl, which}; w.insert(w.end(), a.begin(), a.end()); return s.value(sv::ExtInst, t, w); }
 
   void call(CallInst &i) {
@@ -515,7 +529,8 @@ private:
       Type *o = i.getArgOperand(0)->getType(); bool to_real = parts[2] == "f", of_real = parts[4] == "f", minus = parts[4] == "s"; if (type(o) == y) return same(i, a(0));
       if (o->isIntOrIntVectorTy(1)) { Constant *yes = to_real ? ConstantFP::get(t, 1) : ConstantInt::get(t, 1); return set(i, sv::Select, {a(0), constant(yes), constant(Constant::getNullValue(t))}); }
       if (t->isIntOrIntVectorTy(1)) return set(i, of_real ? sv::FUnordNotEqual : sv::INotEqual, {a(0), constant(Constant::getNullValue(o))});
-      return set(i, to_real ? of_real ? sv::FConvert : minus ? sv::ConvertSToF : sv::ConvertUToF : of_real ? parts[2] == "s" ? sv::ConvertFToS : sv::ConvertFToU : minus ? sv::SConvert : sv::UConvert, {a(0)});
+      if (!to_real && of_real) return same(i, whole(t, o, parts[2] == "s", a(0)));
+      return set(i, to_real ? of_real ? sv::FConvert : minus ? sv::ConvertSToF : sv::ConvertUToF : minus ? sv::SConvert : sv::UConvert, {a(0)});
     }
     if (what == "dfdx" || what == "dfdy" || what == "fwidth") {
       // Vulkan has these for 32 bits only.

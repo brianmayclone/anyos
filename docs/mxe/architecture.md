@@ -119,6 +119,8 @@ by anyOS behind that interface.
   [standard library](../../system/mxe/msl/metal_stdlib.h) written for MXE from the
   public description of the language. The result takes the same way as a compiled shader.
 - Command buffers, textures, samplers and pipelines become the objects of Vulkan.
+- Vulkan has only words of 32 bits in the memory of a thread group. Threads write
+  bytes there with two atomic steps, so those beside them stay as they are.
 - `MTLDevice` reports what the Vulkan driver can do, and the name of the real card.
 - What a program may use is asked through Vulkan when it starts, and Lavapipe always remains. A card that fails is reported to the
   program as a removed device.

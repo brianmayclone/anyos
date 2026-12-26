@@ -162,6 +162,24 @@ static void shortened(id<Metal> d, id<Metal> queue) {
     if (!right) printf("row %d: %g %d %d %d\n", i, o[i].sign, o[i].small, o[i].few, o[i].wide); check(right, "numbers of the shortened kernel");
   }
 }
+// Neighbours in the memory of the group: each thread writes its own bytes, and none may take away those of another.
+static NSString *const neighbours = @R"(
+#include <metal_stdlib>
+using namespace metal;
+kernel void neighbour(device uint *wrong [[buffer(0)]], threadgroup uchar *a [[threadgroup(0)]], threadgroup ushort *b [[threadgroup(1)]], threadgroup packed_uchar3 *c [[threadgroup(2)]], uint own [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+  uint bad = 0;
+  for (uint n = 0; n < 8; n++) {
+    a[own] = uchar(own * 7 + n + group); b[own] = ushort(own * 771 + n + group); c[own] = packed_uchar3(uchar(own + n), uchar(own * 3 + n), uchar(own * 5 + n)); threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint at = 255 - own; if (a[at] != uchar(at * 7 + n + group)) bad |= 1; if (b[at] != ushort(at * 771 + n + group)) bad |= 2; if (any(uchar3(c[at]) != uchar3(at + n, at * 3 + n, at * 5 + n))) bad |= 4; threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  wrong[group * 256 + own] = bad;
+}
+)";
+static void together(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:neighbours options:nil error:&e] newFunctionWithName:@"neighbour"] error:&e], out = [d newBufferWithLength:256 * 64 * 4 options:0]; check(k != nil, "kernel with bytes in the memory of the group"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; } memset([out contents], 255, 256 * 64 * 4);
+  id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setThreadgroupMemoryLength:256 atIndex:0]; [x setThreadgroupMemoryLength:512 atIndex:1]; [x setThreadgroupMemoryLength:768 atIndex:2]; [x dispatchThreadgroups:(Extent){64, 1, 1} threadsPerThreadgroup:(Extent){256, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+  const uint32_t *w = [out contents]; int bad[3] = {0}; for (int i = 0; i < 256 * 64; i++) for (int j = 0; j < 3; j++) bad[j] += w[i] >> j & 1; if (bad[0] || bad[1] || bad[2]) printf("lost by threads: %d bytes, %d halves, %d triples\n", bad[0], bad[1], bad[2]); check(!bad[0] && !bad[1] && !bad[2], "threads that write neighbouring bytes of the group");
+}
 // Smaller functions of Metal, each with the answer it must give.
 static NSString *const smalls = @R"(
 #include <metal_stdlib>
@@ -174,13 +192,17 @@ kernel void small(device uint *wrong [[buffer(0)]], constant int &one [[buffer(1
   IS(fmax3(f, 2.f, 3.f) == 3) IS(fmin3(f, 2.f, 3.f) == 1) IS(fmedian3(f, 5.f, 3.f) == 3) IS(isunordered(f, NAN)) IS(isordered(f, 2.f)) IS(signbit(-f) && !signbit(f)) IS(signbit(as_type<float>(u * 0x80000000u))) IS(isnormal(f) && !isnormal(f * 0)) IS(ilogb(f * 9) == 3) IS(ilogb(half(f * .25f)) == -2) IS(divide(f, 4.f) == .25f)
   IS(copysign(f, -2.f) == -1) IS(copysign(half(f), half(-2)) == -1) IS(pack_float_to_unorm565(float3(f, 0, 1)) == 0xf81f) IS(unpack_unorm565_to_float(ushort(0x7e0 * u)).y == 1) IS(pack_float_to_unorm10a2(float4(f, 0, 0, 1)) == 0xc00003ffu) IS(unpack_unorm10a2_to_float(0xc00003ffu * u).w == 1)
   IS(pack_float_to_srgb_unorm4x8(float4(f * .5f, 0, 1, 1)) == 0xffff00bcu) IS(fabs(unpack_unorm4x8_srgb_to_float(0xbcu * u).x - .5f) < .003f) IS(reverse_bits(u) == 0x80000000u) IS(popcount(uchar(u * 255)) == 8)
+  // Numbers beyond the range stay at its end, and what is no number is 0.
+  IS(uchar(f * 256) == 255) IS(uchar(f * 337.5f) == 255) IS(uchar(-f) == 0) IS(char(f * 200) == 127) IS(char(f * -200) == -128) IS(ushort(f * 70000) == 65535) IS(short(f * -40000) == -32768) IS(uchar(half(f) * 300) == 255)
+  IS(all(uchar4(float4(f * 256, f * 255, -f, f * .9f)) == uchar4(255, 255, 0, 0))) IS(all(ushort3(float3(f * 65536, f * 1e9f, f * 3)) == ushort3(65535, 65535, 3))) IS(uint(-f) == 0) IS(uint(f * 1e20f) > 4294967000u) IS(int(f * -1e20f) == -2147483647 - 1)
+  IS(uchar(f * 254.99f) == 254) IS(int(f * -2.7f) == -2) IS(int(as_type<float>(u * 0x7fc00000u)) == 0) IS(uchar(as_type<float>(u * 0x7fc00000u)) == 0)
   wrong[2] = n;
 }
 )";
 static void little(id<Metal> d, id<Metal> queue) {
   NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:smalls options:nil error:&e] newFunctionWithName:@"small"] error:&e], out = [d newBufferWithLength:16 options:0]; check(k != nil, "small functions"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
   id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; int one = 1; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setBytes:&one length:4 atIndex:1]; [x dispatchThreadgroups:(Extent){1, 1, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
-  const uint32_t *w = [out contents]; if (w[0] || w[1]) printf("small functions with wrong answers: %x %x\n", w[0], w[1]); check(!w[0] && !w[1] && w[2] == 35, "answers of small functions");
+  const uint32_t *w = [out contents]; if (w[0] || w[1]) printf("small functions with wrong answers: %x %x\n", w[0], w[1]); check(!w[0] && !w[1] && w[2] == 52, "answers of small functions");
 }
 // The pixels of a group: every thread writes one and reads that of its neighbour.
 static NSString *const blocks = @R"(
@@ -399,7 +421,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); mixture(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); pictures(d, queue);
+    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); mixture(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); together(d, queue); pictures(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;
