@@ -485,14 +485,14 @@ fn wait_for_start(handed_over: bool) {
 }
 
 fn ensure_runtime(config: &WxeConfig) -> bool {
-    if crate::rootfs::runtime_ready(config) {
+    if crate::rootfs::runtime_unchanged(config) {
         install_providers(config);
         return true;
     }
     // The start of the system does the same without a question.
     if config.is_stock() {
         wait_for_start(false);
-        if crate::rootfs::runtime_ready(config) {
+        if crate::rootfs::runtime_unchanged(config) {
             install_providers(config);
             return true;
         }

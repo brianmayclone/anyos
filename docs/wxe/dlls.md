@@ -911,3 +911,16 @@ queue of the process, so both can play at once. Tests: `build-pe-wasapi.sh` and
 
 Handles that one program copies into another also work between 32-bit and 64-bit programs.
 Test: `build-pe-mixed-handles.sh`.
+
+## Checking the files on drive C
+
+WXE compares its own files on drive C with the content in the program when
+anyOS starts and for `wxe status`. If all are right, `runtime-files` in the
+database folder remembers the build of WXE and the size and time of each file.
+The start of a Windows program only compares those. If one differs, or a file
+was written less than four seconds before the check, the content is compared
+again and repaired if needed. Only files in `System32` and `SysWOW64` of the
+shared drive are trusted this way, because changing them or their times needs
+the permission to maintain Windows programs. For all others the content counts
+at every start. The code is in
+`libs/libwxecore/src/runtime_files.rs`.

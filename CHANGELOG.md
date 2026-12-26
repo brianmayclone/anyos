@@ -6,6 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - **anyOS Studio, large files and projects:** typing in a file with many thousand lines is as quick as in a short one, and undo keeps only what changed instead of whole copies of the text. A large folder opens without waiting for the search for names, which now goes on beside your work.
 - **anyOS Studio, Git:** a single change of a file can go into the next commit while the others wait (*Code > Stage or Unstage Change at Cursor*).
+- **Windows programs start with less reading.** Before each start, anyOS read about 30 MB of its own system files to check them. It now does so when the system starts, and afterwards only looks for changes.
 - **Menu bar:** an open menu for network, sound, Bluetooth, keyboard or battery follows a change of the display scale. All have the same edge and shadow.
 - **Forger:** land loads faster while you travel, because each piece takes about half as long to prepare. Drivers sit firmly in the cab of the high-speed train at any speed, with a desk before them. Two new side tasks of the campaign lead a wire over the main line and send you to the next stop in under four minutes.
 - **Pictures open faster**, in Surf and in every other program: JPEG pictures take about a quarter of the time, PNG and WebP pictures about half. PNG pictures with 16 bits per colour can be opened, and some black-and-white JPEG pictures are no longer garbled.

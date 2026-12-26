@@ -39,6 +39,8 @@ pub mod native_images;
 #[cfg(not(feature = "host"))]
 pub mod rootfs;
 #[cfg(not(feature = "host"))]
+mod runtime_files;
+#[cfg(not(feature = "host"))]
 mod providers;
 #[cfg(not(feature = "host"))]
 pub mod wxedll;

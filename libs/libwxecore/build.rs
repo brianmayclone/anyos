@@ -202,6 +202,23 @@ fn main() {
     build_lzx();
     build_graphics();
     win32::build();
+    describe_files();
+}
+
+/// Tells builds of WXE apart by the files that they put on drive C.
+fn describe_files() {
+    use std::hash::Hasher;
+    let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|kind| ["dll", "exe", "winmd"].iter().any(|k| kind == *k)))
+        .collect();
+    files.sort();
+    let mut hash = std::hash::DefaultHasher::new();
+    for file in files {
+        hash.write(file.file_name().unwrap().as_encoded_bytes());
+        hash.write(&std::fs::read(file).unwrap());
+    }
+    println!("cargo:rustc-env=WXE_RUNTIME_FILES={:016x}", hash.finish());
 }
 
 // A normal PE DLL keeps painting, bitmap storage and per-process handles

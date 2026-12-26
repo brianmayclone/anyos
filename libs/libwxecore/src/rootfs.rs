@@ -1,7 +1,9 @@
 use alloc::string::String;
+use alloc::vec::Vec;
 use anyos_std::fs;
 
 use crate::config::WxeConfig;
+use crate::runtime_files::{self, Expected};
 
 const DLL_MANIFEST: &str = "\
 ntdll.dll
@@ -6604,72 +6606,52 @@ pub fn automatic_services(config: &WxeConfig) -> Option<String> {
         .then(|| join(&config.system32(), "services.exe"))
 }
 
+/// Every file whose content comes from this program and never changes.
+fn expected_files(config: &WxeConfig) -> Vec<Expected> {
+    let system = |name: &str| join(&config.system32(), name);
+    let drive = |path: &str| join(&config.drive_c, path);
+    let dll = |name: &str| installed_dll_path(config, name);
+    let mut files = Vec::from([
+        (system("wxeinst.exe"), MSI_SERVICE),
+        (system("services.exe"), SERVICES),
+        (system("nativeimages.exe"), NATIVE_IMAGES),
+        (system("wxemanaged.exe"), MANAGED_HOST),
+        (system("schtasks.exe"), SCHTASKS),
+        (dll("api-ms-win-crt-locale-l1-1-0.dll"), LOCALE_DLL),
+        (dll("atl.dll"), ATL_DLL),
+        (dll("msi.dll"), MSI_DLL),
+        (dll("wxegdi.dll"), WXEGDI),
+    ]);
+    files.extend(MSCOREE.into_iter().chain(PROGRAMS).map(|(path, image)| (drive(path), image)));
+    files.extend(METADATA_PATHS.iter().map(|path| (drive(path), METADATA)));
+    files.extend(DISM_PATHS.iter().map(|path| (drive(path), DISM)));
+    files.extend(PE32_RUNTIME_PATHS.iter().map(|path| (drive(path), WXE32)));
+    files
+}
+
 /// Starting a second program must leave installed DLLs alone. Check the
 /// complete generated set so an interrupted first installation can resume.
 pub fn runtime_ready(config: &WxeConfig) -> bool {
+    runtime_files::verify(config, &expected_files(config)) && rest_ready(config)
+}
+
+/// The same before a program starts. Files that have not changed since
+/// `runtime_ready` are not read again.
+pub fn runtime_unchanged(config: &WxeConfig) -> bool {
+    let files = expected_files(config);
+    (runtime_files::unchanged(config, &files) || runtime_files::verify(config, &files)) && rest_ready(config)
+}
+
+/// Everything that decides besides the content of these files.
+fn rest_ready(config: &WxeConfig) -> bool {
     if !crate::msi::service::present(&config.drive_c)
         || !crate::clr_registry::present(&config.drive_c)
         || !crate::directx_registry::present(&config.drive_c)
         || !crate::environment::present(&config.drive_c)
         || !crate::typelib_registry::present(&config.drive_c)
         || !crate::time_zones::present(&config.drive_c)
-        || !fs::read_to_vec(&join(&config.system32(), "wxeinst.exe"))
-        .is_ok_and(|bytes| bytes.as_slice() == MSI_SERVICE) {
+    {
         return false;
-    }
-    if !fs::read_to_vec(&join(&config.system32(), "services.exe"))
-        .is_ok_and(|bytes| bytes.as_slice() == SERVICES) {
-        return false;
-    }
-    if !fs::read_to_vec(&join(&config.system32(), "nativeimages.exe"))
-        .is_ok_and(|bytes| bytes.as_slice() == NATIVE_IMAGES) {
-        return false;
-    }
-    if !fs::read_to_vec(&join(&config.system32(), "wxemanaged.exe"))
-        .is_ok_and(|bytes| bytes.as_slice() == MANAGED_HOST) {
-        return false;
-    }
-    for (path, image) in MSCOREE.into_iter().chain(PROGRAMS) {
-        if !fs::read_to_vec(&join(&config.drive_c, path)).is_ok_and(|bytes| bytes.as_slice() == image) {
-            return false;
-        }
-    }
-    for path in METADATA_PATHS {
-        if !fs::read_to_vec(&join(&config.drive_c, path)).is_ok_and(|bytes| bytes.as_slice() == METADATA) {
-            return false;
-        }
-    }
-    for path in DISM_PATHS {
-        if !fs::read_to_vec(&join(&config.drive_c, path))
-            .is_ok_and(|bytes| bytes.as_slice() == DISM) {
-            return false;
-        }
-    }
-    if !fs::read_to_vec(&join(&config.system32(), "schtasks.exe"))
-        .is_ok_and(|bytes| bytes.as_slice() == SCHTASKS) {
-        return false;
-    }
-    if !fs::read_to_vec(&installed_dll_path(config, "api-ms-win-crt-locale-l1-1-0.dll"))
-        .is_ok_and(|bytes| bytes.as_slice() == LOCALE_DLL) {
-        return false;
-    }
-    if !fs::read_to_vec(&installed_dll_path(config, "atl.dll"))
-        .is_ok_and(|bytes| bytes.as_slice() == ATL_DLL) {
-        return false;
-    }
-    if !fs::read_to_vec(&installed_dll_path(config, "msi.dll"))
-        .is_ok_and(|bytes| bytes.as_slice() == MSI_DLL) {
-        return false;
-    }
-    if !fs::read_to_vec(&installed_dll_path(config, "wxegdi.dll"))
-        .is_ok_and(|bytes| bytes.as_slice() == WXEGDI) {
-        return false;
-    }
-    for path in PE32_RUNTIME_PATHS {
-        if !fs::read_to_vec(&join(&config.drive_c, path))
-            .is_ok_and(|bytes| bytes.as_slice() == WXE32) {
-            return false;
-        }
     }
     fs::read_to_vec(&dll_routes_path(config)).is_ok_and(|routes| routes == DLL_ROUTES.as_bytes())
         && crate::cmdroutes::cmd_dlls()
