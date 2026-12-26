@@ -16,6 +16,7 @@ use crate::sync::spinlock::Spinlock;
 
 mod anyos;
 mod elf;
+mod flat;
 mod image;
 mod linux;
 pub(crate) use linux::{spawn_android, spawn_mac, MXE_HOST};
@@ -1198,8 +1199,12 @@ fn load_and_run_with_args_abi_stdio(
         return Err("Execution disabled on this mount");
     }
 
-    // Read the binary from the filesystem
-    let data = match crate::fs::vfs::read_file_to_vec(load_path) {
+    // Pages that an earlier start has left, or the whole file.
+    #[cfg(target_arch = "x86_64")]
+    let kept = flat::open(load_path);
+    #[cfg(not(target_arch = "x86_64"))]
+    let kept: Option<()> = None;
+    let data = match if kept.is_some() { Ok(alloc::vec::Vec::new()) } else { crate::fs::vfs::read_file_to_vec(load_path) } {
         Ok(d) => d,
         Err(e) => {
             crate::serial_verbose_println!(
@@ -1211,7 +1216,7 @@ fn load_and_run_with_args_abi_stdio(
         }
     };
 
-    if data.is_empty() {
+    if data.is_empty() && kept.is_none() {
         return Err("Program file is empty");
     }
 
@@ -1266,14 +1271,13 @@ fn load_and_run_with_args_abi_stdio(
         return Err("Unknown ELF class (only ELF64 is supported)");
     } else {
         // ---- Flat binary path (no ELF headers → map code RWX for compat) ----
-        let code_pages = (data.len() as u64 + PAGE_SIZE - 1) / PAGE_SIZE;
-        let code_mapped = virtual_mem::map_pages_range_in_pd(
-            pd_phys,
-            VirtAddr::new(PROGRAM_LOAD_ADDR),
-            code_pages,
-            PAGE_WRITABLE | PAGE_USER,
-            true,
-        )?;
+        #[cfg(target_arch = "x86_64")]
+        let (code_pages, code_mapped) = match kept {
+            Some(program) => (program.pages(), program.map(pd_phys, PROGRAM_LOAD_ADDR)?),
+            None => (flat::pages(data.len() as u64), flat::copy(&data, pd_phys)?),
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let (code_pages, code_mapped) = (flat::pages(data.len() as u64), flat::copy(&data, pd_phys)?);
 
         let stack_bottom = aslr_stack_top - USER_STACK_PAGES * PAGE_SIZE;
         let stack_mapped = virtual_mem::map_pages_range_in_pd(
@@ -1286,50 +1290,6 @@ fn load_and_run_with_args_abi_stdio(
 
         // Pre-map DLIB shared RO pages (same as ELF64/ELF32 paths above)
         crate::task::dll::map_all_dlls_into(pd_phys);
-
-        // Copy binary data (pages already zeroed by map_pages_range_in_pd)
-        unsafe {
-            #[cfg(target_arch = "x86_64")]
-            let saved_flags: u64;
-            #[cfg(target_arch = "x86_64")]
-            {
-                core::arch::asm!("pushfq; pop {}", out(reg) saved_flags, options(nomem));
-                core::arch::asm!("cli", options(nomem, nostack));
-            }
-            #[cfg(target_arch = "aarch64")]
-            let saved_daif: u64;
-            #[cfg(target_arch = "aarch64")]
-            {
-                core::arch::asm!("mrs {}, daif", out(reg) saved_daif, options(nomem, nostack));
-                core::arch::asm!("msr daifset, #0xf", options(nomem, nostack));
-            }
-            let old_pt = virtual_mem::current_cr3();
-            #[cfg(target_arch = "x86_64")]
-            core::arch::asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
-            #[cfg(target_arch = "aarch64")]
-            {
-                core::arch::asm!("msr ttbr0_el1, {}", in(reg) pd_phys.as_u64(), options(nomem, nostack));
-                core::arch::asm!("isb", options(nomem, nostack));
-            }
-
-            let dest = PROGRAM_LOAD_ADDR as *mut u8;
-            core::ptr::copy_nonoverlapping(data.as_ptr(), dest, data.len());
-
-            #[cfg(target_arch = "aarch64")]
-            sync_user_text_range_for_exec(PROGRAM_LOAD_ADDR, data.len());
-
-            #[cfg(target_arch = "x86_64")]
-            {
-                core::arch::asm!("mov cr3, {}", in(reg) old_pt);
-                core::arch::asm!("push {}; popfq", in(reg) saved_flags, options(nomem));
-            }
-            #[cfg(target_arch = "aarch64")]
-            {
-                core::arch::asm!("msr ttbr0_el1, {}", in(reg) old_pt, options(nomem, nostack));
-                core::arch::asm!("isb", options(nomem, nostack));
-                core::arch::asm!("msr daif, {}", in(reg) saved_daif, options(nomem, nostack));
-            }
-        }
 
         entry_point = PROGRAM_LOAD_ADDR;
         brk = PROGRAM_LOAD_ADDR + code_pages * PAGE_SIZE;

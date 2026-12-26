@@ -11,6 +11,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Terminal:** `program > file &` now writes the output to the file.
 - **Large files:** files above 4 GB show their real size everywhere, and Finder no longer discards a finished copy of them. Finder copies and moves in the background, shows the progress and can be stopped.
 - **Starting programs while others write:** a program no longer waits for seconds until another one has finished writing a large file. In a test with two writers the usual wait fell from 7.6 seconds to 11 milliseconds.
+- **Starting the same program again** no longer reads its file from the disk, and its running copies share memory.
 - **Quick search** opens at once, keeps what you type meanwhile and finds files and their content again. Every user has a private index.
 - **Linux apps:** a right click on the icon of a Linux app in the menu bar shows its menu. An app that keeps running after its window was closed, such as Claude, can be ended there.
 - **Linux services:** a database server such as PostgreSQL goes on after the command that started it. LXE creates the users and folders that a package needs. Before anyOS switches off, it asks Linux programs to end and waits up to 10 seconds for them.

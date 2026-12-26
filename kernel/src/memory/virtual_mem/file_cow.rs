@@ -287,6 +287,92 @@ impl Drop for Kept {
     }
 }
 
+/// Map pages into a program that has never run. Returns how many it took: all,
+/// or those before the first address that is occupied.
+fn place(pd: PhysAddr, va: u64, ready: &[(PhysAddr, u64)]) -> usize {
+    let mut done = 0;
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    // SAFETY: both address spaces share the kernel half and this
+    // CPU cannot be preempted before the old one is restored.
+    unsafe {
+        let old = current_cr3();
+        asm!("mov cr3, {}", in(reg) pd.as_u64());
+        for &(frame, flags) in ready {
+            let virt = VirtAddr::new(va + (done * FRAME_SIZE) as u64);
+            if read_pte(virt) != 0 || !map_page(virt, frame, flags) {
+                break;
+            }
+            done += 1;
+        }
+        asm!("mov cr3, {}", in(reg) old);
+    }
+    crate::arch::hal::restore_interrupt_state(saved);
+    done
+}
+
+/// All pages of a file, each with a reference for one new process.
+pub(crate) struct Program(Vec<(PhysAddr, u64)>);
+
+impl Program {
+    /// None if the file changes meanwhile, or memory is short.
+    pub fn load(file: &crate::fs::vfs::mapped::MappedFile) -> Option<Self> {
+        const READ: u64 = 64;
+        const ALL: u8 = 7;
+        let pages = file.pages();
+        let mut all = Self(Vec::new());
+        all.0.try_reserve_exact(usize::try_from(pages).ok()?).ok()?;
+        let mut data = Vec::new();
+        while (all.0.len() as u64) < pages {
+            let at = all.0.len() as u64;
+            if let Some(page) = file.kept.lock().as_ref()?.share(at, ALL) {
+                all.0.push(page);
+                continue;
+            }
+            let count = READ.min(pages - at);
+            data.clear();
+            data.try_reserve_exact(count as usize * FRAME_SIZE).ok()?;
+            data.resize(count as usize * FRAME_SIZE, 0);
+            let last = at + count - 1;
+            file.read(at * FRAME_SIZE as u64, last * FRAME_SIZE as u64, &mut data)?;
+            let mut frames = physical::UserFrames::new(count);
+            // A write in the meantime has taken the kept pages away.
+            let mut kept = file.kept.lock();
+            let kept = kept.as_mut()?;
+            for (page, bytes) in (at..).zip(data.chunks_exact(FRAME_SIZE)) {
+                kept.add(page, pages, crate::memory::vma::lazy_files::tag(file, page), bytes, &mut frames);
+            }
+            all.0.push(kept.share(at, ALL)?);
+        }
+        Some(all)
+    }
+
+    pub fn pages(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    pub fn map(mut self, pd: PhysAddr, va: u64) -> Result<u32, &'static str> {
+        let count = self.0.len();
+        for start in (0..count).step_by(64) {
+            let end = count.min(start + 64);
+            let done = place(pd, va + (start * FRAME_SIZE) as u64, &self.0[start..end]);
+            // The process owns these now.
+            self.0[start..start + done].fill((PhysAddr::new(0), 0));
+            if done < end - start {
+                return Err("Failed to map program pages");
+            }
+        }
+        Ok(count as u32)
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        for (frame, flags) in self.0.iter().filter(|(frame, _)| frame.as_u64() != 0) {
+            release_user_frame(frame.as_u64() | flags | PAGE_PRESENT);
+        }
+    }
+}
+
 /// Populate whole file pages of a program image that has never run. Read
 /// only and untouched writable pages share one frame between all processes.
 /// `data` holds complete pages, the target range must still be vacant.
@@ -314,22 +400,7 @@ pub(crate) fn map_image(
         }
         let mut done = 0;
         if count == bytes.len() / FRAME_SIZE {
-            let saved = crate::arch::hal::save_and_disable_interrupts();
-            // SAFETY: both address spaces share the kernel half and this
-            // CPU cannot be preempted before the old one is restored.
-            unsafe {
-                let old = current_cr3();
-                asm!("mov cr3, {}", in(reg) pd.as_u64());
-                for &(frame, flags) in &ready[..count] {
-                    let virt = VirtAddr::new(va + (base + done as u64) * FRAME_SIZE as u64);
-                    if read_pte(virt) != 0 || !map_page(virt, frame, flags) {
-                        break;
-                    }
-                    done += 1;
-                }
-                asm!("mov cr3, {}", in(reg) old);
-            }
-            crate::arch::hal::restore_interrupt_state(saved);
+            done = place(pd, va + base * FRAME_SIZE as u64, &ready[..count]);
             if done == count {
                 continue;
             }

@@ -250,8 +250,8 @@ fn usage() {
     println!("  wxe run [--compat-build 17763|19041] <windows-pe> [args...]");
     println!("  wxe run -- <path with spaces> [-- args...]");
     println!("  wxe run --env NAME=VALUE ...    (repeatable, before the other options)");
-    println!("  wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]    (experimental, installed x64 Geekbench 7)");
-    println!("  wxe gimp [--version]    (experimental, installed x64 GIMP)");
+    println!("  wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]    (installed x64 Geekbench 7)");
+    println!("  wxe gimp [--version]    (installed x64 GIMP)");
     println!("  wxe shell");
     println!("  wxe dlls");
     println!("  wxe import-ms <source>");

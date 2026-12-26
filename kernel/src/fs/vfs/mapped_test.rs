@@ -63,6 +63,38 @@ fn space() -> u64 {
     driver.map_or(0, |driver| driver.lock_inner().fs_stats().1)
 }
 
+/// Two processes run the program at `path`, then somebody replaces it.
+fn programs(path: &str) -> Result<(), String> {
+    use crate::memory::{address::VirtAddr, virtual_mem};
+    const START: u64 = 0x0800_0000;
+    let fail = |e: FsError| format!("{e:?}");
+    let expect = |ok: bool, what: &str| if ok { Ok(()) } else { Err(String::from(what)) };
+    let fd = open(path, FileFlags::READ_ONLY).map_err(fail)?;
+    let file = mapped::of(fd);
+    close(fd).map_err(fail)?;
+    let file = file.ok_or("the program can be kept")?;
+    let start = || {
+        let program = file_cow::Program::load(&file)?;
+        let space = virtual_mem::create_user_page_directory_no_low_identity()?;
+        let free = physical::free_frame_count();
+        let mapped = program.map(space, START);
+        Some((space, mapped, free - physical::free_frame_count()))
+    };
+    let (one, two) = (start().ok_or("the first process starts")?, start().ok_or("the second process starts")?);
+    let last = VirtAddr::new(START + ((PAGES - 1) * FRAME_SIZE) as u64);
+    for (space, mapped, tables) in [one, two] {
+        expect(mapped == Ok(PAGES as u32) && virtual_mem::is_mapped_in_pd(space, last), "all pages are mapped")?;
+        expect(tables < 8, "a process takes only page tables of its own")?;
+    }
+    expect(file_cow::Program::load(&file).is_some_and(|p| p.map(one.0, START).is_err()), "nothing is mapped twice")?;
+    virtual_mem::destroy_user_page_directory(one.0);
+    virtual_mem::destroy_user_page_directory(two.0);
+    create("library", 7).map_err(fail)?;
+    expect(file_cow::Program::load(&file).is_none(), "a changed program is not started from old pages")?;
+    drop(file);
+    expect(run(path).map_err(fail)?.0 == 7, "its next start has the new content")
+}
+
 fn all() -> Result<(), String> {
     let fail = |e: FsError| format!("{e:?}");
     let expect = |ok: bool, what: &str| if ok { Ok(()) } else { Err(String::from(what)) };
@@ -90,6 +122,8 @@ fn all() -> Result<(), String> {
     expect(run(&path).is_err(), "a file that was cut off has no old pages")?;
     create("library", 4).map_err(fail)?;
     expect(run(&path).map_err(fail)? == (4, 0), "a file that was written again has its new content")?;
+
+    programs(&path)?;
 
     shm::unlink(&path).map_err(fail)?;
     expect(open(&path, FileFlags::READ_ONLY).is_err(), "the file is gone")?;

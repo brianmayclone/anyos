@@ -549,7 +549,7 @@ anyOS enforces hardware DEP via the x86-64 NX (No-Execute) bit in page table ent
   - Writable data / BSS / heap → `PAGE_USER | PAGE_WRITABLE | PAGE_NX`
   - Stack → `PAGE_USER | PAGE_WRITABLE | PAGE_NX`
 - **`clone_user_page_directory`** preserves bit 63 when sharing and copying user PTEs.
-- Flat binaries (no ELF `p_flags`) are mapped RWX for backward compatibility.
+- Flat binaries (no ELF `p_flags`) are mapped RWX for backward compatibility. On x86-64 all processes of such a program share the pages of its file until they write to them. The pages stay with the file for up to five minutes, unless it changes or memory gets short (`loader/flat.rs`, `file_cow::Program`).
 
 ### Address Space Layout Randomization (ASLR)
 

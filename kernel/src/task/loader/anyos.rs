@@ -64,14 +64,8 @@ pub fn load_binary_into_pd(
     } else {
         // Flat binary: no ELF headers so we cannot know which sections are
         // code vs. data. Map everything RWX for backwards compatibility.
-        let code_pages = (data.len() as u64 + PAGE_SIZE - 1) / PAGE_SIZE;
-        let code_mapped = virtual_mem::map_pages_range_in_pd(
-            pd_phys,
-            VirtAddr::new(PROGRAM_LOAD_ADDR),
-            code_pages,
-            PAGE_WRITABLE | PAGE_USER,
-            true,
-        )?;
+        let code_pages = flat::pages(data.len() as u64);
+        let code_mapped = flat::copy(data, pd_phys)?;
         let stack_mapped = virtual_mem::map_pages_range_in_pd(
             pd_phys,
             VirtAddr::new(stack_bottom),
@@ -79,50 +73,6 @@ pub fn load_binary_into_pd(
             stack_flags,
             true,
         )?;
-
-        // Copy binary data into the new address space
-        unsafe {
-            #[cfg(target_arch = "x86_64")]
-            let saved_flags: u64;
-            #[cfg(target_arch = "x86_64")]
-            {
-                core::arch::asm!("pushfq; pop {}", out(reg) saved_flags, options(nomem));
-                core::arch::asm!("cli", options(nomem, nostack));
-            }
-            #[cfg(target_arch = "aarch64")]
-            let saved_daif: u64;
-            #[cfg(target_arch = "aarch64")]
-            {
-                core::arch::asm!("mrs {}, daif", out(reg) saved_daif, options(nomem, nostack));
-                core::arch::asm!("msr daifset, #0xf", options(nomem, nostack));
-            }
-            let old_pt = virtual_mem::current_cr3();
-            #[cfg(target_arch = "x86_64")]
-            core::arch::asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
-            #[cfg(target_arch = "aarch64")]
-            {
-                core::arch::asm!("msr ttbr0_el1, {}", in(reg) pd_phys.as_u64(), options(nomem, nostack));
-                core::arch::asm!("isb", options(nomem, nostack));
-            }
-
-            let dest = PROGRAM_LOAD_ADDR as *mut u8;
-            core::ptr::copy_nonoverlapping(data.as_ptr(), dest, data.len());
-
-            #[cfg(target_arch = "aarch64")]
-            sync_user_text_range_for_exec(PROGRAM_LOAD_ADDR, data.len());
-
-            #[cfg(target_arch = "x86_64")]
-            {
-                core::arch::asm!("mov cr3, {}", in(reg) old_pt);
-                core::arch::asm!("push {}; popfq", in(reg) saved_flags, options(nomem));
-            }
-            #[cfg(target_arch = "aarch64")]
-            {
-                core::arch::asm!("msr ttbr0_el1, {}", in(reg) old_pt, options(nomem, nostack));
-                core::arch::asm!("isb", options(nomem, nostack));
-                core::arch::asm!("msr daif, {}", in(reg) saved_daif, options(nomem, nostack));
-            }
-        }
 
         total_user_pages += code_mapped + stack_mapped;
         Ok(LoadResult {

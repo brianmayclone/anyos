@@ -91,7 +91,7 @@ pub(in crate::memory) fn with_page<T>(
 }
 
 /// Where `file_cow` finds a page of a file.
-fn tag(file: &MappedFile, page: u64) -> u32 {
+pub(in crate::memory) fn tag(file: &MappedFile, page: u64) -> u32 {
     file.tag.wrapping_add(page as u32) ^ (page >> 32) as u32
 }
 
