@@ -84,6 +84,22 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        let view = match e.keycode {
+            _ if e.ctrl() && e.shift() && key == b'T' as u32 => Some(266),
+            _ if e.ctrl() && !e.alt() && matches!(e.char_code as u8, b'+' | b'=') => Some(270),
+            _ if e.ctrl() && !e.alt() && e.char_code == b'-' as u32 => Some(271),
+            _ if e.ctrl() && !e.alt() && e.char_code == b'0' as u32 => Some(272),
+            anyui::KEY_RIGHT if e.alt() && e.shift() => Some(273),
+            anyui::KEY_LEFT if e.alt() && e.shift() => Some(274),
+            anyui::KEY_F3 if e.alt() => Some(if e.shift() { 276 } else { 275 }),
+            anyui::KEY_F10 if e.alt() => Some(278),
+            _ => None,
+        };
+        if let Some(command) = view {
+            crate::logic::text_view::run(command);
+            return;
+        }
+
         // Go to Symbol: Ctrl+T
         if e.ctrl() && !e.shift() && key == b'T' as u32 {
             assist::show_symbols();
@@ -402,6 +418,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         263 => crate::logic::bookmarks::remove_all(),
         264 => show_open_tasks(),
         265 => crate::logic::peek::ask(),
+        id @ 266..=279 => crate::logic::text_view::run(id),
         27 => app().output.show_problems(),
         28 => app().output.show_terminal(),
         29 => commands::toggle_inspector(),
@@ -1362,6 +1379,7 @@ fn execute_palette_command(cmd_id: u32) {
         263 => crate::logic::bookmarks::remove_all(),
         264 => show_open_tasks(),
         265 => crate::logic::peek::ask(),
+        id @ 266..=279 => crate::logic::text_view::run(id),
         106 => commands::open_active_file_to_side(),
         107 => commands::show_recent_projects(),
         110 => commands::build(),
@@ -1483,12 +1501,14 @@ pub fn wire_timers() {
             s.status.set_cursor(row, col);
             commands::note_place();
             crate::logic::line_history::follow();
+            crate::logic::line_changes::follow();
         }
     });
 
     // Output of the terminals
     anyui::set_timer(40, || app().terminals.poll());
     anyui::set_timer(2000, commands::watch_explorer);
+    anyui::set_timer(2000, crate::logic::rescue::follow);
 }
 
 fn wire_performance_panel() {

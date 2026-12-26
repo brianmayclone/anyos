@@ -110,6 +110,9 @@ pub trait Engine {
     fn step_into(&mut self) -> bool;
     fn step_out(&mut self) -> bool;
     fn run_to(&mut self, path: &str, line: u32) -> bool;
+    /// Go on at this line later, without running what is between.
+    /// `Event::CannotJump` if that is impossible.
+    fn jump_to(&mut self, path: &str, line: u32) -> bool;
     fn select_thread(&mut self, id: u32);
     fn select_frame(&mut self, level: u32);
     fn watch(&mut self, expression: &str);
@@ -143,6 +146,9 @@ pub struct Remote {
     pub run: u32,
     mount: String,
     placed: Vec<(String, u32, Option<u32>)>,
+    /// Functions where the program stops, and whether the debugger can do that.
+    functions: Vec<(String, bool)>,
+    knows_functions: bool,
     stop: u32,
     events: Vec<Event>,
     /// The host does not know about it yet.
@@ -200,6 +206,8 @@ impl Remote {
             run,
             mount: String::from(mount),
             placed: Vec::new(),
+            functions: Vec::new(),
+            knows_functions: true,
             stop: 0,
             events: Vec::new(),
             held: false,
@@ -210,7 +218,7 @@ impl Remote {
 
     /// Breakpoints as the host wants them. It sees only the Linux files.
     pub fn breakpoints(mount: &str, wanted: &[Breakpoint]) -> Value {
-        let own = wanted.iter().filter_map(|b| {
+        let own = wanted.iter().filter(|b| b.function.is_empty()).filter_map(|b| {
             Some(object(&[
                 ("path", b.file_path.strip_prefix(mount)?.into()),
                 ("line", b.line.into()),
@@ -221,6 +229,16 @@ impl Remote {
             ]))
         });
         Value::Array(own.collect())
+    }
+
+    /// Breakpoints at functions, which the host gets apart from the others.
+    pub fn functions(wanted: &[Breakpoint]) -> Value {
+        let own = wanted.iter().filter(|b| !b.function.is_empty() && b.enabled);
+        Value::Array(own.map(|b| object(&[
+            ("name", b.function.as_str().into()),
+            ("condition", b.condition.as_str().into()),
+            ("hits", b.hits.into()),
+        ])).collect())
     }
 
     fn act(&mut self, action: &str, more: &[(&str, Value)]) {
@@ -248,6 +266,7 @@ impl Remote {
                 self.events.push(Event::Value(text(&params["name"]), value));
             }
             "anycode/debugRefused" => self.events.push(Event::Refused),
+            "anycode/debugCannotJump" => self.events.push(Event::CannotJump),
             "anycode/debugEnded" => {
                 self.view.state = State::Ended;
                 self.events.push(match params["error"].as_str() {
@@ -279,6 +298,8 @@ impl Remote {
             .iter()
             .map(|p| (file(&p["path"]), number(&p["line"]), p["at"].as_i64().map(|l| l.max(0) as u32)))
             .collect();
+        self.functions = list(&params["functions"]).iter().map(|f| (text(&f["name"]), f["good"].as_bool() == Some(true))).collect();
+        self.knows_functions = params["knowsFunctions"].as_bool() != Some(false);
         let thread = number(&params["thread"]);
         self.view = View {
             state: match params["state"].as_str() {
@@ -323,12 +344,21 @@ impl Engine for Remote {
         false
     }
     fn outcome(&self, breakpoint: &Breakpoint) -> Outcome {
+        if !breakpoint.function.is_empty() {
+            let good = self.functions.iter().any(|f| f.0 == breakpoint.function && f.1);
+            return match (self.knows_functions, good) {
+                (false, _) => Outcome::Failed(String::new()),
+                (_, true) => Outcome::Set(breakpoint.line),
+                _ => Outcome::Waiting,
+            };
+        }
         let known = self.placed.iter().find(|p| p.0 == breakpoint.file_path && p.1 == breakpoint.line);
         known.and_then(|p| p.2).map_or(Outcome::Waiting, Outcome::Set)
     }
     fn set_breakpoints(&mut self, wanted: &[Breakpoint]) {
         let breakpoints = Self::breakpoints(&self.mount, wanted);
-        self.messages.push(("anycode/debugBreakpoints", object(&[("breakpoints", breakpoints)])));
+        let functions = Self::functions(wanted);
+        self.messages.push(("anycode/debugBreakpoints", object(&[("breakpoints", breakpoints), ("functions", functions)])));
     }
     fn set_every_exception(&mut self, on: bool) {
         self.act("exceptions", &[("open", Value::Bool(on))]);
@@ -367,6 +397,14 @@ impl Engine for Remote {
         };
         let path = path.into();
         self.act("to", &[("path", path), ("line", line.into())]);
+        true
+    }
+    fn jump_to(&mut self, path: &str, line: u32) -> bool {
+        let Some(path) = path.strip_prefix(self.mount.as_str()).filter(|_| self.view.is_stopped()) else {
+            return false;
+        };
+        let path = path.into();
+        self.act("jump", &[("path", path), ("line", line.into())]);
         true
     }
     fn select_thread(&mut self, id: u32) {

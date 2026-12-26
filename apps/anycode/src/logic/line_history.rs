@@ -22,7 +22,7 @@ pub struct Known {
 
 /// The name of an open file within the repository. Arguments for Linux
 /// programs cannot contain spaces.
-fn name_in_repository(file: &str) -> Option<&str> {
+pub fn name_in_repository(file: &str) -> Option<&str> {
     let state = &app().git_state;
     let name = file.strip_prefix(state.root.as_str())?.strip_prefix('/')?;
     (state.is_repo && !name.contains(char::is_whitespace)).then_some(name)

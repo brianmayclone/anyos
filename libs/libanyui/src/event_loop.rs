@@ -1551,7 +1551,13 @@ pub fn run_once() -> u32 {
                     // is the trait's vertical-only path) because changing
                     // the trait signature would touch every control.
                     let mut consumed = false;
-                    if (modifiers & control::MOD_SHIFT) != 0 {
+                    let editor = st.hovered.and_then(|id| control::find_idx(&st.controls, id)).filter(|_| modifiers & control::MOD_CTRL != 0);
+                    if editor.and_then(|i| crate::as_text_editor_ref(&st.controls[i])).is_some_and(|e| e.wheel_zooms) {
+                        let sign = if dz > 0 { b'+' } else { b'-' };
+                        fire_key_callback(&st.controls, win_id, control::EVENT_KEY, [0, sign as u32, modifiers], &mut pending_cbs);
+                        consumed = true;
+                    }
+                    if !consumed && (modifiers & control::MOD_SHIFT) != 0 {
                         if let Some(target_id) = st.hovered {
                             let mut cur = target_id;
                             loop {

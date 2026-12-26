@@ -88,7 +88,7 @@ fn note(text: &str) {
 pub fn restore() {
     let s = app();
     s.debug.breakpoints = s.config.breakpoints.iter().filter(|text| in_project(text)).filter_map(|text| {
-        let mut parts = text.splitn(6, '\t');
+        let mut parts = text.splitn(7, '\t');
         Some(Breakpoint {
             file_path: String::from(parts.next()?),
             line: parts.next()?.parse().ok()?,
@@ -96,6 +96,7 @@ pub fn restore() {
             hits: parts.next()?.parse().ok()?,
             message: String::from(parts.next()?),
             condition: String::from(parts.next()?),
+            function: parts.next().unwrap_or_default().into(),
         })
     }).collect();
     s.debug.arguments = s.config.run_arguments.iter()
@@ -115,7 +116,7 @@ pub fn in_project(file: &str) -> bool {
 fn remember() {
     let s = app();
     let own = s.debug.breakpoints.iter().map(|b| {
-        format!("{}\t{}\t{}\t{}\t{}\t{}", b.file_path, b.line, u32::from(b.enabled), b.hits, b.message, b.condition)
+        format!("{}\t{}\t{}\t{}\t{}\t{}\t{}", b.file_path, b.line, u32::from(b.enabled), b.hits, b.message, b.condition, b.function)
     });
     // The oldest ones of other projects go first.
     let mut all: Vec<String> = s.config.breakpoints.iter().filter(|b| !in_project(b)).cloned().chain(own).collect();
@@ -752,6 +753,38 @@ pub fn run_to_cursor() {
     }
 }
 
+/// The program goes on at the line of the caret later. What is between does not
+/// run, or runs once more.
+pub fn jump_to_cursor() {
+    side_editor::lead();
+    let s = app();
+    let Some(file) = s.file_mgr.active_file().map(|f| f.path.clone()) else { return };
+    let (line, _) = s.editor_view.get_cursor(s.file_mgr.active);
+    if !with(|gdb| gdb.jump_to(&file, line)) {
+        status(t("Pause the program first"));
+    }
+}
+
+/// Asks for a function where the program shall stop.
+pub fn add_function() {
+    let text = input_dialog::Text {
+        title: t("Break at Function"),
+        label: t("Name of the function"),
+        value: "",
+        accept: t("Add"),
+    };
+    input_dialog::show(text, |name| {
+        let function = name.trim().trim_end_matches("()").replace('\t', " ");
+        let list = &mut app().debug.breakpoints;
+        if function.is_empty() || list.iter().any(|b| b.function == function) {
+            return;
+        }
+        let root = app().current_project.as_ref().map_or(String::new(), |p| format!("{}/", p.root));
+        list.push(Breakpoint { file_path: root, enabled: true, function, ..Default::default() });
+        breakpoints_changed();
+    });
+}
+
 /// What happened to a variable that is watched.
 fn changed(touched: &super::debug_engine::Touched) -> String {
     match &touched.values {
@@ -791,6 +824,7 @@ fn poll() {
             Event::Changed => show = true,
             Event::Message(text) => s.output.append(&text),
             Event::Refused => status(t("The debugger cannot watch this value")),
+            Event::CannotJump => status(t("The program can only go on within the function where it stands")),
             Event::Console(text) => {
                 super::commands::program_wrote(&text);
                 s.output.append_debug(&text)
@@ -899,7 +933,7 @@ pub fn show_thread(id: u32) {
 }
 
 pub fn show_breakpoint(index: usize) {
-    if let Some(b) = app().debug.breakpoints.get(index).cloned() {
+    if let Some(b) = app().debug.breakpoints.get(index).filter(|b| b.function.is_empty()).cloned() {
         open(&b.file_path, b.line);
     }
 }

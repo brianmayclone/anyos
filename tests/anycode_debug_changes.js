@@ -58,3 +58,24 @@ test('every exception takes all filters of the debugger', async () => {
   await debug.act({ run: 1, action: 'exceptions', open: false });
   assert.deepEqual(asked.at(-1)[1].filters, ['uncaught']);
 });
+
+test('the program goes on at another line, or says that it cannot', async () => {
+  const answers = { gotoTargets: ({ line }) => ({ targets: line === 5 ? [{ id: 9 }] : [] }) };
+  const { debug, session, asked, last } = open({ supportsGotoTargetsRequest: true }, answers);
+  session.thread = 3;
+  await debug.act({ run: 1, action: 'jump', path: '/p/a.py', line: 4 });
+  assert.deepEqual(asked.at(-1), ['goto', { threadId: 3, targetId: 9 }]);
+  await debug.act({ run: 1, action: 'jump', path: '/p/a.py', line: 7 });
+  assert.equal(last()[0], 'CannotJump');
+});
+
+test('functions are breakpoints of their own', async () => {
+  const answers = { setFunctionBreakpoints: ({ breakpoints }) => ({ breakpoints: breakpoints.map((b, i) => ({ id: i, verified: b.name === 'area' })) }) };
+  const { debug, asked, last } = open({ supportsFunctionBreakpoints: true, supportsHitConditionalBreakpoints: true }, answers);
+  await debug.setFunctions([{ name: 'area', condition: '', hits: 0 }, { name: 'nowhere', condition: 'x', hits: 2 }]);
+  assert.deepEqual(asked.at(-1)[1].breakpoints[0], { name: 'area' });
+  assert.deepEqual(last()[1].functions, [{ name: 'area', good: true }, { name: 'nowhere', good: false }]);
+  assert.equal(last()[1].knowsFunctions, true);
+  await debug.setFunctions([]);
+  assert.deepEqual(asked.at(-1), ['setFunctionBreakpoints', { breakpoints: [] }]);
+});

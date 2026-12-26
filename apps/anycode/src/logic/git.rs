@@ -87,6 +87,8 @@ pub enum GitOp {
     Branches,
     /// Goes to another branch.
     Switch,
+    /// A file as it is in the last commit.
+    LastText,
     /// Who changed which line of a file.
     Blame,
     /// One commit with its changes.

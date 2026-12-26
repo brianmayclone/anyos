@@ -565,6 +565,7 @@ pub fn debug(run: u32, name: &str, configuration: Value, begin: debugging::Begin
         ("stopAtStart", Value::Bool(begin == debugging::Begin::StopAtMain)),
         ("plain", Value::Bool(begin == debugging::Begin::Plain)),
         ("breakpoints", Remote::breakpoints(LINUX, breakpoints)),
+        ("functions", Remote::functions(breakpoints)),
         ("watches", Value::Array(watches)),
         ("everyException", Value::Bool(app().config.every_exception)),
     ]);
@@ -776,6 +777,7 @@ pub fn asked(id: Value, method: &str, params: &Value) {
                 lsp::object(&[
                     ("run", run.into()),
                     ("breakpoints", Remote::breakpoints(LINUX, &s.debug.breakpoints)),
+                    ("functions", Remote::functions(&s.debug.breakpoints)),
                     ("watches", Value::Array(s.debug.watches.iter().map(|w| w.as_str().into()).collect())),
                 ])
             };

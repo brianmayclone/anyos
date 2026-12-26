@@ -188,6 +188,9 @@ pub struct Breakpoint {
     pub hits: u32,
     /// Written instead of stopping, with expressions in braces.
     pub message: String,
+    /// Stop where this function begins. Then the file is only the folder of the
+    /// project, and the line has no meaning.
+    pub function: String,
 }
 
 impl Breakpoint {
@@ -233,6 +236,8 @@ pub enum Outcome {
 
 /// Lets a breakpoint write a message, see there.
 const LOG: &str = include_str!("breakpoint_log.py");
+/// Lets the program go on elsewhere, see there.
+const JUMP: &str = include_str!("jump.py");
 const LOGGED: &str = "anyos-log:";
 
 const RUST_PANIC: &str = "std::panicking::rust_panic";
@@ -323,6 +328,8 @@ pub enum Event {
     Message(String),
     /// The variable cannot be watched.
     Refused,
+    /// The program cannot go on at the wanted line.
+    CannotJump,
 }
 
 /// Most bytes of a variable that the processor watches: four places of eight.
@@ -354,6 +361,7 @@ enum Ask {
     Code,
     Memory(String),
     Console,
+    Jump,
     Peek(String),
 }
 
@@ -554,7 +562,9 @@ impl Gdb {
         gdb.send(Ask::Ignore, &format!("-interpreter-exec console {trusted}"));
         gdb.send(Ask::Ignore, "-enable-pretty-printing");
         gdb.view.can_watch = true;
-        gdb.python(&format!("exec(bytes.fromhex('{}').decode())", hex(LOG)));
+        for script in [LOG, JUMP] {
+            gdb.python(&format!("exec(bytes.fromhex('{}').decode())", hex(script)));
+        }
         gdb
     }
 
@@ -688,7 +698,10 @@ impl Gdb {
             if self.placed.iter().any(|p| p.wanted == wanted) {
                 continue;
             }
-            let place = self.place(&wanted.file_path, wanted.line);
+            let place = match wanted.function.as_str() {
+                "" => self.place(&wanted.file_path, wanted.line),
+                name => Some(quote(name)),
+            };
             self.placed.push(Placed {
                 wanted: wanted.clone(),
                 number: None,
@@ -998,7 +1011,11 @@ impl Gdb {
                 events.push(Event::Value(name, value));
                 return;
             }
-            Ask::Console => {
+            Ask::Jump if failed => {
+                events.push(Event::CannotJump);
+                return;
+            }
+            Ask::Console | Ask::Jump => {
                 if failed {
                     events.push(Event::Console(format!("{message}\n")));
                 } else if self.is_stopped() {
@@ -1325,6 +1342,17 @@ impl Engine for Gdb {
         };
         self.send(Ask::Ignore, &format!("-break-insert -t {place}"));
         self.resume()
+    }
+
+    fn jump_to(&mut self, path: &str, line: u32) -> bool {
+        let Some(path) = path.strip_prefix(self.mount.as_str()).filter(|_| self.is_stopped()) else {
+            return false;
+        };
+        let code = format!("python anyos_jump(bytes.fromhex('{}').decode())", hex(&format!("{path}:{}", line + 1)));
+        self.frame = 0;
+        let command = format!("-interpreter-exec {} console {}", self.here(), quote(&code));
+        self.send(Ask::Jump, &command);
+        true
     }
 
     fn select_thread(&mut self, id: u32) {
@@ -1787,6 +1815,25 @@ int main() {
 }
 ";
 
+        #[test]
+        fn goes_on_at_another_line_and_stops_at_functions() {
+            let Some(mut s) = Session::written("jump", "g++", CHANGING, &[]) else { return };
+            let name = |function: &str| Breakpoint { function: function.into(), enabled: true, ..Default::default() };
+            s.gdb.set_breakpoints(&[name("work"), name("nowhere")]);
+            s.stop("Breakpoint");
+            assert_eq!(s.gdb.frames[0].function, "work");
+            assert!(matches!(s.gdb.outcome(&name("work")), Outcome::Set(_)));
+            assert_eq!(s.gdb.outcome(&name("nowhere")), Outcome::Waiting);
+            let line = |text: &str| CHANGING.lines().position(|l| l.contains(text)).unwrap() as u32;
+            let file = s.gdb.frames[0].file_path.clone();
+            assert!(s.gdb.jump_to(&file, line("place.y = total")));
+            s.until("jump", |s| s.gdb.frames.first().is_some_and(|f| f.line == line("place.y = total")));
+            // The stack of another function would not fit.
+            assert!(s.gdb.jump_to(&file, line("int all")));
+            s.until("no jump", |s| s.events.iter().any(|e| matches!(e, Event::CannotJump)));
+            assert_eq!(s.gdb.frames[0].line, line("place.y = total"));
+        }
+
         fn touched(s: &Session) -> (String, Option<(String, String)>, bool) {
             let t = s.gdb.touched.clone().unwrap();
             (t.name, t.values, t.gone)
@@ -1801,7 +1848,7 @@ int main() {
 
         #[test]
         fn a_change_stops_the_program() {
-            let Some(mut s) = Session::written("change", "g++", CHANGING, &[7]) else { return };
+            let Some(mut s) = Session::written("watched", "g++", CHANGING, &[7]) else { return };
             s.stop("Breakpoint");
             watch(&mut s, "total");
             s.gdb.set_open("place", true);

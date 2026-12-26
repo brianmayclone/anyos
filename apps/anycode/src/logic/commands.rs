@@ -485,6 +485,7 @@ pub fn open_folder() {
 pub fn quit() {
     crate::ui::unsaved_dialog::before(None, || {
         persist_session();
+        super::rescue::clear();
         app().config.save_layout();
         libanyui_client::quit();
     });
@@ -2332,6 +2333,7 @@ fn close_confirmed(index: usize) {
         return;
     }
     let path = s.file_mgr.files[index].path.clone();
+    super::text_view::closing(index);
     s.editor_view.remove_editor(index);
     let new_active = s.file_mgr.remove(index);
     super::webviews::tab_closed(&path);
@@ -3634,6 +3636,8 @@ pub fn open_workspace(folder: &str, should_restore_session: bool) {
 
 fn open_confirmed(folder: &str, should_restore_session: bool) {
     let s = app();
+    super::rescue::clear();
+    super::text_view::forget();
     reset_workspace_views();
     let proj = project::Project::open(folder);
     let solution = crate::logic::solution::SolutionMetadata::load(&proj);
@@ -3675,6 +3679,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     if should_restore_session {
         restore_session();
     }
+    super::rescue::restore();
 
     let s = app();
     if s.file_mgr.count() == 0 {

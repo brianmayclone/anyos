@@ -87,7 +87,12 @@ mod text_pattern;
 #[allow(dead_code)]
 pub mod text_find;
 pub mod solution;
+pub mod line_changes;
+pub mod line_diff;
 pub mod line_history;
+pub mod rescue;
+pub mod text_view;
+pub mod widen;
 pub mod side_editor;
 pub mod source_control;
 pub mod storyboard;

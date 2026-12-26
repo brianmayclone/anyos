@@ -318,6 +318,9 @@ fn build_and_run(
             git_switch: String::new(),
             git_argument: String::new(),
             line_history: Default::default(),
+            line_changes: Default::default(),
+            rescue: Default::default(),
+            text_view: Default::default(),
             parameters: Default::default(),
             peek: Default::default(),
             git_comparison: None,
@@ -389,6 +392,7 @@ fn build_and_run(
         .item_with_keys(3, t("Save"), &crate::ui::keys("Ctrl+S"), 0)
         .item(9, t("Save As..."), 0)
         .item_with_keys(4, t("Save All"), &crate::ui::keys("Ctrl+Shift+S"), 0)
+        .item_with_keys(266, t("Reopen Closed Tab"), &crate::ui::keys("Ctrl+Shift+T"), 0)
         .separator()
         .item(5, t("Quit"), 0)
         .end_menu()
@@ -401,6 +405,8 @@ fn build_and_run(
         .item_with_keys(12, t("Paste"), &crate::ui::keys("Ctrl+V"), 0)
         .separator()
         .item_with_keys(13, t("Select All"), &crate::ui::keys("Ctrl+A"), 0)
+        .item_with_keys(273, t("Expand Selection"), &crate::ui::keys("Alt+Shift+Right"), 0)
+        .item_with_keys(274, t("Shrink Selection"), &crate::ui::keys("Alt+Shift+Left"), 0)
         .separator()
         .item_with_keys(91, t("Add Cursor Above"), &crate::ui::keys("Alt+Shift+Up"), 0)
         .item_with_keys(92, t("Add Cursor Below"), &crate::ui::keys("Alt+Shift+Down"), 0)
@@ -441,6 +447,10 @@ fn build_and_run(
         .item_with_keys(262, t("Previous Bookmark"), &crate::ui::keys("Alt+Shift+F2"), 0)
         .item(264, t("Show Open Tasks"), 0)
         .separator()
+        .item_with_keys(275, t("Next Change"), &crate::ui::keys("Alt+F3"), 0)
+        .item_with_keys(276, t("Previous Change"), &crate::ui::keys("Alt+Shift+F3"), 0)
+        .item(277, t("Take Back Change at Cursor"), 0)
+        .separator()
         .item(15, t("New UI Form..."), 0)
         .end_menu()
         .menu(t("View"))
@@ -459,6 +469,14 @@ fn build_and_run(
         .item(105, t("Split Editor Right"), 0)
         .item(259, t("Word Wrap"), 0)
         .item(258, t("Show Spaces and Tabs"), 0)
+        .separator()
+        .item_with_keys(267, t("Fold or Unfold Block"), &crate::ui::keys("Ctrl+M"), 0)
+        .item(268, t("Fold All"), 0)
+        .item(269, t("Unfold All"), 0)
+        .separator()
+        .item_with_keys(270, t("Larger Text"), &crate::ui::keys("Ctrl++"), 0)
+        .item_with_keys(271, t("Smaller Text"), &crate::ui::keys("Ctrl+-"), 0)
+        .item_with_keys(272, t("Normal Text Size"), &crate::ui::keys("Ctrl+0"), 0)
         .end_menu()
         .menu(t("Build"))
         .item_with_keys(30, t("Build"), &crate::ui::keys("F7"), 0)
@@ -488,8 +506,10 @@ fn build_and_run(
         .item_with_keys(74, t("Step Into"), &crate::ui::keys("F11"), 0)
         .item_with_keys(75, t("Step Out"), &crate::ui::keys("Shift+F11"), 0)
         .item_with_keys(76, t("Run to Cursor"), &crate::ui::keys("Shift+F10"), 0)
+        .item_with_keys(278, t("Continue from Cursor Line"), &crate::ui::keys("Alt+F10"), 0)
         .separator()
         .item_with_keys(77, t("Toggle Breakpoint"), &crate::ui::keys("F9"), 0)
+        .item(279, t("Break at Function..."), 0)
         .item(98, t("Edit Breakpoint..."), 0)
         .item(78, t("Remove All Breakpoints"), 0)
         .separator()
@@ -605,6 +625,7 @@ fn build_and_run(
         if s.current_project.is_some() && s.config.reopen_last_project {
             logic::commands::restore_session();
         }
+        logic::rescue::restore();
 
         if let Some(file) = &open_file {
             logic::commands::open_file(file);
@@ -869,6 +890,7 @@ fn finish_git(code: u32, output: String) {
             if files != s.git_state.changed_files {
                 s.git_state.changed_files = files;
                 logic::line_history::forget();
+                logic::line_changes::forget();
             }
             s.activity_bar.set_git_change_count(s.git_state.changed_files.len());
             logic::source_control::reload_changed_files();
@@ -887,12 +909,14 @@ fn finish_git(code: u32, output: String) {
                 if timeline != s.git_state.timeline {
                     s.git_state.timeline = timeline;
                     logic::line_history::forget();
+                logic::line_changes::forget();
                 }
             }
             s.git_panel.update(&s.git_state);
         }
         git::GitOp::Contents => {}
         git::GitOp::Branches => logic::source_control::choose_branch(&output, failed),
+        git::GitOp::LastText => logic::line_changes::arrived(&output, failed),
         git::GitOp::Blame => logic::line_history::arrived(&output, failed),
         git::GitOp::Show => logic::line_history::commit_arrived(&output, failed),
         git::GitOp::LastCommit => logic::source_control::change_commit(&output, failed),

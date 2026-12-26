@@ -3475,9 +3475,48 @@ pub extern "C" fn anyui_texteditor_undo(id: ControlId, forward: u32) -> u32 {
     editor.is_some_and(|te| te.step(forward != 0)) as u32
 }
 
+/// Mark lines that differ from an older text: `count` pairs of line and kind,
+/// in order. 1 is a new line, 2 a changed one, 3 a place above which lines are
+/// gone.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_changes(id: ControlId, pairs: *const u32, count: u32) {
+    let data = if pairs.is_null() || count == 0 { &[] } else { unsafe { core::slice::from_raw_parts(pairs, count as usize * 2) } };
+    if let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) {
+        te.set_changes(data.chunks_exact(2).map(|p| (p[0], p[1])).collect());
+    }
+}
+
+/// Fold every block, or open all with `fold` 0.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_fold_all(id: ControlId, fold: u32) {
+    if let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) {
+        te.fold_all(fold != 0);
+    }
+}
+
+/// The selection as rows and columns in bytes: start and end, both the caret if
+/// nothing is selected. With `set` not 0 the four numbers become the selection,
+/// and the caret stands at the end.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_selection(id: ControlId, range: *mut u32, set: u32) {
+    if range.is_null() {
+        return;
+    }
+    let range = unsafe { core::slice::from_raw_parts_mut(range, 4) };
+    let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) else { return };
+    if set == 0 {
+        range.copy_from_slice(&te.selected_range());
+    } else {
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| range[i] as usize);
+        te.select((a, b), (c, d));
+    }
+}
+
 /// Set how a text editor behaves. Option 0 is the indentation: 0 as the text
 /// does it, 1 with spaces, 2 with tabs. Option 1 shows spaces and tabs.
-/// Option 2 continues long lines in the next row.
+/// Option 2 continues long lines in the next row. Option 3 shows at the right
+/// edge where marks are. With option 4 Ctrl and the wheel arrive at the window
+/// as Ctrl and the keys + and -.
 #[no_mangle]
 pub extern "C" fn anyui_texteditor_set_option(id: ControlId, option: u32, value: u32) {
     let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) else { return };
@@ -3488,6 +3527,8 @@ pub extern "C" fn anyui_texteditor_set_option(id: ControlId, option: u32, value:
             te.wraps = value != 0;
             te.ensure_line_visible(te.cursor_row as u32);
         }
+        3 => te.overview = value != 0,
+        4 => te.wheel_zooms = value != 0,
         _ => return,
     }
     te.base.mark_dirty();

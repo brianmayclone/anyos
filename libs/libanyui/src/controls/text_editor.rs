@@ -239,7 +239,13 @@ pub struct TextEditor {
     drag: Drag,
     syntax: Option<SyntaxDef>,
     pub(crate) show_line_numbers: bool,
-    marks: Option<Vec<(u32, u32)>>,
+    pub(super) marks: Option<Vec<(u32, u32)>>,
+    /// Lines that differ from an older text, see `set_changes`.
+    pub(super) changes: Vec<(u32, u32)>,
+    /// Shows at the right edge where marks are in the whole text.
+    pub(crate) overview: bool,
+    /// Ctrl and the wheel belong to the application, as the keys + and -.
+    pub(crate) wheel_zooms: bool,
     clicked_mark: Option<usize>,
     pub(super) gutter_width: u32,
     pub(crate) line_height: u32,
@@ -325,6 +331,9 @@ impl TextEditor {
             palette: [0; 5],
             find: None,
             marks: None,
+            changes: Vec::new(),
+            overview: false,
+            wheel_zooms: false,
             clicked_mark: None,
         }
     }
@@ -1232,6 +1241,17 @@ impl TextEditor {
     }
 
     /// The name at the caret whose other places in the text are shown.
+    pub(super) fn found_rows(&self) -> impl Iterator<Item = usize> + '_ {
+        let query = self.find.as_ref();
+        let rows = self.lines.iter().enumerate().filter(move |(_, line)| query.is_some_and(|q| q.all(line).next().is_some()));
+        rows.map(|(row, _)| row)
+    }
+
+    /// Hints are not worth a mark.
+    pub(super) fn diagnostic_rows(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        self.diagnostic_marks.iter().filter(|d| d.severity < 2).map(|d| (d.line, diagnostic_color(d.severity)))
+    }
+
     fn name_at_caret(&self) -> Option<&[u8]> {
         let syntax = self.syntax.as_ref().filter(|_| self.focused)?;
         let line = self.lines.get(self.cursor_row)?;
@@ -1253,7 +1273,7 @@ impl TextEditor {
         self.folded_ranges.iter().find(|range| range.start == row)
     }
 
-    fn visible_line_count(&self) -> usize {
+    pub(super) fn visible_line_count(&self) -> usize {
         self.lines
             .iter()
             .enumerate()
@@ -1663,6 +1683,8 @@ impl Control for TextEditor {
                 if first {
                     self.draw_marks(&clipped, row, x, row_y, s_line_h);
                 }
+                let bar = x + s_gutter_w as i32 - crate::theme::scale_i32(TEXT_GAP as i32 + 3);
+                self.draw_change(&clipped, row, (bar, row_y), s_line_h, &tc);
                 let mut num_buf = [0u8; 8];
                 let num_len = format_line_number(row + 1, &mut num_buf);
                 let num_text = &num_buf[..if first { num_len } else { 0 }];
@@ -1837,8 +1859,11 @@ impl Control for TextEditor {
             crate::draw::draw_border(surface, x, y, w, h, tc.card_border);
         }
 
-        // Vertical scrollbar
         let s_content_h = crate::theme::scale_i32(self.content_height());
+        let inner = (x + 1, y + 1, w.saturating_sub(2), h.saturating_sub(2));
+        self.draw_overview(&clipped, inner, s_content_h as u32, &tc);
+
+        // Vertical scrollbar
         let visible_h = h as i32 - 2;
         if b.hovered && s_content_h > visible_h && visible_h > 0 {
             let bar_w = crate::theme::scale(8);

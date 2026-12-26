@@ -672,6 +672,8 @@ impl Config {
         editor.set_show_line_numbers(self.show_line_numbers);
         editor.set_show_blanks(self.show_blanks);
         editor.set_wraps(self.word_wrap);
+        editor.set_overview(true);
+        editor.set_wheel_zooms(true);
     }
 
     /// The rules of the project come before the settings.

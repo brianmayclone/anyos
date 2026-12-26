@@ -310,6 +310,7 @@ class Session {
     switch (name) {
       case 'initialized':
         await this.breakpoints();
+        await this.functions();
         await this.exceptions();
         if (this.can.supportsConfigurationDoneRequest) await this.request('configurationDone', {});
         break;
@@ -338,6 +339,9 @@ class Session {
         for (const list of this.placed.values()) {
           const known = list.find((p) => p.id !== undefined && p.id === body.breakpoint.id);
           if (known) Object.assign(known, body.breakpoint);
+        }
+        for (const known of this.named ?? []) {
+          if (known.id !== undefined && known.id === body.breakpoint.id) known.good = body.breakpoint.verified === true;
         }
         this.debug.show();
         break;
@@ -449,6 +453,19 @@ class Session {
     this.debug.show();
   }
 
+  async functions() {
+    const list = this.debug.functions;
+    if (!this.can.supportsFunctionBreakpoints || (!list.length && !this.named?.length)) return;
+    const breakpoints = list.map((b) => ({
+      name: b.name,
+      ...(b.condition ? { condition: b.condition } : {}),
+      ...(b.hits > 1 ? { hitCondition: this.once() ? `${b.hits}` : `>= ${b.hits}` } : {}),
+    }));
+    const answer = await this.request('setFunctionBreakpoints', { breakpoints }).catch(() => ({}));
+    this.named = list.map((b, i) => ({ name: b.name, id: answer.breakpoints?.[i]?.id, good: answer.breakpoints?.[i]?.verified === true }));
+    this.debug.show();
+  }
+
   async exceptions() {
     const filters = (this.can.exceptionBreakpointFilters ?? [])
       .filter((f) => this.debug.everyException || f.default || this.about.exceptions?.includes(f.filter))
@@ -484,6 +501,7 @@ class Debug {
     this.host = host;
     this.sessions = [];
     this.wanted = [];
+    this.functions = [];
     this.watched = [];
     this.opened = new Set();
     this.factories = [];
@@ -495,7 +513,10 @@ class Debug {
     const { connection } = host;
     connection.notifications.set('anycode/debugStart', (params) => this.start(params));
     connection.notifications.set('anycode/debugDo', (params) => this.act(params));
-    connection.notifications.set('anycode/debugBreakpoints', ({ breakpoints }) => this.setBreakpoints(breakpoints));
+    connection.notifications.set('anycode/debugBreakpoints', async ({ breakpoints, functions }) => {
+      await this.setBreakpoints(breakpoints);
+      await this.setFunctions(functions);
+    });
   }
 
   empty() {
@@ -580,13 +601,14 @@ class Debug {
     this.host.connection.notify('anycode/debugChoices', { choices });
   }
 
-  async start({ run, name, configuration, breakpoints, watches, stopAtStart, plain, everyException }) {
+  async start({ run, name, configuration, breakpoints, functions, watches, stopAtStart, plain, everyException }) {
     this.everyException = everyException === true;
     // The last one may still be ending.
     await this.root?.stop();
     this.run = run;
     this.plain = plain;
     this.wanted = breakpoints ?? [];
+    this.functions = functions ?? [];
     this.watched = watches ?? [];
     let error;
     try {
@@ -623,6 +645,7 @@ class Debug {
       this.run = known.run;
       this.plain = options?.noDebug;
       this.wanted = known.breakpoints ?? [];
+      this.functions = known.functions ?? [];
       this.watched = known.watches ?? [];
     }
     const good = await this.launch({ ...configuration }, above).catch((error) => {
@@ -830,6 +853,7 @@ class Debug {
         case 'pause': return await this.pause();
         case 'stop': return await this.root?.stop();
         case 'to': return await this.runTo(session, place, line, run);
+        case 'jump': return await this.jump(session, place, line);
         case 'thread': {
           const found = this.view.threads.find((x) => x.id === id);
           if (found) {
@@ -905,6 +929,24 @@ class Debug {
     // Taken away again at the next stop.
     this.temporary = file;
     await run('continue');
+  }
+
+  /** The program goes on at another line later. */
+  async jump(session, file, line) {
+    if (session.state !== 'stopped') return;
+    const source = { name: path.basename(file), path: file };
+    const { targets = [] } = session.can.supportsGotoTargetsRequest
+      ? await session.request('gotoTargets', { source, line: line + 1 }).catch(() => ({}))
+      : {};
+    // The adapter reports a new stop at the line.
+    const done = targets.length && (await session.request('goto', { threadId: session.thread, targetId: targets[0].id }).then(() => true, () => false));
+    if (!done) this.tell('CannotJump', {});
+  }
+
+  async setFunctions(list = []) {
+    if (JSON.stringify(list) === JSON.stringify(this.functions)) return;
+    this.functions = list;
+    await Promise.all(this.sessions.filter((s) => s.send && s.state !== 'starting').map((s) => s.functions()));
   }
 
   async setBreakpoints(list) {
@@ -1145,6 +1187,8 @@ class Debug {
       reason: stopped ? active.reason?.reason : undefined,
       text: stopped ? (active.reason?.text ?? active.reason?.description) : undefined,
       placed: this.placed(),
+      functions: this.functions.map(({ name }) => ({ name, good: this.sessions.some((s) => s.named?.some((n) => n.name === name && n.good)) })),
+      knowsFunctions: active.can.supportsFunctionBreakpoints === true,
       changes: active.changes.map(({ id, name }) => ({ id, name })),
       canWatch: active.can.supportsDataBreakpoints === true,
       touched: stopped ? active.touched() : undefined,

@@ -622,13 +622,16 @@ fn exceptions_row(tree: &ui::TreeView, parent: u32) {
 fn breakpoint_row(tree: &ui::TreeView, parent: u32, debug: &Debugging, index: usize) {
     let tc = ui::theme::colors();
     let b = &debug.breakpoints[index];
-    let mut label = format!("{}:{}", path::basename(&b.file_path), b.line + 1);
+    let mut label = match b.function.as_str() {
+        "" => format!("{}:{}", path::basename(&b.file_path), b.line + 1),
+        name => format!("{name}()"),
+    };
     let outcome = debug.outcome(b);
     let note = match &outcome {
         Outcome::Failed(_) => String::from(anyos_std::i18n::t("not possible here")),
         Outcome::Waiting if b.enabled => String::from(anyos_std::i18n::t("code not loaded")),
         // The compiler left no code for the chosen line.
-        Outcome::Set(line) if *line != b.line => anyos_std::i18n::tf("stops at line {}", &[&(line + 1)]),
+        Outcome::Set(line) if *line != b.line && b.function.is_empty() => anyos_std::i18n::tf("stops at line {}", &[&(line + 1)]),
         _ => String::new(),
     };
     if !note.is_empty() {

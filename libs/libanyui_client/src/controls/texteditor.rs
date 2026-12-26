@@ -163,6 +163,49 @@ impl TextEditor {
         self.set_option(2, wraps as u32);
     }
 
+    /// Show at the right edge where marks, mistakes and changes are.
+    pub fn set_overview(&self, on: bool) {
+        self.set_option(3, on as u32);
+    }
+
+    /// Ctrl and the wheel arrive at the window as Ctrl and the keys + and -.
+    pub fn set_wheel_zooms(&self, on: bool) {
+        self.set_option(4, on as u32);
+    }
+
+    /// Marks lines that differ from an older text, in order: 1 is a new line,
+    /// 2 a changed one, 3 a place above which lines are gone.
+    pub fn set_changes(&self, changes: &[(u32, u32)]) {
+        if let Some(set) = lib().texteditor_set_changes {
+            let pairs: alloc::vec::Vec<u32> = changes.iter().flat_map(|c| [c.0, c.1]).collect();
+            set(self.ctrl.id, pairs.as_ptr(), changes.len() as u32);
+        }
+    }
+
+    /// Folds every block, or opens all.
+    pub fn fold_all(&self, fold: bool) {
+        if let Some(f) = lib().texteditor_fold_all {
+            f(self.ctrl.id, fold as u32);
+        }
+    }
+
+    /// Start and end of the selection as row and column in bytes. Both are the
+    /// caret if nothing is selected.
+    pub fn selection(&self) -> [(u32, u32); 2] {
+        let mut range = [0; 4];
+        if let Some(f) = lib().texteditor_selection {
+            f(self.ctrl.id, range.as_mut_ptr(), 0);
+        }
+        [(range[0], range[1]), (range[2], range[3])]
+    }
+
+    /// Selects from one place to another, the caret stands at the second.
+    pub fn select(&self, from: (u32, u32), to: (u32, u32)) {
+        if let Some(f) = lib().texteditor_selection {
+            f(self.ctrl.id, [from.0, from.1, to.0, to.1].as_mut_ptr(), 1);
+        }
+    }
+
     /// Colours names by what they stand for. For each line a count, then as
     /// many triples of start and end in bytes and the kind: 1 text, 2 type,
     /// 3 function, 4 constant, 5 keyword, 6 comment.

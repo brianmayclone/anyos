@@ -1059,6 +1059,12 @@ fn set_palette(&self, colors: [u32; 5])  // Background, text, selection, current
 // Marks beside the line numbers, such as breakpoints. MARK_* can be combined
 fn set_names(&self, data: &[u32])                // What names stand for: per line a count, then (start, end, kind) in bytes
 fn set_wraps(&self, wraps: bool)                 // Long lines go on in the next row
+fn set_overview(&self, on: bool)                 // Marks, mistakes, matches and changes at the right edge
+fn set_wheel_zooms(&self, on: bool)              // Ctrl and the wheel arrive at the window as Ctrl and + or -
+fn set_changes(&self, changes: &[(u32, u32)])    // Changed lines in order: 1 new, 2 changed, 3 lines are gone above
+fn fold_all(&self, fold: bool)                   // Fold every block, or open all
+fn selection(&self) -> [(u32, u32); 2]           // Row and column in bytes of start and end, both the caret if empty
+fn select(&self, from: (u32, u32), to: (u32, u32)) // The caret stands at the second place
 fn set_show_blanks(&self, show: bool)            // Dots for spaces, arrows for tabs
 fn set_indents_with_tabs(&self, tabs: Option<bool>) // None follows the text
 fn set_marks(&self, marks: &[(u32, u32)])        // (line, MARK_*), replaces all marks
