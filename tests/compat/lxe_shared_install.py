@@ -138,15 +138,25 @@ class Work:
         self.shows(f"usr/share/lxeprobe/{name}", name)
         assert b"No such file" in self.guest.command(f"/System/bin/ls {shared}/new")
 
+    def stat(self, path):
+        path = f"{ROOTFS}/{path}"
+        for _ in range(3):
+            result = self.guest.command(f"/System/bin/stat {path}")
+            # On a busy host a key can arrive twice. Then another name is missing.
+            other = re.search(rb"cannot stat '([^']*)'", result)
+            if not other or other[1] == path.encode():
+                break
+        return result
+
     def owners(self, names):
         """Everything belongs to root and has the mode of its package."""
         paths = [*SHARED, *(entry for name in names for entry in files(name))]
         for path, mode in paths:
-            result = self.guest.command(f"/System/bin/stat {ROOTFS}/{path}")
+            result = self.stat(path)
             assert re.search(rb"Uid: 0 +Gid: 0\b", result), (path, result[-400:])
             stored = int(re.search(rb"Mode: 0x([0-9A-F]+)", result)[1], 16)
             assert (stored & 0xFFF) == native(mode, path in dict(SHARED)), (path, hex(stored), oct(mode))
-        result = self.guest.command(f"/System/bin/stat {ROOTFS}/etc/ld.so.cache")
+        result = self.stat("etc/ld.so.cache")
         assert re.search(rb"Uid: 0 +Gid: 0\b", result), result[-400:]
 
 
