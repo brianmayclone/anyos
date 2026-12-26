@@ -2,6 +2,10 @@
 //! it tells them. `protocol`, `server` and `client` only handle bytes, `link`
 //! and `lan` are the way to the network.
 
+/// Browsers let no page call other computers directly, so the menu does not
+/// offer it there.
+pub const POSSIBLE: bool = !cfg!(target_family = "wasm");
+
 #[path = "net/client.rs"]
 pub mod client;
 #[path = "net/protocol.rs"]

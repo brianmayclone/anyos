@@ -27,6 +27,12 @@ fn ticks() -> u64 {
     unsafe { core::arch::x86_64::_rdtsc() }
 }
 
+/// Browsers have no counter that is finer and cheap.
+#[cfg(target_arch = "wasm32")]
+fn ticks() -> u64 {
+    anyos_std::sys::uptime_ms() as u64
+}
+
 impl Phases {
     /// Everything since the last mark belongs to this step.
     pub fn mark(&mut self, step: usize) {

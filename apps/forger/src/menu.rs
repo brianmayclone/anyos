@@ -181,6 +181,9 @@ fn start(m: &Menu, v: &mut View) -> Option<Action> {
     y += logo::HEIGHT as i32 + 36;
     let mut out = None;
     for (icon, title, note, action) in entries {
+        if !crate::net::POSSIBLE && matches!(action, Action::Go(AppMode::Together)) {
+            continue;
+        }
         let note = if note.is_empty() { "" } else { t(note) };
         if v.entry(LEFT, y, 340, icon, t(title), note) {
             out = Some(action);
@@ -208,7 +211,7 @@ fn pause_page(m: &Menu, v: &mut View, s: &GameState) -> Option<Action> {
     v.p.curtain((v.p.w * 9 / 10).max(420), 0.9);
     let host = matches!(s.session, Session::Host { .. });
     let guest = matches!(s.session, Session::Guest { .. });
-    let own = !guest && !s.current_world_id.is_empty();
+    let own = crate::net::POSSIBLE && !guest && !s.current_world_id.is_empty();
     let mut y = ((v.p.h - 456) / 2).max(12);
     let name = if s.current_world_name.is_empty() { "Forger" } else { &s.current_world_name };
     v.p.text(LEFT + 12, y, 14, QUIET, name);

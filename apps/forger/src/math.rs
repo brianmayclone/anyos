@@ -30,6 +30,12 @@ pub fn sqrt(x: f32) -> f32 {
     // SSE belongs to every x86-64 processor.
     unsafe { _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x.max(0.0)))) }
 }
+#[cfg(target_arch = "wasm32")]
+pub fn sqrt(x: f32) -> f32 {
+    use core::arch::wasm32::{f32x4_extract_lane, f32x4_splat, f32x4_sqrt};
+    // The version for browsers is built with SIMD.
+    f32x4_extract_lane::<0>(f32x4_sqrt(f32x4_splat(x.max(0.0))))
+}
 pub fn length(a: V3) -> f32 {
     sqrt(dot(a, a))
 }
