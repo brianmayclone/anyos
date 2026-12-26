@@ -212,14 +212,21 @@ fn refresh(dir: &str, source: &'static Source) -> Result<()> {
     if known.is_some_and(|e| e.timestamp > signed.timestamp) {
         return Err("The catalog is older than the stored one");
     }
-    if files.load(&signed).is_some() {
+    // The list is large, so one reading has to answer both questions: is it
+    // the current one, and if not, can the changes be applied to it?
+    let index = read(&index_path, repo::INDEX_LIMIT).ok();
+    let is_stored = |file: &repo::Signed| index.as_ref().is_some_and(|index| file.matches(index));
+    let current = is_stored(&signed.index);
+    let base = if current { None } else { files.base().filter(|base| is_stored(&base.index)) };
+    drop(index);
+    let changes_stored = base.as_ref().and_then(|base| signed.since(base.timestamp)).is_some_and(|changes| {
+        read(&files.changes(&signed), changes.size).is_ok_and(|bytes| changes.matches(&bytes))
+    });
+    if current || changes_stored {
         let _guard = lock()?;
         stage.publish(&entry_path)?;
         return Ok(());
     }
-    let base = files.base().filter(|base| {
-        read(&index_path, base.index.size).is_ok_and(|index| base.index.matches(&index))
-    });
     if let Some((base, changes)) = base.and_then(|base| Some((base.timestamp, signed.since(base.timestamp)?))) {
         let url = format!("{}{}", source.base, repo::changes_name(base));
         let target = files.changes(&signed);
@@ -441,8 +448,7 @@ fn refresh_all(dir: &str) -> Result<usize> {
 }
 /// Bring installed apps to the version of the catalog. Only the publisher of
 /// an app can update it, and an app that runs is left for the next time.
-fn update_apps(dir: &str) -> Result<()> {
-    let packages = catalog(dir)?;
+fn update_apps(dir: &str, packages: &[Package]) {
     for (id, app) in crate::apps::installed() {
         let Some(p) = packages.iter().find(|p| p.id == id && p.code > app.code && p.signer == app.signer) else {
             continue;
@@ -450,13 +456,16 @@ fn update_apps(dir: &str) -> Result<()> {
         if !general(dir, &id) || crate::running::Running::closed(&id).is_none() {
             continue;
         }
-        match update_app(dir, &packages, p) {
+        match update_app(dir, packages, p) {
             Ok(true) => println!("AXE_UPDATED {} {}", id, p.version),
             Ok(false) => println!("AXE_UPDATE_LATER {}", id),
             Err(message) => println!("axe: {}: {}", id, message),
         }
     }
-    Ok(())
+}
+/// The signatures of all sources: the same ones mean the same catalog.
+fn signatures(dir: &str) -> Vec<Option<Vec<u8>>> {
+    SOURCES.iter().map(|source| read(&Files { dir, source }.at("entry.jar"), 65536).ok()).collect()
 }
 /// False if the app was opened meanwhile.
 fn update_app(dir: &str, packages: &[Package], p: &Package) -> core::result::Result<bool, String> {
@@ -490,12 +499,16 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     }
     directory(&dir)?;
     let mut missed = 0;
+    let mut loaded = None;
     // The list of the App Store may come from the system, so the first
     // installation can be what needs the catalog.
     if matches!(action, "catalog" | "refresh" | "update") || (action == "install" && !SOURCES.iter().any(|s| stored_catalog(&dir, s).is_ok())) {
         missed = refresh_all(&dir)?;
         if action == "update" {
-            update_apps(&dir)?;
+            let signed = signatures(&dir);
+            let packages = catalog(&dir)?;
+            update_apps(&dir, &packages);
+            loaded = Some((signed, packages));
         }
     }
     let _guard = lock()?;
@@ -533,7 +546,11 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
         let _ = transaction_list(&dir);
         return Ok(());
     }
-    let packages = catalog(&dir)?;
+    // Another process may have renewed the catalog during the updates.
+    let packages = match loaded {
+        Some((signed, packages)) if signed == signatures(&dir) => packages,
+        _ => catalog(&dir)?,
+    };
     println!("AXE-PROGRESS {} Verifying Android catalog", if id.is_empty() { 82 } else { 5 });
     if id.is_empty() {
         cache::prune(&dir, &packages, None);
