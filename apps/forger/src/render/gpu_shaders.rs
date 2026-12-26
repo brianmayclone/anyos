@@ -816,6 +816,32 @@ void main() {
 }
 ";
 
+/// What the graphics card has to know to make a picture larger: where each
+/// point was in the last one, in points to the right and down, how near it
+/// is, and whether it moves on its own.
+pub const FS_MOVES: &str = "varying vec2 vUv;
+uniform sampler2D uDepth;
+uniform sampler2D uMoves;
+uniform vec2 uTexel;
+uniform vec4 uLens;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uForward;
+uniform vec3 uWay;
+uniform vec3 uOldRight;
+uniform vec3 uOldUp;
+uniform vec3 uOldForward;
+uniform float uNear;
+void main() {
+    float z = uLens.z / (uLens.w - texture2D(uDepth, vUv).r);
+    vec3 place = (uForward + uRight * ((vUv.x - 0.5) * uLens.x) - uUp * ((vUv.y - 0.5) * uLens.y)) * z + uWay;
+    float deep = max(dot(place, uOldForward), 0.01);
+    vec2 was = vec2(0.5 + dot(place, uOldRight) / (deep * uLens.x), 0.5 - dot(place, uOldUp) / (deep * uLens.y));
+    float alive = clamp((1.0 - texture2D(uMoves, vUv).a) * 3.0, 0.0, 1.0);
+    gl_FragColor = vec4((was - vUv) / uTexel, clamp(uNear / z, 0.0, 1.0), alive);
+}
+";
+
 /// The finished picture, sharpened as much as mixing has softened it.
 pub const FS_SHARP: &str = "varying vec2 vUv;
 uniform sampler2D uScene;

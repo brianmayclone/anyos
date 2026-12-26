@@ -24,11 +24,22 @@ pub enum Smoothing {
     Fast,
     /// From several pictures in a row.
     Pictures,
+    /// The same by the graphics card, which on NVIDIA is DLSS. The first in
+    /// full size, the others draw smaller pictures and make them large.
+    Card,
+    CardFine,
+    CardFast,
 }
 
 impl Smoothing {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Fast, Self::Pictures];
-    const KEYS: [&'static str; 3] = ["off", "fast", "pictures"];
+    pub const ALL: [Self; 6] = [Self::Off, Self::Fast, Self::Pictures, Self::Card, Self::CardFine, Self::CardFast];
+    const KEYS: [&'static str; 6] = ["off", "fast", "pictures", "dlaa", "dlss", "dlss-fast"];
+
+    /// How much smaller the picture is drawn, 0 for not at all. `None` if
+    /// the graphics card does not make it larger.
+    pub fn quality(self) -> Option<u8> {
+        (self as u8).checked_sub(Self::Card as u8)
+    }
 }
 
 /// How soft things look that are out of focus.

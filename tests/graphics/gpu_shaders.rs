@@ -186,6 +186,7 @@ fn rich_programs_translate_and_fit_one_submission() {
         ("focus", rich::VS_SCREEN, rich::FS_FOCUS),
         ("smooth", rich::VS_SCREEN, rich::FS_SMOOTH),
         ("gather", rich::VS_SCREEN, rich::FS_GATHER),
+        ("moves", rich::VS_SCREEN, rich::FS_MOVES),
         ("sharp", rich::VS_SCREEN, rich::FS_SHARP),
         ("shore", rich::VS_SHORE, rich::FS_SHORE),
         ("fall", forger::VS_FALL, forger::FS_FALL),

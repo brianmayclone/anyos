@@ -374,6 +374,11 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--taa") {
                 s.settings.smoothing = settings::Smoothing::Pictures;
             }
+            for (arg, way) in [("--dlaa", settings::Smoothing::Card), ("--dlss", settings::Smoothing::CardFine), ("--dlss-fast", settings::Smoothing::CardFast)] {
+                if opts.split_whitespace().any(|a| a == arg) {
+                    s.settings.smoothing = way;
+                }
+            }
             // --lessons: with the introduction, as at the very first time.
             let first = opts.split_whitespace().any(|arg| arg == "--lessons");
             s.lessons = lessons::Lessons::new(if first { 0 } else { lessons::ALL });

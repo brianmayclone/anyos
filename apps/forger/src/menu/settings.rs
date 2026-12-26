@@ -46,9 +46,11 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
                 c.sight = Sight::ALL[sight as usize % 4];
                 changed = true;
             }
-            let mut smoothing = c.smoothing as u32;
-            if v.choice(x, next(), w, t("Antialiasing"), t("Off|Fast|Smooth"), &mut smoothing) {
-                c.smoothing = Smoothing::ALL[smoothing as usize % 3];
+            // DLSS is only offered where it works.
+            let (names, many) = if s.renderer.enlarges() { (t("Off|Fast|Smooth|DLAA|DLSS|DLSS fast"), 6) } else { (t("Off|Fast|Smooth"), 3) };
+            let mut smoothing = (c.smoothing as u32).min(many - 1);
+            if v.choice(x, next(), w, t("Antialiasing"), names, &mut smoothing) {
+                c.smoothing = Smoothing::ALL[(smoothing % many) as usize];
                 changed = true;
             }
             let mut depth = c.depth as u32;

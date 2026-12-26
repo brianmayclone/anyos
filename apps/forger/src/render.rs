@@ -119,6 +119,8 @@ mod air;
 pub mod traced;
 #[path = "render/focus.rs"]
 pub mod focus;
+#[path = "render/enlarge.rs"]
+mod enlarge;
 #[path = "render/post.rs"]
 mod post;
 use crate::surface;
@@ -501,6 +503,11 @@ impl Renderer {
     /// Whether this card can follow rays of light.
     pub fn rays_available(&self) -> bool {
         self.traced.ready && traced::available()
+    }
+
+    /// Whether this card makes large pictures out of small ones.
+    pub fn enlarges(&self) -> bool {
+        self.post.is_some() && enlarge::size([1920, 1080], 1).is_some()
     }
 
     pub fn set_rays(&mut self, enabled: bool) {
@@ -912,13 +919,16 @@ impl Renderer {
 
         self.phases.mark(1);
         // -- Depth clear + direct sky fill --
+        let aspect = width as f32 / height as f32;
+        // From here on the size of the picture, which may be smaller than the
+        // window if the graphics card makes it larger at the end.
+        let window = [width, height];
+        let [width, height] = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window));
         gl::viewport(0, 0, width as i32, height as i32);
         if let Some(post) = &mut self.post {
-            post.smoothing = self.smoothing;
             post.begin(width, height);
         }
         gl::clear(gl::GL_DEPTH_BUFFER_BIT);
-        let aspect = width as f32 / height as f32;
         let fov_rad = 70.0 * gl::PI / 180.0;
         let tan_half_fov = gl::tan(fov_rad * 0.5);
         let cy = gl::cos(self.yaw);
@@ -1276,7 +1286,7 @@ impl Renderer {
             };
             // Traced light knows its corners, and how dark it is.
             let depths = post::Depths { ramps: self.focus.ramps(), blur: self.blur };
-            post.end(&lens, &sun, &haze, &depths, traced.map(|eyes| (self.white, eyes)), self.sky_vbo);
+            post.end(&lens, &sun, &haze, &depths, traced.map(|eyes| (self.white, eyes)), window, self.sky_vbo);
         }
     }
 

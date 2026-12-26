@@ -4065,6 +4065,7 @@
   "Soft|Normal|Sharp": "Weich|Normal|Scharf",
   "Antialiasing": "Kantenglättung",
   "Off|Fast|Smooth": "Aus|Schnell|Fein",
+  "Off|Fast|Smooth|DLAA|DLSS|DLSS fast": "Aus|Schnell|Fein|DLAA|DLSS|DLSS schnell",
   "The storm shakes what has no hold. Prop it up or keep away!": "Der Sturm rüttelt an allem ohne Halt. Stütze es ab oder bleib weg!",
   "Exact view": "Exakte Sichtweite",
   "Auto|200 m|320 m|500 m": "Auto|200 m|320 m|500 m",
