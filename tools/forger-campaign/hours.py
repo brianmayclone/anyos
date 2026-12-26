@@ -125,6 +125,7 @@ SIDE = [
  ("Die Halle der Maschinen", "Sechs Maschinenarten laufen unter einem Dach", build(brick=150, glass=40, cable=80) + bring(iron=20), 1.2),
  ("Eimer für Eikdal und der Waldbrand", "Acht Eimer bauen, bei Trockenheit 40 Flammen am Wasser löschen", bring(plank=32) + walk(3), 0.9),
  ("Klopfen im Berg", "Drei Einbrüche einer Mine freigraben und abstützen, drei Leute hinauslassen", dig(350) + build(wood=12) + walk(2), 0.7),
+ ("Kaspers Schulden", "Ihm Gold bringen und entscheiden; vier Ladungen Salz nachts an Wachen vorbei oder drei Dörfern Bescheid sagen", ride(20) + walk(5) + talk(6), 0.7),
 ]
 
 # Tasks that are planned and not in the game yet.
@@ -133,7 +134,6 @@ PLANNED = [
  ("Der letzte Lokführer", "Zweite Lok bergen, reparieren, Rennen gegen die Zeit", bring(loco=2, iron=60) + ride(40), 2.0),
  ("Ein Helfer mit Ehrgeiz", "Einem Helfer ein Haus, dann eine Straße beibringen", house(4) + build(stone=1500), 2.0),
  ("Der Wegweiser", "Eigene Nebenbahn zu einem Weiler deiner Wahl, 3 km", wagon(3) + bed(3, 2.5) + bridge(60), 1.5),
- ("Kaspers Schulden", "Schmuggel oder Anzeige, zwei Enden", ride(40) + walk(6) + talk(10), 2.0),
 ]
 
 def total(rows): return sum(r[2] for r in rows), sum(r[3] for r in rows)

@@ -364,3 +364,54 @@ fn who_cuts_the_line_can_be_caught() {
     assert_eq!(w.get_block(mast[0], mast[1], mast[2]), block::WOOD_LOG);
     println!("caught after {time:.1} s");
 }
+
+/// Does a guard who walks away along x and comes back notice somebody?
+fn noticed(from: (f32, f32), wall: bool, seconds: f32) -> bool {
+    let mut w = field();
+    let y = 151;
+    if wall {
+        for (z, h) in (-6..=6).flat_map(|z| (0..4).map(move |h| (z, h))) {
+            w.set_block(12, y + h, z, block::STONE);
+        }
+    }
+    let mut life = Life::new(5);
+    let c = life.add(Species::Villager, [0.5, y as f32, 0.5]);
+    (c.master, c.ahead) = (9, [1.0, 0.0, 0.0]);
+    c.mind.errand = Some(Errand::Paces([8, y, 0], [0, y, 0]));
+    let who = person(from.0, from.1);
+    let mut time = 0.0;
+    while time < seconds {
+        run(&mut w, &mut life, person(who.pos[0], who.pos[2]), true, 0.25);
+        time += 0.25;
+        if life.creatures.iter().any(|c| c.mind.errand == Some(Errand::Halts)) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn guards_see_ahead_but_not_through_walls_or_behind_them() {
+    assert!(noticed((15.5, 0.5), false, 6.0), "straight ahead");
+    assert!(!noticed((15.5, 0.5), true, 12.0), "behind a wall");
+    assert!(!noticed((-6.5, 0.5), false, 2.0), "at their back");
+    assert!(noticed((-6.5, 0.5), false, 30.0), "until they turn");
+}
+
+#[test]
+fn guards_keep_walking_to_and_fro() {
+    for z in [-9, -3, 0, 4, 9] {
+        let mut w = field();
+        let mut life = Life::new(5);
+        life.add(Species::Villager, [0.5, 151.0, 0.5]).mind.errand = Some(Errand::Paces([9, 151, z], [-9, 151, z]));
+        let (mut turns, mut last) = (0, 1.0);
+        for _ in 0..240 {
+            run(&mut w, &mut life, person(0.5, -38.0), false, 0.25);
+            let c = life.creatures.iter().find(|c| matches!(c.mind.errand, Some(Errand::Paces(..)))).unwrap();
+            if c.ahead[0].abs() > 0.8 && c.ahead[0].signum() != last {
+                (turns, last) = (turns + 1, c.ahead[0].signum());
+            }
+        }
+        assert!(turns >= 3, "row {z}: {turns} turns in a minute");
+    }
+}

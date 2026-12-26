@@ -604,9 +604,9 @@ impl Creature {
         let look = wish.look.unwrap_or(wish.go);
         if look[0] * look[0] + look[2] * look[2] > 0.001 {
             let to = normalize([look[0], 0.0, look[2]]);
-            let near = add(self.ahead, scale(sub(to, self.ahead), (9.0 * dt).min(1.0)));
             // Turning right around needs a side to go over.
-            let near = if dot(near, near) < 0.05 { [to[2], 0.0, -to[0]] } else { near };
+            let to = if dot(self.ahead, to) < -0.98 { [self.ahead[2], 0.0, -self.ahead[0]] } else { to };
+            let near = add(self.ahead, scale(sub(to, self.ahead), (9.0 * dt).min(1.0)));
             self.ahead = normalize([near[0], 0.0, near[2]]);
         }
     }

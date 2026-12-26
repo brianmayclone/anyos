@@ -18,6 +18,10 @@ pub enum Errand {
     /// Buried, until somebody comes through; then out to this place.
     Waits(Cell),
     Climbs(Cell),
+    /// To and fro between two places, looking for people.
+    Paces(Cell, Cell),
+    /// Has seen somebody.
+    Halts,
 }
 
 /// Seconds the saw needs.
@@ -26,6 +30,9 @@ pub const SAWS: f32 = 9.0;
 const SEEN: f32 = 11.0;
 const HEARD: f32 = 5.0;
 const CATCH: f32 = 1.8;
+/// A guard sees this far ahead, and hears who is this close.
+const WATCHES: f32 = 13.0;
+const STEPS: f32 = 2.0;
 /// Who is so close has dug through to the buried ones.
 const FREED: f32 = 5.0;
 /// A bit slower than somebody who runs after them.
@@ -48,6 +55,25 @@ fn notices(c: &Creature, who: &Person, far: f32) -> bool {
     far < HEARD || far < SEEN && dot(normalize([who.ahead[0], 0.0, who.ahead[2]]), normalize([to[0], 0.0, to[2]])) > 0.75
 }
 
+/// Whether a guard notices somebody: in front of them and with nothing in
+/// between, or right beside them.
+fn spots(c: &Creature, world: &World, who: &Person, far: f32) -> bool {
+    let to = sub(who.pos, c.pos);
+    if far < STEPS {
+        return true;
+    }
+    if far > WATCHES || dot(normalize([c.ahead[0], 0.0, c.ahead[2]]), normalize([to[0], 0.0, to[2]])) < 0.7 {
+        return false;
+    }
+    let steps = floor(far * 2.0).max(1);
+    let eyes = add(c.pos, [0.0, 1.5, 0.0]);
+    let way = add(to, [0.0, -0.2, 0.0]);
+    (1..steps).all(|i| {
+        let [x, y, z] = cell(add(eyes, scale(way, i as f32 / steps as f32)));
+        !world.is_solid(x, y, z)
+    })
+}
+
 pub(super) fn run(c: &mut Creature, errand: Errand, world: &World, people: &[Person], deeds: &mut Vec<Deed>, dt: f32) -> Wish {
     let near = nearest(people, c.pos, |_| true);
     match errand {
@@ -60,6 +86,19 @@ pub(super) fn run(c: &mut Creature, errand: Errand, world: &World, people: &[Per
                 c.mind.errand = Some(Errand::Climbs(out));
             }
             Wish { look: near.filter(|n| n.1 < SEEN).map(|(p, _)| sub(p.pos, c.pos)), ..Wish::default() }
+        }
+        Errand::Halts => Wish { look: near.map(|(p, _)| sub(p.pos, c.pos)), ..Wish::default() },
+        Errand::Paces(to, from) => {
+            if near.is_some_and(|(p, far)| spots(c, world, &p, far)) {
+                c.mind.errand = Some(Errand::Halts);
+                return Wish::default();
+            }
+            let left = [to[0] as f32 + 0.5 - c.pos[0], 0.0, to[2] as f32 + 0.5 - c.pos[2]];
+            // Ways end one cell beside the goal, also across a corner.
+            if left[0].abs().max(left[2].abs()) < 1.6 {
+                c.mind.errand = Some(Errand::Paces(from, to));
+            }
+            go(c, world, to, 1, 0.45, dt)
         }
         Errand::Climbs(out) => go(c, world, out, 1, 0.9, dt),
         Errand::Fells(at, done) => {

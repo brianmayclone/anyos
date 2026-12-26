@@ -80,6 +80,8 @@ pub enum Need {
     Above(u16),
     /// Animals somebody keeps, close by.
     Herd(u16),
+    /// Loads of salt brought past the guards at night.
+    Smuggle(u16),
     /// People who came out of the buried mine.
     Rescue(u16),
     /// Flames put out with buckets.
@@ -133,6 +135,7 @@ impl Need {
             Self::Pages(n) => Some((f.pages, n)),
             Self::Temples(n) => Some((f.temples, n)),
             Self::Sail(n) => Some((f.sailed, n)),
+            Self::Smuggle(n) => Some((f.smuggled, n)),
             Self::Rescue(n) => Some((f.rescued, n)),
             Self::Quench(n) => Some((f.quenched, n)),
             _ => None,
@@ -219,7 +222,7 @@ pub(super) const fn side(number: u8, chapter: u8, name: &'static str, hint: &'st
 }
 
 impl Task {
-    const fn if_way(mut self, choice: u8, way: u8) -> Self {
+    pub(super) const fn if_way(mut self, choice: u8, way: u8) -> Self {
         self.only = Some((choice, way));
         self
     }

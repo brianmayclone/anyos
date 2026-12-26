@@ -39,6 +39,7 @@ pub fn targets(s: &GameState) -> Vec<Target> {
                 all.extend(c.flood.yards.iter().map(|y| Target { at: [y.middle()[0], y.middle()[2]], name: "Lower houses" }));
                 all.extend(c.flood.weak.map(|at| Target { at, name: "Water comes through here" }));
             }
+            Need::Smuggle(_) => all.extend(c.debts.door.or_else(|| s.sim.world.lines.village(super::debts::STOP)).map(|d| Target { at: [d[0], d[2]], name: "The back door" })),
             Need::Rescue(_) => all.extend(c.rescue.mine.flatten().map(|m| Target { at: [m.mouth()[0], m.mouth()[2]], name: "The buried mine" })),
             Need::Quench(_) => all.extend(c.wildfire.at.map(|at| Target { at, name: "Forest fire" })),
             Need::Cities(_) => all.extend(s.sim.world.cities.keys().filter(|site| !s.sim.world.lit(**site)).map(|v| Target { at: [v[0], v[2]], name: "A town without power" })),

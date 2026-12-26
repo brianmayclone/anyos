@@ -558,6 +558,9 @@ fn main() {
                     s.demo = Some(demo::sun::last_chapter(s, way as u8));
                 }
             }
+            if opts.split_whitespace().any(|arg| arg == "--story=debts") {
+                s.demo = Some(demo::debts::debts(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--story=mine") {
                 s.demo = Some(demo::mine::mine(s));
             }

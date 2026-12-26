@@ -12,8 +12,8 @@ use story::choices::*;
 use story::tasks::{all, by_number, Need};
 use story::{Facts, Refused, Story, Taker, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2, pages: 1, temples: 1, sailed: 400, under: 99, above: 255, herd: 9, kinds: 6, quenched: 60, rescued: 1 };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0, pages: 0, temples: 0, sailed: 0, under: 0, above: 0, herd: 0, kinds: 0, quenched: 0, rescued: 0 };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2, pages: 1, temples: 1, sailed: 400, under: 99, above: 255, herd: 9, kinds: 6, quenched: 60, rescued: 1, smuggled: 1 };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0, pages: 0, temples: 0, sailed: 0, under: 0, above: 0, herd: 0, kinds: 0, quenched: 0, rescued: 0, smuggled: 0 };
 
 /// The next village whose fountain is still dry.
 fn dry(s: &Story) -> Option<i32> {
@@ -70,7 +70,7 @@ fn every_way_can_be_played_to_the_end() {
     let mut met = BTreeSet::new();
     for (owner, power, north, truth, core, dam, light) in [(0, 0, 0, 0, 0, 0, 0), (1, 1, 1, 1, 1, 1, 1), (2, 0, 1, 2, 2, 0, 2)] {
         for (coal, rails) in (0..2).flat_map(|c| (0..3).map(move |r| (c, r))) {
-            let (s, order) = play(&|c| [coal, rails, owner, power, north, truth, core, dam, light][c as usize]);
+            let (s, order) = play(&|c| [coal, rails, owner, power, north, truth, core, dam, light, coal][c as usize]);
             assert_eq!(s.way(OWNER), Some(owner));
             assert!(s.open().next().is_none(), "stuck at {:?}", s.open().map(|t| t.name).collect::<Vec<_>>());
             assert_eq!((s.way(COAL), s.way(RAILS)), (Some(coal), Some(rails)));
@@ -142,7 +142,7 @@ fn every_end_can_be_reached() {
         let mut b = Story::default().pack();
         b[16 + TRUTH as usize] = truth + 1;
         b[16 + LIGHT as usize] = light + 1;
-        b[16 + CHOICES.len() + Who::Levin as usize] = levin as u8;
+        b[16 + KEPT + Who::Levin as usize] = levin as u8;
         Story::unpack(&b).unwrap().end()
     };
     assert_eq!(Story::default().end(), None);
@@ -435,7 +435,7 @@ fn ways_and_finds_add_up() {
     assert_eq!(again.check(&Facts { pages: 1, ..NOTHING })[0].number, 90);
     assert_eq!(story::sheets::SHEETS.len(), 12);
     // Side tasks never hold the story up, and open with it.
-    assert!(all().filter(|t| t.side).all(|t| t.after.iter().any(|n| !by_number(*n).unwrap().side || matches!(*n, 91 | 103))));
+    assert!(all().filter(|t| t.side).all(|t| t.after.iter().any(|n| !by_number(*n).unwrap().side || matches!(*n, 91 | 103 | 106))));
     assert!(all().filter(|t| !t.side).all(|t| t.after.iter().all(|n| !by_number(*n).unwrap().side)));
 }
 
@@ -458,4 +458,20 @@ fn the_diary_keeps_what_was_found_and_who_was_met() {
     assert_eq!((kinds(&s).1, kinds(&s).3), (3, 1));
     let (s, _) = play(&|_| 0);
     assert_eq!(kinds(&s), (story::pages::PAGES.len(), 12, 5, 1));
+}
+
+/// Saves from before a question was asked still open, and its answer is kept.
+#[test]
+fn an_answer_to_a_later_question_is_kept() {
+    let (s, order) = play(&|_| 0);
+    assert!(s.way(DEBT) == Some(0) && order.contains(&107) && !order.contains(&108));
+    let b = s.pack();
+    assert_eq!(Story::unpack(&b), Some(s));
+    let old = Story::unpack(&b[..16 + KEPT + Who::ALL.len()]).unwrap();
+    assert_eq!((old.way(DEBT), old.way(LIGHT)), (None, Some(0)));
+    let mut wrong = b.clone();
+    let at = wrong.len() - 4;
+    assert_eq!(wrong[at..at + 2], [255, DEBT]);
+    wrong[at + 1] = 200;
+    assert_eq!(Story::unpack(&wrong), None);
 }

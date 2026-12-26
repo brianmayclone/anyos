@@ -1,6 +1,8 @@
 //! The story in the world: who is spoken to, what changes hands, what the
 //! tasks look at, and how a new story begins. The rules stand in `story`.
 
+#[path = "campaign/debts.rs"]
+pub mod debts;
 #[path = "campaign/rescue.rs"]
 pub mod rescue;
 #[path = "campaign/wildfire.rs"]
@@ -105,6 +107,7 @@ pub struct Campaign {
     pub errands: errands::Errands,
     pub wildfire: wildfire::Wildfire,
     pub rescue: rescue::Rescue,
+    pub debts: debts::Debts,
     /// The task somebody keeps on the picture.
     pub pinned: Option<u8>,
     /// When it was last looked at.
@@ -157,15 +160,16 @@ struct Seen {
     herd: u16,
     kinds: u16,
     rescued: u16,
+    smuggled: u16,
 }
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
-        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities, pages: self.errands.pages, temples: self.errands.temples, sailed: self.errands.sailed as u16, under: self.errands.under, herd: self.errands.herd, kinds: self.errands.kinds, rescued: self.rescue.saved }
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities, pages: self.errands.pages, temples: self.errands.temples, sailed: self.errands.sailed as u16, under: self.errands.under, herd: self.errands.herd, kinds: self.errands.kinds, rescued: self.rescue.saved, smuggled: self.debts.runs }
     }
 }
 
@@ -300,6 +304,7 @@ pub fn tick(s: &mut GameState) {
     errands::tick(s);
     wildfire::tick(s, dt);
     rescue::tick(s, dt);
+    debts::tick(s, dt);
     look(s);
 }
 
@@ -433,6 +438,7 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         kinds: seen.kinds,
         quenched: s.sim.quenched,
         rescued: seen.rescued,
+        smuggled: seen.smuggled,
         spring: world.lines.north().and_then(|n| n.village).is_some_and(|v| s.sim.machines.pipes.flowing().any(|c| (c[0] - v.pos[0]).abs() < 64 && (c[2] - v.pos[2]).abs() < 64)),
     })
 }
@@ -443,6 +449,7 @@ fn look(s: &mut GameState) {
     let over = facts(s, c.seen(), |f| c.story.check(f));
     c.errands.counted();
     c.rescue.saved = 0;
+    c.debts.runs = 0;
     s.sim.quenched = 0;
     if !over.is_empty() {
         c.tale = c.tale.take().filter(|t| t.task.is_none_or(|t| !c.story.is_done(t.number)));

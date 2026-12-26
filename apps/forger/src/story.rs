@@ -22,7 +22,7 @@ pub mod tasks;
 use alloc::vec::Vec;
 
 use crate::block;
-use choices::{Choice, End, CHOICES};
+use choices::{Choice, End, CHOICES, KEPT};
 use tasks::{Need, Task};
 
 /// People with a part in the story.
@@ -67,6 +67,8 @@ pub const PARTS: u32 = 3;
 pub const LEAKS: u32 = 8;
 /// Yards of lower houses.
 pub const YARDS: u32 = 3;
+/// In a save, instead of the number of a task: an answer to a later question.
+const ANSWER: u8 = 255;
 /// How far trust goes, up and down.
 pub const TRUST: i8 = 10;
 
@@ -142,6 +144,8 @@ pub struct Facts<'a> {
     /// Flames put out since the last look.
     pub quenched: u16,
     pub rescued: u16,
+    /// Loads that came past the guards since the last look.
+    pub smuggled: u16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -325,7 +329,7 @@ impl Story {
             Need::Leaks => (self.handed(task.number, need).count_ones(), LEAKS),
             Need::Dams => (self.handed(task.number, need).count_ones(), YARDS),
             Need::Ring(part, n) => (f.ring[part as usize].min(n) as u32, n as u32),
-            Need::Pages(n) | Need::Temples(n) | Need::Sail(n) | Need::Quench(n) | Need::Rescue(n) => (self.handed(task.number, need).min(n) as u32, n as u32),
+            Need::Pages(n) | Need::Temples(n) | Need::Sail(n) | Need::Quench(n) | Need::Rescue(n) | Need::Smuggle(n) => (self.handed(task.number, need).min(n) as u32, n as u32),
             Need::Above(n) => (f.above.min(n) as u32, n as u32),
             Need::Herd(n) => (f.herd.min(n) as u32, n as u32),
             Need::Kinds(n) => (f.kinds.min(n) as u32, n as u32),
@@ -386,10 +390,13 @@ impl Story {
     /// Everything as small numbers, for saves and the network.
     pub fn pack(&self) -> Vec<u8> {
         let mut out = self.done.to_le_bytes().to_vec();
-        out.extend(self.chosen);
+        out.extend(&self.chosen[..KEPT]);
         out.extend(self.trust.map(|t| t as u8));
         for &(task, need, n) in &self.given {
             out.extend([task, need, n as u8, (n >> 8) as u8]);
+        }
+        for (i, way) in self.chosen.iter().enumerate().skip(KEPT).filter(|c| *c.1 != 0) {
+            out.extend([ANSWER, i as u8, *way, 0]);
         }
         out
     }
@@ -397,15 +404,21 @@ impl Story {
     /// `None` if this cannot come from `pack`.
     pub fn unpack(b: &[u8]) -> Option<Self> {
         let (done, b) = b.split_at_checked(16)?;
-        let (chosen, b) = b.split_at_checked(CHOICES.len())?;
+        let (chosen, b) = b.split_at_checked(KEPT)?;
         let (trust, b) = b.split_at_checked(Who::ALL.len())?;
         let mut s = Self { done: u128::from_le_bytes(done.try_into().ok()?), ..Self::default() };
-        s.chosen.copy_from_slice(chosen);
+        s.chosen[..KEPT].copy_from_slice(chosen);
         s.trust.iter_mut().zip(trust).for_each(|(t, v)| *t = (*v as i8).clamp(-TRUST, TRUST));
-        if CHOICES.iter().zip(&s.chosen).any(|(c, w)| *w as usize > c.ways.len()) || b.len() % 4 != 0 {
+        if b.len() % 4 != 0 {
             return None;
         }
-        s.given = b.chunks_exact(4).map(|g| (g[0], g[1], g[2] as u16 | (g[3] as u16) << 8)).collect();
+        for g in b.chunks_exact(4).filter(|g| g[0] == ANSWER) {
+            *s.chosen.get_mut(g[1] as usize)? = g[2];
+        }
+        if CHOICES.iter().zip(&s.chosen).any(|(c, w)| *w as usize > c.ways.len()) {
+            return None;
+        }
+        s.given = b.chunks_exact(4).filter(|g| g[0] != ANSWER).map(|g| (g[0], g[1], g[2] as u16 | (g[3] as u16) << 8)).collect();
         Some(s)
     }
 }
