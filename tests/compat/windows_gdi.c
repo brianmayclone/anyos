@@ -39,6 +39,11 @@ int WideCharToMultiByte(unsigned page, unsigned flags, const uint16_t *src, int 
   }
   return n;
 }
+// Fonts above 256 pixels use the outlines of DirectWrite, not this raster code.
+int wxe_large_text(const uint16_t *s, int n, void *request) {
+  (void)s, (void)n, (void)request;
+  return 0;
+}
 static Color section_pixels[8];
 static int mapped;
 void *MapViewOfFile(Handle section, unsigned access, unsigned high, unsigned low, size_t size) {
