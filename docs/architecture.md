@@ -1448,7 +1448,7 @@ capabilities=filesystem,dll # Comma-separated capability list
 - **Standard tools**: ls, cat, cp, mv, rm, mkdir, grep, find, head, tail, sort, uniq, wc, xargs, ln, seq, rev, strings, base64, hexdump, xxd, echo, yes, true, false, sleep, clear
 - **Editors**: nano, vi, nvi, sed, awk
 - **Archive**: tar, zip, unzip, gzip
-- **Network**: ping, ssh, sshd, scp, wget, ftp, ftpd, dhcp, dns, ifconfig, arp, netstat, httpd, vncd, curl, ntp, ntpd, wifi
+- **Network**: ping, ssh, scp, wget, ftp, ftpd, dhcp, dns, ifconfig, arp, netstat, httpd, vncd, curl, ntp, ntpd, wifi
 - **System**: ps, top, htop, mount, umount, eject, swapon, swapoff, sysinfo, dmesg, neofetch, stat, df, free, fdisk, devlist, reboot, sync, mode, uptime
 - **User management**: adduser, deluser, listuser, addgroup, delgroup, listgroups, passwd, su, sudo, whoami, id
 - **Version control**: git

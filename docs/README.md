@@ -1,6 +1,6 @@
 # anyOS documentation
 
-[Desktop tour](https://get-anyos.com/) · [Try anyOS](../README.md#try-anyos) · [Build and boot](#build-and-boot) · [Testing](#testing) · [Roadmap](roadmaps/anyos-roadmap.md)
+[Wiki: short guides for users and developers](wiki/Home.md) · [Desktop tour](https://get-anyos.com/) · [Try anyOS](../README.md#try-anyos) · [Build and boot](#build-and-boot) · [Testing](#testing) · [Roadmap](roadmaps/anyos-roadmap.md)
 
 ## Using anyOS
 

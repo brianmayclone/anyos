@@ -1,0 +1,47 @@
+# Wi-Fi and drivers
+
+## Connect to Wi-Fi
+
+1. Click the network symbol in the menu bar, or open **Settings → Network**.
+2. Choose your network and enter its password.
+
+anyOS connects to open networks and to networks with WPA2 and a password. WPA3 alone
+does not work yet. If your router allows it, choose "WPA2/WPA3".
+
+In Terminal:
+
+```sh
+wifi scan
+wifi connect "Network name" "password"
+wifi status
+```
+
+## Wi-Fi is not available
+
+Your adapter needs a driver that anyOS may not include, for example many from Intel.
+
+**With a network cable or a phone connected by USB**, if anyOS recognizes it:
+
+1. Sign in as root and open **Settings → Update**.
+2. anyOS looks for new versions and for drivers of your devices.
+3. Install the driver. It starts right away.
+
+**Without any connection:** use another computer and
+[Install-Preparation](Prepare-a-USB-drive.md#with-install-preparation), which adds the
+driver to the installer.
+
+## See all devices
+
+Open **Applications → Device Manager**. A yellow mark means that a device has no
+driver, a red cross that its driver failed.
+
+![Device Manager](../../assets/screenshots/anyos-device-manager.png)
+
+Select a device to see its **Search ID**. Look it up in the
+[driver list](../driver-compatibility.md). More:
+[Device Manager](../device-manager.md) · [Windows drivers in anyOS](../windows-drivers.md).
+
+## Printers
+
+Open **Settings → Devices → Printers** as administrator. See
+[Printing](../printing.md).

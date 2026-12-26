@@ -832,11 +832,14 @@ not a security boundary for direct execution of a binary.
 
 ## Building Apps
 
-### Register in CMakeLists.txt
+### Register in cmake/UserPrograms.cmake
 
 ```cmake
-add_rust_app(myapp ${CMAKE_SOURCE_DIR}/apps/myapp "My App" "1.0")
+add_app(myapp ${CMAKE_SOURCE_DIR}/apps/myapp "My App")
 ```
+
+Cargo finds every folder in `apps/` by itself. Copy `build.rs` from
+[Minesweeper](../apps/minesweeper/build.rs), it names the linker script.
 
 ### Cargo.toml
 

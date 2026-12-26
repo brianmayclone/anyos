@@ -25,7 +25,6 @@ The following services are configured in `/System/etc/svc/` and started at boot 
 | Service | Description |
 |---------|-------------|
 | **logd** | Centralized logging daemon (collects app + kernel messages) |
-| **sshd** | SSH server |
 | **certd** | Loads missing certificates and lists of revoked ones for `libtls`, see `docs/certificates.md` |
 | **crond** | Cron job scheduler (periodic task execution) |
 | **httpd** | HTTP web server |
@@ -169,14 +168,13 @@ crond            running  /System/bin/crond
 ftpd             stopped  /System/bin/ftpd
 httpd            stopped  /System/bin/httpd
 logd             running  /System/bin/logd
-sshd             stopped  /System/bin/sshd
 vncd             stopped  /System/bin/vncd
 
-$ svc start sshd
-sshd: started (TID 42)
+$ svc start ftpd
+ftpd: started (TID 42)
 
-$ svc status sshd
-sshd: running (TID 42)
+$ svc status ftpd
+ftpd: running (TID 42)
 ```
 
 ### Service Configuration
@@ -201,12 +199,6 @@ All keys are optional except `exec`. If `exec` is missing or empty, the config f
 If `startup_timeout_ms` is non-zero, `svc` waits for the daemon to publish `svc.<name>.ready=true` or `svc.<name>.state=ready` via AMI. If the daemon reports `state=failed` or the timeout expires first, startup fails and hard dependents are not started.
 
 #### Example Configurations
-
-**`/System/etc/svc/sshd`**
-```
-exec=/System/bin/sshd
-args=
-```
 
 **`/System/etc/svc/logd`**
 ```
@@ -242,7 +234,7 @@ args=
 ```
 exec=/System/bin/webapp
 args=--port 8080
-depends=logd,sshd
+depends=logd,networkd
 startup_timeout_ms=5000
 ```
 
@@ -325,8 +317,6 @@ The following daemons already publish lifecycle state through `libsvc`:
 - `dnsd`
 - `domain-sync`
 
-`sshd` is still a legacy non-Rust daemon and currently remains thread-liveness based.
-
 ### Thread Detection
 
 Unlike traditional init systems that use PID files, `svc` queries the kernel's live thread list via the `sysinfo` syscall (command 1). Each 80-byte thread entry includes the following fields.
@@ -337,7 +327,7 @@ Unlike traditional init systems that use PID files, `svc` queries the kernel's l
 | 5 | 1 | State (0=ready, 1=running, 2=blocked, 3=dead, 4=stopped) |
 | 8 | 23 | Thread name (null-terminated) |
 
-The kernel assigns the thread name from the binary filename (e.g., `/System/bin/sshd` becomes `sshd`). A service is considered **running** if any non-terminated thread (state 0, 1, or 2) matches the service name.
+The kernel assigns the thread name from the binary filename (e.g., `/System/bin/ftpd` becomes `ftpd`). A service is considered **running** if any non-terminated thread (state 0, 1, or 2) matches the service name.
 
 This approach is crash-safe: if a service crashes, there is no stale PID file to clean up. The next `svc status` call will correctly report it as stopped.
 
@@ -473,7 +463,7 @@ All log entries use a consistent format:
 **Examples:**
 ```
 [2026-02-22 20:03:12] INFO  logd: logging daemon started
-[2026-02-22 20:03:12] INFO  sshd: listening on port 22
+[2026-02-22 20:03:12] INFO  ftpd: listening on port 21
 [2026-02-22 20:03:15] KERN  E1000: link up 1000 Mbps
 [2026-02-22 20:04:01] WARN  webapp: connection pool 80% full
 [2026-02-22 20:04:02] ERROR webapp: database connection timeout
@@ -588,7 +578,7 @@ The Event Viewer is a GUI application modeled after the Windows Event Viewer (Er
 | Time          | Level | Source     | Message              |  <- DataGrid header
 |---------------|-------|-----------|----------------------|
 | [00:03:12.456]| INFO  | logd      | logging daemon sta.. |  <- DataGrid rows
-| [00:03:12.510]| INFO  | sshd      | listening on port 22 |     (DOCK_FILL)
+| [00:03:12.510]| INFO  | ftpd      | listening on port 21 |     (DOCK_FILL)
 | [00:03:15.023]| KERN  | E1000     | link up 1000 Mbps    |
 | [00:04:01.789]| WARN  | webapp    | connection pool 80.. |
 | [00:04:02.001]| ERROR | webapp    | database connection. |
@@ -669,20 +659,13 @@ To add a new managed service:
    depends=
    ```
 
-3. **Add to build system** — `CMakeLists.txt`:
+3. **Add to build system** — `cmake/UserPrograms.cmake`:
    ```cmake
-   add_rust_user_program(<name> ${CMAKE_SOURCE_DIR}/bin/<name>)
+   add_rust_user_program(<name>)
    ```
+   Cargo finds every folder in `bin/` by itself.
 
-4. **Add to workspace exclusion** — root `Cargo.toml`:
-   ```toml
-   exclude = [
-     ...
-     "bin/<name>",
-   ]
-   ```
-
-5. The service will be started automatically at boot by `svc start-all`.
+4. The service will be started automatically at boot by `svc start-all`.
 
 ## Sending Log Messages from Applications
 
