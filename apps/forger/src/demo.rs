@@ -360,6 +360,14 @@ impl Demo {
         first..=second
     }
 
+    /// Work on every second since the last picture, or once more on the same.
+    fn each(&mut self, second: u32, mut work: impl FnMut(u32, bool)) {
+        if second == self.stage {
+            return work(second, false);
+        }
+        self.missed(second).for_each(|second| work(second, true));
+    }
+
     /// Every four seconds another season or weather.
     fn show_year(&mut self, s: &mut GameState, second: u32) {
         use crate::weather::Kind::*;
@@ -455,49 +463,32 @@ impl Demo {
             Scene::Tour(_) => return self.travel(s, second),
             Scene::Talk => return self.converse(s, second),
             Scene::Chapter if second != self.stage => {
-                self.stage = second;
-                return lastrail::tell(s, second);
+                return self.missed(second).for_each(|second| lastrail::tell(s, second));
             }
             Scene::Chapter => return,
             Scene::Light => {
-                let new = second != self.stage;
-                self.stage = second;
-                return light::work(s, second, new);
+                return self.each(second, |second, new| light::work(s, second, new));
             }
             Scene::Northway => {
-                let new = second != self.stage;
-                self.stage = second;
-                return northway::work(s, second, new);
+                return self.each(second, |second, new| northway::work(s, second, new));
             }
             Scene::Fog => {
-                let new = second != self.stage;
-                self.stage = second;
-                return fog::work(s, second, new);
+                return self.each(second, |second, new| fog::work(s, second, new));
             }
             Scene::Errands => {
-                let new = second != self.stage;
-                self.stage = second;
-                return errands::work(s, second, new);
+                return self.each(second, |second, new| errands::work(s, second, new));
             }
             Scene::Sun(way) => {
-                let new = second != self.stage;
-                self.stage = second;
-                return sun::work(s, way, second, new);
+                return self.each(second, |second, new| sun::work(s, way, second, new));
             }
             Scene::Flood(held) => {
-                let new = second != self.stage;
-                self.stage = second;
-                return flood::work(s, held, second, new);
+                return self.each(second, |second, new| flood::work(s, held, second, new));
             }
             Scene::Stone => {
-                let new = second != self.stage;
-                self.stage = second;
-                return stone::work(s, second, new);
+                return self.each(second, |second, new| stone::work(s, second, new));
             }
             Scene::Wagon => {
-                let new = second != self.stage;
-                self.stage = second;
-                return lastrail::build(s, second, new);
+                return self.each(second, |second, new| lastrail::build(s, second, new));
             }
             Scene::Craft(cruise) => return self.cruise(s, now, cruise),
             Scene::Train(trip) => return self.travel_by_train(s, now, trip),
