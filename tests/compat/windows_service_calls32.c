@@ -56,7 +56,7 @@ void entry(void) {
     CHECK(11, GetLogicalProcessorInformationEx(0xffff, info, &size));
     while (at < size) {
         const u32 *row = (const u32 *)(info + at);
-        CHECK(12, row[1] == (row[0] == 4 ? 76 : 44));
+        CHECK(12, row[1] == (row[0] == 4 ? 76 : row[0] == 2 ? 52 : 44));
         cores += row[0] == 0;
         if (row[0] == 4) CHECK(13, info[at + 33] == cores && *(const u32 *)(info + at + 72));
         at += row[1];

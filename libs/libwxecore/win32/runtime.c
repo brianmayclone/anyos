@@ -2437,6 +2437,7 @@ int WIN(GetProcessAffinityMask, 12) GetProcessAffinityMask(u32 process, u32 *all
     return 1;
 }
 
+#include "../processor_caches.h"
 // Mirror WXE's single virtual package and node on i386. The processor
 // mask is a DWORD here, so the union starts at byte 8 rather than 16.
 typedef struct {
@@ -2457,8 +2458,10 @@ GetLogicalProcessorInformation(ProcessorRecord32 *out, u32 *length) {
         SetLastError(31);
         return 0;
     }
+    ProcessorCache caches[CACHE_LIMIT];
+    const u32 kinds = processor_caches(caches);
     u32 capacity = *length;
-    *length = (info[5] + 2) * sizeof(*out);
+    *length = (info[5] + 2 + cache_rows(caches, kinds, info[5])) * sizeof(*out);
     if (capacity < *length || !out) {
         SetLastError(capacity < *length ? 122 : 87);
         return 0;
@@ -2466,7 +2469,13 @@ GetLogicalProcessorInformation(ProcessorRecord32 *out, u32 *length) {
     for (u32 bits = info[4]; bits; bits &= bits - 1)
         *out++ = (ProcessorRecord32){.mask = bits & -bits};
     *out++ = (ProcessorRecord32){.mask = info[4], .relation = 1};
-    *out = (ProcessorRecord32){.mask = info[4], .relation = 3};
+    *out++ = (ProcessorRecord32){.mask = info[4], .relation = 3};
+    for (u32 i = 0; i < kinds; ++i)
+        for (uintptr_t rest = info[4]; rest;) {
+            const CacheDescriptor *is = &caches[i].is;
+            *out++ = (ProcessorRecord32){.mask = next_processors(&rest, cache_width(caches + i, info[5])), .relation = 2,
+                                         .data = {is->level | is->ways << 8 | (u32)is->line << 16 | (uint64_t)is->size << 32, is->kind}};
+        }
     return 1;
 }
 

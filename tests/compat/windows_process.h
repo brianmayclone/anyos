@@ -320,10 +320,10 @@ static void test_process(void) {
         ExitProcess(184);
 
     int (*topology)(void *, unsigned *) = GetProcAddress(kernel, "GetLogicalProcessorInformation");
-    struct { uintptr_t mask; unsigned relation, pad; uint64_t data[2]; } rows[66];
+    static struct { uintptr_t mask; unsigned relation, pad; uint64_t data[2]; } rows[66 + 8 * 64];
     unsigned bytes = 0;
     if (!topology || topology(NULL, &bytes) || GetLastError() != 122 ||
-        bytes != ((unsigned)info[4] + 2) * sizeof(rows[0]) || bytes > sizeof rows)
+        bytes < ((unsigned)info[4] + 2) * sizeof(rows[0]) || bytes % sizeof(rows[0]) || bytes > sizeof rows)
         ExitProcess(184);
     unsigned short_size = bytes - 1;
     rows[0].mask = 0;
@@ -331,7 +331,7 @@ static void test_process(void) {
         rows[0].mask || !topology(rows, &bytes) || bytes != short_size)
         ExitProcess(184);
     uintptr_t cores = 0;
-    unsigned count = bytes / sizeof(rows[0]) - 2;
+    unsigned count = (unsigned)info[4], caches = bytes / sizeof(rows[0]) - count - 2; // see windows_caches.c
     for (unsigned i = 0; i < count; ++i) {
         if (rows[i].relation || !rows[i].mask || (cores & rows[i].mask))
             ExitProcess(184);
@@ -343,10 +343,10 @@ static void test_process(void) {
 
     int (*extended)(unsigned, void *, unsigned *) =
         GetProcAddress(kernel, "GetLogicalProcessorInformationEx");
-    static uint64_t ext[66 * 6 + 10];
+    static uint64_t ext[66 * 6 + 8 * 64 * 7 + 10];
     unsigned total = 0;
     if (!extended || extended(0xffff, NULL, &total) || GetLastError() != 122 ||
-        total != (count + 2) * 48 + 80 || total > sizeof ext)
+        total != (count + 2) * 48 + caches * 56 + 80 || total > sizeof ext)
         ExitProcess(2415);
     unsigned capacity = total - 1;
     ext[0] = UINT64_MAX;
@@ -360,13 +360,16 @@ static void test_process(void) {
             row[3] >> 48 != 1 || row[4] != rows[i].mask || row[5])
             ExitProcess(2417);
     }
-    const uint64_t *group = ext + 6 * (count + 2);
+    const uint64_t *group = ext + 6 * (count + 2) + 7 * caches;
     if (group[0] != ((80ull << 32) | 4) || group[1] != 0x10001 ||
         (group[4] & 0xffff) != count * 257 || group[9] != active)
         ExitProcess(2418);
     for (unsigned filter = 0; filter <= 4; ++filter) {
         capacity = sizeof ext;
-        if (filter == 2) {
+        if (filter == 2 && caches) {
+            if (!extended(filter, ext, &capacity) || (unsigned)ext[0] != 2 || capacity != caches * 56)
+                ExitProcess(2419);
+        } else if (filter == 2) {
             if (extended(filter, ext, &capacity) || GetLastError() != 50)
                 ExitProcess(2419);
         } else if (!extended(filter, ext, &capacity) || (unsigned)ext[0] != filter ||

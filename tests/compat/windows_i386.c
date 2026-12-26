@@ -1845,11 +1845,11 @@ static int profile_test(void) {
     uint16_t counted[] = {'A', 0, 0xdc, 'Z'};
     if (!lower_buffer || lower_buffer(counted, 3) != 3 || counted[0] != 'a' || counted[1] ||
         counted[2] != 0xfc || counted[3] != 'Z' || lower_buffer(counted, 0)) return 0;
-    struct { u32 mask, relation; uint64_t data[2]; } rows[34];
+    static struct { u32 mask, relation; uint64_t data[2]; } rows[34 + 8 * 32]; // caches follow, see windows_caches.c
     u32 bytes = 0, cores = 0;
     if (GetLogicalProcessorInformation(rows, 0) || GetLastError() != 87 ||
         GetLogicalProcessorInformation(0, &bytes) || GetLastError() != 122 ||
-        bytes != (info[5] + 2) * 24 || bytes > sizeof rows ||
+        bytes < (info[5] + 2) * 24 || bytes % 24 || bytes > sizeof rows ||
         !GetLogicalProcessorInformation(rows, &bytes))
         return 0;
     for (u32 i = 0; i < info[5]; ++i) {

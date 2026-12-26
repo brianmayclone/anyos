@@ -31,6 +31,7 @@ static void close_process(uintptr_t process) { (void)process; }
 #define refuse reject
 #define NAMES_API(name, bytes) EXPORT
 #include "process_names.h"
+#include "processor_caches.h"
 
 IMPORT uintptr_t WxeCpuAffinity(unsigned, uintptr_t, uintptr_t);
 typedef struct {
@@ -73,8 +74,10 @@ EXPORT int GetLogicalProcessorInformation(LogicalProcessor *out, unsigned *lengt
     GetSystemInfo(&info);
     if (!info.mask || !info.count || info.count > 64)
         return reject(31);
+    ProcessorCache caches[CACHE_LIMIT];
+    const unsigned kinds = processor_caches(caches);
     unsigned capacity = *length;
-    *length = (info.count + 2) * sizeof(*out);
+    *length = (info.count + 2 + cache_rows(caches, kinds, info.count)) * sizeof(*out);
     if (capacity < *length)
         return reject(122);
     if (!out)
@@ -82,7 +85,13 @@ EXPORT int GetLogicalProcessorInformation(LogicalProcessor *out, unsigned *lengt
     for (uintptr_t bits = info.mask; bits; bits &= bits - 1)
         *out++ = (LogicalProcessor){.mask = bits & -bits}; // RelationProcessorCore
     *out++ = (LogicalProcessor){.mask = info.mask, .relationship = 1}; // NUMA node 0
-    *out = (LogicalProcessor){.mask = info.mask, .relationship = 3}; // Package
+    *out++ = (LogicalProcessor){.mask = info.mask, .relationship = 3}; // Package
+    for (unsigned i = 0; i < kinds; ++i)
+        for (uintptr_t rest = info.mask; rest;) {
+            const CacheDescriptor *is = &caches[i].is;
+            *out++ = (LogicalProcessor){.mask = next_processors(&rest, cache_width(caches + i, info.count)), .relationship = 2,
+                                        .data = {is->level | is->ways << 8 | (uint32_t)is->line << 16 | (uint64_t)is->size << 32, is->kind}};
+        }
     return 1;
 }
 
@@ -102,6 +111,15 @@ typedef struct {
     uint8_t maximum_cpus, active_cpus, padding[38];
     uintptr_t mask;
 } GroupEx;
+typedef struct {
+    unsigned relationship, size;
+    CacheDescriptor is;
+    uint8_t reserved[18];
+    uint16_t groups;
+    uintptr_t mask;
+    uint16_t group, more[3];
+} CacheEx;
+_Static_assert(sizeof(CacheEx) == 56 && offsetof(CacheEx, groups) == 38 && offsetof(CacheEx, mask) == 40, "cache ABI");
 _Static_assert(sizeof(ProcessorEx) == 48 && offsetof(ProcessorEx, mask) == 32, "processor ABI");
 _Static_assert(sizeof(GroupEx) == 80 && offsetof(GroupEx, mask) == 72, "group ABI");
 
@@ -109,9 +127,10 @@ EXPORT int GetLogicalProcessorInformationEx(unsigned relation, void *buffer, uns
     enum { Core = 0, Numa = 1, Cache = 2, Package = 3, Group = 4, All = 0xffff };
     if (!length || (relation > Group && relation != All))
         return reject(87);
-    // No cache sharing or size data is available from the guest HAL.
-    if (relation == Cache)
-        return reject(50);
+    ProcessorCache caches[CACHE_LIMIT];
+    const unsigned kinds = relation == Cache || relation == All ? processor_caches(caches) : 0;
+    if (relation == Cache && !kinds)
+        return reject(50); // the processor does not tell
     SystemInfo info = {0};
     GetSystemInfo(&info);
     unsigned count = 0;
@@ -120,8 +139,9 @@ EXPORT int GetLogicalProcessorInformationEx(unsigned relation, void *buffer, uns
     if (!count || count != info.count)
         return reject(31);
     unsigned capacity = *length;
-    unsigned rows = relation == All ? count + 2 : relation == Core ? count : relation == Group ? 0 : 1;
-    *length = rows * sizeof(ProcessorEx) + (relation == All || relation == Group ? sizeof(GroupEx) : 0);
+    unsigned rows = relation == All ? count + 2 : relation == Core ? count : relation == Group || relation == Cache ? 0 : 1;
+    *length = rows * sizeof(ProcessorEx) + cache_rows(caches, kinds, count) * sizeof(CacheEx) +
+              (relation == All || relation == Group ? sizeof(GroupEx) : 0);
     if (capacity < *length)
         return reject(122);
     if (!buffer)
@@ -134,8 +154,13 @@ EXPORT int GetLogicalProcessorInformationEx(unsigned relation, void *buffer, uns
         *out++ = (ProcessorEx){Numa, sizeof(ProcessorEx), {0}, 1, info.mask, 0, {0}};
     if (relation == All || relation == Package)
         *out++ = (ProcessorEx){Package, sizeof(ProcessorEx), {0}, 1, info.mask, 0, {0}};
+    CacheEx *cache = (CacheEx *)out;
+    for (unsigned i = 0; i < kinds; ++i)
+        for (uintptr_t rest = info.mask; rest;)
+            *cache++ = (CacheEx){Cache, sizeof *cache, caches[i].is, {0}, 1,
+                                 next_processors(&rest, cache_width(caches + i, count)), 0, {0}};
     if (relation == All || relation == Group)
-        *(GroupEx *)out = (GroupEx){Group, sizeof(GroupEx), 1, 1, {0}, count, count, {0}, info.mask};
+        *(GroupEx *)cache = (GroupEx){Group, sizeof(GroupEx), 1, 1, {0}, count, count, {0}, info.mask};
     return 1;
 }
 

@@ -259,6 +259,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/registry_shell.h");
     println!("cargo:rerun-if-changed=win32/process_names32.h");
     println!("cargo:rerun-if-changed=process_names.h");
+    println!("cargo:rerun-if-changed=processor_caches.h");
     println!("cargo:rerun-if-changed=win32/nt_object.h");
     println!("cargo:rerun-if-changed=win32/device_notify.h");
     println!("cargo:rerun-if-changed=win32/raw_input.h");

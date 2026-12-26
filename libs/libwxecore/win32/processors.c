@@ -3,6 +3,9 @@
 // for while they start. Shared by PE32 and PE32+.
 #include "dispatcher.h"
 #ifdef _M_IX86
+#include "../processor_caches.h"
+#endif
+#ifdef _M_IX86
 #define API __stdcall
 #else
 #define API
@@ -55,17 +58,28 @@ typedef struct {
     uint8_t reserved[20], maximum_cpus, active_cpus, padding[38];
     u32 mask;
 } GroupEx;
+typedef struct {
+    u32 relationship, size;
+    CacheDescriptor is;
+    uint8_t reserved[18];
+    u16 groups;
+    u32 mask;
+    u16 group, more[3];
+} CacheEx;
+_Static_assert(sizeof(CacheEx) == 52 && offsetof(CacheEx, groups) == 38 && offsetof(CacheEx, mask) == 40, "cache ABI");
 _Static_assert(sizeof(ProcessorEx) == 44 && offsetof(ProcessorEx, mask) == 32, "processor ABI");
 _Static_assert(sizeof(GroupEx) == 76 && offsetof(GroupEx, mask) == 72, "group ABI");
 int WIN(GetLogicalProcessorInformationEx, 12) GetLogicalProcessorInformationEx(u32 relation, void *buffer, u32 *length) {
     enum { CORE = 0, NUMA = 1, CACHE = 2, PACKAGE = 3, GROUP = 4, ALL = 0xffff };
     uintptr_t allowed, active;
     if (!length || (relation > GROUP && relation != ALL)) return fail(87);
-    if (relation == CACHE) return fail(50); // no sizes are known
+    ProcessorCache caches[CACHE_LIMIT];
+    const unsigned kinds = relation == CACHE || relation == ALL ? processor_caches(caches) : 0;
+    if (relation == CACHE && !kinds) return fail(50); // the processor does not tell
     if (!GetProcessAffinityMask(UINTPTR_MAX, &allowed, &active)) return 0;
     const u32 count = (u32)__builtin_popcount(active), room = *length;
-    const u32 rows = relation == ALL ? count + 2 : relation == CORE ? count : relation != GROUP;
-    *length = rows * sizeof(ProcessorEx) + (relation == ALL || relation == GROUP ? sizeof(GroupEx) : 0);
+    const u32 rows = relation == ALL ? count + 2 : relation == CORE ? count : relation != GROUP && relation != CACHE;
+    *length = rows * sizeof(ProcessorEx) + cache_rows(caches, kinds, count) * sizeof(CacheEx) + (relation == ALL || relation == GROUP ? sizeof(GroupEx) : 0);
     if (room < *length) return fail(122);
     if (!buffer) return fail(87);
     ProcessorEx *out = buffer;
@@ -74,8 +88,13 @@ int WIN(GetLogicalProcessorInformationEx, 12) GetLogicalProcessorInformationEx(u
             *out++ = (ProcessorEx){CORE, sizeof *out, {0}, 1, bits & -bits, 0, {0}};
     if (relation == ALL || relation == NUMA) *out++ = (ProcessorEx){NUMA, sizeof *out, {0}, 1, active, 0, {0}};
     if (relation == ALL || relation == PACKAGE) *out++ = (ProcessorEx){PACKAGE, sizeof *out, {0}, 1, active, 0, {0}};
+    CacheEx *cache = (CacheEx *)out;
+    for (u32 i = 0; i < kinds; ++i)
+        for (uintptr_t rest = active; rest;)
+            *cache++ = (CacheEx){CACHE, sizeof *cache, caches[i].is, {0}, 1,
+                                 next_processors(&rest, cache_width(caches + i, count)), 0, {0}};
     if (relation == ALL || relation == GROUP)
-        *(GroupEx *)out = (GroupEx){GROUP, sizeof(GroupEx), 1, 1, {0}, count, count, {0}, active};
+        *(GroupEx *)cache = (GroupEx){GROUP, sizeof(GroupEx), 1, 1, {0}, count, count, {0}, active};
     return 1;
 }
 #endif
