@@ -69,6 +69,7 @@ count, memory, display adapter and host graphics backend with your results.
 
 - [Compatibility](../tests/compat/README.md) covers guest setup and application checks.
 - [Linux desktop apps](../tests/compat/linux_gui.md) cover input, windows and rendering.
+- [Forger campaign](forger-kampagne.md): plan of the story, its decisions and the reckoned playing time (German).
 - [Graphics](../tests/graphics/README.md) includes [Forger](../tests/graphics/forger.md), [VirGL](../tests/graphics/virgl.md) and [compute](../tests/graphics/compute.md).
 - [x86-64 regression checks](revision-x86_64.md) cover the kernel, desktop and graphics.
 - [Browser tests](../tests/browser/README.md) cover Surf and the web engine.

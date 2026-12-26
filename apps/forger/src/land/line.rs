@@ -280,6 +280,11 @@ pub struct Bed {
 }
 
 impl Bed {
+    /// Highest block below the rails.
+    pub fn top(&self) -> i32 {
+        self.y
+    }
+
     /// Cut into the ground or fill it up.
     pub(super) fn shape(&self, c: &mut Column) {
         let far = self.beside.abs();

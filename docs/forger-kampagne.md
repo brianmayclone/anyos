@@ -1,0 +1,219 @@
+# Forger: Plan der Kampagne „Das letzte Gleis“
+
+Stand: Entwurf, noch nicht im Spiel. Dieses Dokument legt Geschichte, Aufgaben,
+Entscheidungen und Spielzeit fest, bevor gebaut wird.
+
+## Worum es geht
+
+Du kommst mit dem letzten Zug nach Eikdal. Hinter dir endet die Strecke: Die Trasse,
+die Tunnel und die Brücken stehen noch, aber jemand hat die Schienen aufgenommen.
+Die Lok steht kalt im Bahnhof, die Dörfer sind voneinander abgeschnitten, und nachts
+brennen nur Laternen. Du verbindest das Land wieder: erst mit Schienen, dann mit
+Waren, dann mit Strom. Am Ende steht ein Tokamak, der Städte versorgt.
+
+Dahinter liegt eine Frage: **Wer hat die Schienen genommen, und warum?** Im Norden
+betrieb eine Gesellschaft ein Werk, dessen Reaktor schmolz. Die Dörfer nahmen danach
+selbst die Gleise auf, damit niemand mehr aus dem Norden kommt. Dort blieben Menschen
+zurück. Mara weiß es, Kasper verdient daran, die anderen schweigen.
+
+## Personen
+
+| Person | Rolle | Will |
+|---|---|---|
+| Mara | Vorsteherin von Eikdal | Ruhe. Sie gab damals den Befehl, die Gleise aufzunehmen. |
+| Jorin | Lokführer ohne Strecke | Wieder fahren. Sein Bruder blieb im Norden. |
+| Kasper | Händler | Die Bahn besitzen. Er hat die Schienen verkauft. |
+| Runa | Leiterin des Labors | Wissen. Sie arbeitete früher im Werk. |
+| Levin | Sprecher des Nordens | Anerkennung für die Zurückgelassenen. Er kappt anfangs die Leitungen. |
+
+## Entscheidungen
+
+Jede Entscheidung ändert, was danach zu tun ist. Keine ist die richtige.
+
+| Nr. | Frage | Weg A | Weg B | Weg C | Spätere Folge |
+|---|---|---|---|---|---|
+| 1 | Die letzten Kohlen | Dorf heizen: Vertrauen, Lok friert ein und braucht Ersatzteile | Lok retten: früher fahren, ein Haus steht im Frühling leer | – | Wer in Kapitel 7 am Damm hilft |
+| 2 | Woher die Schienen kommen | Zurückfordern: billig, zwei Dörfer grollen | Abkaufen: teuer, Kasper wird mächtig | Selbst schmieden: viel Arbeit, unabhängig | Preise und Kaspers Einfluss |
+| 3 | Wem die Bahn gehört | Allen: Dörfer bauen mit, wenig Gewinn | Kasper: viel Material, er bestimmt die Fahrten | Dir: freie Hand, niemand hilft ungefragt | Wer Strecken pflegt und baut |
+| 4 | Womit der erste Strom entsteht | Wasserräder: sauber, bei Hochwasser gefährdet | Kohle: stark, braucht ständig Züge | – | Was die Flut in Kapitel 7 zerstört |
+| 5 | Wo die Nordbahn verläuft | Durch den Berg: kurz, lange Tunnel | An der Küste: Brücken, dem Sturm ausgesetzt | – | Fahrzeit und Sturmschäden |
+| 6 | Die Wahrheit über die Gleise | Allen sagen: Mara tritt ab, der Norden kommt dazu | Nur dem Rat: Ruhe, Levin misstraut dir | Schweigen: Mara schuldet dir etwas, später bricht es auf | Wer im letzten Kapitel mitbaut |
+| 7 | Kernkraft | Eigener Reaktor: viel Leistung, eigenes Risiko | Altes Werk sichern: Norden wird bewohnbar | Ganz ohne: mehr Kohle und Wasser | Woher der Anschub für den Ring kommt |
+| 8 | Die Nacht am Damm | Das Werk halten: Strom bleibt | Die untere Stadt halten: Menschen bleiben | – | Was nach der Flut aufzubauen ist |
+| 9 | Wem der Strom gehört | Allen, ohne Preis | Einer Gesellschaft mit festen Preisen | Dir | Das Ende |
+
+### Vier Enden
+
+- **Das offene Land:** Strom für alle, Wahrheit gesagt. Norden und Süden feiern im selben Bahnhof.
+- **Die Gesellschaft:** Alles läuft pünktlich, und Kasper stellt die Rechnungen.
+- **Der Turm am See:** Der Strom gehört dir. Die Städte leuchten, aber niemand kommt dich besuchen.
+- **Das geteilte Land:** Die Wahrheit kam zu spät. Der Süden leuchtet, der Norden bleibt dunkel. Nach dem Ende lässt sich das noch heilen.
+
+Das Ende ergibt sich aus den Entscheidungen 3, 6 und 9 und dem Vertrauen der Dörfer.
+Nach jedem Ende geht das Spiel weiter.
+
+## Spielzeit, ehrlich gerechnet
+
+```
+Hauptgeschichte 125 h gerechnet + 65 h geschätzt = 189 h
+Nebenaufgaben   29 h gerechnet + 46 h geschätzt = 75 h
+Zusammen        154 h gerechnet + 111 h geschätzt = 264 h
+Davon Bahnfahrt 747 km = 21 h
+Vorsichtig, Schätzungen halbiert: 209 h, nur Hauptgeschichte 157 h
+```
+
+- **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
+  mit den Spielregeln, wie viele Sekunden Arbeit ein Stück kostet, zum Beispiel
+  0,8 s für eine Schiene, 1,3 s für einen Ziegel und 165 s für ein Ringgefäß. Hinzu
+  kommen 1,2 s je gesetztem Block sowie Wege zu Fuß und mit der Bahn.
+- **Geschätzt** heißt: Suchen, Kämpfen, Nachdenken und Umsehen. Das ist nicht gemessen.
+- Wartezeiten auf Kolben, Maschinen und Beton sind **nicht** mitgezählt.
+- Gezählt ist immer nur ein Weg je Entscheidung. Ein zweiter Durchgang bringt Neues.
+- Die Hauptgeschichte allein liegt unter 200 Stunden. Die 200 Stunden gelten mit Nebenaufgaben.
+- Mehrere Spieler oder gut angelernte Helfer sind schneller fertig. Wie viel, ist nicht gemessen.
+- Bisher hat niemand die Kampagne gespielt. Nach Kapitel 1 und 2 wird die Rechnung mit
+  echten Spielzeiten verglichen und dieses Dokument berichtigt.
+
+Nachrechnen: `python3 tools/forger-campaign/hours.py`
+
+## Damit es nicht nach Arbeit schmeckt
+
+- Von Hand baut man jedes Teil nur, solange es neu ist. Danach hilft eine Maschine:
+  Der Gleisbauwagen verlegt Schienen, Förderbänder füllen Wagen, Helfer bauen Häuser.
+- Jede lange Bauaufgabe ändert sichtbar die Welt: Rauch aus Schornsteinen, Licht
+  in Fenstern, Züge auf der Strecke.
+- Nach höchstens zwei Bauaufgaben folgt etwas anderes: Suche, Sturm, Streit oder Reise.
+- Nichts läuft gegen die Uhr, außer Sturmnacht und Damm.
+
+## Kapitel und Aufgaben
+
+### Kapitel 1: Endstation (9 h)
+
+| Aufgabe | Was zu tun ist | gerechnet | geschätzt |
+|---|---|---:|---:|
+| Der letzte Zug | Ankommen, Werkzeug, Unterstand, erste Nacht | 0.3 h | 1.2 h |
+| Eine Lok ohne Gleise | Mit Mara die stehende Lok untersuchen, Kessel flicken | 0.5 h | 0.7 h |
+| Holz und Brot | Das Dorf durch den Winter bringen: Brennholz, Essen, drei Dächer | 1.4 h | 1.0 h |
+| Unter Tage | Eigene Mine auf 45 m Tiefe, abgestützt, mit Leitern und Licht | 1.1 h | 1.5 h |
+| Entscheidung 1 | Die letzten Kohlen: Dorf heizen oder die Lok retten | 0.5 h | 0.5 h |
+
+### Kapitel 2: Stille Gleise (20 h)
+
+| Aufgabe | Was zu tun ist | gerechnet | geschätzt |
+|---|---|---:|---:|
+| Spuren im Gras | Der Trasse zu Fuß nach Osten folgen, zwei Dörfer finden | 0.8 h | 1.5 h |
+| Entscheidung 2 | Alte Schienen zurückfordern, abkaufen oder neue schmieden | 1.4 h | 1.0 h |
+| Die ersten drei Kilometer | Gleis bis ins zweite Dorf, von Hand | 2.0 h | 0.5 h |
+| Der gebrochene Viadukt | Zwei Bögen und ein verschütteter Tunnel | 1.8 h | 1.0 h |
+| Der Gleisbauwagen | Wagen bauen, der Schienen selbst verlegt; braucht Dampf und Räder | 0.5 h | 1.0 h |
+| Bis zur Mühle | Gleis zu zwei weiteren Dörfern | 3.5 h | 0.6 h |
+| Fahrplan | Zwei Bahnhöfe, Verladerampen, Wasser und Kohle an der Strecke | 3.7 h | 1.0 h |
+
+### Kapitel 3: Was ein Dorf wert ist (20 h)
+
+| Aufgabe | Was zu tun ist | gerechnet | geschätzt |
+|---|---|---:|---:|
+| Ware gegen Ware | Acht Fuhren zwischen fünf Dörfern, jede mit Umladen | 3.0 h | 1.6 h |
+| Das zerstrittene Dorf | Zwei Dörfer ohne Wasser: Wehr, Graben und Mauer bauen | 2.1 h | 1.0 h |
+| Entscheidung 3 | Wem gehört die Bahn: allen, dem Händler Kasper, dir allein | 1.3 h | 1.0 h |
+| Neue Häuser | Acht Häuser für Rückkehrer, Felder und Weiden | 2.9 h | 1.2 h |
+| Runas Labor | Alle dreizehn Stoffe herstellen, Seife und Salz für fünf Dörfer | 1.5 h | 1.5 h |
+| Sturmnacht | Ein Unwetter kündigt sich an: abstützen, danach aufbauen | 1.6 h | 1.0 h |
+
+### Kapitel 4: Das erste Licht (19 h)
+
+| Aufgabe | Was zu tun ist | gerechnet | geschätzt |
+|---|---|---:|---:|
+| Strom für die Schmiede | Wasserrad, Generator, Schalter und Gatter | 0.8 h | 1.0 h |
+| Entscheidung 4 | Viele Wasserräder am Fluss oder ein Kohlekraftwerk | 3.0 h | 1.5 h |
+| Fünf Dörfer am Netz | Masten entlang der Bahn, fünf Anschlüsse | 4.9 h | 1.0 h |
+| Wer hat das Licht genommen? | Jemand kappt nachts Leitungen: Spuren, Wachen, Verfolgung | 1.4 h | 2.5 h |
+| Förderband und Aufzug | Die Mine des Bergmanns mechanisieren | 1.7 h | 1.2 h |
+
+### Kapitel 5: Die Nordbahn (38 h)
+
+| Aufgabe | Was zu tun ist | gerechnet | geschätzt |
+|---|---|---:|---:|
+| Die alte Karte | Fünf Orte aus Truhenkarten finden, Türme und Tempel | 2.0 h | 4.0 h |
+| Vermessung | Beide Trassen ablaufen, Pfähle setzen | 1.4 h | 1.0 h |
+| Entscheidung 5 | Durch den Berg oder an der Küste entlang: eigene Strecke, 6 km | 15.6 h | 3.0 h |
+| Zwei Bahnhöfe im Norden | Bahnhof, Lager, Lokschuppen | 3.0 h | 1.0 h |
+| Das Werk im Nebel | Die Ruine der Gesellschaft: Schutzanzug, Zähler, Tagebücher | 0.7 h | 3.0 h |
+| Entscheidung 6 | Die Wahrheit über die Gleise: allen sagen, nur dem Rat, niemandem | 1.9 h | 1.5 h |
+
+### Kapitel 6: Der glühende Stein (23 h)
+
+| Aufgabe | Was zu tun ist | gerechnet | geschätzt |
+|---|---|---:|---:|
+| Tief unten | Mine auf 60 m, Leuchtgestein für zwei Kerne, Blei fehlt: Beton | 2.5 h | 2.0 h |
+| Beton | Kalkofen, Tongrube, Mischplatz am Fluss | 1.0 h | 1.0 h |
+| Entscheidung 7 | Eigener Reaktor, alten Standort sichern oder ganz ohne Kernkraft | 3.2 h | 3.0 h |
+| Zehn Dörfer | Netz nach Norden, fünf weitere Anschlüsse | 4.6 h | 1.0 h |
+| Das Leck | Der alte Kern verseucht den Fluss: Graben, Beton, Leitung für Trinkwasser | 3.0 h | 1.5 h |
+
+### Kapitel 7: Hochwasser (23 h)
+
+| Aufgabe | Was zu tun ist | gerechnet | geschätzt |
+|---|---|---:|---:|
+| Der lange Regen | Dämme für drei Dörfer, Sandsäcke, Vorräte in die Höhe | 2.6 h | 1.5 h |
+| Entscheidung 8 | Die Nacht am Damm: das Werk halten oder die untere Stadt | 0.6 h | 1.5 h |
+| Nach der Flut | Zwölf Häuser, drei Brücken, zwei Kilometer Gleis | 7.3 h | 1.5 h |
+| Vom Dorf zur Stadt | Zwei Dörfer bekommen zusammen 30 Häuser; Bewohner bauen mit, du lieferst | 5.9 h | 2.0 h |
+
+### Kapitel 8: Eine Sonne im Ring (38 h)
+
+| Aufgabe | Was zu tun ist | gerechnet | geschätzt |
+|---|---|---:|---:|
+| Alles, was man wissen kann | Magnete, Kälte, Plasma, schweres Wasser, Fusion | 5.3 h | 2.0 h |
+| Der Ringplatz | Platz am See, 625 Felder Beton, Graben und Halle | 6.1 h | 1.5 h |
+| Sechzehn Gefäße | Gefäße, Spulen, Kühler, Heizer, Pumpen, Turbinen, Herz | 5.5 h | 1.5 h |
+| Anschub | 27 Generatoren und Kohle für den Start, Zug um Zug | 2.6 h | 0.8 h |
+| Entscheidung 9 | Zünden, und wem der Strom gehört | 2.2 h | 2.5 h |
+| Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring | 5.8 h | 2.0 h |
+
+### Nebenaufgaben (75 h)
+
+| Aufgabe | Was zu tun ist | gerechnet | geschätzt |
+|---|---|---:|---:|
+| Die Tagebücher des Werks | Zwölf Blätter in Truhen, Türmen und Gruften | 2.6 h | 5.0 h |
+| Der Hof am Hang | Hof mit Tieren aufbauen, Zucht über drei Jahreszeiten | 1.4 h | 3.5 h |
+| Jorins Schiff | Segelschiff bauen, Küste erkunden, Fracht über den See | 1.4 h | 4.0 h |
+| Der große Fisch | Köder, Wetter, Tiefe: fünf Rekordfänge | 0.0 h | 3.0 h |
+| Die Wölfe des Nordens | Spuren lesen, Herden schützen, jagen oder umsiedeln | 1.3 h | 3.0 h |
+| Unter dem See | Taucheranzug, versunkener Zug, Ladung heben | 0.7 h | 3.5 h |
+| Die Glaserin | Buntglas für die Kapelle, vier Fenster nach Vorlage | 0.7 h | 1.5 h |
+| Der letzte Lokführer | Zweite Lok bergen, reparieren, Rennen gegen die Zeit | 1.4 h | 2.0 h |
+| Die Ruinen des Tempels | Drei Tempel, Mechanik aus Gattern und Schaltern | 1.4 h | 4.0 h |
+| Feuerwehr | Löschteiche, Schneisen, ein Waldbrand | 1.2 h | 1.8 h |
+| Ein Helfer mit Ehrgeiz | Einem Helfer ein Haus, dann eine Straße beibringen | 2.0 h | 2.0 h |
+| Das Observatorium | Auf dem höchsten Gipfel bauen, Material hinaufbringen | 2.2 h | 2.0 h |
+| Die Kinder von Eikdal | Schule, Bücherregale, Lampen, fünf kleine Aufträge | 1.1 h | 1.5 h |
+| Die verlorene Mine | Eingestürzten Stollen sichern, Eingeschlossene finden | 1.3 h | 2.5 h |
+| Salz und Seife | Runas Hausbesuche in zehn Dörfern | 2.4 h | 1.5 h |
+| Der Wegweiser | Eigene Nebenbahn zu einem Weiler deiner Wahl, 3 km | 4.3 h | 1.5 h |
+| Kaspers Schulden | Schmuggel oder Anzeige, zwei Enden | 1.9 h | 2.0 h |
+| Das Museum der Maschinen | Jede Maschine einmal gebaut und angeschlossen | 1.6 h | 1.5 h |
+
+## Was dafür gebaut werden muss
+
+| Baustein | Vorhanden | Fehlt |
+|---|---|---|
+| Land der Kampagne | Trassen, Tunnel, Viadukte, Dörfer, Türme, Tempel | Neue Landnummer: Trasse **ohne Schienen**, ein Dorf an jedem nahen Halt, Werk im Norden. In den heutigen Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
+| Geschichte | 23 einfache Aufgaben | Kapitel, Haupt- und Nebenaufgaben, Entscheidungen, Merker, Vertrauen je Dorf |
+| Gespräche | Handel, Gerüchte, Groll | Feste Personen, Antworten zur Auswahl, Tagebuch |
+| Bahn | Schienen, Lok, Wagen, Fahrt | Gleisbauwagen, Lücken in Brücken und Tunneln |
+| Strom | Netz mit Grenzen, Dorfanschluss, Reaktor, Tokamak | Städte mit größerem Bedarf |
+| Dörfer | Bewohner, Berufe, Märkte, Reparatur | Wachsen durch geliefertes Material |
+| Ereignisse | Sturm, steigende Flüsse, Schnee | Geplanter Sturm und Flut zu einem Kapitel |
+| Speichern und Netz | Welten, Mehrspieler | Stand der Geschichte in beiden, für alle Spieler gemeinsam |
+
+Alte Welten bleiben, wie sie sind. Die Kampagne ist eine eigene Wahl beim Anlegen einer Welt.
+
+## Reihenfolge
+
+1. Kern der Geschichte mit eigenen Tests: Aufgaben, Entscheidungen, Vertrauen, Speichern.
+2. Land ohne Schienen mit festen Orten und Personen.
+3. Gespräche mit Antworten, Tagebuch und Auswahl im Menü.
+4. Kapitel 1 und 2 mit Gleisbauwagen, dann in anyOS spielen und Zeiten vergleichen.
+5. Kapitel 3 und 4, danach 5 und 6, zuletzt 7 und 8 mit den Enden.
+6. Nebenaufgaben jeweils mit dem Kapitel, in dem sie beginnen.

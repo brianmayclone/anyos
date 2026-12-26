@@ -545,3 +545,39 @@ fn light(s: &mut Sim, heart: Cell) -> f32 {
     println!("burns after {} minutes with {} kW", seconds / 60.0, u.out.power);
     seconds
 }
+
+/// Real sizes for the plan of the campaign: lines, viaducts and houses.
+#[test]
+fn sizes_of_the_land() {
+    let mut w = World::with_land(SEED, 3);
+    let first = (0..60).flat_map(|x| (-60..60).map(move |z| (x * 96, z * 96))).find_map(|(x, z)| w.village(x, z).filter(|v| v.station)).unwrap();
+    let mut at = first.pos;
+    let mut sum = [0usize; 3];
+    let mut far = 0;
+    for _ in 0..12 {
+        let next = w.lines.neighbours(at)[0];
+        for x in (at[0]..next[0]).step_by(1) {
+            let z = (at[2].min(next[2]) - 400..=at[2].max(next[2]) + 400).step_by(1).find(|z| w.lines.rail([x, w.lines.bed(x, *z).map_or(0, |b| b.top() + 1), *z]).is_some());
+            if let Some(z) = z {
+                sum[w.lines.way([x, 0, z]) as usize] += 1;
+            }
+        }
+        far += next[0] - at[0];
+        println!("{} m to the next village", next[0] - at[0]);
+        at = next;
+    }
+    println!("twelve ways, {far} m: ground, tunnel, bridge {sum:?}");
+    // Blocks of a village, and of a viaduct.
+    let [x, y, z] = first.pos;
+    w.ensure_chunks_around(x, z, 3);
+    let mut bill: BTreeMap<Id, u32> = BTreeMap::new();
+    for (dx, dz) in (-26..=26).flat_map(|a| (-26..=26).map(move |b| (a, b))) {
+        for h in 1..=14 {
+            let id = item(w.get_block(x + dx, y + h, z + dz));
+            if ![AIR, LEAVES, NEEDLES, GRASS, DIRT].contains(&id) && !is_plant(id) {
+                *bill.entry(id).or_default() += 1;
+            }
+        }
+    }
+    println!("{} houses: {}", land::houses(&first).count(), bill.iter().map(|(id, n)| format!("{n} {}", name(*id))).collect::<Vec<_>>().join(", "));
+}
