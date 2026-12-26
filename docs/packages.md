@@ -57,6 +57,11 @@ A publisher can have several lines, so a new key works beside the old one.
 an entry in the list. Users are asked for all other rights when they open the
 application, as usual.
 
+`scripts/package_keys.sh FOLDER...` makes the keys of the anyOS project once: two
+root keys, the key for its packages and the first list. The secret part is saved
+only in encrypted form, in every folder that is named. Only the two public files
+belong into the repository.
+
 ## Installing
 
 1. The whole package is read and checked: signature, publisher, processor,
