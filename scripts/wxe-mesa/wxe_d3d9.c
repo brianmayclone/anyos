@@ -47,7 +47,12 @@ static void target_close(void *drawable, HDC dc)
    if (dc)
       ReleaseDC(((struct target *)drawable)->window, dc);
 }
-void wxe_output_wait(void); // wxe_pipe.h
+// wxe_pipe.h
+void wxe_output_wait(void);
+extern struct wxe_pipe_figures {
+   int64_t full, reply;
+   uint64_t sent, received;
+} wxe_pipe_figures;
 
 struct present {
    ID3DPresentVtbl *vtbl;
@@ -65,7 +70,7 @@ struct present {
    // Optional statistics
    DWORD since;
    unsigned frames;
-   LONGLONG shown; // ticks spent in the output
+   LONGLONG shown, held; // ticks spent in the output and waiting for the refresh
 };
 static struct present *from(ID3DPresent *p) { return (struct present *)p; }
 
@@ -351,9 +356,11 @@ HRESULT wxe_present(ID3DPresent *base, struct pipe_screen *screen, struct pipe_c
       cover(p);
    struct target *target = &p->target[p->turn++ & 1];
    *target = (struct target){window, dst ? dst->left : 0, dst ? dst->top : 0};
+   LARGE_INTEGER before, start, end, hz;
+   QueryPerformanceCounter(&before);
    pace(p);
-   LARGE_INTEGER start, end, hz;
    QueryPerformanceCounter(&start);
+   p->held += start.QuadPart - before.QuadPart;
    screen->flush_frontbuffer(screen, pipe, (struct pipe_resource *)buffer, 0, 0, target, 0, NULL);
    QueryPerformanceCounter(&end);
    p->shown += end.QuadPart - start.QuadPart;
@@ -365,16 +372,29 @@ HRESULT wxe_present(ID3DPresent *base, struct pipe_screen *screen, struct pipe_c
       DWORD now = GetTickCount(), elapsed = now - p->since;
       p->frames++;
       if (elapsed >= 2000) {
-         char line[64];
+         // Per frame: "output" hands the picture over, "full" and "reply"
+         // wait for the renderer to take commands and to answer, "refresh"
+         // waits for the screen. The rest of the frame is the program and
+         // the translation of its calls. "output" can contain "full" and "reply".
+         static struct wxe_pipe_figures last;
+         struct wxe_pipe_figures f = wxe_pipe_figures;
+         char line[200];
          QueryPerformanceFrequency(&hz);
-         snprintf(line, sizeof line, "d3d9: %u.%u fps, output %u us, interval %u\n",
+         double us = 1000000.0 / hz.QuadPart / p->frames;
+         snprintf(line, sizeof line,
+                  "d3d9: %u.%u fps, output %u us, interval %u, full %u us, reply %u us, refresh %u us, "
+                  "sent %u KB, received %u KB\n",
                   (unsigned)(p->frames * 1000 / elapsed), (unsigned)(p->frames * 10000 / elapsed % 10),
-                  (unsigned)(p->shown * 1000000 / hz.QuadPart / p->frames), p->interval);
+                  (unsigned)(p->shown * us), p->interval, (unsigned)((f.full - last.full) * us),
+                  (unsigned)((f.reply - last.reply) * us), (unsigned)(p->held * us),
+                  (unsigned)((f.sent - last.sent) / 1024 / p->frames),
+                  (unsigned)((f.received - last.received) / 1024 / p->frames));
+         last = f;
          if (p->since)
             OutputDebugStringA(line);
          p->since = now;
          p->frames = 0;
-         p->shown = 0;
+         p->shown = p->held = 0;
       }
    }
    return D3D_OK;

@@ -19,12 +19,31 @@ static bool wxe_pipe_open(void)
    return pipe_state && __atomic_load_n(&pipe_state->status, __ATOMIC_ACQUIRE) == 2;
 }
 
+// Presentation reads its pixels on a second thread while the renderer
+// already sends the next frame. At most one frame is under way. Replies
+// arrive in request order, so every other reader waits for that frame.
+static struct {
+   HANDLE start, idle;
+   DWORD thread;
+   void (*show)(void *);
+   void *frame;
+} output;
+
+// Figures of the thread that renders, for WXE_D3D9_STATS: ticks it stood
+// still for the renderer, and what it sent and read back.
+struct wxe_pipe_figures {
+   int64_t full, reply;
+   uint64_t sent, received;
+} wxe_pipe_figures;
+
 static int xfer(bool sending, void *buf, int size)
 {
    struct ring *r = sending ? &pipe_state->send : &pipe_state->recv;
    unsigned done = 0;
    DWORD stalled = 0;
    unsigned spins = 0;
+   LARGE_INTEGER from = {0}, to;
+   bool counted = !output.thread || output.thread != GetCurrentThreadId();
    if (size < 0)
       return -1;
    while (done < (unsigned)size) {
@@ -37,6 +56,8 @@ static int xfer(bool sending, void *buf, int size)
       n = MIN2(n, sizeof(r->bytes) - pos);
       n = MIN2(n, size - done);
       if (!n) {
+         if (counted && !from.QuadPart)
+            QueryPerformanceCounter(&from);
          // The producer often publishes the next chunk on a second CPU
          // while this thread reads the previous one. Bound the short
          // handoff spin, then yield and enforce the usual stall timeout.
@@ -55,6 +76,11 @@ static int xfer(bool sending, void *buf, int size)
       }
       stalled = 0;
       spins = 0;
+      if (from.QuadPart) {
+         QueryPerformanceCounter(&to);
+         *(sending ? &wxe_pipe_figures.full : &wxe_pipe_figures.reply) += to.QuadPart - from.QuadPart;
+         from.QuadPart = 0;
+      }
       if (sending) {
          memcpy(&r->bytes[pos], (char *)buf + done, n);
          __atomic_store_n(&r->head, h + n, __ATOMIC_RELEASE);
@@ -67,6 +93,8 @@ static int xfer(bool sending, void *buf, int size)
       }
       done += n;
    }
+   if (counted)
+      *(sending ? &wxe_pipe_figures.sent : &wxe_pipe_figures.received) += size;
    return size;
 }
 static int virgl_block_write(int fd, void *buf, int size) { return xfer(true, buf, size); }
@@ -74,15 +102,6 @@ static int virgl_block_write(int fd, void *buf, int size) { return xfer(true, bu
 void wxe_output_wait(void);
 void wxe_output_start(void (*show)(void *), void *frame);
 
-// Presentation reads its pixels on a second thread while the renderer
-// already sends the next frame. At most one frame is under way. Replies
-// arrive in request order, so every other reader waits for that frame.
-static struct {
-   HANDLE start, idle;
-   DWORD thread;
-   void (*show)(void *);
-   void *frame;
-} output;
 
 static DWORD WINAPI output_main(void *arg)
 {
