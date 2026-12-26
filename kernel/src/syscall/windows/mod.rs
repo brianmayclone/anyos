@@ -61,6 +61,7 @@ mod toolhelp;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use threads::{register_module, register_plugin, register_plugin32, ThreadModule, NORMAL_PRIORITY};
 pub(crate) mod registry;
+mod registry_watch;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod appv;
 mod resources;
@@ -448,6 +449,7 @@ pub(crate) fn window_news(op: u32, seen: u32, ms: u32) -> u32 {
 pub fn cleanup_process(pd: u64) {
     rpc::cleanup(pd);
     activation::cleanup(pd);
+    registry_watch::cleanup(pd);
     #[cfg(target_arch = "x86_64")]
     {
         services::cleanup(pd);
@@ -1256,6 +1258,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         waits::WAKE_WORD => return waits::wake_word(a1, a2 as u32),
         waits::WAIT_NEWS => return waits::wait_news(a1 as u32, a2 as u32, a3, a4 as u32),
         waits::TELL => return waits::tell(a1 as u32),
+        registry_watch::REGISTRY_WATCH => return registry_watch::dispatch(a1 as u32, a2, a3 as u32),
         handles::DUPLICATE => return handles::duplicate(regs, a1, a2, a3, a4),
         handles::QUEUE_CONDITION..=handles::WAKE_ALL => return handles::condition(nr, a1, a2 as u32),
         handles::FLS_ALLOC..=handles::FLS_EXIT => return handles::fls(nr, a1, a2),
@@ -1441,6 +1444,7 @@ fn nt_terminate_thread(thread_handle: u64, exit_status: u64) -> u32 {
         #[cfg(target_arch = "x86_64")]
         {
             ui::finish_thread();
+            registry_watch::finish_thread();
             threads::finish(exit_status as u32);
         }
         crate::syscall::handlers::sys_exit(exit_status as u32);

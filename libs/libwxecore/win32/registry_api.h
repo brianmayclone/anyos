@@ -267,7 +267,6 @@ long API(RegEnumKeyExW, 32)
     return 0;
 }
 
-#ifndef _M_IX86
 long API(RegNotifyChangeKeyValue, 20)
     RegNotifyChangeKeyValue(Handle h, int subtree, unsigned filter, Handle event, int async) {
     // Closing a handle ends its notifications. Those of a predefined key stay.
@@ -287,4 +286,3 @@ long API(RegNotifyChangeKeyValue, 20)
                                         (uint8_t)(async != 0));
     return status == NT_PENDING ? 0 : key_error(status);
 }
-#endif

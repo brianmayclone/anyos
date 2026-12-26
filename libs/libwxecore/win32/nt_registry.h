@@ -460,7 +460,6 @@ unsigned NT_API(NtSetInformationKey, 16) NtSetInformationKey(Handle h, unsigned 
     return key_status(tag_key(h, tags));
 }
 
-#ifndef _M_IX86
 unsigned NT_API(NtNotifyChangeMultipleKeys, 48)
     NtNotifyChangeMultipleKeys(Handle h, unsigned count, const NtKeyAttributes *others, Handle event, void *apc,
                                void *context, uintptr_t io[2], unsigned filter, uint8_t subtree, void *data,
@@ -470,15 +469,15 @@ unsigned NT_API(NtNotifyChangeMultipleKeys, 48)
     if (count || others || apc || data || bytes) return NT_UNSUPPORTED;
     if (!handle_slot(h)) return NT_BAD_HANDLE;
     long err = watch_key(h, subtree, filter, event, async);
-    if (io) io[0] = err ? key_status(err) : NT_PENDING;
-    return err ? key_status(err) : NT_PENDING;
+    unsigned status = err ? key_status(err) : async ? NT_PENDING : 0;
+    if (io) io[0] = status;
+    return status;
 }
 unsigned NT_API(NtNotifyChangeKey, 40)
     NtNotifyChangeKey(Handle h, Handle event, void *apc, void *context, uintptr_t io[2], unsigned filter,
                       uint8_t subtree, void *data, unsigned bytes, uint8_t async) {
     return NtNotifyChangeMultipleKeys(h, 0, NULL, event, apc, context, io, filter, subtree, data, bytes, async);
 }
-#endif
 
 #ifndef _M_IX86
 void wxe_check_handle(Handle); // dispatcher.c

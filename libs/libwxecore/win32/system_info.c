@@ -96,13 +96,6 @@ int WIN(AllocateLocallyUniqueId, 4) AllocateLocallyUniqueId(u32 *out) {
     out[1] = DWORD(teb() + 0x20); // Distinguish processes.
     return 1;
 }
-u32 WIN(RegNotifyChangeKeyValue, 20) RegNotifyChangeKeyValue(u32 key, int tree, u32 filter, u32 event, int async) {
-    (void)key;
-    (void)tree;
-    (void)filter;
-    // The registry has no change log. A synchronous wait could never end.
-    return async && event ? 0 : NOT_SUPPORTED;
-}
 
 // Setup and configuration manager views without exposed device nodes.
 u32 WIN(SetupDiGetClassDevsW, 16) SetupDiGetClassDevsW(const void *class, const u16 *filter, u32 parent, u32 flags) {

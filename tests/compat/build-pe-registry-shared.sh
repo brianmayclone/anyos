@@ -4,7 +4,8 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-kernel32=(ExitProcess:4 GetTickCount:0 CreateEventW:16 WaitForSingleObject:8 GetExitCodeProcess:8 CreateProcessW:40 GetCommandLineW:0)
+kernel32=(ExitProcess:4 GetTickCount:0 CreateEventW:16 WaitForSingleObject:8 GetExitCodeProcess:8 CreateProcessW:40 GetCommandLineW:0
+    CreateThread:24 CloseHandle:4)
 advapi32=(RegCreateKeyExW:36 RegSetValueExW:24 RegQueryValueExW:24 RegNotifyChangeKeyValue:20 RegFlushKey:4
     RegDeleteTreeW:8 RegCloseKey:4)
 build() {

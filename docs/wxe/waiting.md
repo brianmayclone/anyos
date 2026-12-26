@@ -71,6 +71,22 @@ The receivers of a local RPC server and its callers (`win32/rpc.c`) work the
 same way. `tests/compat/windows_rpc_wake.c` measures how soon they notice a
 call, the end of a server in the middle of a call and the end of the listener.
 
+## Changes in the registry
+
+Each program reads and writes the files of the registry itself. After a change
+it tells the kernel with service `0x0335`, and the kernel signals the events of
+all programs that watch this key (`registry_watch.rs`, `registry_notify.h`).
+
+| Operation | Arguments | |
+|---|---|---|
+| 1 | key, event, path, filter, subtree | watch for one change |
+| 2 | path, kind of change | a key or value was made, changed or removed |
+| 3 | key | the key is closed, its watches end with a signal |
+
+The end of the thread that asked ends a watch too, unless the program wants it
+to go on. Only changes of names (1) and of values (4) are noticed. A filter with
+nothing but attributes or security is refused.
+
 A window belongs to a native program, the window host (`bin/wxeui`). Both share
 the memory of the window. The kernel tells the host after each command and
 picture, the host tells the owner after each answer and event. For this it has

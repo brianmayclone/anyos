@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // One process changes a registry value while another one reads it. The reader
-// must always see a whole value: one type, one size, one text.
+// must always see a whole value: one type, one size, one text. The first one
+// also hears of changes that another program makes, and of its own.
 // usage: windows_registry_shared.exe OTHER.exe   Exit code 0 if all is right.
 #include <stdint.h>
 #define API(type) __declspec(dllimport) type __stdcall
@@ -11,6 +12,8 @@ API(long) RegSetValueExW(uintptr_t, const W *, U, U, const void *, U);
 API(long) RegQueryValueExW(uintptr_t, const W *, U *, U *, void *, U *);
 API(long) RegNotifyChangeKeyValue(uintptr_t, int, U, uintptr_t, int);
 API(long) RegFlushKey(uintptr_t);
+API(uintptr_t) CreateThread(void *, size_t, U(__stdcall *)(void *), void *, U, U *);
+API(int) CloseHandle(uintptr_t);
 API(long) RegDeleteTreeW(uintptr_t, const W *);
 API(long) RegCloseKey(uintptr_t);
 API(U) GetTickCount(void);
@@ -48,38 +51,97 @@ static void reader(uintptr_t h) {
     ExitProcess(0);
 }
 
-void mainCRTStartup(void) {
-    uintptr_t h;
-    CHECK(!RegCreateKeyExW(user, folder, 0, 0, 0, 0xf003f, 0, &h, 0));
-    W *p = GetCommandLineW(), *last = p;
-    for (; *p; ++p) if (*p == ' ' && p[1] && p[1] != ' ') last = p + 1;
-    if (last[0] == 'r' && !last[1]) reader(h);
-
-    CHECK(!put(h, 0));
-#ifdef _WIN64 // Watchers of 32-bit programs are never told, see #2349.
+// What the other program does while the first one listens, in this order.
+enum { SAME_KEY, NEW_KEY, BELOW, BELOW_UNHEARD, REMOVED, STEPS };
+static void change(uintptr_t h, U step) {
+    uintptr_t inner;
+    if (step == SAME_KEY) CHECK(!put(h, 1));
+    if (step == REMOVED) CHECK(!RegDeleteTreeW(h, L"Inner"));
+    if (step == SAME_KEY || step == REMOVED) return;
+    CHECK(!RegCreateKeyExW(h, L"Inner", 0, 0, 0, 0xf003f, 0, &inner, 0));
+    if (step != NEW_KEY) CHECK(!put(inner, step == BELOW ? 0 : 1));
+    RegCloseKey(inner);
+}
+static uintptr_t start(const W *program, W order, uintptr_t *thread) {
+    static W line[300];
+    static struct { U size; W *a, *b, *c; U d[8]; W e, f; unsigned char *g; uintptr_t std[3]; } startup;
+    struct { uintptr_t process, thread; U ids[2]; } child;
+    startup.size = sizeof startup;
+    U n = 0;
+    for (; program[n] && n < 290; ++n) line[n] = program[n];
+    line[n] = ' ', line[n + 1] = order, line[n + 2] = 0;
+    CHECK(CreateProcessW(0, line, 0, 0, 0, 0, 0, 0, &startup, &child));
+    *thread = child.thread;
+    return child.process;
+}
+static uintptr_t shared_event;
+static U __stdcall listen(void *key) { // and end without having heard anything
+    return (U)RegNotifyChangeKeyValue((uintptr_t)key, 0, 4, shared_event, 1);
+}
+static U __stdcall listen_until(void *key) {
+    return (U)RegNotifyChangeKeyValue((uintptr_t)key, 0, 4, 0, 0);
+}
+static void notifications(uintptr_t h, const W *program) {
+    static const struct { U filter; int subtree, heard; } steps[STEPS] = {
+        [SAME_KEY] = {4, 0, 1}, [NEW_KEY] = {1, 0, 1}, [BELOW] = {4, 1, 1}, [BELOW_UNHEARD] = {4, 0, 0}, [REMOVED] = {1, 0, 1}};
+    uintptr_t event = CreateEventW(0, 0, 0, 0), thread, process, other;
     // A watcher hears of a new value, of a changed one and of the same again.
-    uintptr_t event = CreateEventW(0, 0, 0, 0);
     static const unsigned char kinds[] = {1, 1, 2, 3, 0};
     for (U i = 0; i < sizeof kinds; ++i) {
         CHECK(!RegNotifyChangeKeyValue(h, 0, 4, event, 1));
         CHECK(!put(h, kinds[i]));
         CHECK(!WaitForSingleObject(event, 5000));
     }
-#endif
+    CHECK(WaitForSingleObject(event, 0) == 258);
+    CHECK(!put(h, 1) && WaitForSingleObject(event, 50) == 258); // one watch, one change
+    for (U i = 0; i < STEPS; ++i) {
+        CHECK(!RegNotifyChangeKeyValue(h, steps[i].subtree, steps[i].filter, event, 1));
+        process = start(program, (W)('0' + i), &thread);
+        U code = 1;
+        CHECK(!WaitForSingleObject(process, 20000) && GetExitCodeProcess(process, &code) && !code);
+        CHECK(WaitForSingleObject(event, 0) == (steps[i].heard ? 0u : 258u));
+        CloseHandle(process), CloseHandle(thread);
+        if (!steps[i].heard) { // Its own change ends the watch.
+            CHECK(!put(h, 0) && !WaitForSingleObject(event, 5000));
+        }
+    }
+    // Closing the key and the end of the thread end a watch with a signal.
+    CHECK(!RegCreateKeyExW(user, folder, 0, 0, 0, 0xf003f, 0, &other, 0));
+    CHECK(!RegNotifyChangeKeyValue(other, 0, 4, event, 1) && !RegCloseKey(other));
+    CHECK(!WaitForSingleObject(event, 0));
+    shared_event = event;
+    thread = CreateThread(0, 0, listen, (void *)h, 0, 0);
+    CHECK(!WaitForSingleObject(thread, 5000) && !WaitForSingleObject(event, 5000));
+    CloseHandle(thread);
+    // Without an event the call itself waits.
+    thread = CreateThread(0, 0, listen_until, (void *)h, 0, 0);
+    CHECK(WaitForSingleObject(thread, 200) == 258 && !put(h, 2) && !WaitForSingleObject(thread, 5000));
+    CloseHandle(thread);
+    CHECK(RegNotifyChangeKeyValue(h, 0, 4, 0, 1) && RegNotifyChangeKeyValue(h, 0, 0, event, 1) == 87);
+    CloseHandle(event);
+}
+
+void mainCRTStartup(void) {
+    uintptr_t h;
+    CHECK(!RegCreateKeyExW(user, folder, 0, 0, 0, 0xf003f, 0, &h, 0));
+    W *p = GetCommandLineW(), *last = p;
+    for (; *p; ++p) if (*p == ' ' && p[1] && p[1] != ' ') last = p + 1;
+    if (last[0] == 'r' && !last[1]) reader(h);
+    if (last[0] >= '0' && last[0] < '0' + STEPS && !last[1]) {
+        change(h, last[0] - '0');
+        ExitProcess(0);
+    }
+
+    CHECK(!put(h, 0));
+    notifications(h, last);
+    CHECK(!put(h, 0));
     CHECK(!RegFlushKey(h));
 
-    static W line[300];
-    static struct { U size; W *a, *b, *c; U d[8]; W e, f; unsigned char *g; uintptr_t std[3]; } startup;
-    struct { uintptr_t process, thread; U ids[2]; } child;
-    startup.size = sizeof startup;
-    U n = 0;
-    for (; last[n] && n < 290; ++n) line[n] = last[n];
-    line[n] = ' ', line[n + 1] = 'r';
-    CHECK(CreateProcessW(0, line, 0, 0, 0, 0, 0, 0, &startup, &child));
+    uintptr_t thread, process = start(last, 'r', &thread);
     U code = 259;
     // Mostly the same type and size, sometimes another one.
-    for (U i = 0; WaitForSingleObject(child.process, 0) == 258; ++i) CHECK(!put(h, i % 16 < 14 ? i & 1 : i % 16 - 12));
-    CHECK(GetExitCodeProcess(child.process, &code));
+    for (U i = 0; WaitForSingleObject(process, 0) == 258; ++i) CHECK(!put(h, i % 16 < 14 ? i & 1 : i % 16 - 12));
+    CHECK(GetExitCodeProcess(process, &code));
     if (code) ExitProcess(1000 + code);
     RegCloseKey(h);
     CHECK(!RegDeleteTreeW(user, folder));

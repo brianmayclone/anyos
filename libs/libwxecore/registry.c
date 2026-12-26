@@ -224,11 +224,8 @@ static int publish(const Key *key, Handle *out) {
     }
     return 4;
 }
-#ifdef _M_IX86
-#define signal_watches(closed, thread, path, change) ((void)(change))
-#else
-static void signal_watches(Handle, unsigned, const Unit *, unsigned);
-#endif
+static void tell_change(const Unit *, unsigned);
+static void end_watches(Handle);
 #ifndef _M_IX86
 #define TRANSACTION_KEY 0x6100000000ull
 static long transaction_close_key(Handle);
@@ -239,7 +236,7 @@ static void close_cursors(Handle, const Unit *, int);
 // Every change of a key's contents ends the enumerations that list it.
 static void changed(const Unit *path, unsigned change) {
     close_cursors(0, path, 0);
-    signal_watches(0, 0, path, change);
+    tell_change(path, change);
 }
 long API(RegCloseKey, 4) RegCloseKey(Handle h) {
 #ifndef _M_IX86
@@ -268,7 +265,7 @@ static long close_key(Handle h) {
     __atomic_store_n(&slot->id, 0, __ATOMIC_RELEASE);
     __atomic_fetch_sub(&used[(h % HANDLES) / STEP / PAGE_KEYS], 1, __ATOMIC_RELAXED);
     close_cursors(h, NULL, 0);
-    signal_watches(h, 0, NULL, 0);
+    end_watches(h);
     app_count(path, -1);
     return 0;
 }
@@ -895,9 +892,7 @@ static int resolve(Handle h, Key *key, unsigned need) {
     return err;
 }
 
-#ifndef _M_IX86
 #include "registry_notify.h"
-#endif
 
 // WIN32_FIND_DATAW has no pointer-sized fields.
 struct FindData {
