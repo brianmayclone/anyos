@@ -151,6 +151,26 @@ def qwen(guest, path, coder):
           "Instruct Q8_0 CPU and shared GPU")
 
 
+def screen_pages(ram, phys, count):
+    """Physical pages of a screen that did not fit into one piece of memory.
+
+    The kernel keeps them as a list of addresses, which begins with the known
+    first one. Every entry is checked, so nothing else passes for it."""
+    import mmap
+    import os
+    import struct
+    size = os.fstat(ram.fileno()).st_size
+    with mmap.mmap(ram.fileno(), 0, prot=mmap.PROT_READ) as memory:
+        at = memory.find(struct.pack("<Q", phys))
+        while at >= 0:
+            if at % 8 == 0 and at + 8 * count <= size:
+                pages = struct.unpack_from(f"<{count}Q", memory, at)
+                if all(p % 4096 == 0 and 0 < p < size + (1 << 30) for p in pages) and len(set(pages)) == count:
+                    return pages
+            at = memory.find(struct.pack("<Q", phys), at + 1)
+    raise RuntimeError("the pages of the screen were not found in guest memory")
+
+
 def scanout(guest, ram):
     from PIL import Image
     # HMP pmemsave can block the QEMU graphics thread. Sample the guest's
@@ -158,10 +178,21 @@ def scanout(guest, ram):
     import os
     mapped = re.compile(rb"Framebuffer mapped to compositor at [^\r\n]*?"
                         rb"\((\d+)x(\d+), pitch=(\d+), phys=(0x[0-9a-fA-F]+)")
+    scattered = re.compile(rb"VirtIO GPU: display \d+x\d+ resource=\d+ fb=(0x[0-9a-fA-F]+) "
+                           rb"\(\d+ pages, scatter-gather\)")
     position, tail, mode = 0, b"", None
+    # Screens in several pieces by their first address, and the pieces in use.
+    split, pieces = set(), (None, [])
+
+    def offset(phys, size):
+        # The PC machine of QEMU leaves a hole below 4 GiB. Memory above it goes
+        # on in the file where the lower part ends.
+        if phys >= 4 << 30:
+            phys += (3 << 30 if size >= 0xE0000000 else min(size, 0xE0000000)) - (4 << 30)
+        return phys
 
     def framebuffer():
-        nonlocal position, tail, mode
+        nonlocal position, tail, mode, pieces
         # The guest reallocates its framebuffer on mode changes. Consume only
         # appended serial data and retain an incomplete last line across reads.
         with guest.log.open("rb") as log:
@@ -170,19 +201,27 @@ def scanout(guest, ram):
             position = log.tell()
         lines, _, tail = chunk.rpartition(b"\n")
         tail = tail[-512:]
+        split.update(int(match[1], 16) for match in scattered.finditer(lines))
         for match in mapped.finditer(lines):
             w, h, stride = map(int, match.groups()[:3])
             mode = (w, h, stride, int(match[4], 16))
         check(mode, "unknown scanout format")
         w, h, stride, phys = mode
         size = os.fstat(ram.fileno()).st_size
-        # The PC machine of QEMU leaves a hole below 4 GiB. Memory above it goes
-        # on in the file where the lower part ends.
-        if phys >= 4 << 30:
-            phys += (3 << 30 if size >= 0xE0000000 else min(size, 0xE0000000)) - (4 << 30)
-        check(0 < w * 4 <= stride and 0 < stride * h <= 128 << 20
-              and phys + stride * h <= size, "invalid scanout extent")
-        data = os.pread(ram.fileno(), stride * h, phys)
+        check(0 < w * 4 <= stride and 0 < stride * h <= 128 << 20, "invalid scanout extent")
+        if pieces[0] != mode:
+            pages = [phys]
+            if phys in split:
+                pages = screen_pages(ram, phys, -(-stride * h // 4096))
+            runs = []
+            for page in pages:
+                if runs and page == runs[-1][0] + runs[-1][1]:
+                    runs[-1][1] += 4096
+                else:
+                    runs.append([page, 4096 if phys in split else stride * h])
+            pieces = (mode, [(offset(at, size), long) for at, long in runs])
+        check(all(at + long <= size for at, long in pieces[1]), "invalid scanout extent")
+        data = b"".join(os.pread(ram.fileno(), long, at) for at, long in pieces[1])[:stride * h]
         return Image.frombytes("RGB", (w, h), data, "raw", "BGRX", stride, 1)
 
     return framebuffer
