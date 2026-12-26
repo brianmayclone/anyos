@@ -5,9 +5,9 @@
 // and both chains. The time has to lie within every certificate's validity.
 // The root is a built-in one, never a certificate of the file. Files of 2006
 // and earlier carry a countersignature with MD5. It is accepted for the time
-// alone and only up to February 2009. The code and its chain always need SHA-1. SHA-1 lists of revoked certificates are not
-// supported, so only callers that ask for no revocation check may use this
-// profile.
+// alone and only up to February 2009. The code and its chain always need
+// SHA-1. SHA-1 lists of revoked certificates are not supported, so only
+// callers that ask for no revocation check may use this profile.
 #pragma once
 #include "authenticode_root1997.h"
 #include "authenticode_root2001.h"
