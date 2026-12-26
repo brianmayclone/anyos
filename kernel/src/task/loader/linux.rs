@@ -737,6 +737,21 @@ pub(crate) fn spawn_android(
 
 pub(crate) const MXE_HOST: &str = "/System/mxe/bin/mxe-host";
 
+/// The arguments as other processes read them, each with a zero byte at its end.
+fn command_line(argv: &[alloc::string::String]) -> alloc::string::String {
+    const MOST: usize = 32 << 10;
+    let mut line = alloc::string::String::new();
+    for arg in argv {
+        let room = MOST.saturating_sub(line.len() + 1);
+        line.push_str(&arg[..arg.floor_char_boundary(room)]);
+        line.push('\0');
+        if arg.len() > room {
+            break;
+        }
+    }
+    line
+}
+
 /// Arguments and environment of a program in the MXE host.
 struct MacStart {
     argv: Vec<alloc::string::String>,
@@ -1066,8 +1081,8 @@ pub fn exec_current_linux_process(
         .map(|pos| &load_path[pos + 1..])
         .unwrap_or(&load_path);
     crate::task::scheduler::set_thread_name(tid, exec_name);
-    if let Some(arg0) = argv.first() {
-        crate::task::scheduler::set_thread_args(tid, arg0);
+    if !argv.is_empty() {
+        crate::task::scheduler::set_thread_args(tid, &command_line(&argv));
     }
     drop(argv);
     drop(load_path);

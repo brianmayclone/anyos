@@ -111,6 +111,9 @@ pub fn list_threads() -> Vec<ThreadInfo> {
                 let args_len = args.floor_char_boundary(256);
                 let mut args_buf = [0u8; 256];
                 args_buf[..args_len].copy_from_slice(&args.as_bytes()[..args_len]);
+                // Linux programs have a zero byte after each argument.
+                let args_len = args.as_bytes()[..args_len].iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+                args_buf[..args_len].iter_mut().filter(|b| **b == 0).for_each(|b| *b = b' ');
                 buf.push(ThreadSnap {
                     tid: thread.tid,
                     priority: thread.priority,

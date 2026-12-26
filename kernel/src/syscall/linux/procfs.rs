@@ -1232,6 +1232,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
     }
     let is_dir = linux_proc_is_dir(file);
     let is_link = proc_is_link(file);
+    let (uid, gid) = proc_owner(file, pid);
     write_linux_stat(
         stat_ptr,
         PROCFS_DEV,
@@ -1244,8 +1245,8 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
             0
         },
         linux_proc_content_len(file, pid),
-        handlers::sys_getuid(),
-        handlers::sys_getgid(),
+        uid,
+        gid,
         if is_dir {
             0o555
         } else if is_link {
@@ -1309,6 +1310,7 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
     }
     let is_dir = linux_proc_is_dir(file);
     let is_link = proc_is_link(file);
+    let (uid, gid) = proc_owner(file, pid);
     write_linux_statx(
         statx_ptr,
         PROCFS_DEV,
@@ -1321,8 +1323,8 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
             0
         },
         linux_proc_content_len(file, pid),
-        handlers::sys_getuid(),
-        handlers::sys_getgid(),
+        uid,
+        gid,
         if is_dir {
             0o555
         } else if is_link {
@@ -1977,6 +1979,9 @@ fn linux_proc_pid_cmdline(pid: u32) -> Vec<u8> {
             }
         }
     }
+    if let Some(line) = crate::task::scheduler::thread_args(pid).filter(|line| line.contains('\0')) {
+        return line.as_bytes().to_vec();
+    }
     let Some(thread) = proc_thread(pid) else {
         return Vec::new();
     };
@@ -2441,6 +2446,21 @@ fn sanitize_comm(name: &str) -> String {
     name.chars()
         .filter(|ch| *ch != '(' && *ch != ')' && *ch != '\n' && *ch != '\0')
         .collect()
+}
+
+/// The files of a process belong to its user, all others to the caller.
+fn proc_owner(file: u16, pid: u32) -> (u32, u32) {
+    let of_process = matches!(
+        file,
+        LINUX_PROC_PID_DIR | LINUX_PROC_PID_STAT | LINUX_PROC_PID_STATUS | LINUX_PROC_PID_CMDLINE
+            | LINUX_PROC_PID_COMM | LINUX_PROC_PID_STATM | LINUX_PROC_PID_FD_DIR | LINUX_PROC_PID_EXE
+            | LINUX_PROC_PID_CWD | LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_TASK | LINUX_PROC_PID_NS
+            | LINUX_PROC_MAPS | LINUX_PROC_AUXV | OOM_ADJ | fdinfo::DIR
+    );
+    match crate::task::scheduler::thread_owner(pid).filter(|_| of_process) {
+        Some((uid, gid)) => (namespace::shown_owner(uid as u32, true), namespace::shown_owner(gid as u32, false)),
+        None => (handlers::sys_getuid(), handlers::sys_getgid()),
+    }
 }
 
 fn proc_inode(file: u16, pid: u32) -> u64 {

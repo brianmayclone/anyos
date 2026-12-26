@@ -807,6 +807,24 @@ pub fn current_thread_args() -> Option<alloc::sync::Arc<str>> {
     sched.threads[sched.current_idx(get_cpu_id())?].args.clone()
 }
 
+/// The command line of a thread. The arguments of a Linux program end with a
+/// zero byte each once it has replaced another one.
+pub fn thread_args(tid: u32) -> Option<alloc::sync::Arc<str>> {
+    crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    sched.threads[sched.find_idx(tid)?].args.clone()
+}
+
+/// User and group that a thread acts for.
+pub fn thread_owner(tid: u32) -> Option<(u16, u16)> {
+    crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let thread = &sched.threads[sched.find_idx(tid)?];
+    Some((thread.uid, thread.gid))
+}
+
 /// Set the current working directory for a thread. Linux tasks made with
 /// CLONE_FS, such as all threads of a program, have one folder together.
 pub fn set_thread_cwd(tid: u32, cwd: &str) {
