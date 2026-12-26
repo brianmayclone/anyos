@@ -18,6 +18,9 @@ extern void *malloc(size_t);
 extern void free(void *);
 u32 __stdcall GetDpiForSystem(void);
 int __stdcall SetWindowTextW(u32, const u16 *);
+int wxe_elsewhere(uintptr_t); // window_text.c
+#include "owner_requests.h"
+int __stdcall SendMessageW(u32, u32, u32, u32);
 int __stdcall MulDiv(int, int, int);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
@@ -352,9 +355,7 @@ int WIN(SetDlgItemTextW, 12) SetDlgItemTextW(u32 hwnd, int id, const u16 *s) {
     u32 child = GetDlgItem(hwnd, id);
     return child && SetWindowTextW(child, s);
 }
-int WIN(GetWindowTextW, 12) GetWindowTextW(u32 hwnd, u16 *s, int cap) {
-    return cap > 0 ? (int)wxe_call(0x122, hwnd, U(s), cap, 0) : 0;
-}
+int __stdcall GetWindowTextW(u32, u16 *, int); // window_text.c
 u32 WIN(GetDlgItemTextW, 16) GetDlgItemTextW(u32 hwnd, int id, u16 *s, int cap) {
     return GetWindowTextW(GetDlgItem(hwnd, id), s, cap);
 }
@@ -423,6 +424,7 @@ int __stdcall EnableWindow(u32, int);
 int __stdcall IsWindowEnabled(u32);
 int wxe_startup_show(u32 style, int mode);
 int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
+    if (hwnd >= 0x40000000 && wxe_elsewhere(hwnd)) return SendMessageW(hwnd, SHOW_WINDOW, show, 0);
     return wxe_call(0x117, hwnd, wxe_startup_show(GetWindowLongW(hwnd, -16), show), 0, 0);
 }
 u32 WIN(GetFocus, 0) GetFocus(void) { return wxe_call(0x156, 0, 0, 0, 0); }
@@ -498,6 +500,7 @@ u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
     return parent;
 }
 int __stdcall GetWindowRect(u32, void *);
+int __stdcall SetWindowPos(u32, u32, int, int, int, int, u32);
 static int place_window(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
     // A root without a caption that covers the monitor becomes fullscreen.
     // The kernel checks the bounds, this private bit only names candidates.
@@ -507,10 +510,17 @@ static int place_window(u32 hwnd, u32 after, int x, int y, int w, int h, u32 fla
         wxe_dc_resized(hwnd);
     return ok;
 }
+// A request from another thread, see owner_requests.h
+int wxe_place_requested(u32 hwnd, const WindowPos *p) {
+    return p ? SetWindowPos(hwnd, p->after, p->x, p->y, p->w, p->h, p->flags & ~0x4000u) : 0;
+}
 // The program hears of the new place before the call returns. Frameworks
 // keep their own copy of the bounds and base the next change on it.
 int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
     WindowPos p = {hwnd, after, x, y, w, h, flags};
+    // The kernel moves top-level windows for every thread.
+    if ((hwnd >= 0x40000000 || !(flags & 1)) && wxe_elsewhere(hwnd))
+        return SendMessageW(hwnd, PLACE_WINDOW, 0, U(&p));
     DialogProc proc = wxe_own_proc(hwnd);
     if (proc && !(flags & 0x400)) { // SWP_NOSENDCHANGING
         proc(hwnd, 0x46, 0, U(&p));

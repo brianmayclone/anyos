@@ -622,6 +622,23 @@ A process can address the windows of every process of the same user and session
   it goes to that child, not to the hidden window. `SetWindowPos`, `MoveWindow`
   and `ShowWindow` from another thread or process reach the owner as requests.
 
+## Calls from other threads of the same program
+
+Any thread may read and change a window of the program.
+
+- **Read**: the window host keeps place, visibility and the enabled state of
+  every child in the shared memory. The kernel answers `GetWindowRect`,
+  `GetClientRect`, `ClientToScreen`, `ScreenToClient`, `IsWindowVisible` and
+  `IsWindowEnabled` from there and does not ask the host.
+- **Texts**: `SetWindowText` and `GetWindowText` send `WM_SETTEXT`,
+  `WM_GETTEXT` and `WM_GETTEXTLENGTH` to the owner (`win32/window_text.c`).
+- **Change**: `SetWindowPos`, `MoveWindow`, `ShowWindow`, `EnableWindow` and
+  `RedrawWindow` with `RDW_UPDATENOW` run on the thread of the window
+  (`win32/owner_requests.h`). `InvalidateRect` only marks the area and wakes it.
+
+The owner has to look for messages, as on Windows. Check:
+`tests/compat/windows_other_thread.c`.
+
 Not implemented: helper and message-only windows of other processes, handing the active title bar to the containing window
 while an embedded one has the focus, and destroying embedded windows together
 with their container (they are hidden).

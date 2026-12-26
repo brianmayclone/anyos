@@ -328,6 +328,8 @@ static SendBinding *send_binding(uintptr_t h) { return binding(h); }
 // procedures and the edit-stream callback retain their usual dispatch.
 int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t, uintptr_t, int, int, int, int, u32);
 int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
+int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t, const int *, uintptr_t, u32);
+int WIN(EnableWindow, 8) EnableWindow(uintptr_t, int);
 static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
     if (h) {
         enter();
@@ -337,8 +339,13 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
             leave();
             return send_to_owner((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, serial);
         }
-        if (b && (m == PLACE_WINDOW || m == SHOW_WINDOW)) {
+        if (b && m >= PLACE_WINDOW && m <= ENABLE_CONTROL) {
             leave();
+            if (m == ENABLE_CONTROL) return EnableWindow(h, (int)w);
+            if (m == REDRAW_WINDOW) {
+                const RedrawRequest *r = (const RedrawRequest *)l;
+                return r ? RedrawWindow(h, r->rect, r->region, r->flags) : 0;
+            }
             if (m == SHOW_WINDOW) return ShowWindow(h, (int)w);
             const WindowPos64 *p = (const WindowPos64 *)l;
             return p ? SetWindowPos(h, p->after, p->x, p->y, p->w, p->h, p->flags & ~0x4000u) : 0;

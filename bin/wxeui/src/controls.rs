@@ -548,7 +548,7 @@ impl Controls {
     fn publish_geometry(&self, surface: &Surface, hwnd: u32) {
         let affected = self.subtree(hwnd);
         for child in &self.children {
-            if child.kind != CUSTOM_CHILD || !affected[(child.hwnd - self.control_base) as usize] {
+            if !affected[(child.hwnd - self.control_base) as usize] {
                 continue;
             }
             let (x, y) = child.ctrl.get_abs_position();
@@ -968,7 +968,8 @@ impl Controls {
                 layer: None,
                 sprites: None,
                 pushed: false,
-                caption: source,
+                // The text of a window that the program paints itself is not shown.
+                caption: source.or_else(|| (kind == CUSTOM_CHILD).then(|| String::from(text))),
                 keys,
                 group: a & CHILD_GROUP != 0,
                 links,
@@ -997,7 +998,9 @@ impl Controls {
             });
             self.children.last()?.reflow();
             surface.publish_visibility(hwnd, Some(visible));
-            if kind == CUSTOM_CHILD { self.publish_geometry(surface, hwnd); }
+            surface.publish_enabled(hwnd, enabled);
+            if kind == CUSTOM_CHILD { surface.publish_exact(hwnd); }
+            self.publish_geometry(surface, hwnd);
             return Some(hwnd);
         }
         if target == self.parent {
@@ -1217,7 +1220,9 @@ impl Controls {
                     links.set_label_color(child.label_color);
                     links.render(ctrl, target, surface);
                 } else {
-                    if let Some(source) = &mut child.caption {
+                    if child.kind == CUSTOM_CHILD {
+                        child.caption = Some(String::from(text));
+                    } else if let Some(source) = &mut child.caption {
                         *source = String::from(text);
                         let (display, keys, cue) = caption(text, child.caption_style.literal);
                         child.keys = keys;
@@ -1412,6 +1417,7 @@ impl Controls {
                 child.enabled = a != 0;
                 self.labels_changed = true;
                 ctrl.set_enabled(child.enabled);
+                surface.publish_enabled(target, child.enabled);
                 return Some(was_disabled as u32);
             }
             SEND_W if child.kind == BUTTON => match a {
@@ -1541,7 +1547,7 @@ impl Controls {
                     self.publish_geometry(surface, target);
                 } else if child.kind == REBAR && e & 1 == 0 && !child.bands.is_empty() {
                     self.layout_bands(idx, surface);
-                } else if matches!(child.kind, CUSTOM_CHILD | REBAR) && e & 3 != 3 {
+                } else if e & 3 != 3 {
                     self.publish_geometry(surface, target);
                 }
             }

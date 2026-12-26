@@ -170,6 +170,7 @@ int WIN(EnableWindow, 8) EnableWindow(uintptr_t h, int enable) {
     Window64 *b = h ? binding(h) : NULL;
     if (!b || !b->proc) {
         leave();
+        if (wxe_elsewhere(h)) return (int)SendMessageW(h, ENABLE_CONTROL, (uintptr_t)enable, 0);
         return WxeEnableWindow(h, enable);
     }
     int disabled = !!(b->style & 0x08000000);

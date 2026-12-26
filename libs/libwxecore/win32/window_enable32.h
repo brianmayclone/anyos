@@ -31,6 +31,7 @@ int WIN(EnableWindow, 8) EnableWindow(u32 h, int enable) {
     Owner *o = enable_root(h);
     if (!o) {
         leave();
+        if (wxe_elsewhere(h)) return SendMessageW(h, ENABLE_CONTROL, enable, 0);
         return wxe_call(0x147, h, enable, 0, 0);
     }
     int disabled = !!(o->info.style & STYLE_DISABLED);

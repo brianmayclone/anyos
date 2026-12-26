@@ -85,6 +85,7 @@ static void release_queue(void *);
 #endif
 #include "news.h"
 static u32 loop_pause(void); // user_timers.h
+extern int wxe_elsewhere(uintptr_t); // window_text.c
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
         Sleep(0);
@@ -353,6 +354,10 @@ int __stdcall ShowWindow(u32, int);
 typedef int(__stdcall *EnumOwnProc)(uintptr_t, intptr_t);
 int __stdcall EnumWindows(EnumOwnProc, intptr_t);
 #include "sent.h"
+#include "owner_requests.h"
+extern int wxe_place_requested(u32, const void *); // dialog.c
+int __stdcall RedrawWindow(u32, const int *, u32, u32);
+int __stdcall EnableWindow(u32, int);
 
 // Resolve ownership while the window table is locked. The shared send
 // queue checks the serial again before touching the destination window.
@@ -364,6 +369,13 @@ static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, i
     leave();
     if (serial)
         return send_to_owner((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, serial);
+    if (m == PLACE_WINDOW) return wxe_place_requested(h, (const void *)l);
+    if (m == SHOW_WINDOW) return ShowWindow(h, (int)w);
+    if (m == ENABLE_CONTROL) return EnableWindow(h, (int)w);
+    if (m == REDRAW_WINDOW) {
+        const RedrawRequest *r = (const RedrawRequest *)l;
+        return r ? RedrawWindow(h, r->rect, r->region, r->flags) : 0;
+    }
     if (!h || !__atomic_load_n(&hook_count, __ATOMIC_ACQUIRE)) return wxe_local_send(h, m, w, l, wide);
     const struct { uintptr_t l, w; u32 msg; uintptr_t hwnd; } call = {l, w, m, h};
     run_hook(CALL_HOOK, 0, 1, (uintptr_t)&call);
@@ -1774,7 +1786,14 @@ int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t h, const int *rect, uintptr_t r
     enum { INVALIDATE = 1, INTERNALPAINT = 2, ERASE = 4, VALIDATE = 8,
            NOINTERNALPAINT = 16, NOERASE = 32, ALLCHILDREN = 128, UPDATENOW = 256 };
     if (flags & ~0xfffu) return fail(87);
-    if (!h || GetWindowThreadProcessId(h, NULL) != me()) return fail(1400);
+    enter();
+    u32 tid = h ? raw_owner(h) : 0;
+    leave();
+    if (!tid) return fail(1400);
+    if (tid != me() && (flags & UPDATENOW)) {
+        RedrawRequest request = {rect, region, flags};
+        return SendMessageW(h, REDRAW_WINDOW, 0, (uintptr_t)&request) != 0;
+    }
     unsigned n = 1;
     if (region) {
         rect = wxe_region_parts(region, &n);
@@ -1799,7 +1818,7 @@ int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t h, const int *rect, uintptr_t r
             SendMessageW(h, 15, 0, 0);
         }
     } else if (internal && status == 1 && !native_paint(h, 0)) {
-        if (!ensure_queue() || !enqueue(me(), h, 15, 0, 0, 32)) return 0;
+        if (!ensure_queue() || !enqueue(tid, h, 15, 0, 0, 32)) return 0;
     }
     // Registered child classes have independent update regions. Native
     // controls paint as part of the parent surface.
@@ -1807,7 +1826,7 @@ int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t h, const int *rect, uintptr_t r
         for (unsigned i = 0; i < WINDOWS; ++i) {
             enter();
             Window64 *b = &bindings[i];
-            uintptr_t child = b->proc && b->child_of == h && b->tid == me() ? b->h : 0;
+            uintptr_t child = b->proc && b->child_of == h && b->tid == tid ? b->h : 0;
             leave();
             if (child) RedrawWindow(child, NULL, 0, flags);
         }
@@ -1894,6 +1913,12 @@ int WIN(RedrawWindow, 16) RedrawWindow(u32 h, const int *rect, u32 region, u32 f
     enum { INVALIDATE = 1, INTERNALPAINT = 2, ERASE = 4, VALIDATE = 8,
            NOINTERNALPAINT = 16, NOERASE = 32, UPDATENOW = 256 };
     if (flags & ~0xfffu) return fail(87);
+    if (foreign_surface(h)) {
+        if (!region && !(flags & ~(INVALIDATE | ERASE | NOERASE)))
+            return !flags || InvalidateRect(h, rect, (flags & ERASE) && !(flags & NOERASE));
+        RedrawRequest request = {rect, region, flags};
+        return SendMessageW(h, REDRAW_WINDOW, 0, U(&request)) != 0;
+    }
     if (!h || GetWindowThreadProcessId(h, NULL) != me()) return fail(1400);
     if (region) return fail(50); // No PE32 GDI region decomposition yet.
     // Native controls share the PE32 top-level surface. UpdateWindow

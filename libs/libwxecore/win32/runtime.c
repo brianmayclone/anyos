@@ -1866,12 +1866,6 @@ int WIN(MessageBoxIndirectW, 4) MessageBoxIndirectW(const u32 *p) {
 }
 
 
-int WIN(SetWindowTextW, 8) SetWindowTextW(u32 win, const u16 *text) {
-    return wxe_call(0x120, win, U(text), 0, 0);
-}
-int WIN(SetWindowTextA, 8) SetWindowTextA(u32 win, const char *text) {
-    return wxe_call(0x121, win, U(text), 0, 0);
-}
 
 int WIN(SetProcessDPIAware, 0) SetProcessDPIAware(void) { return wxe_call(0x141, 0, 0, 0, 0); }
 int WIN(IsProcessDPIAware, 0) IsProcessDPIAware(void) { return wxe_call(0x143, 0, 0, 0, 0); }

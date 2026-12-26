@@ -148,6 +148,18 @@ fn record_input(pd: u64) {
     }
 }
 
+/// No window has a handle from here on.
+const NO_CONTROLS: u32 = 0x7fff_0000;
+
+/// The top-level window with this handle or with this child, whichever thread
+/// of the program it belongs to.
+fn root_of(pd: u64, handle: u64) -> Option<WindowState> {
+    desktop(pd, |d| d.windows.iter().copied().find(|w| {
+        w.host != 0 && !w.close_sent && w.quit.is_none() && (handle == w.shm as u64
+            || handle.wrapping_sub(w.control_base as u64) < CONTROL_LIMIT as u64)
+    })).flatten().filter(|w| helpers::is_user_range_accessible(w.address, PIXELS as u64))
+}
+
 fn snapshot(pd: u64, target: u64) -> Option<(WindowState, Option<WindowState>, u32, bool, u32)> {
     let owner = scheduler::current_tid();
     desktop(pd, |d| {
@@ -155,6 +167,8 @@ fn snapshot(pd: u64, target: u64) -> Option<(WindowState, Option<WindowState>, u
         let window = roots.clone().find(|w| {
             target == w.shm as u64 || target.wrapping_sub(w.control_base as u64) < CONTROL_LIMIT as u64
         }).or_else(|| roots.next()).copied().unwrap_or(WindowState {
+            // No handle belongs to a thread without windows.
+            control_base: NO_CONTROLS,
             dpi_policy: d.dpi_policy,
             ..WindowState::default()
         });
@@ -759,7 +773,7 @@ fn place_window(surface: &Surface, x: u32, y: u32, flags: u32) {
 }
 
 fn child_bounds(surface: &Surface, target: u32, nr: u32) -> Option<[u32; 4]> {
-    if let Some([x, y, w, h]) = surface.child_rect(target) {
+    if let Some([x, y, w, h]) = surface.child_rect(target).filter(|_| surface.child_exact(target)) {
         if nr == GET_WINDOW_RECT {
             return Some([x, y, w, h]);
         }
@@ -2596,13 +2610,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         _ => regs.r10,
     };
     let Some((mut s, tray, watched, pointers, clipboard)) = snapshot(pd, target) else { return 0 };
-    if matches!(nr, INVALIDATE | VALIDATE_RECT) {
+    if matches!(nr, INVALIDATE | VALIDATE_RECT | UPDATE_REGION) {
         // Any thread of the program may ask for a repaint.
-        let owns = |w: &WindowState| w.host != 0 && (target == w.shm as u64
-            || target.wrapping_sub(w.control_base as u64) < CONTROL_LIMIT as u64);
-        if !owns(&s) {
-            s = desktop(pd, |d| d.windows.iter().copied().find(owns)).flatten().unwrap_or(s);
-        }
+        s = root_of(pd, target).unwrap_or(s);
     }
     if matches!(nr, WINDOW_CURSOR | KEY_STATE) {
         // These calls name no window. The newest one may be a hidden helper
@@ -2656,11 +2666,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             let window = desktop(pd, |d| d.windows.iter().copied().find(|w| {
                 w.shm as u64 == handle && !w.close_sent && w.quit.is_none()
             })).flatten();
-            let child = handle.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64;
-            let target = window.or_else(|| {
-                (child && s.owner == scheduler::current_tid() && !s.close_sent && s.quit.is_none())
-                    .then_some(s)
-            });
+            let child = window.is_none();
+            let target = window.or_else(|| root_of(pd, handle));
             target.and_then(|w| {
                 if w.host == 0 || !helpers::is_user_range_accessible(w.address, PIXELS as u64) {
                     return None;
@@ -2669,7 +2676,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 if !child {
                     return Some(w.own_origin(surface));
                 }
-                let [x, y, ..] = child_bounds(surface, handle as u32, GET_WINDOW_RECT)?;
+                let [x, y, ..] = if w.owner == scheduler::current_tid() {
+                    child_bounds(surface, handle as u32, GET_WINDOW_RECT)?
+                } else {
+                    surface.child_rect(handle as u32)?
+                };
                 let base = w.client_origin(surface);
                 Some(x.wrapping_add(base as u32) as u64
                     | ((y.wrapping_add((base >> 32) as u32) as u64) << 32))
@@ -3025,6 +3036,26 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 }
             }
             _ => {}
+        }
+    }
+    if matches!(nr, IS_VISIBLE | IS_ENABLED | GET_WINDOW_RECT | GET_RECT) && arg >= 0x4000_0000 {
+        // The place of a child is in the shared memory for all threads. Only
+        // the owner may ask the host.
+        if let Some(root) = root_of(pd, arg).filter(|w| w.owner != scheduler::current_tid()) {
+            let surface = unsafe { &*(root.address as *const Surface) };
+            if nr == IS_VISIBLE {
+                return surface.child_visibility(arg as u32).unwrap_or(false) as u64;
+            }
+            if nr == IS_ENABLED {
+                return surface.child_enabled(arg as u32).unwrap_or(false) as u64;
+            }
+            let Some([x, y, w, h]) = surface.child_rect(arg as u32) else { return 0 };
+            if nr == GET_RECT {
+                return copy_rect(regs.rdx, 0, 0, w, h);
+            }
+            let origin = root.client_origin(surface);
+            return copy_rect(regs.rdx, x.wrapping_add(origin as u32),
+                y.wrapping_add((origin >> 32) as u32), w, h);
         }
     }
     if matches!(nr, CREATE_A | CREATE_W) {

@@ -366,6 +366,12 @@ const CAPACITY: u32 = 128;
 
 pub const SYSTEM_COLOR_COUNT: usize = 31;
 
+// State of a child window for all threads of the program
+const CHILD_KNOWN: u8 = 1;
+const CHILD_VISIBLE: u8 = 2;
+const CHILD_DISABLED_NOW: u8 = 4;
+const CHILD_EXACT: u8 = 8;
+
 #[repr(C)]
 pub struct SystemColors {
     /// Zero while uninitialized, one for dark, two for light.
@@ -423,7 +429,7 @@ pub struct Surface {
     pub frame_size: AtomicU32,
     // Zero for an older host or an unused slot. The native host is the
     // only writer, including rebar-driven visibility changes.
-    visibility: [AtomicU8; CONTROL_LIMIT as usize],
+    children: [AtomicU8; CONTROL_LIMIT as usize],
     // Root-relative coordinates. Zero means the host must resolve the
     // geometry again (including on older hosts). Publish all four values
     // as one snapshot so a concurrent resize cannot tear a rectangle.
@@ -748,18 +754,46 @@ impl Surface {
                 rect.store(0, Ordering::Release);
             }
         }
-        if let Some(value) = self.visibility.get(slot) {
-            value.store(visible.map_or(0, |v| 1 + v as u8), Ordering::Release);
+        match visible {
+            Some(visible) => self.change_child(hwnd, CHILD_KNOWN | if visible { CHILD_VISIBLE } else { 0 }, CHILD_VISIBLE),
+            None => self.change_child(hwnd, 0, u8::MAX),
         }
     }
 
-    pub fn child_visibility(&self, hwnd: u32) -> Option<bool> {
+    pub fn publish_enabled(&self, hwnd: u32, enabled: bool) {
+        self.change_child(hwnd, if enabled { 0 } else { CHILD_DISABLED_NOW }, CHILD_DISABLED_NOW);
+    }
+
+    /// The place of this child only changes by order of the program, so its
+    /// published rectangle is exact. Controls with a layout of their own ask.
+    pub fn publish_exact(&self, hwnd: u32) {
+        self.change_child(hwnd, CHILD_EXACT, 0);
+    }
+
+    // Only the host writes.
+    fn change_child(&self, hwnd: u32, set: u8, clear: u8) {
         let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
-        match self.visibility.get(slot)?.load(Ordering::Acquire) {
-            1 => Some(false),
-            2 => Some(true),
-            _ => None,
+        if let Some(value) = self.children.get(slot) {
+            value.store(value.load(Ordering::Relaxed) & !clear | set, Ordering::Release);
         }
+    }
+
+    fn child_flag(&self, hwnd: u32, flag: u8) -> Option<bool> {
+        let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
+        let value = self.children.get(slot)?.load(Ordering::Acquire);
+        (value & CHILD_KNOWN != 0).then_some(value & flag != 0)
+    }
+
+    pub fn child_enabled(&self, hwnd: u32) -> Option<bool> {
+        self.child_flag(hwnd, CHILD_DISABLED_NOW).map(|disabled| !disabled)
+    }
+
+    pub fn child_exact(&self, hwnd: u32) -> bool {
+        self.child_flag(hwnd, CHILD_EXACT) == Some(true)
+    }
+
+    pub fn child_visibility(&self, hwnd: u32) -> Option<bool> {
+        self.child_flag(hwnd, CHILD_VISIBLE)
     }
 
     /// Changes with every event for the program.

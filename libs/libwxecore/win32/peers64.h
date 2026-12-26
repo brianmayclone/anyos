@@ -20,7 +20,7 @@ _Static_assert(sizeof(PeerMail) == 56, "peers.rs Header");
 enum { PEER_QUERY, PEER_SEND, PEER_TAKE, PEER_REPLY, PEER_RESULT, PEER_CANCEL, PEER_EMBED, PEER_CONTAINER, PEER_LENT };
 enum { PEER_POSTED = 1, PEER_NOTIFY = 2, PEER_DATA_LIMIT = 4 << 20 };
 // Requests to the thread that owns a window. Programs cannot send these.
-enum { PLACE_WINDOW = 0x7fff0001, SHOW_WINDOW };
+#include "owner_requests.h"
 typedef struct {
     uintptr_t hwnd, after;
     int x, y, w, h;
@@ -170,7 +170,9 @@ static int peer_dispatch(void) {
     u32 *depth = peer_depth();
     if (depth) ++*depth;
     mail.result = 0;
-    if (IsWindow(mail.h) && (mail.msg != 0x0d || reply))
+    // The other requests to an owner point into the memory of this program.
+    int own = mail.msg >= REDRAW_WINDOW && mail.msg <= ENABLE_CONTROL;
+    if (IsWindow(mail.h) && !own && (mail.msg != 0x0d || reply))
         mail.result = control_message(mail.h, mail.msg, mail.w, l, (int)mail.wide);
     if (depth) --*depth;
     if (!(mail.flags & PEER_NOTIFY)) {
