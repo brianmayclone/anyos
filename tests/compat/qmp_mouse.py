@@ -1,10 +1,13 @@
 """Issue absolute pointer events on the 1024x768 compatibility desktop."""
 from contextlib import contextmanager
 import json
+import os
 import socket
 import time
 
 from run import check
+
+SCREEN = tuple(map(int, os.environ.get("GUEST_SCREEN", "1024x768").split("x")))
 
 
 @contextmanager
@@ -36,7 +39,7 @@ def pointer(guest, qmp_path, delay=.13):
                     else:
                         events = [{"type": "abs", "data": {"axis": axis,
                                   "value": round((v + .5) * 32767 / size)}}
-                                  for axis, v, size in zip("xy", point, (1024, 768))]
+                                  for axis, v, size in zip("xy", point, SCREEN)]
                     cmd("input-send-event", events=events)
                     time.sleep(max(delay, guest.delay * 1.25))
 

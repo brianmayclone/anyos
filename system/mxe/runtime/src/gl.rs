@@ -59,6 +59,10 @@ pub unsafe extern "C" fn create(core: c_int, share: *mut c_void) -> *mut c_void 
     #[cfg(mxe_gl)]
     {
         mesa::name_functions();
+        if crate::debug() {
+            // Mesa then says which calls it refuses.
+            std::env::set_var("MESA_DEBUG", "incomplete_tex,incomplete_fbo");
+        }
         // Mesa keeps to these if they are not set by the user.
         const BGRA: c_int = 1;
         let mut attributes = vec![0x22, BGRA, 0x30, 24, 0x31, 8];

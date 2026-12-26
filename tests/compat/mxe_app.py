@@ -5,7 +5,7 @@
   allow NAME (the recording for which anyOS asks, with --microphone)
   live FILE SECONDS (steps that are added to this file while the guest runs, up to the line "end" or until none came for so long;
     FILE.done holds the number of the finished ones)
-Coordinates are pixels of the 1024x768 screen.
+Coordinates are pixels of the screen, 1024x768 without GUEST_SCREEN.
 
 Without --host, --command and --root the guest uses what its image contains, and
 without --app and --run nothing is started, so the steps can go the way of a user:

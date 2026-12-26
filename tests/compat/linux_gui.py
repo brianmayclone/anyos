@@ -126,6 +126,10 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
     with tempfile.TemporaryDirectory(dir="/dev/shm" if gpu else None) as work, socket.socket(socket.AF_UNIX) as sock:
         monitor = str(Path(work) / "monitor")
         graphics = ["-display", "none", "-vga", "std"]
+        # A larger screen, like 1600x900. Most tests click on places of one with 1024x768.
+        if size := os.environ.get("GUEST_SCREEN"):
+            across, down = map(int, size.split("x"))
+            graphics = ["-display", "none", "-vga", "none", "-device", f"virtio-vga,xres={across},yres={down}"]
         if gpu:
             sys.path.insert(0, str(HERE.parent))
             from graphics.shared_gpu import adapters, resolve
