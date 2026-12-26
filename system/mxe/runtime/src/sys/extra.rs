@@ -108,8 +108,24 @@ pub unsafe extern "C" fn backtrace(out: *mut usize, most: c_int) -> c_int {
     }
     n
 }
+/// One call of a chain: the address, the image and the function in it.
+fn line(i: usize, address: usize) -> String {
+    let place = crate::dyld::describe(address).unwrap_or_else(|| "???".into());
+    format!("{i:<4}{address:#018x} {place}")
+}
+/// Tells with MXE_DEBUG who gives up. A program may catch the signal and end without a word.
+pub unsafe extern "C" fn abort() -> ! {
+    if crate::debug() {
+        let mut chain = [0; 40];
+        let count = backtrace(chain.as_mut_ptr(), chain.len() as c_int);
+        for (i, &address) in chain[..count as usize].iter().enumerate() {
+            eprintln!("mxe: abort: {}", line(i, address));
+        }
+    }
+    libc::abort()
+}
 pub unsafe extern "C" fn backtrace_symbols(chain: *const usize, count: c_int) -> *mut *mut c_char {
-    let lines: Vec<String> = (0..count.max(0) as usize).map(|i| format!("{i:<4}{:#018x}", *chain.add(i))).collect();
+    let lines: Vec<String> = (0..count.max(0) as usize).map(|i| line(i, *chain.add(i))).collect();
     let table = lines.len() * 8;
     let all = super::zones::malloc(table + lines.iter().map(|l| l.len() + 1).sum::<usize>() + 1) as *mut u8;
     if all.is_null() {

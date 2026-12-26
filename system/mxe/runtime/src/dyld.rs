@@ -529,7 +529,7 @@ extern "C" fn missing(name: *const c_char) -> usize {
         }
     }
     if !tolerant {
-        unsafe { libc::abort() }
+        unsafe { crate::sys::extra::abort() }
     }
     0
 }
