@@ -64,6 +64,9 @@ fn tell(stream: &LxeStream, kind: i32, value: i32) {
 
 /// Run the services until they end by themselves.
 fn keep(only: &Running) -> u32 {
+    if crate::apps::prepare_start().is_err() {
+        return u32::MAX;
+    }
     let socket = format!("/tmp/axe-{}", process::getpid());
     let endpoint = format!("{ROOTFS}{socket}");
     fs::unlink(&endpoint);

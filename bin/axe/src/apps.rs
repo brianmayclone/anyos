@@ -225,6 +225,12 @@ fn prepare_home(mode: u16) -> Result<()> {
     folder(&path, mode)
 }
 
+/// Also before an app starts that comes with the system and was never installed.
+/// The launcher makes the folder of root itself.
+pub fn prepare_start() -> Result<()> {
+    if process::getuid() == 0 { Ok(()) } else { prepare_home(PRIVATE) }
+}
+
 /// The account's folder as the Linux side names it.
 fn home() -> String {
     format!("/home/axe-{}", process::getuid())

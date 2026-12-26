@@ -352,6 +352,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     let endpoint = format!("{ROOTFS}{socket}");
     fs::unlink(&endpoint);
     let listener = LxeStream::listen(&socket).map_err(|code| format!("Window connection failed ({code})"))?;
+    crate::apps::prepare_start()?;
     let data = format!("/home/axe-{}", process::getuid());
     let mut online = network();
     let args = format!(
