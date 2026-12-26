@@ -655,6 +655,8 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MADVISE if a3 == 4 => match crate::memory::pager::dontneed(a1, a2) {
             Ok(()) => 0,
+            // Pages of a shared file would come back with the same contents.
+            Err(crate::memory::swap::SwapError::NotFound) if shared_mmap::covers(a1, a2) => 0,
             Err(crate::memory::swap::SwapError::Busy) => linux_err(EAGAIN),
             Err(crate::memory::swap::SwapError::NotFound) => linux_err(ENOMEM),
             Err(_) => linux_err(EINVAL),

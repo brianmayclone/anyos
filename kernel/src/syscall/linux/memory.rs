@@ -224,9 +224,17 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             Some(crate::fs::fd_table::FdKind::File { global_id })
                 if crate::fs::vfs::shm::get(global_id)
                     .is_some_and(|(file, mode)| mode.read && file.data.lock().object.blank(offset, len))));
+    // A shared mapping that only reads a file on a read-only mount shows the
+    // file itself, with every later write() to it. Read-only is how the caller
+    // sees the mount: stores through a writable shared mapping by way of another
+    // mount only appear once they are written back. All other files keep their
+    // common frames, which show stores at once.
+    #[cfg(target_arch = "x86_64")]
+    let view = shared && !anonymous && prot & LINUX_PROT_WRITE == 0
+        && matches!(shared_file_path, Some((_, _, false))) && private_file::on_readonly_mount(fd);
     // Load the pages on first access where the file allows it.
     #[cfg(target_arch = "x86_64")]
-    let lazy = if private && !anonymous && prot & 7 != 0 && offset & 4095 == 0
+    let lazy = if (private || view) && !anonymous && prot & 7 != 0 && offset & 4095 == 0
         && flags & (MAP_LOCKED | MAP_POPULATE) == 0
         && offset.checked_add(len).is_some_and(|end| end <= i64::MAX as u64)
     {
@@ -350,7 +358,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         let loaded = if let Some(file) = lazy {
             match crate::task::scheduler::current_thread_page_directory() {
                 Some(pd) if crate::memory::vma::lazy_files::insert(
-                    pd, mapped, mapped + whole, offset, prot as u8, false, file) => Ok(()),
+                    pd, mapped, mapped + whole, offset, prot as u8, view, file) => Ok(()),
                 _ => Err(ENOMEM),
             }
         } else { match (source, &pages) {
@@ -380,7 +388,8 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             if let Some(pages) = pages.as_ref().filter(|_| writable) {
                 pages.note_stores();
             }
-            if !restrict_readonly_mapping(mapped, len, restricted) {
+            // Pages that load later are never writable, see `linux_mprotect`.
+            if !stream && !restrict_readonly_mapping(mapped, len, restricted) {
                 let _ = linux_munmap(mapped, len);
                 return linux_err(EACCES);
             }
@@ -389,7 +398,9 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
                 let _ = linux_munmap(mapped, len);
                 return linux_err(ENOMEM);
             }
-            super::shared_mmap::note_initial_fill_complete(mapped, len);
+            if !stream {
+                super::shared_mmap::note_initial_fill_complete(mapped, len);
+            }
         }
     }
     // Small mappings are populated right away through writable pages. Take
@@ -858,6 +869,10 @@ pub(super) fn linux_mprotect(addr: u64, len: u64, prot: u64) -> u64 {
     if len == 0 { return 0; }
     let Some(end) = align_page_up(len).and_then(|n| addr.checked_add(n)) else { return linux_err(ENOMEM) };
     if end > 1u64 << 47 { return linux_err(ENOMEM); }
+    // Pages that are not there yet carry no mark of their own.
+    if prot & LINUX_PROT_WRITE != 0 && super::shared_mmap::opened_readonly(addr, end) {
+        return linux_err(EACCES);
+    }
     #[cfg(target_arch = "x86_64")]
     if !crate::memory::virtual_mem::protect_user_pages(addr, end, prot) {
         return linux_err(EACCES);

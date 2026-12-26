@@ -1,6 +1,7 @@
-//! Private file mappings whose pages are read on first access.
+//! File mappings whose pages are read on first access: private ones, and views
+//! that only read.
 use super::*;
-use crate::fs::vfs::mapped::MappedFile;
+use crate::fs::vfs::mapped::{MappedFile, Shown};
 use crate::memory::{address::VirtAddr, physical, virtual_mem, FRAME_SIZE};
 use alloc::sync::Arc;
 
@@ -19,8 +20,9 @@ struct Mapping {
     offset: u64,
     /// Until the mapping is listed in `linux_maps`, which knows mprotect.
     prot: u8,
-    /// A view of a Windows section. It shows later changes of the file.
-    view: bool,
+    /// A view of a Windows section or a shared mapping. It shows later changes
+    /// of the file.
+    view: Option<Shown>,
     file: Arc<MappedFile>,
 }
 
@@ -58,6 +60,7 @@ impl Table {
 
 /// Record a mapping of whole pages that are reserved and not present.
 pub(crate) fn insert(pd: PhysAddr, start: u64, end: u64, offset: u64, prot: u8, view: bool, file: Arc<MappedFile>) -> bool {
+    let view = view.then(|| Shown::new(&file));
     let mut reg = VMA_REGISTRY.lock();
     let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else { return false };
     if !proc.vmas.next(start).is_some_and(|(lo, hi)| lo <= start && end <= hi)
@@ -183,7 +186,7 @@ pub(crate) fn renew(file: &Arc<MappedFile>, range: core::ops::Range<u64>) {
             let reg = VMA_REGISTRY.lock();
             let Some(proc) = reg.iter().find(|p| p.pd == pd) else { break };
             let next = proc.lazy.0[proc.lazy.0.partition_point(|m| m.end <= at)..].iter()
-                .find(|m| m.view && m.prot & 2 == 0 && Arc::ptr_eq(&m.file, file));
+                .find(|m| m.view.is_some() && m.prot & 2 == 0 && Arc::ptr_eq(&m.file, file));
             let Some(mapping) = next else { break };
             // Where this part of the file is in the mapping.
             let place = |offset: u64| mapping.end.min(mapping.start.saturating_add(offset.saturating_sub(mapping.offset)));
@@ -299,7 +302,11 @@ pub(in crate::memory) fn fault(pd: PhysAddr, addr: u64) -> Option<bool> {
         // Not kept: after the end, no memory for the list, or the file changes.
         if !virtual_mem::is_page_mapped(VirtAddr::new(page)) {
             let _steady = file.steady.lock();
-            let Some((data, _)) = load(file, place(page), PAGE, place(page)) else { return Some(false) };
+            let Some((data, size)) = load(file, place(page), PAGE, place(page)) else { return Some(false) };
+            // A view has nothing to show there.
+            if size == 0 && mapping.view.is_some() {
+                return Some(false);
+            }
             frames = physical::UserFrames::new(1);
             installed += virtual_mem::file_cow::map_lazy(
                 pd, page, prot, tag(file, number), &data, &mut frames, file, place(page)) as i32;

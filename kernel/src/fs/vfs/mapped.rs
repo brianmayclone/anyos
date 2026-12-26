@@ -11,7 +11,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize};
 mod layout;
 mod viewed;
 pub(crate) use layout::Layout;
-pub(crate) use viewed::{viewed, Viewed};
+pub(crate) use viewed::{viewed, Shown, Viewed};
 
 /// Leave most of the table of open files to the programs.
 const MOST: usize = MAX_OPEN_FILES / 4;
@@ -54,6 +54,8 @@ pub(crate) struct MappedFile {
     unused: AtomicU32,
     /// Windows sections of it, see `Viewed`.
     views: AtomicU32,
+    /// Mappings that show later changes, see `Shown`.
+    shown: AtomicU32,
 }
 
 impl MappedFile {
@@ -158,7 +160,7 @@ fn arranged(slot: FileDescriptor, layout: Option<Layout>) -> Option<Arc<MappedFi
     word.fetch_or(bit, Ordering::AcqRel);
     own.fd = slot;
     state.open_files[slot as usize] = Some(own);
-    let entry = Arc::new(MappedFile { slot, size, layout, tag, kept: Mutex::new(Some(Kept::default())), changes: AtomicU64::new(0), steady: Mutex::new(()), unused: AtomicU32::new(0), views: AtomicU32::new(0) });
+    let entry = Arc::new(MappedFile { slot, size, layout, tag, kept: Mutex::new(Some(Kept::default())), changes: AtomicU64::new(0), steady: Mutex::new(()), unused: AtomicU32::new(0), views: AtomicU32::new(0), shown: AtomicU32::new(0) });
     files.push(entry.clone());
     LIVE.store(files.len(), Ordering::Release);
     Some(entry)
@@ -305,9 +307,9 @@ pub(super) fn changed(path: &str, range: Option<core::ops::Range<u64>>) {
                 _ => *kept = None,
             }
         }
-        // Views of Windows programs show what was written. LXE's private
-        // mappings may keep what they have.
-        if file.views.load(Ordering::Acquire) != 0 {
+        // Views show what was written. LXE's private mappings may keep what
+        // they have.
+        if file.shown.load(Ordering::Acquire) != 0 {
             drop(file.steady.lock());
             crate::memory::vma::lazy_files::renew(&file, part.unwrap_or(0..u64::MAX));
         }

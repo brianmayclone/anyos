@@ -146,12 +146,19 @@ fn views(path: &str) -> Result<(), String> {
     create("library", 8).map_err(fail)?;
     expect(!virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(start + page)), "a change takes old pages away")?;
     expect(lazy_files::peek(pd, start + page, &mut word) == Some(true) && word == [8; 8], "the view has the new content")?;
+    // The mapping goes on without the section, as those of Linux programs do.
+    drop(view);
+    expect(!mapped::viewed(path), "without a section the file can be cut off")?;
+    expect(lazy_files::bring(pd, start + page) == Some(true) && virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(start + page)), "a page is loaded")?;
+    vma::free_region64(pd, start + 3 * page, page);
+    create("library", 3).map_err(fail)?;
+    expect(!virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(start + page)), "the rest of a mapping is renewed as well")?;
+    expect(lazy_files::peek(pd, start + page, &mut word) == Some(true) && word == [3; 8], "and has the new content")?;
     vma::free_region64(pd, start, size);
     expect(lazy_files::peek(pd, start, &mut word).is_none(), "the view has ended")?;
     vma::destroy_process(pd);
     virtual_mem::destroy_user_page_directory(pd);
-    drop(view);
-    expect(!mapped::viewed(path), "without a section the file can be cut off")
+    Ok(())
 }
 
 fn all() -> Result<(), String> {

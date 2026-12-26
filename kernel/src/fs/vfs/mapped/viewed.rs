@@ -26,6 +26,31 @@ impl Drop for Viewed {
     }
 }
 
+/// Part of a mapping that shows later changes of its file. Every copy counts,
+/// so the parts after fork or a partial unmap do as well. Unlike `Viewed` this
+/// does not keep anybody from cutting the file off.
+pub(crate) struct Shown(Arc<MappedFile>);
+
+impl Shown {
+    pub fn new(file: &Arc<MappedFile>) -> Self {
+        file.shown.fetch_add(1, Ordering::AcqRel);
+        Self(file.clone())
+    }
+}
+
+impl Clone for Shown {
+    fn clone(&self) -> Self {
+        Self::new(&self.0)
+    }
+}
+
+/// The registry of files has a reference of its own, so this closes nothing.
+impl Drop for Shown {
+    fn drop(&mut self) {
+        self.0.shown.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Is this file open as a section?
 pub(crate) fn viewed(path: &str) -> bool {
     if LIVE.load(Ordering::Acquire) == 0 {

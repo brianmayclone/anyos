@@ -18,6 +18,14 @@ impl Drop for Source {
     }
 }
 
+/// Whether the caller sees this file on a mount that nobody can write through.
+pub(super) fn on_readonly_mount(fd: u32) -> bool {
+    let Some(FdKind::File { global_id }) = scheduler::current_fd_get(fd).map(|e| e.kind) else {
+        return false;
+    };
+    vfs::get_fd_path(global_id).is_ok_and(|path| super::super::mounts::readonly(&path))
+}
+
 /// The file behind a descriptor, if its pages can be loaded on access.
 pub(super) fn on_demand(fd: u32) -> Option<alloc::sync::Arc<vfs::mapped::MappedFile>> {
     let Some(FdKind::File { global_id }) = scheduler::current_fd_get(fd).map(|e| e.kind) else {

@@ -118,6 +118,15 @@ pub(crate) fn snapshot(pd: PhysAddr, start: u64, end: u64) -> Vec<Mapping> {
         .collect()
 }
 
+/// Whether a mapping in this range belongs to a descriptor without the right
+/// to write.
+pub(crate) fn opened_readonly(pd: PhysAddr, start: u64, end: u64) -> bool {
+    let reg = VMA_REGISTRY.lock();
+    reg.iter().find(|p| p.pd == pd).is_some_and(|proc| {
+        proc.files.iter().any(|m| m.addr < end && start < m.addr + m.len && m.readonly_prot().is_some())
+    })
+}
+
 pub(crate) fn relocate(pd: PhysAddr, old: u64, new: u64, len: u64) {
     let mut reg = VMA_REGISTRY.lock();
     if let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) {

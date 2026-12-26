@@ -47,6 +47,21 @@ pub(super) fn register_shared_file_mapping(addr: u64, len: u64, path: (String, u
         #[cfg(target_arch = "x86_64")] pages))
 }
 
+/// Whether a shared mapping in this range must never become writable.
+pub(super) fn opened_readonly(start: u64, end: u64) -> bool {
+    shared_files::any() && current_pd().is_some_and(|pd| shared_files::opened_readonly(pd, start, end))
+}
+
+/// Whether shared mappings of files fill this range without a gap.
+pub(super) fn covers(addr: u64, len: u64) -> bool {
+    let Some(end) = addr.checked_add(len) else { return false };
+    let Some(pd) = current_pd().filter(|_| shared_files::any()) else { return false };
+    let mut parts = shared_files::snapshot(pd, addr, end);
+    parts.sort_unstable_by_key(|m| m.addr);
+    let reached = parts.iter().fold(addr, |at, m| if m.addr <= at { at.max(m.addr + m.len) } else { at });
+    reached >= end
+}
+
 /// Clear the dirty bits the initial file fill produced. The mapping address
 /// has not been returned to user space yet, so no other CPU can hold a TLB
 /// entry for these pages and no shootdown is needed.
