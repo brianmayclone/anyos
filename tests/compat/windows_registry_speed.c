@@ -49,8 +49,52 @@ static int read(void) {
     long error = RegQueryValueExW(h, 0, 0, &type, text, &bytes);
     return !RegCloseKey(h) && !error && type == 1 && bytes == sizeof data && text[36] == data[36] && text[37] == '}';
 }
+// Values around the size that is read at once, with a query for the size only
+// and with a buffer that is one byte too small.
+static uint8_t sent[5000], got[5000];
+static void sizes(void) {
+    static const U list[] = {0, 1, 4, 503, 504, 505, 507, 508, 509, 512, 513, 1024, 4096, 5000};
+    uintptr_t h;
+    for (U i = 0; i < sizeof sent; ++i) sent[i] = (uint8_t)(i * 7 + (i >> 8));
+    CHECK(!RegCreateKeyExW(user, L"Software\\WxeSp\\Sizes", 0, 0, 0, 0x2001f, 0, &h, 0));
+    for (U i = 0; i < sizeof list / sizeof *list; ++i) {
+        U n = list[i], bytes = 0, type = 0;
+        CHECK(!RegSetValueExW(h, L"v", 0, 3, sent, n));
+        CHECK(!RegQueryValueExW(h, L"v", 0, &type, 0, &bytes) && type == 3 && bytes == n);
+        if (n) {
+            bytes = n - 1;
+            CHECK(RegQueryValueExW(h, L"v", 0, 0, got, &bytes) == 234 && bytes == n);
+        }
+        for (U k = 0; k < sizeof got; ++k) got[k] = 0xa5;
+        bytes = sizeof got;
+        CHECK(!RegQueryValueExW(h, L"v", 0, &type, got, &bytes) && type == 3 && bytes == n);
+        for (U k = 0; k < sizeof got; ++k) CHECK(got[k] == (k < n ? sent[k] : 0xa5));
+    }
+    CHECK(!RegCloseKey(h));
+}
+// Keys that are there, that are missing at each depth, and volatile ones.
+static long open(uintptr_t root, const W *text) {
+    uintptr_t h;
+    long error = RegOpenKeyExW(root, text, 0, 0x20019, &h);
+    if (!error) CHECK(!RegCloseKey(h));
+    return error;
+}
+static void places(void) {
+    uintptr_t h, inner;
+    CHECK(!RegCreateKeyExW(user, L"Software\\WxeSp\\A\\B", 0, 0, 0, 0x2001f, 0, &h, 0));
+    CHECK(!RegCreateKeyExW(h, L"T\\U", 0, 0, 1, 0x2001f, 0, &inner, 0)); // REG_OPTION_VOLATILE
+    CHECK(!open(user, L"Software\\WxeSp\\A") && !open(user, L"Software\\WxeSp\\A\\B"));
+    CHECK(!open(user, L"Software\\WxeSp\\A\\B\\T") && !open(user, L"software\\wxesp\\a\\b\\t\\u"));
+    CHECK(!open(h, L"T") && !open(h, L"T\\U") && !open(inner, L""));
+    CHECK(open(user, L"Software\\WxeSp\\A\\X") == 2 && open(user, L"Software\\WxeSp\\X\\B") == 2);
+    CHECK(open(user, L"Software\\WxeSp\\A\\B\\T\\X") == 2 && open(h, L"X\\U") == 2 && open(h, L"T\\X\\Y") == 2);
+    CHECK(!open((uintptr_t)(intptr_t)(int32_t)0x80000002, L"SOFTWARE\\Microsoft"));
+    CHECK(!RegCloseKey(inner) && !RegCloseKey(h));
+}
 void mainCRTStartup(void) {
     RegDeleteTreeW(user, L"Software\\WxeSp");
+    sizes();
+    places();
     U start = GetTickCount();
     for (U i = 0; i < KEYS; ++i) {
         name(i, 0);
@@ -79,6 +123,14 @@ void mainCRTStartup(void) {
         CHECK(read());
     }
     report("1000 values read: ", start);
+    start = GetTickCount();
+    for (U i = 0; i < KEYS; ++i) {
+        name(i, 0);
+        path[PATH] = 'X';
+        CHECK(!read());
+        path[PATH] = 'K';
+    }
+    report("1000 keys missing: ", start);
     start = GetTickCount();
     CHECK(!RegDeleteTreeW(user, L"Software\\WxeSp"));
     report("deleted: ", start);

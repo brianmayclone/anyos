@@ -593,6 +593,14 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
         while (path[n])
             n++;
     unsigned disposition = 2;
+    // A key that exists has all keys above it. So the storage is asked once
+    // for the whole name at first. Only without an answer, each part is looked
+    // for, because every one of them can be volatile or come from a package.
+    const Unit *const whole = name;
+    const unsigned start = n, view = key.view;
+    const Unit shown = path[ROOT_UNITS + 9]; // The view as the path has it
+    int at_once = !create && !key.temporary && !key.system && !key.package && !in_app(path);
+again:
     while (*name) {
         if (*name == '\\')
             return INVALID;
@@ -621,6 +629,19 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
             key.system = hardware;
         } else if (!key.system) {
             shared_key(&key);
+            if (at_once) {
+                if (*name) continue;
+                if (is_directory(path)) break;
+                if (GetLastError() != MISSING) {
+                    // Not even the key above is there.
+                    at_once = 0;
+                    name = whole;
+                    path[n = start] = 0;
+                    key.view = view;
+                    if (key.root == MACHINE) path[ROOT_UNITS + 9] = shown;
+                    goto again;
+                }
+            }
             if (limited && create && !is_directory(path)) {
                 Unit tail[2] = {path[marker - 1], 0};
                 unsigned rights = 0;
@@ -1268,21 +1289,27 @@ static int query_key(const Key *from, const Unit *name, unsigned *type, void *da
     Handle file = CreateFileW(key.path, 0x80000000u, 7, NULL, 3, 0, 0);
     if (file == (Handle)-1)
         return (long)GetLastError();
+    // Most values are short: one read brings the type, the data and the end.
+    struct { unsigned kind; uint8_t data[508]; } head;
     uint64_t len = 0;
-    unsigned kind, got = 0;
-    if (!GetFileSizeEx(file, &len) || len < 4 || len > LIMIT + 4 || !ReadFile(file, &kind, 4, &got, NULL) ||
-        got != 4)
+    unsigned got = 0;
+    int read = ReadFile(file, &head, sizeof head, &got, NULL);
+    if (read) len = got;
+    if (!read || (got == sizeof head && !GetFileSizeEx(file, &len)) || got < 4 || len < got || len > LIMIT + 4)
         err = CORRUPT;
     else {
-        unsigned n = (unsigned)len - 4, cap = data ? *bytes : 0;
+        unsigned n = (unsigned)len - 4, cap = data ? *bytes : 0, near = got - 4, rest = n - near;
         if (type)
-            *type = kind;
+            *type = head.kind;
         if (bytes)
             *bytes = n;
         if (data && cap < n)
             err = MORE;
-        else if (data && n && (!ReadFile(file, data, n, &got, NULL) || got != n))
-            err = CORRUPT;
+        else if (data) {
+            copy(data, head.data, near);
+            if (rest && (!ReadFile(file, (uint8_t *)data + near, rest, &got, NULL) || got != rest))
+                err = CORRUPT;
+        }
     }
     CloseHandle(file);
     return err;
