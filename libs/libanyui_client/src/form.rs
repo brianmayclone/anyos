@@ -91,14 +91,14 @@ pub fn toggle(card: &Card, title: &str, on: bool, last: bool) -> Toggle {
     toggle.set_size(40, 24);
     toggle.set_margin(8, 10, 0, 11);
     let row = line(card, "", last);
+    row.add(&toggle);
     // The caption may use the whole line next to the small switch.
     let caption = Label::new(title);
-    caption.set_position(0, 14);
-    caption.set_size(300, 20);
+    caption.set_dock(DOCK_FILL);
+    caption.set_margin(0, 14, 0, 10);
     caption.set_font_size(13);
     caption.set_text_color(theme::colors().text);
     row.add(&caption);
-    row.add(&toggle);
     toggle
 }
 

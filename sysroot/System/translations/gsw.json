@@ -3900,7 +3900,7 @@
   "HTML mail": "HTML-Mail",
   "Read": "Gläse",
   "Answered": "Beantwortet",
-  "Number fields: greater/less than or equals. Yes/no fields: operator 'is', value yes or no.": "Zahlefälder: grösser/chliner als oder gliich. Ja/Nei-Fälder: Operator „isch“, Wärt yes oder no.",
+  "Number fields: greater/less than or equals. Yes/no fields: operator 'is', value yes or no.": "Zahlefälder: grösser/chliner als oder gliich. Ja/Nei-Fälder: Operator „isch“, Wärt jo oder nei.",
   "Use yes or no for this field.": "Für dä Fäld yes oder no bruuche.",
   "Attachment name": "Aahangname",
   "Attachment type": "Aahangtyp",
@@ -3978,7 +3978,7 @@
   "Create one here, add your own folders, then pick it as target in a filter.": "Do aalegge, eigeni Ordner ergänze und denn i emene Filter als Ziel wähle.",
   "Edit...": "Bearbeite...",
   "Filter log and undo...": "Filterprotokoll und Rückgängig...",
-  "Filters sort incoming mail: move, copy, tag, mark or redirect it, based on conditions.": "Filter sortiered iigehendi Mails: verschiebe, kopiere, markiere, tagge oder umleite, je nach Bedingige.",
+  "Filters sort incoming mail: move, copy, tag, mark or redirect it, based on conditions.": "Filter sortiered iigehendi Mails: verschiebe, markiere oder umleite nach Bedingige.",
   "Local storage": "Lokale Speicher",
   "Mail accounts": "Mail-Konte",
   "Manage filters...": "Filter verwalte...",
@@ -6144,5 +6144,6 @@
   "Remove All Bookmarks": "Ali Läsezeiche wägnäh",
   "There are no bookmarks": "Es git kei Läsezeiche",
   "Show Open Tasks": "Offeni Ufgabe aazeige",
-  "Show Definition Here": "Definition da aazeige"
+  "Show Definition Here": "Definition da aazeige",
+  "yes": "jo"
 }

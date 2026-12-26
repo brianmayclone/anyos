@@ -4,6 +4,7 @@
 
 pub(crate) mod apply;
 pub(crate) mod dialog;
+mod layout;
 pub(crate) mod engine;
 pub(crate) mod store;
 pub(crate) mod log;

@@ -3140,7 +3140,7 @@
   "HTML mail": "Mail HTML",
   "Read": "Letto",
   "Answered": "Risposto",
-  "Number fields: greater/less than or equals. Yes/no fields: operator 'is', value yes or no.": "Campi numerici: maggiore/minore di o uguale. Campi sì/no: operatore «è», valore yes o no.",
+  "Number fields: greater/less than or equals. Yes/no fields: operator 'is', value yes or no.": "Campi numerici: maggiore/minore di o uguale. Campi sì/no: operatore «è», valore sì o no.",
   "Use yes or no for this field.": "Usa yes o no per questo campo.",
   "Attachment name": "Nome allegato",
   "Attachment type": "Tipo allegato",
@@ -3218,7 +3218,7 @@
   "Create one here, add your own folders, then pick it as target in a filter.": "Crealo qui, aggiungi le tue cartelle e scegli poi come destinazione in un filtro.",
   "Edit...": "Modifica...",
   "Filter log and undo...": "Registro filtri e annulla...",
-  "Filters sort incoming mail: move, copy, tag, mark or redirect it, based on conditions.": "I filtri ordinano la posta in arrivo: sposta, copia, contrassegna, etichetta o reindirizza in base a condizioni.",
+  "Filters sort incoming mail: move, copy, tag, mark or redirect it, based on conditions.": "I filtri ordinano la posta in arrivo: spostare, contrassegnare o inoltrare secondo condizioni.",
   "Local storage": "Archivio locale",
   "Mail accounts": "Account di posta",
   "Manage filters...": "Gestisci filtri...",
@@ -7571,5 +7571,6 @@
   "Remove All Bookmarks": "Rimuovi tutti i segnalibri",
   "There are no bookmarks": "Non ci sono segnalibri",
   "Show Open Tasks": "Mostra attività in sospeso",
-  "Show Definition Here": "Mostra la definizione qui"
+  "Show Definition Here": "Mostra la definizione qui",
+  "yes": "sì"
 }

@@ -7,12 +7,11 @@ use anyos_std::{format, String, Vec};
 use core::cell::RefCell;
 use libanyui_client as anyui;
 use libanyui_client::Widget;
-use crate::ui::style;
 
 use super::engine::*;
 use super::quick::Quick;
 
-const FIELDS: [Field; 21] = [
+pub(super) const FIELDS: [Field; 21] = [
     Field::From,
     Field::To,
     Field::Cc,
@@ -35,7 +34,7 @@ const FIELDS: [Field; 21] = [
     Field::AttachType,
     Field::FromKnown,
 ];
-const OPS: [Op; 11] = [
+pub(super) const OPS: [Op; 11] = [
     Op::Contains,
     Op::Equals,
     Op::StartsWith,
@@ -49,7 +48,7 @@ const OPS: [Op; 11] = [
     Op::Exists,
 ];
 
-fn field_label(f: Field) -> &'static str {
+pub(super) fn field_label(f: Field) -> &'static str {
     let t = anyos_std::i18n::t;
     match f {
         Field::From => t("From"),
@@ -76,7 +75,7 @@ fn field_label(f: Field) -> &'static str {
     }
 }
 
-fn op_label(o: Op) -> &'static str {
+pub(super) fn op_label(o: Op) -> &'static str {
     let t = anyos_std::i18n::t;
     match o {
         Op::Contains => t("contains"),
@@ -93,7 +92,7 @@ fn op_label(o: Op) -> &'static str {
     }
 }
 
-fn join_items<T: Copy>(items: &[T], label: fn(T) -> &'static str) -> String {
+pub(super) fn join_items<T: Copy>(items: &[T], label: fn(T) -> &'static str) -> String {
     let mut s = String::new();
     for (i, it) in items.iter().enumerate() {
         if i > 0 {
@@ -112,6 +111,16 @@ fn logic_label(l: Logic) -> &'static str {
     if l == Logic::And { anyos_std::i18n::t("AND") } else { anyos_std::i18n::t("OR") }
 }
 
+/// The value as shown. Rules keep "yes" and "no" in every language.
+fn value_label(l: &Leaf) -> &str {
+    let yes_no = is_bool(l.field);
+    match l.value.as_str() {
+        "yes" if yes_no => anyos_std::i18n::t("yes"),
+        "no" if yes_no => anyos_std::i18n::t("no"),
+        other => other,
+    }
+}
+
 fn node_label(n: &Node, root: bool) -> String {
     let not = anyos_std::i18n::t("NOT");
     match n {
@@ -127,7 +136,7 @@ fn node_label(n: &Node, root: bool) -> String {
             field_label(l.field),
             if l.field == Field::Header { format!(" [{}]", l.arg) } else { String::new() },
             op_label(l.op),
-            l.value
+            value_label(l)
         ),
     }
 }
@@ -158,30 +167,30 @@ fn node_at<'a>(root: &'a mut Group, path: &[usize]) -> Option<&'a mut Node> {
 }
 
 #[derive(Clone, Copy)]
-struct Ui {
-    list: anyui::ListBox,
-    name: anyui::TextField,
-    folder: anyui::TextField,
-    account: anyui::ComboBox,
-    enabled: anyui::Checkbox,
-    stop: anyui::Checkbox,
-    create: anyui::Checkbox,
-    after: anyui::Checkbox,
-    tree: anyui::TreeView,
-    logic: anyui::ComboBox,
-    field: anyui::ComboBox,
-    op: anyui::ComboBox,
-    value: anyui::TextField,
-    arg: anyui::TextField,
-    not: anyui::Checkbox,
-    actions: anyui::ListBox,
-    act_kind: anyui::ComboBox,
-    act_folder: anyui::TextField,
-    act_account: anyui::ComboBox,
-    msg: anyui::Label,
-    q_conds: anyui::ListBox,
-    q_acts: anyui::ListBox,
-    q_edit: anyui::Checkbox,
+pub(super) struct Ui {
+    pub list: anyui::ListBox,
+    pub name: anyui::TextField,
+    pub folder: anyui::TextField,
+    pub account: anyui::ComboBox,
+    pub enabled: anyui::Toggle,
+    pub stop: anyui::Toggle,
+    pub create: anyui::Toggle,
+    pub after: anyui::Toggle,
+    pub tree: anyui::TreeView,
+    pub logic: anyui::ComboBox,
+    pub field: anyui::ComboBox,
+    pub op: anyui::ComboBox,
+    pub value: anyui::TextField,
+    pub arg: anyui::TextField,
+    pub not: anyui::Checkbox,
+    pub actions: anyui::ListBox,
+    pub act_kind: anyui::ComboBox,
+    pub act_folder: anyui::TextField,
+    pub act_account: anyui::ComboBox,
+    pub msg: anyui::Label,
+    pub q_conds: anyui::ListBox,
+    pub q_acts: anyui::ListBox,
+    pub q_edit: anyui::Toggle,
 }
 
 fn text(f: &anyui::TextField) -> String {
@@ -310,7 +319,7 @@ fn load_node(ui: &Ui, d: &mut Dlg) {
     } else if let Some(Node::Leaf(l)) = node_at(&mut rule.cond, &sel) {
         ui.field.set_selected_index(FIELDS.iter().position(|f| *f == l.field).map(|i| i as u32));
         ui.op.set_selected_index(OPS.iter().position(|o| *o == l.op).map(|i| i as u32));
-        ui.value.set_text(&l.value);
+        ui.value.set_text(value_label(l));
         ui.arg.set_text(&l.arg);
         ui.arg.set_visible(l.field == Field::Header);
         ui.not.set_state(l.negate as u32);
@@ -336,6 +345,11 @@ fn store_node(ui: &Ui, d: &mut Dlg) {
             l.op = OPS[(i as usize).min(OPS.len() - 1)];
         }
         l.value = String::from(text(&ui.value).trim());
+        if is_bool(l.field) {
+            if let Some(word) = ["yes", "no"].into_iter().find(|w| l.value.eq_ignore_ascii_case(anyos_std::i18n::t(w))) {
+                l.value = String::from(word);
+            }
+        }
         l.arg = String::from(text(&ui.arg).trim());
         l.negate = negate;
     }
@@ -387,14 +401,6 @@ fn store_rule(ui: &Ui, d: &mut Dlg) {
     r.account = acc;
 }
 
-fn label(parent: &anyui::View, txt: &str, x: i32, y: i32, w: u32) {
-    let l = anyui::Label::new(txt);
-    l.set_position(x, y);
-    l.set_size(w, 20);
-    l.set_text_color(crate::tc().text_secondary);
-    parent.add(&l);
-}
-
 pub(crate) fn open() {
     open_with(None);
 }
@@ -402,195 +408,11 @@ pub(crate) fn open() {
 /// Opens the dialog; a `prefill` rule is added and selected.
 pub(crate) fn open_with(prefill: Option<Rule>) {
     let t = anyos_std::i18n::t;
-    let win = anyui::Window::new(t("Filters"), -1, -1, 1140, 640);
+    let win = anyui::Window::new(t("Filters"), -1, -1, 900, 680);
     win.set_color(crate::tc().window_bg);
     win.set_modal(&crate::app().win);
-    let p = anyui::View::new();
-    p.set_dock(anyui::DOCK_FILL);
-    p.set_color(crate::tc().window_bg);
-    win.add(&p);
-
-    // Left: rule list
-    label(&p, t("Rules"), 8, 6, 200);
-    let list = anyui::ListBox::new("");
-    list.set_position(8, 28);
-    list.set_size(200, 480);
-    p.add(&list);
-    let btn_new = style::Pill::new(&p, 8, 514, 96, 26, t("New rule"), style::Kind::Secondary);
-    let btn_del = style::Pill::new(&p, 112, 514, 96, 26, t("Delete"), style::Kind::Danger);
-
-    let b_up = style::Pill::new(&p, 8, 546, 62, 26, t("Up"), style::Kind::Secondary);
-    let b_down = style::Pill::new(&p, 74, 546, 62, 26, t("Down"), style::Kind::Secondary);
-    let b_dup = style::Pill::new(&p, 140, 546, 68, 26, t("Duplicate"), style::Kind::Secondary);
-
-    // Right: rule form
-    let x = 224;
-    label(&p, t("Name"), x, 6, 60);
-    let name = anyui::TextField::new();
-    name.set_position(x + 64, 4);
-    name.set_size(300, 24);
-    p.add(&name);
-    let enabled = anyui::Checkbox::new(t("Enabled"));
-    enabled.set_position(x + 380, 6);
-    enabled.set_size(90, 20);
-    p.add(&enabled);
-    let stop = anyui::Checkbox::new(t("Stop after match"));
-    stop.set_position(x + 470, 6);
-    stop.set_size(120, 20);
-    p.add(&stop);
-
-    label(&p, t("Account"), x, 36, 60);
-    let account = anyui::ComboBox::new();
-    let mut items = String::from(t("All accounts"));
-    for a in &crate::app().config.accounts {
-        items.push('|');
-        items.push_str(a.label());
-    }
-    account.set_items(&items);
-    account.set_position(x + 64, 34);
-    account.set_size(220, 24);
-    p.add(&account);
-    label(&p, t("Folder"), x + 300, 36, 50);
-    let folder = anyui::TextField::new();
-    folder.set_placeholder(t("INBOX (list, * = all folders)"));
-    folder.set_position(x + 352, 34);
-    folder.set_size(230, 24);
-    p.add(&folder);
-
-    label(&p, t("Conditions"), x, 68, 100);
-    let after = anyui::Checkbox::new(t("Run only if the previous rule ran successfully"));
-    after.set_position(x + 130, 66);
-    after.set_size(450, 20);
-    p.add(&after);
-    let tree = anyui::TreeView::new(580, 150);
-    tree.set_position(x, 90);
-    p.add(&tree);
-    let b_cond = style::Pill::new(&p, x, 246, 120, 26, t("Add condition"), style::Kind::Secondary);
-    let b_group = style::Pill::new(&p, x + 128, 246, 110, 26, t("Add group"), style::Kind::Secondary);
-    let b_rem = style::Pill::new(&p, x + 246, 246, 100, 26, t("Remove"), style::Kind::Danger);
-
-    // Node editor
-    let logic = anyui::ComboBox::new();
-    logic.set_items(&format!("{}|{}", t("AND"), t("OR")));
-    logic.set_position(x, 282);
-    logic.set_size(80, 24);
-    p.add(&logic);
-    let field = anyui::ComboBox::new();
-    field.set_items(&join_items(&FIELDS, field_label));
-    field.set_position(x, 282);
-    field.set_size(100, 24);
-    p.add(&field);
-    let op = anyui::ComboBox::new();
-    op.set_items(&join_items(&OPS, op_label));
-    op.set_position(x + 106, 282);
-    op.set_size(130, 24);
-    p.add(&op);
-    let value = anyui::TextField::new();
-    value.set_placeholder(t("Value (list: a, b, c)"));
-    value.set_position(x + 328, 282);
-    value.set_size(170, 24);
-    p.add(&value);
-    let arg = anyui::TextField::new();
-    arg.set_placeholder(t("Header name"));
-    arg.set_position(x + 242, 282);
-    arg.set_size(80, 24);
-    arg.set_visible(false);
-    p.add(&arg);
-    let not = anyui::Checkbox::new(t("NOT"));
-    not.set_position(x + 504, 284);
-    not.set_size(60, 20);
-    p.add(&not);
-    let b_upd = style::Pill::new(&p, x + 564, 282, 70, 26, t("Apply"), style::Kind::Primary);
-    let hint = anyui::Label::new(t("Wildcards: * and ?   Regex: case-insensitive   List: comma separated, e.g. a@x.de, *@y.de, z.com"));
-    hint.set_position(x, 312);
-    hint.set_size(590, 18);
-    hint.set_text_color(crate::tc().text_secondary);
-    p.add(&hint);
-
-    // Actions
-    label(&p, t("Actions"), x, 340, 100);
-    let create = anyui::Checkbox::new(t("Create missing target folders (otherwise the filter fails)"));
-    create.set_position(x + 110, 340);
-    create.set_size(470, 20);
-    p.add(&create);
-    let actions = anyui::ListBox::new("");
-    actions.set_position(x, 362);
-    actions.set_size(580, 80);
-    p.add(&actions);
-    let act_kind = anyui::ComboBox::new();
-    act_kind.set_items(&format!(
-        "{}|{}|{}|{}|{}|{}|{}",
-        t("Move to"),
-        t("Mark as read"),
-        t("Star"),
-        t("Move to Trash"),
-        t("Tag"),
-        t("Redirect to"),
-        t("Copy to")
-    ));
-    act_kind.set_selected_index(Some(0));
-    act_kind.set_position(x, 448);
-    act_kind.set_size(150, 24);
-    p.add(&act_kind);
-    let act_folder = anyui::TextField::new();
-    act_folder.set_placeholder(t("Folder / colour / address"));
-    act_folder.set_position(x + 158, 448);
-    act_folder.set_size(210, 24);
-    p.add(&act_folder);
-    let b_add_act = style::Pill::new(&p, x + 376, 446, 100, 26, t("Add action"), style::Kind::Secondary);
-    let b_rem_act = style::Pill::new(&p, x + 484, 446, 110, 26, t("Remove action"), style::Kind::Danger);
-
-    label(&p, t("Target account"), x, 478, 100);
-    let act_account = anyui::ComboBox::new();
-    let mut acc_items = String::from(t("Same account as the message"));
-    for a in &crate::app().config.accounts {
-        acc_items.push('|');
-        acc_items.push_str(a.label());
-    }
-    act_account.set_items(&acc_items);
-    act_account.set_selected_index(Some(0));
-    act_account.set_position(x + 104, 476);
-    act_account.set_size(270, 24);
-    p.add(&act_account);
-
-    // Bottom
-    let msg = anyui::Label::new(t("Number fields: greater/less than or equals. Yes/no fields: operator 'is', value yes or no."));
-    msg.set_position(x, 512);
-    msg.set_size(590, 20);
-    msg.set_text_color(crate::tc().text_secondary);
-    p.add(&msg);
-    let b_save = style::Pill::new(&p, x + 330, 560, 120, 28, t("Save"), style::Kind::Primary);
-    let b_run = style::Pill::new(&p, x + 458, 560, 150, 28, t("Save and run now"), style::Kind::Primary);
-    let b_prev = style::Pill::new(&p, x + 108, 560, 100, 28, t("Preview"), style::Kind::Secondary);
-    let b_log = style::Pill::new(&p, x + 216, 560, 80, 28, t("Log"), style::Kind::Secondary);
-    let b_close = style::Pill::new(&p, x, 560, 100, 28, t("Cancel"), style::Kind::Secondary);
-
-    // Quick add: one click adds a condition / action; favourites first, then most used.
-    let qx = 824;
-    label(&p, t("Quick conditions (click = add)"), qx, 6, 300);
-    let q_conds = anyui::ListBox::new("");
-    q_conds.set_position(qx, 28);
-    q_conds.set_size(300, 250);
-    p.add(&q_conds);
-    label(&p, t("Quick actions (click = add)"), qx, 290, 300);
-    let q_acts = anyui::ListBox::new("");
-    q_acts.set_position(qx, 312);
-    q_acts.set_size(300, 150);
-    p.add(&q_acts);
-    let q_edit = anyui::Checkbox::new(t("Edit favourites (click = toggle star)"));
-    q_edit.set_position(qx, 470);
-    q_edit.set_size(300, 20);
-    p.add(&q_edit);
-    let q_hint = anyui::Label::new(t("Starred entries come first, then the most used ones."));
-    q_hint.set_position(qx, 494);
-    q_hint.set_size(300, 18);
-    q_hint.set_text_color(crate::tc().text_secondary);
-    p.add(&q_hint);
-
-    let ui = Ui {
-        list, name, folder, account, enabled, stop, create, after, tree, logic, field, op, value, arg, not,
-        actions, act_kind, act_folder, act_account, msg, q_conds, q_acts, q_edit,
-    };
+    win.set_min_size(760, 400);
+    let (ui, press) = super::layout::build(&win);
     let d = Rc::new(RefCell::new(Dlg {
         rules: super::store::load(&crate::app().base_dir),
         cur: None,
@@ -613,7 +435,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
 
     {
         let d = d.clone();
-        list.on_selection_changed(move |e| {
+        ui.list.on_selection_changed(move |e| {
             let mut dd = d.borrow_mut();
             if Some(e.index as usize) == dd.cur || e.index as usize >= dd.rules.len() {
                 return;
@@ -625,7 +447,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        btn_new.on_click(move |_| {
+        press.new.on_click(move |_| {
             let mut dd = d.borrow_mut();
             store_rule(&ui, &mut dd);
             let mut r = Rule::new(t("New rule"));
@@ -638,7 +460,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        btn_del.on_click(move |_| {
+        press.delete.on_click(move |_| {
             let mut dd = d.borrow_mut();
             if let Some(c) = dd.cur {
                 dd.rules.remove(c);
@@ -650,7 +472,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        tree.on_selection_changed(move |e| {
+        ui.tree.on_selection_changed(move |e| {
             let Ok(mut dd) = d.try_borrow_mut() else { return };
             let Some(path) = dd.nodes.iter().find(|(id, _)| *id == e.index).map(|(_, p)| p.clone()) else { return };
             if path == dd.sel {
@@ -664,7 +486,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        b_upd.on_click(move |_| {
+        press.apply.on_click(move |_| {
             let mut dd = d.borrow_mut();
             store_node(&ui, &mut dd);
             let keep = dd.sel.clone();
@@ -676,15 +498,15 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        b_cond.on_click(move |_| add_child(&ui, &d, false));
+        press.condition.on_click(move |_| add_child(&ui, &d, false));
     }
     {
         let d = d.clone();
-        b_group.on_click(move |_| add_child(&ui, &d, true));
+        press.group.on_click(move |_| add_child(&ui, &d, true));
     }
     {
         let d = d.clone();
-        b_rem.on_click(move |_| {
+        press.remove.on_click(move |_| {
             let mut dd = d.borrow_mut();
             let sel = dd.sel.clone();
             let Some((last, parent)) = sel.split_last() else {
@@ -705,7 +527,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        b_add_act.on_click(move |_| {
+        press.add_action.on_click(move |_| {
             let mut dd = d.borrow_mut();
             let action = match ui.act_kind.selected_index() {
                 Some(1) => Action::MarkRead,
@@ -768,7 +590,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        b_rem_act.on_click(move |_| {
+        press.remove_action.on_click(move |_| {
             let mut dd = d.borrow_mut();
             let i = ui.actions.selected_index() as usize;
             if let Some(r) = dd.cur.and_then(|c| dd.rules.get_mut(c)) {
@@ -781,12 +603,12 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        field.on_selection_changed(move |e| {
+        ui.field.on_selection_changed(move |e| {
             ui.arg.set_visible(FIELDS.get(e.index as usize) == Some(&Field::Header));
             let _ = &d;
         });
     }
-    for (btn, delta) in [(b_up, -1i32), (b_down, 1i32)] {
+    for (btn, delta) in [(press.up, -1i32), (press.down, 1i32)] {
         let d = d.clone();
         btn.on_click(move |_| {
             let mut dd = d.borrow_mut();
@@ -803,7 +625,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        b_dup.on_click(move |_| {
+        press.duplicate.on_click(move |_| {
             let mut dd = d.borrow_mut();
             store_rule(&ui, &mut dd);
             let Some(c) = dd.cur else { return };
@@ -817,7 +639,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        b_prev.on_click(move |_| {
+        press.preview.on_click(move |_| {
             let mut dd = d.borrow_mut();
             store_rule(&ui, &mut dd);
             for r in dd.rules.iter().filter(|r| r.enabled) {
@@ -834,7 +656,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        q_conds.on_selection_changed(move |e| {
+        ui.q_conds.on_selection_changed(move |e| {
             let Ok(mut dd) = d.try_borrow_mut() else { return };
             let i = e.index as usize;
             if i >= dd.quick.conds.len() {
@@ -854,7 +676,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     }
     {
         let d = d.clone();
-        q_acts.on_selection_changed(move |e| {
+        ui.q_acts.on_selection_changed(move |e| {
             let Ok(mut dd) = d.try_borrow_mut() else { return };
             let i = e.index as usize;
             if i >= dd.quick.acts.len() {
@@ -876,7 +698,7 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
             refresh_actions(&ui, &dd);
         });
     }
-    b_log.on_click(move |_| super::review::open_log());
+    press.log.on_click(move |_| super::review::open_log());
     let save = move |d: &Rc<RefCell<Dlg>>, run: bool, win: anyui::Window| {
         let mut dd = d.borrow_mut();
         store_rule(&ui, &mut dd);
@@ -913,13 +735,13 @@ pub(crate) fn open_with(prefill: Option<Rule>) {
     };
     {
         let d = d.clone();
-        b_save.on_click(move |_| save(&d, false, win));
+        press.save.on_click(move |_| save(&d, false, win));
     }
     {
         let d = d.clone();
-        b_run.on_click(move |_| save(&d, true, win));
+        press.run.on_click(move |_| save(&d, true, win));
     }
-    b_close.on_click(move |_| win.destroy());
+    press.cancel.on_click(move |_| win.destroy());
     win.on_close(|_| {});
 }
 

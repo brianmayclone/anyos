@@ -56,7 +56,7 @@ fn is_numeric(f: Field) -> bool {
     )
 }
 
-fn is_bool(f: Field) -> bool {
+pub(super) fn is_bool(f: Field) -> bool {
     matches!(f, Field::Attachment | Field::Html | Field::Read | Field::Starred | Field::Answered | Field::FromKnown)
 }
 
@@ -377,8 +377,8 @@ fn compile_leaf(l: &Leaf) -> Result<CNode, String> {
             return bad_op();
         }
         match value.to_lowercase().as_str() {
-            "yes" | "true" | "1" => Pat::Bool(true),
-            "no" | "false" | "0" => Pat::Bool(false),
+            "yes" | "true" | "1" | "ja" | "jo" | "oui" | "sì" | "si" => Pat::Bool(true),
+            "no" | "false" | "0" | "nein" | "nei" | "non" => Pat::Bool(false),
             _ => return Err(String::from("Use yes or no for this field.")),
         }
     } else {

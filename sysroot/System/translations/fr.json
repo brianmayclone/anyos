@@ -3142,7 +3142,7 @@
   "HTML mail": "Courriel HTML",
   "Read": "Lu",
   "Answered": "Répondu",
-  "Number fields: greater/less than or equals. Yes/no fields: operator 'is', value yes or no.": "Champs numériques : supérieur/inférieur à ou égal. Champs oui/non : opérateur « est », valeur yes ou no.",
+  "Number fields: greater/less than or equals. Yes/no fields: operator 'is', value yes or no.": "Champs numériques : supérieur/inférieur à ou égal. Champs oui/non : opérateur « est », valeur oui ou non.",
   "Use yes or no for this field.": "Utilisez yes ou no pour ce champ.",
   "Attachment name": "Nom de la pièce jointe",
   "Attachment type": "Type de la pièce jointe",
@@ -3220,7 +3220,7 @@
   "Create one here, add your own folders, then pick it as target in a filter.": "Créez-le ici, ajoutez vos dossiers, puis choisissez-le comme cible dans un filtre.",
   "Edit...": "Modifier...",
   "Filter log and undo...": "Journal des filtres et annulation...",
-  "Filters sort incoming mail: move, copy, tag, mark or redirect it, based on conditions.": "Les filtres trient le courrier entrant : déplacer, copier, marquer, étiqueter ou rediriger selon des conditions.",
+  "Filters sort incoming mail: move, copy, tag, mark or redirect it, based on conditions.": "Les filtres trient le courrier entrant : déplacer, marquer ou rediriger selon des conditions.",
   "Local storage": "Stockage local",
   "Mail accounts": "Comptes de messagerie",
   "Manage filters...": "Gérer les filtres...",
@@ -7573,5 +7573,6 @@
   "Remove All Bookmarks": "Retirer tous les signets",
   "There are no bookmarks": "Il n'y a pas de signet",
   "Show Open Tasks": "Afficher les tâches en suspens",
-  "Show Definition Here": "Afficher la définition ici"
+  "Show Definition Here": "Afficher la définition ici",
+  "yes": "oui"
 }

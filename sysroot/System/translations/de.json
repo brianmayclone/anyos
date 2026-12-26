@@ -1595,7 +1595,7 @@
   "HTML mail": "HTML-Mail",
   "Read": "Gelesen",
   "Answered": "Beantwortet",
-  "Number fields: greater/less than or equals. Yes/no fields: operator 'is', value yes or no.": "Zahlenfelder: größer/kleiner als oder gleich. Ja/Nein-Felder: Operator „ist“, Wert yes oder no.",
+  "Number fields: greater/less than or equals. Yes/no fields: operator 'is', value yes or no.": "Zahlenfelder: größer/kleiner als oder gleich. Ja/Nein-Felder: Operator „ist“, Wert ja oder nein.",
   "Use yes or no for this field.": "Für dieses Feld yes oder no verwenden.",
   "Attachment name": "Anhangname",
   "Attachment type": "Anhangtyp",
@@ -1682,7 +1682,7 @@
   "Create one here, add your own folders, then pick it as target in a filter.": "Hier anlegen, eigene Ordner ergänzen und dann in einem Filter als Ziel wählen.",
   "Edit...": "Bearbeiten …",
   "Filter log and undo...": "Filterprotokoll und Rückgängig …",
-  "Filters sort incoming mail: move, copy, tag, mark or redirect it, based on conditions.": "Filter sortieren eingehende Mails: verschieben, kopieren, markieren, taggen oder umleiten, abhängig von Bedingungen.",
+  "Filters sort incoming mail: move, copy, tag, mark or redirect it, based on conditions.": "Filter verschieben, markieren oder leiten eingehende Mails nach Bedingungen um.",
   "Local storage": "Lokaler Speicher",
   "Mail accounts": "Mail-Konten",
   "Manage filters...": "Filter verwalten …",
@@ -7776,5 +7776,6 @@
   "Remove All Bookmarks": "Alle Lesezeichen entfernen",
   "There are no bookmarks": "Es gibt keine Lesezeichen",
   "Show Open Tasks": "Offene Aufgaben anzeigen",
-  "Show Definition Here": "Definition hier anzeigen"
+  "Show Definition Here": "Definition hier anzeigen",
+  "yes": "ja"
 }
