@@ -135,7 +135,7 @@ pub(super) fn publish(
     Some(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "host")))]
 mod tests {
     use super::super::*;
 

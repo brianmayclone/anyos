@@ -5,14 +5,21 @@
 //! Whoever had the file first keeps it, so removing the package leaves it.
 //! Two different files without versions are not decided here.
 
-use alloc::{collections::BTreeSet, string::String, vec::Vec};
+#[cfg(not(feature = "host"))]
+use alloc::collections::BTreeSet;
+use alloc::{string::String, vec::Vec};
+#[cfg(not(feature = "host"))]
 use anyos_std::fs;
 
+#[cfg(not(feature = "host"))]
 use super::transaction::{check, read};
 
 /// Names of files that a product found and that stay when it is removed.
+#[cfg(not(feature = "host"))]
 pub(super) const SHARED: &str = "wxe-shared.txt";
+#[cfg(not(feature = "host"))]
 const MAX_SHARED: usize = 4 * 1024 * 1024;
+#[cfg(not(feature = "host"))]
 const MAX_IMAGE: usize = 256 * 1024 * 1024;
 
 pub(crate) type Version = [u16; 4];
@@ -110,11 +117,13 @@ pub(super) fn image_version(data: &[u8]) -> Option<Version> {
     Some([part(10)?, part(8)?, part(14)?, part(12)?])
 }
 
+#[cfg(not(feature = "host"))]
 fn file_version(path: &str) -> Option<Version> {
     image_version(&read(path, MAX_IMAGE)?)
 }
 
 /// What happens to the file at `dir`/`name`. None: it cannot be decided.
+#[cfg(not(feature = "host"))]
 pub(super) fn decide(
     dir: &str,
     name: &str,
@@ -140,6 +149,7 @@ pub(super) fn decide(
 }
 
 /// The paths, in small letters, that installed products share with others.
+#[cfg(not(feature = "host"))]
 pub(super) fn shared(drive: &str) -> Option<BTreeSet<String>> {
     let base = alloc::format!("{drive}/Program Files (x86)");
     let mut names = BTreeSet::new();
