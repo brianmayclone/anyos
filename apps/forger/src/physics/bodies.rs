@@ -82,6 +82,8 @@ pub struct Impact {
 pub struct Bodies {
     pub cubes: Vec<Cube>,
     pub bodies: Vec<Body>,
+    /// Ships that lie at anchor.
+    pub moored: super::mooring::Moorings,
     pub impacts: Vec<Impact>,
     pub random: Random,
     /// Dust of this step for guests: material, place and amount.
@@ -94,7 +96,7 @@ pub struct Bodies {
 
 impl Bodies {
     pub fn new(seed: u32) -> Self {
-        Self { cubes: Vec::new(), bodies: Vec::new(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), heard: Vec::new(), heaps: Heaps::default(), next: 1 }
+        Self { cubes: Vec::new(), bodies: Vec::new(), moored: Default::default(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), heard: Vec::new(), heaps: Heaps::default(), next: 1 }
     }
 
     /// A number for a new body.

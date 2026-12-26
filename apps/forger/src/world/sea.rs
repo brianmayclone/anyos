@@ -2,7 +2,10 @@
 //! know the same ones. The date alone tells where they are, so everybody in a
 //! game sees them at the same place.
 
-use super::{World, SEA_LEVEL};
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use super::{chunk_coord, World, SEA_LEVEL};
 use crate::block;
 use crate::math::{floor, sin_cos};
 
@@ -42,13 +45,35 @@ impl Sea {
 }
 
 impl World {
+    /// The block to draw in a cell. Ships at anchor are drawn elsewhere.
+    pub fn seen(&self, x: i32, y: i32, z: i32) -> block::Id {
+        if !self.moored.is_empty() {
+            if let Some(&id) = self.moored.get(&[x, y, z]) {
+                return id;
+            }
+        }
+        self.get_block(x, y, z)
+    }
+
+    /// Take over the cells of the ships at anchor.
+    pub fn moor(&mut self, cells: BTreeMap<[i32; 3], block::Id>) {
+        let before = core::mem::replace(&mut self.moored, cells);
+        let other = |a: &BTreeMap<[i32; 3], block::Id>, b: &BTreeMap<[i32; 3], block::Id>| a.iter().filter(|(c, id)| b.get(*c) != Some(*id)).map(|(c, _)| *c).collect::<Vec<_>>();
+        for [x, _, z] in other(&before, &self.moored).into_iter().chain(other(&self.moored, &before)) {
+            if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x), chunk_coord(z))) {
+                chunk.dirty = true;
+            }
+            self.mark_neighbor_chunks_dirty(x, z);
+        }
+    }
+
     /// How far waves lift the surface at a place, they fade out in shallows.
     pub fn swell(&self, x: f32, z: f32) -> f32 {
         if self.sea.force <= 0.0 {
             return 0.0;
         }
         // The mean of the columns around a corner, and between the corners.
-        let deep = |x: i32, z: i32| (0..DEEP).take_while(|d| self.get_block(x, SEA_LEVEL - d, z) == block::WATER).count() as i32;
+        let deep = |x: i32, z: i32| (0..DEEP).take_while(|d| self.seen(x, SEA_LEVEL - d, z) == block::WATER).count() as i32;
         let (x0, z0) = (floor(x) as i32, floor(z) as i32);
         let columns: [i32; 9] = core::array::from_fn(|i| deep(x0 + i as i32 % 3 - 1, z0 + i as i32 / 3 - 1));
         let corner = |i: usize| {

@@ -12,6 +12,8 @@ mod finds;
 pub mod plant;
 #[path = "sim/ring.rs"]
 pub mod ring;
+#[path = "sim/torches.rs"]
+pub mod torches;
 #[path = "sim/turbines.rs"]
 mod turbines;
 #[path = "sim/science.rs"]
@@ -44,6 +46,7 @@ pub struct Sim {
     pub life: Life,
     pub circuit: Circuit,
     pub rails: Rails,
+    torches: torches::Torches,
     pub weather: Weather,
     pub roofs: cave::Roofs,
     pub gale: gale::Gale,
@@ -197,9 +200,9 @@ impl Sim {
         world.sparks = parts.map(|(&(x, y, z), _)| [x, y, z]).collect();
         let known: Vec<_> = world.sparks.iter().map(|&[x, y, z]| ([x, y, z], world.modifications[&(x, y, z)])).collect();
         known.into_iter().for_each(|part| world.note(part));
-        let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
+        let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -212,10 +215,11 @@ impl Sim {
 
     /// The level of the rivers and the snow on the roofs follow the weather.
     /// Hands back whom sliding snow hits.
-    pub fn soak(&mut self, people: &[Person]) -> Vec<Effect> {
+    pub fn soak(&mut self, people: &[Person], dt: f32) -> Vec<Effect> {
         let calm = !self.rough;
         self.world.rise = if calm { 0.0 } else { self.weather.rise() };
         self.world.sea.follow(self.weather.season, if calm { 0.0 } else { self.weather.waves });
+        self.bodies.moored.step(&mut self.world, dt);
         let cover = if calm { Cover::default() } else { Cover::of(self.weather.snow, self.weather.thaws()) };
         let places: Vec<[i32; 2]> = people.iter().map(|p| [floor(p.pos[0]), floor(p.pos[2])]).collect();
         let mut hit = Vec::new();
@@ -464,7 +468,7 @@ impl Sim {
         self.settle();
         let mut hits = self.run_trains(people, dt);
         self.storm(people, dt);
-        hits.extend(self.soak(people));
+        hits.extend(self.soak(people, dt));
         let mut blasts = self.roofs_give_way(people, dt);
         for at in self.circuit.step(&mut self.world, dt) {
             blasts.extend(self.explode(at, people));
@@ -551,9 +555,40 @@ impl Sim {
         }
     }
 
+    /// Rain and waves put torches out, neighbours light them again.
+    fn drench(&mut self, dt: f32) {
+        // Snow does less.
+        let fall = if self.rough { self.weather.fall * (1.0 - self.weather.flakes * 0.6) } else { 0.0 };
+        let creatures = &self.life.creatures;
+        let people = || creatures.iter().filter(|c| c.species == Species::Villager).map(|c| c.pos).collect();
+        for sign in self.torches.step(&self.world, fall, people, dt) {
+            let (torches::Sign::Out([x, y, z]) | torches::Sign::Lit([x, y, z])) = sign;
+            let out = matches!(sign, torches::Sign::Out(_));
+            self.world.set_block(x, y, z, if out { block::TORCH_OUT } else { block::TORCH });
+        }
+        // Those on a craft under way.
+        for i in 0..self.bodies.bodies.len() {
+            let body = &self.bodies.bodies[i];
+            let lit = |(_, part): &(usize, &(Cell, block::Id))| {
+                let ([x, y, z], id) = **part;
+                id == block::TORCH && !body.parts.iter().any(|(c, _)| c[0] == x && c[2] == z && c[1] > y)
+            };
+            let Some((part, _)) = body.parts.iter().enumerate().filter(|_| body.craft.is_some()).find(lit) else { continue };
+            let [x, y, z] = body.place(body.parts[part].0).map(floor);
+            if self.world.top(x, z) <= y && self.torches.drowns(fall, dt) {
+                let id = self.bodies.number();
+                let body = &mut self.bodies.bodies[i];
+                body.parts[part].1 = block::TORCH_OUT;
+                // Guests know it by its number and ask for the new one.
+                body.id = id;
+            }
+        }
+    }
+
     /// Fires of every kind, and whom they hurt.
     fn burn(&mut self, people: &[Person], dt: f32, out: &mut Vec<Effect>) {
         let air = Air { wind: self.weather.wind(), wet: self.weather.wet.max(self.weather.snow), fall: self.weather.fall };
+        self.drench(dt);
         for sign in self.hearths.step(&mut self.world, air, dt) {
             match sign {
                 hearth::Sign::Done(cell, id) => self.bodies.drop_item(id, add(middle(cell), [0.0, 0.5, 0.0])),
@@ -663,6 +698,10 @@ impl Sim {
             block::FERTILIZER => return self.plants.fertilize(&mut self.world, at).then_some(true),
             block::PICKAXE | block::WHEAT => return self.plants.work(&mut self.world, at, hand),
             _ => {}
+        }
+        if matches!(hand, block::LIGHTER | block::TORCH) && self.world.get_block(x, y, z) == block::TORCH_OUT {
+            self.world.set_block(x, y, z, block::TORCH);
+            return Some(false);
         }
         if hand != block::LIGHTER {
             return None;

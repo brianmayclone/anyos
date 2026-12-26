@@ -41,6 +41,12 @@ impl Demo {
             let (x, y, z) = s.player.position();
             anyos_std::println!("forger: second {} at {} {} {} aboard {} riders {}", second, x as i32, y as i32, z as i32, s.player.seat.is_some(), riders);
         }
+        if let Some(ship) = s.sim.bodies.moored.ships.first().filter(|_| cruise.show && now % 400 < 20) {
+            let [x, y, z] = ship.body.moved.map(|v| (v * 100.0) as i32);
+            let up = ship.body.turn.apply([0.0, 1.0, 0.0]);
+            let tilt = atan2(sqrt(up[0] * up[0] + up[2] * up[2]), up[1]) * 57.3;
+            anyos_std::println!("forger: at anchor {} {} {} cm, tilt {}", x, y, z, tilt as i32);
+        }
         if self.by_hand {
             return;
         }
@@ -127,7 +133,7 @@ pub fn ship(s: &mut GameState) -> Demo {
     use crate::block::*;
     let mut demo = raft(s);
     let Scene::Craft(cruise) = &mut demo.scene else { return demo };
-    (cruise.show, cruise.end, cruise.right, cruise.left) = (true, 12, (6, 6), (9, 9));
+    (cruise.show, cruise.end, cruise.right, cruise.left) = (true, 7, (5, 5), (6, 6));
     let [x, y, z] = cruise.helm;
     // Up into the cloth.
     s.player.pitch = -0.4;
@@ -146,6 +152,15 @@ pub fn ship(s: &mut GameState) -> Demo {
     }
     for (j, up) in [(-1, 3), (0, 3), (1, 3), (-1, 4), (0, 4), (1, 4), (-1, 5), (0, 5), (-1, 6)] {
         set(0, up, j, cloth(1));
+    }
+    demo
+}
+
+/// The ship where it was built, left alone at once.
+pub fn anchor(s: &mut GameState) -> Demo {
+    let mut demo = ship(s);
+    if let Scene::Craft(cruise) = &mut demo.scene {
+        cruise.end = 4;
     }
     demo
 }

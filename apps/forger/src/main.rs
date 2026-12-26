@@ -101,8 +101,8 @@ fn place_targeted_block(s: &mut GameState) {
     if session::lift(s) {
         return;
     }
-    let (ex, ey, ez) = s.player.eye_position();
-    if let Some(hit) = player::raycast(&s.sim.world, ex, ey, ez, s.player.yaw, s.player.pitch) {
+    let ([ex, ey, ez], yaw, pitch) = session::sight(s);
+    if let Some(hit) = player::raycast(&s.sim.world, ex, ey, ez, yaw, pitch) {
         if session::touch(s, [hit.x, hit.y, hit.z]) {
             return;
         }
@@ -327,6 +327,7 @@ fn main() {
             ring_news: None,
             outside: false,
             chase: Default::default(),
+            sway: Default::default(),
             fps_last_ms: anyos_std::sys::uptime_ms(),
             fps_display: 0,
             upscale_buffer: vec![0u32; (canvas_w * canvas_h) as usize],
@@ -396,6 +397,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--ship") {
                 s.demo = Some(demo::ride::ship(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--anchor") {
+                s.demo = Some(demo::ride::anchor(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--cart") {
                 s.demo = Some(demo::ride::cart(s));

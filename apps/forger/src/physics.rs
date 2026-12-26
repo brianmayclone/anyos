@@ -19,6 +19,8 @@ pub mod gale;
 pub mod heap;
 #[path = "physics/layer.rs"]
 pub mod layer;
+#[path = "physics/mooring.rs"]
+pub mod mooring;
 #[path = "physics/rail.rs"]
 pub mod rail;
 #[path = "physics/train.rs"]

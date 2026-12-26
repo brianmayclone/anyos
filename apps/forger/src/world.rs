@@ -223,6 +223,13 @@ pub struct World {
     /// Waves on them.
     pub sea: sea::Sea,
     skyline: skyline::Skyline,
+    /// Helms of ships, and whether something has changed since they were looked at.
+    pub helms: alloc::collections::BTreeSet<[i32; 3]>,
+    pub hulls: bool,
+    /// What is seen in the cells of ships at anchor, which ride the waves.
+    moored: BTreeMap<[i32; 3], block::Id>,
+    /// Torches that went out.
+    pub snuffed: alloc::collections::BTreeSet<[i32; 3]>,
     /// Only what can be seen from afar: no caves, and nothing deep down. Places
     /// somebody has changed are always complete.
     pub shallow: bool,
@@ -250,6 +257,10 @@ impl World {
             rise: 0.0,
             sea: Default::default(),
             skyline: Default::default(),
+            helms: Default::default(),
+            hulls: false,
+            moored: Default::default(),
+            snuffed: Default::default(),
             shallow: false,
             cover: Default::default(),
             land,
@@ -459,6 +470,9 @@ impl World {
         if block::item(id) == block::GENERATOR { self.engines.insert(cell) } else { self.engines.remove(&cell) };
         if block::is_core(id) { self.cores.insert(cell) } else { self.cores.remove(&cell) };
         if block::item(id) == block::HEART { self.rings.insert(cell) } else { self.rings.remove(&cell) };
+        self.hulls |= !self.helms.is_empty() || id == block::HELM;
+        if id == block::HELM { self.helms.insert(cell) } else { self.helms.remove(&cell) };
+        if id == block::TORCH_OUT { self.snuffed.insert(cell) } else { self.snuffed.remove(&cell) };
         if id == block::STILL { self.stills.insert(cell) } else { self.stills.remove(&cell) };
         if id == block::LAMP_ON { self.lamps.insert(cell) } else { self.lamps.remove(&cell) };
         if block::is_machine(id) { self.machines.insert(cell) } else { self.machines.remove(&cell) };

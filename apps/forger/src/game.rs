@@ -166,6 +166,9 @@ fn simulate(s: &mut crate::state::GameState) {
     }
     s.player.floor = floor;
     s.player.update(&s.sim.world, STEP, wet, climbs);
+    let (x, y, z) = s.player.position();
+    let deck = s.sim.bodies.moored.below([x, y, z]).filter(|_| !rides);
+    s.sway.follow(deck.map(|ship| crate::math::sub(ship.point([x, y, z]), [x, y, z])), STEP);
     let (x, y, z) = s.player.eye_position();
     let submerged = s
         .sim
@@ -314,7 +317,8 @@ fn look_from_outside(s: &mut crate::state::GameState, now: u32) -> [f32; 3] {
 
 fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let (x, y, z) = s.player.position();
-    let mut others = s.session.others();
+    let [x, y, z] = crate::math::add([x, y, z], s.sway.shift);
+    let mut others = crate::session::others(s);
     // Nobody wants to look into a head that stands in the same place.
     others.retain(|o| crate::math::length(crate::math::sub(o.pos, [x, y, z])) > 0.7);
     if s.outside {
@@ -399,6 +403,9 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
         lights.entry([x >> 2, y >> 2, z >> 2]).or_insert([foot[0], y as f32 + 1.4, foot[2]]);
     }
     s.renderer.fires = lights.into_values().collect();
+    // Lights on board move along.
+    let ships = s.sim.bodies.bodies.iter().filter(|b| b.tips.is_none()).chain(s.sim.bodies.moored.ships.iter().map(|m| &m.body));
+    s.renderer.fires.extend(ships.flat_map(|b| b.parts.iter().filter(|p| matches!(p.1, block::TORCH | block::LAMP_ON)).map(|p| b.point([p.0[0] as f32 + 0.5, p.0[1] as f32 + 0.8, p.0[2] as f32 + 0.5]))));
     for &[x, y, z] in &world.hearths {
         let Some(block::Logs::Burning(n)) = block::logs(world.get_block(x, y, z)) else { continue };
         fires.push(([x as f32 + 0.5, y as f32 + 0.12, z as f32 + 0.5], 0.17, 0.45 + n as f32 * 0.1));
@@ -478,7 +485,8 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
 
     let (ex, ey, ez) = s.player.eye_position();
     s.outside &= s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn;
-    let ray_hit = player::raycast(&s.sim.world, ex, ey, ez, s.player.yaw, s.player.pitch);
+    let ([hx, hy, hz], yaw, pitch) = crate::session::sight(s);
+    let ray_hit = player::raycast(&s.sim.world, hx, hy, hz, yaw, pitch);
     update_mining(s, ray_hit.as_ref(), STEP * steps as f32);
     sync_selected_block(&s.inventory, &mut s.player);
     if let Some(mut demo) = s.demo.take() {
@@ -489,7 +497,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
         look_from_outside(s, now)
     } else {
         s.chase.forget();
-        [ex, ey, ez]
+        crate::math::add([ex, ey, ez], s.sway.shift)
     };
     s.renderer.movers.eye = [ex, ey, ez];
     show_movers(s, now);

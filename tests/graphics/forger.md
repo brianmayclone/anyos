@@ -271,6 +271,10 @@ south and in the north, at night, before a front and in the storm. `--ship
 waves in `forger_waters`, rafts on waves in `forger_craft`, the shadows of
 mountains in `forger_distant`, people who meet in a village in `forger_life`.
 
+`--anchor --weather=3` leaves the ship at once: the log line `forger: at anchor`
+must show it heave and tilt, its deck is dry and its torches go out in the rain.
+Rules in `physics/mooring.rs` (blocks for the world, seen on the waves) and
+`sim/torches.rs`, tests in `forger_craft` and `forger_torches`.
 `--showcase --land=1 --seed=42 --craft` builds a raft on the nearest open water,
 sails it in bends for twenty seconds and gets off. `--ship` does the same with
 a mast and nine sails along the keel behind a sheet across the course: the cloth

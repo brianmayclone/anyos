@@ -108,6 +108,8 @@ pub struct GameState {
     /// The own vehicle is seen from outside.
     pub outside: bool,
     pub chase: crate::chase::Chase,
+    /// What a ship at anchor below the feet adds to the place.
+    pub sway: crate::player::Sway,
     pub fps_display: u32,
     pub upscale_buffer: Vec<u32>,
     pub clock: crate::survival::Clock,

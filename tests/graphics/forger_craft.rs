@@ -287,3 +287,125 @@ fn a_raft_rides_the_waves_of_a_storm() {
     let storm = ride(1.0);
     assert!(storm.0 > 0.6 && storm.1 > 6.0 && storm.1 < 28.0 && storm.2 < 4.0, "{storm:?}");
 }
+
+/// Let ships at anchor ride for a while. Returns heave, tilt and fastest rise.
+fn anchor(y: &mut Yard, force: f32, seconds: f32) -> (f32, f32, f32) {
+    let (mut low, mut high, mut tilt, mut jerk) = (f32::MAX, f32::MIN, 0.0f32, 0.0f32);
+    let mut last: Option<f32> = None;
+    y.w.sea.fine = true;
+    for i in 0..(seconds / DT) as usize {
+        y.w.sea.follow(1.0 + i as f32 * DT / 2400.0, force);
+        y.b.moored.step(&mut y.w, DT);
+        let Some(ship) = y.b.moored.ships.first() else { continue };
+        let up = ship.body.turn.apply([0.0, 1.0, 0.0]);
+        let at = ship.body.moved[1];
+        tilt = tilt.max(math::sqrt(up[0] * up[0] + up[2] * up[2]).to_degrees());
+        jerk = jerk.max(last.map_or(0.0, |l| (at - l).abs() / DT));
+        last = Some(at);
+        (low, high) = (low.min(at), high.max(at));
+    }
+    (high - low, tilt, jerk)
+}
+
+#[test]
+fn a_ship_at_anchor_rides_the_waves_and_stays_blocks() {
+    let mut y = Yard::new();
+    y.raft(WOOD_PLANKS);
+    let before = y.w.modifications.clone();
+    let calm = anchor(&mut y, 0.07, 20.0);
+    let storm = anchor(&mut y, 1.0, 20.0);
+    println!("at anchor, heave, tilt, speed: calm {calm:?}, storm {storm:?}");
+    assert_eq!(y.b.moored.ships.len(), 1);
+    assert!(calm.0 < 0.2 && storm.0 > 0.6 && storm.1 > 5.0 && storm.1 < 28.0 && storm.2 < 4.5, "{storm:?}");
+    assert!(y.w.modifications == before, "it is still there for everybody else");
+    let ship = &y.b.moored.ships[0];
+    assert!(ship.body.place([0, SEA_LEVEL, 0])[1] + 0.5 > SEA_LEVEL as f32 + 1.2 + y.w.swell(0.5, 0.5), "the deck is dry");
+    // Water is seen below, and nothing of the ship in its cells.
+    assert_eq!((y.w.seen(0, SEA_LEVEL, 0), y.w.seen(0, SEA_LEVEL + 1, -1)), (WATER, AIR));
+    // Somebody on deck goes along, and still finds the helm.
+    let feet = [0.5, SEA_LEVEL as f32 + 1.0, 0.5];
+    let ship = y.b.moored.below(feet).unwrap();
+    assert!((ship.point(feet)[1] - feet[1] - ship.moved[1]).abs() < 0.2);
+    let eye = ship.point([0.5, SEA_LEVEL as f32 + 2.6, 0.5]);
+    let ray = math::normalize(math::sub(ship.place([0, SEA_LEVEL + 1, -1]), eye));
+    let (at, way) = y.b.moored.still(eye, ray, 5.0);
+    let near = |a: math::V3, b: math::V3| math::length(math::sub(a, b)) < 0.02;
+    assert!(near(at, [0.5, SEA_LEVEL as f32 + 2.6, 0.5]));
+    assert!(near(way, math::normalize(math::sub([0.5, SEA_LEVEL as f32 + 1.5, -0.5], at))));
+}
+
+#[test]
+fn what_is_held_does_not_rock() {
+    let still = |change: &dyn Fn(&mut Yard)| {
+        let mut y = Yard::new();
+        y.raft(WOOD_PLANKS);
+        change(&mut y);
+        anchor(&mut y, 1.0, 1.5);
+        y.b.moored.ships.is_empty() && y.w.seen(0, SEA_LEVEL, 0) == y.w.get_block(0, SEA_LEVEL, 0)
+    };
+    assert!(!still(&|_| {}));
+    // Stone as cargo, no helm, a hull of stone.
+    assert!(still(&|y| y.w.set_block(1, SEA_LEVEL + 1, 1, COBBLESTONE)));
+    assert!(still(&|y| y.w.set_block(0, SEA_LEVEL + 1, -1, AIR)));
+    assert!(still(&|y| y.raft(BRICK)));
+    // Without waves on the picture blocks are blocks.
+    let mut y = Yard::new();
+    y.raft(WOOD_PLANKS);
+    anchor(&mut y, 1.0, 1.5);
+    y.w.sea.fine = false;
+    (0..70).for_each(|_| y.b.moored.step(&mut y.w, DT));
+    assert!(y.b.moored.ships.is_empty() && y.w.seen(0, SEA_LEVEL, 0) == WOOD_PLANKS);
+}
+
+#[test]
+fn a_pier_and_the_ground_stand_in_the_way() {
+    let mut y = Yard::new();
+    y.raft(WOOD_PLANKS);
+    // A pier of stone along one side, and a rock below.
+    for z in -4..=4 {
+        for up in -3..=2 {
+            y.w.set_block(2, SEA_LEVEL + up, z, COBBLESTONE);
+        }
+    }
+    y.w.set_block(0, SEA_LEVEL - 1, 0, COBBLESTONE);
+    let (heave, ..) = anchor(&mut y, 1.0, 20.0);
+    println!("beside a pier it heaves by {heave:.2}");
+    assert!(heave > 0.3 && y.b.moored.ships[0].body.moved[1] > -0.02);
+    // A hut on the shore is no ship.
+    let mut y = Yard::new();
+    for (x, up) in (-1..=1).flat_map(|x| (1..=3).map(move |up| (x, up))) {
+        y.w.set_block(x, SEA_LEVEL + up, 11, WOOD_PLANKS);
+    }
+    y.w.set_block(0, SEA_LEVEL, 10, WOOD_PLANKS);
+    y.w.set_block(0, SEA_LEVEL + 1, 10, HELM);
+    anchor(&mut y, 1.0, 1.5);
+    assert!(y.b.moored.ships.is_empty());
+}
+
+#[test]
+fn getting_on_and_off_makes_no_jump() {
+    let mut y = Yard::new();
+    y.raft(WOOD_PLANKS);
+    let helm = [0, SEA_LEVEL + 1, -1];
+    anchor(&mut y, 1.0, 5.3);
+    let lay = y.b.moored.ships[0].body.place(helm);
+    y.board(helm).unwrap();
+    let (body, _) = y.b.riding(ME).unwrap();
+    assert!(math::length(math::sub(body.place(helm), lay)) < 0.05);
+    // The bodies stop being drawn as a ship at anchor in the same step.
+    y.b.moored.step(&mut y.w, DT);
+    assert!(y.b.moored.ships.is_empty() && y.w.seen(0, SEA_LEVEL, 0) == WATER);
+    y.run(4.0, [1.0, 0.3]);
+    let (body, _) = y.b.riding(ME).unwrap();
+    let was = body.place(helm);
+    y.b.leave(ME);
+    y.b.sail(&mut y.w, &mut y.f, |id| id == ME, [0.0; 2], DT);
+    y.b.moored.step(&mut y.w, DT);
+    let ship = &y.b.moored.ships[0].body;
+    let far = math::length(math::sub(ship.place(ship.parts[0].0), was));
+    println!("the helm moves by {far:.2} when somebody gets off");
+    assert!(far < 0.3);
+    anchor(&mut y, 1.0, 12.0);
+    let off = y.b.moored.ships[0].body.moved;
+    assert!(off[0].abs() < 0.05 && off[2].abs() < 0.05, "it comes to its berth: {off:?}");
+}

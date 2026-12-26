@@ -324,6 +324,24 @@ impl Player {
     }
 }
 
+/// Somebody on the deck of a ship at anchor goes up and down with it.
+#[derive(Default)]
+pub struct Sway {
+    pub shift: [f32; 3],
+    way: [f32; 3],
+    /// Stepping on and off takes a moment.
+    share: f32,
+}
+
+impl Sway {
+    /// `ship` is how far the deck below the feet is from its blocks.
+    pub fn follow(&mut self, ship: Option<[f32; 3]>, dt: f32) {
+        self.share = (self.share + if ship.is_some() { dt } else { -dt } * 4.0).clamp(0.0, 1.0);
+        self.way = ship.unwrap_or(self.way);
+        self.shift = self.way.map(|v| v * self.share);
+    }
+}
+
 pub struct RayHit {
     pub x: i32,
     pub y: i32,

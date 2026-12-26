@@ -163,14 +163,14 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if mask_a[idx].is_some_and(|cell| cell.block_id == block::TORCH) {
                     torches.push([wx as f32 + 0.5, wy as f32 + 0.8, wz as f32 + 0.5]);
                 }
-                if world.get_block(wx, wy, wz) == block::LAMP_ON {
+                if world.seen(wx, wy, wz) == block::LAMP_ON {
                     torches.push(lamp_glow(world, wx, wy, wz));
                 }
                 // The fire of a generator shines out of its door.
-                if world.get_block(wx, wy, wz) == block::MELT {
+                if world.seen(wx, wy, wz) == block::MELT {
                     torches.push([wx as f32 + 0.5, wy as f32 + 1.0, wz as f32 + 0.5]);
                 }
-                if block::fuel(world.get_block(wx, wy, wz)).is_some_and(|n| n > 0) {
+                if block::fuel(world.seen(wx, wy, wz)).is_some_and(|n| n > 0) {
                     torches.push([wx as f32 + 0.75, wy as f32 + 0.35, wz as f32 + 0.97]);
                 }
                 mask_b[idx] = plants.scan(world, wx, wy, wz, 1).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
@@ -444,7 +444,7 @@ fn prepare_mask(mask: &mut Vec<Option<MaskCell>>, used: &mut Vec<bool>, len: usi
 pub const SURFACE: f32 = crate::world::SEA_LEVEL as f32 + 1.02;
 
 fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> Option<MaskCell> {
-    let id = world.get_block(wx, wy, wz);
+    let id = world.seen(wx, wy, wz);
     if id == block::AIR {
         return None;
     }
@@ -454,7 +454,7 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
     }
 
     let (dx, dy, dz) = FACE_DIRS[face];
-    let neighbor = world.get_block(wx + dx, wy + dy, wz + dz);
+    let neighbor = world.seen(wx + dx, wy + dy, wz + dz);
     if !block::is_shaped(id) && (neighbor == id || !block::is_transparent(neighbor) || block::is_glass(id) && block::is_glass(neighbor)) {
         return None;
     }
@@ -490,7 +490,7 @@ const DEPTH_PARTS: i32 = 12;
 fn depths(world: &World, x: i32, y: i32, z: i32) -> [u8; 4] {
     let columns: [i32; 9] = core::array::from_fn(|i| {
         let (x, z) = (x + i as i32 % 3 - 1, z + i as i32 / 3 - 1);
-        (0..DEEP).take_while(|down| world.get_block(x, y - down, z) == block::WATER).count() as i32
+        (0..DEEP).take_while(|down| world.seen(x, y - down, z) == block::WATER).count() as i32
     });
     core::array::from_fn(|corner| {
         let first = corner % 2 + corner / 2 * 3;
@@ -505,7 +505,7 @@ fn depths(world: &World, x: i32, y: i32, z: i32) -> [u8; 4] {
 fn shore(world: &World, x: i32, y: i32, z: i32) -> u8 {
     let mut land = [false; 9];
     for (i, land) in land.iter_mut().enumerate() {
-        let id = world.get_block(x + i as i32 % 3 - 1, y, z + i as i32 / 3 - 1);
+        let id = world.seen(x + i as i32 % 3 - 1, y, z + i as i32 / 3 - 1);
         // A basin with smooth walls has no foam.
         *land = block::is_solid(id) && !matches!(id, block::CONCRETE | block::BRICK | block::PUMP | block::CORE | block::CORE_ON | block::MELT) && !block::is_glass(id);
     }

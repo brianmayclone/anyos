@@ -157,7 +157,7 @@ fn switch(world: &mut World, [x, y, z]: Cell, on: bool) {
         for up in 1..=5 {
             let at = [x + dx, y + up, z + dz];
             let id = world.get_block(at[0], at[1], at[2]);
-            let goes = if on { matches!(id, block::TORCH | block::LAMP) } else { id == block::LAMP_ON };
+            let goes = if on { matches!(id, block::TORCH | block::TORCH_OUT | block::LAMP) } else { id == block::LAMP_ON };
             if goes && crate::circuit::lantern(world, at) {
                 world.set_block(at[0], at[1], at[2], if on { block::LAMP_ON } else { block::LAMP });
             }

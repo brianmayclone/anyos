@@ -1,5 +1,6 @@
 //! Rafts, ships and carts: what players built around a helm moves as one body
-//! as long as somebody is on it. Left alone it becomes blocks of the world again.
+//! as long as somebody is on it. Left alone it becomes blocks of the world again,
+//! `mooring.rs` lets those ride the waves.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -65,7 +66,7 @@ fn joins(id: block::Id) -> bool {
     matches!(
         block::item(id),
         block::SAIL | block::WOOD_PLANKS | block::WOOD_LOG | block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::BRICK | block::WORKBENCH | block::HELM | block::WHEEL
-    ) || id == block::TORCH
+    ) || block::item(id) == block::TORCH
         || block::is_electric(id)
 }
 
@@ -85,14 +86,14 @@ fn at(world: &World, [x, y, z]: Cell) -> block::Id {
     world.get_block(x, y, z)
 }
 
-fn heading(yaw: f32) -> Turn {
+pub(super) fn heading(yaw: f32) -> Turn {
     let (s, c) = sin_cos(yaw);
     Turn::facing([s, 0.0, -c])
 }
 
 /// Tilt around an axis of the craft: to the right around the way ahead, with
 /// the bow up around the way to the right.
-fn leaning(turn: Turn, axis: V3, by: f32) -> Turn {
+pub(super) fn leaning(turn: Turn, axis: V3, by: f32) -> Turn {
     let (s, c) = sin_cos(by);
     let roll = |v: V3| {
         let keel = scale(axis, dot(axis, v));
@@ -102,7 +103,7 @@ fn leaning(turn: Turn, axis: V3, by: f32) -> Turn {
 }
 
 /// Everything that hangs together with the helm.
-fn gather(world: &World, helm: Cell) -> Result<Group, Refusal> {
+pub(super) fn gather(world: &World, helm: Cell) -> Result<Group, Refusal> {
     let mut parts = alloc::vec![(helm, at(world, helm))];
     let mut seen = BTreeSet::from([helm]);
     let mut next = 0;
@@ -122,6 +123,41 @@ fn gather(world: &World, helm: Cell) -> Result<Group, Refusal> {
     Ok(parts)
 }
 
+/// How far level water lifts it from where its blocks are. `None` if that is no
+/// place to float: it stands on land, or is too heavy.
+pub(super) fn buoyancy(parts: &[(Cell, block::Id)]) -> Option<f32> {
+    let mass: f32 = parts.iter().map(|(_, id)| weight(*id)).sum();
+    let hull = || parts.iter().filter(|(_, id)| block::is_solid(*id) && block::item(*id) != block::SAIL);
+    let immersed = |up: f32| hull().map(|(c, _)| ((SEA_LEVEL + 1 - c[1]) as f32 - up).clamp(0.0, 1.0)).sum::<f32>();
+    let (mut low, mut high) = (-0.6, 3.0);
+    if !light(parts) || immersed(low) < mass || immersed(high) > mass {
+        return None;
+    }
+    for _ in 0..16 {
+        let middle = (low + high) * 0.5;
+        if immersed(middle) > mass { low = middle } else { high = middle }
+    }
+    Some(low)
+}
+
+/// Whether water could carry it.
+fn light(parts: &[(Cell, block::Id)]) -> bool {
+    let mass: f32 = parts.iter().map(|(_, id)| weight(*id)).sum();
+    let volume = parts.iter().filter(|(_, id)| block::is_solid(*id) && block::item(*id) != block::SAIL).count() as f32;
+    mass <= volume * 0.92
+}
+
+/// How the waves would lay something of this many blocks: to the right and with
+/// the bow up. Only waves as long as itself move it.
+pub(super) fn slope(world: &World, at: V3, ahead: V3, blocks: usize) -> [f32; 2] {
+    let reach = sqrt(blocks as f32).clamp(3.0, 9.0) * 0.5;
+    let over = |way: V3| {
+        let lift = |by: f32| world.swell(at[0] + way[0] * by, at[2] + way[2] * by);
+        atan2(lift(reach) - lift(-reach), 2.0 * reach)
+    };
+    [-over(cross(ahead, [0.0, 1.0, 0.0])), over(ahead)]
+}
+
 /// Whether what a helm belongs to lies in water, which carries it.
 pub fn afloat(world: &World, parts: &[(Cell, block::Id)]) -> bool {
     parts.iter().any(|(_, id)| *id == block::HELM)
@@ -135,16 +171,16 @@ impl Bodies {
         let parts = gather(world, helm)?;
         let wheels = parts.iter().filter(|(_, id)| *id == block::WHEEL).count();
         let mass: f32 = parts.iter().map(|(_, id)| weight(*id)).sum();
-        let volume = parts.iter().filter(|(_, id)| block::is_solid(*id) && block::item(*id) != block::SAIL).count() as f32;
         if wheels < 2 {
             if !afloat(world, &parts) {
                 return Err(Refusal::NoWheels);
             }
-            if mass > volume * 0.92 {
+            if !light(&parts) {
                 return Err(Refusal::TooHeavy);
             }
         }
         let cells: Vec<Cell> = parts.iter().map(|(c, _)| *c).collect();
+        let lies = self.moored.lies(helm);
         for &[x, y, z] in &cells {
             world.set_block(x, y, z, block::AIR);
         }
@@ -188,6 +224,10 @@ impl Bodies {
         let id = self.number();
         let mut body = Body::shown(id, pivot, None, parts);
         body.craft = Some(craft);
+        // It goes on from where the waves hold it now.
+        if let Some(moved) = lies.filter(|moved| !body.stuck(|x, y, z| world.is_solid(x, y, z), *moved, &Turn::NONE)) {
+            body.moved = moved;
+        }
         self.bodies.push(body);
         Ok(())
     }
@@ -281,6 +321,7 @@ impl Bodies {
     fn park(&mut self, world: &mut World, flow: &mut Flow, body: Body) {
         match body.parked(world) {
             Some(cells) => {
+                self.moored.berth(&body, cells[0].0);
                 for ([x, y, z], id) in cells {
                     world.set_block(x, y, z, id);
                     flow.wake([x, y + 1, z]);
@@ -322,14 +363,14 @@ impl Body {
     }
 
     /// Whether any block would be inside of the world.
-    fn stuck(&self, world: &World, moved: V3, turn: &Turn) -> bool {
+    pub(super) fn stuck(&self, solid: impl Fn(i32, i32, i32) -> bool, moved: V3, turn: &Turn) -> bool {
         let foot = add(self.pivot, moved);
         self.parts.iter().filter(|(_, id)| block::is_solid(*id)).any(|&(c, _)| {
             let middle = sub(centre(c), self.pivot);
             (0..8).any(|i| {
                 let half = |bit: i32, low: f32| if i >> bit & 1 == 0 { -low } else { 0.44 };
                 let [x, y, z] = cell(add(foot, turn.apply(add(middle, [half(0, 0.44), half(1, 0.49), half(2, 0.44)]))));
-                y < 1 || world.is_solid(x, y, z)
+                y < 1 || solid(x, y, z)
             })
         })
     }
@@ -347,20 +388,9 @@ impl Body {
 }
 
 impl Craft {
-    /// How the waves would lay it. Only waves as long as the craft move it.
-    fn slope(&self, body: &Body, world: &World) -> [f32; 2] {
-        let reach = sqrt(body.parts.len() as f32).clamp(3.0, 9.0) * 0.5;
-        let at = add(body.pivot, body.moved);
-        let ahead = heading(self.yaw).apply(self.ahead);
-        let over = |way: V3| {
-            let lift = |by: f32| world.swell(at[0] + way[0] * by, at[2] + way[2] * by);
-            atan2(lift(reach) - lift(-reach), 2.0 * reach)
-        };
-        [-over(cross(ahead, [0.0, 1.0, 0.0])), over(ahead)]
-    }
-
     /// Returns the speed of a hit.
     fn drive(&mut self, body: &mut Body, world: &World, wind: [f32; 2], dt: f32) -> f32 {
+        let solid = |x: i32, y: i32, z: i32| world.is_solid(x, y, z);
         let immersed = body.immersed(world);
         let wet = immersed > self.mass * 0.2;
         let rolls = self.wheels >= 2 && self.grounded;
@@ -388,14 +418,14 @@ impl Craft {
         };
         self.turning += (side * bend - self.turning) * (5.0 * dt).min(1.0);
         let leans = self.lean + (lean - self.lean) * (1.4 * dt).min(1.0);
-        let slope = if wet { self.slope(body, world) } else { [0.0; 2] };
+        let slope = if wet { slope(world, add(body.pivot, body.moved), heading(self.yaw).apply(self.ahead), body.parts.len()) } else { [0.0; 2] };
         let rock = [0, 1].map(|i| self.rock[i] + (slope[i] - self.rock[i]) * (2.6 * dt).min(1.0));
         let moves = |a: f32, b: f32| (a - b).abs() > 1.0e-5;
         if self.turning.abs() > 0.001 || moves(leans, self.lean) || moves(rock[0], self.rock[0]) || moves(rock[1], self.rock[1]) {
             let yaw = self.yaw + self.turning * dt;
             let right = cross(self.ahead, [0.0, 1.0, 0.0]);
             let turn = leaning(leaning(heading(yaw), right, rock[1]), self.ahead, leans + rock[0]);
-            if body.stuck(world, body.moved, &turn) {
+            if body.stuck(solid, body.moved, &turn) {
                 self.turning = 0.0;
             } else {
                 (self.yaw, self.lean, self.rock, body.turn) = (yaw, leans, rock, turn);
@@ -413,14 +443,14 @@ impl Craft {
         for axis in [0, 2] {
             let mut next = body.moved;
             next[axis] += self.vel[axis] * dt;
-            if !body.stuck(world, next, &body.turn) {
+            if !body.stuck(solid, next, &body.turn) {
                 body.moved = next;
                 continue;
             }
             // Wheels take one block at a time, look a little ahead for it.
             let mut over = next;
             over[1] += 1.02;
-            if rolls && self.vel[axis].abs() > 0.3 && !body.stuck(world, over, &body.turn) {
+            if rolls && self.vel[axis].abs() > 0.3 && !body.stuck(solid, over, &body.turn) {
                 climbs = true;
                 continue;
             }
@@ -431,14 +461,14 @@ impl Craft {
         if climbs {
             self.vel[1] = 0.0;
             next[1] += CLIMB * dt;
-            if !body.stuck(world, next, &body.turn) {
+            if !body.stuck(solid, next, &body.turn) {
                 body.moved = next;
             }
             return hit;
         }
         next[1] += self.vel[1] * dt;
         self.grounded = false;
-        if body.stuck(world, next, &body.turn) {
+        if body.stuck(solid, next, &body.turn) {
             self.grounded = self.vel[1] < 0.0;
             hit = hit.max(self.vel[1].abs() - 4.0);
             self.vel[1] = 0.0;

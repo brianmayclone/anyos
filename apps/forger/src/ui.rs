@@ -387,10 +387,10 @@ pub fn draw_company(s: &crate::state::GameState) {
     let ahead = [sy * cp, -sp, -cy * cp];
     let right = [cy, 0.0, sy];
     let up = cross(right, ahead);
-    let here = [ex, ey, ez];
+    let here = add([ex, ey, ez], s.sway.shift);
     let villagers = s.sim.life.creatures.iter().filter(|c| c.species == crate::life::Species::Villager && length(sub(c.pos, here)) < 7.0);
     let villagers = villagers.filter_map(|c| Some((alloc::string::String::from(*crate::life::village::NAMES.get(c.master as usize & 255)?), c.pos)));
-    for (name, pos) in s.session.others().into_iter().map(|o| (o.name, o.pos)).chain(villagers) {
+    for (name, pos) in crate::session::others(s).into_iter().map(|o| (o.name, o.pos)).chain(villagers) {
         let to = sub(add(pos, [0.0, 2.1, 0.0]), here);
         let far = dot(to, ahead);
         if !(0.5..60.0).contains(&far) {

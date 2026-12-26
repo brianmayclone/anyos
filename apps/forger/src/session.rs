@@ -213,6 +213,31 @@ fn board(s: &mut GameState, at: Cell) {
     }
 }
 
+/// The eye and its view for everything made of blocks. On or before a ship at
+/// anchor that is where its blocks are, not where the waves show it.
+pub fn sight(s: &GameState) -> ([f32; 3], f32, f32) {
+    let (x, y, z) = s.player.eye_position();
+    let eye = add([x, y, z], s.sway.shift);
+    let ((sy, cy), (sp, cp)) = (sin_cos(s.player.yaw), sin_cos(s.player.pitch));
+    let ray = [sy * cp, -sp, -cy * cp];
+    let (at, way) = s.sim.bodies.moored.still(eye, ray, player::REACH);
+    if way == ray {
+        return (eye, s.player.yaw, s.player.pitch);
+    }
+    (at, atan2(way[0], -way[2]), -atan2(way[1], sqrt(way[0] * way[0] + way[2] * way[2])))
+}
+
+/// Everybody else, those on ships at anchor where the waves hold them.
+pub fn others(s: &GameState) -> Vec<Shown> {
+    let mut all = s.session.others();
+    for o in &mut all {
+        if let Some(ship) = s.sim.bodies.moored.below(o.pos) {
+            o.pos = ship.point(o.pos);
+        }
+    }
+    all
+}
+
 /// Step on the craft of somebody else. False if none is in view.
 pub fn join_craft(s: &mut GameState) -> bool {
     if s.player.seat.is_some() {
@@ -507,7 +532,7 @@ fn tend(s: &mut GameState, at: Cell, id: block::Id, hand: block::Id) -> bool {
     let burns = crate::fire::fuel(id).is_some() || id == block::CHARGE;
     let special = hand == block::ACID && crate::lab::uses::dissolves(id) || hand == block::FERTILIZER && matches!(id, block::GRASS | block::DIRT);
     let farms = hand == block::FERTILIZER && (block::is_plant(id) || block::is_field(id)) || hand == block::WHEAT && block::is_field(id) || hand == block::PICKAXE && matches!(id, block::GRASS | block::DIRT);
-    let special = special || hand == block::FUEL_ROD && matches!(id, block::CORE | block::CORE_ON) || matches!(hand, block::DROPS | block::IRON) && block::item(id) == block::HEART;
+    let special = special || id == block::TORCH_OUT && matches!(hand, block::LIGHTER | block::TORCH) || hand == block::FUEL_ROD && matches!(id, block::CORE | block::CORE_ON) || matches!(hand, block::DROPS | block::IRON) && block::item(id) == block::HEART;
     let sense = special || farms || if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
     if !sense {
         return false;

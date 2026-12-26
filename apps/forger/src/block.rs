@@ -190,6 +190,9 @@ pub const LAYER: Id = DROPS + 1;
 pub const RAM: Id = LAYER + 1;
 pub const PIPE: Id = LAYER + 2;
 pub const TAP: Id = LAYER + 3;
+/// A torch that rain or a wave has put out. Fire steel lights it again, see
+/// `sim/torches.rs`.
+pub const TORCH_OUT: Id = LAYER + 4;
 const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
 const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
@@ -304,6 +307,9 @@ pub fn name(id: Id) -> &'static str {
     let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
     if TECH.contains(&id) {
         return TECH_NAMES[(id - DESK) as usize];
+    }
+    if id == TORCH_OUT {
+        return name(TORCH);
     }
     let later = || LATER_NAMES.get(id.checked_sub(CONCRETE_WET)? as usize);
     match item(id) {
@@ -472,6 +478,7 @@ pub fn is_vehicle(id: Id) -> bool {
 pub fn item(id: Id) -> Id {
     match id {
         CABLE_ON => CABLE,
+        TORCH_OUT => TORCH,
         SWITCH_ON | SWITCH_LIVE => SWITCH,
         LAMP_ON => LAMP,
         CHARGE_LIT => CHARGE,
@@ -501,7 +508,7 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || id == PIPE
+        || matches!(id, PIPE | TORCH_OUT)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON | HEART..=CONSOLE)
 }
 

@@ -362,7 +362,7 @@ impl Client {
         sim.world.loosened.clear();
         sim.world.undermined.clear();
         sim.weather.step(dt, true);
-        sim.soak(&[]);
+        sim.soak(&[], dt);
         self.beat -= dt;
         if self.begun && self.beat <= 0.0 {
             self.beat = BEAT;
