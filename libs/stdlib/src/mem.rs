@@ -2,6 +2,8 @@
 //! can lower them back to these symbols. Win32 and SysV x86-64 ABIs both
 //! require DF to be clear on entry and exit.
 
+// The path also holds when a test includes this file.
+#[path = "mem/small.rs"]
 mod small;
 
 /// Whether the processor announces fast byte strings (ERMS). Asked once.
