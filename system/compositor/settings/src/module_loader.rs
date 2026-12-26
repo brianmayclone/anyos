@@ -18,7 +18,7 @@ pub fn builtin_pages() -> Vec<PageEntry> {
         (Dashboard, "Dashboard", "home", "", "overview system computer übersicht"),
         (Profile, "Profile", "user", "", "account user password konto benutzer passwort active directory domain domäne ldap sysvol"),
         (General, "General", "settings", "", "language time date hostname sprache zeit datum name"),
-        (Update, "Update", "refresh", "", "upgrade version software aktualisieren"),
+        (Update, "Software Update", "refresh", "", "upgrade version software aktualisieren"),
         (Display, "Display", "device-desktop", "Desktop", "resolution screen monitor scale dpi wallpaper color theme dark light schrift hintergrund auflösung skalierung bildschirm"),
         (Dock, "Dock", "layout-bottombar", "Desktop", "position zoom auto hide icons ausblenden symbole"),
         (Rdp, "Remote Desktop (RDP)", "screen-share", "Desktop", "rdp remote desktop remote access screen sharing fernzugriff fernsteuerung bildschirmfreigabe port 3389 tls"),

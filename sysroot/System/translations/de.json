@@ -2445,7 +2445,7 @@
   "Create a backup of your configuration and app data references, or restore a previous one.": "Sichere deine Konfiguration und App-Daten oder stelle eine frühere Sicherung wieder her.",
   "Restoring will restart the system when finished.": "Nach dem Wiederherstellen startet das System neu.",
   "Choose an action": "Aktion wählen",
-  "Backups include the confd database and all reachable ExternalRef targets.": "Sicherungen enthalten die confd-Datenbank und alle erreichbaren verknüpften Daten.",
+  "Backups include the confd database and all reachable ExternalRef targets.": "Sicherungen enthalten die Einstellungen von anyOS und die Daten, die Apps dort hinterlegt haben.",
   "Create Backup": "Sicherung erstellen",
   "Restore Backup": "Wiederherstellen",
   "The configuration database could not be found.": "Die Konfigurationsdatenbank wurde nicht gefunden.",
