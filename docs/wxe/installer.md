@@ -283,10 +283,10 @@ returning a match.
 
 The native image scheduler checks for `ngen.exe` under the requested
 architecture's Framework or Framework64 directory and its version
-directories. Assembly files alone can create these directories. If a
-generator is present, installation stops before writing files because
-the worker cannot yet execute NGen. CLR loading, the global assembly
-cache and native image compilation are separate runtime features.
+directories. Assembly files alone can create these directories. The
+installation goes on without native images, and .NET compiles these
+assemblies while they run. `ngen install` can be called later, see
+[managed programs](managed.md).
 
 For the optional host regression, set `WXE_TEST_LOCALIZATION_MSI` to a
 local copy of the German integration MSI and run the ignored

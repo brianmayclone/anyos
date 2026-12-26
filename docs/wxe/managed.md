@@ -88,7 +88,14 @@ wrong name, an expired or an unknown certificate.
 
 64-bit WPF programs open windows, react to clicks and may draw their own title
 bar with `WindowChrome`. 32-bit programs have no TLS through SSPI yet. Windows
-Forms and native images made by `ngen` have not been checked.
+Forms has not been checked.
+
+The original 64-bit `ngen install` writes native images, tested with
+`System.Xml` and the assemblies it needs. Its worker runs as a protected
+process. Only programs that Microsoft signed for this purpose can start so.
+Other processes may wait for them, ask for their name and exit code, suspend
+and end them. `ngen queue` and `ngen update /queue` fail, because the COM
+interface of the task scheduler is missing. The 32-bit `ngen` is untested.
 
 These results come from own test programs in a virtual machine.
 
