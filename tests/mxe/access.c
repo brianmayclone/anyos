@@ -169,7 +169,15 @@ static void attack(void) {
   CHECK(raw(0x41595043, 3, 0, 0) == -38 && raw(0x41595043, -1, 0, 0) == -38);
   CHECK(raw(0x41595043, 1, 0xffffffff80000000, 64) < 0);
   CHECK(raw(0x41595043, 1, (long)in, 4097) < 0);
-  CHECK(raw(0x41594750, 0, 0, 0) == -38 && raw(0x4159564e, 0, 0, 0) == -38); /* graphics card */
+  /* Graphics: Vulkan only (arguments, then instance and operation), with own memory and own instances. */
+  const long vulkan = 0x4159564e, outside = 0xffffffff80000000;
+  CHECK(raw(0x41594750, 0, 0, 0) == -38);
+  CHECK(raw6(vulkan, outside, 256, 0, 0, 7, 0) != 256 && raw6(vulkan, 0, 0, 0, 0, 0, 1) == 0);
+  for (long other = 1; other < 20; other++) {
+    CHECK(raw6(vulkan, 4096, 0, 0, other, 2, 0) == 0 && raw6(vulkan, 4096, 0, 1, other, 4, 0) == 0);     /* its memory */
+    CHECK(raw6(vulkan, 0, 0, 0, other, 1, 0) == 0);                                                      /* its end */
+    CHECK(raw6(vulkan, (long)limits & -4096, outside, 4096, other, 13, 0) == 0);                         /* its pages */
+  }
   CHECK(raw(56, 0x10000000, 0, 0) == -38);             /* new user namespace */
   limits();
   char *args[] = {"ls", 0};
