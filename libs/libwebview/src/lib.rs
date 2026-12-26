@@ -4921,17 +4921,34 @@ impl WebView {
     }
 
     /// Recursively apply stored scroll offsets to LayoutBoxes that match node IDs.
+    /// Only the lists above a box with another offset are changed. The others
+    /// stay shared with what the next layout wants to use again.
     fn apply_scroll_offsets_to_layout(offsets: &[(usize, i32, i32)], bx: &mut layout::LayoutBox) {
-        if let Some(nid) = bx.node_id {
-            if bx.overflow_hidden {
-                if let Some(&(_, st, sl)) = offsets.iter().find(|(id, _, _)| *id == nid) {
-                    bx.scroll_top = st;
-                    bx.scroll_left = sl;
+        struct Path(Vec<(usize, Path)>);
+        fn offset(offsets: &[(usize, i32, i32)], bx: &layout::LayoutBox) -> Option<(i32, i32)> {
+            let id = bx.node_id.filter(|_| bx.overflow_hidden)?;
+            offsets.iter().find(|(node, _, _)| *node == id).map(|&(_, top, left)| (top, left))
+                .filter(|&offset| offset != (bx.scroll_top, bx.scroll_left))
+        }
+        fn find(offsets: &[(usize, i32, i32)], bx: &layout::LayoutBox) -> Option<Path> {
+            let mut below = Vec::new();
+            for (at, child) in bx.children.iter().enumerate() {
+                if let Some(path) = find(offsets, child) {
+                    below.push((at, path));
                 }
             }
+            (!below.is_empty() || offset(offsets, bx).is_some()).then_some(Path(below))
         }
-        for child in &mut bx.children {
-            Self::apply_scroll_offsets_to_layout(offsets, child);
+        fn apply(offsets: &[(usize, i32, i32)], bx: &mut layout::LayoutBox, path: &Path) {
+            if let Some((top, left)) = offset(offsets, bx) {
+                (bx.scroll_top, bx.scroll_left) = (top, left);
+            }
+            for (at, below) in &path.0 {
+                apply(offsets, &mut bx.children[*at], below);
+            }
+        }
+        if let Some(path) = find(offsets, bx) {
+            apply(offsets, bx, &path);
         }
     }
 
