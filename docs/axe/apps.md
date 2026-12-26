@@ -32,8 +32,11 @@ tried. **✗** means that it did not get that far.
   They have the rights of the app, on a phone as well.
 - Firefox needs about 3 GB of memory for one page.
 - Of the Google Play services only a part is there, through microG. Apps cannot
-  sign in to Google or show Google Maps with it yet. Push messages arrive after
-  you allowed them. So far only a test app received some.
+  sign in to Google with it yet. Push messages arrive after you allowed them.
+  So far only a test app received some.
+- Apps that show Google Maps get a map from OpenStreetMap instead, through
+  microG and [OpenFreeMap](https://openfreemap.org). Satellite pictures and
+  traffic are missing. The window of a pin stays where it is while the map moves.
 - Encrypted packages and separate data files (OBB) are not supported.
 - An app can record sound. anyOS asks at every recording, and the app hears
   silence until you allow it. Only the main process of an app can record.
