@@ -112,8 +112,8 @@ def library(cache, ndk, toolchain, jobs, work, out):
     for file in VENUS_FILES:
         shutil.copy2(file, work / "venus/src/virtio/vulkan")
     # Apart, so that a change to the patch does not build it again.
-    compiler = keep(cache, "llvm-" + key(inspect.getsource(llvm), LLVM[2], NDK[2]),
-                    lambda work, out: llvm(cache, toolchain, jobs, work, out))
+    name = "llvm-" + key(inspect.getsource(llvm), LLVM[2], NDK[2])
+    compiler = keep(cache, name, lambda work, out: llvm(cache, toolchain, jobs, work, out), name)
     config = compiler / "bin/llvm-config"
     # Only what this build made, never a library of this computer.
     packages, finder = work / "pkgconfig", work / "pkg-config"
