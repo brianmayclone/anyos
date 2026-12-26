@@ -5,7 +5,7 @@
 //! `CMD_INJECT_KEY`, and provides `inject_pointer_event` for mouse events.
 //!
 //! anyOS scancode convention (from `keys.rs` in the compositor):
-//!   0x00–0x7F  = USB HID scancode
+//!   0x00–0x7F  = PC/AT scancode (set 1)
 //!   > 0x7F     = synthetic (special) keys
 //!
 //! We re-use PC/AT set-2 scancodes for letter/digit keys since that is what
@@ -137,58 +137,39 @@ pub fn map_keysym(keysym: u32, mods: &ModifierState) -> Option<KeyMapping> {
     // ── Miscellaneous extended keysyms ────────────────────────────────────
     let (scancode, char_val) = match keysym {
         // Control characters
-        0xFF08 => (0x2A, 0x08u32), // BackSpace → scancode 42
-        0xFF09 => (0x2B, 0x09),    // Tab → scancode 43
-        0xFF0D => (0x28, 0x0D),    // Return/Enter → scancode 40
-        0xFF1B => (0x29, 0x1B),    // Escape → scancode 41
-        0xFFFF => (0x4C, 0x7F),    // Delete → scancode 76
-
-        // Numpad Enter
-        0xFF8D => (0x58, 0x0D),
+        0xFF08 => (0x0E, 0x08u32), // BackSpace
+        0xFF09 => (0x0F, 0x09),    // Tab
+        0xFF0D | 0xFF8D => (0x1C, 0x0D), // Return and Enter of the numpad
+        0xFF1B => (0x01, 0x1B),    // Escape
+        0xFFFF => (0x53, 0x7F),    // Delete
 
         // Navigation
-        0xFF50 => (0x4A, 0), // Home
-        0xFF57 => (0x4D, 0), // End
-        0xFF55 => (0x4B, 0), // Page Up
-        0xFF56 => (0x4E, 0), // Page Down
-        0xFF63 => (0x49, 0), // Insert
+        0xFF50 => (0x47, 0), // Home
+        0xFF57 => (0x4F, 0), // End
+        0xFF55 => (0x49, 0), // Page Up
+        0xFF56 => (0x51, 0), // Page Down
+        0xFF63 => (0x52, 0), // Insert
 
         // Arrow keys
-        0xFF51 => (0x50, 0), // Left
-        0xFF52 => (0x52, 0), // Up
-        0xFF53 => (0x4F, 0), // Right
-        0xFF54 => (0x51, 0), // Down
+        0xFF51 => (0x4B, 0), // Left
+        0xFF52 => (0x48, 0), // Up
+        0xFF53 => (0x4D, 0), // Right
+        0xFF54 => (0x50, 0), // Down
 
-        // Function keys F1–F12
-        0xFFBE => (0x3A, 0), // F1
-        0xFFBF => (0x3B, 0), // F2
-        0xFFC0 => (0x3C, 0), // F3
-        0xFFC1 => (0x3D, 0), // F4
-        0xFFC2 => (0x3E, 0), // F5
-        0xFFC3 => (0x3F, 0), // F6
-        0xFFC4 => (0x40, 0), // F7
-        0xFFC5 => (0x41, 0), // F8
-        0xFFC6 => (0x42, 0), // F9
-        0xFFC7 => (0x43, 0), // F10
-        0xFFC8 => (0x44, 0), // F11
-        0xFFC9 => (0x45, 0), // F12
+        // Function keys F1–F10, F11, F12
+        0xFFBE..=0xFFC7 => (0x3B + keysym - 0xFFBE, 0),
+        0xFFC8 => (0x57, 0),
+        0xFFC9 => (0x58, 0),
 
-        // Numpad digits (with NumLock — treat as character keys)
-        0xFFB0 => (0x62, b'0' as u32), // KP_0
-        0xFFB1 => (0x59, b'1' as u32), // KP_1
-        0xFFB2 => (0x5A, b'2' as u32), // KP_2
-        0xFFB3 => (0x5B, b'3' as u32), // KP_3
-        0xFFB4 => (0x5C, b'4' as u32), // KP_4
-        0xFFB5 => (0x5D, b'5' as u32), // KP_5
-        0xFFB6 => (0x5E, b'6' as u32), // KP_6
-        0xFFB7 => (0x5F, b'7' as u32), // KP_7
-        0xFFB8 => (0x60, b'8' as u32), // KP_8
-        0xFFB9 => (0x61, b'9' as u32), // KP_9
-        0xFFAA => (0x55, b'*' as u32), // KP_Multiply
-        0xFFAB => (0x57, b'+' as u32), // KP_Add
-        0xFFAD => (0x56, b'-' as u32), // KP_Subtract
-        0xFFAE => (0x63, b'.' as u32), // KP_Decimal
-        0xFFAF => (0x54, b'/' as u32), // KP_Divide
+        // The numpad has NumLock on. Its own scancodes are those of the
+        // arrows, so the digits come from the row above the letters.
+        0xFFB0 => (0x0B, b'0' as u32),
+        0xFFB1..=0xFFB9 => (0x02 + keysym - 0xFFB1, b'1' as u32 + keysym - 0xFFB1),
+        0xFFAA => (0x37, b'*' as u32), // KP_Multiply
+        0xFFAB => (0x4E, b'+' as u32), // KP_Add
+        0xFFAD => (0x4A, b'-' as u32), // KP_Subtract
+        0xFFAE => (0x34, b'.' as u32), // KP_Decimal
+        0xFFAF => (0x35, b'/' as u32), // KP_Divide
 
         // Modifier keys — inject as key events so the compositor/apps can
         // track modifier state independently (char_val=0 = modifier-only).
@@ -207,68 +188,68 @@ pub fn map_keysym(keysym: u32, mods: &ModifierState) -> Option<KeyMapping> {
 
 // ── US-QWERTY scancode table ──────────────────────────────────────────────────
 
-/// Map a printable ASCII character to the HID USB scancode that produces it on
+/// Map a printable ASCII character to the PC/AT scancode (set 1) that produces it on
 /// a standard US-QWERTY keyboard.
 ///
 /// `shifted` reflects whether Shift is held (needed to distinguish e.g. '1'
-/// from '!' — both use scancode 0x1E, but different char_val).
+/// from '!' — both use scancode 0x02, but different char_val).
 fn char_to_scancode(ch: u8, shifted: bool) -> Option<u32> {
     let sc = match ch {
         // Letters (A-Z / a-z share the same scancode)
-        b'a' | b'A' => 0x04,
-        b'b' | b'B' => 0x05,
-        b'c' | b'C' => 0x06,
-        b'd' | b'D' => 0x07,
-        b'e' | b'E' => 0x08,
-        b'f' | b'F' => 0x09,
-        b'g' | b'G' => 0x0A,
-        b'h' | b'H' => 0x0B,
-        b'i' | b'I' => 0x0C,
-        b'j' | b'J' => 0x0D,
-        b'k' | b'K' => 0x0E,
-        b'l' | b'L' => 0x0F,
-        b'm' | b'M' => 0x10,
-        b'n' | b'N' => 0x11,
-        b'o' | b'O' => 0x12,
-        b'p' | b'P' => 0x13,
-        b'q' | b'Q' => 0x14,
-        b'r' | b'R' => 0x15,
-        b's' | b'S' => 0x16,
-        b't' | b'T' => 0x17,
-        b'u' | b'U' => 0x18,
-        b'v' | b'V' => 0x19,
-        b'w' | b'W' => 0x1A,
-        b'x' | b'X' => 0x1B,
-        b'y' | b'Y' => 0x1C,
-        b'z' | b'Z' => 0x1D,
+        b'a' | b'A' => 0x1E,
+        b'b' | b'B' => 0x30,
+        b'c' | b'C' => 0x2E,
+        b'd' | b'D' => 0x20,
+        b'e' | b'E' => 0x12,
+        b'f' | b'F' => 0x21,
+        b'g' | b'G' => 0x22,
+        b'h' | b'H' => 0x23,
+        b'i' | b'I' => 0x17,
+        b'j' | b'J' => 0x24,
+        b'k' | b'K' => 0x25,
+        b'l' | b'L' => 0x26,
+        b'm' | b'M' => 0x32,
+        b'n' | b'N' => 0x31,
+        b'o' | b'O' => 0x18,
+        b'p' | b'P' => 0x19,
+        b'q' | b'Q' => 0x10,
+        b'r' | b'R' => 0x13,
+        b's' | b'S' => 0x1F,
+        b't' | b'T' => 0x14,
+        b'u' | b'U' => 0x16,
+        b'v' | b'V' => 0x2F,
+        b'w' | b'W' => 0x11,
+        b'x' | b'X' => 0x2D,
+        b'y' | b'Y' => 0x15,
+        b'z' | b'Z' => 0x2C,
 
         // Digits and their shifted symbols
-        b'1' | b'!' => 0x1E,
-        b'2' | b'@' => 0x1F,
-        b'3' | b'#' => 0x20,
-        b'4' | b'$' => 0x21,
-        b'5' | b'%' => 0x22,
-        b'6' | b'^' => 0x23,
-        b'7' | b'&' => 0x24,
-        b'8' | b'*' => 0x25,
-        b'9' | b'(' => 0x26,
-        b'0' | b')' => 0x27,
+        b'1' | b'!' => 0x02,
+        b'2' | b'@' => 0x03,
+        b'3' | b'#' => 0x04,
+        b'4' | b'$' => 0x05,
+        b'5' | b'%' => 0x06,
+        b'6' | b'^' => 0x07,
+        b'7' | b'&' => 0x08,
+        b'8' | b'*' => 0x09,
+        b'9' | b'(' => 0x0A,
+        b'0' | b')' => 0x0B,
 
         // Punctuation (unshifted / shifted pairs)
-        b'-' | b'_' => 0x2D,
-        b'=' | b'+' => 0x2E,
-        b'[' | b'{' => 0x2F,
-        b']' | b'}' => 0x30,
-        b'\\' | b'|' => 0x31,
-        b';' | b':' => 0x33,
-        b'\'' | b'"' => 0x34,
-        b'`' | b'~' => 0x35,
-        b',' | b'<' => 0x36,
-        b'.' | b'>' => 0x37,
-        b'/' | b'?' => 0x38,
+        b'-' | b'_' => 0x0C,
+        b'=' | b'+' => 0x0D,
+        b'[' | b'{' => 0x1A,
+        b']' | b'}' => 0x1B,
+        b'\\' | b'|' => 0x2B,
+        b';' | b':' => 0x27,
+        b'\'' | b'"' => 0x28,
+        b'`' | b'~' => 0x29,
+        b',' | b'<' => 0x33,
+        b'.' | b'>' => 0x34,
+        b'/' | b'?' => 0x35,
 
         // Space
-        b' ' => 0x2C,
+        b' ' => 0x39,
 
         _ => return None,
     };

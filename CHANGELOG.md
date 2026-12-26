@@ -4,6 +4,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+## 0.5.6435 (2026-12-26)
+
+- **VNC:** Return, Backspace, the arrows and the function keys work, and letters such as Y and L no longer act as other keys.
 - **Microsoft Office:** the setup no longer fails near its end when an administrator installs from the account of another user.
 - **Sound for more Linux programs:** programs that need PulseAudio, such as OBS Studio, can play sound and record from the microphone. anyOS asks before each recording and shows the name of the program.
 - **Changed files show the right time:** a file that a program overwrites without changing its size gets a new modification time. Before, it kept the old one, and build tools could take it for unchanged.
