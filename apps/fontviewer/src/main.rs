@@ -91,7 +91,7 @@ fn render() {
         canvas.draw_text(16, y, text_dim, 0, 11, &label);
         y += 14;
 
-        y = sample(y, sz, SAMPLE) + 16;
+        y = sample(y, sz, anyos_std::i18n::t(SAMPLE)) + 16;
     }
 
     // Divider
@@ -180,6 +180,11 @@ fn scroll_by(delta: i32) {
     a.needs_redraw = true;
 }
 
+fn unreadable(path: &str) {
+    let text = anyos_std::i18n::tf("Cannot open {}", &[&basename(path)]);
+    ui::MessageBox::show(ui::MessageBoxType::Alert, &text, None);
+}
+
 fn open_font() {
     if let Some(path) = ui::FileDialog::open_file() {
         if let Some(fid) = libfont_client::load(&path) {
@@ -190,12 +195,15 @@ fn open_font() {
             a.win.set_title(&anyos_std::i18n::tf("Font Viewer - {}", &[&(&a.font_name)]));
             a.font_path = path;
             a.needs_redraw = true;
+        } else {
+            unreadable(&path);
         }
     }
 }
 
 fn main() {
-    if !ui::init() {
+    // Reads the files that are opened. The window has its own access to fonts.
+    if !ui::init() || !libfont_client::init() {
         return;
     }
     anyos_std::i18n::init();
@@ -242,6 +250,8 @@ fn main() {
                 font_path = String::from(path);
                 font_name = String::from(basename(path));
                 win.set_title(&anyos_std::i18n::tf("Font Viewer - {}", &[&(basename(path))]));
+            } else {
+                unreadable(path);
             }
         }
     }
