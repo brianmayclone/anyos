@@ -24,16 +24,17 @@ pub(super) fn reserved(name: &str, uid: u16, gid: u16) -> bool {
     [UID, NOBODY].contains(&uid) || [GID, NOBODY].contains(&gid) || name.eq_ignore_ascii_case(NAME)
 }
 
-/// The limits of every process of the account. They take nothing it has, but
-/// each file it opens by name is then checked without exceptions.
-pub fn limits() -> Restriction {
-    Restriction::new(ADMINISTRATORS, None, FULL)
+/// What a caller lends to a service of the account at most: an administrator
+/// lends the rights of an ordinary user.
+pub fn lent(limits: Restriction) -> Restriction {
+    limits.with(Restriction::new(ADMINISTRATORS, None, FULL))
 }
 
 /// Whether these are the rights of the installation itself. It can start a
-/// sandbox with fewer, and that one is no installer.
+/// sandbox, which is no installer. Any limit marks one, also the common one that
+/// only takes away the administrator.
 pub fn unlimited(uid: u16, now: Restriction) -> bool {
-    uid == UID && now == limits()
+    uid == UID && now.is_none()
 }
 
 /// Whether a service of the account may run as this user for a call that the

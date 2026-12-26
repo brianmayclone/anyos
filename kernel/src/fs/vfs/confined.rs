@@ -6,8 +6,10 @@ use super::{lstat, stat, FileFlags, FsError};
 use crate::fs::permissions::{check_permission, PERM_CREATE, PERM_MODIFY, PERM_READ};
 use crate::task::scheduler::current_thread_credentials;
 
+/// Approved installations have no limits of their own, but no exceptions either.
 fn restricted() -> bool {
-    !current_thread_credentials().2.is_none()
+    let (uid, _, limits) = current_thread_credentials();
+    !limits.is_none() || uid == crate::task::users::windows_setup::UID
 }
 
 pub(crate) fn read(path: &str) -> Result<(), FsError> {

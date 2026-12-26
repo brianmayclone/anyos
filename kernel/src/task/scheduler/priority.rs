@@ -315,7 +315,7 @@ pub(crate) fn run_thread_as(uid: u16, gid: u16, limits: Restriction, acting: u8,
     thread.limits.home = Some(home);
     thread.limits.loan = loan;
     // A service of an installation never gets the rights of an administrator.
-    thread.limits.current = if system { limits } else { limits.with(windows_setup::limits()) };
+    thread.limits.current = if system { limits } else { windows_setup::lent(limits) };
     thread.limits.acting = acting;
     thread.set_identity(uid, gid);
     true

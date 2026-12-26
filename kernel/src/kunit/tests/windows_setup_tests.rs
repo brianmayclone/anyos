@@ -2,7 +2,7 @@
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::syscall::handlers::authorization::administrator;
 use crate::task::restriction::{Caller, Restriction, ADMINISTRATORS, EVERYONE, FULL, LOW, USER};
-use crate::task::users::{self, windows_setup::{available, keeps, limits, may_act_for, unlimited, GID, NAME, NOBODY, UID}};
+use crate::task::users::{self, windows_setup::{available, keeps, lent, may_act_for, unlimited, GID, NAME, NOBODY, UID}};
 
 pub static SUITE: TestSuite = TestSuite {
     name: "users::windows_setup",
@@ -45,20 +45,21 @@ fn passes_on_folders(ctx: &mut TestContext) {
 }
 
 fn sandbox(ctx: &mut TestContext) {
-    ctx.expect_true(unlimited(UID, limits()), "the installation itself");
-    ctx.expect_true(!unlimited(UID, Restriction::NONE), "never without its limits");
-    ctx.expect_true(!unlimited(0, limits()) && !unlimited(1000, limits()), "no other account");
+    ctx.expect_true(unlimited(UID, Restriction::NONE), "the installation itself");
+    ctx.expect_true(!unlimited(0, Restriction::NONE) && !unlimited(1000, Restriction::NONE), "no other account");
     for fewer in [
+        // A token without the administrator is what most programs use.
+        Restriction::new(ADMINISTRATORS, None, FULL),
         Restriction::new(ADMINISTRATORS | USER, None, FULL),
         Restriction::new(ADMINISTRATORS, Some(EVERYONE), FULL),
         Restriction::new(ADMINISTRATORS, None, LOW),
     ] {
-        ctx.expect_true(!unlimited(UID, limits().with(fewer)), "a sandbox is no installer");
+        ctx.expect_true(!unlimited(UID, fewer), "a sandbox is no installer");
     }
-    // With its limits the account still uses what belongs to it.
+    ctx.expect_true(lent(Restriction::NONE) == Restriction::new(ADMINISTRATORS, None, FULL), "no administrator is lent");
     let own = Caller { uid: UID, member: true };
-    ctx.expect_true(limits().permits_file(own, UID, 0xF00, 15), "its own files");
-    ctx.expect_true(!limits().permits_file(own, 0, 0xF00, 1), "not those of root");
+    ctx.expect_true(Restriction::NONE.permits_file(own, UID, 0xF00, 15), "its own files");
+    ctx.expect_true(!Restriction::NONE.permits_file(own, 0, 0xF00, 1), "not those of root");
 }
 
 fn acts_for_callers(ctx: &mut TestContext) {
