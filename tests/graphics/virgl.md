@@ -436,7 +436,7 @@ QEMU mit `-device virtio-vga-gl -display sdl,gl=on` unter
 `LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe`,
 `__GLX_VENDOR_LIBRARY_NAME=mesa` und `LP_NUM_THREADS=3` starten. Im Gast
 `samplerprobe` ausführen. Die Sollausgabe lautet `[samplers] passed=true`.
-Jeder Durchgang prüft alle Pixel von 17 Bildern mit 32×32 Pixeln,
+Jeder Durchgang prüft zuletzt, ob abgewandte Flächen wegfallen (`GL_CULL_FACE`), und davor alle Pixel von 17 Bildern mit 32×32 Pixeln,
 einschließlich zweier Slots für dieselbe Textur, ihrer Ersetzung und
 Löschung sowie vier Wechseln der Schattenkarte. Der zweite Durchgang
 erzeugt im selben Prozess einen neuen GL-Kontext.

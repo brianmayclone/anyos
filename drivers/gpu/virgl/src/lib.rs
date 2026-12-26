@@ -163,6 +163,8 @@ struct VirglState {
     radial_fs: u32,
     dsa_handle: u32,
     rast_handle: u32,
+    /// The first word of that object.
+    rast_flags: u32,
 
     // Vertex element object
     ve_handle: u32,
@@ -436,6 +438,7 @@ fn init_device(width: u32, height: u32, color_format: u32) -> u32 {
             radial_fs: 0,
             dsa_handle,
             rast_handle,
+            rast_flags: 2,
             ve_handle: 0,
             ve_layout: Vec::new(),
             vbo_res_id: 0,
@@ -885,6 +888,36 @@ pub extern "C" fn drv_set_depth_test(enable: u32, func: u32) {
     s.cmd.push(new_handle);
 
     s.dsa_handle = new_handle;
+}
+
+/// Leave out faces, given as GL_FRONT, GL_BACK, both or 0 for none.
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_set_cull_v1(faces: u32, front: u32) {
+    let s = state();
+    let hidden = match faces {
+        0x404 => 1u32,
+        0x405 => 2,
+        0x408 => 3,
+        _ => 0,
+    };
+    // Bit 15 is "against the clock", as OpenGL means it: the renderer on the
+    // host takes the turned viewport into account.
+    let flags = 2 | hidden << 8 | ((front != 0x900 && hidden != 0) as u32) << 15;
+    if flags == s.rast_flags {
+        return;
+    }
+    let new_handle = s.alloc_handle();
+    s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_RASTERIZER, 9);
+    s.cmd.push(new_handle);
+    s.cmd.push(flags);
+    for _ in 0..3 { s.cmd.push(0); }
+    s.cmd.push_f32(1.0); // line width
+    for _ in 0..3 { s.cmd.push(0); }
+    s.cmd.push_cmd(VIRGL_CCMD_BIND_OBJECT, VIRGL_OBJECT_RASTERIZER, 1);
+    s.cmd.push(new_handle);
+    s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_RASTERIZER, 1);
+    s.cmd.push(s.rast_handle);
+    (s.rast_handle, s.rast_flags) = (new_handle, flags);
 }
 
 #[unsafe(no_mangle)]

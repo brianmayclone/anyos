@@ -472,6 +472,15 @@ fn sync_gpu_blend(c: &GlContext) {
     }
 }
 
+/// Hidden faces cost a graphics card as much as visible ones.
+fn sync_gpu_cull(c: &GlContext) {
+    if unsafe { USE_HW_BACKEND } {
+        if let Some(set) = drv_loader::drv().and_then(|d| d.drv_set_cull_v1) {
+            set(if c.cull_face { c.cull_face_mode } else { 0 }, c.front_face);
+        }
+    }
+}
+
 /// Enable a capability.
 #[no_mangle]
 pub extern "C" fn glEnable(cap: GLenum) {
@@ -487,7 +496,7 @@ pub extern "C" fn glEnable(cap: GLenum) {
                 sync_gpu_blend(c);
             }
         }
-        GL_CULL_FACE_CAP => c.cull_face = true,
+        GL_CULL_FACE_CAP => { c.cull_face = true; sync_gpu_cull(c); }
         GL_SCISSOR_TEST => c.scissor_test = true,
         _ => c.set_error(GL_INVALID_ENUM),
     }
@@ -508,7 +517,7 @@ pub extern "C" fn glDisable(cap: GLenum) {
                 sync_gpu_blend(c);
             }
         }
-        GL_CULL_FACE_CAP => c.cull_face = false,
+        GL_CULL_FACE_CAP => { c.cull_face = false; sync_gpu_cull(c); }
         GL_SCISSOR_TEST => c.scissor_test = false,
         _ => c.set_error(GL_INVALID_ENUM),
     }
@@ -574,13 +583,17 @@ pub extern "C" fn glDepthMask(flag: GLboolean) {
 /// Set face culling mode.
 #[no_mangle]
 pub extern "C" fn glCullFace(mode: GLenum) {
-    ctx().cull_face_mode = mode;
+    let c = ctx();
+    c.cull_face_mode = mode;
+    sync_gpu_cull(c);
 }
 
 /// Set front-face winding order.
 #[no_mangle]
 pub extern "C" fn glFrontFace(mode: GLenum) {
-    ctx().front_face = mode;
+    let c = ctx();
+    c.front_face = mode;
+    sync_gpu_cull(c);
 }
 
 /// Set the viewport.
@@ -620,11 +633,13 @@ pub extern "C" fn glClear(mask: GLbitfield) {
     if !targets::sync(c) { c.set_error(0x0506); return; }
     if unsafe { USE_HW_BACKEND } {
         if let Some(drv) = drv_loader::drv() {
+            // The picture in memory is replaced when the card's is read back.
+            // Until then it stays the one before, also if the card fails.
             (drv.drv_clear)(mask, c.clear_r, c.clear_g, c.clear_b, c.clear_a, c.clear_depth);
+            return;
         }
     }
 
-    // Always clear the software framebuffer too (for state consistency)
     let clear_color = if mask & GL_COLOR_BUFFER_BIT != 0 {
         let r = (c.clear_r.clamp(0.0, 1.0) * 255.0) as u32;
         let g = (c.clear_g.clamp(0.0, 1.0) * 255.0) as u32;

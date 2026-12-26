@@ -240,6 +240,9 @@ pub struct GpuDrv {
     pub drv_set_blend: extern "C" fn(u32, u32, u32),
     /// Enabled and four GLES blend factors for separate RGB/alpha blending.
     pub drv_set_blend_separate: Option<extern "C" fn(u32, u32, u32, u32, u32)>,
+    /// Which faces to leave out, GL_FRONT, GL_BACK, both or 0 for none, and
+    /// the direction of a front face. Drivers without it draw all of them.
+    pub drv_set_cull_v1: Option<extern "C" fn(u32, u32)>,
     pub drv_set_depth_test: extern "C" fn(u32, u32),
     pub drv_clear: extern "C" fn(u32, f32, f32, f32, f32, f32),
 
@@ -493,6 +496,7 @@ fn resolve_graphics(handle: DlHandle) -> Option<GpuDrv> {
             drv_set_viewport: resolve(&handle, "drv_set_viewport")?,
             drv_set_blend: resolve(&handle, "drv_set_blend")?,
             drv_set_blend_separate: resolve(&handle, "drv_set_blend_separate"),
+            drv_set_cull_v1: resolve(&handle, "drv_set_cull_v1"),
             drv_set_depth_test: resolve(&handle, "drv_set_depth_test")?,
             drv_clear: resolve(&handle, "drv_clear")?,
             drv_set_uniform_f32: resolve(&handle, "drv_set_uniform_f32")?,

@@ -13,6 +13,7 @@ EXPORTS
     drv_set_viewport
     drv_set_blend
     drv_set_blend_separate
+    drv_set_cull_v1
     drv_set_depth_test
     drv_clear
     drv_set_uniform_f32

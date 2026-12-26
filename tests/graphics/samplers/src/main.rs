@@ -9,6 +9,9 @@ use libgl_client as gl;
 
 anyos_std::entry!(main);
 
+const GL_FRONT: u32 = 0x404;
+const GL_FRONT_AND_BACK: u32 = 0x408;
+
 fn program() -> Option<u32> {
     let program = create_program();
     for (stage, source) in [
@@ -76,6 +79,34 @@ fn upload(color: [u8; 4]) {
         GL_UNSIGNED_BYTE,
         &color,
     );
+}
+
+/// The triangle goes around against the clock, so it is a front face.
+fn faces() -> bool {
+    let mut good = true;
+    for (on, hidden, front, seen) in [
+        (false, GL_FRONT, GL_CCW, true),
+        (true, GL_BACK, GL_CCW, true),
+        (true, GL_FRONT, GL_CCW, false),
+        (true, GL_BACK, GL_CW, false),
+        (true, GL_FRONT, GL_CW, true),
+        (true, GL_FRONT_AND_BACK, GL_CCW, false),
+    ] {
+        if on { enable(GL_CULL_FACE) } else { disable(GL_CULL_FACE) }
+        cull_face(hidden);
+        front_face(front);
+        clear_color(0.0, 0.0, 0.0, 1.0);
+        clear(GL_COLOR_BUFFER_BIT);
+        draw_arrays(GL_TRIANGLES, 0, 3);
+        let ptr = swap_buffers();
+        let right = !ptr.is_null() && unsafe { *ptr.add(16 * 32 + 16) != 0xff000000 } == seen;
+        if !right {
+            println!("[samplers] faces {} {:x} {:x} should be seen: {}", on, hidden, front, seen);
+        }
+        good &= right;
+    }
+    disable(GL_CULL_FACE);
+    good
 }
 
 fn check() -> bool {
@@ -155,7 +186,7 @@ fn check() -> bool {
             return false;
         }
     }
-    true
+    faces()
 }
 
 fn main() {
