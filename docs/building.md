@@ -1,7 +1,7 @@
 # Build anyOS step by step
 
 You need an x86-64 Linux computer with 30 GB of free space and, for the complete
-system, 12 GB of memory. The first complete build takes about an hour on eight
+system, 12 GB of memory. The first complete build takes about a quarter of an hour on eight
 processor cores.
 
 ## New checkout

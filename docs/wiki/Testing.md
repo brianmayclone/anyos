@@ -3,6 +3,7 @@
 | Command | What it tests | Needs |
 | --- | --- | --- |
 | `bash scripts/ci-tests.sh` | Parts of anyOS on the build computer. GitHub runs the same for every push. | No build of anyOS |
+| `bash scripts/ci-compile.sh` | Whether the kernel and all programs compile. GitHub runs the same for every push. | No build of anyOS |
 | `bash scripts/test.sh --kunit` | The kernel, in QEMU. Builds what it needs. | QEMU |
 | `bash scripts/test.sh --js` | The JavaScript engine | No build of anyOS |
 

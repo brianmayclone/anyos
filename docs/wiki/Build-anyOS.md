@@ -19,7 +19,7 @@ bash scripts/run.sh --kvm --std --snapshot
 ## The complete system
 
 This adds the parts for programs from other systems, among others. It needs 30 GB of free
-space and 12 GB of memory. The first build takes about an hour on eight processor cores.
+space and 12 GB of memory. The first build takes about a quarter of an hour on eight processor cores.
 In the folder `anyos`:
 
 ```sh

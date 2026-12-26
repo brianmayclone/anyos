@@ -1,6 +1,6 @@
 name: Host tests
 # The tests of scripts/ci-tests.sh include sources of anyOS. A change there can
-# break them, so there is no path filter.
+# break them, so there is no path filter. A second job compiles everything.
 on:
   workflow_dispatch:
   push:
@@ -32,3 +32,21 @@ jobs:
           bash scripts/setup_toolchain.sh --install --basic --tests --yes
       - name: Test
         run: bash scripts/ci-tests.sh
+
+  # An older Clang than on many computers refuses code that works there.
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install host tools
+        run: |
+          source_list=/etc/apt/sources.list.d/ubuntu.sources
+          printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\nAcquire::Retries "3";\n' "$source_list" |
+            sudo tee /etc/apt/apt.conf.d/99anyos >/dev/null
+          bash scripts/setup_toolchain.sh --install --basic --yes
+      - name: Compile
+        run: bash scripts/ci-compile.sh
