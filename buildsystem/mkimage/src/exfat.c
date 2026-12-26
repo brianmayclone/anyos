@@ -1033,7 +1033,8 @@ static int is_root_only(const char *virt_path)
 
 /* Keep Debian executables discoverable via Linux access(X_OK), including
  * compiler helpers outside bin/. POSIX 0755 encoded as in fs/permissions/posix.rs.
- * Do not import arbitrary host ownership or workspace umask into native apps. */
+ * Do not import arbitrary host ownership or workspace umask into native apps.
+ * Who may write does not count: the shared base of the tests is read-only. */
 #define LXE_EXEC_MODE 0xF311
 static uint16_t image_mode(const char *path, const HostStat *st)
 {
@@ -1041,7 +1042,7 @@ static uint16_t image_mode(const char *path, const HostStat *st)
 #ifndef _WIN32
     static const char prefix[] = "System/var/lxe/rootfs/";
     if (strncmp(path, prefix, sizeof(prefix) - 1) == 0 &&
-        host_stat_is_reg(st) && (st->st.st_mode & 0777) == 0755)
+        host_stat_is_reg(st) && (st->st.st_mode & 0555) == 0555)
         return LXE_EXEC_MODE;
     /* Commands for macOS programs, which ask the same question. */
     static const char *const mac[] = {"System/mxe/root/bin/", "System/mxe/root/usr/bin/"};
