@@ -5467,6 +5467,13 @@ user32.dll!GetKeyboardLayoutList=forward:wxegdi.dll!GetKeyboardLayoutList
 user32.dll!ToUnicode=forward:wxegdi.dll!ToUnicode
 user32.dll!ToUnicodeEx=forward:wxegdi.dll!ToUnicodeEx
 user32.dll!VkKeyScanExW=forward:wxegdi.dll!VkKeyScanExW
+user32.dll!CreateIcon=forward:wxegdi.dll!CreateIcon
+user32.dll!TabbedTextOutW=forward:wxegdi.dll!TabbedTextOutW
+user32.dll!TabbedTextOutA=forward:wxegdi.dll!TabbedTextOutA
+user32.dll!GetTabbedTextExtentW=forward:wxegdi.dll!GetTabbedTextExtentW
+user32.dll!GetTabbedTextExtentA=forward:wxegdi.dll!GetTabbedTextExtentA
+user32.dll!VkKeyScanA=forward:wxegdi.dll!VkKeyScanA
+user32.dll!VkKeyScanExA=forward:wxegdi.dll!VkKeyScanExA
 user32.dll!VkKeyScanW=forward:wxegdi.dll!VkKeyScanW
 user32.dll!ReleaseDC=forward:wxegdi.dll!ReleaseDC
 user32.dll!GetClientRect=forward:wxegdi.dll!WxeClientRect
@@ -6600,6 +6607,7 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
                     && st[1] >= 512
             })
         && path_exists(&join(&config.drive_c, "Windows/Fonts"))
+        && (!path_exists(ICONS) || path_exists(&join(&config.drive_c, "Windows/WXEIcons")))
         && MENU_FOLDERS.iter().all(|dir| path_exists(&desktop_ini(config, dir)))
         && PROFILE_FOLDERS.iter().all(|dir| path_exists(&join(&config.drive_c, dir)))
         && path_exists(&join(&config.drive_c, "Users/Public/Desktop"))
@@ -6610,6 +6618,8 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         && path_exists(&join(&config.drive_c, "Users/Default/AppData/Local/Temp"))
         && path_exists(&join(&config.drive_c, "Windows/Temp"))
 }
+
+const ICONS: &str = "/System/media/icons";
 
 /// The other folders of a new profile, each after its parent. The shell
 /// functions only return folders that exist (folder_paths.h, shell_folders.h).
@@ -6685,6 +6695,7 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
     for dir in [
         join(&config.drive_c, "Windows"),
         join(&config.drive_c, "Windows/Fonts"),
+        join(&config.drive_c, "Windows/WXEIcons"),
         join(&config.drive_c, "Windows/System32"),
         join(&config.drive_c, "Windows/SysWOW64"),
         join(&config.drive_c, "Windows/Installer"),
@@ -6750,6 +6761,15 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
     if path_exists(native_font) && !path_exists(&guest_font) {
         ok &= fs::read_to_vec(native_font)
             .is_ok_and(|bytes| fs::write_bytes(&guest_font, &bytes).is_ok());
+    }
+
+    // Icons for files whose program brings none, see win32/file_info.c.
+    for icon in fs::read_dir(ICONS).into_iter().flatten().filter(|e| e.name.ends_with(".ico")) {
+        let copy = join(&config.drive_c, &alloc::format!("Windows/WXEIcons/{}", icon.name));
+        if !path_exists(&copy) {
+            ok &= fs::read_to_vec(&alloc::format!("{ICONS}/{}", icon.name))
+                .is_ok_and(|bytes| fs::write_bytes(&copy, &bytes).is_ok());
+        }
     }
 
     for dir in MENU_FOLDERS {

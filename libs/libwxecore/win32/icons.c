@@ -137,20 +137,18 @@ uintptr_t WIN(CreateIconIndirect, 4) CreateIconIndirect(const IconInfo *info) {
     return publish(i, 0);
 }
 
-#ifdef _M_IX86
-u32 WIN(CreateIcon, 28) CreateIcon(u32 instance, int w, int h, u8 planes, u8 depth, const u8 *and, const u8 *xor) {
+uintptr_t WIN(CreateIcon, 28) CreateIcon(uintptr_t instance, int w, int h, u8 planes, u8 depth, const u8 *and, const u8 *xor) {
     (void)instance;
     if (w < 1 || h < 1 || !and || !xor) {
         SetLastError(87);
         return 0;
     }
-    u32 mask = CreateBitmap((u32)w, (u32)h, 1, 1, and), color = CreateBitmap((u32)w, (u32)h, planes, depth, xor), icon = 0;
+    uintptr_t mask = CreateBitmap(w, h, 1, 1, and), color = CreateBitmap(w, h, planes, depth, xor), icon = 0;
     if (mask && color) icon = CreateIconIndirect(&(IconInfo){1, 0, 0, mask, color});
     if (mask) DeleteObject(mask);
     if (color) DeleteObject(color);
     return icon;
 }
-#endif
 
 // CreateBitmap copies both planes. The caller owns the returned bitmaps
 // even when the source icon is shared or destroyed before either bitmap.

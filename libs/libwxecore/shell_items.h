@@ -642,63 +642,6 @@ SHCreateItemFromParsingName(const uint16_t *path, void *ctx, const Guid *iid, vo
 #ifndef _M_IX86
 __declspec(dllimport) void SetLastError(uint32_t);
 #endif
-typedef struct {
-    uintptr_t icon;
-    uint32_t index, attributes;
-    uint16_t name[260], type[80];
-} ShellFileInfo;
-_Static_assert(sizeof(ShellFileInfo) == 688 + sizeof(uintptr_t), "SHFILEINFOW size");
-
-static void shell_label(uint16_t *out, const uint16_t *s, unsigned cap) {
-    unsigned i = 0;
-    while (*s && i + 1 < cap)
-        out[i++] = *s++;
-    out[i] = 0;
-}
-
-uintptr_t WIN(SHGetFileInfoW, 20)
-SHGetFileInfoW(const uint16_t *path, uint32_t attrs, ShellFileInfo *info, uint32_t size, uint32_t flags) {
-    enum { PIDL = 8, USE_ATTRIBUTES = 16, DISPLAY = 0x200, TYPE = 0x400, ATTRIBUTES = 0x800 };
-    if (!info || size < sizeof *info || !path || !*path ||
-        ((flags & PIDL) && (flags & USE_ATTRIBUTES))) {
-        SetLastError(87);
-        return 0;
-    }
-    // No synthetic icon handles or process-wide image list indices.
-    if (flags & ~(PIDL | USE_ATTRIBUTES | DISPLAY | TYPE | ATTRIBUTES)) {
-        SetLastError(50);
-        return 0;
-    }
-    uint16_t resolved[ITEM_LIMIT];
-    if (flags & PIDL) {
-        if (!SHGetPathFromIDListW(path, resolved)) {
-            SetLastError(87);
-            return 0;
-        }
-        path = resolved;
-    }
-    if (!(flags & USE_ATTRIBUTES)) {
-        attrs = GetFileAttributesW(path);
-        if (attrs == UINT32_MAX)
-            return 0;
-    }
-    if (flags & DISPLAY) {
-        const uint16_t *name = path;
-        for (const uint16_t *p = path; *p; ++p)
-            if ((*p == '\\' || *p == '/') && p[1])
-                name = p + 1;
-        shell_label(info->name, name, 260);
-    }
-    if (flags & TYPE)
-        shell_label(info->type, attrs & 16 ? L"File folder" : L"File", 80);
-    if (flags & ATTRIBUTES) {
-        // SFGAO_FILESYSTEM, FOLDER, READONLY and HIDDEN.
-        info->attributes = 0x40000000 | ((attrs & 16) ? 0x20000000 : 0)
-            | ((attrs & 1) ? 0x40000 : 0) | ((attrs & 2) ? 0x80000 : 0);
-    }
-    return 1;
-}
-
 #ifdef _WIN64
 // The anyUI file chooser lists every directory entry except "." and ".."
 // with its full name. SSF masks and SHELLFLAGSTATE bit offsets differ.

@@ -674,3 +674,22 @@ card color of the theme.
 
 All other controls, also disabled ones, take the light or dark appearance
 that belongs to the background (`Control::set_appearance` of anyUI).
+
+## Icons and types of files
+
+`SHGetFileInfoW` (PE32 and PE32+, `win32/file_info.c`) looks for an icon in this
+order:
+
+1. the file itself, for programs, screen savers and `.ico` files,
+2. the `DefaultIcon` that a program registered for the extension,
+3. the icon of anyOS for this kind of file.
+
+WXE copies the icons of anyOS to `C:\Windows\WXEIcons` when it prepares drive C.
+With `SHGFI_SYSICONINDEX` the function returns the system image list. The large
+and the small list use the same index for the same icon. Each process has its own
+lists with at most 256 icons.
+
+The type is the description that a program registered, otherwise the extension,
+for example `TXT File`. `SHGFI_ADDOVERLAYS`,
+`SHGFI_OPENICON` and `SHGFI_SELECTED` are accepted but do not change the icon.
+`SHGFI_LINKOVERLAY` and other options fail with `ERROR_NOT_SUPPORTED`.
