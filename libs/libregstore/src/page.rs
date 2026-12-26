@@ -142,6 +142,7 @@ pub fn find(b: &Bytes, wanted: &[u8]) -> core::result::Result<usize, usize> {
 pub fn used(b: &Bytes) -> usize {
     (0..count(b)).map(|i| 2 + RECORD + key(b, i).len() + data(b, i).1.len()).sum()
 }
+pub fn room(b: &Bytes) -> usize { PAGE - HEADER - used(b) }
 pub fn needs(key: usize, inside: usize) -> usize { 2 + RECORD + key + inside }
 
 /// Puts a record at place `i`. False if the page has no room for it.

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 mod common;
-use common::{with, Disk, Heap, Random};
-use libregstore::{Answer, Entry, Error, Found, Hive, No, Store};
-use std::collections::BTreeMap;
+use common::{with, Disk, Heap, Random, Scarce};
+use libregstore::{Answer, Entry, Error, Found, Hive, Memory, No, Store, Values};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
 fn new(limit: usize) -> Hive<Heap> { Hive::create(Store::create(Heap, limit, 1 << 20).unwrap()) }
 /// Repeats a call as the kernel does.
-fn on<T>(h: &mut Hive<Heap>, disk: &Disk, mut f: impl FnMut(&mut Hive<Heap>) -> Answer<T>) -> core::result::Result<T, No> {
+fn on<M: Memory, T>(h: &mut Hive<M>, disk: &Disk, mut f: impl FnMut(&mut Hive<M>) -> Answer<T>) -> core::result::Result<T, No> {
     loop {
         match f(h) {
             Err(Error::Missing(n)) => h.store.supply(n, &disk.page(n)).unwrap(),
@@ -14,7 +14,7 @@ fn on<T>(h: &mut Hive<Heap>, disk: &Disk, mut f: impl FnMut(&mut Hive<Heap>) -> 
         }
     }
 }
-fn write(h: &mut Hive<Heap>, disk: &mut Disk) {
+fn write<M: Memory>(h: &mut Hive<M>, disk: &mut Disk) {
     let Some(batch) = with(&mut h.store, &disk.clone(), &mut 0, |s| s.begin()).unwrap() else { return };
     batch.pages.iter().for_each(|n| disk.waiting.push((*n, *h.store.outgoing(*n).unwrap())));
     disk.flush();
@@ -214,4 +214,176 @@ fn longest_values() {
         assert_eq!(on(&mut h, &disk, |h| h.read(&name, 3, &mut out)), Ok(bytes.len() + 4));
         assert_eq!(out, [i, 7, 7, 7, 7]);
     }
+}
+
+/// A registry on a disk with 150 keys of 40 values each
+fn sample() -> Disk {
+    let (mut h, mut d) = (new(4000), Disk::default());
+    for k in 0..150u32 {
+        h.make(format!("KKey{k}").as_bytes(), 1).unwrap().unwrap();
+        h.put(format!("KKey{k}\\S").as_bytes(), [b"list", b""], false, 1).unwrap().unwrap();
+        for v in 0..40u32 {
+            h.put(format!("KKey{k}\\VValue{v}").as_bytes(), [&k.to_le_bytes(), &[v as u8; 100]], false, 1).unwrap().unwrap();
+        }
+        write(&mut h, &mut d);
+    }
+    h.make(b"KEmpty", 1).unwrap().unwrap();
+    h.put(b"KEmpty\\S", [b"list", b""], false, 1).unwrap().unwrap();
+    write(&mut h, &mut d);
+    d
+}
+
+/// The rest of the computer has taken all memory but this.
+#[test]
+fn little_memory_is_enough_to_read_and_for_small_changes() {
+    let mut d = sample();
+    for frames in [32, 40, 100] {
+        let left = Rc::new(Cell::new(frames));
+        let mut h = Hive::open(d.open_in(Scarce(left.clone()), 1024).unwrap()).unwrap();
+        // Somebody else takes what is still free.
+        left.set(0);
+        let mut r = Random(frames as u64);
+        for round in 0..600u32 {
+            let (k, v) = (r.below(150), r.below(39));
+            let path = format!("KKey{k}\\VValue{v}");
+            let mut out = [0; 4];
+            assert_eq!(on(&mut h, &d, |h| h.read(path.as_bytes(), 0, &mut out)), Ok(104));
+            assert_eq!(out, (k as u32).to_le_bytes());
+            let path = format!("KKey{k}\\VValue39");
+            on(&mut h, &d, |h| h.put(path.as_bytes(), [&round.to_le_bytes(), b"new"], false, 2)).unwrap();
+            // Reading goes on while the change waits.
+            assert_eq!(on(&mut h, &d, |h| h.read(path.as_bytes(), 0, &mut out)), Ok(7));
+            assert_eq!(out, round.to_le_bytes());
+            let path = format!("KKey{}\\VValue0", r.below(150));
+            assert_eq!(on(&mut h, &d, |h| h.read(path.as_bytes(), 0, &mut out)), Ok(104));
+            write(&mut h, &mut d);
+        }
+        // A list that is longer than the memory
+        let mut all = Values::default();
+        on(&mut h, &d, |h| h.values_into(b"KKey7", &mut all)).unwrap();
+        assert_eq!(all.entries.len(), 40);
+        for k in 0..150 {
+            let path = format!("KKey{k}\\VValue39");
+            on(&mut h, &d, |h| h.put(path.as_bytes(), [&[k as u8; 4], &[39; 100]], false, 1)).unwrap();
+            write(&mut h, &mut d);
+        }
+        for k in 0..150u32 {
+            let path = format!("KKey{k}\\VValue39");
+            on(&mut h, &d, |h| h.put(path.as_bytes(), [&k.to_le_bytes(), &[39; 100]], false, 1)).unwrap();
+            write(&mut h, &mut d);
+        }
+    }
+}
+
+/// Without memory for a change it does not happen at all.
+#[test]
+fn no_memory_leaves_no_half_change() {
+    let d = sample();
+    let left = Rc::new(Cell::new(32));
+    let mut h = Hive::open(d.open_in(Scarce(left.clone()), 1024).unwrap()).unwrap();
+    left.set(0);
+    let mut done = 0;
+    for k in 0..75 {
+        // Each time to another place of the file
+        let (from, to) = (format!("KKey{k}"), format!("KKey{}\\KMoved", 75 + k * 37 % 75));
+        let result = loop {
+            match h.rename(from.as_bytes(), to.as_bytes(), 9) {
+                Err(Error::Missing(n)) => if let Err(e) = h.store.supply(n, &d.page(n)) { break Err(e) },
+                other => break other,
+            }
+        };
+        match result {
+            Ok(answer) => { answer.unwrap(); done += 1 }
+            Err(e) => assert_eq!(e, Error::Full),
+        }
+        let there = |h: &mut Hive<Scarce>, path: &str| on(h, &d, |h| h.find(path.as_bytes())).is_ok();
+        assert_eq!(there(&mut h, &from), result.is_err());
+        assert_eq!(there(&mut h, &to), result.is_ok());
+    }
+    assert!((1..75).contains(&done), "{done}");
+}
+
+/// Each change with an error at every page that it reads: all or nothing
+#[test]
+fn an_error_while_reading_changes_nothing() {
+    let d = sample();
+    type Step = fn(&mut Hive<Heap>) -> Answer<()>;
+    let steps: [Step; 7] = [
+        |h| h.make(b"KKey77\\KNew", 5),
+        |h| h.put(b"KKey3\\VNew", [&[1; 900], b""], false, 5),
+        |h| h.put(b"KKey99\\VValue5", [&[1; 9000], b""], false, 5),
+        |h| h.remove(b"KKey50\\VValue7", 5),
+        |h| h.remove(b"KEmpty", 5),
+        |h| h.rename(b"KKey1", b"KKey149\\KDeep", 5),
+        |h| h.rename(b"KKey1", b"KZ", 5),
+    ];
+    for (i, step) in steps.iter().enumerate() {
+        for errors_at in 0.. {
+            let mut h = Hive::open(d.open(1024).unwrap()).unwrap();
+            let mut reads = 0;
+            let done = loop {
+                match step(&mut h) {
+                    Err(Error::Missing(_)) if reads == errors_at => break false,
+                    Err(Error::Missing(n)) => { reads += 1; h.store.supply(n, &d.page(n)).unwrap() }
+                    other => { other.unwrap().unwrap(); break true }
+                }
+            };
+            assert_eq!(h.store.changed(), done, "change {i} with an error at page {errors_at}");
+            if done {
+                assert!(errors_at > 2, "change {i} reads several pages");
+                break;
+            }
+        }
+    }
+}
+
+/// Also the largest keys can go when the file has no more room.
+#[test]
+fn a_full_registry_can_be_cleared() {
+    let mut d = Disk::default();
+    let mut h: Hive<Heap> = Hive::create(Store::create(Heap, 1024, 600).unwrap());
+    h.make(b"KTop", 1).unwrap().unwrap();
+    let mut n = 0u32;
+    let full = |h: &mut Hive<Heap>, d: &Disk, path: &str, data: Option<&[u8]>| loop {
+        let result = match data {
+            Some(data) => h.put(path.as_bytes(), [data, b""], false, 2),
+            None => h.make(path.as_bytes(), 2),
+        };
+        match result {
+            Err(Error::Missing(n)) => h.store.supply(n, &d.page(n)).unwrap(),
+            Err(e) => break Some(e),
+            Ok(answer) => { answer.unwrap(); break None }
+        }
+    };
+    loop {
+        let key = format!("KTop\\KStep{n}");
+        if let Some(e) = full(&mut h, &d, &key, None).or_else(|| full(&mut h, &d, &format!("{key}\\VData"), Some(&[7; 700]))) {
+            assert_eq!(e, Error::Space);
+            break;
+        }
+        n += 1;
+        if n % 20 == 0 { write(&mut h, &mut d) }
+    }
+    assert!(n > 500, "{n}");
+    write(&mut h, &mut d);
+    // Not even a small change fits right after a commit.
+    let mut more = 0;
+    loop {
+        write(&mut h, &mut d);
+        let before = more;
+        while full(&mut h, &d, &format!("KTop\\KStep{}\\VMore{more}", more * 31 % n), Some(&[5; 300])).is_none() { more += 1 }
+        if more == before { break }
+    }
+    for i in 0..more {
+        on(&mut h, &d, |h| h.remove(format!("KTop\\KStep{}\\VMore{i}", i * 31 % n).as_bytes(), 3)).unwrap();
+        if i % 7 == 0 { write(&mut h, &mut d) }
+    }
+    let _ = on(&mut h, &d, |h| h.remove(format!("KTop\\KStep{n}").as_bytes(), 3));
+    for i in (0..n).rev() {
+        for path in [format!("KTop\\KStep{i}\\VData"), format!("KTop\\KStep{i}")] {
+            on(&mut h, &d, |h| h.remove(path.as_bytes(), 3)).unwrap();
+        }
+        if i % 7 == 0 { write(&mut h, &mut d) }
+    }
+    assert!(names(&mut h, &d, b"KTop").is_empty());
 }

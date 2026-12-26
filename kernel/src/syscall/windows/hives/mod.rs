@@ -37,6 +37,9 @@ const LATER: u32 = 11;
 /// Puts a damaged file aside and begins an empty one. Only on request of
 /// somebody who may change its keys: nothing of that happens by itself.
 const RENEW: u32 = 12;
+/// 1 if the file is open, 0 if it is being opened. After an update that can
+/// take a minute, because the keys of the former version are taken over.
+const READY: u32 = 13;
 /// Flag of `PUT`: only if there is none
 const FRESH: u32 = 1;
 
@@ -220,6 +223,9 @@ fn serve(at: u64) -> Result<u64, u32> {
     if call.op == VOLATILE {
         return if super::registry::present(&call.path) { Ok(0) } else { Err(2) };
     }
+    if call.op == READY {
+        return Ok(u64::from(writer::ready(owner)));
+    }
     if call.op == RENEW {
         let damaged = match writer::disk(owner) {
             Ok(disk) => disk.damaged(),
@@ -288,8 +294,9 @@ fn serve(at: u64) -> Result<u64, u32> {
             entries(&call, &all, all.len() == LIST)
         }
         VALUES => {
-            let all = disk.read(|h| h.values(path))?;
-            entries(&call, all.get(call.skip..).unwrap_or(&[]), false)
+            let mut all = libregstore::Values::default();
+            disk.read(|h| h.values_into(path, &mut all))?;
+            entries(&call, all.entries.get(call.skip..).unwrap_or(&[]), false)
         }
         _ => Err(87),
     }

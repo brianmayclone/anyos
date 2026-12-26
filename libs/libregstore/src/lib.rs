@@ -24,10 +24,10 @@ mod tree;
 
 pub use cache::Memory;
 pub use commit::Batch;
-pub use hive::{Answer, Entry, Found, Hive, No, PART};
+pub use hive::{Answer, Entry, Found, Hive, No, Values, PART};
 pub use page::{Bytes, PAGE};
 pub use store::{Store, HEADS, KEY_LIMIT, NUMBERS, VALUE_LIMIT};
-pub use tree::Data;
+pub use tree::{Change, Data};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

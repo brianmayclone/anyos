@@ -15,6 +15,8 @@ pub const KEY_LIMIT: usize = 600;
 pub const VALUE_LIMIT: usize = (1 << 20) + 1024;
 /// Pages that only a removal may take, so that a full disk can be cleared
 const RESERVE: usize = 64;
+/// Memory for pages that waiting changes leave to those who read
+const READING: usize = 8;
 const MAGIC: u32 = 0x5352_4557; // "WERS"
 const VERSION: u32 = 1;
 /// Pages of the file that one page of the bitmap describes
@@ -53,7 +55,7 @@ impl<M: Memory> Store<M> {
         (0..HEADS).for_each(|page| map.set(page));
         let mut store = Self::with(memory, limit, most);
         store.map = Some(map);
-        store.cache.prepare(1, |_, _| true)?;
+        store.cache.prepare(1, 0, |_, _| true)?;
         store.root = store.take();
         let (root, generation) = (store.root, store.generation);
         page::format(store.cache.get_mut(root)?, root, page::TREE, 0, generation);
@@ -136,7 +138,7 @@ impl<M: Memory> Store<M> {
             return Err(Error::Damaged);
         }
         let durable = self.durable;
-        self.cache.prepare(1, |_, b| page::generation(b) > durable)?;
+        self.cache.prepare(1, 0, |_, b| page::generation(b) > durable)?;
         *self.cache.add(number) = *bytes;
         Ok(())
     }
@@ -175,8 +177,9 @@ impl<M: Memory> Store<M> {
     pub fn fits(&self, more: usize) -> bool { self.free() >= more + RESERVE + self.maps.len() }
     /// Whether changes with so many new pages need not wait for a commit
     pub fn room(&self, more: usize) -> bool { self.fresh + more <= self.dirty_limit }
-    /// Everything a change can run out of, before it begins
-    pub(crate) fn prepare(&mut self, more: usize, removal: bool, path: &[(u32, usize)]) -> Result<()> {
+    /// Everything a change can run out of, before it begins. `pages` in their
+    /// order are those that it uses.
+    pub(crate) fn prepare(&mut self, more: usize, removal: bool, pages: &[u32]) -> Result<()> {
         let free = self.free();
         // A removal still leaves enough for the commit that makes it count.
         if free < more + if removal { 2 * self.maps.len() + 4 } else { RESERVE } {
@@ -186,8 +189,9 @@ impl<M: Memory> Store<M> {
             return Err(Error::Full);
         }
         let durable = self.durable;
-        self.cache.prepare(more, |number, b| {
-            page::generation(b) > durable || path.iter().any(|(p, _)| *p == number)
+        // The commit and those who read need some memory, too.
+        self.cache.prepare(more, self.maps.len() + 1 + READING, |number, b| {
+            page::generation(b) > durable || pages.binary_search(&number).is_ok()
         })
     }
     /// A new page, after `prepare`

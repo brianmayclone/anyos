@@ -222,6 +222,10 @@ impl Disk {
     pub(super) fn damaged(&self) -> bool { self.damaged.load(Ordering::Relaxed) }
     /// `f` runs again after each page that it needed from the disk.
     fn run_all<T>(&self, mut f: impl FnMut(&mut Hive<Frames>) -> Answer<T>) -> Result<T, u32> {
+        // With too little memory for all pages of `f`, each one that comes
+        // drives out another one that is needed.
+        const AGAIN: u8 = 8;
+        let mut loaded = alloc::collections::BTreeMap::new();
         loop {
             let (number, seen) = {
                 let mut state = self.state.lock();
@@ -231,6 +235,11 @@ impl Disk {
                     Err(e) => return Err(error(e)),
                 }
             };
+            let times = loaded.entry(number).or_insert(0u8);
+            *times += 1;
+            if *times > AGAIN {
+                return Err(1450);
+            }
             self.load(number, seen)?;
         }
     }
@@ -272,11 +281,12 @@ impl Disk {
                 if self.state.lock().hive.room(bytes) {
                     self.grow(bytes)?;
                     let result = self.run(&mut f);
-                    if result.is_ok() {
+                    if self.state.lock().hive.store.changed() {
                         self.waiting.store(true, Ordering::Release);
                     }
-                    // A commit gives back the pages of what was removed.
-                    if !matches!(result, Err(112)) || !self.waits() {
+                    // A commit gives back the pages of what was removed, and
+                    // the memory of what waits.
+                    if !matches!(result, Err(112 | 1450)) || !self.waits() {
                         return result;
                     }
                 }

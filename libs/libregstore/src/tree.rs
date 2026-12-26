@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Records in the order of their keys. Each change first finds every page it
-//! needs, then works without a way to fail.
+//! Records in the order of their keys. Changes that belong together first find
+//! every page they need, then work without a way to fail.
 use crate::{
     cache::Memory,
     page::{self, CHAIN, CHAINED, HEADER, PAGE, TREE},
@@ -32,6 +32,12 @@ impl Data<'_> {
 }
 
 type Path = Vec<(u32, usize)>;
+/// Data for a record, or its removal
+pub type Change<'a> = (&'a [u8], Option<&'a [u8]>);
+
+fn pages_outside(key: &[u8], data: &[u8]) -> usize {
+    if page::needs(key.len(), data.len()) > INSIDE { data.len().div_ceil(LOAD) } else { 0 }
+}
 
 impl<M: Memory> Store<M> {
     /// The pages from the root to the leaf where the key belongs, each with
@@ -104,6 +110,7 @@ impl<M: Memory> Store<M> {
             }
         }
     }
+    /// The pages with the first `bytes` of a chain
     fn chain(&self, bytes: usize, first: u32) -> Result<Vec<u32>> {
         let mut pages = Vec::new();
         let mut next = first;
@@ -119,7 +126,8 @@ impl<M: Memory> Store<M> {
         match *data {
             Data::Here(b) => out[..n].copy_from_slice(&b[from..from + n]),
             Data::Chain { bytes, first } if n > 0 => {
-                for (i, number) in self.chain(bytes, first)?.into_iter().enumerate() {
+                debug_assert!(from + n <= bytes);
+                for (i, number) in self.chain(from + n, first)?.into_iter().enumerate() {
                     let (start, stop) = ((i * LOAD).max(from), ((i + 1) * LOAD).min(from + n));
                     if start < stop {
                         let at = FROM + start - i * LOAD;
@@ -131,6 +139,92 @@ impl<M: Memory> Store<M> {
             _ => {}
         }
         Ok(n)
+    }
+    /// Whether these are the bytes of a record
+    pub fn holds(&self, data: &Data, wanted: &[u8]) -> Result<bool> {
+        if data.len() != wanted.len() {
+            return Ok(false);
+        }
+        match *data {
+            Data::Here(b) => Ok(b == wanted),
+            Data::Chain { bytes, first } => {
+                for (number, part) in self.chain(bytes, first)?.into_iter().zip(wanted.chunks(LOAD)) {
+                    if self.page(number, CHAIN)?[FROM..FROM + part.len()] != *part {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// Sets and removes records, all or none: every page and all memory that
+    /// this can need is there before the first change. Those to set come
+    /// first. `removal`: may take the last free pages of the file
+    pub fn apply(&mut self, changes: &[Change], removal: bool) -> Result<()> {
+        let long = |data: &[u8]| data.len() > VALUE_LIMIT;
+        if changes.iter().any(|(key, data)| key.is_empty() || key.len() > KEY_LIMIT || data.is_some_and(long)) {
+            return Err(Error::TooLong);
+        }
+        self.load_map()?;
+        let (more, pages) = self.survey(changes)?;
+        self.prepare(more, removal, &pages)?;
+        for (key, data) in changes {
+            match data {
+                Some(data) => self.set(key, data)?,
+                None => self.clear(key)?,
+            }
+        }
+        Ok(())
+    }
+    pub fn put(&mut self, key: &[u8], data: &[u8]) -> Result<()> { self.apply(&[(key, Some(data))], false) }
+    /// False if there is no such record
+    pub fn remove(&mut self, key: &[u8]) -> Result<bool> {
+        let there = self.get(key)?.is_some();
+        if there {
+            self.apply(&[(key, None)], true)?;
+        }
+        Ok(there)
+    }
+    /// How many new pages the changes can take, and which ones they use
+    fn survey(&self, changes: &[Change]) -> Result<(usize, Vec<u32>)> {
+        let (mut more, mut paths, mut chains) = (0, Vec::new(), Vec::new());
+        // The most that all together add to one leaf, and to a page above
+        let growth: usize = changes
+            .iter()
+            .filter_map(|(key, data)| data.map(|data| page::needs(key.len(), data.len()).min(INSIDE + KEY_LIMIT)))
+            .sum();
+        let links = changes.len() * page::needs(KEY_LIMIT, page::LINK);
+        for (key, data) in changes {
+            let (path, found) = self.path(key)?;
+            if found {
+                let (leaf, at) = path[path.len() - 1];
+                if let Data::Chain { bytes, first } = self.data_at(leaf, at)? {
+                    chains.extend(self.chain(bytes, first)?);
+                }
+            }
+            if let Some(data) = data {
+                more += pages_outside(key, data);
+                let mut needed = growth;
+                let mut splits = 0;
+                for (number, _) in path.iter().rev() {
+                    if page::room(self.page(*number, TREE)?) >= needed {
+                        break;
+                    }
+                    (splits, needed) = (splits + 1, links);
+                }
+                more += splits + usize::from(splits == path.len());
+            }
+            paths.extend(path.iter().map(|(number, _)| *number));
+        }
+        paths.sort_unstable();
+        paths.dedup();
+        for number in &paths {
+            more += usize::from(page::generation(self.page(*number, TREE)?) != self.generation);
+        }
+        paths.extend(chains);
+        paths.sort_unstable();
+        Ok((more, paths))
     }
 
     /// Copies the pages of the path that belong to an older state.
@@ -159,11 +253,7 @@ impl<M: Memory> Store<M> {
     }
     fn edit(&mut self, number: u32) -> &mut page::Bytes { self.cache.get_mut(number).expect("in memory") }
 
-    pub fn put(&mut self, key: &[u8], data: &[u8]) -> Result<()> {
-        if key.is_empty() || key.len() > KEY_LIMIT || data.len() > VALUE_LIMIT {
-            return Err(Error::TooLong);
-        }
-        self.load_map()?;
+    fn set(&mut self, key: &[u8], data: &[u8]) -> Result<()> {
         let (mut path, found) = self.path(key)?;
         let (leaf, at) = path[path.len() - 1];
         let mut former = Vec::new();
@@ -174,14 +264,10 @@ impl<M: Memory> Store<M> {
                 Data::Chain { bytes, first } => former = self.chain(bytes, first)?,
             }
         }
-        let outside = page::needs(key.len(), data.len()) > INSIDE;
-        let chain = if outside { data.len().div_ceil(LOAD) } else { 0 };
-        self.prepare(2 * path.len() + 1 + chain, false, &path)?;
-
         self.own(&mut path);
         former.into_iter().for_each(|p| self.leave(p));
         let mut link = [0u8; 8];
-        let (length, inside) = if outside {
+        let (length, inside) = if pages_outside(key, data) > 0 {
             page::put32(&mut link, 0, data.len() as u32);
             let first = self.write_chain(data);
             page::put32(&mut link, 4, first);
@@ -282,19 +368,16 @@ impl<M: Memory> Store<M> {
         page::insert(b, 0, &[], 8, &page::link(page, u64::from(age)));
     }
 
-    /// False if there is no such record
-    pub fn remove(&mut self, key: &[u8]) -> Result<bool> {
-        self.load_map()?;
+    fn clear(&mut self, key: &[u8]) -> Result<()> {
         let (mut path, found) = self.path(key)?;
         if !found {
-            return Ok(false);
+            return Ok(());
         }
         let (leaf, at) = path[path.len() - 1];
         let former = match self.data_at(leaf, at)? {
             Data::Chain { bytes, first } => self.chain(bytes, first)?,
             _ => vec![],
         };
-        self.prepare(path.len(), true, &path)?;
         self.own(&mut path);
         former.into_iter().for_each(|p| self.leave(p));
         while let Some((number, at)) = path.pop() {
@@ -317,7 +400,7 @@ impl<M: Memory> Store<M> {
             let root = self.root;
             let b = self.edit(root);
             if page::level(b) == 0 || page::count(b) != 1 {
-                return Ok(true);
+                return Ok(());
             }
             let below = page::child(b, 0).0;
             let former = core::mem::replace(&mut self.root, below);
@@ -325,7 +408,7 @@ impl<M: Memory> Store<M> {
                 self.leave(former);
             } else {
                 self.root = former;
-                return Ok(true);
+                return Ok(());
             }
         }
     }

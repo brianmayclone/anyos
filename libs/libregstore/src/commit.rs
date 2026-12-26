@@ -44,7 +44,7 @@ impl<M: Memory> Store<M> {
             return Err(Error::Space);
         }
         let durable = self.durable;
-        self.cache.prepare(count, |_, b| page::generation(b) > durable)?;
+        self.cache.prepare(count, 0, |_, b| page::generation(b) > durable)?;
         let former = core::mem::take(&mut self.maps);
         self.held.extend(former.iter());
         former.iter().for_each(|p| self.cache.remove(*p));

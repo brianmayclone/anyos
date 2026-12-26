@@ -43,16 +43,18 @@ mod running {
             }
         }
     }
+    /// That of the machine and the own one
+    fn hives() -> [String; 2] { [String::from("800000026"), format!("80000001-{:08x}", anyos_std::process::getuid())] }
+    /// See `READY` in the kernel
+    pub fn ready() -> bool { hives().iter().all(|hive| call(13, hive, &[], 0, &mut []) != Ok(0)) }
     /// Why the registry cannot be used, as an error of Windows. This is asked
     /// before each start, and `anyos_std` has no name for the own keys.
     pub fn trouble() -> Option<u32> {
-        let own = format!("80000001-{:08x}", anyos_std::process::getuid());
-        ["800000026", &own].iter().find_map(|hive| call(FIND, hive, &[], 0, &mut [0; 16]).err().filter(|e| !matches!(e, 2 | 3)))
+        hives().iter().find_map(|hive| call(FIND, hive, &[], 0, &mut [0; 16]).err().filter(|e| !matches!(e, 2 | 3)))
     }
     /// See `RENEW` in the kernel
     pub fn renew(own: bool) -> Result<u32, u32> {
-        let hive = if own { format!("80000001-{:08x}", anyos_std::process::getuid()) } else { String::from("800000026") };
-        call(12, &hive, &[], 0, &mut [])
+        call(12, &hives()[usize::from(own)], &[], 0, &mut [])
     }
     /// See `LATER` in the kernel
     pub fn later() -> u32 { call(11, "", &[], 0, &mut []).unwrap_or(0) }
@@ -78,6 +80,10 @@ mod running {
         }
     }
 }
+
+/// False while the kernel opens the registry, or takes over that of the former
+/// version of the system
+pub(crate) fn ready() -> bool { running::ready() }
 
 /// What to tell somebody whose registry cannot be used
 pub(crate) fn trouble() -> Option<&'static str> {

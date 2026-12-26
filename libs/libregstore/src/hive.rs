@@ -11,10 +11,9 @@
 //! other in the file: number, then the part in capitals. So moving a key takes
 //! two records, however much is below it.
 //!
-//! Calls that change something can stop with `Error::Missing` after a part of
-//! their work. Repeating them completes it. The caller keeps other changes and
-//! `Store::begin` away until then, and asks for `room` first.
-use crate::{cache::Memory, page::get64, tree::Data, Error, Result, Store};
+//! Calls that change something do all of it or nothing. After `Error::Missing`
+//! the caller supplies the page and repeats them. It asks for `room` first.
+use crate::{cache::Memory, page::get64, tree::{Change, Data}, Error, Result, Store};
 use alloc::vec::Vec;
 
 const ROOT: u64 = 1;
@@ -55,6 +54,14 @@ pub struct Entry {
     /// Values are listed in the order in which they were made.
     order: u64,
 }
+
+/// Values found so far
+#[derive(Default)]
+pub struct Values {
+    from: Vec<u8>,
+    pub entries: Vec<Entry>,
+}
+type Record = (Vec<u8>, Vec<u8>);
 
 fn record(number: u64, part: &[u8]) -> Vec<u8> {
     let mut key = Vec::with_capacity(8 + part.len());
@@ -193,34 +200,45 @@ impl<M: Memory> Hive<M> {
         }
         Ok(Ok(entries))
     }
-    /// The values of a key in the order in which they were made
-    pub fn values(&self, path: &[u8]) -> Answer<Vec<Entry>> {
+    /// The values of a key in the order in which they were made. `all` keeps
+    /// what was found when a page is missing, so one page after the other is
+    /// enough for a long list.
+    pub fn values_into(&self, path: &[u8], all: &mut Values) -> Answer<()> {
         let Some(number) = self.walk(path)? else { return Ok(Err(No::Path)) };
-        let mut entries = Vec::new();
-        let mut from = record(number, b"V");
-        while let Some((next, entry)) = self.next(&from, b'V')? {
-            entries.push(entry);
-            from = next;
+        if all.from.get(..8) != Some(&number.to_be_bytes()[..]) {
+            *all = Values { from: record(number, b"V"), entries: Vec::new() };
         }
-        entries.sort_by_key(|e| e.order);
-        Ok(Ok(entries))
+        while let Some((next, entry)) = self.next(&all.from, b'V')? {
+            all.entries.push(entry);
+            all.from = next;
+        }
+        all.entries.sort_by_key(|e| e.order);
+        Ok(Ok(()))
     }
-    /// The time of a key becomes that of a change of its entries, never an
-    /// earlier one.
-    fn touch(&mut self, path: &[u8], now: u64) -> Result<()> {
-        let Some(place) = path.iter().rposition(|c| *c == b'\\') else { return Ok(()) };
-        let above = &path[..place];
-        let Ok((number, part)) = self.place(above)? else { return Ok(()) };
+    pub fn values(&self, path: &[u8]) -> Answer<Vec<Entry>> {
+        let mut all = Values::default();
+        Ok(self.values_into(path, &mut all)?.map(|()| all.entries))
+    }
+    /// The record of the key around an entry, with the time of a change. That
+    /// is never an earlier one.
+    fn touched(&self, path: &[u8], now: u64) -> Result<Option<Record>> {
+        let Some(place) = path.iter().rposition(|c| *c == b'\\') else { return Ok(None) };
+        let Ok((number, part)) = self.place(&path[..place])? else { return Ok(None) };
         let key = record(number, part);
-        let Some(data) = self.store.get(&key)? else { return Ok(()) };
-        let (b, length) = self.start::<{ 17 + 256 }>(&data)?;
-        let mut b = b;
+        let Some(data) = self.store.get(&key)? else { return Ok(None) };
+        let (mut b, length) = self.start::<{ 17 + 256 }>(&data)?;
         if length > b.len() {
             return Err(Error::Damaged);
         }
         let time = now.max(get64(&b, 8) + 1);
         b[8..16].copy_from_slice(&time.to_le_bytes());
-        self.store.put(&key, &b[..length])
+        Ok(Some((key, b[..length].to_vec())))
+    }
+    /// Sets the records in `new`, then removes those in `old`.
+    fn change(&mut self, new: &[Record], old: &[Vec<u8>], removal: bool) -> Result<()> {
+        let mut all: Vec<Change> = new.iter().map(|(key, data)| (&key[..], Some(&data[..]))).collect();
+        all.extend(old.iter().map(|key| (&key[..], None)));
+        self.store.apply(&all, removal)
     }
 
     /// Whether a change with so much data can begin. If not, waiting changes
@@ -239,29 +257,16 @@ impl<M: Memory> Hive<M> {
         if self.store.get(&key)?.is_some() {
             return Ok(Err(No::Exists));
         }
-        self.touch(path, now)?;
+        let mut new: Vec<Record> = self.touched(path, now)?.into_iter().collect();
         let next = self.store.numbers[NEXT_KEY];
         let mut data = next.to_le_bytes().to_vec();
         data.extend_from_slice(&now.to_le_bytes());
         data.push(part.len() as u8);
         data.extend_from_slice(part);
-        self.store.put(&key, &data)?;
+        new.push((key, data));
+        self.change(&new, &[], false)?;
         self.store.numbers[NEXT_KEY] = next + 1;
         Ok(Ok(()))
-    }
-    fn holds(&self, key: &[u8], data: &[u8]) -> Result<bool> {
-        let Some(former) = self.store.get(key)? else { return Ok(false) };
-        if former.len() != data.len() {
-            return Ok(false);
-        }
-        let mut b = [0; 512];
-        for (i, part) in data.chunks(b.len()).enumerate() {
-            self.store.read(&former, i * 512, &mut b[..part.len()])?;
-            if b[..part.len()] != *part {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
     /// Sets a value or list. `fresh`: only if there is none
     pub fn put(&mut self, path: &[u8], bytes: [&[u8]; 2], fresh: bool, now: u64) -> Answer<()> {
@@ -289,11 +294,14 @@ impl<M: Memory> Hive<M> {
         let made = get64(&data, 0) == next;
         bytes.iter().for_each(|b| data.extend_from_slice(b));
         // The same data again is no change, and the key keeps its time.
-        if !made && self.holds(&key, &data)? {
-            return Ok(Ok(()));
+        if let Some(former) = self.store.get(&key)? {
+            if self.store.holds(&former, &data)? {
+                return Ok(Ok(()));
+            }
         }
-        self.touch(path, now)?;
-        self.store.put(&key, &data)?;
+        let mut new: Vec<Record> = self.touched(path, now)?.into_iter().collect();
+        new.push((key, data));
+        self.change(&new, &[], false)?;
         if made {
             self.store.numbers[NEXT_VALUE] = next + 1;
         }
@@ -308,21 +316,25 @@ impl<M: Memory> Hive<M> {
         };
         let key = record(number, part);
         let Some(data) = self.store.get(&key)? else { return Ok(Err(No::Entry)) };
+        let mut old = Vec::new();
         if let Found::Key { number, .. } = self.look(part, &data)? {
             let first = number.to_be_bytes();
-            while let Some((below, _)) = self.store.seek(&first)? {
+            let mut from = first.to_vec();
+            while let Some((below, _)) = self.store.seek(&from)? {
                 if below[..8.min(below.len())] != first {
                     break;
                 }
                 if below[8..] != *b"S" {
                     return Ok(Err(No::NotEmpty));
                 }
-                let list = below.to_vec();
-                self.store.remove(&list)?;
+                old.push(below.to_vec());
+                from = below.to_vec();
+                from.push(0);
             }
         }
-        self.touch(path, now)?;
-        self.store.remove(&key)?;
+        old.push(key);
+        let new: Vec<Record> = self.touched(path, now)?.into_iter().collect();
+        self.change(&new, &old, true)?;
         Ok(Ok(()))
     }
     /// Gives a key another name or place. Everything below it stays with it.
@@ -335,24 +347,22 @@ impl<M: Memory> Hive<M> {
         };
         let (old, new) = (record(a.0, a.1), record(b.0, b.1));
         let Some(data) = self.store.get(&old)? else { return Ok(Err(No::Entry)) };
-        let Found::Key { number, .. } = self.look(a.1, &data)? else { return Err(Error::Damaged) };
+        let Found::Key { .. } = self.look(a.1, &data)? else { return Err(Error::Damaged) };
         let mut moved = self.start::<16>(&data)?.0.to_vec();
         moved.push(b.1.len() as u8);
         moved.extend_from_slice(b.1);
-        if old != new {
-            if let Some(there) = self.store.get(&new)? {
-                // Unless it is this call, repeated
-                if !matches!(self.look(b.1, &there)?, Found::Key { number: n, .. } if n == number) {
-                    return Ok(Err(No::Exists));
-                }
+        if old != new && self.store.get(&new)?.is_some() {
+            return Ok(Err(No::Exists));
+        }
+        let mut records: Vec<Record> = self.touched(from, now)?.into_iter().collect();
+        if let Some(place) = self.touched(to, now)? {
+            if !records.contains(&place) {
+                records.push(place);
             }
         }
-        self.touch(from, now)?;
-        self.touch(to, now)?;
-        self.store.put(&new, &moved)?;
-        if old != new {
-            self.store.remove(&old)?;
-        }
+        records.push((new, moved));
+        let gone = if records[records.len() - 1].0 == old { Vec::new() } else { [old].to_vec() };
+        self.change(&records, &gone, false)?;
         Ok(Ok(()))
     }
 }

@@ -107,6 +107,19 @@ pub(super) fn disk(owner: Owner) -> Result<Arc<Disk>, u32> {
         pause(2);
     }
 }
+/// Whether `disk` would not wait now. Otherwise the file is being opened.
+pub(super) fn ready(owner: Owner) -> bool {
+    {
+        let mut known = KNOWN.lock();
+        match known.iter().find(|(o, _)| *o == owner) {
+            Some((_, Known::Wanted)) => {}
+            None if known.len() < 256 => known.push((owner, Known::Wanted)),
+            _ => return true,
+        }
+    }
+    scheduler::wake_thread(THREAD.load(Ordering::Relaxed));
+    false
+}
 /// Whether this user never had a key
 pub(super) fn nothing_yet(owner: Owner) -> bool {
     let Owner::User(uid) = owner else { return false };

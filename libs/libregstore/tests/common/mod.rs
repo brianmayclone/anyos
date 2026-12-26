@@ -2,12 +2,33 @@
 //! A disk that forgets what was not flushed, and random numbers
 #![allow(dead_code)] // Each test uses a part of this.
 use libregstore::{Bytes, Error, Memory, Result, Store, PAGE};
-use std::collections::BTreeMap;
+use std::{cell::Cell, collections::BTreeMap, ops::{Deref, DerefMut}, rc::Rc};
 
 pub struct Heap;
 impl Memory for Heap {
     type Frame = Box<Bytes>;
     fn frame(&self) -> Option<Box<Bytes>> { Some(Box::new([0xa5; PAGE])) }
+}
+/// A computer with memory for so many pages
+#[derive(Clone)]
+pub struct Scarce(pub Rc<Cell<usize>>);
+pub struct Piece(Box<Bytes>, Rc<Cell<usize>>);
+impl Memory for Scarce {
+    type Frame = Piece;
+    fn frame(&self) -> Option<Piece> {
+        self.0.set(self.0.get().checked_sub(1)?);
+        Some(Piece(Box::new([0xa5; PAGE]), self.0.clone()))
+    }
+}
+impl Drop for Piece {
+    fn drop(&mut self) { self.1.set(self.1.get() + 1) }
+}
+impl Deref for Piece {
+    type Target = Bytes;
+    fn deref(&self) -> &Bytes { &self.0 }
+}
+impl DerefMut for Piece {
+    fn deref_mut(&mut self) -> &mut Bytes { &mut self.0 }
 }
 pub struct Random(pub u64);
 impl Random {
@@ -46,12 +67,13 @@ impl Disk {
         }
         Disk { safe, waiting: vec![] }
     }
-    pub fn open(&self, limit: usize) -> Result<Store<Heap>> {
-        Store::open(Heap, limit, 1 << 20, [&self.page(0), &self.page(1)])
+    pub fn open(&self, limit: usize) -> Result<Store<Heap>> { self.open_in(Heap, limit) }
+    pub fn open_in<M: Memory>(&self, memory: M, limit: usize) -> Result<Store<M>> {
+        Store::open(memory, limit, 1 << 20, [&self.page(0), &self.page(1)])
     }
 }
 /// Repeats a call until all pages it needs are there. Counts them.
-pub fn with<T>(s: &mut Store<Heap>, disk: &Disk, reads: &mut usize, mut f: impl FnMut(&mut Store<Heap>) -> Result<T>) -> Result<T> {
+pub fn with<M: Memory, T>(s: &mut Store<M>, disk: &Disk, reads: &mut usize, mut f: impl FnMut(&mut Store<M>) -> Result<T>) -> Result<T> {
     loop {
         match f(s) {
             Err(Error::Missing(n)) => {

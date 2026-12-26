@@ -466,6 +466,29 @@ fn wait_for_services() {
     wait_for_start(crate::rootfs::path_exists(ADOPTED));
 }
 
+fn tell_update(text: &str) {
+    println!("wxe: Windows programs are being updated, please wait");
+    if process::desktop_session().is_some() {
+        anyos_std::ui::window::show_notification("Windows programs", text, 8000);
+    }
+}
+
+/// The first start after an update can find the kernel at work on the registry
+/// of the former version. With a large program such as Office that takes a
+/// minute, and nobody should think that the click got lost.
+fn wait_for_registry() {
+    let started = anyos_std::sys::uptime_ms();
+    let mut told = false;
+    while !crate::registry_store::ready() {
+        let waited = anyos_std::sys::uptime_ms().wrapping_sub(started);
+        if !told && waited >= 1000 {
+            told = true;
+            tell_update("They are being prepared after the update. This happens only once and can take some minutes. The program starts by itself after that.");
+        }
+        process::sleep(if waited < 100 { 5 } else { 100 });
+    }
+}
+
 /// `handed_over`: nothing is missing if the system has not begun yet.
 fn wait_for_start(handed_over: bool) {
     const LONGEST: u32 = 300_000;
@@ -485,14 +508,7 @@ fn wait_for_start(handed_over: bool) {
         }
         if !told && waited >= 1500 {
             told = true;
-            println!("wxe: Windows programs are being updated, please wait");
-            if process::desktop_session().is_some() {
-                anyos_std::ui::window::show_notification(
-                    "Windows programs",
-                    "They are being prepared after the update. The program starts in a moment.",
-                    8000,
-                );
-            }
+            tell_update("They are being prepared after the update. The program starts in a moment.");
         }
         process::sleep(200);
     }
@@ -730,6 +746,7 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     if !msi && !link && !ext.eq_ignore_ascii_case("exe") {
         return Err("WXE opens Windows programs and Windows Installer packages.");
     }
+    wait_for_registry();
     if let Some(message) = crate::registry_store::trouble() {
         return Err(message);
     }
@@ -791,6 +808,7 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> bool {
         log_error!("wxe run: missing PE path");
         return false;
     };
+    wait_for_registry();
     if let Some(message) = crate::registry_store::trouble() {
         log_error!("wxe run: {}", message);
         return false;

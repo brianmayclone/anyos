@@ -5,6 +5,10 @@ use crate::{page::Bytes, Error, Result};
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::{cell::Cell, ops::DerefMut};
 
+/// So many pages stay with a file even when the computer runs out of memory.
+/// They are enough to read and for small changes.
+const FLOOR: usize = 32;
+
 /// Where the memory for pages comes from
 pub trait Memory {
     type Frame: DerefMut<Target = Bytes>;
@@ -20,13 +24,14 @@ pub struct Cache<M: Memory> {
     pages: BTreeMap<u32, Entry<M::Frame>>,
     limit: usize,
     hand: u32,
-    /// Memory set aside, so that a change cannot fail halfway
+    /// Memory without a page, so that a change cannot fail halfway
     spare: Vec<M::Frame>,
 }
 
 impl<M: Memory> Cache<M> {
     pub fn new(memory: M, limit: usize) -> Self {
-        Self { memory, pages: BTreeMap::new(), limit, hand: 0, spare: Vec::new() }
+        let spare = (0..FLOOR.min(limit)).map_while(|_| memory.frame()).collect();
+        Self { memory, pages: BTreeMap::new(), limit, hand: 0, spare }
     }
     pub fn len(&self) -> usize { self.pages.len() }
     pub fn has(&self, page: u32) -> bool { self.pages.contains_key(&page) }
@@ -38,27 +43,47 @@ impl<M: Memory> Cache<M> {
     pub fn get_mut(&mut self, page: u32) -> Result<&mut Bytes> {
         self.pages.get_mut(&page).map(|e| &mut *e.frame).ok_or(Error::Missing(page))
     }
-    pub fn remove(&mut self, page: u32) { self.pages.remove(&page); }
-    /// Finds room and memory for `more` pages. `keep` tells the pages that must
-    /// not go. After this, `add` works as many times.
-    pub fn prepare(&mut self, more: usize, keep: impl Fn(u32, &Bytes) -> bool) -> Result<()> {
-        let mut tries = 2 * self.pages.len() + 2;
-        while self.pages.len() + more > self.limit && tries > 0 {
-            tries -= 1;
+    pub fn remove(&mut self, page: u32) {
+        if let Some(entry) = self.pages.remove(&page) {
+            self.spare.push(entry.frame);
+        }
+    }
+    /// Lets one page go that was not used for long. False if there is none.
+    fn evict(&mut self, keep: &impl Fn(u32, &Bytes) -> bool) -> bool {
+        for _ in 0..2 * self.pages.len() + 2 {
             let next = self.pages.range(self.hand..).next().or_else(|| self.pages.iter().next());
-            let Some((&page, entry)) = next else { break };
+            let Some((&page, entry)) = next else { return false };
             self.hand = page.wrapping_add(1);
             if !keep(page, &entry.frame) && !entry.used.replace(false) {
-                self.pages.remove(&page);
+                self.remove(page);
+                return true;
             }
         }
-        if self.pages.len() + more > self.limit {
-            return Err(Error::Full);
+        false
+    }
+    fn trim(&mut self, spare: usize) {
+        while self.spare.len() > spare && self.spare.len() + self.pages.len() > FLOOR {
+            self.spare.pop();
         }
-        self.spare.truncate(more.max(8));
-        while self.spare.len() < more {
-            self.spare.push(self.memory.frame().ok_or(Error::Full)?);
+    }
+    /// Finds room and memory for `more` pages, and memory for `rest` ones that
+    /// others can need afterwards. `keep` tells the pages that must not go.
+    /// After this, `add` works `more` times.
+    pub fn prepare(&mut self, more: usize, rest: usize, keep: impl Fn(u32, &Bytes) -> bool) -> Result<()> {
+        while self.pages.len() + more > self.limit {
+            if !self.evict(&keep) {
+                return Err(Error::Full);
+            }
         }
+        while self.spare.len() < more + rest {
+            match self.memory.frame() {
+                Some(frame) => self.spare.push(frame),
+                // Pages that can be read again give their memory.
+                None if self.evict(&keep) => {}
+                None => return Err(Error::Full),
+            }
+        }
+        self.trim((more + rest).max(8));
         Ok(())
     }
     /// Adds a page, with any contents, in memory that `prepare` has found.
@@ -72,7 +97,8 @@ impl<M: Memory> Cache<M> {
     }
     /// Lets go of every page that is not kept, for a computer short of memory.
     pub fn shrink(&mut self, keep: impl Fn(u32, &Bytes) -> bool) {
-        self.pages.retain(|page, entry| keep(*page, &entry.frame));
-        self.spare.clear();
+        let gone: Vec<u32> = self.numbers().filter(|(page, b)| !keep(*page, b)).map(|(page, _)| page).collect();
+        gone.into_iter().for_each(|page| self.remove(page));
+        self.trim(0);
     }
 }
