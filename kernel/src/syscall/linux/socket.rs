@@ -748,6 +748,9 @@ pub(super) fn linux_sendto(
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
     };
+    if let Err(errno) = blocking::connected(socket_id, Side::Send, fd_nonblock(fd) || flags & 0x40 != 0) {
+        return linux_err(errno);
+    }
     let entry = match socket_entry(socket_id) {
         Some(entry) => entry,
         None => return linux_err(EBADF),
@@ -852,10 +855,8 @@ pub(super) fn linux_recvfrom(
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
     };
-    match refresh_tcp_connect(socket_id) {
-        Ok(true) => {}
-        Ok(false) => return linux_err(EAGAIN),
-        Err(errno) => return linux_err(errno),
+    if let Err(errno) = blocking::connected(socket_id, Side::Receive, fd_nonblock(fd) || flags & 0x40 != 0) {
+        return linux_err(errno);
     }
     let entry = match socket_entry(socket_id) {
         Some(entry) => entry,
@@ -1159,8 +1160,7 @@ pub(super) fn linux_getpeername(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
     };
     match refresh_tcp_connect(socket_id) {
         Ok(true) => {}
-        Ok(false) => return linux_err(ENOTCONN),
-        Err(errno) => return linux_err(errno),
+        Ok(false) | Err(_) => return linux_err(ENOTCONN),
     }
     let entry = socket_entry(socket_id);
     match entry.map(|entry| entry.state) {
@@ -1637,10 +1637,8 @@ fn socket_read_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
     };
-    match refresh_tcp_connect(socket_id) {
-        Ok(true) => {}
-        Ok(false) => return linux_err(EAGAIN),
-        Err(errno) => return linux_err(errno),
+    if let Err(errno) = blocking::connected(socket_id, Side::Receive, fd_nonblock(fd) || flags & 0x40 != 0) {
+        return linux_err(errno);
     }
     let entry = match socket_entry(socket_id) {
         Some(entry) => entry,
@@ -1693,10 +1691,8 @@ pub(super) fn socket_write_data(fd: u32, payload: Payload, len: u64, flags: u64)
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
     };
-    match refresh_tcp_connect(socket_id) {
-        Ok(true) => {}
-        Ok(false) => return linux_err(EAGAIN),
-        Err(errno) => return linux_err(errno),
+    if let Err(errno) = blocking::connected(socket_id, Side::Send, fd_nonblock(fd) || flags & 0x40 != 0) {
+        return linux_err(errno);
     }
     let entry = match socket_entry(socket_id) {
         Some(entry) => entry,
@@ -1860,6 +1856,10 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
             }
         }
         LinuxSocketState::TcpConnectFailed { .. } => (events & POLLOUT) | POLLERR,
+        // As on Linux, a stream without a connection has already ended.
+        LinuxSocketState::New if matches!(entry.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) => {
+            (events & POLLOUT) | POLLHUP
+        }
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
             let (input, output) = stream::sequence(tcp_id);

@@ -4,6 +4,7 @@ use super::*;
 use crate::{arch::hal::timer_current_ticks, task::scheduler};
 
 const ECONNRESET: i32 = 104;
+const EPIPE: i32 = 32;
 pub(super) const MSG_PEEK: u64 = 2;
 const MSG_WAITALL: u64 = 0x100;
 /// SO_RCVTIMEO_NEW and SO_SNDTIMEO_NEW, with 64-bit times on both ABIs.
@@ -83,6 +84,25 @@ pub(super) fn connect_again(id: u32, entry: &LinuxSocketEntry, nonblock: bool) -
         (_, Err(EAGAIN)) => linux_err(EALREADY),
         (_, Err(errno)) => linux_err(errno),
         (_, Ok(())) => linux_err(EALREADY),
+    }
+}
+
+/// Before data is moved: waits for a connection that is still being made, and
+/// reports once why it failed. Without a connection nothing can be moved.
+pub(super) fn connected(id: u32, side: Side, nonblock: bool) -> Result<(), i32> {
+    let entry = socket_entry(id).ok_or(EBADF)?;
+    if matches!(entry.state, LinuxSocketState::TcpConnecting { .. } | LinuxSocketState::TcpConnectingV6 { .. }) {
+        wait(id, &entry, side, nonblock, || refresh_tcp_connect(id) != Ok(false))?;
+    }
+    match socket_entry(id).ok_or(EBADF)?.state {
+        LinuxSocketState::TcpConnectFailed { errno } => {
+            let _ = socket_set_state(id, LinuxSocketState::New);
+            Err(errno)
+        }
+        LinuxSocketState::New if matches!(entry.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) => {
+            Err(if matches!(side, Side::Send) { EPIPE } else { ENOTCONN })
+        }
+        _ => Ok(()),
     }
 }
 

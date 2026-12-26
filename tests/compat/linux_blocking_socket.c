@@ -4,6 +4,8 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -152,8 +154,44 @@ static void repeat_connect(void) {
     close(server);
 }
 
+/* Sending does not need poll() or a second connect() to learn the result. */
+static void send_while_connecting(void) {
+    for (int listening = 0; listening < 2; listening++) {
+        struct sockaddr_in address = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+        socklen_t size = sizeof address;
+        int server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        check(bind(server, (void *)&address, size) == 0 && getsockname(server, (void *)&address, &size) == 0,
+              "early send", "address");
+        if (listening) check(listen(server, 1) == 0, "early send", "listen");
+        check(send(client, "x", 1, MSG_NOSIGNAL) == -1 && errno == EPIPE, "early send", "without a connection");
+        char byte;
+        check(recv(client, &byte, 1, 0) == -1 && errno == ENOTCONN, "early receive", "without a connection");
+        struct pollfd wait = { client, POLLIN | POLLOUT, 0 };
+        check(poll(&wait, 1, 0) == 1 && wait.revents == (POLLOUT | POLLHUP), "poll", "without a connection");
+        int result = connect(client, (void *)&address, size);
+        check(result == 0 || errno == EINPROGRESS || (!listening && errno == ECONNREFUSED), "early send", "connect");
+        int told = result && errno == ECONNREFUSED;
+        fcntl(client, F_SETFL, 0);
+        if (listening) {
+            char data[4];
+            check(send(client, "abc", 3, 0) == 3, "early send", "send waits for the connection");
+            int peer = accept(server, 0, 0);
+            check(recv(peer, data, 3, MSG_WAITALL) == 3 && !memcmp(data, "abc", 3), "early send", "the data arrives");
+            close(peer);
+        } else {
+            if (!told) check(send(client, "x", 1, MSG_NOSIGNAL) == -1 && errno == ECONNREFUSED, "early send", "reason");
+            check(send(client, "x", 1, MSG_NOSIGNAL) == -1 && errno == EPIPE, "early send", "reason only once");
+            signal(SIGPIPE, SIG_IGN);
+            check(write(client, "x", 1) == -1 && errno == EPIPE, "early send", "write");
+        }
+        close(client);
+        close(server);
+    }
+}
+
 int main(void) {
     repeat_connect();
+    send_while_connecting();
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     socklen_t size = sizeof address;
     int server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0), pair[2];
