@@ -31,6 +31,8 @@ API U WaitForSingleObject(H, U);
 API U WaitForMultipleObjects(U, const H *, int, U);
 API H CreateEventA(void *, int, int, const char *);
 API int SetEvent(H);
+typedef struct { U bytes, index; short width, height; U family, weight; unsigned short face[32]; } Font;
+API int GetCurrentConsoleFontEx(H, int, Font *);
 #ifdef _M_IX86
 API int WriteConsoleOutputCharacterA(H, const char *, U, Coord, U *);
 #endif
@@ -62,6 +64,10 @@ void mainCRTStartup(void) {
     CHECK(2, !AllocConsole() && GetLastError() == 5);
     H in = GetStdHandle((U)-10), out = GetStdHandle((U)-11);
     CHECK(3, GetConsoleScreenBufferInfo(out, &s) && s.size.x > 0 && s.size.y > 0);
+    Font font = {.bytes = sizeof font};
+    CHECK(28, GetCurrentConsoleFontEx(out, 0, &font) && font.width && font.height && font.family == 54 && font.face[0]);
+    font.bytes = 4;
+    CHECK(29, !GetCurrentConsoleFontEx(out, 0, &font) && GetLastError() == 87);
     Rect part = {0, 0, 9, 4};
     CHECK(4, SetConsoleWindowInfo(out, 1, &part));
     CHECK(5, SetConsoleScreenBufferSize(out, (Coord){80, 35}));
