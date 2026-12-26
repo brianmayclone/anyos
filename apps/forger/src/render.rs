@@ -987,7 +987,8 @@ impl Renderer {
             right[2] * fwd[0] - right[0] * fwd[2],
             right[0] * fwd[1] - right[1] * fwd[0],
         ];
-        if gl::get_hw_backend() {
+        // Browsers have a graphics card also for the plain picture.
+        if gl::get_hw_backend() || cfg!(target_family = "wasm") {
             // The color target lives on the GPU. Filling the CPU backbuffer
             // here would be lost when the completed frame is read back.
             gl::disable(gl::GL_DEPTH_TEST);

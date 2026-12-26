@@ -586,6 +586,13 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
         return;
     }
 
+    if crate::paint::APART {
+        s.canvas.clear(0);
+        draw_overlay_if_needed(s, draw_hud);
+        s.renderer.phases.mark(7);
+        return;
+    }
+
     let src = unsafe { core::slice::from_raw_parts(fb_ptr, (s.fb_w * s.fb_h) as usize) };
     let cw = s.canvas_w as usize;
     let ch = s.canvas_h as usize;
@@ -601,9 +608,7 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
         s.upscale_buffer.resize(cw * ch, 0);
     }
 
-    if crate::touch::enlarged(src, [rw, rh], &mut s.upscale_buffer, [cw, ch]) {
-        // Softer than below.
-    } else if rw * 2 == cw && rh * 2 == ch {
+    if rw * 2 == cw && rh * 2 == ch {
         for sy in 0..rh {
             let src_row = sy * rw;
             let dst_row0 = sy * 2 * cw;

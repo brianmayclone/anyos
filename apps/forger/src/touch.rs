@@ -150,46 +150,6 @@ pub fn shrunk(size: u32) -> u32 {
     if on() { size * detail().size / 100 } else { size }
 }
 
-/// Makes a smaller picture as large as the canvas, with soft steps between
-/// its points. False if nothing was done.
-pub fn enlarged(src: &[u32], [sw, sh]: [usize; 2], out: &mut [u32], [w, h]: [usize; 2]) -> bool {
-    if !on() || sw < 2 || sh < 2 || w < 2 || h < 2 {
-        return false;
-    }
-    // Two colours at a time, `part` of 256 from `a` to `b`.
-    let mix = |a: u32, b: u32, part: u32| {
-        let two = |a: u32, b: u32| ((a * (256 - part) + b * part) >> 8) & 0x00FF_00FF;
-        two(a & 0x00FF_00FF, b & 0x00FF_00FF) | two(a >> 8 & 0x00FF_00FF, b >> 8 & 0x00FF_00FF) << 8
-    };
-    // The middle of every point, in parts of 256.
-    let place = |i: usize, small: usize, large: usize| {
-        let at = (((2 * i + 1) * small * 128 / large) as i32 - 128).clamp(0, (small as i32 - 1) * 256) as usize;
-        let first = (at / 256).min(small - 2);
-        (first, (at - first * 256) as u32)
-    };
-    let across: alloc::vec::Vec<(usize, u32)> = (0..w).map(|x| place(x, sw, w)).collect();
-    let widen = |row: usize, line: &mut [u32]| {
-        let from = &src[row * sw..(row + 1) * sw];
-        line.iter_mut().zip(&across).for_each(|(to, &(x, part))| *to = mix(from[x], from[x + 1], part));
-    };
-    let (mut above, mut below) = (alloc::vec![0; w], alloc::vec![0; w]);
-    let mut there = usize::MAX;
-    for (y, line) in out.chunks_exact_mut(w).take(h).enumerate() {
-        let (row, part) = place(y, sh, h);
-        if row != there {
-            if there != usize::MAX && row == there + 1 {
-                core::mem::swap(&mut above, &mut below);
-            } else {
-                widen(row, &mut above);
-            }
-            widen(row + 1, &mut below);
-            there = row;
-        }
-        line.iter_mut().zip(above.iter().zip(&below)).for_each(|(to, (&a, &b))| *to = mix(a, b, part));
-    }
-    true
-}
-
 // What `forger_situation` tells, the same as in web/touch.js.
 const WORLD: u32 = 1;
 const BAG: u32 = 1 << 1;

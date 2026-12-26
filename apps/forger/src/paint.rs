@@ -10,6 +10,10 @@ pub const ACCENT: u32 = 0xFFF0A338;
 pub const TEXT: u32 = 0xFFFFFFFF;
 pub const QUIET: u32 = 0xFFB9C1C8;
 
+/// In browsers the finished picture stays on the graphics card. The canvas is
+/// clear then, and the page lays it over the picture.
+pub const APART: bool = cfg!(target_family = "wasm");
+
 pub struct Painter<'a> {
     pub canvas: &'a Canvas,
     to: *mut u32,
@@ -45,7 +49,9 @@ impl<'a> Painter<'a> {
             let at = self.to.add((y * self.w + x) as usize);
             let old = *at;
             let part = |s: u32| ((color >> s & 255) * a + (old >> s & 255) * (255 - a)) / 255 << s;
-            *at = 0xFF000000 | part(16) | part(8) | part(0);
+            // On clear ground the colours are weakened already, their cover adds up.
+            let cover = if APART { a + (old >> 24) * (255 - a) / 255 } else { 255 };
+            *at = cover << 24 | part(16) | part(8) | part(0);
         }
     }
 

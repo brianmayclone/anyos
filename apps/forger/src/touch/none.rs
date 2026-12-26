@@ -27,7 +27,3 @@ pub fn sight(set: &GameSettings) -> Option<f32> {
 pub const fn shrunk(size: u32) -> u32 {
     size
 }
-
-pub fn enlarged(_src: &[u32], _small: [usize; 2], _out: &mut [u32], _large: [usize; 2]) -> bool {
-    false
-}
