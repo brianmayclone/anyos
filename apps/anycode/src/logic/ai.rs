@@ -314,19 +314,38 @@ fn load_from_confd() -> Option<AiConfig> {
 // ════════════════════════════════════════════════════════════════
 
 pub struct AiClient {
-    pub config: AiConfig,
+    config: AiConfig,
+    /// The settings are read when somebody needs them.
+    loaded: bool,
     pub history: Vec<ChatMessage>,
     pub is_requesting: bool,
 }
 
 impl AiClient {
     pub fn new() -> Self {
-        let config = AiConfig::load();
         Self {
-            config,
+            config: AiConfig::defaults(),
+            loaded: false,
             history: Vec::new(),
             is_requesting: false,
         }
+    }
+
+    /// With settings that are not stored yet.
+    pub fn with(config: AiConfig) -> Self {
+        Self { config, loaded: true, ..Self::new() }
+    }
+
+    pub fn config(&mut self) -> &AiConfig {
+        if !core::mem::replace(&mut self.loaded, true) {
+            self.config = AiConfig::load();
+        }
+        &self.config
+    }
+
+    /// The settings have changed.
+    pub fn reload(&mut self) {
+        self.loaded = false;
     }
 
     /// Clear conversation history.
@@ -337,7 +356,7 @@ impl AiClient {
     /// Send a chat message and get a response.
     /// This is blocking — call from a timer-polled background process.
     pub fn chat(&mut self, user_message: &str) -> Result<String, String> {
-        if !self.config.is_configured() {
+        if !self.config().is_configured() {
             return Err(String::from(
                 "API key not configured. Open Settings > AI to set your API key.",
             ));
@@ -389,7 +408,7 @@ impl AiClient {
         &mut self,
         context: AiCodeContext<'_>,
     ) -> Result<String, String> {
-        if !self.config.is_configured() {
+        if !self.config().is_configured() {
             return Err(String::from("API key not configured."));
         }
 

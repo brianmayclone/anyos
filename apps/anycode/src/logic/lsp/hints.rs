@@ -41,9 +41,9 @@ impl Client {
             let path = d.path.clone();
             // Some servers refuse a range beyond the end.
             let (row, last) = d.text.split('\n').enumerate().last().unwrap_or_default();
-            let end = if self.utf8 { last.len() } else { last.encode_utf16().count() };
+            let end = self.columns.from_bytes(last, last.len() as u32);
             let place = |line: usize, at: usize| object(&[("line", (line as u32).into()), ("character", (at as u32).into())]);
-            let range = object(&[("start", place(0, 0)), ("end", place(row, end))]);
+            let range = object(&[("start", place(0, 0)), ("end", place(row, end as usize))]);
             self.ask(method, Request::Hints, &path, Position::default(), object(&[("range", range)]));
         }
     }
@@ -56,7 +56,7 @@ impl Client {
             let number = |name: &str| item["position"][name].as_i64().and_then(|n| u32::try_from(n).ok());
             let (row, column) = (number("line")?, number("character")?);
             let line = lines.get(row as usize)?;
-            let at = if self.utf8 { column.min(line.len() as u32) } else { from_utf16(line, column) };
+            let at = self.columns.to_bytes(line, column);
             let text = label(&item["label"]);
             (!text.is_empty()).then_some((row, at, text))
         };

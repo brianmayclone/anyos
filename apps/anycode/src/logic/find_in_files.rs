@@ -140,5 +140,5 @@ fn edits(search: &Search, file: &str, new: &str) -> Option<FileEdit> {
         range: Range { start: at(line, start), end: at(line, end) },
         text,
     });
-    Some(FileEdit { path: String::from(file), edits: edits.collect(), utf16: false })
+    Some(FileEdit { path: String::from(file), edits: edits.collect(), columns: super::lsp::Columns::Bytes })
 }

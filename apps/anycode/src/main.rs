@@ -382,8 +382,7 @@ fn build_and_run(
     }
 
     // ── Menu bar ──
-    ui::shortcuts_window::apply(win.id());
-    let menu = ui::menu::set(win.id());
+    let menu = ui::shortcuts_window::apply(win.id());
 
     // ── Wire all events ──
     events::wire_keyboard(&win);

@@ -371,7 +371,8 @@ pub fn wire_activity_bar() {
                 4 => commands::refresh_symbols(),
                 5 => {
                     let s = app();
-                    s.ai_panel.set_provider(s.ai_client.config.provider, s.ai_client.config.is_configured());
+                    let config = s.ai_client.config();
+                    s.ai_panel.set_provider(config.provider, config.is_configured());
                 }
                 _ => {}
             }

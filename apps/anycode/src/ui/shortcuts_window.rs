@@ -60,15 +60,16 @@ pub fn pressed(e: &ui::KeyEvent, run: fn(u32)) -> bool {
 }
 
 /// Shows the keys everywhere and tells the editors.
-pub fn apply(window: u32) {
+pub fn apply(window: u32) -> ui::MenuBar {
     let s = app();
     s.config.app_keys = shortcuts::app_keys(&s.config.shortcuts, &names());
     s.command_palette.show_keys(&s.config.shortcuts);
-    super::menu::set(window);
+    let menu = super::menu::set(window);
     for view in [&s.editor_view, &s.side_editor_view] {
         view.name_ways(|id| String::from(app().command_palette.keys_of(id)));
     }
     crate::logic::commands::apply_editor_config();
+    menu
 }
 
 pub fn show() {

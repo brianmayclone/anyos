@@ -329,7 +329,7 @@ impl Server {
             Kind::CSharp => client.asking_for_problems(),
             Kind::TypeScript => client.asking_for_problems().with_sections(script_settings()),
             Kind::Java => client.telling_its_state(),
-            Kind::Python => client.with_settings(python_settings(root, directory, allowed)),
+            Kind::Python => client.counting_characters().with_settings(python_settings(root, directory, allowed)),
             _ => client,
         };
         client.show_hints(crate::app().config.inline_hints);

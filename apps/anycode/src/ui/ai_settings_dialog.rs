@@ -90,7 +90,7 @@ impl AiForm {
         let chosen = self.model.selected_index() as usize;
         // The entry behind the known ones is the model in use.
         let model = provider.models().get(chosen).map(|m| String::from(*m))
-            .unwrap_or_else(|| crate::app().ai_client.config.model.clone());
+            .unwrap_or_else(|| crate::app().ai_client.config().model.clone());
         let defaults = AiConfig::defaults();
         AiConfig {
             provider,
@@ -130,9 +130,9 @@ pub fn text(field: &ui::TextField) -> String {
 pub fn apply(config: &AiConfig) {
     config.save();
     let s = crate::app();
-    s.ai_client.config = AiConfig::load();
-    s.ai_panel
-        .set_provider(s.ai_client.config.provider, s.ai_client.config.is_configured());
+    s.ai_client.reload();
+    let config = s.ai_client.config();
+    s.ai_panel.set_provider(config.provider, config.is_configured());
 }
 
 pub fn show() {
@@ -191,7 +191,7 @@ fn test(config: AiConfig) -> (String, ui::Mark) {
         return (String::from(t("Enter an API key first")), ui::Mark::Warning);
     }
     let name = config.provider.display_name();
-    let mut client = AiClient { config, history: alloc::vec::Vec::new(), is_requesting: false };
+    let mut client = AiClient::with(config);
     match client.chat("Say 'ok'") {
         Ok(_) => (tf("{} answers.", &[&name]), ui::Mark::Success),
         Err(error) => (error.chars().take(72).collect(), ui::Mark::Error),

@@ -49,7 +49,7 @@ impl Client {
             row = row.saturating_add(token[0]);
             let Some(line) = lines.get(row as usize) else { break };
             let kind = self.names.get(token[3] as usize).copied().unwrap_or(0);
-            let place = |column: u32| if self.utf8 { column.min(line.len() as u32) } else { from_utf16(line, column) };
+            let place = |column: u32| self.columns.to_bytes(line, column);
             let (start, end) = (place(column), place(column.saturating_add(token[2])));
             if kind != 0 && start < end {
                 found[row as usize].extend([start, end, kind]);

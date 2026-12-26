@@ -13,6 +13,8 @@ use super::text_change;
 mod hints;
 #[path = "lsp/names.rs"]
 mod names;
+#[path = "lsp/python.rs"]
+mod python;
 #[path = "lsp/relatives.rs"]
 pub mod relatives;
 #[path = "lsp/uses.rs"]
@@ -97,21 +99,21 @@ pub struct TextEdit {
 pub struct FileEdit {
     pub path: String,
     pub edits: Vec<TextEdit>,
-    /// The text was not known here, so the columns still count UTF-16.
-    pub utf16: bool,
+    /// How the columns count. Bytes, unless the text was not known here.
+    pub columns: Columns,
 }
 
 impl FileEdit {
     /// The text of the file with these edits.
     pub fn apply(&self, text: &str) -> String {
-        if !self.utf16 {
+        if self.columns == Columns::Bytes {
             return apply(text, &self.edits);
         }
         let lines: Vec<&str> = text.split('\n').collect();
         let mut edits = self.edits.clone();
         for at in edits.iter_mut().flat_map(|e| [&mut e.range.start, &mut e.range.end]) {
             if let Some(line) = lines.get(at.line as usize) {
-                at.column = from_utf16(line, at.column);
+                at.column = self.columns.to_bytes(line, at.column);
             }
         }
         apply(text, &edits)
@@ -278,7 +280,7 @@ pub struct Client {
     asks_problems: bool,
     language: fn(&str) -> &'static str,
     ready: bool,
-    utf8: bool,
+    columns: Columns,
     /// Whether it takes over single changes of a text.
     takes_parts: bool,
     lazy_actions: bool,
@@ -330,7 +332,7 @@ impl Client {
             indent: (4, false),
             language,
             ready: false,
-            utf8: false,
+            columns: Columns::Utf16,
             takes_parts: false,
             lazy_actions: false,
             calls: false,
@@ -442,6 +444,12 @@ impl Client {
         self.notify("workspace/didChangeWatchedFiles", object(&[("changes", array([change]))]));
     }
 
+    /// For servers that count whole characters.
+    pub fn counting_characters(mut self) -> Self {
+        self.columns = Columns::Characters;
+        self
+    }
+
     /// For servers that tell problems only when they are asked.
     pub fn asking_for_problems(mut self) -> Self {
         self.asks_problems = true;
@@ -531,14 +539,16 @@ impl Client {
                 d.repeats = REPEATS;
                 let old = core::mem::replace(&mut d.text, String::from(text));
                 self.counted_files.clear();
-                let change = if self.takes_parts {
+                // Programs do not agree on where such a line ends.
+                let plain = !old.contains('\r') && !text.contains('\r');
+                let change = if self.takes_parts && plain {
                     let (start, end, part) = text_change::between(&old, text);
-                    let utf8 = self.utf8;
+                    let columns = self.columns;
                     let place = |at: usize| {
                         let line = old[..at].bytes().filter(|b| *b == b'\n').count();
                         let begin = old[..at].rfind('\n').map_or(0, |i| i + 1);
                         let column = (at - begin) as u32;
-                        let column = if utf8 { column } else { to_utf16(&old[begin..], column) };
+                        let column = columns.from_bytes(&old[begin..], column);
                         object(&[("line", (line as u32).into()), ("character", column.into())])
                     };
                     let range = object(&[("start", place(start)), ("end", place(end))]);
@@ -867,7 +877,7 @@ impl Client {
         // "This file belongs to no project" is no problem of the file.
         .filter(|d| !self.tells_state || d["code"].as_str() != Some(NO_PROJECT))
         .map(|d| Problem {
-            range: self.range(path, &d["range"]),
+            range: self.problem_range(path, d),
             severity: d["severity"].as_i64().unwrap_or(1) as u32,
             message: string(&d["message"]),
             code: match &d["code"] {
@@ -879,6 +889,20 @@ impl Client {
             source: string(&d["source"]),
         })
         .collect()
+    }
+
+    fn problem_range(&self, path: &str, problem: &Value) -> Range {
+        let range = &problem["range"];
+        let mut place = self.range(path, range);
+        if self.columns == Columns::Characters && problem["source"].as_str() == Some("pyflakes") {
+            let column = |end: &str| range[end]["character"].as_i64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+            let message = problem["message"].as_str().unwrap_or("");
+            let exact = self.line(path, place.start.line).and_then(|l| python::place(l, column("start"), column("end"), message));
+            if let Some((start, end)) = exact {
+                (place.start.column, place.end.column) = (start, end);
+            }
+        }
+        place
     }
 
     /// The server had news of its own while it was working on an answer. It
@@ -992,7 +1016,7 @@ impl Client {
                 let files = if edits.is_empty() {
                     Vec::new()
                 } else {
-                    Vec::from([FileEdit { path, edits, utf16: false }])
+                    Vec::from([FileEdit { path, edits, columns: Columns::Bytes }])
                 };
                 Event::Edits(request, context, files)
             }
@@ -1041,8 +1065,9 @@ impl Client {
     fn initialized(&mut self, result: &Value) {
         let capabilities = &result["capabilities"];
         // clangd announces its choice in an older extension field.
-        self.utf8 = capabilities["positionEncoding"].as_str() == Some("utf-8")
-            || result["offsetEncoding"].as_str() == Some("utf-8");
+        if capabilities["positionEncoding"].as_str() == Some("utf-8") || result["offsetEncoding"].as_str() == Some("utf-8") {
+            self.columns = Columns::Bytes;
+        }
         self.lazy_actions =
             capabilities["codeActionProvider"]["resolveProvider"].as_bool() == Some(true);
         let sync = &capabilities["textDocumentSync"];
@@ -1125,16 +1150,16 @@ impl Client {
             let uri = change["textDocument"]["uri"].as_str();
             if let Some(path) = uri.and_then(|u| self.native(u)) {
                 let edits = self.text_edits(&path, &change["edits"]);
-                let utf16 = !self.utf8 && !self.is_open(&path);
-                out.push(FileEdit { path, edits, utf16 });
+                let columns = if self.is_open(&path) { Columns::Bytes } else { self.columns };
+                out.push(FileEdit { path, edits, columns });
             }
         }
         if let Some(changes) = value["changes"].as_object().filter(|_| out.is_empty()) {
             for (uri, edits) in changes.iter() {
                 if let Some(path) = self.native(uri) {
                     let edits = self.text_edits(&path, edits);
-                    let utf16 = !self.utf8 && !self.is_open(&path);
-                    out.push(FileEdit { path, edits, utf16 });
+                    let columns = if self.is_open(&path) { Columns::Bytes } else { self.columns };
+                    out.push(FileEdit { path, edits, columns });
                 }
             }
         }
@@ -1263,9 +1288,9 @@ impl Client {
         let number = |v: &Value| v.as_i64().unwrap_or(0).clamp(0, u32::MAX as i64) as u32;
         let line = number(&value["line"]);
         let mut column = number(&value["character"]);
-        if !self.utf8 {
+        if self.columns != Columns::Bytes {
             if let Some(text) = self.line(path, line) {
-                column = from_utf16(text, column);
+                column = self.columns.to_bytes(text, column);
             }
         }
         Position { line, column }
@@ -1273,9 +1298,9 @@ impl Client {
 
     fn position_value(&self, path: &str, at: Position) -> Value {
         let mut column = at.column;
-        if !self.utf8 {
+        if self.columns != Columns::Bytes {
             if let Some(text) = self.line(path, at.line) {
-                column = to_utf16(text, column);
+                column = self.columns.from_bytes(text, column);
             }
         }
         object(&[("line", at.line.into()), ("character", column.into())])
@@ -1334,22 +1359,39 @@ pub fn apply(text: &str, edits: &[TextEdit]) -> String {
     out
 }
 
-fn from_utf16(text: &str, column: u32) -> u32 {
-    let mut units = 0;
-    for (i, c) in text.char_indices() {
-        if units >= column {
-            return i as u32;
-        }
-        units += c.len_utf16() as u32;
-    }
-    text.len() as u32
+/// What the columns of a server count.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Columns {
+    Bytes,
+    /// Units of UTF-16, as the protocol has it.
+    Utf16,
+    /// Whole characters, against the protocol. The server of Python does so.
+    Characters,
 }
 
-fn to_utf16(text: &str, column: u32) -> u32 {
-    text.char_indices()
-        .take_while(|(i, _)| *i < column as usize)
-        .map(|(_, c)| c.len_utf16() as u32)
-        .sum()
+impl Columns {
+    fn size(self, c: char) -> u32 {
+        match self {
+            Self::Bytes => c.len_utf8() as u32,
+            Self::Utf16 => c.len_utf16() as u32,
+            Self::Characters => 1,
+        }
+    }
+
+    fn to_bytes(self, text: &str, column: u32) -> u32 {
+        let mut units = 0;
+        for (i, c) in text.char_indices() {
+            if units >= column {
+                return i as u32;
+            }
+            units += self.size(c);
+        }
+        text.len() as u32
+    }
+
+    fn from_bytes(self, text: &str, column: u32) -> u32 {
+        text.char_indices().take_while(|(i, _)| *i < column as usize).map(|(_, c)| self.size(c)).sum()
+    }
 }
 
 /// MarkupContent, MarkedString or a list of those, as plain text.
@@ -1582,6 +1624,25 @@ mod tests {
             let change = sent(&mut c).remove(0)["params"]["contentChanges"][0].clone();
             assert_eq!((change["range"]["start"]["line"].as_i64(), change["range"]["end"]["character"].as_i64()), (Some(1), Some(4)));
         }
+    }
+
+    #[test]
+    fn python_gets_columns_in_characters() {
+        let mut c = started("utf-16").counting_characters();
+        c.takes_parts = true;
+        c.sync(FILE, 2, "int ä𝄞xy;\nint y;\n");
+        let change = sent(&mut c).remove(0)["params"]["contentChanges"][0].clone();
+        assert_eq!(change["range"]["start"]["character"].as_i64(), Some(7));
+        assert_eq!(c.position(FILE, &parse(r#"{"line":0,"character":6}"#)).column, 10);
+    }
+
+    #[test]
+    fn a_text_with_carriage_returns_is_sent_whole() {
+        let mut c = started("utf-8");
+        c.takes_parts = true;
+        c.sync(FILE, 2, "int x;\r\nint y;\n");
+        let change = sent(&mut c).remove(0)["params"]["contentChanges"][0].clone();
+        assert_eq!((change["text"].as_str(), change["range"].is_null()), (Some("int x;\r\nint y;\n"), true));
     }
 
     #[test]
