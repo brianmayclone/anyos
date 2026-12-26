@@ -26,10 +26,6 @@ const INSTALLED_PATH: &str = "/System/etc/apkg/installed.json";
 const CACHE_DIR: &str = "/System/etc/apkg/cache";
 const BACKUP_DIR: &str = "/System/etc/apkg/backup";
 
-// System manifest paths
-const MANIFEST_LOCAL: &str = "/System/etc/apkg/system-manifest.json";
-const MANIFEST_REMOTE: &str = "/System/etc/apkg/system-manifest-remote.json";
-
 // ── Worker thread communication ──────────────────────────────────────────────
 
 static WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -43,13 +39,8 @@ static WORKER_NEEDS_REBOOT: AtomicBool = AtomicBool::new(false);
 static WORKER_NAME_LEN: AtomicU32 = AtomicU32::new(0);
 static mut WORKER_NAME_BUF: [u8; 128] = [0u8; 128];
 
-// Phase: 0=idle, 1=unused, 2=downloading index+manifest, 3=upgrading packages,
-//        4=upgrading system files, 5=done
+// Phase: 0=idle, 1=unused, 2=downloading index, 3=upgrading packages, 5=done
 static WORKER_PHASE: AtomicU32 = AtomicU32::new(0);
-
-// System file update results (set by worker, read by UI after completion)
-static SYS_FILES_UPDATED: AtomicU32 = AtomicU32::new(0);
-static SYS_FILES_TOTAL: AtomicU32 = AtomicU32::new(0);
 
 // ── Version parsing ──────────────────────────────────────────────────────────
 
@@ -102,17 +93,18 @@ fn parse_u32(s: &str) -> Option<u32> {
     Some(n)
 }
 
-// ── Update entry (unified: packages + system files) ──────────────────────────
+// ── Update entry ─────────────────────────────────────────────────────────────
+// The system itself is updated in Settings, where a signature is checked.
 
 struct AvailUpdate {
     name: String,
     old_ver: String,
     new_ver: String,
-    pkg_type: String, // "bin", "system", "sysfile"
+    pkg_type: String, // "bin", "system"
     description: String,
     size: u64,
     md5: String,
-    filename: String, // for packages: archive filename; for sysfiles: file path
+    filename: String, // archive filename
     selected: bool,
 }
 
@@ -177,25 +169,9 @@ fn index_url(mirror: &str) -> String {
     format!("{}/index.json", base)
 }
 
-fn manifest_url(mirror: &str) -> String {
-    let base = mirror.trim_end_matches('/');
-    format!("{}/system-manifest.json", base)
-}
-
 fn package_url(mirror: &str, arch_str: &str, filename: &str) -> String {
     let base = mirror.trim_end_matches('/');
     format!("{}/packages/{}/{}", base, arch_str, filename)
-}
-
-fn file_url(mirror: &str, arch_str: &str, path: &str) -> String {
-    let base = mirror.trim_end_matches('/');
-    // path starts with "/" — strip it for URL
-    let rel = if path.starts_with('/') {
-        &path[1..]
-    } else {
-        path
-    };
-    format!("{}/files/{}/{}", base, arch_str, rel)
 }
 
 fn arch() -> &'static str {
@@ -211,17 +187,6 @@ fn arch() -> &'static str {
 
 fn format_size(bytes: u64) -> String {
     anyos_std::i18n::size(bytes)
-}
-
-fn ensure_parent_dirs(path: &str) {
-    let bytes = path.as_bytes();
-    let mut pos = 0;
-    while pos < bytes.len() {
-        if bytes[pos] == b'/' && pos > 0 {
-            fs::mkdir(&path[..pos]);
-        }
-        pos += 1;
-    }
 }
 
 fn set_worker_name(name: &str) {
@@ -240,17 +205,6 @@ fn get_worker_name() -> String {
     }
     let bytes = unsafe { &WORKER_NAME_BUF[..len] };
     String::from(core::str::from_utf8(bytes).unwrap_or(""))
-}
-
-/// Compute MD5 hex of a file on disk. Returns empty string on error.
-fn md5_of_file(path: &str) -> String {
-    match fs::read_to_vec(path) {
-        Ok(data) => {
-            let hash = crypto::md5_hex(&data);
-            String::from(core::str::from_utf8(&hash).unwrap_or(""))
-        }
-        Err(_) => String::new(),
-    }
 }
 
 // ── apkg: installed database ─────────────────────────────────────────────────
@@ -355,54 +309,11 @@ fn parse_index() -> Option<Vec<RemotePkg>> {
     Some(pkgs)
 }
 
-// ── System manifest: parse + diff ────────────────────────────────────────────
-
-struct ManifestFile {
-    path: String,
-    md5: String,
-    size: u64,
-}
-
-struct SystemManifest {
-    version: String,
-    files: Vec<ManifestFile>,
-}
-
-fn parse_manifest(json_path: &str) -> Option<SystemManifest> {
-    let content = fs::read_to_string(json_path).ok()?;
-    let val = Value::parse(&content).ok()?;
-    let version = String::from(val["version"].as_str().unwrap_or("0.0.0"));
-    let files_obj = val["files"].as_object()?;
-    let mut files = Vec::new();
-    for (path, info) in files_obj.iter() {
-        files.push(ManifestFile {
-            path: String::from(path),
-            md5: String::from(info["md5"].as_str().unwrap_or("")),
-            size: info["size"].as_u64().unwrap_or(0),
-        });
-    }
-    Some(SystemManifest { version, files })
-}
-
-/// Compare remote manifest against local files.
-/// Returns list of files that are new or changed (MD5 mismatch).
-fn diff_manifest(remote: &SystemManifest) -> Vec<&ManifestFile> {
-    let mut changed = Vec::new();
-    for mf in &remote.files {
-        let local_md5 = md5_of_file(&mf.path);
-        if local_md5.is_empty() || local_md5 != mf.md5 {
-            changed.push(mf);
-        }
-    }
-    changed
-}
-
-// ── Check for all updates (packages + system files) ──────────────────────────
+// ── Check for all updates ────────────────────────────────────────────────────
 
 fn check_all_updates() -> Vec<AvailUpdate> {
     let mut updates = Vec::new();
 
-    // 1. Package updates (apkg)
     let installed = load_installed();
     if let Some(remote) = parse_index() {
         for inst in &installed {
@@ -429,54 +340,6 @@ fn check_all_updates() -> Vec<AvailUpdate> {
         }
     }
 
-    // 2. System file updates (manifest diff)
-    if let Some(remote_manifest) = parse_manifest(MANIFEST_REMOTE) {
-        let local_ver = current_system_version();
-        let remote_ver_str = &remote_manifest.version;
-
-        let changed = diff_manifest(&remote_manifest);
-        if !changed.is_empty() {
-            // Group by directory for display
-            for mf in &changed {
-                // Determine category from path
-                let category = if mf.path == "/System/krnl64" {
-                    "Kernel"
-                } else if mf.path.starts_with("/System/bin/") {
-                    "System-Programm"
-                } else if mf.path.starts_with("/System/sbin/") {
-                    "System-Dienst"
-                } else if mf.path.starts_with("/System/lib/") || mf.path.ends_with(".so") {
-                    "Systembibliothek"
-                } else if mf.path.starts_with("/System/Drivers/") {
-                    "Treiber"
-                } else if mf.path.starts_with("/Applications/") {
-                    "Anwendung"
-                } else if mf.path.starts_with("/System/fonts/") {
-                    "Schriftart"
-                } else if mf.path.starts_with("/boot/") {
-                    "Bootloader"
-                } else {
-                    "Systemdatei"
-                };
-
-                // Short display name: filename from path
-                let display_name = mf.path.rsplit('/').next().unwrap_or(&mf.path);
-
-                updates.push(AvailUpdate {
-                    name: String::from(display_name),
-                    old_ver: String::from(&local_ver),
-                    new_ver: String::from(remote_ver_str),
-                    pkg_type: String::from("sysfile"),
-                    description: format!("{} — {}", category, mf.path),
-                    size: mf.size,
-                    md5: String::from(&mf.md5),
-                    filename: String::from(&mf.path), // full path for download
-                    selected: true,
-                });
-            }
-        }
-    }
-
     updates
 }
 
@@ -484,7 +347,7 @@ fn current_system_version() -> String {
     String::from(env!("ANYOS_VERSION"))
 }
 
-// ── Worker: download index + manifest ────────────────────────────────────────
+// ── Worker: download index ───────────────────────────────────────────────────
 
 fn worker_check_and_download() {
     WORKER_PHASE.store(2, Ordering::SeqCst);
@@ -509,16 +372,7 @@ fn worker_check_and_download() {
         }
     }
 
-    // Download system manifest (not fatal if it fails — just no system updates)
-    set_worker_name("Systemmanifest herunterladen...");
-    WORKER_PROGRESS.store(60, Ordering::SeqCst);
-    for mirror in &mirrors {
-        if libhttp_client::download(&manifest_url(mirror), MANIFEST_REMOTE) {
-            break;
-        }
-    }
-
-    if !idx_ok && !file_exists(MANIFEST_REMOTE) {
+    if !idx_ok {
         WORKER_ERROR.store(true, Ordering::SeqCst);
         set_worker_name("Download fehlgeschlagen");
     }
@@ -530,7 +384,6 @@ fn worker_check_and_download() {
 // ── Worker: upgrade packages (apkg) ──────────────────────────────────────────
 
 static mut UPGRADE_LIST: Option<Vec<UpgradeItem>> = None;
-static mut SYSFILE_LIST: Option<Vec<SysFileItem>> = None;
 
 struct UpgradeItem {
     name: String,
@@ -540,19 +393,11 @@ struct UpgradeItem {
     filename: String,
 }
 
-struct SysFileItem {
-    path: String,
-    md5: String,
-    size: u64,
-}
-
 fn worker_upgrade_all() {
     let pkg_items = unsafe { UPGRADE_LIST.as_ref() };
-    let sys_items = unsafe { SYSFILE_LIST.as_ref() };
 
     let pkg_count = pkg_items.map(|v| v.len()).unwrap_or(0);
-    let sys_count = sys_items.map(|v| v.len()).unwrap_or(0);
-    let total = (pkg_count + sys_count) as u32;
+    let total = pkg_count as u32;
 
     if total == 0 {
         WORKER_DONE.store(true, Ordering::SeqCst);
@@ -572,7 +417,6 @@ fn worker_upgrade_all() {
     let a = arch();
     let mut step: u32 = 0;
 
-    // ── Phase 1: Package upgrades ────────────────────────────────────────
     if let Some(items) = pkg_items {
         WORKER_PHASE.store(3, Ordering::SeqCst);
         let mut installed_db = load_installed();
@@ -655,96 +499,6 @@ fn worker_upgrade_all() {
         }
 
         save_installed(&installed_db);
-    }
-
-    // ── Phase 2: System file updates (manifest delta) ────────────────────
-    if let Some(items) = sys_items {
-        WORKER_PHASE.store(4, Ordering::SeqCst);
-        let mut updated_count = 0u32;
-
-        for item in items {
-            WORKER_PKG_IDX.store(step, Ordering::SeqCst);
-            let short_name = item.path.rsplit('/').next().unwrap_or(&item.path);
-            set_worker_name(short_name);
-            let pct = (step * 100) / total;
-            WORKER_PROGRESS.store(pct, Ordering::SeqCst);
-
-            // Kernel gets a backup before overwrite
-            let is_kernel = item.path == "/System/krnl64";
-            if is_kernel && file_exists("/System/krnl64") {
-                if let Ok(data) = fs::read_to_vec("/System/krnl64") {
-                    if let Ok(mut f) = fs::File::create("/System/krnl64.bak") {
-                        use anyos_std::fs::Write;
-                        let _ = f.write_all(&data);
-                    }
-                }
-            }
-
-            // Download the file to a temp path, then move
-            let tmp_path = format!("{}/sysfile_tmp", CACHE_DIR);
-
-            let mut ok = false;
-            for mirror in &mirrors {
-                let url = file_url(mirror, a, &item.path);
-                if libhttp_client::download(&url, &tmp_path) {
-                    ok = true;
-                    break;
-                }
-            }
-
-            if ok {
-                // Verify MD5
-                let mut valid = true;
-                if !item.md5.is_empty() {
-                    if let Ok(data) = fs::read_to_vec(&tmp_path) {
-                        let hash = crypto::md5_hex(&data);
-                        let hs = core::str::from_utf8(&hash).unwrap_or("");
-                        if hs != item.md5 {
-                            valid = false;
-                        }
-                    }
-                }
-
-                if valid {
-                    ensure_parent_dirs(&item.path);
-                    // Copy temp to final path
-                    if let Ok(data) = fs::read_to_vec(&tmp_path) {
-                        if let Ok(mut f) = fs::File::create(&item.path) {
-                            use anyos_std::fs::Write;
-                            let _ = f.write_all(&data);
-                            updated_count += 1;
-                        }
-                    }
-                }
-
-                fs::unlink(&tmp_path);
-            }
-
-            // Kernel, libs, drivers, compositor all need reboot
-            if is_kernel
-                || item.path.starts_with("/System/lib/")
-                || item.path.starts_with("/System/Drivers/")
-                || item.path == "/System/compositor"
-                || item.path.starts_with("/boot/")
-            {
-                WORKER_NEEDS_REBOOT.store(true, Ordering::SeqCst);
-            }
-
-            step += 1;
-        }
-
-        SYS_FILES_UPDATED.store(updated_count, Ordering::SeqCst);
-        SYS_FILES_TOTAL.store(items.len() as u32, Ordering::SeqCst);
-
-        // Update local manifest to reflect new state
-        if file_exists(MANIFEST_REMOTE) {
-            if let Ok(data) = fs::read_to_vec(MANIFEST_REMOTE) {
-                if let Ok(mut f) = fs::File::create(MANIFEST_LOCAL) {
-                    use anyos_std::fs::Write;
-                    let _ = f.write_all(&data);
-                }
-            }
-        }
     }
 
     WORKER_PROGRESS.store(100, Ordering::SeqCst);
@@ -923,7 +677,6 @@ fn refresh_grid() {
         // Type
         let type_label = match upd.pkg_type.as_str() {
             "system" => "System-Paket",
-            "sysfile" => "Systemdatei",
             _ => "Paket",
         };
         data.extend_from_slice(type_label.as_bytes());
@@ -963,21 +716,8 @@ fn refresh_grid() {
         .filter(|u| u.selected)
         .map(|u| u.size)
         .sum();
-    let pkg_count = a.updates.iter().filter(|u| u.pkg_type != "sysfile").count();
-    let sys_count = a.updates.iter().filter(|u| u.pkg_type == "sysfile").count();
-
     if count > 0 {
-        let mut desc = format!("{} ausgewaehlt ({})", sel, format_size(sz));
-        if pkg_count > 0 && sys_count > 0 {
-            desc = format!(
-                "{} Paket(e), {} Systemdatei(en). {}",
-                pkg_count, sys_count, desc
-            );
-        } else if sys_count > 0 {
-            desc = format!("{} Systemdatei(en). {}", sys_count, desc);
-        } else {
-            desc = format!("{} Paket(e). {}", pkg_count, desc);
-        }
+        let desc = format!("{} Paket(e). {} ausgewaehlt ({})", count, sel, format_size(sz));
         a.sub_label.set_text(&desc);
     }
 }
@@ -995,7 +735,7 @@ fn on_check_clicked() {
     a.progress_view.set_visible(true);
     a.progress_bar.set_state(0);
     a.progress_label
-        .set_text("Lade Paketindex und Systemmanifest...");
+        .set_text("Lade Paketindex...");
     a.status_label.set_text("Suche nach Aktualisierungen...");
 
     WORKER_ACTIVE.store(true, Ordering::SeqCst);
@@ -1025,46 +765,27 @@ fn on_update_clicked() {
 
     let a = app();
 
-    // Split selected updates into packages and system files
     let mut pkg_items = Vec::new();
-    let mut sys_items = Vec::new();
 
     for upd in &a.updates {
         if !upd.selected {
             continue;
         }
-        if upd.pkg_type == "sysfile" {
-            sys_items.push(SysFileItem {
-                path: String::from(&upd.filename),
-                md5: String::from(&upd.md5),
-                size: upd.size,
-            });
-        } else {
-            pkg_items.push(UpgradeItem {
-                name: String::from(&upd.name),
-                new_ver: String::from(&upd.new_ver),
-                pkg_type: String::from(&upd.pkg_type),
-                md5: String::from(&upd.md5),
-                filename: String::from(&upd.filename),
-            });
-        }
+        pkg_items.push(UpgradeItem {
+            name: String::from(&upd.name),
+            new_ver: String::from(&upd.new_ver),
+            pkg_type: String::from(&upd.pkg_type),
+            md5: String::from(&upd.md5),
+            filename: String::from(&upd.filename),
+        });
     }
 
-    if pkg_items.is_empty() && sys_items.is_empty() {
+    if pkg_items.is_empty() {
         return;
     }
 
     unsafe {
-        UPGRADE_LIST = if pkg_items.is_empty() {
-            None
-        } else {
-            Some(pkg_items)
-        };
-        SYSFILE_LIST = if sys_items.is_empty() {
-            None
-        } else {
-            Some(sys_items)
-        };
+        UPGRADE_LIST = Some(pkg_items);
     }
 
     a.btn_check.set_enabled(false);
@@ -1081,8 +802,6 @@ fn on_update_clicked() {
     WORKER_ERROR.store(false, Ordering::SeqCst);
     WORKER_NEEDS_REBOOT.store(false, Ordering::SeqCst);
     WORKER_PROGRESS.store(0, Ordering::SeqCst);
-    SYS_FILES_UPDATED.store(0, Ordering::SeqCst);
-    SYS_FILES_TOTAL.store(0, Ordering::SeqCst);
 
     let _ = process::Thread::spawn_with_stack(
         || {
@@ -1160,17 +879,6 @@ fn on_timer() {
                 pct
             ));
         }
-        4 => {
-            let idx = WORKER_PKG_IDX.load(Ordering::SeqCst);
-            let total = WORKER_PKG_TOTAL.load(Ordering::SeqCst);
-            a.progress_label.set_text(&format!(
-                "Systemdatei: {} ({}/{}) — {}%",
-                name,
-                idx + 1,
-                total,
-                pct
-            ));
-        }
         _ => {}
     }
 
@@ -1195,35 +903,22 @@ fn on_timer() {
                     a.status_label
                         .set_text("Keine Aktualisierungen verfuegbar.");
                 } else {
-                    let pkg_n = a.updates.iter().filter(|u| u.pkg_type != "sysfile").count();
-                    let sys_n = a.updates.iter().filter(|u| u.pkg_type == "sysfile").count();
-                    a.status_label.set_text(&format!(
-                        "{} Paket(e), {} Systemdatei(en) verfuegbar.",
-                        pkg_n, sys_n
-                    ));
+                    a.status_label
+                        .set_text(&format!("{} Paket(e) verfuegbar.", a.updates.len()));
                 }
                 a.progress_view.set_visible(false);
                 a.btn_check.set_enabled(true);
             }
         } else {
-            // Upgrade phase complete (3 or 4)
+            // Upgrade phase complete (3)
             let needs_reboot = WORKER_NEEDS_REBOOT.load(Ordering::SeqCst);
-            let sys_updated = SYS_FILES_UPDATED.load(Ordering::SeqCst);
-            let sys_total = SYS_FILES_TOTAL.load(Ordering::SeqCst);
 
             if had_error {
                 a.status_label
                     .set_text(&format!("Fehler: {}", get_worker_name()));
             } else if needs_reboot {
-                let mut msg = String::from("Aktualisierung abgeschlossen.");
-                if sys_total > 0 {
-                    msg = format!(
-                        "{} {}/{} Systemdateien aktualisiert.",
-                        msg, sys_updated, sys_total
-                    );
-                }
-                msg.push_str(" Neustart erforderlich.");
-                a.status_label.set_text(&msg);
+                a.status_label
+                    .set_text("Aktualisierung abgeschlossen. Neustart erforderlich.");
                 a.sub_label.set_text(
                     "Bitte starten Sie den Computer neu, um alle Aenderungen zu uebernehmen.",
                 );
@@ -1245,7 +940,6 @@ fn on_timer() {
 
             unsafe {
                 UPGRADE_LIST = None;
-                SYSFILE_LIST = None;
             }
         }
     }
