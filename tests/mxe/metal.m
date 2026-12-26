@@ -40,6 +40,7 @@ extern id MTLCreateSystemDefaultDevice(void);
 @property (strong) id vertexFunction, fragmentFunction; @property (readonly) NSArray *colorAttachments; @property (copy) NSString *label;
 @end
 @interface MTLSamplerDescriptor : NSObject
+@property NSUInteger compareFunction;
 @property NSUInteger magFilter;
 @end
 // Many programs bring their shaders as text and have them compiled when they run.
@@ -224,6 +225,29 @@ static void targets(id<Metal> d, id<Metal> queue) {
   [t[0] getBytes:a bytesPerRow:512 fromRegion:(Box){0, 0, 0, {32, 32, 1}} mipmapLevel:0]; check(a[(28 * 32 + 3) * 4] == .5, "strip with an end"); check(a[(3 * 32 + 28) * 4] == .25, "end of a strip");
 }
 // A function that reads a picture from a buffer, with the numbers of all arguments left to the compiler.
+static NSString *const mixed = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct main0_out { float4 color [[color(0)]]; };
+struct main0_in { float2 place [[user(locn0)]]; };
+struct V { float4 at [[position]]; float2 place [[user(locn0)]]; };
+vertex V corners(uint i [[vertex_id]]) { V v; v.at = float4(i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1); v.place = v.at.xy * .5f + .5f; return v; }
+fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> picture [[texture(0)]], texture1d<float> one [[texture(1)]], texture1d<float> two [[texture(2)]], sampler s [[sampler(0)]], sampler t [[sampler(1)]], sampler u [[sampler(2)]]) {
+  main0_out out = {}; out.color = picture.sample(s, in.place); out.color.x += one.sample(t, in.place.x).x; out.color.y += two.sample(u, in.place.y).x; return out; }
+fragment main0_out alone(main0_in in [[stage_in]], texture2d<float> picture [[texture(0)]], sampler s [[sampler(0)]]) { main0_out out = {}; out.color = picture.sample(s, in.place); return out; }
+)";
+static void mixture(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> l = [d newLibraryWithSource:mixed options:nil error:&e]; check(l != nil, "text with textures of two shapes"); if (!l) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  MTLTextureDescriptor *x = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:125 width:4 height:4 mipmapped:NO]; x.usage = 5; id<Metal> out = [d newTextureWithDescriptor:x], in = [d newTextureWithDescriptor:x], small[2]; float all[64], white[4] = {1, 1, 1, 1}; for (int i = 0; i < 64; i++) all[i] = i; [in replaceRegion:(Box){0, 0, 0, {4, 4, 1}} mipmapLevel:0 withBytes:all bytesPerRow:64];
+  x = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:125 width:1 height:1 mipmapped:NO]; x.textureType = 0; x.usage = 1; for (int i = 0; i < 2; i++) { small[i] = [d newTextureWithDescriptor:x]; [small[i] replaceRegion:(Box){0, 0, 0, {1, 1, 1}} mipmapLevel:0 withBytes:white bytesPerRow:16]; }
+  MTLSamplerDescriptor *w = [MTLSamplerDescriptor new]; w.compareFunction = 7; id s = [d newSamplerStateWithDescriptor:w]; const char *names[] = {"main0", "alone"}; // the comparison only counts for functions that compare
+  for (int k = 0; k < 2; k++) {
+    MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new]; p.vertexFunction = [l newFunctionWithName:@"corners"]; p.fragmentFunction = [l newFunctionWithName:@(names[k])]; ((MTLRenderPipelineColorAttachmentDescriptor *)p.colorAttachments[0]).pixelFormat = 125; id v = [d newRenderPipelineStateWithDescriptor:p error:&e]; check(v != nil, "pipeline with textures of two shapes"); if (!v) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+    MTLRenderPassDescriptor *r = [MTLRenderPassDescriptor renderPassDescriptor]; MTLRenderPassAttachmentDescriptor *a = r.colorAttachments[0]; a.texture = out; a.loadAction = 2; a.storeAction = 1;
+    id<Metal> c = [queue commandBuffer], y = [c renderCommandEncoderWithDescriptor:r]; [y setRenderPipelineState:v]; [y setFragmentTexture:in atIndex:0]; for (int i = 0; i < 2; i++) [y setFragmentTexture:small[i] atIndex:i + 1]; for (int i = 0; i < 3; i++) [y setFragmentSamplerState:s atIndex:i]; [y drawPrimitives:4 vertexStart:0 vertexCount:4]; [y endEncoding]; [c commit]; [c waitUntilCompleted];
+    float got[64]; [out getBytes:got bytesPerRow:64 fromRegion:(Box){0, 0, 0, {4, 4, 1}} mipmapLevel:0]; bool right = got[0] == 48 + !k && got[1] == 49 + !k && got[2] == 50 && got[3] == 51; check(right, "textures of two shapes"); if (!right) printf("%s: %g %g %g %g\n", names[k], got[0], got[1], got[2], got[3]);
+  }
+}
 static NSString *const numbered = @R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -333,7 +357,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); pictures(d, queue);
+    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); mixture(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); pictures(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;
