@@ -18,8 +18,14 @@ use crate::text::JsStr;
 use alloc::vec;
 use alloc::vec::Vec;
 
+mod matcher;
+mod program;
 mod property;
 mod tables;
+#[cfg(all(test, feature = "host"))]
+mod tests;
+use matcher::{Matcher, Spare, Text};
+use program::Program;
 use property::UnicodeSet;
 
 /// A shorthand and its complement can both occur inside a class. Test their
@@ -116,7 +122,6 @@ enum Node {
     /// Named capturing group `(?<name>...)`.
     NamedGroup {
         index: u32,
-        name: String,
         body: Vec<Node>,
     },
     /// Named backreference `\k<name>`.
@@ -126,7 +131,8 @@ enum Node {
 /// Compiled regular expression.
 #[derive(Debug, Clone)]
 pub struct Regex {
-    nodes: Vec<Node>,
+    program: Program,
+    spare: Spare,
     start: Start,
     pub source: String,
     pub flags: RegexFlags,
@@ -223,12 +229,12 @@ impl Start {
         false
     }
 
-    #[inline]
-    fn fits(&self, chars: &[char], pos: usize) -> bool {
+    #[inline(always)]
+    fn fits(&self, text: impl Text, pos: usize) -> bool {
         if self.anchored && pos != 0 {
             return false;
         }
-        self.any || chars.get(pos).is_some_and(|&c| match c.is_ascii() {
+        self.any || text.get(pos).is_some_and(|c| match c.is_ascii() {
             true => self.ascii >> c as u32 & 1 != 0,
             false => self.other,
         })
@@ -322,18 +328,33 @@ impl Match {
 pub struct Subject {
     text: JsStr,
     unicode: bool,
-    chars: Vec<char>,
+    /// None if the text is ASCII, where each byte is a character.
+    chars: Option<Vec<char>>,
     offsets: Option<Vec<usize>>,
 }
 
 impl Subject {
     pub fn new(text: JsStr, unicode: bool) -> Self {
-        let chars = subject(&text, unicode);
-        Self { offsets: unit_offsets(&chars, unicode), text, unicode, chars }
+        let chars = (!text.is_ascii()).then(|| subject(&text, unicode));
+        let offsets = chars.as_ref().and_then(|chars| unit_offsets(chars, unicode));
+        Self { offsets, text, unicode, chars }
     }
 
     pub fn is(&self, text: &JsStr, unicode: bool) -> bool {
         self.unicode == unicode && self.text.ptr_eq(text)
+    }
+
+    /// Number of places for the matcher.
+    pub(crate) fn len(&self) -> usize {
+        self.chars.as_ref().map_or(self.text.len(), Vec::len)
+    }
+
+    /// The text between two places of the matcher.
+    pub(crate) fn slice(&self, start: usize, end: usize) -> String {
+        match &self.chars {
+            Some(chars) => crate::units::collect(&chars[start..end]),
+            None => String::from(&self.text[start..end]),
+        }
     }
 }
 
@@ -493,12 +514,11 @@ impl<'a> RegexParser<'a> {
                             }
                             self.group_count += 1;
                             let idx = self.group_count;
-                            self.named_groups.push((name.clone(), idx));
+                            self.named_groups.push((name, idx));
                             let body = self.parse_alternation();
                             self.eat(')');
                             Some(Node::NamedGroup {
                                 index: idx,
-                                name,
                                 body,
                             })
                         }
@@ -610,6 +630,9 @@ impl<'a> RegexParser<'a> {
                 let val = hex_val(h) * 16 + hex_val(l);
                 Node::Literal(crate::units::point_char(val).unwrap_or('\u{FFFD}'))
             }
+            'u' if !self.flags.unicode && !self.four_digits() => {
+                if self.flags.ignore_case { Node::LiteralI('u', 'U') } else { Node::Literal('u') }
+            }
             'u' => {
                 // \uHHHH or \u{HHHH}
                 if self.eat('{') {
@@ -647,6 +670,10 @@ impl<'a> RegexParser<'a> {
                 }
             }
         }
+    }
+
+    fn four_digits(&self) -> bool {
+        self.chars.get(self.pos..self.pos + 4).is_some_and(|digits| digits.iter().all(char::is_ascii_hexdigit))
     }
 
     fn peek_class_shorthand(&self) -> Option<ClassMember> {
@@ -885,467 +912,6 @@ impl<'a> RegexParser<'a> {
     }
 }
 
-// ── Execution engine ──
-
-// Finishing a group resumes its enclosing expression. Keeping the suffix
-// on the stack lets a greedy or lazy quantifier retry across ')' without
-// cloning or recompiling the tail of the regular expression.
-struct Continuation<'a> {
-    nodes: &'a [Node],
-    capture: Option<(usize, usize)>,
-    outer: Option<&'a Continuation<'a>>,
-}
-
-struct ExecState<'a> {
-    chars: &'a [char],
-    flags: RegexFlags,
-    /// Captured groups: (start, end) char indices. Index 0 reserved for full match.
-    groups: Vec<Option<(usize, usize)>>,
-    /// Named group name → group index mapping (for `\k<name>` backreferences).
-    named_group_indices: Vec<(String, u32)>,
-    // Shared across candidate start positions. An adversarial sequence of
-    // overlapping quantifiers must not starve the browser's event loop.
-    remaining: usize,
-    depth: usize,
-}
-
-impl<'a> ExecState<'a> {
-    fn new(
-        chars: &'a [char],
-        flags: RegexFlags,
-        group_count: u32,
-        named_groups: &[(String, u32)],
-    ) -> Self {
-        let cap = (group_count + 1) as usize;
-        ExecState {
-            chars,
-            flags,
-            groups: vec![None; cap],
-            named_group_indices: named_groups.to_vec(),
-            remaining: chars.len().saturating_mul(128).saturating_add(32_768),
-            depth: 0,
-        }
-    }
-
-    /// Captures to return to after a failed attempt. Without groups in the
-    /// expression there is nothing to keep.
-    fn saved(&self) -> Vec<Option<(usize, usize)>> {
-        if self.groups.len() > 1 { self.groups.clone() } else { Vec::new() }
-    }
-
-    fn restore(&mut self, saved: &[Option<(usize, usize)>]) {
-        if !saved.is_empty() {
-            self.groups.copy_from_slice(saved);
-        }
-    }
-
-    /// Try to match `nodes` starting at position `pos`. Returns the end position if matched.
-    fn exec_nodes(&mut self, nodes: &[Node], pos: usize) -> Option<usize> {
-        self.resume(nodes, pos, None)
-    }
-
-    fn resume(&mut self, nodes: &[Node], mut pos: usize, outer: Option<&Continuation>) -> Option<usize> {
-        if self.depth >= 128 || self.remaining == 0 {
-            return None;
-        }
-        self.depth += 1;
-        let result = (|| {
-            for (index, node) in nodes.iter().enumerate() {
-                let suffix = &nodes[index+1..];
-                match node {
-                    Node::Quantifier { min, max, lazy, child } => {
-                        return self.exec_quantifier(child, *min, *max, *lazy, pos, suffix, outer);
-                    }
-                    Node::Group { index, body } | Node::NamedGroup { index, body, .. } => {
-                        let after = Continuation { nodes: suffix, capture: Some((*index as usize, pos)), outer };
-                        return self.resume(body, pos, Some(&after));
-                    }
-                    Node::NonCapGroup { body } => {
-                        let after = Continuation { nodes: suffix, capture: None, outer };
-                        return self.resume(body, pos, Some(&after));
-                    }
-                    Node::Alternation(branches) => {
-                        let after = Continuation { nodes: suffix, capture: None, outer };
-                        let saved = self.saved();
-                        for branch in branches {
-                            if let Some(end) = self.resume(branch, pos, Some(&after)) {
-                                return Some(end);
-                            }
-                            self.restore(&saved);
-                        }
-                        return None;
-                    }
-                    _ => pos = self.exec_node(node, pos)?,
-                }
-            }
-            if let Some(after) = outer {
-                if let Some((index, start)) = after.capture {
-                    self.groups[index] = Some((start, pos));
-                }
-                return self.resume(after.nodes, pos, after.outer);
-            }
-            Some(pos)
-        })();
-        self.depth -= 1;
-        result
-    }
-
-    fn exec_node(&mut self, node: &Node, pos: usize) -> Option<usize> {
-        self.remaining = self.remaining.checked_sub(1)?;
-        match node {
-            Node::Literal(ch) => {
-                if pos < self.chars.len() && self.chars[pos] == *ch {
-                    Some(pos + 1)
-                } else {
-                    None
-                }
-            }
-            Node::LiteralI(lo, up) => {
-                if pos < self.chars.len() {
-                    let c = self.chars[pos];
-                    if c == *lo || c == *up {
-                        Some(pos + 1)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-            Node::Dot => {
-                if pos < self.chars.len() {
-                    let c = self.chars[pos];
-                    if self.flags.dot_all
-                        || (c != '\n' && c != '\r' && c != '\u{2028}' && c != '\u{2029}')
-                    {
-                        Some(pos + 1)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-            Node::Digit => {
-                if pos < self.chars.len() && self.chars[pos].is_ascii_digit() {
-                    Some(pos + 1)
-                } else {
-                    None
-                }
-            }
-            Node::NotDigit => {
-                if pos < self.chars.len() && !self.chars[pos].is_ascii_digit() {
-                    Some(pos + 1)
-                } else {
-                    None
-                }
-            }
-            Node::Word => {
-                if pos < self.chars.len() && is_word_char(self.chars[pos]) {
-                    Some(pos + 1)
-                } else {
-                    None
-                }
-            }
-            Node::NotWord => {
-                if pos < self.chars.len() && !is_word_char(self.chars[pos]) {
-                    Some(pos + 1)
-                } else {
-                    None
-                }
-            }
-            Node::Whitespace => {
-                if pos < self.chars.len() && is_whitespace(self.chars[pos]) {
-                    Some(pos + 1)
-                } else {
-                    None
-                }
-            }
-            Node::NotWhitespace => {
-                if pos < self.chars.len() && !is_whitespace(self.chars[pos]) {
-                    Some(pos + 1)
-                } else {
-                    None
-                }
-            }
-            Node::CharClass { members, negated } => {
-                let c = *self.chars.get(pos)?;
-                (members.iter().any(|member| member.matches(c)) != *negated).then_some(pos + 1)
-            }
-            Node::AnchorStart => {
-                if self.flags.multiline {
-                    if pos == 0 || (pos > 0 && self.chars[pos - 1] == '\n') {
-                        Some(pos)
-                    } else {
-                        None
-                    }
-                } else {
-                    if pos == 0 {
-                        Some(pos)
-                    } else {
-                        None
-                    }
-                }
-            }
-            Node::AnchorEnd => {
-                if self.flags.multiline {
-                    if pos == self.chars.len() || self.chars[pos] == '\n' {
-                        Some(pos)
-                    } else {
-                        None
-                    }
-                } else {
-                    if pos == self.chars.len() {
-                        Some(pos)
-                    } else {
-                        None
-                    }
-                }
-            }
-            Node::WordBoundary => {
-                let before = if pos > 0 {
-                    is_word_char(self.chars[pos - 1])
-                } else {
-                    false
-                };
-                let after = if pos < self.chars.len() {
-                    is_word_char(self.chars[pos])
-                } else {
-                    false
-                };
-                if before != after {
-                    Some(pos)
-                } else {
-                    None
-                }
-            }
-            Node::NotWordBoundary => {
-                let before = if pos > 0 {
-                    is_word_char(self.chars[pos - 1])
-                } else {
-                    false
-                };
-                let after = if pos < self.chars.len() {
-                    is_word_char(self.chars[pos])
-                } else {
-                    false
-                };
-                if before == after {
-                    Some(pos)
-                } else {
-                    None
-                }
-            }
-            Node::Lookahead(body) => {
-                // Zero-width positive lookahead: match body at pos but don't consume.
-                let saved = self.groups.clone();
-                if self.exec_nodes(body, pos).is_some() {
-                    // Restore groups — lookahead doesn't capture permanently
-                    // (but groups captured inside DO persist per ES spec).
-                    Some(pos)
-                } else {
-                    self.groups = saved;
-                    None
-                }
-            }
-            Node::NegLookahead(body) => {
-                // Zero-width negative lookahead: succeed only if body does NOT match.
-                let saved = self.groups.clone();
-                if self.exec_nodes(body, pos).is_some() {
-                    self.groups = saved;
-                    None
-                } else {
-                    self.groups = saved;
-                    Some(pos)
-                }
-            }
-            Node::Lookbehind(body) => {
-                // Zero-width positive lookbehind: try matching body ending at pos.
-                // We try all possible start positions from 0 to pos.
-                let saved = self.groups.clone();
-                for start in (0..=pos).rev() {
-                    let mut trial_groups = saved.clone();
-                    core::mem::swap(&mut self.groups, &mut trial_groups);
-                    if let Some(end) = self.exec_nodes(body, start) {
-                        if end == pos {
-                            return Some(pos);
-                        }
-                    }
-                    self.groups = trial_groups;
-                }
-                self.groups = saved;
-                None
-            }
-            Node::NegLookbehind(body) => {
-                // Zero-width negative lookbehind: succeed only if body does NOT match ending at pos.
-                let saved = self.groups.clone();
-                for start in (0..=pos).rev() {
-                    let mut trial_groups = saved.clone();
-                    core::mem::swap(&mut self.groups, &mut trial_groups);
-                    if let Some(end) = self.exec_nodes(body, start) {
-                        if end == pos {
-                            self.groups = saved;
-                            return None;
-                        }
-                    }
-                    self.groups = trial_groups;
-                }
-                self.groups = saved;
-                Some(pos)
-            }
-            Node::NamedBackref(name) => {
-                // Find the group index for this name from the regex's named_groups.
-                // Since ExecState doesn't have access to the named_groups map,
-                // we search all groups — the named group index was assigned during
-                // parsing and stored in the Node tree. We need to find the group
-                // by walking the node tree, but a simpler approach: store named
-                // group mappings in ExecState.
-                if let Some(&(_, idx)) = self.named_group_indices.iter().find(|(n, _)| n == name) {
-                    let idx = idx as usize;
-                    if idx < self.groups.len() {
-                        if let Some((gs, ge)) = self.groups[idx] {
-                            let group_chars = &self.chars[gs..ge];
-                            let len = group_chars.len();
-                            if pos + len > self.chars.len() {
-                                return None;
-                            }
-                            if self.flags.ignore_case {
-                                for i in 0..len {
-                                    if to_lower(self.chars[pos + i]) != to_lower(group_chars[i]) {
-                                        return None;
-                                    }
-                                }
-                            } else {
-                                for i in 0..len {
-                                    if self.chars[pos + i] != group_chars[i] {
-                                        return None;
-                                    }
-                                }
-                            }
-                            Some(pos + len)
-                        } else {
-                            Some(pos) // unmatched group matches empty
-                        }
-                    } else {
-                        Some(pos)
-                    }
-                } else {
-                    Some(pos) // unknown name matches empty
-                }
-            }
-            Node::Backref(n) => {
-                let idx = *n as usize;
-                if idx < self.groups.len() {
-                    if let Some((gs, ge)) = self.groups[idx] {
-                        let group_chars = &self.chars[gs..ge];
-                        let len = group_chars.len();
-                        if pos + len > self.chars.len() {
-                            return None;
-                        }
-                        if self.flags.ignore_case {
-                            for i in 0..len {
-                                if to_lower(self.chars[pos + i]) != to_lower(group_chars[i]) {
-                                    return None;
-                                }
-                            }
-                        } else {
-                            for i in 0..len {
-                                if self.chars[pos + i] != group_chars[i] {
-                                    return None;
-                                }
-                            }
-                        }
-                        Some(pos + len)
-                    } else {
-                        // Unmatched group matches empty string
-                        Some(pos)
-                    }
-                } else {
-                    Some(pos)
-                }
-            }
-            Node::Group { .. } | Node::NamedGroup { .. } | Node::NonCapGroup { .. }
-            | Node::Alternation(_) | Node::Quantifier { .. } => unreachable!("handled in resume"),
-        }
-    }
-
-    fn exec_quantifier(
-        &mut self,
-        child: &[Node],
-        min: u32,
-        max: Option<u32>,
-        lazy: bool,
-        start: usize,
-        suffix: &[Node],
-        outer: Option<&Continuation>,
-    ) -> Option<usize> {
-        let terminal = suffix.is_empty() && outer.is_none();
-        let max = max.unwrap_or(u32::MAX);
-        let mut count = 0u32;
-        let mut pos = start;
-        // A run of single-character atoms has no captures to restore. Its
-        // earlier positions are implicit, even for long /[\s\S]*?/ matches.
-        let simple = matches!(child, [Node::Literal(_) | Node::LiteralI(_, _) |
-            Node::CharClass { .. } | Node::Dot | Node::Word | Node::NotWord |
-            Node::Digit | Node::NotDigit | Node::Whitespace | Node::NotWhitespace]);
-        let mut checkpoints = Vec::new();
-        loop {
-            if lazy && count >= min {
-                let saved = self.saved();
-                if let Some(end) = self.resume(suffix, pos, outer) {
-                    return Some(end);
-                }
-                self.restore(&saved);
-            }
-            if count == max || self.remaining == 0 {
-                break;
-            }
-            if !simple && !lazy && !terminal && count >= min {
-                checkpoints.push((pos, self.saved()));
-            }
-            let next = if simple {
-                self.exec_node(&child[0], pos)
-            } else {
-                self.exec_nodes(child, pos)
-            };
-            let Some(next) = next.filter(|&end| end != pos || count < min) else {
-                if !simple && !lazy && !terminal && count >= min {
-                    if let Some((_, groups)) = checkpoints.pop() {
-                        self.restore(&groups);
-                    }
-                }
-                break;
-            };
-            pos = next;
-            count += 1;
-        }
-        if lazy || count < min {
-            return None;
-        }
-        if terminal {
-            return Some(pos);
-        }
-        let initial = simple.then(|| self.saved());
-        loop {
-            if let Some(end) = self.resume(suffix, pos, outer) {
-                return Some(end);
-            }
-            if count == min || self.remaining == 0 {
-                return None;
-            }
-            count -= 1;
-            if let Some(saved) = &initial {
-                pos -= 1;
-                self.restore(saved);
-            } else {
-                let (earlier, groups) = checkpoints.pop()?;
-                pos = earlier;
-                self.restore(&groups);
-            }
-        }
-    }
-}
-
 // ── Public API ──
 
 impl Regex {
@@ -1359,16 +925,13 @@ impl Regex {
         }
         Ok(Regex {
             start: Start::of(&nodes, flags),
-            nodes,
+            program: Program::new(&nodes, flags, &parser.named_groups),
+            spare: Spare::default(),
             source: String::from(pattern),
             flags,
             group_count: parser.group_count,
             named_groups: parser.named_groups,
         })
-    }
-
-    pub(crate) fn subject(&self, input: &str) -> Vec<char> {
-        subject(input, self.flags.unicode)
     }
 
     /// Test if the pattern matches anywhere in the input string.
@@ -1383,9 +946,8 @@ impl Regex {
 
     /// `exec` on text that was taken apart before.
     pub fn exec_on(&self, subject: &Subject, start_index: usize) -> Option<Match> {
-        let Subject { chars, offsets, .. } = subject;
-        let len = chars.len();
-        let start_index = match offsets {
+        let len = subject.len();
+        let start_index = match &subject.offsets {
             // An index inside a pair starts at that pair.
             Some(map) if start_index <= map[len] => map.partition_point(|&at| at <= start_index) - 1,
             _ => start_index,
@@ -1393,86 +955,107 @@ impl Regex {
         if start_index > len {
             return None;
         }
-        let mut state = ExecState::new(chars, self.flags, self.group_count, &self.named_groups);
         let last = if self.flags.sticky { start_index } else { len };
-        let last = if self.start.anchored { last.min(start_index) } else { last };
-        for i in start_index..=last {
+        let mut found = None;
+        self.search(subject, start_index, last, |start, end, groups| {
+            found = Some(self.found(subject, start, end, groups));
+            None
+        });
+        found
+    }
+
+    /// Look for matches that start between two places. `found` gets each of
+    /// them, and tells where to go on.
+    fn search(
+        &self,
+        subject: &Subject,
+        from: usize,
+        last: usize,
+        found: impl FnMut(usize, usize, &mut dyn Iterator<Item = Option<(usize, usize)>>) -> Option<usize>,
+    ) {
+        match &subject.chars {
+            Some(chars) => self.search_text(&chars[..], from, last, found),
+            None => self.search_text(subject.text.as_bytes(), from, last, found),
+        }
+    }
+
+    fn search_text<T: Text>(
+        &self,
+        text: T,
+        from: usize,
+        last: usize,
+        mut found: impl FnMut(usize, usize, &mut dyn Iterator<Item = Option<(usize, usize)>>) -> Option<usize>,
+    ) {
+        let last = if self.start.anchored { last.min(from) } else { last };
+        let mut at = from;
+        let mut matcher = None;
+        loop {
             // Most positions end here. That should not take a call.
-            if !self.start.fits(chars, i) {
-                continue;
+            while at <= last && !self.start.fits(text, at) {
+                at += 1;
             }
-            if state.remaining == 0 {
-                break;
+            if at > last {
+                return;
             }
-            if let Some(m) = self.try_match_at(&mut state, i) {
-                return Some(to_units(m, offsets.as_deref()));
+            let matcher = matcher.get_or_insert_with(|| {
+                Matcher::new(&self.program, &self.spare, text, self.flags.ignore_case, self.group_count as usize + 1)
+            });
+            match matcher.match_at(at) {
+                Some(end) => match found(at, end, &mut matcher.groups()) {
+                    Some(next) => at = next,
+                    None => return,
+                },
+                None if matcher.gave_up() => return,
+                None => at += 1,
             }
         }
-        None
     }
 
-    fn try_match_at(&self, state: &mut ExecState, pos: usize) -> Option<Match> {
-        if !self.start.fits(state.chars, pos) {
-            return None;
+    fn found(
+        &self,
+        subject: &Subject,
+        start: usize,
+        end: usize,
+        groups: &mut dyn Iterator<Item = Option<(usize, usize)>>,
+    ) -> Match {
+        let mut all = Vec::with_capacity(self.group_count as usize + 1);
+        all.push(Some((start, end)));
+        if self.group_count > 0 {
+            all.extend(groups);
         }
-        state.groups.fill(None);
-        let end = state.exec_nodes(&self.nodes, pos)?;
-        state.groups[0] = Some((pos, end));
-        Some(Match {
-            start: pos,
-            end,
-            groups: state.groups.clone(),
-            named_groups: self.named_groups.clone(),
-        })
+        let found = Match { start, end, groups: all, named_groups: self.named_groups.clone() };
+        to_units(found, subject.offsets.as_deref())
     }
 
-    /// Scan a split delimiter at each candidate position with a single
-    /// decoded input and one bounded matcher. A failed trial advances one
-    /// character. A search from each position would rescan the entire tail.
+    /// Scan a split delimiter at each candidate position.
     pub(crate) fn split_matches(
         &self,
-        chars: &[char],
-        mut emit: impl FnMut(usize, usize, &[Option<(usize, usize)>]) -> bool,
+        subject: &Subject,
+        mut emit: impl FnMut(usize, usize, &mut dyn Iterator<Item = Option<(usize, usize)>>) -> bool,
     ) {
-        let mut state = ExecState::new(chars, self.flags, self.group_count, &self.named_groups);
-        let mut pos = 0;
+        let Some(last) = subject.len().checked_sub(1) else { return };
         let mut previous = 0;
-        while pos < chars.len() && state.remaining > 0 {
-            if !self.start.fits(chars, pos) {
-                pos += 1;
-                continue;
+        self.search(subject, 0, last, |start, end, groups| {
+            if end == previous {
+                return Some(start + 1);
             }
-            state.groups.fill(None);
-            if let Some(end) = state.exec_nodes(&self.nodes, pos) {
-                if end != previous {
-                    if !emit(pos, end, &state.groups[1..]) { break; }
-                    previous = end;
-                    pos = end;
-                    continue;
-                }
-            }
-            pos += 1;
-        }
+            previous = end;
+            emit(start, end, groups).then_some(end)
+        });
     }
 
     /// Find all non-overlapping matches (for global flag).
     pub fn exec_all(&self, input: &str) -> Vec<Match> {
-        let chars = subject(input, self.flags.unicode);
-        let offsets = unit_offsets(&chars, self.flags.unicode);
-        let len = chars.len();
-        let mut results = Vec::new();
-        let mut pos = 0;
+        self.all_in(&Subject::new(input.into(), self.flags.unicode))
+    }
 
-        let mut state = ExecState::new(&chars, self.flags, self.group_count, &self.named_groups);
-        while pos <= len && state.remaining > 0 {
-            if let Some(m) = self.try_match_at(&mut state, pos) {
-                let next = if m.end == m.start { m.end + 1 } else { m.end };
-                results.push(to_units(m, offsets.as_deref()));
-                pos = next;
-            } else {
-                pos += 1;
-            }
-        }
+    /// `exec_all` on text that was taken apart before.
+    pub(crate) fn all_in(&self, subject: &Subject) -> Vec<Match> {
+        let mut results = Vec::new();
+        self.search(subject, 0, subject.len(), |start, end, groups| {
+            results.push(self.found(subject, start, end, groups));
+            Some(if end == start { end + 1 } else { end })
+        });
         results
     }
 }

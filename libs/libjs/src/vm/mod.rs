@@ -424,6 +424,7 @@ pub struct Vm {
     pub(crate) module_waits: Vec<Vec<JsValue>>,
     /// Text of the last regular expression call, see `Subject`.
     pub(crate) last_subject: Option<Rc<crate::regexp::Subject>>,
+    regexp_names: native_regexp::Names,
     /// The page's import map: specifiers (or prefixes ending in `/`) and
     /// the absolute addresses they stand for. `None` until it was read.
     pub import_map: Option<Vec<(String, String)>>,
@@ -572,6 +573,7 @@ impl Vm {
             module_base_stack: Vec::new(),
             import_map: None,
             last_subject: None,
+            regexp_names: native_regexp::Names::default(),
             module_loader: None,
             module_jobs: Vec::new(),
             module_waits: Vec::new(),
