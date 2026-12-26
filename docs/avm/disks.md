@@ -29,8 +29,8 @@ effect on the next launch. Hot-plugging writable disks is unsupported.
 
 ## Fast disks
 
-**Fast disks for Linux** in the settings attaches the disks as virtio disks
-instead of IDE. New Linux machines with a new disk use it from the start. For
+**Fast disks and network for Linux** in the settings attaches the disks as virtio
+disks instead of IDE, and also gives the machine the [fast network](network.md#fast-network). New Linux machines with a new disk use it from the start. For
 an installed system it can be changed at any time if the system finds its disks
 by UUID, as the usual installers set it up: `/dev/sda` becomes `/dev/vda`.
 Windows has no driver for these disks and does not start from them. The DVD

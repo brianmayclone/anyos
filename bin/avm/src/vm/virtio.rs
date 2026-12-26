@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 
 pub(super) mod disk;
 pub(super) mod gpu;
+pub(super) mod network;
 pub(super) mod queue;
 
 use queue::Queue;
@@ -248,7 +249,7 @@ impl Transport {
         core::mem::take(&mut self.restarted)
     }
 
-    fn running(&self) -> bool {
+    pub(super) fn running(&self) -> bool {
         self.status & (DRIVER_OK | FEATURES_OK | NEEDS_RESET) == DRIVER_OK | FEATURES_OK
     }
 

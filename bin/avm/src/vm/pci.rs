@@ -135,17 +135,16 @@ impl PciBus {
 
     /// A disk of `virtio/disk.rs`.
     pub(super) fn add_disk(&mut self, index: usize) {
-        let mut dev = PciDevice::new(0, DISK_SLOTS[index], 0);
-        dev.write_ro16(0, 0x1af4);
-        dev.write_ro16(2, 0x1042);
-        dev.write_rw16(4, 0, 0x406);
-        dev.write_ro8(8, 1);
-        dev.write_ro8(0x0b, 1);
-        dev.write_ro16(0x2c, 0x1af4);
-        dev.write_ro16(0x2e, 0x1100);
-        dev.write_rw16(0x3c, 0x0100, 0xff);
-        dev.add_virtio_registers(0, 1);
-        self.devices.push(dev);
+        self.devices.push(PciDevice::virtio(DISK_SLOTS[index], 0x1042, 1, 1));
+    }
+
+    /// In the slot of the other card, so that systems keep the name.
+    pub(super) fn add_virtio_network(&mut self, index: usize) {
+        self.devices.push(PciDevice::virtio(NETWORK_SLOTS[index], 0x1041, 2, 2));
+    }
+
+    pub(super) fn virtio_network(&self, index: usize) -> Option<VirtioSlot> {
+        self.virtio(NETWORK_SLOTS[index], 0)
     }
 
     pub(super) fn disk(&self, index: usize) -> Option<VirtioSlot> {
@@ -168,7 +167,7 @@ impl PciBus {
 
     pub(super) fn network(&self, index: usize) -> Option<NetworkSlot> {
         let slot = NETWORK_SLOTS[index];
-        let dev = self.find_device(0, slot, 0)?;
+        let dev = self.find_device(0, slot, 0).filter(|dev| read_u16(&dev.config, 0) == 0x8086)?;
         let place = |index: usize, enable: u8, mask: u32| {
             let bar = &dev.bars[index];
             let base = bar.value & mask;
@@ -437,6 +436,21 @@ impl PciDevice {
         dev.write_rw32(0x44, 0, !3);
         dev.write_rw32(0x48, 0, !0);
         dev.write_rw32(0x4c, 0, 0xffff);
+        dev
+    }
+
+    /// A virtio device of its own, not one that is also something else.
+    fn virtio(slot: u8, kind: u16, class: u8, queues: u16) -> Self {
+        let mut dev = Self::new(0, slot, 0);
+        dev.write_ro16(0, 0x1af4);
+        dev.write_ro16(2, kind);
+        dev.write_rw16(4, 0, 0x406);
+        dev.write_ro8(8, 1);
+        dev.write_ro8(0x0b, class);
+        dev.write_ro16(0x2c, 0x1af4);
+        dev.write_ro16(0x2e, 0x1100);
+        dev.write_rw16(0x3c, 0x0100, 0xff);
+        dev.add_virtio_registers(0, queues);
         dev
     }
 
@@ -758,6 +772,10 @@ mod tests {
         assert_eq!(write(4, 0x407).line, None);
         assert_eq!(write(0x10, u32::MAX).memory, None);
         assert_eq!(bus.network(1), None);
+        bus.add_virtio_network(1);
+        assert_eq!((bus.network(1), bus.virtio_network(0)), (None, None));
+        let slot = bus.virtio_network(1).unwrap();
+        assert_eq!((slot.base, slot.dma, slot.messages), (None, false, None));
     }
 
     #[test]

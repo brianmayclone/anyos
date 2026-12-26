@@ -57,7 +57,7 @@ impl Settings {
 
         let (_, card) = form::section(&body, t("Performance"));
         let memory = Choice::new(&card, t("Memory"), false);
-        let cpus = Choice::new(&card, t("Processors"), true);
+        let cpus = Choice::new(&card, t("Processors"), false);
 
         let switch = |card: &ui::Card, text: &str, last: bool| {
             let row = form::line(card, "", last);
@@ -69,10 +69,13 @@ impl Settings {
             row.add(&toggle);
             (row, toggle)
         };
+        let virtio = switch(&card, t("Fast disks and network for Linux"), true);
+        form::note(&body, t("Windows has no drivers for them and does not start."));
+
         let (_, card) = form::section(&body, t("Disks"));
         let mut disk_buttons = anyos_std::Vec::new();
         let disks = core::array::from_fn(|i| {
-            path_line(&card, t(DISK_NAMES[i]), t("None"), false, |row, field| {
+            path_line(&card, t(DISK_NAMES[i]), t("None"), i == 2, |row, field| {
                 disk_buttons.push([
                     line_button(row, t("Disconnect"), 104, move || {
                         field.set_text("");
@@ -89,8 +92,7 @@ impl Settings {
             })
             .1
         });
-        let virtio = switch(&card, t("Fast disks for Linux"), true);
-        form::note(&body, t("Disconnecting a disk keeps its file. Windows does not start from fast disks."));
+        form::note(&body, t("Disconnecting a disk keeps its file."));
 
         let (medium_caption, card) = form::section(&body, t("Installation medium"));
         let mut eject = None;
@@ -206,7 +208,7 @@ impl Settings {
         self.secure.0.set_visible(!direct);
         self.secure.1.set_state(vm.secure as u32);
         self.virtio.0.set_visible(!direct);
-        self.virtio.1.set_state(vm.virtio_disks as u32);
+        self.virtio.1.set_state(vm.fast_devices as u32);
         self.show_buttons();
         self.network.0.set_visible(!direct);
         self.network.1.set_visible(!direct);
@@ -237,7 +239,7 @@ impl Settings {
             iso_first: old.source != Source::Kernel && self.order.1.get_state() != 0,
             uefi: old.source != Source::Kernel && self.uefi.1.get_state() != 0,
             secure: old.source != Source::Kernel && self.uefi.1.get_state() != 0 && self.secure.1.get_state() != 0,
-            virtio_disks: old.source != Source::Kernel && self.virtio.1.get_state() != 0,
+            fast_devices: old.source != Source::Kernel && self.virtio.1.get_state() != 0,
         }
     }
 }

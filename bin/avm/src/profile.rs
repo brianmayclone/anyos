@@ -25,6 +25,7 @@ pub struct Profile<'a> {
     pub virtio_graphics: bool,
     /// The disks are virtio ones.
     pub virtio_disks: bool,
+    pub virtio_network: bool,
     pub nics: [u8; 2],
     /// The clock of the machine shows the time of day instead of UTC.
     pub local_clock: bool,
@@ -56,6 +57,7 @@ impl<'a> Profile<'a> {
             tpm: "",
             virtio_graphics: false,
             virtio_disks: false,
+            virtio_network: false,
             nics: [1, 0],
             local_clock: false,
             debug: "",
@@ -168,6 +170,14 @@ impl<'a> Profile<'a> {
                         _ => return Err("disks must be ide or virtio"),
                     };
                     1 << 20
+                }
+                "network" => {
+                    profile.virtio_network = match value {
+                        "virtio" => true,
+                        "intel" => false,
+                        _ => return Err("network must be intel or virtio"),
+                    };
+                    1 << 21
                 }
                 "display_shm" => {
                     profile.display_shm = value.parse().map_err(|_| "invalid display handle")?;

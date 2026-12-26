@@ -137,11 +137,17 @@ pub struct VmInstance {
     video_at: Vec<u64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Card {
+    Intel(e1000::Card),
+    Virtio(virtio::network::Network),
+}
+
 /// A network card and where it is plugged in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Network {
     slot: usize,
-    card: e1000::Card,
+    card: Card,
     #[cfg(not(target_os = "linux"))]
     cable: net::cable::Cable,
 }
@@ -184,6 +190,8 @@ pub struct MachineOptions<'a> {
     pub virtio_graphics: bool,
     /// Size of the window that a virtio graphics card fills, see [`VmInstance::window`].
     pub window: (u32, u32),
+    /// Virtio network cards instead of the Intel ones.
+    pub virtio_network: bool,
     /// Attach the disks as virtio disks. The DVD drive stays an IDE one.
     pub virtio_disks: bool,
     pub read_only: bool,
@@ -537,8 +545,14 @@ fn start_with_plan(
     if options.kernel.is_empty() {
         for (slot, mode) in options.nics.into_iter().enumerate().filter(|(_, mode)| *mode != 0) {
             let cable = net::cable::Cable::open(mode)?;
-            pci.add_network(slot);
-            networks.push(Network { slot, card: e1000::Card::new(cable.mac()), cable });
+            let card = if options.virtio_network {
+                pci.add_virtio_network(slot);
+                Card::Virtio(virtio::network::Network::new(cable.mac()))
+            } else {
+                pci.add_network(slot);
+                Card::Intel(e1000::Card::new(cable.mac()))
+            };
+            networks.push(Network { slot, card, cable });
         }
     }
     if !options.driver.is_empty() {
@@ -1258,7 +1272,35 @@ fn handle_training_exit(
 #[cfg(not(target_os = "linux"))]
 fn run_networks(instance: &mut VmInstance, now: u32) -> [Option<u8>; 2] {
     let mut lines = [None; 2];
+    let mut sent = Vec::new();
     for network in &mut instance.networks {
+        let card = match &mut network.card {
+            Card::Intel(card) => card,
+            Card::Virtio(card) => {
+                let Some(slot) = instance.pci.virtio_network(network.slot) else { continue };
+                let ram = if slot.dma && instance.guest_memory_addr != 0 {
+                    // One thread at a time works on the devices.
+                    unsafe {
+                        core::slice::from_raw_parts_mut(
+                            instance.guest_memory_addr as *mut u8,
+                            instance.guest_memory_size,
+                        )
+                    }
+                } else {
+                    &mut []
+                };
+                card.collect(ram);
+                let room = card.room();
+                for frame in network.cable.exchange(now, &mut card.outgoing, room) {
+                    card.receive(frame);
+                }
+                card.deliver(ram);
+                let (line, messages) = virtio_interrupts(&mut card.transport, &slot);
+                lines[network.slot] = line;
+                sent.extend(messages);
+                continue;
+            }
+        };
         let Some(slot) = instance.pci.network(network.slot) else { continue };
         if slot.dma && instance.guest_memory_addr != 0 {
             // One thread at a time works on the devices.
@@ -1268,13 +1310,16 @@ fn run_networks(instance: &mut VmInstance, now: u32) -> [Option<u8>; 2] {
                     instance.guest_memory_size,
                 )
             };
-            let room = network.card.room();
-            for frame in network.cable.exchange(now, &mut network.card.outgoing, room) {
-                network.card.receive(frame);
+            let room = card.room();
+            for frame in network.cable.exchange(now, &mut card.outgoing, room) {
+                card.receive(frame);
             }
-            network.card.tick(ram);
+            card.tick(ram);
         }
-        lines[network.slot] = slot.line.filter(|_| network.card.irq());
+        lines[network.slot] = slot.line.filter(|_| card.irq());
+    }
+    for (address, data) in sent {
+        smp::message(instance, address, data);
     }
     lines
 }
@@ -1286,6 +1331,22 @@ fn handle_network_exit(
     exit: &VmExitInfo,
 ) -> Result<bool, VmError> {
     for index in 0..instance.networks.len() {
+        if exit.reason == exit_reason::EPT_VIOLATION {
+            let slot = instance.pci.virtio_network(instance.networks[index].slot);
+            let base = slot.and_then(|slot| slot.base);
+            if let Some(base) = base.filter(|base| exit.guest_phys_addr.wrapping_sub(*base) < virtio::BYTES) {
+                handle_mmio_exit(instance, vcpu, exit, |instance, access| {
+                    let Card::Virtio(card) = &mut instance.networks[index].card else { return Ok(None) };
+                    let offset = (access.guest_phys_addr - base) as u32;
+                    if access.is_read != 0 {
+                        return Ok(Some(card.read(offset, access.access_size)));
+                    }
+                    card.write(offset, access.access_size, access.io_data);
+                    Ok(None)
+                })?;
+                return Ok(true);
+            }
+        }
         let Some(slot) = instance.pci.network(instance.networks[index].slot) else { continue };
         if exit.reason == exit_reason::EPT_VIOLATION {
             let Some(base) = slot.memory else { continue };
@@ -1293,7 +1354,7 @@ fn handle_network_exit(
                 continue;
             }
             handle_mmio_exit(instance, vcpu, exit, |instance, access| {
-                let card = &mut instance.networks[index].card;
+                let Card::Intel(card) = &mut instance.networks[index].card else { return Ok(None) };
                 let offset = access.guest_phys_addr - base;
                 if access.is_read != 0 {
                     return Ok(Some(card.read(offset) >> ((offset & 3) * 8)));
@@ -1307,7 +1368,7 @@ fn handle_network_exit(
         if let Some(offset) = port.filter(|&offset| {
             exit.reason == exit_reason::IO_INSTRUCTION && offset < 64
         }) {
-            let card = &mut instance.networks[index].card;
+            let Card::Intel(card) = &mut instance.networks[index].card else { continue };
             if exit.is_read != 0 {
                 let value = card.io(offset, None) >> ((offset & 3) * 8);
                 write_io_read_value(vcpu, exit.access_size, value)?;

@@ -67,7 +67,7 @@ unsafe impl Sync for Crew {}
 /// The machine of the threads that are starting, and the number of the next.
 static CREW: AtomicPtr<Crew> = AtomicPtr::new(core::ptr::null_mut());
 static NEXT: AtomicUsize = AtomicUsize::new(0);
-/// Threads of the disks that are about to wake the first processor.
+/// Threads of the devices that are about to wake the first processor.
 static RINGING: AtomicU32 = AtomicU32::new(0);
 
 /// Access to the machine. The end of the access tells the other processors what
@@ -151,7 +151,7 @@ impl Crew {
         for thread in threads {
             thread.join();
         }
-        // No disk may reach the machine from here on.
+        // No device may reach the machine from here on.
         CREW.store(core::ptr::null_mut(), Ordering::SeqCst);
         while RINGING.load(Ordering::SeqCst) != 0 {
             process::yield_cpu();

@@ -64,6 +64,7 @@ disk2=/VMs/Data.avmdisk
 | `iso` | Read-only El Torito installation image for the virtual ATAPI drive. Use a legacy BIOS compatible ISO. |
 | `disk` and `disk2` | Writable system and optional data images. Use private files and keep a backup. |
 | `disks` | `virtio` attaches the hard disks as virtio disks, default `ide`. Linux has the driver, Windows does not. See [disks](avm/disks.md#fast-disks). |
+| `network` | `virtio` gives the machine virtio network cards, default `intel`. Linux has the driver, Windows does not. See [networking](avm/network.md#fast-network). |
 | `kernel` | A Linux bzImage. Specifying this selects direct boot and bypasses firmware. |
 | `initrd` and `append` | Optional initramfs and extra kernel arguments for direct boot. |
 | `display_shm` | Optional video buffer allocated by the graphical front end. |

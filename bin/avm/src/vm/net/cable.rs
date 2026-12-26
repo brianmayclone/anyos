@@ -29,7 +29,7 @@ impl Cable {
     /// Passes on `outgoing` and returns up to `room` received frames.
     pub fn exchange(&mut self, now: u32, outgoing: &mut VecDeque<Vec<u8>>, room: usize) -> Vec<Vec<u8>> {
         let mut received = Vec::new();
-        if now == self.last && outgoing.is_empty() {
+        if now == self.last && outgoing.is_empty() && !(self.port.is_none() && super::host::waiting()) {
             return received;
         }
         self.last = now;

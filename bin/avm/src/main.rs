@@ -292,6 +292,7 @@ fn boot(input: &str) -> Result<()> {
         virtio_graphics: profile.virtio_graphics,
         window: (1024, 768),
         virtio_disks: profile.virtio_disks,
+        virtio_network: profile.virtio_network,
         read_only: false,
         driver: profile.driver,
         program: "",

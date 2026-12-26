@@ -2,10 +2,10 @@
 //! and never waits on the worker, even during TCP connection setup.
 use super::*;
 use alloc::collections::VecDeque;
-use anyos_std::{net, process, sys};
+use anyos_std::{ipc, net, process, sys};
 use core::{
     cell::UnsafeCell,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 type Frames = VecDeque<Vec<u8>>;
@@ -35,16 +35,27 @@ static BOX: Mailbox = Mailbox {
 /// Segments that one connection may add in one round.
 const BURST: usize = 32;
 static ON: AtomicBool = AtomicBool::new(false);
+/// Received frames wait for the machine.
+static NEWS: AtomicBool = AtomicBool::new(false);
+/// Wakes the worker when the guest sends. 0 without one.
+static CHANNEL: AtomicU32 = AtomicU32::new(0);
+
+pub(in crate::vm) fn waiting() -> bool {
+    NEWS.load(Ordering::Acquire)
+}
 pub struct Worker(process::Thread);
 impl Worker {
     pub fn start() -> Option<Self> {
         if ON.swap(true, Ordering::AcqRel) {
             return None;
         }
+        let channel = ipc::evt_chan_create(&alloc::format!("avm-network-{}", process::getpid()));
+        CHANNEL.store(if channel == u32::MAX { 0 } else { channel }, Ordering::Release);
         match process::Thread::spawn(run, "avm-network") {
             Ok(t) => Some(Self(t)),
             Err(_) => {
                 ON.store(false, Ordering::Release);
+                close_channel();
                 None
             }
         }
@@ -52,10 +63,18 @@ impl Worker {
     pub fn stop(self) {
         ON.store(false, Ordering::Release);
         self.0.join();
+        close_channel();
+        NEWS.store(false, Ordering::Release);
         BOX.visit(|tx, rx| {
             tx.clear();
             rx.clear()
         });
+    }
+}
+fn close_channel() {
+    let channel = CHANNEL.swap(0, Ordering::AcqRel);
+    if channel != 0 {
+        ipc::evt_chan_destroy(channel);
     }
 }
 /// Frames that wait in one direction.
@@ -66,15 +85,22 @@ pub(in crate::vm) fn exchange(send: &mut Frames, room: usize, mut receive: impl 
         send.clear();
         return;
     }
+    let mut sent = false;
     BOX.visit(|tx, rx| {
         while tx.len() < QUEUE {
             let Some(frame) = send.pop_front() else { break };
             tx.push_back(frame);
+            sent = true;
         }
         for frame in rx.drain(..room.min(rx.len())) {
             receive(frame)
         }
-    })
+        NEWS.store(!rx.is_empty(), Ordering::Release);
+    });
+    let channel = CHANNEL.load(Ordering::Acquire);
+    if sent && channel != 0 {
+        ipc::evt_chan_emit(channel, &[1, 0, 0, 0, 0]);
+    }
 }
 struct Binding {
     flow: Flow,
@@ -148,6 +174,8 @@ fn run() {
     let mut tx = Frames::new();
     let mut rx = Frames::new();
     let mut buffer = vec![0u8; BURST * 1460];
+    let channel = CHANNEL.load(Ordering::Acquire);
+    let events = if channel != 0 { ipc::evt_chan_subscribe(channel, 0) } else { 0 };
     while ON.load(Ordering::Acquire) {
         BOX.visit(|send, recv| {
             if tx.is_empty() {
@@ -160,7 +188,11 @@ fn run() {
                     break;
                 }
             }
+            NEWS.store(!recv.is_empty(), Ordering::Release);
         });
+        if waiting() {
+            super::super::crew::ring(waiting);
+        }
         let now = sys::uptime_ms();
         ports.retain(|p| now.wrapping_sub(p.last) < 30000);
         streams.retain(|p| now.wrapping_sub(p.last) < 120000 && !p.dead);
@@ -201,11 +233,23 @@ fn run() {
             }
             s.poll(&mut rx, now, &mut buffer)
         }
-        process::sleep(if streams.is_empty() && ports.is_empty() {
-            12
-        } else {
-            2
-        })
+        if !rx.is_empty() || !tx.is_empty() {
+            // Hand it over at once. A full mailbox needs a moment.
+            if waiting() {
+                process::sleep(1);
+            }
+            continue;
+        }
+        let pause = if streams.is_empty() && ports.is_empty() { 12 } else { 2 };
+        if channel == 0 {
+            process::sleep(pause);
+            continue;
+        }
+        ipc::evt_chan_wait(channel, events, pause);
+        while ipc::evt_chan_poll(channel, events, &mut [0; 5]) {}
+    }
+    if channel != 0 {
+        ipc::evt_chan_unsubscribe(channel, events);
     }
 }
 struct Stream {

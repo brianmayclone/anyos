@@ -66,19 +66,19 @@ fn only_windows_gets_the_time_of_day() {
 }
 
 #[test]
-fn virtio_disks_are_a_choice_that_older_profiles_do_not_have() {
+fn fast_devices_are_a_choice_that_older_profiles_do_not_have() {
     let mut vm = from_iso();
     assert!(!vm.boot_config().unwrap().contains("disks="));
     assert!(!encode(&[vm.clone()]).contains(":v"));
-    vm.virtio_disks = true;
-    assert!(vm.boot_config().unwrap().contains("\ndisks=virtio\n"));
+    vm.fast_devices = true;
+    assert!(vm.boot_config().unwrap().contains("\ndisks=virtio\nnetwork=virtio\n"));
     for (uefi, secure) in [(false, false), (true, false), (true, true)] {
         let vm = Machine { uefi, secure, ..vm.clone() };
         assert_eq!(decode(&encode(&[vm.clone()])).unwrap(), [vm]);
     }
     for system in systems::SYSTEMS {
-        assert!(!system.family.virtio_disks() || system.family.virtio_graphics());
-        assert!(!system.id.starts_with("windows") || !system.family.virtio_disks());
+        assert!(!system.family.fast_devices() || system.family.virtio_graphics());
+        assert!(!system.id.starts_with("windows") || !system.family.fast_devices());
     }
 }
 

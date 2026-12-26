@@ -70,7 +70,7 @@ pub struct Machine {
     pub secure: bool,
     /// Attaches virtio disks. A system that was installed without them may miss
     /// the driver at its start.
-    pub virtio_disks: bool,
+    pub fast_devices: bool,
 }
 
 impl Machine {
@@ -103,7 +103,7 @@ impl Machine {
             iso_first: false,
             uefi: false,
             secure: false,
-            virtio_disks: false,
+            fast_devices: false,
         }
     }
 
@@ -270,8 +270,8 @@ impl Machine {
             if crate::systems::by_id(&self.system).family.virtio_graphics() {
                 out.push_str("graphics=virtio\n");
             }
-            if self.virtio_disks {
-                out.push_str("disks=virtio\n");
+            if self.fast_devices {
+                out.push_str("disks=virtio\nnetwork=virtio\n");
             }
         }
         Ok(out)
@@ -309,7 +309,7 @@ pub fn encode(vms: &[Machine]) -> String {
                 let _ = write!(s, "{:02x}", byte);
             }
         }
-        if vm.virtio_disks {
+        if vm.fast_devices {
             s.push_str(":v");
         }
         if vm.uefi {
@@ -354,13 +354,13 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
             (_, Some(rest)) => (rest, true, true),
             _ => (line, false, false),
         };
-        let (line, virtio_disks) = line.strip_suffix(":v").map_or((line, false), |rest| (rest, true));
+        let (line, fast_devices) = line.strip_suffix(":v").map_or((line, false), |rest| (rest, true));
         let mut f = line.split(':');
         let vm = Machine {
             system,
             uefi,
             secure,
-            virtio_disks,
+            fast_devices,
             source: Source::from_index(f.next()?.parse().ok()?)?,
             ram: f.next()?.parse().ok()?,
             cpus: f.next()?.parse().ok()?,

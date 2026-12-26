@@ -1,6 +1,6 @@
 # Networking in AVM
 
-A firmware-booted guest gets an Intel PRO/1000 MT network card (82540EM, PCI `8086:100e`). Linux, the BSD systems and Haiku ship its driver, so no guest tools are required. Debian 13.8 has been tested with it. Windows has not been tested since this card replaced a USB adapter on 25 December 2026. Allow network access for AVM when prompted by anyOS. A working connection on the anyOS host is required for external requests.
+A firmware-booted guest gets an Intel PRO/1000 MT network card (82540EM, PCI `8086:100e`). Linux, the BSD systems and Haiku ship its driver, so no guest tools are required. Debian 13.8 and Alpine 3.25 have been tested with it. Windows has not been tested since this card replaced a USB adapter on 25 December 2026. Allow network access for AVM when prompted by anyOS. A working connection on the anyOS host is required for external requests.
 
 ## Choose networks for a machine
 
@@ -16,6 +16,22 @@ Open **Settings** of the machine and scroll to **Network**. Each firmware-booted
 For guest-to-guest communication, choose the same LAN on two guests under the same anyOS user account and network namespace. The two guests must have separate writable disk images. Start the second machine from another AVM window. A system that was installed with the earlier USB adapter may still wait for its old interface name. On Debian, change it in `/etc/network/interfaces`. Run `ip -br addr` or `ipconfig` to see its assigned address, then ping that address from the first guest if the guest firewall permits it. Addresses are allocated when an adapter attaches and can change on subsequent boots. The private LAN supplies neither a default route nor DNS. Adding a private LAN therefore keeps the NAT route available on a second card. No traffic from the virtual switch goes directly to a physical interface.
 
 For CLI profiles, `nics=1,2` selects NAT and LAN 1. Values 0, 1, 2 and 3 mean Off, NAT, LAN 1 and LAN 2 respectively.
+
+## Fast network
+
+**Fast disks and network for Linux** in the settings replaces both cards by virtio cards. New Linux machines with a new disk have them from the start. The cards keep their slots and addresses, so an installed system keeps the name of its interface. In a profile the key is `network=virtio`. Windows has no driver for them.
+
+The guest hands over up to 64 KiB at once, and AVM splits them into frames and fills in the checksums. The card is `bin/avm/src/vm/virtio/network.rs`. It shares `net/segments.rs` with the PRO/1000 card.
+
+Alpine 3.25 with four processors, 26 December 2026, AVM itself inside a virtual machine on a busy computer:
+
+| | PRO/1000 | Virtio |
+| --- | --- | --- |
+| Download of 12.7 MB over HTTP, three times | 1.3, 2.3 and 1.6 s | 1.0, 1.3 and 1.0 s |
+| Upload of 20 MB over HTTP, twice | 12.0 and 11.0 s | 14.0 and 10.1 s |
+| Ping of the gateway, average of 50 | 1.2 ms | 0.7 ms |
+
+The computer itself took 1.4 s for the download and 11 s for the upload, so the connection sets the limit. The files had the right SHA-256 digest. For both cards, a frame that arrives now wakes the guest, and a frame that it sends wakes the worker of AVM. Before that, both looked for frames every few milliseconds. Debian 13.8 with Xfce and UEFI obtained its address with the virtio card. A virtio card on LAN 1 or LAN 2 has not been tested.
 
 ## NAT
 
