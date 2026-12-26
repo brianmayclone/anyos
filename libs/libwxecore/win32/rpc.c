@@ -622,7 +622,13 @@ static void stop_impersonating(Call *current) {
 }
 int wxe_com_call_identity(u32 *out); // in remote.h, for calls of COM objects
 void wxe_com_call_revert(void);
+int wxe_thread_names_root(void); // in token.c, for a thread that uses the token of root
+void wxe_thread_forget_root(void);
 int wxe_rpc_thread_identity(u32 *out) {
+    if (wxe_thread_names_root()) {
+        *out = 0;
+        return 1;
+    }
     Call *current = active_binding(0);
     if (!current)
         return wxe_com_call_identity(out);
@@ -631,9 +637,15 @@ int wxe_rpc_thread_identity(u32 *out) {
     *out = current->principal;
     return 1;
 }
+// The call that this thread answers, 0 for none.
+u32 wxe_rpc_call_number(void) {
+    const Call *current = active_binding(0);
+    return current ? (u32)current->id : 0;
+}
 u32 wxe_com_call_level(void);
 // The level of the caller's token. Callers of the own user are only identified.
 u32 wxe_rpc_thread_level(void) {
+    if (wxe_thread_names_root()) return 1;
     const Call *current = active_binding(0);
     if (!current) return wxe_com_call_level();
     return current->impersonating == FOREIGN ? 2 : 1;
@@ -657,15 +669,16 @@ u32 WIN(RpcBindingInqAuthClientW, 24)
     if (privs) {
         // The kernel only tells the name of the user a thread runs as.
         const int foreign = !matching_principal(current);
-        if (current->impersonating == NAMED || (foreign && !become_caller(current)))
-            return DENIED;
-        if (foreign && !matching_principal(current)) { // only named
-            run_as_process();
-            return DENIED;
+        char local[257] = "root";
+        u32 n = 4;
+        // Nobody becomes root to learn this name.
+        if (!foreign || (current->principal & 0xffff)) {
+            if (current->impersonating == NAMED || (foreign && !become_caller(current)))
+                return DENIED;
+            n = foreign && !matching_principal(current) ? 0 : WxeLocalUserName(local, 256);
+            if (foreign) run_as_process();
+            if (!n) return DENIED;
         }
-        char local[257];
-        u32 n = WxeLocalUserName(local, 256);
-        if (foreign) run_as_process();
         if (!n || n > 256)
             return 1332;
         local[n] = 0;
@@ -770,6 +783,7 @@ static u32 deliver(WxePacket *p, Call *current) {
             error = BAD_STUB_DATA;
     }
     stop_impersonating(current);
+    wxe_thread_forget_root();
     current->name[0] = 0;
     __atomic_store_n(&current->thread, 0, __ATOMIC_RELEASE);
     current->message = NULL;

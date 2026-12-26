@@ -177,6 +177,30 @@ pub(super) fn cleanup(pd: u64) {
     clients.into_iter().for_each(tell_thread);
 }
 
+/// Run this thread as `who`, a caller whose request this process answers right
+/// now. A service gets there with the token of the program that called, and may
+/// use another thread for it. The end of the request ends this as well, so the
+/// thread that answers one names it in `id`. Otherwise it is 0. Tells whether
+/// the thread really has the number of the caller.
+pub(super) fn act_for_caller(who: u32, id: u32, more: Restriction, acting: u8) -> Option<bool> {
+    let pd = current_process_pd()?;
+    // Under the lock, so that the call cannot end in between.
+    let mut bus = RPC.lock();
+    let mut calls = bus.calls.iter_mut().filter(|c| c.server == pd && c.phase == Phase::Running
+        && c.packet.word(44) == who && (id == 0 || c.packet.word(40) == id));
+    let call = calls.next()?;
+    // The caller can be a sandbox of that user. If it is not clear which one is
+    // meant, the thread must not get the rights of the other.
+    if calls.any(|other| other.limits != call.limits) {
+        return None;
+    }
+    if call.loan == 0 {
+        call.loan = new_loan();
+    }
+    run_thread_as(who as u16, (who >> 16) as u16, call.limits.with(more), acting, call.loan)
+        .then(|| current_thread_uid() == who as u16)
+}
+
 fn endpoint_name(ptr: u64) -> Result<String, u32> {
     let name = read_wxe_string(ptr, true).ok_or(INVALID)?;
     if name.is_empty()

@@ -34,7 +34,8 @@ const ACTING_SHIFT: u32 = 20;
 /// 16 decides whether processes that members of the job `handle` start stay outside.
 /// 18 runs this thread as the user and group `handle` with the limits `bits`. Only a
 /// process of the system account without limits can do this. Others need a call of
-/// that user, see `run_thread_as`. 3 takes it back. 19 writes
+/// that user, see `run_thread_as`. The answer is 2 if the thread keeps its own
+/// number and only knows the user. 3 takes it back. 19 writes
 /// the user and group of the process to `handle`, whoever the thread runs as.
 /// 20 protects the process `handle` from others before it runs.
 /// 17 finds the job with the name at `bits`, or creates it if `handle` is not 0. Bit 32
@@ -124,8 +125,16 @@ fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
         }
         16 => if jobs::release_children(space()?, handle as u32, bits != 0) { Ok(1) } else { Err(6) },
         18 => {
-            let who = u32::try_from(handle).map_err(|_| 87u32)?;
-            if scheduler::run_thread_as(who as u16, (who >> 16) as u16, more, acting, 0) { Ok(1) } else { Err(1314) }
+            // The upper half names the call that this thread answers.
+            let (who, call) = (handle as u32, (handle >> 32) as u32);
+            if scheduler::run_thread_as(who as u16, (who >> 16) as u16, more, acting, 0) {
+                return Ok(1);
+            }
+            match super::rpc::act_for_caller(who, call, more, acting) {
+                Some(true) => Ok(1),
+                Some(false) => Ok(2),
+                None => Err(1314),
+            }
         }
         19 => {
             let (uid, gid) = scheduler::current_process_identity();

@@ -162,7 +162,8 @@ int wxe_own_primary_token(uintptr_t handle, uint64_t *limits) {
     if (!lookup(handle, &token)) return error(6);
     if ((token.rights & 9) != 9) return error(5);
     if (token.type != 1) return error(1309); // ERROR_BAD_TOKEN_TYPE
-    if (!WxeCurrentPrincipal(&current) || current != token.principal) return error(1314);
+    // A new process gets the account of this one, also while a thread acts for a user.
+    if (!process_identity(&current) || current != token.principal) return error(1314);
     *limits = token.limits;
     return 1;
 }

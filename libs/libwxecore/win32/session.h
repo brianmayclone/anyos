@@ -192,6 +192,10 @@ DuplicateTokenEx(uintptr_t handle, u32 access, const void *attributes, u32 level
     u32 current;
     if (!WxeCurrentPrincipal(&current) || (current != token.principal && !administrator(current)))
         return error(5);
+    // A service that is not the system account only acts for its callers. It
+    // gets nothing from them that could start a program.
+    if (type == 1 && (!process_identity(&current) || ((current & 0xffff) && current != token.principal)))
+        return error(5);
     if (!access)
         access = token.rights;
     const u32 known = 0xf01ff; // TOKEN_ALL_ACCESS
@@ -213,8 +217,15 @@ static int impersonate(const Token *token, u32 level) {
     if (own != token->principal) return error(5);
 #else
     if (own != token->principal) {
-        if (!WxeRestrict(RUN_AS_USER, token->principal, token->limits | (uint64_t)level << ACTING_SHIFT))
+        const uint64_t result = WxeRestrict(RUN_AS_USER, token->principal | (uint64_t)wxe_rpc_call_number() << 32, token->limits | (uint64_t)level << ACTING_SHIFT);
+        if (result == 2 && !token->principal) {
+            *thread_level() = NAMES_ROOT | 1;
+            return 1;
+        }
+        if (result != 1) {
+            if (result) WxeRestrict(RUN_AS_PROCESS, 0, 0);
             return error(5);
+        }
     } else if (!WxeRestrict(RUN_AS_PROCESS, 0, 0) || !WxeRestrict(RUN_THREAD, 0, token->limits)) {
         return 0;
     }

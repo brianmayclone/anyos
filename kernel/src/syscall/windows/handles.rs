@@ -505,21 +505,24 @@ const LOOKS: u32 = SYNCHRONIZE | LIMITED_QUERY;
 /// The process with this id, if the caller may open it. With `looks` it wants
 /// nothing but `LOOKS`.
 pub(super) fn may_open(pid: u32, looks: bool) -> Result<Arc<Life>, u32> {
+    use crate::task::users::windows_setup;
     let caller = current_process_pd().ok_or(6u32)?;
     // Whoever controls a process has its rights. From a sandbox only those
     // with the same limits or tighter ones can be opened.
     let limits = crate::task::scheduler::current_thread_credentials().2;
-    if !limits.is_none() && !crate::task::scheduler::thread_limits(pid)
+    // This is a right of the service, also while a thread of it acts for a caller.
+    let service = looks && crate::task::scheduler::thread_limits(crate::task::scheduler::current_tid())
+        .is_some_and(|own| windows_setup::unlimited(crate::task::scheduler::current_process_identity().0, own.process));
+    if !service && !limits.is_none() && !crate::task::scheduler::thread_limits(pid)
         .is_some_and(|target| limits.with(target.process) == target.process) {
         return Err(5);
     }
     let target = {
-        use crate::task::users::windows_setup;
         let table = WXE_PROCESSES.lock();
         let Some((_, uid)) = table.iter().find(|p| p.pd == caller).and_then(|p| p.identity) else {
             return Err(6);
         };
-        let any = uid == 0 || looks && windows_setup::unlimited(uid, limits);
+        let any = uid == 0 || service;
         // Like the default security of a Windows process: its own user and
         // the administrator may open it.
         table.iter().find_map(|p| {
@@ -1409,7 +1412,11 @@ pub(super) fn named_object(
         drop(names);
         return Err(8);
     }
-    names.push(NamedObject { uid, shared: kind != Kind::Section && space.shares(&name), name, state, policy });
+    // Memory only if its creator chose who may use it, and never a file: the
+    // other side may not be allowed to open that one. No view can run code.
+    let memory = matches!(&object, Object::Section(section, _) if section.page_backed());
+    let shared = space.shares(&name) && (kind != Kind::Section || memory && policy.chosen());
+    names.push(NamedObject { uid, shared, name, state, policy });
     Ok((object, false))
 }
 

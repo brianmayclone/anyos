@@ -166,7 +166,8 @@ pub(super) fn authenticated(uid: u16) -> bool {
 /// together, so they share the names that are global in Windows: an installer
 /// and its service find each other. Sandboxes of both and threads that act for
 /// a user do not take part. The access list of an object still decides. Shared
-/// memory stays apart: with it one could change the data of the other's program.
+/// memory without a list stays apart: with it one could change the data of a
+/// program that does not expect it.
 #[derive(Clone, Copy)]
 pub(super) struct Names {
     pub(super) uid: u16,
@@ -629,6 +630,11 @@ impl Policy {
     /// Whether there is an access list and not only the default.
     pub(super) fn explicit(&self) -> bool {
         self.rules.is_some()
+    }
+
+    /// The same, or the creator said that there are no limits at all.
+    pub(super) fn chosen(&self) -> bool {
+        self.explicit() || self.acl.is_some()
     }
 
     // A synchronized object uses the caller's own desktop token. RPC ports

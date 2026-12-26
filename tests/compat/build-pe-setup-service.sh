@@ -17,8 +17,8 @@ for bits in 32 64; do
     make_import kernel32 GetLastError@0 ExitProcess@4 Sleep@4 CreateFileW@28 WriteFile@20 \
         CloseHandle@4 CopyFileW@12 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 GetModuleFileNameW@12 \
         GetCommandLineW@0 WTSGetActiveConsoleSessionId@0 SetEnvironmentVariableW@8 GetEnvironmentVariableW@12 GetCurrentDirectoryW@8 TerminateProcess@8 GetExitCodeProcess@8 \
-        OpenProcess@12 OpenThread@12 GetCurrentProcessId@0 DuplicateHandle@28 ReadProcessMemory@20 VirtualQueryEx@16 SetEvent@4 CreateThread@24 GetExitCodeThread@8 CreateMutexW@12 OpenMutexW@12 CreateEventW@16 OpenEventW@12 WaitForSingleObject@8 CreateFileMappingW@24 \
-        OpenFileMappingW@12 CreateNamedPipeW@32 ConnectNamedPipe@8
+        OpenProcess@12 OpenThread@12 GetCurrentProcessId@0 DuplicateHandle@28 ReadProcessMemory@20 VirtualProtect@16 VirtualQueryEx@16 SetEvent@4 CreateThread@24 GetExitCodeThread@8 CreateMutexW@12 OpenMutexW@12 CreateEventW@16 OpenEventW@12 WaitForSingleObject@8 CreateFileMappingW@24 \
+        OpenFileMappingW@12 MapViewOfFile@20 CreateNamedPipeW@32 ConnectNamedPipe@8
     make_import advapi32 OpenSCManagerW@12 CreateServiceW@52 OpenServiceW@12 DeleteService@4 \
         StartServiceCtrlDispatcherW@4 RegisterServiceCtrlHandlerExW@12 SetServiceStatus@8 \
         RegCreateKeyExW@36 RegSetValueExW@24 RegCloseKey@4 AllocateAndInitializeSid@44 CheckTokenMembership@12 RegDeleteKeyW@8 \
@@ -28,7 +28,7 @@ for bits in 32 64; do
     make_import wtsapi32 WTSQueryUserToken@8
     make_import rpcrt4 RpcServerUseProtseqEpW@16 RpcServerListen@12 RpcBindingFromStringBindingW@8 \
         RpcBindingFree@4 RpcMgmtIsServerListening@4 \
-        RpcServerRegisterIf@12 RpcBindingSetAuthInfoW@24 RpcImpersonateClient@4 RpcRevertToSelf@0 I_RpcSendReceive@4 \
+        RpcServerRegisterIf@12 RpcBindingInqAuthClientW@24 RpcBindingSetAuthInfoW@24 RpcImpersonateClient@4 RpcRevertToSelf@0 I_RpcSendReceive@4 \
         I_RpcGetBuffer@4 I_RpcFreeBuffer@4
     clang --target="$target"-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_setup_service.c" -o "$tmp/build.obj"

@@ -30,9 +30,12 @@ static void sid_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 extern int wxe_rpc_thread_identity(u32 *out);
 extern u32 wxe_rpc_thread_level(void);
 extern void wxe_rpc_revert(void);
+extern u32 wxe_rpc_call_number(void);
 // TEB.IsImpersonating holds the impersonation level of this thread, or 0,
-// and above it the session of the token.
+// and above it the session of the token. NAMES_ROOT: the kernel only told a
+// service that root called, and the thread still has the account of the service.
 enum { SESSION_SHIFT = 2 };
+#define NAMES_ROOT 0x80000000u
 static volatile u32 *thread_level(void) {
 #ifdef _M_IX86
     return (volatile u32 *)(teb() + 0xf9c);
@@ -41,6 +44,10 @@ static volatile u32 *thread_level(void) {
     __asm__("movq %%gs:0x30, %0" : "=r"(block));
     return (volatile u32 *)(block + 0x179c);
 #endif
+}
+int wxe_thread_names_root(void) { return !!(*thread_level() & NAMES_ROOT); }
+void wxe_thread_forget_root(void) {
+    if (wxe_thread_names_root()) *thread_level() = 0;
 }
 static u32 own_session(void);
 extern int wxe_process_owner(uintptr_t, u32 *);

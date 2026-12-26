@@ -285,7 +285,9 @@ An installation that root starts and its service have different accounts, 0 and
 
 - Mutexes, events, semaphores and jobs with a name that starts with `Global\`
   are common to both, and so are named pipes. Names without that prefix are
-  not, and shared memory never is.
+  not. Shared memory is only if its creator chose who may use it, with an
+  access list or with one that names no limits. Memory of a file never is, and
+  no view of such memory can run code.
 - The access list decides. The other side counts as an administrator, not as the
   owner. Without a list administrators have access.
 - A sandbox of either account, a thread that acts for a user and all other
@@ -303,6 +305,14 @@ An installation that root starts and its service have different accounts, 0 and
   then belongs to the account of installations. Files closed before this version
   move to it once, at the first start. `wxe repair` lets the next start do it
   again.
+- While the service answers a call, a thread of a 64-bit service may also take the
+  token of the program that called (`SetThreadToken`, `ImpersonateLoggedOnUser`).
+  It then has the rights of that call, for root only the name: if a sandbox
+  called, the token of another program of its user gives no more. At the end of
+  the call the thread loses them, also if it is another one than the one that
+  answers. Without a call of that user it is refused, and also if several calls
+  with different limits are open and the thread answers none of them. No program
+  can be started with such a token.
 - `ImpersonateNamedPipeClient` fails for a client that is root.
 
 So a service of an approved installation can reach signals and pipes of Windows
