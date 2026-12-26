@@ -146,6 +146,10 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Das Werk im Nebel | Die Ruine der Gesellschaft: Schutzanzug, Zähler, Tagebücher | 0.7 h | 3.0 h |
 | Entscheidung 6 | Die Wahrheit über die Gleise: allen sagen, nur dem Rat, niemandem | 1.9 h | 1.5 h |
 
+Ziel der Nordbahn ist ein Dorf an der nächsten Bahnlinie, rund 6 km nördlich von Eikdal
+(`Lines::north`). Neue Kampagnen suchen ein Land, in dem es höchstens 1,5 km seitlich liegt.
+Ältere Welten behalten ihr Land, dort kann der Weg länger sein.
+
 ### Kapitel 6: Der glühende Stein (22 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |

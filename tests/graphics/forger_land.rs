@@ -367,3 +367,22 @@ fn every_story_land_can_be_joined() {
         }
     });
 }
+
+/// The line to the north needs somewhere to go, and not too far away.
+#[test]
+fn every_story_has_a_village_in_the_north() {
+    let begin = std::time::Instant::now();
+    for ask in 0..100 {
+        let of = land::for_story(ask * 977);
+        let lines = land::Lines::new(of);
+        let (home, north) = (lines.home().unwrap(), lines.north().unwrap());
+        let (east, up) = ((north.pos[0] - home[0]).abs(), home[2] - north.pos[2]);
+        assert!((4500..7500).contains(&up) && east < 1600, "{ask}: {east} {up}");
+    }
+    println!("choosing takes {:?}", begin.elapsed() / 100);
+    // Worlds from before this was asked for have one as well, only farther.
+    for seed in 0..300 {
+        assert!(land::Lines::new(land::Origin { seed, land: land::STORY }).north().is_some(), "{seed}");
+    }
+    assert!(land::Lines::new(land::Origin { seed: 42, land: land::NEWEST }).north().is_none());
+}

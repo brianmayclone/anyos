@@ -443,6 +443,14 @@ impl Lines {
         self::stop(self.of, 0, stop).village.map(|v| v.pos)
     }
 
+    /// Where the line to the north ends: the stop of the next line whose
+    /// village is closest to the first one. None in lands without a story.
+    pub fn north(&self) -> Option<Stop> {
+        let home = first(self.of).filter(|_| self.of.land == STORY)?.pos;
+        let far = |s: &Stop| (s.pos[0] - home[0]).abs() + (s.pos[2] - home[2]).abs();
+        (-NEAR..=NEAR).map(|k| stop(self.of, -1, k)).filter(|s| s.village.is_some()).min_by_key(far)
+    }
+
     /// The same for rails: they count once they lead to the platform.
     pub fn at_platform(&self, c: [i32; 3]) -> Option<i32> {
         let k = self.at_stop(c)?;
