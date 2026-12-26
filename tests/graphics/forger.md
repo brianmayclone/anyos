@@ -488,6 +488,8 @@ draw it on graphics cards:
 - `--fishing --dive --hour=11`: shafts of light below the surface, the view sways.
 - `--blaze --hour=10`: air over flames bends what is behind it.
 
+`shader_jit` runs 3000 random programs with nested branches through the compiler for the processor and through the interpreter. Both have to leave the same values.
+
 `shader_execution` checks that `dot`, `length` and `normalize` of two components never
 read the rest of a register. One undefined component had made whole pictures black.
 

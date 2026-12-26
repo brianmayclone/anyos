@@ -30,6 +30,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 use super::ir::{Program, Inst};
 use crate::compiler::backend_sw::TexSampleFn;
+use crate::rasterizer::math::PI;
 
 /// JIT-compiled shader code buffer.
 ///
@@ -103,11 +104,69 @@ const CTX_DISCARDED: i32 = 72;
 /// Emit bytes to the code buffer.
 struct Emitter {
     code: Vec<u8>,
+    /// Shader registers whose value is also in XMM8 to XMM15, by their offset
+    /// in the register file. Memory always holds the same.
+    kept: [Option<i32>; KEPT],
+    /// When each of them was used last.
+    used: [u32; KEPT],
+    clock: u32,
+    /// Constants, which follow the code, and where the code refers to them.
+    pool: Vec<[u32; 4]>,
+    refs: Vec<(usize, usize)>,
 }
+
+/// Processor registers that keep values, from XMM8 on.
+const KEPT: usize = 8;
 
 impl Emitter {
     fn new() -> Self {
-        Self { code: Vec::with_capacity(4096) }
+        Self { code: Vec::with_capacity(4096), kept: [None; KEPT], used: [0; KEPT], clock: 0, pool: Vec::new(), refs: Vec::new() }
+    }
+
+    /// The processor register with this shader register.
+    fn holds(&mut self, off: i32) -> Option<u8> {
+        let slot = self.kept.iter().position(|k| *k == Some(off))?;
+        self.clock += 1;
+        self.used[slot] = self.clock;
+        Some(XMM8 + slot as u8)
+    }
+
+    /// Keep what `xmm` has for a shader register, in place of the one that
+    /// was not needed for the longest time.
+    fn keep(&mut self, off: i32, xmm: u8) {
+        let slot = match self.holds(off) {
+            Some(reg) => (reg - XMM8) as usize,
+            None => (0..KEPT).min_by_key(|&i| (self.kept[i].is_some(), self.used[i])).unwrap_or(0),
+        };
+        self.clock += 1;
+        self.used[slot] = self.clock;
+        self.kept[slot] = Some(off);
+        self.movaps_rr(XMM8 + slot as u8, xmm);
+    }
+
+    /// Where two ways of the program meet, only what both kept is certain.
+    fn meet(&mut self, other: &[Option<i32>; KEPT]) {
+        for (mine, other) in self.kept.iter_mut().zip(other) {
+            if mine != other {
+                *mine = None;
+            }
+        }
+    }
+
+    /// Put the constants behind the code.
+    fn finish(mut self) -> Option<Vec<u8>> {
+        let start = self.code.len();
+        for value in &self.pool {
+            for lane in value {
+                self.code.extend_from_slice(&lane.to_le_bytes());
+            }
+        }
+        for (at, index) in self.refs {
+            // Relative to the end of the instruction, which this ends.
+            let delta = i32::try_from(start + index * 16 - (at + 4)).ok()?;
+            self.code[at..at + 4].copy_from_slice(&delta.to_le_bytes());
+        }
+        Some(self.code)
     }
 
     #[inline(always)]
@@ -206,6 +265,12 @@ impl Emitter {
 
     /// `movups xmm, [base + disp32]` — load 128 bits unaligned.
     fn movups_load(&mut self, xmm: u8, base: u8, disp: i32) {
+        if base == RBX {
+            if let Some(reg) = self.holds(disp) {
+                self.movaps_rr(xmm, reg);
+                return;
+            }
+        }
         // REX if extended registers
         if xmm >= 8 || base >= 8 {
             self.rex(false, xmm >= 8, false, base >= 8);
@@ -214,6 +279,9 @@ impl Emitter {
         self.emit(0x10);
         self.modrm_disp32(xmm & 7, base & 7);
         self.emit_i32(disp);
+        if base == RBX {
+            self.keep(disp, xmm);
+        }
     }
 
     /// `movups [base + disp32], xmm` — store 128 bits unaligned.
@@ -225,10 +293,24 @@ impl Emitter {
         self.emit(0x11);
         self.modrm_disp32(xmm & 7, base & 7);
         self.emit_i32(disp);
+        if base == RBX {
+            self.keep(disp, xmm);
+        }
     }
 
-    /// `movss xmm, [base + disp32]` — load 32-bit float.
+    /// `movss xmm, [base + disp32]` — load 32-bit float. The other lanes may
+    /// hold anything.
     fn movss_load(&mut self, xmm: u8, base: u8, disp: i32) {
+        if base == RBX {
+            if let Some(reg) = self.holds(disp & !15) {
+                self.movaps_rr(xmm, reg);
+                let lane = (disp >> 2 & 3) as u8;
+                if lane != 0 {
+                    self.shufps(xmm, xmm, lane * 0x55);
+                }
+                return;
+            }
+        }
         self.emit(0xF3); // prefix
         if xmm >= 8 || base >= 8 {
             self.rex(false, xmm >= 8, false, base >= 8);
@@ -241,6 +323,7 @@ impl Emitter {
 
     /// `movss [base + disp32], xmm` — store 32-bit float.
     fn movss_store(&mut self, base: u8, disp: i32, xmm: u8) {
+        debug_assert!(base != RBX, "shader registers are written as a whole");
         self.emit(0xF3);
         if xmm >= 8 || base >= 8 {
             self.rex(false, xmm >= 8, false, base >= 8);
@@ -409,6 +492,14 @@ impl Emitter {
         self.emit(mode);
     }
 
+    /// SSE4.1 `blendps xmm_dst, xmm_src, imm8`: the lanes in `mask` from `src`.
+    fn blendps(&mut self, dst: u8, src: u8, mask: u8) {
+        self.emit(0x66);
+        self.emit_bytes(&[0x0F, 0x3A, 0x0C]);
+        self.modrm_reg(dst, src);
+        self.emit(mask);
+    }
+
     // ── ModR/M encoding ──────────────────────────────────────────────
 
     /// ModR/M byte: mod=11 (register-register), reg, r/m.
@@ -433,6 +524,8 @@ impl Emitter {
 
     /// `call reg64` — indirect call through register.
     fn call_r64(&mut self, reg: u8) {
+        // The function may use all of them itself.
+        self.kept = [None; KEPT];
         if reg >= 8 { self.emit(0x41); }
         self.emit(0xFF);
         self.emit(0xD0 + (reg & 7));
@@ -443,13 +536,6 @@ impl Emitter {
         if dst >= 8 { self.emit(0x41); }
         self.emit(0xB8 + (dst & 7));
         self.code.extend_from_slice(&imm.to_le_bytes());
-    }
-
-    /// Emit 4 floats as 16 bytes at the current position (constant pool entry).
-    fn emit_f32x4(&mut self, v: [f32; 4]) {
-        for f in &v {
-            self.code.extend_from_slice(&f.to_le_bytes());
-        }
     }
 
     /// `sub rsp, imm8` — allocate stack space.
@@ -515,6 +601,7 @@ const XMM4: u8 = 4;
 const XMM5: u8 = 5;
 const XMM6: u8 = 6;
 const XMM7: u8 = 7;
+const XMM8: u8 = 8;
 
 /// Byte offset of a shader virtual register in the register file.
 #[inline(always)]
@@ -529,16 +616,6 @@ fn reg_off(r: u32) -> i32 {
 /// Takes base and exponent as f32, returns result in XMM0 (scalar).
 extern "C" fn jit_pow(base: f32, exp: f32) -> f32 {
     crate::rasterizer::math::pow(base, exp)
-}
-
-/// C-ABI wrapper for `math::sin`.
-extern "C" fn jit_sin(x: f32) -> f32 {
-    crate::rasterizer::math::sin(x)
-}
-
-/// C-ABI wrapper for `math::cos`.
-extern "C" fn jit_cos(x: f32) -> f32 {
-    crate::rasterizer::math::cos(x)
 }
 
 /// C-ABI wrapper for `math::floor`.
@@ -609,13 +686,14 @@ pub fn compile_jit(program: &Program) -> Option<JitCode> {
     }
 
     let mut guards = program.guards.iter().peekable();
-    let mut pending = Vec::<(usize, usize)>::new();
+    let mut pending = Vec::<(usize, usize, [Option<i32>; KEPT])>::new();
     for pc in 0..=program.instructions.len() {
-        while let Some(&(end, patch)) = pending.last() {
+        while let Some(&(end, patch, before)) = pending.last() {
             if end != pc { break; }
             pending.pop();
             let delta = i32::try_from(e.code.len().checked_sub(patch + 4)?).ok()?;
             e.code[patch..patch + 4].copy_from_slice(&delta.to_le_bytes());
+            e.meet(&before);
         }
         while let Some(guard) = guards.next_if(|g| g.start == pc) {
             if guard.end == pc { continue; }
@@ -625,7 +703,7 @@ pub fn compile_jit(program: &Program) -> Option<JitCode> {
             e.emit_i32(reg_off(guard.condition));
             e.emit_i32(0x7fff_ffff);
             e.emit2(0x0f, 0x84); // jz end, displacement resolved at block exit
-            pending.push((guard.end, e.code.len()));
+            pending.push((guard.end, e.code.len(), e.kept));
             e.emit_i32(0);
         }
         if let Some(inst) = program.instructions.get(pc) {
@@ -644,7 +722,7 @@ pub fn compile_jit(program: &Program) -> Option<JitCode> {
     e.pop_r64(RBP);
     e.ret();
 
-    Some(JitCode { code: e.code })
+    Some(JitCode { code: e.finish()? })
 }
 
 /// Emit native x86_64 code for a single IR instruction.
@@ -853,10 +931,10 @@ fn emit_instruction(e: &mut Emitter, inst: &Inst, const_regs: &[Option<[f32; 4]>
             }
         }
         Inst::Sin(dst, src) => {
-            emit_per_component_unop(e, *dst, *src, jit_sin as usize);
+            emit_sine(e, *dst, *src, 0.0);
         }
         Inst::Cos(dst, src) => {
-            emit_per_component_unop(e, *dst, *src, jit_cos as usize);
+            emit_sine(e, *dst, *src, PI * 0.5);
         }
         Inst::Floor(dst, src) => {
             // SSE4.1 roundps is faster than calling a C helper
@@ -1017,32 +1095,26 @@ fn emit_binop(e: &mut Emitter, dst: u32, a: u32, b: u32, op: fn(&mut Emitter)) {
     e.movups_store(RBX, reg_off(dst), XMM0);
 }
 
-/// Load a constant [f32; 4] into an XMM register.
-///
-/// Emits the constant inline using a `jmp` over the data, then loads via
-/// RIP-relative addressing. Simple and avoids a separate constant pool.
+/// Load a constant [f32; 4] into an XMM register, from behind the code.
 fn emit_load_const_xmm(e: &mut Emitter, xmm: u8, val: [f32; 4]) {
-    // jmp +16 (skip the 16-byte constant)
-    e.emit(0xEB);
-    e.emit(16);
-    let data_pos = e.pos();
-    e.emit_f32x4(val);
-    // Now load from the constant address.
-    // We know the constant is at code[data_pos]. Use RIP-relative:
+    let bits = val.map(f32::to_bits);
+    if bits == [0; 4] {
+        e.xorps(xmm, xmm);
+        return;
+    }
+    let index = e.pool.iter().position(|v| *v == bits).unwrap_or_else(|| {
+        e.pool.push(bits);
+        e.pool.len() - 1
+    });
     // movups xmm, [rip + disp32]
-    // The disp32 is relative to the END of this instruction (7 bytes for movups rip-rel).
-    // Current pos = data_pos + 16. The movups instruction is:
-    //   [REX?] 0F 10 modrm disp32  (5 or 6 bytes for xmm0-7, 6 or 7 for xmm8-15)
-    let inst_start = e.pos();
     if xmm >= 8 {
         e.rex(false, true, false, false);
     }
     e.emit(0x0F);
     e.emit(0x10);
     e.emit(0x05 | ((xmm & 7) << 3)); // ModRM: mod=00, reg=xmm, r/m=101 (RIP-relative)
-    let inst_end = e.pos() + 4; // 4 bytes for disp32
-    let disp = data_pos as i32 - inst_end as i32;
-    e.emit_i32(disp);
+    e.refs.push((e.code.len(), index));
+    e.emit_i32(0);
 }
 
 /// Emit LoadConst: store 4 floats into a virtual register.
@@ -1192,30 +1264,34 @@ fn emit_pow_int(e: &mut Emitter, dst: u32, base: u32, n: u32) {
     e.movups_store(RBX, reg_off(dst), XMM1);
 }
 
-/// Emit per-component unary function call (sin, cos, etc.).
-///
-/// Calls a C-ABI helper for each of the 4 components. Uses the stack to
-/// accumulate results without clobbering callee-saved registers.
-fn emit_per_component_unop(e: &mut Emitter, dst: u32, src: u32, func: usize) {
-    // Save callee-saved regs that the called function may clobber: none needed
-    // (our callee-saved RBX, R12-R15, RBP are safe across calls).
-    // But we need 16 bytes of stack for the result accumulator.
-    e.sub_rsp_imm8(32); // 16 for result + 16 for alignment
-
-    for comp in 0..4u32 {
-        // Load component into xmm0 (first float arg)
-        e.movss_load(XMM0, RBX, reg_off(src) + comp as i32 * 4);
-        // Call helper: float result in xmm0
-        e.mov_r64_imm64(RAX, func as u64);
-        e.call_r64(RAX);
-        // Store result component to stack
-        e.movss_store(RSP, comp as i32 * 4, XMM0);
+/// The sine of `src + ahead` in all lanes. The same steps in the same order
+/// as `math::sin`, so both give the same bits.
+fn emit_sine(e: &mut Emitter, dst: u32, src: u32, ahead: f32) {
+    let load = |e: &mut Emitter, xmm, v: f32| emit_load_const_xmm(e, xmm, [v; 4]);
+    e.movups_load(XMM0, RBX, reg_off(src));
+    if ahead != 0.0 {
+        load(e, XMM1, ahead);
+        e.addps(XMM0, XMM1);
     }
-
-    // Load accumulated result and store to dst register
-    e.movups_load(XMM0, RSP, 0);
+    load(e, XMM1, 1.0 / (2.0 * PI));
+    e.mulps(XMM0, XMM1);
+    load(e, XMM1, 0.5);
+    e.addps(XMM1, XMM0);
+    e.roundps(XMM1, XMM1, 0x09);
+    e.subps(XMM0, XMM1);
+    load(e, XMM1, 2.0 * PI);
+    e.mulps(XMM0, XMM1); // t
+    e.movaps_rr(XMM1, XMM0);
+    e.mulps(XMM1, XMM0); // t^2
+    e.movaps_rr(XMM2, XMM1);
+    e.mulps(XMM2, XMM0); // t^3
+    for (k, share) in [1.0 / 6.0, 1.0 / 120.0, 1.0 / 5040.0].into_iter().enumerate() {
+        load(e, XMM3, share);
+        e.mulps(XMM3, XMM2);
+        if k % 2 == 0 { e.subps(XMM0, XMM3) } else { e.addps(XMM0, XMM3) }
+        e.mulps(XMM2, XMM1);
+    }
     e.movups_store(RBX, reg_off(dst), XMM0);
-    e.add_rsp_imm8(32);
 }
 
 /// Emit per-component binary function call (pow).
@@ -1363,20 +1439,11 @@ fn emit_swizzle(e: &mut Emitter, dst: u32, src: u32, indices: &[u8; 4], count: u
         let imm = indices[0] | (indices[1] << 2) | (indices[2] << 4) | (indices[3] << 6);
         e.shufps(XMM0, XMM0, imm);
     } else {
-        // General case: store to stack, reload components
-        e.sub_rsp_imm8(32);
-        e.movups_store(RSP, 0, XMM0);
-        for i in 0..(count as u32) {
-            e.movss_load(XMM1, RSP, indices[i as usize] as i32 * 4);
-            e.movss_store(RSP, 16 + i as i32 * 4, XMM1);
-        }
-        // Zero remaining
-        for i in (count as u32)..4 {
-            e.xorps(XMM1, XMM1);
-            e.movss_store(RSP, 16 + i as i32 * 4, XMM1);
-        }
-        e.movups_load(XMM0, RSP, 16);
-        e.add_rsp_imm8(32);
+        // The lanes behind the last one are zero.
+        let imm = (0..count as usize).fold(0, |imm, i| imm | (indices[i] & 3) << (2 * i));
+        e.shufps(XMM0, XMM0, imm);
+        e.xorps(XMM1, XMM1);
+        e.blendps(XMM0, XMM1, 0x0F << count & 0x0F);
     }
 
     e.movups_store(RBX, reg_off(dst), XMM0);
@@ -1395,21 +1462,6 @@ fn emit_writemask(e: &mut Emitter, dst: u32, src: u32, mask: u8) {
     e.movups_load(XMM0, RBX, reg_off(dst)); // existing dst
     e.movups_load(XMM1, RBX, reg_off(src)); // new src
 
-    // Build blend mask constant
-    let m = [
-        if mask & 1 != 0 { 0xFFFFFFFFu32 } else { 0 },
-        if mask & 2 != 0 { 0xFFFFFFFF } else { 0 },
-        if mask & 4 != 0 { 0xFFFFFFFF } else { 0 },
-        if mask & 8 != 0 { 0xFFFFFFFF } else { 0 },
-    ];
-    emit_load_const_xmm(e, XMM2, [
-        f32::from_bits(m[0]), f32::from_bits(m[1]),
-        f32::from_bits(m[2]), f32::from_bits(m[3]),
-    ]);
-
-    // result = (src & mask) | (dst & ~mask)
-    e.andps(XMM1, XMM2);     // src & mask
-    e.andnps(XMM2, XMM0);    // ~mask & dst
-    e.orps(XMM1, XMM2);      // combine
-    e.movups_store(RBX, reg_off(dst), XMM1);
+    e.blendps(XMM0, XMM1, mask & 0x0F);
+    e.movups_store(RBX, reg_off(dst), XMM0);
 }
