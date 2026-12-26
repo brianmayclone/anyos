@@ -19,12 +19,15 @@ uint64_t wxe_ndr_invoke(void *target, const uint64_t *words, u32 count); // prox
 extern const uint8_t wxe_typelib_thunks[];                              // for slot 3, then every 16 bytes
 u32 type_info_of_interface(const TypeGuid *iid, TypeInfoFile **out);    // typelib_register.c
 
-typedef enum { NONE, PLAIN, TEXT, VALUE, OBJECT, ARRAY } Kind; // PLAIN: bytes without pointers
+typedef enum { NONE, PLAIN, TEXT, VALUE, OBJECT, ARRAY, RECORD } Kind; // PLAIN: bytes without pointers
+typedef struct Record Record;
 typedef struct {
     uint8_t kind, pointer, flags, real; // real: a floating-point number
     u16 bytes, element;                 // element: the VARIANT type inside an array
     TypeGuid iid;
+    Record *record; // of a structure with texts, objects or arrays; the item owns it
 } Item;
+struct Record { u32 count; struct { Item item; u32 at; } fields[]; };
 typedef struct { u32 error, count; Item *items; Item result; } Method;
 typedef struct Shape {
     struct Shape *next;
@@ -52,23 +55,44 @@ static u32 plain_width(u16 vt) {
     return 0;
 }
 static u32 item_of(TypeInfoFile *i, const TypeDesc *t, Item *out, int depth);
-// A structure can be copied when nothing in it points anywhere.
+static void item_free(Item *t) {
+    for (u32 n = 0; t->record && n < t->record->count; ++n) item_free(&t->record->fields[n].item);
+    free(t->record);
+    t->record = NULL;
+}
+// A structure is copied as it is when nothing in it points anywhere.
+// Otherwise its fields travel one by one.
 static u32 record_of(TypeInfoFile *type, u32 size, u32 vars, Item *out, int depth) {
-    for (u32 n = 0; n < vars; ++n) {
+    if (!size || size > MAX_RECORD || vars > MAX_RECORD) return TL_NOT_IMPLEMENTED;
+    Record *all = malloc(sizeof *all + vars * sizeof *all->fields);
+    if (!all) return TL_NO_MEMORY;
+    __builtin_memset(all, 0, sizeof *all + vars * sizeof *all->fields);
+    *out = (Item){.kind = PLAIN, .bytes = (u16)size, .record = all};
+    u32 hr = 0;
+    int plain = 1;
+    for (u32 n = 0; n < vars && !hr; ++n) {
         VarDesc *v;
-        u32 hr = ((u32 (*)(void *, u32, VarDesc **))type->vt[6])(type, n, &v);
-        if (hr) return hr;
-        Item part = {0};
+        hr = ((u32 (*)(void *, u32, VarDesc **))type->vt[6])(type, n, &v);
+        if (hr) break;
+        Item *part = &all->fields[n].item;
         const TypeDesc *t = &v->type.type;
-        for (int k = 0; t->vt == VT_CARRAY && k < 4; ++k) t = &t->array->element;
-        hr = item_of(type, t, &part, depth + 1);
-        if (!hr && (part.kind != PLAIN || part.pointer)) hr = TL_NOT_IMPLEMENTED;
+        u32 many = 1;
+        for (int k = 0; t->vt == VT_CARRAY && k < 4; ++k) {
+            for (u32 d = 0; d < t->array->dims && many <= MAX_RECORD; ++d) many *= t->array->bounds[d].count;
+            t = &t->array->element;
+        }
+        hr = item_of(type, t, part, depth + 1);
+        ++all->count;
+        all->fields[n].at = v->offset;
+        if (!hr && (part->pointer || (part->kind != PLAIN && t != &v->type.type))) hr = TL_NOT_IMPLEMENTED;
+        if (part->kind != PLAIN) plain = 0;
+        else part->bytes = many * part->bytes <= size ? (u16)(many * part->bytes) : 0;
+        if (!hr && (!part->bytes || v->offset > size - part->bytes)) hr = TL_BAD_DATA;
         ((void (*)(void *, VarDesc *))type->vt[21])(type, v);
-        if (hr) return hr;
     }
-    if (!size || size > MAX_RECORD) return TL_NOT_IMPLEMENTED;
-    *out = (Item){.kind = PLAIN, .bytes = (u16)size};
-    return 0;
+    if (hr || plain) item_free(out);
+    else out->kind = RECORD;
+    return hr;
 }
 static u32 item_of(TypeInfoFile *i, const TypeDesc *t, Item *out, int depth) {
     *out = (Item){0};
@@ -88,7 +112,9 @@ static u32 item_of(TypeInfoFile *i, const TypeDesc *t, Item *out, int depth) {
         u16 vt = t->type->vt;
         if (element.kind == OBJECT) vt = same(&element.iid, &id_dispatch) ? VT_DISPATCH : VT_UNKNOWN;
         else if (vt == VT_USERDEFINED) vt = element.kind == PLAIN && element.bytes == 4 ? VT_I4 : 0;
-        if (!vt || element.pointer == 1) return TL_NOT_IMPLEMENTED;
+        const int refused = !vt || element.pointer == 1;
+        item_free(&element);
+        if (refused) return TL_NOT_IMPLEMENTED;
         *out = (Item){.kind = ARRAY, .bytes = 8, .element = vt};
         return 0;
     }
@@ -123,6 +149,7 @@ static u32 read_method(TypeInfoFile *i, const FuncDesc *d, Method *m) {
     if (d->count < 0 || d->count > MOST) return TL_NOT_IMPLEMENTED;
     m->items = malloc(((u32)d->count + 1) * sizeof *m->items);
     if (!m->items) return TL_NO_MEMORY;
+    __builtin_memset(m->items, 0, ((u32)d->count + 1) * sizeof *m->items);
     m->count = (u32)d->count;
     for (int n = 0; n < d->count; ++n) {
         u32 hr = item_of(i, &d->params[n].type, &m->items[n], 0);
@@ -267,6 +294,10 @@ static void put_item(ProxyStream *s, const Item *t, const void *at) {
     case VALUE: wxe_dispatch_put_value(s, (Variant *)(uintptr_t)at); break;
     case OBJECT: put_object(s, *(void *const *)at, &t->iid); break;
     case ARRAY: put_array(s, *(SafeArray *const *)at, t->element); break;
+    case RECORD:
+        for (u32 n = 0; n < t->record->count; ++n)
+            put_item(s, &t->record->fields[n].item, (const uint8_t *)at + t->record->fields[n].at);
+        break;
     }
 }
 static void get_item(ProxyStream *s, const Item *t, void *at) { // into empty memory
@@ -276,9 +307,18 @@ static void get_item(ProxyStream *s, const Item *t, void *at) { // into empty me
     case VALUE: wxe_dispatch_get_value(s, at); break;
     case OBJECT: *(void **)at = get_object(s); break;
     case ARRAY: *(SafeArray **)at = get_array(s, t->element); break;
+    case RECORD:
+        for (u32 n = 0; n < t->record->count; ++n)
+            get_item(s, &t->record->fields[n].item, (uint8_t *)at + t->record->fields[n].at);
+        break;
     }
 }
 static void drop_item(const Item *t, void *at) {
+    if (t->kind == RECORD) {
+        for (u32 n = 0; n < t->record->count; ++n)
+            drop_item(&t->record->fields[n].item, (uint8_t *)at + t->record->fields[n].at);
+        return;
+    }
     void *p = t->kind == PLAIN || t->kind == VALUE ? NULL : *(void **)at;
     if (t->kind == VALUE) VariantClear(at);
     else if (t->kind == TEXT) SysFreeString(p);
@@ -391,7 +431,10 @@ static u32 serve(void *server, void *channel, void *message, const void *iid) {
 
 // ---- Descriptions
 static void shape_free(Shape *s) {
-    for (u32 i = 0; i < SLOTS; ++i) free(s->methods[i].items);
+    for (u32 i = 0; i < SLOTS; ++i) {
+        for (u32 n = 0; s->methods[i].items && n < s->methods[i].count; ++n) item_free(&s->methods[i].items[n]);
+        free(s->methods[i].items);
+    }
     free(s);
 }
 static const Shape *shape_find(const void *iid) { // with the lock held
