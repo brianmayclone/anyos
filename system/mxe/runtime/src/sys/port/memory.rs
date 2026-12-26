@@ -47,6 +47,18 @@ unsafe fn file_of(at: usize, size: usize) -> Option<(Arc<OwnedFd>, u64)> {
     shared.insert(at, (size, file.clone(), 0));
     Some((file, 0))
 }
+/// For Metal, see shared.cpp: whether this memory belongs to a file that is
+/// mapped only once here. A surface is such memory.
+#[no_mangle]
+extern "C" fn mxe_memory_of_file(at: usize, size: u64) -> bool {
+    let shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((start, (length, file, offset))) = shared.range(..=at).next_back() else { return false };
+    if at + size as usize > start + length {
+        return false;
+    }
+    let from = offset + (at - start) as u64;
+    !shared.iter().any(|(other, m)| other != start && Arc::ptr_eq(&m.1, file) && m.2 < from + size && from < m.2 + m.0 as u64)
+}
 /// The program has given this memory back.
 pub fn forget_shared(at: usize, size: usize) {
     let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());

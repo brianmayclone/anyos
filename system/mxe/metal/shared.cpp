@@ -11,7 +11,9 @@ namespace metal {
 static std::mutex lock;
 static std::map<uintptr_t, Buffer *> shared;  // by the address in the program
 
-static bool exchange(void *place, void *theirs, uint64_t bytes) { return syscall(0x4159564eL, place, theirs, bytes, 0UL, 13UL, 0UL) == 1; }
+/// Whether the memory belongs to a file that is mapped nowhere else in this program. In sys/port/memory.rs.
+extern "C" bool mxe_memory_of_file(const void *at, uint64_t bytes);
+static bool exchange(void *place, void *theirs, uint64_t bytes) { return syscall(0x4159564eL, place, theirs, bytes | mxe_memory_of_file(theirs, bytes), 0UL, 13UL, 0UL) == 1; }
 
 /// Another buffer over a part of memory that is shared already.
 static Buffer *part(Buffer *whole, uint64_t offset, uint64_t bytes) {

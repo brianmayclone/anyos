@@ -41,7 +41,8 @@ const COMMANDS: u64 = 12;
 /// without a copy: a is the address that MEMORY gave, b the program's own
 /// memory, c the size. The pages of both change places, so the program brings
 /// the contents over before. The same call undoes it, which has to come before
-/// FREE. Only on a virtual card, instance is zero.
+/// FREE. Only on a virtual card, instance is zero. The lowest bit of c allows
+/// memory of a file that only this program has mapped.
 const EXCHANGE: u64 = 13;
 /// The answer to commands that are longer than `service::COMMANDS`.
 const TOO_LONG: u64 = 2;
@@ -112,7 +113,7 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
             vulkan_service::hide(a, service_fences::BOARD_BYTES) as u64
         }
         (FREE, 1..) if c == 0 && a != 0 && a % 4096 == 0 => free(instance, a, b),
-        (EXCHANGE, 0) if !in_service && c != 0 && c <= MEMORY_LIMIT => exchange(a, b, c) as u64,
+        (EXCHANGE, 0) if !in_service && c > 1 && c <= MEMORY_LIMIT + 1 => exchange(a, b, c & !1, c & 1 != 0) as u64,
         (CONTROL, 1..) if c == 0 && matches!(b, 16 | 24 | 140) => control(instance, a, b as usize),
         _ => 0,
     }
@@ -170,13 +171,13 @@ fn free(instance: u32, at: u64, resource: u64) -> u64 {
     service::free(instance, resource, at).is_some_and(|bytes| vulkan_service::hide(at, bytes)) as u64
 }
 
-fn exchange(at: u64, memory: u64, bytes: u64) -> bool {
+fn exchange(at: u64, memory: u64, bytes: u64, of_file: bool) -> bool {
     let Some((phys, size)) = gpu::with_renderer(|g| g.venus_place(at)).flatten() else { return false };
     // Brings pages in that were never used. Pages still shared with a parent are refused, see `exchange_window`.
     bytes <= size
         && helpers::is_user_range_writable(at, bytes)
         && helpers::is_user_range_writable(memory, bytes)
-        && crate::memory::virtual_mem::device_pages::exchange_window(at, memory, phys, bytes)
+        && crate::memory::virtual_mem::device_pages::exchange_window(at, memory, phys, bytes, of_file)
 }
 
 fn control(instance: u32, at: u64, bytes: usize) -> u64 {

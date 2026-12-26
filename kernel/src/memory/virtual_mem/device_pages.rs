@@ -62,8 +62,12 @@ pub(crate) fn take_window(at: u64, phys: u64, bytes: u64) -> (bool, Vec<(u64, u6
 /// from `phys` on, the other is private memory of the program. False, and
 /// nothing has changed, if the pages are of another kind. The frames stay with
 /// their entries, so that each is still given back as what it is.
+/// Shared memory takes part if nobody else has it. `of_file`: a file in memory
+/// may have it as well, which then keeps the old contents until the pages are
+/// back.
 /// Call without locks.
-pub(crate) fn exchange_window(at: u64, memory: u64, phys: u64, bytes: u64) -> bool {
+pub(crate) fn exchange_window(at: u64, memory: u64, phys: u64, bytes: u64, of_file: bool) -> bool {
+    let owners = 1 + of_file as u8;
     /// One page table at a time, others get the lock in between.
     const STEP: u64 = (FRAME_SIZE * ENTRIES_PER_TABLE) as u64;
     let inside = |start: u64| start != 0 && start.checked_add(bytes).is_some_and(|end| end <= 1 << 47);
@@ -71,7 +75,7 @@ pub(crate) fn exchange_window(at: u64, memory: u64, phys: u64, bytes: u64) -> bo
         return false;
     }
     let mut done = 0;
-    while done < bytes && exchange_some(at + done, memory + done, phys + done, STEP.min(bytes - done)) {
+    while done < bytes && exchange_some(at + done, memory + done, phys + done, STEP.min(bytes - done), owners) {
         done += STEP.min(bytes - done);
     }
     let all = done == bytes;
@@ -79,13 +83,13 @@ pub(crate) fn exchange_window(at: u64, memory: u64, phys: u64, bytes: u64) -> bo
         done -= STEP;
         // Fails only if the program changes its mappings at the same time.
         // Then the window is not found where it was, see `take_window`.
-        exchange_some(at + done, memory + done, phys + done, STEP);
+        exchange_some(at + done, memory + done, phys + done, STEP, owners);
     }
     flush_user_translations();
     all
 }
 
-fn exchange_some(a: u64, b: u64, phys: u64, bytes: u64) -> bool {
+fn exchange_some(a: u64, b: u64, phys: u64, bytes: u64, owners: u8) -> bool {
     const PRIVATE: u64 = PAGE_PRESENT | PAGE_USER | PAGE_WRITABLE;
     const OTHER: u64 = PAGE_HUGE | PTE_BORROWED | PTE_PRIVATE_DEVICE | PTE_COW | PTE_FILE_COW | PTE_COW_SETTLING
         | PTE_GUEST_RAM | PTE_USER_NONE;
@@ -93,8 +97,7 @@ fn exchange_some(a: u64, b: u64, phys: u64, bytes: u64) -> bool {
         pte & (PAGE_PRESENT | PTE_PRIVATE_DEVICE) == PAGE_PRESENT | PTE_PRIVATE_DEVICE && pte & ADDR_MASK == phys + offset
     };
     let private = |pte: u64| pte & (PRIVATE | OTHER) == PRIVATE;
-    // Shared memory that nobody else has is as good as private memory.
-    let alone = |pte: u64| pte & PTE_SHARED == 0 || cow_slot(pte & ADDR_MASK).is_none_or(|n| n.load(Ordering::Acquire) <= 1);
+    let alone = |pte: u64| pte & PTE_SHARED == 0 || cow_slot(pte & ADDR_MASK).is_none_or(|n| n.load(Ordering::Acquire) <= owners);
     let entry = |address: u64| match user_walk(VirtAddr::new(address)) {
         Some((pte, 12, (_, Some(slot)))) => Some((pte, slot)),
         _ => None,
