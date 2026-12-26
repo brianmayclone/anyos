@@ -120,6 +120,7 @@ pub fn build() {
     let mut jobs = super::compile_jobs::Jobs::new();
     for unit in [
         "runtime",
+        "memory_blocks",
         "exception",
         "dll_directory32",
         "event_trace32",
@@ -392,6 +393,7 @@ pub fn build() {
                 "/timestamp:0",
                 "profile32.res",
                 "runtime32.obj",
+                "memory_blocks32.obj",
                 "dll_directory3232.obj",
                 "event_trace3232.obj",
                 "open_file32.obj",

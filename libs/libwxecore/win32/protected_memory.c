@@ -87,8 +87,7 @@ u32 WIN(SystemFunction041, 12) SystemFunction041(void *data, u32 size, u32 scope
 
 // ---- The memory functions that kernel32 and ntdll export beside the macros
 void WIN(RtlFillMemory, 12) RtlFillMemory(void *target, size_t count, int value) {
-    volatile uint8_t *p = target;
-    while (count--) *p++ = (uint8_t)value;
+    __asm__ volatile("rep stosb" : "+D"(target), "+c"(count) : "a"(value) : "memory");
 }
 void WIN(RtlZeroMemory, 8) RtlZeroMemory(void *target, size_t count) { RtlFillMemory(target, count, 0); }
 void WIN(RtlMoveMemory, 12) RtlMoveMemory(void *target, const void *source, size_t count) {

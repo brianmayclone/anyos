@@ -3,6 +3,15 @@
 #include "dll_directory32.h"
 #include "runtime.h"
 #include "atl_thunk.h"
+
+// In memory_blocks.c
+CRT void *memcpy(void *, const void *, size_t);
+CRT void *memmove(void *, const void *, size_t);
+CRT void *memset(void *, int, size_t);
+CRT int memcmp(const void *, const void *, size_t);
+CRT void *memchr(const void *, int, size_t);
+CRT size_t strlen(const char *);
+CRT size_t wcslen(const u16 *);
 extern void Wxe32Missing(void);
 // The primary control block immediately precedes the PEB. Worker
 // threads have a private TEB but share this block for process data.
@@ -1843,33 +1852,6 @@ int WIN(MessageBoxIndirectW, 4) MessageBoxIndirectW(const u32 *p) {
     return MessageBoxW(p[1], text, caption, p[5]);
 }
 
-CRT void *memcpy(void *dst, const void *src, size_t count) {
-    for (size_t i = 0; i < count; i++)
-        ((u8 *)dst)[i] = ((const u8 *)src)[i];
-    return dst;
-}
-CRT void *memmove(void *dst, const void *src, size_t count) {
-    if (U(dst) <= U(src) || U(dst) - U(src) >= count)
-        return memcpy(dst, src, count);
-    while (count) {
-        count--;
-        ((u8 *)dst)[count] = ((const u8 *)src)[count];
-    }
-    return dst;
-}
-CRT void *memset(void *dst, int value, size_t count) {
-    for (size_t i = 0; i < count; i++)
-        ((u8 *)dst)[i] = (u8)value;
-    return dst;
-}
-CRT int memcmp(const void *a, const void *b, size_t count) {
-    for (size_t i = 0; i < count; i++) {
-        int diff = ((const u8 *)a)[i] - ((const u8 *)b)[i];
-        if (diff)
-            return diff;
-    }
-    return 0;
-}
 
 int WIN(SetWindowTextW, 8) SetWindowTextW(u32 win, const u16 *text) {
     return wxe_call(0x120, win, U(text), 0, 0);
@@ -2330,16 +2312,6 @@ CRT int strncmp(const char *a, const char *b, size_t n) {
     return n ? (int)(u8)*a - (int)(u8)*b : 0;
 }
 // PE32 UCRT uses unsigned byte comparisons and UTF-16 code units.
-CRT size_t strlen(const char *s) {
-    const char *end = s;
-    while (*end) ++end;
-    return (size_t)(end - s);
-}
-CRT size_t wcslen(const u16 *s) {
-    const u16 *end = s;
-    while (*end) ++end;
-    return (size_t)(end - s);
-}
 CRT int strcmp(const char *a, const char *b) {
     return strncmp(a, b, SIZE_MAX);
 }
@@ -2379,12 +2351,6 @@ CRT char *_strdup(const char *s) {
         return NULL;
     }
     return memcpy(copy, s, n);
-}
-CRT void *memchr(const void *p, int c, size_t count) {
-    const u8 *s = p;
-    for (size_t i = 0; i < count; ++i)
-        if (s[i] == (u8)c) return (void *)(s + i);
-    return NULL;
 }
 CRT char *strchr(const char *s, int c) {
     do {
