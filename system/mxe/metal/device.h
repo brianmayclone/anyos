@@ -7,7 +7,7 @@
 #include <mutex>
 
 // The entry of the Vulkan library. Lavapipe today, Venus later. Nothing else here knows which one it is.
-extern "C" PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance, const char *);
+extern "C" PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance, const char *), mxe_venus_proc(VkInstance, const char *);
 
 namespace metal {
 #define MXE_VULKAN(F) \
@@ -22,7 +22,7 @@ namespace metal {
   F(CmdSetCullMode) F(CmdSetFrontFace) F(CmdSetPrimitiveTopology) F(CmdSetDepthTestEnable) F(CmdSetDepthWriteEnable) F(CmdSetDepthCompareOp) F(CmdSetStencilTestEnable) F(CmdSetStencilOp) F(CmdSetDepthBiasEnable)
 
 struct Device {
-  VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; uint32_t family; char name[256];
+  PFN_vkVoidFunction (*driver)(VkInstance, const char *); VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; uint32_t family; char name[256];
   VkPhysicalDeviceMemoryProperties memory;
   bool fetch, ordered;  // VK_KHR_dynamic_rendering_local_read: functions read the target they write to; VK_EXT_rasterization_order_attachment_access: one after the other without a barrier
   bool explicit_rows;  // VK_EXT_image_drm_format_modifier: pictures with any number of bytes per row

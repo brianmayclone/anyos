@@ -61,6 +61,7 @@ if(MXE_READY)
   set(MXE_MESA_FILE)
   set(MXE_METAL)
   set(MXE_METAL_FILE)
+  set(MXE_VENUS)
   if(ANYOS_MXE_OPENGL)
     set(MXE_MESA "${CMAKE_BINARY_DIR}/mxe-mesa")
     set(MXE_MESA_FILE "${MXE_MESA}/libmesa.a")
@@ -74,14 +75,27 @@ if(MXE_READY)
       JOB_POOL heavy
       VERBATIM
     )
+    set(MXE_VENUS "${CMAKE_BINARY_DIR}/mxe-venus")
+    set(MXE_VENUS_FILE "${MXE_VENUS}/libvenus.a")
+    file(GLOB MXE_VENUS_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scripts/lxe-mesa/*")
+    add_custom_command(
+      OUTPUT "${MXE_VENUS_FILE}"
+      COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
+              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_venus.py" "${MXE_VENUS}" --jobs ${ANYOS_HEAVY_JOBS}
+      COMMAND ${CMAKE_COMMAND} -E touch "${MXE_VENUS_FILE}"
+      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_venus.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" ${MXE_VENUS_SOURCES}
+      COMMENT "Building the way to a graphics card for macOS programs"
+      JOB_POOL heavy
+      VERBATIM
+    )
     set(MXE_METAL "${CMAKE_BINARY_DIR}/mxe-metal")
     set(MXE_METAL_FILE "${MXE_METAL}/libmetal.a")
     file(GLOB MXE_METAL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/metal/*" "${CMAKE_SOURCE_DIR}/system/mxe/msl/*")
     add_custom_command(
       OUTPUT "${MXE_METAL_FILE}"
       COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
-              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_metal.py" "${MXE_METAL}" "${MXE_MESA}"
-      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_metal.py" "${MXE_MESA_FILE}" ${MXE_METAL_SOURCES}
+              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_metal.py" "${MXE_METAL}" "${MXE_MESA}" "${MXE_VENUS}"
+      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_metal.py" "${MXE_MESA_FILE}" "${MXE_VENUS_FILE}" ${MXE_METAL_SOURCES}
       COMMENT "Building Metal for macOS programs"
       VERBATIM
     )
@@ -104,7 +118,7 @@ if(MXE_READY)
        "${CMAKE_SOURCE_DIR}/libs/libimage/src/*.rs" "${CMAKE_SOURCE_DIR}/libs/libpdf/src/*.rs" "${CMAKE_SOURCE_DIR}/third_party/mimalloc/*.[ch]")
   # A new sysroot needs the licence texts even when both libraries are built.
   set(MXE_LICENSES)
-  foreach(_mxe_part IN LISTS MXE_A64 MXE_MESA MXE_VIDEO)
+  foreach(_mxe_part IN LISTS MXE_A64 MXE_MESA MXE_VENUS MXE_VIDEO)
     list(APPEND MXE_LICENSES COMMAND ${CMAKE_COMMAND} -E copy_directory
          "${_mxe_part}/licenses" "${SYSROOT_DIR}/System/mxe/licenses")
   endforeach()

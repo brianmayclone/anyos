@@ -32,7 +32,7 @@ Format format(uint32_t m) {
 }
 
 bool storable(const Format &f, VkImageTiling tiling) {
-  Device *d = device(); auto known = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(vk_icdGetInstanceProcAddr(d->instance, "vkGetPhysicalDeviceFormatProperties")); VkFormatProperties can; known(d->physical, f.format, &can);
+  Device *d = device(); auto known = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(d->driver(d->instance, "vkGetPhysicalDeviceFormatProperties")); VkFormatProperties can; known(d->physical, f.format, &can);
   return (tiling == VK_IMAGE_TILING_OPTIMAL ? can.optimalTilingFeatures : can.linearTilingFeatures) & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
 }
 static bool views(Texture *t) {
@@ -52,7 +52,7 @@ static bool arrange(Texture *t, VkImageLayout before) {
 }
 static Texture *texture(const MXEMetalTexture &m) {
   Device *d = device(); Format f = format(m.format); if (!d || d->lost || !f.format || m.type > D2SamplesArray || !m.width || !m.height || !m.depth || !m.mipmaps || !m.layers || m.width > 16384 || m.height > 16384 || m.depth > 2048 || m.mipmaps > 15 || m.layers > 2048) return nullptr;
-  auto known = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(vk_icdGetInstanceProcAddr(d->instance, "vkGetPhysicalDeviceFormatProperties")); VkFormatProperties can; known(d->physical, f.format, &can);
+  auto known = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(d->driver(d->instance, "vkGetPhysicalDeviceFormatProperties")); VkFormatProperties can; known(d->physical, f.format, &can);
   if (!(can.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) && !(can.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) return nullptr;
   auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->format = f; t->made = m; t->made.first_mipmap = t->made.first_layer = 0; bool cube = m.type == Cube || m.type == CubeArray, color = f.aspect == VK_IMAGE_ASPECT_COLOR_BIT;
   VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; i.flags = (cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0) | (color ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0); i.imageType = m.type <= D1Array ? VK_IMAGE_TYPE_1D : m.type == D3 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D; i.format = f.format; i.extent = {m.width, m.height, m.depth}; i.mipLevels = m.mipmaps; i.arrayLayers = m.layers * (cube ? 6 : 1);

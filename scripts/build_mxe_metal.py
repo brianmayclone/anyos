@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build Metal on Vulkan for mxe-host from system/mxe/metal, and its compiler from system/mxe/msl.
 
-build_mxe_metal.py OUTPUT MESA
-OUTPUT receives libmetal.a. MESA is what build_mxe_mesa.py made.
+build_mxe_metal.py OUTPUT MESA VENUS
+OUTPUT receives libmetal.a. MESA is what build_mxe_mesa.py made, VENUS what build_mxe_venus.py made.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +23,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("mesa", type=Path)
+    parser.add_argument("venus", type=Path)
     parser.add_argument("--cache", type=Path, default=os.getenv("ANYOS_AXE_CACHE", Path.home() / ".cache/anyos/axe"))
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
@@ -44,7 +45,7 @@ def main():
             objects = list(pool.map(compiled, [*sorted(SOURCE.glob("metal/*.cpp")), *sorted(SOURCE.glob("msl/*.cpp"))]))
         library = work / "libmetal.a"
         clang = [p for p in (args.mesa / f"clang/libclang{n}.a" for n in PARTS) if p.exists()]
-        script = [f"CREATE {library}", *(f"ADDMOD {o}" for o in objects), *(f"ADDLIB {p}" for p in clang), "SAVE", "END"]
+        script = [f"CREATE {library}", *(f"ADDMOD {o}" for o in objects), *(f"ADDLIB {p}" for p in (*clang, args.venus / "libvenus.a")), "SAVE", "END"]
         run("ar", "-M", input="\n".join(script) + "\n", text=True)
         (args.output / "libmetal.a").write_bytes(library.read_bytes())
 

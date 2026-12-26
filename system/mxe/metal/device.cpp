@@ -5,8 +5,8 @@
 #include <vector>
 
 namespace metal {
-static Device *start() {
-  auto *d = new (std::nothrow) Device{}; if (!d) return nullptr; auto get = [&](const char *n) { return vk_icdGetInstanceProcAddr(d->instance, n); };
+static Device *start(decltype(Device::driver) driver) {
+  auto *d = new (std::nothrow) Device{}; if (!d) return nullptr; d->driver = driver; auto get = [&](const char *n) { return driver(d->instance, n); };
 #define I(n) auto n = reinterpret_cast<PFN_vk##n>(get("vk" #n)); if (!n) { delete d; return nullptr; }
   I(CreateInstance) VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO}; app.pApplicationName = "MXE"; app.apiVersion = VK_API_VERSION_1_3; VkInstanceCreateInfo in{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; in.pApplicationInfo = &app;
   if (CreateInstance(&in, nullptr, &d->instance)) { delete d; return nullptr; }
@@ -38,7 +38,8 @@ static Device *start() {
   if (sharing) d->GetMemoryHostPointerPropertiesEXT = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(get("vkGetMemoryHostPointerPropertiesEXT"));
   return d;
 }
-Device *device() { static Device *d = start(); return d; }
+// Venus reaches the graphics card through the kernel of anyOS. Without one, the processor draws.
+Device *device() { static Device *d = [] { Device *card = start(mxe_venus_proc); return card ? card : start(vk_icdGetInstanceProcAddr); }(); return d; }
 
 int Device::kind(uint32_t allowed, VkMemoryPropertyFlags wanted) const { for (uint32_t i = 0; i < memory.memoryTypeCount; i++) if (allowed >> i & 1 && (memory.memoryTypes[i].propertyFlags & wanted) == wanted) return int(i); return -1; }
 
