@@ -313,6 +313,14 @@ Reading neighbors takes 6 to 10 ns instead of 40 to 60 ns per texel. Reading
 every texel at an unrelated place, which no filter does, can take up to 40 percent
 longer than before. Other compressed formats are unchanged.
 
+Two more programs of Debian 12 ran on 2026-12-26 in a VM with 4 processors on a
+busy host. SuperTuxKart 1.4 drew a whole computer-driven race at 103 and 112
+pictures per second in 800 x 600. With Debian's own driver it stood still for
+minutes at the start of the race. One processor was busy in code that this driver
+generated, the exact cause is open. mpv 0.35.1 played a 720p film and dropped 20
+of 600 pictures. mpv refuses drivers for the processor unless the device is named
+in `vulkan-device`.
+
 Three programs ran at once in a VM on 2026-12-25. One worker was killed. Its
 program noticed it after about a second, the others finished correctly, and a
 new program worked. Without the service, programs find no device.
