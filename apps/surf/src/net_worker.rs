@@ -1380,7 +1380,7 @@ fn decode_image_in_worker(
 
 /// Entry point for the background network worker thread.
 ///
-/// Exits after ~5 seconds of no work (1000 × 5ms sleep).  The next
+/// Retires after ~5 seconds of no work (1000 × 5ms sleep).  The next
 /// `submit()` call will respawn the thread via `ensure_worker()`.
 fn worker_entry_critical() {
     worker_entry(WorkerClass::Critical);
@@ -1409,6 +1409,7 @@ fn worker_entry_background() {
 fn worker_entry(class: WorkerClass) {
     let mut pool = ConnPool::new();
     let mut idle_count: u32 = 0;
+    crate::http::keepers::enlist();
 
     loop {
         let req = dequeue_request(class);
@@ -1425,8 +1426,8 @@ fn worker_entry(class: WorkerClass) {
             }
             None => {
                 idle_count += 1;
-                if idle_count > 1000 && !crate::http::transfers_open() {
-                    // ~5 seconds idle — exit the thread.
+                if idle_count > 1000 {
+                    // ~5 seconds idle — retire the thread.
                     // Serialize retirement with submit. A request may have
                     // arrived since dequeue, or be waiting for a host slot.
                     let lock = request_lock(class);
@@ -1442,6 +1443,11 @@ fn worker_entry(class: WorkerClass) {
                     release(lock);
                     // process::exit does not unwind Rust locals.
                     drop(pool);
+                    // New requests start new threads from here on. This one
+                    // only stays for the connections it opened.
+                    while !crate::http::keepers::retire() {
+                        anyos_std::process::sleep(500);
+                    }
                     surf_net_log!(
                         "{} worker idle, exiting (remaining={})",
                         worker_label(class),

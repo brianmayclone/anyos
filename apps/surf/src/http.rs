@@ -26,6 +26,8 @@ pub(crate) use event_stream::{event_stream, same_origin};
 mod web_socket;
 pub(crate) use web_socket::web_socket;
 pub(crate) use target::form_get_url;
+#[path = "http/keepers.rs"]
+pub(crate) mod keepers;
 #[path = "http/script_cache.rs"]
 mod script_cache;
 pub(crate) use script_cache::days_from_civil;
@@ -296,7 +298,12 @@ fn should_log_body_details(url: &Url) -> bool {
 const MAX_POOL_SIZE: usize = 6;
 const MAX_GLOBAL_POOL_SIZE: usize = 32;
 const MAX_GLOBAL_POOL_PER_HOST: usize = 8;
-const MAX_POOL_IDLE_MS: u32 = 2_000;
+/// How long an unused connection stays open. The next page of a site then
+/// starts without connecting again.
+const MAX_POOL_IDLE_MS: u32 = 60_000;
+/// The same for requests that must not be sent twice. A server may end an
+/// older connection just when such a request is on its way.
+const MAX_POOL_IDLE_ONCE_MS: u32 = 2_000;
 
 struct PoolEntry {
     host: String,
@@ -305,6 +312,22 @@ struct PoolEntry {
     is_https: bool,
     tls_handle: Option<crate::tls::TlsHandle>,
     idle_since_ms: u32,
+}
+
+impl PoolEntry {
+    /// Nothing arrives on an unused connection, unless the server ends it.
+    fn is_quiet(&self) -> bool {
+        net::tcp_recv_available(self.sock) == 0
+    }
+}
+
+/// The connection used last is the least likely to have ended.
+fn take_newest(entries: &mut Vec<PoolEntry>, host: &str, port: u16, is_https: bool, max_idle: u32) -> Option<PoolEntry> {
+    let now = anyos_std::sys::uptime_ms();
+    let at = entries.iter().rposition(|e| {
+        e.host == host && e.port == port && e.is_https == is_https && now.wrapping_sub(e.idle_since_ms) <= max_idle
+    })?;
+    Some(entries.remove(at))
 }
 
 /// Cached DNS resolution entry (hostname → IPv4 address).
@@ -380,17 +403,22 @@ impl ConnPool {
         });
     }
 
-    /// Take a reusable connection for the given host/port/scheme.
-    fn take(&mut self, host: &str, port: u16, is_https: bool) -> Option<PoolEntry> {
+    /// Take a reusable connection for the given host/port/scheme. `once` is
+    /// for requests that must not be sent a second time.
+    fn take(&mut self, host: &str, port: u16, is_https: bool, once: bool) -> Option<PoolEntry> {
         self.prune_stale();
-        if let Some(pos) = self
-            .entries
-            .iter()
-            .position(|e| e.host == host && e.port == port && e.is_https == is_https)
-        {
-            return Some(self.entries.remove(pos));
+        let max_idle = if once { MAX_POOL_IDLE_ONCE_MS } else { MAX_POOL_IDLE_MS };
+        loop {
+            let entry = match take_newest(&mut self.entries, host, port, is_https, max_idle) {
+                Some(entry) => entry,
+                None => global_pool_take(host, port, is_https, max_idle)?,
+            };
+            if entry.is_quiet() {
+                return Some(entry);
+            }
+            close_tls_handle(entry.tls_handle);
+            net::tcp_close(entry.sock);
         }
-        global_pool_take(host, port, is_https)
     }
 
     fn prune_stale(&mut self) {
@@ -483,7 +511,7 @@ fn global_dns_put(host: &str, ip: [u8; 4]) {
     release_global_pool();
 }
 
-fn global_pool_take(host: &str, port: u16, is_https: bool) -> Option<PoolEntry> {
+fn global_pool_take(host: &str, port: u16, is_https: bool, max_idle: u32) -> Option<PoolEntry> {
     acquire_global_pool();
     let now = anyos_std::sys::uptime_ms();
     let mut evicted: Vec<PoolEntry> = Vec::new();
@@ -497,9 +525,7 @@ fn global_pool_take(host: &str, port: u16, is_https: bool) -> Option<PoolEntry> 
                 idx += 1;
             }
         }
-        pool.iter()
-            .position(|e| e.host == host && e.port == port && e.is_https == is_https)
-            .map(|pos| pool.remove(pos))
+        take_newest(pool, host, port, is_https, max_idle)
     };
     release_global_pool();
     for entry in evicted {
@@ -517,6 +543,12 @@ fn global_pool_put(
     tls_handle: Option<crate::tls::TlsHandle>,
 ) -> bool {
     acquire_global_pool();
+    // SAFETY: the lock is held.
+    if !unsafe { keepers::is_kept(sock) } {
+        release_global_pool();
+        close_conn(sock, tls_handle);
+        return true;
+    }
     let mut evicted: Vec<PoolEntry> = Vec::new();
     unsafe {
         let pool = GLOBAL_CONN_POOL.get_or_insert_with(Vec::new);
@@ -592,6 +624,7 @@ fn connect_fresh(
             anyos_std::println!("[http] TCP connect failed");
             return Err(FetchError::ConnectFailure);
         }
+        keepers::opened(sock);
         if !is_https {
             if attempt > 0 {
                 anyos_std::println!("[http] retry succeeded");
@@ -1096,6 +1129,7 @@ fn fetch_inner(
     script: Option<&libwebview::js::ScriptRequest>,
     mut progress: Option<&mut dyn FnMut(libwebview::js::ScriptResponse, &[u8]) -> bool>,
 ) -> Result<Response, FetchError> {
+    let _active = keepers::Active::new();
     let start = anyos_std::sys::uptime_ms();
     let mut answered = false;
     let streams = progress.is_some();
@@ -1149,7 +1183,7 @@ fn fetch_once(
         let pooled = if retry_body {
             None
         } else {
-            pool.take(&current.host, current.port, is_https)
+            pool.take(&current.host, current.port, is_https, !matches!(method, "GET" | "HEAD" | "OPTIONS"))
         };
         let (mut sock, mut tls_handle, from_pool) =
             match pooled {
@@ -1414,6 +1448,7 @@ pub fn fetch_post(
     cookies: &mut CookieJar,
     pool: &mut ConnPool,
 ) -> Result<Response, FetchError> {
+    let _active = keepers::Active::new();
     let mut current = clone_url(url);
     let mut timing = RequestTiming {
         start_ms: anyos_std::sys::uptime_ms(),
@@ -1432,7 +1467,7 @@ pub fn fetch_post(
 
         // 1. Get connection from pool or create fresh.
         let (mut sock, mut tls_handle, from_pool) =
-            match pool.take(&current.host, current.port, is_https) {
+            match pool.take(&current.host, current.port, is_https, redirect_n == 0) {
                 Some(entry) => {
                     anyos_std::println!("[http] reusing connection");
                     (entry.sock, entry.tls_handle, true)
