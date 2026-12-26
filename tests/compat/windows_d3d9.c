@@ -14,6 +14,7 @@ API H CreateWindowExW(U, H, const unsigned short *, U, int, int, int, int, H, H,
                       H, H);
 API int ShowWindow(H, int);
 API int DestroyWindow(H);
+API H MonitorFromWindow(H, U);
 API __declspec(noreturn) void ExitProcess(U);
 API void Sleep(U);
 int _fltused;
@@ -52,6 +53,15 @@ void mainCRTStartup(void) {
   if (!f || CALL(f, 9, 0, 1, 22, 22, 1) || CALL(f, 12, 0, 1, 22, 22, 77) ||
       CALL(f, 16, 0, 1, hwnd, 64, pp, &d))
     ExitProcess(2);
+  // What WPF asks before it creates a device
+  struct { U width, height, hz, format; } mode = {0};
+  H (*monitor)(Object *, U) = (void *)f->vt[15];
+  U info[76];
+  if (monitor(f, 0) != MonitorFromWindow(hwnd, 2) || monitor(f, 1) ||
+      CALL(f, 8, 0, &mode) || !mode.width || !mode.height || mode.format != 22 ||
+      CALL(f, 6, 0, 22) != 1 || CALL(f, 7, 0, 22, 0, &mode) || !CALL(f, 7, 0, 22, 1, &mode) ||
+      CALL(f, 14, 0, 1, info) || info[0] != 1 || info[22] < 2048)
+    ExitProcess(12);
   typedef struct {
     float x, y, z;
     U bgra;

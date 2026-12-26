@@ -25,6 +25,8 @@ IMPORT int GetClientRect(H, Rect *);
 IMPORT void OutputDebugStringA(const char *);
 IMPORT U WxeMemoryStats(uint64_t *, U);
 H GetDC(H);
+IMPORT int GetSystemMetrics(int);
+H MonitorFromWindow(H, U);
 int ReleaseDC(H, H);
 int GetPixelFormat(H);
 int ChoosePixelFormat(H, const void *);
@@ -240,6 +242,38 @@ static U caps(Device *d, U *out) {
   out[22] = out[23] = d->maxtex;
   out[37] = out[38] = 1;
   return 0;
+}
+// Programs also ask before there is a device. WPF compares the monitor with
+// its own list and shows nothing if it does not find it there. The limit for
+// textures is what every OpenGL 3 has.
+static U factory_caps(Factory *f, U adapter, U type, U *out) {
+  if (adapter || !out)
+    return INVALID;
+  if (type != 1)
+    return UNAVAILABLE;
+  Device any = {.maxtex = 2048};
+  return caps(&any, out);
+}
+static H monitor(Factory *f, U adapter) {
+  return adapter ? 0 : MonitorFromWindow(0, 1); // MONITOR_DEFAULTTOPRIMARY
+}
+typedef struct {
+  U width, height, hz, format;
+} Mode;
+static U display_mode(Factory *f, U adapter, Mode *out) {
+  if (adapter || !out)
+    return INVALID;
+  *out = (Mode){GetSystemMetrics(0), GetSystemMetrics(1), 60, 22};
+  return 0;
+}
+// The mode of the desktop is the only one.
+static U mode_count(Factory *f, U adapter, U format) {
+  return !adapter && format == 22;
+}
+static U enum_mode(Factory *f, U adapter, U format, U index, Mode *out) {
+  if (index || !mode_count(f, adapter, format))
+    return INVALID;
+  return display_mode(f, adapter, out);
 }
 static U memory(Device *d) {
   uint64_t stats[5];
@@ -859,9 +893,9 @@ static U indexed(Device *d, U topology, int base, U min, U count, U start,
 // COM slot order for IDirect3D9 and its children.
 static const void *const factory_vt[17] = {
     query,       retain,      release,     unsupported, adapters,
-    identifier,  unsupported, unsupported, unsupported, check,
-    unsupported, unsupported, depth_check, unsupported, unsupported,
-    unsupported, create,
+    identifier,  mode_count,  enum_mode,   display_mode, check,
+    unsupported, unsupported, depth_check, unsupported, factory_caps,
+    monitor,     create,
 };
 static const void *const device_vt[119] = {
     query,       retain,      release,      cooperative, memory,
