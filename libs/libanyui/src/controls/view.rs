@@ -1,4 +1,4 @@
-use crate::control::{Control, ControlBase, ControlKind};
+use crate::control::{Control, ControlBase, ControlKind, EVENT_CLICK};
 
 pub struct View {
     pub(crate) base: ControlBase,
@@ -36,7 +36,8 @@ impl Control for View {
                 crate::draw::fill_rounded_rect(surface, p.x, p.y, p.w, p.h, radius, b.color);
             }
         }
-        if self.base.focused && crate::control::focus_by_keys() {
+        // Only as a button. Programs also give the keys to a view that shows for itself where they go.
+        if self.base.focused && crate::control::focus_by_keys() && self.get_event_callback(EVENT_CLICK).is_some() {
             let b = self.base();
             let p = crate::draw::scale_bounds(ax, ay, b.x, b.y, b.w, b.h);
             let radius = crate::theme::scale(b.style.radius.max(6)).min(p.w.min(p.h) / 2);

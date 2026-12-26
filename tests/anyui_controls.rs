@@ -218,7 +218,10 @@ mod draw {
     ) {
         unreachable!()
     }
-    pub fn draw_rounded_border(_: &Surface, _: i32, _: i32, _: u32, _: u32, _: u32, _: u32) {}
+    pub fn draw_rounded_border(s: &Surface, x: i32, y: i32, w: u32, h: u32, _: u32, color: u32) {
+        fill_rect(s, x, y, w, 1, color);
+        fill_rect(s, x, y + h as i32 - 1, w, 1, color);
+    }
     pub fn text_size_at(text: &[u8], size: u16) -> (u32,u32) {
         (theme::scale(text.len() as u32 * 8),size as u32)
     }
@@ -992,6 +995,22 @@ fn arrow_keys_move_between_the_rows_of_a_list() {
     assert_eq!(next_row(&all, 2, KEY_RIGHT), None);
     all[1].base_mut().tab_index = control::NO_TAB_STOP;
     assert!(!control::tab_stop(&all, 2));
+}
+
+#[test]
+fn only_a_view_that_is_a_button_shows_the_focus() {
+    use control::{Control, ControlBase, EVENT_CLICK};
+    extern "C" fn click(_: u32, _: u32, _: u64) {}
+    let mut v = view::View::new(ControlBase::new(1, 0, 0, 0, 100, 40));
+    v.handle_focus();
+    let paint = |v: &view::View| {
+        let mut pixels = vec![0u32; 100 * 40];
+        v.render(&draw::Surface(pixels.as_mut_ptr(), 100, 40), 0, 0);
+        pixels.iter().any(|&p| p != 0)
+    };
+    assert!(!paint(&v));
+    v.set_event_callback(EVENT_CLICK, click, 0);
+    assert!(paint(&v));
 }
 
 #[test]
