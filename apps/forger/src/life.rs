@@ -1,6 +1,8 @@
 //! Creatures with a will: animals, night walkers and helpers. Rules only,
 //! the world and the players come in, wishes go out.
 
+#[path = "life/errand.rs"]
+pub mod errand;
 #[path = "life/path.rs"]
 pub mod path;
 #[path = "life/mind.rs"]

@@ -45,6 +45,10 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Decide(_) => (String::from(t("Decide")), mark(has)),
         Need::Homes(_) => (String::from(t("Finished houses")), count),
         Need::Water(_) => (String::from(t("Water in the village")), mark(has)),
+        Need::Works(id, _) => (tf("{}, running", &[&t(name(*id))]), count),
+        Need::Power(_) => (String::from(t("Kilowatts on the line")), count),
+        Need::Lit(_) => (String::from(t("Villages with electric light")), count),
+        Need::Catch => (String::from(t("Catch who cuts the line")), mark(has)),
         Need::Storm => (String::from(t("Get through the storm")), mark(has)),
     }
 }

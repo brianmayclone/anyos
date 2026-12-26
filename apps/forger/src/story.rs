@@ -68,6 +68,14 @@ pub struct Facts<'a> {
     pub water: Option<i32>,
     /// A storm that was waited for has blown over.
     pub blown: bool,
+    /// Wheels, lamps, lifts and the like that run close by.
+    pub works: &'a dyn Fn(block::Id) -> u16,
+    /// Kilowatts of the strongest line close by.
+    pub power: f32,
+    /// Villages with electric light at this moment.
+    pub lit: u16,
+    /// Who cut the line has been caught.
+    pub caught: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -223,7 +231,16 @@ impl Story {
             Need::Depth(n) => (f.depth.clamp(0.0, n as f32) as u32, n as u32),
             Need::Ride => (f.rides as u32, 1),
             Need::Homes(n) => (f.homes.min(n) as u32, n as u32),
-            Need::Water(_) | Need::Storm => (self.handed(task.number, need).min(1) as u32, 1),
+            Need::Water(_) | Need::Storm | Need::Catch => (self.handed(task.number, need).min(1) as u32, 1),
+            Need::Works(_, n) | Need::Power(n) | Need::Lit(n) => {
+                let there = match task.needs[need] {
+                    _ if self.handed(task.number, need) > 0 => n,
+                    Need::Works(id, _) => (f.works)(id),
+                    Need::Power(_) => f.power as u16,
+                    _ => f.lit,
+                };
+                (there.min(n) as u32, n as u32)
+            }
             Need::Decide(c) => (self.way(c).is_some() as u32, 1),
         }
     }
@@ -233,7 +250,7 @@ impl Story {
         let seen: Vec<(u8, u8)> = self
             .open()
             .flat_map(|t| t.needs.iter().enumerate().map(move |(i, n)| (t.number, i, n)))
-            .filter(|(t, i, n)| self.handed(*t, *i) == 0 && match n { Need::Water(stop) => f.water == Some(*stop), Need::Storm => f.blown, _ => false })
+            .filter(|(t, i, n)| self.handed(*t, *i) == 0 && n.glimpsed(f))
             .map(|(t, i, _)| (t, i as u8))
             .collect();
         seen.into_iter().for_each(|(t, i)| self.note(t, i, 1));

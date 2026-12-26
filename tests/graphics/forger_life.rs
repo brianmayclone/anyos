@@ -18,7 +18,7 @@ mod relief;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 
-use life::{mind, path, Deed, Life, Order, Person, Species};
+use life::{errand::Errand, mind, path, Deed, Life, Order, Person, Species};
 use physics::bodies::Bodies;
 use physics::flow::Flow;
 use world::World;
@@ -324,4 +324,43 @@ fn people_in_a_village_neither_hop_nor_jostle() {
     for (hops, shoved, close, walked) in days {
         assert!(hops <= 2 && shoved < 6.0 && close < 2.0 && walked > 100.0);
     }
+}
+
+/// He saws while nobody looks, runs when somebody does, and is caught by
+/// whoever runs a bit faster.
+#[test]
+fn who_cuts_the_line_can_be_caught() {
+    let mast = [0, 151, 0];
+    let begin = |life: &mut Life| {
+        let c = life.add(Species::Villager, [0.5, 151.0, -14.5]);
+        (c.master, c.mind.errand) = (23, Some(Errand::Fells(mast, 0.0)));
+    };
+    let errand = |life: &Life| life.creatures.iter().find(|c| c.master == 23).map(|c| (c.mind.errand, c.pos));
+    // Somebody far off who looks away: the mast falls.
+    let (mut w, mut life) = (field(), Life::new(3));
+    w.set_block(mast[0], mast[1], mast[2], block::WOOD_LOG);
+    begin(&mut life);
+    let away = Person { ahead: [0.0, 0.0, 1.0], ..person(0.5, 24.0) };
+    run(&mut w, &mut life, away, true, 25.0);
+    assert_eq!(w.get_block(mast[0], mast[1], mast[2]), block::AIR);
+    assert_eq!(errand(&life).unwrap().0, Some(Errand::Flees));
+    // Somebody who looks: he runs before he is done, and is caught.
+    let (mut w, mut life) = (field(), Life::new(3));
+    w.set_block(mast[0], mast[1], mast[2], block::WOOD_LOG);
+    begin(&mut life);
+    let mut who = person(0.5, 10.5);
+    let mut time = 0.0;
+    while errand(&life).is_some_and(|e| e.0 != Some(Errand::Caught)) && time < 40.0 {
+        life.step(&w, &[who], true, DT);
+        let (now, at) = errand(&life).unwrap();
+        if now == Some(Errand::Flees) {
+            let way = math::normalize([at[0] - who.pos[0], 0.0, at[2] - who.pos[2]]);
+            who.pos = math::add(who.pos, math::scale(way, 4.317 * DT));
+            who.ahead = way;
+        }
+        time += DT;
+    }
+    assert_eq!(errand(&life).unwrap().0, Some(Errand::Caught), "after {time} s at {:?}", errand(&life));
+    assert_eq!(w.get_block(mast[0], mast[1], mast[2]), block::WOOD_LOG);
+    println!("caught after {time:.1} s");
 }

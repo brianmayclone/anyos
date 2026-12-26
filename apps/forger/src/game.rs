@@ -381,6 +381,9 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     let mut fires: alloc::vec::Vec<([f32; 3], f32, f32)> = alloc::vec::Vec::new();
     // Neighbours share one light, so it does not jump from cell to cell.
     let mut lights = alloc::collections::BTreeMap::new();
+    for at in s.sim.life.creatures.iter().filter_map(crate::life::errand::lantern) {
+        lights.insert([-1, at[0] as i32, at[2] as i32], at);
+    }
     for (&[x, y, z], flame) in &s.sim.fire.flames {
         let covered = world.is_solid(x, y + 1, z);
         let id = world.get_block(x, y, z);

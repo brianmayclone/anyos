@@ -1152,7 +1152,9 @@ impl Renderer {
         let morph = gl::get_uniform_location(self.block_program, "uMorph");
         let near = far::morph(self.fog_distance);
         gl::uniform4f(morph, near[0], near[1], near[2], near[3]);
+        self.phases.mark(3);
         self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Terrain);
+        self.phases.mark(11);
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.
         if traced.is_some() {
@@ -1161,6 +1163,7 @@ impl Renderer {
         }
         self.look_beyond([cam_x, cam_y, cam_z], &mvp);
         self.draw_distant(stride, Kind::Terrain);
+        self.phases.mark(12);
         gl::flush();
         self.phases.mark(3);
         // Both the native driver and the CPU JIT run the water pass.

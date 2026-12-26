@@ -1,7 +1,7 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
-Stand: Kapitel 1 bis 3 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
-Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 4 bis 8, die Geschichte für Gäste im
+Stand: Kapitel 1 bis 4 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
+Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 5 bis 8, die Geschichte für Gäste im
 Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
@@ -57,11 +57,11 @@ Nach jedem Ende geht das Spiel weiter.
 ## Spielzeit, ehrlich gerechnet
 
 ```
-Hauptgeschichte 123 h gerechnet + 65 h geschätzt = 187 h
+Hauptgeschichte 117 h gerechnet + 62 h geschätzt = 178 h
 Nebenaufgaben   29 h gerechnet + 46 h geschätzt = 75 h
-Zusammen        151 h gerechnet + 110 h geschätzt = 262 h
-Davon Bahnfahrt 756 km = 21 h
-Vorsichtig, Schätzungen halbiert: 207 h, nur Hauptgeschichte 155 h
+Zusammen        145 h gerechnet + 108 h geschätzt = 253 h
+Davon Bahnfahrt 743 km = 21 h
+Vorsichtig, Schätzungen halbiert: 199 h, nur Hauptgeschichte 147 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -125,15 +125,15 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Das Barometer fällt | Stämme für drei Dörfer | 0.8 h | 0.3 h |
 | Sturmnacht | Abstützen, den Sturm überstehen, danach je Weg aufbauen | 0.4 h | 0.8 h |
 
-### Kapitel 4: Das erste Licht (19 h)
+### Kapitel 4: Das erste Licht (12 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
-| Strom für die Schmiede | Wasserrad, Generator, Schalter und Gatter | 0.8 h | 1.0 h |
-| Entscheidung 4 | Viele Wasserräder am Fluss oder ein Kohlekraftwerk | 3.0 h | 1.5 h |
-| Fünf Dörfer am Netz | Masten entlang der Bahn, fünf Anschlüsse | 4.9 h | 1.0 h |
-| Wer hat das Licht genommen? | Jemand kappt nachts Leitungen: Spuren, Wachen, Verfolgung | 1.4 h | 2.5 h |
-| Förderband und Aufzug | Die Mine des Bergmanns mechanisieren | 1.7 h | 1.2 h |
+| Strom für die Schmiede | Zwei Wasserräder, Kabel, Schalter und vier Lampen | 0.4 h | 0.6 h |
+| Entscheidung 4 | Acht Wasserräder am Fluss oder ein Kohlekraftwerk mit vier Generatoren | 0.8 h | 0.8 h |
+| Fünf Dörfer am Netz | Masten entlang der Bahn, fünf Anschlüsse | 3.8 h | 1.0 h |
+| Wer hat das Licht genommen? | Lücke in der Leitung finden, nachts wachen, Verfolgung, Levin anhören | 1.5 h | 1.2 h |
+| Förderband und Aufzug | Aufzug und zwölf Bänder unter Strom, 45 m tief | 0.7 h | 0.8 h |
 
 ### Kapitel 5: Die Nordbahn (38 h)
 
@@ -146,14 +146,14 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Das Werk im Nebel | Die Ruine der Gesellschaft: Schutzanzug, Zähler, Tagebücher | 0.7 h | 3.0 h |
 | Entscheidung 6 | Die Wahrheit über die Gleise: allen sagen, nur dem Rat, niemandem | 1.9 h | 1.5 h |
 
-### Kapitel 6: Der glühende Stein (23 h)
+### Kapitel 6: Der glühende Stein (22 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
 | Tief unten | Mine auf 60 m, Leuchtgestein für zwei Kerne, Blei fehlt: Beton | 2.5 h | 2.0 h |
 | Beton | Kalkofen, Tongrube, Mischplatz am Fluss | 1.0 h | 1.0 h |
 | Entscheidung 7 | Eigener Reaktor, alten Standort sichern oder ganz ohne Kernkraft | 3.2 h | 3.0 h |
-| Zehn Dörfer | Netz nach Norden, fünf weitere Anschlüsse | 4.6 h | 1.0 h |
+| Zehn Dörfer | Netz nach Norden, fünf weitere Anschlüsse | 4.0 h | 1.0 h |
 | Das Leck | Der alte Kern verseucht den Fluss: Graben, Beton, Leitung für Trinkwasser | 3.0 h | 1.5 h |
 
 ### Kapitel 7: Hochwasser (23 h)
@@ -165,7 +165,7 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Nach der Flut | Zwölf Häuser, drei Brücken, zwei Kilometer Gleis | 7.3 h | 1.5 h |
 | Vom Dorf zur Stadt | Zwei Dörfer bekommen zusammen 30 Häuser; Bewohner bauen mit, du lieferst | 5.9 h | 2.0 h |
 
-### Kapitel 8: Eine Sonne im Ring (38 h)
+### Kapitel 8: Eine Sonne im Ring (37 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
@@ -174,7 +174,7 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Sechzehn Gefäße | Gefäße, Spulen, Kühler, Heizer, Pumpen, Turbinen, Herz | 5.5 h | 1.5 h |
 | Anschub | 27 Generatoren und Kohle für den Start, Zug um Zug | 2.6 h | 0.8 h |
 | Entscheidung 9 | Zünden, und wem der Strom gehört | 2.2 h | 2.5 h |
-| Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring | 5.8 h | 2.0 h |
+| Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring | 5.2 h | 2.0 h |
 
 ### Nebenaufgaben (75 h)
 
@@ -204,8 +204,8 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Baustein | Vorhanden | Fehlt |
 |---|---|---|
 | Land der Kampagne | Landnummer 4: Trasse **ohne Schienen**, ein Dorf an jedem der ersten neun Halte, gebrochener Viadukt, verschütteter Tunnel | Werk im Norden. In den freien Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
-| Geschichte | Aufgaben, Entscheidungen und Vertrauen für Kapitel 1 bis 3 | Kapitel 4 bis 8, Folgen des Vertrauens |
-| Gespräche | Mara, Jorin, Kasper und Runa in Eikdal mit eigenen Gesichtern, Leute an den Halten, Antworten zur Auswahl | Levin, Tagebuch |
+| Geschichte | Aufgaben, Entscheidungen und Vertrauen für Kapitel 1 bis 4 | Kapitel 5 bis 8, Folgen des Vertrauens |
+| Gespräche | Mara, Jorin, Kasper, Runa und Levin in Eikdal mit eigenen Gesichtern, Leute an den Halten, Antworten zur Auswahl | Tagebuch |
 | Bahn | Schienen, Lok, Wagen, Fahrt, Gleisbauwagen, Lücken in Viadukt und Tunnel | Güterfahrten mit Auftrag |
 | Strom | Netz mit Grenzen, Dorfanschluss, Reaktor, Tokamak | Städte mit größerem Bedarf |
 | Dörfer | Bewohner, Berufe, Märkte, Reparatur, Zuzug in selbst gebaute Häuser, Wasser durch Rohre | Wachsen durch geliefertes Material |

@@ -78,6 +78,8 @@ pub fn material(id: block::Id) -> &'static Material {
     }
 }
 
+/// A stroke of a saw through a mast.
+pub const SAW: &[Layer] = &[n(1100.0, 3600.0, 0.22, 0.55).swell(0.08), n(700.0, 2600.0, 0.2, 0.45).after(0.26).swell(0.07)];
 pub const SNOWY: &[Layer] = SNOW.touch;
 /// Boards that give way, one wheel over an edge, and getting under way.
 pub const CREAK: &[Layer] = &[t(Triangle, 128.0, 176.0, 0.34, 0.16).swell(0.12).trembling(31.0, 0.16), t(Triangle, 262.0, 214.0, 0.2, 0.07).after(0.1).swell(0.06).trembling(43.0, 0.2)];

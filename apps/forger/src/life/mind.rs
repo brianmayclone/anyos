@@ -48,6 +48,8 @@ pub struct Mind {
     food: Option<Cell>,
     /// Where somebody of a village lives.
     pub home: Option<super::village::Home>,
+    /// What somebody of the story has come for.
+    pub errand: Option<super::errand::Errand>,
 }
 
 impl Mind {

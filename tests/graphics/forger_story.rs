@@ -12,8 +12,8 @@ use story::choices::*;
 use story::tasks::{Need, TASKS};
 use story::{Facts, Refused, Story, Taker, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 9, caught: true };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false };
 
 /// The next village whose fountain is still dry.
 fn dry(s: &Story) -> Option<i32> {
@@ -65,9 +65,9 @@ fn numbers_are_unique_and_lead_somewhere() {
 #[test]
 fn every_way_can_be_played_to_the_end() {
     let mut met = BTreeSet::new();
-    for owner in 0..3 {
+    for (owner, power) in [(0, 0), (1, 1), (2, 0)] {
         for (coal, rails) in (0..2).flat_map(|c| (0..3).map(move |r| (c, r))) {
-            let (s, order) = play(&|c| [coal, rails, owner][c as usize]);
+            let (s, order) = play(&|c| [coal, rails, owner, power][c as usize]);
             assert_eq!(s.way(OWNER), Some(owner));
             assert!(s.open().next().is_none(), "stuck at {:?}", s.open().map(|t| t.name).collect::<Vec<_>>());
             assert_eq!((s.way(COAL), s.way(RAILS)), (Some(coal), Some(rails)));
@@ -183,7 +183,8 @@ fn somebody_always_tells_how_it_goes_on() {
         assert!(s.is_done(main.number), "{}", main.name);
         seen += 1;
     }
-    assert!(seen == 24 && !s.is_done(16), "{seen}");
+    // The mine comes to life on the way.
+    assert!(seen == 31 && !s.is_done(16), "{seen}");
 }
 
 /// People at a stop take what is for them and nothing else, load by load.
@@ -217,4 +218,32 @@ fn what_was_seen_once_stays_true() {
     let mut s = Story::unpack(&s.pack()).unwrap();
     assert_eq!(s.check(&Facts { water: Some(3), ..NOTHING }).iter().map(|t| t.number).collect::<Vec<_>>(), [21]);
     assert_eq!(s.question().map(|q| q.0), Some(OWNER));
+}
+
+/// Machines have to run once, all of them, but not at the same time. The
+/// light has to come back after it went out.
+#[test]
+fn the_first_light_comes_goes_and_comes_back() {
+    let mut b = Story::default().pack();
+    // Everything of the first three chapters.
+    b[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    b[4] = 0b11;
+    b[16..19].copy_from_slice(&[1, 1, 1]);
+    let mut s = Story::unpack(&b).unwrap();
+    assert_eq!((s.chapter(), s.open().next().map(|t| t.number)), (4, Some(34)));
+    let only = |s: &mut Story, id: block::Id, n: u16| s.check(&Facts { works: &|what| if what == id { n } else { 0 }, ..NOTHING }).len();
+    assert_eq!(only(&mut s, block::WATER_WHEEL, 1) + only(&mut s, block::WATER_WHEEL, 2) + only(&mut s, block::LAMP, 4), 0);
+    s = Story::unpack(&s.pack()).unwrap();
+    assert_eq!(only(&mut s, block::SWITCH, 1), 1);
+    assert!(s.decide(POWER, 1));
+    assert_eq!(s.check(&NOTHING)[0].number, 35);
+    assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::COAL_ORE, 200)));
+    assert_eq!(s.check(&Facts { works: &|_| 9, power: 199.0, ..NOTHING }).len(), 0);
+    assert_eq!(s.check(&Facts { power: 240.0, ..NOTHING })[0].number, 37);
+    let light = |s: &mut Story, lit: u16| s.check(&Facts { lit, ..NOTHING }).iter().map(|t| t.number).collect::<Vec<_>>();
+    assert!(light(&mut s, 4).is_empty());
+    assert_eq!((light(&mut s, 5), light(&mut s, 0), light(&mut s, 5)), (vec![38], vec![], vec![39]));
+    assert_eq!(s.business(Who::Levin, |_| 9).map(|t| t.number), None);
+    assert_eq!(s.check(&Facts { caught: true, ..NOTHING })[0].number, 40);
+    assert_eq!(s.business(Who::Levin, |_| 0).map(|t| t.number), Some(41));
 }

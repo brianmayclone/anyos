@@ -87,7 +87,7 @@ pub struct Village {
 /// People of the story live in the first village, one in each house. Their
 /// numbers in `NAMES`: Mara, Jorin, Kasper, Runa. Levin comes from afar.
 const CAST: [u8; 4] = [0, 1, 7, 4];
-const LEVIN: u8 = 23;
+pub const LEVIN: u8 = 23;
 
 /// The name of somebody in the land of the story. `house` counts the houses
 /// of the first village, elsewhere it is `None`.
@@ -280,7 +280,14 @@ fn walk_home(c: &mut Creature, world: &World, home: Home, pace: f32, dt: f32) ->
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn dwell(c: &mut Creature, world: &World, people: &[Person], others: Others, village: &mut Village, dark: bool, random: &mut Random, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
-    let Some(home) = c.mind.home else { return Wish::default() };
+    if let Some(errand) = c.mind.errand {
+        return super::errand::run(c, errand, world, people, deeds, dt);
+    }
+    let Some(home) = c.mind.home else {
+        // A guest without a house looks at whoever comes.
+        let near = nearest(people, c.pos, |_| true).filter(|n| n.1 < 6.0);
+        return Wish { look: near.map(|(p, _)| sub(p.pos, c.pos)), ..Wish::default() };
+    };
     if c.hurt > 8.0 {
         c.health = (c.health + dt).min(c.species.health());
     }

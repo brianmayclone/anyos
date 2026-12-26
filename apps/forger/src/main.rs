@@ -499,6 +499,9 @@ fn main() {
                     _ => demo::lastrail::second_chapter(s, arg == "--story=ride"),
                 });
             }
+            if opts.split_whitespace().any(|arg| arg == "--story=light") {
+                s.demo = Some(demo::light::fourth_chapter(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--wagon") {
                 s.demo = Some(demo::lastrail::wagon(s));
             }

@@ -110,6 +110,14 @@ impl Movers {
         self.vertices.clear();
         let creatures = &life.creatures[..];
         for c in creatures {
+            if let Some(at) = crate::life::errand::lantern(c) {
+                let turn = Turn::facing(c.ahead);
+                self.cuboid(at, &turn, [0.05, 0.075, 0.05], textures::GLOW, 1.0, 0x3F);
+                for up in [-0.09, 0.09] {
+                    self.cuboid(add(at, [0.0, up, 0.0]), &turn, [0.065, 0.015, 0.065], block::COAL_ORE, 0.2, 0x3F);
+                }
+                self.cuboid(add(at, [0.0, 0.15, 0.0]), &turn, [0.008, 0.05, 0.008], block::COAL_ORE, 0.1, 0x3F);
+            }
             self.creature(c, now);
         }
         for p in people {

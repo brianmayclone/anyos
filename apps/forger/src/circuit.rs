@@ -19,8 +19,8 @@ const BEAT: f32 = 0.1;
 const SPARK: f32 = 0.35;
 pub const FUSE: f32 = 3.0;
 /// Cells of one cable, and cells looked at in one beat.
-const LONGEST: usize = 6000;
-const WORK: usize = 9000;
+const LONGEST: usize = 14000;
+const WORK: usize = 18000;
 /// Cells one battery can feed. A generator feeds any line.
 const BATTERY_CELLS: usize = 64;
 /// Kilowatts of what feeds a line.

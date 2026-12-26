@@ -1,6 +1,11 @@
 //! The story in the world: who is spoken to, what changes hands, what the
 //! tasks look at, and how a new story begins. The rules stand in `story`.
 
+#[path = "campaign/night.rs"]
+pub mod night;
+#[path = "campaign/signs.rs"]
+mod signs;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::i18n::{t, tf};
@@ -63,6 +68,7 @@ pub struct Campaign {
     inspector: Inspector,
     pub homes: Homes,
     pub storm: Storm,
+    pub night: night::Night,
     /// When it was last looked at.
     then: u32,
 }
@@ -84,13 +90,24 @@ pub struct Storm {
     over: bool,
 }
 
+/// What the campaign has counted itself.
+#[derive(Clone, Copy, Default)]
+struct Seen {
+    joined: i32,
+    homes: u16,
+    blown: bool,
+    caught: bool,
+    /// The line was cut, the villages do not know yet.
+    dark: bool,
+}
+
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), then: anyos_std::sys::uptime_ms() }
     }
 
-    fn seen(&self) -> (i32, u16, bool) {
-        (self.joined, self.homes.count, self.storm.over)
+    fn seen(&self) -> Seen {
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0 }
     }
 }
 
@@ -209,6 +226,7 @@ pub fn tick(s: &mut GameState) {
     let dt = now.wrapping_sub(core::mem::replace(&mut c.then, now)).min(2000) as f32 / 1000.0;
     storm(s, dt);
     homes(s);
+    night::tick(s, dt);
     look(s);
 }
 
@@ -281,14 +299,22 @@ fn homes(s: &mut GameState) {
     }
 }
 
+/// Name of the village of the line next to a place.
+fn near_stop(s: &GameState, at: [i32; 3]) -> String {
+    let lines = &s.sim.world.lines;
+    let far = |v: &[i32; 3]| (v[0] - at[0]).abs();
+    let next = (-1..=12).filter_map(|k| lines.village(k)).min_by_key(far);
+    next.and_then(|[x, _, z]| lines.called([x, z])).unwrap_or_default()
+}
+
 /// Run `f` with what the tasks look at.
 pub fn with_facts<R>(s: &GameState, f: impl FnOnce(&Facts) -> R) -> R {
-    let seen = s.campaign.as_ref().map_or((0, 0, false), Campaign::seen);
+    let seen = s.campaign.as_ref().map_or(Seen::default(), Campaign::seen);
     facts(s, seen, f)
 }
 
 /// `seen` comes along, as the campaign is taken out while it looks.
-fn facts<R>(s: &GameState, (joined, homes, blown): (i32, u16, bool), f: impl FnOnce(&Facts) -> R) -> R {
+fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
     let pos = place(s);
     let [x, y, z] = floor3(pos);
     let world = &s.sim.world;
@@ -299,13 +325,17 @@ fn facts<R>(s: &GameState, (joined, homes, blown): (i32, u16, bool), f: impl FnO
     f(&Facts {
         carries: &|id| s.inventory.count(id),
         stands: &stands,
-        joined,
+        joined: seen.joined,
         stop: world.lines.at_stop([x, y, z]),
         depth: world.height(x, z) as f32 - pos[1],
         rides: crate::session::engine(s).is_some_and(|e| e.speed.abs() > 3.0),
-        homes,
+        homes: seen.homes,
         water: s.sim.machines.pipes.flowing().filter(|c| (c[0] - x).abs() < 64 && (c[2] - z).abs() < 64).find_map(|c| world.lines.at_stop(c)),
-        blown,
+        blown: seen.blown,
+        works: &|id| signs::works(s, id, [x, y, z]),
+        power: signs::power(s, [x, y, z]),
+        lit: if seen.dark { 0 } else { night::lit(s) },
+        caught: seen.caught,
     })
 }
 
@@ -326,6 +356,7 @@ fn look(s: &mut GameState) {
             });
             say(s, "", &tf("You get: {}", &[&t(block::name(id))]));
         }
+        night::after(s, task.number);
     }
     if now > chapter {
         let name = crate::story::tasks::CHAPTERS[now as usize - 1];

@@ -38,7 +38,7 @@ def house(n): return build(brick=55 * n, plank=140 * n, stone=70 * n, wood=20 * 
 def rails(km): return build(rail=1000 * km) + walk(km)          # by hand
 def wagon(km): return bring(rail=1000 * km) + h(km * 1000 / 2)  # with the track wagon
 def bed(km, blocks): return h(km * 1000 * blocks * 1.1)         # cuttings and banks, dug and filled
-def line(km): return build(pole=1000 * km / 14) + walk(km)
+def line(km): return build(pole=1000 * km / 20) + walk(km)
 def bridge(m): return build(stone=26 * m)
 def tunnel(m): return dig(15 * m) + build(stone=2 * m, plank=2 * m)
 
@@ -69,11 +69,11 @@ MAIN = [
   ("Das Barometer fällt", "Stämme für drei Dörfer", ride(8 * HOP) + bring(wood=180), 0.3),
   ("Sturmnacht", "Abstützen, den Sturm überstehen, danach je Weg aufbauen", plan(11) + bring(plank=400, brick=100, glass=8, gold=17), 0.8)]),
  ("4", "Das erste Licht", [
-  ("Strom für die Schmiede", "Wasserrad, Generator, Schalter und Gatter", build(cable=160) + bring(ore=60, wood=60) + plan(30), 1.0),
-  ("ENTSCHEIDUNG 4", "Viele Wasserräder am Fluss oder ein Kohlekraftwerk", build(brick=900, concrete=350, cable=200) + bring(ore=260, coal=400), 1.5),
-  ("Fünf Dörfer am Netz", "Masten entlang der Bahn, fünf Anschlüsse", line(5 * HOP) + bring(station=5) + ride(20), 1.0),
-  ("Wer hat das Licht genommen?", "Jemand kappt nachts Leitungen: Spuren, Wachen, Verfolgung", line(1.5) + ride(25) + talk(12), 2.5),
-  ("Förderband und Aufzug", "Die Mine des Bergmanns mechanisieren", dig(4200) + build(plank=500, cable=120, rail=300) + bring(iron=90), 1.2)]),
+  ("Strom für die Schmiede", "Zwei Wasserräder, Kabel, Schalter und vier Lampen", build(cable=60) + bring(ore=4, wood=4, plank=20, glass=4) + walk(1) + plan(15), 0.6),
+  ("ENTSCHEIDUNG 4", "Acht Wasserräder am Fluss oder ein Kohlekraftwerk mit vier Generatoren", build(cable=120) + bring(ore=16, wood=16, plank=80) + talk(4) + walk(2) + plan(20), 0.8),
+  ("Fünf Dörfer am Netz", "Masten entlang der Bahn, fünf Anschlüsse", line(4 * HOP) + bring(station=5, ore=28, wood=28, plank=140) + build(cable=250) + ride(20), 1.0),
+  ("Wer hat das Licht genommen?", "Lücke in der Leitung finden, nachts wachen, Verfolgung, Levin anhören", walk(6) + bring(food=60, coal=80) + ride(12) + talk(6), 1.2),
+  ("Förderband und Aufzug", "Aufzug und zwölf Bänder unter Strom, 45 m tief", dig(1200) + build(plank=120, cable=90) + bring(ore=30) + plan(15), 0.8)]),
  ("5", "Die Nordbahn", [
   ("Die alte Karte", "Fünf Orte aus Truhenkarten finden, Türme und Tempel", walk(14) + ride(25), 4.0),
   ("Vermessung", "Beide Trassen ablaufen, Pfähle setzen", walk(14) + build(plank=300), 1.0),

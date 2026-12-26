@@ -4,6 +4,7 @@ use crate::block;
 use crate::state::GameState;
 
 pub mod lastrail;
+pub mod light;
 #[path = "demo/worth.rs"]
 pub mod worth;
 pub mod home;
@@ -84,6 +85,7 @@ enum Scene {
     Chapter,
     /// The track wagon at work.
     Wagon,
+    Light,
     /// With the train along a line.
     Journey,
     Collapse,
@@ -437,6 +439,11 @@ impl Demo {
                 return lastrail::tell(s, second);
             }
             Scene::Chapter => return,
+            Scene::Light => {
+                let new = second != self.stage;
+                self.stage = second;
+                return light::work(s, second, new);
+            }
             Scene::Wagon => {
                 let new = second != self.stage;
                 self.stage = second;

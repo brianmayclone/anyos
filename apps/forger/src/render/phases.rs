@@ -1,9 +1,10 @@
-//! Where the time of a frame goes when the processor draws it. Only counts
-//! with --fps-log, as it has to finish every step before the next begins.
+//! Where the time of a frame goes. Only counts with --fps-log. Without a
+//! graphics card every step is finished before the next begins; with one it
+//! is the time of the processor, and the card shows up where one waits for it.
 
 use libgl_client as gl;
 
-pub const NAMES: [&str; 11] = ["world", "shadow", "sky", "terrain", "water", "glass", "weather", "present", "wait", "rules", "chunks"];
+pub const NAMES: [&str; 13] = ["world", "shadow", "sky", "terrain", "water", "glass", "weather", "present", "wait", "rules", "chunks", "near", "distant"];
 
 #[derive(Default)]
 pub struct Phases {
@@ -29,10 +30,12 @@ fn ticks() -> u64 {
 impl Phases {
     /// Everything since the last mark belongs to this step.
     pub fn mark(&mut self, step: usize) {
-        if !self.on || gl::get_hw_backend() {
+        if !self.on {
             return;
         }
-        gl::flush();
+        if !gl::get_hw_backend() {
+            gl::flush();
+        }
         let now = ticks();
         if self.last != 0 {
             self.spent[step] += now.wrapping_sub(self.last);

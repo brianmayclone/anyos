@@ -289,7 +289,9 @@ and rails left. `--story=2` plays the second chapter from its first task on,
 `--story=water`, `--story=houses` and `--story=storm` begin at the river, at the
 new houses and before the storm, which comes sooner there. `--cast` shows the
 main persons beside each other. All of them but the last need nothing else: the scene makes a
-campaign world. Goods come from nowhere there, the people and the rules do not.
+campaign world. `--story=light --hour=22` plays the fourth: five villages have
+light, a mast falls out of sight, the gap is closed, and at night Levin comes to
+saw another one and is caught. Goods come from nowhere there, the people and the rules do not.
 `forger_train` covers the wagon's laying, slopes, supply and stops,
 `forger_land` joins the stops of twelve campaign lands, `forger_story` checks
 that somebody always tells of the main task, on every way through the decisions.
