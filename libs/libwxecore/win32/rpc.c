@@ -3,6 +3,7 @@
 // kernel. No socket, ambient credentials or foreign pointers are involved.
 #include "rpc.h"
 #include "dispatcher.h"
+#include "news.h"
 typedef uintptr_t Handle;
 typedef u32 (__stdcall *ThreadProc)(void *);
 DISPATCH_IMPORT Handle __stdcall CreateThread(const u32 *, uintptr_t, ThreadProc, void *, u32, u32 *);
@@ -425,6 +426,7 @@ u32 wxe_rpc_call(Handle id, const WxeRpcSyntax *iid, u32 proc, const void *input
     if (!error) {
         u32 start = GetTickCount();
         for (;;) {
+            u32 seen = news_number();
             error = WxeRpc(RECEIVE, p.id, (Handle)&p, (Handle)buffer);
             if (error != PENDING)
                 break;
@@ -436,7 +438,7 @@ u32 wxe_rpc_call(Handle id, const WxeRpcSyntax *iid, u32 proc, const void *input
                 error = 1818; // RPC_S_CALL_CANCELLED
                 break;
             }
-            Sleep(1);
+            news_answer(seen, start, b.timeout ? b.timeout : UINT32_MAX);
         }
     }
     if (error || p.status) {
@@ -446,6 +448,26 @@ u32 wxe_rpc_call(Handle id, const WxeRpcSyntax *iid, u32 proc, const void *input
     *output = buffer;
     *output_size = p.size;
     return 0;
+}
+
+// Threads that wait until calls or the whole listener have ended.
+static u32 watchers[8];
+static u32 *watch(void) {
+    for (unsigned i = 0; i < sizeof watchers / sizeof *watchers; ++i) {
+        u32 none = 0;
+        if (__atomic_compare_exchange_n(&watchers[i], &none, GetCurrentThreadId(), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+            return &watchers[i];
+    }
+    return NULL; // All places are taken. This thread looks more often.
+}
+static void unwatch(u32 *place) {
+    if (place) __atomic_store_n(place, 0, __ATOMIC_SEQ_CST);
+}
+static void tell_watchers(void) {
+    for (unsigned i = 0; i < sizeof watchers / sizeof *watchers; ++i) {
+        u32 tid = __atomic_load_n(&watchers[i], __ATOMIC_SEQ_CST);
+        if (tid) news_tell(tid);
+    }
 }
 
 typedef struct {
@@ -749,11 +771,13 @@ static u32 deliver(WxePacket *p, Call *current) {
     enter();
     --slot->active;
     leave();
+    tell_watchers();
     return error;
 }
 static u32 __stdcall serve(void *arg) {
     Call *current = arg;
     for (;;) {
+        u32 seen = news_number();
         enter();
         u32 active = listening;
         leave();
@@ -762,7 +786,7 @@ static u32 __stdcall serve(void *arg) {
         WxePacket p;
         u32 status = WxeRpc(RECEIVE, 0, (Handle)&p, (Handle)current->input);
         if (status == PENDING) {
-            Sleep(1);
+            news_wait(seen, 0, NULL, NEWS_ANSWER);
             continue;
         }
         if (status)
@@ -782,6 +806,7 @@ static u32 __stdcall serve(void *arg) {
     listening = 0;
     --running;
     leave();
+    tell_watchers();
     return 0;
 }
 u32 WIN(RpcServerUseProtseqEpW, 16)
@@ -867,7 +892,9 @@ u32 WIN(RpcServerRegisterIf, 12)
 u32 WIN(RpcServerUnregisterIf, 12) RpcServerUnregisterIf(void *spec, const void *type, int wait) {
     if (type)
         return UNSUPPORTED;
+    u32 *place = wait ? watch() : NULL;
     for (;;) {
+        u32 seen = news_number();
         enter();
         int active = 0, found = 0;
         for (unsigned i = 0; i < MAX_INTERFACES; ++i) {
@@ -885,23 +912,27 @@ u32 WIN(RpcServerUnregisterIf, 12) RpcServerUnregisterIf(void *spec, const void 
                     interfaces[i] = (Interface){0};
                 }
         leave();
-        if (!active)
-            return found ? 0 : NO_INTERFACE;
-        if (!wait || active_binding(0))
-            return BUSY;
-        Sleep(1);
+        if (!active || !wait || active_binding(0)) {
+            unwatch(place);
+            return active ? BUSY : found ? 0 : NO_INTERFACE;
+        }
+        news_wait(seen, 0, NULL, place ? NEWS_ANSWER : NEWS_LOOP);
     }
 }
 u32 WIN(RpcMgmtWaitServerListen, 0) RpcMgmtWaitServerListen(void) {
     if (active_binding(0))
         return BUSY;
+    u32 *place = watch();
     for (;;) {
+        u32 seen = news_number();
         enter();
         u32 active = running;
         leave();
-        if (!active)
+        if (!active) {
+            unwatch(place);
             return 0;
-        Sleep(1);
+        }
+        news_wait(seen, 0, NULL, place ? NEWS_ANSWER : NEWS_LOOP);
     }
 }
 u32 WIN(RpcServerListen, 12) RpcServerListen(u32 minimum, u32 maximum, int async) {

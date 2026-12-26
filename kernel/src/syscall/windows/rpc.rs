@@ -357,9 +357,11 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
                 return Err(1719); // RPC_S_NO_PROTSEQS
             }
             if a == 0 {
-                let clients = bus.stop(pd, false);
+                let mut told = bus.stop(pd, false);
+                // The own receivers notice that there is nothing more to wait for.
+                told.extend(bus.take_idle(pd, false));
                 drop(bus);
-                clients.into_iter().for_each(tell_thread);
+                told.into_iter().for_each(tell_thread);
             }
         }
         3 => {
