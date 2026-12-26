@@ -831,7 +831,10 @@ impl Client {
                 ));
             }
             // All that Roslyn said before was without the project.
-            "workspace/projectInitializationComplete" => self.check_again(),
+            "workspace/projectInitializationComplete" => {
+                self.check_again();
+                self.count_again();
+            }
             _ if self.open => events.push(Event::Told {
                 method: String::from(method),
                 params: params.clone(),
@@ -1787,6 +1790,13 @@ mod tests {
         c.count_uses(FILE);
         assert!(asked(&mut c, "textDocument/documentSymbol").is_none());
         c.feed(&frame(r#"{"method":"$/progress","params":{"token":"t","value":{"kind":"end"}}}"#));
+        c.count_uses(FILE);
+        let id = asked(&mut c, "textDocument/documentSymbol").unwrap()["id"].as_i64().unwrap();
+        // What Roslyn said before was without the project.
+        c.feed(&frame(&format!(r#"{{"id":{id},"result":[]}}"#)));
+        c.count_uses(FILE);
+        assert!(asked(&mut c, "textDocument/documentSymbol").is_none());
+        c.feed(&frame(r#"{"method":"workspace/projectInitializationComplete","params":{}}"#));
         c.count_uses(FILE);
         let id = asked(&mut c, "textDocument/documentSymbol").unwrap()["id"].as_i64().unwrap();
         // An answer for an old text ends it.
