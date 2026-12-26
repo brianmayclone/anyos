@@ -12,6 +12,10 @@ const THREAD_CALL: u64 = 0x10000; // CLONE_THREAD
 const CONFINE: u64 = 0x4d58_4c4b;
 const NEW_NAMESPACES: u64 = 0x7e02_0000;
 
+/// Vulkan of the graphics card, see `syscall::vulkan`. The host has a driver of
+/// its own for the processor and asks only for a card.
+const GRAPHICS: u64 = 0x4159_564e;
+
 /// The file that tells programs which name server the network has. macOS
 /// keeps it up to date, so it is made from the configuration on each access.
 pub(super) const RESOLVER: u16 = 0x3a00;
@@ -43,6 +47,7 @@ fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
         149 | 150 | 310 | 311 | 436 => 0, // keep in memory, copy within the own address space, close many
         60 | 61 | 247 => 0, // exit and waiting for own children
         0x4159_5043 if a1 <= 2 => CAP_AUDIO, // output of sound
+        GRAPHICS => CAP_DISPLAY,
         157 if matches!(a1, 3 | 4 | 15 | 16) => 0, // prctl: dumpable, name
         200 | 234 => 0, // tkill and tgkill, limited to own threads below
         2 | 4 | 6 | 21 | 76 | 80..=94 | 137 | 191..=196 | 217 | 235 | 253..=255 | 257 | 258 | 260..=269 | 280
@@ -82,6 +87,7 @@ pub(crate) fn dispatch_mac(regs: &mut SyscallRegs) -> u64 {
         Some(_) if matches!(regs.rax, 200 | 234) && !crate::task::confinement::own_task(if regs.rax == 200 { regs.rdi } else { regs.rsi } as u32) => {
             linux_err(ESRCH)
         }
+        Some(_) if regs.rax == GRAPHICS => crate::syscall::vulkan::call(arguments),
         Some(_) => dispatch(regs),
     }
 }

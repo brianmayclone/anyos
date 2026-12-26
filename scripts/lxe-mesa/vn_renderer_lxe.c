@@ -8,6 +8,14 @@
 #include <unistd.h>
 #include <stdatomic.h>
 
+// A program with a driver of its own for the processor defines this and gets
+// nothing here unless a graphics card does the work.
+#ifdef ANYOS_ONLY_A_CARD
+enum { LXE_VN_WANTED = 1 };
+#else
+enum { LXE_VN_WANTED = 0 };
+#endif
+
 enum { LXE_VN_OPEN, LXE_VN_CLOSE, LXE_VN_MAP, LXE_VN_CONTROL, LXE_VN_MEMORY, LXE_VN_CAPS = 7, LXE_VN_FREE };
 static uintptr_t lxe_call(uintptr_t a, uintptr_t b, uintptr_t c, unsigned context, unsigned op) {
     long result = syscall(0x4159564eL, a, b, c, (unsigned long)context, (unsigned long)op, 0UL);
@@ -125,7 +133,7 @@ static VkResult lxe_submit(struct vn_renderer *r, const struct vn_renderer_submi
 VkResult vn_renderer_create_virtgpu(struct vn_instance *i, const VkAllocationCallbacks *a,
                                     struct vn_renderer **out) {
     unsigned data[64] = {0};
-    if (lxe_call((uintptr_t)data, sizeof(data), 0, 0, LXE_VN_CAPS) < 156 || !data[4] || !data[38])
+    if (lxe_call((uintptr_t)data, sizeof(data), LXE_VN_WANTED, 0, LXE_VN_CAPS) < 156 || !data[4] || !data[38])
         return VK_ERROR_INITIALIZATION_FAILED;
     struct lxe_renderer *w = vk_zalloc(a, sizeof(*w), 8, VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
     if (!w)
