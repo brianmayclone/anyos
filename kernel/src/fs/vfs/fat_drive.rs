@@ -145,6 +145,7 @@ pub(super) fn read_dir(drive: &Drive, rest: &str) -> Result<Vec<DirEntry>, FsErr
     Ok(entries.iter().map(|entry| {
         let (file_type, mode) = kind_of(&entry.node);
         DirEntry {
+            mtime_nsec: 0,
             dos_attrs: dos(&entry.node),
             mtime: entry.node.modified,
             name: entry.name.clone(),

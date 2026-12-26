@@ -356,6 +356,7 @@ impl Iso9660Fs {
         Ok(records
             .into_iter()
             .map(|r| DirEntry {
+                mtime_nsec: 0,
                 mtime: 0,
                 dos_attrs: 0,
                 name: r.name,

@@ -5050,6 +5050,7 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
                 let name = &mp.path[5..]; // strip "/mnt/"
                 if !name.contains('/') && !name.is_empty() {
                     entries.push(DirEntry {
+                        mtime_nsec: 0,
                         mtime: 0,
                         dos_attrs: 0,
                         name: String::from(name),
@@ -5128,6 +5129,7 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
                 let mut out = Vec::with_capacity(entries.len());
                 for e in entries {
                     out.push(DirEntry {
+                        mtime_nsec: 0,
                         mtime: 0,
                         dos_attrs: 0,
                         name: e.name,
@@ -5246,6 +5248,7 @@ fn add_virtual_root_entries_snapshot(
 ) {
     if add_boot && !entries.iter().any(|e| e.name == "boot") {
         entries.push(DirEntry {
+            mtime_nsec: 0,
             mtime: 0,
             dos_attrs: 0,
             name: String::from("boot"),
@@ -5259,6 +5262,7 @@ fn add_virtual_root_entries_snapshot(
     }
     if add_dev {
         entries.push(DirEntry {
+            mtime_nsec: 0,
             mtime: 0,
             dos_attrs: 0,
             name: String::from("dev"),
@@ -5272,6 +5276,7 @@ fn add_virtual_root_entries_snapshot(
     }
     if add_mnt {
         entries.push(DirEntry {
+            mtime_nsec: 0,
             mtime: 0,
             dos_attrs: 0,
             name: String::from("mnt"),

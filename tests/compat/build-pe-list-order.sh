@@ -12,7 +12,7 @@ build() { # machine target arch out
         llvm-dlltool -m "$3" -k -d "$work/$dll.def" -l "$work/$dll.lib"
         libs+=("$work/$dll.lib")
     done <<'L'
-kernel32 ExitProcess@4 GetTempPathW@8 GetTempFileNameW@16 CreateFileW@28 CloseHandle@4 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 SetCurrentDirectoryW@4 FindFirstFileW@8 FindNextFileW@8 FindClose@4
+kernel32 ExitProcess@4 GetTempPathW@8 GetTempFileNameW@16 CreateFileW@28 CloseHandle@4 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 SetCurrentDirectoryW@4 FindFirstFileW@8 FindNextFileW@8 FindClose@4 GetFileAttributesExW@12
 L
     clang --target="$2-pc-windows-msvc" -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe \
         -fshort-wchar -Wall -Wextra -Werror -c "$(dirname "$0")/windows_list_order.c" -o "$work/test.obj"

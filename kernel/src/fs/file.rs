@@ -156,6 +156,8 @@ pub struct DirEntry {
     pub dos_attrs: u8,
     /// Last write in Unix seconds, 0 if the file system does not list it.
     pub mtime: u32,
+    /// The part of a second that belongs to it.
+    pub mtime_nsec: u32,
     pub name: String,
     pub file_type: FileType,
     pub size: u64,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // A directory lists "." and ".." first, then its names in alphabetical order.
+// The size and time of a file are the same as if somebody asks for the file.
 #include <stddef.h>
 #include <stdint.h>
 typedef uint32_t U;
@@ -16,6 +17,7 @@ API int SetCurrentDirectoryW(const wchar_t *);
 API uintptr_t FindFirstFileW(const wchar_t *, void *);
 API int FindNextFileW(uintptr_t, void *);
 API int FindClose(uintptr_t);
+API int GetFileAttributesExW(const wchar_t *, int, void *);
 
 static struct { U fields[11]; wchar_t name[260], alternate[14]; } found;
 
@@ -30,6 +32,17 @@ static int lists(const wchar_t *pattern, const wchar_t *const *names, int count)
     do ok = i < count && same(found.name, names[i++]);
     while (ok && FindNextFileW(h, &found));
     return FindClose(h) && ok && i == count;
+}
+
+static int agrees(const wchar_t *pattern) {
+    uintptr_t h = FindFirstFileW(pattern, &found);
+    if (h == UINTPTR_MAX) return 0;
+    int ok = 1;
+    U file[9]; // WIN32_FILE_ATTRIBUTE_DATA
+    do ok = GetFileAttributesExW(found.name, 0, file) && file[5] == found.fields[5] && file[6] == found.fields[6] &&
+            file[7] == found.fields[7] && file[8] == found.fields[8];
+    while (ok && FindNextFileW(h, &found));
+    return FindClose(h) && ok;
 }
 
 void mainCRTStartup(void) {
@@ -49,6 +62,7 @@ void mainCRTStartup(void) {
     else if (!lists(L"*", all, 6)) result = 11;
     else if (!lists(L"*.txt", some, 3)) result = 12;
     else if (!lists(L"Beta\\*", all, 2)) result = 13;
+    else if (!agrees(L"*.txt")) result = 14;
     for (int i = 0; i < 3; ++i) DeleteFileW(files[i]);
     RemoveDirectoryW(L"Beta");
     SetCurrentDirectoryW(dir);

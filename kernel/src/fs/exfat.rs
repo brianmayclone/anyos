@@ -2237,6 +2237,7 @@ impl ExFatFs {
                 };
                 if let Some(Ok(file)) = name.link().map(|id| self.object(id)) {
                     entries.push(DirEntry {
+                        mtime_nsec: file.times.mtime_nsec,
                         mtime: file.times.mtime,
                         dos_attrs: file.attributes as u8 & DOS_MASK,
                         name: name_str,
@@ -2252,8 +2253,10 @@ impl ExFatFs {
                 }
             }
 
+            let times = timestamps::read(&buf[i..i + 32]);
             entries.push(DirEntry {
-                mtime: timestamps::read(&buf[i..i + 32]).mtime,
+                mtime_nsec: times.mtime_nsec,
+                mtime: times.mtime,
                 dos_attrs: attributes as u8 & DOS_MASK,
                 name: name_str,
                 file_type,

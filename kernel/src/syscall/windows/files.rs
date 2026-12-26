@@ -665,6 +665,7 @@ fn search_entries(path: &str) -> Result<CrtSearch, u32> {
         for name in [".", ".."] {
             if matches_name(pattern, name) && !entries.iter().any(|e| e.name == name) {
                 entries.push(crate::fs::file::DirEntry {
+                    mtime_nsec: 0,
                     mtime: 0,
                     dos_attrs: 0,
                     name: String::from(name),
@@ -709,7 +710,7 @@ fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
     let flags = if entry.is_symlink { 0x400 } else { flags(entry.file_type, entry.mode, entry.dos_attrs) };
     attrs[..4].copy_from_slice(&flags.to_le_bytes());
     if entry.mtime != 0 {
-        let ticks = (entry.mtime as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ;
+        let ticks = (entry.mtime as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ + entry.mtime_nsec as u64 / 100;
         attrs[20..28].copy_from_slice(&ticks.to_le_bytes());
     }
     attrs[28..32].copy_from_slice(&((entry.size >> 32) as u32).to_le_bytes());

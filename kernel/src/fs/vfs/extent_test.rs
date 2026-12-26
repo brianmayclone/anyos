@@ -668,6 +668,10 @@ fn time_of_overwritten() -> Result<(), String> {
         let times = stat(&path).map_err(step("stat"))?.times;
         if (times.mtime, times.mtime_nsec) <= last { return Err(format!("change {round}: {times:?} after {last:?}")); }
         last = (times.mtime, times.mtime_nsec);
+        let listed = read_dir(MOUNT).map_err(step("listing"))?;
+        if !listed.iter().any(|e| e.name == "time" && (e.mtime, e.mtime_nsec) == last) {
+            return Err(format!("change {round}: the list of the folder has another time than {last:?}"));
+        }
         let start = crate::time::wall_clock_unix_ms();
         while crate::time::wall_clock_unix_ms() < start + 20 { core::hint::spin_loop(); }
     }
