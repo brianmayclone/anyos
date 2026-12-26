@@ -489,23 +489,25 @@ static u32 *slot_value(Slot *slots, u32 i) {
     }
     return value;
 }
+// The exit of the process can begin at any moment. Look after the access, so
+// that no thread goes on with what a DLL has given back by then.
 static int set_slot(Slot *slots, u32 i, void *v) {
-    stop_after_exit();
     lock_slots();
     u32 *p = slot_value(slots, i);
     if (p)
         *p = U(v);
     unlock_slots();
+    stop_after_exit();
     return p != NULL;
 }
 static void *get_slot(Slot *slots, u32 i) {
-    stop_after_exit();
     lock_slots();
     u32 *p = slot_value(slots, i);
     void *result = p ? PTR(*p) : NULL;
     if (p)
         SetLastError(0);
     unlock_slots();
+    stop_after_exit();
     return result;
 }
 static int free_slot(Slot *slots, u32 i) {
