@@ -156,7 +156,7 @@ static int test_heap_size(void) {
             policy(heap, 0, NULL, 4) || GetLastError() != 87)
             return 2412;
         if (policy(heap | (1ull << 32), 0, &mode, 4) || GetLastError() != 6 ||
-            policy(0, 1, NULL, 0) || GetLastError() != 50)
+            !policy(0, 1, NULL, 0) || policy(0, 1, &mode, 4) || GetLastError() != 87)
             return 2413;
         mode = 1;
         if (policy(heap, 0, &mode, 4) || GetLastError() != 87)

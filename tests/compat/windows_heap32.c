@@ -73,8 +73,6 @@ void mainCRTStartup(void) {
         ExitProcess(1);
     if (HeapSetInformation(heap, 0, &mode, 1) || GetLastError() != 87)
         ExitProcess(2);
-    if (HeapSetInformation(0, 1, 0, 0) || GetLastError() != 50)
-        ExitProcess(3);
     if (HeapSetInformation(UINT32_MAX, 0, &mode, sizeof mode) || GetLastError() != 6)
         ExitProcess(4);
     if (HeapSetInformation(heap, 9, 0, 0) || GetLastError() != 87)
@@ -174,5 +172,8 @@ void mainCRTStartup(void) {
     for (U i = 0; i < 82; ++i)
         if (records[i][0] != i || !HeapFree(heap, 0, records[i]))
             ExitProcess(28);
+    // From here on a wrong release would end the process.
+    if (!HeapSetInformation(0, 1, 0, 0) || HeapSetInformation(0, 1, &mode, 4) || GetLastError() != 87)
+        ExitProcess(3);
     ExitProcess(0);
 }
