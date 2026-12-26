@@ -75,6 +75,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_pty_keys,
         },
         TestCase {
+            name: "mutex_reservation",
+            run: test_mutex_reservation,
+        },
+        TestCase {
             name: "pty_output_waits_for_reader",
             run: test_pty_output,
         },
@@ -349,6 +353,87 @@ fn test_pty_output(ctx: &mut TestContext) {
     pty::destroy(id);
     pipe::close(input);
     pipe::close(output);
+}
+
+static BUSY_LOCK: crate::sync::mutex::Mutex<u32> = crate::sync::mutex::Mutex::new(0);
+/// Turns the waiting thread got, and the longest time it waited for one.
+static TURNS: [core::sync::atomic::AtomicU32; 2] = [const { core::sync::atomic::AtomicU32::new(0) }; 2];
+const WANTED_TURNS: u32 = 20;
+
+fn turns() -> u32 {
+    TURNS[0].load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// Gives the mutex free only for an instant, and between two ticks. A thread
+/// that looks at every tick never finds it free by chance.
+extern "C" fn use_lock_always() {
+    let now = crate::arch::hal::timer_current_ticks;
+    let next_tick = || {
+        let (tick, mut spins) = (now(), 0u32);
+        while now() == tick {
+            core::hint::spin_loop();
+            spins += 1;
+        }
+        spins
+    };
+    next_tick();
+    let half = (0..5).map(|_| next_tick()).min().unwrap_or(0) / 2;
+    let start = now();
+    while turns() < WANTED_TURNS && now().wrapping_sub(start) < 3000 {
+        let mut uses = BUSY_LOCK.lock();
+        *uses += 1;
+        next_tick();
+        next_tick();
+        for _ in 0..half {
+            now();
+            core::hint::spin_loop();
+        }
+    }
+    scheduler::exit_current(0);
+}
+
+extern "C" fn use_lock_sometimes() {
+    use core::sync::atomic::Ordering;
+    let now = crate::arch::hal::timer_current_ticks;
+    while *BUSY_LOCK.lock() == 0 {
+        scheduler::sleep_until(now().wrapping_add(1));
+    }
+    for _ in 0..WANTED_TURNS {
+        // The other thread has it again by then.
+        scheduler::sleep_until(now().wrapping_add(2));
+        let start = now();
+        drop(BUSY_LOCK.lock());
+        TURNS[1].fetch_max(now().wrapping_sub(start), Ordering::Relaxed);
+        TURNS[0].fetch_add(1, Ordering::Release);
+    }
+    scheduler::exit_current(0);
+}
+
+/// A thread that writes all the time must not keep others from the disk.
+fn test_mutex_reservation(ctx: &mut TestContext) {
+    use crate::sync::mutex::reservation_open as open;
+    let of = |me: u32, tick: u32| u64::from(tick) << 32 | u64::from(me);
+    ctx.expect_true(open(0, 7, 500), "nobody waits");
+    ctx.expect_true(open(of(7, 500), 7, 510), "the own reservation");
+    ctx.expect_false(open(of(8, 500), 7, 510), "somebody else is next");
+    ctx.expect_true(open(of(8, 500), 7, 600), "who stopped looking loses the place");
+    ctx.expect_false(open(of(8, u32::MAX), 7, 5), "also when the ticks start again");
+
+    scheduler::spawn(use_lock_always, 100, "kunit/lock_always");
+    scheduler::spawn(use_lock_sometimes, 100, "kunit/lock_wait");
+    let now = crate::arch::hal::timer_current_ticks;
+    let start = now();
+    while turns() < WANTED_TURNS && now().wrapping_sub(start) < 3500 {
+        let tick = now();
+        while now() == tick {
+            scheduler::sleep_until(tick.wrapping_add(1));
+        }
+    }
+    // Without a reservation it gets nothing until the other thread ends.
+    let all = now().wrapping_sub(start);
+    ctx.expect_true(turns() == WANTED_TURNS && all < 1500, "gets the mutex again and again");
+    let longest = TURNS[1].load(core::sync::atomic::Ordering::Relaxed);
+    ctx.expect_true(longest < 100, "without a long wait");
 }
 
 static ARGS_SEEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);

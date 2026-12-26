@@ -8,6 +8,12 @@
 //! inherent in block/wake designs and requires zero heap allocation, while
 //! preventing hot yield loops when no runnable thread can make progress.
 //!
+//! A thread that uses the mutex all the time would take it again long before
+//! a sleeping one looks. Somebody who writes a large file kept others away from
+//! the file system for seconds that way. So whoever has to sleep reserves the
+//! mutex, and all others leave it to that thread. A reservation that nobody
+//! renews ends soon: its thread may have been ended.
+//!
 //! **Must NOT be used from interrupt handlers** — only from preemptible
 //! kernel context (syscalls, kernel threads).
 
@@ -24,6 +30,8 @@ pub struct Mutex<T> {
     // Track the thread (not the CPU). A holder can migrate between retries.
     // Encode TID + 1 in 64 bits so even early boot TID 0 owns the lock.
     owner: AtomicU64,
+    /// Who gets the mutex next: TID + 1 below, tick of the last look above.
+    next: AtomicU64,
     data: UnsafeCell<T>,
 }
 
@@ -38,21 +46,58 @@ pub struct MutexGuard<'a, T> {
     mutex: &'a Mutex<T>,
 }
 
+/// `contention_backoff` only yields this often, then it sleeps.
+const YIELDS: u32 = 3;
+/// A waiting thread looks every tick. One that was away longer than this many
+/// ticks loses its reservation.
+const RESERVED_TICKS: u32 = 20;
+
+/// Whether the thread `me` (TID + 1) may take or reserve a mutex.
+pub(crate) fn reservation_open(next: u64, me: u32, now: u32) -> bool {
+    let (thread, since) = (next as u32, (next >> 32) as u32);
+    thread == 0 || thread == me || now.wrapping_sub(since) > RESERVED_TICKS
+}
+
 impl<T> Mutex<T> {
     /// Create a new unlocked mutex wrapping the given data.
     pub const fn new(data: T) -> Self {
         Mutex {
             owner: AtomicU64::new(0),
+            next: AtomicU64::new(0),
             data: UnsafeCell::new(data),
         }
     }
 
     /// Acquire the mutex, yielding the current time slice if contended.
     pub fn lock(&self) -> MutexGuard<'_, T> {
-        let mut attempts = 0u32;
-        loop {
+        if self.next.load(Ordering::Relaxed) == 0 {
             if let Some(guard) = self.try_lock() {
                 return guard;
+            }
+        }
+        self.wait()
+    }
+
+    #[cold]
+    fn wait(&self) -> MutexGuard<'_, T> {
+        let me = crate::task::scheduler::pinned_current_tid() + 1;
+        let mut attempts = 0u32;
+        loop {
+            let now = crate::arch::hal::timer_current_ticks() as u32;
+            let next = self.next.load(Ordering::Relaxed);
+            let open = reservation_open(next, me, now);
+            if open {
+                if let Some(guard) = self.try_lock() {
+                    // The own reservation, or one that has expired.
+                    if next != 0 {
+                        let _ = self.next.compare_exchange(next, 0, Ordering::Relaxed, Ordering::Relaxed);
+                    }
+                    return guard;
+                }
+                if attempts >= YIELDS {
+                    let mine = u64::from(now) << 32 | u64::from(me);
+                    let _ = self.next.compare_exchange(next, mine, Ordering::Relaxed, Ordering::Relaxed);
+                }
             }
             crate::task::scheduler::contention_backoff(&mut attempts);
         }
