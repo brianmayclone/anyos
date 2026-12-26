@@ -581,13 +581,10 @@ impl Panel<'_> {
 
 pub(super) fn draw(win: &Popup, m: &Menu) {
     let mut t = Panel {
-        s: win.canvas(),
+        s: win.panel(m.light),
         p: palette(m.light),
         m,
     };
-    t.s.fill(0);
-    t.s.fill_rounded_rect_aa(0, 0, win.width, win.height, 14, t.p.bg);
-    t.s.draw_rounded_rect_aa(0, 0, win.width, win.height, 14, t.p.line);
     if let Some(info) = m.detail() {
         t.ethernet(info);
     } else {

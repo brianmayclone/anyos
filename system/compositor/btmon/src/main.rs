@@ -27,9 +27,6 @@ use libcompositor_client::{
 const ICON: u32 = 0x4254;
 const WIDTH: u32 = 320;
 const HEIGHT: u32 = 280;
-// Borderless, fixed size, above normal windows, shadow, no title drag,
-// click-through outside the rounded panel.
-const FLAGS: u32 = 0x01 | 0x02 | 0x04 | 0x40 | 0x100 | 0x800;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -327,7 +324,7 @@ fn main() {
                     model.first = 0;
                     model.candidate = None;
                     model.rows();
-                    popup = Popup::open(&client, WIDTH, model.height(), FLAGS);
+                    popup = Popup::open(&client, WIDTH, model.height());
                     dirty = true;
                 }
                 continue;
@@ -462,8 +459,9 @@ fn main() {
             if let Some(win) = popup.take() {
                 client.destroy_window(&win)
             }
-            popup = Popup::open(&client, WIDTH, model.height(), FLAGS);
+            popup = Popup::open(&client, WIDTH, model.height());
         }
+        dirty |= popup.as_mut().is_some_and(|win| win.rescale(&client));
         if let Some(win) = popup.as_ref().filter(|_| dirty) {
             panel::draw(win, &model);
             client.present(win);

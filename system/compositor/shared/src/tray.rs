@@ -38,9 +38,15 @@ pub fn small_icon(icon: &Icon) -> [u32; 256] {
     })
 }
 
+/// Borderless, fixed size, above normal windows, shadow, no title drag,
+/// click-through outside the rounded panel.
+const FLAGS: u32 = 0x01 | 0x02 | 0x04 | 0x40 | 0x100 | 0x800;
+
 pub struct Popup {
     window: WindowHandle,
     scale: u32,
+    /// Scale of the display when the window was made
+    display: u32,
     pub width: u32,
     pub height: u32,
 }
@@ -53,7 +59,7 @@ impl Deref for Popup {
 }
 
 impl Popup {
-    pub fn open(client: &TrayClient, width: u32, height: u32, flags: u32) -> Option<Self> {
+    pub fn open(client: &TrayClient, width: u32, height: u32) -> Option<Self> {
         let screen = client.screen_size();
         let preferred = anyos_std::display::primary_scale_percent();
         let w = dpi::logical_size(screen.0, preferred);
@@ -69,13 +75,28 @@ impl Popup {
         let px_w = dpi::scale_size(width, scale);
         let px_h = dpi::scale_size(height, scale);
         let (x, y) = anyos_std::display::tray_popup_origin(screen, px_w);
-        let window = client.create_window(x, y, px_w, px_h, flags)?;
+        let window = client.create_window(x, y, px_w, px_h, FLAGS)?;
         Some(Self {
             window,
             scale,
+            display: preferred,
             width,
             height,
         })
+    }
+
+    /// After a change of the display scale, opens the window again in its new
+    /// size and place. `true` if it has to be drawn.
+    pub fn rescale(&mut self, client: &TrayClient) -> bool {
+        if anyos_std::display::primary_scale_percent() == self.display {
+            return false;
+        }
+        let Some(new) = Self::open(client, self.width, self.height) else {
+            return false;
+        };
+        let old = core::mem::replace(self, new);
+        client.destroy_window(&old);
+        true
     }
 
     pub fn logical(&self, coordinate: u32) -> i32 {
@@ -89,6 +110,16 @@ impl Popup {
             scale: self.scale,
             owner: PhantomData,
         }
+    }
+
+    /// The empty panel that all menus share
+    pub fn panel(&self, light: bool) -> Surface<'_> {
+        let (bg, edge) = if light { (0xfff4f4f7, 0xffdadbe0) } else { (0xff292a2e, 0xff494a50) };
+        let mut s = self.canvas();
+        s.fill(0);
+        s.fill_rounded_rect_aa(0, 0, self.width, self.height, 14, edge);
+        s.fill_rounded_rect_aa(1, 1, self.width - 2, self.height - 2, 13, bg);
+        s
     }
 }
 

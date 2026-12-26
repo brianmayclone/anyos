@@ -34,7 +34,6 @@ const Y_LIST: i32 = 190;
 const ROW_H: i32 = 38;
 const HEIGHT: u32 = 412;
 const COMPACT: u32 = 238;
-const FLAGS: u32 = 0x947;
 
 use net::Adapter;
 
@@ -309,7 +308,7 @@ impl Menu {
 }
 
 fn open(client: &TrayClient, menu: &Menu) -> Option<Popup> {
-    Popup::open(client, WIDTH, menu.height(), FLAGS)
+    Popup::open(client, WIDTH, menu.height())
 }
 
 fn main() {
@@ -427,6 +426,7 @@ fn main() {
             popup = open(&client, &menu);
             dirty = true;
         }
+        dirty |= popup.as_mut().is_some_and(|win| win.rescale(&client));
         let typing = popup.is_some() && matches!(menu.wifi.view, View::Prompt { .. });
         let caret = !typing || now.wrapping_sub(menu.typed) / BLINK_MS % 2 == 0;
         dirty |= caret != menu.caret;

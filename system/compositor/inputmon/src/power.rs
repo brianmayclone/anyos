@@ -62,14 +62,12 @@ fn icon(p: PowerSources, light: bool) -> super::tray::Icon {
 }
 
 fn paint(win: &Popup, p: PowerSources, light: bool) {
-    let (bg, ink, secondary, track) = if light {
-        (0xfffafafc, 0xff1d1d23, 0xff606069, 0xffe2e2e8)
+    let (ink, secondary, track) = if light {
+        (0xff1d1d23, 0xff606069, 0xffe2e2e8)
     } else {
-        (0xff29292c, 0xfff5f5fa, 0xffbebec8, 0xff49494f)
+        (0xfff5f5fa, 0xffbebec8, 0xff49494f)
     };
-    let mut s = win.canvas();
-    s.fill(0);
-    s.fill_rounded_rect_aa(0, 0, WIDTH, HEIGHT, 12, bg);
+    let mut s = win.panel(light);
     let text = p
         .percent
         .map(|n| format!("{}%", n))
@@ -140,7 +138,7 @@ impl Monitor {
         if self.popup.is_some() {
             self.close(client);
         } else if let Some(p) = self.latest {
-            if let Some(win) = Popup::open(client, WIDTH, HEIGHT, super::BORDERLESS) {
+            if let Some(win) = Popup::open(client, WIDTH, HEIGHT) {
                 paint(&win, p, light);
                 client.present(&win);
                 self.popup = Some(win);
@@ -149,6 +147,12 @@ impl Monitor {
     }
 
     pub fn update(&mut self, client: &TrayClient, light: bool, theme_changed: bool) {
+        if let (Some(win), Some(p)) = (&mut self.popup, self.latest) {
+            if win.rescale(client) {
+                paint(win, p, light);
+                client.present(win);
+            }
+        }
         let now = sys::uptime_ms();
         if !theme_changed && self.last_poll.is_some_and(|t| now.wrapping_sub(t) < 2000) {
             return;

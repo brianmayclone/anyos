@@ -130,14 +130,12 @@ fn action(s: &mut Surface, y: i32, x: i32, w: u32, label: &str, color: u32, ink:
 }
 
 fn draw(win: &Popup, levels: Levels, light: bool) {
-    let mut s = win.canvas();
-    let (bg, fg, dim, track, button) = if light {
-        (0xfff7f8fb, 0xff1d1d1f, 0xff5d6069, 0xffd5dae2, 0xffe6ebf3)
+    let mut s = win.panel(light);
+    let (fg, dim, track, button) = if light {
+        (0xff1d1d1f, 0xff5d6069, 0xffd5dae2, 0xffe6ebf3)
     } else {
-        (0xff28292e, 0xfff7f8fa, 0xffbebfc8, 0xff515259, 0xff3d3f47)
+        (0xfff7f8fa, 0xffbebfc8, 0xff515259, 0xff3d3f47)
     };
-    s.fill(0);
-    s.fill_rounded_rect_aa(0, 0, WIDTH, win.height, 14, bg);
     for (i, r) in levels.captures().enumerate() {
         let y = 6 + levels.rows() as i32 * ROW + i as i32 * CAPTURE;
         if levels.rows() > 0 || i > 0 {
@@ -297,7 +295,7 @@ fn main() {
                         glyph(&mut icon, 8, 8, !v.has_audio, v.value(0), ink);
                     }
                     if changed && (v.usb.is_some() || v.captures().any(|r| !r.active)) {
-                        popup = Popup::open(&client, WIDTH, v.height(), 1);
+                        popup = Popup::open(&client, WIDTH, v.height());
                         prompt_time = anyos_std::sys::uptime_ms();
                     }
                     // One dot each, so that a camera does not hide a recording
@@ -324,13 +322,21 @@ fn main() {
             }
         }
         ticks = (ticks + 1) % 25;
+        if let (Some(win), Some(v)) = (&mut popup, levels) {
+            if win.rescale(&client) {
+                drag = None;
+                prompt_time = anyos_std::sys::uptime_ms();
+                draw(win, v, light);
+                client.present(win);
+            }
+        }
         while let Some(e) = client.poll_event() {
             let Some(v) = levels else { continue };
             if e.event_type == EVT_STATUS_ICON_CLICK && e.arg1 == ICON {
                 drag = None;
                 if let Some(win) = popup.take() {
                     client.destroy_window(&win);
-                } else if let Some(win) = Popup::open(&client, WIDTH, v.height(), 1) {
+                } else if let Some(win) = Popup::open(&client, WIDTH, v.height()) {
                     draw(&win, v, light);
                     client.present(&win);
                     popup = Some(win);

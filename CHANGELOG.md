@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Menu bar:** an open menu for network, sound, Bluetooth, keyboard or battery follows a change of the display scale. All have the same edge and shadow.
+
 ## 0.5.6435 (2026-12-26)
 
 - **VNC:** Return, Backspace, the arrows and the function keys work, and letters such as Y and L no longer act as other keys.

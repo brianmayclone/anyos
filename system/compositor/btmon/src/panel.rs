@@ -206,10 +206,7 @@ fn empty(model: &Monitor) -> (&'static str, &'static str) {
 
 pub(super) fn draw(win: &Popup, model: &Monitor) {
     let c = palette(model.light);
-    let mut s = win.canvas();
-    s.fill(0);
-    s.fill_rounded_rect_aa(0, 0, WIDTH, win.height, 14, c.edge);
-    s.fill_rounded_rect_aa(1, 1, WIDTH - 2, win.height - 2, 13, c.bg);
+    let mut s = win.panel(model.light);
     s.fill_circle_aa(
         34,
         33,

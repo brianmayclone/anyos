@@ -19,13 +19,11 @@ use libconf_schema::{manifest, RegistryScope, ServiceSchema};
 
 const ICON_ID: u32 = 1;
 const POPUP_W: u32 = 240;
-const BORDERLESS: u32 = 0x01;
 
 const PAD: i32 = 16;
 const ROW_H: i32 = 32;
 
 // Theme colors
-const COLOR_CARD_BG: u32 = 0xFF2C2C2C;
 const COLOR_TEXT: u32 = 0xFFE6E6E6;
 const COLOR_DIVIDER: u32 = 0xFF444444;
 const COLOR_RADIO_ON: u32 = 0xFF007AFF;
@@ -104,21 +102,9 @@ fn draw_popup(
     layout_count: usize,
     current_id: u32,
 ) {
-    let h = popup_height(layout_count);
-    let mut surface = win.canvas();
-
     let light = anyos_std::ui::window::get_theme() != 0;
+    let mut surface = win.panel(light);
     let ink = if light { 0xFF20232A } else { COLOR_TEXT };
-    // Card background
-    surface.fill(0x00000000);
-    surface.fill_rounded_rect_aa(
-        0,
-        0,
-        POPUP_W,
-        h,
-        8,
-        if light { 0xFFFAFAFC } else { COLOR_CARD_BG },
-    );
 
     let mut y = PAD;
 
@@ -263,14 +249,16 @@ fn main() {
         }
         let next = anyos_std::ui::window::get_theme();
         battery.update(&client, next != 0, theme != next);
-        if theme != next {
+        let recolored = theme != next;
+        if recolored {
             theme = next;
             draw_layout_icon(&mut icon_pixels, &layouts[..layout_count], current_id);
             client.set_icon(ICON_ID, &icon_pixels);
-            if let Some(ref win) = popup {
-                draw_popup(win, &layouts[..layout_count], layout_count, current_id);
-                client.present(win);
-            }
+        }
+        let rescaled = popup.as_mut().is_some_and(|win| win.rescale(&client));
+        if let Some(win) = popup.as_ref().filter(|_| rescaled || recolored) {
+            draw_popup(win, &layouts[..layout_count], layout_count, current_id);
+            client.present(win);
         }
         anyos_std::process::sleep(100);
     }
@@ -284,7 +272,7 @@ fn open_popup(
     current_id: u32,
 ) {
     let h = popup_height(layout_count);
-    let win = match Popup::open(client, POPUP_W, h, BORDERLESS) {
+    let win = match Popup::open(client, POPUP_W, h) {
         Some(w) => w,
         None => return,
     };
