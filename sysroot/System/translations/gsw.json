@@ -6334,5 +6334,13 @@
   "There is no other worktree to remove": "Es git ke andere Arbetsbaum zum Entferne",
   "This is a repository of its own. Open its folder to see its changes.": "Das isch es eigets Repository. Mach si Ordner uf, zum d Änderige z gseh.",
   "Remove it with its changes?": "Mit sine Änderige entferne?",
-  "What is not committed in {} will be lost. The branch stays.": "Was i {} nid committed isch, geit verlore. De Branch blibt."
+  "What is not committed in {} will be lost. The branch stays.": "Was i {} nid committed isch, geit verlore. De Branch blibt.",
+  "Sign In to {}": "Bi {} aamälde",
+  "Keep in the keyring": "Im Schlüsselbund bhalte",
+  "The server wants to know who you are.": "De Server wott wüsse, wer du bisch.",
+  "The name or the password was not accepted.": "Name oder Passwort sind nöd aagnoh worde.",
+  "Many servers want an access token as the password.": "Vili Server wänd als Passwort en Zuegriffsschlüssel.",
+  "Not encrypted: others may read the password.": "Nöd verschlüsslet: Anderi chönd mitläse.",
+  "{} wants a sign-in": "{} verlangt e Aamäldig",
+  "{} did not accept the sign-in": "{} hät d Aamäldig abglehnt"
 }

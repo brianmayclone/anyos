@@ -51,3 +51,4 @@ build/ci-tests/layer_pixels
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
 cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host --lib
+python3 tests/anycode_git_sign_in.py

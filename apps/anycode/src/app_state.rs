@@ -74,6 +74,7 @@ pub struct AppState {
     pub git_idle: u32,
     /// What the user wants from Git once the running command has ended.
     pub git_next: Option<fn()>,
+    pub git_sign_ins: crate::logic::git_sign_in::SignIns,
     /// The file whose changes are to be discarded.
     pub git_wanted: Option<git::ChangedFile>,
     /// A pull left conflicts, show the first one.

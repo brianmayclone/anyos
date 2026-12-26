@@ -8240,5 +8240,13 @@
   "There is no other worktree to remove": "Non ci sono altri alberi di lavoro da rimuovere",
   "This is a repository of its own. Open its folder to see its changes.": "È un repository a sé. Apri la sua cartella per vedere le modifiche.",
   "Remove it with its changes?": "Rimuovere con le sue modifiche?",
-  "What is not committed in {} will be lost. The branch stays.": "Ciò che non è nel commit in {} andrà perso. Il branch resta."
+  "What is not committed in {} will be lost. The branch stays.": "Ciò che non è nel commit in {} andrà perso. Il branch resta.",
+  "Sign In to {}": "Accedi a {}",
+  "Keep in the keyring": "Conserva nel portachiavi",
+  "The server wants to know who you are.": "Il server vuole sapere chi sei.",
+  "The name or the password was not accepted.": "Il nome o la password non sono stati accettati.",
+  "Many servers want an access token as the password.": "Molti server vogliono un token di accesso come password.",
+  "Not encrypted: others may read the password.": "Non cifrata: altri possono leggere.",
+  "{} wants a sign-in": "{} richiede l'accesso",
+  "{} did not accept the sign-in": "{} ha rifiutato l'accesso"
 }

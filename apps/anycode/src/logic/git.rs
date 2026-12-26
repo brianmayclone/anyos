@@ -122,6 +122,8 @@ pub struct GitProcess {
     pub pipe_id: u32,
     pub finished: bool,
     pub output: Vec<u8>,
+    /// 0 if the command reads nothing.
+    input: u32,
 }
 
 /// Git of the Linux environment. It knows more than that of anyOS, and it is
@@ -284,7 +286,28 @@ impl GitProcess {
             pipe_id,
             finished: false,
             output: Vec::new(),
+            input: 0,
         })
+    }
+
+    /// Runs a command of the Linux environment that reads `data`.
+    pub fn with_input(command: &str, data: &[u8]) -> Option<Self> {
+        let pipe_id = anyos_std::ipc::pipe_create("anycode:git");
+        let input = anyos_std::ipc::pipe_create("anycode:git:in");
+        let tid = if pipe_id == 0 || input == 0 {
+            u32::MAX
+        } else {
+            anyos_std::ipc::pipe_write(input, data);
+            anyos_std::ipc::pipe_set_eof(input);
+            anyos_std::process::spawn_streams("/System/bin/lxe", &format!("lxe {command}"), pipe_id, input)
+        };
+        if tid == u32::MAX {
+            for pipe in [pipe_id, input].into_iter().filter(|p| *p != 0) {
+                anyos_std::ipc::pipe_close(pipe);
+            }
+            return None;
+        }
+        Some(Self { tid, pipe_id, finished: false, output: Vec::new(), input })
     }
 
     /// Poll for new output. Accumulates into self.output.
@@ -312,6 +335,9 @@ impl GitProcess {
             self.finished = true;
             self.poll();
             anyos_std::ipc::pipe_close(self.pipe_id);
+            if self.input != 0 {
+                anyos_std::ipc::pipe_close(self.input);
+            }
             Some(status)
         } else {
             None

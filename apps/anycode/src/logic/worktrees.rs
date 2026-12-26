@@ -200,7 +200,7 @@ pub fn has_submodules() -> bool {
 pub fn load_submodules() {
     crate::when_git_is_free(|| {
         const COMMAND: &str = "submodule update --init --recursive";
-        if crate::run_git(GitOp::Submodules, COMMAND) {
+        if super::git_sign_in::run(GitOp::Submodules, COMMAND) {
             app().output.clear();
             app().output.append_line(&format!("$ git {COMMAND}"));
         }

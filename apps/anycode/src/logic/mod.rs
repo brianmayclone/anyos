@@ -27,6 +27,8 @@ pub mod diagnostics;
 pub mod editorconfig;
 pub mod file_manager;
 pub mod git;
+pub mod git_server;
+pub mod git_sign_in;
 pub mod go;
 pub mod android;
 pub mod gradle;

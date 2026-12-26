@@ -1098,7 +1098,7 @@ fn pull() {
 }
 
 fn exchange(op: git::GitOp, command: &str) {
-    if crate::run_git(op, command) {
+    if crate::logic::git_sign_in::run(op, command) {
         app().output.clear();
         app().output.append_line(&anyos_std::format!("$ git {command}"));
     }

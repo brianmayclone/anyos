@@ -313,6 +313,7 @@ fn build_and_run(
             git_timer_id: 0,
             git_idle: 0,
             git_next: None,
+            git_sign_ins: Default::default(),
             git_wanted: None,
             git_pulled: false,
             git_switch: String::new(),
@@ -723,6 +724,9 @@ fn finish_git(code: u32, output: String) {
     let s = app();
     let op = s.git_pending_op.take().unwrap_or(git::GitOp::Status);
     let mut failed = code != 0;
+    if logic::git_sign_in::ended(op, &output, failed) {
+        return;
+    }
     if op == git::GitOp::RemoveWorktree {
         failed = !logic::worktrees::removed(failed);
     }
