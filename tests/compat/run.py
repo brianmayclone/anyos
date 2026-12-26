@@ -190,6 +190,7 @@ class Guest:
         self.process, self.monitor, self.log = process, monitor, log
         self.delay = 0.18 if tcg else 0.105
         self.offset = 0
+        self.history = 0  # size of the shell's saved commands
         self.monitor_lock = threading.RLock()
         self.response()
 
@@ -361,6 +362,19 @@ class Guest:
             self.enter(command)
             out = self.wait(finished, timeout)
             status = int(re.search(finished, out)[1])
+        # The shell saves what it was given. A longer history than expected
+        # proves that a key arrived twice.
+        sizes = [int(size) for size in re.findall(rb"/\.anysh_history size=(\d+) ", out)]
+        before = sizes[-2] if len(sizes) > 1 else self.history
+        extra = sizes[-1] - before - len(command) - 1 if sizes and before else 0
+        if status != expected_status and extra > 0:
+            print(f"typed again ({extra} keys too many):", command, flush=True)
+            time.sleep(1)
+            self.enter(command)
+            out = self.wait(finished, timeout)
+            status = int(re.search(finished, out)[1])
+            sizes = [int(size) for size in re.findall(rb"/\.anysh_history size=(\d+) ", out)] or sizes
+        self.history = sizes[-1] if sizes else 0
         check(status == expected_status,
               f"{command} returned {status}, expected {expected_status}, see {self.log}")
         if status == 0:
