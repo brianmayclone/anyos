@@ -476,3 +476,20 @@ fn an_answer_to_a_later_question_is_kept() {
     wrong[at + 1] = 200;
     assert_eq!(Story::unpack(&wrong), None);
 }
+
+#[test]
+fn friends_keep_something_and_word_goes_around() {
+    use story::bonds::{fame, gift, FRIEND};
+    use story::{Story, Who, TRUST};
+    for who in Who::ALL {
+        assert!(gift(who, FRIEND - 1).is_none() && gift(who, -TRUST).is_none());
+        let (small, large) = (gift(who, FRIEND).unwrap(), gift(who, TRUST).unwrap());
+        assert!(small.1 > 0 && large.1 > 0 && small != large);
+        assert!(block::is_collectible(small.0) && block::is_collectible(large.0));
+    }
+    let mut packed = Story::default().pack();
+    assert_eq!(fame(&Story::default()), 0);
+    let trust = packed.len().min(16 + 9);
+    packed[trust..trust + 5].fill(-TRUST as i8 as u8);
+    assert_eq!(fame(&Story::unpack(&packed).unwrap()), -TRUST);
+}

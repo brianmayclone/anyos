@@ -8,6 +8,8 @@ pub mod choices;
 pub mod curtain;
 #[path = "story/epilogue.rs"]
 pub mod epilogue;
+#[path = "story/bonds.rs"]
+pub mod bonds;
 #[path = "story/diary.rs"]
 pub mod diary;
 #[path = "story/errands.rs"]

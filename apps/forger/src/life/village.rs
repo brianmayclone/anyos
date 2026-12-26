@@ -66,6 +66,8 @@ pub struct Village {
     /// Who asked whom, so nothing is handed over unasked.
     asked: Vec<(u32, Address, Favour)>,
     pub markets: Markets,
+    /// How people talk about the player of the story, -10 to 10.
+    pub fame: i8,
     /// A storm blows, everybody stays at home.
     pub indoors: bool,
     /// Homes that players have built for others.
@@ -124,11 +126,12 @@ impl Life {
         let called = c.master as u8;
         let done = self.village.done.get(&address).copied().unwrap_or(0);
         let (at, house) = address;
+        let fame = self.village.fame;
         let market = self.village.markets.at(at, Region::Meadow);
         let (trade, sulks) = (market.trade_of(house), market.grudge > ANGRY);
         // What was offered holds until it is answered.
         let open = self.village.asked.iter().find(|a| (a.0, a.1) == (person, address)).map(|a| a.2);
-        let favour = open.unwrap_or_else(|| market.offer(house, done));
+        let favour = open.unwrap_or_else(|| market.offer_to(house, done, fame));
         let thanks = !sulks && open.is_some() && has(favour.want.0) >= favour.want.1;
         if thanks {
             market.swap(&favour);

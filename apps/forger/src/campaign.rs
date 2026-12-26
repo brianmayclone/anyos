@@ -9,6 +9,7 @@ pub mod rescue;
 pub mod wildfire;
 pub mod wolves;
 pub mod ambition;
+pub mod bonds;
 pub mod branch;
 pub mod second;
 #[path = "campaign/errands.rs"]
@@ -116,6 +117,7 @@ pub struct Campaign {
     pub second: second::Second,
     pub ambition: ambition::Ambition,
     pub branch: branch::Branch,
+    pub bonds: bonds::Bonds,
     /// The task somebody keeps on the picture.
     pub pinned: Option<u8>,
     /// When it was last looked at.
@@ -185,7 +187,7 @@ struct Seen {
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), ambition: Default::default(), branch: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), ambition: Default::default(), branch: Default::default(), bonds: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
@@ -228,7 +230,9 @@ pub fn speak(s: &mut GameState, id: u32) -> bool {
     };
     let Some(taker) = who.taker() else { return false };
     let Some(campaign) = &mut s.campaign else { return false };
-    let Some(task) = campaign.story.business(taker, |id| s.inventory.count(id)) else { return false };
+    let Some(task) = campaign.story.business(taker, |id| s.inventory.count(id)) else {
+        return matches!(who, Speaker::Cast(who) if bonds::visit(s, who));
+    };
     // Stay and listen.
     c.mind.listen(20.0);
     let again = campaign.tale.as_ref().is_some_and(|t| t.who == who && t.task.is_some_and(|t| t.number == task.number));
@@ -333,6 +337,7 @@ pub fn tick(s: &mut GameState) {
     second::tick(s, dt);
     ambition::tick(s);
     branch::tick(s);
+    bonds::tick(s, dt);
     look(s);
 }
 

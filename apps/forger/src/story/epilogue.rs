@@ -4,10 +4,8 @@
 use alloc::vec::Vec;
 
 use super::choices::{End, COAL, CORE, DAM, OWNER, TRUTH};
+use super::bonds::FRIEND;
 use super::{Story, Who, Who::*};
-
-/// From this trust on somebody is a friend.
-const FRIEND: i8 = 3;
 
 pub fn title(end: End) -> &'static str {
     match end {

@@ -210,3 +210,18 @@ fn trades_have_names_and_goods() {
     }
     assert!(GOODS.iter().all(|g| block::is_collectible(g.0) && !block::name(g.0).is_empty()));
 }
+
+#[test]
+fn a_good_name_is_worth_something() {
+    let mut all = Markets::default();
+    let m = market(&mut all);
+    // More for what one brings, the better people talk.
+    let rate = |fame: i8| (0..5).map(|house| {
+        let f = m.offer_to(house, 0, fame);
+        f.give.1 as f32 * m.price(f.give.0) / (f.want.1 as f32 * m.price(f.want.0))
+    }).sum::<f32>();
+    let [bad, none, good] = [-10, 0, 10].map(rate);
+    println!("{bad} {none} {good}");
+    assert!(bad < none && none < good && bad > 0.0);
+    assert!((0..5).all(|house| m.offer(house, 0) == m.offer_to(house, 0, 0)));
+}

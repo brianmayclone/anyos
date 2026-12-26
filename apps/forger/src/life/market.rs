@@ -99,6 +99,8 @@ const USED: f32 = 0.015;
 const BROUGHT: f32 = 0.004;
 /// How much more a village with electric light makes and gives.
 const BRIGHT: f32 = 1.25;
+/// What each step of a good or bad name changes about a price.
+const NAME: f32 = 0.03;
 /// Villagers with more anger do not deal.
 pub const ANGRY: f32 = 0.5;
 
@@ -197,6 +199,11 @@ impl Market {
 
     /// What somebody offers who has been done `done` favours.
     pub fn offer(&self, house: u8, done: u16) -> Favour {
+        self.offer_to(house, done, 0)
+    }
+
+    /// The same to somebody people talk about, well or badly.
+    pub fn offer_to(&self, house: u8, done: u16, fame: i8) -> Favour {
         let trade = self.trade_of(house);
         // Their own work, the best of it that is there.
         let own = trade.makes().iter().map(|m| m.0).filter(|id| self.has(*id) >= 2.0);
@@ -209,7 +216,7 @@ impl Market {
         let friend = done.min(8) as f32;
         let (cost, worth) = (self.price(want), self.price(give));
         let count = ((12.0 + friend * 3.0) / cost + 0.5).clamp(1.0, 32.0) as u16;
-        let fair = count as f32 * cost * (0.8 + friend * 0.025) * if self.lit { BRIGHT } else { 1.0 } / worth;
+        let fair = count as f32 * cost * (0.8 + friend * 0.025) * if self.lit { BRIGHT } else { 1.0 } * (1.0 + fame as f32 * NAME) / worth;
         let most = (self.has(give) * 0.6).clamp(1.0, 64.0);
         let more = fair.clamp(1.0, most) as u16;
         // With little to give, little is asked for.

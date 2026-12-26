@@ -394,6 +394,8 @@ fn main() {
             anyos_std::println!("forger: opened {} in {}: known={} deeds={:?} supplies={} cores={}", id, save::data_root(), s.sim.science.research.known, s.sim.science.research.deeds, s.inventory.counts_snapshot().iter().map(|n| *n as u32).sum::<u32>(), s.sim.reactors.units.len());
         }
         if opts.split_whitespace().any(|arg| arg == "--showcase") {
+            // Scenes are started from a console, where a letter may be lost.
+            anyos_std::println!("forger: showcase with {}", opts);
             state::load_runtime_world(s, save::fresh_world(number("--seed=").unwrap_or(164), number("--land=").unwrap_or(0) as u8, opts.split_whitespace().any(|arg| arg == "--tasks")));
             s.app_mode = AppMode::InGame;
             s.settings.shadows_enabled = true;
@@ -561,7 +563,7 @@ fn main() {
                     s.demo = Some(demo::sun::last_chapter(s, way as u8));
                 }
             }
-            for (way, arg) in ["--story=wolfhunt", "--story=sheep", "--story=meat"].into_iter().enumerate() {
+            for (way, arg) in ["--story=wolfhunt", "--story=flock", "--story=meat"].into_iter().enumerate() {
                 if opts.split_whitespace().any(|o| o == arg) {
                     s.demo = Some(demo::wolves::wolves(s, way as u8));
                 }
