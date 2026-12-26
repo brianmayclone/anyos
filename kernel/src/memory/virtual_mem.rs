@@ -2202,9 +2202,7 @@ pub fn handle_cow_fault(cr2: u64, may_enable_irqs: bool) -> bool {
     let defer = !may_enable_irqs && crate::arch::x86::smp::cpu_count() > 1;
     let saved = lock_page_table_mutation();
     let pte = read_pte(virt);
-    if device_pages::written(virt, pte) {
-        unlock_page_table_mutation(saved);
-        flush_after_cow(may_enable_irqs);
+    if device_pages::write_to_moving(virt, pte, saved, may_enable_irqs) {
         return true;
     }
     let settling = PAGE_PRESENT | PAGE_USER | PTE_COW | PTE_COW_SETTLING;
@@ -2524,6 +2522,14 @@ fn change_user_protection(mut addr: u64, end: u64, prot: u64, restrict_shared: b
                             flags |= PAGE_WRITABLE;
                         }
                         let mut mask = PAGE_USER | PAGE_WRITABLE | PAGE_NX | PTE_COW_READONLY | PTE_USER_NONE;
+                        if old & device_pages::PTE_MOVING != 0 {
+                            if prot & 2 != 0 {
+                                // It gets the right when it has arrived.
+                                flags &= !PAGE_WRITABLE;
+                            } else {
+                                mask |= device_pages::PTE_MOVING | device_pages::PTE_MOVED;
+                            }
+                        }
                         if restrict_shared {
                             flags |= PTE_SHARED_READONLY;
                             mask |= PTE_SHARED_READONLY;
@@ -2925,11 +2931,19 @@ fn fork_page_table(
         }
     }
 
+    // SAFETY: the page table of `base`, and the lock is held.
+    if unsafe { device_pages::has_moved(parent) } {
+        return Some(base);
+    }
     for index in 0..ENTRIES_PER_TABLE {
         let slot = unsafe { parent.add(index) };
-        let pte = unsafe { slot.read_volatile() };
+        let mut pte = unsafe { slot.read_volatile() };
         if pte & PAGE_PRESENT == 0 {
             continue;
+        }
+        if pte & device_pages::PTE_MOVING != 0 {
+            // It can be written, only its owner takes note of that.
+            pte = pte & !device_pages::PTE_MOVING | PAGE_WRITABLE;
         }
         let phys = pte & ADDR_MASK;
         if pte & PTE_PRIVATE_DEVICE != 0 {
@@ -2966,7 +2980,7 @@ fn fork_page_table(
                 // Another CPU can set the Dirty bit at the same time.
                 let entry = unsafe { AtomicU64::from_ptr(slot) };
                 entry.fetch_or(added, Ordering::AcqRel);
-                entry.fetch_and(!PAGE_WRITABLE, Ordering::AcqRel);
+                entry.fetch_and(!(PAGE_WRITABLE | device_pages::PTE_MOVING), Ordering::AcqRel);
             }
             // Nobody has seen the pages of the child yet.
             (pte & !(PAGE_WRITABLE | PTE_COW_SETTLING)) | added
