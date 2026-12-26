@@ -9,7 +9,8 @@ There are two Vulkan drivers, and every app takes one when it starts
 - **Lavapipe** otherwise. It computes every picture on the processor. The graphics service of
   anyOS would do the same with more work, so apps do not start it.
 
-Both come from Mesa 25.0.7, `scripts/build_axe_lavapipe.py` builds them.
+They come from Mesa: lavapipe from 25.0.7, and Venus from 25.1.9 because it passes ray
+tracing on. `scripts/build_axe_lavapipe.py` builds both.
 
 ## Venus: the graphics card
 
@@ -56,10 +57,20 @@ show their first pages.
 | Wild Life Extreme Unlimited | 295 |
 | Sling Shot Extreme Unlimited, OpenGL | 2673 |
 | Sling Shot Unlimited | 3358 |
+| Solar Bay, with ray tracing | 756 |
+| Solar Bay Unlimited | 665 |
+| Solar Bay stress test, 20 rounds | 914 best, 149 worst |
+| Steel Nomad Light, ARM64 translated | 116 |
+| Steel Nomad Light Unlimited, ARM64 translated | 108 |
+| Steel Nomad Light stress test, 20 rounds, ARM64 translated | 146 best, 32 worst |
 
-Steel Nomad Light ends while loading. A program may have 12 GB of card memory with `hostmem=16G`
-now, but only 256 blocks of it, and the test needs more blocks. Solar Bay cannot be started, because
-the driver does not pass ray tracing on yet.
+Steel Nomad Light needs `hostmem=16G`: it takes 11 to 12 GB of card memory in up to 644 blocks.
+A program may have 12 GB in 1024 blocks. Its x86-64 code ends with an error here too, see below.
+
+Solar Bay follows its rays on the card. That needs a host whose card can do it. The software
+driver of the host, lavapipe 25.1.9 and the 26.2.4 of Ubuntu, ends while Solar Bay loads. For
+these results 25.1.9 had `tests/graphics/lavapipe-empty-mask.patch`. Opacity Micromap could not
+be tried: the host's driver does not have that function.
 
 Sling Shot Unlimited showed that long command buffers got lost: the app went on without drawing.
 `scripts/lxe-mesa/commands.patch` fixes this, also for Linux programs.
@@ -181,5 +192,5 @@ this problem. `axe window PACKAGE arm64` starts it for tests.
 
 ## Open
 
-1. No graphics processor is used yet. In a virtual machine Venus could do it.
+1. No real graphics card has been tried yet, only a virtual one that the processor of the host computes.
 2. The time of a frame was only measured on the Linux host.

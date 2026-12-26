@@ -1,0 +1,54 @@
+SPDX-License-Identifier: MIT
+For Mesa 25.1.9. Not part of any build of anyOS, whose lavapipe is 25.0.7.
+
+lavapipe 25.1.9 ends in its generated code when a shader reads a buffer through an
+address that differs per invocation while no invocation is active: the address is 0
+plus the offset of the binding. 3DMark Solar Bay does that. Read an empty buffer
+instead. 25.0.7 does not have the problem. The lavapipe 26.2.4 of Ubuntu ends in
+the same test too; that place was not examined.
+
+A host needs this to compute a virtual graphics card for Solar Bay, see
+docs/axe/graphics.md.
+
+--- a/src/gallium/auxiliary/gallivm/lp_bld_jit_types.c	2026-12-26 03:41:05.546271294 +0100
++++ b/src/gallium/auxiliary/gallivm/lp_bld_jit_types.c	2026-12-26 03:41:06.680271922 +0100
+@@ -31,6 +31,8 @@
+ #include "gallivm/lp_bld_ir_common.h"
+ #include "draw/draw_vertex_header.h"
+ #include "lp_bld_jit_types.h"
++#include "lp_bld_flow.h"
++#include "lp_bld_const.h"
+ 
+ 
+ static LLVMTypeRef
+@@ -98,6 +100,14 @@
+       LLVMTypeRef ptr_type = LLVMPointerType(buffer_type, 0);
+       ptr = LLVMBuildIntToPtr(builder, buffers_offset, ptr_type, "");
+ 
++      /* Without an active invocation the address is 0 plus the offset of the
++       * binding. Read an empty buffer then: all callers check the size, because
++       * they cannot assume in-bounds accesses with an empty mask.
++       */
++      LLVMValueRef empty = lp_build_alloca(gallivm, buffer_type, "empty_buffer");
++      LLVMValueRef valid = LLVMBuildICmp(builder, LLVMIntUGE, buffers_offset, lp_build_const_int64(gallivm, 1 << 20), "");
++      ptr = LLVMBuildSelect(builder, valid, ptr, empty, "");
++
+       LLVMValueRef indices[2];
+       indices[0] = lp_build_const_int32(gallivm, 0);
+       indices[1] = lp_build_const_int32(gallivm, member_index);
+@@ -118,6 +128,15 @@
+    LLVMTypeRef res_type = LLVMStructGetTypeAtIndex(buffer_type, member_index);
+    LLVMValueRef res = LLVMBuildLoad2(builder, res_type, ptr, "");
+ 
++   /* Out of bounds elements are read from the start of the buffer and dropped
++    * afterwards, so there has to be something to read.
++    */
++   if (member_index == LP_JIT_BUFFER_BASE) {
++      LLVMValueRef zeros = lp_build_alloca(gallivm, LLVMArrayType(LLVMInt64TypeInContext(gallivm->context), 16), "zeros");
++      LLVMValueRef null = LLVMBuildICmp(builder, LLVMIntEQ, res, LLVMConstNull(res_type), "");
++      res = LLVMBuildSelect(builder, null, LLVMBuildBitCast(builder, zeros, res_type, ""), res, "");
++   }
++
+    lp_build_name(res, "buffer.%s", member_name);
+ 
+    return res;
