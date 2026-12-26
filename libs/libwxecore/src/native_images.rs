@@ -14,6 +14,10 @@ use anyos_std::fs;
 const PENDING: [u8; 8] = [4, 0, 0, 0, 1, 0, 0, 0];
 /// Checks without a new order before the work begins, two minutes in all.
 const QUIET: u32 = 8;
+/// Checks after a failure before the work is tried again, one hour in all.
+const PAUSE: u32 = 240;
+/// More attempts after failures with the same orders.
+const RETRIES: u32 = 2;
 
 /// Native path of the program that has the images made.
 #[cfg(not(feature = "host"))]
@@ -37,12 +41,16 @@ pub fn ordered(config: &WxeConfig) -> Option<u32> {
 }
 
 /// Waits until an installation has placed its last order. The same orders are
-/// tried once, or a library that cannot be compiled would never let go.
+/// not carried out twice. If the generator fails, for example because the disk
+/// is full, it gets a few more chances, but a library that cannot be compiled
+/// must not keep the computer busy forever.
 #[derive(Default)]
 pub struct Patience {
     count: Option<u32>,
     checks: u32,
     tried: Option<u32>,
+    pause: u32,
+    failures: u32,
 }
 
 impl Patience {
@@ -53,6 +61,12 @@ impl Patience {
         if count != self.count {
             self.count = count;
             self.checks = 0;
+            self.pause = 0;
+            self.failures = 0;
+        }
+        if self.pause > 0 {
+            self.pause -= 1;
+            return false;
         }
         if count.is_none() || count == self.tried {
             return false;
@@ -63,6 +77,16 @@ impl Patience {
         }
         self.tried = count;
         true
+    }
+
+    /// The generator ended with an error.
+    pub fn failed(&mut self) {
+        if self.failures < RETRIES {
+            self.failures += 1;
+            self.pause = PAUSE;
+            self.checks = 0;
+            self.tried = None;
+        }
     }
 }
 
@@ -89,5 +113,22 @@ mod tests {
         assert_eq!((0..=QUIET).filter(|_| wait.due(Some(5))).count(), 1);
         assert!(!wait.due(None));
         assert_eq!((0..=QUIET).filter(|_| wait.due(Some(5))).count(), 1);
+    }
+
+    #[test]
+    fn failures_are_tried_again_after_a_pause_and_not_forever() {
+        let mut wait = Patience::default();
+        let first = |wait: &mut Patience| (1..2000).find(|_| wait.due(Some(3)));
+        assert_eq!(first(&mut wait), Some(QUIET + 1));
+        for _ in 0..RETRIES {
+            wait.failed();
+            assert_eq!(first(&mut wait), Some(PAUSE + QUIET + 1));
+        }
+        wait.failed();
+        assert_eq!(first(&mut wait), None);
+        // New orders do not wait for the pause of the old ones.
+        assert_eq!((1..2000).find(|_| wait.due(Some(4))), Some(QUIET + 1));
+        wait.failed();
+        assert_eq!((1..2000).find(|_| wait.due(Some(5))), Some(QUIET + 1));
     }
 }

@@ -97,7 +97,9 @@ nothing was ordered for two minutes and the computer is not on battery,
 `C:\Windows\System32\nativeimages.exe` starts the original generator with
 `ngen executeQueuedItems`. All its processes run in the idle priority class.
 Orders of earlier installations are carried out too. An interrupted run goes
-on after the next start of the system. This covers 64-bit images. The workers
+on after the next start of the system. If the generator fails, for example
+because the disk is full, it is started again after an hour, at most twice.
+This covers 64-bit images. The workers
 of the 32-bit `ngen` need calls through a type library between PE32 processes,
 which WXE does not have yet, so these orders stay in the list.
 

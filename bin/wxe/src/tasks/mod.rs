@@ -371,6 +371,9 @@ impl NativeImages {
             }
             anyos_std::log_info!("wxe: native images finished with {}", code);
             self.running = 0;
+            if code != 0 {
+                self.wait.failed();
+            }
         }
         let config = libwxecore::config::WxeConfig::defaults();
         let on_battery = sys::power_sources().is_some_and(|power| power.plugged_in == Some(false));
