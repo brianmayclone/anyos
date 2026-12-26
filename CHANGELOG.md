@@ -73,6 +73,7 @@ If anyOS stops while it starts, switch the computer off and on again. After two 
 - **anyOS Studio** shows parameters while typing, who calls a function and which types are derived from another. While a program is stopped, values stand behind the lines. A program can stop as soon as a variable changes, or at every exception. The editor wraps long lines, keeps bookmarks, lists open tasks, follows `.editorconfig`, colours names by their meaning and shows a definition inside the text.
 - **Font Viewer** opens font files again.
 - **Security of Windows programs:** only an administrator changes the folder where WXE checks its downloads. `wxe install-powershell` therefore asks for one.
+- **Windows services** that an installation sets up no longer run as `root`. They have an account of their own that can change the folders and settings of Windows programs, but not anyOS itself. Files of older installations move to it at the next start. Such a service can still reach signals and pipes of Windows programs that `root` runs, if these let administrators in.
 
 ### Known issues
 

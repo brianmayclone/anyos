@@ -278,6 +278,28 @@ With `service` = 1 root starts a service or a task of the machine. The program
 then runs as the account of approved installations (900) and not as root.
 Without that account the call fails.
 
+### What a service and root share
+
+An installation that root starts and its service have different accounts, 0 and
+900. On Windows both are administrators and find each other. In WXE this holds:
+
+- Mutexes, events, semaphores and jobs with a name that starts with `Global\`
+  are common to both, and so are named pipes. Names without that prefix are
+  not, and shared memory never is.
+- The access list decides. The other side counts as an administrator, not as the
+  owner. Without a list administrators have access.
+- A sandbox of either account, a thread that acts for a user and all other
+  accounts stay outside. Their names are separate.
+- If root calls the service through RPC, `RpcImpersonateClient` succeeds and the
+  token of the thread names root, at the level of identification. The thread
+  gets no right of root. Until it reverts it also lacks those of the service.
+- The service may wait for the end of any Windows program (`OpenProcess` with
+  `SYNCHRONIZE` alone). It gets no other right to programs of others.
+- `ImpersonateNamedPipeClient` fails for a client that is root.
+
+So a service of an approved installation can reach signals and pipes of Windows
+programs that root runs, if their access list lets administrators in.
+
 `path_ptr` may be an anyOS path or a Windows path. The userland `wxe` tool
 normalizes common command forms before calling the syscall, but the kernel
 loader still validates all inputs.
