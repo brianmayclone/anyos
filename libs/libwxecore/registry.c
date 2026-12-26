@@ -1466,6 +1466,27 @@ static int flush_key(const Key *key) {
     return err;
 }
 
+// Most values replace one of the same type and size. Such a value lies in one
+// sector, so it can change in place: a reader sees the old data or the new
+// data, and so does the next start after a power failure. A new file under the
+// old name would have to reach the disk before the old one may go.
+static int overwrite_value(const Unit *path, unsigned kind, const void *data, unsigned n) {
+    unsigned char record[512];
+    struct { uintptr_t internal[2]; unsigned at, high; Handle event; } start = {0};
+    unsigned got = 0;
+    if (n > sizeof record - 4) return 0;
+    Handle file = CreateFileW(path, 0xc0000000u, 7, NULL, 3, 0, 0);
+    if (file == (Handle)-1) return 0;
+    uint64_t length;
+    int done = GetFileSizeEx(file, &length) && length == 4 + n &&
+               ReadFile(file, record, 4 + n, &got, NULL) && got == 4 + n && !__builtin_memcmp(record, &kind, 4);
+    if (done && n && __builtin_memcmp(record + 4, data, n)) {
+        copy(record + 4, data, n);
+        done = WriteFile(file, record, 4 + n, &got, &start) && got == 4 + n;
+    }
+    return CloseHandle(file) && done;
+}
+
 static int set_key(const Key *to, const Unit *name, unsigned kind, const void *data, unsigned n) {
     if (n > LIMIT || (n && !data))
         return INVALID;
@@ -1482,6 +1503,10 @@ static int set_key(const Key *to, const Unit *name, unsigned kind, const void *d
         int put = app_put(key.path, &kind, 4, data, n);
         unspell(key.path + marker + 1);
         if (!put) return (int)GetLastError();
+        changed(key.path, 4);
+        return 0;
+    }
+    if (!key.temporary && overwrite_value(key.path, kind, data, n)) {
         changed(key.path, 4);
         return 0;
     }

@@ -19,7 +19,7 @@ API(void) ExitProcess(unsigned);
 enum { KEYS = 1000, PATH = 15 }; // the digits of the key start there
 static const uintptr_t user = (uintptr_t)(intptr_t)(int32_t)0x80000001;
 static W path[64] = L"Software\\WxeSp\\K00000\\ProxyStubClsid32";
-static const W data[] = L"{00020424-0000-0000-C000-000000000046}";
+static W data[] = L"{00020424-0000-0000-C000-000000000046}";
 
 static void report(const char *what, U start) {
     char line[64];
@@ -47,7 +47,7 @@ static int read(void) {
     U bytes = sizeof text, type;
     if (RegOpenKeyExW(user, path, 0, 0x20019, &h)) return 0;
     long error = RegQueryValueExW(h, 0, 0, &type, text, &bytes);
-    return !RegCloseKey(h) && !error && type == 1 && bytes == sizeof data && text[37] == '}';
+    return !RegCloseKey(h) && !error && type == 1 && bytes == sizeof data && text[36] == data[36] && text[37] == '}';
 }
 void mainCRTStartup(void) {
     RegDeleteTreeW(user, L"Software\\WxeSp");
@@ -66,6 +66,13 @@ void mainCRTStartup(void) {
         CHECK(write());
     }
     report("1000 values again: ", start);
+    start = GetTickCount();
+    data[36] = '7'; // same size, other text
+    for (U i = 0; i < KEYS; ++i) {
+        name(i, 1);
+        CHECK(write());
+    }
+    report("1000 values changed: ", start);
     start = GetTickCount();
     for (U i = 0; i < KEYS; ++i) {
         name(i, 1);
