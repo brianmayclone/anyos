@@ -1,5 +1,7 @@
 // Metal as a program uses it: metal LIBRARY. The shaders are in metal/shaders.ll.
 #import <Foundation/Foundation.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -340,6 +342,12 @@ int main(int argc, char **argv) {
       usleep(100000); own[3] = 33; int state = 0; pid_t child = fork(); if (!child) _exit(own[3] == 33 && own[2] == 500 ? 7 : 1); waitpid(child, &state, 0); check(WIFEXITED(state) && WEXITSTATUS(state) == 7, "a child has the memory");
       @autoreleasepool { id<Metal> again = [d newBufferWithBytesNoCopy:own length:2 * PART options:0 deallocator:nil]; check(again && [again contents] == own && own[3] == 33, "shared again"); again = nil; }
       usleep(100000); own[0] = 1; check(own[1] == 1 && own[2] == 500 && own[WORDS + 1] == 500 && own[2 * WORDS + 7] == 2 * WORDS + 7 && own[3 * WORDS] == 9, "contents afterwards"); munmap(own, 4 * PART);
+    }
+    // Memory with a port, as surfaces have: who maps it later sees what the card wrote
+    {
+      enum { SIZE = 65536 }; mach_port_t port = 0; memory_object_size_t size = SIZE; mach_vm_address_t first = 0, second = 0; check(!mach_make_memory_entry_64(mach_task_self(), &size, 0, MAP_MEM_NAMED_CREATE | 3, &port, 0) && !mach_vm_map(mach_task_self(), &first, SIZE, 0, VM_FLAGS_ANYWHERE, port, 0, 0, 3, 3, VM_INHERIT_SHARE), "memory with a port"); uint32_t *own = (uint32_t *)first; own[0] = 5;
+      @autoreleasepool { id<Metal> b1 = [d newBufferWithBytesNoCopy:own length:SIZE options:0 deallocator:nil]; own[1] = 6; c = [queue commandBuffer]; x = [c blitCommandEncoder]; [x copyFromBuffer:b1 sourceOffset:4 toBuffer:b1 destinationOffset:8 size:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; check(b1 && own[2] == 6, "shared by the card"); c = nil; x = nil; b1 = nil; }
+      check(!mach_vm_map(mach_task_self(), &second, SIZE, 0, VM_FLAGS_ANYWHERE, port, 0, 0, 3, 3, VM_INHERIT_SHARE), "mapped again"); uint32_t *other = (uint32_t *)second; own[3] = 8; check(other[0] == 5 && other[1] == 6 && other[2] == 6 && other[3] == 8, "the second place has the contents"); mach_vm_deallocate(mach_task_self(), first, SIZE); mach_vm_deallocate(mach_task_self(), second, SIZE);
     }
     // Textures in the memory of a buffer: rows as short as the device likes them, and longer ones
     for (int longer = 0; longer < 2; longer++) @autoreleasepool {

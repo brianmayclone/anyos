@@ -140,7 +140,10 @@ impl Space {
         match self.ports.get(&name)?.thing.clone() {
             Some(Thing::Thread(pid, number)) => return thread(pid, number),
             Some(Thing::Task(pid, door)) => return Some(Slot { kind: TASK, id: 0, value: pid as u64, fds: door.into_iter().collect() }),
-            Some(Thing::Memory(m)) => return Some(Slot { kind: MEMORY, id: m.offset, value: m.size, fds: vec![m.file] }),
+            Some(Thing::Memory(m)) => {
+                super::memory_is_elsewhere(&m.file);
+                return Some(Slot { kind: MEMORY, id: m.offset, value: m.size, fds: vec![m.file] });
+            }
             Some(Thing::File(f)) => return Some(Slot { kind: FILE, id: 0, value: 0, fds: vec![f] }),
             None => {}
         }
@@ -246,7 +249,10 @@ impl Space {
             TASK => self.add_thing(Thing::Task(value as c_int, first.map(Arc::new))),
             THREAD if id == unsafe { libc::getpid() } as u64 => value as u32,
             THREAD => self.add_thing(Thing::Thread(id as c_int, value as c_int)),
-            MEMORY => first.map_or(0, |f| self.add_thing(Thing::Memory(super::Memory { file: Arc::new(f), offset: id, size: value }))),
+            MEMORY => first.map_or(0, |f| {
+                super::memory_is_elsewhere(&f);
+                self.add_thing(Thing::Memory(super::Memory { file: Arc::new(f), offset: id, size: value }))
+            }),
             FILE => first.map_or(0, |f| self.add_thing(Thing::File(Arc::new(f)))),
             SEMAPHORE => first.map_or(0, |f| self.add_semaphore(f, value as usize)),
             SENDS | SENDS_ONCE | RECEIVES => {

@@ -3,7 +3,7 @@
 //! shared, so memory moves into one when a program makes an entry for it.
 use super::super::{misc::protection, put};
 use super::{codes::*, space, wire, Memory, Thing};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_int, c_void};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::{Arc, Mutex};
@@ -31,14 +31,15 @@ fn read_only(file: &OwnedFd) -> Option<Arc<OwnedFd>> {
 }
 /// The file behind this memory of the program.
 unsafe fn file_of(at: usize, size: usize) -> Option<(Arc<OwnedFd>, u64)> {
-    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((start, (length, file, offset))) = shared.range(..=at).next_back() {
+    if let Some((start, (length, file, offset))) = SHARED.lock().unwrap_or_else(|e| e.into_inner()).range(..=at).next_back() {
         if at + size <= start + length {
             return Some((file.clone(), offset + (at - start) as u64));
         }
     }
     let file = new_file(size)?;
+    // Asks about SHARED itself.
     mxe_metal_forget(at, size as u64);
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
     let old = std::slice::from_raw_parts(at as *const u8, size);
     std::os::unix::fs::FileExt::write_all_at(&std::fs::File::from(file.try_clone().ok()?), old, 0).ok()?;
     let p = libc::mmap(at as *mut c_void, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED, file.as_raw_fd(), 0);
@@ -48,8 +49,31 @@ unsafe fn file_of(at: usize, size: usize) -> Option<(Arc<OwnedFd>, u64)> {
     shared.insert(at, (size, file.clone(), 0));
     Some((file, 0))
 }
+/// Files of memory that another process may have, by their number.
+static ELSEWHERE: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+fn number(file: &OwnedFd) -> u64 {
+    let mut s: libc::stat = unsafe { std::mem::zeroed() };
+    unsafe { libc::fstat(file.as_raw_fd(), &mut s) };
+    s.st_ino
+}
+/// Pages that changed places with those of a graphics card are no part of the
+/// file for that time. So they go back before the file gets another user.
+fn settle(file: &OwnedFd) {
+    let same = number(file);
+    let places: Vec<(usize, usize)> = SHARED.lock().unwrap_or_else(|e| e.into_inner()).iter()
+        .filter(|(_, m)| number(&m.1) == same).map(|(at, m)| (*at, m.0)).collect();
+    for (at, length) in places {
+        unsafe { mxe_metal_forget(at, length as u64) };
+    }
+}
+/// This memory goes to another process or comes from one.
+pub fn memory_is_elsewhere(file: &OwnedFd) {
+    ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner()).insert(number(file));
+    settle(file);
+}
 /// For Metal, see shared.cpp: whether this memory belongs to a file that is
-/// mapped only once here. A surface is such memory.
+/// mapped only once here, and that no other process has. A surface is such
+/// memory.
 #[no_mangle]
 extern "C" fn mxe_memory_of_file(at: usize, size: u64) -> bool {
     let shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
@@ -58,7 +82,7 @@ extern "C" fn mxe_memory_of_file(at: usize, size: u64) -> bool {
         return false;
     }
     let from = offset + (at - start) as u64;
-    !shared.iter().any(|(other, m)| other != start && Arc::ptr_eq(&m.1, file) && m.2 < from + size && from < m.2 + m.0 as u64)
+    !ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner()).contains(&number(file)) && !shared.iter().any(|(other, m)| other != start && Arc::ptr_eq(&m.1, file) && m.2 < from + size && from < m.2 + m.0 as u64)
 }
 /// For Metal, see shared.cpp: the memory that was made together with this. False
 /// if that is not known, or if it is part of the heap.
@@ -171,6 +195,9 @@ pub unsafe extern "C" fn mach_vm_map(
             _ => return INVALID_ARGUMENT,
         }
     };
+    if let Some(m) = &memory {
+        settle(&m.file);
+    }
     let (fd, offset) = memory.as_ref().map_or((-1, 0), |m| (m.file.as_raw_fd(), m.offset + offset));
     let kind = match &memory {
         None => libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
