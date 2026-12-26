@@ -300,6 +300,14 @@ impl Demo {
         anyos_std::println!("[forger/reload] same={} {} | {}", before == after, before, after);
     }
 
+    /// The seconds since the last picture. A slow one takes longer than a
+    /// second, and no step of a scene may be left out then.
+    fn missed(&mut self, second: u32) -> core::ops::RangeInclusive<u32> {
+        let first = self.stage.wrapping_add(1);
+        self.stage = second;
+        first..=second
+    }
+
     /// Every four seconds another season or weather.
     fn show_year(&mut self, s: &mut GameState, second: u32) {
         use crate::weather::Kind::*;
@@ -363,25 +371,20 @@ impl Demo {
                 return rolling::release(s, top, way);
             }
             Scene::Plant if second != self.stage => {
-                self.stage = second;
-                return plant::act(s, second);
+                return self.missed(second).for_each(|second| plant::act(s, second));
             }
             Scene::Works(yard) if second != self.stage => {
-                self.stage = second;
-                return works::act(s, yard, second);
+                return self.missed(second).for_each(|second| works::act(s, yard, second));
             }
             Scene::Crypt(at) if second != self.stage => {
-                self.stage = second;
-                return crypt::act(s, at, second);
+                return self.missed(second).for_each(|second| crypt::act(s, at, second));
             }
             Scene::Portraits(at) => return portraits::act(s, at, now.wrapping_sub(self.begin)),
             Scene::Apprentice(at) if second != self.stage => {
-                self.stage = second;
-                return apprentice::act(s, at, second);
+                return self.missed(second).for_each(|second| apprentice::act(s, at, second));
             }
             Scene::Sandbox if second != self.stage => {
-                self.stage = second;
-                return sandbox::act(s, second);
+                return self.missed(second).for_each(|second| sandbox::act(s, second));
             }
             Scene::Rocks(..) | Scene::Crypt(_) | Scene::Works(_) | Scene::Plant | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) => return,
             Scene::Mason => return casting::work(s, second),
