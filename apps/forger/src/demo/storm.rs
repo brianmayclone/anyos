@@ -6,6 +6,23 @@ use crate::block::*;
 use crate::state::GameState;
 use crate::weather::Kind;
 
+/// A storm front comes up from its horizon, breaks and passes.
+pub fn front(s: &mut GameState) -> Demo {
+    let (x, _, z) = s.sim.world.spawn();
+    s.sim.world.ensure_chunks_around(x as i32, z as i32, 3);
+    let y = s.sim.world.top(x as i32, z as i32) as f32 + 9.0;
+    s.player.set_flying(true);
+    s.player.move_to(x, y, z);
+    let w = &mut s.sim.weather;
+    w.set(w.season, Kind::Clear, 0.0, 0.0);
+    w.settle();
+    w.brew(Kind::Storm, 165.0);
+    w.step(0.01, true);
+    s.player.yaw = crate::math::atan2(w.from[0], -w.from[1]);
+    s.player.pitch = 0.16;
+    Demo::of(Scene::Look)
+}
+
 pub fn storm(s: &mut GameState) -> Demo {
     let (x, _, z) = s.sim.world.spawn();
     let (x, z) = (x as i32, z as i32 - 16);

@@ -451,6 +451,12 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--sandbox") {
                 s.demo = Some(demo::sandbox::sandbox(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--peaks") {
+                s.demo = Some(demo::peaks::peaks(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--front") {
+                s.demo = Some(demo::storm::front(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--storm") {
                 s.demo = Some(demo::storm::storm(s));
             }

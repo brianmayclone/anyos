@@ -156,3 +156,67 @@ fn it_slides_off_slopes_once_and_melts_on_flat_roofs() {
     assert!(seen.values().all(|n| *n == 1), "each part slides once");
     assert!(days.len() >= 3, "not everything at once: {days:?}");
 }
+
+/// A storm is seen before it breaks: first at one horizon, then over the sun,
+/// and it leaves on the other side.
+#[test]
+fn a_storm_front_comes_from_one_side_and_passes() {
+    let mut w = Weather::new(3);
+    w.brew(Kind::Storm, 1e9);
+    let far = |w: &Weather, k: f32| w.hides([w.from[0] * k, 0.12, w.from[1] * k]);
+    let step = |w: &mut Weather, seconds: f32| (0..(seconds * 20.0) as usize).for_each(|_| w.step(0.05, true));
+    step(&mut w, 28.0);
+    assert!(far(&w, 1.0) > 0.9 && far(&w, -1.0) == 0.0 && w.gloom() == 0.0);
+    assert!(w.fall == 0.0 && !w.storms());
+    step(&mut w, weather::APPROACH - 26.0);
+    assert!(w.storms() && w.gloom() > 0.9 && w.hides([0.0, 0.8, 0.6]) > 0.9, "{}", w.gloom());
+    step(&mut w, 45.0);
+    assert!(w.fall > 0.95 && far(&w, -1.0) > 0.9);
+    // The sky opens where it came from, and closes last where it goes.
+    w.brew(Kind::Clear, 1e9);
+    step(&mut w, 27.0);
+    assert!(far(&w, 1.0) < 0.1 && far(&w, -1.0) > 0.9);
+    step(&mut w, 40.0);
+    assert!(w.front == 0.0 && w.gloom() == 0.0 && w.fall == 0.0);
+}
+
+#[test]
+fn a_storm_raises_waves_that_fade_out_in_shallows() {
+    let mut w = river();
+    for (x, z) in (-24i32..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
+        for y in SEA_LEVEL - 9..=SEA_LEVEL {
+            // Deep in the west, a beach in the east.
+            w.set_block(x, y, z, if y > SEA_LEVEL - 9.min(12 - x) && x < 12 { WATER } else { DIRT });
+        }
+    }
+    let span = |w: &World, x: i32| {
+        let tops = (0..400).map(|i| {
+            let mut w2 = w.sea;
+            w2.follow(1.0 + i as f32 * 0.0002, w.sea.force);
+            w2.height(x as f32, 0.0)
+        });
+        tops.fold([f32::MAX, f32::MIN], |[a, b], v| [a.min(v), b.max(v)])
+    };
+    assert_eq!(w.swell(-10.0, 0.0), 0.0, "no wind, no waves");
+    let mut weather = Weather::new(1);
+    weather.set(1.2, Kind::Clear, 0.0, 0.0);
+    weather.settle();
+    w.sea.follow(weather.season, weather.waves);
+    let calm = span(&w, -10);
+    weather.set(1.2, Kind::Storm, 1.0, 0.0);
+    weather.settle();
+    w.sea.follow(weather.season, weather.waves);
+    let wild = span(&w, -10);
+    println!("calm {calm:?}, storm {wild:?}");
+    assert!(calm[1] - calm[0] < 0.13 && wild[1] - wild[0] > 1.1 && wild[1] < 0.8);
+    // The surface has no steps, and the beach is nearly level.
+    let line: Vec<f32> = (0..340).map(|i| w.swell(-20.0 + i as f32 * 0.1, 3.3)).collect();
+    assert!(line.windows(2).all(|p| (p[0] - p[1]).abs() < 0.09), "{line:?}");
+    assert!(line[315].abs() < 0.2, "{}", line[315]);
+    // Who swims is lifted: the level and what is below it follow the wave.
+    let (x, z) = (0..24).map(|i| (i - 22, 0)).max_by(|a, b| w.swell(a.0 as f32 + 0.5, 0.5).total_cmp(&w.swell(b.0 as f32 + 0.5, 0.5))).unwrap();
+    let lift = w.swell(x as f32 + 0.5, z as f32 + 0.5);
+    if lift > 0.1 {
+        assert!(w.is_under([x as f32 + 0.5, (SEA_LEVEL + 1) as f32 + lift - 0.05, 0.5]) && !w.is_under([x as f32 + 0.5, (SEA_LEVEL + 1) as f32 + lift + 0.05, 0.5]));
+    }
+}

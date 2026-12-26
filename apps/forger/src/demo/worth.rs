@@ -203,9 +203,9 @@ fn storm(s: &mut GameState, since: u32) {
     look_at(s, [x as f32 + 2.0, h as f32 + 3.0, z as f32 + 16.0], [x as f32 - 3.0, h as f32 + 2.0, z as f32]);
     if let Some(c) = &mut s.campaign {
         // Nobody wants to watch the clouds for eight minutes.
-        if since > 8 && c.storm.since < CALM - 33.0 {
-            c.storm.since = CALM - 33.0;
-        } else if since > 90 && c.storm.since < CALM + BLOWS - 10.0 {
+        if since > 8 && c.storm.since < CALM - 63.0 {
+            c.storm.since = CALM - 63.0;
+        } else if since > 120 && c.storm.since < CALM + BLOWS - 10.0 {
             c.storm.since = CALM + BLOWS - 10.0;
         }
     }

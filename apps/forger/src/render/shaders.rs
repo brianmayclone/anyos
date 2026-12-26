@@ -116,6 +116,8 @@ macro_rules! sky_radiance {
 pub const FS_SKY: &str = concat!(
     atmosphere!(),
     "uniform sampler2D uClouds;
+uniform vec4 uFront;
+uniform vec3 uFrontColor;
 varying vec2 vPos;
 uniform vec3 uCamFwd;
 uniform vec3 uCamRight;
@@ -129,7 +131,24 @@ void main() {
         + vPos.y * uCamUp * uTanHalfFov);
 ",
     sky_radiance!(),
-    "    gl_FragColor = vec4(sky, 1.0);
+    "    // A storm front arches over the horizon it comes from. The same as
+    // Weather::arch, with billows at its edge.
+    float along = dot(ray.xz, uFront.xy);
+    float aside = ray.x * uFront.y - ray.z * uFront.x;
+    float up = max(ray.y, 0.0) + 0.03;
+    float arch = along / sqrt(along * along + up * up + 0.3 * aside * aside);
+    vec2 billow = vec2(aside * 0.30, along * 0.42) / (up + 0.3) + vec2(0.0, uPhase * 5.0);
+    float puff = (texture2D(uClouds, fract(billow)).r - 0.58) * 2.6;
+    puff += (texture2D(uClouds, fract(billow * 2.3 + 0.31)).r - 0.58) * 1.7;
+    float depth = arch + puff * 0.13 - uFront.z;
+    float front = clamp(depth * 9.0, 0.0, 1.0) * clamp((uFront.w - arch - puff * 0.13) * 3.0, 0.0, 1.0);
+    // Its edge still catches light, below it hangs the rain.
+    float edgeLight = clamp(1.0 - abs(depth - 0.09) * 9.0, 0.0, 1.0);
+    vec3 storm = uFrontColor * (1.0 + clamp(puff, -0.8, 1.0) * 0.42 + edgeLight * 0.5);
+    // Distant land ends in the same grey, see uFrontAir.
+    storm = mix(storm, uFrontColor, clamp(0.9 - ray.y * 6.0, 0.0, 0.9));
+    sky = mix(sky, storm, front);
+    gl_FragColor = vec4(sky, 1.0);
 }
 "
 );
@@ -233,26 +252,41 @@ uniform vec3 uCamUp;
 
 // Same interleaved layout as the block pass. The third attribute carries
 // normalized water-column depth instead of ambient lighting on these quads.
-pub const VS_WATER: &str = "attribute vec3 aPosition;
+#[path = "swell.rs"]
+mod swell;
+use swell::swell;
+
+pub const VS_WATER: &str = concat!("attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
 uniform mat4 uMVP;
 uniform float uRise;
+uniform vec3 uEye;
+uniform float uPhase;
+uniform vec4 uSwell;
+uniform float uSwellEnd;
 varying vec3 vSurface;
 varying float vDepth;
 varying float vDist;
+varying vec3 vWave;
+varying vec3 vTilt;
 void main() {
     // The second value of a corner tells how much of high water is lost on
     // its way, 2 is a basin of its own.
     float lost = clamp(aTexCoord.y, 0.0, 1.0);
     vec3 place = vec3(aPosition.x, aPosition.y + uRise * (1.0 - lost), aPosition.z);
-    gl_Position = uMVP * vec4(place, 1.0);
+", swell!(), "    gl_Position = uMVP * vec4(place.x, place.y + swell, place.z, 1.0);
+    // Mirrored rays begin at the level surface.
     vSurface = place;
+    float wave = uPhase * 628.31853;
+    vWave = vec3(place.x * 2.2 + place.z * 1.4 + wave, place.z * 3.3 - place.x * 1.2 - wave * 1.4, place.x * 5.6 + place.z * 4.8 + wave * 2.1);
+    // Wind makes the small waves steep, too.
+    vTilt = vec3(-tilt.x, -tilt.y, 1.0 + 2.4 * uSwell.w);
     // Its thin edge is clear.
     vDepth = aLight - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
     vDist = gl_Position.w;
 }
-";
+");
 
 macro_rules! water {
     ($sky:expr) => {
@@ -268,16 +302,17 @@ uniform float uBrightness;
 varying vec3 vSurface;
 varying float vDepth;
 varying float vDist;
+varying vec3 vWave;
+varying vec3 vTilt;
 void main() {
     vec3 origin = vSurface;
-    float wave = uPhase * 628.31853;
-    float a = sin(vSurface.x * 2.2 + vSurface.z * 1.4 + wave);
-    float b = cos(vSurface.z * 3.3 - vSurface.x * 1.2 - wave * 1.4);
-    float c = cos(vSurface.x * 5.6 + vSurface.z * 4.8 + wave * 2.1);
+    float a = sin(vWave.x);
+    float b = cos(vWave.y);
+    float c = cos(vWave.z);
     // Reduce short ripples in the distance before they turn into sparkling
     // single pixels. Keep the larger waves and their moving highlights.
     float fine = c * clamp(1.2 - vDist * 0.04, 0.0, 1.0);
-    vec3 n = normalize(vec3(0.058 * a + 0.022 * fine, 1.0, 0.046 * b - 0.026 * fine));
+    vec3 n = normalize(vec3((0.058 * a + 0.022 * fine) * vTilt.z + vTilt.x, 1.0, (0.046 * b - 0.026 * fine) * vTilt.z + vTilt.y));
     vec3 eyeRay = normalize(vSurface - uEye);
     vec3 ray = reflect(eyeRay, n);
     // A downward secondary ray at a grazing angle is hidden by the water.

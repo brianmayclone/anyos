@@ -12,7 +12,7 @@ use crate::session::{place, say, Session};
 use crate::state::GameState;
 use crate::story::tasks::{Need, Task};
 use crate::story::{Facts, Story, Taker, Who};
-use crate::weather::Kind;
+use crate::weather::{Kind, APPROACH};
 
 /// Milliseconds a talk stays on the picture, and blocks somebody may go away.
 const LASTS: u32 = 45_000;
@@ -226,8 +226,11 @@ fn storm(s: &mut GameState, dt: f32) {
         // Clouds first, and nothing else until then.
         s.sim.weather.brew(Kind::Cloudy, CALM + 60.0);
     }
+    if passes(CALM - APPROACH) {
+        // One sees it coming.
+        s.sim.weather.brew(Kind::Storm, APPROACH + BLOWS + 30.0);
+    }
     if passes(CALM) {
-        s.sim.weather.brew(Kind::Storm, BLOWS + 30.0);
         return say(s, "", t("The storm is here."));
     }
     if passes(CALM + BLOWS) {

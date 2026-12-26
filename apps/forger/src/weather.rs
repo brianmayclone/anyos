@@ -5,8 +5,18 @@ use crate::math::{sin_cos, Random};
 
 /// Seconds a season lasts, four days of the usual length.
 pub const SEASON: f32 = 2400.0;
+/// Waves of a fine day.
+const CALM: f32 = 0.07;
 /// Snow lies this thick at least once winter has settled.
 const WINTER_COVER: f32 = 0.45;
+/// Seconds a storm front needs from the horizon to cover all of the sky, and
+/// to be gone again.
+const ARRIVES: f32 = 100.0;
+const LEAVES: f32 = 55.0;
+/// Part of its way after which rain and gale begin.
+const BREAKS: f32 = 0.6;
+/// Seconds one sees a storm coming before it breaks.
+pub const APPROACH: f32 = ARRIVES * BREAKS;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -32,6 +42,11 @@ pub struct Weather {
     pub kind: Kind,
     /// Seconds until the weather changes.
     left: f32,
+    /// Way of a storm front: 0 is none, at 1 it covers the sky, at 2 its end
+    /// has passed.
+    pub front: f32,
+    /// Level direction it comes from.
+    pub from: [f32; 2],
     /// How much of the sky is covered, 0 to 1.
     pub cloud: f32,
     /// Strength of rain or snowfall.
@@ -42,6 +57,8 @@ pub struct Weather {
     pub snow: f32,
     /// Stage of the rivers: 0 as usual, 1 at high water, -1 after a drought.
     pub stage: f32,
+    /// Strength of the waves, 0 to 1. The sea needs a while to follow the wind.
+    pub waves: f32,
     /// Light of a flash of lightning, fades quickly.
     pub flash: f32,
     random: Random,
@@ -57,12 +74,15 @@ impl Weather {
             season: 1.15,
             kind: Kind::Clear,
             left: 240.0,
+            front: 0.0,
+            from: [-1.0, 0.0],
             cloud: 0.12,
             fall: 0.0,
             flakes: 0.0,
             wet: 0.0,
             snow: 0.0,
             stage: 0.0,
+            waves: CALM,
             flash: 0.0,
             random: Random(seed ^ 0x5EA5_0125),
         }
@@ -105,8 +125,10 @@ impl Weather {
 
     /// Jump there at once, for a loaded world and for pictures.
     pub fn settle(&mut self) {
+        self.front = (self.kind == Kind::Storm) as u8 as f32;
         let (cloud, fall) = self.goal();
         (self.cloud, self.fall, self.flakes) = (cloud, fall, self.cold());
+        self.waves = self.sea();
     }
 
     /// Where the air goes near the ground, a gale is 1 long. It mostly comes
@@ -125,6 +147,59 @@ impl Weather {
     /// Blocks the rivers stand above their usual level.
     pub fn rise(&self) -> f32 {
         self.stage * if self.stage > 0.0 { 0.9 } else { 0.35 }
+    }
+
+    /// A storm that has arrived, not one that is only seen.
+    pub fn storms(&self) -> bool {
+        self.kind == Kind::Storm && self.front >= BREAKS
+    }
+
+    /// Where the front begins and ends in the sky, in the measure of `arch`.
+    pub fn edges(&self) -> [f32; 2] {
+        // It creeps up from the horizon, is quick overhead and slow again.
+        let at = |way: f32| {
+            let near = way.min(1.0 - way).max(0.0);
+            let up = near * crate::math::sqrt(near * 2.0);
+            let up = if way < 0.5 { up } else { 1.0 - up };
+            sin_cos((0.5 - up) * core::f32::consts::PI).0 * (1.05 + 0.15 * way)
+        };
+        if self.front <= 0.0 { [9.0, 9.0] } else if self.front <= 1.0 { [at(self.front), 9.0] } else { [-9.0, at(self.front - 1.0)] }
+    }
+
+    /// 1 at the horizon the front comes from, 0 overhead, -1 at the other
+    /// one. The sky draws the same in its shader.
+    pub fn arch(&self, [x, y, z]: [f32; 3]) -> f32 {
+        let along = x * self.from[0] + z * self.from[1];
+        let aside = x * self.from[1] - z * self.from[0];
+        let up = y.max(0.0) + 0.03;
+        along / crate::math::sqrt(along * along + up * up + 0.3 * aside * aside)
+    }
+
+    /// How much the front hides of a place in the sky.
+    pub fn hides(&self, place: [f32; 3]) -> f32 {
+        let (at, [lead, trail]) = (self.arch(place), self.edges());
+        ((at - lead) * 4.0 + 0.5).clamp(0.0, 1.0) * ((trail - at) * 3.0 + 0.5).clamp(0.0, 1.0)
+    }
+
+    /// Darkness below a storm, 0 to 1.
+    pub fn gloom(&self) -> f32 {
+        self.hides([0.0, 1.0, 0.0])
+    }
+
+    fn travel(&mut self, dt: f32) {
+        if self.kind == Kind::Storm && self.front <= 1.0 {
+            if self.front <= 0.0 {
+                let [x, z] = self.wind();
+                let far = crate::math::sqrt(x * x + z * z).max(0.001);
+                self.from = [-x / far, -z / far];
+            }
+            self.front = (self.front + dt / ARRIVES).min(1.0);
+        } else if self.front > 0.0 {
+            self.front += dt / LEAVES;
+            if self.front >= 2.0 {
+                self.front = 0.0;
+            }
+        }
     }
 
     /// Warm enough for snow to get wet and slide.
@@ -148,12 +223,24 @@ impl Weather {
         toward(&mut self.stage, goal, dt * step);
     }
 
+    fn sea(&self) -> f32 {
+        match self.kind {
+            Kind::Clear => CALM,
+            Kind::Cloudy => 0.14,
+            Kind::Rain => 0.32,
+            // The wind runs ahead of the front.
+            Kind::Storm => 0.25 + 0.75 * ((self.front - 0.3) * 2.0).clamp(0.0, 1.0),
+        }
+    }
+
     fn goal(&self) -> (f32, f32) {
         match self.kind {
             Kind::Clear => (0.12, 0.0),
             Kind::Cloudy => (0.6, 0.0),
             Kind::Rain => (0.85, 0.6),
-            Kind::Storm => (1.0, 1.0),
+            // Until the front is overhead the sky before it stays open.
+            Kind::Storm if self.front < 0.45 => (self.cloud.max(0.35), 0.0),
+            Kind::Storm => (1.0, self.storms() as u8 as f32),
         }
     }
 
@@ -161,6 +248,8 @@ impl Weather {
     pub fn step(&mut self, dt: f32, led: bool) {
         self.season = (self.season + dt / SEASON) % 4.0;
         self.left -= dt;
+        let sea = self.sea();
+        toward(&mut self.waves, sea, dt / 30.0);
         if self.left <= 0.0 && !led {
             let n = self.random.unit();
             let wet = [0.38, 0.22, 0.45, 0.42][self.season as usize % 4];
@@ -173,8 +262,9 @@ impl Weather {
             } else {
                 Kind::Clear
             };
-            self.left = 90.0 + self.random.unit() * 210.0;
+            self.left = 90.0 + self.random.unit() * 210.0 + if self.kind == Kind::Storm { APPROACH } else { 0.0 };
         }
+        self.travel(dt);
         let (cloud, fall) = self.goal();
         let cold = self.cold();
         toward(&mut self.cloud, cloud, dt / 25.0);
@@ -196,6 +286,10 @@ impl Weather {
         self.flash = (self.flash - dt * 5.0).max(0.0);
         if self.kind == Kind::Storm && self.fall > 0.6 && self.flakes < 0.5 && self.random.unit() < dt * 0.14 {
             self.flash = 0.7 + self.random.unit() * 0.6;
+        }
+        // Sheet lightning in a front that is still far away.
+        if (0.18..BREAKS).contains(&self.front) && self.flakes < 0.5 && self.random.unit() < dt * 0.13 {
+            self.flash = 0.24 + self.random.unit() * 0.18;
         }
     }
 

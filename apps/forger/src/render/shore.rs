@@ -21,6 +21,8 @@ pub struct Scene<'a> {
     pub clouds: u32,
     /// Blocks the rivers stand above their usual level.
     pub rise: f32,
+    /// Phases and strength of the waves, and where they end.
+    pub swell: ([f32; 4], f32),
 }
 
 impl Shore {
@@ -38,6 +40,9 @@ impl Shore {
         gl::uniform2f(at("uFog"), scene.fog[0], scene.fog[1]);
         gl::uniform1f(at("uTime"), (scene.now % 62832) as f32 * (2.0 * gl::PI / 62832.0));
         gl::uniform1f(at("uRise"), scene.rise);
+        let ([a, b, c, force], end) = scene.swell;
+        gl::uniform4f(at("uSwell"), a, b, c, force);
+        gl::uniform1f(at("uSwellEnd"), end);
         lamps.set_for(self.program, 4);
         gl::active_texture(gl::GL_TEXTURE0);
         gl::bind_texture(gl::GL_TEXTURE_2D, scene.clouds);

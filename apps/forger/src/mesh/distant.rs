@@ -262,6 +262,7 @@ pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
             &mesh.vertices[first as usize * FLOATS_PER_VERTEX..(first + count) as usize * FLOATS_PER_VERTEX]
         };
         let things = coarser(of(Kind::Terrain), LEAVES);
+        let begins = parts.each_ref().map(Vec::len);
         for ((part, out), spans) in PARTS.into_iter().zip(&mut parts).zip(&mut spans) {
             let first = (out.len() / FLOATS_PER_VERTEX) as u32;
             match part {
@@ -272,6 +273,11 @@ pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
                 Part::Glass => out.extend_from_slice(of(Kind::Glass)),
             }
             spans[i] = [first, (out.len() / FLOATS_PER_VERTEX) as u32];
+        }
+        for ((part, out), begin) in PARTS.into_iter().zip(&mut parts).zip(begins) {
+            if belongs(part, if let Part::Ground(k) = part { k } else { 0 }, Kind::Terrain) {
+                super::sunlight::mark(world, cx, cz, &mut out[begin..]);
+            }
         }
     }
     let mut vertices = Vec::with_capacity(parts.iter().map(Vec::len).sum());

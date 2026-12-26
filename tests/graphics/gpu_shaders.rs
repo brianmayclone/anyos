@@ -220,7 +220,7 @@ fn forger_passes_fit_the_interpreter_and_lower_to_tgsi() {
     for (name, vs, fs, texture_reads) in [
         ("terrain", forger::VS_BLOCK, forger::FS_BLOCK, 8),
         ("shadow", forger::VS_SHADOW, forger::FS_SHADOW, 0),
-        ("sky", forger::VS_SKY, forger::FS_SKY, 1),
+        ("sky", forger::VS_SKY, forger::FS_SKY, 3),
         ("water", forger::VS_WATER, forger::FS_WATER, 0),
         ("reflection", forger::VS_WATER, forger::FS_REFLECT, 26),
         ("glass", forger::VS_GLASS, forger::FS_GLASS, 1),

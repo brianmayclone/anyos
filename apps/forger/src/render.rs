@@ -233,6 +233,7 @@ pub struct Renderer {
     pub under: bool,
     /// Blocks the rivers stand above their usual level.
     rise: f32,
+    sea: crate::world::sea::Sea,
     /// Behind a mask, and how far the senses fade.
     pub mask: bool,
     pub faint: f32,
@@ -262,6 +263,9 @@ struct SunState {
     veil: f32,
     /// Direct light that comes through the clouds.
     direct: f32,
+    /// Where a storm front comes from, where it begins and ends.
+    front: [f32; 4],
+    front_color: [f32; 3],
 }
 
 struct Atmosphere {
@@ -276,6 +280,8 @@ struct Atmosphere {
     phase: i32,
     clouds: i32,
     veil: i32,
+    front: i32,
+    front_color: i32,
 }
 
 impl Atmosphere {
@@ -293,6 +299,8 @@ impl Atmosphere {
             phase: loc("uPhase"),
             clouds: loc("uClouds"),
             veil: loc("uVeil"),
+            front: loc("uFront"),
+            front_color: loc("uFrontColor"),
         }
     }
 
@@ -311,6 +319,12 @@ impl Atmosphere {
         gl::uniform1f(self.opacity, sun.visible_opacity);
         gl::uniform1f(self.phase, phase);
         gl::uniform1f(self.veil, sun.veil);
+        // Only the sky itself shows it.
+        if self.front >= 0 {
+            let ([x, z, lead, trail], c) = (sun.front, sun.front_color);
+            gl::uniform4f(self.front, x, z, lead, trail);
+            gl::uniform3f(self.front_color, c[0], c[1], c[2]);
+        }
         gl::active_texture(gl::GL_TEXTURE0);
         gl::bind_texture(gl::GL_TEXTURE_2D, texture);
         gl::uniform1i(self.clouds, 0);
@@ -707,6 +721,7 @@ impl Renderer {
             fog_distance: 32.0,
             under: false,
             rise: 0.0,
+            sea: Default::default(),
             mask: false,
             faint: 0.0,
             bubbles: bubbles::Bubbles::new(),
@@ -1164,6 +1179,9 @@ impl Renderer {
         }
         gl::uniform_matrix4fv(water.mvp, false, &mvp);
         gl::uniform1f(water.rise, self.rise);
+        let swell = ([self.sea.phases[0], self.sea.phases[1], self.sea.phases[2], if self.shows_waves() { self.sea.force } else { 0.0 }], self.fog_distance - 20.0);
+        gl::uniform4f(gl::get_uniform_location(water.program, "uSwell"), swell.0[0], swell.0[1], swell.0[2], swell.0[3]);
+        gl::uniform1f(gl::get_uniform_location(water.program, "uSwellEnd"), swell.1);
         gl::uniform2f(water.fog, fog_start, fog_end);
         gl::uniform1f(water.brightness, sun.brightness * (0.5 + 0.5 * sun.direct));
         if self.traced.ready {
@@ -1180,7 +1198,7 @@ impl Renderer {
         self.draw_distant(stride, Kind::Water);
         if let (Some(shore), Some((_, fog, light))) = (&self.shore, rich) {
             let light = [0, 1, 2].map(|k| light[0][k] * 0.5 + light[1][k]);
-            shore.begin(&shore::Scene { mvp: &mvp, eye: [cam_x, cam_y, cam_z], light, fog, now, clouds: self.clouds, rise: self.rise }, &self.lamps);
+            shore.begin(&shore::Scene { mvp: &mvp, eye: [cam_x, cam_y, cam_z], light, fog, now, clouds: self.clouds, rise: self.rise, swell }, &self.lamps);
             gl::depth_func(gl::GL_LEQUAL);
             self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
             gl::depth_func(gl::GL_LESS);
@@ -1285,6 +1303,9 @@ impl Renderer {
         let glow = square(sun.color, 0.55 * sun.visible_opacity);
         gl::uniform3f(self.u_block_sun_dir, dir[0], dir[1], dir[2]);
         gl::uniform3f(self.u_fog_color, fog[0], fog[1], fog[2]);
+        let (f, dark) = (sun.front, square(sun.front_color, 1.25));
+        gl::uniform4f(gl::get_uniform_location(self.block_program, "uFront"), f[0], f[1], f[2], f[3]);
+        gl::uniform3f(gl::get_uniform_location(self.block_program, "uFrontAir"), dark[0], dark[1], dark[2]);
         for (at, v) in self.u_rich.iter().zip([eye, light, sky, bounce, glow]) {
             gl::uniform3f(*at, v[0], v[1], v[2]);
         }
@@ -1392,10 +1413,22 @@ impl Renderer {
         self.phases.on = old.phases.on;
     }
 
+    /// Whether waves lift the water. Without a graphics card it stays level.
+    pub fn shows_waves(&self) -> bool {
+        self.post.is_some()
+    }
+
+    /// Whether distant mountains cast shadows by the horizons in the meshes.
+    /// Cards that follow rays read the meshes themselves and need them plain.
+    pub fn shades_far(&self) -> bool {
+        self.post.is_some() && !self.traced.ready
+    }
+
     /// Take over the weather of the world, `None` for eternal summer.
     pub fn set_weather(&mut self, weather: Option<&Weather>, world: &World, x: f32, z: f32, now: u32) {
         self.weather = weather.cloned().unwrap_or_else(|| Weather::new(1));
         self.rise = world.rise;
+        self.sea = world.sea;
         if self.weather.fall > 0.01 {
             self.fall.look(world, x, z, now);
         }
@@ -1608,6 +1641,8 @@ fn compute_sun_state(day_progress: f32) -> SunState {
         visible_opacity: sun_visibility,
         veil: 0.49,
         direct: 1.0,
+        front: [1.0, 0.0, 9.0, 9.0],
+        front_color: [0.0; 3],
     }
 }
 
@@ -1630,19 +1665,28 @@ fn overcast(sun: &mut SunState, weather: &Weather) {
     let cloud = weather.cloud.clamp(0.0, 1.0);
     let shut = smoothstep(0.3, 0.95, cloud);
     sun.veil = 0.53 - 0.36 * cloud;
-    sun.direct = 1.0 - 0.9 * shut;
-    sun.visible_opacity *= 1.0 - shut;
+    let (hidden, gloom) = (weather.hides(sun.dir), weather.gloom());
+    let ([x, z], [lead, trail]) = (weather.from, weather.edges());
+    sun.front = [x, z, lead, trail];
+    sun.direct = (1.0 - 0.9 * shut) * (1.0 - 0.94 * hidden);
+    sun.visible_opacity *= (1.0 - shut) * (1.0 - hidden);
     let flash = [weather.flash * 0.45, weather.flash * 0.47, weather.flash * 0.55];
     for (color, dark) in [(&mut sun.sky_top, 0.56), (&mut sun.sky_horizon, 0.70), (&mut sun.sky_bottom, 0.62)] {
         let grey = color[0] * 0.3 + color[1] * 0.55 + color[2] * 0.15;
         let dull = [grey * 0.94, grey, grey * 1.06].map(|v| v * (dark + (1.0 - weather.fall) * 0.2));
-        *color = lerp3(*color, dull, shut * 0.92);
+        *color = lerp3(*color, dull, shut * 0.92).map(|v| v * (1.0 - 0.36 * gloom));
         for (c, f) in color.iter_mut().zip(flash) {
             *c = (*c + f * (1.0 - *c * 0.5)).min(1.2);
         }
     }
     sun.color = lerp3(sun.color, sun.sky_horizon, shut * 0.8);
-    sun.brightness = (sun.brightness * (1.0 - 0.3 * shut) + weather.flash * 0.3).min(1.0);
+    // From afar much darker than the open sky, overhead about like it.
+    let grey = sun.sky_horizon[0] * 0.3 + sun.sky_horizon[1] * 0.55 + sun.sky_horizon[2] * 0.15;
+    let k = 0.50 + 0.30 * gloom;
+    sun.front_color = [grey * 0.88 * k, grey * 0.97 * k, grey * 1.14 * k];
+    // Below it all air is as dark as the clouds, also what water mirrors.
+    sun.sky_horizon = lerp3(sun.sky_horizon, sun.front_color, gloom);
+    sun.brightness = (sun.brightness * (1.0 - 0.3 * shut) * (1.0 - 0.30 * gloom) + weather.flash * 0.3).min(1.0);
 }
 
 fn day_phase(now_ms: u32) -> f32 {

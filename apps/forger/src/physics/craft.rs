@@ -54,6 +54,8 @@ pub struct Craft {
     rig: Rig,
     /// To the right, in radians.
     lean: f32,
+    /// How the waves hold it: to the right and with the bow up, in radians.
+    rock: [f32; 2],
     mass: f32,
     grounded: bool,
 }
@@ -88,12 +90,13 @@ fn heading(yaw: f32) -> Turn {
     Turn::facing([s, 0.0, -c])
 }
 
-/// Roll around the keel, to the right above zero.
-fn leaning(turn: Turn, ahead: V3, by: f32) -> Turn {
+/// Tilt around an axis of the craft: to the right around the way ahead, with
+/// the bow up around the way to the right.
+fn leaning(turn: Turn, axis: V3, by: f32) -> Turn {
     let (s, c) = sin_cos(by);
     let roll = |v: V3| {
-        let keel = scale(ahead, dot(ahead, v));
-        add(keel, add(scale(sub(v, keel), c), scale(cross(ahead, v), s)))
+        let keel = scale(axis, dot(axis, v));
+        add(keel, add(scale(sub(v, keel), c), scale(cross(axis, v), s)))
     };
     Turn([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|axis| turn.apply(roll(axis))))
 }
@@ -178,6 +181,7 @@ impl Bodies {
             wheels,
             rig,
             lean: 0.0,
+            rock: [0.0; 2],
             mass: mass.max(0.1),
             grounded: false,
         };
@@ -343,6 +347,18 @@ impl Body {
 }
 
 impl Craft {
+    /// How the waves would lay it. Only waves as long as the craft move it.
+    fn slope(&self, body: &Body, world: &World) -> [f32; 2] {
+        let reach = sqrt(body.parts.len() as f32).clamp(3.0, 9.0) * 0.5;
+        let at = add(body.pivot, body.moved);
+        let ahead = heading(self.yaw).apply(self.ahead);
+        let over = |way: V3| {
+            let lift = |by: f32| world.swell(at[0] + way[0] * by, at[2] + way[2] * by);
+            atan2(lift(reach) - lift(-reach), 2.0 * reach)
+        };
+        [-over(cross(ahead, [0.0, 1.0, 0.0])), over(ahead)]
+    }
+
     /// Returns the speed of a hit.
     fn drive(&mut self, body: &mut Body, world: &World, wind: [f32; 2], dt: f32) -> f32 {
         let immersed = body.immersed(world);
@@ -372,13 +388,17 @@ impl Craft {
         };
         self.turning += (side * bend - self.turning) * (5.0 * dt).min(1.0);
         let leans = self.lean + (lean - self.lean) * (1.4 * dt).min(1.0);
-        if self.turning.abs() > 0.001 || (leans - self.lean).abs() > 1.0e-5 {
+        let slope = if wet { self.slope(body, world) } else { [0.0; 2] };
+        let rock = [0, 1].map(|i| self.rock[i] + (slope[i] - self.rock[i]) * (2.6 * dt).min(1.0));
+        let moves = |a: f32, b: f32| (a - b).abs() > 1.0e-5;
+        if self.turning.abs() > 0.001 || moves(leans, self.lean) || moves(rock[0], self.rock[0]) || moves(rock[1], self.rock[1]) {
             let yaw = self.yaw + self.turning * dt;
-            let turn = leaning(heading(yaw), self.ahead, leans);
+            let right = cross(self.ahead, [0.0, 1.0, 0.0]);
+            let turn = leaning(leaning(heading(yaw), right, rock[1]), self.ahead, leans + rock[0]);
             if body.stuck(world, body.moved, &turn) {
                 self.turning = 0.0;
             } else {
-                (self.yaw, self.lean, body.turn) = (yaw, leans, turn);
+                (self.yaw, self.lean, self.rock, body.turn) = (yaw, leans, rock, turn);
             }
         }
 

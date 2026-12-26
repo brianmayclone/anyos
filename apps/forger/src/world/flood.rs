@@ -114,12 +114,13 @@ impl World {
     /// Top of the water in this cell of a river, a lake or a basin.
     pub fn water_top(&self, x: i32, y: i32, z: i32) -> Option<f32> {
         let water = |y| self.get_block(x, y, z) == block::WATER;
-        let level = (SEA_LEVEL + 1) as f32 + self.rise;
+        let level = || (SEA_LEVEL + 1) as f32 + self.rise + self.swell(x as f32 + 0.5, z as f32 + 0.5);
         if water(y) {
-            Some(if y == SEA_LEVEL && !water(y + 1) { level } else { (y + 1) as f32 })
-        } else {
-            (y == SEA_LEVEL + 1 && self.rise > 0.0 && !self.is_solid(x, y, z) && water(y - 1)).then_some(level)
+            return Some(if y == SEA_LEVEL && !water(y + 1) { level() } else { (y + 1) as f32 });
         }
+        // High water and waves reach into the cells above.
+        let above = (SEA_LEVEL + 1..=SEA_LEVEL + 2).contains(&y) && water(SEA_LEVEL) && (SEA_LEVEL + 1..=y).all(|y| !self.is_solid(x, y, z));
+        above.then(level).filter(|level| *level > y as f32)
     }
 
     /// Whether a point is below water, high water on land counts too.

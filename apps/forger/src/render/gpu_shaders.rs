@@ -13,13 +13,21 @@ uniform mat4 uLightMVP;
 uniform vec3 uWind;
 uniform vec3 uEye;
 uniform vec4 uMorph;
+uniform vec3 uSunDir;
 varying vec2 vTexCoord;
 varying vec3 vWorld;
 varying vec3 vNormal;
-varying vec3 vSurface;
+varying vec4 vSurface;
 varying vec3 vShadow;
 void main() {
     vec3 place = aPosition;
+    // Above the light value stands how high the horizon is in the north and in
+    // the south, see mesh::sunlight.
+    float code = max(floor(aLight * 0.125), 0.0);
+    float light = aLight - code * 8.0;
+    float south = floor(code * 0.03125);
+    float ridge = (uSunDir.z > 0.0 ? south : code - south * 32.0) * 0.0241935;
+    float sunny = clamp((uSunDir.y - ridge) * 14.0 + 1.0, 0.0, 1.0);
     // Towards the next level of detail its shapes are taken on step by step,
     // see mesh::distant. Leaves gather on the corners of larger cubes, the
     // ground sinks or rises by what stands behind the point of its tile.
@@ -33,7 +41,7 @@ void main() {
     // Plants have their own texture coordinates, marked by a negative U.
     // Blades bend at the tip, where the light is highest. Crowns sway a bit.
     if (aTexCoord.x < 0.0 && aTranslucency > 0.1) {
-        float bend = aTranslucency < 0.5 ? (aLight - 0.44) * 0.16 : 0.035;
+        float bend = aTranslucency < 0.5 ? (light - 0.44) * 0.16 : 0.035;
         float slow = sin(uWind.x + place.x * 0.35 + place.z * 0.22);
         float fast = sin(uWind.y + place.x * 1.7 - place.z * 1.3 + place.y * 0.9);
         place += vec3(0.8 * slow + 0.35 * fast, 0.0, 0.5 * slow - 0.4 * fast) * bend * uWind.z;
@@ -43,7 +51,7 @@ void main() {
     vTexCoord = aTexCoord;
     vWorld = aPosition;
     vNormal = aNormal;
-    vSurface = vec3(aLight, aTranslucency, gl_Position.w);
+    vSurface = vec4(light, aTranslucency, gl_Position.w, ridge > 0.0 ? sunny : 1.0);
     vec4 shadow = uLightMVP * world;
     vShadow = vec3(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5);
 }
@@ -97,7 +105,7 @@ pub const FS_TERRAIN: &str = concat!(
     "varying vec2 vTexCoord;
 varying vec3 vWorld;
 varying vec3 vNormal;
-varying vec3 vSurface;
+varying vec4 vSurface;
 varying vec3 vShadow;
 uniform sampler2D uTexture;
 uniform sampler2D uNormalMap;
@@ -113,6 +121,8 @@ uniform vec3 uSkyLight;
 uniform vec3 uBounce;
 uniform vec3 uFogColor;
 uniform vec3 uGlow;
+uniform vec4 uFront;
+uniform vec3 uFrontAir;
 uniform vec2 uFog;
 uniform vec4 uMeadow;
 uniform vec4 uFoliage;
@@ -215,7 +225,7 @@ void main() {
     float direct = max(dot(bumped, uSunDir), 0.0) * clamp(facing * 6.0, 0.0, 1.0);
     // Leaves and grass let light through from behind.
     float through = max(vSurface.y, 0.0) * (0.22 + 0.4 * max(-facing, 0.0));
-    float lit = 1.0;
+    float lit = vSurface.w;
     vec3 sun = uSunLight;
     if (uShadowStrength > 0.001 && vShadow.x > 0.0 && vShadow.x < 1.0 &&
         vShadow.y > 0.0 && vShadow.y < 1.0 && vShadow.z < 1.0) {
@@ -237,7 +247,7 @@ void main() {
         vec4 pane = texture2D(uTint, mix(vShadow.xy, tap, 0.5));
         sun *= vShadow.z > pane.a + 0.0015 ? pane.rgb : vec3(1.0);
         vec2 rim = abs(vShadow.xy - 0.5) * 2.0;
-        lit = mix(lit, 1.0, clamp((max(rim.x, rim.y) - 0.85) * 6.7, 0.0, 1.0));
+        lit = mix(lit, vSurface.w, clamp((max(rim.x, rim.y) - 0.85) * 6.7, 0.0, 1.0));
     }
     vec3 beam;
     float far;
@@ -280,6 +290,11 @@ void main() {
     haze = max(haze, clamp((distance - uFog.y * 0.8) / (uFog.y * 0.2), 0.0, 1.0));
     float toward = max(dot(ray, uSunDir), 0.0);
     vec3 air = uFogColor + uGlow * toward * toward * toward * toward;
+    // Before a storm front the distance is as dark as the front.
+    float along = dot(ray.xz, uFront.xy);
+    float aside = ray.x * uFront.y - ray.z * uFront.x;
+    along *= inversesqrt(along * along + 0.3 * aside * aside + 0.001);
+    air = mix(air, uFrontAir, clamp((along - uFront.z) * 9.0, 0.0, 1.0) * clamp((uFront.w - along) * 3.0, 0.0, 1.0));
     // Zero for what moves by itself, FS_GATHER asks for it.
     gl_FragColor = vec4(mix(color, air, haze), uStill);
 }
@@ -846,17 +861,27 @@ void main() {
 
 /// Over the finished water, see `shore.rs`. The attributes in the order of
 /// the block pass, the position computed exactly as in the water pass.
-pub const VS_SHORE: &str = "attribute vec3 aPosition;
+#[path = "swell.rs"]
+mod swell;
+use swell::swell;
+
+pub const VS_SHORE: &str = concat!("attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
 uniform mat4 uMVP;
 uniform float uRise;
+uniform vec3 uEye;
+uniform vec4 uSwell;
+uniform float uSwellEnd;
 varying vec3 vWorld;
 varying float vShore;
+varying vec2 vCrest;
 void main() {
     vec3 place = vec3(aPosition.x, aPosition.y + uRise * (1.0 - clamp(aTexCoord.y, 0.0, 1.0)), aPosition.z);
-    gl_Position = uMVP * vec4(place, 1.0);
-    vWorld = place;
+", swell!(), "    gl_Position = uMVP * vec4(place.x, place.y + swell, place.z, 1.0);
+    vWorld = vec3(place.x, place.y + swell, place.z);
+    // Height on the wave and how rough the sea is.
+    vCrest = vec2(swell + tilt.x * 0.35, uSwell.w * open);
     // High water takes the foam along to where it meets the ground. Corners
     // with land beside them know its height above the usual level: 1 and more
     // on the river, -1 and less on the land, see mesh::flood. 0 is open water.
@@ -868,7 +893,7 @@ void main() {
     // Not below 0: foam has to thin out across a block, not end at its edge.
     vShore = mix(clamp(aTexCoord.x, 0.0, 1.0), max(line, 0.0), over) + aLight * 0.0;
 }
-";
+");
 
 macro_rules! mirrored_lamp {
     ($name:literal) => {
@@ -886,6 +911,7 @@ macro_rules! mirrored_lamp {
 pub const FS_SHORE: &str = concat!(
     "varying vec3 vWorld;
 varying float vShore;
+varying vec2 vCrest;
 uniform sampler2D uVariation;
 uniform sampler2D uFlood;
 uniform vec3 uFloodFrom;
@@ -911,6 +937,10 @@ void main() {
     float beach = vShore + (torn - 0.45) * 0.55 + 0.10 * sin(uTime * 9.0 + torn * 7.0);
     float line = clamp((beach - 0.66) * 7.0, 0.0, 1.0);
     float foam = line * (0.45 + 0.75 * bubbles) * clamp(vShore * 8.0, 0.0, 1.0);
+    // In a strong wind the crests break and leave streaks behind.
+    float broken = texture2D(uVariation, fract(vWorld.xz * vec2(0.031, 0.083) + vec2(uTime * 0.12, 0.0))).r;
+    float cap = clamp((vCrest.x - 0.16 + (broken - 0.45) * 0.9 + (bubbles - 0.45) * 0.45) * 3.2, 0.0, 1.0);
+    foam = max(foam, cap * clamp(vCrest.y * 2.5 - 1.0, 0.0, 1.0) * (0.35 + 0.8 * bubbles));
     vec3 beam;
     float far;
     float warm = 0.0;

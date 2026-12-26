@@ -356,6 +356,8 @@ An endless land with villages, weather and seasons, drawn through libgl
   thin walls creak for some seconds and tear off, now and then a tree falls. Short spans,
   corners, walls across and props hold. Villages stand, and without "Weather and seasons"
   nothing breaks.
+- A storm front comes up from the side the wind blows from, hides the sun and makes the
+  land dark, also in the distance. The sea gets rough: waves lift and tilt boats
 - High water: rain and melting snow raise rivers and lakes, dry summers lower them. High
   water runs faster and over low banks, walls and dams keep it out. No block changes.
 - Snow lies on roofs, grows with every snowfall and slides off sloping roofs when it gets

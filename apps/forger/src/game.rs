@@ -279,7 +279,12 @@ fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) 
             .filter(|&(_, x, z)| (x - px).abs().max((z - pz).abs()) <= view && world.enclosed(x, z))
             .min();
         let Some((_, cx, cz)) = next else { return false };
-        let m = mesh::build_chunk_mesh(&s.sim.world, cx, cz);
+        let mut m = mesh::build_chunk_mesh(&s.sim.world, cx, cz);
+        if s.renderer.shades_far() {
+            let (first, count) = m.ranges.all(mesh::Kind::Terrain);
+            let own = first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX;
+            mesh::sunlight::mark(&s.sim.world, cx, cz, &mut m.vertices[own]);
+        }
         s.renderer.upload_chunk(cx, cz, m);
         if let Some(chunk) = s.sim.world.chunks.get_mut(&(cx, cz)) {
             chunk.dirty = false;
@@ -518,6 +523,11 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     let [x, _, z] = eye;
     let weather = s.settings.weather.then_some(&s.sim.weather);
     s.renderer.under = s.sim.world.is_under(eye);
+    // Another way of drawing: waves and distant shadows come with the card.
+    if s.sim.world.sea.fine != s.renderer.shows_waves() {
+        s.sim.world.sea.fine = s.renderer.shows_waves();
+        s.sim.world.chunks.values_mut().for_each(|c| c.dirty = true);
+    }
     s.renderer.set_weather(weather, &s.sim.world, x, z, now);
     s.renderer.look_far(&s.sim.world, x, z);
     s.renderer.spread_light(&s.sim.world, eye, now);

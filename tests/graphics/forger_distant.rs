@@ -198,3 +198,29 @@ fn the_first_land_has_levels_too_and_regions_are_quick() {
         }
     }
 }
+
+#[test]
+fn mountains_shade_the_land_behind_them() {
+    use mesh::sunlight::{mark, ABOVE};
+    let mut w = world::World::with_land(42, 3);
+    let (x0, z0) = w.start;
+    let places: Vec<[i32; 2]> = (0..900).map(|i| [(x0 >> 4) + i % 30 - 15, (z0 >> 4) + i / 30 - 15]).collect();
+    let begin = std::time::Instant::now();
+    let found: Vec<[f32; 2]> = places.iter().map(|p| w.horizons(p[0], p[1])).collect();
+    println!("{:?} for a chunk", begin.elapsed() / 900);
+    let shaded = found.iter().filter(|h| h[0].max(h[1]) > 0.1).count();
+    println!("{shaded} of 900 places lie behind a mountain when the sun is low");
+    assert!(shaded > 20);
+    // A marked vertex keeps its light and knows both horizons.
+    let k = found.iter().enumerate().max_by(|a, b| a.1[0].total_cmp(&b.1[0])).unwrap().0;
+    let [x, z] = places[k];
+    w.generate_chunk(x, z);
+    let own = w.horizons(x, z);
+    let mut v = [(x * 16) as f32, 80.0, (z * 16) as f32, 0.0, 0.0, 0.93, 0.0, 1.0, 0.0, 0.0];
+    mark(&w, x, z, &mut v);
+    let code = (v[5] / ABOVE).floor();
+    assert!((v[5] - code * ABOVE - 0.93).abs() < 0.002);
+    for (h, part) in own.into_iter().zip([code % 32.0, (code / 32.0).floor()]) {
+        assert!((part / 31.0 * 0.75 - h.min(0.75)).abs() < 0.014, "{h} {part}");
+    }
+}

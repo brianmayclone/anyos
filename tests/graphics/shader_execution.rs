@@ -489,7 +489,8 @@ mod forger_water {
                 name => panic!("missing test value for {name}"),
             })
             .collect();
-        let input = [[0., y, 0., 0.], [1.; 4], [10.; 4]];
+        // Level water: no wave, no tilt, usual ripples.
+        let input = [[0., y, 0., 0.], [1.; 4], [10.; 4], [0.; 4], [0., 0., 1., 0.]];
         let mut exec = backend_sw::ShaderExec::new(p.num_regs, input.len());
         READS.set(0);
         TILE.set(0);

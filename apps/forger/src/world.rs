@@ -7,6 +7,10 @@ use alloc::collections::BTreeMap;
 pub mod cover;
 #[path = "world/flood.rs"]
 pub mod flood;
+#[path = "world/sea.rs"]
+pub mod sea;
+#[path = "world/skyline.rs"]
+pub mod skyline;
 
 const CHUNK_X: usize = 16;
 pub const CHUNK_Y: usize = 256;
@@ -216,6 +220,9 @@ pub struct World {
     pub casts: alloc::collections::BTreeSet<[i32; 3]>,
     /// How far rivers and lakes stand above their usual level.
     pub rise: f32,
+    /// Waves on them.
+    pub sea: sea::Sea,
+    skyline: skyline::Skyline,
     /// Only what can be seen from afar: no caves, and nothing deep down. Places
     /// somebody has changed are always complete.
     pub shallow: bool,
@@ -241,6 +248,8 @@ impl World {
         let lines = land::Lines::new(land::Origin { seed, land });
         World {
             rise: 0.0,
+            sea: Default::default(),
+            skyline: Default::default(),
             shallow: false,
             cover: Default::default(),
             land,

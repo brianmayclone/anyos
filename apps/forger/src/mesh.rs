@@ -33,6 +33,8 @@ mod roofs;
 mod ground;
 #[path = "mesh/vegetation.rs"]
 mod vegetation;
+#[path = "mesh/sunlight.rs"]
+pub mod sunlight;
 #[path = "mesh/visibility.rs"]
 mod visibility;
 pub use visibility::{in_view, Kind, Ranges};
@@ -71,6 +73,8 @@ struct MaskCell {
     face: usize,
     /// Depth of the water at the corners x + 2 z, in parts of a block.
     water_depth: [u8; 4],
+    /// Never becomes one face with others: waves need corners.
+    single: bool,
     /// Corners of a water surface that touch the land, one bit each.
     shore: u8,
     /// Under a roof or in a cave, neither rain nor the sky reach it.
@@ -468,6 +472,7 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         block_id: id,
         tex_id: textures::face_block_id(id, tex_face),
         face,
+        single: id == block::WATER && wy == crate::world::SEA_LEVEL && world.sea.fine,
         water_depth: if id == block::WATER { depths(world, wx, wy, wz) } else { [0; 4] },
         shore: if id == block::WATER { shore(world, wx, wy, wz) } else { 0 },
         roofed: false,
@@ -534,7 +539,7 @@ fn greedy_mask<F>(
             if used[idx] {
                 continue;
             }
-            if cell.block_id == block::TORCH || cell.water_depth != [cell.water_depth[0]; 4] {
+            if cell.single || cell.block_id == block::TORCH || cell.water_depth != [cell.water_depth[0]; 4] {
                 used[idx] = true;
                 emit(x, y, 1, 1, cell);
                 continue;

@@ -254,3 +254,36 @@ fn a_ship_leans_away_from_the_wind_and_stands_up_again() {
     let cloth = y.w.modifications.values().filter(|id| item(**id) == SAIL).count();
     assert!(y.b.bodies.is_empty() && cloth == 9);
 }
+
+#[test]
+fn a_raft_rides_the_waves_of_a_storm() {
+    let mut season = 1.0;
+    let mut ride = |force: f32| {
+        let mut y = Yard::new();
+        y.raft(WOOD_PLANKS);
+        y.board([0, SEA_LEVEL + 1, -1]).unwrap();
+        let (mut low, mut high, mut tilt, mut jerk) = (f32::MAX, f32::MIN, 0.0f32, 0.0f32);
+        let mut last = None;
+        for i in 0..60 * 40 {
+            season += DT / 2400.0;
+            y.w.sea.follow(season, force);
+            y.run(DT * 1.01, [0.0; 2]);
+            if i < 300 {
+                continue;
+            }
+            let (body, _) = y.b.riding(ME).unwrap();
+            let up = body.turn.apply([0.0, 1.0, 0.0]);
+            let at = body.moved[1];
+            tilt = tilt.max(math::sqrt(up[0] * up[0] + up[2] * up[2]));
+            jerk = jerk.max(last.map_or(0.0, |l: f32| (at - l).abs() / DT));
+            last = Some(at);
+            (low, high) = (low.min(at), high.max(at));
+        }
+        println!("force {force}: heave {:.2}, tilt {:.1} degrees, {jerk:.2} blocks per second", high - low, tilt.to_degrees());
+        (high - low, tilt.to_degrees(), jerk)
+    };
+    let calm = ride(0.07);
+    assert!(calm.0 < 0.15 && calm.1 < 2.0, "{calm:?}");
+    let storm = ride(1.0);
+    assert!(storm.0 > 0.6 && storm.1 > 6.0 && storm.1 < 28.0 && storm.2 < 4.0, "{storm:?}");
+}

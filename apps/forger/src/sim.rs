@@ -215,6 +215,7 @@ impl Sim {
     pub fn soak(&mut self, people: &[Person]) -> Vec<Effect> {
         let calm = !self.rough;
         self.world.rise = if calm { 0.0 } else { self.weather.rise() };
+        self.world.sea.follow(self.weather.season, if calm { 0.0 } else { self.weather.waves });
         let cover = if calm { Cover::default() } else { Cover::of(self.weather.snow, self.weather.thaws()) };
         let places: Vec<[i32; 2]> = people.iter().map(|p| [floor(p.pos[0]), floor(p.pos[2])]).collect();
         let mut hit = Vec::new();
@@ -238,7 +239,7 @@ impl Sim {
     /// The wind takes what has no hold.
     fn storm(&mut self, people: &[Person], dt: f32) {
         // Rain alone brings gusts too, but no storm.
-        let wind = if self.rough && self.weather.kind == crate::weather::Kind::Storm { self.weather.wind() } else { [0.0; 2] };
+        let wind = if self.rough && self.weather.storms() { self.weather.wind() } else { [0.0; 2] };
         let places: Vec<V3> = people.iter().map(|p| p.pos).collect();
         for sign in self.gale.step(&self.world, wind, &places, dt) {
             match sign {
@@ -483,7 +484,7 @@ impl Sim {
         }
         self.life.air = crate::life::wild::Air { wind: self.weather.wind(), rain: self.weather.fall };
         self.life.spring = self.weather.season < 1.0;
-        self.life.village.indoors = self.weather.kind == crate::weather::Kind::Storm;
+        self.life.village.indoors = self.weather.kind == crate::weather::Kind::Storm && self.weather.front > 0.3;
         self.life.litter = self.bodies.lying().collect();
         out.append(&mut self.words);
         for deed in self.life.step(&self.world, people, dark, dt) {

@@ -264,6 +264,13 @@ guest. New worlds have land 3 for this, `forger_land` pins the sums of the older
 ones. `--showcase --land=3 --seed=42 --crypt --reload-at=46` shows a tower, its
 chamber, the chest and the map (`[forger/reload] charts same=true`).
 
+`--front` looks to where a storm front comes up, breaks and stays. `--peaks`
+shows distant mountains for eight seconds each at noon, with a low sun in the
+south and in the north, at night, before a front and in the storm. `--ship
+--weather=3` sails in rough water. The rules have host tests: the front and the
+waves in `forger_waters`, rafts on waves in `forger_craft`, the shadows of
+mountains in `forger_distant`, people who meet in a village in `forger_life`.
+
 `--showcase --land=1 --seed=42 --craft` builds a raft on the nearest open water,
 sails it in bends for twenty seconds and gets off. `--ship` does the same with
 a mast and nine sails along the keel behind a sheet across the course: the cloth
