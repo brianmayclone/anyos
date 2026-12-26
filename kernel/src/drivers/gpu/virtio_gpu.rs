@@ -1701,6 +1701,9 @@ impl GpuDriver for VirtioGpu {
     fn venus_leave(&mut self, instance: u32, id: u32, address: u64) -> Option<(u64, u64)> {
         VirtioGpu::venus_leave(self, instance, id, address)
     }
+    fn venus_place(&mut self, address: u64) -> Option<(u64, u64)> {
+        VirtioGpu::venus_place(self, address)
+    }
     fn venus_drop(&mut self, id: u32, gone: bool) -> bool {
         VirtioGpu::venus_drop(self, id, gone)
     }

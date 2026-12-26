@@ -487,6 +487,12 @@ pub trait GpuDriver: Send {
         None
     }
 
+    /// Physical address and size of the storage that the current program got
+    /// at this address.
+    fn venus_place(&mut self, _address: u64) -> Option<(u64, u64)> {
+        None
+    }
+
     /// Finish it. `gone`: the program has no page of it left.
     fn venus_drop(&mut self, _id: u32, _gone: bool) -> bool {
         false
