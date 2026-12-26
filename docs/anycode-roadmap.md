@@ -127,7 +127,7 @@ was not operated for this list.
 | Git | Worktrees and submodules | works | a branch can be opened in a folder of its own beside the project, so that work on two branches goes on at the same time. Worktrees are created, opened and removed, those with changes only after a question. Submodules are loaded with one command and opened from the list of changes. Only for projects in LXE. Tested in a VM, a branch from another repository only on the host |
 | Git | Who changed a line | works | stands above the text for the line of the cursor, a click opens the commit. Lines that were written since have none. Not for files with a space in their path, and only for projects in LXE. Tested in a VM |
 | Git | Changing the last commit, setting changes aside | works | a commit that is already published stays as it is. Set aside includes new files. Bringing changes back that conflict is unchecked. Only for projects in LXE. Tested in a VM |
-| Git | Merge conflicts | works | a pull opens the first conflict. A bar above the editor keeps mine, theirs or both, then marks the file as resolved. No three-way view |
+| Git | Merge conflicts | works | a pull opens the first conflict. A bar above the editor keeps mine, theirs or both, then marks the file as resolved. A window shows both versions side by side with the result below them. The common older version is not shown |
 
 ## Stages
 
