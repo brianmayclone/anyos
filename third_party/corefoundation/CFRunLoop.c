@@ -2526,6 +2526,20 @@ static Boolean __CFRunLoopDoTimer(CFRunLoopRef rl, CFRunLoopModeRef rlm, CFRunLo
             // min timer calculation in case rlt should now be that
             // timer instead of whatever was chosen.
             __CFArmNextTimerInMode(rlm, rl);
+            // MXE: the other modes have skipped it for the same reason.
+            CFIndex cnt = CFSetGetCount(rlt->_rlModes);
+            STACK_BUFFER_DECL(CFTypeRef, modes, cnt);
+            CFSetGetValues(rlt->_rlModes, (const void **)modes);
+            for (CFIndex idx = 0; idx < cnt; idx++) {
+                CFRunLoopModeRef other = __CFRunLoopCopyMode(rl, (CFStringRef)modes[idx], false);
+                if (!other) continue;
+                if (other != rlm) {
+                    __CFRunLoopModeLock(other);
+                    __CFArmNextTimerInMode(other, rl);
+                    __CFRunLoopModeUnlock(other);
+                }
+                CFRelease(other);
+            }
         } else {
 	    uint64_t nextFireTSR = 0LL;
             uint64_t intervalTSR = 0LL;

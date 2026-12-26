@@ -119,6 +119,16 @@ static void beats(void) {
   stop = 1; dispatch_semaphore_wait(end, DISPATCH_TIME_FOREVER); dispatch_source_cancel(s); CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
 }
 
+// Qt has one timer for all of its own. It sets the next date when it fires, also
+// while a message waits, and has to fire again after the message.
+static void one_timer(void) {
+  CFStringRef other = CFSTR("message"); CFRunLoopRef l = CFRunLoopGetMain(); CFRunLoopAddCommonMode(l, other); __block int fired = 0; CFRunLoopTimerRef t = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 0.01, 3e7, 0, 0, ^(CFRunLoopTimerRef x) { fired++; CFRunLoopTimerSetNextFireDate(x, CFAbsoluteTimeGetCurrent() + 0.01); }); CFRunLoopAddTimer(l, t, kCFRunLoopCommonModes);
+  // Another one with a later date takes the place of the first in the clock of a mode.
+  CFRunLoopTimerRef late = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 60, 60, 0, 0, ^(CFRunLoopTimerRef x) { }); CFRunLoopAddTimer(l, late, kCFRunLoopCommonModes);
+  CFStringRef modes[] = {kCFRunLoopDefaultMode, other, kCFRunLoopDefaultMode, other}; for (int i = 0; i < 4; i++) { int before = fired; CFRunLoopRunInMode(modes[i], 0.1, false); CHECK(fired > before + 2); }
+  CFRunLoopTimerInvalidate(t); CFRelease(t); CFRunLoopTimerInvalidate(late); CFRelease(late);
+}
+
 static void run_loop(void) {
   CFRunLoopRef loop = CFRunLoopGetCurrent(); __block int fired = 0;
   // What a timer leaves to the pool is gone when the next one fires.
@@ -407,7 +417,7 @@ static int echo(char **v) { char b[64] = "", c[1024] = ""; long n = 0, r; while 
 int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "echo")) return echo(argv);
   setvbuf(stdout, NULL, _IONBF, 0);
-  @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); beats(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
+  @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); beats(); one_timer(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
   { uint32_t old[1][2] = {{1, 0x000a0e00}}, far[1][2] = {{1, 0x00630000}}, two[2][2] = {{2, 0x00630000}, {1, 0x000b0000}}; CHECK(_availability_version_check(1, old) && !_availability_version_check(1, far) && _availability_version_check(2, two));
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"]; NSString *v = d[@"ProductVersion"]; CHECK([v integerValue] == NSProcessInfo.processInfo.operatingSystemVersion.majorVersion && [v integerValue] >= 11); }
   { NSUUID *u = [NSUUID UUID], *v = [[NSUUID alloc] initWithUUIDString:u.UUIDString]; CHECK([u isEqual:v] && u.hash == v.hash && ![u isEqual:[NSUUID UUID]]); CHECK(![[NSUUID alloc] initWithUUIDString:@"nonsense"]); }
