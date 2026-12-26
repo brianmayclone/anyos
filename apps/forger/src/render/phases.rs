@@ -11,6 +11,9 @@ pub struct Phases {
     pub on: bool,
     last: u64,
     spent: [u64; NAMES.len()],
+    /// The picture under way, and the slowest one since the last report.
+    present: [u64; NAMES.len()],
+    slowest: [u64; NAMES.len()],
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -44,9 +47,19 @@ impl Phases {
         }
         let now = ticks();
         if self.last != 0 {
-            self.spent[step] += now.wrapping_sub(self.last);
+            let spent = now.wrapping_sub(self.last);
+            self.spent[step] += spent;
+            self.present[step] += spent;
         }
         self.last = now;
+    }
+
+    /// A picture is finished.
+    pub fn next(&mut self) {
+        let done = core::mem::take(&mut self.present);
+        if done.iter().sum::<u64>() > self.slowest.iter().sum() {
+            self.slowest = done;
+        }
     }
 
     /// Print milliseconds per frame and begin again.
@@ -60,7 +73,14 @@ impl Phases {
             let tenths = spent as u128 * elapsed as u128 * 10 / all as u128 / frames as u128;
             anyos_std::print!(" {}={}.{}", name, tenths / 10, tenths % 10);
         }
-        anyos_std::println!(" ms");
+        anyos_std::print!(" ms, slowest");
+        for (name, spent) in NAMES.iter().zip(core::mem::take(&mut self.slowest)) {
+            let whole = spent as u128 * elapsed as u128 / all as u128;
+            if whole > 2 {
+                anyos_std::print!(" {}={}", name, whole);
+            }
+        }
+        anyos_std::println!("");
         self.spent = [0; NAMES.len()];
     }
 }

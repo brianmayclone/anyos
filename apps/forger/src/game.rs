@@ -48,7 +48,7 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
     s.fps_display = s.fps_frame_count * 1000 / elapsed;
     if s.fps_log {
         anyos_std::println!(
-            "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{} land={:?} moving={} at={:?} runs={}",
+            "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{} worst={} land={:?} moving={} at={:?} runs={}",
             now,
             elapsed,
             s.fps_frame_count,
@@ -57,6 +57,7 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
             (s.app_mode == AppMode::InGame) as u32,
             s.fb_w,
             s.fb_h,
+            core::mem::take(&mut s.fps_worst),
             s.renderer.stock(),
             s.renderer.movers.vertices.len() / crate::mesh::FLOATS_PER_VERTEX,
             s.player.position(),
@@ -245,6 +246,7 @@ fn advance(s: &mut crate::state::GameState, now: u32) -> u32 {
         for _ in 0..steps {
             simulate(s);
             crate::session::step(s);
+            crate::session::follow(s);
             crate::session::look_at_goals(s);
             crate::session::heed_alarm(s);
             crate::session::heed_ring(s);
@@ -331,7 +333,9 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let mut others = crate::session::others(s);
     // Nobody wants to look into a head that stands in the same place.
     others.retain(|o| crate::math::length(crate::math::sub(o.pos, [x, y, z])) > 0.7);
-    if s.outside {
+    // In a narrow tunnel the eye comes so close that only a neck would show.
+    let far = crate::math::length(crate::math::sub(s.renderer.movers.eye, [x, y + player::EYE_HEIGHT, z]));
+    if s.outside && far > 1.6 {
         let (id, name) = (crate::session::own(s), alloc::string::String::new());
         others.push(crate::session::Shown { id, name, pos: [x, y, z], yaw: s.player.yaw, pitch: 0.0, stride: 0.0, gear: s.vitals.outfit() });
     }
@@ -557,6 +561,11 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
         .render(ex, ey, ez, s.fb_w, s.fb_h, s.shadows, now);
     blit_frame_to_canvas(s, true);
 
+    s.renderer.phases.next();
+    let begin = core::mem::replace(&mut s.fps_begin, now);
+    if begin != 0 {
+        s.fps_worst = s.fps_worst.max(now.wrapping_sub(begin));
+    }
     s.fps_frame_count += 1;
     let elapsed = now.wrapping_sub(s.fps_last_ms);
     if elapsed >= 1000 {

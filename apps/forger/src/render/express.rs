@@ -15,6 +15,8 @@ use crate::textures::{DARK, FLAME, LAMP_LIT, METAL, RED};
 const CUT: [(f32, f32); 10] = [(0.40, 0.2), (0.465, 0.5), (0.475, 0.64), (0.477, 0.71), (0.476, 1.0), (0.46, 1.42), (0.43, 1.6), (0.33, 1.76), (0.17, 1.84), (0.0, 1.86)];
 const LACQUER: [u16; 9] = [DARK, EXPRESS, RED, EXPRESS, DARK, EXPRESS, EXPRESS, EXPRESS, EXPRESS];
 const WINDOW: usize = 4;
+/// The eye of the driver, see `seats` of trains.
+const DRIVER: V3 = [0.0, 1.64, -0.72];
 /// Length of the nose, and how finely it is bent.
 const NOSE: f32 = 1.25;
 const BENT: usize = 10;
@@ -74,11 +76,21 @@ impl Frame<'_> {
         }
     }
 
+    /// An axle with plain wheels: behind the skirt only their rims show.
+    fn disc(&mut self, z: f32, radius: f32) {
+        for x in [-0.33, 0.33f32] {
+            self.tube([x, radius, z], 0, radius, 0.034, METAL);
+            self.tube([x - 0.036 * x.signum(), radius, z], 0, radius + 0.025, 0.008, METAL);
+            self.tube([x, radius, z], 0, radius * 0.8, 0.04, DARK);
+        }
+        self.tube([0.0, radius, z], 0, 0.03, 0.31, DARK);
+    }
+
     /// Frames below the floor with two axles each.
     fn bogies(&mut self, half: f32) {
         for z in [-half, half] {
             for axle in [z - 0.24, z + 0.24] {
-                self.wheels(axle, 0.19, 1.42);
+                self.disc(axle, 0.19);
             }
             self.pair([0.4, 0.21, z], [0.025, 0.045, 0.42], DARK);
             for k in [-0.12, 0.12] {
@@ -158,6 +170,28 @@ impl Frame<'_> {
             }
         }
         self.arm(0.35);
+        if length(sub(self.out.eye, self.at.point(DRIVER))) < 0.4 {
+            self.desk(live);
+        }
+    }
+
+    /// What the driver sees of the own car: floor, desk and pillars.
+    fn desk(&mut self, live: bool) {
+        self.part([0.0, 0.5, -0.85], [0.44, 0.02, 0.75], DARK);
+        self.part([0.0, 0.86, -1.27], [0.4, 0.2, 0.12], DARK);
+        // Walls up to the windows, and a wall behind the seat.
+        self.pair([0.43, 0.76, -0.85], [0.015, 0.28, 0.62], EXPRESS);
+        self.part([0.0, 1.15, -0.08], [0.44, 0.65, 0.02], EXPRESS);
+        self.tilted([0.0, 1.09, -1.23], [0.4, 0.015, 0.17], DARK, -0.35);
+        for (x, wide) in [(-0.2, 0.09), (0.0, 0.07), (0.2, 0.09)] {
+            self.tilted([x, 1.115, -1.225], [wide, 0.006, 0.07], if live { LAMP_LIT } else { METAL }, -0.35);
+        }
+        // The lever in the driver's hand.
+        self.beam([0.32, 1.1, -1.16], [0.32, 1.2, -1.1], 0.012, METAL);
+        self.tube([0.32, 1.21, -1.095], 0, 0.02, 0.035, RED);
+        for x in [-0.36, 0.36] {
+            self.beam([x, 1.05, -1.4], [x * 0.92, 1.8, -0.95], 0.022, DARK);
+        }
     }
 
     /// The arm on the roof: up to the wire while there is one.

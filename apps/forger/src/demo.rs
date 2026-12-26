@@ -168,7 +168,7 @@ enum Scene {
     /// A nuclear plant from its start to its end.
     Plant,
     Coal,
-    Express,
+    Express(express::Part),
     /// A Tokamak from the first cold on.
     Ring,
     /// Both of them built block by block.
@@ -476,10 +476,10 @@ impl Demo {
             Scene::Ring if second != self.stage => {
                 return self.missed(second).for_each(|second| ring::act(s, second));
             }
-            Scene::Express if second != self.stage => {
-                return self.missed(second).for_each(|second| express::act(s, second));
+            Scene::Express(part) if second != self.stage => {
+                return self.missed(second).for_each(|second| express::act(s, part, second));
             }
-            Scene::Express => return,
+            Scene::Express(_) => return,
             Scene::Coal if second != self.stage => {
                 return self.missed(second).for_each(|second| coal::act(s, second));
             }

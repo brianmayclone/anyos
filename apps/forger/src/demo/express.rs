@@ -16,8 +16,8 @@ const APART: usize = 20;
 const GENERATORS: i32 = 10;
 
 /// Masts along the old line up to its next stop.
-fn rig(w: &mut World) -> usize {
-    let bed = super::lastrail::bed(w, 1);
+fn rig(w: &mut World, stop: i32) -> usize {
+    let bed = super::lastrail::bed(w, stop);
     let mut count = 0;
     let mut since = APART - 8;
     for &[x, y, z] in &bed {
@@ -35,11 +35,33 @@ fn rig(w: &mut World) -> usize {
     count
 }
 
-pub fn express(s: &mut GameState) -> Demo {
+/// What the ride begins before.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Part {
+    Station,
+    Curve,
+    Tunnel,
+}
+
+/// The place on the old line some way before a curve or tunnel.
+fn before(w: &World, part: Part) -> Option<[[i32; 3]; 2]> {
+    let bed = super::lastrail::bed(w, 3);
+    let found = bed.iter().enumerate().skip(400).position(|(_, c)| match part {
+        Part::Curve => rail::shape(w, *c).is_some_and(|s| (2..6).contains(&s)),
+        _ => w.lines.way(*c) == 1,
+    })? + 400;
+    // The train stands on a straight piece.
+    let from = (30..found - 30).rev().filter(|i| found - i > 160).find(|&i| (i - 24..i + 2).all(|k| rail::shape(w, bed[k]).is_some_and(|s| !(2..6).contains(&s))))?;
+    anyos_std::println!("forger: express begins at {:?}, goal at {:?}", bed[from], bed[found]);
+    Some([bed[from], bed[from + 1]])
+}
+
+pub fn express(s: &mut GameState, part: Part) -> Demo {
     s.sim.rails.trains.clear();
-    let Some([x, y, z]) = s.sim.world.lines.home() else { return Demo::of(Scene::Express) };
+    let Some([x, y, z]) = s.sim.world.lines.home() else { return Demo::of(Scene::Express(part)) };
     let w = &mut s.sim.world;
-    let masts = rig(w);
+    let start = if part == Part::Station { None } else { before(w, part) };
+    let masts = rig(w, if start.is_some() { 3 } else { 1 });
     // Generators in a row, a cable along them and the substation.
     for i in 0..=GENERATORS + 1 {
         for k in -8..=-5 {
@@ -56,10 +78,18 @@ pub fn express(s: &mut GameState) -> Demo {
     w.set_block(x + 30, y, z - 6, SUBSTATION);
     let kinds = [EXPRESS, SALOON, SALOON, SALOON, EXPRESS];
     for (i, kind) in kinds.into_iter().enumerate() {
-        let look = [if i == 4 { -1.0 } else { 1.0 }, 0.0, 0.0];
+        let ([x, y, z], [dx, dz]) = match start {
+            Some([a, b]) => (a, [b[0] - a[0], b[2] - a[2]]),
+            None => ([x + 22, y, z], [1, 0]),
+        };
+        let look = [dx, 0, dz].map(|v| if i == 4 { -v as f32 } else { v as f32 });
         for back in 0..3 {
+            let far = i as i32 * 4 - back;
+            let at = [x - dx * far, y, z - dz * far];
+            // The line may rise along the train.
+            let Some(at) = [0, -1, 1, -2, 2].iter().map(|h| [at[0], at[1] + h, at[2]]).find(|c| rail::shape(&s.sim.world, *c).is_some()) else { continue };
             let trains = s.sim.rails.trains.clone();
-            let there = s.sim.rails.place(&s.sim.world, LEAD + i as u32, kind, [x + 22 - i as i32 * 4 + back, y, z], look);
+            let there = s.sim.rails.place(&s.sim.world, LEAD + i as u32, kind, at, look);
             if there.is_ok() && s.sim.rails.trains.len() == 1 {
                 break;
             }
@@ -67,8 +97,11 @@ pub fn express(s: &mut GameState) -> Demo {
         }
     }
     anyos_std::println!("forger: express {} masts, {} cars", masts, s.sim.rails.trains.iter().map(|t| t.cars.len()).sum::<usize>());
-    view(s, [27.0, 1.2, 4.6], [19.0, 1.0, 0.0]);
-    Demo::of(Scene::Express)
+    match start {
+        Some([a, _]) => super::errands::look(s, [a[0] as f32 + 4.0, a[1] as f32 + 4.0, a[2] as f32 + 6.0], a.map(|v| v as f32)),
+        None => view(s, [27.0, 1.2, 4.6], [19.0, 1.0, 0.0]),
+    }
+    Demo::of(Scene::Express(part))
 }
 
 fn view(s: &mut GameState, from: V3, to: V3) {
@@ -77,17 +110,19 @@ fn view(s: &mut GameState, from: V3, to: V3) {
     super::errands::look(s, at(from), at(to));
 }
 
-pub fn act(s: &mut GameState, second: u32) {
+pub fn act(s: &mut GameState, part: Part, second: u32) {
+    // Without the walk around the station the ride begins at once.
+    let second = if part == Part::Station { second } else { second + 20 };
     match second {
-        8 => view(s, [31.5, 0.6, 3.6], [22.0, 1.4, 0.0]),
-        16 => view(s, [24.0, 2.0, -11.0], [31.0, 1.2, -4.0]),
+        8 if part == Part::Station => view(s, [31.5, 0.6, 3.6], [22.0, 1.4, 0.0]),
+        16 if part == Part::Station => view(s, [24.0, 2.0, -11.0], [31.0, 1.2, -4.0]),
         24 => {
             s.player.set_flying(false);
             s.sim.rails.handle(HOST, LEAD, AIR, 0);
             s.outside = true;
         }
-        48 => s.outside = false,
-        60 => s.outside = true,
+        34 | 48 => s.outside = false,
+        44 | 60 => s.outside = true,
         _ => {}
     }
     s.player.forward = second > 25;

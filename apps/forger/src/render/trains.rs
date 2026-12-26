@@ -64,7 +64,10 @@ impl Frame<'_> {
         let uv = [[-u0, low], [-u1, low], [-u1, v0], [-u0, v0]];
         // Seen from the side its normals point to.
         let right = dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), add(n[0], n[2])) > 0.0;
-        for k in if right { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] } {
+        let order = if right { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] };
+        // A side without length leaves one triangle of the two.
+        let flat = p[0] == p[3];
+        for &k in &order[..if flat { 3 } else { 6 }] {
             self.vertex(p[k], uv[k], n[k], id);
         }
     }
@@ -589,6 +592,9 @@ impl Frame<'_> {
 impl Movers {
     pub fn vehicle(&mut self, seen: &Seen) {
         // Without a graphics card every corner costs time.
+        if self.gaze.misses(seen.pos) {
+            return;
+        }
         let near = libgl_client::get_hw_backend() && length(sub(seen.pos, self.eye)) < NEAR;
         self.vertices.reserve(if near { 9000 } else { 3000 } * FLOATS_PER_VERTEX);
         let mut frame = Frame { out: self, at: seen, near };

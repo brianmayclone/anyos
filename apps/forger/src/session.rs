@@ -257,19 +257,35 @@ pub fn join_craft(s: &mut GameState) -> bool {
     true
 }
 
+/// Where the own seat is now, and the course of the craft. `Err` while its
+/// blocks are still on the way.
+fn seat(s: &GameState) -> Result<Option<(V3, f32)>, ()> {
+    match &s.session {
+        Session::Guest { client, .. } => client.ride.map(|(id, seat)| s.sim.seat(id, seat).ok_or(())).transpose(),
+        _ => Ok(s.sim.riding(HOST).and_then(|(id, seat)| s.sim.seat(id, seat))),
+    }
+}
+
+/// The view turns with the craft.
+fn turn_along(s: &mut GameState, course: f32, before: f32) {
+    let half = core::f32::consts::PI;
+    let mut by = course - before;
+    by -= if by > half { 2.0 * half } else if by < -half { -2.0 * half } else { 0.0 };
+    s.player.yaw += by;
+}
+
+/// After a step of the world the rider is where the craft has got to, not a
+/// step behind it.
+pub fn follow(s: &mut GameState) {
+    let Some((_, before)) = s.player.seat else { return };
+    let Ok(Some((at, course))) = seat(s) else { return };
+    turn_along(s, course, before);
+    s.player.seat = Some((at, course));
+}
+
 /// Go along with a craft, steer it, or get off with the space bar.
 pub fn ride(s: &mut GameState) {
-    let place = match &s.session {
-        Session::Guest { client, .. } => match client.ride {
-            Some((id, seat)) => match s.sim.seat(id, seat) {
-                Some(place) => Some(place),
-                // Its blocks are still on the way.
-                None => return,
-            },
-            None => None,
-        },
-        _ => s.sim.riding(HOST).and_then(|(id, seat)| s.sim.seat(id, seat)),
-    };
+    let Ok(place) = seat(s) else { return };
     let Some((at, course)) = place else {
         if let Some((at, _)) = s.player.seat.take() {
             let [x, y, z] = craft::footing(&s.sim.world, at);
@@ -279,11 +295,7 @@ pub fn ride(s: &mut GameState) {
     };
     match s.player.seat {
         Some((_, before)) => {
-            // The view turns with the craft.
-            let half = core::f32::consts::PI;
-            let mut by = course - before;
-            by -= if by > half { 2.0 * half } else if by < -half { -2.0 * half } else { 0.0 };
-            s.player.yaw += by;
+            turn_along(s, course, before);
         }
         None => {
             s.player.jump = false;

@@ -360,6 +360,8 @@ fn main() {
             inventory: Inventory::new(),
             fps_log,
             fps_frame_count: 0,
+            fps_worst: 0,
+            fps_begin: 0,
             home: None,
             page: 0,
             lab: None,
@@ -481,8 +483,14 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--lab") {
                 s.demo = Some(demo::chemistry::lab(s));
             }
-            if opts.split_whitespace().any(|arg| arg == "--express") {
-                s.demo = Some(demo::express::express(s));
+            let ride = opts.split_whitespace().find_map(|arg| match arg {
+                "--express" => Some(demo::express::Part::Station),
+                "--express=curve" => Some(demo::express::Part::Curve),
+                "--express=tunnel" => Some(demo::express::Part::Tunnel),
+                _ => None,
+            });
+            if let Some(part) = ride {
+                s.demo = Some(demo::express::express(s, part));
             }
             if opts.split_whitespace().any(|arg| arg == "--coal") {
                 s.demo = Some(demo::coal::coal(s));

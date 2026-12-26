@@ -65,6 +65,8 @@ struct Field<'a> {
     from: [i32; 2],
     chunks: [Option<&'a Chunk>; 9],
     tops: Vec<i32>,
+    /// What `shuts` says about each kind of block, asked for every cell.
+    walls: Vec<bool>,
 }
 
 impl<'a> Field<'a> {
@@ -73,12 +75,13 @@ impl<'a> Field<'a> {
             from: [cx * 16 - REACH, cz * 16 - REACH],
             chunks: core::array::from_fn(|i| world.chunks.get(&(cx + i as i32 % 3 - 1, cz + i as i32 / 3 - 1))),
             tops: Vec::new(),
+            walls: (0..block::KINDS as block::Id).map(shuts).collect(),
         };
         field.tops = (0..WIDE * WIDE)
             .map(|i| {
                 let (x, z) = (i % WIDE, i / WIDE);
                 let highest = field.chunk(x, z).map_or(0, |c| c.max_y);
-                (0..=highest).rev().find(|&y| shuts(field.get(x, y, z))).unwrap_or(0) as i32
+                (0..=highest).rev().find(|&y| field.shut(x, y, z)).unwrap_or(0) as i32
             })
             .collect();
         field
@@ -92,6 +95,10 @@ impl<'a> Field<'a> {
     fn get(&self, x: usize, y: usize, z: usize) -> block::Id {
         let part = |v: usize| (v + 16 - REACH as usize) % 16;
         self.chunk(x, z).map_or(block::AIR, |c| c.get(part(x), y, part(z)))
+    }
+
+    fn shut(&self, x: usize, y: usize, z: usize) -> bool {
+        self.walls.get(self.get(x, y, z) as usize).copied().unwrap_or(false)
     }
 
     /// Losses of a place with nothing above it: walls around hide the sky.
@@ -117,7 +124,7 @@ impl<'a> Field<'a> {
         (0..KEPT * KEPT).all(|i| {
             let (x, z) = (edge + i % KEPT, edge + i / KEPT);
             let top = self.tops[z * WIDE + x];
-            self.open(x, top + 1, z) == 0 && (0..top as usize).all(|y| shuts(self.get(x, y, z)) || y == 0)
+            self.open(x, top + 1, z) == 0 && (0..top as usize).all(|y| self.shut(x, y, z) || y == 0)
         })
     }
 }
@@ -162,7 +169,7 @@ impl Sky {
                         continue;
                     }
                     let (x, y, z) = (to % layer % WIDE, to / layer, to % layer / WIDE);
-                    if cells[to] == DARK && shuts(field.get(x, y, z)) {
+                    if cells[to] == DARK && field.shut(x, y, z) {
                         cells[to] = SHUT;
                         continue;
                     }
@@ -177,7 +184,7 @@ impl Sky {
             let (y, z, x) = (i / (KEPT * KEPT), i / KEPT % KEPT, i % KEPT);
             match cells[y * layer + (z + edge) * WIDE + x + edge] {
                 SHUT => SHUT,
-                DARK if shuts(field.get(x + edge, y, z + edge)) => SHUT,
+                DARK if field.shut(x + edge, y, z + edge) => SHUT,
                 n => shares[n as usize],
             }
         });
@@ -192,6 +199,22 @@ impl Sky {
     /// Whether the light changes around a cell, so that a face there has to
     /// stay small.
     pub fn uneven(&self, x: i32, y: i32, z: i32) -> bool {
+        let (a, b) = (x - self.from[0], z - self.from[1]);
+        let inside = 1..KEPT as i32 - 1;
+        let first = ((y - 1).max(0) as usize * KEPT + (b - 1).max(0) as usize) * KEPT + (a - 1).max(0) as usize;
+        if y > 0 && inside.contains(&a) && inside.contains(&b) && first + (2 * KEPT + 2) * KEPT + 3 <= self.cells.len() {
+            // The usual case, without asking for the border at every cell.
+            let mut known = SHUT;
+            for at in (0..9).map(|i| first + (i / 3 * KEPT + i % 3) * KEPT) {
+                for &n in &self.cells[at..at + 3] {
+                    if n != SHUT && known != SHUT && n != known {
+                        return true;
+                    }
+                    known = if n == SHUT { known } else { n };
+                }
+            }
+            return false;
+        }
         let around = (0..27).map(|i| self.cell(x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1)).filter(|n| *n != SHUT);
         let (low, high) = around.fold((SHUT, 0), |(low, high), n| (low.min(n), high.max(n)));
         low < high

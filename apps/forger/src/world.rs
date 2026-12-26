@@ -3,6 +3,8 @@ use crate::noise::{fbm2d, noise2d, noise3d};
 use crate::land;
 use alloc::collections::BTreeMap;
 
+#[path = "world/chunks.rs"]
+pub mod chunks;
 #[path = "world/cover.rs"]
 pub mod cover;
 #[path = "world/dam.rs"]
@@ -182,7 +184,7 @@ impl Chunk {
 const BUILT: u8 = 255;
 
 pub struct World {
-    pub chunks: BTreeMap<(i32, i32), Chunk>,
+    pub chunks: chunks::Chunks,
     pub seed: u32,
     /// How its land is made, see `land`.
     pub land: u8,
@@ -287,7 +289,7 @@ impl World {
             land,
             start: if land == 0 { (0, 0) } else { land::start(&lines) },
             lines,
-            chunks: BTreeMap::new(),
+            chunks: chunks::Chunks::new(),
             seed,
             resident: alloc::vec::Vec::new(),
             modifications: BTreeMap::new(),
@@ -574,7 +576,10 @@ impl World {
 
     /// An empty chunk for the column, to fill by hand.
     pub fn bare_chunk(&mut self, x: i32, z: i32) {
-        self.chunks.entry((chunk_coord(x), chunk_coord(z))).or_insert_with(Chunk::new);
+        let key = (chunk_coord(x), chunk_coord(z));
+        if !self.chunks.contains_key(&key) {
+            self.chunks.insert(key, Chunk::new());
+        }
     }
 
     /// Highest block of the ground as it was made.

@@ -104,6 +104,10 @@ pub struct GameState {
     pub inventory: Inventory,
     pub fps_log: bool,
     pub fps_frame_count: u32,
+    /// The longest wait for a picture since the last report, and when the
+    /// last one began.
+    pub fps_worst: u32,
+    pub fps_begin: u32,
     pub fps_last_ms: u32,
     /// The bed to wake up in.
     pub home: Option<[i32; 3]>,

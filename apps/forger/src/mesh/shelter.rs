@@ -37,6 +37,9 @@ impl Shelter {
 /// Darken what was drawn as if all of it stood outside.
 pub fn cover(world: &World, roofs: &Roofs, sky: Option<&Sky>, vertices: &mut [f32]) {
     const N: usize = super::FLOATS_PER_VERTEX;
+    // Both triangles of a face share two corners, their light is reckoned once.
+    let mut known = [([f32::NAN; 6], 0.0); 4];
+    let mut next = 0;
     for side in vertices.chunks_exact_mut(3 * N) {
         let n = [side[6], side[7], side[8]];
         // The middle of a triangle tells in front of which cell it is.
@@ -45,7 +48,16 @@ pub fn cover(world: &World, roofs: &Roofs, sky: Option<&Sky>, vertices: &mut [f3
         let y = (y..y + 4).find(|&y| !block::is_solid(world.get_block(x, y, z)) || block::is_transparent(world.get_block(x, y, z))).unwrap_or(y);
         let most = if roofs.over(x, y, z) == Shelter::Open { f32::MAX } else { DRY };
         for v in side.chunks_exact_mut(N).filter(|v| v[LIGHT] < GLOWS) {
-            let share = sky.map_or(1.0, |s| s.at([v[0], v[1], v[2]], n));
+            let key = [v[0], v[1], v[2], n[0], n[1], n[2]];
+            let share = match known.iter().find(|k| k.0 == key) {
+                Some(k) => k.1,
+                None => {
+                    let share = sky.map_or(1.0, |s| s.at([v[0], v[1], v[2]], n));
+                    known[next] = (key, share);
+                    next = (next + 1) % known.len();
+                    share
+                }
+            };
             v[LIGHT] = (v[LIGHT] * share).min(most);
         }
     }

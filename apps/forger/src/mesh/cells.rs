@@ -12,6 +12,17 @@ const WIDE: usize = CHUNK_X + 2;
 pub struct Cells {
     from: [i32; 2],
     ids: Vec<block::Id>,
+    /// What `may_show` asks about each of them.
+    traits: Vec<u8>,
+}
+
+/// Drawn whatever lies beside it, and lets one see what lies beside it.
+const SHAPED: u8 = 1;
+const CLEAR: u8 = 2;
+
+fn traits(id: block::Id) -> u8 {
+    let shaped = block::is_shaped(id) || id == block::WOOD_LOG;
+    shaped as u8 * SHAPED | block::is_transparent(id) as u8 * CLEAR
 }
 
 impl Cells {
@@ -34,7 +45,18 @@ impl Cells {
                 ids[((y as usize + 1) * WIDE + z as usize) * WIDE + x as usize] = id;
             }
         }
-        Self { from, ids }
+        // Neighbours are mostly of one kind, so one answer lasts for many.
+        let mut last = (block::AIR, traits(block::AIR));
+        let traits = ids
+            .iter()
+            .map(|&id| {
+                if id != last.0 {
+                    last = (id, traits(id));
+                }
+                last.1
+            })
+            .collect();
+        Self { from, ids, traits }
     }
 
     fn at(&self, x: i32, y: i32, z: i32) -> usize {
@@ -47,12 +69,13 @@ impl Cells {
 
     /// False if a face is surely hidden, by the rules of `visible_face_cell`.
     pub fn may_show(&self, x: i32, y: i32, z: i32, face: usize) -> bool {
-        let id = self.get(x, y, z);
+        let own = self.at(x, y, z);
+        let id = self.ids[own];
         if id == block::AIR {
             return false;
         }
         let (dx, dy, dz) = FACE_DIRS[face];
-        let beside = self.get(x + dx, y + dy, z + dz);
-        block::is_shaped(id) || id == block::WOOD_LOG || beside != id && block::is_transparent(beside)
+        let beside = self.at(x + dx, y + dy, z + dz);
+        self.traits[own] & SHAPED != 0 || self.ids[beside] != id && self.traits[beside] & CLEAR != 0
     }
 }
