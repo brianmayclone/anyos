@@ -5,7 +5,7 @@
 //! Microphone and camera have a place each, with their own consent and
 //! indicator. A video with sound therefore asks twice.
 use super::{helpers::copy_to_user_bytes, is_compositor, sys_desktop_session, sys_uptime_ms};
-use crate::drivers::usb::xhci::microphone;
+use crate::drivers::usb::{guest, xhci::microphone};
 use crate::{drivers::audio::hda::input, sync::spinlock::Spinlock, task::scheduler};
 
 #[cfg(not(anyos_test_uvc))]
@@ -133,6 +133,16 @@ pub(crate) fn control(cmd: u32, arg: u64, value: u32) -> u32 {
     run(cmd, arg, value).unwrap_or(u32::MAX)
 }
 
+/// The session of the caller, if someone is there to answer its questions
+pub(crate) fn watched() -> Option<u32> {
+    let session = sys_desktop_session(0);
+    if session == 0 || session as u16 != scheduler::current_thread_uid() {
+        return None;
+    }
+    let state = lock();
+    (state.session == session && state.broker.is_some()).then_some(session)
+}
+
 fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
     let session = sys_desktop_session(0);
     if session == 0 || session as u16 != scheduler::current_thread_uid() {
@@ -189,6 +199,23 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         {
             state.revoke(place);
         }
+    }
+    // The same monitor asks whether a virtual machine may have a USB device.
+    if matches!(cmd, 23..=25) {
+        drop(state);
+        if caller != broker {
+            return None;
+        }
+        if cmd == 24 {
+            let id = u32::try_from(arg).ok()?;
+            return (value <= 1 && guest::decide(session, id, value == 1)).then_some(0);
+        }
+        if cmd == 25 {
+            let Some(name) = guest::lost() else { return Some(0) };
+            return (value == 48 && copy_to_user_bytes(arg, &name, 48)).then_some(48);
+        }
+        let Some(question) = guest::question(session) else { return Some(0) };
+        return (value == 88 && copy_to_user_bytes(arg, &question, 88)).then_some(88);
     }
     let place = match cmd {
         11..=13 => MICROPHONE,

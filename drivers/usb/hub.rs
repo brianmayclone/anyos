@@ -166,6 +166,16 @@ fn reset_hub_port(hub: &HubDevice, port: u8) -> Result<UsbSpeed, &'static str> {
     Err("hub port reset timeout")
 }
 
+/// Reset the port of a device behind a hub, see `xhci/renew.rs`.
+pub(super) fn reset_child(key: u8) -> Result<UsbSpeed, &'static str> {
+    let found = HUB_DEVICES.lock().iter().find_map(|hub| {
+        let index = hub.children.iter().position(|child| *child == key && key != 0)?;
+        Some((*hub, index as u8 + 1))
+    });
+    let (hub, port) = found.ok_or("the hub is gone")?;
+    reset_hub_port(&hub, port)
+}
+
 // ── Downstream Device Enumeration ────────────────
 
 fn attach(hub: &HubDevice, port: u8) -> Result<u8, &'static str> {

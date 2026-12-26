@@ -82,6 +82,15 @@ struct MouseState {
     pending_release: Option<MouseButtons>,
 }
 
+/// The PS/2 port has moved the pointer. A controller alone proves nothing, as
+/// many computers have one without a mouse.
+#[cfg(target_arch = "x86_64")]
+static PS2_USED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn ps2_in_use() -> bool {
+    PS2_USED.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// Record the packet format negotiated by the shared i8042 boot probe.
 pub(crate) fn set_device_id(id: u8) {
     MOUSE_STATE.lock().device_id = id;
@@ -118,6 +127,8 @@ pub fn handle_byte(byte: u8) {
         }
         2 => {
             state.bytes[2] = byte;
+            #[cfg(target_arch = "x86_64")]
+            PS2_USED.store(true, core::sync::atomic::Ordering::Relaxed);
             if packet_size == 3 {
                 state.cycle = 0;
                 process_packet(&mut state, 0);

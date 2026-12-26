@@ -325,6 +325,40 @@ pub fn decide_capture(id: u32, allow: bool) -> bool {
     syscall3(SYS_AUDIO_CTL, 15, id as u64, allow as u64) == 0
 }
 
+/// A virtual machine wants a USB device for itself. The same monitor of the
+/// desktop answers this.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct UsbRequest {
+    pub id: u32,
+    pub tid: u32,
+    pub program: [u8; 32],
+    pub device: [u8; 48],
+}
+
+pub fn usb_request() -> Option<UsbRequest> {
+    let mut b = [0u8; 88];
+    if syscall3(SYS_AUDIO_CTL, 23, b.as_mut_ptr() as u64, 88) != 88 {
+        return None;
+    }
+    Some(UsbRequest {
+        id: u32::from_le_bytes(b[0..4].try_into().ok()?),
+        tid: u32::from_le_bytes(b[4..8].try_into().ok()?),
+        program: b[8..40].try_into().ok()?,
+        device: b[40..].try_into().ok()?,
+    })
+}
+
+/// Name of a device that came back from a virtual machine but does not answer.
+/// It has to be plugged in anew. Every device is told once.
+pub fn usb_lost() -> Option<[u8; 48]> {
+    let mut name = [0u8; 48];
+    (syscall3(SYS_AUDIO_CTL, 25, name.as_mut_ptr() as u64, 48) == 48).then_some(name)
+}
+
+pub fn decide_usb(id: u32, allow: bool) -> bool {
+    syscall3(SYS_AUDIO_CTL, 24, id as u64, allow as u64) == 0
+}
+
 /// Only the active compositor may register its trusted audio monitor.
 pub fn bind_capture_monitor(tid: u32) -> bool {
     syscall2(SYS_AUDIO_CTL, 16, tid as u64) == 0

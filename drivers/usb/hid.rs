@@ -282,6 +282,28 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     true
 }
 
+/// Whether it is the only thing that moves the pointer. Without one nobody gets
+/// out of the window of a machine that has taken it.
+pub(super) fn last_pointer(dev: &UsbDevice) -> bool {
+    use crate::drivers::input::{i2c_hid, mouse};
+    let own = |d: &HidDevice| d.controller == dev.controller && d.address == dev.address;
+    let moves = |d: &&HidDevice| matches!(d.hid_type, HidType::Mouse | HidType::Pointer);
+    let devices = HID_DEVICES.lock();
+    devices.iter().filter(moves).any(own)
+        && devices.iter().filter(moves).all(own)
+        && !i2c_hid::is_available()
+        && !mouse::ps2_in_use()
+}
+
+/// Whether it has keys that the system uses
+pub(super) fn has_keyboard(dev: &UsbDevice) -> bool {
+    HID_DEVICES.lock().iter().any(|d| {
+        d.controller == dev.controller
+            && d.address == dev.address
+            && matches!(d.hid_type, HidType::Keyboard | HidType::ReportKeyboard(_) | HidType::Consumer)
+    })
+}
+
 pub(super) fn disconnect(dev: &UsbDevice) {
     let mut devices = HID_DEVICES.lock();
     let keep = |d: &HidDevice| d.controller != dev.controller || d.address != dev.address;

@@ -304,6 +304,8 @@ pub(super) fn cleanup_thread_resources(tid: u32) {
     #[cfg(target_arch = "x86_64")]
     crate::drivers::usb::gamepad::cleanup_for_thread(tid);
     #[cfg(target_arch = "x86_64")]
+    crate::drivers::usb::guest::cleanup_for_thread(tid);
+    #[cfg(target_arch = "x86_64")]
     crate::syscall::handlers::capture::exit(tid);
     crate::drivers::audio::mixer::close_channels_for_pid(tid);
 }

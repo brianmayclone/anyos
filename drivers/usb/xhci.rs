@@ -9,9 +9,11 @@
 pub(super) mod synaptics_probe;
 pub(crate) mod camera;
 pub(super) mod iso;
+pub(crate) mod lent;
 pub(crate) mod microphone;
 mod poll;
 mod legacy;
+pub(super) mod renew;
 mod topology;
 use topology::{Path, RootPort};
 use poll::Receive;
@@ -254,6 +256,7 @@ struct Ring {
     playback: Option<alloc::boxed::Box<iso::Playback>>,
     capture: Option<alloc::boxed::Box<microphone::Input>>,
     video: Option<alloc::boxed::Box<camera::Packets>>,
+    lent: Option<alloc::boxed::Box<lent::Flow>>,
 }
 
 impl Ring {
@@ -268,6 +271,7 @@ impl Ring {
             playback: None,
             capture: None,
             video: None,
+            lent: None,
         })
     }
 
@@ -455,6 +459,9 @@ impl XhciController {
                 if let Some(video) = &mut ep.video {
                     video.complete(event.param, event.status);
                 }
+                if let Some(flow) = &mut ep.lent {
+                    flow.complete(event.param, event.status);
+                }
                 ep.receive.complete(
                     event.param,
                     (event.status & 0x00ff_ffff) as usize,
@@ -540,7 +547,7 @@ impl XhciController {
         let ring = slot.endpoints[dci]
             .as_mut()
             .ok_or("xHCI: endpoint not configured")?;
-        if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some() {
+        if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some() || ring.lent.is_some() {
             return Err("xHCI: endpoint in use by polling driver");
         }
         let base = ring.page.0;

@@ -860,6 +860,12 @@ Hardware-assisted virtualization syscalls for creating and managing virtual mach
 | 617 | `vcpu_get_fpu` | vm_id, vcpu_id, fpu_ptr | 0 or error | Get guest FPU/SSE/AVX state (512 bytes, FXSAVE layout) |
 | 618 | `vcpu_set_fpu` | vm_id, vcpu_id, fpu_ptr | 0 or error | Set guest FPU/SSE/AVX state from GuestFpuState struct |
 
+### USB devices
+
+| # | Name | Args | Return | Description |
+|---|------|------|--------|-------------|
+| 624 | `avm_usb` | operation, which, data_ptr, length | depends on the operation | Lists the USB devices that a virtual machine could have, asks for one and moves its data. The person at the desktop has to agree. See [USB devices](avm/usb.md#system-call-624) |
+
 ### vCPU Event Injection
 
 | # | Name | Args | Return | Description |

@@ -1203,6 +1203,12 @@ pub fn first_cdrom_disk_id() -> Option<u8> {
     devs.iter().find(|d| d.is_cdrom && d.block_count != 0).map(|d| d.disk_id)
 }
 
+/// The disks of one device
+pub(super) fn disks(port: u8, controller: ControllerType) -> Vec<u8> {
+    let devices = USB_STORAGE_DEVICES.lock();
+    devices.iter().filter(|d| d.port == port && d.controller == controller).map(|d| d.disk_id).collect()
+}
+
 /// Does a file system on one of these disks belong to the running system?
 pub(crate) fn mounted() -> bool {
     use crate::drivers::storage::blockdev;

@@ -409,6 +409,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_VCPU_SET_MP_STATE
         | syscall::SYS_VCPU_TRANSLATE
         | syscall::SYS_AVM_GAMEPAD
+        | syscall::SYS_AVM_USB
         | syscall::SYS_AVM_IOCTL => CAP_HYPERVISOR,
         syscall::SYS_AVM_LAN => CAP_HYPERVISOR | CAP_NETWORK,
 

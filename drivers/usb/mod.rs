@@ -12,6 +12,7 @@ pub mod digitizer;
 pub mod ehci;
 pub mod hid;
 pub(crate) mod gamepad;
+pub(crate) mod guest;
 pub mod hub;
 pub mod media;
 pub mod ohci;
@@ -356,6 +357,7 @@ pub fn devices() -> Vec<UsbDevice> {
 
 /// Remove a device by port and controller type (for hot-unplug).
 pub fn remove_device(port: u8, controller: ControllerType) {
+    guest::gone(port, controller);
     let mut devs = USB_DEVICES.lock();
     if let Some(pos) = devs
         .iter()
@@ -401,6 +403,7 @@ pub extern "C" fn poll_thread() {
         if classes {
             hid::poll_all();
             gamepad::poll();
+            guest::poll();
             cdc_acm::poll_all();
             synaptics::poll();
             crate::drivers::bluetooth::usb_transport::poll();

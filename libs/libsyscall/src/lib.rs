@@ -86,6 +86,7 @@ pub mod encoder;
 // AVM (anyOS Virtual Machine), KVM-style ioctl ABI.
 pub const SYS_AVM_LAN: u32 = 622;
 pub const SYS_AVM_GAMEPAD: u32 = 623;
+pub const SYS_AVM_USB: u32 = 624;
 pub const SYS_AVM_IOCTL: u32 = 630;
 
 // Shared memory

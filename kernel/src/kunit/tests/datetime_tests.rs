@@ -49,6 +49,21 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "lent_usb_reports",
+            run: crate::drivers::usb::xhci::lent::test_reports,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "lent_usb_requests",
+            run: crate::drivers::usb::guest::test_requests,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "lent_usb_states",
+            run: crate::drivers::usb::guest::test_states,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "ticks_and_short_waits",
             run: crate::arch::x86::local_timer::test_plan,
         },

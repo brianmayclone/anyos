@@ -90,7 +90,7 @@ static KNOWN: &[Ops] = &[
     Ops { name: "Intel HDA Audio", stop: audio::hda::power_off, late: audio::hda::power_back, ..PASSIVE },
     Ops {
         name: "xHCI USB Controller",
-        busy: usb::storage::mounted,
+        busy: || usb::storage::mounted() || usb::guest::any_lent(),
         stop: usb::xhci::power_off,
         late: usb::xhci::power_back,
         ..PASSIVE

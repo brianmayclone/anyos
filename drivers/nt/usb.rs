@@ -20,7 +20,7 @@ use crate::{
     task::scheduler,
 };
 use alloc::{boxed::Box, collections::VecDeque, string::String, vec::Vec};
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// USB devices appear among the PCI devices of this module on a bus that no
 /// computer has.
@@ -569,6 +569,10 @@ pub(crate) fn state(address: u8) -> State {
         None => State::None,
     }
 }
+/// A Windows driver has the device, or it is not yet known whether one will.
+pub(crate) fn wanted(address: u8) -> bool {
+    LOOKING.load(Ordering::Acquire) != 0 || state(address) != State::None
+}
 type Answer<T> = Result<T, &'static str>;
 /// Requests for input that wait at the same time. Windows keeps several, and
 /// the Realtek driver loads its firmware when it sees the third one.
@@ -657,11 +661,16 @@ pub(crate) fn bulk_out(address: u8, endpoint: u8, data: &[u8]) -> Answer<()> {
     *e.output.lock() = Some((e.send(urb), urb));
     Ok(())
 }
+/// Searches for a package that have not ended
+static LOOKING: AtomicU32 = AtomicU32::new(0);
 /// A device was plugged in. Called with the controller locked, so the work
 /// happens on another thread.
 pub(crate) fn arrived(dev: &UsbDevice) {
     if suitable(dev) {
-        scheduler::spawn_worker(look, 50, "nt_usb_new");
+        LOOKING.fetch_add(1, Ordering::AcqRel);
+        if scheduler::spawn_worker(look, 50, "nt_usb_new") == 0 {
+            LOOKING.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 extern "C" fn look() {
@@ -670,6 +679,7 @@ extern "C" fn look() {
             super::plugged(&p);
         }
     }
+    LOOKING.fetch_sub(1, Ordering::AcqRel);
     scheduler::exit_current(0);
 }
 pub(crate) fn gone(dev: &UsbDevice) {
