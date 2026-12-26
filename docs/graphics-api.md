@@ -327,6 +327,10 @@ With an RTX 5090 of the host behind the virtual card, on 2026-12-26:
   Vulkan and 40 with VirGL. At the same time of day the pictures look the same.
 * `vulkanwindow`, two starts each way: libgl took a median of 0.34 to 0.38 ms over Vulkan and 0.62
   to 1.64 ms with VirGL. The host was busy.
+* Forger at 2560x1440 on a very busy host has no clear winner. Medians of six views each, in
+  pictures per second: in the tunnel 20 to 60 over Vulkan and 21 to 57 with VirGL, on the train 17
+  to 41 over Vulkan and 19 to 46 with VirGL. A quiet host has to repeat this. The picture is
+  complete up to 2720x1600.
 * GL Demo ran at 61 to 62 pictures per second over Vulkan, which is its limit. `samplerprobe`,
   `textureupload` and `vulkanwindow` passed, and no pixel differed from Vulkan itself.
 * In earlier runs the whole guest stood still for up to two seconds, with both drivers and also on
