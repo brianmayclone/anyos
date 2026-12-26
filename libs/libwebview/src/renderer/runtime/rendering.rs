@@ -116,6 +116,8 @@ impl Renderer {
             );
         }
 
+        self.follow_selected_text();
+
         // 5. Rasterize visible tiles using the display list. Rows that
         //    already have an active canvas are pixel-swapped in place (no
         //    flicker); new rows get a canvas.

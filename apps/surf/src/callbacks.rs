@@ -17,6 +17,7 @@ pub(crate) struct CanvasInput {
     ctrl_id: u32,
     point: (i32, i32, i32),
     down: Option<bool>,
+    time: u32,
 }
 
 pub(crate) fn drain_pointer(index: usize) {
@@ -36,6 +37,9 @@ pub(crate) fn drain_pointer(index: usize) {
         let Some(input) = tab.pending_pointer.pop_front() else { return };
         let (x, y, scroll) = input.point;
         if let Some(down) = input.down {
+            if down {
+                tab.webview.set_press_time(input.time);
+            }
             let activate = tab.webview.mouse_button_click_target(x, y, scroll, down);
             crate::ensure_anim_timer();
             if let Some(target) = activate {
@@ -76,7 +80,7 @@ pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata
                 ui::EVENT_MOUSE_UP => Some(false),
                 _ => None,
             };
-            let input = CanvasInput { ctrl_id, point, down };
+            let input = CanvasInput { ctrl_id, point, down, time: anyos_std::sys::uptime_ms() };
             let pending = &mut tab.pending_pointer;
             if down.is_none() && pending.back().is_some_and(|p| p.down.is_none()) {
                 pending.pop_back();

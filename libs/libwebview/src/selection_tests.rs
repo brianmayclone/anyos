@@ -113,3 +113,41 @@ fn a_page_hears_of_every_press_in_a_row() {
     }).collect();
     assert_eq!(page.js_runtime().console, expected);
 }
+
+#[test]
+fn a_selection_goes_along_with_its_text() {
+    let page = |before: &str, text: &str| {
+        format!("<body style='margin:0;font:20px/30px serif'><div style='height:{before}px'></div><p style=margin:0>{text}</p>")
+    };
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html(&page("0", "one two"));
+    press(&mut view, 55, 15, 2);
+    assert_eq!(view.selected_text().as_deref(), Some("two"));
+    view.execute_js(&["document.querySelector('div').style.height = '90px'".into()]);
+    view.relayout();
+    assert_eq!(view.selected_text().as_deref(), Some("two"));
+    assert_eq!(view.renderer.selection().unwrap().ay, 105);
+    // Other text takes the place.
+    view.execute_js(&["document.querySelector('p').textContent = 'six ten'".into()]);
+    view.relayout();
+    assert!(!view.has_selection());
+    // Nothing remains on the next page.
+    view.set_html_no_js(&page("0", "one two"));
+    press(&mut view, 55, 15, 2);
+    view.navigate_clear();
+    view.set_html_no_js(&page("0", "six ten"));
+    assert!(!view.has_selection());
+}
+
+#[test]
+fn presses_that_waited_are_not_a_double_click() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js("<body style='margin:0;font:20px/30px serif'><p style=margin:0>one two</p>");
+    for (times, selected) in [([1000, 4000], None), ([9000, 9200], Some("two"))] {
+        for time in times {
+            view.set_press_time(time);
+            press(&mut view, 55, 15, 1);
+        }
+        assert_eq!(view.selected_text().as_deref(), selected);
+    }
+}

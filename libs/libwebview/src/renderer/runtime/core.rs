@@ -106,6 +106,7 @@ impl Renderer {
             paints_controls: false,
             frame_canvas: None,
             selection: None,
+            selected: None,
         }
     }
 
@@ -132,6 +133,7 @@ impl Renderer {
             hi = hi.max(b);
         }
         self.selection = sel;
+        self.note_selected_text();
         if lo <= hi {
             // Include the line height on both ends of the range.
             self.invalidate_y_range(lo - 64, hi - lo + 128);
@@ -250,6 +252,8 @@ impl Renderer {
         self.submit_cb = None;
         self.submit_cb_ud = 0;
         self.last_scroll_y = 0;
+        self.selection = None;
+        self.selected = None;
         self.display_list = DisplayList::new();
         self.display_list.headless = self.headless || self.paints_controls;
         self.display_list_complete = true;

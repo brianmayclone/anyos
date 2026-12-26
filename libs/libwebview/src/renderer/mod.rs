@@ -160,9 +160,11 @@ pub(crate) struct Renderer {
     pub(crate) frame_canvas: Option<u32>,
     /// Active mouse text selection in document coordinates.
     selection: Option<TextSelection>,
+    selected: Option<SelectedText>,
 }
 
 include!("runtime/core.rs");
+include!("runtime/following.rs");
 include!("runtime/hit_test.rs");
 include!("runtime/rendering.rs");
 include!("runtime/tiles.rs");

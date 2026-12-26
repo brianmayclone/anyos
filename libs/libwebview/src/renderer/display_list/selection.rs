@@ -185,6 +185,20 @@ impl DisplayList {
         out
     }
 
+    /// Text and place of the run at the start of the selection.
+    pub(crate) fn first_selected(&self, sel: &TextSelection) -> Option<(&str, i32, i32)> {
+        let runs = self.cmds.iter().filter(|cmd| Self::selected_range(cmd, sel).is_some());
+        let first = runs.min_by_key(|cmd| (cmd.src_y, cmd.src_x))?;
+        let DrawKind::Text { text, .. } = &first.kind else { return None };
+        Some((text, first.src_x, first.src_y))
+    }
+
+    /// Where runs with this text are.
+    pub(crate) fn places_of(&self, wanted: &str) -> Vec<(i32, i32)> {
+        let is_wanted = |cmd: &&DrawCmd| matches!(&cmd.kind, DrawKind::Text { text, .. } if **text == *wanted);
+        self.cmds.iter().filter(is_wanted).map(|cmd| (cmd.src_x, cmd.src_y)).collect()
+    }
+
     /// Topmost text run under the point.
     fn run_at(&self, x: i32, y: i32) -> Option<&DrawCmd> {
         self.cmds.iter().rev().find(|c| {

@@ -674,6 +674,8 @@ pub struct WebView {
     selection_drag: Option<(i32, i32, bool)>,
     /// Last press for multi-click detection: (uptime ms, x, doc y, count).
     last_press: (u32, i32, i32, u32),
+    /// When the next mouse input happened, if it had to wait.
+    input_time: Option<u32>,
     dom_val: Option<dom::Dom>,
     /// Browser default stylesheet — parsed once in `new()`, reused on every relayout.
     default_sheet: css::Stylesheet,
@@ -940,6 +942,7 @@ impl WebView {
             base_background: 0xFFFFFFFF,
             selection_drag: None,
             last_press: (0, 0, 0, 0),
+            input_time: None,
             pending_tiles: false,
             deferred_full_layout_pending: false,
             skip_progressive_layout: false,
@@ -3660,7 +3663,7 @@ impl WebView {
     }
 
     fn selection_press(&mut self, x: i32, doc_y: i32, selectable: bool) {
-        let now = anyos_std::sys::uptime_ms();
+        let now = self.input_time.take().unwrap_or_else(anyos_std::sys::uptime_ms);
         let (t, lx, ly, n) = self.last_press;
         let again = n > 0 && now.wrapping_sub(t) < 500 && near((lx, ly), (x, doc_y));
         let count = if again { n.saturating_add(1) } else { 1 };
@@ -3922,6 +3925,13 @@ impl WebView {
         down.iter().rev().zip(up.iter().rev())
             .take_while(|(a, b)| a == b)
             .last().map(|(id, _)| *id)
+    }
+
+    /// Say when the press that is passed on next has happened, in
+    /// milliseconds of `uptime_ms`. Presses that waited for a busy page would
+    /// otherwise count as pressed twice.
+    pub fn set_press_time(&mut self, time: u32) {
+        self.input_time = Some(time);
     }
 
     /// Resolve the click before releasing :active. The resulting relayout
