@@ -58,6 +58,7 @@ typedef struct { const Pixel *source; const uint8_t *cover, *mask; Pixel solid; 
 extern void mxe_pixels_over(Pixel *d, size_t n, const PixelsOver *o);
 typedef struct { const Pixel *px; int32_t w, h, tiled, smooth; double x, y, dx, dy; } PixelsImage;
 extern void mxe_pixels_image(const PixelsImage *i, size_t n, Pixel *o);
+extern void mxe_pixels_halve(const Pixel *a, const Pixel *b, size_t w, uint32_t across, Pixel *o, size_t n);
 enum { PIXELS_SWAPPED = 1, PIXELS_ALPHA_FIRST = 2, PIXELS_HAS_ALPHA = 4, PIXELS_MULTIPLIED = 8 };
 extern void mxe_pixels_read(Pixel *o, const void *p, size_t n, uint32_t kind);
 extern bool mxe_pixels_same(const Pixel *shown, const Pixel *p, size_t n, uint32_t extra);

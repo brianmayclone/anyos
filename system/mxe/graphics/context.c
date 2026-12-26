@@ -395,7 +395,7 @@ CGRect CGContextGetClipBoundingBox(CGContextRef c) { if (!c || box_empty(c->s->c
 static const Pixel *reduced(const Pixel *px, int *w, int *h, double sx, double sy, Pixel **own) {
   *own = NULL; while ((sx >= 2 && *w > 1) || (sy >= 2 && *h > 1)) {
     int fx = sx >= 2 && *w > 1 ? 2 : 1, fy = sy >= 2 && *h > 1 ? 2 : 1, W = (*w + fx - 1) / fx, H = (*h + fy - 1) / fy; Pixel *q = malloc((size_t)W * (size_t)H * 4);
-    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { uint32_t t[4] = {0}, n = (uint32_t)(fx * fy); for (int j = 0; j < fy; j++) for (int i = 0; i < fx; i++) { Pixel v = px[(size_t)MIN2(y * fy + j, *h - 1) * (size_t)*w + (size_t)MIN2(x * fx + i, *w - 1)]; for (int k = 0; k < 4; k++) t[k] += v >> (8 * k) & 255; } Pixel r = 0; for (int k = 0; k < 4; k++) r |= (t[k] + n / 2) / n << (8 * k); q[(size_t)y * (size_t)W + (size_t)x] = r; }
+    for (int y = 0; y < H; y++) mxe_pixels_halve(px + (size_t)(y * fy) * (size_t)*w, fy == 2 ? px + (size_t)MIN2(y * fy + 1, *h - 1) * (size_t)*w : NULL, (size_t)*w, (uint32_t)fx, q + (size_t)y * (size_t)W, (size_t)W);
     free(*own); *own = q; px = q; *w = W; *h = H; sx /= fx; sy /= fy;
   } return px;
 }

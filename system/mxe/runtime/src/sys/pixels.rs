@@ -180,6 +180,44 @@ impl Image {
     }
 }
 
+/// A smooth row of a picture that is not turned. All pixels lie between the same two
+/// rows, and those are mixed first; the sums are exact, so the order does not matter.
+unsafe fn stretched(s: &Image, n: usize, o: *mut u32) {
+    let v = s.y - 0.5;
+    let b = floor(v);
+    let fy = ((v - b as f64) * 256.0) as i32;
+    let (upper, lower, w) = (s.row(b), s.row(b.wrapping_add(1)), s.width);
+    let (z, up, down) = (_mm_setzero_si128(), _mm_set1_epi16(256 - fy as i16), _mm_set1_epi16(fy as i16));
+    // The sums need 17 bits with a sign, so they are moved by half their range.
+    let (half, back) = (_mm_set1_epi16(i16::MIN), _mm_set1_epi32(32768 * 256 + 32768));
+    let one = |i: usize| {
+        let u = s.x + s.dx * i as f64 - 0.5;
+        let a = floor(u);
+        let fx = ((u - a as f64) * 256.0) as i32;
+        let (t, l) = if a >= 0 && a < w - 1 {
+            (_mm_loadl_epi64(upper.add(a as usize).cast()), _mm_loadl_epi64(lower.add(a as usize).cast()))
+        } else {
+            let (l, r) = (s.place(a, w), s.place(a.wrapping_add(1), w));
+            let two = |row: *const u32| _mm_unpacklo_epi32(_mm_cvtsi32_si128(*row.add(l) as i32), _mm_cvtsi32_si128(*row.add(r) as i32));
+            (two(upper), two(lower))
+        };
+        let mixed = _mm_add_epi16(_mm_mullo_epi16(_mm_unpacklo_epi8(t, z), up), _mm_mullo_epi16(_mm_unpacklo_epi8(l, z), down));
+        let mixed = _mm_xor_si128(mixed, half);
+        let sum = _mm_madd_epi16(_mm_unpacklo_epi16(mixed, _mm_unpackhi_epi64(mixed, mixed)), _mm_set1_epi32(fx << 16 | (256 - fx)));
+        _mm_srli_epi32(_mm_add_epi32(sum, back), 16)
+    };
+    let mut i = 0;
+    while i + 4 <= n {
+        let (p, q) = (_mm_packs_epi32(one(i), one(i + 1)), _mm_packs_epi32(one(i + 2), one(i + 3)));
+        _mm_storeu_si128(o.add(i).cast(), _mm_packus_epi16(p, q));
+        i += 4;
+    }
+    for i in i..n {
+        let p = _mm_packs_epi32(one(i), z);
+        *o.add(i) = _mm_cvtsi128_si32(_mm_packus_epi16(p, z)) as u32;
+    }
+}
+
 /// Reads a row of a picture that may be turned and stretched.
 pub unsafe extern "C" fn mxe_pixels_image(s: *const Image, n: usize, o: *mut u32) {
     let s = &*s;
@@ -199,6 +237,9 @@ pub unsafe extern "C" fn mxe_pixels_image(s: *const Image, n: usize, o: *mut u32
             *o.add(i) = *s.row(floor(s.y + s.dy * k)).add(s.place(floor(s.x + s.dx * k), w));
         }
         return;
+    }
+    if s.dy == 0.0 {
+        return stretched(s, n, o);
     }
     let z = _mm_setzero_si128();
     let middle = _mm_set1_epi32(32768);
@@ -225,6 +266,45 @@ pub unsafe extern "C" fn mxe_pixels_image(s: *const Image, n: usize, o: *mut u32
         let sum = _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(32768 * 256 + 32768)), 16);
         let sum = _mm_packs_epi32(sum, z);
         *o.add(i) = _mm_cvtsi128_si32(_mm_packus_epi16(sum, z)) as u32;
+    }
+}
+
+/// Writes `n` pixels, each the rounded mean of `across` pixels of the row `a` and of
+/// as many of `b`, if there is one. The last pixel of a row of `w` stands for those
+/// that are missing.
+pub unsafe extern "C" fn mxe_pixels_halve(a: *const u32, b: *const u32, w: usize, across: u32, o: *mut u32, n: usize) {
+    let (two, below) = (across == 2, !b.is_null());
+    let bits = two as i32 + below as i32;
+    let step = if two { 2 } else { 1 };
+    let (z, round, bits) = (_mm_setzero_si128(), _mm_set1_epi16((1 << bits) >> 1), _mm_cvtsi32_si128(bits));
+    // The sum of the bytes of two pixels next to each other, or of the two rows alone.
+    let wide = |p: *const u32| {
+        let v = _mm_loadu_si128(p.cast());
+        let (l, h) = (_mm_unpacklo_epi8(v, z), _mm_unpackhi_epi8(v, z));
+        if two { _mm_add_epi16(_mm_unpacklo_epi64(l, h), _mm_unpackhi_epi64(l, h)) } else { l }
+    };
+    let mut i = 0;
+    while i + 2 <= n && i * step + 4 <= w {
+        let mut sum = wide(a.add(i * step));
+        if below {
+            sum = _mm_add_epi16(sum, wide(b.add(i * step)));
+        }
+        let mean = _mm_srl_epi16(_mm_add_epi16(sum, round), bits);
+        _mm_storel_epi64(o.add(i).cast(), _mm_packus_epi16(mean, z));
+        i += 2;
+    }
+    for i in i..n {
+        let mut sum = _mm_setzero_si128();
+        for row in [a, b] {
+            for k in 0..step {
+                if !row.is_null() {
+                    let p = *row.add((i * step + k).min(w - 1));
+                    sum = _mm_add_epi16(sum, _mm_unpacklo_epi8(_mm_cvtsi32_si128(p as i32), z));
+                }
+            }
+        }
+        let mean = _mm_srl_epi16(_mm_add_epi16(sum, round), bits);
+        *o.add(i) = _mm_cvtsi128_si32(_mm_packus_epi16(mean, z)) as u32;
     }
 }
 
@@ -373,6 +453,26 @@ mod tests {
                     })
                 };
                 assert_eq!(got[i], want, "round {round} at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn halve() {
+        let mut r = Random(5);
+        for round in 0..20000 {
+            let (w, across, below) = (1 + r.next() as usize % 21, 1 + round % 2, round >> 1 & 1);
+            let n = w.div_ceil(across);
+            let px: Vec<u32> = (0..2 * w).map(|_| r.next() << 16 ^ r.next()).collect();
+            let mut got = vec![0; n];
+            unsafe { mxe_pixels_halve(px.as_ptr(), if below == 1 { px[w..].as_ptr() } else { std::ptr::null() }, w, across as u32, got.as_mut_ptr(), n) };
+            for (i, got) in got.iter().enumerate() {
+                let count = (across * (1 + below)) as u32;
+                let want = (0..4).fold(0, |p, k| {
+                    let all: u32 = (0..=below).flat_map(|y| (0..across).map(move |x| (y, x))).map(|(y, x)| px[y * w + (i * across + x).min(w - 1)] >> (8 * k) & 255).sum();
+                    p | (all + count / 2) / count << (8 * k)
+                });
+                assert_eq!(*got, want, "round {round} at {i}");
             }
         }
     }
