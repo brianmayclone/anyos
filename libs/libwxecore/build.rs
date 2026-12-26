@@ -279,7 +279,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=gdi_extra.h");
     println!("cargo:rerun-if-changed=win32/erase64.h");
     println!("cargo:rerun-if-changed=gdi_rop.h");
-    println!("cargo:rerun-if-changed=shell_drop64.h");
+    println!("cargo:rerun-if-changed=shell_drop.h");
     println!("cargo:rerun-if-changed=win32/locale_regions.h");
     println!("cargo:rerun-if-changed=win32/safearray.h");
     println!("cargo:rerun-if-changed=win32/record_info.h");

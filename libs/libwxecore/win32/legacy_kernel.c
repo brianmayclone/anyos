@@ -406,3 +406,16 @@ GetVolumeInformationA(const char *root, char *name, u32 room, u32 *serial, u32 *
     if (system && !WideCharToMultiByte(0, 0, kind, -1, system, (int)system_room, NULL, NULL)) return fail(234);
     return 1;
 }
+
+// The access a caller asks for is not narrower than what it gets. Timers here
+// are exact, so CREATE_WAITABLE_TIMER_HIGH_RESOLUTION asks for nothing more.
+u32 __stdcall CreateWaitableTimerW(const void *, int, const u16 *);
+u32 __stdcall CreateWaitableTimerA(const void *, int, const char *);
+u32 WIN(CreateWaitableTimerExW, 16) CreateWaitableTimerExW(const void *attrs, const u16 *name, u32 flags, u32 access) {
+    (void)access;
+    return flags & ~3u ? (SetLastError(87), 0) : CreateWaitableTimerW(attrs, flags & 1, name);
+}
+u32 WIN(CreateWaitableTimerExA, 16) CreateWaitableTimerExA(const void *attrs, const char *name, u32 flags, u32 access) {
+    (void)access;
+    return flags & ~3u ? (SetLastError(87), 0) : CreateWaitableTimerA(attrs, flags & 1, name);
+}

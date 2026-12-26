@@ -48,3 +48,38 @@ int WIN(ReadConsoleA, 20) ReadConsoleA(u32 console, char *out, u32 count, u32 *d
     if (done) *done = 0;
     return fail(6);
 }
+
+// What a title bar shows. Without a caption its parts are not there.
+typedef struct {
+    u32 size;
+    int bar[4];
+    u32 state[6];
+} TitleBarInfo;
+int WIN(GetTitleBarInfo, 8) GetTitleBarInfo(u32 h, TitleBarInfo *info) {
+    enum { INVISIBLE = 0x8000, UNAVAILABLE = 1, FOCUSABLE = 0x100000 };
+    Info w;
+    if (!info || info->size != sizeof *info) return fail(87);
+    if (!GetWindowInfo(h, &w)) return 0;
+    *info = (TitleBarInfo){.size = sizeof *info};
+    int caption = (w.style & 0xc00000) == 0xc00000;
+    __builtin_memcpy(info->bar, w.window, sizeof info->bar);
+    info->bar[3] = caption ? w.client[1] : w.window[1];
+    int system = caption && (w.style & 0x80000), sizes = system && (w.style & 0x30000);
+    info->state[0] = FOCUSABLE | (caption ? 0 : INVISIBLE);
+    info->state[2] = !sizes ? INVISIBLE : w.style & 0x20000 ? 0 : UNAVAILABLE;
+    info->state[3] = !sizes ? INVISIBLE : w.style & 0x10000 ? 0 : UNAVAILABLE;
+    info->state[4] = system && (w.extended & 0x400) ? 0 : INVISIBLE;
+    info->state[5] = system ? 0 : INVISIBLE;
+    return 1;
+}
+
+// The compositor has no attention state for a title bar. The documented
+// result is the caption state before the call.
+int __stdcall IsWindow(u32);
+int __stdcall ShowWindow(u32, int);
+typedef struct { u32 size, window, flags, count, timeout; } FlashInfo;
+int WIN(FlashWindowEx, 4) FlashWindowEx(const FlashInfo *info) {
+    if (!info || info->size != sizeof *info) return fail(87);
+    return IsWindow(info->window) ? GetActiveWindow() == info->window : fail(1400);
+}
+int WIN(OpenIcon, 4) OpenIcon(u32 h) { return IsWindow(h) ? (ShowWindow(h, 9), 1) : fail(1400); }

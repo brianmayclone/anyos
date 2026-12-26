@@ -529,6 +529,13 @@ static int free_slot(Slot *slots, u32 i) {
 u32 WIN(FlsAlloc, 4) FlsAlloc(Cleanup cb) { return alloc_slot(fls, 1, 128, cb); }
 int WIN(FlsSetValue, 8) FlsSetValue(u32 index, void *v) { return set_slot(fls, index, v); }
 void *WIN(FlsGetValue, 4) FlsGetValue(u32 index) { return get_slot(fls, index); }
+// As FlsGetValue, but it never touches the last error.
+void *WIN(FlsGetValue2, 4) FlsGetValue2(u32 index) {
+    u32 error = GetLastError();
+    void *value = get_slot(fls, index);
+    SetLastError(error);
+    return value;
+}
 int WIN(FlsFree, 4) FlsFree(u32 index) { return free_slot(fls, index); }
 u32 WIN(TlsAlloc, 0) TlsAlloc(void) { return alloc_slot(tls_slots, 0, 64, NULL); }
 int WIN(TlsSetValue, 8) TlsSetValue(u32 index, void *v) { return set_slot(tls_slots, index, v); }
@@ -912,6 +919,11 @@ u32 WIN(VirtualQuery, 12) VirtualQuery(const void *p, u32 *out, u32 bytes) {
     return 28;
 }
 
+// The kernel checks the protection, as for VirtualAlloc. Overlays place code
+// near the functions they watch.
+void *WIN(VirtualAllocEx, 20) VirtualAllocEx(u32 process, void *address, u32 bytes, u32 kind, u32 protection) {
+    return own_process(process) ? VirtualAlloc(address, bytes, kind, protection) : NULL;
+}
 u32 WIN(VirtualQueryEx, 16) VirtualQueryEx(u32 process, const void *p, u32 *out, u32 bytes) {
     return own_process(process) ? VirtualQuery(p, out, bytes) : 0;
 }

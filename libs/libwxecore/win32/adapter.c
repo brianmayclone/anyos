@@ -267,6 +267,46 @@ u32 WIN(RasGetConnectStatusW, 8) RasGetConnectStatusW(uintptr_t connection, void
     return status ? 6 : 87;
 }
 
+// MIB_IPADDRROW and MIB_IPFORWARDROW. Addresses keep their network order.
+typedef struct { u32 address, index, mask, broadcast, reassembly; uint16_t unused, type; } IpAddressRow;
+typedef struct { u32 count; IpAddressRow row[1]; } IpAddressTable;
+_Static_assert(sizeof(IpAddressRow) == 24 && sizeof(IpAddressTable) == 28, "MIB_IPADDRTABLE");
+u32 WIN(GetIpAddrTable, 12) GetIpAddrTable(IpAddressTable *out, u32 *bytes, int sorted) {
+    (void)sorted; // One row is always in order.
+    Adapter info;
+    unsigned char live[24];
+    if (!bytes) return 87;
+    u32 error = interface_info(&info, live);
+    if (error) return error == 2 ? 232 : error; // ERROR_NO_DATA
+    if (!out || *bytes < sizeof *out) {
+        *bytes = sizeof *out;
+        return 122; // ERROR_INSUFFICIENT_BUFFER
+    }
+    *bytes = sizeof *out;
+    *out = (IpAddressTable){.count = 1, .row = {{.index = info.index, .broadcast = 1, .reassembly = 65535,
+                                                .type = (uint16_t)(info.dhcp ? 5 : 1)}}};
+    __builtin_memcpy(&out->row[0].address, live, 4);
+    __builtin_memcpy(&out->row[0].mask, live + 4, 4);
+    return 0;
+}
+typedef struct { u32 dest, mask, policy, next, index, type, protocol, age, system, metric[5]; } IpRoute;
+_Static_assert(sizeof(IpRoute) == 56, "MIB_IPFORWARDROW");
+u32 WIN(GetBestRoute, 12) GetBestRoute(u32 dest, u32 source, IpRoute *out) {
+    (void)source;
+    Adapter info;
+    unsigned char live[24];
+    u32 ip, mask, gateway;
+    if (!out) return 87;
+    if (interface_info(&info, live)) return 1231; // ERROR_NETWORK_UNREACHABLE
+    __builtin_memcpy(&ip, live, 4), __builtin_memcpy(&mask, live + 4, 4), __builtin_memcpy(&gateway, live + 8, 4);
+    int direct = !((dest ^ ip) & mask);
+    if (!ip || (!direct && !gateway)) return 1231;
+    *out = (IpRoute){.dest = direct ? ip & mask : 0, .mask = direct ? mask : 0, .next = direct ? ip : gateway,
+                     .index = info.index, .type = direct ? 3 : 4, .protocol = direct ? 2 : 3,
+                     .metric = {1, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX}};
+    return 0;
+}
+
 u32 WIN(GetAdaptersInfo, 8) GetAdaptersInfo(Adapter *out, u32 *bytes) {
     unsigned char live[24];
     return adapter_info(out, bytes, live);

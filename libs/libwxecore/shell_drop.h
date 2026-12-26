@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
 // HDROP is a global block: DROPFILES, then names with a double terminator.
-void *GlobalLock(void *);
-int GlobalUnlock(void *);
-void *GlobalFree(void *);
-size_t GlobalSize(void *);
-__declspec(dllimport) int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+void *__stdcall GlobalLock(void *);
+int __stdcall GlobalUnlock(void *);
+void *__stdcall GlobalFree(void *);
+size_t __stdcall GlobalSize(void *);
+#ifdef _M_IX86
+#define DROP_IMPORT
+#else
+#define DROP_IMPORT __declspec(dllimport)
+#endif
+DROP_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 typedef struct { u32 files; int x, y, outside, wide; } DropFiles;
 _Static_assert(sizeof(DropFiles) == 20, "DROPFILES");
 static u32 drop_query(void *drop, u32 index, u16 *wide, char *ansi, u32 cap) {
@@ -50,12 +55,12 @@ static u32 drop_query(void *drop, u32 index, u16 *wide, char *ansi, u32 cap) {
     if (d) GlobalUnlock(drop);
     return result;
 }
-u32 WIN(DragQueryFileW, 0) DragQueryFileW(void *drop, u32 index, u16 *out, u32 cap) { return drop_query(drop, index, out, NULL, cap); }
-u32 WIN(DragQueryFileA, 0) DragQueryFileA(void *drop, u32 index, char *out, u32 cap) {
+u32 WIN(DragQueryFileW, 16) DragQueryFileW(void *drop, u32 index, u16 *out, u32 cap) { return drop_query(drop, index, out, NULL, cap); }
+u32 WIN(DragQueryFileA, 16) DragQueryFileA(void *drop, u32 index, char *out, u32 cap) {
     char none;
     return drop_query(drop, index, NULL, out ? out : &none, out ? cap : 0);
 }
-int WIN(DragQueryPoint, 0) DragQueryPoint(void *drop, int *point) {
+int WIN(DragQueryPoint, 8) DragQueryPoint(void *drop, int *point) {
     const DropFiles *d = GlobalLock(drop);
     int inside = 0;
     if (d && point) {
@@ -65,4 +70,4 @@ int WIN(DragQueryPoint, 0) DragQueryPoint(void *drop, int *point) {
     if (d) GlobalUnlock(drop);
     return inside;
 }
-void WIN(DragFinish, 0) DragFinish(void *drop) { GlobalFree(drop); }
+void WIN(DragFinish, 4) DragFinish(void *drop) { GlobalFree(drop); }

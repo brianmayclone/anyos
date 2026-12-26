@@ -763,6 +763,7 @@ int API WSAStringToAddressW(const Unit *text, int family, const void *protocol, 
     *size = need;
     return 0;
 }
+#endif
 
 const char *API inet_ntop(int family, const uint8_t *addr, char *out, size_t cap) {
     Unit text[46];
@@ -775,7 +776,6 @@ const char *API inet_ntop(int family, const uint8_t *addr, char *out, size_t cap
     }
     return NULL;
 }
-#endif
 
 int API getaddrinfo(const char *node, const char *service, const struct Info *hints,
                     struct Info **result) {
@@ -941,6 +941,30 @@ int API gethostname(char *out, int cap) {
 struct HostEntry *API gethostbyaddr(const char *address, int length, int type) {
     (void)address; (void)length; (void)type;
     return SetLastError(WSAHOST_NOT_FOUND), NULL;
+}
+int API getnameinfo(const uint8_t *addr, int size, char *host, unsigned hosts, char *service, unsigned services, int flags) {
+    int family = size >= 16 && addr ? addr[0] | addr[1] << 8 : 0;
+    if (family != 2 && (family != INET6 || size < 28)) return SetLastError(10047), 10047; // WSAEAFNOSUPPORT
+    // Without reverse lookups the name is the number, unless a name is a must.
+    if (flags & 4) return SetLastError(WSAHOST_NOT_FOUND), WSAHOST_NOT_FOUND;
+    if (host && hosts && !inet_ntop(family, addr + (family == 2 ? 4 : 8), host, hosts)) return GetLastError();
+    if (service && services) {
+        char digits[6];
+        unsigned port = addr[2] << 8 | addr[3], n = 0;
+        do digits[n++] = (char)('0' + port % 10); while (port /= 10);
+        if (n >= services) return SetLastError(122), 122;
+        while (n) *service++ = digits[--n];
+        *service = 0;
+    }
+    return 0;
+}
+// Overlapped calls are refused here, so there is nothing to wait for.
+int API WSAGetOverlappedResult(Socket h, unsigned *ov, unsigned *bytes, int wait, unsigned *flags) {
+    (void)h; (void)wait;
+    if (!ov || !bytes || !flags) return SetLastError(WSAEFAULT), 0;
+    if (ov[0]) return SetLastError(ov[0] == 0x103 ? 996 : 10022), 0;
+    *bytes = ov[1], *flags = 0;
+    return 1;
 }
 void *API getservbyname(const char *name, const char *protocol) {
     (void)name; (void)protocol;

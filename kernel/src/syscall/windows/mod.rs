@@ -1802,6 +1802,7 @@ fn query_free_memory(proc_pd: u64, page: u64, out: u64, len: u64) -> u64 {
     info[..8].copy_from_slice(&page.to_le_bytes());
     info[24..32].copy_from_slice(&(end - page).to_le_bytes());
     info[32..36].copy_from_slice(&0x10000u32.to_le_bytes()); // MEM_FREE
+    info[36..40].copy_from_slice(&1u32.to_le_bytes()); // PAGE_NOACCESS, as Windows reports it
     if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 }
 }
 

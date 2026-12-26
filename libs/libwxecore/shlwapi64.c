@@ -330,7 +330,7 @@ u32 WIN(SHCreateThreadRef, 0) SHCreateThreadRef(int32_t *count, void **out) {
     *count = 1;
     return 0;
 }
-#include "shell_drop64.h"
+#include "shell_drop.h"
 
 // ---- Exports without a public name: ordinals 14 and 172
 int GetUserDefaultLocaleName(u16 *, int);
