@@ -1047,6 +1047,7 @@ pub fn wire_git_panel() {
     panel.btn_commits.on_click(|_| crate::ui::commits_window::show(""));
     panel.timeline_tree.on_enter(|_| show_commit());
     panel.timeline_tree.on_double_click(|_| show_commit());
+    panel.btn_abort.on_click(|_| crate::logic::joins::ask_to_abort());
     panel.btn_more.on_click(|_| source_control::more());
     panel.btn_compare.on_click(|_| source_control::compare());
     panel.btn_stage.on_click(|_| source_control::stage());
@@ -1114,6 +1115,7 @@ pub fn ask_for_author(op: git::GitOp) {
         git::GitOp::Pull => pull,
         git::GitOp::Amend => crate::logic::source_control::amend,
         git::GitOp::SetAside => crate::logic::source_control::set_aside_now,
+        git::GitOp::Join => crate::logic::joins::again,
         _ => commit,
     };
     let s = app();

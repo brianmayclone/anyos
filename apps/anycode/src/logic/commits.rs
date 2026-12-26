@@ -16,6 +16,8 @@ pub struct Commit {
     pub id: String,
     /// The first one, empty for the first commit of all.
     pub parent: String,
+    /// Whether it joins two branches.
+    pub joins: bool,
     pub seconds: u64,
     pub author: String,
     /// Branches and tags that stand here.
@@ -42,10 +44,12 @@ pub fn parse(output: &str) -> Vec<Commit> {
         let mut parts = line.splitn(6, '\x1f');
         let mut next = || parts.next();
         let id = next().filter(|id| is_id(id))?;
-        let parent = next()?.split(' ').next().unwrap_or("");
+        let parents = next()?;
+        let parent = parents.split(' ').next().unwrap_or("");
         Some(Commit {
             id: id.into(),
             parent: parent.into(),
+            joins: parents.contains(' '),
             seconds: next()?.parse().unwrap_or(0),
             author: next()?.into(),
             names: names(next()?),
@@ -129,6 +133,7 @@ mod tests {
         assert_eq!((list[0].short(), list[0].parent.as_str(), list[0].seconds), ("aaaaaaaa", "bbbbbbbb1", 1700000000));
         assert_eq!((list[0].names.as_str(), list[0].message.as_str()), ("main, v1, origin/main", "Join: a\x1fb"));
         assert_eq!((list[1].parent.as_str(), list[1].names.as_str()), ("", ""));
+        assert_eq!((list[0].joins, list[1].joins), (true, false));
         assert!(differences(&list[1], &With::Before).contains(NOTHING));
         assert!(differences(&list[0], &With::Before).contains(" bbbbbbbb1 aaaaaaaa1 "));
         assert!(differences(&list[0], &With::Now).ends_with(" aaaaaaaa1 --"));

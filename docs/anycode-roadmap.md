@@ -128,6 +128,7 @@ was not operated for this list.
 | Git | Who changed a line | works | stands above the text for the line of the cursor, a click opens the commit. Lines that were written since have none. Not for files with a space in their path, and only for projects in LXE. Tested in a VM |
 | Git | Changing the last commit, setting changes aside | works | a commit that is already published stays as it is. Set aside includes new files. Bringing changes back that conflict is unchecked. Only for projects in LXE. Tested in a VM |
 | Git | Merge conflicts | works | a pull opens the first conflict. A bar above the editor keeps mine, theirs or both, then marks the file as resolved. A window shows both versions side by side with the result below them. The common older version is not shown |
+| Git | Merge a branch, apply or revert a commit | works | the menu of the Git view merges a branch. The list of commits applies one to the current branch, reverts it, also a merge, or starts a branch from it. While something waits for the user, the Git view says so and offers the state before. Staged changes alone can be set aside. Tested in a VM with own repositories. Not there: staging single lines, rebasing, tags |
 
 ## Stages
 

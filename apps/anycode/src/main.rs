@@ -318,6 +318,7 @@ fn build_and_run(
             git_pulled: false,
             git_switch: String::new(),
             git_argument: String::new(),
+            git_join: String::new(),
             line_history: Default::default(),
             line_changes: Default::default(),
             rescue: Default::default(),
@@ -744,6 +745,7 @@ fn finish_git(code: u32, output: String) {
                 logic::line_history::forget();
                 logic::line_changes::forget();
             }
+            s.git_state.waiting = git::waiting(&s.git_state.root);
             s.activity_bar.set_git_change_count(s.git_state.changed_files.len());
             logic::source_control::reload_changed_files();
             logic::source_control::show_conflicts();
@@ -775,6 +777,18 @@ fn finish_git(code: u32, output: String) {
         git::GitOp::Commits => ui::commits_window::commits_arrived(&output, failed),
         git::GitOp::Differences => ui::commits_window::differences_arrived(&output, failed),
         git::GitOp::Branches => logic::source_control::choose_branch(&output, failed),
+        git::GitOp::BranchesToMerge => logic::joins::listed(&output, failed),
+        git::GitOp::Join => {
+            if failed && git::author_missing(&output) {
+                ui::events::ask_for_author(op);
+            } else {
+                logic::joins::ended(&output, failed);
+            }
+            if let Some(root) = s.current_project.as_ref().map(|p| p.root.clone()) {
+                logic::commands::find_repository(&root);
+            }
+            ui::commits_window::refresh();
+        }
         git::GitOp::LastText => logic::line_changes::arrived(&output, failed),
         git::GitOp::Blame => logic::line_history::arrived(&output, failed),
         git::GitOp::Show => logic::line_history::commit_arrived(&output, failed),

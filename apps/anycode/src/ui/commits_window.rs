@@ -9,7 +9,8 @@ use super::pick_dialog::{self, Row};
 use crate::app;
 use crate::logic::commits::{self, Commit, With};
 use crate::logic::git::{self, ChangedFile, GitOp};
-use crate::logic::source_control;
+use crate::logic::join::Join;
+use crate::logic::{joins, source_control};
 
 const WIDTH: u32 = 860;
 const HEIGHT: u32 = 580;
@@ -23,6 +24,7 @@ struct Window {
     grid: ui::DataGrid,
     about: ui::Label,
     with_button: ui::Button,
+    more_button: ui::PlainButton,
     show_button: ui::Button,
     tree: ui::TreeView,
     commits: Vec<Commit>,
@@ -31,6 +33,8 @@ struct Window {
     /// Chosen as soon as the commits are there.
     wanted: String,
     with: With,
+    /// Shown in place of what is compared.
+    message: String,
     /// The commit whose files are asked for or shown, and against what.
     asked: Option<(String, With)>,
     files: Vec<ChangedFile>,
@@ -48,15 +52,11 @@ pub fn show(commit: &str) {
     if !git::handles_files(root) {
         return app().status.set_analysis_status(t("Open a project with a repository in the Linux environment"));
     }
-    if this().is_some_and(|w| w.root != *root) {
-        close();
-    }
-    if this().is_none() {
-        open(root.clone());
-    }
+    // A new window is in front of the others.
+    close();
+    open(root.clone());
     let Some(w) = this() else { return };
     w.wanted = commit.into();
-    ui::Control::from_id(w.id).focus();
     w.search.focus();
     crate::when_git_is_free(|| {
         crate::run_git(GitOp::Commits, commits::LIST);
@@ -98,6 +98,13 @@ fn open(root: String) {
     let show_button = button(t("Show Changes"), 160, 14);
     show_button.set_color(tc.accent);
     let with_button = button(t("Compare With..."), 170, 8);
+    let more_button = ui::PlainButton::new("");
+    more_button.set_dock(ui::DOCK_RIGHT);
+    more_button.set_size(30, 30);
+    more_button.set_margin(0, 8, 8, 8);
+    more_button.set_system_icon("dots", ui::IconType::Outline, tc.text, 17);
+    more_button.set_tooltip(t("More"));
+    about_bar.add(&more_button);
     let about = ui::Label::new("");
     about.set_dock(ui::DOCK_FILL);
     about.set_margin(14, 15, 8, 0);
@@ -121,13 +128,22 @@ fn open(root: String) {
     grid.set_row_height(28);
     grid.set_empty_text(t("Loading..."));
     win.add(&grid);
+    let menu = ui::ContextMenu::new(&[t(ACTIONS[0]), t(ACTIONS[1]), "-", t(ACTIONS[2]), t(ACTIONS[3])].join("|"));
+    win.add(&menu);
+    menu.on_item_click(|e| act(if e.index > 2 { e.index as usize - 1 } else { e.index as usize }));
+    grid.set_context_menu(&menu);
 
     search.on_text_changed(|_| {
         if let Some(w) = this() {
             w.fill();
         }
     });
-    grid.on_selection_changed(|_| ask());
+    grid.on_selection_changed(|_| {
+        if let Some(w) = this() {
+            w.message.clear();
+        }
+        ask();
+    });
     tree.on_selection_changed(|_| {
         if let Some(w) = this() {
             w.show_actions();
@@ -137,6 +153,7 @@ fn open(root: String) {
     tree.on_double_click(|_| compare());
     show_button.on_click(|_| compare());
     with_button.on_click(|_| choose_other());
+    more_button.on_click(|_| more());
     win.on_key_down(|e| {
         if e.keycode == ui::KEY_ESCAPE {
             close();
@@ -150,12 +167,14 @@ fn open(root: String) {
         grid,
         about,
         with_button,
+        more_button,
         show_button,
         tree,
         commits: Vec::new(),
         rows: Vec::new(),
         wanted: String::new(),
         with: With::Before,
+        message: String::new(),
         asked: None,
         files: Vec::new(),
     };
@@ -163,7 +182,51 @@ fn open(root: String) {
     unsafe { WINDOW = Some(window) };
 }
 
-fn close() {
+/// Shows a message until another commit is chosen.
+pub fn say(text: &str) {
+    if let Some(w) = this() {
+        w.message = text.into();
+        w.show_actions();
+    }
+}
+
+/// Asks for the commits again after one was added.
+pub fn refresh() {
+    if this().is_some_and(|w| w.root == app().git_state.root) {
+        crate::when_git_is_free(|| {
+            crate::run_git(GitOp::Commits, commits::LIST);
+        });
+    }
+}
+
+/// What can be done with the chosen commit.
+const ACTIONS: [&str; 4] = ["Apply to This Branch", "Revert Commit", "New Branch From Here...", "Copy ID"];
+
+fn act(action: usize) {
+    let Some(w) = this().filter(|w| w.root == app().git_state.root) else { return };
+    let Some(commit) = w.chosen() else { return };
+    match action {
+        0 => joins::begin(Join::Apply, &commit.id, commit.joins),
+        1 => joins::begin(Join::Revert, &commit.id, commit.joins),
+        2 => joins::branch_from(&commit.id),
+        _ => {
+            ui::clipboard_set(&commit.id);
+        }
+    }
+}
+
+fn more() {
+    let Some(w) = this() else { return };
+    let rows = ACTIONS.iter().map(|a| Row { label: t(a).into(), detail: String::new(), picked: false }).collect();
+    let title = w.chosen().map_or("", |c| &c.message);
+    pick_dialog::show_over(&ui::Window::from_id(w.id), title, rows, false, |chosen| {
+        if let Some(action) = chosen.and_then(|c| c.first().copied()) {
+            act(action);
+        }
+    });
+}
+
+pub fn close() {
     if let Some(w) = unsafe { (*core::ptr::addr_of_mut!(WINDOW)).take() } {
         ui::Window::from_id(w.id).destroy();
     }
@@ -301,6 +364,7 @@ impl Window {
     fn show_actions(&self) {
         let chosen = self.chosen();
         self.with_button.set_enabled(chosen.is_some());
+        self.more_button.set_enabled(chosen.is_some());
         self.show_button.set_enabled(self.files.get(self.tree.selected() as usize).is_some());
         let with = match &self.with {
             With::Before => t("Compared with the commit before").into(),
@@ -308,6 +372,9 @@ impl Window {
             With::Other(id) => tf("Compared with {}", &[&commits::short(id)]),
         };
         let count = if self.files.is_empty() { String::new() } else { format!(" ({})", self.files.len()) };
+        if !self.message.is_empty() {
+            return self.about.set_text(&self.message);
+        }
         self.about.set_text(&if chosen.is_some() { format!("{with}{count}") } else { String::new() });
     }
 }

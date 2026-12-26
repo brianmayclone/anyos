@@ -2,6 +2,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::join::Join;
 use super::workspace;
 use crate::util::path;
 
@@ -45,6 +46,7 @@ pub struct GitState {
     pub timeline: Vec<GitTimelineEntry>,
     /// Why the last command failed, in the words of Git.
     pub error: String,
+    pub waiting: Option<Join>,
 }
 
 impl GitState {
@@ -56,6 +58,7 @@ impl GitState {
             changed_files: Vec::new(),
             timeline: Vec::new(),
             error: String::new(),
+            waiting: None,
         }
     }
 
@@ -85,6 +88,10 @@ pub enum GitOp {
     Pull,
     /// Lists the branches for a choice.
     Branches,
+    /// The same, to merge one.
+    BranchesToMerge,
+    /// Merges, applies or reverts, or gives up one of them.
+    Join,
     /// Goes to another branch.
     Switch,
     /// A file as it is in the last commit.
@@ -210,9 +217,10 @@ fn note(root: &str, name: &str, data: &[u8]) -> Option<String> {
     workspace::relative(&file, workspace::LINUX).filter(|f| !f.contains(' ')).map(String::from)
 }
 
-/// A merge has begun and waits for its commit.
-pub fn is_merging(root: &str) -> bool {
-    folder(root).is_some_and(|git| path::exists(&path::join(&git, "MERGE_HEAD")))
+/// What has begun and waits for its commit.
+pub fn waiting(root: &str) -> Option<Join> {
+    let git = folder(root)?;
+    Join::ALL.into_iter().find(|join| path::exists(&path::join(&git, join.file())))
 }
 
 /// Whether there is a Git for a project in this folder.

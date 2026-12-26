@@ -94,6 +94,8 @@ mod text_pattern;
 pub mod text_find;
 pub mod solution;
 pub mod line_changes;
+pub mod join;
+pub mod joins;
 pub mod line_diff;
 pub mod line_history;
 pub mod rescue;

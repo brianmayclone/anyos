@@ -12,6 +12,10 @@ pub struct GitPanel {
     pub panel: ui::View,
     pub branch_label: ui::Label,
     repo_bar: ui::View,
+    /// While a merge or the like waits for the user.
+    waiting_bar: ui::View,
+    waiting_label: ui::Label,
+    pub btn_abort: ui::PlainButton,
     btn_bar: ui::FlowPanel,
     init_bar: ui::FlowPanel,
     pub changes_label: ui::Label,
@@ -76,6 +80,23 @@ impl GitPanel {
         branch_label.set_text_color(tc.text);
         branch_label.set_margin(8, 7, 4, 0);
         repo_bar.add(&branch_label);
+
+        let waiting_bar = ui::View::new();
+        waiting_bar.set_dock(ui::DOCK_TOP);
+        waiting_bar.set_size(200, 30);
+        waiting_bar.set_color(tc.sidebar_bg);
+        waiting_bar.set_visible(false);
+        panel.add(&waiting_bar);
+        let btn_abort = icon_button("x", tc.text, t("Go Back to the State Before..."));
+        btn_abort.set_dock(ui::DOCK_RIGHT);
+        btn_abort.set_margin(0, 3, 4, 3);
+        waiting_bar.add(&btn_abort);
+        let waiting_label = ui::Label::new("");
+        waiting_label.set_dock(ui::DOCK_FILL);
+        waiting_label.set_font_size(12);
+        waiting_label.set_text_color(tc.text_secondary);
+        waiting_label.set_margin(8, 7, 4, 0);
+        waiting_bar.add(&waiting_label);
 
         // Commit message field
         let commit_field = ui::TextField::new();
@@ -196,6 +217,9 @@ impl GitPanel {
             panel,
             branch_label,
             repo_bar,
+            waiting_bar,
+            waiting_label,
+            btn_abort,
             btn_bar,
             init_bar,
             changes_label,
@@ -238,6 +262,8 @@ impl GitPanel {
 
         self.branch_label.set_text(if state.branch.is_empty() { t("No branch") } else { &state.branch });
         self.show_controls(true, false);
+        self.waiting_bar.set_visible(state.waiting.is_some());
+        self.waiting_label.set_text(state.waiting.map_or("", |join| t(join.text())));
 
         // Rebuild tree
         self.tree.clear();
@@ -353,6 +379,7 @@ impl GitPanel {
         self.btn_install.set_visible(!installed);
         self.init_bar.set_size(200, if create { 58 } else { 30 });
         if !repository {
+            self.waiting_bar.set_visible(false);
             for button in [&self.btn_compare, &self.btn_stage, &self.btn_discard] {
                 button.set_visible(false);
             }

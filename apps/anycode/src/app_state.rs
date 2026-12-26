@@ -83,6 +83,8 @@ pub struct AppState {
     pub git_switch: anyos_std::String,
     /// What the next Git command is about.
     pub git_argument: anyos_std::String,
+    /// Merges, applies or reverts, see `logic::joins`.
+    pub git_join: anyos_std::String,
     pub line_history: crate::logic::line_history::Known,
     pub line_changes: crate::logic::line_changes::LineChanges,
     pub rescue: crate::logic::rescue::Rescue,

@@ -214,7 +214,7 @@ pub fn choose_branch(output: &str, bad: bool) {
     let rows = core::iter::once(new).chain(rows).collect();
     crate::ui::pick_dialog::show(t("Branches"), rows, false, move |chosen| {
         match chosen.and_then(|c| c.first().copied()) {
-            Some(0) => new_branch(),
+            Some(0) => new_branch(None),
             Some(row) => {
                 if let Some(branch) = list.get(row - 1).filter(|b| !b.current) {
                     switch(branches::command(branch));
@@ -225,15 +225,18 @@ pub fn choose_branch(output: &str, bad: bool) {
     });
 }
 
-fn new_branch() {
+/// Asks for the name. The branch starts at this commit, else at the current
+/// one.
+pub fn new_branch(from: Option<String>) {
+    let start = from.as_deref().map_or(app().git_state.branch.as_str(), super::commits::short);
     let text = crate::ui::input_dialog::Text {
         title: t("New Branch"),
-        label: &tf("Name. It starts from {}.", &[&app().git_state.branch]),
+        label: &tf("Name. It starts from {}.", &[&start]),
         value: "",
         accept: t("Create"),
     };
-    crate::ui::input_dialog::show(text, |typed| match branches::name(typed) {
-        Some(name) => switch(format!("switch -c {name}")),
+    crate::ui::input_dialog::show(text, move |typed| match branches::name(typed) {
+        Some(name) => switch(format!("switch -c {name} {}", from.as_deref().unwrap_or("")).trim_end().into()),
         None => app().status.set_analysis_status(t("Git does not take this name for a branch")),
     });
 }
@@ -273,14 +276,19 @@ pub fn more() {
     }
     let mut actions: Vec<(&str, fn())> = Vec::from([
         ("Commits...", (|| crate::ui::commits_window::show("")) as fn()),
+        ("Merge Branch...", super::joins::choose),
         ("Change Last Commit...", ask_last_commit),
         ("Set Changes Aside", set_aside),
+        ("Set Staged Changes Aside", set_staged_aside),
         ("Bring Changes Back...", ask_aside),
         ("Worktrees...", super::worktrees::choose),
         ("Remove Worktree...", super::worktrees::choose_to_remove),
     ]);
     if super::worktrees::has_submodules() {
         actions.push(("Load Submodules", super::worktrees::load_submodules));
+    }
+    if app().git_state.staged_count() == 0 {
+        actions.retain(|a| a.0 != "Set Staged Changes Aside");
     }
     let rows = actions.iter().map(|a| Row { label: t(a.0).into(), detail: String::new(), picked: false }).collect();
     crate::ui::pick_dialog::show(t("Git"), rows, false, move |chosen| {
@@ -336,13 +344,23 @@ pub fn amend() {
 
 /// Puts all changes away. The files are as in the last commit then.
 pub fn set_aside() {
+    put_aside("stash push --include-untracked");
+}
+
+/// Only what is staged. The other changes stay.
+fn set_staged_aside() {
+    put_aside("stash push --staged");
+}
+
+fn put_aside(command: &str) {
     if commands::save_project_files() {
+        app().git_argument = command.into();
         crate::when_git_is_free(set_aside_now);
     }
 }
 
 pub fn set_aside_now() {
-    if !crate::run_git(GitOp::SetAside, "stash push --include-untracked") {
+    if !crate::run_git(GitOp::SetAside, &app().git_argument) {
         failed();
     }
 }
@@ -506,5 +524,5 @@ pub fn open_conflict() {
 }
 
 pub fn merging() -> bool {
-    git::is_merging(&app().git_state.root)
+    git::waiting(&app().git_state.root).is_some()
 }
