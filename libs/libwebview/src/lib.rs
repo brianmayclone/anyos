@@ -678,7 +678,7 @@ pub struct WebView {
     input_time: Option<u32>,
     dom_val: Option<dom::Dom>,
     /// Browser default stylesheet — parsed once in `new()`, reused on every relayout.
-    default_sheet: css::Stylesheet,
+    default_sheet: &'static css::Stylesheet,
     /// Pre-parsed external stylesheets — parsed once in `add_stylesheet()` and cached.
     /// Eliminates the need to re-parse up to several hundred KB of CSS on every image load.
     external_sheets: Vec<Arc<css::Stylesheet>>,
@@ -1176,7 +1176,7 @@ impl WebView {
     // last_stylesheet_font_faces. Only the cascade needs document order.
     fn ordered_sheets(&self, vw: i32, vh: i32) -> Vec<&css::Stylesheet> {
         let mut sheets = Vec::with_capacity(1 + self.external_sheets.len() + self.inline_sheets.len());
-        sheets.push(&self.default_sheet);
+        sheets.push(self.default_sheet);
         sheets.extend(self.external_sheets.iter().map(|sheet| &**sheet).filter(|sheet| {
             let link = sheet.source_order.first();
             self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches(vw, vh))
@@ -7049,7 +7049,7 @@ impl WebView {
 
         // ── Stylesheet pipeline — parse once, reuse on every relayout ────────────
         //
-        // `self.default_sheet` is parsed once in `WebView::new()`.
+        // `self.default_sheet` is parsed once in `default_stylesheet()`.
         // `self.external_sheets` are parsed once each in `add_stylesheet()`.
         // Only inline `<style>` blocks are re-parsed here because they live in the
         // mutable DOM and may be altered by JS mutations; they are typically tiny.
@@ -9271,7 +9271,31 @@ mod tests {
     }
 }
 
-fn default_stylesheet() -> css::Stylesheet {
+/// One sheet for all pages, frames and measuring copies. Sheets count as equal
+/// by their address, so a copy with its own would have to style everything again.
+fn default_stylesheet() -> &'static css::Stylesheet {
+    use core::sync::atomic::{AtomicPtr, Ordering};
+    fn shareable<T: Sync>(value: &'static T) -> &'static T {
+        value
+    }
+    static SHEET: AtomicPtr<css::Stylesheet> = AtomicPtr::new(core::ptr::null_mut());
+    let mut sheet = SHEET.load(Ordering::Acquire);
+    if sheet.is_null() {
+        let own = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(parse_default_stylesheet()));
+        sheet = match SHEET.compare_exchange(core::ptr::null_mut(), own, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => own,
+            Err(first) => {
+                // Another thread was faster. Nobody has seen this one.
+                drop(unsafe { alloc::boxed::Box::from_raw(own) });
+                first
+            }
+        };
+    }
+    // Never freed and never changed from here on.
+    shareable(unsafe { &*sheet })
+}
+
+fn parse_default_stylesheet() -> css::Stylesheet {
     let mut sheet = css::parse_stylesheet(DEFAULT_CSS);
     sheet.user_agent = true;
     const UA_LAYER: &str = "__anyos_ua_default";
