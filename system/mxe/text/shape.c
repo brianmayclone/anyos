@@ -150,7 +150,47 @@ static bool apply(S *s, uint32_t lookup, size_t i, size_t *end) {
 
 // ---- which rules to use
 
+// What a font keeps for shaping. It is made once and does not change, except
+// that plans are added at the front.
 typedef struct { uint32_t lookup, value, mask; } Use;
+typedef struct Plan { struct Plan *next; bool pos, kern; uint32_t script; size_t extras, used; Feature *extra; Use *use; } Plan;
+// The glyphs that a rule can begin with, as three sets of 64 groups. A glyph
+// whose group is missing in one of them is not among them.
+typedef struct { uint64_t v[3]; } Sieve;
+typedef struct { Sieve *sieves[2]; size_t n[2]; Plan *_Atomic plans; _Atomic int count; } Kept;
+static const int shifts[3] = {0, 4, 9};
+#define MOST_PLANS 64
+
+static void sieve_add(Sieve *f, uint32_t from, uint32_t to) {
+  for (int i = 0; i < 3 && from <= to; i++) { uint32_t a = from >> shifts[i], b = to >> shifts[i]; if (b - a >= 63) f->v[i] = ~0ull; else for (; a <= b; a++) f->v[i] |= 1ull << (a & 63); }
+}
+static inline bool sieve_has(const Sieve *f, uint32_t g) { return f->v[0] >> (g & 63) & f->v[1] >> (g >> 4 & 63) & f->v[2] >> (g >> 9 & 63) & 1; }
+static inline bool sieve_meets(const Sieve *a, const Sieve *b) { return a->v[0] & b->v[0] && a->v[1] & b->v[1] && a->v[2] & b->v[2]; }
+static Sieve sieve_of(const Glyphs *b) { Sieve f = {0}; for (size_t i = 0; i < b->n; i++) { uint32_t g = b->v[i].g; f.v[0] |= 1ull << (g & 63); f.v[1] |= 1ull << (g >> 4 & 63); f.v[2] |= 1ull << (g >> 9 & 63); } return f; }
+static void sieve_cover(Sieve *f, T t, size_t at) { // see `coverage`
+  uint32_t k = u16(t, at), n = u16(t, at + 2); if (k == 1) for (uint32_t i = 0; i < n; i++) { uint32_t g = u16(t, at + 4 + 2 * i); sieve_add(f, g, g); }
+  if (k == 2) for (uint32_t i = 0; i < n; i++) sieve_add(f, u16(t, at + 4 + 6 * i), u16(t, at + 6 + 6 * i));
+}
+// See `apply`, `substitute`, `place` and `context`: where they look for the first glyph.
+static Sieve *sieves(T t, bool pos, size_t *n) {
+  size_t list = u16(t, 8); *n = u16(t, list); Sieve *all = calloc(*n + 1, sizeof *all); if (!all) { *n = 0; return NULL; } long budget = 1 << 20;
+  for (size_t l = 0; l < *n; l++) {
+    size_t o = list + u16(t, list + 2 + 2 * l); uint32_t type = u16(t, o), subs = u16(t, o + 4);
+    for (uint32_t k = 0; k < subs; k++) {
+      if (--budget < 0) { memset(all[l].v, 0xFF, sizeof all[l].v); break; } // no sensible font
+      size_t st = o + u16(t, o + 6 + 2 * k); uint32_t y = type; if (y == (pos ? 9 : 7)) { y = u16(t, st + 2); st += u32(t, st + 4); if (st >= t.n) continue; }
+      size_t at = st + 2; bool chained = y == (pos ? 8 : 6); if ((chained || y == (pos ? 7 : 5)) && u16(t, st) == 3) at = chained ? st + 6 + 2 * (size_t)u16(t, st + 2) : st + 6;
+      size_t cover = st + u16(t, at); budget -= u16(t, cover + 2); sieve_cover(&all[l], t, cover);
+    }
+  }
+  return all;
+}
+static void kept_free(void *p) { Kept *k = p; free(k->sieves[0]); free(k->sieves[1]); for (Plan *q = k->plans, *next; q; q = next) { next = q->next; free(q->extra); free(q->use); free(q); } free(k); }
+static Kept *kept(CGFontRef f) {
+  Kept *k = __atomic_load_n(&f->shaping, __ATOMIC_ACQUIRE); if (k) return k; if (!(k = calloc(1, sizeof *k))) return NULL;
+  for (int pos = 0; pos < 2; pos++) k->sieves[pos] = sieves(font_table(f, pos ? FTAG('G','P','O','S') : FTAG('G','S','U','B')), pos, &k->n[pos]);
+  __atomic_store_n(&f->shaping_free, kept_free, __ATOMIC_RELAXED); void *none = NULL; if (__atomic_compare_exchange_n(&f->shaping, &none, k, false, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) return k; kept_free(k); return none;
+}
 static int by_lookup(const void *a, const void *b) { uint32_t x = ((const Use *)a)->lookup, y = ((const Use *)b)->lookup; return x < y ? -1 : x > y; }
 static uint32_t wanted(uint32_t tag, const Feature *extra, size_t n, uint32_t *mask) {
   *mask = ANY; uint32_t v = 0; switch (tag) {
@@ -162,20 +202,35 @@ static uint32_t wanted(uint32_t tag, const Feature *extra, size_t n, uint32_t *m
 static size_t script_table(T t, uint32_t script) {
   size_t list = u16(t, 4), dflt = 0, latin = 0; if (!list) return 0; for (uint32_t i = 0, n = u16(t, list); i < n; i++) { size_t r = list + 2 + 6 * i, at = list + u16(t, r + 4); uint32_t g = u32(t, r); if (g == script) return at; if (g == FTAG('D','F','L','T')) dflt = at; if (g == FTAG('l','a','t','n')) latin = at; } return dflt ? dflt : latin;
 }
-// Returns whether the table has rules for the feature `kern`.
-static bool run_table(CGFontRef f, S *s, uint32_t tag, uint32_t script, const Feature *extra, size_t extras) {
-  s->t = font_table(f, tag); T t = s->t; bool kern = false; if (!t.n) return false; size_t sc = script_table(t, script), features = u16(t, 6), lang = sc && u16(t, sc) ? sc + u16(t, sc) : 0; if (!lang || !features) return false;
-  uint32_t n = u16(t, lang + 4), total = u16(t, features), need = u16(t, lang + 2); Use *use = NULL; size_t used = 0, room = 0;
+// The rules for a script and the wanted features, in the order of the font. A
+// rule that several features name is there once.
+static void plan(Plan *p, T t) {
+  size_t sc = script_table(t, p->script), features = u16(t, 6), lang = sc && u16(t, sc) ? sc + u16(t, sc) : 0; if (!lang || !features) return;
+  uint32_t n = u16(t, lang + 4), total = u16(t, features), need = u16(t, lang + 2); Use *use = NULL; size_t used = 0, room = 0, k = 0;
   for (uint32_t i = 0; i <= n; i++) {
-    uint32_t k = i < n ? u16(t, lang + 6 + 2 * i) : need, mask, v; if (k >= total) continue; size_t r = features + 2 + 6 * (size_t)k, o = features + u16(t, r + 4); uint32_t name = u32(t, r); v = wanted(name, extra, extras, &mask); if (i == n && !v) { v = 1; mask = ANY; } if (name == FTAG('k','e','r','n')) kern = true; if (!v) continue;
+    uint32_t f = i < n ? u16(t, lang + 6 + 2 * i) : need, mask, v; if (f >= total) continue; size_t r = features + 2 + 6 * (size_t)f, o = features + u16(t, r + 4); uint32_t name = u32(t, r); v = wanted(name, p->extra, p->extras, &mask); if (i == n && !v) { v = 1; mask = ANY; } if (name == FTAG('k','e','r','n')) p->kern = true; if (!v) continue;
     for (uint32_t j = 0, m = u16(t, o + 2); j < m && used < 4096; j++) { if (used == room) use = realloc(use, (room = room * 2 + 32) * sizeof *use); use[used++] = (Use){u16(t, o + 4 + 2 * j), v, mask}; }
   }
   if (used) qsort(use, used, sizeof *use, by_lookup);
-  for (size_t i = 0; i < used; i++) {
-    uint32_t mask = use[i].mask; while (i + 1 < used && use[i + 1].lookup == use[i].lookup) mask |= use[++i].mask; s->value = use[i].value;
-    for (size_t k = 0; k < s->b->n && s->budget > 0;) { size_t end; if ((s->b->v[k].mask | ANY) & mask && apply(s, use[i].lookup, k, &end)) k = end > k || s->b->n == 0 ? end : k; else k++; s->budget--; }
+  for (size_t i = 0; i < used; i++) { Use u = use[i]; while (i + 1 < used && use[i + 1].lookup == u.lookup) u.mask |= use[++i].mask; u.value = use[i].value; use[k++] = u; }
+  p->use = use; p->used = k;
+}
+// Returns whether the table has rules for the feature `kern`.
+static bool run_table(CGFontRef f, S *s, uint32_t tag, uint32_t script, const Feature *extra, size_t extras) {
+  s->t = font_table(f, tag); if (!s->t.n) return false; Kept *k = kept(f); Plan *p = k ? k->plans : NULL, once = {.pos = s->pos, .script = script, .extras = extras, .extra = (Feature *)extra};
+  while (p && !(p->pos == s->pos && p->script == script && p->extras == extras && (!extras || !memcmp(p->extra, extra, extras * sizeof *extra)))) p = p->next;
+  bool own = false; if (!p) {
+    plan(&once, s->t); p = &once; own = true; Plan *q;
+    // Two threads may add the same one, which does no harm.
+    if (k && k->count < MOST_PLANS && (q = malloc(sizeof *q))) { *q = once; q->extra = NULL; if (extras) { if ((q->extra = malloc(extras * sizeof *extra))) memcpy(q->extra, extra, extras * sizeof *extra); else { free(q); q = NULL; } } if (q) { k->count++; q->next = k->plans; while (!__c11_atomic_compare_exchange_weak(&k->plans, &q->next, q, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {} p = q; own = false; } }
   }
-  free(use); return kern;
+  const Sieve *all = k ? k->sieves[s->pos] : NULL; size_t known = k ? k->n[s->pos] : 0; Sieve text = sieve_of(s->b);
+  for (size_t i = 0; i < p->used; i++) {
+    const Use *u = p->use + i; const Sieve *can = all && u->lookup < known ? all + u->lookup : NULL; if (can && !sieve_meets(can, &text)) continue; uint32_t mask = u->mask; s->value = u->value; bool changed = false;
+    for (size_t k = 0; k < s->b->n && s->budget > 0;) { size_t end; if ((s->b->v[k].mask | ANY) & mask && (!can || sieve_has(can, s->b->v[k].g)) && apply(s, u->lookup, k, &end)) { k = end > k || s->b->n == 0 ? end : k; changed = true; } else k++; s->budget--; }
+    if (changed && !s->pos) text = sieve_of(s->b);
+  }
+  bool kern = p->kern; if (own) free(once.use); return kern;
 }
 static void old_kerning(CGFontRef f, Glyphs *b) {
   T t = font_table(f, FTAG('k','e','r','n')); if (!t.n || u16(t, 0)) return; size_t at = 4;

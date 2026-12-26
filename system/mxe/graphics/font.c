@@ -13,7 +13,7 @@ const uint8_t *_MXEFontTable(CGFontRef f, uint32_t tag, size_t *size) {
 }
 static uint32_t table(CGFontRef f, const char *tag, uint32_t *size) { size_t n; const uint8_t *p = _MXEFontTable(f, TAG(tag), &n); if (size) *size = (uint32_t)n; return p ? (uint32_t)(p - f->p) : 0; }
 
-static void font_free(CFTypeRef cf) { CGFontRef f = (CGFontRef)cf; if (f->paths) for (int i = 0; i < f->glyphs; i++) CGPathRelease(f->paths[i]); free(f->paths); letters_give(f->letters); free(f->cff.local); if (f->data) CFRelease(f->data); pthread_mutex_destroy(&f->lock); }
+static void font_free(CFTypeRef cf) { CGFontRef f = (CGFontRef)cf; if (f->paths) for (int i = 0; i < f->glyphs; i++) CGPathRelease(f->paths[i]); free(f->paths); letters_give(f->letters); if (f->shaping) f->shaping_free(f->shaping); free(f->cff.local); if (f->data) CFRelease(f->data); pthread_mutex_destroy(&f->lock); }
 CG_CLASS(CGFont, font_free, NULL, NULL)
 CG_COUNT(CGFont, CGFontRef)
 

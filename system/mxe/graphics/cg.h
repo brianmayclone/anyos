@@ -85,7 +85,7 @@ PRIVATE CGImageRef image_from_pixels(const void *data, size_t w, size_t h, size_
 struct CGDataConsumer { CFRuntimeBase base; void *info; CGDataConsumerCallbacks f; };
 
 // A font file. CoreText uses the functions below too, so they are exported.
-struct CGFont { CFRuntimeBase base; CFDataRef data; const uint8_t *p; size_t size, tables; uint32_t cmap; int glyphs, units, metrics, ascent, descent, leading, cap, x_height; bool long_loca; uint32_t glyf, glyf_size, loca, loca_size, hmtx, hmtx_size; struct { uint32_t at, size, chars, global, local_font; uint32_t *local; uint8_t *select; int fonts; } cff; CGPathRef *paths; struct Letters *letters; pthread_mutex_t lock; };
+struct CGFont { CFRuntimeBase base; CFDataRef data; const uint8_t *p; size_t size, tables; uint32_t cmap; int glyphs, units, metrics, ascent, descent, leading, cap, x_height; bool long_loca; uint32_t glyf, glyf_size, loca, loca_size, hmtx, hmtx_size; struct { uint32_t at, size, chars, global, local_font; uint32_t *local; uint8_t *select; int fonts; } cff; CGPathRef *paths; struct Letters *letters; void *shaping; void (*shaping_free)(void *); /* of CoreText */ pthread_mutex_t lock; };
 CF_EXPORT CGFontRef _MXEFontCreate(CFDataRef data, int index); // index: the font inside a collection
 CF_EXPORT CGGlyph _MXEFontGlyph(CGFontRef f, uint32_t c);
 CF_EXPORT int _MXEFontAdvance(CGFontRef f, CGGlyph g);
