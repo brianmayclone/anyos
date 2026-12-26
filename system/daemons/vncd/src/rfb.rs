@@ -1209,17 +1209,6 @@ pub fn run_session(sock: u32, cfg: &VncConfig, comp_chan: u32) {
     let mut last_clipboard_check: u32 = 0;
     const CLIPBOARD_POLL_MS: u32 = 500;
 
-    // Direct framebuffer access: after the first capture_screen call maps
-    // the GPU framebuffer at 0x30000000, we read directly from that mapped
-    // memory — no syscall, no 3 MB kernel→user copy per frame.
-    let mut fb_mapped = false;
-    let fb_pitch: usize = if screen_info[2] > 0 {
-        screen_info[2] as usize
-    } else {
-        sw * 4
-    };
-    let fb_contiguous = fb_pitch == sw * 4;
-
     loop {
         // ── Phase A: drain ALL queued client messages (non-blocking) ────────
         loop {
@@ -1376,51 +1365,17 @@ pub fn run_session(sock: u32, cfg: &VncConfig, comp_chan: u32) {
                 MIN_FRAME_MS
             };
             if now.wrapping_sub(last_frame_ms) >= interval {
-                // Get current framebuffer
-                // Always use screen_buf for safety; don't directly reference 0x30000000.
-                let cur = {
-                    if !fb_mapped {
-                        let mut info = [0u32; 3];
-                        let ok = sys::capture_screen(&mut screen_buf, &mut info);
-                        if !ok {
-                            break;
-                        }
-                        // If kernel returns 0x0 (e.g., due to buffer size mismatch),
-                        // just skip this frame and try again next iteration.
-                        if info[0] == 0 || info[1] == 0 {
-                            update_requested = false;
-                            process::sleep(MIN_FRAME_MS);
-                            continue;
-                        }
-                        fb_mapped = true;
-                    } else {
-                        // Refresh framebuffer from GPU memory into screen_buf
-                        if fb_contiguous {
-                            unsafe {
-                                let src = 0x3000_0000 as *const u32;
-                                core::ptr::copy_nonoverlapping(
-                                    src,
-                                    screen_buf.as_mut_ptr(),
-                                    sw * sh,
-                                );
-                            }
-                        } else {
-                            unsafe {
-                                let src = 0x3000_0000 as *const u8;
-                                for y in 0..sh {
-                                    let src_row = src.add(y * fb_pitch);
-                                    let dst_off = y * sw;
-                                    core::ptr::copy_nonoverlapping(
-                                        src_row as *const u32,
-                                        screen_buf[dst_off..].as_mut_ptr(),
-                                        sw,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    &screen_buf as &[u32]
-                };
+                let mut info = [0u32; 3];
+                if !sys::capture_screen(&mut screen_buf, &mut info) {
+                    break;
+                }
+                // Without a mode there is no picture yet.
+                if info[0] == 0 || info[1] == 0 {
+                    update_requested = false;
+                    process::sleep(MIN_FRAME_MS);
+                    continue;
+                }
+                let cur = &screen_buf as &[u32];
 
                 // Send update — Zlib-compressed if client supports it, Raw otherwise
                 let rc = if use_zlib {

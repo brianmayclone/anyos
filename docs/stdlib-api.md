@@ -245,7 +245,10 @@ pub struct Child {
 | `swapoff` | `fn swapoff(path: &str) -> u32` | Disable a swap backing file when no swap slots are in use. Returns 0 on success. |
 | `dmesg` | `fn dmesg(buf: &mut [u8]) -> u32` | Read kernel log buffer. Returns bytes written. |
 | `boot_ready` | `fn boot_ready()` | Signal that boot is complete (compositor startup). |
-| `capture_screen` | `fn capture_screen(buf: &mut [u32], info: &mut [u32; 3]) -> bool` | Capture framebuffer. info = [width, height, pitch_bytes]. |
+| `capture_screen` | `fn capture_screen(buf: &mut [u32], info: &mut [u32; 3]) -> bool` | Capture framebuffer. info = [width, height, pitch_bytes]. Only for Screenshot and the servers for VNC and RDP. Other programs only get the size and use `screen_record`, which asks the user. |
+| `screen_record::request` | `fn request() -> bool` | Ask the user for a recording of the screen. |
+| `screen_record::read` | `fn read(out: &mut [u32]) -> Option<Picture>` | The current picture: `Waiting`, `Ready` or `TooSmall`. None once it was refused or ended. |
+| `screen_record::stop` | `fn stop()` | End the recording. |
 | `set_critical` | `fn set_critical()` | Mark current thread as critical (won't be killed by OOM). |
 | `random` | `fn random(buf: &mut [u8]) -> u32` | Fill buffer with random bytes (max 256). Returns bytes written. |
 | `set_serial_verbose` | `fn set_serial_verbose(enable: bool) -> u32` | Enable/disable verbose serial output (driver messages). |

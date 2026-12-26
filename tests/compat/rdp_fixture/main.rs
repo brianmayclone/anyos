@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use anyos_std::{fs, ipc, process, users};
+use anyos_std::{fs, ipc, process, screen_record, sys, users, vec};
 use libconf_schema::{manifest, RegistryScope, ServiceSchema};
 
 #[path = "../../../system/daemons/rdpd/src/config.rs"]
@@ -61,6 +61,69 @@ fn pin() -> bool {
     true
 }
 
+/// Let root in over VNC with the password "testonly".
+fn vnc() -> bool {
+    let spec = manifest("services/vncd", RegistryScope::System, 2, &[], &[], &[]);
+    let schema = ServiceSchema::new("rdptest", &spec);
+    schema.write_bool("config/accept_connections", true).is_ok()
+        && schema.write_bool("config/allow_root", true).is_ok()
+        && schema.write_string("config/allowed_users_csv", "root").is_ok()
+        && schema.write_string("config/password", "testonly").is_ok()
+}
+
+fn picture() -> bool {
+    let mut info = [0; 3];
+    sys::capture_screen(&mut [], &mut info);
+    sys::capture_screen(&mut vec![0; info[0] as usize * info[1] as usize], &mut info)
+}
+
+/// Runs in the place of Screenshot. A program that could not be replaced keeps
+/// its rights, and the one that takes its place does not get them.
+fn exec() -> bool {
+    let missing = picture() && process::exec("/System/bin/missing", "missing") == u32::MAX;
+    let broken = missing && picture() && process::exec("/System/sysdb/config.db", "broken") == u32::MAX;
+    if broken && picture() {
+        anyos_std::println!("rdptest: replacing");
+        process::exec("/System/bin/rdptest", "rdptest nopicture");
+    }
+    false
+}
+
+/// A program that nobody has allowed anything gets the size of the screen and
+/// no picture. After the consent of the user it does.
+fn screen() -> bool {
+    let mut info = [0; 3];
+    let refused = !sys::capture_screen(&mut [], &mut info);
+    let mut pixels = vec![0u32; info[0] as usize * info[1] as usize];
+    let any = |pixels: &[u32]| pixels.iter().any(|p| p & 0xffffff != 0);
+    if !refused || pixels.is_empty() || sys::capture_screen(&mut pixels, &mut info) || any(&pixels) {
+        anyos_std::println!("rdptest: a picture without a consent");
+        return false;
+    }
+    anyos_std::println!("rdptest: no picture of {}x{}", info[0], info[1]);
+    if !screen_record::request() {
+        return false;
+    }
+    for _ in 0..600 {
+        match screen_record::read(&mut pixels) {
+            Some(screen_record::Picture::Waiting) if any(&pixels) => return false,
+            Some(screen_record::Picture::Waiting) => process::sleep(50),
+            Some(screen_record::Picture::Ready { .. }) => {
+                // The consent is not for the other call.
+                let other = sys::capture_screen(&mut vec![0; pixels.len()], &mut info);
+                screen_record::stop();
+                anyos_std::println!("rdptest: allowed");
+                return any(&pixels) && !other;
+            }
+            _ => {
+                anyos_std::println!("rdptest: refused");
+                return !any(&pixels);
+            }
+        }
+    }
+    false
+}
+
 fn main() -> u32 {
     if process::getuid() != 0 {
         return 1;
@@ -70,6 +133,10 @@ fn main() -> u32 {
             let tid = process::launch_app("/Applications/Settings.app", "--rdp");
             tid < 0x80000000 && tid > 0
         }
+        "vnc" => vnc(),
+        "screen" => screen(),
+        "exec" => exec(),
+        "nopicture" => !picture(),
         "pin" => pin(),
         "password" => password(),
         "enable" => apply(true, false),

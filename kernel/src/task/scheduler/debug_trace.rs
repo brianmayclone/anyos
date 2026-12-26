@@ -14,7 +14,8 @@ pub(crate) struct Process {
 }
 
 /// Process of a thread, if `debugger` may control it: the same user with at
-/// least the same rights, or the administrator.
+/// least the same rights, or the administrator. Programs of the system with
+/// rights of their own only belong to the administrator.
 pub(crate) fn debuggable(debugger: u32, tid: u32) -> Option<Process> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
@@ -27,9 +28,10 @@ pub(crate) fn debuggable(debugger: u32, tid: u32) -> Option<Process> {
 impl super::Scheduler {
     pub(super) fn may_debug(&self, debugger: usize, target: usize) -> bool {
         let (owner, thread) = (&self.threads[debugger], &self.threads[target]);
+        let trusted = thread.system_image != 0 && thread.abi == crate::task::abi::AbiPersonality::AnyOs;
         // The process counts, also while one of its threads acts for a user.
         let allowed = (owner.uid == 0 && owner.limits.current.is_none())
-            || (owner.controlling_uid() == thread.home_identity().0 && thread.capabilities & !owner.capabilities == 0);
+            || (!trusted && owner.controlling_uid() == thread.home_identity().0 && thread.capabilities & !owner.capabilities == 0);
         // From a sandbox only programs with the same limits or tighter ones
         let limits = owner.limits.current;
         allowed

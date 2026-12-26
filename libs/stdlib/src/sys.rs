@@ -209,6 +209,8 @@ pub fn boot_ready() {
 /// Capture the current screen contents into a pixel buffer.
 /// The buffer must be large enough for width*height u32 pixels.
 /// info layout: [width, height, pitch_bytes].
+/// Only Screenshot and the servers for VNC and RDP get a picture. Others use
+/// `screen_record`, which asks the user, and only get `info` here.
 pub fn capture_screen(buf: &mut [u32], info: &mut [u32; 3]) -> bool {
     let ret = syscall3(
         SYS_CAPTURE_SCREEN,

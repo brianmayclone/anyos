@@ -748,6 +748,17 @@ pub(crate) fn control_of_others(ctx: &mut TestContext) {
     ctx.expect_true(debug(user, own) && debug(root, own), "programs of the same user can be debugged");
     ctx.expect_false(debug(user, other) || debug(user, service), "not those of others, nor such a service");
     ctx.expect_true(debug(root, service), "root may debug it");
+    // Such as the program that takes pictures of the screen
+    let idx = at(&sched, own);
+    sched.threads[idx].system_image = 22;
+    let debug = |from, to| sched.may_debug(at(&sched, from), at(&sched, to));
+    ctx.expect_false(debug(user, own), "no program of the system with rights of its own");
+    ctx.expect_true(debug(root, own), "root may debug that too");
+    sched.threads[idx].abi = crate::task::abi::AbiPersonality::LinuxX86_64;
+    let debug = |from, to| sched.may_debug(at(&sched, from), at(&sched, to));
+    ctx.expect_true(debug(user, own), "a Linux program that a tool of LXE started");
+    sched.threads[idx].system_image = 0;
+    let debug = |from, to| sched.may_debug(at(&sched, from), at(&sched, to));
     ctx.expect_false(debug(limited, own) || debug(limited, service), "root without its rights may not");
 }
 

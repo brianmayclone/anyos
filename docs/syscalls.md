@@ -317,7 +317,7 @@ unmaps the region or exits.
 | 135 | `gpu_has_accel` | — | 1 or 0 | Query if GPU acceleration is available |
 | 137 | `boot_ready` | — | 0 | Signal desktop is fully loaded (boot timing marker) |
 | 138 | `gpu_has_hw_cursor` | — | 1 or 0 | Query if GPU hardware cursor is available |
-| 161 | `capture_screen` | buf_ptr, buf_size, info_ptr | 0, 1 (no GPU), or 2 (too small) | Capture framebuffer to user buffer |
+| 161 | `capture_screen` | buf_ptr, buf_size, info_ptr | 0, 1 (no GPU), 2 (too small) or 3 (not allowed) | Capture framebuffer to user buffer. Only Screenshot and the servers for VNC and RDP get a picture. Others only get the size in `info` and use `screen_record`, which asks the user. |
 | 258 | `gpu_register_backbuffer` | buf_ptr, buf_size | 0 or error | Register GPU backbuffer for DMA write (compositor-only) |
 | 700 | `display_list` | buf_ptr, entry_count | output_count | Read connector state. Each `DisplayInfo` includes current and preferred dimensions, a stable monitor or connector key and a primary flag. |
 | 701 | `display_set_layout` | entries_ptr, entry_count | 0 or layout error | Apply up to 32 layout entries. Requires the compositor or registered display owner. Error 5 indicates an unsupported or failed mode. |

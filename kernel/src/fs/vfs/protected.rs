@@ -6,10 +6,14 @@ use crate::syscall::handlers::authorization::{self, APPLICATIONS, LINUX_RUNTIME,
 
 const SYSTEM_PARENT: u32 = u32::MAX;
 
+pub(crate) const SCREENSHOT: u32 = 22;
+pub(crate) const VNCD: u32 = 23;
+pub(crate) const RDPD: u32 = 24;
+
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 18] = [
+const IMAGES: [(&str, u32); 21] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -28,6 +32,9 @@ const IMAGES: [(&str, u32); 18] = [
     ("/System/bin/certd", 19),
     ("/System/bin/anypkg", 20),
     ("/System/bin/lxegui", 21),
+    ("/Applications/Screenshot.app/Screenshot", SCREENSHOT),
+    ("/System/bin/vncd", VNCD),
+    ("/System/bin/rdpd", RDPD),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.

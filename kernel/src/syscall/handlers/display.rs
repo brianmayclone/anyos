@@ -1213,7 +1213,17 @@ pub fn sys_boot_ready() -> u32 {
 /// SYS_CAPTURE_SCREEN returns tightly packed 32-bit pixels on both
 /// architectures. Probing with a short buffer still returns the mode.
 /// The third info field describes the hardware pitch, not the output.
+/// Pictures are for the programs of the system that show them to the user or
+/// to somebody who signed in. All others ask first, with SYS_SCREEN_RECORD,
+/// and only get the mode here.
 pub fn sys_capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> u32 {
+    use crate::fs::vfs::{RDPD, SCREENSHOT, VNCD};
+    if ![SCREENSHOT, VNCD, RDPD].contains(&crate::task::scheduler::current_system_image()) {
+        return match capture_screen(0, 0, info_ptr) {
+            Err(1) => 1,
+            _ => 3,
+        };
+    }
     capture_screen(buf_ptr, buf_size, info_ptr).err().unwrap_or(0)
 }
 
