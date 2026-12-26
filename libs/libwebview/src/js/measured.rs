@@ -26,6 +26,8 @@ struct Note {
 struct Extra {
     /// See `Geometry::scroll_sizes`.
     sizes: Option<[i32; 4]>,
+    /// See `Geometry::scrolled`.
+    scrolled: [i32; 2],
     tracks: Option<Arc<[Vec<i32>; 2]>>,
 }
 
@@ -238,10 +240,12 @@ impl Walk<'_> {
         // clips its own contents.
         let inner = self.list(&b.children, x.saturating_sub(b.scroll_left), y.saturating_sub(b.scroll_top), fixed, matrix);
         let sw = width.max(inner.reach.0.saturating_sub(b.border_left_width));
-        let sh = height.max(inner.reach.1.saturating_sub(b.border_top_width));
+        let end = if b.overflow_hidden { inner.reach.1.max(b.flow_end()) } else { inner.reach.1 };
+        let sh = height.max(end.saturating_sub(b.border_top_width));
+        let scrolled = [b.scroll_left, b.scroll_top];
         let sizes = ((width, height) != (b.width, b.height) || (sw, sh) != (width, height)).then_some([width, height, sw, sh]);
-        if node.is_some() && (sizes.is_some() || b.grid_tracks.is_some()) {
-            let extra = Extra { sizes, tracks: b.grid_tracks.clone() };
+        if node.is_some() && (sizes.is_some() || b.grid_tracks.is_some() || scrolled != [0; 2]) {
+            let extra = Extra { sizes, scrolled, tracks: b.grid_tracks.clone() };
             if let Some(id) = first {
                 self.out.take_extra(id, &extra);
             }
@@ -263,6 +267,9 @@ impl Geometry {
         if let Some(sizes) = extra.sizes {
             self.scroll_sizes.insert(id, sizes);
         }
+        if extra.scrolled != [0; 2] {
+            self.scrolled.insert(id, extra.scrolled);
+        }
         if let Some(tracks) = &extra.tracks {
             self.grid_tracks.insert(id, tracks.clone());
         }
@@ -279,6 +286,7 @@ impl Geometry {
         self.fixed.clear();
         self.fixed.resize(node_count, false);
         self.scroll_sizes.clear();
+        self.scrolled.clear();
         self.grid_tracks.clear();
         let before = core::mem::replace(&mut self.used, alloc::vec![false; node_count]);
         last.spare.clear();

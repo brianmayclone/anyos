@@ -31,3 +31,22 @@ pub(crate) fn change(root: &mut LayoutBox, wanted: impl Fn(&LayoutBox) -> bool, 
         apply(root, &path, &wanted, &mut change);
     }
 }
+
+impl LayoutBox {
+    /// Where the contents in the flow end with the padding below them (CSS
+    /// Overflow 3, 2.2). Both belong to what a box can scroll to.
+    pub(crate) fn flow_end(&self) -> i32 {
+        self.children.iter().filter(|child| !child.is_out_of_flow)
+            .map(|child| child.y.saturating_add(child.height).saturating_add(child.margin.bottom.max(0))).max()
+            .map_or(0, |end| end.saturating_add(self.padding.bottom))
+    }
+
+    /// How far the contents can be scrolled down.
+    pub(crate) fn scroll_limit(&self) -> i32 {
+        self.children.iter().filter(|child| !child.is_fixed).map(|child| {
+            let extent = if child.overflow_hidden { child.height } else { child.subtree_bottom };
+            child.y.saturating_add(extent)
+        }).max().unwrap_or(0).max(self.flow_end())
+            .saturating_add(self.border_bottom_width).saturating_sub(self.height).max(0)
+    }
+}

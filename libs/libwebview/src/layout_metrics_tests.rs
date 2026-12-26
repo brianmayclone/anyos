@@ -58,7 +58,7 @@ fn stylesheet_arrival_survives_pending_script_mutations() {
         let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("target")).unwrap();
         view.add_stylesheet("#target{width:128px;background-image:url(icon.png)}");
         view.js_runtime.mutations.push(match kind {
-            0 => DomMutation::SetScrollTop { node_id: node, value: 0, smooth: None },
+            0 => DomMutation::SetScrollTop { node_id: node as i64, value: 0, smooth: None },
             1 => DomMutation::SetCookie { value: "test=1".into() },
             _ => DomMutation::SetStyleProperty {
                 node_id: node as i64, property: "height".into(), value: "40px".into(),

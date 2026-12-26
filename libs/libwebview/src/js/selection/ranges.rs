@@ -119,12 +119,13 @@ pub(in crate::js) fn lines(vm: &mut Vm, id: i64) -> Option<Rects> {
     if bridge.geometry.displays.get(id) != Some(&crate::style::Display::Inline) || bridge.geometry.used.get(id) == Some(&true) {
         return None;
     }
-    let stuck = stuck_by(&bridge.stuck, bridge.dom(), id) as f64;
+    let [across, down] = crate::js::box_scroll::moved(bridge, id).map(f64::from);
+    let stuck = stuck_by(&bridge.stuck, bridge.dom(), id) as f64 + down;
     let own = bridge.geometry.fragments(id);
     if !own.is_empty() {
         let place = |piece: &Fragment| {
             let [x, y, w, h] = piece.rect.map(f64::from);
-            [x, y + stuck - if piece.fixed { 0. } else { scroll }, w, h]
+            [x + across, y + stuck - if piece.fixed { 0. } else { scroll }, w, h]
         };
         return (own.len() > 1).then(|| own.iter().map(place).collect());
     }
@@ -134,7 +135,7 @@ pub(in crate::js) fn lines(vm: &mut Vm, id: i64) -> Option<Rects> {
         while let Some(id) = open.pop() {
             for fragment in bridge.geometry.fragments(id) {
                 let [x, y, w, h] = fragment.rect.map(f64::from);
-                let y = y + stuck - if fragment.fixed { 0. } else { scroll };
+                let (x, y) = (x + across, y + stuck - if fragment.fixed { 0. } else { scroll });
                 match out.last_mut() {
                     Some([left, top, width, height]) if y < *top + *height && *top < y + h && x + 1. >= *left => {
                         let (right, bottom) = ((*left + *width).max(x + w), (*top + *height).max(y + h));
@@ -160,7 +161,8 @@ fn text_rects(vm: &mut Vm, node: &JsValue, lo: usize, hi: usize) -> Rects {
     bridge.update_layout();
     let mut out = Rects::new();
     if let Some(id) = bridge.geometry_id(id) {
-        let stuck = stuck_by(&bridge.stuck, bridge.dom(), id);
+        let [across, down] = crate::js::box_scroll::moved(bridge, id);
+        let stuck = stuck_by(&bridge.stuck, bridge.dom(), id) + down;
         for (fragment, from, to) in placed(&text, bridge.geometry.fragments(id)) {
             let caret = lo == hi && out.is_empty() && (from..=to).contains(&lo);
             let (first, last) = (lo.max(from), hi.min(to));
@@ -168,6 +170,7 @@ fn text_rects(vm: &mut Vm, node: &JsValue, lo: usize, hi: usize) -> Rects {
                 continue;
             }
             let [x, y, w, h] = fragment.rect.map(f64::from);
+            let x = x + across as f64;
             let y = y + stuck as f64 - if fragment.fixed { 0. } else { scroll };
             let shown = slice(&text, from, to);
             let all = fragment.width_of(shown).max(1) as f64;

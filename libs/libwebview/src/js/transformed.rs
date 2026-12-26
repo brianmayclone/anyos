@@ -54,7 +54,8 @@ pub(super) fn rect(vm: &mut Vm, node: i64) -> Option<[f64; 4]> {
     let rect = *bridge.geometry.transformed.get(&id)?;
     let stuck = super::stuck_by(&bridge.stuck, bridge.dom(), id) as f64;
     let [x, y, w, h] = rect.map(|value| value as f64 / 64.);
-    Some([x, y + stuck, w, h])
+    let [across, down] = super::box_scroll::moved(bridge, id).map(f64::from);
+    Some([x + across, y + stuck + down, w, h])
 }
 
 #[test]

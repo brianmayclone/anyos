@@ -140,6 +140,8 @@ pub(super) struct Turn {
     pub(super) synced: bool,
     pub(super) applied: usize,
     pub(super) ids: BTreeMap<i64, usize>,
+    /// Left and top offsets of elements the script scrolled in this turn.
+    pub(super) scrolled: Vec<(i64, [i32; 2])>,
 }
 
 /// A page with more nodes keeps the values of its last layout.

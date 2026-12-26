@@ -5,6 +5,7 @@
 //! injection.  This mirrors how real browsers (Chromium/Blink, Gecko)
 //! expose the DOM to their JavaScript engines.
 
+mod box_scroll;
 mod canvas;
 mod handler_attributes;
 pub mod media;
@@ -501,32 +502,6 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
                 value: value.to_js_string(),
             });
         }
-        "scrollTop" => {
-            if node_id >= 0 {
-                let n = match value {
-                    JsValue::Number(f) => *f as i32,
-                    _ => 0,
-                };
-                mutations.push(DomMutation::SetScrollTop {
-                    node_id: node_id as usize,
-                    value: n.max(0),
-                    smooth: None,
-                });
-            }
-        }
-        "scrollLeft" => {
-            if node_id >= 0 {
-                let n = match value {
-                    JsValue::Number(f) => *f as i32,
-                    _ => 0,
-                };
-                mutations.push(DomMutation::SetScrollLeft {
-                    node_id: node_id as usize,
-                    value: n.max(0),
-                    smooth: None,
-                });
-            }
-        }
         // Ignore internal properties and methods.
         _ => {}
     }
@@ -932,13 +907,13 @@ pub enum DomMutation {
     },
     /// Set the vertical scroll offset on an overflow container (JS `element.scrollTop = n`).
     SetScrollTop {
-        node_id: usize,
+        node_id: i64,
         value: i32,
         smooth: Option<bool>,
     },
     /// Set the horizontal scroll offset on an overflow container (JS `element.scrollLeft = n`).
     SetScrollLeft {
-        node_id: usize,
+        node_id: i64,
         value: i32,
         smooth: Option<bool>,
     },
@@ -1940,6 +1915,8 @@ pub(super) struct Geometry {
     /// [client width, client height, scroll width, scroll height] in CSS px.
     /// Boxes where all sizes match their border box need no extra storage.
     scroll_sizes: BTreeMap<usize, [i32; 4]>,
+    /// Left and top offsets of scrolled boxes.
+    scrolled: BTreeMap<usize, [i32; 2]>,
     /// Column and row sizes of grids.
     grid_tracks: BTreeMap<usize, Arc<[Vec<i32>; 2]>>,
     /// Bounds of rotated and scaled elements in 1/64 px.
@@ -4299,22 +4276,9 @@ impl JsRuntime {
     }
 
     // Update retained element references after layout actually scrolled.
-    // Mutating existing data values avoids invoking the JS setter hook and
-    // feeding the movement back to the renderer as another request.
     pub(super) fn record_scroll(&mut self, node: usize, top: i32, left: i32) {
-        if let Some(JsValue::Object(element)) = self.element_wrappers.get(&(node as i64)) {
-            let mut element = element.borrow_mut();
-            for (name, value) in [("scrollTop", top), ("scrollLeft", left)] {
-                let value = JsValue::Number(value as f64);
-                if let Some(prop) = element.properties.get_mut(name) {
-                    if prop.getter().is_none() && prop.setter().is_none() && prop.writable {
-                        prop.value = value;
-                    }
-                } else {
-                    element.properties.insert(name.into(), libjs::value::Property::hidden(value));
-                    element.invalidate_shape();
-                }
-            }
+        if let Some(element) = self.element_wrappers.get(&(node as i64)) {
+            box_scroll::keep(element, [left as f64, top as f64]);
         }
         self.scroll_events.insert(node, (top, left));
     }

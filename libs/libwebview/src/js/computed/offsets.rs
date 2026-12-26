@@ -2,7 +2,7 @@
 //! layout put them (CSSOM, 9: resolved values).
 
 use super::*;
-use crate::js::{element::committed_rect, get_bridge, DomBridge};
+use crate::js::{box_scroll, element::laid_out_rect, get_bridge, DomBridge};
 use crate::css::deferred::{is_expression, percent_of};
 use crate::style::Display;
 use libjs::Vm;
@@ -33,7 +33,10 @@ fn container(bridge: &DomBridge, id: usize, position: Position, page: [i32; 4]) 
         parent
     });
     let Some(above) = above else { return Some(page) };
+    // The offsets do not depend on how far the contents are scrolled.
+    let ([own_x, own_y], [left, top]) = (box_scroll::known(bridge, id), box_scroll::known(bridge, above));
     let [x, y, width, height] = geometry.get(above).copied().flatten()?;
+    let (x, y) = (x + left - own_x, y + top - own_y);
     let style = geometry.controls.get(above)?;
     let [top, right, bottom, left] = style.border_width;
     let inner = [x + left, y + top, width - left - right, height - top - bottom];
@@ -52,7 +55,7 @@ pub(in crate::js) fn resolve(vm: &mut Vm, node: i64, style: &mut JsObject) {
         let style = bridge.geometry.controls.get(id)?;
         (style.position != Position::Static).then_some((id, style.position, style.offsets, style.margin))
     }) else { return };
-    let Some([x, y, width, height]) = committed_rect(vm, node) else { return };
+    let Some([x, y, width, height]) = laid_out_rect(vm, node) else { return };
     let (across, down) = crate::js::window::current_viewport(vm);
     let Some(bridge) = get_bridge(vm) else { return };
     // A scrollbar takes its share of the window.

@@ -29,6 +29,7 @@ pub(super) struct QueryStyle {
     float: FloatVal,
     clear: ClearVal,
     overflow: [OverflowVal; 2],
+    smooth_scroll: bool,
     z_index: Option<i32>,
     margin: [i32; 4],
     padding: [i32; 4],
@@ -384,6 +385,7 @@ impl QueryStyle {
             float: style.float,
             clear: style.clear,
             overflow: [style.overflow_x, style.overflow_y],
+            smooth_scroll: style.scroll_behavior == crate::style::ScrollBehaviorVal::Smooth,
             z_index: (!style.z_index_auto).then_some(style.z_index),
             margin: [style.margin_top, style.margin_right, style.margin_bottom, style.margin_left],
             padding: [style.padding_top, style.padding_right, style.padding_bottom, style.padding_left],
@@ -402,6 +404,14 @@ impl QueryStyle {
     /// What decides how the text of an element reads.
     pub(super) fn text_rules(&self) -> (Visibility, WhiteSpace, TextTransform) {
         (self.visibility, self.white_space, self.transform)
+    }
+
+    pub(super) fn shows_overflow(&self) -> bool {
+        self.overflow == [OverflowVal::Visible; 2]
+    }
+
+    pub(super) fn scrolls_smoothly(&self) -> bool {
+        self.smooth_scroll
     }
 
     pub(super) fn position(&self) -> Position {

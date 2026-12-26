@@ -15,28 +15,27 @@ fn show(vm: &mut Vm, y: f64) {
     for name in ["scrollY", "pageYOffset"] {
         window.set_property(name.into(), JsValue::Number(y));
     }
-    let document = vm.get_global("document");
-    let root = vm.get_property_invoking_getter(&document, "documentElement");
-    root.set_hidden_property("scrollTop".into(), JsValue::Number(y));
 }
 
-fn request(vm: &mut Vm, y: f64, smooth: Option<bool>) {
+pub(super) fn request(vm: &mut Vm, y: f64, smooth: Option<bool>) {
     if y.is_nan() {
         return;
     }
     let document = vm.get_global("document");
     let root = vm.get_property_invoking_getter(&document, "documentElement");
     let id = element::extract_node_id_pub(&root);
-    let height = vm.get_property_invoking_getter(&root, "scrollHeight").to_number();
-    let view = vm.get_global("window").get_property("innerHeight").to_number();
-    let y = y.min((height - view).max(0.)).max(0.);
+    let y = if y > 0. {
+        let height = vm.get_property_invoking_getter(&root, "scrollHeight").to_number();
+        let view = vm.get_global("window").get_property("innerHeight").to_number();
+        y.min((height - view).max(0.))
+    } else {
+        0.
+    };
     if smooth != Some(true) {
         show(vm, y);
     }
     let Some(bridge) = get_bridge(vm) else { return };
-    if let Some(node_id) = bridge.resolve_node_id(id) {
-        bridge.mutations.push(DomMutation::SetScrollTop { node_id, value: y as i32, smooth });
-    }
+    bridge.mutations.push(DomMutation::SetScrollTop { node_id: id, value: y as i32, smooth });
 }
 
 /// `scrollTo(x, y)` and `scrollTo({top, left, behavior})`.
@@ -65,38 +64,14 @@ fn scroll(vm: &mut Vm, args: &[JsValue], relative: bool) -> JsValue {
     JsValue::Undefined
 }
 
-/// `element.scrollIntoView(alignToTop | {block, behavior})`, for the page.
-pub(super) fn into_view(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let mut smooth = None;
-    let mut block = String::from("start");
-    match args.first() {
-        Some(JsValue::Bool(false)) => block = String::from("end"),
-        Some(options @ JsValue::Object(_)) => {
-            if let JsValue::String(text) = vm.get_property_invoking_getter(options, "block") {
-                block = text.into();
-            }
-            smooth = Some(vm.get_property_invoking_getter(options, "behavior").to_js_string() == "smooth");
-        }
-        _ => {}
-    }
-    let id = this_node_id(vm);
-    let Some([_, top, _, height]) = element::committed_rect(vm, id) else { return JsValue::Undefined };
-    if is_fixed(vm, id) {
-        return JsValue::Undefined;
-    }
-    let (top, height) = (top as f64, height as f64);
+/// Scroll the page to a part of it, see `box_scroll::into_view`.
+pub(super) fn show_part(vm: &mut Vm, block: &str, top: f64, height: f64, smooth: Option<bool>) {
     let view = vm.get_global("window").get_property("innerHeight").to_number();
     let now = offset(vm);
-    let y = match block.as_str() {
-        "center" => top + (height - view) / 2.,
-        "end" => top + height - view,
-        "nearest" if top >= now && top + height <= now + view => return JsValue::Undefined,
-        "nearest" if (top < now) != (height > view) => top,
-        "nearest" => top + height - view,
-        _ => top,
-    };
-    request(vm, y, smooth);
-    JsValue::Undefined
+    let by = box_scroll::distance(block, top, height, now, view);
+    if by != 0. {
+        request(vm, now + by, smooth);
+    }
 }
 
 /// Follow a fragment (HTML, 7.4.6.4). Unknown names leave the page alone.

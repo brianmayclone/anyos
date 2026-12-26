@@ -105,7 +105,7 @@ pub fn populate_element_prototype(proto: &JsValue) {
     if let JsValue::Object(o) = proto {
         install_element_views(&mut o.borrow_mut());
     }
-    proto.set_property("scrollIntoView".into(), native_fn("scrollIntoView", super::page_scroll::into_view));
+    proto.set_property("scrollIntoView".into(), native_fn("scrollIntoView", super::box_scroll::into_view));
     proto.set_property("setTextContent".into(), native_fn("setTextContent", el_set_text_content));
     proto.set_property("setInnerHTML".into(), native_fn("setInnerHTML", el_set_inner_html));
     proto.set_property("setStyle".into(), native_fn("setStyle", el_set_style));
@@ -246,13 +246,13 @@ pub fn populate_element_prototype(proto: &JsValue) {
     // Scrolling
     proto.set_property(
         String::from("scrollTo"),
-        native_fn("scrollTo", el_scroll_to),
+        native_fn("scrollTo", super::box_scroll::to),
     );
     proto.set_property(
         String::from("scrollBy"),
-        native_fn("scrollBy", el_scroll_by),
+        native_fn("scrollBy", super::box_scroll::by),
     );
-    proto.set_property(String::from("scroll"), native_fn("scroll", el_scroll_to));
+    proto.set_property(String::from("scroll"), native_fn("scroll", super::box_scroll::to));
     proto.set_property(String::from("animate"), native_fn("animate", el_animate));
     // Misc stubs
     proto.set_property(String::from("focus"), native_fn("focus", el_focus));
@@ -727,15 +727,15 @@ fn install_direct_node_methods(obj: &mut JsObject) {
     obj.set(String::from("click"), native_fn("click", el_click));
     obj.set(
         String::from("scrollIntoView"),
-        native_fn("scrollIntoView", super::page_scroll::into_view),
+        native_fn("scrollIntoView", super::box_scroll::into_view),
     );
     obj.set(
         String::from("scrollTo"),
-        native_fn("scrollTo", el_scroll_to),
+        native_fn("scrollTo", super::box_scroll::to),
     );
     obj.set(
         String::from("scrollBy"),
-        native_fn("scrollBy", el_scroll_by),
+        native_fn("scrollBy", super::box_scroll::by),
     );
     obj.set(String::from("animate"), native_fn("animate", el_animate));
     obj.set(
@@ -4086,6 +4086,14 @@ fn el_set_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// Prefer the last committed layout over the fallback for detached elements.
 pub(super) fn committed_rect(vm: &mut Vm, node_id: i64) -> Option<[i32; 4]> {
+    let [x, y, w, h] = laid_out_rect(vm, node_id)?;
+    let bridge = get_bridge(vm)?;
+    let [across, down] = super::box_scroll::moved(bridge, bridge.geometry_id(node_id)?);
+    Some([x + across, y + down, w, h])
+}
+
+/// The same without what the script scrolled since the layout.
+pub(super) fn laid_out_rect(vm: &mut Vm, node_id: i64) -> Option<[i32; 4]> {
     let bridge = get_bridge(vm)?;
     bridge.update_layout();
     let id = bridge.geometry_id(node_id)?;
@@ -4238,7 +4246,7 @@ fn el_offset(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let node = this_node_id(vm);
     let wants_parent = name == "offsetParent";
     let nothing = if wants_parent { JsValue::Null } else { JsValue::Number(0.0) };
-    let Some([x, y, _, _]) = committed_rect(vm, node) else { return nothing };
+    let Some([x, y, _, _]) = laid_out_rect(vm, node) else { return nothing };
     let horizontal = name.ends_with("Left");
     let axis = |(left, top): (i32, i32)| if horizontal { left } else { top };
     let Some(bridge) = get_bridge(vm) else { return nothing };
@@ -4257,15 +4265,17 @@ fn el_offset(vm: &mut Vm, _: &[JsValue]) -> JsValue {
             None => JsValue::Null,
         };
     }
+    // The place in the contents counts, wherever they are scrolled to.
+    let unscrolled = |id: usize| { let [x, y] = super::box_scroll::known(bridge, id); axis((x, y)) };
     // Offsets from a static body count from the start of the page.
     let origin = parent.filter(|&parent| {
         geometry.controls.get(parent).is_some_and(|style| style.holds_absolute())
             || bridge.with_layout_dom(|dom| dom.tag(parent) != Some(Tag::Body))
     }).and_then(|parent| {
         let [x, y, _, _] = geometry.get(parent).copied().flatten()?;
-        Some(axis((x, y)) + border(parent))
+        Some(axis((x, y)) + border(parent) + unscrolled(parent))
     });
-    JsValue::Number((axis((x, y)) - origin.unwrap_or(0)) as f64)
+    JsValue::Number((axis((x, y)) + unscrolled(id) - origin.unwrap_or(0)) as f64)
 }
 
 /// State every node starts with. Script and layout writes create own
@@ -4279,7 +4289,8 @@ pub(super) fn install_node_defaults(obj: &mut JsObject) {
         obj.properties.insert(name.into(), Property::accessor(Some(accessor_fn(name, false, el_offset)), None));
     }
     for name in ["scrollTop", "scrollLeft"] {
-        obj.properties.insert(name.into(), Property::hidden(JsValue::Number(0.0)));
+        obj.properties.insert(name.into(), Property::accessor(
+            Some(accessor_fn(name, false, super::box_scroll::get)), Some(accessor_fn(name, true, super::box_scroll::set))));
     }
     obj.properties.insert("shadowRoot".into(), Property::hidden(JsValue::Null));
     // Elements of other namespaces have a value of their own.
@@ -4787,83 +4798,6 @@ fn el_noop(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-/// `element.scrollTo(x, y)` or `element.scrollTo({ top, left })`.
-/// Sets both scrollTop and scrollLeft on the element via DomMutations.
-fn el_scroll_to(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
-    let Some(nid) = get_bridge(vm).and_then(|b| b.resolve_node_id(nid)) else {
-        return JsValue::Undefined;
-    };
-    let (sx, sy, smooth) = parse_scroll_args(args);
-    if let Some(bridge) = get_bridge(vm) {
-        bridge.mutations.push(DomMutation::SetScrollTop {
-            node_id: nid,
-            value: sy.max(0.0) as i32,
-            smooth,
-        });
-        bridge.mutations.push(DomMutation::SetScrollLeft {
-            node_id: nid,
-            value: sx.max(0.0) as i32,
-            smooth,
-        });
-    }
-    JsValue::Undefined
-}
-
-/// `element.scrollBy(x, y)` or `element.scrollBy({ top, left })`.
-/// Adjusts scrollTop/scrollLeft relative to current values.
-/// The UI synchronizes the retained wrapper when a scroll step commits.
-fn el_scroll_by(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
-    let Some(nid) = get_bridge(vm).and_then(|b| b.resolve_node_id(nid)) else {
-        return JsValue::Undefined;
-    };
-    let (dx, dy, smooth) = parse_scroll_args(args);
-
-    // Read current scrollTop/scrollLeft from the JS object.
-    let (cur_top, cur_left) = {
-        let this = vm.current_this.clone();
-        let st = match &this {
-            JsValue::Object(o) => {
-                let obj = o.borrow();
-                match obj.get("scrollTop") {
-                    JsValue::Number(n) => n,
-                    _ => 0.0,
-                }
-            }
-            _ => 0.0,
-        };
-        let sl = match &this {
-            JsValue::Object(o) => {
-                let obj = o.borrow();
-                match obj.get("scrollLeft") {
-                    JsValue::Number(n) => n,
-                    _ => 0.0,
-                }
-            }
-            _ => 0.0,
-        };
-        (st, sl)
-    };
-
-    let new_top = ((cur_top + dy) as i32).max(0);
-    let new_left = ((cur_left + dx) as i32).max(0);
-
-    if let Some(bridge) = get_bridge(vm) {
-        bridge.mutations.push(DomMutation::SetScrollTop {
-            node_id: nid,
-            value: new_top,
-            smooth,
-        });
-        bridge.mutations.push(DomMutation::SetScrollLeft {
-            node_id: nid,
-            value: new_left,
-            smooth,
-        });
-    }
-    JsValue::Undefined
-}
-
 pub(super) mod animation;
 use animation::animate as el_animate;
 
@@ -4936,45 +4870,6 @@ fn read_keyframe_value(keyframes: &JsValue, name: &str, last: bool) -> Option<Js
             }
         }
         _ => None,
-    }
-}
-
-/// Parse scrollTo/scrollBy arguments: either `(x, y)` or `({ top, left, behavior })`.
-/// Returns `(left, top, Some(true)=smooth, Some(false)=auto, None=use CSS behavior)`.
-fn parse_scroll_args(args: &[JsValue]) -> (f64, f64, Option<bool>) {
-    if args.is_empty() {
-        return (0.0, 0.0, None);
-    }
-    match &args[0] {
-        JsValue::Object(o) => {
-            let obj = o.borrow();
-            let top = match obj.get("top") {
-                JsValue::Number(n) => n,
-                _ => 0.0,
-            };
-            let left = match obj.get("left") {
-                JsValue::Number(n) => n,
-                _ => 0.0,
-            };
-            let smooth = match obj.get("behavior") {
-                JsValue::String(s) if s.eq_ignore_ascii_case("smooth") => Some(true),
-                JsValue::String(s) if s.eq_ignore_ascii_case("auto") => Some(false),
-                _ => None,
-            };
-            (left, top, smooth)
-        }
-        JsValue::Number(x) => {
-            let y = if args.len() > 1 {
-                match &args[1] {
-                    JsValue::Number(n) => *n,
-                    _ => 0.0,
-                }
-            } else {
-                0.0
-            };
-            (*x, y, None)
-        }
-        _ => (0.0, 0.0, None),
     }
 }
 

@@ -4744,16 +4744,7 @@ impl WebView {
             });
             if scrollable {
                 if let Some(bx) = overflow_box(root, id) {
-                    let bottom = bx.children.iter().filter(|c| !c.is_fixed).map(|child| {
-                        let extent = if child.overflow_hidden { child.height } else { child.subtree_bottom };
-                        child.y.saturating_add(extent)
-                    }).max().unwrap_or(0);
-                    // Child coordinates already include the start padding.
-                    // Preserve the end padding when reaching the final line.
-                    let limit = bottom.saturating_add(bx.padding.bottom)
-                        .saturating_add(bx.border_bottom_width)
-                        .saturating_sub(bx.height).max(0);
-                    let top = bx.scroll_top.saturating_add(pixels).clamp(0, limit);
+                    let top = bx.scroll_top.saturating_add(pixels).clamp(0, bx.scroll_limit());
                     if top != bx.scroll_top {
                         let left = bx.scroll_left;
                         self.cancel_smooth_scroll(id);
@@ -4844,18 +4835,18 @@ impl WebView {
 
     /// Extract scroll offset mutations from the pending mutation list and merge
     /// them into `self.scroll_offsets`, optionally scheduling smooth scrolling.
-    /// Must be called *before* `apply_mutations` which consumes the mutation vec.
-    fn extract_scroll_offsets(&mut self, dom: &dom::Dom) {
+    /// Comes after `apply_mutations`, so that new elements have their number.
+    fn extract_scroll_offsets(&mut self, dom: &dom::Dom, mutations: &[js::DomMutation]) {
         #[derive(Clone, Copy)]
         struct ScrollRequest {
-            node_id: usize,
+            node_id: i64,
             top: Option<i32>,
             left: Option<i32>,
             smooth: Option<bool>,
         }
 
         let mut requests: Vec<ScrollRequest> = Vec::new();
-        for m in &self.js_runtime.mutations {
+        for m in mutations {
             match m {
                 js::DomMutation::SetScrollTop {
                     node_id,
@@ -4900,23 +4891,35 @@ impl WebView {
         }
 
         for req in requests {
+            let Some(node) = self.js_runtime.resolve_style_node(req.node_id) else { continue };
             // The page scrolls in its view, not as a box of its own.
-            if req.node_id < dom.nodes.len() && matches!(dom.tag(req.node_id), Some(dom::Tag::Html | dom::Tag::Body)) {
+            if node < dom.nodes.len() && matches!(dom.tag(node), Some(dom::Tag::Html | dom::Tag::Body)) {
                 self.page_scroll_request = req.top.or(self.page_scroll_request);
                 continue;
             }
-            let (current_top, current_left) = self.current_scroll_offsets_for_node(req.node_id);
+            let (current_top, current_left) = self.current_scroll_offsets_for_node(node);
             let target_top = req.top.unwrap_or(current_top).max(0);
             let target_left = req.left.unwrap_or(current_left).max(0);
             let use_smooth = req
                 .smooth
-                .unwrap_or_else(|| self.node_uses_smooth_scroll(req.node_id));
+                .unwrap_or_else(|| self.node_uses_smooth_scroll(node));
             if use_smooth && (target_top != current_top || target_left != current_left) {
-                self.start_or_update_smooth_scroll(req.node_id, target_top, target_left);
+                self.start_or_update_smooth_scroll(node, target_top, target_left);
             } else {
-                self.cancel_smooth_scroll(req.node_id);
-                self.set_scroll_offsets_for_node(req.node_id, target_top, target_left);
+                self.cancel_smooth_scroll(node);
+                self.set_scroll_offsets_for_node(node, target_top, target_left);
             }
+        }
+    }
+
+    /// Contents that became shorter cannot stay scrolled as far as before.
+    fn limit_scroll_offsets(&mut self, root: &layout::LayoutBox) {
+        let beyond: Vec<_> = self.scroll_offsets.iter().filter(|(_, top, _)| *top > 0).filter_map(|&(id, top, left)| {
+            let limit = overflow_box(root, id)?.scroll_limit();
+            (top > limit).then_some((id, limit, left))
+        }).collect();
+        for (id, top, left) in beyond {
+            self.set_scroll_offsets_for_node(id, top, left);
         }
     }
 
@@ -5476,7 +5479,7 @@ impl WebView {
     fn paint_mutation_visual_node_id(dom: &dom::Dom, mutation: &js::DomMutation) -> Option<usize> {
         match mutation {
             js::DomMutation::SetScrollTop { node_id, .. }
-            | js::DomMutation::SetScrollLeft { node_id, .. } => Some(*node_id),
+            | js::DomMutation::SetScrollLeft { node_id, .. } => usize::try_from(*node_id).ok(),
             js::DomMutation::SetStyleProperty { node_id, .. } => usize::try_from(*node_id).ok(),
             js::DomMutation::SetAttribute { .. } | js::DomMutation::RemoveAttribute { .. } => {
                 Self::form_state_visual_node_id(dom, mutation)
@@ -5542,7 +5545,7 @@ impl WebView {
             | js::DomMutation::SetStyleProperty { node_id, .. }
             | js::DomMutation::RemoveNode { node_id } => usize::try_from(*node_id).ok(),
             js::DomMutation::SetScrollTop { node_id, .. }
-            | js::DomMutation::SetScrollLeft { node_id, .. } => Some(*node_id),
+            | js::DomMutation::SetScrollLeft { node_id, .. } => usize::try_from(*node_id).ok(),
             _ => None,
         }
     }
@@ -6450,6 +6453,9 @@ impl WebView {
         );
         self.layout_reuse = pseudo_styles.reuse.take();
         if !self.scroll_offsets.is_empty() {
+            if layout_budget.is_none() && style_budget.is_none() {
+                self.limit_scroll_offsets(&root);
+            }
             Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, &mut root);
         }
         let raw_height = document_height(d, &styles, &root, self.viewport_height);
@@ -6600,9 +6606,9 @@ impl WebView {
         if impact != MutationImpact::Paint {
             self.invalidate_image_usage_cache();
         }
-        self.extract_scroll_offsets(dom);
         let first_new = dom.nodes.len();
         let id_map = self.js_runtime.apply_mutations(dom);
+        self.extract_scroll_offsets(dom, &pending_mutations);
         let impact = if self.deferred_full_layout_pending && self.inserted_dialog(dom, first_new, &pending_mutations) {
             self.clear_deferred_layout_state();
             MutationImpact::LayoutRestyle
@@ -6677,6 +6683,12 @@ impl WebView {
                         self.renderer.sync_control_opacity(root);
                     }
                     Self::apply_form_state_mutations_to_layout(dom, &pending_mutations, root);
+                    if pending_mutations.iter().any(|m| matches!(m,
+                        js::DomMutation::SetScrollTop { .. } | js::DomMutation::SetScrollLeft { .. }))
+                    {
+                        self.js_runtime.page_width = self.page_width;
+                        self.js_runtime.move_geometry(root, dom, &self.resolved_styles_cache);
+                    }
                 }
 
                 if !self.refresh_paint_mutation_tiles(dom, &pending_mutations) {
@@ -7110,6 +7122,9 @@ impl WebView {
         }
         // Apply JS scroll offsets (element.scrollTop/scrollLeft) to layout boxes.
         if !self.scroll_offsets.is_empty() {
+            if layout_budget.is_none() && style_budget.is_none() {
+                self.limit_scroll_offsets(&root);
+            }
             Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, &mut root);
         }
         let raw_height = document_height(d, &styles, &root, self.viewport_height);
