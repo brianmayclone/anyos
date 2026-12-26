@@ -535,10 +535,26 @@ impl Thread {
         self.limits.home.unwrap_or((self.uid, self.gid))
     }
 
+    /// The user whose programs this thread may stop or debug. An approved
+    /// installation gets none of those of a user it acts for.
+    pub(crate) fn controlling_uid(&self) -> u16 {
+        let home = self.home_identity().0;
+        if home == crate::task::users::windows_setup::UID { home } else { self.uid }
+    }
+
+    /// Nothing is left of the user it runs as: no identity that could grant
+    /// anything, and for all who compare numbers one that nobody has.
+    pub(crate) fn lose_rights(&mut self) {
+        use crate::task::{restriction::Restriction, users::windows_setup::NOBODY};
+        self.limits.current = Restriction::NOTHING;
+        self.set_identity(NOBODY, NOBODY);
+    }
+
     pub(crate) fn go_home(&mut self) {
         if let Some((uid, gid)) = self.limits.home.take() {
             self.set_identity(uid, gid);
         }
+        self.limits.loan = 0;
     }
 
     /// CPU samples taken in user mode.

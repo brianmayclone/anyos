@@ -14,11 +14,14 @@ use crate::task::restriction::{Restriction, ADMINISTRATORS, FULL};
 pub const UID: u16 = 900;
 /// A group of its own. Group 0 would make it an administrator.
 pub const GID: u16 = UID;
+/// The number of a thread that lost the rights of its caller. No account, file or
+/// process has it.
+pub const NOBODY: u16 = 901;
 pub const NAME: &str = "windows-setup";
 
 /// Whether the numbers or the name are kept for this account.
 pub(super) fn reserved(name: &str, uid: u16, gid: u16) -> bool {
-    uid == UID || gid == GID || name.eq_ignore_ascii_case(NAME)
+    [UID, NOBODY].contains(&uid) || [GID, NOBODY].contains(&gid) || name.eq_ignore_ascii_case(NAME)
 }
 
 /// The limits of every process of the account. They take nothing it has, but
@@ -33,6 +36,18 @@ pub fn unlimited(uid: u16, now: Restriction) -> bool {
     uid == UID && now == limits()
 }
 
+/// Whether a service of the account may run as this user for a call that the
+/// kernel knows. Never as root or in its group.
+pub fn may_act_for(uid: u16, gid: u16, loan: u64) -> bool {
+    loan != 0 && uid >= 1000 && gid != 0
+}
+
+/// Whether the current process belongs to the account, whoever this thread runs
+/// as. Nothing that asks for a password or an approval is open to it.
+pub fn is_current() -> bool {
+    crate::task::scheduler::current_process_identity().0 == UID
+}
+
 /// Whether a folder passes on its owner to what an administrator adds. Only so
 /// can a later approved update change it. An open folder does not: whoever
 /// creates something there owns it.
@@ -43,6 +58,6 @@ pub fn keeps(owner: u16, mode: u16) -> bool {
 /// Whether the account can be used. Somebody may have entered the number by
 /// hand in an older system. That account stays, and nothing can be approved.
 pub fn available() -> bool {
-    !USERS.lock().iter().any(|u| u.used && (u.uid == UID || u.gid == GID))
-        && !GROUPS.lock().iter().any(|g| g.used && g.gid == GID)
+    !USERS.lock().iter().any(|u| u.used && ([UID, NOBODY].contains(&u.uid) || [GID, NOBODY].contains(&u.gid)))
+        && !GROUPS.lock().iter().any(|g| g.used && [GID, NOBODY].contains(&g.gid))
 }

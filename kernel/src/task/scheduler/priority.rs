@@ -285,7 +285,10 @@ pub(crate) fn set_thread_limits(tid: u32, more: Option<Restriction>, acting: u8)
         sched.threads[i].go_home();
     }
     let limits = &mut sched.threads[i].limits;
-    limits.current = more.map_or(limits.process, |more| caller.with(more));
+    // While it runs as another user, the rights of that user are the most.
+    let most = if limits.home.is_some() { limits.current } else { caller };
+    limits.current = more.map_or(limits.process, |more| most.with(more));
+    let acting = if limits.home.is_some() { acting.min(limits.acting) } else { acting };
     limits.acting = if more.is_some() { acting } else { 0 };
     true
 }
@@ -293,20 +296,53 @@ pub(crate) fn set_thread_limits(tid: u32, more: Option<Restriction>, acting: u8)
 /// Run the current thread as another user, with the limits of that user's
 /// program. This is for services of the system account that act for a caller.
 /// `set_thread_limits` with `None` ends it.
-pub(crate) fn run_thread_as(uid: u16, gid: u16, limits: Restriction, acting: u8) -> bool {
+///
+/// The caller vouches for `loan`: the user made this call. The
+/// account of approved installations gets nothing without one, and no
+/// administrator by number. Every installation can bring a service, so it must
+/// not choose whom it acts for.
+pub(crate) fn run_thread_as(uid: u16, gid: u16, limits: Restriction, acting: u8, loan: u64) -> bool {
+    use crate::task::users::windows_setup;
     let mut guard = SCHEDULER.lock();
     let Some(sched) = guard.as_mut() else { return false };
     let Some(i) = sched.current_idx(get_cpu_id()) else { return false };
     let thread = &mut sched.threads[i];
     let home = thread.home_identity();
-    if home.0 != 0 || !thread.limits.process.is_none() {
+    let system = home.0 == 0 && thread.limits.process.is_none();
+    if !system && !(windows_setup::unlimited(home.0, thread.limits.process) && windows_setup::may_act_for(uid, gid, loan)) {
         return false;
     }
     thread.limits.home = Some(home);
-    thread.limits.current = limits;
+    thread.limits.loan = loan;
+    // A service of an installation never gets the rights of an administrator.
+    thread.limits.current = if system { limits } else { limits.with(windows_setup::limits()) };
     thread.limits.acting = acting;
     thread.set_identity(uid, gid);
     true
+}
+
+/// The call `loan` is over. The thread that answered it returns to
+/// its process. Another one that still runs as the user keeps no right at all
+/// until it returns itself: with the rights of the service it would finish what it
+/// began for the user, and the user could choose the moment.
+/// Services of the system account end this themselves.
+pub(crate) fn end_loan(loan: u64, answered: bool) {
+    use crate::task::users::windows_setup;
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return };
+    let current = sched.current_idx(get_cpu_id());
+    for (i, thread) in sched.threads.iter_mut().enumerate() {
+        if thread.limits.loan != loan || loan == 0 || thread.home_identity().0 != windows_setup::UID {
+            continue;
+        }
+        if answered && current == Some(i) {
+            thread.go_home();
+            thread.limits.current = thread.limits.process;
+            thread.limits.acting = 0;
+        } else {
+            thread.lose_rights();
+        }
+    }
 }
 
 /// User and group of the current process, whoever this thread runs as
@@ -596,6 +632,9 @@ impl Scheduler {
         if task.page_directory.is_some() && task.page_directory == peer.page_directory {
             return true;
         }
+        // A user controls no service that acts for it at the moment, so what
+        // counts for the other side is always its process.
+        let uid = task.controlling_uid();
         let limits = task.limits.current;
         if task.uid == 0 && limits.is_none() {
             return true;
@@ -618,10 +657,9 @@ impl Scheduler {
             return false;
         }
         if peer.abi.is_linux() {
-            [peer.linux_real_uid, peer.linux_saved_uid].contains(&task.uid)
+            [peer.linux_real_uid, peer.linux_saved_uid].contains(&uid)
         } else {
-            // The process counts, also while one of its threads acts for a user.
-            peer.home_identity().0 == task.uid
+            peer.home_identity().0 == uid
         }
     }
 }

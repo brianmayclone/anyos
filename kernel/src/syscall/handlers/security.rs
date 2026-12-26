@@ -30,6 +30,9 @@ pub fn sys_getgid() -> u32 {
 /// arg1 = username_ptr (null-terminated), arg2 = password_ptr (null-terminated).
 /// Returns 0 on success, u32::MAX on failure.
 pub fn sys_authenticate(username_ptr: u64, password_ptr: u64) -> u32 {
+    if crate::task::users::windows_setup::is_current() {
+        return u32::MAX;
+    }
     let username = match read_user_str_safe(username_ptr) {
         Some(s) => s,
         None => return u32::MAX,
@@ -236,6 +239,9 @@ pub fn sys_chpasswd(data_ptr: u64) -> u32 {
         None => return u32::MAX,
     };
 
+    if crate::task::users::windows_setup::is_current() {
+        return u32::MAX;
+    }
     let caller_uid = crate::task::scheduler::current_thread_uid();
     let is_root = caller_uid == 0;
 
@@ -386,7 +392,8 @@ pub fn sys_set_identity(uid: u32) -> u32 {
 
     let uid16 = uid as u16;
     // Only the kernel starts programs with this account.
-    if uid16 == crate::task::users::windows_setup::UID && crate::task::users::windows_setup::available() {
+    if [crate::task::users::windows_setup::UID, crate::task::users::windows_setup::NOBODY].contains(&uid16)
+        && crate::task::users::windows_setup::available() {
         return u32::MAX;
     }
 

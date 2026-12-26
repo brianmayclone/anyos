@@ -2,8 +2,8 @@
 //! and byte copies. No address or handle from the peer crosses as a pointer.
 use super::{current_process_pd, read_wxe_string, security, waits::tell_thread, Spinlock};
 use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
-use crate::task::restriction::Restriction;
-use crate::task::scheduler::{current_process_identity, current_thread_credentials, current_thread_uid, current_tid, run_thread_as};
+use crate::task::restriction::{new_loan, Restriction};
+use crate::task::scheduler::{current_process_identity, current_thread_credentials, current_thread_uid, current_tid, end_loan, run_thread_as};
 use alloc::{string::String, sync::Arc, vec::Vec};
 
 const LIMIT: usize = 256 * 1024;
@@ -76,6 +76,8 @@ struct Call {
     /// Limits of the calling thread
     limits: Restriction,
     phase: Phase,
+    /// Set once a thread of the server ran as the caller
+    loan: u64,
 }
 
 struct InterfacePolicy {
@@ -157,10 +159,17 @@ pub(super) fn cleanup(pd: u64) {
     let mut bus = RPC.lock();
     bus.interfaces.retain(|i| i.server != pd);
     bus.endpoints.retain(|e| e.owner != pd);
-    bus.calls.retain(|c| c.client != pd);
+    let mut over = Vec::new();
+    bus.calls.retain(|c| {
+        if c.client == pd && c.loan != 0 {
+            over.push(c.loan);
+        }
+        c.client != pd
+    });
     bus.idle.retain(|i| i.server != pd);
     let clients = bus.stop(pd, true);
     drop(bus);
+    over.into_iter().for_each(|loan| end_loan(loan, false));
     clients.into_iter().for_each(tell_thread);
 }
 
@@ -239,6 +248,7 @@ fn send(pd: u64, port: u64, header: u64, input: u64) -> Result<(), u32> {
         com,
         limits,
         phase: Phase::Queued,
+        loan: 0,
     });
     drop(bus);
     if !copy_to_user_bytes(header, &packet.0, 48) {
@@ -268,8 +278,11 @@ fn reply(pd: u64, header: u64, data: u64) -> Result<(), u32> {
     call.packet.set(36, packet.word(36));
     call.payload = bytes;
     call.phase = Phase::Replied;
-    let client = call.thread;
+    let (loan, client) = (call.loan, call.thread);
     drop(bus);
+    if loan != 0 {
+        end_loan(loan, true);
+    }
     tell_thread(client);
     Ok(())
 }
@@ -391,10 +404,19 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         4 => return send(pd, a, b, c),
         5 => return receive(pd, a as u32, b, c, false),
         6 => return reply(pd, a, b),
-        7 if a != 0 => RPC
-            .lock()
-            .calls
-            .retain(|v| !(v.client == pd && v.packet.word(40) == a as u32)),
+        7 if a != 0 => {
+            let mut loan = 0;
+            RPC.lock().calls.retain(|v| {
+                let ended = v.client == pd && v.packet.word(40) == a as u32;
+                if ended {
+                    loan = v.loan;
+                }
+                !ended
+            });
+            if loan != 0 {
+                end_loan(loan, false);
+            }
+        }
         // A server owns at most 32 interface slots. Capture the descriptor
         // while it is valid. A null descriptor releases the slot.
         8 if a < 32 => {
@@ -442,16 +464,18 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         // Run this thread as the caller of a request in progress, with the
         // rights that the calling thread had.
         13 => {
-            let (principal, limits) = {
-                let bus = RPC.lock();
-                let call = bus
-                    .calls
-                    .iter()
-                    .find(|c| c.server == pd && c.phase == Phase::Running && u64::from(c.packet.word(40)) == a)
-                    .ok_or(FAILED)?;
-                (call.packet.word(44), call.limits)
-            };
-            if !run_thread_as(principal as u16, (principal >> 16) as u16, limits, IMPERSONATION) {
+            // Under the lock, so that the call cannot end in between.
+            let mut bus = RPC.lock();
+            let call = bus
+                .calls
+                .iter_mut()
+                .find(|c| c.server == pd && c.phase == Phase::Running && u64::from(c.packet.word(40)) == a)
+                .ok_or(FAILED)?;
+            if call.loan == 0 {
+                call.loan = new_loan();
+            }
+            let principal = call.packet.word(44);
+            if !run_thread_as(principal as u16, (principal >> 16) as u16, call.limits, IMPERSONATION, call.loan) {
                 return Err(DENIED);
             }
         }

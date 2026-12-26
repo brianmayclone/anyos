@@ -29,7 +29,7 @@ impl super::Scheduler {
         let (owner, thread) = (&self.threads[debugger], &self.threads[target]);
         // The process counts, also while one of its threads acts for a user.
         let allowed = (owner.uid == 0 && owner.limits.current.is_none())
-            || (owner.uid == thread.home_identity().0 && thread.capabilities & !owner.capabilities == 0);
+            || (owner.controlling_uid() == thread.home_identity().0 && thread.capabilities & !owner.capabilities == 0);
         // From a sandbox only programs with the same limits or tighter ones
         let limits = owner.limits.current;
         allowed

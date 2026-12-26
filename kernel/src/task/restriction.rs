@@ -44,6 +44,8 @@ pub struct Caller {
 
 impl Restriction {
     pub const NONE: Self = Self { denied: 0, only: None, level: FULL };
+    /// No identity is left that could grant anything.
+    pub const NOTHING: Self = Self { denied: ALL, only: None, level: UNTRUSTED };
 
     pub fn new(denied: u32, only: Option<u32>, level: u32) -> Self {
         Self { denied: denied & ALL, only: only.map(|set| set & ALL), level: level.min(FULL) }
@@ -131,13 +133,21 @@ pub struct Limits {
     pub member: u32,
     /// User and group of its process while it runs as another user
     pub home: Option<(u16, u16)>,
+    /// The call that this other user comes from, 0 if none
+    pub loan: u64,
+}
+
+/// A number for one call that a server may act for
+pub fn new_loan() -> u64 {
+    static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
 }
 
 impl Limits {
-    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None };
+    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None, loan: 0 };
 
     pub fn inherited(self) -> Self {
-        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None }
+        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None, loan: 0 }
     }
 }
 

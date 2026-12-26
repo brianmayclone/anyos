@@ -2,7 +2,7 @@
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::syscall::handlers::authorization::administrator;
 use crate::task::restriction::{Caller, Restriction, ADMINISTRATORS, EVERYONE, FULL, LOW, USER};
-use crate::task::users::{self, windows_setup::{available, keeps, limits, unlimited, GID, NAME, UID}};
+use crate::task::users::{self, windows_setup::{available, keeps, limits, may_act_for, unlimited, GID, NAME, NOBODY, UID}};
 
 pub static SUITE: TestSuite = TestSuite {
     name: "users::windows_setup",
@@ -11,6 +11,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "reserved", run: reserved },
         TestCase { name: "passes_on_folders", run: passes_on_folders },
         TestCase { name: "sandbox", run: sandbox },
+        TestCase { name: "acts_for_callers", run: acts_for_callers },
         TestCase { name: "unknown_account", run: unknown_account },
     ],
 };
@@ -28,6 +29,8 @@ fn reserved(ctx: &mut TestContext) {
     ctx.expect_true(!users::add_user("somebody", "", 1000, GID, "", "/"), "the group is taken");
     ctx.expect_true(!users::add_user("Windows-Setup", "", 1000, 1000, "", "/"), "the name is taken");
     ctx.expect_true(!users::add_group("somebody", GID), "no second group");
+    ctx.expect_true(!users::add_user("somebody", "", NOBODY, 1000, "", "/"), "nobody stays nobody");
+    ctx.expect_true(!users::add_group("somebody", NOBODY), "and has no group");
     ctx.expect_true(users::lookup_uid(UID).is_none(), "nobody can sign in");
     ctx.expect_true(users::next_uid() >= 1000, "people start at 1000");
     let mut name = [0; 32];
@@ -56,6 +59,20 @@ fn sandbox(ctx: &mut TestContext) {
     let own = Caller { uid: UID, member: true };
     ctx.expect_true(limits().permits_file(own, UID, 0xF00, 15), "its own files");
     ctx.expect_true(!limits().permits_file(own, 0, 0xF00, 1), "not those of root");
+}
+
+fn acts_for_callers(ctx: &mut TestContext) {
+    ctx.expect_true(may_act_for(1000, 1000, 1), "a user who called");
+    ctx.expect_true(!may_act_for(1000, 1000, 0), "nobody without a call");
+    ctx.expect_true(!may_act_for(0, 0, 1) && !may_act_for(0, 1000, 1), "not root");
+    ctx.expect_true(!may_act_for(1000, 0, 1), "not the group of root");
+    ctx.expect_true(!may_act_for(UID, GID, 1) && !may_act_for(NOBODY, NOBODY, 1), "no account of the system");
+    // What is left to a thread whose call is over
+    let own = Caller { uid: 1000, member: true };
+    for right in [1, 2, 4, 8] {
+        ctx.expect_true(!Restriction::NOTHING.permits_file(own, 1000, 0xFFF, right), "no right is left");
+    }
+    ctx.expect_true(Restriction::NOTHING.with(Restriction::NONE) == Restriction::NOTHING, "and none comes back");
 }
 
 fn unknown_account(ctx: &mut TestContext) {

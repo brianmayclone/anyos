@@ -56,7 +56,7 @@ impl Owner {
     fn current() -> Option<Self> {
         let session = sys_desktop_session(0);
         let uid = scheduler::current_thread_uid();
-        if session == 0 || session as u16 != uid {
+        if session == 0 || session as u16 != uid || users::windows_setup::is_current() {
             return None;
         }
         Some(Self {
@@ -107,6 +107,9 @@ pub(crate) fn administrator(uid: u16, gid: u16) -> bool {
 
 /// Whether the caller is an administrator already.
 pub(super) fn existing_right() -> bool {
+    if users::windows_setup::is_current() {
+        return false;
+    }
     let uid = scheduler::current_thread_uid();
     uid == 0 || administrator(uid, scheduler::current_thread_gid())
 }
