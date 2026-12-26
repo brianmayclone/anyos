@@ -1,8 +1,15 @@
 // Changing between formats of plain samples. compressed.m has AAC.
 #include "compressed.h"
 
+// With MXE_DEBUG: what a program wanted that a converter does not do.
+static OSStatus told(const char *what, UInt32 p, OSStatus e) {
+  static int debug = -1; if (debug < 0) debug = getenv("MXE_DEBUG") != NULL;
+  if (e && debug) fprintf(stderr, "MXE: a sound converter cannot %s '%c%c%c%c': %d\n", what, (char)(p >> 24), (char)(p >> 16), (char)(p >> 8), (char)p, (int)e); return e;
+}
+static void shown(const char *what, const Format *f) { fprintf(stderr, "MXE: a sound converter %s '%c%c%c%c' %g Hz, %u channels, %u bits, flags %x, %u bytes for %u frames\n", what, (char)(f->kind >> 24), (char)(f->kind >> 16), (char)(f->kind >> 8), (char)f->kind, f->rate, (unsigned)f->channels, (unsigned)f->bits, (unsigned)f->flags, (unsigned)f->packet_bytes, (unsigned)f->packet_frames); }
+
 static void renew(Converter *c) { c->have = 1; c->at = 1; for (UInt32 k = 0; k < MOST_CHANNELS; k++) if (c->held[k]) c->held[k][0] = 0; }
-OSStatus AudioConverterNew(const Format *a, const Format *b, Converter **out) {
+static OSStatus converter_new(const Format *a, const Format *b, Converter **out) {
   if (!a || !b || !out) return -50; *out = NULL;
   if (compressed(a) || compressed(b)) { Converter *c = calloc(1, sizeof *c); c->magic = 'conv'; c->from = *a; c->to = *b; OSStatus e = coder_new(c); if (e) free(c); else *out = c; return e; }
   if (!usable(a) || !usable(b)) return BAD_CONVERSION; Converter *c = calloc(1, sizeof *c); c->magic = 'conv'; c->from = *a; c->to = *b; c->room = 2 * SLICE; for (UInt32 k = 0; k < a->channels; k++) c->held[k] = calloc(c->room, 4);
@@ -10,8 +17,8 @@ OSStatus AudioConverterNew(const Format *a, const Format *b, Converter **out) {
 }
 OSStatus AudioConverterDispose(Converter *c) { if (!c || c->magic != 'conv') return -50; if (c->coder) coder_dispose(c); for (UInt32 k = 0; k < MOST_CHANNELS; k++) free(c->held[k]); c->magic = 0; free(c); return 0; } 
 OSStatus AudioConverterReset(Converter *c) { if (!c || c->magic != 'conv') return -50; if (c->coder) { coder_reset(c); return 0; } renew(c); return 0; }
-OSStatus AudioConverterSetProperty(Converter *c, UInt32 p, UInt32 n, const void *v) { if (!c || !v) return -50; if (c->coder) return coder_set(c, p, n, v); switch (p) { case 'chmp': if (n > sizeof c->map) return BAD_SIZE; memcpy(c->map, v, n); return 0; case 'srcq': case 'srca': case 'prmm': case 'cdqu': return 0; } return NO_PROPERTY; }
-OSStatus AudioConverterGetProperty(Converter *c, UInt32 p, UInt32 *n, void *v) { if (!c || !n || !v) return -50; if (c->coder) return coder_get(c, p, n, v, NULL); UInt32 w; switch (p) { case 'acfd': case 'acod': if (*n < sizeof(Format)) return BAD_SIZE; memcpy(v, p == 'acfd' ? &c->from : &c->to, *n = sizeof(Format)); return 0; case 'xops': case 'mops': w = c->to.packet_bytes; break; case 'mips': case 'xips': w = c->from.packet_bytes; break;
+static OSStatus converter_set(Converter *c, UInt32 p, UInt32 n, const void *v) { if (!c || !v) return -50; if (c->coder) return coder_set(c, p, n, v); switch (p) { case 'chmp': if (n > sizeof c->map) return BAD_SIZE; memcpy(c->map, v, n); return 0; case 'srcq': case 'srca': case 'prmm': case 'cdqu': return 0; } return NO_PROPERTY; }
+static OSStatus converter_get(Converter *c, UInt32 p, UInt32 *n, void *v) { if (!c || !n || !v) return -50; if (c->coder) return coder_get(c, p, n, v, NULL); UInt32 w; switch (p) { case 'acfd': case 'acod': if (*n < sizeof(Format)) return BAD_SIZE; memcpy(v, p == 'acfd' ? &c->from : &c->to, *n = sizeof(Format)); return 0; case 'xops': case 'mops': w = c->to.packet_bytes; break; case 'mips': case 'xips': w = c->from.packet_bytes; break;
     case 'cobs': if (*n < 4) return BAD_SIZE; memcpy(&w, v, 4); w = (UInt32)(w / c->from.frame_bytes * c->to.rate / c->from.rate) * c->to.frame_bytes; break; case 'cibs': if (*n < 4) return BAD_SIZE; memcpy(&w, v, 4); w = (UInt32)ceil(w / c->to.frame_bytes * c->from.rate / c->to.rate) * c->from.frame_bytes; break; default: return NO_PROPERTY; } if (*n < 4) return BAD_SIZE; memcpy(v, &w, *n = 4); return 0; }
 OSStatus AudioConverterGetPropertyInfo(Converter *c, UInt32 p, UInt32 *n, Boolean *writable) {
   if (!c || c->magic != 'conv') return -50; if (c->coder) return coder_get(c, p, n, NULL, writable); UInt32 size;
@@ -36,3 +43,6 @@ OSStatus AudioConverterFillComplexBuffer(Converter *c, Source f, void *x, UInt32
 }
 OSStatus AudioConverterConvertComplexBuffer(Converter *c, UInt32 n, const Buffers *in, Buffers *out) { if (!c || c->magic != 'conv' || !in || !out) return -50; if (c->coder || c->from.rate != c->to.rate) return 'op??'; if (holds(&c->from, in) < n || holds(&c->to, out) < n) return BAD_SIZE; for (UInt32 k = 0; k < n;) { UInt32 m = MIN(n - k, SLICE); take(c, in, k, m); give(c, out, k, m); k += m; } filled(&c->to, out, n); return 0; }
 OSStatus AudioConverterConvertBuffer(Converter *c, UInt32 n, const void *in, UInt32 *m, void *out) { if (!c || c->magic != 'conv' || !m) return -50; if (c->coder || (c->from.flags | c->to.flags) & SEPARATE && (c->from.channels > 1 || c->to.channels > 1)) return 'op??'; Buffers a = {1, {{c->from.channels, n, (void *)in}}}, b = {1, {{c->to.channels, *m, out}}}; OSStatus e = AudioConverterConvertComplexBuffer(c, n / c->from.frame_bytes, &a, &b); *m = e ? 0 : b.buffers[0].bytes; return e; }
+OSStatus AudioConverterNew(const Format *a, const Format *b, Converter **out) { OSStatus e = converter_new(a, b, out); if (getenv("MXE_DEBUG") && a && b) { shown(e ? "cannot be made from" : "from", a); shown("to", b); } return e; }
+OSStatus AudioConverterSetProperty(Converter *c, UInt32 p, UInt32 n, const void *v) { return told("set", p, converter_set(c, p, n, v)); }
+OSStatus AudioConverterGetProperty(Converter *c, UInt32 p, UInt32 *n, void *v) { return told("tell", p, converter_get(c, p, n, v)); }

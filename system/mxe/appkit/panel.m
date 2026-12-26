@@ -27,8 +27,9 @@
   _open = NO; NSModalResponse r = y ? NSModalResponseOK : NSModalResponseCancel; if (!_then) { if ([NSApp modalWindow] == self) [NSApp stopModalWithCode:r]; return; } void (^f)(NSModalResponse) = _then; _then = nil; [_owner autorelease]; _owner = nil; f(r); [f release]; [self release];
 }
 - (void)_picked:(NSString *)paths {
+  if (getenv("MXE_DEBUG")) NSLog(@"MXE: chosen for %@: %@, open %d, dropped %d, delegate %@, kinds %@, types %@", [self class], paths, _open, _dropped, [[self delegate] class], _kinds, _types);
   if (_dropped) { _dropped--; return; } if (!_open) return; NSMutableArray *a = [NSMutableArray array]; for (NSString *p in [paths componentsSeparatedByString:@"\x1e"]) if ([p length]) [a addObject:[NSURL fileURLWithPath:p]]; id d = [self delegate];
-  if ([a count] && [d respondsToSelector:@selector(panel:validateURL:error:)]) for (NSURL *u in a) { NSError *e = nil; if ([d panel:self validateURL:u error:&e]) continue; if (e) [[NSAlert alertWithError:e] runModal]; if (_open) [self _ask]; return; }
+  if ([a count] && [d respondsToSelector:@selector(panel:validateURL:error:)]) for (NSURL *u in a) { NSError *e = nil; if ([d panel:self validateURL:u error:&e]) continue; if (getenv("MXE_DEBUG")) NSLog(@"MXE: the program does not want %@: %@", u, e); if (e) [[NSAlert alertWithError:e] runModal]; if (_open) [self _ask]; return; }
   if ([a count]) { _urls = [a copy]; NSURL *u = [a objectAtIndex:0]; [self setDirectoryURL:[u URLByDeletingLastPathComponent]]; if ([self _wishes] & PICK_SAVE) [self setNameFieldStringValue:[u lastPathComponent]]; } [self _finish:[a count] != 0];
 }
 - (NSModalResponse)runModal { if (!display.online) return NSModalResponseCancel; NSModalResponse r = [NSApp runModalForWindow:self]; return r == NSModalResponseOK ? r : NSModalResponseCancel; }

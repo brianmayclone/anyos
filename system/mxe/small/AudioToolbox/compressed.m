@@ -115,6 +115,11 @@ OSStatus coder_set(Converter *c, UInt32 what, UInt32 n, const void *v) {
     case 'icl ': case 'ocl ': if (n < 4) return BAD_SIZE; if (k->encodes == (what == 'icl ')) { k->layout = w; arrange(c); } return 0;
     case 'prim': if (n < 8) return BAD_SIZE; memcpy(k->prime, v, 8); return 0;
     case 'chmp': return AudioConverterSetProperty(k->plain, what, n, v);
+    case 'acfd': case 'acod': {
+      // The format of the samples may change after all, for example once the program knows the channels of the stream.
+      if (n < sizeof(Format)) return BAD_SIZE; Format f; memcpy(&f, v, sizeof f); Format *own = what == 'acfd' ? &c->from : &c->to; if ((what == 'acfd') != k->encodes) return f.kind == own->kind && f.rate == own->rate && f.channels == own->channels ? 0 : BAD_CONVERSION;
+      if (!usable(&f)) return BAD_CONVERSION; const Format *coded = k->encodes ? &c->to : &c->from; Format inner = floats(coded->rate, coded->channels, true); Converter *plain; OSStatus e = AudioConverterNew(k->encodes ? &f : &inner, k->encodes ? &inner : &f, &plain); if (e) return e;
+      AudioConverterDispose(k->plain); k->plain = plain; *own = f; arrange(c); return 0; }
     case 'cdqu': case 'srcq': case 'srca': case 'prmm': return 0;
   }
   return NO_PROPERTY;
