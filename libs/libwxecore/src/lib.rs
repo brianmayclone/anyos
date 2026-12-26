@@ -31,9 +31,11 @@ mod clr_registry;
 mod directx_registry;
 #[cfg(not(feature = "host"))]
 mod environment;
+#[cfg(not(feature = "host"))]
 mod typelib_registry;
 #[cfg(not(feature = "host"))]
 mod time_zones;
+pub mod native_images;
 #[cfg(not(feature = "host"))]
 pub mod rootfs;
 #[cfg(not(feature = "host"))]

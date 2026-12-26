@@ -889,6 +889,7 @@ fn build_graphics() {
     build_msi_service(&dir);
     build_programs(&dir);
     build_service_starter(&dir);
+    build_native_images(&dir);
     build_package_installer(&dir);
     build_dism(&dir);
     build_powershell(&dir);
@@ -1205,6 +1206,30 @@ fn build_service_starter(dir: &std::path::Path) {
         .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
                "/timestamp:0", "/out:services.exe", "starter.obj", "starter.lib", "kernel32.lib"])
         .status().expect("linking service starter").success());
+}
+
+fn build_native_images(dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed=win32/native_images.c");
+    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
+    for (name, library, exports) in [
+        ("images-advapi32", "advapi32", "RegOpenKeyExW\nRegQueryValueExW\nRegCloseKey\n"),
+        ("images-kernel32", "kernel32", "GetCurrentProcess\nSetPriorityClass\nGetWindowsDirectoryW\nGetFileAttributesW\nCreateProcessW\nWaitForSingleObject\nGetExitCodeProcess\nCloseHandle\nExitProcess\n"),
+    ] {
+        std::fs::write(dir.join(format!("{name}.def")), format!("LIBRARY {library}.dll\nEXPORTS\n{exports}")).unwrap();
+        assert!(Command::new(&linker).current_dir(dir)
+            .args(["/lib", "/machine:x64", &format!("/def:{name}.def"), &format!("/out:{name}.lib")])
+            .status().expect("linking the imports of nativeimages").success());
+    }
+    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
+               "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
+               "-c", "win32/native_images.c", "-o"])
+        .arg(dir.join("nativeimages.obj"))
+        .status().expect("compiling nativeimages").success());
+    assert!(Command::new(&linker).current_dir(dir)
+        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console", "/timestamp:0",
+               "/out:nativeimages.exe", "nativeimages.obj", "images-advapi32.lib", "images-kernel32.lib"])
+        .status().expect("linking nativeimages").success());
 }
 
 fn build_package_installer(dir: &std::path::Path) {

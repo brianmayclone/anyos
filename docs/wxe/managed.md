@@ -90,12 +90,21 @@ wrong name, an expired or an unknown certificate.
 bar with `WindowChrome`. 32-bit programs have no TLS through SSPI yet. Windows
 Forms has not been checked.
 
-The original 64-bit `ngen install` writes native images, tested with
-`System.Xml` and the assemblies it needs. Its worker runs as a protected
-process. Only programs that Microsoft signed for this purpose can start so.
+Installers order native images of their assemblies from .NET Framework.
+Without these images .NET compiles the assemblies anew at every start.
+As in Windows, anyOS has the orders carried out in the background: when
+nothing was ordered for two minutes and the computer is not on battery,
+`C:\Windows\System32\nativeimages.exe` starts the original generator with
+`ngen executeQueuedItems`. All its processes run in the idle priority class.
+Orders of earlier installations are carried out too. An interrupted run goes
+on after the next start of the system. This covers 64-bit images. The workers
+of the 32-bit `ngen` need calls through a type library between PE32 processes,
+which WXE does not have yet, so these orders stay in the list.
+
+The worker of `ngen` runs as a protected process. Only programs that Microsoft signed for this purpose can start so.
 Other processes may wait for them, ask for their name and exit code, suspend
 and end them. `ngen queue` and `ngen update /queue` fail, because the COM
-interface of the task scheduler is missing. The 32-bit `ngen` is untested.
+interface of the task scheduler is missing.
 
 These results come from own test programs in a virtual machine.
 

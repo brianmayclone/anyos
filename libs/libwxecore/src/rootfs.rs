@@ -6602,6 +6602,10 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         .is_ok_and(|bytes| bytes.as_slice() == SERVICES) {
         return false;
     }
+    if !fs::read_to_vec(&join(&config.system32(), "nativeimages.exe"))
+        .is_ok_and(|bytes| bytes.as_slice() == NATIVE_IMAGES) {
+        return false;
+    }
     if !fs::read_to_vec(&join(&config.system32(), "wxemanaged.exe"))
         .is_ok_and(|bytes| bytes.as_slice() == MANAGED_HOST) {
         return false;
@@ -6891,6 +6895,7 @@ pub fn expected_dlls() -> &'static [&'static str] {
 
 const MSI_SERVICE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxeinst.exe"));
 const SERVICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/services.exe"));
+const NATIVE_IMAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nativeimages.exe"));
 const MANAGED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxemanaged.exe"));
 /// The part of .NET Framework that Windows itself provides.
 const MSCOREE: [(&str, &[u8]); 2] = [
@@ -6965,6 +6970,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     }
     ok &= fs::write_bytes(&join(&config.system32(), "wxeinst.exe"), MSI_SERVICE).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "services.exe"), SERVICES).is_ok();
+    ok &= fs::write_bytes(&join(&config.system32(), "nativeimages.exe"), NATIVE_IMAGES).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "wxemanaged.exe"), MANAGED_HOST).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
     for (path, image) in MSCOREE.into_iter().chain(PROGRAMS) {

@@ -354,6 +354,39 @@ fn dispatch(store: &mut Store, key: &str, minute: u64, tick: &Tick) -> Result<()
     Ok(())
 }
 
+/// Has native images of .NET Framework made that installations have ordered,
+/// one run at a time and not on battery, like the task of Windows.
+#[derive(Default)]
+struct NativeImages {
+    wait: libwxecore::native_images::Patience,
+    running: u32,
+}
+
+impl NativeImages {
+    fn check(&mut self) {
+        if self.running != 0 {
+            let code = process::try_waitpid(self.running);
+            if code == process::STILL_RUNNING {
+                return;
+            }
+            anyos_std::log_info!("wxe: native images finished with {}", code);
+            self.running = 0;
+        }
+        let config = libwxecore::config::WxeConfig::defaults();
+        let on_battery = sys::power_sources().is_some_and(|power| power.plugged_in == Some(false));
+        if on_battery || !self.wait.due(libwxecore::native_images::ordered(&config)) {
+            return;
+        }
+        let tid = process::wxe_spawn(&libwxecore::native_images::program(&config), "");
+        if tid == 0 || tid == u32::MAX {
+            anyos_std::log_warn!("wxe: cannot start the native images");
+        } else {
+            anyos_std::log_info!("wxe: native images are made in the background");
+            self.running = tid;
+        }
+    }
+}
+
 pub fn session(machine: bool) {
     if machine && !administrator() {
         return;
@@ -391,6 +424,7 @@ pub fn session(machine: bool) {
     }
     let mut desktop = None;
     let mut idle = false;
+    let mut images = NativeImages::default();
     let mut tick = Tick {
         machine,
         login: None,
@@ -416,6 +450,9 @@ pub fn session(machine: bool) {
                     }
                 }
             }
+        }
+        if machine {
+            images.check();
         }
         process::sleep(15000);
     }
