@@ -6,4 +6,3 @@ description = "Ordered records in one file, with a bounded cache and commits tha
 
 [dependencies]
 
-[workspace]

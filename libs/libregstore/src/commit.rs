@@ -69,6 +69,7 @@ impl<M: Memory> Store<M> {
         self.flight = Some(Flight { batch: batch.clone(), freed: core::mem::take(&mut self.held) });
         self.generation += 1;
         self.fresh = 0;
+        self.altered = false;
         Ok(Some(batch))
     }
     /// A page of the batch on its way. It stays as it is until `finish`.

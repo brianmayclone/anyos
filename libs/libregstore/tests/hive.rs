@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 mod common;
 use common::{with, Disk, Heap, Random};
-use libregstore::{Answer, Error, Found, Hive, No, Store};
+use libregstore::{Answer, Entry, Error, Found, Hive, No, Store};
 use std::collections::BTreeMap;
 
 fn new(limit: usize) -> Hive<Heap> { Hive::create(Store::create(Heap, limit, 1 << 20).unwrap()) }
@@ -22,8 +22,20 @@ fn write(h: &mut Hive<Heap>, disk: &mut Disk) {
     disk.flush();
     h.store.finish(&batch);
 }
+/// Keys in steps of three, then values
+fn all(h: &mut Hive<Heap>, disk: &Disk, path: &[u8]) -> core::result::Result<Vec<Entry>, No> {
+    let mut entries: Vec<Entry> = Vec::new();
+    loop {
+        let after = entries.last().map_or(Vec::new(), |e| e.name.clone());
+        let next = on(h, disk, |h| h.keys(path, &after, 3))?;
+        entries.extend_from_slice(&next);
+        if next.len() < 3 { break }
+    }
+    entries.extend(on(h, disk, |h| h.values(path))?);
+    Ok(entries)
+}
 fn names(h: &mut Hive<Heap>, disk: &Disk, path: &[u8]) -> Vec<String> {
-    on(h, disk, |h| h.list(path)).unwrap().into_iter().map(|e| String::from_utf8(e.name).unwrap()).collect()
+    all(h, disk, path).unwrap().into_iter().map(|e| String::from_utf8(e.name).unwrap()).collect()
 }
 fn number(h: &Hive<Heap>, path: &[u8]) -> (u64, u64) {
     // For keys in memory
@@ -53,7 +65,7 @@ fn keys_and_values() {
     assert_eq!(h.put(b"KSOFT\\VZETA", [b"", b""], true, 16).unwrap(), Err(No::Exists));
     assert_eq!(h.find(b"KSOFT\\VNONE").unwrap(), Err(No::Entry));
     assert_eq!(h.find(b"KNONE\\VNONE").unwrap(), Err(No::Path));
-    for bad in [&b"XA"[..], b"KA/B", b"K\x80", b"KA\\", b"KSOFT\\K:", &[b'K'; 251]] {
+    for bad in [&b"XA"[..], b"KA/B", b"K\x80", b"KA\\", b"KSOFT\\K:", &[b'K'; 256]] {
         assert!(h.make(bad, 1).unwrap().is_err());
         assert!(h.find(bad).unwrap().is_err());
     }
@@ -73,6 +85,9 @@ fn times_go_on() {
         assert!(time > last && time >= now);
         last = time;
     }
+    // The same again is no change.
+    h.put(b"KA\\VX", [&[4], b""], false, 400).unwrap().unwrap();
+    assert_eq!(number(&h, b"KA").1, last);
     h.remove(b"KA\\VX", 300).unwrap().unwrap();
     assert!(number(&h, b"KA").1 > last);
 }
@@ -160,7 +175,7 @@ fn like_a_map_of_paths() {
                     }
                 }
                 _ => {
-                    let found = on(&mut h, &disk, |h| h.list(p.as_bytes()));
+                    let found = all(&mut h, &disk, p.as_bytes());
                     if !map.contains_key(&p) { assert_eq!(found, Err(No::Path)); continue }
                     let mut found: Vec<String> = found.unwrap().into_iter().map(|e| String::from_utf8(e.name).unwrap()).collect();
                     let first = format!("{p}\\");
@@ -178,5 +193,25 @@ fn like_a_map_of_paths() {
             assert_eq!(on(&mut h, &disk, |h| h.read(p.as_bytes(), 0, &mut out)), Ok(v.len()));
             assert!(out == *v);
         }
+    }
+}
+
+/// The longest value fits into the memory of a user, and so do several of
+/// them one after the other.
+#[test]
+fn longest_values() {
+    let (mut h, mut disk) = (new(1024), Disk::default());
+    h.make(b"KA", 1).unwrap().unwrap();
+    let bytes = vec![7u8; 1 << 20];
+    for i in 0..20u8 {
+        while !h.room(bytes.len()) { write(&mut h, &mut disk) }
+        let name = [b"KA\\V".as_slice(), &[b'A' + i; 250]].concat();
+        on(&mut h, &disk, |h| h.put(&name, [&[1, 0, 0, i], &bytes], false, 1)).unwrap();
+    }
+    let mut out = vec![0; 5];
+    for i in 0..20u8 {
+        let name = [b"KA\\V".as_slice(), &[b'A' + i; 250]].concat();
+        assert_eq!(on(&mut h, &disk, |h| h.read(&name, 3, &mut out)), Ok(bytes.len() + 4));
+        assert_eq!(out, [i, 7, 7, 7, 7]);
     }
 }

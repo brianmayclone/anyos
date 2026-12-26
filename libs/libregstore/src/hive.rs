@@ -22,7 +22,7 @@ const ROOT: u64 = 1;
 const NEXT_KEY: usize = 0;
 const NEXT_VALUE: usize = 1;
 /// Longest part, as in a file name
-pub const PART: usize = 250;
+pub const PART: usize = 255;
 /// Pages that one change takes at most, beside those for its data
 const CHANGE: usize = 80;
 
@@ -160,32 +160,49 @@ impl<M: Memory> Hive<M> {
         self.store.read(&data, data.len() - bytes + from.min(bytes), out)?;
         Ok(Ok(bytes))
     }
-    /// All entries of a key: first the keys by name, then the values in the
-    /// order in which they were made. Lists are not among them.
-    pub fn list(&self, path: &[u8]) -> Answer<Vec<Entry>> {
+    /// The next entry of a key from this record on, with the rest of its name
+    fn next(&self, from: &[u8], kind: u8) -> Result<Option<(Vec<u8>, Entry)>> {
+        let Some((key, data)) = self.store.seek(from)? else { return Ok(None) };
+        if key.len() < 9 || key[..8] != from[..8] || key[8] != kind {
+            return Ok(None);
+        }
+        let part = &key[8..];
+        let found = self.look(part, &data)?;
+        let head = before(part);
+        let (b, _) = self.start::<{ 17 + 256 }>(&data)?;
+        let name = b[head..head + usize::from(b[head - 1])].to_vec();
+        if !name.eq_ignore_ascii_case(part) {
+            return Err(Error::Damaged);
+        }
+        let mut after = key.to_vec();
+        after.push(0);
+        Ok(Some((after, Entry { name, found, order: if head == 9 { get64(&b, 0) } else { 0 } })))
+    }
+    /// The keys in a key by name, at most `most`, after the one with this part
+    pub fn keys(&self, path: &[u8], after: &[u8], most: usize) -> Answer<Vec<Entry>> {
         let Some(number) = self.walk(path)? else { return Ok(Err(No::Path)) };
-        let mut entries = Vec::new();
-        let mut from = number.to_be_bytes().to_vec();
-        while let Some((key, data)) = self.store.seek(&from)? {
-            if key.len() < 9 || key[..8] != from[..8] {
-                break;
-            }
-            let part = &key[8..];
-            if part[0] != b'S' {
-                let found = self.look(part, &data)?;
-                let head = before(part);
-                let (b, _) = self.start::<{ 17 + 256 }>(&data)?;
-                let name = b[head..head + usize::from(b[head - 1])].to_vec();
-                if !name.eq_ignore_ascii_case(part) {
-                    return Err(Error::Damaged);
-                }
-                entries.push(Entry { name, found, order: if head == 9 { get64(&b, 0) } else { 0 } });
-            }
-            from.clear();
-            from.extend_from_slice(key);
+        let mut from = record(number, if after.is_empty() { b"K" } else { after });
+        if !after.is_empty() {
             from.push(0);
         }
-        entries.sort_by_key(|e| e.order); // Stable: keys have 0 and stay sorted.
+        let mut entries = Vec::new();
+        while entries.len() < most {
+            let Some((next, entry)) = self.next(&from, b'K')? else { break };
+            entries.push(entry);
+            from = next;
+        }
+        Ok(Ok(entries))
+    }
+    /// The values of a key in the order in which they were made
+    pub fn values(&self, path: &[u8]) -> Answer<Vec<Entry>> {
+        let Some(number) = self.walk(path)? else { return Ok(Err(No::Path)) };
+        let mut entries = Vec::new();
+        let mut from = record(number, b"V");
+        while let Some((next, entry)) = self.next(&from, b'V')? {
+            entries.push(entry);
+            from = next;
+        }
+        entries.sort_by_key(|e| e.order);
         Ok(Ok(entries))
     }
     /// The time of a key becomes that of a change of its entries, never an
@@ -208,7 +225,7 @@ impl<M: Memory> Hive<M> {
 
     /// Whether a change with so much data can begin. If not, waiting changes
     /// have to be written first.
-    pub fn room(&self, bytes: usize) -> bool { self.store.room(CHANGE + bytes / 2048) }
+    pub fn room(&self, bytes: usize) -> bool { self.store.room(CHANGE + bytes / 4000) }
 
     pub fn make(&mut self, path: &[u8], now: u64) -> Answer<()> {
         let (number, part) = match self.place(path)? {
@@ -229,6 +246,20 @@ impl<M: Memory> Hive<M> {
         self.store.put(&key, &data)?;
         self.store.numbers[NEXT_KEY] = next + 1;
         Ok(Ok(()))
+    }
+    fn holds(&self, key: &[u8], data: &[u8]) -> Result<bool> {
+        let Some(former) = self.store.get(key)? else { return Ok(false) };
+        if former.len() != data.len() {
+            return Ok(false);
+        }
+        let mut b = [0; 512];
+        for (i, part) in data.chunks(b.len()).enumerate() {
+            self.store.read(&former, i * 512, &mut b[..part.len()])?;
+            if b[..part.len()] != *part {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
     /// Sets a value or list. `fresh`: only if there is none
     pub fn put(&mut self, path: &[u8], bytes: [&[u8]; 2], fresh: bool, now: u64) -> Answer<()> {
@@ -255,6 +286,10 @@ impl<M: Memory> Hive<M> {
         }
         let made = get64(&data, 0) == next;
         bytes.iter().for_each(|b| data.extend_from_slice(b));
+        // The same data again is no change, and the key keeps its time.
+        if !made && self.holds(&key, &data)? {
+            return Ok(Ok(()));
+        }
         self.touch(path, now)?;
         self.store.put(&key, &data)?;
         if made {

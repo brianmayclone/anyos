@@ -221,6 +221,7 @@ dependencies = [
  "libgpu_abi",
  "libinf",
  "libiso",
+ "libregstore",
  "libwifi",
  "libwxeui",
  "md-5",
@@ -2228,6 +2229,10 @@ dependencies = [
 
 [[package]]
 name = "libregex"
+version = "0.1.0"
+
+[[package]]
+name = "libregstore"
 version = "0.1.0"
 
 [[package]]

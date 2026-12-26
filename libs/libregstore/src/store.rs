@@ -11,7 +11,8 @@ use alloc::{boxed::Box, vec::Vec};
 /// The first pages of a file are the two heads.
 pub const HEADS: u32 = 2;
 pub const KEY_LIMIT: usize = 600;
-pub const VALUE_LIMIT: usize = 1 << 20;
+/// Room for 1 MiB with what the registry keeps beside it
+pub const VALUE_LIMIT: usize = (1 << 20) + 1024;
 /// Pages that only a removal may take, so that a full disk can be cleared
 const RESERVE: usize = 64;
 const MAGIC: u32 = 0x5352_4557; // "WERS"
@@ -39,7 +40,9 @@ pub struct Store<M: Memory> {
     /// generation is there.
     pub(crate) held: Vec<u32>,
     pub(crate) flight: Option<crate::commit::Flight>,
-    pub numbers: [u64; NUMBERS],
+    pub(crate) numbers: [u64; NUMBERS],
+    /// A number changed. It counts with the next commit, too.
+    pub(crate) altered: bool,
 }
 
 impl<M: Memory> Store<M> {
@@ -67,10 +70,12 @@ impl<M: Memory> Store<M> {
             end: HEADS,
             most: most.min((MAPS * DESCRIBED) as u32),
             fresh: 0,
-            dirty_limit: limit / 4,
+            // Also with little memory the longest value has room.
+            dirty_limit: (limit / 4).max((limit / 2).min(400)),
             held: Vec::new(),
             flight: None,
             numbers: [0; NUMBERS],
+            altered: false,
         }
     }
     /// The newer of the two heads that is complete counts.
@@ -202,7 +207,12 @@ impl<M: Memory> Store<M> {
         self.held.push(number);
     }
     /// Whether there is something to write
-    pub fn changed(&self) -> bool { self.fresh > 0 || !self.held.is_empty() }
+    pub fn changed(&self) -> bool { self.fresh > 0 || !self.held.is_empty() || self.altered }
+    pub fn number(&self, i: usize) -> u64 { self.numbers[i] }
+    pub fn set_number(&mut self, i: usize, value: u64) {
+        self.numbers[i] = value;
+        self.altered = true;
+    }
     /// Pages in memory
     pub fn pages(&self) -> usize { self.cache.len() }
     /// Size of the file in pages
