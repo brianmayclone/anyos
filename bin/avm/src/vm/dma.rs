@@ -262,7 +262,7 @@ mod tests {
         let mut d = IdeController::with_memory_disk(vec![3; 512]);
         let mut slave = IdeController::disabled();
         slave.secondary_channel = true;
-        slave.slave_storage = IdeStorage::Memory(vec![5; 512]);
+        slave.slave_storage = Storage::Memory(vec![5; 512]);
         d.secondary = Some(Box::new(slave));
         let mut ram = vec![0; 16384];
         let base = atapi::DATA;
@@ -349,7 +349,7 @@ mod tests {
             bm(&mut d, 0, 1);
             d.run_dma(&mut ram);
             assert_eq!(d.bm[0].status, ERROR | INTERRUPT);
-            assert_eq!(d.storage, IdeStorage::Memory(vec![0; 1024]));
+            assert_eq!(d.storage, Storage::Memory(vec![0; 1024]));
             assert_eq!(d.status, STATUS_DRDY | STATUS_ERR);
             bm(&mut d, 0, 0);
             out(&mut d, PRIMARY_STATUS_COMMAND, 0xc8);
@@ -375,7 +375,7 @@ mod tests {
             assert_eq!(d.bm[0].status, ERROR | INTERRUPT);
             assert_eq!(d.pending_irq(), Some(14));
             assert_eq!(d.status, STATUS_DRDY | STATUS_ERR);
-            assert_eq!(d.storage, IdeStorage::Memory(vec![42; 512]));
+            assert_eq!(d.storage, Storage::Memory(vec![42; 512]));
             assert_eq!(ram, original);
         }
     }

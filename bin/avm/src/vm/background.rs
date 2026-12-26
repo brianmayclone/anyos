@@ -1,7 +1,7 @@
 //! Slow work on disk images, outside the thread that runs the processors.
 //! A job takes the storage along and brings it back. So nobody else can use
 //! the file in the meantime, and the guest sees a busy drive.
-use super::{read_storage, write_storage, IdeStorage};
+use super::storage::{read_storage, write_storage, Storage};
 use alloc::vec::Vec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,7 +12,7 @@ pub(super) enum Work {
 }
 
 pub(super) struct Job {
-    pub storage: IdeStorage,
+    pub storage: Storage,
     pub work: Work,
     pub data: Vec<u8>,
     /// Written data has to be safe before the guest hears of it.
@@ -81,7 +81,7 @@ pub(super) fn rest() {
 
 /// Start the threads now. They end together with the thread that starts them.
 #[cfg(not(target_os = "linux"))]
-pub(in crate::vm) fn prepare() {
+pub(super) fn prepare() {
     worker::prepare();
 }
 
@@ -93,7 +93,7 @@ pub(super) fn discard(fd: u32) {
 
 /// Close a medium that the guest gave back. `prepare` starts the threads again.
 #[cfg(not(target_os = "linux"))]
-pub(in crate::vm) fn tidy(prepare: bool) {
+pub(super) fn tidy(prepare: bool) {
     worker::tidy(prepare);
 }
 

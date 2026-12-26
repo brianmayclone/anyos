@@ -1,19 +1,19 @@
 use alloc::{boxed::Box, vec::Vec};
 #[path = "atapi.rs"]
 mod atapi;
-#[path = "background.rs"]
-pub(super) mod background;
 #[path = "dma.rs"]
 mod dma;
-#[path = "sparse.rs"]
-mod sparse;
 use atapi::Atapi;
-use background::{Background, Job, Work};
-use sparse::Backing;
 
 #[cfg(any(test, not(target_os = "linux")))]
 use crate::errors::VmError;
 
+use super::background::{self, Background, Job, Work};
+#[cfg(any(test, not(target_os = "linux")))]
+use super::storage::open_file_disk;
+#[cfg(not(target_os = "linux"))]
+use super::storage::open_optical_block;
+use super::storage::{read_storage, write_storage, Storage, SECTOR_SIZE};
 use super::{exit_reason, VmExitInfo};
 
 const PRIMARY_DATA: u16 = 0x1f0;
@@ -25,7 +25,6 @@ const PRIMARY_LBA_HIGH: u16 = 0x1f5;
 const PRIMARY_DRIVE_HEAD: u16 = 0x1f6;
 const PRIMARY_STATUS_COMMAND: u16 = 0x1f7;
 const PRIMARY_ALT_STATUS_CONTROL: u16 = 0x3f6;
-const SECTOR_SIZE: usize = 512;
 const MAX_MULTIPLE: u8 = 16;
 const ERROR_ABRT: u8 = 0x04;
 const ERROR_IDNF: u8 = 0x10;
@@ -36,31 +35,9 @@ const STATUS_DRDY: u8 = 0x40;
 const STATUS_BSY: u8 = 0x80;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum IdeStorage {
-    None,
-    Memory(Vec<u8>),
-    #[cfg(not(target_os = "linux"))]
-    OpticalBlock {
-        device: u32,
-        sectors: u32,
-    },
-    File {
-        fd: u32,
-        sectors: u32,
-        writable: bool,
-        sparse: Option<sparse::Sparse>,
-    },
-    /// Away with a job in the background.
-    Lent {
-        sectors: u32,
-        writable: bool,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct IdeController {
-    storage: IdeStorage,
-    slave_storage: IdeStorage,
+    storage: Storage,
+    slave_storage: Storage,
     // Optional ATA slave sharing the secondary channel with the DVD.
     secondary: Option<Box<IdeController>>,
     secondary_channel: bool,
@@ -105,11 +82,11 @@ struct WriteTarget {
 impl IdeController {
     pub(super) fn disabled() -> Self {
         Self {
-            storage: IdeStorage::None,
-            slave_storage: IdeStorage::None,
+            storage: Storage::None,
+            slave_storage: Storage::None,
             secondary: None,
             secondary_channel: false,
-            cd: Atapi::new(IdeStorage::None),
+            cd: Atapi::new(Storage::None),
             control: 0,
             irq: false,
             error: 0,
@@ -137,7 +114,7 @@ impl IdeController {
     #[cfg(test)]
     fn with_memory_disk(bytes: Vec<u8>) -> Self {
         let mut controller = Self::disabled();
-        controller.storage = IdeStorage::Memory(bytes);
+        controller.storage = Storage::Memory(bytes);
         controller.status = STATUS_DRDY;
         controller
     }
@@ -177,7 +154,7 @@ impl IdeController {
             }
             if iso.is_empty() {
                 // Keep a discoverable empty DVD tray on disk-only boots.
-                controller.cd = Atapi::new(IdeStorage::Memory(Vec::new()));
+                controller.cd = Atapi::new(Storage::Memory(Vec::new()));
             } else {
                 let media = match iso {
                     #[cfg(not(target_os = "linux"))]
@@ -209,176 +186,6 @@ impl IdeController {
     }
 }
 
-impl IdeStorage {
-    fn writable(&self) -> bool {
-        matches!(
-            self,
-            Self::Memory(_) | Self::File { writable: true, .. } | Self::Lent { writable: true, .. }
-        )
-    }
-
-    /// Access may take long, so it belongs into the background.
-    fn slow(&self) -> bool {
-        !matches!(self, Self::None | Self::Memory(_))
-    }
-
-    fn lend(&mut self) -> Self {
-        let lent = Self::Lent { sectors: self.sectors(), writable: self.writable() };
-        core::mem::replace(self, lent)
-    }
-
-    fn flush(&mut self) -> bool {
-        match self {
-            Self::File {
-                fd,
-                writable: true,
-                sparse,
-                ..
-            } => {
-                let mut file = ImageFile(*fd);
-                match sparse {
-                    Some(map) => map.flush(&mut file),
-                    None => file.flush(),
-                }
-            }
-            _ => true,
-        }
-    }
-
-    fn sectors(&self) -> u32 {
-        match self {
-            Self::Memory(bytes) => (bytes.len() / SECTOR_SIZE) as u32,
-            Self::File { sectors, .. } | Self::Lent { sectors, .. } => *sectors,
-            #[cfg(not(target_os = "linux"))]
-            Self::OpticalBlock { sectors, .. } => *sectors,
-            Self::None => 0,
-        }
-    }
-}
-
-struct ImageFile(u32);
-impl Backing for ImageFile {
-    fn read_at(&mut self, offset: usize, out: &mut [u8]) -> bool {
-        read_disk_file(self.0, offset, out)
-    }
-    fn write_at(&mut self, offset: usize, data: &[u8]) -> bool {
-        write_disk_file(self.0, offset, data)
-    }
-    fn flush(&mut self) -> bool {
-        anyos_std::fs::fsync(self.0 as i32)
-    }
-}
-
-// Read-only optical input for a secondary virtual disk containing a raw ISO.
-// Never expose partitions or a writable physical-disk path.
-#[cfg(not(target_os = "linux"))]
-fn open_optical_block() -> Result<IdeStorage, VmError> {
-    use anyos_std::sys;
-    let mut list = [0u8; 64 * 32];
-    let n = sys::disk_list(&mut list) as usize;
-    if n <= 32 {
-        for dev in list.chunks_exact(64).take(n) {
-            if dev[1] != 1 || dev[2] != 255 {
-                continue;
-            }
-            let size = u64::from_le_bytes(dev[16..24].try_into().unwrap());
-            let mut probe = [0; 512];
-            let device = dev[0] as u32;
-            if size > 68
-                && size <= u32::MAX as u64
-                && sys::disk_read(device, 64, 1, &mut probe) == 1
-                && matches!(&probe[1..6], b"CD001" | b"BEA01")
-            {
-                return Ok(IdeStorage::OpticalBlock {
-                    device,
-                    sectors: size as u32,
-                });
-            }
-        }
-    }
-    Err(VmError::InvalidState(
-        "secondary drive does not contain an ISO",
-    ))
-}
-
-#[cfg(any(test, not(target_os = "linux")))]
-fn open_file_disk(path: &str, writable: bool) -> Result<IdeStorage, VmError> {
-    use anyos_std::fs;
-    let error = VmError::InvalidState("invalid disk image");
-    let mut stat = [0; 7];
-    if path.len() > 255
-        || !path.starts_with('/')
-        || path.as_bytes().contains(&0)
-        || path.starts_with("/dev/")
-        || path
-            .split('/')
-            .skip(1)
-            .any(|p| matches!(p, "" | "." | ".."))
-    {
-        return Err(error);
-    }
-    let result = if writable {
-        fs::lstat(path, &mut stat)
-    } else {
-        fs::stat(path, &mut stat)
-    };
-    if result != 0 || stat[0] != 0 || (writable && stat[2] & 1 != 0) {
-        return Err(error);
-    }
-    // Two independent extent tables must never publish mappings to the
-    // same physical image. The lock lives until the final descriptor closes.
-    let fd = fs::open(
-        path,
-        if writable {
-            fs::O_WRITE | fs::O_EXLOCK
-        } else {
-            0
-        },
-    );
-    if fd == u32::MAX {
-        return Err(if writable {
-            VmError::InvalidState("disk is in use or not writable")
-        } else {
-            error
-        });
-    }
-    let result = (|| {
-        let mut info = [0; 4];
-        if fs::fstat(fd, &mut info) != 0 || info[0] != 0 {
-            return None;
-        }
-        let size = usize::try_from(fs::lseek64(fd, 0, fs::SEEK_END)?).ok()?;
-        // A renamed sparse image must never expose its extent table as
-        // writable guest sectors. Also handle the GUI's uppercase suffix.
-        let sparse_name = path
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("avmdisk"));
-        let mut signature = [0; 8];
-        if writable && !sparse_name && !read_disk_file(fd, 0, &mut signature) {
-            return None;
-        }
-        let sparse = if sparse_name || &signature == sparse::MAGIC {
-            Some(sparse::Sparse::open(&mut ImageFile(fd), size)?)
-        } else {
-            None
-        };
-        let size = sparse.as_ref().map(|s| s.size).unwrap_or(size);
-        if size < 512 || size % 512 != 0 || (writable && size > (128usize << 30)) {
-            return None;
-        }
-        Some(IdeStorage::File {
-            fd,
-            sectors: u32::try_from(size / 512).ok()?,
-            writable,
-            sparse,
-        })
-    })();
-    if result.is_none() {
-        fs::close(fd);
-    }
-    result.ok_or(error)
-}
-
 impl IdeController {
     pub(super) fn close(&mut self) {
         if let Some(secondary) = &mut self.secondary {
@@ -387,12 +194,12 @@ impl IdeController {
         self.settle();
         self.cd.settle();
         for storage in [&mut self.storage, &mut self.slave_storage, &mut self.cd.media] {
-            if matches!(storage, IdeStorage::File { .. }) {
+            if matches!(storage, Storage::File { .. }) {
                 if !storage.flush() {
                     anyos_std::println!("avm: failed to flush disk image before close");
                 }
             }
-            if let IdeStorage::File { fd, .. } = storage {
+            if let Storage::File { fd, .. } = storage {
                 if anyos_std::fs::close(*fd) != 0 {
                     anyos_std::println!("avm: failed to close disk image");
                 }
@@ -664,14 +471,14 @@ impl IdeController {
     }
 
     fn has_disk(&self) -> bool {
-        !matches!(self.selected_storage(), IdeStorage::None)
+        !matches!(self.selected_storage(), Storage::None)
     }
 
     fn selected_slave(&self) -> bool {
         (self.drive_head & 0x10) != 0
     }
 
-    fn selected_storage(&self) -> &IdeStorage {
+    fn selected_storage(&self) -> &Storage {
         if self.selected_slave() {
             &self.slave_storage
         } else {
@@ -687,7 +494,7 @@ impl IdeController {
         }
     }
 
-    fn storage_mut(&mut self) -> &mut IdeStorage {
+    fn storage_mut(&mut self) -> &mut Storage {
         if self.selected_slave() {
             &mut self.slave_storage
         } else {
@@ -1037,91 +844,6 @@ impl IdeController {
     }
 }
 
-fn read_storage(storage: &mut IdeStorage, offset: usize, end: usize, data: &mut [u8]) -> bool {
-    match storage {
-        IdeStorage::Memory(bytes) => {
-            data.copy_from_slice(&bytes[offset..end]);
-            true
-        }
-        IdeStorage::File { fd, sparse, .. } => {
-            if let Some(map) = sparse {
-                map.read(&mut ImageFile(*fd), offset, data)
-            } else {
-                read_disk_file(*fd, offset, data)
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        IdeStorage::OpticalBlock { device, .. } => {
-            let first = offset / 512;
-            let count = end.div_ceil(512) - first;
-            if offset % 512 == 0 && data.len() == count * 512 {
-                return anyos_std::sys::disk_read(*device, first as u64, count as u32, data)
-                    == count as u32;
-            }
-            let mut buf = alloc::vec![0;count*512];
-            if anyos_std::sys::disk_read(*device, first as u64, count as u32, &mut buf)
-                != count as u32
-            {
-                return false;
-            }
-            data.copy_from_slice(&buf[offset % 512..offset % 512 + data.len()]);
-            true
-        }
-        IdeStorage::None | IdeStorage::Lent { .. } => false,
-    }
-}
-
-fn write_storage(storage: &mut IdeStorage, offset: usize, data: &[u8]) -> bool {
-    match storage {
-        IdeStorage::Memory(bytes) => {
-            bytes[offset..offset + data.len()].copy_from_slice(data);
-            true
-        }
-        IdeStorage::File {
-            fd,
-            writable: true,
-            sparse,
-            ..
-        } => match sparse {
-            Some(map) => map.write(&mut ImageFile(*fd), offset, data),
-            None => write_disk_file(*fd, offset, data),
-        },
-        _ => false,
-    }
-}
-
-fn read_disk_file(fd: u32, offset: usize, data: &mut [u8]) -> bool {
-    use anyos_std::fs;
-    if fs::lseek64(fd, offset as i64, fs::SEEK_SET) != Some(offset as u64) {
-        return false;
-    }
-    let mut done = 0usize;
-    while done < data.len() {
-        let n = fs::read(fd, &mut data[done..]) as usize;
-        if n == 0 || n > data.len() - done {
-            return false;
-        }
-        done += n;
-    }
-    true
-}
-
-fn write_disk_file(fd: u32, offset: usize, data: &[u8]) -> bool {
-    use anyos_std::fs;
-    if fs::lseek64(fd, offset as i64, fs::SEEK_SET) != Some(offset as u64) {
-        return false;
-    }
-    let mut done = 0usize;
-    while done < data.len() {
-        let n = fs::write(fd, &data[done..]) as usize;
-        if n == 0 || n > data.len() - done {
-            return false;
-        }
-        done += n;
-    }
-    true
-}
-
 fn is_ide_port(port: u16) -> bool {
     if (atapi::DATA..=atapi::DATA + 7).contains(&port) || port == atapi::CONTROL {
         return true;
@@ -1165,7 +887,7 @@ fn write_ide_ascii(buffer: &mut [u8], word_index: usize, word_count: usize, text
 #[cfg(test)]
 mod tests {
     use super::{
-        IdeController, IdeStorage, PRIMARY_ALT_STATUS_CONTROL, PRIMARY_DATA, PRIMARY_DRIVE_HEAD,
+        IdeController, Storage, PRIMARY_ALT_STATUS_CONTROL, PRIMARY_DATA, PRIMARY_DRIVE_HEAD,
         PRIMARY_ERROR_FEATURES, PRIMARY_LBA_LOW, PRIMARY_SECTOR_COUNT, PRIMARY_STATUS_COMMAND,
         SECTOR_SIZE, STATUS_DRDY, STATUS_DRQ, STATUS_ERR, PRIMARY_LBA_HIGH, PRIMARY_LBA_MID, STATUS_BSY,
     };
@@ -1273,7 +995,7 @@ mod tests {
         d.run_dma(&mut ram);
         out(&mut d, PRIMARY_ALT_STATUS_CONTROL, 4);
         out(&mut d, PRIMARY_ALT_STATUS_CONTROL, 0);
-        assert!(!d.dma_ready() && matches!(d.storage, IdeStorage::File { .. }));
+        assert!(!d.dma_ready() && matches!(d.storage, Storage::File { .. }));
         start(&mut d, 0xc8, 9);
         d.run_dma(&mut ram);
         d.run_dma(&mut []);
@@ -1584,7 +1306,7 @@ mod tests {
     #[test]
     fn set_multiple_mode_is_per_device_and_zero_count_transfers_256_sectors() {
         let mut d = IdeController::with_memory_disk(alloc::vec![0; 256 * SECTOR_SIZE]);
-        d.slave_storage = IdeStorage::Memory(alloc::vec![0; SECTOR_SIZE]);
+        d.slave_storage = Storage::Memory(alloc::vec![0; SECTOR_SIZE]);
         out(&mut d, PRIMARY_SECTOR_COUNT, 4);
         out(&mut d, PRIMARY_STATUS_COMMAND, 0xc6);
         assert_eq!(status(&mut d), STATUS_DRDY);
@@ -1631,7 +1353,7 @@ mod tests {
         out(&mut d, PRIMARY_ALT_STATUS_CONTROL, 4);
         out(&mut d, PRIMARY_ALT_STATUS_CONTROL, 0);
         assert_eq!((status(&mut d), d.pending_irq()), (STATUS_DRDY, None));
-        let IdeStorage::Memory(bytes) = &d.storage else {
+        let Storage::Memory(bytes) = &d.storage else {
             unreachable!()
         };
         assert_eq!(&bytes[..SECTOR_SIZE], &[0x11; SECTOR_SIZE]);
@@ -1647,7 +1369,7 @@ mod tests {
             out(&mut d, PRIMARY_STATUS_COMMAND, command);
             assert_eq!((status(&mut d), d.error), (STATUS_DRDY | STATUS_ERR, 0x10));
         }
-        d.storage = IdeStorage::File {
+        d.storage = Storage::File {
             fd: 1,
             sectors: 4,
             writable: false,
@@ -1664,7 +1386,7 @@ mod tests {
     fn backing_errors_preserve_unwritten_lba_and_fail_flush() {
         // Use an invalid descriptor to force the host backing's error path.
         let mut d = IdeController::disabled();
-        d.storage = IdeStorage::File {
+        d.storage = Storage::File {
             fd: u32::MAX,
             sectors: 4,
             writable: true,
@@ -1859,7 +1581,7 @@ mod tests {
         }
         assert_eq!(state.status, STATUS_DRDY);
         match &state.storage {
-            IdeStorage::Memory(bytes) => {
+            Storage::Memory(bytes) => {
                 assert_eq!(bytes[SECTOR_SIZE], 0xaa);
                 assert_eq!(bytes[SECTOR_SIZE + 1], 0x55);
             }
@@ -1922,7 +1644,7 @@ mod tests {
     #[test]
     fn identifies_slave_seed_disk() {
         let mut state = IdeController::with_memory_disk(alloc::vec![0u8; 2 * SECTOR_SIZE]);
-        state.slave_storage = IdeStorage::Memory(alloc::vec![0u8; 4 * SECTOR_SIZE]);
+        state.slave_storage = Storage::Memory(alloc::vec![0u8; 4 * SECTOR_SIZE]);
         let _ = state.io_action(&VmExitInfo {
             reason: exit_reason::IO_INSTRUCTION,
             io_port: super::PRIMARY_DRIVE_HEAD,

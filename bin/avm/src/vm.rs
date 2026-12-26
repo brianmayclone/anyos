@@ -6,6 +6,7 @@ use crate::errors::VmError;
 mod acpi;
 mod apic;
 mod assessment;
+mod background;
 #[cfg(not(target_os = "linux"))]
 mod debug;
 mod driver;
@@ -36,6 +37,8 @@ mod registers;
 mod serial;
 mod smbios;
 mod smp;
+mod sparse;
+mod storage;
 mod tpm;
 mod training;
 #[cfg(test)]
@@ -52,8 +55,6 @@ use apic::{apic_mmio_action, is_apic_mmio};
 use assessment::{assess_runtime_exit, describe_exit, RuntimeExitAssessment};
 #[cfg(not(target_os = "linux"))]
 use bootstrap::{configure_direct_linux_vcpu, configure_seabios_vcpu};
-#[cfg(not(target_os = "linux"))]
-use ide::background;
 use ide::IdeController;
 #[cfg(not(target_os = "linux"))]
 use memory::{

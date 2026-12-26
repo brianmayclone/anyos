@@ -1,7 +1,7 @@
 //! Secondary IDE channel. The master is a read-only ATAPI CD/DVD-ROM.
 //! PACKET requests are 12 bytes. A READ may span many bounded PIO phases.
 use super::{
-    read_storage, write_ide_ascii, write_ide_word, Background, IdeStorage, Job, Work, STATUS_BSY,
+    read_storage, write_ide_ascii, write_ide_word, Background, Storage, Job, Work, STATUS_BSY,
     STATUS_DRDY, STATUS_DRQ, STATUS_ERR,
 };
 use alloc::vec::Vec;
@@ -13,7 +13,7 @@ const READ_AHEAD: usize = 32 * BLOCK;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Atapi {
-    pub(super) media: IdeStorage,
+    pub(super) media: Storage,
     registers: [u8; 8],
     control: u8,
     identify: bool,
@@ -38,7 +38,7 @@ pub(super) struct Atapi {
 }
 
 impl Atapi {
-    pub(super) fn new(media: IdeStorage) -> Self {
+    pub(super) fn new(media: Storage) -> Self {
         let mut cd = Self {
             media,
             registers: [0; 8],
@@ -110,7 +110,7 @@ impl Atapi {
         self.media.sectors() as usize / 4
     }
     fn selected(&self) -> bool {
-        self.registers[6] & 0x10 == 0 && !matches!(self.media, IdeStorage::None)
+        self.registers[6] & 0x10 == 0 && !matches!(self.media, Storage::None)
     }
 
     /// Import discs are transient. The host cannot overwrite configured
@@ -118,7 +118,7 @@ impl Atapi {
     pub(super) fn insert(&mut self, data: Vec<u8>) -> bool {
         if data.is_empty()
             || !data.len().is_multiple_of(BLOCK)
-            || !matches!(self.media, IdeStorage::Memory(_))
+            || !matches!(self.media, Storage::Memory(_))
             || self.locked
             || self.registers[7] & STATUS_DRQ != 0
         {
@@ -130,10 +130,10 @@ impl Atapi {
 
     fn exchange(&mut self, data: Vec<u8>) {
         self.event = if data.is_empty() { 3 } else { 2 };
-        if let IdeStorage::File { fd, .. } = self.media {
+        if let Storage::File { fd, .. } = self.media {
             super::background::discard(fd);
         }
-        self.media = IdeStorage::Memory(data);
+        self.media = Storage::Memory(data);
         self.cached.clear();
         self.phase.clear();
         self.changed = true;
@@ -389,7 +389,7 @@ impl Atapi {
             }
             0x1b => {
                 let removable =
-                    matches!(self.media, IdeStorage::Memory(_) | IdeStorage::File { .. });
+                    matches!(self.media, Storage::Memory(_) | Storage::File { .. });
                 if c[4] & 3 == 2 && blocks != 0 && removable {
                     if self.locked {
                         self.fail(5, 0x53);
@@ -465,7 +465,7 @@ mod tests {
         let mut bytes = alloc::vec![0;64*BLOCK];
         bytes[17 * BLOCK..17 * BLOCK + 7].copy_from_slice(b"\0CD001\x01");
         bytes[18 * BLOCK..19 * BLOCK].fill(42);
-        Atapi::new(IdeStorage::Memory(bytes))
+        Atapi::new(Storage::Memory(bytes))
     }
     fn packet(drive: &mut Atapi, data: [u8; 12], limit: u16) {
         drive.write(DATA + 4, limit as u32, 1);
@@ -478,7 +478,7 @@ mod tests {
     }
     #[test]
     fn removable_dvd_reports_empty_insertion_lock_and_ejection() {
-        let mut d = Atapi::new(IdeStorage::Memory(Vec::new()));
+        let mut d = Atapi::new(Storage::Memory(Vec::new()));
         let capacity = [0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let event = [0x4a, 1, 0, 0, 16, 0, 0, 0, 8, 0, 0, 0];
         packet(&mut d, capacity, 2048);
