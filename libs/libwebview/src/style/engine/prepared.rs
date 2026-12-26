@@ -1029,6 +1029,12 @@ impl RuleIndex {
 
     /// The selectors that require something the element has.
     fn keyed_candidates(&self, tag: Tag, attrs: &[crate::dom::Attr], buf: &mut Vec<usize>) {
+        self.keyed_candidates_in(tag, attrs, &[], buf);
+    }
+
+    /// The same, but others than those in `spans` may be left out. No spans
+    /// at all stand for everything.
+    fn keyed_candidates_in(&self, tag: Tag, attrs: &[crate::dom::Attr], spans: &[(u32, u32)], buf: &mut Vec<usize>) {
         buf.clear();
         if self.keyed.is_empty() {
             return;
@@ -1040,8 +1046,20 @@ impl RuleIndex {
             let group = (hash >> (64 - GROUP_BITS)) as usize;
             let entries = &self.keyed[self.starts[group] as usize..self.starts[group + 1] as usize];
             let first = entries.partition_point(|entry| entry.0 < hash);
-            buf.extend(entries[first..].iter().take_while(|entry| entry.0 == hash).map(|entry| entry.1 as usize)
-                .filter(|&key| self.selectors[key].needs.own & !own == 0));
+            let mut add = |entries: &[(u64, u32)], end: u32| {
+                buf.extend(entries.iter().take_while(|entry| entry.0 == hash && entry.1 < end).map(|entry| entry.1 as usize)
+                    .filter(|&key| self.selectors[key].needs.own & !own == 0));
+            };
+            let mut entries = &entries[first..];
+            // A few are looked at faster than they are searched.
+            if spans.is_empty() || entries.get(4 * spans.len()).is_none_or(|entry| entry.0 != hash) {
+                add(entries, u32::MAX);
+                return;
+            }
+            for &(start, end) in spans {
+                entries = &entries[entries.partition_point(|&entry| entry < (hash, start))..];
+                add(entries, end);
+            }
         };
         keys.into_iter().for_each(append);
     }

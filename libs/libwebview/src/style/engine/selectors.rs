@@ -55,11 +55,20 @@ struct SelectorContext<'a> {
     scope: core::cell::Cell<RuleScope>,
     slots: crate::layout::flat::Slots,
     chains: Vec<core::cell::Cell<(usize, NodeId, bool)>>,
-    /// Rules without a required key by index and tree: those for its own
-    /// elements, and those for its host and slots.
-    general: core::cell::RefCell<Vec<(usize, BTreeMap<Option<NodeId>, [Vec<usize>; 3]>)>>,
+    /// The selectors of each index by tree.
+    by_tree: core::cell::RefCell<Vec<(usize, BTreeMap<Option<NodeId>, TreeRules>)>>,
     /// The ancestors of the last element, each with the names from there up.
     above: core::cell::RefCell<Vec<(NodeId, Names)>>,
+}
+
+/// The selectors of an index that belong to one tree.
+#[derive(Default)]
+struct TreeRules {
+    /// Those without a required key: for its own elements, for its host and
+    /// slots, and for parts.
+    general: [Vec<usize>; 3],
+    /// Where all of them are.
+    spans: Vec<(u32, u32)>,
 }
 
 /// Stands for the style sheet of the browser, which applies in every tree.
@@ -122,7 +131,7 @@ impl<'a> SelectorContext<'a> {
             scopes,
             scope: core::cell::Cell::new(RuleScope::Document),
             chains,
-            general: Default::default(),
+            by_tree: Default::default(),
             above: Default::default(),
         }
     }
@@ -203,8 +212,18 @@ impl<'a> SelectorContext<'a> {
                 slotted = self.slots.slot(slot);
             }
         }
-        if named {
+        if named && self.scopes.is_empty() {
             index.keyed_candidates(*tag, attrs, found);
+        } else if named {
+            let trees = self.trees(index, rules);
+            let mut spans: Vec<(u32, u32)> = [Some(NO_TREE), home].into_iter().chain(others.iter().copied().map(Some))
+                .filter_map(|tree| trees.get(&tree)).flat_map(|rules| rules.spans.iter().copied()).collect();
+            if spans.is_empty() {
+                return;
+            }
+            spans.sort_unstable();
+            spans.dedup();
+            index.keyed_candidates_in(*tag, attrs, &spans, found);
         }
         found.retain(|&key| match rules[index.selectors[key].rule] {
             RuleScope::UserAgent => true,
@@ -223,32 +242,14 @@ impl<'a> SelectorContext<'a> {
         }
         // Thousands of components with a rule for `*` each would come up at
         // every single element, so these are kept apart by tree.
-        let mut general = self.general.borrow_mut();
-        let address = index.selectors.as_ptr() as usize;
-        let at = general.iter().position(|(known, _)| *known == address).unwrap_or_else(|| {
-            let mut trees: BTreeMap<Option<NodeId>, [Vec<usize>; 3]> = BTreeMap::new();
-            for (kind, keys) in [&index.wildcard, &index.outside, &index.parts].into_iter().enumerate() {
-                for &key in keys {
-                    let tree = match rules[index.selectors[key].rule] {
-                        RuleScope::UserAgent => Some(NO_TREE),
-                        RuleScope::Document => None,
-                        RuleScope::Shadow(root) => Some(root),
-                        RuleScope::Inactive => continue,
-                    };
-                    trees.entry(tree).or_default()[kind].push(key);
-                }
-            }
-            general.push((address, trees));
-            general.len() - 1
-        });
-        let trees = &general[at].1;
+        let trees = self.trees(index, rules);
         let kinds = if others.is_empty() { 1 } else { 2 };
         for (at, tree) in [Some(NO_TREE), home].into_iter().chain(others.iter().copied().map(Some)).enumerate() {
             // Several slots may belong to one tree.
             if at >= 2 && (tree == home || others[..at - 2].contains(&others[at - 2])) {
                 continue;
             }
-            for keys in trees.get(&tree).into_iter().flat_map(|lists| &lists[..kinds]) {
+            for keys in trees.get(&tree).into_iter().flat_map(|rules| &rules.general[..kinds]) {
                 found.extend_from_slice(keys);
             }
         }
@@ -257,10 +258,48 @@ impl<'a> SelectorContext<'a> {
             for (at, tree) in core::iter::once(home).chain(homes).enumerate() {
                 // An element outside of all shadow trees is no part.
                 if at > 0 || home.is_some() {
-                    found.extend(trees.get(&tree).into_iter().flat_map(|lists| &lists[2]));
+                    found.extend(trees.get(&tree).into_iter().flat_map(|rules| &rules.general[2]));
                 }
             }
         }
+    }
+
+    /// The selectors of an index by the tree they apply to.
+    fn trees(&self, index: &RuleIndex, rules: &[RuleScope]) -> core::cell::Ref<'_, BTreeMap<Option<NodeId>, TreeRules>> {
+        let address = index.selectors.as_ptr() as usize;
+        let known = self.by_tree.borrow().iter().position(|(known, _)| *known == address);
+        let at = known.unwrap_or_else(|| {
+            let tree = |rule: usize| match rules[rule] {
+                RuleScope::UserAgent => Some(Some(NO_TREE)),
+                RuleScope::Document => Some(None),
+                RuleScope::Shadow(root) => Some(Some(root)),
+                RuleScope::Inactive => None,
+            };
+            let mut trees: BTreeMap<Option<NodeId>, TreeRules> = BTreeMap::new();
+            for (kind, keys) in [&index.wildcard, &index.outside, &index.parts].into_iter().enumerate() {
+                for &key in keys {
+                    if let Some(tree) = tree(index.selectors[key].rule) {
+                        trees.entry(tree).or_default().general[kind].push(key);
+                    }
+                }
+            }
+            // Nobody asks for these without shadow trees. The selectors
+            // are in the order of their rules.
+            let mut start = 0;
+            while !self.scopes.is_empty() && start < index.selectors.len() {
+                let first = index.selectors[start].rule;
+                let same = rules[first..].iter().take_while(|&&scope| scope == rules[first]).count();
+                let end = start + index.selectors[start..].partition_point(|item| item.rule < first + same);
+                if let Some(tree) = tree(first) {
+                    trees.entry(tree).or_default().spans.push((start as u32, end as u32));
+                }
+                start = end;
+            }
+            let mut by_tree = self.by_tree.borrow_mut();
+            by_tree.push((address, trees));
+            by_tree.len() - 1
+        });
+        core::cell::Ref::map(self.by_tree.borrow(), |by_tree| &by_tree[at].1)
     }
 
     /// The names of the ancestors of `node`. Elements come in tree order, so
