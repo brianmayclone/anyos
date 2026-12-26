@@ -2285,6 +2285,17 @@ fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64, op: u64, mask: 
         Ok(deadline) => deadline,
         Err(errno) => return linux_err(errno),
     };
+    futex_sleep(uaddr, expected, key, mask, deadline)
+}
+
+/// The same for native programs, see `syscall::word`: without a limit or for
+/// some milliseconds.
+pub(crate) fn futex_wait_word(uaddr: u64, expected: u32, ms: Option<u32>) -> u64 {
+    let deadline = ms.map(|ms| deadline_tick(ms as u128 * 1_000_000) as u32);
+    futex_sleep(uaddr, expected, futex_key(uaddr, false), u32::MAX, deadline)
+}
+
+fn futex_sleep(uaddr: u64, expected: u32, key: FutexKey, mask: u32, deadline: Option<u32>) -> u64 {
     use crate::{arch::hal, task::scheduler};
     let tid = scheduler::current_tid();
     let mut waited = false;

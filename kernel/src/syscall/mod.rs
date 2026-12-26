@@ -14,6 +14,7 @@ pub(crate) mod linux;
 pub mod table;
 #[cfg(target_arch = "x86_64")]
 mod vulkan;
+mod word;
 pub(crate) mod windows;
 pub use defs::*;
 
@@ -874,6 +875,11 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         SYS_GPU_VULKAN => {
             let r = vulkan::call([arg1_64, arg2_64, arg3_64, arg4_64, arg5_64, 0]);
+            handlers::deliver_pending_signal_default();
+            return r;
+        }
+        SYS_WORD => {
+            let r = word::call(arg1_64, arg2_64, arg3_64, arg4_64);
             handlers::deliver_pending_signal_default();
             return r;
         }

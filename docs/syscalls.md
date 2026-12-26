@@ -373,6 +373,7 @@ by a little-endian ticket and UID, and 6 to reply. Failure returns
 | 34 | `tick_hz` | — | hz | Get PIT tick frequency in Hz |
 | 35 | `uptime_ms` | — | ms | System uptime in milliseconds (TSC-based, sub-ms precision) |
 | 36 | `sleep_us` | microseconds | 0 | Sleep for N microseconds (high-resolution sleep) |
+| 526 | `word` | address, op, value, ms | see text | Sleep on a 32-bit word in memory. Op 0 waits while the word contains `value`, for at most `ms` milliseconds, or without a limit for `0xFFFFFFFF`. It returns 0 if the word changed or another thread woke it, 1 when the time is over and 2 after a signal. Callers read the word again in every case. Op 1 wakes up to `value` waiting threads, `ms` is 0, and returns how many. A word in shared memory is the same for every program that maps it, Linux programs with `futex` included. An invalid address or argument returns `u64::MAX`. 64-bit programs only |
 | 37 | `set_time` | buf_ptr (8 bytes) | 0 or error | Set the time in UTC. Input as `time` writes it, year 2000–2099, `ahead` −48 to 56. The hardware clock is only written if it does not already show this time plus `ahead`. Times since boot do not change |
 
 ## Swap Control

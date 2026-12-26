@@ -77,7 +77,7 @@ use socket::*;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use module_dev::FD as MODULE_FD;
 pub(crate) use event::{event_decref, event_incref, try_event_incref};
-pub(crate) use process::{cancel_futex_wait, futex_wake_addr};
+pub(crate) use process::{cancel_futex_wait, futex_wait_word, futex_wake_addr};
 pub(crate) use shared_mmap::writeback_on_exit as shared_mmap_writeback_on_exit;
 pub(crate) use socket::{native_inet, native_unix, socket_decref, socket_incref, try_socket_incref, Rights};
 

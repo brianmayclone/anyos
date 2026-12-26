@@ -178,6 +178,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_GPU_VIDEO, "gpu_video"),
     (SYS_GPU_VENUS, "gpu_venus"),
     (SYS_GPU_VULKAN, "gpu_vulkan"),
+    (SYS_WORD, "word"),
     (SYS_GPU_COMPUTE, "gpu_compute"),
     (SYS_GET_HOSTNAME, "get_hostname"),
     (SYS_SET_HOSTNAME, "set_hostname"),
