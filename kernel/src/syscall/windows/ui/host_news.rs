@@ -10,11 +10,14 @@ use crate::syscall::windows::waits::{self, News};
 const NUMBER: u32 = 0;
 const WAIT: u32 = 1;
 const TELL_OWNER: u32 = 2;
+const MAY_PLACE: u32 = 3;
+const PLACED: u32 = 4;
 
 /// Longest sleep between two looks at a request, if a wake went elsewhere.
 const LOOK: u32 = 10;
-/// How long a host may take to answer.
-const PATIENCE: u32 = 4000;
+/// A host that starts on a busy computer can take seconds. While it lives, a
+/// program must not take that for a refusal.
+const PATIENCE: u32 = 20_000;
 
 /// Something for the host of a window is in the surface.
 pub(super) fn tell_host(host: u32) {
@@ -35,7 +38,8 @@ fn host_of(surface: &Surface) -> u32 {
 pub(super) fn answer(surface: &Surface) -> Option<u32> {
     let cmd = &surface.command;
     let done = || (cmd.op.load(Ordering::Acquire) == 0).then(|| cmd.result.load(Ordering::Relaxed));
-    tell_host(host_of(surface));
+    let host = host_of(surface);
+    tell_host(host);
     // A running host often answers before a sleep would begin.
     for _ in 0..4096 {
         if let Some(result) = done() {
@@ -51,6 +55,8 @@ pub(super) fn answer(surface: &Surface) -> Option<u32> {
             return Some(result);
         }
         if surface.closed.load(Ordering::Acquire) != 0
+            || host == 0
+            || !scheduler::thread_exists(host)
             || scheduler::user_retirement_requested()
             || crate::syscall::handlers::sys_uptime_ms().wrapping_sub(start) >= PATIENCE
         {
@@ -69,8 +75,32 @@ pub(super) fn wait_frame(surface: &Surface) {
     }
 }
 
+/// Each window has a host of its own, and they start side by side. The desktop
+/// puts a new window in front, so they announce their windows in the order in
+/// which the program created them. None until the window is registered.
+fn may_place(host: u32) -> Option<bool> {
+    WXE_PROCESSES.lock().iter().find_map(|p| {
+        let at = p.ui.windows.iter().position(|w| w.host == host)?;
+        let owner = p.ui.windows[at].owner;
+        Some(!p.ui.windows[..at].iter().any(|w| {
+            w.owner == owner && !w.placed && !w.close_sent && w.quit.is_none()
+        }))
+    })
+}
+
+/// The desktop knows the window of this host. Returns the host of the next.
+fn placed(host: u32) -> Option<u32> {
+    WXE_PROCESSES.lock().iter_mut().find_map(|p| {
+        let at = p.ui.windows.iter().position(|w| w.host == host)?;
+        p.ui.windows[at].placed = true;
+        let owner = p.ui.windows[at].owner;
+        Some(p.ui.windows[at..].iter().find(|w| w.owner == owner && !w.placed).map_or(0, |w| w.host))
+    })
+}
+
 /// System call of the host. `op` 0 is its number of news, 1 waits until that is
-/// no longer `seen` or `ms` have passed, 2 tells the owner of its window.
+/// no longer `seen` or `ms` have passed, 2 tells the owner of its window. 3 asks
+/// whether it may show its window to the desktop, 4 says that it has done so.
 pub(crate) fn dispatch(op: u32, seen: u32, ms: u32) -> u32 {
     let tid = scheduler::current_tid();
     let news = News::of_thread(tid);
@@ -83,6 +113,12 @@ pub(crate) fn dispatch(op: u32, seen: u32, ms: u32) -> u32 {
             });
             if let Some(owner) = owner {
                 waits::tell_thread(owner);
+            }
+        }
+        MAY_PLACE => return may_place(tid).unwrap_or(false) as u32,
+        PLACED => {
+            if let Some(next) = placed(tid) {
+                tell_host(next);
             }
         }
         _ => {}

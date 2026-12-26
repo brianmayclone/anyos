@@ -161,6 +161,11 @@ static void paint(U i) {
 static void hidden(U i) { (void)i; CHECK(DestroyWindow(make(L"WxeSpeed", 0x80000000, 0))); }
 static void child(U i) { (void)i; CHECK(DestroyWindow(make(L"WxeSpeed", 0x50000000, window))); }
 static void shown(U i) { (void)i; CHECK(DestroyWindow(make(L"WxeSpeed", 0x10cf0000, 0))); }
+// A button needs the finished window, the others may be gone before that.
+static void filled(U i) {
+    H h = make(L"WxeSpeed", 0x00cf0000, 0);
+    CHECK(i < 1000 && h && make(L"BUTTON", 0x50000000, h) && DestroyWindow(h));
+}
 static void blit_small(U i) { CHECK(BitBlt(screen, (int)(i & 63), 0, 32, 32, memory, 0, 0, 0xcc0020)); }
 static void blit_full(U i) { (void)i; CHECK(BitBlt(screen, 0, 0, 640, 480, memory, 0, 0, 0xcc0020)); }
 static void text(U i) { CHECK(TextOutW(screen, 10, (int)(i % 20) * 20, L"The quick brown fox", 19)); }
@@ -237,6 +242,7 @@ void start(void) {
     measure("SetWindowText after 40 ms of rest", 5, title_late);
     measure("invalidate and paint", 100, paint);
     measure("create a hidden window", 10, hidden);
+    measure("create a window with a button", 10, filled);
     measure("create a child window", 10, child);
     measure("create a window on the screen", 3, shown);
     screen = GetDC(window), memory = CreateCompatibleDC(screen);

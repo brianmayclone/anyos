@@ -13,6 +13,16 @@ pub fn wait(seen: u32, ms: u32) {
     syscall3(SYS_WINDOW_NEWS, 1, seen as u64, ms as u64);
 }
 
+/// Whether all windows that the program created earlier are on the desktop.
+pub fn my_turn() -> bool {
+    syscall3(SYS_WINDOW_NEWS, 3, 0, 0) != 0
+}
+
+/// The desktop has the window of this host now, the next one may follow.
+pub fn placed() {
+    syscall3(SYS_WINDOW_NEWS, 4, 0, 0);
+}
+
 /// Wake the thread that owns the window. Store everything first.
 pub fn tell_owner() {
     syscall3(SYS_WINDOW_NEWS, 2, 0, 0);

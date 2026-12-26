@@ -131,6 +131,18 @@ pub fn run(args: &str) {
     if !visible || ex_style & WS_EX_NOACTIVATE != 0 {
         flags |= ui::WIN_FLAG_NO_ACTIVATE;
     }
+    // The desktop puts a new window in front, so the hosts of one thread go in
+    // the order in which it created the windows. Most never wait here.
+    for _ in 0..200 {
+        let seen = news::number();
+        if surface.closed.load(Ordering::Acquire) != 0 {
+            return; // the program has destroyed the window already
+        }
+        if news::my_turn() {
+            break;
+        }
+        news::wait(seen, 10);
+    }
     let win = ui::Window::new_with_flags(
         title,
         -1,
@@ -139,6 +151,7 @@ pub fn run(args: &str) {
         lh,
         flags,
     );
+    news::placed();
     if !visible {
         win.minimize();
     }

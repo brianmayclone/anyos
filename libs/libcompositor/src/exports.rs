@@ -120,6 +120,19 @@ fn poll_response(sub_id: u32, response: &mut [u32;5]) -> bool {
     false
 }
 
+/// Sleep until the desktop sends something to this thread, 5 ms at most.
+fn pause(sub_id: u32) {
+    let start = syscall::uptime_ms();
+    if syscall::evt_chan_wait(reply_channel_id(), sub_id, 5) == 0 && syscall::uptime_ms() == start {
+        syscall::sleep(1); // the channel is gone
+    }
+}
+
+/// Whether less than `ms` have passed since `start`.
+fn within(start: u32, ms: u32) -> bool {
+    syscall::uptime_ms().wrapping_sub(start) < ms
+}
+
 fn pending_event_matches(event: &[u32; 5], window_id: u32) -> bool {
     (event[0] >= 0x3000 && event[1] == window_id) || event[0] < 0x1000
 }
@@ -474,7 +487,7 @@ extern "C" fn export_create_window(
     // disk. A program that gives up then keeps running without its window.
     let mut response = [0u32; 5];
     let start = syscall::uptime_ms();
-    while syscall::uptime_ms().wrapping_sub(start) < CREATE_WINDOW_TIMEOUT_MS {
+    while within(start, CREATE_WINDOW_TIMEOUT_MS) {
         // Drain entire queue looking for our response
         while poll_response(sub_id, &mut response) {
             if response[0] == RESP_WINDOW_CREATED && response[3] == tid {
@@ -486,7 +499,7 @@ extern "C" fn export_create_window(
                 return window_id;
             }
         }
-        syscall::sleep(5);
+        pause(sub_id);
     }
 
     // Timeout — clean up
@@ -720,14 +733,15 @@ extern "C" fn export_add_sized_status_icon(
     syscall::evt_chan_emit(channel_id, &cmd);
     let mut response = [0; 5];
     let mut accepted = 0;
-    'wait: for _ in 0..400 {
+    let start = syscall::uptime_ms();
+    'wait: while within(start, 2000) {
         while poll_response(sub_id, &mut response) {
             if response[..4] == [RESP_STATUS_ICON, tid, icon_id, shm_id] {
                 accepted = response[4];
                 break 'wait;
             }
         }
-        syscall::sleep(5);
+        pause(sub_id);
     }
     syscall::shm_unmap(shm_id);
     syscall::shm_destroy(shm_id);
@@ -891,7 +905,8 @@ fn clipboard_fetch(
 
     // Poll for RESP_CLIPBOARD_DATA
     let mut response = [0u32; 5];
-    for _ in 0..if want == 0 { 50 } else { 200 } {
+    let start = syscall::uptime_ms();
+    while within(start, if want == 0 { 250 } else { 1000 }) {
         while poll_response(sub_id, &mut response) {
             if response[0] == RESP_CLIPBOARD_DATA && response[4] == tid {
                 let comp_shm_id = response[1];
@@ -920,7 +935,7 @@ fn clipboard_fetch(
                 return result_len;
             }
         }
-        syscall::sleep(5);
+        pause(sub_id);
     }
 
     // Timeout
@@ -976,7 +991,8 @@ extern "C" fn export_create_vram_window(
 
     // Poll for response
     let mut response = [0u32; 5];
-    for _ in 0..100 {
+    let start = syscall::uptime_ms();
+    while within(start, 500) {
         while poll_response(sub_id, &mut response) {
             if response[3] == tid {
                 if response[0] == RESP_VRAM_WINDOW_CREATED {
@@ -998,7 +1014,7 @@ extern "C" fn export_create_vram_window(
                 }
             }
         }
-        syscall::sleep(5);
+        pause(sub_id);
     }
 
     0 // Timeout
@@ -1081,13 +1097,14 @@ extern "C" fn export_show_notification(
     syscall::evt_chan_emit(channel_id, &cmd);
     let mut response = [0; 5];
     let sub_id = unsafe { REPLY_SUB_ID };
-    'wait: for _ in 0..100 {
+    let start = syscall::uptime_ms();
+    'wait: while within(start, 500) {
         while poll_response(sub_id, &mut response) {
             if response[..3] == [RESP_NOTIFICATION_COPIED, tid, shm_id] {
                 break 'wait;
             }
         }
-        syscall::sleep(3);
+        pause(sub_id);
     }
     syscall::shm_unmap(shm_id);
     syscall::shm_destroy(shm_id);
@@ -1111,7 +1128,8 @@ extern "C" fn export_get_window_position(
 
     // Poll for RESP_WINDOW_POS
     let mut response = [0u32; 5];
-    for _ in 0..50 {
+    let start = syscall::uptime_ms();
+    while within(start, 250) {
         while poll_response(sub_id, &mut response) {
             if response[0] == RESP_WINDOW_POS && response[4] == tid {
                 unsafe {
@@ -1121,7 +1139,7 @@ extern "C" fn export_get_window_position(
                 return 1;
             }
         }
-        syscall::sleep(5);
+        pause(sub_id);
     }
     0 // Timeout
 }
@@ -1160,7 +1178,8 @@ extern "C" fn export_request_fullscreen(
 
     // Poll for RESP_FULLSCREEN_ENTERED
     let mut response = [0u32; 5];
-    for _ in 0..100 {
+    let start = syscall::uptime_ms();
+    while within(start, 500) {
         while poll_response(sub_id, &mut response) {
             if response[0] == RESP_FULLSCREEN_ENTERED && response[1] == window_id {
                 let packed_size = response[2];
@@ -1177,7 +1196,7 @@ extern "C" fn export_request_fullscreen(
                 return 1;
             }
         }
-        syscall::sleep(5);
+        pause(sub_id);
     }
     0 // Timeout
 }

@@ -34,6 +34,8 @@ pub(super) struct WindowState {
     creation: [u64; 10],
     host: u32,
     owner: u32,
+    /// The desktop has the window, see host_news.rs.
+    placed: bool,
     shm: u32,
     address: u64,
     width: u32,
@@ -186,13 +188,14 @@ fn release_surface(s: WindowState) {
     if helpers::is_user_range_accessible(s.address, PIXELS as u64) {
         let surface = unsafe { &*(s.address as *const Surface) };
         surface.closed.store(1, Ordering::Release);
+        host_news::tell_host(s.host);
     }
     // The host holds a separate mapping. Never wait with the table locked.
-    for _ in 0..20 {
+    for _ in 0..100 {
         if scheduler::try_waitpid(s.host) != u32::MAX - 1 {
             break;
         }
-        crate::syscall::handlers::sys_sleep(5);
+        crate::syscall::handlers::sys_sleep(1);
     }
     shm::unmap_from_current(s.shm);
     shm::destroy(s.shm, s.owner);
