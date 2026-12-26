@@ -20,6 +20,8 @@ mod keyring;
 mod protocol;
 #[path = "../../bin/lxegui/src/x11/shared.rs"]
 mod shared;
+#[path = "../../bin/lxegui/src/x11/shm.rs"]
+mod shm;
 #[path = "../../bin/lxegui/src/x11/xi.rs"]
 mod xi;
 use protocol::{id, put16, put32, word};

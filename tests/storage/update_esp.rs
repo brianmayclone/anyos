@@ -9,6 +9,8 @@ extern crate self as fs;
 pub mod fat;
 #[path = "../../kernel/src/fs/file.rs"]
 pub mod file;
+#[path = "../../kernel/src/fs/path.rs"]
+pub mod path;
 #[path = "../../kernel/src/fs/timestamps.rs"]
 pub mod timestamps;
 #[path = "../../kernel/src/fs/vfs/types.rs"]

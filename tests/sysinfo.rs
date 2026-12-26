@@ -186,7 +186,7 @@ fn installer_excludes_mounted_disks_and_rejects_incomplete_mount_lists() {
     let targets = installer::detect_disks();
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].device_id, 0);
-    assert_eq!(target::default_target(&targets), Some(0));
+    assert_eq!(target::default_target(&targets, false), Some(0));
     for incomplete in [None, Some(&[b'x'; 4096][..]), Some(&[0xff][..])] {
         MOUNTS.set(incomplete);
         assert!(installer::detect_disks().is_empty());

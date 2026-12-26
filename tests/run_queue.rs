@@ -179,6 +179,8 @@ fn short_display_wakes_have_a_bounded_lead() {
     assert_eq!(snapshot(&q), vec![7, 6]);
 }
 
+/// As on x86-64.
+const MAX_CPUS: usize = 64;
 #[path = "../kernel/src/task/scheduler/core_class.rs"]
 mod core_class;
 #[test]

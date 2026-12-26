@@ -41,6 +41,14 @@ mod task {
             TARGET.set(Some(id));
         }
         pub fn current_tid() -> u32 { 7 }
+        /// No service of the system, so its pipes have no guard here.
+        pub fn current_system_image() -> u32 { 0 }
+        pub struct Process {
+            pub leader: u32,
+        }
+        pub fn process_of(tid: u32) -> Option<Process> {
+            Some(Process { leader: tid })
+        }
         pub fn user_retirement_requested() -> bool { false }
         pub fn sleep_until(_: u32) {}
         pub fn prepare_to_block_current() {

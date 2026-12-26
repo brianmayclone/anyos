@@ -3,11 +3,13 @@
 #![allow(dead_code)]
 extern crate alloc;
 use std::sync::{
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicU32, AtomicU64, Ordering},
     Mutex, MutexGuard,
 };
 #[path = "../../kernel/src/net/checksum.rs"]
 pub mod checksum;
+#[path = "../../kernel/src/net/tcp/sack.rs"]
+mod sack;
 #[path = "../../kernel/src/net/tcp/stream.rs"]
 mod stream;
 #[path = "../../kernel/src/net/tcp/tcb.rs"]
@@ -29,25 +31,45 @@ mod arch {
 }
 mod task {
     pub mod scheduler {
+        pub fn process_leader_tid() -> u32 {
+            1
+        }
         pub fn try_wake_thread(_: u32) -> bool {
             true
         }
     }
 }
 mod util {
+    pub fn is_seq_gt(a: u32, b: u32) -> bool {
+        (a.wrapping_sub(b) as i32) > 0
+    }
+    pub fn is_seq_gte(a: u32, b: u32) -> bool {
+        a == b || is_seq_gt(a, b)
+    }
+    pub fn is_seq_lte(a: u32, b: u32) -> bool {
+        a == b || !is_seq_gt(a, b)
+    }
     pub fn remove_slot_hash(_: &crate::net::namespace::NetworkNamespace, _: &[Option<crate::Tcb>], _: usize) {}
 }
 mod net {
     pub mod namespace {
         pub struct NetworkNamespace {
             pub(crate) tcp: &'static crate::Connections,
+            pub(crate) retransmits: crate::AtomicU64,
         }
         pub fn current() -> &'static NetworkNamespace {
-            static INITIAL: NetworkNamespace = NetworkNamespace { tcp: &crate::TCP_CONNECTIONS };
+            static INITIAL: NetworkNamespace = NetworkNamespace { tcp: &crate::TCP_CONNECTIONS, retransmits: crate::AtomicU64::new(0) };
             &INITIAL
         }
     }
     pub use crate::{checksum, types};
+    pub mod large {
+        pub const MOST: usize = 65535 - 60;
+        /// The recording transport has no adapter that cuts bursts.
+        pub fn supported(_: &super::namespace::NetworkNamespace) -> bool {
+            false
+        }
+    }
     pub mod ipv4 {
         pub const PROTO_TCP: u8 = 6;
         pub struct Ipv4Packet<'a> {
@@ -86,6 +108,35 @@ mod send {
         drop(TCP_CONNECTIONS.lock());
         WIRE.lock().unwrap().push((v6, seq, flags, data.to_vec()));
         true
+    }
+    pub fn send_burst(
+        _: &crate::net::namespace::NetworkNamespace,
+        _: (types::IpAddr, u16, types::IpAddr, u16),
+        _: u32,
+        _: u32,
+        _: u16,
+        _: &[u8],
+        _: usize,
+    ) -> bool {
+        unreachable!("only for adapters that cut bursts")
+    }
+    pub fn checksum_and_send(
+        _: &crate::net::namespace::NetworkNamespace,
+        _: types::Ipv4Addr,
+        _: types::Ipv4Addr,
+        segment: &mut [u8],
+        flags: u8,
+    ) -> bool {
+        emit(false, u32::from_be_bytes(segment[4..8].try_into().unwrap()), flags, &[])
+    }
+    pub fn checksum_and_send_v6(
+        _: &crate::net::namespace::NetworkNamespace,
+        _: types::Ipv6Addr,
+        _: types::Ipv6Addr,
+        segment: &mut [u8],
+        flags: u8,
+    ) -> bool {
+        emit(true, u32::from_be_bytes(segment[4..8].try_into().unwrap()), flags, &[])
     }
     pub fn send_segment(
         _: &crate::net::namespace::NetworkNamespace,

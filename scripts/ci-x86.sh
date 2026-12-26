@@ -9,41 +9,7 @@ if [[ ${GITHUB_REF_TYPE:-} == tag && ${GITHUB_REF_NAME:-} != "v$version" ]]; the
     exit 1
 fi
 mkdir -p build/ci-tests dist
-for file in apps/installer/src/progress.rs tests/installer_upgrade.rs tests/storage/update_esp.rs tests/{compositor_pixels,window_stacking,title_actions,anyui_controls,anyui_modal,anyui_damage,anyui_transition,popup_layout,scroll_glide,conf_text,menu_layout,boot_screen,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update,init_retire_asl}.rs \
-            tests/{run_queue,cascade_exit,thread_cleanup,event_bus,named_pipes,anyui_queue,compositor_damage,display_transfer,sysinfo,network/ethernet_dma}.rs tests/network/tcp_stream.rs \
-            tests/compat/{exfat_timestamps,linux_maps,store,xz_stream,virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations,windows_api_set}.rs \
-            drivers/storage/ide/prd.rs tests/drivers/{ps2,ps2_led,aml_pci,lpss,xhci_legacy,notebook,intel_wlan,quz_mac,pci_missing,amd_pad}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
-            tests/power/ec.rs \
-            system/utilities/taskmanager/tests/metrics.rs bin/avm/src/profile.rs kernel/src/fs/exfat/overwrite.rs \
-            libs/libgpu_abi/src/lib.rs; do
-    binary="build/ci-tests/$(basename "$file" .rs)"
-    ANYOS_VERSION="$version" rustc --edition 2021 -Awarnings --test -O "$file" -o "$binary"
-    "$binary"
-done
-iasl -p build/ci-tests/touchpad tests/drivers/touchpad.asl
-rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid
-TOUCHPAD_AML=build/ci-tests/touchpad.aml build/ci-tests/i2c_hid
-rustc --edition 2021 -Awarnings --test -O tests/drivers/gpio_touchpad.rs -o build/ci-tests/gpio_touchpad
-build/ci-tests/gpio_touchpad
-iasl -p build/ci-tests/touchpad_dynamic_dsdt tests/drivers/touchpad_dynamic_dsdt.asl
-iasl -p build/ci-tests/touchpad_amd tests/drivers/touchpad_amd.asl
-iasl -p build/ci-tests/touchpad_dynamic_ssdt tests/drivers/touchpad_dynamic_ssdt.asl
-iasl -p build/ci-tests/ax201_board tests/drivers/ax201_board.asl
-cc -std=c11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include \
-    tests/drivers/ax201_board.c third_party/uacpi/source/*.c -o build/ci-tests/touchpad_aml
-build/ci-tests/touchpad_aml build/ci-tests/ax201_board.aml build/ci-tests/touchpad_dynamic_dsdt.aml build/ci-tests/touchpad_dynamic_ssdt.aml build/ci-tests/touchpad_amd.aml
-iasl -p build/ci-tests/events tests/power/events.asl
-cc -std=gnu11 -O2 -Ithird_party/uacpi/include tests/power/events.c third_party/uacpi/source/*.c -o build/ci-tests/events
-build/ci-tests/events build/ci-tests/events.aml
-rustc --edition 2021 -Awarnings --test -O drivers/gpu/intel/backlight.rs -o build/ci-tests/backlight
-build/ci-tests/backlight
-cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features host --lib
-nasm -f elf64 libs/libwxecore/msvcrt.asm -o build/ci-tests/msvcrt.o
-cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o build/ci-tests/windows_crt
-build/ci-tests/windows_crt
-cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
-cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
-cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host --lib
+bash scripts/ci-tests.sh
 # Keep public media minimal until the matching source bundle is published.
 cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
 cmake --build build --parallel "${ANYOS_JOBS:-4}" --target iso image bios-image
