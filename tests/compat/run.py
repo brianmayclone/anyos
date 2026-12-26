@@ -307,17 +307,21 @@ class Guest:
                     raise
         time.sleep(.2)
         # The field can appear before it has the keyboard. Type again then.
+        # Two processors can write into the line of the kernel at once. The
+        # session host then still names the thread.
+        started = (rb"(?:spawn: '/Applications/Terminal\.app(?:/Terminal)?' -> T"
+                   rb"|\[sessionhost/launch\] done tid=)(\d+)[ \r\n]")
         for attempt in range(3):
             if attempt:
                 self.key("ctrl-a")
             self.enter("terminal")
             try:
-                result = self.wait(rb"spawn: '/Applications/Terminal.app' -> T\d+ ", 10 if attempt < 2 else 40)
+                result = self.wait(started, 10 if attempt < 2 else 40)
                 break
             except TimeoutError:
                 if attempt == 2:
                     raise
-        tid = re.search(rb"-> T(\d+) $", result)[1]
+        tid = re.search(started, result)[1]
         try:
             self.wait(rb"first_present tid=" + tid + rb"\b|win=\d+ size=640x400", 5)
         except TimeoutError:
