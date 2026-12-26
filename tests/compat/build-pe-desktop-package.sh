@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetCurrentPackageId GetCurrentPackageFamilyName GetCurrentPackageFullName GetCurrentApplicationUserModelId GetCurrentPackagePath GetPackagePathByFullName GetFileAttributesW GetCommandLineW ExitProcess >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetPackageFamilyName GetPackageFullName GetApplicationUserModelId OpenProcess GetCurrentProcessId CloseHandle GetCurrentPackageId GetCurrentPackageFamilyName GetCurrentPackageFullName GetCurrentApplicationUserModelId GetCurrentPackagePath GetPackagePathByFullName GetFileAttributesW GetCommandLineW ExitProcess >"$work/kernel32.def"
 llvm-dlltool -m i386:x86-64 -d "$work/kernel32.def" -l "$work/kernel32.lib"
 printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS RegCreateKeyExW RegSetValueExW RegDeleteKeyW RegCloseKey >"$work/advapi32.def"
 llvm-dlltool -m i386:x86-64 -d "$work/advapi32.def" -l "$work/advapi32.lib"

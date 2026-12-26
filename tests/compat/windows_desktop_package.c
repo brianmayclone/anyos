@@ -16,6 +16,12 @@ __declspec(dllimport) int GetCurrentPackageFullName(U32 *, Unit *);
 __declspec(dllimport) int GetCurrentApplicationUserModelId(U32 *, Unit *);
 __declspec(dllimport) int GetCurrentPackagePath(U32 *, Unit *);
 __declspec(dllimport) int GetPackagePathByFullName(const Unit *, U32 *, Unit *);
+__declspec(dllimport) int GetPackageFamilyName(uintptr_t, U32 *, Unit *);
+__declspec(dllimport) int GetPackageFullName(uintptr_t, U32 *, Unit *);
+__declspec(dllimport) int GetApplicationUserModelId(uintptr_t, U32 *, Unit *);
+__declspec(dllimport) uintptr_t OpenProcess(U32, int, U32);
+__declspec(dllimport) U32 GetCurrentProcessId(void);
+__declspec(dllimport) int CloseHandle(uintptr_t);
 __declspec(dllimport) const Unit *GetCommandLineW(void);
 __declspec(dllimport) long RegCreateKeyExW(uintptr_t, const Unit *, U32, Unit *, U32, U32, void *, uintptr_t *, U32 *);
 __declspec(dllimport) long RegSetValueExW(uintptr_t, const Unit *, U32, U32, const void *, U32);
@@ -154,8 +160,15 @@ static void registration(void) {
         RegSetValueExW(h, L"PackageID", 0, 1, name, id) || RegCloseKey(h)) ExitProcess(31);
     ExitProcess(0);
 }
+// The same questions about a process, asked with a handle of this one.
+static uintptr_t process;
+static int family(U32 *n, Unit *out) { return GetPackageFamilyName(process, n, out); }
+static int full(U32 *n, Unit *out) { return GetPackageFullName(process, n, out); }
+static int application(U32 *n, Unit *out) { return GetApplicationUserModelId(process, n, out); }
 void mainCRTStartup(void) {
     registration();
+    process = OpenProcess(0x1000, 0, GetCurrentProcessId()); // PROCESS_QUERY_LIMITED_INFORMATION
+    if (!process) ExitProcess(20);
     union { Id id; unsigned char bytes[400]; } result;
     U32 size = 0;
     int status = GetCurrentPackageId(&size, 0);
@@ -165,6 +178,10 @@ void mainCRTStartup(void) {
             GetCurrentPackagePath(&size, 0) != 15700 ||
             GetCurrentApplicationUserModelId(&size, 0) != 15700 || size)
             ExitProcess(1);
+        if (family(&size, 0) != 15700 || full(&size, 0) != 15700 || application(&size, 0) != 15700 || size)
+            ExitProcess(21);
+        if (GetPackageFullName(process, 0, 0) != 87 || CloseHandle(process) == 0 ||
+            GetPackageFullName(0, &size, 0) != 6) ExitProcess(22);
         settings(0);
         ExitProcess(42);
     }
@@ -178,6 +195,8 @@ void mainCRTStartup(void) {
     if (!check(GetCurrentPackageFamilyName, L"Example.App_s2ne61n4j7kre")) ExitProcess(4);
     if (!check(GetCurrentPackageFullName, L"Example.App_1.2.3.4_x64__s2ne61n4j7kre")) ExitProcess(5);
     if (!check(GetCurrentApplicationUserModelId, L"Example.App_s2ne61n4j7kre!Demo")) ExitProcess(6);
+    if (!check(family, L"Example.App_s2ne61n4j7kre") || !check(full, L"Example.App_1.2.3.4_x64__s2ne61n4j7kre") ||
+        !check(application, L"Example.App_s2ne61n4j7kre!Demo")) ExitProcess(23);
     static const Unit root[] = L"C:\\Program Files\\WindowsApps\\Example.App_1.2.3.4_x64__s2ne61n4j7kre";
     if (!check(GetCurrentPackagePath, root)) ExitProcess(7);
     Unit path[200];

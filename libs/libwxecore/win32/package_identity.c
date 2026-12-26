@@ -180,12 +180,11 @@ int package_read(const u16 *root, const u16 *program, PackageIdentity **out) {
         append((*out)->root, 0, root);
     return err;
 }
-static PackageIdentity *look_up(void) {
-    u16 path[1024], root[260];
-    u32 n = GetModuleFileNameW(0, path, 1024);
+PackageIdentity *package_of(const u16 *path, u32 n) {
+    u16 root[260];
     PackageIdentity *found = NULL;
     PackageSearch all = {0};
-    if (n && n < 1024 && !package_find(&all))
+    if (n && !package_find(&all))
         for (PackageEntry *e = all.head; e && !found; e = e->next) {
             if (package_value(e->name, L"PackageRootFolder", root, 260))
                 continue;
@@ -201,6 +200,11 @@ static PackageIdentity *look_up(void) {
         }
     package_free(all.head);
     return found;
+}
+static PackageIdentity *look_up(void) {
+    u16 path[1024];
+    u32 n = GetModuleFileNameW(0, path, 1024);
+    return n < 1024 ? package_of(path, n) : NULL;
 }
 const PackageIdentity *package_current(void) {
     static const PackageIdentity none, *known;

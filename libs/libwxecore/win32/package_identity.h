@@ -18,6 +18,9 @@ typedef struct {
 int package_read(const u16 *root, const u16 *program, PackageIdentity **out);
 // From the text of a manifest.
 int package_parse(const u8 *manifest, u32 bytes, const u16 *program, PackageIdentity **out);
+// The registered package whose folder holds the program PATH of LENGTH units, or
+// NULL. free() the result.
+PackageIdentity *package_of(const u16 *path, u32 length);
 // The package of this process, or NULL. The result stays valid. A process
 // belongs to a package if its program lies in the folder of a registered one.
 // Never use this for access control or code integrity.

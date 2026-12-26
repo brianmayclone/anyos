@@ -59,6 +59,39 @@ int WIN(GetCurrentApplicationUserModelId, 8) GetCurrentApplicationUserModelId(u3
     int err = own(len, name, &p);
     return err ? err : p->application[0] ? give(len, name, p->application) : NO_APPLICATION;
 }
+// The same questions about the process behind a handle.
+#ifdef _M_IX86
+int __stdcall QueryFullProcessImageNameW(uintptr_t, u32, u16 *, u32 *);
+u32 __stdcall GetLastError(void);
+#else
+int QueryFullProcessImageNameW(uintptr_t, u32, u16 *, u32 *);
+__declspec(dllimport) u32 GetLastError(void);
+#endif
+enum { FAMILY, FULL, APPLICATION };
+static int of_process(uintptr_t process, u32 *len, u16 *out, int what) {
+    u16 path[1024];
+    u32 n = 1024;
+    if (!len || (*len && !out))
+        return INVALID;
+    if (!QueryFullProcessImageNameW(process, 0, path, &n))
+        return (int)GetLastError();
+    PackageIdentity *p = package_of(path, n);
+    if (!p)
+        return NO_PACKAGE;
+    const u16 *value = what == FAMILY ? p->family : what == FULL ? p->full : p->application;
+    int err = *value ? give(len, out, value) : NO_APPLICATION;
+    free(p);
+    return err;
+}
+int WIN(GetPackageFamilyName, 12) GetPackageFamilyName(uintptr_t process, u32 *len, u16 *name) {
+    return of_process(process, len, name, FAMILY);
+}
+int WIN(GetPackageFullName, 12) GetPackageFullName(uintptr_t process, u32 *len, u16 *name) {
+    return of_process(process, len, name, FULL);
+}
+int WIN(GetApplicationUserModelId, 12) GetApplicationUserModelId(uintptr_t process, u32 *len, u16 *name) {
+    return of_process(process, len, name, APPLICATION);
+}
 int WIN(GetPackagePathByFullName, 12) GetPackagePathByFullName(const u16 *full, u32 *len, u16 *path) {
     const PackageSearch any = {0};
     if (!full || !len || (*len && !path) || !package_match(&any, full, package_length(full)))
