@@ -21,7 +21,7 @@ const RUNNING: u32 = 0;
 const STOP: u32 = 1;
 const FAILED: u32 = 2;
 
-fn prepare(cpu: &AvmVcpu, at: u64) -> Result<()> {
+pub fn prepare(cpu: &AvmVcpu, at: u64) -> Result<()> {
     let mut s = cpu.sregs().map_err(|_| "cannot read CPU state")?;
     s.cs_selector = 0;
     s.cs_base = 0;

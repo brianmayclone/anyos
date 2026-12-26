@@ -19,4 +19,6 @@ anyos_std = { path = "../../libs/stdlib", features = ["host"] }
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 anyos_std = { path = "../../libs/stdlib" }
 libzip_client = { path = "../../libs/libzip_client" }
+libgpu_abi = { path = "../../libs/libgpu_abi" }
+libsyscall = { path = "../../libs/libsyscall" }
 libgdbremote = { path = "../../libs/libgdbremote" }

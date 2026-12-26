@@ -23,6 +23,8 @@ pub const AVM_EXT_GUEST_DEBUG: u32 = 6;
 /// vCPUs of one VM run at the same time on several threads, and `AVMIO_KICK`
 /// ends the run of one of them.
 pub const AVM_EXT_KICK: u32 = 7;
+/// A memory slot can be taken away again. Ask before using slots that change.
+pub const AVM_EXT_REMOVE_MEMORY: u32 = 8;
 
 pub const AVMIO_GET_API_VERSION: u32 = 0xAE00;
 pub const AVMIO_CHECK_EXTENSION: u32 = 0xAE01;
@@ -244,6 +246,7 @@ fn feature_bits() -> u64 {
         | (1u64 << AVM_EXT_IRQ_INJECTION)
         | (1u64 << AVM_EXT_GUEST_DEBUG)
         | (check_extension(AVM_EXT_KICK) as u64) << AVM_EXT_KICK
+        | (check_extension(AVM_EXT_REMOVE_MEMORY) as u64) << AVM_EXT_REMOVE_MEMORY
 }
 
 fn check_extension(ext: u32) -> u32 {
@@ -254,7 +257,7 @@ fn check_extension(ext: u32) -> u32 {
         | AVM_EXT_FPU_STATE
         | AVM_EXT_IRQ_INJECTION
         | AVM_EXT_GUEST_DEBUG => 1,
-        AVM_EXT_KICK => matches!(super::virt_type(), super::VirtType::Svm) as u32,
+        AVM_EXT_KICK | AVM_EXT_REMOVE_MEMORY => matches!(super::virt_type(), super::VirtType::Svm) as u32,
         _ => 0,
     }
 }

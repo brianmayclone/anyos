@@ -835,7 +835,7 @@ Hardware-assisted virtualization syscalls for creating and managing virtual mach
 |---|------|------|--------|-------------|
 | 600 | `vm_create` | — | vm_id or 0 | Create a new virtual machine. Returns VM ID, or 0 on failure |
 | 601 | `vm_destroy` | vm_id | 0 or error | Destroy a virtual machine and free all resources |
-| 602 | `vm_set_memory` | vm_id, slot, desc_ptr | 0 or error | Map a memory region into guest physical address space. desc_ptr points to {guest_phys:u64, size:u64, host_vaddr:u64}. Pages are translated UVA-to-HPA and programmed into EPT/NPT |
+| 602 | `vm_set_memory` | vm_id, slot, desc_ptr | 0 or error | Map a memory region into guest physical address space. desc_ptr points to {guest_phys:u64, size:u64, host_vaddr:u64}. Pages are translated UVA-to-HPA and programmed into EPT/NPT. Slots 0 to 511, changes are recorded for 0 to 31. A descriptor of zeros removes the slot. This works only on AMD, on Intel a slot stays until the machine ends. Ask for the extension 8 (`AVM_EXT_REMOVE_MEMORY`) first |
 | 612 | `vm_set_cpuid` | vm_id, entries_ptr, count | 0 or error | Set CPUID emulation table. entries_ptr = array of CpuidEntry structs |
 | 613 | `vm_hw_info` | — | type | Query hardware virtualization type: 0=none, 1=VMX (Intel VT-x), 2=SVM (AMD-V) |
 | 614 | `vm_get_dirty_log` | vm_id, req_ptr | 0 or error | Get dirty-page bitmap for a memory slot. req_ptr points to {slot:u32, pad:u32, bitmap_ptr:u64, bitmap_size:u64}. One bit per 4 KB page |

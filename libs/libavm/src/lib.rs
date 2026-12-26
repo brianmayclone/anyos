@@ -42,6 +42,8 @@ pub const AVM_EXT_GUEST_DEBUG: u32 = 6;
 /// vCPUs of one VM run at the same time on several threads, and `AVMIO_KICK`
 /// ends the run of one of them.
 pub const AVM_EXT_KICK: u32 = 7;
+/// `AvmVm::remove_user_memory_region` works.
+pub const AVM_EXT_REMOVE_MEMORY: u32 = 8;
 
 /// Report INT3 and #DB of the guest as exits instead of delivering them.
 pub const AVM_DEBUG_ENABLE: u32 = 1;
@@ -327,6 +329,12 @@ impl AvmVm {
         region: &AvmUserspaceMemoryRegion,
     ) -> Result<(), AvmError> {
         ioctl_ptr_const(self.handle, AVMIO_SET_USER_MEMORY_REGION, region)
+    }
+
+    /// Take the memory of a slot away from the guest, which stands still for
+    /// that moment. After an error the guest may still use the memory.
+    pub fn remove_user_memory_region(&self, slot: u32) -> Result<(), AvmError> {
+        self.set_user_memory_region(&AvmUserspaceMemoryRegion { slot, ..Default::default() })
     }
 
     pub fn create_vcpu(&self, vcpu_id: u32) -> Result<AvmVcpu, AvmError> {

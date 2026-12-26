@@ -1859,7 +1859,9 @@ fn cow_refcount_release(phys: u64) -> bool {
 
 /// Keep the same writable physical frame in both translation layers.
 /// Only accept tracked anonymous or shared Linux mappings. Reject device
-/// and borrowed pages even when their user PTE happens to be writable.
+/// and borrowed pages even when their user PTE happens to be writable: their
+/// owner frees them without looking at the references, so a guest would keep
+/// pages that belong to someone else by then.
 pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
     if !addr.is_multiple_of(4096) || addr >= 1 << 47 { return None; }
     let virt = VirtAddr::new(addr);
@@ -1867,6 +1869,7 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
         return None;
     }
     let mut result = None;
+    let native = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::AnyOs;
     super::vma::with_area(pd, addr, |maps, reserved| {
         let i = maps.regions.partition_point(|m| m.end <= addr);
         let shared = match maps.regions.get(i).filter(|m| m.start <= addr) {
@@ -1874,16 +1877,18 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
                 if m.prot & 2 == 0 || !m.shared && m.is_file() {
                     return;
                 }
-                m.shared
+                Some(m.shared)
             }
             // Native programs: the entry itself tells what kind of page it is.
-            None if reserved && maps.regions.is_empty() => false,
+            // Those from the graphics service are shared.
+            None if reserved && native => None,
             None => return,
         };
         let saved = lock_page_table_mutation();
         blocks::split(virt);
         let required = PAGE_PRESENT | PAGE_USER | PAGE_WRITABLE;
         let (mut pte, mut leaf) = lookup_pte(virt, PAGE_USER | PAGE_WRITABLE);
+        let shared = shared.unwrap_or(pte & PTE_SHARED != 0);
         // A fork before KVM registration leaves even writable anonymous RAM
         // read-only until its first write. Resolve that write under the same
         // VMA and PTE locks as the pin, before granting guest write access.

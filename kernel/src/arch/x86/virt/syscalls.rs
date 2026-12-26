@@ -116,25 +116,23 @@ pub fn sys_vm_set_memory(vm_id: u32, slot: u32, desc_ptr: u64) -> u32 {
     set_memory(vm_id, slot, d.guest_phys, d.size, d.host_phys, 0)
 }
 
-/// Slots whose changes are recorded, see `memory_regions` of the backends.
-const NATIVE_SLOTS: u32 = 32;
+/// Slots whose changes are recorded, see `memory_regions` of the backends. The
+/// others are for memory that comes and goes, such as that of a graphics card.
+const RECORDED_SLOTS: u32 = 32;
 
 /// The guest can read and execute a region but not change it. A write ends the
 /// run with a nested page fault. The value is that of `KVM_MEM_READONLY`.
 const MEMORY_READ_ONLY: u32 = 1 << 1;
 
+/// A size of zero takes the slot away from the guest, which AMD supports. The
+/// addresses do not matter then. If it fails, the guest may still use the memory.
 pub(super) fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, uva: u64, flags: u32) -> u32 {
     let backend = backend_name();
-    if !is_valid_user_ptr(uva, size) || gpa.checked_add(size).is_none_or(|end| end > 1u64 << 48) {
-        return u32::MAX;
-    }
     if size == 0 {
-        crate::serial_verbose_println!(
-            "[avm] set_memory failed backend={} vm={} slot={} reason=zero-size",
-            backend,
-            vm_id,
-            slot
-        );
+        let gone = super::virt_type() == VirtType::Svm && super::svm::remove_guest_memory(vm_id, slot);
+        return if gone { 0 } else { u32::MAX };
+    }
+    if !is_valid_user_ptr(uva, size) || gpa.checked_add(size).is_none_or(|end| end > 1u64 << 48) {
         return u32::MAX;
     }
 
@@ -167,17 +165,19 @@ pub(super) fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, uva: u64, f
 
     // The VM holds the frames. The program may unmap its addresses at any time
     // without the guest reaching memory that belongs to somebody else.
-    let failed = if slot >= NATIVE_SLOTS {
-        "slot"
-    } else if flags & !MEMORY_READ_ONLY != 0 {
+    let failed = if flags & !MEMORY_READ_ONLY != 0 {
         "flags"
     } else if !super::register_guest_memory(vm_id, slot, gpa, size, uva, flags & MEMORY_READ_ONLY == 0, false) {
         "pin"
-    } else if !match super::virt_type() {
+    } else if slot < RECORDED_SLOTS && !match super::virt_type() {
         VirtType::Vmx => super::vmx::register_memory_region(vm_id, slot, gpa, size, 0),
         VirtType::Svm => super::svm::register_memory_region(vm_id, slot, gpa, size, 0),
         VirtType::None => false,
     } {
+        // Both lists have to name the same slots.
+        if super::virt_type() == VirtType::Svm {
+            super::svm::remove_guest_memory(vm_id, slot);
+        }
         "register"
     } else {
         ""

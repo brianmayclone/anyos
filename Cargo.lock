@@ -359,6 +359,8 @@ dependencies = [
  "anyos_std",
  "libavm",
  "libgdbremote",
+ "libgpu_abi",
+ "libsyscall",
  "libtpm",
  "libzip_client",
 ]

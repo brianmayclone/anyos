@@ -10,6 +10,7 @@ mod display;
 mod driver_test;
 mod kernel_test;
 mod kick_test;
+mod slot_test;
 mod profile;
 use libavm::systems;
 mod transfer;
@@ -126,6 +127,7 @@ fn self_test() -> Result<()> {
             12 | 0x105 if io && cpuid && machine.memory()[0x2000] == 42 => {
                 memory_test()?;
                 kick_test::run()?;
+                slot_test::run()?;
                 println!("AVM TEST PASS  RAM=42 OUT=42 RDSEED=off HLT");
                 return Ok(());
             }
@@ -192,13 +194,14 @@ fn unmap_test(bytes: usize) -> Result<()> {
     result
 }
 
+fn free_pages() -> u32 {
+    let mut words = [0u8; 8];
+    anyos_std::sys::sysinfo(0, &mut words);
+    u32::from_le_bytes([words[4], words[5], words[6], words[7]])
+}
+
 /// Memory comes back after every way a machine can end.
 fn memory_test() -> Result<()> {
-    fn free_pages() -> u32 {
-        let mut words = [0u8; 8];
-        anyos_std::sys::sysinfo(0, &mut words);
-        u32::from_le_bytes([words[4], words[5], words[6], words[7]])
-    }
     let before = free_pages();
     unmap_test(TEST_RAM)?;
     unmap_test(TEST_RAM / 2)?;
@@ -207,7 +210,12 @@ fn memory_test() -> Result<()> {
     if child == u32::MAX || process::waitpid(child) != 0 {
         return Err("the abandoned machine did not start");
     }
-    // Other programs run meanwhile, so allow for a part of one machine.
+    all_back(before)
+}
+
+/// Wait until there are as many free pages as `before`. Other programs run
+/// meanwhile, so allow for a quarter of `TEST_RAM`.
+fn all_back(before: u32) -> Result<()> {
     let limit = (TEST_RAM / 4096 / 4) as u32;
     for _ in 0..50 {
         if before.saturating_sub(free_pages()) < limit {
@@ -433,6 +441,9 @@ fn run() -> Result<()> {
         // Part of the test: end with a machine that nobody destroys.
         "test" if input.split_whitespace().nth(1) == Some("abandon") => {
             unmapped_guest(TEST_RAM / 2).map(core::mem::forget)
+        }
+        "test" if input.split_whitespace().nth(1) == Some("stranger") => {
+            slot_test::stranger(input.split_whitespace().nth(2).and_then(|n| n.parse().ok()).unwrap_or(0))
         }
         "test"=>self_test(),
         "linux"=>linux(input),

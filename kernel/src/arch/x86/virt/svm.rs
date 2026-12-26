@@ -661,7 +661,15 @@ pub(crate) fn reserve_tss(vm_id: u32, start: u64) -> bool {
 /// SVM flushes the ASID on every VMRUN, including on another CPU.
 /// Release potentially many frame pins after dropping the VM table lock.
 pub(crate) fn remove_guest_memory(vm_id: u32, slot: u32) -> bool {
-    with_stopped(vm_id, |vm| vm.pinned.remove(vm.npt_root, slot)).flatten().is_some()
+    with_stopped(vm_id, |vm| {
+        let region = vm.pinned.remove(vm.npt_root, slot)?;
+        if let Some(recorded) = vm.memory_regions.get_mut(slot as usize) {
+            *recorded = None;
+        }
+        Some(region)
+    })
+    .flatten()
+    .is_some()
 }
 
 pub(super) fn map_shared_region(vm_id: u32, region: super::pinned::Region) -> bool {
