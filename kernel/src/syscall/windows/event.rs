@@ -3,6 +3,7 @@
 extern crate alloc;
 use alloc::collections::VecDeque;
 use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct Event {
@@ -24,20 +25,28 @@ impl Event {
         self.signaled
     }
 
-    pub(super) fn set(&mut self, value: bool) {
+    /// Returns the addresses of the tickets that got the signal.
+    pub(super) fn set(&mut self, value: bool) -> Vec<usize> {
+        let mut granted = Vec::new();
         self.signaled = value;
         if !value {
-            return;
+            return granted;
         }
         while let Some(ticket) = self.pending.pop_front() {
             if let Some(waiter) = ticket.upgrade() {
                 waiter.store(true, Ordering::Release);
+                granted.push(Arc::as_ptr(&waiter) as usize);
                 if !self.manual {
                     self.signaled = false;
                     break;
                 }
             }
         }
+        granted
+    }
+
+    pub(super) fn is_manual(&self) -> bool {
+        self.manual
     }
 
     /// Probe and optionally queue in one critical section. A zero timeout

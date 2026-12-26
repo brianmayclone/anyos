@@ -156,6 +156,17 @@ u32 WIN(WaitForMultipleObjectsEx, 20)
         u32 status = wxe_call(0x2e3, count, U(handles), slice, 0);
         if (status != 258 || slice == left) return status;
     }
+    // Timers, consoles and some processes are no objects of the kernel.
+    int native = 1;
+    for (u32 i = 0; i < count; i++) native &= (handles[i] >> 24) == 0x52;
+    while (native) {
+        if (alertable && wxe_run_apcs()) return 0xc0;
+        u32 spent = GetTickCount() - start;
+        u32 left = ms == UINT32_MAX ? ms : spent < ms ? ms - spent : 0;
+        u32 slice = alertable && left > APC_SLICE ? APC_SLICE : left;
+        u32 status = wxe_call(0x330, count, U(handles), slice, 0);
+        if (status != 258 || slice == left) return status;
+    }
     for (;;) {
         if (alertable && wxe_run_apcs()) return 0xc0;
         for (u32 i = 0; i < count; i++) {

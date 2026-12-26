@@ -25,6 +25,7 @@ mod stalls;
 mod crt;
 mod files;
 mod event;
+pub(crate) mod waits;
 mod handles;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use handles::inherit_handles;
@@ -496,7 +497,7 @@ fn trace_service(nr: u32, op: u64, size: u64) -> bool {
         | WXE_PRIV_GET_FILE_SIZE | WXE_PRIV_GET_FILE_SIZE_EX | WXE_PRIV_SET_FILE_POINTER
         | WXE_PRIV_SET_FILE_POINTER_EX | WXE_PRIV_FIND_FIRST_W | WXE_PRIV_FIND_CLOSE
         | WXE_PRIV_EXPAND_ENV_W | sharing::ranges::LOCK_EX | sharing::ranges::UNLOCK_EX
-        | overlapped::READ | overlapped::WRITE | handles::WAIT | handles::WAIT_ALL
+        | overlapped::READ | overlapped::WRITE | handles::WAIT | handles::WAIT_ALL | waits::WAIT_ANY | waits::WAIT_WORD | waits::WAKE_WORD
         | handles::QUEUE_CONDITION | handles::WAIT_CONDITION | handles::WAKE_CONDITION
         | handles::WAKE_ALL | handles::SET_EVENT | handles::RESET_EVENT
         | handles::RELEASE_MUTEX | handles::RELEASE_SEMAPHORE
@@ -1223,8 +1224,11 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         }
         handles::OPEN_PROCESS => return handles::open_process(a1 as u32, a2 != 0, a3 as u32),
         handles::GET_PROCESS_ID => return handles::process_query(a1, a2, a3),
-        handles::WAIT => return handles::wait(a1, a2 as u32),
-        handles::WAIT_ALL => return handles::wait_all(a1 as u32, a2, a3 as u32),
+        handles::WAIT => return waits::wait(a1, a2 as u32),
+        handles::WAIT_ALL => return waits::wait_all(a1 as u32, a2, a3 as u32),
+        waits::WAIT_ANY => return waits::wait_any(a1 as u32, a2, a3 as u32),
+        waits::WAIT_WORD => return waits::wait_word(a1, a2 as u32, a3 as u32),
+        waits::WAKE_WORD => return waits::wake_word(a1, a2 as u32),
         handles::DUPLICATE => return handles::duplicate(regs, a1, a2, a3, a4),
         handles::QUEUE_CONDITION..=handles::WAKE_ALL => return handles::condition(nr, a1, a2 as u32),
         handles::FLS_ALLOC..=handles::FLS_EXIT => return handles::fls(nr, a1, a2),

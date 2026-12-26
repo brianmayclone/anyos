@@ -94,7 +94,7 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
         if count != 0 && !write_user_u32(count, bytes) { return fail(998) }
         if ov != 0 && (!write_user_u64(ov + 8, bytes as u64) ||
             !write_user_u64(ov, if more { 0x80000005 } else { 0 })) { return fail(998) }
-        if let Some(signal) = event { signal.lock().set(true); }
+        if let Some(signal) = event { super::waits::signal(&signal, true); }
         return if more { fail(234) } else { 1 };
     }
     let Some(fd) = map_fd_handle(regs.r10) else {
@@ -176,7 +176,7 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
         return fail(50);
     };
     if let Some(ref signal) = event {
-        signal.lock().set(false);
+        super::waits::signal(&signal, false);
     }
     if !write_user_u64(ov + 8, 0) || !write_user_u64(ov, PENDING as u64) {
         return fail(998);
@@ -208,7 +208,7 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
         status = STATUS_ACCESS_VIOLATION;
     }
     if let Some(signal) = event {
-        signal.lock().set(true);
+        super::waits::signal(&signal, true);
     }
     if status == STATUS_SUCCESS {
         1
@@ -254,7 +254,7 @@ pub(super) fn native(regs: &SyscallRegs, handle: u64, event: u64, write: bool) -
         },
     };
     if let Some(ref signal) = signal {
-        signal.lock().set(false);
+        super::waits::signal(&signal, false);
     }
     let result = match files::regular_file(fd) {
         Some(id) => native_file(fd, id, state.as_ref(), offset, buffer, len, write),
@@ -267,7 +267,7 @@ pub(super) fn native(regs: &SyscallRegs, handle: u64, event: u64, write: bool) -
     write_io_status(io_status, status, n as u64);
     fence(Ordering::Release);
     if let Some(signal) = signal {
-        signal.lock().set(true);
+        super::waits::signal(&signal, true);
     }
     status
 }
@@ -320,7 +320,7 @@ fn stream(fd: u32, buffer: u64, len: u32, count: u64, ov: u64, write: bool) -> u
         },
     };
     if let Some(ref signal) = event {
-        signal.lock().set(false);
+        super::waits::signal(&signal, false);
     }
     let (status, n) = match transfer_bytes(fd, buffer, len, write) {
         Err(()) => (IO_DEVICE_ERROR, 0),
@@ -339,7 +339,7 @@ fn stream(fd: u32, buffer: u64, len: u32, count: u64, ov: u64, write: bool) -> u
         return fail(998);
     }
     if let Some(signal) = event {
-        signal.lock().set(true);
+        super::waits::signal(&signal, true);
     }
     if status == STATUS_SUCCESS { 1 } else { fail(status_error(status)) }
 }
@@ -380,7 +380,7 @@ pub(super) fn result(handle: u64, ov: u64, out: u64, wait: bool) -> u64 {
             if !matches!(handles::lookup(event), Some(handles::Object::Event { .. })) {
                 return fail(6);
             }
-            if handles::wait(event, u32::MAX) != 0 {
+            if super::waits::wait(event, u32::MAX) != 0 {
                 return 0;
             }
             let Some(completed) = read_user_u32(ov) else {

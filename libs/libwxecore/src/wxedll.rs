@@ -486,6 +486,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:handle:duplicate" => priv_syscall_stub(0x0273),
         "win32:handle:wait" => priv_syscall_stub(0x0274),
         "win32:handle:wait-all" => priv_syscall_stub(0x02e3),
+        "win32:handle:wait-any" => priv_syscall_stub(0x0330),
         "win32:fls:alloc" => priv_syscall_stub(0x0284),
         "win32:fls:get" => priv_syscall_stub(0x0285),
         "win32:fls:set" => priv_syscall_stub(0x0286),

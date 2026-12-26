@@ -283,6 +283,7 @@ pub(super) fn cleanup_thread_resources(tid: u32) {
     crate::fs::vfs::enter::thread_gone(tid);
     crate::ipc::pipe::cancel_wait(tid);
     crate::syscall::linux::cancel_futex_wait(tid);
+    crate::syscall::windows::waits::forget(tid);
     crate::syscall::linux::cancel_semaphore_wait(tid);
     // Pipeline stages: the downstream reader sees EOF once this writer is gone.
     let (out_pipe, in_pipe) = super::thread_config::owned_stdio_pipes(tid);
@@ -873,6 +874,8 @@ pub fn exit_current(mut code: u32) {
         if let Some(waiter_tid) = waiter {
             wake_kick_cpu = sched.wake_thread_inner(waiter_tid);
         }
+        // Not only with schedule(), there is still work before it.
+        sched.wake_for_end(|cpu| killed_children.kicks |= cpu.map_or(0, |cpu| 1 << cpu));
         // Send SIGCHLD to parent
         if parent_tid != 0 && !sched.threads[idx].pd_shared {
             let child_uid = sched.threads[idx].uid as u32;
@@ -898,6 +901,16 @@ pub fn exit_current(mut code: u32) {
 
     kick_after_exit(killed_children.kicks, wake_kick_cpu);
 
+    // Children have their own reaper records. Submit only the parent's PD.
+    // Those who wait for a Windows program go on after this.
+    if let Some(pd) = pd_to_destroy {
+        crate::syscall::windows::cleanup_process(pd.as_u64());
+        crate::task::env::cleanup(pd.as_u64());
+        let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
+        crate::arch::hal::switch_page_table(kernel_cr3);
+        DEFERRED_PD_DESTROY.lock().push(pd, tid);
+    }
+
     // UART output can take milliseconds under load. Never serialize
     // every CPU behind the exit trace. The snapshot above remains valid
     // even if the waiter has consumed the status by now.
@@ -917,14 +930,6 @@ pub fn exit_current(mut code: u32) {
         killed_children.count
     );
 
-    // Children have their own reaper records. Submit only the parent's PD.
-    if let Some(pd) = pd_to_destroy {
-        crate::syscall::windows::cleanup_process(pd.as_u64());
-        crate::task::env::cleanup(pd.as_u64());
-        let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
-        crate::arch::hal::switch_page_table(kernel_cr3);
-        DEFERRED_PD_DESTROY.lock().push(pd, tid);
-    }
     crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
         crate::ipc::event_bus::EVT_PROCESS_EXITED,
         tid,

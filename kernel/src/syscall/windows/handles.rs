@@ -45,7 +45,7 @@ fn slot_handle(tag: u64, index: usize) -> u64 {
     tag + index as u64 * STEP
 }
 
-fn base() -> u64 {
+pub(super) fn base() -> u64 {
     if crate::task::scheduler::current_thread_abi()
         == crate::task::abi::AbiPersonality::WindowsI386
     {
@@ -54,8 +54,8 @@ fn base() -> u64 {
         BASE64
     }
 }
-const TIMEOUT: u64 = 258;
-const FAILED: u64 = u32::MAX as u64;
+pub(super) const TIMEOUT: u64 = 258;
+pub(super) const FAILED: u64 = u32::MAX as u64;
 
 #[derive(Clone)]
 pub(super) enum Object {
@@ -336,7 +336,7 @@ const PROCESS_ALL: u32 = 0x1f_ffff;
 // A process handle retains the original identity and completion state,
 // not the current caller's PID. Never resolve a reused numeric PID.
 const EXIT_KNOWN: u64 = 1 << 32;
-const EXITED: u64 = 1 << 33;
+pub(super) const EXITED: u64 = 1 << 33;
 
 /// State word of a process and what its handles can still tell after the end.
 #[derive(Default)]
@@ -466,6 +466,7 @@ pub(super) fn process_basics(handle: u64) -> Result<(u32, u32, u64, i8), u32> {
 impl Drop for Handles {
     fn drop(&mut self) {
         self.status.fetch_or(EXITED, Ordering::Release);
+        crate::task::thread::note_end();
     }
 }
 
@@ -1068,7 +1069,7 @@ pub(super) fn set_event(handle: u64, state: bool) -> u64 {
         Ok(signal) => signal,
         Err(error) => return fail(error),
     };
-    signal.lock().set(state);
+    super::waits::signal(&signal, state);
     1
 }
 
@@ -1402,7 +1403,13 @@ pub(super) fn release_mutex(handle: u64) -> u64 {
             }
         })
         .is_ok();
-    if released { 1 } else { fail(288) }
+    if !released {
+        return fail(288);
+    }
+    if state.load(Ordering::Acquire) == 0 {
+        super::waits::wake_one(Arc::as_ptr(&state) as usize);
+    }
+    1
 }
 
 pub(super) fn release_semaphore(handle: u64, amount: i32, previous: u64) -> u64 {
@@ -1427,6 +1434,7 @@ pub(super) fn release_semaphore(handle: u64, amount: i32, previous: u64) -> u64 
     let Ok(old) = posted else {
         return fail(298); // ERROR_TOO_MANY_POSTS
     };
+    super::waits::wake_some(Arc::as_ptr(&count) as usize, amount as usize);
     if previous != 0 && !write_user_u32(previous, old) {
         return fail(998);
     }
@@ -1435,233 +1443,7 @@ pub(super) fn release_semaphore(handle: u64, amount: i32, previous: u64) -> u64 
 
 // Serialize consumption, not the wait. No user access, allocator or
 // scheduler operation may run while this guard or an event guard is held.
-static ACQUIRE: Spinlock<()> = Spinlock::new(());
-
-fn wait_error(code: u32) -> u64 {
-    write_user_u32(last_error_address(), code);
-    FAILED
-}
-
-pub(super) fn wait_all(count: u32, ptr: u64, ms: u32) -> u64 {
-    use crate::syscall::handlers::{sys_sleep, sys_uptime_ms};
-    use crate::task::scheduler::{current_tid, thread_exists, user_retirement_requested};
-
-    if !(1..=64).contains(&count) || ptr == 0 {
-        return wait_error(87);
-    }
-    let compat = base() == BASE32;
-    let width = if compat { 4 } else { 8 };
-    let bytes = count as usize * width;
-    let Some(raw) = crate::syscall::handlers::helpers::copy_user_bytes(ptr, bytes, 64 * 8) else {
-        return wait_error(998);
-    };
-    let mut objects = Vec::with_capacity(count as usize);
-    let mut identities = Vec::with_capacity(count as usize);
-    for chunk in raw.chunks_exact(width) {
-        let handle = if compat {
-            u32::from_le_bytes(chunk.try_into().unwrap()) as u64
-        } else {
-            u64::from_le_bytes(chunk.try_into().unwrap())
-        };
-        let Some(object) = lookup(handle) else {
-            return wait_error(6);
-        };
-        let (access, key) = match &object {
-            Object::Thread { tid, access, .. } => (*access, (0, *tid as usize)),
-            Object::Process { status, access, .. } => (*access, (1, Arc::as_ptr(status) as usize)),
-            Object::Event { signal, access } => (*access, (2, Arc::as_ptr(signal) as usize)),
-            Object::Mutex { state, access } => (*access, (3, Arc::as_ptr(state) as usize)),
-            Object::Semaphore { count, access, .. } => (*access, (4, Arc::as_ptr(count) as usize)),
-            #[cfg(target_arch = "x86_64")]
-            Object::Pipe(end) => (SYNCHRONIZE, (5, Arc::as_ptr(end) as usize)),
-            #[cfg(target_arch = "x86_64")]
-            _ => return wait_error(6),
-        };
-        if access & SYNCHRONIZE == 0 {
-            return wait_error(5);
-        }
-        // Reject aliases as well as duplicate handles. Acquiring one lock
-        // twice would deadlock and double-consume an auto-reset event.
-        if identities.contains(&key) {
-            return wait_error(87);
-        }
-        identities.push(key);
-        objects.push(object);
-    }
-
-    let start = sys_uptime_ms();
-    let tid = current_tid();
-    let mut mutexes = Vec::with_capacity(objects.len());
-    let mut events = Vec::with_capacity(objects.len());
-    loop {
-        // Process/thread completion is monotonic. Check thread liveness
-        // before taking any wait locks, then revalidate mutex snapshots.
-        let mut result = 0;
-        mutexes.clear();
-        let ready = objects.iter().all(|obj| match obj {
-            Object::Thread { tid, .. } => !thread_exists(*tid),
-            Object::Process { status, .. } => status.load(Ordering::Acquire) & EXITED != 0,
-            #[cfg(target_arch = "x86_64")]
-            Object::Pipe(end) => end.is_signaled(),
-            Object::Mutex { state, .. } => {
-                let old = state.load(Ordering::Acquire);
-                let owner = (old >> 32) as u32;
-                let next = if old != 0 && owner == tid {
-                    if old as u32 == u32::MAX {
-                        return false;
-                    }
-                    old + 1
-                } else {
-                    if old != 0 {
-                        if thread_exists(owner) {
-                            return false;
-                        }
-                        result = 0x80; // WAIT_ABANDONED_0 for wait-all
-                    }
-                    (u64::from(tid) << 32) | 1
-                };
-                mutexes.push((state, old, next));
-                true
-            }
-            _ => true,
-        });
-        if ready {
-            let _guard = ACQUIRE.lock();
-            let available = mutexes.iter().all(|(m, old, _)| m.load(Ordering::Acquire) == *old)
-                && objects.iter().all(|obj| match obj {
-                    Object::Event { signal, .. } => {
-                        let event = signal.lock();
-                        let signaled = event.is_signaled();
-                        events.push(event);
-                        signaled
-                    }
-                    Object::Semaphore { count, .. } => count.load(Ordering::Acquire) > 0,
-                    _ => true,
-                });
-            if available {
-                for (m, _, next) in &mutexes {
-                    m.store(*next, Ordering::Release);
-                }
-                for obj in &objects {
-                    if let Object::Semaphore { count, .. } = obj {
-                        count.fetch_sub(1, Ordering::AcqRel);
-                    }
-                }
-                for event in &mut events {
-                    event.acquire(None);
-                }
-            }
-            // Drop all event guards before restoring the IRQ state.
-            events.clear();
-            if available {
-                return result;
-            }
-        }
-        if ms != u32::MAX && sys_uptime_ms().wrapping_sub(start) >= ms {
-            return TIMEOUT;
-        }
-        if user_retirement_requested() {
-            return FAILED;
-        }
-        sys_sleep(1);
-    }
-}
-
-pub(super) fn wait(handle: u64, ms: u32) -> u64 {
-    use crate::syscall::handlers::{sys_sleep, sys_uptime_ms};
-    let Some(object) = lookup(handle) else {
-        write_user_u32(last_error_address(), 6);
-        return FAILED;
-    };
-    #[cfg(target_arch = "x86_64")]
-    if matches!(object, Object::Section(..) | Object::ProcessSnapshot(_) | Object::Power(_) | Object::VenusMemory { .. }) {
-        write_user_u32(last_error_address(), 6);
-        return FAILED;
-    }
-    if matches!(&object, Object::Process { access, .. } | Object::Thread { access, .. } | Object::Mutex { access, .. }
-        | Object::Semaphore { access, .. } | Object::Event { access, .. }
-        if access & SYNCHRONIZE == 0) {
-        write_user_u32(last_error_address(), 5);
-        return FAILED;
-    }
-    let start = sys_uptime_ms();
-    if let Object::Event { signal, .. } = &object {
-        if ms == 0 {
-            return if signal.lock().acquire(None) { 0 } else { TIMEOUT };
-        }
-        let ticket = Arc::new(AtomicBool::new(false));
-        if signal.lock().acquire(Some(&ticket)) {
-            return 0;
-        }
-        while !ticket.load(Ordering::Acquire) {
-            let expired = ms != u32::MAX && sys_uptime_ms().wrapping_sub(start) >= ms;
-            if expired || crate::task::scheduler::user_retirement_requested() {
-                if signal.lock().cancel(&ticket) {
-                    return 0;
-                }
-                return if expired { TIMEOUT } else { FAILED };
-            }
-            sys_sleep(1);
-        }
-        return 0;
-    }
-    loop {
-        #[cfg(target_arch = "x86_64")]
-        if matches!(&object, Object::Pipe(end) if end.is_signaled()) {
-            return 0;
-        }
-        if let Object::Process { status, .. } = &object {
-            if status.load(Ordering::Acquire) & EXITED != 0 {
-                return 0;
-            }
-        }
-        if let Object::Thread { tid, .. } = &object {
-            if !crate::task::scheduler::thread_exists(*tid) {
-                return 0;
-            }
-        }
-        if let Object::Mutex { state, .. } = &object {
-            let tid = crate::task::scheduler::current_tid();
-            let held = (u64::from(tid) << 32) | 1;
-            let old = state.load(Ordering::Acquire);
-            let owner = (old >> 32) as u32;
-            let abandoned =
-                old != 0 && owner != tid && !crate::task::scheduler::thread_exists(owner);
-            let next = if old == 0 || abandoned {
-                Some(held)
-            } else if owner == tid && old as u32 != u32::MAX {
-                Some(old + 1)
-            } else {
-                None
-            };
-            if let Some(next) = next {
-                let _guard = ACQUIRE.lock();
-                if state
-                    .compare_exchange(old, next, Ordering::AcqRel, Ordering::Acquire)
-                    .is_ok()
-                {
-                    return if abandoned { 0x80 } else { 0 };
-                }
-            }
-        }
-        if let Object::Semaphore { count, .. } = &object {
-            let _guard = ACQUIRE.lock();
-            if count
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_sub(1))
-                .is_ok()
-            {
-                return 0;
-            }
-        }
-        if ms != u32::MAX && sys_uptime_ms().wrapping_sub(start) >= ms {
-            return TIMEOUT;
-        }
-        if crate::task::scheduler::user_retirement_requested() {
-            return FAILED;
-        }
-        sys_sleep(1);
-    }
-}
+pub(super) static ACQUIRE: Spinlock<()> = Spinlock::new(());
 
 pub(super) fn tls(op: u32, index: u32, value: u64) -> u64 {
     let tid = crate::task::scheduler::current_tid();
@@ -1857,7 +1639,7 @@ struct Waiter {
 }
 
 pub(super) fn condition(op: u32, address: u64, timeout: u32) -> u64 {
-    use crate::syscall::handlers::{sys_sleep, sys_uptime_ms};
+    use crate::syscall::handlers::sys_uptime_ms;
     let tid = crate::task::scheduler::current_tid();
     let compat = crate::task::scheduler::current_thread_abi()
         == crate::task::abi::AbiPersonality::WindowsI386;
@@ -1881,17 +1663,19 @@ pub(super) fn condition(op: u32, address: u64, timeout: u32) -> u64 {
         .unwrap_or(0);
     }
     if op != WAIT_CONDITION {
+        let mut woken = Vec::new();
         with_handles(|h| {
             for w in &h.waiters {
-                if w.condition == address
-                    && !w.ready.swap(true, Ordering::AcqRel)
-                    && op == WAKE_CONDITION
-                {
-                    break;
+                if w.condition == address && !w.ready.swap(true, Ordering::AcqRel) {
+                    woken.push(Arc::as_ptr(&w.ready) as usize);
+                    if op == WAKE_CONDITION {
+                        break;
+                    }
                 }
             }
             Some(())
         });
+        woken.into_iter().for_each(super::waits::wake);
         return 0;
     }
     let Some(ready) = with_handles(|h| {
@@ -1903,12 +1687,13 @@ pub(super) fn condition(op: u32, address: u64, timeout: u32) -> u64 {
         return 0;
     };
     let start = sys_uptime_ms();
-    while !ready.load(Ordering::Acquire)
-        && !crate::task::scheduler::user_retirement_requested()
-        && (timeout == u32::MAX || sys_uptime_ms().wrapping_sub(start) < timeout)
-    {
-        sys_sleep(1);
+    let places = [Arc::as_ptr(&ready) as usize];
+    let sleeper = super::waits::Sleeper::new(&places);
+    while !ready.load(Ordering::Acquire) && !crate::task::scheduler::user_retirement_requested() {
+        let Some(left) = super::waits::pause(&[], start, timeout) else { break };
+        sleeper.sleep(left, |_| ready.load(Ordering::Acquire));
     }
+    drop(sleeper);
     with_handles(|h| {
         h.waiters.retain(|w| w.tid != tid);
         Some(())

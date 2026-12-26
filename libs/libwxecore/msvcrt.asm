@@ -1238,40 +1238,90 @@ endfunction
 
 ; SRW locks use a single aligned word. -1 denotes a writer and a
 ; nonnegative value is the reader count. On contention sleep in anyOS.
-%macro wait_lock 0
+; Sleep while the dword at rcx+%1 is edx, until a wake_word there.
+%macro wait_word 1
     push rcx
-    push qword -10000
-    mov rdx,rsp
-    xor r10d,r10d
-    mov eax,6                       ; NtDelayExecution, 1 ms
+    lea r10,[rcx+%1]
+    mov r8d,-1
+    mov eax,0x0331
     syscall
-    add rsp,8
+    pop rcx
+%endmacro
+; Wake the first %2 threads that sleep at rcx+%1. Only the address is used:
+; another thread may have freed the lock by now.
+%macro wake_word 2
+    push rcx
+    lea r10,[rcx+%1]
+    mov edx,%2
+    mov eax,0x0332
+    syscall
     pop rcx
 %endmacro
 
+; The low dword of an SRW lock: bits 0 to 30 count the readers, all of them
+; set mean exclusive access. Bit 31 says that threads sleep.
 %macro srw_acquire 2
+    mov r9d,128
 %%retry:
+    mov eax,[rcx]
+%%check:
 %if %1
-    mov rax,[rcx]
-    test rax,rax
-    js %%busy
-    lea rdx,[rax+1]
+    mov edx,eax
+    and edx,0x7fffffff
+    cmp edx,0x7ffffffe
+    jae %%busy
+    lea edx,[rax+1]
 %else
-    xor eax,eax
-    mov rdx,-1
+    test eax,0x7fffffff
+    jnz %%busy
+    mov edx,eax
+    or edx,0x7fffffff
 %endif
-    lock cmpxchg [rcx],rdx
-    je %%done
+    lock cmpxchg [rcx],edx
+    jne %%check
+    jmp %%done
 %%busy:
 %if %2
     xor eax,eax
     ret
 %else
-    wait_lock
+    dec r9d
+    js %%sleep
+    pause
+    jmp %%retry
+%%sleep:
+    mov edx,eax
+    or edx,0x80000000
+    cmp edx,eax
+    je %%wait
+    lock cmpxchg [rcx],edx
+    jne %%check
+%%wait:
+    wait_word 0
+    mov r9d,128
     jmp %%retry
 %endif
 %%done:
     mov eax,1
+%endmacro
+%macro srw_release 1
+%if %1
+    mov eax,-1
+    lock xadd [rcx],eax
+    cmp eax,0x80000001
+    jne %%done
+    mov eax,0x80000000
+    xor edx,edx
+    lock cmpxchg [rcx],edx
+    jne %%done
+%else
+    xor eax,eax
+    xchg [rcx],eax
+    test eax,eax
+    jns %%done
+%endif
+    wake_word 0,-1
+%%done:
 %endmacro
 
 function InitializeSRWLock
@@ -1295,11 +1345,11 @@ function TryAcquireSRWLockShared
     ret
 endfunction
 function ReleaseSRWLockExclusive
-    mov qword [rcx],0
+    srw_release 0
     ret
 endfunction
 function ReleaseSRWLockShared
-    lock dec qword [rcx]
+    srw_release 1
     ret
 endfunction
 
@@ -1333,36 +1383,52 @@ function SetCriticalSectionSpinCount
     ret
 endfunction
 
+; LockSemaphore at offset 24 is the lock itself: 0 is free, 1 taken and 2 taken
+; while others may sleep. Only its owner writes the other fields.
 %macro enter_cs 1
-%%again:
     mov rdx,[gs:0x48]
+    cmp [rcx+16],rdx
+    je %%owned
+%if %1 == 0
+    ; Poll without locked traffic for a moment. Cap the hint of the program,
+    ; so that it cannot starve the owning thread.
+    mov r8d,[rcx+32]
+    cmp r8d,128
+    jae %%enough
+    mov r8d,128
+%%enough:
+    cmp r8d,4096
+    jbe %%again
+    mov r8d,4096
+%endif
+%%again:
     xor eax,eax
-    lock cmpxchg [rcx+16],rdx
-    je %%owned
-    cmp rax,rdx
-    je %%owned
+    mov r9d,1
+    lock cmpxchg [rcx+24],r9d
+    je %%taken
 %if %1
     xor eax,eax
     ret
 %else
-    ; Poll the owner without locked traffic. Cap a single wait interval
-    ; so even an excessive hint cannot starve the owning thread.
-    mov r8d,[rcx+32]
-    cmp r8d,4096
-    jbe %%poll
-    mov r8d,4096
 %%poll:
-    test r8d,r8d
-    jz %%sleep
-    pause
-    cmp qword [rcx+16],0
-    je %%again
     dec r8d
+    js %%sleep
+    pause
+    cmp dword [rcx+24],0
+    je %%again
     jmp %%poll
 %%sleep:
-    wait_lock
-    jmp %%again
+    mov eax,2
+    xchg [rcx+24],eax
+    test eax,eax
+    jz %%taken
+    mov edx,2
+    wait_word 24
+    jmp %%sleep
 %endif
+%%taken:
+    mov rdx,[gs:0x48]
+    mov [rcx+16],rdx
 %%owned:
     inc dword [rcx+8]
     inc dword [rcx+12]
@@ -1374,6 +1440,11 @@ endfunction
     dec dword [rcx+12]
     jnz %%done
     mov qword [rcx+16],0
+    xor eax,eax
+    xchg [rcx+24],eax
+    cmp eax,2
+    jne %%done
+    wake_word 24,1
 %%done:
 %endmacro
 
@@ -1411,12 +1482,13 @@ endfunction
     mov rcx,rdi
     leave_cs
 %else
+    mov rcx,rdi
     test r12b,1
     jnz %%read
-    mov qword [rdi],0
+    srw_release 0
     jmp %%wait
 %%read:
-    lock dec qword [rdi]
+    srw_release 1
 %endif
 %%wait:
     mov r10,rsi

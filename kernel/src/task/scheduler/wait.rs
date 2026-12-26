@@ -700,6 +700,33 @@ pub fn prepare_to_block_until(wake_at: u32) {
     }
 }
 
+/// Block the current thread until a tick, unless `ready` holds. It runs under
+/// the lock that waking needs, so no wake can come between the two, and gets a
+/// function that tells whether a thread still exists. The end of any thread or
+/// process wakes the caller too. After true, call [`schedule`].
+pub(crate) fn block_unless(wake_at: u32, ready: impl FnOnce(&dyn Fn(u32) -> bool) -> bool) -> bool {
+    let mut guard = SCHEDULER.lock();
+    let cpu_id = get_cpu_id();
+    let Some(sched) = guard.as_mut() else { return false };
+    let Some(idx) = sched.current_idx(cpu_id) else { return false };
+    if ready(&|tid| sched.find_idx(tid).is_some_and(|i| sched.threads[i].state != ThreadState::Terminated)) {
+        return false;
+    }
+    let thread = &mut sched.threads[idx];
+    let wake_at = if thread.retirement_requested() {
+        crate::arch::hal::timer_current_ticks().wrapping_add(1)
+    } else {
+        wake_at
+    };
+    // Same order as in sleep_until().
+    thread.last_cpu = cpu_id;
+    thread.state.set(ThreadState::Blocked);
+    thread.context.save_complete = 0;
+    super::arm_sleeper(thread, wake_at);
+    thread.awaits_end = true;
+    true
+}
+
 /// Block the current thread until the given PIT tick is reached.
 pub fn sleep_until(wake_at: u32) {
     {

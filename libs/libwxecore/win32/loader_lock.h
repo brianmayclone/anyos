@@ -23,6 +23,9 @@ static void publish_loader_lock(u32 tid, u32 depth) {
     __atomic_store_n((u32 *)(cs + 8), depth ? UINT32_MAX - 1 : UINT32_MAX, __ATOMIC_RELAXED);
     __atomic_store_n((u32 *)(cs + 12), depth, __ATOMIC_RELAXED);
     __atomic_store_n((uintptr_t *)(cs + 16), depth ? tid : 0, __ATOMIC_RELEASE);
+    // The lock itself, see EnterCriticalSection in msvcrt.asm. Somebody who
+    // sleeps there looks again by itself after a moment.
+    __atomic_store_n((u32 *)(cs + 24), depth != 0, __ATOMIC_SEQ_CST);
 }
 
 u32 WIN(LdrLockLoaderLock, 12) LdrLockLoaderLock(u32 flags, u32 *state, uintptr_t *cookie) {

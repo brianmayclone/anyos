@@ -83,6 +83,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_mutex_reservation,
         },
         TestCase {
+            name: "windows_waits_are_woken",
+            run: test_windows_waits,
+        },
+        TestCase {
             name: "pty_output_waits_for_reader",
             run: test_pty_output,
         },
@@ -438,6 +442,12 @@ fn test_mutex_reservation(ctx: &mut TestContext) {
     ctx.expect_true(turns() == WANTED_TURNS && all < 1500, "gets the mutex again and again");
     let longest = TURNS[1].load(core::sync::atomic::Ordering::Relaxed);
     ctx.expect_true(longest < 100, "without a long wait");
+}
+
+/// A thread that waits for an object of WXE sleeps until it is woken.
+fn test_windows_waits(ctx: &mut TestContext) {
+    let result = crate::syscall::windows::waits::check::run();
+    ctx.expect_true(result.is_ok(), result.err().unwrap_or("waits"));
 }
 
 static ARGS_SEEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);

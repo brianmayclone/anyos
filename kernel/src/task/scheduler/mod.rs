@@ -627,6 +627,7 @@ pub(super) fn arm_sleeper(thread: &mut Thread, wake_at: u32) {
     thread.short_timeout = run_queue::short_timeout(crate::arch::hal::timer_current_ticks(), wake_at);
     thread.wake_at_tick = Some(wake_at);
     thread.short_wait = 0;
+    thread.awaits_end = false;
     note_sleeper_deadline(wake_at);
 }
 
@@ -2204,6 +2205,20 @@ impl Scheduler {
             && DEFERRED_WAKE_OVERFLOW.swap(false, Ordering::Acquire)
         {
             self.wake_all_event_blocked();
+        }
+        if crate::task::thread::take_end() {
+            self.wake_for_end(|kick| record_pending_kick(cpu_id, kick));
+        }
+    }
+
+    /// Wake the threads that wait for the end of others.
+    fn wake_for_end(&mut self, mut kick: impl FnMut(Option<usize>)) {
+        for idx in 0..self.threads.len() {
+            let thread = &self.threads[idx];
+            if thread.awaits_end && thread.state == ThreadState::Blocked && thread.wake_at_tick.is_some() {
+                let tid = thread.tid;
+                kick(self.wake_thread_inner(tid));
+            }
         }
     }
 

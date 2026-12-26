@@ -88,6 +88,7 @@ EXPORT u32 WaitForSingleObjectEx(DispatchHandle h, u32 ms, int alertable) {
 // Wait-any consumes just the first signaled object, in array order.
 // Native wait-all resolves every handle before consuming any signal.
 DISPATCH_IMPORT u32 WxeWaitAll(u32 count, const DispatchHandle *handles, u32 ms);
+DISPATCH_IMPORT u32 WxeWaitAny(u32 count, const DispatchHandle *handles, u32 ms);
 EXPORT u32 WaitForMultipleObjectsEx(u32 count, const DispatchHandle *handles,
                                     int all, u32 ms, int alertable) {
     if (!count || count > 64 || !handles) {
@@ -99,6 +100,18 @@ EXPORT u32 WaitForMultipleObjectsEx(u32 count, const DispatchHandle *handles,
     if (count == 1)
         return WaitForSingleObjectEx(handles[0], ms, alertable);
     u32 start = GetTickCount();
+    // Timers, consoles and some processes are no objects of the kernel.
+    int native = !all;
+    for (u32 i = 0; i < count; ++i) native &= handles[i] >> 24 == 0x52;
+    while (native) {
+        enum { SLICE = 10 };
+        if (alertable && wxe_run_apcs()) return 0xc0;
+        u32 spent = GetTickCount() - start, left = ms == UINT32_MAX ? ms : spent < ms ? ms - spent : 0;
+        u32 slice = alertable && left > SLICE ? SLICE : left;
+        u32 status = WxeWaitAny(count, handles, slice);
+        if (status == UINT32_MAX) wxe_check_handle(handles[0]);
+        if (status != 258 || slice == left) return status;
+    }
     for (;;) {
         if (alertable && wxe_run_apcs()) return 0xc0;
         if (all) {

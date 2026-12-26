@@ -49,6 +49,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     subprocess.run([HERE / "build-pe.sh", root / "System/bin/hello.exe"], check=True)
     subprocess.run([HERE / "build-pe32.sh", root / "System/bin/i386.exe"], check=True)
     subprocess.run([HERE / "build-pe-faults.sh", root / "System/bin"], check=True)
+    subprocess.run([HERE / "build-pe-locks.sh", root / "System/bin/locks32.exe",
+                    root / "System/bin/locks64.exe"], check=True)
     drive = root / "System/var/wxe/drive_c"
     drive.mkdir(parents=True, exist_ok=True)
     subprocess.run(["bash", HERE / "build-pe-coreclr.sh", drive / "coreclr.exe"], check=True)
@@ -419,6 +421,9 @@ class Guest:
             result = re.search(rb"wxe run: process \d+ exited with (\d+)", faults)
             check(b"faults passed" in faults and result and int(result[1]) == expected,
                   f"PE{bits} processor exception or stack overflow test failed")
+        for bits in (32, 64):
+            locks = self.command(f"wxe run /system/bin/locks{bits}.exe")
+            check(re.search(rb"wxe run: process \d+ exited with 0\b", locks), f"PE{bits} locks and waits failed")
         services = self.command("wxe run /System/var/wxe/drive_c/coreclr.exe")
         check(b"coreclr services passed" in services and re.search(rb"wxe run: process \d+ exited with 0\b", services),
               "services of CoreCLR and the .NET SDK failed")

@@ -181,6 +181,17 @@ impl ThreadState {
     }
 }
 
+/// Some thread or process has ended since the scheduler last looked.
+static ENDED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn note_end() {
+    ENDED.store(true, Ordering::Release);
+}
+
+pub(super) fn take_end() -> bool {
+    ENDED.load(Ordering::Relaxed) && ENDED.swap(false, Ordering::AcqRel)
+}
+
 /// Atomic wrapper around `ThreadState` so the scheduler can read and update a
 /// thread's state without holding the global scheduler lock — the prerequisite
 /// for the Phase 4b per-CPU run-queue lock split. While the global lock still
@@ -205,6 +216,9 @@ impl AtomicThreadState {
         // to sleep. A subsequent block/wake must never resurrect that task.
         if self.get() != ThreadState::Terminated {
             self.0.store(s as u8, Ordering::Relaxed);
+            if s == ThreadState::Terminated {
+                note_end();
+            }
         }
     }
     /// Atomic compare-and-set. Returns true on success. For the lock-free
@@ -372,6 +386,8 @@ pub struct Thread {
     pub wake_at_tick: Option<u32>,
     /// Exact end of a short wait, before that tick. 0: only the tick counts.
     pub(crate) short_wait: u64,
+    /// It sleeps until some thread or process ends, or something else happens.
+    pub(crate) awaits_end: bool,
     /// Remaining sleep ticks when stopped by SIGTSTP (restored on SIGCONT).
     pub sleep_remaining: u32,
     /// Sleeping in a Linux call that a signal ends early.
@@ -705,6 +721,7 @@ impl Thread {
             pending_fork: None,
             wake_at_tick: None,
             short_wait: 0,
+            awaits_end: false,
             sleep_remaining: 0,
             signal_wake: false,
             signal_wait: 0,

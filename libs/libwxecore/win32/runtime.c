@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Bootstrap for x86 applications running directly in IA-32e compatibility mode.
 #include "dll_directory32.h"
+#include "word_wait.h"
 #include "runtime.h"
 #include "atl_thunk.h"
 
@@ -689,31 +690,39 @@ int WIN(InitializeCriticalSectionAndSpinCount, 8) InitializeCriticalSectionAndSp
 u32 WIN(SetCriticalSectionSpinCount, 8) SetCriticalSectionSpinCount(CS *c, u32 spin) {
     return __atomic_exchange_n(&c->spin, spin, __ATOMIC_RELAXED);
 }
-int WIN(TryEnterCriticalSection, 4) TryEnterCriticalSection(CS *c) {
-    u32 me = GetCurrentThreadId(), expected = 0;
-    if (__atomic_load_n(&c->owner, __ATOMIC_ACQUIRE) != me &&
-        !__atomic_compare_exchange_n(&c->owner, &expected, me, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
-        return 0;
+// The semaphore field is the lock itself: 0 is free, 1 taken and 2 taken while
+// others may sleep. Only its owner writes the other fields.
+static int own_section(CS *c) {
+    __atomic_store_n(&c->owner, GetCurrentThreadId(), __ATOMIC_RELAXED);
     c->lock++;
     c->depth++;
     return 1;
 }
+int WIN(TryEnterCriticalSection, 4) TryEnterCriticalSection(CS *c) {
+    u32 expected = 0;
+    if (__atomic_load_n(&c->owner, __ATOMIC_RELAXED) != GetCurrentThreadId() &&
+        !__atomic_compare_exchange_n(&c->sem, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return 0;
+    return own_section(c);
+}
 void WIN(EnterCriticalSection, 4) EnterCriticalSection(CS *c) {
-    u32 waited = 0;
-    while (!TryEnterCriticalSection(c)) {
-        u32 spins = __atomic_load_n(&c->spin, __ATOMIC_RELAXED);
-        if (spins > 4096) spins = 4096;
-        while (spins--) {
-            __asm__ volatile ("pause");
-            if (!__atomic_load_n(&c->owner, __ATOMIC_RELAXED) && TryEnterCriticalSection(c))
-                return;
-        }
+    if (TryEnterCriticalSection(c)) return;
+    u32 spins = __atomic_load_n(&c->spin, __ATOMIC_RELAXED);
+    if (spins < 128) spins = 128;
+    if (spins > 4096) spins = 4096;
+    while (spins--) {
+        __asm__ volatile ("pause");
+        if (!__atomic_load_n(&c->sem, __ATOMIC_RELAXED) && TryEnterCriticalSection(c))
+            return;
+    }
+    for (u32 waited = 0; __atomic_exchange_n(&c->sem, 2, __ATOMIC_ACQUIRE);) {
         stop_after_exit();
         // Its owner may have stopped for good. Windows ends the process then too.
-        if (__atomic_load_n(&exiting_thread, __ATOMIC_ACQUIRE) && ++waited > 200)
-            wxe_call(1, 0, exit_status, 0, 0);
-        Sleep(1);
+        int exiting = __atomic_load_n(&exiting_thread, __ATOMIC_ACQUIRE) != 0;
+        if (exiting && ++waited > 10) wxe_call(1, 0, exit_status, 0, 0);
+        word_wait(&c->sem, 2, exiting ? 20 : UINT32_MAX);
     }
+    own_section(c);
 }
 void WIN(LeaveCriticalSection, 4) LeaveCriticalSection(CS *c) {
     if (__atomic_load_n(&c->owner, __ATOMIC_ACQUIRE) != GetCurrentThreadId()) {
@@ -721,8 +730,10 @@ void WIN(LeaveCriticalSection, 4) LeaveCriticalSection(CS *c) {
         return;
     }
     c->lock--;
-    if (!--c->depth)
-        __atomic_store_n(&c->owner, 0, __ATOMIC_RELEASE);
+    if (--c->depth) return;
+    __atomic_store_n(&c->owner, 0, __ATOMIC_RELAXED);
+    // Only the address is used after this: another thread may free the section.
+    if (__atomic_exchange_n(&c->sem, 0, __ATOMIC_SEQ_CST) == 2) word_wake(&c->sem, 1);
 }
 void WIN(DeleteCriticalSection, 4) DeleteCriticalSection(CS *c) {
     if (c->owner) {
