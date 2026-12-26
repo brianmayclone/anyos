@@ -44,6 +44,22 @@ int main(int argc, char **argv) {
     CHECK(!stat(path, &st) && (int)st.st_uid == user);
     CHECK(!stat("/proc/self", &st) && st.st_uid == getuid());
 
+    // /proc is a file system of its own, and a thread is not the process.
+    struct stat root, thread;
+    CHECK(!stat("/", &root) && !stat("/proc", &st) && root.st_dev != st.st_dev);
+    CHECK(!stat("/proc/self", &st));
+    snprintf(path, sizeof path, "/proc/self/task/%d", getpid());
+    CHECK(!stat(path, &thread) && thread.st_dev == st.st_dev && thread.st_ino != st.st_ino);
+    CHECK(!access(path, R_OK) && !chdir(path) && access("task", F_OK) && !access("status", F_OK));
+
+    // Such a directory can be the current one, also through a descriptor.
+    char cwd[64];
+    snprintf(path, sizeof path, "/proc/%d", getpid());
+    CHECK(!chdir("/proc/self") && getcwd(cwd, sizeof cwd) && !strcmp(cwd, path));
+    CHECK(!access("status", R_OK) && !access("../self", F_OK) && chdir("status"));
+    CHECK((fd = open("/proc/self/task", O_RDONLY | O_DIRECTORY)) >= 0 && !chdir("/") && !fchdir(fd) && !close(fd));
+    CHECK(!access(path + sizeof "/proc", F_OK) && !chdir("/"));
+
     CHECK(!kill(child, SIGKILL) && waitpid(child, NULL, 0) == child);
     puts("linux_proc_command: PASS");
     return 0;

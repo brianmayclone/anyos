@@ -4,7 +4,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const PROCFS_DEV: u64 = 0x1cf;
+/// 0:2 as in the list of mounts, so that `find -xdev` stays out of /proc.
+const PROCFS_DEV: u64 = 2;
 const LINUX_PROC_AUXV: u16 = 129;
 mod fdinfo;
 
@@ -663,6 +664,22 @@ pub(super) fn cwd_target(path: &str) -> Option<String> {
     crate::task::scheduler::linux_visible_cwd(pid).filter(|cwd| cwd.starts_with('/'))
 }
 
+/// Make a directory of /proc the current one. Children take the directory
+/// along, so /proc/self has to become the one of this process. None for
+/// everything that is no such directory.
+pub(super) fn enter_directory(path: &str) -> Option<u64> {
+    let (file, _) = linux_proc_node(path)?;
+    if !linux_proc_is_dir(file) { return None; }
+    let refused = proc_access(path, file, 1);
+    if refused != 0 { return Some(refused); }
+    let path = trim_proc_path(path);
+    Some(match path.strip_prefix("/proc/self") {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') =>
+            mounts::set_cwd(&format!("/proc/{}{rest}", self_link_target())),
+        _ => mounts::set_cwd(path),
+    })
+}
+
 fn proc_directory_path(pid: u32, fd: u32) -> Result<String, i32> {
     use crate::{fs::fd_table::FdKind, fs::file::FileType, task::scheduler};
     let entry = scheduler::thread_fd_get(pid, fd).ok_or(ENOENT)?;
@@ -847,7 +864,7 @@ pub(super) fn open_detached(dirfd: i32, raw_path: &str, linux_flags: u64) -> Opt
     else {
         return None;
     };
-    const DIRECTORIES: [u16; 2] = [LINUX_PROC_SELF_DIR, LINUX_PROC_PID_DIR];
+    const DIRECTORIES: [u16; 3] = [LINUX_PROC_SELF_DIR, LINUX_PROC_PID_DIR, LINUX_PROC_THREAD_DIR];
     if (file != LINUX_PROC_ROOT_DIR && !DIRECTORIES.contains(&file)) || !mounts::proc_detached(mount)
         || raw_path.split('/').any(|part| part == "..")
     {
@@ -948,6 +965,11 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_NET_TCP6 => Some(String::from("/proc/net/tcp6")),
         LINUX_PROC_SELF_DIR => Some(String::from("/proc/self")),
         LINUX_PROC_PID_DIR => Some(format!("/proc/{}", crate::task::scheduler::linux_pid_translate(pid, false)?)),
+        LINUX_PROC_THREAD_DIR => {
+            use crate::task::scheduler::{linux_pid_translate, process_of};
+            let leader = process_of(pid)?.leader;
+            Some(format!("/proc/{}/task/{}", linux_pid_translate(leader, false)?, linux_pid_translate(pid, false)?))
+        }
         LINUX_PROC_TASK => Some(format!("/proc/{}/task", pid)),
         LINUX_PROC_MAPS => Some(format!("/proc/{}/maps", pid)),
         LINUX_PROC_AUXV => Some(format!("/proc/{}/auxv", pid)),
@@ -994,6 +1016,7 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
             | LINUX_PROC_NET
             | LINUX_PROC_SELF_DIR
             | LINUX_PROC_PID_DIR
+            | LINUX_PROC_THREAD_DIR
             | LINUX_PROC_TASK
             | LINUX_PROC_PID_NS
             | fdinfo::DIR
@@ -1526,9 +1549,12 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         _ if tail.starts_with("task/") => {
             let (local, rest) = split_pid(&tail[5..])?;
             let tid = crate::task::scheduler::linux_pid_native(local)?;
-            if !rest.starts_with("task/") && crate::task::scheduler::linux_task_ids(pid).contains(&tid) {
-                linux_proc_pid_node(tid, rest)
-            } else { None }
+            if !crate::task::scheduler::linux_task_ids(pid).contains(&tid) { return None; }
+            match rest {
+                "" => Some((LINUX_PROC_THREAD_DIR, tid)),
+                _ if rest == "task" || rest.starts_with("task/") => None,
+                _ => linux_proc_pid_node(tid, rest),
+            }
         }
         _ => {
             let fd_tail = tail.strip_prefix("fd/")?;
@@ -1695,7 +1721,7 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         }
         LINUX_PROC_TASK => {
             for tid in crate::task::scheduler::linux_task_ids(pid) {
-                push_dirent(&mut entries, &format!("{}", crate::task::scheduler::linux_pid_visible(tid)), proc_inode(LINUX_PROC_PID_DIR, tid), DT_DIR);
+                push_dirent(&mut entries, &format!("{}", crate::task::scheduler::linux_pid_visible(tid)), proc_inode(LINUX_PROC_THREAD_DIR, tid), DT_DIR);
             }
         }
         LINUX_PROC_PID_NS if pid == crate::task::scheduler::current_tid() => {
@@ -1710,13 +1736,15 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
             let init = ns.pids.as_deref().map_or(0, |p| p.init_tid());
             push_dirent(&mut entries, "pid", proc_inode(LINUX_PROC_NS_PID, init), DT_LNK);
         }
-        LINUX_PROC_SELF_DIR | LINUX_PROC_PID_DIR => {
+        LINUX_PROC_SELF_DIR | LINUX_PROC_PID_DIR | LINUX_PROC_THREAD_DIR => {
             let target_pid = if file == LINUX_PROC_SELF_DIR {
                 crate::task::scheduler::current_tid()
             } else {
                 pid
             };
-            push_dirent(&mut entries, "task", proc_inode(LINUX_PROC_TASK, target_pid), DT_DIR);
+            if file != LINUX_PROC_THREAD_DIR {
+                push_dirent(&mut entries, "task", proc_inode(LINUX_PROC_TASK, target_pid), DT_DIR);
+            }
             push_dirent(&mut entries, "ns", proc_inode(LINUX_PROC_PID_NS, target_pid), DT_DIR);
             if target_pid == crate::task::scheduler::current_tid() {
                 let id = crate::task::scheduler::current_linux_identity().scope.as_ref().map_or(0, |s| s.id);
@@ -2452,7 +2480,7 @@ fn sanitize_comm(name: &str) -> String {
 fn proc_owner(file: u16, pid: u32) -> (u32, u32) {
     let of_process = matches!(
         file,
-        LINUX_PROC_PID_DIR | LINUX_PROC_PID_STAT | LINUX_PROC_PID_STATUS | LINUX_PROC_PID_CMDLINE
+        LINUX_PROC_PID_DIR | LINUX_PROC_THREAD_DIR | LINUX_PROC_PID_STAT | LINUX_PROC_PID_STATUS | LINUX_PROC_PID_CMDLINE
             | LINUX_PROC_PID_COMM | LINUX_PROC_PID_STATM | LINUX_PROC_PID_FD_DIR | LINUX_PROC_PID_EXE
             | LINUX_PROC_PID_CWD | LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_TASK | LINUX_PROC_PID_NS
             | LINUX_PROC_MAPS | LINUX_PROC_AUXV | OOM_ADJ | fdinfo::DIR
@@ -2464,7 +2492,7 @@ fn proc_owner(file: u16, pid: u32) -> (u32, u32) {
 }
 
 fn proc_inode(file: u16, pid: u32) -> u64 {
-    PROCFS_INO_BASE + ((pid as u64) << 8) + file as u64
+    PROCFS_INO_BASE + ((pid as u64) << 16) + file as u64
 }
 
 fn pack_proc_fd(pid: u32, fd: u32) -> Option<u32> {

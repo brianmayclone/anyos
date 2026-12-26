@@ -903,6 +903,9 @@ pub(super) fn linux_chdir(path_ptr: u64) -> u64 {
         return linux_err(ENOENT);
     }
     let linux_path = follow_cwd(lookup_path!(raw_path), false);
+    if let Some(entered) = procfs::enter_directory(&linux_path) {
+        return entered;
+    }
     let host_path = if linux_proc_file_id(&linux_path) == Some(LINUX_PROC_PID_ROOT_LINK) {
         current_linux_rootfs()
     } else {
@@ -921,6 +924,11 @@ pub(super) fn linux_chdir(path_ptr: u64) -> u64 {
 pub(super) fn linux_fchdir(fd: u32) -> u64 {
     let name = match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
         Some(crate::fs::fd_table::FdKind::LinuxPath { id }) => opath::directory(id),
+        Some(crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. }) => {
+            return linux_proc_fd_path(file, pid)
+                .and_then(|path| procfs::enter_directory(&path))
+                .unwrap_or(linux_err(ENOTDIR));
+        }
         _ => linux_fd_path(fd),
     };
     let path = match name {

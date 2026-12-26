@@ -445,6 +445,8 @@ const LINUX_PROC_PARTITIONS: u16 = 7;
 const LINUX_PROC_ROOT_DIR: u16 = 100;
 const LINUX_PROC_SELF_DIR: u16 = 101;
 const LINUX_PROC_PID_DIR: u16 = 102;
+/// One thread below /proc/PID/task
+const LINUX_PROC_THREAD_DIR: u16 = 168;
 const LINUX_PROC_PID_STAT: u16 = 103;
 const LINUX_PROC_PID_STATUS: u16 = 104;
 const LINUX_PROC_PID_CMDLINE: u16 = 105;
