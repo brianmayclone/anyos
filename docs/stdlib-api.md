@@ -1556,6 +1556,8 @@ use anyos_std::i18n;
 i18n::init();
 let label = i18n::t("Save");   // "Speichern" if lang=de
 let lang  = i18n::lang();      // "de"
+// German wording in the program, other languages from the catalogue:
+let both  = i18n::either("Install driver", "Treiber installieren");
 ```
 
 ---

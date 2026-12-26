@@ -23,11 +23,10 @@ fn de() -> bool {
     i18n::lang().starts_with("de")
 }
 fn t(en: &'static str, german: &'static str) -> &'static str {
-    if de() {
-        german
-    } else {
-        en
-    }
+    i18n::either(en, german)
+}
+fn class_name(class: Class) -> &'static str {
+    i18n::either(class.label(false), class.label(true))
 }
 
 fn place(widget: &impl Widget, x: u32, y: u32, w: u32, h: u32) {
@@ -285,13 +284,13 @@ impl Manager {
                 {
                     self.caption.set_text(&format!(
                         "{} · {:02x}:{:02x}.{}",
-                        d.class.label(de()),
+                        class_name(d.class),
                         bus,
                         slot,
                         function
                     ));
                 } else {
-                    self.caption.set_text(d.class.label(de()));
+                    self.caption.set_text(class_name(d.class));
                 }
                 let status = match state {
                     Binding::Bound => t("Driver bound", "Treiber zugeordnet"),
@@ -307,7 +306,7 @@ impl Manager {
             }
             Some(Node::Group(group)) => {
                 class = Some(*group);
-                self.heading.set_text(group.label(de()));
+                self.heading.set_text(class_name(*group));
                 self.caption.set_text(t("Device class", "Geräteklasse"));
                 let count = |state: Option<Binding>| {
                     self.devices
@@ -460,7 +459,7 @@ impl Manager {
         let mut count = 0;
         let mut issues = 0;
         for (i, d) in self.devices.iter().enumerate() {
-            let class = d.class.label(de());
+            let class = class_name(d.class);
             if !query.is_empty()
                 && !d.name.to_lowercase().contains(&query)
                 && !class.to_lowercase().contains(&query)

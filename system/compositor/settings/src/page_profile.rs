@@ -70,16 +70,15 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         build_password_card(&panel);
     }
     let card = layout::build_auto_card(&panel);
-    let de = i18n::lang() == "de";
-    let row = layout::build_setting_row(&card, if de { "Internetaccounts" } else { "Internet Accounts" }, true);
-    let manage = ui::Button::new(if de { "Verwalten…" } else { "Manage…" });
+    let row = layout::build_setting_row(&card, i18n::either("Internet Accounts", "Internetaccounts"), true);
+    let manage = ui::Button::new(i18n::either("Manage…", "Verwalten…"));
     manage.set_dock(ui::DOCK_RIGHT);
     manage.set_margin(8, 8, 0, 8);
     manage.set_size(130, 28);
     manage.on_click(|_| libaccounts::manage());
     row.add(&manage);
     layout::build_separator(&card);
-    let row = layout::build_setting_row(&card, if de { "Domänenkonten" } else { "Directory accounts" }, false);
+    let row = layout::build_setting_row(&card, i18n::either("Directory accounts", "Domänenkonten"), false);
     if uid == 0 {
         let open = ui::Button::new("AD / LDAP…");
         open.set_dock(ui::DOCK_RIGHT);
@@ -88,14 +87,13 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         open.on_click(move |_| {
             let tid = process::launch_app_quiet_args("/Applications/Settings.app", "settings --directory");
             if tid == 0 || tid == u32::MAX {
-                let message = if de { "Domänenkonten konnten nicht geöffnet werden." }
-                    else { "Could not open directory accounts." };
+                let message = i18n::either("Could not open directory accounts.", "Domänenkonten konnten nicht geöffnet werden.");
                 ui::MessageBox::show(ui::MessageBoxType::Alert, message, None);
             }
         });
         row.add(&open);
     } else {
-        let msg = ui::Label::new(if de { "Als root verwalten" } else { "Manage as root" });
+        let msg = ui::Label::new(i18n::either("Manage as root", "Als root verwalten"));
         msg.set_dock(ui::DOCK_RIGHT);
         msg.set_size(170, 20);
         msg.set_margin(8, 12, 0, 0);

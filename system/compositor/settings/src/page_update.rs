@@ -258,7 +258,8 @@ fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
             format!("{}: {}  ·  {}", t("Files to update"), plan.files, bytes(plan.download)),
         ),
         Kind::Driver(d) => {
-            let class = kind(d.class).label(i18n::lang().starts_with("de"));
+            let class = kind(d.class);
+            let class = i18n::either(class.label(false), class.label(true));
             let details = match (&d.old, &d.new) {
                 _ if simple => item.name.as_ref().map_or(String::new(), |_| class.into()),
                 (Some(old), Some(new)) => format!("{}  ·  {old} → {new}", t("Driver update")),

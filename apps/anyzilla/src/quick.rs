@@ -140,8 +140,8 @@ pub fn form() -> anyui::View {
     title.set_text_align(anyui::TEXT_ALIGN_CENTER);
     form.add(&title);
     for (name, x, y, w) in [
-        ("Server", 0, 95, 190),
-        ("Port", 214, 95, 62),
+        (anyos_std::i18n::t("Server"), 0, 95, 190),
+        (anyos_std::i18n::t("Port"), 214, 95, 62),
         (anyos_std::i18n::t("Username"), 0, 158, 276),
         (anyos_std::i18n::t("Password"), 0, 220, 276),
     ] {
@@ -184,7 +184,7 @@ pub fn connection(prefs: &Prefs, secondary: &str) -> Connection {
     qc_bar.add(&qc_host);
 
     let qc_port = anyui::TextField::new();
-    qc_port.set_placeholder("Port");
+    qc_port.set_placeholder(anyos_std::i18n::t("Port"));
     qc_port.set_text(&format!("{}", prefs.last_port));
     qc_port.set_position(214, 118);
     qc_port.set_size(62, 31);

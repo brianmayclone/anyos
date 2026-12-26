@@ -8,6 +8,10 @@ pub fn t(key: &str) -> &str {
     key
 }
 
+pub fn either(en: &'static str, _german: &'static str) -> &'static str {
+    en
+}
+
 pub fn lang() -> &'static str {
     "en"
 }

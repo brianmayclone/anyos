@@ -1435,11 +1435,11 @@ fn cycle_sort(pane: u8, col: SortColumn) {
         SortOrder::Desc => "v",
     };
     let col_name = match col {
-        SortColumn::Name => "Name",
+        SortColumn::Name => anyos_std::i18n::t("Name"),
         SortColumn::Size => anyos_std::i18n::t("Size"),
         SortColumn::Date => anyos_std::i18n::t("Date"),
     };
-    let side = if pane == 0 { anyos_std::i18n::t("Local") } else { "Server" };
+    let side = if pane == 0 { anyos_std::i18n::t("Local") } else { anyos_std::i18n::t("Server") };
     log_line(&anyos_std::i18n::tf("{}: sorted by {} {}", &[&(side), &(col_name), &(arrow)]));
 }
 
@@ -1704,9 +1704,9 @@ fn show_site_manager() {
     grid.set_position(14, 14);
     grid.set_color(anyui::theme::colors().window_bg);
     grid.set_columns(&[
-        anyui::ColumnDef::new("Name").width(140),
-        anyui::ColumnDef::new("Host").width(160),
-        anyui::ColumnDef::new("Port")
+        anyui::ColumnDef::new(anyos_std::i18n::t("Name")).width(140),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Host")).width(160),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Port"))
             .width(50)
             .align(anyui::ALIGN_RIGHT),
         anyui::ColumnDef::new(anyos_std::i18n::t("User")).width(130),
@@ -1866,7 +1866,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
     panel.set_color(anyui::theme::colors().window_bg);
     dlg.add(&panel);
 
-    let lbl_name = anyui::Label::new("Name:");
+    let lbl_name = anyui::Label::new(anyos_std::i18n::t("Name:"));
     lbl_name.set_size(90, 24);
     lbl_name.set_position(16, 20);
     panel.add(&lbl_name);
@@ -1876,7 +1876,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
     fld_name.set_placeholder(anyos_std::i18n::t("My Server"));
     panel.add(&fld_name);
 
-    let lbl_host = anyui::Label::new("Host:");
+    let lbl_host = anyui::Label::new(anyos_std::i18n::t("Host:"));
     lbl_host.set_size(90, 24);
     lbl_host.set_position(16, 58);
     panel.add(&lbl_host);
@@ -1886,7 +1886,7 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
     fld_host.set_placeholder("ftp.example.com");
     panel.add(&fld_host);
 
-    let lbl_port = anyui::Label::new("Port:");
+    let lbl_port = anyui::Label::new(anyos_std::i18n::t("Port:"));
     lbl_port.set_size(90, 24);
     lbl_port.set_position(16, 96);
     panel.add(&lbl_port);
@@ -2508,18 +2508,18 @@ fn main() {
         .separator()
         .item(2, anyos_std::i18n::t("Quit"), 0)
         .end_menu()
-        .menu("Server")
+        .menu(anyos_std::i18n::t("Server"))
         .item(10, anyos_std::i18n::t("Connect"), 0)
         .item(11, anyos_std::i18n::t("Disconnect"), 0)
         .separator()
         .item(12, anyos_std::i18n::t("Refresh"), 0)
         .end_menu()
-        .menu("Transfer")
+        .menu(anyos_std::i18n::t("Transfer"))
         .item(20, anyos_std::i18n::t("Upload"), 0)
         .item(21, anyos_std::i18n::t("Download"), 0)
         .end_menu()
         .menu(anyos_std::i18n::t("Sort"))
-        .item(30, "Name", 0)
+        .item(30, anyos_std::i18n::t("Name"), 0)
         .item(31, anyos_std::i18n::t("Size"), 0)
         .item(32, anyos_std::i18n::t("Date"), 0)
         .end_menu();
@@ -2632,7 +2632,7 @@ fn main() {
     local_grid.set_style(anyui::STYLE_PLAIN_LIST, 1);
     local_grid.set_row_height(34);
     local_grid.set_columns(&[
-        anyui::ColumnDef::new("Name").width(206),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Name")).width(206),
         anyui::ColumnDef::new(anyos_std::i18n::t("Size"))
             .width(80)
             .align(anyui::ALIGN_RIGHT),
@@ -2665,7 +2665,7 @@ fn main() {
     remote_grid.set_style(anyui::STYLE_PLAIN_LIST, 1);
     remote_grid.set_row_height(34);
     remote_grid.set_columns(&[
-        anyui::ColumnDef::new("Name").width(206),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Name")).width(206),
         anyui::ColumnDef::new(anyos_std::i18n::t("Size"))
             .width(80)
             .align(anyui::ALIGN_RIGHT),

@@ -18,11 +18,7 @@ mod syntax {
 }
 
 fn tr(en: &'static str, de: &'static str) -> &'static str {
-    if anyos_std::i18n::lang() == "de" {
-        de
-    } else {
-        en
-    }
+    anyos_std::i18n::either(en, de)
 }
 
 fn label(s: &str, x: i32, y: i32, w: u32, size: u32) -> ui::Label {

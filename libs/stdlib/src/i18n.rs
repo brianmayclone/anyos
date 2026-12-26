@@ -134,6 +134,16 @@ pub fn t(key: &str) -> &str {
     key
 }
 
+/// A text whose German wording is part of the program. The other languages
+/// come from the catalogue, Swiss German shows the German text without one.
+pub fn either(en: &'static str, german: &'static str) -> &'static str {
+    match (lang(), t(en)) {
+        ("de", _) => german,
+        ("gsw", text) if text == en => german,
+        (_, text) => text,
+    }
+}
+
 /// Translate the entries of a menu or list that are separated by `|`.
 pub fn t_items(items: &str) -> String {
     let mut out = String::new();

@@ -486,7 +486,7 @@ fn main() {
         view.set_color(tc.window_bg);
         panel.add(view);
     }
-    let host = field(&pages[0], "Computer", anyos_std::i18n::t("Name or IPv4 address"), 0, 6, 444);
+    let host = field(&pages[0], anyos_std::i18n::t("Computer"), anyos_std::i18n::t("Name or IPv4 address"), 0, 6, 444);
     host.set_max_length(253);
     let advanced = ui::View::new();
     advanced.set_position(0, 82);

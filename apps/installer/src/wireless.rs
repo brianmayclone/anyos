@@ -15,11 +15,7 @@ pub(super) fn is_open() -> bool {
     OPEN.load(Ordering::Acquire)
 }
 fn tr(en: &'static str, de: &'static str) -> &'static str {
-    if matches!(super::LANGUAGE.load(Ordering::Acquire), 1 | 4) {
-        de
-    } else {
-        en
-    }
+    anyos_std::i18n::either(en, de)
 }
 
 fn candidates() -> Vec<net::BssInfo> {

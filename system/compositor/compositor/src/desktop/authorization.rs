@@ -29,7 +29,6 @@ pub(super) struct Dialog {
     layer: u32,
     shades: Vec<u32>,
     icon: Vec<u32>,
-    german: bool,
     x: i32,
     y: i32,
     fields: [u8; 160],
@@ -81,9 +80,6 @@ impl Desktop {
             if let Some(surface) = self.compositor.get_layer_mut(layer) {
                 surface.has_shadow = true;
             }
-            let mut lang = [0; 16];
-            anyos_std::env::get("LANG", &mut lang);
-            let german = lang.starts_with(b"de") || lang.starts_with(b"gsw");
             let icon = icon(prompt.system_image);
             let mut fields = [0; 160];
             fields[..4].copy_from_slice(b"root");
@@ -102,7 +98,6 @@ impl Desktop {
                 layer,
                 shades,
                 icon,
-                german,
                 x,
                 y,
                 fields,
@@ -210,8 +205,7 @@ impl Dialog {
     }
 
     fn draw(&self, p: &mut [u32]) {
-        let de = self.german;
-        let tr = |en, german| if de { german } else { en };
+        let tr = anyos_std::i18n::either;
         let (bg, rim, fg, secondary, field, border, button, focus) = if is_light() {
             (
                 0xfffafafd, 0xffdbdce3, 0xff161821, 0xff525660, 0xffffffff, 0xffc7c9d1, 0xffe6e7ed,

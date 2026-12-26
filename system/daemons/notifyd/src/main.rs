@@ -303,6 +303,7 @@ fn main() {
             // Let the desktop appear first after a login.
             let ready = now.wrapping_sub(started) >= 4 * interval;
             for (head, text) in if ready { drivers.poll(de) } else { Vec::new() } {
+                let head = anyos_std::i18n::t(head);
                 let (mut title, mut msg) = ([0; 64], [0; 128]);
                 title[..head.len()].copy_from_slice(head.as_bytes());
                 let mut n = text.len().min(msg.len());
@@ -329,6 +330,7 @@ fn main() {
                     usb.sample(&rows, count, de)
                 };
                 if let Some(text) = text {
+                    let text = anyos_std::i18n::t(text);
                     let mut title = [0; 64];
                     title[..text.len()].copy_from_slice(text.as_bytes());
                     enqueue(anyos_std::process::getpid(), 4000, title, text.len(), [0; 128], 0, None, program::device(usb.icon));
