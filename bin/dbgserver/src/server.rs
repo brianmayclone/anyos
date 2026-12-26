@@ -3,7 +3,7 @@
 use crate::target::Target;
 use anyos_std::{
     debug::{self, DebugEvent},
-    format, process,
+    format, process, String,
 };
 use libgdbremote::{
     link::{Input, Link},
@@ -154,8 +154,12 @@ impl Server {
             },
             _ => SIGTRAP,
         };
-        let why = if event.event_type == debug::EVENT_BREAKPOINT { "swbreak:;" } else { "" };
-        self.session.stopped(signal, why, event.tid);
+        let why = match event.event_type {
+            debug::EVENT_BREAKPOINT => String::from("swbreak:;"),
+            debug::EVENT_WATCH => format!("watch:{:x};", event.addr),
+            _ => String::new(),
+        };
+        self.session.stopped(signal, &why, event.tid);
         Next::Go
     }
 

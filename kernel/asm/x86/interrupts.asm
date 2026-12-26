@@ -127,7 +127,41 @@ isr%1:
 
 ; CPU Exceptions
 ISR_NOERRCODE 0     ; #DE Divide Error
-ISR_NOERRCODE 1     ; #DB Debug Exception
+
+; #DB. After MOV SS the processor delays it by one instruction, and if that is
+; SYSCALL, it arrives here from the kernel with the stack and GS of the program.
+; So it has a small stack of its own.
+global isr1
+isr1:
+    test qword [rsp + 8], 3        ; CS
+    jnz .program
+    ; The kernel touched watched memory for a program. DR6 keeps that until the
+    ; system call returns, see task::debug::watch. Nothing here may use GS.
+    and qword [rsp + 16], ~0x100   ; TF
+    iretq
+.program:
+    ; The program may stop now for long, which needs the stack of the thread.
+    ; No second #DB can come before that: the gate cleared TF, and watched
+    ; memory never belongs to the kernel.
+    swapgs
+    lfence
+    push rax
+    push rbx
+    mov rbx, rsp
+    mov rax, [gs:0]                ; PERCPU.kernel_rsp
+    mov rsp, rax
+    push qword [rbx + 48]          ; SS
+    push qword [rbx + 40]          ; RSP
+    push qword [rbx + 32]          ; RFLAGS
+    push qword [rbx + 24]          ; CS
+    push qword [rbx + 16]          ; RIP
+    push qword 0
+    push qword 1
+    mov rax, [rbx + 8]
+    mov rbx, [rbx]
+    swapgs                         ; the common stub does it again
+    jmp isr_common_stub
+
 ISR_NOERRCODE 2     ; NMI
 ISR_NOERRCODE 3     ; #BP Breakpoint
 ISR_NOERRCODE 4     ; #OF Overflow

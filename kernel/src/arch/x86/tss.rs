@@ -21,6 +21,10 @@ static mut IST1_STACKS: [IstStack; MAX_CPUS] = {
     [INIT; MAX_CPUS]
 };
 
+/// A debug exception can arrive before a system call has left the stack of the
+/// program. Its stub needs only a few words here, but an NMI may interrupt it.
+static mut IST2_STACKS: [IstStack; MAX_CPUS] = [const { IstStack([0; IST_STACK_SIZE]) }; MAX_CPUS];
+
 /// x86-64 Task State Segment (104 bytes).
 #[repr(C, packed)]
 pub struct Tss64 {
@@ -94,6 +98,7 @@ pub fn init_for_cpu(cpu_id: usize) {
         // even if TSS.RSP0 is corrupt. Stack grows down, so IST points to top.
         let ist1_top = IST1_STACKS[cpu_id].0.as_ptr().add(IST_STACK_SIZE) as u64;
         TSS_ARRAY[cpu_id].ist1 = ist1_top;
+        TSS_ARRAY[cpu_id].ist2 = (&raw const IST2_STACKS[cpu_id]).add(1) as u64;
 
         // Install 16-byte TSS descriptor in GDT for this CPU
         let tss_base = &TSS_ARRAY[cpu_id] as *const Tss64 as u64;
@@ -173,14 +178,6 @@ pub fn set_kernel_stack_for_cpu(cpu_id: usize, rsp0: u64) {
             return; // Do NOT update TSS with garbage — keep the previous valid RSP0
         }
         unsafe {
-            // Temporarily disable DR0 watchpoint for this legitimate write.
-            // DR7 bit 0 = local enable for DR0. Clear it, write, re-enable.
-            let dr7: u64;
-            asm!("mov {}, dr7", out(reg) dr7, options(nostack, nomem, preserves_flags));
-            if dr7 & 1 != 0 {
-                asm!("mov dr7, {}", in(reg) dr7 & !1u64, options(nostack, nomem, preserves_flags));
-            }
-
             let ptr = rsp0_ptr(cpu_id);
             core::ptr::write_unaligned(ptr, rsp0);
             // Read-back verification: ensure the write actually landed.
@@ -203,11 +200,6 @@ pub fn set_kernel_stack_for_cpu(cpu_id: usize, rsp0: u64) {
                 // Retry the write
                 core::ptr::write_unaligned(ptr, rsp0);
             }
-
-            // Re-enable DR0 watchpoint if it was enabled
-            if dr7 & 1 != 0 {
-                asm!("mov dr7, {}", in(reg) dr7, options(nostack, nomem, preserves_flags));
-            }
         }
     }
 }
@@ -226,44 +218,4 @@ pub fn get_kernel_stack_for_cpu(cpu_id: usize) -> u64 {
 /// Backward-compatible wrapper used by existing scheduler code.
 pub fn set_kernel_stack(rsp0: u64) {
     set_kernel_stack_for_cpu(0, rsp0);
-}
-
-/// Return the virtual address of TSS.RSP0 for a given CPU.
-/// Used to set up hardware watchpoints (DR0) for corruption detection.
-pub fn rsp0_address(cpu_id: usize) -> u64 {
-    if cpu_id >= MAX_CPUS {
-        return 0;
-    }
-    unsafe { rsp0_ptr(cpu_id) as u64 }
-}
-
-/// Set a hardware write watchpoint (DR0) on TSS.RSP0 for the current CPU.
-/// When ANY instruction writes to this address, CPU raises #DB (ISR 1).
-/// DR7 is configured for: local DR0 enable, write-only, 8-byte width.
-pub fn enable_rsp0_watchpoint(cpu_id: usize) {
-    let addr = rsp0_address(cpu_id);
-    if addr == 0 {
-        return;
-    }
-
-    unsafe {
-        // DR0 = address to watch
-        asm!("mov dr0, {}", in(reg) addr, options(nostack, preserves_flags));
-
-        // DR7: bit 0 = local enable DR0
-        //      bits 17:16 = condition for DR0 (01 = write-only)
-        //      bits 19:18 = length for DR0 (11 = 8 bytes / qword)
-        //      bits 8 = LE (local exact breakpoint enable, legacy — set to 1)
-        // DR7 = (01 << 16) | (11 << 18) | (1 << 8) | (1 << 0)
-        //     = 0x0001_0000 | 0x000C_0000 | 0x0000_0100 | 0x0000_0001
-        //     = 0x000D_0101
-        let dr7: u64 = 0x000D_0101;
-        asm!("mov dr7, {}", in(reg) dr7, options(nostack, preserves_flags));
-    }
-
-    crate::serial_verbose_println!(
-        "  TSS.RSP0 watchpoint enabled on CPU{}: DR0={:#018x} (8-byte write)",
-        cpu_id,
-        addr
-    );
 }

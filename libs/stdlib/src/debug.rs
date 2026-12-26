@@ -19,6 +19,8 @@ pub const EVENT_PAUSED: u32 = 5;
 pub const EVENT_FAULT: u32 = 6;
 /// A breakpoint instruction in the program itself.
 pub const EVENT_TRAP: u32 = 7;
+/// Memory of `set_watch` was touched. `addr` is what was given there.
+pub const EVENT_WATCH: u32 = 8;
 
 /// Resume only the named thread.
 pub const ONLY: u32 = 1;
@@ -322,6 +324,12 @@ pub fn set_breakpoint(tid: u32, addr: u64) -> bool {
 
 pub fn clear_breakpoint(tid: u32, addr: u64) -> bool {
     syscall2(SYS_DEBUG_CLR_BREAKPOINT, tid as u64, addr) == 0
+}
+
+/// Stop when `len` bytes at `addr` are written, with `reads` also when they are
+/// read. `len` is 1, 2, 4 or 8 and `addr` a multiple of it. There are four.
+pub fn set_watch(tid: u32, addr: u64, len: u64, reads: bool, on: bool) -> bool {
+    syscall4(SYS_DEBUG_WATCH, tid as u64, addr, len, on as u64 | (reads as u64) << 1) == 0
 }
 
 /// Wait up to `timeout` ms for something to happen. Returns the event type,

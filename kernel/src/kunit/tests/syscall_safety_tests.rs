@@ -28,6 +28,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_debugger_space,
         },
         TestCase {
+            name: "debugger_watches_only_program_memory",
+            run: test_debugger_watch,
+        },
+        TestCase {
             name: "required_cap_never_panics_low",
             run: test_no_panic_low,
         },
@@ -329,6 +333,13 @@ fn test_debugger_registers(ctx: &mut TestContext) {
     ctx.expect_true(regs == before, "a refused change leaves everything alone");
     let mut compat = Regs { cs: 0x1b, ..start };
     ctx.expect_true(!kunit_edit(&mut compat, &Regs { rip: 1 << 32, ..start }), "32-bit programs stay below 4 GiB");
+}
+
+/// What the debug registers of the processor get.
+fn test_debugger_watch(ctx: &mut TestContext) {
+    for (what, right) in crate::task::debug::watch::kunit_places() {
+        ctx.expect_true(right, what);
+    }
 }
 
 /// Shared libraries run in every process, also in those of other users.

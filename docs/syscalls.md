@@ -756,13 +756,14 @@ file; without arguments both explain their use.
 | 309 | `debug_clr_breakpoint` | tid, addr | 0 or error | Remove a breakpoint |
 | 310 | `debug_single_step` | tid, flags | 0 or error | Like `debug_resume`, but this thread stops after one instruction |
 | 311 | `debug_get_mem_map` | tid, buf_ptr, buf_size | entry_count | Memory map of the process |
-| 312 | `debug_wait_event` | tid, buf_ptr, timeout_ms | event type or 0 | Next event: 1 breakpoint, 2 step, 3 exit, 4 program start, 5 paused, 6 fault, 7 breakpoint of the program itself |
+| 312 | `debug_wait_event` | tid, buf_ptr, timeout_ms | event type or 0 | Next event: 1 breakpoint, 2 step, 3 exit, 4 program start, 5 paused, 6 fault, 7 breakpoint of the program itself, 8 watched memory |
 | 313 | `thread_info_ex` | tid, buf_ptr, buf_size | bytes_written | Get extended thread information (name, state, priority, CPU time) |
 | 316 | `debug_threads` | tid, buf_ptr, buf_size | count | Pairs of thread and state: 0 running, 1 stopped, 2 waiting in the kernel |
 | 317 | `debug_get_fpu` | tid, buf_ptr | 0 or error | x87 and SSE registers, 512 bytes as FXSAVE stores them |
 | 318 | `debug_await` | op, name_ptr, name_len, linux | 0, thread or error | Op 0: catch the next program of this name that a descendant starts, before its first instruction. Op 1: the caught thread |
 | 319 | `debug_set_fpu` | tid, buf_ptr | 0 or error | Counterpart of 317, for a stopped thread |
 | 333 | `debug_record` | tid, what, buf_ptr, buf_size | 0, bytes or error | Record what the process spends its time on. 0: stop, 1: start, 2: take samples, 3: totals of the system calls, 4: mapped files of a Linux process, 5: names of the system calls, 6: take the system calls one by one, 7: those that have not returned yet, 8: number and name of the threads that have ended. A sample is one millisecond of processor time with its calls. Without a recording nothing is measured. x86-64 only |
+| 334 | `debug_watch` | tid, addr, len, flags | 0 or error | Stop when memory is written, reported as event 8 with its address. `len` is 1, 2, 4 or 8 and `addr` a multiple of it. Flag 1: set, else remove. Flag 2: also stop when it is read. A process has four places. What a system call writes counts too, then the stop is at its end. If system calls of two threads write at the same moment, only one is reported. x86-64 only. Not verified on real hardware, after sleep, and for a process that runs a virtual machine |
 
 ## GPU 3D Acceleration (SVGA3D / virgl)
 

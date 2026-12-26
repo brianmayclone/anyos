@@ -578,7 +578,7 @@ pub(crate) fn dispatch_inner(
 
         // Debug / trace (anyTrace)
         #[cfg(target_arch = "x86_64")]
-        SYS_DEBUG_ATTACH..=SYS_DEBUG_WAIT_EVENT | SYS_DEBUG_THREADS..=SYS_DEBUG_SET_FPU | SYS_DEBUG_RECORD => {
+        SYS_DEBUG_ATTACH..=SYS_DEBUG_WAIT_EVENT | SYS_DEBUG_THREADS..=SYS_DEBUG_SET_FPU | SYS_DEBUG_RECORD | SYS_DEBUG_WATCH => {
             handlers::sys_debug(syscall_num, arg1 as u32, arg2, arg3, arg4)
         }
         SYS_THREAD_INFO_EX => handlers::sys_thread_info_ex(arg1 as u32, arg2, arg3 as u32),

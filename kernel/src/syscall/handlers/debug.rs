@@ -5,7 +5,7 @@
 use super::helpers::is_valid_user_ptr;
 use crate::task::scheduler;
 
-/// Calls 300 to 312 and 316 to 319. `u32::MAX` means failure.
+/// Calls 300 to 312, 316 to 319, 333 and 334. `u32::MAX` means failure.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_debug(call: u32, tid: u32, a: u64, b: u64, c: u64) -> u32 {
     use super::helpers::{copy_to_user_bytes, copy_user_bytes};
@@ -90,6 +90,8 @@ pub fn sys_debug(call: u32, tid: u32, a: u64, b: u64, c: u64) -> u32 {
                 false => u32::MAX,
             }
         }
+        // Bit 0 of `c`: on or off, bit 1: reading counts as well.
+        SYS_DEBUG_WATCH => status(debug::set_watch(tid, a, b, c & 2 != 0, c & 1 != 0)),
         SYS_DEBUG_WAIT_EVENT => match debug::wait(tid, b as u32) {
             Some(Some(event)) if give(a, bytes_of(&event)) != u32::MAX => event.kind,
             Some(None) => 0,

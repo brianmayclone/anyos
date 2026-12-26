@@ -227,6 +227,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_DEBUG_AWAIT, "debug_await"),
     (SYS_DEBUG_SET_FPU, "debug_set_fpu"),
     (SYS_DEBUG_RECORD, "debug_record"),
+    (SYS_DEBUG_WATCH, "debug_watch"),
     // Hardware virtualization (VT-x / AMD-V)
     (SYS_VM_CREATE, "vm_create"),
     (SYS_VM_DESTROY, "vm_destroy"),

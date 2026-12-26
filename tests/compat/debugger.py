@@ -21,6 +21,8 @@ def build(folder):
     subprocess.run(["cc", "-m32", "-msse2", "-mfpmath=sse", "-g", "-O0", "-static", "-nostdlib",
                     "-ffreestanding", "-fno-stack-protector", "-fno-pie", "-no-pie",
                     HERE / "debuggee32.c", "-o", folder / "debug32"], check=True)
+    subprocess.run(["cc", "-g", "-O0", "-static", "-pthread", HERE / "debugwatch.c",
+                    "-o", folder / "debugwatch"], check=True)
 
 
 def gdb(program, port, commands):
@@ -107,6 +109,37 @@ def main():
             ("kill", r"killed"),
         ], args.output / "debug32", port)
         print("PASS i386 registers, auxiliary vector, breakpoints, SSE, stepping and fault", flush=True)
+        time.sleep(1)
+        serve(guest, "--linux debugwatch /System/bin/lxe run /opt/debugwatch")
+        expect([
+            ("break mark", r"Breakpoint 1 at"),
+            ("watch total", r"Hardware watchpoint 2: total"),
+            ("continue", r"Old value = 0.*New value = 1.*add \(n=1\)"),
+            # Writing the same value again is no change.
+            ("continue", r"Old value = 1.*New value = 3.*add \(n=2\)"),
+            ("continue", r"Breakpoint 1, mark \(n=1\)"),
+            ("watch shared", r"Hardware watchpoint 3"),
+            ("continue", r"Old value = 0.*New value = 5.*writer \("),
+            ("continue", r"mark \(n=2\)"),
+            ("delete 3", r""),
+            ("watch delivered", r"Hardware watchpoint 4"),
+            # The kernel writes it.
+            ("continue", r"Old value = 0.*New value = 77"),
+            ("continue", r"mark \(n=3\)"),
+            ("awatch selector", r"Hardware access .* watchpoint 5"),
+            ("watch place.x", r"(?i)hardware watchpoint 6"),
+            ("continue", r"Value = 35.*late_syscall \(stack="),
+            ("continue", r"Value = 35.*late_syscall \(stack=18446744071564165120\)"),
+            ("continue", r"Value = 35.*late_syscall \(stack=16\)"),
+            # The processor forgets the access before INT.
+            ("continue", r"mark \(n=4\)"),
+            ("delete 4 5 6", r""),
+            ("watch place", r"Hardware watchpoint 7"),
+            ("continue", r"x = 0, y = 0.*x = 0, y = 9"),
+            ("delete", r""),
+            ("continue", r"exited with code 052"),
+        ], args.output / "debugwatch", port)
+        print("PASS watched memory: program, thread, kernel, late exceptions, fork", flush=True)
 
 
 if __name__ == "__main__":

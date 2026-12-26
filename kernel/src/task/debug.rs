@@ -10,6 +10,7 @@
 //! Lock order: `STATE`, then the scheduler, then the page tables.
 
 pub mod record;
+pub(crate) mod watch;
 
 use super::scheduler::{self, Process};
 use crate::arch::hal;
@@ -35,6 +36,8 @@ pub const PAUSED: u32 = 5;
 pub const FAULT: u32 = 6;
 /// A breakpoint instruction that belongs to the program.
 pub const TRAP: u32 = 7;
+/// The program, or the kernel for it, touched watched memory at `addr`.
+pub const WATCH: u32 = 8;
 
 /// Resume only the named thread.
 pub const ONLY: u32 = 1;
@@ -264,6 +267,7 @@ impl Session {
             put(space, p.addr, p.original);
             p.set = false;
         }
+        watch::forget(space);
         self.stop = false;
         self.announce = false;
         self.events.clear();
@@ -403,6 +407,7 @@ fn hold(space: PhysAddr, regs: &mut Regs, event: Option<(u32, u64, u64)>) -> Out
         }
         scheduler::sleep_until(hal::timer_current_ticks().wrapping_add(POLL));
     });
+    watch::refresh(space);
     let mut plain = *regs;
     plain.rflags &= !TF;
     out.changed = plain != before;
@@ -421,6 +426,11 @@ fn pending(space: PhysAddr, tid: u32, after_syscall: bool, regs: &mut Regs) -> O
     }
     let stop = s.stop;
     let rip = regs.rip;
+    let touched = watch::touched(space, tid);
+    watch::refresh(space);
+    if let Some(addr) = touched {
+        return Some(Some((WATCH, addr, 0)));
+    }
     let Some(t) = s.threads.iter_mut().find(|t| t.tid == tid) else { return stop.then_some(None) };
     t.passing = false;
     if after_syscall && t.step {
@@ -511,6 +521,21 @@ pub(crate) fn breakpoint(frame: &mut InterruptFrame) -> bool {
         }
     };
     stop_at(process.space, frame, event);
+    true
+}
+
+/// #DB in user mode because of watched memory. `status` is DR6.
+pub(crate) fn watched(frame: &mut InterruptFrame, status: u64) -> bool {
+    let place = scheduler::current_process().and_then(|p| Some((p.space, watch::named(p.space, status)?)));
+    let Some((space, addr)) = place else {
+        watch::drop_loaded();
+        return false;
+    };
+    if let Some(s) = STATE.lock().of_space(space) {
+        s.thread(scheduler::current_tid()).armed = false;
+    }
+    frame.rflags &= !TF;
+    stop_at(space, frame, (WATCH, addr, 0));
     true
 }
 
@@ -662,7 +687,10 @@ pub(crate) fn space_released(space: PhysAddr) {
     if !active() {
         return;
     }
-    if let Some(s) = STATE.lock().of_space(space) {
+    let mut state = STATE.lock();
+    // Under the lock, so that nobody adds a place for this process meanwhile.
+    watch::forget(space);
+    if let Some(s) = state.of_space(space) {
         s.space = NO_SPACE;
         s.entry = None;
         s.points.clear();
@@ -975,6 +1003,15 @@ pub fn clear_breakpoint(tid: u32, addr: u64) -> bool {
         let Some(p) = s.points.iter_mut().find(|p| p.addr == addr && p.set) else { return false };
         p.set = !put(space, addr, p.original);
         !p.set
+    })
+    .unwrap_or(false)
+}
+
+/// Stop when `len` bytes at `addr` are written, or read as well.
+pub fn set_watch(tid: u32, addr: u64, len: u64, reads: bool, on: bool) -> bool {
+    session(tid, |s| match on {
+        true => watch::add(s.space, addr, len, reads),
+        false => watch::remove(s.space, addr, len, reads),
     })
     .unwrap_or(false)
 }

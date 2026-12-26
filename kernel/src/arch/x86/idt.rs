@@ -519,7 +519,7 @@ extern "C" {
 pub fn init() {
     // CPU Exceptions (ISR 0-31)
     set_gate(0, isr0, KERNEL_CODE_SEG, GATE_INTERRUPT);
-    set_gate(1, isr1, KERNEL_CODE_SEG, GATE_INTERRUPT);
+    set_gate_ist(1, isr1, KERNEL_CODE_SEG, GATE_INTERRUPT, 2); // see there
     set_gate(2, isr2, KERNEL_CODE_SEG, GATE_INTERRUPT);
     // User INT3 must reach #BP, including for attached debuggers. Start
     // with interrupts masked until the common entry stub has saved state.
@@ -1311,124 +1311,14 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             }
         }
         1 => {
-            // #DB Debug Exception — check if hardware watchpoint (DR0) fired.
-            // We use DR0 to watch TSS.RSP0 for corruption: ANY write to that
-            // address (including wild pointers) triggers this handler.
-            let dr6: u64;
-            unsafe {
-                core::arch::asm!("mov {}, dr6", out(reg) dr6, options(nostack, nomem));
-            }
-
-            if dr6 & 1 != 0 {
-                // DR0 watchpoint hit — something wrote to TSS.RSP0.
-                // frame.rip is the instruction AFTER the write (x86 data breakpoints
-                // fire after the instruction completes).
-                let cpu_id = crate::arch::x86::smp::current_cpu_id() as usize;
-                let tss_rsp0 = crate::arch::x86::tss::get_kernel_stack_for_cpu(cpu_id);
-                let tid = crate::task::scheduler::debug_current_tid();
-
-                // Check if the new RSP0 value is corrupt (user-space range or zero)
-                let is_bad = tss_rsp0 == 0 || tss_rsp0 < 0xFFFF_FFFF_8000_0000;
-
-                // Only log bad writes to reduce noise (legitimate writes happen on
-                // every context switch). To see ALL writes, change to `true`.
-                if is_bad {
-                    crate::serial_println!(
-                        "!!! TSS.RSP0 WATCHPOINT: BAD write detected! RIP={:#018x} RSP0={:#018x} CPU{} TID={}",
-                        frame.rip, tss_rsp0, cpu_id, tid
-                    );
-                    crate::serial_println!(
-                        "    RAX={:#018x} RBX={:#018x} RCX={:#018x} RDX={:#018x}",
-                        frame.rax,
-                        frame.rbx,
-                        frame.rcx,
-                        frame.rdx
-                    );
-                    crate::serial_println!(
-                        "    RSI={:#018x} RDI={:#018x} RBP={:#018x} RSP={:#018x}",
-                        frame.rsi,
-                        frame.rdi,
-                        frame.rbp,
-                        frame.rsp
-                    );
-                    crate::serial_println!(
-                        "    R8={:#018x} R9={:#018x} R10={:#018x} R11={:#018x}",
-                        frame.r8,
-                        frame.r9,
-                        frame.r10,
-                        frame.r11
-                    );
-                    // Immediately repair TSS.RSP0 from per-CPU stack top
-                    let (_, stack_top) = crate::task::scheduler::get_stack_bounds(cpu_id);
-                    if stack_top >= 0xFFFF_FFFF_8000_0000 {
-                        crate::arch::x86::tss::set_kernel_stack_for_cpu(cpu_id, stack_top);
-                        crate::arch::x86::syscall_msr::set_kernel_rsp(cpu_id, stack_top);
-                        crate::serial_println!("    REPAIRED RSP0={:#018x}", stack_top);
-                    }
-                }
-
-                // Clear DR6 to acknowledge the breakpoint
-                unsafe {
-                    core::arch::asm!("xor {tmp}, {tmp}; mov dr6, {tmp}", tmp = out(reg) _, options(nostack));
-                }
+            // #DB. The stub returns by itself to the kernel, so this is a program.
+            let status = crate::task::debug::watch::take_status();
+            const WATCHED: u64 = 0xF;
+            const STEP: u64 = 1 << 14;
+            if status & WATCHED != 0 && (crate::task::debug::watched(frame, status) || status & STEP == 0) {
                 return;
             }
-
-            if dr6 & 2 != 0 {
-                // DR1 watchpoint hit — something wrote to compositor's CpuContext.rip.
-                // This fires on EVERY write (including legitimate context_switch saves).
-                // We only log when the written value looks corrupt.
-                let watch_addr = crate::task::scheduler::get_dr1_watch_addr();
-                if watch_addr != 0 {
-                    let written_val = unsafe { core::ptr::read_volatile(watch_addr as *const u64) };
-                    let cpu_id = crate::arch::x86::smp::current_cpu_id() as usize;
-                    let tid = crate::task::scheduler::debug_current_tid();
-
-                    // Check if the new RIP value is corrupt (not in kernel text range)
-                    let is_bad =
-                        written_val < 0xFFFF_FFFF_8010_0000 || written_val >= 0xFFFF_FFFF_C000_0000;
-
-                    if is_bad {
-                        crate::serial_println!(
-                            "!!! DR1 WATCHPOINT: BAD write to CpuContext.rip! writer_RIP={:#018x} written_val={:#018x} CPU{} TID={}",
-                            frame.rip, written_val, cpu_id, tid
-                        );
-                        crate::serial_println!(
-                            "    RAX={:#018x} RBX={:#018x} RCX={:#018x} RDX={:#018x}",
-                            frame.rax,
-                            frame.rbx,
-                            frame.rcx,
-                            frame.rdx
-                        );
-                        crate::serial_println!(
-                            "    RSI={:#018x} RDI={:#018x} RBP={:#018x} RSP={:#018x}",
-                            frame.rsi,
-                            frame.rdi,
-                            frame.rbp,
-                            frame.rsp
-                        );
-                        crate::serial_println!(
-                            "    R8={:#018x} R9={:#018x} R10={:#018x} R11={:#018x}",
-                            frame.r8,
-                            frame.r9,
-                            frame.r10,
-                            frame.r11
-                        );
-                    }
-                }
-
-                // Clear DR6 to acknowledge
-                unsafe {
-                    core::arch::asm!("xor {tmp}, {tmp}; mov dr6, {tmp}", tmp = out(reg) _, options(nostack));
-                }
-                return;
-            }
-
-            // Not a watchpoint — check for a debugger
             if is_user_mode {
-                unsafe {
-                    core::arch::asm!("xor {tmp}, {tmp}; mov dr6, {tmp}", tmp = out(reg) _, options(nostack));
-                }
                 if crate::task::debug::stepped(frame) || crate::syscall::windows::faults::deliver(frame, 1, 0)
                     || crate::syscall::handlers::deliver_linux_step(frame)
                 {
@@ -1438,10 +1328,6 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                     return;
                 }
                 return;
-            }
-            // Clear DR6 and continue (single-step or breakpoint)
-            unsafe {
-                core::arch::asm!("xor {tmp}, {tmp}; mov dr6, {tmp}", tmp = out(reg) _, options(nostack));
             }
             return;
         }

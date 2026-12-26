@@ -163,8 +163,3 @@ pub fn exec_update_thread(tid: u32, new_pd: PhysAddr, brk: u64, user_pages: u32)
         thread.context.checksum = thread.context.compute_checksum();
     }
 }
-
-/// Get the DR1 watch address (kept for compat — returns 0, no watchpoint in Mach scheduler).
-pub fn get_dr1_watch_addr() -> u64 {
-    0
-}

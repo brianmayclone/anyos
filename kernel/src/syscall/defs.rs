@@ -309,6 +309,7 @@ pub const SYS_DEBUG_GET_FPU: u32 = 317;
 pub const SYS_DEBUG_AWAIT: u32 = 318;
 pub const SYS_DEBUG_SET_FPU: u32 = 319;
 pub const SYS_DEBUG_RECORD: u32 = 333;
+pub const SYS_DEBUG_WATCH: u32 = 334;
 
 // Platform / thermal / ACPI / I2C
 pub const SYS_THERMAL_READ: u32 = 320;

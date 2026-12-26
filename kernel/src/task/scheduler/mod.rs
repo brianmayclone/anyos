@@ -3054,6 +3054,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
             // address space while it was off-CPU here. Flush before the
             // no-flush CR3 load lets stale entries back in.
             let page_table = unsafe { (*new_ctx).get_page_table() };
+            crate::task::debug::watch::switch(cpu_id, outgoing_tid, page_table);
             if crate::arch::x86::smp::pcid_take_pending_flush(cpu_id, page_table) {
                 crate::arch::x86::smp::pcid_flush_local(page_table);
             }
@@ -3774,6 +3775,7 @@ fn schedule_inner(source: ScheduleSource) -> bool {
             // address space while it was off-CPU here. Flush before the
             // no-flush CR3 load lets stale entries back in.
             let page_table = unsafe { (*new_ctx).get_page_table() };
+            crate::task::debug::watch::switch(cpu_id, outgoing_tid, page_table);
             if crate::arch::x86::smp::pcid_take_pending_flush(cpu_id, page_table) {
                 crate::arch::x86::smp::pcid_flush_local(page_table);
             }

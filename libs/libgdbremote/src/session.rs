@@ -20,6 +20,11 @@ pub trait Target {
     fn read(&self, thread: u32, addr: u64, data: &mut [u8]) -> usize;
     fn write(&mut self, thread: u32, addr: u64, data: &[u8]) -> bool;
     fn set_breakpoint(&mut self, thread: u32, addr: u64, on: bool) -> bool;
+    /// Stop after a write to this memory, with `reads` also after a read.
+    /// `None` if the target cannot do that at all.
+    fn set_watch(&mut self, _addr: u64, _len: u64, _reads: bool, _on: bool) -> Option<bool> {
+        None
+    }
     /// It ran before the debugger came and continues when it leaves.
     fn attached(&self) -> bool;
 }
@@ -191,6 +196,17 @@ impl Session {
                 .next()
                 .and_then(number)
                 .is_some_and(|addr| target.set_breakpoint(thread, addr, command == b'Z')),
+            b'Z' | b'z' if rest.starts_with(['2', '4']) => {
+                let done = pair(rest.get(2..).unwrap_or(""))
+                    .and_then(|(addr, len)| target.set_watch(addr, len, rest.starts_with('4'), command == b'Z'));
+                match done {
+                    Some(ok) => ok,
+                    None => {
+                        self.link.send("");
+                        return Action::Nothing;
+                    }
+                }
+            }
             b'v' if rest == "Cont?" => {
                 self.link.send("vCont;c;C;s;S;r");
                 return Action::Nothing;

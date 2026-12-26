@@ -129,9 +129,40 @@ impl session::Target for Target {
         if on { debug::set_breakpoint(self.leader, addr) } else { debug::clear_breakpoint(self.leader, addr) }
     }
 
+    fn set_watch(&mut self, addr: u64, len: u64, reads: bool, on: bool) -> Option<bool> {
+        let set = |place: (u64, u64), on| debug::set_watch(self.leader, place.0, place.1, reads, on);
+        let Some(places) = places(addr, len) else { return Some(false) };
+        if !on {
+            return Some(places.iter().fold(true, |ok, p| set(*p, false) && ok));
+        }
+        // All of it or nothing.
+        let done = places.iter().take_while(|p| set(**p, true)).count();
+        if done < places.len() {
+            places[..done].iter().for_each(|p| {
+                set(*p, false);
+            });
+        }
+        Some(done == places.len())
+    }
+
     fn attached(&self) -> bool {
         self.attached
     }
+}
+
+/// The processor watches 1, 2, 4 or 8 bytes at a multiple of that, four times.
+fn places(mut addr: u64, len: u64) -> Option<Vec<(u64, u64)>> {
+    let end = addr.checked_add(len)?;
+    let mut out = Vec::new();
+    while addr < end {
+        if out.len() == 4 {
+            return None;
+        }
+        let size = [8, 4, 2, 1].into_iter().find(|s| addr % s == 0 && addr + s <= end)?;
+        out.push((addr, size));
+        addr += size;
+    }
+    Some(out)
 }
 
 /// The list holds the page size and ends with an empty entry.
