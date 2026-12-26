@@ -51,8 +51,8 @@ typedef struct {
      * and does not change while it is translated. Required with a cache. */
     int (*stable)(void *user, uint64_t address);
     int verify;        /* for tests: abort if a cached block is not what a new translation gives */
-    int exact_faults;  /* 1: a64_fault works. Loops that only copy take about 1.4
-                        * times as long, so it is off unless asked for. */
+    int exact_faults;  /* 1: a64_fault works. Costs about a tenth, loops that only
+                        * copy take twice as long, so it is off unless asked for. */
     /* Optional: called when fetch refused an address, usually because it is a
      * native function. All registers can be read and changed, also by a64_run
      * for this cpu. Return 1 to go on at the program counter, which has to be
