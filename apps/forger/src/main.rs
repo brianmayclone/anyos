@@ -326,6 +326,7 @@ fn main() {
             fb_w: canvas_w,
             fb_h: canvas_h,
             render_divisor: 1,
+            shadows: false,
             sim: sim::Sim::new(preview_world),
             session: session::Session::Alone,
             absent: Vec::new(),

@@ -2,8 +2,9 @@
 //! buttons and sends the usual keys. Here it learns what it has to offer, and
 //! which part of the picture was touched.
 
-use core::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed};
 
+use crate::settings::{DepthBlur, GameSettings, Sight};
 use crate::state::{AppMode, GameState, STATE};
 use crate::{campaign, game, life, session, ui};
 
@@ -20,7 +21,8 @@ pub extern "C" fn forger_touch(on: u32) {
 }
 
 /// What hints about keys say to fingers.
-const WORDS: [(&str, &str); 15] = [
+const WORDS: [(&str, &str); 16] = [
+    ("Mouse speed", "Speed of the view"),
     ("Click into the picture, then move the mouse.", "Swipe over the picture to look around."),
     ("Walk a few steps with these keys.", "Push the stick on the left. Push it far to run."),
     ("Jump over a step. In water the same key brings you up.", "Tap the arrow to jump over a step. In water it brings you up."),
@@ -75,6 +77,117 @@ pub fn first(rows: i32, room: i32) -> i32 {
 #[no_mangle]
 pub extern "C" fn forger_scroll(rows: i32) {
     FIRST.fetch_add(rows, Relaxed);
+}
+
+/// What a phone gets that has to be spared, from little to everything.
+struct Detail {
+    /// Size of the drawn picture in hundredths.
+    size: u32,
+    blur: bool,
+    reflections: bool,
+    shadows: bool,
+    /// Blocks to see.
+    sight: f32,
+}
+
+const DETAILS: [Detail; 6] = [
+    Detail { size: 50, blur: false, reflections: false, shadows: false, sight: 56.0 },
+    Detail { size: 60, blur: false, reflections: false, shadows: false, sight: 80.0 },
+    Detail { size: 70, blur: false, reflections: false, shadows: true, sight: 96.0 },
+    Detail { size: 70, blur: false, reflections: true, shadows: true, sight: 112.0 },
+    Detail { size: 85, blur: true, reflections: true, shadows: true, sight: 128.0 },
+    Detail { size: 100, blur: true, reflections: true, shadows: true, sight: 128.0 },
+];
+
+static DETAIL: AtomicUsize = AtomicUsize::new(DETAILS.len() - 1);
+
+fn detail() -> &'static Detail {
+    &DETAILS[DETAIL.load(Relaxed).min(DETAILS.len() - 1)]
+}
+
+/// The page has found out how much this phone can do, see web/pace.js. What
+/// the player has chosen is kept, it only shows less of it.
+#[no_mangle]
+pub extern "C" fn forger_detail(level: u32) {
+    DETAIL.store(level as usize, Relaxed);
+    // SAFETY: the page only calls between two steps of the game.
+    if let Some(s) = unsafe { (*core::ptr::addr_of_mut!(STATE)).as_mut() } {
+        crate::state::apply_settings(s);
+    }
+}
+
+/// Pictures per second at most, and 256 more if details may be left out.
+#[no_mangle]
+pub extern "C" fn forger_pace() -> u32 {
+    // SAFETY: as above.
+    unsafe { (*core::ptr::addr_of!(STATE)).as_ref() }.map_or(0, |s| s.settings.pace + s.settings.sparing as u32 * 256)
+}
+
+pub fn spared(chosen: &GameSettings) -> GameSettings {
+    let mut set = chosen.clone();
+    if on() {
+        let less = detail();
+        set.shadows_enabled &= less.shadows;
+        set.reflections &= less.reflections;
+        if !less.blur {
+            set.depth = DepthBlur::Off;
+        }
+    }
+    set
+}
+
+/// The sight does not follow the pictures per second here, which have a limit.
+pub fn sight(set: &GameSettings) -> Option<f32> {
+    if !on() {
+        return set.sight.blocks();
+    }
+    let most = detail().sight;
+    let full = DETAIL.load(Relaxed) + 1 >= DETAILS.len();
+    Some(if set.sight == Sight::Auto { most } else { set.sight.blocks().filter(|_| full).unwrap_or(most) })
+}
+
+pub fn shrunk(size: u32) -> u32 {
+    if on() { size * detail().size / 100 } else { size }
+}
+
+/// Makes a smaller picture as large as the canvas, with soft steps between
+/// its points. False if nothing was done.
+pub fn enlarged(src: &[u32], [sw, sh]: [usize; 2], out: &mut [u32], [w, h]: [usize; 2]) -> bool {
+    if !on() || sw < 2 || sh < 2 || w < 2 || h < 2 {
+        return false;
+    }
+    // Two colours at a time, `part` of 256 from `a` to `b`.
+    let mix = |a: u32, b: u32, part: u32| {
+        let two = |a: u32, b: u32| ((a * (256 - part) + b * part) >> 8) & 0x00FF_00FF;
+        two(a & 0x00FF_00FF, b & 0x00FF_00FF) | two(a >> 8 & 0x00FF_00FF, b >> 8 & 0x00FF_00FF) << 8
+    };
+    // The middle of every point, in parts of 256.
+    let place = |i: usize, small: usize, large: usize| {
+        let at = (((2 * i + 1) * small * 128 / large) as i32 - 128).clamp(0, (small as i32 - 1) * 256) as usize;
+        let first = (at / 256).min(small - 2);
+        (first, (at - first * 256) as u32)
+    };
+    let across: alloc::vec::Vec<(usize, u32)> = (0..w).map(|x| place(x, sw, w)).collect();
+    let widen = |row: usize, line: &mut [u32]| {
+        let from = &src[row * sw..(row + 1) * sw];
+        line.iter_mut().zip(&across).for_each(|(to, &(x, part))| *to = mix(from[x], from[x + 1], part));
+    };
+    let (mut above, mut below) = (alloc::vec![0; w], alloc::vec![0; w]);
+    let mut there = usize::MAX;
+    for (y, line) in out.chunks_exact_mut(w).take(h).enumerate() {
+        let (row, part) = place(y, sh, h);
+        if row != there {
+            if there != usize::MAX && row == there + 1 {
+                core::mem::swap(&mut above, &mut below);
+            } else {
+                widen(row, &mut above);
+            }
+            widen(row + 1, &mut below);
+            there = row;
+        }
+        line.iter_mut().zip(above.iter().zip(&below)).for_each(|(to, (&a, &b))| *to = mix(a, b, part));
+    }
+    true
 }
 
 // What `forger_situation` tells, the same as in web/touch.js.

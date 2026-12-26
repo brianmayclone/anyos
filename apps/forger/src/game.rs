@@ -38,8 +38,7 @@ pub fn update_canvas_size(s: &mut crate::state::GameState) {
         s.canvas_w = cur_w;
         s.canvas_h = cur_h;
         s.upscale_buffer.resize((cur_w * cur_h) as usize, 0);
-        s.fb_w = (cur_w / s.render_divisor).max(1);
-        s.fb_h = (cur_h / s.render_divisor).max(1);
+        [s.fb_w, s.fb_h] = [cur_w, cur_h].map(|n| crate::touch::shrunk(n / s.render_divisor).max(1));
         libgl_client::gl_resize(s.fb_w, s.fb_h);
         libgl_client::viewport(0, 0, s.fb_w as i32, s.fb_h as i32);
     }
@@ -111,7 +110,7 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
         cam_z,
         s.fb_w,
         s.fb_h,
-        s.settings.shadows_enabled && s.settings.graphics_quality_index() >= 1,
+        s.shadows && s.settings.graphics_quality_index() >= 1,
         now,
     );
     blit_frame_to_canvas(s, false);
@@ -139,7 +138,7 @@ fn run_paused_tick(s: &mut crate::state::GameState) {
     show_weather(s, [x, y, z], now);
     s.renderer.yaw = s.player.yaw;
     s.renderer.pitch = s.player.pitch;
-    s.renderer.render(x, y, z, s.fb_w, s.fb_h, s.settings.shadows_enabled, now);
+    s.renderer.render(x, y, z, s.fb_w, s.fb_h, s.shadows, now);
     blit_frame_to_canvas(s, false);
     if !s.session.online() {
         // Time in the menu is no time in the world.
@@ -539,7 +538,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     s.renderer.yaw = s.player.yaw + tremble * gl::sin(now as f32 * 0.071 % 6.283);
     s.renderer.pitch = s.player.pitch + tremble * gl::sin(now as f32 * 0.093 % 6.283);
     s.renderer
-        .render(ex, ey, ez, s.fb_w, s.fb_h, s.settings.shadows_enabled, now);
+        .render(ex, ey, ez, s.fb_w, s.fb_h, s.shadows, now);
     blit_frame_to_canvas(s, true);
 
     s.fps_frame_count += 1;
@@ -593,7 +592,9 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
         s.upscale_buffer.resize(cw * ch, 0);
     }
 
-    if rw * 2 == cw && rh * 2 == ch {
+    if crate::touch::enlarged(src, [rw, rh], &mut s.upscale_buffer, [cw, ch]) {
+        // Softer than below.
+    } else if rw * 2 == cw && rh * 2 == ch {
         for sy in 0..rh {
             let src_row = sy * rw;
             let dst_row0 = sy * 2 * cw;

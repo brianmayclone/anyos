@@ -97,6 +97,10 @@ pub struct GameSettings {
     /// Volume of the game, 0 to 100.
     pub volume: u32,
     pub show_fps: bool,
+    /// Leave out details where a phone gets too slow, only with fingers.
+    pub sparing: bool,
+    /// Pictures per second at most, only with fingers.
+    pub pace: u32,
     /// Seasons, clouds, rain and snow. Without them it is always summer.
     pub weather: bool,
     /// Show the next task.
@@ -130,6 +134,8 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_int("config/mouse_speed", 50),
     default_int("config/volume", 70),
     default_bool("config/show_fps", false),
+    default_bool("config/sparing", true),
+    default_int("config/pace", 30),
     default_bool("config/weather", true),
     default_bool("config/tasks", true),
     default_bool("config/updates", true),
@@ -194,6 +200,8 @@ impl GameSettings {
             mouse_speed: schema().read_i64("config/mouse_speed").unwrap_or(50).clamp(0, 100) as u32,
             volume: schema().read_i64("config/volume").unwrap_or(70).clamp(0, 100) as u32,
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
+            sparing: schema().read_bool("config/sparing").unwrap_or(true),
+            pace: schema().read_i64("config/pace").unwrap_or(30).clamp(30, 60) as u32,
             tasks: schema().read_bool("config/tasks").unwrap_or(true),
             updates: schema().read_bool("config/updates").unwrap_or(true),
             lessons: schema().read_i64("config/lessons").unwrap_or(0) as u8,
@@ -251,6 +259,12 @@ impl GameSettings {
         }
         if self.volume != old.volume {
             let _ = schema().write_i64("config/volume", self.volume as i64);
+        }
+        if self.sparing != old.sparing {
+            let _ = schema().write_bool("config/sparing", self.sparing);
+        }
+        if self.pace != old.pace {
+            let _ = schema().write_i64("config/pace", self.pace as i64);
         }
         if self.show_fps != old.show_fps {
             let _ = schema().write_bool("config/show_fps", self.show_fps);

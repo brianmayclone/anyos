@@ -51,6 +51,8 @@ pub struct GameState {
     pub fb_w: u32,
     pub fb_h: u32,
     pub render_divisor: u32,
+    /// Whether shadows are on the picture now.
+    pub shadows: bool,
     pub sim: Sim,
     pub session: Session,
     /// Guests of earlier games in this world.
@@ -149,28 +151,30 @@ pub extern "C" fn world_query(x: i32, y: i32, z: i32) -> bool {
 }
 
 pub fn apply_settings(s: &mut GameState) {
+    // Phones may need less than what was chosen.
+    let set = crate::touch::spared(&s.settings);
+    s.shadows = set.shadows_enabled;
     // Balanced CPU rendering preserves native HUD and pointer coordinates
     // while tracing one sample for each 2x2 group of display pixels.
     s.render_divisor =
-        if !libgl_client::get_hw_backend() && s.settings.graphics_quality_index() == 1 {
+        if !libgl_client::get_hw_backend() && set.graphics_quality_index() == 1 {
             2
         } else {
-            s.settings.render_divisor()
+            set.render_divisor()
         };
-    s.fb_w = (s.canvas_w / s.render_divisor).max(1);
-    s.fb_h = (s.canvas_h / s.render_divisor).max(1);
-    s.renderer.set_reflections(s.settings.reflections);
-    s.renderer.set_rays(s.settings.rays);
-    s.renderer.smoothing = s.settings.smoothing;
-    s.renderer.blur = s.settings.depth.blur();
-    s.player.look_speed = s.settings.look_speed();
+    [s.fb_w, s.fb_h] = [s.canvas_w, s.canvas_h].map(|n| crate::touch::shrunk(n / s.render_divisor).max(1));
+    s.renderer.set_reflections(set.reflections);
+    s.renderer.set_rays(set.rays);
+    s.renderer.smoothing = set.smoothing;
+    s.renderer.blur = set.depth.blur();
+    s.player.look_speed = set.look_speed();
     if s.session.guest().is_none() {
-        crate::render::set_day_length(s.settings.day_seconds());
+        crate::render::set_day_length(set.day_seconds());
     }
-    s.renderer.set_view_quality(s.settings.fog_distance(), s.settings.sight.blocks());
+    s.renderer.set_view_quality(set.fog_distance(), crate::touch::sight(&set));
     s.renderer.set_shadow_quality(
-        s.settings.shadow_strength(),
-        s.settings.shadow_softness_scale(),
+        set.shadow_strength(),
+        set.shadow_softness_scale(),
     );
     libgl_client::gl_resize(s.fb_w, s.fb_h);
     libgl_client::viewport(0, 0, s.fb_w as i32, s.fb_h as i32);

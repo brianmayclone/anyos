@@ -75,7 +75,15 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
         changed |= v.switch(x, next(), w, t("Weather and seasons"), &mut c.weather);
         changed |= v.switch(x, next(), w, t("Show tasks"), &mut c.tasks);
         changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
-        changed |= v.slider(x, next(), w, t("Mouse speed"), &mut c.mouse_speed);
+        changed |= v.slider(x, next(), w, t(crate::touch::say("Mouse speed")), &mut c.mouse_speed);
+        if crate::touch::on() {
+            changed |= v.switch(x, next(), w, t("Adapt to this phone"), &mut c.sparing);
+            let mut fast = (c.pace > 30) as u32;
+            if v.choice(x, next(), w, t("Pictures per second"), "30|60", &mut fast) {
+                c.pace = 30 + 30 * (fast & 1);
+                changed = true;
+            }
+        }
         if crate::update::possible() {
             changed |= v.switch(x, next(), w, t("Automatic updates"), &mut c.updates);
         }
