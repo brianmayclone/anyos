@@ -47,6 +47,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::fs::vfs::enter_test::test,
         },
         TestCase {
+            name: "vfs_linux_environment",
+            run: crate::fs::vfs::maintain_test::test,
+        },
+        TestCase {
             name: "interrupts_enabled",
             run: test_interrupts_enabled,
         },

@@ -14,6 +14,9 @@ mod syscall {
             pub fn applications() -> bool {
                 false
             }
+            pub fn linux_tool() -> bool {
+                false
+            }
             pub fn allowed(_: u32) -> bool {
                 false
             }

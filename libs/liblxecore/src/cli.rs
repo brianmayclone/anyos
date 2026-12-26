@@ -956,6 +956,11 @@ fn finish_install(config: &LxeConfig, changed: bool) -> bool {
             }
         }
     }
+    // These tools ran with the account that installs. The files are for all.
+    for cache in ["/etc/ld.so.cache", "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
+        "/usr/share/glib-2.0/schemas/gschemas.compiled", "/usr/share/mime", "/var/cache/fontconfig"] {
+        crate::rootfs::give_to_root(&linux_path_in_rootfs(&config.rootfs, cache));
+    }
     let published = crate::desktop::sync(config, false);
     fs::sync();
     published

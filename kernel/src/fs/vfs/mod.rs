@@ -7,6 +7,7 @@ pub(crate) use calm::{calm, Calm};
 pub(crate) mod confined;
 pub(crate) mod enter;
 mod protected;
+pub(crate) use protected::{maintains, maintains_entry};
 pub(crate) mod foreign;
 pub(crate) use mounts::may_eject;
 pub(crate) use protected::{shared_library, system_image};
@@ -25,6 +26,8 @@ pub(crate) mod readable_test;
 pub(crate) mod shm_test;
 #[cfg(feature = "kunit")]
 pub(crate) mod enter_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod maintain_test;
 pub(crate) mod file_bind;
 pub(crate) mod links;
 pub(crate) mod ofd;
@@ -1325,7 +1328,11 @@ fn execute_detached_open(
             let dos_attrs = lookup_result.as_ref().map_or(0x20, |entry| entry.dos_attrs);
             let (inode, file_type, size, parent_cluster, times, stored_mode) = match lookup_result {
                 Ok(r) => {
-                    r.check_open_access(required)?;
+                    // Reading asks only after a refusal, whether LXE maintains it.
+                    r.check_open_access(required).or_else(|e| match path::write_parent(&exfat, q, "") {
+                        Ok(entry) if entry.maintained => Ok(()),
+                        _ => Err(e),
+                    })?;
                     // Check the actual exFAT entry before opening for write
                     // or truncating it, without a second pathname lookup.
                     if plan.flags.write && r.dos_attrs & 1 != 0 && dos::windows_caller() {
@@ -1377,7 +1384,7 @@ fn execute_detached_open(
                         exfat.folder(parent_path)?
                     };
                     let pc = exfat.folder_for_new(&folder, filename)?;
-                    exfat.create_file_with_mode(pc, filename, mode)?;
+                    exfat.create_file_with_mode(pc, filename, mode, folder.owner_of_new())?;
                     (0u32, FileType::Regular, 0u64, pc, FileTimes::default(), mode.unwrap_or(0xFFF))
                 }
                 Err(e) => return Err(e),
@@ -1975,6 +1982,8 @@ pub(crate) struct ResolvedEntry {
     pub(crate) uid: u16,
     pub(crate) gid: u16,
     pub(crate) mode: u16,
+    /// See `protected::maintains`. Only known where something is changed.
+    pub(crate) maintained: bool,
     pub(crate) times: FileTimes,
 }
 
@@ -1985,6 +1994,7 @@ impl ResolvedEntry {
         if required != 0
             && self.file_type == FileType::Regular
             && !check_permission(self.uid, self.gid, self.mode, required)
+            && !self.maintained
         {
             return Err(FsError::PermissionDenied);
         }
@@ -1994,6 +2004,16 @@ impl ResolvedEntry {
     /// Whether the caller may add or remove names in this folder.
     pub(crate) fn accepts_change(&self, needed: u16) -> bool {
         enter::permits(self, needed)
+    }
+
+    /// Whom a new name in this folder belongs to. What LXE installs belongs to
+    /// root. Its helpers still have to set the modes of their own files.
+    pub(crate) fn owner_of_new(&self) -> (u16, u16) {
+        use crate::task::scheduler;
+        if self.maintained && !scheduler::current_thread_abi().is_linux() {
+            return (0, 0);
+        }
+        (scheduler::current_thread_uid(), scheduler::current_thread_gid())
     }
 }
 
@@ -2592,7 +2612,7 @@ fn open_backing(
                         let (parent_path, filename) = split_parent_name(relative_path)?;
                         let folder = exfat.folder(parent_path)?;
                         let pc = exfat.folder_for_new(&folder, filename)?;
-                        exfat.create_file_with_mode(pc, filename, mode)?;
+                        exfat.create_file_with_mode(pc, filename, mode, folder.owner_of_new())?;
                         (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                     }
                     Err(e) => return Err(e),
@@ -2682,7 +2702,7 @@ fn open_backing(
                     let (parent_path, filename) = split_parent_name(path)?;
                     let pr = path::write_parent(exfat, parent_path, filename)?;
                     let pc = exfat.folder_for_new(&pr, filename)?;
-                    exfat.create_file_with_mode(pc, filename, mode)?;
+                    exfat.create_file_with_mode(pc, filename, mode, pr.owner_of_new())?;
                     (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                 }
                 Err(e) => return Err(e),
@@ -7069,7 +7089,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
             let mut exfat = exfat.lock_inner();
             let pr = path::write_parent(&exfat, parent, name)?;
             let parent_cluster = exfat.folder_for_new(&pr, name)?;
-            exfat.create_symlink(parent_cluster, name, target)?;
+            exfat.create_symlink(parent_cluster, name, target, pr.owner_of_new())?;
             return Ok(());
         }
         if mnt_fs_type == FsType::Fuse {
@@ -7165,7 +7185,7 @@ fn execute_detached_symlink(plan: &DetachedSymlink) -> Result<(), FsError> {
             let mut exfat = driver.lock_inner();
             let pr = path::write_parent(&exfat, parent, name)?;
             let parent_cluster = exfat.folder_for_new(&pr, name)?;
-            exfat.create_symlink(parent_cluster, name, &plan.target)
+            exfat.create_symlink(parent_cluster, name, &plan.target, pr.owner_of_new())
         }
     }
 }
@@ -7335,7 +7355,7 @@ pub(crate) fn set_times(
     if esp::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
-    links::following(path, |path| set_stored_times(path, change, checked_permissions))
+    with_attributes(path, |path| set_stored_times(path, change, checked_permissions))
 }
 
 fn set_stored_times(
@@ -7366,6 +7386,20 @@ fn set_stored_times(
     Ok(times)
 }
 
+/// Change the attributes of a file. Every account may give its files a second
+/// name in open folders of the Linux environment. Being allowed to maintain
+/// that environment is no right to the file behind such a name.
+fn with_attributes<T>(path: &str, op: impl Fn(&str) -> Result<T, FsError>) -> Result<T, FsError> {
+    links::following(path, |target| {
+        if target != path && protected::scope(path).is_none()
+            && crate::task::scheduler::current_thread_uid() != 0 && maintains_entry(path)
+        {
+            return Err(FsError::PermissionDenied);
+        }
+        op(target)
+    })
+}
+
 /// Set the mode bits for a path.
 pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
     confinement::change(path)?;
@@ -7376,7 +7410,7 @@ pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
     let path = route.writable(path)?;
     protected::change(path)?;
     foreign::set_mode(path)?;
-    links::following(path, |path| {
+    with_attributes(path, |path| {
         set_stored_mode(path, mode)?;
         mounts::rights_changed(path);
         let mut vfs = vfs_lock();
@@ -7444,7 +7478,7 @@ pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
-    links::following(path, |path| set_stored_owner(path, uid, gid))?;
+    with_attributes(path, |path| set_stored_owner(path, uid, gid))?;
     mounts::rights_changed(path);
     Ok(())
 }

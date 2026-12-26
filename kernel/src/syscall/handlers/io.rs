@@ -493,7 +493,7 @@ pub fn sys_open(path_ptr: u64, flags: u32, _arg3: u32) -> u32 {
         } else {
             PERM_READ
         };
-        if !check_permission(uid, gid, mode, needed) {
+        if !check_permission(uid, gid, mode, needed) && !crate::fs::vfs::maintains(&resolved) {
             return u32::MAX;
         }
     } else if file_flags.create {
@@ -505,7 +505,7 @@ pub fn sys_open(path_ptr: u64, flags: u32, _arg3: u32) -> u32 {
                 &resolved[..parent]
             };
             if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(parent_path) {
-                if !check_permission(uid, gid, mode, PERM_CREATE) {
+                if !check_permission(uid, gid, mode, PERM_CREATE) && !crate::fs::vfs::maintains(parent_path) {
                     return u32::MAX;
                 }
             }

@@ -215,7 +215,7 @@ impl ExFatFs {
         let created = self.write_cluster(dir, &vec![0; size])
             .and_then(|_| self.link_barrier())
             .and_then(|_| self.create_entry_with_mode(
-                parent, name, true, dir, size as u64, false, Some(0xF00),
+                parent, name, true, dir, size as u64, false, Some(0xF00), super::caller(),
             ));
         if let Err(e) = created {
             let _ = self.free_chain(dir, false, size as u64);
@@ -231,7 +231,7 @@ impl ExFatFs {
         self.link_store = store;
         ANY.store(true, AtomicOrdering::Release);
         if !self.links_dirty {
-            match self.create_file_with_mode(store, MARKER, Some(0xF00)) {
+            match self.create_file_with_mode(store, MARKER, Some(0xF00), super::caller()) {
                 Ok(()) | Err(FsError::AlreadyExists) => {}
                 Err(e) => return Err(e),
             }

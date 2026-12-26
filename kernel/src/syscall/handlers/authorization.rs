@@ -147,6 +147,14 @@ pub(crate) fn applications() -> bool {
         || granted(|r| scope(r.action) == LINUX_RUNTIME && LINUX_TOOLS.contains(&r.image))
 }
 
+/// Whether this is LXE while it may change the Linux environment. The grant
+/// belongs to one thread, so programs that LXE starts are not included.
+pub(crate) fn linux_tool() -> bool {
+    scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::AnyOs
+        && LINUX_TOOLS.contains(&scheduler::current_system_image())
+        && allowed(LINUX_RUNTIME)
+}
+
 /// Whether driverctl may make this change to this driver.
 pub(crate) fn driver_change(action: u32, name: &str) -> bool {
     let same = |r: &Request| r.action == action && r.subject.split(|&b| b == 0).next() == Some(name.as_bytes());
