@@ -91,17 +91,6 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: cargo build --release --locked --target $env:T
       - run: cargo test --release --locked --target $env:T -- --include-ignored
-      - name: Write a virtual drive
-        run: |
-          $vhd = "$env:RUNNER_TEMP\drive.vhdx"
-          "create vdisk file=$vhd maximum=256","attach vdisk","create partition primary","format fs=fat32 quick","assign" | Set-Content "$env:RUNNER_TEMP\d.txt"
-          diskpart /s "$env:RUNNER_TEMP\d.txt"
-          if ($LASTEXITCODE) { exit 1 }
-          $n = (Get-DiskImage $vhd).Number
-          $env:ANYOS_PREP_TEST_DRIVE = "$n,268435456"
-          cargo test --release --locked --target $env:T writes_a_virtual_drive -- --nocapture
-          if ($LASTEXITCODE) { exit 1 }
-          Dismount-DiskImage $vhd
       - name: Prepare an ISO
         run: |
           & "target\$env:T\release\anyos-prep.exe" make "$env:RUNNER_TEMP\out.iso" lan- | Tee-Object log.txt
@@ -206,3 +195,44 @@ jobs:
           path: |
             tools/preptool/out/*.zip
             tools/preptool/pictures
+
+  # Windows programs for x86 also run on ARM64, so both are tried there.
+  drives:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: windows-2022, target: x86_64-pc-windows-msvc }
+          - { on: windows-11-arm, target: x86_64-pc-windows-msvc }
+          - { on: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 50
+    env:
+      T: ${{ matrix.target }}
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: core.protectNTFS
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/preptool
+            libs/libcab
+            libs/libinf
+            libs/libtls
+            libs/libsyscall
+            libs/libgpu_abi
+            drivers/nt
+            bin/sysupdate
+            apps/installer
+            assets/icons
+            sysroot/System/fonts
+            sysroot/System/etc/ssl
+      - run: rustup toolchain install stable --profile minimal -t ${{ matrix.target }}
+      - run: |
+          $j = cargo test --release --locked --target $env:T --no-run --message-format=json | ConvertFrom-Json
+          if ($LASTEXITCODE) { exit 1 }
+          $exe = ($j | Where-Object { $_.executable -and $_.profile.test } | Select-Object -First 1).executable
+          "TESTS=$exe" >> $env:GITHUB_ENV
+      - run: ./tests/drives.ps1 $env:TESTS

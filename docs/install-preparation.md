@@ -118,6 +118,7 @@ Without a window, for tests:
 | Start of such an ISO from a virtual USB stick, installation to NVMe | Tested in a VM with all 34 packages: every file arrived |
 | The same with a test build of anyOS 0.5, also started as a CD | Tested in a VM with 30 packages: every file arrived unchanged, and an emulated Bluetooth radio worked at the first start without internet |
 | Writing a drive | Tested with virtual drives on all three systems, not yet with a real stick |
+| Windows on ARM64 | The program for x86 runs there. Writing tested with virtual drives, also with parts that have no drive letter |
 | Added drivers with real devices | Mostly not tested, see *Details* in the program |
 
 ## Limits

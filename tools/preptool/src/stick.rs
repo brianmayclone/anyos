@@ -50,6 +50,10 @@ pub enum Step {
     Writing,
     Checking,
 }
+/// Adds to an error of the system where it happened.
+pub fn at(place: impl std::fmt::Display) -> impl Fn(io::Error) -> io::Error {
+    move |e| io::Error::new(e.kind(), format!("{e} [{place}]"))
+}
 /// Read until the buffer is full or the source ends.
 fn fill(from: &mut impl Read, b: &mut [u8]) -> io::Result<usize> {
     let mut n = 0;
@@ -77,7 +81,7 @@ pub fn write<D: Read + Write + Seek>(
     let chunk = CHUNK as u64;
     // Clear the start, which removes the old partition table.
     drive.seek(SeekFrom::Start(0)).map_err(disk)?;
-    drive.write_all(ours.get()).map_err(disk)?;
+    drive.write_all(ours.get()).map_err(at("start")).map_err(disk)?;
     let blocks = bytes.div_ceil(chunk);
     for (n, block) in (1..blocks).chain([0]).enumerate() {
         stop.check()?;
@@ -91,7 +95,7 @@ pub fn write<D: Read + Write + Seek>(
         let whole = have.next_multiple_of(4096);
         b[have..whole].fill(0);
         drive.seek(SeekFrom::Start(block * chunk)).map_err(disk)?;
-        drive.write_all(&b[..whole]).map_err(disk)?;
+        drive.write_all(&b[..whole]).map_err(at(format_args!("write {}", block * chunk))).map_err(disk)?;
         progress(Step::Writing, ((n as u64 + 1) * chunk).min(bytes));
     }
     drive.flush().map_err(disk)?;
@@ -102,7 +106,7 @@ pub fn write<D: Read + Write + Seek>(
         stop.check()?;
         let have = fill(image, ours.get()).map_err(disk)?;
         let whole = have.next_multiple_of(4096);
-        drive.read_exact(&mut theirs.get()[..whole]).map_err(disk)?;
+        drive.read_exact(&mut theirs.get()[..whole]).map_err(at(format_args!("read {}", block * chunk))).map_err(disk)?;
         if ours.get()[..have] != theirs.get()[..have] {
             return Err(Error::Damaged);
         }

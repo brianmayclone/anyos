@@ -1,6 +1,6 @@
 [package]
 name = "anyos-prep"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 description = "anyOS Install-Preparation: adds drivers to the installer and writes it to a USB stick"
