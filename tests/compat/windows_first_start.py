@@ -7,11 +7,12 @@ that writes to the registry. After a restart the entries must still be there.
 import os
 from pathlib import Path
 import re
+import subprocess
 
 os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Office/Erster-Start")
 from common_base import ROOT, overlay
 from linux_gui import boot, parser
-from overlay_files import inject_esp_kernel
+from overlay_files import inject, inject_esp_kernel
 from run import check
 
 cli = parser()
@@ -27,7 +28,14 @@ if args.wxe:
 if args.kernel:
     changed.append((args.kernel.resolve(strict=True), "/System/kernel.bin"))
 args.output.mkdir(parents=True)
-overlay(base, disk, changed)
+if args.image:
+    # A kernel only runs with the desktop of its own state, so prefer the image of a build.
+    check(not args.kernel and not args.wxe, "--image already has a kernel and wxe")
+    image = args.image.resolve(strict=True)
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", image, disk], check=True)
+    inject(image, disk, changed)
+else:
+    overlay(base, disk, changed)
 if args.kernel:
     inject_esp_kernel(base / "anyos-uefi.img", disk, args.kernel.resolve(strict=True))
 
