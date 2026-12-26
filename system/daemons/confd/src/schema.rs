@@ -341,27 +341,31 @@ pub fn query_audit(
     entries
 }
 
-pub fn load_schema_versions(
-    db: &Database,
-    scope: Scope,
-    owner_uid: u16,
-    namespace: &str,
-) -> (u32, u32) {
+#[derive(Default)]
+pub struct StoredSchema {
+    pub schema_version: u32,
+    pub applied_version: u32,
+    pub manifest: String,
+}
+
+pub fn load_schema(db: &Database, scope: Scope, owner_uid: u16, namespace: &str) -> StoredSchema {
     let sql = format!(
-        "SELECT schema_version, applied_version FROM schemas WHERE scope = {} AND owner_uid = {} AND namespace = '{}'",
+        "SELECT schema_version, applied_version, manifest_text FROM schemas WHERE scope = {} AND owner_uid = {} AND namespace = '{}'",
         scope as i64,
         owner_uid as i64,
         escape_sql(namespace),
     );
     let Ok(result) = db.query(&sql) else {
-        return (0, 0);
+        return StoredSchema::default();
     };
     if result.row_count() == 0 {
-        return (0, 0);
+        return StoredSchema::default();
     }
-    let schema_version = result.get_int(0, 0).unwrap_or(0).max(0) as u32;
-    let applied_version = result.get_int(0, 1).unwrap_or(0).max(0) as u32;
-    (schema_version, applied_version)
+    StoredSchema {
+        schema_version: result.get_int(0, 0).unwrap_or(0).max(0) as u32,
+        applied_version: result.get_int(0, 1).unwrap_or(0).max(0) as u32,
+        manifest: result.get_text(0, 2).unwrap_or_default(),
+    }
 }
 
 pub fn persist_schema_deferred(

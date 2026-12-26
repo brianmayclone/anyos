@@ -7,7 +7,7 @@ use libdb_client::Database;
 mod text;
 use text::{escape_value, unescape_value};
 
-use crate::{identity, schema, ConfState, ConfValue, NodeKind, RegistryEntry, Scope};
+use crate::{identity, schema, ConfState, ConfValue, NodeKind, Registration, RegistryEntry, Scope};
 
 const MAX_PENDING_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_REQUEST_LINE_BYTES: usize = 192 * 1024;
@@ -304,7 +304,19 @@ fn cmd_register(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name:
         return;
     }
 
+    // Programs register at each start. Most of the time nothing is new.
+    let registration = Registration {
+        scope, owner_uid, schema_version,
+        namespace: String::from(namespace),
+        manifest: String::from(manifest_text),
+    };
+    if let Some(applied_version) = state.registered(&registration) {
+        send_registered(tid, reply_pipe_name, &registration, applied_version);
+        return;
+    }
+
     let original_entries = state.entries.clone();
+    let losses_before = state.losses;
 
     let namespace_root = canonical_path(scope, owner_uid, namespace);
     if !ensure_parent_dirs(
@@ -371,8 +383,8 @@ fn cmd_register(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name:
         }
     }
 
-    let (_stored_schema_version, mut applied_version) =
-        schema::load_schema_versions(db, scope, owner_uid, namespace);
+    let stored = schema::load_schema(db, scope, owner_uid, namespace);
+    let mut applied_version = stored.applied_version;
 
     let mut persist_failed = false;
     let mut persist_failed_detail = "";
@@ -675,6 +687,17 @@ fn cmd_register(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name:
     if applied_version < schema_version {
         applied_version = schema_version;
     }
+    // The same program as before the last start of the computer.
+    if stored.schema_version == schema_version
+        && stored.applied_version == applied_version
+        && stored.manifest == manifest_text
+        && state.entries.len() == original_entries.len()
+        && state.losses == losses_before
+    {
+        send_registered(tid, reply_pipe_name, &registration, applied_version);
+        state.remember(registration, applied_version);
+        return;
+    }
     if let Err(err) = schema::persist_schema_deferred(
         db,
         scope,
@@ -710,15 +733,8 @@ fn cmd_register(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name:
         return;
     }
 
-    let mut resp = String::from("OK register ");
-    resp.push_str(scope_name(scope));
-    resp.push(' ');
-    resp.push_str(namespace);
-    resp.push(' ');
-    push_u32(&mut resp, schema_version);
-    resp.push(' ');
-    push_u32(&mut resp, applied_version);
-    send_line(reply_pipe_name, tid, &resp);
+    send_registered(tid, reply_pipe_name, &registration, applied_version);
+    state.remember(registration, applied_version);
 
     audit_deferred(
         state,
@@ -734,6 +750,14 @@ fn cmd_register(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name:
         "",
         schema_version as u64,
     );
+}
+
+fn send_registered(tid: u32, reply_pipe_name: &str, registration: &Registration, applied_version: u32) {
+    let resp = alloc::format!(
+        "OK register {} {} {} {}",
+        scope_name(registration.scope), registration.namespace, registration.schema_version, applied_version,
+    );
+    send_line(reply_pipe_name, tid, &resp);
 }
 
 fn cmd_set(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &str, rest: &str) {
@@ -1542,6 +1566,7 @@ fn rollback_register(
     tx_started: bool,
 ) {
     state.entries = original_entries;
+    state.losses += 1;
     if tx_started {
         let _ = db.exec("ROLLBACK");
     }

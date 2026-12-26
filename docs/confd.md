@@ -137,6 +137,8 @@ A manifest declares:
 - directories are ensured
 - defaults are written only if missing
 - migrations are applied once when the registered schema version advances
+- a registration that changes nothing is answered without writing to the database or
+  to the audit log, so programs can register at every start
 
 ### Payload Semantics
 

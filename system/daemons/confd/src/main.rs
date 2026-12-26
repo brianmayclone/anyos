@@ -75,8 +75,29 @@ pub(crate) struct ClientInfo {
     pub name: String,
 }
 
+/// What a program registered at its start.
+#[derive(PartialEq, Eq)]
+pub(crate) struct Registration {
+    pub scope: Scope,
+    pub owner_uid: u16,
+    pub namespace: String,
+    pub schema_version: u32,
+    pub manifest: String,
+}
+
+impl Registration {
+    fn same_program(&self, other: &Self) -> bool {
+        self.scope == other.scope && self.owner_uid == other.owner_uid && self.namespace == other.namespace
+    }
+}
+
 pub(crate) struct ConfState {
     pub entries: Vec<RegistryEntry>,
+    /// Entries that were removed or turned from a folder into a value or back.
+    /// A program that registers again gets its defaults back after that.
+    pub losses: u64,
+    /// Accepted registrations with the applied version and `losses` at that time.
+    registrations: Vec<(Registration, u32, u64)>,
     pub watches: Vec<Watch>,
     pub clients: Vec<ClientInfo>,
     pub next_watch_id: u32,
@@ -88,6 +109,8 @@ impl ConfState {
     fn new(entries: Vec<RegistryEntry>, next_audit_seq: u64) -> Self {
         Self {
             entries,
+            losses: 0,
+            registrations: Vec::new(),
             watches: Vec::new(),
             clients: Vec::new(),
             next_watch_id: 1,
@@ -123,6 +146,19 @@ impl ConfState {
             .unwrap_or("unknown")
     }
 
+    /// The answer to a registration that changes nothing: the same one was
+    /// accepted before, and what it created cannot have gone since.
+    pub fn registered(&self, registration: &Registration) -> Option<u32> {
+        self.registrations.iter()
+            .find(|(known, _, losses)| known == registration && *losses == self.losses)
+            .map(|(_, applied, _)| *applied)
+    }
+
+    pub fn remember(&mut self, registration: Registration, applied: u32) {
+        self.registrations.retain(|(known, ..)| !known.same_program(&registration));
+        self.registrations.push((registration, applied, self.losses));
+    }
+
     pub fn find_entry(&self, canonical_path: &str) -> Option<&RegistryEntry> {
         self.entries
             .iter()
@@ -135,6 +171,12 @@ impl ConfState {
             .find(|entry| entry.canonical_path == canonical_path)
     }
 
+    fn note_replaced(&mut self, canonical_path: &str, kind: NodeKind) {
+        if self.find_entry(canonical_path).is_some_and(|entry| entry.kind != kind) {
+            self.losses += 1;
+        }
+    }
+
     pub fn upsert_dir(
         &mut self,
         scope: Scope,
@@ -145,6 +187,7 @@ impl ConfState {
         writer_name: &str,
         now: u64,
     ) -> (RegistryEntry, bool) {
+        self.note_replaced(canonical_path, NodeKind::Directory);
         if let Some(entry) = self.find_entry_mut(canonical_path) {
             if entry.kind == NodeKind::Directory {
                 return (entry.clone(), false);
@@ -186,6 +229,7 @@ impl ConfState {
         writer_name: &str,
         now: u64,
     ) -> (RegistryEntry, bool) {
+        self.note_replaced(canonical_path, NodeKind::Value);
         if let Some(entry) = self.find_entry_mut(canonical_path) {
             if entry.kind == NodeKind::Value && entry.value.as_ref() == Some(&value) {
                 return (entry.clone(), false);
@@ -221,6 +265,7 @@ impl ConfState {
             .entries
             .iter()
             .position(|entry| entry.canonical_path == canonical_path)?;
+        self.losses += 1;
         Some(self.entries.remove(pos))
     }
 
