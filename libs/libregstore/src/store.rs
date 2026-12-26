@@ -103,7 +103,7 @@ impl<M: Memory> Store<M> {
         for i in 0..NUMBERS {
             store.numbers[i] = page::get64(head, 48 + 8 * i);
         }
-        if maps > MAPS || maps * DESCRIBED < store.end as usize || !store.inside(store.root) {
+        if store.end > most || maps > MAPS || maps * DESCRIBED < store.end as usize || !store.inside(store.root) {
             return Err(Error::Damaged);
         }
         store.maps = (0..maps).map(|i| page::get32(head, 128 + 4 * i)).collect();
@@ -149,7 +149,7 @@ impl<M: Memory> Store<M> {
         if page::kind(b) == kind { Ok(b) } else { Err(Error::Damaged) }
     }
     /// Reads which pages are free, before the first change.
-    pub(crate) fn load_map(&mut self) -> Result<()> {
+    pub fn load_map(&mut self) -> Result<()> {
         if self.map.is_some() {
             return Ok(());
         }
@@ -166,6 +166,13 @@ impl<M: Memory> Store<M> {
         Ok(())
     }
     pub(crate) fn free(&self) -> usize { (self.most - self.map.as_ref().map_or(0, Bitmap::count)) as usize }
+    /// Pages that the file has now, once its place on the disk is certain.
+    /// Nothing is accepted that would need more.
+    pub fn set_most(&mut self, pages: u32) { self.most = pages.max(self.end); }
+    pub fn most(&self) -> u32 { self.most }
+    /// Whether a change with so many new pages fits into the file, and a
+    /// removal and a commit after it. `load_map` comes first.
+    pub fn fits(&self, more: usize) -> bool { self.free() >= more + RESERVE + self.maps.len() }
     /// Whether changes with so many new pages need not wait for a commit
     pub fn room(&self, more: usize) -> bool { self.fresh + more <= self.dirty_limit }
     /// Everything a change can run out of, before it begins

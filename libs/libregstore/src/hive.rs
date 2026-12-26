@@ -226,6 +226,8 @@ impl<M: Memory> Hive<M> {
     /// Whether a change with so much data can begin. If not, waiting changes
     /// have to be written first.
     pub fn room(&self, bytes: usize) -> bool { self.store.room(CHANGE + bytes / 4000) }
+    /// The same for the place in the file, see `Store::fits`
+    pub fn fits(&self, bytes: usize) -> bool { self.store.fits(CHANGE + bytes / 4000) }
 
     pub fn make(&mut self, path: &[u8], now: u64) -> Answer<()> {
         let (number, part) = match self.place(path)? {
