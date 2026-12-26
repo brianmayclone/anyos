@@ -13,6 +13,7 @@ typedef struct {
     uint32_t *fat, *directory, *mini, *mini_fat; // sector numbers in order
     uint8_t *seen;
     br_sha256_context *hash;
+    br_sha1_context *legacy; // of files signed before 2016
     int metadata, bad;
 } Storage;
 
@@ -51,6 +52,11 @@ static Bytes storage_name(const uint8_t *entry) {
     return (Bytes){entry, (uint32_t)le16(entry + 64) - 2};
 }
 
+static void storage_hash(Storage *s, const uint8_t *data, uint32_t n) {
+    br_sha256_update(s->hash, data, n);
+    br_sha1_update(s->legacy, data, n);
+}
+
 // Pass the contents to the digest, or to a buffer of that size.
 static void storage_data(Storage *s, const uint8_t *entry, uint8_t *out) {
     uint32_t left = le32(entry + 120), at = le32(entry + 116);
@@ -81,7 +87,7 @@ static void storage_data(Storage *s, const uint8_t *entry, uint8_t *out) {
             for (uint32_t i = 0; i < n; i++)
                 *out++ = data[i];
         else
-            br_sha256_update(s->hash, data, n);
+            storage_hash(s, data, n);
         left -= n;
         at = next;
     }
@@ -152,9 +158,9 @@ static void storage_digest(Storage *s, uint32_t id, int depth) {
     }
     if (s->metadata) {
         if (depth)
-            br_sha256_update(s->hash, entry, storage_name(entry).n);
-        br_sha256_update(s->hash, entry[66] == 2 ? entry + 120 : entry + 80, entry[66] == 2 ? 4 : 16);
-        br_sha256_update(s->hash, entry + 96, depth ? 20 : 4); // state and times
+            storage_hash(s, entry, storage_name(entry).n);
+        storage_hash(s, entry[66] == 2 ? entry + 120 : entry + 80, entry[66] == 2 ? 4 : 16);
+        storage_hash(s, entry + 96, depth ? 20 : 4); // state and times
     }
     if (entry[66] == 2) {
         if (!s->metadata)
@@ -170,7 +176,7 @@ static void storage_digest(Storage *s, uint32_t id, int depth) {
     }
     free(list);
     if (!s->metadata)
-        br_sha256_update(s->hash, entry + 80, 16);
+        storage_hash(s, entry + 80, 16);
 }
 
 static int storage_open(Storage *s) {
@@ -230,24 +236,30 @@ static uint32_t storage_check(Storage *s, const AuthStore *store) {
         return AUTH_BAD_MESSAGE;
     if (!signature)
         return AUTH_NO_SIGNATURE;
-    uint8_t digest[32], expected[32];
+    uint8_t digest[32], old[20], expected[32];
     br_sha256_context ctx;
+    br_sha1_context legacy;
     s->hash = &ctx;
+    s->legacy = &legacy;
+    // SHA-256, or SHA-1 in an old file.
+    const uint32_t bytes = extended ? le32(extended + 120) : 0;
+    if (extended && bytes != sizeof digest && bytes != sizeof old)
+        return AUTH_BAD_MESSAGE;
     // The metadata counts only through its digest, which the signature covers.
     for (s->metadata = extended != NULL; s->metadata >= 0; s->metadata--) {
         br_sha256_init(&ctx);
+        br_sha1_init(&legacy);
         s->budget = s->size;
         if (!s->metadata && extended)
-            br_sha256_update(&ctx, expected, sizeof expected);
+            storage_hash(s, expected, bytes);
         for (uint32_t i = 0; i < s->entries; i++)
             s->seen[i] = 0;
         storage_digest(s, 0, 0);
         br_sha256_out(&ctx, digest);
+        br_sha1_out(&legacy, old);
         if (s->metadata) {
-            if (le32(extended + 120) != sizeof expected)
-                return AUTH_BAD_MESSAGE;
             storage_data(s, extended, expected);
-            if (!s->bad && memcmp(digest, expected, sizeof expected))
+            if (!s->bad && memcmp(bytes == sizeof old ? old : digest, expected, bytes))
                 return AUTH_BAD_DIGEST;
         }
         if (s->bad)
@@ -260,7 +272,7 @@ static uint32_t storage_check(Storage *s, const AuthStore *store) {
     if (!message)
         return AUTH_NO_MEMORY;
     storage_data(s, signature, message);
-    uint32_t status = s->bad ? AUTH_BAD_MESSAGE : verify_message((Bytes){message, size}, digest, store, MSI_FILE);
+    uint32_t status = s->bad ? AUTH_BAD_MESSAGE : verify_either((Bytes){message, size}, digest, old, store, MSI_FILE);
     free(message);
     return status;
 }

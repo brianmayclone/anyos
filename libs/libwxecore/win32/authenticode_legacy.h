@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MIT
-// Authenticode as signed until 2011: SHA-1 digests, a PKCS#9 countersignature
-// as the time and the Microsoft Root Authority of 1997. Windows still accepts
+// Authenticode as signed until 2015: SHA-1 digests, a PKCS#9 countersignature
+// as the time and Microsoft's roots of 1997 or 2001. Windows still accepts
 // such old files. Everything stays verified: file, signer, countersignature
 // and both chains. The time has to lie within every certificate's validity.
-// The root is the built-in one, never a certificate of the file. Files of 2006 and earlier carry a countersignature with MD5. It is
-// accepted for the time alone and only up to February 2009. The code and its
-// chain always need SHA-1. SHA-1 lists of revoked certificates are not
+// The root is a built-in one, never a certificate of the file. Files of 2006
+// and earlier carry a countersignature with MD5. It is accepted for the time
+// alone and only up to February 2009. The code and its chain always need SHA-1. SHA-1 lists of revoked certificates are not
 // supported, so only callers that ask for no revocation check may use this
 // profile.
 #pragma once
 #include "authenticode_root1997.h"
+#include "authenticode_root2001.h"
 
 static const uint8_t sha1_oid[] = {43, 14, 3, 2, 26};
 static const uint8_t rsa1_oid[] = {42, 134, 72, 134, 247, 13, 1, 1, 5};
@@ -133,7 +134,9 @@ static int legacy_usage(const Certificate *cert, int timestamp, int authority) {
         } else if (critical || kind == 30 || kind == 33 || kind == 36 || kind == 54)
             return 0; // Unsupported mandatory extensions/constraints
     }
-    return key && extended && (!authority || basic);
+    // An absent usage restricts nothing (RFC 5280). An authority has to be
+    // marked as one, a signer has to name what it signs.
+    return authority ? basic && key : extended;
 }
 
 static int legacy_rsa_verify(const Certificate *cert, const uint8_t *digest, uint32_t size, Bytes signature,
@@ -271,7 +274,7 @@ static int legacy_chain(const Certificate *leaf, Certificate *issuer, const Cert
            legacy_issued(leaf, issuer, 0) && legacy_issued(issuer, root, 1);
 }
 
-static uint32_t legacy_message(Bytes input, const uint8_t digest[20], const AuthStore *store, int image) {
+static uint32_t legacy_message(Bytes input, const uint8_t digest[20], const AuthStore *store, enum FileKind kind) {
     Bytes outer, id, wrapper, fields, version, algorithms, alg, content, type, bag, signers, signer;
     if (!der(&input, 0x30, &outer, NULL) || input.n > 7 || !oid(&outer, &id) || !IS_OID(id, signed_oid) ||
         !der(&outer, 0xa0, &wrapper, NULL) || outer.n || !der(&wrapper, 0x30, &fields, NULL) || wrapper.n ||
@@ -287,12 +290,12 @@ static uint32_t legacy_message(Bytes input, const uint8_t digest[20], const Auth
             return AUTH_BAD_MESSAGE;
     Bytes parts = content, object, block, expected;
     if (!der(&parts, 0x30, &object, NULL) || !oid(&object, &id) ||
-        !(image ? IS_OID(id, image_oid) : IS_OID(id, cab_data_oid) || IS_OID(id, cabinet_oid)) ||
+        !(kind == PE_FILE ? IS_OID(id, image_oid) : kind == MSI_FILE ? IS_OID(id, installer_oid) : IS_OID(id, cab_data_oid) || IS_OID(id, cabinet_oid)) ||
         !der(&parts, 0x30, &block, NULL) || parts.n || !der(&block, 0x30, &alg, NULL) || !is_sha1(alg) ||
         !der(&block, 4, &expected, NULL) || expected.n != 20 || block.n)
         return AUTH_BAD_MESSAGE;
     Signer info, counter;
-    Certificate leaf, issuer, time_leaf, time_issuer, root, time_root;
+    Certificate leaf, issuer, time_leaf, time_issuer, root, newer, time_root;
     if (memcmp(expected.p, digest, 20) || !legacy_signer(signer, content, type, bag, &info, &leaf, NULL))
         return AUTH_BAD_DIGEST;
 
@@ -313,14 +316,19 @@ static uint32_t legacy_message(Bytes input, const uint8_t digest[20], const Auth
         !parse_time(text, 1, 0, &at) || before(store->now, at) ||
         (is_md5(counter.digest) && at.date > LAST_MD5_TIME))
         return AUTH_BAD_TIMESTAMP;
-    if (!legacy_certificate((Bytes){legacy_code_root, sizeof legacy_code_root}, &root, 1))
+    if (!legacy_certificate((Bytes){legacy_code_root, sizeof legacy_code_root}, &root, 1) ||
+        !legacy_certificate((Bytes){legacy_root_2001, sizeof legacy_root_2001}, &newer, 1) ||
+        !legacy_certificate((Bytes){legacy_time_root, sizeof legacy_time_root}, &time_root, 1))
         return AUTH_UNTRUSTED_ROOT;
-    if (!legacy_certificate((Bytes){legacy_time_root, sizeof legacy_time_root}, &time_root, 1) ||
-        (!legacy_chain(&time_leaf, &time_issuer, &root, bag, at, 1) &&
-         !legacy_chain(&time_leaf, &time_issuer, &time_root, bag, at, 1)))
+    if (!legacy_chain(&time_leaf, &time_issuer, &root, bag, at, 1) &&
+        !legacy_chain(&time_leaf, &time_issuer, &newer, bag, at, 1) &&
+        !legacy_chain(&time_leaf, &time_issuer, &time_root, bag, at, 1))
         return AUTH_BAD_TIMESTAMP;
-    if (!legacy_chain(&leaf, &issuer, &root, bag, at, 0))
-        return AUTH_BAD_CHAIN;
+    if (!legacy_chain(&leaf, &issuer, &root, bag, at, 0)) {
+        if (!legacy_chain(&leaf, &issuer, &newer, bag, at, 0))
+            return AUTH_BAD_CHAIN;
+        root = newer;
+    }
     const Certificate *chain[] = {&leaf, &issuer, &root};
     return store->record && !store->record(store->context, chain, &info, at, 0) ? AUTH_NO_MEMORY : 0;
 }

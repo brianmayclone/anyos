@@ -799,6 +799,28 @@ static int second_signature(Bytes input, Bytes *second) {
     *second = found;
     return found.n != 0;
 }
+// A file's signature with SHA-256 or, from before 2016, with SHA-1.
+static uint32_t verify_either(Bytes signature, const uint8_t digest[32], const uint8_t old[20],
+                              const AuthStore *store, enum FileKind kind) {
+    // The digest algorithms are signed, so a file belongs to one profile only.
+    uint32_t result = verify_message(signature, digest, store, kind);
+    if (result != (uint32_t)AUTH_BAD_MESSAGE || !store)
+        return result;
+    AuthStore quiet = *store;
+    if (!store->legacy)
+        quiet.record = NULL;
+    const uint32_t legacy = legacy_message(signature, old, &quiet, kind);
+    if (store->legacy || legacy == (uint32_t)AUTH_BAD_DIGEST)
+        result = legacy;
+    // An old signature for old systems, whose chain is not enough here, often
+    // comes with a new one. That counts only beside an intact old one: its
+    // digest belongs to this file, and its signer signed it.
+    Bytes second;
+    if (result && legacy != (uint32_t)AUTH_BAD_MESSAGE && legacy != (uint32_t)AUTH_BAD_DIGEST &&
+        second_signature(signature, &second))
+        result = verify_message(second, digest, store, kind);
+    return result;
+}
 #include "authenticode_msi.h"
 
 enum { BUFFER = 65536, MAX_SIGNATURE = 1024 * 1024 };
@@ -942,26 +964,9 @@ static uint32_t verify_file(Reader *r, const AuthStore *store) {
             return AUTH_BAD_MESSAGE;
         signature = (Bytes){r->buf + 8, size - 8};
     }
-    // The digest algorithms are signed, so a file belongs to one profile only.
-    uint32_t result = verify_message(signature, digest, store, pe ? PE_FILE : CAB_FILE);
-    if (result != (uint32_t)AUTH_BAD_MESSAGE || !store)
-        return result;
     uint8_t old[20];
     br_sha1_out(&r->legacy, old);
-    AuthStore quiet = *store;
-    if (!store->legacy)
-        quiet.record = NULL;
-    const uint32_t legacy = legacy_message(signature, old, &quiet, pe);
-    if (store->legacy || legacy == (uint32_t)AUTH_BAD_DIGEST)
-        result = legacy;
-    // An old signature for old systems, whose chain is not enough here, often
-    // comes with a new one. That counts only beside an intact old one: its
-    // digest belongs to this file, and its signer signed it.
-    Bytes second;
-    if (result && legacy != (uint32_t)AUTH_BAD_MESSAGE && legacy != (uint32_t)AUTH_BAD_DIGEST &&
-        second_signature(signature, &second))
-        result = verify_message(second, digest, store, pe ? PE_FILE : CAB_FILE);
-    return result;
+    return verify_either(signature, digest, old, store, pe ? PE_FILE : CAB_FILE);
 }
 
 uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *store) {

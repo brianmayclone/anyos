@@ -512,8 +512,10 @@ static u32 verify_trust(uintptr_t window, const void *action, Trust *data) {
         State state = {0};
         wxe_refresh_trust();
         wxe_load_trust(&store);
-        // WTD_REVOKE_NONE without a flag that checks revocation anyway.
-        store.legacy = !data->revocation && !(data->flags & (0x20 | 0x40 | 0x80));
+        // SHA-1 has no revocation lists here. WTD_REVOKE_NONE needs none. With
+        // WTD_CACHE_ONLY_URL_RETRIEVAL a list that is not there is no error
+        // either: Windows allows that by default (WTPF_OFFLINEOK_IND and _COM).
+        store.legacy = !data->revocation && (!(data->flags & (0x20 | 0x40 | 0x80)) || (data->flags & 0x1000));
         store.anchor = wxe_tls_root;
         if (data->action == 1) {
             store.record = record;

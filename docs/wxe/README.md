@@ -179,9 +179,10 @@ installs D3DX 9, D3DX 10 and XInput for both widths and can be repeated. Device 
 are not installed this way.
 
 The setup checks the signature of each cabinet. Files signed with SHA-1 below
-the Microsoft Root Authority of 1997 pass if every certificate was valid at
-the signed time. There is no revocation check for them, so programs that ask
-for one get an error. Files signed with MD5, such as `dxnt.cab`, are refused.
+the Microsoft root certificates of 1997 and 2001 pass if every certificate was
+valid at the signed time. There is no revocation check for them, so programs
+that ask for one get an error. Only programs that ask for cached lists alone
+pass, as with the default settings of Windows. Files signed with MD5, such as `dxnt.cab`, are refused.
 
 ### Native installer
 
