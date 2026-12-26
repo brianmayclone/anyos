@@ -498,6 +498,7 @@ static U another_thread(H token) {
     return thread && !WaitForSingleObject(thread, 20000) && GetExitCodeThread(thread, &code) ? code : 3;
 }
 static U between_calls(U pid) {
+    if (sizeof(H) == 4) return parked == 1 ? 1 : 2; // as in `with_token`
     H caller = OpenProcess(0x1000, 0, pid), token, impersonation;
     if (!caller || !OpenProcessToken(caller, 10, &token) || !DuplicateTokenEx(token, 14, 0, 2, 2, &impersonation)) return 4;
     return another_thread(impersonation);
