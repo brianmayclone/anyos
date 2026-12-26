@@ -42,20 +42,26 @@ impl ById {
 
 /// The document's nodes that created ones have become.
 #[derive(Default)]
-pub(super) struct RealNodes(ById);
+pub(super) struct RealNodes {
+    ids: ById,
+    /// How often this changed.
+    changes: usize,
+}
 
 impl RealNodes {
     #[inline]
     pub(super) fn get(&self, id: i64) -> Option<usize> {
-        self.0.get(id)
+        self.ids.get(id)
     }
 
     pub(super) fn insert(&mut self, id: i64, node: usize) {
-        self.0.set(id, node);
+        self.ids.set(id, node);
+        self.changes += 1;
     }
 
     pub(super) fn clear(&mut self) {
-        self.0 = ById::default();
+        self.ids = ById::default();
+        self.changes += 1;
     }
 }
 
@@ -66,8 +72,8 @@ pub(super) struct VirtualNodes {
     list: Vec<VirtualNode>,
     places: ById,
     /// The positions of those outside the document's arena, and how many
-    /// nodes were looked at for that.
-    open: RefCell<(Vec<usize>, usize)>,
+    /// nodes and changes of the arena were looked at for that.
+    open: RefCell<(Vec<usize>, usize, usize)>,
     /// Whether a `<base>` is among the nodes looked at so far, and how many.
     base: Cell<(bool, usize)>,
 }
@@ -104,12 +110,17 @@ impl VirtualNodes {
     }
 
     /// The nodes that have no counterpart in the arena yet and pass `test`.
-    pub(super) fn open(&self, real: &RealNodes, test: impl Fn(&VirtualNode) -> bool) -> Vec<i64> {
+    /// None if there are more than `most` to look at.
+    pub(super) fn open(&self, real: &RealNodes, most: usize, test: impl Fn(&VirtualNode) -> bool) -> Option<Vec<i64>> {
         let mut open = self.open.borrow_mut();
-        let (positions, seen) = &mut *open;
-        positions.extend(*seen..self.list.len());
+        let (positions, seen, changes) = &mut *open;
+        let outside = |at: &usize| real.get(self.list[*at].id).is_none();
+        if core::mem::replace(changes, real.changes) != real.changes {
+            positions.retain(outside);
+        }
+        positions.extend((*seen..self.list.len()).filter(outside));
         *seen = self.list.len();
-        positions.retain(|&at| real.get(self.list[at].id).is_none());
-        positions.iter().map(|&at| &self.list[at]).filter(|node| test(node)).map(|node| node.id).collect()
+        (positions.len() <= most)
+            .then(|| positions.iter().map(|&at| &self.list[at]).filter(|node| test(node)).map(|node| node.id).collect())
     }
 }

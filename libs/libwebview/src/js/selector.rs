@@ -827,6 +827,8 @@ fn state_named(name: &str) -> Option<State> {
 pub(super) enum Key<'a> {
     Id(&'a str),
     Class(&'a str),
+    /// An attribute with exactly this value.
+    Attribute(&'a str, &'a str),
 }
 
 impl Key<'_> {
@@ -836,13 +838,16 @@ impl Key<'_> {
         match self {
             Self::Id(id) => dom.nodes_with_id(id),
             Self::Class(class) => dom.nodes_with_class(class),
+            Self::Attribute(name, value) => dom.nodes_with(name, value),
         }
     }
 
     /// At most that many nodes have this name.
     pub(super) fn count(&self, dom: &Dom) -> usize {
-        let (Self::Id(name) | Self::Class(name)) = self;
-        dom.count_called(name)
+        match self {
+            Self::Id(name) | Self::Class(name) => dom.count_called(name),
+            Self::Attribute(name, value) => dom.count_with(name, value),
+        }
     }
 
     pub(super) fn is_on(&self, node: &super::VirtualNode) -> bool {
@@ -850,6 +855,7 @@ impl Key<'_> {
             Self::Id(id) => name.eq_ignore_ascii_case("id") && value == id,
             Self::Class(class) => name.eq_ignore_ascii_case("class")
                 && value.split_ascii_whitespace().any(|own| own == *class),
+            Self::Attribute(known, wanted) => name.eq_ignore_ascii_case(known) && value == wanted,
         })
     }
 }
@@ -879,6 +885,11 @@ impl<'a> Selector<'a> {
             });
             id.or_else(|| own.iter().find_map(|part| match part {
                 CompoundPart::Class(class) => Some(Key::Class(class)),
+                _ => None,
+            })).or_else(|| own.iter().find_map(|part| match part {
+                CompoundPart::Attr(test) if matches!(test.op, AttrOp::Exact) && !test.insensitive
+                    && Dom::can_look_up(&test.name) =>
+                    Some(Key::Attribute(&test.name, &test.value)),
                 _ => None,
             }))
         }).collect()
@@ -1628,22 +1639,31 @@ fn the_index_finds_what_a_walk_finds() {
         (seed >> 16) as usize % below
     };
     let names = ["a", "b", "c", "a b", "c  a", "b\tc", ""];
-    let selectors = [".a", "#b", ".a.b", ".a .b", ".c > .a, #a", "div.c", ".a:not(.b)", ".b, span", ":is(.a, .b)", "#c.a"];
+    let selectors = [".a", "#b", ".a.b", ".a .b", ".c > .a, #a", "div.c", ".a:not(.b)", ".b, span", ":is(.a, .b)", "#c.a",
+        "[data-x=a]", "[DATA-X='']", ".a [data-x=b], #a", "div[data-y=a]", "[title=a], [data-y=b]", "[data-x=a i]", "[data-x^=a]",
+        "[id=b]", "[name=a]", "[class='a b']", "[data-x=c]:not([title=a])", "[value=a]", "[title=b] > [data-x=a]"];
     let mut dom = Dom::new();
     for _ in 0..4 {
         dom.add_node(NodeType::Element { tag: Tag::Div, attrs: Vec::new() }, None);
     }
     for round in 0..3000 {
         let node = random(dom.nodes.len());
-        match random(5) {
+        match random(8) {
             0 => {
                 let tag = [Tag::Div, Tag::Span, Tag::Template][random(3)];
-                let attrs = alloc::vec![crate::dom::Attr { name: "class".into(), value: names[random(7)].into() }];
+                let name = ["class", "data-x", "Data-Y"][random(3)];
+                let attrs = alloc::vec![crate::dom::Attr { name: name.into(), value: names[random(7)].into() }];
                 dom.add_node(NodeType::Element { tag, attrs }, Some(node));
             }
             1 => dom.set_attr(node, "class", names[random(7)]),
             2 => dom.set_attr(node, "id", names[random(3)]),
-            3 => dom.remove_attr(node, ["id", "class"][random(2)]),
+            3 => dom.remove_attr(node, ["id", "class", "data-x", "title"][random(4)]),
+            4 | 5 => dom.set_attr(node, ["data-x", "data-y", "title", "name"][random(4)], names[random(7)]),
+            6 => if let NodeType::Element { attrs, .. } = &mut dom.get_mut(node).node_type {
+                // Like the form controls.
+                attrs.retain(|own| own.name != "value");
+                attrs.push(crate::dom::Attr { name: "value".into(), value: names[random(7)].into() });
+            },
             _ => {}
         }
         if round % 3 != 0 {

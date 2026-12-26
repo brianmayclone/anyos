@@ -37,12 +37,12 @@ impl Of {
         }).collect();
         nodes.sort_unstable();
         nodes.dedup();
-        let created = bridge.virtual_nodes.open(&bridge.real_node_ids, |node| {
+        let created = bridge.virtual_nodes.open(&bridge.real_node_ids, usize::MAX, |node| {
             let attr = |wanted: &str| {
                 node.attrs.iter().find(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.as_str())
             };
             self.shows(&node.tag, attr("id"), attr("name"), wanted)
-        });
+        }).unwrap_or_default();
         nodes.into_iter().map(|node| node as i64).chain(created)
             .map(|node| (node, Query::in_document(bridge, pending, node)))
             .collect()

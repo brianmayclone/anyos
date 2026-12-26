@@ -46,11 +46,16 @@ struct Ids {
     entries: Vec<(u32, u32)>,
     /// The same for what came last.
     fresh: Vec<(u32, u32)>,
+    /// Other attributes that somebody looked for by their whole value, in
+    /// lower case. Nodes are only noted under those.
+    asked: Vec<String>,
 }
 
 impl Ids {
-    fn called(&self, name: &str) -> [&[(u32, u32)]; 2] {
-        let hash = Self::hash(name);
+    /// More attributes than that are rarely in use at the same time.
+    const MOST_ASKED: usize = if cfg!(test) { 2 } else { 16 };
+
+    fn called(&self, hash: u32) -> [&[(u32, u32)]; 2] {
         [&self.entries, &self.fresh].map(|entries| {
             let first = entries.partition_point(|entry| entry.0 < hash);
             let count = entries[first..].partition_point(|entry| entry.0 == hash);
@@ -60,6 +65,19 @@ impl Ids {
 
     fn hash(id: &str) -> u32 {
         id.bytes().fold(0x811c_9dc5, |hash, byte| (hash ^ byte as u32).wrapping_mul(0x0100_0193))
+    }
+
+    /// The entry for the whole value of an attribute.
+    fn whole(attribute: &str, value: &str) -> u32 {
+        if attribute.eq_ignore_ascii_case("id") || attribute.eq_ignore_ascii_case("name") {
+            return Self::hash(value);
+        }
+        attribute.bytes().map(|byte| byte.to_ascii_lowercase()).chain([b'=']).chain(value.bytes())
+            .fold(0x811c_9dc5, |hash, byte| (hash ^ byte as u32).wrapping_mul(0x0100_0193))
+    }
+
+    fn is_asked(&self, attribute: &str) -> bool {
+        self.asked.iter().any(|asked| asked.eq_ignore_ascii_case(attribute))
     }
 
     /// The words of an attribute that nodes are looked up by.
@@ -74,13 +92,16 @@ impl Ids {
     fn note(&mut self, name: &str, value: &str, node: NodeId) {
         if node < self.known {
             for word in Self::words(name, value) {
-                self.insert(word, node);
+                self.insert(Self::hash(word), node);
+            }
+            if self.is_asked(name) {
+                self.insert(Self::whole(name, value), node);
             }
         }
     }
 
-    fn insert(&mut self, name: &str, node: NodeId) {
-        let entry = (Self::hash(name), node as u32);
+    fn insert(&mut self, hash: u32, node: NodeId) {
+        let entry = (hash, node as u32);
         if let Err(at) = self.fresh.binary_search(&entry) {
             self.fresh.insert(at, entry);
         }
@@ -727,11 +748,41 @@ impl Dom {
     /// How many nodes had this ID or class once. Most of them may have left
     /// the document or changed since.
     pub(crate) fn count_called(&self, name: &str) -> usize {
-        self.known_ids().called(name).iter().map(|entries| entries.len()).sum()
+        self.known_ids().called(Ids::hash(name)).iter().map(|entries| entries.len()).sum()
+    }
+
+    /// Whether nodes can be looked up by this attribute. What the user does
+    /// with a form is written to these without a note.
+    pub(crate) fn can_look_up(attribute: &str) -> bool {
+        !["value", "checked", "selected", "open", "data-filepath"].iter().any(|own| own.eq_ignore_ascii_case(attribute))
+            && !attribute.get(..13).is_some_and(|start| start.eq_ignore_ascii_case("data-webview-"))
+    }
+
+    /// The same for an attribute with this value.
+    pub(crate) fn count_with(&self, attribute: &str, value: &str) -> usize {
+        self.known_values(attribute).called(Ids::whole(attribute, value)).iter().map(|entries| entries.len()).sum()
+    }
+
+    /// All nodes with this value of an attribute, in the order of their numbers.
+    pub(crate) fn nodes_with(&self, attribute: &str, value: &str) -> Vec<NodeId> {
+        self.nodes_noted(self.known_values(attribute), Ids::whole(attribute, value), |node| {
+            self.attributes(node).iter().any(|own| eq_ignore_case(&own.name, attribute) && own.value == value)
+        })
+    }
+
+    fn attributes(&self, node: NodeId) -> &[Attr] {
+        match &self.nodes[node].node_type {
+            NodeType::Element { attrs, .. } => attrs,
+            _ => &[],
+        }
     }
 
     fn nodes_called(&self, id: &str, test: impl Fn(NodeId) -> bool) -> Vec<NodeId> {
-        let mut nodes: Vec<NodeId> = self.known_ids().called(id).into_iter().flatten()
+        self.nodes_noted(self.known_ids(), Ids::hash(id), test)
+    }
+
+    fn nodes_noted(&self, ids: core::cell::RefMut<'_, Ids>, hash: u32, test: impl Fn(NodeId) -> bool) -> Vec<NodeId> {
+        let mut nodes: Vec<NodeId> = ids.called(hash).into_iter().flatten()
             .map(|entry| entry.1 as NodeId)
             .filter(|&node| test(node))
             .collect();
@@ -740,30 +791,57 @@ impl Dom {
         nodes
     }
 
+    /// The index with the values of this attribute.
+    fn known_values(&self, attribute: &str) -> core::cell::RefMut<'_, Ids> {
+        let mut ids = self.known_ids();
+        if ids.is_asked(attribute) || ["id", "name"].iter().any(|known| known.eq_ignore_ascii_case(attribute)) {
+            return ids;
+        }
+        if ids.asked.len() == Ids::MOST_ASKED {
+            ids.asked.remove(0);
+        }
+        ids.asked.push(attribute.to_ascii_lowercase());
+        ids.fresh.extend((0..self.nodes.len()).flat_map(|node| {
+            self.attributes(node).iter().filter(|own| own.name.eq_ignore_ascii_case(attribute))
+                .map(move |own| (Ids::whole(attribute, &own.value), node as u32))
+        }));
+        ids.fresh.sort();
+        ids.fresh.dedup();
+        ids.settle();
+        ids
+    }
+
     /// The index with all nodes made until now.
     fn known_ids(&self) -> core::cell::RefMut<'_, Ids> {
         let mut ids = self.ids.borrow_mut();
         let count = self.nodes.len();
         // Scripts may invent new classes all the time.
-        if ids.known > count || ids.entries.len() + ids.fresh.len() > 8 * count + 4096 {
+        if ids.known > count || ids.entries.len() + ids.fresh.len() > (8 + ids.asked.len()) * count + 4096 {
             *ids = Ids::default();
         }
+        let asked = core::mem::take(&mut ids.asked);
         let new = (ids.known..count).flat_map(|node| {
+            let whole = self.attributes(node).iter()
+                .filter(|own| asked.iter().any(|asked| asked.eq_ignore_ascii_case(&own.name)))
+                .map(|own| Ids::whole(&own.name, &own.value));
             ["id", "name", "class"].into_iter()
                 .filter_map(move |attribute| Some((attribute, self.attr(node, attribute)?)))
                 .flat_map(|(attribute, value)| Ids::words(attribute, value))
-                .map(move |word| (word, node))
+                .map(Ids::hash)
+                .chain(whole)
+                .map(move |hash| (hash, node))
         });
         if count - ids.known > 16 {
-            ids.fresh.extend(new.map(|(id, node)| (Ids::hash(id), node as u32)));
+            ids.fresh.extend(new.map(|(hash, node)| (hash, node as u32)));
             ids.fresh.sort();
             ids.fresh.dedup();
             ids.settle();
         } else {
-            for (id, node) in new {
-                ids.insert(id, node);
+            for (hash, node) in new {
+                ids.insert(hash, node);
             }
         }
+        ids.asked = asked;
         ids.known = count;
         ids
     }
@@ -771,10 +849,8 @@ impl Dom {
     /// Replace what a node is.
     pub(crate) fn set_node_type(&mut self, id: NodeId, node_type: NodeType) {
         self.nodes[id].node_type = node_type;
-        for attribute in ["id", "name", "class"] {
-            if let Some(value) = self.attr(id, attribute) {
-                self.ids.borrow_mut().note(attribute, value, id);
-            }
+        for own in self.attributes(id) {
+            self.ids.borrow_mut().note(&own.name, &own.value, id);
         }
     }
 
