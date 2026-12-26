@@ -979,7 +979,7 @@ fn update_context_menu() {
                     } else {
                         MENU_PINNED_STOPPED
                     }
-                } else if matches!(item.bin_path.as_str(), "/System/bin/lxegui" | "/System/bin/wxeui") {
+                } else if matches!(item.bin_path.as_str(), "/System/bin/lxegui" | "/System/bin/wxeui" | "/System/bin/axe") {
                     // A bridge without a launcher cannot relaunch the client.
                     MENU_UNPINNABLE_RUNNING
                 } else {

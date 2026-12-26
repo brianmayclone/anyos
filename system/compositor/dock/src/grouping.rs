@@ -32,13 +32,14 @@ impl DockItem {
     }
 }
 
-/// All Windows programs share the path of their host, and so do Linux
-/// programs without a bundle. Only the latter carry their own name. A slot
+/// All Windows programs share the path of their host, and so do Android apps
+/// that somebody opens without their bundle, each at most once, and Linux
+/// programs without a bundle. Only the last carry their own name. A slot
 /// that waits for its first window keeps its place until then.
 fn same_program(a: &DockItem, b: &DockItem) -> bool {
     a.bin_path == b.bin_path
         && a.start.is_none() && b.start.is_none()
-        && a.bin_path != "/System/bin/wxeui"
+        && !matches!(a.bin_path.as_str(), "/System/bin/wxeui" | "/System/bin/axe")
         && (a.bin_path != "/System/bin/lxegui" || a.name == b.name)
 }
 
@@ -103,6 +104,8 @@ mod tests {
     fn different_programs_behind_one_host_stay_apart() {
         let wxe: Vec<_> = (1..5).map(|t| item("WXE", "/System/bin/wxeui", t, false)).collect();
         assert_eq!(collapse(&wxe), None);
+        let axe: Vec<_> = (1..5).map(|t| item("AXE", "/System/bin/axe", t, false)).collect();
+        assert_eq!(collapse(&axe), None);
         let mut x11: Vec<_> = ["a", "b", "a", "b"].iter().zip(1..)
             .map(|(n, t)| item(n, "/System/bin/lxegui", t, false)).collect();
         assert_eq!(collapse(&x11), None);

@@ -85,6 +85,7 @@ The change takes effect immediately and applies to the signed-in user.
 - Windows programs stay separate. They all run in the same host, `wxeui`, and the
   Dock cannot tell yet which of them belong together.
 - Linux programs without an anyOS bundle are grouped by program name.
+- Windows programs and Android apps are never grouped with each other.
 - The pictures are taken when the cards open and do not update. Windows that draw
   directly to video memory show the program icon instead.
 
