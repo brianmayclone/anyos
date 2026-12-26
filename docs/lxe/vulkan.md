@@ -59,7 +59,8 @@ values. The cube test saw changing frames on the desktop and a clean
 exit on Escape. Physical hardware remains untested.
 
 For desktop applications, Mesa's [X11 software presentation path](https://raw.githubusercontent.com/chaotic-cx/mesa-mirror/mesa-22.3.6/src/vulkan/wsi/wsi_common_x11.c)
-can send completed images through X11 PutImage to LXEGUI. The native
+can send completed images through X11 PutImage to LXEGUI. The library of
+anyOS puts them into [shared memory](glx.md) instead. The native
 anyOS compositor then presents the window through the active display
 driver. An accelerated compositor alone does not accelerate the shader.
 The [LXEGUI Present implementation](../../bin/lxegui/src/x11/present.rs)

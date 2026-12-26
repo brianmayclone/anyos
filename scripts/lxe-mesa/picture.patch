@@ -1,0 +1,108 @@
+--- a/src/vulkan/wsi/wsi_common_x11.c
++++ b/src/vulkan/wsi/wsi_common_x11.c
+@@ -1127,6 +1127,11 @@
+    bool                                         has_mit_shm;
+    bool                                         has_async_may_tear;
+ 
++   /* anyOS: pictures on their way to the window, see x11_share_picture */
++   void *                                       shared;
++   xcb_shm_seg_t                                shared_seg;
++   bool                                         shared_tried;
++
+    xcb_connection_t *                           conn;
+    xcb_window_t                                 window;
+    xcb_gc_t                                     gc;
+@@ -1501,6 +1506,70 @@
+    return x11_swapchain_result(chain, VK_SUCCESS);
+ }
+ #endif
++/* anyOS: hand the picture to the X server in shared memory instead of sending
++ * it. Mesa does that only for drivers that render into memory of the program.
++ * The server has read the memory when it answers the next question, and
++ * x11_present_to_x11_sw waits for one. So one segment is enough. Returns false
++ * if the picture has to be sent, for example to another computer.
++ */
++static bool
++x11_share_picture(struct x11_swapchain *chain, const struct x11_image *image)
++{
++   const uint32_t stride = image->base.row_pitches[0];
++   if (!chain->shared_tried) {
++      chain->shared_tried = true;
++      const xcb_query_extension_reply_t *shm =
++         xcb_get_extension_data(chain->conn, &xcb_shm_id);
++      if (!shm || !shm->present)
++         return false;
++      const int id = shmget(IPC_PRIVATE, (size_t)stride * chain->extent.height,
++                            IPC_CREAT | 0600);
++      if (id < 0)
++         return false;
++      void *shared = shmat(id, NULL, 0);
++      if (shared != (void *)-1) {
++         const xcb_shm_seg_t seg = xcb_generate_id(chain->conn);
++         xcb_generic_error_t *error = xcb_request_check(
++            chain->conn, xcb_shm_attach_checked(chain->conn, seg, id, 1));
++         if (error) {
++            free(error);
++            shmdt(shared);
++         } else {
++            chain->shared = shared;
++            chain->shared_seg = seg;
++         }
++      }
++      shmctl(id, IPC_RMID, NULL);
++   }
++   if (!chain->shared)
++      return false;
++
++   const xcb_rectangle_t whole = {
++      .width = chain->extent.width,
++      .height = chain->extent.height,
++   };
++   const int count = image->rectangle_count;
++   for (int i = 0; i < MAX2(count, 1); i++) {
++      xcb_rectangle_t rect = count > 0 ? image->rects[i] : whole;
++      if (rect.x < 0 || rect.y < 0 || rect.x + rect.width > whole.width ||
++          rect.y + rect.height > whole.height)
++         rect = whole; /* a mistake of the program */
++      for (uint32_t y = rect.y; y < rect.y + rect.height; y++) {
++         const size_t at = (size_t)y * stride + rect.x * 4;
++         memcpy((char *)chain->shared + at,
++                (const char *)image->base.cpu_map + at, rect.width * 4);
++      }
++      xcb_discard_reply(
++         chain->conn,
++         xcb_shm_put_image(chain->conn, chain->window, chain->gc, stride / 4,
++                           chain->extent.height, rect.x, rect.y, rect.width,
++                           rect.height, rect.x, rect.y, chain->depth,
++                           XCB_IMAGE_FORMAT_Z_PIXMAP, 0, chain->shared_seg, 0)
++            .sequence);
++   }
++   return true;
++}
++
+ /**
+  * Send image to X server unaccelerated (software drivers).
+  */
+@@ -1521,7 +1590,9 @@
+    size_t size = (hdr_len + stride_b * chain->extent.height) >> 2;
+    uint64_t max_req_len = xcb_get_maximum_request_length(chain->conn);
+ 
+-   if (image->rectangle_count > 0) {
++   if (x11_share_picture(chain, image)) {
++      /* nothing left to send */
++   } else if (image->rectangle_count > 0) {
+       for (int i = 0; i < image->rectangle_count; i++) {
+          xcb_rectangle_t rect = chain->images[image_index].rects[i];
+          const uint8_t *data = (const uint8_t*)myptr + (rect.y * stride_b) + (rect.x * 4);
+@@ -2459,6 +2530,11 @@
+ 
+    for (uint32_t i = 0; i < chain->base.image_count; i++)
+       x11_image_finish(chain, pAllocator, &chain->images[i]);
++   if (chain->shared) {
++      xcb_discard_reply(chain->conn,
++                        xcb_shm_detach(chain->conn, chain->shared_seg).sequence);
++      shmdt(chain->shared);
++   }
+ #ifdef HAVE_X11_DRM
+    xcb_void_cookie_t cookie;
+    xcb_unregister_for_special_event(chain->conn, chain->special_event);

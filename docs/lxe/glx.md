@@ -300,6 +300,11 @@ sides looked for data only once per millisecond. Now data wakes them up: the
 picture takes 1.2 to 1.4 ms over the connection and 0.25 to 0.3 ms in shared
 memory. Measured in a virtual machine on a busy computer.
 
+The [Vulkan library of anyOS](../../scripts/lxe-mesa/README.md) hands its
+pictures over the same way. In six pairs of runs in one guest, `vkcube` at
+800 × 600 took 1.7 ms per picture instead of 2.1 ms. If the X server offers no
+shared memory, the library sends the pictures over the connection.
+
 ## Chrome WebGL 2
 
 With Chrome and the [local test page](../../tests/compat/chrome_webgl.html)

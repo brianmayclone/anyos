@@ -25,6 +25,7 @@ patch and curl. It builds Mesa 25.1.9 with these changes:
 | `lost.patch` | Report a lost device when the renderer ends |
 | `commands.patch` | Build long command buffers from blocks of at most 4 MiB, because the kernel refuses larger ones |
 | `device.patch` | Come before the driver of the distribution |
+| `picture.patch` | Hand finished pictures to the X server in shared memory |
 
 It builds against the Debian 12 packages in `packages.json`. Each one is
 checked against its SHA-256. They come from Debian's archive of old packages,
