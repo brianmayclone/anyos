@@ -335,14 +335,25 @@ fn tick() {
     }
 }
 
+/// Some servers know little until they may load the project, which the first
+/// build allows. True if that is still missing.
+fn ask_to_build() -> bool {
+    let s = app();
+    let missing = !s.current_project.as_ref().is_some_and(|p| s.assist.servers.allows(&p.root));
+    if missing {
+        s.status.set_analysis_status(t("Build for full code assistance"));
+    }
+    missing
+}
+
 fn handle(kind: Kind, event: Event) {
     let s = app();
     match event {
         Event::Ready if matches!(kind, Kind::Extensions | Kind::Java) => {}
         Event::Settled => {
-            let known = s.current_project.as_ref().is_some_and(|p| s.assist.servers.allows(&p.root));
-            let text = tf("{} is ready", &[&kind.name()]);
-            s.status.set_analysis_status(if known { &text } else { t("Build the project for full code assistance") });
+            if !ask_to_build() {
+                s.status.set_analysis_status(&tf("{} is ready", &[&kind.name()]));
+            }
             super::java_debug::settled();
         }
         Event::Library(address, position) => {
@@ -363,13 +374,16 @@ fn handle(kind: Kind, event: Event) {
                 super::java_debug::answered(&context.path, result);
             }
         }
+        Event::Ready if kind == Kind::CSharp && ask_to_build() => {}
         Event::Ready => s
             .status
             .set_analysis_status(&tf("{} is ready", &[&kind.name()])),
         Event::Progress(text) => {
             s.assist.progress.retain(|p| p.0 != kind);
             if text.is_empty() {
-                s.status.set_analysis_status("");
+                if kind != Kind::CSharp || !ask_to_build() {
+                    s.status.set_analysis_status("");
+                }
             } else {
                 let text = match text.rsplit_once(' ').filter(|p| p.1.ends_with('%')) {
                     Some((title, percent)) => alloc::format!("{} {percent}", t(title)),

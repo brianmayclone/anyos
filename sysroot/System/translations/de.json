@@ -7853,7 +7853,7 @@
   "Java is missing. Choose Build > Install Tools.": "Java fehlt. Bauen > Werkzeuge installieren wählen.",
   "Compiler, Maven, debugger and code assistance": "Compiler, Maven, Debugger und Code-Unterstützung",
   "The debugger starts as soon as the project is loaded": "Der Debugger startet, sobald das Projekt geladen ist",
-  "Build the project for full code assistance": "Für die volle Codehilfe das Projekt bauen",
+  "Build for full code assistance": "Bauen für volle Codehilfe",
   "Record Memory": "Speicher aufzeichnen",
   "Memory Use": "Speicher",
   "Not Freed": "Nicht freigegeben",

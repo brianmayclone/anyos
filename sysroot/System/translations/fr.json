@@ -5684,7 +5684,7 @@
   "Java is missing. Choose Build > Install Tools.": "Java est absent. Choisissez Compiler > Installer des outils.",
   "Compiler, Maven, debugger and code assistance": "Compilateur, Maven, débogueur et aide au code",
   "The debugger starts as soon as the project is loaded": "Le débogueur démarre dès que le projet est chargé",
-  "Build the project for full code assistance": "Compilez le projet pour une aide au code complète",
+  "Build for full code assistance": "Compilez pour l'aide complète",
   "Alert": "Attention",
   "Warning": "Avertissement",
   "Information": "Information",
