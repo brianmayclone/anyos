@@ -314,6 +314,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::ContainerType => copy!(container_type),
         Property::ContainerName => copy!(container_names),
         Property::ScrollBehavior => copy!(scroll_behavior),
+        Property::OverflowAnchor => copy!(no_scroll_anchor),
         Property::Perspective | Property::WillChange | Property::Contain => {}
         _ => return false,
     }

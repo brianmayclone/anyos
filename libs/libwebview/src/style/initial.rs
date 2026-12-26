@@ -99,6 +99,7 @@ pub(super) fn default_style() -> ComputedStyle {
         overflow_x: OverflowVal::Visible,
         overflow_y: OverflowVal::Visible,
         scroll_behavior: ScrollBehaviorVal::Auto,
+        no_scroll_anchor: false,
         font_family: None,
         letter_spacing: 0,
         word_spacing: 0,

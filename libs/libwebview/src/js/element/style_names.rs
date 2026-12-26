@@ -37,7 +37,7 @@ const NAMES: &str = "display fill stroke color background-color background font-
     border-block-start-color border-block-end border-block-end-width border-block-end-style border-block-end-color \
     border-block-width border-block-style border-block-color min-block-size max-block-size border-start-start-radius \
     border-start-end-radius border-end-start-radius border-end-end-radius font appearance accent-color background-clip \
-    color-scheme container-type container-name text-decoration-line scroll-behavior resize object-position translate \
+    color-scheme container-type container-name text-decoration-line scroll-behavior overflow-anchor resize object-position translate \
     scale rotate -webkit-text-fill-color -webkit-line-clamp -webkit-box-orient";
 
 pub(super) fn install(prototype: &JsValue) {

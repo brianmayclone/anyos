@@ -439,6 +439,7 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "container-name" => Some(Property::ContainerName),
         "text-decoration-line" => Some(Property::TextDecorationLine),
         "scroll-behavior" => Some(Property::ScrollBehavior),
+        "overflow-anchor" => Some(Property::OverflowAnchor),
         "resize" => Some(Property::Resize),
         "object-position" => Some(Property::ObjectPosition),
         "translate" => Some(Property::Translate),

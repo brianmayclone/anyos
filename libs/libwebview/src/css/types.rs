@@ -558,6 +558,7 @@ pub enum Property {
     ContainerType,
     ContainerName,
     ScrollBehavior,
+    OverflowAnchor,
     Resize,
     ObjectPosition,
     /// Every property but font size and writing mode, which come first.

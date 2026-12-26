@@ -2076,6 +2076,11 @@ pub fn apply_declaration(
                 style.text_underline_offset = px;
             }
         }
+        Property::OverflowAnchor => match decl.value {
+            CssValue::None => style.no_scroll_anchor = true,
+            CssValue::Auto => style.no_scroll_anchor = false,
+            _ => {}
+        },
         Property::ScrollBehavior => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 style.scroll_behavior = if kw.eq_ignore_ascii_case("smooth") {

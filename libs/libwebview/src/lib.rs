@@ -72,6 +72,7 @@ mod animation;
 mod rare;
 pub mod css;
 mod nodes;
+mod scroll_anchor;
 mod sheet_nodes;
 pub mod dom;
 mod fonts;
@@ -737,6 +738,8 @@ pub struct WebView {
     layout_root: Option<LayoutBox>,
     /// Scroll Y of the last rendered tile (for hysteresis / re-render threshold).
     page_scroll_request: Option<i32>,
+    /// How far the page has to follow what is kept in place.
+    page_scroll_shift: i32,
     last_render_scroll_y: i32,
     /// The scroll position that fixed and sticky boxes were placed for.
     shown_scroll_y: i32,
@@ -927,6 +930,7 @@ impl WebView {
             last_render_scroll_y: 0,
             shown_scroll_y: 0,
             page_scroll_request: None,
+            page_scroll_shift: 0,
             bg_color_cached: 0xFFFFFFFF,
             base_background: 0xFFFFFFFF,
             selection_drag: None,
@@ -1243,6 +1247,7 @@ impl WebView {
         // Clear DOM and layout tree.
         self.dom_val = None;
         self.layout_root = None;
+        self.page_scroll_shift = 0;
         self.total_height_val = 0;
         self.last_render_scroll_y = 0;
         self.pending_tiles = false;
@@ -2454,7 +2459,10 @@ impl WebView {
     /// there and renders; the scroll event follows from that.
     pub fn take_page_scroll_request(&mut self) -> Option<i32> {
         let limit = (self.total_height_val - self.viewport_height as i32).max(0);
-        self.page_scroll_request.take().map(|y| y.clamp(0, limit))
+        let shift = core::mem::take(&mut self.page_scroll_shift);
+        self.page_scroll_request.take()
+            .or_else(|| (shift != 0).then(|| self.scroll_state_y() + shift))
+            .map(|y| y.clamp(0, limit))
     }
 
     /// Go to a part of the current document. False while a script owns the
@@ -6327,12 +6335,22 @@ impl WebView {
         d: &dom::Dom,
         incremental_mutations: Option<&[js::DomMutation]>,
     ) {
+        let anchors = self.note_anchors(d);
+        self.lay_out_again(d, incremental_mutations);
+        self.hold_anchors(d, anchors);
+    }
+
+    fn lay_out_again(
+        &mut self,
+        d: &dom::Dom,
+        incremental_mutations: Option<&[js::DomMutation]>,
+    ) {
         activate_fonts(ActiveFonts {
             page: self.web_fonts.clone(),
             system: self.system_fonts.clone(),
         });
         if !self.resolved_style_cache_matches_dom(d) {
-            self.do_layout_and_render(d, incremental_mutations);
+            self.lay_out_rounds(d, incremental_mutations, true);
             return;
         }
 
@@ -6819,6 +6837,17 @@ impl WebView {
     }
 
     fn layout_document(
+        &mut self,
+        d: &dom::Dom,
+        incremental_mutations: Option<&[js::DomMutation]>,
+        paint: bool,
+    ) {
+        let anchors = self.note_anchors(d);
+        self.lay_out_rounds(d, incremental_mutations, paint);
+        self.hold_anchors(d, anchors);
+    }
+
+    fn lay_out_rounds(
         &mut self,
         d: &dom::Dom,
         incremental_mutations: Option<&[js::DomMutation]>,

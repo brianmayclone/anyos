@@ -2238,6 +2238,13 @@ fn main() {
                     args.image_backend, args.load_web_fonts, &mut cookies) {
                     wv.relayout();
                 }
+                // Move with the page like Surf does.
+                if std::env::var_os("SURF_HOST_SCROLL").is_some() {
+                    if let Some(y) = wv.take_page_scroll_request() {
+                        wv.scroll_view().set_state(y as u32);
+                        render_viewport_bounded(&mut wv, y, "page scroll");
+                    }
+                }
                 unpainted += step;
                 if !realtime || unpainted >= 16 {
                     wv.tick_visual_only(unpainted);

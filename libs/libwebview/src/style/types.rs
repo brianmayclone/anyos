@@ -1082,6 +1082,8 @@ pub struct ComputedStyle {
     pub overflow_x: OverflowVal,
     pub overflow_y: OverflowVal,
     pub scroll_behavior: ScrollBehaviorVal,
+    /// `overflow-anchor: none`
+    pub no_scroll_anchor: bool,
     pub width_pct: Option<i32>,
     pub height_pct: Option<i32>,
     pub width_max_content: bool,
