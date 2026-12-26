@@ -358,11 +358,17 @@ pub fn now() -> DateTime {
     local(now_utc())
 }
 
-/// Like `sys::time`, but in the zone of this system.
+/// Like `sys::time`, but in the zone of this system. Reads the settings from
+/// the disk now and then.
 pub fn local_time(buf: &mut [u8; 8]) -> u32 {
+    local_time_in(system(), buf)
+}
+
+/// Like `local_time`, but never reads the disk.
+pub fn local_time_in(zone: Zone, buf: &mut [u8; 8]) -> u32 {
     let result = crate::sys::time(buf);
     if let Some(utc) = seconds_of(buf) {
-        let t = local(utc);
+        let t = DateTime::from_seconds(zone.to_local(utc));
         let year = (t.year as u16).to_le_bytes();
         *buf = [
             year[0], year[1], t.month as u8, t.day as u8, t.hour as u8, t.minute as u8, t.second as u8, 0,

@@ -340,6 +340,7 @@ pub(super) fn run(start: super::supervisor::Start) {
         render::set_desktop_ptr(alloc::boxed::Box::into_raw(desktop));
         render::set_compositor_channel(compositor_channel);
     }
+    super::disk::start();
     spawn_render_thread();
 
     if !setup_mode && start.again.is_none() {
@@ -351,16 +352,6 @@ pub(super) fn run(start: super::supervisor::Start) {
         release_lock();
         signal_render();
         println!("compositor: wallpaper loaded");
-
-        // Process deferred wallpaper immediately so it's visible before init
-        acquire_lock();
-        let desktop = unsafe { desktop_ref() };
-        if desktop.wallpaper_pending {
-            desktop.process_deferred_wallpaper();
-        }
-        desktop.compositor.damage_all();
-        release_lock();
-        signal_render();
     }
 
     // Init waits for confd. Read the login program list only after that wait.

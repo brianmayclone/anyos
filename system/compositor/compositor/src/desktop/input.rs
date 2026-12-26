@@ -1710,7 +1710,7 @@ impl Desktop {
                 {
                     match &self.shortcuts[i].action {
                         crate::config::ShortcutAction::Launch(path) => {
-                            anyos_std::process::spawn(path, "");
+                            crate::app::disk::ask(path, "");
                         }
                         crate::config::ShortcutAction::ShowDesktop => {
                             self.toggle_show_desktop();
@@ -1865,16 +1865,16 @@ impl Desktop {
                 self.logout_requested = true;
             }
             crate::menu::SYS_MENU_ABOUT => {
-                anyos_std::process::spawn("/Applications/About anyOS.app", "");
+                crate::app::disk::ask("/Applications/About anyOS.app", "");
             }
             crate::menu::types::SYS_MENU_NOTIFICATIONS => {
-                anyos_std::process::spawn("/Applications/Notifications.app", "");
+                crate::app::disk::ask("/Applications/Notifications.app", "");
             }
             crate::menu::types::SYS_MENU_TILE_WINDOWS => {
                 self.tile_all_windows();
             }
             crate::menu::SYS_MENU_SETTINGS => {
-                anyos_std::process::spawn("/Applications/Settings.app", "settings");
+                crate::app::disk::ask("/Applications/Settings.app", "settings");
             }
             crate::menu::types::SYS_MENU_LOCK => self.lock_session(false),
             crate::menu::SYS_MENU_SLEEP => self.power_action(anyos_std::power::Action::Sleep),

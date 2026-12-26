@@ -10,6 +10,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **anyOS Studio, Python:** hints and errors stay in the right place behind an emoji, and only the wrong name is marked instead of the rest of the line.
 - **Programs start a little faster:** a program no longer waits 32 ms each time it sets its menu or copies something.
 - **Windows programs start with less reading.** Before each start, anyOS read about 30 MB of its own system files to check them. It now does so when the system starts, and afterwards only looks for changes.
+- **The pointer keeps moving** while the disk is busy. After signing in, or when a program or another wallpaper was loading, the whole desktop could stand still for half a second and longer on a slow disk.
 - **3D programs of anyOS** such as Forger bring finished pictures into the window faster. Without a graphics card, this step took about 0.4 instead of 0.8 ms in a window of 1600x860.
 - **3D programs of anyOS** draw through Vulkan if a graphics card does the work. This was tested in a virtual machine that shares an RTX 5090.
 - **Android and Mac programs for ARM64:** translated code runs faster. In our measurements on a Linux host it needs 1.75 times as long as native code on average, before 2.9 times.

@@ -8,9 +8,11 @@ use anyos_std::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::config;
+use crate::desktop::wallpaper;
 use crate::render::{acquire_lock, desktop_ref, release_lock, signal_render};
 use libconf::{ConfClient, ConfValue, RegistryScope};
 
+use super::disk;
 use super::ipc::{emit_to_registered_apps, emit_to_target, handle_ipc_commands};
 use super::session::perform_logout;
 use super::shutdown::perform_shutdown;
@@ -115,17 +117,18 @@ pub(crate) fn management_loop(
     let mut login_failed = false;
     let mut setup = super::new_devices::Setup::default();
     // Reading the profile takes a while when all services start. The pointer
-    // must move meanwhile, so it runs beside this loop, and the programs of
-    // the desktop start one per pass.
+    // must move meanwhile, so it runs beside this loop, and `disk` starts the
+    // programs of the desktop.
     let mut session_due = false;
     // ConfD can wait seconds for a slow disk. What it is asked for before the
     // login screen and between login and session has threads of its own too.
     let mut login_programs: Option<process::Thread> = None;
     let mut login_due = false;
+    let mut login_asked = false;
+    let mut logout_since: Option<u32> = None;
     let mut signed_in: Option<u32> = None;
     let mut last_login: Option<process::Thread> = None;
     let mut profile: Option<process::Thread> = None;
-    let mut opening: alloc::collections::VecDeque<config::Program> = Default::default();
     const MAX_LOGIN_RETRIES: u32 = 10;
 
     let boot_start_ms: u32 = sys::uptime_ms();
@@ -293,7 +296,7 @@ pub(crate) fn management_loop(
             }
         }
 
-        let timeout = if resume_system || !opening.is_empty() {
+        let timeout = if resume_system {
             0
         } else if session_due || login_due || signed_in.is_some() {
             ACTIVE_INPUT_WAIT_MS
@@ -329,15 +332,18 @@ pub(crate) fn management_loop(
             login_programs = start_login();
         }
 
-        if login_due && login_programs.as_mut().is_none_or(|t| t.try_join().is_some()) {
-            login_due = false;
+        if login_due && !login_asked && login_programs.as_mut().is_none_or(|t| t.try_join().is_some()) {
             login_programs = None;
+            login_asked = true;
 
             // Now spawn the login screen
             println!("compositor: spawning login...");
-            let new_login = super::bootstrap::spawn_initial_login(unsafe {
-                core::mem::take(&mut *(&raw mut LOGIN_PROGRAMS))
-            });
+            disk::open_login(unsafe { core::mem::take(&mut *(&raw mut LOGIN_PROGRAMS)) });
+        }
+
+        if let Some(new_login) = disk::login() {
+            login_due = false;
+            login_asked = false;
             if new_login != u32::MAX {
                 *login_tid = new_login;
                 *login_pending = true;
@@ -451,18 +457,14 @@ pub(crate) fn management_loop(
             // The scheduler inherits the logged-in identity and stops at logout.
             #[cfg(target_arch = "x86_64")]
             {
-                let tid = process::spawn("/System/bin/wxe", "wxe --task-session");
-                if tid != 0 && tid != u32::MAX {
-                    service_tids.push(tid);
-                }
+                disk::open(config::Program::new("/System/bin/wxe", "wxe --task-session"));
             }
         }
         if *login_pending {
             setup = Default::default();
         }
-        if let Some(program) = opening.pop_front() {
-            service_tids.extend(program.launch());
-        }
+        disk::catch_up();
+        service_tids.extend(disk::started());
         if !*init_pending && !*login_pending && !login_due && signed_in.is_none() && !session_due && !*dock_spawned && !login_failed
             && setup.finished(service_tids)
         {
@@ -476,14 +478,16 @@ pub(crate) fn management_loop(
 
             launch_sessionhost_async();
 
-            opening.push_back(config::Program::new("/System/compositor/dock", ""));
-            opening.push_back(config::Program::new("/System/Desktop", "Desktop"));
-            opening.extend(unsafe { core::mem::take(&mut *(&raw mut AUTOSTART)) });
+            disk::open(config::Program::new("/System/compositor/dock", ""));
+            disk::open(config::Program::new("/System/Desktop", "Desktop"));
+            for program in unsafe { core::mem::take(&mut *(&raw mut AUTOSTART)) } {
+                disk::open(program);
+            }
             // Only a fresh installation with explicit directory onboarding opts in.
             if process::getuid() == 0
                 && anyos_std::fs::stat("/System/users/directory-setup", &mut [0; 7]) == 0
             {
-                opening.push_back(config::Program::new("/Applications/Settings.app", "--directory-setup"));
+                disk::open(config::Program::new("/Applications/Settings.app", "--directory-setup"));
             }
             *dock_spawned = true;
         }
@@ -585,16 +589,12 @@ pub(crate) fn management_loop(
             let wallpaper_pending = {
                 acquire_lock();
                 let desktop = unsafe { desktop_ref() };
-                let p = desktop.wallpaper_pending;
+                let p = core::mem::take(&mut desktop.wallpaper_pending);
                 release_lock();
                 p
             };
             if wallpaper_pending {
-                acquire_lock();
-                let desktop = unsafe { desktop_ref() };
-                desktop.process_deferred_wallpaper();
-                release_lock();
-                signal_render();
+                disk::refit_wallpaper();
             }
         }
 
@@ -618,7 +618,11 @@ pub(crate) fn management_loop(
             acquire_lock();
             let desktop = unsafe { desktop_ref() };
             let wallpaper = desktop.wallpaper_to_save.take();
-            let logout = desktop.logout_requested && !session_due && signed_in.is_none();
+            // Close under this lock: a picture that is shown before it was saved above.
+            let logout = desktop.logout_requested && !session_due && signed_in.is_none() && {
+                let since = *logout_since.get_or_insert(now_ms);
+                disk::close() || now_ms.wrapping_sub(since) >= disk::PATIENCE_MS
+            };
             if logout {
                 desktop.logout_requested = false;
             }
@@ -634,7 +638,8 @@ pub(crate) fn management_loop(
             }
 
             if logout {
-                opening.clear();
+                logout_since = None;
+                service_tids.extend(disk::leftovers());
                 perform_logout(dock_spawned, service_tids);
                 if process::getuid() != 0 {
                     // This process cannot become root again.
@@ -645,6 +650,7 @@ pub(crate) fn management_loop(
                     let (x, y) = (desktop.mouse_x, desktop.mouse_y);
                     super::supervisor::sign_out(x, y);
                 }
+                disk::reopen();
                 reset_sessionhost_tracking_after_logout();
                 // The programs of the login screen ended with the session.
                 login_due = true;
@@ -783,7 +789,7 @@ fn load_profile(uid: u16) {
     let glass_mode = profile.read_i64("glassy_mode").unwrap_or(0).clamp(0, 2) as u32;
     let blur = profile.read_i64("glassy_blur").unwrap_or(25).clamp(10, 60) as u32;
     let path = migrate("wallpaper", "/System/users/wallpapers");
-    let path = path.as_deref().unwrap_or("/media/wallpapers/bridge.png");
+    let path = path.as_deref().unwrap_or(wallpaper::DEFAULT);
     acquire_lock();
     let desktop = unsafe { desktop_ref() };
     desktop.frame_budget.set_mode(motion);
@@ -791,8 +797,6 @@ fn load_profile(uid: u16) {
     desktop.refresh_cursor_size();
     desktop.compositor.glass.set_motion(desktop.frame_budget.controls_enabled());
     desktop.compositor.set_glass_policy(Some(glass_mode), Some(blur));
-    if &desktop.wallpaper_path[..desktop.wallpaper_path_len] != path.as_bytes() {
-        desktop.apply_wallpaper(path);
-    }
     release_lock();
+    disk::saved_wallpaper(path);
 }

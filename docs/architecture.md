@@ -670,6 +670,10 @@ App                     Compositor Mgmt Thread          Render Thread
 
 3. **Adaptive management thread**: The management thread uses adaptive sleep — 2ms after processing events (fast IPC turnaround), ramping to 16ms during idle periods (saves CPU).
 
+   Neither this thread nor the render thread may wait for the disk. A third thread, `compositor/disk`
+   (`app/disk.rs`), starts programs, loads the wallpaper and reads the time zone for them. Its wishes belong to a
+   session: signing out drops those that wait and ends a program that was still loading.
+
 4. **Client-side back-pressure**: Apps track a `frame_presented` flag per window. After `present()`, the flag is set. On receiving `EVT_FRAME_ACK`, the flag is cleared. The UI framework skips rendering windows whose previous frame hasn't been composited yet, with a 64ms safety timeout (4 frames) to handle lost ACKs.
 
 **Latency comparison:**

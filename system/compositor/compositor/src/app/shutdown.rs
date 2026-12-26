@@ -2,6 +2,7 @@
 
 use anyos_std::println;
 use anyos_std::process;
+use anyos_std::sys;
 use anyos_std::Vec;
 
 use crate::desktop::{farewell::Farewell, Desktop};
@@ -67,6 +68,12 @@ pub(crate) fn perform_shutdown(mode: u8, service_tids: &mut Vec<u32>) {
     );
 
     cover(mode == 2);
+    // A program that is on its way would appear after the others have ended.
+    let since = sys::uptime_ms();
+    while !super::disk::close() && sys::uptime_ms().wrapping_sub(since) < super::disk::PATIENCE_MS {
+        process::sleep(10);
+    }
+    service_tids.extend(super::disk::leftovers());
 
     let mut tids_to_kill: Vec<u32>;
     {

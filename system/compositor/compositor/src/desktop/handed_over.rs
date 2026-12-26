@@ -82,11 +82,8 @@ impl Desktop {
         let path_len = data.iter().position(|&b| b == 0).unwrap_or(256);
         if path_len < self.wallpaper_path.len() {
             if let Ok(path) = core::str::from_utf8(&data[..path_len]) {
-                if path.starts_with('/') && self.load_wallpaper(path) {
-                    self.wallpaper_path[..path_len].copy_from_slice(path.as_bytes());
-                    self.wallpaper_path_len = path_len;
-                    self.wallpaper_to_save = Some(String::from(path));
-                    self.compositor.damage_all();
+                if path.starts_with('/') {
+                    crate::app::disk::new_wallpaper(path.into());
                 }
             }
         }

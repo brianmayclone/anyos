@@ -1,6 +1,7 @@
 //! Compositor runtime orchestration.
 
 mod bootstrap;
+pub(crate) mod disk;
 mod ipc;
 mod management;
 mod new_devices;

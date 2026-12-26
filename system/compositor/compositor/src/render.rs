@@ -163,12 +163,8 @@ pub fn render_thread_entry() {
                 desktop.follow_embedded();
                 desktop.raise_authorization();
                 desktop.update_clock();
-                // NOTE: process_deferred_wallpaper() is intentionally NOT called here.
-                // Wallpaper loading (file I/O + libimage decode) must not run under the
-                // render lock — the management thread uses acquire_lock() (a spinlock) and
-                // would busy-wait at 100% CPU for the entire duration of the wallpaper load,
-                // stalling all input and IPC processing.  The management thread handles it
-                // instead (see management_loop in main.rs).
+                // The wallpaper is not loaded here. That takes long, and all input would wait for
+                // the lock meanwhile. `app::disk` does it.
 
                 // Composite frame.  GPU commands are sfenced but NOT submitted yet —
                 // compose_deferred() leaves them in compositor.gpu_cmds so we can drain

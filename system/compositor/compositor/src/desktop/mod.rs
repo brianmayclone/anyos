@@ -20,6 +20,7 @@ mod quick_search;
 mod transitions;
 pub mod theme;
 pub mod volume_hud;
+pub(crate) mod wallpaper;
 mod stacking;
 pub mod window;
 mod work_area;
@@ -58,7 +59,7 @@ pub(crate) fn read_file_bounded(path: &str, max_size: usize) -> Option<Vec<u8>> 
     }
 
     let mut data = Vec::new();
-    let mut chunk = [0u8; 4096];
+    let mut chunk = vec![0u8; 64 * 1024];
     loop {
         if data.len() >= max_size {
             let mut extra = [0u8; 1];
@@ -550,174 +551,7 @@ impl Desktop {
     /// The pre-login desktop uses a neutral default. Resolve user settings
     /// after authentication, outside the render lock.
     fn load_user_wallpaper(&mut self) {
-        self.apply_wallpaper("/media/wallpapers/bridge.png");
-    }
-
-    pub(crate) fn apply_wallpaper(&mut self, path: &str) {
-        let path = if path.len() < self.wallpaper_path.len() && path.starts_with('/')
-            && self.load_wallpaper(path) {
-            path
-        } else {
-            let default = "/media/wallpapers/bridge.png";
-            if !self.load_wallpaper(default) {
-                self.draw_gradient_background();
-            }
-            default
-        };
-        self.wallpaper_path[..path.len()].copy_from_slice(path.as_bytes());
-        self.wallpaper_path_len = path.len();
-        self.compositor.damage_all();
-    }
-
-    /// Process deferred wallpaper reload (after resolution change).
-    pub fn process_deferred_wallpaper(&mut self) {
-        if !self.wallpaper_pending {
-            return;
-        }
-        self.wallpaper_pending = false;
-        let path = core::str::from_utf8(&self.wallpaper_path[..self.wallpaper_path_len])
-            .unwrap_or("/media/wallpapers/bridge.png");
-        let mut path_buf = [0u8; 128];
-        let len = path.len().min(127);
-        path_buf[..len].copy_from_slice(&path.as_bytes()[..len]);
-        let path_str = core::str::from_utf8(&path_buf[..len]).unwrap_or("");
-        if self.load_wallpaper(path_str) {
-            self.compositor.damage_all();
-        }
-    }
-
-    /// Load a wallpaper image and draw it to the background layer.
-    pub(crate) fn load_wallpaper(&mut self, path: &str) -> bool {
-        anyos_std::println!("compositor: loading wallpaper from '{}'...", path);
-
-        // Free old wallpaper cache first to reduce heap pressure before
-        // allocating large temporary buffers for the new image.
-        let had_cache = !self.wallpaper_pixel_cache.is_empty();
-        if had_cache {
-            self.wallpaper_pixel_cache = Vec::new();
-        }
-
-        let Some(data) = read_file_bounded(path, 8 * 1024 * 1024) else {
-            return false;
-        };
-
-        let (src_w, src_h, pixels, format_name) = {
-            #[cfg(target_arch = "aarch64")]
-            {
-                const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-                if data.len() >= PNG_MAGIC.len() && &data[..PNG_MAGIC.len()] == PNG_MAGIC {
-                    if let Some((pixels, w, h)) = minipng::decode_png_argb32(&data) {
-                        (w, h, pixels, "PNG")
-                    } else {
-                        let info = match libimage_client::probe(&data) {
-                            Some(i) => i,
-                            None => return false,
-                        };
-                        let pixel_count = (info.width * info.height) as usize;
-                        if pixel_count > 4 * 1024 * 1024 {
-                            return false;
-                        }
-                        let mut pixels = vec![0u32; pixel_count];
-                        let mut scratch = vec![0u8; info.scratch_needed as usize];
-                        if libimage_client::decode(&data, &mut pixels, &mut scratch).is_err() {
-                            return false;
-                        }
-                        (
-                            info.width,
-                            info.height,
-                            pixels,
-                            libimage_client::format_name(info.format),
-                        )
-                    }
-                } else {
-                    let info = match libimage_client::probe(&data) {
-                        Some(i) => i,
-                        None => return false,
-                    };
-                    let pixel_count = (info.width * info.height) as usize;
-                    if pixel_count > 4 * 1024 * 1024 {
-                        return false;
-                    }
-                    let mut pixels = vec![0u32; pixel_count];
-                    let mut scratch = vec![0u8; info.scratch_needed as usize];
-                    if libimage_client::decode(&data, &mut pixels, &mut scratch).is_err() {
-                        return false;
-                    }
-                    (
-                        info.width,
-                        info.height,
-                        pixels,
-                        libimage_client::format_name(info.format),
-                    )
-                }
-            }
-            #[cfg(not(target_arch = "aarch64"))]
-            {
-                let info = match libimage_client::probe(&data) {
-                    Some(i) => i,
-                    None => return false,
-                };
-                let pixel_count = (info.width * info.height) as usize;
-                if pixel_count > 4 * 1024 * 1024 {
-                    return false;
-                }
-                let mut pixels = vec![0u32; pixel_count];
-                let mut scratch = vec![0u8; info.scratch_needed as usize];
-                if libimage_client::decode(&data, &mut pixels, &mut scratch).is_err() {
-                    return false;
-                }
-                (
-                    info.width,
-                    info.height,
-                    pixels,
-                    libimage_client::format_name(info.format),
-                )
-            }
-        };
-
-        drop(data);
-
-        let sw = self.screen_width;
-        let sh = self.screen_height;
-
-        if src_w == sw && src_h == sh {
-            if let Some(bg_pixels) = self.compositor.layer_pixels(self.bg_layer_id) {
-                let copy_len = bg_pixels.len().min(pixels.len());
-                bg_pixels[..copy_len].copy_from_slice(&pixels[..copy_len]);
-            }
-            self.wallpaper_pixel_cache = pixels;
-        } else {
-            let dst_count = (sw * sh) as usize;
-            let mut dst = vec![0u32; dst_count];
-            if !libimage_client::scale_image(
-                &pixels,
-                src_w,
-                src_h,
-                &mut dst,
-                sw,
-                sh,
-                libimage_client::MODE_COVER,
-            ) {
-                return false;
-            }
-
-            if let Some(bg_pixels) = self.compositor.layer_pixels(self.bg_layer_id) {
-                let copy_len = bg_pixels.len().min(dst_count);
-                bg_pixels[..copy_len].copy_from_slice(&dst[..copy_len]);
-            }
-            self.wallpaper_pixel_cache = dst;
-        }
-        if self.soft_wallpaper {
-            self.soften_wallpaper();
-        }
-
-        anyos_std::println!(
-            "compositor: wallpaper loaded ({}x{} {})",
-            src_w,
-            src_h,
-            format_name
-        );
-        true
+        self.load_first_wallpaper();
     }
 
     /// The familiar picture, but calm enough to stay behind the installer.
@@ -901,7 +735,7 @@ impl Desktop {
     /// damage was added (caller should compose). Returns `false` if no change.
     pub fn update_clock(&mut self) -> bool {
         let mut time_buf = [0u8; 8];
-        anyos_std::timezone::local_time(&mut time_buf);
+        anyos_std::timezone::local_time_in(crate::app::disk::zone(), &mut time_buf);
         // A new time zone changes the hour alone.
         let min = time_buf[4] as u32 * 60 + time_buf[5] as u32;
         if !self.menubar_effective_visible() {
@@ -1178,7 +1012,7 @@ impl Desktop {
 
 fn draw_clock_to_menubar(pixels: &mut [u32], stride: u32) {
     let mut time_buf = [0u8; 8];
-    anyos_std::timezone::local_time(&mut time_buf);
+    anyos_std::timezone::local_time_in(crate::app::disk::zone(), &mut time_buf);
     let hour = time_buf[4];
     let minute = time_buf[5];
 

@@ -74,16 +74,16 @@ impl Desktop {
                 self.show_level(Symbol::Microphone, new, new == 0);
             }
             event::WIRELESS => {
-                process::spawn(SETTINGS, "--network");
+                crate::app::disk::ask(SETTINGS, "--network");
             }
             event::BLUETOOTH => {
-                process::spawn(SETTINGS, "--bluetooth");
+                crate::app::disk::ask(SETTINGS, "--bluetooth");
             }
             event::DISPLAY => {
-                process::spawn(SETTINGS, "--display");
+                crate::app::disk::ask(SETTINGS, "--display");
             }
             event::SETTINGS => {
-                process::spawn(SETTINGS, "settings");
+                crate::app::disk::ask(SETTINGS, "settings");
             }
             event::WOKE => {
                 self.power.dark = false;
