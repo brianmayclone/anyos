@@ -96,6 +96,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_pty_output,
         },
         TestCase {
+            name: "renamed_thread",
+            run: test_rename,
+        },
+        TestCase {
             name: "long_command_line",
             run: test_long_command_line,
         },
@@ -366,6 +370,35 @@ fn test_pty_output(ctx: &mut TestContext) {
     pty::destroy(id);
     pipe::close(input);
     pipe::close(output);
+}
+
+static RENAMED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+extern "C" fn rename_itself() {
+    let tid = scheduler::current_tid();
+    let right = (0..1000).filter(|i| {
+        let name = ["kunit/first", "kunit/2nd"][i % 2];
+        scheduler::set_thread_name(tid, name);
+        let shown = scheduler::current_thread_name();
+        shown[..name.len()] == *name.as_bytes() && shown[name.len()] == 0
+    });
+    RENAMED.store(right.count() as u32 + 1, core::sync::atomic::Ordering::Release);
+    scheduler::exit_current(0);
+}
+
+/// Questions of the desktop show this name, also right after the change.
+fn test_rename(ctx: &mut TestContext) {
+    scheduler::spawn(rename_itself, 100, "kunit/rename");
+    let now = crate::arch::hal::timer_current_ticks;
+    let start = now();
+    let right = loop {
+        let right = RENAMED.load(core::sync::atomic::Ordering::Acquire);
+        if right != 0 || now().wrapping_sub(start) > 3000 {
+            break right;
+        }
+        core::hint::spin_loop();
+    };
+    ctx.expect_eq(right, 1001, "every new name is seen at once");
 }
 
 static BUSY_LOCK: crate::sync::mutex::Mutex<u32> = crate::sync::mutex::Mutex::new(0);
