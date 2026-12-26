@@ -273,9 +273,8 @@ static int app_get(const Unit *path, unsigned skip, void *out, unsigned capacity
     return app_result(a, 0);
 }
 
-// ---- The calls that the registry makes for its files
-static unsigned key_attributes(const Unit *path) {
-    if (!in_app(path)) return GetFileAttributesW(path);
+// ---- What registry_store.h calls for these paths
+static unsigned app_attributes(const Unit *path) {
     const Unit *rest;
     App *a = app_enter(path, &rest);
     if (!a) return ~0u;
@@ -284,8 +283,7 @@ static unsigned key_attributes(const Unit *path) {
     int file = p.units && p.found && (*p.part == 'V' || *p.part == 'S');
     return app_result(a, p.node && p.found ? 0 : app_missing(&p)) ? file ? 0x80 : 16 : ~0u;
 }
-static int key_times(const Unit *path, unsigned out[9]) { // WIN32_FILE_ATTRIBUTE_DATA
-    if (!in_app(path)) return GetFileAttributesExW(path, 0, out);
+static int app_times(const Unit *path, unsigned out[9]) { // WIN32_FILE_ATTRIBUTE_DATA
     const Unit *rest;
     App *a = app_enter(path, &rest);
     if (!a) return 0;
@@ -298,8 +296,7 @@ static int key_times(const Unit *path, unsigned out[9]) { // WIN32_FILE_ATTRIBUT
     for (unsigned i = 1; i < 7; ++i) out[i] = node->written[(i + 1) & 1];
     return app_result(a, 0);
 }
-static int key_mkdir(const Unit *path) {
-    if (!in_app(path)) return CreateDirectoryW(path, NULL);
+static int app_mkdir(const Unit *path) {
     const Unit *rest;
     App *a = app_enter(path, &rest);
     if (!a) return 0;
@@ -315,8 +312,7 @@ static int key_mkdir(const Unit *path) {
     app_touch(a, p.node);
     return app_result(a, 0);
 }
-static int key_rmdir(const Unit *path) {
-    if (!in_app(path)) return RemoveDirectoryW(path);
+static int app_rmdir(const Unit *path) {
     const Unit *rest;
     App *a = app_enter(path, &rest);
     if (!a) return 0;
@@ -332,8 +328,7 @@ static int key_rmdir(const Unit *path) {
     app_remove(a, &p);
     return app_result(a, 0);
 }
-static int key_unlink(const Unit *path) {
-    if (!in_app(path)) return DeleteFileW(path);
+static int app_unlink(const Unit *path) {
     const Unit *rest;
     App *a = app_enter(path, &rest);
     if (!a) return 0;
@@ -344,8 +339,7 @@ static int key_unlink(const Unit *path) {
     app_remove(a, &p);
     return app_result(a, 0);
 }
-static int key_move(const Unit *from, const Unit *to, unsigned flags) {
-    if (!in_app(from)) return MoveFileExW(from, to, flags);
+static int app_move(const Unit *from, const Unit *to) {
     const Unit *rest;
     App *a = app_enter(from, &rest);
     if (!a) return 0;
@@ -386,11 +380,7 @@ static Handle app_first(const Unit *path, FindData *data) {
     return app_result(a, error) ? APP_FIND + i : (Handle)-1;
 }
 static int app_search(Handle h) { return h >= APP_FIND && h < APP_FIND + APP_FINDS; }
-static int key_find_next(Handle h, FindData *data) {
-    return app_search(h) ? app_next(h, data) : FindNextFileW(h, data);
-}
-static int key_find_close(Handle h) {
-    if (!app_search(h)) return FindClose(h);
+static int app_close(Handle h) {
     app_lock();
     app_finds[h - APP_FIND].used = 0;
     app_unlock();

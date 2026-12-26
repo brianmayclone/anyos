@@ -1,0 +1,48 @@
+# Registry of Windows programs
+
+The registry has one file for the machine and one for each user, in
+`/System/var/wxe/registry`. Only the pages in use are in memory. Changes
+collect there and reach the disk together, at the latest about a second later.
+
+## Parts
+
+| Part | Task |
+|---|---|
+| `libs/libregstore` | Format of a file: ordered records in pages of 4 KiB with checksums, a bounded cache, commits |
+| `kernel/src/syscall/windows/hives` | Files, writer thread, rights, takeover of older registries |
+| `libs/libwxecore/registry_store.h` | Access of the registry functions for 32-bit and 64-bit programs |
+| `libs/libwxecore/src/registry_store.rs` | Access of the native parts of WXE |
+| `libs/libwxecore/registry*.h`, `registry.c` | Windows functions, access lists, views, notifications |
+
+Volatile keys stay in a volume in memory (`registry.rs` in the kernel), and
+application hives (`RegLoadAppKey`) in a section that their programs share.
+
+## Memory
+
+At most 16 MiB for the machine and 4 MiB for each user, never more than 1/64
+of the memory for the machine unless that is below 4 MiB. Above 32 MiB for all,
+the kernel gives pages back that it can read again. If too many changes wait,
+the next one waits until they are written.
+
+## Safety
+
+- A commit writes changed pages to free places, waits for the disk, and then
+  writes one of two heads. After a power failure the last complete commit
+  counts. Up to about a second of changes can be missing.
+- `RegFlushKey`, `sync`, shutdown and restart write everything at once.
+- Every page has a checksum. A damaged one leads to
+  `ERROR_REGISTRY_CORRUPT` (1015), never to wrong data.
+- The file grows before a change is accepted that could need it. With a full
+  disk, changes fail with `ERROR_DISK_FULL` (112), what was accepted is still
+  written, and reading and removing go on.
+- Programs cannot open, list, move or delete the files, not even as root.
+- The kernel checks each access: only root and approved installations change
+  the keys of the machine, and users get only their own keys.
+
+## Older versions
+
+They kept a folder for each key and a file for each value in
+`C:\Windows\WXERegistry`. On the first access the kernel copies them into the
+new file. If that is interrupted, it begins again. The old folder stays, but
+nothing reads it afterwards. After a return to an older version of anyOS, that
+version sees the state from before the change.

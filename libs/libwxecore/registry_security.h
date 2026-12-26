@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Access lists of keys. A key that was given one keeps it in a file "S" next
+// Access lists of keys. A key that was given one keeps it in an entry "S" next
 // to its values: whether it is protected from inheritance, then the list.
 // win32/key_security.h reads and judges lists, this part stores and finds them.
 enum { KEY_LIST_MACHINE = 1, KEY_LIST_ABOVE = 2, KEY_LIST_PROTECTED = 4, KEY_LIST_FIXED = 8, KEY_LIST_LIMIT = 1024 };
@@ -36,15 +36,19 @@ static int find_list(const Key *key, int above, void *out, unsigned *bytes, unsi
         if (level || !above) {
             int err = list_file(key, end, path);
             if (err) return err;
-            if (in_app(path)) {
-                unsigned size, protection;
-                if (app_get(path, 0, &protection, 4, &size) && size > 4 && size <= 4 + KEY_LIST_LIMIT &&
-                    app_get(path, 4, out, KEY_LIST_LIMIT, &size)) {
+            if (stored(path)) {
+                uint32_t record[1 + KEY_LIST_LIMIT / 4];
+                unsigned size;
+                if (key_get(path, 0, record, sizeof record, &size)) {
+                    if (size <= 4 || size > sizeof record) return CORRUPT;
                     *bytes = size - 4;
+                    copy(out, record + 1, size - 4);
                     if (level) *facts |= KEY_LIST_ABOVE;
-                    else if (protection) *facts |= KEY_LIST_PROTECTED;
+                    else if (record[0]) *facts |= KEY_LIST_PROTECTED;
                     return 0;
                 }
+                unsigned error = GetLastError();
+                if (error != MISSING && error != PATH_NOT_FOUND) return error ? (int)error : DENIED;
                 if (end <= hive) break;
                 while (key->path[--end] != '\\') {}
                 continue;
@@ -101,12 +105,12 @@ int wxe_key_store(Handle h, const void *list, unsigned bytes, unsigned protectio
     Unit path[MAX_PATH_UNITS], temp[260];
     Handle file;
     if ((err = list_file(&key, end, path))) return err;
-    if (in_app(path)) {
-        if (!app_put(path, &protection, 4, list, bytes)) return (int)GetLastError();
+    if (stored(path)) {
+        if (!key_put(path, &protection, 4, list, bytes, 0)) return (int)GetLastError();
         changed(key.path, 8);
         return 0;
     }
-    if ((err = staging_file(key.temporary ? &key : NULL, temp, &file))) return err;
+    if ((err = staging_file(&key, temp, &file))) return err;
     uint32_t record[1 + KEY_LIST_LIMIT / 4];
     record[0] = protection;
     copy(record + 1, list, bytes);

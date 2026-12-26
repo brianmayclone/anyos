@@ -492,6 +492,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:handle:wait-news" => priv_syscall_stub(0x0333),
         "win32:thread:tell" => priv_syscall_stub(0x0334),
         "win32:registry:watch" => priv_syscall_stub(0x0335),
+        "win32:registry:store" => priv_syscall_stub(0x0336),
         "win32:fls:alloc" => priv_syscall_stub(0x0284),
         "win32:fls:get" => priv_syscall_stub(0x0285),
         "win32:fls:set" => priv_syscall_stub(0x0286),

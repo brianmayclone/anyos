@@ -422,6 +422,45 @@ pub fn wxe_adopt() -> Option<[u32; 3]> {
     (syscall1(SYS_WXE_ADOPT, counts.as_mut_ptr() as u64) == 0).then_some(counts)
 }
 
+/// A request to the registry of Windows programs, see the kernel module
+/// `syscall/windows/hives` for the operations and their answers.
+#[repr(C)]
+pub struct WxeRegistryCall<'a> {
+    op: u32,
+    flags: u32,
+    length: u32,
+    skip: u32,
+    path: u64,
+    data: [u64; 2],
+    out: u64,
+    room: u32,
+    reserved: u32,
+    size: [u32; 2],
+    memory: core::marker::PhantomData<(&'a [u8], &'a mut [u8])>,
+}
+impl<'a> WxeRegistryCall<'a> {
+    pub fn new(op: u32, path: &'a str, data: &'a [u8], skip: usize, out: &'a mut [u8]) -> Self {
+        Self {
+            op,
+            flags: 0,
+            length: path.len() as u32,
+            skip: skip as u32,
+            path: path.as_ptr() as u64,
+            data: [data.as_ptr() as u64, 0],
+            out: out.as_mut_ptr() as u64,
+            room: out.len() as u32,
+            reserved: 0,
+            size: [data.len() as u32, 0],
+            memory: core::marker::PhantomData,
+        }
+    }
+}
+/// Answers with a number, or with an error of Windows.
+pub fn wxe_registry(call: &WxeRegistryCall) -> Result<u32, u32> {
+    let answer = syscall1(SYS_WXE_REGISTRY, call as *const _ as u64);
+    if answer >> 31 == 0 { Ok(answer) } else { Err(answer & !(1 << 31)) }
+}
+
 /// How far the start of the system is with the libraries of Windows programs,
 /// `wxe_adopt` and the automatic Windows services: 0 not begun, 1 busy, 2 finished.
 pub fn wxe_prepared() -> u32 {

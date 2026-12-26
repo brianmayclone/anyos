@@ -1,11 +1,10 @@
 //! Registry entries that Windows itself provides for the .NET runtime: the
 //! directory of all versions, and the COM classes served by mscoree.dll. An
 //! installed runtime only adds the versions it implements below these keys.
-use crate::rootfs::{ensure_dir, path_exists};
+use crate::registry_store as store;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::fs;
 
 const CLASSES: [&str; 9] = [
     "047A9A40-657E-11D3-8D5B-00104B35E7EF",
@@ -33,21 +32,16 @@ pub(crate) fn text(value: &str) -> Vec<u8> {
     record
 }
 
-fn root(drive: &str, view: char) -> String {
-    format!("{drive}/Windows/WXERegistry/80000002{view}/KSOFTWARE/KMicrosoft/K~002ENETFramework")
+fn root(view: char) -> String {
+    format!("80000002{view}/KSOFTWARE/KMicrosoft/K~002ENETFramework")
 }
 
-fn key(drive: &str, view: char, class: &str) -> String {
-    format!("{drive}/Windows/WXERegistry/80000002{view}/KSOFTWARE/KClasses/KCLSID/K~007B{class}~007D/KInprocServer32")
+fn key(view: char, class: &str) -> String {
+    format!("80000002{view}/KSOFTWARE/KClasses/KCLSID/K~007B{class}~007D/KInprocServer32")
 }
 
 pub(crate) fn present(drive: &str) -> bool {
-    VIEWS.iter().all(|(view, _, _)| path_exists(&format!("{}/VInstallRoot", root(drive, *view))) && CLASSES.iter().all(|class| path_exists(&format!("{}/V", key(drive, *view, class)))))
-}
-
-/// Create a key with everything above it.
-pub(crate) fn create(drive: &str, key: &str) -> bool {
-    key.match_indices('/').filter(|(at, _)| *at > drive.len()).all(|(end, _)| ensure_dir(&key[..end])) && ensure_dir(key)
+    VIEWS.iter().all(|(view, _, _)| store::exists(drive, &format!("{}/VInstallRoot", root(*view))) && CLASSES.iter().all(|class| store::exists(drive, &format!("{}/V", key(*view, class)))))
 }
 
 /// Existing entries stay as they are. The default value is written last, so
@@ -55,19 +49,19 @@ pub(crate) fn create(drive: &str, key: &str) -> bool {
 pub(crate) fn seed(drive: &str) -> bool {
     let mut ok = true;
     for (view, library, runtimes) in VIEWS {
-        let framework = root(drive, view);
-        if !path_exists(&format!("{framework}/VInstallRoot")) {
-            ok &= create(drive, &framework)
-                && fs::write_bytes(&format!("{framework}/VInstallRoot"), &text(runtimes)).is_ok();
+        let framework = root(view);
+        if !store::exists(drive, &format!("{framework}/VInstallRoot")) {
+            ok &= store::create(drive, &framework)
+                && store::write(drive, &format!("{framework}/VInstallRoot"), &text(runtimes));
         }
         for class in CLASSES {
-            let key = key(drive, view, class);
-            if path_exists(&format!("{key}/V")) {
+            let key = key(view, class);
+            if store::exists(drive, &format!("{key}/V")) {
                 continue;
             }
-            ok &= create(drive, &key)
-                && fs::write_bytes(&format!("{key}/VThreadingModel"), &text("Both")).is_ok()
-                && fs::write_bytes(&format!("{key}/V"), &text(library)).is_ok();
+            ok &= store::create(drive, &key)
+                && store::write(drive, &format!("{key}/VThreadingModel"), &text("Both"))
+                && store::write(drive, &format!("{key}/V"), &text(library));
         }
     }
     ok

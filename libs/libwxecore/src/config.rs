@@ -2,7 +2,7 @@ use alloc::{string::String, vec::Vec};
 use libconf_schema::{ConfError, ConfItem, default_string, manifest, migration_string, RegistryScope, ServiceSchema};
 
 const DEFAULT_ROOT: &str = "/System/var/wxe";
-const DEFAULT_DRIVE_C: &str = "/System/var/wxe/drive_c";
+pub(crate) const DEFAULT_DRIVE_C: &str = "/System/var/wxe/drive_c";
 const DEFAULT_CACHE: &str = "/System/var/wxe/cache";
 const DEFAULT_DB: &str = "/System/var/wxe/db";
 const DEFAULT_PROFILE: &str = "win10_19041";

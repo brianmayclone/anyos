@@ -185,7 +185,7 @@ static int tx_finish(Handle transaction, int commit) {
     if (!err) {
         if (t->finished) err = KTM_INACTIVE;
         else if (commit && t->create) {
-            if (!CreateDirectoryW(t->key.path, NULL)) {
+            if (!key_mkdir(t->key.path)) {
                 err = GetLastError();
                 if (err == 183 || !err) err = KTM_CONFLICT;
             } else {

@@ -375,6 +375,8 @@ cover planned components.
   describes the `user32.dll`, `gdi32.dll` and `win32u.dll` route plan and the
   staged bridge through `libanyui` to the anyOS compositor.
 - [Waiting and locks](waiting.md)
+- [Registry](registry.md)
+  describes the files of the registry, their memory and their safety.
 - [Debugging](debugging.md)
 - [Where a program spends its time](profiling.md)
   describes tracing, loader diagnostics, missing DLL/export reporting and

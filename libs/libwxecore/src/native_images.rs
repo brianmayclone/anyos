@@ -7,7 +7,7 @@ use crate::rootfs::path_exists;
 #[cfg(not(feature = "host"))]
 use alloc::{format, string::String};
 #[cfg(not(feature = "host"))]
-use anyos_std::fs;
+use crate::registry_store as store;
 
 /// REG_DWORD 1. The generator sets it with an order and clears it at the end.
 #[cfg(not(feature = "host"))]
@@ -31,13 +31,10 @@ pub fn program(config: &WxeConfig) -> String {
 #[cfg(not(feature = "host"))]
 pub fn ordered(config: &WxeConfig) -> Option<u32> {
     let drive = &config.drive_c;
-    let roots = format!("{drive}/Windows/WXERegistry/800000026/KSOFTWARE/KMicrosoft/K~002ENETFramework/Kv2~002E0~002E50727/KNGenService/KRoots");
+    let roots = "800000026/KSOFTWARE/KMicrosoft/K~002ENETFramework/Kv2~002E0~002E50727/KNGenService/KRoots";
     let waiting = path_exists(&format!("{drive}/Windows/Microsoft.NET/Framework64/v4.0.30319/ngen.exe"))
-        && fs::read_to_vec(&format!("{roots}/VWorkPending")).is_ok_and(|value| value == PENDING);
-    waiting.then(|| match fs::readdir_long(&roots, &mut []) {
-        u32::MAX => 0,
-        count => count,
-    })
+        && store::read(drive, &format!("{roots}/VWorkPending")).is_some_and(|value| value == PENDING);
+    waiting.then(|| store::keys(drive, roots).len() as u32)
 }
 
 /// Waits until an installation has placed its last order. The same orders are

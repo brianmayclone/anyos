@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: MIT
+// What the registry keeps, and in which order it lists it.
+//   registry_store.exe write   makes keys that stay
+//   registry_store.exe check   finds them, also after a restart, removes them
+//   registry_store.exe always  changes keys until the computer loses its power
+//   registry_store.exe verify  tells which of these changes are left. They have
+//                              to be the first ones, without a gap.
+#include <stdint.h>
+typedef uintptr_t H;
+typedef uint16_t W;
+#define API __declspec(dllimport)
+API long __stdcall RegOpenKeyExW(H, const W *, unsigned, unsigned, H *);
+API long __stdcall RegCreateKeyExW(H, const W *, unsigned, W *, unsigned, unsigned, void *, H *, unsigned *);
+API long __stdcall RegCloseKey(H);
+API long __stdcall RegFlushKey(H);
+API long __stdcall RegSetValueExW(H, const W *, unsigned, unsigned, const void *, unsigned);
+API long __stdcall RegQueryValueExW(H, const W *, unsigned *, unsigned *, void *, unsigned *);
+API long __stdcall RegDeleteValueW(H, const W *);
+API long __stdcall RegDeleteTreeW(H, const W *);
+API long __stdcall RegRenameKey(H, const W *, const W *);
+API long __stdcall RegEnumKeyExW(H, unsigned, W *, unsigned *, unsigned *, W *, unsigned *, void *);
+API long __stdcall RegEnumValueW(H, unsigned, W *, unsigned *, unsigned *, unsigned *, void *, unsigned *);
+API long __stdcall RegQueryInfoKeyW(H, W *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *,
+                                   unsigned *, unsigned *, unsigned *, void *);
+API H __stdcall CreateFileW(const W *, unsigned, unsigned, void *, unsigned, unsigned, H);
+API int __stdcall MoveFileExW(const W *, const W *, unsigned);
+API W *__stdcall GetCommandLineW(void);
+API H __stdcall GetStdHandle(unsigned);
+API int __stdcall WriteFile(H, const void *, unsigned, unsigned *, void *);
+API __declspec(noreturn) void __stdcall ExitProcess(unsigned);
+
+enum { MANY = 700, LARGE = 300000 };
+static const H USER = 0x80000001u;
+static const W PATH[] = L"Software\\WXEStoreProbe";
+static uint8_t large[LARGE], found[LARGE];
+#define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
+
+static void number(W *out, const W *head, unsigned n) {
+    while (*head) *out++ = *head++;
+    for (unsigned d = 1000; d; d /= 10) *out++ = '0' + n / d % 10;
+    *out = 0;
+}
+static int same(const W *a, const W *b) {
+    while (*a && *a == *b) ++a, ++b;
+    return *a == *b;
+}
+static void fill(void) {
+    for (unsigned i = 0; i < LARGE; ++i) large[i] = (uint8_t)(i * 31 + (i >> 8));
+}
+
+static void write(void) {
+    H key, child;
+    unsigned made, bytes;
+    W name[64], other[64];
+    RegDeleteTreeW(USER, PATH);
+    CHECK(!RegCreateKeyExW(USER, PATH, 0, 0, 0, 0xf003f, 0, &key, &made) && made == 1);
+    // Keys arrive backwards, values too. Keys are listed by name, values as they came.
+    for (unsigned i = MANY; i--;) {
+        number(name, L"Key ", i);
+        CHECK(!RegCreateKeyExW(key, name, 0, 0, 0, 0xf003f, 0, &child, &made) && made == 1 && !RegCloseKey(child));
+        number(name, L"value ", i);
+        CHECK(!RegSetValueExW(key, name, 0, 4, &i, 4));
+    }
+    unsigned seven = 7;
+    CHECK(!RegSetValueExW(key, L"VALUE 0699", 0, 4, &seven, 4)); // keeps its place and its spelling
+    CHECK(!RegSetValueExW(key, L"Large", 0, 3, large, LARGE));
+    CHECK(!RegSetValueExW(key, L"", 0, 1, L"default", 16));
+    // Too small a buffer tells the size.
+    bytes = 100;
+    CHECK(RegQueryValueExW(key, L"large", 0, 0, found, &bytes) == 234 && bytes == LARGE);
+    // Another name keeps everything below, and the old one is free.
+    CHECK(!RegCreateKeyExW(key, L"Old\\Deep\\Deeper", 0, 0, 0, 0xf003f, 0, &child, 0));
+    CHECK(!RegSetValueExW(child, L"x", 0, 1, L"y", 4) && !RegCloseKey(child));
+    CHECK(!RegRenameKey(key, L"Old", L"New") && RegOpenKeyExW(key, L"Old", 0, 1, &child) == 2);
+    CHECK(!RegOpenKeyExW(key, L"new\\DEEP\\deeper", 0, 1, &child) && !RegCloseKey(child));
+    // Whoever still has a deleted key open hears that.
+    CHECK(!RegCreateKeyExW(key, L"Short", 0, 0, 0, 0xf003f, 0, &child, 0) && !RegSetValueExW(child, L"x", 0, 4, &made, 4));
+    CHECK(!RegDeleteTreeW(key, L"Short") && RegSetValueExW(child, L"x", 0, 4, &made, 4) == 1018);
+    bytes = 4;
+    CHECK(RegQueryValueExW(child, L"x", 0, 0, &made, &bytes) == 1018 && RegDeleteValueW(child, L"x") == 1018);
+    CHECK(!RegCloseKey(child));
+    // Removing from the end while listing
+    CHECK(!RegCreateKeyExW(key, L"Gone", 0, 0, 0, 0xf003f, 0, &child, 0));
+    for (unsigned i = 0; i < 300; ++i) {
+        number(name, L"g", i);
+        CHECK(!RegSetValueExW(child, name, 0, 4, &i, 4));
+    }
+    for (unsigned i = 300; i--;) {
+        unsigned units = 64;
+        number(other, L"g", i);
+        CHECK(!RegEnumValueW(child, i, name, &units, 0, 0, 0, 0) && same(name, other) && !RegDeleteValueW(child, name));
+    }
+    unsigned units = 64;
+    CHECK(RegEnumValueW(child, 0, name, &units, 0, 0, 0, 0) == 259 && !RegCloseKey(child));
+    CHECK(!RegFlushKey(key) && !RegCloseKey(key));
+}
+
+static void check(void) {
+    H key, child;
+    unsigned keys, values, units, bytes, type, data;
+    W name[64], other[64];
+    CHECK(!RegOpenKeyExW(USER, PATH, 0, 0xf003f, &key));
+    CHECK(!RegQueryInfoKeyW(key, 0, 0, 0, &keys, 0, 0, &values, 0, 0, 0, 0) && keys == MANY + 2 && values == MANY + 2);
+    for (unsigned i = 0; i < keys; ++i) {
+        units = 64;
+        CHECK(!RegEnumKeyExW(key, i, name, &units, 0, 0, 0, 0));
+        if (i) number(other, L"Key ", i - 1);
+        CHECK(same(name, !i ? L"Gone" : i == keys - 1 ? L"New" : other));
+    }
+    units = 64;
+    CHECK(RegEnumKeyExW(key, keys, name, &units, 0, 0, 0, 0) == 259);
+    for (unsigned i = 0; i < MANY; ++i) {
+        units = 64;
+        bytes = 4;
+        number(other, L"value ", MANY - 1 - i);
+        CHECK(!RegEnumValueW(key, i, name, &units, 0, &type, &data, &bytes) && same(name, other));
+        CHECK(type == 4 && bytes == 4 && data == (i ? MANY - 1 - i : 7));
+    }
+    bytes = LARGE;
+    CHECK(!RegQueryValueExW(key, L"LARGE", 0, &type, found, &bytes) && type == 3 && bytes == LARGE);
+    for (unsigned i = 0; i < LARGE; ++i) CHECK(found[i] == large[i]);
+    CHECK(!RegOpenKeyExW(key, L"New\\Deep\\Deeper", 0, 1, &child));
+    bytes = 4;
+    CHECK(!RegQueryValueExW(child, L"X", 0, &type, &data, &bytes) && data == 'y' && !RegCloseKey(child));
+    CHECK(!RegCloseKey(key) && !RegDeleteTreeW(USER, PATH) && RegOpenKeyExW(USER, PATH, 0, 1, &key) == 2);
+    // Nobody gets to the files themselves, or moves their folder.
+    static const W *const files[] = {L"Z:\\System\\var\\wxe\\registry\\machine", L"C:\\..\\registry\\machine"};
+    for (unsigned i = 0; i < 2; ++i) CHECK(CreateFileW(files[i], 0x80000000u, 7, 0, 3, 0, 0) == (H)-1);
+    CHECK(!MoveFileExW(L"Z:\\System\\var\\wxe\\registry", L"Z:\\System\\var\\wxe\\moved", 0));
+}
+
+static void tell(const char *head, unsigned n) {
+    char line[64], *p = line;
+    while (*head) *p++ = *head++;
+    for (unsigned d = 100000; d; d /= 10) *p++ = (char)('0' + n / d % 10);
+    *p++ = '\n';
+    WriteFile(GetStdHandle((unsigned)-11), line, (unsigned)(p - line), &n, 0);
+}
+static const W POWER[] = L"Software\\WXEPowerProbe";
+// Step i makes key i, then writes i to one value and to another one.
+static void always(void) {
+    H key, child;
+    W name[64];
+    RegDeleteTreeW(USER, POWER);
+    CHECK(!RegCreateKeyExW(USER, POWER, 0, 0, 0, 0xf003f, 0, &key, 0));
+    for (unsigned i = 0; i < 10000; ++i) {
+        number(name, L"Step ", i);
+        CHECK(!RegCreateKeyExW(key, name, 0, 0, 0, 0xf003f, 0, &child, 0));
+        CHECK(!RegSetValueExW(child, L"Data", 0, 3, large + i, 100 + i % 5000) && !RegCloseKey(child));
+        CHECK(!RegSetValueExW(key, L"First", 0, 4, &i, 4) && !RegSetValueExW(key, L"Second", 0, 4, &i, 4));
+        if (i % 50) continue;
+        CHECK(!RegFlushKey(key));
+        tell("on the disk: ", i);
+    }
+}
+static void verify(void) {
+    H key, child;
+    W name[64], other[64];
+    unsigned keys, first = ~0u, second = ~0u, bytes = 4, units, type;
+    CHECK(!RegOpenKeyExW(USER, POWER, 0, 0xf003f, &key));
+    CHECK(!RegQueryInfoKeyW(key, 0, 0, 0, &keys, 0, 0, 0, 0, 0, 0, 0) && keys);
+    CHECK(!RegQueryValueExW(key, L"First", 0, 0, &first, &bytes));
+    CHECK(!RegQueryValueExW(key, L"Second", 0, 0, &second, &bytes));
+    CHECK((first == second || first == second + 1) && (keys == first + 1 || (keys == first + 2 && first == second)));
+    for (unsigned i = 0; i < keys; ++i) {
+        units = 64;
+        number(other, L"Step ", i);
+        CHECK(!RegEnumKeyExW(key, i, name, &units, 0, 0, 0, 0) && same(name, other));
+        CHECK(!RegOpenKeyExW(key, name, 0, 1, &child));
+        bytes = LARGE;
+        long err = RegQueryValueExW(child, L"Data", 0, &type, found, &bytes);
+        if (err == 2 && i == first + 1) continue; // the key came, its value did not
+        CHECK(!err && type == 3 && bytes == 100 + i % 5000);
+        for (unsigned j = 0; j < bytes; ++j) CHECK(found[j] == large[i + j]);
+        CHECK(!RegCloseKey(child));
+    }
+    tell("left: ", first);
+    unsigned done = 1;
+    CHECK(!RegSetValueExW(key, L"After", 0, 4, &done, 4) && !RegFlushKey(key) && !RegCloseKey(key));
+}
+
+void __stdcall entry(void) {
+    const W *command = GetCommandLineW();
+    while (*command) ++command;
+    fill();
+    if (command[-1] == 'e') write(); // write
+    else if (command[-1] == 's') always();
+    else if (command[-1] == 'y') verify();
+    else check();
+    ExitProcess(0);
+}

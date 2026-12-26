@@ -1,10 +1,9 @@
 //! Seed a complete demand-start service in the shared SCM view. This runs
 //! offline during installation too. No PE is executed and existing service
 //! configuration (including disabling it) belongs to the administrator.
-use crate::rootfs::{ensure_dir, path_exists};
+use crate::registry_store as store;
 use alloc::format;
 use alloc::vec::Vec;
-use anyos_std::{fs, process};
 
 fn string(kind: u32, text: &str) -> Vec<u8> {
     let mut record = kind.to_le_bytes().to_vec();
@@ -20,65 +19,37 @@ fn number(value: u32) -> Vec<u8> {
     record
 }
 
-const PATH: &str = "Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KServices";
+pub(crate) const PATH: &str = "800000026/KSYSTEM/KCurrentControlSet/KServices";
+
+const LAST: &str = "Kmsiserver/VStart";
 
 pub(crate) fn present(drive: &str) -> bool {
-    path_exists(&format!("{drive}/{PATH}/Kmsiserver"))
+    store::exists(drive, &format!("{PATH}/{LAST}"))
 }
 
 /// True if the machine hive has a service that starts with the system.
 /// services.exe reads the complete configuration. This only avoids a PE
 /// launch during boot on systems without such a service.
 pub(crate) fn automatic(drive: &str) -> bool {
-    let root = format!("{drive}/{PATH}");
-    fs::read_dir(&root).is_ok_and(|mut entries| {
-        entries.any(|entry| {
-            fs::read_to_vec(&format!("{root}/{}/VStart", entry.name))
-                .is_ok_and(|bytes| bytes == number(2))
-        })
-    })
+    let start = |key: &str| store::read(drive, &format!("{PATH}/{key}/VStart"));
+    store::keys(drive, PATH).iter().any(|key| start(key).is_some_and(|record| record == number(2)))
 }
 
+/// The start type is written last, so an interrupted run is completed by the
+/// next one.
 pub(crate) fn seed(drive: &str) -> bool {
-    // registry.c uses the HKLM 64-bit view and K/V components
-    // for the service database, including requests from PE32.
-    let mut dir = format!("{drive}");
-    for part in PATH.split('/') {
-        dir.push('/');
-        dir.push_str(part);
-        if !ensure_dir(&dir) {
-            return false;
-        }
-    }
-    let key = format!("{dir}/Kmsiserver");
-    if path_exists(&key) {
-        return true;
-    }
-    // A previous interrupted setup may have left an incomplete staging
-    // directory. Never reuse its contents, even if a process ID repeats.
-    let Some(stage) = (0..32)
-        .map(|n| format!("{dir}/.msi-{}-{n}", process::getpid()))
-        .find(|path| fs::mkdir(path) == 0)
-    else {
-        return false;
-    };
+    // registry.c uses the HKLM 64-bit view for the service database, including
+    // requests from PE32.
     let values = [
         ("VImagePath", string(2, r"C:\Windows\System32\wxeinst.exe")),
         ("VDisplayName", string(1, "Windows Installer")),
         ("VObjectName", string(1, "LocalSystem")),
-        ("VStart", number(3)),
         ("VErrorControl", number(1)),
         ("VType", number(16)),
+        ("VStart", number(3)),
     ];
-    let complete = values.iter().all(|(name, bytes)| {
-        fs::write_bytes(&format!("{stage}/{name}"), bytes).is_ok()
-    });
-    if complete && !path_exists(&key) && fs::rename(&stage, &key) == 0 {
-        return true;
-    }
-    for (name, _) in values {
-        fs::unlink(&format!("{stage}/{name}"));
-    }
-    fs::unlink(&stage);
-    path_exists(&key)
+    let key = format!("{PATH}/Kmsiserver");
+    present(drive)
+        || store::create(drive, &key)
+            && values.iter().all(|(name, record)| store::write(drive, &format!("{key}/{name}"), record))
 }

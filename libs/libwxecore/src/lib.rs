@@ -32,6 +32,8 @@ mod directx_registry;
 #[cfg(not(feature = "host"))]
 mod environment;
 #[cfg(not(feature = "host"))]
+mod registry_store;
+#[cfg(not(feature = "host"))]
 mod typelib_registry;
 #[cfg(not(feature = "host"))]
 mod time_zones;

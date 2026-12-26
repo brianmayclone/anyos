@@ -35,6 +35,7 @@ static unsigned key_status(long err) {
     case UNSUPPORTED: return NT_UNSUPPORTED;
     case 8: return NT_NO_MEMORY;
     case 259: return NT_NO_MORE;
+    case 1018: return 0xc000017c; // STATUS_KEY_DELETED
     case 1021: return 0xc0000181;
     default: return 0xc0070000u | (unsigned)err; // NTSTATUS_FROM_WIN32
     }

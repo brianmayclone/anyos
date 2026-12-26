@@ -1,12 +1,10 @@
 //! The environment variables that the registry keeps for the machine and the
 //! user. The launcher hands them to the first Windows process, as Explorer
 //! does; the children of that process inherit them.
-use crate::clr_registry::create;
-use crate::rootfs::path_exists;
+use crate::registry_store as store;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::fs;
 
 /// The same directories that the kernel uses without a registry.
 const PATH: &str = r"%SystemRoot%\System32;%SystemRoot%;C:\Program Files\Sysinternals;C:\Program Files\Microsoft\Edit";
@@ -14,13 +12,11 @@ const PATH: &str = r"%SystemRoot%\System32;%SystemRoot%;C:\Program Files\Sysinte
 const MAX_VALUE: usize = 4095;
 const MAX_NAME: usize = 56;
 
-fn machine(drive: &str) -> String {
-    format!("{drive}/Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KControl/KSession~0020Manager/KEnvironment")
-}
+const MACHINE_KEY: &str = "800000026/KSYSTEM/KCurrentControlSet/KControl/KSession~0020Manager/KEnvironment";
 
-fn user(drive: &str) -> String {
+fn user() -> String {
     let uid = anyos_std::process::getuid() as u32;
-    format!("{drive}/Windows/WXERegistry/80000001-{uid:08X}/KEnvironment")
+    format!("80000001-{uid:08X}/KEnvironment")
 }
 
 /// What Windows keeps for the machine: name, whether references in the value
@@ -47,27 +43,26 @@ fn given_by_kernel(name: &str, value: &str) -> bool {
 }
 
 fn seed_key(drive: &str, key: &str, values: &[(&str, bool, &str)]) -> bool {
-    let missing = |name: &str| !path_exists(&format!("{key}/V{name}"));
+    let missing = |name: &str| !store::exists(drive, &format!("{key}/V{name}"));
     if !values.iter().any(|v| missing(v.0)) {
         return true;
     }
-    create(drive, key) && values.iter().filter(|v| missing(v.0)).all(|(name, expandable, value)| {
+    store::create(drive, key) && values.iter().filter(|v| missing(v.0)).all(|(name, expandable, value)| {
         let mut record = (1 + *expandable as u32).to_le_bytes().to_vec();
         record.extend(value.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
-        fs::write_bytes(&format!("{key}/V{name}"), &record).is_ok()
+        store::write(drive, &format!("{key}/V{name}"), &record)
     })
 }
 
 pub(crate) fn present(drive: &str) -> bool {
-    let key = machine(drive);
-    MACHINE.iter().all(|v| path_exists(&format!("{key}/V{}", v.0)))
+    MACHINE.iter().all(|v| store::exists(drive, &format!("{MACHINE_KEY}/V{}", v.0)))
 }
 
 pub(crate) fn seed(drive: &str) -> bool {
-    seed_key(drive, &machine(drive), &MACHINE)
+    seed_key(drive, MACHINE_KEY, &MACHINE)
 }
 
-/// A registry file name without its mark, see component() in registry.c.
+/// The name of a value without its mark, see component() in registry.c.
 fn name(file: &str) -> Option<String> {
     let mut parts = file.strip_prefix('V')?.split('~');
     let mut out = String::from(parts.next()?);
@@ -137,12 +132,12 @@ fn merge(all: &mut Vec<(String, String)>, mut values: Vec<(String, bool, String)
     }
 }
 
-fn read(key: &str) -> Vec<(String, bool, String)> {
-    let Ok(entries) = fs::read_dir(key) else { return Vec::new() };
-    entries
-        .filter_map(|e| {
-            let name = name(&e.name)?;
-            let (expandable, value) = text(&fs::read_to_vec(&format!("{key}/{}", e.name)).ok()?)?;
+fn read(drive: &str, key: &str) -> Vec<(String, bool, String)> {
+    store::values(drive, key)
+        .iter()
+        .filter_map(|entry| {
+            let name = name(entry)?;
+            let (expandable, value) = text(&store::read(drive, &format!("{key}/{entry}"))?)?;
             (!given_by_kernel(&name, &value)).then_some((name, expandable, value))
         })
         .collect()
@@ -151,10 +146,10 @@ fn read(key: &str) -> Vec<(String, bool, String)> {
 /// Hand the variables over, see `default_environment_entries` in the kernel.
 /// What the command line sets has priority.
 pub(crate) fn publish(drive: &str) {
-    seed_key(drive, &user(drive), &USER);
+    seed_key(drive, &user(), &USER);
     let mut all = Vec::new();
-    merge(&mut all, read(&machine(drive)));
-    merge(&mut all, read(&user(drive)));
+    merge(&mut all, read(drive, MACHINE_KEY));
+    merge(&mut all, read(drive, &user()));
     let mut set = alloc::vec![0; 8192];
     let len = (anyos_std::env::list(&mut set) as usize).min(set.len());
     let given = |name: &str| {

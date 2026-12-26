@@ -52,6 +52,7 @@ u32 WIN(RtlNtStatusToDosError, 4) RtlNtStatusToDosError(u32 status) {
     case 0xc0000135: return 126;
     case 0xc0000139: return 127;
     case 0xc000014b: return 109;
+    case 0xc000017c: return 1018;
     case 0xc0000181: return 1021;
     case 0xc0000225: return 1168;
     case 0xc0000604: return 1655;

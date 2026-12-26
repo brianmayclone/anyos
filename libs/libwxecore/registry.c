@@ -287,6 +287,44 @@ _Static_assert(sizeof(disk_root) == sizeof(ram_root), "registry root lengths");
 enum { ROOT_UNITS = sizeof(disk_root) / sizeof(Unit) - 1, VOLATILE = 2 };
 
 #include "registry_app.h"
+
+// WIN32_FIND_DATAW has no pointer-sized fields.
+struct FindData {
+    unsigned attributes, created[2], accessed[2], written[2], high, low, reserved[2];
+    Unit name[260], alternate[14];
+};
+_Static_assert(sizeof(FindData) == 592, "WIN32_FIND_DATAW");
+static int app_next(Handle search, FindData *data) {
+    app_lock();
+    unsigned i = (unsigned)(search - APP_FIND);
+    App *a = apps + app_finds[i].app;
+    int found = 0;
+    if (a->store) {
+        if (!a->held++) WaitForSingleObject(a->mutex, ~0u);
+        const AppNode *node = app_at(a, app_finds[i].node);
+        if (app_finds[i].next < node->count) {
+            const AppEntry *e = (AppEntry *)app_at(a, node->entries) + app_finds[i].next++;
+            const uint8_t *name = app_at(a, e->name);
+            const unsigned *written = node->written;
+            unsigned n = 0;
+            int directory = *name == 'K' || *name == 'T';
+            if (directory) written = ((AppNode *)app_at(a, e->ref))->written;
+            data->attributes = directory ? 16 : 0x80;
+            copy(data->written, written, sizeof data->written);
+            data->high = 0;
+            data->low = directory ? 0 : e->size;
+            for (; name[n] && n < 259; ++n) data->name[n] = name[n];
+            data->name[n] = 0;
+            found = 1;
+        }
+        if (!--a->held) ReleaseMutex(a->mutex);
+    }
+    app_unlock();
+    if (!found) SetLastError(18); // ERROR_NO_MORE_FILES
+    return found;
+}
+
+#include "registry_store.h"
 #include "registry_hardware.h"
 
 // Keys of the system itself. Key.system is the index here plus one, or a key
@@ -895,42 +933,6 @@ static int resolve(Handle h, Key *key, unsigned need) {
 
 #include "registry_notify.h"
 
-// WIN32_FIND_DATAW has no pointer-sized fields.
-struct FindData {
-    unsigned attributes, created[2], accessed[2], written[2], high, low, reserved[2];
-    Unit name[260], alternate[14];
-};
-_Static_assert(sizeof(FindData) == 592, "WIN32_FIND_DATAW");
-static int app_next(Handle search, FindData *data) {
-    app_lock();
-    unsigned i = (unsigned)(search - APP_FIND);
-    App *a = apps + app_finds[i].app;
-    int found = 0;
-    if (a->store) {
-        if (!a->held++) WaitForSingleObject(a->mutex, ~0u);
-        const AppNode *node = app_at(a, app_finds[i].node);
-        if (app_finds[i].next < node->count) {
-            const AppEntry *e = (AppEntry *)app_at(a, node->entries) + app_finds[i].next++;
-            const uint8_t *name = app_at(a, e->name);
-            const unsigned *written = node->written;
-            unsigned n = 0;
-            int directory = *name == 'K' || *name == 'T';
-            if (directory) written = ((AppNode *)app_at(a, e->ref))->written;
-            data->attributes = directory ? 16 : 0x80;
-            copy(data->written, written, sizeof data->written);
-            data->high = 0;
-            data->low = directory ? 0 : e->size;
-            for (; name[n] && n < 259; ++n) data->name[n] = name[n];
-            data->name[n] = 0;
-            found = 1;
-        }
-        if (!--a->held) ReleaseMutex(a->mutex);
-    }
-    app_unlock();
-    if (!found) SetLastError(18); // ERROR_NO_MORE_FILES
-    return found;
-}
-
 typedef struct {
     unsigned subkeys, longest_key, values, longest_value, largest_size;
     unsigned written[2]; // when the youngest value was written
@@ -1066,9 +1068,9 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick, int
 
 // Start a pass over the stored or the volatile half of a key. *search stays
 // invalid without an error if there is nothing to list.
-static int begin_scan(const Key *key, int shadow, FindData *data, Handle *search) {
+static int begin_scan(const Key *key, int shadow, int kinds, FindData *data, Handle *search) {
     *search = (Handle)-1;
-    Unit pattern[MAX_PATH_UNITS + 2];
+    Unit pattern[MAX_PATH_UNITS];
     unsigned n = 0;
     while (key->path[n]) {
         pattern[n] = key->path[n];
@@ -1080,13 +1082,7 @@ static int begin_scan(const Key *key, int shadow, FindData *data, Handle *search
         if (!is_directory(pattern))
             return 0;
     }
-    if (in_app(pattern)) *search = app_first(pattern, data);
-    else {
-        pattern[n++] = '\\';
-        pattern[n++] = '*';
-        pattern[n] = 0;
-        *search = FindFirstFileW(pattern, data);
-    }
+    *search = key_find_first(pattern, data, kinds);
     if (*search == (Handle)-1) {
         unsigned err = GetLastError();
         // A predefined hive exists before the first write materializes
@@ -1096,7 +1092,7 @@ static int begin_scan(const Key *key, int shadow, FindData *data, Handle *search
             unsigned i = ROOT_UNITS + 1;
             while (key->path[i] && key->path[i] != '\\')
                 ++i;
-            if (!key->path[i] && GetFileAttributesW(key->path) == ~0u) {
+            if (!key->path[i] && key_attributes(key->path) == ~0u) {
                 unsigned missing = GetLastError();
                 if (missing == MISSING || missing == PATH_NOT_FOUND)
                     return 0;
@@ -1111,7 +1107,9 @@ static int begin_scan(const Key *key, int shadow, FindData *data, Handle *search
 static int scan(const Key *key, Inventory *inv, Selection *pick, int shadow) {
     FindData data;
     Handle search;
-    int err = begin_scan(key, shadow, &data, &search);
+    // Others count what they pass, see remove_contents().
+    int kinds = !inv->visit ? LIST_KEYS | LIST_VALUES : pick->directory ? LIST_KEYS : LIST_VALUES;
+    int err = begin_scan(key, shadow, kinds, &data, &search);
     if (err || search == (Handle)-1)
         return err;
     for (;;) {
@@ -1232,6 +1230,39 @@ static int get_string(Unit *text, unsigned kind, unsigned size, int expand, void
     return 0;
 }
 
+// No path to a value of an open key: somebody has deleted the key since.
+static int value_error(void) {
+    int err = (int)GetLastError();
+    return err == 3 ? 1018 : err ? err : DENIED; // ERROR_KEY_DELETED
+}
+
+// Type, size and data come with one access each time, so they belong together.
+static int query_stored(const Unit *path, unsigned *type, void *data, unsigned *bytes) {
+    struct { unsigned kind; uint8_t data[508]; } head;
+    unsigned size, cap = data ? *bytes : 0, room = sizeof head;
+    uint8_t *whole = NULL, *record = (uint8_t *)&head;
+    for (;;) {
+        if (!key_get(path, 0, record, room, &size)) {
+            int err = value_error();
+            if (whole) HeapFree(GetProcessHeap(), 0, whole);
+            return err;
+        }
+        // A long value that somebody wants is read again as a whole.
+        if (size <= room || size > LIMIT + 4 || !data || size - 4 > cap) break;
+        if (whole) HeapFree(GetProcessHeap(), 0, whole);
+        if (!(whole = record = HeapAlloc(GetProcessHeap(), 0, room = size))) return 8;
+    }
+    int err = size < 4 || size > LIMIT + 4 ? CORRUPT : 0;
+    if (!err) {
+        if (type) copy(type, record, 4);
+        if (bytes) *bytes = size - 4;
+        if (data && cap < size - 4) err = MORE;
+        else if (data) copy(data, record + 4, size - 4);
+    }
+    if (whole) HeapFree(GetProcessHeap(), 0, whole);
+    return err;
+}
+
 static int query_key(const Key *from, const Unit *name, unsigned *type, void *data, unsigned *bytes) {
     Key key;
     int err = 0;
@@ -1271,24 +1302,7 @@ static int query_key(const Key *from, const Unit *name, unsigned *type, void *da
         return err;
     if (key.system)
         return system_value(key.system, name ? name : L"", type, data, bytes);
-    if (in_app(key.path)) {
-        // One access, so that type, size and data belong together.
-        const Unit *rest;
-        App *a = app_enter(key.path, &rest);
-        if (!a) return PATH_NOT_FOUND;
-        AppPlace p = app_walk(a, rest);
-        const AppEntry *e = app_entry(a, &p);
-        if (!e) err = (int)app_missing(&p);
-        else {
-            unsigned n = e->size - 4, cap = data ? *bytes : 0;
-            if (type) *type = *(uint32_t *)app_at(a, e->ref);
-            if (bytes) *bytes = n;
-            if (data && cap < n) err = MORE;
-            else if (data) copy(data, (uint8_t *)app_at(a, e->ref) + 4, n);
-        }
-        app_leave(a);
-        return err;
-    }
+    if (stored(key.path)) return query_stored(key.path, type, data, bytes);
     Handle file = CreateFileW(key.path, 0x80000000u, 7, NULL, 3, 0, 0);
     if (file == (Handle)-1)
         return (long)GetLastError();
@@ -1367,7 +1381,7 @@ static int advance(Cursor *c, const Key *key, Selection *pick) {
     for (;;) {
         int err = 0, more = 1;
         if (c->search == (Handle)-1) {
-            err = begin_scan(key, c->shadow, &data, &c->search);
+            err = begin_scan(key, c->shadow, c->directory ? LIST_KEYS : LIST_VALUES, &data, &c->search);
             more = c->search != (Handle)-1;
         } else if (!key_find_next(c->search, &data)) {
             unsigned last = GetLastError();
@@ -1455,16 +1469,14 @@ static int select_name(Handle h, Selection *pick, Key *key) {
     return err ? err : pick->found ? 0 : 259; // ERROR_NO_MORE_ITEMS
 }
 
-// Create a file in the staging folder that belongs to this call alone. Volatile
-// hives lie apart from each other in memory, so a value for one starts there.
-static int staging_file(const Key *temporary, Unit *temp, Handle *file) {
+// Create a file for a value of a volatile key that belongs to this call alone.
+// These hives lie apart from each other in memory, so it starts in its own.
+static int staging_file(const Key *key, Unit *temp, Handle *file) {
     Unit folder[ROOT_UNITS + 24];
-    if (temporary) {
-        unsigned n = 0;
-        for (; n < ROOT_UNITS + 23 && temporary->path[n] && (n <= ROOT_UNITS || temporary->path[n] != '\\'); ++n)
-            folder[n] = temporary->path[n];
-        folder[n] = 0;
-    }
+    unsigned n = 0;
+    for (; n < ROOT_UNITS + 23 && key->path[n] && (n <= ROOT_UNITS || key->path[n] != '\\'); ++n)
+        folder[n] = key->path[n];
+    folder[n] = 0;
     // A nonzero unique value asks only for the path. Create the file
     // exclusively and keep this handle until the full value is written.
     // Never open, truncate or delete a name that belonged to another writer.
@@ -1473,7 +1485,7 @@ static int staging_file(const Key *temporary, Unit *temp, Handle *file) {
     for (unsigned attempt = 0; attempt < 256; ++attempt) {
         unsigned id = (salt + __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED)) & 0xffff;
         if (!id) continue;
-        if (!GetTempFileNameW(temporary ? folder : L"C:\\Windows\\Temp", L"REG", id, temp))
+        if (!GetTempFileNameW(folder, L"REG", id, temp))
             return (int)GetLastError();
         *file = CreateFileW(temp, 0x40000000u, 0, NULL, 1, 0, 0);
         if (*file != (Handle)-1) return 0;
@@ -1491,38 +1503,7 @@ static int staging_file(const Key *temporary, Unit *temp, Handle *file) {
 static int app_save(const Unit *path);
 static int flush_key(const Key *key) {
     if (in_app(key->path)) return app_save(key->path);
-    if (key->temporary) return 0;
-    int err;
-    Unit temp[260];
-    Handle file;
-    if ((err = staging_file(NULL, temp, &file))) return err;
-    unsigned char byte = 0;
-    unsigned wrote = 0;
-    if (!WriteFile(file, &byte, 1, &wrote, NULL) || !FlushFileBuffers(file)) err = 29;
-    if (!CloseHandle(file)) err = 29;
-    DeleteFileW(temp);
-    return err;
-}
-
-// Most values replace one of the same type and size. Such a value lies in one
-// sector, so it can change in place: a reader sees the old data or the new
-// data, and so does the next start after a power failure. A new file under the
-// old name would have to reach the disk before the old one may go.
-static int overwrite_value(const Unit *path, unsigned kind, const void *data, unsigned n) {
-    unsigned char record[512];
-    struct { uintptr_t internal[2]; unsigned at, high; Handle event; } start = {0};
-    unsigned got = 0;
-    if (n > sizeof record - 4) return 0;
-    Handle file = CreateFileW(path, 0xc0000000u, 7, NULL, 3, 0, 0);
-    if (file == (Handle)-1) return 0;
-    uint64_t length;
-    int done = GetFileSizeEx(file, &length) && length == 4 + n &&
-               ReadFile(file, record, 4 + n, &got, NULL) && got == 4 + n && !__builtin_memcmp(record, &kind, 4);
-    if (done && n && __builtin_memcmp(record + 4, data, n)) {
-        copy(record + 4, data, n);
-        done = WriteFile(file, record, 4 + n, &got, &start) && got == 4 + n;
-    }
-    return CloseHandle(file) && done;
+    return key->temporary || store_flush() ? 0 : (int)GetLastError();
 }
 
 static int set_key(const Key *to, const Unit *name, unsigned kind, const void *data, unsigned n) {
@@ -1536,21 +1517,17 @@ static int set_key(const Key *to, const Unit *name, unsigned kind, const void *d
     unsigned marker = 0;
     while (to->path[marker]) ++marker;
     ++marker; // the V behind the separator
-    if (in_app(key.path)) {
+    if (stored(key.path)) {
         spell(key.path + marker + 1, name ? name : L"");
-        int put = app_put(key.path, &kind, 4, data, n);
+        int put = key_put(key.path, &kind, 4, data, n, 0);
         unspell(key.path + marker + 1);
-        if (!put) return (int)GetLastError();
-        changed(key.path, 4);
-        return 0;
-    }
-    if (!key.temporary && overwrite_value(key.path, kind, data, n)) {
+        if (!put) return value_error();
         changed(key.path, 4);
         return 0;
     }
     Unit temp[260];
     Handle file;
-    if ((err = staging_file(key.temporary ? &key : NULL, temp, &file))) return err;
+    if ((err = staging_file(&key, temp, &file))) return err;
     // Keep the type and small payload in a single write. Larger values
     // stream from the caller without allocating an additional copy.
     unsigned char record[512];
@@ -1565,12 +1542,10 @@ static int set_key(const Key *to, const Unit *name, unsigned kind, const void *d
         err = 29;
     }
     if (!CloseHandle(file)) err = 29;
-    if (!key.temporary) spell(key.path + marker + 1, name ? name : L"");
     if (!err && !MoveFileExW(temp, key.path, 1)) {
         unsigned reason = GetLastError();
         err = reason ? (int)reason : DENIED;
     }
-    unspell(key.path + marker + 1);
     if (err)
         DeleteFileW(temp);
     else
@@ -1706,7 +1681,7 @@ static int delete_value(const Key *from, const Unit *name) {
     int err = value_path(&key, name, ACCESS_SET);
     if (err)
         return err;
-    if (!key_unlink(key.path)) return GetLastError();
+    if (!key_unlink(key.path)) return value_error();
     changed(key.path, 4);
     return 0;
 }

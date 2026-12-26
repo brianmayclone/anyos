@@ -4058,6 +4058,7 @@ kernel32.dll!WxeWaitWord=win32:word:wait
 kernel32.dll!WxeWakeWord=win32:word:wake
 kernel32.dll!WxeTell=win32:thread:tell
 kernel32.dll!WxeRegistryWatch=win32:registry:watch
+kernel32.dll!WxeRegistryStore=win32:registry:store
 kernelbase.dll!WaitForSingleObject=forward:wxegdi.dll!WaitForSingleObject
 kernelbase.dll!WaitForSingleObjectEx=forward:wxegdi.dll!WaitForSingleObjectEx
 kernelbase.dll!CreateIoCompletionPort=forward:wxegdi.dll!CreateIoCompletionPort
@@ -6785,17 +6786,6 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
         join(&config.drive_c, "Windows/SysWOW64/WindowsPowerShell/v1.0"),
         join(&config.drive_c, "Windows/System32/drivers"),
         join(&config.drive_c, "Windows/System32/drivers/etc"),
-        join(&config.drive_c, "Windows/WXERegistry"),
-        join(&config.drive_c, "Windows/WXERegistry/800000026"),
-        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM"),
-        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet"),
-        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KServices"),
-        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KServices/KTcpip"),
-        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KServices/KTcpip/KParameters"),
-        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KServices/KTcpip6"),
-        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KServices/KTcpip6/KParameters"),
-        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KServices/KDnscache"),
-        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KServices/KDnscache/KParameters"),
         join(&config.drive_c, "Program Files"),
         join(&config.drive_c, "Program Files/Common Files"),
         join(&config.drive_c, "Program Files (x86)"),
@@ -6804,6 +6794,11 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
         if !ensure_dir(&dir) {
             ok = false;
         }
+    }
+
+    // Programs open these keys of the network without creating them.
+    for service in ["KTcpip", "KTcpip6", "KDnscache"] {
+        ok &= crate::registry_store::create(&config.drive_c, &alloc::format!("{}/{service}/KParameters", crate::msi::service::PATH));
     }
 
     for dir in PROFILE_FOLDERS {

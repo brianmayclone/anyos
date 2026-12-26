@@ -22,9 +22,10 @@ static void move_bytes(void *to, const void *from, size_t n) {
 
 // A new value needs no temporary file: nobody can hold an earlier version.
 static int create_value(const Unit *path, const void *record, unsigned bytes, unsigned mode) {
-    if (in_app(path)) {
-        if (mode == 1 && key_attributes(path) != ~0u) return 80;
-        return app_put(path, record, bytes, NULL, 0) ? 0 : (int)GetLastError();
+    if (stored(path)) {
+        if (key_put(path, record, bytes, NULL, 0, mode == 1)) return 0;
+        unsigned error = GetLastError();
+        return error == EXISTS ? 80 : error ? (int)error : DENIED;
     }
     Handle f = CreateFileW(path, 0x40000000u, 0, NULL, mode, 0, 0);
     if (f == (Handle)-1) {
@@ -38,15 +39,19 @@ static int create_value(const Unit *path, const void *record, unsigned bytes, un
 }
 
 static int read_all(const Unit *path, unsigned limit, uint8_t **out, unsigned *bytes) {
-    if (in_app(path)) {
+    if (stored(path)) {
         *out = NULL;
         for (unsigned room = 0;;) {
-            if (!app_get(path, 0, *out, room, bytes)) {
+            if (!key_get(path, 0, *out, room, bytes)) {
                 int err = (int)GetLastError();
                 if (*out) HeapFree(GetProcessHeap(), 0, *out);
                 return err;
             }
             if (*out && *bytes <= room) return 0;
+            if (*bytes > limit) {
+                if (*out) HeapFree(GetProcessHeap(), 0, *out);
+                return CORRUPT;
+            }
             if (*out) HeapFree(GetProcessHeap(), 0, *out);
             room = *bytes;
             if (!(*out = HeapAlloc(GetProcessHeap(), 0, room + 1))) return 8;

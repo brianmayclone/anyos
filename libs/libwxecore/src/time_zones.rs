@@ -1,10 +1,9 @@
 //! The time zones that Windows itself lists in the registry. Programs look up
 //! the current zone there and offer the others for appointments.
-use crate::rootfs::{ensure_dir, path_exists};
+use crate::registry_store as store;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::fs;
 
 /// Month, week (5 is the last one) and hour of a change on a Sunday, first
 /// back to standard time, then to daylight time.
@@ -85,12 +84,12 @@ const VERSION: &str = "KSOFTWARE/KMicrosoft/KWindows~0020NT/KCurrentVersion";
 
 /// Both registry views share the list, see registry.c. It lives in the
 /// 64-bit one, the other only has the keys above it.
-fn version(drive: &str, view: char) -> String {
-    format!("{drive}/Windows/WXERegistry/80000002{view}/{VERSION}")
+fn version(view: char) -> String {
+    format!("80000002{view}/{VERSION}")
 }
 
-fn list(drive: &str) -> String {
-    format!("{}/KTime~0020Zones", version(drive, '6'))
+fn list() -> String {
+    format!("{}/KTime~0020Zones", version('6'))
 }
 
 fn text(value: &str) -> Vec<u8> {
@@ -124,7 +123,7 @@ fn names(name: &str, bias: i32, places: &str) -> (String, String, String) {
     (format!("{offset} {places}"), String::from(standard), standard.replace(" Standard Time", " Daylight Time"))
 }
 
-/// Registry file name of a key, see component() in registry.c.
+/// Name of a key in the storage, see component() in registry.c.
 fn component(name: &str) -> String {
     let mut out = String::from("K");
     for c in name.chars() {
@@ -136,14 +135,10 @@ fn component(name: &str) -> String {
     out
 }
 
-fn create(drive: &str, key: &str) -> bool {
-    key.match_indices('/').filter(|(at, _)| *at > drive.len()).all(|(end, _)| ensure_dir(&key[..end])) && ensure_dir(key)
-}
-
 /// The last zone is complete, and so are those before it.
 pub(crate) fn present(drive: &str) -> bool {
     let last = component(ZONES[ZONES.len() - 1].0);
-    path_exists(&format!("{}/{last}/VTZI", list(drive)))
+    store::exists(drive, &format!("{}/{last}/VTZI", list()))
 }
 
 /// Existing zones stay as they are. The rule is written last, so an
@@ -152,20 +147,20 @@ pub(crate) fn seed(drive: &str) -> bool {
     if present(drive) {
         return true;
     }
-    let list = list(drive);
-    create(drive, &version(drive, '3'))
-        && create(drive, &list)
+    let list = list();
+    store::create(drive, &version('3'))
+        && store::create(drive, &list)
         && ZONES.iter().all(|(name, bias, places, rule)| {
             let key = format!("{list}/{}", component(name));
-            if path_exists(&format!("{key}/VTZI")) {
+            if store::exists(drive, &format!("{key}/VTZI")) {
                 return true;
             }
             let (display, standard, daylight) = names(name, *bias, places);
-            ensure_dir(&key)
-                && fs::write_bytes(&format!("{key}/VDisplay"), &text(&display)).is_ok()
-                && fs::write_bytes(&format!("{key}/VStd"), &text(&standard)).is_ok()
-                && fs::write_bytes(&format!("{key}/VDlt"), &text(&daylight)).is_ok()
-                && fs::write_bytes(&format!("{key}/VTZI"), &format_rule(*bias, *rule)).is_ok()
+            store::create(drive, &key)
+                && store::write(drive, &format!("{key}/VDisplay"), &text(&display))
+                && store::write(drive, &format!("{key}/VStd"), &text(&standard))
+                && store::write(drive, &format!("{key}/VDlt"), &text(&daylight))
+                && store::write(drive, &format!("{key}/VTZI"), &format_rule(*bias, *rule))
         })
 }
 
