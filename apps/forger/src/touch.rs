@@ -93,6 +93,8 @@ const CAPTURED: u32 = 1 << 9;
 const TALKS: u32 = 1 << 10;
 /// A machine or a bench is open, which needs a large picture.
 const MACHINE: u32 = 1 << 11;
+/// The list of worlds, where the page offers to keep them as a file.
+const WORLDS: u32 = 1 << 12;
 
 /// How many rows of a list there are to choose from.
 fn answers(s: &GameState) -> u32 {
@@ -105,7 +107,7 @@ fn answers(s: &GameState) -> u32 {
 fn situation(s: &GameState) -> u32 {
     let flag = |on: bool, bit: u32| on as u32 * bit;
     if s.app_mode != AppMode::InGame {
-        return flag(s.menu.writes(), WRITES);
+        return flag(s.menu.writes(), WRITES) | flag(s.app_mode == AppMode::WorldSelect, WORLDS);
     }
     let talks = s.campaign.as_ref().is_some_and(|c| c.tale.is_some());
     WORLD
