@@ -5,8 +5,8 @@ use libanyui_client::{CaretCommand, LineCommand};
 
 use crate::ui::file_actions;
 use crate::app;
-use crate::logic::lsp::Request;
-use crate::logic::{ai, assist, commands, debugging, design, git, side_editor, tasks};
+use crate::logic::lsp::{relatives::Direction, Request};
+use crate::logic::{ai, assist, commands, debugging, design, git, relations, side_editor, tasks};
 use crate::ui::run_panel::{DebugMenus, Node};
 use crate::ui::sidebar::SidebarContextKind;
 use crate::util::path;
@@ -143,6 +143,10 @@ pub fn wire_keyboard(win: &anyui::Window) {
                 }
                 anyui::KEY_LEFT | anyui::KEY_RIGHT if e.alt() && !e.ctrl() && !e.shift() => {
                     commands::go_back(e.keycode == anyui::KEY_LEFT);
+                    true
+                }
+                anyui::KEY_F12 if e.alt() && e.shift() => {
+                    relations::show(Direction::Callers);
                     true
                 }
                 anyui::KEY_F12 if e.alt() => {
@@ -408,6 +412,8 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         47 => commands::edit_lines(LineCommand::Duplicate),
         48 => commands::edit_lines(LineCommand::Delete),
         63 => find_references(),
+        108 => relations::show(Direction::Callers),
+        109 => relations::show(Direction::Derived),
         64 => assist::request_rename(),
         65 => format_document(),
         66 => crate::ui::workloads_dialog::show(),
@@ -1332,6 +1338,8 @@ fn execute_palette_command(cmd_id: u32) {
         244 => commands::edit_lines(LineCommand::Duplicate),
         245 => commands::edit_lines(LineCommand::Delete),
         172 => find_references(),
+        256 => relations::show(Direction::Callers),
+        257 => relations::show(Direction::Derived),
         173 => assist::request_rename(),
         174 => format_document(),
         189 => crate::logic::commands::design_current_file(),

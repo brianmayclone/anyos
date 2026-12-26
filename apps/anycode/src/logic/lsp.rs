@@ -8,6 +8,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use anyos_std::json::Value;
 
+#[path = "lsp/relatives.rs"]
+pub mod relatives;
+
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 
 /// Splits the byte stream into messages. Launchers may print a line before
@@ -245,6 +248,11 @@ pub struct Client {
     ready: bool,
     utf8: bool,
     lazy_actions: bool,
+    /// It knows who calls a function, and the family of a type.
+    calls: bool,
+    families: bool,
+    /// It also knows what a function calls itself.
+    callees: bool,
     next_id: i64,
     pending: Vec<Pending>,
     documents: Vec<Document>,
@@ -277,6 +285,9 @@ impl Client {
             ready: false,
             utf8: false,
             lazy_actions: false,
+            calls: false,
+            families: false,
+            callees: false,
             next_id: 1,
             pending: Vec::new(),
             documents: Vec::new(),
@@ -302,7 +313,7 @@ impl Client {
               "hover":{"contentFormat":["plaintext"]},
               "signatureHelp":{"signatureInformation":{"documentationFormat":["plaintext"],
                 "parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},
-              "definition":{"linkSupport":false},"references":{},"formatting":{},
+              "definition":{"linkSupport":false},"references":{},"callHierarchy":{},"typeHierarchy":{},"formatting":{},
               "rename":{"prepareSupport":false},
               "codeAction":{"dataSupport":true,"resolveSupport":{"properties":["edit"]},
                 "codeActionLiteralSupport":{"codeActionKind":{"valueSet":
@@ -879,6 +890,10 @@ impl Client {
             || result["offsetEncoding"].as_str() == Some("utf-8");
         self.lazy_actions =
             capabilities["codeActionProvider"]["resolveProvider"].as_bool() == Some(true);
+        let offers = |name: &str| !matches!(capabilities[name], Value::Null | Value::Bool(false));
+        self.calls = offers("callHierarchyProvider");
+        self.families = offers("typeHierarchyProvider");
+        self.callees = self.calls && relatives::tells_callees(&result["serverInfo"]);
         self.ready = true;
         self.notify("initialized", object(&[]));
         let settings = core::mem::replace(&mut self.settings, Value::Null);

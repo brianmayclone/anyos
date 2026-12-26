@@ -98,6 +98,8 @@ pub struct AppState {
     pub run_panel: run_panel::RunPanel,
     pub testing_panel: crate::ui::testing_panel::TestingPanel,
     pub symbols_panel: symbols_panel::SymbolsPanel,
+    pub relations: crate::logic::relations::Relations,
+    pub relations_panel: crate::ui::relations_panel::RelationsPanel,
     pub ai_panel: ai_panel::AiPanel,
     pub extensions_panel: extensions_panel::ExtensionsPanel,
     pub views_panel: crate::ui::views_panel::ViewsPanel,
@@ -112,7 +114,7 @@ pub struct AppState {
     pub split_visible: bool,
     /// The user works in the editor beside, not in the main one.
     pub side_active: bool,
-    pub panel_ids: [u32; 9],
+    pub panel_ids: [u32; 10],
 
     pub restoring_session: bool,
     pub title_bar: crate::ui::title_bar::TitleBar,

@@ -289,7 +289,11 @@ fn handle(kind: Kind, event: Event) {
                 None => s.status.set_analysis_status(t("Nothing found")),
             }
         }
-        Event::Answered(context, result) => super::java_debug::answered(&context.path, result),
+        Event::Answered(context, result) => {
+            if !super::relations::answered(&context.path, context.version, context.position.line, &result) {
+                super::java_debug::answered(&context.path, result);
+            }
+        }
         Event::Ready => s
             .status
             .set_analysis_status(&tf("{} is ready", &[&kind.name()])),
@@ -451,7 +455,7 @@ fn show_problems(kind: Kind, file: String, problems: Vec<lsp::Problem>) {
 
 /// Asks about the caret, the best server or everyone who knows the file. False
 /// when there is none.
-fn ask(everyone: bool, mut run: impl FnMut(&mut lsp::Client, &str, Position) -> bool) -> bool {
+pub(super) fn ask(everyone: bool, mut run: impl FnMut(&mut lsp::Client, &str, Position) -> bool) -> bool {
     side_editor::lead();
     let s = app();
     let Some(file) = s.file_mgr.active_file().map(|f| f.path.clone()) else {
@@ -473,8 +477,7 @@ fn ask(everyone: bool, mut run: impl FnMut(&mut lsp::Client, &str, Position) -> 
         server.flush();
     }
     if asked {
-        s.assist.calm = 0;
-        start_timer(30);
+        hurry();
     }
     asked
 }

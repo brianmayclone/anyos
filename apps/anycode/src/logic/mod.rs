@@ -90,6 +90,8 @@ pub mod source_control;
 pub mod storyboard;
 pub mod suggest;
 pub mod symbol_index;
+pub mod relation_tree;
+pub mod relations;
 pub mod symbols;
 pub mod tasks;
 pub mod coverage;

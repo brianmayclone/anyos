@@ -155,6 +155,9 @@ fn build_and_run(
     let testing_panel = ui::testing_panel::TestingPanel::new();
     sidebar_container.add(&testing_panel.panel);
 
+    let relations_panel = ui::relations_panel::RelationsPanel::new();
+    sidebar_container.add(&relations_panel.panel);
+
     let panel_ids = [
         sidebar.panel.id(),
         git_panel.panel.id(),
@@ -165,6 +168,7 @@ fn build_and_run(
         extensions_panel.panel.id(),
         views_panel.panel.id(),
         testing_panel.panel.id(),
+        relations_panel.panel.id(),
     ];
 
     // Show only explorer
@@ -173,6 +177,7 @@ fn build_and_run(
     search_panel.panel.set_visible(false);
     run_panel.panel.set_visible(false);
     testing_panel.panel.set_visible(false);
+    relations_panel.panel.set_visible(false);
     symbols_panel.panel.set_visible(false);
     ai_panel.panel.set_visible(false);
     extensions_panel.panel.set_visible(false);
@@ -325,6 +330,8 @@ fn build_and_run(
             run_panel,
             testing_panel,
             symbols_panel,
+            relations: logic::relations::Relations::new(),
+            relations_panel,
             ai_panel,
             extensions_panel,
             views_panel,
@@ -417,6 +424,8 @@ fn build_and_run(
         .item_with_keys(83, t("Go to Symbol..."), &crate::ui::keys("Ctrl+T"), 0)
         .item_with_keys(81, t("Go to Line..."), &crate::ui::keys("Ctrl+G"), 0)
         .item_with_keys(63, t("Find All References"), &crate::ui::keys("Shift+F12"), 0)
+        .item_with_keys(108, t("Show Callers"), &crate::ui::keys("Alt+Shift+F12"), 0)
+        .item(109, t("Show Type Hierarchy"), 0)
         .separator()
         .item_with_keys(64, t("Rename..."), &crate::ui::keys("F2"), 0)
         .item(65, t("Format Document"), 0)
@@ -537,6 +546,7 @@ fn build_and_run(
     events::wire_search_panel();
     events::wire_run_panel();
     app().testing_panel.wire();
+    app().relations_panel.wire();
     events::wire_symbols_panel();
     events::wire_extensions_panel();
     app().views_panel.wire();

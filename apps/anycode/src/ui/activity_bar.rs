@@ -110,12 +110,13 @@ impl ActivityBar {
 
     pub fn set_active(&mut self, index: u32) {
         let previous = self.active_index as usize;
-        if previous == index as usize || index as usize >= BUTTON_COUNT {
+        if previous == index as usize {
             return;
         }
         self.active_index = index;
         let tc = ui::theme::colors();
-        for i in [previous, index as usize] {
+        // Some views have no button.
+        for i in [previous, index as usize].into_iter().filter(|i| *i < BUTTON_COUNT) {
             let active = i == index as usize;
             let color = if active { tc.accent } else { tc.text };
             self.buttons[i].set_system_icon(ICON_NAMES[i], IconType::Outline, color, ICON_SZ);

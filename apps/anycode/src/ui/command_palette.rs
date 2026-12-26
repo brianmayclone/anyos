@@ -190,6 +190,8 @@ impl CommandPalette {
             (207, "Go to Line...", "Code", "Ctrl+G"),
             (217, "Go to Symbol...", "Code", "Ctrl+T"),
             (172, "Find All References", "Code", "Shift+F12"),
+            (256, "Show Callers", "Code", "Alt+Shift+F12"),
+            (257, "Show Type Hierarchy", "Code", ""),
             (173, "Rename...", "Code", "F2"),
             (174, "Format Document", "Code", ""),
             (189, "Design Form from This File", "Code", ""),
