@@ -705,24 +705,33 @@ impl Drop for File {
 
 /// Read an entire file into a `String`.
 pub fn read_to_string(path: &str) -> error::Result<String> {
-    let mut file = File::open(path)?;
-    let mut s = String::new();
-    file.read_to_string(&mut s)?;
-    Ok(s)
+    // Replaces invalid sequences like `Read::read_to_string`
+    Ok(String::from_utf8(read_to_vec(path)?)
+        .unwrap_or_else(|e| String::from_utf8_lossy(&e.into_bytes()).into_owned()))
 }
 
 /// Read an entire file into a `Vec<u8>`.
-/// Pre-allocates based on file size to avoid repeated heap reallocation.
+/// The memory for a file of known size is right from the start. Filling it in
+/// steps is faster than in one piece, because each step stays in the cache.
 pub fn read_to_vec(path: &str) -> error::Result<Vec<u8>> {
     let mut file = File::open(path)?;
+    let size = file.metadata().map_or(0, |meta| meta[1] as usize); // [type, size, position, ...]
     let mut v = Vec::new();
-    // Pre-allocate if we can determine the file size
-    if let Ok(meta) = file.metadata() {
-        let size = meta[1] as usize; // fstat: [type, size, position, ...]
-        if size > 0 {
-            v.reserve(size);
+    if size > 0 {
+        // The additional byte shows whether the file has grown meanwhile.
+        let wanted = size + 1;
+        v.reserve_exact(wanted);
+        while v.len() < wanted {
+            let start = v.len();
+            v.resize(wanted.min(start + READ_TO_END_CHUNK), 0);
+            let n = file.read(&mut v[start..])?;
+            v.truncate(start + n);
+            if n == 0 {
+                return Ok(v);
+            }
         }
     }
+    // Files of the kernel do not state their size.
     file.read_to_end(&mut v)?;
     Ok(v)
 }
