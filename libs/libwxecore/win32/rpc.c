@@ -479,7 +479,7 @@ typedef struct {
     u16 name[257];
 } Call;
 // NAMED: a service of an installation knows that root called. It does not get those
-// rights, and until it reverts it has less than its own.
+// rights. If the caller is a sandbox of root, it has not even its own until it reverts.
 enum { FOREIGN = 2, NAMED = 3 };
 // A handler may synchronously enter a second local endpoint. Each worker
 // owns its reply and impersonation state for the lifetime of the dispatch.
@@ -622,6 +622,7 @@ static void stop_impersonating(Call *current) {
 }
 int wxe_com_call_identity(u32 *out); // in remote.h, for calls of COM objects
 void wxe_com_call_revert(void);
+int wxe_thread_is_limited(void);
 int wxe_thread_names_root(void); // in token.c, for a thread that uses the token of root
 void wxe_thread_forget_root(void);
 int wxe_rpc_thread_identity(u32 *out) {
@@ -645,10 +646,13 @@ u32 wxe_rpc_call_number(void) {
 u32 wxe_com_call_level(void);
 // The level of the caller's token. Callers of the own user are only identified.
 u32 wxe_rpc_thread_level(void) {
-    if (wxe_thread_names_root()) return 1;
+    const int root = wxe_thread_names_root();
+    if (root) return (u32)root;
     const Call *current = active_binding(0);
     if (!current) return wxe_com_call_level();
-    return current->impersonating == FOREIGN ? 2 : 1;
+    // For root the thread acts with the rights of the service, for a sandbox of
+    // root with none of both.
+    return current->impersonating == FOREIGN || (current->impersonating == NAMED && !wxe_thread_is_limited()) ? 2 : 1;
 }
 void wxe_rpc_revert(void) {
     Call *current = active_binding(0);

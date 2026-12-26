@@ -73,10 +73,14 @@ pub fn may_name(uid: u16, gid: u16, loan: u64) -> bool {
     loan != 0 && (uid == 0 || uid >= 1000 && gid == 0)
 }
 
-/// The rights of a thread that was only told its caller. It has neither those
-/// of root nor those of the service, because the caller can be a sandbox and
-/// must not get more through the service.
-pub fn beside_administrator(limits: Restriction) -> Restriction {
+/// The rights of a thread that was only told its caller: those that the caller
+/// and the service both have. Root without limits has all of the service, so the
+/// thread keeps them and gets none of root. Any other caller, such as a sandbox,
+/// must not get more through the service, so the thread has neither.
+pub fn beside_administrator(uid: u16, limits: Restriction) -> Restriction {
+    if uid == 0 && limits.is_none() {
+        return limits;
+    }
     limits.with(Restriction::new(ADMINISTRATORS | USER, None, FULL))
 }
 

@@ -293,8 +293,14 @@ An installation that root starts and its service have different accounts, 0 and
 - A sandbox of either account, a thread that acts for a user and all other
   accounts stay outside. Their names are separate.
 - If root calls the service through RPC, `RpcImpersonateClient` succeeds and the
-  token of the thread names root, at the level of identification. The thread
-  gets no right of root. Until it reverts it also lacks those of the service.
+  token of the thread names root. The thread gets no right of root and keeps
+  those of the service. If the caller is a sandbox of root, the thread also
+  lacks those of the service until it reverts, and the token is only good for
+  identification. The service may use the token of root after the call too.
+- While it answers a call of an ordinary user, the service may open the program
+  that called with `PROCESS_QUERY_INFORMATION` and `PROCESS_VM_READ`. The handle
+  has only these rights, also if the service asked to write as well, and it stays
+  valid after the call. Programs of root cannot be read.
 - The service may wait for the end of any Windows program and see its name,
   times and limits. A handle opened with `SYNCHRONIZE` or
   `PROCESS_QUERY_INFORMATION` has only these rights, also if the program asked for more

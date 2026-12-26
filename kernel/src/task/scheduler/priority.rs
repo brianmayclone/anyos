@@ -301,7 +301,7 @@ pub(crate) fn set_thread_limits(tid: u32, more: Option<Restriction>, acting: u8)
 /// account of approved installations gets nothing without one, and no
 /// administrator by number. Every installation can bring a service, so it must
 /// not choose whom it acts for. For a call of root its thread keeps its number
-/// and loses rights. Windows code then knows the caller, but cannot act as it.
+/// and gets no right. Windows code then knows the caller, but cannot act as it.
 pub(crate) fn run_thread_as(uid: u16, gid: u16, limits: Restriction, acting: u8, loan: u64) -> bool {
     use crate::task::users::windows_setup;
     let mut guard = SCHEDULER.lock();
@@ -321,7 +321,7 @@ pub(crate) fn run_thread_as(uid: u16, gid: u16, limits: Restriction, acting: u8,
     thread.limits.current = if system {
         limits
     } else if named {
-        windows_setup::beside_administrator(limits)
+        windows_setup::beside_administrator(uid, limits)
     } else {
         windows_setup::lent(limits)
     };

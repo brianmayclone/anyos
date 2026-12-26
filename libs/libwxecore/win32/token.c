@@ -45,7 +45,8 @@ static volatile u32 *thread_level(void) {
     return (volatile u32 *)(block + 0x179c);
 #endif
 }
-int wxe_thread_names_root(void) { return !!(*thread_level() & NAMES_ROOT); }
+// The level of a token of root, 0 if the thread uses none.
+int wxe_thread_names_root(void) { return *thread_level() & NAMES_ROOT ? (int)(*thread_level() & 3) : 0; }
 void wxe_thread_forget_root(void) {
     if (wxe_thread_names_root()) *thread_level() = 0;
 }
@@ -54,6 +55,14 @@ extern int wxe_process_owner(uintptr_t, u32 *);
 #ifndef _M_IX86
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 #endif
+// Whether this thread has fewer rights than its process.
+int wxe_thread_is_limited(void) {
+#ifdef _M_IX86
+    return 1; // PE32 only gets the lower half of the answer.
+#else
+    return WxeRestrict(1, 0, 0) != WxeRestrict(0, UINTPTR_MAX, 0);
+#endif
+}
 // The user of this process, whoever this thread runs as.
 static int process_identity(u32 *out) {
 #ifdef _M_IX86

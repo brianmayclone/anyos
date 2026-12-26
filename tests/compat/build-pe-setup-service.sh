@@ -17,7 +17,7 @@ for bits in 32 64; do
     make_import kernel32 GetLastError@0 ExitProcess@4 Sleep@4 CreateFileW@28 WriteFile@20 \
         CloseHandle@4 CopyFileW@12 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 GetModuleFileNameW@12 \
         GetCommandLineW@0 WTSGetActiveConsoleSessionId@0 SetEnvironmentVariableW@8 GetEnvironmentVariableW@12 GetCurrentDirectoryW@8 TerminateProcess@8 GetExitCodeProcess@8 \
-        OpenProcess@12 OpenThread@12 GetCurrentProcessId@0 GetCurrentThreadId@0 DuplicateHandle@28 ReadProcessMemory@20 VirtualProtect@16 VirtualQueryEx@16 SetEvent@4 CreateThread@24 GetExitCodeThread@8 CreateMutexW@12 OpenMutexW@12 CreateEventW@16 OpenEventW@12 WaitForSingleObject@8 CreateFileMappingW@24 \
+        OpenProcess@12 OpenThread@12 GetCurrentProcessId@0 GetCurrentThreadId@0 DuplicateHandle@28 ReadProcessMemory@20 WriteProcessMemory@20 VirtualAllocEx@20 VirtualProtect@16 VirtualQueryEx@16 SetEvent@4 CreateThread@24 GetExitCodeThread@8 CreateMutexW@12 OpenMutexW@12 CreateEventW@16 OpenEventW@12 WaitForSingleObject@8 CreateFileMappingW@24 \
         OpenFileMappingW@12 MapViewOfFile@20 UnmapViewOfFile@4 VirtualAlloc@16 GlobalMemoryStatusEx@4 CreateNamedPipeW@32 ConnectNamedPipe@8
     make_import advapi32 OpenSCManagerW@12 CreateServiceW@52 OpenServiceW@12 DeleteService@4 \
         StartServiceCtrlDispatcherW@4 RegisterServiceCtrlHandlerExW@12 SetServiceStatus@8 \

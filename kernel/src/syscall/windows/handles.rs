@@ -330,6 +330,9 @@ pub(super) const OPEN_PROCESS: u32 = 0x02dc;
 pub(super) const GET_PROCESS_ID: u32 = 0x02dd;
 const QUERY: u32 = 0x400;
 const LIMITED_QUERY: u32 = 0x1000;
+const VM_OPERATION: u32 = 0x08;
+const VM_READ: u32 = 0x10;
+const VM_WRITE: u32 = 0x20;
 const PROCESS_DUP_HANDLE: u32 = 0x40;
 const PROCESS_ALL: u32 = 0x1f_ffff;
 
@@ -502,6 +505,18 @@ fn process_access(request: u32) -> Option<u32> {
 /// times and limits. QUERY itself also tells where libraries lie in memory.
 const LOOKS: u32 = SYNCHRONIZE | LIMITED_QUERY;
 
+/// Rights to the program of an ordinary user while the service answers a call of
+/// it. Services look up who calls in its memory. They already get to the files of
+/// the user in that time. They cannot change the program or run code in it.
+const READS: u32 = LOOKS | QUERY | VM_READ;
+
+/// Whether the service now answers a call of the process with this id.
+fn calls_now(pid: u32) -> bool {
+    let client = WXE_PROCESSES.lock().iter()
+        .find(|p| p.identity.is_some_and(|(id, uid)| id == pid && uid >= 1000)).map(|p| p.pd);
+    client.is_some_and(super::rpc::answers)
+}
+
 /// The process with this id, if the caller may open it. With `looks` it wants
 /// nothing but `LOOKS`.
 pub(super) fn may_open(pid: u32, looks: bool) -> Result<Arc<Life>, u32> {
@@ -548,16 +563,19 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
         return fail(87);
     }
     let access = process_access(rights);
-    let looks = access.is_some_and(|access| access & !(LOOKS | QUERY) == 0);
+    // Some ask for more than they use.
+    let reads = access.is_some_and(|access| access & VM_READ != 0 && access & !(READS | VM_OPERATION | VM_WRITE) == 0) && calls_now(pid);
+    let looks = reads || access.is_some_and(|access| access & !(LOOKS | QUERY) == 0);
+    let less = if reads { READS } else { LOOKS };
     let (status, only) = match may_open(pid, false) {
         Ok(status) => (status, PROCESS_ALL),
         Err(5) if looks => match may_open(pid, true) {
             Ok(status) => {
                 static NOTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-                if rights & !LOOKS != 0 && !NOTED.swap(true, Ordering::Relaxed) {
-                    crate::serial_println!("wxe: a service asked for rights {:#x} to a program of a user and got {:#x}", rights, LOOKS);
+                if rights & !less != 0 && !NOTED.swap(true, Ordering::Relaxed) {
+                    crate::serial_println!("wxe: a service asked for rights {:#x} to a program of a user and got {:#x}", rights, less);
                 }
-                (status, LOOKS)
+                (status, less)
             }
             Err(code) => return fail(code),
         },

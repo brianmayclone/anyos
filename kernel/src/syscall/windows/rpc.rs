@@ -202,6 +202,16 @@ pub(super) fn act_for_caller(who: u32, id: u32, more: Restriction, acting: u8) -
         .then(|| current_thread_uid() == who as u16)
 }
 
+/// Whether this process answers a call of an ordinary user that comes from the
+/// process with the address space `client`.
+pub(super) fn answers(client: u64) -> bool {
+    let Some(pd) = current_process_pd() else { return false };
+    RPC.lock().calls.iter().any(|c| {
+        let (uid, gid) = (c.packet.word(44) as u16, c.packet.word(44) >> 16);
+        c.server == pd && c.client == client && c.phase == Phase::Running && uid >= 1000 && gid != 0
+    })
+}
+
 fn endpoint_name(ptr: u64) -> Result<String, u32> {
     let name = read_wxe_string(ptr, true).ok_or(INVALID)?;
     if name.is_empty()

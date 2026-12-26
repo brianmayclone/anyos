@@ -71,7 +71,11 @@ fn acts_for_callers(ctx: &mut TestContext) {
     ctx.expect_true(may_name(0, 0, 1) && may_name(1000, 0, 1), "an administrator is only named");
     ctx.expect_true(!may_name(0, 0, 0) && !may_name(1000, 1000, 1) && !may_name(UID, GID, 1), "no other caller is");
     let service = Caller { uid: UID, member: true };
-    let named = beside_administrator(Restriction::NONE);
+    let whole = beside_administrator(0, Restriction::NONE);
+    ctx.expect_true(whole.permits_file(service, UID, 0xF00, 15) && !whole.permits_file(service, 0, 0xF00, 1), "for root those of the service");
+    let low = Restriction::new(0, None, LOW);
+    ctx.expect_true(!beside_administrator(0, low).permits_file(service, UID, 0xF00, 1), "not for a sandbox of root");
+    let named = beside_administrator(1000, Restriction::NONE);
     ctx.expect_true(!named.permits_file(service, 0, 0xF00, 1) && !named.permits_file(service, UID, 0xF00, 1), "neither root nor the service");
     ctx.expect_true(!named.permits_file(service, UID, 0xF11, 2), "nothing of the service to change");
     // What is left to a thread whose call is over

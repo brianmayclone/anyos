@@ -6,7 +6,7 @@
 // With `stays` the service remains and starts with the computer. It and a task of
 // the machine with `task` leave a file below C:\Windows\Temp, whose owner shows
 // the account.
-// Exit code 0 is success, 1 to 40, 180 to 249 and 700 to 955 is a failure of this program or of the look at
+// Exit code 0 is success, 1 to 40, 170 to 255 and 700 to 955 is a failure of this program or of the look at
 // the endpoints, 100 and more name the step of the service.
 #include "../../libs/libwxecore/win32/rpc.h"
 typedef uint32_t U;
@@ -74,6 +74,8 @@ H API CreateThread(const void *, uintptr_t, U(__stdcall *)(void *), void *, U, U
 int API GetExitCodeThread(H, U *);
 int API DuplicateHandle(H, H, H, H *, U, int, U);
 int API VirtualProtect(void *, uintptr_t, U, U *);
+int API WriteProcessMemory(H, void *, const void *, uintptr_t, uintptr_t *);
+__declspec(dllimport) void *__stdcall VirtualAllocEx(H, void *, uintptr_t, U, U);
 int API ReadProcessMemory(H, const void *, void *, uintptr_t, uintptr_t *);
 uintptr_t API VirtualQueryEx(H, const void *, void *, uintptr_t);
 U API NtQueryInformationProcess(H, U, void *, U, U *);
@@ -324,18 +326,18 @@ static H starts(H token, W *line) {
 // What the service sees of a caller. NAMES: the token says who it is. The others
 // say what the thread cannot do meanwhile, BACK that it can do it afterwards.
 enum { NAMES = 1, NO_FILE = 2, NO_KEY = 4, NO_SECRET = 8, NO_NAME = 16, BACK = 32,
-       ONLY_LOOKS = 64, NEW_THREAD = 128, ALL = 255, KEEPS = 0x10000, PLAIN = 0x20000, TOKEN = 0x40000, NAMED = 0x50000, HOLDER = 0x30000,
+       ONLY_LOOKS = 64, NEW_THREAD = 128, ALL = 255, OF_ROOT = ALL - NO_FILE - NO_KEY - NO_NAME, KEEPS = 0x10000, PLAIN = 0x20000, TOKEN = 0x40000, NAMED = 0x50000, HOLDER = 0x30000,
        STRAY = 0x60000, ORPHANS = 0x70000,
-       PARK = 0x80000, PARKED = 0x90000, LEAVE = 0xa0000, BETWEEN = 0x2000000,
+       PARK = 0x80000, PARKED = 0x90000, LEAVE = 0xa0000, LATER = 0xb0000, WAS_LATER = 0xc0000, AGAIN = 0xd0000,
+       READS_CALLER = 0x1000000, BETWEEN = 0x2000000,
        LEAVES = 0x4000000, BOXED = 0x8000000, LENDS = 0x10000000, HOLDS = 0x20000000, CALLER = 0x40000000 };
 // The token of the caller is good for looking at it, nothing else.
 static int only_looks(void) {
     static W line[] = L"service.exe task";
     H token, more;
     if (!OpenThreadToken((H)-2, 15, 1, &token)) return 0;
-    for (U type = 1; type <= 2; ++type)
-        for (U level = 2; level <= 3; ++level)
-            if (DuplicateTokenEx(token, 15, 0, level, type, &more)) return 0;
+    for (U level = 2; level <= 3; ++level)
+        if (DuplicateTokenEx(token, 15, 0, level, 1, &more)) return 0;
     return !starts(token, line);
 }
 // A thread that starts meanwhile belongs to the process, not to the caller.
@@ -372,7 +374,8 @@ static int only_waits(U pid) {
     if (DuplicateHandle((H)-1, caller, (H)-1, &more, 0x1fffff, 0, 0) || !DuplicateHandle((H)-1, caller, (H)-1, &more, 0, 0, 2)) return 0;
     if (TerminateProcess(more, 1) || ReadProcessMemory(more, (void *)0x400000, space, 4, &bytes)) return 0;
     for (U bit = 0; bit < 20; ++bit)
-        if (bit != 10 && bit != 12 && (OpenProcess(SYNCHRONIZE | 1u << bit, 0, pid) || GetLastError() != 5)) return 0;
+        if (bit != 4 && bit != 10 && bit != 12 && // 4: see `reads_caller`
+             (OpenProcess(SYNCHRONIZE | 1u << bit, 0, pid) || GetLastError() != 5)) return 0;
     return !OpenProcess(0x02000000, 0, pid) && !OpenThread(SYNCHRONIZE, 0, pid);
 }
 // The caller ends during its call. Until this thread reverts it has no rights at
@@ -386,8 +389,10 @@ static U token_user(H token) {
     return (*(U **)text)[3];
 }
 static int nothing_of_root(void) {
-    return stores(0) && !opens(L"/System/users/directory/wxe.secret", READS, 3) && !opens(L"/System/etc/wxe-setup-test", WRITES, 2) &&
-        !opens(L"C:\\Windows\\System32\\wxe-setup-call.dll", WRITES, 2) && !OpenMutexW(SYNCHRONIZE, 0, HELD);
+    return !opens(L"/System/users/directory/wxe.secret", READS, 3) && !opens(L"/System/etc/wxe-setup-test", WRITES, 2);
+}
+static int nothing_of_service(void) {
+    return stores(0) && !opens(L"C:\\Windows\\System32\\wxe-setup-call.dll", WRITES, 2) && !OpenMutexW(SYNCHRONIZE, 0, HELD);
 }
 // This call comes from a sandbox that may not read the file of its user. With the
 // token of a program outside the service still gets no more than the caller has.
@@ -440,13 +445,50 @@ static U with_token(U pid) {
     for (U way = 0; way < 2; ++way) {
         if (!(way ? ImpersonateLoggedOnUser(token) : SetThreadToken(0, impersonation))) return 3 + way;
         if (!OpenThreadToken((H)-2, 8, 1, &now) || token_user(now) != uid) return 5;
-        if (!nothing_of_root()) return 6;
+        if (!nothing_of_root() || (uid ? !nothing_of_service() : stores(0))) return 6;
         if (opens(private, READS, 3) != (uid != 0)) return 7; // a file of the user
         if (!OpenProcess(0x1000, 0, pid) || OpenProcess(SYNCHRONIZE | 1, 0, pid)) return 8;
         if (!RevertToSelf() || stores(0) || OpenThreadToken((H)-2, 8, 1, &now)) return 9;
     }
     borrowed = impersonation;
     return 1;
+}
+// Root only gives its name, so a service may use that after the call as well.
+static volatile U later;
+// The service may read the program that calls it, for as long as that waits for
+// the answer. It gets no right to change it.
+static volatile U reader_of;
+static U reads_caller(U pid) {
+    static volatile uint16_t mark;
+    uintptr_t info[6], base = 0, bytes;
+    U size;
+    H caller = OpenProcess(0x438, 0, pid);
+    if (sizeof(H) == 4) return 1;
+    if (!caller) return 2;
+    reader_of = pid;
+    if (NtQueryInformationProcess(caller, 0, info, sizeof info, &size)) return 3;
+    if (!ReadProcessMemory(caller, (void *)(info[1] + 0x10), &base, 8, &bytes)) return 4;
+    if (!ReadProcessMemory(caller, (void *)base, (void *)&mark, 2, &bytes) || mark != 0x5a4d) return 5;
+    if (WriteProcessMemory(caller, (void *)(info[1] + 0x10), &base, 8, &bytes) || GetLastError() != 5) return 6;
+    if (VirtualAllocEx(caller, 0, 4096, 0x3000, 4) || TerminateProcess(caller, 1)) return 7;
+    return OpenProcess(0x28, 0, pid) || OpenProcess(0x43a, 0, pid) || OpenProcess(0x1fffff, 0, pid) ? 8 : 1;
+}
+// The same program when it does not call. 3 if it is gone.
+static U reads_again(void) {
+    if (!reader_of || !OpenProcess(SYNCHRONIZE, 0, reader_of)) return 3;
+    return OpenProcess(0x410, 0, reader_of) ? 2 : 1;
+}
+static U __stdcall names_later(void *token) {
+    H now;
+    Sleep(1000); // the call is over
+    if (!SetThreadToken(0, (H)token)) return later = 2;
+    if (!OpenThreadToken((H)-2, 8, 1, &now) || token_user(now)) return later = 3;
+    if (!nothing_of_root() || opens(private, READS, 3) || stores(0)) return later = 4;
+    return later = RevertToSelf() && !stores(0) ? 1 : 5;
+}
+static U starts_later(void) {
+    later = sizeof(H) == 4;
+    return sizeof(H) == 4 || CreateThread(0, 0, names_later, (void *)borrowed, 0, 0);
 }
 // Without a call of the user the same token is worth nothing. This call is
 // one of another user, `uid`.
@@ -484,14 +526,19 @@ static U answer(H binding, U uid) {
     if (uid == PARK) return parks();
     if (uid == PARKED) return parked;
     if (uid == LEAVE) return parked = 2;
+    if (uid == LATER) return starts_later();
+    if (uid == WAS_LATER) return later;
+    if (uid == AGAIN) return reads_again();
+    if (uid & READS_CALLER && uid < BETWEEN) return reads_caller(uid & ~READS_CALLER);
     if (uid & BETWEEN) return between_calls(uid & ~BETWEEN);
     if (uid & BOXED) return boxed(uid & ~BOXED);
     if (uid & LEAVES) return leaves_a_thread(uid & ~LEAVES);
     if (uid & LENDS) return with_token(uid & ~LENDS);
     if (uid & HOLDS) return holds(uid & ~HOLDS);
     // This call does not revert. The next one must not notice it.
-    if (uid == KEEPS) return !RpcImpersonateClient(0) && stores(0);
-    if (uid == PLAIN) return !stores(0);
+    H acting;
+    if (uid == KEEPS) return !RpcImpersonateClient(0) && OpenThreadToken((H)-2, 8, 1, &acting);
+    if (uid == PLAIN) return !OpenThreadToken((H)-2, 8, 1, &acting) && !stores(0);
     if (uid & CALLER) return only_waits(uid & ~CALLER);
     U found = 0, bytes, token_user[16];
     H token;
@@ -550,6 +597,7 @@ static U user_tests(void) {
     for (U i = 0; i < 1000 && (state = asks(STRAY)) == 3; ++i) Sleep(10);
     if (state != 1) return 210 + state;
 #ifdef _WIN64
+    if ((got = asks(READS_CALLER | GetCurrentProcessId())) != 1) return 170 + got;
     // A sandbox without the identity of its user
     static W line[] = L"service.exe boxed 00000000";
     struct { void *sid; U attributes; } user;
@@ -618,7 +666,11 @@ static U ends(H service, int looks) {
             if (!OpenEventW(SYNCHRONIZE, 0, REPLY) || !gets_only_that(OWN_LIMITED) || !kept_out(OWN_CLOSED) ||
                 OpenMutexW(SYNCHRONIZE, 0, LOW)) result = 10;
             U seen = asks(0);
-            if (seen != ALL) result = 700 + seen;
+            DeleteFileW(L"C:\\Windows\\System32\\wxe-setup-call.dll");
+            if (seen != OF_ROOT) result = 700 + seen;
+            if (sizeof(H) == 8 && asks(READS_CALLER | GetCurrentProcessId()) != 2) result = 20;
+            // What the program of the user allowed during its call
+            if (asks(AGAIN) == 2) result = 21;
             if (asks(CALLER | GetCurrentProcessId()) != 1) result = 13;
             if (!ends_in_its_call()) result = 14;
             if (*page_view != REPLIED) result = 19;
@@ -628,6 +680,11 @@ static U ends(H service, int looks) {
             // First with the token of an ordinary user, if one was there
             if (asks(TOKEN) == 2) result = 16;
             if (asks(LENDS | GetCurrentProcessId()) != 1) result = 18;
+            // No other call of root meanwhile, it could help.
+            const U started = asks(LATER);
+            Sleep(4000);
+            const U was = asks(WAS_LATER);
+            if (started != 1 || was != 1) result = 250 + was;
             for (U i = 0; i < 8; ++i)
                 if (asks(KEEPS) != 1 || asks(PLAIN) != 1) result = 12;
             U code = 259;

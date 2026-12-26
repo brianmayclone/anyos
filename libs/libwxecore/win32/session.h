@@ -221,7 +221,7 @@ static int impersonate(const Token *token, u32 level, u32 call) {
     if (own != token->principal) {
         const uint64_t result = WxeRestrict(RUN_AS_USER, token->principal | (uint64_t)call << 32, token->limits | (uint64_t)level << ACTING_SHIFT);
         if (result == 2 && !token->principal) {
-            *thread_level() = NAMES_ROOT | 1;
+            *thread_level() = NAMES_ROOT | (wxe_thread_is_limited() ? 1 : level);
             return 1;
         }
         if (result != 1) {

@@ -130,6 +130,12 @@ fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
             if scheduler::run_thread_as(who as u16, (who >> 16) as u16, more, acting, 0) {
                 return Ok(1);
             }
+            // A token of root only gives its name and no right. So no call has to
+            // vouch for it: services keep such a token for work that they finish
+            // after the answer.
+            if (who, call) == (0, 0) && scheduler::run_thread_as(0, 0, more, acting, crate::task::restriction::new_loan()) {
+                return Ok(2);
+            }
             match super::rpc::act_for_caller(who, call, more, acting) {
                 Some(true) => Ok(1),
                 Some(false) => Ok(2),
