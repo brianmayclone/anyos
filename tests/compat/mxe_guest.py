@@ -146,11 +146,11 @@ def main():
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 141 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 143 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
         if args.metal_library:
-            checks.append(("MXE_METAL=1 mac metal /opt/mxe/test.metallib | grep -i -e checks -e fail", "141 checks, 0 failures"))
+            checks.append(("MXE_METAL=1 mac metal /opt/mxe/test.metallib | grep -i -e checks -e fail", "143 checks, 0 failures"))
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
     script = args.output / "run.sh"

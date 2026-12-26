@@ -77,6 +77,10 @@ unsafe extern "C" fn mxe_memory_around(at: usize, size: usize, start: *mut usize
 extern "C" {
     /// Metal keeps this memory no longer, see shared.cpp.
     fn mxe_metal_forget(at: usize, size: u64);
+    fn mxe_metal_holds(at: usize, size: u64) -> bool;
+}
+pub fn metal_holds(at: usize, size: usize) -> bool {
+    unsafe { mxe_metal_holds(at, size as u64) }
 }
 /// The program gives this memory back, or puts other memory in its place. Call
 /// it before that happens.

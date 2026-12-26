@@ -1,6 +1,7 @@
 // Metal as a program uses it: metal LIBRARY. The shaders are in metal/shaders.ll.
 #import <Foundation/Foundation.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <unistd.h>
 typedef struct { NSUInteger w, h, d; } Extent; typedef struct { NSUInteger x, y, z; Extent size; } Box; typedef struct { double r, g, b, a; } Clear;
 extern id MTLCreateSystemDefaultDevice(void);
@@ -335,6 +336,9 @@ int main(int argc, char **argv) {
         munmap(own + 3 * WORDS, PART); uint32_t *other = mmap(own + 3 * WORDS, PART, 3, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0); other[0] = 9;
         c = [queue commandBuffer]; x = [c blitCommandEncoder]; [x copyFromBuffer:all sourceOffset:8 toBuffer:inner destinationOffset:0 size:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; check(own[WORDS] == 500 && other[0] == 9, "the rest stays shared"); c = nil; x = nil; inner = nil; all = nil;
       }
+      // A child has the memory, though no buffer uses it now, and so has a second buffer after that.
+      usleep(100000); own[3] = 33; int state = 0; pid_t child = fork(); if (!child) _exit(own[3] == 33 && own[2] == 500 ? 7 : 1); waitpid(child, &state, 0); check(WIFEXITED(state) && WEXITSTATUS(state) == 7, "a child has the memory");
+      @autoreleasepool { id<Metal> again = [d newBufferWithBytesNoCopy:own length:2 * PART options:0 deallocator:nil]; check(again && [again contents] == own && own[3] == 33, "shared again"); again = nil; }
       usleep(100000); own[0] = 1; check(own[1] == 1 && own[2] == 500 && own[WORDS + 1] == 500 && own[2 * WORDS + 7] == 2 * WORDS + 7 && own[3 * WORDS] == 9, "contents afterwards"); munmap(own, 4 * PART);
     }
     // Textures in the memory of a buffer: rows as short as the device likes them, and longer ones

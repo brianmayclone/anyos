@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <atomic>
 #include <new>
+#include <pthread.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <vector>
 
 namespace metal {
 // ---- Buffers. The kernel of anyOS lets the pages of the program and those of the driver change places, see
@@ -13,6 +15,13 @@ namespace metal {
 static std::mutex lock;
 static std::map<uintptr_t, Buffer *> shared;  // by the address in the program
 static std::atomic<bool> sharing{false};
+// Memory that no buffer uses stays shared for a while, as programs take the same for the next picture. It goes back
+// before the program unmaps it or makes a child, which would not have the pages of the card. Not memory of the heap,
+// which goes its own ways.
+extern "C" bool mi_is_in_heap_region(const void *p);
+static std::vector<Buffer *> unused;  // the oldest first
+static uint64_t unused_bytes;
+static const uint64_t KEPT = 1ull << 30;
 
 /// Whether the memory belongs to a file that is mapped nowhere else in this program. In sys/port/memory.rs.
 extern "C" bool mxe_memory_of_file(const void *at, uint64_t bytes);
@@ -39,8 +48,19 @@ static void part_ways(Buffer *b) {
   if (!back) { fprintf(stderr, "MXE: the memory at %p stays with Metal\n", b->contents); return; }  // the program still uses it, so nobody else may get it
   b->contents = b->place; b->place = nullptr; release(b);
 }
+static void use(Buffer *b) { if (b->uses++) return; unused.erase(std::find(unused.begin(), unused.end(), b)); unused_bytes -= b->bytes; }
+static void drop_unused(uint64_t most) { while (unused_bytes > most) { Buffer *b = unused.front(); use(b); part_ways(b); } }
+static void unuse(Buffer *b) { if (--b->uses) return; if (!b->gone.empty() || mi_is_in_heap_region(b->contents)) { part_ways(b); return; } unused.push_back(b); unused_bytes += b->bytes; drop_unused(KEPT); }
+/// Takes away what is unused in this range. False if something else is there.
+static bool clear(uintptr_t at, uint64_t bytes) {
+  for (;;) {
+    Buffer *b = nullptr; auto next = shared.lower_bound(at); if (next != shared.end() && next->first < at + bytes) b = next->second; else if (next != shared.begin()) if (auto &[start, x] = *std::prev(next); at < start + x->bytes) b = x;
+    if (!b) return true; if (b->uses) return false; use(b); part_ways(b);
+  }
+}
 static Buffer *whole(uintptr_t at, uint64_t bytes) {
-  auto next = shared.lower_bound(at); if (next != shared.end() && next->first < at + bytes) return nullptr; if (next != shared.begin()) if (auto &[start, b] = *std::prev(next); at < start + b->bytes) return nullptr;
+  static const bool forks = !pthread_atfork([] { lock.lock(); drop_unused(0); }, [] { lock.unlock(); }, [] { lock.unlock(); });
+  if (!forks || !clear(at, bytes)) return nullptr;
   Buffer *b = buffer(bytes, nullptr, true); if (!b) return nullptr; void *place = b->contents; auto *theirs = reinterpret_cast<char *>(at);
   for (uint64_t i = 0; i < bytes; i += 4096) __asm__ volatile("lock orb $0, %0" : "+m"(theirs[i]));  // after a fork the page may still belong to two programs. A compiler leaves out an atomic addition of 0
   memcpy(place, theirs, bytes); if (!exchange(place, theirs, bytes)) { release(b); return nullptr; }
@@ -48,7 +68,7 @@ static Buffer *whole(uintptr_t at, uint64_t bytes) {
 }
 /// The program gives this memory back. What Metal has of it stays usable for the card, but the program does not see it any more.
 extern "C" void mxe_metal_forget(uintptr_t at, uint64_t bytes) {
-  if (!sharing) return; std::lock_guard<std::mutex> one(lock); uintptr_t last = (at + bytes + 4095) & ~uintptr_t(4095); at &= ~uintptr_t(4095);
+  if (!sharing) return; std::lock_guard<std::mutex> one(lock); uintptr_t last = (at + bytes + 4095) & ~uintptr_t(4095); at &= ~uintptr_t(4095); clear(at, last - at);
   for (auto &[start, b] : shared) {
     if (start >= last || start + b->bytes <= at) continue; uint64_t from = std::max(at, start) - start, end = std::min<uint64_t>(last - start, b->bytes);
     // Only what is still shared changes places again, piece by piece.
@@ -57,22 +77,24 @@ extern "C" void mxe_metal_forget(uintptr_t at, uint64_t bytes) {
     if (next < end) swap_back(b, next, end); b->gone[from] = std::max(next, end);
   }
 }
+/// Whether a buffer of the program has some of this memory.
+extern "C" bool mxe_metal_holds(uintptr_t at, uint64_t bytes) { if (!sharing) return false; std::lock_guard<std::mutex> one(lock); return !clear(at, bytes); }
 /// Whether the program has all of this part still.
 static bool there(const Buffer *b, uint64_t from, uint64_t end) { for (auto [start, stop] : b->gone) if (start < end && stop > from) return false; return true; }
 
 Buffer *share(uint64_t bytes, void *theirs) {
   if (!device()->card || !bytes || (uintptr_t(theirs) | bytes) & 4095) return nullptr; std::lock_guard<std::mutex> one(lock); auto at = uintptr_t(theirs), end = at + bytes;
-  auto next = shared.lower_bound(at + 1); if (next != shared.begin()) { auto &[start, b] = *std::prev(next); if (at < start + b->bytes) return end <= start + b->bytes && there(b, at - start, end - start) ? part(b, at - start, bytes) : nullptr; }
+  auto next = shared.lower_bound(at + 1); if (next != shared.begin()) { auto &[start, b] = *std::prev(next); if (at < start + b->bytes && end <= start + b->bytes && there(b, at - start, end - start)) { if (b->uses || b->bytes != bytes) { use(b); Buffer *p = part(b, at - start, bytes); unuse(b); return p; } use(b); return b; } }
   // Programs ask for a part first and for all of it later. Then a part that is shared already would be in the way.
   const uint64_t MORE = 1 << 20; uintptr_t start; uint64_t length;
   if (mxe_memory_around(at, bytes, &start, &length) && length > bytes && length - bytes <= MORE && !((start | length) & 4095)) if (Buffer *w = whole(start, length)) {
-    Buffer *b = part(w, at - start, bytes); if (!--w->uses) part_ways(w); if (b) return b;
+    Buffer *b = part(w, at - start, bytes); unuse(w); if (b) return b;
   }
   return whole(at, bytes);
 }
 
 void give_back(Buffer *b) {
-  std::lock_guard<std::mutex> one(lock); if (Buffer *w = b->whole) { b->whole = nullptr; release(b); b = w; } if (!--b->uses) part_ways(b);
+  std::lock_guard<std::mutex> one(lock); if (Buffer *w = b->whole) { b->whole = nullptr; release(b); b = w; } unuse(b);
 }
 
 // ---- Textures

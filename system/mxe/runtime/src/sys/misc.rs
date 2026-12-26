@@ -130,6 +130,9 @@ pub unsafe extern "C" fn madvise(at: *mut c_void, len: usize, advice: c_int) -> 
         _ => return 0,
     };
     let start = at as usize & !4095;
+    if advice == libc::MADV_FREE && super::port::metal_holds(start, at as usize + len - start) {
+        return 0;
+    }
     libc::madvise(start as *mut c_void, at as usize + len - start, advice)
 }
 pub unsafe extern "C" fn msync(at: *mut c_void, len: usize, flags: c_int) -> c_int {
