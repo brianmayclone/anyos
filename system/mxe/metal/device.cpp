@@ -1,4 +1,5 @@
 #include "shared.h"
+#include <algorithm>
 #include <new>
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +48,7 @@ int Device::kind(uint32_t allowed, VkMemoryPropertyFlags wanted) const { for (ui
 VkBufferCreateInfo buffer_info(uint64_t bytes) {
   VkBufferCreateInfo i{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; i.size = bytes; i.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT; return i;
 }
-Buffer *buffer(uint64_t bytes, void *theirs) {
+Buffer *buffer(uint64_t bytes, void *theirs, bool raw) {
   Device *d = device(); if (d && !d->lost && theirs && !d->GetMemoryHostPointerPropertiesEXT) return share(bytes, theirs); if (!d || d->lost || !bytes || (theirs && (!d->GetMemoryHostPointerPropertiesEXT || (uintptr_t(theirs) | bytes) & 4095))) return nullptr; auto *b = new (std::nothrow) Buffer; if (!b) return nullptr; b->bytes = bytes;
   VkBufferCreateInfo i = buffer_info(bytes);
   const VkExternalMemoryHandleTypeFlagBits from = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT; VkExternalMemoryBufferCreateInfo outside{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, nullptr, from}; if (theirs) i.pNext = &outside;
@@ -57,10 +58,12 @@ Buffer *buffer(uint64_t bytes, void *theirs) {
   int k = d->kind(r.memoryTypeBits, seen | VK_MEMORY_PROPERTY_HOST_CACHED_BIT); if (k < 0) k = d->kind(r.memoryTypeBits, seen); if (k < 0) { release(b); return nullptr; } b->kind = uint32_t(k);
   VkMemoryAllocateFlagsInfo f{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO}; f.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT; // A device may draw blocks of pixels past the last row of a texture in the buffer.
   b->room = theirs ? r.size : r.size + (bytes >> 16 ? 262144 : 4096); VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &f, b->room, uint32_t(k)}; VkImportMemoryHostPointerInfoEXT in{VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT, nullptr, from, theirs}; if (theirs) f.pNext = &in;
-  if (!d->good(d->AllocateMemory(d->device, &a, nullptr, &b->memory)) || !d->good(d->BindBufferMemory(d->device, b->buffer, b->memory, 0)) || !d->good(d->MapMemory(d->device, b->memory, 0, VK_WHOLE_SIZE, 0, &b->contents))) { release(b); return nullptr; }
-  VkBufferDeviceAddressInfo at{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, b->buffer}; b->address = d->GetBufferDeviceAddress(d->device, &at); if (!theirs) memset(b->contents, 0, bytes); return b;
+  if (!theirs) { if (!take(b->kind, b->room, raw || bytes >= 4096 ? std::max<uint64_t>(r.alignment, 4096) : r.alignment, true, b->piece)) { release(b); return nullptr; } b->memory = b->piece.memory; b->start = b->piece.offset; b->contents = b->piece.contents; }
+  else if (!d->good(d->AllocateMemory(d->device, &a, nullptr, &b->memory)) || !d->good(d->MapMemory(d->device, b->memory, 0, VK_WHOLE_SIZE, 0, &b->contents))) { release(b); return nullptr; }
+  if (!d->good(d->BindBufferMemory(d->device, b->buffer, b->memory, b->start))) { release(b); return nullptr; }
+  VkBufferDeviceAddressInfo at{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, b->buffer}; b->address = d->GetBufferDeviceAddress(d->device, &at); if (!theirs && !raw) memset(b->contents, 0, bytes); return b;
 }
-void release(Buffer *b) { if (b->place || b->whole) { give_back(b); return; } Device *d = device(); if (b->buffer) d->DestroyBuffer(d->device, b->buffer, nullptr); if (b->memory) d->FreeMemory(d->device, b->memory, nullptr); delete b; }
+void release(Buffer *b) { if (b->place || b->whole) { give_back(b); return; } Device *d = device(); if (b->buffer) d->DestroyBuffer(d->device, b->buffer, nullptr); if (b->piece.block) give(b->piece); else if (b->memory) d->FreeMemory(d->device, b->memory, nullptr); delete b; }
 
 void barrier(VkCommandBuffer c) { VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT}; device()->CmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &m, 0, nullptr, 0, nullptr); }
 

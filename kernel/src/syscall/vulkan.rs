@@ -38,7 +38,7 @@ const FENCE: u64 = 11;
 /// Commands as a guest has written them.
 const COMMANDS: u64 = 12;
 /// Memory that the program already had becomes memory of a Vulkan object,
-/// without a copy: a is the address that MEMORY gave, b the program's own
+/// without a copy: a is an address in what MEMORY gave, b the program's own
 /// memory, c the size. The pages of both change places, so the program brings
 /// the contents over before. The same call undoes it, which has to come before
 /// FREE. Only on a virtual card, instance is zero. The lowest bit of c allows

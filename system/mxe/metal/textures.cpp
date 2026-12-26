@@ -58,7 +58,7 @@ static Texture *texture(const MXEMetalTexture &m) {
   VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; i.flags = (cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0) | (color ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0); i.imageType = m.type <= D1Array ? VK_IMAGE_TYPE_1D : m.type == D3 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D; i.format = f.format; i.extent = {m.width, m.height, m.depth}; i.mipLevels = m.mipmaps; i.arrayLayers = m.layers * (cube ? 6 : 1);
   i.samples = VkSampleCountFlagBits(m.samples ? m.samples : 1); i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (m.usage & Write || (m.usage & Target && color && m.samples <= 1 && storable(f, VK_IMAGE_TILING_OPTIMAL)) ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | (m.usage & Target || !color ? color ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0);
   if (!d->good(d->CreateImage(d->device, &i, nullptr, &t->image))) { release(t); return nullptr; } VkMemoryRequirements r; d->GetImageMemoryRequirements(d->device, t->image, &r); int k = d->kind(r.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT); if (k < 0) k = d->kind(r.memoryTypeBits, 0);
-  VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, r.size, uint32_t(k)}; if (k < 0 || !d->good(d->AllocateMemory(d->device, &a, nullptr, &t->memory)) || !d->good(d->BindImageMemory(d->device, t->image, t->memory, 0)) || !views(t)) { release(t); return nullptr; }
+  if (k < 0 || !take(uint32_t(k), r.size, r.alignment, false, t->piece) || !d->good(d->BindImageMemory(d->device, t->image, t->piece.memory, t->piece.offset)) || !views(t)) { release(t); return nullptr; }
   if (!arrange(t, VK_IMAGE_LAYOUT_UNDEFINED)) { release(t); return nullptr; } return t;
 }
 
@@ -81,7 +81,7 @@ static Texture *inside(Buffer *b, const MXEMetalTexture &m, uint64_t offset, uin
     if (r) { i = row_by_row(m, f, uint32_t(row / f.block)); if (!d->good(d->CreateImage(d->device, &i, nullptr, &t->image)) || row_of(t->image) != row) { release(t); return nullptr; } }
   }
   VkMemoryRequirements r; d->GetImageMemoryRequirements(d->device, t->image, &r); if (m.usage & Target && r.size > b->room - offset && !(t->drawn = texture(m))) { release(t); return nullptr; }
-  if (offset % r.alignment || !(r.memoryTypeBits >> b->kind & 1) || !d->good(d->BindImageMemory(d->device, t->image, b->memory, offset)) || !views(t) || !arrange(t, i.initialLayout)) { release(t); return nullptr; } return t;
+  if ((b->start + offset) % r.alignment || !(r.memoryTypeBits >> b->kind & 1) || !d->good(d->BindImageMemory(d->device, t->image, b->memory, b->start + offset)) || !views(t) || !arrange(t, i.initialLayout)) { release(t); return nullptr; } return t;
 }
 static uint64_t rows(uint32_t metal) {
   Device *d = device(); Format f = format(metal); if (d && d->card) return 16; if (!d || f.aspect != VK_IMAGE_ASPECT_COLOR_BIT || f.side != 1) return 256; MXEMetalTexture m{}; m.height = 1; VkImageCreateInfo i = row_by_row(m, f, 1); VkImage x; if (!d->good(d->CreateImage(d->device, &i, nullptr, &x))) return 256;
@@ -103,7 +103,7 @@ VkImageView target(Texture *t, uint32_t mipmap, uint32_t layer, uint32_t layers)
   VkImageViewCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; i.image = t->image; i.viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : m.type <= D1Array ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_2D; i.format = t->format.format; i.subresourceRange = {t->format.aspect, m.first_mipmap + mipmap, 1, m.first_layer + layer, layers}; return d->good(d->CreateImageView(d->device, &i, nullptr, &v)) ? v : v = 0;
 }
 void release(Texture *t) {
-  if (--t->uses) return; Device *d = device(); if (t->drawn) release(t->drawn); for (auto &x : t->targets) if (x.second) d->DestroyImageView(d->device, x.second, nullptr); if (t->sampled) d->DestroyImageView(d->device, t->sampled, nullptr); if (t->stored) d->DestroyImageView(d->device, t->stored, nullptr); if (t->parent) release(t->parent); else { if (t->image) d->DestroyImage(d->device, t->image, nullptr); if (t->memory) d->FreeMemory(d->device, t->memory, nullptr); } delete t;
+  if (--t->uses) return; Device *d = device(); if (t->drawn) release(t->drawn); for (auto &x : t->targets) if (x.second) d->DestroyImageView(d->device, x.second, nullptr); if (t->sampled) d->DestroyImageView(d->device, t->sampled, nullptr); if (t->stored) d->DestroyImageView(d->device, t->stored, nullptr); if (t->parent) release(t->parent); else { if (t->image) d->DestroyImage(d->device, t->image, nullptr); give(t->piece); } delete t;
 }
 
 static bool copy(Texture *t, const MXEMetalRegion &r, bool in) {

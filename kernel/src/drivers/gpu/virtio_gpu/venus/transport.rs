@@ -279,12 +279,13 @@ impl VirtioGpu {
     }
 
     /// Where in the window the memory is that the current program got at this
-    /// address, and its size. Not for the memory of rings.
+    /// address, and how much follows. Not for the memory of rings.
     pub(in super::super) fn venus_place(&mut self, address: u64) -> Option<(u64, u64)> {
         let start = virtual_mem::virt_to_phys(VirtAddr::new(self.venus_aperture))?;
         let client = self.venus_client(Self::current_owner())?;
-        let blob = client.blobs.iter().find(|b| b.mapped && b.state == State::Used && address != 0 && b.address == address)?;
-        (!client.rings.iter().any(|r| r.1 == blob.id)).then_some((start + blob.offset, blob.size))
+        let blob = client.blobs.iter().find(|b| b.mapped && b.state == State::Used && b.address != 0 && (b.address..b.address + b.size).contains(&address))?;
+        let inside = address - blob.address;
+        (!client.rings.iter().any(|r| r.1 == blob.id)).then_some((start + blob.offset + inside, blob.size - inside))
     }
 
     /// Second half. `gone`: no page of the program shows this memory any more.

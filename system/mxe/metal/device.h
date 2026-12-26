@@ -1,6 +1,7 @@
 // The Vulkan device behind Metal and the memory on it.
 #pragma once
 #include "metal.h"
+#include "pool.h"
 #include <vulkan/vulkan.h>
 #include <atomic>
 #include <map>
@@ -43,14 +44,14 @@ Device *device();
 
 enum class Kind : uint32_t { Buffer = 0x4d42, Texture, Sampler, Pipeline, Commands };
 struct Object { Kind kind; explicit Object(Kind k) : kind(k) {} };
-struct Buffer : Object { Buffer() : Object(Kind::Buffer) {} VkBuffer buffer = 0; VkDeviceMemory memory = 0; void *contents = nullptr; uint64_t address = 0, bytes = 0, room = 0; uint32_t kind = 0;  // `room`: with the unused end of its memory
+struct Buffer : Object { Buffer() : Object(Kind::Buffer) {} VkBuffer buffer = 0; Piece piece; VkDeviceMemory memory = 0; uint64_t start = 0; void *contents = nullptr; uint64_t address = 0, bytes = 0, room = 0; uint32_t kind = 0;  // It starts at `start` in `memory`. `room`: with the unused end
   void *place = nullptr; Buffer *whole = nullptr; uint32_t uses = 1; };  // see shared.cpp: where the driver had put the memory; the buffer that this one is a part of
 /// How the pixels of a format lie in memory: compressed ones come in blocks.
 struct Format { VkFormat format; uint8_t block, side; VkImageAspectFlags aspect; bool alpha; };
 Format format(uint32_t metal);
 struct Texture : Object {
   Texture() : Object(Kind::Texture) {}
-  VkImage image = 0; VkDeviceMemory memory = 0; Texture *parent = nullptr; Format format{}; MXEMetalTexture made{};
+  VkImage image = 0; Piece piece; Texture *parent = nullptr; Format format{}; MXEMetalTexture made{};
   VkImageView sampled = 0, stored = 0;  // stored only if the program writes to it
   std::map<uint64_t, VkImageView> targets; std::mutex lock; VkImageTiling tiling = VK_IMAGE_TILING_OPTIMAL;
   std::atomic<uint32_t> uses{1};
@@ -62,7 +63,8 @@ bool storable(const Format &f, VkImageTiling tiling);
 struct Sampler : Object { Sampler() : Object(Kind::Sampler) {} VkSampler sampler = 0; };
 
 /// `theirs` is NULL or memory of the program that the buffer shares, in whole pages. NULL if that does not work.
-Buffer *buffer(uint64_t bytes, void *theirs = nullptr);
+/// Its memory is empty, unless `raw`. It starts at a page, if it is `raw` or as long as one.
+Buffer *buffer(uint64_t bytes, void *theirs = nullptr, bool raw = false);
 VkBufferCreateInfo buffer_info(uint64_t bytes);
 void release(Buffer *b);
 void release(Texture *t);

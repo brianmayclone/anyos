@@ -487,8 +487,8 @@ pub trait GpuDriver: Send {
         None
     }
 
-    /// Physical address and size of the storage that the current program got
-    /// at this address.
+    /// Physical address of the storage that the current program got at this
+    /// address, and how many bytes follow.
     fn venus_place(&mut self, _address: u64) -> Option<(u64, u64)> {
         None
     }
