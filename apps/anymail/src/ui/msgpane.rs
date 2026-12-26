@@ -118,6 +118,8 @@ pub(crate) fn build() -> (anyui::View, usize) {
     body.set_color(colors.editor_bg);
     body.set_text_color(colors.text);
     body.set_show_line_numbers(false);
+    // A message to read has no marked line: a colour without opacity.
+    body.set_palette([0, 0, 0, 1, 0]);
     body.set_read_only(true);
     panel.add(&body);
 

@@ -29,6 +29,8 @@ pub(crate) fn build(
     body.set_color(body_background);
     body.set_text_color(text);
     body.set_show_line_numbers(false);
+    // A message to read has no marked line: a colour without opacity.
+    body.set_palette([0, 0, 0, 1, 0]);
     panel.add(&body);
     (panel, header, body)
 }
