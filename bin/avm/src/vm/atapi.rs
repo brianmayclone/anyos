@@ -37,6 +37,43 @@ pub(super) struct Atapi {
     pub(super) irq: bool,
 }
 
+/// Page of the MODE SENSE command: reads CD and DVD, has a tray that the guest
+/// can lock and open, 2 MB of memory and the speed of an 8x DVD drive (in kB/s).
+const CAPABILITIES: [u8; 20] =
+    [0x2a, 18, 0x0b, 0, 0, 0, 0x29, 0, 0x2b, 0x48, 0, 0, 8, 0, 0x2b, 0x48, 0, 0, 0, 0];
+
+const DVD_ROM: u8 = 0x10;
+const CD_ROM: u8 = 8;
+
+/// What the drive can do, and with a disc also what kind it is. Linux takes
+/// the kind as the sign that there is a disc.
+fn configuration(wanted: u8, start: u16, disc: bool) -> Vec<u8> {
+    let here = disc as u8;
+    let features: [(u16, u8, bool, &[u8]); 5] = [
+        (0x00, 0, true, &[0, DVD_ROM, here, 0, 0, CD_ROM, 0, 0]),
+        (0x01, 2, true, &[0, 0, 0, 2, 0, 0, 0, 0]), // Connected as ATAPI
+        (0x03, 0, true, &[0x29, 0, 0, 0]),          // Removable medium
+        (0x10, 0, disc, &[0, 0, 8, 0, 0, 16, 0, 0]), // Blocks of 2048 bytes
+        (0x1f, 0, disc, &[0, 0, 0, 0]),             // Reads DVD
+    ];
+    let mut data = alloc::vec![0, 0, 0, 0, 0, 0, 0, DVD_ROM * here];
+    for (code, version, current, body) in features {
+        let fits = match wanted {
+            0 => code >= start,
+            1 => code >= start && current,
+            _ => code == start,
+        };
+        if fits {
+            let always = !matches!(code, 0x10 | 0x1f) as u8;
+            data.extend_from_slice(&code.to_be_bytes());
+            data.extend_from_slice(&[version << 2 | always << 1 | current as u8, body.len() as u8]);
+            data.extend_from_slice(body);
+        }
+    }
+    data[3] = data.len() as u8 - 4;
+    data
+}
+
 impl Atapi {
     pub(super) fn new(media: Storage) -> Self {
         let mut cd = Self {
@@ -115,12 +152,13 @@ impl Atapi {
     }
 
     /// Import discs are transient. The host cannot overwrite configured
-    /// media, an in-flight reply, or a mounted volume locked by a guest.
+    /// media, an in-flight reply, or a mounted volume locked by a guest. Linux
+    /// also locks an empty drive, which only keeps its tray closed.
     pub(super) fn insert(&mut self, data: Vec<u8>) -> bool {
         if data.is_empty()
             || !data.len().is_multiple_of(BLOCK)
             || !matches!(self.media, Storage::Memory(_))
-            || self.locked
+            || self.locked && self.blocks() != 0
             || self.registers[7] & STATUS_DRQ != 0
         {
             return false;
@@ -451,8 +489,26 @@ impl Atapi {
                 }
                 self.reply(data, allocation);
             }
-            0x46 => self.reply(alloc::vec![0, 0, 0, 4, 0, 0, 0, 0x10], allocation),
-            0x5a => self.reply(alloc::vec![0, 6, 0, 0x80, 0, 0, 0, 0], allocation),
+            0x46 => {
+                let start = u16::from_be_bytes([c[2], c[3]]);
+                self.reply(configuration(c[1] & 3, start, blocks != 0), allocation);
+            }
+            0x51 if blocks == 0 => self.fail(2, 0x3a),
+            0x51 => {
+                // A finished disc with one session and one track
+                let mut data = alloc::vec![0; 34];
+                data[1] = 32;
+                data[2..7].copy_from_slice(&[0x0e, 1, 1, 1, 1]);
+                self.reply(data, allocation);
+            }
+            0x5a => {
+                let mut data = alloc::vec![0, 6, 0, 0x80, 0, 0, 0, 0];
+                if matches!(c[2] & 0x3f, 0x2a | 0x3f) {
+                    data.extend_from_slice(&CAPABILITIES);
+                    data[1] = data.len() as u8 - 2;
+                }
+                self.reply(data, allocation);
+            }
             0x2a | 0xaa => self.fail(7, 0x27),
             _ => self.fail(5, 0x20),
         }
@@ -484,6 +540,7 @@ mod tests {
         let event = [0x4a, 1, 0, 0, 16, 0, 0, 0, 8, 0, 0, 0];
         packet(&mut d, capacity, 2048);
         assert_eq!(d.sense, (2, 0x3a));
+        packet(&mut d, [0x1e, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], 2048);
         assert!(d.insert(alloc::vec![0; 2 * BLOCK]));
         packet(&mut d, event, 2048);
         assert!(!d.insert(alloc::vec![0; BLOCK]));
@@ -506,6 +563,30 @@ mod tests {
         packet(&mut d, event, 2048);
         d.read_data(&mut bytes);
         assert_eq!(bytes, [0, 6, 4, 16, 3, 0, 0, 0]);
+    }
+
+    #[test]
+    fn an_empty_drive_does_not_name_a_kind_of_disc() {
+        let empty = configuration(0, 0, false);
+        assert_eq!((empty[7], empty.len()), (0, 4 + empty[3] as usize));
+        let full = configuration(0, 0, true);
+        assert_eq!((full[7], full.len()), (DVD_ROM, empty.len()));
+        assert_eq!(full[8..16], [0, 0, 3, 8, 0, DVD_ROM, 1, 0]);
+        assert_eq!(configuration(1, 4, false).len(), 8);
+        assert_eq!(configuration(1, 4, true).len(), 8 + 12 + 8);
+        assert_eq!(configuration(2, 3, true)[8..], [0, 3, 3, 4, 0x29, 0, 0, 0]);
+        let mut d = Atapi::new(Storage::Memory(Vec::new()));
+        let disc = [0x51, 0, 0, 0, 0, 0, 0, 0, 34, 0, 0, 0];
+        packet(&mut d, disc, 2048);
+        assert_eq!(d.sense, (2, 0x3a));
+        let mut d = drive();
+        packet(&mut d, disc, 2048);
+        let mut bytes = [0; 34];
+        d.read_data(&mut bytes);
+        assert_eq!(bytes[..7], [0, 32, 0x0e, 1, 1, 1, 1]);
+        packet(&mut d, [0x5a, 0, 0x2a, 0, 0, 0, 0, 0, 28, 0, 0, 0], 2048);
+        d.read_data(&mut bytes[..28]);
+        assert_eq!(bytes[..10], [0, 26, 0, 0x80, 0, 0, 0, 0, 0x2a, 18]);
     }
 
     #[test]
