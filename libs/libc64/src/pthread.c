@@ -51,6 +51,7 @@ typedef struct {
 
 static _pthread_info_t _thread_info[MAX_THREADS];
 static volatile int    _thread_info_lock = 0; /* Simple spinlock for the info table. */
+static volatile int    _create_lock = 0;      /* Only one new thread at a time has TID 0 there. */
 
 /* ── TLS data ── */
 static volatile int    _tls_key_lock = 0;
@@ -183,22 +184,20 @@ __attribute__((noinline))
 static void _pthread_trampoline(void) {
     /* Identify ourselves and fetch our start_routine + arg from the info table. */
     pthread_t self = (pthread_t)_syscall(SYS_GETPID, 0, 0, 0, 0, 0);
-    _pthread_info_t *info = _get_thread_info(self, 0);
+    _pthread_info_t *info;
 
-    void *retval = NULL;
-    if (info && info->start_routine) {
-        retval = info->start_routine(info->start_arg);
+    /* This thread can run before pthread_create() has stored its TID. */
+    while (!(info = _get_thread_info(self, 0))) {
+        _syscall(SYS_YIELD, 0, 0, 0, 0, 0);
     }
 
     /* Store the return value and mark the thread as finished. */
-    if (info) {
-        info->retval = retval;
-        __atomic_store_n(&info->finished, 1, __ATOMIC_RELEASE);
+    info->retval = info->start_routine(info->start_arg);
+    __atomic_store_n(&info->finished, 1, __ATOMIC_RELEASE);
 
-        /* If detached, clean up immediately. */
-        if (__atomic_load_n(&info->detached, __ATOMIC_ACQUIRE)) {
-            _free_thread_info(info);
-        }
+    /* If detached, clean up immediately. */
+    if (__atomic_load_n(&info->detached, __ATOMIC_ACQUIRE)) {
+        _free_thread_info(info);
     }
 
     /* Run TLS destructors before exiting. */
@@ -235,18 +234,18 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     uintptr_t stack_top = (uintptr_t)stack_base + stack_size;
 
     /*
-     * Set up the initial RSP with a fake return address (0) at the top,
-     * 16-byte aligned per the System V AMD64 ABI.  The trampoline never
-     * returns, so the fake address is just for stack unwinder safety.
+     * Set up the initial RSP with a return address at the top, 16-byte
+     * aligned per the System V AMD64 ABI.  The trampoline never returns, but
+     * the kernel refuses a thread whose return address is not code.
      *
      * Stack layout (growing downward):
-     *   stack_top - 8  : 0  (fake return address)
+     *   stack_top - 8  : pthread_exit
      *   RSP = stack_top - 8
      *
      * After the CALL-like entry the kernel performs, RSP points here.
      */
     uintptr_t *slot_retaddr = (uintptr_t *)(stack_top - 8);
-    *slot_retaddr = 0;
+    *slot_retaddr = (uintptr_t)pthread_exit;
     uintptr_t user_rsp = stack_top - 8;
 
     /*
@@ -263,8 +262,10 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
      * patch the TID, we allocate the slot with a sentinel TID first,
      * store the routine/arg, then patch the TID after creation.
      */
+    _spin_lock(&_create_lock);
     _pthread_info_t *info = _get_thread_info(0, 1);
     if (!info) {
+        _spin_unlock(&_create_lock);
         _syscall(SYS_MUNMAP, (long)(uintptr_t)stack_base, (long)stack_size, 0, 0, 0);
         return EAGAIN;
     }
@@ -291,6 +292,7 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     if (tid == 0) {
         /* Creation failed — clean up the pre-allocated slot and stack. */
         _free_thread_info(info);
+        _spin_unlock(&_create_lock);
         return EAGAIN;
     }
 
@@ -303,6 +305,7 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
      * the fields we wrote above (start_routine, start_arg, etc.).
      */
     __atomic_store_n(&info->tid, (pthread_t)tid, __ATOMIC_RELEASE);
+    _spin_unlock(&_create_lock);
 
     *thread = (pthread_t)tid;
     return 0;

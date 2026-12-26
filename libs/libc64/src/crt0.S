@@ -12,6 +12,9 @@
 _start:
     /* Clear frame pointer for backtraces */
     xorq %rbp, %rbp
+    /* The kernel enters as if by a call, 8 bytes off. The ABI wants 16 here,
+       and compiled code copies with aligned SSE instructions. */
+    andq $-16, %rsp
     /* __libc_start_main parses args and calls main(argc, argv) */
     call __libc_start_main
     /* Should not reach here (__libc_start_main calls exit) */
