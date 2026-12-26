@@ -540,6 +540,11 @@ does not; a line that has to give too much goes dark; a village gets electric
 lanterns and loses them; glowing stone shows itself beside a mine; every deed a
 topic asks for can be done. `forger_net.rs` lets a guest study and steer.
 
+`forger_steam.rs` checks coal power stations: draught, a dry boiler, a lid on the
+chimney, two boilers on three turbines, a belt and a goods wagon that bring coal.
+`--showcase --coal --land=3 --seed=42` shows one. Measured in anyOS over VirGL on an
+RTX card at 1600x900: medians of 46 to 61 pictures a second by day and at night.
+
 `--showcase --plant` runs a plant from its start to the meltdown, with the
 pages of panel and desk. Measured in anyOS over VirGL on an RTX card at
 800x600: 58 to 62 pictures a second, 46 while the page of the desk opened. With

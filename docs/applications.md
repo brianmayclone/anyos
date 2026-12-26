@@ -336,6 +336,13 @@ An endless land with villages, weather and seasons, drawn through libgl
   whose parts need more than it gets goes dark. A battery gives 4, a water wheel 14 and
   a generator 60 kW. A village connection takes what is left over, and with enough of
   it the lanterns of the village become electric lights.
+- Coal power station: a boiler burns coal, lit with fire steel or a torch. The hollow
+  right above it is the chimney, with walls on all four sides: twelve blocks give a full
+  fire, none lets it smoulder, a lid puts it almost out. It needs water from a pump under
+  power or a flowing fountain, and turbines, all within five blocks. One boiler gives up
+  to 340 kW, a piece of coal lasts 40 seconds at full fire. Belts that pass it feed it,
+  and goods wagons that stand beside a running belt tip their load onto it. A boiler
+  without water loses its steam and its fire, but does not burst.
 - Tokamak: sixteen vessels in a circle around a heart, eight magnet coils on them,
   coolers, heaters, pumps in water, turbines and a control panel, all within eight
   blocks. A still beside water collects heavy water, flask by flask. The coils carry
