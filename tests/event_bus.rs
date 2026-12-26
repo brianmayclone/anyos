@@ -30,6 +30,22 @@ mod syscall {
     pub mod handlers {
         pub fn wake_compositor_if_blocked() {}
     }
+    pub mod windows {
+        pub mod waits {
+            use std::sync::Mutex;
+
+            static TOLD: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+            pub fn tell_thread(tid: u32) {
+                assert!(!crate::bus::is_any_bus_locked());
+                TOLD.lock().unwrap().push(tid);
+            }
+
+            pub fn take() -> Vec<u32> {
+                std::mem::take(&mut *TOLD.lock().unwrap())
+            }
+        }
+    }
 }
 
 mod task {
@@ -56,7 +72,41 @@ mod task {
 #[path = "../kernel/src/ipc/event_bus.rs"]
 mod bus;
 
+// One test, since the lock checks see every bus of this process.
 #[test]
+fn bus_wakes_without_its_lock() {
+    broadcast_fanout_timeouts_and_teardown();
+    window_host_is_told();
+}
+
+// A window host does not wait on the bus. It is told of each event and still
+// finds it in its queue.
+fn window_host_is_told() {
+    use bus::*;
+    use syscall::windows::waits::take;
+    let ch = channel_create(b"window-host");
+    let host = channel_subscribe(ch, 0);
+    let event = EventData::new(77, 1, 2, 3, 4);
+    channel_emit_to(ch, host, event);
+    assert!(take().is_empty());
+    channel_tells(ch, 500);
+    let later = channel_subscribe(ch, 0);
+    channel_emit_to(ch, later, event);
+    assert!(take().is_empty());
+    channel_emit_to(ch, host, event);
+    assert_eq!(take(), vec![500]);
+    channel_emit(ch, event);
+    assert_eq!(take(), vec![500]);
+    assert!(task::scheduler::take().is_empty());
+    for _ in 0..3 {
+        assert_eq!(channel_poll(ch, host).unwrap().words, event.words);
+    }
+    assert!(!channel_has_events(ch, host));
+    channel_destroy(ch);
+    channel_emit(ch, event);
+    assert!(take().is_empty());
+}
+
 fn broadcast_fanout_timeouts_and_teardown() {
     use bus::*;
     use task::scheduler::take;
