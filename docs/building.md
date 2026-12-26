@@ -64,7 +64,7 @@ needed.
 | --- | --- |
 | `scripts/build.sh --iso` | UEFI image and installer, `build/anyos.iso` |
 | `scripts/build.sh --all` | UEFI and BIOS images and installer |
-| `scripts/build.sh --basic` | Quick build without the Android and macOS runtimes, Direct3D, AMD's graphics driver, the graphics service, the local AI model and the offline Debian base |
+| `scripts/build.sh --basic` | Quick build without the Android and macOS runtimes, Direct3D, AMD's graphics driver, the graphics service, the local AI model and the offline Debian base. Takes minutes instead of an hour. `scripts/setup_toolchain.sh --install --basic` installs its tools |
 
 ## Clean up and test
 

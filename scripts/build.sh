@@ -198,7 +198,7 @@ if [ "$CLEAN" -eq 1 ]; then
 fi
 
 # The marker lets a later full build return to CMake's defaults.
-OPTIONAL_PARTS=(ANYOS_AMDGPU ANYOS_AXE_RUNTIME ANYOS_MXE_RUNTIME ANYOS_WXE_D3D9 ANYOS_WXE_D3D11 ANYOS_MCP_MODEL ANYOS_ISO_LXE_BASE ANYOS_GRAPHICS_SERVICE)
+OPTIONAL_PARTS=(ANYOS_AMDGPU ANYOS_AXE_RUNTIME ANYOS_MXE_RUNTIME ANYOS_WXE_D3D9 ANYOS_WXE_D3D11 ANYOS_WXE_D3D12 ANYOS_MCP_MODEL ANYOS_ISO_LXE_BASE ANYOS_GRAPHICS_SERVICE)
 if [ "$BASIC" -eq 1 ]; then
     for part in "${OPTIONAL_PARTS[@]}"; do CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -D$part=OFF"; done
     mkdir -p "$BUILD_DIR" && touch "$BUILD_DIR/.basic"
@@ -219,7 +219,7 @@ MISSING_PARTS=""
 if [ "$BASIC" -eq 0 ] && [ "$ANYOS_ARCH" = x86_64 ]; then
     # CMake wraps long warnings, so match across line ends.
     CONFIGURED="$(tr -s ' \n' ' ' < "$BUILD_DIR/configure.log")"
-    for part in "Direct3D 9 provider" "Direct3D 11 provider" "AMD's graphics driver" "graphics service"; do
+    for part in "Direct3D 9 provider" "Direct3D 11 provider" "Direct3D 12 provider" "AMD's graphics driver" "graphics service"; do
         case "$CONFIGURED" in *"will not contain the $part"*) MISSING_PARTS="$MISSING_PARTS, $part" ;; esac
     done
     case "$CONFIGURED" in *"MXE: no macOS runtime"*|*"MXE: no libraries"*) MISSING_PARTS="$MISSING_PARTS, macOS runtime" ;; esac
