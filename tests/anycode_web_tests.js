@@ -111,3 +111,16 @@ test('changes reach the document', async () => {
   link.notify('textDocument/didChange', { textDocument: { uri: place.textDocument.uri, version: 2 }, contentChanges: [{ text: 'p { col }' }] });
   assert.ok((await labels({ ...place, position: { line: 0, character: 7 } })).includes('color'));
 });
+
+test('changed parts reach the document, one after the other', async () => {
+  const place = open('j.css', 'a { }\n/* ü */ p { }\n|');
+  const at = (line, character) => ({ line, character });
+  link.notify('textDocument/didChange', {
+    textDocument: { uri: place.textDocument.uri, version: 2 },
+    contentChanges: [
+      { range: { start: at(0, 0), end: at(1, 0) }, text: '' },
+      { range: { start: at(0, 12), end: at(0, 12) }, text: 'col' },
+    ],
+  });
+  assert.ok((await labels({ ...place, position: at(0, 15) })).includes('color'));
+});

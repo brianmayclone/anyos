@@ -69,7 +69,7 @@ impl TextEditor {
             };
             mark(row as usize, color, EDGE, EDGE, 3);
         }
-        for row in self.found_rows() {
+        for &row in self.found_rows().iter() {
             mark(row, colors.warning, EDGE, EDGE, 2);
         }
         for (row, color) in self.diagnostic_rows() {

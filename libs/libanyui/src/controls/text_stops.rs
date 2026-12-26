@@ -60,7 +60,7 @@ impl Stops {
 }
 
 impl TextEditor {
-    fn text_length(&self) -> usize {
+    pub(crate) fn text_length(&self) -> usize {
         self.lines.iter().map(|l| l.len() + 1).sum::<usize>() - 1
     }
 

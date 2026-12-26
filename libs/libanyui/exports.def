@@ -221,6 +221,8 @@ anyui_marshal_set_text
     anyui_texteditor_set_names
     anyui_texteditor_add_carets
     anyui_texteditor_follow_text
+    anyui_texteditor_get_length
+    anyui_texteditor_get_line
     anyui_texteditor_set_notes
     anyui_texteditor_get_selected_text
     anyui_texteditor_set_marks

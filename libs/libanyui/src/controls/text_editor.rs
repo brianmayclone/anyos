@@ -8,9 +8,11 @@ use super::chrome::Symbol;
 use super::text_carets::{Caret, CaretCommand, Drag};
 use super::text_find::{Place, Query, Search, Step};
 use super::text_lines::{self, LineCommand, Signs};
+use super::text_store::{Change, Lines};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 // ── Selection ────────────────────────────────────────────────────────
 
@@ -180,7 +182,8 @@ impl SyntaxDef {
 const MAX_UNDO: usize = 50;
 
 struct UndoState {
-    lines: Vec<Vec<u8>>,
+    /// What has changed since then.
+    changes: Vec<Change>,
     cursor_row: usize,
     cursor_col: usize,
     carets: Vec<Caret>,
@@ -227,7 +230,7 @@ pub(super) struct FoldRange {
 
 pub struct TextEditor {
     pub(crate) base: ControlBase,
-    pub(super) lines: Vec<Vec<u8>>,
+    pub(super) lines: Lines,
     pub(crate) cursor_row: usize,
     pub(crate) cursor_col: usize,
     pub(super) scroll_y: i32,
@@ -300,6 +303,10 @@ pub struct TextEditor {
     palette: [u32; 5],
     /// All matches of this are marked.
     find: Option<Query>,
+    /// Whether a line begins within a comment, as far as that is known.
+    in_comment: RefCell<Vec<bool>>,
+    /// The rows with a match, once somebody has asked.
+    found: RefCell<Option<Vec<usize>>>,
 }
 
 impl TextEditor {
@@ -308,7 +315,9 @@ impl TextEditor {
         let char_width = if cw > 0 { cw } else { 8 };
         Self {
             base,
-            lines: vec![Vec::new()],
+            lines: Lines::new(vec![Vec::new()]),
+            in_comment: RefCell::default(),
+            found: RefCell::default(),
             cursor_row: 0,
             cursor_col: 0,
             scroll_y: 0,
@@ -553,6 +562,7 @@ impl TextEditor {
     /// pattern that is not valid.
     pub fn set_find(&mut self, text: &[u8], flags: u32) -> bool {
         self.find = Query::new(text, flags);
+        self.found.take();
         self.base.mark_dirty();
         text.is_empty() || self.find.is_some()
     }
@@ -607,7 +617,7 @@ impl TextEditor {
         self.push_undo();
         if let Some(query) = &self.find {
             let mut lines = Vec::with_capacity(self.lines.len());
-            for line in &self.lines {
+            for line in self.lines.iter() {
                 let (mut new, mut done) = (Vec::new(), 0);
                 for (start, end, text) in query.edits(line, text) {
                     new.extend_from_slice(&line[done..start]);
@@ -625,7 +635,7 @@ impl TextEditor {
             if lines.len() != self.lines.len() {
                 self.folded_ranges.clear();
             }
-            self.lines = lines;
+            self.lines.replace(lines);
         }
         self.selection = None;
         self.set_cursor(self.cursor_row, self.cursor_col);
@@ -634,11 +644,12 @@ impl TextEditor {
 
     /// Snapshot current state onto the undo stack before a mutation.
     pub(crate) fn push_undo(&mut self) {
+        self.keep_changes();
         if self.undo_stack.len() >= MAX_UNDO {
             self.undo_stack.remove(0);
         }
         self.undo_stack.push(UndoState {
-            lines: self.lines.clone(),
+            changes: Vec::new(),
             cursor_row: self.cursor_row,
             cursor_col: self.cursor_col,
             carets: self.carets.clone(),
@@ -652,53 +663,53 @@ impl TextEditor {
     fn undo(&mut self) -> bool {
         self.typed = None;
         self.stops = None;
-        if let Some(state) = self.undo_stack.pop() {
-            // Save current state to redo stack.
-            self.redo_stack.push(UndoState {
-                lines: core::mem::replace(&mut self.lines, state.lines),
-                cursor_row: self.cursor_row,
-                cursor_col: self.cursor_col,
-                carets: core::mem::replace(&mut self.carets, state.carets),
-            });
-            self.cursor_row = state.cursor_row;
-            self.cursor_col = state.cursor_col;
-            self.deselect();
-            if let Some(before) = self.redo_stack.last() {
-                let old = before.lines.clone();
-                self.move_folds_from(&old);
-            }
-            self.update_gutter_width();
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            true
-        } else {
-            false
-        }
+        self.keep_changes();
+        let Some(state) = self.undo_stack.pop() else { return false };
+        let other = self.go_to(state);
+        self.redo_stack.push(other);
+        true
     }
 
     /// Redo the last undone edit.
     fn redo(&mut self) -> bool {
-        if let Some(state) = self.redo_stack.pop() {
-            self.undo_stack.push(UndoState {
-                lines: core::mem::replace(&mut self.lines, state.lines),
-                cursor_row: self.cursor_row,
-                cursor_col: self.cursor_col,
-                carets: core::mem::replace(&mut self.carets, state.carets),
-            });
-            self.cursor_row = state.cursor_row;
-            self.cursor_col = state.cursor_col;
-            self.deselect();
-            if let Some(before) = self.undo_stack.last() {
-                let old = before.lines.clone();
-                self.move_folds_from(&old);
-            }
-            self.update_gutter_width();
-            self.ensure_cursor_visible();
-            self.base.mark_dirty();
-            true
-        } else {
-            false
+        self.keep_changes();
+        let Some(state) = self.redo_stack.pop() else { return false };
+        let other = self.go_to(state);
+        self.undo_stack.push(other);
+        true
+    }
+
+    /// The changes up to now belong to the last step.
+    fn keep_changes(&mut self) {
+        let changes = self.lines.take_changes();
+        if changes.is_empty() {
+            return;
         }
+        // Steps that were taken back do not fit to another text.
+        self.redo_stack.clear();
+        if let Some(step) = self.undo_stack.last_mut() {
+            step.changes.extend(changes);
+        }
+    }
+
+    /// Takes the changes of a step back. Returns the step that makes them again.
+    fn go_to(&mut self, state: UndoState) -> UndoState {
+        let (cursor_row, cursor_col) = (self.cursor_row, self.cursor_col);
+        let carets = core::mem::replace(&mut self.carets, state.carets);
+        for change in state.changes.into_iter().rev() {
+            if !self.folded_ranges.is_empty() {
+                self.move_folds(change.at, change.count, change.lines.len());
+            }
+            self.lines.splice(change.at..change.at + change.count, change.lines);
+        }
+        let changes = self.lines.take_changes();
+        self.cursor_row = state.cursor_row;
+        self.cursor_col = state.cursor_col;
+        self.deselect();
+        self.update_gutter_width();
+        self.ensure_cursor_visible();
+        self.base.mark_dirty();
+        UndoState { changes, cursor_row, cursor_col, carets }
     }
 
     /// Takes the last change back or makes it again. Returns whether the text
@@ -709,17 +720,11 @@ impl TextEditor {
 
     pub fn set_text(&mut self, text: &[u8]) {
         self.stops = None;
-        self.lines.clear();
-        let mut line = Vec::new();
-        for &b in text {
-            if b == b'\n' {
-                self.lines.push(line);
-                line = Vec::new();
-            } else if b != b'\r' {
-                line.push(b);
-            }
-        }
-        self.lines.push(line);
+        let lines = text.split(|b| *b == b'\n').map(|line| {
+            if line.contains(&b'\r') { line.iter().copied().filter(|b| *b != b'\r').collect() } else { line.to_vec() }
+        });
+        let lines = lines.collect();
+        self.lines = Lines::new(lines);
         self.cursor_row = 0;
         self.cursor_col = 0;
         self.scroll_y = 0;
@@ -806,14 +811,29 @@ impl TextEditor {
     }
 
     pub fn get_text(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        for (i, line) in self.lines.iter().enumerate() {
-            if i > 0 {
-                out.push(b'\n');
-            }
-            out.extend_from_slice(line);
-        }
+        let mut out = vec![0; self.text_length()];
+        self.copy_text(&mut out);
         out
+    }
+
+    /// Copies as much of the text as there is room for. Returns how much that is.
+    pub fn copy_text(&self, out: &mut [u8]) -> usize {
+        let mut at = 0;
+        for (i, line) in self.lines.iter().enumerate() {
+            for part in [if i > 0 { &b"\n"[..] } else { b"" }, line] {
+                let count = part.len().min(out.len() - at);
+                out[at..at + count].copy_from_slice(&part[..count]);
+                at += count;
+            }
+            if at == out.len() {
+                break;
+            }
+        }
+        at
+    }
+
+    pub fn line(&self, row: usize) -> Option<&[u8]> {
+        self.lines.get(row).map(Vec::as_slice)
     }
 
     pub fn set_syntax(&mut self, data: &[u8]) {
@@ -822,6 +842,7 @@ impl TextEditor {
             data.len()
         );
         self.syntax = SyntaxDef::parse(data);
+        self.in_comment.borrow_mut().clear();
         if let Some(ref syn) = self.syntax {
             crate::log!(
                 "[SYNTAX-SERVER] parsed OK: {} keywords, {} types, {} builtins",
@@ -939,7 +960,7 @@ impl TextEditor {
         if self.folded_ranges.is_empty() {
             return;
         }
-        let same = old.iter().zip(&self.lines).take_while(|(a, b)| a == b).count();
+        let same = old.iter().zip(self.lines.iter()).take_while(|(a, b)| a == b).count();
         let rest = old.len().min(self.lines.len()) - same;
         let after = old.iter().rev().zip(self.lines.iter().rev()).take(rest).take_while(|(a, b)| a == b).count();
         self.move_folds(same, old.len() - same - after, self.lines.len() - same - after);
@@ -1253,7 +1274,7 @@ impl TextEditor {
             ends[1] = (s.start_row, s.start_col);
             ends[2] = (s.end_row, s.end_col);
         }
-        let mut new = self.lines.clone();
+        let mut new = self.lines.to_vec();
         if command == LineCommand::Comment {
             let signs = self.syntax.as_ref().map(|s| Signs {
                 line: &s.line_comment,
@@ -1275,7 +1296,7 @@ impl TextEditor {
         }
         self.push_undo();
         self.carets.clear();
-        let old = core::mem::replace(&mut self.lines, new);
+        let old = self.lines.replace(new);
         self.move_folds_from(&old);
         if command == LineCommand::Delete {
             self.selection = None;
@@ -1300,10 +1321,39 @@ impl TextEditor {
     }
 
     /// The name at the caret whose other places in the text are shown.
-    pub(super) fn found_rows(&self) -> impl Iterator<Item = usize> + '_ {
-        let query = self.find.as_ref();
-        let rows = self.lines.iter().enumerate().filter(move |(_, line)| query.is_some_and(|q| q.all(line).next().is_some()));
-        rows.map(|(row, _)| row)
+    pub(super) fn found_rows(&self) -> core::cell::Ref<'_, [usize]> {
+        self.forget_changed();
+        let mut found = self.found.borrow_mut();
+        found.get_or_insert_with(|| {
+            let Some(query) = &self.find else { return Vec::new() };
+            let rows = self.lines.iter().enumerate().filter(|(_, line)| query.all(line).next().is_some());
+            rows.map(|(row, _)| row).collect()
+        });
+        drop(found);
+        core::cell::Ref::map(self.found.borrow(), |found| found.as_deref().unwrap_or(&[]))
+    }
+
+    /// What was worked out for lines that have changed since is not valid.
+    fn forget_changed(&self) {
+        if let Some(same) = self.lines.take_same() {
+            self.in_comment.borrow_mut().truncate(same.saturating_add(1));
+            self.found.take();
+        }
+    }
+
+    /// Whether a line begins within a comment.
+    pub(crate) fn begins_in_comment(&self, row: usize) -> bool {
+        let Some(syntax) = &self.syntax else { return false };
+        self.forget_changed();
+        let mut known = self.in_comment.borrow_mut();
+        if known.is_empty() {
+            known.push(false);
+        }
+        for line in known.len() - 1..row.min(self.lines.len()) {
+            let inside = tokenize_line(&self.lines[line], known[line], syntax).1;
+            known.push(inside);
+        }
+        known.get(row).is_some_and(|inside| *inside)
     }
 
     /// Hints are not worth a mark.
@@ -1342,14 +1392,37 @@ impl TextEditor {
         self.folded_ranges.iter().find(|range| range.start == row)
     }
 
+    /// The rows that folds hide, from the top, each with the row behind it.
+    fn hidden(&self) -> Vec<(usize, usize)> {
+        let mut all: Vec<(usize, usize)> = Vec::new();
+        let folds = self.folded_ranges.iter().map(|f| (f.start + 1, (f.end + 1).min(self.lines.len())));
+        let mut folds: Vec<_> = folds.filter(|f| f.0 < f.1).collect();
+        folds.sort_unstable();
+        for (start, end) in folds {
+            match all.last_mut() {
+                Some(last) if start <= last.1 => last.1 = last.1.max(end),
+                _ => all.push((start, end)),
+            }
+        }
+        all
+    }
+
+    /// The rows that show, from this one on.
+    fn shown_rows(&self, from: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut hidden = self.hidden().into_iter().peekable();
+        (from..self.lines.len()).filter(move |row| {
+            while hidden.next_if(|h| h.1 <= *row).is_some() {}
+            hidden.peek().is_none_or(|h| *row < h.0)
+        })
+    }
+
     pub(super) fn visible_line_count(&self) -> usize {
-        self.lines
-            .iter()
-            .enumerate()
-            .filter(|(row, _)| !self.is_line_hidden(*row))
-            .map(|(row, _)| self.count_pieces(row))
-            .sum::<usize>()
-            .max(1)
+        let count = if self.wraps {
+            self.shown_rows(0).map(|row| self.count_pieces(row)).sum()
+        } else {
+            self.lines.len() - self.hidden().iter().map(|h| h.1 - h.0).sum::<usize>()
+        };
+        count.max(1)
     }
 
     pub(super) fn row_for_visible_index(&self, visible_index: usize) -> usize {
@@ -1358,42 +1431,46 @@ impl TextEditor {
 
     /// Second, which part of a long line it is.
     pub(super) fn place_for_visible_index(&self, visible_index: usize) -> (usize, usize) {
-        let mut visible = 0usize;
-        for row in 0..self.lines.len() {
-            if self.is_line_hidden(row) {
-                continue;
+        let last = self.lines.len().saturating_sub(1);
+        if !self.wraps {
+            let mut row = visible_index;
+            for (start, end) in self.hidden().into_iter() {
+                if row < start {
+                    break;
+                }
+                row += end - start;
             }
+            return (row.min(last), 0);
+        }
+        let mut visible = 0usize;
+        for row in self.shown_rows(0) {
             let count = self.count_pieces(row);
             if visible_index < visible + count {
                 return (row, visible_index - visible);
             }
             visible += count;
         }
-        let last = self.lines.len().saturating_sub(1);
         (last, self.count_pieces(last) - 1)
     }
 
+    /// The places from one of the rows on the screen on.
+    pub(crate) fn places_from(&self, visible_index: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let (first, part) = self.place_for_visible_index(visible_index);
+        self.shown_rows(first).flat_map(move |row| {
+            let from = if row == first { part } else { 0 };
+            (from..self.count_pieces(row)).map(move |part| (row, part))
+        })
+    }
+
     pub(super) fn visible_index_for_row(&self, row: usize) -> usize {
-        let target = if self.is_line_hidden(row) {
-            self.folded_ranges
-                .iter()
-                .find(|range| row > range.start && row <= range.end)
-                .map(|range| range.start)
-                .unwrap_or(row)
-        } else {
-            row
-        };
-        let mut visible = 0usize;
-        for current in 0..self.lines.len() {
-            if self.is_line_hidden(current) {
-                continue;
-            }
-            if current == target {
-                return visible;
-            }
-            visible += self.count_pieces(current);
+        let hidden = self.hidden();
+        // A hidden row is where its fold is.
+        let target = hidden.iter().find(|h| (h.0..h.1).contains(&row)).map_or(row, |h| h.0 - 1);
+        if self.wraps {
+            return self.shown_rows(0).take_while(|r| *r < target).map(|r| self.count_pieces(r)).sum();
         }
-        visible.saturating_sub(1)
+        let above: usize = hidden.iter().take_while(|h| h.1 <= target).map(|h| h.1 - h.0).sum();
+        target.min(self.lines.len().saturating_sub(1)).saturating_sub(above)
     }
 
     pub(super) fn previous_visible_row(&self, row: usize) -> usize {
@@ -1515,7 +1592,7 @@ impl TextEditor {
             // Remove lines from sr+1 to er (inclusive)
             let remove_end = (er + 1).min(self.lines.len());
             if sr + 1 <= remove_end {
-                self.lines.drain(sr + 1..remove_end);
+                self.lines.splice(sr + 1..remove_end, None);
             }
             // Truncate first line at sc and append tail
             if sr < self.lines.len() {
@@ -1635,23 +1712,12 @@ impl Control for TextEditor {
 
         let same_name = self.name_at_caret();
 
-        // Track block comment state: pre-scan lines before visible_start
-        let mut in_block_comment = false;
-        if self.syntax.is_some() {
-            let first_row = self.row_for_visible_index(visible_start);
-            for i in 0..first_row {
-                if let Some(ref syn) = self.syntax {
-                    let (_, still_in) = tokenize_line(&self.lines[i], in_block_comment, syn);
-                    in_block_comment = still_in;
-                }
-            }
-        }
+        let mut in_block_comment = self.begins_in_comment(self.row_for_visible_index(visible_start));
 
         let mut before = (usize::MAX, false);
         // The headings come last, they cover the lines below them.
         let headings = self.headings();
-        let places = (visible_start..visible_end).map(|index| {
-            let place = self.place_for_visible_index(index);
+        let places = (visible_start..visible_end).zip(self.places_from(visible_start)).map(|(index, place)| {
             (place, y + 1 + index as i32 * s_line_h as i32 - s_scroll_y, false)
         });
         let kept = headings.iter().enumerate().map(|(i, row)| ((*row, 0), y + 1 + i as i32 * s_line_h as i32, true));

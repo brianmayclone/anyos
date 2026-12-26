@@ -3001,17 +3001,33 @@ pub extern "C" fn anyui_texteditor_get_text(id: ControlId, buf: *mut u8, max_len
     let st = state();
     if let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) {
         if let Some(te) = as_text_editor_ref(ctrl) {
-            let text = te.get_text();
-            let copy_len = text.len().min(max_len as usize);
-            if !buf.is_null() && copy_len > 0 {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(text.as_ptr(), buf, copy_len);
-                }
+            if buf.is_null() {
+                return te.text_length().min(max_len as usize) as u32;
             }
-            return copy_len as u32;
+            return te.copy_text(unsafe { core::slice::from_raw_parts_mut(buf, max_len as usize) }) as u32;
         }
     }
     0
+}
+
+/// Bytes of the whole text.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_get_length(id: ControlId) -> u32 {
+    let editor = state().controls.iter().find(|c| c.id() == id).and_then(as_text_editor_ref);
+    editor.map_or(0, |te| te.text_length() as u32)
+}
+
+/// Copies one line, counted from 0. Returns its whole length, u32::MAX if there
+/// is no such line.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_get_line(id: ControlId, row: u32, buf: *mut u8, max_len: u32) -> u32 {
+    let editor = state().controls.iter().find(|c| c.id() == id).and_then(as_text_editor_ref);
+    let Some(line) = editor.and_then(|te| te.line(row as usize)) else { return u32::MAX };
+    if !buf.is_null() {
+        let count = line.len().min(max_len as usize);
+        unsafe { core::ptr::copy_nonoverlapping(line.as_ptr(), buf, count) };
+    }
+    line.len() as u32
 }
 
 #[no_mangle]

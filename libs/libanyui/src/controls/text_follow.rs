@@ -59,14 +59,14 @@ impl TextEditor {
     pub fn follow_text(&mut self, text: &[u8]) -> bool {
         let line = |l: &[u8]| l.iter().copied().filter(|b| *b != b'\r').collect();
         let new: Vec<Vec<u8>> = text.split(|b| *b == b'\n').map(line).collect();
-        if new == self.lines {
+        if new == *self.lines {
             return false;
         }
         self.clamp_cursor();
         self.push_undo();
         self.carets.clear();
         let top = self.row_for_visible_index((self.scroll_y.max(0) as u32 / self.line_height.max(1)) as usize);
-        let old = core::mem::replace(&mut self.lines, new);
+        let old = self.lines.replace(new);
         let change = Difference::new(&old, &self.lines);
         (self.cursor_row, self.cursor_col) = change.follow((self.cursor_row, self.cursor_col));
         if let Some(s) = &mut self.selection {

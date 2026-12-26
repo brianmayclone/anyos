@@ -7,6 +7,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use anyos_std::json::Value;
+use super::text_change;
 
 #[path = "lsp/hints.rs"]
 mod hints;
@@ -278,6 +279,8 @@ pub struct Client {
     language: fn(&str) -> &'static str,
     ready: bool,
     utf8: bool,
+    /// Whether it takes over single changes of a text.
+    takes_parts: bool,
     lazy_actions: bool,
     /// It knows who calls a function, and the family of a type.
     calls: bool,
@@ -328,6 +331,7 @@ impl Client {
             language,
             ready: false,
             utf8: false,
+            takes_parts: false,
             lazy_actions: false,
             calls: false,
             families: false,
@@ -525,9 +529,23 @@ impl Client {
                 d.named = false;
                 d.hinted = false;
                 d.repeats = REPEATS;
-                d.text = String::from(text);
+                let old = core::mem::replace(&mut d.text, String::from(text));
                 self.counted_files.clear();
-                let change = object(&[("text", text.into())]);
+                let change = if self.takes_parts {
+                    let (start, end, part) = text_change::between(&old, text);
+                    let utf8 = self.utf8;
+                    let place = |at: usize| {
+                        let line = old[..at].bytes().filter(|b| *b == b'\n').count();
+                        let begin = old[..at].rfind('\n').map_or(0, |i| i + 1);
+                        let column = (at - begin) as u32;
+                        let column = if utf8 { column } else { to_utf16(&old[begin..], column) };
+                        object(&[("line", (line as u32).into()), ("character", column.into())])
+                    };
+                    let range = object(&[("start", place(start)), ("end", place(end))]);
+                    object(&[("range", range), ("text", part.into())])
+                } else {
+                    object(&[("text", text.into())])
+                };
                 let document = object(&[("uri", uri.into()), ("version", version.into())]);
                 self.notify(
                     "textDocument/didChange",
@@ -1027,6 +1045,8 @@ impl Client {
             || result["offsetEncoding"].as_str() == Some("utf-8");
         self.lazy_actions =
             capabilities["codeActionProvider"]["resolveProvider"].as_bool() == Some(true);
+        let sync = &capabilities["textDocumentSync"];
+        self.takes_parts = sync.as_i64().or(sync["change"].as_i64()) == Some(2);
         let offers = |name: &str| !matches!(capabilities[name], Value::Null | Value::Bool(false));
         self.calls = offers("callHierarchyProvider");
         self.families = offers("typeHierarchyProvider");
@@ -1543,6 +1563,24 @@ mod tests {
                 got.extend(core::iter::from_fn(|| f.next()));
             }
             assert_eq!(got, ["{\"a\":\"\u{e4}\"}", "{}"], "step {step}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_can_gets_only_what_changed() {
+        for (encoding, column) in [("utf-16", 7), ("utf-8", 10)] {
+            let mut c = started(encoding);
+            c.takes_parts = true;
+            c.sync(FILE, 2, "int ä𝄞xy;\nint y;\n");
+            let change = sent(&mut c).remove(0)["params"]["contentChanges"][0].clone();
+            assert_eq!(change["text"].as_str(), Some("y"));
+            for end in ["start", "end"] {
+                assert_eq!(change["range"][end]["line"].as_i64(), Some(0));
+                assert_eq!(change["range"][end]["character"].as_i64(), Some(column + 1));
+            }
+            c.sync(FILE, 3, "int ä𝄞xy;\ny;\n");
+            let change = sent(&mut c).remove(0)["params"]["contentChanges"][0].clone();
+            assert_eq!((change["range"]["start"]["line"].as_i64(), change["range"]["end"]["character"].as_i64()), (Some(1), Some(4)));
         }
     }
 

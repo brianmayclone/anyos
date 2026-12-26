@@ -2556,20 +2556,11 @@ pub fn save_path(file: &str) -> bool {
 }
 
 fn editor_text(s: &mut AppState, index: usize) -> Option<Vec<u8>> {
-    // get_text returns the copied length. Grow until the entire document fits.
-    let mut buf = vec![0u8; 32 * 1024];
-    loop {
-        let n = s.editor_view.get_editor_text(index, &mut buf) as usize;
-        if n < buf.len() {
-            buf.truncate(n);
-            return Some(buf);
-        }
-        if buf.try_reserve_exact(buf.len()).is_err() {
-            s.status.set_analysis_status(t("Not enough memory to save this file"));
-            return None;
-        }
-        buf.resize(buf.len() * 2, 0);
+    let text = s.editor_view.editor_widget(index).map(|editor| editor.text_bytes());
+    if let Some(None) = text {
+        s.status.set_analysis_status(t("Not enough memory to save this file"));
     }
+    text?
 }
 
 /// The text of an editor as the project wants it in this file. What that
@@ -3048,9 +3039,14 @@ fn run_static_analysis_for_editor(editor_index: usize) {
     };
     let file_path = file.path.clone();
 
-    let mut buf = vec![0u8; 256 * 1024];
-    let len = s.editor_view.get_editor_text(editor_index, &mut buf);
-    let text = match core::str::from_utf8(&buf[..len as usize]) {
+    // A part of a text would show errors that are none.
+    let known = s.editor_view.editor_widget(editor_index).and_then(|editor| editor.text_up_to(256 * 1024));
+    let Some(buf) = known else {
+        s.diagnostics.remove_source_for_file(live_analysis::LIVE_SOURCE, &file_path);
+        refresh_problem_views();
+        return;
+    };
+    let text = match core::str::from_utf8(&buf) {
         Ok(text) => text,
         Err(_) => {
             s.diagnostics
@@ -3664,16 +3660,32 @@ pub fn rebuild_symbol_index() {
         }
     };
 
-    let count = {
-        let s = app();
-        s.status.set_analysis_status("Indexing workspace...");
-        s.symbol_index.rebuild(&root);
-        s.symbol_index.count()
-    };
+    app().status.set_analysis_status(t("Indexing workspace..."));
+    index_symbols(&root);
+}
 
-    let s = app();
-    s.status
-        .set_analysis_status(&anyos_std::i18n::tf("{} symbols found", &[&count]));
+/// Looks for names in the project, a little at a time.
+pub fn index_symbols(root: &str) {
+    static mut TIMER: u32 = 0;
+    let stop = || unsafe {
+        if TIMER != 0 {
+            crate::anyui::kill_timer(TIMER);
+            TIMER = 0;
+        }
+    };
+    stop();
+    app().symbol_index.begin(root);
+    let timer = crate::anyui::set_timer(15, move || {
+        let index = &mut app().symbol_index;
+        if !index.go_on(8) {
+            stop();
+            let count = index.count();
+            if count > 0 {
+                app().status.set_analysis_status(&tf("{} symbols found", &[&count]));
+            }
+        }
+    });
+    unsafe { TIMER = timer };
 }
 
 pub fn open_workspace(folder: &str, should_restore_session: bool) {
@@ -3721,10 +3733,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     refresh_run_config_selector();
     s.git_state = git::GitState::empty();
     find_repository(&workspace_root);
-    s.symbol_index.rebuild(&workspace_root);
-    let indexed_symbols = s.symbol_index.count();
-    s.status
-        .set_analysis_status(&anyos_std::i18n::tf("{} symbols found", &[&indexed_symbols]));
+    index_symbols(&workspace_root);
     s.config.last_project = entry.clone();
     s.config.push_recent_project(&entry);
     s.config.save_workspace();

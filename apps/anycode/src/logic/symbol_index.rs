@@ -5,6 +5,9 @@ use crate::logic::language;
 use crate::logic::symbols::{self, SymbolKind};
 use crate::util::path;
 
+/// More than this is not worth the memory.
+const MOST: usize = 8000;
+
 #[derive(Clone)]
 pub struct IndexedSymbol {
     pub name: String,
@@ -17,6 +20,8 @@ pub struct IndexedSymbol {
 pub struct SymbolIndex {
     pub symbols: Vec<IndexedSymbol>,
     pub root: String,
+    /// What is still to be read: folders with their depth, and files.
+    waiting: Vec<(String, Option<u32>)>,
 }
 
 impl SymbolIndex {
@@ -24,24 +29,45 @@ impl SymbolIndex {
         Self {
             symbols: Vec::new(),
             root: String::new(),
+            waiting: Vec::new(),
         }
     }
 
     pub fn clear(&mut self) {
         self.symbols.clear();
         self.root.clear();
+        self.waiting.clear();
     }
 
-    pub fn rebuild(&mut self, root: &str) {
+    /// Begins to look through a folder. `go_on` does the work.
+    pub fn begin(&mut self, root: &str) {
         self.clear();
         self.root = String::from(root);
-        self.scan_dir(root, 0);
+        self.waiting.push((String::from(root), Some(0)));
+    }
+
+    /// Works for some milliseconds. False once everything is read.
+    pub fn go_on(&mut self, time: u32) -> bool {
+        let start = anyos_std::sys::uptime_ms();
+        while let Some((path, folder)) = self.waiting.pop() {
+            match folder {
+                Some(depth) => self.scan_dir(&path, depth),
+                None => self.scan_file(&path),
+            }
+            if self.symbols.len() > MOST {
+                self.waiting.clear();
+            }
+            if anyos_std::sys::uptime_ms().wrapping_sub(start) >= time && !self.waiting.is_empty() {
+                return true;
+            }
+        }
         self.symbols.sort_by(|a, b| {
             a.name
                 .cmp(&b.name)
                 .then(a.file_path.cmp(&b.file_path))
                 .then(a.line.cmp(&b.line))
         });
+        false
     }
 
     pub fn count(&self) -> usize {
@@ -56,31 +82,25 @@ impl SymbolIndex {
     }
 
     fn scan_dir(&mut self, dir: &str, depth: u32) {
-        if depth > 10 || self.symbols.len() > 8000 {
+        if depth > 10 {
             return;
         }
-
-        let entries = match anyos_std::fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(_) => return,
-        };
-
+        let Ok(entries) = anyos_std::fs::read_dir(dir) else { return };
+        let first = self.waiting.len();
         for entry in entries {
             if entry.name == "." || entry.name == ".." {
                 continue;
             }
             if entry.is_dir() {
-                if should_skip_dir(&entry.name) {
-                    continue;
+                if !should_skip_dir(&entry.name) {
+                    self.waiting.push((path::join(dir, &entry.name), Some(depth + 1)));
                 }
-                self.scan_dir(&path::join(dir, &entry.name), depth + 1);
-                continue;
-            }
-            if should_index_file(&entry.name) {
-                let file_path = path::join(dir, &entry.name);
-                self.scan_file(&file_path);
+            } else if should_index_file(&entry.name) {
+                self.waiting.push((path::join(dir, &entry.name), None));
             }
         }
+        // The last one is next.
+        self.waiting[first..].reverse();
     }
 
     fn scan_file(&mut self, file_path: &str) {

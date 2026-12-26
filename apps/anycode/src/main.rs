@@ -241,7 +241,6 @@ fn build_and_run(
         } else {
             project::Project::open(folder)
         };
-        sidebar.populate(&project.root);
         project
     });
     let solution = current_project.as_ref().map(|project| {
@@ -462,6 +461,7 @@ fn build_and_run(
         if let Some(ref proj) = s.current_project {
             s.status.set_project_type(&proj.display_context());
             s.terminals.set_folder(&proj.root);
+            logic::commands::index_symbols(&proj.root);
         } else {
             // Native file dialogs start at the process working directory.
             anyos_std::fs::chdir("/Users/Shared");

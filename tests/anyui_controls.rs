@@ -56,6 +56,8 @@ mod text_lines;
 mod text_carets;
 #[path = "../libs/libanyui/src/controls/text_stops.rs"]
 mod text_stops;
+#[path = "../libs/libanyui/src/controls/text_store.rs"]
+mod text_store;
 #[path = "../libs/libanyui/src/controls/text_wrap.rs"]
 mod text_wrap;
 #[path = "../libs/libanyui/src/controls/text_names.rs"]
@@ -74,6 +76,8 @@ mod text_overview;
 mod text_editor;
 #[path = "anyui/carets.rs"]
 mod caret_tests;
+#[path = "anyui/long_text.rs"]
+mod long_text_tests;
 mod icon_button {
     pub fn blit_alpha_opacity(_: &crate::draw::Surface, _: i32, _: i32, _: u32, _: u32, _: &[u32], _: u32) {}
 }

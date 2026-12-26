@@ -70,16 +70,7 @@ pub fn editor_text(index: usize) -> Option<String> {
     if !s.editor_view.is_text_editor(index) {
         return None;
     }
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = s.editor_view.get_editor_text(index, &mut buf) as usize;
-        if n < buf.len() {
-            buf.truncate(n);
-            return String::from_utf8(buf).ok();
-        }
-        buf.try_reserve_exact(buf.len()).ok()?;
-        buf.resize(buf.len() * 2, 0);
-    }
+    String::from_utf8(s.editor_view.editor_widget(index)?.text_bytes()?).ok()
 }
 
 const PROGRESS_LIMIT: u32 = 20_000;
@@ -695,11 +686,8 @@ pub fn no_server() {
 fn line_before_caret() -> Option<(String, usize)> {
     let s = app();
     let (line, column) = s.editor_view.get_cursor(s.file_mgr.active);
-    let text = editor_text(s.file_mgr.active)?;
-    Some((
-        String::from(text.split('\n').nth(line as usize)?),
-        column as usize,
-    ))
+    let text = s.editor_view.editor_widget(s.file_mgr.active)?.line(line)?;
+    Some((String::from_utf8(text).ok()?, column as usize))
 }
 
 /// After typing. Returns whether a server answers.

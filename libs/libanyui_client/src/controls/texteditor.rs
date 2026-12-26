@@ -93,15 +93,44 @@ impl TextEditor {
 
     /// The whole text, whatever its length. None when memory is short.
     pub fn text_bytes(&self) -> Option<alloc::vec::Vec<u8>> {
-        let mut buf = alloc::vec![0u8; 64 * 1024];
+        let mut buf = alloc::vec::Vec::new();
+        let mut size = lib().texteditor_get_length.map_or(64 * 1024, |length| length(self.ctrl.id) as usize + 1);
         loop {
+            buf.try_reserve_exact(size - buf.len()).ok()?;
+            buf.resize(size, 0);
             let n = self.get_text(&mut buf) as usize;
-            if n < buf.len() {
+            if n < size {
                 buf.truncate(n);
                 return Some(buf);
             }
-            buf.try_reserve_exact(buf.len()).ok()?;
-            buf.resize(buf.len() * 2, 0);
+            size *= 2;
+        }
+    }
+
+    /// The whole text unless it is longer than this.
+    pub fn text_up_to(&self, most: usize) -> Option<alloc::vec::Vec<u8>> {
+        if lib().texteditor_get_length.is_some_and(|length| length(self.ctrl.id) as usize > most) {
+            return None;
+        }
+        self.text_bytes().filter(|text| text.len() <= most)
+    }
+
+    /// One line, counted from 0.
+    pub fn line(&self, row: u32) -> Option<alloc::vec::Vec<u8>> {
+        let Some(get) = lib().texteditor_get_line else {
+            return self.text_bytes()?.split(|b| *b == b'\n').nth(row as usize).map(<[u8]>::to_vec);
+        };
+        let mut buf = alloc::vec![0u8; 256];
+        loop {
+            let n = get(self.ctrl.id, row, buf.as_mut_ptr(), buf.len() as u32);
+            if n == u32::MAX {
+                return None;
+            }
+            if n as usize <= buf.len() {
+                buf.truncate(n as usize);
+                return Some(buf);
+            }
+            buf.resize(n as usize, 0);
         }
     }
 

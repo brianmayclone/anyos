@@ -186,7 +186,7 @@ mod tests {
     fn hints_move_along_while_typing() {
         let e = |now: &str| {
             let mut e = editor("one\nlet x = f(5);", "1 5 : i32\n1 10 by:");
-            e.lines = now.lines().map(|l| l.as_bytes().to_vec()).collect();
+            e.lines.replace(now.lines().map(|l| l.as_bytes().to_vec()).collect());
             let row = e.lines.len() - 1;
             e.hints_of(row).iter().map(|h| h.0).collect::<Vec<_>>()
         };

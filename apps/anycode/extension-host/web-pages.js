@@ -130,7 +130,7 @@ const hear = (method, handler) => connection.notifications.set(method, handler);
 ask('initialize', () => ({
   capabilities: {
     positionEncoding: 'utf-16',
-    textDocumentSync: { openClose: true, change: 1 },
+    textDocumentSync: { openClose: true, change: 2 },
     completionProvider: { triggerCharacters: ['<', '/', '"', "'", ' ', '=', ':', '-'] },
     hoverProvider: true,
     definitionProvider: true,

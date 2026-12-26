@@ -118,6 +118,7 @@ pub mod tabs;
 pub mod test_list;
 pub mod test_values;
 pub mod testing;
+pub mod text_change;
 pub mod workloads;
 pub mod workspace;
 pub mod subsystem;
