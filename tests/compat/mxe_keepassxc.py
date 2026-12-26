@@ -9,7 +9,7 @@ import tempfile
 
 STEPS = r"""
 wait 14
-click 450 334
+click 450 386
 wait 1
 click 180 12
 wait 1
@@ -26,17 +26,17 @@ shot submenu
 key esc
 click 247 439
 wait 3
-click 623 484
+click 623 536
 wait 2
-click 623 521
+click 623 574
 wait 2
-click 530 193
+click 530 245
 text "Geheim-4711-Wort-Baum-Haus-Wolke"
 key tab
 wait 1
 text "Geheim-4711-Wort-Baum-Haus-Wolke"
 wait 1
-click 635 521
+click 635 574
 wait 4
 shot save
 key ret

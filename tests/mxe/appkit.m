@@ -52,6 +52,14 @@ static void drawing(void) {
 static NSEvent *key(NSString *k, NSEventModifierFlags f) { return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f timestamp:0 windowNumber:0 context:nil characters:k charactersIgnoringModifiers:k isARepeat:NO keyCode:0]; }
 static void rest(void) {
   Target *t = [Target new]; NSMenu *bar = [[NSMenu alloc] initWithTitle:@""], *file = [[NSMenu alloc] initWithTitle:@"File"]; NSMenuItem *top = [bar addItemWithTitle:@"File" action:NULL keyEquivalent:@""]; top.submenu = file; NSMenuItem *o = [file addItemWithTitle:@"Open" action:@selector(hit:) keyEquivalent:@"o"], *n = [file addItemWithTitle:@"No" action:@selector(hit:) keyEquivalent:@"n"], *S = [file addItemWithTitle:@"Save as" action:@selector(hit:) keyEquivalent:@"S"]; o.target = n.target = S.target = t; n.tag = 99; [file addItem:[NSMenuItem separatorItem]];
+  // A submenu knows the menu above it only as long as it hangs there.
+  NSMenu *sub = [[NSMenu alloc] initWithTitle:@"Sub"]; __weak NSMenu *gone;
+  @autoreleasepool {
+    NSMenu *up = [[NSMenu alloc] initWithTitle:@"Up"]; NSMenuItem *holder = [up addItemWithTitle:@"Sub" action:NULL keyEquivalent:@""]; gone = up;
+    holder.submenu = sub; CHECK(sub.supermenu == up); holder.submenu = nil; CHECK(!sub.supermenu);
+    holder.submenu = sub; [up removeItem:holder]; CHECK(!sub.supermenu); [up addItem:holder]; CHECK(sub.supermenu == up);
+  }
+  CHECK(!gone && !sub.supermenu);
   CHECK(file.numberOfItems == 4 && file.supermenu == bar); [file update]; CHECK(o.enabled && !n.enabled); CHECK([bar performKeyEquivalent:key(@"o", NSEventModifierFlagCommand)] && t.count == 1 && t.last == o); CHECK(![bar performKeyEquivalent:key(@"n", NSEventModifierFlagCommand)]); CHECK(![bar performKeyEquivalent:key(@"o", 0)]); CHECK([bar performKeyEquivalent:key(@"s", NSEventModifierFlagCommand | NSEventModifierFlagShift)] && t.last == S);
   NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)]; NSButton *a = [NSButton radioButtonWithTitle:@"A" target:t action:@selector(hit:)], *b = [NSButton radioButtonWithTitle:@"B" target:t action:@selector(hit:)]; [v addSubview:a]; [v addSubview:b]; [a performClick:nil]; CHECK(a.state == 1); [b performClick:nil]; CHECK(a.state == 0 && b.state == 1 && t.last == b); NSButton *x = [NSButton checkboxWithTitle:@"X" target:t action:@selector(hit:)]; [x performClick:nil]; CHECK(x.state == 1); [x performClick:nil]; CHECK(x.state == 0); int before = t.count; x.enabled = NO; [x performClick:nil]; CHECK(t.count == before);
   NSTextField *f = [NSTextField textFieldWithString:@"12.5"]; NEAR(f.doubleValue, 12.5); f.integerValue = 7; CHECK([f.stringValue isEqual:@"7"]); CHECK(f.editable && !([NSTextField labelWithString:@"x"].editable)); NSSlider *s = [NSSlider sliderWithValue:20 minValue:0 maxValue:10 target:nil action:NULL]; NEAR(s.doubleValue, 10);
