@@ -271,6 +271,31 @@ index 04470ec..763b1a1 100644
  
      /* Free previous resource */
      pipe_resource_reference(&context->pipe_data.cb_ps.buffer, NULL);
+@@ -866,8 +854,12 @@
+ 
+             for (i = 0; i < vdecl->nelems; i++) {
+                 if (vdecl->usage_map[i] == vs->input_map[n].ndecl) {
+-                    vdecl_index_map[n] = i;
+-                    used_streams |= BITFIELD_BIT(vdecl->elems[i].vertex_buffer_index);
++                    b = vdecl->elems[i].vertex_buffer_index;
++                    /* A stream without a buffer reads as zero too. */
++                    if (context->vtxbuf_mask & BITFIELD_BIT(b)) {
++                        vdecl_index_map[n] = i;
++                        used_streams |= BITFIELD_BIT(b);
++                    }
+                     break;
+                 }
+             }
+@@ -1606,6 +1598,9 @@
+     pipe_resource_reference(&context->vtxbuf[i].buffer.resource, res);
+ 
+     context->changed.vtxbuf |= 1 << StreamNumber;
++    /* The vertex elements hold the position of a stream among the bound ones. */
++    if (!!res != !!(context->vtxbuf_mask & (1 << StreamNumber)))
++        context->changed.group |= NINE_STATE_VDECL;
+     if (res)
+         context->vtxbuf_mask |= 1 << StreamNumber;
+     else
 diff --git a/src/gallium/frontends/nine/nine_state.h b/src/gallium/frontends/nine/nine_state.h
 index e4f6df3..a1fe423 100644
 --- a/src/gallium/frontends/nine/nine_state.h

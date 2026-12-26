@@ -83,6 +83,9 @@ that do not write a color get the Direct3D 9 defaults, white for diffuse and
 zero for specular. Multiplication by zero follows the Direct3D 9 rule as
 well.
 
+A program may draw while a vertex stream it names has no buffer. Such a stream
+reads as zero. `tests/compat/build-pe-d3d9_streams32.sh` builds the probe for it.
+
 ### Building the provider
 
 The image build compiles it from the pinned Mesa source and the patches in
