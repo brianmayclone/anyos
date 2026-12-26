@@ -12,8 +12,8 @@ use story::choices::*;
 use story::tasks::{Need, TASKS};
 use story::{Facts, Refused, Story, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, track: u32::MAX, stop: None, depth: 99.0, rides: true };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, track: 0, stop: None, depth: 0.0, rides: false };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false };
 
 /// Do everything that is open until nothing is left. `answer` decides.
 fn play(answer: &dyn Fn(u8) -> u8) -> (Story, Vec<u8>) {

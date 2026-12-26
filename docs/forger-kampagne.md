@@ -1,7 +1,9 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
-Stand: Entwurf, noch nicht im Spiel. Dieses Dokument legt Geschichte, Aufgaben,
-Entscheidungen und Spielzeit fest, bevor gebaut wird.
+Stand: noch nicht spielbar. Fertig und getestet sind die Regeln der Geschichte mit den
+Aufgaben der Kapitel 1 und 2 (`apps/forger/src/story`) und das Land dazu (Landnummer 4).
+Menü, Gespräche, Speichern und Mehrspieler fehlen noch. Dieses Dokument legt Geschichte,
+Aufgaben, Entscheidungen und Spielzeit fest.
 
 ## Worum es geht
 
@@ -198,7 +200,7 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 
 | Baustein | Vorhanden | Fehlt |
 |---|---|---|
-| Land der Kampagne | Trassen, Tunnel, Viadukte, Dörfer, Türme, Tempel | Neue Landnummer: Trasse **ohne Schienen**, ein Dorf an jedem nahen Halt, Werk im Norden. In den heutigen Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
+| Land der Kampagne | Landnummer 4: Trasse **ohne Schienen**, ein Dorf an jedem der ersten neun Halte, gebrochener Viadukt, verschütteter Tunnel | Werk im Norden. In den freien Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
 | Geschichte | 23 einfache Aufgaben | Kapitel, Haupt- und Nebenaufgaben, Entscheidungen, Merker, Vertrauen je Dorf |
 | Gespräche | Handel, Gerüchte, Groll | Feste Personen, Antworten zur Auswahl, Tagebuch |
 | Bahn | Schienen, Lok, Wagen, Fahrt | Gleisbauwagen, Lücken in Brücken und Tunneln |

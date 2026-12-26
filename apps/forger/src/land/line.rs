@@ -6,9 +6,10 @@ use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use core::ops::Range;
 
 use super::places::{Kind, Site, INSIDE, SQUARE};
-use super::{dice, mix, wild, Column, Origin, Region};
+use super::{dice, mix, wild, Column, Origin, Region, STORY};
 use crate::block;
 use crate::world::{Chunk, SEA_LEVEL};
 
@@ -37,6 +38,16 @@ const HIGH: i32 = 7;
 const SPAN: i32 = 12;
 const SAMPLE: i32 = 4;
 
+/// The campaign: stops this near all have a village, and the rails lie only
+/// at the first platform.
+pub(super) const NEAR: i32 = 8;
+const LEFT: i32 = PLATFORM + 8;
+/// The leg with the broken viaduct and the buried tunnel, and how much of
+/// them is gone.
+const BROKEN: i32 = 1;
+const GAPE: i32 = 24;
+const FALLEN: i32 = 14;
+
 /// Where a line passes. Most have a village.
 #[derive(Clone, Copy, Debug)]
 pub struct Stop {
@@ -49,7 +60,8 @@ pub fn stop(o: Origin, band: i32, k: i32) -> Stop {
     let room = (SQUARE - 2 * INSIDE) as u32;
     let n = dice(o.seed, k, band, 30);
     let mut best: Option<(i32, [i32; 3], u32)> = None;
-    for i in 0..20 {
+    let told = o.land == STORY && band == 0 && k.abs() <= NEAR;
+    for i in 0..if told { 120 } else { 20 } {
         let n = mix(n.wrapping_add(i * 6151));
         let row = band * BAND + i as i32 % (2 * ASIDE + 1) - ASIDE;
         let z = row * SQUARE + INSIDE + (n % room) as i32;
@@ -58,7 +70,8 @@ pub fn stop(o: Origin, band: i32, k: i32) -> Stop {
         let rough = around.iter().map(|h| (h - c.height).abs()).max().unwrap_or(0);
         let wet = around.iter().chain([&c.height]).any(|h| *h <= SEA_LEVEL + 2);
         let harsh = matches!(c.region, Region::Desert | Region::Mountains) || c.height > 100;
-        let bad = rough + (wet as i32) * 100 + (harsh as i32) * 50;
+        // In the story people also live in the mountains.
+        let bad = rough + (wet as i32) * 100 + harsh as i32 * if told { 12 } else { 50 };
         if best.is_none_or(|b| bad < b.0) {
             best = Some((bad, [x, c.height.clamp(SEA_LEVEL + 3, 110), z], mix(n)));
         }
@@ -69,7 +82,7 @@ pub fn stop(o: Origin, band: i32, k: i32) -> Stop {
     let (bad, pos, seed) = best.unwrap_or((999, [x, 80, band * BAND * SQUARE + 96], 0));
     // The first stops always have one, some of the others are lonely.
     let lonely = k.abs() > 1 && dice(o.seed, k, band, 31) % 100 < 22;
-    let village = (bad <= 11 && !lonely).then_some(Site { kind: Kind::Village, pos, seed, station: true });
+    let village = (if told { bad <= 26 } else { bad <= 11 && !lonely }).then_some(Site { kind: Kind::Village, pos, seed, station: true });
     Stop { pos, village }
 }
 
@@ -117,6 +130,11 @@ pub struct Leg {
     beds: Vec<(i16, Way)>,
     /// Stops at both ends have a platform.
     halts: [bool; 2],
+    /// Steps without a bridge, and steps where the tunnel came down.
+    gone: Range<i32>,
+    buried: Range<i32>,
+    /// Steps that still have rails.
+    laid: Range<i32>,
 }
 
 const TURN: i32 = HOP / 2;
@@ -129,6 +147,9 @@ impl Leg {
             aside: b.pos[2] - a.pos[2],
             beds: Vec::new(),
             halts: [a.village.is_some(), b.village.is_some()],
+            gone: 0..0,
+            buried: 0..0,
+            laid: 0..i32::MAX,
         };
         let long = leg.long();
         let ground: Vec<f32> = (0..=long / SAMPLE + 1)
@@ -195,7 +216,40 @@ impl Leg {
             leg.beds.push((y as i16, way));
         }
         leg.tidy();
+        if o.land == STORY {
+            let home = band == 0;
+            leg.laid = match k {
+                0 if home => 0..LEFT,
+                -1 if home => leg.long() - LEFT..i32::MAX,
+                _ => 0..0,
+            };
+            if home && k == BROKEN {
+                leg.gone = leg.middle(Way::Bridge, GAPE);
+                leg.buried = leg.middle(Way::Tunnel, FALLEN);
+            }
+        }
         leg
+    }
+
+    /// So many steps near the middle of the longest bridge or tunnel, on a
+    /// straight part. Empty if there is none.
+    fn middle(&self, way: Way, most: i32) -> Range<i32> {
+        let (mut best, mut begin) = (0..0, 0);
+        while begin < self.beds.len() {
+            let run = self.beds[begin..].iter().take_while(|b| b.1 == self.beds[begin].1).count();
+            if self.beds[begin].1 == way && run > best.len() {
+                best = begin..begin + run;
+            }
+            begin += run;
+        }
+        let (from, to) = (best.start as i32, best.end as i32);
+        let (mid, half) = ((from + to) / 2, most / 2);
+        // Some of it stands on both sides.
+        let fits = |m: &i32| {
+            let straight = [TURN, TURN + self.aside.abs()].iter().all(|c| (m - c).abs() > half + 12);
+            straight && m - half - 4 >= from && m + half + 4 <= to
+        };
+        (0..to - from).flat_map(|i| [mid - i, mid + i]).find(fits).map_or(0..0, |m| m - half..m + half)
     }
 
     /// Short tunnels become cuttings.
@@ -340,6 +394,13 @@ impl Lines {
     /// The rail that was laid in a cell when the land was made.
     pub fn rail(&self, [x, y, z]: [i32; 3]) -> Option<u8> {
         let bed = self.bed(x, z).filter(|b| b.beside == 0 && b.y + 1 == y)?;
+        let leg = self.leg(x, z)?;
+        leg.laid.contains(&bed.s).then(|| leg.shape(bed.s))
+    }
+
+    /// The rail that belongs into a cell of a line, even if it was taken up.
+    pub fn planned(&self, [x, y, z]: [i32; 3]) -> Option<u8> {
+        let bed = self.bed(x, z).filter(|b| b.beside == 0 && b.y + 1 == y)?;
         Some(self.leg(x, z)?.shape(bed.s))
     }
 
@@ -367,7 +428,35 @@ impl Lines {
         let k = (x - SQUARE / 2).div_euclid(HOP);
         let b = band(z.div_euclid(SQUARE))?;
         let (k, left) = if on > 0.0 { (k + 1, leg.long() - s) } else { (k, s) };
-        Some((name(dice(self.of.seed, k, b, 33)), left))
+        Some((title(self.of, k, b), left))
+    }
+
+    /// The stop of the first line somebody stands at, counted to the east.
+    pub fn at_stop(&self, [x, _, z]: [i32; 3]) -> Option<i32> {
+        let k = (x - SQUARE / 2 + HOP / 2).div_euclid(HOP);
+        let [sx, _, sz] = stop(self.of, 0, k).pos;
+        ((x - sx).abs() <= 40 && (z - sz).abs() <= 48).then_some(k)
+    }
+
+    /// The middle of the gap in the viaduct, and a place in the tunnel some
+    /// steps before it is buried.
+    pub fn wounds(&self) -> Option<([i32; 3], [[i32; 3]; 2])> {
+        let at = stop(self.of, 0, BROKEN).pos;
+        let leg = self.leg(at[0], at[2] + PASS)?;
+        let place = |s: i32| {
+            let [x, z] = leg.column(s);
+            leg.beds.get(s as usize).map(|b| [x, b.0 as i32 + 1, z])
+        };
+        if leg.gone.is_empty() || leg.buried.is_empty() {
+            return None;
+        }
+        Some((place((leg.gone.start + leg.gone.end) / 2)?, [place(leg.buried.start - 7)?, place(leg.buried.start)?]))
+    }
+
+    /// Steps of the viaduct and of the tunnel that are gone.
+    pub fn broken(&self) -> (usize, usize) {
+        let at = stop(self.of, 0, BROKEN).pos;
+        self.leg(at[0], at[2] + PASS).map_or((0, 0), |l| (l.gone.len(), l.buried.len()))
     }
 
     /// The villages at the next stops both ways.
@@ -382,7 +471,7 @@ impl Lines {
     /// Name of the village at a stop.
     pub fn called(&self, [x, z]: [i32; 2]) -> Option<alloc::string::String> {
         let b = band(z.div_euclid(SQUARE)).filter(|_| self.of.land >= SINCE)?;
-        Some(name(dice(self.of.seed, (x - SQUARE / 2).div_euclid(HOP), b, 33)))
+        Some(title(self.of, (x - SQUARE / 2).div_euclid(HOP), b))
     }
 
     /// What the land around a village is like.
@@ -402,7 +491,14 @@ impl Lines {
                 }
             };
             let (y, far, s) = (bed.y, bed.beside.abs(), bed.s);
+            if leg.gone.contains(&s) {
+                continue;
+            }
+            if leg.buried.contains(&s) && far <= 1 {
+                (1..=4).for_each(|i| put(y + i, if (s + i + far) % 3 == 0 { block::COBBLESTONE } else { block::GRAVEL }));
+            }
             match bed.way {
+                Way::Tunnel if far <= 1 && leg.buried.contains(&s) => {}
                 Way::Tunnel if far <= 1 => (1..=4).for_each(|i| put(y + i, block::AIR)),
                 Way::Tunnel if far == 2 => {
                     let frame = if s % 6 == 0 { block::COBBLESTONE } else { block::STONE };
@@ -436,9 +532,11 @@ impl Lines {
             }
             if far <= 1 {
                 put(y - 1, if bed.way == Way::Bridge { block::COBBLESTONE } else { block::STONE });
-                put(y, block::GRAVEL);
+                // Loose stone has long fallen from the edge of a gap.
+                let edge = !leg.gone.is_empty() && (leg.gone.start - 3..leg.gone.end + 3).contains(&s);
+                put(y, if edge { block::COBBLESTONE } else { block::GRAVEL });
             }
-            if far == 0 {
+            if far == 0 && leg.laid.contains(&s) {
                 put(y + 1, block::rail_cell(leg.shape(s)));
             }
             let along = if s < HOP / 2 { s } else { s - leg.long() };
@@ -506,6 +604,11 @@ pub(super) fn quiet(o: Origin, rx: i32, rz: i32, kind: Kind) -> bool {
             Kind::Tower => n >= 5,
             Kind::Temple => n >= 8,
         }
+}
+
+/// The campaign begins in Eikdal, whatever the land.
+fn title(o: Origin, k: i32, band: i32) -> alloc::string::String {
+    if o.land == STORY && (k, band) == (0, 0) { "Eikdal".into() } else { name(dice(o.seed, k, band, 33)) }
 }
 
 /// A name for a stop, put together from two parts.

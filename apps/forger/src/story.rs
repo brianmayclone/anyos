@@ -39,8 +39,8 @@ pub struct Facts<'a> {
     pub carries: &'a dyn Fn(block::Id) -> u16,
     /// Blocks of a kind close to the player.
     pub stands: &'a dyn Fn(block::Id) -> u16,
-    /// Metres of track without a gap, east of the first station.
-    pub track: u32,
+    /// The furthest stop the rails reach from the first station.
+    pub joined: i32,
     /// The stop of the line somebody stands at, counted from the first one.
     pub stop: Option<i32>,
     /// Blocks below the ground.
@@ -167,7 +167,7 @@ impl Story {
             Need::Bring(_, _, n) => (self.handed(task.number, need) as u32, n as u32),
             Need::Carry(id, n) => ((f.carries)(id).min(n) as u32, n as u32),
             Need::Stand(id, n) => ((f.stands)(id).min(n) as u32, n as u32),
-            Need::Track(n) => (f.track.min(n), n),
+            Need::Join(k) => (f.joined.clamp(0, k) as u32, k as u32),
             Need::Reach(stop) => ((f.stop == Some(stop)) as u32, 1),
             Need::Depth(n) => (f.depth.clamp(0.0, n as f32) as u32, n as u32),
             Need::Ride => (f.rides as u32, 1),

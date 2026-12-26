@@ -198,7 +198,7 @@ const LAND_1: [u32; 3] = [100400750, 2532587467, 2773023546];
 
 #[test]
 fn the_height_kept_with_a_chunk_is_the_one_of_the_land() {
-    for land in 0..=3 {
+    for land in 0..=land::STORY {
         let mut w = World::with_land(42, land);
         let (x0, z0) = w.start;
         let paper = World::with_land(42, land);
@@ -207,4 +207,92 @@ fn the_height_kept_with_a_chunk_is_the_one_of_the_land() {
             assert_eq!(w.height(x, z), paper.height(x, z), "land {land} at {x}, {z}");
         }
     }
+}
+
+/// The land of the campaign, over many seeds.
+#[test]
+fn every_story_finds_a_land_with_all_it_needs() {
+    for seed in [42, 3, 164, 77_777, 5, 9001, 0, u32::MAX] {
+        let begin = std::time::Instant::now();
+        let of = land::for_story(seed);
+        println!("from {seed}: {} further, in {:?}", of.seed.wrapping_sub(seed), begin.elapsed());
+        let lines = land::Lines::new(of);
+        assert!((0..=8).all(|k| land::stop(of, 0, k).village.is_some()), "{seed}");
+        let (gone, buried) = lines.broken();
+        assert!(gone > 10 && buried > 8, "{seed}: {gone} {buried}");
+        assert_eq!(lines.at_stop(land::stop(of, 0, 2).pos), Some(2));
+        let [x, _, z] = land::stop(of, 0, 0).pos;
+        assert_eq!(lines.called([x, z]).as_deref(), Some("Eikdal"));
+    }
+}
+
+#[test]
+fn the_rails_of_the_story_end_after_the_platform() {
+    let mut w = World::with_land(42, land::STORY);
+    let [x, y, z] = w.lines.home().unwrap();
+    w.ensure_chunks_around(x, z, 4);
+    let rail = |w: &World, x: i32| block::rail(w.get_block(x, y, z)).is_some();
+    assert!(rail(&w, x) && rail(&w, x + 20));
+    assert_eq!((w.get_block(x + 25, y, z), w.get_block(x + 25, y - 1, z)), (block::AIR, block::GRAVEL));
+    assert_eq!(w.lines.rail([x + 25, y, z]), None);
+}
+
+/// Rails laid by hand into the old bed fit as they were, and join the stops.
+#[test]
+fn rails_laid_again_join_the_villages() {
+    use physics::rail;
+    let mut w = World::with_land(42, land::STORY);
+    assert_eq!(rail::joined(&w), 0);
+    let old = World::with_land(42, land::STORY);
+    let start = w.lines.home().unwrap();
+    // Everything of the first two legs that is missing.
+    let mut cells = Vec::new();
+    let (mut c, mut from) = (start, 3);
+    for _ in 0..40_000 {
+        let shape = old.lines.planned(c).unwrap();
+        if old.lines.rail(c).is_none() {
+            cells.push(c);
+        }
+        if old.lines.at_stop(c) == Some(3) {
+            break;
+        }
+        let (d, high) = *rail::ends(shape).iter().find(|e| e.0 != from).unwrap();
+        let side = [[0, -1], [1, 0], [0, 1], [-1, 0]][d];
+        let next = [c[0] + side[0], c[1] + high as i32, c[2] + side[1]];
+        c = if old.lines.planned(next).is_some() { next } else { [next[0], next[1] - 1, next[2]] };
+        from = (d + 2) % 4;
+    }
+    for &c in &cells {
+        rail::put(&mut w, c, [1.0, 0.0, 0.0], &|_| false);
+    }
+    let begin = std::time::Instant::now();
+    assert_eq!(rail::joined(&w), 3);
+    println!("{} rails to the fourth stop, followed in {:?}", cells.len(), begin.elapsed());
+    // One missing rail and the train stands.
+    let gap = cells[cells.len() / 2];
+    w.set_block(gap[0], gap[1], gap[2], block::AIR);
+    assert_eq!(rail::joined(&w), 1);
+}
+
+/// Free up to the fall, then rubble in the whole width, and free behind it.
+#[test]
+fn the_buried_tunnel_can_be_dug_free() {
+    let mut w = World::with_land(43, land::STORY);
+    let (_, [before, fall]) = w.lines.wounds().unwrap();
+    w.ensure_chunks_around(fall[0], fall[2], 4);
+    let d = [(fall[0] - before[0]).signum(), (fall[2] - before[2]).signum()];
+    let mut row = String::new();
+    for i in -12..28 {
+        let (x, z) = (fall[0] + d[0] * i, fall[2] + d[1] * i);
+        // The bed goes up and down a little.
+        let y = (-4..=4).map(|h| fall[1] + h).find(|y| w.lines.planned([x, *y, z]).is_some()).unwrap();
+        let cells: Vec<_> = (-1..=1).flat_map(|a| (0..4).map(move |h| (a, h))).map(|(a, h)| w.get_block(x + d[1] * a, y + h, z + d[0] * a)).collect();
+        let free = cells.iter().filter(|c| **c == block::AIR).count();
+        row.push(if free == 12 { ' ' } else if free == 0 { '#' } else { '?' });
+        if free == 0 && w.lines.way([x, y, z]) == 1 {
+            assert!(cells.iter().all(|c| matches!(*c, block::GRAVEL | block::COBBLESTONE)), "{i}: {cells:?}");
+        }
+    }
+    println!("tunnel from {before:?} to {fall:?}: [{row}]");
+    assert!(row.contains(" #") && row.contains("# "), "[{row}]");
 }

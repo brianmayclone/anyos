@@ -299,7 +299,7 @@ pub fn load_world_summaries() -> Vec<WorldSummary> {
 }
 
 fn land_of(v: &Value) -> u8 {
-    v["land"].as_u64().unwrap_or(0).min(crate::land::NEWEST as u64) as u8
+    v["land"].as_u64().unwrap_or(0).min(crate::land::STORY as u64) as u8
 }
 
 pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {

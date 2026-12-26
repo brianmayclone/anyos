@@ -18,7 +18,7 @@ use crate::math::sin_cos;
 use crate::noise::{fbm2d, noise2d, noise3d};
 use crate::world::{Chunk, SEA_LEVEL};
 use line::Bed;
-pub use line::{Lines, HOP};
+pub use line::{stop, Lines, HOP};
 pub use places::{houses, near, Kind, Site};
 
 /// Number of the way land is made. Kept with a world, so that it stays the
@@ -26,6 +26,9 @@ pub use places::{houses, near, Kind, Site};
 /// 2 has railways, and villages far apart.
 /// 3 has chambers below the old towers, and chests.
 pub const NEWEST: u8 = 3;
+/// The land of the campaign: like 3, but somebody has taken up the rails, a
+/// viaduct is broken and a tunnel buried, and every stop nearby has a village.
+pub const STORY: u8 = 4;
 
 /// What a land is made from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +41,18 @@ impl From<u32> for Origin {
     fn from(seed: u32) -> Self {
         Self { seed, land: NEWEST }
     }
+}
+
+/// The next land from `seed` on that has all the story needs: a village at
+/// every stop nearby, a viaduct to mend and a tunnel to dig free.
+pub fn for_story(seed: u32) -> Origin {
+    let fits = |of: &Origin| {
+        let lines = Lines::new(*of);
+        let (gone, buried) = lines.broken();
+        gone > 10 && buried > 8 && (0..=line::NEAR).all(|k| stop(*of, 0, k).village.is_some())
+    };
+    let from = |i: u32| Origin { seed: seed.wrapping_add(i), land: STORY };
+    (0..400).map(from).find(fits).unwrap_or(from(0))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -81,6 +81,37 @@ pub fn beyond(world: &World, c: Cell, (d, high): End) -> Option<(Cell, usize)> {
     has(world, next, (back, false)).map(|e| (next, e)).or_else(|| has(world, below, (back, true)).map(|e| (below, e)))
 }
 
+/// Follow the rails from `c` to the east until they end, come round or
+/// `most` is reached. `each` sees every cell.
+pub fn follow(world: &World, c: Cell, most: usize, mut each: impl FnMut(Cell)) {
+    let Some(now) = shape(world, c) else { return };
+    let Some(mut out) = ends(now).iter().position(|e| e.0 == 1) else { return };
+    let mut at = c;
+    for _ in 0..most {
+        each(at);
+        let Some(shape) = shape(world, at) else { return };
+        let Some((next, into)) = beyond(world, at, ends(shape)[out]) else { return };
+        (at, out) = (next, 1 - into);
+        if at == c {
+            return;
+        }
+    }
+}
+
+/// The furthest stop of the first line that rails join to its first one.
+pub fn joined(world: &World) -> i32 {
+    let Some(home) = world.lines.home() else { return 0 };
+    let (mut far, mut last, mut n) = (0, home, 0);
+    follow(world, home, 40_000, |c| {
+        n += 1;
+        last = c;
+        if n % 16 == 0 {
+            far = far.max(world.lines.at_stop(c).unwrap_or(0));
+        }
+    });
+    far.max(world.lines.at_stop(last).unwrap_or(0))
+}
+
 /// What the neighbour in `c` becomes to get this end, `None` if it is in use
 /// on both sides or cannot bend that way.
 fn bent(world: &World, c: Cell, end: End) -> Option<u8> {
@@ -112,7 +143,7 @@ pub fn put(world: &mut World, c: Cell, look: V3, busy: &dyn Fn(Cell) -> bool) {
         });
         near.extend(found);
     }
-    if let Some(old) = world.lines.rail(c) {
+    if let Some(old) = world.lines.planned(c) {
         // A gap in one of the old lines closes as it was.
         return lay(world, c, old);
     }

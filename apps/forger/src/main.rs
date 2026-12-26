@@ -467,6 +467,9 @@ fn main() {
                     anyos_std::println!("forger: new world, land {}, {} trains with {} cars", s.sim.world.land, trains.len(), trains.iter().map(|t| t.cars.len()).sum::<usize>());
                 }
             }
+            if opts.split_whitespace().any(|arg| arg == "--last-rail") {
+                s.demo = Some(demo::lastrail::last_rail(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--line") {
                 s.demo = Some(demo::line::line(s));
             }

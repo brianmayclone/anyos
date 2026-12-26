@@ -3,6 +3,7 @@
 use crate::block;
 use crate::state::GameState;
 
+pub mod lastrail;
 pub mod home;
 #[path = "demo/farm.rs"]
 pub mod farm;

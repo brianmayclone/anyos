@@ -720,7 +720,7 @@ impl ToGuest {
                 Self::Welcome {
                     id: r.u32()?,
                     seed: r.u32()?,
-                    land: r.u8()?.min(crate::land::NEWEST),
+                    land: r.u8()?.min(crate::land::STORY),
                     survival: r.flag()?,
                     spawn: r.place()?,
                     day_seconds: r.u32()?.clamp(60, 86400),
