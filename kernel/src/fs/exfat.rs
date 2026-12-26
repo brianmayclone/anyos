@@ -9,6 +9,7 @@ pub(crate) mod dir_size_test;
 pub(crate) mod links;
 #[cfg(feature = "kunit")]
 pub(crate) mod links_test;
+mod lookup;
 mod overwrite;
 mod rename;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
@@ -343,6 +344,7 @@ struct DirLookupCacheEntry {
 
 struct DirLookupCache {
     buckets: Vec<Vec<DirLookupCacheEntry>>,
+    /// In ascending order
     indexed_dirs: Vec<u32>,
     insert_hints: Vec<(u32, u32)>,
     count: usize,
@@ -452,14 +454,12 @@ impl DirLookupCache {
     }
 
     fn is_indexed(&self, dir_cluster: u32) -> bool {
-        self.indexed_dirs
-            .iter()
-            .any(|&cluster| cluster == dir_cluster)
+        self.indexed_dirs.binary_search(&dir_cluster).is_ok()
     }
 
     fn mark_indexed(&mut self, dir_cluster: u32) {
-        if !self.is_indexed(dir_cluster) {
-            self.indexed_dirs.push(dir_cluster);
+        if let Err(at) = self.indexed_dirs.binary_search(&dir_cluster) {
+            self.indexed_dirs.insert(at, dir_cluster);
         }
     }
 
@@ -540,6 +540,7 @@ pub struct ExFatFs {
     /// The search for more of them.
     size_search: dir_size::Search,
     dir_lookup_cache: core::cell::UnsafeCell<DirLookupCache>,
+    missed: RefCell<lookup::Missed>,
     /// True when FAT/bitmap metadata has been modified but not yet flushed to disk.
     /// Set by write_file/alloc_cluster/free_chain, cleared by flush_metadata.
     /// Allows deferring expensive metadata flushes until fsync/close/sync.
@@ -944,6 +945,7 @@ impl ExFatFs {
             unsized_dirs: RefCell::new(BTreeMap::new()),
             size_search: dir_size::Search::Idle,
             dir_lookup_cache: core::cell::UnsafeCell::new(DirLookupCache::new()),
+            missed: RefCell::new(lookup::Missed::new()),
             metadata_dirty: false,
         };
 
@@ -2440,19 +2442,7 @@ impl ExFatFs {
 
         for (idx, component) in components.iter().enumerate() {
             let is_last = idx == components.len() - 1;
-            let cached = self.dir_cache_lookup(current_cluster, component);
-            let found = if let Some(found) = cached {
-                Some(found)
-            } else {
-                let dir_data = self.read_dir_raw(current_cluster)?;
-                let found = self.find_entry_in_buf(&dir_data, component);
-                if let Some(found) = found {
-                    self.dir_cache_insert(current_cluster, component, found);
-                }
-                found
-            };
-
-            match found {
+            match self.entry_named(current_cluster, component)? {
                 Some(found) => {
                     self.validate_found_entry_cluster(&found, component)?;
                     let is_dir = found.attributes & ATTR_DIRECTORY != 0;
@@ -2498,35 +2488,9 @@ impl ExFatFs {
         dir_cluster: u32,
         name: &str,
     ) -> Result<(u32, FileType, u64, bool, u16, u16, u16, FileTimes, u8), FsError> {
-        if let Some(found) = self.dir_cache_lookup(dir_cluster, name) {
-            self.validate_found_entry_cluster(&found, name)?;
-            let found = found.plain()?;
-            let is_symlink = found.attributes & ATTR_SYMLINK != 0;
-            let is_dir = found.attributes & ATTR_DIRECTORY != 0;
-            let ft = if is_dir {
-                FileType::Directory
-            } else {
-                FileType::Regular
-            };
-            let inode = encode_inode(found.first_cluster, found.contiguous);
-            return Ok((
-                inode,
-                ft,
-                found.data_length,
-                is_symlink,
-                found.uid,
-                found.gid,
-                found.mode,
-                found.times,
-                found.attributes as u8 & DOS_MASK,
-            ));
-        }
-
-        let raw = self.read_dir_raw(dir_cluster)?;
-        match self.find_entry_in_buf(&raw, name) {
+        match self.entry_named(dir_cluster, name)? {
             Some(found) => {
                 self.validate_found_entry_cluster(&found, name)?;
-                self.dir_cache_insert(dir_cluster, name, found);
                 let found = found.plain()?;
                 let is_symlink = found.attributes & ATTR_SYMLINK != 0;
                 let is_dir = found.attributes & ATTR_DIRECTORY != 0;
@@ -2565,9 +2529,7 @@ impl ExFatFs {
 
         for (idx, component) in components.iter().enumerate() {
             let is_last = idx == components.len() - 1;
-            let dir_data = self.read_dir_raw(current_cluster)?;
-
-            match self.find_entry_in_buf(&dir_data, component) {
+            match self.entry_named(current_cluster, component)? {
                 Some(found) => {
                     self.validate_found_entry_cluster(&found, component)?;
                     if is_last {
@@ -2694,7 +2656,8 @@ impl ExFatFs {
                 let checksum = Self::entry_set_checksum(&cbuf[i..i + total * 32], total);
                 cbuf[i + 2..i + 4].copy_from_slice(&checksum.to_le_bytes());
                 // Write back
-                self.write_dir_part(&part)?;
+                let written = self.write_dir_part(&part);
+                self.changed(&[parent_cluster], written)?;
                 let updated = self.find_entry_in_buf(&part.data[i..], filename).ok_or(FsError::IoError)?;
                 self.dir_cache_insert(parent_cluster, filename, FoundEntry { file_entry_offset: i, ..updated });
                 self.metadata_dirty = true;
@@ -3476,6 +3439,17 @@ impl ExFatFs {
         entry_set: &[u8],
         entry: FoundEntry,
     ) -> Result<(), FsError> {
+        let result = self.insert_entry_set_now(parent_cluster, name, entry_set, entry);
+        self.changed(&[parent_cluster], result)
+    }
+
+    fn insert_entry_set_now(
+        &mut self,
+        parent_cluster: u32,
+        name: &str,
+        entry_set: &[u8],
+        entry: FoundEntry,
+    ) -> Result<(), FsError> {
         let num = entry_set.len() / 32;
         let cs = self.cluster_size() as usize;
         self.repair_dir_size(parent_cluster);
@@ -3669,7 +3643,8 @@ impl ExFatFs {
                         cbuf[eoff] &= 0x7F;
                     }
                 }
-                self.write_dir_part(&part)?;
+                let written = self.write_dir_part(&part);
+                self.changed(&[parent_cluster], written)?;
                 self.dir_cache_remove(parent_cluster, name);
                 self.set_dir_insert_hint(parent_cluster, cur);
                 if found.attributes & ATTR_DIRECTORY != 0 {
@@ -3758,7 +3733,8 @@ impl ExFatFs {
                 let checksum = Self::entry_set_checksum(&cbuf[off..], total);
                 cbuf[off + 2..off + 4].copy_from_slice(&checksum.to_le_bytes());
 
-                self.write_dir_part(&part)?;
+                let written = self.write_dir_part(&part);
+                self.changed(&[parent_cluster], written)?;
                 self.metadata_dirty = true;
                 self.dir_cache_insert(
                     parent_cluster,

@@ -68,6 +68,13 @@ impl ExFatFs {
     pub fn rename_entry(
         &mut self, old_parent: u32, old_name: &str, new_parent: u32, new_name: &str,
     ) -> Result<(), FsError> {
+        let result = self.rename_entry_now(old_parent, old_name, new_parent, new_name);
+        self.changed(&[old_parent, new_parent], result)
+    }
+
+    fn rename_entry_now(
+        &mut self, old_parent: u32, old_name: &str, new_parent: u32, new_name: &str,
+    ) -> Result<(), FsError> {
         if old_parent == new_parent && old_name == new_name {
             return Ok(());
         }

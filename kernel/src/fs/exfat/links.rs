@@ -269,7 +269,8 @@ impl ExFatFs {
                 let set = &mut part.data[off..off + (1 + found.secondary_count as usize) * 32];
                 edit(set)?;
                 seal(set);
-                self.write_dir_part(&part)?;
+                let written = self.write_dir_part(&part);
+                self.changed(&[dir], written)?;
                 self.metadata_dirty = true;
                 self.dir_cache_remove(dir, name);
                 if let Some(found) = self.find_entry_in_buf(&part.data, name) {
@@ -531,9 +532,9 @@ impl ExFatFs {
         let at = at % size;
         let end = (at + (1 + buf[at + 1] as usize) * 32).min(size);
         buf[at..end].iter_mut().step_by(32).for_each(|kind| *kind &= 0x7f);
+        self.dir_cache_clear_dir(dir);
         self.write_cluster(cluster, &buf)?;
         self.metadata_dirty = true;
-        self.dir_cache_clear_dir(dir);
         Ok(())
     }
 

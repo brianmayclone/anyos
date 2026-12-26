@@ -286,7 +286,8 @@ impl ExFatFs {
             let sum = Self::entry_set_checksum(&buf[off..], 1 + found.secondary_count as usize);
             buf[off + 2..off + 4].copy_from_slice(&sum.to_le_bytes());
             self.swap_barrier_pending = true;
-            self.write_cluster(cur, &buf)?;
+            let written = self.write_cluster(cur, &buf);
+            self.changed(&[parent], written)?;
             self.dir_cache_insert(
                 parent,
                 name,

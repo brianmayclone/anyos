@@ -87,6 +87,9 @@ fn round(seed: u64, failed: &mut u32) -> Result<(), String> {
     let result = fs.rename_entry(from, &old, to, &new);
     UNTIL.store(usize::MAX, AtomicOrdering::Relaxed);
     if result.is_err() { *failed += 1; }
+    if dirs.iter().any(|&dir| !fs.index_agrees(dir)) {
+        return Err(format!("the index differs from the directory (kind {kind}, full {full}, {result:?})"));
+    }
     if kind == 0 && !full {
         if let Err(e) = &result { return Err(format!("rename {e:?}")); }
     }

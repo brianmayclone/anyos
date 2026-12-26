@@ -195,6 +195,14 @@ fn round(seed: u64) -> Result<(), String> {
             9 => fs.settle_links().map_err(fail)?,
             _ => {}
         }
+        for dir in dirs {
+            for _ in 0..2 {
+                if !matches!(fs.lookup_in_dir(dir, "missing"), Err(FsError::NotFound)) {
+                    return Err("found a missing name".into());
+                }
+            }
+            if !fs.index_agrees(dir) { return Err("the index differs from the directory".into()); }
+        }
     }
     if seed % 5 == 0 {
         // Clean end: exact result without a check.

@@ -49,6 +49,9 @@ API(__declspec(noreturn) void) ExitProcess(U);
 API(long) RegOpenKeyExW(H, const W *, U, U, H *);
 API(long) RegQueryValueExW(H, const W *, U *, U *, void *, U *);
 API(long) RegCloseKey(H);
+API(long) RegCreateKeyExW(H, const W *, U, W *, U, U, void *, H *, U *);
+API(long) RegSetValueExW(H, const W *, U, U, const void *, U);
+API(long) RegDeleteValueW(H, const W *);
 #define CHECK(x) if (!(x)) ExitProcess(__LINE__)
 
 static int64_t frequency;
@@ -155,7 +158,15 @@ void mainCRTStartup(void) {
     const W *path = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
     MEASURE("open and close a key", 10000, CHECK(!RegOpenKeyExW(machine, path, 0, 0x20019, &key)); RegCloseKey(key));
     CHECK(!RegOpenKeyExW(machine, path, 0, 0x20019, &key));
-    MEASURE("read a value", 10000, n = sizeof data; RegQueryValueExW(key, L"ProductName", 0, 0, data, &n));
+    MEASURE("read a value", 10000, n = sizeof data; CHECK(!RegQueryValueExW(key, L"CurrentBuild", 0, 0, data, &n)));
+    MEASURE("read a missing value", 10000, n = sizeof data;
+            CHECK(RegQueryValueExW(key, L"Missing", 0, 0, data, &n) == 2));
+    H own;
+    CHECK(!RegCreateKeyExW((H)(intptr_t)(int32_t)0x80000001, L"Software\\anyOS speed", 0, 0, 1, 0xf003f, 0, &own, 0));
+    CHECK(!RegSetValueExW(own, L"Value", 0, 1, L"text", 10));
+    MEASURE("read a stored value", 10000, n = sizeof data; CHECK(!RegQueryValueExW(own, L"Value", 0, 0, data, &n)));
+    CHECK(!RegDeleteValueW(own, L"Value"));
+    RegCloseKey(own);
     MEASURE("open a missing key", 10000, H k; CHECK(RegOpenKeyExW(machine, L"SOFTWARE\\Missing\\Key", 0, 0x20019, &k)));
 
     MEASURE("find a loaded library", 20000, CHECK(GetModuleHandleW(L"kernel32.dll")));
