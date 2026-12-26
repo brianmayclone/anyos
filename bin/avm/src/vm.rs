@@ -13,6 +13,7 @@ mod driver;
 mod e1000;
 pub mod dump;
 mod bootstrap;
+mod clock;
 mod exit_reason;
 mod firmware;
 mod flash;
@@ -121,6 +122,8 @@ pub struct VmInstance {
     display: vga::GuestFramebuffer,
     /// The graphics card of guests with a virtio driver
     gpu: Option<virtio::gpu::Gpu>,
+    /// Disks of guests with a virtio driver, the others are in `ide`
+    disks: Vec<virtio::disk::Disk>,
     apic: ApicState,
     msrs: MsrState,
     processors: Vec<smp::Processor>,
@@ -179,6 +182,10 @@ pub struct MachineOptions<'a> {
     pub tpm: &'a str,
     /// Offer the virtio graphics card.
     pub virtio_graphics: bool,
+    /// Size of the window that a virtio graphics card fills, see [`VmInstance::window`].
+    pub window: (u32, u32),
+    /// Attach the disks as virtio disks. The DVD drive stays an IDE one.
+    pub virtio_disks: bool,
     pub read_only: bool,
     /// Driver file that anyOS as the guest loads at its start.
     pub driver: &'a str,
@@ -337,6 +344,7 @@ fn start_with_plan(
     if !(1..=16).contains(&cpus) {
         return Err(VmError::InvalidArgument("invalid CPU count"));
     }
+    clock::start();
     let avm = libavm::Avm::new();
     avm.require_api_version()
         .map_err(|_| VmError::BackendUnavailable("avm api unavailable"))?;
@@ -353,6 +361,15 @@ fn start_with_plan(
         .create_vm()
         .map_err(|_| VmError::BackendUnavailable("avm create_vm failed"))?;
     let vm_id = (vm.raw_handle() & 0xFFFF_FFFF) as u32;
+    let leaves = clock::LEAVES.map(|(function, [eax, ebx, ecx, edx])| libavm::AvmCpuidEntry {
+        function,
+        eax,
+        ebx,
+        ecx,
+        edx,
+        ..Default::default()
+    });
+    vm.set_cpuid(&leaves).map_err(|_| VmError::BackendUnavailable("cannot describe the processor"))?;
 
     let layout = layout::Layout::new(memory_mb);
     let bios = boot_plan.mode == "firmware-seabios";
@@ -514,7 +531,7 @@ fn start_with_plan(
     }
     let gpu = options.virtio_graphics.then(|| {
         pci.use_virtio_graphics();
-        virtio::gpu::Gpu::new(1024, 768)
+        virtio::gpu::Gpu::new(options.window.0, options.window.1)
     });
     let mut networks = Vec::new();
     if options.kernel.is_empty() {
@@ -527,9 +544,18 @@ fn start_with_plan(
     if !options.driver.is_empty() {
         pci.add_training();
     }
+    let mut disks = Vec::new();
     let ide = if !disk.is_empty() || !iso.is_empty() {
         let open = if options.read_only {
             IdeController::open_read_only(disk)
+        } else if options.virtio_disks {
+            storage::distinct(&[disk, disk2, options.disk3, iso])?;
+            let paths = [disk, disk2, options.disk3];
+            for (index, path) in paths.into_iter().filter(|path| !path.is_empty()).enumerate() {
+                pci.add_disk(index);
+                disks.push(virtio::disk::Disk::new(storage::open_file_disk(path, true)?, index));
+            }
+            IdeController::open_drives("", "", "", iso)
         } else {
             IdeController::open_drives(disk, disk2, options.disk3, iso)
         };
@@ -542,7 +568,7 @@ fn start_with_plan(
     let mut driver_test = driver::DriverTest::new(options.kernel_test, ("", &[]));
     let firmware = if uefi {
         let mut files = acpi::files(cpus, layout.low() as u32, power::BASE, security.is_some());
-        files.push(firmware::boot_order(options.boot_iso));
+        files.push(firmware::boot_order(options.boot_iso, options.virtio_disks));
         files.extend(smbios::files(cpus, layout));
         firmware::Firmware::new(cpus, memory_mb, Vec::new(), files)
     } else if bios {
@@ -600,6 +626,7 @@ fn start_with_plan(
         ide,
         display: vga::GuestFramebuffer::default(),
         gpu,
+        disks,
         apic: ApicState::default(),
         msrs: {
             let mut msrs = MsrState::default();
@@ -777,6 +804,9 @@ fn is_runtime_idle_hlt(exit: &VmExitInfo) -> bool {
 
 #[cfg(not(target_os = "linux"))]
 pub fn stop_vm(instance: &mut VmInstance) -> Result<(), VmError> {
+    for disk in &mut instance.disks {
+        disk.close();
+    }
     instance.ide.close();
     instance.save_flash(true);
     if let Some(chip) = &mut instance.tpm {
@@ -842,6 +872,9 @@ fn handle_emulated_exit(
         return Ok(true);
     }
     if handle_graphics_exit(instance, vcpu, exit)? {
+        return Ok(true);
+    }
+    if handle_disk_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
     if handle_network_exit(instance, vcpu, exit)? {
@@ -1330,7 +1363,75 @@ fn run_graphics(instance: &mut VmInstance) -> Option<u8> {
         &mut []
     };
     gpu.tick(ram);
-    slot.line.filter(|_| gpu.transport.irq())
+    let (line, messages) = virtio_interrupts(&mut gpu.transport, &slot);
+    for (address, data) in messages {
+        smp::message(instance, address, data);
+    }
+    line
+}
+
+/// The interrupt line of a virtio device, or the messages that it sends instead.
+#[cfg(not(target_os = "linux"))]
+fn virtio_interrupts(device: &mut virtio::Transport, slot: &pci::VirtioSlot) -> (Option<u8>, Vec<(u32, u32)>) {
+    match slot.messages {
+        Some(allowed) => (None, device.take_messages(allowed)),
+        None => (slot.line.filter(|_| device.irq()), Vec::new()),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn handle_disk_exit(
+    instance: &mut VmInstance,
+    vcpu: &libavm::AvmVcpu,
+    exit: &VmExitInfo,
+) -> Result<bool, VmError> {
+    if exit.reason != exit_reason::EPT_VIOLATION {
+        return Ok(false);
+    }
+    let place = (0..instance.disks.len()).find_map(|index| {
+        let base = instance.pci.disk(index)?.base?;
+        (exit.guest_phys_addr.wrapping_sub(base) < virtio::BYTES).then_some((index, base))
+    });
+    let Some((index, base)) = place else { return Ok(false) };
+    handle_mmio_exit(instance, vcpu, exit, |instance, access| {
+        let disk = &mut instance.disks[index];
+        let offset = (access.guest_phys_addr - base) as u32;
+        if access.is_read != 0 {
+            return Ok(Some(disk.read(offset, access.access_size)));
+        }
+        disk.write(offset, access.access_size, access.io_data);
+        Ok(None)
+    })?;
+    Ok(true)
+}
+
+/// Lets the virtio disks work and returns their interrupt lines.
+#[cfg(not(target_os = "linux"))]
+fn run_disks(instance: &mut VmInstance) -> [Option<u8>; 3] {
+    let mut lines = [None; 3];
+    let mut sent = Vec::new();
+    for (index, disk) in instance.disks.iter_mut().enumerate() {
+        let Some(slot) = instance.pci.disk(index) else { continue };
+        let ram = if slot.dma && instance.guest_memory_addr != 0 {
+            // One thread at a time works on the devices.
+            unsafe {
+                core::slice::from_raw_parts_mut(
+                    instance.guest_memory_addr as *mut u8,
+                    instance.guest_memory_size,
+                )
+            }
+        } else {
+            &mut []
+        };
+        disk.tick(ram);
+        let (line, messages) = virtio_interrupts(&mut disk.transport, &slot);
+        lines[index] = line;
+        sent.extend(messages);
+    }
+    for (address, data) in sent {
+        smp::message(instance, address, data);
+    }
+    lines
 }
 
 /// Lets the training device work and passes on its interrupt.
@@ -1414,6 +1515,7 @@ fn inject_pending_device_irqs(
     run_training(instance, now);
     let networks = run_networks(instance, now);
     let graphics = run_graphics(instance);
+    let disks = run_disks(instance);
     let [timer, ps2, rtc, power] = instance.platform_io.pending_irqs(now);
     let mut usb = [None; 3];
     for (i, controller) in instance.usb.iter_mut().enumerate() {
@@ -1439,6 +1541,7 @@ fn inject_pending_device_irqs(
     let mut pic = None;
     for line in [timer, ps2, rtc, power, serial, ata, cd, usb[0], usb[1], usb[2], networks[0], networks[1], graphics]
         .into_iter()
+        .chain(disks)
         .flatten()
     {
         if let Some(route) = instance.apic.route(line) {
@@ -1529,6 +1632,18 @@ fn handle_msr_exit(
         exit_reason::RDMSR => {
             let value = msr_read(&instance.msrs, exit.msr_index);
             write_msr_read_value(vcpu, value)?;
+            advance_guest_rip(vcpu, exit.instruction_len)?;
+            Ok(true)
+        }
+        exit_reason::WRMSR if matches!(exit.msr_index, clock::WALL | clock::SYSTEM) => {
+            // One thread at a time works on the devices.
+            let ram = unsafe {
+                core::slice::from_raw_parts_mut(
+                    instance.guest_memory_addr as *mut u8,
+                    instance.guest_memory_size,
+                )
+            };
+            clock::write(ram, exit.msr_index, exit.io_data, anyos_std::timezone::now_utc());
             advance_guest_rip(vcpu, exit.instruction_len)?;
             Ok(true)
         }

@@ -42,6 +42,12 @@ impl Family {
     pub const fn virtio_graphics(self) -> bool {
         !matches!(self, Self::Windows | Self::WindowsServer)
     }
+
+    /// A new machine gets virtio disks. Without its driver a system does not
+    /// even start, so this needs a family in which every system has one.
+    pub const fn virtio_disks(self) -> bool {
+        matches!(self, Self::Linux)
+    }
 }
 
 pub struct System {

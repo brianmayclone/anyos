@@ -68,6 +68,9 @@ pub struct Machine {
     pub uefi: bool,
     /// With UEFI: only signed systems start, and there is a security chip.
     pub secure: bool,
+    /// Attaches virtio disks. A system that was installed without them may miss
+    /// the driver at its start.
+    pub virtio_disks: bool,
 }
 
 impl Machine {
@@ -100,6 +103,7 @@ impl Machine {
             iso_first: false,
             uefi: false,
             secure: false,
+            virtio_disks: false,
         }
     }
 
@@ -266,6 +270,9 @@ impl Machine {
             if crate::systems::by_id(&self.system).family.virtio_graphics() {
                 out.push_str("graphics=virtio\n");
             }
+            if self.virtio_disks {
+                out.push_str("disks=virtio\n");
+            }
         }
         Ok(out)
     }
@@ -301,6 +308,9 @@ pub fn encode(vms: &[Machine]) -> String {
             for byte in vm.disk3.as_bytes() {
                 let _ = write!(s, "{:02x}", byte);
             }
+        }
+        if vm.virtio_disks {
+            s.push_str(":v");
         }
         if vm.uefi {
             s.push_str(if vm.secure { ":p" } else { ":u" });
@@ -344,11 +354,13 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
             (_, Some(rest)) => (rest, true, true),
             _ => (line, false, false),
         };
+        let (line, virtio_disks) = line.strip_suffix(":v").map_or((line, false), |rest| (rest, true));
         let mut f = line.split(':');
         let vm = Machine {
             system,
             uefi,
             secure,
+            virtio_disks,
             source: Source::from_index(f.next()?.parse().ok()?)?,
             ram: f.next()?.parse().ok()?,
             cpus: f.next()?.parse().ok()?,

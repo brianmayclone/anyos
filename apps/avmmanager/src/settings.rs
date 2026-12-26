@@ -18,6 +18,7 @@ pub struct Settings {
     order: (ui::View, ui::Toggle),
     uefi: (ui::View, ui::Toggle, ui::Label),
     secure: (ui::View, ui::Toggle),
+    virtio: (ui::View, ui::Toggle),
     network: (ui::Label, ui::Card),
     nics: [ui::DropDown; 2],
     kernel: (ui::Label, ui::Card),
@@ -57,10 +58,20 @@ impl Settings {
         let memory = Choice::new(&card, t("Memory"), false);
         let cpus = Choice::new(&card, t("Processors"), true);
 
+        let switch = |card: &ui::Card, text: &str, last: bool| {
+            let row = form::line(card, "", last);
+            let toggle = ui::Toggle::new(false);
+            toggle.set_dock(ui::DOCK_RIGHT);
+            toggle.set_size(40, 24);
+            toggle.set_margin(8, 10, 0, 11);
+            label(&row, 0, 14, 340, text, 13, colors().text).set_size(340, 20);
+            row.add(&toggle);
+            (row, toggle)
+        };
         let (_, card) = form::section(&body, t("Disks"));
         let mut disk_buttons = anyos_std::Vec::new();
         let disks = core::array::from_fn(|i| {
-            path_line(&card, t(DISK_NAMES[i]), t("None"), i == 2, |row, field| {
+            path_line(&card, t(DISK_NAMES[i]), t("None"), false, |row, field| {
                 disk_buttons.push([
                     line_button(row, t("Disconnect"), 104, move || {
                         field.set_text("");
@@ -77,7 +88,8 @@ impl Settings {
             })
             .1
         });
-        form::note(&body, t("Disconnecting a disk keeps its file."));
+        let virtio = switch(&card, t("Fast disks for Linux"), true);
+        form::note(&body, t("Disconnecting a disk keeps its file. Windows does not start from fast disks."));
 
         let (medium_caption, card) = form::section(&body, t("Installation medium"));
         let mut eject = None;
@@ -94,20 +106,10 @@ impl Settings {
             );
         });
         medium.on_text_changed(|_| app().settings.show_buttons());
-        let switch = |text: &str, last: bool| {
-            let row = form::line(&card, "", last);
-            let toggle = ui::Toggle::new(false);
-            toggle.set_dock(ui::DOCK_RIGHT);
-            toggle.set_size(40, 24);
-            toggle.set_margin(8, 10, 0, 11);
-            label(&row, 0, 14, 340, text, 13, colors().text).set_size(340, 20);
-            row.add(&toggle);
-            (row, toggle)
-        };
-        let order = switch(t("Start from the installation medium"), false);
-        let (row, toggle) = switch(t("Start with UEFI"), false);
+        let order = switch(&card, t("Start from the installation medium"), false);
+        let (row, toggle) = switch(&card, t("Start with UEFI"), false);
         toggle.on_checked_changed(|_| app().settings.show_buttons());
-        let secure = switch(t("Secure Boot and security chip (TPM 2.0)"), true);
+        let secure = switch(&card, t("Secure Boot and security chip (TPM 2.0)"), true);
         let note = form::note(&body, t("Windows 11 needs both. Choose them before the installation, an installed system does not start after a change."));
         let uefi = (row, toggle, note);
 
@@ -150,6 +152,7 @@ impl Settings {
             order,
             uefi,
             secure,
+            virtio,
             network,
             nics,
             kernel,
@@ -199,6 +202,8 @@ impl Settings {
         self.uefi.1.set_state(vm.uefi as u32);
         self.secure.0.set_visible(!direct);
         self.secure.1.set_state(vm.secure as u32);
+        self.virtio.0.set_visible(!direct);
+        self.virtio.1.set_state(vm.virtio_disks as u32);
         self.show_buttons();
         self.network.0.set_visible(!direct);
         self.network.1.set_visible(!direct);
@@ -229,6 +234,7 @@ impl Settings {
             iso_first: old.source != Source::Kernel && self.order.1.get_state() != 0,
             uefi: old.source != Source::Kernel && self.uefi.1.get_state() != 0,
             secure: old.source != Source::Kernel && self.uefi.1.get_state() != 0 && self.secure.1.get_state() != 0,
+            virtio_disks: old.source != Source::Kernel && self.virtio.1.get_state() != 0,
         }
     }
 }

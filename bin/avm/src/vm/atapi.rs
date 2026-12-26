@@ -93,8 +93,9 @@ impl Atapi {
     pub(super) fn poll(&mut self) {
         let Some(job) = self.reader.take() else { return };
         self.media = job.storage;
-        if let (Work::Read(at), true) = (job.work, job.ok) {
-            self.cached = job.data;
+        let Some(task) = job.tasks.into_iter().next() else { return };
+        if let (Work::Read(at), true) = (task.work, task.ok) {
+            self.cached = task.data;
             self.cache_start = at;
         } else if self.exact {
             self.exact = false;
@@ -310,7 +311,7 @@ impl Atapi {
             if self.media.slow() {
                 let (storage, mut data) = (self.media.lend(), core::mem::take(&mut self.cached));
                 data.resize(ahead - aligned, 0);
-                self.reader.submit(Job { storage, work: Work::Read(aligned), data, flush: false, ok: false });
+                self.reader.submit(Job::one(storage, Work::Read(aligned), data, false));
                 return None;
             }
             self.cached.resize(ahead - aligned, 0);

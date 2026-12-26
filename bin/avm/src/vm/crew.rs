@@ -67,6 +67,8 @@ unsafe impl Sync for Crew {}
 /// The machine of the threads that are starting, and the number of the next.
 static CREW: AtomicPtr<Crew> = AtomicPtr::new(core::ptr::null_mut());
 static NEXT: AtomicUsize = AtomicUsize::new(0);
+/// Threads of the disks that are about to wake the first processor.
+static RINGING: AtomicU32 = AtomicU32::new(0);
 
 /// Access to the machine. The end of the access tells the other processors what
 /// came up for them.
@@ -149,6 +151,11 @@ impl Crew {
         for thread in threads {
             thread.join();
         }
+        // No disk may reach the machine from here on.
+        CREW.store(core::ptr::null_mut(), Ordering::SeqCst);
+        while RINGING.load(Ordering::SeqCst) != 0 {
+            process::yield_cpu();
+        }
         let state = self.state.get_mut();
         release(&mut state.members);
         state.over = false;
@@ -167,6 +174,30 @@ impl Crew {
             }
         }
     }
+}
+
+/// Wakes the first processor, for a thread outside of the crew that has
+/// finished something. `wanted` says if anybody still has to be told: the
+/// machine may have noticed by itself, and then waits for this thread to end.
+pub(super) fn ring(wanted: impl Fn() -> bool) {
+    RINGING.fetch_add(1, Ordering::SeqCst);
+    // SAFETY: `dismiss` waits for RINGING before the crew goes away.
+    if let Some(crew) = unsafe { CREW.load(Ordering::SeqCst).as_ref() } {
+        while wanted() {
+            if crew.owner.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {
+                process::yield_cpu();
+                continue;
+            }
+            // SAFETY: this thread owns the lock.
+            let state = unsafe { &mut *crew.state.get() };
+            if let Some(member) = state.members.first_mut() {
+                member.wake(&state.vm.processors[0], &crew.bells[0]);
+            }
+            crew.owner.store(0, Ordering::Release);
+            break;
+        }
+    }
+    RINGING.fetch_sub(1, Ordering::SeqCst);
 }
 
 fn ticks() -> u64 {

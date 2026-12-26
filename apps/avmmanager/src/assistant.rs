@@ -231,6 +231,10 @@ impl Assistant {
             name: value(self.name),
             iso_first: source != Source::Kernel && !medium.is_empty(),
             uefi: self.system.uefi,
+            // A system on an existing disk may not have the driver at its start.
+            virtio_disks: source != Source::Kernel
+                && self.disk.get() != EXISTING
+                && self.system.family.virtio_disks(),
             medium,
             ram: self.memory.get(),
             cpus: self.cpus.get(),

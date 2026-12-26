@@ -23,6 +23,8 @@ pub struct Profile<'a> {
     pub tpm: &'a str,
     /// The graphics card is a virtio one.
     pub virtio_graphics: bool,
+    /// The disks are virtio ones.
+    pub virtio_disks: bool,
     pub nics: [u8; 2],
     /// The clock of the machine shows the time of day instead of UTC.
     pub local_clock: bool,
@@ -53,6 +55,7 @@ impl<'a> Profile<'a> {
             secure: false,
             tpm: "",
             virtio_graphics: false,
+            virtio_disks: false,
             nics: [1, 0],
             local_clock: false,
             debug: "",
@@ -157,6 +160,14 @@ impl<'a> Profile<'a> {
                         _ => return Err("graphics must be vga or virtio"),
                     };
                     1 << 19
+                }
+                "disks" => {
+                    profile.virtio_disks = match value {
+                        "virtio" => true,
+                        "ide" => false,
+                        _ => return Err("disks must be ide or virtio"),
+                    };
+                    1 << 20
                 }
                 "display_shm" => {
                     profile.display_shm = value.parse().map_err(|_| "invalid display handle")?;

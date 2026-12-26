@@ -3,6 +3,8 @@
 //!
 //! The firmware chooses the address of the registers. AVM answers at the two
 //! that are in use and calls both [`BASE`].
+use super::clock;
+
 pub(super) const BASE: u16 = 0xb000;
 /// SeaBIOS takes this one when the machine brings its own ACPI tables.
 pub(super) const BIOS_BASE: u16 = 0x600;
@@ -32,12 +34,11 @@ pub(super) struct Power {
     control: u16,
     /// The guest has turned the machine off.
     pub(super) off: bool,
-    clock: PmTimer,
 }
 
 impl Default for Power {
     fn default() -> Self {
-        Self { status: 0, enable: 0, control: ACPI_ENABLED, off: false, clock: PmTimer::default() }
+        Self { status: 0, enable: 0, control: ACPI_ENABLED, off: false }
     }
 }
 
@@ -63,7 +64,7 @@ impl Power {
     pub(super) fn read(&mut self, port: u16) -> u32 {
         let offset = port.wrapping_sub(BASE);
         if offset == TIMER {
-            return self.clock.read();
+            return timer(clock::elapsed(), clock::hz());
         }
         // The registers lie next to each other and may be read together.
         let all = self.status as u64 | (self.enable as u64) << 16 | (self.control as u64) << 32;
@@ -96,43 +97,9 @@ impl Power {
 
 // ACPI PM_TMR is a free-running 24-bit, 3.579545 MHz counter. The
 // usual millisecond timer is too coarse for guest hardware calibration.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct PmTimer {
-    ticks_per_ms: u64,
-    epoch: u64,
-}
-impl PmTimer {
+fn timer(elapsed: u64, hz: u64) -> u32 {
     const HZ: u64 = 3_579_545;
-
-    fn ticks(elapsed: u64, ticks_per_ms: u64) -> u32 {
-        if ticks_per_ms == 0 {
-            return 0;
-        }
-        let value = (elapsed as u128 * Self::HZ as u128) / (ticks_per_ms as u128 * 1000);
-        value as u32 & 0xff_ffff
-    }
-
-    fn read(&mut self) -> u32 {
-        #[cfg(all(target_arch = "x86_64", not(target_os = "linux")))]
-        {
-            if self.ticks_per_ms == 0 {
-                let start = anyos_std::sys::uptime_ms();
-                self.epoch = unsafe { core::arch::x86_64::_rdtsc() };
-                anyos_std::process::sleep(24);
-                let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(start);
-                self.ticks_per_ms = (unsafe { core::arch::x86_64::_rdtsc() }
-                    .wrapping_sub(self.epoch)
-                    / elapsed.max(1) as u64)
-                    .max(1);
-            }
-            return Self::ticks(
-                unsafe { core::arch::x86_64::_rdtsc() }.wrapping_sub(self.epoch),
-                self.ticks_per_ms,
-            );
-        }
-        #[cfg(any(not(target_arch = "x86_64"), target_os = "linux"))]
-        Self::ticks(anyos_std::sys::uptime_ms() as u64, 1)
-    }
+    (elapsed as u128 * HZ as u128 / hz as u128) as u32 & 0xff_ffff
 }
 
 #[cfg(test)]
@@ -141,10 +108,10 @@ mod tests {
 
     #[test]
     fn pm_counter_has_fractional_millisecond_precision_and_wraps() {
-        assert_eq!(PmTimer::ticks(300_000, 3_000_000), 357);
-        assert_eq!(PmTimer::ticks(3_000_000_000, 3_000_000), 3_579_545);
+        assert_eq!(timer(300_000, 3_000_000_000), 357);
+        assert_eq!(timer(3_000_000_000, 3_000_000_000), 3_579_545);
         assert_eq!(
-            PmTimer::ticks(15_000_000_000, 3_000_000),
+            timer(15_000_000_000, 3_000_000_000),
             5 * 3_579_545 - 0x1000000
         );
     }

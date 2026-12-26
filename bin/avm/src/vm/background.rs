@@ -11,8 +11,13 @@ pub(super) enum Work {
     Flush,
 }
 
-pub(super) struct Job {
-    pub storage: Storage,
+impl Work {
+    pub(super) fn writes(self) -> bool {
+        matches!(self, Self::Write(_))
+    }
+}
+
+pub(super) struct Task {
     pub work: Work,
     pub data: Vec<u8>,
     /// Written data has to be safe before the guest hears of it.
@@ -20,16 +25,33 @@ pub(super) struct Job {
     pub ok: bool,
 }
 
+pub(super) struct Job {
+    pub storage: Storage,
+    /// Carried out one after the other.
+    pub tasks: Vec<Task>,
+}
+
 impl Job {
+    pub(super) fn one(storage: Storage, work: Work, data: Vec<u8>, flush: bool) -> Self {
+        let mut tasks = Vec::with_capacity(1);
+        tasks.push(Task { work, data, flush, ok: false });
+        Self { storage, tasks }
+    }
+
     fn run(&mut self) {
-        let done = match self.work {
-            Work::Read(at) => read_storage(&mut self.storage, at, at + self.data.len(), &mut self.data),
-            Work::Write(at) => write_storage(&mut self.storage, at, &self.data),
-            Work::Flush => true,
-        };
-        self.ok = done && (!self.flush || self.storage.flush());
+        let storage = &mut self.storage;
+        for task in &mut self.tasks {
+            let done = match task.work {
+                Work::Read(at) => read_storage(storage, at, at + task.data.len(), &mut task.data),
+                Work::Write(at) => write_storage(storage, at, &task.data),
+                Work::Flush => true,
+            };
+            task.ok = done && (!(task.flush || task.work == Work::Flush) || storage.flush());
+        }
     }
 }
+
+const SLOT_COUNT: usize = 4;
 
 /// One drive or channel. It has at most one job at a time.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +64,11 @@ impl Background {
     pub(super) const PRIMARY: Self = Self { slot: 0, busy: false };
     pub(super) const DVD: Self = Self { slot: 1, busy: false };
     pub(super) const SECONDARY: Self = Self { slot: 2, busy: false };
+
+    /// For the disks of `virtio/disk.rs`, which replace the IDE ones.
+    pub(super) const fn disk(index: usize) -> Self {
+        Self { slot: [0, 2, 3][index], busy: false }
+    }
 
     pub(super) fn busy(&self) -> bool {
         self.busy
@@ -99,7 +126,7 @@ pub(super) fn tidy(prepare: bool) {
 
 #[cfg(not(target_os = "linux"))]
 mod worker {
-    use super::Job;
+    use super::{Job, SLOT_COUNT};
     use anyos_std::{ipc, process};
     use core::{
         cell::UnsafeCell,
@@ -122,15 +149,16 @@ mod worker {
     // READY hands the job to the thread of the slot, DONE hands it back.
     unsafe impl Sync for Slot {}
 
-    static SLOTS: [Slot; 3] = [const {
+    static SLOTS: [Slot; SLOT_COUNT] = [const {
         Slot {
             state: AtomicU32::new(IDLE),
             channel: AtomicU32::new(0),
             job: UnsafeCell::new(None),
             thread: UnsafeCell::new(None),
         }
-    }; 3];
-    const THREADS: [fn(); 3] = [|| serve(&SLOTS[0]), || serve(&SLOTS[1]), || serve(&SLOTS[2])];
+    }; SLOT_COUNT];
+    const THREADS: [fn(); SLOT_COUNT] =
+        [|| serve(&SLOTS[0]), || serve(&SLOTS[1]), || serve(&SLOTS[2]), || serve(&SLOTS[3])];
 
     fn start(index: usize) -> bool {
         let slot = &SLOTS[index];
@@ -228,6 +256,7 @@ mod worker {
                     job.run();
                 }
                 slot.state.store(DONE, Ordering::Release);
+                super::super::crew::ring(|| slot.state.load(Ordering::Acquire) == DONE);
             }
             // An event sent before the subscription is missed, hence the limit.
             ipc::evt_chan_wait(channel, events, 100);
@@ -240,9 +269,9 @@ mod worker {
 /// Host tests carry out the job when they ask for it.
 #[cfg(target_os = "linux")]
 mod worker {
-    use super::Job;
+    use super::{Job, SLOT_COUNT};
     use std::cell::RefCell;
-    std::thread_local!(static JOBS: RefCell<[Option<Job>; 3]> = const { RefCell::new([None, None, None]) });
+    std::thread_local!(static JOBS: RefCell<[Option<Job>; SLOT_COUNT]> = const { RefCell::new([const { None }; SLOT_COUNT]) });
 
     pub(super) fn rest() {}
 

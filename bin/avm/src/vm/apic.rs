@@ -58,6 +58,8 @@ pub(super) struct LocalApicState {
     flat_destinations: bool,
     tpr: u32,
     irr: [u32; 8],
+    /// Vectors that came from a line which stays active until it is served.
+    level: [u32; 8],
     isr: [u32; 8],
     svr: u32,
     icr_low: u32,
@@ -108,6 +110,7 @@ impl Default for LocalApicState {
             flat_destinations: true,
             tpr: 0,
             irr: [0; 8],
+            level: [0; 8],
             isr: [0; 8],
             svr: 0xff,
             icr_low: 0,
@@ -140,6 +143,10 @@ impl Default for IoApicState {
 }
 
 impl IoApicRedirectionEntry {
+    pub(super) fn level(self) -> bool {
+        self.low & (1 << 15) != 0
+    }
+
     pub(super) fn vector(self) -> u8 {
         self.low as u8
     }
@@ -156,7 +163,7 @@ impl IoApicRedirectionEntry {
     // services the device. Wait for EOI before presenting the same level.
     pub(super) fn awaiting_eoi(self, cpu: &LocalApicState) -> bool {
         let vector = self.vector() as usize;
-        self.low & (1 << 15) != 0 && cpu.isr[vector / 32] & (1 << (vector % 32)) != 0
+        self.level() && cpu.isr[vector / 32] & (1 << (vector % 32)) != 0
     }
 
     const fn masked() -> Self {
@@ -248,6 +255,9 @@ fn lapic_read(state: &LocalApicState, reg: u32) -> u32 {
             }
         }
         0x100..=0x170 => state.isr[((reg - 0x100) >> 4) as usize],
+        // Linux looks here. It resets the I/O APIC entry, which takes long, if a
+        // line that stays active was reported as an edge.
+        0x180..=0x1f0 => state.level[((reg - 0x180) >> 4) as usize],
         0x200..=0x270 => state.irr[((reg - 0x200) >> 4) as usize],
         LAPIC_SVR => state.svr,
         LAPIC_ICR_LOW => state.icr_low,
@@ -316,6 +326,15 @@ impl LocalApicState {
         let (word, bit) = (&mut self.irr[(vector / 32) as usize], 1u32 << (vector % 32));
         self.news |= *word & bit == 0;
         *word |= bit;
+        self.level[(vector / 32) as usize] &= !bit;
+    }
+    /// An interrupt of a line, see [`IoApicRedirectionEntry::level`].
+    pub(super) fn raise_line(&mut self, line: IoApicRedirectionEntry) {
+        let vector = line.vector();
+        self.raise(vector);
+        if line.level() {
+            self.level[(vector / 32) as usize] |= 1 << (vector % 32);
+        }
     }
     pub(super) fn take_news(&mut self) -> bool {
         core::mem::take(&mut self.news)
@@ -656,6 +675,10 @@ mod tests {
         mmio_write(&mut state, IOAPIC_MMIO_BASE, 0x10 + 11 * 2);
         mmio_write(&mut state, IOAPIC_MMIO_BASE + 0x10, 0x802b);
         let level = state.route(11).unwrap();
+        state.lapic.raise_line(level);
+        assert_eq!(mmio_read(&mut state, LAPIC_MMIO_BASE + 0x190), 1 << 11);
+        state.lapic.raise(0x2b);
+        assert_eq!(mmio_read(&mut state, LAPIC_MMIO_BASE + 0x190), 0);
         state.lapic.accept(0x2b);
         assert!(level.awaiting_eoi(&state.lapic));
         mmio_write(&mut state, IOAPIC_MMIO_BASE + 0x10, 0x2b);

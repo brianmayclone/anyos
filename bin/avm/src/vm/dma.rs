@@ -201,6 +201,7 @@ impl IdeController {
     fn background_done(&mut self, job: Job, ram: &mut [u8]) {
         *self.storage_mut() = job.storage;
         let ranges = core::mem::take(&mut self.dma_ranges);
+        let Some(job) = job.tasks.into_iter().next() else { return };
         if job.work == Work::Flush {
             self.irq = true;
             self.status = STATUS_DRDY;

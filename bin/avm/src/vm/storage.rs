@@ -65,6 +65,17 @@ impl Storage {
         }
     }
 
+    pub(super) fn close(&mut self) {
+        if let Self::File { fd, .. } = *self {
+            if !self.flush() {
+                anyos_std::println!("avm: failed to flush disk image before close");
+            }
+            if anyos_std::fs::close(fd) != 0 {
+                anyos_std::println!("avm: failed to close disk image");
+            }
+        }
+    }
+
     pub(super) fn sectors(&self) -> u32 {
         match self {
             Self::Memory(bytes) => (bytes.len() / SECTOR_SIZE) as u32,
@@ -119,6 +130,16 @@ pub(super) fn open_optical_block() -> Result<Storage, VmError> {
     Err(VmError::InvalidState(
         "secondary drive does not contain an ISO",
     ))
+}
+
+#[cfg(any(test, not(target_os = "linux")))]
+pub(super) fn distinct(paths: &[&str]) -> Result<(), VmError> {
+    for (i, path) in paths.iter().enumerate() {
+        if !path.is_empty() && paths[..i].iter().any(|other| path.eq_ignore_ascii_case(other)) {
+            return Err(VmError::InvalidState("a disk can only be attached once"));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(any(test, not(target_os = "linux")))]

@@ -63,6 +63,7 @@ disk2=/VMs/Data.avmdisk
 | `boot` | `disk` by default, or `iso` for the first boot from optical media. |
 | `iso` | Read-only El Torito installation image for the virtual ATAPI drive. Use a legacy BIOS compatible ISO. |
 | `disk` and `disk2` | Writable system and optional data images. Use private files and keep a backup. |
+| `disks` | `virtio` attaches the hard disks as virtio disks, default `ide`. Linux has the driver, Windows does not. See [disks](avm/disks.md#fast-disks). |
 | `kernel` | A Linux bzImage. Specifying this selects direct boot and bypasses firmware. |
 | `initrd` and `append` | Optional initramfs and extra kernel arguments for direct boot. |
 | `display_shm` | Optional video buffer allocated by the graphical front end. |
@@ -110,6 +111,11 @@ until that CPU is ready to accept it. The ATA disk and ATAPI DVD have
 independent interrupt lines. For legacy PIC operation the boot CPU still
 receives unmasked device interrupts. The platform exposes a 24-bit ACPI
 power management timer to calibrate the guest clock.
+
+Linux reads the time without leaving the guest: AVM offers the clock of KVM
+(`bin/avm/src/vm/clock.rs`), a page in guest memory with the speed of the
+processor's counter. AVM measures that speed when a machine starts. In a test
+it was about 80 millionths away from the value that the host had found.
 
 ## Debugging the guest
 
@@ -337,6 +343,13 @@ number of pictures are checked before use, and all pictures together may take
 256 MiB. The host tests send broken values on purpose.
 
 Tested with Fedora 45 (UEFI, GNOME) and Alpine 3.25 (BIOS, text console).
+
+## Interrupt messages
+
+The virtio devices support MSI-X. A driver that uses it, as Linux does, gets
+an interrupt of its own for each queue and no longer shares a line with the USB
+controllers. AVM sends the messages only while the guest allows them, and
+ignores addresses outside of the interrupt controller.
 
 ## Limits
 

@@ -86,7 +86,7 @@ pub(super) fn route_device(
                 best = Some(candidate);
             }
         } else {
-            lapic.raise(route.vector());
+            lapic.raise_line(route);
             delivered = true;
         }
     }
@@ -96,7 +96,7 @@ pub(super) fn route_device(
         } else {
             &mut processors[id].lapic
         };
-        lapic.raise(route.vector());
+        lapic.raise_line(route);
         delivered = true;
     }
     delivered

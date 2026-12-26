@@ -87,7 +87,7 @@ pub(in crate::vm) struct Gpu {
     screen: Option<(u32, Rect)>,
     pointer: Pointer,
     /// Size of the window in which the guest is shown.
-    size: (u32, u32),
+    pub size: (u32, u32),
     events: u32,
     changed: bool,
 }

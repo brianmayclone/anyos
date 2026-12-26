@@ -138,18 +138,19 @@ impl Firmware {
 /// Where UEFI looks for a system first. It moves these entries to the front of
 /// its own list and keeps their order there, so an installed boot program on the
 /// disk wins over the general entry. A BIOS reads the order from the clock chip.
-pub(super) fn boot_order(iso_first: bool) -> (&'static str, Vec<u8>) {
-    const DISK: &str = "/pci@i0cf8/ide@1,1/drive@0/disk@0";
+pub(super) fn boot_order(iso_first: bool, virtio: bool) -> (&'static str, Vec<u8>) {
     const DVD: &str = "/pci@i0cf8/ide@1,1/drive@1/disk@0";
-    let order = if iso_first { [DVD, DISK] } else { [DISK, DVD] };
+    let disk = if virtio { "/pci@i0cf8/scsi@8/disk@0,0" } else { "/pci@i0cf8/ide@1,1/drive@0/disk@0" };
+    let order = if iso_first { [DVD, disk] } else { [disk, DVD] };
     ("bootorder", alloc::format!("{}\n{}\0", order[0], order[1]).into_bytes())
 }
 
 #[test]
 fn the_boot_order_ends_with_a_zero() {
-    let order = String::from_utf8(boot_order(true).1).unwrap();
+    let order = String::from_utf8(boot_order(true, false).1).unwrap();
     assert_eq!(order, "/pci@i0cf8/ide@1,1/drive@1/disk@0\n/pci@i0cf8/ide@1,1/drive@0/disk@0\0");
-    assert!(boot_order(false).1.starts_with(b"/pci@i0cf8/ide@1,1/drive@0"));
+    assert!(boot_order(false, true).1.starts_with(b"/pci@i0cf8/scsi@8/disk@0,0\n/pci"));
+    assert!(boot_order(false, false).1.starts_with(b"/pci@i0cf8/ide@1,1/drive@0"));
 }
 
 #[test]

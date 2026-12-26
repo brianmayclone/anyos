@@ -474,6 +474,11 @@ impl super::VmInstance {
         }
     }
 
+    /// The size that the guest was asked to draw in.
+    pub fn window(&self) -> Option<(u32, u32)> {
+        self.gpu.as_ref().map(|gpu| gpu.size)
+    }
+
     pub fn render_frame(&mut self, pixels: &mut [u32]) -> Option<(usize, usize, bool)> {
         if let Some(frame) = self.gpu.as_mut().and_then(|gpu| gpu.render(pixels)) {
             return Some(frame);

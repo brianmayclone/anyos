@@ -60,7 +60,7 @@ impl Default for MsrState {
 
 pub(super) fn msr_read(state: &MsrState, msr: u32) -> u64 {
     match msr {
-        MSR_IA32_TSC => 0,
+        MSR_IA32_TSC => super::clock::counter(),
         MSR_IA32_APIC_BASE => state.apic_base,
         MSR_IA32_SYSENTER_CS => state.sysenter_cs,
         MSR_IA32_SYSENTER_ESP => state.sysenter_esp,

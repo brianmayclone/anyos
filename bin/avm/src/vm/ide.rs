@@ -10,7 +10,7 @@ use crate::errors::VmError;
 
 use super::background::{self, Background, Job, Work};
 #[cfg(any(test, not(target_os = "linux")))]
-use super::storage::open_file_disk;
+use super::storage::{distinct, open_file_disk};
 #[cfg(not(target_os = "linux"))]
 use super::storage::open_optical_block;
 use super::storage::{read_storage, write_storage, Storage, SECTOR_SIZE};
@@ -126,16 +126,7 @@ impl IdeController {
         third: &str,
         iso: &str,
     ) -> Result<Self, VmError> {
-        let paths = [primary, secondary, third, iso];
-        for (i, path) in paths.iter().enumerate() {
-            if !path.is_empty()
-                && paths[..i]
-                    .iter()
-                    .any(|other| path.eq_ignore_ascii_case(other))
-            {
-                return Err(VmError::InvalidState("a disk can only be attached once"));
-            }
-        }
+        distinct(&[primary, secondary, third, iso])?;
         let mut controller = Self::disabled();
         let result = (|| {
             if !primary.is_empty() {
@@ -194,16 +185,7 @@ impl IdeController {
         self.settle();
         self.cd.settle();
         for storage in [&mut self.storage, &mut self.slave_storage, &mut self.cd.media] {
-            if matches!(storage, Storage::File { .. }) {
-                if !storage.flush() {
-                    anyos_std::println!("avm: failed to flush disk image before close");
-                }
-            }
-            if let Storage::File { fd, .. } = storage {
-                if anyos_std::fs::close(*fd) != 0 {
-                    anyos_std::println!("avm: failed to close disk image");
-                }
-            }
+            storage.close();
         }
         background::rest();
     }
@@ -505,7 +487,7 @@ impl IdeController {
     /// Give the selected drive to the background.
     fn submit(&mut self, work: Work, data: Vec<u8>, flush: bool) {
         let storage = self.storage_mut().lend();
-        self.background.submit(Job { storage, work, data, flush, ok: false });
+        self.background.submit(Job::one(storage, work, data, flush));
     }
 
     /// Wait for the background and forget its result.

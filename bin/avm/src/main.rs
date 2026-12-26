@@ -290,6 +290,8 @@ fn boot(input: &str) -> Result<()> {
         secure: profile.secure,
         tpm: profile.tpm,
         virtio_graphics: profile.virtio_graphics,
+        window: (1024, 768),
+        virtio_disks: profile.virtio_disks,
         read_only: false,
         driver: profile.driver,
         program: "",
@@ -358,6 +360,7 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
         }
         let reboot = inst.reset_requested();
         machine.clock_shift = inst.clock_shift();
+        machine.window = inst.window().unwrap_or(machine.window);
         avm::vm::stop_vm(&mut inst).map_err(|_| "could not stop VM")?;
         result?;
         if !reboot {

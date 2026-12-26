@@ -40,6 +40,9 @@ struct PciBar {
 
 const TRAINING_SLOT: u8 = 6;
 const NETWORK_SLOTS: [u8; 2] = [5, 7];
+/// Capability of a virtio device for interrupt messages
+const MESSAGES: u8 = 0x90;
+const DISK_SLOTS: [u8; 3] = [8, 9, 10];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TrainingSlot {
@@ -64,6 +67,8 @@ pub(super) struct VirtioSlot {
     pub base: Option<u64>,
     pub dma: bool,
     pub line: Option<u8>,
+    /// Set if the driver wants messages instead, and false if not right now.
+    pub messages: Option<bool>,
 }
 
 impl Default for PciBus {
@@ -119,10 +124,7 @@ impl PciBus {
             dev.write_ro16(0x2e, 0x1100);
             dev.write_rw16(4, 0, 0x407);
             dev.write_rw16(0x3c, 0x0100, 0xff);
-            dev.write_rw32(0x14, 0, !(virtio::BYTES as u32 - 1));
-            dev.bars[1] =
-                PciBar { offset: 0x14, value: 0, size_mask: !(virtio::BYTES as u32 - 1), probe: false };
-            dev.add_virtio_places(1);
+            dev.add_virtio_registers(1, 2);
         }
     }
 
@@ -131,15 +133,36 @@ impl PciBus {
         self.virtio(2, 1)
     }
 
+    /// A disk of `virtio/disk.rs`.
+    pub(super) fn add_disk(&mut self, index: usize) {
+        let mut dev = PciDevice::new(0, DISK_SLOTS[index], 0);
+        dev.write_ro16(0, 0x1af4);
+        dev.write_ro16(2, 0x1042);
+        dev.write_rw16(4, 0, 0x406);
+        dev.write_ro8(8, 1);
+        dev.write_ro8(0x0b, 1);
+        dev.write_ro16(0x2c, 0x1af4);
+        dev.write_ro16(0x2e, 0x1100);
+        dev.write_rw16(0x3c, 0x0100, 0xff);
+        dev.add_virtio_registers(0, 1);
+        self.devices.push(dev);
+    }
+
+    pub(super) fn disk(&self, index: usize) -> Option<VirtioSlot> {
+        self.virtio(DISK_SLOTS[index], 0)
+    }
+
     fn virtio(&self, slot: u8, bar: usize) -> Option<VirtioSlot> {
         let dev = self.find_device(0, slot, 0).filter(|dev| read_u16(&dev.config, 0) == 0x1af4)?;
         let bar = &dev.bars[bar];
+        let control = read_u16(&dev.config, MESSAGES + 2);
         let irq = self.find_device(0, 1, 0)?.config[0x60 + (slot as usize - 1) % 4];
         let line = matches!(irq, 3..=7 | 9..=12 | 14..=15) && dev.config[5] & 4 == 0;
         Some(VirtioSlot {
             base: (dev.config[4] & 2 != 0 && bar.value != 0 && !bar.probe).then_some(bar.value.into()),
             dma: dev.config[4] & 4 != 0,
             line: line.then_some(irq),
+            messages: (control & 0x8000 != 0).then_some(control & 0x4000 == 0),
         })
     }
 
@@ -417,8 +440,12 @@ impl PciDevice {
         dev
     }
 
-    /// Say in which part of a BAR the registers of a virtio device are.
-    fn add_virtio_places(&mut self, bar: u8) {
+    /// Add the registers of a virtio device, and say in which part of the BAR
+    /// each group of them is.
+    fn add_virtio_registers(&mut self, bar: u8, queues: u16) {
+        let (offset, size_mask) = (0x10 + 4 * bar, !(virtio::BYTES as u32 - 1));
+        self.write_rw32(offset, 0, size_mask);
+        self.bars[bar as usize] = PciBar { offset, value: 0, size_mask, probe: false };
         let places = [(1, virtio::COMMON), (3, virtio::INTERRUPT), (4, virtio::DEVICE), (2, virtio::NOTIFY)];
         self.write_ro16(6, 0x10);
         self.write_ro8(0x34, 0x40);
@@ -435,6 +462,12 @@ impl PciDevice {
             write_u32(&mut self.config, at + 12, 0x1000);
         }
         write_u32(&mut self.config, 0x80, virtio::NOTIFY_STEP);
+        // One message for each queue and one for changes of the device
+        self.write_ro8(0x71, MESSAGES);
+        self.write_ro16(MESSAGES, 0x11);
+        self.write_rw16(MESSAGES + 2, queues, 0xc000);
+        write_u32(&mut self.config, MESSAGES + 4, virtio::MESSAGES | bar as u32);
+        write_u32(&mut self.config, MESSAGES + 8, virtio::WAITING | bar as u32);
     }
 
     fn new(bus: u8, device: u8, function: u8) -> Self {
@@ -651,6 +684,10 @@ mod tests {
         let (mut at, mut kinds) = (read(&mut bus, 0x34) & 0xff, alloc::vec::Vec::new());
         while at != 0 {
             let head = read(&mut bus, at);
+            if head & 0xff == 0x11 {
+                assert_eq!((head >> 16, read(&mut bus, at + 4), read(&mut bus, at + 8)), (2, 0x4001, 0x5001));
+                break;
+            }
             assert_eq!((head & 0xff, read(&mut bus, at + 4)), (9, 1));
             kinds.push((head >> 24, read(&mut bus, at + 8)));
             at = head >> 8 & 0xff;
@@ -659,13 +696,18 @@ mod tests {
         // It answers only where and when the guest wants it.
         outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_1014);
         outl(&mut bus, PCI_CONFIG_DATA_START, u32::MAX);
-        assert_eq!(inl(&mut bus, PCI_CONFIG_DATA_START), !0x3fff);
+        assert_eq!(inl(&mut bus, PCI_CONFIG_DATA_START), !0x7fff);
         outl(&mut bus, PCI_CONFIG_DATA_START, 0xe000_1234);
         assert_eq!(bus.graphics().unwrap().base, None);
         outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_1004);
         outl(&mut bus, PCI_CONFIG_DATA_START, 6);
         let slot = bus.graphics().unwrap();
         assert_eq!((slot.base, slot.dma, slot.line), (Some(0xe000_0000), true, Some(10)));
+        for (control, messages) in [(0, None), (0x8000, Some(true)), (0xc000, Some(false))] {
+            outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_1090);
+            outl(&mut bus, PCI_CONFIG_DATA_START, control << 16);
+            assert_eq!(bus.graphics().unwrap().messages, messages);
+        }
     }
 
     #[test]
