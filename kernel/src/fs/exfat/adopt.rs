@@ -29,20 +29,28 @@ impl ExFatFs {
         let mut next = Some(dir);
         while let Some(cluster) = next {
             let mut part = self.read_dir_part(cluster)?;
-            let before = result.changed;
-            self.adopt_in_part(&mut part.data, to, &wanted, &mut result);
-            if result.changed != before {
-                // The names are read again, also after a failed write.
-                self.dir_cache_clear_dir(dir);
+            let changed = self.adopt_in_part(&mut part.data, to, &wanted, &mut result);
+            if !changed.is_empty() {
+                result.changed += changed.len() as u32;
                 self.metadata_dirty = true;
-                self.write_dir_part(&part)?;
+                if let Err(e) = self.write_dir_part(&part) {
+                    self.dir_cache_clear_dir(dir);
+                    return Err(e);
+                }
+                // Clearing the folder would look at every known name of the
+                // volume, for each of maybe ten thousands of folders.
+                for name in &changed {
+                    self.dir_cache_set_owner(dir, name, to);
+                }
             }
             next = self.next_cluster(cluster);
         }
         Ok(result)
     }
 
-    fn adopt_in_part(&self, data: &mut [u8], to: (u16, u16), wanted: &impl Fn(&str) -> bool, result: &mut Adopted) {
+    /// Returns the names with a new owner.
+    fn adopt_in_part(&self, data: &mut [u8], to: (u16, u16), wanted: &impl Fn(&str) -> bool, result: &mut Adopted) -> Vec<String> {
+        let mut changed = Vec::new();
         let mut at = 0;
         while at + 64 <= data.len() {
             let len = (1 + data[at + 1] as usize) * 32;
@@ -69,7 +77,7 @@ impl ExFatFs {
                 continue;
             }
             if attributes & ATTR_DIRECTORY != 0 {
-                result.folders.push(name);
+                result.folders.push(name.clone());
             }
             let first = u32::from_le_bytes([data[start + 52], data[start + 53], data[start + 54], data[start + 55]]);
             if !closed(uid, mode) || self.pinned_swap.contains(&first) {
@@ -79,7 +87,8 @@ impl ExFatFs {
             data[start + 8..start + 10].copy_from_slice(&to.1.to_le_bytes());
             let checksum = Self::entry_set_checksum(&data[start..at], len / 32);
             data[start + 2..start + 4].copy_from_slice(&checksum.to_le_bytes());
-            result.changed += 1;
+            changed.push(name);
         }
+        changed
     }
 }

@@ -425,6 +425,17 @@ impl DirLookupCache {
         true
     }
 
+    /// A file has a new owner and nothing else changed. Unknown names stay unknown.
+    fn set_owner(&mut self, dir_cluster: u32, name: &str, (uid, gid): (u16, u16)) {
+        let hash = Self::name_hash(name);
+        let Some(bucket) = self.buckets.get_mut(Self::bucket(dir_cluster, hash)) else { return };
+        for entry in bucket.iter_mut() {
+            if entry.dir_cluster == dir_cluster && entry.name_hash == hash && entry.name.eq_ignore_ascii_case(name) {
+                (entry.found.uid, entry.found.gid) = (uid, gid);
+            }
+        }
+    }
+
     fn remove(&mut self, dir_cluster: u32, name: &str) {
         let hash = Self::name_hash(name);
         if let Some(bucket) = self.buckets.get_mut(Self::bucket(dir_cluster, hash)) {
@@ -1238,6 +1249,12 @@ impl ExFatFs {
     fn dir_cache_clear_dir(&self, dir_cluster: u32) {
         let cache = unsafe { &mut *self.dir_lookup_cache.get() };
         cache.clear_dir(dir_cluster);
+    }
+
+    fn dir_cache_set_owner(&self, dir_cluster: u32, name: &str, to: (u16, u16)) {
+        // SAFETY: as in `dir_cache_clear_dir`.
+        let cache = unsafe { &mut *self.dir_lookup_cache.get() };
+        cache.set_owner(dir_cluster, name, to);
     }
 
     fn dir_cache_is_indexed(&self, dir_cluster: u32) -> bool {

@@ -426,6 +426,7 @@ fn adopt_installations() {
     if crate::rootfs::path_exists(ADOPTED) {
         return;
     }
+    let started = anyos_std::sys::uptime_ms();
     match process::wxe_adopt() {
         None => log_warn!("wxe: the files of older installations keep their owner"),
         Some([changed, linked, unread]) => {
@@ -435,7 +436,8 @@ fn adopt_installations() {
             if changed + linked + unread == 0 {
                 return;
             }
-            log_ok!("wxe: {} files of older installations belong to {} now", changed, "windows-setup");
+            let seconds = anyos_std::sys::uptime_ms().wrapping_sub(started) / 1000;
+            log_ok!("wxe: {} files of older installations belong to {} now, after {} s", changed, "windows-setup", seconds);
             if linked + unread != 0 {
                 log_warn!("wxe: {} files with several names and {} folders stay as they are", linked, unread);
             }
