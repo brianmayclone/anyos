@@ -551,7 +551,7 @@ fn foreign(tid: u32, access: u32) -> Result<Option<Arc<Worker>>, u32> {
     if super::protection::forbids_thread(pid, access) {
         return Err(5);
     }
-    handles::may_open(pid).map(|_| worker)
+    handles::may_open(pid, false).map(|_| worker)
 }
 
 fn resolve(handle: u64, required: u32) -> Result<(u32, Option<Arc<Worker>>), u32> {

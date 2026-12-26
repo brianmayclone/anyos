@@ -497,8 +497,10 @@ fn process_access(request: u32) -> Option<u32> {
     (mask & !PROCESS_ALL == 0).then_some(mask)
 }
 
-/// The process with this id, if the caller may open it.
-pub(super) fn may_open(pid: u32) -> Result<Arc<Life>, u32> {
+/// The process with this id, if the caller may open it. With `waits` it only
+/// waits for the end. A service of an approved installation may do that for
+/// every Windows program, as it does for its callers. All else stays closed.
+pub(super) fn may_open(pid: u32, waits: bool) -> Result<Arc<Life>, u32> {
     let caller = current_process_pd().ok_or(6u32)?;
     // Whoever controls a process has its rights. From a sandbox only those
     // with the same limits or tighter ones can be opened.
@@ -508,21 +510,23 @@ pub(super) fn may_open(pid: u32) -> Result<Arc<Life>, u32> {
         return Err(5);
     }
     let target = {
+        use crate::task::users::windows_setup;
         let table = WXE_PROCESSES.lock();
         let Some((_, uid)) = table.iter().find(|p| p.pd == caller).and_then(|p| p.identity) else {
             return Err(6);
         };
+        let any = uid == 0 || waits && windows_setup::unlimited(uid, limits);
         // Like the default security of a Windows process: its own user and
         // the administrator may open it.
         table.iter().find_map(|p| {
             let (id, owner) = p.identity?;
-            (id == pid).then(|| (uid == 0 || owner == uid).then(|| p.handles.status.clone()))
+            (id == pid).then(|| (any || owner == uid).then(|| p.handles.status.clone()))
         })
         // An ended process can be opened as long as somebody has a handle.
         .or_else(|| table.iter().flat_map(|p| p.handles.slots.iter().flatten()).find_map(|slot| {
             let Object::Process { pid: id, status, .. } = &slot.object else { return None };
             let owner = status.uid.load(Ordering::Relaxed);
-            (*id == pid).then(|| (uid == 0 || owner == u32::from(uid)).then(|| status.clone()))
+            (*id == pid).then(|| (any || owner == u32::from(uid)).then(|| status.clone()))
         }))
     };
     match target {
@@ -536,11 +540,12 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
     if pid == 0 {
         return fail(87);
     }
-    let status = match may_open(pid) {
+    let access = process_access(rights);
+    let status = match may_open(pid, access == Some(SYNCHRONIZE)) {
         Ok(status) => status,
         Err(code) => return fail(code),
     };
-    let Some(access) = process_access(rights) else { return fail(5) };
+    let Some(access) = access else { return fail(5) };
     let handle = open_slot(Object::Process { access, pid, status }, Some(inherit));
     if handle == 0 { fail(4) } else { handle }
 }
