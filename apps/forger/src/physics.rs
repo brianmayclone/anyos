@@ -17,6 +17,8 @@ pub mod flow;
 pub mod gale;
 #[path = "physics/heap.rs"]
 pub mod heap;
+#[path = "physics/layer.rs"]
+pub mod layer;
 #[path = "physics/rail.rs"]
 pub mod rail;
 #[path = "physics/train.rs"]

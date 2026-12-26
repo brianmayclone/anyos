@@ -63,7 +63,7 @@ pub fn speak(s: &mut GameState, id: u32) -> bool {
     let Some(c) = s.sim.life.creatures.iter_mut().find(|c| c.id == id) else { return false };
     let Some(who) = Who::named(crate::life::village::NAMES[c.master as u8 as usize % crate::life::village::NAMES.len()]) else { return false };
     let Some(campaign) = &mut s.campaign else { return false };
-    let Some(task) = campaign.story.business(who) else { return false };
+    let Some(task) = campaign.story.business(who, |id| s.inventory.count(id)) else { return false };
     // Stay and listen.
     c.mind.listen(20.0);
     let again = campaign.tale.as_ref().is_some_and(|t| t.who == Some(who) && t.task.is_some_and(|t| t.number == task.number));
@@ -121,6 +121,13 @@ pub fn cold(s: &mut GameState) -> bool {
     cold
 }
 
+/// What can be made: topics that were found out, and the plan of the track
+/// wagon, which Jorin has to draw first.
+pub fn known(s: &GameState) -> u32 {
+    let drawn = s.campaign.as_ref().is_none_or(|c| c.story.is_done(crate::story::tasks::WAGON));
+    s.sim.science.research.known | if drawn { crate::inventory::PLAN } else { 0 }
+}
+
 /// Twice a second: a talk ends, rails are looked at, tasks may be over.
 pub fn tick(s: &mut GameState) {
     let pos = place(s);
@@ -138,6 +145,10 @@ pub fn tick(s: &mut GameState) {
 
 /// Run `f` with what the tasks look at.
 pub fn with_facts<R>(s: &GameState, f: impl FnOnce(&Facts) -> R) -> R {
+    facts(s, s.campaign.as_ref().map_or(0, |c| c.joined), f)
+}
+
+fn facts<R>(s: &GameState, joined: i32, f: impl FnOnce(&Facts) -> R) -> R {
     let pos = place(s);
     let [x, y, z] = floor3(pos);
     let world = &s.sim.world;
@@ -148,7 +159,7 @@ pub fn with_facts<R>(s: &GameState, f: impl FnOnce(&Facts) -> R) -> R {
     f(&Facts {
         carries: &|id| s.inventory.count(id),
         stands: &stands,
-        joined: s.campaign.as_ref().map_or(0, |c| c.joined),
+        joined,
         stop: world.lines.at_stop([x, y, z]),
         depth: world.height(x, z) as f32 - pos[1],
         rides: crate::session::engine(s).is_some_and(|e| e.speed.abs() > 3.0),
@@ -158,7 +169,7 @@ pub fn with_facts<R>(s: &GameState, f: impl FnOnce(&Facts) -> R) -> R {
 fn look(s: &mut GameState) {
     let Some(mut c) = s.campaign.take() else { return };
     let chapter = c.story.chapter();
-    let over = with_facts(s, |f| c.story.check(f));
+    let over = facts(s, c.joined, |f| c.story.check(f));
     if !over.is_empty() {
         c.tale = c.tale.take().filter(|t| t.task.is_none_or(|t| !c.story.is_done(t.number)));
     }
@@ -166,6 +177,12 @@ fn look(s: &mut GameState) {
     s.campaign = Some(c);
     for task in &over {
         say(s, "", &tf("Task done: {}", &[&t(task.name)]));
+        if let Some((id, n)) = task.gift {
+            (0..n).for_each(|_| {
+                s.inventory.add_block(id);
+            });
+            say(s, "", &tf("You get: {}", &[&t(block::name(id))]));
+        }
     }
     if now > chapter {
         let name = crate::story::tasks::CHAPTERS[now as usize - 1];

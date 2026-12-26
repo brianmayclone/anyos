@@ -118,10 +118,21 @@ impl Story {
     }
 
     /// The open task somebody has to talk about: one they wait for things
-    /// for, or one they tell of.
-    pub fn business(&self, who: Who) -> Option<&'static Task> {
-        let waits = |t: &Task| t.needs.iter().enumerate().any(|(i, n)| matches!(n, Need::Bring(to, _, most) if *to == who && self.handed(t.number, i) < *most));
-        self.open().find(|t| waits(t)).or_else(|| self.open().find(|t| t.told.is_some_and(|(by, _)| by == who)))
+    /// for, or one they tell of. The main story comes first, unless somebody
+    /// brings something for another task.
+    pub fn business(&self, who: Who, carries: impl Fn(block::Id) -> u16) -> Option<&'static Task> {
+        let waits = |t: &Task, id: &dyn Fn(block::Id) -> bool| t.needs.iter().enumerate().any(|(i, n)| matches!(n, Need::Bring(to, what, most) if *to == who && self.handed(t.number, i) < *most && id(*what)));
+        let tells = |t: &Task| t.told.is_some_and(|(by, _)| by == who);
+        let brings = |t: &Task| waits(t, &|id| carries(id) > 0);
+        let rank = |t: &Task| match () {
+            _ if !t.side && waits(t, &|_| true) => 0,
+            _ if brings(t) => 1,
+            _ if !t.side && tells(t) => 2,
+            _ if waits(t, &|_| true) => 3,
+            _ if tells(t) => 4,
+            _ => 5,
+        };
+        self.open().map(|t| (rank(t), t)).filter(|t| t.0 < 5).min_by_key(|t| t.0).map(|t| t.1)
     }
 
     /// The question of an open task, once everything for it was brought.

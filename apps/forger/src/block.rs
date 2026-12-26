@@ -184,6 +184,8 @@ pub const STILL: Id = HEART + 6;
 pub const CONSOLE: Id = HEART + 7;
 /// A flask of heavy water. Only carried.
 pub const DROPS: Id = HEART + 8;
+/// Lays rails, see `physics::layer`.
+pub const LAYER: Id = DROPS + 1;
 const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
 const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
@@ -223,7 +225,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = DROPS as usize + 1;
+pub const KINDS: usize = LAYER as usize + 1;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -306,6 +308,7 @@ pub fn name(id: Id) -> &'static str {
         LIFT => return "Lift",
         BELT => return "Conveyor belt",
         SAIL => return "Sail",
+        LAYER => return "Track wagon",
         _ => {}
     }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
@@ -455,7 +458,7 @@ pub fn rail_cell(shape: u8) -> Id {
 }
 
 pub fn is_vehicle(id: Id) -> bool {
-    matches!(id, LOCO | COACH | HOPPER)
+    matches!(id, LOCO | COACH | HOPPER | LAYER)
 }
 
 /// The material a cell is made of.
@@ -619,7 +622,7 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: Id) -> bool {
@@ -638,7 +641,7 @@ pub fn material_kind(id: Id) -> MaterialKind {
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET => MaterialKind::Dirt,
         WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK => MaterialKind::Wood,
-        LOCO | COACH | HOPPER | GENERATOR | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | HEART..=CONSOLE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
+        LOCO | COACH | HOPPER | LAYER | GENERATOR | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | HEART..=CONSOLE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS | RED_GLASS..=AMBER_GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
         _ => MaterialKind::Stone,
@@ -697,6 +700,7 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         RAIL => (0.42, 0.38, 0.35),
         LOCO => (0.12, 0.27, 0.20),
         COACH => (0.46, 0.13, 0.12),
+        LAYER => (0.80, 0.52, 0.12),
         HOPPER | GENERATOR | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),
         CORE | PUMP..=STATION | COUNTER | FUEL_ROD | HEART..=DROPS => (0.46, 0.50, 0.54),
         PITCH => (0.34, 0.52, 0.36),

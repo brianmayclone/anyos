@@ -445,6 +445,14 @@ fn draw_line(s: &crate::state::GameState) {
 
 /// What a driver has to know: speed, steam, water and coal.
 fn draw_engine(s: &crate::state::GameState, e: &crate::physics::train::Seen) {
+    let near = |c: &&crate::physics::train::Seen| crate::math::length(crate::math::sub(c.pos, e.pos)) < 24.0;
+    if s.sim.rails.seen.iter().filter(near).any(|c| c.kind == block::LAYER) {
+        let rails: u32 = s.sim.rails.seen.iter().filter(near).filter(|c| c.load.0 == block::RAIL).map(|c| c.load.1 as u32).sum();
+        let p = Painter::new(&s.canvas);
+        p.panel(14, 212, BAR_W + 28, 30, 10, 0xB8242B32, 0xC4171C21);
+        p.text(28, 219, 13, 0xFFFFFFFF, t("Rails in the train"));
+        p.text_right(14 + 14 + BAR_W, 219, 13, 0xFFD8DEE2, &format!("{}", rails));
+    }
     let c = &s.canvas;
     let (x, y) = (14, 40);
     let p = Painter::new(c);

@@ -32,17 +32,21 @@ pub struct Task {
     pub only: Option<(u8, u8)>,
     pub needs: &'static [Need],
     pub trust: &'static [(Who, i8)],
+    /// What somebody gets when it is done.
+    pub gift: Option<(Id, u16)>,
     /// Who tells of it, and their words.
     pub told: Option<(Who, &'static str)>,
 }
 
 /// Mends the engine.
 pub const BOILER: u8 = 1;
+/// Jorin draws the track wagon.
+pub const WAGON: u8 = 13;
 
 pub const CHAPTERS: [&str; 8] = ["End of the line", "Silent tracks", "What a village is worth", "The first light", "The line to the north", "The glowing stone", "High water", "A sun in a ring"];
 
 const fn main(number: u8, chapter: u8, name: &'static str, hint: &'static str, after: &'static [u8], needs: &'static [Need]) -> Task {
-    Task { number, chapter, side: false, name, hint, after, only: None, needs, trust: &[], told: None }
+    Task { number, chapter, side: false, name, hint, after, only: None, needs, trust: &[], gift: None, told: None }
 }
 
 impl Task {
@@ -52,6 +56,10 @@ impl Task {
     }
     const fn by(mut self, who: Who, words: &'static str) -> Self {
         self.told = Some((who, words));
+        self
+    }
+    const fn gives(mut self, id: Id, n: u16) -> Self {
+        self.gift = Some((id, n));
         self
     }
     const fn earns(mut self, trust: &'static [(Who, i8)]) -> Self {
@@ -83,9 +91,9 @@ pub const TASKS: [Task; 19] = [
     main(11, 2, "Your own forge", "Iron and coal for fifteen hundred rails.", &[8], &[Carry(block::RAIL, 1500)]).if_way(RAILS, 2).earns(&[(Jorin, 2)]).by(Jorin, "Fifteen hundred rails, from your own fire. My father would have taken his hat off."),
     main(12, 2, "The first three kilometres", "Lay the track to the next stop. No gap, or the train stands.", &[9, 10, 11], &[Join(1)]).earns(&[(Jorin, 2), (Mara, 1)]).by(Jorin, "Three kilometres. Mind the gaps: she forgives a lot, but not a missing rail."),
     main(18, 2, "The broken viaduct", "Beyond the second stop a bridge has fallen and a tunnel is buried. Mend both and lead the rails across.", &[12], &[Join(2)]).earns(&[(Jorin, 1), (Runa, 1)]).by(Jorin, "The viaduct did not fall by itself. I have seen the edges. Somebody wanted nobody to come across."),
-    main(13, 2, "The track wagon", "Jorin draws a wagon that lays rails. He needs iron, gears and wheels.", &[18], &[Bring(Jorin, block::IRON, 60), Bring(Jorin, block::GEAR, 4), Bring(Jorin, block::WHEEL, 8)]).by(Jorin, "By hand it takes us a year. I have drawn a wagon that lays them as it goes. Do not laugh, bring me the parts."),
+    main(13, 2, "The track wagon", "Jorin draws a wagon that lays rails. He needs iron, cable and wheels.", &[18], &[Bring(Jorin, block::IRON, 60), Bring(Jorin, block::CABLE, 40), Bring(Jorin, block::WHEEL, 8)]).gives(block::LAYER, 1).by(Jorin, "By hand it takes us a year. I have drawn a wagon that lays them as it goes. Do not laugh, bring me the parts."),
     main(14, 2, "To the mill", "Two more villages wait for the train.", &[13], &[Join(3)]).earns(&[(Mara, 2)]).by(Mara, "They light a lantern for the train every evening, at the mill. Every evening since it stopped."),
-    main(15, 2, "The timetable", "Ride the whole line, with a load for the last stop.", &[14], &[Ride, Reach(3)]).earns(&[(Jorin, 2)]).by(Jorin, "The whole line, once from end to end. I will ring the bell myself."),
-    Task { number: 16, chapter: 1, side: true, name: "The great fish", hint: "Jorin's lunch is thin. Catch him five.", after: &[0], only: None, needs: &[Bring(Jorin, block::FISH, 5)], trust: &[(Jorin, 1)], told: Some((Jorin, "Bread again. What I would give for a fish.")) },
-    Task { number: 17, chapter: 2, side: true, name: "Salt and soap", hint: "Runa visits the sick. Bring her what she needs from your laboratory.", after: &[7], only: None, needs: &[Bring(Runa, block::SOAP, 12), Bring(Runa, block::SALT, 12)], trust: &[(Runa, 2)], told: Some((Runa, "Three houses with fever. Soap helps more than any medicine, and salt when they cannot keep anything down.")) },
+    main(15, 2, "The timetable", "Ride the whole line and roll into the last stop.", &[14], &[Ride, Reach(3)]).earns(&[(Jorin, 2)]).by(Jorin, "The whole line, once from end to end. I will ring the bell myself."),
+    Task { number: 16, chapter: 1, side: true, name: "The great fish", hint: "Jorin's lunch is thin. Catch him five.", after: &[0], only: None, needs: &[Bring(Jorin, block::FISH, 5)], trust: &[(Jorin, 1)], gift: None, told: Some((Jorin, "Bread again. What I would give for a fish.")) },
+    Task { number: 17, chapter: 2, side: true, name: "Salt and soap", hint: "Runa visits the sick. Bring her what she needs from your laboratory.", after: &[7], only: None, needs: &[Bring(Runa, block::SOAP, 12), Bring(Runa, block::SALT, 12)], trust: &[(Runa, 2)], gift: None, told: Some((Runa, "Three houses with fever. Soap helps more than any medicine, and salt when they cannot keep anything down.")) },
 ];

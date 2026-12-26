@@ -480,6 +480,12 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--story") {
                 s.demo = Some(demo::lastrail::first_chapter(s));
             }
+            if let Some(arg) = opts.split_whitespace().find(|arg| matches!(*arg, "--story=2" | "--story=ride")) {
+                s.demo = Some(demo::lastrail::second_chapter(s, arg == "--story=ride"));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--wagon") {
+                s.demo = Some(demo::lastrail::wagon(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--last-rail") {
                 s.demo = Some(demo::lastrail::last_rail(s));
             }
@@ -719,7 +725,7 @@ fn main() {
                     session::operate(s, x, y);
                     return;
                 }
-                let (bench, known) = (session::bench(s), s.sim.science.research.known);
+                let (bench, known) = (session::bench(s), campaign::known(s));
                 if let Some(recipe) = ui::inventory_click(&mut s.inventory, &mut s.page, bench, known, s.canvas_w, s.canvas_h, x, y) {
                     if let Some(client) = s.session.guest() {
                         client.send(net::protocol::ToServer::Craft(recipe as u8));

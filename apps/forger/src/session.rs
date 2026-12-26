@@ -9,6 +9,7 @@ use anyos_std::i18n::{t, tf};
 use crate::angling::{News as Bite, State as LineState};
 use crate::block;
 use crate::physics::craft::{self, Refusal};
+use crate::physics::layer::Halt;
 use crate::physics::train::{Call, Seen, Use};
 use crate::life::farm::Care;
 use crate::land::hoard::Found;
@@ -1113,6 +1114,14 @@ pub fn reel(s: &mut GameState, on: bool) -> bool {
 fn told(s: &mut GameState, word: Word) {
     let line = match word {
         Word::Wronged(name) => return say(s, NAMES[name as usize], t("Hey! Leave our house alone!")),
+        Word::Halt(why) => {
+            let line = match why {
+                Halt::Empty => "The track wagon has no rails left. Load it by right-click.",
+                Halt::NoGround => "There is no ground for the next rail. Build a bridge.",
+                Halt::Blocked => "Something is in the way of the next rail.",
+            };
+            return say(s, "", t(line));
+        }
         Word::Watched => String::from(t("I have watched you. I can build that as well.")),
         Word::Nothing => String::from(t("Show me first: build something while I watch.")),
         Word::Lacks(id, count) => tf("I still need {} × {}", &[&alloc::format!("{}", count), &t(block::name(id))]),

@@ -52,7 +52,9 @@ fn vehicle(atlas: &[u8], id: block::Id, x: f32, y: f32) -> Option<[f32; 3]> {
     let loco: &[Shape] = &[(3.0, 25.0, 34.0, 28.0, textures::DARK, 1.5), (21.0, 11.0, 24.0, 17.0, AIR, 0.0), (26.0, 10.0, 31.0, 17.0, AIR, 0.0), (20.0, 5.0, 35.0, 8.0, textures::DARK, 1.6), (21.0, 8.0, 33.0, 25.0, LOCO, 1.3), (5.0, 6.0, 9.0, 14.0, textures::DARK, 1.5), (13.0, 11.0, 17.0, 14.0, CABLE, 1.2), (10.0, 14.0, 11.5, 25.0, CABLE, 1.2), (3.0, 14.0, 7.0, 25.0, textures::DARK, 1.8), (7.0, 14.0, 21.0, 25.0, LOCO, 1.3)];
     let coach: &[Shape] = &[(5.0, 11.0, 11.0, 17.0, AIR, 0.0), (15.0, 11.0, 21.0, 17.0, AIR, 0.0), (25.0, 11.0, 31.0, 17.0, AIR, 0.0), (1.0, 6.0, 35.0, 9.0, textures::DARK, 1.8), (3.0, 9.0, 33.0, 26.0, COACH, 1.15), (2.0, 26.0, 34.0, 28.0, textures::DARK, 1.5)];
     let hopper: &[Shape] = &[(6.0, 10.0, 30.0, 13.0, COAL_ORE, 0.6), (3.0, 13.0, 33.0, 26.0, HOPPER, 1.2), (4.0, 26.0, 32.0, 28.0, textures::DARK, 1.5)];
+    let layer: &[Shape] = &[(1.0, 8.0, 24.0, 10.5, textures::DARK, 1.8), (2.0, 10.5, 3.0, 19.0, CABLE, 1.0), (0.0, 19.0, 9.0, 21.0, textures::METAL, 1.2), (20.0, 8.0, 23.0, 24.0, block::LAYER, 1.3), (24.0, 17.0, 34.0, 19.0, textures::METAL, 1.2), (24.0, 20.0, 34.0, 22.0, textures::METAL, 1.0), (12.0, 23.0, 34.0, 26.0, block::LAYER, 1.2), (12.0, 26.0, 34.0, 28.0, textures::DARK, 1.5)];
     let shapes = match id {
+        block::LAYER => layer,
         LOCO => loco,
         COACH => coach,
         _ => hopper,

@@ -35,6 +35,8 @@ pub enum Word {
     Better(skill::Skill, u8),
     /// Somebody of a village, by the number of the name, saw a house break.
     Wronged(u8),
+    /// The track wagon stands still.
+    Halt(crate::physics::layer::Halt),
 }
 
 /// What one helper knows. It stays when the helper dies and a new one comes.

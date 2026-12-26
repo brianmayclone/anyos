@@ -2,7 +2,7 @@ use crate::block;
 use crate::research::Topic;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [block::Id; 108] = [
+pub const MATERIALS: [block::Id; 109] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -40,6 +40,7 @@ pub const MATERIALS: [block::Id; 108] = [
     block::LOCO,
     block::COACH,
     block::HOPPER,
+    block::LAYER,
     block::PICKAXE,
     block::LADDER,
     block::DOOR,
@@ -113,6 +114,10 @@ pub const MATERIALS: [block::Id; 108] = [
     block::CONSOLE,
 ];
 
+/// Bit of what is known, beside the topics: the plan of the track wagon. Only
+/// a campaign withholds it.
+pub const PLAN: u32 = 1 << 31;
+
 pub struct Recipe {
     pub needs: &'static [(block::Id, u16)],
     pub product: block::Id,
@@ -126,7 +131,7 @@ pub struct Recipe {
 impl Recipe {
     /// Whether somebody who knows these topics can make it at all.
     pub fn is_known(&self, known: u32) -> bool {
-        self.topic.is_none_or(|t| known >> t as u32 & 1 == 1)
+        self.topic.is_none_or(|t| known >> t as u32 & 1 == 1) && (self.product != block::LAYER || known & PLAN != 0)
     }
 }
 
@@ -142,7 +147,7 @@ const fn after(topic: Topic, needs: &'static [(block::Id, u16)], product: block:
     Recipe { needs, product, yield_count, bench: true, topic: Some(topic) }
 }
 
-pub const RECIPES: [Recipe; 73] = [
+pub const RECIPES: [Recipe; 74] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -165,6 +170,7 @@ pub const RECIPES: [Recipe; 73] = [
     at_bench(&[(block::IRON_ORE, 8), (block::WHEEL, 6), (block::GLASS, 1)], block::LOCO, 1),
     at_bench(&[(block::WOOD_PLANKS, 8), (block::WHEEL, 4), (block::GLASS, 2)], block::COACH, 1),
     at_bench(&[(block::IRON_ORE, 3), (block::WHEEL, 4)], block::HOPPER, 1),
+    at_bench(&[(block::IRON, 60), (block::CABLE, 40), (block::WHEEL, 8)], block::LAYER, 1),
     at_bench(&[(block::IRON_ORE, 3), (block::WOOD_PLANKS, 2)], block::PICKAXE, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::LADDER, 4),
     at_bench(&[(block::WOOD_PLANKS, 5)], block::DOOR, 1),
@@ -221,7 +227,7 @@ pub const RECIPES: [Recipe; 73] = [
 
 /// Recipes of one page: things of a house, or technology.
 pub fn on_page(technology: bool) -> impl Iterator<Item = usize> {
-    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::POLE | block::LAB | block::GEAR | block::WATER_WHEEL | block::BELT | block::LIFT | block::SAIL | block::DESK..=block::DROPS);
+    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::POLE | block::LAB | block::GEAR | block::WATER_WHEEL | block::BELT | block::LIFT | block::SAIL | block::DESK..=block::LAYER);
     (0..RECIPES.len()).filter(move |&i| of(RECIPES[i].product) == technology)
 }
 

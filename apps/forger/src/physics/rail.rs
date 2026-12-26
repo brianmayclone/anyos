@@ -87,16 +87,21 @@ pub struct Inspector {
     /// Cell, the end it goes on at, and rails so far.
     at: Option<(Cell, usize, u32)>,
     far: i32,
+    /// How often it has waited at the end of the track.
+    waits: u32,
 }
 
 impl Inspector {
     /// Go on for so many rails. At the end of the track comes the furthest
-    /// stop it reaches.
+    /// stop it reaches. There it waits for new rails for a while, so a long
+    /// track that grows is not followed from its beginning each time.
     pub fn go(&mut self, world: &World, steps: usize) -> Option<i32> {
         let home = world.lines.home()?;
-        let (mut c, mut out, mut n) = match self.at.take() {
+        let there = self.at.take().filter(|at| self.waits < 24 && shape(world, at.0).is_some());
+        let (mut c, mut out, mut n) = match there {
             Some(at) => at,
             None => {
+                self.waits = 0;
                 self.far = 0;
                 (home, ends(shape(world, home)?).iter().position(|e| e.0 == 1)?, 0)
             }
@@ -105,10 +110,15 @@ impl Inspector {
             let next = shape(world, c).and_then(|shape| beyond(world, c, ends(shape)[out]));
             n += 1;
             if n % 16 == 0 || next.is_none() {
-                self.far = self.far.max(world.lines.at_stop(c).unwrap_or(0));
+                self.far = self.far.max(world.lines.at_platform(c).unwrap_or(0));
             }
             match next {
                 Some((next, into)) if next != home && n < 40_000 => (c, out) = (next, 1 - into),
+                None => {
+                    self.at = Some((c, out, n));
+                    self.waits += 1;
+                    return Some(self.far);
+                }
                 _ => return Some(self.far),
             }
         }

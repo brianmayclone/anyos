@@ -2,10 +2,10 @@
 //! parts.
 
 use super::movers::Movers;
-use crate::block::{self, CABLE, COACH, HOPPER, LOCO, WOOD_LOG, WOOD_PLANKS};
+use crate::block::{self, CABLE, COACH, HOPPER, LAYER, LOCO, WOOD_LOG, WOOD_PLANKS};
 use crate::math::*;
 use crate::mesh::FLOATS_PER_VERTEX;
-use crate::physics::train::{size, Seen, LOAD};
+use crate::physics::train::{size, Seen, LOAD, STOCK};
 use crate::textures::{self, Face, DARK, FLAME, METAL, RED};
 
 /// From here on fewer corners are enough.
@@ -15,7 +15,7 @@ const TURN: f32 = core::f32::consts::TAU;
 /// How much a material shines: lacquer up to a half, metal at one.
 fn polish(id: block::Id) -> f32 {
     match id {
-        LOCO | COACH => 0.45,
+        LOCO | COACH | LAYER => 0.45,
         HOPPER => 0.2,
         DARK | RED => 0.3,
         METAL | CABLE => 1.0,
@@ -98,6 +98,13 @@ impl Frame<'_> {
                 }
             }
         }
+    }
+
+    /// A square beam between two points of one long side.
+    fn beam(&mut self, a: V3, b: V3, half: f32, id: block::Id) {
+        let (from, to) = if a[2] < b[2] { (a, b) } else { (b, a) };
+        let way = sub(to, from);
+        self.tilted(scale(add(from, to), 0.5), [half, half, length(way) * 0.5], id, -atan2(way[1], way[2]));
     }
 
     /// Both sides of the vehicle at once.
@@ -415,6 +422,122 @@ impl Frame<'_> {
         }
     }
 
+    /// The track wagon: stacks of rails, and a crane that carries the next
+    /// ones over the front.
+    fn layer(&mut self) {
+        let end = self.frame(LAYER);
+        self.part([0.0, 0.46, 0.0], [0.46, 0.03, end], WOOD_PLANKS);
+        self.pair([0.47, 0.44, 0.0], [0.015, 0.05, end], LAYER);
+        // Rails of the supply, layer on layer.
+        let rows = (self.at.load.1 as f32 / STOCK as f32 * 6.0).min(6.0);
+        for row in 0..rows as usize + (rows > 0.0) as usize {
+            let y = 0.53 + row as f32 * 0.07;
+            for z in [-0.1, 0.35, 0.8] {
+                self.part([0.0, y, z], [0.33, 0.012, 0.03], WOOD_LOG);
+            }
+            for i in -3..=3 {
+                self.part([i as f32 * 0.092, y + 0.036, 0.36], [0.018, 0.022, 0.66], METAL);
+            }
+        }
+        for z in [-0.18, 0.9] {
+            self.pair([0.41, 0.76, z], [0.016, 0.27, 0.016], DARK);
+        }
+        self.crane();
+    }
+
+    /// The crane of the track wagon: two lattice girders on splayed legs, a
+    /// winch in its house at the back, and a trolley that runs between them.
+    fn crane(&mut self) {
+        const SIDE: f32 = 0.34;
+        const LOW: f32 = 1.5;
+        const HIGH: f32 = 1.84;
+        const BACK: f32 = 1.06;
+        const STEP: f32 = 0.34;
+        const TIP: f32 = BACK - 9.5 * STEP;
+        // The upper beam comes down to the lower one at the tip.
+        let top = |z: f32| if z < -1.2 { HIGH - (-1.2 - z) / (-1.2 - TIP) * (HIGH - LOW - 0.07) } else { HIGH };
+        for x in [-SIDE, SIDE] {
+            self.beam([x, LOW, BACK], [x, LOW, TIP], 0.028, LAYER);
+            self.beam([x, HIGH, BACK], [x, HIGH, -1.2], 0.022, LAYER);
+            self.beam([x, HIGH, -1.2], [x, top(TIP), TIP], 0.022, LAYER);
+            self.beam([x, LOW, BACK], [x, HIGH, BACK], 0.02, LAYER);
+            for i in 0..9 {
+                let (a, m, b) = (BACK - i as f32 * STEP, BACK - (i as f32 + 0.5) * STEP, BACK - (i as f32 + 1.0) * STEP);
+                self.beam([x, LOW, a], [x, top(m), m], 0.012, LAYER);
+                self.beam([x, top(m), m], [x, LOW, b], 0.012, LAYER);
+            }
+            // Legs that stand wide, on plates.
+            for (z, wide) in [(-0.42, 0.2), (0.84, 0.18)] {
+                let x = x + 0.07 * x.signum();
+                for foot in [z - wide, z + wide] {
+                    self.beam([x, 0.48, foot], [x, LOW, z], 0.026, LAYER);
+                    self.part([x, 0.5, foot], [0.045, 0.014, 0.06], DARK);
+                }
+                self.part([x, 0.9, z], [0.018, 0.018, wide * 0.62], LAYER);
+                self.part([x - 0.03 * x.signum(), LOW - 0.02, z], [0.05, 0.07, 0.09], DARK);
+            }
+        }
+        for z in [-1.2, -0.42, 0.3] {
+            self.part([0.0, HIGH, z], [SIDE, 0.018, 0.018], LAYER);
+        }
+        // The end is striped, so nobody walks into it.
+        for i in 0..8 {
+            self.part([(i as f32 - 3.5) * 0.095, LOW, TIP - 0.03], [0.0475, 0.05, 0.022], if i % 2 == 0 { DARK } else { LAYER });
+        }
+        // House of the winch, with vents and an exhaust.
+        self.part([0.0, HIGH + 0.03, 0.8], [0.37, 0.016, 0.3], DARK);
+        self.part([0.0, HIGH + 0.15, 0.86], [0.35, 0.11, 0.24], LAYER);
+        self.tilted([0.0, HIGH + 0.285, 0.85], [0.39, 0.014, 0.3], DARK, -0.1);
+        for i in 0..3 {
+            self.pair([0.353, HIGH + 0.1 + i as f32 * 0.045, 0.86], [0.006, 0.012, 0.14], DARK);
+        }
+        self.tube([0.22, HIGH + 0.36, 0.98], 1, 0.024, 0.1, DARK);
+        self.tube([0.0, HIGH + 0.12, 0.54], 0, 0.07, 0.2, CABLE);
+        for x in [-0.21, 0.21] {
+            self.tube([x, HIGH + 0.12, 0.54], 0, 0.1, 0.012, DARK);
+        }
+        // The trolley runs out with a piece of track and comes back empty.
+        let way = self.at.roll / TURN;
+        let out = if way < 0.6 { way / 0.6 } else { (1.0 - way) / 0.4 };
+        let z = -0.72 - out * 1.1;
+        self.part([0.0, LOW + 0.06, z], [0.26, 0.03, 0.12], DARK);
+        for z in [z - 0.08, z + 0.08] {
+            self.pair([0.29, LOW + 0.06, z], [0.03, 0.012, 0.012], METAL);
+            for x in [-0.3, 0.3] {
+                self.tube([x, LOW + 0.066, z], 0, 0.038, 0.014, METAL);
+            }
+        }
+        for x in [-0.1, 0.1] {
+            self.tube([x, LOW + 0.12, z], 0, 0.05, 0.014, METAL);
+            self.beam([x, HIGH + 0.06, 0.52], [x, LOW + 0.16, z], 0.006, DARK);
+        }
+        // Block, hook and a spreader that keeps the track level.
+        let loaded = way < 0.6 && self.at.load.1 > 0;
+        let low = if loaded { 0.72 - out * 0.36 } else { 1.12 };
+        for x in [-0.05, 0.05] {
+            self.tube([x, (LOW + low + 0.2) * 0.5, z], 1, 0.006, (LOW - low - 0.2) * 0.5, DARK);
+        }
+        self.part([0.0, low + 0.2, z], [0.075, 0.06, 0.035], RED);
+        self.part([0.0, low + 0.1, z], [0.026, 0.026, 0.36], LAYER);
+        for z in [z - 0.33, z + 0.33] {
+            self.part([0.0, low + 0.1, z], [0.31, 0.018, 0.022], LAYER);
+            for x in [-0.3, 0.3] {
+                self.tube([x, low + 0.05, z], 1, 0.007, 0.05, DARK);
+            }
+        }
+        if loaded {
+            self.pair([0.3, low - 0.02, z], [0.018, 0.03, 0.42], METAL);
+            for k in [-0.3, -0.1, 0.1, 0.3] {
+                self.part([0.0, low - 0.065, z + k], [0.42, 0.018, 0.05], WOOD_LOG);
+            }
+        }
+        // Lanterns for the night.
+        for x in [-0.42, 0.42] {
+            self.tube([x, 1.3, -0.52], 2, 0.05, 0.03, DARK);
+            self.tube([x, 1.3, -0.555], 2, 0.036, 0.008, FLAME);
+        }
+    }
+
     fn hopper(&mut self) {
         let end = self.frame(HOPPER);
         self.part([0.0, 0.47, 0.0], [0.42, 0.04, end], HOPPER);
@@ -464,6 +587,7 @@ impl Movers {
         match seen.kind {
             LOCO => frame.engine(),
             COACH => frame.coach(),
+            LAYER => frame.layer(),
             _ => frame.hopper(),
         }
     }

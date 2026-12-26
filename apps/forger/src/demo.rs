@@ -78,6 +78,8 @@ pub struct Demo {
 enum Scene {
     /// The beginning of the campaign.
     Chapter,
+    /// The track wagon at work.
+    Wagon,
     /// With the train along a line.
     Journey,
     Collapse,
@@ -422,6 +424,11 @@ impl Demo {
                 return lastrail::tell(s, second);
             }
             Scene::Chapter => return,
+            Scene::Wagon => {
+                let new = second != self.stage;
+                self.stage = second;
+                return lastrail::build(s, second, new);
+            }
             Scene::Craft(cruise) => return self.cruise(s, now, cruise),
             Scene::Train(trip) => return self.travel_by_train(s, now, trip),
             Scene::Journey => return self.go_far(s, second),

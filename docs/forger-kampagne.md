@@ -1,7 +1,7 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
 Stand: Kapitel 1 und 2 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
-und Speichern. Es fehlen der Gleisbauwagen, die Kapitel 3 bis 8, die Geschichte für Gäste im
+Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 3 bis 8, die Geschichte für Gäste im
 Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
@@ -107,7 +107,7 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Entscheidung 2 | Alte Schienen zurückfordern, abkaufen oder neue schmieden | 1.4 h | 1.0 h |
 | Die ersten drei Kilometer | Gleis bis ins zweite Dorf, von Hand | 2.0 h | 0.5 h |
 | Der gebrochene Viadukt | Zwei Bögen und ein verschütteter Tunnel | 1.8 h | 1.0 h |
-| Der Gleisbauwagen | Wagen bauen, der Schienen selbst verlegt; braucht Dampf und Räder | 0.5 h | 1.0 h |
+| Der Gleisbauwagen | Wagen bauen, der Schienen selbst verlegt; braucht Reineisen, Kabel und Räder | 0.5 h | 1.0 h |
 | Bis zur Mühle | Gleis zu zwei weiteren Dörfern | 3.5 h | 0.6 h |
 | Fahrplan | Zwei Bahnhöfe, Verladerampen, Wasser und Kohle an der Strecke | 3.7 h | 1.0 h |
 
@@ -203,7 +203,7 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Land der Kampagne | Landnummer 4: Trasse **ohne Schienen**, ein Dorf an jedem der ersten neun Halte, gebrochener Viadukt, verschütteter Tunnel | Werk im Norden. In den freien Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
 | Geschichte | Aufgaben, Entscheidungen und Vertrauen für Kapitel 1 und 2 | Kapitel 3 bis 8, Folgen des Vertrauens |
 | Gespräche | Mara, Jorin, Kasper und Runa in Eikdal, Antworten zur Auswahl | Levin, Tagebuch |
-| Bahn | Schienen, Lok, Wagen, Fahrt | Gleisbauwagen, Lücken in Brücken und Tunneln |
+| Bahn | Schienen, Lok, Wagen, Fahrt, Gleisbauwagen, Lücken in Viadukt und Tunnel | Güterfahrten mit Auftrag |
 | Strom | Netz mit Grenzen, Dorfanschluss, Reaktor, Tokamak | Städte mit größerem Bedarf |
 | Dörfer | Bewohner, Berufe, Märkte, Reparatur | Wachsen durch geliefertes Material |
 | Ereignisse | Sturm, steigende Flüsse, Schnee | Geplanter Sturm und Flut zu einem Kapitel |

@@ -594,7 +594,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,
             crate::session::bench(s),
-            s.sim.science.research.known,
+            crate::campaign::known(s),
             s.page,
             s.goals.next().filter(|_| s.campaign.is_none() && s.vitals.survival && s.settings.tasks && lesson.is_none()),
         );

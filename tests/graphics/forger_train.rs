@@ -19,6 +19,7 @@ mod world;
 use block::*;
 use math::*;
 use physics::craft::Refusal;
+use physics::layer::Halt;
 use physics::rail::{self, ends, shape, Spot};
 use physics::train::{Call, Rails, Use};
 use physics::Cell;
@@ -252,4 +253,123 @@ fn a_train_climbs_and_loses_what_has_no_rail() {
     assert_eq!(lost.len(), 1);
     assert_eq!(lost[0].1, [(COACH, 1)]);
     assert_eq!(y.r.seen.len(), 1);
+}
+
+/// An engine that pushes a track wagon, with `rails` in it.
+fn builder(y: &mut Yard, rails: u16) -> (u32, u32) {
+    y.line(8, 0);
+    let loco = y.engine([0, Y, 5]);
+    let wagon = y.car(LAYER, [0, Y, 2]).unwrap();
+    assert_eq!(y.r.trains.len(), 1, "coupled");
+    let mut left = rails;
+    while left > 0 {
+        let Use::Taken(RAIL, n) = y.r.handle(ME, wagon, RAIL, left) else { panic!("it takes no rails") };
+        left -= n;
+    }
+    (loco, wagon)
+}
+
+fn count(y: &Yard) -> usize {
+    y.w.modifications.values().filter(|id| block::item(**id) == RAIL).count()
+}
+
+#[test]
+fn a_track_wagon_lays_what_it_carries() {
+    let mut y = Yard::new();
+    let (_, wagon) = builder(&mut y, 20);
+    let before = count(&y);
+    let mut halts = Vec::new();
+    let mut fastest = 0f32;
+    for _ in 0..40 * 60 {
+        y.r.steer(ME, [1.0, 0.0]);
+        y.r.step(&mut y.w, |_| true, DT);
+        halts.extend(y.r.halts.iter().copied());
+        if !y.r.laid.is_empty() && y.r.trains[0].cars[0].front.cell[2] < -9 {
+            fastest = fastest.max(y.r.trains[0].speed);
+        }
+    }
+    assert_eq!(count(&y) - before, 20, "each rail comes from the wagon");
+    assert_eq!(y.r.seen.iter().find(|c| c.id == wagon).unwrap().load.1, 0);
+    assert_eq!(halts, [(ME, Halt::Empty)], "told once");
+    assert!((2.0..4.6).contains(&fastest), "{fastest}");
+    let z = y.pos(wagon)[2];
+    assert!((-21.0..-17.0).contains(&z), "{z}");
+    assert_eq!(y.r.trains[0].cars.len(), 2);
+}
+
+#[test]
+fn a_track_wagon_climbs_turns_and_stops() {
+    let mut y = Yard::new();
+    // One step up, later one down again.
+    for z in -14..=-6 {
+        y.w.set_block(0, Y, z, STONE);
+    }
+    let (_, wagon) = builder(&mut y, 300);
+    let mut top = 0f32;
+    while y.pos(wagon)[2] > -17.0 && top < 999.0 {
+        y.run(0.1, [1.0, 0.0]);
+        top = top.max(y.pos(wagon)[1]);
+        assert!(y.r.halts.is_empty(), "{:?} at {:?}", y.r.halts, y.pos(wagon));
+    }
+    assert!(top > Y as f32 + 1.1, "{top}");
+    assert!(y.pos(wagon)[1] < Y as f32 + 0.5 && y.pos(wagon)[2] < -14.0, "{:?}", y.pos(wagon));
+    // A held wish makes one curve, not a circle.
+    y.run(3.5, [1.0, 1.0]);
+    let [x, _, z] = y.pos(wagon);
+    assert!(x > 2.0 && z > -30.0, "to the east {x} {z}");
+    y.w.set_block(28, Y, cell(y.pos(wagon))[2], STONE);
+    y.w.set_block(28, Y + 1, cell(y.pos(wagon))[2], STONE);
+    let mut halts = Vec::new();
+    for _ in 0..8 * 60 {
+        y.r.steer(ME, [1.0, 0.0]);
+        y.r.step(&mut y.w, |_| true, DT);
+        halts.extend(y.r.halts.iter().map(|h| h.1));
+    }
+    assert_eq!(halts, [Halt::Blocked]);
+    assert!(y.pos(wagon)[0] < 27.5);
+}
+
+#[test]
+fn a_track_wagon_needs_ground_and_takes_rails_of_the_train() {
+    let mut y = Yard::new();
+    for z in -40..=-9 {
+        for x in -2..=2 {
+            y.w.set_block(x, Y - 1, z, AIR);
+            y.w.set_block(x, Y - 2, z, AIR);
+        }
+    }
+    let (_, wagon) = builder(&mut y, 0);
+    let hopper = y.car(HOPPER, [0, Y, 8]).unwrap();
+    assert_eq!(y.r.handle(ME, hopper, RAIL, 32), Use::Taken(RAIL, 32));
+    let mut halts = Vec::new();
+    for _ in 0..12 * 60 {
+        y.r.steer(ME, [1.0, 0.0]);
+        y.r.step(&mut y.w, |_| true, DT);
+        halts.extend(y.r.halts.iter().map(|h| h.1));
+    }
+    assert_eq!(halts, [Halt::NoGround]);
+    assert_eq!(y.r.seen.iter().find(|c| c.id == hopper).unwrap().load, (RAIL, 32 - 8));
+    assert!(y.pos(wagon)[2] > -8.0);
+}
+
+/// The old bed of the campaign: slopes and curves as they were.
+#[test]
+fn a_track_wagon_follows_the_old_line() {
+    let mut w = World::with_land(42, land::STORY);
+    let [x, _, z] = w.lines.home().unwrap();
+    w.ensure_chunks_around(x, z, 14);
+    let mut end = Spot::middle(&w, w.lines.home().unwrap(), EAST).unwrap();
+    let mut laid = 0;
+    let busy = Default::default();
+    while end.cell[0] < x + 200 {
+        match rail::beyond(&w, end.cell, end.exit()) {
+            Some((cell, from)) => end = Spot { cell, shape: shape(&w, cell).unwrap(), from, way: 0.0 },
+            None => {
+                let at = physics::layer::extend(&mut w, end, 0, &busy).unwrap_or_else(|e| panic!("{e:?} behind {:?} after {laid}", end.cell));
+                assert_eq!(shape(&w, at), w.lines.planned(at));
+                laid += 1;
+            }
+        }
+    }
+    assert!(laid > 100, "{laid}");
 }

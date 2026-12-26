@@ -139,3 +139,34 @@ fn every_end_can_be_reached() {
     assert_eq!(with(0, 1, 4), Some(End::Company));
     assert_eq!(with(0, 2, 4), Some(End::Tower));
 }
+
+/// Whatever side tasks lie around, somebody always tells of the main one.
+#[test]
+fn somebody_always_tells_how_it_goes_on() {
+    let mut s = Story::default();
+    let mut seen = 0;
+    loop {
+        let Some(main) = s.open().find(|t| !t.side) else { break };
+        let who = Who::ALL.into_iter().find(|w| s.business(*w, |_| 0).is_some_and(|t| t.number == main.number));
+        assert!(who.is_some(), "nobody tells of {}", main.name);
+        if s.open().any(|t| t.number == 16) {
+            // With a fish in the bag Jorin speaks of his lunch, unless he
+            // waits for something himself.
+            let waits = main.needs.iter().any(|n| matches!(n, Need::Bring(Who::Jorin, ..)));
+            let now = s.business(Who::Jorin, |id| (id == block::FISH) as u16).unwrap().number;
+            assert_eq!(now, if waits { main.number } else { 16 });
+        }
+        for n in main.needs {
+            if let Need::Bring(who, only, _) = *n {
+                while s.hand(who, |id| if id == only { 999 } else { 0 }).is_ok() {}
+            }
+        }
+        if let Some((c, _)) = s.question() {
+            assert!(s.decide(c, 0));
+        }
+        let stop = main.needs.iter().find_map(|n| if let Need::Reach(k) = n { Some(*k) } else { None });
+        assert!(s.check(&Facts { stop, ..PLENTY }).iter().any(|t| t.number == main.number), "{}", main.name);
+        seen += 1;
+    }
+    assert!(seen == 13 && !s.is_done(16), "{seen}");
+}

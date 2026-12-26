@@ -438,6 +438,12 @@ impl Lines {
         ((x - sx).abs() <= 40 && (z - sz).abs() <= 48).then_some(k)
     }
 
+    /// The same for rails: they count once they lead to the platform.
+    pub fn at_platform(&self, c: [i32; 3]) -> Option<i32> {
+        let k = self.at_stop(c)?;
+        ((c[0] - stop(self.of, 0, k).pos[0]).abs() <= 8).then_some(k)
+    }
+
     /// The middle of the gap in the viaduct, and a place in the tunnel some
     /// steps before it is buried.
     pub fn wounds(&self) -> Option<([i32; 3], [[i32; 3]; 2])> {

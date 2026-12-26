@@ -258,7 +258,7 @@ fn rails_laid_again_join_the_villages() {
         if old.lines.rail(c).is_none() {
             cells.push(c);
         }
-        if old.lines.at_stop(c) == Some(3) {
+        if old.lines.at_platform(c) == Some(3) {
             break;
         }
         let (d, high) = *rail::ends(shape).iter().find(|e| e.0 != from).unwrap();
@@ -273,6 +273,17 @@ fn rails_laid_again_join_the_villages() {
     let begin = std::time::Instant::now();
     assert_eq!(joined(&w), 3);
     println!("{} rails to the fourth stop, followed in {:?}", cells.len(), begin.elapsed());
+    // Somebody lays on while it is looked at: seen at once, not after a new round.
+    let last = *cells.last().unwrap();
+    let mut inspector = physics::rail::Inspector::default();
+    w.set_block(last[0], last[1], last[2], block::AIR);
+    let before = cells[cells.len() - 200];
+    let now = w.modifications[&(before[0], before[1], before[2])];
+    w.set_block(before[0], before[1], before[2], block::AIR);
+    assert_eq!((0..200).find_map(|_| inspector.go(&w, 400)), Some(2));
+    rail::put(&mut w, last, [1.0, 0.0, 0.0], &|_| false);
+    w.set_block(before[0], before[1], before[2], now);
+    assert_eq!(inspector.go(&w, 400), Some(3));
     // One missing rail and the train stands.
     let gap = cells[cells.len() / 2];
     w.set_block(gap[0], gap[1], gap[2], block::AIR);
@@ -300,4 +311,39 @@ fn the_buried_tunnel_can_be_dug_free() {
     }
     println!("tunnel from {before:?} to {fall:?}: [{row}]");
     assert!(row.contains(" #") && row.contains("# "), "[{row}]");
+}
+
+/// Every land a campaign can begin in lets itself be joined to the last stop.
+#[test]
+fn every_story_land_can_be_joined() {
+    use physics::rail;
+    let check = |ask: u32| {
+        let of = land::for_story(ask);
+        let mut w = World::with_land(of.seed, of.land);
+        let (mut c, mut from, mut stops) = (w.lines.home().unwrap(), 3, Vec::new());
+        for n in 0..40_000 {
+            let Some(shape) = w.lines.planned(c) else { panic!("land {} has no bed at {c:?} after {n}, stops {stops:?}", of.seed) };
+            if rail::shape(&w, c).is_none() {
+                w.set_block(c[0], c[1], c[2], block::rail_cell(shape));
+            }
+            if let Some(k) = w.lines.at_platform(c).filter(|k| stops.last() != Some(k)) {
+                stops.push(k);
+                if k == 4 {
+                    break;
+                }
+            }
+            let Some(&(d, high)) = rail::ends(shape).iter().find(|e| e.0 != from) else { panic!("{of:?} {c:?}", of = of.seed) };
+            let side = [[0, -1], [1, 0], [0, 1], [-1, 0]][d];
+            let next = [c[0] + side[0], c[1] + high as i32, c[2] + side[1]];
+            c = if w.lines.planned(next).is_some() { next } else { [next[0], next[1] - 1, next[2]] };
+            from = (d + 2) % 4;
+        }
+        assert_eq!(stops, [0, 1, 2, 3, 4], "land {}", of.seed);
+        assert_eq!(joined(&w), 4, "land {}", of.seed);
+    };
+    std::thread::scope(|s| {
+        for part in 0..4 {
+            s.spawn(move || (0..3).for_each(|i| check([42, 7, 99, 1234, 5, 2026, 31337, 8, 77, 640, 11, 900][part * 3 + i])));
+        }
+    });
 }

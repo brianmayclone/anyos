@@ -698,7 +698,11 @@ impl Sim {
         for pos in core::mem::take(&mut self.rails.bumps) {
             self.bodies.chips(block::IRON_ORE, add(pos, [0.0, 0.4, 0.0]), 5, 1.6);
         }
-        let mut out = Vec::new();
+        for at in core::mem::take(&mut self.rails.laid) {
+            self.bodies.heard.push((block::RAIL, at, 7));
+            self.bodies.chips(block::GRAVEL, at, 3, 0.9);
+        }
+        let mut out: Vec<Effect> = core::mem::take(&mut self.rails.halts).into_iter().map(|(person, why)| Effect::Word { person, word: Word::Halt(why) }).collect();
         for (at, way) in self.rails.dangers() {
             let hit = |pos: V3| {
                 let d = sub(pos, at);

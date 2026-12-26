@@ -29,7 +29,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 22;
+pub const VERSION: u16 = 23;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -697,6 +697,7 @@ impl ToGuest {
                     Word::Done => (3, 0, 0),
                     Word::Better(skill, level) => (4, skill as u16, level as u16),
                     Word::Wronged(name) => (5, name as u16, 0),
+                    Word::Halt(why) => (6, why as u16, 0),
                 };
                 Out::new(28).u8(kind).u16(a).u16(b).done()
             }
@@ -871,6 +872,7 @@ impl ToGuest {
                     2 => Word::Lacks(Some(a).filter(|&id| block::is_collectible(id))?, b),
                     3 => Word::Done,
                     4 => Word::Better(Skill::from_u8(small.ok()?)?, b.min(5) as u8),
+                    6 => Word::Halt(crate::physics::layer::Halt::from_u8(small.ok()?)?),
                     5 => Word::Wronged(small.ok().filter(|n| (*n as usize) < NAMES.len())?),
                     _ => return None,
                 })

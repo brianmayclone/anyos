@@ -6,9 +6,10 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use super::craft::Refusal;
+use super::layer::{self, Halt};
 use super::rail::{self, Spot, AHEAD};
 use super::{step, Cell};
-use crate::block::{self, COACH, HOPPER, LOCO};
+use crate::block::{self, COACH, HOPPER, LAYER, LOCO, RAIL};
 use crate::math::*;
 use crate::world::World;
 
@@ -17,6 +18,9 @@ pub const MOST: usize = 96;
 /// Pieces of coal in the bunker of an engine, goods in a wagon.
 pub const BUNKER: u16 = 32;
 pub const LOAD: u16 = 256;
+/// Rails on a track wagon, and how many the hand moves at once.
+pub const STOCK: u16 = 1024;
+const ARMFUL: u16 = 128;
 /// What one use of the hand moves.
 const SHOVEL: u16 = 32;
 /// Seconds one piece of coal burns.
@@ -32,7 +36,7 @@ pub const WHEEL: f32 = 0.27;
 pub fn size(kind: block::Id) -> (f32, f32) {
     match kind {
         LOCO => (0.85, 0.6),
-        COACH => (0.7, 0.45),
+        COACH | LAYER => (0.7, 0.45),
         _ => (0.58, 0.4),
     }
 }
@@ -74,6 +78,11 @@ pub struct Train {
     /// Towards the head.
     pub speed: f32,
     hurt: f32,
+    /// It lays rails, the driver knows why it does not, and the last curve
+    /// was asked for with the wish that still holds.
+    lays: bool,
+    told: bool,
+    bent: bool,
 }
 
 /// A vehicle as everybody sees it, also guests.
@@ -127,6 +136,10 @@ pub struct Rails {
     pub seen: Vec<Seen>,
     /// Bumps of this step, for dust and noise.
     pub bumps: Vec<V3>,
+    /// Where rails were laid in this step.
+    pub laid: Vec<V3>,
+    /// Drivers to be told why no more are.
+    pub halts: Vec<(u32, Halt)>,
     beat: u32,
 }
 
@@ -142,6 +155,7 @@ impl Car {
     fn mass(&self) -> f32 {
         match self.kind {
             LOCO => 4.0,
+            LAYER => 1.0 + self.load.1 as f32 / STOCK as f32,
             _ => 1.0 + self.load.1 as f32 / LOAD as f32,
         }
     }
@@ -358,6 +372,16 @@ impl Rails {
             car.load.1 -= n;
             return if n > 0 { Use::Given(car.load.0, n) } else { Use::Nothing };
         }
+        if car.kind == LAYER {
+            let n = count.min(ARMFUL).min(STOCK - car.load.1);
+            if with == RAIL && n > 0 {
+                car.load = (RAIL, car.load.1 + n);
+                return Use::Taken(RAIL, n);
+            }
+            let n = if with == RAIL { 0 } else { car.load.1.min(ARMFUL) };
+            car.load.1 -= n;
+            return if n > 0 { Use::Given(RAIL, n) } else { Use::Nothing };
+        }
         let free = seats(car.kind).iter().find(|s| car.riders.iter().all(|r| r.1 != **s));
         match free.filter(|_| !aboard) {
             Some(seat) => {
@@ -426,7 +450,7 @@ impl Rails {
             }
             let (cars, speed) = (train.cars.split_off(cut), train.speed);
             let place = cars[0].front.point();
-            self.trains.push(Train { cars, speed, hurt: 0.0 });
+            self.trains.push(Train { cars, speed, ..Train::default() });
             self.bumps.push(place);
             return;
         }
@@ -473,6 +497,8 @@ impl Rails {
     /// Move all trains. Returns what fell off the rails and where.
     pub fn step(&mut self, world: &mut World, here: impl Fn(u32) -> bool, dt: f32) -> Vec<(V3, Vec<(block::Id, u16)>)> {
         self.bumps.clear();
+        self.laid.clear();
+        self.halts.clear();
         self.beat += 1;
         let look = self.beat % 32 == 0;
         for t in &mut self.trains {
@@ -488,6 +514,7 @@ impl Rails {
         }
         let lost = self.derail(world);
         self.set_switches(world);
+        self.lay_rails(world);
         let mut i = 0;
         while i < self.trains.len() {
             self.run(world, i, dt);
@@ -521,7 +548,7 @@ impl Rails {
             }
             let mut parts = kept.into_iter().filter(|c| !c.is_empty());
             t.cars = parts.next().unwrap_or_default();
-            torn.extend(parts.map(|cars| Train { cars, speed: t.speed, hurt: 0.0 }));
+            torn.extend(parts.map(|cars| Train { cars, speed: t.speed, ..Train::default() }));
         }
         self.trains.extend(torn);
         self.trains.retain(|t| !t.cars.is_empty());
@@ -574,6 +601,50 @@ impl Rails {
         }
     }
 
+    /// Track wagons at the end that goes ahead lay what is missing.
+    fn lay_rails(&mut self, world: &mut World) {
+        for i in 0..self.trains.len() {
+            let t = &mut self.trains[i];
+            let driver = t.cars.iter().find(|c| c.kind == LOCO && c.wish[0] != 0.0 && !c.riders.is_empty());
+            let wish = driver.map(|c| (c.riders[0].0, c.wish[0] * c.sign(), if c.wish[0] < 0.0 { -c.wish[1] } else { c.wish[1] } as i32));
+            t.lays = false;
+            // Not while it still rolls the other way.
+            let Some((person, way, turn)) = wish.filter(|w| w.1 * t.speed >= 0.0) else {
+                t.told = false;
+                continue;
+            };
+            t.bent &= turn != 0;
+            let (end, kind) = t.end(way > 0.0);
+            if kind != LAYER {
+                continue;
+            }
+            let Some((last, far)) = layer::last(world, end) else { continue };
+            t.lays = true;
+            if far > layer::READY {
+                continue;
+            }
+            let turn = if t.bent || last.shape > 1 { 0 } else { turn };
+            let lead = if way > 0.0 { 0 } else { t.cars.len() - 1 };
+            let stock = if t.cars[lead].load.1 > 0 { Some(lead) } else { t.cars.iter().position(|c| c.load.0 == RAIL && c.load.1 > 0) };
+            let busy = if stock.is_some() { self.cells(world) } else { BTreeSet::new() };
+            let done = stock.ok_or(Halt::Empty).and_then(|_| layer::extend(world, last, turn, &busy));
+            let t = &mut self.trains[i];
+            match done {
+                Ok(cell) => {
+                    t.cars[stock.unwrap_or(lead)].load.1 -= 1;
+                    t.told = false;
+                    t.bent |= turn != 0;
+                    self.laid.push(layer::middle(cell));
+                }
+                Err(why) if !t.told => {
+                    t.told = true;
+                    self.halts.push((person, why));
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
     fn run(&mut self, world: &World, i: usize, dt: f32) {
         let t = &mut self.trains[i];
         let mass = t.mass();
@@ -603,6 +674,9 @@ impl Rails {
         if curve && t.speed.abs() > CURVE {
             hold += 9.0;
         }
+        if t.lays && t.speed.abs() > layer::PACE {
+            hold += 9.0;
+        }
         t.speed -= t.speed.signum() * (hold * dt).min(t.speed.abs());
         if t.speed.abs() < 0.002 {
             t.speed = 0.0;
@@ -629,7 +703,7 @@ impl Rails {
         let torn = if head { moved.iter().position(Option::is_none) } else { moved.iter().rposition(Option::is_none).map(|n| n + 1) };
         if let Some(n) = torn {
             let (cars, speed) = (t.cars.split_off(n), t.speed);
-            self.trains.push(Train { cars, speed: if head { 0.0 } else { speed }, hurt: 0.0 });
+            self.trains.push(Train { cars, speed: if head { 0.0 } else { speed }, ..Train::default() });
             if !head {
                 self.trains[i].speed = 0.0;
             }

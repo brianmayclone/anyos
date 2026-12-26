@@ -477,7 +477,7 @@ impl Server {
             }
             ToServer::Craft(n) => {
                 let bench = crate::inventory::bench_near(&sim.world, guest.pos);
-                guest.inventory.craft(n as usize, bench, sim.science.research.known);
+                guest.inventory.craft(n as usize, bench, sim.science.research.known | crate::inventory::PLAN);
                 guest.supplies = None;
             }
             ToServer::Chat(text) => {
