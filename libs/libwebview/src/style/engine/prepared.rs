@@ -353,6 +353,8 @@ pub struct AttrRecalcFeatures {
     /// :last-child always takes part.
     reverse: u64,
     reverse_of_type: u64,
+    /// What `:has()` looks for at any depth, by `required_key`.
+    within: Vec<u64>,
 }
 
 impl AttrRecalcFeatures {
@@ -369,6 +371,7 @@ impl AttrRecalcFeatures {
         self.needs_chain |= other.needs_chain;
         self.reverse = self.reverse.max(other.reverse);
         self.reverse_of_type = self.reverse_of_type.max(other.reverse_of_type);
+        self.within.extend_from_slice(&other.within);
     }
 
     fn collect_selector(&mut self, sel: &Selector) {
@@ -425,6 +428,7 @@ impl AttrRecalcFeatures {
                     self.attr_names.extend(["part", "exportparts"].map(String::from));
                 }
                 PseudoClass::Has(list) => {
+                    self.within.extend(list.iter().filter_map(|chain| inside_key(chain)));
                     for (_, step) in list.iter().flatten() {
                         self.collect_simple(step);
                     }

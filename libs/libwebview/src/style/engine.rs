@@ -62,6 +62,7 @@ include!("engine/ua.rs");
 include!("engine/prepared.rs");
 include!("engine/concerned.rs");
 include!("engine/selectors.rs");
+include!("engine/inside.rs");
 include!("engine/resolve.rs");
 include!("engine/reuse.rs");
 include!("engine/containers.rs");

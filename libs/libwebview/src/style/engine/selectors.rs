@@ -59,6 +59,9 @@ struct SelectorContext<'a> {
     by_tree: core::cell::RefCell<Vec<(usize, BTreeMap<Option<NodeId>, TreeRules>)>>,
     /// The ancestors of the last element, each with the names from there up.
     above: core::cell::RefCell<Vec<(NodeId, Names)>>,
+    /// The keys that `:has()` looks for, and where they are.
+    within: &'a [u64],
+    inside: core::cell::OnceCell<Inside>,
 }
 
 /// The selectors of an index that belong to one tree.
@@ -85,7 +88,7 @@ impl<'a> SelectorContext<'a> {
     fn new(
         dom: &Dom,
         state: &'a SelectorState,
-        flags: &AttrRecalcFeatures,
+        flags: &'a AttrRecalcFeatures,
         budgeted: bool,
     ) -> Self {
         let mut positions = Vec::new();
@@ -133,6 +136,8 @@ impl<'a> SelectorContext<'a> {
             chains,
             by_tree: Default::default(),
             above: Default::default(),
+            within: &flags.within,
+            inside: Default::default(),
         }
     }
 
@@ -640,7 +645,7 @@ fn simple_matches(
             Option::None => return false,
         };
         for sc in &sel.classes {
-            if !class_str.split_ascii_whitespace().any(|token| token == sc) {
+            if !has_word(class_str, sc) {
                 return false;
             }
         }
@@ -932,6 +937,16 @@ fn relative_matches(
     use crate::css::Combinator::*;
     if steps.is_empty() {
         return false;
+    }
+    if let Some(found) = inside_key(steps).and_then(|key| {
+        state.inside.get_or_init(|| Inside::new(dom, state.within)).find(anchor, key)
+    }) {
+        if found.is_empty() {
+            return false;
+        }
+        if let [(_, selector)] = steps {
+            return found.iter().any(|&(.., node)| state.allows(node) && simple_matches(selector, dom, node, state));
+        }
     }
     let mut pending = vec![(anchor, 0usize)];
     // Overlapping ancestor and sibling chains can reach the same suffix
