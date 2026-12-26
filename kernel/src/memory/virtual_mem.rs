@@ -2202,6 +2202,11 @@ pub fn handle_cow_fault(cr2: u64, may_enable_irqs: bool) -> bool {
     let defer = !may_enable_irqs && crate::arch::x86::smp::cpu_count() > 1;
     let saved = lock_page_table_mutation();
     let pte = read_pte(virt);
+    if device_pages::written(virt, pte) {
+        unlock_page_table_mutation(saved);
+        flush_after_cow(may_enable_irqs);
+        return true;
+    }
     let settling = PAGE_PRESENT | PAGE_USER | PTE_COW | PTE_COW_SETTLING;
     let result = if !defer && pte & (settling | PAGE_WRITABLE) == settling {
         Some(0)
@@ -2366,7 +2371,7 @@ pub(crate) const PTE_SHARED_READONLY: u64 = 1 << 54;
 pub(crate) fn user_page_writable(addr: u64) -> bool {
     let pte = read_pte(VirtAddr::new(addr));
     pte & (PAGE_PRESENT | PAGE_USER) == PAGE_PRESENT | PAGE_USER
-        && (pte & PAGE_WRITABLE != 0 || pte & (PTE_COW | PTE_COW_READONLY) == PTE_COW)
+        && (pte & (PAGE_WRITABLE | device_pages::PTE_MOVING) != 0 || pte & (PTE_COW | PTE_COW_READONLY) == PTE_COW)
 }
 
 /// Whether an access succeeds right now without any page fault.

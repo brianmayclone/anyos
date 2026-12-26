@@ -39,9 +39,9 @@ const FENCE: u64 = 11;
 const COMMANDS: u64 = 12;
 /// Memory that the program already had becomes memory of a Vulkan object,
 /// without a copy: a is an address in what MEMORY gave, b the program's own
-/// memory, c the size. The pages of both change places, so the program brings
-/// the contents over before. The same call undoes it, which has to come before
-/// FREE. Only on a virtual card, instance is zero. The lowest bit of c allows
+/// memory, c the size. The pages of both change places, and the contents move
+/// along, also what other threads write meanwhile. The same call undoes it,
+/// which has to come before FREE. Only on a virtual card, instance is zero. The lowest bit of c allows
 /// memory of a file that only this program has mapped. The file keeps its old
 /// contents meanwhile. Pages of a card are not inherited, so a child does not
 /// have memory that is exchanged at a fork. mprotect does not change it, and
@@ -178,7 +178,7 @@ fn free(instance: u32, at: u64, resource: u64) -> u64 {
 
 fn exchange(at: u64, memory: u64, bytes: u64, of_file: bool) -> bool {
     let Some((phys, size)) = gpu::with_renderer(|g| g.venus_place(at)).flatten() else { return false };
-    // Brings pages in that were never used. Pages still shared with a parent are refused, see `exchange_window`.
+    // Brings pages in that were never used.
     bytes <= size
         && helpers::is_user_range_writable(at, bytes)
         && helpers::is_user_range_writable(memory, bytes)
