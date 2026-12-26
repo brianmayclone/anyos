@@ -740,7 +740,8 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         }
         // Query-only token membership. No caller-supplied identity.
         0x02ab if a1 == 0 && a2 as u32 == 0x80000101 => {
-            return security::authenticated(super::handlers::sys_getuid() as u16) as u64;
+            let uid = super::handlers::sys_getuid() as u16;
+            return (security::authenticated(uid) || crate::task::users::windows_setup::installer(uid)) as u64;
         }
         // The interactive session for the WTS functions: its number, the
         // user's primary identity, then name, NUL and directory domain.

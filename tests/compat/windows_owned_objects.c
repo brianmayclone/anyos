@@ -54,6 +54,20 @@ static void objects(const void *sd) {
     CloseHandle(m), CloseHandle(again), CloseHandle(e), CloseHandle(s), CloseHandle(f);
 }
 
+// Administrators are authenticated users, whoever uses the desktop. An
+// installer opens its own event again through such a list.
+static void authenticated(void) {
+    static const u32 users[] = {28 << 16 | 2, 1, 20 << 16, 0x10000000, 0x00000101, 5u << 24, 11};
+    u32 sd[10];
+    CHECK(InitializeSecurityDescriptor(sd, 1) && SetSecurityDescriptorDacl(sd, 1, users, 0));
+    Attributes sa = {sizeof sa, sd, 0};
+    void *e = CreateEventExW(&sa, L"Global\\anyUsersEvent", 1, 0x1f0003);
+    CHECK(e && !GetLastError());
+    void *again = CreateEventExW(&sa, L"Global\\anyUsersEvent", 1, 0x1f0003);
+    CHECK(again && GetLastError() == 183);
+    CloseHandle(again), CloseHandle(e);
+}
+
 static void registry(void) {
     void *user = (void *)(__INTPTR_TYPE__)(int)0x80000001, *key;
     static const u16 path[] = L"Software\\anyShlwapi\\Values", text[] = L"%SystemDrive%\\x";
@@ -87,6 +101,7 @@ void __stdcall start(void) {
     objects(sd);
     CHECK(MakeSelfRelativeSD(sd, relative, &size));
     objects(relative);
+    authenticated();
     // Nobody can give an object to somebody else.
     CHECK(SetSecurityDescriptorOwner(sd, system, 0));
     Attributes sa = {sizeof sa, sd, 0};

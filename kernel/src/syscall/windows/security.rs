@@ -251,7 +251,9 @@ impl Trustee {
     fn identity(&self, uid: u16, gid: u16, owner: Option<u32>, logged_in: bool) -> Option<u32> {
         let (applies, identity) = match self {
             Self::Everyone => (true, EVERYONE),
-            Self::Authenticated => (logged_in, AUTHENTICATED),
+            // As on Windows, those who manage the machine always belong to it,
+            // whoever uses the desktop.
+            Self::Authenticated => (logged_in || installer(uid), AUTHENTICATED),
             Self::OwnerRights => (owner.is_some(), owner.unwrap_or(0)),
             Self::Administrators => (installer(uid), ADMINISTRATORS),
             Self::User(id) => (*id == u32::from(uid), USER),
