@@ -280,8 +280,16 @@ void main() {
     vSurface = place;
     float wave = uPhase * 628.31853;
     vWave = vec3(place.x * 2.2 + place.z * 1.4 + wave, place.z * 3.3 - place.x * 1.2 - wave * 1.4, place.x * 5.6 + place.z * 4.8 + wave * 2.1);
+    // Long waves push the short ones about, or they would form a grid. The
+    // factors keep whole turns, so nothing jumps when the time begins anew.
+    float bend = 2.1 * sin(vWave.x * 0.11 - vWave.y * 0.05);
+    vec2 push = vec2(sin(vWave.y * 0.3 + vWave.x * 0.15), sin(vWave.x * 0.25 - vWave.y * 0.15)) * 2.4;
+    // Gusts leave calm places. Far away many waves share a point, and what
+    // they mirror gets calm as well.
+    float calm = (0.72 + 0.28 * sin(vWave.x * 0.05 + vWave.y * 0.1)) * clamp(1.25 - gl_Position.w * 0.016, 0.3, 1.0);
+    vWave += vec3(push.x + bend, push.y - bend * 1.3, 0.0);
     // Wind makes the small waves steep, too.
-    vTilt = vec3(-tilt.x, -tilt.y, 1.0 + 2.4 * uSwell.w);
+    vTilt = vec3(-tilt.x, -tilt.y, (1.0 + 2.4 * uSwell.w) * calm);
     // Its thin edge is clear.
     vDepth = aLight - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
     vDist = gl_Position.w;
