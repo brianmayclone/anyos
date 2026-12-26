@@ -1,5 +1,6 @@
 // Views. A view is a control of libanyui in the window of the desktop. What a
 // program draws by itself goes to a canvas behind the subviews.
+#import "pulse.h"
 #import "keybindings.h"
 #import "view.h"
 
@@ -151,13 +152,13 @@ static uint32_t *sheet(size_t n) { uint32_t *p = spare; if (!p || spare_size < n
 static void sheet_done(uint32_t *p, size_t n) { free(spare); spare = p; spare_size = n; }
 - (void)_draw {
   if (!_dirty || !_canvas || [self isHiddenOrHasHiddenAncestor]) return; if (_drawable || [self isKindOfClass:[NSOpenGLView class]]) { _dirty = NO; [self _drawGL]; return; } BOOL fills = [self _fillsLayer]; if (fills && [self wantsUpdateLayer] && [_layer needsDisplay] && ![self respondsToSelector:@selector(displayLayer:)]) [self updateLayer]; [_layer _prepare]; _dirty = NO; BOOL draws = !fills && [self _draws], layered = _layer && ![_layer _empty]; if (!draws && !layered) return; CGFloat k = display.scale / 100.; int w = (int)ceil(_frame.size.width * k), h = (int)ceil(_frame.size.height * k); if (w < 1 || h < 1 || !surface_resize(&_surface, _canvas, w, h)) return;
-  if (layered && !draws && !_customBounds && [_layer _copyTo:_surface.pixels width:(size_t)w height:(size_t)h down:[self isFlipped]]) { display_words(MESSAGE_FRAME, _canvas, 4, 0, 0, w, h); return; }
+  if (layered && !draws && !_customBounds && [_layer _copyTo:_surface.pixels width:(size_t)w height:(size_t)h down:[self isFlipped]]) { pulse_frame(); display_words(MESSAGE_FRAME, _canvas, 4, 0, 0, w, h); return; }
   size_t size = (size_t)w * (size_t)h * 4; uint32_t *pixels = sheet(size); if (!pixels) return; CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(pixels, (size_t)w, (size_t)h, 8, (size_t)w * 4, s, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); CGColorSpaceRelease(s); if (!c) { free(pixels); return; }
   if ([self isFlipped]) { CGContextTranslateCTM(c, 0, h); CGContextScaleCTM(c, 1, -1); } else CGContextTranslateCTM(c, 0, h - _frame.size.height * k); CGContextScaleCTM(c, k * (_bounds.size.width > 0 ? _frame.size.width / _bounds.size.width : 1), k * (_bounds.size.height > 0 ? _frame.size.height / _bounds.size.height : 1)); CGContextTranslateCTM(c, -_bounds.origin.x, -_bounds.origin.y);
   if (layered) [_layer _drawBack:c]; if (draws)
   @autoreleasepool { [NSGraphicsContext saveGraphicsState]; [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:[self isFlipped]]]; @try { [self drawRect:_bounds]; } @finally { [NSGraphicsContext restoreGraphicsState]; } } if (layered) [_layer _drawFront:c down:[self isFlipped]]; CGContextRelease(c);
   // Drawing may have changed the view itself.
-  if (_canvas && _surface.pixels && _surface.width == w && _surface.height == h) { memcpy(_surface.pixels, pixels, size); display_words(MESSAGE_FRAME, _canvas, 4, 0, 0, w, h); } sheet_done(pixels, size);
+  if (_canvas && _surface.pixels && _surface.width == w && _surface.height == h) { memcpy(_surface.pixels, pixels, size); pulse_frame(); display_words(MESSAGE_FRAME, _canvas, 4, 0, 0, w, h); } sheet_done(pixels, size);
 }
 
 // ---- The control on the desktop

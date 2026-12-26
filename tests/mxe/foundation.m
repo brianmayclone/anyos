@@ -106,6 +106,19 @@ static void objects(void) {
   SAME([NSNull null], (__bridge id)kCFNull); CHECK([t respondsToSelector:s]);
 }
 
+// A picture is drawn when a source on the main queue says so. That has to go on
+// after a message that waited in a loop of its own.
+static void beats(void) {
+  __block int seen = 0; dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, dispatch_get_main_queue()); dispatch_source_set_event_handler(s, ^{ seen++; }); dispatch_resume(s);
+  __block _Atomic int stop = 0; dispatch_semaphore_t end = dispatch_semaphore_create(0); dispatch_async(dispatch_get_global_queue(0, 0), ^{ while (!stop) { dispatch_source_merge_data(s, 1); usleep(2000); } dispatch_semaphore_signal(end); });
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false); CHECK(seen > 5);
+  void (^message)(void) = ^{ CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false); };
+  int before = seen; dispatch_async(dispatch_get_main_queue(), message); CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.3, false); CHECK(seen > before + 5);
+  before = seen; CFRunLoopTimerRef t = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent(), 0, 0, 0, ^(CFRunLoopTimerRef x) { message(); }); CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes); CFRelease(t); CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.3, false); CHECK(seen > before + 5);
+  before = seen; dispatch_source_t outer = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, dispatch_get_main_queue()); dispatch_source_set_event_handler(outer, ^{ extern void _dispatch_main_queue_callback_4CF(void *); message(); _dispatch_main_queue_callback_4CF(NULL); }); dispatch_resume(outer); dispatch_source_merge_data(outer, 1); CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.4, false); CHECK(seen > before + 5); dispatch_source_cancel(outer);
+  stop = 1; dispatch_semaphore_wait(end, DISPATCH_TIME_FOREVER); dispatch_source_cancel(s); CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+}
+
 static void run_loop(void) {
   CFRunLoopRef loop = CFRunLoopGetCurrent(); __block int fired = 0;
   // What a timer leaves to the pool is gone when the next one fires.
@@ -394,7 +407,7 @@ static int echo(char **v) { char b[64] = "", c[1024] = ""; long n = 0, r; while 
 int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "echo")) return echo(argv);
   setvbuf(stdout, NULL, _IONBF, 0);
-  @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
+  @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); beats(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
   { uint32_t old[1][2] = {{1, 0x000a0e00}}, far[1][2] = {{1, 0x00630000}}, two[2][2] = {{2, 0x00630000}, {1, 0x000b0000}}; CHECK(_availability_version_check(1, old) && !_availability_version_check(1, far) && _availability_version_check(2, two));
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"]; NSString *v = d[@"ProductVersion"]; CHECK([v integerValue] == NSProcessInfo.processInfo.operatingSystemVersion.majorVersion && [v integerValue] >= 11); }
   { NSUUID *u = [NSUUID UUID], *v = [[NSUUID alloc] initWithUUIDString:u.UUIDString]; CHECK([u isEqual:v] && u.hash == v.hash && ![u isEqual:[NSUUID UUID]]); CHECK(![[NSUUID alloc] initWithUUIDString:@"nonsense"]); }

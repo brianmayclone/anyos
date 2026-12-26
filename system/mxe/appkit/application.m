@@ -1,4 +1,5 @@
 // The application: its loop, events, menus and the clipboard.
+#import "pulse.h"
 #import "view.h"
 #import "pasteboard.h"
 #import "drag.h"
@@ -100,8 +101,11 @@ void _MXESetActivationPolicy(NSApplicationActivationPolicy p) {
   else first_policy = p;
 }
 + (NSApplication *)sharedApplication {
-  if (NSApp) return NSApp; NSApp = [[self alloc] init]; NSApp->_policy = first_policy; queue = [[NSMutableArray alloc] init]; if (display_open(received)) { CFSocketRef s = CFSocketCreateWithNative(NULL, display_descriptor(), kCFSocketReadCallBack, readable, NULL); CFSocketSetSocketFlags(s, kCFSocketAutomaticallyReenableReadCallBack); CFRunLoopSourceRef r = CFSocketCreateRunLoopSource(NULL, s, 0); for (NSString *m in [NSArray arrayWithObjects:(id)kCFRunLoopCommonModes, NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode, nil]) CFRunLoopAddSource(CFRunLoopGetMain(), r, (CFStringRef)m); CFRelease(r); }
-  CFRunLoopObserverRef o = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 2000000, before_waiting, NULL); CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes); CFRunLoopAddObserver(CFRunLoopGetMain(), o, (CFStringRef)NSModalPanelRunLoopMode); CFRunLoopAddObserver(CFRunLoopGetMain(), o, (CFStringRef)NSEventTrackingRunLoopMode); CFRelease(o); return NSApp;
+  if (NSApp) return NSApp; NSApp = [[self alloc] init]; NSApp->_policy = first_policy; queue = [[NSMutableArray alloc] init];
+  // What goes on at all times goes on while a message waits or the mouse is followed.
+  CFRunLoopAddCommonMode(CFRunLoopGetMain(), (CFStringRef)NSModalPanelRunLoopMode); CFRunLoopAddCommonMode(CFRunLoopGetMain(), (CFStringRef)NSEventTrackingRunLoopMode); pulse_start();
+  if (display_open(received)) { CFSocketRef s = CFSocketCreateWithNative(NULL, display_descriptor(), kCFSocketReadCallBack, readable, NULL); CFSocketSetSocketFlags(s, kCFSocketAutomaticallyReenableReadCallBack); CFRunLoopSourceRef r = CFSocketCreateRunLoopSource(NULL, s, 0); CFRunLoopAddSource(CFRunLoopGetMain(), r, kCFRunLoopCommonModes); CFRelease(r); }
+  CFRunLoopObserverRef o = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 2000000, before_waiting, NULL); CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes); CFRelease(o); return NSApp;
 }
 - (void)_lost { exit(0); } // the desktop has gone
 - (id)delegate { return _delegate; } - (void)setDelegate:(id)d { NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; NSString *names[] = {NSApplicationWillFinishLaunchingNotification, NSApplicationDidFinishLaunchingNotification, NSApplicationWillTerminateNotification, NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification}; SEL s[] = {@selector(applicationWillFinishLaunching:), @selector(applicationDidFinishLaunching:), @selector(applicationWillTerminate:), @selector(applicationDidBecomeActive:), @selector(applicationDidResignActive:)}; for (int i = 0; i < 5; i++) { if (_delegate) [c removeObserver:_delegate name:names[i] object:self]; if ([d respondsToSelector:s[i]]) [c addObserver:d selector:s[i] name:names[i] object:self]; } _delegate = d; }
@@ -143,12 +147,13 @@ static void nothing(void *i) {}
 static CFRunLoopSourceRef posted(void) { static CFRunLoopSourceRef s; static dispatch_once_t once; dispatch_once(&once, ^{ CFRunLoopSourceContext c = {.perform = nothing}; s = CFRunLoopSourceCreate(NULL, 0, &c); }); return s; }
 - (NSEvent *)nextEventMatchingMask:(NSEventMask)m untilDate:(NSDate *)d inMode:(NSRunLoopMode)mode dequeue:(BOOL)y {
   CFRunLoopSourceRef any = posted(); if (!CFRunLoopContainsSource(CFRunLoopGetMain(), any, (CFStringRef)mode)) CFRunLoopAddSource(CFRunLoopGetMain(), any, (CFStringRef)mode);
+  pulse_waits(m, d ? [d timeIntervalSinceNow] : 0, _running, modal_loop);
   if (!d) d = [NSDate distantPast]; for (BOOL over = NO;;) { for (NSUInteger i = 0; i < [queue count]; i++) { NSEvent *e = [queue objectAtIndex:i]; if ([e isKindOfClass:[Turn class]]) { [[e retain] autorelease]; [queue removeObjectAtIndex:i]; ((Turn *)e)->_run(); [[[self keyWindow] toolbar] validateVisibleItems]; if (_modal && _code != NSModalResponseContinue) return nil; i = (NSUInteger)-1; continue; } if (!(m >> e->_type & 1)) continue; [[e retain] autorelease]; if (y) { [queue removeObjectAtIndex:i]; [_current release]; _current = [e retain]; } return e; }
     if (over) return nil; NSTimeInterval left = [d timeIntervalSinceNow]; CFRunLoopRunResult r = CFRunLoopRunInMode((CFStringRef)mode, fmax(0, fmin(left, 1e9)), true); over = left <= 0; // one more look at the queue, whose events may all be of other kinds
     if (r == kCFRunLoopRunFinished && !over) return nil; if (_code != NSModalResponseContinue && _modal) return nil; }
 }
 - (void)postEvent:(NSEvent *)e atStart:(BOOL)y { [e retain]; void (^add)(void) = ^{ [queue insertObject:e atIndex:y ? 0 : [queue count]]; [e release]; CFRunLoopSourceSignal(posted()); }; if ([NSThread isMainThread]) add(); else CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, add); CFRunLoopWakeUp(CFRunLoopGetMain()); }
-- (void)sendEvent:(NSEvent *)e { e = [NSEvent _watched:e]; if (!e) return; NSWindow *w = [[[e window] retain] autorelease]; if (w) [[w->_content retain] autorelease]; if (_modal && w && w != _modal) return; if ([e type] == NSEventTypeKeyDown) { if ([w->_content performKeyEquivalent:e]) return; if ([e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagFunction) && [_menu performKeyEquivalent:e]) return; if (!takes_command(w, e)) [e _control]; } [w sendEvent:e]; }
+- (void)sendEvent:(NSEvent *)e { pulse_event(e->_type, [e window], _modal); e = [NSEvent _watched:e]; if (!e) return; NSWindow *w = [[[e window] retain] autorelease]; if (w) [[w->_content retain] autorelease]; if (_modal && w && w != _modal) return; if ([e type] == NSEventTypeKeyDown) { if ([w->_content performKeyEquivalent:e]) return; if ([e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagFunction) && [_menu performKeyEquivalent:e]) return; if (!takes_command(w, e)) [e _control]; } [w sendEvent:e]; }
 - (id)targetForAction:(SEL)a { NSWindow *w = [self keyWindow]; for (NSResponder *r = [w firstResponder]; r; r = [r nextResponder]) if ([r respondsToSelector:a]) return r; if ([w respondsToSelector:a]) return w; if ([[w delegate] respondsToSelector:a]) return [w delegate]; if ([self respondsToSelector:a]) return self; return [_delegate respondsToSelector:a] ? _delegate : nil; }
 - (id)targetForAction:(SEL)a to:(id)t from:(id)s { return t ? t : [self targetForAction:a]; }
 - (BOOL)sendAction:(SEL)a to:(id)t from:(id)s { if (!a) return NO; if (!t) t = [self targetForAction:a]; if (![t respondsToSelector:a]) return NO; [t performSelector:a withObject:s]; return YES; }

@@ -223,12 +223,13 @@ static void run_and_wait(dispatch_queue_s *q, void *context, dispatch_function_t
   run(q, item);
   ready.clear(); finish(q, ready); begin(q, ready);
 }
+static long main_done;
 static void drain_main() {
   auto &q = _dispatch_main_q; std::deque<Item> now;
   // What arrives meanwhile has to wait for the next round.
   { Guard g(q.lock); if (q.suspended || q.exclusive) return; q.exclusive = true; now.swap(*q.items); }
   while (!now.empty()) {
-    Item i = now.front(); now.pop_front(); run(&q, i);
+    Item i = now.front(); now.pop_front(); run(&q, i); main_done++;
     Guard g(q.lock); if (q.suspended) { q.items->insert(q.items->begin(), now.begin(), now.end()); break; }
   }
   Guard g(q.lock); q.exclusive = false;
@@ -273,6 +274,7 @@ unsigned _dispatch_get_main_queue_port_4CF(void) {
   return port;
 }
 void _mxe_dispatch_set_main_waker(void (*f)(void)) { main_waker = f; }
+void _mxe_dispatch_state(long out[4]) { auto &q = _dispatch_main_q; Guard g(q.lock); out[0] = (long)q.items->size(); out[1] = q.suspended; out[2] = q.exclusive; out[3] = main_done; }
 void dispatch_main(void) {
   if (!pthread_main_np()) misuse("dispatch_main outside of the main thread");
   for (;;) { { Guard g(_dispatch_main_q.lock); while (_dispatch_main_q.items->empty() || _dispatch_main_q.suspended) main_signal.wait(_dispatch_main_q.lock); } drain_main(); }
