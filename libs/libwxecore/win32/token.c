@@ -1413,6 +1413,14 @@ SetSecurityDescriptorDacl(WxeDescriptor *d, int present, WxeAcl *acl, int inferr
     d->control = (d->control & ~12u) | (present ? (inferred ? 12 : 4) : 0);
     return 1;
 }
+int WIN(SetSecurityDescriptorSacl, 16)
+SetSecurityDescriptorSacl(WxeDescriptor *d, int present, WxeAcl *acl, int inferred) {
+    if (!absolute_sd(d)) return error(1338);
+    if (present && acl && !acl_position(acl, acl->count)) return error(1336);
+    d->sacl = present ? acl : NULL;
+    d->control = (d->control & ~0x30u) | (present ? (inferred ? 0x30 : 0x10) : 0);
+    return 1;
+}
 int WIN(SetSecurityDescriptorOwner, 12)
 SetSecurityDescriptorOwner(WxeDescriptor *d, u8 *sid, int inferred) {
     if (!absolute_sd(d)) return error(1338);

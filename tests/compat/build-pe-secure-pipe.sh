@@ -7,6 +7,7 @@ printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetLastError GetHandleI
     CreateIoCompletionPort GetQueuedCompletionStatus CancelIoEx \
     LocalFree CreateNamedPipeW CreateFileW ReadFile WriteFile PeekNamedPipe >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS BuildExplicitAccessWithNameW BuildSecurityDescriptorW \
+    InitializeSecurityDescriptor SetSecurityDescriptorDacl \
     ConvertStringSecurityDescriptorToSecurityDescriptorW >"$work/advapi32.def"
 for dll in kernel32 advapi32; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"

@@ -178,6 +178,22 @@ int WIN(PathRenameExtensionW, 8) PathRenameExtensionW(u16 *path, const u16 *exte
     for (u32 i = 0; i <= m; ++i) path[end + i] = extension[i];
     return 1;
 }
+// Removes the given characters at both ends. Whether there were any.
+int WIN(StrTrimW, 8) StrTrimW(u16 *text, const u16 *characters) {
+    if (!text || !characters) return 0;
+    u32 from = 0, to = 0;
+    for (u32 i = 0, first = 1; text[i]; ++i) {
+        const u16 *c = characters;
+        while (*c && *c != text[i]) ++c;
+        if (*c) continue;
+        if (first) from = i, first = 0;
+        to = i + 1;
+    }
+    if (!from && !text[to]) return 0;
+    for (u32 i = from; i < to; ++i) text[i - from] = text[i];
+    text[to - from] = 0;
+    return 1;
+}
 WIN(StrRChrW, 12) const u16 *StrRChrW(const u16 *start, const u16 *end, u16 c) {
     const u16 *found = 0;
     for (; start && (end ? start < end : *start != 0); ++start)

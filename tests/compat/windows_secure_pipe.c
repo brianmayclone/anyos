@@ -102,6 +102,28 @@ static void client_without_instances(int administrators) {
     if (!CloseHandle(client) || !CloseHandle(server) || LocalFree((H)a.descriptor)) ExitProcess(58);
 }
 
+API int InitializeSecurityDescriptor(void *, U);
+API int SetSecurityDescriptorDacl(void *, int, void *, int);
+// A descriptor that points to its list, as programs usually build it
+static void absolute_descriptor(void) {
+    uintptr_t descriptor[5];
+    for (U allow = 0; allow < 2; ++allow) {
+        Entry entry;
+        U *relative = NULL, bytes = 0;
+        BuildExplicitAccessWithNameW(&entry, L"CURRENT_USER", 0x10000000, allow ? 1 : 3, 0);
+        if (BuildSecurityDescriptorW(NULL, NULL, 1, &entry, 0, NULL, NULL, &bytes, (void **)&relative) ||
+            !InitializeSecurityDescriptor(descriptor, 1) ||
+            !SetSecurityDescriptorDacl(descriptor, 1, (char *)relative + relative[4], 0)) ExitProcess(60);
+        Attributes a = {sizeof(a), descriptor, 0};
+        H server = CreateNamedPipeW(name, 0x80003, 6, 2, 512, 512, 0, &a);
+        if (!server || server == UINTPTR_MAX) ExitProcess(61);
+        H client = CreateFileW(name, 0xc0000000, 0, NULL, 3, 0, 0);
+        if (allow ? client == UINTPTR_MAX || !CloseHandle(client) : client != UINTPTR_MAX || GetLastError() != 5)
+            ExitProcess(62 + allow);
+        if (!CloseHandle(server) || LocalFree((H)relative)) ExitProcess(64);
+    }
+}
+
 static void byte_pipe(void) {
     Attributes attr = {sizeof(attr), NULL, 0};
     H server = CreateNamedPipeW(name, 0x40080003, 8, 1, 4096, 4096, 5000, &attr);
@@ -228,6 +250,7 @@ void mainCRTStartup(void) {
         !ReadFile(server, &received, 4, &n, NULL) || n != 4 || received != in) ExitProcess(6);
     if (!CloseHandle(client) || !CloseHandle(server)) ExitProcess(7);
     byte_pipe();
+    absolute_descriptor();
     client_without_instances(0);
     client_without_instances(1);
     ExitProcess(0);

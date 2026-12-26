@@ -392,6 +392,14 @@ int wxe_cancel_reads(uintptr_t file, uintptr_t *ov, int current_thread_only) {
     unlock_reads();
     return found || current_thread_only ? 1 : fail(1168);
 }
+// Before a handle is closed: its requests end now, not some time later when
+// their structures may be gone from the stack.
+void wxe_end_reads(uintptr_t file) {
+    if (!__atomic_load_n(&pending_count, __ATOMIC_ACQUIRE)) return;
+    u32 before = GetLastError();
+    wxe_cancel_reads(file, NULL, 0);
+    SetLastError(before);
+}
 
 #ifndef _M_IX86
 #define cancel_reads wxe_cancel_reads

@@ -321,3 +321,47 @@ TransactNamedPipe(uintptr_t h, const void *in, u32 in_bytes, void *out, u32 out_
     if (read && (!error || error == 234)) *read = (u32)result;
     return !error;
 }
+
+DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, void *, u32, u32, uintptr_t);
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+#ifndef _M_IX86
+DISPATCH_IMPORT u32 GetLastError(void);
+#endif
+// Opens a pipe of messages, sends one request, takes the reply and closes it.
+int WIN(CallNamedPipeW, 28)
+CallNamedPipeW(const u16 *name, const void *in, u32 in_bytes, void *out, u32 out_bytes, u32 *read, u32 timeout) {
+    const u32 no_wait = 1, messages = 2;
+    if (read) *read = 0;
+    uintptr_t pipe;
+    while ((pipe = CreateFileW(name, 0xc0000000u, 0, NULL, 3, 0, 0)) == UINTPTR_MAX) {
+        // Every instance has a client. Another one may be faster again.
+        if (GetLastError() != 231 || timeout == no_wait || !WaitNamedPipeW(name, timeout)) return 0;
+    }
+    int done = SetNamedPipeHandleState(pipe, &messages, NULL, NULL) &&
+               TransactNamedPipe(pipe, in, in_bytes, out, out_bytes, read, NULL);
+    u32 error = done ? 0 : GetLastError();
+    dispatch_close(pipe);
+    if (!done) SetLastError(error);
+    return done;
+}
+int WIN(CallNamedPipeA, 28)
+CallNamedPipeA(const char *name, const void *in, u32 in_bytes, void *out, u32 out_bytes, u32 *read, u32 timeout) {
+    u16 wide[260];
+    if (!name) {
+        SetLastError(87);
+        return 0;
+    }
+    return MultiByteToWideChar(0, 0, name, -1, wide, 260) &&
+           CallNamedPipeW(wide, in, in_bytes, out, out_bytes, read, timeout);
+}
+// Every client runs on this computer, so there is no name to tell.
+int WIN(GetNamedPipeClientComputerNameW, 12) GetNamedPipeClientComputerNameW(uintptr_t h, u16 *name, u32 bytes) {
+    u32 pid;
+    (void)bytes;
+    if (!name) {
+        SetLastError(87);
+        return 0;
+    }
+    if (GetNamedPipeClientProcessId(h, &pid)) SetLastError(229); // ERROR_PIPE_LOCAL
+    return 0;
+}

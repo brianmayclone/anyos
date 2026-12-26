@@ -720,9 +720,11 @@ PE32 and PE32+ programs share one implementation, and both can talk to each othe
 `PIPE_NOWAIT` is supported: `ConnectNamedPipe` then reports `ERROR_PIPE_LISTENING`
 until a client comes, which is how WiX setup programs wait for their elevated half.
 Overlapped reads and `ConnectNamedPipe` stay pending with an event, a completion port or
-neither; `GetOverlappedResult` waits for each of them and `CancelIo(Ex)` ends them. In PE32
+neither; `GetOverlappedResult` waits for each of them and `CancelIo(Ex)` or closing the handle ends them.
+`CallNamedPipeA/W` connects, exchanges one message and closes. In PE32
 programs completion ports accept named pipes, but no files yet. The
-[pipe test](../../tests/compat/windows_pipe_wait.c) covers this for both.
+[pipe test](../../tests/compat/windows_pipe_wait.c) and the
+[call test](../../tests/compat/windows_pipe_call.c) cover this for both.
 
 ### Reads
 

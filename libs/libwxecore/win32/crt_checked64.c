@@ -11,6 +11,7 @@ DISPATCH_IMPORT void GetSystemTimeAsFileTime(uint64_t *);
 float strtof(const char *, char **);
 size_t mbstowcs(u16 *, const char *, size_t);
 char *getenv(const char *);
+u16 *_wgetenv(const u16 *);
 int _access(const char *, int);
 int _waccess(const u16 *, int);
 int _wchdir(const u16 *);
@@ -61,6 +62,21 @@ EXPORT int getenv_s(size_t *need, char *out, size_t size, const char *name) {
     for (size_t i = 0; i < n; ++i) out[i] = value[i];
     return 0;
 }
+EXPORT int _wgetenv_s(size_t *need, u16 *out, size_t size, const u16 *name) {
+    if (out && size) *out = 0;
+    if (!need || !name || (!out && size)) return *_errno() = 22;
+    *need = 0;
+    const u16 *value = _wgetenv(name);
+    if (!value) return 0;
+    size_t n = 0;
+    while (value[n++]) {}
+    *need = n;
+    if (!size) return 0;
+    if (n > size) return *_errno() = 34;
+    for (size_t i = 0; i < n; ++i) out[i] = value[i];
+    return 0;
+}
+EXPORT int _set_errno(int value) { return *_errno() = value, 0; }
 EXPORT int _access_s(const char *path, int mode) {
     return !path || (mode & ~6) ? (*_errno() = 22) : _access(path, mode) ? *_errno() : 0;
 }

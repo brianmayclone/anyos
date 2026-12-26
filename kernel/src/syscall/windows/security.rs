@@ -369,7 +369,8 @@ impl Policy {
         if header[0] != 1 || header[1] != 0 {
             return Err(INVALID_DESCRIPTOR);
         }
-        if control & 0x8000 == 0 && matches!(kind, Kind::Section | Kind::Event | Kind::Mutex | Kind::Semaphore) {
+        let own = matches!(kind, Kind::Pipe | Kind::Section | Kind::Event | Kind::Mutex | Kind::Semaphore);
+        if control & 0x8000 == 0 && own {
             // Absolute SECURITY_DESCRIPTOR stores four native pointers
             // after the aligned header. Copy once before following the DACL.
             let narrow = crate::task::scheduler::current_thread_abi()
@@ -390,11 +391,16 @@ impl Policy {
             }
             let admin_owner = pointer(1) != 0 && admin_owner(trustee(pointer(1))?)?;
             if pointer(2) != 0 {
-                trustee(pointer(2))?; // The primary group grants nothing.
+                // The primary group grants nothing. Pipes report it.
+                Self::check_group(kind, trustee(pointer(2))?)?;
             }
             let acl = pointer(4);
             if acl == 0 {
-                return Ok(Self { admin_owner, ..Self::standard(MandatoryLabel::created(kind)) });
+                return Ok(Self {
+                    admin_owner,
+                    acl: (control & 4 != 0).then(Vec::new),
+                    ..Self::standard(MandatoryLabel::created(kind))
+                });
             }
             if control & 4 == 0 || acl % 4 != 0 {
                 return Err(INVALID_DESCRIPTOR);
@@ -404,16 +410,9 @@ impl Policy {
         if control & 0x8000 == 0 {
             return Err(INVALID_DESCRIPTOR);
         }
-        // Pipes report their descriptor. Its group is always the caller's own.
-        let pipe = kind == Kind::Pipe;
-        let own = pipe || matches!(kind, Kind::Section | Kind::Event | Kind::Mutex | Kind::Semaphore);
         let admin_owner = own && header[4..8] != [0; 4] && admin_owner(principal(sd, &header[4..8])?)?;
         if own && header[8..12] != [0; 4] {
-            let group = principal(sd, &header[8..12])?;
-            let gid = crate::task::scheduler::current_thread_gid();
-            if pipe && !matches!(group, Trustee::Group(id) if id == u32::from(gid)) {
-                return Err(NOT_SUPPORTED);
-            }
+            Self::check_group(kind, principal(sd, &header[8..12])?)?;
         }
         // SE_OWNER_DEFAULTED and SE_GROUP_DEFAULTED only describe the source.
         let system = if matches!(kind, Kind::Port | Kind::Section | Kind::Event | Kind::Pipe) { 0x2a10 } else { 0 };
@@ -446,6 +445,13 @@ impl Policy {
         }
         let acl = sd.checked_add(offset as u64).ok_or(INVALID_DESCRIPTOR)?;
         Ok(Self { admin_owner, ..Self::capture_acl(acl, kind, label)? })
+    }
+
+    /// Pipes report their descriptor. Its group is always the caller's own.
+    fn check_group(kind: Kind, group: Trustee) -> Result<(), u32> {
+        let gid = u32::from(crate::task::scheduler::current_thread_gid());
+        let other = kind == Kind::Pipe && !matches!(group, Trustee::Group(id) if id == gid);
+        if other { Err(NOT_SUPPORTED) } else { Ok(()) }
     }
 
     /// This policy with the access list of another one.
