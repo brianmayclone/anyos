@@ -288,7 +288,7 @@ pub fn ride(s: &mut GameState) {
         None => {
             s.player.jump = false;
             let engine = engine(s).is_some();
-            say(s, "", t(if engine { "W S: drive, A D: switches, H: whistle, X: uncouple, V: look from outside, space: get off" } else { "W A S D: steer, V: look from outside, space: get off" }));
+            say(s, "", t(crate::touch::say(if engine { "W S: drive, A D: switches, H: whistle, X: uncouple, V: look from outside, space: get off" } else { "W A S D: steer, V: look from outside, space: get off" })));
         }
     }
     s.player.seat = Some((at, course));

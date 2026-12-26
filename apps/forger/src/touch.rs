@@ -21,7 +21,7 @@ pub extern "C" fn forger_touch(on: u32) {
 }
 
 /// What hints about keys say to fingers.
-const WORDS: [(&str, &str); 16] = [
+const WORDS: [(&str, &str); 18] = [
     ("Mouse speed", "Speed of the view"),
     ("Click into the picture, then move the mouse.", "Swipe over the picture to look around."),
     ("Walk a few steps with these keys.", "Push the stick on the left. Push it far to run."),
@@ -38,11 +38,24 @@ const WORDS: [(&str, &str); 16] = [
     ("Right-click once more to hand over what you carry.", "Tap here once more to hand over what you carry."),
     ("1–9   Choose a slot     Click   Put material on slot {}", "Tap something to put it on slot {}. Swipe for more."),
     ("E   Close", ""),
+    ("W S: drive, A D: switches, H: whistle, X: uncouple, V: look from outside, space: get off", "Push the stick to drive and to set the switches. The arrow up lets you get off."),
+    ("W A S D: steer, V: look from outside, space: get off", "Push the stick to steer. The arrow up lets you get off."),
 ];
 
 pub fn say(text: &'static str) -> &'static str {
     let found = WORDS.iter().find(|(keys, _)| on() && *keys == text);
     found.map_or(text, |(_, fingers)| fingers)
+}
+
+/// Where messages begin, and how wide their lines may be if they have to be
+/// folded: beside the stick, and clear of the gauge.
+pub fn messages(wide: i32) -> (i32, i32) {
+    if !on() {
+        return (14, 0);
+    }
+    // Upright phones have smaller points, so the stick covers more of them.
+    let stick = if wide < 600 { 184 } else { 158 };
+    (stick, (wide - stick - 108).clamp(140, 420))
 }
 
 /// Rows of a list to choose from, where they were drawn last: x, y, width and

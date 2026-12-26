@@ -478,8 +478,12 @@ pub fn draw_company(s: &crate::state::GameState) {
     diary::draw(s);
     // Messages stand above a talk.
     let mut y = tale.map_or(h - 120, |top| (top - 6).max(120)) - s.talk.len() as i32 * 19;
-    for (line, _) in &s.talk {
-        shaded(c, 14, y, line);
+    let (left, room) = crate::touch::messages(w);
+    let folded = s.talk.iter().flat_map(|(line, _)| if room > 0 { crate::paint::wrap(line, 13, room) } else { alloc::vec![line.clone()] });
+    let folded: alloc::vec::Vec<_> = folded.collect();
+    y -= (folded.len() - s.talk.len()) as i32 * 19;
+    for line in &folded {
+        shaded(c, left, y, line);
         y += 19;
     }
     if let Some(line) = &s.chat {
