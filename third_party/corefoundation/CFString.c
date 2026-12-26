@@ -3092,8 +3092,22 @@ Boolean CFStringFindWithOptionsAndLocale(CFStringRef string, CFStringRef stringT
 
         if ((NULL != str1Bytes) && (NULL != str2Bytes)) {
             uint8_t str1Byte, str2Byte;
+            // MXE: ASCII only matches itself and its other case, so eight characters at a time are passed over that cannot begin the text.
+            const uint8_t firstByte = str2Bytes[0];
+            const bool skips = (delta == 1) && (toLoc > fromLoc) && (firstByte < 0x80) && !ignoreNonAlphanumeric && !(caseInsensitive && langCode);
+            const uint64_t eachByte = 0x0101010101010101ULL, highBits = eachByte << 7, firstBytes = eachByte * firstByte;
+            const uint64_t otherCase = (caseInsensitive && (((firstByte | 0x20) >= 'a') && ((firstByte | 0x20) <= 'z'))) ? eachByte * 0x20 : 0;
 
             while (1) {
+                if (skips) {
+                    uint64_t here;
+                    while (toLoc - fromLoc >= 8) {
+                        memcpy(&here, str1Bytes + fromLoc, 8);
+                        const uint64_t differs = (here | otherCase) ^ (firstBytes | otherCase);
+                        if ((here | ((differs - eachByte) & ~differs)) & highBits) break;
+                        fromLoc += 8;
+                    }
+                }
                 str1Index = fromLoc;
                 str2Index = 0;
 
