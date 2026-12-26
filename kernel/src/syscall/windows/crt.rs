@@ -164,6 +164,8 @@ pub(super) fn wxe_console_write_a(handle: u64, buffer: u64, count_bytes: u64, wr
 
 /// ReadConsoleW: read one line of UTF-8 input and convert it to UTF-16.
 pub(super) fn wxe_console_read_w(handle: u64, buffer: u64, count_chars: u64, read_ptr: u64) -> u64 {
+    // Lines have an echo again after the program has read single keys.
+    super::console::keys(false);
     let Some(fd) = map_fd_handle(handle) else {
         return 0;
     };

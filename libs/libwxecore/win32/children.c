@@ -475,8 +475,8 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     const u32 use_show = 0x1, no_feedback = 0x80, use_std = 0x100;
     const u32 unicode_environment = 0x400;
     const u32 normal = 0x20, above = 0x8000;
-    const u32 detached = 8; // DETACHED_PROCESS
-    u32 allowed = 0x08000000u | normal | above | unicode_environment | detached;
+    const u32 detached = 8, new_console = 16; // DETACHED_PROCESS, CREATE_NEW_CONSOLE
+    u32 allowed = 0x08000000u | normal | above | unicode_environment | detached | new_console;
     const StartupAttributes *attributes = NULL;
 #ifdef _WIN64
     const u32 suspended = 4;
@@ -496,7 +496,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         }
     }
 #endif
-    if ((flags & (normal | above)) == (normal | above)) {
+    if ((flags & (normal | above)) == (normal | above) || (flags & (detached | new_console)) == (detached | new_console)) {
         SetLastError(87);
         return 0;
     }
@@ -578,8 +578,10 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             attributes = &only;
         }
     }
+    // Bit 14 asks for the console, bit 15 keeps the redirected streams.
+    u32 console = flags & new_console ? startup->flags & use_std ? 0xc000 : 0x4000 : 0;
     int started = launch(app, tail, cwd, inherit || null ? streams : NULL, env, out, wide, flags, attributes, limits,
-                         startup->flags & use_show ? 512 | (startup->show & 15u) << 10 : 0);
+                         console | (startup->flags & use_show ? 512 | (startup->show & 15u) << 10 : 0));
     if (null) {
         u32 error = started ? 0 : GetLastError();
         CloseHandle(null);

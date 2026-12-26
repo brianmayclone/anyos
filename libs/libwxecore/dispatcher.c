@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Win64 user-space dispatcher. Delegate ordinary kernel handles to the
 // native anyOS paths, including the private readiness event for each port.
+#include "win32/console.h"
 #include "win32/dispatcher.h"
 #define EXPORT __declspec(dllexport)
 
@@ -39,7 +40,9 @@ static int close_any(DispatchHandle h) {
         return dispatch_close(h);
     }
 }
+void wxe_end_reads(uintptr_t file);
 EXPORT int WxeDispatchClose(DispatchHandle h) {
+    if (h >> 24 == 0x52) wxe_end_reads(h);
     int closed = close_any(h);
     if (!closed) wxe_check_handle(h);
     return closed;
@@ -50,6 +53,8 @@ EXPORT u32 WaitForSingleObject(DispatchHandle h, u32 ms) {
         return wait_child(h, ms);
     if ((h & ~DISPATCH_ID_MASK) == DISPATCH_TIMER)
         return wait_timer(h, ms);
+    if (wxe_console_input(h))
+        return wxe_wait_console(ms);
     // The kernel distinguishes invalid handles from denied access.
     u32 status = dispatch_wait(h, ms);
     if (status == UINT32_MAX) wxe_check_handle(h);

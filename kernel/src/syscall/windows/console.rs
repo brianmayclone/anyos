@@ -1,4 +1,5 @@
-//! AllocConsole: a Terminal window for a program that has none.
+//! A Terminal window for a program that has none: AllocConsole, and
+//! CREATE_NEW_CONSOLE of the program that starts another one.
 //!
 //! Terminal gets the two pipes of a new PTY. The other side becomes the
 //! standard input and output of the program. The window ends with it.
@@ -45,8 +46,49 @@ fn leader() -> u32 {
     scheduler::process_of(tid).map_or(tid, |process| process.leader)
 }
 
+/// What a new console does with the standard streams of the program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Streams {
+    Replace,
+    /// The creator passed handles. Files and pipes among them stay.
+    KeepRedirected,
+}
+
+/// Opens the window that the creator of this process asked for. Runs in the
+/// first thread, before the program. Whether there was such a request.
+pub(crate) fn at_start() -> bool {
+    let Some(pd) = current_process_pd() else { return false };
+    let request = super::WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd).and_then(|p| p.new_console.take());
+    let Some(streams) = request else { return false };
+    let error = open_with(streams);
+    if error != 0 {
+        crate::serial_println!("wxe console: no window for the new process, error {}", error);
+    }
+    true
+}
+
+/// The new terminal becomes the standard streams of a thread.
+fn attach(tid: u32, id: u32, streams: Streams) {
+    use crate::fs::fd_table::FdKind;
+    if streams == Streams::Replace {
+        return scheduler::attach_thread_pty(tid, id);
+    }
+    // Only for the first thread of a process, which is the current one.
+    for (fd, kind) in (0u32..).zip(pty::stdio(id)) {
+        let now = scheduler::current_fd_get(fd).map(|entry| entry.kind);
+        if matches!(now, None | Some(FdKind::None | FdKind::Tty | FdKind::PtySlave { .. })) {
+            scheduler::current_fd_alloc_at(fd, kind);
+        }
+    }
+    scheduler::set_thread_pty_id(tid, id);
+}
+
 /// Returns 0 or the error for GetLastError.
 pub(super) fn open() -> u64 {
+    open_with(Streams::Replace)
+}
+
+fn open_with(streams: Streams) -> u64 {
     let Some(pd) = current_process_pd() else { return GEN_FAILURE as u64 };
     let owner = leader();
     {
@@ -89,7 +131,7 @@ pub(super) fn open() -> u64 {
     // The window outlives the thread that asked for it.
     scheduler::detach_child(scheduler::current_tid(), window);
     let current = scheduler::current_tid();
-    scheduler::attach_thread_pty(owner, id);
+    attach(owner, id, streams);
     if current != owner {
         scheduler::attach_thread_pty(current, id);
     }
@@ -112,6 +154,29 @@ pub(super) fn close() -> u64 {
 
 pub(super) fn cleanup(pd: u64) -> bool {
     take(pd).map(Console::close).is_some()
+}
+
+/// GetConsoleProcessList: the process ids on the console of the caller, its
+/// own first. Returns how many there are. Only a list with room for all of
+/// them is written.
+pub(super) fn processes(out: u64, room: u32) -> u64 {
+    let own = leader();
+    let pty = scheduler::thread_pty_id(own);
+    let mut ids = alloc::vec![own];
+    if pty != 0 {
+        // Asking the scheduler takes its lock, so not under WXE_PROCESSES.
+        let others: Vec<u32> =
+            super::WXE_PROCESSES.lock().iter().filter_map(|p| p.identity).map(|(pid, _)| pid).collect();
+        ids.extend(others.into_iter().filter(|&pid| pid != own && scheduler::thread_pty_id(pid) == pty));
+    }
+    if ids.len() <= room as usize {
+        for (i, &id) in ids.iter().enumerate() {
+            if !super::write_user_u32(out.wrapping_add(i as u64 * 4), id) {
+                return 0;
+            }
+        }
+    }
+    ids.len() as u64
 }
 
 /// Input events arrive for single keys and without echo.

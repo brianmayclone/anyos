@@ -615,6 +615,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:console:set-mode" => priv_syscall_stub(0x0215),
         "win32:console:open" => priv_syscall_stub(0x0217),
         "win32:console:close" => priv_syscall_stub(0x0218),
+        "win32:console:keys" => priv_syscall_stub(0x0219),
+        "win32:console:processes" => priv_syscall_stub(0x0328),
         "win32:console:input-events" => priv_syscall_stub(0x0216),
         "win32:console:output-cp" => return_u32(65001),
         "win32:console:ctrl-handler" => return_u32(1),

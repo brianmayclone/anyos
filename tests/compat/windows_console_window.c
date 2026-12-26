@@ -26,13 +26,16 @@ API int GetConsoleScreenBufferInfo(H, Screen *);
 API int SetConsoleScreenBufferSize(H, Coord);
 API int SetConsoleWindowInfo(H, int, const Rect *);
 API int SetConsoleCursorPosition(H, Coord);
-#ifdef _M_IX86
 typedef struct { unsigned short type, pad; int down; unsigned short repeat, key, scan; char c, pad2; U control; } Input;
+API U WaitForSingleObject(H, U);
+API U WaitForMultipleObjects(U, const H *, int, U);
+API H CreateEventA(void *, int, int, const char *);
+API int SetEvent(H);
+#ifdef _M_IX86
 API int WriteConsoleOutputCharacterA(H, const char *, U, Coord, U *);
+#endif
 API int ReadConsoleInputA(H, Input *, U, U *);
 API int GetNumberOfConsoleInputEvents(H, U *);
-API U WaitForSingleObject(H, U);
-#endif
 #define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
 
 // Runs since before AllocConsole and opens the new console by its name.
@@ -76,17 +79,20 @@ void mainCRTStartup(void) {
     CHECK(11, WriteConsoleOutputCharacterA(out, "0123456789", 10, (Coord){75, 3}, &n) && n == 10);
     CHECK(12, WriteConsoleOutputCharacterA(out, "corner", 6, (Coord){76, 34}, &n) && n == 4);
     CHECK(13, SetConsoleCursorPosition(out, (Coord){0, 5}));
-    CHECK(14, GetNumberOfConsoleInputEvents(in, &n) && !n && WaitForSingleObject(in, 50) == 258);
+#endif
+    H objects[2] = {in, CreateEventA(0, 1, 0, 0)};
+    CHECK(14, WaitForSingleObject(in, 50) == 258 && WaitForMultipleObjects(2, objects, 0, 50) == 258);
+    CHECK(27, SetEvent(objects[1]) && WaitForMultipleObjects(2, objects, 0, 50) == 1);
+    CHECK(26, GetNumberOfConsoleInputEvents(in, &n) && !n);
     const char *args = GetCommandLineA();
     while (*args) ++args;
     if (args[-1] == 's') { // "keys"
         Input e;
-        CHECK(15, WaitForSingleObject(in, 20000) == 0);
+        CHECK(15, WaitForSingleObject(in, 20000) == 0 && WaitForMultipleObjects(2, objects, 0, 0) == 0);
         CHECK(16, ReadConsoleInputA(in, &e, 1, &n) && n == 1 && e.type == 1 && e.down && e.key == 'B' && e.c == 'b');
         CHECK(17, ReadConsoleInputA(in, &e, 1, &n) && n == 1 && !e.down && e.key == 'B');
         CHECK(18, ReadConsoleInputA(in, &e, 1, &n) && n == 1 && e.down && e.key == 0x26 && !e.c);
     }
-#endif
     Sleep(3000);
     CHECK(20, FreeConsole());
     CHECK(21, !FreeConsole() && GetLastError() == 87);

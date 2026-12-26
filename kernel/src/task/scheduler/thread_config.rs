@@ -956,6 +956,12 @@ pub fn set_thread_pty_id(tid: u32, pty_id: u32) {
     }
 }
 
+/// The PTY id of any thread, or 0 without a PTY.
+pub fn thread_pty_id(tid: u32) -> u32 {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.threads.iter().find(|t| t.tid == tid)).map_or(0, |t| t.pty_id)
+}
+
 /// Get the current thread's PTY id, or 0 if it has no PTY.
 pub fn current_thread_pty_id() -> u32 {
     let guard = SCHEDULER.lock();

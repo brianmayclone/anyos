@@ -6,11 +6,13 @@
 #ifdef _M_IX86
 static u32 WxeConsoleOpen(void) { return wxe_call(0x217, 0, 0, 0, 0); }
 static u32 WxeConsoleClose(void) { return wxe_call(0x218, 0, 0, 0, 0); }
+static u32 WxeConsoleProcesses(u32 *list, u32 room) { return wxe_call(0x328, U(list), room, 0, 0); }
 uintptr_t __stdcall GetModuleHandleW(const u16 *);
 #define FIRST_HANDLE(i) (i)
 #else
 DISPATCH_IMPORT u32 WxeConsoleOpen(void); // an error code
 DISPATCH_IMPORT u32 WxeConsoleClose(void);
+DISPATCH_IMPORT u32 WxeConsoleProcesses(u32 *, u32);
 DISPATCH_IMPORT uintptr_t GetModuleHandleW(const u16 *);
 #define FIRST_HANDLE(i) ((uintptr_t)(intptr_t)(-10 - (i)))
 #endif
@@ -43,8 +45,16 @@ int WIN(AllocConsole, 0) AllocConsole(void) {
 }
 int WIN(FreeConsole, 0) FreeConsole(void) {
     u32 before = __atomic_exchange_n(&state, NONE, __ATOMIC_ACQ_REL);
-    if (before == OWN) WxeConsoleClose();
+    // Also the window that came with the process. Without one nothing happens.
+    if (before != NONE) WxeConsoleClose();
     return before == NONE ? fail(87) : 1;
+}
+// Without enough room for all of them the list stays as it is.
+u32 WIN(GetConsoleProcessList, 8) GetConsoleProcessList(u32 *list, u32 room) {
+    if (!list || !room) return (u32)fail(87);
+    if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == NONE) return (u32)fail(6);
+    u32 count = WxeConsoleProcesses(list, room);
+    return count ? count : (u32)fail(998);
 }
 int WIN(AttachConsole, 4) AttachConsole(u32 process) {
     if (process != UINT32_MAX) return fail(6);

@@ -44,11 +44,6 @@ EXPORT int FindNLSString(u32 lcid, u32 flags, const u16 *s, int n, const u16 *v,
     if (!LCIDToLocaleName(lcid, name, 85, 0)) return fail_with(87) - 1;
     return FindNLSStringEx(name, flags, s, n, v, m, found, NULL, NULL, 0);
 }
-EXPORT int no_console_input(Handle h, void *out, u32 n, u32 *done) {
-    (void)h, (void)out, (void)n;
-    if (done) *done = 0;
-    return fail_with(50);
-}
 EXPORT Handle BeginUpdateResourceW(const u16 *file, int clear) {
     (void)clear;
     return (Handle)fail_with(file ? 50 : 87);
@@ -98,3 +93,6 @@ int fail_with(u32 error) {
     SetLastError(error);
     return 0;
 }
+// Only 32-bit programs have a redirection to switch off.
+EXPORT int Wow64DisableWow64FsRedirection(void **old) { return (void)old, fail_with(1); }
+EXPORT int Wow64RevertWow64FsRedirection(void *old) { return (void)old, fail_with(1); }

@@ -19,7 +19,7 @@ mod access32;
 pub(crate) mod faults;
 mod atoms;
 mod codepage;
-mod console;
+pub(crate) mod console;
 mod trace;
 mod stalls;
 mod crt;
@@ -134,6 +134,7 @@ const WXE_PRIV_CONSOLE_INPUT_EVENTS: u32 = 0x0216;
 const WXE_PRIV_CONSOLE_OPEN: u32 = 0x0217;
 const WXE_PRIV_CONSOLE_CLOSE: u32 = 0x0218;
 const WXE_PRIV_CONSOLE_KEYS: u32 = 0x0219;
+const WXE_PRIV_CONSOLE_PROCESSES: u32 = 0x0328;
 const WXE_PRIV_GET_STARTUP_INFO_W: u32 = 0x0220;
 const WXE_PRIV_GET_ENV_VAR_W: u32 = 0x0221;
 const WXE_PRIV_SET_ENV_VAR_W: u32 = 0x0222;
@@ -263,6 +264,8 @@ struct WxeProcessState {
     execution_temp: crate::task::loader::windows_temp::ExecutionTemp,
     /// wShowWindow of the STARTUPINFO, if the creator set it.
     startup_show: Option<u8>,
+    /// The first thread opens a console window before the program runs.
+    new_console: Option<console::Streams>,
     // Import indices belong to one process and reset on process creation.
     stub_counts: Vec<core::sync::atomic::AtomicU32>,
     nt_build: u32,
@@ -362,6 +365,7 @@ pub fn register_process(init: WxeProcessInit) {
     table.push(WxeProcessState {
         execution_temp,
         startup_show: None,
+        new_console: None,
         stub_counts,
         nt_build: init.nt_build,
         language: init.language,
@@ -513,10 +517,6 @@ fn trace_service(nr: u32, op: u64, size: u64) -> bool {
 }
 
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
-    let nr = regs.rax as u32;
-    let a1 = regs.r10;
-    let a2 = regs.rdx;
-    let a3 = regs.r8;
     if !crate::drivers::serial::is_verbose() {
         return serve(regs);
     }
@@ -532,6 +532,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
 }
 
 fn serve(regs: &mut SyscallRegs) -> u64 {
+    let nr = regs.rax as u32;
+    let a1 = regs.r10;
+    let a2 = regs.rdx;
+    let a3 = regs.r8;
     let a4 = regs.r9;
 
     if let Some(pd) = current_process_pd() {
@@ -545,6 +549,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         nr,
         WXE_PRIV_HEAP_ALLOC..=WXE_PRIV_HEAP_SIZE
             | WXE_PRIV_MEMCPY..=WXE_PRIV_MEMCMP
+            | small_heap::NEXT
             | handles::FLS_GET // Per-allocation CRT lookups can dominate manifest imports.
             | WXE_PRIV_UNRESOLVED_STUB
             | WXE_NT_QUERY_PERFORMANCE_COUNTER
@@ -564,7 +569,6 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             a1,
             a2,
             a3,
-            | small_heap::NEXT
             a4
         );
     }
@@ -603,6 +607,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         0x0320 => return net::open_page(a1),
+        small_heap::NEXT => return small_heap::next(a1),
         object_security::SERVICE => return object_security::command(a1, a2, a3, a4).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0
@@ -622,7 +627,6 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             let times = if a1 == expected {
                 crate::task::scheduler::windows_cpu_times(process)
                     .map(|(created, kernel, cpu)| [created, kernel, cpu, 0]).ok_or(6)
-        small_heap::NEXT => return small_heap::next(a1),
             } else if process {
                 handles::process_times(a1)
             } else {
@@ -1192,6 +1196,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_CONSOLE_OPEN => return console::open(),
         WXE_PRIV_CONSOLE_CLOSE => return console::close(),
         WXE_PRIV_CONSOLE_KEYS => return console::keys(a1 as u32 != 0),
+        WXE_PRIV_CONSOLE_PROCESSES => return console::processes(a1, a2 as u32),
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),
         WXE_PRIV_GET_ENV_VAR_W => return crt::wxe_get_env_var_w(a1, a2, a3),
         WXE_PRIV_SET_ENV_VAR_W => return crt::wxe_set_env_var_w(a1, a2),
@@ -2071,12 +2076,12 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
             if wide { flags >> 32 } else { 0 }, &mut error) {
             return base;
         }
+        crate::serial_verbose_println!("wxe loader: '{}' not loaded, error {}", name, error);
     }
     write_user_u32(last_error_address(), error);
     0
 }
 
-        crate::serial_verbose_println!("wxe loader: '{}' not loaded, error {}", name, error);
 #[cfg(target_arch = "x86_64")]
 fn assembly_native(pd: u64, dll: &str) -> Option<String> {
     let table = WXE_PROCESSES.lock();
@@ -2260,12 +2265,12 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
             }
         };
         let base = module.base;
+        crate::serial_verbose_println!("wxe loader: loaded '{}' base={:#x} size={:#x}", path, base, module.size);
         {
             let mut table = WXE_PROCESSES.lock();
             let process = table.iter_mut().find(|p| p.pd == pd)?;
             process.modules.push(WxeProcessModule {
                 explicit_refs: u32::from(pending.len() == 1),
-        crate::serial_verbose_println!("wxe loader: loaded '{}' base={:#x} size={:#x}", path, base, module.size);
                 pinned: pending.len() > 1,
                 path: module.name,
                 size: module.size,
@@ -2408,33 +2413,33 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
             if matches!(creation, CREATE_ALWAYS | OPEN_ALWAYS) {
                 write_user_u32(last_error_address(), if info == FILE_CREATED { 0 } else { 183 });
             }
+            trace::answered("open", &name, 0);
             handle
         }
         Err(status) => {
             let error = match status {
                 STATUS_OBJECT_NAME_NOT_FOUND => 2,
-            trace::answered("open", &name, 0);
                 STATUS_OBJECT_NAME_COLLISION => 80,
                 sharing::VIOLATION => 32,
                 STATUS_INVALID_PARAMETER => 87,
                 STATUS_NO_MEMORY => 8,
                 _ => 5,
             };
+            trace::answered("open", &name, error);
             write_user_u32(last_error_address(), error);
             INVALID_HANDLE_VALUE
         }
     }
 }
-            trace::answered("open", &name, error);
 
 fn wxe_get_file_attributes(name_ptr: u64, wide: bool) -> u64 {
     files::file_attributes(name_ptr, wide).unwrap_or_else(|error| {
+        trace::answered("attributes", &read_wxe_string(name_ptr, wide).unwrap_or_default(), error);
         write_user_u32(last_error_address(), error);
         INVALID_FILE_ATTRIBUTES
     })
 }
 
-        trace::answered("attributes", &read_wxe_string(name_ptr, wide).unwrap_or_default(), error);
 fn nt_create_file(
     regs: &SyscallRegs,
     file_handle_ptr: u64,
@@ -3145,7 +3150,9 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
     // Bit 7 leaves the first thread suspended.
     // Bit 8 starts the process with the limits of a restricted token.
     // Bit 9 marks a requested window state in bits 10 to 13.
-    if mode & !0x3fff != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
+    // Bit 14 gives a console program a window of its own. Bit 15 leaves its
+    // redirected standard streams as they are.
+    if mode & !0xffff != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
         || restrict::spawn_forbidden()
     {
         return 0;
@@ -3270,7 +3277,9 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
         loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment,
             if mode & 8 != 0 { 2 } else { priority_boost(current_process_pd()).min(0) },
             (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits,
-            (mode & 512 != 0).then_some((mode >> 10 & 15) as u8))
+            (mode & 512 != 0).then_some((mode >> 10 & 15) as u8),
+            (mode & 0x4000 != 0).then_some(
+                if mode & 0x8000 != 0 { console::Streams::KeepRedirected } else { console::Streams::Replace }))
     };
     #[cfg(not(target_arch = "x86_64"))]
     let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio);
@@ -3286,6 +3295,13 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
             }
             0
         }
+    }
+}
+
+/// The process gets a console window of its own, see `console::at_start`.
+pub(crate) fn set_new_console(pd: u64, streams: console::Streams) {
+    if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
+        process.new_console = Some(streams);
     }
 }
 
