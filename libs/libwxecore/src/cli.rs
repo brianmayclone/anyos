@@ -72,6 +72,9 @@ pub fn run_cli(raw: &str) {
         install_providers(&stock);
         adopt_installations();
         log_ok!("wxe: offline runtime ready");
+        if !crate::config::register() {
+            log_warn!("wxe: cannot register the settings");
+        }
         return;
     }
     let config = WxeConfig::load();

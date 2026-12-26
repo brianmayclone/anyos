@@ -1,5 +1,5 @@
 use alloc::{string::String, vec::Vec};
-use libconf_schema::{ConfItem, default_string, manifest, migration_string, RegistryScope, ServiceSchema};
+use libconf_schema::{ConfError, ConfItem, default_string, manifest, migration_string, RegistryScope, ServiceSchema};
 
 const DEFAULT_ROOT: &str = "/System/var/wxe";
 const DEFAULT_DRIVE_C: &str = "/System/var/wxe/drive_c";
@@ -112,8 +112,22 @@ impl WxeConfig {
     }
 }
 
-/// The settings of WXE. Registering them writes to the database of the system,
-/// so this only happens if one is missing, such as at the first start.
+/// Register the settings and bring them up to the current version. Only root may
+/// do this, so each start of the system does, once the settings service answers.
+pub(crate) fn register() -> bool {
+    const TRIES: u32 = 20;
+    for _ in 0..TRIES {
+        match WXE_SCHEMA.register() {
+            Ok(_) => return true,
+            Err(ConfError::NotRunning | ConfError::Disconnected | ConfError::Timeout) => anyos_std::process::sleep(100),
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// The settings of WXE. The start of the system has registered them, see
+/// `register`. A program only tries that itself if one is missing.
 fn stored() -> Vec<ConfItem> {
     let complete = |items: &Vec<ConfItem>| WXE_DEFAULTS.iter().all(|d| WXE_SCHEMA.string_in(items, d.path).is_some());
     if let Some(items) = WXE_SCHEMA.read_all().ok().filter(complete) {
