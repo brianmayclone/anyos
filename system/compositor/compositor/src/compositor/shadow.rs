@@ -134,10 +134,50 @@ impl Shadow {
         &self.pixels[!focused as usize][start..start + self.cols as usize]
     }
 
-    /// Pixel of a stored row, mirrored and repeated to the full width.
-    #[inline(always)]
+    /// Pixels of a stored row from column `x` on. The right part mirrors the
+    /// left one, the last stored pixel repeats in between.
+    pub fn copy(&self, row: &[u32], x: i32, out: &mut [u32]) {
+        let full = self.width as i32 + 2 * self.style.spread;
+        let end = x + out.len() as i32;
+        let left = self.cols.clamp(x, end);
+        let right = (full - self.cols).clamp(left, end);
+        let (start, rest) = out.split_at_mut((left - x) as usize);
+        let (middle, mirrored) = rest.split_at_mut((right - left) as usize);
+        if !start.is_empty() {
+            start.copy_from_slice(&row[x as usize..left as usize]);
+        }
+        middle.fill(row[self.cols as usize - 1]);
+        if !mirrored.is_empty() {
+            let from = &row[(full - end) as usize..(full - right) as usize];
+            for (to, &pixel) in mirrored.iter_mut().zip(from.iter().rev()) {
+                *to = pixel;
+            }
+        }
+    }
+
+    /// One pixel of a stored row: what `copy` has to give for column `x`.
+    #[cfg(test)]
     pub fn at(&self, row: &[u32], x: i32) -> u32 {
         let full = self.width as i32 + 2 * self.style.spread;
         row[x.min(full - 1 - x).min(self.cols - 1) as usize]
+    }
+}
+
+#[test]
+fn copied_rows_mirror_the_left_part() {
+    for (width, height) in [(1, 1), (7, 9), (60, 40), (61, 41), (900, 700)] {
+        for spread in [3, 24, 40] {
+            let style = Style { spread, offset: 6, radius: 10, line: 1, light: false };
+            let shadow = Shadow::new(width, height, style);
+            let full = width as i32 + 2 * spread;
+            for y in 0..height as i32 + 2 * spread {
+                let row = shadow.row(y, y % 2 == 0);
+                for (x, len) in [(0, full), (1, full - 1), (full / 2, full - full / 2), (full / 3, 2), (full - 1, 1), (2, 0)] {
+                    let mut out = alloc::vec![0; len as usize];
+                    shadow.copy(row, x, &mut out);
+                    assert!(out.iter().zip(x..).all(|(&p, x)| p == shadow.at(row, x)), "{width}x{height} {spread} {y} {x} {len}");
+                }
+            }
+        }
     }
 }

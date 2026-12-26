@@ -24,6 +24,7 @@ pub(super) fn draw_shadow(
     let Some(shadow) = layer.shadow_cache.as_ref() else { return };
     let opacity = layer.opacity as u32;
     let right = overlap.right();
+    let mut line = [0u32; 256];
     for y in overlap.y..overlap.bottom() {
         let from = shadow.row(y - area.y, focused);
         let base = (y - oy) as usize * stride;
@@ -37,10 +38,13 @@ pub(super) fn draw_shadow(
             if x0 >= x1 { continue; }
             let start = base + (x0 - ox) as usize;
             let Some(row) = target.get_mut(start..start + (x1 - x0) as usize) else { return };
-            for (x, dst) in (x0..x1).zip(row) {
-                let mut pixel = shadow.at(from, x - area.x);
-                if opacity < 255 { pixel = fade(pixel, opacity); }
-                *dst = alpha_blend(pixel, *dst);
+            for (part, x) in row.chunks_mut(line.len()).zip((x0 - area.x..).step_by(line.len())) {
+                let line = &mut line[..part.len()];
+                shadow.copy(from, x, line);
+                if opacity < 255 {
+                    line.iter_mut().for_each(|pixel| *pixel = fade(*pixel, opacity));
+                }
+                blend_row(line, part);
             }
         }
     }

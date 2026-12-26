@@ -223,7 +223,9 @@ impl Scene {
         image.try_reserve_exact(b.width as usize * b.height as usize).ok()?;
         for y in 0..b.height as i32 {
             let row = cache.row(y, focused);
-            image.extend((0..b.width as i32).map(|x| cache.at(row, x)));
+            let from = image.len();
+            image.resize(from + b.width as usize, 0);
+            cache.copy(row, 0, &mut image[from..]);
         }
         // The CPU shadow routine omits the window interior, including
         // translucent pixels. Clip at the actual window, not the offset mask.
