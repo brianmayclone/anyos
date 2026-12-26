@@ -87,9 +87,9 @@ MAIN = [
   ("Beton", "Kalkofen, Tongrube, Mischplatz am Fluss", build(brick=600, stone=500) + bring(iron=30) + dig(1200), 1.0),
   ("ENTSCHEIDUNG 7", "Eigener Reaktor, alten Standort sichern oder ganz ohne Kernkraft",
    min(build(concrete=1250, cable=120) + bring(core=1, turbine=4, pitch=16, gold=14, iron=60),
-       build(concrete=1600) + dig(1500) + bring(gold=40, iron=120, coal=600)), 3.0),
+       build(concrete=1100) + bring(iron=40, gold=4) + walk(6)), 3.0),
   ("Zehn Dörfer", "Netz nach Norden, fünf weitere Anschlüsse", line(6.1 + 2 * HOP) + bring(station=5) + ride(40), 1.0),
-  ("Das Leck", "Der alte Kern verseucht den Fluss: Graben, Beton, Leitung für Trinkwasser", dig(2600) + build(concrete=900, stone=900) + ride(12), 1.5)]),
+  ("Das Leck", "Acht Stellen mit dem Zähler finden, ausgraben, mit Beton füllen, Leitung für Trinkwasser", dig(700) + build(concrete=144) + bring(iron=120) + walk(6) + ride(12), 2.5)]),
  ("7", "Hochwasser", [
   ("Der lange Regen", "Dämme für drei Dörfer, Sandsäcke, Vorräte in die Höhe", build(stone=2600, plank=600) + ride(20) + bring(food=60), 1.5),
   ("ENTSCHEIDUNG 8", "Die Nacht am Damm: das Werk halten oder die untere Stadt", build(stone=500) + ride(10), 1.5),

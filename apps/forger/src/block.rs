@@ -199,6 +199,8 @@ pub const STAKE: Id = LAYER + 5;
 pub const SUIT: Id = LAYER + 6;
 /// A diary on a crate. It stays where it is.
 pub const JOURNAL: Id = LAYER + 7;
+/// Glowing slag of a molten core. It falls to dust when it is dug.
+pub const SLAG: Id = LAYER + 8;
 const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
 const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
@@ -238,7 +240,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = JOURNAL as usize + 1;
+pub const KINDS: usize = SLAG as usize + 1;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -331,6 +333,7 @@ pub fn name(id: Id) -> &'static str {
         STAKE => return "Survey stake",
         SUIT => return "Protective suit",
         JOURNAL => return "Diary",
+        SLAG => return "Radioactive slag",
         _ => {}
     }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
@@ -427,7 +430,7 @@ pub fn is_barrier(id: Id) -> bool {
 /// Whether something is left of a cell that is broken. Things of several
 /// cells count once.
 pub fn yields(id: Id) -> bool {
-    !matches!(id, CHEST..CHESTS_END | MELT | JOURNAL | SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
+    !matches!(id, CHEST..CHESTS_END | MELT | JOURNAL | SLAG | SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
 }
 
 /// Things with a shape of their own that stand in a room.
@@ -731,6 +734,7 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         STAKE => (0.85, 0.30, 0.22),
         SUIT => (0.86, 0.70, 0.24),
         JOURNAL => (0.52, 0.38, 0.24),
+        SLAG => (0.80, 0.34, 0.12),
         HOPPER | GENERATOR | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),
         CORE | PUMP..=STATION | COUNTER | FUEL_ROD | HEART..=DROPS => (0.46, 0.50, 0.54),
         PITCH => (0.34, 0.52, 0.36),

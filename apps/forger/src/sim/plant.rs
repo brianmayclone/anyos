@@ -28,6 +28,9 @@ const FAR: usize = 18;
 /// What a hull of anything but concrete is worth.
 const ROCK: f32 = 0.7;
 
+/// Radiation of slag in the ground.
+const LEAKS: f32 = 0.3;
+
 /// One core with what belongs to it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Unit {
@@ -62,6 +65,8 @@ pub struct Reactors {
     pub units: BTreeMap<Cell, Unit>,
     /// What the turbines get.
     pub given: Given,
+    /// Pockets of slag in the ground that still leak.
+    pub slag: Vec<Cell>,
     wait: f32,
 }
 
@@ -97,7 +102,11 @@ impl Reactors {
         self.units.iter().map(|(c, u)| {
             let far = length(sub(pos, super::middle(*c))) / 4.0;
             if far > 15.0 { 0.0 } else { u.out.rays / (1.0 + far * far) }
-        }).sum()
+        }).sum::<f32>()
+            + self.slag.iter().map(|c| {
+                let far = length(sub(pos, super::middle(*c))) / 5.0;
+                if far > 8.0 { 0.0 } else { LEAKS / (1.0 + far * far) }
+            }).sum::<f32>()
     }
 
     pub fn step(&mut self, world: &mut World, dt: f32) -> Vec<Sign> {

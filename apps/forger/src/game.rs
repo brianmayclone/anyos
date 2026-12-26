@@ -49,7 +49,7 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
     s.fps_display = s.fps_frame_count * 1000 / elapsed;
     if s.fps_log {
         anyos_std::println!(
-            "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{} land={:?} moving={}",
+            "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{} land={:?} moving={} at={:?} runs={}",
             now,
             elapsed,
             s.fps_frame_count,
@@ -59,7 +59,9 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
             s.fb_w,
             s.fb_h,
             s.renderer.stock(),
-            s.renderer.movers.vertices.len() / crate::mesh::FLOATS_PER_VERTEX
+            s.renderer.movers.vertices.len() / crate::mesh::FLOATS_PER_VERTEX,
+            s.player.position(),
+            s.player.gait.fast as u32,
         );
     }
     s.renderer.phases.report(elapsed, s.fps_frame_count);
@@ -512,6 +514,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     let seen = ray_hit.as_ref().filter(|_| !s.outside).map(|hit| crate::math::length(crate::math::sub([hit.x, hit.y, hit.z].map(|v| v as f32 + 0.5), [ex, ey, ez])));
     s.renderer.focus.look(seen, now);
     let tremble = s.shake * s.shake * 0.035;
+    s.renderer.fov = crate::render::FOV * s.player.gait.view();
     s.renderer.yaw = s.player.yaw + tremble * gl::sin(now as f32 * 0.071 % 6.283);
     s.renderer.pitch = s.player.pitch + tremble * gl::sin(now as f32 * 0.093 % 6.283);
     s.renderer

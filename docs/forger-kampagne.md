@@ -1,7 +1,7 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
-Stand: Kapitel 1 bis 5 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
-Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 6 bis 8, die Geschichte für Gäste im
+Stand: Kapitel 1 bis 6 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
+Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 7 und 8, die Geschichte für Gäste im
 Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
@@ -57,11 +57,11 @@ Nach jedem Ende geht das Spiel weiter.
 ## Spielzeit, ehrlich gerechnet
 
 ```
-Hauptgeschichte 117 h gerechnet + 62 h geschätzt = 178 h
+Hauptgeschichte 115 h gerechnet + 63 h geschätzt = 178 h
 Nebenaufgaben   29 h gerechnet + 46 h geschätzt = 75 h
-Zusammen        145 h gerechnet + 108 h geschätzt = 253 h
+Zusammen        144 h gerechnet + 109 h geschätzt = 252 h
 Davon Bahnfahrt 743 km = 21 h
-Vorsichtig, Schätzungen halbiert: 199 h, nur Hauptgeschichte 147 h
+Vorsichtig, Schätzungen halbiert: 198 h, nur Hauptgeschichte 146 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -172,7 +172,7 @@ Vier Tagebücher liegen am Tor, im Schlafhaus, im Büro und im Raum neben der Ha
 **Entscheidung 6** führt zu drei verschiedenen Aufgaben: die Seiten in vier Dörfern vorlesen, dem
 Norden ohne Erklärung Holz und Brot bringen, oder Runa mit Zement und Glas beginnen lassen.
 
-### Kapitel 6: Der glühende Stein (22 h)
+### Kapitel 6: Der glühende Stein (21 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
@@ -180,7 +180,20 @@ Norden ohne Erklärung Holz und Brot bringen, oder Runa mit Zement und Glas begi
 | Beton | Kalkofen, Tongrube, Mischplatz am Fluss | 1.0 h | 1.0 h |
 | Entscheidung 7 | Eigener Reaktor, alten Standort sichern oder ganz ohne Kernkraft | 3.2 h | 3.0 h |
 | Zehn Dörfer | Netz nach Norden, fünf weitere Anschlüsse | 4.0 h | 1.0 h |
-| Das Leck | Der alte Kern verseucht den Fluss: Graben, Beton, Leitung für Trinkwasser | 3.0 h | 1.5 h |
+| Das Leck | Acht Stellen mit dem Zähler finden, ausgraben, mit Beton füllen, Leitung für Trinkwasser | 1.7 h | 2.5 h |
+
+**Entscheidung 7** führt zu drei verschiedenen Aufgaben:
+
+- **Das zweite Feuer:** Thema „Die Kette“ erforschen, dann 600 kW aus einem eigenen Reaktor, ohne
+  Alarm und mit mindestens 90 % geschlossener Hülle.
+- **Der steinerne Sarg:** Der alte Kern gilt als eingeschlossen, wenn auf 95 % der Wege nach oben
+  und zur Seite zusammen drei Blöcke Beton liegen (`sim/shell.rs`). Danach hebt sich der Nebel.
+- **Kohle und Wasser:** acht Generatoren, zwölf Wasserräder und 400 Kohle für Mara.
+
+**Das Leck** (`land/leak.rs`): acht Taschen aus strahlender Schlacke liegen drei Felder unter der
+Erde zwischen Werk und letztem Dorf. Die Karte zeigt nur die Gegend, der Zähler findet sie auf
+rund 40 Felder. Verschlossen ist eine Tasche, wenn alle 18 Felder aus Beton sind. Die Schlacke
+kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverändert.
 
 ### Kapitel 7: Hochwasser (23 h)
 

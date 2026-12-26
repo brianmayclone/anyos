@@ -25,6 +25,7 @@ pub const COLUMNS: [&[Group]; 2] = [
             name: "Moving",
             lines: &[
                 line(&["W", "A", "S", "D"], "Walk and swim"),
+                line(&["W", "W"], "Tap twice and hold to run"),
                 line(&["Mouse"], "Look around, also with the arrow keys"),
                 line(&["Space"], "Jump, climb, swim up"),
                 line(&["C"], "Walk quietly, dive down"),

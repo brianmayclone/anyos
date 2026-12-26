@@ -1,4 +1,5 @@
 use crate::block;
+use crate::gait::{self, Gait};
 use crate::relief::{self, Tread};
 use crate::world::World;
 use libgl_client as gl;
@@ -31,6 +32,8 @@ pub struct Player {
     pub pitch: f32,
     pub selected_block: block::Id,
     pub forward: bool,
+    /// Walks or runs.
+    pub gait: Gait,
     pub backward: bool,
     pub left: bool,
     pub right: bool,
@@ -64,6 +67,7 @@ impl Player {
             pitch: 0.0,
             selected_block: block::STONE,
             forward: false,
+            gait: Gait::default(),
             backward: false,
             left: false,
             right: false,
@@ -91,6 +95,7 @@ impl Player {
             pitch: 0.0,
             selected_block: block::STONE,
             forward: false,
+            gait: Gait::default(),
             backward: false,
             left: false,
             right: false,
@@ -145,6 +150,7 @@ impl Player {
             self.look_by(look_dx, look_dy);
         }
         if self.seat.is_some() {
+            self.gait.step(false, dt);
             return;
         }
 
@@ -180,8 +186,10 @@ impl Player {
         }
 
         let flying = physics::is_flying(self.body_id);
+        let fast = self.gait.fast && self.forward && !self.backward;
+        self.gait.step(fast && (flying || !(swimming || climbing || self.descend)), dt);
         let speed = if flying {
-            FLY_SPEED
+            FLY_SPEED * if fast { gait::RUSHES } else { 1.0 }
         } else if swimming && self.fins {
             WALK_SPEED * 1.05
         } else if swimming || climbing {
@@ -189,6 +197,8 @@ impl Player {
         } else if self.descend {
             // Softly, not to be heard.
             WALK_SPEED * 0.33
+        } else if fast {
+            WALK_SPEED * gait::RUNS
         } else {
             WALK_SPEED
         };
@@ -266,6 +276,7 @@ impl Player {
     }
 
     pub fn clear_keys(&mut self) {
+        self.gait.stop();
         self.forward = false;
         self.backward = false;
         self.left = false;

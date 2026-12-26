@@ -11,6 +11,8 @@ mod signs;
 pub mod stations;
 #[path = "campaign/targets.rs"]
 pub mod targets;
+#[path = "campaign/stone.rs"]
+pub mod stone;
 #[path = "campaign/survey.rs"]
 pub mod survey;
 
@@ -82,6 +84,7 @@ pub struct Campaign {
     pub survey: survey::Survey,
     pub stations: stations::Stations,
     pub site: ruin::Site,
+    pub stone: stone::Stone,
     /// When it was last looked at.
     then: u32,
 }
@@ -116,15 +119,18 @@ struct Seen {
     line: u16,
     built: [u16; 2],
     read: u16,
+    chain: f32,
+    sealed: u16,
+    closed: u16,
 }
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
-        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read }
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed }
     }
 }
 
@@ -247,6 +253,7 @@ pub fn tick(s: &mut GameState) {
     survey::tick(s);
     stations::tick(s);
     ruin::tick(s);
+    stone::tick(s, dt);
     look(s);
 }
 
@@ -361,6 +368,11 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         line: seen.line,
         built: seen.built,
         read: seen.read,
+        known: s.sim.science.research.known,
+        chain: seen.chain,
+        sealed: seen.sealed,
+        closed: seen.closed,
+        spring: world.lines.north().and_then(|n| n.village).is_some_and(|v| s.sim.machines.pipes.flowing().any(|c| (c[0] - v.pos[0]).abs() < 64 && (c[2] - v.pos[2]).abs() < 64)),
     })
 }
 
@@ -382,6 +394,7 @@ fn look(s: &mut GameState) {
             say(s, "", &tf("You get: {}", &[&t(block::name(id))]));
         }
         night::after(s, task.number);
+        stone::after(s, task.number);
     }
     if now > chapter {
         let name = crate::story::tasks::CHAPTERS[now as usize - 1];

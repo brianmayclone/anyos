@@ -25,7 +25,7 @@ pub fn plant(s: &mut GameState) -> Demo {
     demo
 }
 
-fn stand(s: &mut GameState, [x, y, z]: [f32; 3], yaw: f32, pitch: f32) {
+pub(super) fn stand(s: &mut GameState, [x, y, z]: [f32; 3], yaw: f32, pitch: f32) {
     s.sim.world.ensure_chunks_around(x as i32, z as i32, 4);
     s.player.set_flying(true);
     s.player.move_to(x, y, z);

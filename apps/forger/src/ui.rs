@@ -6,6 +6,8 @@ use crate::paint::{Painter, ACCENT};
 use crate::icons::{self, Icons};
 use crate::inventory::{on_page, Inventory, HOTBAR_SLOTS, MATERIALS, RECIPES};
 
+#[path = "ui/crosshair.rs"]
+mod crosshair;
 #[path = "ui/breath.rs"]
 mod breath;
 #[path = "ui/chart.rs"]
@@ -64,7 +66,7 @@ pub fn draw_hud(
         if let Some(goal) = goal {
             draw_goal(canvas, canvas_w as i32, goal);
         }
-        draw_crosshair(canvas, canvas_w, canvas_h);
+        crosshair::draw(&Painter::new(canvas), canvas_w as i32 / 2, canvas_h as i32 / 2);
         draw_mining_overlay(canvas, canvas_w, canvas_h, mining_progress, target_block);
         if rescued || !captured {
             let text = if rescued {
@@ -239,16 +241,6 @@ fn fitted(name: &str, room: i32) -> (u16, alloc::string::String) {
         }
     }
     (9, text)
-}
-
-fn draw_crosshair(canvas: &libanyui_client::Canvas, canvas_w: u32, canvas_h: u32) {
-    let cx = canvas_w as i32 / 2;
-    let cy = canvas_h as i32 / 2;
-    canvas.draw_line(cx - 8, cy, cx - 2, cy, 0xE6FFFFFF);
-    canvas.draw_line(cx + 2, cy, cx + 8, cy, 0xE6FFFFFF);
-    canvas.draw_line(cx, cy - 8, cx, cy - 2, 0xE6FFFFFF);
-    canvas.draw_line(cx, cy + 2, cx, cy + 8, 0xE6FFFFFF);
-    canvas.draw_rect(cx - 1, cy - 1, 3, 3, 0xAA000000, 1);
 }
 
 const SLOT_W: i32 = 48;

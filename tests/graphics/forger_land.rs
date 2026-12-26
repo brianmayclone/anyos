@@ -507,6 +507,21 @@ fn the_plant_fits_into_every_story() {
                 }
             }
         }
+        // Slag lies hidden between the plant and the last village.
+        let pockets = land::leak::pockets(&lines, &ruin);
+        assert_eq!(pockets.len(), land::leak::POCKETS, "{seed}");
+        w.lay(&land::leak::slag(&pockets));
+        for p in &pockets {
+            assert!(p[2] > z + 40 && p[2] < north[2] - 50, "{seed}: {p:?}");
+            w.ensure_chunks_around(p[0], p[2], 1);
+            let top = w.height(p[0], p[2]);
+            assert!((2..=6).contains(&(top - p[1])), "{seed}: {} below the ground", top - p[1]);
+            let far = pockets.iter().filter(|q| *q != p).map(|q| (q[0] - p[0]).abs().max((q[2] - p[2]).abs())).min().unwrap();
+            assert!(far >= 18, "{seed}: {far} between two pockets");
+            assert!(!land::leak::closed(&|c| w.get_block(c[0], c[1], c[2]), *p));
+            land::leak::cells(*p).for_each(|[x, y, z]| w.set_block(x, y, z, block::CONCRETE));
+            assert!(land::leak::closed(&|c| w.get_block(c[0], c[1], c[2]), *p));
+        }
         for [jx, jy, jz] in ruin.journals() {
             assert_eq!(w.get_block(jx, jy, jz), block::JOURNAL);
             assert!([(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| seen.contains(&[jx + dx, jy, jz + dz])), "{seed}: no way to {jx} {jy} {jz}");

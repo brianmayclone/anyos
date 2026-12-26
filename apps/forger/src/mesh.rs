@@ -170,6 +170,9 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if world.seen(wx, wy, wz) == block::MELT {
                     torches.push([wx as f32 + 0.5, wy as f32 + 1.0, wz as f32 + 0.5]);
                 }
+                if world.seen(wx, wy, wz) == block::SLAG && !block::is_solid(world.seen(wx, wy + 1, wz)) && (wx + wz) % 2 == 0 {
+                    torches.push([wx as f32 + 0.5, wy as f32 + 1.1, wz as f32 + 0.5]);
+                }
                 if block::fuel(world.seen(wx, wy, wz)).is_some_and(|n| n > 0) {
                     torches.push([wx as f32 + 0.75, wy as f32 + 0.35, wz as f32 + 0.97]);
                 }
@@ -629,6 +632,8 @@ fn emit_quad(
         5.0
     } else if cell.block_id == block::LAMP_ON {
         2.5
+    } else if cell.block_id == block::SLAG {
+        2.0
     } else {
         FACE_LIGHT[cell.face] * if cell.roofed { 0.5 } else { 1.0 }
     };

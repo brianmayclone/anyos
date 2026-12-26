@@ -245,6 +245,16 @@ fn painted(id: block::Id, u: f32, v: f32) -> Option<Point> {
             let soft = cloud(u, v, 5, 5, 380);
             (tint([150.0, 149.0, 144.0], soft * 16.0 + noise(u, v, 100, 100, 384) * 5.0), soft * 3.0)
         }
+        block::SLAG => {
+            // Black crust that has burst while it cooled, embers below it.
+            let broad = cloud(u, v, 4, 4, 390);
+            let wide = crack(u, v, 4, 394, 0.16);
+            let line = crack(u, v, 4, 394, 0.05);
+            let hot = smooth(-0.35, 0.3, noise(u, v, 3, 3, 398));
+            let crust = tint([40.0, 36.0, 38.0], broad * 20.0 + noise(u, v, 80, 80, 399) * 6.0);
+            let ember = blend(crust, [214.0, 62.0, 14.0], wide * (0.25 + 0.75 * hot));
+            (blend(ember, [255.0, 190.0, 74.0], line * hot), broad * 4.0 - wide * 3.0)
+        }
         block::CONCRETE => {
             let broad = cloud(u, v, 3, 3, 360);
             let grain = noise(u, v, 90, 90, 364);
@@ -479,7 +489,7 @@ pub fn reduced(id: block::Id) -> Option<Vec<(Color, i16)>> {
 /// Fine grain that only shows at arm's length: strength in light and height.
 fn close(id: block::Id) -> [f32; 2] {
     match id {
-        block::STONE | block::COBBLESTONE | block::BEDROCK | block::GRAVEL | block::BRICK | block::CONCRETE => [13.0, 0.75],
+        block::STONE | block::COBBLESTONE | block::BEDROCK | block::GRAVEL | block::BRICK | block::CONCRETE | block::SLAG => [13.0, 0.75],
         block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE => [12.0, 0.6],
         block::DIRT | block::SAND | block::CLAY | block::CEMENT | block::CONCRETE_WET | GRASS_BANK => [15.0, 0.8],
         block::WOOD_PLANKS | block::WOOD_LOG | CUT_LOG => [9.0, 0.4],

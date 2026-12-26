@@ -7,6 +7,8 @@ pub mod lastrail;
 pub mod light;
 #[path = "demo/fog.rs"]
 pub mod fog;
+#[path = "demo/stone.rs"]
+pub mod stone;
 #[path = "demo/northway.rs"]
 pub mod northway;
 #[path = "demo/worth.rs"]
@@ -92,6 +94,7 @@ enum Scene {
     Light,
     Northway,
     Fog,
+    Stone,
     /// With the train along a line.
     Journey,
     Collapse,
@@ -459,6 +462,11 @@ impl Demo {
                 let new = second != self.stage;
                 self.stage = second;
                 return fog::work(s, second, new);
+            }
+            Scene::Stone => {
+                let new = second != self.stage;
+                self.stage = second;
+                return stone::work(s, second, new);
             }
             Scene::Wagon => {
                 let new = second != self.stage;

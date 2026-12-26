@@ -53,6 +53,8 @@ impl From<Who> for Taker {
 pub const MARKS: usize = 5;
 /// Parts of a station: a waiting room, a store and a shed.
 pub const PARTS: u32 = 3;
+/// Leaks of the old plant.
+pub const LEAKS: u32 = 8;
 /// How far trust goes, up and down.
 pub const TRUST: i8 = 10;
 
@@ -93,6 +95,16 @@ pub struct Facts<'a> {
     pub built: [u16; 2],
     /// Diaries that were read, a bit for each.
     pub read: u16,
+    /// Topics that were found out, a bit for each.
+    pub known: u32,
+    /// Kilowatts of a reactor close at hand that runs without an alarm.
+    pub chain: f32,
+    /// Percent of the old core that is shut in.
+    pub sealed: u16,
+    /// Leaks that are closed, a bit for each.
+    pub closed: u16,
+    /// Water runs in the last village of the north.
+    pub spring: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -258,12 +270,13 @@ impl Story {
             Need::Depth(n) => (f.depth.clamp(0.0, n as f32) as u32, n as u32),
             Need::Ride => (f.rides as u32, 1),
             Need::Homes(n) => (f.homes.min(n) as u32, n as u32),
-            Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) => (self.handed(task.number, need).min(1) as u32, 1),
-            Need::Works(_, n) | Need::Power(n) | Need::Lit(n) => {
+            Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) | Need::Spring => (self.handed(task.number, need).min(1) as u32, 1),
+            Need::Works(_, n) | Need::Power(n) | Need::Lit(n) | Need::Chain(n) => {
                 let there = match task.needs[need] {
                     _ if self.handed(task.number, need) > 0 => n,
                     Need::Works(id, _) => (f.works)(id),
                     Need::Power(_) => f.power as u16,
+                    Need::Chain(_) => f.chain as u16,
                     _ => f.lit,
                 };
                 (there.min(n) as u32, n as u32)
@@ -271,6 +284,9 @@ impl Story {
             Need::Places(n) => (f.places.min(n) as u32, n as u32),
             Need::Survey(_) => (self.handed(task.number, need).count_ones(), MARKS as u32),
             Need::Station(_) => (self.handed(task.number, need).count_ones(), PARTS),
+            Need::Leaks => (self.handed(task.number, need).count_ones(), LEAKS),
+            Need::Seal(n) => (f.sealed.min(n) as u32, n as u32),
+            Need::Known(topic) => (f.known >> topic & 1, 1),
             Need::Read => (self.handed(task.number, need).count_ones(), pages::PAGES.len() as u32),
             Need::Line(_) => (f.line.count_ones(), MARKS as u32 + 1),
             Need::Decide(c) => (self.way(c).is_some() as u32, 1),

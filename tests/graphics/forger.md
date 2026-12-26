@@ -290,7 +290,8 @@ and rails left. `--story=2` plays the second chapter from its first task on,
 new houses and before the storm, which comes sooner there. `--cast` shows the
 main persons beside each other. All of them but the last need nothing else: the scene makes a
 campaign world. `--story=plant` goes through the ruin in the
-fog, reads its diaries and answers the question after them. `--story=light --hour=22` plays the fourth: five villages have
+fog, reads its diaries and answers the question after them. `--story=stone` shuts the old
+core in, waits for the fog to lift and closes a leak. `--story=light --hour=22` plays the fourth: five villages have
 light, a mast falls out of sight, the gap is closed, and at night Levin comes to
 saw another one and is caught. Goods come from nowhere there, the people and the rules do not.
 `forger_train` covers the wagon's laying, slopes, supply and stops,

@@ -20,6 +20,7 @@ mod credits;
 mod fire;
 mod game;
 mod hearth;
+mod gait;
 mod goals;
 mod reactor;
 mod tokamak;
@@ -518,6 +519,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--story=plant") {
                 s.demo = Some(demo::fog::plant(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--story=stone") {
+                s.demo = Some(demo::stone::sixth_chapter(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--wagon") {
                 s.demo = Some(demo::lastrail::wagon(s));
             }
@@ -677,7 +681,10 @@ fn main() {
             return;
         }
         match ch {
-            c if c == b'w' as u32 || c == b'W' as u32 => s.player.forward = true,
+            c if c == b'w' as u32 || c == b'W' as u32 => {
+                s.player.gait.press(s.player.forward, anyos_std::sys::uptime_ms());
+                s.player.forward = true;
+            }
             c if c == b's' as u32 || c == b'S' as u32 => s.player.backward = true,
             c if c == b'a' as u32 || c == b'A' as u32 => s.player.left = true,
             c if c == b'd' as u32 || c == b'D' as u32 => s.player.right = true,
@@ -728,7 +735,10 @@ fn main() {
             s.fly_key_down = false;
         }
         match ch {
-            c if c == b'w' as u32 || c == b'W' as u32 => s.player.forward = false,
+            c if c == b'w' as u32 || c == b'W' as u32 => {
+                s.player.gait.release();
+                s.player.forward = false;
+            }
             c if c == b's' as u32 || c == b'S' as u32 => s.player.backward = false,
             c if c == b'a' as u32 || c == b'A' as u32 => s.player.left = false,
             c if c == b'd' as u32 || c == b'D' as u32 => s.player.right = false,

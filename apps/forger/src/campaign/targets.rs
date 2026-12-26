@@ -12,15 +12,24 @@ pub struct Target {
     pub name: &'static str,
 }
 
+/// The well of the last village in the north.
+fn village(s: &GameState) -> Option<[i32; 2]> {
+    s.sim.world.lines.north()?.village.map(|v| [v.pos[0], v.pos[2]])
+}
+
 pub fn targets(s: &GameState) -> Vec<Target> {
     let Some(c) = &s.campaign else { return Vec::new() };
     let mut all = Vec::new();
-    for n in c.story.open().flat_map(|t| t.needs) {
+    for (task, i, n) in c.story.open().flat_map(|t| t.needs.iter().enumerate().map(move |(i, n)| (t.number, i, n))) {
         match *n {
             Need::Station(which) if c.story.counted(*n).count_ones() < PARTS => {
                 all.extend(stations::middle(s, which).map(|at| Target { at, name: stations::name(which) }));
             }
             Need::Read => all.extend(c.site.ruin.map(|r| Target { at: [r.middle[0], r.middle[2]], name: "The plant" })),
+            Need::Seal(_) => all.extend(c.site.ruin.map(|r| Target { at: [r.middle[0], r.middle[2]], name: "The plant" })),
+            Need::Spring if c.story.handed(task, i) == 0 => all.extend(village(s).map(|at| Target { at, name: "The last village" })),
+            // Only the land they lie in, the counter has to find them.
+            Need::Leaks => all.extend(c.site.ruin.zip(village(s)).map(|(r, v)| Target { at: [(r.middle[0] + v[0]) / 2, (r.middle[2] + v[1]) / 2], name: "Slag in the ground" })),
             _ => {}
         }
     }

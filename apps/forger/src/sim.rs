@@ -8,6 +8,8 @@ use alloc::vec::Vec;
 mod works;
 #[path = "sim/finds.rs"]
 mod finds;
+#[path = "sim/shell.rs"]
+pub mod shell;
 #[path = "sim/plant.rs"]
 pub mod plant;
 #[path = "sim/ring.rs"]

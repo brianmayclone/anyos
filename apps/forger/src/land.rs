@@ -12,6 +12,8 @@ pub mod hoard;
 mod places;
 #[path = "land/atlas.rs"]
 pub mod atlas;
+#[path = "land/leak.rs"]
+pub mod leak;
 #[path = "land/ruin.rs"]
 pub mod ruin;
 #[path = "land/route.rs"]

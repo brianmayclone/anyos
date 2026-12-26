@@ -1,7 +1,7 @@
 //! What there is to do, chapter by chapter. Numbers are kept in saves and
 //! never change; new tasks take new ones.
 
-use super::choices::{COAL, NORTH, OWNER, POWER, RAILS, TRUTH};
+use super::choices::{COAL, CORE, NORTH, OWNER, POWER, RAILS, TRUTH};
 use super::{Facts, Taker, Who, Who::*};
 use crate::block::{self, Id};
 
@@ -47,6 +47,16 @@ pub enum Need {
     Read,
     /// Be at a stop once, with something to tell.
     Tell(i32),
+    /// A topic that has to be found out, by its number.
+    Known(u8),
+    /// A reactor that runs well, in kilowatts.
+    Chain(u16),
+    /// Percent of the old core that have to be shut in.
+    Seal(u16),
+    /// Every leak of the old plant is closed with concrete.
+    Leaks,
+    /// A fountain that runs in the last village of the north.
+    Spring,
 }
 
 impl Need {
@@ -65,6 +75,7 @@ impl Need {
             Self::Survey(way) => Some(f.staked[way as usize]),
             Self::Station(which) => Some(f.built[which as usize]),
             Self::Read => Some(f.read),
+            Self::Leaks => Some(f.closed),
             _ => None,
         }
     }
@@ -78,6 +89,8 @@ impl Need {
             Self::Power(n) => f.power >= n as f32,
             Self::Lit(n) => f.lit >= n,
             Self::Catch => f.caught,
+            Self::Spring => f.spring,
+            Self::Chain(n) => f.chain >= n as f32,
             Self::Tell(stop) => f.stop == Some(stop),
             _ => false,
         }
@@ -112,10 +125,16 @@ pub const DARK: u8 = 38;
 /// Levin is caught, and stays at the station.
 pub const WATCH: u8 = 40;
 
+/// The old core is shut in.
+pub const SEALED: u8 = 58;
+/// Topics of the desk, by their numbers in `research.rs`.
+const CONCRETE: u8 = 4;
+const FISSION: u8 = 9;
+
 /// Both ways to the north are marked.
 pub const STAKES: u8 = 44;
 
-pub const CHAPTERS: [&str; 8] = ["End of the line", "Silent tracks", "What a village is worth", "The first light", "The line to the north", "The glowing stone", "High water", "A sun in a ring"];
+pub const CHAPTERS: [&str; 8] = ["End of the line", "Silent tracks", "What a village is worth", "The first light", "The line to the north", "The stone that glows", "High water", "A sun in a ring"];
 
 const fn main(number: u8, chapter: u8, name: &'static str, hint: &'static str, after: &'static [u8], needs: &'static [Need]) -> Task {
     Task { number, chapter, side: false, name, hint, after, only: None, needs, trust: &[], gift: None, told: None }
@@ -146,7 +165,7 @@ pub fn by_number(n: u8) -> Option<&'static Task> {
 
 use Need::*;
 
-pub const TASKS: [Task; 54] = [
+pub const TASKS: [Task; 62] = [
     // Chapter 1: the end of the line.
     main(0, 1, "The last train", "The line ends here. Make a workbench and torches before it gets dark.", &[], &[Stand(block::WORKBENCH, 1), Stand(block::TORCH, 2)]).by(Mara, "You came on the last train. There will be no other: somebody has taken up the rails. Make yourself a workbench and light before night falls."),
     main(1, 1, "An engine without rails", "Jorin wants to mend the boiler. Bring him iron and coal.", &[0], &[Bring(Jorin, block::IRON_ORE, 40), Bring(Jorin, block::COAL_ORE, 60)]).earns(&[(Jorin, 1)]).by(Jorin, "She has pulled forty years. Now her boiler is torn. Iron and coal, and I bring her back to life. Not that there is anywhere to go."),
@@ -207,6 +226,14 @@ pub const TASKS: [Task; 54] = [
     main(51, 5, "Read it aloud", "Take the diaries to four villages along the line and read them out at the station.", &[50], &[Tell(1), Tell(2), Tell(3), Tell(4)]).if_way(TRUTH, 0).earns(&[(Levin, 2), (Jorin, 2)]).by(Levin, "Mara has laid her key on the table and gone home. Nobody shouted. Now the others have to hear it, and not from me. Drive to them and read it aloud, every page. Jorin wants to come along. He has read the second one, and has not said a word since."),
     main(52, 5, "Behind closed doors", "The council sends help to the north and gives no reason. Bring Levin logs and bread.", &[50], &[Bring(Levin, block::WOOD_LOG, 200), Bring(Levin, block::BREAD, 60)]).if_way(TRUTH, 1).earns(&[(Levin, 1), (Mara, 1)]).by(Levin, "Logs and bread, from the council, with kind regards. And why just now? You look at the floor. So there is something. I take it, because people are freezing. But I do not forget that you did not tell me."),
     main(53, 5, "What the river says", "Runa has measured the water below the plant. Bring her cement and glass.", &[50], &[Bring(Runa, block::CEMENT, 40), Bring(Runa, block::GLASS, 12)]).if_way(TRUTH, 2).gives(block::RAIL, 600).earns(&[(Runa, 1)]).by(Runa, "Mara sends you six hundred rails and does not say what for. We both know it. I have measured the river, and it does not keep silent. Bring me cement and glass, then I can at least begin."),
+    main(54, 6, "Far below", "Dig a mine sixty metres deep. The counter clicks faster where glowing stone hides in the rock. Bring Runa a few pieces to look at.", &[51, 52, 53], &[Depth(60), Bring(Runa, block::PITCH, 12)]).earns(&[(Runa, 1)]).by(Runa, "What burnt in the north came out of our own mountains. There is more of it, deep down. I do not want to be afraid of something I do not know. Dig sixty metres down, listen to the counter, and bring me a few pieces."),
+    main(55, 6, "What keeps it in", "Nothing holds rays back like concrete. Find out how to mix it, burn lime, and lay in a store.", &[51, 52, 53], &[Known(CONCRETE), Carry(block::CEMENT, 80), Stand(block::CONCRETE, 120)]).by(Runa, "We had no lead then, and we have none now. But two steps of good concrete do the same. Set up kilns, a pit for sand and gravel, a place to mix. Whatever you decide later, you will need a lot of it."),
+    main(56, 6, "The stone that glows", "Decide what becomes of the power in the stone.", &[54, 55], &[Decide(CORE)]).by(Runa, "Here it lies on my table, and it is warm. Twelve pieces, and in them more power than in all the coal of this valley. One can use it. One can bury it, with everything that is left up there. Or one leaves it where it was. I have been wrong once. This time you decide."),
+    main(57, 6, "The second fire", "Find out how the chain is held, and build a reactor with a closed hull. It has to give 600 kilowatts without an alarm.", &[56], &[Known(FISSION), Chain(600)]).if_way(CORE, 0).earns(&[(Runa, 3)]).by(Runa, "Then we do it right. Four pumps, not two. A hull without a gap. And rods that fall by themselves, even if nobody wants to hear the alarm. I will stand beside you when it starts, and I will not say that it holds. I will look."),
+    main(58, 6, "The stone coffin", "Shut the old core in: three blocks of concrete on every side and above. Wear your suit.", &[56], &[Seal(95)]).if_way(CORE, 1).earns(&[(Levin, 3), (Runa, 2)]).by(Levin, "You want to close it? Nobody has ever said that. They said: move away. They said: forget it. Three blocks thick, says Runa, on all sides. We will carry water for you, as far as the fence. Behind it you are alone."),
+    main(59, 6, "Coal and water", "Without the stone the power must come from somewhere: more generators, more water wheels, and coal for the winter.", &[56], &[Works(block::GENERATOR, 8), Works(block::WATER_WHEEL, 12), Bring(Mara, block::COAL_ORE, 400)]).if_way(CORE, 2).earns(&[(Mara, 2), (Jorin, 1)]).by(Mara, "Good. Let it lie. But people have got used to the light, and they will not ask where it comes from as long as it burns. Eight generators, twelve wheels, and coal in the shed before the snow. That is honest work. I will count it."),
+    main(60, 6, "The leak", "Slag from the plant lies in the ground on the way to the last village. Find eight places with the counter, dig them out and fill them with concrete. The village needs clean water from a pipe.", &[56], &[Leaks, Spring]).earns(&[(Levin, 2)]).by(Levin, "The children up here cough, and the well tastes of iron. Runa says it creeps through the ground, from the plant down to us. One sees nothing. But your box can hear it. Find the places, dig it out, pour concrete in. And until then we need water that comes from elsewhere."),
+    main(61, 6, "Ten villages", "Lead the line on, to the north too, until ten villages have light at the same time.", &[57, 58, 59], &[Lit(10)]).gives(block::GOLD, 40).earns(&[(Jorin, 1), (Levin, 1), (Mara, 1)]).by(Jorin, "Do you remember the first evening, with a single lamp? Now they stand at the platform in every village and ask me when it is their turn. Ten, I said. I just said a number. Now you will have to make it true."),
     Task { number: 16, chapter: 1, side: true, name: "The great fish", hint: "Jorin's lunch is thin. Catch him five.", after: &[0], only: None, needs: &[Bring(Jorin, block::FISH, 5)], trust: &[(Jorin, 1)], gift: None, told: Some((Jorin, "Bread again. What I would give for a fish.")) },
     Task { number: 17, chapter: 2, side: true, name: "Salt and soap", hint: "Runa visits the sick. Bring her what she needs from your laboratory.", after: &[7], only: None, needs: &[Bring(Runa, block::SOAP, 12), Bring(Runa, block::SALT, 12)], trust: &[(Runa, 2)], gift: None, told: Some((Runa, "Three houses with fever. Soap helps more than any medicine, and salt when they cannot keep anything down.")) },
 ];

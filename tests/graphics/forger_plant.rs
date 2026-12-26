@@ -290,3 +290,33 @@ fn a_suit_keeps_the_radiation_of_the_ruin_away() {
     println!("a second: {near} near, {far} at the fence, {suited} in a suit");
     assert!(near > 1.0 && far < 0.1 && suited < 0.12, "{near} {far} {suited}");
 }
+
+/// Three blocks of concrete on every way out, and nothing less.
+#[test]
+fn a_molten_core_needs_a_thick_shell() {
+    let mut s = table(0);
+    let [x, y, z] = CORE_AT;
+    s.world.lay(&[(CORE_AT, MELT)]);
+    let mut wall = |r: std::ops::RangeInclusive<i32>, id: Id| {
+        for (dx, dy, dz) in (-7..=7).flat_map(|a| (0..=7).flat_map(move |b| (-7..=7).map(move |c| (a, b, c)))) {
+            if r.contains(&(dx as i32).abs().max(dy).max((dz as i32).abs())) {
+                s.world.set_block(x + dx, y + dy, z + dz, id);
+            }
+        }
+        sim::shell::closed(&s.world, CORE_AT)
+    };
+    assert_eq!(wall(3..=3, CONCRETE), 0.0);
+    let two = wall(4..=4, CONCRETE);
+    let three = wall(5..=5, CONCRETE);
+    assert!(two < 0.6 && three >= 0.95, "{two} {three}");
+    assert!(wall(5..=5, STONE) < 0.6, "stone is not enough");
+}
+
+/// Slag in the ground can be heard with a counter, and makes ill close by.
+#[test]
+fn slag_is_heard_from_afar() {
+    let mut s = table(0);
+    s.reactors.slag = vec![[0, Y - 3, 0]];
+    let at = |d: f32| s.reactors.rays([d, Y as f32, 0.5]);
+    assert!(at(0.5) > 0.15 && at(20.0) > 0.01 && at(20.0) < at(10.0) && at(60.0) == 0.0, "{} {} {}", at(0.5), at(20.0), at(60.0));
+}

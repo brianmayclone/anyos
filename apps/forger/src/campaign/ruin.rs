@@ -61,11 +61,11 @@ pub fn tick(s: &mut GameState) {
 
 /// How thick the fog of the plant is at a place, 0 to 1.
 pub fn mist(s: &GameState, at: V3) -> f32 {
-    let Some(ruin) = s.campaign.as_ref().and_then(|c| c.site.ruin) else { return 0.0 };
+    let Some((ruin, left)) = s.campaign.as_ref().and_then(|c| Some((c.site.ruin?, c.stone.fog()))) else { return 0.0 };
     let [x, y, z] = ruin.middle.map(|v| v as f32);
     let far = length(sub(at, [x, y, z]));
     let k = ((ENDS - far) / (ENDS - THICK)).clamp(0.0, 1.0);
-    k * k * (3.0 - 2.0 * k)
+    k * k * (3.0 - 2.0 * k) * left
 }
 
 /// Open the diary in a cell.

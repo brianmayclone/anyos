@@ -148,6 +148,9 @@ struct ChunkBuffer {
     bytes: usize,
 }
 
+/// Field of view of somebody who walks.
+pub const FOV: f32 = 70.0;
+
 pub struct Renderer {
     raytrace_enabled: bool,
     pub traced: traced::Traced,
@@ -231,6 +234,8 @@ pub struct Renderer {
     pub movers: movers::Movers,
     movers_vbo: u32,
     // Camera
+    /// Upright field of view in degrees.
+    pub fov: f32,
     pub yaw: f32,
     pub pitch: f32,
     // Fog
@@ -729,6 +734,7 @@ impl Renderer {
             u_aspect,
             a_sky_pos,
             chunk_vbos: BTreeMap::new(),
+            fov: FOV,
             yaw: 0.0,
             pitch: 0.0,
             fog_distance: 32.0,
@@ -939,7 +945,7 @@ impl Renderer {
             post.begin(width, height);
         }
         gl::clear(gl::GL_DEPTH_BUFFER_BIT);
-        let fov_rad = 70.0 * gl::PI / 180.0;
+        let fov_rad = self.fov * gl::PI / 180.0;
         let tan_half_fov = gl::tan(fov_rad * 0.5);
         let cy = gl::cos(self.yaw);
         let sy = gl::sin(self.yaw);
@@ -1018,7 +1024,7 @@ impl Renderer {
         gl::use_program(self.block_program);
 
         // Build view-projection matrix for block pass
-        let mut proj = perspective(70.0, aspect, post::NEAR, post::FAR);
+        let mut proj = perspective(self.fov, aspect, post::NEAR, post::FAR);
         if let Some(post) = &self.post {
             [proj[8], proj[9]] = post.aside(width, height);
         }

@@ -56,6 +56,11 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Line(_) => (String::from(t("Marks reached by the rails")), count),
         Need::Station(which) => (String::from(t(crate::campaign::stations::name(*which))), count),
         Need::Read => (String::from(t("Diaries read")), count),
+        Need::Known(topic) => (tf("Found out: {}", &[&t(crate::research::STUDIES[*topic as usize].name)]), mark(has)),
+        Need::Chain(_) => (String::from(t("Reactor without alarm (kW)")), count),
+        Need::Seal(_) => (String::from(t("Core shut in (%)")), count),
+        Need::Leaks => (String::from(t("Leaks closed")), count),
+        Need::Spring => (String::from(t("A fountain in the last village")), mark(has)),
         Need::Tell(_) => (String::new(), mark(has)),
         Need::Storm => (String::from(t("Get through the storm")), mark(has)),
     }
