@@ -9,3 +9,5 @@ typedef struct {
 int wxe_manifest_class(const void *clsid, ManifestClass *out);
 int wxe_manifest_proxy(const void *iid, void *clsid);
 const uint16_t *wxe_manifest_typelib(const void *id, uint16_t major, uint16_t minor);
+// The type library that describes an interface.
+const uint16_t *wxe_manifest_interface_library(const void *iid);

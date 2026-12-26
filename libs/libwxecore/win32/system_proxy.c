@@ -184,7 +184,14 @@ static const void *const stub_methods[] = {s_query, s_add, s_release, s_connect,
                                            s_lend, s_return};
 
 // ---- The factory
-typedef struct { const void *vt; const SystemInterface *of; } Factory;
+typedef struct { const void *vt; const SystemInterface *of; } Factory; // `of` is NULL for type libraries
+static const SystemInterface *interface_of(const Factory *f, const void *iid) {
+#ifndef _M_IX86
+    if (!f->of) return wxe_typelib_interface(iid);
+#endif
+    (void)iid;
+    return f->of;
+}
 static u32 API f_query(Factory *f, const void *iid, void **out) {
     if (!out) return BAD_POINTER;
     *out = iid && (same(iid, iid_unknown) || same(iid, iid_factory)) ? f : NULL;
@@ -195,9 +202,11 @@ static u32 API f_proxy(Factory *f, Object *outer, const void *iid, void **buffer
     if (buffer) *buffer = NULL;
     if (out) *out = NULL;
     if (!buffer || !out || !iid) return INVALID;
+    const SystemInterface *of = interface_of(f, iid);
+    if (!of) return NO_INTERFACE;
     SystemProxy *p = wxe_rpc_alloc(sizeof *p);
     if (!p) return NO_MEMORY;
-    *p = (SystemProxy){f->of->methods, buffer_methods, 1, outer, NULL, {0}};
+    *p = (SystemProxy){of->methods, buffer_methods, 1, outer, NULL, {0}};
     __builtin_memcpy(p->iid, iid, 16);
     if (!outer) p->outer = &p->buffer;
     wxe_proxy_add(p); // the reference of *out
@@ -208,9 +217,11 @@ static u32 API f_proxy(Factory *f, Object *outer, const void *iid, void **buffer
 static u32 API f_stub(Factory *f, const void *iid, Object *server, void **out) {
     if (!out || !iid) return INVALID;
     *out = NULL;
+    const SystemInterface *of = interface_of(f, iid);
+    if (!of) return NO_INTERFACE;
     Stub *s = wxe_rpc_alloc(sizeof *s);
     if (!s) return NO_MEMORY;
-    *s = (Stub){stub_methods, f->of, 1, NULL, {0}};
+    *s = (Stub){stub_methods, of, 1, NULL, {0}};
     __builtin_memcpy(s->iid, iid, 16);
     u32 hr = server ? s_connect(s, server) : 0;
     if (hr) s_release(s);
@@ -219,7 +230,8 @@ static u32 API f_stub(Factory *f, const void *iid, Object *server, void **out) {
 }
 static const void *const factory_methods[] = {f_query, f_refs, f_refs, f_proxy, f_stub};
 static const Factory factories[] = {{factory_methods, &wxe_dispatch_interface},
-                                    {factory_methods, &wxe_service_provider_interface}};
+                                    {factory_methods, &wxe_service_provider_interface},
+                                    {factory_methods, &wxe_persist_interface}};
 enum { FACTORIES = sizeof factories / sizeof *factories };
 int wxe_system_proxy_class(const void *iid, void *class) {
     for (u32 i = 0; i < FACTORIES; ++i)
@@ -232,5 +244,10 @@ int wxe_system_proxy_class(const void *iid, void *class) {
 void *wxe_system_proxy_factory(const void *class) {
     for (u32 i = 0; i < FACTORIES; ++i)
         if (same(class, factories[i].of->class)) return (void *)&factories[i];
+#ifndef _M_IX86
+    static const uint8_t automation[16] = {0x24, 4, 2, [8] = 0xc0, [15] = 0x46}; // PSOAInterface
+    static const Factory libraries = {factory_methods, NULL};
+    if (same(class, automation)) return (void *)&libraries;
+#endif
     return NULL;
 }

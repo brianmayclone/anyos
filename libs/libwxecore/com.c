@@ -1126,6 +1126,8 @@ static int model_is(const uint16_t *value, const char *lower) {
 
 // Keep one loader reference per successful server. Returned factories and
 // their objects may outlive this call. Never hold the COM lock over DLL code.
+typedef enum { MODEL_MAIN, MODEL_APARTMENT, MODEL_FREE } ClassModel;
+static u32 inproc_elsewhere(const Guid *, const Guid *, void **, ClassModel);
 static u32 inproc_class(const Guid *id, const Guid *iid, void **out, u32 apt) {
     static uintptr_t pinned[128];
     uint16_t key[64] = L"CLSID\\", path[512], model[32];
@@ -1149,11 +1151,11 @@ static u32 inproc_class(const Guid *id, const Guid *iid, void **out, u32 apt) {
     if (err && err != 2 && err != 3) return activation_error(err);
     if (err || !model[0]) {
         int type, qualifier;
-        if (CoGetApartmentType(&type, &qualifier) || type != 3) return WRONG_THREAD;
+        if (CoGetApartmentType(&type, &qualifier) || type != 3) return inproc_elsewhere(id, iid, out, MODEL_MAIN);
     } else if (model_is(model, "apartment")) {
-        if (!apt) return WRONG_THREAD;
+        if (!apt) return inproc_elsewhere(id, iid, out, MODEL_APARTMENT);
     } else if (model_is(model, "free")) {
-        if (apt) return WRONG_THREAD;
+        if (apt) return inproc_elsewhere(id, iid, out, MODEL_FREE);
     } else if (!model_is(model, "both")) return NOT_IMPL;
 
     uintptr_t module = LoadLibraryW(path);
@@ -1178,6 +1180,7 @@ static u32 inproc_class(const Guid *id, const Guid *iid, void **out, u32 apt) {
 }
 #include "custom_marshal.h"
 #include "remote.h"
+#include "apartment_host.h"
 uint32_t API SHStrDupW(const uint16_t *, uint16_t **);
 
 // Look up the class's versioned ProgID, without activating a server,

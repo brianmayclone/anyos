@@ -3,21 +3,25 @@
 bits 64
 default rel
 extern wxe_ndr_stubless
+extern wxe_typelib_call
 section .text align=16
-; Method n of a proxy starts at wxe_ndr_thunks + 16 * (n - 3).
-global wxe_ndr_thunks
-wxe_ndr_thunks:
+; ENTRIES name, handler: method n of a proxy starts at name + 16 * (n - 3). The
+; handler gets the arguments, the method and the floating-point registers.
+%macro ENTRIES 2
+global %1
+align 16
+%1:
 %assign method 3
 %rep 509
 align 16
     mov eax, method
-    jmp stubless
+    jmp %1_common
 %assign method method+1
 %endrep
 align 16
-stubless:
+%1_common:
     sub rsp, 72
-.frame:
+%1_frame:
     mov [rsp + 80], rcx ; the home area of the caller
     mov [rsp + 88], rdx
     mov [rsp + 96], r8
@@ -29,10 +33,13 @@ stubless:
     lea rcx, [rsp + 80]
     mov edx, eax
     lea r8, [rsp + 32]
-    call wxe_ndr_stubless
+    call %2
     add rsp, 72
     ret
-.end:
+%1_end:
+%endmacro
+ENTRIES wxe_ndr_thunks, wxe_ndr_stubless       ; tables of MIDL
+ENTRIES wxe_typelib_thunks, wxe_typelib_call   ; type libraries
 ; wxe_ndr_invoke(target, words, count): at most 25 words. A value among the
 ; first four is in both registers, since only the callee knows its type.
 global wxe_ndr_invoke
@@ -64,13 +71,14 @@ wxe_ndr_invoke:
 
 section .xdata rdata align=8
 stubless_info:
-    db 1, stubless.frame - stubless, 1, 0
-    db stubless.frame - stubless, 0x82 ; UWOP_ALLOC_SMALL 72
+    db 1, wxe_ndr_thunks_frame - wxe_ndr_thunks_common, 1, 0
+    db wxe_ndr_thunks_frame - wxe_ndr_thunks_common, 0x82 ; UWOP_ALLOC_SMALL 72
     dw 0
 invoke_info:
     db 1, wxe_ndr_invoke.frame - wxe_ndr_invoke, 2, 0
     db wxe_ndr_invoke.frame - wxe_ndr_invoke, 0x01 ; UWOP_ALLOC_LARGE
     dw 200 / 8
 section .pdata rdata align=4
-    dd stubless wrt ..imagebase, stubless.end wrt ..imagebase, stubless_info wrt ..imagebase
+    dd wxe_ndr_thunks_common wrt ..imagebase, wxe_ndr_thunks_end wrt ..imagebase, stubless_info wrt ..imagebase
+    dd wxe_typelib_thunks_common wrt ..imagebase, wxe_typelib_thunks_end wrt ..imagebase, stubless_info wrt ..imagebase
     dd wxe_ndr_invoke wrt ..imagebase, wxe_ndr_invoke.end wrt ..imagebase, invoke_info wrt ..imagebase

@@ -55,7 +55,8 @@ static void pad(ProxyStream *s, u32 n) {
     uint8_t *p = wxe_stream_take(s, n);
     if (p) __builtin_memset(p, 0, n);
 }
-static void put_value(ProxyStream *s, Variant *v) {
+void wxe_dispatch_put_value(ProxyStream *s, void *variant) {
+    Variant *v = variant;
     u32 flags = 0;
     pad(s, -s->pos & 7);
     const u32 end = s->error ? 0 : VARIANT_UserSize(&flags, s->pos, v);
@@ -68,7 +69,8 @@ static void put_value(ProxyStream *s, Variant *v) {
         else s->error = BAD_TYPE;
     }
 }
-static void get_value(ProxyStream *s, Variant *v) {
+void wxe_dispatch_get_value(ProxyStream *s, void *variant) {
+    Variant *v = variant;
     u32 flags = 0;
     align(s);
     if (s->error) return;
@@ -79,14 +81,14 @@ static void get_value(ProxyStream *s, Variant *v) {
     if (at) s->pos = (u32)(at - (uintptr_t)s->data);
     else s->error = BAD_DATA;
 }
-static void put_text(ProxyStream *s, u16 *text) {
+void wxe_dispatch_put_text(ProxyStream *s, u16 *text) {
     Variant v = {.type = text ? VT_BSTR : VT_EMPTY};
     if (text) v.string = text;
-    put_value(s, &v);
+    wxe_dispatch_put_value(s, &v);
 }
-static u16 *get_text(ProxyStream *s) {
+u16 *wxe_dispatch_get_text(ProxyStream *s) {
     Variant v = {0};
-    get_value(s, &v);
+    wxe_dispatch_get_value(s, &v);
     if (v.type == VT_BSTR) return v.string;
     VariantClear(&v);
     return NULL;
@@ -211,7 +213,7 @@ u32 wxe_dispatch_invoke(void *c, const void *iid, int32_t member, const void *re
         const int ref = v->type & VT_BYREF;
         wxe_stream_put(&out, ref ? v->type : 0);
         if (ref && !load(&value, v)) out.error = BAD_TYPE;
-        else put_value(&out, ref ? &value : v);
+        else wxe_dispatch_put_value(&out, ref ? &value : v);
     }
     u32 hr = wxe_proxy_transact(c, iid, INVOKE, &out, &m, &in);
     if (hr) return hr;
@@ -220,7 +222,7 @@ u32 wxe_dispatch_invoke(void *c, const void *iid, int32_t member, const void *re
     if (bad && (hr == (u32)BAD_TYPE || hr == (u32)MISMATCH || hr == (u32)NOT_FOUND)) *bad = wrong; // of an argument
     if (result) {
         Variant v = {0};
-        get_value(&in, &v);
+        wxe_dispatch_get_value(&in, &v);
         *(Variant *)result = v; // the caller has initialized it
     }
     if (e) {
@@ -229,14 +231,14 @@ u32 wxe_dispatch_invoke(void *c, const void *iid, int32_t member, const void *re
         got.code = (u16)codes;
         got.help = wxe_stream_get(&in);
         got.error = wxe_stream_get(&in);
-        for (u32 i = 0; i < 3; ++i) got.text[i] = get_text(&in);
+        for (u32 i = 0; i < 3; ++i) got.text[i] = wxe_dispatch_get_text(&in);
         if (hr == (u32)EXCEPTION && !in.error) *e = got;
         else for (u32 i = 0; i < 3; ++i) SysFreeString(got.text[i]);
     }
     for (u32 i = 0; i < a->count && !in.error; ++i) {
         if (!(a->args[i].type & VT_BYREF)) continue;
         Variant v = {0};
-        get_value(&in, &v);
+        wxe_dispatch_get_value(&in, &v);
         if (!in.error) store(&a->args[i], &v);
     }
     wxe_proxy_end(c, &m);
@@ -318,7 +320,7 @@ static void serve_invoke(Dispatch *d, ProxyStream *in, ProxyStream *out) {
     for (u32 i = 0; i < named; ++i) ids[i] = (int32_t)wxe_stream_get(in);
     for (u32 i = 0; i < count && !in->error; ++i) {
         const u16 ref = (u16)wxe_stream_get(in);
-        get_value(in, &values[i]);
+        wxe_dispatch_get_value(in, &values[i]);
         if (in->error) break;
         if (!ref) {
             args[i] = values[i];
@@ -338,15 +340,15 @@ static void serve_invoke(Dispatch *d, ProxyStream *in, ProxyStream *out) {
         if (e.fill) e.fill(&e);
         wxe_stream_put(out, hr);
         wxe_stream_put(out, bad);
-        if (wants & HAS_RESULT) put_value(out, &result);
+        if (wants & HAS_RESULT) wxe_dispatch_put_value(out, &result);
         if (wants & HAS_EXCEPTION) {
             wxe_stream_put(out, e.code);
             wxe_stream_put(out, e.help);
             wxe_stream_put(out, e.error);
-            for (u32 i = 0; i < 3; ++i) put_text(out, e.text[i]);
+            for (u32 i = 0; i < 3; ++i) wxe_dispatch_put_text(out, e.text[i]);
         }
         for (u32 i = 0; i < count; ++i)
-            if (args[i].type & VT_BYREF) put_value(out, &values[i]);
+            if (args[i].type & VT_BYREF) wxe_dispatch_put_value(out, &values[i]);
         VariantClear(&result);
         for (u32 i = 0; i < 3; ++i) SysFreeString(e.text[i]);
     }

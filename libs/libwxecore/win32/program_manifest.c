@@ -22,7 +22,7 @@ typedef enum { ASSEMBLY, CLASS, PROXY, TYPELIB } Kind;
 typedef struct Entry {
     struct Entry *next;
     Kind kind;
-    u8 id[16], class[16];
+    u8 id[16], class[16], library[16]; // library: the type library of an interface
     u16 major, minor, model[16];
     const u16 *text; // the path of the file, or the name of the assembly
 } Entry;
@@ -107,11 +107,12 @@ static void add_class(const u8 *id, const u16 *path, XmlSlice model) {
     if (model.len) __builtin_memcpy(e.model, model.p, model.len * sizeof *e.model);
     insert(&e);
 }
-static void add_proxy(const u8 *iid, const u8 *class) {
+static void add_proxy(const u8 *iid, const u8 *class, const XmlNode *node) {
     Entry e = {.kind = PROXY};
     if (find(PROXY, iid)) return;
     __builtin_memcpy(e.id, iid, 16);
     __builtin_memcpy(e.class, class, 16);
+    guid_in(node, L"tlbid", e.library);
     insert(&e);
 }
 static void add_file(const XmlTree *tree, const XmlNode *file, const u16 *directory) {
@@ -137,7 +138,7 @@ static void add_file(const XmlTree *tree, const XmlNode *file, const u16 *direct
         } else {
             // The interface identifier names the server if nothing else does.
             if (!guid_in(node, L"proxyStubClsid32", server)) __builtin_memcpy(server, id, 16);
-            add_proxy(id, server);
+            add_proxy(id, server, node);
             XmlSlice model = attribute(node, L"threadingModel");
             add_class(server, path, model.len ? model : (XmlSlice){L"Both", 4});
         }
@@ -209,7 +210,7 @@ static void read_manifest(const XmlTree *tree, const u16 *application, const u16
         else if (element_is(node, L"dependency")) read_dependency(tree, node, application, depth);
         else if (element_is(node, L"comInterfaceExternalProxyStub") && guid_in(node, L"iid", iid) &&
                  guid_in(node, L"proxyStubClsid32", class))
-            add_proxy(iid, class);
+            add_proxy(iid, class, node);
     }
 }
 static void read_program(void) {
@@ -254,4 +255,9 @@ const u16 *wxe_manifest_typelib(const void *id, u16 major, u16 minor) {
         if (e->kind == TYPELIB && !__builtin_memcmp(e->id, id, 16) && e->major == major && e->minor >= minor)
             return e->text;
     return NULL;
+}
+const u16 *wxe_manifest_interface_library(const void *iid) {
+    ready();
+    const Entry *e = find(PROXY, iid), *library = e ? find(TYPELIB, e->library) : NULL;
+    return library ? library->text : NULL;
 }

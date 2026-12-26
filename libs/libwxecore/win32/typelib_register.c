@@ -147,11 +147,11 @@ static int declared_path(const TypeGuid *id, u16 major, u16 minor, u16 *path) {
 }
 
 // ---- Registry
-static int read_value(const u16 *key, u16 *out) {
+static int read_value(const u16 *key, const u16 *name, u16 *out) {
     uintptr_t h;
     u32 bytes = (PATH_UNITS - 1) * sizeof *out, type = 0;
     if (RegOpenKeyExW(CLASSES, key, 0, 0x20019, &h)) return 0;
-    long error = RegQueryValueExW(h, NULL, NULL, &type, out, &bytes);
+    long error = RegQueryValueExW(h, name, NULL, &type, out, &bytes);
     RegCloseKey(h);
     if (error || (type != 1 && type != 2) || bytes < 4) return 0;
     out[bytes / 2 < PATH_UNITS ? bytes / 2 : PATH_UNITS - 1] = 0;
@@ -196,7 +196,7 @@ static int registered_path(const TypeGuid *id, u16 major, u16 minor, u32 locale,
             key[end] = 0;
             append_hex(key, tries[i]);
             append(key, bits ? L"\\win32" : L"\\win64");
-            if (read_value(key, path)) return 1;
+            if (read_value(key, NULL, path)) return 1;
         }
     return 0;
 }
@@ -214,6 +214,29 @@ u32 type_library_registered(const TypeGuid *id, u16 major, u16 minor, u32 locale
     type_library_release(*out);
     *out = NULL;
     return TL_UNREGISTERED;
+}
+// The description of an interface, from the manifests or the registry.
+u32 type_info_of_interface(const TypeGuid *iid, TypeInfoFile **out) {
+    TypeLibrary *l = NULL;
+    const u16 *path = wxe_manifest_interface_library(iid);
+    u32 hr = TL_UNREGISTERED;
+    *out = NULL;
+    if (path) hr = type_library_open(path, &l);
+    else {
+        u16 key[PATH_UNITS] = L"Interface\\", text[PATH_UNITS];
+        TypeGuid id;
+        u32 major = 1, minor = 0, at = 0;
+        if (StringFromGUID2(iid, key + 10, 39) != 39) return TL_BAD_ARG;
+        append(key, L"\\TypeLib");
+        if (!read_value(key, NULL, text) || CLSIDFromString(text, &id)) return TL_UNREGISTERED;
+        if (read_value(key, L"Version", text) && (!hex_part(text, &at, &major) || text[at++] != '.' || !hex_part(text, &at, &minor)))
+            return TL_UNREGISTERED;
+        hr = type_library_registered(&id, (u16)major, (u16)minor, 0, &l);
+    }
+    if (hr) return hr;
+    hr = ((u32 (*)(void *, const TypeGuid *, TypeInfoFile **))l->vt[6])(l, iid, out); // GetTypeInfoOfGuid
+    type_library_release(l);
+    return hr;
 }
 
 // ---- Exports

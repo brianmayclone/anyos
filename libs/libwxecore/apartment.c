@@ -21,9 +21,10 @@ IMPORT uint32_t API GetCurrentThreadId(void);
 enum { STA = 0, MTA = 1, MAIN_STA = 3, REF = 4 };
 static uint32_t slot = UINT32_MAX;
 static uint32_t ole_depth = UINT32_MAX;
-static unsigned main_sta, mta_refs;
+static unsigned main_sta, mta_refs; // the thread of the main STA, or 0
 
 void wxe_com_leave(int mta);
+uint32_t wxe_main_apartment(void) { return __atomic_load_n(&main_sta, __ATOMIC_SEQ_CST); }
 
 static void API release(void *state) {
     switch ((uintptr_t)state & 3) {
@@ -377,8 +378,11 @@ uint32_t WIN(CoInitializeEx, 8) CoInitializeEx(void *reserved, uint32_t mode) {
     }
     if (type == MTA)
         __atomic_fetch_add(&mta_refs, 1, __ATOMIC_SEQ_CST);
-    else if (!__atomic_exchange_n(&main_sta, 1, __ATOMIC_SEQ_CST))
-        type = MAIN_STA;
+    else {
+        unsigned none = 0;
+        if (__atomic_compare_exchange_n(&main_sta, &none, GetCurrentThreadId(), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+            type = MAIN_STA;
+    }
     state = type | REF;
     if (FlsSetValue(index, (void *)state)) {
 #ifdef _WIN64

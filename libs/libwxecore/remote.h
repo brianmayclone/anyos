@@ -955,6 +955,7 @@ static u32 remote_import(const Reference *ref, const Guid *iid, void **out) {
     return hr;
 }
 
+static u32 create_elsewhere(u32 object, const Guid *iid, void **out);
 static u32 API factory_query(RemoteFactory *f, const Guid *iid, void **out) { return remote_query(&f->owner->base, iid, out); }
 static u32 API factory_add(RemoteFactory *f) { return remote_add(&f->owner->base); }
 static u32 API factory_release(RemoteFactory *f) { return remote_release(&f->owner->base); }
@@ -964,6 +965,7 @@ static u32 API factory_create(RemoteFactory *f, void *outer, const Guid *iid, vo
     if (outer) return 0x80040110u; // CLASS_E_NOAGGREGATION
     if (!iid) return INVALID_ARG;
     if (f->owner->apartment != remote_apartment()) return WRONG_THREAD;
+    if (same_name(f->owner->server, own_name)) return create_elsewhere(f->object, iid, out);
     Control c = {.object = f->object, .iid = *iid};
     Reference ref;
     u32 hr = remote_control(f->owner->server, OP_CREATE, &c, &ref);

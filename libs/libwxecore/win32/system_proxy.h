@@ -43,7 +43,16 @@ typedef struct {
     const void *const *methods;
     uint32_t (*serve)(void *server, void *channel, void *message, const void *iid);
 } SystemInterface;
-extern const SystemInterface wxe_dispatch_interface, wxe_service_provider_interface;
+// VARIANT and BSTR in a message, for the proxies of Automation. A value read
+// goes into empty memory, NULL and an empty text stay apart.
+void wxe_dispatch_put_value(ProxyStream *s, void *variant);
+void wxe_dispatch_get_value(ProxyStream *s, void *variant);
+void wxe_dispatch_put_text(ProxyStream *s, uint16_t *text);
+uint16_t *wxe_dispatch_get_text(ProxyStream *s);
+// The interface as its type library describes it, or NULL: typelib_proxy.c
+const SystemInterface *wxe_typelib_interface(const void *iid);
+
+extern const SystemInterface wxe_dispatch_interface, wxe_service_provider_interface, wxe_persist_interface;
 
 // The class of the proxies for an interface. Returns 0 without one.
 int wxe_system_proxy_class(const void *iid, void *class);

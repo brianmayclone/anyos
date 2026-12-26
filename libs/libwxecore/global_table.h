@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: MIT
 // The global interface table of a process. An entry keeps its object until it
-// is revoked. Another apartment gets the object itself if that is safe: when
-// it lives in the MTA, or when it declares that any thread may call it.
+// is revoked. Another apartment gets a proxy, or the object itself if that is
+// safe: when it lives in the MTA, or when any thread may call it.
 #pragma once
+#include "win32/rpc.h"
 typedef struct GlobalEntry GlobalEntry;
-struct GlobalEntry { GlobalEntry *next; Object *value; u32 cookie, apartment, agile; };
+struct GlobalEntry {
+    GlobalEntry *next;
+    Object *value;
+    u32 cookie, apartment, agile;
+    int shared; // `packed` makes proxies in other apartments
+    uint8_t packed[WXE_COM_REFERENCE];
+};
+u32 wxe_com_pack_table(Object *, const Guid *, uint8_t *);
+u32 wxe_com_unpack(const uint8_t *, void **);
+u32 wxe_com_forget(const uint8_t *);
 static GlobalEntry *global_entries;
 static u32 global_sequence;
 static const Guid gt_class = {{0x23, 3, [8] = 0xc0, [15] = 0x46}};
@@ -26,7 +36,10 @@ static u32 gt_register(void *self, Object *object, const Guid *iid, u32 *cookie)
         ((Object *)value)->vt->release(value);
         return 0x8007000eu;
     }
-    *entry = (GlobalEntry){NULL, value, 0, apartment, !apartment || is_agile(value)};
+    *entry = (GlobalEntry){.value = value, .apartment = apartment, .agile = !apartment || is_agile(value)};
+    // Here, in its own apartment. Later the others need not wait for it. An
+    // interface without a proxy stays with this apartment.
+    entry->shared = !entry->agile && !wxe_com_pack_table(value, iid, entry->packed);
     enter();
     do {
         entry->cookie = ++global_sequence;
@@ -48,6 +61,7 @@ static u32 gt_revoke(void *self, u32 cookie) {
     if (entry) *at = entry->next;
     leave();
     if (!entry) return INVALID_ARG;
+    if (entry->shared) wxe_com_forget(entry->packed);
     entry->value->vt->release(entry->value);
     free(entry);
     return 0;
@@ -60,12 +74,16 @@ static u32 gt_get(void *self, u32 cookie, const Guid *iid, void **out) {
     u32 apartment, owner, hr = caller(&apartment, &owner);
     if (hr) return hr;
     Object *value = NULL;
+    uint8_t packed[WXE_COM_REFERENCE];
+    int shared = 0;
     hr = INVALID_ARG;
     enter();
     for (GlobalEntry *e = global_entries; e; e = e->next) {
         if (e->cookie != cookie) continue;
         if (!e->agile && e->apartment != apartment) {
             hr = WRONG_THREAD;
+            shared = e->shared;
+            if (shared) __builtin_memcpy(packed, e->packed, sizeof packed);
             break;
         }
         value = e->value;
@@ -73,8 +91,13 @@ static u32 gt_get(void *self, u32 cookie, const Guid *iid, void **out) {
         break;
     }
     leave();
+    if (shared) {
+        void *proxy = NULL;
+        hr = wxe_com_unpack(packed, &proxy);
+        if (hr) return hr;
+        value = proxy;
+    }
     if (!value) {
-        // Its calls would have to run on the thread of the other apartment.
         if (hr == (u32)WRONG_THREAD) OutputDebugStringA("wxe com: global interface belongs to another apartment\n");
         return hr;
     }
