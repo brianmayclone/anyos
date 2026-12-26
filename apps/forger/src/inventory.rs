@@ -2,7 +2,7 @@ use crate::block;
 use crate::research::Topic;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [block::Id; 118] = [
+pub const MATERIALS: [block::Id; 122] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -50,6 +50,10 @@ pub const MATERIALS: [block::Id; 118] = [
     block::SHELF,
     block::GENERATOR,
     block::BOILER,
+    block::GANTRY,
+    block::SUBSTATION,
+    block::EXPRESS,
+    block::SALOON,
     block::POLE,
     block::FENCE,
     block::STAKE,
@@ -156,7 +160,7 @@ const fn after(topic: Topic, needs: &'static [(block::Id, u16)], product: block:
     Recipe { needs, product, yield_count, bench: true, topic: Some(topic) }
 }
 
-pub const RECIPES: [Recipe; 82] = [
+pub const RECIPES: [Recipe; 86] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -228,6 +232,10 @@ pub const RECIPES: [Recipe; 82] = [
     after(Topic::Grid, &[(block::IRON, 10), (block::CABLE, 20), (block::GOLD, 2)], block::STATION, 1),
     after(Topic::Turbines, &[(block::IRON, 8), (block::WHEEL, 2), (block::CABLE, 4)], block::PUMP, 1),
     after(Topic::Turbines, &[(block::IRON, 24), (block::BRICK, 16), (block::CABLE, 4), (block::GLASS, 1)], block::BOILER, 1),
+    after(Topic::Grid, &[(block::IRON, 4), (block::CABLE, 8), (block::GLASS, 1)], block::GANTRY, 4),
+    after(Topic::Grid, &[(block::IRON, 20), (block::CABLE, 40), (block::GOLD, 4), (block::GLASS, 2)], block::SUBSTATION, 1),
+    after(Topic::Grid, &[(block::IRON, 40), (block::WHEEL, 8), (block::CABLE, 60), (block::GLASS, 6), (block::GOLD, 4)], block::EXPRESS, 1),
+    after(Topic::Grid, &[(block::IRON, 20), (block::WHEEL, 4), (block::GLASS, 8), (block::WOOL, 6)], block::SALOON, 1),
     after(Topic::Turbines, &[(block::IRON, 16), (block::WHEEL, 4), (block::CABLE, 12)], block::TURBINE, 1),
     after(Topic::Fuel, &[(block::PITCH, 4), (block::ACID, 2), (block::IRON, 1)], block::FUEL_ROD, 1),
     after(Topic::Fission, &[(block::IRON, 40), (block::GOLD, 8), (block::CEMENT, 24), (block::BATTERY, 4)], block::CORE, 1),
@@ -244,7 +252,7 @@ pub const RECIPES: [Recipe; 82] = [
 
 /// Recipes of one page: things of a house, or technology.
 pub fn on_page(technology: bool) -> impl Iterator<Item = usize> {
-    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::BOILER | block::POLE | block::LAB | block::GEAR | block::SUIT | block::WATER_WHEEL | block::BELT | block::LIFT | block::SAIL | block::DESK..=block::TAP);
+    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::BOILER | block::POLE | block::LAB | block::GEAR | block::SUIT | block::WATER_WHEEL | block::BELT | block::LIFT | block::SAIL | block::DESK..=block::TAP | block::GANTRY..=block::SALOON);
     (0..RECIPES.len()).filter(move |&i| of(RECIPES[i].product) == technology)
 }
 

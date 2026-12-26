@@ -61,12 +61,13 @@ pub const RED: block::Id = HUSK + 1;
 pub const SHIRT: block::Id = RED + 1;
 const SHIRT_END: block::Id = SHIRT + 4;
 pub const COPPER_LIVE: block::Id = SHIRT + 5;
-const LAMP_LIT: block::Id = COPPER_LIVE + 1;
+/// Warm light behind glass.
+pub const LAMP_LIT: block::Id = COPPER_LIVE + 1;
 const BENCH_TOP: block::Id = LAMP_LIT + 1;
 /// Dry stalks, for hay and ropes.
 pub const STRAW: block::Id = BENCH_TOP + 1;
 /// Materials with numbers beyond the first ones follow the faces.
-const LATER: [block::Id; 8] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG];
+const LATER: [block::Id; 9] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS];
 /// Gas that is hotter than the sun, seen through a window.
 pub const PLASMA: block::Id = STRAW + 1;
 const LATER_FROM: usize = (PLASMA - EXTRA + block::PAINTED) as usize + 1;
@@ -105,7 +106,9 @@ pub fn slot(id: block::Id) -> usize {
             block::BED | block::STAKE | block::JOURNAL => RED,
             // The yellow of machines.
             block::LAYER => SHIRT + 2,
-            block::RAM => METAL,
+            block::RAM | block::GANTRY => METAL,
+            block::SUBSTATION => block::HOPPER,
+            block::SALOON => block::EXPRESS,
             block::PIPE => block::CABLE,
             block::TAP => block::COBBLESTONE,
             block::GENERATOR | block::BOILER => block::HOPPER,
@@ -478,6 +481,10 @@ fn material(id: block::Id, x: usize, y: usize) -> (Color, i16) {
         block::LOCO => {
             // Green enamel, almost even.
             (shade([30, 88, 62], patch / 9 + grain / 12), 0)
+        }
+        block::EXPRESS => {
+            // White lacquer, almost without a trace.
+            (shade([226, 230, 233], patch / 12 + grain / 16), 0)
         }
         block::COACH => {
             // Narrow boards under red varnish.

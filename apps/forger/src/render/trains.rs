@@ -1,8 +1,11 @@
 //! Steam engines and wagons, built from plates with broken edges and round
 //! parts.
 
+#[path = "express.rs"]
+mod express;
+
 use super::movers::Movers;
-use crate::block::{self, CABLE, COACH, HOPPER, LAYER, LOCO, WOOD_LOG, WOOD_PLANKS};
+use crate::block::{self, CABLE, COACH, EXPRESS, HOPPER, LAYER, LOCO, SALOON, WOOD_LOG, WOOD_PLANKS};
 use crate::math::*;
 use crate::mesh::FLOATS_PER_VERTEX;
 use crate::physics::train::{size, Seen, LOAD, STOCK};
@@ -15,6 +18,7 @@ const TURN: f32 = core::f32::consts::TAU;
 /// How much a material shines: lacquer up to a half, metal at one.
 fn polish(id: block::Id) -> f32 {
     match id {
+        EXPRESS => 0.5,
         LOCO | COACH | LAYER => 0.45,
         HOPPER => 0.2,
         DARK | RED => 0.3,
@@ -45,7 +49,11 @@ struct Round {
 
 impl Frame<'_> {
     fn vertex(&mut self, p: V3, uv: [f32; 2], n: V3, id: block::Id) {
-        let light = if id == FLAME { 5.0 } else { 0.95 };
+        let light = match id {
+            FLAME => 5.0,
+            textures::LAMP_LIT => 1.5,
+            _ => 0.95,
+        };
         let (p, n) = (self.at.point(p), self.at.turn.apply(n));
         self.out.vertex(p, uv, light, n, -polish(id));
     }
@@ -588,6 +596,8 @@ impl Movers {
             LOCO => frame.engine(),
             COACH => frame.coach(),
             LAYER => frame.layer(),
+            EXPRESS => frame.express(),
+            SALOON => frame.saloon(),
             _ => frame.hopper(),
         }
     }

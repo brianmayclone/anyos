@@ -429,6 +429,9 @@ fn trains(a: &mut Sound, s: &GameState, roll: &mut (f32, f32), dt: f32) -> (f32,
                 hiss = (loudness, side);
             }
         }
+        if car.kind == block::EXPRESS && car.whistles && !known.3 {
+            a.at(sounds::TRAIN_HORN, car.pos, 0.9, 42.0);
+        }
         if known.2 > 4.0 {
             known.2 -= 4.0;
             a.at(sounds::CLACK, car.pos, 0.2 + (speed / 12.0).min(1.0) * 0.3, 8.0);

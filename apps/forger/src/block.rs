@@ -209,6 +209,16 @@ pub const BUCKET_FULL: Id = LAYER + 11;
 /// Makes steam from coal, see `sim/steam.rs`. Without and with a fire.
 pub const BOILER: Id = LAYER + 12;
 pub const BOILER_ON: Id = LAYER + 13;
+/// Mast of an overhead line, and its head: the arm goes north, east, south
+/// or west to the rails. See `physics/overhead.rs`.
+pub const GANTRY: Id = LAYER + 14;
+pub const GANTRY_HEAD: Id = LAYER + 15;
+/// Gives power to the wire over the rails. Without and with power.
+pub const SUBSTATION: Id = LAYER + 19;
+pub const SUBSTATION_ON: Id = LAYER + 20;
+/// Head and middle of an electric train.
+pub const EXPRESS: Id = LAYER + 21;
+pub const SALOON: Id = LAYER + 22;
 const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
 const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
@@ -248,7 +258,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = BOILER_ON as usize + 1;
+pub const KINDS: usize = SALOON as usize + 1;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -346,6 +356,10 @@ pub fn name(id: Id) -> &'static str {
         BUCKET => return "Bucket",
         BUCKET_FULL => return "Bucket of water",
         BOILER => return "Steam boiler",
+        GANTRY => return "Overhead mast",
+        SUBSTATION => return "Substation",
+        EXPRESS => return "Power car",
+        SALOON => return "Express coach",
         _ => {}
     }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
@@ -442,12 +456,12 @@ pub fn is_barrier(id: Id) -> bool {
 /// Whether something is left of a cell that is broken. Things of several
 /// cells count once.
 pub fn yields(id: Id) -> bool {
-    !matches!(id, CHEST..CHESTS_END | MELT | JOURNAL | SLAG | SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
+    !matches!(id, CHEST..CHESTS_END | MELT | JOURNAL | SLAG | GANTRY | SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
 }
 
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: Id) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER)
+    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER | GANTRY | SUBSTATION)
 }
 
 /// Not a full cube.
@@ -495,7 +509,20 @@ pub fn rail_cell(shape: u8) -> Id {
 }
 
 pub fn is_vehicle(id: Id) -> bool {
-    matches!(id, LOCO | COACH | HOPPER | LAYER)
+    matches!(id, LOCO | COACH | HOPPER | LAYER | EXPRESS | SALOON)
+}
+
+/// Vehicles with a place for a driver.
+pub fn is_engine(id: Id) -> bool {
+    matches!(id, LOCO | EXPRESS)
+}
+
+/// Blocks a wire reaches at most from one overhead mast to the next.
+pub const WIRE_SPAN: i32 = 24;
+
+/// The head of an overhead mast: the side its arm goes to.
+pub fn gantry(id: Id) -> Option<u8> {
+    past(id, GANTRY_HEAD).filter(|d| *d < 4)
 }
 
 /// The material a cell is made of.
@@ -509,6 +536,8 @@ pub fn item(id: Id) -> Id {
         CORE_ON => CORE,
         STATION_ON => STATION,
         BOILER_ON => BOILER,
+        GANTRY_HEAD..SUBSTATION => GANTRY,
+        SUBSTATION_ON => SUBSTATION,
         HEART_ON => HEART,
         POLE_ON | SHAFT | SHAFT_ON => POLE,
         FIELD | WET_FIELD => DIRT,
@@ -533,7 +562,7 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON)
+        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON | HEART..=CONSOLE)
 }
 
@@ -548,7 +577,7 @@ pub fn is_leaves(id: Id) -> bool {
 
 /// Parts of a circuit.
 pub fn is_electric(id: Id) -> bool {
-    matches!(item(id), CHARGE..=GATE_NOT | GENERATOR | POLE | WATER_WHEEL | LIFT | BELT | CORE | MELT | PUMP | TURBINE | STATION | HEART | COOLER | HEATER | STILL)
+    matches!(item(id), CHARGE..=GATE_NOT | GENERATOR | POLE | WATER_WHEEL | LIFT | BELT | CORE | MELT | PUMP | TURBINE | STATION | HEART | COOLER | HEATER | STILL | SUBSTATION)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -662,7 +691,7 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER | GANTRY | SUBSTATION | EXPRESS | SALOON) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: Id) -> bool {
@@ -681,7 +710,7 @@ pub fn material_kind(id: Id) -> MaterialKind {
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET | SANDBAG => MaterialKind::Dirt,
         WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK | STAKE | JOURNAL => MaterialKind::Wood,
-        LOCO | COACH | HOPPER | LAYER..=PIPE | GENERATOR | BOILER | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | HEART..=CONSOLE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
+        LOCO | COACH | HOPPER | LAYER..=PIPE | EXPRESS | SALOON | GANTRY | SUBSTATION | GENERATOR | BOILER | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | HEART..=CONSOLE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS | RED_GLASS..=AMBER_GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
         _ => MaterialKind::Stone,
@@ -741,6 +770,7 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         LOCO => (0.12, 0.27, 0.20),
         COACH => (0.46, 0.13, 0.12),
         LAYER => (0.80, 0.52, 0.12),
+        EXPRESS | SALOON => (0.88, 0.90, 0.92),
         RAM => (0.22, 0.36, 0.30),
         PIPE => (0.62, 0.40, 0.26),
         TAP => (0.52, 0.52, 0.50),
@@ -751,7 +781,7 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         SANDBAG => (0.62, 0.53, 0.37),
         BUCKET => (0.55, 0.40, 0.25),
         BUCKET_FULL => (0.25, 0.50, 0.70),
-        HOPPER | GENERATOR | BOILER | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),
+        HOPPER | GENERATOR | BOILER | GANTRY | SUBSTATION | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),
         CORE | PUMP..=STATION | COUNTER | FUEL_ROD | HEART..=DROPS => (0.46, 0.50, 0.54),
         PITCH => (0.34, 0.52, 0.36),
         MELT => (0.90, 0.36, 0.10),

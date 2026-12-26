@@ -15,12 +15,16 @@ pub mod rig;
 pub mod flow;
 #[path = "physics/gale.rs"]
 pub mod gale;
+#[path = "physics/guard.rs"]
+pub mod guard;
 #[path = "physics/heap.rs"]
 pub mod heap;
 #[path = "physics/layer.rs"]
 pub mod layer;
 #[path = "physics/mooring.rs"]
 pub mod mooring;
+#[path = "physics/overhead.rs"]
+pub mod overhead;
 #[path = "physics/rail.rs"]
 pub mod rail;
 #[path = "physics/train.rs"]

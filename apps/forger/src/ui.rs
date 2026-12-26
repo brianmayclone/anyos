@@ -525,10 +525,23 @@ fn draw_engine(s: &crate::state::GameState, e: &crate::physics::train::Seen) {
         let wide = libanyui_client::measure_text(&left, 1, 13).0 as i32;
         c.draw_text(x + 14 + BAR_W - wide, y + 139, 0xFFD8DEE2, 1, 13, &left);
     }
-    c.draw_text(x + 14, y + 10, 0xFFFFFFFF, 1, 14, t("Steam engine"));
+    let electric = e.kind == block::EXPRESS;
+    c.draw_text(x + 14, y + 10, 0xFFFFFFFF, 1, 14, t(if electric { "High-speed train" } else { "Steam engine" }));
     let speed = format!("{} km/h", (e.speed.abs() * 3.6 + 0.5) as i32);
     let wide = libanyui_client::measure_text(&speed, 1, 14).0 as i32;
     c.draw_text(x + 14 + BAR_W - wide, y + 10, 0xFFFFFFFF, 1, 14, &speed);
+    if electric {
+        bar(c, x + 14, y + 48, t("Speed"), e.speed.abs() / crate::physics::train::EXPRESS_SPEED, 0xFFE9EDF0);
+        bar(c, x + 14, y + 78, t("Power from the wire"), e.steam, 0xFF6CC8F0);
+        // Why it does not go.
+        let line = match (e.burns, e.steam > 0.05) {
+            (false, _) => "No wire above the train",
+            (_, false) => "The wire has no power",
+            _ => "It brakes by itself before curves",
+        };
+        c.draw_text(x + 14, y + 106, 0xFFD8DEE2, 1, 12, t(line));
+        return;
+    }
     bar(c, x + 14, y + 48, t("Steam"), e.steam, 0xFFE9EDF0);
     bar(c, x + 14, y + 78, t("Water"), e.water, 0xFF6CC8F0);
     let coal = format!("{}: {}", t("Coal"), e.coal);

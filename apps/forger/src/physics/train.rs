@@ -6,10 +6,12 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use super::craft::Refusal;
+use super::guard;
 use super::layer::{self, Halt};
+use super::overhead::{self, Overhead};
 use super::rail::{self, Spot, AHEAD};
 use super::{step, Cell};
-use crate::block::{self, COACH, HOPPER, LAYER, LOCO, RAIL};
+use crate::block::{self, is_engine, COACH, EXPRESS, GANTRY, HOPPER, LAYER, LOCO, RAIL, SALOON};
 use crate::math::*;
 use crate::world::World;
 
@@ -26,6 +28,17 @@ const SHOVEL: u16 = 32;
 /// Seconds one piece of coal burns.
 const PIECE: f32 = 40.0;
 const TOP_SPEED: f32 = 12.0;
+/// An electric train without other vehicles, and with them.
+pub const EXPRESS_SPEED: f32 = 44.0;
+/// Kilowatts a power car takes at most, and its share of that at rest.
+pub const RATED: f32 = 240.0;
+const AT_REST: f32 = 0.2;
+/// Force of a steam engine and of a power car.
+const PULL: f32 = 30.0;
+const EXPRESS_PULL: f32 = 20.0;
+/// Steps between two looks of the guard, who also rules a slow train.
+const GUARD: u32 = 8;
+const FAST: f32 = 0.5;
 /// Speed the narrow curves allow.
 const CURVE: f32 = 7.0;
 /// Room between two vehicles, and radius of the wheels.
@@ -36,6 +49,7 @@ pub const WHEEL: f32 = 0.27;
 pub fn size(kind: block::Id) -> (f32, f32) {
     match kind {
         LOCO => (0.85, 0.6),
+        EXPRESS | SALOON => (1.15, 0.7),
         COACH | LAYER => (0.7, 0.45),
         _ => (0.58, 0.4),
     }
@@ -46,6 +60,8 @@ fn seats(kind: block::Id) -> &'static [V3] {
     match kind {
         LOCO => &[[0.17, 0.02, 0.86], [-0.17, 0.02, 0.86]],
         COACH => &[[0.18, 0.02, -0.4], [-0.18, 0.02, -0.4], [0.18, 0.02, 0.45], [-0.18, 0.02, 0.45]],
+        EXPRESS => &[[0.0, 0.02, -0.72], [0.18, 0.02, 0.3], [-0.18, 0.02, 0.3], [0.18, 0.02, 1.0], [-0.18, 0.02, 1.0]],
+        SALOON => &[[0.18, 0.02, -1.0], [-0.18, 0.02, -1.0], [0.18, 0.02, -0.2], [-0.18, 0.02, -0.2], [0.18, 0.02, 0.6], [-0.18, 0.02, 0.6]],
         _ => &[],
     }
 }
@@ -63,6 +79,7 @@ pub struct Car {
     /// Seconds the piece in the fire still burns.
     pub fire: f32,
     pub water: f32,
+    /// A power car has the share of its power here that the wire gives.
     pub steam: f32,
     pub load: (block::Id, u16),
     riders: Vec<(u32, V3)>,
@@ -77,6 +94,8 @@ pub struct Train {
     pub cars: Vec<Car>,
     /// Towards the head.
     pub speed: f32,
+    /// The most the guard of a fast train allows.
+    limit: f32,
     hurt: f32,
     /// It lays rails, the driver knows why it does not, and the last curve
     /// was asked for with the wish that still holds.
@@ -140,6 +159,8 @@ pub struct Rails {
     pub laid: Vec<V3>,
     /// Drivers to be told why no more are.
     pub halts: Vec<(u32, Halt)>,
+    /// The wires over the tracks.
+    pub wire: Overhead,
     beat: u32,
 }
 
@@ -155,6 +176,8 @@ impl Car {
     fn mass(&self) -> f32 {
         match self.kind {
             LOCO => 4.0,
+            EXPRESS => 3.0,
+            SALOON => 1.4,
             LAYER => 1.0 + self.load.1 as f32 / STOCK as f32,
             _ => 1.0 + self.load.1 as f32 / LOAD as f32,
         }
@@ -221,6 +244,11 @@ impl Train {
             car.turned = !car.turned;
         }
         self.speed = -self.speed;
+    }
+
+    /// What the driver of a power car wants, towards the head.
+    fn lead(&self) -> Option<f32> {
+        self.cars.iter().find(|c| c.kind == EXPRESS && !c.riders.is_empty() && c.wish[0] != 0.0).map(|c| c.wish[0] * c.sign())
     }
 
     /// Cells below the whole train.
@@ -402,13 +430,14 @@ impl Rails {
         }
         if car.kind == LAYER {
             let n = count.min(ARMFUL).min(STOCK - car.load.1);
-            if with == RAIL && n > 0 {
-                car.load = (RAIL, car.load.1 + n);
-                return Use::Taken(RAIL, n);
+            // It carries rails, or masts for the wire.
+            if matches!(with, RAIL | GANTRY) && n > 0 && (car.load.1 == 0 || car.load.0 == with) {
+                car.load = (with, car.load.1 + n);
+                return Use::Taken(with, n);
             }
-            let n = if with == RAIL { 0 } else { car.load.1.min(ARMFUL) };
+            let n = if with == car.load.0 { 0 } else { car.load.1.min(ARMFUL) };
             car.load.1 -= n;
-            return if n > 0 { Use::Given(RAIL, n) } else { Use::Nothing };
+            return if n > 0 { Use::Given(car.load.0, n) } else { Use::Nothing };
         }
         let free = seats(car.kind).iter().find(|s| car.riders.iter().all(|r| r.1 != **s));
         match free.filter(|_| !aboard) {
@@ -452,7 +481,7 @@ impl Rails {
     }
 
     fn driven(&mut self, person: u32) -> Option<&mut Car> {
-        self.trains.iter_mut().flat_map(|t| &mut t.cars).find(|c| c.kind == LOCO && c.riders.first().is_some_and(|r| r.0 == person))
+        self.trains.iter_mut().flat_map(|t| &mut t.cars).find(|c| is_engine(c.kind) && c.riders.first().is_some_and(|r| r.0 == person))
     }
 
     pub fn steer(&mut self, person: u32, wish: [f32; 2]) {
@@ -540,9 +569,16 @@ impl Rails {
             }
             stoke(t, world, look, dt);
         }
+        self.electrify(dt);
+        if self.beat % GUARD == 0 {
+            self.watch(world);
+        }
         let lost = self.derail(world);
         self.set_switches(world);
         self.lay_rails(world);
+        if self.beat % GUARD == 0 {
+            self.rig(world);
+        }
         let mut i = 0;
         while i < self.trains.len() {
             self.run(world, i, dt);
@@ -588,7 +624,7 @@ impl Rails {
     fn set_switches(&mut self, world: &mut World) {
         let mut todo: Vec<(Cell, usize, i32)> = Vec::new();
         for t in &self.trains {
-            let driver = t.cars.iter().find(|c| c.kind == LOCO && c.wish[0] != 0.0);
+            let driver = t.cars.iter().find(|c| is_engine(c.kind) && c.wish[0] != 0.0);
             let turn = driver.map_or(0, |c| {
                 let backwards = c.wish[0] < 0.0;
                 if backwards { -c.wish[1] as i32 } else { c.wish[1] as i32 }
@@ -633,7 +669,7 @@ impl Rails {
     fn lay_rails(&mut self, world: &mut World) {
         for i in 0..self.trains.len() {
             let t = &mut self.trains[i];
-            let driver = t.cars.iter().find(|c| c.kind == LOCO && c.wish[0] != 0.0 && !c.riders.is_empty());
+            let driver = t.cars.iter().find(|c| is_engine(c.kind) && c.wish[0] != 0.0 && !c.riders.is_empty());
             let wish = driver.map(|c| (c.riders[0].0, c.wish[0] * c.sign(), if c.wish[0] < 0.0 { -c.wish[1] } else { c.wish[1] } as i32));
             t.lays = false;
             // Not while it still rolls the other way.
@@ -653,7 +689,7 @@ impl Rails {
             }
             let turn = if t.bent || last.shape > 1 { 0 } else { turn };
             let lead = if way > 0.0 { 0 } else { t.cars.len() - 1 };
-            let stock = if t.cars[lead].load.1 > 0 { Some(lead) } else { t.cars.iter().position(|c| c.load.0 == RAIL && c.load.1 > 0) };
+            let stock = if t.cars[lead].load.0 == RAIL && t.cars[lead].load.1 > 0 { Some(lead) } else { t.cars.iter().position(|c| c.load.0 == RAIL && c.load.1 > 0) };
             let busy = if stock.is_some() { self.cells(world) } else { BTreeSet::new() };
             let done = stock.ok_or(Halt::Empty).and_then(|_| layer::extend(world, last, turn, &busy));
             let t = &mut self.trains[i];
@@ -680,14 +716,24 @@ impl Rails {
         for car in &t.cars {
             if car.kind == LOCO && !car.riders.is_empty() {
                 driven = true;
-                push += car.wish[0] * car.sign() * 30.0 * (car.steam * 4.0).min(1.0);
+                push += car.wish[0] * car.sign() * PULL * (car.steam * 4.0).min(1.0);
             }
             slope += car.front.ahead()[1] * car.mass() / mass;
             curve |= (2..6).contains(&car.front.shape) || (2..6).contains(&car.rear.shape);
         }
-        let engine = t.cars.iter().any(|c| c.kind == LOCO);
+        // One driver rules all power cars of a train.
+        if let Some(lead) = t.lead() {
+            driven = true;
+            push += lead * EXPRESS_PULL * t.cars.iter().filter(|c| c.kind == EXPRESS).map(|c| c.steam).sum::<f32>();
+        }
+        let engine = t.cars.iter().any(|c| is_engine(c.kind));
+        let top = if t.cars.iter().all(|c| matches!(c.kind, EXPRESS | SALOON)) { EXPRESS_SPEED } else { TOP_SPEED };
         let wish: f32 = t.cars.iter().map(|c| c.wish[0] * c.sign()).sum();
-        let force = push / mass * (1.0 - (t.speed * push.signum() / TOP_SPEED).clamp(0.0, 1.0));
+        // The guard also takes the power away.
+        if t.limit > 0.0 && t.speed.abs() > t.limit - 0.5 && push * t.speed > 0.0 {
+            push = 0.0;
+        }
+        let force = push / mass * (1.0 - (t.speed * push.signum() / top).clamp(0.0, 1.0));
         t.speed += (force - slope * 5.0) * dt;
         // Rolling, the brake of an engine without a driver, and against the way.
         let mut hold = 0.35;
@@ -702,6 +748,9 @@ impl Rails {
         if curve && t.speed.abs() > CURVE {
             hold += 9.0;
         }
+        if t.limit > 0.0 && t.speed.abs() > t.limit {
+            hold += guard::BRAKES;
+        }
         if t.lays && t.speed.abs() > layer::PACE {
             hold += 9.0;
         }
@@ -710,7 +759,7 @@ impl Rails {
             t.speed = 0.0;
             return;
         }
-        let way = t.speed.clamp(-20.0, 20.0) * dt;
+        let way = t.speed.clamp(-60.0, 60.0) * dt;
         let head = way > 0.0;
         let (end, kind) = t.end(head);
         if self.meets(world, i, end, kind, way.abs()) {
@@ -740,6 +789,58 @@ impl Rails {
         for (car, spots) in t.cars.iter_mut().zip(moved.into_iter().flatten()) {
             (car.front, car.rear) = spots;
             car.roll = (car.roll + way * car.sign() / WHEEL).rem_euclid_turn();
+        }
+    }
+
+    /// Power cars take from the wire over them what their driver wants.
+    fn electrify(&mut self, dt: f32) {
+        self.wire.wish.iter_mut().for_each(|w| *w = 0.0);
+        for t in &mut self.trains {
+            let wish = t.lead();
+            let speed = t.speed.abs();
+            for car in t.cars.iter_mut().filter(|c| c.kind == EXPRESS) {
+                let section = self.wire.over(car.stands().0);
+                let share = section.and_then(|s| self.wire.share.get(s)).copied().unwrap_or(0.0);
+                // The arm on the roof goes up below a wire.
+                car.fire = section.is_some() as u8 as f32;
+                car.steam += (share - car.steam) * (dt * 4.0).min(1.0);
+                if let (Some(all), Some(wish)) = (section.and_then(|s| self.wire.wish.get_mut(s)), wish) {
+                    *all += RATED * wish.abs() * (AT_REST + (1.0 - AT_REST) * (speed / EXPRESS_SPEED).min(1.0));
+                }
+            }
+            // The coaches have light as long as one of them has power.
+            let live = t.cars.iter().filter(|c| c.kind == EXPRESS).map(|c| c.steam).fold(0.0, f32::max);
+            t.cars.iter_mut().filter(|c| c.kind == SALOON).for_each(|c| c.steam = live);
+        }
+    }
+
+    /// The guard looks ahead for every fast electric train.
+    fn watch(&mut self, world: &World) {
+        for i in 0..self.trains.len() {
+            let t = &self.trains[i];
+            if t.speed.abs() < FAST || t.cars.iter().all(|c| c.kind != EXPRESS) {
+                self.trains[i].limit = 0.0;
+                continue;
+            }
+            let mut busy = BTreeSet::new();
+            self.trains.iter().enumerate().filter(|o| o.0 != i).for_each(|o| o.1.cells(world, &mut busy));
+            let limit = guard::limit(world, t.end(t.speed > 0.0).0, t.speed, CURVE, &busy);
+            self.trains[i].limit = limit.max(0.1);
+        }
+    }
+
+    /// Track wagons with masts on board set them as they pass.
+    fn rig(&mut self, world: &mut World) {
+        for t in &mut self.trains {
+            if t.speed.abs() < 0.1 {
+                continue;
+            }
+            for car in t.cars.iter_mut().filter(|c| c.kind == LAYER && c.load.0 == GANTRY && c.load.1 > 0) {
+                if overhead::plant(world, car.front.cell) {
+                    car.load.1 -= 1;
+                    self.laid.push(layer::middle(car.front.cell));
+                }
+            }
         }
     }
 

@@ -10,7 +10,7 @@ use crate::physics::{step, Cell, SIDES};
 /// A thing in one cell, drawn as if somebody looks north and turned after.
 pub(super) struct Piece<'a> {
     pub(super) out: &'a mut Vec<f32>,
-    cell: Cell,
+    pub(super) cell: Cell,
     turn: u8,
     /// How far a door is open, 0 to 1.
     open: f32,
@@ -140,6 +140,8 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, open: f32)
         SHELF => shelf(&mut p),
         CAMPFIRE => campfire(&mut p, block::logs(id).unwrap_or(Logs::Fresh)),
         LAB => laboratory(&mut p),
+        GANTRY => super::gantry::mast(&mut p, world, id),
+        SUBSTATION => super::gantry::substation(&mut p, world, id == block::SUBSTATION_ON),
         BOILER => super::boiler::draw(&mut p, id == block::BOILER_ON),
         GENERATOR => generator(&mut p, block::fuel(id).unwrap_or(0) > 0),
         FENCE => {
@@ -914,6 +916,7 @@ pub fn shown(id: block::Id) -> Vec<f32> {
             piece(&mut out, &world, [0, 0, 0], SHAFT);
             piece(&mut out, &world, [0, 1, 0], POLE);
         }
+        GANTRY => (0..2).for_each(|y| piece(&mut out, &world, [0, y, 0], if y == 0 { GANTRY } else { block::GANTRY_HEAD + 1 })),
         GENERATOR => piece(&mut out, &world, [0, 0, 0], block::fueled(1)),
         id => piece(&mut out, &world, [0, 0, 0], half(false).max(id)),
     }

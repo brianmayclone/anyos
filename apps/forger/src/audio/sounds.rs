@@ -93,6 +93,13 @@ pub const WHISTLE: &[Layer] = &[
     t(Sine, 884.0, 932.0, 1.05, 0.24).swell(0.1).trembling(6.0, 0.012),
     n(1800.0, 6500.0, 1.1, 0.35).swell(0.05),
 ];
+/// The horn of an electric train, a low tone and then a high one.
+pub const TRAIN_HORN: &[Layer] = &[
+    t(Triangle, 311.0, 311.0, 0.5, 0.5).swell(0.03),
+    t(Triangle, 370.0, 370.0, 0.5, 0.4).swell(0.03),
+    t(Triangle, 415.0, 415.0, 0.7, 0.5).swell(0.03).after(0.5),
+    t(Triangle, 494.0, 494.0, 0.7, 0.4).swell(0.03).after(0.5),
+];
 pub const CLACK: &[Layer] = &[n(500.0, 3200.0, 0.03, 0.9), t(Triangle, 330.0, 270.0, 0.06, 0.35), n(500.0, 3000.0, 0.03, 0.7).after(0.09)];
 pub const CLICK: &[Layer] = &[n(1200.0, 6000.0, 0.02, 0.5), t(Sine, 520.0, 380.0, 0.05, 0.25)];
 pub const SWITCH: &[Layer] = &[n(1500.0, 7000.0, 0.02, 1.3), t(Triangle, 340.0, 240.0, 0.05, 0.5), n(1500.0, 6000.0, 0.015, 0.8).after(0.05)];

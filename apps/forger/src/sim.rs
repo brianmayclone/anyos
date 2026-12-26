@@ -20,6 +20,8 @@ pub mod torches;
 pub mod firebox;
 #[path = "sim/steam.rs"]
 pub mod steam;
+#[path = "sim/traction.rs"]
+mod traction;
 #[path = "sim/turbines.rs"]
 mod turbines;
 #[path = "sim/science.rs"]
@@ -30,7 +32,7 @@ use crate::angling::{fish, Angling, News};
 use crate::block;
 use crate::circuit::{Circuit, AHEAD};
 use crate::world::cover::Cover;
-use crate::physics::{blast, cave, gale, rail, train::Rails};
+use crate::physics::{blast, cave, gale, overhead, rail, train::Rails};
 use crate::physics::craft::Refusal;
 use crate::weather::Weather;
 use crate::fire::{self, Air, Fire};
@@ -52,6 +54,7 @@ pub struct Sim {
     pub life: Life,
     pub circuit: Circuit,
     pub rails: Rails,
+    traction: traction::Traction,
     torches: torches::Torches,
     pub weather: Weather,
     pub roofs: cave::Roofs,
@@ -143,6 +146,10 @@ pub fn pieces(world: &World, id: block::Id, at: Cell, by: V3) -> Option<Vec<(Cel
             out.extend((1..MAST).map(|i| (step(at, [0, i, 0]), if i + 1 == MAST { block::POLE } else { block::SHAFT })));
             one = block::SHAFT;
         }
+        block::GANTRY => {
+            let (d, _) = overhead::track(world, at)?;
+            return overhead::fits(world, at).then(|| overhead::mast(at, d).collect());
+        }
         block::LADDER => one = wall(world, at, block::set(one)?.direction)?,
         block::WATER_WHEEL if !works::axle_rests(world, at) => return None,
         _ => {}
@@ -181,11 +188,12 @@ pub fn whole(world: &World, at: Cell) -> Vec<Cell> {
     let get = |[x, y, z]: Cell| world.get_block(x, y, z);
     let id = get(at);
     let mut out = alloc::vec![at];
-    if block::item(id) == block::POLE {
+    if matches!(block::item(id), block::POLE | block::GANTRY) {
+        let head = |id| block::is_pole(id) || block::gantry(id).is_some();
         for way in [1, -1] {
             let mut next = step(at, [0, way, 0]);
             // Another mast may stand on top of this one.
-            while block::item(get(next)) == block::POLE && !block::is_pole(if way > 0 { get(step(next, [0, -1, 0])) } else { get(next) }) {
+            while block::item(get(next)) == block::item(id) && !head(if way > 0 { get(step(next, [0, -1, 0])) } else { get(next) }) {
                 out.push(next);
                 next = step(next, [0, way, 0]);
             }
@@ -213,9 +221,9 @@ impl Sim {
         world.sparks = parts.map(|(&(x, y, z), _)| [x, y, z]).collect();
         let known: Vec<_> = world.sparks.iter().map(|&[x, y, z]| ([x, y, z], world.modifications[&(x, y, z)])).collect();
         known.into_iter().for_each(|part| world.note(part));
-        let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT | block::BOILER | block::BOILER_ON)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
+        let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT | block::BOILER | block::BOILER_ON | block::GANTRY_HEAD..=block::SUBSTATION_ON)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -364,7 +372,7 @@ impl Sim {
                 }
                 block::WATER_WHEEL => !works::axle_rests(&self.world, cell),
                 block::DOOR | block::BED if whole(&self.world, cell).len() < 2 => true,
-                block::POLE => whole(&self.world, cell).len() < MAST as usize,
+                block::POLE | block::GANTRY => whole(&self.world, cell).len() < MAST as usize,
                 block::CHAIR | block::BED | block::CAMPFIRE => !self.world.is_solid(x, y - 1, z),
                 _ => false,
             };
@@ -541,6 +549,7 @@ impl Sim {
             self.bodies.heard.push((block::HOPPER, middle(at), 24));
             self.bodies.sprays.push((add(middle(at), [0.0, 0.6, 0.0]), 30, 3.0));
         }
+        self.traction.step(&mut self.world, &mut self.rails.wire, &self.circuit, dt);
         turbines::feed(&mut self.world, [&self.reactors.given, &self.boilers.given, &self.rings.given]);
         let supplied = self.streets.step(&mut self.world, &self.circuit.served, dt);
         let steam = people.iter().filter_map(|p| self.rails.riding(p.id)).filter_map(|(id, _)| self.rails.seen.iter().find(|s| s.id == id)).map(|s| s.speed.abs()).fold(0.0, f32::max);

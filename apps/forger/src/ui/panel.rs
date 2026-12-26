@@ -207,6 +207,11 @@ pub fn note(sim: &Sim, at: Cell, id: block::Id) -> Option<String> {
             Some(power) => tf("The turbine gives {} kW.", &[&number(*power)]),
             None => String::from(t("A turbine stands within five blocks of a core or boiler and next to a cable.")),
         },
+        block::SUBSTATION | block::SUBSTATION_ON => match sim.world.traction.get(&at) {
+            Some(power) if id == block::SUBSTATION_ON => tf("The substation gives {} kW to the wire.", &[&number(*power)]),
+            _ => String::from(t("A substation stands next to a cable with power and within eight blocks of an overhead mast.")),
+        },
+        _ if block::item(id) == block::GANTRY => String::from(t("The mast holds the wire over the track. The next one stands within 24 blocks along the rails.")),
         block::BOILER | block::BOILER_ON => boiler(sim.boilers.units.get(&at)?),
         block::GUARD => String::from(t("Drops the rods by itself when a core within five blocks gets too hot.")),
         block::STATION | block::STATION_ON => match (crate::circuit::town(&sim.world, at), line) {

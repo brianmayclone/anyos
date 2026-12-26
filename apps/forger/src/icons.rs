@@ -53,7 +53,12 @@ fn vehicle(atlas: &[u8], id: block::Id, x: f32, y: f32) -> Option<[f32; 3]> {
     let coach: &[Shape] = &[(5.0, 11.0, 11.0, 17.0, AIR, 0.0), (15.0, 11.0, 21.0, 17.0, AIR, 0.0), (25.0, 11.0, 31.0, 17.0, AIR, 0.0), (1.0, 6.0, 35.0, 9.0, textures::DARK, 1.8), (3.0, 9.0, 33.0, 26.0, COACH, 1.15), (2.0, 26.0, 34.0, 28.0, textures::DARK, 1.5)];
     let hopper: &[Shape] = &[(6.0, 10.0, 30.0, 13.0, COAL_ORE, 0.6), (3.0, 13.0, 33.0, 26.0, HOPPER, 1.2), (4.0, 26.0, 32.0, 28.0, textures::DARK, 1.5)];
     let layer: &[Shape] = &[(1.0, 8.0, 24.0, 10.5, textures::DARK, 1.8), (2.0, 10.5, 3.0, 19.0, CABLE, 1.0), (0.0, 19.0, 9.0, 21.0, textures::METAL, 1.2), (20.0, 8.0, 23.0, 24.0, block::LAYER, 1.3), (24.0, 17.0, 34.0, 19.0, textures::METAL, 1.2), (24.0, 20.0, 34.0, 22.0, textures::METAL, 1.0), (12.0, 23.0, 34.0, 26.0, block::LAYER, 1.2), (12.0, 26.0, 34.0, 28.0, textures::DARK, 1.5)];
+    const RED: Id = textures::RED;
+    let express: &[Shape] = &[(18.0, 2.0, 27.0, 3.2, textures::METAL, 1.2), (21.5, 3.2, 23.0, 8.0, textures::METAL, 1.0), (5.0, 12.5, 9.5, 16.0, textures::DARK, 1.0), (13.0, 12.5, 18.0, 17.0, textures::DARK, 1.0), (20.0, 12.5, 25.0, 17.0, textures::DARK, 1.0), (27.0, 12.5, 32.0, 17.0, textures::DARK, 1.0), (1.0, 21.0, 35.0, 22.6, RED, 1.3), (8.0, 8.0, 35.0, 26.0, block::EXPRESS, 1.0), (4.5, 12.0, 8.0, 26.0, block::EXPRESS, 0.96), (1.0, 17.0, 4.5, 26.0, block::EXPRESS, 0.92), (3.0, 26.0, 35.0, 28.0, textures::DARK, 1.5)];
+    let saloon: &[Shape] = &[(3.0, 12.5, 8.5, 17.0, textures::DARK, 1.0), (10.5, 12.5, 16.5, 17.0, textures::DARK, 1.0), (19.0, 12.5, 25.0, 17.0, textures::DARK, 1.0), (27.0, 12.5, 32.5, 17.0, textures::DARK, 1.0), (1.0, 21.0, 35.0, 22.6, RED, 1.3), (1.0, 8.0, 35.0, 26.0, block::EXPRESS, 1.0), (2.0, 26.0, 34.0, 28.0, textures::DARK, 1.5)];
     let shapes = match id {
+        block::EXPRESS => express,
+        block::SALOON => saloon,
         block::LAYER => layer,
         LOCO => loco,
         COACH => coach,

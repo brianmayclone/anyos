@@ -84,6 +84,8 @@ pub mod wildfire;
 pub mod errands;
 #[path = "demo/coal.rs"]
 pub mod coal;
+#[path = "demo/express.rs"]
+pub mod express;
 #[path = "demo/coal_yard.rs"]
 pub mod coal_yard;
 #[path = "demo/cape.rs"]
@@ -166,6 +168,7 @@ enum Scene {
     /// A nuclear plant from its start to its end.
     Plant,
     Coal,
+    Express,
     /// A Tokamak from the first cold on.
     Ring,
     /// Both of them built block by block.
@@ -473,6 +476,10 @@ impl Demo {
             Scene::Ring if second != self.stage => {
                 return self.missed(second).for_each(|second| ring::act(s, second));
             }
+            Scene::Express if second != self.stage => {
+                return self.missed(second).for_each(|second| express::act(s, second));
+            }
+            Scene::Express => return,
             Scene::Coal if second != self.stage => {
                 return self.missed(second).for_each(|second| coal::act(s, second));
             }

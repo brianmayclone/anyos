@@ -44,6 +44,9 @@ pub struct Circuit {
     fires: BTreeMap<Cell, f32>,
     /// Kilowatts given and needed on the line of every source and big user.
     pub lines: BTreeMap<Cell, [f32; 2]>,
+    /// Kilowatts left on the line of every substation, towns not counted, and
+    /// a cell that names the line.
+    pub spare: BTreeMap<Cell, (f32, Cell)>,
     /// The share of its wish every connection of a village gets.
     pub served: BTreeMap<Cell, f32>,
 }
@@ -68,6 +71,7 @@ fn needs(world: &World, cell: Cell) -> f32 {
         STILL => 20.0,
         COOLER => 60.0,
         HEATER => world.draws.get(&cell).copied().unwrap_or(0.0),
+        SUBSTATION => world.traction.get(&cell).copied().unwrap_or(0.0),
         _ => 0.0,
     }
 }
@@ -264,9 +268,10 @@ impl Circuit {
                 } else if id != CHARGE && power != (id == LAMP_ON) {
                     writes.push((cell, if power { LAMP_ON } else { LAMP }));
                 }
-            } else if matches!(item(id), STATION | PUMP | TURBINE | GENERATOR | BATTERY | COOLER | HEATER | STILL) {
+            } else if matches!(item(id), STATION | PUMP | TURBINE | GENERATOR | BATTERY | COOLER | HEATER | STILL | SUBSTATION) {
                 if !SIDES.iter().any(|s| wire(at(world, step(cell, *s)))) {
                     self.lines.remove(&cell);
+                    self.spare.remove(&cell);
                     self.served.remove(&cell);
                     if id == STATION_ON {
                         writes.push((cell, STATION));
@@ -334,8 +339,11 @@ impl Circuit {
             writes.push((cell, if share >= crate::world::ENOUGH { STATION_ON } else { STATION }));
         }
         for &cell in parts.iter().chain(&batteries) {
-            if matches!(item(at(world, cell)), STATION | PUMP | TURBINE | GENERATOR | WATER_WHEEL | BATTERY | COOLER | HEATER | STILL) {
+            if matches!(item(at(world, cell)), STATION | PUMP | TURBINE | GENERATOR | WATER_WHEEL | BATTERY | COOLER | HEATER | STILL | SUBSTATION) {
                 self.lines.insert(cell, [supply, need + wish]);
+            }
+            if item(at(world, cell)) == SUBSTATION {
+                self.spare.insert(cell, (supply - need, start));
             }
         }
         for cell in cells {

@@ -545,6 +545,13 @@ chimney, two boilers on three turbines, a belt and a goods wagon that bring coal
 `--showcase --coal --land=3 --seed=42` shows one. Measured in anyOS over VirGL on an
 RTX card at 1600x900: medians of 46 to 61 pictures a second by day and at night.
 
+`forger_express.rs` checks electric trains: no power, no ride; the wire from mast to
+mast and around a curve; masts from the track wagon; what a weak line leaves over, two
+substations on one line; braking before curves and the end of the track.
+`--showcase --express --land=3 --seed=42` drives one along the first miles of the old
+line. Measured in anyOS over VirGL on an RTX card at 1600x900: medians of 43 to 51
+pictures a second by day.
+
 `--showcase --story=cape --hour=22` shows a lighthouse at night and somebody who fishes
 through the ice in winter; `forger_angling.rs` lands the fish from there.
 

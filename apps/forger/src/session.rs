@@ -311,7 +311,7 @@ pub fn engine(s: &GameState) -> Option<&Seen> {
         _ => s.sim.riding(HOST),
     };
     let (id, _) = ride?;
-    s.sim.rails.seen.iter().find(|c| c.id == id && c.kind == block::LOCO)
+    s.sim.rails.seen.iter().find(|c| c.id == id && block::is_engine(c.kind))
 }
 
 pub fn call(s: &mut GameState, call: Call) {

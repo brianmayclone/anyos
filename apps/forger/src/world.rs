@@ -213,6 +213,12 @@ pub struct World {
     pub running: BTreeMap<[i32; 3], f32>,
     /// Boilers of coal power stations.
     pub boilers: alloc::collections::BTreeSet<[i32; 3]>,
+    /// Heads of overhead masts and the side of their arms, whether one was
+    /// set or fell, substations, and the kilowatts trains take from each.
+    pub gantries: BTreeMap<[i32; 3], u8>,
+    pub rigged: bool,
+    pub feeders: alloc::collections::BTreeSet<[i32; 3]>,
+    pub traction: BTreeMap<[i32; 3], f32>,
     /// Cores of reactors, and lamps under power.
     pub cores: alloc::collections::BTreeSet<[i32; 3]>,
     pub lamps: alloc::collections::BTreeSet<[i32; 3]>,
@@ -296,6 +302,10 @@ impl World {
             machines: Default::default(),
             running: Default::default(),
             boilers: Default::default(),
+            gantries: Default::default(),
+            rigged: false,
+            feeders: Default::default(),
+            traction: Default::default(),
             cores: Default::default(),
             lamps: Default::default(),
             rings: Default::default(),
@@ -487,6 +497,25 @@ impl World {
                 }
             }
             if pole { self.poles.insert(cell) } else { self.poles.remove(&cell) };
+        }
+        if block::gantry(id) != self.gantries.get(&cell).copied() {
+            self.rigged = true;
+            // The wires around it change as well.
+            let far = block::WIRE_SPAN;
+            for [x, _, z] in self.gantries.range([cell[0] - far, i32::MIN, i32::MIN]..=[cell[0] + far, i32::MAX, i32::MAX]).map(|(c, _)| *c) {
+                if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x), chunk_coord(z))) {
+                    chunk.dirty |= (z - cell[2]).abs() <= far;
+                }
+            }
+            match block::gantry(id) {
+                Some(d) => self.gantries.insert(cell, d),
+                None => self.gantries.remove(&cell),
+            };
+        }
+        if block::item(id) == block::SUBSTATION {
+            self.rigged |= self.feeders.insert(cell);
+        } else {
+            self.rigged |= self.feeders.remove(&cell);
         }
         if block::item(id) == block::GENERATOR { self.engines.insert(cell) } else { self.engines.remove(&cell) };
         if block::item(id) == block::BOILER { self.boilers.insert(cell) } else { self.boilers.remove(&cell) };

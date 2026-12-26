@@ -15,6 +15,8 @@ pub mod duct;
 #[path = "mesh/devices.rs"]
 mod devices;
 pub use devices::{beam, rope};
+#[path = "mesh/gantry.rs"]
+mod gantry;
 #[path = "mesh/furniture.rs"]
 pub mod furniture;
 #[path = "mesh/boiler.rs"]

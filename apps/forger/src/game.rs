@@ -312,6 +312,11 @@ fn look_from_outside(s: &mut crate::state::GameState, now: u32) -> [f32; 3] {
     let (up, level) = sin_cos(-s.player.pitch);
     let (side, ahead) = sin_cos(s.player.yaw);
     let back = scale([side * level, up, -ahead * level], -1.0);
+    // Beside the wire, not in it, where there is room.
+    let electric = crate::session::engine(s).is_some_and(|e| e.kind == block::EXPRESS);
+    let beside = [x + ahead * 1.9, y + 0.9, z + side * 1.9];
+    let [bx, by, bz] = beside.map(player::floor);
+    let [x, y, z] = if electric && !world.is_solid(bx, by, bz) { beside } else { [x, y, z] };
     let most = if s.player.seat.is_some() { 8.0 } else { 3.25 };
     // Below water it stays there, else it would show the land with the sight of a diver.
     let [cx, cy, cz] = [x, y, z].map(player::floor);

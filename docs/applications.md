@@ -343,6 +343,12 @@ An endless land with villages, weather and seasons, drawn through libgl
   to 340 kW, a piece of coal lasts 40 seconds at full fire. Belts that pass it feed it,
   and goods wagons that stand beside a running belt tip their load onto it. A boiler
   without water loses its steam and its fire, but does not burst.
+- High-speed train: power cars and express coaches on any rails, up to 160 km/h. They
+  need an overhead wire: masts beside the track, at most 24 blocks apart, closer at
+  curves, and a substation next to a cable with power, within eight blocks of a mast.
+  The track wagon sets masts too when it is loaded with them. Trains only get what
+  lamps and pumps leave over, and go slower with less. Without power the train
+  stops. It brakes by itself before curves, the end of the track and other trains.
 - Lighthouse: a lamp under power, 18 blocks above the water, 12 above the ground and
   close to wide water. At night its two beams go around, once in twelve seconds.
 - Tokamak: sixteen vessels in a circle around a heart, eight magnet coils on them,
