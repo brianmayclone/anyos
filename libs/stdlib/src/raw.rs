@@ -240,6 +240,7 @@ pub(crate) const SYS_AUTHENTICATE: u32 = 223;
 pub(crate) const SYS_CHMOD: u32 = 224;
 pub(crate) const SYS_SET_FILE_TIME: u32 = 729;
 pub(crate) const SYS_FILE_SIZE: u32 = 730;
+pub(crate) const SYS_WINDOW_NEWS: u32 = 732;
 pub(crate) const SYS_CHOWN: u32 = 225;
 pub(crate) const SYS_ADDUSER: u32 = 226;
 pub(crate) const SYS_DELUSER: u32 = 227;

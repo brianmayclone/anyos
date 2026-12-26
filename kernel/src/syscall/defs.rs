@@ -304,6 +304,8 @@ pub const SYS_SPAWN_REDIRECTED: u32 = 728;
 pub const SYS_SET_FILE_TIME: u32 = 729;
 /// The size of a file with 64 bits.
 pub const SYS_FILE_SIZE: u32 = 730;
+/// Wakes between the window host of a Windows program and the program.
+pub const SYS_WINDOW_NEWS: u32 = 732;
 pub const SYS_DEBUG_THREADS: u32 = 316;
 pub const SYS_DEBUG_GET_FPU: u32 = 317;
 pub const SYS_DEBUG_AWAIT: u32 = 318;

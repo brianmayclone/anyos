@@ -113,6 +113,7 @@ static uintptr_t peer_send(WinMessage m, int wide, u32 flags, u32 ms, int *done)
     }
     u32 start = GetTickCount();
     for (;;) {
+        u32 seen = news_number();
         if (WxePeers(PEER_RESULT | room << 32, ticket, (uintptr_t)&mail, m.l)) {
             if (done) *done = 1;
             return mail.result;
@@ -121,7 +122,7 @@ static uintptr_t peer_send(WinMessage m, int wide, u32 flags, u32 ms, int *done)
             WxePeers(PEER_CANCEL, ticket, 0, 0);
             return fail(1460);
         }
-        if (!dispatch_sent()) Sleep(1);
+        if (!dispatch_sent()) news_answer(seen, start, ms);
     }
 }
 

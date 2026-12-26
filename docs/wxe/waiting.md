@@ -51,6 +51,17 @@ Everybody who has something for a thread calls `waits::tell_thread` or service
 | `0x0333` | number, count, handles, milliseconds | wait for any of these objects or for news, reported like one more object |
 | `0x0334` | thread, or 0 | tell a thread of the same user, or ask for the own number |
 
+`win32/news.h` has this for the messages of both widths. Everything that is sent
+or answered tells the other thread. COM calls, timers and some notifications do
+not tell yet, so a message loop still looks once a millisecond.
+
+A window belongs to a native program, the window host (`bin/wxeui`). Both share
+the memory of the window. The kernel tells the host after each command and
+picture, the host tells the owner after each answer and event. For this it has
+the native call `window_news`, which reaches the owner of its own window and
+nobody else (`ui/host_news.rs`). Input from the desktop does not wake the host,
+so without work it looks every 10 ms.
+
 ## Locks of the programs
 
 Critical sections and SRW locks are words in the memory of the program. Without

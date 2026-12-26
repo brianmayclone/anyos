@@ -263,7 +263,9 @@ int WIN(EndDialog, 8) EndDialog(uintptr_t h, uintptr_t result) {
         b->modal_result = result;
         b->modal_state = 2;
     }
+    u32 tid = live && b->tid != me() ? b->tid : 0;
     leave();
+    if (tid) news_tell(tid);
     return live ? 1 : fail(1400);
 }
 
@@ -272,6 +274,7 @@ static uintptr_t run_dialog(uintptr_t h) {
     uintptr_t result = UINTPTR_MAX;
     int shown = 0;
     while (h) {
+        u32 seen = news_number();
         enter();
         Window64 *b = binding(h);
         int state = b ? b->modal_state : 0;
@@ -291,7 +294,7 @@ static uintptr_t run_dialog(uintptr_t h) {
         // before waiting, even when there is no queued message.
         WinMessage msg;
         if (!PeekMessageW(&msg, 0, 0, 0, 1)) {
-            Sleep(1);
+            news_wait(seen, 0, NULL, NEWS_LOOP);
         } else if (msg.msg == 0x12) {
             DestroyWindow(h);
             PostQuitMessage((int)msg.w);

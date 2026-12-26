@@ -30,8 +30,10 @@ static void release_sends(u32 tid) {
         Sent *s = sends + i;
         if (s->sender == tid)
             finish_send(s, 0, SENT_FREE);
-        else if (s->target == tid && (s->state == SENT_WAITING || s->state == SENT_RUNNING))
+        else if (s->target == tid && (s->state == SENT_WAITING || s->state == SENT_RUNNING)) {
             finish_send(s, 0, s->sender ? SENT_DONE : SENT_FREE);
+            if (s->sender) news_tell(s->sender);
+        }
     }
 }
 
@@ -73,10 +75,14 @@ static int dispatch_sent(void) {
 #endif
             result = control_message(m.h, m.msg, m.w, m.l, call.wide);
     }
+    u32 waiting = 0;
     enter();
-    if (s->ticket == call.ticket && s->state == SENT_RUNNING)
-        finish_send(s, result, call.sender ? SENT_DONE : SENT_FREE);
+    if (s->ticket == call.ticket && s->state == SENT_RUNNING) {
+        waiting = s->sender; // zero after a timeout
+        finish_send(s, result, waiting ? SENT_DONE : SENT_FREE);
+    }
     leave();
+    if (waiting) news_tell(waiting);
     return 1;
 }
 
@@ -134,12 +140,15 @@ static uintptr_t queue_bounded(WinMessage message, int wide, u32 serial, int not
     s->operation = operation;
     __builtin_memcpy(s->rect, rect, sizeof(rect));
     __atomic_add_fetch(&pending_sends, 1, __ATOMIC_RELEASE);
+    u32 receiver = b->tid;
+    leave();
+    news_tell(receiver);
     // A notification belongs to the receiver even if its sender exits.
-    if (notify) {
-        leave();
+    if (notify)
         return 1;
-    }
     for (;;) {
+        u32 seen = news_number();
+        enter();
         if (s->state == SENT_DONE || (s->state == SENT_WAITING && b->serial != serial)) {
             uintptr_t result = s->result;
             finish_send(s, 0, SENT_FREE);
@@ -156,8 +165,7 @@ static uintptr_t queue_bounded(WinMessage message, int wide, u32 serial, int not
         }
         leave();
         if (!dispatch_sent())
-            Sleep(1);
-        enter();
+            news_answer(seen, start, done ? ms : UINT32_MAX);
     }
 }
 static uintptr_t queue_operation(WinMessage message, int wide, u32 serial, int notify,

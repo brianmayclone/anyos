@@ -484,6 +484,8 @@ fn send(pd: u64, ptr: u64, data: u64) -> Result<u64, u32> {
     mail.try_reserve(1).map_err(|_| 8u32)?;
     mail.push(Mail { ticket, sender, target, processes: [pd, receiver], header, data, state: State::Waiting });
     IN_TRANSIT.store(mail.len() as u32, Ordering::Release);
+    drop(mail);
+    waits::tell_thread(target);
     Ok(ticket)
 }
 
@@ -545,6 +547,9 @@ fn reply(ptr: u64, data: u64) -> Result<u64, u32> {
     mail[i].header.result = header.result;
     mail[i].header.size = data.len() as u32;
     mail[i].data = data;
+    let sender = mail[i].sender;
+    drop(mail);
+    waits::tell_thread(sender);
     Ok(1)
 }
 
@@ -598,6 +603,7 @@ fn release(sent: impl Fn(&Mail) -> bool, received: impl Fn(&Mail) -> bool) {
     if IN_TRANSIT.load(Ordering::Acquire) == 0 {
         return;
     }
+    let mut waiting = Vec::new();
     let mut mail = MAIL.lock();
     mail.retain_mut(|m| {
         let (sent, received) = (sent(m), received(m));
@@ -606,6 +612,7 @@ fn release(sent: impl Fn(&Mail) -> bool, received: impl Fn(&Mail) -> bool) {
                 m.state = State::Done;
                 m.header.size = 0;
                 m.data = Vec::new();
+                waiting.push(m.sender);
             }
             return true;
         }
@@ -616,6 +623,8 @@ fn release(sent: impl Fn(&Mail) -> bool, received: impl Fn(&Mail) -> bool) {
         !sent && !received
     });
     IN_TRANSIT.store(mail.len() as u32, Ordering::Release);
+    drop(mail);
+    waiting.into_iter().for_each(waits::tell_thread);
 }
 
 /// Low word of `op` is the operation, the high part a buffer capacity.

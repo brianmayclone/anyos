@@ -17,6 +17,7 @@ mod file_dialog;
 mod formats;
 mod keys;
 mod window_style;
+pub(super) mod host_news;
 mod palette;
 mod paint;
 pub(super) mod peers;
@@ -344,31 +345,7 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
     cmd.target.store(target, Ordering::Relaxed);
     cmd.set_args(args);
     cmd.op.store(op, Ordering::Release);
-    // A reply from a concurrently running window host is usually available
-    // before a scheduler round trip. Keep this speculative wait bounded.
-    for _ in 0..4096 {
-        if cmd.op.load(Ordering::Acquire) == 0 {
-            return Some(cmd.result.load(Ordering::Relaxed));
-        }
-        core::hint::spin_loop();
-    }
-    // Let a running host acknowledge short operations without imposing a
-    // fixed two-tick latency on every text measurement. Keep the existing
-    // two-second budget for a sleeping or unresponsive host.
-    for attempt in 0..2016 {
-        if cmd.op.load(Ordering::Acquire) == 0 {
-            return Some(cmd.result.load(Ordering::Relaxed));
-        }
-        if surface.closed.load(Ordering::Acquire) != 0 {
-            return None;
-        }
-        if attempt < 16 {
-            scheduler::schedule();
-        } else {
-            crate::syscall::handlers::sys_sleep(1);
-        }
-    }
-    None
+    host_news::answer(surface)
 }
 
 /// The top-level window of this process that a message box for `owner` belongs
@@ -2157,7 +2134,10 @@ fn publish_worker_frame(
             }, Ordering::Release);
             Some(1)
         })??;
-        if result == 1 { return Some(result); }
+        if result == 1 {
+            host_news::tell_host(root.host);
+            return Some(result);
+        }
         crate::syscall::handlers::sys_sleep(2);
     }
     None
@@ -2265,9 +2245,10 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
             }
             surface.frame_size.store(s.width | (s.height << 16), Ordering::Relaxed);
             surface.frame_ready.store(FRAME_ROOT, Ordering::Release);
+            host_news::tell_host(s.host);
             return Some(dib.height as u64);
         }
-        crate::syscall::handlers::sys_sleep(2);
+        host_news::wait_frame(surface);
     }
     None
 }

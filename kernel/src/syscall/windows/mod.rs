@@ -434,6 +434,11 @@ pub(crate) fn embedded_placement(host: u32, out: u64) -> bool {
     ui::peers::placement(host, out)
 }
 
+/// Wakes between the native host of a window and the program, for the host.
+pub(crate) fn window_news(op: u32, seen: u32, ms: u32) -> u32 {
+    ui::host_news::dispatch(op, seen, ms)
+}
+
 pub fn cleanup_process(pd: u64) {
     rpc::cleanup(pd);
     activation::cleanup(pd);

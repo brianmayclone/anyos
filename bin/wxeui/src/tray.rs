@@ -1,6 +1,6 @@
 //! Notification-area service for one WXE UI thread. A Windows message-only
 //! window has no native drawing surface, so it uses a windowless TrayClient.
-use anyos_std::{ipc, process, String, Vec};
+use anyos_std::{ipc, news, process, String, Vec};
 use core::sync::atomic::Ordering;
 use libcompositor_client::{TrayClient, EVT_STATUS_ICON_CLICK};
 use libwxeui::{
@@ -209,6 +209,8 @@ impl Tray {
 
     fn run(&mut self, surface: &Surface) {
         while surface.closed.load(Ordering::Acquire) == 0 {
+            let seen = news::number();
+            let queued = surface.queued();
             while let Some(event) = self.client.poll_event() {
                 if event.event_type == EVT_STATUS_ICON_CLICK {
                     if let Some(icon) = self.icons.iter().find(|i| i.native == event.arg1) {
@@ -224,11 +226,15 @@ impl Tray {
                 cmd.result
                     .store(error | ((empty as u32) << 31), Ordering::Relaxed);
                 cmd.op.store(0, Ordering::Release);
+                news::tell_owner();
                 if empty {
                     break;
                 }
             }
-            process::sleep(10);
+            if surface.queued() != queued {
+                news::tell_owner();
+            }
+            news::wait(seen, 10); // clicks do not wake this thread
         }
         for item in &self.icons {
             item.remove(&self.client);

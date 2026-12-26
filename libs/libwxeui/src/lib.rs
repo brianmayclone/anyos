@@ -753,6 +753,11 @@ impl Surface {
         }
     }
 
+    /// Changes with every event for the program.
+    pub fn queued(&self) -> u32 {
+        self.write.load(Ordering::Relaxed)
+    }
+
     pub fn push(&self, message: u32, wparam: u32, lparam: u32) {
         self.push_to(0, message, wparam, lparam);
     }

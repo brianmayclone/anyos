@@ -82,6 +82,7 @@ static u32 me(void) { return GetCurrentThreadId(); }
 static u32 slot = UINT32_MAX;
 static void release_queue(void *);
 #endif
+#include "news.h"
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
         Sleep(0);
@@ -1149,6 +1150,7 @@ static int enqueue(u32 tid, uintptr_t h, u32 msg, uintptr_t w, uintptr_t l, u32 
     queue[count++] = (Message){.tid = tid, .category = category, .internal_paint = category == 32,
                                .data = {.h = h, .msg = msg, .w = w, .l = l, .ticks = ticks}};
     leave();
+    if (tid != me()) news_tell(tid);
     return 1;
 }
 int WIN(PostMessageW, 16) PostMessageW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
@@ -2243,9 +2245,14 @@ int WIN(GetMessageW, 16) GetMessageW(WinMessage *out, uintptr_t h, u32 low, u32 
     }
     if (!ensure_queue())
         return -1;
-    while (!PeekMessageW(out, h, low, high, 1)) {
+    if (!PeekMessageW(out, h, low, high, 1)) {
         report_input_idle();
-        Sleep(1);
+        for (;;) {
+            u32 seen = news_number();
+            if (PeekMessageW(out, h, low, high, 1)) break;
+            report_input_idle();
+            news_wait(seen, 0, NULL, NEWS_LOOP);
+        }
     }
     return out->msg != 0x12;
 }
@@ -2264,7 +2271,11 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
     if (!ensure_queue())
         return UINT32_MAX;
     u32 start = GetTickCount();
+    // Timers, consoles and some processes are no objects of the kernel.
+    int native = 1;
+    for (u32 i = 0; i < n; ++i) native &= (u32)(handles[i] >> 24) == 0x52;
     for (;;) {
+        u32 seen = news_number();
         if ((flags & 2) && wxe_run_apcs()) return 0xc0;
         if (n) {
             u32 status = WaitForMultipleObjectsEx(n, handles, 0, 0, flags & 2);
@@ -2287,7 +2298,10 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
         if (ms != UINT32_MAX && GetTickCount() - start >= ms)
             return 258;
         if (mask) report_input_idle();
-        Sleep(1);
+        // Without a mask only the objects end the wait.
+        u32 waited = native ? n : 0, status = news_wait(seen, waited, handles, NEWS_LOOP);
+        if (status < waited || (status >= 0x80 && status < 0x80 + waited)) // taken, or abandoned
+            return status;
     }
 }
 u32 WIN(MsgWaitForMultipleObjects, 20)

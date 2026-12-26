@@ -2,6 +2,7 @@
 //! here can be addressed, never arbitrary IDs from the compositor.
 extern crate alloc;
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
+use anyos_std::news;
 use core::{cell::Cell, sync::atomic::Ordering};
 use libanyui_client::{self as ui, dpi, Widget};
 use libwxeui::*;
@@ -450,6 +451,7 @@ impl Controls {
             if cmd.target.load(Ordering::Relaxed) != self.parent || default.is_none() {
                 cmd.result.store(0, Ordering::Relaxed);
                 cmd.op.store(0, Ordering::Release);
+                news::tell_owner();
                 return;
             }
             let mut title_buf = [0; 1024];
@@ -458,6 +460,7 @@ impl Controls {
             // dialog_result without a command timeout while the user chooses.
             cmd.result.store(1, Ordering::Relaxed);
             cmd.op.store(0, Ordering::Release);
+            news::tell_owner();
             let path = ui::FileDialog::file_with_title(
                 title,
                 if op == SAVE_FILE_W { default.as_deref() } else { None },
@@ -475,6 +478,7 @@ impl Controls {
             };
             cmd.result.store(result, Ordering::Relaxed);
             cmd.op.store(0, Ordering::Release);
+            news::tell_owner();
         }
     }
 

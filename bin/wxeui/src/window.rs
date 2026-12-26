@@ -1,6 +1,6 @@
 extern crate alloc;
 use alloc::rc::Rc;
-use anyos_std::ipc;
+use anyos_std::{ipc, news};
 use core::cell::RefCell;
 use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, dpi, Widget};
@@ -711,11 +711,13 @@ pub fn run(args: &str) {
                         child_pixels.push(unsafe { src.add(i).read_volatile() } | opaque);
                     }
                     surface.frame_ready.store(0, Ordering::Release);
+                    news::tell_owner();
                     controls.present_child(target, &child_pixels, w, h, frame == FRAME_CHILD_ALPHA);
                     return;
                 }
             }
             surface.frame_ready.store(0, Ordering::Release);
+            news::tell_owner();
             return;
         }
         if frame != FRAME_ROOT {
@@ -727,6 +729,7 @@ pub fn run(args: &str) {
         let size = surface.frame_size.load(Ordering::Relaxed);
         if size != 0 && (size & 0xffff, size >> 16) != dimensions {
             surface.frame_ready.store(0, Ordering::Release);
+            news::tell_owner();
             return;
         }
         let src = (addr + PIXELS) as *const u32;
@@ -744,6 +747,7 @@ pub fn run(args: &str) {
             *p = if loaned { 0 } else { pixel };
         }
         surface.frame_ready.store(0, Ordering::Release);
+        news::tell_owner();
         if !pixels.is_empty() {
             controls.match_label_contrast(&pixels, dimensions.0, true);
             controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), true);
@@ -757,7 +761,12 @@ pub fn run(args: &str) {
     // to input and composition after at most 5ms or 128 commands.
     let pending = || surface.command.op.load(Ordering::Acquire) != 0;
     let mut busy = 0;
-    while ui::run_once() {
+    let mut told = 0;
+    // The owner wakes this thread after each command and picture. Input from
+    // the desktop does not, so an idle host still looks after it regularly.
+    loop {
+        let seen = news::number();
+        if !ui::run_once() { break; }
         let command = pending();
         if command || surface.frame_ready.load(Ordering::Acquire) != 0 {
             busy = 5;
@@ -775,15 +784,15 @@ pub fn run(args: &str) {
                 pump();
             }
         }
+        if surface.queued() != told {
+            told = surface.queued();
+            news::tell_owner();
+        }
         if pending() || surface.frame_ready.load(Ordering::Acquire) != 0 {
             continue;
         }
-        if busy != 0 {
-            busy -= 1;
-            anyos_std::process::sleep(1);
-        } else {
-            anyos_std::process::sleep(10);
-        }
+        news::wait(seen, if busy != 0 { 1 } else { 10 });
+        busy = u32::saturating_sub(busy, 1);
     }
     surface.closed.store(1, Ordering::Release);
     ipc::shm_unmap(shm);
