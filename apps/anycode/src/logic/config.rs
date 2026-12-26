@@ -19,6 +19,7 @@ pub struct Config {
     pub show_blanks: bool,
     pub word_wrap: bool,
     pub auto_save: bool,
+    pub format_on_save: bool,
     pub reopen_last_project: bool,
     pub terminal_font_size: u32,
     pub sidebar_width: u32,
@@ -182,6 +183,7 @@ impl Config {
             show_blanks: json_bool(&val, "show_blanks", false),
             word_wrap: json_bool(&val, "word_wrap", false),
             auto_save: json_bool(&val, "auto_save", defaults.auto_save),
+            format_on_save: json_bool(&val, "format_on_save", defaults.format_on_save),
             reopen_last_project: json_bool(
                 &val,
                 "reopen_last_project",
@@ -269,6 +271,7 @@ impl Config {
         );
         obj.set("show_line_numbers", Value::Bool(self.show_line_numbers));
         obj.set("auto_save", Value::Bool(self.auto_save));
+        obj.set("format_on_save", Value::Bool(self.format_on_save));
         obj.set("reopen_last_project", Value::Bool(self.reopen_last_project));
         obj.set(
             "terminal_font_size",
@@ -360,6 +363,7 @@ impl Config {
             tab_width: 4,
             show_line_numbers: true,
             auto_save: false,
+            format_on_save: false,
             reopen_last_project: true,
             terminal_font_size: 13,
             sidebar_width: 27,

@@ -175,6 +175,8 @@ pub enum Request {
     Signature,
     Format,
     Actions,
+    /// The action that puts the imports of a file in order.
+    Imports,
     ResolveAction,
     WorkspaceSymbols,
     Command,
@@ -210,6 +212,7 @@ pub enum Event {
     Locations(Request, Context, Vec<Location>),
     Edits(Request, Context, Vec<FileEdit>),
     Actions(Context, Vec<Action>),
+    Imports(Context, Vec<Action>),
     Symbols(Vec<Symbol>),
     /// What the server is busy with, empty when done.
     Progress(String),
@@ -245,6 +248,8 @@ struct Pending {
 
 pub struct Client {
     pub outgoing: Vec<u8>,
+    /// How the next file to format is indented: columns, and whether by tabs.
+    pub indent: (u32, bool),
     framer: Framer,
     /// Prefix of server paths in the native file system.
     mount: String,
@@ -291,6 +296,7 @@ impl Client {
             mount: String::from(mount),
             drive: if mount == super::workspace::WINDOWS { "/C:" } else { "" },
             asks_problems: false,
+            indent: (4, false),
             language,
             ready: false,
             utf8: false,
@@ -553,8 +559,8 @@ impl Client {
             Request::Format => params.set(
                 "options",
                 object(&[
-                    ("tabSize", 4u32.into()),
-                    ("insertSpaces", Value::Bool(true)),
+                    ("tabSize", self.indent.0.into()),
+                    ("insertSpaces", Value::Bool(!self.indent.1)),
                 ]),
             ),
             _ => {}
@@ -600,6 +606,15 @@ impl Client {
             range.start,
             params,
         )
+    }
+
+    pub fn imports(&mut self, path: &str, range: Range) -> bool {
+        let only = array(["source.organizeImports".into()]);
+        let params = object(&[
+            ("range", self.range_value(path, range)),
+            ("context", object(&[("diagnostics", array([])), ("only", only)])),
+        ]);
+        self.ask("textDocument/codeAction", Request::Imports, path, range.start, params)
     }
 
     /// The edits of a chosen action, now or with a later `Edits` event.
@@ -877,7 +892,7 @@ impl Client {
                 };
                 Event::Edits(request, context, files)
             }
-            Request::Actions => {
+            Request::Actions | Request::Imports => {
                 let list = items(result)
                     .iter()
                     .filter(|a| a["disabled"].is_null())
@@ -896,7 +911,11 @@ impl Client {
                         }
                     })
                     .collect();
-                Event::Actions(context, list)
+                if request == Request::Imports {
+                    Event::Imports(context, list)
+                } else {
+                    Event::Actions(context, list)
+                }
             }
             Request::WorkspaceSymbols => Event::Symbols(
                 items(result)
@@ -1030,7 +1049,7 @@ impl Client {
             self.notify("$/cancelRequest", object(&[("id", old.id.into())]));
         }
         params.set("textDocument", self.identifier(path));
-        if !matches!(request, Request::Format | Request::Actions | Request::Problems | Request::Names) {
+        if !matches!(request, Request::Format | Request::Actions | Request::Imports | Request::Problems | Request::Names) {
             params.set("position", self.position_value(path, at));
         }
         let context = Context {

@@ -6168,5 +6168,8 @@
   "Name of the function": "Name vo de Funktion",
   "The program can only go on within the function where it stands": "S Programm chan nur i de Funktion wiitermache, won es staht",
   "Your unsaved changes are back. {} was also changed on the disk meanwhile, compare before you save.": "Dini ungspicherete Änderige sind wider da. {} isch underdesse au uf de Platte gänderet worde, verglich vor em Spichere.",
-  "Your unsaved changes in {} files are back.": "Dini ungspicherete Änderige sind wider da. Dateie: {}"
+  "Your unsaved changes in {} files are back.": "Dini ungspicherete Änderige sind wider da. Dateie: {}",
+  "Organize Imports": "Importe ordne",
+  "Format on Save": "Bim Spichere formatiere",
+  "The imports are in order": "D Importe sind i de Ornig"
 }

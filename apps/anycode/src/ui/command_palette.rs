@@ -216,6 +216,7 @@ impl CommandPalette {
             (265, "Show Definition Here", "Code", ""),
             (173, "Rename...", "Code", "F2"),
             (174, "Format Document", "Code", ""),
+            (280, "Organize Imports", "Code", ""),
             (189, "Design Form from This File", "Code", ""),
             (175, "Restart Language Server", "Code", ""),
             (176, "Install Tools...", "Build", ""),

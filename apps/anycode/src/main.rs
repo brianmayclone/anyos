@@ -441,6 +441,7 @@ fn build_and_run(
         .separator()
         .item_with_keys(64, t("Rename..."), &crate::ui::keys("F2"), 0)
         .item(65, t("Format Document"), 0)
+        .item(280, t("Organize Imports"), 0)
         .separator()
         .item_with_keys(260, t("Set or Remove Bookmark"), &crate::ui::keys("Alt+F2"), 0)
         .item_with_keys(261, t("Next Bookmark"), &crate::ui::keys("Shift+F2"), 0)

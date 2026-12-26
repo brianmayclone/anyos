@@ -35,6 +35,8 @@ pub struct Assist {
     progress: Vec<(Kind, String)>,
     /// When a server last reported progress, in milliseconds.
     progress_at: u32,
+    /// This file was saved and gets its form now.
+    pub formats: Option<String>,
 }
 
 impl Assist {
@@ -51,6 +53,7 @@ impl Assist {
             hover_closed: false,
             progress: Vec::new(),
             progress_at: 0,
+            formats: None,
         }
     }
 }
@@ -348,6 +351,7 @@ fn handle(kind: Kind, event: Event) {
         Event::Edits(_, context, files) => {
             // An action that ran a command has made its changes itself.
             if files.iter().all(|f| f.edits.is_empty()) {
+                super::tidy::gave_up();
                 return;
             }
             // Edits refer to the text the server knew.
@@ -357,10 +361,12 @@ fn handle(kind: Kind, event: Event) {
                 .iter()
                 .any(|f| f.path == context.path && f.version != context.version);
             if changed {
-                s.status
-                    .set_analysis_status(t("The file changed meanwhile. Please try again."));
-            } else {
-                apply(&files);
+                // Someone who writes on has not asked for this.
+                if !super::tidy::gave_up() {
+                    s.status.set_analysis_status(t("The file changed meanwhile. Please try again."));
+                }
+            } else if apply(&files) {
+                super::tidy::formatted(&context.path);
             }
         }
         Event::Apply { id, edits, current } => {
@@ -407,10 +413,17 @@ fn handle(kind: Kind, event: Event) {
             s.editor_view.show_completions(s.file_mgr.active, &rows, "");
             s.assist.offer = Offer::Actions(context, list);
         }
+        Event::Imports(context, list) => {
+            let Some(server) = s.assist.servers.of(kind).filter(|_| current(&context).is_some()) else { return };
+            let edits = super::tidy::imports_arrived(&mut server.client, &context, list);
+            server.flush();
+            apply(&edits);
+        }
         Event::Symbols(list) => s.command_palette.set_symbols(kind, list),
         Event::Failed(request, message) => {
             // Servers refuse questions while a text is still changing.
-            if !matches!(
+            let unasked = request == Request::Format && super::tidy::gave_up();
+            if !unasked && !matches!(
                 request,
                 Request::Completion | Request::Hover | Request::Signature
             ) {

@@ -299,9 +299,7 @@ fn find_references() {
 }
 
 fn format_document() {
-    if !assist::request(Request::Format) {
-        assist::no_server();
-    }
+    crate::logic::tidy::format();
 }
 
 /// Keys of the design surface. Anything else goes on to the usual shortcuts.
@@ -418,7 +416,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         263 => crate::logic::bookmarks::remove_all(),
         264 => show_open_tasks(),
         265 => crate::logic::peek::ask(),
-        id @ 266..=279 => crate::logic::text_view::run(id),
+        id @ 266..=280 => crate::logic::text_view::run(id),
         27 => app().output.show_problems(),
         28 => app().output.show_terminal(),
         29 => commands::toggle_inspector(),
@@ -1379,7 +1377,7 @@ fn execute_palette_command(cmd_id: u32) {
         263 => crate::logic::bookmarks::remove_all(),
         264 => show_open_tasks(),
         265 => crate::logic::peek::ask(),
-        id @ 266..=279 => crate::logic::text_view::run(id),
+        id @ 266..=280 => crate::logic::text_view::run(id),
         106 => commands::open_active_file_to_side(),
         107 => commands::show_recent_projects(),
         110 => commands::build(),

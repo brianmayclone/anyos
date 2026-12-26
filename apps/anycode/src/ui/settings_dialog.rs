@@ -85,6 +85,7 @@ struct Form {
     line_height: ui::TextField,
     line_numbers: ui::Toggle,
     auto_save: ui::Toggle,
+    format_on_save: ui::Toggle,
     ai: AiForm,
     tools: [ui::TextField; 8],
     sidebar_width: ui::TextField,
@@ -107,6 +108,7 @@ impl Form {
         }
         self.line_numbers.set_state(config.show_line_numbers as u32);
         self.auto_save.set_state(config.auto_save as u32);
+        self.format_on_save.set_state(config.format_on_save as u32);
         self.reopen.set_state(config.reopen_last_project as u32);
         for (field, path) in self.tools.iter().zip([
             &config.crust_path,
@@ -138,6 +140,7 @@ impl Form {
         }
         config.show_line_numbers = self.line_numbers.get_state() != 0;
         config.auto_save = self.auto_save.get_state() != 0;
+        config.format_on_save = self.format_on_save.get_state() != 0;
         config.reopen_last_project = self.reopen.get_state() != 0;
         for (field, path) in self.tools.iter().zip([
             &mut config.crust_path,
@@ -208,6 +211,7 @@ fn open(initial: usize) {
         line_height: editor.field("Line Height", 80),
         line_numbers: editor.switch("Line Numbers"),
         auto_save: editor.switch("Auto Save"),
+        format_on_save: editor.switch("Format on Save"),
         ai: AiForm::new(&assistant.page, LABEL_X, FIELD_X, FIELD_W, assistant.y),
         tools: [
             "Rust Compiler",

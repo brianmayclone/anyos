@@ -92,6 +92,7 @@ pub mod line_diff;
 pub mod line_history;
 pub mod rescue;
 pub mod text_view;
+pub mod tidy;
 pub mod widen;
 pub mod side_editor;
 pub mod source_control;

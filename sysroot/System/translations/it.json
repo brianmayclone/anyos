@@ -7595,5 +7595,8 @@
   "Name of the function": "Nome della funzione",
   "The program can only go on within the function where it stands": "Il programma può continuare solo nella funzione in cui si trova",
   "Your unsaved changes are back. {} was also changed on the disk meanwhile, compare before you save.": "Le modifiche non salvate sono tornate. Nel frattempo anche {} è cambiato sul disco, confronta prima di salvare.",
-  "Your unsaved changes in {} files are back.": "Le modifiche non salvate sono tornate. File: {}"
+  "Your unsaved changes in {} files are back.": "Le modifiche non salvate sono tornate. File: {}",
+  "Organize Imports": "Organizza importazioni",
+  "Format on Save": "Formatta al salvataggio",
+  "The imports are in order": "Le importazioni sono in ordine"
 }

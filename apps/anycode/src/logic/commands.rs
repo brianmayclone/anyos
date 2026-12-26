@@ -509,6 +509,15 @@ pub fn save_tab(active: usize) {
     update_status();
     s.git_idle = u32::MAX / 2;
     schedule_live_check(active);
+    super::tidy::saved(active);
+}
+
+/// Saves what the formatter made of a file that was saved just before.
+pub fn save_formatted(index: usize) {
+    let s = app();
+    save_index(s, index, true);
+    s.editor_view.update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+    update_status();
 }
 
 /// Lets the user choose another name. A file that is there is not replaced

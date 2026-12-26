@@ -37,6 +37,7 @@ pub fn run(id: u32) {
         277 => line_changes::take_back(),
         278 => super::debugging::jump_to_cursor(),
         279 => super::debugging::add_function(),
+        280 => super::tidy::organize_imports(),
         _ => {}
     }
 }
