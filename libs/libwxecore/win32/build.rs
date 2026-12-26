@@ -353,6 +353,8 @@ pub fn build() {
                 ])
                 // COM methods and client callbacks are __stdcall throughout.
                 .args(matches!(unit, "dwrite32" | "wic" | "wic_encode").then_some("-mrtd"))
+                // Clang 18 does not take SSE2 for granted on this target.
+                .args((unit == "memory_blocks").then_some("-msse2"))
                 .arg("-I")
                 .arg(&dir)
                 .arg(format!("-I{bear}/inc"))
