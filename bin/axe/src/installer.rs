@@ -109,6 +109,7 @@ pub fn stopped(id: &str, reason: &str) {
     paragraph(&v, reason, 124, c.text);
     button(&v, "Close", 0, true, |_| ui::quit());
     win.on_close(|_| ui::quit());
+    ui::steps::close_with_escape(&win);
     anyos_std::println!("AXE_STOPPED {}", id);
     ui::run();
 }
@@ -191,7 +192,10 @@ pub fn show(path: &str) {
         return;
     }
     let win = ui::Window::new_with_flags(t("Install Android App"), -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
-    let _dock = crate::dock_icon::publish(128, 128, &crate::play::icon_pixels(true));
+    let _dock = ui::Icon::load_scaled("/System/media/icons/apps/anypkg.ico", 128).and_then(|icon| {
+        let bytes: anyos_std::Vec<u8> = icon.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+        crate::dock_icon::publish(icon.width, icon.height, &bytes)
+    });
     let v = ui::View::new();
     v.set_dock(ui::DOCK_FILL);
     v.set_color(ui::theme::colors().window_bg);
@@ -210,6 +214,7 @@ pub fn show(path: &str) {
         }
     });
     win.on_close(|_| ui::quit());
+    ui::steps::close_with_escape(&win);
     ui::run();
     ui::kill_timer(timer);
     staged.borrow_mut().take();

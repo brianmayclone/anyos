@@ -250,6 +250,7 @@ pub fn show(path: &str) {
     let view = v.id();
     let timer = ui::set_timer(100, move || step(&ui::View::from_id(view)));
     win.on_close(|_| ui::quit());
+    ui::steps::close_with_escape(&win);
     ui::run();
     ui::kill_timer(timer);
     // The installation itself completes without the window.

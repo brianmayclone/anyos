@@ -122,7 +122,11 @@ fn failure(v: &ui::View, reason: &str) {
     anyos_std::println!("MXE_IMAGE_STOP {}", reason);
     let c = ui::theme::colors();
     page(v, symbol("alert-triangle", c.warning), t("Not installed"), t("Nothing was changed."));
-    let mut text = String::from(t(reason));
+    // What is behind the colon are technical words.
+    let mut text = match reason.split_once(": ") {
+        Some((what, why)) => anyos_std::format!("{}: {}", t(what), why),
+        None => String::from(t(reason)),
+    };
     if let Some(first) = text.get_mut(..1) {
         first.make_ascii_uppercase();
     }
@@ -213,6 +217,7 @@ pub fn stopped(bundle: &str, name: &str) {
     paragraph(&v, t("Not every macOS app works in anyOS yet."), 124, c.text);
     button(&v, t("Close"), 0, true, |_| ui::quit());
     win.on_close(|_| ui::quit());
+    ui::steps::close_with_escape(&win);
     ui::run();
 }
 
@@ -282,6 +287,7 @@ pub fn show(path: &str) {
         }
     });
     win.on_close(|_| ui::quit());
+    ui::steps::close_with_escape(&win);
     ui::run();
     ui::kill_timer(timer);
     // Closing the window stops copying. The worker removes what it wrote.

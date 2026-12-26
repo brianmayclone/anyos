@@ -21,7 +21,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **anyMail:** the settings keep their side bar while a page scrolls, and the dialogs for a new account stay in front of the main window.
 - **Settings** opens one window. A second start shows its page there.
 - **French and Italian:** the campaign of Forger, the descriptions in the App Store and the installation are translated.
-- **Packages:** Escape closes the window that installs a package.
+- **Packages:** Escape closes the windows that install packages, also those of Windows, macOS and Android. A damaged file is called damaged, and more reasons are translated.
 - **Sharp symbols:** the symbols on buttons, in lists and in setup windows are drawn for the size and scale of the display. Before, all came from pictures of 32 pixels, and larger ones were blurred.
 
 ## 0.5.6143 (2026-12-26)

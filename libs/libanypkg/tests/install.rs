@@ -173,6 +173,21 @@ fn leaves_other_applications_alone() {
     assert_eq!(p.state(), ["Drawing.app ?", "Paint.app 1.0"]);
 }
 #[test]
+fn names_the_fault_without_a_list_of_publishers() {
+    let p = Place::new("list");
+    let path = format!("{}/p.anypkg", p.0);
+    let why = |file: &[u8]| {
+        std::fs::write(&path, file).unwrap();
+        install::check(&path, &p.apps(), &install::trusted().unwrap(), &HERE, &mut |_| true).err().unwrap()
+    };
+    assert!(why(b"no package").contains("not a package"));
+    let mut file = paint("1.0");
+    file.pop();
+    assert!(why(&file).contains("damaged"));
+    assert!(why(&paint("1.0")).contains("does not know the publisher"));
+}
+
+#[test]
 fn stops_without_a_trace() {
     let p = Place::new("stops");
     fs::FREE.set(1000);

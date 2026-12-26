@@ -1350,6 +1350,9 @@ fn track_window(app_tid: u32, animate: bool) {
     }
     let icon_path = if bin_path == "/System/bin/wxeui" {
         String::from("/System/media/icons/program.ico")
+    } else if matches!(bin_path.as_str(), "/System/bin/wxe" | "/System/bin/mxe") {
+        // Their programs have slots of their own. What is left installs.
+        String::from("/System/media/icons/apps/anypkg.ico")
     } else {
         anyos_std::icons::app_icon_path(&bin_path)
     };

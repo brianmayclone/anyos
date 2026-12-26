@@ -18,6 +18,15 @@ pub fn open(title: &str) -> (Window, View) {
     (win, v)
 }
 
+/// Escape closes the window like its red button.
+pub fn close_with_escape(win: &Window) {
+    win.on_key_down(|key| {
+        if key.keycode == crate::KEY_ESCAPE {
+            crate::quit();
+        }
+    });
+}
+
 /// Starts a step: picture, title and one line of explanation.
 pub fn page(v: &View, picture: Option<Icon>, title: &str, detail: &str) {
     let c = theme::colors();

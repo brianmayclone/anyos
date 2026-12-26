@@ -67,7 +67,8 @@ pub fn trusted() -> Result<List> {
     let roots: Vec<_> = roots.lines().filter_map(crate::manifest::unhex).collect();
     match fs::read_to_vec(PUBLISHERS) {
         Ok(file) => List::open(&file, &roots),
-        Err(_) => Err("anyOS does not know the publisher of this package."),
+        // An empty list allows nothing, and a damaged file is still called damaged.
+        Err(_) => Ok(List::default()),
     }
 }
 
