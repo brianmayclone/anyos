@@ -11,6 +11,8 @@ pub struct OpenFileData {
     pub modified: bool,
     pub is_untitled: bool,
     pub version: u32,
+    /// Its tab stays at the front, whatever else is closed.
+    pub pinned: bool,
 }
 
 /// Manages the list of open files and the active tab index.
@@ -42,6 +44,7 @@ impl FileManager {
             modified: false,
             is_untitled: false,
             version: 1,
+            pinned: false,
         });
         self.files.len() - 1
     }
@@ -57,6 +60,7 @@ impl FileManager {
             modified: false,
             is_untitled: true,
             version: 1,
+            pinned: false,
         });
         (idx, p)
     }
@@ -69,6 +73,7 @@ impl FileManager {
             modified: false,
             is_untitled: true,
             version: 1,
+            pinned: false,
         });
         self.files.len() - 1
     }
@@ -94,6 +99,27 @@ impl FileManager {
             self.active = self.files.len() - 1;
         }
         self.active
+    }
+
+    pub fn pinned(&self) -> usize {
+        self.files.iter().filter(|f| f.pinned).count()
+    }
+
+    /// Pins a tab or takes the pin away. Pinned ones stand first. Returns the
+    /// new place.
+    pub fn toggle_pin(&mut self, index: usize) -> usize {
+        let Some(file) = self.files.get_mut(index) else { return index };
+        file.pinned = !file.pinned;
+        let to = self.pinned() - usize::from(self.files[index].pinned);
+        let file = self.files.remove(index);
+        self.files.insert(to, file);
+        self.active = match self.active {
+            active if active == index => to,
+            active if active < index && active >= to => active + 1,
+            active if active > index && active <= to => active - 1,
+            active => active,
+        };
+        to
     }
 
     /// Mark a file as modified.
@@ -157,4 +183,28 @@ pub fn read_file(file_path: &str) -> Option<Vec<u8>> {
 /// Write data to a file.
 pub fn write_file(file_path: &str, data: &[u8]) -> bool {
     anyos_std::fs::write_bytes(file_path, data).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_tabs_stand_first() {
+        let mut m = FileManager::new();
+        for name in ["/a", "/b", "/c", "/d"] {
+            m.add_page(name);
+        }
+        let names = |m: &FileManager| m.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>().concat();
+        m.set_active(1);
+        assert_eq!(m.toggle_pin(2), 0);
+        assert_eq!((names(&m).as_str(), m.active, m.pinned()), ("/c/a/b/d", 2, 1));
+        assert_eq!(m.toggle_pin(2), 1);
+        assert_eq!((names(&m).as_str(), m.active, m.pinned()), ("/c/b/a/d", 1, 2));
+        assert_eq!(m.toggle_pin(0), 1);
+        assert_eq!((names(&m).as_str(), m.active, m.pinned()), ("/b/c/a/d", 0, 1));
+        assert_eq!(m.toggle_pin(0), 0);
+        assert_eq!((names(&m).as_str(), m.active, m.pinned()), ("/b/c/a/d", 0, 0));
+        assert_eq!(m.toggle_pin(9), 9);
+    }
 }

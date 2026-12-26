@@ -336,3 +336,5 @@ anyui_marshal_set_text
     anyui_timeline_show
     anyui_timeline_get
     anyui_set_appearance
+    anyui_tabbar_set_pinned
+    anyui_tabbar_get_pressed

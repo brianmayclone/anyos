@@ -104,6 +104,7 @@ pub mod relations;
 pub mod symbols;
 pub mod tasks;
 pub mod coverage;
+pub mod tabs;
 pub mod test_list;
 pub mod test_values;
 pub mod testing;

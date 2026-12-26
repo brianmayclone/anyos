@@ -52,6 +52,7 @@ pub struct Config {
     pub trusted_projects: Vec<String>,
     pub session_project: String,
     pub session_files: Vec<String>,
+    pub session_pinned: Vec<String>,
     pub session_active_file: String,
     /// Written and read by `debugging`.
     pub breakpoints: Vec<String>,
@@ -222,6 +223,7 @@ impl Config {
             trusted_projects: json_str_array(&val, "trusted_projects"),
             session_project: json_str(&val, "session_project", ""),
             session_files: json_str_array(&val, "session_files"),
+            session_pinned: json_str_array(&val, "session_pinned"),
             session_active_file: json_str(&val, "session_active_file", ""),
             breakpoints: json_str_array(&val, "breakpoints"),
             every_exception: json_bool(&val, "every_exception", false),
@@ -318,6 +320,7 @@ impl Config {
             Value::String(self.session_project.clone()),
         );
         obj.set("session_files", json_string_array(&self.session_files));
+        obj.set("session_pinned", json_string_array(&self.session_pinned));
         obj.set(
             "session_active_file",
             Value::String(self.session_active_file.clone()),
@@ -394,6 +397,7 @@ impl Config {
             trusted_projects: Vec::new(),
             session_project: String::new(),
             session_files: Vec::new(),
+            session_pinned: Vec::new(),
             session_active_file: String::new(),
             breakpoints: Vec::new(),
             every_exception: false,

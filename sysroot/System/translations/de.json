@@ -7914,5 +7914,14 @@
   "Keep Block Headings in View": "Blockanfänge oben zeigen",
   "Expected": "Erwartet",
   "Actual": "Tatsächlich",
-  "Compare Values": "Werte vergleichen"
+  "Compare Values": "Werte vergleichen",
+  "Close All": "Alle schließen",
+  "Close Others": "Andere schließen",
+  "Close Saved": "Gespeicherte schließen",
+  "Pin Tab": "Tab anheften",
+  "Unpin Tab": "Tab lösen",
+  "Close Other Tabs": "Andere Tabs schließen",
+  "Close Saved Tabs": "Gespeicherte Tabs schließen",
+  "Close All Tabs": "Alle Tabs schließen",
+  "Pin or Unpin Tab": "Tab anheften oder lösen"
 }

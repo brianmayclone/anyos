@@ -51,6 +51,20 @@ impl TabBar {
         (lib().tabbar_set_tab_icon)(self.container.ctrl.id, index, pixels.as_ptr(), w, h);
     }
 
+    /// Keep the first tabs in view, with a pin instead of the close button. A
+    /// click on the pin arrives at `on_tab_close`. `menu` is their context menu.
+    pub fn set_pinned(&self, count: u32, menu: &crate::ContextMenu) {
+        if let Some(set) = lib().tabbar_set_pinned {
+            set(self.container.ctrl.id, count, menu.id());
+        }
+    }
+
+    /// The tab that was pressed last. The context menu belongs to it.
+    pub fn pressed_tab(&self) -> Option<usize> {
+        let tab = lib().tabbar_get_pressed.map_or(u32::MAX, |get| get(self.container.ctrl.id));
+        (tab != u32::MAX).then_some(tab as usize)
+    }
+
     /// Clear the icon for a tab.
     pub fn clear_tab_icon(&self, index: u32) {
         (lib().tabbar_set_tab_icon)(self.container.ctrl.id, index, core::ptr::null(), 0, 0);

@@ -88,6 +88,8 @@ enum EditorTab {
 /// Manages the tab bar and TextEditor instances (UI layer).
 pub struct EditorView {
     pub tab_bar: ui::TabBar,
+    /// For usual tabs and for pinned ones.
+    pub tab_menus: [ui::ContextMenu; 2],
     pub panel: ui::View,
     pub context_menu: ui::ContextMenu,
     /// The one beside the main editor, see `logic::side_editor`.
@@ -122,6 +124,12 @@ impl EditorView {
         tab_bar.set_size(600, 38);
         tab_bar.set_color(tc.toolbar_bg);
         panel.add(&tab_bar);
+        let tab_menus = ["Pin Tab", "Unpin Tab"].map(|pin| {
+            let items = ["Close", "Close Others", "Close Saved", "Close All", "-", pin, "Copy Path"].map(anyos_std::i18n::t);
+            let menu = ui::ContextMenu::new(&items.join("|"));
+            panel.add(&menu);
+            menu
+        });
 
         let breadcrumb_bar = ui::View::new();
         breadcrumb_bar.set_dock(ui::DOCK_TOP);
@@ -216,6 +224,7 @@ impl EditorView {
 
         Self {
             tab_bar,
+            tab_menus,
             panel,
             context_menu,
             beside: false,
@@ -419,9 +428,19 @@ impl EditorView {
         }
     }
 
+    pub fn move_editor(&mut self, from: usize, to: usize) {
+        if from.max(to) < self.editors.len() {
+            let editor = self.editors.remove(from);
+            self.editors.insert(to, editor);
+        }
+    }
+
     /// Update the tab bar labels.
     pub fn update_tab_labels(&self, labels: &str, active: usize) {
         self.tab_bar.set_text(labels);
+        if !self.beside {
+            self.tab_bar.set_pinned(crate::app().file_mgr.pinned() as u32, &self.tab_menus[1]);
+        }
         self.tab_bar.set_state(active as u32);
         for (i, label) in labels.split('|').filter(|l| !l.is_empty()).enumerate() {
             let name = label.trim_end_matches(" *");

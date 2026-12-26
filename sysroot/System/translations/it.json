@@ -7605,5 +7605,14 @@
   "Keep Block Headings in View": "Mantieni visibile l'inizio dei blocchi",
   "Expected": "Previsto",
   "Actual": "Effettivo",
-  "Compare Values": "Confronta i valori"
+  "Compare Values": "Confronta i valori",
+  "Close All": "Chiudi tutto",
+  "Close Others": "Chiudi gli altri",
+  "Close Saved": "Chiudi i file salvati",
+  "Pin Tab": "Fissa scheda",
+  "Unpin Tab": "Sblocca scheda",
+  "Close Other Tabs": "Chiudi le altre schede",
+  "Close Saved Tabs": "Chiudi le schede salvate",
+  "Close All Tabs": "Chiudi tutte le schede",
+  "Pin or Unpin Tab": "Fissa o sblocca scheda"
 }

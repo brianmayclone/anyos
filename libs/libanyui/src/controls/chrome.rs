@@ -476,6 +476,7 @@ pub(super) enum Symbol {
     Search,
     Plus,
     Close,
+    Pin,
 }
 
 // A 14-point square in eighths of a point. Use round caps and sample the
@@ -485,7 +486,14 @@ fn symbol_ink(symbol: Symbol, x: i32, y: i32) -> bool {
         let t = ((x + y) / 2).clamp(start, end);
         (x - t) * (x - t) + (y - t) * (y - t) <= 36
     };
+    let bar = |x: i32, y: i32, half: i32, top: i32, bottom: i32| {
+        let (dx, dy) = ((x.abs() - half).max(0), (top - y).max(y - bottom).max(0));
+        dx * dx + dy * dy <= 30
+    };
     match symbol {
+        // Head, two sides, collar and needle.
+        Symbol::Pin => bar(x, y, 17, -36, -36) || bar(x.abs() - 12, y, 0, -36, 2)
+            || bar(x, y, 25, 4, 4) || bar(x, y, 0, 4, 38),
         Symbol::Up => diagonal(-x.abs(), -y - 16, -32, 0),
         Symbol::Down => diagonal(-x.abs(), y - 16, -32, 0),
         Symbol::Left => diagonal(-x - 16, -y.abs(), -32, 0),

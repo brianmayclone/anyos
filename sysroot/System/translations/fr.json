@@ -7607,5 +7607,14 @@
   "Keep Block Headings in View": "Garder le début des blocs visible",
   "Expected": "Attendu",
   "Actual": "Obtenu",
-  "Compare Values": "Comparer les valeurs"
+  "Compare Values": "Comparer les valeurs",
+  "Close All": "Tout fermer",
+  "Close Others": "Fermer les autres",
+  "Close Saved": "Fermer les fichiers enregistrés",
+  "Pin Tab": "Épingler l'onglet",
+  "Unpin Tab": "Détacher l'onglet",
+  "Close Other Tabs": "Fermer les autres onglets",
+  "Close Saved Tabs": "Fermer les onglets enregistrés",
+  "Close All Tabs": "Fermer tous les onglets",
+  "Pin or Unpin Tab": "Épingler ou détacher l'onglet"
 }

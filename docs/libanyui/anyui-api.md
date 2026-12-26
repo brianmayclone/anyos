@@ -1276,6 +1276,8 @@ fn connect_panels(&self, panels: &[&impl Widget])  // Auto-switch visibility
 fn show_plus(&self, show: bool)                // Show/hide "+" (new-tab) button
 fn on_active_changed(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
 fn on_tab_close(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
+fn set_pinned(&self, count: u32, menu: &ContextMenu)   // the first tabs stay in view and show a pin
+fn pressed_tab(&self) -> Option<usize>                 // the tab that a context menu belongs to
 fn on_double_click(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)  // Double-click on a tab
 ```
 

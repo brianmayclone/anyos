@@ -520,6 +520,8 @@ struct AnyuiLib {
     update_menu_item_fn: extern "C" fn(u32, u32, u32),
     on_menu_item_fn: extern "C" fn(u32, Callback, u64),
     // TabBar extensions
+    pub(crate) tabbar_set_pinned: Option<extern "C" fn(u32, u32, u32)>,
+    pub(crate) tabbar_get_pressed: Option<extern "C" fn(u32) -> u32>,
     pub(crate) tabbar_show_plus: extern "C" fn(u32, u32),
     pub(crate) tabbar_set_tab_icon: extern "C" fn(u32, u32, *const u32, u32, u32),
 }
@@ -965,6 +967,8 @@ pub fn init() -> bool {
             set_menu_fn: resolve(&handle, "anyui_set_menu"),
             update_menu_item_fn: resolve(&handle, "anyui_update_menu_item"),
             on_menu_item_fn: resolve(&handle, "anyui_on_menu_item"),
+            tabbar_set_pinned: resolve_optional(&handle, "anyui_tabbar_set_pinned"),
+            tabbar_get_pressed: resolve_optional(&handle, "anyui_tabbar_get_pressed"),
             tabbar_show_plus: resolve(&handle, "anyui_tabbar_show_plus"),
             tabbar_set_tab_icon: resolve(&handle, "anyui_tabbar_set_tab_icon"),
             _handle: handle,

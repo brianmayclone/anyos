@@ -6,7 +6,7 @@ use libanyui_client::{CaretCommand, LineCommand};
 use crate::ui::file_actions;
 use crate::app;
 use crate::logic::lsp::{relatives::Direction, Request};
-use crate::logic::{ai, assist, commands, debugging, design, git, relations, side_editor, tasks};
+use crate::logic::{ai, assist, commands, debugging, design, git, relations, side_editor, tabs, tasks};
 use crate::ui::run_panel::{DebugMenus, Node};
 use crate::ui::sidebar::SidebarContextKind;
 use crate::util::path;
@@ -416,6 +416,12 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         258 => commands::toggle_blanks(),
         259 => commands::toggle_word_wrap(),
         281 => commands::toggle_block_headings(),
+        282 => {
+            tabs::others().map(tabs::close);
+        }
+        283 => tabs::close(tabs::Which::Saved),
+        284 => tabs::close(tabs::Which::All),
+        285 => tabs::toggle_pin(app().file_mgr.active),
         260 => crate::logic::bookmarks::toggle(),
         261 => crate::logic::bookmarks::go(false),
         262 => crate::logic::bookmarks::go(true),
@@ -1125,8 +1131,12 @@ pub fn wire_editor() {
     });
 
     app().editor_view.tab_bar.on_tab_close(|e| {
-        commands::close_tab(e.index as usize);
+        tabs::end_button(e.index as usize);
     });
+    app().editor_view.tab_bar.set_context_menu(&app().editor_view.tab_menus[0]);
+    for menu in &app().editor_view.tab_menus {
+        menu.on_item_click(|e| tabs::menu(e.index));
+    }
 
     app()
         .editor_view
@@ -1378,6 +1388,12 @@ fn execute_palette_command(cmd_id: u32) {
         258 => commands::toggle_blanks(),
         259 => commands::toggle_word_wrap(),
         281 => commands::toggle_block_headings(),
+        282 => {
+            tabs::others().map(tabs::close);
+        }
+        283 => tabs::close(tabs::Which::Saved),
+        284 => tabs::close(tabs::Which::All),
+        285 => tabs::toggle_pin(app().file_mgr.active),
         260 => crate::logic::bookmarks::toggle(),
         261 => crate::logic::bookmarks::go(false),
         262 => crate::logic::bookmarks::go(true),

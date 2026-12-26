@@ -6182,5 +6182,14 @@
   "5 seconds": "5 Sekunde",
   "10 seconds": "10 Sekunde",
   "20 seconds": "20 Sekunde",
-  "30 seconds": "30 Sekunde"
+  "30 seconds": "30 Sekunde",
+  "Close All": "Alli schliesse",
+  "Close Others": "Anderi schliesse",
+  "Close Saved": "Gspeichereti schliesse",
+  "Pin Tab": "Tab aahefte",
+  "Unpin Tab": "Tab löse",
+  "Close Other Tabs": "Anderi Tabs schliesse",
+  "Close Saved Tabs": "Gspeichereti Tabs schliesse",
+  "Close All Tabs": "Alli Tabs schliesse",
+  "Pin or Unpin Tab": "Tab aahefte oder löse"
 }

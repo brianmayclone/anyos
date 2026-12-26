@@ -70,6 +70,13 @@ mod text_overview;
 mod text_editor;
 #[path = "anyui/carets.rs"]
 mod caret_tests;
+mod icon_button {
+    pub fn blit_alpha_opacity(_: &crate::draw::Surface, _: i32, _: i32, _: u32, _: u32, _: &[u32], _: u32) {}
+}
+#[path = "../libs/libanyui/src/controls/tabbar.rs"]
+mod tabbar;
+#[path = "anyui/tabs.rs"]
+mod tab_tests;
 #[path = "anyui/headings.rs"]
 mod heading_tests;
 #[path = "anyui/follow.rs"]

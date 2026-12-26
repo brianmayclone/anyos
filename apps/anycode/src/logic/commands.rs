@@ -2332,11 +2332,15 @@ pub(super) fn reopen_active() {
     if app().file_mgr.files[index].modified {
         save_tab(index);
     }
+    let pinned = app().file_mgr.files[index].pinned;
     close_confirmed(index);
     open_file(&path);
+    if let Some(index) = app().file_mgr.find_open(&path).filter(|_| pinned) {
+        super::tabs::toggle_pin(index);
+    }
 }
 
-fn close_confirmed(index: usize) {
+pub(super) fn close_confirmed(index: usize) {
     let s = app();
     if index >= s.file_mgr.count() {
         return;
@@ -3725,6 +3729,13 @@ pub fn restore_session() {
         }
     }
 
+    let s = app();
+    for index in 0..s.file_mgr.count() {
+        if s.config.session_pinned.contains(&s.file_mgr.files[index].path) {
+            super::tabs::toggle_pin(index);
+        }
+    }
+
     if !active_file.is_empty() {
         let s = app();
         if let Some(idx) = s.file_mgr.find_open(&active_file) {
@@ -3753,9 +3764,13 @@ pub fn persist_session() {
         .map(|proj| proj.root.clone())
         .unwrap_or_else(String::new);
     s.config.session_files.clear();
+    s.config.session_pinned.clear();
     for file in &s.file_mgr.files {
         if !file.is_untitled && path::exists(&file.path) {
             s.config.session_files.push(file.path.clone());
+            if file.pinned {
+                s.config.session_pinned.push(file.path.clone());
+            }
         }
     }
     s.config.session_active_file = s

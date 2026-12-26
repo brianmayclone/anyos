@@ -34,6 +34,13 @@ pub struct TabBar {
     nav_hover: i32,
     /// Whether the "+" (new-tab) button is shown.
     pub(crate) show_plus: bool,
+    /// So many tabs at the start stay in place and show a pin.
+    pinned: usize,
+    /// The context menu of those tabs, if it is another one.
+    pinned_menu: Option<crate::control::ControlId>,
+    /// The tab under the last press, and its button.
+    pressed: Option<usize>,
+    button: u32,
 }
 
 impl TabBar {
@@ -47,6 +54,10 @@ impl TabBar {
             scroll_offset: 0,
             nav_hover: -1,
             show_plus: false,
+            pinned: 0,
+            pinned_menu: None,
+            pressed: None,
+            button: 0,
         };
         tb.parse_labels();
         tb
@@ -78,6 +89,36 @@ impl TabBar {
         if self.scroll_offset >= self.labels.len() {
             self.scroll_offset = 0;
         }
+    }
+
+    pub fn set_pinned(&mut self, count: usize, menu: Option<crate::control::ControlId>) {
+        self.pinned_menu = menu;
+        if self.pinned != count {
+            self.pinned = count;
+            self.ensure_active_visible();
+            self.text_base.base.mark_dirty();
+        }
+    }
+
+    /// The tab that was pressed last. The context menu belongs to it.
+    pub fn pressed_tab(&self) -> Option<usize> {
+        self.pressed.filter(|tab| *tab < self.labels.len())
+    }
+
+    /// The menu for a right click. There is none beside the tabs.
+    pub fn menu(&self) -> Option<crate::control::ControlId> {
+        let tab = self.pressed_tab()?;
+        self.pinned_menu.filter(|_| tab < self.pinned).or(self.text_base.base.context_menu)
+    }
+
+    /// Of so many visible tabs, one can always be reached by scrolling.
+    fn kept(&self, visible: usize) -> usize {
+        self.pinned.min(visible.saturating_sub(1))
+    }
+
+    /// The tab at a place of the bar.
+    fn tab_at(&self, place: usize, visible: usize) -> usize {
+        if place < self.kept(visible) { place } else { place + self.scroll_offset }
     }
 
     pub fn set_tab_icon(&mut self, index: usize, data: Option<&[u32]>, w: u32, h: u32) {
@@ -206,8 +247,8 @@ impl TabBar {
             return (-1, false);
         }
         let rects = self.tab_rects();
-        let (has_overflow, _, _, _, _, _) = self.overflow_info();
-        let base = if has_overflow { self.scroll_offset } else { 0 };
+        let (has_overflow, _, _, visible, _, _) = self.overflow_info();
+        let tab = |place| if has_overflow { self.tab_at(place, visible) } else { place };
 
         for (i, &(tx, tw)) in rects.iter().enumerate() {
             if lx >= tx && lx < tx + tw {
@@ -220,9 +261,9 @@ impl TabBar {
                     && ly >= close_y
                     && ly < close_y + CLOSE_BTN_SIZE
                 {
-                    return ((base + i) as i32, true);
+                    return (tab(i) as i32, true);
                 }
-                return ((base + i) as i32, false);
+                return (tab(i) as i32, false);
             }
         }
         (-1, false)
@@ -276,8 +317,12 @@ impl TabBar {
             return;
         }
 
-        if active < self.scroll_offset {
-            self.scroll_offset = active;
+        let kept = self.kept(visible);
+        if active < kept {
+            return;
+        }
+        if active < self.scroll_offset + kept {
+            self.scroll_offset = active - kept;
         } else if active >= self.scroll_offset + visible {
             self.scroll_offset = active.saturating_sub(visible.saturating_sub(1));
         }
@@ -417,25 +462,25 @@ impl Control for TabBar {
         };
         let nav_area_s = arrow_reserve_s + plus_reserve_s;
 
-        let (per_tab_w, vis_start, vis_count) = if has_overflow {
+        let (per_tab_w, vis_count) = if has_overflow {
             let tab_area = w as i32 - nav_area_s;
             let tab_gaps = tab_gap * (visible as i32 + 1);
             let pw = ((tab_area - tab_gaps) / visible as i32).min(max_tab_w);
-            (pw, self.scroll_offset, visible)
+            (pw, visible)
         } else if n > 0 {
             let tab_area = w as i32 - plus_reserve_s;
             let total_gaps = tab_gap * (n + 1);
             let avail = tab_area - total_gaps;
             let pw = (avail / n).min(max_tab_w);
-            (pw, 0, self.labels.len())
+            (pw, self.labels.len())
         } else {
-            (0, 0, 0)
+            (0, 0)
         };
 
         // Draw tabs
         let mut cx = tab_gap;
         for vi in 0..vis_count {
-            let i = vis_start + vi;
+            let i = if has_overflow { self.tab_at(vi, visible) } else { vi };
             if i >= self.labels.len() {
                 break;
             }
@@ -513,7 +558,8 @@ impl Control for TabBar {
             let close_x = tab_x + tab_w - tab_pad_x - close_btn_size;
             let close_y = tab_y + (tab_h as i32 - close_btn_size) / 2;
             let closable = self.can_close();
-            let show_close = closable && (is_active || is_hovered);
+            let pinned = i < self.pinned;
+            let show_close = closable && (is_active || is_hovered || pinned);
 
             // Text area
             let mut text_area_left = tab_x + tab_pad_x;
@@ -622,7 +668,7 @@ impl Control for TabBar {
                 };
                 super::chrome::draw_symbol(
                     surface, close_x + close_btn_size / 2, close_y + close_btn_size / 2,
-                    super::chrome::Symbol::Close, fg,
+                    if pinned { super::chrome::Symbol::Pin } else { super::chrome::Symbol::Close }, fg,
                 );
             }
 
@@ -656,6 +702,13 @@ impl Control for TabBar {
         true
     }
 
+    fn handle_mouse_down(&mut self, lx: i32, ly: i32, button: u32) -> EventResponse {
+        let (tab, _) = self.hit_tab(lx, ly);
+        self.pressed = usize::try_from(tab).ok().filter(|_| self.hit_nav(lx, ly) < 0);
+        self.button = button;
+        EventResponse::CONSUMED
+    }
+
     fn handle_click(&mut self, lx: i32, ly: i32, _button: u32) -> EventResponse {
         // Check right-side nav buttons first
         let nav = self.hit_nav(lx, ly);
@@ -687,8 +740,13 @@ impl Control for TabBar {
         if tab < 0 {
             return EventResponse::IGNORED;
         }
+        // The middle button closes, too.
+        let middle = self.button & 4 != 0;
+        if middle && (!self.can_close() || (tab as usize) < self.pinned) {
+            return EventResponse::CONSUMED;
+        }
         self.text_base.base.state = tab as u32;
-        if is_close {
+        if is_close || middle {
             EventResponse::SUBMIT
         } else {
             EventResponse::CHANGED

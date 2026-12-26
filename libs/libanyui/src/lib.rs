@@ -5589,6 +5589,23 @@ pub extern "C" fn anyui_tabbar_show_plus(id: ControlId, show: u32) {
     }
 }
 
+/// So many tabs at the start of a TabBar are pinned: they stay in view and show
+/// a pin where others have the close button. `menu` is their context menu, 0
+/// takes that of the other tabs. A click on the pin reports as a close request.
+#[no_mangle]
+pub extern "C" fn anyui_tabbar_set_pinned(id: ControlId, count: u32, menu: ControlId) {
+    if let Some(bar) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_tabbar) {
+        bar.set_pinned(count as usize, (menu != 0).then_some(menu));
+    }
+}
+
+/// The tab that was pressed last, for its context menu. u32::MAX is none.
+#[no_mangle]
+pub extern "C" fn anyui_tabbar_get_pressed(id: ControlId) -> u32 {
+    let bar = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_tabbar);
+    bar.and_then(|bar| bar.pressed_tab()).map_or(u32::MAX, |tab| tab as u32)
+}
+
 /// Set or clear a per-tab ARGB icon on a TabBar.
 #[no_mangle]
 pub extern "C" fn anyui_tabbar_set_tab_icon(

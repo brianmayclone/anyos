@@ -1031,8 +1031,14 @@ pub fn run_once() -> u32 {
                                             ControlKind::TreeView,
                                         )
                                         .and_then(|tree| tree.hovered_menu());
-                                        if let Some(menu_id) =
-                                            row_menu.or(st.controls[idx2].base().context_menu)
+                                        let tabs = control::cast_ref::<crate::controls::tabbar::TabBar>(
+                                            &st.controls[idx2],
+                                            ControlKind::TabBar,
+                                        );
+                                        if let Some(menu_id) = match tabs {
+                                            Some(bar) => bar.menu(),
+                                            None => row_menu.or(st.controls[idx2].base().context_menu),
+                                        }
                                         {
                                             dismiss_popup(st);
                                             let owner = dyn_text_target.map_or(popup::Owner::Menu, popup::Owner::TextEdit);
