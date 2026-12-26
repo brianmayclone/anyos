@@ -133,6 +133,38 @@ fn a_long_journey() {
     assert_eq!(r.trains.len(), 1);
 }
 
+/// An engine alone from the third stop to the first, with a rest for water:
+/// the record of the story can be beaten, but not by dawdling.
+#[test]
+fn the_record_can_be_beaten() {
+    let mut w = new(3);
+    let home = w.lines.home().unwrap();
+    let mut r = Rails::default();
+    let from = Spot::middle(&w, home, EAST).unwrap();
+    let mut start = from;
+    while start.cell[0] < home[0] + land::HOP * 3 - 40 {
+        start = start.go(&w, 8.0).unwrap();
+    }
+    w.ensure_chunks_around(start.cell[0], start.cell[2], 2);
+    r.place(&w, 1, LOCO, start.cell, [-1.0, 0.0, 0.0]).unwrap();
+    r.trains[0].cars[0].coal = 60;
+    r.step(&mut w, |_| true, DT);
+    r.handle(1, 1, STONE, 0);
+    r.steer(1, [1.0, 0.0]);
+    let mut n = 0;
+    while r.seen[0].pos[0] > home[0] as f32 + 40.0 && n < 60 * 60 * 30 {
+        r.step(&mut w, |_| true, DT);
+        n += 1;
+        if n % 60 == 0 {
+            let [x, _, z] = r.seen[0].pos.map(math::floor);
+            w.ensure_chunks_around(x, z, 1);
+            w.chunks.retain(|k, _| (k.0 - (x >> 4)).abs() < 3 && (k.1 - (z >> 4)).abs() < 3);
+        }
+    }
+    println!("{} s for {} blocks, water left {:.2}, coal {}", n / 60, start.cell[0] - home[0], r.seen[0].water, r.seen[0].coal);
+    assert!((500..930).contains(&(n / 60)));
+}
+
 /// The camera behind the train in every tunnel of a line, at full speed.
 #[test]
 fn the_view_from_behind_stays_calm_in_tunnels() {

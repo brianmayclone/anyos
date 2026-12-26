@@ -82,6 +82,9 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Pages(_) => (String::from(t("Pages found")), count),
         Need::Temples(_) => (String::from(t("Temples reached")), count),
         Need::Smuggle(_) => (String::from(t("Loads past the guards")), count),
+        Need::Shed => (String::from(t("Rubble cleared away")), mark(has)),
+        Need::Second => (String::from(t("Number Two in Eikdal")), mark(has)),
+        Need::Record(all) => (tf("Under {} minutes", &[&(all / 60)]), mark(has)),
         Need::Trail(_) => (String::from(t("Places on the trail")), count),
         Need::Cull(_) => (String::from(t("Wolves shot")), count),
         Need::Raids(_) => (String::from(t("Raids without loss")), count),
@@ -118,7 +121,7 @@ fn needs(p: &Painter, x: i32, mut y: i32, w: i32, s: &GameState, story: &Story, 
     for &i in rows {
         let n = &task.needs[i];
         let (has, all) = story.progress(task, i, f);
-        let (mut what, count) = need(n, (has, all));
+        let (mut what, mut count) = need(n, (has, all));
         // Who takes it, where the list holds more than one village.
         if let (Need::Supply(stop, id, _), true) = (n, rows.len() > 2) {
             what = tf("{} for {}", &[&t(name(*id)), &place(s, *stop)]);
@@ -128,6 +131,11 @@ fn needs(p: &Painter, x: i32, mut y: i32, w: i32, s: &GameState, story: &Story, 
         }
         if let Need::Tell(stop) = n {
             what = place(s, *stop);
+        }
+        // The clock of the race.
+        if let (Need::Record(all), Some(time)) = (n, s.campaign.as_ref().and_then(|c| c.second.race)) {
+            let left = (*all as i32 - time as i32).max(0);
+            (what, count) = (String::from(t("Time left")), format!("{}:{:02}", left / 60, left % 60));
         }
         p.fill(x, y + 5, 6, 6, 3, if has >= all { ACCENT } else { 0x50FFFFFF });
         p.text(x + 14, y, 12, if has >= all { QUIET } else { 0xFFFFFFFF }, &what);

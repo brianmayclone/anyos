@@ -151,6 +151,10 @@ pub struct Facts<'a> {
     pub culled: u16,
     pub raids: u16,
     pub led: u16,
+    /// The second engine: dug out, at home, and faster than the record.
+    pub shed: bool,
+    pub second: bool,
+    pub record: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -315,6 +319,9 @@ impl Story {
             Need::Reach(stop) => ((f.stop == Some(stop)) as u32, 1),
             Need::Depth(n) => (f.depth.clamp(0.0, n as f32) as u32, n as u32),
             Need::Ride => (f.rides as u32, 1),
+            Need::Shed => (f.shed as u32, 1),
+            Need::Second => (f.second as u32, 1),
+            Need::Record(_) => (f.record as u32, 1),
             Need::Homes(n) => (f.homes.min(n) as u32, n as u32),
             Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) | Need::Spring | Need::Flood | Need::Under(_) => (self.handed(task.number, need).min(1) as u32, 1),
             Need::Works(_, n) | Need::Power(n) | Need::Lit(n) | Need::Chain(n) | Need::Burns(n) => {

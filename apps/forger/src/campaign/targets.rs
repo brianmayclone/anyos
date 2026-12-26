@@ -13,6 +13,10 @@ pub struct Target {
 }
 
 /// The well of the last village in the north.
+fn stop(s: &GameState, k: i32) -> Option<[i32; 2]> {
+    s.sim.world.lines.village(k).map(|[x, _, z]| [x, z])
+}
+
 fn village(s: &GameState) -> Option<[i32; 2]> {
     s.sim.world.lines.north()?.village.map(|v| [v.pos[0], v.pos[2]])
 }
@@ -41,6 +45,9 @@ pub fn targets(s: &GameState) -> Vec<Target> {
             }
             Need::Smuggle(_) => all.extend(c.debts.door.or_else(|| s.sim.world.lines.village(super::debts::STOP)).map(|d| Target { at: [d[0], d[2]], name: "The back door" })),
             // The first place only, from there on the prints lead.
+            Need::Shed => all.extend(c.second.shed.flatten().map(|d| Target { at: [d.yard()[0], d.yard()[2]], name: "The old engine shed" })),
+            Need::Record(_) if c.second.race.is_none() => all.extend(stop(s, super::second::START).map(|at| Target { at, name: "Start of the race" })),
+            Need::Record(_) | Need::Second => all.extend(stop(s, 0).map(|at| Target { at, name: "Platform of Eikdal" })),
             Need::Trail(_) if c.story.counted(*n) == 0 => all.extend(village(s).map(|at| Target { at, name: "The last village" })),
             Need::Cull(_) => all.extend(c.wolves.way.get(crate::life::trail::TRAIL - 1).map(|at| Target { at: *at, name: "The den" })),
             Need::Raids(_) => all.extend(c.wolves.pasture.map(|p| [p[0], p[2]]).or_else(|| village(s)).map(|at| Target { at, name: "Sheep" })),

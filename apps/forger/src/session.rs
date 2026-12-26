@@ -345,7 +345,7 @@ fn is_loco(s: &GameState, car: u32) -> bool {
 /// Step into a vehicle on rails, stoke it or load it. False if none is in view.
 pub fn handle(s: &mut GameState) -> bool {
     let Some(car) = vehicle_in_view(s) else { return false };
-    if is_loco(s, car) && crate::campaign::cold(s) {
+    if is_loco(s, car) && crate::campaign::cold(s, car) {
         return true;
     }
     let with = s.inventory.selected_block().unwrap_or(block::AIR);
@@ -375,7 +375,7 @@ pub fn unrail(s: &mut GameState) -> bool {
         return false;
     }
     let Some(car) = vehicle_in_view(s) else { return false };
-    if is_loco(s, car) && crate::campaign::cold(s) {
+    if is_loco(s, car) && crate::campaign::cold(s, car) {
         return true;
     }
     match &mut s.session {

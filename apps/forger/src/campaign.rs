@@ -8,6 +8,7 @@ pub mod rescue;
 #[path = "campaign/wildfire.rs"]
 pub mod wildfire;
 pub mod wolves;
+pub mod second;
 #[path = "campaign/errands.rs"]
 pub mod errands;
 #[path = "campaign/flood.rs"]
@@ -110,6 +111,7 @@ pub struct Campaign {
     pub rescue: rescue::Rescue,
     pub debts: debts::Debts,
     pub wolves: wolves::Wolves,
+    pub second: second::Second,
     /// The task somebody keeps on the picture.
     pub pinned: Option<u8>,
     /// When it was last looked at.
@@ -167,15 +169,18 @@ struct Seen {
     culled: u16,
     raids: u16,
     led: u16,
+    shed: bool,
+    second: bool,
+    record: bool,
 }
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
-        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities, pages: self.errands.pages, temples: self.errands.temples, sailed: self.errands.sailed as u16, under: self.errands.under, herd: self.errands.herd, kinds: self.errands.kinds, rescued: self.rescue.saved, smuggled: self.debts.runs, trail: self.wolves.found, culled: self.wolves.shot, raids: self.wolves.kept, led: self.wolves.led }
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities, pages: self.errands.pages, temples: self.errands.temples, sailed: self.errands.sailed as u16, under: self.errands.under, herd: self.errands.herd, kinds: self.errands.kinds, rescued: self.rescue.saved, smuggled: self.debts.runs, trail: self.wolves.found, culled: self.wolves.shot, raids: self.wolves.kept, led: self.wolves.led, shed: self.second.free, second: self.second.home, record: self.second.won }
     }
 }
 
@@ -268,7 +273,11 @@ pub fn close(s: &mut GameState) -> bool {
 }
 
 /// The engine stands cold until its boiler is mended.
-pub fn cold(s: &mut GameState) -> bool {
+pub fn cold(s: &mut GameState, car: u32) -> bool {
+    if second::cold(s, car) {
+        say(s, "", t("The fire box is full of rust. Jorin knows what she needs."));
+        return true;
+    }
     let cold = s.campaign.as_ref().is_some_and(|c| !c.story.is_done(crate::story::tasks::BOILER));
     if cold {
         say(s, "", t("The boiler is torn. Jorin can mend it."));
@@ -312,6 +321,7 @@ pub fn tick(s: &mut GameState) {
     rescue::tick(s, dt);
     debts::tick(s, dt);
     wolves::tick(s, dt);
+    second::tick(s, dt);
     look(s);
 }
 
@@ -450,6 +460,9 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         culled: seen.culled,
         raids: seen.raids,
         led: seen.led,
+        shed: seen.shed,
+        second: seen.second,
+        record: seen.record,
         spring: world.lines.north().and_then(|n| n.village).is_some_and(|v| s.sim.machines.pipes.flowing().any(|c| (c[0] - v.pos[0]).abs() < 64 && (c[2] - v.pos[2]).abs() < 64)),
     })
 }

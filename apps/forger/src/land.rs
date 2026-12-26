@@ -22,6 +22,8 @@ pub mod ruin;
 pub mod route;
 #[path = "land/shore.rs"]
 pub mod shore;
+#[path = "land/shed.rs"]
+pub mod shed;
 #[path = "land/mine.rs"]
 pub mod mine;
 #[path = "land/town.rs"]

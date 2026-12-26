@@ -338,6 +338,13 @@ impl Rails {
         self.trains.iter_mut().flat_map(|t| &mut t.cars).find(|c| c.id == id)
     }
 
+    /// An engine nobody has looked after for years.
+    pub fn drain(&mut self, id: u32) {
+        if let Some(car) = self.car(id) {
+            (car.water, car.coal) = (0.0, 0);
+        }
+    }
+
     /// Whether a goods wagon catches something that falls into it.
     pub fn catch(&mut self, at: V3, id: block::Id) -> bool {
         let over = |s: &&Seen| s.kind == HOPPER && {

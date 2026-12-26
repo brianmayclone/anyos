@@ -88,6 +88,11 @@ pub enum Need {
     Cull(u16),
     Raids(u16),
     Lead(u16),
+    /// The second engine is dug out, it stands at the first station, and it
+    /// was there within so many seconds.
+    Shed,
+    Second,
+    Record(u16),
     /// People who came out of the buried mine.
     Rescue(u16),
     /// Flames put out with buckets.
@@ -191,6 +196,8 @@ pub struct Task {
 
 /// Mends the engine.
 pub const BOILER: u8 = 1;
+/// Jorin has mended the second engine.
+pub const SECOND: u8 = 115;
 /// Jorin draws the track wagon.
 pub const WAGON: u8 = 13;
 /// From here on people move into new houses of the first village.

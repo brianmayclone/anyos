@@ -594,3 +594,26 @@ fn every_land_has_a_buried_mine() {
     println!("{all:?}");
     assert!(all.iter().all(|(_, d)| d.0 > 0 && d.1 && d.2), "{all:?}");
 }
+
+/// Blocks from the line to the shed, its rubble, and rails below the engine.
+fn stands(seed: u32) -> (i32, usize, bool) {
+    let mut w = World::with_land(seed, land::STORY);
+    let Some(shed) = land::shed::shed(&w.lines) else { return (-1, 0, false) };
+    let ([x, y, z], look) = shed.engine();
+    w.ensure_chunks_around(x, z, 3);
+    w.lay(&shed.cells());
+    let line = (0..200).find(|d| w.lines.bed(x, z + d).is_some() || w.lines.bed(x, z - d).is_some()).unwrap_or(-1);
+    let rubble = shed.inside().filter(|c| w.get_block(c[0], c[1], c[2]) == block::GRAVEL).count();
+    let rails = (-6..=13).all(|a| block::rail(w.get_block(x + a * look[0] as i32, y, z)).is_some());
+    let [yx, yy, yz] = shed.yard();
+    let free = !w.is_solid(yx, yy, yz) && !w.is_solid(yx, yy + 1, yz) && w.is_solid(yx, yy - 1, yz);
+    assert!(shed.holds([x as f32 + 0.5, y as f32, z as f32 + 0.5]) && !shed.holds([yx as f32, yy as f32, yz as f32]));
+    (line, rubble, rails && free)
+}
+
+#[test]
+fn every_land_has_a_fallen_engine_shed() {
+    let all: Vec<_> = [1, 2, 3, 42, 164, 9001, 77_777, 0xDEAD_BEEF].map(|n| std::thread::spawn(move || (n, stands(n)))).into_iter().map(|t| t.join().unwrap()).collect();
+    println!("{all:?} (blocks to the line, rubble)");
+    assert!(all.iter().all(|(_, d)| (8..=100).contains(&d.0) && d.1 > 60 && d.2), "{all:?}");
+}
