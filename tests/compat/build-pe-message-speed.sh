@@ -10,8 +10,8 @@ kernel32=(QueryPerformanceCounter:4 QueryPerformanceFrequency:4 GetTickCount:0 S
 user32=(RegisterClassExW:4 CreateWindowExW:48 DestroyWindow:4 ShowWindow:8 UpdateWindow:4 InvalidateRect:12
     ValidateRect:8 DefWindowProcW:16 SendMessageW:16 PostMessageW:16 PeekMessageW:20
     GetMessageW:16 DispatchMessageW:4 SetTimer:16 KillTimer:8 SetWindowTextW:8 GetClientRect:8
-    GetDC:4 ReleaseDC:8)
-gdi32=(CreateCompatibleDC:4 CreateDIBSection:24 SelectObject:8 BitBlt:36 TextOutW:20)
+    GetDC:4 ReleaseDC:8 UpdateLayeredWindow:36)
+gdi32=(CreateCompatibleDC:4 CreateDIBSection:24 SelectObject:8 BitBlt:36 TextOutW:20 GdiFlush:0)
 build() {
     local triple=$1 machine=$2 link=$3 entry=$4 out=$5 dll item
     for dll in kernel32 user32 gdi32; do

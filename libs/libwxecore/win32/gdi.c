@@ -122,6 +122,7 @@ static u32 allocate_dc(u32 owner, u32 surface) {
 int __stdcall IsWindow(u32);
 // A valid window without pixels, such as a message-only or hidden helper,
 // gets a metric DC. It selects fonts and reports capabilities.
+static void check_canvas(u32 window);
 u32 WIN(GetDC, 4) GetDC(u32 owner) {
     u32 surface = wxe_call(0x118, owner, 0, 0, 0);
     if (!surface && owner && IsWindow(owner)) surface = UINT32_MAX;
@@ -129,6 +130,7 @@ u32 WIN(GetDC, 4) GetDC(u32 owner) {
         SetLastError(1400);
         return 0;
     }
+    check_canvas(surface);
     return allocate_dc(owner, surface);
 }
 static void discard_canvas(u32 window);
@@ -808,6 +810,7 @@ typedef struct Canvas {
     struct Canvas *next;
     u32 window, width, height, *pixels;
     int dirty;
+    int check; // the window may have another size by now
 } Canvas;
 // Per-thread retained surfaces. Only the head lives in the TEB, after
 // the exit flag (0x814) and before the TLS generations (0x900).
@@ -829,9 +832,23 @@ static void discard_canvas(u32 window) {
         }
     }
 }
-void wxe_dc_resized(u32 window, u32 w, u32 h) {
+static int client_size(u32 window, u32 *w, u32 *h) {
+    u32 rect[4];
+    if (!wxe_call(0x11d, window, U(rect), 0, 0)) return 0;
+    *w = rect[2];
+    *h = rect[3];
+    return *w && *h && *w <= 8192 && *h <= 8192 && *w * *h <= 16777216;
+}
+static void check_canvas(u32 window) {
     Canvas *c = find_canvas(window);
-    if (c && (c->width != w || c->height != h)) discard_canvas(window);
+    if (c) c->check = 1;
+}
+void wxe_dc_resized(u32 window) {
+    Canvas *c = find_canvas(window);
+    u32 w = 0, h = 0;
+    if (!c || (client_size(window, &w, &h) && c->width == w && c->height == h)) return;
+    c->check = 1;
+    c->dirty = 0; // the window no longer takes a picture of the old size
 }
 u32 wxe_class_background(u32 window);
 enum { BLACKNESS = 0x42, WHITENESS = 0xff0062, DSTINVERT = 0x550009,
@@ -913,13 +930,18 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
         *height = d->height;
         return d->local_pixels;
     }
-    Canvas *c = find_canvas(d->surface);
+    Canvas *c = find_canvas(d->surface), *old = NULL;
+    u32 w, h;
+    if (c && c->check) {
+        c->check = 0;
+        // A minimized window keeps its pixels.
+        if (client_size(d->surface, &w, &h) && (w != c->width || h != c->height)) {
+            old = c;
+            c = NULL;
+        }
+    }
     if (!c) {
-        u32 rect[4];
-        if (!wxe_call(0x11d, d->surface, U(rect), 0, 0))
-            return NULL;
-        u32 w = rect[2], h = rect[3];
-        if (!w || !h || w > 8192 || h > 8192 || w * h > 16777216)
+        if (!old && !client_size(d->surface, &w, &h))
             return NULL;
         c = malloc(sizeof *c + 4 * w * h);
         if (!c) {
@@ -933,8 +955,17 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
         if (!background || background == STOCK + 5 ||
             !brush_rect(d, &im, image_bounds(&im), background, PATCOPY))
             fill(&im, 0, 0, w, h, opaque_color(d->background));
-        c->next = canvas_head;
         c->dirty = 0;
+        c->check = 0;
+        if (old) {
+            // Both sizes have this part in common.
+            u32 columns = w < old->width ? w : old->width;
+            for (u32 y = 0; y < h && y < old->height; ++y)
+                __builtin_memcpy(pixels + y * w, old->pixels + y * old->width, columns * 4);
+            c->dirty = old->dirty;
+            discard_canvas(d->surface);
+        }
+        c->next = canvas_head;
         c->pixels = pixels;
         c->width = w;
         c->height = h;

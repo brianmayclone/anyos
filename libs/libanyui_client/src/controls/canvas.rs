@@ -111,6 +111,12 @@ impl Canvas {
         (lib().canvas_copy_from)(self.ctrl.id, src.as_ptr(), src.len() as u32);
     }
 
+    /// Take one part `[left, top, width, height]` from a picture as large as the
+    /// canvas. Only this part is drawn again.
+    pub fn update_rect(&self, src: &[u32], area: [u32; 4]) {
+        (lib().canvas_update_rect)(self.ctrl.id, src.as_ptr(), src.len() as u32, area.as_ptr());
+    }
+
     /// Copy canvas pixels into a destination buffer. Returns count copied.
     pub fn copy_pixels_to(&self, dst: &mut [u32]) -> usize {
         (lib().canvas_copy_to)(self.ctrl.id, dst.as_mut_ptr(), dst.len() as u32) as usize

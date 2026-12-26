@@ -2158,6 +2158,21 @@ pub extern "C" fn anyui_canvas_copy_from(id: ControlId, src: *const u32, len: u3
     }
 }
 
+/// Copy one part of a picture as large as the canvas and draw only that again.
+/// `area` points to left, top, width and height in pixels of the canvas.
+#[no_mangle]
+pub extern "C" fn anyui_canvas_update_rect(id: ControlId, src: *const u32, len: u32, area: *const u32) {
+    if src.is_null() || area.is_null() {
+        return;
+    }
+    let st = state();
+    if let Some(cv) = st.controls.iter_mut().find(|c| c.id() == id).and_then(as_canvas) {
+        let src = unsafe { core::slice::from_raw_parts(src, len as usize) };
+        let [x, y, w, h] = unsafe { core::ptr::read_unaligned(area as *const [u32; 4]) };
+        cv.update_rect(src, x, y, w, h);
+    }
+}
+
 /// Copy canvas pixels into a destination buffer. Returns number of pixels copied.
 #[no_mangle]
 pub extern "C" fn anyui_canvas_copy_to(id: ControlId, dst: *mut u32, len: u32) -> u32 {

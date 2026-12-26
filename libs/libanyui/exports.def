@@ -64,6 +64,7 @@ EXPORTS
     anyui_canvas_draw_thick_line
     anyui_canvas_get_pixel
     anyui_canvas_copy_from
+    anyui_canvas_update_rect
     anyui_canvas_copy_to
     anyui_canvas_draw_text
     anyui_textfield_set_prefix

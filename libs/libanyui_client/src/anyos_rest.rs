@@ -225,6 +225,7 @@ struct AnyuiLib {
     canvas_draw_thick_line: extern "C" fn(u32, i32, i32, i32, i32, u32, u32),
     canvas_get_pixel: extern "C" fn(u32, i32, i32) -> u32,
     canvas_copy_from: extern "C" fn(u32, *const u32, u32),
+    canvas_update_rect: extern "C" fn(u32, *const u32, u32, *const u32),
     canvas_copy_to: extern "C" fn(u32, *mut u32, u32) -> u32,
     canvas_draw_text: extern "C" fn(u32, i32, i32, u32, u32, u16, *const u8, u32),
     // TextField-specific
@@ -654,6 +655,7 @@ pub fn init() -> bool {
             canvas_draw_thick_line: resolve(&handle, "anyui_canvas_draw_thick_line"),
             canvas_get_pixel: resolve(&handle, "anyui_canvas_get_pixel"),
             canvas_copy_from: resolve(&handle, "anyui_canvas_copy_from"),
+            canvas_update_rect: resolve(&handle, "anyui_canvas_update_rect"),
             canvas_copy_to: resolve(&handle, "anyui_canvas_copy_to"),
             canvas_draw_text: resolve(&handle, "anyui_canvas_draw_text"),
             // TextField-specific

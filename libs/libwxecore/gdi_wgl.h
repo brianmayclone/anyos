@@ -65,7 +65,7 @@ EXPORT int SwapBuffers(Handle dc) {
   // A WGL application may retain its HDC and never enter BeginPaint.
   // Match the backing stride before the driver calls StretchDIBits.
   Rect bounds;
-  if (!context(dc) || !GetClientRect(dc, &bounds) || !resize_display_dc(dc, bounds))
+  if (!context(dc) || !GetClientRect(dc, &bounds) || !resize_display_dc(dc, bounds, 0))
     return 0;
   unsigned *active = enter_wgl();
   if (!active) return 0;

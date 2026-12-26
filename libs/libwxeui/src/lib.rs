@@ -2,6 +2,7 @@
 //! the window host handles compositor objects and input. Only numbers and
 //! pixels cross this boundary, never host handles or pointers.
 #![no_std]
+pub mod change;
 pub mod mnemonic;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 
@@ -454,6 +455,12 @@ pub struct Surface {
     pub passive: AtomicU32,
     /// Native host of the window that owns this one, or zero.
     pub owner_host: AtomicU32,
+    /// Size of the root picture that the pixel buffer holds, or zero after a
+    /// child used the buffer. Only the kernel compares with it.
+    pub frame_base: AtomicU32,
+    /// Changed part of a FRAME_ROOT, see `change::unpack`. The buffer always
+    /// holds the whole picture for a host that missed the one before.
+    pub frame_area: AtomicU64,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;

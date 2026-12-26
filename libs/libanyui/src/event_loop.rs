@@ -3483,6 +3483,9 @@ fn clear_dirty(controls: &mut [Box<dyn Control>], id: ControlId) {
     b.prev_y = b.y;
     b.prev_w = b.w;
     b.prev_h = b.h;
+    if let Some(canvas) = control::cast_mut::<crate::controls::canvas::Canvas>(&mut controls[idx], ControlKind::Canvas) {
+        canvas.drawn();
+    }
     for child in 0..controls[idx].children().len() {
         let cid = controls[idx].children()[child];
         clear_dirty(controls, cid);
@@ -3635,8 +3638,8 @@ fn find_scroll_blit_damage_walk(
         return;
     }
 
-    if crate::controls::scroll_view::bar_state(&controls[idx]).1 {
-        // Another view's scrollbar is fading. The fast path paints only the
+    if canvas_part(&controls[idx]).is_some() || crate::controls::scroll_view::bar_state(&controls[idx]).1 {
+        // A canvas has news, or another view's scrollbar is fading. The fast path paints only the
         // strips of the scrolled view.
         *rejected = true;
         return;
@@ -3677,7 +3680,8 @@ fn subtree_has_dirty_in_rect(
             let b = controls[child_idx].base();
             let abs_x = parent_abs_x + b.x;
             let abs_y = parent_abs_y + b.y;
-            if b.dirty && rects_intersect(abs_x, abs_y, b.w, b.h, rect.0, rect.1, rect.2, rect.3) {
+            if (b.dirty || canvas_part(&controls[child_idx]).is_some())
+                && rects_intersect(abs_x, abs_y, b.w, b.h, rect.0, rect.1, rect.2, rect.3) {
                 return true;
             }
             let (child_abs_x, child_abs_y) = match controls[child_idx].kind() {
@@ -3860,6 +3864,10 @@ fn collect_dirty_rects(
     }
 
     if !b.dirty {
+        if let Some((x, y, w, h)) = canvas_part(&controls[idx]) {
+            cw.dirty = true;
+            cw.dirty_rect = Some(union_rect(cw.dirty_rect, abs_x + x, abs_y + y, w, h));
+        }
         if let Some(sv) = control::cast_ref::<crate::controls::scroll_view::ScrollView>(
             &controls[idx],
             ControlKind::ScrollView,
@@ -3895,6 +3903,11 @@ fn collect_dirty_rects(
     for &cid in &children {
         collect_dirty_rects(controls, cid, child_abs_x, child_abs_y, cw);
     }
+}
+
+/// Part of a canvas that a program changed without touching the rest.
+fn canvas_part(control: &Box<dyn Control>) -> Option<(i32, i32, u32, u32)> {
+    control::cast_ref::<crate::controls::canvas::Canvas>(control, ControlKind::Canvas)?.changed_part()
 }
 
 fn clear_back_buffer_rect(

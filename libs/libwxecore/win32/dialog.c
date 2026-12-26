@@ -504,7 +504,7 @@ static int place_window(u32 hwnd, u32 after, int x, int y, int w, int h, u32 fla
     if (hwnd > 1 && hwnd < 0x40000000 && !(GetWindowLongW(hwnd, -16) & 0x40c00000)) flags |= 0x80000000u;
     int ok = wxe_call12(0x128, hwnd, after, x, y, w, h, flags, 0, 0, 0, 0, 0);
     if (ok && !(flags & 1))
-        wxe_dc_resized(hwnd, w, h);
+        wxe_dc_resized(hwnd);
     return ok;
 }
 // The program hears of the new place before the call returns. Frameworks

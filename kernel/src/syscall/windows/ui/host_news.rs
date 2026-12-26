@@ -99,7 +99,8 @@ fn placed(host: u32) -> Option<u32> {
 }
 
 /// System call of the host. `op` 0 is its number of news, 1 waits until that is
-/// no longer `seen` or `ms` have passed, 2 tells the owner of its window. 3 asks
+/// no longer `seen` or `ms` have passed, 2 tells the owner of its window and a thread
+/// that waits with a picture for it. 3 asks
 /// whether it may show its window to the desktop, 4 says that it has done so.
 pub(crate) fn dispatch(op: u32, seen: u32, ms: u32) -> u32 {
     let tid = scheduler::current_tid();
@@ -108,11 +109,12 @@ pub(crate) fn dispatch(op: u32, seen: u32, ms: u32) -> u32 {
         NUMBER => return news.count(),
         WAIT => news.wait(seen, ms),
         TELL_OWNER => {
-            let owner = WXE_PROCESSES.lock().iter().find_map(|p| {
-                p.ui.windows.iter().chain(&p.ui.trays).find(|w| w.host == tid).map(|w| w.owner)
+            let threads = WXE_PROCESSES.lock().iter_mut().find_map(|p| {
+                p.ui.windows.iter_mut().chain(&mut p.ui.trays).find(|w| w.host == tid)
+                    .map(|w| [w.owner, core::mem::take(&mut w.frame_waiter)])
             });
-            if let Some(owner) = owner {
-                waits::tell_thread(owner);
+            for thread in threads.into_iter().flatten().filter(|&thread| thread != 0) {
+                waits::tell_thread(thread);
             }
         }
         MAY_PLACE => return may_place(tid).unwrap_or(false) as u32,

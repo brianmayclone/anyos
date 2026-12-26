@@ -30,8 +30,13 @@ impl Pointer {
     }
 
     pub fn present(&mut self, canvas: &Canvas, pixels: &mut [u32], width: u32,
-                   position: Option<u32>, new_frame: bool) {
-        if !new_frame && !self.dirty && (self.image.is_empty() || position == self.position) {
+                   position: Option<u32>, new_frame: Option<[u32; 4]>) {
+        if let Some(area) = new_frame.filter(|_| self.image.is_empty() && !self.dirty) {
+            self.position = position;
+            canvas.update_rect(pixels, area);
+            return;
+        }
+        if new_frame.is_none() && !self.dirty && (self.image.is_empty() || position == self.position) {
             return;
         }
         self.position = position;

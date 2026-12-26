@@ -899,6 +899,7 @@ fn get_buffer(&self) -> *mut u32       // Raw ARGB pixel buffer
 fn get_stride(&self) -> u32            // Pixels per row
 fn get_height(&self) -> u32
 fn copy_pixels_from(&self, src: &[u32])
+fn update_rect(&self, src: &[u32], area: [u32; 4]) // left, top, width, height; draws only this part again
 fn copy_pixels_to(&self, dst: &mut [u32]) -> usize
 
 // Interactive mode (for drag-drawing)

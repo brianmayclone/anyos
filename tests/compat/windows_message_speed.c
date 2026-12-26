@@ -52,6 +52,10 @@ API(H) CreateDIBSection(H, const void *, U, void **, H, U);
 API(H) SelectObject(H, H);
 API(int) BitBlt(H, int, int, int, int, H, int, int, U);
 API(int) TextOutW(H, int, int, const W *, int);
+API(int) GdiFlush(void);
+#ifdef _WIN64
+API(int) UpdateLayeredWindow(H, H, const int *, const int *, H, const int *, U, const unsigned char *, U);
+#endif
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 enum { ROUNDS = 9, ANSWER = 0x8001, QUIET = 0x8002, STOP = 0x8003, HELLO = 0x8004, UNSUPPORTED = 9999 };
 
@@ -170,6 +174,24 @@ static void blit_small(U i) { CHECK(BitBlt(screen, (int)(i & 63), 0, 32, 32, mem
 static void blit_full(U i) { (void)i; CHECK(BitBlt(screen, 0, 0, 640, 480, memory, 0, 0, 0xcc0020)); }
 static void text(U i) { CHECK(TextOutW(screen, 10, (int)(i % 20) * 20, L"The quick brown fox", 19)); }
 
+// Until the window has the new picture.
+static H view;
+static void show_small(U i) { CHECK(BitBlt(view, (int)(i & 63), 0, 32, 32, memory, 0, 0, 0xcc0020) && GdiFlush()); }
+static void show_in(H h, const char *what, U calls) {
+    CHECK(h && (view = GetDC(h)));
+    Msg m;
+    while (PeekMessageW(&m, 0, 0, 0, 1)) DispatchMessageW(&m);
+    measure(what, calls, show_small);
+    ReleaseDC(h, view);
+}
+#ifdef _WIN64
+static void layer(U i) {
+    int size[2] = {640, 480}, from[2] = {0, 0};
+    unsigned char blend[4] = {0, 0, (unsigned char)(255 - (i & 1)), 1};
+    CHECK(UpdateLayeredWindow(view, 0, 0, size, memory, from, 0, blend, 2));
+}
+#endif
+
 static void peer(H parent) {
     window = make(L"WxeSpeedPeer", 0x80000000, 0);
     CHECK(window);
@@ -253,6 +275,21 @@ void start(void) {
     measure("BitBlt 32 x 32 to the window", 200, blit_small);
     measure("BitBlt 640 x 480 to the window", 50, blit_full);
     measure("TextOut to the window", 200, text);
+    show_in(window, "show 32 x 32 in a window of 640 x 480", 50);
+    H child_window = make(L"WxeSpeed", 0x50000000, window);
+    show_in(child_window, "show 32 x 32 in a child window", 50);
+    DestroyWindow(child_window);
+    H big = CreateWindowExW(0, L"WxeSpeed", L"WXE message speed", 0x90000000, 0, 0, 1000, 700, 0, 0, 0, NULL);
+    show_in(big, "show 32 x 32 in a window of 1000 x 700", 50);
+    DestroyWindow(big);
+#ifdef _WIN64
+    view = CreateWindowExW(0x80000, L"WxeSpeed", L"WXE message speed", 0x80000000, 40, 60, 640, 480, 0, 0, 0, NULL);
+    CHECK(view);
+    layer(0);
+    ShowWindow(view, 5);
+    measure("UpdateLayeredWindow 640 x 480", 50, layer);
+    DestroyWindow(view);
+#endif
     ReleaseDC(window, screen);
     ExitProcess(0);
 }

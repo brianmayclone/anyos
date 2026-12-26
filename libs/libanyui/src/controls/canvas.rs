@@ -32,6 +32,8 @@ pub struct Canvas {
     pub interactive: bool,
     /// Keep Tab and Shift+Tab in a focused guest or remote console.
     pub capture_tab: bool,
+    /// Changed pixels while the rest of the control is up to date.
+    changed: Option<(u32, u32, u32, u32)>,
 }
 
 impl Canvas {
@@ -48,6 +50,7 @@ impl Canvas {
             last_wheel_dz: 0,
             interactive: false,
             capture_tab: false,
+            changed: None,
         };
         canvas.resize_pixels(canvas.base.w, canvas.base.h);
         canvas
@@ -402,6 +405,42 @@ impl Canvas {
         let len = src.len().min(self.pixels.len());
         self.pixels[..len].copy_from_slice(&src[..len]);
         self.base.mark_dirty();
+    }
+
+    /// Take the pixels of one part from a picture as large as the canvas. Only
+    /// this part is drawn again.
+    pub fn update_rect(&mut self, src: &[u32], x: u32, y: u32, w: u32, h: u32) {
+        let (stride, height) = (self.pixel_width, self.pixel_height);
+        let (right, bottom) = (x.saturating_add(w).min(stride), y.saturating_add(h).min(height));
+        if x >= right || y >= bottom || src.len() < self.pixels.len() {
+            return;
+        }
+        for row in y as usize..bottom as usize {
+            let line = row * stride as usize + x as usize..row * stride as usize + right as usize;
+            self.pixels[line.clone()].copy_from_slice(&src[line]);
+        }
+        let (x0, y0, x1, y1) = self.changed.unwrap_or((x, y, right, bottom));
+        self.changed = Some((x0.min(x), y0.min(y), x1.max(right), y1.max(bottom)));
+        crate::mark_needs_repaint();
+    }
+
+    /// The changed part in logical coordinates of the control.
+    pub(crate) fn changed_part(&self) -> Option<(i32, i32, u32, u32)> {
+        let (x0, y0, x1, y1) = self.changed?;
+        let map = |at: u32, size: u32, pixels: u32| at as u64 * size as u64 / pixels.max(1) as u64;
+        // Scaling mixes neighbours, and a pixel can lie on two logical ones.
+        let start = |at: u32, size, pixels| map(at.saturating_sub(1), size, pixels) as u32;
+        let end = |at: u32, size: u32, pixels| (map(at + 1, size, pixels) as u32 + 1).min(size);
+        let exact = (self.pixel_width, self.pixel_height) == (self.base.w, self.base.h);
+        let (x0, y0, x1, y1) = if exact { (x0, y0, x1, y1) } else {
+            (start(x0, self.base.w, self.pixel_width), start(y0, self.base.h, self.pixel_height),
+             end(x1, self.base.w, self.pixel_width), end(y1, self.base.h, self.pixel_height))
+        };
+        Some((x0 as i32, y0 as i32, x1.saturating_sub(x0), y1.saturating_sub(y0)))
+    }
+
+    pub(crate) fn drawn(&mut self) {
+        self.changed = None;
     }
 
     /// Copy canvas pixel data into a destination slice. Returns count copied.

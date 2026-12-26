@@ -615,7 +615,8 @@ int ValidateRect(Handle, const int *);
 EXPORT int GetUpdateRect(Handle, Rect *, int);
 // A retained display DC can outlive a change of window dimensions.
 // Keep the DC and its selected objects, replacing only the backing image.
-static int resize_display_dc(Handle id, Rect bounds) {
+// `keep` retains what both sizes have in common.
+static int resize_display_dc(Handle id, Rect bounds, int keep) {
   int replaced = 0;
   Surface *slot = lock_surface(id);
   if (!slot)
@@ -629,6 +630,9 @@ static int resize_display_dc(Handle id, Rect bounds) {
         return 0;
       }
       fill(&next, 0, 0, next.w, next.h, canvas_background(id, &slot->dc));
+      int common = im->w < next.w ? im->w : next.w;
+      for (int y = 0; keep && im->bits && y < im->h && y < next.h; ++y)
+        __builtin_memcpy(row(&next, y), row(im, y), (size_t)common * 4);
     }
     release(im);
     *im = next;
@@ -646,7 +650,15 @@ static int resize_display_dc(Handle id, Rect bounds) {
 // window to the present client size themselves.
 void wxe_dc_fit(Handle id) {
   Rect bounds;
-  if (context(id) && GetClientRect(id, &bounds)) resize_display_dc(id, bounds);
+  if (context(id) && GetClientRect(id, &bounds)) resize_display_dc(id, bounds, 0);
+}
+// A program can also draw after a new size without BeginPaint. A window that
+// has no pixels yet gets them with its first drawing.
+static void fit_to_window(Handle id) {
+  Context *d = context(id);
+  Rect bounds;
+  if (d && d->selected[BITMAP]->image.bits && GetClientRect(id, &bounds))
+    resize_display_dc(id, bounds, 1);
 }
 EXPORT int SaveDC(Handle);
 EXPORT int RestoreDC(Handle, int);
@@ -660,7 +672,7 @@ EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   Handle id = WxeGetSurface(window);
   if (!id || !context(id) || !GetClientRect(window, &ps->rect))
     return 0;
-  if (!resize_display_dc(id, ps->rect))
+  if (!resize_display_dc(id, ps->rect, 0))
     return 0;
   GetUpdateRect(window, &ps->rect, 0);
   ValidateRect(window, NULL);
@@ -813,6 +825,7 @@ EXPORT Handle GetWindowDC(Handle window) {
 }
 EXPORT Handle GetDC(Handle window) {
   Handle surface = window > 1 ? WxeGetSurface(window) : 0;
+  if (surface) fit_to_window(surface);
   return surface ? surface : GetWindowDC(window);
 }
 static void release_context(Context *d) {

@@ -1,7 +1,7 @@
 extern crate alloc;
 use alloc::rc::Rc;
 use anyos_std::{ipc, news};
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, dpi, Widget};
 use libwxeui::*;
@@ -381,6 +381,8 @@ pub fn run(args: &str) {
     // Native size while the host carries a lent child.
     let mut carried = None;
     let mut loaned = false;
+    // Size, loan and opacity of the picture on the canvas, if it is complete.
+    let shown = Cell::new(None);
     let mut pump = move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();
@@ -418,6 +420,7 @@ pub fn run(args: &str) {
                     return false;
                 }
                 // Discard any undelivered frame with the old stride.
+                shown.set(None);
                 let _ = surface.frame_ready.compare_exchange(FRAME_ROOT, 0,
                     Ordering::AcqRel, Ordering::Relaxed);
                 pixels.resize(count, 0);
@@ -428,6 +431,7 @@ pub fn run(args: &str) {
                     win.resize(lw, lh);
                 }
                 canvas.set_size(lw, lh);
+                shown.set(None);
                 dimensions = (w, h);
                 surface.push(if native { NATIVE_RESIZE } else { WM_SIZE },
                     (native && desktop) as u32, w | (h << 16));
@@ -471,6 +475,7 @@ pub fn run(args: &str) {
                     }
                 }
                 canvas.set_size(lw, lh);
+                shown.set(None);
                 viewport.set(Some((current.0, current.1, lw, lh)));
             } else {
                 let previous = (dpi::logical_size(current.0, scale).max(1),
@@ -489,12 +494,14 @@ pub fn run(args: &str) {
             if desktop && (w, h) == current && !canvas.set_pixel_size(w.max(1), h.max(1)) {
                 return false;
             }
+            shown.set(None);
             if !resize(w, h, false, desktop) { return false; }
             desktop_client = desktop;
             if desktop && fullscreen {
                 // No further transition follows. Keep filling the monitor.
                 let (lw, lh) = win.get_size();
                 canvas.set_size(lw, lh);
+                shown.set(None);
                 viewport.set(Some((w, h, lw, lh)));
             } else {
                 viewport.set(None);
@@ -521,6 +528,7 @@ pub fn run(args: &str) {
                 win.set_color(0);
                 pixels.fill(0);
                 canvas.clear(0);
+                shown.set(None);
             } else {
                 surface.push(WM_PAINT, 0, 0); // covers the whole window again
             }
@@ -719,9 +727,13 @@ pub fn run(args: &str) {
                 child_pixels.clear();
                 if child_pixels.try_reserve(count).is_ok() {
                     let src = (addr + PIXELS) as *const u32;
-                    let opaque = if frame == FRAME_CHILD_ALPHA { 0 } else { 0xff000000 };
-                    for i in 0..count {
-                        child_pixels.push(unsafe { src.add(i).read_volatile() } | opaque);
+                    // This picture belongs to the host until frame_ready is zero.
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(src, child_pixels.as_mut_ptr(), count);
+                        child_pixels.set_len(count);
+                    }
+                    if frame != FRAME_CHILD_ALPHA {
+                        child_pixels.iter_mut().for_each(|p: &mut u32| *p |= 0xff000000);
                     }
                     surface.frame_ready.store(0, Ordering::Release);
                     news::tell_owner();
@@ -736,11 +748,12 @@ pub fn run(args: &str) {
         if frame != FRAME_ROOT {
             // A PE may create or move a STATIC after presenting its last frame.
             controls.match_label_contrast(&pixels, dimensions.0, false);
-            controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), false);
+            controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), None);
             return;
         }
         let size = surface.frame_size.load(Ordering::Relaxed);
         if size != 0 && (size & 0xffff, size >> 16) != dimensions {
+            shown.set(None);
             surface.frame_ready.store(0, Ordering::Release);
             news::tell_owner();
             return;
@@ -755,15 +768,31 @@ pub fn run(args: &str) {
         } else {
             0xff000000
         };
-        for (i, p) in pixels.iter_mut().enumerate() {
-            let pixel = unsafe { src.add(i).read_volatile() } | solid;
-            *p = if loaned { 0 } else { pixel };
+        // The whole picture is there. After one that this window did not take
+        // the changed part alone would not be enough.
+        let taken = (dimensions, loaned, solid);
+        let area = surface.frame_area.load(Ordering::Relaxed);
+        let area = change::unpack(if shown.replace(Some(taken)) == Some(taken) { area } else { 0 }, dimensions.0, dimensions.1)
+            .unwrap_or([0, 0, dimensions.0, dimensions.1]);
+        let [left, top, w, h] = area.map(|v| v as usize);
+        for y in top..top + h {
+            let at = y * dimensions.0 as usize + left;
+            let Some(line) = pixels.get_mut(at..at + w) else { break };
+            if loaned {
+                line.fill(0);
+                continue;
+            }
+            // This picture belongs to the host until frame_ready is zero.
+            unsafe { core::ptr::copy_nonoverlapping(src.add(at), line.as_mut_ptr(), w); }
+            if solid != 0 {
+                line.iter_mut().for_each(|p| *p |= solid);
+            }
         }
         surface.frame_ready.store(0, Ordering::Release);
         news::tell_owner();
         if !pixels.is_empty() {
             controls.match_label_contrast(&pixels, dimensions.0, true);
-            controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), true);
+            controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), Some(area));
         }
     };
     surface.push(WM_SIZE, 0, width | (height << 16));

@@ -37,6 +37,8 @@ pub(super) struct WindowState {
     owner: u32,
     /// The desktop has the window, see host_news.rs.
     placed: bool,
+    /// Another thread than the owner that waits until the host takes a picture.
+    frame_waiter: u32,
     shm: u32,
     address: u64,
     width: u32,
@@ -2064,11 +2066,28 @@ fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs
     publish_worker_frame(pd, root, Some(hwnd), w, h, &pixels, false, false)
 }
 
-// Turns of 2 ms to wait until the window host has taken the previous frame.
+// Milliseconds to wait until the window host has taken the previous frame.
 // The host can be late for long when a program keeps every processor busy.
 // Presenting never fails on Windows for that, and programs give up when it
 // does. A host that has ended is noticed at once.
-const FRAME_TURNS: u32 = 5000;
+const FRAME_PATIENCE: u32 = 10_000;
+
+/// Copy a root picture into the buffer of its window and publish it. The caller
+/// has the buffer for itself (FRAME_WRITING).
+///
+/// # Safety
+/// The buffer has room for `w` x `h` pixels, and each row of the picture is
+/// readable and outside of the buffer.
+unsafe fn publish_root(address: u64, w: u32, h: u32, row: impl Fn(usize) -> *const u32) {
+    let surface = &*(address as *const Surface);
+    let size = w | (h << 16);
+    let known = surface.frame_base.swap(size, Ordering::Relaxed) == size;
+    let dest = (address as usize + PIXELS) as *mut u32;
+    let area = libwxeui::change::copy_changed(dest, w as usize, h as usize, known, row);
+    surface.frame_area.store(area, Ordering::Relaxed);
+    surface.frame_size.store(size, Ordering::Relaxed);
+    surface.frame_ready.store(FRAME_ROOT, Ordering::Release);
+}
 
 // A rendering thread can hold a window DC while the UI thread resizes
 // or destroys the window. Snapshot caller pixels outside the desktop lock,
@@ -2084,7 +2103,10 @@ fn publish_worker_frame(
     layer: bool,
 ) -> Option<u64> {
     let len = PIXELS + pixels.len();
-    for _ in 0..FRAME_TURNS {
+    let start = crate::syscall::handlers::sys_uptime_ms();
+    let news = super::waits::News::of_thread(scheduler::current_tid());
+    while crate::syscall::handlers::sys_uptime_ms().wrapping_sub(start) < FRAME_PATIENCE {
+        let seen = news.count();
         if !helpers::is_user_range_writable(root.address, len as u64) {
             return None;
         }
@@ -2115,34 +2137,36 @@ fn publish_worker_frame(
             if surface.frame_ready.compare_exchange(0, FRAME_WRITING,
                 Ordering::Acquire, Ordering::Relaxed).is_err()
             {
+                if let Some(live) = d.windows.iter_mut().find(|live| live.shm == root.shm) {
+                    live.frame_waiter = scheduler::current_tid();
+                }
                 return Some(0);
             }
             if layer { surface.layered.store(1, Ordering::Relaxed); }
-            let dest = (root.address as usize + PIXELS) as *mut u8;
-            unsafe {
-                if bottom_up {
-                    let stride = w as usize * 4;
-                    for (i, row) in pixels.chunks_exact(stride).rev().enumerate() {
-                        core::ptr::copy_nonoverlapping(row.as_ptr(), dest.add(i * stride), stride);
-                    }
-                } else {
-                    core::ptr::copy_nonoverlapping(pixels.as_ptr(), dest, pixels.len());
+            let Some(hwnd) = child else {
+                let stride = w as usize * 4;
+                unsafe {
+                    publish_root(root.address, w, h, |y| {
+                        let y = if bottom_up { h as usize - 1 - y } else { y };
+                        pixels[y * stride..][..stride].as_ptr() as *const u32
+                    });
                 }
-            }
-            surface.frame_child.store(child.unwrap_or(0), Ordering::Relaxed);
+                return Some(1);
+            };
+            surface.frame_base.store(0, Ordering::Relaxed);
+            let dest = (root.address as usize + PIXELS) as *mut u8;
+            unsafe { core::ptr::copy_nonoverlapping(pixels.as_ptr(), dest, pixels.len()); }
+            surface.frame_child.store(hwnd, Ordering::Relaxed);
             surface.frame_size.store(w | (h << 16), Ordering::Relaxed);
-            surface.frame_ready.store(match child {
-                None => FRAME_ROOT,
-                Some(hwnd) if d.children.iter().any(|c| c.hwnd == hwnd && c.pixel_alpha) => FRAME_CHILD_ALPHA,
-                Some(_) => FRAME_CHILD,
-            }, Ordering::Release);
+            let alpha = d.children.iter().any(|c| c.hwnd == hwnd && c.pixel_alpha);
+            surface.frame_ready.store(if alpha { FRAME_CHILD_ALPHA } else { FRAME_CHILD }, Ordering::Release);
             Some(1)
         })??;
         if result == 1 {
             host_news::tell_host(root.host);
             return Some(result);
         }
-        crate::syscall::handlers::sys_sleep(2);
+        news.wait(seen, 2);
     }
     None
 }
@@ -2219,10 +2243,8 @@ fn dib_source(s: WindowState, regs: &SyscallRegs) -> Option<Dib> {
 fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
     let dib = dib_source(s, regs)?;
     let pitch = dib.width as usize * 4;
-    let stride = s.width as usize * 4;
-    let bytes = stride * s.height as usize;
-    let dest = s.address + PIXELS as u64;
-    for _ in 0..FRAME_TURNS {
+    let start = crate::syscall::handlers::sys_uptime_ms();
+    while crate::syscall::handlers::sys_uptime_ms().wrapping_sub(start) < FRAME_PATIENCE {
         if surface.closed.load(Ordering::Acquire) != 0 {
             return None;
         }
@@ -2234,21 +2256,11 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
         };
         if ready {
             unsafe {
-                if !dib.bottom_up && pitch == stride {
-                    core::ptr::copy_nonoverlapping(dib.bits as *const u8, dest as *mut u8, bytes);
-                } else {
-                    for y in 0..s.height as usize {
-                        let row = if dib.bottom_up { dib.height as usize - 1 - y } else { y };
-                        core::ptr::copy_nonoverlapping(
-                            (dib.bits as usize + row * pitch) as *const u8,
-                            (dest as usize + y * stride) as *mut u8,
-                            stride,
-                        );
-                    }
-                }
+                publish_root(s.address, s.width, s.height, |y| {
+                    let y = if dib.bottom_up { dib.height as usize - 1 - y } else { y };
+                    (dib.bits as usize + y * pitch) as *const u32
+                });
             }
-            surface.frame_size.store(s.width | (s.height << 16), Ordering::Relaxed);
-            surface.frame_ready.store(FRAME_ROOT, Ordering::Release);
             host_news::tell_host(s.host);
             return Some(dib.height as u64);
         }
