@@ -1,10 +1,14 @@
 //! One copy of each Win64 DLL for all processes. The image lies in memory as
 //! it appears to a program and is relocated once. Processes map its frames
 //! copy-on-write at the same address, so only pages they change, such as
-//! import tables and data, take memory of their own.
+//! import tables and data, take memory of their own. Large sections that
+//! nobody writes stay in the file until a process touches them.
 use super::*;
 use super::image::{read_exact, File};
+use super::gaps::Gaps;
 use crate::fs::{file::FileFlags, vfs};
+use crate::fs::vfs::mapped::{self, Layout, MappedFile};
+use crate::memory::vma::lazy_files;
 use crate::memory::{physical, physmap, FRAME_SIZE};
 use crate::sync::spinlock::Spinlock;
 use alloc::sync::Arc;
@@ -18,6 +22,14 @@ pub(super) struct Shared {
     held: AtomicUsize,
     pages: usize,
     info: PeImageInfo,
+    /// The whole image, if it has gaps.
+    layout: Option<Layout>,
+}
+
+/// A shared copy and, if it has gaps, the file that they come from.
+pub(super) struct Opened {
+    pub(super) image: Arc<Shared>,
+    file: Option<Arc<MappedFile>>,
 }
 
 impl Shared {
@@ -42,22 +54,61 @@ impl Shared {
         }
     }
 
-    /// Map the whole image writable and not executable. The caller fills the
-    /// import tables, then applies the protection of the sections.
+    fn size(&self) -> u64 {
+        align_up(self.info.size_of_image as u64, PAGE_SIZE)
+    }
+}
+
+impl Opened {
+    /// None if the file cannot be read later. Then a copy of its own is due.
+    fn new(image: Arc<Shared>, file: &File, len: u64) -> Option<Self> {
+        let file = match &image.layout {
+            Some(layout) => Some(mapped::library(file.0, len, layout.clone())?),
+            None => None,
+        };
+        Some(Self { image, file })
+    }
+
+    /// Map the image writable and not executable, apart from its gaps. The
+    /// caller fills the import tables, then applies the protection of the
+    /// sections. Returns the number of pages that are there now.
     pub(super) fn map(&self, pd: PhysAddr) -> Result<u32, &'static str> {
-        let start = self.info.image_base;
-        let pages = self.pages as u64;
-        if virtual_mem::any_mapped_in_pd(pd, start, pages) {
+        let (start, size) = (self.image.info.image_base, self.image.size());
+        if virtual_mem::any_mapped_in_pd(pd, start, size / PAGE_SIZE) {
             return Err("wxe: shared image address is occupied");
         }
-        reserve_image(pd, start, pages)?;
-        let mapped = virtual_mem::map_image_frames(pd, start, |i| self.frames.get(i), pages);
-        if mapped == pages {
-            return Ok(pages as u32);
+        reserve_image(pd, start, size / PAGE_SIZE)?;
+        self.fill(pd, start, size as u32).ok_or_else(|| {
+            crate::memory::vma::free_region64(pd, start, size);
+            "wxe: out of memory for shared image"
+        })
+    }
+
+    fn fill(&self, pd: PhysAddr, start: u64, size: u32) -> Option<u32> {
+        let (image, gaps) = (&*self.image, &self.image.info.gaps);
+        for i in 0..image.info.section_count as usize {
+            let section = parse_section(image.bytes(), image.info.sections_offset + i * 40).ok()?;
+            let Some((from, to)) = gaps.iter().find(|gap| gap.0 == section.virtual_address) else { continue };
+            let access = if section.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 { 5 } else { 1 };
+            let file = self.file.as_ref()?.clone();
+            if !lazy_files::insert(pd, start + from as u64, start + to as u64, from as u64, access, false, file) {
+                return None;
+            }
         }
-        virtual_mem::unmap_image_frames(pd, start, mapped);
-        crate::memory::vma::free_region64(pd, start, pages * PAGE_SIZE);
-        Err("wxe: out of memory for shared image")
+        let mut done = 0;
+        for (from, to) in gaps.between(0, size) {
+            let count = (to - from) as u64 / PAGE_SIZE;
+            let mapped = virtual_mem::map_image_frames(pd, start + from as u64, |i| image.frames.get(done + i), count);
+            if mapped != count {
+                virtual_mem::unmap_image_frames(pd, start + from as u64, mapped);
+                for (from, to) in gaps.between(0, from) {
+                    virtual_mem::unmap_image_frames(pd, start + from as u64, (to - from) as u64 / PAGE_SIZE);
+                }
+                return None;
+            }
+            done += count as usize;
+        }
+        Some(done as u32)
     }
 }
 
@@ -151,6 +202,10 @@ impl Drop for Frames {
 }
 
 fn load(file: &File, len: u64, system: bool) -> Option<Shared> {
+    load_parts(file, len, system, true).or_else(|| load_parts(file, len, system, false))
+}
+
+fn load_parts(file: &File, len: u64, system: bool, gaps: bool) -> Option<Shared> {
     let mut head = Vec::new();
     let prefix = len.min(64 << 10) as usize;
     head.try_reserve_exact(prefix).ok()?;
@@ -160,33 +215,74 @@ fn load(file: &File, len: u64, system: bool) -> Option<Shared> {
     if !info.is_dll || info.image_base % PAGE_SIZE != 0 || info.size_of_headers as usize > prefix {
         return None;
     }
+    let moves = info.dynamic_base && !system && info.reloc_rva != 0 && info.reloc_size != 0;
+    if gaps {
+        info.gaps = Gaps::choose(&head, &info);
+        // Gaps are only possible where the kernel keeps books on addresses.
+        if info.gaps.is_empty() || (!moves && info.image_base < crate::memory::user_vmap::MMAP64_BASE) {
+            return None;
+        }
+    }
     let size = align_up(info.size_of_image as u64, PAGE_SIZE) as usize;
-    let pages = size / FRAME_SIZE;
+    let loaded = size - info.gaps.bytes();
+    let pages = loaded / FRAME_SIZE;
     let (mut frames, kernel) = Frames::alloc(pages)?;
     // SAFETY: the allocation above is exclusively owned mapped RAM. All of
     // it is initialized below, in ascending order, before it is read.
-    let bytes = unsafe { core::slice::from_raw_parts_mut(kernel, size) };
+    let bytes = unsafe { core::slice::from_raw_parts_mut(kernel, loaded) };
     let mut end = info.size_of_headers as usize;
     bytes[..end].copy_from_slice(&head[..end]);
+    let mut parts = alloc::vec![(0, 0, end as u64)];
+    let mut skipped = 0;
     for i in 0..info.section_count as usize {
         let section = parse_section(&head, info.sections_offset + i * 40).ok()?;
         let start = section.virtual_address as usize;
         if start < end || start % FRAME_SIZE != 0 {
             return None; // Unusual layouts take the private path.
         }
-        bytes[end..start].fill(0);
+        bytes.get_mut(end - skipped..start - skipped)?.fill(0);
         end = start + section.raw_size as usize;
-        read_exact(file, section.raw_ptr as usize, bytes.get_mut(start..end)?).ok()?;
+        if section.raw_size != 0 {
+            parts.push((start as u64, section.raw_ptr as u64, section.raw_size as u64));
+        }
+        if let Some(gap) = info.gaps.iter().find(|gap| gap.0 as usize == start) {
+            end = gap.1 as usize;
+            skipped += end - start;
+            continue;
+        }
+        read_exact(file, section.raw_ptr as usize, bytes.get_mut(start - skipped..end - skipped)?).ok()?;
     }
-    bytes[end..].fill(0);
+    bytes.get_mut(end - skipped..)?.fill(0);
     info.flat = true;
+    let mut delta = 0;
+    let mut places = Vec::new();
     // The generated system libraries have distinct addresses already.
-    if info.dynamic_base && !system && info.reloc_rva != 0 && info.reloc_size != 0 {
+    if moves {
         let target = new_address(size as u64)?;
         let dir = rva_to_file_offset(bytes, &info, info.reloc_rva, info.reloc_size as usize)?;
-        relocate_pe64(bytes, &info, dir, target).ok()?;
+        delta = target.wrapping_sub(info.image_base);
+        let first = (info.size_of_headers as usize).max(info.sections_offset + info.section_count as usize * 40);
+        reloc::apply_loaded(bytes, dir..dir + info.reloc_size as usize, delta, info.size_of_image, false, |bytes, rva, len| {
+            if info.gaps.contains(rva) && info.gaps.contains(rva + len as u32 - 1) {
+                places.push(rva);
+                return Some(None);
+            }
+            rva_to_file_offset(bytes, &info, rva, len).filter(|&at| at >= first).map(Some)
+        }).ok()?;
         info.image_base = target;
     }
+    let layout = if gaps {
+        if !super::gaps::sufficient(bytes, &info) {
+            return None;
+        }
+        places.sort_unstable();
+        let layout = Layout::new(parts, size as u64, len)?.library(delta, places)?;
+        // Not every file can be read later.
+        mapped::library(file.0, len, layout.clone())?;
+        Some(layout)
+    } else {
+        None
+    };
     for i in 0..pages {
         if !virtual_mem::adopt_image_frame(frames.get(i)) {
             for j in 0..i {
@@ -196,12 +292,12 @@ fn load(file: &File, len: u64, system: bool) -> Option<Shared> {
         }
     }
     frames.owned = 0;
-    Some(Shared { frames, bytes: kernel as usize, held: AtomicUsize::new(pages), pages, info })
+    Some(Shared { frames, bytes: kernel as usize, held: AtomicUsize::new(pages), pages, info, layout })
 }
 
 /// The shared copy of a DLL, or None if it has to be loaded privately. The
 /// caller has checked the access to the file.
-pub(super) fn open(path: &str) -> Result<Option<Arc<Shared>>, &'static str> {
+pub(super) fn open(path: &str) -> Result<Option<Opened>, &'static str> {
     let file = File(vfs::open(path, FileFlags::READ_ONLY).map_err(|error| match error {
         vfs::FsError::NotFound => "wxe: imported DLL missing",
         _ => "wxe: cannot open DLL",
@@ -221,7 +317,7 @@ pub(super) fn open(path: &str) -> Result<Option<Arc<Shared>>, &'static str> {
                 let mut head = [0u8; 1024];
                 let n = head.len().min(image.info.size_of_headers as usize);
                 if read_exact(&file, 0, &mut head[..n]).is_ok() && head[..n] == image.bytes()[..n] {
-                    return Ok(Some(image));
+                    return Ok(Opened::new(image, &file, len));
                 }
                 forget(path);
                 continue;
@@ -266,11 +362,12 @@ pub(super) fn open(path: &str) -> Result<Option<Arc<Shared>>, &'static str> {
         }
         drop(cache);
         drop(old);
-        return Ok(image);
+        return Ok(image.and_then(|image| Opened::new(image, &file, len)));
     }
 }
 
-fn forget(path: &str) {
+/// This file has new content.
+pub(crate) fn forget(path: &str) {
     let mut cache = CACHE.lock();
     let old = cache.iter().position(|e| e.path == path && e.image.is_some()).map(|i| cache.remove(i));
     drop(cache);

@@ -48,6 +48,21 @@ so unsupported imports fail by name instead of through vague loader crashes.
 `ui-routes` names the Win32 exports, while `anyui-bindings` pins the concrete
 libanyui exports used by the WXE UI backend.
 
+## Loading large libraries (PE32+)
+
+All processes share one copy of a DLL at one address (`loader/windows/shared.rs`). Up to three large
+sections (256 KiB or more, never written) stay in the file until a process touches them, for example the
+code (`gaps.rs`). The loader reads the rest at once: headers, imports, exports, TLS and relocations. If
+one of these lies in such a section, or the file cannot be read later, the whole DLL is loaded as before.
+
+- Pages come through `fs/vfs/mapped.rs`, which moves the addresses in them (`Layout::library`) and keeps
+  them for the next process. A fault reads up to 256 KiB and maps up to 64 KiB.
+- `VirtualQuery` knows the protection of pages that are not loaded. `VirtualProtect` loads its range first.
+- Before somebody opens the file for writing or cuts it off, the rest is loaded (`mapped/library.rs`), so
+  a running program keeps the content it has started with.
+
+Test: `tests/compat/windows_late_library.c`, part of `run.py`.
+
 ## First DLL Set
 
 Tier 0 console programs need a small but coherent DLL surface:

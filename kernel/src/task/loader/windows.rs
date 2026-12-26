@@ -10,6 +10,7 @@ pub(crate) mod shared;
 #[cfg(target_arch = "x86_64")]
 mod assembly;
 mod reloc;
+pub(crate) mod gaps;
 #[cfg(target_arch = "x86_64")]
 mod api_set;
 pub(crate) use args::split as split_command_line;
@@ -115,6 +116,8 @@ struct PeImageInfo {
     dynamic_base: bool,
     /// The bytes are laid out by RVA, not as in the file.
     flat: bool,
+    /// Sections that are not among the bytes. Only in a flat image.
+    gaps: gaps::Gaps,
     reloc_rva: u32,
     reloc_size: u32,
     tls_rva: u32,
@@ -1249,6 +1252,15 @@ fn plugin_dependency(pd: PhysAddr, data: &[u8], info: &PeImageInfo) -> Result<Op
     Err("wxe: unterminated plugin imports")
 }
 
+/// Take back a library that was mapped into the current process, but whose
+/// pages do not count for it yet.
+#[cfg(target_arch = "x86_64")]
+fn remove_image(pd: PhysAddr, info: &PeImageInfo) {
+    let (base, bytes) = (info.image_base, align_up(info.size_of_image as u64, PAGE_SIZE));
+    crate::syscall::handlers::discard_process_pages(base, base + bytes);
+    crate::memory::vma::free_region64(pd, base, bytes);
+}
+
 /// LoadLibrary on a program: the image is there for its resources, metadata
 /// and exports. As on Windows its imports, TLS and entry point are not used.
 #[cfg(target_arch = "x86_64")]
@@ -1264,8 +1276,7 @@ fn load_program_image(
     let pages = image::map64(&mut data, path, pd, &mut info)?;
     let base = info.image_base;
     if let Err(error) = protect_pe_image(pd, &data, &info) {
-        crate::syscall::handlers::discard_process_pages(base, base + pages as u64 * PAGE_SIZE);
-        crate::memory::vma::free_region64(pd, base, pages as u64 * PAGE_SIZE);
+        remove_image(pd, &info);
         return Err(error);
     }
     crate::task::scheduler::adjust_current_user_pages(pages as i32);
@@ -1317,8 +1328,7 @@ pub(crate) fn load_plugin(
         tls::plugin(pd, &data, &info, index)
     })();
     let (entry, extra) = result.map_err(|err| {
-        crate::syscall::handlers::discard_process_pages(base, base + pages as u64 * PAGE_SIZE);
-        crate::memory::vma::free_region64(pd, base, pages as u64 * PAGE_SIZE);
+        remove_image(pd, &info);
         err
     })?;
     crate::task::scheduler::adjust_current_user_pages((pages + extra) as i32);
@@ -1341,16 +1351,21 @@ fn protect_pe_image(
     let image_size = image_delta
         .checked_add(info.size_of_image as u64)
         .ok_or("wxe: image protect size overflow")?;
-    let image_pages = align_up(image_size, PAGE_SIZE) / PAGE_SIZE;
 
-    protect_mapped_page_range(
-        pd_phys,
-        image_start,
-        image_pages,
-        PAGE_USER | virtual_mem::page_nx_flag(),
-    )?;
+    // What is not loaded gets its protection with its pages.
+    for (start, end) in info.gaps.between(0, align_up(image_size, PAGE_SIZE) as u32) {
+        protect_mapped_page_range(
+            pd_phys,
+            image_start + start as u64,
+            (end - start) as u64 / PAGE_SIZE,
+            PAGE_USER | virtual_mem::page_nx_flag(),
+        )?;
+    }
     for idx in 0..info.section_count as usize {
         let section = parse_section(data, info.sections_offset + idx * 40)?;
+        if info.gaps.contains(section.virtual_address) {
+            continue;
+        }
         protect_section(pd_phys, info.image_base, &section)?;
     }
     Ok(())
@@ -1419,9 +1434,7 @@ fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
     if protect_pe_image(pd, &data, &info).is_err()
         || crate::syscall::windows::register_leaf_module(module).is_none()
     {
-        let bytes = pages as u64 * PAGE_SIZE;
-        crate::syscall::handlers::discard_process_pages(base, base + bytes);
-        crate::memory::vma::free_region64(pd, base, bytes);
+        remove_image(pd, &info);
         return crate::syscall::windows::lookup_current_module_base(&name);
     }
     crate::task::scheduler::adjust_current_user_pages(pages as i32);
@@ -1958,7 +1971,8 @@ fn normalize_dll_name(name: &str) -> String {
 fn rva_to_file_offset(data: &[u8], info: &PeImageInfo, rva: u32, len: usize) -> Option<usize> {
     let rva_end = (rva as u64).checked_add(len as u64)?;
     if info.flat {
-        return (rva_end <= info.size_of_image as u64 && rva_end as usize <= data.len()).then_some(rva as usize);
+        let place = info.gaps.place(rva, len)?;
+        return (rva_end <= info.size_of_image as u64 && place + len <= data.len()).then_some(place);
     }
     if rva_end <= info.size_of_headers as u64 && (rva_end as usize) <= data.len() {
         return Some(rva as usize);
@@ -2193,6 +2207,7 @@ fn inspect_pe_headers(
             && tls_rva == 0 && reloc_rva == 0 && reloc_size == 0,
         dynamic_base: read_u16(data, opt + 70)? & 0x40 != 0,
         flat: false,
+        gaps: gaps::Gaps::default(),
         reloc_rva,
         reloc_size,
         tls_rva,

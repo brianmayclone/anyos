@@ -320,6 +320,38 @@ fn place(pd: PhysAddr, va: u64, ready: &[(PhysAddr, u64)]) -> usize {
     done
 }
 
+/// Read all pages of a file that are not kept so far. False if one is missing.
+pub(crate) fn keep_all(file: &crate::fs::vfs::mapped::MappedFile) -> bool {
+    const READ: u64 = 64;
+    let pages = file.pages();
+    let mut data = Vec::new();
+    if data.try_reserve_exact(READ as usize * FRAME_SIZE).is_err() {
+        return false;
+    }
+    for at in (0..pages).step_by(READ as usize) {
+        let block = at..pages.min(at + READ);
+        let count = block.end - at;
+        if file.kept.lock().as_ref().is_some_and(|kept| block.clone().all(|page| kept.has(page))) {
+            continue;
+        }
+        data.clear();
+        data.resize(count as usize * FRAME_SIZE, 0);
+        if file.read(at * FRAME_SIZE as u64, (block.end - 1) * FRAME_SIZE as u64, &mut data).is_none() {
+            return false;
+        }
+        let mut frames = physical::UserFrames::new(count);
+        let mut kept = file.kept.lock();
+        let Some(kept) = kept.as_mut() else { return false };
+        for (page, bytes) in block.clone().zip(data.chunks_exact(FRAME_SIZE)) {
+            kept.add(page, pages, crate::memory::vma::lazy_files::tag(file, page), bytes, &mut frames);
+        }
+        if !block.clone().all(|page| kept.has(page)) {
+            return false;
+        }
+    }
+    true
+}
+
 /// All pages of a file, each with a reference for one new process.
 pub(crate) struct Program(Vec<(PhysAddr, u64)>);
 

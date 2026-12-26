@@ -2425,6 +2425,8 @@ fn open_routed(
 fn open_backing(
     path: &str, flags: FileFlags, mode: Option<u16>, required: u16,
 ) -> Result<FileDescriptor, FsError> {
+    #[cfg(target_arch = "x86_64")]
+    if flags.write || flags.truncate { mapped::finish(path); }
     if let Some((drive, rest)) = fat_drive::volume(path) {
         return fat_drive::open(&drive, path, rest, flags);
     }
@@ -6271,6 +6273,8 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
 }
 
 fn truncate_backing(path: &str, new_size: u64) -> Result<(), FsError> {
+    #[cfg(target_arch = "x86_64")]
+    mapped::finish(path);
     resize_backing(path, new_size)?;
     #[cfg(target_arch = "x86_64")]
     file_pages::truncated(path, new_size);

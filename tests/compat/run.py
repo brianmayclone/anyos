@@ -58,6 +58,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     drive = root / "System/var/wxe/drive_c"
     drive.mkdir(parents=True, exist_ok=True)
     subprocess.run(["bash", HERE / "build-pe-coreclr.sh", drive / "coreclr.exe"], check=True)
+    subprocess.run(["bash", HERE / "build-pe-late-library.sh", drive / "late.exe"], check=True)
     if xml_probe:
         subprocess.run([HERE / "build-pe-xml.sh", root / "System/bin/xml.exe",
                         root / "System/bin/xml64.exe"], check=True)
@@ -464,6 +465,9 @@ class Guest:
         services = self.command("wxe run /System/var/wxe/drive_c/coreclr.exe")
         check(b"coreclr services passed" in services and re.search(rb"wxe run: process \d+ exited with 0\b", services),
               "services of CoreCLR and the .NET SDK failed")
+        late = self.command("cd /System/var/wxe/drive_c && wxe run /System/var/wxe/drive_c/late.exe")
+        check(b"late library passed" in late and re.search(rb"wxe run: process \d+ exited with 0\b", late),
+              "a large library that is loaded page by page failed")
         pe32 = self.command("wxe run /system/bin/i386.exe alpha beta")
         check(b"WXE32_I386_OK" in pe32 and re.search(rb"wxe run: process \d+ exited with 32", pe32),
               "PE32 compatibility mode, TLS or runtime test failed")

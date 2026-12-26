@@ -33,7 +33,9 @@ pub(crate) use windows::load_and_run_with_args_x86_64 as load_windows_child;
 /// A new process would exceed the process limit of a job.
 pub(crate) const JOB_FULL: &str = "wxe: job is full";
 #[cfg(target_arch = "x86_64")]
-pub(crate) use windows::shared::reclaim as reclaim_images;
+pub(crate) use windows::shared::{forget as forget_image, reclaim as reclaim_images};
+#[cfg(feature = "kunit")]
+pub(crate) use windows::gaps::test as test_image_gaps;
 pub(crate) use windows::temp as windows_temp;
 pub(crate) use windows::profile_environment as windows_profile_environment;
 pub(crate) use windows::split_command_line as split_windows_command_line;

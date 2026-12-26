@@ -175,6 +175,9 @@ fn protect(pd: u64, address: u64, size: u64, protection: u32, old: u64) -> Resul
         if end > limit {
             return Err(BAD_PARAMETER);
         }
+        if !vma::lazy_files::settle_other(space, start, end) {
+            return Err(PARTIAL_COPY);
+        }
         vma::with_space(space, || {
             let of = |page| entry_protection(foreign::entry(space, page));
             let present = (start..end).step_by(PAGE_SIZE as usize).all(|page| of(page) != 0);

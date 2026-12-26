@@ -1703,7 +1703,7 @@ fn bad_pointer(address: u64, bytes: u64, write: bool) -> bool {
         if write {
             virtual_mem::user_page_writable(page)
         } else {
-            image_protection(page) != 0
+            image_protection(page) != 0 || in_file(page)
         }
     };
     let first = address & !(PAGE_SIZE - 1);
@@ -1723,6 +1723,19 @@ fn image_access(protection: u32) -> Option<u64> {
         0x40 | 0x80 => Some(7),
         _ => None,
     }
+}
+
+/// Protection of pages that may still be in their file.
+#[cfg(target_arch = "x86_64")]
+fn file_protection(access: u8) -> u32 {
+    if access & 5 == 5 { 0x20 } else { u32::from(access & 1) * 2 } // PAGE_EXECUTE_READ, PAGE_READONLY
+}
+
+#[cfg(target_arch = "x86_64")]
+fn in_file(page: u64) -> bool {
+    crate::task::scheduler::current_thread_page_directory()
+        .and_then(|pd| crate::memory::vma::lazy_files::next(pd, page))
+        .is_some_and(|(start, _, access)| start <= page && file_protection(access) != 0)
 }
 
 fn image_protection(page: u64) -> u32 {
@@ -1854,14 +1867,33 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
             image_protection(page)
         }
     };
-    let prot = image_protection(base);
+    // Protection of a page, and the end of the range that surely has it.
+    #[cfg(target_arch = "x86_64")]
+    let mut extent = {
+        use crate::memory::vma::lazy_files;
+        let mut late = lazy_files::next(space, base);
+        move |page| match late {
+            Some((start, end, access)) if start <= page => {
+                late = lazy_files::next(space, end);
+                (file_protection(access), end)
+            }
+            _ => (image_protection(page), page + PAGE_SIZE),
+        }
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let mut extent = |page| (image_protection(page), page + PAGE_SIZE);
+    let (prot, mut next) = extent(base);
     if prot == 0 {
         return 0;
     }
-    let mut next = base + PAGE_SIZE;
-    while next < end && image_protection(next) == prot {
-        next += PAGE_SIZE;
+    while next < end {
+        let (other, after) = extent(next);
+        if other != prot {
+            break;
+        }
+        next = after;
     }
+    let next = next.min(end);
     let mut info = [0; 48];
     info[..8].copy_from_slice(&base.to_le_bytes());
     info[8..16].copy_from_slice(&allocation.to_le_bytes());
@@ -1907,6 +1939,12 @@ fn nt_protect_virtual_memory(
         }
         let end = align_up(addr + size, PAGE_SIZE);
         let Some(prot) = image_access(new_protect as u32) else { return STATUS_INVALID_PARAMETER };
+        // A part that is still in its file gets ordinary pages first.
+        let whole = crate::task::scheduler::current_thread_page_directory()
+            .is_some_and(|pd| crate::memory::vma::lazy_files::settle(pd, start, end));
+        if !whole {
+            return 0xc000_0006; // STATUS_IN_PAGE_ERROR
+        }
         let old = image_protection(start);
         if (start..end).step_by(PAGE_SIZE as usize).any(|p| image_protection(p) == 0) {
             return STATUS_ACCESS_DENIED;

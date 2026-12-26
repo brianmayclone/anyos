@@ -32,6 +32,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "windows_library_gaps",
+            run: crate::task::loader::test_image_gaps,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "files_kept_after_last_program",
             run: crate::fs::vfs::mapped_test::test,
         },

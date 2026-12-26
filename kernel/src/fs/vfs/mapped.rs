@@ -6,11 +6,14 @@
 //! `sweep` close them, never the last mapping: that one ends under a spinlock.
 use super::*;
 use crate::memory::virtual_mem::file_cow::Kept;
-use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
 
 mod layout;
+mod library;
 mod viewed;
 pub(crate) use layout::Layout;
+pub(super) use library::finish;
+pub(crate) use library::library;
 pub(crate) use viewed::{viewed, Shown, Viewed};
 
 /// Leave most of the table of open files to the programs.
@@ -56,12 +59,25 @@ pub(crate) struct MappedFile {
     views: AtomicU32,
     /// Mappings that show later changes, see `Shown`.
     shown: AtomicU32,
+    /// A library, see `library`: all pages are kept until its last program ends.
+    whole: AtomicBool,
+    /// The file has other content than the library that runs.
+    outdated: AtomicBool,
 }
 
 impl MappedFile {
     /// Bytes that a mapping of all of it shows.
     pub fn size(&self) -> u64 {
         self.layout.as_ref().map_or(self.size, |layout| layout.size)
+    }
+
+    fn is_library(&self) -> bool {
+        self.layout.as_ref().is_some_and(Layout::is_library)
+    }
+
+    /// Give up pages that no process has mapped.
+    fn trim(&self, kept: &mut Kept, most: usize) -> usize {
+        if self.whole.load(Ordering::Acquire) { 0 } else { kept.trim(most) }
     }
 
     pub fn pages(&self) -> u64 {
@@ -71,6 +87,9 @@ impl MappedFile {
     /// Fill `buf` from `offset` on. Returns the bytes before the end of the
     /// file, or None after an error or if `page` was cut off.
     pub fn read(&self, offset: u64, page: u64, buf: &mut [u8]) -> Option<usize> {
+        if self.outdated.load(Ordering::Acquire) {
+            return None;
+        }
         if let Some(layout) = &self.layout {
             return layout.read(self.slot, offset, page, buf);
         }
@@ -119,10 +138,12 @@ fn arranged(slot: FileDescriptor, layout: Option<Layout>) -> Option<Arc<MappedFi
     if files.len() >= MOST || files.try_reserve(1).is_err() {
         return None;
     }
-    let first = if layout.is_some() { 0x1b87_3593 } else { 0x811c_9dc5u32 };
-    let tag = file.path.bytes().fold(first, |hash, b| {
-        (hash ^ b.to_ascii_lowercase() as u32).wrapping_mul(0x0100_0193)
-    });
+    let first = match &layout {
+        Some(layout) if layout.is_library() => library::FIRST,
+        Some(_) => 0x1b87_3593,
+        None => 0x811c_9dc5u32,
+    };
+    let tag = library::tag(first, &file.path);
     let mut own = OpenFile {
         dos_attrs: file.dos_attrs,
         fd: 0,
@@ -160,8 +181,9 @@ fn arranged(slot: FileDescriptor, layout: Option<Layout>) -> Option<Arc<MappedFi
     word.fetch_or(bit, Ordering::AcqRel);
     own.fd = slot;
     state.open_files[slot as usize] = Some(own);
-    let entry = Arc::new(MappedFile { slot, size, layout, tag, kept: Mutex::new(Some(Kept::default())), changes: AtomicU64::new(0), steady: Mutex::new(()), unused: AtomicU32::new(0), views: AtomicU32::new(0), shown: AtomicU32::new(0) });
+    let entry = Arc::new(MappedFile { slot, size, layout, tag, kept: Mutex::new(Some(Kept::default())), changes: AtomicU64::new(0), steady: Mutex::new(()), unused: AtomicU32::new(0), views: AtomicU32::new(0), shown: AtomicU32::new(0), whole: AtomicBool::new(false), outdated: AtomicBool::new(false) });
     files.push(entry.clone());
+    library::COUNT.fetch_add(entry.is_library() as usize, Ordering::AcqRel);
     LIVE.store(files.len(), Ordering::Release);
     Some(entry)
 }
@@ -190,7 +212,7 @@ pub(super) fn age() {
     let (free, total) = (crate::memory::physical::free_frame_count(), crate::memory::physical::total_frames());
     let mut files = FILES.lock();
     if free < total / 8 {
-        files.iter().for_each(|file| { file.kept.lock().as_mut().map(|kept| kept.trim(usize::MAX)); });
+        files.iter().for_each(|file| { file.kept.lock().as_mut().map(|kept| file.trim(kept, usize::MAX)); });
     }
     // Only the order of the unused ones changes anything.
     files.sort_by_key(|file| file.unused.load(Ordering::Relaxed));
@@ -218,7 +240,7 @@ pub(crate) fn reclaim() -> bool {
     }
     let Some(files) = FILES.try_lock() else { return false };
     files.iter().any(|file| file.kept.try_lock().is_some_and(|mut kept| {
-        kept.as_mut().is_some_and(|kept| kept.trim(64) != 0)
+        kept.as_mut().is_some_and(|kept| file.trim(kept, 64) != 0)
     }))
 }
 
@@ -246,6 +268,7 @@ fn close_unused(mut stays: impl FnMut(&MappedFile, &OpenFile) -> bool) {
         LIVE.store(files.len(), Ordering::Release);
     }
     for file in closed {
+        library::COUNT.fetch_sub(file.is_library() as usize, Ordering::AcqRel);
         *file.kept.lock() = None;
         let _ = close_deferred(file.slot);
     }
@@ -296,6 +319,16 @@ pub(super) fn changed(path: &str, range: Option<core::ops::Range<u64>>) {
     }
     // `FILES` is free again. Its entries stay while somebody refers to them.
     for file in found {
+        if file.is_library() {
+            // Programs that run with it go on with what `finish` has loaded.
+            let mut kept = file.kept.lock();
+            file.changes.fetch_add(1, Ordering::AcqRel);
+            file.outdated.store(true, Ordering::Release);
+            if !file.whole.load(Ordering::Acquire) { *kept = None; }
+            drop(kept);
+            crate::task::loader::forget_image(path);
+            continue;
+        }
         // The parts of an image are elsewhere than in the file. A file that
         // grows gets a new entry, this one knows the old size.
         let part = range.clone().filter(|range| file.layout.is_none() && range.end <= file.size);

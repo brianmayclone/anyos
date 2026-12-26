@@ -161,6 +161,61 @@ fn views(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A library that was moved: its addresses, also one across two pages, and what
+/// a program sees when somebody overwrites the file.
+fn libraries(path: &str) -> Result<(), String> {
+    use crate::memory::{address::VirtAddr, virtual_mem, vma, vma::lazy_files};
+    let fail = |e: FsError| format!("{e:?}");
+    let expect = |ok: bool, what: &str| if ok { Ok(()) } else { Err(String::from(what)) };
+    let page = FRAME_SIZE as u64;
+    let size = PAGES as u64 * page;
+    let layout = |places| mapped::Layout::new(vec![(0, 0, size)], size, size).and_then(|l| l.library(1 << 8, places));
+    expect(layout(vec![16, 20]).is_none() && layout(vec![size as u32 - 4]).is_none(), "wrong addresses are refused")?;
+    let places = layout(vec![16, page as u32 - 3, 3 * page as u32]).ok_or("a layout")?;
+    let open_library = || {
+        let fd = open(path, FileFlags::READ_ONLY)?;
+        let file = mapped::library(fd, size, places.clone());
+        close(fd)?;
+        Ok(file)
+    };
+    let file = open_library().map_err(fail)?.ok_or("the library can be read later")?;
+    let word = u64::from_le_bytes([4; 8]);
+    let moved = (word + (1 << 8)).to_le_bytes();
+    let mut data = vec![0u8; 2 * FRAME_SIZE];
+    expect(file.read(0, 0, &mut data).is_some() && data[16..24] == moved && data[24] == 4, "an address moves")?;
+    let across = FRAME_SIZE - 3;
+    expect(data[across..across + 8] == moved, "one across two pages as well")?;
+    let mut single = vec![0u8; FRAME_SIZE];
+    expect(file.read(0, 0, &mut single).is_some() && single[across..] == moved[..3], "its first part alone")?;
+    expect(file.read(page, page, &mut single).is_some() && single[..5] == moved[3..], "its second part alone")?;
+
+    let pd = virtual_mem::create_user_page_directory_no_low_identity().ok_or("an address space")?;
+    vma::init_process(pd, 0x7000_0000);
+    let start = vma::alloc_region64(pd, size).ok_or("room for the library")?;
+    expect(lazy_files::insert(pd, start, start + size, 0, 5, false, file.clone()), "the library is mapped")?;
+    expect(lazy_files::next(pd, start + page) == Some((start, start + size, 5)), "its protection is known before its pages")?;
+    let there = |n: u64| virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(start + n * page));
+    expect(lazy_files::settle_other(pd, start + 8 * page, start + 10 * page), "two pages become ordinary ones")?;
+    expect(there(8) && there(9) && !there(7) && !there(10), "only these are loaded")?;
+    expect(lazy_files::next(pd, start + 8 * page).is_some_and(|next| next.0 == start + 10 * page), "their protection can change")?;
+    expect(lazy_files::next(pd, start) == Some((start, start + 8 * page, 5)), "the part in front stays")?;
+    expect(lazy_files::next(pd, start + 10 * page) == Some((start + 10 * page, start + size, 5)), "the part behind stays")?;
+
+    create("library", 9).map_err(fail)?;
+    expect(file.kept.lock().as_ref().map(file_cow::Kept::pages) == Some(PAGES), "the old content was loaded first")?;
+    expect(file.read(0, 0, &mut single).is_none(), "nothing new is mixed with it")?;
+    mapped::age();
+    while mapped::reclaim() {}
+    expect(file.kept.lock().as_ref().map(file_cow::Kept::pages) == Some(PAGES), "and stays while a program needs it")?;
+    vma::free_region64(pd, start, size);
+    vma::destroy_process(pd);
+    virtual_mem::destroy_user_page_directory(pd);
+    drop(file);
+    mapped::sweep();
+    let file = open_library().map_err(fail)?.ok_or("the new library can be read")?;
+    expect(file.read(0, 0, &mut single).is_some() && single[0] == 9, "a new program sees the new content")
+}
+
 fn all() -> Result<(), String> {
     let fail = |e: FsError| format!("{e:?}");
     let expect = |ok: bool, what: &str| if ok { Ok(()) } else { Err(String::from(what)) };
@@ -192,6 +247,8 @@ fn all() -> Result<(), String> {
     views(&path)?;
     create("library", 4).map_err(fail)?;
     programs(&path)?;
+    create("library", 4).map_err(fail)?;
+    libraries(&path)?;
 
     shm::unlink(&path).map_err(fail)?;
     expect(open(&path, FileFlags::READ_ONLY).is_err(), "the file is gone")?;

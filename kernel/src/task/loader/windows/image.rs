@@ -99,11 +99,11 @@ pub(super) struct DllImage(Storage);
 enum Storage {
     Heap(Vec<u8>),
     Frames { base: PhysAddr, len: usize },
-    Shared(alloc::sync::Arc<shared::Shared>),
+    Shared(shared::Opened),
 }
 
 impl DllImage {
-    pub(super) fn shared(&self) -> Option<&shared::Shared> {
+    pub(super) fn shared(&self) -> Option<&shared::Opened> {
         match &self.0 {
             Storage::Shared(image) => Some(image),
             _ => None,
@@ -115,7 +115,7 @@ impl DllImage {
 /// a private copy of the file.
 pub(super) fn dll64(path: &str) -> Result<(DllImage, PeImageInfo), &'static str> {
     if let Some(image) = shared::open(path)? {
-        let info = image.info();
+        let info = image.image.info();
         return Ok((DllImage(Storage::Shared(image)), info));
     }
     let data = dll(path)?;
@@ -151,7 +151,7 @@ impl core::ops::Deref for DllImage {
     fn deref(&self) -> &[u8] {
         match &self.0 {
             Storage::Heap(v) => v,
-            Storage::Shared(image) => image.bytes(),
+            Storage::Shared(image) => image.image.bytes(),
             Storage::Frames { base, len } => {
                 // All frames are initialized before the owner is returned.
                 unsafe { core::slice::from_raw_parts(physmap::phys_to_virt(*base).unwrap(), *len) }

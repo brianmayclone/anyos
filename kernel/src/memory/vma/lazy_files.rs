@@ -124,6 +124,48 @@ fn take(pd: PhysAddr, start: u64, end: u64) -> bool {
     true
 }
 
+/// The same for another process. The caller changes the protection next.
+pub(crate) fn settle_other(pd: PhysAddr, start: u64, end: u64) -> bool {
+    let there = |page| virtual_mem::foreign::entry(pd, page) & 1 != 0;
+    for _ in 0..16 {
+        let mut missing = Some(start);
+        while let Some(page) = missing {
+            missing = with_space(pd, || (page..end).step_by(FRAME_SIZE).take(256).find(|&at| !there(at)).unwrap_or(page + 256 * PAGE))
+                .filter(|&at| at < end);
+            let Some(at) = missing else { break };
+            match with_space(pd, || there(at)) {
+                Some(true) => {}
+                Some(false) => match bring(pd, at) {
+                    Some(true) => {}
+                    Some(false) => return false,
+                    // No such page. The caller finds out what it is.
+                    None => missing = Some(at + PAGE).filter(|&next| next < end),
+                },
+                None => return false,
+            }
+        }
+        let mut reg = VMA_REGISTRY.lock();
+        let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else { return false };
+        if proc.lazy.0.try_reserve(2).is_err() {
+            return false;
+        }
+        if (start..end).step_by(FRAME_SIZE).all(|page| !proc.lazy.contains(page) || there(page)) {
+            proc.lazy.remove(start, end);
+            return true;
+        }
+    }
+    false
+}
+
+/// Start, end and access of the mapping at this address or the next one, no
+/// matter which of its pages are loaded.
+pub(crate) fn next(pd: PhysAddr, addr: u64) -> Option<(u64, u64, u8)> {
+    let reg = VMA_REGISTRY.lock();
+    let proc = reg.iter().find(|p| p.pd == pd)?;
+    let mapping = proc.lazy.0.get(proc.lazy.0.partition_point(|m| m.end <= addr))?;
+    Some((mapping.start, mapping.end, access(proc, mapping, mapping.start)))
+}
+
 fn find(pd: PhysAddr, addr: u64) -> Option<(Mapping, u8)> {
     let reg = VMA_REGISTRY.lock();
     let proc = reg.iter().find(|p| p.pd == pd)?;
