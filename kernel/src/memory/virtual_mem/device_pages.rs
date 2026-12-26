@@ -257,6 +257,8 @@ fn exchange_some(a: u64, b: u64, phys: u64, bytes: u64, owners: u8, work: Work) 
     let still = offsets().all(|offset| {
         let (Some((x, _)), Some((y, _))) = (entry(a + offset), entry(b + offset)) else { return false };
         y & (PAGE_PRESENT | PAGE_WRITABLE | PTE_MOVING) == PAGE_PRESENT | PTE_MOVING && (window(x, offset) || private(x))
+            // A fork may have given a shared page to a child.
+            && (y & PTE_PRIVATE_DEVICE != 0 || alone(y))
     });
     if !copied || !still {
         settle(b, bytes);
@@ -451,10 +453,32 @@ pub(crate) fn test_exchange(ctx: &mut crate::kunit::TestContext) {
                 ctx.expect_true(exchange(WINDOW, MEMORY, PHYS, BYTES, of_file), "shared page back");
             }
         }
+        // A child gets the shared page while the contents move.
+        owners.store(1, Ordering::Release);
+        let mut child = None;
+        let done = foreign::attached(pd, || exchange_with(WINDOW, MEMORY, PHYS, BYTES, false, &mut |stage| {
+            if child.is_none() && matches!(stage, Stage::Copy(_, from, bytes) if from + bytes > last_page) {
+                child = clone_user_page_directory_no_low_identity(pd);
+            }
+            true
+        }));
+        ctx.expect_true(!done && child.is_some(), "a page that a child shares meanwhile stays");
+        ctx.expect_true(list(MEMORY)[PAGES as usize - 1] == own | PTE_SHARED, "and both can write to it");
+        if let Some(child) = child {
+            let of_child = foreign::entry(child, last_page);
+            ctx.expect_true(of_child == own | PTE_SHARED && owners.load(Ordering::Acquire) == 2, "the child has the same page");
+            destroy_user_page_directory(child);
+        }
         owners.store(old, Ordering::Release);
         set(own);
+        // The other pages belong to the parent alone again.
+        let alone = foreign::attached(pd, || (0..PAGES).all(|i| handle_cow_fault(MEMORY + i * PAGE, true)));
+        ctx.expect_true(alone, "pages of a child that has ended");
     }
-    ctx.expect_true(untouched(), "all is as before");
+    // Some pages are copies now, because of the fork.
+    let memory = list(MEMORY);
+    let ordinary = memory.iter().all(|m| m & (PAGE_WRITABLE | PTE_COW | PTE_MOVING | PTE_MOVED) == PAGE_WRITABLE);
+    ctx.expect_true(ordinary && list(WINDOW) == window, "all pages are back in their places");
     // A fork while the contents move, as if it had not waited.
     let mut child = None;
     let done = foreign::attached(pd, || exchange_with(WINDOW, MEMORY, PHYS, BYTES, false, &mut |stage| {
