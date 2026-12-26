@@ -107,15 +107,18 @@ fn look(pd: u64, now: u32) {
             tid, elapsed(e.polled.load(Relaxed), now), Service(e, now),
             waited, super::handles::describe(waited), e.recent[0].load(Relaxed), e.recent[1].load(Relaxed),
         );
-        // It may wait for another thread that is held up in a service.
+        // It may wait for another thread that is held up in a service or that
+        // is busy with something long.
+        let awaited = super::handles::thread_id(waited);
         for other in ENTRIES.iter().filter(|o| o.pd.load(Relaxed) == pd) {
             let id = other.tid.load(Relaxed);
-            if id != tid && elapsed(other.begun.load(Relaxed), now) >= LOOK_MS
+            if id != tid && (awaited == Some(id) || elapsed(other.begun.load(Relaxed), now) >= LOOK_MS)
                 && crate::task::scheduler::thread_exists(id)
             {
                 let waited = other.waited.load(Relaxed);
-                crate::serial_println!("wxe:   T{} {}, last wait {:#x} {}", id, Service(other, now), waited,
-                    super::handles::describe(waited));
+                crate::serial_println!("wxe:   T{}{} {}, last wait {:#x} {}, before {:016x} {:016x}", id,
+                    if awaited == Some(id) { " (awaited)" } else { "" }, Service(other, now), waited,
+                    super::handles::describe(waited), other.recent[0].load(Relaxed), other.recent[1].load(Relaxed));
             }
         }
     }

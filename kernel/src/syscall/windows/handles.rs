@@ -313,6 +313,14 @@ pub(super) fn describe(handle: u64) -> String {
     }
 }
 
+/// The thread behind a handle
+pub(super) fn thread_id(handle: u64) -> Option<u32> {
+    match &lookup(handle)? {
+        Object::Thread { tid, .. } => Some((*tid).into()),
+        _ => None,
+    }
+}
+
 pub(super) fn close(handle: u64) -> bool {
     let tag = base();
     with_handles(|h| h.slots.get_mut(slot_index(tag, handle)?)?.take()).is_some()
