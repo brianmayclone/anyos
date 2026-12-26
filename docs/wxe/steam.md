@@ -53,7 +53,13 @@ window without a graphics card. Its pages run in a sandbox. `steamwebhelper.exe`
 does not start without `opengl32.dll`, which is part of the image as described
 in [OpenGL](ui.md#win64-opengl-and-wgl).
 
-When the window is missing, look at the logs in `Program Files/Steam/logs`:
+On 26 December 2026 the window of a freshly installed client stayed empty in a
+virtual machine without 3D graphics, see
+[#1175](https://github.com/brianmayclone/anyos/issues/1175). Another virtual
+machine with VirGL showed the library with an account. Whether the missing 3D is
+the reason is open.
+
+When the window is missing or empty, look at the logs in `Program Files/Steam/logs`:
 
 | Log | What it shows |
 |---|---|
