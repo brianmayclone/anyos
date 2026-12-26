@@ -177,8 +177,42 @@ An instance belongs to one address space. A child after `fork` opens its own.
 | Linux, 64 and 32 bits: `syscall(0x4159564e, a, b, c, instance, op, 0)` | Uses the shared operations. Programs of 32 bits get memory below 4 GiB. |
 | Windows: `WxeVenus…` in user32 | Same operations and sharing between processes, own code so far |
 | Android: the way of Linux, not for isolated processes | Uses the shared operations, tested with a virtual card only |
-| Native, 64-bit: `libsyscall::gpu_vulkan`, constants in `libgpu_abi::vulkan` | Uses the shared operations, there is no Vulkan library for native programs yet |
+| Native, 64-bit: `libsyscall::gpu_vulkan`, constants in `libgpu_abi::vulkan` | Uses the shared operations, through [`/Libraries/libvulkan.so`](#native-programs) |
 | macOS | Planned |
+
+## Native programs
+
+`/Libraries/libvulkan.so` is the Vulkan library for 64-bit programs of anyOS.
+It exports one function, `vkGetInstanceProcAddr`, which returns all others.
+Open it with `libs/dynlink`:
+
+```rust
+let vulkan = dynlink::dl_open("/Libraries/libvulkan.so")?;
+let get = dynlink::dl_sym(&vulkan, "vkGetInstanceProcAddr")?;
+```
+
+It is the same driver that Linux programs use, Venus of Mesa 25.1.9 with
+[our changes](../scripts/lxe-mesa/README.md). It needs no C library:
+[runtime.c](../libs/libvulkan/runtime.c) gives it memory, locks and time straight
+from the kernel. Threads that wait sleep in the kernel call
+[`word`](syscalls.md) until the renderer or another thread wakes them.
+
+* Computing and drawing into images work. There is no surface for windows yet,
+  so a program has to copy its picture into its window itself.
+* The library never unloads. It keeps the ring of up to 1024 threads that
+  have used Vulkan. Further ones get an error, so programs should keep their
+  threads instead of starting new ones for each picture.
+* [The build](../scripts/build_native_vulkan.py) needs what the library for Linux
+  programs needs. Without it the image has no `libvulkan.so`, and programs must
+  handle that.
+
+[The test](../tests/graphics/native_vulkan/build.sh) is the program below, built for anyOS.
+On 2026-12-26 it passed six of seven runs with the graphics service, and with the
+virtual card on an NVMe disk. The seventh stood still because of an error in
+`pthread_create` of our C library, not in Vulkan. After its correction five of five
+runs passed. In three alternating boots on a very busy computer the native
+program took 2.7 and 3.2 ms per round and the Linux program 2.2 to 3.1 ms, so no
+difference can be seen. Real cards are not tested.
 
 ## Speed and fallback
 

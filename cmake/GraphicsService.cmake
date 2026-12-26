@@ -68,3 +68,23 @@ add_custom_command(
   VERBATIM
   COMMENT "Building the Vulkan library of Linux programs")
 list(APPEND DLL_BINS "${_lxe_vulkan}")
+
+# The same driver for native programs, see docs/graphics-api.md#native-programs.
+set(_native_vulkan_out "${CMAKE_BINARY_DIR}/native-vulkan")
+set(_native_vulkan "${SYSROOT_DIR}/Libraries/libvulkan.so")
+file(GLOB _native_vulkan_files CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/libs/libvulkan/*" "${CMAKE_SOURCE_DIR}/libs/libc64/src/*.c")
+add_custom_command(
+  OUTPUT "${_native_vulkan}"
+  COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${GRAPHICS_TOOL_clang}" "PYTHONDONTWRITEBYTECODE=1"
+          "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_native_vulkan.py" "${_native_vulkan_out}" --jobs ${ANYOS_HEAVY_JOBS}
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/Libraries" "${SYSROOT_DIR}/System/share/licenses/libvulkan"
+  COMMAND ${CMAKE_COMMAND} -E copy "${_native_vulkan_out}/mesa.txt" "${SYSROOT_DIR}/System/share/licenses/libvulkan/mesa.txt"
+  COMMAND ${CMAKE_COMMAND} -E copy "${_native_vulkan_out}/libvulkan.so" "${_native_vulkan}"
+  COMMAND ${CMAKE_COMMAND} -E touch "${_native_vulkan}"
+  DEPENDS ${_lxe_vulkan_files} ${_native_vulkan_files} "${CMAKE_SOURCE_DIR}/scripts/build_native_vulkan.py"
+          "${CMAKE_SOURCE_DIR}/scripts/build_lxe_vulkan.py" "${CMAKE_SOURCE_DIR}/scripts/build_axe_lavapipe.py"
+          "${CMAKE_SOURCE_DIR}/libs/libvideo/provider.ld"
+  JOB_POOL heavy
+  VERBATIM
+  COMMENT "Building the Vulkan library of native programs")
+list(APPEND DLL_BINS "${_native_vulkan}")

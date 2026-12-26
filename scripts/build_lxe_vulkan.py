@@ -79,14 +79,20 @@ def mesa(env, *cmd):
         raise RuntimeError(f"{cmd[0]} failed:\n{done.stdout[-6000:]}")
 
 
-def library(cache, jobs, work, out):
-    if os.getenv("ANYOS_AXE_OFFLINE") == "1":
-        raise RuntimeError("offline cache has no Vulkan library for LXE")
+def driver(cache, work):
+    """The sources of the driver with the changes of anyOS in work/mesa. Returns the environment to build in."""
     env = tools(work)
     unpack(acquire(cache, VENUS_MESA), work / "mesa")
     for patch in PATCHES:
         run("patch", "-s", "--fuzz=0", "-p1", "-d", work / "mesa", "-i", SOURCES / f"{patch}.patch")
     shutil.copy(SOURCES / "vn_renderer_lxe.c", work / "mesa/src/virtio/vulkan")
+    return env
+
+
+def library(cache, jobs, work, out):
+    if os.getenv("ANYOS_AXE_OFFLINE") == "1":
+        raise RuntimeError("offline cache has no Vulkan library for LXE")
+    env = driver(cache, work)
     for width in WIDTHS:
         place = out / width.folder
         place.mkdir(exist_ok=True)
