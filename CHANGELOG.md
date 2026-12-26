@@ -14,7 +14,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Starting the same program again** no longer reads its file from the disk, and its running copies share memory.
 - **Quick search** opens at once, keeps what you type meanwhile and finds files and their content again. Every user has a private index.
 - **Linux apps:** a right click on the icon of a Linux app in the menu bar shows its menu. An app that keeps running after its window was closed, such as Claude, can be ended there.
-- **Linux services:** a database server such as PostgreSQL goes on after the command that started it. LXE creates the users and folders that a package needs. Before anyOS switches off, it asks Linux programs to end and waits up to 10 seconds for them.
+- **Linux services:** a database server such as PostgreSQL goes on after the command that started it. LXE creates the users and folders that a package needs. Before anyOS switches off, it asks Linux programs to end and waits up to 10 seconds for them, for services up to 30.
 - **Faster Linux windows:** programs with GTK 3 draw blended pictures several times faster. DBeaver no longer hangs while it connects.
 - **Java:** `jstack` and `jcmd` can read the state of a running Java program.
 - **Windows apps:** dialogs stay above the window they belong to. PowerPoint shows the slide, its text, notes and preview, but its window sometimes stays dark at the start. Word can write PDF files. All of this was tested with scripts and without a signed-in account.

@@ -71,7 +71,8 @@ pub fn release_services(starter: u32) -> u32 {
 }
 
 /// Before the computer switches off: ask all Linux programs to end, so that a
-/// database can close its files, and wait for them, but not for ever. Only the
+/// database can close its files, and wait for them, but not for ever. Services
+/// get three times as long, as a large one has much to write. Only the
 /// first process of each is asked. It ends its helpers in the right order and
 /// would start them again if they ended by themselves.
 pub fn end_linux_programs(patience_ms: u32) {
@@ -99,11 +100,14 @@ pub fn end_linux_programs(patience_ms: u32) {
     let patience = (patience_ms as u64 * crate::arch::hal::timer_frequency_hz() as u64 / 1000) as u32;
     let left = loop {
         // Whoever ignores the request, such as a shell, is not waited for.
-        let left = SCHEDULER.lock().as_ref().map_or(0, |sched| {
-            sched.threads.iter().filter(|t| first(sched, t) && t.signals.get_handler(SIGTERM) != SIG_IGN).count()
+        let (left, services) = SCHEDULER.lock().as_ref().map_or((0, 0), |sched| {
+            let left = || sched.threads.iter()
+                .filter(|t| first(sched, t) && t.signals.get_handler(SIGTERM) != SIG_IGN);
+            (left().count(), left().filter(|t| t.linux_job.detached && t.parent_tid == 0).count())
         });
         let now = crate::arch::hal::timer_current_ticks();
-        if left == 0 || now.wrapping_sub(start) >= patience {
+        let waited = now.wrapping_sub(start);
+        if left == 0 || waited >= patience && services == 0 || waited >= patience.saturating_mul(3) {
             break left;
         }
         super::sleep_until(now.wrapping_add((patience / 200).max(1)));

@@ -53,7 +53,7 @@ lxe run /usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/pg_ctl -D /v
 - Services also go on when their user signs out, as under Linux. Other standard
   users cannot end them, an administrator can.
 - Before anyOS switches off or restarts, it asks all Linux programs to end
-  and waits up to 10 seconds for them.
+  and waits up to 10 seconds for them, for services up to 30 seconds.
 
 ## Remove packages
 
