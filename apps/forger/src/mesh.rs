@@ -29,6 +29,12 @@ pub mod rigging;
 mod cactus;
 #[path = "mesh/flood.rs"]
 mod flood;
+#[path = "mesh/masonry.rs"]
+mod masonry;
+#[path = "mesh/portal.rs"]
+mod portal;
+#[path = "mesh/tunnel.rs"]
+mod tunnel;
 #[path = "mesh/roofs.rs"]
 mod roofs;
 #[path = "mesh/ground.rs"]
@@ -367,6 +373,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         );
     }
 
+    tunnel::build(world, cx, cz, far, &mut plants.trees);
     if !far {
         roofs::build(world, cx, cz, &mut layers);
         flood::build(world, cx, cz, ground, &mut water_vertices);

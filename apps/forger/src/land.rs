@@ -3,7 +3,7 @@
 //! Everything follows from the seed, so chunks can be made in any order.
 
 #[path = "land/line.rs"]
-mod line;
+pub mod line;
 #[path = "land/cabin.rs"]
 pub mod cabin;
 #[path = "land/crypt.rs"]

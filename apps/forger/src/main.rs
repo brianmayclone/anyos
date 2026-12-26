@@ -610,6 +610,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--line") {
                 s.demo = Some(demo::line::line(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--portal") {
+                s.demo = Some(demo::line::portal(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--journey") {
                 s.demo = Some(demo::line::journey(s));
             }

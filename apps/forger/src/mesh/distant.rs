@@ -216,7 +216,7 @@ fn ground(out: &mut Vec<f32>, land: &Land, cx: i32, cz: i32, step: i32) {
         for i in 0..step * step {
             let (x, z) = (x + i % step, z + i / step);
             let Some(y) = own.cell(x as usize, z as usize) else { continue };
-            let heights = [0, 1, 2, 3].map(|k| own.point(x as usize + k % 2, z as usize + k / 2).filter(|c| c.low <= y).map_or(y as f32 + 1.0, |c| c.height));
+            let heights = [0, 1, 2, 3].map(|k| own.point(x as usize + k % 2, z as usize + k / 2).and_then(|c| c.of(y)).unwrap_or(y as f32 + 1.0));
             quad(x0 + x, z0 + z, 1, heights, [own.tile(x as usize, z as usize); 4], false);
         }
     }

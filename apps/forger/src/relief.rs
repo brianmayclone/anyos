@@ -26,7 +26,7 @@ fn grown(id: block::Id) -> bool {
 /// The highest cell of grown ground in a column that nobody has touched yet,
 /// or zero below buildings.
 pub fn surface(cells: impl Iterator<Item = (usize, block::Id)>) -> u8 {
-    let bare = |id: block::Id| matches!(id, block::AIR | block::WATER | block::WOOD_LOG | block::CACTUS) || block::is_leaves(id) || block::is_plant(id);
+    let bare = |id: block::Id| matches!(id, block::AIR | block::WATER | block::WOOD_LOG | block::CACTUS) || block::is_leaves(id) || block::is_plant(id) || block::rail(id).is_some();
     cells.into_iter().find(|(_, id)| !bare(*id)).filter(|(_, id)| grown(*id)).map_or(0, |(y, _)| y as u8)
 }
 
@@ -43,6 +43,8 @@ pub enum Column {
     Wet(i32),
     /// Something stands on it, so it stays level.
     Held(i32),
+    /// The same below rails, which climb slowly from one height to the next.
+    Railed(i32),
     /// A tree grows there, its roots reach down any slope.
     Rooted(i32),
 }
@@ -60,6 +62,7 @@ impl Column {
             block::WATER => Self::Wet(y),
             block::WOOD_LOG => Self::Rooted(y),
             block::CACTUS => Self::Held(y),
+            id if block::rail(id).is_some() => Self::Railed(y),
             id if block::is_slim(id) || block::is_leaves(id) => Self::Held(y),
             _ => Self::Cut,
         }
@@ -68,9 +71,18 @@ impl Column {
     pub fn cell(self) -> Option<i32> {
         match self {
             Self::Cut => None,
-            Self::Open(y) | Self::Heap(y) | Self::Wet(y) | Self::Held(y) | Self::Rooted(y) => Some(y),
+            Self::Open(y) | Self::Heap(y) | Self::Wet(y) | Self::Held(y) | Self::Railed(y) | Self::Rooted(y) => Some(y),
         }
     }
+}
+
+/// The highest cell of the columns that stay level. `None` where they do not
+/// agree, but ground follows rails from step to step.
+fn held(columns: &[Column; 4]) -> Option<Option<i32>> {
+    let levels = || columns.iter().filter_map(|c| if let Column::Held(y) | Column::Railed(y) = c { Some(*y) } else { None });
+    let (Some(low), Some(high)) = (levels().min(), levels().max()) else { return Some(None) };
+    let rails = !columns.iter().any(|c| matches!(c, Column::Held(_)));
+    (low == high || rails && high - low == 1).then_some(Some(high))
 }
 
 /// Height of the point between four columns, `None` if each keeps its own.
@@ -80,9 +92,8 @@ pub fn corner(around: [Column; 4], water: impl FnOnce() -> f32) -> Option<f32> {
     for c in around {
         sum += c.cell()?;
     }
-    let mut held = around.iter().filter_map(|c| if let Column::Held(y) = c { Some(*y) } else { None });
-    if let Some(y) = held.next() {
-        return held.all(|other| other == y).then_some(y as f32 + 1.0);
+    if let Some(y) = held(&around)? {
+        return Some(y as f32 + 1.0);
     }
     let wet = around.iter().filter(|c| matches!(c, Column::Wet(_))).count();
     if wet > 0 && wet < 4 {
@@ -111,8 +122,8 @@ impl Slope {
     /// `None` for ground that is an ordinary block.
     pub fn new(cell: i32, corners: [Option<Corner>; 4]) -> Option<Self> {
         let own = cell as f32 + 1.0;
-        let corners = corners.map(|c| c.filter(|c| c.low <= cell).map(|c| c.height));
-        corners.iter().any(|c| c.is_some_and(|h| (h - own).abs() > 0.001)).then(|| Self { cell, corners: corners.map(|c| c.unwrap_or(own)), shared: corners.map(|c| c.is_some()) })
+        let heights = corners.map(|c| c.and_then(|c| c.of(cell)));
+        heights.iter().any(|c| c.is_some_and(|h| (h - own).abs() > 0.001)).then(|| Self { cell, corners: heights.map(|c| c.unwrap_or(own)), shared: corners.map(|c| c.is_some_and(|c| c.joins(cell))) })
     }
 
     pub fn of(world: &World, x: i32, z: i32) -> Option<Self> {
@@ -156,6 +167,26 @@ pub struct Corner {
     /// Columns that end below this cell have no part in it: a heap may lie on
     /// a bridge high above the land.
     pub low: i32,
+    /// A wall holds the land above those columns.
+    pub wall: bool,
+    /// Their own height in front of it.
+    under: Option<f32>,
+}
+
+impl Corner {
+    fn new(height: f32, low: i32) -> Self {
+        Self { height, low, wall: false, under: None }
+    }
+
+    /// Its height for a column that ends with this cell.
+    pub fn of(&self, cell: i32) -> Option<f32> {
+        if self.low <= cell { Some(self.height) } else { self.under }
+    }
+
+    /// Whether all columns around it meet there.
+    pub fn joins(&self, cell: i32) -> bool {
+        self.low <= cell && !self.wall
+    }
 }
 
 /// Lets a heap run out into what lies around it. A floor counts for the height
@@ -170,7 +201,7 @@ fn spread(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corne
         let own = match c.cell().filter(|&y| y >= foot - 2) {
             Some(y) => {
                 low = low.min(y);
-                if let Column::Held(y) = c {
+                if let Column::Held(y) | Column::Railed(y) = c {
                     if held.is_some_and(|other| other != *y) {
                         return None;
                     }
@@ -190,7 +221,7 @@ fn spread(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corne
         sum += own;
     }
     let height = held.map_or(sum as f32 * 0.25, |y| y as f32);
-    (height >= floor as f32).then_some(Corner { height: height + 1.0, low })
+    (height >= floor as f32).then_some(Corner::new(height + 1.0, low))
 }
 
 /// The rim of a pit: what is left of the land there still runs together.
@@ -201,9 +232,8 @@ fn rim(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<f32> {
     if count < 2 {
         return None;
     }
-    let mut held = columns.iter().filter_map(|c| if let Column::Held(y) = c { Some(*y) } else { None });
-    let height = match held.next() {
-        Some(y) => held.all(|other| other == y).then_some(y as f32)?,
+    let height = match held(&columns)? {
+        Some(y) => y as f32,
         None => cells().sum::<i32>() as f32 / count as f32,
     } + 1.0;
     // A block is in the way if it ends above the rim and begins below the land.
@@ -223,14 +253,36 @@ fn shore(world: &World, x: i32, z: i32) -> f32 {
     land * if land < 0.0 { 2.4 } else { 0.8 }
 }
 
+/// The hill ends at the wall around the mouth of a tunnel, and the cutting in
+/// front of it begins below. Both sides keep heights of their own.
+fn walled(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corner> {
+    const TALL: i32 = 3;
+    let cells = || columns.iter().filter_map(|c| c.cell());
+    if cells().max()? - cells().min()? < TALL {
+        return None;
+    }
+    let inside = world.lines.face(x, z)?;
+    let side = |within: bool| {
+        let own = || (0..4).filter(|&i| inside[i] == within).filter_map(|i| columns[i].cell());
+        // Rails lie on one of them.
+        let count = own().count();
+        (count > 0).then(|| (own().sum::<i32>() as f32 / count as f32 + 1.0, own().min().unwrap_or(0), own().max().unwrap_or(0)))
+    };
+    let ((height, low, _), front) = (side(true)?, side(false));
+    front.is_none_or(|f| low > f.2).then_some(Corner { height, low, wall: true, under: front.map(|f| f.0) })
+}
+
 /// The corner at the low end of cell `x`, `z`, between the four columns there.
 pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corner> {
+    if let Some(corner) = walled(world, columns, [x, z]) {
+        return Some(corner);
+    }
     let wet = columns.iter().any(|c| matches!(c, Column::Wet(_)));
     if !wet && columns.iter().any(|c| matches!(c, Column::Heap(_))) {
         return spread(world, columns, [x, z]);
     }
     if !wet && columns.contains(&Column::Cut) {
-        return rim(world, columns, [x, z]).map(|height| Corner { height, low: i32::MIN });
+        return rim(world, columns, [x, z]).map(|height| Corner::new(height, i32::MIN));
     }
     let edge = || {
         let i = columns.iter().position(|c| matches!(c, Column::Wet(_))).unwrap_or(0) as i32;
@@ -241,7 +293,7 @@ pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Cor
     if columns.iter().all(|c| matches!(c, Column::Wet(_))) && (0..4).any(|i| world.get_block(x - 1 + i % 2, columns[i as usize].cell().unwrap_or(0) + 3, z - 1 + i / 2) != block::WATER) {
         height = height.max(edge());
     }
-    Some(Corner { height, low: i32::MIN })
+    Some(Corner::new(height, i32::MIN))
 }
 
 /// Height of sloping ground at a place, `None` where blocks are blocks.

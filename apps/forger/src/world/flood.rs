@@ -30,7 +30,7 @@ impl Sheet {
             let free = !block::is_solid(here);
             let water = below == block::WATER && free;
             // A bank gets wet, but nothing runs over it.
-            let bank = !free && matches!(Column::of(world, x, z), Column::Open(y) | Column::Held(y) if y == SEA_LEVEL + 1);
+            let bank = !free && matches!(Column::of(world, x, z), Column::Open(y) | Column::Held(y) | Column::Railed(y) if y == SEA_LEVEL + 1);
             far.push(if water { 0.0 } else { NEVER });
             runs.push(if free && (water || block::is_solid(below)) { 2 } else { bank as u8 });
         }

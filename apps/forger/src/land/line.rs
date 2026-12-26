@@ -2,6 +2,9 @@
 //! through its band of the map, with a stop every three kilometres. It keeps
 //! gentle slopes: through cuttings and tunnels, over banks and viaducts.
 
+#[path = "bore.rs"]
+pub mod bore;
+
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;

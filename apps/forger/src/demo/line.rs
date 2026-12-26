@@ -51,6 +51,41 @@ pub fn line(s: &mut GameState) -> Demo {
     Demo::of(Scene::Tour(stops))
 }
 
+/// The mouths of the nearest tunnel from all sides, and its vault.
+pub fn portal(s: &mut GameState) -> Demo {
+    let mut stops = alloc::vec::Vec::new();
+    let w = &s.sim.world;
+    let mut spot = w.lines.home().and_then(|home| Spot::middle(w, home, [1.0, 0.0, 0.0]));
+    let mut before = 0;
+    for _ in 0..6000 {
+        spot = spot.and_then(|p| p.go(w, 1.0));
+        let Some(Spot { cell: [x, y, z], .. }) = spot else { break };
+        let ways = w.lines.way([x, y, z]);
+        let p = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
+        // Seen along the rails: ahead, up and to the right.
+        let mut look = |from: V3, to: V3| {
+            let turn = |[a, up, side]: V3| add(p, [a, up, side]);
+            stops.push(Stop { from: turn(from), to: turn(to) });
+        };
+        if ways == 1 && before != 1 {
+            look([-15.0, 3.0, 0.0], [0.0, 3.6, 0.0]);
+            look([-8.5, 3.4, 3.2], [0.0, 3.6, -0.6]);
+            look([-3.2, 1.6, 0.9], [0.0, 3.4, -0.8]);
+            look([-26.0, 11.0, 5.0], [0.0, 4.0, 0.0]);
+            look([1.5, 1.6, 0.0], [12.0, 2.2, 0.3]);
+            look([9.0, 1.6, -0.4], [0.0, 2.0, 0.0]);
+        }
+        if ways != 1 && before == 1 {
+            look([9.0, 2.6, 4.0], [0.0, 3.4, 0.0]);
+            look([22.0, 7.0, -2.0], [0.0, 3.0, 0.0]);
+            anyos_std::println!("forger: a tunnel ends at {:?}", [x, y, z]);
+            break;
+        }
+        before = ways;
+    }
+    Demo::of(Scene::Tour(stops))
+}
+
 /// Get on the waiting train and drive it east.
 pub fn journey(s: &mut GameState) -> Demo {
     if s.sim.rails.trains.is_empty() {
