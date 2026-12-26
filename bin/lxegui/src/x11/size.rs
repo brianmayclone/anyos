@@ -28,6 +28,13 @@ impl Limits {
     fn fit(self, (w, h): (u32, u32)) -> (u32, u32) {
         (w.clamp(self.min.0, self.max.0), h.clamp(self.min.1, self.max.1))
     }
+
+    /// The size for a window that would not fit on the desktop. Shrinking its
+    /// picture instead leaves the text blurred, and menus open beside their
+    /// titles. That remains for windows that cannot be so small.
+    pub fn within(self, size: (u32, u32), area: (u32, u32)) -> (u32, u32) {
+        (size.0.min(area.0.max(self.min.0)), size.1.min(area.1.max(self.min.1)))
+    }
 }
 
 /// Events of the desktop that wait for the X11 connection
@@ -178,5 +185,16 @@ mod tests {
         assert_eq!(one_way.fit((900, 300)), (800, 100));
         assert_eq!(Limits::parse(&hints(16, (200, 100), (0, 0))).fit((50, 4000)), (200, 4000));
         assert_eq!(Limits::parse(&hints(48, (200, 100), (10, 10))).fit((50, 50)), (200, 100));
+    }
+
+    #[test]
+    fn a_window_fits_on_the_desktop_unless_its_program_forbids_it() {
+        let area = (1024, 640);
+        let free = Limits::parse(&[]);
+        assert_eq!(free.within((1024, 768), area), (1024, 640));
+        assert_eq!(free.within((1600, 300), area), (1024, 300));
+        assert_eq!(free.within((400, 300), area), (400, 300));
+        assert_eq!(Limits::parse(&hints(16, (200, 700), (0, 0))).within((1100, 900), area), (1024, 700));
+        assert_eq!(Limits::parse(&hints(16, (900, 100), (0, 0))).within((400, 300), area), (400, 300));
     }
 }

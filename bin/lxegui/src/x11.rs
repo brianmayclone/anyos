@@ -1045,7 +1045,15 @@ impl Display {
         }
         let (_, _, w, h) = self.desktop.area;
         // Match compositor::desktop::window::title_bar_height in device pixels.
-        self.state.fit_dialog(xid, size, (w, h), dpi::scale_size(28, self.desktop.scale))
+        let title = dpi::scale_size(28, self.desktop.scale);
+        let fitted = self.state.fit_dialog(xid, size, (w, h), title);
+        // A window that the user has made larger keeps its size.
+        let kept = self.views.contains_key(&xid)
+            && self.tree.get(xid).is_ok_and(|s| (s.w as u32, s.h as u32) == size);
+        if fitted != size || kept || w == 0 || self.state.fullscreen(xid) || !self.state.resizable(xid) {
+            return fitted;
+        }
+        self.state.limits(xid).within(size, (w, h.saturating_sub(title).max(1)))
     }
 
     fn configure_notify(&self, fd: u32, xid: u32) -> Result<()> {
