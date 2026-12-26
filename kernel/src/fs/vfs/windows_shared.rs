@@ -18,6 +18,23 @@ fn part(folder: &str, name: &str) -> bool {
     !(registry && name.get(..8) == Some("80000001"))
 }
 
+/// Root closes this entry for others. In the folders of installations it then
+/// belongs to their account, as if `adopt` had found it. The caller checked that
+/// no link leads elsewhere.
+pub(crate) fn closed_by_root(path: &str) {
+    let inside = path.strip_prefix(DRIVE).and_then(|rest| rest.strip_prefix('/')).is_some_and(|rest| {
+        let mut folder = String::from(DRIVE);
+        rest.split('/').all(|name| {
+            let ours = part(&folder, name);
+            folder = alloc::format!("{folder}/{name}");
+            ours
+        })
+    });
+    if inside && crate::task::users::windows_setup::available() && super::set_owner(path, UID, GID).is_err() {
+        crate::serial_println!("wxe: {} keeps its owner", path);
+    }
+}
+
 /// Give the closed files of root there to approved installations. Returns the
 /// number of changed files, of files with several names, and of folders that
 /// could not be read.

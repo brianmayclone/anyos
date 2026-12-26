@@ -1273,6 +1273,9 @@ fn protect_existing(ptr: u64, mode: u16) -> Result<u64, u32> {
         vfs::stat(parent).map_err(code)?.mode
     };
     vfs::set_mode(&path, mode).map_err(code)?;
+    if caller == 0 && st.uid == 0 && mode != 0xfff {
+        vfs::windows_shared::closed_by_root(&path);
+    }
     Ok(1)
 }
 
@@ -1297,7 +1300,12 @@ fn mkdir_mode(ptr: u64, requested: Option<u16>) -> Result<u64, u32> {
     }
     let mode = requested.or(inherited);
     match vfs::mkdir_with_mode(&path, mode) {
-        Ok(()) => Ok(1),
+        Ok(()) => {
+            if requested.is_some_and(|mode| mode != 0xfff) && crate::task::scheduler::current_thread_is_root() {
+                vfs::windows_shared::closed_by_root(&path);
+            }
+            Ok(1)
+        }
         Err(FsError::AlreadyExists) => Err(183),
         Err(FsError::NotFound | FsError::NotADirectory) => Err(3),
         Err(FsError::NoSpace) => Err(112),

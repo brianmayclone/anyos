@@ -347,6 +347,7 @@ fn repair(config: &WxeConfig) {
         log_error!("wxe repair: root layout incomplete");
         anyos_std::process::exit(1);
     }
+    fs::unlink(ADOPTED);
     install_providers(config);
     log_ok!("wxe repair: ready at {}", config.drive_c);
 }
@@ -413,14 +414,27 @@ fn install_providers(config: &WxeConfig) {
     }
 }
 
+/// All older installations were looked through. Only administrators change this folder.
+const ADOPTED: &str = "/System/var/wxe/db/adopted";
+
 /// Files that installations closed for others while they still ran as root.
-/// Services update them with an account of their own. This is done at every
-/// start, so an interrupted run or a restored backup needs no care.
+/// Services update them with an account of their own. A large installation
+/// takes a while, so this is only done until it is complete. What is closed
+/// later gets the right owner at once. After `wxe repair` it is done again, for
+/// example for a restored backup.
 fn adopt_installations() {
+    if crate::rootfs::path_exists(ADOPTED) {
+        return;
+    }
     match process::wxe_adopt() {
         None => log_warn!("wxe: the files of older installations keep their owner"),
-        Some([0, 0, 0]) => {}
         Some([changed, linked, unread]) => {
+            if unread == 0 && fs::write_bytes(ADOPTED, b"1\n").is_err() {
+                log_warn!("wxe: the next start looks through the installations again");
+            }
+            if changed + linked + unread == 0 {
+                return;
+            }
             log_ok!("wxe: {} files of older installations belong to {} now", changed, "windows-setup");
             if linked + unread != 0 {
                 log_warn!("wxe: {} files with several names and {} folders stay as they are", linked, unread);
