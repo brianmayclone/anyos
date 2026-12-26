@@ -5,6 +5,8 @@
 //   registry_store.exe always  changes keys until the computer loses its power
 //   registry_store.exe verify  tells which of these changes are left. They have
 //                              to be the first ones, without a gap.
+//   registry_store.exe full    fills the disk and changes keys until that fails
+//   registry_store.exe kept    after a restart: finds them, gives the room back
 #include <stdint.h>
 typedef uintptr_t H;
 typedef uint16_t W;
@@ -23,6 +25,10 @@ API long __stdcall RegEnumValueW(H, unsigned, W *, unsigned *, unsigned *, unsig
 API long __stdcall RegQueryInfoKeyW(H, W *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *,
                                    unsigned *, unsigned *, unsigned *, void *);
 API H __stdcall CreateFileW(const W *, unsigned, unsigned, void *, unsigned, unsigned, H);
+API int __stdcall SetFilePointerEx(H, int64_t, int64_t *, unsigned);
+API int __stdcall SetEndOfFile(H);
+API int __stdcall CloseHandle(H);
+API int __stdcall DeleteFileW(const W *);
 API int __stdcall MoveFileExW(const W *, const W *, unsigned);
 API W *__stdcall GetCommandLineW(void);
 API H __stdcall GetStdHandle(unsigned);
@@ -187,6 +193,75 @@ static void verify(void) {
     CHECK(!RegSetValueExW(key, L"After", 0, 4, &done, 4) && !RegFlushKey(key) && !RegCloseKey(key));
 }
 
+static const W FULL[] = L"Software\\WXEFullProbe";
+static const W FILL[] = L"C:\\Windows\\Temp\\fill.bin";
+// Leaves no room on the disk, then changes the registry until it refuses.
+static void full(void) {
+    static unsigned char block[1 << 20];
+    H key, child, file = CreateFileW(FILL, 0x40000000u, 0, 0, 2, 0x80, 0);
+    W name[64];
+    unsigned done, n = 0, bytes = 4, type, small;
+    long err = 0;
+    CHECK(file != (H)-1);
+    int64_t end = 0;
+    for (int64_t more = 1ll << 36; more >= 1 << 20; more /= 2)
+        if (SetFilePointerEx(file, end + more, 0, 0) && SetEndOfFile(file)) end += more;
+    CHECK(SetFilePointerEx(file, end, 0, 0));
+    for (unsigned size = sizeof block; size >= 512; size /= 2)
+        while (WriteFile(file, block, size, &done, 0) && done == size) {}
+    CHECK(CloseHandle(file));
+    CHECK(!RegCreateKeyExW(USER, FULL, 0, 0, 0, 0xf003f, 0, &key, 0));
+    for (; n < 100000; ++n) {
+        step(name, n);
+        if ((err = RegCreateKeyExW(key, name, 0, 0, 0, 0xf003f, 0, &child, 0))) break;
+        err = RegSetValueExW(child, L"Data", 0, 3, large + n, 100 + n % 1000);
+        CHECK(!RegCloseKey(child));
+        if (err) break;
+    }
+    tell("until it was full: ", n);
+    CHECK(err == 112 && n > 10 && !RegFlushKey(key)); // ERROR_DISK_FULL
+    for (unsigned i = 0; i < n; ++i) {
+        step(name, i);
+        CHECK(!RegOpenKeyExW(key, name, 0, 1, &child));
+        bytes = LARGE;
+        CHECK(!RegQueryValueExW(child, L"Data", 0, &type, found, &bytes) && bytes == 100 + i % 1000 && !RegCloseKey(child));
+        for (unsigned j = 0; j < bytes; ++j) CHECK(found[j] == large[i + j]);
+    }
+    // Something can still go, and then there is room for something else.
+    step(name, n);
+    err = RegDeleteTreeW(key, name);
+    CHECK(!err || err == 2);
+    for (unsigned i = n / 2; i < n; ++i) {
+        step(name, i);
+        CHECK(!RegDeleteTreeW(key, name));
+    }
+    CHECK(!RegFlushKey(key));
+    small = n / 2;
+    CHECK(!RegSetValueExW(key, L"Left", 0, 4, &small, 4) && !RegFlushKey(key) && !RegCloseKey(key));
+}
+// After a restart, with the disk still full
+static void kept(void) {
+    H key, child;
+    W name[64], other[64];
+    unsigned left = 0, keys, bytes = 4, type, units;
+    CHECK(!RegOpenKeyExW(USER, FULL, 0, 0xf003f, &key));
+    CHECK(!RegQueryValueExW(key, L"Left", 0, 0, &left, &bytes) && left);
+    CHECK(!RegQueryInfoKeyW(key, 0, 0, 0, &keys, 0, 0, 0, 0, 0, 0, 0) && keys == left);
+    for (unsigned i = 0; i < left; ++i) {
+        units = 64;
+        step(other, i);
+        CHECK(!RegEnumKeyExW(key, i, name, &units, 0, 0, 0, 0) && same(name, other));
+        CHECK(!RegOpenKeyExW(key, name, 0, 1, &child));
+        bytes = LARGE;
+        CHECK(!RegQueryValueExW(child, L"Data", 0, &type, found, &bytes) && bytes == 100 + i % 1000 && !RegCloseKey(child));
+        for (unsigned j = 0; j < bytes; ++j) CHECK(found[j] == large[i + j]);
+    }
+    CHECK(DeleteFileW(FILL));
+    CHECK(!RegSetValueExW(key, L"Large", 0, 3, large, LARGE) && !RegFlushKey(key) && !RegCloseKey(key));
+    CHECK(!RegDeleteTreeW(USER, FULL));
+    tell("kept: ", left);
+}
+
 void __stdcall entry(void) {
     const W *command = GetCommandLineW();
     while (*command) ++command;
@@ -194,6 +269,8 @@ void __stdcall entry(void) {
     if (command[-1] == 'e') write(); // write
     else if (command[-1] == 's') always();
     else if (command[-1] == 'y') verify();
+    else if (command[-1] == 'l') full();
+    else if (command[-1] == 't') kept();
     else check();
     ExitProcess(0);
 }

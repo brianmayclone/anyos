@@ -1357,6 +1357,10 @@ pub fn flush_disk(disk_id: u8) {
 }
 
 pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
+    #[cfg(feature = "kunit")]
+    if crate::fs::exfat::links_test::flushed(disk_id) {
+        return true;
+    }
     if network_block::owns(disk_id){return network_block::flush(disk_id);}
     #[cfg(all(target_arch = "x86_64", not(test)))]
     if let Some(done) = crate::drivers::nt::flush(disk_id) {

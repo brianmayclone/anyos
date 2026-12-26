@@ -3,9 +3,12 @@ use super::disk::Disk;
 use super::import::import;
 use super::Owner;
 use crate::fs::file::FileFlags;
-use crate::fs::vfs::{self, extent_test::{on_test_volume, MOUNT}, FsError};
+use crate::fs::exfat::links_test::{self, Random};
+use crate::fs::vfs::{self, extent_test::{on_test_disk, on_test_volume, remount, MOUNT}, FsError};
 use crate::kunit::TestContext;
+use crate::sync::spinlock::Spinlock;
 use alloc::{format, vec, vec::Vec};
+use core::sync::atomic::{AtomicU32, Ordering};
 use libregstore::Found;
 
 /// Pages in memory. The library tests less memory than a file has.
@@ -152,7 +155,93 @@ fn takes_over() -> Result<Vec<bool>, u32> {
     Ok(vec![begins, !empty && count == [2, 3, 1], found, other, stay])
 }
 
+/// Fails after `left` writes. Everything goes on, but `image` stays as the
+/// disk was, and `stored` is the last step that was reported as stored then.
+struct Power { left: usize, random: Random, step: u32, stored: u32, image: Vec<u8> }
+static POWER: Spinlock<Power> = Spinlock::new(Power { left: 0, random: Random(1), step: 0, stored: 0, image: Vec::new() });
+
+/// How often it did
+static FAILURES: AtomicU32 = AtomicU32::new(0);
+
+fn write_until_failure(disk: u8, lba: u32, count: u32, data: &[u8]) -> bool {
+    let done = links_test::write(disk, lba, count, data);
+    let mut guard = POWER.lock();
+    let power = &mut *guard;
+    if power.left > 0 {
+        power.left -= 1;
+        if power.left == 0 {
+            power.image = links_test::after_power_failure(&mut power.random);
+            power.stored = power.step;
+        }
+    }
+    done
+}
+
+/// The power fails at any write. All steps that were reported as stored are
+/// there, no step is there in part, and none is missing before another one.
+fn power_fails(seed: u64) -> Result<bool, u32> {
+    const STEPS: u32 = 24;
+    let path = format!("{MOUNT}/power");
+    let data = |step: u32, n: usize| -> Vec<u8> { (0..n).map(|i| (i as u32 * 13 + step * 7 + (i as u32 >> 8)) as u8).collect() };
+    let (disk, _) = Disk::open(&path, LIMIT)?;
+    make(&disk, "K8")?;
+    put(&disk, "K8\\Vstep", &0u32.to_le_bytes())?;
+    disk.complete()?;
+    let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    {
+        let mut power = POWER.lock();
+        *power = Power { left: 1 + random.below(140), random: Random(random.0), step: 0, stored: 0, image: Vec::new() };
+    }
+    for step in 1..=STEPS {
+        put(&disk, &format!("K8\\V{step:05}"), &data(step, 200 + step as usize * 900))?;
+        put(&disk, "K8\\Vlong", &data(step, 30_000))?;
+        put(&disk, "K8\\Vstep", &step.to_le_bytes())?;
+        if random.below(3) > 0 {
+            disk.commit()?;
+            POWER.lock().step = step;
+        }
+    }
+    drop(disk);
+    let (image, stored) = {
+        let mut power = POWER.lock();
+        power.left = 0;
+        (core::mem::take(&mut power.image), power.stored)
+    };
+    if image.is_empty() {
+        return Ok(true); // There were fewer writes.
+    }
+    FAILURES.fetch_add(1, Ordering::Relaxed);
+    remount(image).map_err(|_| 1u32)?;
+    let (disk, empty) = Disk::open(&path, LIMIT)?;
+    let step = get(&disk, "K8\\Vstep")?;
+    let step = u32::from_le_bytes([step[0], step[1], step[2], step[3]]);
+    let mut good = !empty && step >= stored && (step == 0 || get(&disk, "K8\\Vlong")? == data(step, 30_000));
+    for i in 1..=STEPS {
+        let found = get(&disk, &format!("K8\\V{i:05}"));
+        good &= if i <= step { found? == data(i, 200 + i as usize * 900) } else { found == Err(2) };
+    }
+    // It can be changed as before.
+    good &= put(&disk, "K8\\Vafter", b"1").is_ok() && disk.commit().is_ok();
+    if !good {
+        crate::serial_println!("    power failure {}: step {}, stored {}", seed, step, stored);
+    }
+    Ok(good)
+}
+
 pub(crate) fn test(ctx: &mut TestContext) {
+    let mut survived = true;
+    for seed in 1..=60 {
+        survived &= match on_test_disk(links_test::read, write_until_failure, || power_fails(seed)) {
+            Some(Ok(good)) => good,
+            other => {
+                crate::serial_println!("    power failure {}: {:?}", seed, other);
+                false
+            }
+        };
+    }
+    let failures = FAILURES.swap(0, Ordering::Relaxed);
+    ctx.expect_true(failures > 40, "the power fails while something is written");
+    ctx.expect_true(survived, "a power failure loses nothing that was reported as stored");
     let owner = |hive: &str| Owner::of(hive);
     ctx.expect_true(owner("800000026") == Some(Owner::Machine) && owner("80000003") == Some(Owner::Machine)
         && owner("80000001-000003E8") == Some(Owner::User(1000)), "the first part of a path names the owner");

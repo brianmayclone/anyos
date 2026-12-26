@@ -234,9 +234,22 @@ fn round(seed: u64) -> Result<(), String> {
     delete(&path).map_err(fail)
 }
 
+/// The volume as it is after a power failure that left `image`
+pub(crate) fn remount(image: Vec<u8>) -> Result<(), FsError> {
+    unmount()?;
+    crate::fs::exfat::links_test::restart_with(image);
+    mount()
+}
+
 /// Run something with an empty exFAT volume in memory at `MOUNT`. `None` if it
 /// cannot be mounted.
 pub(crate) fn on_test_volume<T>(run: impl FnOnce() -> T) -> Option<T> {
+    on_test_disk(read, write, run)
+}
+/// The same with other functions for the disk
+pub(crate) fn on_test_disk<T>(
+    read: fn(u8, u32, u32, &mut [u8]) -> bool, write: fn(u8, u32, u32, &[u8]) -> bool, run: impl FnOnce() -> T,
+) -> Option<T> {
     let own = vfs_lock().is_none();
     if own { init(); }
     crate::drivers::storage::register_device_io(DISK, read, write);

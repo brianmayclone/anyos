@@ -4,7 +4,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-kernel32=(ExitProcess:4 GetCommandLineW:0 GetStdHandle:4 WriteFile:20 CreateFileW:28 MoveFileExW:12)
+kernel32=(ExitProcess:4 GetCommandLineW:0 GetStdHandle:4 WriteFile:20 CreateFileW:28 MoveFileExW:12 SetFilePointerEx:20 SetEndOfFile:4 CloseHandle:4 DeleteFileW:4)
 advapi32=(RegOpenKeyExW:20 RegCreateKeyExW:36 RegCloseKey:4 RegFlushKey:4 RegSetValueExW:24 RegQueryValueExW:24 RegDeleteValueW:8 RegDeleteTreeW:8 RegRenameKey:12 RegEnumKeyExW:32 RegEnumValueW:32 RegQueryInfoKeyW:48)
 build() {
     local triple=$1 machine=$2 link=$3 entry=$4 out=$5 dll item

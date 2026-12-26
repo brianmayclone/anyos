@@ -20,7 +20,7 @@ pub(crate) struct Disk {
 pub(crate) static MEDIUM: Spinlock<Disk> = Spinlock::new(Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 });
 pub(super) static TORN: AtomicU64 = AtomicU64::new(0);
 
-pub(super) fn read(_: u8, lba: u32, count: u32, out: &mut [u8]) -> bool {
+pub(crate) fn read(_: u8, lba: u32, count: u32, out: &mut [u8]) -> bool {
     let disk = MEDIUM.lock();
     let start = lba as usize * 512;
     let len = count as usize * 512;
@@ -32,7 +32,7 @@ pub(super) fn read(_: u8, lba: u32, count: u32, out: &mut [u8]) -> bool {
     true
 }
 
-pub(super) fn write(_: u8, lba: u32, count: u32, data: &[u8]) -> bool {
+pub(crate) fn write(_: u8, lba: u32, count: u32, data: &[u8]) -> bool {
     let mut disk = MEDIUM.lock();
     for i in 0..count {
         disk.log.push((lba + i, data[i as usize * 512..][..512].try_into().unwrap()));
@@ -40,8 +40,28 @@ pub(super) fn write(_: u8, lba: u32, count: u32, data: &[u8]) -> bool {
     true
 }
 
-pub(super) fn flushed(id: u8) {
+/// Whether it is the disk of these tests, which has now stored everything.
+pub(crate) fn flushed(id: u8) -> bool {
     if id == DISK { store(|| true); }
+    id == DISK
+}
+
+/// What the disk holds if the power fails now: all before the last flush, and
+/// some of the sectors since then.
+pub(crate) fn after_power_failure(random: &mut Random) -> Vec<u8> {
+    let disk = MEDIUM.lock();
+    let mut image = disk.stored.clone();
+    let share = random.below(5);
+    for (lba, data) in &disk.log {
+        if random.below(4) < share { image[*lba as usize * 512..][..512].copy_from_slice(data); }
+    }
+    image
+}
+/// The computer starts again with this on its disk.
+pub(crate) fn restart_with(image: Vec<u8>) {
+    let mut disk = MEDIUM.lock();
+    disk.stored = image;
+    disk.log.clear();
 }
 
 pub(super) fn store(mut keep: impl FnMut() -> bool) {

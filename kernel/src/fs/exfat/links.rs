@@ -186,8 +186,6 @@ impl ExFatFs {
         #[cfg(target_arch = "aarch64")]
         crate::drivers::storage::flush();
         self.fresh_names.clear();
-        #[cfg(feature = "kunit")]
-        links_test::flushed(disk);
         Ok(())
     }
 
