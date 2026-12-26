@@ -829,6 +829,8 @@ pub(super) enum Key<'a> {
     Class(&'a str),
     /// An attribute with exactly this value.
     Attribute(&'a str, &'a str),
+    /// The name of the element itself.
+    Tag(&'a str),
 }
 
 impl Key<'_> {
@@ -839,6 +841,7 @@ impl Key<'_> {
             Self::Id(id) => dom.nodes_with_id(id),
             Self::Class(class) => dom.nodes_with_class(class),
             Self::Attribute(name, value) => dom.nodes_with(name, value),
+            Self::Tag(name) => dom.nodes_with_tag(name),
         }
     }
 
@@ -847,15 +850,20 @@ impl Key<'_> {
         match self {
             Self::Id(name) | Self::Class(name) => dom.count_called(name),
             Self::Attribute(name, value) => dom.count_with(name, value),
+            Self::Tag(name) => dom.count_tag(name),
         }
     }
 
     pub(super) fn is_on(&self, node: &super::VirtualNode) -> bool {
+        if let Self::Tag(tag) = self {
+            return node.tag.eq_ignore_ascii_case(tag);
+        }
         node.attrs.iter().any(|(name, value)| match self {
             Self::Id(id) => name.eq_ignore_ascii_case("id") && value == id,
             Self::Class(class) => name.eq_ignore_ascii_case("class")
                 && value.split_ascii_whitespace().any(|own| own == *class),
             Self::Attribute(known, wanted) => name.eq_ignore_ascii_case(known) && value == wanted,
+            Self::Tag(_) => false,
         })
     }
 }
@@ -890,6 +898,9 @@ impl<'a> Selector<'a> {
                 CompoundPart::Attr(test) if matches!(test.op, AttrOp::Exact) && !test.insensitive
                     && Dom::can_look_up(&test.name) =>
                     Some(Key::Attribute(&test.name, &test.value)),
+                _ => None,
+            })).or_else(|| own.iter().find_map(|part| match part {
+                CompoundPart::Tag(tag) => Some(Key::Tag(tag)),
                 _ => None,
             }))
         }).collect()
@@ -959,7 +970,8 @@ pub(super) fn query_nodes(
 /// the same class behind.
 fn is_shorter(dom: &Dom, root: usize, keys: &[Key<'_>]) -> bool {
     let count: usize = keys.iter().map(|key| key.count(dom)).sum();
-    count <= 32 || tree_order(dom, root, false).nth(4 * count).is_some()
+    // A walk soon comes to the first element of a frequent kind.
+    count <= 32 || !keys.iter().any(|key| matches!(key, Key::Tag(_))) && tree_order(dom, root, false).nth(4 * count).is_some()
 }
 
 /// The matching nodes in tree order, the root among them. `keys` lead to all
@@ -1641,7 +1653,8 @@ fn the_index_finds_what_a_walk_finds() {
     let names = ["a", "b", "c", "a b", "c  a", "b\tc", ""];
     let selectors = [".a", "#b", ".a.b", ".a .b", ".c > .a, #a", "div.c", ".a:not(.b)", ".b, span", ":is(.a, .b)", "#c.a",
         "[data-x=a]", "[DATA-X='']", ".a [data-x=b], #a", "div[data-y=a]", "[title=a], [data-y=b]", "[data-x=a i]", "[data-x^=a]",
-        "[id=b]", "[name=a]", "[class='a b']", "[data-x=c]:not([title=a])", "[value=a]", "[title=b] > [data-x=a]"];
+        "[id=b]", "[name=a]", "[class='a b']", "[data-x=c]:not([title=a])", "[value=a]", "[title=b] > [data-x=a]",
+        "span", "MARK", "x-own", "base", "mark, x-own", "div > mark", "x-own[data-x=a], #b", "img:not(.a)", "unknown"];
     let mut dom = Dom::new();
     for _ in 0..4 {
         dom.add_node(NodeType::Element { tag: Tag::Div, attrs: Vec::new() }, None);
@@ -1654,6 +1667,17 @@ fn the_index_finds_what_a_walk_finds() {
                 let name = ["class", "data-x", "Data-Y"][random(3)];
                 let attrs = alloc::vec![crate::dom::Attr { name: name.into(), value: names[random(7)].into() }];
                 dom.add_node(NodeType::Element { tag, attrs }, Some(node));
+            }
+            // Rare elements, some with a name of their own. A node can also
+            // become another element.
+            7 if round % 4 == 0 && node > 3 => {
+                let (tag, own) = [(Tag::Mark, None), (Tag::Unknown, Some("x-own")), (Tag::Img, Some("image")), (Tag::Div, None)][random(4)];
+                let attrs = own.map(|name| crate::dom::Attr { name: "\0".into(), value: name.into() }).into_iter().collect();
+                if random(2) == 0 {
+                    dom.set_node_type(node, NodeType::Element { tag, attrs });
+                } else {
+                    dom.add_node(NodeType::Element { tag, attrs }, Some(node));
+                }
             }
             1 => dom.set_attr(node, "class", names[random(7)]),
             2 => dom.set_attr(node, "id", names[random(3)]),

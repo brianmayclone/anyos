@@ -54,7 +54,8 @@ impl<'a> Query<'a> {
             Self::Classes(classes) => Some(classes.split_ascii_whitespace().next().map(Key::Class).into_iter().collect()),
             Self::Css(css) => css.keys(),
             Self::Name(name) => Some(alloc::vec![Key::Attribute("name", name)]),
-            Self::Tag(_) => None,
+            Self::Tag("*") => None,
+            Self::Tag(tag) => Some(alloc::vec![Key::Tag(tag)]),
         }
     }
 
@@ -141,8 +142,9 @@ impl<'a> Query<'a> {
         nodes.dedup();
         // The committed node of a virtual one is among those above.
         // A script that keeps making new contents leaves more behind than a
-        // walk through the document would see.
-        let created = bridge.virtual_nodes.open(&bridge.real_node_ids, (dom.nodes.len() / 8).max(MANY), |node| {
+        // walk through the document would see. A look at one of them takes
+        // much less time than a step of that walk.
+        let created = bridge.virtual_nodes.open(&bridge.real_node_ids, (dom.nodes.len() / 8).max(2048), |node| {
             keys.iter().any(|key| key.is_on(node))
         })?;
         if nodes.len() + created.len() > MANY {

@@ -76,6 +76,12 @@ impl Ids {
             .fold(0x811c_9dc5, |hash, byte| (hash ^ byte as u32).wrapping_mul(0x0100_0193))
     }
 
+    /// The entry for the name of an element.
+    fn tag(name: &str) -> u32 {
+        TAG.bytes().chain(name.bytes().map(|byte| byte.to_ascii_lowercase()))
+            .fold(0x811c_9dc5, |hash, byte| (hash ^ byte as u32).wrapping_mul(0x0100_0193))
+    }
+
     fn is_asked(&self, attribute: &str) -> bool {
         self.asked.iter().any(|asked| asked.eq_ignore_ascii_case(attribute))
     }
@@ -117,6 +123,9 @@ impl Ids {
         }
     }
 }
+
+/// Stands for the names of elements among the attributes that were asked for.
+const TAG: &str = "\0tag";
 
 /// Private mark of an open popover.
 pub(crate) const POPOVER: &str = "\0popover";
@@ -770,6 +779,23 @@ impl Dom {
         })
     }
 
+    /// The same for elements with this name.
+    pub(crate) fn count_tag(&self, name: &str) -> usize {
+        self.known_values(TAG).called(Ids::tag(name)).iter().map(|entries| entries.len()).sum()
+    }
+
+    pub(crate) fn nodes_with_tag(&self, name: &str) -> Vec<NodeId> {
+        self.nodes_noted(self.known_values(TAG), Ids::tag(name), |node| self.has_tag_name(node, name))
+    }
+
+    /// The entries for the name of a node. Elements without a name of their
+    /// own also have the one from the document.
+    fn tag_entries(&self, node: NodeId) -> impl Iterator<Item = u32> + '_ {
+        self.tag(node).into_iter().flat_map(move |tag| {
+            [Some(tag.tag_name()), self.raw_tag_name(node)].into_iter().flatten().map(Ids::tag)
+        })
+    }
+
     fn attributes(&self, node: NodeId) -> &[Attr] {
         match &self.nodes[node].node_type {
             NodeType::Element { attrs, .. } => attrs,
@@ -801,10 +827,14 @@ impl Dom {
             ids.asked.remove(0);
         }
         ids.asked.push(attribute.to_ascii_lowercase());
-        ids.fresh.extend((0..self.nodes.len()).flat_map(|node| {
-            self.attributes(node).iter().filter(|own| own.name.eq_ignore_ascii_case(attribute))
-                .map(move |own| (Ids::whole(attribute, &own.value), node as u32))
-        }));
+        if attribute == TAG {
+            ids.fresh.extend((0..self.nodes.len()).flat_map(|node| self.tag_entries(node).map(move |hash| (hash, node as u32))));
+        } else {
+            ids.fresh.extend((0..self.nodes.len()).flat_map(|node| {
+                self.attributes(node).iter().filter(|own| own.name.eq_ignore_ascii_case(attribute))
+                    .map(move |own| (Ids::whole(attribute, &own.value), node as u32))
+            }));
+        }
         ids.fresh.sort();
         ids.fresh.dedup();
         ids.settle();
@@ -820,6 +850,7 @@ impl Dom {
             *ids = Ids::default();
         }
         let asked = core::mem::take(&mut ids.asked);
+        let tags = asked.iter().any(|asked| asked == TAG);
         let new = (ids.known..count).flat_map(|node| {
             let whole = self.attributes(node).iter()
                 .filter(|own| asked.iter().any(|asked| asked.eq_ignore_ascii_case(&own.name)))
@@ -829,6 +860,7 @@ impl Dom {
                 .flat_map(|(attribute, value)| Ids::words(attribute, value))
                 .map(Ids::hash)
                 .chain(whole)
+                .chain(tags.then(|| self.tag_entries(node)).into_iter().flatten())
                 .map(move |hash| (hash, node))
         });
         if count - ids.known > 16 {
@@ -851,6 +883,10 @@ impl Dom {
         self.nodes[id].node_type = node_type;
         for own in self.attributes(id) {
             self.ids.borrow_mut().note(&own.name, &own.value, id);
+        }
+        let mut ids = self.ids.borrow_mut();
+        if id < ids.known && ids.is_asked(TAG) {
+            self.tag_entries(id).for_each(|hash| ids.insert(hash, id));
         }
     }
 
