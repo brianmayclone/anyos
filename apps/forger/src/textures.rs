@@ -102,7 +102,7 @@ pub fn slot(id: block::Id) -> usize {
             block::WOOL | block::EGG | block::SAIL => WOOL,
             block::FENCE | block::CAMPFIRE => block::WOOD_LOG,
             block::PADDOCK => block::WOOD_PLANKS,
-            block::BED => RED,
+            block::BED | block::STAKE => RED,
             // The yellow of machines.
             block::LAYER => SHIRT + 2,
             block::RAM => METAL,

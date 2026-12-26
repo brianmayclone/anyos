@@ -5,6 +5,8 @@ use crate::state::GameState;
 
 pub mod lastrail;
 pub mod light;
+#[path = "demo/northway.rs"]
+pub mod northway;
 #[path = "demo/worth.rs"]
 pub mod worth;
 pub mod home;
@@ -86,6 +88,7 @@ enum Scene {
     /// The track wagon at work.
     Wagon,
     Light,
+    Northway,
     /// With the train along a line.
     Journey,
     Collapse,
@@ -443,6 +446,11 @@ impl Demo {
                 let new = second != self.stage;
                 self.stage = second;
                 return light::work(s, second, new);
+            }
+            Scene::Northway => {
+                let new = second != self.stage;
+                self.stage = second;
+                return northway::work(s, second, new);
             }
             Scene::Wagon => {
                 let new = second != self.stage;

@@ -77,7 +77,7 @@ MAIN = [
  ("5", "Die Nordbahn", [
   ("Die alte Karte", "Fünf Orte aus Truhenkarten finden, Türme und Tempel", walk(14) + ride(25), 4.0),
   ("Vermessung", "Beide Trassen ablaufen, Pfähle setzen", walk(14) + build(plank=300), 1.0),
-  ("ENTSCHEIDUNG 5", "Durch den Berg oder an der Küste entlang: eigene Strecke, 6 km",
+  ("ENTSCHEIDUNG 5", "Durch den Berg oder am Wasser entlang: eigene Strecke, 6 km",
    wagon(6.1) + bed(6.1, 3.2) + min(tunnel(900) + bridge(80), bridge(420) + tunnel(60)) + plan(90), 3.0),
   ("Zwei Bahnhöfe im Norden", "Bahnhof, Lager, Lokschuppen", 2 * build(brick=900, plank=800, stone=700, glass=80), 1.0),
   ("Das Werk im Nebel", "Die Ruine der Gesellschaft: Schutzanzug, Zähler, Tagebücher", bring(iron=20, gold=6, glass=20) + walk(4) + dig(900), 3.0),

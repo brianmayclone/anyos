@@ -178,7 +178,7 @@ fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
         Some('h' | 'H') if session::engine(s).is_some() => session::call(s, physics::train::Call::Whistle),
         Some('v' | 'V') if s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn => s.outside = !s.outside,
         Some('x' | 'X') if session::engine(s).is_some() => session::call(s, physics::train::Call::Uncouple),
-        Some('m' | 'M') => s.sheet = if s.sheet.is_some() { None } else { Some(ui::chart::Sheet::new(&s.sim.world, session::place(s))) },
+        Some('m' | 'M') => s.sheet = if s.sheet.is_some() { None } else { Some(ui::chart::Sheet::open(s)) },
         Some('h' | 'H') => match session::helper(s) {
             Some(_) => s.orders = true,
             None => session::call_helper(s),
@@ -511,6 +511,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--story=light") {
                 s.demo = Some(demo::light::fourth_chapter(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--story=north") {
+                s.demo = Some(demo::northway::fifth_chapter(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--wagon") {
                 s.demo = Some(demo::lastrail::wagon(s));

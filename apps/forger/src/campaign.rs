@@ -5,6 +5,8 @@
 pub mod night;
 #[path = "campaign/signs.rs"]
 mod signs;
+#[path = "campaign/survey.rs"]
+pub mod survey;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -69,6 +71,7 @@ pub struct Campaign {
     pub homes: Homes,
     pub storm: Storm,
     pub night: night::Night,
+    pub survey: survey::Survey,
     /// When it was last looked at.
     then: u32,
 }
@@ -99,15 +102,17 @@ struct Seen {
     caught: bool,
     /// The line was cut, the villages do not know yet.
     dark: bool,
+    staked: [u16; 2],
+    line: u16,
 }
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
-        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0 }
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line }
     }
 }
 
@@ -227,6 +232,7 @@ pub fn tick(s: &mut GameState) {
     storm(s, dt);
     homes(s);
     night::tick(s, dt);
+    survey::tick(s);
     look(s);
 }
 
@@ -336,6 +342,9 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         power: signs::power(s, [x, y, z]),
         lit: if seen.dark { 0 } else { night::lit(s) },
         caught: seen.caught,
+        places: s.sim.charts.get(&crate::session::own(s)).map_or(0, |c| c.iter().filter(|c| c.seen).count()) as u16,
+        staked: seen.staked,
+        line: seen.line,
     })
 }
 

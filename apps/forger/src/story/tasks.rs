@@ -1,7 +1,7 @@
 //! What there is to do, chapter by chapter. Numbers are kept in saves and
 //! never change; new tasks take new ones.
 
-use super::choices::{COAL, OWNER, POWER, RAILS};
+use super::choices::{COAL, NORTH, OWNER, POWER, RAILS};
 use super::{Facts, Taker, Who, Who::*};
 use crate::block::{self, Id};
 
@@ -35,6 +35,12 @@ pub enum Need {
     Lit(u16),
     /// Whoever cuts the line at night.
     Catch,
+    /// So many old places from charts were visited.
+    Places(u16),
+    /// A stake at every mark of a way to the north.
+    Survey(u8),
+    /// Rails along a way to the north, without a gap.
+    Line(u8),
 }
 
 impl Need {
@@ -120,7 +126,7 @@ pub fn by_number(n: u8) -> Option<&'static Task> {
 
 use Need::*;
 
-pub const TASKS: [Task; 43] = [
+pub const TASKS: [Task; 48] = [
     // Chapter 1: the end of the line.
     main(0, 1, "The last train", "The line ends here. Make a workbench and torches before it gets dark.", &[], &[Stand(block::WORKBENCH, 1), Stand(block::TORCH, 2)]).by(Mara, "You came on the last train. There will be no other: somebody has taken up the rails. Make yourself a workbench and light before night falls."),
     main(1, 1, "An engine without rails", "Jorin wants to mend the boiler. Bring him iron and coal.", &[0], &[Bring(Jorin, block::IRON_ORE, 40), Bring(Jorin, block::COAL_ORE, 60)]).earns(&[(Jorin, 1)]).by(Jorin, "She has pulled forty years. Now her boiler is torn. Iron and coal, and I bring her back to life. Not that there is anywhere to go."),
@@ -169,6 +175,12 @@ pub const TASKS: [Task; 43] = [
     main(40, 4, "The night watch", "He comes back in the dark. Wait beside the line, listen for the saw, and catch him.", &[39], &[Catch]).earns(&[(Jorin, 1)]).by(Jorin, "Cut clean, I knew it. Whoever did that comes again. Wait beside the masts at night, a bit away from them, and do not stare into the dark: he sees you as well. You will hear the saw. Then run."),
     main(41, 4, "A name from the north", "Levin waits at the station of Eikdal. Bring him bread and coal for those he speaks for.", &[40], &[Bring(Levin, block::BREAD, 60), Bring(Levin, block::COAL_ORE, 80)]).earns(&[(Levin, 3), (Mara, -1)]).by(Levin, "Let go, I will not run any more. Levin is my name. Forty people live up there, behind the mountains, and nobody here says it aloud. You light your streets, and our children learn beside a fire. I wanted you to sit in the dark for one night. Bring us bread and coal, and I leave your masts alone."),
     main(42, 4, "Belt and lift", "Bring the mine to life: a lift under power, twelve belts that run, 45 metres below the ground.", &[38], &[Works(block::LIFT, 1), Works(block::BELT, 12), Depth(45)]).gives(block::IRON, 30).earns(&[(Jorin, 2)]).by(Jorin, "Your shaft, and every basket of coal up the ladder on somebody's back. With power you need neither back nor ladder: a lift for people, belts for the rest. My knees would thank you."),
+    // Chapter 5: the line to the north.
+    main(43, 5, "The old map", "The company had posts in the wild. Visit five old places from the charts that lie in chests, towers and temples.", &[41, 42], &[Places(5)]).earns(&[(Levin, 1)]).by(Levin, "The company kept its maps in the old towers, a piece in every chest. Who follows them comes closer to us each time. Go and look. I could draw you the way, but you should not have to believe me."),
+    main(44, 5, "Ten stakes", "Two ways lead to the north. Walk both and set a stake at each of the five marks. The map shows them.", &[43], &[Survey(0), Survey(1)]).earns(&[(Jorin, 2)]).by(Jorin, "A railway begins with a stake and wet feet. One way goes straight over the mountains, the other keeps to the water. Walk them both before you choose. The map lies, your knees do not."),
+    main(45, 5, "Mountain or water?", "You have seen both ways. Decide where the rails go.", &[44], &[Decide(NORTH)]).by(Runa, "I know the mountain. We drilled there, and it holds. The way along the lakes is longer, and water takes what it wants. Jorin would build bridges all his life, if one let him. You have walked it, so you say it."),
+    main(46, 5, "Under the mountain", "Lay the line along the stakes to the station in the north. It begins at the western end of the platform in Eikdal.", &[45], &[Line(0)]).if_way(NORTH, 0).earns(&[(Levin, 2), (Runa, 1)]).by(Jorin, "Then through it. Keep the tunnels level, light them, and look up before you hammer. Start behind the platform, in the west. When you see light at the other end, whistle."),
+    main(47, 5, "Over the water", "Lay the line along the stakes to the station in the north. It begins at the western end of the platform in Eikdal.", &[45], &[Line(1)]).if_way(NORTH, 1).earns(&[(Levin, 2), (Jorin, 1)]).by(Jorin, "Along the water, then. A pillar every few steps, down to the rock, and not a single one less. Start behind the platform, in the west. I want to hear the waves when I drive over them."),
     Task { number: 16, chapter: 1, side: true, name: "The great fish", hint: "Jorin's lunch is thin. Catch him five.", after: &[0], only: None, needs: &[Bring(Jorin, block::FISH, 5)], trust: &[(Jorin, 1)], gift: None, told: Some((Jorin, "Bread again. What I would give for a fish.")) },
     Task { number: 17, chapter: 2, side: true, name: "Salt and soap", hint: "Runa visits the sick. Bring her what she needs from your laboratory.", after: &[7], only: None, needs: &[Bring(Runa, block::SOAP, 12), Bring(Runa, block::SALT, 12)], trust: &[(Runa, 2)], gift: None, told: Some((Runa, "Three houses with fever. Soap helps more than any medicine, and salt when they cannot keep anything down.")) },
 ];

@@ -12,8 +12,8 @@ use story::choices::*;
 use story::tasks::{Need, TASKS};
 use story::{Facts, Refused, Story, Taker, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 9, caught: true };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 9, caught: true, places: 9, staked: [31; 2], line: 63 };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0 };
 
 /// The next village whose fountain is still dry.
 fn dry(s: &Story) -> Option<i32> {
@@ -65,9 +65,9 @@ fn numbers_are_unique_and_lead_somewhere() {
 #[test]
 fn every_way_can_be_played_to_the_end() {
     let mut met = BTreeSet::new();
-    for (owner, power) in [(0, 0), (1, 1), (2, 0)] {
+    for (owner, power, north) in [(0, 0, 0), (1, 1, 1), (2, 0, 1)] {
         for (coal, rails) in (0..2).flat_map(|c| (0..3).map(move |r| (c, r))) {
-            let (s, order) = play(&|c| [coal, rails, owner, power][c as usize]);
+            let (s, order) = play(&|c| [coal, rails, owner, power, north][c as usize]);
             assert_eq!(s.way(OWNER), Some(owner));
             assert!(s.open().next().is_none(), "stuck at {:?}", s.open().map(|t| t.name).collect::<Vec<_>>());
             assert_eq!((s.way(COAL), s.way(RAILS)), (Some(coal), Some(rails)));
@@ -184,7 +184,7 @@ fn somebody_always_tells_how_it_goes_on() {
         seen += 1;
     }
     // The mine comes to life on the way.
-    assert!(seen == 31 && !s.is_done(16), "{seen}");
+    assert!(seen == 35 && !s.is_done(16), "{seen}");
 }
 
 /// People at a stop take what is for them and nothing else, load by load.
@@ -246,4 +246,31 @@ fn the_first_light_comes_goes_and_comes_back() {
     assert_eq!(s.business(Who::Levin, |_| 9).map(|t| t.number), None);
     assert_eq!(s.check(&Facts { caught: true, ..NOTHING })[0].number, 40);
     assert_eq!(s.business(Who::Levin, |_| 0).map(|t| t.number), Some(41));
+}
+
+/// Stakes count one by one, in any order, and a save keeps them.
+#[test]
+fn the_way_to_the_north_is_surveyed_and_built() {
+    let mut b = Story::default().pack();
+    // Everything of the first four chapters.
+    b[..5].copy_from_slice(&[0xFF; 5]);
+    b[5] = 0b111;
+    b[16..20].copy_from_slice(&[1; 4]);
+    let mut s = Story::unpack(&b).unwrap();
+    let number = |v: Vec<&'static story::tasks::Task>| v.iter().map(|t| t.number).collect::<Vec<_>>();
+    assert_eq!((s.chapter(), s.open().next().map(|t| t.number)), (5, Some(43)));
+    assert!(s.check(&Facts { places: 4, ..NOTHING }).is_empty());
+    assert_eq!(number(s.check(&Facts { places: 5, ..NOTHING })), [43]);
+    for (staked, now) in [([0b100, 0], [0b100, 0]), ([0b100, 0], [0b100, 0]), ([0, 0b1], [0b100, 1]), ([0b11011, 0], [31, 1]), ([0, 0b1110], [31, 15])] {
+        assert!(s.check(&Facts { staked, ..NOTHING }).is_empty());
+        s = Story::unpack(&s.pack()).unwrap();
+        assert_eq!([s.surveyed(0), s.surveyed(1)], now);
+    }
+    assert_eq!(s.progress(&TASKS.iter().find(|t| t.number == 44).unwrap(), 1, &NOTHING), (4, 5));
+    assert_eq!(number(s.check(&Facts { staked: [0, 0b10000], ..NOTHING })), [44]);
+    assert!(s.decide(NORTH, 1));
+    s.check(&NOTHING);
+    assert_eq!(s.open().next().map(|t| t.number), Some(47));
+    assert!(s.check(&Facts { line: 0b11111, ..NOTHING }).is_empty(), "not there yet");
+    assert_eq!(number(s.check(&Facts { line: 0b111111, ..NOTHING })), [47]);
 }

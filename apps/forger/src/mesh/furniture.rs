@@ -150,9 +150,29 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, open: f32)
             fence(&mut p, joined);
         }
         PADDOCK => paddock(&mut p),
+        STAKE => stake(&mut p),
         HAY => hay(&mut p, block::portions(id).unwrap_or(4)),
         _ => mast(&mut p, world, id),
     }
+}
+
+/// A pole in red and white, as high as a person, with a flag at its top.
+fn stake(p: &mut Piece) {
+    const BANDS: usize = 6;
+    const HIGH: f32 = 1.72;
+    const R: f32 = 0.026;
+    let step = HIGH / BANDS as f32;
+    for i in 0..BANDS {
+        let y = i as f32 * step;
+        p.part([0.5 - R, y, 0.5 - R], [0.5 + R, y + step, 0.5 + R], if i % 2 == 0 { textures::WOOL } else { textures::RED });
+    }
+    // The flag hangs a little further down with every piece.
+    for i in 0..4 {
+        let (x, y) = (0.5 + R + i as f32 * 0.085, HIGH - 0.03 - i as f32 * 0.012);
+        p.part([x, y - 0.24 + i as f32 * 0.03, 0.494], [x + 0.085, y, 0.506], textures::RED);
+    }
+    // Trodden earth around its foot.
+    p.part([0.41, 0.0, 0.41], [0.59, 0.035, 0.59], block::DIRT);
 }
 
 /// Height and depth of the hinges of a chest.

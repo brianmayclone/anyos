@@ -5,7 +5,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::i18n::t;
 
+use crate::land::atlas::Atlas;
 use crate::land::hoard::{name, Chart};
+use crate::campaign::survey;
 use crate::land::{self, dice, Origin};
 use crate::math::*;
 use crate::paint::{mix, Painter};
@@ -15,6 +17,8 @@ use crate::state::GameState;
 /// pixels of each.
 const SIDE: i32 = 128;
 const SCALE: i32 = 16;
+/// The same on the big sheet with the ways to the north.
+const WIDE: i32 = 64;
 const DOT: i32 = 3;
 const SIZE: i32 = SIDE * DOT;
 /// Rows that are drawn with every picture.
@@ -24,6 +28,8 @@ const INK: u32 = 0xFF3A2A1C;
 
 pub struct Sheet {
     middle: [i32; 2],
+    /// Blocks from place to place.
+    scale: i32,
     of: Origin,
     map: land::Map,
     /// Colours of the places, and the sheet as it is seen.
@@ -32,33 +38,71 @@ pub struct Sheet {
     /// Heights of the row before.
     above: Vec<f32>,
     rows: i32,
+    /// The wide land that is still looked at.
+    atlas: Option<Atlas>,
     villages: Vec<([i32; 2], String)>,
 }
 
 impl Sheet {
-    pub fn new(world: &crate::world::World, pos: V3) -> Self {
+    /// The land around the player, or all of the way to the north while it is
+    /// surveyed and built.
+    pub fn open(s: &GameState) -> Self {
+        let world = &s.sim.world;
+        match world.lines.home().zip(world.lines.north()).filter(|_| !survey::shown(s).is_empty()) {
+            Some((home, north)) => Self::far(world, [(home[0] + north.pos[0]) / 2, (home[2] + north.pos[2]) / 2]),
+            None => Self::new(world, crate::session::place(s)),
+        }
+    }
+
+    fn far(world: &crate::world::World, middle: [i32; 2]) -> Self {
+        let mut sheet = Self::blank(world.lines.of, middle, WIDE);
+        sheet.atlas = Some(Atlas::new(world.seed, middle, WIDE, SIDE));
+        let stops = (0..2).filter_map(|k| world.lines.village(k)).chain(world.lines.north().and_then(|s| s.village).map(|v| v.pos));
+        sheet.villages = stops.map(|[x, _, z]| ([x, z], world.lines.called([x, z]).unwrap_or_default())).filter(|(at, _)| sheet.holds(*at)).collect();
+        sheet
+    }
+
+    fn holds(&self, at: [i32; 2]) -> bool {
+        let half = SIDE * self.scale / 2 - self.scale * 5 / 2;
+        (0..2).all(|i| (at[i] - self.middle[i]).abs() < half)
+    }
+
+    fn blank(of: Origin, middle: [i32; 2], scale: i32) -> Self {
+        Self { middle, scale, of, map: land::Map::new(of), colors: alloc::vec![0; (SIDE * SIDE) as usize], pixels: alloc::vec![0; (SIZE * SIZE) as usize], above: alloc::vec![f32::MAX; SIDE as usize], rows: 0, atlas: None, villages: Vec::new() }
+    }
+
+    fn new(world: &crate::world::World, pos: V3) -> Self {
         let middle = [pos[0] as i32 / SCALE * SCALE, pos[2] as i32 / SCALE * SCALE];
-        let half = SIDE * SCALE / 2;
-        let mut villages = Vec::new();
+        let mut sheet = Self::blank(world.lines.of, middle, SCALE);
         for i in 0..121 {
             let at = [middle[0] + (i % 11 - 5) * 192, middle[1] + (i / 11 - 5) * 192];
             let Some(v) = world.village(at[0], at[1]) else { continue };
             let at = [v.pos[0], v.pos[2]];
-            if (at[0] - middle[0]).abs() < half - 40 && (at[1] - middle[1]).abs() < half - 40 {
+            if sheet.holds(at) {
                 let name = v.station.then(|| world.lines.called(at)).flatten().unwrap_or_default();
-                villages.push((at, name));
+                sheet.villages.push((at, name));
             }
         }
-        let of = world.lines.of;
-        Self { middle, of, map: land::Map::new(of), colors: alloc::vec![0; (SIDE * SIDE) as usize], pixels: alloc::vec![0; (SIZE * SIZE) as usize], above: alloc::vec![f32::MAX; SIDE as usize], rows: 0, villages }
+        sheet
     }
 
     /// The ink spreads from the top to the bottom.
     pub fn draw_on(&mut self) {
+        if let Some(mut atlas) = self.atlas.take() {
+            // All of it is looked at before the ink comes.
+            if (0..FAST).all(|_| atlas.row()) {
+                self.atlas = Some(atlas);
+            } else {
+                self.colors = atlas.colors();
+                (0..SIDE).for_each(|row| self.wash(row));
+                self.rows = SIDE;
+            }
+            return;
+        }
         for row in self.rows..(self.rows + FAST).min(SIDE) {
             let mut left = f32::MAX;
             for col in 0..SIDE {
-                let (x, z) = (self.middle[0] + (col - SIDE / 2) * SCALE, self.middle[1] + (row - SIDE / 2) * SCALE);
+                let (x, z) = (self.middle[0] + (col - SIDE / 2) * self.scale, self.middle[1] + (row - SIDE / 2) * self.scale);
                 let look = if self.of.land == 0 { land::first_outlook(self.of.seed, x, z) } else { self.map.outlook(x, z) };
                 let above = self.above[col as usize];
                 let water = look.kind == 1.0;
@@ -135,7 +179,7 @@ pub fn draw(s: &GameState) {
     let (px, _, pz) = s.player.position();
     // On the sheet, and whether it is beyond its rim.
     let on = |x: f32, z: f32| {
-        let at = [x - sheet.middle[0] as f32, z - sheet.middle[1] as f32].map(|v| v * DOT as f32 / SCALE as f32);
+        let at = [x - sheet.middle[0] as f32, z - sheet.middle[1] as f32].map(|v| v * DOT as f32 / sheet.scale as f32);
         let most = SIZE as f32 * 0.5 - 22.0;
         let far = at[0].abs().max(at[1].abs());
         let k = if far > most { most / far } else { 1.0 };
@@ -160,7 +204,27 @@ pub fn draw(s: &GameState) {
         }
         label(x, y + 9, name);
     }
-    for chart in charts(s) {
+    let ways = survey::shown(s);
+    for (route, left) in &ways {
+        // A dashed line, and a small flag where a stake is still missing.
+        for pair in route.corners.windows(2) {
+            let [a, b] = [0, 1].map(|i| on(pair[i][0] as f32, pair[i][1] as f32));
+            if !a.1 && !b.1 {
+                let to = |k: f32| [0, 1].map(|i| a.0[i] + (b.0[i] - a.0[i]) * k);
+                stroke(&p, to(0.15), to(0.75), 2, 0xFF7A3B22);
+            }
+        }
+        for (i, m) in route.marks.iter().enumerate() {
+            let ([x, y], beyond) = on(m[0] as f32, m[1] as f32);
+            if beyond {
+                continue;
+            }
+            let color = if left >> i & 1 == 1 { 0xFFA8281E } else { INK };
+            stroke(&p, [x, y], [x, y - 11.0], 2, color);
+            p.fill(x as i32 + 1, y as i32 - 12, 8, 5, 1, color);
+        }
+    }
+    for chart in charts(s).iter().filter(|_| ways.is_empty()) {
         let ([x, y], beyond) = on(chart.at[0] as f32, chart.at[2] as f32);
         if chart.seen {
             if !beyond {
@@ -183,19 +247,23 @@ pub fn draw(s: &GameState) {
     }
     label(x0 + SIZE - 30, y0 + 14, t("N"));
     stroke(&p, [(x0 + SIZE - 30) as f32, (y0 + 44) as f32], [(x0 + SIZE - 30) as f32, (y0 + 30) as f32], 2, INK);
-    label(x0 + SIZE / 2, y0 + SIZE - 18, if charts(s).iter().any(|c| !c.seen) { t("Crosses mark old places. Something may still lie there.") } else { t("Old chests and friends in the villages show you more places.") });
+    label(x0 + SIZE / 2, y0 + SIZE - 18, if !ways.is_empty() { t("Flags mark where the line to the north may run.") } else if charts(s).iter().any(|c| !c.seen) { t("Crosses mark old places. Something may still lie there.") } else { t("Old chests and friends in the villages show you more places.") });
 }
 
 /// Way and direction to the nearest place that has not been visited.
 fn pointer(s: &GameState) {
     let (px, _, pz) = s.player.position();
-    let way = |c: &Chart| [c.at[0] as f32 - px, 0.0, c.at[2] as f32 - pz];
-    let Some(chart) = charts(s).iter().filter(|c| !c.seen).min_by(|a, b| length(way(a)).total_cmp(&length(way(b)))) else { return };
+    let way = |x: i32, z: i32| [x as f32 - px, 0.0, z as f32 - pz];
+    // Marks of the survey come before old places.
+    let ways = survey::shown(s);
+    let flags = ways.iter().flat_map(|(r, left)| r.marks.iter().enumerate().filter(move |(i, _)| left >> i & 1 == 1)).map(|(_, m)| (way(m[0], m[1]), "Next mark"));
+    let nearest = |a: &(V3, &'static str), b: &(V3, &'static str)| length(a.0).total_cmp(&length(b.0));
+    let old = charts(s).iter().filter(|c| !c.seen).map(|c| (way(c.at[0], c.at[2]), name(c.kind)));
+    let Some((to, title)) = flags.min_by(nearest).or_else(|| old.min_by(nearest)) else { return };
     // Those who drive or fight a fish have other things to read there.
     if s.backpack || s.orders || crate::session::engine(s).is_some() || s.sim.angling.line(crate::session::own(s)).is_some() {
         return;
     }
-    let to = way(chart);
     let (sin, cos) = sin_cos(s.player.yaw);
     let (ahead, right) = (to[0] * sin - to[2] * cos, to[0] * cos + to[2] * sin);
     let turn = atan2(right, ahead);
@@ -208,7 +276,7 @@ fn pointer(s: &GameState) {
     p.fill(x + WIDE / 2, y + 25, 1, 8, 0, 0x80FFFFFF);
     let at = (turn / 1.4).clamp(-1.0, 1.0) * (WIDE / 2 - 14) as f32;
     p.fill(x + WIDE / 2 + at as i32 - 4, y + 25, 9, 9, 4, super::ACCENT);
-    let text = alloc::format!("{}   {}", t(name(chart.kind)), length_of(length(to)));
+    let text = alloc::format!("{}   {}", t(title), length_of(length(to)));
     let w = libanyui_client::measure_text(&text, 1, 12).0 as i32;
     c.draw_text(x + (WIDE - w) / 2, y + 6, 0xFFFFFFFF, 1, 12, &text);
 }

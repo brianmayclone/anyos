@@ -49,7 +49,7 @@ pub const CHOICES: [Choice; 9] = [
     ] },
     Choice { ask: "Which way does the line to the north take?", ways: &[
         way("Through the mountain", "Short, with long tunnels.", &[(Runa, 1)]),
-        way("Along the coast", "Bridges that stand in every storm.", &[(Jorin, 1)]),
+        way("Along the water", "Bridges that stand in every storm.", &[(Jorin, 1)]),
     ] },
     Choice { ask: "Who hears why the rails were taken up?", ways: &[
         way("Everybody", "Mara will step down. The north will be heard.", &[(Levin, 4), (Mara, -4), (Runa, 2)]),

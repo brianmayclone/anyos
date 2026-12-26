@@ -44,7 +44,7 @@ pub(super) fn act(s: &mut GameState, [x, h, z]: [i32; 3], second: u32) {
         }
     }
     if second == 32 {
-        s.sheet = Some(crate::ui::chart::Sheet::new(&s.sim.world, crate::session::place(s)));
+        s.sheet = Some(crate::ui::chart::Sheet::open(s));
     }
     if second == 43 {
         s.sheet = None;

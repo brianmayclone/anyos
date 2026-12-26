@@ -36,7 +36,7 @@ pub fn fuel(id: block::Id) -> Option<Fuel> {
         WOOL => of(0.45, 9.0, AIR),
         // Only the blades burn, the earth stays.
         GRASS => of(0.45, 6.0, DIRT),
-        WOOD_PLANKS | WORKBENCH | DOOR | BED | TABLE | CHAIR | SHELF | LADDER | FENCE | PADDOCK => of(0.28, 22.0, AIR),
+        WOOD_PLANKS | WORKBENCH | DOOR | BED | TABLE | CHAIR | SHELF | LADDER | FENCE | PADDOCK | STAKE => of(0.28, 22.0, AIR),
         WOOD_LOG => of(0.14, 45.0, AIR),
         _ => None,
     }

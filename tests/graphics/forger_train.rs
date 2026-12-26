@@ -373,3 +373,58 @@ fn a_track_wagon_follows_the_old_line() {
     }
     assert!(laid > 100, "{laid}");
 }
+
+/// The line to the north leaves the first station in the west. Rails along
+/// the marks are followed to its end, piece by piece as they are laid.
+#[test]
+fn the_line_to_the_north_is_followed_from_mark_to_mark() {
+    use land::route::{marks, COAST, MARKS, STRAIGHT};
+    for which in [STRAIGHT, COAST] {
+        let mut w = World::with_land(land::for_story(42).seed, land::STORY);
+        let [hx, y, hz] = w.lines.home().unwrap();
+        let north = w.lines.north().unwrap();
+        let marks = marks(&w.lines, which);
+        let mut bits = |w: &World, i: &mut rail::Inspector| {
+            let look = |[x, _, z]: Cell| {
+                let at = marks.iter().position(|m| (m[0] - x).abs() < 100 && (m[1] - z).abs() < 100).map_or(0, |i| 1u32 << i);
+                at | (((north.pos[0] - x).abs() <= 8 && (north.pos[2] - z).abs() <= 48) as u32) << MARKS
+            };
+            (0..60).find_map(|_| i.follow(w, 3, 400, look)).unwrap()
+        };
+        let mut inspector = rail::Inspector::default();
+        assert_eq!(bits(&w, &mut inspector) & !1, 0);
+        // West of the platform, then from corner to corner on one level.
+        let west = (0..200).map(|i| hx - i).find(|x| shape(&w, [*x, y, hz]).is_none()).unwrap();
+        let mut path = vec![[west, hz]];
+        let mut corners: Vec<[i32; 2]> = marks.clone();
+        corners.insert(0, [west - 4, hz - 60]);
+        corners.push([north.pos[0], north.pos[2] + 30]);
+        let mut half = 0;
+        for (n, to) in corners.iter().enumerate() {
+            for axis in if n == 0 { [0, 1] } else { [1, 0] } {
+                while path.last().unwrap()[axis] != to[axis] {
+                    let mut next = *path.last().unwrap();
+                    next[axis] += (to[axis] - next[axis]).signum();
+                    path.push(next);
+                }
+            }
+            if n == 3 {
+                half = path.len();
+            }
+        }
+        let side = |a: [i32; 2], b: [i32; 2]| rail::AHEAD.iter().position(|d| [d[0], d[2]] == [b[0] - a[0], b[1] - a[1]]).unwrap();
+        let lay = |w: &mut World, i: usize| {
+            let back = if i == 0 { 1 } else { side(path[i], path[i - 1]) };
+            let on = path.get(i + 1).map_or((back + 2) % 4, |n| side(path[i], *n));
+            let shape = (0..6).find(|s| { let e = ends(*s); (e[0].0, e[1].0) == (back, on) || (e[1].0, e[0].0) == (back, on) }).unwrap();
+            w.set_block(path[i][0], y, path[i][1], block::rail_cell(shape));
+        };
+        (0..half).for_each(|i| lay(&mut w, i));
+        assert_eq!(bits(&w, &mut inspector) & 0b111, 0b111, "{which}");
+        assert_eq!(bits(&w, &mut inspector) >> MARKS, 0);
+        (half..path.len()).for_each(|i| lay(&mut w, i));
+        assert_eq!(bits(&w, &mut inspector), 0b111111, "{which}: {} rails", path.len());
+        // The line to the east is not mistaken for it.
+        assert_eq!((0..60).find_map(|_| rail::Inspector::default().go(&w, 40_000)), Some(0));
+    }
+}

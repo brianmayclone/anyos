@@ -11,6 +11,7 @@ use crate::block::name;
 use crate::paint::{wrap, Painter};
 use crate::campaign::Speaker;
 use crate::state::GameState;
+use crate::story::choices::{CHOICES, NORTH};
 use crate::story::tasks::{Need, Task, CHAPTERS};
 use crate::story::{Facts, Story, Taker};
 
@@ -49,6 +50,9 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Power(_) => (String::from(t("Kilowatts on the line")), count),
         Need::Lit(_) => (String::from(t("Villages with electric light")), count),
         Need::Catch => (String::from(t("Catch who cuts the line")), mark(has)),
+        Need::Places(_) => (String::from(t("Old places visited")), count),
+        Need::Survey(way) => (String::from(t(CHOICES[NORTH as usize].ways[*way as usize].name)), count),
+        Need::Line(_) => (String::from(t("Marks reached by the rails")), count),
         Need::Storm => (String::from(t("Get through the storm")), mark(has)),
     }
 }

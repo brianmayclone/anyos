@@ -386,3 +386,80 @@ fn every_story_has_a_village_in_the_north() {
     }
     assert!(land::Lines::new(land::Origin { seed: 42, land: land::NEWEST }).north().is_none());
 }
+
+/// The two ways to the north have to be what they are called.
+#[test]
+fn the_ways_to_the_north_differ() {
+    use land::route::{marks, way, COAST, MARKS, STRAIGHT};
+    let mut sums = [[0i64; 4]; 2];
+    let (mut higher, mut wetter) = (0, 0);
+    for ask in 0..60 {
+        let lines = land::Lines::new(land::for_story(ask * 977));
+        let of = |which| {
+            let way = way(&lines, which).unwrap();
+            let (mut long, mut hill, mut wet, mut top) = (0.0, 0, 0, 0);
+            for p in way.windows(2) {
+                let far = (((p[1][0] - p[0][0]).pow(2) + (p[1][1] - p[0][1]).pow(2)) as f32).sqrt();
+                long += far;
+                for i in 0..far as i32 / 4 {
+                    let at = |k: usize| p[0][k] + (p[1][k] - p[0][k]) * i * 4 / far as i32;
+                    let h = lines.height(at(0), at(1)) - world::SEA_LEVEL;
+                    hill += (h > 24) as i64 * 4;
+                    wet += (h < 0) as i64 * 4;
+                    top = top.max(h as i64);
+                }
+            }
+            [long as i64, hill, wet, top]
+        };
+        let (a, b) = (of(STRAIGHT), of(COAST));
+        (0..4).for_each(|i| { sums[0][i] += a[i]; sums[1][i] += b[i]; });
+        higher += (a[1] > b[1]) as i32;
+        wetter += (b[2] > a[2]) as i32;
+        for which in [STRAIGHT, COAST] {
+            let marks = marks(&lines, which);
+            assert_eq!(marks.len(), MARKS);
+            assert!(marks.iter().all(|m| lines.height(m[0], m[1]) > world::SEA_LEVEL), "{ask}: {marks:?}");
+        }
+    }
+    println!("length, hills, water, top: {:?} of 60; more hills straight {higher}, more water beside {wetter}", sums.map(|s| s.map(|v| v / 60)));
+}
+
+/// On the wide map the straight way has to cross more mountains than the one
+/// along the water. `FORGER_ATLAS=file.ppm` also draws it.
+#[test]
+fn the_wide_map_shows_mountains_and_water() {
+    const SIDE: i32 = 128;
+    const SCALE: i32 = 64;
+    let (mut higher, mut bluer) = ([0; 2], 0);
+    for ask in 0..24 {
+        let of = land::for_story(ask * 977 + 42);
+        let lines = land::Lines::new(of);
+        let (home, north) = (lines.home().unwrap(), lines.north().unwrap());
+        let middle = [(home[0] + north.pos[0]) / 2, (home[2] + north.pos[2]) / 2];
+        let mut atlas = land::atlas::Atlas::new(of.seed, middle, SCALE, SIDE);
+        while atlas.row() {}
+        let mut colors = atlas.colors();
+        assert_eq!(colors.len(), (SIDE * SIDE) as usize);
+        let at = |p: [i32; 2]| [0, 1].map(|i| (p[i] - middle[i]) / SCALE + SIDE / 2);
+        let mean = |which| {
+            let way = land::route::way(&lines, which).unwrap();
+            let seen: Vec<_> = way.iter().map(|p| colors[(at(*p)[1] * SIDE + at(*p)[0]) as usize]).map(|c| [c >> 16 & 255, c >> 8 & 255, c & 255].map(|v| v as i32)).collect();
+            // Mountains are dark, and not blue like the lakes.
+            (seen.iter().filter(|c| c[0] > c[2] && c[0] + c[1] < 330).count(), seen.iter().map(|c| c[2] - c[0]).sum::<i32>())
+        };
+        let (a, b) = (mean(land::route::STRAIGHT), mean(land::route::COAST));
+        higher[0] += a.0;
+        higher[1] += b.0;
+        bluer += (b.1 > a.1) as i32;
+        if let (0, Ok(file)) = (ask, std::env::var("FORGER_ATLAS")) {
+            for which in [land::route::STRAIGHT, land::route::COAST] {
+                land::route::way(&lines, which).unwrap().iter().for_each(|p| colors[(at(*p)[1] * SIDE + at(*p)[0]) as usize] = 0xFFC02010);
+            }
+            let mut out = format!("P6 {SIDE} {SIDE} 255\n").into_bytes();
+            out.extend(colors.iter().flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8]));
+            std::fs::write(file, out).unwrap();
+        }
+    }
+    println!("of 24: mountains straight and beside water {higher:?}, water bluer {bluer}");
+    assert!(higher[0] * 2 > higher[1] * 3 && bluer >= 16, "{higher:?} {bluer}");
+}

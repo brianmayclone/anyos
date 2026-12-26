@@ -86,40 +86,49 @@ pub fn beyond(world: &World, c: Cell, (d, high): End) -> Option<(Cell, usize)> {
 pub struct Inspector {
     /// Cell, the end it goes on at, and rails so far.
     at: Option<(Cell, usize, u32)>,
-    far: i32,
+    /// What was found on the way, a bit for each.
+    found: u32,
     /// How often it has waited at the end of the track.
     waits: u32,
 }
 
 impl Inspector {
-    /// Go on for so many rails. At the end of the track comes the furthest
-    /// stop it reaches. There it waits for new rails for a while, so a long
-    /// track that grows is not followed from its beginning each time.
+    /// Go on for so many rails to the east. At the end of the track comes the
+    /// furthest stop it reaches.
     pub fn go(&mut self, world: &World, steps: usize) -> Option<i32> {
+        let stop = |c| world.lines.at_platform(c).filter(|k| (0..32).contains(k)).map_or(0, |k| 1 << k);
+        self.follow(world, 1, steps, stop).map(|bits| 31 - (bits | 1).leading_zeros() as i32)
+    }
+
+    /// The same from one end of the first station, for whatever `look` finds
+    /// beside the rails. It waits at the end of the track for new rails for a
+    /// while, so a long track that grows is not followed from its beginning
+    /// each time.
+    pub fn follow(&mut self, world: &World, start: usize, steps: usize, look: impl Fn(Cell) -> u32) -> Option<u32> {
         let home = world.lines.home()?;
         let there = self.at.take().filter(|at| self.waits < 24 && shape(world, at.0).is_some());
         let (mut c, mut out, mut n) = match there {
             Some(at) => at,
             None => {
                 self.waits = 0;
-                self.far = 0;
-                (home, ends(shape(world, home)?).iter().position(|e| e.0 == 1)?, 0)
+                self.found = 0;
+                (home, ends(shape(world, home)?).iter().position(|e| e.0 == start)?, 0)
             }
         };
         for _ in 0..steps {
             let next = shape(world, c).and_then(|shape| beyond(world, c, ends(shape)[out]));
             n += 1;
             if n % 16 == 0 || next.is_none() {
-                self.far = self.far.max(world.lines.at_platform(c).unwrap_or(0));
+                self.found |= look(c);
             }
             match next {
                 Some((next, into)) if next != home && n < 40_000 => (c, out) = (next, 1 - into),
                 None => {
                     self.at = Some((c, out, n));
                     self.waits += 1;
-                    return Some(self.far);
+                    return Some(self.found);
                 }
-                _ => return Some(self.far),
+                _ => return Some(self.found),
             }
         }
         self.at = Some((c, out, n));

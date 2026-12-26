@@ -141,7 +141,7 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 |---|---|---:|---:|
 | Die alte Karte | Fünf Orte aus Truhenkarten finden, Türme und Tempel | 2.0 h | 4.0 h |
 | Vermessung | Beide Trassen ablaufen, Pfähle setzen | 1.4 h | 1.0 h |
-| Entscheidung 5 | Durch den Berg oder an der Küste entlang: eigene Strecke, 6 km | 15.6 h | 3.0 h |
+| Entscheidung 5 | Durch den Berg oder am Wasser entlang: eigene Strecke, 6 km | 15.6 h | 3.0 h |
 | Zwei Bahnhöfe im Norden | Bahnhof, Lager, Lokschuppen | 3.0 h | 1.0 h |
 | Das Werk im Nebel | Die Ruine der Gesellschaft: Schutzanzug, Zähler, Tagebücher | 0.7 h | 3.0 h |
 | Entscheidung 6 | Die Wahrheit über die Gleise: allen sagen, nur dem Rat, niemandem | 1.9 h | 1.5 h |
@@ -149,6 +149,15 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 Ziel der Nordbahn ist ein Dorf an der nächsten Bahnlinie, rund 6 km nördlich von Eikdal
 (`Lines::north`). Neue Kampagnen suchen ein Land, in dem es höchstens 1,5 km seitlich liegt.
 Ältere Welten behalten ihr Land, dort kann der Weg länger sein.
+
+Beide Trassen berechnet `land/route.rs` aus dem Gelände. Im Mittel über 60 Welten ist die gerade
+6,0 km lang, davon 1,2 km durch hohes Land; die am Wasser 6,5 km, davon 0,4 km hohes Land und
+0,8 km Wasser. An jeder der fünf Markierungen muss ein Pfahl stehen, und das Gleis muss an allen
+fünf der gewählten Trasse vorbei bis an den Bahnsteig im Norden führen. Es beginnt am westlichen
+Ende des Bahnsteigs in Eikdal, eine Weiche braucht es nicht.
+
+Fertig: die alte Karte, Vermessung, Entscheidung 5 und die Prüfung der Strecke. Offen: die
+Bahnhöfe, das Werk im Nebel und Entscheidung 6.
 
 ### Kapitel 6: Der glühende Stein (22 h)
 

@@ -47,6 +47,8 @@ impl From<Who> for Taker {
     }
 }
 
+/// Marks on each way to the north.
+pub const MARKS: usize = 5;
 /// How far trust goes, up and down.
 pub const TRUST: i8 = 10;
 
@@ -76,6 +78,13 @@ pub struct Facts<'a> {
     pub lit: u16,
     /// Who cut the line has been caught.
     pub caught: bool,
+    /// Old places of the charts somebody has been to.
+    pub places: u16,
+    /// Marks of the two ways to the north with a stake close to the player,
+    /// a bit for each.
+    pub staked: [u16; 2],
+    /// Marks the rails to the north have passed, and the station there.
+    pub line: u16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -220,6 +229,11 @@ impl Story {
         Ok((id, n))
     }
 
+    /// Marks of a way that got their stake, a bit for each.
+    pub fn surveyed(&self, way: u8) -> u16 {
+        self.open().find_map(|t| t.needs.iter().position(|n| *n == Need::Survey(way)).map(|i| self.handed(t.number, i))).unwrap_or(0)
+    }
+
     /// How far a need is: what there is and what it takes.
     pub fn progress(&self, task: &Task, need: usize, f: &Facts) -> (u32, u32) {
         match task.needs[need] {
@@ -241,6 +255,9 @@ impl Story {
                 };
                 (there.min(n) as u32, n as u32)
             }
+            Need::Places(n) => (f.places.min(n) as u32, n as u32),
+            Need::Survey(_) => (self.handed(task.number, need).count_ones(), MARKS as u32),
+            Need::Line(_) => (f.line.count_ones(), MARKS as u32 + 1),
             Need::Decide(c) => (self.way(c).is_some() as u32, 1),
         }
     }
@@ -254,6 +271,14 @@ impl Story {
             .map(|(t, i, _)| (t, i as u8))
             .collect();
         seen.into_iter().for_each(|(t, i)| self.note(t, i, 1));
+        // Every stake counts for itself, and stays counted.
+        let stakes: Vec<(u8, u8, u16)> = self
+            .open()
+            .flat_map(|t| t.needs.iter().enumerate().map(move |(i, n)| (t.number, i, n)))
+            .filter_map(|(t, i, n)| if let Need::Survey(way) = n { Some((t, i as u8, f.staked[*way as usize] & !self.handed(t, i))) } else { None })
+            .filter(|s| s.2 != 0)
+            .collect();
+        stakes.into_iter().for_each(|(t, i, new)| self.note(t, i, new));
         let over: Vec<&'static Task> = self.open().filter(|t| (0..t.needs.len()).all(|i| { let (has, all) = self.progress(t, i, f); has >= all })).collect();
         for t in &over {
             self.done |= 1 << t.number;

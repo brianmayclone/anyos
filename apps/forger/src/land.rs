@@ -10,6 +10,10 @@ mod crypt;
 pub mod hoard;
 #[path = "land/places.rs"]
 mod places;
+#[path = "land/atlas.rs"]
+pub mod atlas;
+#[path = "land/route.rs"]
+pub mod route;
 #[path = "land/river.rs"]
 pub mod river;
 
@@ -18,7 +22,7 @@ use crate::math::sin_cos;
 use crate::noise::{fbm2d, noise2d, noise3d};
 use crate::world::{Chunk, SEA_LEVEL};
 use line::Bed;
-pub use line::{stop, Lines, HOP};
+pub use line::{stop, Lines, Stop, HOP};
 pub use places::{houses, near, Kind, Site};
 
 /// Number of the way land is made. Kept with a world, so that it stays the
