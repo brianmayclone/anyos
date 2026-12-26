@@ -33,12 +33,14 @@ pub fn store_dir() -> Option<String> {
 }
 
 /// What the user has said about messages for Android apps, see `messages`.
+#[cfg(target_os = "none")]
 pub fn messages_file() -> String {
     format!("/System/var/lxe/rootfs/home/axe-{}/com.google.android.gms/axe-messages", anyos_std::process::getuid())
 }
 
 /// Whether Android apps may get messages through Google. None if no app has
 /// asked for them yet. The services that all Android apps share write this.
+#[cfg(target_os = "none")]
 pub fn messages() -> Option<bool> {
     Some(anyos_std::fs::read_to_vec(&messages_file()).ok()?.first() == Some(&b'1'))
 }
