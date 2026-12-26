@@ -227,7 +227,7 @@ fn fitted(name: &str, room: i32) -> (u16, alloc::string::String) {
         return (size, text);
     }
     // "OR gate" is still clear without its second half.
-    if let Some((first, _)) = name.split_once('-') {
+    if let Some((first, _)) = name.split_once('-').filter(|(first, _)| wide(first, 10) <= room) {
         return (10, first.into());
     }
     while text.pop().is_some() {

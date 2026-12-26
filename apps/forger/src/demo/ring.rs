@@ -29,7 +29,7 @@ pub fn ring(s: &mut GameState) -> Demo {
     if let Some(u) = s.sim.rings.units.get_mut(&heart) {
         u.ring.cold = 19.0;
     }
-    s.sim.science.research.known = u32::MAX;
+    s.sim.science.research.known = crate::research::ALL;
     for (id, n) in [(HEART, 1), (VESSEL, 16), (COIL, 8), (COOLER, 4), (HEATER, 4), (STILL, 1), (CONSOLE, 1), (DROPS, 8)] {
         (0..n).for_each(|_| {
             s.inventory.add_block(id);
