@@ -71,6 +71,12 @@ The variable `WXE_D3D9_PROVIDER` changes the choice for one launch:
 | `builtin` | the built-in device |
 | `application` | a `d3d9.dll` next to the program |
 
+With `WXE_D3D9_STATS=1` the provider writes a line every two seconds: the frame
+rate and where the time of a frame goes. `output` hands the picture over,
+`full` waits until the renderer takes more commands, `reply` waits for its
+answers and `refresh` for the screen. The rest is the program and the
+translation of its calls. `output` can contain `full` and `reply`.
+
 The provider draws on the calling thread, and a second thread reads finished
 frames back and hands them to the window. Vertex shaders before version 3
 that do not write a color get the Direct3D 9 defaults, white for diffuse and
