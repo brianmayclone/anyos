@@ -398,6 +398,15 @@ pub fn report_faults() {
         }
     }
 }
+/// An access of an ARM64 program through a marked address ends with a single step.
+pub fn catch_steps() {
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = fault as *const () as usize;
+        action.sa_flags = libc::SA_SIGINFO | libc::SA_NODEFER;
+        libc::sigaction(libc::SIGTRAP, &action, std::ptr::null_mut());
+    }
+}
 /// With MXE_DEBUG, SIGPWR asks a thread what it is doing.
 pub fn answer_looks() {
     unsafe {
@@ -408,6 +417,9 @@ pub fn answer_looks() {
     }
 }
 unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
+    if (*info).si_code > 0 && crate::arm64::active() && crate::arm64::tags::handled(linux, &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs) {
+        return;
+    }
     let registers = &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs;
     let mut ip = registers[libc::REG_RIP as usize] as u64;
     let address = (*info).si_addr() as usize;
