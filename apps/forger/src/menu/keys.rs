@@ -6,6 +6,7 @@ use super::view::View;
 use super::{page_of, Action};
 use crate::keys::COLUMNS;
 use crate::paint::*;
+use crate::touch::say;
 
 const LINE: i32 = 27;
 const HEAD: i32 = 30;
@@ -16,7 +17,24 @@ fn tall() -> i32 {
     COLUMNS.iter().map(column).max().unwrap_or(0)
 }
 
+/// With fingers there are no keys: the steps of the introduction say it all.
+fn fingers(v: &mut View) -> Option<Action> {
+    let (x, mut y, w, foot) = page_of(v, t(say("Keys and mouse")), 540, 460);
+    for lesson in &crate::lessons::LESSONS[..7] {
+        v.p.text(x, y, 13, ACCENT, t(lesson.name));
+        for line in wrap(t(say(lesson.hint)), 13, w - 110) {
+            v.p.text(x + 110, y, 13, 0xFFE0E4E8, &line);
+            y += 18;
+        }
+        y += 8;
+    }
+    buttons(v, x, foot)
+}
+
 pub(super) fn draw(v: &mut View) -> Option<Action> {
+    if crate::touch::on() {
+        return fingers(v);
+    }
     let (x, top, w, foot) = page_of(v, t("Keys and mouse"), 800, 74 + tall() + 60);
     let half = w / 2;
     for (i, groups) in COLUMNS.iter().enumerate() {
@@ -41,6 +59,10 @@ pub(super) fn draw(v: &mut View) -> Option<Action> {
             y += GAP;
         }
     }
+    buttons(v, x, foot)
+}
+
+fn buttons(v: &mut View, x: i32, foot: i32) -> Option<Action> {
     let mut out = None;
     if v.button(x, foot, 120, t("Back"), true) {
         out = Some(Action::Back);

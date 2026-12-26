@@ -86,7 +86,7 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
     if changed {
         out = Some(Action::Settings(c));
     }
-    if v.button(x + 132, foot, 180, t("Keys and mouse"), false) {
+    if v.button(x + 132, foot, 180, t(crate::touch::say("Keys and mouse")), false) {
         out = Some(Action::Go(AppMode::Keys));
     }
     if v.button(x, foot, 120, t("Back"), false) {

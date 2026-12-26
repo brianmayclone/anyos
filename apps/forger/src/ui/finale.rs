@@ -63,5 +63,5 @@ pub fn draw(p: &Painter, w: i32, h: i32, f: &Finale) {
             }
         }
     }
-    p.text_right(w - 20, h - BAND / 2 - 8, 12, 0xFF8A9096, t("Esc closes this."));
+    p.text_right(w - 20, h - BAND / 2 - 8, 12, 0xFF8A9096, t(crate::touch::say("Esc closes this.")));
 }

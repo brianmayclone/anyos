@@ -63,7 +63,7 @@ mod story;
 mod surface;
 mod survival;
 mod textures;
-#[cfg(target_family = "wasm")]
+#[cfg_attr(not(target_family = "wasm"), path = "touch/none.rs")]
 mod touch;
 mod ui;
 mod update;

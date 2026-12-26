@@ -245,6 +245,7 @@ pub fn draw(s: &GameState) -> Option<i32> {
         at += 26;
         for (i, (name, means)) in ways.iter().enumerate() {
             let tall = 28 + means.len() as i32 * 16;
+            crate::touch::row(i, [x + 16, at, w - 32, tall]);
             p.fill(x + 16, at, w - 32, tall, 8, 0x24FFFFFF);
             p.fill(x + 24, at + 6, 20, 18, 5, 0x40FFFFFF);
             p.text_middle(x + 34, at + 7, 13, 0xFFFFFFFF, &format!("{}", i + 1));
@@ -262,6 +263,6 @@ pub fn draw(s: &GameState) -> Option<i32> {
     } else {
         "Esc closes this."
     };
-    p.text(x + 20, at + 6, 12, QUIET, t(foot));
+    p.text(x + 20, at + 6, 12, QUIET, t(crate::touch::say(foot)));
     Some(y)
 }

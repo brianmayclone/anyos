@@ -2,7 +2,7 @@
 //! buttons and sends the usual keys. Here it learns what it has to offer, and
 //! which part of the picture was touched.
 
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 use crate::state::{AppMode, GameState, STATE};
 use crate::{campaign, game, life, session, ui};
@@ -19,17 +19,63 @@ pub extern "C" fn forger_touch(on: u32) {
     ON.store(on != 0, Relaxed);
 }
 
-/// How the steps of `lessons.rs` go with fingers, in the same order.
-pub const HINTS: [&str; crate::lessons::LESSONS.len()] = [
-    "Swipe over the picture to look around.",
-    "Push the stick on the left. Push it far to run.",
-    "Tap the arrow to jump over a step. In water it brings you up.",
-    "Aim at the ground or a trunk and rest your finger until the block comes loose.",
-    "The bar below shows what you carry. Tap something else to hold it.",
-    "Hold a block and tap the picture to put it down at the cross. This also opens doors and speaks to people.",
-    "Tap the bag to open your supplies. There you also make tools and everything else.",
-    "The pause has a list of all that you can do.",
+/// What hints about keys say to fingers.
+const WORDS: [(&str, &str); 15] = [
+    ("Click into the picture, then move the mouse.", "Swipe over the picture to look around."),
+    ("Walk a few steps with these keys.", "Push the stick on the left. Push it far to run."),
+    ("Jump over a step. In water the same key brings you up.", "Tap the arrow to jump over a step. In water it brings you up."),
+    ("Aim at the ground or a trunk and hold the button until the block comes loose.", "Aim at the ground or a trunk and rest your finger until the block comes loose."),
+    ("The bar below shows what you carry. Choose something else to hold.", "The bar below shows what you carry. Tap something else to hold it."),
+    ("Hold a block and aim at the ground to put it down. The same button opens doors and speaks to people.", "Hold a block and tap the picture to put it down at the cross. This also opens doors and speaks to people."),
+    ("Open your supplies. There you also make tools and everything else.", "Tap the bag to open your supplies. There you also make tools and everything else."),
+    ("Look at the list of all keys. You also find it in the pause.", "The pause has a list of all that you can do."),
+    ("Enter: skip the introduction", "Tap here: skip the introduction"),
+    ("Keys and mouse", "Playing with fingers"),
+    ("Esc closes this.", "The cross closes this."),
+    ("Choose with the number keys. It cannot be taken back.", "Tap your choice. It cannot be taken back."),
+    ("Right-click once more to hand over what you carry.", "Tap here once more to hand over what you carry."),
+    ("1–9   Choose a slot     Click   Put material on slot {}", "Tap something to put it on slot {}. Swipe for more."),
+    ("E   Close", ""),
 ];
+
+pub fn say(text: &'static str) -> &'static str {
+    let found = WORDS.iter().find(|(keys, _)| on() && *keys == text);
+    found.map_or(text, |(_, fingers)| fingers)
+}
+
+/// Rows of a list to choose from, where they were drawn last: x, y, width and
+/// height.
+static ROWS: [[AtomicI32; 4]; 9] = [const { [const { AtomicI32::new(0) }; 4] }; 9];
+
+pub fn row(number: usize, place: [i32; 4]) {
+    if let Some(row) = ROWS.get(number) {
+        row.iter().zip(place).for_each(|(old, new)| old.store(new, Relaxed));
+    }
+}
+
+fn row_at(x: i32, y: i32) -> Option<u32> {
+    let inside = |row: &[AtomicI32; 4]| {
+        let [left, top, wide, high] = [0, 1, 2, 3].map(|i| row[i].load(Relaxed));
+        (left..left + wide).contains(&x) && (top..top + high).contains(&y)
+    };
+    ROWS.iter().position(inside).map(|i| i as u32)
+}
+
+/// The first row in view of supplies that are longer than the picture.
+static FIRST: AtomicI32 = AtomicI32::new(0);
+
+/// `rows` in all, `room` of them at once.
+pub fn first(rows: i32, room: i32) -> i32 {
+    let at = FIRST.load(Relaxed).clamp(0, (rows - room).max(0));
+    FIRST.store(at, Relaxed);
+    at
+}
+
+/// A finger moved the supplies by so many rows.
+#[no_mangle]
+pub extern "C" fn forger_scroll(rows: i32) {
+    FIRST.fetch_add(rows, Relaxed);
+}
 
 // What `forger_situation` tells, the same as in web/touch.js.
 const WORLD: u32 = 1;
@@ -43,9 +89,12 @@ const MAY_FLY: u32 = 1 << 6;
 const DIARY: u32 = 1 << 7;
 const ONLINE: u32 = 1 << 8;
 const CAPTURED: u32 = 1 << 9;
-/// From here on the number of answers to choose from.
-const ANSWERS: u32 = 12;
+/// Somebody speaks. Another touch hands over what they wait for.
+const TALKS: u32 = 1 << 10;
+/// A machine or a bench is open, which needs a large picture.
+const MACHINE: u32 = 1 << 11;
 
+/// How many rows of a list there are to choose from.
 fn answers(s: &GameState) -> u32 {
     if let Some(choice) = campaign::asks(s) {
         return crate::story::choices::CHOICES[choice as usize].ways.len() as u32;
@@ -69,7 +118,8 @@ fn situation(s: &GameState) -> u32 {
         | flag(s.campaign.is_some(), DIARY)
         | flag(s.session.online(), ONLINE)
         | flag(s.mouse_captured, CAPTURED)
-        | answers(s) << ANSWERS
+        | flag(talks, TALKS)
+        | flag(s.lab.is_some(), MACHINE)
 }
 
 /// Asked after every picture.
@@ -85,10 +135,14 @@ pub extern "C" fn forger_situation() -> u32 {
 pub extern "C" fn forger_tap(x: i32, y: i32) -> u32 {
     // SAFETY: as above.
     let Some(s) = (unsafe { (*core::ptr::addr_of_mut!(STATE)).as_mut() }) else { return 0 };
-    if s.app_mode != AppMode::InGame || s.backpack {
+    if s.app_mode != AppMode::InGame || s.lab.is_some() {
         return 0;
     }
-    if s.lessons.next().is_some() && ui::lesson::inside(s.canvas_w, x, y) {
+    if !s.backpack && answers(s) > 0 {
+        // The keys with numbers do the same.
+        return row_at(x, y).filter(|i| *i < answers(s)).is_some_and(|i| crate::typed(s, 0, '1' as u32 + i)) as u32;
+    }
+    if !s.backpack && s.lessons.next().is_some() && ui::lesson::inside(s.canvas_w, x, y) {
         s.lessons.done = crate::lessons::ALL;
         s.settings.keep_lessons(s.lessons.done);
         return 1;

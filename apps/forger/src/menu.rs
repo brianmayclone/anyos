@@ -229,7 +229,7 @@ fn pause_page(m: &Menu, v: &mut View, s: &GameState) -> Option<Action> {
         (block::IRON_ORE, "Settings", Action::Go(AppMode::Settings)),
         (block::WOOD_LOG, "Main menu", Action::Leave),
     ] {
-        if v.entry(LEFT, y, 340, icon, t(title), "") {
+        if v.entry(LEFT, y, 340, icon, t(crate::touch::say(title)), "") {
             out = Some(action);
         }
         y += 58;
