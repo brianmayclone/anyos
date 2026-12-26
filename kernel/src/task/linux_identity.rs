@@ -12,6 +12,8 @@ const DENY_GROUPS: u32 = 4;
 /// UID/GID presented for unmapped namespace credentials, also exposed in
 /// procfs so applications can distinguish them from mapped identities.
 pub(crate) const OVERFLOW: u16 = 65534;
+/// Programs of root with `--user` run as this one, see bin/lxe/linux/user.c.
+pub(crate) const DESKTOP_USER: u16 = 1000;
 pub const CAP_CHOWN: u64 = 1;
 pub const CAP_DAC_OVERRIDE: u64 = 1 << 1;
 pub const CAP_FOWNER: u64 = 1 << 3;
@@ -291,6 +293,8 @@ pub struct LinuxIdentity {
     /// Sorted native GIDs, shared immutably across fork and exec. None
     /// keeps the launcher's groups. An explicit empty list drops them.
     pub groups: Option<Arc<[u16]>>,
+    /// The sign-in that started this program, see `desktop_session`.
+    desktop: u32,
 }
 
 impl LinuxIdentity {
@@ -318,7 +322,25 @@ impl LinuxIdentity {
             confined: None,
             dumpable: true,
             groups: None,
+            desktop: 0,
         }
+    }
+
+    /// Programs of root run as an ordinary user. This is the sign-in of root
+    /// that started them, or 0. It only decides whether the desktop may ask
+    /// its user a question for them and never grants anything by itself.
+    pub(crate) fn desktop_session(&self) -> u32 {
+        self.desktop
+    }
+
+    /// Only for the loader, before the program runs.
+    pub(crate) fn set_desktop_session(&mut self, session: u32) {
+        self.desktop = session;
+    }
+
+    /// For any identity that does not come from the start of the program.
+    pub(crate) fn leave_desktop(&mut self) {
+        self.desktop = 0;
     }
 
     pub fn init_fs(&mut self) {
@@ -413,6 +435,7 @@ impl LinuxIdentity {
             confined: self.confined.clone(),
             dumpable: self.dumpable,
             groups: self.groups.clone(),
+            desktop: 0,
         })
     }
 
@@ -549,6 +572,9 @@ impl LinuxIdentity {
     /// identity. A switch back to a saved root UID must respect intervening
     /// capset drops. Scoped IDs cannot change to a different mapping here.
     pub fn uid_transition(&mut self, old: [u16; 3], new: [u16; 3]) {
+        if new.iter().any(|&uid| uid != 0 && uid != DESKTOP_USER) {
+            self.leave_desktop();
+        }
         if self.scope.is_some() || old == new {
             return;
         }

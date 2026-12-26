@@ -951,6 +951,9 @@ fn load_and_run_with_args_x86_64(
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
+    if !android && !is_mac {
+        crate::syscall::handlers::capture::linux::started(tid, &load_path, args);
+    }
 
     let fmt = if abi.is_i386() { "elf32" } else { "elf64" };
     crate::serial_verbose_println!(

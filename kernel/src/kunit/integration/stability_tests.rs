@@ -56,6 +56,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "vfs_linux_environment",
             run: crate::fs::vfs::maintain_test::test,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "questions_for_linux_programs_of_root",
+            run: crate::syscall::handlers::capture::linux::test,
+        },
         TestCase {
             name: "interrupts_enabled",
             run: test_interrupts_enabled,

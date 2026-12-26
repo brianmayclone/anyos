@@ -595,14 +595,7 @@ pub fn set_process_identity(tid: u32, uid: u16, gid: u16) {
     // Update all threads sharing the same PD (same process)
     for thread in sched.threads.iter_mut() {
         if thread.page_directory == pd {
-            thread.uid = uid;
-            thread.gid = gid;
-            thread.linux_real_uid = uid;
-            thread.linux_saved_uid = uid;
-            thread.linux_fs_uid = uid;
-            thread.linux_real_gid = gid;
-            thread.linux_saved_gid = gid;
-            thread.linux_fs_gid = gid;
+            thread.set_identity(uid, gid);
         }
     }
 }
@@ -702,6 +695,22 @@ pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIden
     let sched = guard.as_ref().expect("LXE syscall outside scheduler");
     let idx = sched.current_idx(get_cpu_id()).expect("LXE syscall outside process");
     sched.threads[idx].linux_identity.clone()
+}
+
+/// See `LinuxIdentity::desktop_session`.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_desktop_session(tid: u32, session: u32) {
+    let mut guard = SCHEDULER.lock();
+    if let Some(thread) = guard.as_mut().and_then(|s| s.thread_by_tid_mut(tid)) {
+        thread.linux_identity.set_desktop_session(session);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn current_desktop_session() -> u32 {
+    let guard = SCHEDULER.lock();
+    let Some(s) = guard.as_ref() else { return 0 };
+    s.current_idx(get_cpu_id()).map_or(0, |i| s.threads[i].linux_identity.desktop_session())
 }
 
 type NetworkRef = alloc::sync::Arc<crate::net::namespace::NetworkNamespace>;

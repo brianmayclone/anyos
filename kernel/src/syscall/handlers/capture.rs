@@ -14,6 +14,9 @@ use crate::drivers::usb::xhci::camera;
 #[path = "capture/synthetic.rs"]
 mod camera;
 
+#[path = "capture/linux.rs"]
+pub(crate) mod linux;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Identity {
     tid: u32,
@@ -133,10 +136,11 @@ pub(crate) fn control(cmd: u32, arg: u64, value: u32) -> u32 {
     run(cmd, arg, value).unwrap_or(u32::MAX)
 }
 
-/// The session of the caller, if someone is there to answer its questions
+/// The session of the caller, if someone is there to answer its questions. Also
+/// for the Linux programs of root, so they may ask for a USB device as well.
 pub(crate) fn watched() -> Option<u32> {
     let session = sys_desktop_session(0);
-    if session == 0 || session as u16 != scheduler::current_thread_uid() {
+    if !linux::may_ask(session) {
         return None;
     }
     let state = lock();
@@ -145,7 +149,9 @@ pub(crate) fn watched() -> Option<u32> {
 
 fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
     let session = sys_desktop_session(0);
-    if session == 0 || session as u16 != scheduler::current_thread_uid() {
+    let own = session != 0 && session as u16 == scheduler::current_thread_uid();
+    // Microphone and camera also for the Linux programs of root.
+    if !own && !(matches!(cmd, 11..=13 | 18..=22) && linux::may_ask(session)) {
         return None;
     }
     // Which camera a request would offer. Nothing is opened or asked for.

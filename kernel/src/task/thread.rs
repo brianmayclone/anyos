@@ -526,6 +526,7 @@ impl Thread {
     /// User and group for native checks and for all credentials of Linux.
     pub(crate) fn set_identity(&mut self, uid: u16, gid: u16) {
         (self.uid, self.gid) = (uid, gid);
+        self.linux_identity.leave_desktop();
         (self.linux_real_uid, self.linux_saved_uid, self.linux_fs_uid) = (uid, uid, uid);
         (self.linux_real_gid, self.linux_saved_gid, self.linux_fs_gid) = (gid, gid, gid);
     }
