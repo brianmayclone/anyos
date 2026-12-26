@@ -180,6 +180,7 @@ fn main() {
 
     let tree = ui::TreeView::new(SIDEBAR_W - 16, WIN_H);
     tree.set_dock(ui::DOCK_FILL);
+    tree.set_color(tc.sidebar_bg);
     tree.set_size(SIDEBAR_W - 16, WIN_H - TOOLBAR_H - DETAIL_H - STATUS_H - 40);
     tree.set_indent_width(14);
     tree.set_row_height(22);

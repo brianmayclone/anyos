@@ -108,6 +108,7 @@ fn populate_grid(s: &AppState) {
 
     let mut rows: Vec<Vec<&str>> = Vec::new();
     let mut preview_strs: Vec<String> = Vec::new();
+    let times: Vec<String> = s.entries.iter().map(|e| i18n::stored_time(&e.time)).collect();
 
     for entry in &s.entries {
         let preview = make_preview(&entry.message);
@@ -118,7 +119,7 @@ fn populate_grid(s: &AppState) {
         let mut row = Vec::new();
         row.push(s.entries[i].title.as_str());
         row.push(preview_strs[i].as_str());
-        row.push(s.entries[i].time.as_str());
+        row.push(times[i].as_str());
         rows.push(row);
     }
     s.grid.set_data(&rows);
@@ -172,7 +173,7 @@ fn show_detail() {
     }
 
     let entry = &s.entries[row];
-    let detail = anyos_std::format!("{}\n\n{}\n\n{}", entry.title, entry.message, entry.time);
+    let detail = anyos_std::format!("{}\n\n{}\n\n{}", entry.title, entry.message, i18n::stored_time(&entry.time));
     s.detail_label.set_text(&detail);
     s.detail_panel.set_visible(true);
     s.detail_visible = true;

@@ -73,7 +73,7 @@ pub(crate) fn open(start: Page) {
     let colors = crate::tc();
     let win = anyui::Window::new(t("Settings"), -1, -1, 820, 560);
     win.set_color(colors.window_bg);
-    win.set_min_size(780, 520);
+    win.set_min_size(780, 420);
 
     style::side_surface(&win, SIDE, 560);
 

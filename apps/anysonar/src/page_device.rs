@@ -189,8 +189,8 @@ fn build(d: &Device, w: i32) -> Vec<Row> {
     if d.sent > 0 {
         kv(&mut r, "PACKET LOSS", &tr!("{} % ({} of {} answers)", d.loss_pct(), d.recv, d.sent), if d.loss_pct() > 5 { ui::ORANGE } else { ui::TEXT });
     }
-    kv(&mut r, "FIRST SEEN", &d.first_date, ui::TEXT_DIM);
-    kv(&mut r, "LAST SEEN", &d.last_date, ui::TEXT_DIM);
+    kv(&mut r, "FIRST SEEN", &anyos_std::i18n::stored_time(&d.first_date), ui::TEXT_DIM);
+    kv(&mut r, "LAST SEEN", &anyos_std::i18n::stored_time(&d.last_date), ui::TEXT_DIM);
     if d.hist.len() > 1 {
         r.push(Row::Spark(d.hist.clone(), ui::latency_color(d.rtt_us)));
     } else if !d.is_self {

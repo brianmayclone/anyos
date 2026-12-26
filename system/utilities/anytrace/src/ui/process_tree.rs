@@ -17,6 +17,7 @@ impl ProcessTreeView {
     pub fn new(_parent: &impl Widget) -> Self {
         let tree = ui::TreeView::new(300, 800);
         tree.set_dock(ui::DOCK_FILL);
+        tree.set_color(ui::theme::colors().sidebar_bg);
         Self {
             tree,
             tids: alloc::vec::Vec::new(),

@@ -676,7 +676,7 @@ impl View {
                 }
                 c.fill_rect(x0, y0, cell_w as u32, 1, k.faint);
                 c.fill_rect(x0, y0, 1, cell_h as u32, k.faint);
-                let label = if dn == 1 && day != today { format!("{} {}", dn, month_short(m)) } else { format!("{}", dn) };
+                let label = if dn == 1 && day != today { format!("{} {}", day_number(dn), month_short(m)) } else { format!("{}", dn) };
                 if day == today {
                     c.fill_circle(x0 + cell_w / 2, y0 + 13, 11, k.accent);
                     text_centered(c, x0 + cell_w / 2, y0 + 6, 0xFFFFFFFF, 1, 12, &label);

@@ -187,8 +187,8 @@ fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
         ("OPERATING SYSTEM (ASSUMED)", os_text, os_color),
         ("HOST NAME", host, ui::TEXT),
         ("MAC ADDRESS", mac, ui::TEXT),
-        ("FIRST SEEN", d.first_date.clone(), ui::TEXT_DIM),
-        ("LAST SEEN", d.last_date.clone(), ui::TEXT_DIM),
+        ("FIRST SEEN", anyos_std::i18n::stored_time(&d.first_date), ui::TEXT_DIM),
+        ("LAST SEEN", anyos_std::i18n::stored_time(&d.last_date), ui::TEXT_DIM),
     ];
     let row_h = 40;
     let rows = ((content.bottom() - gy - 90) / row_h).clamp(1, 5) as usize;

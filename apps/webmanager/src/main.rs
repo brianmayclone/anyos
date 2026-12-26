@@ -527,6 +527,7 @@ fn main() {
 
     let tree = ui::TreeView::new(200, 500);
     tree.set_dock(ui::DOCK_FILL);
+    tree.set_color(tc.sidebar_bg);
     tree.set_indent_width(16);
     tree.set_row_height(24);
     sidebar.add(&tree);

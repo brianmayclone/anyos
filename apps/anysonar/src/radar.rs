@@ -488,7 +488,7 @@ impl Radar {
             lines.push((tr!("Ports: {}{}", list.join(", "), more), ui::TEAL, 11, FONT_REG));
         }
         if !d.last_date.is_empty() {
-            lines.push((tr!("Last seen {}", d.last_date), ui::TEXT_FAINT, 11, FONT_REG));
+            lines.push((tr!("Last seen {}", anyos_std::i18n::stored_time(&d.last_date)), ui::TEXT_FAINT, 11, FONT_REG));
         }
         let hint = if selected == Some(d.ip) { "Double-click: port scan" } else { "Click: mark · Double-click: port scan" };
         lines.push((anyos_std::String::from(hint), ui::TEXT_FAINT, 11, FONT_REG));

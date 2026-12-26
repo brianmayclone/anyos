@@ -1252,9 +1252,9 @@ fn main() {
 
     let (sw, sh) = anyui::screen_size();
     let w = 1280u32.min(sw.saturating_sub(40)).max(900);
-    let h = 820u32.min(sh.saturating_sub(80)).max(600);
+    let h = 820u32.min(sh.saturating_sub(80)).max(440);
     let win = anyui::Window::new("anySonar", -1, -1, w, h);
-    win.set_min_size(900, 600);
+    win.set_min_size(900, 440);
     win.set_color(0xFF02_0814);
 
     let canvas = anyui::Canvas::new(w, h);
