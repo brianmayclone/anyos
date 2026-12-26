@@ -660,6 +660,13 @@ pub(crate) fn test_image(ctx: &mut crate::kunit::TestContext) {
         ctx.expect_true(is_mapped_in_pd(b, page), "pages beyond the first batch are mapped");
         let used = physical::alloc_frame_with(physical::FrameAllocPolicy::Any);
         ctx.expect_true(used.is_some_and(|f| map_page_in_pd(c, page, f, PAGE_USER)), "page occupied");
+        // One page in the middle of three tables, asked from all sides.
+        let (at, far) = (page.as_u64(), 1024 * FRAME_SIZE as u64);
+        ctx.expect_true(any_mapped_in_pd(c, at, 1), "the page itself is found");
+        ctx.expect_true(any_mapped_in_pd(c, at - far, 2048), "it is found in a range over several tables");
+        ctx.expect_true(!any_mapped_in_pd(c, at - far, 1024), "the pages before it are free");
+        ctx.expect_true(!any_mapped_in_pd(c, at + FRAME_SIZE as u64, 1 << 20), "and those after it");
+        ctx.expect_true(!any_mapped_in_pd(c, at, 0), "an empty range is free");
         ctx.expect_true(!load(c, 3), "an occupied page is never replaced");
     } else {
         ctx.expect_true(false, "page tables allocated");

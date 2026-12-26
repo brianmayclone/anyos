@@ -1149,11 +1149,7 @@ fn map_pe_module_into_pd(
     use crate::memory::vma;
     let mut image_start = align_down(info.image_base, PAGE_SIZE);
     let mut size = align_up(info.image_base - image_start + info.size_of_image as u64, PAGE_SIZE);
-    let occupied = |start, size| {
-        (0..size / PAGE_SIZE).any(|i| {
-            virtual_mem::is_mapped_in_pd(pd_phys, VirtAddr::new(start + i * PAGE_SIZE))
-        })
-    };
+    let occupied = |start, size| virtual_mem::any_mapped_in_pd(pd_phys, start, size / PAGE_SIZE);
     // Two MSVC-built DLLs commonly have the same default ImageBase.
     // Check both committed pages and reserved, uncommitted ranges.
     if occupied(image_start, size) || reserve_image(pd_phys, image_start, size / PAGE_SIZE).is_err() {
@@ -2386,11 +2382,8 @@ fn protect_mapped_page_range(
     pages: u64,
     flags: u64,
 ) -> Result<(), &'static str> {
-    for idx in 0..pages {
-        let addr = start + idx * PAGE_SIZE;
-        if !virtual_mem::set_page_flags_in_pd(pd_phys, VirtAddr::new(addr), flags) {
-            return Err("wxe: failed to protect PE page");
-        }
+    if !virtual_mem::set_range_flags_in_pd(pd_phys, VirtAddr::new(start), pages, flags) {
+        return Err("wxe: failed to protect PE page");
     }
     Ok(())
 }

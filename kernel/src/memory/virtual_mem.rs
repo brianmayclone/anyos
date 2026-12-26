@@ -3167,6 +3167,32 @@ pub fn is_mapped_in_pd(pd_phys: PhysAddr, virt: VirtAddr) -> bool {
     }
 }
 
+/// Whether any of `count` pages is mapped in an address space that the caller
+/// keeps alive. Walks the physical map: no change of CR3, and a missing table
+/// answers for all of its pages at once.
+pub(crate) fn any_mapped_in_pd(pd: PhysAddr, start: u64, count: u64) -> bool {
+    let end = start.saturating_add(count.saturating_mul(FRAME_SIZE as u64));
+    let mut addr = start;
+    'pages: while addr < end {
+        let mut entry = pd.as_u64();
+        for shift in [39u32, 30, 21, 12] {
+            let index = (addr >> shift) as usize & (ENTRIES_PER_TABLE - 1);
+            // Without a view of the table the range does not count as free.
+            let Some(table) = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK)) else { return true };
+            // SAFETY: tables of a live address space, only read.
+            entry = unsafe { table.cast::<u64>().add(index).read_volatile() };
+            if entry & PAGE_PRESENT == 0 {
+                addr = ((addr >> shift) + 1) << shift;
+                continue 'pages;
+            }
+            if shift == 12 || shift != 39 && entry & PAGE_HUGE != 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Update the leaf PTE flags for a page in a foreign page directory.
 ///
 /// The physical frame is preserved. This is used by loaders that need to fill a

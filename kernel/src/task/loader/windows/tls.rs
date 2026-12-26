@@ -233,9 +233,7 @@ pub(super) fn plugin(
             SLOT_ARRAY + slot as u64 * 8,
             8,
         )
-        || (template..end)
-            .step_by(PAGE_SIZE as usize)
-            .any(|addr| virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(addr)))
+        || virtual_mem::any_mapped_in_pd(pd, template, (end - template) / PAGE_SIZE)
     {
         return Err("wxe: plugin TLS area unavailable");
     }

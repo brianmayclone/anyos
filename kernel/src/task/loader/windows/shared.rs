@@ -47,7 +47,7 @@ impl Shared {
     pub(super) fn map(&self, pd: PhysAddr) -> Result<u32, &'static str> {
         let start = self.info.image_base;
         let pages = self.pages as u64;
-        if (0..pages).any(|i| virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(start + i * PAGE_SIZE))) {
+        if virtual_mem::any_mapped_in_pd(pd, start, pages) {
             return Err("wxe: shared image address is occupied");
         }
         reserve_image(pd, start, pages)?;

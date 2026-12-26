@@ -112,9 +112,7 @@ pub(super) fn place(
     let span = size + 65536 - PAGE_SIZE;
     let region = vma::alloc_region64(pd, span).ok_or("wxe: no space for managed image")?;
     let base = align_up(region, 65536);
-    if (0..size / PAGE_SIZE)
-        .any(|i| virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(base + i * PAGE_SIZE)))
-    {
+    if virtual_mem::any_mapped_in_pd(pd, base, size / PAGE_SIZE) {
         vma::free_region64(pd, region, span);
         return Err("wxe: managed image overlaps committed memory");
     }
