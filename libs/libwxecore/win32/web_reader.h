@@ -55,7 +55,7 @@ static u32 reader_property(Reader *r, const Property *p, WebError *e) {
     }
     return bad_argument(e);
 }
-API WsCreateReader(const Property *props, u32 count, Reader **out, WebError *e) {
+API(WsCreateReader, 16) WsCreateReader(const Property *props, u32 count, Reader **out, WebError *e) {
     if (!out || (count && !props)) return bad_argument(e);
     *out = NULL;
     Reader *r = take(sizeof *r);
@@ -81,7 +81,7 @@ static void clear_input(Reader *r) {
     r->ready = r->root_seen = r->raw = 0;
     r->type = 0;
 }
-__declspec(dllexport) void WsFreeReader(Reader *r) {
+void WIN(WsFreeReader, 4) WsFreeReader(Reader *r) {
     if (!r) return;
     clear_input(r);
     give(r->stack);
@@ -152,7 +152,7 @@ static u32 load(Reader *r, WebError *e) {
     } while (got);
     return set_data(r, r->owned, n, r->charset, e);
 }
-API WsSetInput(Reader *r, const u32 *encoding, const u32 *input, const Property *props, u32 count, WebError *e) {
+API(WsSetInput, 24) WsSetInput(Reader *r, const u32 *encoding, const u32 *input, const Property *props, u32 count, WebError *e) {
     if (!r || !input || (count && !props)) return bad_argument(e);
     const struct { u32 type; void *data; u32 size; } *buffer = (const void *)input;
     const struct { u32 type; ReadProc read; void *state; } *stream = (const void *)input;
@@ -167,14 +167,14 @@ API WsSetInput(Reader *r, const u32 *encoding, const u32 *input, const Property 
     r->source_state = stream->state;
     return 0;
 }
-API WsSetInputToBuffer(Reader *r, XmlBuffer *b, const Property *props, u32 count, WebError *e) {
+API(WsSetInputToBuffer, 20) WsSetInputToBuffer(Reader *r, XmlBuffer *b, const Property *props, u32 count, WebError *e) {
     if (!r || !b || (count && !props)) return bad_argument(e);
     clear_input(r);
     for (u32 j = 0; j < count; ++j) TRY(reader_property(r, props + j, e));
     r->fragment = 1;
     return set_data(r, b->data, b->size, 1, e);
 }
-API WsFillReader(Reader *r, u32 size, const Async *async, WebError *e) { return r ? load(r, e) : bad_argument(e); }
+API(WsFillReader, 16) WsFillReader(Reader *r, u32 size, const Async *async, WebError *e) { return r ? load(r, e) : bad_argument(e); }
 
 // Decode [from, to) with references and normalized line ends.
 static u32 decode_text(Reader *r, u32 from, u32 to, int attribute, int raw, Name *out, WebError *e) {
@@ -407,8 +407,8 @@ static u32 next(Reader *r, WebError *e) {
         return start_element(r, e);
     }
 }
-API WsReadNode(Reader *r, WebError *e) { return r ? next(r, e) : bad_argument(e); }
-API WsGetReaderNode(Reader *r, const Node **out, WebError *e) {
+API(WsReadNode, 8) WsReadNode(Reader *r, WebError *e) { return r ? next(r, e) : bad_argument(e); }
+API(WsGetReaderNode, 12) WsGetReaderNode(Reader *r, const Node **out, WebError *e) {
     if (!r || !out) return bad_argument(e);
     TRY(load(r, e));
     int empty = r->node.element.empty;
@@ -426,7 +426,7 @@ API WsGetReaderNode(Reader *r, const Node **out, WebError *e) {
     *out = &r->node;
     return 0;
 }
-API WsGetReaderProperty(Reader *r, u32 id, void *out, u32 size, WebError *e) {
+API(WsGetReaderProperty, 20) WsGetReaderProperty(Reader *r, u32 id, void *out, u32 size, WebError *e) {
     if (!r || !out || size != 4) return bad_argument(e);
     u32 row = 1, column = 1;
     for (u32 j = 0; j < r->pos; ++j) {
@@ -450,23 +450,23 @@ static int element_is(Reader *r, const Name *local, const Name *ns) {
     Open *o = r->stack + r->depth - 1;
     return (!local || same(local, &o->local)) && (!ns || same(ns, &o->ns));
 }
-API WsReadToStartElement(Reader *r, const Name *local, const Name *ns, int *found, WebError *e) {
+API(WsReadToStartElement, 20) WsReadToStartElement(Reader *r, const Name *local, const Name *ns, int *found, WebError *e) {
     if (!r) return bad_argument(e);
     TRY(to_content(r, e));
     int match = element_is(r, local, ns);
     if (found) return *found = match, 0;
     return match ? 0 : FORMAT("The expected element is missing.");
 }
-API WsReadStartElement(Reader *r, WebError *e) {
+API(WsReadStartElement, 8) WsReadStartElement(Reader *r, WebError *e) {
     if (!r) return bad_argument(e);
     return r->type == NODE_ELEMENT ? next(r, e) : fail(e, WS_OPERATION, "The reader is not on an element.");
 }
-API WsReadEndElement(Reader *r, WebError *e) {
+API(WsReadEndElement, 8) WsReadEndElement(Reader *r, WebError *e) {
     if (!r) return bad_argument(e);
     TRY(to_content(r, e));
     return r->type == NODE_END ? next(r, e) : FORMAT("The end of the element was expected.");
 }
-API WsSkipNode(Reader *r, WebError *e) {
+API(WsSkipNode, 8) WsSkipNode(Reader *r, WebError *e) {
     if (!r) return bad_argument(e);
     TRY(load(r, e));
     if (r->type != NODE_ELEMENT) return next(r, e);
@@ -475,7 +475,7 @@ API WsSkipNode(Reader *r, WebError *e) {
     while (r->type != NODE_END || r->depth != depth);
     return next(r, e);
 }
-API WsFindAttribute(Reader *r, const Name *local, const Name *ns, int required, u32 *index, WebError *e) {
+API(WsFindAttribute, 24) WsFindAttribute(Reader *r, const Name *local, const Name *ns, int required, u32 *index, WebError *e) {
     if (!r || !local || !ns || !index) return bad_argument(e);
     if (r->type != NODE_ELEMENT) return fail(e, WS_OPERATION, "The reader is not on an element.");
     for (u32 j = 0; j < r->count; ++j)
@@ -483,13 +483,13 @@ API WsFindAttribute(Reader *r, const Name *local, const Name *ns, int required, 
     *index = ~0u;
     return required ? FORMAT("A required attribute is missing.") : WS_FALSE;
 }
-API WsReadStartAttribute(Reader *r, u32 index, WebError *e) {
+API(WsReadStartAttribute, 12) WsReadStartAttribute(Reader *r, u32 index, WebError *e) {
     if (!r || r->type != NODE_ELEMENT || r->attribute || index >= r->count) return bad_argument(e);
     r->attribute = index + 1;
     r->text_pos = r->carried = 0;
     return 0;
 }
-API WsReadEndAttribute(Reader *r, WebError *e) {
+API(WsReadEndAttribute, 8) WsReadEndAttribute(Reader *r, WebError *e) {
     if (!r) return bad_argument(e);
     if (!r->attribute) return fail(e, WS_OPERATION, "No attribute is being read.");
     r->attribute = r->text_pos = r->carried = 0;
@@ -513,7 +513,7 @@ static u32 next_text(Reader *r, const u8 **p, u32 *n, WebError *e) {
         r->carried = carried;
     }
 }
-API WsReadChars(Reader *r, u16 *out, u32 cap, u32 *done, WebError *e) {
+API(WsReadChars, 20) WsReadChars(Reader *r, u16 *out, u32 cap, u32 *done, WebError *e) {
     if (!r || !done || (cap && !out)) return bad_argument(e);
     *done = 0;
     const u8 *p;
@@ -529,7 +529,7 @@ API WsReadChars(Reader *r, u16 *out, u32 cap, u32 *done, WebError *e) {
     }
     return 0;
 }
-API WsReadCharsUtf8(Reader *r, u8 *out, u32 cap, u32 *done, WebError *e) {
+API(WsReadCharsUtf8, 20) WsReadCharsUtf8(Reader *r, u8 *out, u32 cap, u32 *done, WebError *e) {
     if (!r || !done || (cap && !out)) return bad_argument(e);
     *done = 0;
     const u8 *p;
@@ -550,7 +550,7 @@ static int digit64(u8 c) {
     return c - 'A' < 26u ? c - 'A' : c - 'a' < 26u ? c - 'a' + 26 : c - '0' < 10u ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
 }
 // Base64 in groups of four. Bytes that do not fit wait in `carry`.
-API WsReadBytes(Reader *r, void *buffer, u32 cap, u32 *done, WebError *e) {
+API(WsReadBytes, 20) WsReadBytes(Reader *r, void *buffer, u32 cap, u32 *done, WebError *e) {
     if (!r || !done || (cap && !buffer)) return bad_argument(e);
     u8 *out = buffer;
     *done = 0;

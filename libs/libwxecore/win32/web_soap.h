@@ -108,7 +108,7 @@ static void clear_message(Message *m) {
     m->fault = 0;
     m->state = MESSAGE_EMPTY;
 }
-__declspec(dllexport) void WsFreeMessage(Message *m) {
+void WIN(WsFreeMessage, 4) WsFreeMessage(Message *m) {
     if (!m) return;
     if (m->heap) clear_message(m);
     WsFreeReader(m->reader);
@@ -116,7 +116,7 @@ __declspec(dllexport) void WsFreeMessage(Message *m) {
     WsFreeHeap(m->heap);
     give(m);
 }
-API WsCreateMessage(u32 envelope, u32 addressing, const Property *props, u32 count, Message **out, WebError *e) {
+API(WsCreateMessage, 24) WsCreateMessage(u32 envelope, u32 addressing, const Property *props, u32 count, Message **out, WebError *e) {
     if (!out || envelope - 1 > 2 || addressing - 1 > 2 || (count && !props)) return bad_argument(e);
     if (envelope == SOAP_NONE && addressing != ADDRESSING_TRANSPORT) return bad_argument(e);
     *out = NULL;
@@ -134,14 +134,14 @@ API WsCreateMessage(u32 envelope, u32 addressing, const Property *props, u32 cou
     *out = m;
     return 0;
 }
-API WsCreateMessageForChannel(Channel *c, const Property *props, u32 count, Message **out, WebError *e) {
+API(WsCreateMessageForChannel, 20) WsCreateMessageForChannel(Channel *c, const Property *props, u32 count, Message **out, WebError *e) {
     if (!c) return bad_argument(e);
     TRY(WsCreateMessage(c->values[5], c->values[6], props, count, out, e));
     (*out)->raw = c->values[4] == ENCODE_RAW;
     return 0;
 }
-API WsResetMessage(Message *m, WebError *e) { return m ? clear_message(m), 0 : bad_argument(e); }
-API WsInitializeMessage(Message *m, u32 kind, Message *source, WebError *e) {
+API(WsResetMessage, 8) WsResetMessage(Message *m, WebError *e) { return m ? clear_message(m), 0 : bad_argument(e); }
+API(WsInitializeMessage, 16) WsInitializeMessage(Message *m, u32 kind, Message *source, WebError *e) {
     if (!m || kind > 4) return bad_argument(e);
     if (m->state != MESSAGE_EMPTY) return fail(e, WS_OPERATION, "The message is in use.");
     if (kind != 0 && kind != 2) return fail(e, WS_UNSUPPORTED, "Only blank and request messages are supported.");
@@ -163,13 +163,13 @@ static u32 writable(Message *m, WebError *e) {
     if (!m) return bad_argument(e);
     return m->state == MESSAGE_INITIALIZED ? 0 : fail(e, WS_OPERATION, "The headers of the message cannot change now.");
 }
-API WsSetHeader(Message *m, u32 header, u32 type, u32 option, const void *value, u32 size, WebError *e) {
+API(WsSetHeader, 28) WsSetHeader(Message *m, u32 header, u32 type, u32 option, const void *value, u32 size, WebError *e) {
     TRY(writable(m, e));
     Name *to = header == 1 ? &m->action : header == 2 ? &m->to : header == 3 ? &m->id : NULL;
     if (!to) return header - 1 < 7 ? fail(e, WS_UNSUPPORTED, "The header is not supported.") : bad_argument(e);
     return header_text(m->heap, type, option, value, size, to, e);
 }
-API WsAddCustomHeader(Message *m, const Element *d, u32 option, const void *value, u32 size, u32 attributes, WebError *e) {
+API(WsAddCustomHeader, 28) WsAddCustomHeader(Message *m, const Element *d, u32 option, const void *value, u32 size, u32 attributes, WebError *e) {
     Writer *w;
     TRY(writable(m, e));
     if (!d || m->envelope == SOAP_NONE) return bad_argument(e);
@@ -212,7 +212,7 @@ static u32 add_header(WebHeap *h, Header **list, const Name *name, const Name *v
     *list = item;
     return 0;
 }
-API WsAddMappedHeader(Message *m, const Name *name, u32 type, u32 option, const void *value, u32 size, WebError *e) {
+API(WsAddMappedHeader, 28) WsAddMappedHeader(Message *m, const Name *name, u32 type, u32 option, const void *value, u32 size, WebError *e) {
     Name text;
     TRY(writable(m, e));
     if (!name || !name->length) return bad_argument(e);
@@ -224,7 +224,7 @@ API WsAddMappedHeader(Message *m, const Name *name, u32 type, u32 option, const 
         if (text.bytes[j] < ' ' && text.bytes[j] != '\t') return bad_argument(e);
     return add_header(m->heap, &m->sent, name, &text, e);
 }
-API WsGetMappedHeader(Message *m, const Name *name, u32 repeating, u32 index, u32 type, u32 option, WebHeap *h, void *out, u32 size, WebError *e) {
+API(WsGetMappedHeader, 40) WsGetMappedHeader(Message *m, const Name *name, u32 repeating, u32 index, u32 type, u32 option, WebHeap *h, void *out, u32 size, WebError *e) {
     if (!m || !name || !out || repeating - 1 > 1 || option - 1 > 4) return bad_argument(e);
     if (m->state != MESSAGE_READING && m->state != MESSAGE_DONE) return fail(e, WS_OPERATION, "The message was not received.");
     int pointer = option >= READ_POINTER && option <= READ_NILLABLE_POINTER;
@@ -244,7 +244,7 @@ API WsGetMappedHeader(Message *m, const Name *name, u32 repeating, u32 index, u3
     }
     return option == READ_OPTIONAL ? 0 : VALUE("A required header is missing.");
 }
-API WsGetMessageProperty(Message *m, u32 id, void *out, u32 size, WebError *e) {
+API(WsGetMessageProperty, 20) WsGetMessageProperty(Message *m, u32 id, void *out, u32 size, WebError *e) {
     if (!m || !out) return bad_argument(e);
     void *pointer = id == 1 ? (void *)m->heap : id == 4 ? (void *)m->headers : id == 6 ? (void *)m->reader : id == 7 ? (void *)m->writer : NULL;
     if (id == 1 || id == 4 || id == 6 || id == 7) {
@@ -419,14 +419,14 @@ static u32 receive_fault(Message *m, WebError *e) {
     if (f->count) add_message(e, f->reasons->text.chars, f->reasons->text.length);
     return fail(e, WS_FAULT, "The endpoint returned a fault.");
 }
-API WsGetFaultErrorProperty(WebError *e, u32 id, void *out, u32 size) {
+API(WsGetFaultErrorProperty, 16) WsGetFaultErrorProperty(WebError *e, u32 id, void *out, u32 size) {
     if (!e || !out || id > 2 || size != (id == 1 ? sizeof(Name) : sizeof(void *))) return WS_ARG;
     if (id == 0) *(Fault **)out = e->fault;
     else if (id == 1) *(Name *)out = e->action;
     else *(XmlBuffer **)out = e->header;
     return 0;
 }
-API WsGetFaultErrorDetail(WebError *e, const MessageDescription *d, u32 option, WebHeap *h, void *out, u32 size) {
+API(WsGetFaultErrorDetail, 24) WsGetFaultErrorDetail(WebError *e, const MessageDescription *d, u32 option, WebHeap *h, void *out, u32 size) {
     if (!e || !d || !out || option - 1 > 4) return WS_ARG;
     int optional = option == READ_OPTIONAL && size == sizeof(void *);
     const Element *x = d->element;
@@ -469,7 +469,7 @@ static u32 channel_property(Channel *c, const Property *p, WebError *e) {
     c->values[p->id] = v;
     return 0;
 }
-__declspec(dllexport) void WsFreeChannel(Channel *c) {
+void WIN(WsFreeChannel, 4) WsFreeChannel(Channel *c) {
     if (!c) return;
     if (c->request) WinHttpCloseHandle(c->request);
     if (c->connection) WinHttpCloseHandle(c->connection);
@@ -508,17 +508,17 @@ static u32 create_channel(u32 type, u32 binding, const Property *props, u32 coun
     *out = c;
     return 0;
 }
-API WsCreateChannel(u32 type, u32 binding, const Property *props, u32 count, const Security *security, Channel **out, WebError *e) {
+API(WsCreateChannel, 28) WsCreateChannel(u32 type, u32 binding, const Property *props, u32 count, const Security *security, Channel **out, WebError *e) {
     return create_channel(type, binding, props, count, security, 0, out, e);
 }
-API WsGetChannelProperty(Channel *c, u32 id, void *out, u32 size, WebError *e) {
+API(WsGetChannelProperty, 20) WsGetChannelProperty(Channel *c, u32 id, void *out, u32 size, WebError *e) {
     if (!c || !out || id >= COUNT(c->values)) return bad_argument(e);
     if (id == 27) return size == sizeof(Wide) ? *(Wide *)out = c->url, 0 : bad_argument(e);
     if (size != 4) return bad_argument(e);
     *(u32 *)out = id == 8 ? c->state : c->values[id];
     return 0;
 }
-API WsSetChannelProperty(Channel *c, u32 id, const void *in, u32 size, WebError *e) {
+API(WsSetChannelProperty, 20) WsSetChannelProperty(Channel *c, u32 id, const void *in, u32 size, WebError *e) {
     Property p = {id, (void *)in, size};
     return c && in ? channel_property(c, &p, e) : bad_argument(e);
 }
@@ -580,22 +580,22 @@ static u32 open_channel(Channel *c, const Wide *url, WebError *e) {
     c->state = CHANNEL_OPEN;
     return 0;
 }
-API WsOpenChannel(Channel *c, const Endpoint *a, const Async *async, WebError *e) {
+API(WsOpenChannel, 16) WsOpenChannel(Channel *c, const Endpoint *a, const Async *async, WebError *e) {
     return c && a ? open_channel(c, &a->url, e) : bad_argument(e);
 }
-API WsCloseChannel(Channel *c, const Async *async, WebError *e) {
+API(WsCloseChannel, 12) WsCloseChannel(Channel *c, const Async *async, WebError *e) {
     if (!c) return bad_argument(e);
     if (c->state != CHANNEL_OPEN && c->state != CHANNEL_FAULTED) return fail(e, WS_OPERATION, "The channel is not open.");
     c->state = CHANNEL_CLOSED;
     return 0;
 }
-API WsAbortChannel(Channel *c, WebError *e) {
+API(WsAbortChannel, 8) WsAbortChannel(Channel *c, WebError *e) {
     if (!c) return bad_argument(e);
     c->aborted = 1;
     if (c->state == CHANNEL_OPEN) c->state = CHANNEL_FAULTED;
     return 0;
 }
-API WsResetChannel(Channel *c, WebError *e) {
+API(WsResetChannel, 8) WsResetChannel(Channel *c, WebError *e) {
     if (!c) return bad_argument(e);
     if (c->state != CREATED && c->state != CHANNEL_CLOSED) return fail(e, WS_OPERATION, "The channel is not closed.");
     Handle *const handles[] = {&c->request, &c->connection, &c->session};
@@ -700,20 +700,20 @@ static u32 usable_channel(Channel *c, WebError *e) {
     if (c->aborted) return fail(e, ABORTED, "The channel was aborted.");
     return c->state == CHANNEL_OPEN ? 0 : fail(e, WS_OPERATION, "The channel is not open.");
 }
-API WsWriteMessageStart(Channel *c, Message *m, const Async *async, WebError *e) {
+API(WsWriteMessageStart, 16) WsWriteMessageStart(Channel *c, Message *m, const Async *async, WebError *e) {
     if (!c || !m) return bad_argument(e);
     TRY(usable_channel(c, e));
     if (m->state != MESSAGE_INITIALIZED || c->request) return fail(e, WS_OPERATION, "The message cannot be written now.");
     if (!m->to.length) TRY(narrow(m->heap, c->url.chars, c->url.length, &m->to, e));
     return start_envelope(m, e);
 }
-API WsWriteMessageEnd(Channel *c, Message *m, const Async *async, WebError *e) {
+API(WsWriteMessageEnd, 16) WsWriteMessageEnd(Channel *c, Message *m, const Async *async, WebError *e) {
     if (!c || !m) return bad_argument(e);
     TRY(usable_channel(c, e));
     if (m->state != MESSAGE_WRITING) return fail(e, WS_OPERATION, "The message is not being written.");
     return send_message(c, m, &c->request, e);
 }
-API WsReadMessageStart(Channel *c, Message *m, const Async *async, WebError *e) {
+API(WsReadMessageStart, 16) WsReadMessageStart(Channel *c, Message *m, const Async *async, WebError *e) {
     if (!c || !m) return bad_argument(e);
     TRY(usable_channel(c, e));
     if (!c->request || m->state != MESSAGE_EMPTY) return fail(e, WS_OPERATION, "There is no answer to read.");
@@ -722,13 +722,13 @@ API WsReadMessageStart(Channel *c, Message *m, const Async *async, WebError *e) 
     c->request = 0;
     return hr;
 }
-API WsReadMessageEnd(Channel *c, Message *m, const Async *async, WebError *e) {
+API(WsReadMessageEnd, 16) WsReadMessageEnd(Channel *c, Message *m, const Async *async, WebError *e) {
     if (!c || !m) return bad_argument(e);
     if (m->state != MESSAGE_READING) return fail(e, WS_OPERATION, "The message is not being read.");
     m->state = MESSAGE_DONE;
     return 0;
 }
-API WsAbandonMessage(Channel *c, Message *m, WebError *e) {
+API(WsAbandonMessage, 12) WsAbandonMessage(Channel *c, Message *m, WebError *e) {
     if (!c || !m) return bad_argument(e);
     if (m->state != MESSAGE_READING && m->state != MESSAGE_WRITING) return fail(e, WS_OPERATION, "The message is not in use.");
     m->state = MESSAGE_DONE;
@@ -756,12 +756,12 @@ static u32 create_proxy(u32 type, u32 binding, const Security *security, int tls
     *out = p;
     return 0;
 }
-API WsCreateServiceProxy(u32 type, u32 binding, const Security *security, const Property *proxy, u32 proxy_count, const Property *channel,
+API(WsCreateServiceProxy, 36) WsCreateServiceProxy(u32 type, u32 binding, const Security *security, const Property *proxy, u32 proxy_count, const Property *channel,
                          u32 channel_count, Proxy **out, WebError *e) {
     return create_proxy(type, binding, security, 0, proxy, proxy_count, channel, channel_count, out, e);
 }
 // A template brings the values of the program, its description the ones of the policy.
-API WsCreateServiceProxyFromTemplate(u32 type, const Property *proxy, u32 proxy_count, u32 template, const void *value, u32 value_size,
+API(WsCreateServiceProxyFromTemplate, 40) WsCreateServiceProxyFromTemplate(u32 type, const Property *proxy, u32 proxy_count, u32 template, const void *value, u32 value_size,
                                      const void *description, u32 description_size, Proxy **out, WebError *e) {
     typedef struct { Property *list; u32 count; } List;
     struct { List channel, security, tls; void *certificate; } mine = {{0}};
@@ -783,37 +783,37 @@ API WsCreateServiceProxyFromTemplate(u32 type, const Property *proxy, u32 proxy_
     Security security = {bindings, 1, 0, 0};
     return create_proxy(type, 0, template == 1 ? &security : NULL, 0, proxy, proxy_count, all, n, out, e);
 }
-API WsOpenServiceProxy(Proxy *p, const Endpoint *a, const Async *async, WebError *e) {
+API(WsOpenServiceProxy, 16) WsOpenServiceProxy(Proxy *p, const Endpoint *a, const Async *async, WebError *e) {
     if (!p || !a) return bad_argument(e);
     TRY(open_channel(p->channel, &a->url, e));
     p->state = PROXY_OPEN;
     return 0;
 }
-API WsCloseServiceProxy(Proxy *p, const Async *async, WebError *e) {
+API(WsCloseServiceProxy, 12) WsCloseServiceProxy(Proxy *p, const Async *async, WebError *e) {
     if (!p) return bad_argument(e);
     if (p->state != PROXY_OPEN && p->state != PROXY_FAULTED) return fail(e, WS_OPERATION, "The service proxy is not open.");
     p->channel->state = CHANNEL_CLOSED;
     p->state = PROXY_CLOSED;
     return 0;
 }
-API WsAbortServiceProxy(Proxy *p, WebError *e) {
+API(WsAbortServiceProxy, 8) WsAbortServiceProxy(Proxy *p, WebError *e) {
     if (!p) return bad_argument(e);
     p->channel->aborted = 1;
     if (p->state == PROXY_OPEN) p->state = PROXY_FAULTED;
     return 0;
 }
-API WsResetServiceProxy(Proxy *p, WebError *e) {
+API(WsResetServiceProxy, 8) WsResetServiceProxy(Proxy *p, WebError *e) {
     if (!p) return bad_argument(e);
     TRY(WsResetChannel(p->channel, e));
     p->state = CREATED;
     return 0;
 }
-__declspec(dllexport) void WsFreeServiceProxy(Proxy *p) {
+void WIN(WsFreeServiceProxy, 4) WsFreeServiceProxy(Proxy *p) {
     if (!p) return;
     WsFreeChannel(p->channel);
     give(p);
 }
-API WsGetServiceProxyProperty(Proxy *p, u32 id, void *out, u32 size, WebError *e) {
+API(WsGetServiceProxyProperty, 20) WsGetServiceProxyProperty(Proxy *p, u32 id, void *out, u32 size, WebError *e) {
     if (!p || !out || size != 4 || (id != 0 && id != 3)) return bad_argument(e);
     *(u32 *)out = id ? p->state : p->timeout;
     return 0;
@@ -874,7 +874,7 @@ static u32 call(Proxy *p, const Operation *o, void *const *arguments, WebHeap *h
     }
     return 0;
 }
-API WsCall(Proxy *p, const Operation *o, void *const *arguments, WebHeap *h, const Property *props, u32 count, const Async *async, WebError *e) {
+API(WsCall, 32) WsCall(Proxy *p, const Operation *o, void *const *arguments, WebHeap *h, const Property *props, u32 count, const Async *async, WebError *e) {
     if (!p || !o || !o->input || (o->count && (!arguments || !o->parameters)) || (count && !props)) return bad_argument(e);
     const MessageCallback *before = NULL, *after = NULL;
     for (u32 j = 0; j < count; ++j) {
@@ -892,7 +892,7 @@ API WsCall(Proxy *p, const Operation *o, void *const *arguments, WebHeap *h, con
     return hr;
 }
 typedef u32 (*PullProc)(void *, void *, u32, u32 *, const Async *, WebError *);
-API WsPullBytes(Writer *w, PullProc pull, void *state, WebError *e) {
+API(WsPullBytes, 16) WsPullBytes(Writer *w, PullProc pull, void *state, WebError *e) {
     u8 piece[1024];
     u32 n;
     if (!w || !pull) return bad_argument(e);

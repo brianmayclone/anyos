@@ -4,6 +4,9 @@
 // not exist. Every operation completes before it returns, which the API
 // allows: a caller only waits for its callback after WS_S_ASYNC.
 #include "web_services.h"
+// Interface parameters that have no effect here keep their documented names.
+#pragma clang diagnostic ignored "-Wunused-parameter"
+#pragma clang diagnostic ignored "-Wmissing-field-initializers"
 
 static void *take(size_t n) { return HeapAlloc(GetProcessHeap(), 8, n ? n : 1); }
 static void give(void *p) {
@@ -36,7 +39,7 @@ struct WebError {
     Name action;
     XmlBuffer *header;
 };
-__declspec(dllexport) void WsFreeHeap(WebHeap *);
+void WIN(WsFreeHeap, 4) WsFreeHeap(WebHeap *);
 static void add_message(WebError *e, const u16 *s, u32 n) {
     u16 *text = take((size_t)n * 2 + 2);
     if (!text) return;
@@ -59,7 +62,7 @@ static u32 fail(WebError *e, u32 hr, const char *text) {
 static u32 no_memory(WebError *e) { return fail(e, WS_MEMORY, "Out of memory."); }
 static u32 bad_argument(WebError *e) { return fail(e, WS_ARG, "An argument is not valid."); }
 
-API WsResetError(WebError *e) {
+API(WsResetError, 4) WsResetError(WebError *e) {
     if (!e) return WS_ARG;
     for (u32 j = 0; j < e->count; ++j) give(e->strings[j].chars);
     e->count = e->original = 0;
@@ -70,7 +73,7 @@ API WsResetError(WebError *e) {
     e->heap = NULL;
     return 0;
 }
-API WsCreateError(const Property *props, u32 count, WebError **out) {
+API(WsCreateError, 12) WsCreateError(const Property *props, u32 count, WebError **out) {
     if (!out || (count && !props)) return WS_ARG;
     *out = NULL;
     u16 language = 0;
@@ -84,13 +87,13 @@ API WsCreateError(const Property *props, u32 count, WebError **out) {
     *out = e;
     return 0;
 }
-__declspec(dllexport) void WsFreeError(WebError *e) {
+void WIN(WsFreeError, 4) WsFreeError(WebError *e) {
     if (!e) return;
     WsResetError(e);
     give(e->strings);
     give(e);
 }
-API WsGetErrorProperty(WebError *e, u32 id, void *out, u32 size) {
+API(WsGetErrorProperty, 16) WsGetErrorProperty(WebError *e, u32 id, void *out, u32 size) {
     if (!e || !out || size != (id == 2 ? 2 : 4)) return WS_ARG;
     if (id == 0) *(u32 *)out = e->count;
     else if (id == 1) *(u32 *)out = e->original;
@@ -98,17 +101,17 @@ API WsGetErrorProperty(WebError *e, u32 id, void *out, u32 size) {
     else return WS_ARG;
     return 0;
 }
-API WsSetErrorProperty(WebError *e, u32 id, const void *in, u32 size) {
+API(WsSetErrorProperty, 16) WsSetErrorProperty(WebError *e, u32 id, const void *in, u32 size) {
     if (!e || !in || id != 1 || size != 4) return id == 0 || id == 2 ? WS_OPERATION : WS_ARG;
     e->original = *(const u32 *)in;
     return 0;
 }
-API WsGetErrorString(WebError *e, u32 index, Wide *out) {
+API(WsGetErrorString, 12) WsGetErrorString(WebError *e, u32 index, Wide *out) {
     if (!e || !out || index >= e->count) return WS_ARG;
     *out = e->strings[index];
     return 0;
 }
-API WsAddErrorString(WebError *e, const Wide *s) {
+API(WsAddErrorString, 8) WsAddErrorString(WebError *e, const Wide *s) {
     if (!e || !s || (s->length && !s->chars)) return WS_ARG;
     add_message(e, s->chars, s->length);
     return 0;
@@ -117,7 +120,7 @@ API WsAddErrorString(WebError *e, const Wide *s) {
 // A heap frees all of its blocks together.
 typedef struct Chunk { struct Chunk *next; size_t size, used; u64 data[]; } Chunk;
 struct WebHeap { Chunk *chunks; size_t max, trim, requested, actual; };
-API WsCreateHeap(size_t max, size_t trim, const Property *props, u32 count, WebHeap **out, WebError *e) {
+API(WsCreateHeap, 24) WsCreateHeap(size_t max, size_t trim, const Property *props, u32 count, WebHeap **out, WebError *e) {
     if (!out || (count && !props)) return bad_argument(e);
     *out = NULL;
     WebHeap *h = take(sizeof *h);
@@ -147,8 +150,8 @@ static u32 alloc(WebHeap *h, size_t size, void *out, WebError *e) {
     h->requested += size;
     return 0;
 }
-API WsAlloc(WebHeap *h, size_t size, void **out, WebError *e) { return out ? alloc(h, size, out, e) : bad_argument(e); }
-API WsResetHeap(WebHeap *h, WebError *e) {
+API(WsAlloc, 16) WsAlloc(WebHeap *h, size_t size, void **out, WebError *e) { return out ? alloc(h, size, out, e) : bad_argument(e); }
+API(WsResetHeap, 8) WsResetHeap(WebHeap *h, WebError *e) {
     if (!h) return bad_argument(e);
     for (Chunk *c = h->chunks, *next; c; c = next) {
         next = c->next;
@@ -158,12 +161,12 @@ API WsResetHeap(WebHeap *h, WebError *e) {
     h->requested = h->actual = 0;
     return 0;
 }
-__declspec(dllexport) void WsFreeHeap(WebHeap *h) {
+void WIN(WsFreeHeap, 4) WsFreeHeap(WebHeap *h) {
     if (!h) return;
     WsResetHeap(h, NULL);
     give(h);
 }
-API WsGetHeapProperty(WebHeap *h, u32 id, void *out, u32 size, WebError *e) {
+API(WsGetHeapProperty, 20) WsGetHeapProperty(WebHeap *h, u32 id, void *out, u32 size, WebError *e) {
     if (!h || !out || id > 3 || size != sizeof(size_t)) return bad_argument(e);
     const size_t v[] = {h->max, h->trim, h->requested, h->actual};
     *(size_t *)out = v[id];
@@ -185,7 +188,7 @@ static int is(const Name *a, const char *text) {
     return a->length == n && bytes_equal(a->bytes, (const u8 *)text, n);
 }
 #define NAME(text) ((Name){sizeof(text) - 1, (u8 *)(text), 0, 0})
-API WsXmlStringEquals(const Name *a, const Name *b, WebError *e) {
+API(WsXmlStringEquals, 12) WsXmlStringEquals(const Name *a, const Name *b, WebError *e) {
     return a && b ? !same(a, b) : bad_argument(e);
 }
 static u32 copy_name(WebHeap *h, const Name *from, Name *to, WebError *e) {
@@ -248,7 +251,7 @@ static u32 widen(WebHeap *h, const u8 *p, u32 n, Wide *out, WebError *e) {
 
 // Dates count 100 ns since 0001-01-01.
 #define FILETIME_BASE 504911232000000000ull
-API WsDateTimeToFileTime(const DateTime *in, u32 *out, WebError *e) {
+API(WsDateTimeToFileTime, 12) WsDateTimeToFileTime(const DateTime *in, u32 *out, WebError *e) {
     if (!in || !out) return bad_argument(e);
     if (in->ticks < FILETIME_BASE) return fail(e, WS_FORMAT, "The date is before 1601.");
     u64 t = in->ticks - FILETIME_BASE;
@@ -256,7 +259,7 @@ API WsDateTimeToFileTime(const DateTime *in, u32 *out, WebError *e) {
     out[1] = t >> 32;
     return 0;
 }
-API WsFileTimeToDateTime(const u32 *in, DateTime *out, WebError *e) {
+API(WsFileTimeToDateTime, 12) WsFileTimeToDateTime(const u32 *in, DateTime *out, WebError *e) {
     if (!in || !out) return bad_argument(e);
     u64 t = (u64)in[1] << 32 | in[0];
     if (t > 3155378975999999999ull - FILETIME_BASE) return fail(e, WS_FORMAT, "The date is after 9999.");
@@ -266,7 +269,7 @@ API WsFileTimeToDateTime(const u32 *in, DateTime *out, WebError *e) {
 
 // An XML buffer is a serialized fragment that declares its own prefixes.
 struct XmlBuffer { WebHeap *heap; u8 *data; u32 size; };
-API WsCreateXmlBuffer(WebHeap *h, const Property *props, u32 count, XmlBuffer **out, WebError *e) {
+API(WsCreateXmlBuffer, 20) WsCreateXmlBuffer(WebHeap *h, const Property *props, u32 count, XmlBuffer **out, WebError *e) {
     if (!h || !out || (count && !props)) return bad_argument(e);
     TRY(alloc(h, sizeof **out, out, e));
     **out = (XmlBuffer){h, NULL, 0};

@@ -946,7 +946,8 @@ It exited with 60 before the fix and the expected 43 afterwards.
 ## Sign-in services
 
 Word reads its service configuration and calls SOAP services before it shows
-the sign-in window. These parts are available for PE32+:
+the sign-in window. These parts are available for PE32+, `webservices.dll` also
+for PE32, because the 32-bit setup reads the service configuration, too:
 
 - `webservices.dll`: heaps, errors, the XML reader and writer, values by
   description, and SOAP 1.1 and 1.2 over HTTP with service proxies and faults.
@@ -963,6 +964,8 @@ the sign-in window. These parts are available for PE32+:
   MultiLanguage property. Double-byte pages are missing (#2214).
 
 `tests/compat/winhttp_server.py` is the peer for `windows_soap.c`.
+`tests/compat/build-pe-webservices.sh SOURCE.c OUT64 OUT32` builds this test and
+`windows_webservices.c` for both widths, exit code 0.
 
 ## Symbols and pictures of the start page
 

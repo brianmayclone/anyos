@@ -85,6 +85,8 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Forger, figures:** people, animals and helpers were drawn inside out and showed their far side. Now one sees the near one.
 - **Windows programs, files:** creating a file no longer fails now and then with "used by another program" while another program is only looking for that file.
 - **Windows programs, windows:** a large area inside a smaller window is now drawn completely when the program draws it in the background. Before, it stayed empty. A picture is also no longer dropped when the window answers late.
+- **Microsoft Office:** the setup no longer ends with an error right after the start when the computer is connected to the Internet. Windows functions were missing that it asks for, and signatures are now checked the way the setup asks for it.
+- **Microsoft Office:** the update program no longer ends with an error a few minutes after the start because a Windows function for network addresses was missing.
 
 ## 0.5.6640 (2026-12-27)
 

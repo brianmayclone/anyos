@@ -563,11 +563,11 @@ static u32 read_type(Reader *r, u32 mapping, u32 type, const void *d, u32 option
     if (to != out) *(void **)out = to;
     return 0;
 }
-API WsReadType(Reader *r, u32 mapping, u32 type, const void *d, u32 option, WebHeap *h, void *out, u32 size, WebError *e) {
+API(WsReadType, 36) WsReadType(Reader *r, u32 mapping, u32 type, const void *d, u32 option, WebHeap *h, void *out, u32 size, WebError *e) {
     if (!r) return bad_argument(e);
     return read_type(r, mapping, type, d, option, h, out, size, e);
 }
-API WsReadElement(Reader *r, const Element *d, u32 option, WebHeap *h, void *out, u32 size, WebError *e) {
+API(WsReadElement, 28) WsReadElement(Reader *r, const Element *d, u32 option, WebHeap *h, void *out, u32 size, WebError *e) {
     if (!r || !d) return bad_argument(e);
     int found;
     TRY(WsReadToStartElement(r, d->local, d->ns, &found, e));
@@ -840,11 +840,11 @@ static u32 write_type(Writer *w, u32 mapping, u32 type, const void *d, u32 optio
     }
     return write_scalar(w, type, d, p, e);
 }
-API WsWriteType(Writer *w, u32 mapping, u32 type, const void *d, u32 option, const void *p, u32 size, WebError *e) {
+API(WsWriteType, 32) WsWriteType(Writer *w, u32 mapping, u32 type, const void *d, u32 option, const void *p, u32 size, WebError *e) {
     if (!w) return bad_argument(e);
     return write_type(w, mapping, type, d, option, p, size, e);
 }
-API WsWriteElement(Writer *w, const Element *d, u32 option, const void *p, u32 size, WebError *e) {
+API(WsWriteElement, 24) WsWriteElement(Writer *w, const Element *d, u32 option, const void *p, u32 size, WebError *e) {
     if (!w || !d) return bad_argument(e);
     TRY(WsWriteStartElement(w, NULL, d->local, d->ns, e));
     TRY(write_type(w, MAP_ELEMENT, d->type, d->description, option, p, size, e));

@@ -9,9 +9,9 @@ typedef uint64_t u64;
 DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
 DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
 DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
-double wxe_strtod_c(const char *, char **);
-int _snprintf(char *, size_t, const char *, ...);
-#define API __declspec(dllexport) u32
+double __cdecl wxe_strtod_c(const char *, char **);
+int __cdecl _snprintf(char *, size_t, const char *, ...);
+#define API(name, bytes) u32 WIN(name, bytes)
 #define TRY(op) do { u32 status_ = (op); if (failed(status_)) return status_; } while (0)
 #define COUNT(a) (sizeof(a) / sizeof *(a))
 

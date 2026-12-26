@@ -87,7 +87,7 @@ static u32 writer_property(Writer *w, const Property *p, WebError *e) {
     }
     return bad_argument(e);
 }
-API WsCreateWriter(const Property *props, u32 count, Writer **out, WebError *e) {
+API(WsCreateWriter, 16) WsCreateWriter(const Property *props, u32 count, Writer **out, WebError *e) {
     if (!out || (count && !props)) return bad_argument(e);
     *out = NULL;
     Writer *w = take(sizeof *w);
@@ -111,7 +111,7 @@ static void clear_output(Writer *w) {
     w->target = NULL;
     w->sink = NULL;
 }
-__declspec(dllexport) void WsFreeWriter(Writer *w) {
+void WIN(WsFreeWriter, 4) WsFreeWriter(Writer *w) {
     if (!w) return;
     WsFreeHeap(w->names);
     give(w->out);
@@ -119,7 +119,7 @@ __declspec(dllexport) void WsFreeWriter(Writer *w) {
     give(w->bindings);
     give(w);
 }
-API WsSetOutput(Writer *w, const u32 *encoding, const u32 *output, const Property *props, u32 count, WebError *e) {
+API(WsSetOutput, 24) WsSetOutput(Writer *w, const u32 *encoding, const u32 *output, const Property *props, u32 count, WebError *e) {
     if (!w || !output || (count && !props)) return bad_argument(e);
     const struct { u32 type; WriteProc write; void *state; } *stream = (const void *)output;
     if (encoding && (*encoding != 1 || encoding[1] > 1)) return fail(e, WS_UNSUPPORTED, "Only UTF-8 text output is supported.");
@@ -134,7 +134,7 @@ API WsSetOutput(Writer *w, const u32 *encoding, const u32 *output, const Propert
     w->ready = 1;
     return w->declaration ? puts8(w, "<?xml version=\"1.0\" encoding=\"utf-8\"?>", e) : 0;
 }
-API WsSetOutputToBuffer(Writer *w, XmlBuffer *b, const Property *props, u32 count, WebError *e) {
+API(WsSetOutputToBuffer, 20) WsSetOutputToBuffer(Writer *w, XmlBuffer *b, const Property *props, u32 count, WebError *e) {
     if (!w || !b || (count && !props)) return bad_argument(e);
     clear_output(w);
     w->declaration = 0;
@@ -209,7 +209,7 @@ static u32 begin_content(Writer *w, WebError *e) {
     if (w->depth) w->stack[w->depth - 1].content = 1;
     return 0;
 }
-API WsWriteStartElement(Writer *w, const Name *prefix, const Name *local, const Name *ns, WebError *e) {
+API(WsWriteStartElement, 20) WsWriteStartElement(Writer *w, const Name *prefix, const Name *local, const Name *ns, WebError *e) {
     if (!w || !local || !local->length || !ns) return bad_argument(e);
     if (w->attribute || w->cdata) return fail(e, WS_OPERATION, "An element cannot start here.");
     if (w->depth >= w->max_depth) return fail(e, WS_QUOTA, "The document is nested too deeply.");
@@ -233,11 +233,11 @@ API WsWriteStartElement(Writer *w, const Name *prefix, const Name *local, const 
     w->open = 1;
     return 0;
 }
-API WsWriteEndStartElement(Writer *w, WebError *e) {
+API(WsWriteEndStartElement, 8) WsWriteEndStartElement(Writer *w, WebError *e) {
     if (!w) return bad_argument(e);
     return w->open ? begin_content(w, e) : fail(e, WS_OPERATION, "No start tag is open.");
 }
-API WsWriteEndElement(Writer *w, WebError *e) {
+API(WsWriteEndElement, 8) WsWriteEndElement(Writer *w, WebError *e) {
     if (!w) return bad_argument(e);
     if (!w->depth || w->attribute || w->cdata) return fail(e, WS_OPERATION, "No element can end here.");
     Pending *o = w->stack + w->depth - 1;
@@ -252,7 +252,7 @@ API WsWriteEndElement(Writer *w, WebError *e) {
     --w->depth;
     return deliver(w, e);
 }
-API WsWriteXmlnsAttribute(Writer *w, const Name *prefix, const Name *ns, int single, WebError *e) {
+API(WsWriteXmlnsAttribute, 20) WsWriteXmlnsAttribute(Writer *w, const Name *prefix, const Name *ns, int single, WebError *e) {
     if (!w || !ns) return bad_argument(e);
     if (!w->open || w->attribute) return fail(e, WS_OPERATION, "No start tag is open.");
     Name use = {0};
@@ -269,7 +269,7 @@ static u32 attribute_prefix(Writer *w, const Name *ns, Name *out, u8 text[2], We
     }
     return fail(e, WS_QUOTA, "There are too many prefixes.");
 }
-API WsWriteStartAttribute(Writer *w, const Name *prefix, const Name *local, const Name *ns, int single, WebError *e) {
+API(WsWriteStartAttribute, 24) WsWriteStartAttribute(Writer *w, const Name *prefix, const Name *local, const Name *ns, int single, WebError *e) {
     if (!w || !local || !local->length || !ns) return bad_argument(e);
     if (!w->open || w->attribute) return fail(e, WS_OPERATION, "No start tag is open.");
     Name use, now;
@@ -284,7 +284,7 @@ API WsWriteStartAttribute(Writer *w, const Name *prefix, const Name *local, cons
     w->attribute = 1;
     return 0;
 }
-API WsWriteEndAttribute(Writer *w, WebError *e) {
+API(WsWriteEndAttribute, 8) WsWriteEndAttribute(Writer *w, WebError *e) {
     if (!w) return bad_argument(e);
     if (!w->attribute) return fail(e, WS_OPERATION, "No attribute is being written.");
     TRY(put_group(w, e));
@@ -300,11 +300,11 @@ static u32 write_utf8(Writer *w, const u8 *p, u32 n, WebError *e) {
         if (p[j] == ']' && p[j + 1] == ']' && p[j + 2] == '>') return FORMAT("']]>' is not allowed in a CDATA section.");
     return put(w, p, n, e);
 }
-API WsWriteCharsUtf8(Writer *w, const u8 *p, u32 n, WebError *e) {
+API(WsWriteCharsUtf8, 16) WsWriteCharsUtf8(Writer *w, const u8 *p, u32 n, WebError *e) {
     if (!w || (n && !p)) return bad_argument(e);
     return write_utf8(w, p, n, e);
 }
-API WsWriteChars(Writer *w, const u16 *p, u32 n, WebError *e) {
+API(WsWriteChars, 16) WsWriteChars(Writer *w, const u16 *p, u32 n, WebError *e) {
     if (!w || (n && !p)) return bad_argument(e);
     u8 text[256];
     u32 used = 0, cp;
@@ -321,7 +321,7 @@ API WsWriteChars(Writer *w, const u16 *p, u32 n, WebError *e) {
     }
     return 0;
 }
-API WsWriteBytes(Writer *w, const void *bytes, u32 n, WebError *e) {
+API(WsWriteBytes, 16) WsWriteBytes(Writer *w, const void *bytes, u32 n, WebError *e) {
     if (!w || (n && !bytes)) return bad_argument(e);
     if (w->raw && w->ready) return put(w, bytes, n, e);
     if (w->cdata) return fail(e, WS_OPERATION, "Bytes are not allowed in a CDATA section.");
@@ -332,12 +332,12 @@ API WsWriteBytes(Writer *w, const void *bytes, u32 n, WebError *e) {
     }
     return 0;
 }
-API WsWriteText(Writer *w, const Utf8Text *t, WebError *e) {
+API(WsWriteText, 12) WsWriteText(Writer *w, const Utf8Text *t, WebError *e) {
     if (!w || !t) return bad_argument(e);
     if (t->type != 1) return fail(e, WS_UNSUPPORTED, "Only UTF-8 text nodes are supported.");
     return write_utf8(w, t->value.bytes, t->value.length, e);
 }
-API WsWriteStartCData(Writer *w, WebError *e) {
+API(WsWriteStartCData, 8) WsWriteStartCData(Writer *w, WebError *e) {
     if (!w) return bad_argument(e);
     if (!w->depth || w->attribute || w->cdata) return fail(e, WS_OPERATION, "A CDATA section cannot start here.");
     TRY(begin_content(w, e));
@@ -345,13 +345,13 @@ API WsWriteStartCData(Writer *w, WebError *e) {
     w->cdata = 1;
     return puts8(w, "<![CDATA[", e);
 }
-API WsWriteEndCData(Writer *w, WebError *e) {
+API(WsWriteEndCData, 8) WsWriteEndCData(Writer *w, WebError *e) {
     if (!w) return bad_argument(e);
     if (!w->cdata) return fail(e, WS_OPERATION, "No CDATA section is open.");
     w->cdata = 0;
     return puts8(w, "]]>", e);
 }
-API WsWriteNode(Writer *w, const Node *n, WebError *e) {
+API(WsWriteNode, 12) WsWriteNode(Writer *w, const Node *n, WebError *e) {
     if (!w || !n) return bad_argument(e);
     switch (n->type) {
     case NODE_ELEMENT:
@@ -380,7 +380,7 @@ API WsWriteNode(Writer *w, const Node *n, WebError *e) {
     }
     return bad_argument(e);
 }
-API WsFlushWriter(Writer *w, u32 minimum, const Async *async, WebError *e) {
+API(WsFlushWriter, 16) WsFlushWriter(Writer *w, u32 minimum, const Async *async, WebError *e) {
     if (!w) return bad_argument(e);
     if (!w->sink || w->size < minimum || !w->size) return 0;
     Bytes b = {w->size, w->out};
@@ -389,7 +389,7 @@ API WsFlushWriter(Writer *w, u32 minimum, const Async *async, WebError *e) {
     w->size = 0;
     return 0;
 }
-API WsGetWriterProperty(Writer *w, u32 id, void *out, u32 size, WebError *e) {
+API(WsGetWriterProperty, 20) WsGetWriterProperty(Writer *w, u32 id, void *out, u32 size, WebError *e) {
     if (!w || !out) return bad_argument(e);
     if (id == 9 || id == 7) {
         if (size != sizeof(Bytes)) return bad_argument(e);
@@ -438,7 +438,7 @@ static u32 copy_node(Writer *w, Reader *r, WebError *e) {
         if (last) return 0;
     }
 }
-API WsCopyNode(Writer *w, Reader *r, WebError *e) {
+API(WsCopyNode, 12) WsCopyNode(Writer *w, Reader *r, WebError *e) {
     if (!w || !r) return bad_argument(e);
     TRY(load(r, e));
     return copy_node(w, r, e);
@@ -460,12 +460,12 @@ static u32 read_buffer(Reader *r, WebHeap *h, int rest, XmlBuffer **out, WebErro
     if (!failed(hr)) *out = b;
     return hr;
 }
-API WsReadXmlBuffer(Reader *r, WebHeap *h, XmlBuffer **out, WebError *e) {
+API(WsReadXmlBuffer, 16) WsReadXmlBuffer(Reader *r, WebHeap *h, XmlBuffer **out, WebError *e) {
     if (!r || !h || !out) return bad_argument(e);
     TRY(load(r, e));
     return read_buffer(r, h, 0, out, e);
 }
-API WsWriteXmlBuffer(Writer *w, XmlBuffer *b, WebError *e) {
+API(WsWriteXmlBuffer, 12) WsWriteXmlBuffer(Writer *w, XmlBuffer *b, WebError *e) {
     u32 depth = 1024;
     const Property deep = {0, &depth, 4};
     Reader *r;
@@ -477,7 +477,7 @@ API WsWriteXmlBuffer(Writer *w, XmlBuffer *b, WebError *e) {
     WsFreeReader(r);
     return hr;
 }
-API WsWriteXmlBufferToBytes(Writer *w, XmlBuffer *b, const u32 *encoding, const Property *props, u32 count, WebHeap *h,
+API(WsWriteXmlBufferToBytes, 36) WsWriteXmlBufferToBytes(Writer *w, XmlBuffer *b, const u32 *encoding, const Property *props, u32 count, WebHeap *h,
                             void **out, u32 *size, WebError *e) {
     if (!w || !b || !h || !out || !size) return bad_argument(e);
     const u32 memory = 1;

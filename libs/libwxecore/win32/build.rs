@@ -180,6 +180,8 @@ pub fn build() {
         "threadpool",
         "calendar",
         "strtod",
+        "divide32",
+        "web_services",
         "math",
         "random",
         "menu",
@@ -305,6 +307,7 @@ pub fn build() {
         "http",
         "stream",
         "adapter",
+        "address_pairs",
         "tcp_table",
         "netlist",
         "autocomplete",
@@ -364,7 +367,9 @@ pub fn build() {
                     "-c",
                 ])
                 // COM methods and client callbacks are __stdcall throughout.
-                .args(matches!(unit, "dwrite32" | "wic" | "wic_encode").then_some("-mrtd"))
+                .args(matches!(unit, "dwrite32" | "wic" | "wic_encode" | "web_services").then_some("-mrtd"))
+                // Clang 18 does not take SSE2 for granted on this target.
+                .args((unit == "memory_blocks").then_some("-msse2"))
                 .arg("-I")
                 .arg(&dir)
                 .arg(format!("-I{bear}/inc"))
@@ -484,6 +489,8 @@ pub fn build() {
                 "threadpool32.obj",
                 "calendar32.obj",
                 "strtod32.obj",
+                "divide3232.obj",
+                "web_services32.obj",
                 "math32.obj",
                 "random32.obj",
                 "menu32.obj",
@@ -719,6 +726,7 @@ pub fn build() {
                 "stream32.obj",
                 "/export:SHCreateMemStream=_SHCreateMemStream@8",
                 "adapter32.obj",
+                "address_pairs32.obj",
                 "tcp_table32.obj",
                 "netlist32.obj",
                 "autocomplete32.obj",

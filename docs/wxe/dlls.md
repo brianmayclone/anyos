@@ -664,6 +664,12 @@ traffic counters. `tests/compat/build-pe-netlist.sh OUT32 OUT64` builds the
 test, exit code 0. It needs a guest with a gateway and a name server; QEMU user
 networking with `restrict=on` hands out neither.
 
+`CreateSortedAddressPairs` gives the local address for each destination, in the
+order of RFC 6724. WXE has IPv4 only: IPv6 destinations are left out, unless
+they are IPv4-mapped. Windows does not document what it does with destinations
+that it cannot reach. `tests/compat/build-pe-address-pairs.sh OUT32 OUT64`
+builds the test, exit code 0.
+
 ## Suspending threads and processes
 
 `SuspendThread`, `ResumeThread`, `NtSuspendProcess` and `NtResumeProcess` (PE32+)
