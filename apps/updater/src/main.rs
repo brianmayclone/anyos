@@ -332,6 +332,10 @@ fn parse_index() -> Option<Vec<RemotePkg>> {
     let arr = val["packages"].as_array()?;
     let mut pkgs = Vec::new();
     for p in arr {
+        // Both name files on this computer.
+        if ![&p["name"], &p["filename"]].into_iter().all(|v| v.as_str().is_some_and(libinstall::plain_name)) {
+            continue;
+        }
         let ver_str = p["version"].as_str().unwrap_or("0.0.0");
         pkgs.push(RemotePkg {
             name: String::from(p["name"].as_str().unwrap_or("")),

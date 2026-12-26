@@ -129,6 +129,10 @@ pub fn load_index() -> Vec<PackageInfo> {
         if name.is_empty() {
             continue;
         }
+        // The name of the download stays in the folder for downloads.
+        if pkg["filename"].as_str().is_some_and(|f| f.contains(['/', '\\'])) {
+            continue;
+        }
         let version: String = pkg["version"].as_str().unwrap_or("0.0.0").into();
         let description: String = pkg["description"].as_str().unwrap_or("").into();
         let category: String = pkg["category"].as_str().unwrap_or("misc").into();

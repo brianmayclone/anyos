@@ -1,11 +1,11 @@
 //! `apkg upgrade` — upgrade installed packages to latest versions.
 
 use crate::db::InstalledPackage;
-use crate::{archive, config, db, download, index, version::Version};
+use crate::{archive, config, db, index, version::Version};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::{crypto, fs, println};
+use anyos_std::{fs, println, process};
 
 /// Execute `apkg upgrade [name]`.
 /// If no name is given, upgrades all packages with newer versions available.
@@ -108,8 +108,8 @@ pub fn run(name: Option<&str>, yes: bool) {
         return;
     }
 
-    let arch = config::arch();
     let mut upgraded_count = 0u32;
+    let mut failed = false;
 
     for (pkg_name, _old_ver, _new_ver) in &upgrades {
         let pkg = match idx.find(pkg_name) {
@@ -140,41 +140,11 @@ pub fn run(name: Option<&str>, yes: bool) {
             }
         }
 
-        // Download
-        let cache_path = format!("{}/{}", config::CACHE_DIR, pkg.filename);
-        if !file_exists(&cache_path) {
-            let mut downloaded = false;
-            for mirror_url in &mirrors {
-                let url = config::package_url(mirror_url, arch, &pkg.filename);
-                if download::download_verbose(&url, &cache_path) {
-                    downloaded = true;
-                    break;
-                }
-            }
-            if !downloaded {
-                println!("apkg: failed to download {}", pkg.name);
-                continue;
-            }
-        }
-
-        // Verify MD5
-        if !pkg.md5.is_empty() {
-            if let Ok(data) = fs::read_to_vec(&cache_path) {
-                let hash = crypto::md5_hex(&data);
-                let hash_str = core::str::from_utf8(&hash).unwrap_or("");
-                if hash_str != pkg.md5 {
-                    println!("apkg: checksum mismatch for {}", pkg.name);
-                    fs::unlink(&cache_path);
-                    continue;
-                }
-            }
-        }
-
-        // Extract (overwrites existing files)
-        let result = match archive::extract_package(&cache_path) {
-            Some(r) => r,
-            None => {
-                println!("apkg: failed to extract {}", pkg.name);
+        let files = match archive::install(pkg, &mirrors) {
+            Ok(files) => files,
+            Err(why) => {
+                println!("apkg: {} was not upgraded: {}", pkg.name, why);
+                failed = true;
                 continue;
             }
         };
@@ -185,7 +155,7 @@ pub fn run(name: Option<&str>, yes: bool) {
         database.add(InstalledPackage {
             name: String::from(&pkg.name),
             version: String::from(&pkg.version_str),
-            files: result.installed_files,
+            files,
             depends,
             pkg_type: String::from(&pkg.pkg_type),
             auto,
@@ -198,12 +168,12 @@ pub fn run(name: Option<&str>, yes: bool) {
         }
     }
 
-    database.save();
+    if upgraded_count > 0 && !database.save() {
+        println!("apkg: the list of installed packages could not be saved");
+        failed = true;
+    }
     println!("{} package(s) upgraded.", upgraded_count);
-}
-
-/// Check if a file exists.
-fn file_exists(path: &str) -> bool {
-    let mut stat_buf = [0u32; 7];
-    fs::stat(path, &mut stat_buf) == 0
+    if failed {
+        process::exit(1);
+    }
 }

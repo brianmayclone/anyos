@@ -16,7 +16,7 @@ pub use model::{
     default_upgrade_list, ApplyStats, ExistingInstallation, PackageInstallResult, UpgradeList,
     UpgradeOperation,
 };
-pub use package::install_package_archive;
+pub use package::{install_package_archive, plain_name};
 pub use preflight::{
     preflight_upgrade, PreflightCheck, PreflightCode, PreflightIssue, PreflightReport,
 };

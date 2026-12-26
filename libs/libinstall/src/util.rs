@@ -136,17 +136,17 @@ pub fn copy_file(src: &str, dst: &str) -> Result<(), String> {
             return Err(format!("failed to read {}", src));
         }
 
-        if fs::write(dst_fd, &buf[..n as usize]) == u32::MAX {
+        if fs::write(dst_fd, &buf[..n as usize]) != n {
             fs::close(src_fd);
             fs::close(dst_fd);
             return Err(format!("failed to write {}", dst));
         }
     }
 
-    let _ = fs::fsync(dst_fd as i32);
+    let safe = fs::fsync(dst_fd as i32);
     fs::close(src_fd);
     fs::close(dst_fd);
-    Ok(())
+    if safe { Ok(()) } else { Err(format!("failed to write {}", dst)) }
 }
 
 pub fn append_line(path: &str, line: &str) -> Result<(), String> {

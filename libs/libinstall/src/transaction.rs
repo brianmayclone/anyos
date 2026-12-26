@@ -96,6 +96,9 @@ impl UpgradeTransaction {
     }
 
     pub fn begin(&mut self) -> Result<(), String> {
+        // Copies of an earlier change are not what this one replaces.
+        let _ = fs::remove_tree(&self.backup_root);
+        let _ = fs::remove_tree(&self.staging_root);
         ensure_dir(&self.state_root);
         ensure_dir(&self.backup_root);
         ensure_dir(&self.staging_root);

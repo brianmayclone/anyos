@@ -49,7 +49,7 @@ impl Index {
 
         let mut packages = Vec::with_capacity(packages_arr.len());
         for pkg in packages_arr {
-            let name = pkg["name"].as_str().unwrap_or("").into();
+            let name: String = pkg["name"].as_str().unwrap_or("").into();
             let version_str: String = pkg["version"].as_str().unwrap_or("0.0.0").into();
             let version = Version::parse(&version_str).unwrap_or(Version {
                 major: 0,
@@ -63,7 +63,11 @@ impl Index {
             let size = pkg["size"].as_u64().unwrap_or(0);
             let size_installed = pkg["size_installed"].as_u64().unwrap_or(0);
             let md5 = pkg["md5"].as_str().unwrap_or("").into();
-            let filename = pkg["filename"].as_str().unwrap_or("").into();
+            let filename: String = pkg["filename"].as_str().unwrap_or("").into();
+            // Both name files on this computer.
+            if !libinstall::plain_name(&name) || !libinstall::plain_name(&filename) {
+                continue;
+            }
             let min_os_version = pkg["min_os_version"].as_str().unwrap_or("0.0.0").into();
 
             let depends = parse_string_array(&pkg["depends"]);

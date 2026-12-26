@@ -292,6 +292,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libhttp_client",
+ "libinstall",
  "libzip_client",
 ]
 

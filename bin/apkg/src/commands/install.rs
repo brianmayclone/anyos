@@ -1,10 +1,10 @@
 //! `apkg install` — install one or more packages with dependency resolution.
 
 use crate::db::InstalledPackage;
-use crate::{archive, config, db, download, index, resolve};
+use crate::{archive, config, db, index, resolve};
 use alloc::format;
 use alloc::string::String;
-use anyos_std::{crypto, fs, println};
+use anyos_std::{fs, println, process};
 
 /// Execute `apkg install <names>`.
 pub fn run(names: &[&str], yes: bool) {
@@ -80,8 +80,8 @@ pub fn run(names: &[&str], yes: bool) {
         return;
     }
 
-    let arch = config::arch();
     let mut installed_count = 0u32;
+    let mut failed = false;
 
     for item in &plan {
         let pkg = match idx.find(&item.name) {
@@ -91,45 +91,12 @@ pub fn run(names: &[&str], yes: bool) {
 
         println!("Installing {}...", pkg.name);
 
-        // Download
-        let cache_path = format!("{}/{}", config::CACHE_DIR, pkg.filename);
-        if !file_exists(&cache_path) {
-            let mut downloaded = false;
-            for mirror_url in &mirrors {
-                let url = config::package_url(mirror_url, arch, &pkg.filename);
-                if download::download_verbose(&url, &cache_path) {
-                    downloaded = true;
-                    break;
-                }
-            }
-            if !downloaded {
-                println!("apkg: failed to download {}", pkg.name);
-                continue;
-            }
-        }
-
-        // Verify MD5 checksum
-        if !pkg.md5.is_empty() {
-            if let Ok(data) = fs::read_to_vec(&cache_path) {
-                let hash = crypto::md5_hex(&data);
-                let hash_str = core::str::from_utf8(&hash).unwrap_or("");
-                if hash_str != pkg.md5 {
-                    println!("apkg: checksum mismatch for {}", pkg.name);
-                    println!("  expected: {}", pkg.md5);
-                    println!("  got:      {}", hash_str);
-                    // Remove corrupted file
-                    fs::unlink(&cache_path);
-                    continue;
-                }
-            }
-        }
-
-        // Extract
-        let result = match archive::extract_package(&cache_path) {
-            Some(r) => r,
-            None => {
-                println!("apkg: failed to extract {}", pkg.name);
-                continue;
+        let files = match archive::install(pkg, &mirrors) {
+            Ok(files) => files,
+            Err(why) => {
+                println!("apkg: {} was not installed: {}", pkg.name, why);
+                failed = true;
+                break;
             }
         };
 
@@ -138,7 +105,7 @@ pub fn run(names: &[&str], yes: bool) {
         database.add(InstalledPackage {
             name: String::from(&pkg.name),
             version: String::from(&pkg.version_str),
-            files: result.installed_files,
+            files,
             depends,
             pkg_type: String::from(&pkg.pkg_type),
             auto: item.auto,
@@ -147,14 +114,14 @@ pub fn run(names: &[&str], yes: bool) {
         installed_count += 1;
     }
 
-    database.save();
+    if installed_count > 0 && !database.save() {
+        println!("apkg: the list of installed packages could not be saved");
+        failed = true;
+    }
     println!("{} package(s) installed.", installed_count);
-}
-
-/// Check if a file exists.
-fn file_exists(path: &str) -> bool {
-    let mut stat_buf = [0u32; 7];
-    fs::stat(path, &mut stat_buf) == 0
+    if failed {
+        process::exit(1);
+    }
 }
 
 /// Format a byte size into a human-readable string.
