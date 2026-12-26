@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Starts an installed macOS application and follows a list of steps:
-  wait SECONDS | until FILE SECONDS (it exists on this computer) | expect REGEX | click X Y | right X Y | double X Y | move X Y | drag X Y X Y | key NAME...
+  wait SECONDS | until FILE SECONDS (it exists on this computer) | expect REGEX | click X Y | right X Y | double X Y | move X Y | drag X Y X Y | wheel X Y up|down COUNT | key NAME...
   type TEXT | text TEXT (without return) | shot NAME
   allow NAME (the recording for which anyOS asks, with --microphone)
   live FILE SECONDS (steps that are added to this file while the guest runs, up to the line "end" or until none came for so long;
@@ -36,6 +36,7 @@ cli.add_argument("--run", help="command line; otherwise the program of --app")
 cli.add_argument("--cpus", type=int, default=2)
 cli.add_argument("--online", action="store_true")
 cli.add_argument("--audio-capture", type=Path, help="WAV file for the sound of the guest")
+cli.add_argument("--keep", action="store_true", help="the disk of the test keeps what the guest writes")
 cli.add_argument("--microphone", action="store_true", help="the guest hears a tone of 1 kHz")
 cli.add_argument("--netdev", help="an isolated network of the test, as QEMU takes it")
 cli.add_argument("steps", type=Path, help="file with one step in each line")
@@ -84,6 +85,7 @@ if args.kernel:
     flat = args.output / "kernel.bin"
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     inject_esp_kernel(base / DISK, disk, flat)
+args.persistent_overlay = args.keep
 if args.microphone:
     args.adjust_qemu = lambda command: command + microphone(args.output / "sound")
 q = str(args.output / "q")
@@ -113,6 +115,8 @@ with boot(args, disk, fresh=True, qmp=q, cpus=args.cpus, online=args.online, sta
             elif what in ("click", "double", "move", "right"):
                 mouse((int(rest[0]), int(rest[1])), *(["right-down", "right-up"] if what == "right" else ["left-down", "left-up"] * "move click double".split().index(what)))
                 time.sleep(.4)
+            elif what == "wheel":
+                mouse((int(rest[0]), int(rest[1])), *([f"wheel-{rest[2]}"] * int(rest[3])))
             elif what == "drag":
                 x, y, to_x, to_y = map(int, rest)
                 mouse((x, y), "left-down")
@@ -134,4 +138,6 @@ with boot(args, disk, fresh=True, qmp=q, cpus=args.cpus, online=args.online, sta
                 guest.screenshot(rest[0])
             else:
                 raise SystemExit(f"unknown step: {line}")
+    if args.keep:
+        time.sleep(8)  # by then the guest has written everything
     print("PASS all steps", flush=True)
