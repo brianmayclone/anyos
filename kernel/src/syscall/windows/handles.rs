@@ -497,10 +497,14 @@ fn process_access(request: u32) -> Option<u32> {
     (mask & !PROCESS_ALL == 0).then_some(mask)
 }
 
-/// The process with this id, if the caller may open it. With `waits` it only
-/// waits for the end. A service of an approved installation may do that for
-/// every Windows program, as it does for its callers. All else stays closed.
-pub(super) fn may_open(pid: u32, waits: bool) -> Result<Arc<Life>, u32> {
+/// Rights that a service of an approved installation gets to every Windows
+/// program, as it asks for them with its callers: wait for the end, and see name,
+/// times and limits. QUERY itself also tells where libraries lie in memory.
+const LOOKS: u32 = SYNCHRONIZE | LIMITED_QUERY;
+
+/// The process with this id, if the caller may open it. With `looks` it wants
+/// nothing but `LOOKS`.
+pub(super) fn may_open(pid: u32, looks: bool) -> Result<Arc<Life>, u32> {
     let caller = current_process_pd().ok_or(6u32)?;
     // Whoever controls a process has its rights. From a sandbox only those
     // with the same limits or tighter ones can be opened.
@@ -515,7 +519,7 @@ pub(super) fn may_open(pid: u32, waits: bool) -> Result<Arc<Life>, u32> {
         let Some((_, uid)) = table.iter().find(|p| p.pd == caller).and_then(|p| p.identity) else {
             return Err(6);
         };
-        let any = uid == 0 || waits && windows_setup::unlimited(uid, limits);
+        let any = uid == 0 || looks && windows_setup::unlimited(uid, limits);
         // Like the default security of a Windows process: its own user and
         // the administrator may open it.
         table.iter().find_map(|p| {
@@ -541,11 +545,22 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
         return fail(87);
     }
     let access = process_access(rights);
-    let status = match may_open(pid, access == Some(SYNCHRONIZE)) {
-        Ok(status) => status,
+    let looks = access.is_some_and(|access| access & !(LOOKS | QUERY) == 0);
+    let (status, only) = match may_open(pid, false) {
+        Ok(status) => (status, PROCESS_ALL),
+        Err(5) if looks => match may_open(pid, true) {
+            Ok(status) => {
+                static NOTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+                if rights & !LOOKS != 0 && !NOTED.swap(true, Ordering::Relaxed) {
+                    crate::serial_println!("wxe: a service asked for rights {:#x} to a program of a user and got {:#x}", rights, LOOKS);
+                }
+                (status, LOOKS)
+            }
+            Err(code) => return fail(code),
+        },
         Err(code) => return fail(code),
     };
-    let Some(access) = access else { return fail(5) };
+    let Some(access) = access.map(|access| access & only) else { return fail(5) };
     let handle = open_slot(Object::Process { access, pid, status }, Some(inherit));
     if handle == 0 { fail(4) } else { handle }
 }

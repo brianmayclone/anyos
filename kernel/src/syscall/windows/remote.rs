@@ -19,7 +19,7 @@ pub(super) const MEMORY: u32 = 0x031c;
 const VM_OPERATION: u32 = 0x08;
 const VM_READ: u32 = 0x10;
 const VM_WRITE: u32 = 0x20;
-const LIMITED_QUERY: u32 = 0x1000;
+const QUERY: u32 = 0x400;
 
 const ACCESS_DENIED: u32 = 5;
 const NO_MEMORY: u32 = 8;
@@ -50,7 +50,7 @@ fn run(handle: u64, op: u32, args: u64) -> Result<u64, u32> {
     match op {
         0 => copy(space(VM_READ)?, address, second, third, fourth, false),
         1 => copy(space(VM_WRITE | VM_OPERATION)?, address, second, third, fourth, true),
-        2 => match query_image_memory(space(LIMITED_QUERY)?, address, second, third) {
+        2 => match query_image_memory(space(QUERY)?, address, second, third) {
             0 => Err(BAD_PARAMETER),
             bytes => Ok(bytes),
         },
