@@ -1,6 +1,7 @@
 // Events of AppKit and those of CoreGraphics.
 #import <AppKit/AppKit.h>
 #include <CoreGraphics/CGEvent.h>
+#include <dlfcn.h>
 #include <stdio.h>
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
@@ -57,5 +58,9 @@ int main(void) { @autoreleasepool {
     CGEventRef mouse = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, CGPointMake(30, 40), 0); CGEventSetIntegerValueField(mouse, kCGMouseEventClickState, 2); back = [NSEvent eventWithCGEvent:mouse];
     CHECK(back.type == NSEventTypeLeftMouseDown && back.clickCount == 2 && back.locationInWindow.x == 30); CGPoint p = CGEventGetLocation(back.CGEvent); CHECK(p.x == 30 && p.y == 40); CFRelease(mouse);
     CHECK(![NSEvent eventWithCGEvent:NULL] && CGEventGetFlags(NULL) == 0);
+    // Keys that are held, as Carbon tells them.
+    void (*hold)(unsigned, bool) = dlsym(RTLD_DEFAULT, "MXEHoldKey"), (*flags)(uint64_t) = dlsym(RTLD_DEFAULT, "MXEHoldModifiers"), (*release)(void) = dlsym(RTLD_DEFAULT, "MXEReleaseKeys");
+    void (*keys)(uint8_t *) = dlsym(dlopen("/System/Library/Frameworks/Carbon.framework/Carbon", RTLD_LAZY), "GetKeys"); uint8_t down[16];
+    hold(49, true); flags(NSEventModifierFlagShift); keys(down); CHECK(down[6] == 2 && down[7] == 1); hold(49, false); keys(down); CHECK(down[6] == 0 && down[7] == 1); release(); keys(down); CHECK(down[7] == 0);
     printf("events: %d checks, %d failures\n", checks, failures); return failures != 0;
 } }

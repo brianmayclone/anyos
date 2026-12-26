@@ -1,6 +1,8 @@
 // The little of Carbon that programs still use.
 #import <AppKit/AppKit.h>
 UInt32 GetCurrentKeyModifiers(void) { NSEventModifierFlags f = [NSEvent modifierFlags]; return (f & NSEventModifierFlagCommand ? 0x100 : 0) | (f & NSEventModifierFlagShift ? 0x200 : 0) | (f & NSEventModifierFlagCapsLock ? 0x400 : 0) | (f & NSEventModifierFlagOption ? 0x800 : 0) | (f & NSEventModifierFlagControl ? 0x1000 : 0); }
+// A bit for each key, the lowest of a byte first.
+extern void MXEKeysHeld(uint8_t out[16]); void GetKeys(uint8_t keys[16]) { MXEKeysHeld(keys); }
 UInt32 GetCurrentEventKeyModifiers(void) { return GetCurrentKeyModifiers(); }
 
 // The keyboard belongs to the desktop. Programs see the layout that is in use.

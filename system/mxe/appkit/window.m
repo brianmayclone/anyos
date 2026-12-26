@@ -7,6 +7,7 @@ NAMED(NSWindowWillCloseNotification, "NSWindowWillCloseNotification") NAMED(NSWi
 NSMutableArray *open_windows(void) { static NSMutableArray *a; if (!a) a = (id)CFArrayCreateMutable(NULL, 0, NULL); return a; }
 static NSWindow *key_window;
 
+extern void MXEReleaseKeys(void); // of CoreGraphics
 @implementation NSScreen
 + (NSScreen *)mainScreen { static NSScreen *s; if (!s) s = [[NSScreen alloc] init]; return s; }
 + (NSArray *)screens { return [NSArray arrayWithObject:[self mainScreen]]; }
@@ -71,11 +72,17 @@ SIMPLE(NSInteger, level, setLevel, _level) SIMPLE(NSSize, maxSize, setMaxSize, _
 // ---- On the desktop
 // No window reaches above the menu bar. Its frame says where it really is.
 - (NSPoint)_below:(NSPoint)p { if (display.height > 0) p.y = fmin(p.y, display.height - display.y - _frame.size.height); return p; }
+// The Dock leaves out panels beside a window, and all above the level of dialogs (8): menus, tips. A program that only shows panels, like a choice of projects, would be missing there.
+- (BOOL)isHelper {
+  if (![self isKindOfClass:[NSPanel class]]) return NO; if (_level > 8 || ![self canBecomeKeyWindow]) return YES;
+  for (NSWindow *w in [NSApp windows]) if (w != self && [w isVisible] && ![w isKindOfClass:[NSPanel class]] && [w canBecomeKeyWindow]) return YES;
+  return NO;
+}
 - (void)_open {
   if (_exists) return;
   CGFloat room = display.h - BAR; // with the title above it
   if (WHOLE(_style) && _frame.size.height > room && room > 1) { _frame.origin.y += _frame.size.height - room; [self _size:NSMakeSize(_frame.size.width, room)]; }
-  NSRect r = [NSWindow contentRectForFrameRect:_frame styleMask:_style]; uint32_t f = 0; if (!(_style & NSWindowStyleMaskTitled)) f |= PANE_BORDERLESS | (_shadow ? PANE_SHADOW : 0) | ([self isOpaque] ? 0 : PANE_CLEAR); if (!(_style & NSWindowStyleMaskResizable)) f |= PANE_FIXED | PANE_NO_MAXIMIZE; if (!(_style & NSWindowStyleMaskClosable)) f |= PANE_NO_CLOSE; if (!(_style & NSWindowStyleMaskMiniaturizable)) f |= PANE_NO_MINIMIZE; if (_parent) f |= PANE_NO_CLOSE | PANE_NO_MINIMIZE | PANE_NO_MAXIMIZE; if (_level > 0) f |= PANE_ON_TOP; if ([self isKindOfClass:[NSPanel class]]) f |= PANE_HELPER; if (![self canBecomeKeyWindow]) f |= PANE_NO_ACTIVATE;
+  NSRect r = [NSWindow contentRectForFrameRect:_frame styleMask:_style]; uint32_t f = 0; if (!(_style & NSWindowStyleMaskTitled)) f |= PANE_BORDERLESS | (_shadow ? PANE_SHADOW : 0) | ([self isOpaque] ? 0 : PANE_CLEAR); if (!(_style & NSWindowStyleMaskResizable)) f |= PANE_FIXED | PANE_NO_MAXIMIZE; if (!(_style & NSWindowStyleMaskClosable)) f |= PANE_NO_CLOSE; if (!(_style & NSWindowStyleMaskMiniaturizable)) f |= PANE_NO_MINIMIZE; if (_parent) f |= PANE_NO_CLOSE | PANE_NO_MINIMIZE | PANE_NO_MAXIMIZE; if (_level > 0) f |= PANE_ON_TOP; if ([self isHelper]) f |= PANE_HELPER; if (![self canBecomeKeyWindow]) f |= PANE_NO_ACTIVATE;
   int x = -1, y = -1; BOOL lower = NO; if (_moved) { const NSPoint p = [self _below:_frame.origin]; lower = p.y != _frame.origin.y; _frame.origin = p; x = (int)fmax(0, p.x); y = (int)(display.height - NSMaxY(_frame)); } display_create((uint32_t)_number, x, y, (int)r.size.width, (int)r.size.height, f, [_title UTF8String]); _exists = YES; drag_window((uint32_t)_number); [self _limits]; [_content _moveTo:self]; [self _bars]; [_strip _moveTo:self]; if (_background) control_set(_content, SET_COLOR, argb(_background)); menu_changed();
   if (lower) [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidMoveNotification object:self];
 }
@@ -116,7 +123,7 @@ static NSView *wanting_keys(NSView *v) {
 - (NSPoint)mouseLocationOutsideOfEventStream { NSPoint p = [NSEvent mouseLocation]; return NSMakePoint(p.x - _frame.origin.x, p.y - _frame.origin.y); }
 
 - (void)_event:(const Event *)e {
-  if (e->kind == EVENT_FOCUS) [self _key:e->v[0] != 0]; else if (e->kind == EVENT_CLOSE) [self performClose:nil];
+  if (e->kind == EVENT_FOCUS) { if (!e->v[0]) MXEReleaseKeys(); [self _key:e->v[0] != 0]; } else if (e->kind == EVENT_CLOSE) [self performClose:nil];
   else if (e->kind == EVENT_RESIZED) { NSSize s = NSMakeSize(e->v[0], e->v[1] + bar(_style)); CGFloat top = NSMaxY(_frame); if ([_delegate respondsToSelector:@selector(windowWillResize:toSize:)]) { NSSize t = [_delegate windowWillResize:self toSize:s]; if (!NSEqualSizes(s, t)) { _frame.origin.y = top - s.height; _frame.size = s; [self _grow:t]; return; } } _resizing = YES; [self _grow:s]; _resizing = NO; [_content displayIfNeeded]; }
 }
 - (void)sendEvent:(NSEvent *)e {
