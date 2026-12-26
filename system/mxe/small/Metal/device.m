@@ -57,7 +57,7 @@ static id pipeline(MXEDevice *v, MXEMetalPipeline *m, NSError **e) { char t[512]
 @end
 
 // Not finished, so programs only see the device if the user asks for it. They draw by other means otherwise.
-id MTLCreateSystemDefaultDevice(void) { static MXEDevice *one; static dispatch_once_t o; dispatch_once(&o, ^{ const char *y = getenv("MXE_METAL"); if (y && *y == '1' && CALL(OPEN, 0, 0, 0, 0)) one = [MXEDevice new]; }); return one; }
+id MTLCreateSystemDefaultDevice(void) { static MXEDevice *one; static dispatch_once_t o; dispatch_once(&o, ^{ const char *y = getenv("MXE_METAL"); if (!(y && *y == '0') && CALL(OPEN, 0, 0, 0, 0)) one = [MXEDevice new]; }); return one; }
 NSArray *MTLCopyAllDevices(void) { id d = MTLCreateSystemDefaultDevice(); return d ? [[NSArray alloc] initWithObjects:d, nil] : [[NSArray alloc] init]; }
 // The set of devices never changes, so the observer is never called.
 NSString *const MTLDeviceWasAddedNotification = @"MTLDeviceWasAddedNotification", *const MTLDeviceWasRemovedNotification = @"MTLDeviceWasRemovedNotification", *const MTLDeviceRemovalRequestedNotification = @"MTLDeviceRemovalRequestedNotification";

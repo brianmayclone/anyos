@@ -72,7 +72,7 @@ fn environment() -> Vec<String> {
     ]);
     list.push(format!("TERM={}", variable("TERM").unwrap_or_else(|| "xterm-256color".into())));
     if variable("MXE_METAL").is_none() {
-        // Without Metal, Qt has to draw with the processor.
+        // As long as Metal draws with the processor, Qt is faster without the detour.
         list.push("QT_QUICK_BACKEND=software".into());
     }
     for name in ["MXE_ARCH", "MXE_DEBUG", "MXE_METAL", "MXE_PROFILE", "MXE_ROOT", "MXE_TOLERANT", "NO_COLOR"] {

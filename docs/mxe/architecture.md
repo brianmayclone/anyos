@@ -87,7 +87,9 @@ The translator, `libs/liba64`, is shared with AXE
 
 ## Metal
 
-In progress. Programs see a Metal device only with `MXE_METAL=1`.
+In progress. With `MXE_METAL=0` programs see no Metal device.
+Qt Quick draws without Metal, except with `MXE_METAL=1`, as long as Metal itself
+needs the processor.
 Metal is mapped to Vulkan, so the graphics driver of anyOS does the work. MXE never
 runs shaders as processor code by itself.
 
