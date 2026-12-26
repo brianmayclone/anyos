@@ -597,8 +597,8 @@ impl App {
                 fb.glow(r.x as f32 + 30.0, r.y as f32 + 26.0, 22.0, ui::CYAN, 0.35);
             }
             ui::nav_icon(fb, i, r.x as f32 + 30.0, r.y as f32 + r.h as f32/2.0, ic, t);
-            fb.text(r.x + 54, r.y + 9, 14, FONT_BOLD, if active { ui::TEXT } else { ui::TEXT_DIM }, title);
-            if nav_step >= 48 { fb.text(r.x + 54, r.y + 29, 11, FONT_REG, if active { ui::CYAN } else { ui::TEXT_FAINT }, sub); }
+            fb.text_fit(r.x + 54, r.y + 9, 14, FONT_BOLD, if active { ui::TEXT } else { ui::TEXT_DIM }, title, r.w - 78);
+            if nav_step >= 48 { fb.text_fit(r.x + 54, r.y + 29, 11, FONT_REG, if active { ui::CYAN } else { ui::TEXT_FAINT }, sub, r.w - 62); }
             // Live activity dot per tool.
             let busy = match i {
                 0 => scan::RUN.load(core::sync::atomic::Ordering::Relaxed),

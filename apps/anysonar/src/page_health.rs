@@ -84,7 +84,7 @@ pub fn draw(app: &mut App, area: Rect) {
     // Options and report actions.
     let mut x = body.x;
     x += ui::chip(&mut app.ui, x, body.y, "Internet tests", app.health_external, Act::HealthExternal, !running) + 8;
-    x += ui::chip(&mut app.ui, x, body.y, "Watch", app.health_watch, Act::HealthWatch, true) + 8;
+    x += ui::chip(&mut app.ui, x, body.y, "Keep watching", app.health_watch, Act::HealthWatch, true) + 8;
     ui::chip(&mut app.ui, x, body.y, "Auto on network change", app.health_auto, Act::HealthAuto, true);
     let can_report = s.diagnosis.is_some();
     ui::button(

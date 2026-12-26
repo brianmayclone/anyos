@@ -259,6 +259,11 @@ impl Fb {
         Self::width_as_is(t(s), size, font)
     }
 
+    /// Width `text` takes, with the symbol it draws in front of a state color.
+    pub fn state_text_w(s: &str, size: u16, font: u32, color: u32) -> i32 {
+        Self::text_w(s, size, font) + state_width(size, color)
+    }
+
     fn width_as_is(s: &str, size: u16, font: u32) -> i32 {
         if s.is_empty() {
             return 0;

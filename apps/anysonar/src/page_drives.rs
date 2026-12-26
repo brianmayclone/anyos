@@ -1,5 +1,5 @@
 //! SMB connections run on a worker. Secrets remain outside settings files.
-use crate::gfx::{FONT_BOLD, FONT_REG};
+use crate::gfx::{Fb, FONT_BOLD, FONT_REG};
 use crate::ui::{self, Act, BtnStyle, Rect};
 use crate::{
     drive_rules,
@@ -364,10 +364,11 @@ pub fn draw(app: &mut App, area: Rect) {
     // Room for the caption above the first field.
     let body = Rect::new(body.x, body.y + 14, body.w, body.h - 14);
     let field_w = body.w.min(450);
-    let search_w=(body.w-260).max(120).min(450);
+    let start_w = (Fb::text_w("Search network", 13, FONT_BOLD) + 28).max(140);
+    let search_w=(body.w-start_w-120).max(120).min(450);
     app.want_field(crate::TF_DRIVE_SEARCH, Rect::new(body.x, body.y, search_w, 34), "Search targets: 192.168.1.1-254, server or CIDR");
-    ui::button(&mut app.ui, Rect::new(body.x + search_w + 10, body.y, 140, 34), "Search network", Act::DriveScan, BtnStyle::Primary, !STATE.lock().busy);
-    ui::button(&mut app.ui, Rect::new(body.x + search_w + 160, body.y, 90, 34), "Stop", Act::DriveScanStop, BtnStyle::Secondary, STATE.lock().busy);
+    ui::button(&mut app.ui, Rect::new(body.x + search_w + 10, body.y, start_w, 34), "Search network", Act::DriveScan, BtnStyle::Primary, !STATE.lock().busy);
+    ui::button(&mut app.ui, Rect::new(body.x + search_w + start_w + 20, body.y, 90, 34), "Stop", Act::DriveScanStop, BtnStyle::Secondary, STATE.lock().busy);
     let body = Rect::new(body.x, body.y + 64, body.w, body.h - 64);
     for (index, offset, hint) in [
         (TF_DRIVE_SOURCE, 0, "Share or service URL"),

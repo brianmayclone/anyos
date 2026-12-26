@@ -152,12 +152,12 @@ pub fn draw(app: &mut App, area: Rect) {
         // Local address as a pill; the interface card has the details.
         let local = format!("LAN {}/{}", util::ip_str(&cfg.ip), util::prefix_len(&cfg.mask));
         let lw = Fb::text_w(&local, 11, FONT_BOLD) + 24;
-        let chart_x = (x + Fb::text_w(&pv, 34, FONT_BOLD).max(230) + 30).max(hero.x + hero.w / 2 + 40);
+        let chart_x = (x + Fb::state_text_w(&pv, 34, FONT_BOLD, pc).max(230) + 30).max(hero.x + hero.w / 2 + 40);
         if px + lw < chart_x - 12 || hero.right() - 24 - chart_x <= 110 {
             ui::pill(fb, px, ly, &local, ui::TEXT_DIM);
         }
         // Traffic sparkline on the right side of the hero.
-        let info_w = Fb::text_w(&pv, 34, FONT_BOLD).max(230);
+        let info_w = Fb::state_text_w(&pv, 34, FONT_BOLD, pc).max(230);
         let sx = (x + info_w + 30).max(hero.x + hero.w / 2 + 40);
         let sw = hero.right() - 24 - sx;
         if sw > 110 {
