@@ -27,7 +27,7 @@ pub fn errands(s: &mut GameState) -> Demo {
     demo
 }
 
-fn look(s: &mut GameState, from: V3, to: V3) {
+pub(super) fn look(s: &mut GameState, from: V3, to: V3) {
     let way = sub(to, add(from, [0.0, 1.6, 0.0]));
     super::fog::stand(s, from, atan2(way[0], -way[2]), atan2(-way[1], length([way[0], 0.0, way[2]])));
 }

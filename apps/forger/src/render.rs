@@ -97,6 +97,8 @@ mod flesh;
 mod beasts;
 #[path = "render/wildlife.rs"]
 mod wildlife;
+#[path = "render/spray.rs"]
+pub mod spray;
 #[path = "render/fireworks.rs"]
 pub mod fireworks;
 #[path = "render/bubbles.rs"]
@@ -254,6 +256,7 @@ pub struct Renderer {
     pub faint: f32,
     pub bubbles: bubbles::Bubbles,
     pub fireworks: fireworks::Fireworks,
+    pub spray: spray::Spray,
     air: air::Air,
     pub target_fog_distance: f32,
     /// Chosen by the player.
@@ -749,6 +752,7 @@ impl Renderer {
             faint: 0.0,
             bubbles: bubbles::Bubbles::new(),
             fireworks: fireworks::Fireworks::new(77),
+            spray: spray::Spray::new(41),
             air: air::Air::default(),
             target_fog_distance: 32.0,
             sight: None,
@@ -1279,6 +1283,7 @@ impl Renderer {
         self.smoke.draw(&mvp, [cam_x, cam_y, cam_z], right, up, air);
         let rockets = self.fireworks.sparks.iter().map(|s| smoke::Disc { pos: s.pos, wide: s.size, high: s.size, light: s.color, dense: s.glow() });
         self.smoke.also(rockets.collect(), &mvp, [cam_x, cam_y, cam_z], right, up, air);
+        self.smoke.also(self.spray.discs(), &mvp, [cam_x, cam_y, cam_z], right, up, air);
         self.bubbles.draw(&mvp, [cam_x, cam_y, cam_z], right, up, if self.under { [0.42, 0.78, 0.82].map(|c| c * (0.15 + sun.brightness * 0.85)) } else { air });
         if self.weather.fall > 0.01 {
             // Drops take the light of the air around them.

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use crate::block::{self, *};
 use crate::fire::Air;
-use crate::math::Random;
+use crate::math::*;
 use crate::physics::{step, Cell};
 use crate::world::World;
 
@@ -68,6 +68,15 @@ impl Hearths {
                 Some(true)
             }
             _ => None,
+        }
+    }
+
+    /// Water over campfires.
+    pub fn douse(&mut self, world: &mut World, middle: V3, reach: f32) {
+        let wet: Vec<Cell> = world.hearths.iter().copied().filter(|c| length(sub(c.map(|v| v as f32 + 0.5), middle)) < reach).collect();
+        for [x, y, z] in wet {
+            self.left.remove(&[x, y, z]);
+            world.set_block(x, y, z, ASHES);
         }
     }
 

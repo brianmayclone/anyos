@@ -58,11 +58,11 @@ Nach jedem Ende geht das Spiel weiter.
 
 ```
 Hauptgeschichte 100 h gerechnet + 58 h geschätzt = 158 h
-Nebenaufgaben   6 h gerechnet + 13 h geschätzt = 19 h
-Zusammen        106 h gerechnet + 71 h geschätzt = 177 h
-Noch geplant    13 h gerechnet + 15 h geschätzt = 28 h, nicht mitgezählt
+Nebenaufgaben   6 h gerechnet + 14 h geschätzt = 20 h
+Zusammen        106 h gerechnet + 72 h geschätzt = 178 h
+Noch geplant    12 h gerechnet + 13 h geschätzt = 25 h, nicht mitgezählt
 Davon Bahnfahrt 644 km = 18 h
-Vorsichtig, Schätzungen halbiert: 141 h, nur Hauptgeschichte 129 h
+Vorsichtig, Schätzungen halbiert: 142 h, nur Hauptgeschichte 129 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -218,7 +218,7 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Was die Antwort verlangt | Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See | 0.6 h | 0.6 h |
 | Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt | 5.2 h | 1.5 h |
 
-### Nebenaufgaben im Spiel (19 h)
+### Nebenaufgaben im Spiel (20 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
@@ -237,14 +237,14 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Licht unter dem Berg | Stollen auf 45 m, abgestützt, sechs Lampen mit Strom | 0.2 h | 0.5 h |
 | Den Sternen näher | Sternwarte auf einem Gipfel, Lampen mit Strom | 0.7 h | 1.0 h |
 | Die Halle der Maschinen | Sechs Maschinenarten laufen unter einem Dach | 0.3 h | 1.2 h |
+| Eimer für Eikdal und der Waldbrand | Acht Eimer bauen, bei Trockenheit 40 Flammen am Wasser löschen | 0.3 h | 0.9 h |
 
-### Geplante Nebenaufgaben (28 h)
+### Geplante Nebenaufgaben (25 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
 | Die Wölfe des Nordens | Spuren lesen, Herden schützen, jagen oder umsiedeln | 1.3 h | 3.0 h |
 | Der letzte Lokführer | Zweite Lok bergen, reparieren, Rennen gegen die Zeit | 1.4 h | 2.0 h |
-| Feuerwehr | Löschteiche, Schneisen, ein Waldbrand | 1.2 h | 1.8 h |
 | Ein Helfer mit Ehrgeiz | Einem Helfer ein Haus, dann eine Straße beibringen | 2.0 h | 2.0 h |
 | Die verlorene Mine | Eingestürzten Stollen sichern, Eingeschlossene finden | 1.3 h | 2.5 h |
 | Der Wegweiser | Eigene Nebenbahn zu einem Weiler deiner Wahl, 3 km | 4.3 h | 1.5 h |
@@ -256,7 +256,7 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 |---|---|---|
 | Land der Kampagne | Landnummer 4: Trasse **ohne Schienen**, ein Dorf an jedem der ersten neun Halte, gebrochener Viadukt, verschütteter Tunnel, Werk im Norden, untere Häuser am Wasser | In den freien Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
 | Geschichte | Aufgaben, Entscheidungen und Vertrauen für alle acht Kapitel, vier Enden mit Abspann | Folgen des Vertrauens während des Spiels |
-| Gespräche | Mara, Jorin, Kasper, Runa und Levin in Eikdal mit eigenen Gesichtern, Leute an den Halten, Antworten zur Auswahl | Tagebuch |
+| Gespräche | Mara, Jorin, Kasper, Runa und Levin in Eikdal mit eigenen Gesichtern, Leute an den Halten, Antworten zur Auswahl, Tagebuch | – |
 | Bahn | Schienen, Lok, Wagen, Fahrt, Gleisbauwagen, Lücken in Viadukt und Tunnel | Güterfahrten mit Auftrag |
 | Strom | Netz mit Grenzen, Dorfanschluss, Reaktor, Tokamak, zwei Städte mit je 1200 Kilowatt mehr Bedarf | – |
 | Dörfer | Bewohner, Berufe, Märkte, Reparatur, Zuzug in selbst gebaute Häuser, Wasser durch Rohre, Wachsen durch geliefertes Material | – |

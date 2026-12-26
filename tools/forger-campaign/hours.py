@@ -123,13 +123,13 @@ SIDE = [
  ("Licht unter dem Berg", "Stollen auf 45 m, abgestützt, sechs Lampen mit Strom", dig(700) + build(wood=24, cable=60), 0.5),
  ("Den Sternen näher", "Sternwarte auf einem Gipfel, Lampen mit Strom", build(brick=120, glass=40, cable=40) + walk(6), 1.0),
  ("Die Halle der Maschinen", "Sechs Maschinenarten laufen unter einem Dach", build(brick=150, glass=40, cable=80) + bring(iron=20), 1.2),
+ ("Eimer für Eikdal und der Waldbrand", "Acht Eimer bauen, bei Trockenheit 40 Flammen am Wasser löschen", bring(plank=32) + walk(3), 0.9),
 ]
 
 # Tasks that are planned and not in the game yet.
 PLANNED = [
  ("Die Wölfe des Nordens", "Spuren lesen, Herden schützen, jagen oder umsiedeln", walk(12) + build(wood=200, plank=200), 3.0),
  ("Der letzte Lokführer", "Zweite Lok bergen, reparieren, Rennen gegen die Zeit", bring(loco=2, iron=60) + ride(40), 2.0),
- ("Feuerwehr", "Löschteiche, Schneisen, ein Waldbrand", dig(1800) + build(stone=600) + walk(5), 1.8),
  ("Ein Helfer mit Ehrgeiz", "Einem Helfer ein Haus, dann eine Straße beibringen", house(4) + build(stone=1500), 2.0),
  ("Die verlorene Mine", "Eingestürzten Stollen sichern, Eingeschlossene finden", dig(2400) + build(plank=500, wood=200) + walk(4), 2.5),
  ("Der Wegweiser", "Eigene Nebenbahn zu einem Weiler deiner Wahl, 3 km", wagon(3) + bed(3, 2.5) + bridge(60), 1.5),

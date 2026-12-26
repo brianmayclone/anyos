@@ -363,6 +363,10 @@ fn show_feast(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     let feast = s.campaign.as_ref().and_then(|c| c.sun.finale.as_ref()).is_some_and(|f| f.feast());
     let well = s.sim.world.village(eye[0] as i32, eye[2] as i32).map(|v| v.pos.map(|c| c as f32)).unwrap_or(eye);
     let dt = (now.wrapping_sub(core::mem::replace(&mut s.feast, now)) as f32 * 0.001).min(0.1);
+    for (at, amount, force) in s.sim.bodies.sprays.drain(..) {
+        s.renderer.spray.burst(at, amount, force, &mut s.renderer.smoke);
+    }
+    s.renderer.spray.step(&s.sim.world, dt);
     s.renderer.fireworks.step(feast.then_some(well), wind, dt);
     if let Some(sound) = &mut s.sound {
         for at in &s.renderer.fireworks.bangs {

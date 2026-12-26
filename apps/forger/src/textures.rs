@@ -83,7 +83,7 @@ pub fn slot(id: block::Id) -> usize {
         _ => slot(match block::item(id) {
             block::CHEST => block::WOOD_PLANKS,
             block::PICKAXE | block::MILK | block::FISH | block::LIGHTER => METAL,
-            block::ROD | block::BOW | block::ARROW => block::WOOD_PLANKS,
+            block::ROD | block::BOW | block::ARROW | block::BUCKET | block::BUCKET_FULL => block::WOOD_PLANKS,
             block::MEAT => RED,
             block::ROAST | block::HIDE => HAIR,
             block::FEATHER | block::SALT | block::LIME | block::SOAP => WOOL,

@@ -90,13 +90,15 @@ pub struct Bodies {
     pub bursts: Vec<(block::Id, V3, usize)>,
     /// The same for the ears of the player.
     pub heard: Vec<(block::Id, V3, usize)>,
+    /// Water that breaks up, for the picture: place, amount and force.
+    pub sprays: Vec<(V3, usize, f32)>,
     heaps: Heaps,
     next: u32,
 }
 
 impl Bodies {
     pub fn new(seed: u32) -> Self {
-        Self { cubes: Vec::new(), bodies: Vec::new(), moored: Default::default(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), heard: Vec::new(), heaps: Heaps::default(), next: 1 }
+        Self { cubes: Vec::new(), bodies: Vec::new(), moored: Default::default(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), heard: Vec::new(), sprays: Vec::new(), heaps: Heaps::default(), next: 1 }
     }
 
     /// A number for a new body.
@@ -144,6 +146,13 @@ impl Bodies {
         }
         if self.bursts.len() < 64 {
             self.bursts.push((id, pos, amount));
+        }
+        // Water has no pieces.
+        if id == block::WATER {
+            if self.sprays.len() < 16 {
+                self.sprays.push((pos, amount, force));
+            }
+            return;
         }
         let room = CHIPS.saturating_sub(self.count(Kind::Chip));
         for _ in 0..amount.min(room) {

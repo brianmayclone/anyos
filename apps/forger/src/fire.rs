@@ -1,6 +1,9 @@
 //! Fire: it needs something to burn and air, climbs faster than it creeps,
 //! runs with the wind and dies in water, rain and closed rooms. Rules only.
 
+#[path = "fire/bucket.rs"]
+pub mod bucket;
+
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 

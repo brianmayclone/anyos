@@ -203,6 +203,9 @@ pub const JOURNAL: Id = LAYER + 7;
 pub const SLAG: Id = LAYER + 8;
 /// Filled with sand, for dams. See `world/dam.rs`.
 pub const SANDBAG: Id = LAYER + 9;
+/// See `fire/bucket.rs`.
+pub const BUCKET: Id = LAYER + 10;
+pub const BUCKET_FULL: Id = LAYER + 11;
 const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
 const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
@@ -242,7 +245,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = SANDBAG as usize + 1;
+pub const KINDS: usize = BUCKET_FULL as usize + 1;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -337,6 +340,8 @@ pub fn name(id: Id) -> &'static str {
         JOURNAL => return "Diary",
         SLAG => return "Radioactive slag",
         SANDBAG => return "Sandbags",
+        BUCKET => return "Bucket",
+        BUCKET_FULL => return "Bucket of water",
         _ => {}
     }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
@@ -418,7 +423,7 @@ pub fn nibbled(id: Id) -> Id {
 
 /// Things to carry that never stand in the world.
 pub fn is_carried(id: Id) -> bool {
-    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | COUNTER | FUEL_ROD | DROPS | SUIT | GOODS..GOODS_END)
+    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | COUNTER | FUEL_ROD | DROPS | SUIT | BUCKET | BUCKET_FULL | GOODS..GOODS_END)
 }
 
 /// What keeps animals from going on, though it is only one block high.
@@ -652,7 +657,7 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: Id) -> bool {
@@ -739,6 +744,8 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         JOURNAL => (0.52, 0.38, 0.24),
         SLAG => (0.80, 0.34, 0.12),
         SANDBAG => (0.62, 0.53, 0.37),
+        BUCKET => (0.55, 0.40, 0.25),
+        BUCKET_FULL => (0.25, 0.50, 0.70),
         HOPPER | GENERATOR | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),
         CORE | PUMP..=STATION | COUNTER | FUEL_ROD | HEART..=DROPS => (0.46, 0.50, 0.54),
         PITCH => (0.34, 0.52, 0.36),

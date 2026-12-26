@@ -864,6 +864,24 @@ pub fn shown(id: block::Id) -> Vec<f32> {
                 beam(&mut out, [x - w, y + w * 0.6, 0.5], [x + w, y - w * 0.2, 0.5], 0.05, 0.02, textures::WOOL);
             }
         }
+        BUCKET | BUCKET_FULL => {
+            // Staves that lean outwards, two hoops and a handle of rope.
+            for i in 0..12 {
+                let (s, c) = sin_cos(i as f32 * core::f32::consts::TAU / 12.0);
+                let ring = |r: f32, y: f32| [0.5 + s * r, y, 0.5 + c * r];
+                beam(&mut out, ring(0.25, 0.0), ring(0.35, 0.62), 0.085, 0.085, WOOD_PLANKS);
+                let (s2, c2) = sin_cos((i + 1) as f32 * core::f32::consts::TAU / 12.0);
+                let next = |r: f32, y: f32| [0.5 + s2 * r, y, 0.5 + c2 * r];
+                beam(&mut out, ring(0.315, 0.14), next(0.315, 0.14), 0.025, 0.05, textures::METAL);
+                beam(&mut out, ring(0.375, 0.5), next(0.375, 0.5), 0.025, 0.05, textures::METAL);
+            }
+            let bow = [[0.14, 0.58, 0.5], [0.2, 0.86, 0.5], [0.38, 1.0, 0.5], [0.62, 1.0, 0.5], [0.8, 0.86, 0.5], [0.86, 0.58, 0.5]];
+            bow.windows(2).for_each(|w| beam(&mut out, w[0], w[1], 0.025, 0.025, textures::STRAW));
+            let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
+            let (y, side) = if id == BUCKET { (0.05, WOOD_PLANKS) } else { (0.53, textures::SHIRT) };
+            p.part([0.24, y, 0.32], [0.76, y + 0.02, 0.68], side);
+            p.part([0.32, y, 0.24], [0.68, y + 0.02, 0.76], side);
+        }
         LIGHTER => {
             // A curved steel and a flint beside it.
             let arc = [[0.12, 0.5, 0.5], [0.16, 0.72, 0.5], [0.38, 0.84, 0.5], [0.66, 0.84, 0.5], [0.88, 0.72, 0.5], [0.92, 0.5, 0.5]];

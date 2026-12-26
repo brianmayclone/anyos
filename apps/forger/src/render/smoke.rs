@@ -156,6 +156,14 @@ impl Smoke {
         }
     }
 
+    /// A cloud of steam at once.
+    pub fn steam(&mut self, at: V3, puffs: usize) {
+        for _ in 0..puffs {
+            let side = self.random.vector(0.9);
+            self.puff(add(at, side), [side[0] * 0.5, 1.3, side[2] * 0.5], 2.6, 0.18, 0.6, 0.95, 0.42);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.puffs.clear();
         self.tongues.clear();

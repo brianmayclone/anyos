@@ -332,6 +332,10 @@ impl Server {
                 let used = (near(c) && guest.inventory.count(hand) > 0).then(|| sim.tend(c, hand)).flatten();
                 if used == Some(true) {
                     guest.inventory.spend(hand);
+                    if let Some(id) = crate::fire::bucket::left(hand) {
+                        guest.inventory.gain(id, 1);
+                        guest.hand = id;
+                    }
                 }
                 if near(c) && used.is_none() {
                     let coal = sim.stoke(c, guest.inventory.count(block::COAL_ORE));

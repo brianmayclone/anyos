@@ -106,6 +106,10 @@ fn place_targeted_block(s: &mut GameState) {
     if session::lift(s) {
         return;
     }
+    if session::pour(s) {
+        game::sync_selected_block(&s.inventory, &mut s.player);
+        return;
+    }
     let ([ex, ey, ez], yaw, pitch) = session::sight(s);
     if let Some(hit) = player::raycast(&s.sim.world, ex, ey, ez, yaw, pitch) {
         if session::touch(s, [hit.x, hit.y, hit.z]) {
@@ -553,6 +557,9 @@ fn main() {
                 if opts.split_whitespace().any(|o| o == arg) {
                     s.demo = Some(demo::sun::last_chapter(s, way as u8));
                 }
+            }
+            if opts.split_whitespace().any(|arg| arg == "--story=fire") {
+                s.demo = Some(demo::wildfire::wildfire(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--story=errands") {
                 s.demo = Some(demo::errands::errands(s));

@@ -1077,6 +1077,30 @@ pub fn eat(s: &mut GameState) -> bool {
     true
 }
 
+/// Fill the bucket in the hand, or throw its water. False without one.
+pub fn pour(s: &mut GameState) -> bool {
+    use crate::fire::bucket;
+    let Some(hand) = s.inventory.selected_block() else { return false };
+    let Some(other) = bucket::left(hand).filter(|_| s.inventory.count(hand) > 0) else { return false };
+    let (eye, yaw, pitch) = sight(s);
+    let ((sy, cy), (sp, cp)) = (sin_cos(yaw), sin_cos(pitch));
+    let look = [sy * cp, -sp, -cy * cp];
+    let world = &s.sim.world;
+    let Some(at) = (if hand == block::BUCKET { bucket::scoops(world, eye, look) } else { Some(bucket::lands(world, eye, look)) }) else { return true };
+    if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Touch(at));
+    } else if s.sim.tend(at, hand) != Some(true) {
+        return true;
+    }
+    if s.inventory.trade((hand, 1), (other, 1)) {
+        s.inventory.bind(other);
+    }
+    if let Some(sound) = &mut s.sound {
+        sound.near(crate::audio::sounds::SPLASH, 0.8);
+    }
+    true
+}
+
 /// Throw out the line of the rod in the hand. False without one.
 pub fn cast(s: &mut GameState) -> bool {
     let (me, pos) = (own(s), place(s));

@@ -239,3 +239,28 @@ fn numbers_of_new_things_are_apart() {
     assert!((1..=LOGS).all(|n| known(burning(n)) && item(burning(n)) == CAMPFIRE && is_light_source(burning(n))));
     assert!(is_collectible(LIGHTER) && !known(LIGHTER) && !is_light_source(ASHES));
 }
+
+#[test]
+fn a_bucket_takes_water_and_puts_flames_out() {
+    use fire::bucket::*;
+    let mut w = field(STONE);
+    fill(&mut w, [0, 149, 0], [3, 150, 3], WATER);
+    let eye = [1.5, 152.6, 1.5];
+    let down = [0.0, -1.0, 0.0];
+    assert_eq!(scoops(&w, eye, down), Some([1, 150, 1]));
+    assert_eq!(scoops(&w, [9.5, 152.6, 9.5], down), None, "stone is no water");
+    assert_eq!((left(BUCKET), left(BUCKET_FULL), left(STONE)), (Some(BUCKET_FULL), Some(BUCKET), None));
+    // A wall in flames in front of somebody.
+    fill(&mut w, [10, 151, 10], [14, 153, 10], WOOD_PLANKS);
+    let mut f = Fire::new(5);
+    for x in 10..=14 {
+        (151..=153).for_each(|y| assert!(f.light(&w, [x, y, 10])));
+    }
+    let to = lands(&w, [12.5, 152.6, 15.5], [0.0, 0.0, -1.0]);
+    assert_eq!((to[0], to[2]), (12, 10), "{to:?}");
+    let out = f.douse(to.map(|v| v as f32 + 0.5), SPLASH);
+    assert!((6..=14).contains(&out), "{out} of fifteen");
+    // Thrown to the sky it comes down again, and not far away.
+    let up = lands(&w, [30.5, 152.6, 30.5], [0.0, 0.6, -0.8]);
+    assert!((3..=10).contains(&(30 - up[2])), "{up:?}");
+}

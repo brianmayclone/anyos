@@ -61,6 +61,8 @@ pub struct Sim {
     pub labs: Labs,
     pub casts: Casts,
     pub uses: Uses,
+    /// Flames put out with buckets since the story looked.
+    pub quenched: u16,
     pub plants: Plants,
     /// Places players have heard of.
     pub charts: BTreeMap<u32, Vec<crate::land::hoard::Chart>>,
@@ -206,7 +208,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -688,6 +690,19 @@ impl Sim {
         self.life.random.next();
     }
 
+    /// Fill a bucket from a cell, or empty it there.
+    fn pour(&mut self, at: Cell, hand: block::Id) -> Option<bool> {
+        if hand == block::BUCKET {
+            return (self.world.get_block(at[0], at[1], at[2]) == block::WATER).then_some(true);
+        }
+        let to = middle(at);
+        let out = self.fire.douse(to, fire::bucket::SPLASH);
+        self.quenched = self.quenched.saturating_add(out as u16);
+        self.hearths.douse(&mut self.world, to, fire::bucket::SPLASH);
+        self.bodies.chips(block::WATER, add(to, [0.0, 0.6, 0.0]), if out > 0 { 24 } else { 14 }, 2.6);
+        Some(true)
+    }
+
     /// Use what is in a hand on a cell: light it, or look after a campfire.
     /// `None` if that does nothing, else whether it is used up.
     pub fn tend(&mut self, at: Cell, hand: block::Id) -> Option<bool> {
@@ -696,6 +711,7 @@ impl Sim {
             return Some(used);
         }
         match hand {
+            block::BUCKET | block::BUCKET_FULL => return self.pour(at, hand),
             block::FUEL_ROD => return self.reactors.load(&self.world, at).then_some(true),
             block::DROPS | block::IRON if block::item(self.world.get_block(x, y, z)) == block::HEART => return self.rings.load(&self.world, at, hand).then_some(true),
             block::ACID => return self.uses.acid(&self.world, at).then_some(true),

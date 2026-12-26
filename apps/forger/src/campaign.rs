@@ -1,6 +1,8 @@
 //! The story in the world: who is spoken to, what changes hands, what the
 //! tasks look at, and how a new story begins. The rules stand in `story`.
 
+#[path = "campaign/wildfire.rs"]
+pub mod wildfire;
 #[path = "campaign/errands.rs"]
 pub mod errands;
 #[path = "campaign/flood.rs"]
@@ -99,6 +101,7 @@ pub struct Campaign {
     pub town: town::Town,
     pub sun: sun::Sun,
     pub errands: errands::Errands,
+    pub wildfire: wildfire::Wildfire,
     /// The task somebody keeps on the picture.
     pub pinned: Option<u8>,
     /// When it was last looked at.
@@ -154,7 +157,7 @@ struct Seen {
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
@@ -291,6 +294,7 @@ pub fn tick(s: &mut GameState) {
     town::tick(s);
     sun::tick(s);
     errands::tick(s);
+    wildfire::tick(s, dt);
     look(s);
 }
 
@@ -422,6 +426,7 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         above: pos[1].max(0.0) as u16,
         herd: seen.herd,
         kinds: seen.kinds,
+        quenched: s.sim.quenched,
         spring: world.lines.north().and_then(|n| n.village).is_some_and(|v| s.sim.machines.pipes.flowing().any(|c| (c[0] - v.pos[0]).abs() < 64 && (c[2] - v.pos[2]).abs() < 64)),
     })
 }
@@ -431,6 +436,7 @@ fn look(s: &mut GameState) {
     let chapter = c.story.chapter();
     let over = facts(s, c.seen(), |f| c.story.check(f));
     c.errands.counted();
+    s.sim.quenched = 0;
     if !over.is_empty() {
         c.tale = c.tale.take().filter(|t| t.task.is_none_or(|t| !c.story.is_done(t.number)));
     }
