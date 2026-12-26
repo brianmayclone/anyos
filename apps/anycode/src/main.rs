@@ -721,7 +721,10 @@ fn poll_git() {
 fn finish_git(code: u32, output: String) {
     let s = app();
     let op = s.git_pending_op.take().unwrap_or(git::GitOp::Status);
-    let failed = code != 0;
+    let mut failed = code != 0;
+    if op == git::GitOp::RemoveWorktree {
+        failed = !logic::worktrees::removed(failed);
+    }
     match op {
         git::GitOp::Branch => {
             s.git_state.branch = if failed || output.starts_with("fatal:") { String::new() } else { git::parse_branch(&output) };
@@ -759,6 +762,11 @@ fn finish_git(code: u32, output: String) {
             s.git_panel.update(&s.git_state);
         }
         git::GitOp::Contents => {}
+        git::GitOp::Worktrees => logic::worktrees::listed(&output, failed),
+        git::GitOp::WorktreesToRemove => logic::worktrees::listed_to_remove(&output, failed),
+        git::GitOp::WorktreeBranches => logic::worktrees::choose_branch(&output, failed),
+        git::GitOp::AddWorktree if !failed => logic::worktrees::added(),
+        git::GitOp::RemoveWorktree if failed && logic::worktrees::not_removed(&output) => {}
         git::GitOp::Commits => ui::commits_window::commits_arrived(&output, failed),
         git::GitOp::Differences => ui::commits_window::differences_arrived(&output, failed),
         git::GitOp::Branches => logic::source_control::choose_branch(&output, failed),
@@ -767,7 +775,7 @@ fn finish_git(code: u32, output: String) {
         git::GitOp::Show => logic::line_history::commit_arrived(&output, failed),
         git::GitOp::LastCommit => logic::source_control::change_commit(&output, failed),
         git::GitOp::Aside => logic::source_control::choose_aside(&output, failed),
-        git::GitOp::Amend | git::GitOp::SetAside | git::GitOp::BringBack | git::GitOp::Init | git::GitOp::Add | git::GitOp::Files | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull | git::GitOp::Switch => {
+        git::GitOp::Amend | git::GitOp::SetAside | git::GitOp::BringBack | git::GitOp::Init | git::GitOp::Add | git::GitOp::Files | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull | git::GitOp::Switch | git::GitOp::AddWorktree | git::GitOp::RemoveWorktree | git::GitOp::Submodules => {
             if failed && git::author_missing(&output) {
                 ui::events::ask_for_author(op);
             } else if matches!(op, git::GitOp::Pull | git::GitOp::BringBack) && failed && output.contains("CONFLICT") {
@@ -775,7 +783,7 @@ fn finish_git(code: u32, output: String) {
                 s.status.set_analysis_status(anyos_std::i18n::t("Some files have conflicts to solve"));
             } else if op == git::GitOp::Switch && failed {
                 logic::source_control::not_switched(&output);
-            } else if failed || matches!(op, git::GitOp::Push | git::GitOp::Pull) {
+            } else if failed || matches!(op, git::GitOp::Push | git::GitOp::Pull | git::GitOp::Submodules) {
                 s.output.show_output();
                 s.output.append(&git::readable(&output));
                 s.output.append_line(anyos_std::i18n::t(if failed { "Git could not do this." } else { "Git is done." }));
@@ -786,6 +794,12 @@ fn finish_git(code: u32, output: String) {
             }
             if op == git::GitOp::SetAside && !failed {
                 logic::source_control::was_set_aside(&output);
+            }
+            if op == git::GitOp::AddWorktree {
+                logic::worktrees::not_added();
+            }
+            if op == git::GitOp::RemoveWorktree && !failed {
+                s.status.set_analysis_status(anyos_std::i18n::t("Worktree removed"));
             }
             if op == git::GitOp::Commit && !failed {
                 s.git_panel.commit_field.set_text("");

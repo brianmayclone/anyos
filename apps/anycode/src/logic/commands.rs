@@ -3204,6 +3204,7 @@ pub fn find_repository(root: &str) {
     let found = git::find_repository_root(if kernel { &sources } else { root });
     match found {
         Some(found) => {
+            git::ignore_own_file(&found);
             s.git_state.is_repo = true;
             s.git_state.root = found;
         }

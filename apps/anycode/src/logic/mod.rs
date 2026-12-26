@@ -68,6 +68,8 @@ pub mod inline_values;
 pub mod parameters;
 pub mod branches;
 pub mod commits;
+pub mod worktree_list;
+pub mod worktrees;
 pub mod peek;
 pub mod places;
 pub mod project;

@@ -6321,5 +6321,18 @@
   "Compared with the files now": "Vergliche mit de Dateie jetzt",
   "Compared with {}": "Vergliche mit {}",
   "Author": "Autor",
-  "This folder contains no project that can be built.": "I dem Ordner isch kes Projekt, wo sich la boue."
+  "This folder contains no project that can be built.": "I dem Ordner isch kes Projekt, wo sich la boue.",
+  "Worktrees": "Arbetsbäum",
+  "Worktrees...": "Arbetsbäum ...",
+  "New Worktree": "Nöie Arbetsbaum",
+  "New Worktree...": "Nöie Arbetsbaum ...",
+  "Remove Worktree": "Arbetsbaum entferne",
+  "Remove Worktree...": "Arbetsbaum entferne ...",
+  "Worktree removed": "Arbetsbaum entfernt",
+  "Load Submodules": "Submodul lade",
+  "Name of the branch. It starts from {}.": "Name vom Branch. Er fat bi {} a.",
+  "There is no other worktree to remove": "Es git ke andere Arbetsbaum zum Entferne",
+  "This is a repository of its own. Open its folder to see its changes.": "Das isch es eigets Repository. Mach si Ordner uf, zum d Änderige z gseh.",
+  "Remove it with its changes?": "Mit sine Änderige entferne?",
+  "What is not committed in {} will be lost. The branch stays.": "Was i {} nid committed isch, geit verlore. De Branch blibt."
 }

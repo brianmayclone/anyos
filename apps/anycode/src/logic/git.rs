@@ -97,6 +97,14 @@ pub enum GitOp {
     Commits,
     /// The files that differ between two commits.
     Differences,
+    /// Other folders of the repository, to open or to remove one.
+    Worktrees,
+    WorktreesToRemove,
+    WorktreeBranches,
+    AddWorktree,
+    RemoveWorktree,
+    /// Loads the repositories that belong to this one.
+    Submodules,
     /// The message of the last commit, to change it.
     LastCommit,
     Amend,
@@ -143,7 +151,7 @@ fn author_section(name: &str, email: &str) -> String {
 /// Enters the author in the settings of the repository, where the Git of a
 /// terminal finds them too.
 pub fn set_author(root: &str, name: &str, email: &str) -> bool {
-    let file = path::join(root, ".git/config");
+    let Some(file) = common_folder(root).map(|git| path::join(&git, "config")) else { return false };
     let Ok(mut text) = anyos_std::fs::read_to_string(&file) else { return false };
     let section = author_section(name, email);
     // Git did not accept it, so once more would not help.
@@ -159,12 +167,50 @@ pub fn set_author(root: &str, name: &str, email: &str) -> bool {
 
 /// Whether single files can be staged and compared.
 pub fn handles_files(root: &str) -> bool {
-    linux_git(root) && path::is_directory(&path::join(root, ".git"))
+    linux_git(root) && folder(root).is_some()
+}
+
+/// What Git knows about this folder. In worktrees and submodules, `.git` is a
+/// file that names the place.
+pub fn folder(root: &str) -> Option<String> {
+    let git = path::join(root, ".git");
+    if path::is_directory(&git) {
+        return Some(git);
+    }
+    let text = anyos_std::fs::read_to_string(&git).ok()?;
+    super::worktree_list::named_folder(&text, root).filter(|f| path::is_directory(f))
+}
+
+/// What all worktrees share, like settings and branches.
+pub fn common_folder(root: &str) -> Option<String> {
+    let git = folder(root)?;
+    Some(match anyos_std::fs::read_to_string(&path::join(&git, "commondir")) {
+        Ok(common) => path::normalize(common.trim(), &git),
+        Err(_) => git,
+    })
+}
+
+/// Our own settings are no change of the project. Git gets to know that only
+/// here, not for others.
+pub fn ignore_own_file(root: &str) {
+    let Some(git) = linux_git(root).then(|| common_folder(root)).flatten() else { return };
+    let file = path::join(&git, "info/exclude");
+    if let Some(text) = super::worktree_list::ignored(&anyos_std::fs::read_to_string(&file).unwrap_or_default()) {
+        anyos_std::fs::mkdir(&path::join(&git, "info"));
+        let _ = anyos_std::fs::write_bytes(&file, text.as_bytes());
+    }
+}
+
+/// Writes a file for the next command and names it as Git finds it.
+fn note(root: &str, name: &str, data: &[u8]) -> Option<String> {
+    let file = path::join(&folder(root)?, name);
+    anyos_std::fs::write_bytes(&file, data).ok()?;
+    workspace::relative(&file, workspace::LINUX).filter(|f| !f.contains(' ')).map(String::from)
 }
 
 /// A merge has begun and waits for its commit.
 pub fn is_merging(root: &str) -> bool {
-    path::exists(&path::join(root, ".git/MERGE_HEAD"))
+    folder(root).is_some_and(|git| path::exists(&path::join(&git, "MERGE_HEAD")))
 }
 
 /// Whether there is a Git for a project in this folder.
@@ -187,38 +233,35 @@ impl GitProcess {
     /// Runs a command for one file. Its name may contain spaces, which
     /// arguments for Linux programs cannot.
     pub fn for_file(git_path: &str, root: &str, command: &str, file: &str) -> Option<Self> {
-        const LIST: &str = ".git/ANYCODE_FILES";
         if !handles_files(root) {
             return None;
         }
-        anyos_std::fs::write_bytes(&path::join(root, LIST), format!("{file}\0").as_bytes()).ok()?;
-        let args = format!("--literal-pathspecs {command} --pathspec-from-file={LIST} --pathspec-file-nul");
+        let list = note(root, "ANYCODE_FILES", format!("{file}\0").as_bytes())?;
+        let args = format!("--literal-pathspecs {command} --pathspec-from-file={list} --pathspec-file-nul");
         Self::run(git_path, root, &args)
     }
 
     /// Commits what is staged.
     pub fn commit(git_path: &str, root: &str, message: &str) -> Option<Self> {
-        // Arguments for Linux programs cannot contain spaces.
-        const FILE: &str = ".git/ANYCODE_MESSAGE";
         if handles_files(root) {
             // Git has prepared a message for a merge.
             if message.is_empty() {
                 return Self::run(git_path, root, "commit -q --no-edit");
             }
-            anyos_std::fs::write_bytes(&path::join(root, FILE), message.as_bytes()).ok()?;
-            return Self::run(git_path, root, &format!("commit -q -F {FILE}"));
+            // Arguments for Linux programs cannot contain spaces.
+            let file = note(root, "ANYCODE_MESSAGE", message.as_bytes())?;
+            return Self::run(git_path, root, &format!("commit -q -F {file}"));
         }
         Self::run(git_path, root, &format!("commit -m \"{}\"", message.replace('"', "'")))
     }
 
     /// Adds what is staged to the last commit and gives it this message.
     pub fn amend(git_path: &str, root: &str, message: &str) -> Option<Self> {
-        const FILE: &str = ".git/ANYCODE_MESSAGE";
         if !handles_files(root) {
             return None;
         }
-        anyos_std::fs::write_bytes(&path::join(root, FILE), message.as_bytes()).ok()?;
-        Self::run(git_path, root, &format!("commit -q --amend -F {FILE}"))
+        let file = note(root, "ANYCODE_MESSAGE", message.as_bytes())?;
+        Self::run(git_path, root, &format!("commit -q --amend -F {file}"))
     }
 
     /// Spawn a git command with stdout piped.

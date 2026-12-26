@@ -1,5 +1,7 @@
 use crate::logic::{commands, config::Config};
 use crate::util::path;
+use alloc::{string::String, vec::Vec};
+use core::cell::RefCell;
 use anyos_std::i18n::t;
 use libanyui_client as ui;
 
@@ -39,7 +41,7 @@ pub fn action(icon: &str, color: u32, title: &str, hint: &str) -> ui::View {
     row
 }
 
-fn section(parent: &ui::View, title: &str) {
+fn section(parent: &ui::View, title: &str) -> ui::Label {
     let caption = ui::Label::new(title);
     caption.set_dock(ui::DOCK_TOP);
     caption.set_font(1);
@@ -48,6 +50,7 @@ fn section(parent: &ui::View, title: &str) {
     caption.set_size(400, 22);
     caption.set_margin(26, 18, 24, 7);
     parent.add(&caption);
+    caption
 }
 
 fn tile(parent: &ui::SplitView, id: u64, glyph: &str, tint: u32, title: &str, detail: &str) {
@@ -88,7 +91,11 @@ fn tile(parent: &ui::SplitView, id: u64, glyph: &str, tint: u32, title: &str, de
 pub struct WelcomeTab {
     pub panel: ui::ScrollView,
     context: ui::Label,
-    recent: alloc::vec::Vec<alloc::string::String>,
+    caption: ui::Label,
+    tools: ui::Card,
+    recent: RefCell<Vec<String>>,
+    /// What the list was made from: all projects and the open one.
+    known: RefCell<Option<(Vec<String>, Option<String>)>>,
     header: ui::View,
     title: ui::Label,
     body: ui::View,
@@ -150,7 +157,7 @@ impl WelcomeTab {
             pair
         };
         let keys = |name, usual| match crate::logic::shortcuts::current(&config.shortcuts, (name, usual)) {
-            "" => alloc::string::String::new(),
+            "" => String::new(),
             keys => super::keys(keys),
         };
         let open = pair();
@@ -188,61 +195,69 @@ impl WelcomeTab {
             &keys("File: New File", "Ctrl+N"),
         );
 
-        let recent: alloc::vec::Vec<_> = config
-            .recent_projects
-            .iter()
-            .filter(|path| crate::logic::project::valid_entry(path))
-            .take(4)
-            .cloned()
-            .collect();
-        section(
-            &body,
-            if recent.is_empty() {
-                t("Quick Access")
-            } else {
-                t("Recent Projects")
-            },
-        );
+        let caption = section(&body, "");
         let tools = ui::Card::new();
         tools.set_dock(ui::DOCK_TOP);
         tools.set_margin(24, 5, 24, 8);
         tools.set_padding(0, 4, 0, 4);
         tools.set_auto_size(true);
         body.add(&tools);
-        for (index, folder) in recent.iter().enumerate() {
-            let item = action(
-                "folder",
-                tc.accent,
-                path::basename(folder),
-                path::basename(path::parent(folder)),
-            );
-            item.set_tooltip(folder);
-            item.on_click_raw(activate, 10 + index as u64);
-            tools.add(&item);
-        }
-        if recent.is_empty() {
-            for (id, icon, label, key) in [
-                (4, "command", t("Command Palette"), &keys("View: Command Palette", "Ctrl+Shift+P")[..]),
-                (7, "adjustments", t("Toolchains"), ""),
-            ] {
-                let item = action(icon, tc.accent, label, key);
-                item.on_click_raw(activate, id);
-                tools.add(&item);
-            }
-        } else {
-            let item = action("history", tc.accent, t("Open Recent"), "");
-            item.on_click_raw(activate, 3);
-            tools.add(&item);
-        }
-        Self {
+        let tab = Self {
             panel,
             context,
-            recent,
+            caption,
+            tools,
+            recent: Default::default(),
+            known: Default::default(),
             header,
             title,
             body,
             compact: core::cell::Cell::new(None),
+        };
+        tab.show_recent(config, None);
+        tab
+    }
+
+    /// Lists the projects opened last, without the open one.
+    fn show_recent(&self, config: &Config, open: Option<&str>) {
+        let known = Some((config.recent_projects.clone(), open.map(Into::into)));
+        if *self.known.borrow() == known {
+            return;
         }
+        *self.known.borrow_mut() = known;
+        let mut recent = config.recent_projects.clone();
+        recent.retain(|entry| {
+            let own = open.is_some_and(|open| entry == open || path::parent(entry) == open && !path::is_directory(entry));
+            !own && crate::logic::project::valid_entry(entry)
+        });
+        recent.truncate(4);
+        let tc = ui::theme::colors();
+        self.tools.clear();
+        self.caption.set_text(if recent.is_empty() { t("Quick Access") } else { t("Recent Projects") });
+        for (index, folder) in recent.iter().enumerate() {
+            let item = action("folder", tc.accent, path::basename(folder), path::basename(path::parent(folder)));
+            item.set_tooltip(folder);
+            item.on_click_raw(activate, 10 + index as u64);
+            self.tools.add(&item);
+        }
+        if recent.is_empty() {
+            let keys = match crate::logic::shortcuts::current(&config.shortcuts, ("View: Command Palette", "Ctrl+Shift+P")) {
+                "" => String::new(),
+                keys => super::keys(keys),
+            };
+            for (id, icon, label, key) in
+                [(4, "command", t("Command Palette"), &keys[..]), (7, "adjustments", t("Toolchains"), "")]
+            {
+                let item = action(icon, tc.accent, label, key);
+                item.on_click_raw(activate, id);
+                self.tools.add(&item);
+            }
+        } else {
+            let item = action("history", tc.accent, t("Open Recent"), "");
+            item.on_click_raw(activate, 3);
+            self.tools.add(&item);
+        }
+        *self.recent.borrow_mut() = recent;
     }
 
     pub fn fit(&self, height: u32) {
@@ -259,6 +274,7 @@ impl WelcomeTab {
     }
 
     pub fn set_workspace(&self, folder: Option<&str>, detail: Option<&str>) {
+        self.show_recent(&crate::app().config, folder);
         self.title
             .set_text(folder.map(path::basename).unwrap_or("anyOS Studio"));
         let text = detail.unwrap_or_else(|| {
@@ -290,7 +306,9 @@ extern "C" fn activate(_: u32, _: u32, id: u64) {
         6 => commands::open_manifest(),
         7 => super::settings_dialog::show_toolchains(),
         10..=13 => {
-            if let Some(path) = crate::app().welcome.recent.get((id - 10) as usize).cloned() {
+            // Opening it changes the list.
+            let chosen = crate::app().welcome.recent.borrow().get((id - 10) as usize).cloned();
+            if let Some(path) = chosen {
                 commands::open_workspace(&path, true);
             }
         }

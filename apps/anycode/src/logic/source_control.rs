@@ -52,12 +52,19 @@ fn run(command: &str, file: &ChangedFile) {
 
 pub fn open() {
     if let Some(file) = chosen() {
+        let new_folder = file.path.ends_with('/');
         let file = full_path(&file);
-        if path::exists(&file) && !path::is_directory(&file) {
+        if path::is_directory(&file) && !new_folder {
+            say_own_repository();
+        } else if path::exists(&file) && !new_folder {
             commands::open_file(&file);
             commands::update_status();
         }
     }
+}
+
+fn say_own_repository() {
+    app().status.set_analysis_status(t("This is a repository of its own. Open its folder to see its changes."));
 }
 
 /// Stages a file, or takes it back.
@@ -71,6 +78,9 @@ pub fn stage() {
 
 pub fn discard() {
     let Some(file) = chosen().filter(|f| !f.staged && f.status != FileStatus::Conflicted) else { return };
+    if path::is_directory(&full_path(&file)) && !file.path.ends_with('/') {
+        return say_own_repository();
+    }
     let name = String::from(path::basename(file.path.trim_end_matches('/')));
     if file.status == FileStatus::Untracked {
         let target = full_path(&file);
@@ -95,6 +105,11 @@ pub fn discard() {
 
 pub fn compare() {
     let Some(file) = chosen().filter(|f| !f.path.ends_with('/')) else { return };
+    let folder = full_path(&file);
+    if path::is_directory(&folder) {
+        // The changes of a submodule are in its own repository.
+        return super::commands::open_workspace(&folder, true);
+    }
     if file.before.is_empty() && file.after.is_empty() {
         // A new file has nothing to compare with.
         return open();
@@ -106,6 +121,10 @@ pub fn compare() {
 /// Shows the contents before and after a change. The later ones may be in the
 /// file itself.
 pub fn compare_versions(file: &ChangedFile, in_file: bool, labels: [String; 2]) {
+    // A submodule is there as a folder.
+    if path::is_directory(&full_path(file)) {
+        return say_own_repository();
+    }
     let s = app();
     let folder = s.config.temp_dir.trim_end_matches('/');
     let mut wanted = Vec::new();
@@ -252,8 +271,17 @@ pub fn more() {
     if !git::handles_files(&app().git_state.root) {
         return app().status.set_analysis_status(t("Open a project with a repository in the Linux environment"));
     }
-    let actions: [(&str, fn()); 4] =
-        [("Commits...", || crate::ui::commits_window::show("")), ("Change Last Commit...", ask_last_commit), ("Set Changes Aside", set_aside), ("Bring Changes Back...", ask_aside)];
+    let mut actions: Vec<(&str, fn())> = Vec::from([
+        ("Commits...", (|| crate::ui::commits_window::show("")) as fn()),
+        ("Change Last Commit...", ask_last_commit),
+        ("Set Changes Aside", set_aside),
+        ("Bring Changes Back...", ask_aside),
+        ("Worktrees...", super::worktrees::choose),
+        ("Remove Worktree...", super::worktrees::choose_to_remove),
+    ]);
+    if super::worktrees::has_submodules() {
+        actions.push(("Load Submodules", super::worktrees::load_submodules));
+    }
     let rows = actions.iter().map(|a| Row { label: t(a.0).into(), detail: String::new(), picked: false }).collect();
     crate::ui::pick_dialog::show(t("Git"), rows, false, move |chosen| {
         if let Some(action) = chosen.and_then(|c| actions.get(*c.first()?)) {

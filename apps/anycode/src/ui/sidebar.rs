@@ -975,10 +975,11 @@ fn is_hidden_dir(name: &str) -> bool {
     )
 }
 
-/// Files that no one opens, such as those SQLite keeps while it writes.
+/// Files that no one opens, such as those SQLite keeps while it writes. In
+/// worktrees and submodules, `.git` is one.
 fn is_internal(name: &str) -> bool {
     let database = ["-journal", "-wal", "-shm"].iter().find_map(|end| name.strip_suffix(end));
-    matches!(name, "." | ".." | ".anycode-workspace") || database.is_some_and(|name| file_symbol(name).is_some_and(|symbol| symbol.0 == "database"))
+    matches!(name, "." | ".." | ".anycode-workspace" | ".git") || database.is_some_and(|name| file_symbol(name).is_some_and(|symbol| symbol.0 == "database"))
 }
 
 /// Changes with the names in the folder, whatever their order.

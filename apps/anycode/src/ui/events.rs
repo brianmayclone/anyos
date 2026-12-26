@@ -1082,7 +1082,9 @@ fn init_repository() {
 fn push() {
     // A new branch gets one of the same name in the other repository.
     let state = &app().git_state;
-    let config = anyos_std::fs::read_to_string(&path::join(&state.root, ".git/config")).unwrap_or_default();
+    let config = git::common_folder(&state.root)
+        .and_then(|git| anyos_std::fs::read_to_string(&path::join(&git, "config")).ok())
+        .unwrap_or_default();
     match crate::logic::branches::unpublished(&config, &state.branch).filter(|_| git::handles_files(&state.root)) {
         Some(remote) => exchange(git::GitOp::Push, &anyos_std::format!("push -u {remote} HEAD")),
         None => exchange(git::GitOp::Push, "push"),
@@ -1459,6 +1461,7 @@ fn execute_palette_command(cmd_id: u32) {
         115 => commands::stop(),
         150 => commands::manage_crates(),
         170 => assist::request_actions(),
+        295 => crate::logic::worktrees::choose(),
         294 => crate::ui::commits_window::show(""),
         246 => crate::logic::source_control::branches(),
         171 => commands::go_to_definition_at_cursor(),

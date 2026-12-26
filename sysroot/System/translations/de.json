@@ -8233,5 +8233,18 @@
   "Compared with the files now": "Verglichen mit den Dateien jetzt",
   "Compared with {}": "Verglichen mit {}",
   "Author": "Autor",
-  "This folder contains no project that can be built.": "In diesem Ordner ist kein Projekt, das sich bauen lässt."
+  "This folder contains no project that can be built.": "In diesem Ordner ist kein Projekt, das sich bauen lässt.",
+  "Worktrees": "Arbeitsbäume",
+  "Worktrees...": "Arbeitsbäume ...",
+  "New Worktree": "Neuer Arbeitsbaum",
+  "New Worktree...": "Neuer Arbeitsbaum ...",
+  "Remove Worktree": "Arbeitsbaum entfernen",
+  "Remove Worktree...": "Arbeitsbaum entfernen ...",
+  "Worktree removed": "Arbeitsbaum entfernt",
+  "Load Submodules": "Submodule laden",
+  "Name of the branch. It starts from {}.": "Name des Branches. Er beginnt bei {}.",
+  "There is no other worktree to remove": "Es gibt keinen anderen Arbeitsbaum zum Entfernen",
+  "This is a repository of its own. Open its folder to see its changes.": "Das ist ein eigenes Repository. Öffne seinen Ordner, um die Änderungen zu sehen.",
+  "Remove it with its changes?": "Mit seinen Änderungen entfernen?",
+  "What is not committed in {} will be lost. The branch stays.": "Was in {} nicht committet ist, geht verloren. Der Branch bleibt."
 }
