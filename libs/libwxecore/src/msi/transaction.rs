@@ -376,6 +376,7 @@ pub(super) fn apply_inputs_phased(
         for (i, path) in folders.keys().enumerate() {
             if fs::lstat(path, &mut [0; 7]) == 0 {
                 if check(path, 1).is_none() || (!existing && path == &private) {
+                    fs::write(2, format!("[wxe-msi] in the way of a folder: {path}\n").as_bytes());
                     return Err(CHANGED);
                 }
                 ownership[i] = 0;

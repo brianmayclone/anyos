@@ -1639,7 +1639,10 @@ fn complete<T: super::staged::Source>(
                 true
             },
         )
-        .map_err(|_| failure)
+        .map_err(|reason| {
+            fs::write(2, format!("[wxe-msi] the files were not changed: {reason}\n").as_bytes());
+            failure
+        })
     })();
     if result.is_err() {
         script.rollback(&mut run_deferred);
