@@ -282,9 +282,6 @@ extern "C" fn image_encode_export(
 /// - `out_pixels`: output buffer (size*size u32s)
 ///
 /// Returns 0 on success, negative on error.
-///
-/// Supports both IPAK v1 (SVG paths, runtime rasterized) and v2 (pre-rasterized
-/// alpha maps, color applied at runtime).
 extern "C" fn iconpack_render_export(
     pak: *const u8, pak_len: u32,
     name: *const u8, name_len: u32,
@@ -299,10 +296,13 @@ extern "C" fn iconpack_render_export(
     let pixel_count = (size as usize) * (size as usize);
     let out = unsafe { core::slice::from_raw_parts_mut(out_pixels, pixel_count) };
 
-    render_from_pak(pak_data, name_data, filled != 0, size, color, out)
+    match crate::iconpack::lookup(pak_data, name_data, filled != 0) {
+        Some(drawing) => draw_symbol(drawing, size, color, out),
+        None => crate::types::ERR_UNSUPPORTED,
+    }
 }
 
-/// Cached variant: uses ico.pak from internal cache (lazy-loaded on first call).
+/// The same for the pack of the system. Only the drawing of the symbol is read.
 extern "C" fn iconpack_render_cached_export(
     name: *const u8, name_len: u32,
     filled: u32, size: u32, color: u32,
@@ -315,12 +315,10 @@ extern "C" fn iconpack_render_cached_export(
     let pixel_count = (size as usize) * (size as usize);
     let out = unsafe { core::slice::from_raw_parts_mut(out_pixels, pixel_count) };
 
-    let pak_data = match crate::iconpack::cached_pak() {
-        Some(d) => d,
-        None => return crate::types::ERR_UNSUPPORTED,
-    };
-
-    render_from_pak(pak_data, name_data, filled != 0, size, color, out)
+    match crate::iconpack::load(name_data, filled != 0) {
+        Some(drawing) => draw_symbol(&drawing, size, color, out),
+        None => crate::types::ERR_UNSUPPORTED,
+    }
 }
 
 // ── Trim-and-scale export ───────────────────────────
@@ -333,57 +331,16 @@ extern "C" fn trim_and_scale_export(
     crate::scale::trim_and_scale(src, src_w, src_h, dst, dst_w, dst_h)
 }
 
-/// Shared render logic for both export variants.
-fn render_from_pak(pak_data: &[u8], name_data: &[u8], filled: bool, size: u32, color: u32, out: &mut [u32]) -> i32 {
-    let pixel_count = (size as usize) * (size as usize);
-    let ver = crate::iconpack::version(pak_data);
-
-    if ver == 2 {
-        let entry = match crate::iconpack::lookup_v2(pak_data, name_data, filled) {
-            Some(e) => e,
-            None => return crate::types::ERR_UNSUPPORTED,
-        };
-
-        let isz = entry.icon_size as u32;
-        let ca = (color >> 24) & 0xFF;
-        let color_rgb = color & 0x00FFFFFF;
-
-        if size == isz {
-            for i in 0..pixel_count {
-                let alpha = entry.alpha[i] as u32;
-                if alpha == 0 {
-                    out[i] = 0;
-                } else {
-                    let a = (alpha * ca + 127) / 255;
-                    out[i] = (a << 24) | color_rgb;
-                }
-            }
-        } else {
-            let src_count = (isz * isz) as usize;
-            let mut tmp = alloc::vec![0u32; src_count];
-            for i in 0..src_count {
-                let alpha = entry.alpha[i] as u32;
-                if alpha == 0 {
-                    tmp[i] = 0;
-                } else {
-                    let a = (alpha * ca + 127) / 255;
-                    tmp[i] = (a << 24) | color_rgb;
-                }
-            }
-            crate::scale::scale_image(
-                tmp.as_ptr(), isz, isz,
-                out.as_mut_ptr(), size, size,
-                crate::scale::MODE_SCALE,
-            );
-        }
-
-        0
-    } else {
-        let entry = match crate::iconpack::lookup(pak_data, name_data, filled) {
-            Some(e) => e,
-            None => return crate::types::ERR_UNSUPPORTED,
-        };
-
-        crate::svg_raster::render_icon(entry.data, filled, size, color, out)
+/// Draws a symbol in one colour.
+fn draw_symbol(drawing: &[u8], size: u32, color: u32, out: &mut [u32]) -> i32 {
+    let mut alpha = alloc::vec![0; out.len()];
+    if !crate::symbol::draw(drawing, size as usize, &mut alpha) {
+        return crate::types::ERR_INVALID_DATA;
     }
+    let (rgb, strength) = (color & 0x00FF_FFFF, color >> 24);
+    for (pixel, alpha) in out.iter_mut().zip(alpha) {
+        let a = (alpha as u32 * strength + 127) / 255;
+        *pixel = if a == 0 { 0 } else { a << 24 | rgb };
+    }
+    0
 }

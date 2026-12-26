@@ -110,7 +110,7 @@ fn paragraph(v: &ui::View, text: &str, mut y: i32, color: u32) -> i32 {
 }
 
 fn symbol(name: &str, color: u32) -> Option<ui::Icon> {
-    ui::Icon::system(name, ui::IconType::Outline, color, 64)
+    ui::steps::symbol(name, color)
 }
 
 fn picture(app: &App) -> Option<ui::Icon> {

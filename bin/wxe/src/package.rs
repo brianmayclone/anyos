@@ -119,7 +119,7 @@ fn page(v: &ui::View, symbol: &str, color: u32, title: &str, detail: &str) {
     let c = ui::theme::colors();
     BAR.store(0, Relaxed);
     v.clear();
-    if let Some(icon) = ui::Icon::system(symbol, ui::IconType::Outline, color, 64) {
+    if let Some(icon) = ui::steps::symbol(symbol, color) {
         let view = ui::ImageView::new(64, 64);
         view.set_position(24, 24);
         view.set_scale_mode(ui::SCALE_FIT);

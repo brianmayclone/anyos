@@ -33,8 +33,10 @@ pub fn page(v: &View, picture: Option<Icon>, title: &str, detail: &str) {
     label(v, detail, 108, 60, WIDTH - 132, 13, c.text_secondary);
 }
 
+/// A symbol as picture of a step, drawn for the scale of the display.
 pub fn symbol(name: &str, color: u32) -> Option<Icon> {
-    Icon::system(name, IconType::Outline, color, 64)
+    let size = crate::dpi::scale_size(64, theme::get_scale_factor());
+    Icon::system(name, IconType::Outline, color, size)
 }
 
 pub fn label(v: &View, text: &str, x: i32, y: i32, w: u32, size: u32, color: u32) -> Label {

@@ -77,7 +77,7 @@ fn parse_icon_names(pak: &[u8]) -> Vec<UniqueIcon> {
         return icons;
     }
     let version = u16_le(&pak[4..6]);
-    if version != 2 {
+    if version != 3 {
         return icons;
     }
 

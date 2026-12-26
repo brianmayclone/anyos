@@ -1,231 +1,100 @@
-//! ico.pak reader — binary search for icons by name.
+//! Finds symbols in `ico.pak`. `tools/symbols.py` describes the format and
+//! `symbol.rs` draws what is found here.
 //!
-//! Supports two formats:
-//! - **v1** (18B header): SVG path strings, rendered at runtime
-//! - **v2** (20B header): Pre-rasterized alpha maps, color applied at runtime
-//!
-//! Filled icons are stored first, then outline icons, both sorted by name.
-
-/// Result of looking up an icon in a v1 pak (SVG path strings).
-pub struct IconEntry<'a> {
-    pub path_count: u16,
-    /// Raw SVG path d="" strings, multiple paths separated by \0.
-    pub data: &'a [u8],
-}
-
-/// Result of looking up an icon in a v2 pak (pre-rasterized alpha map).
-pub struct IconEntryV2<'a> {
-    /// Alpha map data (icon_size × icon_size bytes, u8 per pixel).
-    pub alpha: &'a [u8],
-    /// Pre-rendered icon size in pixels (square).
-    pub icon_size: u16,
-}
-
-/// Detect the IPAK version. Returns 0 if invalid.
-pub fn version(pak: &[u8]) -> u16 {
-    if pak.len() < 6 || &pak[0..4] != b"IPAK" {
-        return 0;
-    }
-    u16_le(&pak[4..6])
-}
-
-/// Look up an icon by name in a v2 ico.pak buffer.
-///
-/// Returns the icon's pre-rasterized alpha map if found.
-pub fn lookup_v2<'a>(pak: &'a [u8], name: &[u8], filled: bool) -> Option<IconEntryV2<'a>> {
-    if pak.len() < 20 || &pak[0..4] != b"IPAK" || u16_le(&pak[4..6]) != 2 {
-        return None;
-    }
-
-    let filled_count = u16_le(&pak[6..8]) as usize;
-    let outline_count = u16_le(&pak[8..10]) as usize;
-    let icon_size = u16_le(&pak[10..12]);
-    let names_offset = u32_le(&pak[12..16]) as usize;
-    let data_offset = u32_le(&pak[16..20]) as usize;
-
-    let alpha_len = (icon_size as usize) * (icon_size as usize);
-
-    let (start_idx, count) = if filled {
-        (0, filled_count)
-    } else {
-        (filled_count, outline_count)
-    };
-
-    let entry_size = 16;
-    let index_base = 20;
-
-    let mut lo = 0usize;
-    let mut hi = count;
-
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let entry_off = index_base + (start_idx + mid) * entry_size;
-        if entry_off + entry_size > pak.len() {
-            return None;
-        }
-
-        let name_off = u32_le(&pak[entry_off..entry_off + 4]) as usize;
-        let name_len = u16_le(&pak[entry_off + 4..entry_off + 6]) as usize;
-
-        let abs_name_off = names_offset + name_off;
-        if abs_name_off + name_len > pak.len() {
-            return None;
-        }
-
-        let entry_name = &pak[abs_name_off..abs_name_off + name_len];
-
-        match cmp_bytes(name, entry_name) {
-            core::cmp::Ordering::Equal => {
-                let d_off = u32_le(&pak[entry_off + 8..entry_off + 12]) as usize;
-                let abs_data_off = data_offset + d_off;
-                if abs_data_off + alpha_len > pak.len() {
-                    return None;
-                }
-
-                return Some(IconEntryV2 {
-                    alpha: &pak[abs_data_off..abs_data_off + alpha_len],
-                    icon_size,
-                });
-            }
-            core::cmp::Ordering::Less => hi = mid,
-            core::cmp::Ordering::Greater => lo = mid + 1,
-        }
-    }
-
-    None
-}
-
-/// Look up an icon by name in a v1 ico.pak buffer (SVG path strings).
-pub fn lookup<'a>(pak: &'a [u8], name: &[u8], filled: bool) -> Option<IconEntry<'a>> {
-    if pak.len() < 18 || &pak[0..4] != b"IPAK" {
-        return None;
-    }
-
-    let filled_count = u16_le(&pak[6..8]) as usize;
-    let outline_count = u16_le(&pak[8..10]) as usize;
-    let names_offset = u32_le(&pak[10..14]) as usize;
-    let data_offset = u32_le(&pak[14..18]) as usize;
-
-    let (start_idx, count) = if filled {
-        (0, filled_count)
-    } else {
-        (filled_count, outline_count)
-    };
-
-    let entry_size = 16;
-    let index_base = 18;
-
-    let mut lo = 0usize;
-    let mut hi = count;
-
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let entry_off = index_base + (start_idx + mid) * entry_size;
-        if entry_off + entry_size > pak.len() {
-            return None;
-        }
-
-        let name_off = u32_le(&pak[entry_off..entry_off + 4]) as usize;
-        let name_len = u16_le(&pak[entry_off + 4..entry_off + 6]) as usize;
-
-        let abs_name_off = names_offset + name_off;
-        if abs_name_off + name_len > pak.len() {
-            return None;
-        }
-
-        let entry_name = &pak[abs_name_off..abs_name_off + name_len];
-
-        match cmp_bytes(name, entry_name) {
-            core::cmp::Ordering::Equal => {
-                let path_count = u16_le(&pak[entry_off + 6..entry_off + 8]);
-                let d_off = u32_le(&pak[entry_off + 8..entry_off + 12]) as usize;
-                let d_len = u32_le(&pak[entry_off + 12..entry_off + 16]) as usize;
-
-                let abs_data_off = data_offset + d_off;
-                if abs_data_off + d_len > pak.len() {
-                    return None;
-                }
-
-                return Some(IconEntry {
-                    path_count,
-                    data: &pak[abs_data_off..abs_data_off + d_len],
-                });
-            }
-            core::cmp::Ordering::Less => hi = mid,
-            core::cmp::Ordering::Greater => lo = mid + 1,
-        }
-    }
-
-    None
-}
-
-// ── Static PAK cache ────────────────────────────────────────────────
-//
-// Loaded once on first use, then all subsequent icon renders use the
-// cached data.  No per-app file reads needed.
+//! Only the list of names stays in memory. The drawing of a symbol is read
+//! when it is needed; the libraries for windows keep the finished pictures.
 
 use alloc::vec::Vec;
+use core::cmp::Ordering;
+use core::sync::atomic::{AtomicPtr, Ordering::*};
 
-const ICO_PAK_PATH: &[u8] = b"/System/media/ico.pak";
+const PATH: &[u8] = b"/System/media/ico.pak";
+const HEAD: usize = 20;
+const ENTRY: usize = 16;
+/// No drawing is near this size. A damaged pack must not ask for more.
+const LARGEST: usize = 256 * 1024;
 
-static mut PAK_CACHE: Option<Vec<u8>> = None;
+fn number(b: &[u8], at: usize) -> Option<usize> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize)
+}
 
-/// Get a reference to the cached ico.pak data.
-/// Lazy-loads from disk on first call; subsequent calls are free.
-pub fn cached_pak() -> Option<&'static [u8]> {
-    unsafe {
-        if PAK_CACHE.is_none() {
-            PAK_CACHE = Some(load_file(ICO_PAK_PATH)?);
+fn small(b: &[u8], at: usize) -> Option<usize> {
+    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize)
+}
+
+/// Where the list of names ends and the drawings begin.
+fn list_end(pack: &[u8]) -> Option<usize> {
+    if pack.get(..4)? != b"IPAK" || small(pack, 4)? != 3 { return None; }
+    number(pack, 16)
+}
+
+/// Place and length of a drawing in the file.
+fn find(pack: &[u8], name: &[u8], filled: bool) -> Option<(usize, usize)> {
+    let drawings = list_end(pack)?;
+    let (areas, lines, names) = (small(pack, 6)?, small(pack, 8)?, number(pack, 12)?);
+    let (mut low, mut high) = if filled { (0, areas) } else { (areas, areas + lines) };
+    while low < high {
+        let middle = (low + high) / 2;
+        let entry = HEAD + middle * ENTRY;
+        let start = names.checked_add(number(pack, entry)?)?;
+        match name.cmp(pack.get(start..start.checked_add(small(pack, entry + 4)?)?)?) {
+            Ordering::Less => high = middle,
+            Ordering::Greater => low = middle + 1,
+            Ordering::Equal => {
+                return Some((drawings.checked_add(number(pack, entry + 8)?)?, number(pack, entry + 12)?));
+            }
         }
-        PAK_CACHE.as_deref()
     }
+    None
 }
 
-/// Read an entire file into a Vec<u8> using raw syscalls.
-fn load_file(path: &[u8]) -> Option<Vec<u8>> {
-    let fd = crate::syscall::open(path);
-    if fd == u32::MAX { return None; }
-
-    let mut stat = [0u32; 4];
-    if crate::syscall::fstat(fd, &mut stat) != 0 {
-        crate::syscall::close(fd);
-        return None;
-    }
-    let file_size = stat[1] as usize;
-    if file_size == 0 || file_size > 16 * 1024 * 1024 {
-        crate::syscall::close(fd);
-        return None;
-    }
-
-    let mut data = alloc::vec![0u8; file_size];
-    let mut read = 0usize;
-    while read < file_size {
-        let n = crate::syscall::read(fd, &mut data[read..]);
-        if n == 0 || n == u32::MAX { break; }
-        read += n as usize;
-    }
-    crate::syscall::close(fd);
-
-    if read == 0 { return None; }
-    data.truncate(read);
-    Some(data)
+/// The drawing of a symbol in a pack that is in memory.
+pub fn lookup<'a>(pack: &'a [u8], name: &[u8], filled: bool) -> Option<&'a [u8]> {
+    let (at, length) = find(pack, name, filled)?;
+    pack.get(at..at.checked_add(length)?)
 }
 
-// ── Helpers ─────────────────────────────────────────────────────────
+/// The list of names, read once. Threads that come first at the same time
+/// read it twice, and one copy is dropped.
+static LIST: AtomicPtr<Vec<u8>> = AtomicPtr::new(core::ptr::null_mut());
 
-fn u16_le(b: &[u8]) -> u16 {
-    u16::from_le_bytes([b[0], b[1]])
-}
-
-fn u32_le(b: &[u8]) -> u32 {
-    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
-}
-
-fn cmp_bytes(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
-    let len = a.len().min(b.len());
-    for i in 0..len {
-        if a[i] < b[i] { return core::cmp::Ordering::Less; }
-        if a[i] > b[i] { return core::cmp::Ordering::Greater; }
+fn list() -> Option<&'static [u8]> {
+    let mut list = LIST.load(Acquire);
+    if list.is_null() {
+        let end = list_end(&read(0, HEAD)?)?;
+        if end > LARGEST * 4 { return None; }
+        let new = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(read(0, end)?));
+        list = match LIST.compare_exchange(core::ptr::null_mut(), new, AcqRel, Acquire) {
+            Ok(_) => new,
+            Err(first) => {
+                drop(unsafe { alloc::boxed::Box::from_raw(new) });
+                first
+            }
+        };
     }
-    a.len().cmp(&b.len())
+    Some(unsafe { (*list).as_slice() })
+}
+
+/// The drawing of a symbol of the system.
+pub fn load(name: &[u8], filled: bool) -> Option<Vec<u8>> {
+    let (at, length) = find(list()?, name, filled)?;
+    if length > LARGEST { return None; }
+    read(at, length)
+}
+
+fn read(at: usize, length: usize) -> Option<Vec<u8>> {
+    let file = crate::syscall::open(PATH);
+    if file == u32::MAX { return None; }
+    let mut data = alloc::vec![0; length];
+    let mut done = 0;
+    if at == 0 || crate::syscall::seek(file, at as u32) == at as u32 {
+        while done < length {
+            match crate::syscall::read(file, &mut data[done..]) {
+                0 | u32::MAX => break,
+                n => done += n as usize,
+            }
+        }
+    }
+    crate::syscall::close(file);
+    (done == length).then_some(data)
 }

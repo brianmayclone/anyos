@@ -22,7 +22,7 @@ pub mod scale;
 mod syscall;
 #[cfg(not(feature = "host"))]
 pub mod iconpack;
-pub mod svg_raster;
+pub mod symbol;
 
 // Stub module for host mode (iconpack uses anyOS syscalls)
 #[cfg(feature = "host")]

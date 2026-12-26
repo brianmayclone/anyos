@@ -56,8 +56,9 @@ fn page(v: &ui::View, art: Art, title: &str, detail: &str) {
             picture.set_pixels(&pixels, 128, 128);
         }
         Art::Symbol(name, color) => {
-            if let Some(i) = ui::Icon::system(name, ui::IconType::Outline, color, 64) {
-                picture.set_pixels(&i.pixels, 64, 64);
+            if let Some(i) = ui::steps::symbol(name, color) {
+                picture.set_scale_mode(ui::SCALE_FIT);
+                picture.set_pixels(&i.pixels, i.width, i.height);
             }
         }
     }

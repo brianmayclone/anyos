@@ -22,7 +22,7 @@ pub mod lzw;
 pub mod video;
 pub mod scale;
 pub mod iconpack;
-pub mod svg_raster;
+pub mod symbol;
 #[cfg(not(feature = "host"))]
 mod syscall;
 #[cfg(not(feature = "host"))]

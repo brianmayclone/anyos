@@ -20,6 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent.parent / "tools"))
+import symbols as symbol_pack
 ARCH = os.environ.get("MXE_ARCH", "x86_64")
 TARGET = f"{ARCH}-apple-macos11"
 
@@ -193,15 +195,10 @@ class Builder:
         """An assembler file with pictures of anyOS under the names of macOS:
         a count, names of 64 bytes, then the alpha values of 32 x 32 pixels."""
         pack = (HERE.parent.parent / "sysroot/System/media/ico.pak").read_bytes()
-        filled, plain, _ = struct.unpack("<3H", pack[6:12])
-        names, data = struct.unpack("<2I", pack[12:20])
-        icons = {}
-        for i in range(filled + plain):
-            start, length, _, place, _ = struct.unpack_from("<IHHII", pack, 20 + 16 * i)
-            name = pack[names + start:names + start + length].decode() + ("*" if i < filled else "")
-            icons[name] = pack[data + place:data + place + 1024]
+        drawings = symbol_pack.symbols(pack)
         lines = [l.split() for l in (HERE / "appkit/symbols.txt").read_text().splitlines() if l and l[0] != "#"]
-        table = struct.pack("<I", len(lines)) + b"".join(n.encode().ljust(64, b"\0") for n, _ in lines) + b"".join(icons[i] for _, i in lines)
+        table = struct.pack("<I", len(lines)) + b"".join(n.encode().ljust(64, b"\0") for n, _ in lines) + b"".join(
+            symbol_pack.alpha(drawings[i.removesuffix("*"), i.endswith("*")], 32) for _, i in lines)
         out, source = self.work / "symbols.bin", self.work / "symbols.S"
         if not out.exists() or out.read_bytes() != table:
             out.write_bytes(table)

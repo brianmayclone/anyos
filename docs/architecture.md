@@ -1225,7 +1225,7 @@ See [uisys API](uisys-api.md) for the complete component reference.
 
 ### libimage.dlib
 
-Image and video decoding/encoding library. Uses caller-provided memory for most operations; the `iconpack_render_cached` function lazy-loads and caches ico.pak internally.
+Image and video decoding/encoding library. Uses caller-provided memory for most operations; the `iconpack_render_cached` function keeps the list of names of ico.pak.
 
 | Format | Features |
 |--------|----------|
@@ -1235,7 +1235,7 @@ Image and video decoding/encoding library. Uses caller-provided memory for most 
 | **GIF** | LZW, transparency, interlacing (first frame) |
 | **ICO** | Multi-size selection, BMP-in-ICO (1/4/8/24/32bpp), PNG-in-ICO |
 | **MJV** | Motion JPEG Video container (per-frame JPEG decode) |
-| **IPAK** | Icon pack v2 (6000+ Tabler Icons, pre-rasterized alpha maps) |
+| **IPAK** | Symbol pack (6000+ Tabler Icons as lines and areas, sharp at every size) |
 
 Also provides bilinear image scaling (stretch/contain/cover modes).
 

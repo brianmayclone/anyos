@@ -110,13 +110,15 @@ fn main() {
 
 ### Memory Model
 
-The DLL is mostly **stateless** with caller-provided buffers. The only internal state is the `iconpack_render_cached` function which lazy-loads and caches `/System/media/ico.pak` on first call:
+The DLL is mostly **stateless** with caller-provided buffers:
 
 1. **Image data** (`&[u8]`): The raw file bytes (read from disk)
 2. **Pixel buffer** (`&mut [u32]`): Output ARGB8888 pixels, `width * height` elements
 3. **Scratch buffer** (`&mut [u8]`): Working memory for the decoder, size from `probe()`
 
 This design avoids heap allocation inside the DLL, making it safe for use across process address spaces.
+
+The only internal state belongs to `iconpack_render_cached`: it keeps the list of names of `/System/media/ico.pak` after the first call.
 
 ---
 
@@ -434,19 +436,9 @@ Encode ARGB8888 pixels to BMP format.
 
 ## Iconpack Functions
 
-The icon pack system renders SVG icons from the binary `ico.pak` file containing 6000+ Tabler Icons in both filled and outline variants.
+`/System/media/ico.pak` holds more than 6000 single-colour symbols of the Tabler Icons set, filled and as outline. They are stored as lines and areas and are drawn for the size that is asked for, so they are sharp at every size and scale.
 
-**Icon pack format (IPAK v2):**
-
-| Offset | Size | Field |
-|--------|------|-------|
-| 0 | 4 | Magic: `IPAK` |
-| 4 | 2 | Version (2) |
-| 6 | 2 | Filled icon count |
-| 8 | 2 | Outline icon count |
-| 10 | 2 | Pre-rasterized icon size (pixels) |
-| 12 | 4 | Names section offset |
-| 16 | 4 | Data section offset |
+`tools/symbols.py` describes the format (IPAK version 3) and packs a new version of the set.
 
 Icons are looked up by name (e.g. `"device-floppy"`, `"folder-open"`) and rendered with a caller-specified color and size.
 
@@ -476,7 +468,7 @@ pub fn iconpack_render_cached(
 ) -> Result<(), ImageError>
 ```
 
-Render an icon using the DLL's internal ico.pak cache. The DLL lazy-loads `/System/media/ico.pak` on first call -- no client-side file reads needed. Preferred over `iconpack_render` for normal use.
+Render an icon of the system. On the first call the library reads the list of names (about 200 KB); after that it reads only the drawing that is asked for. Preferred over `iconpack_render`.
 
 **Parameters:**
 - `name` -- Icon name (e.g. `"device-floppy"`, `"arrow-back-up"`)
@@ -486,10 +478,8 @@ Render an icon using the DLL's internal ico.pak cache. The DLL lazy-loads `/Syst
 - `out` -- Output pixel buffer (`size * size` elements)
 
 **Notes:**
-- The pak file is loaded once and cached for the lifetime of the process
-- If the requested size doesn't match the pre-rasterized size, the icon is scaled automatically
-- Returns `Err(Unsupported)` if the icon name is not found or the pak file cannot be loaded
-- Maximum pak file size: 2 MiB
+- The result is not kept. `libanyui_client::Icon::system` and the buttons of anyui keep the finished pictures
+- Returns `Err(Unsupported)` if the icon name is not found or the pack cannot be read
 
 ---
 

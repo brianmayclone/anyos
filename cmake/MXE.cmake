@@ -165,6 +165,7 @@ if(MXE_READY)
                 "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
                 "${MXE_LLVM}" "${CMAKE_BINARY_DIR}/mxe-libraries-${PROCESSOR}" "${MXE_ROOT_${PROCESSOR}}"
         DEPENDS ${MXE_LIBRARY_FILES} "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
+                "${CMAKE_SOURCE_DIR}/tools/symbols.py" "${CMAKE_SOURCE_DIR}/sysroot/System/media/ico.pak"
         COMMENT "Building the system libraries for macOS programs (${PROCESSOR})"
         JOB_POOL heavy
         VERBATIM

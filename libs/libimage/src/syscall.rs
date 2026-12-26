@@ -17,7 +17,7 @@ pub fn read(fd: u32, buf: &mut [u8]) -> u32 {
     libsyscall::read(fd, buf)
 }
 
-/// Get file stats. stat_buf: [type, size, flags, ...]. Returns 0 on success.
-pub fn fstat(fd: u32, stat_buf: &mut [u32; 4]) -> u32 {
-    libsyscall::fstat(fd, stat_buf)
+/// Go to a place in the file. Returns it, or u32::MAX on error.
+pub fn seek(fd: u32, to: u32) -> u32 {
+    libsyscall::lseek(fd, to as i32, 0)
 }
