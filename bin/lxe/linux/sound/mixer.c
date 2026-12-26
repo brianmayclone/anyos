@@ -20,7 +20,7 @@ static struct {
 
 static struct {
     enum { CLOSED, ASKED, LIVE, REFUSED } state;
-    uint64_t asked, last;
+    uint64_t refused, last;
 } input;
 
 uint64_t now_usec(void) {
@@ -112,12 +112,9 @@ static void play(void) {
 void microphone_wanted(void) {
     uint64_t now = now_usec();
     if (input.state == ASKED || input.state == LIVE) return;
-    if (input.asked && now - input.asked < AGAIN) {
-        input.state = REFUSED;
-        return;
-    }
-    input.asked = now;
-    input.state = microphone_ask() ? ASKED : REFUSED;
+    bool ask = !input.refused || now - input.refused >= AGAIN;
+    input.state = ask && microphone_ask() ? ASKED : REFUSED;
+    if (ask && input.state == REFUSED) input.refused = now;
 }
 
 static void hear(const float (*frames)[2], unsigned count) {
@@ -138,7 +135,7 @@ static void listen(void) {
         int count = microphone_read(pcm[0], 1024);
         if (count < 0) {
             input.state = REFUSED;
-            input.asked = now_usec();
+            input.refused = now_usec();
         }
         if (count <= 0) break;
         input.state = LIVE;

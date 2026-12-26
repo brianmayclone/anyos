@@ -46,12 +46,13 @@ def level(samples, hertz, rate=48000):
 
 
 class Server:
-    def __init__(self, binary, folder, **env):
+    def __init__(self, binary, folder, wrapper=(), **env):
         self.out = folder / "out.raw"
         self.out.unlink(missing_ok=True)
         path = folder / "sound"
+        self.wrapped = bool(wrapper)
         env = {k: v for k, v in os.environ.items() if k != "DISPLAY"} | {"SOUND_OUT": str(self.out)} | env
-        self.process = subprocess.Popen([binary, path], stdout=subprocess.PIPE, env=env)
+        self.process = subprocess.Popen([*wrapper, binary, path, "Test"], stdout=subprocess.PIPE, env=env)
         assert self.process.stdout.read(1) == b"r"
         assert path.stat().st_mode & 0o777 == 0o700
         os.environ["PULSE_SERVER"] = f"unix:{path}/native"
@@ -63,6 +64,8 @@ class Server:
         assert self.process.poll() is None, "the server has crashed"
         self.process.kill()
         self.process.wait()
+        if self.wrapped:
+            subprocess.run(["pkill", "-f", str(self.out.parent / "sound")])
 
     def heard(self):
         pcm = array.array("h", self.out.read_bytes())
@@ -138,6 +141,9 @@ def check_recording(simple, binary, folder):
         got = [v / 32768 for v in pcm[22050:]]
         print(f"microphone: level {level(got, 1000, 44100):.3f}")
         assert abs(level(got, 1000, 44100) - 16000 / 32768) < 0.03
+        # A program may stop and begin again, for example with other settings.
+        pcm = array.array("h", record(simple, Spec(S16, 48000, 1), 0.6, 2, buffer=short))
+        assert abs(level([v / 32768 for v in pcm[14400:]], 1000) - 16000 / 32768) < 0.03
     with Server(binary, folder, SOUND_REFUSE="1"):
         # A program without a consent hears silence, in time.
         begin = time.monotonic()
@@ -241,6 +247,27 @@ def check_symbols(files, source, folder):
     assert not newer, newer
 
 
+TRY = "import lxe_sound as t; s, _ = t.library(); s.pa_simple_free(t.connect(s, t.RECORD, t.Spec(t.S16, 48000, 2){}))"
+
+
+def check_strangers(binary, folder):
+    """A consent is for one program. Others of the same user get no recording."""
+    def runs(code, before=()):
+        env = os.environ | {"PYTHONPATH": str(ROOT / "tests/audio")}
+        return subprocess.run([*before, sys.executable, "-c", code], env=env, capture_output=True, text=True)
+
+    with Server(binary, folder):
+        assert runs(TRY.format("")).returncode == 0
+        # A child of a child.
+        assert runs(f"import subprocess, sys; sys.exit(subprocess.call([sys.executable, '-c', {TRY.format('')!r}]))").returncode == 0
+    # Here a shell is the program, so this test is a stranger.
+    with Server(binary, folder, ("sh", "-c", '"$0" "$@"; true')):
+        stranger = runs(TRY.format(""))
+        assert stranger.returncode and "no connection: 1" in stranger.stderr, stranger.stderr
+        assert runs(TRY.format(", b'anyos_output.monitor'")).returncode
+    print("strangers: no recording")
+
+
 def check_left_over(binary, folder):
     """Directories of programs that have ended go, those of others stay."""
     ended = subprocess.Popen(["true"])
@@ -271,6 +298,7 @@ def main():
             return
         os.environ["HOME"] = name  # the library writes a cookie
         simple, pulse = found
+        check_strangers(binary, folder)
         check_questions(pulse, binary, folder)
         check_playback(simple, binary, folder)
         check_recording(simple, binary, folder)

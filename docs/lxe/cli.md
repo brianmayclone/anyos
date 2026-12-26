@@ -393,7 +393,10 @@ microphone. It converts formats, rates and channels to 48 kHz stereo and
 mixes the streams of the program, so that anyOS shows the program once in
 its volume list. A recording from the microphone opens the usual question
 of anyOS. Until it is answered, and after a refusal, the program hears
-silence. The monitor only has the sound of the same program, not that of
+silence. Only the program that was started and its descendants can record,
+others that find the socket are refused. A signed-in administrator is not
+asked yet and only records silence, because Linux programs then run as
+another user than the desktop. The monitor only has the sound of the same program, not that of
 the whole computer. Uploaded samples, modules, shared memory and moving a
 stream do not exist.
 

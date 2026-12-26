@@ -137,7 +137,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
     # Sound for programs that use PulseAudio.
     set(LXE_SOUND_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/sound")
     set(LXE_SOUND_ELF "${LXE_USER_DIR}/lxe-sound")
-    set(LXE_SOUND_FILES main.c server.c command.c info.c stream.c mixer.c convert.c wire.c device.c)
+    set(LXE_SOUND_FILES main.c server.c peer.c command.c info.c stream.c mixer.c convert.c wire.c device.c)
     list(TRANSFORM LXE_SOUND_FILES PREPEND "${LXE_SOUND_SRC}/")
     add_custom_command(
       OUTPUT "${LXE_SOUND_ELF}"

@@ -76,6 +76,11 @@ void acknowledge(struct client *c, uint32_t tag);
 uint32_t next_index(void);
 void copy_text(char *to, size_t room, const char *from);
 
+// peer.c
+void remember_program(const char *name);
+void show_program_name(void);
+bool belongs_to_program(int fd);
+
 // command.c
 void handle(struct client *c, const uint8_t *data, size_t size);
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// lxe-sound DIRECTORY: offers DIRECTORY/native, then reports with one byte.
+// lxe-sound DIRECTORY NAME: offers DIRECTORY/native to the program NAME, which
+// is the parent process, then reports with one byte.
 #define _DEFAULT_SOURCE
 #include "server.h"
 #include <dirent.h>
@@ -38,10 +39,11 @@ static void remove_left_over(const char *own) {
 
 int main(int argc, char **argv) {
     struct sockaddr_un address = {.sun_family = AF_UNIX};
-    if (argc != 2 || snprintf(address.sun_path, sizeof address.sun_path, "%s/native", argv[1]) >=
+    if (argc != 3 || snprintf(address.sun_path, sizeof address.sun_path, "%s/native", argv[1]) >=
                          (int)sizeof address.sun_path)
         return 2;
     signal(SIGPIPE, SIG_IGN);
+    remember_program(argv[2]);
     // Only the user may enter it. A directory of an earlier program with the
     // same number can be left over.
     umask(077);

@@ -3,7 +3,6 @@
 #include "server.h"
 #include <stdlib.h>
 #include <string.h>
-#include <sys/prctl.h>
 
 enum {
     MOST = 4 << 20,        // bytes in the buffer of a stream
@@ -397,7 +396,8 @@ void create_stream(struct client *c, uint32_t tag, struct reader *r, bool record
     uint32_t source = MONITOR;
     struct output *from = record ? find_source(device, device_name, &source) : NULL;
     enum error wrong = r->failed ? PROTOCOL : !spec_valid(s->spec) ? INVALID
-        : (record ? !from : !find_sink(device, device_name)) ? NO_ENTITY : 0;
+        : (record ? !from : !find_sink(device, device_name)) ? NO_ENTITY
+        : record && !belongs_to_program(c->fd) ? ACCESS : 0;
     if (wrong) {
         free(s);
         send_error(c, tag, wrong);
@@ -427,8 +427,7 @@ void create_stream(struct client *c, uint32_t tag, struct reader *r, bool record
     s->channel = s->index;
     s->running = !record && !s->prebuffer;
     streams[slot] = s;
-    // anyOS shows this name for the sound and in its question for consent.
-    prctl(PR_SET_NAME, c->name[0] ? c->name : "Linux", 0, 0, 0);
+    show_program_name();
 
     struct writer *w = packet(c, 2, tag);
     put_u32(w, s->channel);
