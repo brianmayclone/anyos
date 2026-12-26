@@ -73,7 +73,7 @@ AVM ran nested on 26 December 2026, with 34 to 69 programs competing for 32 proc
 
 After an interruption Windows leaves five frames of the bus out before each further buffer. AVM counted them as time, and up to a fifth of the sound was missing until playback ended. These frames now take no time. The runs of Fedora do not show an improvement, because the computer was busier during the earlier ones.
 
-What remains in Fedora are gaps of 2.7 ms and of about 43 ms. In two earlier runs under the same preview there were none. How AVM plays without the interruptions of the test setup, on a computer of its own, has not been measured.
+The remaining gaps in Fedora came from the preview. Since it no longer stops the machine, four runs in a row had no gap within the tones, with 58 to 66 programs competing. Windows has not been measured again since.
 
 Debian 13.8 Xfce and Windows Server 2022 Standard Evaluation with Desktop Experience booted from installed AVM disks. Debian used `speaker-test`. Windows played the generated WAV from the temporary data DVD after starting Windows Audio. The AC'97 capture of the outer anyOS VM passed the channel order check in both runs.
 
