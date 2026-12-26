@@ -298,17 +298,39 @@ jobs:
       - run: |
           Expand-Archive (Get-ChildItem made\out\*.zip).FullName program
           mkdir shown | Out-Null
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+          Add-Type -Namespace W -Name U -MemberDefinition @"
+          [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+          "@
           $p = Start-Process program\anyos-prep.exe -PassThru
-          foreach ($i in 1..3) {
-            Start-Sleep 6
+          $a = [System.Windows.Automation.AutomationElement]
+          function Find($name) {
+            foreach ($i in 1..60) {
+              $own = New-Object System.Windows.Automation.PropertyCondition $a::ProcessIdProperty, $p.Id
+              $script:window = $a::RootElement.FindFirst("Children", $own)
+              if ($window) {
+                $named = New-Object System.Windows.Automation.PropertyCondition $a::NameProperty, $name
+                $found = $window.FindFirst("Descendants", $named)
+                if ($found) { return $found }
+              }
+              Start-Sleep -Milliseconds 500
+            }
+            throw "not found: $name"
+          }
+          function Show($n) {
+            # Above everything else that the computer shows
+            [W.U]::SetWindowPos($window.Current.NativeWindowHandle, -1, 0, 0, 0, 0, 0x43) | Out-Null
+            Start-Sleep 2
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             [System.Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size)
-            $m.Save("$pwd\shown\windows-arm-$i.png")
-            [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+            $m.Save("$pwd\shown\windows-arm-$n.png")
           }
-          if ($p.HasExited) { exit 1 }
+          $start = Find "Get started"
+          Show 1
+          $start.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+          (Find "Choose a version of anyOS").Current.Name
+          Show 2
           Stop-Process $p
           program\anyos-prep.exe make "$env:RUNNER_TEMP\out.iso" lan- | Tee-Object log.txt
           if ((Get-Content log.txt -Raw) -notmatch 'packages, missing \[\]') { exit 1 }
