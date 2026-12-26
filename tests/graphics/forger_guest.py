@@ -56,7 +56,14 @@ def main():
                           "click and rclick are the buttons of the mouse, click:X:Y elsewhere, hold MS digs")
     cli.add_argument("--flat-kernel", type=Path, help="flat kernel for this guest only, if the image has an older one")
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
+    cli.add_argument("--vulkan", action="store_true", help="offer Vulkan to the guest (Venus), needs --host-gpu")
     args = cli.parse_args()
+    if args.vulkan and not args.host_gpu:
+        cli.error("--vulkan needs --host-gpu")
+    args.venus = args.vulkan
+    if args.vulkan and args.host_gpu == "nvidia":
+        os.environ.setdefault("VK_DRIVER_FILES", "/usr/share/vulkan/icd.d/nvidia_icd.json")
+        os.environ.setdefault("__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/share/glvnd/egl_vendor.d/10_nvidia.json")
     if args.software and args.host_gpu:
         cli.error("--software and --host-gpu exclude each other")
     args.output = args.output.resolve()
@@ -78,7 +85,7 @@ def main():
         from overlay_files import inject_esp_kernel
         base = Path(os.environ.get("ANYOS_BASE_ROOT", ROOT / "build/common-base")) / "current"
         inject_esp_kernel(base.resolve() / "anyos-uefi.img", disk, args.flat_kernel.resolve())
-    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Forger/" + ("CPU" if args.software else "VirGL " + (args.host_gpu or "Mesa")))
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Forger/" + ("CPU" if args.software else ("Vulkan " if args.vulkan else "VirGL ") + (args.host_gpu or "Mesa")))
 
     def card(cmd):
         at = cmd.index("-display")

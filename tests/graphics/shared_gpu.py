@@ -175,8 +175,13 @@ def scanout(guest, ram):
             mode = (w, h, stride, int(match[4], 16))
         check(mode, "unknown scanout format")
         w, h, stride, phys = mode
+        size = os.fstat(ram.fileno()).st_size
+        # The PC machine of QEMU leaves a hole below 4 GiB. Memory above it goes
+        # on in the file where the lower part ends.
+        if phys >= 4 << 30:
+            phys += (3 << 30 if size >= 0xE0000000 else min(size, 0xE0000000)) - (4 << 30)
         check(0 < w * 4 <= stride and 0 < stride * h <= 128 << 20
-              and phys + stride * h <= os.fstat(ram.fileno()).st_size, "invalid scanout extent")
+              and phys + stride * h <= size, "invalid scanout extent")
         data = os.pread(ram.fileno(), stride * h, phys)
         return Image.frombytes("RGB", (w, h), data, "raw", "BGRX", stride, 1)
 
