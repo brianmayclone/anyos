@@ -62,15 +62,68 @@ unsafe fn over4(o: &Over, i: usize, d: __m128i, s: *const u32, cover: *const u8,
     _mm_add_epi32(q, scale4(d, rest))
 }
 
-/// Paints a row over `n` pixels at `d`.
-pub unsafe extern "C" fn mxe_pixels_over(d: *mut u32, n: usize, o: *const Over) {
-    let o = &*o;
+/// Full groups of four. What takes part is known outside of the loop. Most groups
+/// of real pictures are opaque or empty, and then the one below or above stays.
+#[inline(always)]
+unsafe fn groups<const SOURCE: bool, const FADED: bool, const COVER: bool, const MASK: bool>(d: *mut u32, n: usize, o: &Over) {
+    let (source, cover, mask) = (o.source, o.cover, o.mask);
+    let (solid, faded) = (_mm_set1_epi32(o.solid as i32), _mm_set1_epi8(o.alpha as i8));
+    let (none, full) = (_mm_setzero_si128(), _mm_set1_epi8(-1));
+    let four = |p: *const u8| (p as *const u32).read_unaligned();
     let mut i = 0;
     while i + 4 <= n {
         let at = d.add(i).cast();
-        _mm_storeu_si128(at, over4(o, i, _mm_loadu_si128(at), o.source, o.cover, o.mask));
+        let k = i;
         i += 4;
+        if COVER && four(cover.add(k)) == 0 || MASK && four(mask.add(k)) == 0 {
+            continue;
+        }
+        let mut q = if SOURCE { _mm_loadu_si128(source.add(k).cast()) } else { solid };
+        if FADED {
+            q = scale4(q, faded);
+        }
+        if COVER && MASK {
+            q = scale4(q, scale4(spread(cover.add(k)), spread(mask.add(k))));
+        } else if COVER {
+            q = scale4(q, spread(cover.add(k)));
+        } else if MASK {
+            q = scale4(q, spread(mask.add(k)));
+        }
+        let rest = _mm_xor_si128(alphas(q), full);
+        if _mm_movemask_epi8(_mm_cmpeq_epi8(rest, none)) == 0xFFFF {
+            _mm_storeu_si128(at, q);
+        } else if _mm_movemask_epi8(_mm_cmpeq_epi8(q, none)) != 0xFFFF {
+            _mm_storeu_si128(at, _mm_add_epi32(q, scale4(_mm_loadu_si128(at), rest)));
+        }
     }
+}
+
+/// Paints a row over `n` pixels at `d`.
+pub unsafe extern "C" fn mxe_pixels_over(d: *mut u32, n: usize, o: *const Over) {
+    let o = &*o;
+    let (cover, mask) = (!o.cover.is_null(), !o.mask.is_null());
+    match (!o.source.is_null(), o.alpha < 255, cover, mask) {
+        (false, _, false, false) if o.solid >> 24 == 255 => return std::slice::from_raw_parts_mut(d, n).fill(o.solid),
+        (false, _, false, false) => {
+            let (solid, rest) = (_mm_set1_epi32(o.solid as i32), _mm_set1_epi8(!(o.solid >> 24) as i8));
+            for i in (0..n & !3).step_by(4) {
+                let at = d.add(i).cast();
+                _mm_storeu_si128(at, _mm_add_epi32(solid, scale4(_mm_loadu_si128(at), rest)));
+            }
+        }
+        (false, _, true, false) => groups::<false, false, true, false>(d, n, o),
+        (false, _, false, true) => groups::<false, false, false, true>(d, n, o),
+        (false, _, true, true) => groups::<false, false, true, true>(d, n, o),
+        (true, false, false, false) => groups::<true, false, false, false>(d, n, o),
+        (true, false, true, false) => groups::<true, false, true, false>(d, n, o),
+        (true, false, false, true) => groups::<true, false, false, true>(d, n, o),
+        (true, false, true, true) => groups::<true, false, true, true>(d, n, o),
+        (true, true, false, false) => groups::<true, true, false, false>(d, n, o),
+        (true, true, true, false) => groups::<true, true, true, false>(d, n, o),
+        (true, true, false, true) => groups::<true, true, false, true>(d, n, o),
+        (true, true, true, true) => groups::<true, true, true, true>(d, n, o),
+    }
+    let i = n & !3;
     let left = n - i;
     if left > 0 {
         // The last ones go through a full group.
