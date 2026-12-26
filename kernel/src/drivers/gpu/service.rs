@@ -367,7 +367,8 @@ pub fn placed(instance: u32, resource: u32, at: u64) {
 
 /// The worker lets go of this memory, which the program sees at `at`. Returns
 /// its size, for the caller to take it out of the program's address space. A
-/// wrong address is refused, or the memory would stay without being counted.
+/// wrong address is refused, or the memory would stay without being counted. So
+/// memory that the program moves with `mremap` counts until its end.
 /// Memory outlasts its instance, so that may be closed already.
 pub fn free(instance: u32, resource: u32, at: u64) -> Option<u64> {
     let owner = space()?;

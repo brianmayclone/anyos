@@ -111,7 +111,7 @@ fn keep(tid: u32, space: u64) {
 }
 
 /// Before a thread returns to its program. The debugger may have changed the
-/// places, and a virtual machine leaves the registers of its guest behind.
+/// places.
 pub(super) fn refresh(space: PhysAddr) {
     on_this_cpu(|cpu| {
         if LOADED[cpu].load(Ordering::Relaxed) != 0 || USED.load(Ordering::Acquire) != 0 {
@@ -127,6 +127,28 @@ fn on_this_cpu(f: impl FnOnce(usize)) {
     f(current_cpu_id() as usize);
     if on {
         hal::enable_interrupts();
+    }
+}
+
+/// A guest gets the registers of this processor. Interrupts are off until
+/// `resume`, which takes the result.
+pub(crate) fn suspend() -> u64 {
+    let space = LOADED[current_cpu_id() as usize].load(Ordering::Relaxed);
+    if space != 0 {
+        keep(crate::task::scheduler::current_tid(), space);
+        set_control(DR7_NONE);
+    }
+    space
+}
+
+/// The guest has left `status` in DR6. Its accesses are not those of the
+/// program that goes on here.
+pub(crate) fn resume(space: u64, status: u64) {
+    if space != 0 || status & HITS != 0 {
+        clear_status();
+    }
+    if space != 0 {
+        load(current_cpu_id() as usize, space);
     }
 }
 

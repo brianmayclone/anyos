@@ -282,9 +282,10 @@ fn greedy() -> Result<()> {
         return Err("the graphics service keeps memory of a closed instance");
     }
     all_back(before)?;
-    // A program that ends without giving anything back
+    // A program that crashes with all of it
     let child = process::spawn("/System/bin/avm", "avm test hoard");
-    if child == u32::MAX || process::waitpid(child) != 0 {
+    // 0 and 1 are the ends of `main`.
+    if child == u32::MAX || process::waitpid(child) < 2 {
         return Err("another program gets no memory of the graphics service");
     }
     all_back(before)?;
@@ -298,14 +299,15 @@ fn greedy() -> Result<()> {
     if again.len() == pieces.len() { Ok(()) } else { Err("memory of a program that ended still counts") }
 }
 
-/// The other program, see `greedy`. Uses its memory and then just ends.
+/// The other program, see `greedy`. Uses its memory and then crashes.
 pub fn hoard() -> Result<()> {
     for at in take_all(gpu_vulkan(vulkan::OPEN, 0, 0, 0, 0) as u32)? {
         for page in (at..at + PIECE).step_by(1 << 20) {
             unsafe { write_volatile(page as *mut u32, 1) };
         }
     }
-    process::exit(0)
+    unsafe { write_volatile(core::ptr::null_mut::<u32>(), 1) };
+    Ok(())
 }
 
 /// Another program cannot take memory from this machine.

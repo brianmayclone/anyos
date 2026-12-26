@@ -44,6 +44,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "guest_breakpoints",
+            run: crate::arch::x86::virt::svm::breakpoints::test_breakpoints,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "ticks_and_short_waits",
             run: crate::arch::x86::local_timer::test_plan,
         },

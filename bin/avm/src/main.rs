@@ -5,6 +5,7 @@ use anyos_std::{println, process};
 use libavm::*;
 anyos_std::entry!(main);
 
+mod break_test;
 mod clipboard;
 mod display;
 mod driver_test;
@@ -127,6 +128,7 @@ fn self_test() -> Result<()> {
                 memory_test()?;
                 kick_test::run()?;
                 slot_test::run()?;
+                break_test::run()?;
                 println!("AVM TEST PASS  RAM=42 OUT=42 RDSEED=off HLT");
                 return Ok(());
             }
@@ -456,6 +458,7 @@ fn run() -> Result<()> {
             slot_test::stranger(input.split_whitespace().nth(2).and_then(|n| n.parse().ok()).unwrap_or(0))
         }
         "test" if input.split_whitespace().nth(1) == Some("hoard") => slot_test::hoard(),
+        "test" if input.split_whitespace().nth(1) == Some("watched") => break_test::watched(),
         "test"=>self_test(),
         "linux"=>linux(input),
         "boot"=>boot(input),

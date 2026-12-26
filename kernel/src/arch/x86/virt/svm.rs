@@ -12,6 +12,7 @@ use super::{
 use crate::sync::spinlock::Spinlock;
 
 mod bitmap;
+pub(crate) mod breakpoints;
 mod cpuid;
 mod cr;
 mod diagnostics;
@@ -437,6 +438,7 @@ struct SvmVcpu {
     debug: u32,
     /// Carry out the next change of a control register in hardware.
     pass_cr: bool,
+    breakpoints: breakpoints::Breakpoints,
 }
 
 struct SvmVm {
@@ -880,6 +882,7 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
             mp_state: VcpuMpState::Runnable,
             debug: 0,
             pass_cr: false,
+            breakpoints: Default::default(),
         });
     }
 
@@ -1023,13 +1026,14 @@ fn run_inner(vm_id: u32, vcpu_id: u32, request: bool, cr8: Option<u64>) -> Optio
         let mut gprs = vcpu.guest_gprs;
         let mut fpu = vcpu.guest_fpu;
         let host_vmcb = vcpu.host_vmcb_phys;
+        let mut places = vcpu.breakpoints.enter(vmcb);
 
         // Drop lock before VMRUN
         drop(vms);
 
         // VMRUN: RAX = physical address of VMCB
         // We save/restore non-RAX GPRs around VMRUN.
-        svm_vmrun(vmcb_phys, &mut gprs, host_vmcb, &mut fpu);
+        breakpoints::with(&mut places, vmcb, || svm_vmrun(vmcb_phys, &mut gprs, host_vmcb, &mut fpu));
         drop(interrupts);
 
         // Re-acquire lock
@@ -1064,6 +1068,9 @@ fn run_inner(vm_id: u32, vcpu_id: u32, request: bool, cr8: Option<u64>) -> Optio
             vmcb.control.event_inj = event;
         }
 
+        if let Some(exit) = vcpu.breakpoints.leave(places, vmcb) {
+            return Some(exit);
+        }
         if exit_code == VMEXIT_INVALID {
             vcpu.mp_state = VcpuMpState::Halted;
             crate::serial_println!(
