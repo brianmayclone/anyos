@@ -13,6 +13,7 @@ Without the entry Verbose nothing is measured.
 | `wxe time:` | Services with the largest sums since the start of the system, as `number=time/calls`. The time runs from entry to return and contains waiting. |
 | `wxe samples:` | The three programs that computed most. The timer looks once per millisecond on each processor. The samples are added up per module. `kernel` stands for system calls, page faults and interrupts, `generated code` for memory outside all modules, such as the output of a just-in-time compiler. |
 | `wxe kernel samples:` | Places inside the kernel for the first of these programs. |
+| `wxe exception:` | A processor exception that the kernel hands to the program: code, module, distance from its start, kind of access (0 read, 1 write, 8 execute) and address. Programs handle many of them themselves. |
 | `wxe frees:` | Calls of `NtFreeVirtualMemory` of this program by calling module, kind and size. The module is a guess from the stack. |
 
 `tests/compat/kernel_samples.py LOG KERNEL.elf` turns the places into function
