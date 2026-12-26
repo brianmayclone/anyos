@@ -80,6 +80,8 @@ struct Subscription {
     queue: VecDeque<EventData>,
     /// Reuse storage between waits. Several threads may share a subscription.
     waiters: Vec<u32>,
+    /// A window host that also sleeps for something else, see `channel_tells`.
+    told: u32,
 }
 
 /// Keep the common case on the stack, without limiting broadcasts to the
@@ -89,10 +91,14 @@ struct WakeList {
     inline: [u32; 32],
     count: usize,
     extra: Vec<u32>,
+    told: Vec<u32>,
 }
 
 impl WakeList {
     fn collect(&mut self, sub: &mut Subscription) {
+        if sub.told != 0 {
+            self.told.push(sub.told);
+        }
         for tid in sub.waiters.drain(..) {
             if self.count < self.inline.len() {
                 self.inline[self.count] = tid;
@@ -107,6 +113,7 @@ impl WakeList {
         for tid in self.inline[..self.count].iter().chain(&self.extra) {
             crate::task::scheduler::wake_thread(*tid);
         }
+        self.told.into_iter().for_each(crate::syscall::windows::waits::tell_thread);
     }
 }
 
@@ -158,6 +165,7 @@ pub fn system_subscribe(filter: u32) -> u32 {
         filter,
         queue: VecDeque::new(),
         waiters: Vec::new(),
+        told: 0,
     });
     id
 }
@@ -215,9 +223,18 @@ pub fn channel_subscribe(channel_id: u32, filter: u32) -> u32 {
             filter,
             queue: VecDeque::new(),
             waiters: Vec::new(),
+            told: 0,
         });
     }
     sub_id
+}
+
+/// Every event for this channel counts as news of the thread as well. The host
+/// of a window waits for its program and for the desktop at the same time.
+pub(crate) fn channel_tells(channel_id: u32, tid: u32) {
+    if let Some(channel) = MODULE_BUS.lock().get_mut(&channel_id) {
+        channel.subs.iter_mut().for_each(|sub| sub.told = tid);
+    }
 }
 
 /// Emit an event to a module channel (broadcast to all matching subscribers).

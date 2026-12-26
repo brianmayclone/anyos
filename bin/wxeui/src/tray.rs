@@ -234,7 +234,7 @@ impl Tray {
             if surface.queued() != queued {
                 news::tell_owner();
             }
-            news::wait(seen, 10); // clicks do not wake this thread
+            news::wait(seen, 10);
         }
         for item in &self.icons {
             item.remove(&self.client);
@@ -255,6 +255,7 @@ pub fn run(args: &str) {
     }
     let surface = unsafe { &*(address as *const Surface) };
     if let Some(client) = TrayClient::init() {
+        news::with_input();
         let mut tray = Tray {
             client,
             icons: Vec::new(),

@@ -91,8 +91,9 @@ A window belongs to a native program, the window host (`bin/wxeui`). Both share
 the memory of the window. The kernel tells the host after each command and
 picture, the host tells the owner after each answer and event. For this it has
 the native call `window_news`, which reaches the owner of its own window and
-nobody else (`ui/host_news.rs`). Input from the desktop does not wake the host,
-so without work it looks every 10 ms.
+nobody else (`ui/host_news.rs`). Events from the desktop, such as keys and
+clicks, count as news too (`event_bus::channel_tells`). Without work the host
+still looks every 10 ms, for its timers.
 
 ## Locks of the programs
 

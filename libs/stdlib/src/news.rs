@@ -13,6 +13,12 @@ pub fn wait(seen: u32, ms: u32) {
     syscall3(SYS_WINDOW_NEWS, 1, seen as u64, ms as u64);
 }
 
+/// Input and everything else from the desktop wakes `wait` as well. For the
+/// thread that has started the user interface.
+pub fn with_input() {
+    syscall3(SYS_WINDOW_NEWS, 5, 0, 0);
+}
+
 /// Whether all windows that the program created earlier are on the desktop.
 pub fn my_turn() -> bool {
     syscall3(SYS_WINDOW_NEWS, 3, 0, 0) != 0

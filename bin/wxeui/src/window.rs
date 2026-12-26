@@ -67,6 +67,7 @@ pub fn run(args: &str) {
     if !ui::init() {
         return;
     }
+    news::with_input();
     let addr = ipc::shm_map(shm) as usize;
     if addr == 0 || addr == u32::MAX as usize {
         return;

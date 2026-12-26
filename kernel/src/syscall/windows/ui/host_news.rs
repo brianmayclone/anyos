@@ -5,6 +5,7 @@
 //! owner of the window that it shows.
 
 use super::*;
+use crate::ipc::event_bus;
 use crate::syscall::windows::waits::{self, News};
 
 const NUMBER: u32 = 0;
@@ -12,6 +13,7 @@ const WAIT: u32 = 1;
 const TELL_OWNER: u32 = 2;
 const MAY_PLACE: u32 = 3;
 const PLACED: u32 = 4;
+const INPUT: u32 = 5;
 
 /// Longest sleep between two looks at a request, if a wake went elsewhere.
 const LOOK: u32 = 10;
@@ -102,6 +104,7 @@ fn placed(host: u32) -> Option<u32> {
 /// no longer `seen` or `ms` have passed, 2 tells the owner of its window and a thread
 /// that waits with a picture for it. 3 asks
 /// whether it may show its window to the desktop, 4 says that it has done so.
+/// 5 makes everything that the desktop sends to this thread news as well.
 pub(crate) fn dispatch(op: u32, seen: u32, ms: u32) -> u32 {
     let tid = scheduler::current_tid();
     let news = News::of_thread(tid);
@@ -118,6 +121,10 @@ pub(crate) fn dispatch(op: u32, seen: u32, ms: u32) -> u32 {
             }
         }
         MAY_PLACE => return may_place(tid).unwrap_or(false) as u32,
+        INPUT => {
+            let channel = alloc::format!("compositor.reply.{tid}");
+            event_bus::channel_tells(event_bus::djb2_hash(channel.as_bytes()), tid);
+        }
         PLACED => {
             if let Some(next) = placed(tid) {
                 tell_host(next);
