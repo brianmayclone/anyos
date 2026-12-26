@@ -151,6 +151,7 @@ fn system(dll: &str) -> bool {
             | "ddraw.dll"
             | "dsound.dll"
             | "dinput8.dll"
+            | "d3d11.dll"
             | "dxgi.dll"
             | "cfgmgr32.dll"
             | "propsys.dll"

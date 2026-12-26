@@ -13,7 +13,7 @@ struct Provider {
     id: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
-const PROVIDERS: [Provider; 4] = [
+const PROVIDERS: [Provider; 5] = [
     Provider {
         name: "Direct3D 9",
         id: "/System/share/wxe/d3d9.id",
@@ -25,6 +25,15 @@ const PROVIDERS: [Provider; 4] = [
         files: &[
             ("/System/share/wxe/d3d11.dll", "Windows/System32/wxe-d3d11.dll"),
             ("/System/share/wxe/vulkan.dll", "Windows/System32/wxe-vulkan.dll"),
+        ],
+    },
+    Provider {
+        name: "Direct3D 11 for 32-bit programs",
+        id: "/System/share/wxe/d3d11_32.id",
+        files: &[
+            ("/System/share/wxe/d3d11_32.dll", "Windows/SysWOW64/wxe-d3d11.dll"),
+            ("/System/share/wxe/dxgi_32.dll", "Windows/SysWOW64/wxe-dxgi.dll"),
+            ("/System/share/wxe/vulkan_32.dll", "Windows/SysWOW64/wxe-vulkan.dll"),
         ],
     },
     // Programs import Direct3D 12 and OpenGL themselves, so these have their usual
