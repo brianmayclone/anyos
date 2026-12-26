@@ -940,6 +940,26 @@ pub(crate) fn reclaim_empty_user_tables(start: VirtAddr, size: u64, shared: bool
     }
 }
 
+/// How many ranges `finish_release` takes at once.
+pub(crate) const RELEASE_RANGES: usize = 32;
+
+/// The pages of these ranges were removed. Take out page tables that are empty
+/// now, then tell all processors once. A range lies in two page tables at most.
+pub(crate) fn finish_release(ranges: &[(u64, u64)]) {
+    const PT_SPAN: u64 = (FRAME_SIZE * ENTRIES_PER_TABLE) as u64;
+    // The tables of three levels.
+    let mut tables = [PhysAddr::new(0); RELEASE_RANGES * 2 * 3];
+    let mut count = 0;
+    for &(start, end) in ranges {
+        count += detach_empty_tables(start & !(PT_SPAN - 1), end, &mut tables[count..]);
+    }
+    flush_user_translations();
+    let mut batch = physical::FrameRelease::new();
+    for &frame in &tables[..count] {
+        batch.push(frame);
+    }
+}
+
 fn detach_empty_tables(mut addr: u64, end_addr: u64, pending: &mut [PhysAddr]) -> usize {
     const PT_SPAN: u64 = (FRAME_SIZE * ENTRIES_PER_TABLE) as u64;
     let mut count = 0;

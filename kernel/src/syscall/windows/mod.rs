@@ -1767,6 +1767,7 @@ fn entry_protection(pte: u64) -> u32 {
 fn query_free_memory(proc_pd: u64, page: u64, out: u64, len: u64) -> u64 {
     use crate::memory::virtual_mem::{first_occupied_user_page, foreign};
     let pd = crate::memory::address::PhysAddr::new(proc_pd);
+    crate::memory::vma::released::settle(pd, page, u64::MAX);
     let limit = {
         let table = WXE_PROCESSES.lock();
         let Some(process) = table.iter().find(|p| p.pd == proc_pd) else { return 0 };

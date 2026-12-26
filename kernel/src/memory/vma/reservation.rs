@@ -294,6 +294,10 @@ fn reserve_region(
     if size == 0 || size & 4095 != 0 {
         return None;
     }
+    #[cfg(target_arch = "x86_64")]
+    if let Some(base) = preferred {
+        super::released::settle(pd, base, base.checked_add(size)?);
+    }
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     if commit && shared.is_none() && !proc.usage.allows(size) {
@@ -579,6 +583,13 @@ fn release_inner(pd: PhysAddr, base: u64, shared: bool) -> bool {
     // Avoid walking the uncommitted part of large sparse reservations.
     if shared {
         discard_pages(pd, base, end);
+    }
+    #[cfg(target_arch = "x86_64")]
+    if !shared && !crate::memory::virtual_mem::foreign::is_foreign(pd)
+        && super::released::small(end - base, ranges.0.iter().map(|range| range.1 - range.0).sum())
+        && super::released::postpone(pd, base, end, &ranges.0)
+    {
+        return true;
     }
     for (lo, hi) in ranges.0 {
         discard_pages(pd, lo, hi);

@@ -58,6 +58,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     drive = root / "System/var/wxe/drive_c"
     drive.mkdir(parents=True, exist_ok=True)
     subprocess.run(["bash", HERE / "build-pe-coreclr.sh", drive / "coreclr.exe"], check=True)
+    subprocess.run(["bash", HERE / "build-pe-released.sh", drive / "released.exe"], check=True)
     subprocess.run(["bash", HERE / "build-pe-late-library.sh", drive / "late.exe"], check=True)
     if xml_probe:
         subprocess.run([HERE / "build-pe-xml.sh", root / "System/bin/xml.exe",
@@ -462,6 +463,9 @@ class Guest:
             check(re.search(rb"\nlate 0\r?\nwxe run: process \d+ exited with 0\r?\nlocks passed\r?\n", locks), f"PE{bits} locks and waits failed")
             pipes = self.command(f"wxe run /system/bin/pipes{bits}.exe")
             check(re.search(rb"wxe run: process \d+ exited with 0\b", pipes), f"PE{bits} pipes failed")
+        released = self.command("wxe run /System/var/wxe/drive_c/released.exe")
+        check(b"released memory passed" in released and re.search(rb"wxe run: process \d+ exited with 0\b", released),
+              "memory that threads give back failed")
         services = self.command("wxe run /System/var/wxe/drive_c/coreclr.exe")
         check(b"coreclr services passed" in services and re.search(rb"wxe run: process \d+ exited with 0\b", services),
               "services of CoreCLR and the .NET SDK failed")

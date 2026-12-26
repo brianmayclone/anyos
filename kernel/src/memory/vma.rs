@@ -12,6 +12,8 @@ use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 pub(crate) mod reservation;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod released;
 pub(crate) mod shared_files;
 pub(crate) mod linux_maps;
 #[cfg(target_arch = "x86_64")]
@@ -191,6 +193,8 @@ struct ProcessVmas {
     #[cfg(target_arch = "x86_64")]
     leaving: Vec<(u64, u64)>,
     reservations: Vec<reservation::Region>,
+    #[cfg(target_arch = "x86_64")]
+    released: released::Released,
     usage: reservation::Usage,
     maps: linux_maps::Maps,
     files: Vec<shared_files::Mapping>,
@@ -281,6 +285,8 @@ pub(crate) fn init_process_in(pd: PhysAddr, mmap_hint: u64, low: (u64, u64)) {
         #[cfg(target_arch = "x86_64")]
         leaving: Vec::new(),
         reservations: Vec::new(),
+        #[cfg(target_arch = "x86_64")]
+        released: Default::default(),
         usage: reservation::Usage::default(),
         maps: linux_maps::Maps::default(),
         files: Vec::new(),
@@ -322,6 +328,8 @@ pub fn alloc_fixed_region64(pd: PhysAddr, addr: u64, size: u64) -> bool {
         Some(end) => end,
         None => return false,
     };
+    #[cfg(target_arch = "x86_64")]
+    released::settle(pd, addr, end);
     let mut reg = VMA_REGISTRY.lock();
     let proc = match reg.iter_mut().find(|p| p.pd == pd) {
         Some(proc) => proc,
@@ -523,6 +531,8 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
             .map(|p| p.usage.fork()).unwrap_or_default(),
         reservations: reg.iter().find(|p| p.pd == src_pd)
             .map(|p| p.reservations.clone()).unwrap_or_default(),
+        #[cfg(target_arch = "x86_64")]
+        released: Default::default(),
         maps: reg
             .iter()
             .find(|p| p.pd == src_pd)
@@ -544,7 +554,15 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
             .map(|p| p.swap.for_child())
             .unwrap_or_default(),
     };
-    let absent = child.maps.parent_only();
+    #[allow(unused_mut)]
+    let mut absent = child.maps.parent_only();
+    #[cfg(target_arch = "x86_64")]
+    if let Some(parent) = reg.iter().find(|p| p.pd == src_pd) {
+        // One of them may have got a new use already.
+        absent.extend(parent.released.ranges().into_iter().filter(|range| {
+            parent.reservations.iter().any(|r| r.releasing && r.base == range.0)
+        }));
+    }
     reg.push(child);
     drop(reg);
     for (start, end) in absent {
@@ -560,6 +578,8 @@ pub fn destroy_process(pd: PhysAddr) {
     if let Some(i) = reg.iter().position(|p| p.pd == pd) {
         let retired = reg.swap_remove(i);
         drop(reg);
+        #[cfg(target_arch = "x86_64")]
+        retired.released.give_back();
         drop(retired);
     }
 }
