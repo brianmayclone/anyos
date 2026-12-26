@@ -1,10 +1,12 @@
 //! Notifications of the app on the desktop.
-use anyos_std::{format, sys, String};
+use super::{text, word};
+use anyos_std::{format, sys, String, Vec};
 use libanyui_client as ui;
 
 /// Notifications an app can show at once. It gets one more every few seconds.
 const MAX_NOTICES: u32 = 5;
 const NOTICE_MS: u32 = 4_000;
+pub const SHOWN_MS: u32 = 5_000;
 
 /// Icon of a notification from one with 128 x 128 pixels.
 pub fn badge(data: &[u8]) -> [u32; 256] {
@@ -32,8 +34,14 @@ fn short(text: &str, limit: usize) -> String {
     format!("{}…", text[..end].trim_end())
 }
 
-/// How many notifications an app may still show.
+/// Starts an app with what one of its notifications stands for.
+pub const NOTICE: &str = "--notice ";
+
+/// Notifications of the app that are shown, and how many more it may show.
 pub struct Notices {
+    shown: Option<ui::Notifications>,
+    /// Numbers of the desktop and of the app.
+    numbers: Vec<(u32, u32)>,
     left: u32,
     /// Since when it waits for one more.
     since: u32,
@@ -41,12 +49,15 @@ pub struct Notices {
 
 impl Notices {
     pub const fn new() -> Self {
-        Self { left: MAX_NOTICES, since: 0 }
+        Self { shown: None, numbers: Vec::new(), left: MAX_NOTICES, since: 0 }
     }
 
     /// Show one. The title is always the verified name of the app, so that it
-    /// cannot pretend to be another one or the system.
-    pub fn show(&mut self, name: &str, badge: Option<&[u32; 256]>, text: &str) {
+    /// cannot pretend to be another one or the system. `data` is the number of
+    /// the notification in the app and its text.
+    pub fn show(&mut self, name: &str, badge: Option<&[u32; 256]>, data: &[u8]) {
+        let Some(number) = word(data, 0) else { return };
+        let text = text(&data[4..], 200);
         let now = sys::uptime_ms();
         if self.left == MAX_NOTICES {
             self.since = now;
@@ -58,6 +69,18 @@ impl Notices {
             return;
         }
         self.left -= 1;
-        ui::show_notification(&short(name, 64), &short(text.trim(), 128), badge, 5000);
+        let shown = self.shown.get_or_insert_with(ui::Notifications::new);
+        let own = shown.show(&short(name, 64), &short(text.trim(), 128), badge, SHOWN_MS);
+        if self.numbers.len() == 16 {
+            self.numbers.remove(0);
+        }
+        self.numbers.push((own, number));
+    }
+
+    /// The number in the app of a notification the user has clicked on.
+    pub fn clicked(&mut self) -> Option<u32> {
+        let own = self.shown.as_mut()?.clicked()?;
+        let at = self.numbers.iter().position(|(n, _)| *n == own)?;
+        Some(self.numbers.remove(at).1)
     }
 }

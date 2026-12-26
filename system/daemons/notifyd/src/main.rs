@@ -119,6 +119,7 @@ fn now_string() -> String {
 const CMD_SHOW_NOTIFICATION: u32 = 0x1020;
 /// CMD_DISMISS_NOTIFICATION from compositor IPC protocol.
 const CMD_DISMISS_NOTIFICATION: u32 = 0x1021;
+const EVT_NOTIFICATION_CLICK: u32 = 0x3010;
 
 // ── Timer Constants ─────────────────────────────────────────────────────────
 
@@ -179,6 +180,8 @@ pub struct Notification {
     pub dismissing: bool,
     /// TID of the sender app.
     pub sender_tid: u32,
+    /// What the sender calls it. 0 if it does not want to know about a click.
+    pub number: u32,
 }
 
 struct Banner {
@@ -204,13 +207,16 @@ impl Banner {
         canvas.set_interactive(true);
         canvas.clear(0);
         win.add(&canvas);
-        canvas.on_mouse_down(move |_, _, _| {
+        canvas.on_mouse_down(move |x, y, _| {
             let id = app()
                 .notifications
                 .get(slot)
                 .filter(|n| !n.dismissing)
-                .map(|n| n.id);
-            if let Some(id) = id {
+                .map(|n| (n.id, n.number, n.sender_tid));
+            if let Some((id, number, sender)) = id {
+                if number != 0 && !render::on_close(x, y) {
+                    anyos_std::ipc::evt_chan_emit(app().comp_chan, &[EVT_NOTIFICATION_CLICK, number, sender, 0, 0]);
+                }
                 dismiss_notification(id);
             }
         });
@@ -312,7 +318,7 @@ fn main() {
                 }
                 msg[..n].copy_from_slice(&text.as_bytes()[..n]);
                 let own = anyos_std::process::getpid();
-                enqueue(own, 5000, title, head.len(), msg, n, None, program::device("other"));
+                enqueue(own, 0, 5000, title, head.len(), msg, n, None, program::device("other"));
             }
             // On older kernels poll the small inventory directly. Otherwise
             // read it only after a change and once more to settle the group.
@@ -333,7 +339,7 @@ fn main() {
                     let text = anyos_std::i18n::t(text);
                     let mut title = [0; 64];
                     title[..text.len()].copy_from_slice(text.as_bytes());
-                    enqueue(anyos_std::process::getpid(), 4000, title, text.len(), [0; 128], 0, None, program::device(usb.icon));
+                    enqueue(anyos_std::process::getpid(), 0, 4000, title, text.len(), [0; 128], 0, None, program::device(usb.icon));
                 }
             }
         }
@@ -430,12 +436,13 @@ fn handle_show_notification(sender_tid: u32, shm_id: u32, timeout_ms: u32, reply
         return;
     }
 
-    // Parse SHM layout: [title_len:u16, msg_len:u16, has_icon:u8, pad:3, title..., msg..., icon...]
+    // Parse SHM layout: [title_len:u16, msg_len:u16, has_icon:u8, number:3, title..., msg..., icon...]
     let data = unsafe { core::slice::from_raw_parts(shm_addr as *const u8, 4096) };
 
     let title_len = (data[0] as u16 | ((data[1] as u16) << 8)).min(64) as usize;
     let msg_len = (data[2] as u16 | ((data[3] as u16) << 8)).min(128) as usize;
     let has_icon = data[4] != 0;
+    let number = u32::from_le_bytes([data[5], data[6], data[7], 0]);
 
     let title_start = 8;
     let title_end = title_start + title_len;
@@ -489,10 +496,10 @@ fn handle_show_notification(sender_tid: u32, shm_id: u32, timeout_ms: u32, reply
     }
 
     let program = if icon.is_none() { app().icons.of(sender_tid) } else { None };
-    enqueue(sender_tid, timeout_ms, title, tlen, msg, mlen, icon, program);
+    enqueue(sender_tid, number, timeout_ms, title, tlen, msg, mlen, icon, program);
 }
 
-fn enqueue(sender_tid: u32, timeout_ms: u32, title: [u8; 64], tlen: usize,
+fn enqueue(sender_tid: u32, number: u32, timeout_ms: u32, title: [u8; 64], tlen: usize,
            msg: [u8; 128], mlen: usize, icon: Option<[u32; 256]>, program: Option<Vec<u32>>) {
     let a = app();
     let id = a.next_id;
@@ -528,6 +535,7 @@ fn enqueue(sender_tid: u32, timeout_ms: u32, title: [u8; 64], tlen: usize,
         visible: true,
         dismissing: false,
         sender_tid,
+        number,
     });
 
     // Persist to history file

@@ -459,6 +459,7 @@ struct AnyuiLib {
     screen_size: extern "C" fn(*mut u32, *mut u32),
     // Notifications
     show_notification: extern "C" fn(*const u8, u32, *const u8, u32, *const u32, u32),
+    show_notification_numbered: extern "C" fn(*const u8, u32, *const u8, u32, *const u32, u32, u32),
     // Theme
     pub(crate) set_theme: extern "C" fn(u32),
     pub(crate) get_theme: extern "C" fn() -> u32,
@@ -911,6 +912,7 @@ pub fn init() -> bool {
             screen_size: resolve(&handle, "anyui_screen_size"),
             // Notifications
             show_notification: resolve(&handle, "anyui_show_notification"),
+            show_notification_numbered: resolve(&handle, "anyui_show_notification_numbered"),
             // Theme
             set_theme: resolve(&handle, "anyui_set_theme"),
             get_theme: resolve(&handle, "anyui_get_theme"),
@@ -2188,6 +2190,63 @@ pub fn show_notification(title: &str, message: &str, icon: Option<&[u32; 256]>, 
         icon_ptr,
         timeout_ms,
     );
+}
+
+/// Notifications that tell this thread when the user clicks on them.
+pub struct Notifications {
+    channel: u32,
+    clicks: u32,
+    last: u32,
+    /// Shown and not clicked, the oldest first.
+    shown: alloc::vec::Vec<u32>,
+}
+
+impl Notifications {
+    pub fn new() -> Self {
+        let channel = anyos_std::ipc::evt_chan_create("compositor");
+        let clicks = anyos_std::ipc::evt_chan_subscribe(channel, 0x3010);
+        Self { channel, clicks, last: 0, shown: alloc::vec::Vec::new() }
+    }
+
+    /// Like [`show_notification`]. Returns the number that [`Self::clicked`] reports.
+    pub fn show(&mut self, title: &str, message: &str, icon: Option<&[u32; 256]>, timeout_ms: u32) -> u32 {
+        self.last = self.last % 0xFF_FFFF + 1;
+        if self.shown.len() == 16 {
+            self.shown.remove(0);
+        }
+        self.shown.push(self.last);
+        (lib().show_notification_numbered)(
+            title.as_ptr(),
+            title.len() as u32,
+            message.as_ptr(),
+            message.len() as u32,
+            icon.map_or(core::ptr::null(), |pixels| pixels.as_ptr()),
+            timeout_ms,
+            self.last,
+        );
+        self.last
+    }
+
+    /// The next notification of this thread that the user has clicked on. Every
+    /// program can send on this channel, so others are ignored.
+    pub fn clicked(&mut self) -> Option<u32> {
+        let mut event = [0; 5];
+        while anyos_std::ipc::evt_chan_poll(self.channel, self.clicks, &mut event) {
+            if event[0] != 0x3010 || event[2] != anyos_std::process::getpid() {
+                continue;
+            }
+            if let Some(i) = self.shown.iter().position(|n| *n == event[1]) {
+                return Some(self.shown.remove(i));
+            }
+        }
+        None
+    }
+}
+
+impl Drop for Notifications {
+    fn drop(&mut self) {
+        anyos_std::ipc::evt_chan_unsubscribe(self.channel, self.clicks);
+    }
 }
 
 // ══════════════════════════════════════════════════════════════════════

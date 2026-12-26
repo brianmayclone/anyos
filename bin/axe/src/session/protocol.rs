@@ -21,6 +21,7 @@ pub(crate) mod event {
     pub const PICTURE: i32 = 15;
     pub const OPEN: i32 = 16;
     pub const MESSAGES: i32 = 17;
+    pub const NOTICE: i32 = 18;
     pub const FRAME_DONE: i32 = 100;
 }
 

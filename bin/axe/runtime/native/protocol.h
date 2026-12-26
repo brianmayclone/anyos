@@ -18,7 +18,7 @@ enum {
   // "ask": may the app know the wireless networks around? The desktop asks the user.
   // "scan": look for them.
   AXE_NEARBY = 17,
-  AXE_NOTIFY = 18,  // text of a notification.
+  AXE_NOTIFY = 18,  // number of a notification (4 bytes), then its text.
   AXE_SHARED = 19,  // "text": it is in the clipboard, "failed": a file could not be passed on.
   AXE_CAMERA = 20,  // "1": the app wants pictures of the camera, "0": no longer. The user is asked first.
   AXE_WAKE = 21,    // only from the services that all apps share: a message waits for this closed app.
@@ -66,6 +66,9 @@ enum {
   AXE_FILES = 16,
   // Only to the services that all apps share: a: whether the user allows messages.
   AXE_MESSAGES = 17,
+  // a: number of a notification that the user clicked on. AXE_NOTICE in the
+  // environment names the one an app starts with.
+  AXE_CLICKED = 18,
   AXE_FRAME_DONE = 100,
   AXE_SHOW = 101,   // only from the first process of the app to another: draw everything again.
 };

@@ -5085,6 +5085,21 @@ pub extern "C" fn anyui_show_notification(
     icon_ptr: *const u32,
     timeout_ms: u32,
 ) {
+    anyui_show_notification_numbered(title_ptr, title_len, msg_ptr, msg_len, icon_ptr, timeout_ms, 0);
+}
+
+/// The same. If the user clicks on it, the compositor channel carries
+/// `EVT_NOTIFICATION_CLICK` with `number` (24 bits, not 0) and the sender.
+#[no_mangle]
+pub extern "C" fn anyui_show_notification_numbered(
+    title_ptr: *const u8,
+    title_len: u32,
+    msg_ptr: *const u8,
+    msg_len: u32,
+    icon_ptr: *const u32,
+    timeout_ms: u32,
+    number: u32,
+) {
     let st = state();
     let title = if !title_ptr.is_null() && title_len > 0 {
         unsafe { core::slice::from_raw_parts(title_ptr, title_len as usize) }
@@ -5096,7 +5111,7 @@ pub extern "C" fn anyui_show_notification(
     } else {
         b""
     };
-    compositor::show_notification(st.channel_id, title, message, icon_ptr, timeout_ms, 0);
+    compositor::show_notification(st.channel_id, title, message, icon_ptr, timeout_ms, number);
 }
 
 // ── Theme ────────────────────────────────────────────────────────────

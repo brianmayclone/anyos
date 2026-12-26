@@ -32,6 +32,7 @@ impl Document {
     /// The files of a start: one to open, or several that are shared.
     pub(super) fn all(file: Option<&str>) -> Result<Vec<Self>, String> {
         match (file, file.and_then(|file| file.strip_prefix(SHARE))) {
+            (Some(file), None) if file.starts_with(super::NOTICE) => Ok(Vec::new()),
             (_, Some(files)) => files.split('\u{1f}').map(|path| Self::open(path, false)).collect(),
             (Some(file), None) => Ok(vec![Self::open(file, true)?]),
             _ => Ok(Vec::new()),

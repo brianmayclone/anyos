@@ -664,6 +664,10 @@ final class Activities {
         @Override public boolean onTransact(int code, android.os.Parcel p, android.os.Parcel reply, int flags) throws RemoteException {
             return Creator.answer(this, code, p) || super.onTransact(code, p, reply, flags);
         }
+        /** The activity it stands for, or null. It stays valid. */
+        Intent window() {
+            return cancelled || kind != ActivityManager.INTENT_SENDER_ACTIVITY ? null : new Intent(intents[intents.length - 1]);
+        }
         /** The activity it stands for, or null. */
         Intent activity(Intent fill) {
             if (cancelled || kind != ActivityManager.INTENT_SENDER_ACTIVITY) return null;
@@ -728,6 +732,7 @@ final class Activities {
             if (System.getenv("AXE_GATE_FD") != null) main.post(Gate::open);  // once the application is there
             // The desktop passes a document to begin with.
             else if (System.getenv("AXE_OPEN") != null) Documents.expect("share".equals(System.getenv("AXE_OPEN")));
+            else if (System.getenv("AXE_NOTICE") != null) Notices.begin(System.getenv("AXE_NOTICE"));
             else if (!Wake.unseen() && !Restart.begin()) begin(java.util.Collections.emptyList(), false);
             main.post(Wake::begin);
         }

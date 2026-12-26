@@ -191,7 +191,7 @@ pub const CLIPBOARD_FORMAT_HTML: u32 = 2;
 
 /// Show a notification banner.
 /// [CMD, sender_tid, shm_id, timeout_ms, flags]
-/// SHM layout: [title_len: u16, msg_len: u16, has_icon: u8, pad: 3 bytes,
+/// SHM layout: [title_len: u16, msg_len: u16, has_icon: u8, number: 3 bytes,
 ///              title_bytes..., msg_bytes..., icon_pixels (16×16 ARGB if has_icon)]
 pub const CMD_SHOW_NOTIFICATION: u32 = 0x1020;
 
@@ -332,7 +332,8 @@ pub const CMD_SET_MAXIMIZED: u32 = 0x1049;
 
 // ── Compositor → App: Notification Events ────────────────────────────────
 
-/// Notification clicked by user: [EVT, notification_id, sender_tid, 0, 0]
+/// Notification clicked by user: [EVT, number, sender_tid, 0, 0]. The number is
+/// the one of its sender. Without a number there is no event.
 pub const EVT_NOTIFICATION_CLICK: u32 = 0x3010;
 
 /// Notification dismissed: [EVT, notification_id, sender_tid, reason, 0]

@@ -151,7 +151,7 @@ void restart() {
   sigset_t none;
   sigemptyset(&none);
   sigprocmask(SIG_SETMASK, &none, nullptr);
-  unsetenv("AXE_OPEN");  // the document was for the first start
+  for (const char *once : {"AXE_OPEN", "AXE_NOTICE"}) unsetenv(once);  // for the first start
   for (int f : {1, 2}) if (output[f] >= 0) dup2(output[f], f);
   if (gettid() != getpid()) {
     // The new program must be the process that the launcher waits for. In LXE

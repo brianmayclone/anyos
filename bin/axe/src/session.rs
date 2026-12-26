@@ -30,7 +30,7 @@ use devices::{listen, look_around, watch};
 use files::{offer, pick, reply, Document, Wish};
 use input::connect_window;
 use layout::{place, reshape, shape, work_area, PICTURE};
-pub use notice::{badge, Notices};
+pub use notice::{badge, Notices, NOTICE, SHOWN_MS};
 use picture::{receive_buffer, receive_frame, show};
 pub(crate) use protocol::{event, message, text, word, MAX_MESSAGE};
 
@@ -142,7 +142,7 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
                 nearby::question(&a.name, |yes| app().nearby.answer(yes));
             }
         }
-        message::NOTIFY => a.notices.show(&a.name, a.badge.as_ref(), &text(data, 200)),
+        message::NOTIFY => a.notices.show(&a.name, a.badge.as_ref(), data),
         message::OPENS if a.changes < 20 => {
             a.changes += 1;
             if let Some(store) = libaxe::store_dir() {
@@ -303,16 +303,22 @@ pub fn system(online: i32) -> String {
     )
 }
 
+/// The number behind `--notice `.
+fn notice_of(file: &str) -> Option<u32> {
+    file.strip_prefix(NOTICE)?.parse().ok()
+}
+
 /// Show an app until it ends. The package was verified by the caller. `icon`
 /// is an .ico file for the time until the app shows its own picture. The app
 /// starts with the document `file`, if there is one, or with the files after
-/// `--share `, which a character 31 separates.
+/// `--share `, which a character 31 separates, or with one of its notifications.
 pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Option<&str>) -> Result<(), String> {
     let _ = anyos_std::ui::window::compositor_channel();
     if !ui::init() {
         return Err("Display unavailable".into());
     }
     let shared = file.is_some_and(|file| file.starts_with(SHARE));
+    let notice = file.and_then(notice_of).map_or(String::new(), |n| format!(" +NOTICE={n}"));
     let mut documents = Document::all(file)?;
     let Some(running) = Running::enter(package, file.unwrap_or(""))? else {
         println!("AXE_HANDED_OVER {}", package);
@@ -349,7 +355,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     let data = format!("/home/axe-{}", process::getuid());
     let mut online = network();
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} +WIDE={}x{} {}{}{}{}{}{}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} +WIDE={}x{} {}{}{}{}{}{}{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
         160 * scale / 100,
@@ -357,6 +363,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         dpi::scale_size(wide.1, scale),
         system(online),
         if shared { " +OPEN=share" } else if !documents.is_empty() { " +OPEN=1" } else { "" },
+        notice,
         if ARM64.load(Ordering::Relaxed) { " +ARM64=1" } else { "" },
         if crate::services::provides(package) { " +SHOW=1" } else { "" },
         if libaxe::messages() == Some(true) { " +MESSAGES=1" } else { "" },
@@ -444,9 +451,17 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         look_around();
         flush();
         if !gone && !a.closing && a.stream.is_some() {
+            if let Some(number) = a.notices.clicked() {
+                ui::focus_by_tid(process::getpid());
+                send(event::NOTICE, number as i32, 0, 0, 0);
+            }
             if documents.is_empty() && !a.requests.is_empty() {
                 // Checked by the start that asked for it.
                 let request = a.requests.remove(0);
+                if let Some(number) = notice_of(&request) {
+                    send(event::NOTICE, number as i32, 0, 0, 0);
+                    continue;
+                }
                 documents = Document::all(Some(&request)).unwrap_or_default();
                 if !documents.is_empty() {
                     send(event::OPEN, 1 + request.starts_with(SHARE) as i32, 0, 0, 0);

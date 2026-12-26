@@ -39,7 +39,11 @@ final class Restart {
     /** Begin with what was asked for before the restart. False if there is nothing. */
     static boolean begin() {
         byte[] data = Host.ordered();
-        if (data == null) return false;
+        return data != null && open(data);
+    }
+
+    /** Open what `pack` has kept. False if that is not possible. */
+    static boolean open(byte[] data) {
         Parcel p = Parcel.obtain();
         try {
             p.unmarshall(data, 0, data.length);

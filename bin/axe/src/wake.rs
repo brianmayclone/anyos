@@ -1,7 +1,7 @@
 //! An app without a window. It takes the messages that wait for it, shows
 //! notifications and ends. Nothing else it asks for is carried out.
 use crate::running::Running;
-use crate::session::{badge, event, message, network, system, text, word, Notices, BASE, MAX_MESSAGE, ROOTFS};
+use crate::session::{badge, event, message, network, system, word, Notices, BASE, MAX_MESSAGE, NOTICE, ROOTFS, SHOWN_MS};
 use anyos_std::net::{LxeStream, LXE_MAX_FDS};
 use anyos_std::{format, fs, println, process, sys, String, Vec};
 use libanyui_client as ui;
@@ -43,6 +43,7 @@ pub fn run(package: &str) -> Result<(), String> {
     let mut notices = Notices::new();
     let start = sys::uptime_ms();
     let mut asked = None;
+    let mut shown = None;
     let status = loop {
         if let Some(other) = listener.accept().ok().flatten() {
             if stream.is_none() {
@@ -59,13 +60,17 @@ pub fn run(package: &str) -> Result<(), String> {
             while let Some((kind, data)) = next(&mut input) {
                 if kind == message::NOTIFY {
                     println!("AXE_WAKE_NOTICE {}", package);
-                    notices.show(&record.title, icon.as_ref(), &text(&data, 200));
+                    notices.show(&record.title, icon.as_ref(), &data);
+                    shown = Some(sys::uptime_ms());
                 }
             }
         }
         // Looked for messages once more after the end.
         if status != process::STILL_RUNNING {
             break status;
+        }
+        if let Some(number) = notices.clicked() {
+            open(package, number);
         }
         let now = sys::uptime_ms();
         if asked.is_none() && running.wanted() {
@@ -83,7 +88,25 @@ pub fn run(package: &str) -> Result<(), String> {
     };
     fs::unlink(&endpoint);
     println!("AXE_WAKE_ENDED {} {}", package, status);
+    // The app can start again while its notification is still there.
+    drop(running);
+    while shown.is_some_and(|since| sys::uptime_ms().wrapping_sub(since) < SHOWN_MS + 1_000) {
+        if let Some(number) = notices.clicked() {
+            open(package, number);
+            break;
+        }
+        process::sleep(50);
+    }
     Ok(())
+}
+
+/// Start the app with its window. It waits until the one without has ended.
+fn open(package: &str, number: u32) {
+    println!("AXE_WAKE_OPEN {}", package);
+    let tid = process::spawn("/System/bin/axe", &format!("axe open-with {package} {NOTICE}{number}"));
+    if tid != 0 && tid != u32::MAX {
+        process::detach(tid);
+    }
 }
 
 /// None if the app breaks the rules.

@@ -22,6 +22,7 @@ public final class Main extends Activity {
         text.setTextSize(14);
         text.setLines(2);
         say("ready");
+        opened(getIntent());
         add(l, "Choose an account", 1, new Intent("com.google.android.gms.common.account.CHOOSE_ACCOUNT")
                 .setPackage("com.google.android.gms").putExtra("allowableAccountTypes", new String[] {"com.google"}));
         add(l, "Settings", 2, new Intent().setClassName("com.google.android.gms", "org.microg.gms.ui.SettingsActivity"));
@@ -79,6 +80,7 @@ public final class Main extends Activity {
         });
         // Needs a network, and registers the device with Google.
         button(l, "Message to itself").setOnClickListener(v -> Echo.run(this, s -> runOnUiThread(() -> say(s))));
+        button(l, "Three notifications").setOnClickListener(v -> { for (String s : new String[] {"First", "Second", "Third"}) Push.notice(this, s); });
         add(l, "Again and again", 4, new Intent("com.google.android.gms.common.account.CHOOSE_ACCOUNT").setPackage("com.google.android.gms"));
         add(l, "Not for apps", 3, new Intent().setClassName("com.google.android.gms", "org.microg.gms.ui.AskPushPermission"));
         setContentView(l);
@@ -107,5 +109,8 @@ public final class Main extends Activity {
         if (request != 4 || left-- <= 0) return;
         startActivityForResult(new Intent("com.google.android.gms.common.account.CHOOSE_ACCOUNT").setPackage("com.google.android.gms"), 4);
     }
+    @Override protected void onNewIntent(Intent i) { opened(i); }
+    /** Which notification the user has clicked on. */
+    private void opened(Intent i) { if (i.hasExtra("said")) say("clicked " + i.getStringExtra("said")); }
     private void say(String s) { text.setText(s); Log.i("PARTNERTEST", s); }
 }

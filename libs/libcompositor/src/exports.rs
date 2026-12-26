@@ -1028,7 +1028,8 @@ extern "C" fn export_show_notification(
     msg_len: u32,
     icon_ptr: *const u32,
     timeout_ms: u32,
-    _flags: u32,
+    // 24 bits by which the sender knows it when the user clicks on it, 0: no report.
+    number: u32,
 ) {
     if title_ptr.is_null() || title_len == 0 {
         return;
@@ -1039,7 +1040,7 @@ extern "C" fn export_show_notification(
     let has_icon = !icon_ptr.is_null();
 
     // Compute SHM layout size:
-    // [title_len:u16, msg_len:u16, has_icon:u8, pad:3, title..., msg..., (align4) icon...]
+    // [title_len:u16, msg_len:u16, has_icon:u8, number:3, title..., msg..., (align4) icon...]
     let header = 8u32;
     let data_end = header + title_len + msg_len;
     let icon_start = if has_icon { (data_end + 3) & !3 } else { data_end };
@@ -1057,15 +1058,13 @@ extern "C" fn export_show_notification(
 
     let dst = shm_addr as *mut u8;
     unsafe {
-        // Header: title_len (u16 LE), msg_len (u16 LE), has_icon (u8), padding (3 bytes)
+        // Header: title_len (u16 LE), msg_len (u16 LE), has_icon (u8), number (3 bytes)
         *dst.add(0) = title_len as u8;
         *dst.add(1) = (title_len >> 8) as u8;
         *dst.add(2) = msg_len as u8;
         *dst.add(3) = (msg_len >> 8) as u8;
         *dst.add(4) = if has_icon { 1 } else { 0 };
-        *dst.add(5) = 0;
-        *dst.add(6) = 0;
-        *dst.add(7) = 0;
+        core::ptr::copy_nonoverlapping(number.to_le_bytes().as_ptr(), dst.add(5), 3);
 
         // Title
         core::ptr::copy_nonoverlapping(title_ptr, dst.add(header as usize), title_len as usize);

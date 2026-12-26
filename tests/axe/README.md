@@ -572,6 +572,13 @@ while it still runs this way: its window appears as usual. The same after restar
 anyOS and signing in, without opening any Android app. After `axe messages off` no
 message arrives, and `axe messages on` brings them back.
 
+**Three notifications** shows three banners on top of each other. A click on one of
+them brings the window to the front, and the app says `clicked` with the text of exactly
+that one. Check it with the display at 100 and 200 %. Banners that run out or belong to
+other programs do nothing, nor does the close sign of a banner. A click on the
+notification of the closed app opens the app with `clicked It came through the
+internet`, while it still runs without a window.
+
 ## Isolated processes
 
 `isolate.cpp` builds the view of an app, starts an isolated process in it and tries to

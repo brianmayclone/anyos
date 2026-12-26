@@ -2055,6 +2055,16 @@ fn show_notification(title: &str, message: &str, icon: Option<&[u32; 256]>, time
                                                            // title max 64 bytes, message max 128 bytes, 0=default 5s
 ```
 
+To act on a click, keep a `Notifications` value in the UI thread. Only a click on
+the banner counts, not closing it or letting it run out.
+
+```rust
+let mut notes = anyui::Notifications::new();
+let number = notes.show("Backup", "Finished", None, 0);
+// In a timer or the main loop:
+if notes.clicked() == Some(number) { /* open the window */ }
+```
+
 ---
 
 ## Syntax Highlighting

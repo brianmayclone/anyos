@@ -11,6 +11,15 @@ pub const MARGIN_TOP: u32 = 8;
 pub const MARGIN_RIGHT: u32 = 12;
 pub const MAX_VISIBLE: usize = 4;
 
+/// Left edge of the close sign in the upper right corner.
+const CLOSE_X: i32 = BANNER_W as i32 - 29;
+
+/// Whether a click there means the close sign and not the banner itself.
+/// The area is larger than the sign, so that it is easy to hit.
+pub fn on_close(x: i32, y: i32) -> bool {
+    x >= CLOSE_X - 11 && y < 42
+}
+
 fn fit(text: &str, font: u16, size: u16, width: u32, last: bool) -> (String, &str) {
     let line = text.split('\n').next().unwrap_or("");
     if font_measure(font, size, line).0 <= width && (!last || line == text) {
@@ -105,7 +114,7 @@ pub fn render_banner(fb: &mut Framebuffer, n: &Notification, light: bool, glass:
         13
     };
     fb.draw_text(1, 14, x, top, title, &caption);
-    fb.draw_text(0, 17, BANNER_W as i32 - 29, 11, muted, "×");
+    fb.draw_text(0, 17, CLOSE_X, 11, muted, "×");
     fb.draw_text(0, 13, x, top + 22, body, &first);
     if !rest.is_empty() {
         let (second, _) = fit(rest, 0, 13, width, true);

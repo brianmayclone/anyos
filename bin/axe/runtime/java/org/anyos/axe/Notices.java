@@ -1,9 +1,13 @@
 package org.anyos.axe;
 
 import android.app.*;
+import android.content.Intent;
 import android.content.pm.ParceledListSlice;
 import android.os.*;
 import android.service.notification.StatusBarNotification;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.*;
 
 /** Notifications of the app. Those that a phone shows with a banner appear on the desktop. */
@@ -39,7 +43,74 @@ final class Notices {
         String text = words(n);
         if (text.isEmpty() || before != null && ((n.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0
                 || text.equals(words(before.getNotification())))) return;
-        Host.send(Host.NOTIFY, text);
+        int number = 1 + new java.util.Random().nextInt(0xFFFFFF);
+        synchronized (active) { numbers.put(number, key); }
+        // This process will have ended when the user clicks.
+        if (Wake.unseen()) keep(number, n);
+        byte[] words = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Host.send(Host.NOTIFY, java.nio.ByteBuffer.allocate(4 + words.length).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putInt(number).put(words).array());
+    }
+
+    /** Numbers of what the desktop shows, and which notifications they are. */
+    private static final Map<Integer, String> numbers = new LinkedHashMap<Integer, String>() {
+        @Override protected boolean removeEldestEntry(Map.Entry<Integer, String> e) { return size() > 32; }
+    };
+
+    /** The user has clicked on it. */
+    static void clicked(int number) {
+        Notification n = null;
+        synchronized (active) {
+            String key = numbers.remove(number);
+            StatusBarNotification s = key == null ? null : active.get(key);
+            if (s != null) n = s.getNotification();
+            if (n != null && (n.flags & Notification.FLAG_AUTO_CANCEL) != 0) active.remove(key);
+        }
+        if (n == null) { Activities.main.post(() -> kept(number)); return; }
+        if (n.contentIntent == null) return;
+        try {
+            n.contentIntent.send();
+        } catch (PendingIntent.CanceledException e) {
+            android.util.Log.i("AXE", "AXE_NOTICE cancelled");
+        }
+    }
+
+    /** Start the app with a notification it has shown while it had no window. */
+    static void begin(String number) {
+        int n = 0;
+        try { n = Integer.parseInt(number); } catch (NumberFormatException e) { /* start as always */ }
+        if (!kept(n)) Activities.begin(java.util.Collections.emptyList(), false);
+    }
+
+    private static File kept() { return new File(Packages.app.dataDir, "axe-notices"); }
+
+    private static void keep(int number, Notification n) {
+        if (n.contentIntent == null || !(n.contentIntent.getTarget() instanceof Activities.Pending)) return;
+        Intent i = ((Activities.Pending) n.contentIntent.getTarget()).window();
+        if (i == null) return;
+        File dir = kept();
+        dir.mkdir();
+        File[] old = dir.listFiles();
+        if (old != null) for (File f : old)
+            if (old.length > 16 || System.currentTimeMillis() - f.lastModified() > 60_000) f.delete();
+        try {
+            Files.write(new File(dir, Integer.toString(number)).toPath(), Restart.pack(i));
+        } catch (IOException | RuntimeException e) {
+            android.util.Log.w("AXE", "notification", e);
+        }
+    }
+
+    /** False if there is nothing to open. */
+    private static boolean kept(int number) {
+        File f = new File(kept(), Integer.toString(number));
+        if (!f.isFile()) return false;
+        try {
+            return Restart.open(Files.readAllBytes(f.toPath()));
+        } catch (IOException e) {
+            return false;
+        } finally {
+            f.delete();
+        }
     }
     private static String words(Notification n) {
         CharSequence title = n.extras.getCharSequence(Notification.EXTRA_TITLE), text = n.extras.getCharSequence(Notification.EXTRA_TEXT);
