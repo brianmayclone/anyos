@@ -836,11 +836,23 @@ struct Twins {
     stands_for: Vec<NodeId>,
     /// By the parent and everything the style depends on.
     known: BTreeMap<(NodeId, u64), NodeId>,
+    /// The sheets of each shadow tree, by its root and by its host. Instances
+    /// of a component have the same.
+    sheets: BTreeMap<NodeId, u64>,
 }
 
 impl Twins {
-    fn new(count: usize) -> Self {
-        Self { stands_for: (0..count).collect(), known: BTreeMap::new() }
+    fn new(dom: &Dom, prepared: &PreparedStylesheets, scopes: &[RuleScope]) -> Self {
+        let mut sheets = BTreeMap::new();
+        for run in &prepared.runs {
+            let Some(&RuleScope::Shadow(root)) = scopes.get(run.start) else { continue };
+            let sheet = alloc::sync::Arc::as_ptr(&run.parts) as usize as u64;
+            for node in [Some(root), dom.nodes[root].parent].into_iter().flatten() {
+                let hash = sheets.entry(node).or_insert(0x51);
+                *hash = mix(*hash, sheet);
+            }
+        }
+        Self { stands_for: (0..dom.nodes.len()).collect(), known: BTreeMap::new(), sheets }
     }
 
     /// A node before this one in the same pass with the same style.
@@ -855,7 +867,20 @@ impl Twins {
         context: &SelectorContext,
         candidates: &mut Vec<usize>,
     ) -> Option<NodeId> {
+        // What is in a slot has its rules from one place and inherits from
+        // another.
+        if context.slots.slot(id).is_some() {
+            return None;
+        }
         let mut key = mix(print.own, print.inline);
+        if let Some(&sheets) = self.sheets.get(&id) {
+            key = mix(key, sheets);
+        }
+        // The top of a shadow tree inherits from the host like the children
+        // of the host, but has other rules.
+        if dom.nodes[id].parent != Some(parent) {
+            key = mix(key, 9);
+        }
         if let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type {
             // Images look at the sources beside them.
             if *tag == Tag::Img || context.state.focused_node == Some(id) || dom.modal_dialogs.contains(&id) {
@@ -1061,6 +1086,82 @@ mod reuse_tests {
                 &dom, &prepared, 800, 600, &mut inline, &SelectorState::default(), &mut reuse,
             );
             reuse.keep(&Arc::new(styles));
+        }
+    }
+
+    /// Many instances of a few components, each with its own copy of the
+    /// sheets. Every pass is compared with a full cascade.
+    #[test]
+    fn components_match_a_full_cascade() {
+        const OUTSIDE: [&str; 3] = [
+            ".a { width: 11px; --x: 3px } section > p { height: 12px } .c .a { color: red } section::part(p) { height: 13px }",
+            "section.b::part(p) { width: 14px } .b p { font-size: 2em } p:last-child { height: 15px } i { width: 16px }",
+            "section:nth-child(3n) { --x: 8px } section:has(.c) { height: 17px } .a + p { width: 18px } li { height: 99px }",
+        ];
+        const INSIDE: [&str; 5] = [
+            ":host { width: 21px } :host(.a) .b { height: 22px } .a { width: var(--x) } ::slotted(.a) { height: 23px }",
+            "p { color: blue } .b > li, li.b { width: 24px } li:last-child { height: 25px } ::slotted(p) { width: 26px }",
+            "ul:has(.c) { height: 27px } p + ul { width: 28px } .a::before { content: 'x'; width: 29px } * { --y: 1px }",
+            ":host(.b) { color: green } :host(:not(.a)) p { height: 31px } slot { color: red } ul.a .c { width: 32px }",
+            "p { height: 33px; font-size: 3em } li { width: 1em }",
+        ];
+        let instance = "<section><div class=root><style></style><p class=a>t</p><slot></slot><ul><li class=b part=p></li>\
+            <li>u</li></ul><slot name=s></slot></div><p class=a>v</p><i slot=s class=c></i><p>w</p></section>";
+        for start in (1..=12u32).chain([146]) {
+            let mut seed = start * 7919;
+            let mut random = |limit: usize| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (seed >> 16) as usize % limit
+            };
+            let mut dom = crate::html::parse(&format!("<body>{}", instance.repeat(9)));
+            let roots: Vec<_> = (0..dom.nodes.len()).filter(|&id| dom.attr(id, "class") == Some("root")).collect();
+            roots.iter().for_each(|&root| dom.set_attr(root, "\0shadow", "open"));
+            let owner = |dom: &Dom, root: usize| *dom.nodes[root].children.iter().find(|&&id| dom.tag(id) == Some(Tag::Style)).unwrap();
+            let owners: Vec<_> = roots.iter().map(|&root| owner(&dom, root)).collect();
+            let outside = OUTSIDE.map(crate::css::parse_stylesheet);
+            let inside = INSIDE.map(crate::css::parse_stylesheet);
+            let mut uses: Vec<Vec<usize>> = owners.iter().map(|_| vec![random(5), random(5)]).collect();
+            let mut known = SheetCache::default();
+            let mut prepare = |uses: &[Vec<usize>]| {
+                let own: Vec<_> = owners.iter().zip(uses).flat_map(|(&owner, uses)| uses.iter().map(move |&at| (owner, at)))
+                    .map(|(owner, at)| {
+                        let mut sheet = inside[at].clone();
+                        sheet.source_order = vec![owner, usize::MAX];
+                        sheet
+                    }).collect();
+                let list: Vec<_> = outside.iter().chain(&own).collect();
+                Arc::new(PreparedStylesheets::prepare_with(&mut known, &list, 800, 600))
+            };
+            let mut prepared = prepare(&uses);
+            let (mut inline, mut reuse) = (Vec::new(), StyleReuse::default());
+            for _ in 0..150 {
+                for _ in 0..1 + random(3) {
+                    let id = 1 + random(dom.nodes.len() - 1);
+                    if dom.tag(id).is_none() || roots.contains(&id) || owners.contains(&id) {
+                        continue;
+                    }
+                    match random(9) {
+                        0..=3 => dom.set_attr(id, "class", ["a", "b", "c", "a b", ""][random(5)]),
+                        4 => dom.set_attr(id, "slot", ["", "s", "none"][random(3)]),
+                        5 => dom.set_attr(id, "part", ["p", "q"][random(2)]),
+                        6 => {
+                            let at = random(uses.len());
+                            uses[at] = (0..random(4)).map(|_| random(5)).collect();
+                            prepared = prepare(&uses);
+                        }
+                        7 => dom.set_attr(id, "style", ["", "--x: 5px", "width: 3em"][random(3)]),
+                        _ => {
+                            let tag = [Tag::P, Tag::Li, Tag::I][random(3)];
+                            let attrs = vec![crate::dom::Attr { name: "class".into(), value: ["a", "b", "c"][random(3)].into() }];
+                            dom.add_node(NodeType::Element { tag, attrs }, Some(id));
+                        }
+                    }
+                }
+                let (styles, _) = resolve_styles_reusing(
+                    &dom, &prepared, 800, 600, &mut inline, &SelectorState::default(), &mut reuse,
+                );
+                reuse.keep(&Arc::new(styles));
+            }
         }
     }
 

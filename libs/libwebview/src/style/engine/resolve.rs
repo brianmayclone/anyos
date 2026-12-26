@@ -243,8 +243,7 @@ fn resolve_styles_prepared_impl(
     // A pass without `reuse` serves as the reference for the others.
     let mut shared = reuse.is_some().then(SharedRules::default);
     let mut variable_sets = VariableSets::new();
-    // Slots and shadow trees bring rules and parents of their own.
-    let mut twins = plan.as_ref().filter(|_| selector_context.scopes.is_empty()).map(|_| Twins::new(count));
+    let mut twins = plan.as_ref().map(|_| Twins::new(dom, prepared, &rule_scopes));
 
     let mut unit_width = viewport_width;
     let mut below_root = false;
