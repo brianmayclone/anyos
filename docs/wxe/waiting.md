@@ -91,12 +91,23 @@ sleeps at the word:
 `msvcrt.asm` has the code for PE32+, `win32/runtime.c` and `win32/sync.c` the
 same for PE32.
 
+## Waitable timers
+
+`win32/timer.c` keeps the timers of a program in its own memory. A thread that
+waits for one sleeps at a word until the timer is due or its own limit is over.
+A new time and the end of a timer change this word and wake the thread. A wait
+for a time of day looks again after a second, because somebody can set the clock.
+A wait for several objects with a timer among them still looks once a
+millisecond.
+
 ## Tests
 
 - `tests/compat/windows_locks.c`: six threads at every kind of lock in both
   widths, order, limits and waits that took too long. It is part of `run.py`.
 - `tests/compat/windows_pipe_wait.c`: pipes with and without overlapped
   requests, events and completion ports. It is part of `run.py` as well.
+- `tests/compat/windows_timer_wait.c`: timers that are due, repeat, start late
+  or end while a thread waits. It is part of `run.py`.
 - `tests/compat/windows_speed.c`: how long single calls take. Turn the detailed
   kernel log off for it, the log takes longer than most calls.
 - `windows_waits_are_woken` in the kernel tests.

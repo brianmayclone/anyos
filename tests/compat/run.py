@@ -53,6 +53,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                     root / "System/bin/locks64.exe"], check=True)
     subprocess.run(["bash", HERE / "build-pe-pipe-wait.sh", root / "System/bin/pipes64.exe",
                     root / "System/bin/pipes32.exe"], check=True)
+    subprocess.run(["bash", HERE / "build-pe-timer-wait.sh", root / "System/bin/timers64.exe",
+                    root / "System/bin/timers32.exe"], check=True)
     drive = root / "System/var/wxe/drive_c"
     drive.mkdir(parents=True, exist_ok=True)
     subprocess.run(["bash", HERE / "build-pe-coreclr.sh", drive / "coreclr.exe"], check=True)

@@ -2,6 +2,10 @@
 // Waitable timers are local dispatcher objects. No helper thread is
 // necessary: sample the relevant anyOS clock when observing the signal.
 #include "dispatcher.h"
+#ifndef _M_X64
+#include "runtime.h"
+#endif
+#include "word_wait.h"
 extern uint64_t __stdcall GetTickCount64(void);
 DISPATCH_IMPORT void __stdcall GetSystemTimeAsFileTime(int64_t *);
 enum { COUNT = 64 };
@@ -12,11 +16,18 @@ typedef struct {
 } Timer;
 static Timer timers[COUNT];
 static u32 generation, lock;
+// Counts what a waiting thread has to hear of at once: a new time or the end
+// of a timer.
+static u32 changes;
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
         Sleep(0);
 }
 static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
+static void changed(void) {
+    __atomic_fetch_add(&changes, 1, __ATOMIC_SEQ_CST);
+    word_wake(&changes, UINT32_MAX);
+}
 static int fail(u32 code) {
     SetLastError(code);
     return 0;
@@ -75,6 +86,7 @@ int WIN(SetWaitableTimerEx, 28)
     t->interval = (uint64_t)period * 10000;
     t->armed = 1;
     leave();
+    changed();
     return 1;
 }
 int WIN(SetWaitableTimer, 24)
@@ -84,16 +96,27 @@ int WIN(SetWaitableTimer, 24)
     return SetWaitableTimerEx(h, due, period, callback, arg, NULL, 0);
 }
 
+static uint64_t clock_of(const Timer *t) {
+    if (!t->absolute)
+        return GetTickCount64() * 10000;
+    int64_t wall = 0;
+    GetSystemTimeAsFileTime(&wall);
+    return wall;
+}
+// Milliseconds until the timer is due, rounded up. Somebody can set the wall
+// clock, so a wait for a time of day looks again after a second.
+static u32 remaining(const Timer *t) {
+    if (!t->armed)
+        return UINT32_MAX;
+    u32 most = t->absolute ? 1000 : 60000;
+    uint64_t now = clock_of(t), left = t->deadline > now ? t->deadline - now : 0;
+    // The limit keeps the division within 32 bits.
+    return left >= (uint64_t)most * 10000 ? most : ((u32)left + 9999) / 10000;
+}
 static void refresh(Timer *t) {
     if (!t->armed)
         return;
-    uint64_t now;
-    if (t->absolute) {
-        int64_t wall = 0;
-        GetSystemTimeAsFileTime(&wall);
-        now = wall;
-    } else
-        now = GetTickCount64() * 10000;
+    uint64_t now = clock_of(t);
     if (now < t->deadline)
         return;
     t->signaled = 1;
@@ -134,6 +157,7 @@ int close_timer(DispatchHandle h) {
     }
     t->handle = 0;
     leave();
+    changed();
     return 1;
 }
 u32 wait_timer(DispatchHandle h, u32 ms) {
@@ -153,9 +177,15 @@ u32 wait_timer(DispatchHandle h, u32 ms) {
             leave();
             return 0;
         }
+        u32 seen = __atomic_load_n(&changes, __ATOMIC_SEQ_CST), left = remaining(t);
         leave();
-        if (ms != UINT32_MAX && GetTickCount() - start >= ms)
-            return 258;
-        Sleep(1);
+        if (ms != UINT32_MAX) {
+            u32 spent = GetTickCount() - start;
+            if (spent >= ms)
+                return 258;
+            if (ms - spent < left)
+                left = ms - spent;
+        }
+        word_wait(&changes, seen, left);
     }
 }

@@ -487,6 +487,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:handle:wait" => priv_syscall_stub(0x0274),
         "win32:handle:wait-all" => priv_syscall_stub(0x02e3),
         "win32:handle:wait-any" => priv_syscall_stub(0x0330),
+        "win32:word:wait" => priv_syscall_stub(0x0331),
+        "win32:word:wake" => priv_syscall_stub(0x0332),
         "win32:handle:wait-news" => priv_syscall_stub(0x0333),
         "win32:thread:tell" => priv_syscall_stub(0x0334),
         "win32:fls:alloc" => priv_syscall_stub(0x0284),
