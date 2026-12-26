@@ -61,12 +61,15 @@ fn gives(world: &World, cell: Cell) -> f32 {
 }
 
 /// Kilowatts a part needs to work.
-fn needs(id: block::Id) -> f32 {
-    match item(id) {
+fn needs(world: &World, cell: Cell) -> f32 {
+    match item(at(world, cell)) {
         LAMP => 0.1,
         BELT => 0.1,
         LIFT => 1.0,
         PUMP => 15.0,
+        STILL => 20.0,
+        COOLER => 60.0,
+        HEATER => world.draws.get(&cell).copied().unwrap_or(0.0),
         _ => 0.0,
     }
 }
@@ -129,7 +132,7 @@ pub fn joins(world: &World, cell: Cell, next: Cell) -> bool {
             let port = |turn: u8| step(next, AHEAD[(d + turn) as usize % 4]) == cell;
             port(0) || if kind == GATE_NOT { port(2) } else { port(1) || port(3) }
         }
-        None => wire(id) || matches!(item(id), BATTERY | LAMP | CHARGE | SWITCH | GENERATOR | WATER_WHEEL | BELT | LIFT | PUMP | TURBINE | STATION),
+        None => wire(id) || matches!(item(id), BATTERY | LAMP | CHARGE | SWITCH | GENERATOR | WATER_WHEEL | BELT | LIFT | PUMP | TURBINE | STATION | COOLER | HEATER | STILL),
     }
 }
 
@@ -263,7 +266,7 @@ impl Circuit {
                 } else if id != CHARGE && power != (id == LAMP_ON) {
                     writes.push((cell, if power { LAMP_ON } else { LAMP }));
                 }
-            } else if matches!(item(id), STATION | PUMP | TURBINE | GENERATOR | BATTERY) {
+            } else if matches!(item(id), STATION | PUMP | TURBINE | GENERATOR | BATTERY | COOLER | HEATER | STILL) {
                 if !SIDES.iter().any(|s| wire(at(world, step(cell, *s)))) {
                     self.lines.remove(&cell);
                     self.served.remove(&cell);
@@ -322,7 +325,7 @@ impl Circuit {
         if supply > 0.0 || batteries.len() * BATTERY_CELLS >= cells.len() {
             supply += batteries.len() as f32 * BATTERY_POWER;
         }
-        let need: f32 = parts.iter().map(|c| needs(at(world, *c))).sum();
+        let need: f32 = parts.iter().map(|c| needs(world, *c)).sum();
         let power = supply > 0.0 && supply >= need;
         let stations: Vec<(Cell, f32)> = parts.iter().filter(|c| item(at(world, **c)) == STATION).map(|c| (*c, town(world, *c).map_or(0.0, |t| t.1))).collect();
         let wish: f32 = stations.iter().map(|s| s.1).sum();
@@ -333,7 +336,7 @@ impl Circuit {
             writes.push((cell, if share >= ENOUGH { STATION_ON } else { STATION }));
         }
         for &cell in parts.iter().chain(&batteries) {
-            if matches!(item(at(world, cell)), STATION | PUMP | TURBINE | GENERATOR | WATER_WHEEL | BATTERY) {
+            if matches!(item(at(world, cell)), STATION | PUMP | TURBINE | GENERATOR | WATER_WHEEL | BATTERY | COOLER | HEATER | STILL) {
                 self.lines.insert(cell, [supply, need + wish]);
             }
         }

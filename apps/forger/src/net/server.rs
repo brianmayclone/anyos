@@ -431,6 +431,12 @@ impl Server {
                     sim.reactors.rods(core, wish as f32 / 100.0);
                 }
             }
+            ToServer::Ring(c, wish) => {
+                if let Some(heart) = (near(c) && sim.world.get_block(c[0], c[1], c[2]) == block::CONSOLE).then(|| sim.rings.of(c)).flatten() {
+                    let [field, gas, heating] = wish.map(|w| w as f32 / 100.0);
+                    sim.rings.ask(heart, crate::tokamak::Wish { field, gas, heating });
+                }
+            }
             ToServer::Draw => {
                 if guest.hand == block::BOW && guest.inventory.count(block::BOW) > 0 && guest.inventory.count(block::ARROW) > 0 && guest.ride.is_none() {
                     sim.archery.draw(guest.id);
@@ -718,6 +724,7 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
         out.extend(ToGuest::Research(sim.science.research).encode());
     }
     out.extend(ToGuest::Plants(sim.reactors.units.iter().filter(|(c, _)| by(c)).take(16).map(|(c, u)| (*c, u.clone())).collect()).encode());
+    out.extend(ToGuest::Rings(sim.rings.units.iter().filter(|(c, _)| by(c)).take(16).map(|(c, u)| (*c, u.clone())).collect()).encode());
     let flames = ToGuest::Flames {
         fire: sim.fire.flames.iter().filter(|(c, _)| by(c)).map(|(c, f)| (*c, (f.size() * 255.0) as u8)).collect(),
         spits: sim.hearths.spits.iter().filter(|(c, _)| by(c)).take(64).map(|(c, (id, done))| (*c, *id, (done.min(1.0) * 255.0) as u8)).collect(),

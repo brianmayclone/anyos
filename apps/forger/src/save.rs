@@ -79,6 +79,7 @@ pub struct WorldSnapshot {
     pub labs: BTreeMap<[i32; 3], Vessel>,
     pub science: crate::sim::science::Science,
     pub cores: BTreeMap<[i32; 3], crate::reactor::Core>,
+    pub rings: science::Rings,
     /// Trees on their way up.
     pub shoots: Vec<Shoot>,
     pub goals: crate::goals::Goals,
@@ -345,6 +346,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         labs: BTreeMap::new(),
         science: Default::default(),
         cores: BTreeMap::new(),
+        rings: BTreeMap::new(),
         lore: Default::default(),
         shoots: Vec::new(),
     }
@@ -509,6 +511,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         charts: charts::read(&root["charts"]),
         science: science::read(&root["science"]),
         cores: science::read_cores(&root["cores"]),
+        rings: science::read_rings(&root["rings"]),
         lifts: machines::read(&root["lifts"]),
         guests,
         helper,
@@ -633,6 +636,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     root.set("charts", charts::write(&snapshot.charts));
     root.set("science", science::write(&snapshot.science));
     root.set("cores", science::write_cores(&snapshot.cores));
+    root.set("rings", science::write_rings(&snapshot.rings));
     root.set("lifts", machines::write(&snapshot.lifts));
     root.set("markets", market::write(&snapshot.markets));
     let mut animals = Value::new_array();

@@ -18,6 +18,8 @@ pub mod lesson;
 pub mod desk;
 #[path = "ui/panel.rs"]
 pub mod panel;
+#[path = "ui/ring.rs"]
+pub mod ring;
 #[path = "ui/bench.rs"]
 pub mod bench;
 
@@ -110,8 +112,8 @@ const ROWS: i32 = (MATERIALS.len() as i32 + COLUMNS - 1) / COLUMNS;
 const PAGE_Y: i32 = 78;
 const RECIPE_COLUMNS: i32 = 4;
 const RECIPE_W: i32 = COLUMNS * CELL_W / RECIPE_COLUMNS;
-const RECIPE_H: i32 = 41;
-const RECIPE_ROWS: i32 = 11;
+const RECIPE_H: i32 = 38;
+const RECIPE_ROWS: i32 = 12;
 const PAGE_H: i32 = if ROWS * CELL_H > RECIPE_ROWS * RECIPE_H { ROWS * CELL_H } else { RECIPE_ROWS * RECIPE_H };
 const BAG_H: i32 = PAGE_Y + PAGE_H + 12;
 const TAB_W: i32 = 124;
@@ -200,10 +202,10 @@ fn draw_recipes(c: &libanyui_client::Canvas, p: &Painter, (ox, oy): (i32, i32), 
         let x = ox + i as i32 % RECIPE_COLUMNS * RECIPE_W;
         let y = oy + i as i32 / RECIPE_COLUMNS * RECIPE_H;
         let ready = inventory.can_craft(r, bench, known);
-        p.fill(x, y, RECIPE_W - 4, RECIPE_H - 3, 6, if ready { 0x34FFFFFF } else { 0x0CFFFFFF });
-        p.image(x + 3, y + 3, icons::SIZE, icons.get(r.product), !ready);
+        p.fill(x, y, RECIPE_W - 4, RECIPE_H - 2, 6, if ready { 0x34FFFFFF } else { 0x0CFFFFFF });
+        p.image(x + 3, y + (RECIPE_H - 2 - icons::SIZE as i32) / 2, icons::SIZE, icons.get(r.product), !ready);
         let (bright, soft) = if ready { (0xFFFFFFFF, 0xFFD0D6DA) } else { (0xFF8C969E, 0xFF7C868E) };
-        c.draw_text(x + 43, y + 6, bright, 1, 11, &format!("{} {}", r.yield_count, t(block::name(r.product))));
+        c.draw_text(x + 43, y + 5, bright, 1, 11, &format!("{} {}", r.yield_count, t(block::name(r.product))));
         let mut needs = alloc::string::String::new();
         for (id, count) in r.needs {
             let gap = if needs.is_empty() { "" } else { " + " };
@@ -213,7 +215,7 @@ fn draw_recipes(c: &libanyui_client::Canvas, p: &Painter, (ox, oy): (i32, i32), 
             needs = tf("Research first: {}", &[&t(crate::research::STUDIES[topic as usize].name)]).into();
         }
         let (size, needs) = fitted(&needs, RECIPE_W - 52);
-        c.draw_text(x + 43, y + 23, soft, 1, size, &needs);
+        c.draw_text(x + 43, y + 21, soft, 1, size, &needs);
     }
 }
 

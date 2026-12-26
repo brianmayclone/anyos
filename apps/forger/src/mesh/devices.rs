@@ -155,7 +155,7 @@ pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: block::Id) 
     }
     match item(id) {
         SAIL => super::rigging::moored(out, world, cell, id),
-        LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | DESK..=STATION_ON => super::furniture::piece(out, world, cell, id),
+        LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | DESK..=STATION_ON | HEART..=CONSOLE => super::furniture::piece(out, world, cell, id),
         RAIL => track(out, cell, block::rail(id).unwrap_or(0)),
         CABLE => {
             let on = id == CABLE_ON;

@@ -171,8 +171,21 @@ pub const STATION_ON: Id = DESK + 10;
 /// Clicks where something radiates. Only carried, like the rods of fuel.
 pub const COUNTER: Id = DESK + 11;
 pub const FUEL_ROD: Id = DESK + 12;
-const TECH: core::ops::RangeInclusive<Id> = DESK..=FUEL_ROD;
-const TECH_NAMES: [&str; 13] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod"];
+/// Parts of a Tokamak, see `sim/ring.rs`: its middle at rest and while the
+/// gas shines, one part of the ring, and a coil that stands on it.
+pub const HEART: Id = FUEL_ROD + 1;
+pub const HEART_ON: Id = HEART + 1;
+pub const VESSEL: Id = HEART + 2;
+pub const COIL: Id = HEART + 3;
+pub const COOLER: Id = HEART + 4;
+pub const HEATER: Id = HEART + 5;
+/// Takes heavy water out of a river, drop by drop.
+pub const STILL: Id = HEART + 6;
+pub const CONSOLE: Id = HEART + 7;
+/// A flask of heavy water. Only carried.
+pub const DROPS: Id = HEART + 8;
+const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
+const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
 /// Core of a reactor in any state.
 pub fn is_core(id: Id) -> bool {
@@ -210,7 +223,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = FUEL_ROD as usize + 1;
+pub const KINDS: usize = DROPS as usize + 1;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -374,7 +387,7 @@ pub fn nibbled(id: Id) -> Id {
 
 /// Things to carry that never stand in the world.
 pub fn is_carried(id: Id) -> bool {
-    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | COUNTER | FUEL_ROD | GOODS..GOODS_END)
+    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | COUNTER | FUEL_ROD | DROPS | GOODS..GOODS_END)
 }
 
 /// What keeps animals from going on, though it is only one block high.
@@ -394,7 +407,7 @@ pub fn yields(id: Id) -> bool {
 
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: Id) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON)
+    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE)
 }
 
 /// Not a full cube.
@@ -454,6 +467,7 @@ pub fn item(id: Id) -> Id {
         CHARGE_LIT => CHARGE,
         CORE_ON => CORE,
         STATION_ON => STATION,
+        HEART_ON => HEART,
         POLE_ON | SHAFT | SHAFT_ON => POLE,
         FIELD | WET_FIELD => DIRT,
         YOUNG_OAK => SAPLING,
@@ -477,7 +491,7 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON)
+        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON | HEART..=CONSOLE)
 }
 
 /// Small things on the ground that nobody bumps into.
@@ -491,7 +505,7 @@ pub fn is_leaves(id: Id) -> bool {
 
 /// Parts of a circuit.
 pub fn is_electric(id: Id) -> bool {
-    matches!(item(id), CHARGE..=GATE_NOT | GENERATOR | POLE | WATER_WHEEL | LIFT | BELT | CORE | MELT | PUMP | TURBINE | STATION)
+    matches!(item(id), CHARGE..=GATE_NOT | GENERATOR | POLE | WATER_WHEEL | LIFT | BELT | CORE | MELT | PUMP | TURBINE | STATION | HEART | COOLER | HEATER | STILL)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -605,7 +619,7 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: Id) -> bool {
@@ -624,7 +638,7 @@ pub fn material_kind(id: Id) -> MaterialKind {
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET => MaterialKind::Dirt,
         WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK => MaterialKind::Wood,
-        LOCO | COACH | HOPPER | GENERATOR | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
+        LOCO | COACH | HOPPER | GENERATOR | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | HEART..=CONSOLE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS | RED_GLASS..=AMBER_GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
         _ => MaterialKind::Stone,
@@ -684,7 +698,7 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         LOCO => (0.12, 0.27, 0.20),
         COACH => (0.46, 0.13, 0.12),
         HOPPER | GENERATOR | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),
-        CORE | PUMP..=STATION | COUNTER | FUEL_ROD => (0.46, 0.50, 0.54),
+        CORE | PUMP..=STATION | COUNTER | FUEL_ROD | HEART..=DROPS => (0.46, 0.50, 0.54),
         PITCH => (0.34, 0.52, 0.36),
         MELT => (0.90, 0.36, 0.10),
         DESK | LADDER | DOOR | TABLE | CHAIR | SHELF | WATER_WHEEL => (0.72, 0.56, 0.35),

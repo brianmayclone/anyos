@@ -320,6 +320,15 @@ trees and bare earth, and lets everything grow fourteen times as fast. The rules
 are in `forger_plants.rs`. Checked in anyOS over VirGL: 43 to 57 frames a second
 at 800x600. Not checked: sowing with the mouse, and a field seen by a guest.
 
+## Tokamak
+
+`forger_tokamak.rs` checks the rules alone: cooling, lighting, the balance after the
+heating goes off, warm coils, too much gas, a worn wall. `forger_ring.rs` builds a
+whole one with `demo/ring_yard.rs`: it starts with borrowed power and then feeds its own
+coolers and pumps; heaters draw only what somebody asks for; a gap ends it; iron
+mends it; a still drips. `forger_net.rs` lets a guest steer one.
+`--showcase --ring` cools, lights and overloads one in anyOS.
+
 ## Diving
 
 `--showcase --land=2 --seed=42 --dive` goes below with gear, looks at the diver

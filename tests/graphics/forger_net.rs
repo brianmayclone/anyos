@@ -2,6 +2,8 @@
 //! cheating guests.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/tokamak.rs"]
+mod tokamak;
 #[path = "../../apps/forger/src/reactor.rs"]
 mod reactor;
 #[path = "../../apps/forger/src/research.rs"]
@@ -775,6 +777,28 @@ fn guests_study_and_steer_a_reactor() {
 }
 
 #[test]
+fn guests_steer_a_ring_and_see_it() {
+    let mut g = game(false);
+    let a = g.join("Ada");
+    g.run(20);
+    let [x, y, z] = math::cell(g.guests[a].pos);
+    let (panel, heart) = ([x + 2, y, z], [x + 3, y, z - 2]);
+    g.sim.world.set_block(panel[0], panel[1], panel[2], block::CONSOLE);
+    g.sim.world.set_block(heart[0], heart[1], heart[2], block::HEART);
+    g.run(90);
+    g.guests[a].client.send(ToServer::Ring(panel, [100, 50, 20]));
+    // From here there is no panel, and more than everything is refused.
+    g.guests[a].client.send(ToServer::Ring(heart, [0, 0, 0]));
+    assert_eq!(ToServer::decode(&ToServer::Ring(panel, [101, 0, 0]).encode()[2..]), None);
+    g.sim.rings.load(&g.sim.world, heart, block::DROPS);
+    g.run(120);
+    let own = g.sim.rings.units[&heart].clone();
+    assert_eq!((own.wish.field, own.wish.gas, own.wish.heating), (1.0, 0.5, 0.2));
+    let seen = &g.guests[a].sim.rings.units[&heart];
+    assert_eq!((seen.wish, seen.parts, seen.ring.fuel, seen.news), (own.wish, own.parts, own.ring.fuel, own.news));
+}
+
+#[test]
 fn a_guest_rides_a_lift_that_everybody_sees() {
     let mut g = game(false);
     let a = g.join("Ada");
@@ -809,7 +833,7 @@ fn a_guest_rides_a_lift_that_everybody_sees() {
 
 #[test]
 fn a_cell_beyond_all_blocks_is_refused() {
-    for id in [block::COUNTER, block::FUEL_ROD, block::FUEL_ROD + 1, 999, 1000, u16::MAX] {
+    for id in [block::COUNTER, block::FUEL_ROD, block::DROPS, block::DROPS + 1, 999, 1000, u16::MAX] {
         assert_eq!(ToGuest::decode(&ToGuest::Edits(vec![([1, 80, 2], id)]).encode()[2..]), None, "{id}");
     }
     let place = ToServer::Place([1, 80, 2], block::SAIL);

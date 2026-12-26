@@ -28,6 +28,9 @@ pub struct Facts<'a> {
     /// A village has electric light, and a reactor gives power.
     pub town: bool,
     pub reactor: bool,
+    /// Kilowatts of the best Tokamak, and villages with light.
+    pub ring: f32,
+    pub towns: usize,
 }
 
 pub struct Goal {
@@ -36,7 +39,7 @@ pub struct Goal {
     reached: fn(&Facts) -> bool,
 }
 
-pub const GOALS: [Goal; 21] = [
+pub const GOALS: [Goal; 23] = [
     Goal { name: "The first tree", hint: "Hold the left button on a trunk and collect a log.", reached: |f| (f.count)(block::WOOD_LOG) > 0 },
     Goal { name: "Planks", hint: "Open the supplies with E and make planks from a log.", reached: |f| (f.count)(block::WOOD_PLANKS) > 0 },
     Goal { name: "A workbench", hint: "Make a workbench from planks and put it down with the right button.", reached: |f| f.bench },
@@ -58,6 +61,8 @@ pub const GOALS: [Goal; 21] = [
     Goal { name: "Light for the neighbours", hint: "Lead a line to a village and give it more power than your own lamps need.", reached: |f| f.town },
     Goal { name: "The chain", hint: "Build a reactor: core, control panel, pumps in the water, turbines and a thick hull of concrete.", reached: |f| f.reactor },
     Goal { name: "All that can be known", hint: "Finish every topic at the research desk.", reached: |f| f.known.count_ones() >= 16 },
+    Goal { name: "A sun in a ring", hint: "Build a Tokamak: a ring of vessels around its heart, coils on it, coolers, heaters and water. Light it.", reached: |f| f.ring > 1000.0 },
+    Goal { name: "Light for the whole land", hint: "Give five villages electric light at the same time.", reached: |f| f.towns >= 5 },
 ];
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]

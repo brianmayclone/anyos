@@ -34,12 +34,12 @@ pub fn click(w: u32, h: u32, x: i32, y: i32) -> Option<f32> {
     inside(SLOT).then(|| (((y - SLOT.1) as f32 / (SLOT.3 - 1) as f32 * 20.0 + 0.5) as i32) as f32 / 20.0)
 }
 
-fn number(v: f32) -> String {
+pub(super) fn number(v: f32) -> String {
     format!("{}", (v + 0.5) as u32)
 }
 
 /// A round scale with a needle. From `red` on it is dangerous.
-fn dial(p: &Painter, x: i32, y: i32, r: i32, part: f32, red: f32) {
+pub(super) fn dial(p: &Painter, x: i32, y: i32, r: i32, part: f32, red: f32) {
     for row in -r..=r {
         let half = sqrt((r * r - row * row) as f32) as i32;
         p.fill(x - half, y + row, half * 2, 1, 0, 0xFFE9E6DC);

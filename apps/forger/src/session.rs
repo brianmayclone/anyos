@@ -430,11 +430,11 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     if block::is_machine(id) && (hand == block::AIR || !block::is_collectible(hand) || block::is_carried(hand) || block::item(id) == block::WATER_WHEEL) && inspect(s, at, id) {
         return true;
     }
-    if let Some(text) = (hand == block::AIR || !block::is_collectible(hand) || block::is_carried(hand)).then(|| crate::ui::panel::note(&s.sim, at, id)).flatten() {
+    if let Some(text) = (hand == block::AIR || !block::is_collectible(hand) || block::is_carried(hand)).then(|| crate::ui::panel::note(&s.sim, at, id).or_else(|| crate::ui::ring::note(&s.sim, at, id))).flatten() {
         say(s, "", &text);
         return true;
     }
-    if matches!(id, block::LAB | block::DESK | block::PANEL) {
+    if matches!(id, block::LAB | block::DESK | block::PANEL | block::CONSOLE) {
         crate::release_mouse(s);
         (s.backpack, s.lab) = (true, Some(at));
         return true;
@@ -482,7 +482,7 @@ fn tend(s: &mut GameState, at: Cell, id: block::Id, hand: block::Id) -> bool {
     let burns = crate::fire::fuel(id).is_some() || id == block::CHARGE;
     let special = hand == block::ACID && crate::lab::uses::dissolves(id) || hand == block::FERTILIZER && matches!(id, block::GRASS | block::DIRT);
     let farms = hand == block::FERTILIZER && (block::is_plant(id) || block::is_field(id)) || hand == block::WHEAT && block::is_field(id) || hand == block::PICKAXE && matches!(id, block::GRASS | block::DIRT);
-    let special = special || hand == block::FUEL_ROD && matches!(id, block::CORE | block::CORE_ON);
+    let special = special || hand == block::FUEL_ROD && matches!(id, block::CORE | block::CORE_ON) || matches!(hand, block::DROPS | block::IRON) && block::item(id) == block::HEART;
     let sense = special || farms || if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
     if !sense {
         return false;
@@ -529,6 +529,17 @@ pub fn operate(s: &mut GameState, x: i32, y: i32) {
             }
             _ => false,
         },
+        block::CONSOLE => {
+            let asked = s.sim.rings.of(at).and_then(|c| Some((c, crate::ui::ring::click(w, h, x, y, s.sim.rings.units.get(&c)?.wish)?)));
+            if let Some((heart, wish)) = asked {
+                if let Session::Guest { client, .. } = &mut s.session {
+                    client.send(ToServer::Ring(at, [wish.field, wish.gas, wish.heating].map(|v| (v * 100.0 + 0.5) as u8)));
+                } else {
+                    s.sim.rings.ask(heart, wish);
+                }
+            }
+            asked.is_some()
+        }
         _ => {
             if let Some(deed) = crate::ui::bench::click(w, h, x, y) {
                 work(s, deed);
@@ -579,6 +590,31 @@ pub fn heed_alarm(s: &mut GameState) {
         say(s, "", t(text));
     }
     s.alarm = worst as u8;
+}
+
+/// Tell what has happened to a Tokamak nearby.
+pub fn heed_ring(s: &mut GameState) {
+    use crate::tokamak::Event;
+    let pos = place(s);
+    let near = s.sim.rings.units.iter().filter(|(c, _)| length(sub(crate::sim::middle(**c), pos)) < 80.0);
+    let Some((count, event)) = near.map(|(_, u)| u.news).max_by_key(|n| n.0) else {
+        s.ring_news = None;
+        return;
+    };
+    // What happened before somebody came is no news.
+    if s.ring_news.is_some_and(|n| n != count) {
+        let text = match event {
+            Some(Event::Lights) => "The gas burns by itself. Switch the heating off!",
+            Some(Event::Quench) => "The coils got too warm and lost their field.",
+            Some(Event::BreaksOff) => "The gas has touched the wall and is out. Less gas or more field!",
+            Some(Event::Cracks) => "The worn ring has lost a part.",
+            None => "",
+        };
+        if !text.is_empty() {
+            say(s, "", t(text));
+        }
+    }
+    s.ring_news = Some(count);
 }
 
 /// Do something with the flask of the open laboratory.
@@ -1170,6 +1206,8 @@ pub fn look_at_goals(s: &mut GameState) {
         known: s.sim.science.research.known,
         town: world.village(x, z).is_some_and(|v| world.towns.get(&v.pos).is_some_and(|share| *share >= crate::circuit::ENOUGH)),
         reactor: s.sim.reactors.units.values().any(|u| u.out.power > 200.0),
+        ring: s.sim.rings.units.values().map(|u| u.out.power).fold(0.0, f32::max),
+        towns: world.towns.values().filter(|share| **share >= crate::circuit::ENOUGH).count(),
         steam: engine(s).is_some_and(|e| e.speed.abs() > 3.0),
     };
     let mut goals = s.goals;

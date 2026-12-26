@@ -30,6 +30,8 @@ mod relief;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 
+#[path = "../../apps/forger/src/tokamak.rs"]
+mod tokamak;
 #[path = "../../apps/forger/src/reactor.rs"]
 mod reactor;
 #[path = "../../apps/forger/src/research.rs"]

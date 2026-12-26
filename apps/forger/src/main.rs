@@ -20,6 +20,7 @@ mod game;
 mod hearth;
 mod goals;
 mod reactor;
+mod tokamak;
 mod research;
 mod keys;
 mod lessons;
@@ -313,6 +314,7 @@ fn main() {
             lab: None,
             topic: 0,
             alarm: 0,
+            ring_news: None,
             outside: false,
             chase: Default::default(),
             fps_last_ms: anyos_std::sys::uptime_ms(),
@@ -411,6 +413,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--plant") {
                 s.demo = Some(demo::plant::plant(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--ring") {
+                s.demo = Some(demo::ring::ring(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--rolling") {
                 s.demo = Some(demo::rolling::rolling(s));

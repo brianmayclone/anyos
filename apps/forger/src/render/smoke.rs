@@ -13,6 +13,8 @@ const MOST: usize = 420;
 /// Tongues of flame at the same time.
 const TONGUES: usize = 900;
 const HOT: f32 = 4.0;
+/// The violet of thin gas that is hotter than the sun.
+const PLASMA: f32 = 8.0;
 /// The water over a core is at most this much higher than its middle.
 const SURFACE: f32 = 1.7;
 /// Place, corner of the disc, brightness and opacity of a corner.
@@ -45,13 +47,15 @@ pub struct Smoke {
     /// Cores that shine in this picture: place, strength, and whether they
     /// have molten.
     pub shines: Vec<(V3, f32, bool)>,
+    /// Tokamaks with burning gas: the middle, and how bright it is.
+    pub rings: Vec<(V3, f32)>,
 }
 
 impl Smoke {
     pub fn new() -> Self {
         let mut ids = [0u32; 1];
         gl::gen_buffers(1, &mut ids);
-        Self { program: compile_program(VS_SMOKE, FS_SMOKE), vbo: ids[0], puffs: Vec::new(), beats: Vec::new(), random: Random(11), then: 0, passed: 0.0, tongues: Vec::new(), shines: Vec::new() }
+        Self { program: compile_program(VS_SMOKE, FS_SMOKE), vbo: ids[0], puffs: Vec::new(), beats: Vec::new(), random: Random(11), then: 0, passed: 0.0, tongues: Vec::new(), shines: Vec::new(), rings: Vec::new() }
     }
 
     fn puff(&mut self, pos: V3, vel: V3, life: f32, size: f32, grows: f32, light: f32, dense: f32) {
@@ -156,6 +160,7 @@ impl Smoke {
         self.puffs.clear();
         self.tongues.clear();
         self.shines.clear();
+        self.rings.clear();
     }
 
     pub fn draw(&self, mvp: &[f32; 16], eye: V3, right: V3, up: V3, color: V3) {
@@ -183,7 +188,16 @@ impl Smoke {
                 Disc { pos: add(at, scale(way, 1.0 - part)), wide: wide * part, high: wide * part, light: if molten { HOT + 0.8 } else { -1.0 }, dense }
             })
         });
-        let list = list.chain(shines);
+        // Over every window of the ring.
+        let halos = self.rings.iter().flat_map(|&(at, glow)| {
+            (0..8).map(move |i| {
+                let (s, c) = sin_cos((i as f32 * 2.0 + 1.0) * core::f32::consts::PI / 8.0);
+                let pos = add(at, [c * 3.62, 0.62, s * 3.62]);
+                let near = (length(sub(eye, pos)) - 0.4).clamp(0.0, 1.0);
+                Disc { pos, wide: 1.15, high: 0.95, light: PLASMA, dense: 0.26 * glow * near }
+            })
+        });
+        let list = list.chain(shines).chain(halos);
         discs(self.program, self.vbo, list.collect(), mvp, eye, right, up, color);
     }
 }

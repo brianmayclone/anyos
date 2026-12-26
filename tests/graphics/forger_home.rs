@@ -1,6 +1,8 @@
 //! Doors, ladders, furniture, generators and masts, without a window.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/tokamak.rs"]
+mod tokamak;
 #[path = "../../apps/forger/src/reactor.rs"]
 mod reactor;
 #[path = "../../apps/forger/src/research.rs"]

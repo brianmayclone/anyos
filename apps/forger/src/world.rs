@@ -198,6 +198,10 @@ pub struct World {
     /// Cores of reactors, and lamps under power.
     pub cores: alloc::collections::BTreeSet<[i32; 3]>,
     pub lamps: alloc::collections::BTreeSet<[i32; 3]>,
+    /// Middles of Tokamaks, stills, and the kilowatts their heaters want.
+    pub rings: alloc::collections::BTreeSet<[i32; 3]>,
+    pub stills: alloc::collections::BTreeSet<[i32; 3]>,
+    pub draws: BTreeMap<[i32; 3], f32>,
     /// Kilowatts every turbine gives now.
     pub power: BTreeMap<[i32; 3], f32>,
     /// Villages with electricity, by their middle: the share they get.
@@ -246,6 +250,9 @@ impl World {
             running: Default::default(),
             cores: Default::default(),
             lamps: Default::default(),
+            rings: Default::default(),
+            stills: Default::default(),
+            draws: Default::default(),
             power: Default::default(),
             towns: Default::default(),
             hearths: Default::default(),
@@ -347,6 +354,15 @@ impl World {
                 self.swinging.push(([x, y, z], id, 0.0));
             }
         }
+        let ring = |id| matches!(id, block::HEART | block::HEART_ON | block::VESSEL | block::COIL);
+        if ring(id) || ring(self.get_block(x, y, z)) {
+            // The whole ring is one shape, also across the borders of chunks.
+            for (dx, dz) in [(-4, -4), (4, -4), (-4, 4), (4, 4)] {
+                if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x + dx), chunk_coord(z + dz))) {
+                    chunk.dirty = true;
+                }
+            }
+        }
         let held = block::is_solid(self.get_block(x, y, z)) || block::is_furniture(self.get_block(x, y, z));
         if held && !block::is_solid(id) {
             if block::is_solid(self.get_block(x, y + 1, z)) && !self.modifications.contains_key(&(x, y + 1, z)) {
@@ -421,6 +437,8 @@ impl World {
         }
         if block::item(id) == block::GENERATOR { self.engines.insert(cell) } else { self.engines.remove(&cell) };
         if block::is_core(id) { self.cores.insert(cell) } else { self.cores.remove(&cell) };
+        if block::item(id) == block::HEART { self.rings.insert(cell) } else { self.rings.remove(&cell) };
+        if id == block::STILL { self.stills.insert(cell) } else { self.stills.remove(&cell) };
         if id == block::LAMP_ON { self.lamps.insert(cell) } else { self.lamps.remove(&cell) };
         if block::is_machine(id) { self.machines.insert(cell) } else { self.machines.remove(&cell) };
         if block::is_plant(id) || block::is_field(id) { self.plants.insert(cell) } else { self.plants.remove(&cell) };

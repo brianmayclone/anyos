@@ -67,7 +67,9 @@ const BENCH_TOP: block::Id = LAMP_LIT + 1;
 pub const STRAW: block::Id = BENCH_TOP + 1;
 /// Materials with numbers beyond the first ones follow the faces.
 const LATER: [block::Id; 6] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT];
-const LATER_FROM: usize = (STRAW - EXTRA + block::PAINTED) as usize + 1;
+/// Gas that is hotter than the sun, seen through a window.
+pub const PLASMA: block::Id = STRAW + 1;
+const LATER_FROM: usize = (PLASMA - EXTRA + block::PAINTED) as usize + 1;
 pub const TILE_COUNT: usize = LATER_FROM + LATER.len();
 
 /// Place of a tile in the atlas. Furniture borrows the look of others.
@@ -91,7 +93,7 @@ pub fn slot(id: block::Id) -> usize {
             block::FERTILIZER => block::DIRT,
             block::LAB | block::DESK => block::WOOD_PLANKS,
             block::PITCH => block::STONE,
-            block::CORE | block::PUMP..=block::STATION | block::COUNTER | block::FUEL_ROD => METAL,
+            block::CORE | block::PUMP..=block::STATION | block::COUNTER | block::FUEL_ROD | block::HEART..=block::DROPS => METAL,
             block::GRILLED => HAIR,
             block::HAY | block::ROPE | block::WHEAT => STRAW,
             block::SAPLING => block::LEAVES,
@@ -542,6 +544,11 @@ fn material(id: block::Id, x: usize, y: usize) -> (Color, i16) {
         }
         DARK => (shade([26, 26, 32], grain / 8), 0),
         GLOW => ((110, 226, 255, 255), 0),
+        // Threads along the ring.
+        PLASMA => {
+            let thread = field(x, y, 16, 2, 93) * 5;
+            (((236 + thread / 4).clamp(0, 255) as u8, (120 + thread).clamp(0, 255) as u8, (226 + thread / 3).clamp(0, 255) as u8, 255), 0)
+        }
         HUSK => {
             let crack = (field(x, y, 2, 8, 91) + field(x, y, 8, 2, 92) - 11).max(0);
             (shade([82, 78, 84], patch / 2 + clump - crack * 4), clump / 2 - crack * 2)

@@ -108,7 +108,7 @@ pub fn swinging(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, pa
 }
 
 fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, open: f32) {
-    if super::reactor::draw(&mut Piece::new(out, cell, 0), id) {
+    if super::reactor::draw(&mut Piece::new(out, cell, 0), id) || super::ring::draw(out, world, cell, id) {
         return;
     }
     let set = block::set(id);

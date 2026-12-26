@@ -2,6 +2,8 @@
 //! light, and what is learnt on the way. Without a window.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/tokamak.rs"]
+mod tokamak;
 #[path = "../../apps/forger/src/reactor.rs"]
 mod reactor;
 #[path = "../../apps/forger/src/research.rs"]

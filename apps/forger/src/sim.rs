@@ -10,6 +10,10 @@ mod works;
 mod finds;
 #[path = "sim/plant.rs"]
 pub mod plant;
+#[path = "sim/ring.rs"]
+pub mod ring;
+#[path = "sim/turbines.rs"]
+mod turbines;
 #[path = "sim/science.rs"]
 pub mod science;
 
@@ -57,6 +61,7 @@ pub struct Sim {
     pub charts: BTreeMap<u32, Vec<crate::land::hoard::Chart>>,
     pub machines: crate::machines::Machines,
     pub reactors: plant::Reactors,
+    pub rings: ring::Rings,
     pub science: science::Science,
     streets: science::Streets,
     /// Seconds until radiation harms again.
@@ -194,7 +199,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -497,6 +502,10 @@ impl Sim {
                 self.world.set_block(at[0], at[1], at[2], block::MELT);
             }
         }
+        for (at, event) in self.rings.step(&mut self.world, &mut self.bodies, dt) {
+            self.shake(at, event);
+        }
+        turbines::feed(&mut self.world, [&self.reactors.given, &self.rings.given]);
         let supplied = self.streets.step(&mut self.world, &self.circuit.served, dt);
         let steam = people.iter().filter_map(|p| self.rails.riding(p.id)).filter_map(|(id, _)| self.rails.seen.iter().find(|s| s.id == id)).map(|s| s.speed.abs()).fold(0.0, f32::max);
         self.science.step(&self.world, people, steam, &self.reactors, supplied, dt);
@@ -511,6 +520,24 @@ impl Sim {
             }
         }
         out
+    }
+
+    /// What an accident of a Tokamak does to it. Nobody gets hurt.
+    fn shake(&mut self, heart: Cell, event: crate::tokamak::Event) {
+        use crate::tokamak::Event;
+        let from = middle(heart);
+        self.bodies.heard.push((block::HOPPER, from, if event == Event::Lights { 6 } else { 40 }));
+        if event != Event::Cracks {
+            return;
+        }
+        // The part that has worn the most.
+        let (x, z) = ring::TUBE[self.bodies.random.next() as usize % ring::TUBE.len()];
+        let at = step(heart, [x, 0, z]);
+        if self.world.get_block(at[0], at[1], at[2]) == block::VESSEL {
+            self.world.set_block(at[0], at[1], at[2], block::AIR);
+            self.bodies.chips(block::HOPPER, middle(at), 24, 4.0);
+            self.changed(at, from);
+        }
     }
 
     /// Helpers that gather pick up what they stand at.
@@ -629,6 +656,7 @@ impl Sim {
         }
         match hand {
             block::FUEL_ROD => return self.reactors.load(&self.world, at).then_some(true),
+            block::DROPS | block::IRON if block::item(self.world.get_block(x, y, z)) == block::HEART => return self.rings.load(&self.world, at, hand).then_some(true),
             block::ACID => return self.uses.acid(&self.world, at).then_some(true),
             block::FERTILIZER => return self.plants.fertilize(&mut self.world, at).then_some(true),
             block::PICKAXE | block::WHEAT => return self.plants.work(&mut self.world, at, hand),

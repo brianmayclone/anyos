@@ -24,9 +24,12 @@ use crate::physics::Cell;
 use crate::reactor::{Core, Plant, Yield};
 use crate::research::Research;
 use crate::sim::plant::Unit;
+use crate::sim::ring;
+use crate::tokamak::{Event, Ring, Wish};
+use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 21;
+pub const VERSION: u16 = 22;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -91,6 +94,8 @@ pub enum ToServer {
     Study(Cell, u8),
     /// Where the rods of a reactor are to go, in hundredths, at its panel.
     Rods(Cell, u8),
+    /// Field, gas and heating of a Tokamak in hundredths, at its panel.
+    Ring(Cell, [u8; 3]),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -180,6 +185,8 @@ pub enum ToGuest {
     Research(Research),
     /// Reactors nearby.
     Plants(Vec<(Cell, Unit)>),
+    /// Tokamaks nearby.
+    Rings(Vec<(Cell, ring::Unit)>),
     /// Arrows nearby, and who has drawn a bow how far.
     Arrows { arrows: Vec<Arrow>, draws: Vec<(u32, u8)> },
     /// Cells on fire with the size of the flames, and food on the spits.
@@ -386,6 +393,7 @@ impl ToServer {
             Self::Draw => Out::new(26).done(),
             Self::Study(c, topic) => Out::new(30).cell(*c).u8(*topic).done(),
             Self::Rods(c, wish) => Out::new(31).cell(*c).u8(*wish).done(),
+            Self::Ring(c, [field, gas, heating]) => Out::new(32).cell(*c).u8(*field).u8(*gas).u8(*heating).done(),
             Self::Gear(on) => Out::new(29).u8(*on as u8).done(),
             Self::Work(c, deed) => {
                 let (kind, id) = match *deed {
@@ -441,6 +449,11 @@ impl ToServer {
             26 => Self::Draw,
             29 => Self::Gear(r.flag()?),
             30 => Self::Study(r.cell()?, r.u8().filter(|t| (*t as usize) < crate::research::STUDIES.len())?),
+            32 => {
+                let c = r.cell()?;
+                let mut part = || r.u8().filter(|w| *w <= 100);
+                Self::Ring(c, [part()?, part()?, part()?])
+            }
             31 => Self::Rods(r.cell()?, r.u8().filter(|w| *w <= 100)?),
             28 => {
                 let (c, kind, id) = (r.cell()?, r.u8()?, r.id()?);
@@ -601,6 +614,19 @@ impl ToGuest {
                 r.deeds.iter().for_each(|d| {
                     o.u32(*d);
                 });
+                o.done()
+            }
+            Self::Rings(list) => {
+                let mut o = Out::new(33);
+                o.u16(list.len() as u16);
+                for (c, u) in list {
+                    let (r, w, p) = (&u.ring, &u.wish, &u.parts);
+                    o.cell(*c).f32(r.cold).f32(r.heat).f32(r.field).f32(r.gas).f32(r.fuel).f32(r.wear);
+                    o.f32(w.field).f32(w.gas).f32(w.heating).f32(u.out.fusion).f32(u.out.power).f32(u.out.strain);
+                    for n in [p.vessels, p.coils, p.coolers[0], p.coolers[1], p.heaters[0], p.heaters[1], p.pumps[0], p.pumps[1], p.turbines, u.news.0, u.news.1.map_or(0, |e| e as u8)] {
+                        o.u8(n);
+                    }
+                }
                 o.done()
             }
             Self::Plants(list) => {
@@ -789,6 +815,17 @@ impl ToGuest {
                 }
                 Self::Research(research)
             }
+            33 => Self::Rings(r.list(69, |r| {
+                let c = r.cell()?;
+                let (cold, heat) = (r.f32()?.clamp(0.0, 300.0), r.f32()?.clamp(0.0, 600.0));
+                let mut part = || r.f32().map(|v| v.clamp(0.0, 1.0));
+                let ring = Ring { cold, heat, field: part()?, gas: part()?, fuel: part()?, wear: part()? };
+                let wish = Wish { field: part()?, gas: part()?, heating: part()? };
+                let out = Burn { fusion: r.f32()?.max(0.0), power: r.f32()?.max(0.0), strain: r.f32()?.max(0.0), event: None };
+                let parts = ring::Parts { vessels: r.u8()?, coils: r.u8()?, coolers: [r.u8()?, r.u8()?], heaters: [r.u8()?, r.u8()?], pumps: [r.u8()?, r.u8()?], turbines: r.u8()? };
+                let news = (r.u8()?, Event::of(r.u8()?));
+                Some((c, ring::Unit { ring, wish, parts, out, news }))
+            }).filter(|l| l.len() <= 16)?),
             32 => Self::Plants(r.list(62, |r| {
                 let c = r.cell()?;
                 let heat = r.f32()?.clamp(0.0, 3000.0);

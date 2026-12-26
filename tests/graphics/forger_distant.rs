@@ -25,6 +25,8 @@ mod textures;
 mod land;
 #[path = "../../apps/forger/src/relief.rs"]
 mod relief;
+#[path = "../../apps/forger/src/tokamak.rs"]
+mod tokamak;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 

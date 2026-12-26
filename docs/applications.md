@@ -330,12 +330,18 @@ An endless land with villages, weather and seasons, drawn through libgl
   cheaper batteries, gates and rails. Acid eats stone and ore outside but leaves gold.
   The rules are simplified for play and are no instructions for a real bench.
 - Research: a desk with sixteen topics. Each asks for samples and for things somebody
-  has done, such as driving under steam, going deep or visiting villages. The last
-  topics have no machine to build yet.
+  has done, such as driving under steam, going deep or visiting villages.
 - Power with limits: every source gives and every part needs some kilowatts. A line
   whose parts need more than it gets goes dark. A battery gives 4, a water wheel 14 and
   a generator 60 kW. A village connection takes what is left over, and with enough of
   it the lanterns of the village become electric lights.
+- Tokamak: sixteen vessels in a circle around a heart, eight magnet coils on them,
+  coolers, heaters, pumps in water, turbines and a control panel, all within eight
+  blocks. A still beside water collects heavy water, flask by flask. The coils carry
+  their field only below 20 K, which takes minutes. Then gas and heating start it: above
+  about 60 million degrees it burns by itself, and the heating goes off. It gives about
+  3400 kW, enough for its own machines and many villages. Too much gas, warm coils or no
+  water end it and wear the ring down; iron mends it. It never melts and does not shine.
 - Nuclear plant: glowing stone lies deep in the rock, where a radiation counter finds
   it. Core, control panel, pumps in water, turbines and falling rods stand within five
   blocks of each other, inside a hull of concrete. Four pumps cool a core, it stays hot

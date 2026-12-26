@@ -99,6 +99,8 @@ pub struct GameState {
     pub topic: u8,
     /// The worst alarm of a reactor nearby.
     pub alarm: u8,
+    /// How much has happened to a Tokamak nearby.
+    pub ring_news: Option<u8>,
     /// The own vehicle is seen from outside.
     pub outside: bool,
     pub chase: crate::chase::Chase,
@@ -188,6 +190,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     s.sim.labs.vessels = snapshot.labs;
     s.sim.science = snapshot.science;
     s.sim.reactors.units = snapshot.cores.into_iter().map(|(at, core)| (at, crate::sim::plant::Unit::new(core))).collect();
+    s.sim.rings.units = snapshot.rings.into_iter().map(|(at, (ring, wish))| (at, crate::sim::ring::Unit::new(ring, wish))).collect();
     if !snapshot.player.vitals.survival {
         // Whoever only builds has nothing to find out first.
         s.sim.science.research.known = crate::research::ALL;
@@ -310,6 +313,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         labs: s.sim.labs.vessels.clone(),
         science: s.sim.science.clone(),
         cores: s.sim.reactors.units.iter().map(|(at, u)| (*at, u.core)).collect(),
+        rings: s.sim.rings.units.iter().map(|(at, u)| (*at, (u.ring, u.wish))).collect(),
         shoots: s.sim.plants.trees.shoots.clone(),
         animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_down()).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),
         helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),

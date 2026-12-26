@@ -234,6 +234,7 @@ fn advance(s: &mut crate::state::GameState, now: u32) -> u32 {
             crate::session::step(s);
             crate::session::look_at_goals(s);
             crate::session::heed_alarm(s);
+            crate::session::heed_ring(s);
         }
     }
     steps
@@ -427,6 +428,13 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
         let molten = u.core.damage >= 1.0;
         (*c, if molten { ((u.core.heat - 400.0) / 1200.0).clamp(0.0, 1.0) } else { u.core.flux.min(1.0) }, molten)
     });
+    s.renderer.smoke.rings = s.sim.rings.units.iter().map(|(c, u)| (crate::sim::middle(*c), u.glow())).filter(|(at, glow)| *glow > 0.02 && crate::math::length(crate::math::sub(*at, eye)) < 120.0).collect();
+    // The cold falls out of the coolers as mist.
+    for unit in s.sim.rings.units.iter().filter(|(c, u)| u.parts.coolers[1] > 0 && crate::math::length(crate::math::sub(crate::sim::middle(**c), eye)) < 50.0) {
+        for place in s.sim.rings.coolers(unit.0) {
+            s.renderer.smoke.vapour([place[0] as f32 + 0.42, place[1] as f32 + 1.4, place[2] as f32 + 0.5], 0.7);
+        }
+    }
     s.renderer.smoke.shines = shining.filter(|(c, strength, _)| *strength > 0.02 && crate::sim::plant::seen_from(&s.sim.world, *c, eye)).map(|(c, strength, molten)| (crate::sim::middle(c), strength, molten)).collect();
     for (&cell, unit) in s.sim.reactors.units.iter().filter(|(_, u)| u.core.heat > 420.0) {
         // It boils the water above, the steam rises from its surface.
@@ -593,6 +601,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             match s.sim.world.get_block(at[0], at[1], at[2]) {
                 block::DESK => crate::ui::desk::draw(&s.canvas, s.canvas_w, s.canvas_h, &s.sim.science.research, s.topic, &s.inventory, &s.icons),
                 block::PANEL => crate::ui::panel::draw(&s.canvas, s.canvas_w, s.canvas_h, s.sim.reactors.of(at).and_then(|c| s.sim.reactors.units.get(&c)), anyos_std::sys::uptime_ms()),
+                block::CONSOLE => crate::ui::ring::draw(&s.canvas, s.canvas_w, s.canvas_h, s.sim.rings.of(at).and_then(|c| s.sim.rings.units.get(&c)), anyos_std::sys::uptime_ms()),
                 _ => {
                     let empty = crate::lab::Vessel::default();
                     let vessel = s.sim.labs.vessels.get(&at).unwrap_or(&empty);

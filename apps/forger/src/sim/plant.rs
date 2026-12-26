@@ -5,6 +5,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use super::turbines::{self, Given};
 use crate::block;
 use crate::circuit::live;
 use crate::math::*;
@@ -59,6 +60,8 @@ pub enum Sign {
 #[derive(Default)]
 pub struct Reactors {
     pub units: BTreeMap<Cell, Unit>,
+    /// What the turbines get.
+    pub given: Given,
     wait: f32,
 }
 
@@ -112,7 +115,7 @@ impl Reactors {
                 self.units.entry(cell).or_insert_with(|| if molten { Unit::new(Core { damage: 1.0, ..empty().core }) } else { empty() });
             }
         }
-        let mut now = BTreeMap::new();
+        let mut now = Given::new();
         for (&cell, u) in &mut self.units {
             let mut turbines = Vec::new();
             if look {
@@ -135,10 +138,7 @@ impl Reactors {
                 signs.push(if after == Alarm::Molten { Sign::Melts(cell) } else { Sign::Warns(cell, after) });
             }
             if look {
-                let each = u.out.power / turbines.len().max(1) as f32;
-                for t in turbines {
-                    *now.entry(t).or_insert(0.0) += each;
-                }
+                turbines::share(&mut now, &turbines, u.out.power);
                 let id = crate::circuit::at(world, cell);
                 let glows = if u.core.damage >= 1.0 { block::MELT } else if u.core.flux > 0.02 { block::CORE_ON } else { block::CORE };
                 if id != glows {
@@ -147,16 +147,7 @@ impl Reactors {
             }
         }
         if look {
-            // Lines look again when that changes something for them.
-            for t in now.keys().chain(world.power.keys()).copied().collect::<Vec<_>>() {
-                let (old, new) = (world.power.get(&t).copied().unwrap_or(0.0), now.get(&t).copied().unwrap_or(0.0));
-                if (old - new).abs() > (old.max(new) * 0.04).max(0.5) {
-                    world.sparks.push(t);
-                } else if let Some(n) = now.get_mut(&t) {
-                    *n = old;
-                }
-            }
-            world.power = now;
+            self.given = now;
         }
         signs
     }
