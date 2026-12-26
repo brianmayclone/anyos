@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: MIT
+//! Keys and values above the records.
+//!
+//! A path is what the registry of Windows programs uses for its files: parts
+//! in ASCII, separated by `\`. The first letter of a part tells a key (`K`)
+//! from a value (`V`) and from the access list of the key around it (`S`). The
+//! rest is the name, with everything but letters and digits escaped. Capitals
+//! and small letters name the same part; the spelling of the first one stays.
+//!
+//! Each key has a number that is never used again. Its records follow each
+//! other in the file: number, then the part in capitals. So moving a key takes
+//! two records, however much is below it.
+//!
+//! Calls that change something can stop with `Error::Missing` after a part of
+//! their work. Repeating them completes it. The caller keeps other changes and
+//! `Store::begin` away until then, and asks for `room` first.
+use crate::{cache::Memory, page::get64, tree::Data, Error, Result, Store};
+use alloc::vec::Vec;
+
+const ROOT: u64 = 1;
+/// Places in `Store::numbers`
+const NEXT_KEY: usize = 0;
+const NEXT_VALUE: usize = 1;
+/// Longest part, as in a file name
+pub const PART: usize = 250;
+/// Pages that one change takes at most, beside those for its data
+const CHANGE: usize = 80;
+
+/// Why a change is not possible, in the words of a file system
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum No {
+    /// The entry is not there.
+    Entry,
+    /// A key above it is not there.
+    Path,
+    Exists,
+    NotEmpty,
+    /// The name cannot be stored.
+    Name,
+}
+pub type Answer<T> = Result<core::result::Result<T, No>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    /// A key with its number and the time of its last change
+    Key { number: u64, time: u64 },
+    /// Bytes of a value or list
+    Value { bytes: usize },
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// In the spelling it was made with
+    pub name: Vec<u8>,
+    pub found: Found,
+    /// Values are listed in the order in which they were made.
+    order: u64,
+}
+
+fn record(number: u64, part: &[u8]) -> Vec<u8> {
+    let mut key = Vec::with_capacity(8 + part.len());
+    key.extend_from_slice(&number.to_be_bytes());
+    key.extend(part.iter().map(u8::to_ascii_uppercase));
+    key
+}
+/// Bytes of a record before its name: for a key number, time. For a value its
+/// place in the order. Then the length of the name.
+fn before(part: &[u8]) -> usize { if part.first() == Some(&b'K') { 17 } else { 9 } }
+fn valid(part: &[u8]) -> bool {
+    matches!(part.first(), Some(b'K' | b'V' | b'S'))
+        && part.len() <= PART
+        && part.iter().all(|c| c.is_ascii_graphic() && !b"\\/:*?\"<>|".contains(c))
+}
+
+pub struct Hive<M: Memory> {
+    pub store: Store<M>,
+}
+
+impl<M: Memory> Hive<M> {
+    pub fn create(mut store: Store<M>) -> Self {
+        store.numbers[NEXT_KEY] = ROOT + 1;
+        Self { store }
+    }
+    pub fn open(store: Store<M>) -> Result<Self> {
+        if store.numbers[NEXT_KEY] <= ROOT { Err(Error::Damaged) } else { Ok(Self { store }) }
+    }
+
+    /// The beginning of a record with at most `N` bytes, and its length
+    fn start<const N: usize>(&self, data: &Data) -> Result<([u8; N], usize)> {
+        let mut out = [0; N];
+        self.store.read(data, 0, &mut out)?;
+        Ok((out, data.len()))
+    }
+    fn look(&self, part: &[u8], data: &Data) -> Result<Found> {
+        let head = before(part);
+        let (b, length) = self.start::<17>(data)?;
+        let name = usize::from(b[head - 1]);
+        if length < head + name || (head == 17 && length != head + name) {
+            return Err(Error::Damaged);
+        }
+        Ok(if head == 17 {
+            let (number, time) = (get64(&b, 0), get64(&b, 8));
+            // A key below itself would never end.
+            if number <= ROOT || number >= self.store.numbers[NEXT_KEY] {
+                return Err(Error::Damaged);
+            }
+            Found::Key { number, time }
+        } else {
+            Found::Value { bytes: length - head - name }
+        })
+    }
+    /// The number of the key at this path. The empty path is the hive.
+    fn walk(&self, path: &[u8]) -> Result<Option<u64>> {
+        let mut number = ROOT;
+        if path.is_empty() {
+            return Ok(Some(number));
+        }
+        for part in path.split(|c| *c == b'\\') {
+            if part.first() != Some(&b'K') {
+                return Ok(None);
+            }
+            let Some(data) = self.store.get(&record(number, part))? else { return Ok(None) };
+            let Found::Key { number: next, .. } = self.look(part, &data)? else { return Ok(None) };
+            number = next;
+        }
+        Ok(Some(number))
+    }
+    fn place<'a>(&self, path: &'a [u8]) -> Answer<(u64, &'a [u8])> {
+        let (above, part) = match path.iter().rposition(|c| *c == b'\\') {
+            Some(i) => (&path[..i], &path[i + 1..]),
+            None => (&path[..0], path),
+        };
+        if !valid(part) {
+            return Ok(Err(No::Name));
+        }
+        Ok(self.walk(above)?.map(|number| (number, part)).ok_or(No::Path))
+    }
+
+    pub fn find(&self, path: &[u8]) -> Answer<Found> {
+        if path.is_empty() {
+            return Ok(Ok(Found::Key { number: ROOT, time: 0 }));
+        }
+        let (number, part) = match self.place(path)? {
+            Ok(place) => place,
+            Err(no) => return Ok(Err(no)),
+        };
+        match self.store.get(&record(number, part))? {
+            Some(data) => self.look(part, &data).map(Ok),
+            None => Ok(Err(No::Entry)),
+        }
+    }
+    /// Copies bytes of a value or list. How many it has in all
+    pub fn read(&self, path: &[u8], from: usize, out: &mut [u8]) -> Answer<usize> {
+        let (number, part) = match self.place(path)? {
+            Ok(place) if place.1[0] != b'K' => place,
+            Ok(_) => return Ok(Err(No::Entry)),
+            Err(no) => return Ok(Err(no)),
+        };
+        let Some(data) = self.store.get(&record(number, part))? else { return Ok(Err(No::Entry)) };
+        let Found::Value { bytes } = self.look(part, &data)? else { return Err(Error::Damaged) };
+        self.store.read(&data, data.len() - bytes + from.min(bytes), out)?;
+        Ok(Ok(bytes))
+    }
+    /// All entries of a key: first the keys by name, then the values in the
+    /// order in which they were made. Lists are not among them.
+    pub fn list(&self, path: &[u8]) -> Answer<Vec<Entry>> {
+        let Some(number) = self.walk(path)? else { return Ok(Err(No::Path)) };
+        let mut entries = Vec::new();
+        let mut from = number.to_be_bytes().to_vec();
+        while let Some((key, data)) = self.store.seek(&from)? {
+            if key.len() < 9 || key[..8] != from[..8] {
+                break;
+            }
+            let part = &key[8..];
+            if part[0] != b'S' {
+                let found = self.look(part, &data)?;
+                let head = before(part);
+                let (b, _) = self.start::<{ 17 + 256 }>(&data)?;
+                let name = b[head..head + usize::from(b[head - 1])].to_vec();
+                if !name.eq_ignore_ascii_case(part) {
+                    return Err(Error::Damaged);
+                }
+                entries.push(Entry { name, found, order: if head == 9 { get64(&b, 0) } else { 0 } });
+            }
+            from.clear();
+            from.extend_from_slice(key);
+            from.push(0);
+        }
+        entries.sort_by_key(|e| e.order); // Stable: keys have 0 and stay sorted.
+        Ok(Ok(entries))
+    }
+    /// The time of a key becomes that of a change of its entries, never an
+    /// earlier one.
+    fn touch(&mut self, path: &[u8], now: u64) -> Result<()> {
+        let Some(place) = path.iter().rposition(|c| *c == b'\\') else { return Ok(()) };
+        let above = &path[..place];
+        let Ok((number, part)) = self.place(above)? else { return Ok(()) };
+        let key = record(number, part);
+        let Some(data) = self.store.get(&key)? else { return Ok(()) };
+        let (b, length) = self.start::<{ 17 + 256 }>(&data)?;
+        let mut b = b;
+        if length > b.len() {
+            return Err(Error::Damaged);
+        }
+        let time = now.max(get64(&b, 8) + 1);
+        b[8..16].copy_from_slice(&time.to_le_bytes());
+        self.store.put(&key, &b[..length])
+    }
+
+    /// Whether a change with so much data can begin. If not, waiting changes
+    /// have to be written first.
+    pub fn room(&self, bytes: usize) -> bool { self.store.room(CHANGE + bytes / 2048) }
+
+    pub fn make(&mut self, path: &[u8], now: u64) -> Answer<()> {
+        let (number, part) = match self.place(path)? {
+            Ok(place) if place.1[0] == b'K' => place,
+            Ok(_) => return Ok(Err(No::Name)),
+            Err(no) => return Ok(Err(no)),
+        };
+        let key = record(number, part);
+        if self.store.get(&key)?.is_some() {
+            return Ok(Err(No::Exists));
+        }
+        self.touch(path, now)?;
+        let next = self.store.numbers[NEXT_KEY];
+        let mut data = next.to_le_bytes().to_vec();
+        data.extend_from_slice(&now.to_le_bytes());
+        data.push(part.len() as u8);
+        data.extend_from_slice(part);
+        self.store.put(&key, &data)?;
+        self.store.numbers[NEXT_KEY] = next + 1;
+        Ok(Ok(()))
+    }
+    /// Sets a value or list. `fresh`: only if there is none
+    pub fn put(&mut self, path: &[u8], bytes: [&[u8]; 2], fresh: bool, now: u64) -> Answer<()> {
+        let (number, part) = match self.place(path)? {
+            Ok(place) if place.1[0] != b'K' => place,
+            Ok(_) => return Ok(Err(No::Name)),
+            Err(no) => return Ok(Err(no)),
+        };
+        let key = record(number, part);
+        let next = self.store.numbers[NEXT_VALUE];
+        let mut data = Vec::with_capacity(9 + PART + bytes[0].len() + bytes[1].len());
+        match self.store.get(&key)? {
+            Some(_) if fresh => return Ok(Err(No::Exists)),
+            Some(former) => {
+                self.look(part, &former)?;
+                let (b, _) = self.start::<{ 17 + 256 }>(&former)?;
+                data.extend_from_slice(&b[..9 + usize::from(b[8])]);
+            }
+            None => {
+                data.extend_from_slice(&next.to_le_bytes());
+                data.push(part.len() as u8);
+                data.extend_from_slice(part);
+            }
+        }
+        let made = get64(&data, 0) == next;
+        bytes.iter().for_each(|b| data.extend_from_slice(b));
+        self.touch(path, now)?;
+        self.store.put(&key, &data)?;
+        if made {
+            self.store.numbers[NEXT_VALUE] = next + 1;
+        }
+        Ok(Ok(()))
+    }
+    /// Removes a value, a list or a key without entries. An access list does
+    /// not keep its key.
+    pub fn remove(&mut self, path: &[u8], now: u64) -> Answer<()> {
+        let (number, part) = match self.place(path)? {
+            Ok(place) => place,
+            Err(no) => return Ok(Err(no)),
+        };
+        let key = record(number, part);
+        let Some(data) = self.store.get(&key)? else { return Ok(Err(No::Entry)) };
+        if let Found::Key { number, .. } = self.look(part, &data)? {
+            let first = number.to_be_bytes();
+            while let Some((below, _)) = self.store.seek(&first)? {
+                if below[..8.min(below.len())] != first {
+                    break;
+                }
+                if below[8..] != *b"S" {
+                    return Ok(Err(No::NotEmpty));
+                }
+                let list = below.to_vec();
+                self.store.remove(&list)?;
+            }
+        }
+        self.touch(path, now)?;
+        self.store.remove(&key)?;
+        Ok(Ok(()))
+    }
+    /// Gives a key another name or place. Everything below it stays with it.
+    pub fn rename(&mut self, from: &[u8], to: &[u8], now: u64) -> Answer<()> {
+        let inside = to.len() > from.len() && to[from.len()] == b'\\' && to[..from.len()].eq_ignore_ascii_case(from);
+        let (a, b) = match (self.place(from)?, self.place(to)?) {
+            (Err(no), _) | (_, Err(no)) => return Ok(Err(no)),
+            (Ok(a), Ok(b)) if a.1[0] == b'K' && b.1[0] == b'K' && !inside => (a, b),
+            _ => return Ok(Err(No::Name)),
+        };
+        let (old, new) = (record(a.0, a.1), record(b.0, b.1));
+        let Some(data) = self.store.get(&old)? else { return Ok(Err(No::Entry)) };
+        let Found::Key { number, .. } = self.look(a.1, &data)? else { return Err(Error::Damaged) };
+        let mut moved = self.start::<16>(&data)?.0.to_vec();
+        moved.push(b.1.len() as u8);
+        moved.extend_from_slice(b.1);
+        if old != new {
+            if let Some(there) = self.store.get(&new)? {
+                // Unless it is this call, repeated
+                if !matches!(self.look(b.1, &there)?, Found::Key { number: n, .. } if n == number) {
+                    return Ok(Err(No::Exists));
+                }
+            }
+        }
+        self.touch(from, now)?;
+        self.touch(to, now)?;
+        self.store.put(&new, &moved)?;
+        if old != new {
+            self.store.remove(&old)?;
+        }
+        Ok(Ok(()))
+    }
+}

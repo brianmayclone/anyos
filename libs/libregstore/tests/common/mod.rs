@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! A disk that forgets what was not flushed, and random numbers
+#![allow(dead_code)] // Each test uses a part of this.
 use libregstore::{Bytes, Error, Memory, Result, Store, PAGE};
 use std::collections::BTreeMap;
 

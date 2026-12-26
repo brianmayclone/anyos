@@ -17,12 +17,14 @@ mod bitmap;
 mod cache;
 mod checksum;
 mod commit;
+mod hive;
 mod page;
 mod store;
 mod tree;
 
 pub use cache::Memory;
 pub use commit::Batch;
+pub use hive::{Answer, Entry, Found, Hive, No, PART};
 pub use page::{Bytes, PAGE};
 pub use store::{Store, HEADS, KEY_LIMIT, NUMBERS, VALUE_LIMIT};
 pub use tree::Data;

@@ -161,6 +161,8 @@ impl<M: Memory> Store<M> {
         Ok(())
     }
     pub(crate) fn free(&self) -> usize { (self.most - self.map.as_ref().map_or(0, Bitmap::count)) as usize }
+    /// Whether changes with so many new pages need not wait for a commit
+    pub fn room(&self, more: usize) -> bool { self.fresh + more <= self.dirty_limit }
     /// Everything a change can run out of, before it begins
     pub(crate) fn prepare(&mut self, more: usize, removal: bool, path: &[(u32, usize)]) -> Result<()> {
         let free = self.free();
