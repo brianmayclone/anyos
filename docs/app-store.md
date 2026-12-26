@@ -48,8 +48,11 @@ network access to the Debian mirror before retrying.
 
 anyOS comes with a list of about 6,000 Android apps, so the **Android** page is
 never empty. In the background, `/System/storekeeper` loads the signed catalogs
-about a minute after you sign in and then every six hours. If a source cannot be
+ten minutes after you sign in and then every six hours. If a source cannot be
 reached, it tries again after two minutes, then after longer and longer pauses.
+It first loads only a small signature. The large catalogs are read only if this
+signature, your Android apps or anyOS changed since the last time. Opening the
+App Store checks for a new list at once.
 
 F-Droid's catalog has 80 MB. After the first time only the changes are loaded,
 about 2 MB for three days. Catalogs that offer no changes are loaded whole.

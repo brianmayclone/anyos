@@ -46,6 +46,7 @@ If anyOS stops while it starts, switch the computer off and on again. After two 
 - **Windows programs that map a file** get an error when they read past its end, as in Windows. Before, they read zeros there.
 - **Linux programs with several threads** that share the work of one event list no longer get an event a second time that another thread has already dealt with.
 - **Linux and Android programs** can read the name of a thread also if it is shorter than 15 characters. Apps that show maps with MapLibre crashed because of this.
+- **App Store:** the lists of Android apps are read again only when something changed, and not in the first ten minutes after signing in. Before, anyOS read about 256 MB after every sign-in, just when the first programs start.
 - **Names that do not exist** are answered at once instead of reading the whole folder again. Programs ask for many of them when they start.
 - **Security:** reading and writing a whole drive past its files, and changing its partitions, now needs root. Setting the clock and the name of the computer needs an administrator.
 - **Windows programs that talk through pipes** no longer wait for fixed pauses, and a new thread takes its stack only when it needs it.

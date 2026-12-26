@@ -7,6 +7,8 @@ mod cache;
 pub(crate) mod desktop;
 #[path = "store_profile.rs"]
 pub(crate) mod profile;
+#[path = "store_stamp.rs"]
+mod stamp;
 use crate::repo::{self, original, Entry, Package, Snapshot, TWO_FAS};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use libaxe::{Source, SOURCES};
@@ -200,8 +202,9 @@ fn stored_catalog(dir: &str, source: &'static Source) -> Result<Snapshot> {
 }
 /// Bring the catalog of one source up to date. Only the short moments that
 /// replace files hold the lock of all transactions, so an app can be
-/// installed during a long download.
-fn refresh(dir: &str, source: &'static Source) -> Result<()> {
+/// installed during a long download. `trusted`: the stored files belong to the
+/// stored signature, so an unchanged signature answers everything.
+fn refresh(dir: &str, source: &'static Source, trusted: bool) -> Result<()> {
     let files = Files { dir, source };
     let entry_path = files.at("entry.jar");
     let index_path = files.at("index-v2.json");
@@ -211,6 +214,9 @@ fn refresh(dir: &str, source: &'static Source) -> Result<()> {
     let known = read(&entry_path, 65536).ok().and_then(|jar| repo::base(jar, source));
     if known.is_some_and(|e| e.timestamp > signed.timestamp) {
         return Err("The catalog is older than the stored one");
+    }
+    if trusted && read(&stage.0, 65536)? == read(&entry_path, 65536)? {
+        return Ok(());
     }
     // The list is large, so one reading has to answer both questions: is it
     // the current one, and if not, can the changes be applied to it?
@@ -312,10 +318,11 @@ fn launchable(p: &Package) -> bool {
         && p.size == APP_SIZE
         && runtime_ready(crate::play::AEGIS)
 }
-fn render(dir: &str, packages: &[Package]) -> Result<()> {
+fn render(dir: &str, Catalog { packages, complete }: &Catalog) -> Result<()> {
     println!("AXE-PROGRESS 92 Updating Android catalog");
     let mut tsv = String::new();
     let mut icons = String::new();
+    let mut updates = 0;
     let apps = crate::apps::installed();
     for p in packages {
         if let Some(icon) = &p.icon {
@@ -331,6 +338,7 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
         let supported = general || launchable(p);
         // The same publisher offers a newer version.
         let update = general && apps.get(&p.id).is_some_and(|app| p.code > app.code && p.signer == app.signer);
+        updates += usize::from(present && update);
         if present && supported && !general {
             if let Err(message) = desktop::publish(dir, &p.id) {
                 println!("axe: Finder entry unavailable for {} ({})", p.id, message);
@@ -353,6 +361,11 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
     }
     publish(&format!("{dir}/icons.tsv"), icons.as_bytes())?;
     publish(&format!("{dir}/catalog.tsv"), tsv.as_bytes())?;
+    if *complete {
+        stamp::set(dir, updates);
+    } else {
+        stamp::clear(dir);
+    }
     println!("AXE-PROGRESS 100 Android catalog ready");
     println!(
         "AXE catalog: {} authenticated packages, 1 pinned upstream release",
@@ -380,9 +393,14 @@ pub fn run(action: &str, id: &str, file: Option<&str>) -> core::result::Result<(
     }
     transaction(action, id)
 }
+struct Catalog {
+    packages: Vec<Package>,
+    /// Every source was there and right.
+    complete: bool,
+}
 /// The packages of all sources, each app once. One source that is missing
 /// does not hide the others.
-fn catalog(dir: &str) -> Result<Vec<Package>> {
+fn catalog(dir: &str) -> Result<Catalog> {
     let apps = crate::apps::installed();
     let mut packages: Vec<Package> = Vec::new();
     let mut known: BTreeMap<String, usize> = BTreeMap::new();
@@ -414,11 +432,15 @@ fn catalog(dir: &str) -> Result<Vec<Package>> {
             problem = problem.or(Some("Invalid app catalog"));
         }
     }
+    if problem.is_some() {
+        // The next refresh looks at the files themselves.
+        stamp::clear(dir);
+    }
     if packages.is_empty() {
         return Err(problem.unwrap_or("Invalid app catalog"));
     }
     packages.push(original());
-    Ok(packages)
+    Ok(Catalog { packages, complete: problem.is_none() })
 }
 /// A source that cannot be reached keeps its last verified catalog.
 /// Returns how many could not be brought up to date.
@@ -434,9 +456,10 @@ fn refresh_all(dir: &str) -> Result<usize> {
             Err(_) => anyos_std::process::sleep(200),
         }
     };
+    let trusted = stamp::current(dir).is_some();
     let mut missed = 0;
     for source in &SOURCES {
-        match refresh(dir, source) {
+        match refresh(dir, source, trusted) {
             Ok(()) => (),
             Err(message) => {
                 println!("axe: {}: {}", source.name, message);
@@ -504,11 +527,11 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     // installation can be what needs the catalog.
     if matches!(action, "catalog" | "refresh" | "update") || (action == "install" && !SOURCES.iter().any(|s| stored_catalog(&dir, s).is_ok())) {
         missed = refresh_all(&dir)?;
-        if action == "update" {
+        if action == "update" && stamp::current(&dir) != Some(0) {
             let signed = signatures(&dir);
-            let packages = catalog(&dir)?;
-            update_apps(&dir, &packages);
-            loaded = Some((signed, packages));
+            let catalog = catalog(&dir)?;
+            update_apps(&dir, &catalog.packages);
+            loaded = Some((signed, catalog));
         }
     }
     let _guard = lock()?;
@@ -546,18 +569,25 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
         let _ = transaction_list(&dir);
         return Ok(());
     }
+    // The background service tries again soon. A source that is
+    // just publishing has a signature for another list for some minutes.
+    let outcome = if action != "catalog" && missed > 0 { Err("Some app catalogs are not up to date.".into()) } else { Ok(()) };
+    if id.is_empty() && loaded.is_none() && stamp::current(&dir).is_some() {
+        println!("AXE_CATALOG_SAME");
+        println!("AXE-PROGRESS 100 Android catalog ready");
+        return outcome;
+    }
     // Another process may have renewed the catalog during the updates.
-    let packages = match loaded {
-        Some((signed, packages)) if signed == signatures(&dir) => packages,
+    let catalog = match loaded {
+        Some((signed, catalog)) if signed == signatures(&dir) => catalog,
         _ => catalog(&dir)?,
     };
+    let packages = &catalog.packages;
     println!("AXE-PROGRESS {} Verifying Android catalog", if id.is_empty() { 82 } else { 5 });
     if id.is_empty() {
-        cache::prune(&dir, &packages, None);
-        render(&dir, &packages)?;
-        // The background service tries again soon. A source that is
-        // just publishing has a signature for another list for some minutes.
-        return if action != "catalog" && missed > 0 { Err("Some app catalogs are not up to date.".into()) } else { Ok(()) };
+        cache::prune(&dir, packages, None);
+        render(&dir, &catalog)?;
+        return outcome;
     }
     let Some(p) = packages.iter().find(|p| p.id == id) else {
         return Err("Package absent from signed index".into());
@@ -573,7 +603,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
                         println!("AXE-PROGRESS 82 Checking the publisher");
                         let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
                         drop(download);
-                        cache::remember(&dir, &packages, p, &verified);
+                        cache::remember(&dir, packages, p, &verified);
                         verified
                     }
                 };
@@ -591,7 +621,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
                     println!("AXE-PROGRESS 87 Checking Android signer");
                     let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
                     download.publish(&file)?;
-                    cache::remember(&dir, &packages, p, &verified);
+                    cache::remember(&dir, packages, p, &verified);
                 }
             }
         }
@@ -612,5 +642,5 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
         }
         _ => return Err("Unknown Android operation".into()),
     }
-    Ok(render(&dir, &packages)?)
+    Ok(render(&dir, &catalog)?)
 }

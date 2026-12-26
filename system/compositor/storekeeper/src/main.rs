@@ -13,8 +13,8 @@ mod source;
 use schedule::Schedule;
 use source::SOURCES;
 
-/// Leave the first moments after signing in to the desktop.
-const SETTLE_MS: u32 = 45_000;
+/// Leave the first minutes after signing in to the user. New catalogs are large.
+const SETTLE_MS: u32 = 10 * 60_000;
 const TICK_MS: u32 = 30_000;
 const LOW_PRIORITY: u8 = 20;
 
