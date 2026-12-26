@@ -13,7 +13,7 @@ extern id MTLCreateSystemDefaultDevice(void);
 - (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(NSUInteger)f; - (id)newTextureWithDescriptor:(id)d offset:(NSUInteger)o bytesPerRow:(NSUInteger)r; - (NSUInteger)bufferOffset; - (NSUInteger)bufferBytesPerRow; - (id)buffer;
 - (id)newTextureWithDescriptor:(id)d; - (void)getBytes:(void *)p bytesPerRow:(NSUInteger)r fromRegion:(Box)g mipmapLevel:(NSUInteger)l; - (void)replaceRegion:(Box)g mipmapLevel:(NSUInteger)l withBytes:(const void *)p bytesPerRow:(NSUInteger)r; - (id)newSamplerStateWithDescriptor:(id)d;
 - (id)renderCommandEncoderWithDescriptor:(id)d; - (id)computeCommandEncoder; - (id)blitCommandEncoder; - (void)endEncoding; - (void)setRenderPipelineState:(id)p; - (void)setComputePipelineState:(id)p;
-- (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setVertexBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i; - (void)setFragmentBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setFragmentTexture:(id)t atIndex:(NSUInteger)i; - (void)setFragmentSamplerState:(id)s atIndex:(NSUInteger)i; - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n;
+- (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setVertexBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i; - (void)setFragmentBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setFragmentBytes:(const void *)b length:(NSUInteger)n atIndex:(NSUInteger)i; - (void)setFragmentTexture:(id)t atIndex:(NSUInteger)i; - (void)setFragmentSamplerState:(id)s atIndex:(NSUInteger)i; - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n;
 - (void)setBytes:(const void *)b length:(NSUInteger)n atIndex:(NSUInteger)i; - (void)setSamplerState:(id)s atIndex:(NSUInteger)i; - (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setTexture:(id)t atIndex:(NSUInteger)i; - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i; - (void)dispatchThreadgroups:(Extent)n threadsPerThreadgroup:(Extent)g; - (void)copyFromBuffer:(id)a sourceOffset:(NSUInteger)o toBuffer:(id)b destinationOffset:(NSUInteger)p size:(NSUInteger)n;
 @end
 @interface MTLFunctionConstantValues : NSObject
@@ -220,6 +220,24 @@ static void targets(id<Metal> d, id<Metal> queue) {
   id<Metal> c = [queue commandBuffer], x = [c renderCommandEncoderWithDescriptor:r]; [x setRenderPipelineState:s]; for (int i = 0; i < 3; i++) [x drawPrimitives:4 vertexStart:0 vertexCount:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
   static float a[32 * 32 * 4], b[32 * 32]; [t[0] getBytes:a bytesPerRow:512 fromRegion:(Box){0, 0, 0, {32, 32, 1}} mipmapLevel:0]; [t[1] getBytes:b bytesPerRow:128 fromRegion:(Box){0, 0, 0, {32, 32, 1}} mipmapLevel:0]; bool right = true; for (int i = 0; i < 1024; i++) right &= a[i * 4] == 1 && a[i * 4 + 1] == .5 && a[i * 4 + 2] == .75 && b[i] == 4.75; check(right, "colours go on"); if (!right) printf("%g %g %g, %g\n", a[0], a[1], a[2], b[0]);
 }
+// A function that reads a picture from a buffer, with the numbers of all arguments left to the compiler.
+static NSString *const numbered = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Edge { float4 at [[position]]; float2 part; };
+vertex Edge all(uint i [[vertex_id]]) { Edge e; e.at = float4(i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1); e.part = float2(i & 1 ? 1 : 0, i & 2 ? 0 : 1); return e; }
+struct Into { float4 color [[color(0)]]; };
+fragment Into unpacked(const device uint *from [[raster_order_group(0)]], constant int &width, constant int &height, constant int &row, constant int &unused, constant float &gain, texture2d<float, access::read> mask, Edge in [[stage_in]], Into before) {
+  uint2 at = uint2(in.part * float2(width, height)); Into o; if (int(at.x) < width) o.color = float4(from[at.y * row + at.x] * gain, width, height, row); else o.color = before.color; return o; }
+)";
+static void numbers(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> l = [d newLibraryWithSource:numbered options:nil error:&e]; check(l != nil, "text without numbers"); if (!l) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new]; p.vertexFunction = [l newFunctionWithName:@"all"]; p.fragmentFunction = [l newFunctionWithName:@"unpacked"]; ((MTLRenderPipelineColorAttachmentDescriptor *)p.colorAttachments[0]).pixelFormat = 125;
+  id s = [d newRenderPipelineStateWithDescriptor:p error:&e]; check(s != nil, "pipeline without numbers"); if (!s) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  MTLTextureDescriptor *x = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:125 width:16 height:8 mipmapped:NO]; x.usage = 5; id<Metal> t = [d newTextureWithDescriptor:x]; MTLRenderPassDescriptor *r = [MTLRenderPassDescriptor renderPassDescriptor]; MTLRenderPassAttachmentDescriptor *a = r.colorAttachments[0]; a.texture = t; a.loadAction = 2; a.storeAction = 1;
+  static uint32_t from[20 * 8]; for (int i = 0; i < 160; i++) from[i] = i + 1; int values[] = {16, 8, 20, 10}; float gain = 2; id<Metal> c = [queue commandBuffer], y = [c renderCommandEncoderWithDescriptor:r]; [y setRenderPipelineState:s]; [(id)y setFragmentBytes:from length:sizeof from atIndex:0]; for (int i = 0; i < 4; i++) [(id)y setFragmentBytes:values + i length:4 atIndex:i + 1]; [(id)y setFragmentBytes:&gain length:4 atIndex:5];
+  [y drawPrimitives:4 vertexStart:0 vertexCount:4]; [y endEncoding]; [c commit]; [c waitUntilCompleted]; float got[16 * 8 * 4]; [t getBytes:got bytesPerRow:256 fromRegion:(Box){0, 0, 0, {16, 8, 1}} mipmapLevel:0]; float *g = got + (3 * 16 + 5) * 4; bool right = g[0] == 132 && g[1] == 16 && g[2] == 8 && g[3] == 20; check(right, "arguments without numbers"); if (!right) printf("%g %g %g %g\n", g[0], g[1], g[2], g[3]);
+}
 // A kernel for the tiles of a pass, between drawing: it sees what was drawn, and what comes later sees its pixels.
 static NSString *const turning = @R"(
 #include <metal_stdlib>
@@ -312,7 +330,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue); targets(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); pictures(d, queue);
+    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); pictures(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;

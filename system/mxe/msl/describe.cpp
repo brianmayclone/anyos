@@ -26,7 +26,7 @@ std::vector<Note> notes(ASTContext &c, const Decl &d) {
   }
   return all;
 }
-bool extra(StringRef n) { return n == "flat" || n == "invariant" || n == "shared" || n == "threadgroup" || n.ends_with("_perspective") || n.ends_with("_no_perspective"); }
+bool extra(StringRef n) { return n == "flat" || n == "invariant" || n == "shared" || n == "threadgroup" || n == "raster_order_group" || n.ends_with("_perspective") || n.ends_with("_no_perspective"); }
 
 void label(ASTContext &c, const ValueDecl &d, Piece &p) {
   p.name = d.getNameAsString();
