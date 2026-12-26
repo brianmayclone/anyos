@@ -233,7 +233,8 @@ impl Terminals {
     fn add_shell(&mut self, linux: bool) {
         let folder = self.folder.clone();
         if linux {
-            let inside = workspace::relative(&folder, workspace::LINUX).unwrap_or("/root");
+            let home = format!("/home/lxe-{}", process::getuid());
+            let inside = workspace::relative(&folder, workspace::LINUX).unwrap_or(&home);
             let command = format!("lxe run --user /usr/bin/env -C {inside} TERM=xterm-256color /bin/bash -i");
             self.start(0, "Linux", "/System/bin/lxe", &command);
         } else {

@@ -592,11 +592,27 @@ fn run(config: &mut LxeConfig, args: &[&str]) -> Option<u32> {
             return None;
         }
     };
+    if !own_home(config) {
+        lease.release();
+        return None;
+    }
     let path = resolve_run_path(&config.rootfs, program);
     let child_args = join_args(params);
     let status = run_linux_process(config, "lxe run", &path, &child_args);
     lease.release();
     status
+}
+
+/// Programs run settings from their home folder. lxed has just prepared it.
+fn own_home(config: &LxeConfig) -> bool {
+    let uid = process::getuid();
+    let usable = crate::homes::usable(config, uid);
+    if !usable {
+        let name = if uid == 0 { "/root".into() } else { alloc::format!("/home/lxe-{uid}") };
+        log_error!("The Linux home folder {name} is missing or other accounts can change it.");
+        log_warn!("An administrator has to give it back to its account.");
+    }
+    usable
 }
 
 fn shell(config: &mut LxeConfig, args: &[&str]) {
@@ -614,6 +630,10 @@ fn shell(config: &mut LxeConfig, args: &[&str]) {
             return;
         }
     };
+    if !own_home(config) {
+        lease.release();
+        return;
+    }
     println!("LXE rootfs: {}", config.rootfs);
     println!("lxe shell: preparing runtime...");
     ensure_rootfs_layout(config);

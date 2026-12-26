@@ -681,7 +681,11 @@ directory so relative file names still resolve.
 The home directory is `/home/lxe-<original UID>` inside the Linux base.
 For example, the desktop root account uses `/home/lxe-0`, separate
 from `/root` and `/home/lxe-1000`. `lxed` creates the folder
-before a program starts, because only root may create names in `/home`. These directories separate profiles.
+before a program starts, because only root may create names in `/home`.
+Programs without `--user` use the same folder, only those of root use
+`/root`. After an update from a version that used `/root` for everybody,
+`lxed` moves files of other accounts to their own home folders and keeps
+the rest in `/root/older-files`. These directories separate profiles.
 LXE's partial Linux permissions and sandbox support limit isolation.
 
 On x86-64 Linux builds with glibc NSS headers, the default Debian base

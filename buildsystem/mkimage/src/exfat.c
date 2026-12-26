@@ -986,6 +986,8 @@ static int read_host_symlink_target(const char *path, char *buf, size_t buf_size
  */
 static const char * const ROOT_ONLY_DIRS[] = {
     "System/users/perm",
+    /* The home folder of root in the Linux environment. */
+    "System/var/lxe/rootfs/root",
     NULL
 };
 

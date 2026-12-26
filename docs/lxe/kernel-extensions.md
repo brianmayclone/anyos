@@ -366,15 +366,17 @@ Current default environment:
 
 ```text
 PATH=/usr/bin:/bin
-HOME=/root
+HOME=/root            for root, otherwise /home/lxe-UID
 PWD=/
 TERM=xterm-256color
 SHELL=/bin/bash
-USER=root
-LOGNAME=root
-PS1=#<space>
+USER=root             or lxe-UID
+LOGNAME=root          or lxe-UID
+PS1=#<space>          or $<space>
 LXE=1
 ```
+
+If other accounts can change the home folder, `HOME` is `/dev/null`.
 
 Auxiliary vector entries include:
 

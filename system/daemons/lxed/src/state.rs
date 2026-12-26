@@ -51,6 +51,7 @@ impl RuntimeState {
 
     pub(crate) fn prepare(&self) {
         liblxecore::runtime::prepare_rootfs(&self.config);
+        liblxecore::homes::close_root(&self.config);
     }
 
     pub(crate) fn reload(&mut self) {
@@ -129,6 +130,8 @@ impl RuntimeState {
             return format!("BUSY\twriter={}\n", self.writer_tid);
         }
         if self.writer_tid == 0 {
+            // Tools of the packages get this folder as their home as well.
+            self.prepare_home(tid);
             self.writer_tid = tid;
             self.exclusive = false;
         }
@@ -167,6 +170,7 @@ impl RuntimeState {
             self.sync_rootfs();
             // Programs ask as soon as the writer has ended.
             self.look_again();
+            liblxecore::homes::close_root(&self.config);
             if self.installation == Installation::Ready {
                 self.prepare_home(tid);
             }

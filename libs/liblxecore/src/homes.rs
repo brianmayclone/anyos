@@ -1,7 +1,7 @@
 //! Private folders of the accounts in /home of the Linux base. Only root may
 //! create names there, so the service does it before a program starts.
 use crate::{config::LxeConfig, posix, rootfs::ensure_dir_recursive};
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 use anyos_std::fs;
 
 const DIRECTORY: u32 = 1;
@@ -15,22 +15,132 @@ fn folder(path: &str) -> Option<[u32; 7]> {
     (fs::lstat(path, &mut st) == 0 && st[0] == DIRECTORY && st[2] & 1 == 0).then_some(st)
 }
 
-/// Create the folders for the Linux and Android programs of an account.
-/// Folders that belong to somebody already stay as they are.
-pub fn prepare(config: &LxeConfig, uid: u16, gid: u16) {
+/// Nobody else may exchange a name in `/home` while it is handed over.
+fn close_home(config: &LxeConfig) -> bool {
     let home = format!("{}/home", config.rootfs);
     ensure_dir_recursive(&home);
-    let Some(st) = folder(&home) else { return };
-    // Nobody else may exchange a name while it is handed over.
+    let Some(st) = folder(&home) else { return false };
     if st[3] == 0 && st[5] == OPEN {
         let _ = fs::chmod(&home, posix::encode(0o755, true));
     }
+    true
+}
+
+/// Create the folders for the Linux and Android programs of an account.
+/// Folders that belong to somebody already stay as they are.
+pub fn prepare(config: &LxeConfig, uid: u16, gid: u16) {
+    if !close_home(config) {
+        return;
+    }
+    let home = format!("{}/home", config.rootfs);
     let owner = if uid == 0 { (DESKTOP_USER, DESKTOP_USER) } else { (uid, gid) };
     hand_over(format!("{home}/lxe-{uid}"), owner);
     // Android programs of root make their folder with the rights of root.
     if uid != 0 {
         hand_over(format!("{home}/axe-{uid}"), owner);
     }
+}
+
+/// Only the owner may change the folder, and its owner can.
+fn private(st: &[u32; 7], uid: u16) -> bool {
+    st[3] == u32::from(uid) && posix::shown(st[5] as u16, true) & 0o222 == 0o200
+}
+
+/// Whether programs of this account may read their settings in its home
+/// folder. The kernel checks the same before it names the folder to them.
+pub fn usable(config: &LxeConfig, uid: u16) -> bool {
+    if folder(&config.rootfs).is_none() {
+        return true; // Not installed. The caller has its own message for that.
+    }
+    let path = if uid == 0 { format!("{}/root", config.rootfs) } else { format!("{}/home/lxe-{uid}", config.rootfs) };
+    folder(&path).is_some_and(|st| private(&st, uid))
+}
+
+/// Where the old content of `/root` stays. No program looks there by itself.
+const KEPT: &str = "older-files";
+
+/// `/root` belongs to root alone, like the home folder of any account. Versions
+/// before used it for the programs of all accounts. Files of other accounts go
+/// to their own home folder, the others into a folder that nothing reads by
+/// itself.
+pub fn close_root(config: &LxeConfig) {
+    close_home(config);
+    let root = format!("{}/root", config.rootfs);
+    if fs::lstat(&root, &mut [0u32; 7]) != 0 {
+        let _ = fs::mkdir(&root);
+    }
+    let Some(st) = folder(&root) else {
+        anyos_std::println!("lxed: {} is no folder", root);
+        return;
+    };
+    if private(&st, 0) {
+        return;
+    }
+    // Closed first. Only the final mode says that everything is sorted, so an
+    // interrupted run goes on at the next start.
+    if fs::chown(&root, 0, 0) != 0 || fs::chmod(&root, posix::encode(0o500, true)) != 0 {
+        anyos_std::println!("lxed: cannot close {}", root);
+        return;
+    }
+    if move_foreign(config, &root) && keep_rest(&root) {
+        let _ = fs::chmod(&root, posix::encode(0o700, true));
+    }
+}
+
+fn names(dir: &str) -> Option<Vec<String>> {
+    Some(fs::read_dir(dir).ok()?.map(|e| e.name).filter(|n| n != "." && n != "..").collect())
+}
+
+fn move_foreign(config: &LxeConfig, dir: &str) -> bool {
+    let Some(names) = names(dir) else { return false };
+    let mut done = true;
+    for name in names {
+        let path = format!("{dir}/{name}");
+        let mut st = [0u32; 7];
+        if fs::lstat(&path, &mut st) != 0 {
+            done = false;
+        } else if st[3] != 0 {
+            done &= move_home(config, &path, &name, st[3] as u16, st[4] as u16);
+        } else if st[0] == DIRECTORY && st[2] & 1 == 0 {
+            done &= move_foreign(config, &path);
+        }
+    }
+    done
+}
+
+fn move_home(config: &LxeConfig, path: &str, name: &str, uid: u16, gid: u16) -> bool {
+    prepare(config, uid, gid);
+    if !usable(config, uid) {
+        anyos_std::println!("lxed: no home folder for {}", path);
+        // Kept with the rest, so that root is not left without a folder.
+        return true;
+    }
+    move_into(path, &format!("{}/home/lxe-{uid}", config.rootfs), name)
+}
+
+fn keep_rest(root: &str) -> bool {
+    let Some(names) = names(root) else { return false };
+    let kept = format!("{root}/{KEPT}");
+    let mut done = true;
+    for name in names.iter().filter(|n| *n != KEPT) {
+        if folder(&kept).is_none() && (fs::mkdir(&kept) != 0 || fs::chmod(&kept, posix::encode(0o700, true)) != 0) {
+            return false;
+        }
+        done &= move_into(&format!("{root}/{name}"), &kept, name);
+    }
+    done
+}
+
+/// Nothing is replaced, a taken name gets a number.
+fn move_into(path: &str, dir: &str, name: &str) -> bool {
+    let numbered = (1..100).map(|n| format!("{name}.root-{n}"));
+    let free = core::iter::once(String::from(name)).chain(numbered).map(|n| format!("{dir}/{n}"))
+        .find(|p| fs::lstat(p, &mut [0u32; 7]) != 0);
+    let moved = free.is_some_and(|target| fs::rename(path, &target) == 0);
+    if !moved {
+        anyos_std::println!("lxed: cannot move {}", path);
+    }
+    moved
 }
 
 fn hand_over(path: String, (uid, gid): (u16, u16)) {

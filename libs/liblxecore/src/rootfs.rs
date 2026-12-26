@@ -56,7 +56,11 @@ pub(crate) fn ensure_rootfs_layout(config: &LxeConfig) {
     ensure_dir(&alloc::format!("{}/etc/apt", rootfs));
     ensure_dir(&alloc::format!("{}/etc/apt/apt.conf.d", rootfs));
     ensure_dir(&alloc::format!("{}/etc/pam.d", rootfs));
-    ensure_dir(&alloc::format!("{}/root", rootfs));
+    // See homes::close_root for a folder of an older version.
+    let home_of_root = alloc::format!("{}/root", rootfs);
+    if fs::lstat(&home_of_root, &mut [0u32; 7]) != 0 && fs::mkdir(&home_of_root) == 0 {
+        let _ = fs::chmod(&home_of_root, anyos_std::posix::encode(0o700, true));
+    }
     ensure_dir(&alloc::format!("{}/sbin", rootfs));
     ensure_linux_apt_dirs(rootfs);
     cleanup_dpkg_temp_state(rootfs);
