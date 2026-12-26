@@ -20,6 +20,8 @@ pub mod rolling;
 pub mod casting;
 #[path = "demo/apprentice.rs"]
 pub mod apprentice;
+#[path = "demo/plant.rs"]
+pub mod plant;
 #[path = "demo/works.rs"]
 pub mod works;
 #[path = "demo/crypt.rs"]
@@ -84,6 +86,8 @@ enum Scene {
     Diver([f32; 3]),
     /// Work at a laboratory.
     Chemist,
+    /// A nuclear plant from its start to its end.
+    Plant,
     Mason,
     Sandbox,
     /// A helper watches and builds the same.
@@ -270,6 +274,7 @@ impl Demo {
         let charts = s.sim.charts.clone();
         let markets = s.sim.life.village.markets.clone();
         let lifts = s.sim.machines.lifts.heights();
+        let (science, cores) = (s.sim.science.clone(), s.sim.reactors.units.clone());
         crate::menu::open_world(s, &summary.id);
         let kept = flasks.iter().all(|(at, v)| s.sim.labs.vessels.get(at).is_some_and(|n| n.burner == v.burner && (n.full() - v.full()).abs() < 0.01 && (n.heat - v.heat).abs() < 0.1));
         anyos_std::println!("[forger/reload] flasks same={} {}", kept && flasks.len() == s.sim.labs.vessels.len(), flasks.len());
@@ -284,6 +289,12 @@ impl Demo {
         anyos_std::println!("[forger/reload] markets same={} {}", same, now.all.len());
         anyos_std::println!("[forger/reload] charts same={} {}", charts == s.sim.charts, charts.values().map(|c| c.len()).sum::<usize>());
         anyos_std::println!("[forger/reload] lifts {:?} told {:?}", lifts, s.sim.machines.lifts.told);
+        let found = &s.sim.science;
+        let same = found.visited == science.visited && found.made == science.made && found.research.deeds == science.research.deeds && found.research.known & science.research.known == science.research.known;
+        anyos_std::println!("[forger/reload] science same={} {:?}", same, found.research.deeds);
+        let near = |a: &crate::reactor::Core, b: &crate::reactor::Core| (a.heat - b.heat).abs() < 1.0 && (a.fuel - b.fuel).abs() < 0.01 && (a.rods - b.rods).abs() < 0.01 && (a.flux - b.flux).abs() < 0.01;
+        let same = cores.iter().all(|(at, u)| s.sim.reactors.units.get(at).is_some_and(|n| near(&u.core, &n.core)));
+        anyos_std::println!("[forger/reload] cores same={} {}", same, s.sim.reactors.units.len());
         let after = Self::sums(s);
         anyos_std::println!("[forger/reload] trains same={} {}", trains == Self::vehicles(s), trains);
         anyos_std::println!("[forger/reload] same={} {} | {}", before == after, before, after);
@@ -351,6 +362,10 @@ impl Demo {
                 self.stage = second / 3;
                 return rolling::release(s, top, way);
             }
+            Scene::Plant if second != self.stage => {
+                self.stage = second;
+                return plant::act(s, second);
+            }
             Scene::Works(yard) if second != self.stage => {
                 self.stage = second;
                 return works::act(s, yard, second);
@@ -368,7 +383,7 @@ impl Demo {
                 self.stage = second;
                 return sandbox::act(s, second);
             }
-            Scene::Rocks(..) | Scene::Crypt(_) | Scene::Works(_) | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) => return,
+            Scene::Rocks(..) | Scene::Crypt(_) | Scene::Works(_) | Scene::Plant | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) => return,
             Scene::Mason => return casting::work(s, second),
             Scene::Hunter if self.by_hand => return,
             Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),
@@ -477,6 +492,20 @@ pub fn village(s: &mut GameState) -> Demo {
     let at = |dx: f32, up: f32, dz: f32| [x as f32 + dx, h as f32 + up, z as f32 + dz];
     let stops = alloc::vec![Stop { from: at(1.0, 4.5, -11.0), to: at(4.0, 1.5, 4.0) }, Stop { from: at(-7.0, 3.2, 3.5), to: at(3.0, 1.2, 0.0) }];
     Demo::of(Scene::Tour(stops))
+}
+
+/// The nearest village on a line of its own, with generators beside it.
+pub fn grid(s: &mut GameState) -> Demo {
+    let demo = village(s);
+    if let Some([x, h, z]) = nearest_village(s).map(|p| p.pos) {
+        let mut set = |dx: i32, dz: i32, id| s.sim.world.set_block(x + dx, h + 1, z + dz, id);
+        set(1, -5, crate::block::STATION);
+        for i in 2..=7 {
+            set(i, -5, crate::block::CABLE);
+            set(i, -6, if i < 7 { crate::block::fueled(crate::block::TANK) } else { crate::block::LAMP });
+        }
+    }
+    demo
 }
 
 /// A talk with somebody in the nearest village, with goods to swap.

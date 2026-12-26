@@ -21,9 +21,12 @@ use crate::life::learn::{skill::Skill, Word};
 use crate::life::{Order, Species};
 use crate::math::{length, V3};
 use crate::physics::Cell;
+use crate::reactor::{Core, Plant, Yield};
+use crate::research::Research;
+use crate::sim::plant::Unit;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 20;
+pub const VERSION: u16 = 21;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -84,6 +87,10 @@ pub enum ToServer {
     Work(Cell, Deed),
     /// Puts diving gear on or off.
     Gear(bool),
+    /// Finish a topic at a desk.
+    Study(Cell, u8),
+    /// Where the rods of a reactor are to go, in hundredths, at its panel.
+    Rods(Cell, u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,6 +176,10 @@ pub enum ToGuest {
     Word(Word),
     /// Flasks nearby, and cells under acid.
     Labs { vessels: Vec<(Cell, Vessel)>, acid: Vec<Cell> },
+    /// What has been found out in this world.
+    Research(Research),
+    /// Reactors nearby.
+    Plants(Vec<(Cell, Unit)>),
     /// Arrows nearby, and who has drawn a bow how far.
     Arrows { arrows: Vec<Arrow>, draws: Vec<(u32, u8)> },
     /// Cells on fire with the size of the flames, and food on the spits.
@@ -373,6 +384,8 @@ impl ToServer {
             Self::Cast(look) => Out::new(24).v3(*look).done(),
             Self::Reel(on) => Out::new(25).u8(*on as u8).done(),
             Self::Draw => Out::new(26).done(),
+            Self::Study(c, topic) => Out::new(30).cell(*c).u8(*topic).done(),
+            Self::Rods(c, wish) => Out::new(31).cell(*c).u8(*wish).done(),
             Self::Gear(on) => Out::new(29).u8(*on as u8).done(),
             Self::Work(c, deed) => {
                 let (kind, id) = match *deed {
@@ -427,6 +440,8 @@ impl ToServer {
             25 => Self::Reel(r.flag()?),
             26 => Self::Draw,
             29 => Self::Gear(r.flag()?),
+            30 => Self::Study(r.cell()?, r.u8().filter(|t| (*t as usize) < crate::research::STUDIES.len())?),
+            31 => Self::Rods(r.cell()?, r.u8().filter(|w| *w <= 100)?),
             28 => {
                 let (c, kind, id) = (r.cell()?, r.u8()?, r.id()?);
                 Self::Work(c, match kind {
@@ -578,6 +593,25 @@ impl ToGuest {
                 acid.iter().for_each(|c| {
                     o.cell(*c);
                 });
+                o.done()
+            }
+            Self::Research(r) => {
+                let mut o = Out::new(31);
+                o.u32(r.known);
+                r.deeds.iter().for_each(|d| {
+                    o.u32(*d);
+                });
+                o.done()
+            }
+            Self::Plants(list) => {
+                let mut o = Out::new(32);
+                o.u16(list.len() as u16);
+                for (c, u) in list {
+                    let k = &u.core;
+                    o.cell(*c).f32(k.heat).f32(k.flux).f32(k.after).f32(k.fuel).f32(k.rods).f32(k.damage);
+                    o.f32(u.wish).f32(u.plant.flow).f32(u.plant.turbines).f32(u.plant.hull).u8(u.plant.guard as u8);
+                    o.f32(u.out.power).f32(u.out.rays).u8(u.pumps[0]).u8(u.pumps[1]).u8(u.turbines);
+                }
                 o.done()
             }
             Self::Arrows { arrows, draws } => {
@@ -748,6 +782,23 @@ impl ToGuest {
                 }).filter(|l| l.len() <= 64)?,
                 acid: r.list(12, |r| r.cell()).filter(|l| l.len() <= 64)?,
             },
+            31 => {
+                let mut research = Research { known: r.u32()? & crate::research::ALL, ..Research::default() };
+                for d in &mut research.deeds {
+                    *d = r.u32()?;
+                }
+                Self::Research(research)
+            }
+            32 => Self::Plants(r.list(62, |r| {
+                let c = r.cell()?;
+                let heat = r.f32()?.clamp(0.0, 3000.0);
+                let mut part = || r.f32().map(|v| v.clamp(0.0, 1.0));
+                let core = Core { heat, flux: part()?, after: part()?, fuel: part()?, rods: part()?, damage: part()? };
+                let (wish, flow) = (part()?, part()?);
+                let plant = Plant { flow, turbines: r.f32()?.max(0.0), hull: r.f32()?.clamp(0.0, 1.0), guard: r.flag()? };
+                let out = Yield { power: r.f32()?.max(0.0), rays: r.f32()?.clamp(0.0, 1.0), ..Yield::default() };
+                Some((c, Unit { core, plant, out, wish, pumps: [r.u8()?, r.u8()?], turbines: r.u8()? }))
+            }).filter(|l| l.len() <= 16)?),
             26 => Self::Arrows {
                 arrows: r.list(45, |r| {
                     let (id, kind, beast) = (r.u32()?, r.u8()?, r.u32()?);

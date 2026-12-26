@@ -13,6 +13,8 @@ const MOST: usize = 420;
 /// Tongues of flame at the same time.
 const TONGUES: usize = 900;
 const HOT: f32 = 4.0;
+/// The water over a core is at most this much higher than its middle.
+const SURFACE: f32 = 1.7;
 /// Place, corner of the disc, brightness and opacity of a corner.
 const FLOATS: usize = 7;
 
@@ -40,13 +42,16 @@ pub struct Smoke {
     /// Seconds of the last step.
     passed: f32,
     tongues: Vec<Puff>,
+    /// Cores that shine in this picture: place, strength, and whether they
+    /// have molten.
+    pub shines: Vec<(V3, f32, bool)>,
 }
 
 impl Smoke {
     pub fn new() -> Self {
         let mut ids = [0u32; 1];
         gl::gen_buffers(1, &mut ids);
-        Self { program: compile_program(VS_SMOKE, FS_SMOKE), vbo: ids[0], puffs: Vec::new(), beats: Vec::new(), random: Random(11), then: 0, passed: 0.0, tongues: Vec::new() }
+        Self { program: compile_program(VS_SMOKE, FS_SMOKE), vbo: ids[0], puffs: Vec::new(), beats: Vec::new(), random: Random(11), then: 0, passed: 0.0, tongues: Vec::new(), shines: Vec::new() }
     }
 
     fn puff(&mut self, pos: V3, vel: V3, life: f32, size: f32, grows: f32, light: f32, dense: f32) {
@@ -150,6 +155,7 @@ impl Smoke {
     pub fn clear(&mut self) {
         self.puffs.clear();
         self.tongues.clear();
+        self.shines.clear();
     }
 
     pub fn draw(&self, mvp: &[f32; 16], eye: V3, right: V3, up: V3, color: V3) {
@@ -165,6 +171,19 @@ impl Smoke {
             let (wide, high) = if hot { (radius * (0.35 + 0.65 * left), radius * (2.1 - left * 0.8)) } else { (radius, radius) };
             Disc { pos: p.pos, wide, high, light: if hot { HOT + left } else { p.light }, dense }
         });
+        // The light hangs before the water that carries it, so the surface
+        // does not cut it.
+        let shines = self.shines.iter().flat_map(|&(at, strength, molten)| {
+            let way = sub(eye, at);
+            let far = length(way).max(0.1);
+            [(2.4, 0.5), (1.0, 0.55)].map(|(wide, dense)| {
+                // So near that its lower rim is above the surface too.
+                let part = if way[1] > SURFACE { ((way[1] - SURFACE) / (way[1] + wide * up[1].max(0.0))).clamp(0.12, 1.0) } else { 1.0 };
+                let dense = dense * strength * (far * part * 2.0 - 0.4).clamp(0.0, 1.0);
+                Disc { pos: add(at, scale(way, 1.0 - part)), wide: wide * part, high: wide * part, light: if molten { HOT + 0.8 } else { -1.0 }, dense }
+            })
+        });
+        let list = list.chain(shines);
         discs(self.program, self.vbo, list.collect(), mvp, eye, right, up, color);
     }
 }

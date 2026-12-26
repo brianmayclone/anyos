@@ -15,6 +15,8 @@ mod devices;
 pub use devices::{beam, rope};
 #[path = "mesh/furniture.rs"]
 pub mod furniture;
+#[path = "mesh/reactor.rs"]
+mod reactor;
 #[path = "mesh/machines.rs"]
 pub mod machines;
 #[path = "mesh/rigging.rs"]
@@ -158,6 +160,9 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                     torches.push(lamp_glow(world, wx, wy, wz));
                 }
                 // The fire of a generator shines out of its door.
+                if world.get_block(wx, wy, wz) == block::MELT {
+                    torches.push([wx as f32 + 0.5, wy as f32 + 1.0, wz as f32 + 0.5]);
+                }
                 if block::fuel(world.get_block(wx, wy, wz)).is_some_and(|n| n > 0) {
                     torches.push([wx as f32 + 0.75, wy as f32 + 0.35, wz as f32 + 0.97]);
                 }
@@ -480,7 +485,9 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
 fn shore(world: &World, x: i32, y: i32, z: i32) -> u8 {
     let mut land = [false; 9];
     for (i, land) in land.iter_mut().enumerate() {
-        *land = block::is_solid(world.get_block(x + i as i32 % 3 - 1, y, z + i as i32 / 3 - 1));
+        let id = world.get_block(x + i as i32 % 3 - 1, y, z + i as i32 / 3 - 1);
+        // A basin with smooth walls has no foam.
+        *land = block::is_solid(id) && !matches!(id, block::CONCRETE | block::BRICK | block::PUMP | block::CORE | block::CORE_ON | block::MELT) && !block::is_glass(id);
     }
     // Waves need room, a ditch lies still.
     if land[3] && land[5] || land[1] && land[7] {

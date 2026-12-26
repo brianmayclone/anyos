@@ -430,7 +430,11 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     if block::is_machine(id) && (hand == block::AIR || !block::is_collectible(hand) || block::is_carried(hand) || block::item(id) == block::WATER_WHEEL) && inspect(s, at, id) {
         return true;
     }
-    if id == block::LAB {
+    if let Some(text) = (hand == block::AIR || !block::is_collectible(hand) || block::is_carried(hand)).then(|| crate::ui::panel::note(&s.sim, at, id)).flatten() {
+        say(s, "", &text);
+        return true;
+    }
+    if matches!(id, block::LAB | block::DESK | block::PANEL) {
         crate::release_mouse(s);
         (s.backpack, s.lab) = (true, Some(at));
         return true;
@@ -478,6 +482,7 @@ fn tend(s: &mut GameState, at: Cell, id: block::Id, hand: block::Id) -> bool {
     let burns = crate::fire::fuel(id).is_some() || id == block::CHARGE;
     let special = hand == block::ACID && crate::lab::uses::dissolves(id) || hand == block::FERTILIZER && matches!(id, block::GRASS | block::DIRT);
     let farms = hand == block::FERTILIZER && (block::is_plant(id) || block::is_field(id)) || hand == block::WHEAT && block::is_field(id) || hand == block::PICKAXE && matches!(id, block::GRASS | block::DIRT);
+    let special = special || hand == block::FUEL_ROD && matches!(id, block::CORE | block::CORE_ON);
     let sense = special || farms || if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
     if !sense {
         return false;
@@ -500,6 +505,82 @@ fn tend(s: &mut GameState, at: Cell, id: block::Id, hand: block::Id) -> bool {
     true
 }
 
+/// A click on the page of the laboratory, desk or panel that is open.
+pub fn operate(s: &mut GameState, x: i32, y: i32) {
+    let Some(at) = s.lab else { return };
+    let (w, h) = (s.canvas_w, s.canvas_h);
+    let clicked = match s.sim.world.get_block(at[0], at[1], at[2]) {
+        block::DESK => match crate::ui::desk::click(w, h, x, y) {
+            Some(crate::ui::desk::Click::Look(topic)) => {
+                s.topic = topic;
+                true
+            }
+            Some(crate::ui::desk::Click::Finish) => return find_out(s, at),
+            None => false,
+        },
+        block::PANEL => match (crate::ui::panel::click(w, h, x, y), s.sim.reactors.of(at)) {
+            (Some(wish), Some(core)) => {
+                if let Session::Guest { client, .. } = &mut s.session {
+                    client.send(ToServer::Rods(at, (wish * 100.0 + 0.5) as u8));
+                } else {
+                    s.sim.reactors.rods(core, wish);
+                }
+                true
+            }
+            _ => false,
+        },
+        _ => {
+            if let Some(deed) = crate::ui::bench::click(w, h, x, y) {
+                work(s, deed);
+            }
+            false
+        }
+    };
+    if let Some(sound) = s.sound.as_mut().filter(|_| clicked) {
+        sound.near(crate::audio::sounds::CLICK, 0.7);
+    }
+}
+
+/// Finish the topic that is open on the desk.
+fn find_out(s: &mut GameState, at: Cell) {
+    let study = &crate::research::STUDIES[s.topic as usize % crate::research::STUDIES.len()];
+    let done = if let Session::Guest { client, .. } = &mut s.session {
+        let (research, inventory) = (&s.sim.science.research, &s.inventory);
+        let ready = !research.knows(study.topic) && research.missing(study, &|id| inventory.count(id)).next().is_none();
+        if ready {
+            client.send(ToServer::Study(at, s.topic));
+        }
+        ready
+    } else {
+        crate::research::study(&mut s.sim.science.research, s.topic, &mut s.inventory)
+    };
+    if done {
+        crate::game::sync_selected_block(&s.inventory, &mut s.player);
+        say(s, "", &tf("Found out: {}", &[&t(study.name)]));
+    }
+    if let Some(sound) = &mut s.sound {
+        sound.near(if done { crate::audio::sounds::PICK_UP } else { crate::audio::sounds::CLICK }, 1.0);
+    }
+}
+
+/// Tell what a reactor nearby is up to, once for every worse state.
+pub fn heed_alarm(s: &mut GameState) {
+    use crate::reactor::Alarm;
+    let pos = place(s);
+    let near = s.sim.reactors.units.iter().filter(|(c, _)| length(sub(crate::sim::middle(**c), pos)) < 80.0);
+    let worst = near.map(|(_, u)| u.core.alarm()).max_by_key(|a| *a as u8).unwrap_or(Alarm::Quiet);
+    if worst as u8 > s.alarm {
+        let text = match worst {
+            Alarm::Quiet => "",
+            Alarm::Hot => "The reactor gets too hot. More water, or push the rods in!",
+            Alarm::Breaking => "The fuel breaks. Get away or cool it at once!",
+            Alarm::Molten => "The core has molten. Keep away from it and shut it in with concrete.",
+        };
+        say(s, "", t(text));
+    }
+    s.alarm = worst as u8;
+}
+
 /// Do something with the flask of the open laboratory.
 pub fn work(s: &mut GameState, deed: crate::lab::Deed) {
     use crate::lab::Deed;
@@ -513,6 +594,7 @@ pub fn work(s: &mut GameState, deed: crate::lab::Deed) {
         if let Deed::Add(id) = deed {
             s.inventory.spend(id);
         }
+        s.sim.science.took(&given);
         for (id, count) in given {
             (0..count).for_each(|_| {
                 s.inventory.add_block(id);
@@ -1085,6 +1167,9 @@ pub fn look_at_goals(s: &mut GameState) {
         lamp,
         wheel: world.running.keys().any(|c| world.get_block(c[0], c[1], c[2]) == block::WATER_WHEEL && length(sub(crate::sim::middle(*c), pos)) < 8.0),
         rides: s.player.seat.is_some(),
+        known: s.sim.science.research.known,
+        town: world.village(x, z).is_some_and(|v| world.towns.get(&v.pos).is_some_and(|share| *share >= crate::circuit::ENOUGH)),
+        reactor: s.sim.reactors.units.values().any(|u| u.out.power > 200.0),
         steam: engine(s).is_some_and(|e| e.speed.abs() > 3.0),
     };
     let mut goals = s.goals;

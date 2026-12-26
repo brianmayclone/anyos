@@ -23,6 +23,11 @@ pub struct Facts<'a> {
     pub steam: bool,
     /// On a craft.
     pub rides: bool,
+    /// Topics found out.
+    pub known: u32,
+    /// A village has electric light, and a reactor gives power.
+    pub town: bool,
+    pub reactor: bool,
 }
 
 pub struct Goal {
@@ -31,7 +36,7 @@ pub struct Goal {
     reached: fn(&Facts) -> bool,
 }
 
-pub const GOALS: [Goal; 16] = [
+pub const GOALS: [Goal; 21] = [
     Goal { name: "The first tree", hint: "Hold the left button on a trunk and collect a log.", reached: |f| (f.count)(block::WOOD_LOG) > 0 },
     Goal { name: "Planks", hint: "Open the supplies with E and make planks from a log.", reached: |f| (f.count)(block::WOOD_PLANKS) > 0 },
     Goal { name: "A workbench", hint: "Make a workbench from planks and put it down with the right button.", reached: |f| f.bench },
@@ -48,12 +53,17 @@ pub const GOALS: [Goal; 16] = [
     Goal { name: "Full steam", hint: "Lay rails, put a steam engine on them, give it coal and drive it.", reached: |f| f.steam },
     Goal { name: "The old map", hint: "Friends in the villages and old chests have maps. Open yours with M and go to a cross.", reached: |f| f.places > 0 },
     Goal { name: "The force of the river", hint: "Hang a water wheel over a river, beside its bank. A cable or a mast at its axle takes the power.", reached: |f| f.wheel },
+    Goal { name: "First insight", hint: "Make a research desk and find out something about metals.", reached: |f| f.known > 0 },
+    Goal { name: "The glowing stone", hint: "Make a radiation counter. Deep below it clicks faster where something hides in the rock.", reached: |f| (f.count)(block::PITCH) > 0 },
+    Goal { name: "Light for the neighbours", hint: "Lead a line to a village and give it more power than your own lamps need.", reached: |f| f.town },
+    Goal { name: "The chain", hint: "Build a reactor: core, control panel, pumps in the water, turbines and a thick hull of concrete.", reached: |f| f.reactor },
+    Goal { name: "All that can be known", hint: "Finish every topic at the research desk.", reached: |f| f.known.count_ones() >= 16 },
 ];
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Goals {
     /// One bit each.
-    pub done: u16,
+    pub done: u32,
     pub favours: u16,
     pub places: u16,
 }

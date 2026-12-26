@@ -1,6 +1,12 @@
 //! Water wheels, belts and lifts, without a window.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/reactor.rs"]
+mod reactor;
+#[path = "../../apps/forger/src/research.rs"]
+mod research;
+#[path = "../../apps/forger/src/inventory.rs"]
+mod inventory;
 #[path = "../../apps/forger/src/diving.rs"]
 mod diving;
 #[path = "../../apps/forger/src/survival.rs"]

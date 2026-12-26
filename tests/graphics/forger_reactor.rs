@@ -1,6 +1,8 @@
 //! The rules of the reactor and of the research that leads to it.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/inventory.rs"]
+mod inventory;
 #[path = "../../apps/forger/src/block.rs"]
 mod block;
 #[path = "../../apps/forger/src/circuit.rs"]

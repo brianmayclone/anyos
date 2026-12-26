@@ -157,6 +157,10 @@ pub const PLOP: &[Layer] = &[t(Sine, 240.0, 620.0, 0.09, 0.5), n(600.0, 5000.0, 
 pub const BUBBLES: &[Layer] = &[t(Sine, 210.0, 520.0, 0.08, 0.35), t(Sine, 260.0, 640.0, 0.07, 0.3).after(0.11), t(Sine, 190.0, 480.0, 0.09, 0.35).after(0.2), t(Sine, 300.0, 760.0, 0.06, 0.25).after(0.33), t(Sine, 230.0, 600.0, 0.08, 0.28).after(0.42), n(250.0, 1200.0, 0.6, 0.12).swell(0.1)];
 pub const BITE: &[Layer] = &[t(Sine, 520.0, 210.0, 0.1, 0.6), n(500.0, 3600.0, 0.2, 0.7).swell(0.03), t(Sine, 480.0, 190.0, 0.1, 0.6).after(0.24), n(500.0, 3600.0, 0.2, 0.6).after(0.24).swell(0.03)];
 pub const CAST: &[Layer] = &[n(700.0, 3200.0, 0.28, 0.7).swell(0.14), n(2500.0, 8000.0, 0.5, 0.22).after(0.2).swell(0.05)];
+/// One particle in a radiation counter, a turbine, and the horn of a plant.
+pub const TICK: &[Layer] = &[n(2600.0, 11000.0, 0.004, 1.5), t(Triangle, 2100.0, 1500.0, 0.006, 0.4)];
+pub const WHIRR: &[Layer] = &[t(Sine, 420.0, 428.0, 0.5, 0.16).swell(0.2), t(Sine, 843.0, 850.0, 0.5, 0.06).swell(0.2), n(900.0, 3000.0, 0.5, 0.14).swell(0.2)];
+pub const HORN: &[Layer] = &[t(Triangle, 390.0, 390.0, 0.4, 0.5).swell(0.03).trembling(21.0, 0.3), t(Triangle, 310.0, 310.0, 0.4, 0.5).after(0.42).swell(0.03).trembling(21.0, 0.3)];
 pub const RATCHET: &[Layer] = &[n(2200.0, 8000.0, 0.012, 0.6), t(Triangle, 1300.0, 900.0, 0.014, 0.2)];
 pub const SNAP: &[Layer] = &[n(1500.0, 9000.0, 0.03, 1.4), t(Triangle, 900.0, 180.0, 0.12, 0.5)];
 

@@ -151,6 +151,34 @@ pub fn is_machine(id: Id) -> bool {
 pub const SAIL: Id = 256;
 const SAILS_END: Id = SAIL + 4;
 
+/// Here people find things out, see `research.rs`.
+pub const DESK: Id = SAILS_END;
+/// Glows deep in the rock, see `sim/science.rs`.
+pub const PITCH: Id = DESK + 1;
+/// Parts of a nuclear plant, see `sim/plant.rs`: the core at rest, at work,
+/// and what is left of it after the worst.
+pub const CORE: Id = DESK + 2;
+pub const CORE_ON: Id = DESK + 3;
+pub const MELT: Id = DESK + 4;
+pub const PUMP: Id = DESK + 5;
+pub const TURBINE: Id = DESK + 6;
+pub const PANEL: Id = DESK + 7;
+/// Lets the rods fall by itself.
+pub const GUARD: Id = DESK + 8;
+/// Hands power to a village, without and with enough of it.
+pub const STATION: Id = DESK + 9;
+pub const STATION_ON: Id = DESK + 10;
+/// Clicks where something radiates. Only carried, like the rods of fuel.
+pub const COUNTER: Id = DESK + 11;
+pub const FUEL_ROD: Id = DESK + 12;
+const TECH: core::ops::RangeInclusive<Id> = DESK..=FUEL_ROD;
+const TECH_NAMES: [&str; 13] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod"];
+
+/// Core of a reactor in any state.
+pub fn is_core(id: Id) -> bool {
+    matches!(id, CORE | CORE_ON | MELT)
+}
+
 /// Materials to own. Cells know more blocks, the states of parts below.
 pub const BLOCK_COUNT: usize = 63;
 /// More things that are only carried. They have numbers beyond the states.
@@ -182,7 +210,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = SAIL as usize + 1;
+pub const KINDS: usize = FUEL_ROD as usize + 1;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -255,6 +283,9 @@ pub fn burning(logs: u8) -> Id {
 pub fn name(id: Id) -> &'static str {
     const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear", "Wheat", "Bread", "Cement"];
     let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
+    if TECH.contains(&id) {
+        return TECH_NAMES[(id - DESK) as usize];
+    }
     let later = || LATER_NAMES.get(id.checked_sub(CONCRETE_WET)? as usize);
     match item(id) {
         CHEST => return "Old chest",
@@ -343,7 +374,7 @@ pub fn nibbled(id: Id) -> Id {
 
 /// Things to carry that never stand in the world.
 pub fn is_carried(id: Id) -> bool {
-    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | GOODS..GOODS_END)
+    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | COUNTER | FUEL_ROD | GOODS..GOODS_END)
 }
 
 /// What keeps animals from going on, though it is only one block high.
@@ -358,12 +389,12 @@ pub fn is_barrier(id: Id) -> bool {
 /// Whether something is left of a cell that is broken. Things of several
 /// cells count once.
 pub fn yields(id: Id) -> bool {
-    !matches!(id, CHEST..CHESTS_END | SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
+    !matches!(id, CHEST..CHESTS_END | MELT | SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
 }
 
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: Id) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL)
+    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON)
 }
 
 /// Not a full cube.
@@ -421,6 +452,8 @@ pub fn item(id: Id) -> Id {
         SWITCH_ON | SWITCH_LIVE => SWITCH,
         LAMP_ON => LAMP,
         CHARGE_LIT => CHARGE,
+        CORE_ON => CORE,
+        STATION_ON => STATION,
         POLE_ON | SHAFT | SHAFT_ON => POLE,
         FIELD | WET_FIELD => DIRT,
         YOUNG_OAK => SAPLING,
@@ -444,7 +477,7 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END)
+        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON)
 }
 
 /// Small things on the ground that nobody bumps into.
@@ -458,7 +491,7 @@ pub fn is_leaves(id: Id) -> bool {
 
 /// Parts of a circuit.
 pub fn is_electric(id: Id) -> bool {
-    matches!(item(id), CHARGE..=GATE_NOT | GENERATOR | POLE | WATER_WHEEL | LIFT | BELT)
+    matches!(item(id), CHARGE..=GATE_NOT | GENERATOR | POLE | WATER_WHEEL | LIFT | BELT | CORE | MELT | PUMP | TURBINE | STATION)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -559,7 +592,7 @@ pub fn is_transparent(id: Id) -> bool {
 }
 
 pub fn is_light_source(id: Id) -> bool {
-    matches!(id, TORCH | LAMP_ON | CAMPS..ASHES)
+    matches!(id, TORCH | LAMP_ON | MELT | CAMPS..ASHES)
 }
 
 pub fn translucency(id: Id) -> f32 {
@@ -572,12 +605,12 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: Id) -> bool {
     // A closed chest is opened first.
-    known(id) && !matches!(id, AIR | WATER | BEDROCK | CHEST..CHESTS_OPEN)
+    known(id) && !matches!(id, AIR | WATER | BEDROCK | MELT | CHEST..CHESTS_OPEN)
 }
 
 pub fn material_kind(id: Id) -> MaterialKind {
@@ -590,8 +623,8 @@ pub fn material_kind(id: Id) -> MaterialKind {
         WATER => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL => MaterialKind::Wood,
-        LOCO | COACH | HOPPER | GENERATOR | LIFT | BELT | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK => MaterialKind::Wood,
+        LOCO | COACH | HOPPER | GENERATOR | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS | RED_GLASS..=AMBER_GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
         _ => MaterialKind::Stone,
@@ -651,7 +684,10 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         LOCO => (0.12, 0.27, 0.20),
         COACH => (0.46, 0.13, 0.12),
         HOPPER | GENERATOR | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),
-        LADDER | DOOR | TABLE | CHAIR | SHELF | WATER_WHEEL => (0.72, 0.56, 0.35),
+        CORE | PUMP..=STATION | COUNTER | FUEL_ROD => (0.46, 0.50, 0.54),
+        PITCH => (0.34, 0.52, 0.36),
+        MELT => (0.90, 0.36, 0.10),
+        DESK | LADDER | DOOR | TABLE | CHAIR | SHELF | WATER_WHEEL => (0.72, 0.56, 0.35),
         BED => (0.72, 0.24, 0.22),
         POLE | FENCE | PADDOCK => (0.40, 0.28, 0.15),
         HAY | ROPE => (0.80, 0.66, 0.32),

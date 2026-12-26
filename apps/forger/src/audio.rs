@@ -11,6 +11,7 @@ use libsynth::{Layer, Mixer, Place};
 use crate::block;
 use crate::life::Species;
 use crate::math::*;
+use crate::reactor::Alarm;
 use crate::player::{floor, EYE_HEIGHT};
 use crate::state::{AppMode, GameState};
 
@@ -48,6 +49,8 @@ pub struct Sound {
     fire: f32,
     /// Part of the sky that is covered above the player.
     inside: f32,
+    /// What a radiation counter would show here.
+    pub rays: f32,
     then: u32,
     playing: bool,
 }
@@ -93,6 +96,7 @@ impl Sound {
             water: 0.0,
             fire: 0.0,
             inside: 0.0,
+            rays: 0.0,
             then: now,
             playing: false,
         }
@@ -212,6 +216,7 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
                 a.at(sounds::CREAK, pos, loud, 6.0);
             }
         }
+        plant(a, s, dt);
         let near = s.renderer.fires.iter().map(|f| (length(sub(*f, a.pos)), *f)).min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, pos)) = near.filter(|n| n.0 < 24.0) {
             if a.random.unit() < dt * 5.0 {
@@ -231,6 +236,23 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
         look_around(a, s);
     }
     surroundings(a, s, if still { 0.4 } else { 1.0 });
+}
+
+/// Turbines, the counter in the bag, and the horn of a reactor in danger.
+fn plant(a: &mut Sound, s: &GameState, dt: f32) {
+    let turning = s.sim.world.power.iter().filter(|p| *p.1 > 5.0).map(|(c, _)| crate::sim::middle(*c));
+    if let Some(pos) = turning.min_by(|p, q| length(sub(*p, a.pos)).total_cmp(&length(sub(*q, a.pos)))) {
+        if a.random.unit() < dt * 6.0 {
+            a.at(sounds::WHIRR, pos, 0.35, 7.0);
+        }
+    }
+    let harm = s.sim.reactors.units.iter().filter(|(_, u)| matches!(u.core.alarm(), Alarm::Hot | Alarm::Breaking)).map(|(c, _)| crate::sim::middle(*c)).next();
+    if let Some(pos) = harm.filter(|_| a.random.unit() < dt * 1.2) {
+        a.at(sounds::HORN, pos, 0.9, 25.0);
+    }
+    if s.inventory.count(block::COUNTER) > 0 && a.random.unit() < dt * (0.4 + a.rays * 38.0) {
+        a.near(sounds::TICK, 0.55);
+    }
 }
 
 fn at_block(s: &GameState, p: V3) -> block::Id {
@@ -494,6 +516,8 @@ fn look_around(a: &mut Sound, s: &GameState) {
         let way = sub(*f, a.pos);
         fire = fire.max(1.6 / (1.0 + dot(way, way) * 0.05));
     }
+    // Hidden stone moves the needle a little, a core a lot.
+    a.rays = (s.sim.reactors.rays(a.pos) + crate::sim::science::sense(world, a.pos) * 0.3).min(1.0);
     (a.water, a.fire, a.inside) = (water, fire, covered as f32 / seen as f32);
 }
 

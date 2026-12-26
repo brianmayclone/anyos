@@ -3,6 +3,7 @@
 //! machines leads through the whole game and not through waiting.
 
 use crate::block::{self, Id};
+use crate::inventory::Inventory;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -34,7 +35,7 @@ pub enum Deed {
     Substances = 0,
     /// Kilometres driven under steam.
     SteamWay = 1,
-    /// Hours a line was under power.
+    /// Hours of the world in which a lamp burnt by electricity.
     PowerHours = 2,
     /// Blocks below the surface.
     Depth = 3,
@@ -42,7 +43,7 @@ pub enum Deed {
     Villages = 4,
     /// Minutes a reactor ran without an alarm.
     QuietMinutes = 5,
-    /// Megawatt hours that went into nets of villages.
+    /// Megawatt hours of the world that went to villages.
     Supplied = 6,
 }
 pub const DEEDS: usize = 7;
@@ -57,28 +58,31 @@ pub struct Study {
     pub deeds: &'static [(Deed, u32)],
 }
 
-const fn study(topic: Topic, name: &'static str, hint: &'static str, after: &'static [Topic], samples: &'static [(Id, u16)], deeds: &'static [(Deed, u32)]) -> Study {
+const fn about(topic: Topic, name: &'static str, hint: &'static str, after: &'static [Topic], samples: &'static [(Id, u16)], deeds: &'static [(Deed, u32)]) -> Study {
     Study { topic, name, hint, after, samples, deeds }
 }
 
 pub const STUDIES: [Study; 16] = [
-    study(Metals, "Metals", "Compare ores and what the flame makes of them.", &[], &[(block::IRON_ORE, 12), (block::IRON, 6), (block::COAL_ORE, 12)], &[]),
-    study(Steam, "Steam", "Learn from an engine at work.", &[Metals], &[(block::IRON, 12), (block::COAL_ORE, 24)], &[(Deed::SteamWay, 3)]),
-    study(Currents, "Currents", "Keep a line under power and watch it.", &[Metals], &[(block::CABLE, 40), (block::BATTERY, 4), (block::LAMP, 8)], &[(Deed::PowerHours, 2)]),
-    study(Acids, "Substances", "Make many different substances in the flask.", &[Metals], &[(block::ACID, 8), (block::LYE, 8), (block::SALT, 8)], &[(Deed::Substances, 10)]),
-    study(Concrete, "Strong walls", "Mix better and better concrete.", &[Acids], &[(block::CEMENT, 40), (block::IRON, 20), (block::SAND, 60)], &[]),
-    study(Turbines, "Turbines", "Turn steam into electricity.", &[Steam, Currents], &[(block::IRON, 40), (block::GEAR, 12)], &[(Deed::SteamWay, 12)]),
-    study(Grid, "Long lines", "Bring power to people far away.", &[Currents], &[(block::CABLE, 160), (block::IRON, 30)], &[(Deed::PowerHours, 8), (Deed::Villages, 5)]),
-    study(Rays, "The glowing stone", "Something shines deep below the mountains.", &[Acids], &[(block::GLASS, 24), (block::SULFUR, 16)], &[(Deed::Depth, 55)]),
-    study(Fuel, "Fuel rods", "Clean the glowing stone in many steps.", &[Rays, Acids], &[(block::ACID, 48), (block::IRON, 40)], &[(Deed::Substances, 16)]),
-    study(Fission, "The chain", "How one splitting starts the next, and how to stop it.", &[Fuel, Turbines, Concrete], &[(block::BATTERY, 12), (block::GOLD, 12), (block::CEMENT, 120)], &[]),
-    study(Safety, "Falling rods", "Rods that fall by themselves when it gets too hot.", &[Fission], &[(block::GATE_AND, 8), (block::GEAR, 24), (block::GOLD, 16)], &[(Deed::QuietMinutes, 20)]),
-    study(Magnets, "Strong magnets", "Coils that hold what no wall can hold.", &[Grid, Metals], &[(block::CABLE, 400), (block::GOLD, 30), (block::IRON, 120)], &[(Deed::PowerHours, 24)]),
-    study(Cold, "Great cold", "Coils without resistance need it very cold.", &[Magnets, Acids], &[(block::GLASS, 80), (block::GOLD, 40), (block::BATTERY, 24)], &[(Deed::Substances, 20)]),
-    study(Plasma, "Plasma", "Matter so hot that it touches nothing any more.", &[Cold, Safety], &[(block::GOLD, 80), (block::DIAMOND_ORE, 24)], &[(Deed::QuietMinutes, 90)]),
-    study(HeavyWater, "Heavy water", "A few drops of every river are heavier than the others.", &[Rays, Grid], &[(block::GLASS, 60), (block::ACID, 60)], &[(Deed::Supplied, 20)]),
-    study(Fusion, "A sun in a ring", "Everything together: the Tokamak.", &[Plasma, HeavyWater], &[(block::GOLD, 120), (block::DIAMOND_ORE, 60), (block::CEMENT, 600)], &[(Deed::Supplied, 100), (Deed::Villages, 12)]),
+    about(Metals, "Metals", "Compare ores and what the flame makes of them.", &[], &[(block::IRON_ORE, 12), (block::IRON, 6), (block::COAL_ORE, 12)], &[]),
+    about(Steam, "Steam", "Learn from an engine at work.", &[Metals], &[(block::IRON, 12), (block::COAL_ORE, 24)], &[(Deed::SteamWay, 3)]),
+    about(Currents, "Currents", "Keep a line under power and watch it.", &[Metals], &[(block::CABLE, 40), (block::BATTERY, 4), (block::LAMP, 8)], &[(Deed::PowerHours, 2)]),
+    about(Acids, "Substances", "Make many different substances in the flask.", &[Metals], &[(block::ACID, 8), (block::LYE, 8), (block::SALT, 8)], &[(Deed::Substances, 7)]),
+    about(Concrete, "Strong walls", "Mix better and better concrete.", &[Acids], &[(block::CEMENT, 40), (block::IRON, 20), (block::SAND, 60)], &[]),
+    about(Turbines, "Turbines", "Turn steam into electricity.", &[Steam, Currents], &[(block::IRON, 40), (block::WHEEL, 12)], &[(Deed::SteamWay, 12)]),
+    about(Grid, "Long lines", "Bring power to people far away.", &[Currents], &[(block::CABLE, 160), (block::IRON, 30)], &[(Deed::PowerHours, 8), (Deed::Villages, 5)]),
+    about(Rays, "The glowing stone", "Something shines deep below the mountains.", &[Acids], &[(block::PITCH, 6), (block::GLASS, 24)], &[(Deed::Depth, 45)]),
+    about(Fuel, "Fuel rods", "Clean the glowing stone in many steps.", &[Rays, Acids], &[(block::PITCH, 24), (block::ACID, 48), (block::IRON, 40)], &[(Deed::Substances, 10)]),
+    about(Fission, "The chain", "How one splitting starts the next, and how to stop it.", &[Fuel, Turbines, Concrete], &[(block::BATTERY, 12), (block::GOLD, 12), (block::CEMENT, 120)], &[]),
+    about(Safety, "Falling rods", "Rods that fall by themselves when it gets too hot.", &[Fission], &[(block::GATE_AND, 8), (block::WHEEL, 24), (block::GOLD, 16)], &[(Deed::QuietMinutes, 10)]),
+    about(Magnets, "Strong magnets", "Coils that hold what no wall can hold.", &[Grid, Metals], &[(block::CABLE, 400), (block::GOLD, 30), (block::IRON, 120)], &[(Deed::PowerHours, 24)]),
+    about(Cold, "Great cold", "Coils without resistance need it very cold.", &[Magnets, Acids], &[(block::GLASS, 80), (block::GOLD, 40), (block::BATTERY, 24)], &[(Deed::Substances, 13)]),
+    about(Plasma, "Plasma", "Matter so hot that it touches nothing any more.", &[Cold, Safety], &[(block::GOLD, 80), (block::DIAMOND_ORE, 24)], &[(Deed::QuietMinutes, 40)]),
+    about(HeavyWater, "Heavy water", "A few drops of every river are heavier than the others.", &[Rays, Grid], &[(block::GLASS, 60), (block::ACID, 60)], &[(Deed::Supplied, 10)]),
+    about(Fusion, "A sun in a ring", "Everything together: the Tokamak.", &[Plasma, HeavyWater], &[(block::GOLD, 120), (block::DIAMOND_ORE, 60), (block::CEMENT, 600)], &[(Deed::Supplied, 40), (Deed::Villages, 12)]),
 ];
+
+/// Every topic is known.
+pub const ALL: u32 = (1 << STUDIES.len()) - 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Research {
@@ -134,4 +138,15 @@ impl Research {
         let best = &mut self.deeds[deed as usize];
         *best = (*best).max(now);
     }
+}
+
+/// Finish a topic with samples from these supplies. False if something is
+/// missing.
+pub fn study(research: &mut Research, topic: u8, inventory: &mut Inventory) -> bool {
+    let Some(study) = STUDIES.get(topic as usize) else { return false };
+    let Some(samples) = research.finish(study.topic, &|id| inventory.count(id)) else { return false };
+    for &(id, n) in samples {
+        inventory.hand_out(id, n);
+    }
+    true
 }

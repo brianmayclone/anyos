@@ -19,6 +19,8 @@ mod fire;
 mod game;
 mod hearth;
 mod goals;
+mod reactor;
+mod research;
 mod keys;
 mod lessons;
 mod icons;
@@ -309,6 +311,8 @@ fn main() {
             home: None,
             page: 0,
             lab: None,
+            topic: 0,
+            alarm: 0,
             outside: false,
             chase: Default::default(),
             fps_last_ms: anyos_std::sys::uptime_ms(),
@@ -336,6 +340,11 @@ fn main() {
         let number = |name: &str| {
             opts.split_whitespace().find_map(|arg| arg.strip_prefix(name)?.parse::<u32>().ok())
         };
+        // --open=ID: go on with a saved world.
+        if let Some(id) = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--open=")) {
+            menu::open_world(s, id);
+            anyos_std::println!("forger: opened {} in {}: known={} deeds={:?} supplies={} cores={}", id, save::data_root(), s.sim.science.research.known, s.sim.science.research.deeds, s.inventory.counts_snapshot().iter().map(|n| *n as u32).sum::<u32>(), s.sim.reactors.units.len());
+        }
         if opts.split_whitespace().any(|arg| arg == "--showcase") {
             state::load_runtime_world(s, save::fresh_world(number("--seed=").unwrap_or(164), number("--land=").unwrap_or(0) as u8, opts.split_whitespace().any(|arg| arg == "--tasks")));
             s.app_mode = AppMode::InGame;
@@ -379,6 +388,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--cart") {
                 s.demo = Some(demo::ride::cart(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--grid") {
+                s.demo = Some(demo::grid(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--home") {
                 s.demo = Some(demo::home::home(s));
             }
@@ -396,6 +408,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--lab") {
                 s.demo = Some(demo::chemistry::lab(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--plant") {
+                s.demo = Some(demo::plant::plant(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--rolling") {
                 s.demo = Some(demo::rolling::rolling(s));
@@ -676,13 +691,11 @@ fn main() {
         if s.backpack {
             if button == 1 {
                 if s.lab.is_some() {
-                    if let Some(deed) = ui::bench::click(s.canvas_w, s.canvas_h, x, y) {
-                        session::work(s, deed);
-                    }
+                    session::operate(s, x, y);
                     return;
                 }
-                let bench = session::bench(s);
-                if let Some(recipe) = ui::inventory_click(&mut s.inventory, &mut s.page, bench, s.canvas_w, s.canvas_h, x, y) {
+                let (bench, known) = (session::bench(s), s.sim.science.research.known);
+                if let Some(recipe) = ui::inventory_click(&mut s.inventory, &mut s.page, bench, known, s.canvas_w, s.canvas_h, x, y) {
                     if let Some(client) = s.session.guest() {
                         client.send(net::protocol::ToServer::Craft(recipe as u8));
                     }

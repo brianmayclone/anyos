@@ -329,6 +329,18 @@ An endless land with villages, weather and seasons, drawn through libgl
   acidity by its colour. Products make fertilizer (a tree shoots up), soap, glass, and
   cheaper batteries, gates and rails. Acid eats stone and ore outside but leaves gold.
   The rules are simplified for play and are no instructions for a real bench.
+- Research: a desk with sixteen topics. Each asks for samples and for things somebody
+  has done, such as driving under steam, going deep or visiting villages. The last
+  topics have no machine to build yet.
+- Power with limits: every source gives and every part needs some kilowatts. A line
+  whose parts need more than it gets goes dark. A battery gives 4, a water wheel 14 and
+  a generator 60 kW. A village connection takes what is left over, and with enough of
+  it the lanterns of the village become electric lights.
+- Nuclear plant: glowing stone lies deep in the rock, where a radiation counter finds
+  it. Core, control panel, pumps in water, turbines and falling rods stand within five
+  blocks of each other, inside a hull of concrete. Four pumps cool a core, it stays hot
+  after a stop, and without water it melts, tears its hull open and radiates for good.
+  Rules of a game, no model of a real plant.
 - Building materials from the laboratory: burnt lime and clay give cement, which with
   sand and gravel makes concrete. It is poured wet, needs boards beneath it, and
   hardens in under a minute, slower in the cold. Hard concrete spans further than

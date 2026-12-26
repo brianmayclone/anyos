@@ -468,3 +468,19 @@ that nothing was forgotten.
 
 `--showcase --portraits` holds the helper and a night walker in front of the
 player, from three sides, carrying, walking and standing.
+
+## Research, power and the reactor
+
+`forger_reactor.rs` checks the rules of a core and of the topics alone,
+`forger_plant.rs` a whole plant in the world: it starts with a generator and
+then feeds its own pumps; with a cut line it melts, and with falling rods it
+does not; a line that has to give too much goes dark; a village gets electric
+lanterns and loses them; glowing stone shows itself beside a mine; every deed a
+topic asks for can be done. `forger_net.rs` lets a guest study and steer.
+
+`--showcase --plant` runs a plant from its start to the meltdown, with the
+pages of panel and desk. Measured in anyOS over VirGL on an RTX card at
+800x600: 58 to 62 pictures a second, 46 while the page of the desk opened. With
+`--reload-at=34` the running core and the research were the same after saving
+and loading. `--showcase --grid --land=3 --seed=42 --hour=22` shows a village
+with electric lanterns. `--open=ID` goes on with a saved world.

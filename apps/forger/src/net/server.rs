@@ -65,6 +65,8 @@ pub struct Guest {
     /// Body and seat of a craft, as the guest knows it.
     ride: Option<(u32, V3)>,
     supplies: Option<[u16; block::KINDS]>,
+    /// The research as the guest knows it.
+    research: Option<crate::research::Research>,
 }
 
 /// What the host reads about guests.
@@ -150,6 +152,7 @@ impl Server {
             bodies: Vec::new(),
             ride: None,
             supplies: None,
+            research: None,
         });
         true
     }
@@ -409,11 +412,23 @@ impl Server {
                     if let Deed::Add(id) = deed {
                         guest.inventory.spend(id);
                     }
+                    sim.science.took(&given);
                     for (id, count) in given {
                         (0..count).for_each(|_| {
                             guest.inventory.add_block(id);
                         });
                     }
+                }
+            }
+            ToServer::Study(c, topic) => {
+                if near(c) && sim.world.get_block(c[0], c[1], c[2]) == block::DESK {
+                    crate::research::study(&mut sim.science.research, topic, &mut guest.inventory);
+                    guest.supplies = None;
+                }
+            }
+            ToServer::Rods(c, wish) => {
+                if let Some(core) = (near(c) && sim.world.get_block(c[0], c[1], c[2]) == block::PANEL).then(|| sim.reactors.of(c)).flatten() {
+                    sim.reactors.rods(core, wish as f32 / 100.0);
                 }
             }
             ToServer::Draw => {
@@ -456,7 +471,7 @@ impl Server {
             }
             ToServer::Craft(n) => {
                 let bench = crate::inventory::bench_near(&sim.world, guest.pos);
-                guest.inventory.craft(n as usize, bench);
+                guest.inventory.craft(n as usize, bench, sim.science.research.known);
                 guest.supplies = None;
             }
             ToServer::Chat(text) => {
@@ -698,6 +713,11 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
     let vessels = sim.labs.vessels.iter().filter(|(c, _)| by(c)).take(64).map(|(c, v)| (*c, v.clone())).collect();
     let acid = sim.uses.acid.iter().map(|a| a.0).filter(|c| by(c)).take(64).collect();
     out.extend(ToGuest::Labs { vessels, acid }.encode());
+    if guest.research != Some(sim.science.research) {
+        guest.research = Some(sim.science.research);
+        out.extend(ToGuest::Research(sim.science.research).encode());
+    }
+    out.extend(ToGuest::Plants(sim.reactors.units.iter().filter(|(c, _)| by(c)).take(16).map(|(c, u)| (*c, u.clone())).collect()).encode());
     let flames = ToGuest::Flames {
         fire: sim.fire.flames.iter().filter(|(c, _)| by(c)).map(|(c, f)| (*c, (f.size() * 255.0) as u8)).collect(),
         spits: sim.hearths.spits.iter().filter(|(c, _)| by(c)).take(64).map(|(c, (id, done))| (*c, *id, (done.min(1.0) * 255.0) as u8)).collect(),

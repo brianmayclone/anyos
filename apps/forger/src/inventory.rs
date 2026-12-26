@@ -1,7 +1,8 @@
 use crate::block;
+use crate::research::Topic;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [block::Id; 90] = [
+pub const MATERIALS: [block::Id; 100] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -92,6 +93,16 @@ pub const MATERIALS: [block::Id; 90] = [
     block::BELT,
     block::LIFT,
     block::SAIL,
+    block::DESK,
+    block::COUNTER,
+    block::PITCH,
+    block::FUEL_ROD,
+    block::CORE,
+    block::PANEL,
+    block::PUMP,
+    block::TURBINE,
+    block::GUARD,
+    block::STATION,
 ];
 
 pub struct Recipe {
@@ -100,17 +111,30 @@ pub struct Recipe {
     pub yield_count: u16,
     /// Only beside a workbench.
     pub bench: bool,
+    /// What must have been found out for it.
+    pub topic: Option<Topic>,
+}
+
+impl Recipe {
+    /// Whether somebody who knows these topics can make it at all.
+    pub fn is_known(&self, known: u32) -> bool {
+        self.topic.is_none_or(|t| known >> t as u32 & 1 == 1)
+    }
 }
 
 const fn by_hand(needs: &'static [(block::Id, u16)], product: block::Id, yield_count: u16) -> Recipe {
-    Recipe { needs, product, yield_count, bench: false }
+    Recipe { needs, product, yield_count, bench: false, topic: None }
 }
 
 const fn at_bench(needs: &'static [(block::Id, u16)], product: block::Id, yield_count: u16) -> Recipe {
-    Recipe { needs, product, yield_count, bench: true }
+    Recipe { needs, product, yield_count, bench: true, topic: None }
 }
 
-pub const RECIPES: [Recipe; 57] = [
+const fn after(topic: Topic, needs: &'static [(block::Id, u16)], product: block::Id, yield_count: u16) -> Recipe {
+    Recipe { needs, product, yield_count, bench: true, topic: Some(topic) }
+}
+
+pub const RECIPES: [Recipe; 66] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -169,11 +193,20 @@ pub const RECIPES: [Recipe; 57] = [
     at_bench(&[(block::WOOD_PLANKS, 2), (block::HIDE, 1), (block::SALT, 1)], block::BED, 1),
     by_hand(&[(block::CEMENT, 1), (block::SAND, 2), (block::GRAVEL, 1)], block::CONCRETE_WET, 4),
     at_bench(&[(block::WOOL, 2), (block::ROPE, 1)], block::SAIL, 3),
+    at_bench(&[(block::WOOD_PLANKS, 6), (block::GLASS, 1), (block::IRON_ORE, 1)], block::DESK, 1),
+    after(Topic::Acids, &[(block::GLASS, 2), (block::GOLD, 1), (block::BATTERY, 1)], block::COUNTER, 1),
+    after(Topic::Grid, &[(block::IRON, 10), (block::CABLE, 20), (block::GOLD, 2)], block::STATION, 1),
+    after(Topic::Turbines, &[(block::IRON, 8), (block::WHEEL, 2), (block::CABLE, 4)], block::PUMP, 1),
+    after(Topic::Turbines, &[(block::IRON, 16), (block::WHEEL, 4), (block::CABLE, 12)], block::TURBINE, 1),
+    after(Topic::Fuel, &[(block::PITCH, 4), (block::ACID, 2), (block::IRON, 1)], block::FUEL_ROD, 1),
+    after(Topic::Fission, &[(block::IRON, 40), (block::GOLD, 8), (block::CEMENT, 24), (block::BATTERY, 4)], block::CORE, 1),
+    after(Topic::Fission, &[(block::IRON, 4), (block::GOLD, 2), (block::GLASS, 2), (block::LAMP, 2)], block::PANEL, 1),
+    after(Topic::Safety, &[(block::IRON, 12), (block::GOLD, 4), (block::GATE_AND, 2)], block::GUARD, 1),
 ];
 
 /// Recipes of one page: things of a house, or technology.
 pub fn on_page(technology: bool) -> impl Iterator<Item = usize> {
-    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::POLE | block::LAB | block::GEAR | block::WATER_WHEEL | block::BELT | block::LIFT | block::SAIL);
+    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::POLE | block::LAB | block::GEAR | block::WATER_WHEEL | block::BELT | block::LIFT | block::SAIL | block::DESK..=block::FUEL_ROD);
     (0..RECIPES.len()).filter(move |&i| of(RECIPES[i].product) == technology)
 }
 
@@ -243,15 +276,17 @@ impl Inventory {
     }
 
     /// Whether everything for it is there.
-    pub fn can_craft(&self, recipe: &Recipe, bench: bool) -> bool {
+    pub fn can_craft(&self, recipe: &Recipe, bench: bool, known: u32) -> bool {
         (bench || !recipe.bench)
+            && recipe.is_known(known)
             && recipe.needs.iter().all(|&(id, count)| self.count(id) >= count)
             && self.count(recipe.product).checked_add(recipe.yield_count).is_some()
     }
 
-    /// `bench` tells whether a workbench is near.
-    pub fn craft(&mut self, index: usize, bench: bool) -> bool {
-        let Some(recipe) = RECIPES.get(index).filter(|r| self.can_craft(r, bench)) else {
+    /// `bench` tells whether a workbench is near, `known` what has been
+    /// found out.
+    pub fn craft(&mut self, index: usize, bench: bool, known: u32) -> bool {
+        let Some(recipe) = RECIPES.get(index).filter(|r| self.can_craft(r, bench, known)) else {
             return false;
         };
         for &(id, count) in recipe.needs {

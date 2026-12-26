@@ -92,8 +92,13 @@ pub struct GameState {
     pub home: Option<[i32; 3]>,
     /// Page of the backpack: supplies, crafting or technology.
     pub page: u8,
-    /// The laboratory somebody works at, instead of the backpack.
+    /// The laboratory, desk or panel somebody works at, instead of the
+    /// backpack.
     pub lab: Option<[i32; 3]>,
+    /// The topic that is open on the desk.
+    pub topic: u8,
+    /// The worst alarm of a reactor nearby.
+    pub alarm: u8,
     /// The own vehicle is seen from outside.
     pub outside: bool,
     pub chase: crate::chase::Chase,
@@ -181,6 +186,12 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     s.sim.charts = [(crate::net::server::HOST, snapshot.charts)].into_iter().collect();
     s.sim.life.lore = snapshot.lore;
     s.sim.labs.vessels = snapshot.labs;
+    s.sim.science = snapshot.science;
+    s.sim.reactors.units = snapshot.cores.into_iter().map(|(at, core)| (at, crate::sim::plant::Unit::new(core))).collect();
+    if !snapshot.player.vitals.survival {
+        // Whoever only builds has nothing to find out first.
+        s.sim.science.research.known = crate::research::ALL;
+    }
     s.sim.plants.trees.shoots = snapshot.shoots;
     s.goals = snapshot.goals;
     show_land(s);
@@ -297,6 +308,8 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         lifts: s.sim.machines.lifts.heights().into_iter().collect(),
         charts: s.sim.charts.get(&crate::net::server::HOST).cloned().unwrap_or_default(),
         labs: s.sim.labs.vessels.clone(),
+        science: s.sim.science.clone(),
+        cores: s.sim.reactors.units.iter().map(|(at, u)| (*at, u.core)).collect(),
         shoots: s.sim.plants.trees.shoots.clone(),
         animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_down()).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),
         helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),

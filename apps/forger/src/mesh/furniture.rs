@@ -53,7 +53,7 @@ impl<'a> Piece<'a> {
     }
 
     /// A box. Its material goes on from box to box, like boards of one tree.
-    fn shape(&mut self, low: V3, high: V3, tile: block::Id, polish: f32, light: f32) {
+    pub(super) fn shape(&mut self, low: V3, high: V3, tile: block::Id, polish: f32, light: f32) {
         self.sides(0..3, low, high, tile, polish, light);
     }
 
@@ -108,6 +108,9 @@ pub fn swinging(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, pa
 }
 
 fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, open: f32) {
+    if super::reactor::draw(&mut Piece::new(out, cell, 0), id) {
+        return;
+    }
     let set = block::set(id);
     let turn = set.map_or(0, |s| s.direction);
     let mut p = Piece { out, cell, turn, open, hinge: if block::item(id) == PADDOCK { 0.5 } else { 0.86 }, lid: 0.0 };

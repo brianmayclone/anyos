@@ -8,6 +8,10 @@ use alloc::vec::Vec;
 mod works;
 #[path = "sim/finds.rs"]
 mod finds;
+#[path = "sim/plant.rs"]
+pub mod plant;
+#[path = "sim/science.rs"]
+pub mod science;
 
 use crate::archery::{self, Archery};
 use crate::angling::{fish, Angling, News};
@@ -52,6 +56,11 @@ pub struct Sim {
     /// Places players have heard of.
     pub charts: BTreeMap<u32, Vec<crate::land::hoard::Chart>>,
     pub machines: crate::machines::Machines,
+    pub reactors: plant::Reactors,
+    pub science: science::Science,
+    streets: science::Streets,
+    /// Seconds until radiation harms again.
+    dose: f32,
     /// What helpers have to say with the next step.
     words: Vec<Effect>,
     /// Seconds until heat hurts again.
@@ -185,7 +194,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -365,6 +374,7 @@ impl Sim {
         }
         self.take_down(at);
         self.harvest(at, id);
+        science::reveal(&mut self.world, at);
         self.bodies.chips(block::item(id), middle(at), 14, 2.4);
         for cell in cells {
             self.changed(cell, by);
@@ -453,6 +463,7 @@ impl Sim {
         for at in self.circuit.step(&mut self.world, dt) {
             blasts.extend(self.explode(at, people));
         }
+        blasts.extend(self.split(people, dt));
         let mut out: Vec<Effect> = self.bodies.impacts.drain(..).map(Effect::Impact).collect();
         out.extend(blasts);
         out.append(&mut hits);
@@ -473,6 +484,32 @@ impl Sim {
             self.carry_out(deed, &mut out);
         }
         self.help_carry(dt);
+        out
+    }
+
+    /// Reactors, the power for villages and what is learnt from all that.
+    fn split(&mut self, people: &[Person], dt: f32) -> Vec<Effect> {
+        let mut out = Vec::new();
+        for sign in self.reactors.step(&mut self.world, dt) {
+            if let plant::Sign::Melts(at) = sign {
+                // The steam tears the hull open, the rest stays and glows.
+                out.extend(self.explode(at, people));
+                self.world.set_block(at[0], at[1], at[2], block::MELT);
+            }
+        }
+        let supplied = self.streets.step(&mut self.world, &self.circuit.served, dt);
+        let steam = people.iter().filter_map(|p| self.rails.riding(p.id)).filter_map(|(id, _)| self.rails.seen.iter().find(|s| s.id == id)).map(|s| s.speed.abs()).fold(0.0, f32::max);
+        self.science.step(&self.world, people, steam, &self.reactors, supplied, dt);
+        self.dose -= dt;
+        if self.dose <= 0.0 && !self.reactors.units.is_empty() {
+            self.dose = 1.0;
+            let harm = |pos: V3| self.reactors.rays(pos) * 5.0;
+            out.extend(people.iter().map(|p| (p, harm(p.pos))).filter(|h| h.1 > 0.05).map(|(p, damage)| Effect::Strike { person: p.id, damage, from: p.pos }));
+            let hurt: Vec<(u32, f32, V3)> = self.life.creatures.iter().map(|c| (c.id, harm(c.pos), c.pos)).filter(|h| h.1 > 0.2).collect();
+            for (id, damage, pos) in hurt {
+                out.extend(self.hit(id, damage, add(pos, [0.3, 0.0, 0.2])));
+            }
+        }
         out
     }
 
@@ -591,6 +628,7 @@ impl Sim {
             return Some(used);
         }
         match hand {
+            block::FUEL_ROD => return self.reactors.load(&self.world, at).then_some(true),
             block::ACID => return self.uses.acid(&self.world, at).then_some(true),
             block::FERTILIZER => return self.plants.fertilize(&mut self.world, at).then_some(true),
             block::PICKAXE | block::WHEAT => return self.plants.work(&mut self.world, at, hand),

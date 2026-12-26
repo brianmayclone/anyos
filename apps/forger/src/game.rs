@@ -233,6 +233,7 @@ fn advance(s: &mut crate::state::GameState, now: u32) -> u32 {
             simulate(s);
             crate::session::step(s);
             crate::session::look_at_goals(s);
+            crate::session::heed_alarm(s);
         }
     }
     steps
@@ -414,6 +415,24 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
         let steam = v.fizz.max(((v.heat - 60.0) / 60.0).clamp(0.0, 0.6) * (v.wet() > 0.0) as u8 as f32);
         s.renderer.smoke.vapour(at(FLASK, 0.27), steam);
     }
+    // Steam over the turbines and over what has molten.
+    for (&cell, &power) in &s.sim.world.power {
+        if power > 5.0 {
+            s.renderer.smoke.vapour([cell[0] as f32 + 0.3, cell[1] as f32 + 1.0, cell[2] as f32 + 0.5], 0.4 + power / 300.0);
+        }
+    }
+    let (px, py, pz) = s.player.position();
+    let eye = [px, py + crate::player::EYE_HEIGHT, pz];
+    let shining = s.sim.reactors.units.iter().map(|(c, u)| {
+        let molten = u.core.damage >= 1.0;
+        (*c, if molten { ((u.core.heat - 400.0) / 1200.0).clamp(0.0, 1.0) } else { u.core.flux.min(1.0) }, molten)
+    });
+    s.renderer.smoke.shines = shining.filter(|(c, strength, _)| *strength > 0.02 && crate::sim::plant::seen_from(&s.sim.world, *c, eye)).map(|(c, strength, molten)| (crate::sim::middle(c), strength, molten)).collect();
+    for (&cell, unit) in s.sim.reactors.units.iter().filter(|(_, u)| u.core.heat > 420.0) {
+        // It boils the water above, the steam rises from its surface.
+        let top = (1..6).find(|i| s.sim.world.get_block(cell[0], cell[1] + i, cell[2]) != block::WATER).unwrap_or(1);
+        s.renderer.smoke.vapour([cell[0] as f32 + 0.5, (cell[1] + top) as f32 + 0.1, cell[2] as f32 + 0.5], (unit.core.heat / 500.0).min(3.0));
+    }
     for (cell, _) in &s.sim.uses.acid {
         s.renderer.smoke.vapour([cell[0] as f32 + 0.5, cell[1] as f32 + 1.05, cell[2] as f32 + 0.5], 2.0);
     }
@@ -563,6 +582,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,
             crate::session::bench(s),
+            s.sim.science.research.known,
             s.page,
             s.goals.next().filter(|_| s.vitals.survival && s.settings.tasks && lesson.is_none()),
         );
@@ -570,9 +590,18 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             crate::ui::lesson::draw(&s.canvas, number, lesson);
         }
         if let Some(at) = s.lab.filter(|_| s.backpack) {
-            let empty = crate::lab::Vessel::default();
-            let vessel = s.sim.labs.vessels.get(&at).unwrap_or(&empty);
-            crate::ui::bench::draw(&s.canvas, s.canvas_w, s.canvas_h, vessel, &s.inventory, &s.icons, anyos_std::sys::uptime_ms());
+            match s.sim.world.get_block(at[0], at[1], at[2]) {
+                block::DESK => crate::ui::desk::draw(&s.canvas, s.canvas_w, s.canvas_h, &s.sim.science.research, s.topic, &s.inventory, &s.icons),
+                block::PANEL => crate::ui::panel::draw(&s.canvas, s.canvas_w, s.canvas_h, s.sim.reactors.of(at).and_then(|c| s.sim.reactors.units.get(&c)), anyos_std::sys::uptime_ms()),
+                _ => {
+                    let empty = crate::lab::Vessel::default();
+                    let vessel = s.sim.labs.vessels.get(&at).unwrap_or(&empty);
+                    crate::ui::bench::draw(&s.canvas, s.canvas_w, s.canvas_h, vessel, &s.inventory, &s.icons, anyos_std::sys::uptime_ms());
+                }
+            }
+        }
+        if let Some(rays) = s.sound.as_ref().map(|a| a.rays).filter(|_| s.inventory.count(block::COUNTER) > 0 && !s.backpack) {
+            crate::ui::panel::draw_counter(&s.canvas, s.canvas_w, s.canvas_h, rays);
         }
     } else {
         crate::menu::draw(s);

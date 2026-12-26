@@ -29,6 +29,8 @@ mod charts;
 mod lore;
 #[path = "save/market.rs"]
 mod market;
+#[path = "save/science.rs"]
+mod science;
 
 #[derive(Clone)]
 pub struct WorldSummary {
@@ -75,6 +77,8 @@ pub struct WorldSnapshot {
     pub lore: crate::life::learn::Lore,
     /// Flasks and what is in them.
     pub labs: BTreeMap<[i32; 3], Vessel>,
+    pub science: crate::sim::science::Science,
+    pub cores: BTreeMap<[i32; 3], crate::reactor::Core>,
     /// Trees on their way up.
     pub shoots: Vec<Shoot>,
     pub goals: crate::goals::Goals,
@@ -339,6 +343,8 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         helper: None,
         animals: Vec::new(),
         labs: BTreeMap::new(),
+        science: Default::default(),
+        cores: BTreeMap::new(),
         lore: Default::default(),
         shoots: Vec::new(),
     }
@@ -501,6 +507,8 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         lore: lore::read(&root["lore"]),
         markets: market::read(&root["markets"]),
         charts: charts::read(&root["charts"]),
+        science: science::read(&root["science"]),
+        cores: science::read_cores(&root["cores"]),
         lifts: machines::read(&root["lifts"]),
         guests,
         helper,
@@ -508,7 +516,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         shoots: root["shoots"].as_array().into_iter().flatten().filter_map(shoot).take(256).collect(),
         animals: root["animals"].as_array().into_iter().flatten().filter_map(animal).take(256).collect(),
         goals: crate::goals::Goals {
-            done: root["goals"]["done"].as_u64().unwrap_or(0) as u16,
+            done: root["goals"]["done"].as_u64().unwrap_or(0) as u32,
             favours: root["goals"]["favours"].as_u64().unwrap_or(0).min(9999) as u16,
             places: root["goals"]["places"].as_u64().unwrap_or(0).min(9999) as u16,
         },
@@ -623,6 +631,8 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
 
     root.set("lore", lore::write(&snapshot.lore));
     root.set("charts", charts::write(&snapshot.charts));
+    root.set("science", science::write(&snapshot.science));
+    root.set("cores", science::write_cores(&snapshot.cores));
     root.set("lifts", machines::write(&snapshot.lifts));
     root.set("markets", market::write(&snapshot.markets));
     let mut animals = Value::new_array();
@@ -645,7 +655,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     }
     root.set("favours", favours);
     let mut goals = Value::new_object();
-    goals.set("done", (snapshot.goals.done as u32).into());
+    goals.set("done", snapshot.goals.done.into());
     goals.set("favours", (snapshot.goals.favours as u32).into());
     goals.set("places", (snapshot.goals.places as u32).into());
     root.set("goals", goals);

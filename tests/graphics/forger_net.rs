@@ -2,6 +2,10 @@
 //! cheating guests.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/reactor.rs"]
+mod reactor;
+#[path = "../../apps/forger/src/research.rs"]
+mod research;
 #[path = "../../apps/forger/src/lab.rs"]
 mod lab;
 #[path = "../../apps/forger/src/archery.rs"]
@@ -735,6 +739,42 @@ fn a_guest_opens_a_chest_and_gets_what_is_in_it() {
 }
 
 #[test]
+fn guests_study_and_steer_a_reactor() {
+    let mut g = game(false);
+    let a = g.join("Ada");
+    g.run(20);
+    let [x, y, z] = math::cell(g.guests[a].pos);
+    let (desk, panel, core) = ([x + 2, y, z], [x + 2, y, z + 1], [x + 3, y, z - 2]);
+    g.sim.world.set_block(desk[0], desk[1], desk[2], block::DESK);
+    g.sim.world.set_block(panel[0], panel[1], panel[2], block::PANEL);
+    g.sim.world.set_block(core[0], core[1], core[2], block::CORE);
+    g.run(90);
+    g.sim.reactors.load(&g.sim.world, core);
+    // Without samples nothing is found out.
+    for &(id, _) in research::STUDIES[0].samples {
+        g.server.guests[0].inventory.hand_out(id, u16::MAX);
+    }
+    g.guests[a].client.send(ToServer::Study(desk, 0));
+    g.run(20);
+    assert_eq!(g.sim.science.research.known, 0);
+    for &(id, n) in research::STUDIES[0].samples {
+        (0..n).for_each(|_| {
+            g.server.guests[0].inventory.add_block(id);
+        });
+    }
+    g.guests[a].client.send(ToServer::Study(desk, 0));
+    g.guests[a].client.send(ToServer::Rods(panel, 40));
+    // From here there is no panel.
+    g.guests[a].client.send(ToServer::Rods(desk, 90));
+    g.run(200);
+    assert_eq!((g.sim.science.research.known, g.guests[a].sim.science.research.known), (1, 1));
+    assert_eq!(g.server.guests[0].inventory.count(research::STUDIES[0].samples[0].0), 0);
+    assert_eq!(g.sim.reactors.units[&core].wish, 0.4);
+    let seen = &g.guests[a].sim.reactors.units[&core];
+    assert!(seen.wish == 0.4 && seen.core.fuel > 0.2, "{seen:?}");
+}
+
+#[test]
 fn a_guest_rides_a_lift_that_everybody_sees() {
     let mut g = game(false);
     let a = g.join("Ada");
@@ -769,7 +809,7 @@ fn a_guest_rides_a_lift_that_everybody_sees() {
 
 #[test]
 fn a_cell_beyond_all_blocks_is_refused() {
-    for id in [block::SAIL + 4, 999, 1000, u16::MAX] {
+    for id in [block::COUNTER, block::FUEL_ROD, block::FUEL_ROD + 1, 999, 1000, u16::MAX] {
         assert_eq!(ToGuest::decode(&ToGuest::Edits(vec![([1, 80, 2], id)]).encode()[2..]), None, "{id}");
     }
     let place = ToServer::Place([1, 80, 2], block::SAIL);
