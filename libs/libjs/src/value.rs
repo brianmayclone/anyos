@@ -2065,25 +2065,37 @@ pub fn format_number(n: f64) -> String {
     format_float(n)
 }
 
-fn format_i64(mut n: i64) -> String {
-    if n == 0 {
-        return String::from("0");
+fn format_i64(n: i64) -> String {
+    let mut out = String::new();
+    push_i64(&mut out, n);
+    out
+}
+
+/// Append a whole number.
+fn push_i64(out: &mut String, n: i64) {
+    let mut buffer = [0; 20];
+    let (mut at, mut rest) = (buffer.len(), n.unsigned_abs());
+    loop {
+        at -= 1;
+        buffer[at] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
     }
-    let negative = n < 0;
-    if negative {
-        n = -n;
+    if n < 0 {
+        out.push('-');
     }
-    let mut buf = Vec::new();
-    while n > 0 {
-        buf.push(b'0' + (n % 10) as u8);
-        n /= 10;
+    out.push_str(core::str::from_utf8(&buffer[at..]).unwrap_or_default());
+}
+
+/// Append a number as `format_number` writes it.
+pub(crate) fn push_number(out: &mut String, n: f64) {
+    if n == (n as i64) as f64 && n.abs() < 1e15 {
+        push_i64(out, n as i64);
+    } else {
+        out.push_str(&format_number(n));
     }
-    if negative {
-        buf.push(b'-');
-    }
-    buf.reverse();
-    // SAFETY: buf contains only ASCII digits and '-'
-    unsafe { String::from_utf8_unchecked(buf) }
 }
 
 pub(crate) mod decimal;

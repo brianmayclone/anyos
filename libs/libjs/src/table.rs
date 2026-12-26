@@ -98,6 +98,8 @@ impl KnownName {
 
 /// An object whose prototype was set as a property.
 pub(crate) static PROTO: KnownName = KnownName::new("__proto__");
+/// What an object offers instead of itself as JSON.
+pub(crate) static TO_JSON: KnownName = KnownName::new("toJSON");
 /// An object that takes no further properties.
 pub(crate) static NON_EXTENSIBLE: KnownName = KnownName::new("__non_extensible__");
 /// An object that ends its prototype chain on purpose.

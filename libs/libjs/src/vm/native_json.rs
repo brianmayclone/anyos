@@ -115,7 +115,7 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         indent,
     };
     let mut out = String::new();
-    match serialize_json_property(vm, &mut state, &mut out, Key::Name(&String::new().into()), &wrapper, 0) {
+    match serialize_json_property(vm, &mut state, &mut out, Key::Name(&String::new().into(), 0), &wrapper, 0) {
         Some(true) => JsValue::String(out.into()),
         _ => JsValue::Undefined,
     }
@@ -124,14 +124,15 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// Where a value sits in its holder.
 #[derive(Clone, Copy)]
 enum Key<'a> {
-    Name(&'a JsStr),
+    /// A property, which probably is the entry with this number.
+    Name(&'a JsStr, usize),
     Index(usize),
 }
 
 impl Key<'_> {
     fn text(self) -> JsStr {
         match self {
-            Key::Name(name) => name.clone(),
+            Key::Name(name, _) => name.clone(),
             Key::Index(index) => alloc::format!("{index}").into(),
         }
     }
@@ -139,12 +140,13 @@ impl Key<'_> {
     /// An ordinary value of the holder itself. Nobody can watch it being read.
     fn read(self, holder: &JsValue) -> Option<JsValue> {
         match (self, holder) {
-            (Key::Name(name), JsValue::Object(object)) => {
+            (Key::Name(name, guess), JsValue::Object(object)) => {
                 let object = object.borrow();
                 if object.internal_tag.is_some() {
                     return None;
                 }
-                object.properties.get_key(name).filter(|property| !property.is_accessor()).map(|property| property.value.clone())
+                let at = object.properties.position_near(name, name.key_hash(), guess)?;
+                object.properties.at(at).map(|(_, property)| property).filter(|property| !property.is_accessor()).map(|property| property.value.clone())
             }
             (Key::Index(index), JsValue::Array(array)) => {
                 array.borrow().elements.get(&index).filter(|value| !matches!(value, JsValue::Empty)).cloned()
@@ -156,18 +158,18 @@ impl Key<'_> {
 
 /// Whether reading `toJSON` can give anything else than undefined.
 fn may_have_to_json(vm: &Vm, value: &JsValue) -> bool {
-    let name = "toJSON";
+    let name = &crate::table::TO_JSON;
     let mut above = match value {
         JsValue::Object(object) => {
             let object = object.borrow();
-            if object.internal_tag.is_some() || object.properties.contains_key(name) {
+            if object.internal_tag.is_some() || object.properties.has(name) {
                 return true;
             }
             object.prototype.clone()
         }
         JsValue::Array(array) => {
             let array = array.borrow();
-            if array.properties.contains_key(name) {
+            if array.properties.has(name) {
                 return true;
             }
             Some(array.prototype.clone().unwrap_or_else(|| vm.array_proto.clone()))
@@ -176,7 +178,7 @@ fn may_have_to_json(vm: &Vm, value: &JsValue) -> bool {
     };
     while let Some(object) = above {
         let object = object.borrow();
-        if object.internal_tag.is_some() || object.properties.contains_key(name) {
+        if object.internal_tag.is_some() || object.properties.has(name) {
             return true;
         }
         above = object.prototype.clone();
@@ -275,7 +277,7 @@ fn serialize_json_property(
         JsValue::Bool(false) => out.push_str("false"),
         JsValue::String(s) => stringify_string(&s, out),
         JsValue::Number(n) if n.is_nan() || n.is_infinite() => out.push_str("null"),
-        JsValue::Number(n) => out.push_str(&format_number(n)),
+        JsValue::Number(n) => push_number(out, n),
         JsValue::Array(_) | JsValue::Object(_) => {
             // Per spec: dispatch via IsArray so Proxy([]) is handled as an
             // array (the trap may throw on the length read).
@@ -377,7 +379,7 @@ fn serialize_json_object(
     let indent = state.indent.clone();
     out.push('{');
     let mut first = true;
-    for key in &keys {
+    for (at, key) in keys.iter().enumerate() {
         // The value may turn out to be one that is left out.
         let start = out.len();
         if !first {
@@ -392,7 +394,7 @@ fn serialize_json_object(
         if has_indent {
             out.push(' ');
         }
-        if serialize_json_property(vm, state, out, Key::Name(key), value, depth)? {
+        if serialize_json_property(vm, state, out, Key::Name(key, at), value, depth)? {
             first = false;
         } else {
             out.truncate(start);
@@ -451,7 +453,7 @@ pub fn json_parse(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let s = args.first().map(JsValue::to_js_text).unwrap_or_default();
     let bytes = s.as_bytes();
     let mut pos = 0;
-    let result = parse_value(vm, &mut Vec::new(), &s, &mut pos);
+    let result = parse_value(vm, &mut Names::default(), &s, &mut pos);
     let val = match result {
         Some(val) => {
             // After parsing, only whitespace should remain
@@ -578,8 +580,58 @@ fn skip_ws(bytes: &[u8], pos: &mut usize) {
     }
 }
 
-/// Names of properties met so far. Lists repeat those of their entries.
-type Names = Vec<JsStr>;
+/// Names of properties met so far, written without escapes. The entries of a
+/// list have the same few names in the same order.
+#[derive(Default)]
+struct Names {
+    names: Vec<JsStr>,
+    /// Which name came after each of them the last time.
+    after: [u8; Names::MOST],
+    last: usize,
+    /// How many properties the object before had.
+    count: usize,
+}
+
+impl Names {
+    const MOST: usize = 16;
+
+    /// The name at `pos`, if it is the one that followed before.
+    fn expected(&mut self, bytes: &[u8], pos: &mut usize) -> Option<JsStr> {
+        let at = self.after[self.last] as usize;
+        let name = self.names.get(at)?;
+        let end = *pos + 1 + name.len();
+        if bytes.get(*pos) != Some(&b'"') || bytes.get(end) != Some(&b'"') || bytes[*pos + 1..end] != *name.as_bytes() {
+            return None;
+        }
+        *pos = end + 1;
+        self.last = at;
+        Some(name.clone())
+    }
+
+    fn read(&mut self, vm: &mut Vm, text: &str, pos: &mut usize) -> Option<JsStr> {
+        if let Some(name) = self.expected(text.as_bytes(), pos) {
+            return Some(name);
+        }
+        let key = parse_string(text, pos)?;
+        let plain = matches!(key, Cow::Borrowed(_));
+        let known = self.names.iter().position(|name| name.as_str() == key);
+        let (at, name) = match known {
+            Some(at) => (at, self.names[at].clone()),
+            None => {
+                let mut name: JsStr = key.into_owned().into();
+                vm.names.share(&mut name);
+                if !plain || self.names.len() == Self::MOST {
+                    return Some(name);
+                }
+                self.names.push(name.clone());
+                (self.names.len() - 1, name)
+            }
+        };
+        self.after[self.last] = at as u8;
+        self.last = at;
+        Some(name)
+    }
+}
 
 fn parse_value(vm: &mut Vm, names: &mut Names, text: &str, pos: &mut usize) -> Option<JsValue> {
     let bytes = text.as_bytes();
@@ -669,7 +721,8 @@ fn parse_number(text: &str, pos: &mut usize) -> Option<JsValue> {
     if whole == 0 || zero && whole > 1 {
         return None;
     }
-    let mut plain = whole <= 9;
+    // A number holds every whole number of this length exactly.
+    let mut plain = whole <= 15;
     if bytes.get(*pos) == Some(&b'.') {
         *pos += 1;
         plain = false;
@@ -688,9 +741,10 @@ fn parse_number(text: &str, pos: &mut usize) -> Option<JsValue> {
         }
     }
     let number = &text[start..*pos];
-    let value = match number.parse::<u32>() {
-        Ok(value) if plain => value as f64,
-        _ => parse_js_float(number),
+    let value = if plain && !number.starts_with('-') {
+        number.bytes().fold(0u64, |value, digit| value * 10 + (digit - b'0') as u64) as f64
+    } else {
+        parse_js_float(number)
     };
     Some(JsValue::Number(value))
 }
@@ -700,29 +754,18 @@ fn parse_object(vm: &mut Vm, names: &mut Names, text: &str, pos: &mut usize) -> 
     *pos += 1; // skip '{'
     skip_ws(bytes, pos);
 
-    let mut obj = JsObject::new();
-    obj.prototype = Some(vm.object_proto.clone());
-
+    let object = JsObject::allocate(Some(vm.object_proto.clone()));
     if *pos < bytes.len() && bytes[*pos] == b'}' {
         *pos += 1;
-        return Some(JsValue::Object(Rc::new(RefCell::new(obj))));
+        return Some(JsValue::Object(object));
     }
+    // Nobody else knows the object yet.
+    let mut obj = object.borrow_mut();
+    obj.properties.expect(names.count.min(Names::MOST));
 
     loop {
         skip_ws(bytes, pos);
-        let key = parse_string(text, pos)?;
-        // The entries of a list have the same few names in the same order.
-        let key = match names.iter().find(|name| name.as_str() == key) {
-            Some(name) => name.clone(),
-            None => {
-                let mut name: JsStr = key.into_owned().into();
-                vm.names.share(&mut name);
-                if names.len() < 16 {
-                    names.push(name.clone());
-                }
-                name
-            }
-        };
+        let key = names.read(vm, text, pos)?;
         skip_ws(bytes, pos);
         if *pos >= bytes.len() || bytes[*pos] != b':' {
             return None;
@@ -737,7 +780,9 @@ fn parse_object(vm: &mut Vm, names: &mut Names, text: &str, pos: &mut usize) -> 
         }
         if bytes[*pos] == b'}' {
             *pos += 1;
-            return Some(JsValue::Object(Rc::new(RefCell::new(obj))));
+            names.count = obj.properties.len();
+            drop(obj);
+            return Some(JsValue::Object(object));
         }
         if bytes[*pos] == b',' {
             *pos += 1;
@@ -828,5 +873,25 @@ fn json_text_follows_the_standard() {
         "{\"list\":[[\"0\",1],null,null,null],\"p\":[\"p\",1],\"got\":\"g\",\"date\":\"1970-01-01T00:00:00.000Z\",\"box\":3}\n0,p\n",
         "{\n \"a\": [\n  1,\n  {\n   \"b\": []\n  }\n ],\n \"c\": {},\n \"e\": \"z\"\n}\n",
         "{\"p\":[\"p\",1],\"box\":3}\n3\ntrue\n",
+    ));
+}
+
+#[test]
+fn json_names_are_predicted_only_when_they_match() {
+    let mut engine = crate::JsEngine::new();
+    let value = engine.eval(r##"
+        const texts = [
+            '[{"a":1,"b":2},{"a":3,"b":4},{"b":5,"a":6},{"a":7,"a":8},{"ab":9},{"a":1,"c":{"a":2,"b":{}}},{},{"a":1,"b":2}]',
+            '[{"a\\\\":1},{"a\\\\":2},{"a\\"b":3},{"a":4},{"a\\\\":5}]',
+            '[{"x":1},{"x"}]', '[{"x":1},{"x', '[{"x":1},{"x"', '[{"x":1},{x:1}]',
+            '[123456789012345,1234567890123456,12345678901234567890,-123456789012345,-1,100000000000000000000000]',
+            '[' + '{"n1":1,"n2":1,"n3":1,"n4":1,"n5":1,"n6":1,"n7":1,"n8":1,"n9":1,"n10":1,"n11":1,"n12":1,"n13":1,"n14":1,"n15":1,"n16":1,"n17":1,"n18":1},'.repeat(2) + '{"n17":2}]',
+        ];
+        texts.map(text => { try { const value = JSON.stringify(JSON.parse(text)); return value === text || value; } catch (e) { return e.name; } }).join('\n')
+    "##);
+    assert_eq!(value.to_js_string(), concat!(
+        r#"[{"a":1,"b":2},{"a":3,"b":4},{"b":5,"a":6},{"a":8},{"ab":9},{"a":1,"c":{"a":2,"b":{}}},{},{"a":1,"b":2}]"#,
+        "\ntrue\nSyntaxError\nSyntaxError\nSyntaxError\nSyntaxError\n",
+        "[123456789012345,1234567890123456,12345678901234567000,-123456789012345,-1,1e+23]\ntrue",
     ));
 }
