@@ -816,7 +816,9 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         // REGCLS_SINGLEUSE. The cookie stays valid until it is revoked.
         match->claimed = !(match->mode & (MULTIPLEUSE | MULTI_SEPARATE));
     }
+    const int taken = match && match->claimed && match->published;
     leave();
+    if (taken) remote_withdraw(id);
 #ifndef _M_IX86
     if (!match && !(context & INPROC_SERVER)) {
         if (hr == (uint32_t)CLASS_NOT_REG) hr = remote_class(id, iid, out);

@@ -786,7 +786,8 @@ this order: a running server, the service of its `AppID`, the command line in
   its filter admits. `PeekMessage` with `PM_NOREMOVE` only reports that one is waiting.
 - References and `LockServer` belong to the client. If it ends without releasing them, the
   server drops them within a few seconds.
-
+- A server that registers with `REGCLS_SINGLEUSE` gives up the name of the class with its
+  first client. The next client starts another server, also while the first one runs on.
 - Interface pointers travel in both directions, as parameters, as results and inside a
   `VARIANT`. So does an interface that derives from `IDispatch`: its proxy forwards the four
   Automation methods and interprets the rest.
@@ -799,6 +800,7 @@ Not supported yet: `SAFEARRAY` as a parameter, `VT_BYREF` in a `VARIANT` of a MI
 way for Automation objects; the two do not share the identity of an object.
 
 Tests: `tests/compat/windows_com_remote.c` (two processes, both widths and apartments),
+`tests/compat/windows_com_single_use.c` (several servers of one class),
 `tests/compat/windows_com_stubs.c` (proxy and stub, forged messages).
 
 ## Thread pool of both widths

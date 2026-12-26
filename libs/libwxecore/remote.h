@@ -393,13 +393,15 @@ static u32 job_control(const Control *c, u32 op, u32 apartment, Reference *out) 
     u32 hr = 0;
     if (op == OP_ACTIVATE) {
         enter();
+        int taken = 0;
         Registration *r = class_find(&c->class);
         if (r && r->apartment == apartment) {
             ++r->readers;
-            r->claimed = !(r->mode & (MULTIPLEUSE | MULTI_SEPARATE));
+            taken = r->claimed = !(r->mode & (MULTIPLEUSE | MULTI_SEPARATE));
         } else r = NULL;
         leave();
         if (!r) return CLASS_NOT_REG;
+        if (taken) remote_withdraw(&c->class);
         hr = export_object(r->object, &c->iid, c->client, apartment, 0, 0, out);
         enter();
         --r->readers;
@@ -691,12 +693,15 @@ static u32 remote_publish(const Guid *class) {
     u32 e = bus(BUS_OPEN, name, NULL, NULL);
     return e == 1740 ? 0 : bus_error(e);
 }
+// Close the name of a class that has no registration left for another client.
+// The calls go to the oldest server of a name: a server for a single client
+// that kept the name would hide the next one.
 static void remote_withdraw(const Guid *class) {
     uint16_t name[REMOTE_NAME] = {0};
     int left = 0;
     enter();
     for (Registration *r = classes; r != classes + MAX_CLASSES; ++r)
-        left |= r->object && r->cookie && r->published && equal_id(&r->id, class);
+        left |= r->object && r->cookie && r->published && !r->claimed && equal_id(&r->id, class);
     leave();
     endpoint_of(class, name);
     if (!left) bus(BUS_CLOSE, name, NULL, NULL);
