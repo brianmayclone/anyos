@@ -638,6 +638,13 @@ int wxe_rpc_thread_identity(u32 *out) {
     *out = current->principal;
     return 1;
 }
+// Whether this thread only names root and has kept the account of the service. It
+// then looks at files and keys as that account, and the kernel checks its rights.
+int wxe_thread_only_names(void) {
+    if (wxe_thread_names_root()) return 1;
+    const Call *current = active_binding(0);
+    return current && current->impersonating == NAMED;
+}
 // The call that this thread answers, 0 for none.
 u32 wxe_rpc_call_number(void) {
     const Call *current = active_binding(0);

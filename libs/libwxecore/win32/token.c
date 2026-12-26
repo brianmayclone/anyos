@@ -28,6 +28,7 @@ static void sid_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 #endif
 
 extern int wxe_rpc_thread_identity(u32 *out);
+extern int wxe_thread_only_names(void);
 extern u32 wxe_rpc_thread_level(void);
 extern void wxe_rpc_revert(void);
 extern u32 wxe_rpc_call_number(void);
@@ -371,7 +372,8 @@ u32 WIN(RtlFormatCurrentUserKeyPath, 4) RtlFormatCurrentUserKeyPath(TokenString 
     if (!path) return 0xc000000d;
     *path = (TokenString){0};
     u32 identity;
-    if (!wxe_rpc_thread_identity(&identity) && !WxeCurrentPrincipal(&identity))
+    // The keys are those of the account the thread has, not of root it only names.
+    if ((wxe_thread_only_names() || !wxe_rpc_thread_identity(&identity)) && !WxeCurrentPrincipal(&identity))
         return 0xc0000022;
     // Match TokenUser's local S-1-22-1-uid identity, including UID zero.
     static const u16 prefix[] = L"\\Registry\\User\\S-1-22-1-";
@@ -1758,7 +1760,7 @@ u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 inf
         if (listed < 0) return 6;
         if (!process_identity(identity)) return 5;
     } else if (object == UINTPTR_MAX) {
-        if (!process_identity(identity) || (wxe_rpc_thread_identity(&caller) && caller != identity[0])) return 5;
+        if (!process_identity(identity) || (wxe_rpc_thread_identity(&caller) && caller != identity[0] && !wxe_thread_only_names())) return 5;
     } else if (!wxe_process_owner(object, identity)) {
         return GetLastError() == 5 ? 5 : 50;
     }

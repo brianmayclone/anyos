@@ -79,6 +79,13 @@ __declspec(dllimport) void *__stdcall VirtualAllocEx(H, void *, uintptr_t, U, U)
 int API ReadProcessMemory(H, const void *, void *, uintptr_t, uintptr_t *);
 uintptr_t API VirtualQueryEx(H, const void *, void *, uintptr_t);
 U API NtQueryInformationProcess(H, U, void *, U, U *);
+typedef struct { uint16_t length, capacity; const W *buffer; } NAME;
+typedef struct { U length; H root; const NAME *name; U flags; void *descriptor, *quality; } OBJECT;
+U API NtOpenKey(H *, U, const OBJECT *);
+U API NtClose(H);
+U API RtlFormatCurrentUserKeyPath(NAME *);
+U API GetNamedSecurityInfoW(const W *, U, U, void **, void **, void **, void **, void **);
+U API GetSecurityInfo(H, U, U, void **, void **, void **, void **, void **);
 int API GetTokenInformation(H, U, void *, U, U *);
 H API CreateMutexW(void *, int, const W *);
 H API OpenMutexW(U, int, const W *);
@@ -434,6 +441,26 @@ static U parks(void) {
     for (U i = 0; i < 6000 && parked == 1; ++i) Sleep(10);
     return parked == 2;
 }
+// What a service of an installation does with a caller: It looks at keys by their
+// native names and at who may do what. 0 is good.
+static U native_key(const NAME *path) {
+    const OBJECT what = {sizeof what, 0, path, 0x40, 0, 0};
+    H key;
+    const U status = NtOpenKey(&key, 0x20019, &what);
+    if (!status) NtClose(key);
+    return status;
+}
+static U looks_around(void) {
+    static const W machine[] = L"\\Registry\\Machine\\Software";
+    const NAME software = {sizeof machine - 2, sizeof machine, machine};
+    NAME own = {0};
+    void *owner, *list, *descriptor;
+    if (native_key(&software)) return 1;
+    if (RtlFormatCurrentUserKeyPath(&own) || native_key(&own)) return 2;
+    if (GetNamedSecurityInfoW(L"MACHINE\\SOFTWARE", 4, 5, &owner, 0, &list, 0, &descriptor)) return 3;
+    if (GetNamedSecurityInfoW(image, 1, 5, &owner, 0, &list, 0, &descriptor)) return 4;
+    return GetSecurityInfo((H)-1, 6, 5, &owner, 0, &list, 0, &descriptor) ? 5 : 0;
+}
 static H borrowed; // the token, for a time without a call
 static U __stdcall takes_token(void *token) {
     return SetThreadToken(0, (H)token) || ImpersonateLoggedOnUser((H)token) ? 2 : 1;
@@ -448,6 +475,8 @@ static U with_token(U pid) {
         if (!OpenThreadToken((H)-2, 8, 1, &now) || token_user(now) != uid) return 5;
         if (!nothing_of_root() || (uid ? !nothing_of_service() : stores(0))) return 6;
         if (opens(private, READS, 3) != (uid != 0)) return 7; // a file of the user
+        const U around = looks_around();
+        if (around) return 10 + around;
         if (!OpenProcess(0x1000, 0, pid) || OpenProcess(SYNCHRONIZE | 1, 0, pid)) return 8;
         if (!RevertToSelf() || stores(0) || OpenThreadToken((H)-2, 8, 1, &now)) return 9;
     }

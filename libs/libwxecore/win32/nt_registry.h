@@ -7,6 +7,7 @@
 OS unsigned WxeNtClose(Handle);
 #endif
 extern int wxe_rpc_thread_identity(unsigned *);
+extern int wxe_thread_only_names(void);
 static const unsigned NT_PENDING = 0x103,
                       NT_OVERFLOW = 0x80000005,
                       NT_NO_MORE = 0x8000001a,
@@ -51,10 +52,10 @@ static unsigned key_name(Unit *out, const NtKeyString *name) {
 }
 
 // Do not interpret a foreign SID as HKCU or allow the process identity to
-// stand in for another RPC caller.
+// stand in for another RPC caller. A service that only names root stays itself.
 static int key_caller(unsigned *uid) {
     unsigned caller;
-    if (!principal(uid) || (wxe_rpc_thread_identity(&caller) && (caller & 65535) != *uid))
+    if (!principal(uid) || (wxe_rpc_thread_identity(&caller) && (caller & 65535) != *uid && !wxe_thread_only_names()))
         return 0;
     return 1;
 }

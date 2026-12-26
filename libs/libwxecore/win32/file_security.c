@@ -11,6 +11,7 @@ DISPATCH_IMPORT void __stdcall SetLastError(u32);
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
 DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 u32 wxe_rpc_thread_identity(u32 *);
+int wxe_thread_only_names(void);
 #ifdef _M_IX86
 static int current_principal(u32 *identity) { return (int)wxe_call(0x2aa, U(identity), 0, 0, 0); }
 static u32 file_mode(const u16 *path, u32 *identity, u32 *mode) { return wxe_call(0x310, U(path), U(identity), U(mode), 0); }
@@ -58,7 +59,7 @@ u32 wxe_file_descriptor(const u16 *path, u32 info, u32 *out, u32 *status) {
     *status = 0;
     if (info & 8) *status = 1314; // auditing needs a privilege nobody holds
     else if (info & ~(OWNER | GROUP | DACL | LABEL | SPLIT)) *status = 87;
-    else if (!current_principal(&process) || (wxe_rpc_thread_identity(&caller) && caller != process)) *status = 5;
+    else if (!current_principal(&process) || (wxe_rpc_thread_identity(&caller) && caller != process && !wxe_thread_only_names())) *status = 5;
     else *status = file_mode(path, &identity, &mode);
     if (*status) return 0;
     u32 uid = identity & 65535, gid = identity >> 16, *next = out + 5;

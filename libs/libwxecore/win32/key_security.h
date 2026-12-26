@@ -124,7 +124,7 @@ static int key_list(uintptr_t key, u32 need, int above, WxeAcl *out, u32 *facts,
 
 static int key_principal(u32 *principal) {
     u32 caller;
-    return WxeCurrentPrincipal(principal) && (!wxe_rpc_thread_identity(&caller) || caller == *principal);
+    return WxeCurrentPrincipal(principal) && (!wxe_rpc_thread_identity(&caller) || caller == *principal || wxe_thread_only_names());
 }
 static u32 key_descriptor(uintptr_t key, u32 info, void **owner, void **group, void **dacl, void **descriptor) {
     KeyList list;
