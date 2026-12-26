@@ -10,6 +10,8 @@ const PAGE: u64 = FRAME_SIZE as u64;
 const BLOCK: u64 = 64 * 1024;
 /// And reads this much around a page that nobody has needed so far.
 const READ: u64 = 256 * 1024;
+/// Programs jump around in the code of a library and use a small part of it.
+const READ_LIBRARY: u64 = BLOCK;
 /// So much of a view is handled while the registry is held.
 const ROUND: u64 = 1024 * 1024;
 
@@ -319,7 +321,7 @@ pub(in crate::memory) fn fault(pd: PhysAddr, addr: u64) -> Option<bool> {
             (kept.as_ref().map(|kept| kept.has(number)), file.changes.load(core::sync::atomic::Ordering::Acquire))
         };
         if known == Some(false) {
-            let (start, end) = around(READ);
+            let (start, end) = around(if file.is_library() { READ_LIBRARY } else { READ });
             let Some((data, size)) = load(file, place(start), end - start, place(page)) else { return Some(false) };
             frames = physical::UserFrames::new((end - start) / PAGE);
             // What was read before a write is not kept.

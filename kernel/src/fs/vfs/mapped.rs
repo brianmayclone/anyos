@@ -71,7 +71,7 @@ impl MappedFile {
         self.layout.as_ref().map_or(self.size, |layout| layout.size)
     }
 
-    fn is_library(&self) -> bool {
+    pub fn is_library(&self) -> bool {
         self.layout.as_ref().is_some_and(Layout::is_library)
     }
 

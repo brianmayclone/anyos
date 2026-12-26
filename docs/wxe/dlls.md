@@ -60,7 +60,7 @@ the first page of a very large code section. Only its pages are loaded, the larg
 the file (`largest_without` in `gaps.rs`).
 
 - Pages come through `fs/vfs/mapped.rs`, which moves the addresses in them (`Layout::library`) and keeps
-  them for the next process. A fault reads up to 256 KiB and maps up to 64 KiB.
+  them for the next process. A fault reads and maps up to 64 KiB.
 - `VirtualQuery` knows the protection of pages that are not loaded. `VirtualProtect` loads its range first.
 - Before somebody opens the file for writing or cuts it off, the rest is loaded (`mapped/library.rs`), so
   a running program keeps the content it has started with.
