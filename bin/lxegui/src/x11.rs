@@ -163,6 +163,16 @@ struct View {
     changes: size::Changes,
 }
 
+/// A new window, or one that was put above another, reports the place of its
+/// content. A moved one reports its frame. Put it where it is, so that it is
+/// always the frame.
+fn frame_position(win: &ui::Window, title: u32, scale: u32) {
+    if title != 0 {
+        let (x, y) = win.get_position();
+        win.move_to(dpi::logical_edge(x, scale), dpi::logical_edge(y - title as i32, scale));
+    }
+}
+
 impl View {
     fn move_client(&self, x: i32, y: i32, scale: u32) {
         let (cx, cy) = self.canvas.get_abs_position();
@@ -396,13 +406,6 @@ impl Display {
         let title = if flags & ui::WIN_FLAG_BORDERLESS != 0 { 0 } else {
             dpi::scale_size(28, self.desktop.scale)
         };
-        if title != 0 {
-            // A new window reports the place of its content, a moved one the
-            // place of its frame. Put it where it is, so it is always the frame.
-            let (x, y) = win.get_position();
-            win.move_to(dpi::logical_edge(x, self.desktop.scale),
-                dpi::logical_edge(y - title as i32, self.desktop.scale));
-        }
         if surface.depth == 32 && flags & ui::WIN_FLAG_BORDERLESS != 0 {
             win.set_color(0);
         }
@@ -444,6 +447,7 @@ impl Display {
                 win.keep_above(&owner.window);
             }
         }
+        frame_position(&win, title, self.desktop.scale);
         win.on_key_down(keys(inputs.clone(), 2));
         win.on_key_up(keys(inputs.clone(), 3));
         // anyUI sends a wheel callback immediately followed by a legacy
@@ -567,6 +571,7 @@ impl Display {
                 && self.owner_view(dialog).is_some_and(|found| core::ptr::eq(found, owner))
             {
                 view.window.keep_above(&owner.window);
+                frame_position(&view.window, view.title, self.desktop.scale);
             }
         }
     }
@@ -1296,6 +1301,11 @@ impl Display {
     fn set_maximized(
         &mut self, fd: u32, xid: u32, atom: u32, axes: [bool; 3], updated: Vec<u8>,
     ) -> Result<()> {
+        if axes[0] == axes[1] && self.state.resizable(xid) && self.views.contains_key(&xid) {
+            // The desktop does it, so its green button knows the state too.
+            // `maximized_by_user` tells the program when it has happened.
+            return self.ask_to_maximize(xid, axes[0]);
+        }
         let Some(view) = self.views.get_mut(&xid) else { return Ok(()) };
         let s = self.tree.get(xid)?;
         let (left, top, width, height) = self.desktop.area;

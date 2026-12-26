@@ -253,6 +253,8 @@ Set a window as a modal child of another window. The modal window will stay abov
 
 The command `CMD_SET_MODAL_OWNER` also takes the flag `OWNER_USABLE` (1): the window only stays above its owner, opens over its middle, and the owner keeps its input. anyUI offers this as `Window::keep_above(owner)`; the windows of Linux programs use it for `WM_TRANSIENT_FOR`.
 
+The command `CMD_SET_MAXIMIZED` (`[0x1049, window_id, owner_tid, on, 0]`) maximizes a window or returns it to the size before, as the green button does. anyUI offers it as `Window::set_maximized(on)`; `on_maximized` and `on_resize` report when it has happened. The windows of Linux programs use it for `_NET_WM_STATE_MAXIMIZED_*`.
+
 ### `set_fullscreen_capable(channel_id, window_id, auto_enter)`
 
 Mark a window as fullscreen-capable. If `auto_enter=1`, the window immediately enters fullscreen mode.

@@ -516,6 +516,15 @@ impl Desktop {
                 }
                 None
             }
+            proto::CMD_SET_MAXIMIZED => {
+                let [_, id, tid, on, _] = *cmd;
+                let win = self.windows.iter().find(|w| w.id == id && w.owner_tid == tid)?;
+                let allowed = win.is_resizable() && win.flags & WIN_FLAG_NO_MAXIMIZE == 0;
+                if win.maximized != (on != 0) && !win.fullscreen && (allowed || on == 0) {
+                    self.toggle_maximize(id);
+                }
+                None
+            }
             proto::CMD_SET_EMBEDDED => {
                 self.set_embedded(cmd[1], cmd[2] != 0);
                 None

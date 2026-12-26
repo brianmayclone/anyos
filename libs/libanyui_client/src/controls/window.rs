@@ -163,6 +163,14 @@ impl Window {
         (lib().set_modal)(self.container.ctrl.id, owner.container.ctrl.id);
     }
 
+    /// Fill the work area as with the green button, or return to the size
+    /// before. `on_maximized` and `on_resize` report when it has happened.
+    pub fn set_maximized(&self, on: bool) {
+        if let Some(set) = lib().set_maximized {
+            set(self.container.ctrl.id, on as u32);
+        }
+    }
+
     /// Keep this window directly above `owner` and open it over its middle.
     /// Unlike `set_modal`, `owner` stays usable. Call it before the first frame.
     pub fn keep_above(&self, owner: &Window) {

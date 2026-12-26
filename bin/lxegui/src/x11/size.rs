@@ -128,6 +128,23 @@ impl Display {
         self.expose(fd, xid)
     }
 
+    /// A window that already fills the desktop gets a smaller size first, so
+    /// there is one to return to.
+    pub(super) fn ask_to_maximize(&mut self, xid: u32, on: bool) -> Result<()> {
+        let s = self.tree.get(xid)?;
+        let (w, h) = (s.w as u32, s.h as u32);
+        let view = &self.views[&xid];
+        let (left, top, aw, ah) = self.desktop.area;
+        let title = view.title();
+        if let Some((x, y, w, h)) = size_to_return(on, (w, h), (aw, ah.saturating_sub(title))) {
+            let (lw, lh) = self.desktop.logical(w, h);
+            view.move_client((left + x) as i32, (top + title + y) as i32, self.desktop.scale);
+            view.window.resize(lw, lh);
+        }
+        view.window.set_maximized(on);
+        Ok(())
+    }
+
     /// The compositor has already changed the frame. Programs only learn the
     /// state, and later the size. They draw their own buttons after it.
     fn maximized_by_user(&mut self, fd: u32, xid: u32, on: bool) -> Result<()> {
@@ -160,9 +177,24 @@ impl Display {
     }
 }
 
+/// Place and size inside the work area for a window without a usable one.
+fn size_to_return(on: bool, (w, h): (u32, u32), (aw, ah): (u32, u32)) -> Option<(u32, u32, u32, u32)> {
+    let unusable = w < 64 || h < 64 || (w >= aw && h >= ah);
+    (on && unusable).then(|| (aw / 8, ah / 8, (aw * 3 / 4).max(1), (ah * 3 / 4).max(1)))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Limits;
+    use super::{size_to_return, Limits};
+
+    #[test]
+    fn a_maximized_window_has_a_size_to_return_to() {
+        let area = (1024, 640);
+        assert_eq!(size_to_return(true, (1024, 640), area), Some((128, 80, 768, 480)));
+        assert_eq!(size_to_return(true, (1, 1), area), Some((128, 80, 768, 480)));
+        assert_eq!(size_to_return(true, (1024, 400), area), None);
+        assert_eq!(size_to_return(false, (1024, 640), area), None);
+    }
 
     fn hints(flags: u32, min: (u32, u32), max: (u32, u32)) -> Vec<u8> {
         let mut words = [0u32; 18];

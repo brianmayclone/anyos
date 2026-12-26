@@ -4873,6 +4873,16 @@ pub extern "C" fn anyui_set_modal(modal_id: ControlId, owner_id: ControlId) {
     }
 }
 
+/// Fill the work area as with the green button, or return to the size before.
+/// The callbacks for maximizing and resizing follow when it has happened.
+#[no_mangle]
+pub extern "C" fn anyui_set_maximized(id: ControlId, on: u32) {
+    let st = state();
+    if let Some(index) = st.windows.iter().position(|&w| w == id) {
+        compositor::set_maximized(st.channel_id, st.comp_windows[index].window_id, on != 0);
+    }
+}
+
 /// Keep a window directly above another window of this program and open it
 /// over its middle. Both windows stay usable. Call it before the first frame.
 #[no_mangle]

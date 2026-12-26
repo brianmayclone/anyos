@@ -326,6 +326,9 @@ pub const CMD_SET_EMBEDDED: u32 = 0x1046;
 /// stays above the one of `owner_tid` (0: none), which another process may
 /// show. A disabled window leaves clicks and focus to the windows it owns.
 pub const CMD_SET_HOST_OWNER: u32 = 0x1048;
+/// [command, window_id, owner_tid, on, 0]. As with the green button: the
+/// window fills the work area or gets back the size it had before.
+pub const CMD_SET_MAXIMIZED: u32 = 0x1049;
 
 // ── Compositor → App: Notification Events ────────────────────────────────
 

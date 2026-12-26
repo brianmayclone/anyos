@@ -343,6 +343,13 @@ pub fn keep_above(channel_id: u32, window_id: u32, owner_window_id: u32) {
     libsyscall::evt_chan_emit(channel_id, &cmd);
 }
 
+/// Fill the work area or return to the size before.
+pub fn set_maximized(channel_id: u32, window_id: u32, on: bool) {
+    const CMD_SET_MAXIMIZED: u32 = 0x1049;
+    let cmd = [CMD_SET_MAXIMIZED, window_id, libsyscall::get_tid(), on as u32, 0];
+    libsyscall::evt_chan_emit(channel_id, &cmd);
+}
+
 /// Get a window's content area screen position.
 /// Returns (content_x, content_y) or (0, 0) on failure/timeout.
 pub fn get_window_position(channel_id: u32, sub_id: u32, window_id: u32) -> (i32, i32) {
