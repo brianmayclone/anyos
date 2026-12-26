@@ -81,7 +81,9 @@ void mainCRTStartup(void) {
     if (!h) ExitProcess(2);
     ShowWindow(h, 5);
     if (!wait_state(0) || IsZoomed(h)) ExitProcess(3);
-    for (int i = 0; i < 20; ++i) { size_state = -1; if (active == 1) break; Msg m; while (PeekMessageW(&m, 0, 0, 0, 1)) DispatchMessageW(&m); Sleep(50); }
+    // The window host is a program of its own. On a busy computer it needed more
+    // than a second to make the window active, so wait up to ten.
+    for (int i = 0; i < 200; ++i) { size_state = -1; if (active == 1) break; Msg m; while (PeekMessageW(&m, 0, 0, 0, 1)) DispatchMessageW(&m); Sleep(50); }
     if (active != 1) ExitProcess(4); // WM_NCACTIVATE
     int normal[4], big[4], client[4];
     if (!GetWindowRect(h, normal) || normal[2] - normal[0] != 500 || normal[3] - normal[1] != 400) ExitProcess(5);
