@@ -8,6 +8,8 @@ extern crate self as anyos_std;
 mod glide;
 #[path = "../libs/stdlib/src/json.rs"]
 mod json;
+#[path = "../libs/stdlib/src/char_width.rs"]
+mod char_width;
 mod process {
     pub fn getuid() -> u16 { 7 }
     pub fn desktop_session() -> Option<u32> { Some(65543) }

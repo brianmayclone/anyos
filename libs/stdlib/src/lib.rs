@@ -72,6 +72,7 @@ pub mod env;
 
 pub mod args;
 pub mod catalog;
+pub mod char_width;
 pub mod collections;
 pub mod crypto;
 pub mod error;

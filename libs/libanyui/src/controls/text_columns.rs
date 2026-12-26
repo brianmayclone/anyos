@@ -2,18 +2,20 @@
 
 use alloc::vec::Vec;
 
+use anyos_std::char_width::char_width;
+
 /// Screen column of the byte `col`. Tabs reach to the next multiple of `tab`.
 pub(crate) fn screen_column(line: &[u8], col: usize, tab: usize) -> usize {
     let end = col.min(line.len());
-    let shown = line[..end].iter().fold(0, |x, b| x + width(*b, x, tab));
+    let shown = (0..end).fold(0, |x, i| x + width(line, i, x, tab));
     shown + col - end
 }
 
 /// The byte whose character covers the screen column, or the line's end.
 pub(crate) fn byte_at(line: &[u8], column: usize, tab: usize) -> usize {
     let mut x = 0;
-    for (i, b) in line.iter().enumerate() {
-        x += width(*b, x, tab);
+    for i in 0..line.len() {
+        x += width(line, i, x, tab);
         if x > column {
             return i;
         }
@@ -21,11 +23,44 @@ pub(crate) fn byte_at(line: &[u8], column: usize, tab: usize) -> usize {
     line.len()
 }
 
-fn width(b: u8, x: usize, tab: usize) -> usize {
-    match b {
+/// Columns of the character that begins at the byte `i`, which stands at `x`.
+/// None for the other bytes of a character.
+pub(crate) fn width(line: &[u8], i: usize, x: usize, tab: usize) -> usize {
+    match line[i] {
         b'\t' => tab.max(1) - x % tab.max(1),
-        _ => !continues(b) as usize,
+        0..=0x7f => 1,
+        b if continues(b) => 0,
+        _ => letter_width(&line[i..]),
     }
+}
+
+/// As wide as libfont draws it: emoji take two columns, also those that only
+/// the selector behind them turns into one.
+fn letter_width(text: &[u8]) -> usize {
+    const SELECTOR: &[u8] = "\u{fe0f}".as_bytes();
+    let end = (1..text.len()).find(|i| !continues(text[*i])).unwrap_or(text.len());
+    let Some(letter) = core::str::from_utf8(&text[..end]).ok().and_then(|t| t.chars().next()) else { return 1 };
+    match letter {
+        // Drawn as nothing.
+        '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}'
+        | '\u{20e3}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' => 0,
+        '\u{1f000}'.. => 2,
+        '\u{a1}'.. if text[end..].starts_with(SELECTOR) => 2,
+        _ => char_width(letter).max(1) as usize,
+    }
+}
+
+/// Whether the text has to be drawn anew from byte `i`, because the character
+/// before it does not have the width of one letter.
+pub(crate) fn realigns(line: &[u8], i: usize) -> bool {
+    if i == 0 || i >= line.len() || line[i - 1] < 0x80 || width(line, i, 0, 1) == 0 {
+        return false;
+    }
+    let mut before = previous_char(line, i);
+    while before > 0 && width(line, before, 0, 1) == 0 {
+        before = previous_char(line, before);
+    }
+    width(line, before, 0, 1) != 1
 }
 
 fn continues(b: u8) -> bool {
@@ -178,6 +213,19 @@ mod tests {
         assert_eq!(at, [0, 4, 5, 8, 9, 10, 12]);
         let back: Vec<usize> = [0, 3, 4, 5, 7, 8, 9, 10].iter().map(|c| byte_at(line, *c, 4)).collect();
         assert_eq!(back, [0, 0, 1, 2, 2, 3, 5, 6]);
+    }
+
+    #[test]
+    fn emoji_take_two_columns() {
+        let line = "a😀\"❤️b漢c👨‍👩x".as_bytes();
+        let text = core::str::from_utf8(line).unwrap();
+        let at: Vec<(char, usize)> = text.char_indices().map(|(i, c)| (c, screen_column(line, i, 4))).collect();
+        let of = |c: char| at.iter().find(|(l, _)| *l == c).unwrap().1;
+        assert_eq!(['a', '😀', '"', '❤', 'b', '漢', 'c', '👨', '👩', 'x'].map(of), [0, 1, 3, 4, 6, 7, 9, 10, 12, 14]);
+        assert_eq!([0, 1, 2, 3, 4].map(|c| byte_at(line, c, 4)), [0, 1, 1, 5, 6]);
+        let cuts: String = text.char_indices().filter(|(i, _)| realigns(line, *i)).map(|(_, c)| c).collect();
+        assert_eq!(cuts, "\"bc👩x");
+        assert_eq!(width(b"\xff\xfe", 0, 0, 4), 1);
     }
 
     #[test]

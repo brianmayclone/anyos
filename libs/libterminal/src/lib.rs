@@ -50,70 +50,7 @@ impl Cell {
     }
 }
 
-/// Determine the display width of a Unicode character.
-/// Returns 2 for CJK wide characters, 0 for combining/zero-width, 1 otherwise.
-pub fn char_width(c: char) -> u8 {
-    let cp = c as u32;
-    // Zero-width and combining characters
-    if is_combining(c) || cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0xFEFF {
-        return 0;
-    }
-    // CJK wide character ranges
-    if (cp >= 0x1100 && cp <= 0x115F)   // Hangul Jamo
-        || cp == 0x2329 || cp == 0x232A  // Angle brackets
-        || (cp >= 0x2E80 && cp <= 0x303E) // CJK Radicals, Kangxi, Ideographic Description, CJK Symbols
-        || (cp >= 0x3040 && cp <= 0x33BF) // Hiragana, Katakana, Bopomofo, Hangul Compat Jamo, Kanbun, CJK Strokes
-        || (cp >= 0x3400 && cp <= 0x4DBF) // CJK Unified Ext A
-        || (cp >= 0x4E00 && cp <= 0xA4CF) // CJK Unified, Yi Syllables/Radicals
-        || (cp >= 0xA960 && cp <= 0xA97C) // Hangul Jamo Extended-A
-        || (cp >= 0xAC00 && cp <= 0xD7A3) // Hangul Syllables
-        || (cp >= 0xF900 && cp <= 0xFAFF) // CJK Compatibility Ideographs
-        || (cp >= 0xFE10 && cp <= 0xFE6F) // Vertical forms, CJK Compat Forms, Small Form Variants
-        || (cp >= 0xFF01 && cp <= 0xFF60) // Fullwidth Forms
-        || (cp >= 0xFFE0 && cp <= 0xFFE6) // Fullwidth Signs
-        || (cp >= 0x1F300 && cp <= 0x1F9FF) // Emoji (Miscellaneous Symbols, Emoticons, etc.)
-        || (cp >= 0x20000 && cp <= 0x2FA1F) // CJK Unified Ext B-F, Compat Supplement
-        || (cp >= 0x30000 && cp <= 0x323AF)
-    // CJK Unified Ext G-I
-    {
-        return 2;
-    }
-    1
-}
-
-/// Check if a character is a Unicode combining character (zero-width).
-pub fn is_combining(c: char) -> bool {
-    let cp = c as u32;
-    (cp >= 0x0300 && cp <= 0x036F)   // Combining Diacritical Marks
-    || (cp >= 0x0483 && cp <= 0x0489) // Cyrillic combining
-    || (cp >= 0x0591 && cp <= 0x05BD) // Hebrew combining
-    || (cp >= 0x05BF && cp <= 0x05BF)
-    || (cp >= 0x05C1 && cp <= 0x05C2)
-    || (cp >= 0x05C4 && cp <= 0x05C5)
-    || (cp >= 0x05C7 && cp <= 0x05C7)
-    || (cp >= 0x0610 && cp <= 0x061A) // Arabic combining
-    || (cp >= 0x064B && cp <= 0x065F)
-    || cp == 0x0670
-    || (cp >= 0x06D6 && cp <= 0x06DC)
-    || (cp >= 0x06DF && cp <= 0x06E4)
-    || (cp >= 0x06E7 && cp <= 0x06E8)
-    || (cp >= 0x06EA && cp <= 0x06ED)
-    || (cp >= 0x0730 && cp <= 0x074A) // Syriac combining
-    || (cp >= 0x07A6 && cp <= 0x07B0) // Thaana combining
-    || (cp >= 0x0900 && cp <= 0x0903) // Devanagari combining
-    || (cp >= 0x093A && cp <= 0x094F)
-    || (cp >= 0x0951 && cp <= 0x0957)
-    || (cp >= 0x0962 && cp <= 0x0963)
-    || (cp >= 0x0E31 && cp <= 0x0E31) // Thai combining
-    || (cp >= 0x0E34 && cp <= 0x0E3A)
-    || (cp >= 0x0E47 && cp <= 0x0E4E)
-    || (cp >= 0x1AB0 && cp <= 0x1AFF) // Combining Diacritical Marks Extended
-    || (cp >= 0x1DC0 && cp <= 0x1DFF) // Combining Diacritical Marks Supplement
-    || (cp >= 0x20D0 && cp <= 0x20FF) // Combining Diacritical Marks for Symbols
-    || (cp >= 0xFE00 && cp <= 0xFE0F) // Variation Selectors
-    || (cp >= 0xFE20 && cp <= 0xFE2F) // Combining Half Marks
-    || (cp >= 0xE0100 && cp <= 0xE01EF) // Variation Selectors Supplement
-}
+pub use anyos_std::char_width::{char_width, is_combining};
 
 /// Convert a 256-color index to an ARGB color.
 pub fn color_256(idx: u32, colors: &[u32; 8], bright: &[u32; 8]) -> u32 {

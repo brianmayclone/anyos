@@ -3,6 +3,7 @@
 
 use super::text_columns::{
     block_end, class, indentation, next_char, next_word, opening_row, opens_block, previous_char, previous_word,
+    realigns,
 };
 use super::chrome::Symbol;
 use super::text_carets::{Caret, CaretCommand, Drag};
@@ -475,12 +476,17 @@ impl TextEditor {
         let mut start = range.start;
         for part in line[range].split(|b| *b == b'\t') {
             if !part.is_empty() {
-                // The hints lie between its pieces.
+                // The hints lie between its pieces. Behind an emoji the text
+                // goes on in its own column.
                 let end = start + part.len();
                 let hints = self.hints_of(row);
-                let cuts = hints.iter().map(|h| h.0).filter(|at| (start + 1..end).contains(at)).chain([end]);
+                let mut cuts: Vec<usize> = hints.iter().map(|h| h.0).filter(|at| (start + 1..end).contains(at)).collect();
+                if !part.is_ascii() {
+                    cuts.extend((start + 1..end).filter(|at| realigns(line, *at)));
+                    cuts.sort_unstable();
+                }
                 let mut from = start;
-                for cut in cuts {
+                for cut in cuts.into_iter().chain([end]) {
                     if from < cut {
                         let x = x + (self.letter_column(row, from) as u32 * char_width) as i32;
                         crate::draw::draw_text_ex(surface, x, y, color, &line[from..cut], self.font_id, size);

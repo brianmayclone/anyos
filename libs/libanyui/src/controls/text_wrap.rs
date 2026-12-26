@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use super::text_columns::{indentation, screen_column};
+use super::text_columns::{indentation, screen_column, width as letter_width};
 use super::text_editor::TextEditor;
 
 /// Narrower than this, nobody could read it.
@@ -36,7 +36,7 @@ pub(crate) fn pieces(line: &[u8], tab: usize, width: usize, hints: &[(usize, usi
             continue;
         }
         let column = plain + before;
-        plain = if *b == b'\t' { plain + tab.max(1) - plain % tab.max(1) } else { plain + 1 };
+        plain += letter_width(line, i, plain, tab);
         before += hints.iter().filter(|h| h.0 == i).map(|h| h.1).sum::<usize>();
         let next = plain + before;
         let last = all[all.len() - 1];

@@ -8,6 +8,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **anyOS Studio, large files and projects:** typing in a file with many thousand lines is as quick as in a short one, and undo keeps only what changed instead of whole copies of the text. A large folder opens without waiting for the search for names, which now goes on beside your work.
 - **anyOS Studio, Git:** a single change of a file can go into the next commit while the others wait (*Code > Stage or Unstage Change at Cursor*).
 - **anyOS Studio, Python:** hints and errors stay in the right place behind an emoji, and only the wrong name is marked instead of the rest of the line.
+- **Emoji in editors:** what follows an emoji no longer overlaps it, and the cursor stands in the right place. In the Terminal, emoji such as ✅ take two columns and signs such as 🖥 one, as Linux programs expect.
 - **anyOS Studio, call stack:** calls in libraries without source code are one line, *External Code*, instead of a list of addresses.
 - **Programs start a little faster:** a program no longer waits 32 ms each time it sets its menu or copies something.
 - **The pointer keeps moving** while the disk is busy. After signing in, or when a program or another wallpaper was loading, the whole desktop could stand still for half a second and longer on a slow disk.
