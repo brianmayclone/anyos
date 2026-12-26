@@ -506,20 +506,19 @@ Portable Network Graphics.
 
 | Feature | Supported |
 |---------|-----------|
-| 8-bit RGB | Yes |
-| 8-bit RGBA | Yes |
-| 8-bit grayscale, with or without alpha | Yes |
+| RGB and RGBA | 8 and 16 bits (the upper 8 bits are used) |
+| Grayscale | 1, 2, 4, 8 and 16 bits, with alpha 8 and 16 bits |
+| A single transparent colour (tRNS) | Yes |
 | Filter types 0-4 (None, Sub, Up, Average, Paeth) | Yes |
 | DEFLATE decompression | Yes (fixed + dynamic Huffman) |
 | Interlaced (Adam7) | Yes |
-| 16-bit channels | No |
 | Palette (indexed color) | 1, 2, 4 and 8 bits, including palette transparency |
 
-**Scratch needed:** Use `probe().scratch_needed` for the 32 KiB sliding window, decompressed scanlines and compressed IDAT data.
+**Scratch needed:** Use `probe().scratch_needed` for the decompressed scanlines and the compressed IDAT data.
 
 ### JPEG
 
-JPEG/JFIF baseline format.
+JPEG/JFIF format.
 
 | Feature | Supported |
 |---------|-----------|
@@ -530,7 +529,7 @@ JPEG/JFIF baseline format.
 | YCbCr to RGB conversion | Yes (fixed-point integer math) |
 | Huffman coding | Yes |
 | Quantization tables | Yes |
-| Progressive JPEG (SOF2) | No |
+| Progressive JPEG (SOF2) | Yes |
 | Arithmetic coding | No |
 | CMYK color space | No |
 
@@ -585,7 +584,7 @@ Google WebP image format.
 |---------|-----------|
 | RIFF/WEBP container | Yes |
 | Lossless (VP8L) | Yes |
-| Lossy (VP8) | No (probe returns dimensions, decode returns Unsupported) |
+| Lossy (VP8) | Yes |
 | Alpha channel | Yes |
 | VP8X extensions (animated, ICC, EXIF) | No |
 | Animation | No |
