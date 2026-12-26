@@ -2,6 +2,7 @@
 #include "swap_present.h"
 #include "device.h"
 #include "provider.h"
+#include "queue_buffers.h"
 #include "swap_buffers.h"
 #include "../dcomp/scene.h"
 #include "../graphics_stats.h"
@@ -88,14 +89,15 @@ static Hr swap_show(Swap *s, unsigned sync, unsigned flags, const PresentInfo *i
     if (sync > 4 || (flags & ~(flips ? 13u : 1u))) return INVALID_CALL;
     if (sync && !flips) return UNSUPPORTED;
     if (__atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
-    Hr hr = s->real ? REAL(s->real,DEV_REMOVED)(s->real) : device_error((D3DDevice *)s->device);
+    Hr hr = s->queue ? queue_buffers_error(s->queue) : s->real ? REAL(s->real,DEV_REMOVED)(s->real) : device_error((D3DDevice *)s->device);
     if (!hr && (flags & 1)) hr = s->desc.window ? swap_blit(s,NULL) : 0;
     else if (!hr) {
         if (flips) swap_pace(s,sync);
         CpuSurface *src = s->texture->storage;
         if (!tex_acquire(src,TEX_RENDER)) hr = INVALID_CALL;
         else {
-            hr = swap_complete(s,src,info);
+            // Direct3D 12 buffers are whole frames, rectangles are only a hint.
+            hr = s->drawn ? queue_buffers_fetch(s->drawn,src) : swap_complete(s,src,info);
             if (!hr && s->real) {
                 int part = info && s->front && s->front->desc.width == src->desc.width &&
                            s->front->desc.height == src->desc.height && s->front->desc.format == src->desc.format;

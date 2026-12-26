@@ -11,7 +11,7 @@ including its connection to WXE. A native building block can exist independently
 | D3D9 / 9Ex | Software device, diffuse triangles, depth and stencil, 2D texture storage without sampling | D3D9 windowed fixed-function subset | System32 WGL provider through GDI, optional VirGL | 9Ex, shaders, device loss, multiple devices and texture stages | windows_d3d9.c, windows_d3d9_32.c, windows_d3d9_texture32.c |
 | D3D10 / 10.1 | Missing | D3D10CreateDevice1 subset, 9_1 profile | Shared D3D11 storage, recursive device lock | Base D3D10 entry point, general draw pipeline and higher levels | windows_d3d10.h |
 | D3D11 | Missing | Levels 9_1 to 11_1 with shaders, on DXVK and lavapipe. Without the provider a small device for textures, clear, update, copy and staging map | [Direct3D 11 provider](#direct3d-11-for-pe32) on the processor | PE32, video devices, shared handles, a Vulkan driver for the real GPU | windows_d3d11.h, windows_d3d11_draw.c |
-| D3D12 | Missing | Devices, queues, copies and fences, on vkd3d-proton and lavapipe | [Direct3D 12 provider](#direct3d-12-for-pe32) on the processor | Swap chains on a command queue, so nothing appears in a window yet. PE32, a Vulkan driver for the real GPU | windows_d3d12.c |
+| D3D12 | Missing | Devices, queues, shaders and swap chains in a window, on vkd3d-proton and lavapipe | [Direct3D 12 provider](#direct3d-12-for-pe32) on the processor | PE32, a Vulkan driver for the real GPU | windows_d3d12.c |
 | DXGI | Missing | Factory 1 to 5, adapters, surfaces, windowed blit and flip swap chains, chains for composition | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, tearing and display synchronization | windows_dxgi_surface.h, windows_swap.h, windows_dcomp.c |
 | DirectComposition | Missing | Devices of both generations, visuals, clips, transforms, surfaces and swap chains as content | Composed on the processor, drawn by the window host with per-pixel opacity | Animations, effects, 3D transforms, surfaces from handles or windows | windows_dcomp.c, windows_dcomp2.c, windows_backdrop.c |
 | Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets, gradient and image brushes, command lists, cubic scaling and further effects. Present: bitmap brushes, layers, stroke styles, blend modes, blur, shadow, atlas, scale and 2D transforms, and application effects that pass or blend their inputs; effects with their own shaders are missing | windows_d2d.h, windows_d2d_paint.c |
@@ -100,8 +100,15 @@ stored as `/System/share/wxe/d3d9.dll`. WXE copies it to
 Vulkan. They use the Vulkan library of the Direct3D 11 provider and need it in the
 image. A program that brings its own `d3d12.dll` gets its own.
 
-DXGI cannot create a swap chain for a Direct3D 12 command queue yet. A program can
-calculate and read back pictures, but not show them in a window.
+DXGI makes the swap chain on the command queue of the program. The program draws
+into buffers of Direct3D 12. For each frame WXE copies the buffer on the same queue,
+waits for the copy and shows it in the window (`d3d11/queue_buffers.c`). Only the
+flip models and formats with four bytes per pixel are supported. There is no
+waitable object and no exclusive full screen.
+`bash tests/compat/build-pe-d3d12-window.sh OUT.exe` builds the probe for that.
+
+The shaders run on the processor. A Vulkan driver for the graphics card is still
+missing here, see [#2339](https://github.com/brianmayclone/anyos/issues/2339).
 
 The build needs the tools of the Direct3D 11 provider and `mingw-w64-tools` for the
 interface compiler `widl`. Results are kept in `~/.cache/anyos/wxe-d3d12`. Without

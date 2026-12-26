@@ -4,11 +4,13 @@
 #include "device.h"
 #include "dxgi_device.h"
 #include "provider.h"
+#include "queue_buffers.h"
 #include "swap_buffers.h"
 #include "window_pixels.h"
 
-// DEVICE is one of this library, or REAL is one of another.
-static Hr swap_create(Object *f, Object *device, Object *real, const SwapDesc *d, unsigned stretch,
+// DEVICE is one of this library, REAL is one of another or QUEUE is a
+// Direct3D 12 command queue.
+static Hr swap_create(Object *f, Object *device, Object *real, Object *queue, const SwapDesc *d, unsigned stretch,
                       unsigned alpha, void **out) {
     uintptr_t dc = d->window ? WxeGetSurface(d->window) : 0;
     if (d->window && !dc) return INVALID_CALL;
@@ -21,11 +23,16 @@ static Hr swap_create(Object *f, Object *device, Object *real, const SwapDesc *d
     s->alpha = alpha;
     void *own = NULL;
     Hr hr = 0;
-    if (real) {
+    if (real || queue) {
         hr = wxe_builtin_device(&own);
         if (!hr) {
             device = own;
             ((D3DDevice *)own)->edge = 8192;
+        }
+        if (!hr && queue) {
+            REAL(queue,COM_RETAIN)(queue);
+            s->queue = queue;
+        } else if (!hr) {
             REAL(real,COM_RETAIN)(real);
             s->real = real;
             s->context = real_context(real);
@@ -37,6 +44,7 @@ static Hr swap_create(Object *f, Object *device, Object *real, const SwapDesc *d
     if (hr) {
         real_release(s->context);
         real_release(s->real);
+        real_release(s->queue);
         HeapFree(GetProcessHeap(),0,s);
         return hr;
     }
@@ -45,6 +53,8 @@ static Hr swap_create(Object *f, Object *device, Object *real, const SwapDesc *d
     *out = s;
     return 0;
 }
+static Hr swap_create1(Object *f, void *raw, uintptr_t window, const SwapDesc1 *d,
+                       const FullscreenDesc *full, void *output, void **out);
 Hr factory_swapchain(Object *f, void *raw, void *desc, void **out) {
     if (!out) return INVALID_CALL;
     *out = NULL;
@@ -56,7 +66,12 @@ Hr factory_swapchain(Object *f, void *raw, void *desc, void **out) {
     SwapDesc *d = desc;
     if (!device || !d || !d->window) return INVALID_CALL;
     Object *real = NULL;
-    if (device->methods != d3d_device_methods && !is_ten(device) && !(real = real_device(device))) return INVALID_CALL;
+    if (device->methods != d3d_device_methods && !is_ten(device) && !(real = real_device(device))) {
+        // Direct3D 12 uses the same flip models through either entry point.
+        SwapDesc1 one = {d->width,d->height,d->format,0,d->samples,d->quality,d->usage,d->buffers,0,d->effect,0,d->flags};
+        FullscreenDesc full = {d->numerator,d->denominator,d->scan,d->scaling,d->windowed};
+        return swap_create1(f,device,d->window,&one,&full,NULL,out);
+    }
     // The single buffer is preserved across Present. This also supplies
     // the sequential model's content guarantee without a buffer rotation.
     if (!d->windowed || !dx_color_format(d->format) || d->effect > 1 || d->flags || d->samples != 1 ||
@@ -64,7 +79,7 @@ Hr factory_swapchain(Object *f, void *raw, void *desc, void **out) {
         real_release(real);
         return UNSUPPORTED;
     }
-    Hr hr = swap_create(f,device,real,d,0,0,out);
+    Hr hr = swap_create(f,device,real,NULL,d,0,0,out);
     real_release(real);
     return hr;
 }
@@ -96,10 +111,13 @@ static Hr swap_create1(Object *f, void *raw, uintptr_t window, const SwapDesc1 *
         old.scan = full->scan;
         old.scaling = full->scaling;
     }
-    Object *real = NULL;
-    if (device->methods != d3d_device_methods && !is_ten(device) && !(real = real_device(device))) return INVALID_CALL;
-    Hr hr = swap_create(f,device,real,&old,d->scaling,d->alpha,out);
+    Object *real = NULL, *queue = NULL;
+    if (device->methods != d3d_device_methods && !is_ten(device) && !(real = real_device(device)) &&
+        !(queue = queue_of(device))) return INVALID_CALL;
+    // Direct3D 12 knows only the flip models.
+    Hr hr = queue && !flips ? INVALID_CALL : swap_create(f,device,real,queue,&old,d->scaling,d->alpha,out);
     real_release(real);
+    real_release(queue);
     return hr;
 }
 Hr swap_for_window(Object *f, void *device, uintptr_t window, const SwapDesc1 *d,

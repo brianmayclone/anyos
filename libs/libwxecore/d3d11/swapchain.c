@@ -3,6 +3,7 @@
 #include "swapchain.h"
 #include "factory.h"
 #include "provider.h"
+#include "queue_buffers.h"
 #include "swap_buffers.h"
 #include "swap_present.h"
 
@@ -30,6 +31,8 @@ static unsigned swap_release(Swap *s) {
         swap_drop_real(s);
         real_release(s->context);
         real_release(s->real);
+        queue_buffers_drop(s->drawn);
+        real_release(s->queue);
         ((unsigned (*)(Object *))s->factory->methods[2])(s->factory);
         HeapFree(GetProcessHeap(),0,s);
     }
@@ -39,6 +42,7 @@ static Hr swap_factory(Swap *s, const Guid *iid, void **out) {
     return factory_query(s->factory,iid,out);
 }
 static Hr swap_device(Swap *s, const Guid *iid, void **out) {
+    if (s->queue) return queue_buffers_device(s->queue,iid,out);
     return s->real ? REAL(s->real,COM_QUERY,const Guid *,void **)(s->real,iid,out)
                    : device_query(s->device,iid,out);
 }
@@ -135,9 +139,9 @@ static Hr swap_matrix(Swap *s, float *m) {
     __builtin_memcpy(m,swap_identity,sizeof swap_identity);
     return 0;
 }
-// IDXGISwapChain3. Direct3D 11 always draws into buffer 0. The desktop shows
-// sRGB, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709.
-static unsigned swap_index(Swap *s) { (void)s; return 0; }
+// IDXGISwapChain3. Direct3D 11 always draws into buffer 0, Direct3D 12 into one
+// after the other. The desktop shows sRGB, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709.
+static unsigned swap_index(Swap *s) { return s->drawn ? queue_buffers_index(s->drawn) : 0; }
 static Hr swap_color_support(Swap *s, unsigned space, unsigned *out) {
     (void)s;
     if (!out) return INVALID_CALL;

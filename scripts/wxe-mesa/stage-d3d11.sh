@@ -8,7 +8,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/mingw-names.sh"
-id=$(cd "$here" && sha256sum build-d3d11.sh mingw64.ini dxvk.patch llvm-config.sh | sha256sum | cut -c1-32)
+id=$(cd "$here" && sha256sum build-d3d11.sh mingw64.ini lavapipe.patch dxvk.patch llvm-config.sh | sha256sum | cut -c1-32)
 store=${ANYOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/anyos}/wxe-d3d11/$id
 files=(wxe-d3d11.dll wxe-vulkan.dll dxvk.txt mesa.rst llvm.txt)
 

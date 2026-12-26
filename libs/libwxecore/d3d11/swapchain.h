@@ -5,6 +5,8 @@
 #pragma once
 #include "texture.h"
 
+struct QueueBuffers;
+
 typedef struct {
     unsigned width, height, numerator, denominator, format, scan, scaling;
     unsigned samples, quality, usage, buffers;
@@ -50,6 +52,9 @@ typedef struct {
     // Its frames are read back into the stores above, on a private device.
     Object *real, *context, *target, *staging;
     Object *earlier[SWAP_BUFFERS]; // like older
+    // A Direct3D 12 queue draws into resources of its own (queue_buffers.h).
+    Object *queue;
+    struct QueueBuffers *drawn;
 } Swap;
 typedef struct { unsigned numerator, denominator, scan, scaling; int windowed; } FullscreenDesc;
 extern const void *const swap_methods[40];

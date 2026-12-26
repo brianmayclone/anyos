@@ -24,14 +24,19 @@ Hr factory_query(Object *f, const Guid *iid, void **out) {
     *out = f;
     return 0;
 }
+// The flags switch off reactions to Alt+Enter, Print Screen and mode changes.
+// WXE has none of these reactions, so only the window is remembered.
+static uintptr_t associated;
 static Hr associate(Object *f, uintptr_t hwnd, unsigned flags) {
-    (void)f; (void)hwnd; (void)flags;
-    return UNSUPPORTED;
+    (void)f;
+    if (flags > 7 || (!hwnd && flags)) return INVALID_CALL;
+    __atomic_store_n(&associated,hwnd,__ATOMIC_RELAXED);
+    return 0;
 }
 static Hr association(Object *f, uintptr_t *out) {
     (void)f;
     if (!out) return INVALID_CALL;
-    *out = 0;
+    *out = __atomic_load_n(&associated,__ATOMIC_RELAXED);
     return 0;
 }
 static Hr software(Object *f, uintptr_t module, void **out) {
@@ -132,4 +137,9 @@ __declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
     }
     com_release(&list->base);
     return hr;
+}
+// The only flag asks for the debug layer, which WXE does not have.
+__declspec(dllexport) Hr CreateDXGIFactory2(unsigned flags, const Guid *id, void **out) {
+    if (flags & ~1u) return INVALID_CALL;
+    return CreateDXGIFactory1(id,out);
 }

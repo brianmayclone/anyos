@@ -2,6 +2,7 @@
 #include "swap_buffers.h"
 #include "device.h"
 #include "provider.h"
+#include "queue_buffers.h"
 #include "window_pixels.h"
 
 int swap_flips(const Swap *s) { return s->desc.effect >= 3; }
@@ -60,6 +61,11 @@ Hr swap_buffer(Swap *s, unsigned index, const Guid *iid, void **out) {
     if (!out) return INVALID_CALL;
     *out = NULL;
     if (index >= s->desc.buffers || __atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
+    if (s->drawn) {
+        Hr hr = queue_buffers_get(s->drawn,index,iid,out);
+        __atomic_clear(&s->busy,__ATOMIC_RELEASE);
+        return hr;
+    }
     if (s->real) {
         Hr hr = swap_real_buffer(s,index,iid,out);
         __atomic_clear(&s->busy,__ATOMIC_RELEASE);
@@ -92,6 +98,11 @@ Hr swap_allocate(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt
     Hr hr = d3d_texture(s->device,&desc,NULL,&next);
     if (hr) return hr;
     Object *target = NULL, *staging = NULL;
+    QueueBuffers *drawn = NULL;
+    if (s->queue && (hr = queue_buffers_make(s->queue,buffers,w,h,fmt,&drawn))) {
+        tex_release(next);
+        return hr;
+    }
     if (s->real) {
         hr = real_texture(s->real,w,h,fmt,TEX_DEFAULT,TEX_RTV | TEX_SRV,0,&target);
         if (!hr) hr = real_texture(s->real,w,h,fmt,TEX_STAGING,0,TEX_READ,&staging);
@@ -115,6 +126,7 @@ Hr swap_allocate(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt
             tex_release(next);
             real_release(target);
             real_release(staging);
+            queue_buffers_drop(drawn);
             return hr;
         }
         swap_drop_ring(s);
@@ -123,6 +135,8 @@ Hr swap_allocate(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt
     swap_drop_real(s);
     s->target = target;
     s->staging = staging;
+    queue_buffers_drop(s->drawn);
+    s->drawn = drawn;
     D3DTexture *prev = s->texture;
     s->texture = next;
     s->desc.width = w;
@@ -143,7 +157,8 @@ Hr swap_resize(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt, 
         if (!w) w = s->desc.width;
         if (!h) h = s->desc.height;
     }
-    int held = __atomic_load_n(&s->texture->base.refs,__ATOMIC_ACQUIRE) != 1 || real_held(s->target);
+    int held = __atomic_load_n(&s->texture->base.refs,__ATOMIC_ACQUIRE) != 1 || real_held(s->target) ||
+               queue_buffers_held(s->drawn);
     for (unsigned i = 0; i < SWAP_BUFFERS; ++i) held |= real_held(s->earlier[i]);
     for (unsigned i = 1; i < SWAP_BUFFERS; ++i)
         held |= s->older[i] && __atomic_load_n(&s->older[i]->base.refs,__ATOMIC_ACQUIRE) != 1;
@@ -154,6 +169,13 @@ Hr swap_resize(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt, 
 }
 Hr swap_resize1(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt, unsigned flags,
                        const unsigned *nodes, void *const *queues) {
-    (void)nodes; (void)queues; // Direct3D 12 only
+    // Direct3D 12 names a queue for every buffer. There is one node, and the
+    // chain keeps the queue it was made with.
+    (void)nodes;
+    for (unsigned i = 0; s->queue && queues && i < (buffers ? buffers : s->desc.buffers); ++i) {
+        Object *queue = queue_of(queues[i]);
+        real_release(queue);
+        if (queue != s->queue) return queue ? UNSUPPORTED : INVALID_CALL;
+    }
     return swap_resize(s,buffers,w,h,fmt,flags);
 }

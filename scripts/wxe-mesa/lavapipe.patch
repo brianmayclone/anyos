@@ -1,0 +1,30 @@
+--- a/src/gallium/auxiliary/gallivm/lp_bld_init.c
++++ b/src/gallium/auxiliary/gallivm/lp_bld_init.c
+@@ -43,6 +43,11 @@
+ #include <llvm/Config/llvm-config.h>
+ #include <llvm-c/Analysis.h>
+ #include <llvm-c/BitWriter.h>
++#include <llvm-c/Support.h>
++
++#if defined(__MINGW32__) && defined(__x86_64__)
++extern void ___chkstk_ms(void);
++#endif
+ 
+ static bool gallivm_initialized = false;
+ 
+@@ -308,6 +313,15 @@
+     */
+    LLVMLinkInMCJIT();
+ 
++#if defined(__MINGW32__) && defined(__x86_64__)
++   /* anyOS: shaders are compiled for the target "win32", where the probe of
++    * large stack frames has the name of the Microsoft runtime. Without it a
++    * shader with such a frame jumps to address 0. The function of MinGW
++    * keeps the same registers.
++    */
++   LLVMAddSymbol("__chkstk", (void *)___chkstk_ms);
++#endif
++
+    lp_init_env_options();
+ 
+    lp_set_target_options();

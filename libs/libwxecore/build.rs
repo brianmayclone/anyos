@@ -619,6 +619,7 @@ fn build_graphics() {
         "d3d11/factory",
         "d3d11/object",
         "d3d11/provider",
+        "d3d11/queue_buffers",
         "d3d11/state",
         "d3d11/swap_buffers",
         "d3d11/swap_create",

@@ -80,6 +80,7 @@ if [[ ! -e $llvm/LICENSE.TXT ]]; then
 fi
 
 unpack mesa-25.0.7.tar.xz mesa
+patch --fuzz=0 -s -p1 -d mesa <"$here/lavapipe.patch"
 unpack directx-headers-1.614.1.tar.gz directx
 cp -R directx/include/{directx,dxguids} mesa/include/
 sed "/^windres=/a llvm-config='$llvm/bin/llvm-config'" "$here/mingw64.ini" >lavapipe.ini

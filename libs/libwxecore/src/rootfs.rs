@@ -980,6 +980,7 @@ d3d9.dll!Direct3DCreate9=forward:wxegdi.dll!Direct3DCreate9
 d3d10_1.dll!D3D10CreateDevice1=forward:wxegdi.dll!D3D10CreateDevice1
 dxgi.dll!CreateDXGIFactory=forward:wxegdi.dll!CreateDXGIFactory1
 dxgi.dll!CreateDXGIFactory1=forward:wxegdi.dll!CreateDXGIFactory1
+dxgi.dll!CreateDXGIFactory2=forward:wxegdi.dll!CreateDXGIFactory2
 dcomp.dll!DCompositionCreateDevice=forward:wxegdi.dll!DCompositionCreateDevice
 dcomp.dll!DCompositionCreateDevice2=forward:wxegdi.dll!DCompositionCreateDevice2
 dcomp.dll!DCompositionCreateDevice3=forward:wxegdi.dll!DCompositionCreateDevice2
