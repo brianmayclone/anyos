@@ -4,7 +4,7 @@ use super::{current_process_pd, read_wxe_string, security, waits::tell_thread, S
 use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
 use crate::task::restriction::{new_loan, Restriction};
 use crate::task::scheduler::{current_process_identity, current_thread_credentials, current_thread_uid, current_tid, end_loan, run_thread_as};
-use crate::task::users::windows_setup::installer;
+use crate::task::users::windows_setup::manages;
 use alloc::{string::String, sync::Arc, vec::Vec};
 
 const LIMIT: usize = 256 * 1024;
@@ -29,6 +29,9 @@ struct Endpoint {
     policy: security::Policy,
     listening: bool,
     com: bool,
+    /// Root or an installation opened it for the machine. A sandbox has the same
+    /// number and is not one.
+    machine: bool,
 }
 
 // Exact layout of the architecture-independent WxePacket header. The
@@ -84,6 +87,7 @@ struct InterfacePolicy {
     server: u64,
     slot: u32,
     policy: security::Policy,
+    machine: bool,
 }
 
 /// A thread that found no call. It looks again when it is told to.
@@ -196,7 +200,7 @@ fn endpoint<'a>(all: &'a [Endpoint], name: &str, uid: u16) -> Result<&'a Endpoin
         .or_else(|| {
             all.iter()
                 .filter(named)
-                .filter(|e| !e.com && installer(e.uid) && (e.policy.explicit() || uid == 0))
+                .filter(|e| !e.com && e.machine && (e.policy.explicit() || uid == 0))
                 .min_by_key(|e| e.uid)
         })
         .ok_or(UNAVAILABLE)
@@ -218,7 +222,7 @@ fn send(pd: u64, port: u64, header: u64, input: u64) -> Result<(), u32> {
     let bytes = packet.payload(input)?;
     let mut bus = RPC.lock();
     let ep = endpoint(&bus.endpoints, &name, uid)?;
-    if !ep.policy.admits(ep.uid, uid, gid, limits, PORT_CONNECT) {
+    if !ep.policy.admits(ep.uid, ep.machine, uid, gid, limits, PORT_CONNECT) {
         return Err(DENIED);
     }
     if !ep.listening {
@@ -342,6 +346,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
                 return Err(DENIED);
             }
             let policy = security::Policy::capture(b, security::Kind::Port)?;
+            let machine = manages();
             let mut bus = RPC.lock();
             if bus.endpoints.iter().any(|e| e.uid == uid && e.name == name) {
                 return Err(1740); // RPC_S_DUPLICATE_ENDPOINT
@@ -358,6 +363,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
                 policy,
                 listening: false,
                 com: false,
+                machine,
             });
         }
         2 => {
@@ -395,7 +401,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
             let (_, gid, limits) = current_thread_credentials();
             let bus = RPC.lock();
             let ep = endpoint(&bus.endpoints, &name, uid)?;
-            if !ep.policy.admits(ep.uid, uid, gid, limits, PORT_CONNECT) {
+            if !ep.policy.admits(ep.uid, ep.machine, uid, gid, limits, PORT_CONNECT) {
                 return Err(DENIED);
             }
             if !ep.listening {
@@ -422,6 +428,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         // while it is valid. A null descriptor releases the slot.
         8 if a < 32 => {
             let policy = security::Policy::capture(b, security::Kind::Port)?;
+            let machine = manages();
             let mut bus = RPC.lock();
             let slot = a as u32;
             bus.interfaces.retain(|i| i.server != pd || i.slot != slot);
@@ -430,6 +437,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
                     server: pd,
                     slot,
                     policy,
+                    machine,
                 });
             }
         }
@@ -457,7 +465,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
             // whom the endpoint let in.
             let server = current_process_identity().0;
             if (server == uid || interface.policy.explicit())
-                && !interface.policy.admits(server, uid, gid, call.limits, PORT_CONNECT)
+                && !interface.policy.admits(server, interface.machine, uid, gid, call.limits, PORT_CONNECT)
             {
                 return Err(DENIED);
             }
@@ -500,6 +508,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
                 policy,
                 listening: true,
                 com: true,
+                machine: false,
             });
         }
         11 => return receive(pd, 0, b, c, true),

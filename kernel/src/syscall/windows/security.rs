@@ -569,12 +569,12 @@ impl Policy {
     /// account does not see the endpoints of another. The exception are those
     /// of the system and of approved installations with an access list that
     /// grants it to the caller: this is how a service of the machine serves its
-    /// users. Root needs no list.
-    pub(super) fn admits(&self, server: u16, uid: u16, gid: u16, limits: Restriction, right: u32) -> bool {
+    /// users. Root needs no list. `machine` says that one of them opened it.
+    pub(super) fn admits(&self, server: u16, machine: bool, uid: u16, gid: u16, limits: Restriction, right: u32) -> bool {
         if server == uid {
             return self.permits(uid, gid, limits, right);
         }
-        installer(server) && (self.explicit() || uid == 0) && self.check(uid, gid, limits, false, false, right)
+        machine && (self.explicit() || uid == 0) && self.check(uid, gid, limits, false, false, right)
     }
 
     /// Whether there is an access list and not only the default.

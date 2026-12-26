@@ -342,6 +342,8 @@ pub(crate) fn load_and_run_with_args_x86_64(
     );
     let cwd = if let Some(dir) = working_directory {
         dir
+    } else if account.is_some() {
+        WXE_SYSTEM32
     } else if !inherited_cwd.is_empty() && (windows_parent || on_c_drive(inherited_cwd)) {
         inherited_cwd
     } else {
@@ -380,6 +382,8 @@ pub(crate) fn load_and_run_with_args_x86_64(
     } else {
         parent_caps | crate::task::capabilities::CAP_AUTO_GRANTED
     };
+    // Another account does not get what the creator may do with the system.
+    let caps = if account.is_some() { caps & !crate::task::capabilities::CAP_OF_THE_SYSTEM } else { caps };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
     crate::task::scheduler::set_thread_app_id(tid, name);
 
@@ -909,6 +913,15 @@ fn wow64_environment(mut vars: Vec<String>, wow64: bool) -> Vec<String> {
         vars.retain(|v| !name(v).eq_ignore_ascii_case("PROCESSOR_ARCHITEW6432"));
     }
     vars
+}
+
+/// The environment of a service: that of the machine. Of its starter it takes only
+/// the language and the settings of WXE, for example the version of Windows.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn service_environment(starter: Vec<String>) -> Vec<String> {
+    let mut entries = profile_environment(false, true);
+    entries.extend(starter.into_iter().filter(|e| e.split_once('=').is_some_and(|(name, _)| for_windows(name))));
+    entries
 }
 
 /// Machine defaults, optionally including the provisioned local profile.

@@ -15,11 +15,16 @@ for bits in 32 64; do
         llvm-dlltool -m "$machine" -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
     }
     make_import kernel32 GetLastError@0 ExitProcess@4 Sleep@4 CreateFileW@28 WriteFile@20 \
-        CloseHandle@4 CopyFileW@12 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 GetModuleFileNameW@12
+        CloseHandle@4 CopyFileW@12 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 GetModuleFileNameW@12 \
+        GetCommandLineW@0 WTSGetActiveConsoleSessionId@0 SetEnvironmentVariableW@8 GetEnvironmentVariableW@12 GetCurrentDirectoryW@8 TerminateProcess@8 GetExitCodeProcess@8
     make_import advapi32 OpenSCManagerW@12 CreateServiceW@52 OpenServiceW@12 DeleteService@4 \
         StartServiceCtrlDispatcherW@4 RegisterServiceCtrlHandlerExW@12 SetServiceStatus@8 \
         RegCreateKeyExW@36 RegSetValueExW@24 RegCloseKey@4 AllocateAndInitializeSid@44 CheckTokenMembership@12 RegDeleteKeyW@8 \
-        QueryServiceStatus@8 StartServiceW@12
+        QueryServiceStatus@8 StartServiceW@12 OpenProcessToken@12 CreateRestrictedToken@36 CreateProcessAsUserW@44 \
+        ImpersonateLoggedOnUser@4 RevertToSelf@0 ConvertStringSecurityDescriptorToSecurityDescriptorW@16
+    make_import wtsapi32 WTSQueryUserToken@8
+    make_import rpcrt4 RpcServerUseProtseqEpW@16 RpcServerListen@12 RpcBindingFromStringBindingW@8 \
+        RpcBindingFree@4 RpcMgmtIsServerListening@4
     clang --target="$target"-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_setup_service.c" -o "$tmp/build.obj"
     lld-link /machine:"$arch" /nodefaultlib /entry:mainCRTStartup /subsystem:console \

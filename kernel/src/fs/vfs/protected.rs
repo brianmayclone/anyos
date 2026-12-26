@@ -311,10 +311,10 @@ fn own_grants(path: &str, uid: u16) -> bool {
 
 /// Whether an approved Windows installation may change this. It gets the shared
 /// parts of drive C:, not the drive itself or the database of WXE beside it.
-/// The rights of the files still count.
+/// The rights of the files still count. A sandbox that it starts gets nothing.
 fn setup_may(path: &str, uid: u16) -> bool {
     use crate::task::users::windows_setup;
-    uid == windows_setup::UID && windows_setup::available() && setup_area(path)
+    uid == windows_setup::UID && windows_setup::manages() && setup_area(path)
 }
 
 fn setup_area(path: &str) -> bool {
@@ -326,6 +326,21 @@ fn setup_area(path: &str) -> bool {
             ["Windows", "Program Files", "Program Files (x86)"].iter().any(|d| d.eq_ignore_ascii_case(top))
         })
         && parts.next().is_some()
+}
+
+/// Whether a sandbox of an approved installation keeps out here. Its files have
+/// the same owner, so their rights alone would let it in.
+fn setup_sandbox(path: &str, uid: u16) -> bool {
+    use crate::task::users::windows_setup;
+    uid == windows_setup::UID && !windows_setup::manages() && setup_area(path) && !open_to_sandbox(path, uid)
+}
+
+/// Its temporary files and the user settings of its account
+fn open_to_sandbox(path: &str, uid: u16) -> bool {
+    let path = super::path::normalize_path(path).to_ascii_lowercase();
+    let Some(rest) = path.strip_prefix("/system/var/wxe/drive_c/windows/") else { return false };
+    let inside = |folder: &str| rest.strip_prefix(folder).is_some_and(|r| r.len() > 1 && r.starts_with('/'));
+    inside("temp") || inside(&alloc::format!("wxeregistry/80000001-{:08x}", uid))
 }
 
 fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
@@ -349,6 +364,9 @@ pub(super) fn change(path: &str) -> Result<(), FsError> {
     if may_grant(path, uid) || setup_may(path, uid) {
         return Ok(());
     }
+    if setup_sandbox(path, uid) {
+        return Err(FsError::PermissionDenied);
+    }
     enforce(scope(path), cache_builder(path))
 }
 
@@ -367,6 +385,9 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
         // Files without a place in the tree have no folder to protect.
         if !path.contains('/') || may_grant(path, uid) || setup_may(path, uid) {
             return Ok(());
+        }
+        if setup_sandbox(path, uid) {
+            return Err(FsError::PermissionDenied);
         }
         (scope(path), cache_builder(path))
     };
@@ -456,6 +477,19 @@ mod tests {
             "/System/var/wxe/drive_cc/Windows/a", "/System/bin/ls", "/Applications/A.app", "/boot/a",
         ] {
             assert!(!setup_area(p), "{p}");
+        }
+    }
+    #[test]
+    fn area_of_their_sandboxes() {
+        const C: &str = "/System/var/wxe/drive_c/Windows";
+        for p in ["Temp/a", "TEMP/a/b", "WXERegistry/80000001-00000384/KSoftware"] {
+            assert!(open_to_sandbox(&alloc::format!("{C}/{p}"), 900), "{p}");
+        }
+        for p in [
+            "Temp", "Temp/", "Temp/../System32/a", "Temporary/a", "System32/a", "WXERegistry", "WXERegistry/800000023/KSoftware",
+            "WXERegistry/80000001-00000000/KSoftware", "WXERegistry/80000001-00000384",
+        ] {
+            assert!(!open_to_sandbox(&alloc::format!("{C}/{p}"), 900), "{p}");
         }
     }
     #[test]

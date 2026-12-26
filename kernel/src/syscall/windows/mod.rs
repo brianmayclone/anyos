@@ -3286,6 +3286,10 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
         Some(entries)
     } else {
         let Some(mut entries) = inherited_environment() else { return 0 };
+        if service.is_some() {
+            // The variables of the starter are its own business.
+            entries = crate::task::loader::service_environment(entries);
+        }
         if service.is_some() || crt::machine_temp() {
             let scope = if service.is_some() {
                 crate::task::loader::windows_temp::ExecutionTemp::default()
@@ -3324,11 +3328,11 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
         return 0;
     };
     let name = path.rsplit('/').next().unwrap_or("windows");
-    let stdio = loader::SpawnStdio {
+    let stdio = if service.is_some() { loader::SpawnStdio::NONE } else { loader::SpawnStdio {
         stdout_pipe: scheduler::current_thread_stdout_pipe(),
         stdin_pipe: scheduler::current_thread_stdin_pipe(),
         pty_id: scheduler::current_thread_pty_id(),
-    };
+    } };
     #[cfg(target_arch = "x86_64")]
     let mut handle = 0;
     #[cfg(target_arch = "x86_64")]

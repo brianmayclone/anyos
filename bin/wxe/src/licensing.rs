@@ -118,21 +118,41 @@ fn document_ids(blob: &[u8]) -> Option<Vec<[u8; 16]>> {
     }
 }
 
-fn directory() -> String {
-    format!(
-        "{}/license-documents",
-        libwxecore::config::WxeConfig::defaults().db
-    )
+/// The store lies where Windows has it. Approved installations change what is
+/// below `C:\Windows`, but not the database of WXE, which held it before.
+fn store(name: &str) -> [String; 2] {
+    let config = libwxecore::config::WxeConfig::defaults();
+    [
+        format!("{}/Windows/System32/spp/{name}", config.drive_c),
+        format!("{}/{name}", config.db),
+    ]
 }
 
+fn make_store(dir: &str) {
+    if let Some((parent, _)) = dir.rsplit_once('/') {
+        let _ = fs::mkdir(parent);
+    }
+    let _ = fs::mkdir(dir);
+}
+
+fn filenames(id: [u8; 16]) -> [String; 2] {
+    store("license-documents").map(|dir| format!("{dir}/{:032x}.xrm-ms", u128::from_be_bytes(id)))
+}
+
+fn exists(path: &str) -> bool {
+    fs::lstat(path, &mut [0; 7]) == 0
+}
+
+/// The file of a document. If there is none, where a new one goes.
 fn filename(id: [u8; 16]) -> String {
-    format!("{}/{:032x}.xrm-ms", directory(), u128::from_be_bytes(id))
+    let [new, old] = filenames(id);
+    if !exists(&new) && exists(&old) { old } else { new }
 }
 
 fn install(blob: &[u8]) -> Result<[u8; 16], u32> {
     let id = document_ids(blob).ok_or(INVALID_LICENSE)?[0];
-    let dir = directory();
-    let _ = fs::mkdir(&dir);
+    let [dir, _] = store("license-documents");
+    make_store(&dir);
     let path = filename(id);
     let mut stat = [0; 7];
     if fs::lstat(&path, &mut stat) == 0 {
@@ -166,7 +186,7 @@ fn list_ids(query: &[u8]) -> Result<Vec<[u8; 16]>, u32> {
         _ => return Err(0xc004f016),
     }
     let mut ids = Vec::new();
-    for entry in fs::read_dir(&directory()).map_err(|_| NO_PRODUCT)? {
+    for entry in store("license-documents").iter().filter_map(|dir| fs::read_dir(dir).ok()).flatten() {
         if !entry.is_file() || entry.is_symlink || entry.size > 4 * 1024 * 1024 {
             continue;
         }
@@ -266,15 +286,17 @@ fn service_info(key: &[u8]) -> Result<Vec<u8>, u32> {
 // persisted entry for this exact application and optional SKU. A later
 // SLLoadApplicationPolicies must then report missing policies.
 fn invalidate(query: &[u8]) -> u32 {
-    let dir = format!(
-        "{}/policy-cache",
-        libwxecore::config::WxeConfig::defaults().db
-    );
-    let mut stat = [0; 7];
-    if fs::lstat(&dir, &mut stat) != 0 {
-        let _ = fs::mkdir(&dir);
+    let [dir, old] = store("policy-cache");
+    make_store(&dir);
+    if exists(&old) && invalidate_in(&old, query) != 0 {
+        return STORE_ERROR;
     }
-    if fs::lstat(&dir, &mut stat) != 0 || stat[0] != 1 || stat[2] & 1 != 0 {
+    invalidate_in(&dir, query)
+}
+
+fn invalidate_in(dir: &str, query: &[u8]) -> u32 {
+    let mut stat = [0; 7];
+    if fs::lstat(dir, &mut stat) != 0 || stat[0] != 1 || stat[2] & 1 != 0 {
         return STORE_ERROR;
     }
     let app = u128::from_be_bytes(query[..16].try_into().unwrap());
@@ -288,7 +310,7 @@ fn invalidate(query: &[u8]) -> u32 {
     {
         return STORE_ERROR;
     }
-    match fs::read_dir(&dir) {
+    match fs::read_dir(dir) {
         Ok(mut entries) => {
             if entries.any(|e| e.name.eq_ignore_ascii_case(&name)) {
                 STORE_ERROR
@@ -364,15 +386,15 @@ pub fn serve() {
                     continue;
                 }
             },
-            (PERSIST, 16 | 32) | (INSTALL, 1..) | (REMOVE, 16) if process::getuid() != 0 => {
+            (PERSIST, 16 | 32) | (INSTALL, 1..) | (REMOVE, 16) if !matches!(process::getuid(), 0 | 900) => {
                 ADMIN_REQUIRED
             }
             (PERSIST, 16 | 32) => invalidate(&data),
             (REMOVE, 16) => {
-                let path = filename(data.as_slice().try_into().unwrap());
-                if fs::lstat(&path, &mut [0; 7]) != 0 {
+                let mut paths = filenames(data.as_slice().try_into().unwrap()).into_iter().filter(|p| exists(p)).peekable();
+                if paths.peek().is_none() {
                     NOT_INSTALLED
-                } else if fs::unlink(&path) != 0 {
+                } else if paths.any(|p| fs::unlink(&p) != 0) {
                     STORE_ERROR
                 } else {
                     0

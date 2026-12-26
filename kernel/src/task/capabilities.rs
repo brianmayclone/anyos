@@ -60,14 +60,18 @@ pub const CAP_SENSITIVE: CapSet = CAP_FILESYSTEM
     | CAP_PRINT
     | CAP_COMPOSITOR;
 
+/// Rights over the computer itself and over other programs. A sandbox and a
+/// service of an approved installation have none of them.
+pub const CAP_OF_THE_SYSTEM: CapSet =
+    CAP_DEVICE | CAP_COMPOSITOR | CAP_SYSTEM | CAP_MANAGE_PERMS | CAP_DEBUG | CAP_HYPERVISOR;
+
 /// What a sandbox leaves of the capabilities of a thread.
 pub fn within(caps: CapSet, limits: super::restriction::Restriction) -> CapSet {
     if limits.is_none() {
         return caps;
     }
-    let system = CAP_DEVICE | CAP_COMPOSITOR | CAP_SYSTEM | CAP_MANAGE_PERMS | CAP_DEBUG | CAP_HYPERVISOR;
     let shared = CAP_NETWORK | CAP_AUDIO | CAP_DISPLAY | CAP_PROCESS | CAP_PRINT | CAP_CAMERA;
-    caps & !system & !if limits.is_locked() { shared } else { 0 }
+    caps & !CAP_OF_THE_SYSTEM & !if limits.is_locked() { shared } else { 0 }
 }
 
 /// What the user decided about an app.
