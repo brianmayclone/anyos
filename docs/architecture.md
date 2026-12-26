@@ -1408,7 +1408,7 @@ capabilities=filesystem,dll # Comma-separated capability list
 | **screenshot** | Screenshot tool |
 | **store** | App Store |
 | **surf** | Web browser (HTML/CSS/JS via libwebview) |
-| **updater** | System updater |
+| **updater** | Opens the updates in the settings |
 | **videoplayer** | Video player |
 | **vnc-settings** | VNC server settings |
 | **webmanager** | Web management tool |

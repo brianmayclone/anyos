@@ -44,7 +44,7 @@ lxeshell	com.anyos.lxeshell	/Applications/Management/LXE Shell.app	lxeshell_sess
 assistant	com.anyos.assistant	/Applications/Assistant.app	assistant_conversations	ComboBox,Checkbox	Assistant options without messages
 notifications	com.anyos.notifications	/Applications/Notifications.app	notifications_history	DataGrid,Toolbar	Notification views without message contents
 keyboard	com.anyos.keyboard	/Applications/Keyboard.app	keyboard_layout	SegmentedControl,Canvas	Layout selection without keystrokes
-updater	com.anyos.updater	/Applications/Software Update.app	updater_progress	ProgressBar,Checkbox,DataGrid	Update progress and package selection
+updater	com.anyos.updater	/Applications/Software Update.app	updater_progress	Button	Opens the updates in the settings
 diskusage	com.anyos.diskusage	/Applications/Disk Usage.app	diskusage_usage	TreeView,DataGrid,ProgressBar	Disk analysis progress and filesystem views
 runner	com.anyos.runner	/System/Runner.app	runner_task	Button,Canvas	Quick Search task and confirmation availability without query content
 crashdialog	com.anyos.crashdialog	/System/CrashDialog.app	crashdialog_report	Button	Crash report presentation and available detail controls without report contents

@@ -27,9 +27,8 @@ from an installation running 0.4.1425. The plan listed 315 files to
 replace and a 115.8 MiB download. A cold boot after installation reported
 0.4.1426 and the next check found the system up to date.
 
-The old mirror client remains available through the Software Update
-application's explicit `--legacy` argument. It uses a different manifest
-and does not perform the signed release check described here.
+The application Software Update opens this page of the settings. Packages of
+a mirror are installed with `apkg`.
 
 ## What changes
 

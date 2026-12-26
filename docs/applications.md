@@ -685,20 +685,17 @@ empty. WebGL, WebAssembly, IndexedDB and printing are missing. See [Surf](surf.m
 ---
 
 ### Software Update
-**System updater**
+**Opens the updates in the settings**
 
 | | |
 |---|---|
 | ID | `com.anyos.updater` |
 | Category | System |
-| Capabilities | filesystem, network, display, dll, event, thread, pipe, shm, process |
+| Capabilities | dll, event, shm |
 
-Checks for and installs system updates:
-- Compares local system manifest against remote repository
-- Lists available updates with changelogs
-- Download and install with progress bar
-- Worker thread for non-blocking downloads
-- System file and package updates
+Starts Settings on the page that looks for updates of the system and installs
+them, see [system updates](system-updates.md). It shows a message if Settings
+cannot be opened.
 
 ---
 
@@ -764,7 +761,7 @@ Each app declares required capabilities in its `Info.conf`. Missing capabilities
 | Capability | Description | Used by |
 |---|---|---|
 | `filesystem` | File system access (open, read, write, readdir) | Most apps |
-| `network` | TCP/UDP socket access | Surf, anyMail, anyzilla, Updater, Diagnostics |
+| `network` | TCP/UDP socket access | Surf, anyMail, anyzilla, Diagnostics |
 | `display` | Direct display/screen access | Clock, Screenshot, Installer, Runner, Keyboard |
 | `dll` | Dynamic library loading (libanyui, librender, etc.) | All GUI apps |
 | `event` | Event system (compositor events, input) | All GUI apps |

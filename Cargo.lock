@@ -3843,11 +3843,7 @@ name = "updater"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
- "dynlink",
  "libanyui_client",
- "libhttp_client",
- "libinstall",
- "libzip_client",
 ]
 
 [[package]]
