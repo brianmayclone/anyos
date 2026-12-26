@@ -18,6 +18,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Faster Linux windows:** programs with GTK 3 draw blended pictures several times faster. DBeaver no longer hangs while it connects.
 - **Java:** `jstack` and `jcmd` can read the state of a running Java program.
 - **Windows apps:** dialogs stay above the window they belong to. PowerPoint shows the slide, its text, notes and preview, but its window sometimes stays dark at the start. Word can write PDF files. All of this was tested with scripts and without a signed-in account.
+- **Visual Studio:** Community 2026 builds a C# console program and runs it with Ctrl+F5. The program appears in a console window of its own. This was tested with a small project and without a signed-in account. .NET Framework 4.8 has to be installed first. Breakpoints, Windows Forms and C++ are not tested yet.
 - **Android apps:** an app no longer freezes when a surface closes while a picture arrives. Compressed textures load faster without a graphics card.
 - **AVM:** sound without gaps, drives that work in the background, and Secure Boot with a security chip (TPM 2.0) for guests. This was tested on AMD processors only.
 - **anyOS Studio:** Git branches, who changed a line, back and forward, several text cursors, parameters while typing and breakpoints that count or write a message. It shows who calls a function and which types are derived from another, and while a program is stopped, values stand behind the lines.
