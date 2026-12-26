@@ -13,7 +13,7 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
         v.p.text(x, y, 14, TEXT, &line);
         y += 21;
     }
-    v.p.text(x, y + 6, 12, QUIET, t("Two chapters can be played so far, more will follow."));
+    v.p.text(x, y + 6, 12, QUIET, t("Four chapters can be played so far, more will follow."));
     y += 36;
     let told: Vec<_> = s.world_summaries.iter().filter(|w| w.land == crate::land::STORY).collect();
     let room = ((foot - 12 - y) / LINE).max(1) as usize;
