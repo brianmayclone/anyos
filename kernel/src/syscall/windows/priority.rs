@@ -11,6 +11,18 @@ const SET_INFORMATION: u32 = 0x200;
 const LIMITED_QUERY: u32 = 0x1000;
 const CLASSES: [(u32, i8); 4] = [(0x40, -4), (0x4000, -2), (0x20, 0), (0x8000, 2)];
 
+/// Boost of a new process from the bits of its start mode. Without a request
+/// it is normal, or a lower class of the creator.
+pub(super) fn of_child(mode: u32, creator: i8) -> i8 {
+    match (mode & 8 != 0, mode >> 16 & 3) {
+        (true, _) => 2,
+        (_, 1) => -4,
+        (_, 2) => -2,
+        (_, 3) => 0,
+        _ => creator.min(0),
+    }
+}
+
 /// Query (`wanted` is 0) or change the class of a process. Returns the class
 /// now in force, 0 on failure.
 pub(super) fn class(handle: u64, wanted: u32) -> u64 {

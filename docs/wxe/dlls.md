@@ -657,6 +657,11 @@ suspended process can be terminated. `CREATE_SUSPENDED` counts once. PE32 has no
 `CreateProcessW` accepts `CREATE_SUSPENDED` in PE32+ programs. The process is
 complete, but its first thread waits for `ResumeThread`.
 
+`CreateProcess` accepts one of the classes IDLE, BELOW_NORMAL, NORMAL and
+ABOVE_NORMAL, and refuses two at once with error 87. Without a class the child
+is NORMAL, or gets the class of its creator if that is lower. The HIGH and
+REALTIME classes are refused. Test: `tests/compat/windows_start_priority.c`.
+
 ## Memory of another process
 
 `ReadProcessMemory`, `WriteProcessMemory`, `VirtualAllocEx`, `VirtualFreeEx`,

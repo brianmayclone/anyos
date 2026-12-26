@@ -850,7 +850,12 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         priority::CLASS if a3 != 0 => return priority::throttling(a1, a2, a3 == 2),
         #[cfg(target_arch = "x86_64")]
-        priority::CLASS => return priority::class(a1, a2 as u32),
+        priority::CLASS => {
+            // 32-bit programs hand over the pseudo handle without its upper half.
+            let narrow = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+            let handle = if narrow && a1 == 0xffff_ffff { NT_CURRENT_PROCESS } else { a1 };
+            return priority::class(handle, a2 as u32);
+        }
         // WxePollIdle(0, NULL) reports the caller's first empty message
         // wait. Windowless GUI threads never poll a native surface.
         #[cfg(target_arch = "x86_64")]
@@ -3180,7 +3185,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
     // Bit 9 marks a requested window state in bits 10 to 13.
     // Bit 14 gives a console program a window of its own. Bit 15 leaves its
     // redirected standard streams as they are.
-    if mode & !0xffff != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
+    // Bits 16 and 17 request the idle (1), below-normal (2) or normal (3) class.
+    if mode & !0x3ffff != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
         || restrict::spawn_forbidden()
     {
         return 0;
@@ -3303,7 +3309,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
             Some((files, filtered.then_some(&selected[split..])))
         };
         loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment,
-            if mode & 8 != 0 { 2 } else { priority_boost(current_process_pd()).min(0) },
+            priority::of_child(mode, priority_boost(current_process_pd())),
             (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits,
             (mode & 512 != 0).then_some((mode >> 10 & 15) as u8),
             (mode & 0x4000 != 0).then_some(

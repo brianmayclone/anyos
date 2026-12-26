@@ -459,6 +459,14 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
                   const StartupAttributes *attributes, const uint64_t *limits, u32 show);
+static u32 priority_class(uintptr_t handle, u32 wanted);
+enum {
+    NORMAL_CLASS = 0x20,
+    IDLE_CLASS = 0x40,
+    BELOW_CLASS = 0x4000,
+    ABOVE_CLASS = 0x8000,
+    PRIORITY_CLASSES = NORMAL_CLASS | IDLE_CLASS | BELOW_CLASS | ABOVE_CLASS,
+};
 // Attributes that ask for nothing beyond the default: no access list and a
 // handle that is not inherited. As in Windows the length does not matter.
 static int default_security(const void *attributes) {
@@ -482,9 +490,8 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     // WXE never starts a busy cursor, matching STARTF_FORCEOFFFEEDBACK.
     const u32 use_show = 0x1, no_feedback = 0x80, use_std = 0x100;
     const u32 unicode_environment = 0x400;
-    const u32 normal = 0x20, above = 0x8000;
     const u32 detached = 8, new_console = 16; // DETACHED_PROCESS, CREATE_NEW_CONSOLE
-    u32 allowed = 0x08000000u | normal | above | unicode_environment | detached | new_console;
+    u32 allowed = 0x08000000u | PRIORITY_CLASSES | unicode_environment | detached | new_console;
     const StartupAttributes *attributes = NULL;
 #ifdef _WIN64
     const u32 suspended = 4;
@@ -505,7 +512,8 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         }
     }
 #endif
-    if ((flags & (normal | above)) == (normal | above) || (flags & (detached | new_console)) == (detached | new_console)) {
+    u32 class = flags & PRIORITY_CLASSES;
+    if ((class & (class - 1)) || (flags & (detached | new_console)) == (detached | new_console)) {
         SetLastError(87);
         return 0;
     }
@@ -634,7 +642,14 @@ static const void *redirect_system(const void *app, int wide, u16 *copy, u32 cap
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
                   const StartupAttributes *attributes, const uint64_t *limits, u32 show) {
-    int above = !!(flags & 0x8000);
+    // Without a class the child gets NORMAL, or a lower one of its creator.
+    u32 class = flags & PRIORITY_CLASSES;
+    u32 choice = class == IDLE_CLASS ? 1u << 16 : class == BELOW_CLASS ? 2u << 16
+               : class == NORMAL_CLASS ? 3u << 16 : class ? 8 : 0;
+    if (!class) {
+        class = priority_class(UINTPTR_MAX, 0);
+        if (class != IDLE_CLASS && class != BELOW_CLASS) class = NORMAL_CLASS;
+    }
 #ifdef _WIN64
     poll_jobs(0);
 #endif
@@ -660,7 +675,7 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     uint64_t options[6] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
                            attributes ? (uintptr_t)attributes->handles : 0,
                            attributes ? attributes->count : 0, limits ? *limits : 0};
-    u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0) | (above ? 8 : 0) | show;
+    u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0) | choice | show;
     if (options[3])
         mode |= 16;
     if (attributes && attributes->require_no_shadow_stack)
@@ -688,12 +703,12 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     }
     uintptr_t handle = DISPATCH_CHILD | ((++generation << 7) & DISPATCH_ID_MASK) | (slot << 1);
 #ifdef _WIN64
-    *child = (Child){handle, tid, 2, 0, 0, above ? 0x8000u : 0x20u};
+    *child = (Child){handle, tid, 2, 0, 0, class};
     uintptr_t thread = handle + 1;
     handle = spawned >> 32;
     int known = handle && WxeNativeDuplicate(UINTPTR_MAX, handle, UINTPTR_MAX, &child->own, 0, 0, 2);
 #else
-    *child = (Child){handle, tid, 3, 0, 0, above ? 0x8000u : 0x20u};
+    *child = (Child){handle, tid, 3, 0, 0, class};
     uintptr_t thread = handle + 1;
 #endif
     leave();
