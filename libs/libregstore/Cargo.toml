@@ -1,0 +1,9 @@
+[package]
+name = "libregstore"
+version = "0.1.0"
+edition = "2021"
+description = "Ordered records in one file, with a bounded cache and commits that survive a power failure"
+
+[dependencies]
+
+[workspace]
