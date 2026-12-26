@@ -179,6 +179,31 @@ def type_terminal_input(guest):
     time.sleep(.65)
 
 
+def hidden_input(guest):
+    """What a program in a Linux shell reads hidden never shows up."""
+    def picture():
+        path = guest.log.with_name("hidden-input.ppm")
+        try:
+            guest.send(f'screendump "{path}"')
+            header, _, pixels = path.read_bytes().partition(b"\n255\n")
+            check(header == b"P6\n1024 768", "the stock desktop shows the Terminal")
+            return [pixels[3 * (1024 * y + 200):3 * (1024 * y + 820)] for y in range(250, 600)]
+        finally:
+            path.unlink(missing_ok=True)
+
+    guest.enter("lxe run /bin/bash -c 'echo HIDDEN ready; read -s x; echo HIDDEN $x'")
+    guest.wait(rb"HIDDEN ready\r?\n", 30)
+    time.sleep(1)
+    before = picture()
+    guest.text("abcdef")
+    time.sleep(1)
+    check(picture() == before, "the Terminal shows hidden input")
+    guest.key("ret")
+    guest.wait(rb"HIDDEN abcdef\r?\n", 20)
+    guest.wait(guest.done, 20)
+    time.sleep(.65)
+
+
 def check(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -873,6 +898,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         guest.command("lxe run /opt/linux_service " + action)
                 with guest.step("keys for a program that reads the terminal"):
                     terminal_input(guest)
+                    hidden_input(guest)
                 # Installing does not wait until no Linux program runs.
                 with guest.step("installing next to a running program"):
                     debs = "lxe pkg install /System/var/lxe/rootfs/opt/held"
