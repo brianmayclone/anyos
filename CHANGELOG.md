@@ -23,6 +23,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **French and Italian:** the campaign of Forger, the descriptions in the App Store and the installation are translated.
 - **Packages:** Escape closes the windows that install packages, also those of Windows, macOS and Android. A damaged file is called damaged, and more reasons are translated.
 - **Sharp symbols:** the symbols on buttons, in lists and in setup windows are drawn for the size and scale of the display. Before, all came from pictures of 32 pixels, and larger ones were blurred.
+- Forger: folds in the land and corners of rooms no longer have hard dark lines, the shadow there is soft and as deep as light really allows.
 - Forger: in winter ice grows on rivers and lakes from the shore outwards. Thin ice cracks and breaks under you, icy water takes your health, and holes freeze over again. Cut a hole to fish through it. Ships break thin ice and are held fast by thick ice.
 - Forger: new land appears without stutter, it is built in half the time.
 - **Linux system folders:** only root creates new names in folders such as `/var` and `/run` of the Linux environment. Before, every account could prepare the folder of a service that is installed later.

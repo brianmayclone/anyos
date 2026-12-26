@@ -395,7 +395,7 @@ macro_rules! occlusion_tap {
     other = uLens.z / (uLens.w - texture2D(uDepth, tap).r);
     delta = vec3((tap - 0.5) * uLens.xy, 1.0) * other - here;
     far = dot(delta, delta);
-    hidden += max(dot(delta, normal) - 0.03 * z * 0.05 - 0.02, 0.0) / (far + 0.06) * clamp(1.6 - far * 0.45, 0.0, 1.0);
+    hidden += max(dot(delta, normal) - 0.0015 * z - 0.02, 0.0) * inversesqrt(far + 0.02) * clamp(1.6 - far * 0.45, 0.0, 1.0);
 "
         )
     };
@@ -458,8 +458,10 @@ void main() {
     occlusion_tap!("-0.47", "0.47"), occlusion_tap!("-0.74", "-0.12"),
     occlusion_tap!("-0.38", "-0.75"), occlusion_tap!("0.40", "-0.84"),
     occlusion_tap!("0.95", "-0.25"), occlusion_tap!("0.72", "0.68"),
-    "    float open = clamp(1.0 - hidden * 0.19, 0.0, 1.0);
-    open = mix(open * open, 1.0, clamp(z * 0.03 - 0.3, 0.0, 1.0));
+    "    // Each point counts by its height above the surface alone, however near it
+    // is. A gentle fold in the land keeps most of its light that way.
+    float open = clamp(1.0 - hidden * 0.14, 0.0, 1.0);
+    open = mix(open, 1.0, clamp(z * 0.03 - 0.3, 0.0, 1.0));
     gl_FragColor = vec4(raw > 0.99999 ? 1.0 : open, 0.0, 0.0, 1.0);
 }
 "

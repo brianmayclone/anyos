@@ -30,7 +30,11 @@ pub fn line(s: &mut GameState) -> Demo {
         let ways = w.lines.way(c);
         if ways == 2 && over > 14 && bridge == 0 {
             bridge = 1;
-            stops.push(near(c, [-14.0, 1.0, 24.0], [12.0, -4.0, 0.0]));
+            // From whichever side the land lies low enough to look from.
+            let high = |side: f32| w.lines.height(c[0] - 14, c[2] + side as i32);
+            let side = if high(24.0) <= high(-24.0) { 24.0 } else { -24.0 };
+            let up = (high(side) - c[1]).max(0) as f32 + 15.0; // above the trees
+            stops.push(near(c, [-14.0, up, side], [6.0, -4.0, 0.0]));
             stops.push(near(c, [-6.0, 3.0, 2.2], [20.0, 0.0, 0.0]));
         }
         if ways == 1 && before != 1 && tunnel == 0 {
