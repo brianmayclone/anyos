@@ -4921,35 +4921,16 @@ impl WebView {
     }
 
     /// Recursively apply stored scroll offsets to LayoutBoxes that match node IDs.
-    /// Only the lists above a box with another offset are changed. The others
-    /// stay shared with what the next layout wants to use again.
-    fn apply_scroll_offsets_to_layout(offsets: &[(usize, i32, i32)], bx: &mut layout::LayoutBox) {
-        struct Path(Vec<(usize, Path)>);
-        fn offset(offsets: &[(usize, i32, i32)], bx: &layout::LayoutBox) -> Option<(i32, i32)> {
+    fn apply_scroll_offsets_to_layout(offsets: &[(usize, i32, i32)], root: &mut layout::LayoutBox) {
+        let offset = |bx: &layout::LayoutBox| {
             let id = bx.node_id.filter(|_| bx.overflow_hidden)?;
             offsets.iter().find(|(node, _, _)| *node == id).map(|&(_, top, left)| (top, left))
-                .filter(|&offset| offset != (bx.scroll_top, bx.scroll_left))
-        }
-        fn find(offsets: &[(usize, i32, i32)], bx: &layout::LayoutBox) -> Option<Path> {
-            let mut below = Vec::new();
-            for (at, child) in bx.children.iter().enumerate() {
-                if let Some(path) = find(offsets, child) {
-                    below.push((at, path));
-                }
-            }
-            (!below.is_empty() || offset(offsets, bx).is_some()).then_some(Path(below))
-        }
-        fn apply(offsets: &[(usize, i32, i32)], bx: &mut layout::LayoutBox, path: &Path) {
-            if let Some((top, left)) = offset(offsets, bx) {
+        };
+        layout::change(root, |bx| offset(bx).is_some_and(|offset| offset != (bx.scroll_top, bx.scroll_left)), |bx| {
+            if let Some((top, left)) = offset(bx) {
                 (bx.scroll_top, bx.scroll_left) = (top, left);
             }
-            for (at, below) in &path.0 {
-                apply(offsets, &mut bx.children[*at], below);
-            }
-        }
-        if let Some(path) = find(offsets, bx) {
-            apply(offsets, bx, &path);
-        }
+        });
     }
 
     fn advance_smooth_scrolls(&mut self, delta_ms: u64) -> bool {
@@ -5252,7 +5233,7 @@ impl WebView {
         Some((f.clamp(0.0, 1.0) * 255.0) as i32)
     }
 
-    fn apply_paint_only_mutation_to_layout(mutation: &js::DomMutation, bx: &mut LayoutBox) {
+    fn apply_paint_only_mutation_to_layout(mutation: &js::DomMutation, root: &mut LayoutBox) {
         let js::DomMutation::SetStyleProperty {
             node_id,
             property,
@@ -5262,7 +5243,7 @@ impl WebView {
             return;
         };
 
-        if bx.node_id == Some(*node_id as usize) {
+        layout::change(root, |bx| bx.node_id == Some(*node_id as usize), |bx| {
             match property.trim().to_ascii_lowercase().as_str() {
                 "color" => {
                     if let Some(c) = crate::css::try_parse_color_pub(value) {
@@ -5322,11 +5303,7 @@ impl WebView {
                 }
                 _ => {}
             }
-        }
-
-        for child in &mut bx.children {
-            Self::apply_paint_only_mutation_to_layout(mutation, child);
-        }
+        });
     }
 
     fn apply_paint_only_mutations_to_layout(mutations: &[js::DomMutation], root: &mut LayoutBox) {
@@ -5413,7 +5390,9 @@ impl WebView {
         } else {
             None
         };
-        Self::apply_form_state_to_layout_box(dom, node_id, attr.as_str(), select_update, root);
+        let select = select_update.map(|(select_id, _)| select_id);
+        layout::change(root, |bx| bx.node_id.is_some_and(|id| id == node_id || Some(id) == select),
+            |bx| Self::apply_form_state_to_layout_box(dom, node_id, attr.as_str(), select_update, bx));
     }
 
     fn apply_form_state_to_layout_box(
@@ -5461,10 +5440,6 @@ impl WebView {
                         .map(String::from);
                 }
             }
-        }
-
-        for child in &mut bx.children {
-            Self::apply_form_state_to_layout_box(dom, node_id, attr, select_update, child);
         }
     }
 

@@ -35,6 +35,7 @@ use crate::renderer::Extent;
 use crate::ImageCache;
 
 mod breaks;
+mod change;
 mod children;
 pub(crate) mod letter;
 pub(crate) mod markers;
@@ -51,6 +52,7 @@ use rare::{set_rare, BackgroundParts, EffectParts, FormParts, MaskParts, Rare};
 
 // Re-export sub-module public items.
 use block::{build_block, build_block_with_forced_outer_width};
+pub(crate) use change::change;
 pub use children::Children;
 pub(crate) use children::ListMark;
 pub(crate) use reuse::{LayoutReuse, ReuseSlot};
