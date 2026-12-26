@@ -124,7 +124,6 @@ fn install_event_target_noop_methods(obj: &JsValue) {
 pub fn make_window(
     vm: &mut Vm,
     document: JsValue,
-    origin: &str,
     viewport_w: u32,
     viewport_h: u32,
 ) -> JsValue {
@@ -474,11 +473,11 @@ pub fn make_window(
     obj.set("Storage".into(), storage_ctor);
     obj.set(
         String::from("localStorage"),
-        storage::make_storage(origin, true, storage_proto.clone()),
+        storage::make_storage(storage_proto.clone()),
     );
     obj.set(
         String::from("sessionStorage"),
-        storage::make_storage(origin, false, storage_proto),
+        storage::make_storage(storage_proto),
     );
 
     // History.

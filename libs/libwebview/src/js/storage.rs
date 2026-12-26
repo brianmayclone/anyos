@@ -1,102 +1,353 @@
-//! Native localStorage / sessionStorage host objects.
+//! `localStorage` and `sessionStorage` (https://html.spec.whatwg.org/#webstorage).
 //!
-//! `make_storage(origin, persistent)` creates a storage object backed by an
-//! in-memory JS object.  When `persistent = true` the data is additionally
-//! written to `/tmp/surf_ls_<sanitized-origin>.dat` on every mutation and
-//! loaded from that file at construction time.
+//! The items are properties of the storage object, so assigning and deleting
+//! them works like calling the methods. After each turn of the scripts,
+//! `Areas::save` passes on what has changed: to a file for `localStorage`, and
+//! to the browser tab for `sessionStorage`, which lives as long as the tab.
 //!
-//! File format (one entry per line):
-//! ```text
-//! key\tvalue\n
-//! ```
-//! Backslash, tab and newline inside keys/values are escaped as `\\`, `\t`,
-//! `\n` respectively.
+//! A file has one line for each item, `key\tvalue`. Backslash, tab and line
+//! ends inside of them are written as `\\`, `\t`, `\n` and `\r`.
 
+use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use libjs::value::JsObject;
+#[cfg(not(feature = "host"))]
+use libstd::sync::Mutex;
+#[cfg(feature = "host")]
+use std::sync::Mutex;
+
+use libjs::value::{JsObject, JsStr, Property};
 use libjs::vm::native_fn;
-use libjs::JsValue;
-use libjs::Vm;
+use libjs::{JsValue, Vm};
 
 use super::arg_string;
 
-// ═══════════════════════════════════════════════════════════
-// Public constructor
-// ═══════════════════════════════════════════════════════════
+type Items<T> = Vec<(T, T)>;
 
-/// Install the methods all storage objects share.
+/// The `sessionStorage` items of a browser tab by origin.
+pub(crate) type Session = Arc<Mutex<BTreeMap<String, Items<String>>>>;
+
+/// Keys and values of an origin may take this many bytes.
+const QUOTA: usize = 5 * 1024 * 1024;
+
+/// Items that a method or another inherited name hides. They live in an
+/// object of their own, under this key.
+const HIDDEN_ITEMS: &str = "\0items";
+
+fn is_hidden(key: &str) -> bool {
+    matches!(key, "getItem" | "setItem" | "removeItem" | "clear" | "key" | "length" | "constructor"
+        | "hasOwnProperty" | "isPrototypeOf" | "propertyIsEnumerable" | "toLocaleString" | "toString" | "valueOf"
+        | "__proto__" | "__non_extensible__" | "__null_proto__" | HIDDEN_ITEMS)
+}
+
+/// Install what all storage objects share.
 pub fn populate_prototype(proto: &mut JsObject) {
-    proto.set_hidden("getItem".into(), native_fn("getItem", storage_get_item));
-    proto.set_hidden("setItem".into(), native_fn("setItem", storage_set_item));
-    proto.set_hidden("removeItem".into(), native_fn("removeItem", storage_remove_item));
-    proto.set_hidden("clear".into(), native_fn("clear", storage_clear));
-    proto.set_hidden("key".into(), native_fn("key", storage_key));
+    proto.set_hidden("getItem".into(), native_fn("getItem", get_item));
+    proto.set_hidden("setItem".into(), native_fn("setItem", set_item));
+    proto.set_hidden("removeItem".into(), native_fn("removeItem", remove_item));
+    proto.set_hidden("clear".into(), native_fn("clear", clear));
+    proto.set_hidden("key".into(), native_fn("key", key));
+    proto.properties.insert("length".into(), Property::accessor(Some(native_fn("length", length)), None));
 }
 
-/// Create a storage object (localStorage or sessionStorage).
-///
-/// * `origin` — the page origin string (e.g. `"https://example.com"`).
-///   Used to derive the persistence file path when `persistent = true`.
-/// * `persistent` — when `true` the storage is loaded from and saved to disk;
-///   when `false` (sessionStorage) data lives only in memory.
-///
-/// `prototype` is `Storage.prototype`, where scripts look for the methods.
-pub fn make_storage(origin: &str, persistent: bool, prototype: Option<Rc<RefCell<JsObject>>>) -> JsValue {
-    let mut obj = JsObject::new();
-    obj.set_hidden(
-        String::from("__data"),
-        JsValue::Object(Rc::new(RefCell::new(JsObject::new()))),
-    );
+/// An empty storage. `Areas::open` fills it.
+pub fn make_storage(prototype: Option<Rc<RefCell<JsObject>>>) -> JsValue {
+    let mut storage = JsObject::new();
+    storage.prototype = prototype;
+    storage.stores_text = true;
+    // The filter only runs for objects with a hook.
+    storage.set_hook = Some(|_, _, _| {});
+    storage.filter = Some(|_, _, value| Some(JsValue::String(value.to_js_string().into())));
+    JsValue::Object(Rc::new(RefCell::new(storage)))
+}
 
-    // For persistent (localStorage), derive the file path and pre-load data.
-    if persistent && !origin.is_empty() {
-        let path = storage_path(origin);
-        if let Ok(contents) = anyos_std::fs::read_to_string(&path) {
-            load_entries_into(&mut obj, &contents);
+// ── Items of an object ──
+
+/// The object that holds an item, if there is one.
+fn holder(storage: &Rc<RefCell<JsObject>>, key: &str) -> Option<Rc<RefCell<JsObject>>> {
+    if !is_hidden(key) {
+        return Some(storage.clone());
+    }
+    match &storage.borrow().properties.get(HIDDEN_ITEMS)?.value {
+        JsValue::Object(hidden) => Some(hidden.clone()),
+        _ => None,
+    }
+}
+
+fn put(storage: &Rc<RefCell<JsObject>>, key: String, value: JsValue) {
+    // Not under the name itself, as `__proto__` would replace the prototype.
+    let stored = if is_hidden(&key) { hidden_key(&key) } else { key.clone() };
+    if is_hidden(&key) && holder(storage, &key).is_none() {
+        let hidden = JsValue::Object(Rc::new(RefCell::new(JsObject::new())));
+        storage.borrow_mut().set_hidden(HIDDEN_ITEMS.into(), hidden);
+    }
+    if let Some(holder) = holder(storage, &key) {
+        holder.borrow_mut().set(stored, value);
+    }
+}
+
+fn hidden_key(key: &str) -> String {
+    alloc::format!("={key}")
+}
+
+fn take_out(storage: &Rc<RefCell<JsObject>>, key: &str) {
+    if let Some(holder) = holder(storage, key) {
+        let mut holder = holder.borrow_mut();
+        match is_hidden(key) {
+            true => holder.properties.remove(&hidden_key(key)),
+            false => holder.properties.remove(key),
+        };
+        holder.invalidate_shape();
+    }
+}
+
+fn items(storage: &Rc<RefCell<JsObject>>) -> Items<JsStr> {
+    let storage = storage.borrow();
+    let text = |property: &Property| match &property.value {
+        JsValue::String(text) => text.clone(),
+        other => other.to_js_string().into(),
+    };
+    let mut items: Items<JsStr> = storage
+        .properties
+        .iter()
+        .filter(|(key, property)| property.enumerable && !is_hidden(key))
+        .map(|(key, property)| (key.clone(), text(property)))
+        .collect();
+    if let Some(JsValue::Object(hidden)) = storage.properties.get(HIDDEN_ITEMS).map(|p| &p.value) {
+        let hidden = hidden.borrow();
+        items.extend(hidden.properties.iter().map(|(key, p)| (JsStr::from(String::from(&key[1..])), text(p))));
+    }
+    items
+}
+
+// ── Methods ──
+
+fn receiver(vm: &mut Vm) -> Option<Rc<RefCell<JsObject>>> {
+    match &vm.current_this {
+        JsValue::Object(storage) if storage.borrow().stores_text => Some(storage.clone()),
+        _ => {
+            let error = vm.make_type_error("Illegal invocation");
+            vm.throw_native(error);
+            None
         }
-        obj.set_hidden(String::from("__path"), JsValue::String(path.into()));
+    }
+}
+
+/// The first `count` arguments have to be there.
+fn has_arguments(vm: &mut Vm, args: &[JsValue], count: usize) -> bool {
+    if args.len() < count {
+        let error = vm.make_type_error("Not enough arguments");
+        vm.throw_native(error);
+    }
+    args.len() >= count
+}
+
+fn get_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(storage) = receiver(vm).filter(|_| has_arguments(vm, args, 1)) else { return JsValue::Undefined };
+    let key = arg_string(vm, args, 0);
+    let Some(holder) = holder(&storage, &key) else { return JsValue::Null };
+    let holder = holder.borrow();
+    let found = if is_hidden(&key) { holder.properties.get(&hidden_key(&key)) } else { holder.properties.get(&key) };
+    found.map_or(JsValue::Null, |property| property.value.clone())
+}
+
+fn set_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(storage) = receiver(vm).filter(|_| has_arguments(vm, args, 2)) else { return JsValue::Undefined };
+    let (key, value) = (arg_string(vm, args, 0), arg_string(vm, args, 1));
+    let others = items(&storage).iter().filter(|(k, _)| **k != *key).map(|(k, v)| k.len() + v.len()).sum::<usize>();
+    if others + key.len() + value.len() > QUOTA {
+        let error = super::window::exception::make(vm, "The quota has been exceeded.", "QuotaExceededError");
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    put(&storage, key, JsValue::String(value.into()));
+    JsValue::Undefined
+}
+
+fn remove_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if let Some(storage) = receiver(vm).filter(|_| has_arguments(vm, args, 1)) {
+        take_out(&storage, &arg_string(vm, args, 0));
+    }
+    JsValue::Undefined
+}
+
+fn clear(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    if let Some(storage) = receiver(vm) {
+        for (key, _) in items(&storage) {
+            take_out(&storage, &key);
+        }
+    }
+    JsValue::Undefined
+}
+
+fn key(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(storage) = receiver(vm).filter(|_| has_arguments(vm, args, 1)) else { return JsValue::Undefined };
+    let index = args[0].to_number();
+    let index = if index.is_finite() { index as i64 as u32 as usize } else { 0 };
+    items(&storage).into_iter().nth(index).map_or(JsValue::Null, |(key, _)| JsValue::String(key))
+}
+
+fn length(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    receiver(vm).map_or(JsValue::Undefined, |storage| JsValue::Number(items(&storage).len() as f64))
+}
+
+// ── Where the items stay ──
+
+enum Place {
+    File(String),
+    Session(Session, String),
+}
+
+impl Place {
+    fn read(&self) -> Items<String> {
+        match self {
+            Self::File(path) => anyos_std::fs::read_to_string(path).map(|text| parse(&text)).unwrap_or_default(),
+            Self::Session(session, origin) => {
+                session.lock().ok().and_then(|session| session.get(origin).cloned()).unwrap_or_default()
+            }
+        }
     }
 
-    obj.prototype = prototype;
-    obj.set_hidden(
-        String::from("length"),
-        JsValue::Number(storage_len(&obj) as f64),
-    );
-
-    JsValue::Object(Rc::new(RefCell::new(obj)))
-}
-
-// ═══════════════════════════════════════════════════════════
-// File path helpers
-// ═══════════════════════════════════════════════════════════
-
-/// Derive a safe filesystem path from `origin`.
-///
-/// Characters outside `[A-Za-z0-9\-.]` are replaced with `_`.
-fn storage_path(origin: &str) -> String {
-    let mut path = String::from("/tmp/surf_ls_");
-    for c in origin.chars() {
-        match c {
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '.' => path.push(c),
-            _ => path.push('_'),
+    fn write(&self, items: Items<String>) {
+        match self {
+            Self::File(path) => {
+                let _ = anyos_std::fs::write_bytes(path, text_of(&items).as_bytes());
+            }
+            Self::Session(session, origin) => {
+                if let Ok(mut session) = session.lock() {
+                    session.insert(origin.clone(), items);
+                }
+            }
         }
     }
-    path.push_str(".dat");
-    path
 }
 
-// ═══════════════════════════════════════════════════════════
-// Serialization helpers
-// ═══════════════════════════════════════════════════════════
+struct Area {
+    storage: Rc<RefCell<JsObject>>,
+    place: Place,
+    /// The items as last read or passed on.
+    known: Items<JsStr>,
+}
 
-/// Escape `s` for the storage file format (backslash, tab, newline → `\\`, `\t`, `\n`).
-fn escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
+impl Area {
+    fn save(&mut self) {
+        let now = items(&self.storage);
+        let same = |(a, b): (&(JsStr, JsStr), &(JsStr, JsStr))| {
+            (a.0.ptr_eq(&b.0) || a.0 == b.0) && (a.1.ptr_eq(&b.1) || a.1 == b.1)
+        };
+        if now.len() == self.known.len() && now.iter().zip(&self.known).all(same) {
+            return;
+        }
+        // Another tab or frame may have changed other items meanwhile.
+        let mut all = self.place.read();
+        all.retain(|(key, _)| {
+            now.iter().any(|(k, _)| **k == **key) || !self.known.iter().any(|(k, _)| **k == **key)
+        });
+        for (key, value) in &now {
+            if self.known.iter().any(|(k, v)| k == key && (v.ptr_eq(value) || v == value)) {
+                continue;
+            }
+            match all.iter_mut().find(|(k, _)| **k == **key) {
+                Some((_, old)) => *old = String::from(&**value),
+                None => all.push((String::from(&**key), String::from(&**value))),
+            }
+        }
+        self.place.write(all);
+        self.known = now;
+    }
+}
+
+/// The storages of a page.
+pub(crate) struct Areas {
+    areas: Vec<Area>,
+    pub(crate) session: Session,
+}
+
+impl Default for Areas {
+    fn default() -> Self {
+        Self { areas: Vec::new(), session: Arc::new(Mutex::new(BTreeMap::new())) }
+    }
+}
+
+impl Areas {
+    /// Fill the storages of a new window. Without an origin they stay empty,
+    /// and nothing is kept.
+    pub(crate) fn open(&mut self, window: &JsValue, origin: &str) {
+        self.areas.clear();
+        if origin.is_empty() {
+            return;
+        }
+        let session = Place::Session(self.session.clone(), origin.into());
+        for (name, place) in [("localStorage", Place::File(path(origin))), ("sessionStorage", session)] {
+            let JsValue::Object(storage) = window.get_property(name) else { continue };
+            for (key, value) in place.read() {
+                put(&storage, key, JsValue::String(value.into()));
+            }
+            self.areas.push(Area { known: items(&storage), storage, place });
+        }
+    }
+
+    /// Pass on what scripts have changed.
+    pub(crate) fn save(&mut self) {
+        self.areas.iter_mut().for_each(Area::save);
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.save();
+        self.areas.clear();
+    }
+}
+
+#[cfg(feature = "host")]
+fn folder() -> String {
+    String::from("/tmp")
+}
+
+/// In the home folder, out of the reach of other users.
+#[cfg(not(feature = "host"))]
+fn folder() -> String {
+    let mut buffer = [0u8; 256];
+    let text = |buffer: &[u8], length: u32| {
+        let text = buffer.get(..length as usize).and_then(|text| core::str::from_utf8(text).ok());
+        text.filter(|text| !text.is_empty()).map(String::from)
+    };
+    let length = anyos_std::env::get("HOME", &mut buffer);
+    let home = text(&buffer, length).or_else(|| {
+        let length = anyos_std::process::getusername(anyos_std::process::getuid(), &mut buffer);
+        text(&buffer, length).map(|name| alloc::format!("/Users/{name}"))
+    });
+    let Some(home) = home else { return String::from("/tmp") };
+    let mut folder = String::from(home.trim_end_matches('/'));
+    for part in ["/.local", "/surf", "/storage"] {
+        folder.push_str(part);
+        anyos_std::fs::mkdir(&folder);
+    }
+    folder
+}
+
+fn path(origin: &str) -> String {
+    let safe = |c: char| if c.is_ascii_alphanumeric() || matches!(c, '-' | '.') { c } else { '_' };
+    let name: String = origin.chars().map(safe).collect();
+    alloc::format!("{}/surf_ls_{name}.dat", folder())
+}
+
+fn text_of(items: &Items<String>) -> String {
+    let mut out = String::new();
+    for (key, value) in items {
+        escape(&mut out, key);
+        out.push('\t');
+        escape(&mut out, value);
+        out.push('\n');
+    }
+    out
+}
+
+fn escape(out: &mut String, text: &str) {
+    for c in text.chars() {
         match c {
             '\\' => out.push_str("\\\\"),
             '\t' => out.push_str("\\t"),
@@ -105,217 +356,70 @@ fn escape(s: &str) -> String {
             other => out.push(other),
         }
     }
-    out
 }
 
-/// Unescape a storage file token (reverse of `escape`).
-fn unescape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars();
+fn parse(text: &str) -> Items<String> {
+    text.lines().filter_map(|line| line.split_once('\t')).map(|(key, value)| (unescape(key), unescape(value))).collect()
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
     while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some('\\') => out.push('\\'),
-                Some('t') => out.push('\t'),
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some(other) => {
-                    out.push('\\');
-                    out.push(other);
-                }
-                None => out.push('\\'),
-            }
-        } else {
+        if c != '\\' {
             out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('t') => out.push('\t'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('\\') | None => out.push('\\'),
+            Some(other) => out.extend(['\\', other]),
         }
     }
     out
 }
 
-/// Populate `obj.__data` from the contents of a storage file.
-fn load_entries_into(obj: &mut JsObject, contents: &str) {
-    let data = match obj.properties.get("__data") {
-        Some(p) => p.value.clone(),
-        None => return,
-    };
-    for line in contents.lines() {
-        if let Some(tab_pos) = line.find('\t') {
-            let key = unescape(&line[..tab_pos]);
-            let val = unescape(&line[tab_pos + 1..]);
-            let value = JsValue::String(val.into());
-            data.set_property(key.clone(), value.clone());
-            if !is_reserved_storage_key(&key) {
-                if let Some(existing) = obj.properties.get(&key) {
-                    if existing.writable || existing.is_accessor() {
-                        obj.set(key, value);
-                    }
-                } else {
-                    obj.set(key, value);
-                }
-            }
-        }
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use crate::js::JsRuntime;
+
+    fn run(runtime: &mut JsRuntime, script: &str) -> String {
+        let dom = crate::html::parse("<!doctype html><body></body>");
+        runtime.clear_console();
+        runtime.execute_script_sources(&dom, "https://storage.test/", &[script.into()]);
+        runtime.get_console().join("\n")
     }
-}
 
-/// Serialize all entries from a data object into the file format.
-fn serialize_data(data: &JsValue) -> String {
-    let mut out = String::new();
-    if let JsValue::Object(obj) = data {
-        for (k, prop) in &obj.borrow().properties {
-            let val_str = prop.value.to_js_string();
-            out.push_str(&escape(k));
-            out.push('\t');
-            out.push_str(&escape(&val_str));
-            out.push('\n');
-        }
+    #[test]
+    fn items_are_properties_and_survive_the_page() {
+        let _ = std::fs::remove_file(super::path("https://storage.test"));
+        let mut runtime = JsRuntime::new();
+        let first = "for (const s of [localStorage, sessionStorage]) {
+            s.clear(); s.a = 1; s.setItem('b\\n\\t', 'x\\\\y'); s.gone = 1; delete s.gone; s.removeItem('none');
+            s.setItem('length', 'l'); s.setItem('__proto__', 'p');
+            console.log(s.length, s.getItem('a') === '1', s.getItem('gone'), s.getItem('length'), s.getItem('toString'),
+                Object.keys(s).length, s.getItem('__proto__'), typeof s.getItem, JSON.stringify(s.key(0)), s.key(9));
+        }";
+        assert_eq!(run(&mut runtime, first), "4 true null l null 2 p function \"a\" null\n4 true null l null 2 p function \"a\" null");
+        runtime.reset();
+        let second = "for (const s of [localStorage, sessionStorage])
+            console.log(s.length, s.a, s['b\\n\\t'], s.getItem('length'), 'a' in s, s instanceof Storage);";
+        assert_eq!(run(&mut runtime, second), "4 1 x\\y l true true\n4 1 x\\y l true true");
+        // Another tab has the same localStorage, but a session of its own.
+        let mut other = JsRuntime::new();
+        assert_eq!(run(&mut other, "localStorage.c = 3; console.log(localStorage.a, sessionStorage.length)"), "1 0");
+        run(&mut runtime, "delete localStorage.a");
+        other.reset();
+        assert_eq!(run(&mut other, "console.log(localStorage.getItem('a'), localStorage.c)"), "null 3");
     }
-    out
-}
 
-// ═══════════════════════════════════════════════════════════
-// Persistence trigger
-// ═══════════════════════════════════════════════════════════
-
-/// Write current storage contents to disk if this is a persistent storage.
-fn persist(vm: &Vm) {
-    let path = get_path(vm);
-    if path.is_empty() {
-        return;
+    #[test]
+    fn a_full_storage_refuses_more() {
+        let mut runtime = JsRuntime::new();
+        let script = "try { sessionStorage.setItem('big', 'x'.repeat(6e6)) } catch (e) { console.log(e.name, e.code) }
+            console.log(sessionStorage.length)";
+        assert_eq!(run(&mut runtime, script), "QuotaExceededError 22\n0");
     }
-    if let Some(data) = get_data(vm) {
-        let contents = serialize_data(&data);
-        let _ = anyos_std::fs::write_bytes(&path, contents.as_bytes());
-    }
-}
-
-// ═══════════════════════════════════════════════════════════
-// Internal accessors
-// ═══════════════════════════════════════════════════════════
-
-fn get_data(vm: &Vm) -> Option<JsValue> {
-    if let JsValue::Object(obj) = &vm.current_this {
-        let o = obj.borrow();
-        if let Some(p) = o.properties.get("__data") {
-            return Some(p.value.clone());
-        }
-    }
-    None
-}
-
-fn get_path(vm: &Vm) -> String {
-    if let JsValue::Object(obj) = &vm.current_this {
-        let o = obj.borrow();
-        if let Some(p) = o.properties.get("__path") {
-            if let JsValue::String(s) = &p.value {
-                return s.clone().into();
-            }
-        }
-    }
-    String::new()
-}
-
-fn storage_len(obj: &JsObject) -> usize {
-    match obj.properties.get("__data") {
-        Some(prop) => match &prop.value {
-            JsValue::Object(data) => data.borrow().properties.len(),
-            _ => 0,
-        },
-        None => 0,
-    }
-}
-
-fn is_reserved_storage_key(key: &str) -> bool {
-    matches!(
-        key,
-        "__data" | "__path" | "getItem" | "setItem" | "removeItem" | "clear" | "key" | "length"
-    )
-}
-
-fn sync_length(vm: &mut Vm) {
-    if let JsValue::Object(obj) = &vm.current_this {
-        let len = {
-            let o = obj.borrow();
-            storage_len(&o)
-        };
-        obj.borrow_mut()
-            .set_hidden(String::from("length"), JsValue::Number(len as f64));
-    }
-}
-
-// ═══════════════════════════════════════════════════════════
-// Native method implementations
-// ═══════════════════════════════════════════════════════════
-
-fn storage_get_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = arg_string(vm, args, 0);
-    if let Some(data) = get_data(vm) {
-        let val = data.get_property(&key);
-        if matches!(val, JsValue::Undefined) {
-            return JsValue::Null;
-        }
-        return val;
-    }
-    JsValue::Null
-}
-
-fn storage_set_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = arg_string(vm, args, 0);
-    let val = arg_string(vm, args, 1);
-    if let Some(data) = get_data(vm) {
-        let value = JsValue::String(val.into());
-        data.set_property(key.clone(), value.clone());
-        if !is_reserved_storage_key(&key) {
-            vm.current_this.set_property(key, value);
-        }
-    }
-    sync_length(vm);
-    persist(vm);
-    JsValue::Undefined
-}
-
-fn storage_remove_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = arg_string(vm, args, 0);
-    if let Some(data) = get_data(vm) {
-        if let JsValue::Object(obj) = &data {
-            obj.borrow_mut().properties.remove(&key);
-        }
-    }
-    if !is_reserved_storage_key(&key) {
-        if let JsValue::Object(obj) = &vm.current_this {
-            obj.borrow_mut().properties.remove(&key);
-        }
-    }
-    sync_length(vm);
-    persist(vm);
-    JsValue::Undefined
-}
-
-fn storage_clear(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let JsValue::Object(obj) = &vm.current_this {
-        let mut storage = obj.borrow_mut();
-        storage.set(
-            String::from("__data"),
-            JsValue::Object(Rc::new(RefCell::new(JsObject::new()))),
-        );
-        storage
-            .properties
-            .retain(|key, _| is_reserved_storage_key(key));
-    }
-    sync_length(vm);
-    persist(vm);
-    JsValue::Undefined
-}
-
-fn storage_key(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let idx = args.first().map(|v| v.to_number() as usize).unwrap_or(0);
-    if let Some(data) = get_data(vm) {
-        if let JsValue::Object(obj) = &data {
-            let o = obj.borrow();
-            let key = o.properties.keys().nth(idx).cloned();
-            if let Some(key) = key {
-                return JsValue::String(key);
-            }
-        }
-    }
-    JsValue::Null
 }

@@ -1706,6 +1706,7 @@ struct Arrivals {
 }
 
 pub struct JsRuntime {
+    pub(crate) storages: storage::Areas,
     stand_in: Option<Arrivals>,
     // Worker handoff installs a temporary empty runtime. Do not initialize
     // hundreds of builtins each time the UI pumps a timer callback.
@@ -2273,6 +2274,7 @@ impl JsRuntime {
             http_get: None,
             late: Default::default(),
             stand_in: None,
+            storages: Default::default(),
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
             timers: Vec::new(),
@@ -2927,6 +2929,7 @@ impl JsRuntime {
         self.active_style_animations
             .extend(bridge.pending_style_animations);
         self.engine.vm().userdata = core::ptr::null_mut();
+        self.storages.save();
         crate::debug_surf!(
             "[js] execute_script_sources complete: {} mutations, {} listeners",
             self.mutations.len(),
@@ -2996,7 +2999,8 @@ impl JsRuntime {
 
         // Create window object natively.
         js_trace!("[js] setup native api: window make begin");
-        let win = window::make_window(vm, doc, &origin, self.viewport_width, self.viewport_height);
+        let win = window::make_window(vm, doc, self.viewport_width, self.viewport_height);
+        self.storages.open(&win, &origin);
         // Keep the original realm prototype even if the page replaces
         // window.DOMException before play() or before an output reply.
         self.media.borrow_mut().exception_proto = Some(
@@ -3436,6 +3440,7 @@ impl JsRuntime {
         self.active_style_animations
             .extend(bridge.pending_style_animations);
         self.engine.vm().userdata = core::ptr::null_mut();
+        self.storages.save();
         result
     }
 
@@ -3450,6 +3455,7 @@ impl JsRuntime {
     /// Creates a fresh JS engine and clears all accumulated state
     /// (timers, event listeners, WebSocket connections, animations).
     pub fn reset(&mut self) {
+        self.storages.close();
         self.release_document_realm();
         // A script of the previous page may still run on its own copy.
         self.stand_in = None;
@@ -4201,6 +4207,7 @@ impl JsRuntime {
         }
         extend_pending_timers(&mut self.timers, bridge.timers);
         self.engine.vm().userdata = core::ptr::null_mut();
+        self.storages.save();
 
         allowed
     }
@@ -4419,6 +4426,7 @@ impl JsRuntime {
         }
         extend_pending_timers(&mut self.timers, bridge.timers);
         self.engine.vm().userdata = core::ptr::null_mut();
+        self.storages.save();
 
         produced_work
     }
@@ -4751,6 +4759,7 @@ impl JsRuntime {
                 // New timers created during callback.
                 extend_pending_timers(&mut keep, bridge.timers);
                 self.engine.vm().userdata = core::ptr::null_mut();
+                self.storages.save();
 
                 fired += 1;
 

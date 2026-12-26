@@ -148,6 +148,7 @@ impl LayoutProjection {
             Some(old) => (old.view, old.ids),
             None => {
                 let mut view = Box::new(WebView::new_headless(width as u32, page.viewport_height));
+                view.js_runtime.storages.session = page.js_runtime.storages.session.clone();
                 view.current_url = page.current_url.clone();
                 view.skip_progressive_layout = true;
                 (view, BTreeMap::new())

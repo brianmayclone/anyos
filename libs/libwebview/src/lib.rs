@@ -2082,6 +2082,7 @@ impl WebView {
         // The layout belongs to the UI even during a worker handoff. Keep
         // read-only O(1) bounds for viewport prioritisation and image damage.
         self.js_runtime.geometry = runtime.geometry.clone();
+        self.js_runtime.storages.session = runtime.storages.session.clone();
         Some(JsExecutionState {
             dom,
             runtime,
