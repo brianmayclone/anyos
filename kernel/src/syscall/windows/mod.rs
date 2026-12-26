@@ -46,6 +46,8 @@ mod power;
 mod library;
 mod restrict;
 #[cfg(target_arch = "x86_64")]
+mod protection;
+#[cfg(target_arch = "x86_64")]
 mod job_names;
 #[cfg(target_arch = "x86_64")]
 mod toolhelp;
@@ -1213,6 +1215,11 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         }
         #[cfg(target_arch = "x86_64")]
         toolhelp::CREATE | toolhelp::NEXT => return toolhelp::dispatch(nr, a1, a2, a3),
+        #[cfg(target_arch = "x86_64")]
+        handles::OPEN_PROCESS if protection::forbids_process(a3 as u32, a1 as u32) => {
+            write_user_u32(last_error_address(), 5);
+            return 0;
+        }
         handles::OPEN_PROCESS => return handles::open_process(a1 as u32, a2 != 0, a3 as u32),
         handles::GET_PROCESS_ID => return handles::process_query(a1, a2, a3),
         handles::WAIT => return handles::wait(a1, a2 as u32),

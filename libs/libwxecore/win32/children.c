@@ -22,6 +22,7 @@ DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 #include "loader_lock.h"
 #ifdef _WIN64
 #include "debugging64.h"
+#include "error_report.h"
 #endif
 #endif
 DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
@@ -464,6 +465,13 @@ static int default_security(const void *attributes) {
     const struct { u32 length; const void *descriptor; int inherit; } *a = attributes;
     return !a || (!a->descriptor && !a->inherit);
 }
+#ifdef _WIN64
+static int protectable(const void *app, int wide) {
+    u16 name[512];
+    if (wide) return wxe_protected_file(app);
+    return MultiByteToWideChar(0, 0, app, -1, name, 512) && wxe_protected_file(name);
+}
+#endif
 static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
                  const void *env, const void *cwd, const Startup *startup, Result *out, int wide,
                  const uint64_t *limits) {
@@ -480,7 +488,8 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     const StartupAttributes *attributes = NULL;
 #ifdef _WIN64
     const u32 suspended = 4;
-    allowed |= 0x80000 | suspended; // EXTENDED_STARTUPINFO_PRESENT
+    const u32 protected = 0x40000; // CREATE_PROTECTED_PROCESS
+    allowed |= 0x80000 | suspended | protected; // EXTENDED_STARTUPINFO_PRESENT
     // DEBUG_ONLY_THIS_PROCESS. Children of a debugged process are not followed.
     if (flags & 2) allowed |= 3;
     if (flags & 0x80000) {
@@ -504,6 +513,10 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     allowed |= 0x04000000u; // CREATE_DEFAULT_ERROR_MODE
     if (!default_security(pa) || !default_security(ta) || (flags & ~allowed) || (env && !(flags & unicode_environment)) ||
         (startup->flags & ~(use_show | no_feedback | use_std))) {
+#ifdef _WIN64
+        wxe_report_values("CreateProcess refuses", 4, (const u32[]){flags & ~allowed, startup->flags,
+                          !default_security(pa) || !default_security(ta), env && !(flags & unicode_environment)});
+#endif
         SetLastError(50);
         return 0;
     }
@@ -521,6 +534,12 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         SetLastError(87);
         return 0;
     }
+#ifdef _WIN64
+    if (flags & protected && !protectable(app, wide)) {
+        SetLastError(577); // ERROR_INVALID_IMAGE_HASH
+        return 0;
+    }
+#endif
     u32 streams[3] = {0, 1, 2};
     // A stream that the child cannot use, because it is invalid or not
     // inherited, becomes the null device. Its slot must not stay free for a
@@ -648,7 +667,7 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
         mode |= 32;
 #ifdef _WIN64
     uintptr_t job = attributes ? attributes->job : 0;
-    int prepare = job || (attributes && attributes->childless) || (flags & 2);
+    int prepare = job || (attributes && attributes->childless) || (flags & (2 | 0x40000));
     if ((flags & 4) || prepare) mode |= 128;
     if (limits) mode |= 256;
     mode |= 64; // the result also carries a kernel handle
@@ -683,7 +702,9 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     // The process joins its job before it runs.
     if (!known || (job && !AssignProcessToJobObject(job, handle)) ||
         (attributes && attributes->childless && !WxeRestrict(6, handle, 0x200)) ||
-        ((flags & 2) && !wxe_debug_child(handle))) {
+        ((flags & 2) && !wxe_debug_child(handle)) ||
+        // Last, as it leaves the creator few rights as well.
+        ((flags & 0x40000) && !WxeRestrict(20, handle, 0))) {
         u32 error = GetLastError();
         WxeTerminateChild(tid, error);
         dispatch_close(thread);

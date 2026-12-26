@@ -212,6 +212,7 @@ static __declspec(noinline) uintptr_t directory_load(unsigned op, const void *na
 // signature was checked here. A library they need has to be loaded first.
 enum { HASH_ERROR = 577, APPROVED = 0x80000000u };
 int wxe_microsoft_file(const u16 *);
+int wxe_protected_file(const u16 *); // signed to run as a protected process
 static __declspec(noinline) uintptr_t approved_load(const u16 *name, uintptr_t file, u32 flags, u32 chosen) {
     u16 full[1280];
     u32 n = 0, bare = 1;

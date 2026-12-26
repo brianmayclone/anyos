@@ -35,6 +35,7 @@ const ACTING_SHIFT: u32 = 20;
 /// 18 runs this thread as the user and group `handle` with the limits `bits`. Only a
 /// process of the system account without limits can do this. 3 takes it back. 19 writes
 /// the user and group of the process to `handle`, whoever the thread runs as.
+/// 20 protects the process `handle` from others before it runs.
 /// 17 finds the job with the name at `bits`, or creates it if `handle` is not 0. Bit 32
 /// of the answer says that it was there.
 pub(super) fn dispatch(op: u32, handle: u64, bits: u64) -> u64 {
@@ -52,6 +53,8 @@ pub(super) const RULE_FIXED_CODE: u32 = 1;
 /// MicrosoftSignedOnly: libraries come from System32, or their signature was
 /// checked by the loader of the process (`APPROVED`).
 pub(super) const RULE_SIGNED_IMAGES: u32 = 2;
+/// The process is protected from others, see `protection`.
+pub(super) const RULE_PROTECTED: u32 = 4;
 /// Flag of a load request in the bits above those of LoadLibraryEx
 pub(super) const APPROVED: u64 = 1 << 31;
 
@@ -107,6 +110,8 @@ fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
             let limits = limits(handles::first_thread(handle, LIMITED_QUERY)?)?;
             Ok(limits.current.bits() | u64::from(limits.acting) << ACTING_SHIFT | VALID)
         }
+        #[cfg(target_arch = "x86_64")]
+        20 => super::protection::protect(handle).map(|()| 1),
         9 => scheduler::create_job(space()?).map(u64::from).ok_or(8),
         10 => scheduler::join_job(space()?, bits as u32, handles::first_thread(handle, JOIN_JOB)?).map(|()| 1),
         11 => if jobs::limit(space()?, handle as u32, bits as u32) { Ok(1) } else { Err(6) },

@@ -527,7 +527,7 @@ pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
     let worker = if worker.is_some() || tid == scheduler::process_leader_tid() {
         worker
     } else {
-        match foreign(tid) {
+        match foreign(tid, access) {
             Ok(worker) if native => worker,
             Ok(_) => return fail(87, 0),
             Err(code) => return fail(code, 0),
@@ -538,7 +538,7 @@ pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
 }
 
 /// The record of a thread of another process, None for its first thread.
-fn foreign(tid: u32) -> Result<Option<Arc<Worker>>, u32> {
+fn foreign(tid: u32, access: u32) -> Result<Option<Arc<Worker>>, u32> {
     let (pid, worker) = {
         let processes = WXE_PROCESSES.lock();
         processes.iter().find_map(|p| {
@@ -550,6 +550,9 @@ fn foreign(tid: u32) -> Result<Option<Arc<Worker>>, u32> {
             Some((pid, Some(worker.clone())))
         }).ok_or(87u32)?
     };
+    if super::protection::forbids_thread(pid, access) {
+        return Err(5);
+    }
     handles::may_open(pid).map(|_| worker)
 }
 

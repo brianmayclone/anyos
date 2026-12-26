@@ -546,7 +546,7 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
 // Is this file signed below one of Microsoft's roots? The answer for the
 // loader, which like Windows does not ask for revocation lists: they are the
 // last step, so AUTH_OFFLINE means that everything before them was right.
-int wxe_microsoft_file(const u16 *path) {
+static int microsoft_file(const u16 *path, const Bytes *purposes) {
     uintptr_t file = CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0);
     if (file == UINTPTR_MAX) return 0;
     int64_t size;
@@ -554,10 +554,20 @@ int wxe_microsoft_file(const u16 *path) {
     if (GetFileSizeEx(file, &size) && size >= 0 && size <= UINT32_MAX) {
         AuthStore store = {0};
         wxe_load_trust(&store);
+        store.purposes = purposes;
         status = auth_file((void *)file, read_exact, (u32)size, &store);
         wxe_free_trust(&store);
     }
     CloseHandle(file);
     return !status || status == (u32)AUTH_OFFLINE;
+}
+int wxe_microsoft_file(const u16 *path) { return microsoft_file(path, NULL); }
+// Windows runs a program as a protected process only if Microsoft signed it
+// for that: as such a process, as a light one, or as a generator of code.
+int wxe_protected_file(const u16 *path) {
+    static const u8 full[] = {43, 6, 1, 4, 1, 130, 55, 10, 3, 24}, light[] = {43, 6, 1, 4, 1, 130, 55, 10, 3, 22},
+                    generator[] = {43, 6, 1, 4, 1, 130, 55, 76, 5, 1};
+    const Bytes purposes[] = {{full, sizeof full}, {light, sizeof light}, {generator, sizeof generator}, {0}};
+    return microsoft_file(path, purposes);
 }
 #endif

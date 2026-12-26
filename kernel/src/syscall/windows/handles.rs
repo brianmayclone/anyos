@@ -542,6 +542,20 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
     if handle == 0 { fail(4) } else { handle }
 }
 
+impl Handles {
+    /// Leaves only these rights in the handles to process `target` and its first thread.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn narrow(&mut self, target: u32, process: u32, thread: u32) {
+        for slot in self.slots.iter_mut().flatten() {
+            match &mut slot.object {
+                Object::Process { access, pid, .. } if *pid == target => *access &= process,
+                Object::Thread { access, tid, .. } if *tid == target => *access &= thread,
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Handle with all rights to the process in address space `pd`, 0 for none.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn open_child(pd: u64) -> u64 {
