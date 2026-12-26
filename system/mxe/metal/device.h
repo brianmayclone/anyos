@@ -19,7 +19,7 @@ namespace metal {
   F(CreateDescriptorPool) F(DestroyDescriptorPool) F(AllocateDescriptorSets) F(UpdateDescriptorSets) F(CmdBindDescriptorSets) F(CmdPushConstants) F(CmdBindPipeline) \
   F(CmdDispatch) F(CmdDispatchIndirect) F(CmdDraw) F(CmdDrawIndexed) F(CmdDrawIndirect) F(CmdDrawIndexedIndirect) F(CmdBindIndexBuffer) F(CmdBindVertexBuffers) F(CmdBeginRendering) F(CmdEndRendering) \
   F(CmdSetViewport) F(CmdSetScissor) F(CmdSetDepthBias) F(CmdSetBlendConstants) F(CmdSetStencilCompareMask) F(CmdSetStencilWriteMask) F(CmdSetStencilReference) \
-  F(CmdSetCullMode) F(CmdSetFrontFace) F(CmdSetPrimitiveTopology) F(CmdSetDepthTestEnable) F(CmdSetDepthWriteEnable) F(CmdSetDepthCompareOp) F(CmdSetStencilTestEnable) F(CmdSetStencilOp) F(CmdSetDepthBiasEnable)
+  F(CmdSetCullMode) F(CmdSetFrontFace) F(CmdSetPrimitiveTopology) F(CmdSetPrimitiveRestartEnable) F(CmdSetDepthTestEnable) F(CmdSetDepthWriteEnable) F(CmdSetDepthCompareOp) F(CmdSetStencilTestEnable) F(CmdSetStencilOp) F(CmdSetDepthBiasEnable)
 
 struct Device {
   PFN_vkVoidFunction (*driver)(VkInstance, const char *); VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; uint32_t family; char name[256];
