@@ -2080,10 +2080,10 @@ pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
             let name_buf = crate::task::scheduler::current_thread_name();
             let len = name_buf.iter().position(|&b| b == 0).unwrap_or(32);
             let limit = len.min(15);
+            // Linux always writes 16 bytes.
             let mut write_buf = [0u8; 16];
             write_buf[..limit].copy_from_slice(&name_buf[..limit]);
-            write_buf[limit] = 0;
-            if !super::handlers::helpers::copy_to_user_bytes(arg2, &write_buf, limit + 1) {
+            if !super::handlers::helpers::copy_to_user_bytes(arg2, &write_buf, write_buf.len()) {
                 return linux_err(EFAULT);
             }
             0
