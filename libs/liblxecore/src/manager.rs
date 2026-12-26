@@ -237,7 +237,7 @@ fn install_missing_bootstrap_packages(
                 progress.set_overall(done, config.bootstrap_seed.len() as u32);
                 continue;
             }
-            if !install_package(config, package, &config.rootfs, 0, &mut progress) {
+            if !install_package(config, package, &config.rootfs, &mut progress) {
                 progress.finish();
                 return Err(progress.space_error.take().unwrap_or_else(||
                     format!("package '{}' could not be installed", package)

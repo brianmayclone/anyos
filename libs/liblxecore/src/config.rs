@@ -203,13 +203,9 @@ impl LxeConfig {
         cfg
     }
 
-    pub fn package_index_gz(&self) -> String {
-        alloc::format!(
-            "{}/debian-{}-{}-Packages.gz",
-            self.cache,
-            self.apt_dist,
-            self.apt_arch
-        )
+    /// Signed by Debian, with the digest of the package index.
+    pub fn release_file(&self) -> String {
+        alloc::format!("{}/debian-{}-InRelease", self.cache, self.apt_dist)
     }
 
     pub fn package_index_txt(&self) -> String {
@@ -221,14 +217,17 @@ impl LxeConfig {
         )
     }
 
-    pub fn package_index_url(&self) -> String {
-        alloc::format!(
-            "{}/dists/{}/{}/binary-{}/Packages.gz",
-            self.apt_base,
-            self.apt_dist,
-            self.apt_component,
-            self.apt_arch
-        )
+    /// The name of the package index in the signed file.
+    pub fn package_index_name(&self) -> String {
+        alloc::format!("{}/binary-{}/Packages", self.apt_component, self.apt_arch)
+    }
+
+    pub fn release_path(&self, name: &str) -> String {
+        alloc::format!("{}/dists/{}/{}", self.apt_base, self.apt_dist, name)
+    }
+
+    pub fn release_url(&self) -> String {
+        self.release_path("InRelease")
     }
 
     fn read_confd_strings(&mut self) {

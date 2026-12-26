@@ -1,3 +1,4 @@
+use crate::apt_release::{matches, Release};
 use crate::config::LxeConfig;
 use crate::model::PackageInfo;
 use crate::index::PackageLookup;
@@ -34,21 +35,17 @@ pub fn run_full_download_test(tmp_root: &Path) -> Result<DownloadReport, String>
     config.installed_db = db_dir.join("installed").to_string_lossy().into_owned();
     config.rootfs = rootfs.to_string_lossy().into_owned();
 
-    let index_url = config.package_index_url();
-    let index_gz = http_get(&index_url, 0)?;
-    if index_gz.is_empty() {
-        return Err(format!("empty package index from {index_url}"));
-    }
-    fs::write(config.package_index_gz(), &index_gz)
-        .map_err(|err| format!("write package index gzip: {err}"))?;
-
+    let signed = http_get(&config.release_url(), 0)?;
+    let release = Release::open(&signed, &config.apt_dist).ok_or("InRelease has no valid signature of Debian")?;
+    let name = config.package_index_name();
+    let index_gz = http_get(&config.release_path(&format!("{name}.gz")), 0)?;
     let index = libzip_client::gunzip(&index_gz)
         .ok_or_else(|| "gunzip package index failed".to_string())?;
-    if index.len() < 20_000_000 || !index.starts_with(b"Package: ") {
-        return Err(format!(
-            "unexpected package index after gunzip: {} bytes",
-            index.len()
-        ));
+    for (name, data) in [(format!("{name}.gz"), &index_gz), (name, &index)] {
+        let (digest, size) = release.file(&name).ok_or_else(|| format!("{name} is not in InRelease"))?;
+        if data.len() != size || !matches(data, digest) {
+            return Err(format!("{name} is not the file that Debian signed"));
+        }
     }
     fs::write(config.package_index_txt(), &index)
         .map_err(|err| format!("write package index text: {err}"))?;
@@ -174,7 +171,7 @@ fn package_info_from_para(config: &LxeConfig, para: &[u8], wanted: &str) -> Opti
         size: field_value(para, b"Size")
             .and_then(|s| parse_decimal(&s))
             .unwrap_or(0),
-        md5: field_value(para, b"MD5sum").unwrap_or_default(),
+        sha256: field_value(para, b"SHA256").unwrap_or_default(),
         depends: field_value(para, b"Depends").unwrap_or_default(),
         pre_depends: field_value(para, b"Pre-Depends").unwrap_or_default(),
     })
@@ -281,15 +278,8 @@ fn verify_deb(info: &PackageInfo, data: &[u8]) -> Result<(), String> {
             data.len()
         ));
     }
-    if !info.md5.is_empty() {
-        let actual = anyos_std::crypto::md5_hex(data);
-        let actual = core::str::from_utf8(&actual).unwrap_or("");
-        if actual != info.md5 {
-            return Err(format!(
-                "{} md5 mismatch: expected {}, got {}",
-                info.package, info.md5, actual
-            ));
-        }
+    if !matches(data, &info.sha256) {
+        return Err(format!("{} has a wrong SHA-256 digest", info.package));
     }
     Ok(())
 }

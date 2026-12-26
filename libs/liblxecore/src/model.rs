@@ -7,7 +7,8 @@ pub struct PackageInfo {
     pub filename: String,
     pub size: usize,
     pub installed_bytes: Option<usize>,
-    pub md5: String,
+    /// In hexadecimal, empty if the source of the package names none.
+    pub sha256: String,
     pub depends: String,
     pub pre_depends: String,
 }

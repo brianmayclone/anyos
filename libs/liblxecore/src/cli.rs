@@ -733,7 +733,12 @@ fn pkg(config: &mut LxeConfig, args: &[&str], verbose: bool) {
                 ensure_rootfs_layout(config);
                 let mut progress = InstallProgress::new(verbose, 1, "package");
                 progress.set_overall(0, 1);
-                if install_deb(config, path, &config.rootfs, None, &mut progress) {
+                let data = crate::package::read_file(path, usize::MAX);
+                if data.is_none() {
+                    progress.finish();
+                    println!("lxe pkg: cannot read '{}'", path);
+                }
+                if data.is_some_and(|data| install_deb(config, data, path, &config.rootfs, None, &mut progress)) {
                     if !finish_install(config, true) {
                         log_warn!("lxe pkg: application setup incomplete");
                     }
@@ -807,9 +812,10 @@ fn apt(config: &mut LxeConfig, args: &[&str], verbose: bool) {
 /// unknown size the answer is "unknown", never a guess.
 fn apt_plan(config: &LxeConfig, packages: &[String], verbose: bool) {
     let mut progress = InstallProgress::new(verbose, packages.len() as u32, "packages");
-    let plan = (!packages.is_empty() && crate::package::has_package_index(config))
-        .then(|| crate::package::resolve_from_index(config, packages, &config.rootfs, &mut progress))
-        .flatten();
+    let index = if packages.is_empty() { None } else { crate::apt_index::load(config) };
+    let plan = index.and_then(|index| {
+        crate::package::resolve_from_index(config, &index, packages, &config.rootfs, &mut progress)
+    });
     let Some(plan) = plan else {
         println!("LXE-PLAN unknown");
         return;
@@ -1022,7 +1028,7 @@ fn bootstrap_rootfs(config: &LxeConfig, rootfs: &str, verbose: bool) -> bool {
                 continue;
             }
             log_ok!("lxe init: bootstrap installing missing seed '{}'", pkg);
-            if install_package(config, pkg, rootfs, 0, &mut progress) {
+            if install_package(config, pkg, rootfs, &mut progress) {
                 done += 1;
             } else if progress.space_error.is_some() {
                 failed.push(pkg.clone());

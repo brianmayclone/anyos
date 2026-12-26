@@ -3,9 +3,11 @@
 import argparse
 from pathlib import Path
 import re
+import shutil
 
 from linux_gui import boot, stage
 from run import check
+from signed_index import sign
 
 
 def main():
@@ -26,7 +28,11 @@ def main():
         paragraphs = args.packages.read_bytes().split(b"\n\n")
         broken = [p for p in paragraphs if not p.startswith(b"Package: libapt-pkg6.0\n")]
         check(len(broken) + 1 == len(paragraphs), "expected a single libapt-pkg6.0 record")
-        (cache / "debian-bookworm-amd64-Packages").write_bytes(b"\n\n".join(broken))
+        lxe = root / "System/bin/lxe"
+        program, index = sign(args.output, lxe, b"\n\n".join(broken))
+        for source, target in [(program, "/System/bin/lxe"), *index]:
+            (root / target[1:]).unlink(missing_ok=True)
+            shutil.copy(source, root / target[1:])
 
     disk = stage(args, prepare)
     with boot(args, disk, online=True, fresh=True) as guest:

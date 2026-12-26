@@ -1,0 +1,19 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+Origin: Test
+Suite: oldstable
+Codename: bookworm
+Acquire-By-Hash: yes
+MD5Sum:
+ d41d8cd98f00b204e9800998ecf8427e        0 main/binary-amd64/Packages.gz
+SHA256:
+ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855        0 main/binary-amd64/Packages
+- - a line that starts with a dash
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYIAB0WIQR/cQH1weqaKAiCL8rsC/mlZQnb4QUCay9e3AAKCRDsC/mlZQnb
+4cwdAP9qdhDTUG1VkseHskABrKasMTpttjrX9zMNkbzaoMKlSQEAuz0VIykRXq/j
+ouhy1+cJNUbU6A5/bhPVphhu3Zn1rAc=
+=xO80
+-----END PGP SIGNATURE-----

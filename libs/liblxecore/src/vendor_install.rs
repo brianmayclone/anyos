@@ -247,7 +247,7 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
         filename: url,
         size: app.size as usize,
         installed_bytes: usize::try_from(app.installed_kib).ok().and_then(|n| n.checked_mul(1024)),
-        md5: String::new(),
+        sha256: String::new(),
         depends: app
             .dependencies
             .split_ascii_whitespace()

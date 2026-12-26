@@ -1,5 +1,4 @@
 """Offline LXE APT space accounting on an isolated UEFI overlay."""
-import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -8,6 +7,7 @@ import time
 from common_base import DISK, ROOT, overlay
 from overlay_files import inject_esp_kernel
 from linux_gui import boot, parser
+from signed_index import CACHE as cache, entry as package, sign
 
 
 def allocation_bitmap(path):
@@ -27,7 +27,6 @@ def main():
     out = args.output = args.output.resolve()
     out.mkdir(parents=True)
     base = (ROOT / "current").resolve(strict=True)
-    cache = "/System/var/lxe/cache/bookworm"
     binary = (args.build / "sysroot/System/bin/lxe").resolve(strict=True)
     contents = out / "fixture"
     (contents / "DEBIAN").mkdir(parents=True)
@@ -41,20 +40,14 @@ def main():
     subprocess.run(["dpkg-deb", "-Zxz", "--build", contents, archive], check=True)
     data = archive.read_bytes()
     assert len(data) < 8192
-    source = (Path(__file__).parents[2] / "libs/liblxecore/src/config.rs").read_text()
-    required = re.search(r'DEFAULT_INDEX_REQUIRED_PACKAGES: &str =\s*"([^"]+)"', source)[1]
-    index = out / "Packages"
     def entry(name, size, installed):
         return (f"Package: {name}\nVersion: 1\nArchitecture: all\nFilename: pool/{name}.deb\n"
                 f"Size: {size}\nInstalled-Size: {installed}\n\n")
-    index.write_text(control + f"Filename: pool/spaceprobe.deb\nSize: {len(data)}\n"
-                     f"MD5sum: {hashlib.md5(data).hexdigest()}\n\n"
-                     + entry("needspace", 2048, 1024 * 1024 * 64)
-                     + entry("unknownspace", 4096, 2**64)
-                     + "".join(entry(name, 100, 1) for name in required.split(",")))
+    program, index = sign(out, binary, package(control, "spaceprobe", data)
+                          + entry("needspace", 2048, 1024 * 1024 * 64)
+                          + entry("unknownspace", 4096, 2**64))
     disk = out / "test.qcow2"
-    overlay(base, disk, [(binary, "/System/bin/lxe"),
-                         (index, cache + "/debian-bookworm-amd64-Packages"),
+    overlay(base, disk, [(program, "/System/bin/lxe"), *index,
                          (archive, cache + "/spaceprobe_1_spaceprobe.deb")])
     if args.kernel:
         flat = out / "kernel.bin"

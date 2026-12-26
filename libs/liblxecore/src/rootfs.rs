@@ -27,7 +27,7 @@ const UTC_TZIF: &[u8] = b"TZif\0\
 
 pub(crate) fn ensure_rootfs_layout(config: &LxeConfig) {
     ensure_dir_recursive(&config.root);
-    ensure_dir_recursive(&config.cache);
+    ensure_own_dir(config, &config.cache);
     ensure_dir_recursive(&config.db);
     ensure_dir_recursive(&config.installed_db);
 
@@ -990,6 +990,21 @@ pub(crate) fn ensure_dir_recursive(path: &str) {
         }
         pos += 1;
     }
+}
+
+/// Like `ensure_dir_recursive`, but nothing below the folder of LXE may lead
+/// somewhere else. Every account could once put a link there.
+pub(crate) fn ensure_own_dir(config: &LxeConfig, path: &str) {
+    let below = path.strip_prefix(config.root.as_str()).filter(|rest| rest.starts_with('/'));
+    if let Some(below) = below {
+        for (at, _) in below.match_indices('/').skip(1).chain([(below.len(), "")]) {
+            let dir = &path[..config.root.len() + at];
+            if path_is_symlink(dir) {
+                let _ = fs::unlink(dir);
+            }
+        }
+    }
+    ensure_dir_recursive(path);
 }
 
 pub(crate) fn ensure_parent_dirs(path: &str) {

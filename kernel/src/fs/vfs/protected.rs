@@ -117,12 +117,18 @@ fn classify(path: &str) -> Option<u32> {
         let Some(dir) = parts.next() else {
             return Some(LINUX_RUNTIME);
         };
-        if dir.eq_ignore_ascii_case("db") {
+        // An approved installation takes packages from the cache.
+        if ["db", "cache"].iter().any(|d| d.eq_ignore_ascii_case(dir)) {
             return Some(LINUX_RUNTIME);
+        }
+        // Programs without an approval download into the folder of their
+        // installation. LXE checks what they leave there.
+        if dir.eq_ignore_ascii_case("staging") {
+            return parts.nth(1).is_none().then_some(LINUX_RUNTIME);
         }
         if !dir.eq_ignore_ascii_case("rootfs") {
             return None;
-        } // download staging
+        }
         let Some(top) = parts.next() else {
             return Some(LINUX_RUNTIME);
         };
@@ -353,6 +359,10 @@ mod tests {
         }
         for p in [
             "/System/var/LXE/db/entry",
+            "/System/var/lxe/cache",
+            "/system/var/lxe/Cache/bookworm/file",
+            "/System/var/lxe/staging",
+            "/System/var/lxe/staging/7",
             "/system/var/lxe/rootfs/etc/profile",
             "/System/var/lxe/rootfs/tmp/../usr/bin/gcc",
         ] {
@@ -374,7 +384,7 @@ mod tests {
             "/System/var/wxe/drive_c/Users/Documents",
             "/System/var/lxe/rootfs/home/user/doc",
             "/System/var/lxe/rootfs/root/.cache",
-            "/System/var/lxe/cache/file",
+            "/System/var/lxe/staging/7/0",
             "/System/var/lxe-alt/rootfs/usr",
         ] {
             assert_eq!(scope(p), None);

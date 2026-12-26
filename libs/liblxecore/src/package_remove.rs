@@ -62,9 +62,7 @@ pub(super) fn note_install(config: &LxeConfig, new: &[&PackageInfo], requested: 
 
 /// All installed packages, and the names of those that LXE installed.
 fn installed(config: &LxeConfig) -> Result<(Vec<Installed>, BTreeSet<String>)> {
-    let index = fs::read_to_vec(&config.package_index_txt())
-        .ok()
-        .or_else(|| package::read_compressed_package_index(config))
+    let index = crate::apt_index::load(config)
         .ok_or("the package list is missing, install any package first")?;
     let lookup = PackageLookup::new(&config.apt_arch, &index);
     let auto = auto_packages(config);

@@ -864,7 +864,7 @@ Behavior:
 - supports exact package matches and basic `Provides`.
 - resolves simple `Pre-Depends` and `Depends` recursively.
 - downloads `.deb` files into the cache.
-- verifies package size and MD5 when available.
+- verifies the size and the SHA-256 digest of each package and unpacks exactly the checked bytes.
 - extracts package data.
 
 Dependency alternatives are tried in order. Some virtual packages are mapped to
@@ -872,25 +872,31 @@ preferred concrete packages; currently `awk` resolves to `mawk`.
 
 ## Package Index
 
-Default index URL:
+LXE first reads the signed list of files of the suite, then the package index
+that it names:
 
 ```text
-http://deb.debian.org/debian/dists/bookworm/main/binary-amd64/Packages.gz
+http://deb.debian.org/debian/dists/bookworm/InRelease
+http://deb.debian.org/debian/dists/bookworm/main/binary-amd64/by-hash/SHA256/<digest>
 ```
 
 Cache paths:
 
 ```text
-/System/var/lxe/cache/bookworm/debian-bookworm-amd64-Packages.gz
+/System/var/lxe/cache/bookworm/debian-bookworm-InRelease
 /System/var/lxe/cache/bookworm/debian-bookworm-amd64-Packages
 ```
 
 The index is accepted only when:
 
-- the downloaded file is not empty.
-- gzip decompression succeeds, or the server returned a plain `Packages` file.
-- the result looks like a Debian `Packages` index.
+- one of the Debian keys in `libs/liblxecore/keys` signed `InRelease`.
+- `InRelease` belongs to the configured suite.
+- size and SHA-256 digest of the index are those in `InRelease`.
 - required bootstrap entries are present.
+
+LXE checks this again whenever it uses the index from the cache. A mirror in
+`apt/base_url` works if it offers Debian's own signed files. Only an approved
+change of the Linux environment can write to the cache.
 
 ## Downloads
 
@@ -898,6 +904,9 @@ Download order:
 
 1. use `libhttp_client` when available.
 2. fall back to configured `wget`.
+
+Several packages at a time are always loaded with `wget`. It writes to a folder
+in `/System/var/lxe/staging`, and LXE copies checked packages to the cache.
 
 Retries are controlled by:
 

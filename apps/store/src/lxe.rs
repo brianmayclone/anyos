@@ -552,6 +552,8 @@ fn geekbench(config: &mut LxeConfig) -> Result {
     if !libzip_client::init() || fs::lstat(&archive, &mut [0; 7]) == 0 {
         return Err(WRITE_ERROR);
     }
+    // Only an approved installation may write to the cache.
+    let lease = liblxecore::daemon::acquire_write(config, "store-geekbench").map_err(|_| UNAVAILABLE)?;
     let result = if libhttp_client::download_progress(GEEK_URL, &archive, progress::download, 0) {
         progress::busy(Phase::Unpack);
         extract_geekbench(config, &archive)
@@ -559,6 +561,7 @@ fn geekbench(config: &mut LxeConfig) -> Result {
         Err("Geekbench download failed.")
     };
     let _ = fs::unlink(&archive);
+    lease.release();
     result
 }
 
@@ -573,7 +576,6 @@ fn extract_geekbench(config: &mut LxeConfig, archive: &str) -> Result {
         return Err(INVALID);
     }
     let tar = libzip_client::TarReader::from_bytes(&bytes).ok_or(INVALID)?;
-    let _lease = liblxecore::daemon::acquire_write(config, "store-geekbench").map_err(|_| UNAVAILABLE)?;
     let dir = directory(&config.rootfs, "opt")?;
     let dest = format!("{dir}/geekbench");
     let stage = format!("{dir}/.geekbench-{}", process::getpid());

@@ -2,6 +2,8 @@
 
 extern crate alloc;
 
+/// The list of Debian packages, signed by Debian.
+mod apt_release;
 mod index;
 #[cfg(any(not(feature = "host"), test))]
 mod deb_tar;
@@ -23,6 +25,7 @@ mod vendor;
 mod vendor_archive;
 #[cfg(any(not(feature = "host"), test))]
 mod toolchain;
+#[cfg(any(not(feature = "host"), test))]
 mod toolchain_archive;
 #[cfg(any(not(feature = "host"), test))]
 mod desktop_entry;
@@ -55,6 +58,10 @@ mod case_names;
 mod removal;
 #[cfg(not(feature = "host"))]
 mod package;
+#[cfg(not(feature = "host"))]
+mod apt_index;
+#[cfg(not(feature = "host"))]
+mod staging;
 #[cfg(not(feature = "host"))]
 mod rootfs;
 #[cfg(all(test, feature = "host"))]

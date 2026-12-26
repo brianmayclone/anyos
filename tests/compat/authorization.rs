@@ -43,6 +43,12 @@ fn main() {
     assert_eq!(fs::rename(temp, FILE), ERROR);
     assert_eq!(fs::unlink(temp), 0);
     system_folders(temp);
+    // An approved installation takes packages from there.
+    for dir in ["/System/var/lxe/cache/approval-test", "/System/var/lxe/staging", "/System/var/lxe/staging/1"] {
+        assert_eq!(fs::open(dir, WRITE), ERROR, "{}", dir);
+        assert_eq!(fs::mkdir(dir), ERROR, "{}", dir);
+        assert_eq!(fs::symlink("/tmp", dir), ERROR, "{}", dir);
+    }
     println!("APPROVAL_DENY_READY");
     assert!(LinuxRuntime.request().is_err());
     assert_eq!(fs::open(FILE, WRITE), ERROR);

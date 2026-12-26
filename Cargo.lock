@@ -2125,6 +2125,7 @@ dependencies = [
  "libconf_schema",
  "libhttp_client",
  "libimage_client",
+ "libmailcrypt",
  "libsvg_client",
  "libsyscall",
  "libtls",

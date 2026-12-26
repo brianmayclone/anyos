@@ -11,6 +11,7 @@ libimage_client = { path = "../libimage_client" }
 libzip = { path = "../libzip", features = ["embedded"] }
 libzip_client = { path = "../libzip_client" }
 libtls = { path = "../libtls" }
+libmailcrypt = { path = "../libmailcrypt" }
 libsyscall = { path = "../libsyscall" }
 libsvg_client = { path = "../libsvg_client" }
 
