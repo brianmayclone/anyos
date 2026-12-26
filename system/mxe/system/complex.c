@@ -51,3 +51,23 @@ float cargf(F z) { return atan2f(cimag(z), creal(z)); }
 #define SMALL(name) F name##f(F z) { return (F)name((D)z); }
 SMALL(cexp) SMALL(clog) SMALL(csqrt) SMALL(ccosh) SMALL(csinh) SMALL(ctanh) SMALL(ccos) SMALL(csin) SMALL(ctan)
 F cpowf(F z, F w) { return (F)cpow((D)z, (D)w); }
+
+// What compilers call for a quotient of `complex`. Infinite and undefined parts follow annex G of C.
+#define QUOTIENT(T, DIVIDE, f) \
+  T _Complex DIVIDE(T a, T b, T c, T d) { \
+    T _Complex r; int e = 0; const T big = fmax##f(fabs##f(c), fabs##f(d)); \
+    if (isfinite(big) && big != 0) { e = ilogb##f(big); c = scalbn##f(c, -e); d = scalbn##f(d, -e); } \
+    const T n = c * c + d * d; T x = scalbn##f((a * c + b * d) / n, -e), y = scalbn##f((b * c - a * d) / n, -e); \
+    if (isnan(x) && isnan(y)) { \
+      if (n == 0 && (!isnan(a) || !isnan(b))) { x = copysign##f((T)INFINITY, c) * a; y = copysign##f((T)INFINITY, c) * b; } \
+      else if ((isinf(a) || isinf(b)) && isfinite(c) && isfinite(d)) { a = copysign##f(isinf(a) ? 1 : 0, a); b = copysign##f(isinf(b) ? 1 : 0, b); x = (T)INFINITY * (a * c + b * d); y = (T)INFINITY * (b * c - a * d); } \
+      else if (isinf(big) && isfinite(a) && isfinite(b)) { c = copysign##f(isinf(c) ? 1 : 0, c); d = copysign##f(isinf(d) ? 1 : 0, d); x = 0 * (a * c + b * d); y = 0 * (b * c - a * d); } \
+    } \
+    __real__ r = x; __imag__ r = y; return r; \
+  }
+QUOTIENT(float, __divsc3, f)
+QUOTIENT(double, __divdc3, )
+#if defined(__x86_64__)
+QUOTIENT(long double, __divxc3, l)
+long double _Complex __mulxc3(long double a, long double b, long double c, long double d) { long double _Complex r; __real__ r = a * c - b * d; __imag__ r = a * d + b * c; return r; }
+#endif

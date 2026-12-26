@@ -388,6 +388,16 @@ static unsigned mxcsr(void) { unsigned v; __asm__ volatile("stmxcsr %0" : "=m"(v
 int fegetround(void) { return (int)(mxcsr() >> 3 & 0xc00); } int fesetround(int r) { if (r & ~0xc00) return -1; unsigned short c; __asm__ volatile("fnstcw %0" : "=m"(c)); c = (unsigned short)((c & ~0xc00) | r); __asm__ volatile("fldcw %0" :: "m"(c)); set_mxcsr((mxcsr() & ~0x6000u) | (unsigned)r << 3); return 0; }
 int fetestexcept(int e) { unsigned short w; __asm__ volatile("fnstsw %0" : "=m"(w)); return (int)(mxcsr() | w) & e & 0x3f; } int feclearexcept(int e) { __asm__ volatile("fnclex"); set_mxcsr(mxcsr() & ~(unsigned)(e & 0x3f)); return 0; }
 #endif
+int feraiseexcept(int e) {
+#if defined(__arm64__)
+  __asm__ volatile("msr fpsr, %0" :: "r"(fpsr() | (uint64_t)(e & 0x9f)));
+#else
+  set_mxcsr(mxcsr() | (unsigned)(e & 0x3f));
+#endif
+  return 0;
+}
+int feholdexcept(Arithmetic *e) { fegetenv(e); return feclearexcept(0xff); }
+int feupdateenv(const Arithmetic *e) { const int raised = fetestexcept(0xff); fesetenv(e); return feraiseexcept(raised); }
 
 // ---- clocks and facts about the machine, as programs of Mach ask for them
 #include <mach/mach.h>

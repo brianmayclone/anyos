@@ -210,6 +210,10 @@ static void numbers(void) {
   const double complex z = 1.5 - 0.75 * I;
   CHECK(near(csqrt(z) * csqrt(z), z) && near(csqrt(-4), 2 * I) && near(clog(cexp(z)), z) && near(cpow(z, 2), z * z));
   CHECK(near(ccos(z) * ccos(z) + csin(z) * csin(z), 1) && near(ctan(z) * ccos(z), csin(z)) && near(ctanh(z) * ccosh(z), csinh(z)) && near(cexp(3.14159265358979323846 * I), -1));
+  volatile float complex top = 3 + 4 * I, low = 1 - 2 * I; volatile double complex huge = 1e300 + 1e300 * I, zero = 0;
+  const float complex quotient = top / low; CHECK(cabsf(quotient - (-1 + 2 * I)) < 1e-6);
+  CHECK(near(huge / huge, 1) && isinf(creal(huge / zero)) && creal((double complex)top / (INFINITY + 0 * I)) == 0);
+  CHECK(fabsl(log1pl(1e-12L) - (1e-12L - 0.5e-24L)) < 1e-30L && llroundl(-2.5L) == -3 && nexttowardf(1, 2) == 1 + 0x1p-23f && nexttowardf(0, -1) < 0 && fabsf(erfcf(0.5f) - 0.4795001f) < 1e-6f);
   CHECK(cabsf(3 - 4 * I) == 5 && fabs(cargf(-1 + 0 * I) - 3.1415927) < 1e-6 && cabsf(cexpf(z) * cexpf(-z) - 1) < 1e-5 && cabs(cexp(710 + I)) > 1e308);
 }
 // A new name only if nothing has it yet, as Qt renames files.

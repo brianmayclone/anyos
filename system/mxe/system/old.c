@@ -1,5 +1,6 @@
 // Old and rare functions of libSystem.
 #include <math.h>
+#include <stdlib.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -13,6 +14,13 @@
 
 long double cbrtl(long double x) { long double y = cbrt((double)x); if (y == 0 || !isfinite(y)) return y; return y - (y - x / (y * y)) / 3; }
 #define POWER(T, name) T name(T x, int n) { unsigned m = n < 0 ? 0u - (unsigned)n : (unsigned)n; T r = 1; for (;; x *= x) { if (m & 1) r *= x; if (!(m >>= 1)) break; } return n < 0 ? 1 / r : r; }
+float erfcf(float x) { return (float)erfc(x); }
+float nexttowardf(float x, long double y) {
+  if (isnan(x) || isnan(y)) return x + (float)y; if (x == y) return (float)y;
+  union { float f; uint32_t i; } u = {x}; if (x == 0) { u.i = 1; return copysignf(u.f, (float)y); }
+  if ((x < y) == (x > 0)) u.i++; else u.i--; return u.f;
+}
+char *fgetln(FILE *f, size_t *n) { static _Thread_local char *line; static _Thread_local size_t room; const ssize_t got = getline(&line, &room, f); *n = got > 0 ? (size_t)got : 0; return got > 0 ? line : NULL; }
 POWER(double, __powidf2) POWER(float, __powisf2)
 double __floattidf(__int128 v) { return ldexp((double)(int64_t)(v >> 64), 64) + (double)(uint64_t)v; }
 struct old_time { time_t time; unsigned short millitm; short timezone, dstflag; };

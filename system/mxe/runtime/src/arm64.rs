@@ -814,6 +814,9 @@ pub fn alias(name: &str) -> &str {
     const LONG: &[&str] = &[
         "acosl", "atan2l", "atanl", "ceill", "copysignl", "cosl", "expl", "fabsl", "floorl", "fmaxl", "fmodl", "frexpl",
         "hypotl", "ldexpl", "log10l", "log2l", "logl", "modfl", "powl", "rintl", "roundl", "sinl", "sqrtl", "tanl", "truncl",
+        "acoshl", "asinhl", "atanhl", "asinl", "sinhl", "coshl", "tanhl", "exp2l", "expm1l", "log1pl", "erfl",
+        "erfcl", "lgammal", "tgammal", "fmal", "fdiml", "nearbyintl", "nextafterl", "nexttowardl", "remainderl",
+        "remquol", "logbl", "ilogbl", "scalbnl", "scalblnl", "lrintl", "llrintl", "lroundl", "llroundl", "nanl",
     ];
     match name {
         "strtold" => "strtod",
