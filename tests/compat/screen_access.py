@@ -207,8 +207,9 @@ def main():
             print("Another Screenshot: PASS", flush=True)
             fixture("password")
             fixture("vnc")
-            guest.command("svc start vncd")
-            guest.wait(rb"vncd: listening on", 30)
+            # The server can be ready before the command ends.
+            if b"vncd: listening on" not in guest.command("svc start vncd"):
+                guest.wait(rb"vncd: listening on", 30)
             watch(vnc_port, password, args.seconds, args.output / "vnc.png", fixture)
             print("VNC: PASS", flush=True)
             fixture("enable")
