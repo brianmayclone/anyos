@@ -248,3 +248,20 @@ jobs:
           $exe = ($j | Where-Object { $_.executable -and $_.profile.test } | Select-Object -First 1).executable
           "TESTS=$exe" >> $env:GITHUB_ENV
       - run: ./tests/drives.ps1 $env:TESTS
+
+  # A virtual USB stick: in use, too small, defective, pulled out
+  stick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy "linux-modules-extra-$(uname -r)" "linux-tools-$(uname -r)" libxkbcommon-x11-0
+      - run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+      - run: |
+          tools=$(dirname "$(find /usr/lib/linux-tools* -name usbipd | head -1)")
+          sudo env "PATH=$PATH:$tools" python3 tests/usb_stick.py target/x86_64-unknown-linux-gnu/release/anyos-prep

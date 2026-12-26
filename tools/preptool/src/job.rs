@@ -10,7 +10,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     io::{BufRead, BufReader, Read},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -257,7 +257,19 @@ fn put(drive: &Drive, image: &Path, stop: &Stop, tell: &dyn Fn(Stage, f32)) -> s
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let mut lines = lines.unwrap();
+    follow(lines.unwrap(), bytes, stop, tell)?;
+    // Let it hand the drive back.
+    for _ in 0..50 {
+        if !matches!(child.try_wait(), Ok(None)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+/// Listen to the part with administrator rights until it ends.
+fn follow(mut lines: BufReader<TcpStream>, bytes: u64, stop: &Stop, tell: &dyn Fn(Stage, f32)) -> std::result::Result<(), Failure> {
+    let disk = |e: io::Error| Failure::from(Error::Disk(e));
     lines.get_ref().set_read_timeout(Some(Duration::from_millis(500))).map_err(disk)?;
     let mut line = String::new();
     loop {
@@ -275,7 +287,7 @@ fn put(drive: &Drive, image: &Path, stop: &Stop, tell: &dyn Fn(Stage, f32)) -> s
         match word {
             "W" => tell(Stage::Writing, part()),
             "C" => tell(Stage::Checking, part()),
-            "OK" => break,
+            "OK" => return Ok(()),
             _ => {
                 return Err(match rest {
                     "damaged" => Failure::Stick,
@@ -288,14 +300,6 @@ fn put(drive: &Drive, image: &Path, stop: &Stop, tell: &dyn Fn(Stage, f32)) -> s
         }
         line.clear();
     }
-    // Let it hand the drive back.
-    for _ in 0..50 {
-        if !matches!(child.try_wait(), Ok(None)) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    Ok(())
 }
 
 /// Do everything. `tell` gets a value that only grows, from 0 to 1.
@@ -357,6 +361,7 @@ fn work(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Event) + Sync)) -> std::result:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stick::fake::Fault;
     /// A plan with an installer that is already there
     fn plan(name: &str, target: impl Fn(&Path) -> Target, bytes: u64) -> Plan {
         let cache = std::env::temp_dir().join(format!("anyos-prep-{}-{name}", std::process::id()));
@@ -393,5 +398,70 @@ mod tests {
     fn knows_a_full_disk() {
         let e = fs::write("/dev/full", "x").unwrap_err();
         assert!(matches!(Failure::from(Error::Disk(e)), Failure::Full));
+    }
+    /// From the writing part over the connection to the failure in the window
+    fn stick(fault: Fault, drive: u64) -> (std::result::Result<(), Failure>, Vec<u8>, Vec<u8>) {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("anyos-prep-stick-{}-{n}", std::process::id()));
+        let image: Vec<u8> = (0..stick::CHUNK * 3 + 2048).map(|i| (i * 31 >> 3) as u8 | 1).collect();
+        fs::write(&path, &image).unwrap();
+        let door = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let drive = Drive { id: "test".into(), name: "Test".into(), bytes: drive };
+        let order = Order { drive, image: path.to_str().unwrap().into(), port: door.local_addr().unwrap().port(), token: "t".into() };
+        let writer = std::thread::spawn(move || stick::fake::helper(&order, fault));
+        let mut lines = BufReader::new(door.accept().unwrap().0);
+        lines.read_line(&mut String::new()).unwrap();
+        let end = follow(lines, image.len() as u64, &Stop::default(), &|_, _| {});
+        let left = writer.join().unwrap();
+        fs::remove_file(&path).unwrap();
+        (end, left, image)
+    }
+    const ROOM: u64 = stick::CHUNK as u64 * 4;
+    /// Nothing on it that a computer would start
+    fn no_start(left: &[u8]) -> bool {
+        left[..stick::CHUNK].iter().all(|b| *b == 0)
+    }
+    #[test]
+    fn a_good_stick_has_the_image() {
+        let (end, left, image) = stick(Fault::None, ROOM);
+        assert!(end.is_ok() && left[..image.len()] == image[..]);
+    }
+    #[test]
+    fn a_stick_pulled_out_while_writing_is_gone() {
+        // At the start, between blocks, and just before the last one
+        for n in [0, stick::CHUNK as u64 + 5, stick::CHUNK as u64 * 3 + 5] {
+            let (end, left, _) = stick(Fault::PulledWriting(n), ROOM);
+            assert!(matches!(end, Err(Failure::Gone)), "{n}: {end:?}");
+            assert!(n == 0 || no_start(&left));
+        }
+    }
+    #[test]
+    fn a_stick_pulled_out_while_checking_is_gone() {
+        assert!(matches!(stick(Fault::PulledReading(stick::CHUNK as u64 + 5), ROOM).0, Err(Failure::Gone)));
+    }
+    #[test]
+    fn a_stick_pulled_out_before_is_gone() {
+        assert!(matches!(stick(Fault::Missing, ROOM).0, Err(Failure::Gone)));
+    }
+    #[test]
+    fn a_stick_that_returns_something_else_is_defective() {
+        assert!(matches!(stick(Fault::Forgets, ROOM).0, Err(Failure::Stick)));
+    }
+    #[test]
+    fn a_broken_stick_keeps_the_error_of_the_system() {
+        let (end, left, _) = stick(Fault::Broken(stick::CHUNK as u64 * 2), ROOM);
+        assert!(matches!(end, Err(Failure::Disk(e)) if e.contains("input/output error [write ")));
+        assert!(no_start(&left));
+    }
+    #[test]
+    fn a_stick_in_use_is_busy() {
+        assert!(matches!(stick(Fault::Busy, ROOM).0, Err(Failure::Busy)));
+    }
+    #[test]
+    fn a_stick_that_became_smaller_stays_untouched() {
+        let (end, left, image) = stick(Fault::None, stick::CHUNK as u64);
+        assert!(matches!(end, Err(Failure::Small(n)) if n == image.len() as u64));
+        assert!(left.is_empty());
     }
 }

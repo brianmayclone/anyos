@@ -89,7 +89,7 @@ pub fn write<D: Read + Write + Seek>(
         image.seek(SeekFrom::Start(block * chunk)).map_err(disk)?;
         let have = fill(image, b).map_err(disk)?;
         if have as u64 != chunk.min(bytes - block * chunk) {
-            return Err(Error::Damaged);
+            return Err(disk(io::Error::new(io::ErrorKind::UnexpectedEof, "image")));
         }
         // Whole sectors, also for drives with large ones
         let whole = have.next_multiple_of(4096);
@@ -144,19 +144,40 @@ pub fn helper(order: &Order) -> i32 {
         return 2;
     }
     let result = run(order, &mut line);
-    let text = match &result {
+    report(&result, &mut line);
+    i32::from(result.is_err())
+}
+/// The last line, which `job::follow` understands
+fn report(result: &Result<()>, line: &mut impl Write) {
+    let text = match result {
         Ok(()) => "OK".into(),
         Err(Error::Damaged) => "E damaged".into(),
         Err(Error::Stopped) => "E stopped".into(),
         Err(Error::Network(e)) => format!("E {e}"),
+        Err(Error::Disk(e)) if e.kind() == io::ErrorKind::ResourceBusy => "E busy".into(),
         Err(Error::Disk(e)) => format!("E {}", e.to_string().replace('\n', " ")),
     };
     let _ = writeln!(line, "{text}");
-    i32::from(result.is_err())
 }
-fn run(order: &Order, line: &mut std::net::TcpStream) -> Result<()> {
+fn run(order: &Order, line: &mut impl Write) -> Result<()> {
+    perform(order, line, &list, |image, bytes, stop, progress| {
+        let mut drive = system::open(&order.drive).map_err(Error::Disk)?;
+        let result = write(image, &mut drive.file, bytes, system::settle, stop, progress);
+        drive.finish();
+        result
+    })
+}
+type Progress<'a> = &'a mut dyn FnMut(Step, u64);
+/// Everything around the access of the system: `offered` lists the drives,
+/// `put` opens the chosen one and writes.
+fn perform(
+    order: &Order,
+    line: &mut impl Write,
+    offered: &dyn Fn() -> Vec<Drive>,
+    put: impl FnOnce(&mut fs::File, u64, &Stop, Progress) -> Result<()>,
+) -> Result<()> {
     let gone = || Error::Network("drive".into());
-    if !list().contains(&order.drive) {
+    if !offered().contains(&order.drive) {
         return Err(gone());
     }
     let mut image = fs::File::open(Path::new(&order.image)).map_err(Error::Disk)?;
@@ -164,17 +185,115 @@ fn run(order: &Order, line: &mut std::net::TcpStream) -> Result<()> {
     if bytes == 0 || bytes.next_multiple_of(4096) > order.drive.bytes {
         return Err(Error::Network("size".into()));
     }
-    let mut drive = system::open(&order.drive).map_err(Error::Disk)?;
     let stop = Stop::default();
-    let result = write(&mut image, &mut drive.file, bytes, system::settle, &stop, &mut |step, n| {
+    let result = put(&mut image, bytes, &stop, &mut |step, n| {
         // Without a listener nobody wants the result any more.
         let mark = if step == Step::Writing { 'W' } else { 'C' };
         if writeln!(line, "{mark} {n}").is_err() {
             stop.set();
         }
     });
-    drive.finish();
+    // Each system has other errors for a drive that was pulled out, and needs
+    // a moment to notice.
+    if matches!(&result, Err(Error::Disk(e)) if e.kind() != io::ErrorKind::ResourceBusy) {
+        for _ in 0..10 {
+            if !offered().contains(&order.drive) {
+                return Err(gone());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
     result
+}
+
+/// A drive in memory with one fault, for the way from the writing part to the
+/// message that the user sees
+#[cfg(test)]
+pub mod fake {
+    use super::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    pub enum Fault {
+        None,
+        /// Pulled out after so many bytes were written
+        PulledWriting(u64),
+        /// Pulled out after so many bytes were read back
+        PulledReading(u64),
+        /// Accepts everything and forgets one bit, like a forged stick
+        Forgets,
+        /// Fails at this place but stays connected
+        Broken(u64),
+        /// Another program has it
+        Busy,
+        /// Pulled out before the writing part looks
+        Missing,
+    }
+    struct Fake {
+        data: io::Cursor<Vec<u8>>,
+        fault: Fault,
+        moved: u64,
+        here: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+    impl Fake {
+        fn pass(&mut self, n: usize, limit: Option<u64>) -> io::Result<()> {
+            self.moved += n as u64;
+            if limit.is_some_and(|l| self.moved > l) {
+                self.here.set(false);
+            }
+            if self.here.get() { Ok(()) } else { Err(io::Error::other("no such device")) }
+        }
+    }
+    impl Read for Fake {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            let limit = if let Fault::PulledReading(n) = self.fault { Some(n) } else { None };
+            self.pass(b.len(), limit)?;
+            self.data.read(b)
+        }
+    }
+    impl Write for Fake {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            let limit = if let Fault::PulledWriting(n) = self.fault { Some(n) } else { None };
+            self.pass(b.len(), limit)?;
+            if matches!(self.fault, Fault::Broken(at) if self.data.position() + b.len() as u64 > at) {
+                return Err(io::Error::other("input/output error"));
+            }
+            self.data.write(b)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Seek for Fake {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.data.seek(to)
+        }
+    }
+    /// What `helper` does, on the drive in memory. Returns what is on it.
+    pub fn helper(order: &Order, fault: Fault) -> Vec<u8> {
+        let mut line = std::net::TcpStream::connect(("127.0.0.1", order.port)).unwrap();
+        writeln!(line, "{}", order.token).unwrap();
+        let here = std::rc::Rc::new(std::cell::Cell::new(fault != Fault::Missing));
+        let mut left = Vec::new();
+        let offered = || if here.get() { vec![order.drive.clone()] } else { Vec::new() };
+        let result = perform(order, &mut line, &offered, |image, bytes, stop, progress| {
+            if fault == Fault::Busy {
+                return Err(Error::Disk(io::Error::from(io::ErrorKind::ResourceBusy)));
+            }
+            let data = io::Cursor::new(vec![0xee; order.drive.bytes as usize]);
+            let mut drive = Fake { data, fault, moved: 0, here: here.clone() };
+            let settle = |d: &mut Fake| {
+                d.moved = 0;
+                if fault == Fault::Forgets {
+                    d.data.get_mut()[CHUNK + 77] ^= 4;
+                }
+                Ok(())
+            };
+            let result = write(image, &mut drive, bytes, settle, stop, progress);
+            left = drive.data.into_inner();
+            result
+        });
+        report(&result, &mut line);
+        left
+    }
 }
 
 #[cfg(test)]
