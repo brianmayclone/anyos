@@ -87,9 +87,10 @@ pub fn open(drive: &Drive) -> io::Result<Open> {
             return Err(io::Error::new(io::ErrorKind::ResourceBusy, "busy"));
         }
     }
-    // O_EXCL: the kernel refuses a drive that is still in use.
+    // O_EXCL: the kernel refuses a drive that is still in use. O_DSYNC: each
+    // block waits for the drive, so the progress is the real one.
     let mut how = fs::OpenOptions::new();
-    how.read(true).write(true).custom_flags(libc::O_EXCL | libc::O_CLOEXEC);
+    how.read(true).write(true).custom_flags(libc::O_EXCL | libc::O_CLOEXEC | libc::O_DSYNC);
     let file = how.open(Path::new("/dev").join(&drive.id))?;
     let mut bytes = 0u64;
     let known = unsafe { libc::ioctl(file.as_raw_fd(), 0x8008_1272, &mut bytes) } == 0; // BLKGETSIZE64

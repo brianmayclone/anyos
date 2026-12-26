@@ -214,7 +214,7 @@ fn says_why_a_stick_was_not_written() {
     let (end, left) = to_stick("other", |_| {}, stick::Drive { id: "usb1".into(), ..TEST() });
     assert!(end.unwrap_err() == Error::Gone && untouched(&left));
     // While clearing, writing and comparing
-    for n in [0, 1, 3] {
+    for n in [0, 1, 3, 5] {
         assert_eq!(to_stick(&format!("pulled{n}"), |f| f.pulled = Some(n), TEST()).0.unwrap_err(), Error::Gone);
     }
     assert_eq!(to_stick("forgets", |f| f.forgets = true, TEST()).0.unwrap_err(), Error::Defective);

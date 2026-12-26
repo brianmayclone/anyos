@@ -50,11 +50,11 @@ pub fn at(place: impl std::fmt::Display) -> impl Fn(io::Error) -> io::Error {
 struct Job<'a, I, D, S> {
     image: &'a mut I,
     drive: &'a mut D,
-    settle: Option<S>,
+    settle: S,
     stop: &'a Stop,
     progress: Progress<'a>,
 }
-impl<I: Read + Seek, D: Read + Write + Seek, S: FnOnce(&mut D) -> io::Result<()>> stick::Job for Job<'_, I, D, S> {
+impl<I: Read + Seek, D: Read + Write + Seek, S: Fn(&mut D) -> io::Result<()>> stick::Job for Job<'_, I, D, S> {
     type Error = Error;
     fn image(&mut self, from: u64, b: &mut [u8]) -> Result<()> {
         self.image.seek(SeekFrom::Start(from)).and_then(|_| self.image.read_exact(b)).map_err(at("image")).map_err(Error::Disk)
@@ -67,7 +67,7 @@ impl<I: Read + Seek, D: Read + Write + Seek, S: FnOnce(&mut D) -> io::Result<()>
     }
     fn settle(&mut self) -> Result<()> {
         self.drive.flush().map_err(Error::Disk)?;
-        self.settle.take().map_or(Ok(()), |s| s(self.drive)).map_err(Error::Disk)
+        (self.settle)(self.drive).map_err(at("settle")).map_err(Error::Disk)
     }
     fn check(&mut self) -> Result<()> {
         self.stop.check()
@@ -85,12 +85,12 @@ pub fn write<D: Read + Write + Seek>(
     image: &mut (impl Read + Seek),
     drive: &mut D,
     bytes: u64,
-    settle: impl FnOnce(&mut D) -> io::Result<()>,
+    settle: impl Fn(&mut D) -> io::Result<()>,
     stop: &Stop,
     progress: Progress,
 ) -> Result<()> {
     let (mut ours, mut theirs) = (Buffer::new(), Buffer::new());
-    stick::write(&mut Job { image, drive, settle: Some(settle), stop, progress }, bytes, ours.get(), theirs.get())
+    stick::write(&mut Job { image, drive, settle, stop, progress }, bytes, ours.get(), theirs.get())
 }
 
 /// Arguments for the part with administrator rights
@@ -208,13 +208,13 @@ pub mod fake {
     struct Fake {
         data: io::Cursor<Vec<u8>>,
         fault: Fault,
-        moved: u64,
+        read: u64,
+        written: u64,
         here: std::rc::Rc<std::cell::Cell<bool>>,
     }
     impl Fake {
-        fn pass(&mut self, n: usize, limit: Option<u64>) -> io::Result<()> {
-            self.moved += n as u64;
-            if limit.is_some_and(|l| self.moved > l) {
+        fn pass(&mut self, moved: u64, limit: Option<u64>) -> io::Result<()> {
+            if limit.is_some_and(|l| moved > l) {
                 self.here.set(false);
             }
             if self.here.get() { Ok(()) } else { Err(io::Error::other("no such device")) }
@@ -223,14 +223,16 @@ pub mod fake {
     impl Read for Fake {
         fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
             let limit = if let Fault::PulledReading(n) = self.fault { Some(n) } else { None };
-            self.pass(b.len(), limit)?;
+            self.read += b.len() as u64;
+            self.pass(self.read, limit)?;
             self.data.read(b)
         }
     }
     impl Write for Fake {
         fn write(&mut self, b: &[u8]) -> io::Result<usize> {
             let limit = if let Fault::PulledWriting(n) = self.fault { Some(n) } else { None };
-            self.pass(b.len(), limit)?;
+            self.written += b.len() as u64;
+            self.pass(self.written, limit)?;
             if matches!(self.fault, Fault::Broken(at) if self.data.position() + b.len() as u64 > at) {
                 return Err(io::Error::other("input/output error"));
             }
@@ -257,11 +259,10 @@ pub mod fake {
                 return Err(Error::Disk(io::Error::from(io::ErrorKind::ResourceBusy)));
             }
             let data = io::Cursor::new(vec![0xee; order.drive.bytes as usize]);
-            let mut drive = Fake { data, fault, moved: 0, here: here.clone() };
+            let mut drive = Fake { data, fault, read: 0, written: 0, here: here.clone() };
             let settle = |d: &mut Fake| {
-                d.moved = 0;
                 if fault == Fault::Forgets {
-                    d.data.get_mut()[CHUNK + 77] ^= 4;
+                    d.data.get_mut()[CHUNK + 77] = 0;
                 }
                 Ok(())
             };
@@ -298,7 +299,7 @@ mod tests {
         let source = image(CHUNK * 2);
         let mut drive = Cursor::new(vec![0; CHUNK * 3]);
         let broken = |d: &mut Cursor<Vec<u8>>| {
-            d.get_mut()[CHUNK + 77] ^= 4;
+            d.get_mut()[CHUNK + 77] = 0;
             Ok(())
         };
         let end = write(&mut Cursor::new(&source), &mut drive, source.len() as u64, broken, &Stop::default(), &mut |_, _| {});

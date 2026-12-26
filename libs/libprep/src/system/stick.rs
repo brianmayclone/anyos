@@ -25,7 +25,7 @@ pub trait Sticks: Sync {
 pub trait Access {
     fn write(&mut self, at: u64, b: &[u8]) -> Result<()>;
     fn read(&mut self, at: u64, b: &mut [u8]) -> Result<()>;
-    /// Empty the caches on the way to the drive.
+    /// Wait until the drive has everything, and empty the caches on the way.
     fn settle(&mut self) -> Result<()>;
 }
 
