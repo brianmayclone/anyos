@@ -4788,7 +4788,7 @@ impl JsRuntime {
     }
 
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
-        if self.intersections.borrow().dirty || self.late.pending() || self.window_load_pending || self.has_pending_media_events()
+        if self.intersections.borrow().dirty || self.late.pending() || self.window_load_pending || self.page_scroll_pending || self.has_pending_media_events()
             || !self.image_events.is_empty() || !self.scroll_events.is_empty() || self.has_style_events() {
             return Some(0);
         }

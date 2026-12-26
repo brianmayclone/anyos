@@ -449,6 +449,7 @@ pub(crate) fn start_anim_timer() {
                     if !st.tabs[active_tab].deferred_images.is_empty() {
                         promote_viewport_deferred_images_for_tab(active_tab);
                     }
+                    schedule_js_runtime_timer();
                 }
                 unsafe {
                     IDLE_TICKS = 0;
@@ -698,6 +699,8 @@ pub(crate) fn refresh_active_viewport_tiles() {
         state().scroll_render_pending = true;
         ensure_anim_timer();
     }
+    // Listeners for scrolling do not wait for the next timer of the page.
+    schedule_js_runtime_timer();
 }
 
 /// A worker temporarily owns the DOM. Check the actual scroll offset as

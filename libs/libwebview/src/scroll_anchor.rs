@@ -255,4 +255,28 @@ mod tests {
         run(&mut page, "above.style.height = '10px'; scrollTo(0, 650)");
         assert_eq!(page.take_page_scroll_request(), Some(650));
     }
+
+    #[test]
+    fn a_new_page_starts_at_its_top() {
+        let mut page = list();
+        page.shown_scroll_y = 700;
+        page.page_scroll_shift = 40;
+        page.navigate_clear();
+        assert_eq!((page.shown_scroll_y, page.page_scroll_shift), (0, 0));
+    }
+
+    #[test]
+    fn a_quiet_page_hears_of_scrolling_at_once() {
+        let mut page = list();
+        run(&mut page, "addEventListener('scroll', () => console.log('at ' + scrollY)); setTimeout(() => {}, 9000)");
+        for _ in 0..3 {
+            page.run_timers(1);
+        }
+        assert!(page.next_js_task_delay_ms().is_some_and(|delay| delay > 1000));
+        page.js_runtime.page_scrolled(300);
+        assert_eq!(page.next_js_task_delay_ms(), Some(0));
+        page.run_timers(0);
+        assert_eq!(page.js_console().last().map(String::as_str), Some("at 300"));
+        assert!(page.next_js_task_delay_ms().is_some_and(|delay| delay > 1000));
+    }
 }

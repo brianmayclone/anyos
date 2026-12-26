@@ -1247,9 +1247,11 @@ impl WebView {
         // Clear DOM and layout tree.
         self.dom_val = None;
         self.layout_root = None;
+        self.page_scroll_request = None;
         self.page_scroll_shift = 0;
         self.total_height_val = 0;
         self.last_render_scroll_y = 0;
+        self.shown_scroll_y = 0;
         self.pending_tiles = false;
         self.invalidate_image_usage_cache();
         self.clear_deferred_layout_state();
@@ -1949,6 +1951,7 @@ impl WebView {
         self.layout_root = None;
         self.total_height_val = 0;
         self.last_render_scroll_y = 0;
+        self.shown_scroll_y = 0;
         self.pending_tiles = false;
         self.clear_deferred_layout_state();
         self.waiting_frames.clear();
@@ -2951,6 +2954,7 @@ impl WebView {
         self.layout_root = None;
         self.total_height_val = 0;
         self.last_render_scroll_y = 0;
+        self.shown_scroll_y = 0;
         self.pending_tiles = false;
         self.clear_deferred_layout_state();
         if !self.headless {
