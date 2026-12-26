@@ -8182,5 +8182,8 @@
   "A snippet is a block of code behind a short word.\nType the word and press Tab to insert it.": "Ein Baustein ist ein Stück Code hinter einem kurzen Wort.\nTippen Sie das Wort und drücken Sie Tab, um ihn einzufügen.",
   "Tab goes from ${1:name} to ${2:type} and on to $0.": "Tab springt von ${1:Name} zu ${2:Typ} und weiter zu $0.",
   "The same number at several places: all of them change together.": "Dieselbe Nummer an mehreren Stellen: Alle ändern sich gemeinsam.",
-  "Select the code for the snippet first": "Zuerst den Code für den Baustein auswählen"
+  "Select the code for the snippet first": "Zuerst den Code für den Baustein auswählen",
+  "1 use": "1-mal verwendet",
+  "{} uses": "{}-mal verwendet",
+  "Uses of Functions and Types": "Verwendungen von Funktionen und Typen"
 }

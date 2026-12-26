@@ -32,6 +32,8 @@ pub struct Assist {
     hover_asked: bool,
     /// Someone types. The hint stays away until the pointer moves.
     hover_closed: bool,
+    /// How often the functions of files are used, by path and version.
+    uses: Vec<(Context, Vec<lsp::uses::Use>)>,
     progress: Vec<(Kind, String)>,
     /// When a server last reported progress, in milliseconds.
     progress_at: u32,
@@ -49,6 +51,7 @@ impl Assist {
             timer: 0,
             calm: 0,
             problems: Vec::new(),
+            uses: Vec::new(),
             found: None,
             hovered: None,
             hover_asked: false,
@@ -207,6 +210,48 @@ pub fn show_hints(wanted: bool) {
     }
 }
 
+/// Counts for the files the user sees.
+fn count_uses() {
+    let s = app();
+    if !s.config.show_uses {
+        return;
+    }
+    let beside = s.side_file_mgr.active_file().filter(|_| s.split_visible).map(|f| f.path.clone());
+    let main = s.file_mgr.active_file().map(|f| f.path.clone());
+    for path in main.into_iter().chain(beside) {
+        for server in s.assist.servers.each().filter(|x| x.kind != Kind::Extensions && x.kind.reads(&path)) {
+            server.client.count_uses(&path);
+            server.flush();
+        }
+    }
+}
+
+/// What stands behind the functions of a file. None if its text is another one
+/// by now.
+pub fn uses_of(path: &str, version: u32) -> Option<Vec<(u32, String)>> {
+    let s = app();
+    if !s.config.show_uses {
+        return Some(Vec::new());
+    }
+    let Some((context, list)) = s.assist.uses.iter().find(|u| u.0.path == path) else { return Some(Vec::new()) };
+    let text = |count: u32| if count == 1 { String::from(t("1 use")) } else { tf("{} uses", &[&count]) };
+    // Without any the server may just not know who calls it.
+    let used = list.iter().filter(|u| u.count > 0).map(|u| (u.at.line, text(u.count))).collect();
+    (context.version == version).then_some(used)
+}
+
+/// Lists the places where the function of a line is used.
+pub fn show_uses(path: &str, line: u32) {
+    let s = app();
+    let known = s.assist.uses.iter().find(|u| u.0.path == path);
+    let Some(at) = known.and_then(|u| u.1.iter().find(|u| u.at.line == line)).map(|u| u.at) else { return };
+    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+        editor.set_cursor(at.line, at.column);
+        editor.focus();
+        request(Request::References);
+    }
+}
+
 /// Sends changed texts to the servers.
 fn synchronize() {
     let s = app();
@@ -283,6 +328,8 @@ fn tick() {
     s.assist.calm = if busy { 0 } else { s.assist.calm + 1 };
     match s.assist.calm {
         0 => {}
+        // About a second after the last change.
+        30 => count_uses(),
         60 => start_timer(150),
         _ => {}
     }
@@ -349,6 +396,11 @@ fn handle(kind: Kind, event: Event) {
                     editor.set_hints(&hints);
                 }
             }
+        }
+        Event::Uses(context, list) => {
+            s.assist.uses.retain(|u| u.0.path != context.path && s.file_mgr.find_open(&u.0.path).is_some());
+            s.assist.uses.push((context, list));
+            super::debugging::refresh_marks();
         }
         Event::Completions(context, list) => show_words(kind, context, list),
         Event::Hover(context, text) => {

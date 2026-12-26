@@ -2692,6 +2692,14 @@ pub fn toggle_inline_hints() {
     super::assist::show_hints(s.config.inline_hints);
 }
 
+pub fn toggle_uses() {
+    let s = app();
+    s.config.show_uses = !s.config.show_uses;
+    s.config.save();
+    super::assist::hurry();
+    super::debugging::refresh_marks();
+}
+
 pub fn toggle_blanks() {
     let s = app();
     s.config.show_blanks = !s.config.show_blanks;

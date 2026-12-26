@@ -1055,6 +1055,8 @@ fn clear_highlights(&self)               // Remove all line highlights
 // Colours from outside
 fn set_line_colors(&self, first: u32, gone: u32, data: &[u32]) // Text colours of lines in place of the syntax definition
 fn set_notes(&self, notes: &[(u32, String)]) // Quiet text behind lines, such as values. Goes once the line changes
+fn set_notes_clickable(&self, clickable: bool)   // A click on a note calls on_line_clicked
+fn on_line_clicked(&self, f)                     // Line, and whether it was its note instead of its mark
 fn next_stop(&self) -> bool                      // Goes there as Tab does, false if there is none
 fn insert_with_stops(&self, start: (u32, u32), end: (u32, u32), text: &str, stops: &[Vec<(usize, usize)>]) // Text with places to fill in; Tab leads from one to the next
 fn set_hints(&self, hints: &[(u32, u32, String)]) // Small hints between the characters: row, byte behind it, text. They move along while typing

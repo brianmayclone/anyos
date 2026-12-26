@@ -952,7 +952,14 @@ pub fn refresh_marks() {
         for (index, file) in files.files.iter().enumerate() {
             if let Some(editor) = view.editor_widget(index) {
                 editor.set_marks(&marks(&s.debug, &file.path));
-                editor.set_notes(&values(&s.debug, &file.path, editor));
+                let values = values(&s.debug, &file.path, editor);
+                let stopped = !values.is_empty();
+                // While a text is edited its old notes move along.
+                let notes = if stopped { Some(values) } else { super::assist::uses_of(&file.path, file.version) };
+                if let Some(notes) = notes {
+                    editor.set_notes(&notes);
+                    editor.set_notes_clickable(!stopped);
+                }
             }
         }
     }

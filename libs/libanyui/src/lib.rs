@@ -3349,6 +3349,21 @@ pub extern "C" fn anyui_texteditor_take_clicked_mark(id: ControlId) -> u32 {
     editor.and_then(|te| te.take_clicked_mark()).unwrap_or(u32::MAX)
 }
 
+/// Whether a click on a note calls the click handler.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_notes_clickable(id: ControlId, clickable: u32) {
+    if let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) {
+        te.set_notes_clickable(clickable != 0);
+    }
+}
+
+/// Line of the last click on a note, u32::MAX without one.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_take_clicked_note(id: ControlId) -> u32 {
+    let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
+    editor.and_then(|te| te.take_clicked_note()).unwrap_or(u32::MAX)
+}
+
 /// While a list of suggestions is open, its navigation keys (up, down, enter,
 /// tab and escape) only call the key callback.
 #[no_mangle]

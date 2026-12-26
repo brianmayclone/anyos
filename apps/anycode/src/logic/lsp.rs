@@ -14,6 +14,8 @@ mod hints;
 mod names;
 #[path = "lsp/relatives.rs"]
 pub mod relatives;
+#[path = "lsp/uses.rs"]
+pub mod uses;
 
 const REPEATS: u32 = 10;
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
@@ -189,6 +191,9 @@ pub enum Request {
     Names,
     /// Names of parameters and types within the text.
     Hints,
+    /// The functions and types of a file, and the places where one is used.
+    Outline,
+    Uses,
     /// Something of one server only. The context holds what it was.
     Answer,
 }
@@ -222,6 +227,8 @@ pub enum Event {
     Imports(Context, Vec<Action>),
     Symbols(Vec<Symbol>),
     /// What the server is busy with, empty when done.
+    /// How often the functions and types of a file are used.
+    Uses(Context, Vec<uses::Use>),
     Progress(String),
     Failed(Request, String),
     /// The server wants to change files and waits for the result. `current` is
@@ -282,6 +289,11 @@ pub struct Client {
     /// How to ask for hints, and whether somebody wants to see them.
     hints: Option<&'static str>,
     wants_hints: bool,
+    /// It can tell where something is used.
+    counts: bool,
+    counting: Option<uses::Counting>,
+    /// Path and version of files that are done, until any text changes.
+    counted_files: Vec<(String, u32)>,
     next_id: i64,
     pending: Vec<Pending>,
     documents: Vec<Document>,
@@ -323,6 +335,9 @@ impl Client {
             names: Vec::new(),
             hints: None,
             wants_hints: false,
+            counts: false,
+            counting: None,
+            counted_files: Vec::new(),
             next_id: 1,
             pending: Vec::new(),
             documents: Vec::new(),
@@ -350,7 +365,7 @@ impl Client {
               "hover":{"contentFormat":["plaintext"]},
               "signatureHelp":{"signatureInformation":{"documentationFormat":["plaintext"],
                 "parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},
-              "definition":{"linkSupport":false},"references":{},"callHierarchy":{},"typeHierarchy":{},"formatting":{},
+              "definition":{"linkSupport":false},"references":{},"documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"callHierarchy":{},"typeHierarchy":{},"formatting":{},
               "rename":{"prepareSupport":false},
               "inlayHint":{},
               "semanticTokens":{"requests":{"full":true},"formats":["relative"],"tokenModifiers":[],"tokenTypes":
@@ -511,6 +526,7 @@ impl Client {
                 d.hinted = false;
                 d.repeats = REPEATS;
                 d.text = String::from(text);
+                self.counted_files.clear();
                 let change = object(&[("text", text.into())]);
                 let document = object(&[("uri", uri.into()), ("version", version.into())]);
                 self.notify(
@@ -586,7 +602,7 @@ impl Client {
         match request {
             Request::References => params.set(
                 "context",
-                object(&[("includeDeclaration", Value::Bool(true))]),
+                object(&[("includeDeclaration", Value::Bool(false))]),
             ),
             Request::Format => params.set(
                 "options",
@@ -743,6 +759,7 @@ impl Client {
                     }
                     "workspace/inlayHint/refresh" => {
                         self.hint_again();
+                        self.count_again();
                         Value::Null
                     }
                     _ => Value::Null,
@@ -896,6 +913,10 @@ impl Client {
             self.ask_hints();
             return;
         }
+        if matches!(request, Request::Outline | Request::Uses) {
+            self.counted(request, pending.context, &message["result"], events);
+            return;
+        }
         if request == Request::Answer {
             let result = if error.is_null() { Ok(message["result"].clone()) } else { Err(string(&error["message"])) };
             events.push(Event::Answered(pending.context, result));
@@ -991,7 +1012,8 @@ impl Client {
                     })
                     .collect(),
             ),
-            Request::Command | Request::Problems | Request::Names | Request::Hints | Request::Answer => return,
+            Request::Command | Request::Problems | Request::Names | Request::Hints | Request::Answer | Request::Outline
+            | Request::Uses => return,
         });
     }
 
@@ -1005,6 +1027,7 @@ impl Client {
         let offers = |name: &str| !matches!(capabilities[name], Value::Null | Value::Bool(false));
         self.calls = offers("callHierarchyProvider");
         self.families = offers("typeHierarchyProvider");
+        self.counts = offers("documentSymbolProvider") && offers("referencesProvider");
         self.learn_names(&capabilities["semanticTokensProvider"]);
         // clangd had them before they became a part of the protocol.
         self.hints = [("inlayHintProvider", "textDocument/inlayHint"), ("clangdInlayHintsProvider", "clangd/inlayHints")]
@@ -1716,6 +1739,60 @@ mod tests {
             times += 1;
         }
         assert_eq!(times, 11);
+    }
+
+    #[test]
+    fn counts_where_names_are_used() {
+        let mut c = Client::new(MOUNT, "/System/var/lxe/rootfs/home/a b", |_| "c", Value::Null);
+        c.feed(&frame(r#"{"id":1,"result":{"capabilities":{"documentSymbolProvider":true,"referencesProvider":{}}}}"#));
+        c.sync(FILE, 1, "from os import path\nclass \u{1d11e}A:\n  def run(self):\n    x = 1\n");
+        let asked = |c: &mut Client, what: &str| sent(c).iter().find(|m| m["method"].as_str() == Some(what)).cloned();
+        c.count_uses(FILE);
+        let id = asked(&mut c, "textDocument/documentSymbol").unwrap()["id"].as_i64().unwrap();
+        let at = |a: u32, b: u32| format!(r#"{{"start":{{"line":{a},"character":{b}}},"end":{{"line":{a},"character":{b}}}}}"#);
+        // One server tells a tree, another one a list without the names' places.
+        let answer = format!(r#"{{"id":{id},"result":[
+            {{"name":"path","kind":5,"location":{{"uri":"","range":{}}}}},
+            {{"name":"\ud834\udd1eA","kind":5,"selectionRange":{},"children":[{{"name":"run(self)","kind":6,"location":{{"uri":"","range":{}}}}}]}},
+            {{"name":"x","kind":13,"selectionRange":{}}}]}}"#, at(0, 0), at(1, 6), at(2, 2), at(3, 4));
+        c.feed(&frame(&answer));
+        let uri = c.uri(FILE);
+        let place = |a, b| format!(r#"{{"uri":"{uri}","range":{}}}"#, at(a, b));
+        for (line, column, places) in [(1, 6, format!("{},{}", place(1, 6), place(3, 0))), (2, 6, String::new())] {
+            let question = asked(&mut c, "textDocument/references").unwrap();
+            let position = &question["params"]["position"];
+            assert_eq!((position["line"].as_i64(), position["character"].as_i64()), (Some(line), Some(column)));
+            let events = c.feed(&frame(&format!(r#"{{"id":{},"result":[{places}]}}"#, question["id"].as_i64().unwrap())));
+            assert_eq!(events.len(), (line == 2) as usize);
+            if let Some(Event::Uses(context, all)) = events.first() {
+                let use_of = |line, column, count| uses::Use { at: Position { line, column }, count };
+                assert_eq!((context.version, &all[..]), (1, &[use_of(1, 6, 1), use_of(2, 6, 0)][..]));
+            }
+        }
+        // Two files at once wait for each other.
+        let other = FILE.replace(".c", "2.c");
+        assert_ne!(other, FILE);
+        c.sync(&other, 1, "b");
+        c.count_uses(&other);
+        c.count_uses(FILE);
+        let question = asked(&mut c, "textDocument/documentSymbol").unwrap();
+        c.count_uses(FILE);
+        let events = c.feed(&frame(&format!(r#"{{"id":{},"result":[]}}"#, question["id"].as_i64().unwrap())));
+        assert!(matches!(&events[..], [Event::Uses(context, all)] if context.path == other && all.is_empty()));
+        // Once for each text, and not while the project is loaded.
+        c.count_uses(FILE);
+        assert!(asked(&mut c, "textDocument/documentSymbol").is_none());
+        c.sync(FILE, 2, "a");
+        c.feed(&frame(r#"{"method":"$/progress","params":{"token":"t","value":{"kind":"begin","title":"Loading"}}}"#));
+        c.count_uses(FILE);
+        assert!(asked(&mut c, "textDocument/documentSymbol").is_none());
+        c.feed(&frame(r#"{"method":"$/progress","params":{"token":"t","value":{"kind":"end"}}}"#));
+        c.count_uses(FILE);
+        let id = asked(&mut c, "textDocument/documentSymbol").unwrap()["id"].as_i64().unwrap();
+        // An answer for an old text ends it.
+        c.sync(FILE, 3, "b");
+        assert!(c.feed(&frame(&format!(r#"{{"id":{id},"result":[]}}"#))).is_empty());
+        assert!(asked(&mut c, "textDocument/references").is_none());
     }
 
     #[test]

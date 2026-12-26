@@ -8184,5 +8184,8 @@
   "A snippet is a block of code behind a short word.\nType the word and press Tab to insert it.": "Un frammento è un blocco di codice dietro una parola breve.\nDigitare la parola e premere Tab per inserirlo.",
   "Tab goes from ${1:name} to ${2:type} and on to $0.": "Tab passa da ${1:nome} a ${2:tipo} e poi a $0.",
   "The same number at several places: all of them change together.": "Lo stesso numero in più punti: cambiano tutti insieme.",
-  "Select the code for the snippet first": "Selezionare prima il codice per il frammento"
+  "Select the code for the snippet first": "Selezionare prima il codice per il frammento",
+  "1 use": "1 utilizzo",
+  "{} uses": "{} utilizzi",
+  "Uses of Functions and Types": "Utilizzi di funzioni e tipi"
 }

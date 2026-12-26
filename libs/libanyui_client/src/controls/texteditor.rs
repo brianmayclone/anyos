@@ -506,13 +506,34 @@ impl TextEditor {
     /// Called with the line of a click beside the line numbers. Needs marks,
     /// an empty list is enough.
     pub fn on_mark_clicked(&self, mut f: impl FnMut(u32) + 'static) {
-        let (thunk, ud) = events::register(move |id, _| {
-            let line = lib().texteditor_take_clicked_mark.map_or(u32::MAX, |take| take(id));
-            if line != u32::MAX {
+        self.on_line_clicked(move |line, note| {
+            if !note {
                 f(line);
             }
         });
+    }
+
+    /// The same for clicks on notes too, which `f` is told with `true`. See
+    /// `set_notes_clickable`.
+    pub fn on_line_clicked(&self, mut f: impl FnMut(u32, bool) + 'static) {
+        let (thunk, ud) = events::register(move |id, _| {
+            let places = [(lib().texteditor_take_clicked_mark, false), (lib().texteditor_take_clicked_note, true)];
+            for (take, note) in places {
+                let line = take.map_or(u32::MAX, |take| take(id));
+                if line != u32::MAX {
+                    f(line, note);
+                }
+            }
+        });
         (lib().on_click_fn)(self.ctrl.id, thunk, ud);
+    }
+
+    /// Whether the user can click on notes. They become brighter under the
+    /// pointer then.
+    pub fn set_notes_clickable(&self, clickable: bool) {
+        if let Some(set) = lib().texteditor_set_notes_clickable {
+            set(self.ctrl.id, clickable as u32);
+        }
     }
 
     /// Register a typed key-down handler.

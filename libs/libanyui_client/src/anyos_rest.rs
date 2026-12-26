@@ -415,6 +415,8 @@ struct AnyuiLib {
     texteditor_follow_text: Option<extern "C" fn(u32, *const u8, u32) -> u32>,
     texteditor_insert_with_stops: Option<extern "C" fn(u32, *const u32, *const u8, u32, *const u32, u32)>,
     texteditor_next_stop: Option<extern "C" fn(u32) -> u32>,
+    texteditor_set_notes_clickable: Option<extern "C" fn(u32, u32)>,
+    texteditor_take_clicked_note: Option<extern "C" fn(u32) -> u32>,
     texteditor_set_hints: Option<extern "C" fn(u32, *const u8, u32)>,
     texteditor_set_notes: Option<extern "C" fn(u32, *const u8, u32)>,
     texteditor_get_selected_text: Option<extern "C" fn(u32, *mut u8, u32) -> u32>,
@@ -863,6 +865,8 @@ pub fn init() -> bool {
             texteditor_follow_text: resolve_optional(&handle, "anyui_texteditor_follow_text"),
             texteditor_insert_with_stops: resolve_optional(&handle, "anyui_texteditor_insert_with_stops"),
             texteditor_next_stop: resolve_optional(&handle, "anyui_texteditor_next_stop"),
+            texteditor_set_notes_clickable: resolve_optional(&handle, "anyui_texteditor_set_notes_clickable"),
+            texteditor_take_clicked_note: resolve_optional(&handle, "anyui_texteditor_take_clicked_note"),
             texteditor_set_hints: resolve_optional(&handle, "anyui_texteditor_set_hints"),
             texteditor_set_notes: resolve_optional(&handle, "anyui_texteditor_set_notes"),
             texteditor_get_selected_text: resolve_optional(

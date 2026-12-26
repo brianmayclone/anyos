@@ -247,6 +247,7 @@ pub struct TextEditor {
     /// Ctrl and the wheel belong to the application, as the keys + and -.
     pub(crate) wheel_zooms: bool,
     clicked_mark: Option<usize>,
+    pub(super) clicked_note: Option<usize>,
     pub(super) gutter_width: u32,
     pub(crate) line_height: u32,
     pub(crate) tab_width: u32,
@@ -291,6 +292,8 @@ pub struct TextEditor {
     pub(super) stops: Option<super::text_stops::Stops>,
     /// So many lines the text had when they were told.
     pub(super) hinted_lines: usize,
+    pub(super) noted_lines: usize,
+    pub(super) notes_clickable: bool,
     /// Background, text, selection, current line, line numbers. 0 is unset.
     palette: [u32; 5],
     /// All matches of this are marked.
@@ -342,6 +345,8 @@ impl TextEditor {
             hints: Vec::new(),
             stops: None,
             hinted_lines: 0,
+            noted_lines: 0,
+            notes_clickable: false,
             palette: [0; 5],
             find: None,
             marks: None,
@@ -349,6 +354,7 @@ impl TextEditor {
             overview: false,
             wheel_zooms: false,
             clicked_mark: None,
+            clicked_note: None,
         }
     }
 
@@ -1000,7 +1006,7 @@ impl TextEditor {
     }
 
     /// Convert local pixel coordinates to (row, col) in the buffer.
-    fn pixel_to_cursor(&self, lx: i32, ly: i32) -> (usize, usize) {
+    pub(super) fn pixel_to_cursor(&self, lx: i32, ly: i32) -> (usize, usize) {
         let visible_row = ((ly - 1 + self.scroll_y) / self.line_height as i32).max(0) as usize;
         let text_lx = lx - self.gutter_width as i32 - 1 + self.scroll_x;
         let shown = (text_lx / self.char_width as i32).max(0) as usize;
@@ -1017,7 +1023,7 @@ impl TextEditor {
     }
 
     /// The screen column at whose left side the pointer is nearest.
-    fn shown_column(&self, lx: i32) -> usize {
+    pub(super) fn shown_column(&self, lx: i32) -> usize {
         let width = self.char_width.max(1) as i32;
         ((lx - self.gutter_width as i32 - 1 + self.scroll_x + width / 2) / width).max(0) as usize
     }
@@ -1308,7 +1314,7 @@ impl TextEditor {
             .any(|range| row > range.start && row <= range.end)
     }
 
-    fn folded_range_at_start(&self, row: usize) -> Option<&FoldRange> {
+    pub(super) fn folded_range_at_start(&self, row: usize) -> Option<&FoldRange> {
         self.folded_ranges.iter().find(|range| range.start == row)
     }
 
@@ -1831,10 +1837,10 @@ impl Control for TextEditor {
             );
 
             if let Some(note) = self.note_of(row) {
-                let folded = if self.folded_range_at_start(row).is_some() { 5 } else { 0 };
-                let column = self.letter_column(row, self.lines[row].len()) + folded + super::text_notes::GAP;
+                let column = self.note_columns(row).map_or(0, |c| c.0);
                 let note_x = text_x_base + column as i32 * s_char_w as i32 - s_scroll_x;
-                let color = tc.text_secondary;
+                let hovered = self.note_at(self.pointer.0, self.pointer.1) == Some(row);
+                let color = if hovered { tc.text } else { tc.text_secondary };
                 crate::draw::draw_text_ex(&inside, note_x, row_y + s_text_pad, color, note, self.font_id, s_font_size);
             }
 
@@ -1975,6 +1981,10 @@ impl Control for TextEditor {
                 self.selection = None;
                 return EventResponse::CONSUMED;
             }
+            self.clicked_note = self.note_at(lx, ly);
+            if self.clicked_note.is_some() {
+                return EventResponse::CONSUMED;
+            }
             let (row, col) = self.pixel_to_cursor(lx, ly);
             self.typed = None;
             if crate::state().last_modifiers & crate::control::MOD_ALT != 0 {
@@ -2006,7 +2016,11 @@ impl Control for TextEditor {
     }
 
     fn handle_mouse_move(&mut self, lx: i32, ly: i32) -> EventResponse {
+        let before = self.note_at(self.pointer.0, self.pointer.1);
         self.pointer = (lx, ly);
+        if self.note_at(lx, ly) != before {
+            self.base.mark_dirty();
+        }
         if let Drag::Box(from, column, moved) = self.drag {
             let to = (self.pixel_to_cursor(lx, ly).0, self.shown_column(lx));
             if moved || to != (from, column) {
@@ -2056,7 +2070,7 @@ impl Control for TextEditor {
 
     fn handle_click(&mut self, _lx: i32, _ly: i32, _button: u32) -> EventResponse {
         // Selection is already handled by mouse_down/move/up
-        if self.clicked_mark.is_some() {
+        if self.clicked_mark.is_some() || self.clicked_note.is_some() {
             return EventResponse::CLICK;
         }
         EventResponse::CONSUMED

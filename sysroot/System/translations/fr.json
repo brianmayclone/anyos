@@ -8183,5 +8183,8 @@
   "A snippet is a block of code behind a short word.\nType the word and press Tab to insert it.": "Un extrait est un bloc de code derrière un mot court.\nTapez le mot puis Tab pour l’insérer.",
   "Tab goes from ${1:name} to ${2:type} and on to $0.": "Tab va de ${1:nom} à ${2:type}, puis à $0.",
   "The same number at several places: all of them change together.": "Le même numéro à plusieurs endroits : tous changent ensemble.",
-  "Select the code for the snippet first": "Sélectionnez d’abord le code de l’extrait"
+  "Select the code for the snippet first": "Sélectionnez d’abord le code de l’extrait",
+  "1 use": "1 utilisation",
+  "{} uses": "{} utilisations",
+  "Uses of Functions and Types": "Utilisations des fonctions et types"
 }

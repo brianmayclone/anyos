@@ -417,6 +417,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         259 => commands::toggle_word_wrap(),
         281 => commands::toggle_block_headings(),
         286 => commands::toggle_inline_hints(),
+        289 => commands::toggle_uses(),
         287 => crate::ui::snippets_window::show(None),
         288 => commands::snippet_from_selection(),
         282 => {
@@ -1247,10 +1248,13 @@ pub fn wire_editor_text_changed(editor_index: usize) {
                 commands::update_editor_hover();
             }
         });
-        editor.on_mark_clicked(move |line| {
+        editor.on_line_clicked(move |line, note| {
             let s = app();
             let index = s.editor_view.index_of(editor_id);
             if let Some(file) = index.and_then(|i| s.file_mgr.files.get(i)).filter(|f| !f.is_untitled) {
+                if note {
+                    return assist::show_uses(&file.path.clone(), line);
+                }
                 debugging::toggle_breakpoint(&file.path.clone(), line);
             }
         });
@@ -1396,6 +1400,7 @@ fn execute_palette_command(cmd_id: u32) {
         259 => commands::toggle_word_wrap(),
         281 => commands::toggle_block_headings(),
         286 => commands::toggle_inline_hints(),
+        289 => commands::toggle_uses(),
         287 => crate::ui::snippets_window::show(None),
         288 => commands::snippet_from_selection(),
         282 => {

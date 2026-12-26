@@ -169,6 +169,7 @@ impl CommandPalette {
             (259, "Word Wrap", "View", ""),
             (281, "Keep Block Headings in View", "View", ""),
             (286, "Hints within the Code", "View", ""),
+            (289, "Uses of Functions and Types", "View", ""),
             (287, "Code Snippets...", "Edit", ""),
             (288, "New Snippet from Selection...", "Edit", ""),
             (258, "Show Spaces and Tabs", "View", ""),

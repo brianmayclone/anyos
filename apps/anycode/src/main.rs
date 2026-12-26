@@ -474,6 +474,7 @@ fn build_and_run(
         .item(259, t("Word Wrap"), 0)
         .item(281, t("Keep Block Headings in View"), 0)
         .item(286, t("Hints within the Code"), 0)
+        .item(289, t("Uses of Functions and Types"), 0)
         .item(258, t("Show Spaces and Tabs"), 0)
         .separator()
         .item_with_keys(267, t("Fold or Unfold Block"), &crate::ui::keys("Ctrl+M"), 0)

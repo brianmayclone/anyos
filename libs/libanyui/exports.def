@@ -343,3 +343,5 @@ anyui_marshal_set_text
     anyui_texteditor_set_hints
     anyui_texteditor_insert_with_stops
     anyui_texteditor_next_stop
+    anyui_texteditor_set_notes_clickable
+    anyui_texteditor_take_clicked_note
