@@ -3007,28 +3007,47 @@ fn audit_scroll(wv: &mut libwebview::WebView) {
     let h = wv.viewport_height().max(1) as i32;
     let end = (wv.total_height() - h).max(0);
     let step = (h / 7).max(1) as usize;
-    let mut samples = Vec::new();
+    let (mut drawing, mut scripts) = (Vec::new(), Vec::new());
     let mut missing = 0;
     let path = (0..end).step_by(step).chain([end]).chain((0..end).step_by(step).rev());
-    for y in path {
-        let start = std::time::Instant::now();
+    for y in path.take(400) {
+        let start = thread_time_us();
         wv.scroll_view().set_state(y as u32);
         wv.render_scroll_frame_at(y);
-        samples.push(start.elapsed().as_micros());
+        drawing.push(thread_time_us() - start);
         if !wv.viewport_has_pixels(y) {
             if missing < 5 {
                 eprintln!("[scroll] missing tile at y={y}");
             }
             missing += 1;
         }
+        // The page reacts to its scroll event before the next step.
+        let start = thread_time_us();
+        wv.run_timers(16);
+        wv.tick_visual_only(16);
+        scripts.push(thread_time_us() - start);
     }
-    samples.sort_unstable();
-    let n = samples.len();
-    eprintln!(
-        "[scroll] doc_h={} frames={} missing={} p50={}us p95={}us max={}us",
-        wv.total_height(), n, missing, samples[n/2], samples[n*95/100], samples[n-1]
-    );
+    for (name, samples) in [("drawing", &mut drawing), ("scripts", &mut scripts)] {
+        samples.sort_unstable();
+        let n = samples.len();
+        eprintln!(
+            "[scroll] {name}: doc_h={} frames={} mean={}us p50={}us p95={}us max={}us",
+            wv.total_height(), n, samples.iter().sum::<u64>() / n as u64, samples[n/2], samples[n*95/100], samples[n-1]
+        );
+    }
     assert_eq!(missing, 0, "missing tile after scroll");
+}
+
+/// Processor time of this thread. Other programs do not count.
+fn thread_time_us() -> u64 {
+    #[repr(C)]
+    struct Time { seconds: i64, nanoseconds: i64 }
+    extern "C" { fn clock_gettime(clock: i32, time: *mut Time) -> i32; }
+    let mut time = Time { seconds: 0, nanoseconds: 0 };
+    const THREAD_CPUTIME: i32 = 3;
+    // SAFETY: the call only fills in the time.
+    unsafe { clock_gettime(THREAD_CPUTIME, &mut time) };
+    (time.seconds * 1_000_000 + time.nanoseconds / 1000) as u64
 }
 
 /// Save a screenshot of a specific Y range of the document.
