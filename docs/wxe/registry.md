@@ -22,13 +22,17 @@ application hives (`RegLoadAppKey`) in a section that their programs share.
 At most 16 MiB for the machine and 4 MiB for each user, never more than 1/64
 of the memory for the machine unless that is below 4 MiB. Above 32 MiB for all,
 the kernel gives pages back that it can read again. If too many changes wait,
-the next one waits until they are written.
+the next one waits until they are written. When the computer runs out of
+memory, each file still keeps 128 KiB. That is enough to read and for small
+changes.
 
 ## Safety
 
 - A commit writes changed pages to free places, waits for the disk, and then
   writes one of two heads. After a power failure the last complete commit
   counts. Up to about a second of changes can be missing.
+- A change happens as a whole or not at all, also when the disk cannot be read
+  or memory runs out in between.
 - `RegFlushKey`, `sync`, shutdown and restart write everything at once.
 - Every page has a checksum. A damaged one leads to
   `ERROR_REGISTRY_CORRUPT` (1015), never to wrong data. If one head is damaged,
@@ -58,7 +62,9 @@ and an empty one takes its place. No program reads the former file.
 
 They kept a folder for each key and a file for each value in
 `C:\Windows\WXERegistry`. On the first access the kernel copies them into the
-new file. If that is interrupted, it begins again. The old folder stays, but
+new file. With a large program such as Office that takes a minute or two, once.
+Programs started meanwhile wait, and WXE tells about it. If the takeover is
+interrupted, it begins again. The old folder stays, but
 nothing reads it afterwards. After a return to an older version of anyOS, that
 version sees the state from before the change.
 
