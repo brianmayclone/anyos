@@ -52,7 +52,7 @@ pub(crate) fn fetch(config: &LxeConfig, progress: &mut InstallProgress) -> Optio
 }
 
 fn attempt_fetch(config: &LxeConfig, progress: &mut InstallProgress) -> Result<Vec<u8>, &'static str> {
-    let signed = download(config, &config.release_url(), MAX_RELEASE, progress).ok_or("cannot download the signed release file")?;
+    let signed = download(config, &config.release_url(), MAX_RELEASE, progress).ok_or("cannot download the signed package list, is there an internet connection?")?;
     let release = Release::open(&signed, &config.apt_dist).ok_or("the release file has no valid signature of Debian")?;
     let name = config.package_index_name();
     let packed_name = format!("{name}.gz");
