@@ -12,6 +12,10 @@ API(long) RegSetValueExW(uintptr_t, const W *, U, U, const void *, U);
 API(long) RegQueryValueExW(uintptr_t, const W *, U *, U *, void *, U *);
 API(long) RegNotifyChangeKeyValue(uintptr_t, int, U, uintptr_t, int);
 API(long) RegFlushKey(uintptr_t);
+API(long) RegOpenKeyExW(uintptr_t, const W *, U, U, uintptr_t *);
+API(long) RegQueryInfoKeyW(uintptr_t, W *, U *, U *, U *, U *, U *, U *, U *, U *, U *, uint64_t *);
+API(long) RegEnumKeyExW(uintptr_t, U, W *, U *, U *, W *, U *, uint64_t *);
+API(void) Sleep(U);
 API(uintptr_t) CreateThread(void *, size_t, U(__stdcall *)(void *), void *, U, U *);
 API(int) CloseHandle(uintptr_t);
 API(long) RegDeleteTreeW(uintptr_t, const W *);
@@ -121,6 +125,36 @@ static void notifications(uintptr_t h, const W *program) {
     CloseHandle(event);
 }
 
+static uint64_t written(uintptr_t h) {
+    uint64_t alone = 0, all = 0;
+    U keys, values;
+    CHECK(!RegQueryInfoKeyW(h, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, &alone) && alone);
+    CHECK(!RegQueryInfoKeyW(h, 0, 0, 0, &keys, 0, 0, &values, 0, 0, 0, &all) && all == alone);
+    return alone;
+}
+
+// The time of a key follows its values, also one that keeps its type and size.
+static void times(uintptr_t h) {
+    CHECK(!put(h, 0));
+    uint64_t before = written(h), listed = 0;
+    Sleep(1100);
+    CHECK(!put(h, 0) && written(h) == before); // nothing new
+    CHECK(!put(h, 1));
+    uint64_t after = written(h);
+    CHECK(after - before >= 10000000 && after - before < 600000000);
+    uintptr_t parent;
+    CHECK(!RegOpenKeyExW(user, L"Software", 0, 0x20019, &parent));
+    for (U i = 0; !listed; ++i) {
+        W name[256];
+        U n = 256, same = 0;
+        uint64_t time;
+        CHECK(!RegEnumKeyExW(parent, i, name, &n, 0, 0, 0, &time));
+        while (name[same] && (name[same] | 32) == (folder[9 + same] | 32)) ++same;
+        if (same == n && !folder[9 + n]) listed = time;
+    }
+    CHECK(!RegCloseKey(parent) && listed == after);
+}
+
 void mainCRTStartup(void) {
     uintptr_t h;
     CHECK(!RegCreateKeyExW(user, folder, 0, 0, 0, 0xf003f, 0, &h, 0));
@@ -134,6 +168,7 @@ void mainCRTStartup(void) {
 
     CHECK(!put(h, 0));
     notifications(h, last);
+    times(h);
     CHECK(!put(h, 0));
     CHECK(!RegFlushKey(h));
 

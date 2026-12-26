@@ -233,9 +233,12 @@ static int full_key(const Key *key, FullKey *full) {
     int err = inventory(key, &inv, NULL);
     *full = (FullKey){.class_offset = sizeof *full, .subkeys = inv.subkeys, .longest_key = 2 * inv.longest_key,
                       .values = inv.values, .longest_value = 2 * inv.longest_value, .largest_size = inv.largest_size};
+    copy(full->written, inv.written, sizeof inv.written);
     return err;
 }
 
+// The directory of a key only knows when an entry came or went. A value that is
+// changed in place has the time in its own file.
 static int last_write(const Key *key, unsigned written[2]) {
     unsigned metadata[9]; // WIN32_FILE_ATTRIBUTE_DATA
     written[0] = written[1] = 0;
@@ -265,8 +268,11 @@ unsigned NT_API(NtQueryKey, 20) NtQueryKey(Handle h, unsigned kind, void *out, u
     while (leaf[-1] != '\\') --leaf;
     bytes = 2 * (unsigned)(name + n - leaf);
     unsigned time[2];
+    FullKey full;
     int err = last_write(&key, time);
-    if (err) return key_status(err);
+    if (err || (err = full_key(&key, &full))) return key_status(err);
+    later(full.written, time);
+    copy(time, full.written, sizeof time);
     if (kind == KEY_BASIC) {
         unsigned header[] = {time[0], time[1], 0, bytes};
         return key_result(out, capacity, needed, header, sizeof header, leaf, bytes);
@@ -275,17 +281,15 @@ unsigned NT_API(NtQueryKey, 20) NtQueryKey(Handle h, unsigned kind, void *out, u
         unsigned header[] = {time[0], time[1], 0, 24 + bytes, 0, bytes};
         return key_result(out, capacity, needed, header, sizeof header, leaf, bytes);
     }
-    FullKey full;
-    if ((err = full_key(&key, &full))) return key_status(err);
-    copy(full.written, time, sizeof time);
     if (kind == KEY_FULL) return key_result(out, capacity, needed, &full, sizeof full, NULL, 0);
     unsigned header[] = {time[0], time[1], 0, full.subkeys, full.longest_key, full.values, full.longest_value,
                          full.largest_size, bytes};
     return key_result(out, capacity, needed, header, sizeof header, leaf, bytes);
 }
 
-unsigned NT_API(NtEnumerateKey, 24) NtEnumerateKey(Handle h, unsigned index, unsigned kind, void *out,
-                                                   unsigned capacity, unsigned *needed) {
+// The time of the last change takes a look at every value of the key found.
+static unsigned enumerate_key(Handle h, unsigned index, unsigned kind, void *out, unsigned capacity,
+                              unsigned *needed, int timed) {
     if (!needed || (capacity && !out)) return NT_BAD_ARG;
     if (kind > KEY_FULL) return NT_BAD_CLASS;
     if (!handle_slot(h)) return NT_BAD_HANDLE;
@@ -296,6 +300,18 @@ unsigned NT_API(NtEnumerateKey, 24) NtEnumerateKey(Handle h, unsigned index, uns
     int err = select_name(h, &pick, &key);
     if (err) return key_status(err);
     unsigned bytes = 2 * pick.units;
+    Handle child;
+    FullKey full;
+    if (timed || kind == KEY_FULL) {
+        if (!(err = open_direct(h, pick.name, ACCESS_QUERY, 0, &child, NULL))) {
+            err = lookup(child, &key);
+            close_key(child);
+            if (!err) err = full_key(&key, &full);
+        }
+        // Whoever may not read the key still gets its name.
+        if (err && kind == KEY_FULL) return key_status(err);
+        if (!err) later(pick.written, full.written);
+    }
     if (kind == KEY_BASIC) {
         unsigned header[] = {pick.written[0], pick.written[1], 0, bytes};
         return key_result(out, capacity, needed, header, sizeof header, pick.name, bytes);
@@ -304,14 +320,12 @@ unsigned NT_API(NtEnumerateKey, 24) NtEnumerateKey(Handle h, unsigned index, uns
         unsigned header[] = {pick.written[0], pick.written[1], 0, 24 + bytes, 0, bytes};
         return key_result(out, capacity, needed, header, sizeof header, pick.name, bytes);
     }
-    Handle child;
-    FullKey full;
-    if ((err = open_direct(h, pick.name, ACCESS_QUERY, 0, &child, NULL))) return key_status(err);
-    err = lookup(child, &key);
-    close_key(child);
-    if (err || (err = full_key(&key, &full))) return key_status(err);
     copy(full.written, pick.written, sizeof full.written);
     return key_result(out, capacity, needed, &full, sizeof full, NULL, 0);
+}
+unsigned NT_API(NtEnumerateKey, 24) NtEnumerateKey(Handle h, unsigned index, unsigned kind, void *out,
+                                                   unsigned capacity, unsigned *needed) {
+    return enumerate_key(h, index, kind, out, capacity, needed, 1);
 }
 
 enum { VALUE_BASIC, VALUE_FULL, VALUE_PARTIAL, VALUE_FULL_64, VALUE_PARTIAL_64 };

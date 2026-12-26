@@ -253,7 +253,7 @@ long API(RegEnumKeyExW, 32)
         Unit name[260];
     } info;
     unsigned needed;
-    if ((err = key_error(NtEnumerateKey(real, index, KEY_BASIC, &info, sizeof info, &needed)))) return err;
+    if ((err = key_error(enumerate_key(real, index, KEY_BASIC, &info, sizeof info, &needed, last_write != NULL)))) return err;
     unsigned n = info.bytes / 2;
     if (*units <= n) return MORE;
     *units = n;

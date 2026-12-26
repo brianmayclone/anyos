@@ -5,9 +5,9 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 kernel32=(ExitProcess:4 GetTickCount:0 CreateEventW:16 WaitForSingleObject:8 GetExitCodeProcess:8 CreateProcessW:40 GetCommandLineW:0
-    CreateThread:24 CloseHandle:4)
+    CreateThread:24 Sleep:4 CloseHandle:4)
 advapi32=(RegCreateKeyExW:36 RegSetValueExW:24 RegQueryValueExW:24 RegNotifyChangeKeyValue:20 RegFlushKey:4
-    RegDeleteTreeW:8 RegCloseKey:4)
+    RegDeleteTreeW:8 RegCloseKey:4 RegOpenKeyExW:20 RegQueryInfoKeyW:48 RegEnumKeyExW:32)
 build() {
     local triple=$1 machine=$2 link=$3 entry=$4 out=$5 dll item
     for dll in kernel32 advapi32; do

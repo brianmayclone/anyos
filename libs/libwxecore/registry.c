@@ -933,6 +933,7 @@ static int app_next(Handle search, FindData *data) {
 
 typedef struct {
     unsigned subkeys, longest_key, values, longest_value, largest_size;
+    unsigned written[2]; // when the youngest value was written
     int (*visit)(void *, const Unit *, unsigned);
     void *context;
 } Inventory;
@@ -943,6 +944,11 @@ typedef struct {
     unsigned written[2];
     Unit name[260];
 } Selection;
+
+// Keep the later one of two file times.
+static void later(unsigned time[2], const unsigned other[2]) {
+    if (other[1] > time[1] || (other[1] == time[1] && other[0] > time[0])) copy(time, other, 8);
+}
 
 static void add_value(Inventory *inv, unsigned units, unsigned bytes) {
     ++inv->values;
@@ -1053,6 +1059,7 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick, int
         if (entry->high || entry->low < 4 || entry->low > LIMIT + 4)
             return CORRUPT;
         add_value(inv, units, entry->low - 4);
+        later(inv->written, entry->written);
     }
     return 0;
 }
