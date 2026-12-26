@@ -11,9 +11,9 @@
 
 - **Kernel**: Rust (`#![no_std]`), x86-64 long mode, higher-half at 0xFFFFFFFF80000000
 - **User programs**: Two modes:
-  - **Rust programs** (`bin/`): `#![no_std]`, `#![no_main]`, use `anyos_std` crate, built with `add_rust_user_program()` in CMakeLists.txt, installed to `/System/bin/`
+  - **Rust programs** (`bin/`): `#![no_std]`, `#![no_main]`, use `anyos_std` crate, built with `add_rust_user_program()` in `cmake/UserPrograms.cmake`, installed to `/System/bin/`
   - **C programs** (`bin/` with Makefile): Cross-compiled with `i686-elf-gcc`, run in 32-bit compat mode (CS=0x1B), use INT 0x80 syscalls
-- **GUI apps** (`apps/`): `#![no_std]` Rust, use `libanyui_client` for GUI, built with `add_rust_app()` in CMakeLists.txt, installed to `/Applications/`
+- **GUI apps** (`apps/`): `#![no_std]` Rust, use `libanyui_client` for GUI, built with `add_app()` in `cmake/UserPrograms.cmake`, installed to `/Applications/`
 - **GDT layout**: Null(0x00), KernelCode64(0x08), KernelData(0x10), UserCode32(0x18), UserData(0x20), UserCode64(0x28), TSS(0x30+)
 - **Segment selectors with RPL**: Kernel CS=0x08, Kernel DS=0x10, User CS32=0x1B, User DS=0x23, User CS64=0x2B
 - **User stack**: 8 MiB (2048 pages) with ASLR, bottom page is unmapped guard page → stack overflow triggers #PF → thread killed with SIGSEGV
@@ -78,7 +78,7 @@ Affected files:
 
 ### CLI Programs (`bin/`) -- 105 programs
 - Standard Unix-like tools: ls, cat, cp, mv, rm, mkdir, grep, find, head, tail, sort, tar, gzip, zip, unzip, etc.
-- Network tools: ping, ssh, sshd, scp, wget, ftp, ftpd, curl, dhcp, dns, ifconfig, arp, netstat, vncd, httpd, openvpn
+- Network tools: ping, ssh, scp, wget, ftp, ftpd, curl, dhcp, dns, ifconfig, arp, netstat, vncd, httpd, openvpn
 - System: ps, top, htop, mount (`-t fat|exfat|iso9660|smb`), umount, sysinfo, dmesg, neofetch, kill, killall
 - Editors: nano, vi, nvi, sed, awk
 - Package manager: ami, apkg
@@ -385,9 +385,9 @@ opt-level = 2
 panic = "abort"
 ```
 
-Register in CMakeLists.txt:
+Register in `cmake/UserPrograms.cmake`:
 ```cmake
-add_rust_user_program(progname ${CMAKE_SOURCE_DIR}/bin/progname)
+add_rust_user_program(progname)
 ```
 
 ## GUI App Template (anyui)
@@ -466,9 +466,9 @@ opt-level = 2
 panic = "abort"
 ```
 
-Register in CMakeLists.txt:
+Register in `cmake/UserPrograms.cmake`:
 ```cmake
-add_rust_app(myapp ${CMAKE_SOURCE_DIR}/apps/myapp "My App" "1.0")
+add_app(myapp ${CMAKE_SOURCE_DIR}/apps/myapp "My App")
 ```
 
 ## Key Patterns
@@ -1308,7 +1308,7 @@ libanyui_client  = { path = "../../libs/libanyui_client" }
 (zlib-Dekomprimierung ueber anyos_std oder eigene miniz-Implementierung)
 
 **Dateien**: `apps/anystream/src/main.rs`, `net.rs`, `ui.rs`
-**CMakeLists.txt**: `add_rust_app(anystream ${CMAKE_SOURCE_DIR}/apps/anystream "AnyStream" "1.0")`
+**cmake/UserPrograms.cmake**: `add_app(anystream ${CMAKE_SOURCE_DIR}/apps/anystream "AnyStream")`
 **Info.conf**: `capabilities=filesystem,network,display,dll,event,thread,pipe`
 **Aufwand**: ~600 Zeilen
 
