@@ -9,12 +9,11 @@ pub fn inflate(data: &[u8], most: usize) -> Option<Vec<u8>> {
     let raw = data.get(2..)?;
     // No more can come out of deflated data.
     let most = most.min(LARGEST).min(raw.len().saturating_mul(1032) + 1024);
-    let mut window = vec![0; 32768];
     let mut room = raw.len().saturating_mul(4).max(4096);
     loop {
         room = room.min(most);
         let mut out = vec![0; room];
-        let n = libimage::deflate::decompress(raw, &mut out, &mut window);
+        let n = libimage::deflate::decompress(raw, &mut out);
         if n >= 0 {
             out.truncate(n as usize);
             return Some(out);

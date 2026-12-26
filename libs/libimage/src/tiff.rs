@@ -357,9 +357,8 @@ fn add_up(line: &mut [u8], bits: usize, samples: usize, big: bool) {
 }
 
 fn inflate(packed: &[u8], to: &mut [u8]) -> Option<()> {
-    let mut window = vec![0u8; 32768];
     // Two bytes of zlib come before the data.
-    (deflate::decompress(packed.get(2..)?, to, &mut window) >= 0).then_some(())
+    (deflate::decompress(packed.get(2..)?, to) >= 0).then_some(())
 }
 
 /// Damaged data leaves the rest of the strip empty.

@@ -3,242 +3,155 @@
 
 //! DEFLATE decompressor (RFC 1951).
 //!
-//! Supports uncompressed, fixed-Huffman, and dynamic-Huffman blocks.
-//! Uses a 9-bit primary lookup table for O(1) Huffman decoding and a
-//! 32-bit bit buffer for bulk bit extraction.
+//! The next bits lead through a table to a symbol with everything about it.
+//! Copies come from the output itself, there is no separate window.
 
-const WINDOW_SIZE: usize = 32768;
-const WINDOW_MASK: usize = WINDOW_SIZE - 1;
+/// Longest codes that one look into a table finds.
+const FAST: u32 = 11;
+const FAST_MASK: u64 = (1 << FAST) - 1;
 
-// ── Huffman lookup table ────────────────────────────────────────────────────
+/// What a symbol means, in the upper half of an entry the byte, the shortest
+/// length or the shortest distance. Below: `bits of the code` and, from bit 8,
+/// the extra bits. 0 is no symbol.
+type Entry = u32;
+const LITERAL: Entry = 1 << 15;
+const END: Entry = 1 << 14;
+/// The code is longer than the table.
+const LONG: Entry = 1 << 13;
 
-/// Primary lookup table size (2^9 = 512 entries).
-const PRIMARY_BITS: u32 = 9;
-const PRIMARY_SIZE: usize = 1 << PRIMARY_BITS;
-
-/// Packed entry: bits 0-8 = symbol (0-319), bits 9-12 = code length (1-15).
-/// A zero entry means the code is longer than PRIMARY_BITS and needs slow path.
-type HuffEntry = u16;
-
-fn entry_sym(e: HuffEntry) -> u16 { e & 0x1FF }
-fn entry_len(e: HuffEntry) -> u32 { (e >> 9) as u32 & 0xF }
-fn make_entry(sym: u16, len: u32) -> HuffEntry { (sym & 0x1FF) | ((len as u16 & 0xF) << 9) }
-
-struct HuffTable {
-    /// Fast 9-bit lookup. Index by peeked LSB-first bits.
-    fast: [HuffEntry; PRIMARY_SIZE],
-    /// Fallback for codes longer than 9 bits.
+struct Table {
+    fast: [Entry; 1 << FAST],
     counts: [u16; 16],
-    symbols: [u16; 320],
+    /// Entries without the bits of the code, in the order of the codes.
+    sorted: [Entry; 320],
 }
 
-impl HuffTable {
-    fn build(lengths: &[u8], max_sym: usize) -> Self {
-        let mut counts = [0u16; 16];
-        for i in 0..max_sym {
-            let l = lengths[i] as usize;
-            if l > 0 && l < 16 {
-                counts[l] += 1;
-            }
-        }
-
-        // Compute first canonical code for each length
-        let mut next_code = [0u32; 16];
-        {
-            let mut code = 0u32;
-            for bits in 1..16u32 {
-                code = (code + counts[bits as usize - 1] as u32) << 1;
-                next_code[bits as usize] = code;
-            }
-        }
-
-        // Assign canonical codes and build sorted symbol list + fast table
-        let mut fast = [0u16; PRIMARY_SIZE];
-
-        // Also build the sorted symbols array for slow fallback
-        let mut offsets = [0u16; 16];
-        let mut total = 0u16;
-        for i in 1..16 {
-            offsets[i] = total;
-            total += counts[i];
-        }
-
-        let mut symbols = [0u16; 320];
-        let mut sym_codes = [0u32; 320]; // canonical code per symbol (for fast table)
-        for i in 0..max_sym {
-            let l = lengths[i] as usize;
-            if l > 0 && l < 16 {
-                sym_codes[i] = next_code[l];
-                next_code[l] += 1;
-                symbols[offsets[l] as usize] = i as u16;
-                offsets[l] += 1;
-            }
-        }
-
-        // Fill fast table: for each symbol with code_length <= PRIMARY_BITS,
-        // bit-reverse the code and fill all suffix entries.
-        for i in 0..max_sym {
-            let l = lengths[i] as u32;
-            if l == 0 || l > PRIMARY_BITS { continue; }
-            let code = sym_codes[i];
-            let reversed = bit_reverse(code, l);
-            let entry = make_entry(i as u16, l);
-            let suffix_count = 1u32 << (PRIMARY_BITS - l);
-            for s in 0..suffix_count {
-                fast[(reversed | (s << l)) as usize] = entry;
-            }
-        }
-
-        HuffTable { fast, counts, symbols }
+impl Table {
+    const fn new() -> Self {
+        Table { fast: [0; 1 << FAST], counts: [0; 16], sorted: [0; 320] }
     }
 
-    #[inline(always)]
-    fn decode_fast(&self, bs: &mut BitStream) -> Option<u16> {
-        bs.ensure(PRIMARY_BITS as u8);
-        let peek = bs.peek(PRIMARY_BITS as u8);
-        let entry = self.fast[peek as usize];
-        if entry != 0 {
-            let len = entry_len(entry);
-            // Damaged data can end within a code.
-            if len as u8 > bs.bits_in {
+    /// `meaning` gives the entry of a symbol. `None` if there are more codes
+    /// than possible.
+    fn build(&mut self, lengths: &[u8], meaning: impl Fn(usize) -> Entry) -> Option<()> {
+        self.fast.fill(0);
+        self.counts = [0; 16];
+        for &length in lengths {
+            self.counts[length as usize & 15] += 1;
+        }
+        self.counts[0] = 0;
+        let (mut code, mut total) = (0u32, 0);
+        let (mut codes, mut places) = ([0u32; 16], [0u16; 16]);
+        for length in 1..16 {
+            code = (code + self.counts[length - 1] as u32) << 1;
+            if code + self.counts[length] as u32 > 1 << length {
                 return None;
             }
-            bs.consume(len as u8);
-            return Some(entry_sym(entry));
+            (codes[length], places[length]) = (code, total);
+            total += self.counts[length];
         }
-        // Slow path for codes > PRIMARY_BITS
-        self.decode_slow(bs)
-    }
-
-    fn decode_slow(&self, bs: &mut BitStream) -> Option<u16> {
-        // We already peeked PRIMARY_BITS. Need to read more bits.
-        // Start from scratch with bit-by-bit canonical decode.
-        let mut code = 0u32;
-        let mut first = 0u32;
-        let mut index = 0u32;
-
-        for len in 1..16u32 {
-            code |= bs.read_bits(1)? as u32;
-            let count = self.counts[len as usize] as u32;
-            if code < first + count {
-                // `code` can only be smaller if a damaged table has too many codes.
-                return self.symbols.get((index + code.checked_sub(first)?) as usize).copied();
+        for (symbol, &length) in lengths.iter().enumerate().filter(|(_, &length)| length != 0) {
+            let length = length as u32 & 15;
+            let entry = meaning(symbol);
+            self.sorted[places[length as usize] as usize] = entry;
+            places[length as usize] += 1;
+            let code = codes[length as usize].reverse_bits() >> (32 - length);
+            codes[length as usize] += 1;
+            if length <= FAST {
+                self.fast[code as usize..].iter_mut().step_by(1 << length).for_each(|to| *to = entry | length);
+            } else {
+                self.fast[(code as u64 & FAST_MASK) as usize] = LONG;
             }
-            index += count;
-            first = (first + count) << 1;
-            code <<= 1;
         }
-        None
+        Some(())
+    }
+
+    /// The entry for the next bits, 0 if they are no code.
+    #[inline(always)]
+    fn look(&self, bits: u64) -> Entry {
+        let entry = self.fast[(bits & FAST_MASK) as usize];
+        if entry == LONG { self.look_long(bits) } else { entry }
+    }
+
+    #[cold]
+    fn look_long(&self, bits: u64) -> Entry {
+        let (mut code, mut first, mut place) = (0u32, 0u32, 0u32);
+        for length in 1..16 {
+            code = code << 1 | (bits >> (length - 1)) as u32 & 1;
+            let count = self.counts[length as usize] as u32;
+            if code < first + count {
+                return self.sorted[(place + code - first) as usize] | length;
+            }
+            place += count;
+            first = (first + count) << 1;
+        }
+        0
     }
 }
-
-/// Reverse `n` bits of `code`.
-fn bit_reverse(code: u32, n: u32) -> u32 {
-    let mut result = 0u32;
-    let mut c = code;
-    for _ in 0..n {
-        result = (result << 1) | (c & 1);
-        c >>= 1;
-    }
-    result
-}
-
-// ── Buffered bit reader ─────────────────────────────────────────────────────
 
 struct BitStream<'a> {
     data: &'a [u8],
     pos: usize,
-    buf: u32,
-    bits_in: u8,
+    /// The next bits, the first of them at the bottom.
+    bits: u64,
+    count: u32,
+    /// Zero bits behind the end of the data that are in `bits`.
+    missing: u32,
 }
 
-impl<'a> BitStream<'a> {
-    fn new(data: &'a [u8], start: usize) -> Self {
-        let mut s = Self { data, pos: start, buf: 0, bits_in: 0 };
-        s.refill();
-        s
-    }
-
+impl BitStream<'_> {
+    /// Have at least 56 bits.
     #[inline(always)]
-    fn refill(&mut self) {
-        // Fill the 32-bit buffer with as many bytes as possible
-        while self.bits_in <= 24 && self.pos < self.data.len() {
-            self.buf |= (self.data[self.pos] as u32) << self.bits_in;
-            self.pos += 1;
-            self.bits_in += 8;
+    fn fill(&mut self) {
+        if let Some(next) = self.data.get(self.pos..self.pos + 8) {
+            let next = u64::from_le_bytes([next[0], next[1], next[2], next[3], next[4], next[5], next[6], next[7]]);
+            self.bits |= next << self.count;
+            self.pos += (63 - self.count as usize) >> 3;
+            self.count |= 56;
+        } else {
+            self.fill_bytes();
         }
     }
 
-    /// Ensure at least `n` bits are available in the buffer.
-    #[inline(always)]
-    fn ensure(&mut self, n: u8) {
-        if self.bits_in < n {
-            self.refill();
+    #[cold]
+    fn fill_bytes(&mut self) {
+        while self.count <= 56 {
+            match self.data.get(self.pos) {
+                Some(&byte) => {
+                    self.bits |= (byte as u64) << self.count;
+                    self.pos += 1;
+                }
+                None => self.missing += 8,
+            }
+            self.count += 8;
         }
     }
 
-    /// Peek at the next `n` bits without consuming them (LSB-first).
     #[inline(always)]
-    fn peek(&self, n: u8) -> u32 {
-        self.buf & ((1u32 << n) - 1)
+    fn skip(&mut self, bits: u32) {
+        self.bits >>= bits;
+        self.count -= bits;
     }
 
-    /// Consume `n` bits from the buffer.
+    /// Take up to 16 bits, there must be as many.
     #[inline(always)]
-    fn consume(&mut self, n: u8) {
-        self.buf >>= n;
-        self.bits_in -= n;
-        self.refill();
+    fn take(&mut self, bits: u32) -> usize {
+        let value = self.bits & ((1 << bits) - 1);
+        self.skip(bits);
+        value as usize
     }
 
-    /// Read `n` bits (consume + return).
-    #[inline(always)]
-    fn read_bits(&mut self, n: u8) -> Option<u32> {
-        if n == 0 { return Some(0); }
-        self.ensure(n);
-        if self.bits_in < n { return None; }
-        let val = self.buf & ((1u32 << n) - 1);
-        self.buf >>= n;
-        self.bits_in -= n;
-        Some(val)
+    /// Bits were used that are not in the data.
+    fn is_over(&self) -> bool {
+        self.missing > self.count
     }
 
-    /// Align to next byte boundary.
-    fn align(&mut self) {
-        let discard = self.bits_in % 8;
-        if discard > 0 {
-            self.buf >>= discard;
-            self.bits_in -= discard;
-        }
-    }
-
-    /// Current effective byte position in the stream (accounting for buffered bits).
-    fn byte_pos(&self) -> usize {
-        self.pos - (self.bits_in as usize / 8)
+    /// Whole bytes that follow the current one.
+    fn rest(&self) -> &[u8] {
+        let ahead = (self.count.saturating_sub(self.missing) / 8) as usize;
+        &self.data[self.pos - ahead..]
     }
 }
-
-// ── Static tables ───────────────────────────────────────────────────────────
-
-const fn fixed_lit_lengths() -> [u8; 288] {
-    let mut t = [0u8; 288];
-    let mut i = 0;
-    while i <= 143 { t[i] = 8; i += 1; }
-    while i <= 255 { t[i] = 9; i += 1; }
-    while i <= 279 { t[i] = 7; i += 1; }
-    while i <= 287 { t[i] = 8; i += 1; }
-    t
-}
-
-const fn fixed_dist_lengths() -> [u8; 32] {
-    let mut t = [0u8; 32];
-    let mut i = 0;
-    while i < 32 { t[i] = 5; i += 1; }
-    t
-}
-
-static FIXED_LIT_LENS: [u8; 288] = fixed_lit_lengths();
-static FIXED_DIST_LENS: [u8; 32] = fixed_dist_lengths();
 
 static LEN_BASE: [u16; 29] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13,
@@ -268,179 +181,186 @@ static CL_ORDER: [u8; 19] = [
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 ];
 
-// ── Decompressor ────────────────────────────────────────────────────────────
-
-/// Decompress DEFLATE data.
-///
-/// - `input`: raw DEFLATE stream (no zlib header)
-/// - `output`: decompressed data buffer
-/// - `window`: 32 KiB sliding window scratch
-///
-/// Returns number of bytes written to `output`, or negative error.
-pub fn decompress(input: &[u8], output: &mut [u8], window: &mut [u8]) -> i32 {
-    if window.len() < WINDOW_SIZE {
-        return -1;
+fn literal_or_length(symbol: usize) -> Entry {
+    match symbol {
+        0..=255 => (symbol as u32) << 16 | LITERAL,
+        256 => END,
+        _ => range(&LEN_BASE, &LEN_EXTRA, symbol - 257),
     }
-
-    let mut bs = BitStream::new(input, 0);
-    let mut out_pos = 0usize;
-    let mut win_pos = 0usize;
-
-    loop {
-        let bfinal = bs.read_bits(1);
-        let btype = bs.read_bits(2);
-        let (is_final, block_type) = match (bfinal, btype) {
-            (Some(bfinal), Some(btype)) => (bfinal == 1, btype),
-            _ => return -1,
-        };
-
-        match block_type {
-            0 => {
-                // Uncompressed block — read directly from input, bypass bit buffer
-                bs.align();
-                let pos = bs.byte_pos();
-                if pos + 4 > input.len() { return -1; }
-                let len = u16::from_le_bytes([input[pos], input[pos + 1]]) as usize;
-                let _nlen = u16::from_le_bytes([input[pos + 2], input[pos + 3]]);
-                let data_start = pos + 4;
-                if data_start + len > input.len() { return -1; }
-                if out_pos + len > output.len() { return -1; }
-                for i in 0..len {
-                    let byte = input[data_start + i];
-                    output[out_pos] = byte;
-                    window[win_pos & WINDOW_MASK] = byte;
-                    out_pos += 1;
-                    win_pos += 1;
-                }
-                bs = BitStream::new(input, data_start + len);
-            }
-            1 => {
-                // Fixed Huffman
-                let lit_table = HuffTable::build(&FIXED_LIT_LENS, 288);
-                let dist_table = HuffTable::build(&FIXED_DIST_LENS, 32);
-                let r = decode_block(&mut bs, &lit_table, &dist_table,
-                                     output, &mut out_pos, window, &mut win_pos);
-                if r < 0 { return r; }
-            }
-            2 => {
-                // Dynamic Huffman
-                let hlit = bs.read_bits(5).unwrap_or(0) as usize + 257;
-                let hdist = bs.read_bits(5).unwrap_or(0) as usize + 1;
-                let hclen = bs.read_bits(4).unwrap_or(0) as usize + 4;
-
-                let mut cl_lens = [0u8; 19];
-                for i in 0..hclen {
-                    cl_lens[CL_ORDER[i] as usize] = bs.read_bits(3).unwrap_or(0) as u8;
-                }
-                let cl_table = HuffTable::build(&cl_lens, 19);
-
-                let total = hlit + hdist;
-                let mut lengths = [0u8; 320];
-                let mut i = 0;
-                while i < total {
-                    let sym = cl_table.decode_fast(&mut bs).unwrap_or(0) as usize;
-                    match sym {
-                        0..=15 => {
-                            lengths[i] = sym as u8;
-                            i += 1;
-                        }
-                        16 => {
-                            let rep = bs.read_bits(2).unwrap_or(0) as usize + 3;
-                            let val = if i > 0 { lengths[i - 1] } else { 0 };
-                            for _ in 0..rep {
-                                if i < total { lengths[i] = val; i += 1; }
-                            }
-                        }
-                        17 => {
-                            let rep = bs.read_bits(3).unwrap_or(0) as usize + 3;
-                            for _ in 0..rep {
-                                if i < total { lengths[i] = 0; i += 1; }
-                            }
-                        }
-                        18 => {
-                            let rep = bs.read_bits(7).unwrap_or(0) as usize + 11;
-                            for _ in 0..rep {
-                                if i < total { lengths[i] = 0; i += 1; }
-                            }
-                        }
-                        _ => return -1,
-                    }
-                }
-
-                let lit_table = HuffTable::build(&lengths[..hlit], hlit);
-                let dist_table = HuffTable::build(&lengths[hlit..hlit + hdist], hdist);
-                let r = decode_block(&mut bs, &lit_table, &dist_table,
-                                     output, &mut out_pos, window, &mut win_pos);
-                if r < 0 { return r; }
-            }
-            _ => return -1,
-        }
-
-        if is_final {
-            break;
-        }
-    }
-
-    out_pos as i32
 }
 
-/// Decode a Huffman-compressed block using fast O(1) table lookups.
-fn decode_block(
-    bs: &mut BitStream,
-    lit_table: &HuffTable,
-    dist_table: &HuffTable,
-    output: &mut [u8],
-    out_pos: &mut usize,
-    window: &mut [u8],
-    win_pos: &mut usize,
-) -> i32 {
+fn range(base: &[u16], extra: &[u8], place: usize) -> Entry {
+    base.get(place).zip(extra.get(place)).map_or(0, |(&base, &extra)| (base as u32) << 16 | (extra as u32) << 8)
+}
+
+/// Decompress DEFLATE data without the header of zlib.
+///
+/// Returns the number of bytes written to `output`, or a negative error.
+pub fn decompress(input: &[u8], output: &mut [u8]) -> i32 {
+    unpack(input, output).map_or(-1, |end| end as i32)
+}
+
+fn unpack(input: &[u8], output: &mut [u8]) -> Option<usize> {
+    let mut from = BitStream { data: input, pos: 0, bits: 0, count: 0, missing: 0 };
+    let (mut codes, mut distances) = (Table::new(), Table::new());
+    let mut end = 0;
     loop {
-        let sym = match lit_table.decode_fast(bs) {
-            Some(s) => s as usize,
-            None => return -1,
-        };
-
-        if sym == 256 {
-            return 0; // End of block
-        }
-
-        if sym < 256 {
-            // Literal byte
-            if *out_pos >= output.len() { return -1; }
-            let byte = sym as u8;
-            output[*out_pos] = byte;
-            window[*win_pos & WINDOW_MASK] = byte;
-            *out_pos += 1;
-            *win_pos += 1;
-        } else {
-            // Length/distance pair
-            let len_idx = sym - 257;
-            if len_idx >= 29 { return -1; }
-            let extra = LEN_EXTRA[len_idx];
-            let length = LEN_BASE[len_idx] as usize
-                + if extra > 0 { bs.read_bits(extra).unwrap_or(0) as usize } else { 0 };
-
-            let dist_sym = match dist_table.decode_fast(bs) {
-                Some(s) => s as usize,
-                None => return -1,
-            };
-            if dist_sym >= 30 { return -1; }
-            let dextra = DIST_EXTRA[dist_sym];
-            let distance = DIST_BASE[dist_sym] as usize
-                + if dextra > 0 { bs.read_bits(dextra).unwrap_or(0) as usize } else { 0 };
-
-            if distance == 0 || distance > *win_pos { return -1; }
-            if *out_pos + length > output.len() { return -1; }
-
-            // Copy from window — byte-by-byte required when distance < length
-            // (overlapping copy, e.g. run-length encoding)
-            for _ in 0..length {
-                let byte = window[(*win_pos - distance) & WINDOW_MASK];
-                output[*out_pos] = byte;
-                window[*win_pos & WINDOW_MASK] = byte;
-                *out_pos += 1;
-                *win_pos += 1;
+        from.fill();
+        let is_last = from.take(1) == 1;
+        match from.take(2) {
+            0 => {
+                let bits = from.count % 8;
+                from.skip(bits);
+                let rest = from.rest();
+                let length = u16::from_le_bytes([*rest.first()?, *rest.get(1)?]) as usize;
+                output.get_mut(end..end + length)?.copy_from_slice(rest.get(4..4 + length)?);
+                end += length;
+                let pos = input.len() - rest.len() + 4 + length;
+                from = BitStream { data: input, pos, bits: 0, count: 0, missing: 0 };
             }
+            1 => {
+                let mut lengths = [8; 288];
+                lengths[144..256].fill(9);
+                lengths[256..280].fill(7);
+                codes.build(&lengths, literal_or_length)?;
+                distances.build(&[5; 32], |symbol| range(&DIST_BASE, &DIST_EXTRA, symbol))?;
+                block(&mut from, &codes, &distances, output, &mut end)?;
+            }
+            2 => {
+                let literals = from.take(5) + 257;
+                let total = literals + from.take(5) + 1;
+                let mut lengths = [0; 19];
+                for &place in &CL_ORDER[..from.take(4) + 4] {
+                    from.fill();
+                    lengths[place as usize] = from.take(3) as u8;
+                }
+                codes.build(&lengths, |symbol| (symbol as u32) << 16)?;
+                let mut lengths = [0; 320];
+                let mut at = 0;
+                while at < total {
+                    from.fill();
+                    let entry = codes.look(from.bits);
+                    from.skip(entry & 15);
+                    let (value, count) = match entry >> 16 {
+                        _ if entry == 0 => return None,
+                        length @ 0..=15 => (length as u8, 1),
+                        16 => (lengths[at.checked_sub(1)?], from.take(2) + 3),
+                        17 => (0, from.take(3) + 3),
+                        _ => (0, from.take(7) + 11),
+                    };
+                    lengths[at..(at + count).min(total)].fill(value);
+                    at += count;
+                }
+                codes.build(&lengths[..literals], literal_or_length)?;
+                distances.build(&lengths[literals..total], |symbol| range(&DIST_BASE, &DIST_EXTRA, symbol))?;
+                block(&mut from, &codes, &distances, output, &mut end)?;
+            }
+            _ => return None,
+        }
+        if from.is_over() {
+            return None;
+        }
+        if is_last {
+            return Some(end);
+        }
+    }
+}
+
+/// The contents of a block with Huffman codes.
+fn block(from: &mut BitStream, codes: &Table, distances: &Table, output: &mut [u8], end: &mut usize) -> Option<()> {
+    let mut at = *end;
+    loop {
+        from.fill();
+        let mut entry = codes.look(from.bits);
+        // Two literals and all of a copy need no more than 56 bits together,
+        // unless the codes are long.
+        if entry & LITERAL != 0 {
+            from.skip(entry & 15);
+            *output.get_mut(at)? = (entry >> 16) as u8;
+            at += 1;
+            entry = codes.look(from.bits);
+            if entry & LITERAL != 0 {
+                from.skip(entry & 15);
+                *output.get_mut(at)? = (entry >> 16) as u8;
+                at += 1;
+                continue;
+            }
+            from.fill();
+        }
+        from.skip(entry & 15);
+        if entry & END != 0 {
+            *end = at;
+            return Some(());
+        }
+        if entry >> 16 == 0 {
+            return None;
+        }
+        let length = (entry >> 16) as usize + from.take(entry >> 8 & 15);
+        let entry = distances.look(from.bits);
+        from.skip(entry & 15);
+        let distance = (entry >> 16) as usize + from.take(entry >> 8 & 15);
+        // Data without an end would go on with zeros.
+        if distance == 0 || distance > at || from.is_over() {
+            return None;
+        }
+        copy(output, at, distance, length)?;
+        at += length;
+    }
+}
+
+/// Repeat `length` bytes from `distance` bytes before `at`.
+#[inline(always)]
+fn copy(output: &mut [u8], at: usize, distance: usize, length: usize) -> Option<()> {
+    let begin = at - distance;
+    if distance >= 16 && at + length + 16 <= output.len() {
+        let mut done = 0;
+        while done < length {
+            // SAFETY: both parts end before `at + length + 16` and the first
+            // one before the second starts.
+            unsafe {
+                let to = output.as_mut_ptr();
+                core::ptr::copy_nonoverlapping(to.add(begin + done), to.add(at + done), 16);
+            }
+            done += 16;
+        }
+        return Some(());
+    }
+    let part = output.get_mut(begin..at + length)?;
+    if distance == 1 {
+        let value = part[0];
+        part[1..].fill(value);
+    } else {
+        for i in distance..part.len() {
+            part[i] = part[i - distance];
+        }
+    }
+    Some(())
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_of_all_kinds() {
+        // "abc" stored, then nothing behind it.
+        let mut out = [0; 16];
+        assert_eq!(decompress(&[1, 3, 0, 0xFC, 0xFF, b'a', b'b', b'c'], &mut out), 3);
+        assert_eq!(&out[..3], b"abc");
+        // Python: zlib.compress(b"a" * 10 + b"b" * 5)[2:-4]
+        assert_eq!(decompress(&[0x4B, 0x4C, 0x84, 0x81, 0x24, 0x10, 0, 0], &mut out), 15);
+        assert_eq!(&out[..15], b"aaaaaaaaaabbbbb");
+    }
+
+    #[test]
+    fn damaged_data_ends_with_an_error() {
+        let mut out = [0; 64];
+        assert_eq!(decompress(&[], &mut out), -1);
+        assert_eq!(decompress(&[1, 3, 0, 0xFC, 0xFF, b'a'], &mut out), -1);
+        let mut seed = 9u32;
+        for _ in 0..50_000 {
+            let data: [u8; 40] = core::array::from_fn(|_| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 16) as u8 });
+            assert!(decompress(&data, &mut out) <= 64);
         }
     }
 }
