@@ -84,6 +84,8 @@ pub mod wildfire;
 pub mod errands;
 #[path = "demo/coal.rs"]
 pub mod coal;
+#[path = "demo/rigging.rs"]
+mod rigging;
 #[path = "demo/express.rs"]
 pub mod express;
 #[path = "demo/coal_yard.rs"]

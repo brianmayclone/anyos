@@ -97,7 +97,8 @@ pub(crate) fn release_mouse(s: &mut GameState) {
     gl::set_cursor_captured(false);
 }
 
-fn place_targeted_block(s: &mut GameState) {
+/// The right button: use what is in view, or put down what is in hand.
+pub(crate) fn place_targeted_block(s: &mut GameState) {
     if session::reel(s, true) || session::draw(s) {
         return;
     }
@@ -487,6 +488,7 @@ fn main() {
             }
             let ride = opts.split_whitespace().find_map(|arg| match arg {
                 "--express" => Some(demo::express::Part::Station),
+                "--express=built" => Some(demo::express::Part::Built),
                 "--express=curve" => Some(demo::express::Part::Curve),
                 "--express=tunnel" => Some(demo::express::Part::Tunnel),
                 _ => None,

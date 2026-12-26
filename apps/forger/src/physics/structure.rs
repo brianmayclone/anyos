@@ -118,7 +118,8 @@ pub(super) fn connected(world: &World, start: Cell) -> Option<BTreeSet<Cell>> {
 }
 
 /// Spread the hold from the ground: straight up for free, sideways and
-/// downwards at the cost of one step. `reaches` is what a cell bears.
+/// downwards at the cost of one step. `reaches` is how far a cell may be from
+/// its support to hang there on its own.
 pub(super) fn unsupported(world: &World, parts: &BTreeSet<Cell>, reaches: impl Fn(Cell) -> u8) -> BTreeSet<Cell> {
     let mut reach: BTreeMap<Cell, u8> = BTreeMap::new();
     let mut open = VecDeque::new();
@@ -127,7 +128,9 @@ pub(super) fn unsupported(world: &World, parts: &BTreeSet<Cell>, reaches: impl F
         for (i, side) in SIDES.into_iter().enumerate() {
             let next = step(cell, side);
             // A trunk stands on the ground, a slope beside it is no hold.
-            let holds = bears(at(world, next)) && natural(world, next) && (i == 0 || id != block::WOOD_LOG);
+            // Behind the edge of the loaded land it goes on, with a pillar
+            // that nobody can see yet.
+            let holds = !world.known(next[0], next[2]) || bears(at(world, next)) && natural(world, next) && (i == 0 || id != block::WOOD_LOG);
             if holds {
                 let cost = (i != 0) as u8;
                 if reach.get(&cell).is_none_or(|&old| cost < old) {
@@ -149,7 +152,8 @@ pub(super) fn unsupported(world: &World, parts: &BTreeSet<Cell>, reaches: impl F
                 continue;
             }
             let cost = have.saturating_add((i != 1) as u8);
-            if cost <= reaches(next) && reach.get(&next).is_none_or(|&old| cost < old) {
+            // What stands on something that holds is carried, whatever it is.
+            if (i == 1 || cost <= reaches(next)) && reach.get(&next).is_none_or(|&old| cost < old) {
                 reach.insert(next, cost);
                 if i == 1 { open.push_front(next) } else { open.push_back(next) }
             }

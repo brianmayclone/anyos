@@ -23,9 +23,9 @@ pub const HIGH: f32 = 2.75;
 /// A substation reaches masts this near.
 const REACH: i32 = 8;
 /// How far the wire may be beside the middle of a train, and above or below
-/// where it should be.
+/// where it should be. Between two masts the track may go down a step late.
 const BESIDE: f32 = 1.1;
-const GIVES: f32 = 0.9;
+const GIVES: f32 = 1.3;
 
 /// The rail a foot in `at` would stand beside: its side, and the rail.
 pub fn track(world: &World, at: Cell) -> Option<(usize, Cell)> {

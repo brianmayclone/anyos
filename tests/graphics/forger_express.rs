@@ -322,3 +322,22 @@ fn the_ride_against_the_clock_can_be_won() {
         assert!((60..600).contains(&time), "{seed}: {time}");
     }
 }
+
+#[test]
+fn a_step_in_the_track_does_not_take_the_power() {
+    // Up a step soon after one mast and down again just before the next.
+    let mut w = World::new(164);
+    for x in 0..70 {
+        let y = Y + (33..=48).contains(&x) as i32;
+        w.set_block(x, y - 1, 0, STONE);
+        w.set_block(x, y, 0, rail_cell(1));
+    }
+    [10, 30, 50, 66].iter().for_each(|&x| mast(&mut w, x));
+    let mut wire = overhead::Overhead::default();
+    wire.renew(&w);
+    for x in 10..=66 {
+        let y = Y + (33..=48).contains(&x) as i32;
+        assert!(wire.over([x as f32 + 0.5, y as f32 + 0.1, 0.5]).is_some(), "no wire at {x}");
+        assert!(wire.over([x as f32 + 0.5, y as f32 - 3.0, 0.5]).is_none(), "a wire far above counts at {x}");
+    }
+}

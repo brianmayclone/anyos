@@ -323,3 +323,53 @@ fn a_block_that_loses_its_hold_in_a_wall_does_not_climb_it() {
     assert_eq!(w.get_block(0, 161, 0), block::AIR);
     assert_eq!(count(&w, block::CONCRETE_WET), 1);
 }
+
+/// Gravel, rails and masts on a stone deck between two pillars.
+#[test]
+fn what_stands_on_a_bridge_is_carried() {
+    let mut w = World::new(5);
+    w.ensure_chunks_around(0, 0, 3);
+    let (y, ground) = (120, |w: &World, x: i32| w.height(x, 0));
+    for x in [0, 10] {
+        (ground(&w, x)..y).for_each(|h| w.set_block(x, h, 0, block::COBBLESTONE));
+    }
+    for x in 0..=10 {
+        w.set_block(x, y, 0, block::COBBLESTONE);
+        w.set_block(x, y + 1, 0, block::GRAVEL);
+    }
+    (2..6).for_each(|h| w.set_block(5, y + h, 0, block::GANTRY));
+    assert!(falling(&w, &[[5, y + 2, 0]]).is_empty(), "the deck carries it");
+    // Without the arch below both come down.
+    w.set_block(5, y, 0, block::AIR);
+    let down: Vec<_> = falling(&w, &[[5, y, 0]]).into_iter().flatten().collect();
+    assert!(down.contains(&([5, y + 1, 0], block::GRAVEL)), "{down:?}");
+    // Gravel does not reach sideways, whatever it stands on.
+    w.set_block(5, y, 0, block::COBBLESTONE);
+    w.set_block(5, y + 1, 1, block::GRAVEL);
+    assert!(falling(&w, &[[5, y + 1, 1]]).iter().flatten().any(|b| b.0 == [5, y + 1, 1]));
+}
+
+/// The old bridges are longer than the land that is loaded.
+#[test]
+fn building_on_an_old_bridge_does_not_break_it() {
+    let mut places = 0;
+    for (seed, far) in [(42, 1500), (7, 2500)] {
+        let mut w = World::with_land(seed, 3);
+        let [hx, _, hz] = w.lines.home().unwrap();
+        for x in (hx - far..hx + far).step_by(7) {
+            let Some((y, z)) = (hz - 200..hz + 200).find_map(|z| w.lines.bed(x, z).and_then(|_| (40..200).find(|&y| w.lines.rail([x, y, z]).is_some())).map(|y| (y, z))) else { continue };
+            if w.lines.way([x, y, z]) != 2 {
+                continue;
+            }
+            w.ensure_chunks_around(x, z, 4);
+            let at = [x, y, z - 1];
+            if !physics::overhead::fits(&w, at) {
+                continue;
+            }
+            places += 1;
+            let falls = falling(&w, &[at]);
+            assert!(falls.is_empty(), "seed {seed}, {at:?}: {:?}", falls[0].iter().take(4).collect::<Vec<_>>());
+        }
+    }
+    assert!(places > 100, "{places}");
+}

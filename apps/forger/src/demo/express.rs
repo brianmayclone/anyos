@@ -1,6 +1,8 @@
 //! An electric train at the first station: seen from the platform, then a
 //! ride along the old line with a wire over it.
 
+use alloc::vec::Vec;
+
 use super::{Demo, Scene};
 use crate::block::*;
 use crate::math::*;
@@ -14,13 +16,16 @@ const HOST: u32 = crate::net::server::HOST;
 /// Blocks between two masts, and generators beside the substation.
 const APART: usize = 20;
 const GENERATORS: i32 = 10;
+/// Masts set by hand.
+const BY_HAND: usize = 24;
 /// The second in which the train of the story goes back to the station.
 const AGAIN: u32 = 60;
 
-/// Masts along the old line up to its next stop.
-fn rig(w: &mut World, stop: i32) -> usize {
+/// Where masts belong along the old line up to its next stop: the cell and
+/// the side of the arm.
+fn feet(w: &World, stop: i32) -> Vec<([i32; 3], usize)> {
     let bed = super::lastrail::bed(w, stop);
-    let mut count = 0;
+    let mut out = Vec::new();
     let mut since = APART - 8;
     for &[x, y, z] in &bed {
         since += 1;
@@ -29,12 +34,15 @@ fn rig(w: &mut World, stop: i32) -> usize {
             continue;
         }
         // North of the rails, or west of them.
-        let (foot, side) = if rail::ends(shape)[0].0 % 2 == 1 { ([x, y, z - 1], 2) } else { ([x - 1, y, z], 1) };
-        overhead::mast(foot, side).for_each(|([x, y, z], id)| w.set_block(x, y, z, id));
+        out.push(if rail::ends(shape)[0].0 % 2 == 1 { ([x, y, z - 1], 2) } else { ([x - 1, y, z], 1) });
         since = 0;
-        count += 1;
     }
-    count
+    out
+}
+
+/// The masts of the first blocks, for the work by hand.
+fn first(w: &World) -> Vec<[i32; 3]> {
+    feet(w, 1).into_iter().take(BY_HAND).map(|f| f.0).collect()
 }
 
 /// What the ride begins before.
@@ -45,11 +53,13 @@ pub enum Part {
     Tunnel,
     /// From the station, with the tasks of the story.
     Story,
+    /// Masts, power and train are built first, from the bag.
+    Built,
 }
 
 impl Part {
     fn at_home(self) -> bool {
-        matches!(self, Part::Station | Part::Story)
+        matches!(self, Part::Station | Part::Story | Part::Built)
     }
 }
 
@@ -92,12 +102,18 @@ pub fn express(s: &mut GameState, part: Part) -> Demo {
     let Some([x, y, z]) = s.sim.world.lines.home() else { return Demo::of(Scene::Express(part)) };
     let w = &mut s.sim.world;
     let start = if part.at_home() { None } else { before(w, part) };
-    let masts = rig(w, if start.is_some() { 3 } else { 1 });
+    let masts = if part == Part::Built { Vec::new() } else { feet(w, if start.is_some() { 3 } else { 1 }) };
+    for &(foot, side) in &masts {
+        overhead::mast(foot, side).for_each(|([x, y, z], id)| w.set_block(x, y, z, id));
+    }
     // Generators in a row, a cable along them and the substation.
     for i in 0..=GENERATORS + 1 {
         for k in -8..=-5 {
             w.set_block(x + 30 + i, y - 1, z + k, CONCRETE);
             (0..4).for_each(|h| w.set_block(x + 30 + i, y + h, z + k, AIR));
+        }
+        if part == Part::Built {
+            continue;
         }
         if i > 0 {
             w.set_block(x + 30 + i, y, z - 6, CABLE);
@@ -105,6 +121,10 @@ pub fn express(s: &mut GameState, part: Part) -> Demo {
         if i > 1 {
             w.set_block(x + 30 + i, y, z - 7, fueled(TANK));
         }
+    }
+    if part == Part::Built {
+        view(s, [27.0, 1.2, 4.6], [19.0, 1.0, 0.0]);
+        return Demo::of(Scene::Express(part));
     }
     w.set_block(x + 30, y, z - 6, SUBSTATION);
     let kinds = [EXPRESS, SALOON, SALOON, SALOON, EXPRESS];
@@ -127,7 +147,7 @@ pub fn express(s: &mut GameState, part: Part) -> Demo {
             s.sim.rails.trains = trains;
         }
     }
-    anyos_std::println!("forger: express {} masts, {} cars", masts, s.sim.rails.trains.iter().map(|t| t.cars.len()).sum::<usize>());
+    anyos_std::println!("forger: express {} masts, {} cars", masts.len(), s.sim.rails.trains.iter().map(|t| t.cars.len()).sum::<usize>());
     match start {
         Some([a, _]) => super::errands::look(s, [a[0] as f32 + 4.0, a[1] as f32 + 4.0, a[2] as f32 + 6.0], a.map(|v| v as f32)),
         None => view(s, [27.0, 1.2, 4.6], [19.0, 1.0, 0.0]),
@@ -142,6 +162,13 @@ fn view(s: &mut GameState, from: V3, to: V3) {
 }
 
 pub fn act(s: &mut GameState, part: Part, second: u32) {
+    if part == Part::Built && second < super::rigging::TAKES {
+        let Some(home) = s.sim.world.lines.home() else { return };
+        let feet = first(&s.sim.world);
+        return super::rigging::act(s, &feet, home, GENERATORS, second);
+    }
+    let second = if part == Part::Built { second - super::rigging::TAKES } else { second };
+    let lead = s.sim.rails.trains.first().and_then(|t| t.cars.first()).map_or(LEAD, |c| c.id);
     // The first task is over soon. For the race the train starts again.
     let second = if part == Part::Story && second >= AGAIN {
         if second == AGAIN {
@@ -154,13 +181,14 @@ pub fn act(s: &mut GameState, part: Part, second: u32) {
         second
     };
     // Without the walk around the station the ride begins at once.
-    let second = if part == Part::Station { second } else { second + 20 };
+    let walk = matches!(part, Part::Station | Part::Built);
+    let second = if walk { second } else { second + 20 };
     match second {
-        8 if part == Part::Station => view(s, [31.5, 0.6, 3.6], [22.0, 1.4, 0.0]),
-        16 if part == Part::Station => view(s, [24.0, 2.0, -11.0], [31.0, 1.2, -4.0]),
+        8 if walk => view(s, [31.5, 0.6, 3.6], [22.0, 1.4, 0.0]),
+        16 if walk => view(s, [24.0, 2.0, -11.0], [31.0, 1.2, -4.0]),
         24 => {
             s.player.set_flying(false);
-            s.sim.rails.handle(HOST, LEAD, AIR, 0);
+            s.sim.rails.handle(HOST, lead, AIR, 0);
             s.outside = true;
         }
         34 | 48 => s.outside = false,
@@ -168,7 +196,7 @@ pub fn act(s: &mut GameState, part: Part, second: u32) {
         _ => {}
     }
     s.player.forward = second > 25;
-    if let Some(e) = s.sim.rails.seen.iter().find(|e| e.id == LEAD) {
+    if let Some(e) = s.sim.rails.seen.iter().find(|e| e.id == lead) {
         if let Some(c) = s.campaign.as_ref().filter(|_| part == Part::Story) {
             anyos_std::println!("forger: story swift={} dash={:?} won={} done={:?}", c.express.speed, c.express.ride.time, c.express.won, [89, 127].map(|n| c.story.is_done(n)));
         }
