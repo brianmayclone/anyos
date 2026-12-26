@@ -81,3 +81,14 @@ fn headings_are_drawn_over_the_text() {
     assert!((0..42).any(|y| with[row(y)] != without[row(y)]));
     assert!((60..400).all(|y| with[row(y)] == without[row(y)]));
 }
+
+#[test]
+fn only_text_that_can_be_changed_shows_the_caret() {
+    let mut e = editor(3);
+    e.handle_focus();
+    assert!(e.shows_caret());
+    e.read_only = true;
+    assert!(!e.shows_caret());
+    e.reads_with_caret = true;
+    assert!(e.shows_caret());
+}

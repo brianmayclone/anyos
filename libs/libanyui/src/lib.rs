@@ -3517,7 +3517,8 @@ pub extern "C" fn anyui_texteditor_selection(id: ControlId, range: *mut u32, set
 /// Option 2 continues long lines in the next row. Option 3 shows at the right
 /// edge where marks are. With option 4 Ctrl and the wheel arrive at the window
 /// as Ctrl and the keys + and -. With option 5 the first lines of the blocks
-/// around the text stay at the top.
+/// around the text stay at the top. Option 6 shows the caret in text that
+/// cannot be changed.
 #[no_mangle]
 pub extern "C" fn anyui_texteditor_set_option(id: ControlId, option: u32, value: u32) {
     let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) else { return };
@@ -3533,6 +3534,7 @@ pub extern "C" fn anyui_texteditor_set_option(id: ControlId, option: u32, value:
         3 => te.overview = value != 0,
         4 => te.wheel_zooms = value != 0,
         5 => te.keeps_headings = value != 0,
+        6 => te.reads_with_caret = value != 0,
         _ => return,
     }
     te.base.mark_dirty();

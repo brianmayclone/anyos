@@ -258,6 +258,8 @@ pub struct TextEditor {
     pub(crate) wraps: bool,
     /// The first lines of the blocks around the text stay at the top.
     pub(crate) keeps_headings: bool,
+    /// Shows the caret although nothing can be typed, to move and select with keys.
+    pub(crate) reads_with_caret: bool,
     pub(crate) font_id: u16,
     pub(crate) font_size: u16,
     pub(crate) char_width: u32,
@@ -314,6 +316,7 @@ impl TextEditor {
             show_blanks: false,
             wraps: false,
             keeps_headings: false,
+            reads_with_caret: false,
             font_id: 4,
             font_size: 13,
             char_width,
@@ -1260,6 +1263,11 @@ impl TextEditor {
         self.diagnostic_marks.iter().filter(|d| d.severity < 2).map(|d| (d.line, diagnostic_color(d.severity)))
     }
 
+    /// A blinking caret says that one can type.
+    pub(super) fn shows_caret(&self) -> bool {
+        self.focused && (!self.read_only || self.reads_with_caret)
+    }
+
     /// Only code has headings.
     pub(super) fn shows_headings(&self) -> bool {
         self.keeps_headings && (self.syntax.is_some() || !self.line_colors.is_empty())
@@ -1848,7 +1856,7 @@ impl Control for TextEditor {
             }
 
             // Cursor
-            if row == self.cursor_row && !heading && self.focused && self.piece_at(row, self.cursor_col).0 == number {
+            if row == self.cursor_row && !heading && self.shows_caret() && self.piece_at(row, self.cursor_col).0 == number {
                 let column = self.screen_column(row, self.cursor_col);
                 let cursor_x = text_x_base + column as i32 * s_char_w as i32 - s_scroll_x;
                 let cursor_w = crate::theme::scale(2);

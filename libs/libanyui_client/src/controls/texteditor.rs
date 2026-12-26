@@ -179,6 +179,12 @@ impl TextEditor {
         self.set_option(5, on as u32);
     }
 
+    /// Show the caret also while the text cannot be changed, for code that is
+    /// read with the keyboard.
+    pub fn set_reads_with_caret(&self, on: bool) {
+        self.set_option(6, on as u32);
+    }
+
     /// Marks lines that differ from an older text, in order: 1 is a new line,
     /// 2 a changed one, 3 a place above which lines are gone.
     pub fn set_changes(&self, changes: &[(u32, u32)]) {
