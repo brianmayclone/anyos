@@ -26,6 +26,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Terminal, security:** the text of the window that the Terminal keeps for the next start can only be read by its user. The new version does not take over text saved by an older one, which could contain such input. Tabs, splits and folders are restored as before.
 - **Linux programs:** links in folders that several programs change at the same time are followed more strictly. This makes the separation of the Linux base from the rest of the system safer.
 - **Surf:** the next page of the same website arrives sooner. Surf keeps the connection open for a minute, so the second page starts in about 95 instead of 230 milliseconds in our test.
+- **Surf:** pages that change while they load, such as news sites, need less work for each change. The time for styles after small changes fell by about a third on faz.net and stern.de and by half on tagesschau.de, measured as processor time on a Linux host. Scripts also get their first answer about sizes two to six times faster there.
+- **Text in other scripts:** a page with Arabic or Chinese names no longer waits for the 10 MB of the emoji font. This applies to every program.
 - **Programs are better separated:** a program can no longer reach window contents and messages of other programs, or press keys and buttons in their place. Remote control over VNC and RDP works as before.
 - **Long sessions:** windows still open after a very long time without a restart. Before, a counter could run over.
 - **Linux programs can record the screen:** a program such as OBS Studio gets the picture of the screen after you have allowed it. An indicator stays visible while it records, and you can stop it there.
