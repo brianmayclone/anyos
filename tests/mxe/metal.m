@@ -362,6 +362,12 @@ int main(int argc, char **argv) {
       @autoreleasepool { id<Metal> b1 = [d newBufferWithBytesNoCopy:own length:SIZE options:0 deallocator:nil]; own[1] = 6; c = [queue commandBuffer]; x = [c blitCommandEncoder]; [x copyFromBuffer:b1 sourceOffset:4 toBuffer:b1 destinationOffset:8 size:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; check(b1 && own[2] == 6, "shared by the card"); c = nil; x = nil; b1 = nil; }
       check(!mach_vm_map(mach_task_self(), &second, SIZE, 0, VM_FLAGS_ANYWHERE, port, 0, 0, 3, 3, VM_INHERIT_SHARE), "mapped again"); uint32_t *other = (uint32_t *)second; own[3] = 8; check(other[0] == 5 && other[1] == 6 && other[2] == 6 && other[3] == 8, "the second place has the contents"); mach_vm_deallocate(mach_task_self(), first, SIZE); mach_vm_deallocate(mach_task_self(), second, SIZE);
     }
+    // The device takes the memory of buffers again. After all of this the program and the card must see the same in it
+    @autoreleasepool {
+      enum { SIZE = 65536, STEP = 1024 }; id<Metal> from1 = [d newBufferWithLength:SIZE options:0]; uint32_t *in1 = [from1 contents]; for (int i = 0; i < SIZE / 4; i++) in1[i] = 1000 + i; NSMutableArray *all1 = [NSMutableArray array]; BOOL same = YES;
+      for (int j = 0; j < 12; j++) { id<Metal> b1 = [d newBufferWithLength:SIZE options:0]; memset([b1 contents], 255, SIZE); [all1 addObject:b1]; c = [queue commandBuffer]; x = [c blitCommandEncoder]; [x copyFromBuffer:from1 sourceOffset:0 toBuffer:b1 destinationOffset:0 size:SIZE]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; same &= !memcmp([b1 contents], in1, SIZE); }
+      for (int i = 0; i < SIZE / 4; i += STEP) same &= in1[i] == 1000 + (uint32_t)i; check(same, "buffers of the same size afterwards"); c = nil; x = nil;
+    }
     // Textures in the memory of a buffer: rows as short as the device likes them, and longer ones
     for (int longer = 0; longer < 2; longer++) @autoreleasepool {
       NSUInteger step = [d minimumLinearTextureAlignmentForPixelFormat:70], row = (100 * 4 + step - 1) / step * step + (longer ? step : 0), at = 2 * step; check(step >= 16 && !(step & (step - 1)), "alignment of rows"); id<Metal> b1 = [d newBufferWithLength:at + row * 8 options:0]; uint32_t *w = [b1 contents]; w[at / 4 + row / 4 * 3 + 5] = 0xff112233;

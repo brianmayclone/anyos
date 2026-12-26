@@ -48,7 +48,7 @@ static void part_ways(Buffer *b) {
   const bool back = swap_all_back(b);
   shared.erase(uintptr_t(b->contents)); sharing = !shared.empty();
   if (!back) { fprintf(stderr, "MXE: the memory at %p stays with Metal\n", b->contents); return; }  // the program still uses it, so nobody else may get it
-  b->contents = b->place; b->place = nullptr; release(b);
+  b->contents = b->place; b->place = nullptr; b->gone.clear(); release(b);  // it may be kept for the next one, which starts with all of its pages
 }
 static void use(Buffer *b) { if (b->uses++) return; unused.erase(std::find(unused.begin(), unused.end(), b)); unused_bytes -= b->bytes; }
 static void drop_unused(uint64_t most) { while (unused_bytes > most) { Buffer *b = unused.front(); use(b); part_ways(b); } }
