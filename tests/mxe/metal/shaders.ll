@@ -62,9 +62,10 @@ define internal i32 @any(ptr addrspace(4) %p, i64 %k) {
 }
 define internal void @plain_store(ptr %p, i64 %k, i32 %v) {
   %a = getelementptr i32, ptr %p, i64 %k
-  store i32 %v, ptr %a, align 4
+  %old = call i32 @air.atomic.global.add.u.i32(ptr %a, i32 %v, i32 0, i32 2, i1 true)
   ret void
 }
+declare i32 @air.atomic.global.add.u.i32(ptr, i32, i32, i32, i1)
 define void @group_sum(ptr addrspace(1) %out, ptr addrspace(3) %own, i32 %id, i32 %in, i32 %group, i32 %size) {
   %f = icmp eq i32 %in, 0
   br i1 %f, label %first, label %rest

@@ -109,6 +109,11 @@ private:
   std::map<unsigned, Id> inputs;
   const MDNode *results = nullptr;
 
+  /// Who takes a value, for messages.
+  static std::string users(const Value &v) {
+    std::set<std::string> all; for (const User *u : v.users()) { auto *c = dyn_cast<CallInst>(u); auto *f = c ? c->getCalledFunction() : nullptr; auto *o = dyn_cast<Instruction>(u); all.insert(f ? f->getName().str() : o ? o->getOpcodeName() : "a constant"); }
+    std::string text; for (auto &x : all) text += (text.empty() ? " " : ", ") + x; return text;
+  }
   Id fail(const Twine &what) { if (error.empty()) error = what.str(); return 1; }
   static std::string shown(const Value &v) { std::string t; raw_string_ostream o(t); v.print(o); return t.substr(0, 200); }
 
@@ -426,7 +431,7 @@ private:
     case Instruction::AddrSpaceCast: if (pictures.count(i.getOperand(0)->stripPointerCasts())) return;
       // Atomic functions look for the address before the cast.
       if (all_of(i.users(), [](const User *u) { auto *c = dyn_cast<CallInst>(u); return c && c->getCalledFunction() && c->getCalledFunction()->getName().starts_with("air.atomic."); })) return;
-      if (type(t) != type(from)) { fail("a pointer to memory " + Twine(from->getPointerAddressSpace()) + " as one to memory " + Twine(t->getPointerAddressSpace())); return; } return same(i, a(0));
+      if (type(t) != type(from)) { fail("a pointer to memory " + Twine(from->getPointerAddressSpace()) + " as one to memory " + Twine(t->getPointerAddressSpace()) + " for" + users(i)); return; } return same(i, a(0));
     case Instruction::PtrToInt: if (samplers.count(i.getOperand(0)->stripPointerCasts())) return; [[fallthrough]];
     case Instruction::IntToPtr: if (type(t) == type(from)) return same(i, a(0)); return set(i, sv::UConvert, {a(0)});
     case Instruction::BitCast: if (type(t) == type(from)) return same(i, a(0)); if (from->isIntOrIntVectorTy(1) || logic) { fail("bits of truth values"); return; } return set(i, sv::Bitcast, {a(0)});
@@ -612,6 +617,16 @@ static void name_memory(llvm::Module &m, llvm::Function &f) {
   std::set<unsigned> open;
   for (Instruction &i : instructions(f)) if (auto *c = dyn_cast<AddrSpaceCastInst>(&i)) if (c->getDestAddressSpace() > Group || c->getDestAddressSpace() == Private) open.insert(c->getDestAddressSpace());
   for (unsigned space : open) { legacy::PassManager passes; passes.add(createInferAddressSpacesPass(space)); passes.add(createDeadCodeEliminationPass()); passes.run(m); }
+  // That pass leaves out addresses which only go to a function. There the step goes first, then the change of the kind.
+  SmallVector<AddrSpaceCastInst *, 8> casts; for (Instruction &i : instructions(f)) if (auto *c = dyn_cast<AddrSpaceCastInst>(&i)) casts.push_back(c);
+  while (!casts.empty()) {
+    AddrSpaceCastInst *c = casts.pop_back_val();
+    for (User *u : make_early_inc_range(c->users())) if (auto *g = dyn_cast<GetElementPtrInst>(u); g && g->getPointerOperand() == c && !g->getType()->isVectorTy() && !c->getType()->isVectorTy()) {
+      SmallVector<Value *, 4> steps(g->indices()); auto *n = GetElementPtrInst::Create(g->getSourceElementType(), c->getOperand(0), steps, "", g->getIterator()); n->setIsInBounds(g->isInBounds());
+      auto *after = new AddrSpaceCastInst(n, g->getType(), "", g->getIterator()); g->replaceAllUsesWith(after); g->eraseFromParent(); casts.push_back(after);
+    }
+    if (c->use_empty()) c->eraseFromParent();
+  }
 }
 
 extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char *function, const char *varyings, MXEShader *out) {
