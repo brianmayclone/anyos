@@ -32,6 +32,9 @@ pub const CAPS_BYTES: usize = 256;
 const INSTANCES: usize = 32;
 /// Pieces of memory of one program. Vulkan promises at least as many.
 const RESOURCES: usize = 4096;
+/// Memory without a Vulkan object, all pieces of one program together. On a
+/// small computer it is a quarter of the memory.
+const PLAIN_BYTES: u64 = 2 << 30;
 const CLIENTS: usize = 64;
 /// Of all programs. `service_start::room` sets the limit before that.
 const WORKERS: usize = 256;
@@ -115,6 +118,10 @@ struct Resource {
     id: u32,
     instance: u32,
     bytes: u64,
+    /// No Vulkan object describes it.
+    plain: bool,
+    /// Where the program sees it, zero until then.
+    at: u64,
 }
 struct Client {
     owner: u64,
@@ -314,6 +321,7 @@ pub fn memory(instance: u32, bytes: u64, object: u64, wanted: Option<NonZeroU32>
     if wanted.is_some_and(|n| n.get() & MARK != 0) {
         return None;
     }
+    let limit = PLAIN_BYTES.min(crate::memory::physical::total_frames() as u64 * 4096 / 4);
     let resource = {
         let mut guard = SERVICE.lock();
         let service = guard.as_mut()?;
@@ -321,7 +329,8 @@ pub fn memory(instance: u32, bytes: u64, object: u64, wanted: Option<NonZeroU32>
             return None;
         }
         let client = service.client(owner)?;
-        if client.resources.len() >= RESOURCES {
+        let plain = client.resources.iter().filter(|r| r.plain).map(|r| r.bytes);
+        if client.resources.len() >= RESOURCES || object == 0 && !fits(plain, bytes, limit) {
             return None;
         }
         let used = |id| client.resources.iter().any(|r| r.id == id);
@@ -330,29 +339,43 @@ pub fn memory(instance: u32, bytes: u64, object: u64, wanted: Option<NonZeroU32>
             Some(n) => n.get(),
             None => core::iter::repeat_with(number).find(|&id| id != 0 && !used(id))?,
         };
-        client.resources.push(Resource { id: resource, instance, bytes });
+        client.resources.push(Resource { id: resource, instance, bytes, plain: object == 0, at: 0 });
         resource
     };
     let answer = ask(Job { resource, bytes, memory: object, ..job(Op::Memory, instance) });
     let pages = answer.filter(|a| a.ok).and_then(|a| a.memory);
     if pages.is_none() {
-        free(instance, resource);
+        free(instance, resource, 0);
     }
     Some((pages?, resource))
 }
 
-/// The worker lets go of this memory. Returns its size, for the caller to take
-/// it out of the program's address space.
-pub fn free(instance: u32, resource: u32) -> Option<u64> {
+/// Whether `bytes` more stay within the limit.
+fn fits(mut used: impl Iterator<Item = u64>, bytes: u64, limit: u64) -> bool {
+    used.try_fold(bytes, u64::checked_add).is_some_and(|all| all <= limit)
+}
+
+/// The program sees this memory at `at` now.
+pub fn placed(instance: u32, resource: u32, at: u64) {
+    let Some(owner) = space() else { return };
+    let mut guard = SERVICE.lock();
+    let Some(client) = guard.as_mut().and_then(|s| s.client(owner)) else { return };
+    if let Some(r) = client.resources.iter_mut().find(|r| r.id == resource && r.instance == instance) {
+        r.at = at;
+    }
+}
+
+/// The worker lets go of this memory, which the program sees at `at`. Returns
+/// its size, for the caller to take it out of the program's address space. A
+/// wrong address is refused, or the memory would stay without being counted.
+/// Memory outlasts its instance, so that may be closed already.
+pub fn free(instance: u32, resource: u32, at: u64) -> Option<u64> {
     let owner = space()?;
     let (bytes, idle) = {
         let mut guard = SERVICE.lock();
         let service = guard.as_mut()?;
-        if !service.owns(owner, instance) {
-            return None;
-        }
         let resources = &mut service.client(owner)?.resources;
-        let i = resources.iter().position(|r| r.id == resource && r.instance == instance)?;
+        let i = resources.iter().position(|r| r.id == resource && r.instance == instance && r.at == at)?;
         let bytes = resources.swap_remove(i).bytes;
         let job = Job { resource, ..job(Op::Free, instance) };
         (bytes, if service.works(instance) { service.add(job.into()) } else { None })
@@ -612,4 +635,14 @@ pub(super) fn release(owner: u64) {
     let _watches: Vec<Watch> = instances.iter().filter_map(|&i| service.unwatch(i)).collect();
     drop(guard);
     end(workers);
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_plain_limit(ctx: &mut crate::kunit::TestContext) {
+    let used = || [3 << 20, 1 << 20].into_iter();
+    ctx.expect_true(fits(used(), 4 << 20, 8 << 20), "exactly up to the limit");
+    ctx.expect_true(!fits(used(), (4 << 20) + 1, 8 << 20), "one byte more");
+    ctx.expect_true(!fits(core::iter::empty(), 9 << 20, 8 << 20), "a single piece");
+    ctx.expect_true(!fits(used(), u64::MAX, u64::MAX), "a sum beyond 64 bits");
+    ctx.expect_true(!fits([u64::MAX, 2].into_iter(), 1, u64::MAX), "a sum beyond 64 bits of earlier pieces");
 }

@@ -116,7 +116,7 @@ capability get access. A result of zero means unavailable or rejected.
 | 4 memory | bytes, up to 256 MiB | where to write the resource number | Vulkan memory object | instance | address |
 | 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card | 0 | bytes written |
 | 8 free | address | resource number, 0 for the progress page | 0 | instance | 1 |
-| 9 numbered | bytes, as for 2 or 4 | resource number that the program chooses | 0 or Vulkan memory object | instance | address |
+| 9 numbered | bytes, up to 64 MiB, or 256 MiB with an object | resource number that the program chooses | 0 or Vulkan memory object | instance | address |
 | 10 watch | event channel | 0 | 0 | instance | address of the progress page |
 | 11 fence | timeline, 0 to 63 | number | 0 | instance | 1 |
 | 12 commands | address | bytes, a multiple of 4, up to 64 KiB | 0 | instance | 1, or 2 if there are more |
@@ -156,7 +156,9 @@ service would do the work, and it is not started.
 
 Free takes the pages out of the program and tells the worker to let go of them.
 The graphics service supports it, and a program may hold 4096 pieces of memory
-there. On 2026-12-25 a test program used 3000 pieces of 4 MiB after each
+there. Pieces without a Vulkan object may take 2 GiB together, and at most a
+quarter of the computer's memory. A piece can be freed after its instance is
+closed, and it counts until then. On 2026-12-25 a test program used 3000 pieces of 4 MiB after each
 other in a VM with 4 GiB, and then 1000 pieces at the same time.
 
 A virtual card supports it too, with 1024 pieces per program. 3DMark

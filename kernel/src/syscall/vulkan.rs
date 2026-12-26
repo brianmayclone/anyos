@@ -45,6 +45,9 @@ const ONLY_A_CARD: u64 = 1;
 
 const MAP_LIMIT: u64 = 4 << 20;
 const MEMORY_LIMIT: u64 = 256 << 20;
+/// Like MAP_LIMIT for NUMBERED. The driver in a guest is not ours. Mesa takes
+/// 8 MiB at once for its commands, and more for a longer one.
+const GUEST_LIMIT: u64 = 64 << 20;
 /// The longest control packet: a new ring.
 const PACKET: usize = 140;
 
@@ -86,7 +89,7 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
         }
         (MAP, 1..) if c == 0 && a <= MAP_LIMIT => map(instance, a as u32, 0, b),
         (MEMORY, 1..) if c != 0 && a <= MEMORY_LIMIT => map(instance, a as u32, c, b),
-        (NUMBERED, 1..) if in_service && a != 0 && a <= if c == 0 { MAP_LIMIT } else { MEMORY_LIMIT } => {
+        (NUMBERED, 1..) if in_service && a != 0 && a <= if c == 0 { GUEST_LIMIT } else { MEMORY_LIMIT } => {
             let Some(number) = u32::try_from(b).ok().and_then(core::num::NonZeroU32::new) else { return 0 };
             pages(instance, a, c, Some(number)).map_or(0, |(addr, _)| addr)
         }
@@ -129,8 +132,9 @@ fn pages(instance: u32, bytes: u64, memory: u64, number: Option<core::num::NonZe
     let size = bytes.next_multiple_of(4096);
     let (pages, id) = service::memory(instance, size, memory, number)?;
     let addr = vulkan_service::show(pages, size);
-    if addr.is_none() {
-        service::free(instance, id);
+    match addr {
+        Some(addr) => service::placed(instance, id, addr),
+        None => drop(service::free(instance, id, 0)),
     }
     Some((addr?, id))
 }
@@ -156,9 +160,7 @@ fn free(instance: u32, at: u64, resource: u64) -> u64 {
         let gone = vulkan_service::hide_window(at, phys, bytes);
         return (gpu::with_renderer(|g| g.venus_drop(resource, gone)) == Some(true)) as u64;
     }
-    // An address of something else only harms the program itself, which could
-    // just as well unmap that.
-    service::free(instance, resource).is_some_and(|bytes| vulkan_service::hide(at, bytes)) as u64
+    service::free(instance, resource, at).is_some_and(|bytes| vulkan_service::hide(at, bytes)) as u64
 }
 
 fn control(instance: u32, at: u64, bytes: usize) -> u64 {

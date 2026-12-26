@@ -26,6 +26,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::memory::swap::test_slot_lifetime,
         },
         TestCase {
+            name: "graphics_memory_of_one_program_is_limited",
+            run: crate::drivers::gpu::service::test_plain_limit,
+        },
+        TestCase {
             name: "heap_committed_nonzero",
             run: test_heap_committed_nonzero,
         },
