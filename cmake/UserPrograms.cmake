@@ -1355,20 +1355,23 @@ add_rust_user_program(amid)
 if(NOT ANYOS_ARCH STREQUAL "arm64")
   set(_AVM_VGA_SOURCE "${CMAKE_SOURCE_DIR}/third_party/seabios/vgabios-stdvga.bin")
   set(_AVM_VGA_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/vgabios-stdvga.bin")
+  set(_AVM_VIRTIO_VGA_SOURCE "${CMAKE_SOURCE_DIR}/third_party/seabios/vgabios-virtio.bin")
+  set(_AVM_VIRTIO_VGA_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/vgabios-virtio.bin")
   set(_AVM_SEABIOS_SOURCE "${CMAKE_SOURCE_DIR}/third_party/seabios/seabios.bin")
   set(_AVM_SEABIOS_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/seabios.bin")
   add_custom_command(
-    OUTPUT ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT}
+    OUTPUT ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT} ${_AVM_VIRTIO_VGA_SYSROOT}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${SYSROOT_DIR}/System/firmware/avm
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${_AVM_SEABIOS_SOURCE}
       ${_AVM_SEABIOS_SYSROOT}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_AVM_VGA_SOURCE} ${_AVM_VGA_SYSROOT}
-    DEPENDS ${_AVM_SEABIOS_SOURCE} ${_AVM_VGA_SOURCE}
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_AVM_VIRTIO_VGA_SOURCE} ${_AVM_VIRTIO_VGA_SYSROOT}
+    DEPENDS ${_AVM_SEABIOS_SOURCE} ${_AVM_VGA_SOURCE} ${_AVM_VIRTIO_VGA_SOURCE}
     COMMENT "Installing AVM SeaBIOS firmware to sysroot"
   )
-  add_custom_target(avm_seabios_firmware ALL DEPENDS ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT})
-  list(APPEND SYSTEM_BINS ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT})
+  add_custom_target(avm_seabios_firmware ALL DEPENDS ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT} ${_AVM_VIRTIO_VGA_SYSROOT})
+  list(APPEND SYSTEM_BINS ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT} ${_AVM_VIRTIO_VGA_SYSROOT})
   foreach(_AVM_UEFI_FILE uefi-code.bin uefi-vars.bin uefi-vars-secure.bin)
     set(_AVM_UEFI_SOURCE "${CMAKE_SOURCE_DIR}/third_party/ovmf/${_AVM_UEFI_FILE}")
     set(_AVM_UEFI_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/${_AVM_UEFI_FILE}")

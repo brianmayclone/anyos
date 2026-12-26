@@ -52,7 +52,7 @@ impl Overview {
         let start = form::action(&buttons, t("Start"), 112, ui::DOCK_RIGHT);
         let settings = form::action(&buttons, t("Settings…"), 128, ui::DOCK_RIGHT);
         for button in [&start, &settings] {
-            button.set_margin(4, 37, 4, 37);
+            button.set_margin(4, 23, 4, 51);
         }
         start.on_click(|_| app().start_or_open());
         settings.on_click(|_| app().edit());
@@ -62,10 +62,10 @@ impl Overview {
         names.set_margin(104, 0, 0, 0);
         let title = label(&names, 0, 25, 300, "", 21, tc.text);
         let state = ui::StatusIndicator::new("");
-        attach(&names, &state, 1, 59, 330, 20);
         state.set_text_color(tc.text);
-        names.add(&state);
         head.add(&names);
+        // Below the buttons, a message needs the whole width.
+        attach(&head, &state, 105, 59, 560, 20);
         root.add(&head);
 
         let bar = form::footer(&root);

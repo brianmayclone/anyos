@@ -606,8 +606,13 @@ fn start_with_plan(
         files.extend(smbios::files(cpus, layout));
         firmware::Firmware::new(cpus, memory_mb, Vec::new(), files)
     } else if bios {
-        let video = anyos_std::fs::read_to_vec("/System/firmware/avm/vgabios-stdvga.bin")
-            .unwrap_or_default();
+        // Each card has its own, which knows where the video memory is.
+        let video = anyos_std::fs::read_to_vec(if options.virtio_graphics {
+            "/System/firmware/avm/vgabios-virtio.bin"
+        } else {
+            "/System/firmware/avm/vgabios-stdvga.bin"
+        })
+        .unwrap_or_default();
         let mut extra = if options.kernel_test {
             driver::DriverTest::reports()
         } else if options.driver.is_empty() {

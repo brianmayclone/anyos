@@ -306,14 +306,16 @@ pub(super) fn is_vga_mmio_region(gpa: u64) -> bool {
     (VGA_FB_BASE..VGA_FB_BASE + VGA_FB_SIZE).contains(&gpa)
 }
 
-/// UEFI chooses the address of the video memory. It is placed there at the
-/// first access, which is then repeated.
+/// The firmware chooses the address of the video memory, a BIOS as well as UEFI.
+/// It is placed there at the first access, which is then repeated.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn place_memory(
     instance: &mut super::VmInstance,
     exit: &VmExitInfo,
 ) -> Result<bool, crate::errors::VmError> {
-    if instance.flash_memory_addr == 0 || exit.reason != exit_reason::EPT_VIOLATION {
+    // A directly started kernel has no video memory.
+    let present = instance.flash_memory_addr != 0 || !instance.video_at.is_empty();
+    if !present || exit.reason != exit_reason::EPT_VIOLATION {
         return Ok(false);
     }
     let Some(base) = instance.pci.video_memory() else { return Ok(false) };
