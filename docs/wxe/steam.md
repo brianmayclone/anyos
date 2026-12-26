@@ -150,8 +150,14 @@ installation of a game work.
   probe for that rule.
 - The protection reads the modules and the memory of its own process.
   `bash tests/compat/build-pe-nt-process32.sh OUT.exe` checks these functions.
-- `Back to the Future: Episode 1` opens its window and then stops inside its
-  sound library. 32-bit programs have no `waveOut` output yet, so the Core
-  Audio class stays unregistered for them.
+- `Back to the Future: Episode 1` plays with speech and music since 32-bit
+  programs have `waveOut`.
+- `Age of Empires III (2007)` asks for the product key at the first start.
+  Steam shows the key and copies it with a click. The dialog has five fields,
+  so the key has to be entered in groups. The dialog has no owner, and the
+  other windows of the game must stay when it ends (`windows_owned_dialog.c`).
+- The user interface of Steam keeps more than thirty top-level windows in one
+  thread. `bash tests/compat/build-pe-many-roots.sh OUT64.exe OUT32.exe` builds
+  the probe for that. Without them the second start dialog never appears.
 - A game that ends while it draws must not stop the desktop. The kernel waits
   until nobody holds the graphics card before it ends threads.
