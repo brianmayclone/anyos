@@ -265,6 +265,13 @@ fn heads() -> Result<Vec<bool>, u32> {
         write(4096, &bytes)?;
         kept &= matches!(Disk::open(&path, LIMIT), Err(1015)) && read(4096)? == bytes;
     }
+    // Nothing in this one can be read, not even that it was in use.
+    let lost = format!("{MOUNT}/lost");
+    let fd = vfs::open_posix(&lost, FileFlags { create: true, write: true, ..FileFlags::READ_ONLY }, None).map_err(|_| 1u32)?;
+    let n = vfs::write_at(fd, 0, &vec![0xa5; 1 << 16]).map_err(|_| 1u32);
+    let _ = vfs::close(fd);
+    n?;
+    kept &= matches!(Disk::open(&lost, LIMIT), Err(1015)) && vfs::read_file_to_vec(&lost).is_ok_and(|all| all == [0xa5; 1 << 16]);
     write(0, &good[0])?;
     write(4096, &good[1])?;
     let (disk, empty) = Disk::open(&path, LIMIT)?;

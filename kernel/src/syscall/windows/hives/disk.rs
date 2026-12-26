@@ -152,6 +152,10 @@ impl Disk {
         if commit_of(&heads[0], 0) == 0 && commit_of(&heads[1], 1) == 0 {
             // Either the first commit did not end, then nothing is lost, or
             // both heads are damaged. Such a file is not written over.
+            // The first commit writes one head, the other one is empty then.
+            if heads.iter().all(|head| head.iter().any(|byte| *byte != 0)) {
+                return Err(DAMAGED);
+            }
             for number in libregstore::HEADS..(size / PAGE64).min(MOST.into()) as u32 {
                 if unread || commit_of(&*read_page(file, number)?, number) > 1 {
                     return Err(DAMAGED);

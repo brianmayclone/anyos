@@ -29,6 +29,7 @@ API int __stdcall SetFilePointerEx(H, int64_t, int64_t *, unsigned);
 API int __stdcall SetEndOfFile(H);
 API int __stdcall CloseHandle(H);
 API int __stdcall DeleteFileW(const W *);
+API unsigned __stdcall GetLastError(void);
 API int __stdcall MoveFileExW(const W *, const W *, unsigned);
 API W *__stdcall GetCommandLineW(void);
 API H __stdcall GetStdHandle(unsigned);
@@ -211,7 +212,8 @@ static void full(void) {
     CHECK(SetFilePointerEx(file, end, 0, 0));
     for (unsigned size = sizeof block; size >= 512; size /= 2)
         while (WriteFile(file, block, size, &done, 0) && done == size) {}
-    CHECK(CloseHandle(file));
+    // Not about this file: closing it can tell that its last bytes had no room.
+    if (!CloseHandle(file)) tell("closing the large file failed: ", GetLastError());
     for (; n < 100000; ++n) {
         step(name, n);
         if ((err = RegCreateKeyExW(key, name, 0, 0, 0, 0xf003f, 0, &child, 0))) break;
