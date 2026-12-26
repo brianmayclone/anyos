@@ -59,6 +59,7 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${GRAPHICS_TOOL_clang}" "PYTHONDONTWRITEBYTECODE=1"
           "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_lxe_vulkan.py" "${_lxe_vulkan_out}" --jobs ${ANYOS_HEAVY_JOBS}
   COMMAND ${CMAKE_COMMAND} -E copy "${_lxe_vulkan_out}/anyos.x86_64.json" "${SYSROOT_DIR}/System/share/lxe/vulkan/anyos.x86_64.json"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${_lxe_vulkan_out}/i386" "${SYSROOT_DIR}/System/share/lxe/vulkan/i386"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${_lxe_vulkan_out}/licenses" "${SYSROOT_DIR}/System/share/licenses/lxe-vulkan"
   COMMAND ${CMAKE_COMMAND} -E copy "${_lxe_vulkan_out}/libvulkan_anyos.so" "${_lxe_vulkan}"
   COMMAND ${CMAKE_COMMAND} -E touch "${_lxe_vulkan}"

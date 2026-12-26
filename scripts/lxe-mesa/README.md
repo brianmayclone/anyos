@@ -27,7 +27,8 @@ patch and curl. It builds Mesa 25.1.9 with these changes:
 | `device.patch` | Come before the driver of the distribution |
 | `picture.patch` | Hand finished pictures to the X server in shared memory |
 
-It builds against the Debian 12 packages in `packages.json`. Each one is
+It builds against the Debian 12 packages in `packages.json`, and
+for programs of 32 bits against those in `packages-i386.json`. Each one is
 checked against its SHA-256. They come from Debian's archive of old packages,
 so they stay available after updates. The library needs only packages that
 Debian's own Vulkan drivers need too. xcb-util-keysyms is linked in, because
@@ -40,5 +41,6 @@ buffers use mappings of at most 4 MiB. The
 [graphics service](../../docs/graphics-api.md#kernel-calls) and virtual cards
 take memory back while the program runs. External memory handles, direct scanout
 and renderer sync objects are unavailable. The render server reported live
-objects on exit in the AirSim test. Programs of 32 bits have no such library
-yet and use the driver of their distribution.
+objects on exit in the AirSim test. New monitors
+are not noticed by programs that draw without a window system, because Debian's
+drivers do not bring libudev.

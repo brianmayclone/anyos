@@ -47,6 +47,13 @@ is missing or older than the one of the system. Its files are
 `/usr/local/share/vulkan/icd.d/anyos.x86_64.json`, where no Debian package
 writes. A program with `VK_DRIVER_FILES` keeps its own choice.
 
+Programs of 32 bits have a library of their own, in `/usr/local/lib/anyos/i386`
+with `anyos.i686.json`. It appears once Debian's `mesa-vulkan-drivers:i386` is
+installed, and goes when that package goes. Both libraries come and go
+independently. In a VM the cube test of 32 bits took 1.8 to 5.0 ms per picture
+at 800 × 600, and 2.2 to 3.9 ms with Debian's own driver, so there is no clear
+difference on the processor.
+
 A device with `deviceType = PHYSICAL_DEVICE_TYPE_CPU` executes shaders on the
 processor. Its results cannot measure GPU performance. Both work when anyOS
 runs directly on a PC. They do not depend on host Vulkan libraries or a

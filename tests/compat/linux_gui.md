@@ -434,6 +434,9 @@ Vulkan library: memory of several sizes, two instances, rejected values and a
 child process. Build it with `cc -O2 -static`, for 32 bits with `-m32` too, and
 start it with `lxe gui`. It ends with `VKCALL_OK`.
 
+[linux_fallocate.c](linux_fallocate.c) reserves room in files, in both widths.
+It ends with `FALLOC_OK`.
+
 Use `--qemu build/diagnose/kvm` if that local KVM wrapper is available, or
 supply `--ovmf`, `--build` and `--kernel` as needed for a fresh image.
 The image includes two 448 × 256 test pictures and statically linked Linux

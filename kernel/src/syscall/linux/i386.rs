@@ -194,6 +194,12 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         }
         178 => LINUX_SYS_RT_SIGQUEUEINFO,
         238 => LINUX_SYS_TKILL,
+        324 => {
+            // Position and length, each with the low word first.
+            args[2] = c | (d << 32);
+            args[3] = e | (f << 32);
+            LINUX_SYS_FALLOCATE
+        }
         335 => LINUX_SYS_RT_TGSIGQUEUEINFO,
         179 => LINUX_SYS_RT_SIGSUSPEND,
         180 | 181 => {
