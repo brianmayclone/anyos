@@ -227,12 +227,12 @@ impl<'a> SelectorContext<'a> {
             let trees = self.trees(index, rules);
             let mut spans: Vec<(u32, u32)> = [Some(NO_TREE), home].into_iter().chain(others.iter().copied().map(Some))
                 .filter_map(|tree| trees.get(&tree)).flat_map(|rules| rules.spans.iter().copied()).collect();
-            if spans.is_empty() {
-                return;
+            // Rules without a name to look for may still apply.
+            if !spans.is_empty() {
+                spans.sort_unstable();
+                spans.dedup();
+                index.keyed_candidates_in(*tag, attrs, &spans, found);
             }
-            spans.sort_unstable();
-            spans.dedup();
-            index.keyed_candidates_in(*tag, attrs, &spans, found);
         }
         found.retain(|&key| match rules[index.selectors[key].rule] {
             RuleScope::UserAgent => true,
