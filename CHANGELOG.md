@@ -14,6 +14,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Visual Studio:** Community 2026 builds a C# console program and runs it with Ctrl+F5. The program appears in a console window of its own. This was tested with a small project and without a signed-in account. .NET Framework 4.8 has to be installed first. Breakpoints, Windows Forms and C++ are not tested yet.
 - **anyOS Studio** shows parameters while typing, who calls a function and which types are derived from another. While a program is stopped, values stand behind the lines. A program can stop as soon as a variable changes, or at every exception. The editor wraps long lines, keeps bookmarks, lists open tasks, follows `.editorconfig`, colours names by their meaning and shows a definition inside the text.
 - **Font Viewer** opens font files again.
+- **Security of Windows programs:** only an administrator changes the folder where WXE checks its downloads. `wxe install-powershell` therefore asks for one.
 
 ## 0.5.5874 (2026-12-26)
 

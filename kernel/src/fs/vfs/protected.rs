@@ -156,7 +156,8 @@ fn classify(path: &str) -> Option<u32> {
         let Some(dir) = parts.next() else {
             return Some(WINDOWS_RUNTIME);
         };
-        if dir.eq_ignore_ascii_case("db") {
+        // Downloads are checked in the cache and then unpacked for all users.
+        if ["db", "cache"].iter().any(|d| d.eq_ignore_ascii_case(dir)) {
             return Some(WINDOWS_RUNTIME);
         }
         if !dir.eq_ignore_ascii_case("drive_c") {
@@ -359,6 +360,8 @@ mod tests {
         }
         for p in [
             "/System/var/wxe/db",
+            "/System/var/wxe/cache",
+            "/System/var/WXE/Cache/microsoft/a.zip",
             "/System/var/wxe/drive_c/Program Files/Common Files/Service.exe",
             "/System/var/wxe/drive_c/program files (x86)/COMMON FILES/bin",
             "/System/var/WXE/drive_C/Windows/./sysWOW64/kernel32.dll",

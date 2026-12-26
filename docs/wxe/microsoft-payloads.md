@@ -56,7 +56,8 @@ between both are taken into account:
 
 If PowerShell 7 is missing, the program asks the user before it downloads the
 original archive from the project page. `wxe install-powershell` does the same
-in advance. WXE compares the archive with a fixed hash and never ships it. After
+in advance. PowerShell is there for all users afterwards, so an administrator has
+to approve it. WXE compares the archive with a fixed hash and never ships it. After
 a refusal or a failed download the exit code is 1.
 
 Scripts see PowerShell 7 instead of 5.1 in `$PSVersionTable`. Commands that

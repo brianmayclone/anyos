@@ -99,7 +99,7 @@ creates a missing user registry in the WXE Default profile on first use.
 | `wxe init --bootstrap-ms --accept-microsoft-licenses` | Download, unpack and install Microsoft-provided bootstrap payloads from official sources |
 | `wxe repair` | Reinstall missing WXE DLLs and repair default drive directories |
 | `wxe bootstrap-ms` | Download, unpack and install Microsoft-provided bootstrap payloads after explicit license acceptance |
-| `wxe install-powershell` | Download PowerShell 7 (MIT licence) from its project page, compare it with the known hash and unpack it to `C:\Program Files\PowerShell\7` |
+| `wxe install-powershell` | Download PowerShell 7 (MIT licence) from its project page, compare it with the known hash and unpack it to `C:\Program Files\PowerShell\7`. Asks for an administrator |
 | `wxe run` | Start an x64 Windows console or GUI executable through `SYS_WXE_SPAWN` |
 | `wxe schtasks` | Manage user tasks and import authorized system tasks |
 | `wxe shell` | Open the WXE shell app or run the PTY bridge mode |

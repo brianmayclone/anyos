@@ -89,6 +89,8 @@ pub fn run_cli(raw: &str) {
             if !ensure_runtime(&config) {
                 process::exit(1);
             }
+            // It is there for all users afterwards.
+            let _approval = if crate::powershell::installed(&config) { None } else { maintenance(&config, false) };
             if let Err(message) = crate::powershell::install(&config) {
                 log_error!("{}", message);
                 process::exit(1);

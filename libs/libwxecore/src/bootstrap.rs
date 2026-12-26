@@ -19,15 +19,16 @@ const MICROSOFT_LEARN_VCREDIST: &str =
 
 pub fn bootstrap_microsoft(config: &WxeConfig, accept_licenses: bool) -> bool {
     let _ = crate::rootfs::ensure_rootfs_layout(config);
-    ensure_dir(&config.cache);
     ensure_dir(&config.db);
-    let ms_cache = join(&config.cache, "microsoft");
-    ensure_dir(&ms_cache);
 
     if !accept_licenses {
         print_license_gate();
         return false;
     }
+    let Some(ms_cache) = download_folder(config) else {
+        println!("wxe bootstrap: the folder for downloads cannot be used");
+        return false;
+    };
 
     println!("wxe bootstrap: Microsoft payload bootstrap");
     println!("  cache: {}", ms_cache);
@@ -97,6 +98,7 @@ pub fn bootstrap_microsoft(config: &WxeConfig, accept_licenses: bool) -> bool {
     let edit_metadata = join(&ms_cache, "microsoft-edit-release.json");
     match libhttp_client::get(EDIT_RELEASE_API) {
         Some(data) => {
+            fs::unlink(&edit_metadata);
             let _ = fs::write_bytes(&edit_metadata, &data);
             manifest_file(
                 &mut manifest,
@@ -257,6 +259,7 @@ fn extract_nested_msix(
     let (index, name) = selected?;
     let out_path = join(cache_dir, "MicrosoftEdit-Package.msix");
     println!("wxe bootstrap: extracting nested Edit package {}", name);
+    fs::unlink(&out_path);
     if reader.extract_to_file(index, &out_path) {
         manifest_path(manifest, "payload.microsoft-edit.inner-package", &out_path);
         Some(out_path)
@@ -372,7 +375,32 @@ extern "C" fn progress_callback(received: u32, total: u32, _userdata: u64) {
     print!("   ");
 }
 
+/// The folder for downloads. Only approved maintenance changes it, but every
+/// account could in older versions. So a link there is not followed.
+pub(crate) fn download_folder(config: &WxeConfig) -> Option<String> {
+    let folder = join(&config.cache, "microsoft");
+    for path in [&config.cache, &folder] {
+        let mut stat = [0; 7];
+        let real = |stat: &mut [u32; 7]| fs::lstat(path, stat) == 0 && stat[0] == 1 && stat[2] & 1 == 0;
+        if !real(&mut stat) {
+            fs::unlink(path);
+            ensure_dir_recursive(path);
+            if !real(&mut stat) {
+                return None;
+            }
+        }
+    }
+    Some(folder)
+}
+
+/// Always makes a new file. An older one could be a link, or have a second name
+/// under which another account changes it after the check.
 pub(crate) fn download_payload(name: &str, url: &str, path: &str) -> bool {
+    fs::unlink(path);
+    if crate::rootfs::path_exists(path) {
+        println!("wxe bootstrap: cannot replace {}", path);
+        return false;
+    }
     println!("wxe bootstrap: downloading {}", name);
     println!("  url: {}", url);
     println!("  out: {}", path);
