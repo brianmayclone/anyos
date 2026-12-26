@@ -549,6 +549,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             a1,
             a2,
             a3,
+            | small_heap::NEXT
             a4
         );
     }
@@ -606,6 +607,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             let times = if a1 == expected {
                 crate::task::scheduler::windows_cpu_times(process)
                     .map(|(created, kernel, cpu)| [created, kernel, cpu, 0]).ok_or(6)
+        small_heap::NEXT => return small_heap::next(a1),
             } else if process {
                 handles::process_times(a1)
             } else {

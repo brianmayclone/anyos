@@ -337,6 +337,12 @@ CRT void *calloc(size_t n, size_t width) {
 CRT void *realloc(void *p, size_t n) { return PTR(wxe_call(0x202, U(p), n, 0, 0)); }
 u32 WIN(GetProcessHeap, 0) GetProcessHeap(void) { return DWORD(DWORD(teb() + 0x30) + 0x18); }
 #include "private_heap.h"
+static const void *process_next(const void *after, size_t *bytes) {
+    u32 next = wxe_call(0x327, U(after), 0, 0, 0);
+    *bytes = next ? wxe_call(0x203, next, 0, 0, 0) : 0;
+    return PTR(next);
+}
+#include "heap_walk.h"
 int WIN(HeapSetInformation, 16) HeapSetInformation(u32 heap, u32 cls, const u32 *info, u32 len) {
     if (heap && heap != GetProcessHeap()) {
         lock_heaps();
@@ -353,9 +359,8 @@ int WIN(HeapSetInformation, 16) HeapSetInformation(u32 heap, u32 cls, const u32 
         if (heap && info && len == sizeof *info && *info == 2)
             return 1;
     } else if (cls == 1 && !info && !len) {
-        // The allocator does not yet enforce process-wide termination on corruption.
-        SetLastError(50);
-        return 0;
+        __atomic_store_n(&heap_strict, 1, __ATOMIC_RELAXED);
+        return 1;
     }
     SetLastError(87);
     return 0;
@@ -379,11 +384,15 @@ int WIN(HeapFree, 12) HeapFree(u32 heap, u32 flags, void *p) {
         SetLastError(87);
         return 0;
     }
-    if (heap != GetProcessHeap())
-        return private_free(heap, p);
+    if (heap != GetProcessHeap()) {
+        int freed = private_free(heap, p);
+        if (!freed && p) heap_damaged();
+        return freed;
+    }
     // The small-block free service also consumes invalid interior pointers
     // without freeing a slot. Require an exact allocation base first.
     if (p && (!wxe_call(0x203, U(p), 0, 0, 0) || !wxe_call(0x201, U(p), 0, 0, 0))) {
+        heap_damaged();
         SetLastError(87);
         return 0;
     }

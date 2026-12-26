@@ -44,6 +44,11 @@ RtlDisownModuleHeapAllocation(uintptr_t heap, void *allocation) {
 
 int WIN(HeapSetInformation, 16) HeapSetInformation(uintptr_t heap, u32 cls,
                                                  const u32 *info, size_t length) {
+    // HeapEnableTerminationOnCorruption counts for every heap.
+    if (cls == 1 && !info && !length) {
+        __atomic_store_n(&heap_strict, 1, __ATOMIC_RELAXED);
+        return 1;
+    }
     if (heap && heap != GetProcessHeap()) {
         SetLastError(6);
         return 0;
@@ -51,8 +56,7 @@ int WIN(HeapSetInformation, 16) HeapSetInformation(uintptr_t heap, u32 cls,
     // The WXE process allocator already pools small blocks by size class.
     if (cls == 0 && heap && info && length == sizeof *info && *info == 2)
         return 1;
-    // Do not acknowledge termination on corruption without enforcement.
-    SetLastError(cls == 1 && !info && !length ? 50 : 87);
+    SetLastError(87);
     return 0;
 }
 #endif

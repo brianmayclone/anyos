@@ -84,6 +84,16 @@ impl Pool {
         Some(page.slot(ptr).map_or(0, |i| page.sizes[i] as u64))
     }
 
+    /// The first live block behind an address, for HeapWalk.
+    fn after(&self, ptr: u64) -> Option<u64> {
+        let large = self.large.range(ptr + 1..).next().map(|(&base, _)| base);
+        let small = self.pages.range(ptr & !(PAGE_SIZE - 1)..).find_map(|(&base, page)| {
+            page.sizes.iter().enumerate().filter(|(_, &size)| size != 0)
+                .map(|(slot, _)| base + slot as u64 * page.stride).find(|&block| block > ptr)
+        });
+        large.into_iter().chain(small).min()
+    }
+
     fn release(&mut self, ptr: u64) -> Option<bool> {
         let base = ptr & !(PAGE_SIZE - 1);
         let page = self.pages.get_mut(&base)?;
@@ -125,6 +135,11 @@ pub(super) fn take(size: u64, fresh: Option<u64>) -> Option<u64> {
 pub(super) fn size(ptr: u64) -> Option<u64> {
     with_pool(|pool| pool.size(ptr).or_else(|| pool.large.get(&ptr).copied()))
 }
+pub(super) const NEXT: u32 = 0x0327;
+/// The address of the first live block behind `ptr`, 0 after the last one.
+pub(super) fn next(ptr: u64) -> u64 {
+    with_pool(|pool| pool.after(ptr.min(u64::MAX - 1))).unwrap_or(0)
+}
 /// Return the mapping to unmap outside the process lock. A retained page
 /// has no mapping to release. Look up large blocks in the same critical
 /// section so one free never locks the global table twice.
@@ -145,4 +160,23 @@ pub(super) fn track_large(base: u64, size: u64) -> bool {
         Some(())
     })
     .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_walk_visits_every_live_block_once() {
+        let mut pool = Pool::default();
+        let first = pool.take(40, Some(0x10000)).unwrap();
+        let second = pool.take(40, None).unwrap();
+        let third = pool.take(100, Some(0x30000)).unwrap();
+        pool.large.insert(0x20000, 9000);
+        pool.release(first);
+        assert_eq!(pool.after(0), Some(second));
+        assert_eq!(pool.after(second), Some(0x20000));
+        assert_eq!(pool.after(0x20000), Some(third));
+        assert_eq!(pool.after(third), None);
+    }
 }

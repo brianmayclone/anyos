@@ -492,6 +492,10 @@ Minimum console API set:
   - `VirtualAlloc`, `VirtualFree`, `VirtualProtect`, `VirtualQuery`
   - `HeapCreate`, `HeapDestroy`, `HeapAlloc`, `HeapFree`, `HeapReAlloc`
   - `GetProcessHeap`
+  - `HeapWalk` lists the blocks in use, not the regions and free blocks. After
+    `HeapEnableTerminationOnCorruption` a process ends with `0xC0000374` when it
+    releases a block that is not in use. The probe is
+    `tests/compat/build-pe-heap-walk.sh`.
 - Time and synchronization:
   - `Sleep`
   - `QueryPerformanceCounter`, `QueryPerformanceFrequency`

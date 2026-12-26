@@ -223,7 +223,6 @@ u32 WIN(GetProcessHeaps, 8) GetProcessHeaps(u32 n, u32 *out) {
     if (n && out) out[0] = GetProcessHeap();
     return 1;
 }
-int WIN(HeapWalk, 8) HeapWalk(u32 heap, void *entry) { return (void)heap, (void)entry, fail(259); }
 // The allocator returns empty pages itself and reports no largest block.
 u32 WIN(HeapCompact, 8) HeapCompact(u32 heap, u32 flags) { return (void)heap, (void)flags, SetLastError(0), 0u; }
 extern u32 __stdcall HeapSize(u32, u32, const void *);

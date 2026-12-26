@@ -538,6 +538,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "raw:free" => priv_syscall_stub(0x0201),
         "raw:realloc" => priv_syscall_stub(0x0202),
         "raw:size" => priv_syscall_stub(0x0203),
+        "raw:next" => priv_syscall_stub(0x0327),
         "win32:rpc" => priv_syscall_stub(0x02c1),
         "win32:service" => priv_syscall_stub(0x02c2),
         "win32:power" => priv_syscall_stub(0x0321),

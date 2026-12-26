@@ -71,6 +71,8 @@ fn main() {
     println!("cargo:rerun-if-changed=registry_transaction.h");
     println!("cargo:rerun-if-changed=win32/nt_registry.h");
     println!("cargo:rerun-if-changed=win32/process_heap.h");
+    println!("cargo:rerun-if-changed=win32/heap_walk.h");
+    println!("cargo:rerun-if-changed=win32/error_report.h");
     println!("cargo:rerun-if-changed=running_table.h");
     println!("cargo:rerun-if-changed=automation_server.h");
     for header in ["automation_abi.h", "automation_late.h", "automation_lookup.h", "automation_wire.h", "automation_proxy.h", "automation_callback.h", "automation_reader.h", "remote.h"] {

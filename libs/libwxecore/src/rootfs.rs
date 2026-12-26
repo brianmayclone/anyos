@@ -4436,6 +4436,7 @@ kernel32.dll!GlobalFindAtomA=forward:wxegdi.dll!GlobalFindAtomA
 kernel32.dll!GlobalDeleteAtom=forward:wxegdi.dll!GlobalDeleteAtom
 kernel32.dll!GlobalGetAtomNameW=forward:wxegdi.dll!GlobalGetAtomNameW
 kernel32.dll!GlobalGetAtomNameA=forward:wxegdi.dll!GlobalGetAtomNameA
+kernel32.dll!WxeRawNext=raw:next
 kernel32.dll!GetProcessHeap=forward:kernelbase.dll!GetProcessHeap
 kernel32.dll!GetLastError=forward:kernelbase.dll!GetLastError
 kernel32.dll!WxeLookupAddress=win32:net:lookup

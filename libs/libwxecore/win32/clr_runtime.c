@@ -345,7 +345,6 @@ __declspec(dllexport) size_t HeapCompact(uintptr_t heap, u32 flags) {
     (void)flags;
     return fail(heap ? 0 : 6);
 }
-__declspec(dllexport) int HeapWalk(uintptr_t heap, void *entry) { return fail(heap && entry ? 50 : 87); }
 __declspec(dllexport) int StrCmpW(const u16 *a, const u16 *b) {
     while (*a && *a == *b) ++a, ++b;
     return *a - *b;

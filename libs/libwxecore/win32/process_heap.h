@@ -9,6 +9,9 @@ DISPATCH_IMPORT int VirtualFree(void *, size_t, u32);
 DISPATCH_IMPORT void *WxeRawAlloc(size_t);
 DISPATCH_IMPORT size_t WxeRawFree(void *);
 DISPATCH_IMPORT size_t WxeRawSize(const void *);
+DISPATCH_IMPORT void *WxeRawNext(const void *);
+DISPATCH_IMPORT void OutputDebugStringA(const char *);
+__declspec(dllimport, noreturn) void ExitProcess(u32);
 DISPATCH_IMPORT void *WxeRawRealloc(void *, size_t);
 DISPATCH_IMPORT void *memcpy(void *, const void *, size_t);
 
@@ -227,6 +230,43 @@ CRT void *PoolCalloc(size_t count, size_t size) {
     return size && count > SIZE_MAX / size ? NULL : PoolAlloc(count * size);
 }
 
+// The first live block behind another one, NULL to begin. Small blocks come
+// first, in the order of their arenas, then the blocks of the kernel heap.
+static const void *process_next(const void *after, size_t *bytes) {
+    SmallHeap *from = after ? heap_for(after) : NULL;
+    int found = !after;
+    for (unsigned i = 0; i < ARENAS && (!after || from); ++i) {
+        SmallHeap *heap = __atomic_load_n(&arenas[i], __ATOMIC_ACQUIRE);
+        if (!heap) break;
+        size_t off = 0;
+        if (!found) {
+            if (heap != from) continue;
+            found = 1;
+            off = (uintptr_t)after - (uintptr_t)heap;
+        }
+        for (u32 cls = off / BIN_BYTES; cls < BIN_COUNT; ++cls, off = 0) {
+            u32 stride = MIN_BLOCK << cls, slot = off ? off % BIN_BYTES / stride + 1 : 0;
+            if (heap == from && !off && after == heap->bytes[cls]) slot = 1; // the very first slot
+            HeapBin *bin = &heap->bins[cls];
+            u32 *records = slot_records(heap, cls);
+            lock_bin(bin);
+            while (slot < bin->next && (records[slot] & FREE_SLOT || !records[slot])) ++slot;
+            *bytes = slot < bin->next ? records[slot] : 0;
+            unlock_bin(bin);
+            if (*bytes) return &heap->bytes[cls][(size_t)slot * stride];
+        }
+    }
+    const void *raw = WxeRawNext(from ? NULL : after);
+    *bytes = raw ? WxeRawSize(raw) : 0;
+    return raw;
+}
+
+#ifdef PRIVATE_HEAPS
+#include "heap_walk.h"
+#else
+#define heap_damaged()
+#endif
+
 // Heaps for code (private_heap.h) are the only ones apart from the process heap.
 #ifndef PRIVATE_HEAPS
 #define is_private(heap) 0
@@ -240,12 +280,15 @@ CRT void *PoolHeapAlloc(uintptr_t heap, u32 flags, size_t size) {
 
 CRT void *PoolHeapRealloc(uintptr_t heap, u32 flags, void *p, size_t size) {
     if (is_private(heap)) return private_resize(heap, p, size, flags);
-    return PoolRealloc(p, size);
+    void *moved = PoolRealloc(p, size);
+    if (!moved && p && !PoolSize(p)) heap_damaged();
+    return moved;
 }
 
 CRT int PoolHeapFree(uintptr_t heap, u32 flags, void *p) {
-    if (is_private(heap)) return private_free(heap, p);
-    return PoolFree(p);
+    int freed = is_private(heap) ? private_free(heap, p) : (int)PoolFree(p);
+    if (!freed && p) heap_damaged();
+    return freed;
 }
 
 CRT void *PoolLocalFree(void *p) {
