@@ -346,7 +346,9 @@ fn folder_allows(path: &str, needed: impl Fn(u16) -> u16) -> bool {
         Some(end) => &path[..end],
     };
     match crate::fs::vfs::get_permissions(folder) {
-        Ok((uid, gid, mode)) => crate::fs::permissions::check_permission(uid, gid, mode, needed(mode)),
+        Ok((uid, gid, mode)) => {
+            crate::fs::permissions::check_permission(uid, gid, mode, needed(mode)) || crate::fs::vfs::maintains(folder)
+        }
         Err(_) => true, // The change itself reports what is wrong.
     }
 }

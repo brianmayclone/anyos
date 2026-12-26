@@ -76,7 +76,7 @@ pub fn sys_chmod(path_ptr: u64, mode: u32) -> u32 {
     let thread_uid = crate::task::scheduler::current_thread_uid();
     if thread_uid != 0 {
         if let Ok(perms) = crate::fs::vfs::get_permissions(&resolved) {
-            if perms.0 != thread_uid {
+            if perms.0 != thread_uid && !crate::fs::vfs::maintains_entry(&resolved) {
                 return u32::MAX; // Not owner and not root
             }
         }
@@ -99,7 +99,7 @@ pub fn sys_set_file_time(path_ptr: u64, seconds: u32) -> u32 {
         Err(e) => return fs_err(e),
     };
     let uid = crate::task::scheduler::current_thread_uid();
-    if uid != 0 && uid != stat.uid {
+    if uid != 0 && uid != stat.uid && !crate::fs::vfs::maintains_entry(&resolved) {
         return u32::MAX;
     }
     let mtime = if seconds == 0 {
@@ -115,18 +115,17 @@ pub fn sys_set_file_time(path_ptr: u64, seconds: u32) -> u32 {
     }
 }
 
-/// SYS_CHOWN: Change file owner/group. Root only.
+/// SYS_CHOWN: Change file owner/group. Root only, and LXE in its environment.
 /// arg1 = path_ptr, arg2 = new_uid (u16), arg3 = new_gid (u16).
 pub fn sys_chown(path_ptr: u64, uid: u32, gid: u32) -> u32 {
-    // Root-only check
-    if !crate::task::scheduler::current_thread_is_root() {
-        return u32::MAX;
-    }
     let path = match read_user_str_safe(path_ptr) {
         Some(s) => s,
         None => return u32::MAX,
     };
     let resolved = resolve_path(path);
+    if !crate::task::scheduler::current_thread_is_root() && !crate::fs::vfs::maintains_entry(&resolved) {
+        return u32::MAX;
+    }
 
     match crate::fs::vfs::set_owner(&resolved, uid as u16, gid as u16) {
         Ok(()) => 0,

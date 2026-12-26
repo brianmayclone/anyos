@@ -173,6 +173,7 @@ fn resolve_exfat_inner(
             uid: 0,
             gid: 0,
             mode: 0xFFF,
+            maintained: false,
             times: Default::default(),
         });
     }
@@ -216,6 +217,7 @@ fn resolve_exfat_inner(
                 uid,
                 gid,
                 mode,
+                maintained: write_leaf.is_some() && super::protected::maintains(path),
                 times,
             });
         }

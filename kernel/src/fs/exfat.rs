@@ -259,6 +259,11 @@ const ATTR_ARCHIVE: u16 = 0x0020;
 const ATTR_SYMLINK: u16 = 0x0400;
 
 #[inline]
+/// The usual owner of a new entry.
+fn caller() -> (u16, u16) {
+    (crate::task::scheduler::current_thread_uid(), crate::task::scheduler::current_thread_gid())
+}
+
 fn align_up_u64(value: u64, align: u64) -> u64 {
     if align == 0 {
         value
@@ -2433,6 +2438,7 @@ impl ExFatFs {
                 uid: 0,
                 gid: 0,
                 mode: 0xFFF,
+                maintained: false,
                 times: FileTimes::default(),
             });
         }
@@ -2463,6 +2469,7 @@ impl ExFatFs {
                             uid: found.uid,
                             gid: found.gid,
                             mode: found.mode,
+                            maintained: crate::fs::vfs::maintains(path),
                             times: found.times,
                         });
                     } else if !is_dir {
@@ -3413,18 +3420,16 @@ impl ExFatFs {
         contiguous: bool,
     ) -> Result<(), FsError> {
         self.create_entry_with_mode(
-            parent_cluster, name, is_dir, first_cluster, data_length, contiguous, None,
+            parent_cluster, name, is_dir, first_cluster, data_length, contiguous, None, caller(),
         )
     }
 
     fn create_entry_with_mode(
         &mut self, parent_cluster: u32, name: &str, is_dir: bool, first_cluster: u32,
-        data_length: u64, contiguous: bool, mode: Option<u16>,
+        data_length: u64, contiguous: bool, mode: Option<u16>, (uid, gid): (u16, u16),
     ) -> Result<(), FsError> {
         let attr = if is_dir { ATTR_DIRECTORY } else { ATTR_ARCHIVE };
         let mode = mode.unwrap_or(crate::fs::permissions::DEFAULT_MODE);
-        let uid = crate::task::scheduler::current_thread_uid();
-        let gid = crate::task::scheduler::current_thread_gid();
         let entry_set = Self::build_entry_set(
             name,
             attr,
@@ -3555,18 +3560,18 @@ impl ExFatFs {
     }
 
     pub(crate) fn create_file_with_mode(
-        &mut self, parent_cluster: u32, name: &str, mode: Option<u16>,
+        &mut self, parent_cluster: u32, name: &str, mode: Option<u16>, owner: (u16, u16),
     ) -> Result<(), FsError> {
-        self.create_entry_with_mode(parent_cluster, name, false, 0, 0, false, mode)
+        self.create_entry_with_mode(parent_cluster, name, false, 0, 0, false, mode, owner)
     }
 
     /// Create a new subdirectory. Returns the new cluster.
     pub fn create_dir(&mut self, parent_cluster: u32, name: &str) -> Result<u32, FsError> {
-        self.create_dir_with_mode(parent_cluster, name, None)
+        self.create_dir_with_mode(parent_cluster, name, None, caller())
     }
 
     pub(crate) fn create_dir_with_mode(
-        &mut self, parent_cluster: u32, name: &str, mode: Option<u16>,
+        &mut self, parent_cluster: u32, name: &str, mode: Option<u16>, owner: (u16, u16),
     ) -> Result<u32, FsError> {
         let cluster = self.alloc_cluster()?;
         let cs = self.cluster_size() as usize;
@@ -3574,7 +3579,7 @@ impl ExFatFs {
         // Even an empty directory owns one full cluster. A zero DataLength
         // coupled with an allocated first cluster is invalid on exFAT.
         if let Err(err) = self.write_cluster(cluster, &zeros).and_then(|_| {
-            self.create_entry_with_mode(parent_cluster, name, true, cluster, cs as u64, false, mode)
+            self.create_entry_with_mode(parent_cluster, name, true, cluster, cs as u64, false, mode, owner)
         }) {
             let _ = self.free_chain(cluster, false, cs as u64);
             return Err(err);
@@ -3617,7 +3622,7 @@ impl ExFatFs {
         }
         if crate::fs::permissions::posix::sticky(dir.mode) {
             let uid = crate::task::scheduler::current_thread_uid();
-            if uid != dir.uid && !crate::fs::permissions::may_override(
+            if uid != dir.uid && !dir.maintained && !crate::fs::permissions::may_override(
                 uid, crate::task::linux_identity::CAP_FOWNER,
             ) {
                 match self.lookup_in_dir(cluster, name) {
@@ -3915,6 +3920,7 @@ impl ExFatFs {
         parent_cluster: u32,
         name: &str,
         target: &str,
+        owner: (u16, u16),
     ) -> Result<(), FsError> {
         let raw = self.read_dir_raw(parent_cluster)?;
         if self.find_entry_in_buf(&raw, name).is_some() {
@@ -3940,6 +3946,7 @@ impl ExFatFs {
             ATTR_SYMLINK | ATTR_ARCHIVE,
             cluster,
             target_bytes.len() as u64,
+            owner,
         )
     }
 
@@ -3969,9 +3976,8 @@ impl ExFatFs {
         attr: u16,
         first_cluster: u32,
         data_length: u64,
+        (uid, gid): (u16, u16),
     ) -> Result<(), FsError> {
-        let uid = crate::task::scheduler::current_thread_uid();
-        let gid = crate::task::scheduler::current_thread_gid();
         let entry_set = Self::build_entry_set(
             name,
             attr,
@@ -4066,7 +4072,7 @@ impl ExFatFsDriver {
         let mut fs = self.inner.lock();
         let dir = fs.folder(parent)?;
         let cluster = fs.folder_for_new(&dir, name)?;
-        fs.create_dir_with_mode(cluster, name, mode).map(|_| ())
+        fs.create_dir_with_mode(cluster, name, mode, dir.owner_of_new()).map(|_| ())
     }
 
     pub(crate) fn cluster_bytes(&self) -> u32 {
@@ -4218,9 +4224,9 @@ impl Filesystem for ExFatFsDriver {
         let (parent_cluster, _) = decode_inode(parent_inode);
         let mut fs = self.inner.lock();
         match file_type {
-            FileType::Directory => fs.create_dir_with_mode(parent_cluster, name, mode),
+            FileType::Directory => fs.create_dir_with_mode(parent_cluster, name, mode, caller()),
             _ => {
-                fs.create_file_with_mode(parent_cluster, name, mode)?;
+                fs.create_file_with_mode(parent_cluster, name, mode, caller())?;
                 // create_file returns (), re-lookup the new child's inode.
                 let (child_inode, ..) = fs.lookup_in_dir(parent_cluster, name)?;
                 Ok(child_inode)
@@ -4290,7 +4296,7 @@ impl Filesystem for ExFatFsDriver {
             return Err(VfsFsError::NotADirectory);
         }
         let (pc, _) = decode_inode(pr_inode);
-        fs.create_symlink(pc, link_name, target)
+        fs.create_symlink(pc, link_name, target, caller())
     }
 
     fn readlink(&self, inode: u32) -> Result<String, VfsFsError> {

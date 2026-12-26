@@ -288,6 +288,25 @@ fn cleanup_dpkg_temp_state(rootfs: &str) {
     }
 }
 
+/// Files that belong to root, whichever account installed them. Links are not
+/// followed.
+pub(crate) fn give_to_root(path: &str) {
+    let mut st = [0u32; 7];
+    if fs::lstat(path, &mut st) != 0 || st[2] & 1 != 0 {
+        return;
+    }
+    if (st[3], st[4]) != (0, 0) {
+        let _ = fs::chown(path, 0, 0);
+    }
+    if st[0] == FS_TYPE_DIRECTORY {
+        for entry in fs::read_dir(path).into_iter().flatten() {
+            if !matches!(entry.name.as_str(), "." | "..") {
+                give_to_root(&alloc::format!("{path}/{}", entry.name));
+            }
+        }
+    }
+}
+
 /// Removes a folder. Links are removed, not followed.
 pub(crate) fn remove_tree(path: &str) -> bool {
     if !path_is_symlink(path) {

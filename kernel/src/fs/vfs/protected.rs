@@ -1,5 +1,6 @@
 //! Additional gates for machine-wide runtime maintenance. Existing DAC checks
-//! remain in force. Classify the backing path after private mount translation.
+//! remain in force, except where `maintains` says so. Classify the backing path
+//! after private mount translation.
 use super::{vfs_lock, FileDescriptor, FsError};
 use crate::syscall::handlers::authorization::{self, APPLICATIONS, LINUX_RUNTIME, OWN_DRIVERS, WINDOWS_RUNTIME};
 
@@ -238,6 +239,58 @@ fn cache_builder(path: &str) -> &'static [&'static str] {
     &[]
 }
 
+/// What packages of Linux bring for all accounts. Folders with the data of
+/// accounts and of running programs do not belong to it.
+fn linux_base(path: &str) -> bool {
+    if path.split('/').any(|p| p == "..") {
+        return false;
+    }
+    let mut parts = path.split('/').filter(|p| !p.is_empty() && *p != ".");
+    let is = |part: Option<&str>, names: &[&str]| part.is_some_and(|p| names.iter().any(|n| n.eq_ignore_ascii_case(p)));
+    if !is(parts.next(), &["System"]) || !is(parts.next(), &["var"]) || !is(parts.next(), &["lxe"]) {
+        return false;
+    }
+    let dir = parts.next();
+    if !is(dir, &["rootfs"]) {
+        return dir.is_none() || is(dir, &["db", "cache"]);
+    }
+    let (top, second) = (parts.next(), parts.next());
+    !is(top, &["tmp", "run", "dev", "sys", "proc", "home", "root", "mnt", "media"]) && !(is(top, &["var"]) && is(second, &["tmp"]))
+}
+
+/// The Debian tools that rebuild a cache in this folder. `change` limits the
+/// names that they may use in folders with other files.
+fn cache_folder(path: &str) -> &'static [&'static str] {
+    let Some(name) = path.trim_start_matches('/').strip_prefix("System/var/lxe/rootfs/") else { return &[] };
+    let below = |dir: &str| name.strip_prefix(dir).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let cache = match name {
+        "etc" | "etc/ld.so.cache~" => "etc/ld.so.cache",
+        "usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0" => "usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
+        "usr/share/glib-2.0/schemas" => "usr/share/glib-2.0/schemas/gschemas.compiled",
+        _ if below("usr/share/mime") && !below("usr/share/mime/packages") => "usr/share/mime/mime.cache",
+        _ if below("var/cache/fontconfig") => return &["/usr/bin/fc-cache"],
+        _ => return &[],
+    };
+    cache_builder(&alloc::format!("/System/var/lxe/rootfs/{cache}"))
+}
+
+/// Whether the caller changes the Linux environment with permission right now.
+/// Then the owners and modes of its files do not count: they belong to root,
+/// whichever account installs. `path` must be the place that was reached, not
+/// one that a link leads away from.
+pub(crate) fn maintains(path: &str) -> bool {
+    linux_base(path) && (authorization::linux_tool() || {
+        let tools = cache_folder(path);
+        !tools.is_empty() && authorization::cache_worker(tools)
+    })
+}
+
+/// The same for the owner, mode and times of an entry. They are also set for
+/// the folders with data of accounts, but not in them.
+pub(crate) fn maintains_entry(path: &str) -> bool {
+    path.trim_end_matches('/').rfind('/').is_some_and(|end| maintains(&path[..end]))
+}
+
 /// Everyone keeps the list of permissions given to their own apps, but only
 /// through the question of the system and Settings. An app must not allow itself
 /// what was refused.
@@ -332,6 +385,30 @@ mod tests {
         assert!(own_grants("/System/users/perm/1000/com.anyos.store", 1000));
         for p in ["/System/users/perm", "/System/users/perm/1001/a", "/System/users/perm/1000/../0/a", "/System/users/passwd"] {
             assert!(!own_grants(p, 1000), "{p}");
+        }
+    }
+    #[test]
+    fn linux_base_without_data_of_accounts() {
+        for p in ["System/var/lxe", "/System/var/lxe/db/a", "/system/VAR/lxe/Cache", "System/var/lxe/rootfs", "/System/var/lxe/rootfs/usr/share/doc/a",
+            "/System/var/lxe/rootfs/var/lib/a/b", "/System/var/lxe/rootfs/homes", "/System/var/lxe/rootfs//etc/./a"] {
+            assert!(linux_base(p), "{p}");
+        }
+        for p in ["", "/", "/System", "/System/var", "/System/var/lxe-alt/rootfs/usr", "/System/var/wxe/db", "/Users/a", "/tmp/System/var/lxe",
+            "/System/var/lxe/rootfs/home", "/System/var/lxe/rootfs/var/TMP", "/System/var/lxe/staging", "/System/var/lxe/staging/7/0", "/System/var/lxe/last-run/0", "/System/var/lxe/rootfs/home/lxe-1000",
+            "/System/var/lxe/rootfs/Tmp/a", "/System/var/lxe/rootfs/root/.cache", "/System/var/lxe/rootfs/run/a", "/System/var/lxe/rootfs/var/tmp/a",
+            "/System/var/lxe/rootfs/../../../etc", "/System/var/lxe/rootfs/usr/../home/a"] {
+            assert!(!linux_base(p), "{p}");
+        }
+    }
+    #[test]
+    fn folders_of_cache_builders() {
+        const ROOT: &str = "/System/var/lxe/rootfs/";
+        let tools = |p: &str| cache_folder(&alloc::format!("{ROOT}{p}"));
+        assert!(tools("etc").contains(&"/sbin/ldconfig"));
+        assert_eq!(tools("usr/share/mime/image"), ["/usr/bin/update-mime-database"]);
+        assert_eq!(tools("var/cache/fontconfig"), ["/usr/bin/fc-cache"]);
+        for p in ["etc/passwd", "etc/ssl", "usr", "usr/share/mime/packages", "usr/share/mimes", "var/cache", "usr/share/glib-2.0"] {
+            assert!(tools(p).is_empty(), "{p}");
         }
     }
     #[test]

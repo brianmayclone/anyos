@@ -66,7 +66,7 @@ fn internal() -> bool {
 /// folders were passed before.
 #[inline]
 pub(crate) fn enter(uid: u16, gid: u16, mode: u16, path: &str) -> Result<(), FsError> {
-    if may_enter(uid, gid, mode) || internal() || hidden(path) { Ok(()) } else { Err(FsError::PermissionDenied) }
+    if may_enter(uid, gid, mode) || internal() || hidden(path) || super::protected::maintains(path) { Ok(()) } else { Err(FsError::PermissionDenied) }
 }
 
 impl ResolvedEntry {
@@ -81,5 +81,5 @@ impl ResolvedEntry {
 
 /// Change or list the names in a folder.
 pub(super) fn permits(folder: &ResolvedEntry, needed: u16) -> bool {
-    check_permission(folder.uid, folder.gid, folder.mode, needed) || internal()
+    check_permission(folder.uid, folder.gid, folder.mode, needed) || folder.maintained || internal()
 }
