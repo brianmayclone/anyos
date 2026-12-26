@@ -23,7 +23,7 @@ fn main() {
     let content_h = height - 36;
     let win = ui::Window::new(i18n::t("anyui Component Showcase"), -1, -1, 520, height);
 
-    let tabs = ui::TabBar::new("Basics|Desktop|Advanced|DnD");
+    let tabs = ui::TabBar::new(&i18n::t_items("Basics|Desktop|Advanced|DnD"));
     tabs.set_position(0, 0);
     tabs.set_size(520, 34);
     win.add(&tabs);
@@ -154,7 +154,7 @@ fn main() {
     icon_btn.set_size(32, 32);
     icon_btn.set_margin(0, 0, 6, 0);
     icon_btn.on_click(|_e| {
-        ui::MessageBox::show(ui::MessageBoxType::Warning, "Starred!", Some("Cool"));
+        ui::MessageBox::show(ui::MessageBoxType::Warning, i18n::t("Starred!"), Some(i18n::t("Cool")));
     });
     row_btns.add(&icon_btn);
 
@@ -223,12 +223,12 @@ fn main() {
     radio_row.set_margin(0, 0, 0, 6);
     inp_stack.add(&radio_row);
 
-    let rb1 = ui::RadioButton::new("Option A");
+    let rb1 = ui::RadioButton::new(i18n::t("Option A"));
     rb1.set_size(120, 20);
     rb1.set_state(1);
     radio_row.add(&rb1);
 
-    let rb2 = ui::RadioButton::new("Option B");
+    let rb2 = ui::RadioButton::new(i18n::t("Option B"));
     rb2.set_size(120, 20);
     radio_row.add(&rb2);
 
@@ -242,14 +242,14 @@ fn main() {
     tf.set_position(0, 0);
     tf.set_size(216, 28);
     tf.set_text("Hello World");
-    tf.set_placeholder("Regular text field");
+    tf.set_placeholder(i18n::t("Regular text field"));
     tf.set_tooltip(i18n::t("Type your name here"));
     text_row.add(&tf);
 
     let search = ui::SearchField::new();
     search.set_position(224, 0);
     search.set_size(216, 28);
-    search.set_placeholder("Search");
+    search.set_placeholder(i18n::t("Search"));
     text_row.add(&search);
 
     let field_row = ui::View::new();
@@ -260,7 +260,7 @@ fn main() {
     let pwd = ui::TextField::new();
     pwd.set_position(0, 0);
     pwd.set_size(216, 28);
-    pwd.set_placeholder("Password field");
+    pwd.set_placeholder(i18n::t("Password field"));
     pwd.set_password_mode(true);
     pwd.set_text("secret42");
     field_row.add(&pwd);
@@ -280,7 +280,7 @@ fn main() {
     select_row.set_margin(0, 0, 0, 6);
     inp_stack.add(&select_row);
 
-    let dd = ui::DropDown::new("System|Dark|Light");
+    let dd = ui::DropDown::new(&i18n::t_items("System|Dark|Light"));
     dd.set_position(0, 0);
     dd.set_size(150, 28);
     dd.set_selected_index(0);
@@ -289,7 +289,7 @@ fn main() {
     let combo = ui::ComboBox::new();
     combo.set_position(160, 0);
     combo.set_size(140, 28);
-    combo.set_items("Stable|Beta|Nightly");
+    combo.set_items(&i18n::t_items("Stable|Beta|Nightly"));
     combo.set_selected_index(Some(1));
     select_row.add(&combo);
 
@@ -297,28 +297,28 @@ fn main() {
     combo_edit.set_position(310, 0);
     combo_edit.set_size(130, 28);
     combo_edit.set_editable(true);
-    combo_edit.set_placeholder("Tag or branch");
+    combo_edit.set_placeholder(i18n::t("Tag or branch"));
     combo_edit.set_items("main|release|feature/ui-refresh|fix/dnd");
     select_row.add(&combo_edit);
 
     let auto = ui::AutoCompleteTextField::new();
     auto.set_size(440, 28);
     auto.set_margin(0, 0, 0, 6);
-    auto.set_placeholder("Autocomplete: type 'mi', 'an' or 'de'");
+    auto.set_placeholder(i18n::t("Autocomplete: type 'mi', 'an' or 'de'"));
     auto.set_suggestions("Mike Strathmann|Anna Becker|Dennis Schulz|Mila Winter|Anya Dev");
     inp_stack.add(&auto);
 
     let ta = ui::TextArea::new();
     ta.set_size(440, 72);
     ta.set_margin(0, 0, 0, 6);
-    ta.set_text("Editable text area with selection, drag selection and keyboard navigation.\nTry Ctrl+A, Shift+Arrow or copy/paste here.");
+    ta.set_text(i18n::t("Editable text area with selection, drag selection and keyboard navigation.\nTry Ctrl+A, Shift+Arrow or copy/paste here."));
     inp_stack.add(&ta);
 
     let ta_readonly = ui::TextArea::new();
     ta_readonly.set_size(440, 56);
     ta_readonly.set_read_only(true);
     ta_readonly.set_text(
-        "Read-only text area.\nUseful for logs, paths, generated commands and diagnostics.",
+        i18n::t("Read-only text area.\nUseful for logs, paths, generated commands and diagnostics."),
     );
     inp_stack.add(&ta_readonly);
 
@@ -376,7 +376,7 @@ fn main() {
     step_row.set_size(440, 28);
     sl_stack.add(&step_row);
 
-    let st_label = ui::Label::new("Qty");
+    let st_label = ui::Label::new(i18n::t("Qty"));
     st_label.set_position(0, 6);
     step_row.add(&st_label);
 
@@ -467,7 +467,7 @@ fn main() {
     card_text.set_size(196, 38);
     card.add(&card_text);
 
-    let card_tag = ui::Tag::new("New");
+    let card_tag = ui::Tag::new(i18n::t("New"));
     card_tag.set_position(12, 72);
     card_tag.set_color(ui::theme::colors().success);
     card.add(&card_tag);
@@ -553,7 +553,7 @@ fn main() {
     //  Section 7: Date/Time Pickers & ListBox
     // ════════════════════════════════════════════════════════════════
 
-    let exp_datetime = ui::Expander::new("Date/Time, Lists & Menus");
+    let exp_datetime = ui::Expander::new(i18n::t("Date/Time, Lists & Menus"));
     exp_datetime.set_size(460, 248);
     exp_datetime.set_margin(0, 0, 0, 8);
     desktop_content.add(&exp_datetime);
@@ -569,7 +569,7 @@ fn main() {
     date_row.set_margin(0, 0, 0, 6);
     dt_stack.add(&date_row);
 
-    let date_label = ui::Label::new("Date:");
+    let date_label = ui::Label::new(i18n::t("Date:"));
     date_label.set_position(0, 6);
     date_label.set_size(80, 20);
     date_row.add(&date_label);
@@ -586,7 +586,7 @@ fn main() {
     time_row.set_margin(0, 0, 0, 6);
     dt_stack.add(&time_row);
 
-    let time_label = ui::Label::new("Time:");
+    let time_label = ui::Label::new(i18n::t("Time:"));
     time_label.set_position(0, 6);
     time_label.set_size(80, 20);
     time_row.add(&time_label);
@@ -603,7 +603,7 @@ fn main() {
     datetime_row.set_margin(0, 0, 0, 6);
     dt_stack.add(&datetime_row);
 
-    let datetime_label = ui::Label::new("DateTime:");
+    let datetime_label = ui::Label::new(i18n::t("DateTime:"));
     datetime_label.set_position(0, 6);
     datetime_label.set_size(80, 20);
     datetime_row.add(&datetime_label);
@@ -619,17 +619,17 @@ fn main() {
     list_row.set_size(440, 90);
     dt_stack.add(&list_row);
 
-    let list_label = ui::Label::new("ListBox:");
+    let list_label = ui::Label::new(i18n::t("ListBox:"));
     list_label.set_position(0, 0);
     list_label.set_size(80, 20);
     list_row.add(&list_label);
 
-    let listbox = ui::ListBox::new("Apple|Banana|Cherry|Date|Elderberry|Fig|Grape");
+    let listbox = ui::ListBox::new(&i18n::t_items("Apple|Banana|Cherry|Mango|Elderberry|Fig|Grape"));
     listbox.set_position(80, 0);
     listbox.set_size(200, 90);
     list_row.add(&listbox);
 
-    let picker_mode = ui::DropDown::new("Fast install|Balanced|Safe mode");
+    let picker_mode = ui::DropDown::new(&i18n::t_items("Fast install|Balanced|Safe mode"));
     picker_mode.set_position(290, 28);
     picker_mode.set_size(150, 28);
     picker_mode.set_selected_index(1);
@@ -680,18 +680,18 @@ fn main() {
     grid.set_position(0, 0);
     grid.set_size(286, 182);
     grid.set_columns(&[
-        ui::ColumnDef::new("File").width(118),
-        ui::ColumnDef::new("State").width(74),
-        ui::ColumnDef::new("Lines")
+        ui::ColumnDef::new(i18n::t("File")).width(118),
+        ui::ColumnDef::new(i18n::t("State")).width(74),
+        ui::ColumnDef::new(i18n::t("Lines"))
             .width(70)
             .align(ui::ALIGN_RIGHT)
             .numeric(),
     ]);
     grid.set_data(&[
-        alloc::vec!["main.rs", "Modified", "612"],
-        alloc::vec!["theme.rs", "Staged", "534"],
-        alloc::vec!["combobox.rs", "New", "418"],
-        alloc::vec!["installer.log", "Read-only", "248"],
+        alloc::vec!["main.rs", i18n::t("Modified"), "612"],
+        alloc::vec!["theme.rs", i18n::t("Staged"), "534"],
+        alloc::vec!["combobox.rs", i18n::t("New"), "418"],
+        alloc::vec!["installer.log", i18n::t("Read-only"), "248"],
     ]);
     grid.set_selected_row(0);
     right_panel.add(&grid);
@@ -703,13 +703,13 @@ fn main() {
 
     let data_status_tree = data_status;
     project_tree.on_selection_changed(move |e| {
-        let msg = alloc::format!("Tree selection changed: node {}", e.index);
+        let msg = i18n::tf("Tree selection changed: node {}", &[&e.index]);
         data_status_tree.set_text(&msg);
     });
 
     let data_status_grid = data_status;
     grid.on_selection_changed(move |e| {
-        let msg = alloc::format!("Grid selection changed: row {}", e.index);
+        let msg = i18n::tf("Grid selection changed: row {}", &[&e.index]);
         data_status_grid.set_text(&msg);
     });
 
@@ -737,9 +737,9 @@ fn main() {
     let menu = ui::ContextMenu::new(&menu_str);
     menu.on_item_click(|e| {
         let item_name = match e.index {
-            0 => "Open",
-            2 => "Copy",
-            4 => "Select All",
+            0 => i18n::t("Open"),
+            2 => i18n::t("Copy"),
+            4 => i18n::t("Select All"),
             _ => return,
         };
         ui::MessageBox::show(ui::MessageBoxType::Info, item_name, Some("OK"));
@@ -820,21 +820,21 @@ fn dnd_state() -> &'static mut DndState {
 
 fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     // ── Header ────────────────────────────────────────────────────────
-    let title = ui::Label::new("Drag & Drop Framework");
+    let title = ui::Label::new(i18n::t("Drag & Drop Framework"));
     title.set_font_size(21);
     title.set_size(460, 28);
     title.set_margin(0, 0, 0, 4);
     dnd_content.add(&title);
 
     let subtitle =
-        ui::Label::new("Text / URI-list / custom payloads with copy-move-link effect negotiation");
+        ui::Label::new(i18n::t("Text / URI-list / custom payloads with copy-move-link effect negotiation"));
     subtitle.set_font_size(12);
     subtitle.set_size(460, 22);
     subtitle.set_margin(0, 0, 0, 10);
     dnd_content.add(&subtitle);
 
     // ── Section 1: Text payload ──────────────────────────────────────
-    let exp_text = ui::Expander::new("1. Text payload (drag & drop strings)");
+    let exp_text = ui::Expander::new(i18n::t("1. Text payload (drag & drop strings)"));
     exp_text.set_size(460, 152);
     exp_text.set_margin(0, 0, 0, 8);
     dnd_content.add(&exp_text);
@@ -845,7 +845,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     text_row.set_padding(10, 10, 10, 10);
     exp_text.add(&text_row);
 
-    let text_src = ui::Label::new("Drag me!");
+    let text_src = ui::Label::new(i18n::t("Drag me!"));
     text_src.set_color(ui::theme::colors().accent);
     text_src.set_text_color(0xFFFFFFFF);
     text_src.set_text_align(ui::TEXT_ALIGN_CENTER);
@@ -854,7 +854,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     text_src.set_draggable(true);
     text_row.add(&text_src);
 
-    let text_sink = ui::Label::new("Drop zone");
+    let text_sink = ui::Label::new(i18n::t("Drop zone"));
     text_sink.set_color(ui::theme::colors().control_bg);
     text_sink.set_text_color(ui::theme::colors().text_secondary);
     text_sink.set_text_align(ui::TEXT_ALIGN_CENTER);
@@ -863,14 +863,14 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     text_sink.set_drop_formats(ui::dnd_format_mask(ui::DND_FORMAT_TEXT));
     text_row.add(&text_sink);
 
-    let text_status = ui::Label::new("Tip: hold Ctrl to copy, Shift to move.");
+    let text_status = ui::Label::new(i18n::t("Tip: hold Ctrl to copy, Shift to move."));
     text_status.set_margin(0, 2, 0, 8);
     text_status.set_text_color(ui::theme::colors().text_secondary);
     text_status.set_size(460, 20);
     dnd_content.add(&text_status);
 
     // ── Section 2: List reorder (custom payload carrying an index) ────
-    let exp_reorder = ui::Expander::new("2. Reorder list (custom payload = item index)");
+    let exp_reorder = ui::Expander::new(i18n::t("2. Reorder list (custom payload = item index)"));
     exp_reorder.set_size(460, 230);
     exp_reorder.set_margin(0, 0, 0, 8);
     dnd_content.add(&exp_reorder);
@@ -908,7 +908,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     let card_labels_arr: [ui::Label; 4] = unsafe { core::mem::transmute(card_labels) };
 
     // ── Section 3: URI list payload ───────────────────────────────────
-    let exp_files = ui::Expander::new("3. URI list payload (multi-file drag)");
+    let exp_files = ui::Expander::new(i18n::t("3. URI list payload (multi-file drag)"));
     exp_files.set_size(460, 152);
     exp_files.set_margin(0, 0, 0, 8);
     dnd_content.add(&exp_files);
@@ -928,7 +928,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     files_src.set_draggable(true);
     files_row.add(&files_src);
 
-    let file_sink = ui::Label::new("Drop URI list here");
+    let file_sink = ui::Label::new(i18n::t("Drop URI list here"));
     file_sink.set_color(ui::theme::colors().control_bg);
     file_sink.set_text_color(ui::theme::colors().text_secondary);
     file_sink.set_text_align(ui::TEXT_ALIGN_CENTER);
@@ -938,7 +938,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     files_row.add(&file_sink);
 
     // ── Section 4: Effect negotiation ────────────────────────────────
-    let exp_effect = ui::Expander::new("4. Effect negotiation (copy / move / link)");
+    let exp_effect = ui::Expander::new(i18n::t("4. Effect negotiation (copy / move / link)"));
     exp_effect.set_size(460, 152);
     exp_effect.set_margin(0, 0, 0, 8);
     dnd_content.add(&exp_effect);
@@ -949,7 +949,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     effect_row.set_padding(10, 10, 10, 10);
     exp_effect.add(&effect_row);
 
-    let effect_src = ui::Label::new("Widget X\n(allows all)");
+    let effect_src = ui::Label::new(i18n::t("Widget X\n(allows all)"));
     effect_src.set_color(0xFF7A35D8);
     effect_src.set_text_color(0xFFFFFFFF);
     effect_src.set_text_align(ui::TEXT_ALIGN_CENTER);
@@ -959,7 +959,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     effect_row.add(&effect_src);
 
     let custom_sink = ui::Label::new(
-        "Drop with:\n  plain = Move\n  Ctrl  = Copy\n  Shift = Move\n  Ctrl+Shift = Link",
+        i18n::t("Drop with:\n  plain = Move\n  Ctrl  = Copy\n  Shift = Move\n  Ctrl+Shift = Link"),
     );
     custom_sink.set_color(ui::theme::colors().control_bg);
     custom_sink.set_text_color(ui::theme::colors().text);
@@ -971,12 +971,12 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
 
     // ── Section 5: Cross-window drop receiver ────────────────────────
     let exp_xwin =
-        ui::Expander::new("5. Cross-window drag (drag any source into the second window)");
+        ui::Expander::new(i18n::t("5. Cross-window drag (drag any source into the second window)"));
     exp_xwin.set_size(460, 80);
     exp_xwin.set_margin(0, 0, 0, 8);
     dnd_content.add(&exp_xwin);
 
-    let xwin_btn = ui::Button::new("Open second window");
+    let xwin_btn = ui::Button::new(i18n::t("Open second window"));
     xwin_btn.set_position(10, 10);
     xwin_btn.set_size(180, 28);
     exp_xwin.add(&xwin_btn);
@@ -1018,8 +1018,7 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
         dnd_state().text_sink.set_text(&s);
         let effect = ui::drag_effect();
         let st = dnd_state();
-        let mut msg = alloc::string::String::from("Dropped: effect=");
-        msg.push_str(ui::drag_effect_label(effect));
+        let msg = i18n::tf("Dropped: {}", &[&effect_name(effect)]);
         st.text_status.set_text(&msg);
     });
     text_sink.on_drag_leave(move |_| {
@@ -1090,7 +1089,8 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     file_sink.on_drop(move |_| {
         let (bytes, _) = ui::drag_get_payload();
         let text = alloc::string::String::from_utf8_lossy(&bytes);
-        let mut out = alloc::string::String::from("Received:\n");
+        let mut out = alloc::string::String::from(i18n::t("Received:"));
+        out.push('\n');
         for (i, line) in text.lines().enumerate() {
             if i >= 6 {
                 break;
@@ -1113,18 +1113,26 @@ fn build_dnd_tab(dnd_content: &ui::StackPanel) {
     custom_sink.on_drop(move |_| {
         let (bytes, _) = ui::drag_get_payload();
         let effect = ui::drag_effect();
-        let mut msg = alloc::string::String::from("Dropped Widget X with effect=");
-        msg.push_str(ui::drag_effect_label(effect));
-        msg.push_str("\npayload=");
+        let mut msg = i18n::tf("Dropped: {}", &[&effect_name(effect)]);
+        msg.push('\n');
         msg.push_str(&alloc::string::String::from_utf8_lossy(&bytes));
         dnd_state().custom_sink.set_text(&msg);
     });
 }
 
+/// What happens to the dragged content, in the language of the user.
+fn effect_name(effect: u32) -> &'static str {
+    match effect {
+        ui::DND_EFFECT_COPY => i18n::t("copy"),
+        ui::DND_EFFECT_MOVE => i18n::t("move"),
+        ui::DND_EFFECT_LINK => i18n::t("link"),
+        _ => i18n::t("nothing"),
+    }
+}
+
 fn custom_update(_id: u32) {
     let effect = ui::drag_accept(ui::DND_EFFECT_ALL);
-    let mut msg = alloc::string::String::from("Hovering — effect will be: ");
-    msg.push_str(ui::drag_effect_label(effect));
+    let msg = i18n::tf("Release to {}", &[&effect_name(effect)]);
     dnd_state().custom_sink.set_text(&msg);
 }
 
@@ -1150,8 +1158,8 @@ fn open_xwin_receiver() {
     if unsafe { XWIN_SINK.is_some() } {
         return; // already open
     }
-    let win = ui::Window::new("Drop Receiver", -1, -1, 360, 200);
-    let sink = ui::Label::new("Drop anything here\n(from this app or another)");
+    let win = ui::Window::new(i18n::t("Drop Receiver"), -1, -1, 360, 200);
+    let sink = ui::Label::new(i18n::t("Drop anything here\n(from this app or another)"));
     sink.set_dock(ui::DOCK_FILL);
     sink.set_color(ui::theme::colors().control_bg);
     sink.set_text_color(ui::theme::colors().text);
@@ -1165,37 +1173,11 @@ fn open_xwin_receiver() {
     });
     sink.on_drop(|_| {
         let (bytes, fmt) = ui::drag_get_payload();
-        let mut msg = alloc::string::String::from("Received format=");
-        // u32 → ASCII without alloc::format (no_std-friendly)
-        let mut buf = [0u8; 12];
-        let mut i = buf.len();
-        let mut n = fmt;
-        if n == 0 {
-            i -= 1;
-            buf[i] = b'0';
-        } else {
-            while n > 0 {
-                i -= 1;
-                buf[i] = b'0' + (n % 10) as u8;
-                n /= 10;
-            }
-        }
-        msg.push_str(core::str::from_utf8(&buf[i..]).unwrap_or("?"));
-        msg.push_str(", ");
-        let mut i = buf.len();
-        let mut n = bytes.len() as u32;
-        if n == 0 {
-            i -= 1;
-            buf[i] = b'0';
-        } else {
-            while n > 0 {
-                i -= 1;
-                buf[i] = b'0' + (n % 10) as u8;
-                n /= 10;
-            }
-        }
-        msg.push_str(core::str::from_utf8(&buf[i..]).unwrap_or("?"));
-        msg.push_str(" bytes:\n");
+        let mut msg = i18n::tf(
+            "Received: format {}, {} bytes",
+            &[&fmt, &bytes.len()],
+        );
+        msg.push('\n');
         // Show the payload as text when possible, else as hex prefix.
         if bytes
             .iter()
