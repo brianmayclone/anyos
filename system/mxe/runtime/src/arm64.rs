@@ -139,6 +139,10 @@ impl Thread {
 thread_local! {
     static CURRENT: Cell<*mut Thread> = const { Cell::new(std::ptr::null_mut()) };
 }
+/// The translator of a thread is being made or taken apart, which uses locks
+/// that all of them share. A fork waits for that: nobody would open them in
+/// the child.
+static MAKING: RwLock<()> = RwLock::new(());
 /// Addresses of all `Thread`s.
 static THREADS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
@@ -306,7 +310,10 @@ unsafe fn create() -> &'static Thread {
         size: size_of::<Config>(), user: place.as_mut_ptr().cast(), svc: system_call, fetch, code_changed,
         cache_size: 256 << 20, cache: cache(), stable, verify: 0, exact_faults: 1, call: called,
     };
-    let cpu = a64_create(&config);
+    let cpu = {
+        let _making = MAKING.read();
+        a64_create(&config)
+    };
     if cpu.is_null() {
         crate::fail(format_args!("no memory for translated code"));
     }
@@ -339,7 +346,10 @@ pub unsafe fn leave() {
     let t = CURRENT.replace(std::ptr::null_mut());
     if !t.is_null() {
         THREADS.lock().unwrap().retain(|o| *o != t as usize);
-        a64_destroy((*t).cpu);
+        {
+            let _making = MAKING.read();
+            a64_destroy((*t).cpu);
+        }
         libc::munmap((*t).stack.0 as *mut c_void, (*t).stack.1);
         drop(Box::from_raw(t));
     }
@@ -352,7 +362,7 @@ pub unsafe fn leave() {
 /// the others leave translated code first and wait. A handler of a signal on
 /// this thread would wait as well, for itself: signals come after the fork.
 static FORKING: AtomicBool = AtomicBool::new(false);
-type Held = (MutexGuard<'static, ()>, MutexGuard<'static, Vec<usize>>, MutexGuard<'static, Thunks>, MutexGuard<'static, usize>);
+type Held = (MutexGuard<'static, ()>, std::sync::RwLockWriteGuard<'static, ()>, MutexGuard<'static, Vec<usize>>, MutexGuard<'static, Thunks>, MutexGuard<'static, usize>);
 static mut HELD: Option<Held> = None;
 /// Of the thread that forks.
 static mut MASK: Option<libc::sigset_t> = None;
@@ -366,6 +376,7 @@ extern "C" fn before_fork() {
         libc::pthread_sigmask(libc::SIG_BLOCK, &all, &mut mask);
     }
     let one = ONE.lock().unwrap();
+    let making = MAKING.write().unwrap();
     FORKING.store(true, SeqCst);
     let own = CURRENT.get() as usize;
     loop {
@@ -380,7 +391,7 @@ extern "C" fn before_fork() {
         }
         if !busy {
             unsafe {
-                HELD = Some((one, threads, thunks().lock().unwrap(), ARENA_USED.lock().unwrap()));
+                HELD = Some((one, making, threads, thunks().lock().unwrap(), ARENA_USED.lock().unwrap()));
                 MASK = Some(mask);
             }
             return;
