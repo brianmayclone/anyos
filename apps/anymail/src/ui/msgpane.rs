@@ -258,10 +258,17 @@ pub(crate) fn show(id: usize, full: &FullMessage) {
 
 fn show_body(id: usize) {
     let Some(p) = pane(id) else { return };
-    if !p.html.is_empty() && !p.plain_mode {
+    let page = if p.plain_mode {
+        None
+    } else if p.html.is_empty() {
+        crate::text_page::from_text(&p.text)
+    } else {
+        Some(p.html.clone())
+    };
+    if let Some(html) = page {
         p.body.set_visible(false);
         let atts = p.attachments.clone();
-        let (html, sender) = (p.html.clone(), p.sender.clone());
+        let sender = p.sender.clone();
         html_view::show(id, &html, &atts, &sender);
     } else {
         html_view::hide(id);
@@ -283,7 +290,7 @@ fn show_body(id: usize) {
 
 fn toggle_plain(id: usize) {
     let Some(p) = pane(id) else { return };
-    if p.html.is_empty() {
+    if p.html.is_empty() && p.text.trim().is_empty() {
         return;
     }
     p.plain_mode = !p.plain_mode;
@@ -426,9 +433,11 @@ fn build_header(
 
     // Date in the time zone of the reader
     let date_text = crate::dates::shown(date);
-    let dl = style::text(&format!("{}  {}", t("Date"), date_text), left, y, avail, 12, colors.text_secondary, false);
-    p.hdr.add(&dl);
-    items.push(anyui::Control::from_id(dl.id()));
+    for (text, x, w) in [(t("Date"), left, 56), (date_text.as_str(), left + 58, avail.saturating_sub(58))] {
+        let label = style::text(text, x, y, w, 12, colors.text_secondary, false);
+        p.hdr.add(&label);
+        items.push(anyui::Control::from_id(label.id()));
+    }
     y += 24;
 
     if with_actions {

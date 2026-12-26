@@ -45,6 +45,7 @@ mod state;
 mod storage;
 mod sync_worker;
 mod testaccount;
+mod text_page;
 mod trust;
 mod unsub;
 mod vacation;
@@ -804,6 +805,16 @@ fn main() {
         let path = maildir::message_path(&base_dir, id, "INBOX", uid);
         let Some(raw) = maildir::load_message(&path) else { return };
         source = Some((index, secure::parse_message(&raw)));
+    }
+    // A message file from the Finder.
+    if !args.is_empty() && !args.starts_with("--") {
+        let path = args.trim_matches('"');
+        let Ok(raw) = anyos_std::fs::read_to_vec(path) else {
+            let text = anyos_std::i18n::tf("Cannot open {}", &[&path]);
+            anyui::MessageBox::show(anyui::MessageBoxType::Alert, &text, None);
+            return;
+        };
+        source = Some((0, secure::parse_message(&raw)));
     }
     let interactive = requested.is_none() && source.is_none();
     let selected_local = requested

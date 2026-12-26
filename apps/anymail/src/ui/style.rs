@@ -96,6 +96,11 @@ pub(crate) struct Pill {
     label: anyui::Label,
 }
 
+/// The width a pill needs for its caption, at least `min`.
+pub(crate) fn pill_width(caption: &str, min: u32) -> u32 {
+    (anyui::measure_text(caption, 1, 13).0 + 28).max(min)
+}
+
 impl Pill {
     pub(crate) fn new(
         parent: &anyui::Container,
@@ -115,7 +120,9 @@ impl Pill {
         let shape = rounded(w, h, (h / 2).min(16), bg);
         shape.set_position(x, y);
         parent.add(&shape);
-        let label = text(caption, x, y, w, 13, fg, true);
+        // Some languages need more room than a fixed row of buttons offers.
+        let size = [13, 12, 11].into_iter().find(|&s| anyui::measure_text(caption, 1, s).0 + 12 <= w).unwrap_or(11);
+        let label = text(caption, x, y, w, size as u32, fg, true);
         label.set_size(w, h);
         label.set_text_align(anyui::TEXT_ALIGN_CENTER);
         parent.add(&label);

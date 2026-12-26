@@ -143,7 +143,8 @@ fn build_content(key: u32, in_tab: bool, width: u32) -> Content {
     root.add(&bar);
 
     let mut x = 10;
-    let mut add = |caption: &str, w: u32, mode: Option<ComposeMode>, action: u8| {
+    let mut add = |caption: &str, min: u32, mode: Option<ComposeMode>, action: u8| {
+        let w = style::pill_width(caption, min);
         let pill = style::Pill::new(&bar, x, 6, w, 28, caption, style::Kind::Secondary);
         pill.on_click(move |_| match (mode, action) {
             (Some(m), _) => {
@@ -406,25 +407,32 @@ pub(crate) fn open_source(full: &FullMessage) {
 
     let size = format!("{} {}", anyos_std::i18n::size(raw.len() as u64), t("total"));
     let info = anyui::Label::new(&size);
-    info.set_position(380, 12);
     info.set_size(520, 20);
     info.set_text_color(colors.text_secondary);
     bar.add(&info);
 
-    let copy = style::Pill::new(&bar, 10, 6, 110, 28, t("Copy All"), style::Kind::Secondary);
+    let mut x = 10;
+    let mut pill = |caption: &str| {
+        let w = style::pill_width(caption, 100);
+        let pill = style::Pill::new(&bar, x, 6, w, 28, caption, style::Kind::Secondary);
+        x += w as i32 + 8;
+        info.set_position(x + 8, 12);
+        pill
+    };
+    let copy = pill(t("Copy All"));
     let ed = editor.clone();
     copy.on_click(move |_| {
         ed.select_all();
         ed.copy();
     });
-    let save = style::Pill::new(&bar, 128, 6, 110, 28, t("Save as .eml"), style::Kind::Secondary);
+    let save = pill(t("Save as .eml"));
     let data = full.raw.clone();
     save.on_click(move |_| {
         if let Some(path) = anyui::FileDialog::save_file(anyos_std::i18n::t("message.eml")) {
             let _ = anyos_std::fs::write_bytes(&path, &data);
         }
     });
-    let close = style::Pill::new(&bar, 246, 6, 100, 28, t("Close"), style::Kind::Secondary);
+    let close = pill(t("Close"));
     let w = win.clone();
     close.on_click(move |_| w.destroy());
     win.add(&editor);
