@@ -60,13 +60,14 @@ static int trust_status(const W *path, U expected) {
         return 0;
     Handle handle = data[7];
     U *provider = WTHelperProvDataFromStateData(handle);
+    if (provider != (U *)handle) return 0; // programs read it without asking
     _Alignas(8) U params[4] = {16, 0, 0, 0}, result[6] = {24, 1, 0, 0, 0, 0};
     if (expected ? (handle || provider) : !verified_provider(provider, data, params, result))
         return 0;
     U *chain = provider ? ptr64(ptr64(provider, 128), 56) : NULL;
     data[6] = 2;
     if (handle) {
-        data[7] = handle | ((uintptr_t)1 << 32);
+        data[7] = handle ^ ((uintptr_t)1 << 32);
         if (WTHelperProvDataFromStateData(data[7]) || WinVerifyTrust(0, policy, data) != 0x80070006)
             return 0;
         data[7] = handle;

@@ -8,3 +8,5 @@ void wxe_report_failure(const void *place, uint32_t code);
 void WxeSetLastError(uint32_t code);
 // Reports whether an application hive has a key or value.
 void wxe_report_key(const uint16_t *path, int found);
+// An answer that programs do not show: WHAT, then at most ten values in hex.
+void wxe_report_values(const char *what, uint32_t count, const uint32_t *values);

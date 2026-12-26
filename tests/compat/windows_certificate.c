@@ -10,6 +10,8 @@ typedef uintptr_t H;
 typedef struct { U n; B *p; } Blob;
 typedef struct { U encoding; B *data; U size; const void *info; H store; } Context;
 typedef struct { U size; const char *id; const W *name; U group, value; Blob extra; const W *hash, *key; } Oid;
+typedef struct { const char *id; U critical; Blob value; } Extension;
+typedef struct { U n; const char **ids; } Usage;
 #define API __declspec(dllimport) __stdcall
 API void ExitProcess(U);
 API U GetLastError(void);
@@ -28,6 +30,9 @@ API const Context *CertFindCertificateInStore(H, U, U, U, const void *, const Co
 API int CertStrToNameW(U, const W *, U, void *, B *, U *, const W **);
 API int CryptFormatObject(U, U, U, void *, const char *, const B *, U, void *, U *);
 API U CertNameToStrW(U, const Blob *, U, W *, U);
+API const Extension *CertFindExtension(const char *, U, const Extension *);
+API int CertGetEnhancedKeyUsage(const Context *, U, Usage *, U *);
+API int CertGetIntendedKeyUsage(U, const void *, B *, U);
 API int CertAddCertificateLinkToStore(H, const Context *, U, const Context **);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 
@@ -52,12 +57,64 @@ static U encode(const B *in, U n, B *out) {
     return used;
 }
 
+// Made for this test, its key is gone: digital signature and certificate
+// signing, extended to code signing and 1.3.6.1.4.1.311.84.4.1.
+static B described[] = {
+    48, 130, 1, 128, 48, 130, 1, 38, 160, 3, 2, 1, 2, 2, 20, 33, 199, 64, 155, 218, 116, 9, 109, 110, 144, 103, 160, 98,
+    83, 17, 217, 249, 189, 94, 252, 48, 10, 6, 8, 42, 134, 72, 206, 61, 4, 3, 2, 48, 21, 49, 19, 48, 17, 6, 3, 85,
+    4, 3, 12, 10, 97, 110, 121, 79, 83, 32, 116, 101, 115, 116, 48, 32, 23, 13, 50, 54, 49, 50, 50, 54, 48, 51, 52, 55,
+    51, 50, 90, 24, 15, 50, 48, 53, 49, 48, 56, 49, 55, 48, 51, 52, 55, 51, 50, 90, 48, 21, 49, 19, 48, 17, 6, 3,
+    85, 4, 3, 12, 10, 97, 110, 121, 79, 83, 32, 116, 101, 115, 116, 48, 89, 48, 19, 6, 7, 42, 134, 72, 206, 61, 2, 1,
+    6, 8, 42, 134, 72, 206, 61, 3, 1, 7, 3, 66, 0, 4, 215, 218, 145, 191, 239, 122, 234, 218, 159, 121, 2, 143, 214, 96,
+    0, 142, 253, 213, 210, 134, 168, 127, 76, 189, 75, 163, 104, 252, 45, 77, 136, 182, 177, 66, 225, 45, 104, 227, 191, 252, 118, 82,
+    70, 67, 240, 221, 235, 103, 224, 187, 135, 208, 34, 111, 242, 176, 87, 1, 229, 26, 141, 144, 134, 31, 163, 82, 48, 80, 48, 14,
+    6, 3, 85, 29, 15, 1, 1, 255, 4, 4, 3, 2, 2, 132, 48, 31, 6, 3, 85, 29, 37, 4, 24, 48, 22, 6, 8, 43,
+    6, 1, 5, 5, 7, 3, 3, 6, 10, 43, 6, 1, 4, 1, 130, 55, 84, 4, 1, 48, 29, 6, 3, 85, 29, 14, 4, 22,
+    4, 20, 60, 238, 203, 87, 32, 131, 62, 192, 88, 143, 148, 105, 33, 253, 48, 210, 114, 10, 222, 53, 48, 10, 6, 8, 42, 134,
+    72, 206, 61, 4, 3, 2, 3, 72, 0, 48, 69, 2, 32, 61, 197, 149, 109, 209, 110, 254, 140, 123, 67, 190, 9, 229, 80, 195,
+    55, 231, 172, 75, 0, 55, 153, 130, 81, 197, 184, 173, 140, 110, 90, 106, 209, 2, 33, 0, 212, 43, 29, 96, 12, 128, 159, 132,
+    182, 3, 164, 139, 97, 88, 122, 145, 149, 160, 60, 198, 70, 39, 14, 44, 237, 239, 203, 129, 196, 89, 135, 117,
+};
+static void usages(const Context *plain) {
+    static union { Usage list; B bytes[512]; } out;
+    static const char wanted[] = "1.3.6.1.4.1.311.84.4.1";
+    const Context *c = NULL;
+    Blob blob = {sizeof described, described};
+    CHECK(CryptQueryObject(2, &blob, 2, 2, 0, NULL, NULL, NULL, NULL, NULL, (const void **)&c));
+    U n = 0, full;
+    CHECK(CertGetEnhancedKeyUsage(c, 0, NULL, &n) && n > sizeof(Usage) && n < sizeof out);
+    full = n--;
+    CHECK(!CertGetEnhancedKeyUsage(c, 0, &out.list, &n) && GetLastError() == 234 && n == full);
+    for (U flags = 0; flags <= 2; flags += 2) {
+        CHECK(CertGetEnhancedKeyUsage(c, flags, &out.list, &n) && !GetLastError() && out.list.n == 2);
+        CHECK(same(out.list.ids[0], "1.3.6.1.5.5.7.3.3", 18) && same(out.list.ids[1], wanted, sizeof wanted));
+    }
+    n = sizeof out;
+    CHECK(CertGetEnhancedKeyUsage(c, 4, &out.list, &n) && !out.list.n && GetLastError() == 0x80092004);
+    CHECK(!CertGetEnhancedKeyUsage(c, 0, &out.list, NULL) && GetLastError() == 0x80070057);
+    // Where CERT_INFO keeps its extensions.
+    const B *info = c->info;
+    U at = sizeof(void *) == 4 ? 104 : 192;
+    const Extension *list = *(const Extension *const *)(info + at + sizeof(void *)), *found;
+    CHECK((found = CertFindExtension("2.5.29.15", *(const U *)(info + at), list)) && found->critical);
+    CHECK(!CertFindExtension("2.5.29.1", *(const U *)(info + at), list));
+    B bits[4] = {9, 9, 9, 9};
+    CHECK(CertGetIntendedKeyUsage(1, info, bits, 3) && bits[0] == 0x84 && !bits[1] && !bits[2] && bits[3] == 9);
+    CHECK(CertFreeCertificateContext(c));
+    // A root names no such use: good for all of them.
+    n = sizeof out;
+    if (!CertFindExtension("2.5.29.37", *(const U *)((const B *)plain->info + at),
+                           *(const Extension *const *)((const B *)plain->info + at + sizeof(void *))))
+        CHECK(CertGetEnhancedKeyUsage(plain, 0, &out.list, &n) && !out.list.n && GetLastError() == 0x80092004);
+}
+
 void mainCRTStartup(void) {
     static B pem[16384], buffer[4096];
     static W text[256];
     H root = CertOpenStore(10, 0, 0, 0x10000, L"ROOT"), store = 1, message = 1;
     const Context *first = CertEnumCertificatesInStore(root, NULL), *copy = NULL, *member;
     CHECK(first && first->size < 8192);
+    usages(first);
     // Binary, PEM, the wrong kind and damaged data.
     Blob blob = {first->size, first->data};
     U encoding = 0, content = 0, format = 0, n;

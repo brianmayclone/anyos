@@ -42,6 +42,14 @@ void wxe_report_failure(const void *place, uint32_t code) {
     *end++ = '\n', *end = 0;
     OutputDebugStringA(line);
 }
+void wxe_report_values(const char *what, uint32_t count, const uint32_t *values) {
+    if (!wxe_error_report()) return;
+    char line[160] = "wxe error: ", *end = line + 11;
+    while (*what && end < line + 50) *end++ = *what++;
+    for (uint32_t i = 0; i < count && end < line + 145; ++i) *end++ = ' ', end = hex(end, values[i]);
+    *end++ = '\n', *end = 0;
+    OutputDebugStringA(line);
+}
 void wxe_report_key(const uint16_t *path, int found) {
     enum { SLOTS = 8192, LONGEST = 400 };
     static uint32_t seen[SLOTS];

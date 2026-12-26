@@ -475,6 +475,7 @@ fn build_graphics() {
         "nt_string",
         "nt_avl",
         "crypt",
+        "cert_usage",
         "authenticode",
         "wintrust",
         "schannel",
@@ -698,8 +699,8 @@ fn build_graphics() {
         "dispatch_rpc",
         "system_proxy",
         "service_provider_rpc",
-        "platform64",
         "persist_rpc",
+        "platform64",
         "urlmon64",
         "processor64",
         "console",
@@ -731,8 +732,8 @@ fn build_graphics() {
         "typelib_library",
         "typelib_register",
         "typelib_invoke",
-        "typelib_record",
         "typelib_proxy",
+        "typelib_record",
         "shlwapi64",
         "automation",
         "secur32",
@@ -748,7 +749,7 @@ fn build_graphics() {
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "event_log" | "sddl_text" | "nls" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
             | "glyph_text" | "resource" | "actctx" | "program_manifest" | "icons" | "icon_bits" | "png" | "gdiplus" | "gdiplus_window" | "gdiplus_font" | "gdiplus_format" | "gdiplus_text" | "crypt_text" | "pipes" | "children" | "http" | "stream" | "adapter" | "tcp_table" | "netlist" | "url_zones" | "pipe_identity" | "shell_link" | "link_properties" | "propvariant" | "property_convert" | "file_info" | "shell_ansi64" | "tabbed_text64" | "recent_documents" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "msix_archive" | "msix_deploy" | "package_menu" | "xml_query" | "trust_store" | "format" | "autocomplete"
             | "private_profile" | "scroll_state" | "tree_view" | "pointer" | "input_method" | "message_beep64" | "caret64" | "departing" | "device_callback" | "text_services" | "decimal64"
-            | "embedded_opentype" | "font_embedding" | "crypt" | "authenticode" | "wintrust" | "schannel" | "server_check" | "rstrtmgr" | "msdelta" | "bcrypt"
+            | "embedded_opentype" | "font_embedding" | "crypt" | "cert_usage" | "authenticode" | "wintrust" | "schannel" | "server_check" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl" | "access_check" | "property_keys" | "property_description"
             | "window_station"
             | "paths_ansi" | "wave_out" | "xml_parser" | "xml_edit" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "debugging64" | "dnsquery" | "ndr_register" | "user_marshal" | "platform64" | "urlmon64" | "processor64" | "console" | "console_window" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "data_protection" | "protected_memory" | "account_admin" | "xml_dom" | "automation" | "automation64" | "automation_strings64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "legacy_files64" | "open_file" | "attributes_ansi" | "nt_information" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" | "msvcrt64" | "fibers" | "input64" | "core_audio" | "wer" | "scrollbar" | "sax" | "sax_attributes" | "sax_reader" | "sax_writer" | "crt_checked64" | "system_calls64" | "file_security" | "shell_calls64" | "ole_clipboard64" | "gdi_more64" | "gdi_drawing64" | "gradient_fill64" | "input_context64" | "uia_events64" | "dde64" | "theme_calls64" | "image_list64" | "ole_values64" | "dispatch_rpc" | "system_proxy" | "service_provider_rpc" | "persist_rpc" | "crt_printf" | "typelib_format" | "typelib_info" | "typelib_library" | "typelib_register" | "typelib_invoke" | "typelib_proxy" | "typelib_record" | "resource_write" | "placeholder" | "safer" | "file_rights" | "privileges" | "object_list" | "console_input" | "error_report" => {
@@ -771,7 +772,7 @@ fn build_graphics() {
                 // A failed reference cast unwinds through both the C++
                 // throw site and the C implementation of __RTDynamicCast.
                 "rtti_throw" => &["-fexceptions", "-fno-rtti", "-fno-sized-deallocation"][..],
-                "wintrust" | "schannel" | "authenticode" | "bcrypt" | "crypt" | "package_identity" | "msix_archive" | "msix_deploy" | "credentials" | "data_protection" | "protected_memory" | "winrt_iid" => &[
+                "wintrust" | "schannel" | "authenticode" | "bcrypt" | "crypt" | "cert_usage" | "package_identity" | "msix_archive" | "msix_deploy" | "credentials" | "data_protection" | "protected_memory" | "winrt_iid" => &[
                     "-I../../third_party/bearssl/inc", "-idirafter", "../libc64/include",
                 ],
                 _ => &[],

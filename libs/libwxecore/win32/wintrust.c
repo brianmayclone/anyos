@@ -2,6 +2,7 @@
 // WinVerifyTrust for file-based Authenticode. No UI, catalog lookup or
 // provider callbacks. A result other than zero is always a failed check.
 #include "wintrust.h"
+#include "error_report.h"
 #include <bearssl.h>
 
 extern int __stdcall SystemTimeToFileTime(const u16 *, int64_t *);
@@ -142,15 +143,16 @@ typedef struct {
 } View;
 
 enum { MAX_STATES = 16 };
+// The caller's state handle is the address of the provider data, as in Windows:
+// some programs read it without WTHelperProvDataFromStateData. It is only ever
+// compared here, never followed.
 typedef struct {
-    uintptr_t handle;
     u32 size;
     View *view;
     u8 digest[32];
     int application_root;
 } State;
 static State states[MAX_STATES];
-static u32 generation;
 static unsigned char busy;
 
 static void lock(void) {
@@ -158,6 +160,12 @@ static void lock(void) {
         __asm__ volatile("pause");
 }
 static void unlock(void) { __atomic_clear(&busy, __ATOMIC_RELEASE); }
+
+static State *state_of(uintptr_t handle) {
+    for (u32 i = 0; handle && i < MAX_STATES; i++)
+        if (states[i].view && handle == (uintptr_t)&states[i].view->provider) return &states[i];
+    return NULL;
+}
 
 static void view_hash(const State *state, u8 digest[32]) {
     br_sha256_context ctx;
@@ -238,10 +246,9 @@ static u32 publish(State state, Trust *data, uintptr_t window, AuthTime now) {
     for (u32 i = 0; i < MAX_STATES; i++) {
         if (states[i].view)
             continue;
-        state.handle = 0x40000000u | ((++generation & 0x00ffffffu) << 4) | i;
         states[i] = state;
         unlock();
-        data->state = state.handle;
+        data->state = (uintptr_t)&view->provider;
         return 0;
     }
     unlock();
@@ -253,8 +260,8 @@ static u32 release(Trust *data) {
     if (!data->state)
         return 0;
     lock();
-    State *slot = &states[data->state & (MAX_STATES - 1)];
-    if (!slot->view || slot->handle != data->state) {
+    State *slot = state_of(data->state);
+    if (!slot) {
         unlock();
         return 0x80070006;
     }
@@ -270,9 +277,12 @@ typedef const Provider *ProviderHandle;
 typedef const ProviderSigner *SignerHandle;
 ProviderHandle WIN(WTHelperProvDataFromStateData, 4) WTHelperProvDataFromStateData(uintptr_t handle) {
     lock();
-    const State *slot = &states[handle & (MAX_STATES - 1)];
-    const Provider *result = slot->view && slot->handle == handle ? &slot->view->provider : NULL;
+    const State *slot = state_of(handle);
+    const Provider *result = slot ? &slot->view->provider : NULL;
     unlock();
+#ifdef _WIN64
+    wxe_report_values("WTHelperProvDataFromStateData", 2, (const u32[]){(u32)handle, result != NULL});
+#endif
     return result;
 }
 
@@ -290,6 +300,9 @@ SignerHandle WIN(WTHelperGetProvSignerFromChain, 16)
         }
     }
     unlock();
+#ifdef _WIN64
+    wxe_report_values("WTHelperGetProvSignerFromChain", 4, (const u32[]){index, counter, counter_index, result != NULL});
+#endif
     return result;
 }
 
@@ -302,6 +315,9 @@ CertHandle WIN(WTHelperGetProvCertFromChain, 8) WTHelperGetProvCertFromChain(con
         if (v && signer == &v->signer && index < sizeof v->certs / sizeof *v->certs) result = &v->certs[index];
     }
     unlock();
+#ifdef _WIN64
+    wxe_report_values("WTHelperGetProvCertFromChain", 2, (const u32[]){index, result != NULL});
+#endif
     return result;
 }
 int wxe_trust_owns(const WxeCertContext *context) {
@@ -468,7 +484,7 @@ u32 wxe_trust_package(Bytes signature, AuthPackage *digests, u16 *publisher, u32
 // the SHA-1 profile and that of other vendors have no such lists and refuse
 // callers that want them.
 enum { TRUST_FLAGS = 0x1000 | 0x2000 | 0x100 | 0x80 | 0x40 | 0x20 | 0x10 };
-u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action, Trust *data) {
+static u32 verify_trust(uintptr_t window, const void *action, Trust *data) {
     if (!action || memcmp(action, generic_v2, sizeof generic_v2))
         return 0x800b0002; // TRUST_E_ACTION_UNKNOWN
     if (!data || (data->size != offsetof(Trust, settings) && data->size != sizeof *data))
@@ -512,6 +528,17 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
         SetFilePointerEx(handle, position, NULL, 0);
     else
         CloseHandle(handle);
+    return status;
+}
+
+u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action, Trust *data) {
+    u32 status = verify_trust(window, action, data);
+#ifdef _WIN64
+    // Programs show a refusal as something else, or not at all.
+    if (data)
+        wxe_report_values("WinVerifyTrust", 10, (const u32[]){status, data->size, data->ui, data->revocation, data->choice,
+            data->action, data->flags, data->context, data->size == sizeof *data && data->settings, (u32)data->state});
+#endif
     return status;
 }
 
