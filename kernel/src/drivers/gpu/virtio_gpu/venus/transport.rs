@@ -229,11 +229,10 @@ impl VirtioGpu {
         if !mapped {
             return Some((0, id));
         }
-        // PE32 code can only address the region below 4 GiB.
+        // Programs of 32 bits can only address the region below 4 GiB.
+        use crate::task::abi::AbiPersonality::{LinuxI386, WindowsI386};
         let pd = PhysAddr::new(owner);
-        let addr = if crate::task::scheduler::current_thread_abi()
-            == crate::task::abi::AbiPersonality::WindowsI386
-        {
+        let addr = if matches!(crate::task::scheduler::current_thread_abi(), WindowsI386 | LinuxI386) {
             crate::memory::vma::alloc_region(pd, u32::try_from(size).ok()?)? as u64
         } else {
             crate::memory::vma::alloc_region64(pd, size)?

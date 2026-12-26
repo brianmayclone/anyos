@@ -174,7 +174,7 @@ An instance belongs to one address space. A child after `fork` opens its own.
 
 | Way in | State |
 | --- | --- |
-| Linux, 64-bit: `syscall(0x4159564e, a, b, c, instance, op, 0)` | Uses the shared operations |
+| Linux, 64 and 32 bits: `syscall(0x4159564e, a, b, c, instance, op, 0)` | Uses the shared operations. Programs of 32 bits get memory below 4 GiB. There is no Vulkan library for them yet |
 | Windows: `WxeVenus…` in user32 | Same operations and sharing between processes, own code so far |
 | Android: the way of Linux, not for isolated processes | Uses the shared operations, tested with a virtual card only |
 | Native, 64-bit: `libsyscall::gpu_vulkan`, constants in `libgpu_abi::vulkan` | Uses the shared operations, there is no Vulkan library for native programs yet |

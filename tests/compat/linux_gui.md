@@ -429,6 +429,11 @@ and waits for each answer with `read`, `poll`, `select` and `epoll`. It ends
 with `WAKE_OK` and prints the time for one question. On the same computer
 this must stay well below one millisecond.
 
+[linux_vulkan_call.c](linux_vulkan_call.c) checks the kernel calls below the
+Vulkan library: memory of several sizes, two instances, rejected values and a
+child process. Build it with `cc -O2 -static`, for 32 bits with `-m32` too, and
+start it with `lxe gui`. It ends with `VKCALL_OK`.
+
 Use `--qemu build/diagnose/kvm` if that local KVM wrapper is available, or
 supply `--ovmf`, `--build` and `--kernel` as needed for a fresh image.
 The image includes two 448 × 256 test pictures and statically linked Linux
