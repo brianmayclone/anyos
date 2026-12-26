@@ -6633,7 +6633,7 @@
   "Import trusted authority...": "Importa autorità attendibile…",
   "Private keys are kept in the keyring service, never in the mail folder. Imported identities and keys are used for Security in the composer.": "Le chiavi private restano nel portachiavi, mai nella cartella della posta. Identità e chiavi importate servono per la sicurezza durante la scrittura.",
   "Filters download missing message bodies": "I filtri scaricano i contenuti mancanti",
-  "Applies to filters that look into the message text (headers-only accounts, removed bodies).": "Vale per i filtri che leggono il testo dei messaggi (account con sole intestazioni, contenuti rimossi).",
+  "Applies to filters that look into the message text (headers-only accounts, removed bodies).": "Per i filtri che leggono il testo (account con sole intestazioni, contenuti rimossi).",
   "Sync everything in the background": "Sincronizza tutto in background",
   "All folders: message headers first, then the contents, newest first.": "Tutte le cartelle: prima le intestazioni, poi i contenuti, dal più recente.",
   "Accounts changed. Reopen account settings.": "Account modificati. Riapri le impostazioni account.",

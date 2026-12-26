@@ -3940,7 +3940,7 @@
   "The account no longer exists.": "S Konto git's nümme.",
   "The message has no Message-ID.": "D Nachricht het kei Message-ID.",
   "The Message-ID cannot be searched.": "D Message-ID cha nöd gsuecht werde.",
-  "A local account only stores mail on this computer. It never connects to a server.": "Es lokals Konto speicheret Mails nur uf dem Computer. Es verbindet sich nie mit emene Server.",
+  "A local account only stores mail on this computer. It never connects to a server.": "Es lokals Konto speicheret Mails nur uf dem Computer, ohni Verbindig zu emene Server.",
   "Create a local account first.": "Zersch es lokals Konto aalegge.",
   "Enter a valid name.": "Gültige Name ihgäh.",
   "Folder created.": "Ordner aaglegt.",
@@ -6178,5 +6178,9 @@
   "Keep Block Headings in View": "Blockaafäng obe zeige",
   "Expected": "Erwartet",
   "Actual": "Tatsächlech",
-  "Compare Values": "Wärt vergliche"
+  "Compare Values": "Wärt vergliche",
+  "5 seconds": "5 Sekunde",
+  "10 seconds": "10 Sekunde",
+  "20 seconds": "20 Sekunde",
+  "30 seconds": "30 Sekunde"
 }

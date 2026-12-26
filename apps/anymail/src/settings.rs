@@ -199,7 +199,7 @@ pub(crate) fn open(start: Page) {
     let b_clearlog = Pill::new(&p_log, 222, 230, 130, 32, t("Clear log"), Kind::Secondary);
 
     // ── Sending and absence ───────────────────────────────────────────
-    let (s_del, p_del) = page_view(&win, 368);
+    let (s_del, p_del) = page_view(&win, 392);
     style::title(&p_del, t("Sending and absence"), 24, 20, 500);
     style::card(&p_del, 24, 60, 572, 120);
     let undo_label = anyui::Label::new(&format!("{}:", t("Undo send")));
@@ -210,7 +210,7 @@ pub(crate) fn open(start: Page) {
     let undo_combo = anyui::ComboBox::new();
     undo_combo.set_position(230, 80);
     undo_combo.set_size(220, 26);
-    undo_combo.set_items("Off|5 seconds|10 seconds|20 seconds|30 seconds");
+    undo_combo.set_items(&anyos_std::i18n::t_items("Off|5 seconds|10 seconds|20 seconds|30 seconds"));
     let cur = crate::extras::get().undo_secs;
     undo_combo.set_selected_index(Some(
         crate::extras::UNDO_CHOICES.iter().position(|v| *v == cur).unwrap_or(2) as u32,
@@ -218,11 +218,11 @@ pub(crate) fn open(start: Page) {
     p_del.add(&undo_combo);
     style::note(&p_del, t("A sent message is held back for this time, so you can still take it back."), 44, 118, 540);
     style::note(&p_del, t("In the compose window, \"Send later\" sends at a time you choose."), 44, 142, 540);
-    style::card(&p_del, 24, 200, 572, 152);
+    style::card(&p_del, 24, 200, 572, 176);
     let b_pending = Pill::new(&p_del, 44, 220, 280, 32, t("Outbox and snoozed messages..."), Kind::Secondary);
     let b_vac = Pill::new(&p_del, 44, 260, 280, 32, t("Out of office..."), Kind::Secondary);
     let b_keys = Pill::new(&p_del, 44, 300, 280, 32, t("Keys and certificates..."), Kind::Secondary);
-    style::note(&p_del, t("Snooze: right-click a message and choose \"Snooze...\"."), 340, 228, 250);
+    style::note(&p_del, t("Snooze: right-click a message and choose \"Snooze...\"."), 44, 342, 540);
 
     let pages = [s_acc, s_fil, s_loc, s_gen, s_log, s_del];
     let show = move |page: usize| {
