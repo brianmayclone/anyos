@@ -58,11 +58,11 @@ Nach jedem Ende geht das Spiel weiter.
 
 ```
 Hauptgeschichte 100 h gerechnet + 58 h geschätzt = 158 h
-Nebenaufgaben   6 h gerechnet + 14 h geschätzt = 20 h
-Zusammen        106 h gerechnet + 72 h geschätzt = 178 h
-Noch geplant    12 h gerechnet + 13 h geschätzt = 25 h, nicht mitgezählt
+Nebenaufgaben   6 h gerechnet + 15 h geschätzt = 21 h
+Zusammen        106 h gerechnet + 73 h geschätzt = 179 h
+Noch geplant    11 h gerechnet + 10 h geschätzt = 21 h, nicht mitgezählt
 Davon Bahnfahrt 644 km = 18 h
-Vorsichtig, Schätzungen halbiert: 142 h, nur Hauptgeschichte 129 h
+Vorsichtig, Schätzungen halbiert: 143 h, nur Hauptgeschichte 129 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -218,7 +218,7 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Was die Antwort verlangt | Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See | 0.6 h | 0.6 h |
 | Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt | 5.2 h | 1.5 h |
 
-### Nebenaufgaben im Spiel (20 h)
+### Nebenaufgaben im Spiel (21 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
@@ -238,15 +238,15 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Den Sternen näher | Sternwarte auf einem Gipfel, Lampen mit Strom | 0.7 h | 1.0 h |
 | Die Halle der Maschinen | Sechs Maschinenarten laufen unter einem Dach | 0.3 h | 1.2 h |
 | Eimer für Eikdal und der Waldbrand | Acht Eimer bauen, bei Trockenheit 40 Flammen am Wasser löschen | 0.3 h | 0.9 h |
+| Klopfen im Berg | Drei Einbrüche einer Mine freigraben und abstützen, drei Leute hinauslassen | 0.3 h | 0.7 h |
 
-### Geplante Nebenaufgaben (25 h)
+### Geplante Nebenaufgaben (21 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
 | Die Wölfe des Nordens | Spuren lesen, Herden schützen, jagen oder umsiedeln | 1.3 h | 3.0 h |
 | Der letzte Lokführer | Zweite Lok bergen, reparieren, Rennen gegen die Zeit | 1.4 h | 2.0 h |
 | Ein Helfer mit Ehrgeiz | Einem Helfer ein Haus, dann eine Straße beibringen | 2.0 h | 2.0 h |
-| Die verlorene Mine | Eingestürzten Stollen sichern, Eingeschlossene finden | 1.3 h | 2.5 h |
 | Der Wegweiser | Eigene Nebenbahn zu einem Weiler deiner Wahl, 3 km | 4.3 h | 1.5 h |
 | Kaspers Schulden | Schmuggel oder Anzeige, zwei Enden | 1.9 h | 2.0 h |
 

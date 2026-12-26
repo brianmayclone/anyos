@@ -80,6 +80,8 @@ pub enum Need {
     Above(u16),
     /// Animals somebody keeps, close by.
     Herd(u16),
+    /// People who came out of the buried mine.
+    Rescue(u16),
     /// Flames put out with buckets.
     Quench(u16),
     /// So many kinds of machines run close by at the same time.
@@ -131,6 +133,7 @@ impl Need {
             Self::Pages(n) => Some((f.pages, n)),
             Self::Temples(n) => Some((f.temples, n)),
             Self::Sail(n) => Some((f.sailed, n)),
+            Self::Rescue(n) => Some((f.rescued, n)),
             Self::Quench(n) => Some((f.quenched, n)),
             _ => None,
         }

@@ -646,7 +646,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.backpack && s.lab.is_none(),
             &s.vitals,
             s.renderer.under,
-            s.mouse_captured || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
+            s.mouse_captured || s.diary.is_some() || s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
             s.rescue_notice > 0 && s.campaign.as_ref().is_none_or(|c| c.tale.is_none()),
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,

@@ -288,7 +288,7 @@ impl Life {
                 return false;
             }
             let near = people.iter().any(|p| length(sub(p.pos, c.pos)) < FAR);
-            let stays = |burnt: bool| c.pos[1] > -8.0 && !burnt && (near || c.farm.kept || c.species == Species::Helper);
+            let stays = |burnt: bool| c.pos[1] > -8.0 && !burnt && (near || c.farm.kept || c.species == Species::Helper || errand::stays(c));
             // Day turns the night walkers back to dust.
             let burnt = c.species == Species::Husk && !dark && c.mind.age > 8.0;
             if burnt {

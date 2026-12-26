@@ -81,6 +81,7 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Burns(_) => (String::from(t("Kilowatts from the ring")), count),
         Need::Pages(_) => (String::from(t("Pages found")), count),
         Need::Temples(_) => (String::from(t("Temples reached")), count),
+        Need::Rescue(_) => (String::from(t("People saved")), count),
         Need::Quench(_) => (String::from(t("Flames put out")), count),
         Need::Sail(_) => (String::from(t("Metres on the water")), count),
         Need::Under(n) => (tf("Dive {} metres deep", &[n]), mark(has)),

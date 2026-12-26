@@ -553,3 +553,44 @@ fn the_errands_of_the_story_can_be_done_everywhere() {
 }
 const SUMMIT: i32 = 142;
 const DEPTH: i32 = 8;
+
+/// Blocks from the village to its mine, and whether it is shut and opens.
+fn digs(seed: u32) -> (i32, bool, bool) {
+    let mut w = World::with_land(seed, land::STORY);
+    let Some(m) = land::mine::mine(&w.lines) else { return (-1, false, false) };
+    let ([x, _, z], [vx, _, vz]) = (m.mouth(), w.lines.village(land::mine::STOP).unwrap());
+    w.ensure_chunks_around(x, z, 6);
+    w.lay(&m.cells());
+    // Free cells joined to the mouth.
+    let reach = |w: &World| {
+        let mut seen = std::collections::BTreeSet::from([m.waits()[0]]);
+        let mut open = vec![m.waits()[0]];
+        while let Some(c) = open.pop() {
+            if c == m.mouth() || seen.len() > 60_000 {
+                return true;
+            }
+            for s in physics::SIDES {
+                let n = [c[0] + s[0], c[1] + s[1], c[2] + s[2]];
+                if !w.is_solid(n[0], n[1], n[2]) && seen.insert(n) {
+                    open.push(n);
+                }
+            }
+        }
+        false
+    };
+    let shut = !reach(&w);
+    assert!(m.cells().iter().filter(|(c, _)| w.get_block(c[0], c[1], c[2]) == block::TORCH).count() == 7);
+    for (c, id) in m.cells() {
+        if id == block::GRAVEL && c[1] < m.mouth()[1] - 1 {
+            w.set_block(c[0], c[1], c[2], block::AIR);
+        }
+    }
+    ((x - vx).abs().max((z - vz).abs()), shut, reach(&w))
+}
+
+#[test]
+fn every_land_has_a_buried_mine() {
+    let all: Vec<_> = [1, 2, 3, 42, 164, 9001, 77_777, 0xDEAD_BEEF].map(|n| std::thread::spawn(move || (n, digs(n)))).into_iter().map(|t| t.join().unwrap()).collect();
+    println!("{all:?}");
+    assert!(all.iter().all(|(_, d)| d.0 > 0 && d.1 && d.2), "{all:?}");
+}

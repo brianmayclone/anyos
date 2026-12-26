@@ -64,6 +64,8 @@ pub mod storm;
 pub mod chapel;
 #[path = "demo/chemistry.rs"]
 pub mod chemistry;
+#[path = "demo/mine.rs"]
+pub mod mine;
 #[path = "demo/wildfire.rs"]
 pub mod wildfire;
 #[path = "demo/errands.rs"]
@@ -109,6 +111,7 @@ enum Scene {
     Sun(u8),
     Errands,
     Wildfire,
+    Mine,
     /// With the train along a line.
     Journey,
     Collapse,
@@ -477,6 +480,9 @@ impl Demo {
             }
             Scene::Fog => {
                 return self.each(second, |second, new| fog::work(s, second, new));
+            }
+            Scene::Mine => {
+                return self.each(second, |second, new| mine::work(s, second, new));
             }
             Scene::Wildfire => {
                 return self.each(second, |second, new| wildfire::work(s, second, new));
