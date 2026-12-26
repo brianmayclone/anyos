@@ -11,6 +11,8 @@ pub(super) struct MouseAt {
     pub y: i32,
     pub scroll: i32,
     pub pressed: bool,
+    /// Number of presses in a row at this place, 0 for a movement.
+    pub clicks: u32,
 }
 
 impl MouseAt {
@@ -31,6 +33,7 @@ impl MouseAt {
             shift_key: false,
             alt_key: false,
             meta_key: false,
+            detail: self.clicks,
             related,
         }
     }
@@ -99,7 +102,7 @@ impl WebView {
         // A script may still own the document that hears the events.
         if *waited >= GONE_AFTER_MS && self.dom_val.is_some() {
             self.set_active_node(None);
-            self.move_mouse(None, MouseAt { x: -1, y: -1, scroll: self.scroll_state_y(), pressed: false });
+            self.move_mouse(None, MouseAt { x: -1, y: -1, scroll: self.scroll_state_y(), pressed: false, clicks: 0 });
         }
         true
     }
@@ -173,7 +176,7 @@ mod tests {
     fn the_mouse_leaves_the_page_after_a_moment_outside() {
         let mut view = WebView::new_headless(300, 200);
         view.set_html_no_js("<p>x</p>");
-        let at = MouseAt { x: 1, y: 1, scroll: 0, pressed: false };
+        let at = MouseAt { x: 1, y: 1, scroll: 0, pressed: false, clicks: 0 };
         view.move_mouse(Some(1), at);
         view.mouse_left();
         assert!(view.tick_visual_only(20) && view.selector_state.hovered_node == Some(1));
@@ -198,7 +201,7 @@ mod tests {
             (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id))
         };
         let (b, c) = (node(&view, "b"), node(&view, "c"));
-        let at = MouseAt { x: 1, y: 1, scroll: 0, pressed: false };
+        let at = MouseAt { x: 1, y: 1, scroll: 0, pressed: false, clicks: 0 };
         let log = |view: &mut WebView| {
             view.eval_js_for_devtools("console.log('L'+log.splice(0).join(','))");
             view.js_console().iter().rev().find_map(|line| line.split_once('L').map(|(_, rest)| String::from(rest))).unwrap()

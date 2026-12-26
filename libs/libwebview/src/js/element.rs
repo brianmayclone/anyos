@@ -3336,7 +3336,7 @@ pub(super) fn dispatch_synthetic_event(
                 client_x: 0.0, client_y: 0.0, page_x: 0.0, page_y: 0.0,
                 screen_x: 0.0, screen_y: 0.0, offset_x: 0.0, offset_y: 0.0, related: None,
                 button: 0, buttons: 0, ctrl_key: false, shift_key: false,
-                alt_key: false, meta_key: false,
+                alt_key: false, meta_key: false, detail: 0,
             }
         };
         let event = super::build_event_object(

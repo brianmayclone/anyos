@@ -66,3 +66,50 @@ fn button_activation_survives_a_hidden_press_decoration() {
     assert_eq!(at(&v, 50), "second");
     assert!(!v.handle_mouse_button_at_viewport(10, 50, 0, false));
 }
+
+fn press(page: &mut WebView, x: i32, y: i32, times: u32) {
+    for _ in 0..times {
+        page.mouse_button_click_target(x, y, 0, true);
+        page.mouse_button_click_target(x, y, 0, false);
+    }
+}
+
+#[test]
+fn several_presses_select_a_word_or_a_line() {
+    // Each letter of the font for tests is 10 pixels wide.
+    let html = "<body style='margin:0;font:20px/30px serif'><p style=margin:0>one two, three</p><p style=margin:0>next";
+    for (x, times, expected) in [(15, 1, None), (55, 2, Some("two")), (66, 2, Some("two")), (105, 2, Some("three")), (55, 3, Some("one two, three"))] {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(html);
+        press(&mut page, x, 15, times);
+        assert_eq!(page.selected_text().as_deref(), expected, "{x} {times}");
+    }
+}
+
+#[test]
+fn a_page_hears_of_every_press_in_a_row() {
+    // The second and third press select text, and still are clicks.
+    let mut page = WebView::new(400, 300);
+    page.set_html("<body style='margin:0;font:20px/30px serif'><p id=a style=margin:0>one two</p>\
+        <p style='margin:0;user-select:none'><span id=b>three four</span></p><button id=c>Next one</button><script>\
+        for(const name of ['mousedown','click','dblclick'])\
+        addEventListener(name,e=>console.log(name,e.target.id,e.detail,e.bubbles))</script>");
+    page.js_runtime().console.clear();
+    for (y, selected) in [(15, Some("one two")), (45, None), (75, None)] {
+        page.clear_selection();
+        for _ in 0..3 {
+            page.mouse_button_click_target(15, y, 0, true);
+            if let Some(id) = page.mouse_button_click_target(15, y, 0, false) {
+                page.dispatch_click(Some(id), 15, y, 0);
+            }
+        }
+        assert_eq!(page.selected_text().as_deref(), selected);
+    }
+    let expected: Vec<String> = ["a", "b", "c"].iter().flat_map(|id| {
+        ["mousedown 1", "click 1", "mousedown 2", "click 2", "dblclick 2", "mousedown 3", "click 3"].map(|event| {
+            let (name, count) = event.split_once(' ').unwrap();
+            format!("{name} {id} {count} true")
+        })
+    }).collect();
+    assert_eq!(page.js_runtime().console, expected);
+}

@@ -828,6 +828,11 @@ pub struct WebView {
     frame_svg: Option<js::frame_svg::FrameSvg>,
 }
 
+/// Whether two presses are at the same place.
+fn near(a: (i32, i32), b: (i32, i32)) -> bool {
+    (a.0 - b.0).abs() <= 5 && (a.1 - b.1).abs() <= 5
+}
+
 impl WebView {
     /// Create a new WebView with the given initial dimensions.
     pub fn new(w: u32, h: u32) -> Self {
@@ -3637,23 +3642,37 @@ impl WebView {
         }
     }
 
-    fn selection_press(&mut self, x: i32, doc_y: i32) {
+    /// Whether the user can select the text of an element
+    /// (https://www.w3.org/TR/css-ui-4/#content-selection).
+    fn is_selectable(&self, mut id: usize) -> bool {
+        let Some(dom) = self.dom_val.as_ref() else { return true };
+        loop {
+            match self.resolved_styles_cache.get(id).map(|style| style.user_select) {
+                Some(style::UserSelectVal::None) => return false,
+                Some(style::UserSelectVal::Text | style::UserSelectVal::All) => return true,
+                _ if dom.tag(id) == Some(dom::Tag::Button) => return false,
+                _ => {}
+            }
+            let Some(parent) = dom.nodes.get(id).and_then(|node| node.parent) else { return true };
+            id = parent;
+        }
+    }
+
+    fn selection_press(&mut self, x: i32, doc_y: i32, selectable: bool) {
         let now = anyos_std::sys::uptime_ms();
         let (t, lx, ly, n) = self.last_press;
-        let count = if n > 0 && now.wrapping_sub(t) < 500 && (x - lx).abs() <= 5 && (doc_y - ly).abs() <= 5 {
-            if n >= 3 { 1 } else { n + 1 }
-        } else {
-            1
-        };
+        let again = n > 0 && now.wrapping_sub(t) < 500 && near((lx, ly), (x, doc_y));
+        let count = if again { n.saturating_add(1) } else { 1 };
         self.last_press = (now, x, doc_y, count);
-        // Third element: true once the gesture already produced a selection.
+        if !selectable {
+            self.selection_drag = None;
+            return;
+        }
+        // Third element: true once the pointer was dragged. Selecting a word
+        // by pressing twice still is a click for the page.
         self.selection_drag = Some((x, doc_y, false));
         let changed = if count >= 2 {
-            let ok = self.renderer.select_unit_at(x, doc_y, count);
-            if ok {
-                self.selection_drag = Some((x, doc_y, true));
-            }
-            ok
+            self.renderer.select_unit_at(x, doc_y, count)
         } else {
             self.renderer.set_selection(None)
         };
@@ -3769,6 +3788,22 @@ impl WebView {
     }
 
     pub fn dispatch_click(&mut self, hit: Option<usize>, x: i32, y: i32, scroll: i32) -> bool {
+        // Presses of the same place shortly after each other count up. A
+        // native control has no presses of its own here.
+        let (_, px, py, count) = self.last_press;
+        let clicks = if near((px, py), (x, y.saturating_add(scroll))) { count.max(1) } else { 1 };
+        let at = hover::MouseAt { x, y, scroll, pressed: false, clicks };
+        let allowed = self.click_once(hit, at);
+        if clicks % 2 == 0 {
+            if let Some(id) = self.mouse_target(hit) {
+                self.dispatch_mouse_event_if_listened(id, "dblclick", &at.mouse(None));
+            }
+        }
+        allowed
+    }
+
+    fn click_once(&mut self, hit: Option<usize>, at: hover::MouseAt) -> bool {
+        let hover::MouseAt { x, y, scroll, .. } = at;
         let Some(id) = self.mouse_target(hit) else { return true };
         if self.dispatch_frame_click(id, x, y.saturating_add(scroll)) {
             return false;
@@ -3777,7 +3812,7 @@ impl WebView {
         if modal.is_some() && !self.interactive_target(id) {
             return false;
         }
-        let data = hover::MouseAt { x, y, scroll, pressed: false }.mouse(None);
+        let data = at.mouse(None);
         let choice = self.choice_for(id);
         if choice == Some(id) {
             self.activate_choice(id, &data);
@@ -3899,7 +3934,7 @@ impl WebView {
     ) -> Option<usize> {
         let target = self.mouse_target(self.hit_test_node_viewport(x, y, scroll));
         let clicked = if down {
-            self.selection_press(x, scroll + y);
+            self.selection_press(x, scroll + y, target.map_or(true, |id| self.is_selectable(id)));
             None
         } else if self.selection_release() {
             None
@@ -3944,7 +3979,8 @@ impl WebView {
         }
         self.js_runtime.mouse_pointer.set(mouse);
         let target = mouse.capture.or_else(|| self.mouse_target(hit));
-        let at = hover::MouseAt { x, y, scroll, pressed: mouse.pressed };
+        let clicks = if button_change.is_some() { self.last_press.3 } else { 0 };
+        let at = hover::MouseAt { x, y, scroll, pressed: mouse.pressed, clicks };
         let Some(down) = button_change else { return self.move_mouse(target, at) };
         let (pointer_name, mouse_name) = if down { ("pointerdown", "mousedown") } else { ("pointerup", "mouseup") };
         let mut changed = false;
@@ -3992,7 +4028,7 @@ impl WebView {
         if !down && allowed && matches!(&data, js::EventData::Keyboard { key_code: 32, .. })
             && self.dom_val.as_ref().is_some_and(|dom| Self::is_choice(dom, target))
         {
-            self.activate_choice(target, &hover::MouseAt { x: 0, y: 0, scroll: 0, pressed: false }.mouse(None));
+            self.activate_choice(target, &hover::MouseAt { x: 0, y: 0, scroll: 0, pressed: false, clicks: 0 }.mouse(None));
         }
         if down && allowed && printable != 0 {
             if let js::EventData::Keyboard { char_code, which, key_code, .. } = &mut data {
@@ -8984,7 +9020,7 @@ mod tests {
         let dom = view.dom().unwrap();
         let find = |name| (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(name)).unwrap();
         let (one, two) = (Some(find("one")), Some(find("two")));
-        let at = hover::MouseAt { x: 1, y: 1, scroll: 0, pressed: false };
+        let at = hover::MouseAt { x: 1, y: 1, scroll: 0, pressed: false, clicks: 0 };
         for target in [one, two, None] {
             view.move_mouse(target, at);
         }

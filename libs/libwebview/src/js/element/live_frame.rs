@@ -1068,7 +1068,7 @@ fn event_data(name: &str, e: &JsValue) -> EventData {
             repeat: flag("repeat"),
             is_composing: flag("isComposing"),
         }
-    } else if name.starts_with("mouse") || name == "click" {
+    } else if name.starts_with("mouse") || name == "click" || name == "dblclick" {
         EventData::Mouse {
             client_x: number("clientX"),
             client_y: number("clientY"),
@@ -1085,6 +1085,7 @@ fn event_data(name: &str, e: &JsValue) -> EventData {
             shift_key: flag("shiftKey"),
             alt_key: flag("altKey"),
             meta_key: flag("metaKey"),
+            detail: number("detail") as u32,
         }
     } else if name == "wheel" {
         EventData::Wheel {

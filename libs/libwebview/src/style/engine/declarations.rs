@@ -2352,14 +2352,17 @@ pub fn apply_declaration(
             }
         }
         Property::UserSelect => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                match kw.as_str() {
-                    "none" => style.user_select = UserSelectVal::None,
-                    "text" => style.user_select = UserSelectVal::Text,
-                    "all" => style.user_select = UserSelectVal::All,
-                    _ => style.user_select = UserSelectVal::Auto,
-                }
-            }
+            style.user_select = match &decl.value {
+                CssValue::None => UserSelectVal::None,
+                CssValue::Auto => UserSelectVal::Auto,
+                CssValue::Keyword(name) => match name.as_str() {
+                    "none" => UserSelectVal::None,
+                    "text" => UserSelectVal::Text,
+                    "all" => UserSelectVal::All,
+                    _ => UserSelectVal::Auto,
+                },
+                _ => return,
+            };
         }
         Property::BackdropFilter => {
             if matches!(decl.value, CssValue::None) {

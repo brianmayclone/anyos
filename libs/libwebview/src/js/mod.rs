@@ -1149,6 +1149,8 @@ pub enum EventData {
         shift_key: bool,
         alt_key: bool,
         meta_key: bool,
+        /// Number of presses in a row.
+        detail: u32,
     },
     /// KeyboardEvent (keydown, keyup, keypress).
     Keyboard {
@@ -5585,7 +5587,9 @@ pub(super) fn build_event_object(
             shift_key,
             alt_key,
             meta_key,
+            detail,
         } => {
+            evt.set_property("detail".into(), JsValue::Number(*detail as f64));
             evt.set_property(String::from("clientX"), JsValue::Number(*client_x));
             evt.set_property(String::from("clientY"), JsValue::Number(*client_y));
             evt.set_property(String::from("pageX"), JsValue::Number(*page_x));
