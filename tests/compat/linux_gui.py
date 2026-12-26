@@ -127,8 +127,9 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
         monitor = str(Path(work) / "monitor")
         graphics = ["-display", "none", "-vga", "std"]
         # A larger screen, like 1600x900. Most tests click on places of one with 1024x768.
-        if size := os.environ.get("GUEST_SCREEN"):
-            across, down = map(int, size.split("x"))
+        size = os.environ.get("GUEST_SCREEN")
+        across, down = map(int, (size or "1024x768").split("x"))
+        if size:
             graphics = ["-display", "none", "-vga", "none", "-device", f"virtio-vga,xres={across},yres={down}"]
         if gpu:
             sys.path.insert(0, str(HERE.parent))
@@ -137,7 +138,7 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
             print("Shared EGL", pci, vendor, node, flush=True)
             ram = Path(work) / "ram"
             graphics = ["-display", f"egl-headless,rendernode={node}", "-vga", "none",
-                        "-device", "virtio-vga-gl,xres=1024,yres=768"
+                        "-device", f"virtio-vga-gl,xres={across},yres={down}"
                         + (",blob=on,hostmem=4G,venus=on" if getattr(args, "venus", False) else ""),
                         "-object", f"memory-backend-file,id=ram,size={MEMORY}M,mem-path={ram},share=on",
                         "-machine", "memory-backend=ram"]

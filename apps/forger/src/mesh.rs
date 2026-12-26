@@ -350,6 +350,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         roofs::build(world, cx, cz, &mut layers);
         flood::build(world, cx, cz, ground, &mut water_vertices);
         ground.below_trees(world, &mut plants.trees);
+        ground.ends(world, &mut plants.trees);
     }
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
     let mut vertices = Vec::with_capacity(
@@ -458,7 +459,9 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
 
     let (dx, dy, dz) = FACE_DIRS[face];
     let neighbor = world.seen(wx + dx, wy + dy, wz + dz);
-    if !block::is_shaped(id) && (neighbor == id || !block::is_transparent(neighbor) || block::is_glass(id) && block::is_glass(neighbor)) {
+    // Land sinks around a trunk and leaves the side of its foot open.
+    let bared = || id == block::WOOD_LOG && face >= 2 && crate::relief::Column::of(world, wx + dx, wz + dz).cell() == Some(wy);
+    if !block::is_shaped(id) && (neighbor == id || !block::is_transparent(neighbor) && !bared() || block::is_glass(id) && block::is_glass(neighbor)) {
         return None;
     }
 

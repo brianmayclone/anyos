@@ -36,6 +36,16 @@ fn beside(tiles: &[block::Id], x: usize, z: usize) -> Option<block::Id> {
     around.into_iter().filter(|&t| own != 0 && t != 0 && t != own).max_by_key(|&t| (times(t), t))
 }
 
+/// Ends of the edge of a side, from left to right as seen from outside.
+fn ends(face: usize) -> (usize, usize) {
+    match face {
+        2 => (3, 1),
+        3 => (0, 2),
+        4 => (2, 3),
+        _ => (1, 0),
+    }
+}
+
 impl Ground {
     pub fn new(world: &World, cx: i32, cz: i32) -> Self {
         let from = [cx * 16, cz * 16];
@@ -84,6 +94,40 @@ impl Ground {
                 let id = world.get_block(x, slope.cell, z);
                 let cell = MaskCell { block_id: id, tex_id: textures::face_block_id(id, textures::Face::Top), face: 0, water_depth: [0; 4], single: false, shore: 0, roofed: false };
                 self.top(out, x, z, slope, cell);
+            }
+        }
+    }
+
+    /// Where land rises above a level floor right beside it, its cells hide
+    /// each other and only this narrow end is left to be seen.
+    pub fn ends(&self, world: &World, out: &mut Vec<f32>) {
+        for (i, slope) in self.slopes.iter().enumerate() {
+            let Some(slope) = slope else { continue };
+            let (x, y, z) = (self.from[0] + i as i32 % 16, slope.cell, self.from[1] + i as i32 / 16);
+            for face in 2..6 {
+                let (left, right) = ends(face);
+                let own = [slope.corners[left], slope.corners[right]];
+                let floor = y as f32 + 1.0;
+                if own[0].max(own[1]) <= floor + 0.001 {
+                    continue;
+                }
+                let (dx, _, dz) = FACE_DIRS[face];
+                let (nx, nz) = (x + dx, z + dz);
+                // Land beside it runs up to the same edge.
+                let beside = self.columns[(nz - self.from[1] + 1) as usize * WIDE + (nx - self.from[0] + 1) as usize];
+                if beside != Column::Cut || !world.is_solid(nx, y, nz) || world.is_solid(nx, y + 1, nz) {
+                    continue;
+                }
+                let tile = textures::face_block_id(world.get_block(x, y, z), textures::Face::North);
+                let (u0, v0, u1, v1) = textures::block_uv(tile);
+                let point = |k: usize, up: bool| {
+                    let high = if up { slope.corners[k].max(floor) } else { floor };
+                    ([(x + k as i32 % 2) as f32, high, (z + k as i32 / 2) as f32], v1 + (v0 - v1) * (high - floor).min(1.0))
+                };
+                for (k, u, up) in [(left, u0, false), (right, u1, true), (left, u0, true), (left, u0, false), (right, u1, false), (right, u1, true)] {
+                    let (at, v) = point(k, up);
+                    push_vertex(out, at, (-u, v), FACE_LIGHT[face], FACE_NORMALS[face], mark(tile, 0.0));
+                }
             }
         }
     }
@@ -169,13 +213,7 @@ impl Ground {
         let (dx, _, dz) = FACE_DIRS[cell.face];
         let beside = (z + dz - self.from[1] + 1) as usize * WIDE + (x + dx - self.from[0] + 1) as usize;
         let cave = self.columns[beside].cell().is_some_and(|other| y <= other);
-        // Ends of the edge, from left to right as seen from outside.
-        let (left, right) = match cell.face {
-            2 => (3, 1),
-            3 => (0, 2),
-            4 => (2, 3),
-            _ => (1, 0),
-        };
+        let (left, right) = ends(cell.face);
         if cave && y as f32 + 1.0 <= slope.corners[left].min(slope.corners[right]) {
             return false;
         }

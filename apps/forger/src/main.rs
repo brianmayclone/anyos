@@ -229,8 +229,11 @@ fn main() {
     anyos_std::i18n::init();
     anyos_std::println!("forger: anyui initialized");
 
-    let window = libanyui_client::Window::new("Forger", 50, 50, 800, 600);
-    let canvas = libanyui_client::Canvas::new(800, 600);
+    // Tests and pictures may ask for another size.
+    let size = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--size=")?.split_once('x'));
+    let (wide, high) = size.and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((800, 600));
+    let window = libanyui_client::Window::new("Forger", 50, 50, wide, high);
+    let canvas = libanyui_client::Canvas::new(wide, high);
     canvas.set_dock(libanyui_client::DOCK_FILL);
     canvas.set_console_input();
     window.add(&canvas);

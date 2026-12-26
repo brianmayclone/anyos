@@ -845,3 +845,90 @@ fn only_who_is_behind_is_left_out() {
         last = now;
     }
 }
+
+/// Who looks from the open air never sees a face from behind. If that happens
+/// there is a hole in front of it, and graphics cards leave such faces out.
+fn holes(scene: &world::World, middle: [i32; 3], seen: usize) -> Vec<([f32; 3], [f32; 3])> {
+    let (cx, cz) = (middle[0].div_euclid(16), middle[2].div_euclid(16));
+    let mut faces: Vec<[[f32; 3]; 3]> = Vec::new();
+    for i in 0..25 {
+        let m = mesh::build_chunk_mesh(scene, cx + i % 5 - 2, cz + i / 5 - 2);
+        let solid = (m.solid_vertex_count - m.detail_vertex_count) as usize * mesh::FLOATS_PER_VERTEX;
+        for t in m.vertices[..solid].chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
+            faces.push([0, 1, 2].map(|k| [0, 1, 2].map(|j| t[k * mesh::FLOATS_PER_VERTEX + j])));
+        }
+    }
+    let mut random = math::Random(7);
+    let mut chance = || (random.next() % 65536) as f32 / 65536.0;
+    let mut found = Vec::new();
+    for _ in 0..seen {
+        let from = [0, 2].map(|i| middle[i] as f32 + chance() * 40.0 - 20.0);
+        // Slopes reach above the cells they belong to.
+        let ground = (0..9).map(|i| scene.top(math::floor(from[0]) + i % 3 - 1, math::floor(from[1]) + i / 3 - 1)).max().unwrap();
+        let from = [from[0], ground as f32 + 2.5 + chance() * 8.0, from[1]];
+        let way = math::normalize([chance() - 0.5, -0.1 - 0.4 * chance(), chance() - 0.5]);
+        let mut first = (30.0, true);
+        for [a, b, c] in &faces {
+            let (u, v) = (math::sub(*b, *a), math::sub(*c, *a));
+            let n = math::cross(u, v);
+            let slant = math::dot(n, way);
+            if slant.abs() < 1e-6 {
+                continue;
+            }
+            let far = math::dot(n, math::sub(*a, from)) / slant;
+            if far <= 0.0 || far >= first.0 {
+                continue;
+            }
+            let at = math::add(from, math::scale(way, far));
+            let inside = [(a, b), (b, c), (c, a)].iter().all(|(p, q)| math::dot(n, math::cross(math::sub(**q, **p), math::sub(at, **p))) >= 0.0);
+            if inside {
+                first = (far, slant < 0.0);
+            }
+        }
+        if !first.1 {
+            found.push((math::add(from, math::scale(way, first.0)), way));
+        }
+    }
+    found
+}
+
+/// Where holes are, and how high the land is around them.
+fn tell(w: &world::World, holes: &[([f32; 3], [f32; 3])]) {
+    for (at, way) in holes.iter().take(14) {
+        // The first way into something solid is where the hole is.
+        let solid = |p: [f32; 3]| w.is_solid(math::floor(p[0]), math::floor(p[1]), math::floor(p[2]));
+        let steps: Vec<_> = (1..3000).map(|k| math::sub(*at, math::scale(*way, k as f32 * 0.01))).take_while(|p| math::length(math::sub(*p, *at)) < 30.0 && p[1] < at[1] + 14.0).collect();
+        let to = steps.iter().skip(5).zip(steps.iter().skip(6)).find(|(p, q)| solid(**p) && !solid(**q)).map_or(*at, |(_, q)| *q);
+        let c = to.map(math::floor);
+        let rows = |f: &dyn Fn(i32, i32) -> String| (-1..=1).map(|b| (-1..=1).map(|a| f(c[0] + a, c[2] + b)).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(" / ");
+        println!("hole {to:.2?} way {way:.2?} face {at:.2?} natural {} tops {} below {}", rows(&|x, z| w.natural(x, z).to_string()), rows(&|x, z| w.top(x, z).to_string()), rows(&|x, z| w.get_block(x, c[1] - 1, z).to_string()));
+    }
+}
+
+#[test]
+fn nobody_sees_the_ground_from_inside() {
+    let mut w = world::World::new(164);
+    let (x0, z0) = w.start;
+    let z0 = z0 - 21;
+    w.ensure_chunks_around(x0, z0, 4);
+    let y = w.top(x0, z0 + 15).max(world::SEA_LEVEL + 3);
+    let wild = holes(&w, [x0, y, z0], 6000);
+    tell(&w, &wild);
+    // Level ground cut into the land, like a yard.
+    for (x, z) in (-27..=27).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
+        for deep in (y - 30..y).filter(|d| *d > 0) {
+            if !w.is_solid(x0 + x, deep, z0 + z) {
+                w.set_block(x0 + x, deep, z0 + z, block::DIRT);
+            }
+        }
+        for above in 0..24 {
+            w.set_block(x0 + x, y + above, z0 + z, if above > 0 { block::AIR } else { block::GRASS });
+        }
+    }
+    let mut yard = Vec::new();
+    for (dx, dz) in [(-27, 0), (27, 0), (0, -20), (0, 20)] {
+        yard.extend(holes(&w, [x0 + dx, y, z0 + dz], 6000));
+    }
+    tell(&w, &yard);
+    assert!(wild.is_empty() && yard.is_empty(), "{} in the wild, {} around a yard", wild.len(), yard.len());
+}
