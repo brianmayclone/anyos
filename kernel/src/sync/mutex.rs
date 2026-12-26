@@ -12,7 +12,8 @@
 //! a sleeping one looks. Somebody who writes a large file kept others away from
 //! the file system for seconds that way. So whoever has to sleep reserves the
 //! mutex, and all others leave it to that thread. A reservation that nobody
-//! renews ends soon: its thread may have been ended.
+//! renews ends soon: its thread may have been ended. The end of the lock wakes
+//! the thread with the reservation at once, the tick is only the safety net.
 //!
 //! **Must NOT be used from interrupt handlers** — only from preemptible
 //! kernel context (syscalls, kernel threads).
@@ -96,7 +97,11 @@ impl<T> Mutex<T> {
                 }
                 if attempts >= YIELDS {
                     let mine = u64::from(now) << 32 | u64::from(me);
-                    let _ = self.next.compare_exchange(next, mine, Ordering::Relaxed, Ordering::Relaxed);
+                    if self.next.compare_exchange(next, mine, Ordering::SeqCst, Ordering::Relaxed).is_ok() {
+                        let taken = || self.owner.load(Ordering::SeqCst) != 0;
+                        crate::task::scheduler::sleep_for_lock(self as *const Self as *const () as usize, taken);
+                        continue;
+                    }
                 }
             }
             crate::task::scheduler::contention_backoff(&mut attempts);
@@ -158,6 +163,13 @@ impl<'a, T> DerefMut for MutexGuard<'a, T> {
 
 impl<'a, T> Drop for MutexGuard<'a, T> {
     fn drop(&mut self) {
-        self.mutex.owner.store(0, Ordering::Release);
+        let mutex = self.mutex;
+        mutex.owner.store(0, Ordering::Release);
+        // A reservation that comes just now is not seen here. It then waits
+        // for the tick, which is cheaper than a barrier at the end of each lock.
+        let next = mutex.next.load(Ordering::Relaxed) as u32;
+        if next != 0 {
+            crate::task::scheduler::released(next - 1, mutex as *const Mutex<T> as *const () as usize);
+        }
     }
 }

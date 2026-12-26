@@ -18,6 +18,7 @@
 //! | `timer_hz_sane`             | Wrong PIT freq → timeouts fire too early/late  |
 //! | `per_cpu_state_consistent`  | HAS_THREAD/TID mismatch → wrong context switch |
 
+use alloc::vec::Vec;
 use crate::arch::hal;
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::task::scheduler;
@@ -371,6 +372,10 @@ static BUSY_LOCK: crate::sync::mutex::Mutex<u32> = crate::sync::mutex::Mutex::ne
 /// Turns the waiting thread got, and the longest time it waited for one.
 static TURNS: [core::sync::atomic::AtomicU32; 2] = [const { core::sync::atomic::AtomicU32::new(0) }; 2];
 const WANTED_TURNS: u32 = 20;
+/// When the mutex was given free, and how long it took the waiting thread to
+/// get it, in units of the time stamp counter.
+static FREED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static HANDED: crate::sync::spinlock::Spinlock<Vec<u64>> = crate::sync::spinlock::Spinlock::new(Vec::new());
 
 fn turns() -> u32 {
     TURNS[0].load(core::sync::atomic::Ordering::Acquire)
@@ -400,6 +405,7 @@ extern "C" fn use_lock_always() {
             now();
             core::hint::spin_loop();
         }
+        FREED.store(crate::arch::x86::pit::rdtsc(), core::sync::atomic::Ordering::Relaxed);
     }
     scheduler::exit_current(0);
 }
@@ -414,7 +420,10 @@ extern "C" fn use_lock_sometimes() {
         // The other thread has it again by then.
         scheduler::sleep_until(now().wrapping_add(2));
         let start = now();
-        drop(BUSY_LOCK.lock());
+        let mine = BUSY_LOCK.lock();
+        let took = crate::arch::x86::pit::rdtsc().saturating_sub(FREED.load(Ordering::Relaxed));
+        drop(mine);
+        HANDED.lock().push(took);
         TURNS[1].fetch_max(now().wrapping_sub(start), Ordering::Relaxed);
         TURNS[0].fetch_add(1, Ordering::Release);
     }
@@ -446,6 +455,14 @@ fn test_mutex_reservation(ctx: &mut TestContext) {
     ctx.expect_true(turns() == WANTED_TURNS && all < 1500, "gets the mutex again and again");
     let longest = TURNS[1].load(core::sync::atomic::Ordering::Relaxed);
     ctx.expect_true(longest < 100, "without a long wait");
+    let mut handed = core::mem::take(&mut *HANDED.lock());
+    handed.sort_unstable();
+    let hz = crate::arch::x86::pit::tsc_hz();
+    let took: Vec<u64> = handed.iter().map(|took| took * 1000 / (hz / 1000).max(1)).collect();
+    crate::serial_println!("[kunit] mutex handed over after {:?} us", took);
+    // It is given free half a tick before the next one, so without the wake no
+    // turn is this short. A busy host can delay many of them.
+    ctx.expect_true(took.get(2).map_or(false, |took| *took < 300), "the waiting thread gets it at once");
 }
 
 /// A thread that waits for an object of WXE sleeps until it is woken.

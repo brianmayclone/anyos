@@ -385,6 +385,8 @@ pub struct Thread {
     /// PIT tick at which a sleeping thread should be woken (None = not sleeping).
     pub wake_at_tick: Option<u32>,
     /// Exact end of a short wait, before that tick. 0: only the tick counts.
+    /// While it waits for a kernel mutex: the address of that mutex, which no
+    /// clock reaches, so that only its owner or the tick ends the sleep.
     pub(crate) short_wait: u64,
     /// It sleeps until some thread or process ends, or something else happens.
     pub(crate) awaits_end: bool,

@@ -876,6 +876,50 @@ pub fn contention_backoff(attempts: &mut u32) {
     }
 }
 
+/// Sleep until the next tick, or until [`released`] is called for this lock.
+/// Goes on at once if the lock is not `taken` any more.
+pub(crate) fn sleep_for_lock(lock: usize, taken: impl FnOnce() -> bool) {
+    {
+        let mut guard = SCHEDULER.lock();
+        let cpu = get_cpu_id();
+        let Some(sched) = guard.as_mut() else { return };
+        let Some(idx) = sched.current_idx(cpu) else { return };
+        // From here on `released` finds this thread or fails to get the
+        // scheduler. Then the tick ends the wait.
+        if !taken() {
+            return;
+        }
+        let thread = &mut sched.threads[idx];
+        thread.last_cpu = cpu;
+        thread.state.set(ThreadState::Blocked);
+        thread.context.save_complete = 0;
+        super::arm_sleeper(thread, crate::arch::hal::timer_current_ticks().wrapping_add(1));
+        thread.short_wait = lock as u64;
+    }
+    schedule();
+}
+
+/// The lock that this thread sleeps for is free. Does nothing if the scheduler
+/// is busy, maybe on this very CPU, or if the thread waits for something else
+/// by now.
+pub(crate) fn released(tid: u32, lock: usize) {
+    let Some(mut guard) = SCHEDULER.try_lock() else { return };
+    let kick = guard.as_mut().and_then(|sched| {
+        let thread = &sched.threads[sched.find_idx(tid)?];
+        if thread.short_wait != lock as u64 || thread.wake_at_tick.is_none() {
+            return None;
+        }
+        sched.wake_thread_inner(tid)
+    });
+    drop(guard);
+    if let Some(cpu) = kick {
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::x86::smp::resched_cpu(cpu);
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::hal::send_ipi(cpu, 1);
+    }
+}
+
 /// Block the current thread unconditionally (no wake condition).
 pub fn prepare_to_block_current() {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_BLOCK_CURRENT);
