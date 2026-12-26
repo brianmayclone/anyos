@@ -351,6 +351,77 @@ pub unsafe extern "C" fn mxe_pixels_halve(a: *const u32, b: *const u32, w: usize
     }
 }
 
+/// The number of colours in a ramp, as in `cg.h`.
+const RAMP: usize = 1024;
+/// Colours along a line across a ramp: the first pixel lies at `t`, each further one
+/// `step` on. Bit 0 of `ends`: also before the ramp, bit 1: also behind it.
+pub unsafe extern "C" fn mxe_pixels_ramp(o: *mut u32, n: usize, ramp: *const u32, t: f64, step: f64, ends: u32) {
+    let at = |t: f64| {
+        if t < 0.0 && ends & 1 == 0 || t > 1.0 && ends & 2 == 0 {
+            return 0;
+        }
+        let v = t.clamp(0.0, 1.0) * (RAMP - 1) as f64;
+        // Rounds as `lrint` does. NaN becomes a number outside.
+        *ramp.add((_mm_cvtsd_si32(_mm_set_sd(v)) as usize).min(RAMP - 1))
+    };
+    let o = std::slice::from_raw_parts_mut(o, n);
+    if step == 0.0 {
+        return o.fill(at(t));
+    }
+    o.iter_mut().enumerate().for_each(|(i, o)| *o = at(t + step * i as f64));
+}
+
+/// Softens the alpha of black pixels with three averages over `2r + 1` along the
+/// rows and three down the columns, which comes close to a normal distribution.
+pub unsafe extern "C" fn mxe_pixels_blur(px: *mut u32, w: usize, h: usize, r: usize) {
+    if w == 0 || h == 0 || r == 0 || r > 2000 {
+        return;
+    }
+    let px = std::slice::from_raw_parts_mut(px, w * h);
+    let k = 2 * r as u32 + 1;
+    // Dividing by `k` for sums of `k` numbers of 16 bits.
+    let part = (1u64 << 40) / k as u64 + 1;
+    let mean = move |sum: u32| ((sum + k / 2) as u64 * part >> 40) as u32;
+    let mut other = vec![0u32; w];
+    for row in px.chunks_exact_mut(w) {
+        row.iter_mut().for_each(|p| *p = *p >> 24 << 8);
+        for _ in 0..3 {
+            let mut sum: u32 = row[..r.min(w)].iter().sum();
+            for x in 0..w {
+                if x + r < w {
+                    sum += row[x + r];
+                }
+                other[x] = mean(sum);
+                if x >= r {
+                    sum -= row[x - r];
+                }
+            }
+            row.copy_from_slice(&other);
+        }
+    }
+    // Whole rows at a time, with the rows that are still needed kept aside.
+    let mut kept = vec![0u32; w * (r + 1)];
+    let mut sums = vec![0u32; w];
+    for _ in 0..3 {
+        sums.fill(0);
+        for row in px.chunks_exact(w).take(r) {
+            sums.iter_mut().zip(row).for_each(|(s, v)| *s += v);
+        }
+        for y in 0..h {
+            if y + r < h {
+                sums.iter_mut().zip(&px[(y + r) * w..][..w]).for_each(|(s, v)| *s += v);
+            }
+            let row = &mut px[y * w..][..w];
+            kept[y % (r + 1) * w..][..w].copy_from_slice(row);
+            row.iter_mut().zip(&sums).for_each(|(o, s)| *o = mean(*s));
+            if y >= r {
+                sums.iter_mut().zip(&kept[(y - r) % (r + 1) * w..][..w]).for_each(|(s, v)| *s -= v);
+            }
+        }
+    }
+    px.iter_mut().for_each(|p| *p = ((*p + 128) >> 8).min(255) << 24);
+}
+
 const SWAPPED: u32 = 1;
 const ALPHA_FIRST: u32 = 2;
 const HAS_ALPHA: u32 = 4;
@@ -519,6 +590,48 @@ mod tests {
                     assert_eq!(got[y * row + x], q.wrapping_add(scaled(d[y * row + x], 255 - (q >> 24))), "round {round} at {x},{y}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn ramp() {
+        let mut r = Random(7);
+        let colours: Vec<u32> = (0..RAMP).map(|_| r.pixel()).collect();
+        for round in 0..5000 {
+            let n = r.next() as usize % 40;
+            let mut f = |k: f64| (r.next() as f64 / u32::MAX as f64 - 0.5) * k;
+            let (t, step, ends) = (f(4.0), if round & 1 == 0 { 0.0 } else { f(0.2) }, round >> 1 & 3);
+            let mut got = vec![1; n];
+            unsafe { mxe_pixels_ramp(got.as_mut_ptr(), n, colours.as_ptr(), t, step, ends) };
+            for (i, got) in got.iter().enumerate() {
+                let t = t + step * i as f64;
+                let out = t < 0.0 && ends & 1 == 0 || t > 1.0 && ends & 2 == 0;
+                assert_eq!(*got, if out { 0 } else { colours[(t.clamp(0.0, 1.0) * 1023.0).round_ties_even() as usize] });
+            }
+        }
+    }
+
+    #[test]
+    fn blur() {
+        let mut random = Random(8);
+        for _ in 0..600 {
+            let (w, h, r) = (1 + random.next() as usize % 25, 1 + random.next() as usize % 25, 1 + random.next() as usize % 9);
+            let px: Vec<u32> = (0..w * h).map(|_| (random.byte() as u32) << 24).collect();
+            let mut want: Vec<u32> = px.iter().map(|p| p >> 24 << 8).collect();
+            let k = 2 * r as u32 + 1;
+            for (count, len, step, next) in [(h, w, 1, w), (w, h, w, 1)] {
+                for line in 0..count {
+                    for _ in 0..3 {
+                        let v: Vec<u32> = (0..len).map(|i| want[line * next + i * step]).collect();
+                        for i in 0..len {
+                            want[line * next + i * step] = (v[i.saturating_sub(r)..(i + r + 1).min(len)].iter().sum::<u32>() + k / 2) / k;
+                        }
+                    }
+                }
+            }
+            let mut got = px.clone();
+            unsafe { mxe_pixels_blur(got.as_mut_ptr(), w, h, r) };
+            assert!(got.iter().zip(&want).all(|(g, w)| *g == ((w + 128) >> 8).min(255) << 24), "{w}x{h} by {r}");
         }
     }
 

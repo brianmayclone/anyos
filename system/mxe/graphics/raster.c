@@ -41,7 +41,7 @@ void raster(const Lines *l, bool eo, bool smooth, Box clip, RowFunction row, voi
     }
   }
   if (!count) { free(edges); return; }
-  const bool wide = right - left >= 64;  // for narrow shapes the marks cost more than they save
+  bool wide = right - left >= 64;  // for narrow rows the marks cost more than they save
   qsort(edges, count, sizeof(Edge), by_top); int w = clip.x1 - clip.x0, subs = smooth ? 16 : 1, bits = smooth ? 12 : 8; size_t next = 0, active = 0; uint32_t *live = malloc(count * sizeof *live); Hit *hits = malloc(count * sizeof *hits);
   int *part = calloc((size_t)w + 2, sizeof(int)), *step = calloc((size_t)w + 2, sizeof(int)); uint8_t *cover = malloc((size_t)w + 1); uint64_t *marks = calloc((size_t)w / 64 + 1, sizeof *marks);
   int from = top <= clip.y0 ? clip.y0 : (int)floor(top), to = bottom >= clip.y1 ? clip.y1 : (int)ceil(bottom);
@@ -57,8 +57,8 @@ void raster(const Lines *l, bool eo, bool smooth, Box clip, RowFunction row, voi
         if (wide) { mark(marks, i0); mark(marks, i1); if (i0 < i1) mark(marks, i0 + 1); } if (i0 == i1) part[i0] += B - A; else { part[i0] += 256 - (A & 255); step[i0 + 1] += 256; step[i1] -= 256; part[i1] += B & 255; }
       }
     }
-    if (low >= high) continue; high = MIN2(high, w); int sum = 0;
-    if (!wide) {
+    if (low >= high) continue; high = MIN2(high, w); int sum = 0; const bool marked_row = wide; wide = high - low >= 64;
+    if (!marked_row) {
       for (int x = low; x < high; x++) { sum += step[x]; cover[x] = share(sum + part[x], bits); }
       memset(part + low, 0, (size_t)(high - low + 1) * sizeof(int)); memset(step + low, 0, (size_t)(high - low + 2) * sizeof(int)); row(info, y, clip.x0 + low, clip.x0 + high, cover + low); continue;
     }

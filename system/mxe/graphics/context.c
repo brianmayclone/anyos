@@ -259,23 +259,31 @@ KEY(kCGPDFContextOwnerPassword) KEY(kCGPDFContextUserPassword) KEY(kCGPDFContext
 static void layer_begin(CGContextRef c, Box b) {
   if (c->pdf) { pdf_blend(c); pdf_alpha(c, c->s->alpha); pdf_put(c, 20, NULL, 0); } Surface *t = calloc(1, sizeof *t); t->box = b; if (!c->pdf) t->px = calloc(MAX2(1, (size_t)(b.x1 - b.x0) * (size_t)(b.y1 - b.y0)), 4); t->under = c->top; c->top = t; State *s = c->s = state_copy(c->s); mask_drop(s->mask); s->mask = NULL; s->clip = b; s->alpha = 1; s->blend = kCGBlendModeNormal; CGColorRelease(s->shadow); s->shadow = NULL; t->first = s; s->sent.fill_alpha = s->sent.stroke_alpha = 1; s->sent.blend = 0;
 }
-static void surface_row(const Source *s, int x, int y, int n, Pixel *o) { x -= (int)s->a.x; y -= (int)s->a.y; for (int i = 0; i < n; i++) o[i] = x + i >= 0 && x + i < s->w && y >= 0 && y < s->h ? s->px[(size_t)y * (size_t)s->w + (size_t)(x + i)] : 0; }
-static void blur_line(uint32_t *v, uint32_t *t, int n, int r) { uint32_t sum = 0, k = (uint32_t)(2 * r + 1); for (int i = 0; i < MIN2(r, n); i++) sum += v[i]; for (int i = 0; i < n; i++) { if (i + r < n) sum += v[i + r]; t[i] = (sum + k / 2) / k; if (i - r >= 0) sum -= v[i - r]; } memcpy(v, t, (size_t)n * 4); }
-// Three averages one after the other come close to a normal distribution.
-static void blur(Pixel *px, int w, int h, double sigma) {
-  int r = (int)lrint((sqrt(4 * sigma * sigma + 1) - 1) / 2); if (r < 1) return; int most = MAX2(w, h); uint32_t *v = malloc((size_t)most * 8), *t = v + most;
-  for (int y = 0; y < h; y++) { for (int x = 0; x < w; x++) v[x] = (px[(size_t)y * (size_t)w + (size_t)x] >> 24) << 8; for (int k = 0; k < 3; k++) blur_line(v, t, w, r); for (int x = 0; x < w; x++) px[(size_t)y * (size_t)w + (size_t)x] = v[x]; }
-  for (int x = 0; x < w; x++) { for (int y = 0; y < h; y++) v[y] = px[(size_t)y * (size_t)w + (size_t)x]; for (int k = 0; k < 3; k++) blur_line(v, t, h, r); for (int y = 0; y < h; y++) px[(size_t)y * (size_t)w + (size_t)x] = MIN2(255u, (v[y] + 128) >> 8) << 24; }
-  free(v);
+static void surface_row(const Source *s, int x, int y, int n, Pixel *o) { x -= (int)s->a.x; y -= (int)s->a.y; if (y >= 0 && y < s->h && x >= 0 && x + n <= s->w) { memcpy(o, s->px + (size_t)y * (size_t)s->w + x, (size_t)n * 4); return; } for (int i = 0; i < n; i++) o[i] = x + i >= 0 && x + i < s->w && y >= 0 && y < s->h ? s->px[(size_t)y * (size_t)s->w + (size_t)(x + i)] : 0; }
+static int blur_radius(double sigma) { return (int)lrint((sqrt(4 * sigma * sigma + 1) - 1) / 2); }
+// The part of a surface that something was painted to, from its corner.
+static Box painted(const Surface *t) {
+  int w = t->box.x1 - t->box.x0, h = t->box.y1 - t->box.y0; Box b = {w, h, 0, 0};
+  for (int y = 0; y < h; y++) {
+    const Pixel *p = t->px + (size_t)y * (size_t)w; int a = 0, e = w; uint64_t two;
+    while (a + 2 <= w && (memcpy(&two, p + a, 8), !two)) a += 2; while (a < w && !p[a]) a++; if (a == w) continue;
+    while (!p[e - 1]) e--; b.x0 = MIN2(b.x0, a); b.x1 = MAX2(b.x1, e); b.y0 = MIN2(b.y0, y); b.y1 = y + 1;
+  }
+  return b;
 }
 static void layer_end(CGContextRef c) {
   Surface *t = c->top; if (!t) return; while (c->s != t->first) CGContextRestoreGState(c); c->top = t->under; State *s = c->s; c->s = s->under; state_free(s); s = c->s; if (c->pdf) { pdf_put(c, 21, NULL, 0); free(t); return; } int w = t->box.x1 - t->box.x0, h = t->box.y1 - t->box.y0;
   Source src = {surface_row}; src.px = t->px; src.w = w; src.h = h; src.a = CGPointMake(t->box.x0, t->box.y0); src.alpha = (uint32_t)lrint(s->alpha * 255);
-  if (s->shadow) {
-    size_t n = (size_t)w * (size_t)h; Pixel *px = malloc(n * 4 + 4), tint = color_pixel(s->shadow, 1); for (size_t i = 0; i < n; i++) px[i] = t->px[i] & 0xFF000000; blur(px, w, h, s->blur / 2); for (size_t i = 0; i < n; i++) px[i] = pixel_scale(tint, px[i] >> 24);
-    Source z = src; z.px = px; z.a.x += rint(s->offset.width); z.a.y -= rint(s->offset.height); paint_box(c, (Box){(int)z.a.x, (int)z.a.y, (int)z.a.x + w, (int)z.a.y + h}, &z); free(px);
+  // Empty places change nothing, unless the way of blending says so.
+  Box used = painted(t), all = t->box; bool plain = s->blend == kCGBlendModeNormal; if (plain && !box_empty(used)) all = (Box){all.x0 + used.x0, all.y0 + used.y0, all.x0 + used.x1, all.y0 + used.y1};
+  if (s->shadow && !box_empty(used)) {
+    int r = MAX2(0, blur_radius(s->blur / 2)), e = 3 * r; if (!plain) used = (Box){0, 0, w, h}; int W = used.x1 - used.x0 + 2 * e, H = used.y1 - used.y0 + 2 * e; size_t n = (size_t)W * (size_t)H; Pixel *px = calloc(n + 1, 4), tint = color_pixel(s->shadow, 1);
+    for (int y = used.y0; y < used.y1; y++) { const Pixel *from = t->px + (size_t)y * (size_t)w; Pixel *to = px + (size_t)(y - used.y0 + e) * (size_t)W + e; for (int x = used.x0; x < used.x1; x++) to[x - used.x0] = from[x] & 0xFF000000; }
+    if (r) mxe_pixels_blur(px, (size_t)W, (size_t)H, (size_t)r); for (size_t i = 0; i < n; i++) if (px[i]) px[i] = pixel_scale(tint, px[i] >> 24);
+    Source z = src; z.px = px; z.w = W; z.h = H; z.a.x += used.x0 - e + rint(s->offset.width); z.a.y += used.y0 - e - rint(s->offset.height); paint_box(c, (Box){(int)z.a.x, (int)z.a.y, (int)z.a.x + W, (int)z.a.y + H}, &z); free(px);
   }
-  paint_box(c, t->box, &src); free(t->px); free(t);
+  if (!plain || !box_empty(used)) paint_box(c, all, &src);
+  free(t->px); free(t);
 }
 // What a layer needs around the clip, for shadows of things outside it.
 static Box layer_box(CGContextRef c) { State *s = c->s; Box b = s->clip; if (!s->shadow || box_empty(b)) return b; int e = (int)ceil(s->blur * 1.5) + 2, x = (int)rint(s->offset.width), y = -(int)rint(s->offset.height); return (Box){b.x0 - e - MAX2(x, 0), b.y0 - e - MAX2(y, 0), b.x1 + e - MIN2(x, 0), b.y1 + e - MIN2(y, 0)}; }
@@ -328,10 +336,10 @@ static void image_row(const Source *s, int x, int y, int n, Pixel *o) {
 }
 static void ramp_row(const Source *s, int x, int y, int n, Pixel *o) {
   double ax = s->a.x, ay = s->a.y, ex = s->b.x - ax, ey = s->b.y - ay, dr = s->rb - s->ra, k = ex * ex + ey * ey, a = k - dr * dr;
+  if (!s->radial) { if (k == 0) { memset(o, 0, (size_t)n * 4); return; } CGPoint p = CGPointApplyAffineTransform(CGPointMake(x + 0.5, y + 0.5), s->back); mxe_pixels_ramp(o, (size_t)n, s->ramp, ((p.x - ax) * ex + (p.y - ay) * ey) / k, (s->back.a * ex + s->back.b * ey) / k, s->options); return; }
   for (int i = 0; i < n; i++) {
     CGPoint p = CGPointApplyAffineTransform(CGPointMake(x + i + 0.5, y + 0.5), s->back); double px = p.x - ax, py = p.y - ay, t; o[i] = 0;
-    if (!s->radial) { if (k == 0) continue; t = (px * ex + py * ey) / k; }
-    else {
+    {
       // The largest circle through the point: |p - t e| = ra + t dr.
       double b = px * ex + py * ey + s->ra * dr, c = px * px + py * py - s->ra * s->ra, r[2]; int m = 0;
       if (fabs(a) < 1e-9) { if (b == 0) continue; r[m++] = c / (2 * b); } else { double d = b * b - a * c; if (d < 0) continue; d = sqrt(d); r[0] = (b + d) / a; r[1] = (b - d) / a; if (r[0] < r[1]) { double z = r[0]; r[0] = r[1]; r[1] = z; } m = 2; }

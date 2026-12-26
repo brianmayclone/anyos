@@ -60,6 +60,10 @@ typedef struct { const Pixel *px; int32_t w, h, tiled, smooth; double x, y, dx, 
 // The same over a whole block. The steps go from one row to the next.
 typedef struct { const uint8_t *cover, *mask; size_t cover_row, mask_row; Pixel solid; } PixelsBlock;
 extern void mxe_pixels_block(Pixel *d, size_t row, size_t w, size_t h, const PixelsBlock *b);
+// Colours of a ramp of RAMP pixels along a row; bits of `ends`: also before and behind it.
+extern void mxe_pixels_ramp(Pixel *o, size_t n, const Pixel *ramp, double t, double step, uint32_t ends);
+// Softens the alpha of black pixels: three averages over 2r + 1 along and across.
+extern void mxe_pixels_blur(Pixel *px, size_t w, size_t h, size_t r);
 extern void mxe_pixels_image(const PixelsImage *i, size_t n, Pixel *o);
 extern void mxe_pixels_halve(const Pixel *a, const Pixel *b, size_t w, uint32_t across, Pixel *o, size_t n);
 enum { PIXELS_SWAPPED = 1, PIXELS_ALPHA_FIRST = 2, PIXELS_HAS_ALPHA = 4, PIXELS_MULTIPLIED = 8 };

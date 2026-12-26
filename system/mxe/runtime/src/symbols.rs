@@ -145,7 +145,7 @@ fn own(t: &mut Table) {
         "mxe_pdf_draw" => pdf::mxe_pdf_draw, "mxe_pdf_picture" => pdf::mxe_pdf_picture, "mxe_pdf_drawn" => pdf::mxe_pdf_drawn,
         "mxe_pdf_new" => pdf::mxe_pdf_new, "mxe_pdf_new_page" => pdf::mxe_pdf_new_page, "mxe_pdf_put" => pdf::mxe_pdf_put, "mxe_pdf_put_picture" => pdf::mxe_pdf_put_picture,
         "mxe_pdf_letter" => pdf::mxe_pdf_letter, "mxe_pdf_new_letter" => pdf::mxe_pdf_new_letter, "mxe_pdf_place" => pdf::mxe_pdf_place, "mxe_pdf_finish" => pdf::mxe_pdf_finish, "mxe_pdf_finished" => pdf::mxe_pdf_finished,
-        "mxe_pixels_over" => pixels::mxe_pixels_over, "mxe_pixels_image" => pixels::mxe_pixels_image, "mxe_pixels_halve" => pixels::mxe_pixels_halve, "mxe_pixels_block" => pixels::mxe_pixels_block, "mxe_pixels_read" => pixels::mxe_pixels_read, "mxe_pixels_same" => pixels::mxe_pixels_same,
+        "mxe_pixels_over" => pixels::mxe_pixels_over, "mxe_pixels_image" => pixels::mxe_pixels_image, "mxe_pixels_halve" => pixels::mxe_pixels_halve, "mxe_pixels_ramp" => pixels::mxe_pixels_ramp, "mxe_pixels_blur" => pixels::mxe_pixels_blur, "mxe_pixels_block" => pixels::mxe_pixels_block, "mxe_pixels_read" => pixels::mxe_pixels_read, "mxe_pixels_same" => pixels::mxe_pixels_same,
         "mxe_picture_size" => picture::mxe_picture_size, "mxe_picture_decode" => picture::mxe_picture_decode,
         "mxe_tiff_pages" => picture::mxe_tiff_pages, "mxe_tiff_size" => picture::mxe_tiff_size, "mxe_tiff_decode" => picture::mxe_tiff_decode,
 
