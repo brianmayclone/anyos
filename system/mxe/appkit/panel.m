@@ -24,6 +24,7 @@
 - (void)makeKeyAndOrderFront:(id)s { [self orderFrontRegardless]; } - (void)orderFront:(id)s { [self orderFrontRegardless]; } - (void)orderOut:(id)s { if (_open) [self cancel:s]; } - (void)close { [self orderOut:nil]; }
 - (void)cancel:(id)s { if (!_open) return; if (display.online) { _dropped++; display_words(MESSAGE_PICK, (uint32_t)_number, 2, 0, 0); } [self _finish:NO]; } - (void)ok:(id)s { }
 - (void)_finish:(BOOL)y {
+  if (getenv("MXE_DEBUG")) NSLog(@"MXE: the panel %p ends with %d, %s, modal is %@", self, y, _then ? "a block waits" : "a loop waits", [NSApp modalWindow]);
   _open = NO; NSModalResponse r = y ? NSModalResponseOK : NSModalResponseCancel; if (!_then) { if ([NSApp modalWindow] == self) [NSApp stopModalWithCode:r]; return; } void (^f)(NSModalResponse) = _then; _then = nil; [_owner autorelease]; _owner = nil; f(r); [f release]; [self release];
 }
 - (void)_picked:(NSString *)paths {

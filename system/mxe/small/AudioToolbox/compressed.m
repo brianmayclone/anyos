@@ -111,7 +111,7 @@ OSStatus coder_set(Converter *c, UInt32 what, UInt32 n, const void *v) {
       if (k->count || k->ended) return BAD_STATE; k->bits_per_second = nearest(&c->to, w); close_codec(k); return 0;
     case 'vbrq': if (!k->encodes) return NO_PROPERTY; if (n < 4) return BAD_SIZE; if (k->count || k->ended) return BAD_STATE; // 0 to 127: from small to good
       k->bits_per_second = nearest(&c->to, (24000 + 1300 * MIN(w, 127)) * c->to.channels); close_codec(k); return 0;
-    case 'cmgc': { if (k->encodes) return NO_PROPERTY; NSData *d = config_in(v, n); if (!d) return BAD_DATA; [k->config release]; k->config = [d retain]; close_codec(k); return 0; }
+    case 'cmgc': case 'dmgc': { if (k->encodes) return NO_PROPERTY; NSData *d = config_in(v, n); if (!d) return BAD_DATA; [k->config release]; k->config = [d retain]; close_codec(k); return 0; }
     case 'icl ': case 'ocl ': if (n < 4) return BAD_SIZE; if (k->encodes == (what == 'icl ')) { k->layout = w; arrange(c); } return 0;
     case 'prim': if (n < 8) return BAD_SIZE; memcpy(k->prime, v, 8); return 0;
     case 'chmp': return AudioConverterSetProperty(k->plain, what, n, v);
