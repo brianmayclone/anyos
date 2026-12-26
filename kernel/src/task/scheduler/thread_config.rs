@@ -522,6 +522,28 @@ pub(crate) fn linux_socket_credentials(claim: Option<[u32; 3]>) -> Option<(u32, 
     Some((pid, uid, gid))
 }
 
+/// IPC namespace and effective user of a Linux process that descends from
+/// the calling thread.
+pub(crate) fn linux_child_ipc(process: u32) -> Option<(u32, u16)> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let caller = sched.threads[sched.current_idx(get_cpu_id())?].tid;
+    let idx = sched.find_idx(process)?;
+    if !sched.threads[idx].abi.is_linux() || sched.threads[idx].state == ThreadState::Terminated {
+        return None;
+    }
+    let mut at = Some(idx);
+    for _ in 0..16 {
+        let parent = sched.threads[at?].parent_tid;
+        if parent == caller {
+            let t = &sched.threads[idx];
+            return Some((crate::syscall::linux::objects::ipc_space(&t.linux_identity), t.uid));
+        }
+        at = sched.find_idx(parent);
+    }
+    None
+}
+
 pub(crate) fn linux_job(tid: u32) -> Option<LinuxJob> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;

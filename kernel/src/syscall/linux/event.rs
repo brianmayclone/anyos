@@ -435,6 +435,7 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
     // Size the snapshot to this epoll instance, independently of RLIMIT_NOFILE.
     let watches = list.lock().len();
     let mut snapshot = Vec::with_capacity(watches);
+    let mut data = data_wait::DataWait::default();
     loop {
         let mut count = 0;
         snapshot.clear();
@@ -498,6 +499,11 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
         if scheduler::current_has_pending_signal() {
             return linux_err(EINTR);
         }
-        crate::net::wait_for_poll_progress();
+        // Watches can change meanwhile. An edge-triggered one may leave data.
+        data.clear();
+        for watch in snapshot.iter().filter(|w| !w.disabled) {
+            data.add(watch.kind, watch.mask as i16);
+        }
+        data.sleep();
     }
 }

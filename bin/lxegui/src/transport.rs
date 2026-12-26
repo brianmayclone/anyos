@@ -3,12 +3,12 @@
 use alloc::{boxed::Box, collections::VecDeque};
 use anyos_std::{
     fs,
-    net::{self, LxeBuffer, LxeStream},
+    net::{self, LxeBuffer, LxeSegment, LxeStream},
     process, sys,
 };
 use core::{mem::ManuallyDrop, sync::atomic::Ordering};
 
-use crate::x11::shared::{Fence, Host, Memory};
+use crate::x11::{shared::{Fence, Host, Memory}, shm::Segment};
 
 const LOCAL: u32 = 1 << 31;
 const GONE: u32 = u32::MAX - 1;
@@ -108,6 +108,27 @@ pub fn send(handle: u32, mut data: &[u8], fd: Option<u32>) -> bool {
         }
     }
     true
+}
+
+/// Sleep for `ms`, or until a client has sent something.
+pub fn wait(handles: &[u32], ms: u32) {
+    // Local sockets are only there with a graphics card.
+    if handles.iter().any(|&h| is_local(h)) || !net::tcp_wait_readable(handles, ms) {
+        process::sleep(ms);
+    }
+}
+
+/// Shared memory of the client, with the client's own rights.
+pub fn segment(handle: u32, id: u32, read_only: bool) -> Option<Box<dyn Segment>> {
+    let segment = LxeSegment::attach(handle & !LOCAL, is_local(handle), id, read_only).ok()?;
+    Some(Box::new(segment))
+}
+
+impl Segment for LxeSegment {
+    fn size(&self) -> usize { LxeSegment::size(self) }
+    fn read_only(&self) -> bool { LxeSegment::read_only(self) }
+    fn read(&self, at: usize, out: &mut [u8]) { LxeSegment::read(self, at, out) }
+    fn write(&self, at: usize, data: &[u8]) { LxeSegment::write(self, at, data) }
 }
 
 /// Received descriptors that no request has taken yet.

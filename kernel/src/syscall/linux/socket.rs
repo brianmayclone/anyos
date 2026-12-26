@@ -2066,6 +2066,18 @@ fn socket_index(socket_id: u32) -> Option<usize> {
     }
 }
 
+/// The TCP connection of a connected socket.
+pub(super) fn connection(socket_id: u32) -> Option<u32> {
+    connection_of(&socket_entry(socket_id)?)
+}
+
+fn connection_of(entry: &LinuxSocketEntry) -> Option<u32> {
+    match entry.state {
+        LinuxSocketState::TcpConnected { tcp_id, .. } | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => Some(tcp_id),
+        _ => None,
+    }
+}
+
 fn socket_entry(socket_id: u32) -> Option<LinuxSocketEntry> {
     let idx = socket_index(socket_id)?;
     let network = netns::current_id();
@@ -2554,6 +2566,14 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
     if (8..=12).contains(&op) {
         return native_buffer(op, fd, ptr, len) as u32;
     }
+    // Shared memory of the program at the other end, see picture_memory.
+    #[cfg(target_arch = "x86_64")]
+    match op {
+        14 => return picture_memory::attach(fd, ptr) as u32,
+        15 => return picture_memory::detach(ptr) as u32,
+        16 => return wait_for_clients(fd, ptr, len) as u32,
+        _ => {}
+    }
     let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) as u32; };
     let Some(entry) = socket_entry(id) else { return linux_err(EBADF) as u32; };
     let result = match (op, entry.state) {
@@ -2601,6 +2621,32 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         _ => linux_err(EINVAL),
     };
     result as u32
+}
+
+/// Sleep until one of `count` TCP connections has something to read, at most
+/// for some milliseconds.
+#[cfg(target_arch = "x86_64")]
+fn wait_for_clients(count: u32, ids: u64, ms: u64) -> u64 {
+    let mut list = [0u32; 64];
+    let Some(list) = list.get_mut(..count as usize).filter(|l| !l.is_empty()) else { return linux_err(EINVAL) };
+    if !handlers::helpers::is_user_range_accessible(ids, 4 * count as u64) { return linux_err(EFAULT); }
+    for (i, id) in list.iter_mut().enumerate() {
+        // SAFETY: checked above. Unaligned addresses are allowed.
+        *id = unsafe { core::ptr::read_unaligned((ids as *const u32).add(i)) };
+    }
+    let hz = crate::arch::hal::timer_frequency_hz() as u64;
+    let ticks = (ms.min(1000) * hz / 1000).max(1) as u32;
+    crate::net::tcp::wait_readable(list, crate::arch::hal::timer_current_ticks().wrapping_add(ticks));
+    0
+}
+
+/// The process at the other end of a local socket.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn unix_peer(fd: u32) -> Option<u32> {
+    match socket_entry(fd_socket_id(fd).ok()?)?.state {
+        LinuxSocketState::UnixPair { peer, .. } => Some(peer.pid),
+        _ => None,
+    }
 }
 
 /// What a native display server does with descriptors of Linux programs:

@@ -10,7 +10,7 @@ use core::sync::atomic::AtomicBool;
 /// the receiving process decides how IDs map into its own namespace.
 #[derive(Clone, Copy)]
 pub(super) struct Peer {
-    pid: u32,
+    pub(super) pid: u32,
     uid: u16,
     gid: u16,
 }

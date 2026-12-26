@@ -21,6 +21,10 @@ pub(super) fn wait(
 ) -> Result<(), i32> {
     let start = io::wait_start();
     let limit = entry.timeouts[side as usize];
+    let mut data = data_wait::DataWait::default();
+    if matches!(side, Side::Receive) {
+        data.add_connection(connection_of(entry));
+    }
     loop {
         crate::net::poll();
         if ready() {
@@ -39,7 +43,7 @@ pub(super) fn wait(
         if scheduler::current_signal_interrupts_io() {
             return Err(if limit == 0 { ERESTARTSYS } else { EINTR });
         }
-        crate::net::wait_for_poll_progress();
+        data.sleep();
     }
 }
 

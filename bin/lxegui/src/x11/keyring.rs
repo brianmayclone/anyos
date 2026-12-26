@@ -7,7 +7,7 @@
 use super::protocol::{error, id, put32, reply};
 use alloc::{format, string::String, vec::Vec};
 
-pub(super) const OPCODE: u8 = 158;
+pub(super) const OPCODE: u8 = 162;
 pub(super) const NAME: &[u8] = b"ANYOS-KEYRING";
 /// The keyring takes no larger secret.
 const MAX_RECORD: usize = 16 * 1024;

@@ -53,6 +53,24 @@ pub(crate) fn own_by_descriptor(id: u32) {
     }
 }
 
+/// The process at the other end of a connection of the calling thread, if
+/// that is a Linux program on this computer.
+pub(crate) fn loopback_peer(id: u32) -> Option<u32> {
+    let caller = crate::task::scheduler::current_tid();
+    let stack = &*namespace::current();
+    let connections = stack.tcp.lock();
+    let table = connections.as_ref()?;
+    let own = table.get(id as usize)?.as_ref()?;
+    if own.owner_tid != caller || own.is_ipv6 || own.state != TcpState::Established {
+        return None;
+    }
+    table.iter().flatten().find(|other| {
+        !other.is_ipv6 && other.state == TcpState::Established
+            && (other.local_ip, other.local_port) == (own.remote_ip, own.remote_port)
+            && (other.remote_ip, other.remote_port) == (own.local_ip, own.local_port)
+    }).map(|other| other.stream.process).filter(|&process| process != 0)
+}
+
 /// Insert an IPv4 connection into the fast 4-tuple hash.
 pub(crate) fn insert_slot_hash(stack: &NetworkNamespace, table: &[Option<Tcb>], idx: usize) {
     if let Some(tcb) = table.get(idx).and_then(|slot| slot.as_ref()) {

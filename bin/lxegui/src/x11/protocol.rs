@@ -85,14 +85,14 @@ const BAD_REGION: u8 = 180;
 
 /// Clients on a local socket can also pass buffers of a graphics card.
 pub(super) fn query_extension(seq: u16, b: &[u8], local: bool) -> Vec<u8> {
-    use super::{glx, shared, xi};
+    use super::{glx, shared, shm, xi};
     if b[0] == 99 && b.len() == 4 {
-        let mut names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension\x08XINERAMA\x09XKEYBOARD".to_vec();
+        let mut names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension\x08XINERAMA\x09XKEYBOARD\x07MIT-SHM".to_vec();
         if local {
             names.extend_from_slice(b"\x04DRI3\x04SYNC");
         }
         let mut out = reply(seq, names.len());
-        out[1] = if local { 11 } else { 9 };
+        out[1] = if local { 12 } else { 10 };
         out[32..32 + names.len()].copy_from_slice(&names);
         return out;
     }
@@ -112,6 +112,7 @@ pub(super) fn query_extension(seq: u16, b: &[u8], local: bool) -> Vec<u8> {
         b"SYNC" if local => out[8..12].copy_from_slice(&[1, shared::SYNC, shared::SYNC_EVENT, shared::SYNC_ERROR]),
         b"XKEYBOARD" => out[8..12].copy_from_slice(&[1, xkb::OPCODE, xkb::EVENT, xkb::ERROR]),
         super::keyring::NAME => out[8..12].copy_from_slice(&[1, super::keyring::OPCODE, 0, 0]),
+        shm::NAME => out[8..12].copy_from_slice(&[1, shm::OPCODE, shm::EVENT, shm::ERROR]),
         b"XINERAMA" => out[8..12].copy_from_slice(&[1, XINERAMA, 0, 0]),
         _ => {}
     }

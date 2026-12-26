@@ -218,6 +218,8 @@ The Linux syscall layer is split by responsibility:
 | `kernel/src/syscall/linux/procfs.rs` | small pseudo `/proc` files |
 | `kernel/src/syscall/linux/fs.rs` | path, metadata and directory syscalls |
 | `kernel/src/syscall/linux/io.rs` | fd I/O, polling, fcntl and ioctl |
+| `kernel/src/syscall/linux/data_wait.rs` | Waiting that ends as soon as a TCP connection has data |
+| `kernel/src/syscall/linux/picture_memory.rs` | Shared memory of Linux programs for the X11 server |
 | `kernel/src/syscall/linux/memory.rs` | `brk`, `mmap`, `mprotect` and `arch_prctl` |
 | `kernel/src/syscall/linux/process.rs` | identity, time, signals, rlimits and process shims |
 

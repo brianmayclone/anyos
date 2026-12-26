@@ -12,6 +12,8 @@ mod present;
 mod protocol;
 #[path = "../../bin/lxegui/src/x11/shared.rs"]
 mod shared;
+#[path = "../../bin/lxegui/src/x11/shm.rs"]
+mod shm;
 use drawable::{Drawables, GraphicsContext};
 use protocol::{id, put16, put32, word, State};
 
@@ -673,7 +675,7 @@ fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let answer = protocol::query_extension(7, &ext, false);
     assert_eq!(&answer[8..12], &[1, protocol::BIG_REQUESTS, 0, 0]);
     let names = protocol::query_extension(8, &req(99, 0, 4), false);
-    assert_eq!(names[1], 9);
+    assert_eq!(names[1], 10);
     assert_eq!(&names[51..70], b"\x0cBIG-REQUESTS\x05RANDR");
     assert_eq!(&names[70..110], b"\x0fXInputExtension\x17Generic Event Extension");
     assert_eq!(&names[110..129], b"\x08XINERAMA\x09XKEYBOARD");
@@ -2995,7 +2997,7 @@ mod buffers {
             assert_eq!(protocol::query_extension(1, &ext, true)[8..12], answer);
         }
         let names = protocol::query_extension(1, &req(99, 0, 4), true);
-        assert_eq!(names[1], 11);
+        assert_eq!(names[1], 12);
         assert_eq!(names.len(), 32 + id(&names, 4) as usize * 4);
     }
 }
@@ -3202,4 +3204,123 @@ fn hint_when_a_program_goes_on_without_a_window() {
     state.due(at(100), true, true);
     state.due(at(200), false, true);
     assert!(!state.due(at(9000), false, true));
+}
+
+/// Shared memory of a program, for the tests of MIT-SHM.
+struct Memory(std::rc::Rc<std::cell::RefCell<Vec<u8>>>, bool);
+impl shm::Segment for Memory {
+    fn size(&self) -> usize { self.0.borrow().len() }
+    fn read_only(&self) -> bool { self.1 }
+    fn read(&self, at: usize, out: &mut [u8]) { out.copy_from_slice(&self.0.borrow()[at..at + out.len()]) }
+    fn write(&self, at: usize, data: &[u8]) { self.0.borrow_mut()[at..at + data.len()].copy_from_slice(data) }
+}
+
+fn shm_put(total: (u16, u16), from: (u16, u16), size: (u16, u16), offset: u32) -> Vec<u8> {
+    let mut b = req(shm::OPCODE, shm::PUT, 40);
+    put32(&mut b, 4, 0x20_0001);
+    put32(&mut b, 8, 0x20_0002);
+    for (at, v) in [(12, total.0), (14, total.1), (16, from.0), (18, from.1), (20, size.0), (22, size.1), (24, 5), (26, 6)] {
+        put16(&mut b, at, v);
+    }
+    (b[28], b[29], b[30]) = (24, 2, 1);
+    put32(&mut b, 32, 0x20_0009);
+    put32(&mut b, 36, offset);
+    b
+}
+
+#[test]
+fn extension_numbers_are_unique() {
+    let mut seen = [None::<&str>; 256];
+    for name in ["GLX", "Present", "XFIXES", "BIG-REQUESTS", "RANDR", "XInputExtension", "Generic Event Extension",
+        "XINERAMA", "XKEYBOARD", "DRI3", "SYNC", "MIT-SHM", "ANYOS-KEYRING"] {
+        let mut b = req(98, 0, 8 + name.len());
+        put16(&mut b, 4, name.len() as u16);
+        b[8..8 + name.len()].copy_from_slice(name.as_bytes());
+        let out = protocol::query_extension(1, &b, true);
+        assert_eq!(out[8], 1, "{name}");
+        assert_eq!(seen[out[9] as usize].replace(name), None, "{name}");
+    }
+}
+
+#[test]
+fn shared_memory_segments_belong_to_their_client() {
+    let mut segments = shm::Segments::default();
+    let mut ask = |b: &[u8], memory: Option<bool>| segments.request(7, b, 0x20_0000, |id, read_only| {
+        assert_eq!(id, 44);
+        memory.map(|_| Box::new(Memory(Default::default(), read_only)) as Box<dyn shm::Segment>)
+    });
+    let version = ask(&req(shm::OPCODE, 0, 4), None);
+    assert_eq!((version[1], word(&version, 8), word(&version, 10)), (0, 1, 1));
+    let mut attach = req(shm::OPCODE, 1, 16);
+    put32(&mut attach, 4, 0x20_0009);
+    put32(&mut attach, 8, 44);
+    let refused = ask(&attach, None);
+    assert_eq!((refused[0], refused[1], refused[8], refused[10]), (0, 10, 1, shm::OPCODE));
+    assert!(ask(&attach, Some(true)).is_empty());
+    assert_eq!(ask(&attach, Some(true))[1], 14, "the number is taken");
+    put32(&mut attach, 4, 0x40_0009);
+    assert_eq!(ask(&attach, Some(true))[1], 14, "the number of another client");
+    let mut detach = req(shm::OPCODE, 2, 8);
+    put32(&mut detach, 4, 0x20_0009);
+    assert!(ask(&detach, None).is_empty());
+    assert_eq!(ask(&detach, None)[1], shm::ERROR);
+    assert_eq!(ask(&req(shm::OPCODE, 5, 28), None)[1], 17);
+    assert_eq!(ask(&req(shm::OPCODE, 6, 12), None)[1], 1);
+    assert_eq!(ask(&req(shm::OPCODE, 1, 12), None)[1], 16);
+}
+
+#[test]
+fn shared_pictures_become_core_requests() {
+    // 4 x 3 pixels after 8 bytes. Every pixel is its own number.
+    let bytes: Vec<u8> = [0u32; 2].into_iter().chain(0..12).flat_map(u32::to_le_bytes).collect();
+    let memory = Memory(std::rc::Rc::new(bytes.into()), false);
+    let mut out = vec![9; 500];
+    let part = shm_put((4, 3), (1, 1), (2, 2), 8);
+    let event = shm::put(7, &part, Some(&memory), Some(24), &mut out).unwrap().unwrap();
+    assert_eq!((out[0], out[1], word(&out, 12), word(&out, 14), word(&out, 16), word(&out, 18), out[21]), (72, 2, 2, 2, 5, 6, 24));
+    assert_eq!((id(&out, 4), id(&out, 8)), (0x20_0001, 0x20_0002));
+    let pixels: Vec<u32> = out[24..].chunks_exact(4).map(|p| id(p, 0)).collect();
+    assert_eq!(pixels, [5, 6, 9, 10]);
+    assert_eq!((event[0], word(&event, 2), id(&event, 4), word(&event, 8), event[10]), (shm::EVENT, 7, 0x20_0001, 3, shm::OPCODE));
+    assert_eq!((id(&event, 12), id(&event, 16)), (0x20_0009, 8));
+    let whole = shm_put((4, 3), (0, 0), (4, 3), 8);
+    shm::put(7, &whole, Some(&memory), Some(24), &mut out).unwrap();
+    assert_eq!((out.len(), id(&out, 24), id(&out, 68)), (72, 0, 11));
+
+    let mut check = |b: &[u8], memory, depth, code| {
+        assert_eq!(shm::put(7, b, memory, depth, &mut out).unwrap_err()[1], code);
+    };
+    check(&whole, None, Some(24), shm::ERROR);
+    check(&whole, Some(&memory), None, 9);
+    check(&whole, Some(&memory), Some(32), 8);
+    check(&shm_put((4, 3), (0, 0), (4, 3), 12), Some(&memory), Some(24), 10);
+    check(&shm_put((4, 3), (0, 0), (4, 3), u32::MAX), Some(&memory), Some(24), 10);
+    check(&shm_put((u16::MAX, u16::MAX), (0, 0), (1, 1), 0), Some(&memory), Some(24), 10);
+    check(&shm_put((4, 3), (3, 0), (2, 1), 8), Some(&memory), Some(24), 2);
+    check(&shm_put((4, 3), (0, 0), (u16::MAX, 1), 8), Some(&memory), Some(24), 2);
+    check(&whole[..36], Some(&memory), Some(24), 16);
+}
+
+#[test]
+fn pictures_are_fetched_into_writable_segments_only() {
+    let store = std::rc::Rc::new(std::cell::RefCell::new(vec![0; 40]));
+    let mut b = req(shm::OPCODE, shm::GET, 32);
+    put32(&mut b, 4, 0x20_0001);
+    put16(&mut b, 12, 2);
+    put16(&mut b, 14, 3);
+    put32(&mut b, 16, u32::MAX);
+    b[20] = 2;
+    put32(&mut b, 28, 16);
+    let memory = Memory(store.clone(), false);
+    let core = shm::get(7, &b, Some(&memory), Some(24)).unwrap();
+    assert_eq!((core[0], core[1], word(&core, 12), word(&core, 14), id(&core, 16)), (73, 2, 2, 3, u32::MAX));
+    let mut answer = protocol::reply(7, 24);
+    answer[1] = 24;
+    answer[32..].fill(0xab);
+    let out = shm::got(&b, &memory, &answer);
+    assert_eq!((out[0], out[1], id(&out, 4), id(&out, 12)), (1, 24, 0, 24));
+    assert!(store.borrow()[..16].iter().all(|&v| v == 0) && store.borrow()[16..].iter().all(|&v| v == 0xab));
+    assert_eq!(shm::get(7, &b, Some(&Memory(store.clone(), true)), Some(24)).unwrap_err()[1], 10);
+    put32(&mut b, 28, 20);
+    assert_eq!(shm::get(7, &b, Some(&memory), Some(24)).unwrap_err()[1], 10);
 }

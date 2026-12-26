@@ -456,3 +456,38 @@ pub fn recv_available(socket_id: u32) -> u32 {
         None => u32::MAX,
     }
 }
+
+/// Sleep until one of the connections has data or has ended, at most until
+/// the tick. False if there was no reason to sleep.
+pub(crate) fn wait_readable(ids: &[u32], wake_at: u32) -> bool {
+    let tid = crate::task::scheduler::current_tid();
+    let stack = &*namespace::current();
+    let ready = |tcb: &Tcb| {
+        !tcb.recv_buf.is_empty() || tcb.reset_received || tcb.fin_received
+            || matches!(tcb.state, TcpState::CloseWait | TcpState::Closed)
+    };
+    {
+        let mut connections = stack.tcp.lock();
+        let Some(table) = connections.as_mut() else { return false };
+        let missing = |id: &u32| table.get(*id as usize).and_then(Option::as_ref).is_none_or(ready);
+        if ids.is_empty() || ids.iter().any(missing) {
+            return false;
+        }
+        for &id in ids {
+            if let Some(tcb) = table[id as usize].as_mut() {
+                tcb.waiting_tid = tid;
+            }
+        }
+        // Input takes the same lock before it wakes, so no wake gets lost.
+        crate::task::scheduler::prepare_to_block_until(wake_at);
+    }
+    crate::task::scheduler::schedule();
+    let mut connections = stack.tcp.lock();
+    let Some(table) = connections.as_mut() else { return true };
+    for &id in ids {
+        if let Some(tcb) = table.get_mut(id as usize).and_then(Option::as_mut).filter(|t| t.waiting_tid == tid) {
+            tcb.waiting_tid = 0;
+        }
+    }
+    true
+}

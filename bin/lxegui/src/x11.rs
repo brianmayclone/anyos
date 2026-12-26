@@ -25,6 +25,7 @@ mod software;
 mod present;
 mod protocol;
 pub(crate) mod shared;
+pub(crate) mod shm;
 mod size;
 mod tray_menu;
 use core::cell::{Cell, RefCell};
@@ -197,6 +198,7 @@ struct Display {
     local: bool,
     descriptors: transport::Descriptors,
     shared: shared::Shared,
+    segments: shm::Segments,
     randr: protocol::randr::Randr,
     regions: protocol::Regions,
     renderer: Option<indirect::Renderer>,
@@ -2362,6 +2364,8 @@ struct Connection {
     big_requests: bool,
     queue: Vec<u8>,
     queued: usize,
+    /// The last picture out of shared memory, as a request.
+    picture: Vec<u8>,
     sequence: u16,
     started: u32,
 }
@@ -2375,6 +2379,54 @@ impl Drop for Connection {
             view.window.destroy();
         }
     }
+}
+
+/// A request for shared memory. The result is the event that follows after
+/// the picture, which is in `picture`, or None if nothing is left to do.
+fn shared_memory(
+    fd: u32,
+    seq: u16,
+    b: &[u8],
+    own: &mut Display,
+    before: &mut [Connection],
+    after: &mut [Connection],
+    picture: &mut Vec<u8>,
+) -> Result<Option<Option<[u8; 32]>>> {
+    if !matches!(b[1], shm::PUT | shm::GET) {
+        let base = own.base;
+        let out = own.segments.request(seq, b, base, |id, read_only| transport::segment(fd, id, read_only));
+        return if out.is_empty() { Ok(None) } else { send(fd, &out).map(|_| None) };
+    }
+    // Drawables and segments may belong to another connection.
+    let base_of = |at| if b.len() >= at + 4 { id(b, at) & !protocol::RESOURCE_MASK } else { 0 };
+    let segment_at = if b[1] == shm::PUT { 32 } else { 24 };
+    let (surface, memory) = (base_of(4), base_of(segment_at));
+    let mut displays: Vec<&mut Display> = Vec::with_capacity(1 + before.len() + after.len());
+    displays.push(own);
+    displays.extend(before.iter_mut().chain(after.iter_mut()).filter(|c| c.ready).map(|c| &mut c.display));
+    let find = |displays: &[&mut Display]| displays.iter().position(|d| d.base == memory);
+    let segment = find(&displays).and_then(|i| displays[i].segments.get(id(b, segment_at)));
+    let owner = displays.iter().position(|d| d.base == surface);
+    let depth = owner.and_then(|i| displays[i].tree.get(id(b, 4)).ok()).map(|s| s.depth);
+    if b[1] == shm::PUT {
+        return match shm::put(seq, b, segment, depth, picture) {
+            Ok(event) => Ok(Some(event)),
+            Err(error) => send(fd, &error).map(|_| None),
+        };
+    }
+    let core = match shm::get(seq, b, segment, depth) {
+        Ok(core) => core,
+        Err(error) => return send(fd, &error).map(|_| None),
+    };
+    let d = &mut *displays[owner.ok_or("missing drawable")?];
+    d.shared.pull(id(b, 4), &mut d.tree);
+    picture.clear();
+    d.tree.get_image(seq, &core, &mut d.pixels, |part| {
+        picture.extend_from_slice(part);
+        Ok(())
+    })?;
+    let segment = find(&displays).and_then(|i| displays[i].segments.get(id(b, segment_at)));
+    send(fd, &shm::got(b, segment.ok_or("missing segment")?, picture)).map(|_| None)
 }
 
 impl Connection {
@@ -2393,6 +2445,7 @@ impl Connection {
             big_requests: false,
             queue: Vec::new(),
             queued: 0,
+            picture: Vec::new(),
             sequence: 0,
             started: sys::uptime_ms(),
         }
@@ -2454,8 +2507,19 @@ impl Connection {
                 setup(fd, self.base, self.display.desktop)?;
                 self.ready = true;
             } else {
-                let request = &b[offset..size];
+                let mut request = &b[offset..size];
                 let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+                let mut completion = None;
+                if request[0] == shm::OPCODE {
+                    // A picture goes on like one that came over the connection.
+                    let next = shared_memory(fd, sequence, request, &mut self.display, before, after, &mut self.picture)?;
+                    let Some(event) = next else {
+                        used += size;
+                        continue;
+                    };
+                    completion = event;
+                    request = &self.picture;
+                }
                 let mut events = Vec::new();
                 let mut borrowed = [None, None];
                 for (slot, xid) in borrowed.iter_mut().zip(protocol::contexts(request)) {
@@ -2584,6 +2648,9 @@ impl Connection {
                         peer.display.gc.insert(xid, gc);
                     }
                 }
+                if let Some(event) = completion {
+                    send(fd, &event)?;
+                }
                 for event in events {
                     self.display.deliver_selection(fd, sequence, &event)?;
                     for peer in before.iter().chain(after.iter()) {
@@ -2637,6 +2704,10 @@ impl keyring::Records for SystemKeyring {
     fn delete(&mut self, name: &str) -> core::result::Result<(), keyring::Failed> {
         libkeyring::Keyring::connect().and_then(|mut k| k.delete(name)).map_err(|_| keyring::Failed)
     }
+}
+
+fn sockets(clients: &[Connection]) -> Vec<u32> {
+    clients.iter().filter_map(|c| c.socket.as_ref()).map(|s| s.0).collect()
 }
 
 pub(super) fn serve(
@@ -2842,14 +2913,15 @@ pub(super) fn serve(
         } else if now.wrapping_sub(last_traffic) < 32 {
             // Mesa and GTK alternate synchronous queries and X11 writes.
             // Avoid an entire idle interval between messages of a hot frame.
-            process::sleep(1);
+            // Input and pictures that wait for their time need the interval.
+            transport::wait(&sockets(&clients), 1);
         } else {
             // Windowless launchers can keep a display connection open.
             // Back off after the last frame, keeping trays responsive.
             if visible {
-                process::sleep(8);
+                transport::wait(&sockets(&clients), 8);
             } else {
-                process::sleep(idle_ms);
+                transport::wait(&sockets(&clients), idle_ms);
                 idle_ms = (idle_ms * 2).min(32);
             }
         }

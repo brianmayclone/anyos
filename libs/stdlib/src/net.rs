@@ -1371,6 +1371,66 @@ impl Drop for LxeBuffer {
     }
 }
 
+/// Sleep until one of up to 64 TCP connections has data or has ended, at most
+/// for `ms`. False if it could not wait.
+#[cfg(target_pointer_width = "64")]
+pub fn tcp_wait_readable(connections: &[u32], ms: u32) -> bool {
+    syscall4(SYS_LXE_UNIX, 16, connections.len() as u64, connections.as_ptr() as u64, ms as u64) as i32 == 0
+}
+
+/// A shared memory segment (shmget) of the Linux program at the other end of
+/// a connection. The program can change it at any time, so bytes are only
+/// copied and never borrowed.
+#[cfg(target_arch = "x86_64")]
+pub struct LxeSegment {
+    base: *mut u8,
+    size: usize,
+    read_only: bool,
+}
+
+#[cfg(target_arch = "x86_64")]
+impl LxeSegment {
+    /// With the rights of that program, which must descend from the caller.
+    /// `local` says that the connection is an `LxeStream`, not a TCP one.
+    pub fn attach(connection: u32, local: bool, segment: u32, read_only: bool) -> Result<Self, i32> {
+        let mut args = [segment as u64, read_only as u64, local as u64];
+        match syscall4(SYS_LXE_UNIX, 14, connection as u64, args.as_mut_ptr() as u64, 0) as i32 {
+            0 => Ok(Self { base: args[0] as *mut u8, size: args[1] as usize, read_only }),
+            code => Err(code),
+        }
+    }
+
+    pub fn size(&self) -> usize { self.size }
+    pub fn read_only(&self) -> bool { self.read_only }
+
+    pub fn read(&self, at: usize, out: &mut [u8]) {
+        assert!(at <= self.size && out.len() <= self.size - at);
+        // SAFETY: inside of the mapping, which lives as long as self.
+        unsafe { copy_shared(self.base.add(at), out.as_mut_ptr(), out.len()) }
+    }
+
+    pub fn write(&self, at: usize, data: &[u8]) {
+        assert!(!self.read_only && at <= self.size && data.len() <= self.size - at);
+        // SAFETY: inside of the mapping, which is writable and lives as long as self.
+        unsafe { copy_shared(data.as_ptr(), self.base.add(at), data.len()) }
+    }
+}
+
+/// Assembly, because another program may write to the memory meanwhile. For
+/// Rust's own copies that would be undefined behavior.
+#[cfg(target_arch = "x86_64")]
+unsafe fn copy_shared(from: *const u8, to: *mut u8, len: usize) {
+    core::arch::asm!("rep movsb", inout("rcx") len => _, inout("rsi") from => _, inout("rdi") to => _,
+        options(nostack, preserves_flags));
+}
+
+#[cfg(target_arch = "x86_64")]
+impl Drop for LxeSegment {
+    fn drop(&mut self) {
+        syscall4(SYS_LXE_UNIX, 15, 0, self.base as u64, 0);
+    }
+}
+
 /// Query one SMB2 server for DFS storage referrals. No target is contacted.
 /// The path starts with a single backslash. Returns the MS-DFSC response size.
 pub fn smb_dfs(ip: [u8; 4], path: &str, response: &mut [u8]) -> Option<usize> {

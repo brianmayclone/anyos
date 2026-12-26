@@ -416,6 +416,19 @@ rustc --edition 2021 --test tests/compat/x11_protocol.rs -o build/x11_protocol
 build/x11_protocol
 ```
 
+[linux_x11_shm.c](linux_x11_shm.c) checks pictures in shared memory
+(MIT-SHM) in the guest: drawing, reading back, wrong offsets and numbers,
+two connections to one window, and a program that is killed. It ends with
+`X11SHM_OK`. Run it with `lxe gui --user`, and once without `--user`: the
+program then also tries a segment of another user, which must be refused.
+`speed WIDTH HEIGHT COUNT` measures a picture with and without shared
+memory. Build it with `cc -O2 -static`, also with `-m32`.
+
+[linux_wake.c](linux_wake.c) asks a second program 1000 questions over TCP
+and waits for each answer with `read`, `poll`, `select` and `epoll`. It ends
+with `WAKE_OK` and prints the time for one question. On the same computer
+this must stay well below one millisecond.
+
 Use `--qemu build/diagnose/kvm` if that local KVM wrapper is available, or
 supply `--ovmf`, `--build` and `--kernel` as needed for a fresh image.
 The image includes two 448 × 256 test pictures and statically linked Linux

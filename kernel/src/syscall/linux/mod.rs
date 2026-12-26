@@ -12,6 +12,7 @@ mod abi;
 mod venus;
 #[cfg(target_arch = "x86_64")]
 pub(super) mod vulkan_service;
+mod data_wait;
 mod event;
 pub(crate) mod devices;
 mod fb;
@@ -38,6 +39,8 @@ pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod case_names;
 mod path;
+#[cfg(target_arch = "x86_64")]
+mod picture_memory;
 mod opath;
 pub(crate) use opath::{open_symlink, path_incref, path_decref, symlink_info, try_path_incref};
 mod process;

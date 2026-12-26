@@ -1362,6 +1362,7 @@ fn select_wait(
     // to a self-pipe and retries pselect with exactly the same descriptors.
     // Publishing an empty set on the first poll loses the wakeup forever.
     let start = wait_start();
+    let mut data = None;
     loop {
         crate::net::poll();
         let mut output = [[0u8; 128]; 3];
@@ -1404,7 +1405,20 @@ fn select_wait(
         if crate::task::scheduler::current_signal_interrupts_io() {
             return linux_err(EINTR);
         }
-        crate::net::wait_for_poll_progress();
+        if data.is_none() {
+            let mut wait = data_wait::DataWait::default();
+            for fd in 0..nfds as usize {
+                if input[0][fd / 8] & 1 << (fd % 8) != 0 {
+                    if let Some(entry) = crate::task::scheduler::current_fd_get(fd as u32) {
+                        wait.add(entry.kind, 1);
+                    }
+                }
+            }
+            data = Some(wait);
+        }
+        if let Some(data) = &mut data {
+            data.sleep();
+        }
     }
 }
 
@@ -1463,6 +1477,7 @@ fn poll_with_deadline(fds_ptr: u64, nfds: u32, timeout_ticks: Option<u32>) -> u6
         *entry = unsafe { (fds_ptr as *const PollFd).add(i).read_unaligned() };
     }
     let start = wait_start();
+    let mut data = None;
     let result = loop {
         if !entries.is_empty() {
             crate::net::poll();
@@ -1488,7 +1503,18 @@ fn poll_with_deadline(fds_ptr: u64, nfds: u32, timeout_ticks: Option<u32>) -> u6
         if crate::task::scheduler::current_signal_interrupts_io() {
             break linux_err(EINTR);
         }
-        crate::net::wait_for_poll_progress();
+        if data.is_none() {
+            let mut wait = data_wait::DataWait::default();
+            for entry in entries.iter().filter(|e| e.fd >= 0) {
+                if let Some(open) = crate::task::scheduler::current_fd_get(entry.fd as u32) {
+                    wait.add(open.kind, entry.events);
+                }
+            }
+            data = Some(wait);
+        }
+        if let Some(data) = &mut data {
+            data.sleep();
+        }
     };
     // Only revents is an output. Recheck permissions after a blocking wait
     // and accept unaligned pollfd arrays on both Linux x86 ABIs.

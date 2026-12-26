@@ -96,6 +96,11 @@ pub(super) fn create(id: &mut LinuxIdentity, flags: u64) -> Result<(), i32> {
     Ok(())
 }
 
+/// The number of the IPC namespace, 0 for the first one.
+pub(crate) fn ipc_space(identity: &LinuxIdentity) -> u32 {
+    identity.ipc.as_ref().map_or(0, |v| v.0)
+}
+
 pub(super) fn current(file: u16) -> u32 {
     let identity = scheduler::current_linux_identity();
     match file {

@@ -287,6 +287,19 @@ cat "$d/transform.log"
   3.0 and returned the expected pixel. The legacy indirect implementation
   serves a smaller set of applications.
 
+## Pictures in shared memory
+
+The X11 server offers MIT-SHM 1.1, without shared pixmaps. A program puts
+its picture into a segment of `shmget`, and the server reads it there. The
+kernel maps the segment with the rights of the program at the other end of
+the connection, not with those of the server. If that fails, the program
+gets an error and sends its pictures over the connection.
+
+A picture of 800 × 600 took 1.9 ms over the connection before, since both
+sides looked for data only once per millisecond. Now data wakes them up: the
+picture takes 1.2 to 1.4 ms over the connection and 0.25 to 0.3 ms in shared
+memory. Measured in a virtual machine on a busy computer.
+
 ## Chrome WebGL 2
 
 With Chrome and the [local test page](../../tests/compat/chrome_webgl.html)
