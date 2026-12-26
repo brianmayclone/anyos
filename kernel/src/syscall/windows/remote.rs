@@ -93,6 +93,11 @@ fn page_access(pd: PhysAddr, address: u64, data: &mut [u8], write: bool) -> Resu
             Access::Absent if !write && let Some(read) = vma::lazy_files::peek(pd, address, data) => {
                 return read.then_some(()).ok_or(PARTIAL_COPY);
             }
+            Access::Absent if write && let Some(there) = vma::lazy_files::bring(pd, address) => {
+                if !there {
+                    return Err(PARTIAL_COPY);
+                }
+            }
             Access::Absent => match virtual_mem::demand_foreign_page(pd, address) {
                 Some(true) => scheduler::adjust_space_user_pages(pd, 1),
                 Some(false) => {}

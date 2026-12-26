@@ -9,6 +9,8 @@ const PAGE: u64 = FRAME_SIZE as u64;
 const BLOCK: u64 = 64 * 1024;
 /// And reads this much around a page that nobody has needed so far.
 const READ: u64 = 256 * 1024;
+/// So much of a view is handled while the registry is held.
+const ROUND: u64 = 1024 * 1024;
 
 #[derive(Clone)]
 struct Mapping {
@@ -70,49 +72,131 @@ pub(crate) fn insert(pd: PhysAddr, start: u64, end: u64, offset: u64, prot: u8, 
 }
 
 /// Load the rest of a range. From then on its pages are ordinary ones, whose
-/// protection can change. Only for the current address space.
+/// protection can change. They no longer show later changes of the file. Only
+/// for the current address space.
 pub(crate) fn settle(pd: PhysAddr, start: u64, end: u64) -> bool {
-    let loaded = (start..end).step_by(FRAME_SIZE)
-        .all(|page| virtual_mem::is_page_mapped(VirtAddr::new(page)) || fault(pd, page) == Some(true));
+    (start..end).step_by(ROUND as usize).all(|at| settle_part(pd, at, end.min(at + ROUND)))
+}
+
+fn settle_part(pd: PhysAddr, start: u64, end: u64) -> bool {
+    let pages = || (start..end).step_by(FRAME_SIZE);
+    let there = |page: u64| virtual_mem::is_page_mapped(VirtAddr::new(page));
+    let mut tries = 0;
+    loop {
+        // Somebody who writes the file all the time has to wait in the end.
+        let file = {
+            let reg = VMA_REGISTRY.lock();
+            let Some(proc) = reg.iter().find(|p| p.pd == pd) else { return false };
+            let first = proc.lazy.0.partition_point(|m| m.end <= start);
+            proc.lazy.0.get(first).filter(|m| m.start < end && tries >= 4).map(|m| m.file.clone())
+        };
+        tries += 1;
+        let loaded = match &file {
+            Some(file) => {
+                let _steady = file.steady.lock();
+                pages().all(|page| there(page) || bring_steady(pd, page, Some(file)) == Some(true)) && take(pd, start, end)
+            }
+            None => {
+                if !pages().all(|page| there(page) || fault(pd, page) == Some(true)) {
+                    return false;
+                }
+                take(pd, start, end)
+            }
+        };
+        if loaded {
+            return true;
+        }
+        // A change of the file has removed pages meanwhile.
+        if tries > 16 {
+            return false;
+        }
+    }
+}
+
+/// Make the pages of a range ordinary ones if all of them are there.
+fn take(pd: PhysAddr, start: u64, end: u64) -> bool {
     let mut reg = VMA_REGISTRY.lock();
-    let Some(proc) = reg.iter_mut().find(|p| p.pd == pd).filter(|_| loaded) else { return false };
-    if proc.lazy.0.try_reserve(2).is_err() {
+    let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else { return false };
+    if proc.lazy.0.try_reserve(2).is_err()
+        || !(start..end).step_by(FRAME_SIZE).all(|page| virtual_mem::is_page_mapped(VirtAddr::new(page)))
+    {
         return false;
     }
     proc.lazy.remove(start, end);
     true
 }
 
+fn find(pd: PhysAddr, addr: u64) -> Option<(Mapping, u8)> {
+    let reg = VMA_REGISTRY.lock();
+    let proc = reg.iter().find(|p| p.pd == pd)?;
+    let mapping = proc.lazy.find(addr)?;
+    Some((mapping.clone(), access(proc, mapping, addr)))
+}
+
 /// Read a page of another process that it has not needed so far, or a part
 /// of one. None if the address belongs to no file.
 pub(crate) fn peek(pd: PhysAddr, addr: u64, out: &mut [u8]) -> Option<bool> {
-    let mapping = {
-        let reg = VMA_REGISTRY.lock();
-        let proc = reg.iter().find(|p| p.pd == pd)?;
-        proc.lazy.find(addr)?.clone()
-    };
+    let (mapping, _) = find(pd, addr)?;
     let offset = mapping.offset + (addr - mapping.start);
     out.fill(0);
     Some(mapping.file.read(offset, offset & !(PAGE - 1), out).is_some())
 }
 
+/// Load one page, also of another process. None if the address belongs to no
+/// file, false if the page cannot be read. Otherwise look again: somebody
+/// else may have been faster.
+pub(crate) fn bring(pd: PhysAddr, addr: u64) -> Option<bool> {
+    let (mapping, _) = find(pd, addr)?;
+    let _steady = mapping.file.steady.lock();
+    bring_steady(pd, addr & !(PAGE - 1), None)
+}
+
+/// The caller holds `steady` of this file.
+fn bring_steady(pd: PhysAddr, page: u64, file: Option<&Arc<MappedFile>>) -> Option<bool> {
+    let (mapping, prot) = find(pd, page)?;
+    if file.is_some_and(|file| !Arc::ptr_eq(file, &mapping.file)) {
+        return Some(false);
+    }
+    let offset = mapping.offset + (page - mapping.start);
+    let Some((data, _)) = load(&mapping.file, offset, PAGE, offset) else { return Some(false) };
+    let mut frames = physical::UserFrames::new(1);
+    let tag = tag(&mapping.file, offset / PAGE);
+    if virtual_mem::file_cow::map_lazy(pd, page, prot, tag, &data, &mut frames, &mapping.file, offset) {
+        crate::task::scheduler::adjust_space_user_pages(pd, 1);
+    }
+    Some(true)
+}
+
 /// The file has new content. Views that only read load their pages again.
+/// In rounds, so that no processor waits long for the registry.
 pub(crate) fn renew(file: &Arc<MappedFile>) {
-    let mut given = Vec::new();
-    {
+    let mut spaces = Vec::new();
+    loop {
         let reg = VMA_REGISTRY.lock();
-        for proc in reg.iter() {
-            let mut count = 0;
-            for m in proc.lazy.0.iter().filter(|m| m.view && m.prot & 2 == 0 && Arc::ptr_eq(&m.file, file)) {
-                count += virtual_mem::foreign::discard(proc.pd, m.start, m.end);
-            }
+        if reg.len() <= spaces.capacity() {
+            spaces.extend(reg.iter().map(|p| p.pd));
+            break;
+        }
+        let count = reg.len() + 8;
+        drop(reg);
+        spaces = Vec::with_capacity(count);
+    }
+    for pd in spaces {
+        let mut at = 0;
+        loop {
+            let reg = VMA_REGISTRY.lock();
+            let Some(proc) = reg.iter().find(|p| p.pd == pd) else { break };
+            let next = proc.lazy.0[proc.lazy.0.partition_point(|m| m.end <= at)..].iter()
+                .find(|m| m.view && m.prot & 2 == 0 && Arc::ptr_eq(&m.file, file));
+            let Some(mapping) = next else { break };
+            let start = at.max(mapping.start);
+            at = mapping.end.min(start + ROUND);
+            let count = virtual_mem::foreign::discard(pd, start, at);
+            drop(reg);
             if count != 0 {
-                given.push((proc.pd, count));
+                crate::task::scheduler::adjust_space_user_pages(pd, -count);
             }
         }
-    }
-    for (pd, count) in given {
-        crate::task::scheduler::adjust_space_user_pages(pd, -count);
     }
 }
 
@@ -160,12 +244,7 @@ pub(in crate::memory) fn fault(pd: PhysAddr, addr: u64) -> Option<bool> {
     let page = addr & !(PAGE - 1);
     // A concurrent mprotect makes the first attempt useless.
     for _ in 0..4 {
-        let (mapping, prot) = {
-            let reg = VMA_REGISTRY.lock();
-            let proc = reg.iter().find(|p| p.pd == pd)?;
-            let mapping = proc.lazy.find(page)?;
-            (mapping.clone(), access(proc, mapping, page))
-        };
+        let (mapping, prot) = find(pd, page)?;
         if virtual_mem::is_page_mapped(VirtAddr::new(page)) {
             return Some(true);
         }
@@ -213,6 +292,7 @@ pub(in crate::memory) fn fault(pd: PhysAddr, addr: u64) -> Option<bool> {
         }
         // Not kept: after the end, no memory for the list, or the file changes.
         if !virtual_mem::is_page_mapped(VirtAddr::new(page)) {
+            let _steady = file.steady.lock();
             let Some((data, _)) = load(file, place(page), PAGE, place(page)) else { return Some(false) };
             frames = physical::UserFrames::new(1);
             installed += virtual_mem::file_cow::map_lazy(

@@ -28,6 +28,10 @@ API U CALL GetModuleFileNameW(H, W *, U);
 API int CALL CreateProcessW(const W *, W *, void *, void *, int, U, void *, const W *, void *, void *);
 API U CALL WaitForSingleObject(H, U);
 API int CALL GetExitCodeProcess(H, U *);
+API int CALL TerminateProcess(H, U);
+API int CALL WriteProcessMemory(H, void *, const void *, size_t, size_t *);
+API int CALL MoveFileExW(const W *, const W *, U);
+API void CALL Sleep(U);
 API __declspec(noreturn) void CALL ExitProcess(U);
 #define PAGE 4096
 #define WORDS (PAGE / 4)
@@ -58,12 +62,31 @@ static W *digits(W *to, uintptr_t n) {
 static void child(const W *s) {
     U pid = (U)number(&s);
     const U *view = (const U *)(uintptr_t)number(&s);
-    H process = OpenProcess(0x10, 0, pid);
+    H process = OpenProcess(0x38, 0, pid);
     size_t n = 0;
     CHECK(process, 2);
+    U *copy = (U *)(uintptr_t)number(&s), word = 77;
+    CHECK(WriteProcessMemory(process, copy + 2 * WORDS + 7, &word, 4, &n) && n == 4, 5);
     CHECK(ReadProcessMemory(process, view + 200 * WORDS - 4, buffer, 2 * PAGE, &n) && n == 2 * PAGE, 3);
     for (U i = 0; i < 2 * WORDS; ++i) CHECK(buffer[i] == 200 * WORDS - 4 + i, 4);
     ExitProcess(0);
+}
+// Ends without giving anything back, with a part of the view loaded.
+static void victim(void) {
+    H file = CreateFileW(F, 0x80000000, 7, 0, 3, 0, 0);
+    const volatile U *view = MapViewOfFile(CreateFileMappingW(file, 0, 2, 0, 0, 0), 4, 0, 0, 0);
+    U n;
+    if (!view || view[120 * WORDS] != 120 * WORDS) ExitProcess(2);
+    CloseHandle(CreateFileW(G, 0x40000000, 7, 0, 2, 0, 0));
+    for (;;) n = view[0], (void)n, Sleep(10);
+}
+static H start(W *line) {
+    static W self[300];
+    static U startup[26];
+    startup[0] = (U)(sizeof(void *) == 8 ? 104 : 68);
+    H process[4];
+    CHECK(GetModuleFileNameW(0, self, 300) && CreateProcessW(self, line, 0, 0, 0, 0, 0, 0, startup, process), 25);
+    return process[0];
 }
 static void poke(U at, U value) {
     U n;
@@ -100,7 +123,10 @@ static void as_image(void) {
 }
 
 void mainCRTStartup(void) {
-    for (const W *s = GetCommandLineW(); *s; ++s) if (*s == '#') child(s + 1);
+    for (const W *s = GetCommandLineW(); *s; ++s) {
+        if (*s == '#') child(s + 1);
+        if (*s == '!') victim();
+    }
     U n, old;
     Info q;
     for (U i = 0; i < PAGES * WORDS; ++i) buffer[i] = i;
@@ -126,20 +152,29 @@ void mainCRTStartup(void) {
     for (U i = 0; i < 50 * WORDS; ++i) CHECK(buffer[i] == 100 * WORDS + i, 22);
     CloseHandle(out);
 
-#ifndef _M_IX86 // 32-bit programs cannot read other processes here.
-    W self[300], line[64] = L"view #";
-    U startup[26] = {sizeof startup};
-    H process[4];
-    digits(digits(line + 6, GetCurrentProcessId()), (uintptr_t)view);
-    CHECK(GetModuleFileNameW(0, self, 300) && CreateProcessW(self, line, 0, 0, 0, 0, 0, 0, startup, process), 25);
-    CHECK(!WaitForSingleObject(process[0], 30000) && GetExitCodeProcess(process[0], &n), 26);
+#ifndef _M_IX86 // 32-bit programs cannot reach other processes here.
+    file = CreateFileW(F, 0x80000000, 7, 0, 3, 0, 0);
+    H other = CreateFileMappingW(file, 0, 8, 0, 0, 0);
+    U *copy = MapViewOfFile(other, 1, 0, 2 * 65536, 0);
+    CHECK(copy && CloseHandle(other) && CloseHandle(file), 24);
+    static W line[80] = L"view #";
+    digits(digits(digits(line + 6, GetCurrentProcessId()), (uintptr_t)view), (uintptr_t)copy);
+    H process = start(line);
+    CHECK(!WaitForSingleObject(process, 30000) && GetExitCodeProcess(process, &n), 26);
     CHECK(!n, 26 + n);
+    CHECK(copy[2 * WORDS + 7] == 77 && copy[2 * WORDS + 8] == 34 * WORDS + 8 && view[34 * WORDS + 7] == 34 * WORDS + 7, 32);
+    CHECK(UnmapViewOfFile(copy), 33);
 #endif
 
     // What another handle writes appears, also on pages that were loaded.
     poke(77 * WORDS + 3, 111);
     poke(250 * WORDS + 3, 222);
     CHECK(view[77 * WORDS + 3] == 111 && view[250 * WORDS + 3] == 222 && view[77 * WORDS + 4] == 77 * WORDS + 4, 42);
+
+    // Untouched pages of the view go to another place of the same file.
+    file = CreateFileW(F, 0x40000000, 7, 0, 3, 0, 0);
+    CHECK(WriteFile(file, view + 160 * WORDS, 20 * PAGE, &n, 0) && n == 20 * PAGE && CloseHandle(file), 43);
+    for (U i = 0; i < 20 * WORDS; ++i) CHECK(view[i] == 160 * WORDS + i, 44);
 
     // Nobody shortens the file under the view.
     file = CreateFileW(F, 0x40000000, 7, 0, 3, 0, 0);
@@ -174,7 +209,35 @@ void mainCRTStartup(void) {
     CHECK(CloseHandle(section), 72);
     file = CreateFileW(F, 0x40000000, 7, 0, 3, 0, 0);
     CHECK(SetFilePointer(file, PAGE, 0, 0) == PAGE && SetEndOfFile(file) && CloseHandle(file), 73);
-    CHECK(DeleteFileW(F) && DeleteFileW(G), 74);
+
+    // The end of a process releases the file, however it ends.
+    DeleteFileW(G);
+    file = CreateFileW(F, 0x40000000, 7, 0, 2, 0, 0);
+    for (U i = 0; i < PAGES * WORDS; ++i) buffer[i] = i;
+    CHECK(WriteFile(file, buffer, sizeof buffer, &n, 0) && CloseHandle(file), 90);
+    W last[8] = L"view !";
+    H dead = start(last), seen = NONE;
+    for (U i = 0; i < 1500 && seen == NONE; ++i) {
+        CHECK(WaitForSingleObject(dead, 20), 91);
+        seen = CreateFileW(G, 0x80000000, 7, 0, 3, 0, 0);
+    }
+    CHECK(seen != NONE && CloseHandle(seen), 92);
+    CHECK(CreateFileW(F, 0x40000000, 7, 0, 2, 0, 0) == NONE && GetLastError() == 1224, 93);
+    CHECK(TerminateProcess(dead, 5) && !WaitForSingleObject(dead, 10000) && CloseHandle(dead), 94);
+
+    // A view keeps the content of a file that another one replaces.
+    file = CreateFileW(F, 0x80000000, 7, 0, 3, 0, 0);
+    section = CreateFileMappingW(file, 0, 2, 0, 0, 0);
+    view = MapViewOfFile(section, 4, 0, 0, 0);
+    CHECK(view && view[0] == 0 && CloseHandle(section) && CloseHandle(file), 95);
+    for (U i = 0; i < PAGES * WORDS; ++i) buffer[i] = 7;
+    file = CreateFileW(G, 0x40000000, 0, 0, 2, 0, 0);
+    CHECK(WriteFile(file, buffer, sizeof buffer, &n, 0) && CloseHandle(file), 96);
+    n = (U)MoveFileExW(G, F, 1); // Windows refuses this, a system may allow it.
+    for (U i = 1; i < PAGES; ++i) CHECK(view[i * WORDS] == i * WORDS, 97);
+    CHECK(UnmapViewOfFile(view), 98);
+    file = CreateFileW(F, 0x40000000, 7, 0, 2, 0, 0);
+    CHECK(file != NONE && CloseHandle(file) && DeleteFileW(F) && (n || DeleteFileW(G)), 74);
     as_image();
     ExitProcess(0);
 }

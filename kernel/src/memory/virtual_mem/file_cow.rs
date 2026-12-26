@@ -470,11 +470,14 @@ fn install(
     file: &alloc::sync::Arc<crate::fs::vfs::mapped::MappedFile>, offset: u64,
 ) -> bool {
     let mapped = super::super::vma::lazy_files::with_page(pd, va, file, offset, prot, || {
-        let virt = VirtAddr::new(va);
-        let saved = lock_page_table_mutation();
-        let ok = read_pte(virt) == 0 && map_page_locked(virt, frame, flags);
-        unlock_page_table_mutation(saved);
-        ok.then_some(())
+        let put = || {
+            let virt = VirtAddr::new(va);
+            let saved = lock_page_table_mutation();
+            let ok = read_pte(virt) == 0 && map_page_locked(virt, frame, flags);
+            unlock_page_table_mutation(saved);
+            ok.then_some(())
+        };
+        if foreign::is_foreign(pd) { foreign::attached(pd, put) } else { put() }
     });
     if mapped.is_none() {
         release_user_frame(frame.as_u64() | flags | PAGE_PRESENT);

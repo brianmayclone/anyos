@@ -13,7 +13,7 @@ pub(crate) fn is_foreign(pd: PhysAddr) -> bool {
 
 /// Run `f` on the page tables of `pd`. Interrupts stay off, so that nothing
 /// saves the borrowed page table as the one of the current thread.
-fn attached<R>(pd: PhysAddr, f: impl FnOnce() -> R) -> R {
+pub(super) fn attached<R>(pd: PhysAddr, f: impl FnOnce() -> R) -> R {
     let saved = crate::arch::hal::save_and_disable_interrupts();
     let own = current_cr3();
     crate::arch::hal::switch_page_table(pd.as_u64());

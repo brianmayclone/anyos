@@ -810,6 +810,21 @@ file on any path, also when a module of the same name is loaded. `EnumResourceTy
 A view of an image larger than the limit of a shared memory object works from a snapshot.
 Tests: `build-pe-resource-names.sh`, `build-pe-large-view.sh`.
 
+Views that only read, private views and images without code load their pages on first access
+if the file has 256 KB or more (`kernel/src/fs/vfs/mapped/`, `kernel/src/memory/vma/lazy_files.rs`).
+Processes share these pages. While the file is open for writing somewhere, the section loads
+all of it at once, as smaller files do.
+
+- A view that only reads shows what is written to the file. Pages whose protection was changed
+  with `VirtualProtect`, and private views, keep what they have loaded. Windows shows changes there, too.
+- A file cannot become shorter while a section or view of it exists: error 1224. This ends with
+  the last handle and view, also when the process is terminated.
+- A page that cannot be read raises `EXCEPTION_IN_PAGE_ERROR`.
+
+Test: `build-pe-view-on-demand.sh` makes `viewdemand` (rules above), `viewrace` (reading, protecting and
+writing at the same time, 40 seconds) and `viewimages` (compares the images of all DLLs in directories
+with their files).
+
 ## Application hives
 
 `RegLoadAppKey` opens a registry file as a private hive (`libs/libwxecore/registry_app.h`).
