@@ -9,7 +9,8 @@ build() {
     declare -A names=(
         [kernel32]="ExitProcess@4"
         [oleaut32]="SysAllocString@4 SysStringLen@4"
-        [ole32]="PropVariantClear@4 PropVariantCopy@8 FreePropVariantArray@8 CoTaskMemAlloc@4"
+        [ole32]="PropVariantClear@4 PropVariantCopy@8 FreePropVariantArray@8 CoTaskMemAlloc@4 CoTaskMemFree@4"
+        [propsys]="PropVariantToInt32@8 PropVariantToUInt32@8 PropVariantToInt64@8 PropVariantToUInt64@8 PropVariantGetElementCount@4 PropVariantGetStringElem@12"
     )
     for dll in "${!names[@]}"; do
         local list=(${names[$dll]})
@@ -20,7 +21,7 @@ build() {
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_propvariant.c" -o "$work/test.obj"
     lld-link /machine:"$machine" /nodefaultlib /entry:start /subsystem:console /timestamp:0 \
-        /out:"$out" "$work/test.obj" "$work"/{kernel32,ole32,oleaut32}.lib
+        /out:"$out" "$work/test.obj" "$work"/{kernel32,ole32,oleaut32,propsys}.lib
 }
 build x86 i686 i386 "$1"
 build x64 x86_64 i386:x86-64 "$2"

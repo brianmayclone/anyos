@@ -537,6 +537,8 @@ fn build_graphics() {
         "shell_link",
         "link_properties",
         "propvariant",
+        "property_convert",
+        "shell_ansi64",
         "recent_documents",
         "crt64",
         "system64",
@@ -725,7 +727,7 @@ fn build_graphics() {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "event_log" | "sddl_text" | "nls" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
-            | "glyph_text" | "resource" | "actctx" | "program_manifest" | "icons" | "icon_bits" | "png" | "gdiplus" | "gdiplus_window" | "gdiplus_font" | "gdiplus_format" | "gdiplus_text" | "crypt_text" | "pipes" | "children" | "http" | "stream" | "adapter" | "tcp_table" | "netlist" | "url_zones" | "pipe_identity" | "shell_link" | "link_properties" | "propvariant" | "recent_documents" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "msix_archive" | "msix_deploy" | "package_menu" | "xml_query" | "trust_store" | "format"
+            | "glyph_text" | "resource" | "actctx" | "program_manifest" | "icons" | "icon_bits" | "png" | "gdiplus" | "gdiplus_window" | "gdiplus_font" | "gdiplus_format" | "gdiplus_text" | "crypt_text" | "pipes" | "children" | "http" | "stream" | "adapter" | "tcp_table" | "netlist" | "url_zones" | "pipe_identity" | "shell_link" | "link_properties" | "propvariant" | "property_convert" | "shell_ansi64" | "recent_documents" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "msix_archive" | "msix_deploy" | "package_menu" | "xml_query" | "trust_store" | "format"
             | "private_profile" | "scroll_state" | "tree_view" | "pointer" | "input_method" | "message_beep64" | "caret64" | "departing" | "device_callback" | "text_services" | "decimal64"
             | "embedded_opentype" | "font_embedding" | "crypt" | "authenticode" | "wintrust" | "schannel" | "server_check" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl" | "access_check" | "property_keys" | "property_description"
