@@ -6,7 +6,7 @@ mod calm;
 pub(crate) use calm::{calm, Calm};
 pub(crate) mod confined;
 pub(crate) mod enter;
-mod protected;
+pub(crate) mod protected;
 pub(crate) use protected::{maintains, maintains_entry};
 pub(crate) mod foreign;
 pub(crate) use mounts::may_eject;
@@ -5656,7 +5656,7 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
         return volume.mkdir(rel, mode);
     }
     let path = route.writable(path)?;
-    protected::change(path)?;
+    protected::new_folder(path)?;
     foreign::create(path)?;
     if let Some((drive, rest)) = smb::volume(path) {
         return smb::mkdir(&drive, rest);

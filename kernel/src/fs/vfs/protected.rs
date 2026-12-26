@@ -374,12 +374,26 @@ fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
 }
 
 pub(super) fn change(path: &str) -> Result<(), FsError> {
-    super::confined::change(path)?;
-    super::fat_drive::change(path)?;
     #[cfg(target_arch = "x86_64")]
     if crate::syscall::windows::hives::fixed(path) {
         return Err(FsError::PermissionDenied);
     }
+    allowed_change(path)
+}
+
+/// A new folder takes nobody's place. So the first start of WXE can make the
+/// folders around the registry before that exists.
+pub(crate) fn new_folder(path: &str) -> Result<(), FsError> {
+    #[cfg(target_arch = "x86_64")]
+    if crate::syscall::windows::hives::hidden(path) {
+        return Err(FsError::PermissionDenied);
+    }
+    allowed_change(path)
+}
+
+fn allowed_change(path: &str) -> Result<(), FsError> {
+    super::confined::change(path)?;
+    super::fat_drive::change(path)?;
     let uid = crate::task::scheduler::current_thread_uid();
     if may_grant(path, uid) || setup_may(path, uid) {
         return Ok(());

@@ -380,6 +380,10 @@ pub(crate) fn test(ctx: &mut TestContext) {
     let fixed = |p: &str| super::fixed(p);
     ctx.expect_true(fixed("/System/var/wxe/") && fixed("/system") && !fixed("/")
         && !fixed("/System/var/wx") && !fixed("/System/var/wxe/drive_c"), "their folder keeps its place");
+    // A new system has none of them, and WXE makes its own ones first.
+    let new = |p: &str| crate::fs::vfs::protected::new_folder(p).is_ok();
+    ctx.expect_true(new("/System/var") && new("/System/var/wxe") && !new("/System/var/wxe/registry") && !new("/system/var/WXE/Registry/x"),
+        "programs make the folders around it, but not the folder itself");
     let mut run = |what: &str, names: &[&str], f: fn() -> Result<Vec<bool>, u32>| match on_test_volume(f) {
         Some(Ok(checks)) => {
             for (ok, name) in checks.into_iter().zip(names) {

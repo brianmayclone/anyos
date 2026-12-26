@@ -4,6 +4,7 @@ an account with links, not root, not a Linux program. A program that is ended
 in the middle of its changes leaves a registry that others can use."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import time
 
@@ -40,12 +41,17 @@ def run(guest, line, seconds=120):
     return guest.wait(guest.done.replace(b"code=0 ", rb"code=(\d+) "), seconds)
 
 
+def works(guest, what):
+    out = run(guest, "wxe run /System/bin/rs.exe " + what)
+    check(re.search(rb"wxe run: process \d+ exited with 0\b", out), f"the program for '{what}' failed")
+
+
 with boot(args, disk, fresh=True, online=False, standard_user=True) as guest:
     time.sleep(4)
     guest.open_terminal()
-    for line in ("cd ~", "wxe run /System/bin/rs.exe write"):
-        guest.enter(line)
-        time.sleep(12)
+    guest.enter("cd ~")
+    time.sleep(1)
+    works(guest, "write")
     guest.screenshot("written")
     for name, target in [("dir", FOLDER), ("above", "/System/var/wxe"), ("file", FOLDER + "/machine"), ("near", "../.." + FOLDER)]:
         guest.enter(f"ln -s {target} {name}")
@@ -69,10 +75,8 @@ with boot(args, disk, fresh=True, online=False, standard_user=True) as guest:
         time.sleep(1.5)
     guest.screenshot("ended")
     guest.enter("clear")
-    guest.enter("wxe run /System/bin/rs.exe verify")
-    time.sleep(20)
+    works(guest, "verify")
     guest.screenshot("verified")
-    guest.enter("wxe run /System/bin/rs.exe check")
-    time.sleep(12)
+    works(guest, "check")
     guest.screenshot("checked")
-print("PASS see the pictures for links, ended programs and the last two checks", flush=True)
+print("PASS see the picture for the links", flush=True)
