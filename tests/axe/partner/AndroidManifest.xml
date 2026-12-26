@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.anyos.test.partner" android:versionCode="1" android:versionName="1">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
 <uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.ACCOUNT_MANAGER"/>
+<uses-permission android:name="com.google.android.c2dm.permission.RECEIVE"/>
 <application android:label="Partner test"><activity android:name="org.anyos.test.partner.Main" android:exported="true"><intent-filter>
-<action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>
+<action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+<receiver android:name="org.anyos.test.partner.Push" android:exported="true" android:permission="com.google.android.c2dm.permission.SEND"><intent-filter>
+<action android:name="com.google.android.c2dm.intent.RECEIVE"/><action android:name="com.google.android.c2dm.intent.REGISTRATION"/></intent-filter></receiver></application></manifest>

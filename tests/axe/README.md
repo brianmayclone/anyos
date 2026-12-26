@@ -542,6 +542,13 @@ app lists the right `ACCOUNT_MANAGER`, which must not help: the log says
 sign-in page. Its **Cancel** leads back to the choice, or without any account to
 `result 1 0`.
 
+**Messages** asks for push messages, which always ends with an error without
+network. What counts is the log of the services: `AXE_CREATOR
+org.anyos.test.partner`. **Messages for nobody** passes a request that no app
+made: `AXE_CREATOR null`, and microG refuses it. Both lines only come if the
+device registration is switched on in microG. It is off by default, so switch it
+on for this test only without network and with an invented device number.
+
 ## Isolated processes
 
 `isolate.cpp` builds the view of an app, starts an isolated process in it and tries to

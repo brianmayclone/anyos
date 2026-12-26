@@ -50,6 +50,30 @@ public final class Main extends Activity {
             Log.i("PARTNERTEST", "bound " + bound);
             runOnUiThread(() -> say(s.toString()));
         }).start());
+        // Asks for messages. The services have to find out by themselves who asks.
+        for (boolean honest : new boolean[] {true, false}) button(l, honest ? "Messages" : "Messages for nobody").setOnClickListener(v -> {
+            Intent i = new Intent("com.google.iid.TOKEN_REQUEST").setPackage("com.google.android.gms");
+            android.app.PendingIntent own = android.app.PendingIntent.getBroadcast(this, 0, new Intent("nothing").setPackage(getPackageName()),
+                    android.app.PendingIntent.FLAG_IMMUTABLE);
+            if (!honest) {  // one that nobody made
+                android.os.Parcel q = android.os.Parcel.obtain();
+                q.writeStrongBinder(new android.os.Binder());
+                q.setDataPosition(0);
+                own = android.app.PendingIntent.readPendingIntentOrNullFromParcel(q);
+                q.recycle();
+            }
+            i.putExtra("app", own);
+            i.putExtra("sender", "0").putExtra("scope", "GCM").putExtra("kid", "|ID|1|");
+            i.putExtra("google.messenger", new android.os.Messenger(new android.os.Handler(getMainLooper(), m -> {
+                android.os.Bundle got = m.obj instanceof Intent ? ((Intent) m.obj).getExtras() : m.getData();
+                StringBuilder s = new StringBuilder("answer");
+                if (got != null) for (String k : got.keySet()) s.append(' ').append(k).append('=').append(got.get(k));
+                say(s.toString());
+                return true;
+            })));
+            sendBroadcast(i);
+            say("asked for messages");
+        });
         add(l, "Again and again", 4, new Intent("com.google.android.gms.common.account.CHOOSE_ACCOUNT").setPackage("com.google.android.gms"));
         add(l, "Not for apps", 3, new Intent().setClassName("com.google.android.gms", "org.microg.gms.ui.AskPushPermission"));
         setContentView(l);

@@ -659,6 +659,9 @@ final class Activities {
         boolean cancelled;
         int request;
         Pending(int kind, Intent[] i, String[] t, int flags) { this.kind = kind; intents = i; types = t; this.flags = flags; }
+        @Override public boolean onTransact(int code, android.os.Parcel p, android.os.Parcel reply, int flags) throws RemoteException {
+            return Creator.answer(this, code, p) || super.onTransact(code, p, reply, flags);
+        }
         /** The activity it stands for, or null. */
         Intent activity(Intent fill) {
             if (cancelled || kind != ActivityManager.INTENT_SENDER_ACTIVITY) return null;
@@ -815,7 +818,7 @@ final class Activities {
             return 0;
         }
         ActivityManager.PendingIntentInfo getInfoForIntentSender(IIntentSender s) {
-            if (!(s instanceof Pending)) return new ActivityManager.PendingIntentInfo(null, -1, false, 0);
+            if (!(s instanceof Pending)) return Creator.of(s);
             Pending p = (Pending) s;
             return new ActivityManager.PendingIntentInfo(Packages.app.packageName, Packages.app.uid,
                     (p.flags & PendingIntent.FLAG_IMMUTABLE) != 0, p.kind);
