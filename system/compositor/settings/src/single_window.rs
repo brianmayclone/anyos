@@ -5,7 +5,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use anyos_std::{ipc, process};
+use anyos_std::{ipc, process, sys};
 use libanyui_client as ui;
 
 use crate::types::BuiltinId;
@@ -19,12 +19,17 @@ const TAKEN: u32 = 2;
 const ANY_PAGE: u32 = u32::MAX;
 /// The open window answers from its own thread, also while a page is loading.
 const ANSWER_MS: u32 = 80;
+/// Name of that thread. No start waits for an answer unless there is one.
+const THREAD: &str = "settings-open";
 
 static OWNER: AtomicU32 = AtomicU32::new(0);
 
 /// True if an open window took over. Any program can send on the channel, so
 /// it carries nothing but the number of a page.
 pub fn hand_over(page: Option<BuiltinId>) -> bool {
+    if !answered() {
+        return false;
+    }
     let channel = ipc::evt_chan_create(CHANNEL);
     let answers = ipc::evt_chan_subscribe(channel, TAKEN);
     let page = page.map_or(ANY_PAGE, |page| page as u32);
@@ -39,11 +44,22 @@ pub fn hand_over(page: Option<BuiltinId>) -> bool {
     taken
 }
 
+/// Whether some window may answer. Its user is only known from the answer.
+fn answered() -> bool {
+    const ENDED: u8 = 3;
+    let Some(threads) = sys::threads() else { return true };
+    threads.chunks_exact(sys::THREAD_RECORD).any(|row| {
+        let name = &row[8..32];
+        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        row[5] < ENDED && &name[..end] == THREAD.as_bytes()
+    })
+}
+
 /// Answer later starts from now on. Call it once the window is complete.
 pub fn listen() {
     OWNER.store(process::getpid(), Ordering::Release);
     // Without the thread a second start opens its own window.
-    if let Ok(thread) = process::Thread::spawn_with_stack(answer, 64 * 1024, "settings-open") {
+    if let Ok(thread) = process::Thread::spawn_with_stack(answer, 64 * 1024, THREAD) {
         thread.detach();
     }
 }
