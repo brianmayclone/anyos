@@ -28,7 +28,7 @@ direct! {
     mbsnrtowcs mbsrtowcs mbstowcs mbtowc memccpy memchr memmem mkdtemp mkostemp
     mkstemp mkstemps mktemp mktime mlock modf modff modfl  mrand48 munlock munmap nan nanf
     nanosleep nearbyint nearbyintf nextafter nextafterf nexttoward nftw nice nrand48 open_memstream
-    openpty pause pipe poll posix_openpt pow powf powl pread printf
+    openpty pause pipe posix_openpt pow powf powl pread printf
     ptsname putc putc_unlocked putchar putenv puts putwc putwchar pwrite qsort quick_exit rand
     rand_r random readv remainder remainderf     remque remquo rewind rint rintf rintl round roundf roundl scalb scalbln scalbn
     scalbnf scanf sched_get_priority_max sched_get_priority_min sched_yield seed48

@@ -10,6 +10,9 @@ const MSG_WAITALL: u64 = 0x100;
 /// SO_RCVTIMEO_NEW and SO_SNDTIMEO_NEW, with 64-bit times on both ABIs.
 const NEW_TIMEOUTS: u64 = 66;
 
+/// A connection failed, and the program has been told why. It may try again.
+pub(super) const TOLD: LinuxSocketState = LinuxSocketState::TcpConnectFailed { errno: 0 };
+
 /// The index in `LinuxSocketEntry::timeouts`.
 #[derive(Clone, Copy)]
 pub(super) enum Side {
@@ -78,7 +81,7 @@ pub(super) fn connect_again(id: u32, entry: &LinuxSocketEntry, nonblock: bool) -
         (Ok(true), _) => 0,
         (Err(errno), _) => {
             // The program learns the error here. It may connect again.
-            let _ = socket_set_state(id, LinuxSocketState::New);
+            let _ = socket_set_state(id, TOLD);
             linux_err(errno)
         }
         (_, Err(EAGAIN)) => linux_err(EALREADY),
@@ -95,8 +98,9 @@ pub(super) fn connected(id: u32, side: Side, nonblock: bool) -> Result<(), i32> 
         wait(id, &entry, side, nonblock, || refresh_tcp_connect(id) != Ok(false))?;
     }
     match socket_entry(id).ok_or(EBADF)?.state {
-        LinuxSocketState::TcpConnectFailed { errno } => {
-            let _ = socket_set_state(id, LinuxSocketState::New);
+        LinuxSocketState::TcpConnectFailed { errno: 0 } if matches!(side, Side::Send) => Err(EPIPE),
+        LinuxSocketState::TcpConnectFailed { errno } if errno != 0 => {
+            let _ = socket_set_state(id, TOLD);
             Err(errno)
         }
         LinuxSocketState::New if matches!(entry.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) => {

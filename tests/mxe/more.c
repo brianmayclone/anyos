@@ -4,6 +4,7 @@
 #include <regex.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -234,8 +235,32 @@ static void wide(void) {
     CHECK(swprintf(all, 64, L"%d %ls %.1f", 4, word, 1.5) == 11 && all[2] == 't' && all[10] == '5');
 }
 
+// What macOS says of ports and of connections that do not exist, unlike Linux.
+static int stream_at(in_addr_t ip, in_port_t port, int share) {
+  struct sockaddr_in a = {.sin_len = sizeof a, .sin_family = AF_INET, .sin_port = port, .sin_addr.s_addr = htonl(ip)};
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (share) CHECK(!setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &share, sizeof share));
+  if (bind(fd, (struct sockaddr *)&a, sizeof a)) { int e = errno; close(fd); errno = e; return -1; }
+  return fd;
+}
+static void ports(void) {
+  struct sockaddr_in a; socklen_t size = sizeof a;
+  int all = stream_at(INADDR_ANY, 0, 0); CHECK(all >= 0 && !getsockname(all, (struct sockaddr *)&a, &size));
+  CHECK(stream_at(INADDR_LOOPBACK, a.sin_port, 0) == -1 && errno == EADDRINUSE);
+  CHECK(stream_at(INADDR_ANY, a.sin_port, 1) == -1 && errno == EADDRINUSE);
+  int one = stream_at(INADDR_LOOPBACK, a.sin_port, 1); CHECK(one >= 0 && !listen(one, 4)); close(all);
+  int fd = socket(AF_INET, SOCK_STREAM, 0); struct pollfd wait[] = {{fd, POLLIN | POLLOUT, 0}, {one, POLLIN, 0}};
+  struct timeval from, to; gettimeofday(&from, NULL); CHECK(poll(wait, 1, 60) == 0 && !wait[0].revents); gettimeofday(&to, NULL);
+  long took = (to.tv_sec - from.tv_sec) * 1000 + (to.tv_usec - from.tv_usec) / 1000; CHECK(took >= 55 && took < 1000);
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); CHECK(!connect(fd, (struct sockaddr *)&a, sizeof a));
+  CHECK(poll(wait, 2, 2000) >= 1 && wait[0].revents == POLLOUT); CHECK(poll(wait + 1, 1, 2000) == 1 && wait[1].revents == POLLIN);
+  int peer = accept(one, NULL, NULL); CHECK(peer >= 0); close(peer); wait[0].events = POLLIN; CHECK(poll(wait, 1, 2000) == 1 && wait[0].revents & POLLIN);
+  close(fd); close(one); fd = socket(AF_INET, SOCK_STREAM, 0); CHECK(connect(fd, (struct sockaddr *)&a, sizeof a) == -1 && errno == ECONNREFUSED);
+  close(fd);
+}
+
 int main(void) {
-  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large(); renaming(); wide();
+  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large(); renaming(); wide(); ports();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);
   fts_close(t); CHECK(access(folder, F_OK));

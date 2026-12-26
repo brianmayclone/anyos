@@ -183,6 +183,14 @@ static void send_while_connecting(void) {
             check(send(client, "x", 1, MSG_NOSIGNAL) == -1 && errno == EPIPE, "early send", "reason only once");
             signal(SIGPIPE, SIG_IGN);
             check(write(client, "x", 1) == -1 && errno == EPIPE, "early send", "write");
+            check(recv(client, &byte, 1, 0) == 0, "failed connection", "nothing to receive");
+            wait = (struct pollfd){ client, POLLIN | POLLOUT, 0 };
+            check(poll(&wait, 1, 0) == 1 && wait.revents == (POLLIN | POLLOUT | POLLHUP), "poll", "after a failed connection");
+            check(listen(server, 1) == 0, "failed connection", "listen");
+            // Linux may first say that the old attempt was given up.
+            result = connect(client, (void *)&address, size);
+            if (result && errno == ECONNABORTED) result = connect(client, (void *)&address, size);
+            check(result == 0 && send(client, "x", 1, 0) == 1, "failed connection", "second attempt");
         }
         close(client);
         close(server);

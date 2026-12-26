@@ -204,7 +204,7 @@ fn own(t: &mut Table) {
         "dispatch_once" => sync::dispatch_once, "dispatch_once_f" => sync::dispatch_once_f,
         "kqueue" => kqueue::kqueue, "kevent" => kqueue::kevent, "kevent64" => kqueue::kevent64,
 
-        "socket" => net::socket, "socketpair" => net::socketpair, "bind" => net::bind, "connect" => net::connect,
+        "socket" => net::socket, "socketpair" => net::socketpair, "bind" => net::bind, "poll" => net::poll, "connect" => net::connect,
         "accept" => net::accept, "getsockname" => net::getsockname, "getpeername" => net::getpeername, "getpeereid" => net::getpeereid,
         "send" => net::send, "recv" => net::recv, "sendto" => net::sendto, "recvfrom" => net::recvfrom,
         "sendmsg" => net::sendmsg, "recvmsg" => net::recvmsg,

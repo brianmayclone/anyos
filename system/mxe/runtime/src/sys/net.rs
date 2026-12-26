@@ -59,7 +59,81 @@ pub unsafe extern "C" fn socketpair(family: c_int, kind: c_int, protocol: c_int,
 }
 pub unsafe extern "C" fn bind(fd: c_int, a: *const u8, len: u32) -> c_int {
     let mut a = Address::from_mac(a, len);
-    libc::bind(fd, a.ptr(), a.len)
+    match libc::bind(fd, a.ptr(), a.len) {
+        0 => 0,
+        r if *libc::__errno_location() != libc::EADDRINUSE || !share_port(fd, &a) => r,
+        _ => libc::bind(fd, a.ptr(), a.len),
+    }
+}
+/// All addresses of this computer and a single one may use the same port. For
+/// macOS it is enough that the later socket asks for it, Linux wants it of both.
+unsafe fn share_port(fd: c_int, a: &Address) -> bool {
+    let number = |fd: c_int, name: c_int| {
+        let (mut value, mut len): (c_int, u32) = (0, 4);
+        (libc::getsockopt(fd, libc::SOL_SOCKET, name, (&raw mut value).cast(), &mut len) == 0).then_some(value)
+    };
+    let any = |a: &Address| {
+        let range = if a.bytes[0] == libc::AF_INET as u8 { 4..8 } else { 8..24 };
+        a.bytes[range].iter().all(|b| *b == 0)
+    };
+    let failed = *libc::__errno_location();
+    let mut changed = false;
+    if [libc::AF_INET as u8, libc::AF_INET6 as u8].contains(&a.bytes[0]) && number(fd, libc::SO_REUSEADDR) == Some(1) {
+        let open = std::fs::read_dir("/proc/self/fd").into_iter().flatten().flatten();
+        for other in open.filter_map(|f| f.file_name().to_str()?.parse::<c_int>().ok()).filter(|o| *o != fd) {
+            let mut b = Address::empty();
+            if number(other, libc::SO_TYPE) == number(fd, libc::SO_TYPE)
+                && libc::getsockname(other, b.ptr(), &mut b.len) == 0
+                && b.bytes[..4] == a.bytes[..4]
+                && any(&b) != any(a)
+                && number(other, libc::SO_REUSEADDR) == Some(0)
+            {
+                changed |= libc::setsockopt(other, libc::SOL_SOCKET, libc::SO_REUSEADDR, (&raw const ON).cast(), 4) == 0;
+            }
+        }
+    }
+    *libc::__errno_location() = failed;
+    changed
+}
+static ON: c_int = 1;
+
+/// Linux says of a stream without a connection that it has ended. For macOS
+/// there is nothing to report until it is connected.
+unsafe fn unconnected(f: &libc::pollfd) -> bool {
+    if f.revents & (libc::POLLHUP | libc::POLLIN | libc::POLLERR) != libc::POLLHUP {
+        return false;
+    }
+    let (mut kind, mut len): (c_int, u32) = (0, 4);
+    let mut end = libc::pollfd { fd: f.fd, events: libc::POLLRDHUP, revents: 0 };
+    libc::getsockopt(f.fd, libc::SOL_SOCKET, libc::SO_TYPE, (&raw mut kind).cast(), &mut len) == 0
+        && kind == libc::SOCK_STREAM
+        && libc::poll(&mut end, 1, 0) == 1
+        && end.revents == libc::POLLHUP
+}
+pub unsafe extern "C" fn poll(p: *mut libc::pollfd, n: libc::nfds_t, ms: c_int) -> c_int {
+    let start = std::time::Instant::now();
+    loop {
+        let left = if ms < 0 { -1 } else { ms - start.elapsed().as_millis().min(ms as u128) as c_int };
+        let mut ready = libc::poll(p, n, left);
+        if ready <= 0 {
+            return ready;
+        }
+        let all = std::slice::from_raw_parts_mut(p, n as usize);
+        let mut others = all.to_vec();
+        for (f, other) in all.iter_mut().zip(&mut others).filter(|(f, _)| f.revents & libc::POLLHUP != 0) {
+            if unconnected(f) {
+                (f.revents, other.fd) = (0, -1);
+                ready -= 1;
+            }
+        }
+        if ready > 0 || left == 0 {
+            return ready;
+        }
+        // Another thread may connect it, so look at all of them again soon.
+        if libc::poll(others.as_mut_ptr(), n, if left < 0 { 20 } else { left.min(20) }) < 0 {
+            return -1;
+        }
+    }
 }
 pub unsafe extern "C" fn connect(fd: c_int, a: *const u8, len: u32) -> c_int {
     let mut a = Address::from_mac(a, len);

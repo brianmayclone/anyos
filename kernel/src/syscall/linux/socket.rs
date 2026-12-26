@@ -347,8 +347,8 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             match entry.state {
                 LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => return linux_err(EISCONN),
                 LinuxSocketState::TcpConnectingV6 { .. } => return blocking::connect_again(socket_id, &entry, fd_nonblock(fd)),
-                LinuxSocketState::TcpConnectFailed { errno } => {
-                    let _ = socket_set_state(socket_id, LinuxSocketState::New);
+                LinuxSocketState::TcpConnectFailed { errno } if errno != 0 => {
+                    let _ = socket_set_state(socket_id, blocking::TOLD);
                     return linux_err(errno);
                 }
                 _ => {}
@@ -411,8 +411,8 @@ fn connect_v4(fd: u32, socket_id: u32, entry: &LinuxSocketEntry, remote_ip: Ipv4
     match entry.state {
         LinuxSocketState::TcpConnected { .. } => return linux_err(EISCONN),
         LinuxSocketState::TcpConnecting { .. } => return blocking::connect_again(socket_id, entry, fd_nonblock(fd)),
-        LinuxSocketState::TcpConnectFailed { errno } => {
-            let _ = socket_set_state(socket_id, LinuxSocketState::New);
+        LinuxSocketState::TcpConnectFailed { errno } if errno != 0 => {
+            let _ = socket_set_state(socket_id, blocking::TOLD);
             return linux_err(errno);
         }
         _ => {}
@@ -445,7 +445,7 @@ fn bind_tcp(socket_id: u32, address: IpAddr, requested: u16) -> u64 {
         if !table[index].in_use {
             return linux_err(EBADF);
         }
-        if !matches!(table[index].state, LinuxSocketState::New) {
+        if !matches!(table[index].state, LinuxSocketState::New | LinuxSocketState::TcpConnectFailed { errno: 0 }) {
             return linux_err(EINVAL);
         }
         // An explicitly shared bind can overlap another unlistened bind
@@ -959,6 +959,7 @@ pub(super) fn linux_recvfrom(
         LinuxSocketState::Udp { .. } | LinuxSocketState::UdpV6 { .. } | LinuxSocketState::New => {
             linux_err(EAGAIN)
         }
+        LinuxSocketState::TcpConnectFailed { errno: 0 } => 0,
         _ => linux_err(ENOTCONN),
     }
 }
@@ -1604,7 +1605,7 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             Ok(_) => {}
             Err(errno) => {
                 so_error = errno;
-                let _ = socket_set_state(socket_id, LinuxSocketState::New);
+                let _ = socket_set_state(socket_id, blocking::TOLD);
             }
         }
         if let Some(LinuxSocketEntry {
@@ -1613,7 +1614,7 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
         }) = socket_entry(socket_id)
         {
             so_error = errno;
-            let _ = socket_set_state(socket_id, LinuxSocketState::New);
+            let _ = socket_set_state(socket_id, blocking::TOLD);
         }
         so_error as u32
     } else {
@@ -1673,6 +1674,7 @@ fn socket_read_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
         LinuxSocketState::Route(_) | LinuxSocketState::Udp { .. } | LinuxSocketState::UdpV6 { .. } => {
             linux_recvfrom(fd, buf_ptr, len, flags, 0, 0)
         }
+        LinuxSocketState::TcpConnectFailed { errno: 0 } => 0,
         _ => linux_err(ENOTCONN),
     }
 }
@@ -1855,6 +1857,8 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
                 Err(_) => (events & POLLOUT) | POLLERR,
             }
         }
+        // The reason is known, what remains is a stream that ended both ways.
+        LinuxSocketState::TcpConnectFailed { errno: 0 } => (events & (POLLIN | POLLOUT | 0x2000)) | POLLHUP,
         LinuxSocketState::TcpConnectFailed { .. } => (events & POLLOUT) | POLLERR,
         // As on Linux, a stream without a connection has already ended.
         LinuxSocketState::New if matches!(entry.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) => {
