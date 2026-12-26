@@ -128,7 +128,8 @@ fn page_height(page: usize, graph: bool) -> i32 {
     match page {
         1 if graph => 680,
         0 => 560,
-        1 | 3 => 590,
+        1 => 590,
+        3 => 640,
         2 => 540,
         4 | 5 => 580,
         6 | 9 | 10 => 840,
