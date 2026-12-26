@@ -88,13 +88,22 @@ static void lxe_coherent_barrier(struct vn_renderer *r, struct vn_renderer_bo *b
                                  VkDeviceSize offset, VkDeviceSize size) {
     atomic_thread_fence(memory_order_seq_cst);
 }
+/* Control calls return when they are done. So a sync only notes in its number
+ * that the submission it belongs to went well. Nothing else can use one. */
 static VkResult lxe_wait(struct vn_renderer *r, const struct vn_renderer_wait *w) {
-    return VK_ERROR_FEATURE_NOT_PRESENT;
+    for (unsigned i = 0; i < w->sync_count; i++)
+        if (!w->syncs[i]->sync_id)
+            return VK_ERROR_DEVICE_LOST;
+    return VK_SUCCESS;
 }
 static VkResult lxe_sync_create(struct vn_renderer *r, uint64_t initial, uint32_t flags,
                                 struct vn_renderer_sync **out) {
-    return VK_ERROR_FEATURE_NOT_PRESENT;
+    if (initial || flags != VN_RENDERER_SYNC_BINARY)
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    *out = calloc(1, sizeof(**out));
+    return *out ? VK_SUCCESS : VK_ERROR_OUT_OF_HOST_MEMORY;
 }
+static void lxe_sync_destroy(struct vn_renderer *r, struct vn_renderer_sync *sync) { free(sync); }
 static void lxe_destroy(struct vn_renderer *r, const VkAllocationCallbacks *a) {
     vn_renderer_shmem_cache_fini(&((struct lxe_renderer *)r)->cache);
     struct lxe_renderer *w = (struct lxe_renderer *)r;
@@ -105,9 +114,11 @@ static VkResult lxe_submit(struct vn_renderer *r, const struct vn_renderer_submi
     struct lxe_renderer *w = (struct lxe_renderer *)r;
     for (unsigned i = 0; i < s->batch_count; i++) {
         const struct vn_renderer_submit_batch *b = s->batches + i;
-        if (b->sync_count || b->ring_idx || b->cs_size > 140 ||
+        if (b->ring_idx || b->cs_size > 140 ||
             !lxe_call((uintptr_t)b->cs_data, b->cs_size, 0, w->context, LXE_VN_CONTROL))
             return VK_ERROR_DEVICE_LOST;
+        for (unsigned j = 0; j < b->sync_count; j++)
+            b->syncs[j]->sync_id = 1;
     }
     return VK_SUCCESS;
 }
@@ -143,6 +154,7 @@ VkResult vn_renderer_create_virtgpu(struct vn_instance *i, const VkAllocationCal
     r->bo_ops.invalidate = lxe_coherent_barrier;
     r->ops.wait = lxe_wait;
     r->sync_ops.create = lxe_sync_create;
+    r->sync_ops.destroy = lxe_sync_destroy;
     vn_renderer_shmem_cache_init(&w->cache, r, lxe_discard);
     r->shmem_ops.create = lxe_create;
     r->shmem_ops.destroy = lxe_free;

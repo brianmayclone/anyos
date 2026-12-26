@@ -3,7 +3,7 @@ Goes on top of scripts/lxe-mesa/venus.patch. The renderer needs no shared memory
 
 --- a/src/virtio/vulkan/meson.build
 +++ b/src/virtio/vulkan/meson.build
-@@ -105,8 +105,8 @@
+@@ -111,8 +111,8 @@ if with_platform_x11
  endif
  
  if with_platform_android
@@ -16,7 +16,7 @@ Goes on top of scripts/lxe-mesa/venus.patch. The renderer needs no shared memory
  libvulkan_virtio = shared_library(
 --- a/src/virtio/vulkan/vn_android.h
 +++ b/src/virtio/vulkan/vn_android.h
-@@ -26,6 +26,9 @@
+@@ -26,6 +26,9 @@ vn_android_image_from_anb(struct vn_device *dev,
                            const VkAllocationCallbacks *alloc,
                            struct vn_image **out_img);
  
@@ -26,7 +26,7 @@ Goes on top of scripts/lxe-mesa/venus.patch. The renderer needs no shared memory
  struct vn_device_memory *
  vn_android_get_wsi_memory_from_bind_info(
     struct vn_device *dev, const VkBindImageMemoryInfo *bind_info);
-@@ -59,6 +62,11 @@
+@@ -59,6 +62,11 @@ vn_android_gralloc_get_shared_present_usage(void);
  
  #else
  
@@ -40,7 +40,7 @@ Goes on top of scripts/lxe-mesa/venus.patch. The renderer needs no shared memory
                            UNUSED const VkImageCreateInfo *image_info,
 --- a/src/virtio/vulkan/vn_device.c
 +++ b/src/virtio/vulkan/vn_device.c
-@@ -270,7 +270,7 @@
+@@ -236,7 +236,7 @@ vn_device_fix_create_info(const struct vn_device *dev,
        app_exts->KHR_swapchain || app_exts->ANDROID_native_buffer ||
        app_exts->ANDROID_external_memory_android_hardware_buffer;
     if (has_wsi) {
@@ -49,7 +49,7 @@ Goes on top of scripts/lxe-mesa/venus.patch. The renderer needs no shared memory
           extra_exts[extra_count++] =
              VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME;
  
-@@ -281,7 +281,7 @@
+@@ -247,7 +247,7 @@ vn_device_fix_create_info(const struct vn_device *dev,
           }
        }
  
@@ -58,7 +58,7 @@ Goes on top of scripts/lxe-mesa/venus.patch. The renderer needs no shared memory
           extra_exts[extra_count++] =
              VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
        }
-@@ -296,13 +296,6 @@
+@@ -268,13 +268,6 @@ vn_device_fix_create_info(const struct vn_device *dev,
        }
  
        if (app_exts->ANDROID_native_buffer) {
@@ -74,7 +74,7 @@ Goes on top of scripts/lxe-mesa/venus.patch. The renderer needs no shared memory
  
 --- a/src/virtio/vulkan/vn_image.c
 +++ b/src/virtio/vulkan/vn_image.c
-@@ -720,6 +720,7 @@
+@@ -727,6 +727,7 @@ vn_DestroyImage(VkDevice device,
     if (!img)
        return;
  
@@ -84,7 +84,7 @@ Goes on top of scripts/lxe-mesa/venus.patch. The renderer needs no shared memory
        vn_FreeMemory(device, mem_handle, pAllocator);
 --- a/src/virtio/vulkan/vn_image.h
 +++ b/src/virtio/vulkan/vn_image.h
-@@ -83,6 +83,9 @@
+@@ -81,6 +81,9 @@ struct vn_image {
  
        /* For VK_ANDROID_native_buffer, the WSI image owns the memory. */
        bool memory_owned;
@@ -96,7 +96,7 @@ Goes on top of scripts/lxe-mesa/venus.patch. The renderer needs no shared memory
  VK_DEFINE_NONDISP_HANDLE_CASTS(vn_image,
 --- a/src/virtio/vulkan/vn_physical_device.c
 +++ b/src/virtio/vulkan/vn_physical_device.c
-@@ -950,6 +950,12 @@
+@@ -1180,6 +1180,12 @@ vn_physical_device_get_native_extensions(
  #endif /* DETECT_OS_ANDROID */
     }
  

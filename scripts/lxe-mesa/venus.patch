@@ -1,63 +1,133 @@
 --- a/src/virtio/vulkan/meson.build
 +++ b/src/virtio/vulkan/meson.build
-@@ -73,2 +73 @@
--  'vn_renderer_virtgpu.c',
+@@ -72,7 +72,7 @@ libvn_files = files(
+   'vn_ring.c',
+   'vn_renderer_internal.c',
+   'vn_renderer_util.c',
 -  'vn_renderer_vtest.c',
 +  'vn_renderer_lxe.c',
+ )
+ 
+ vn_deps = [
+@@ -93,7 +93,6 @@ vn_flags = [
+ vn_libs = []
+ 
+ if system_has_kms_drm
+-  libvn_files += files('vn_renderer_virtgpu.c')
+   vn_deps += dep_libdrm
+ endif
+ 
 --- a/src/virtio/vulkan/vn_common.c
 +++ b/src/virtio/vulkan/vn_common.c
-@@ -67,0 +68,4 @@
+@@ -68,6 +68,10 @@ vn_env_init_once(void)
+       parse_debug_string(os_get_option("VN_DEBUG"), vn_debug_options);
+    vn_env.perf =
+       parse_debug_string(os_get_option("VN_PERF"), vn_perf_options);
 +   /* LXE uses renderer status queries and maps only completed allocations. */
 +   vn_env.perf |= VN_PERF_NO_EVENT_FEEDBACK | VN_PERF_NO_FENCE_FEEDBACK |
 +                  VN_PERF_NO_SEMAPHORE_FEEDBACK | VN_PERF_NO_QUERY_FEEDBACK |
 +                  VN_PERF_NO_ASYNC_MEM_ALLOC;
+ }
+ 
+ void
 --- a/src/virtio/vulkan/vn_device.c
 +++ b/src/virtio/vulkan/vn_device.c
-@@ -273 +273 @@
+@@ -236,7 +236,7 @@ vn_device_fix_create_info(const struct vn_device *dev,
+       app_exts->KHR_swapchain || app_exts->ANDROID_native_buffer ||
+       app_exts->ANDROID_external_memory_android_hardware_buffer;
+    if (has_wsi) {
 -      if (!app_exts->EXT_image_drm_format_modifier) {
 +      if (!app_exts->KHR_swapchain && !app_exts->EXT_image_drm_format_modifier) {
-@@ -284 +284 @@
+          extra_exts[extra_count++] =
+             VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME;
+ 
+@@ -247,7 +247,7 @@ vn_device_fix_create_info(const struct vn_device *dev,
+          }
+       }
+ 
 -      if (!app_exts->EXT_queue_family_foreign) {
 +      if (!app_exts->KHR_swapchain && !app_exts->EXT_queue_family_foreign) {
+          extra_exts[extra_count++] =
+             VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
+       }
 --- a/src/virtio/vulkan/vn_instance.c
 +++ b/src/virtio/vulkan/vn_instance.c
-@@ -315 +315 @@
+@@ -325,7 +325,7 @@ vn_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+    vn_cs_renderer_protocol_info_init(instance);
+ 
+    vn_renderer_shmem_pool_init(instance->renderer, &instance->cs_shmem_pool,
 -                               8u << 20);
 +                               1u << 20);
+ 
+    vn_renderer_shmem_pool_init(instance->renderer,
+                                &instance->reply_shmem_pool, 1u << 20);
 --- a/src/virtio/vulkan/vn_physical_device.c
 +++ b/src/virtio/vulkan/vn_physical_device.c
-@@ -930 +930 @@
+@@ -1157,7 +1157,7 @@ vn_physical_device_get_native_extensions(
+ 
+    const bool can_external_mem =
+       vn_physical_device_get_external_memory_support(physical_dev);
 -   if (can_external_mem) {
 +   if (can_external_mem && physical_dev->instance->renderer->info.has_dma_buf_import) {
-@@ -954 +954 @@
+ #if DETECT_OS_ANDROID
+       exts->ANDROID_external_memory_android_hardware_buffer = true;
+ 
+@@ -1181,7 +1181,7 @@ vn_physical_device_get_native_extensions(
+    }
+ 
+ #ifdef VN_USE_WSI_PLATFORM
 -   if (can_external_mem &&
 +   if (
+        physical_dev->renderer_sync_fd.semaphore_importable) {
+       exts->KHR_incremental_present = true;
+       exts->KHR_swapchain = true;
 --- a/src/virtio/vulkan/vn_renderer.h
 +++ b/src/virtio/vulkan/vn_renderer.h
-@@ -236,5 +235,0 @@
+@@ -236,11 +236,6 @@ vn_renderer_create(struct vn_instance *instance,
+                    struct vn_renderer **renderer)
+ {
+ #ifdef HAVE_LIBDRM
 -   if (VN_DEBUG(VTEST)) {
 -      VkResult result = vn_renderer_create_vtest(instance, alloc, renderer);
 -      if (result == VK_SUCCESS)
 -         return VK_SUCCESS;
 -   }
+ 
+    return vn_renderer_create_virtgpu(instance, alloc, renderer);
+ #else
 --- a/src/virtio/vulkan/vn_ring.c
 +++ b/src/virtio/vulkan/vn_ring.c
-@@ -8 +7,0 @@
+@@ -5,7 +5,6 @@
+ 
+ #include "vn_ring.h"
+ 
 -#include <sys/resource.h>
-@@ -328,5 +326,0 @@
+ 
+ #include "venus-protocol/vn_protocol_driver_transport.h"
+ 
+@@ -325,11 +324,6 @@ vn_ring_create(struct vn_instance *instance,
+     * VK_MESA_VENUS_PROTOCOL_SPEC_VERSION >= 2  */
+    int prio = 0;
+    bool ring_priority = false;
 -   if (instance->renderer->info.vk_mesa_venus_protocol_spec_version >= 2) {
 -      errno = 0;
 -      prio = getpriority(PRIO_PROCESS, 0);
 -      ring_priority = is_tls_ring && !(prio == -1 && errno);
 -   }
-@@ -457,3 +451,3 @@
+    const struct VkRingPriorityInfoMESA priority_info = {
+       .sType = VK_STRUCTURE_TYPE_RING_PRIORITY_INFO_MESA,
+       .priority = prio,
+@@ -459,19 +453,11 @@ vn_ring_submit_internal(struct vn_ring *ring,
+ 
+    *seqno = submit->seqno;
+ 
 -   /* Notify renderer to wake up idle ring if at least VN_RING_IDLE_TIMEOUT_NS
 -    * has passed since the last sent notification to avoid excessive wake up
 -    * calls (non-trivial since submitted via virtio-gpu kernel).
 +   /* The renderer's idle deadline runs on a different clock. A guest
 +    * preemption can outlast that deadline within a single guest tick.
 +    * Do not suppress a wakeup when the host already reports idle.
-@@ -461,9 +455 @@
+     */
 -   if (status & VK_RING_STATUS_IDLE_BIT_MESA) {
 -      const int64_t now = os_time_get_nano();
 -      if (os_time_timeout(ring->last_notify, ring->next_notify, now)) {
@@ -68,11 +138,38 @@
 -   }
 -   return false;
 +   return status & VK_RING_STATUS_IDLE_BIT_MESA;
+ }
+ 
+ static const struct vn_cs_encoder *
 --- a/src/virtio/vulkan/vn_wsi.c
 +++ b/src/virtio/vulkan/vn_wsi.c
-@@ -84 +84 @@
--         .sw_device = false,
+@@ -75,27 +75,20 @@ vn_wsi_proc_addr(VkPhysicalDevice physicalDevice, const char *pName)
+ VkResult
+ vn_wsi_init(struct vn_physical_device *physical_dev)
+ {
+-   /* TODO Drop the workaround for NVIDIA_PROPRIETARY once hw prime buffer
+-    * blit path works there.
+-    */
+-   const bool use_sw_device =
+-      physical_dev->renderer_driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+-
+    const VkAllocationCallbacks *alloc =
+       &physical_dev->instance->base.vk.alloc;
+    VkResult result = wsi_device_init(
+       &physical_dev->wsi_device, vn_physical_device_to_handle(physical_dev),
+       vn_wsi_proc_addr, alloc, -1, &physical_dev->instance->dri_options,
+       &(struct wsi_device_options){
+-         .sw_device = use_sw_device,
 +         .sw_device = true,
-@@ -90 +90 @@
--   physical_dev->wsi_device.supports_modifiers = true;
+          .extra_xwayland_image = true,
+       });
+    if (result != VK_SUCCESS)
+       return result;
+ 
+    physical_dev->wsi_device.supports_scanout = false;
+-   physical_dev->wsi_device.supports_modifiers =
+-      physical_dev->base.vk.supported_extensions.EXT_image_drm_format_modifier;
 +   physical_dev->wsi_device.supports_modifiers = false;
+    physical_dev->base.vk.wsi_device = &physical_dev->wsi_device;
+ 
+    return VK_SUCCESS;

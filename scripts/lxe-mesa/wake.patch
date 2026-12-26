@@ -1,7 +1,7 @@
 diff -ruN a/src/virtio/vulkan/vn_queue.c b/src/virtio/vulkan/vn_queue.c
 --- a/src/virtio/vulkan/vn_queue.c
 +++ b/src/virtio/vulkan/vn_queue.c
-@@ -1706,6 +1706,33 @@
+@@ -1704,6 +1704,33 @@ vn_update_sync_result(struct vn_device *dev,
     return result;
  }
  
@@ -35,7 +35,7 @@ diff -ruN a/src/virtio/vulkan/vn_queue.c b/src/virtio/vulkan/vn_queue.c
  VkResult
  vn_WaitForFences(VkDevice device,
                   uint32_t fenceCount,
-@@ -1718,6 +1745,18 @@
+@@ -1716,6 +1743,18 @@ vn_WaitForFences(VkDevice device,
  
     const int64_t abs_timeout = os_time_get_absolute_timeout(timeout);
     VkResult result = VK_NOT_READY;
@@ -54,7 +54,7 @@ diff -ruN a/src/virtio/vulkan/vn_queue.c b/src/virtio/vulkan/vn_queue.c
     if (fenceCount > 1 && waitAll) {
        STACK_ARRAY(VkFence, fences, fenceCount);
        typed_memcpy(fences, pFences, fenceCount);
-@@ -2230,6 +2269,13 @@
+@@ -2228,6 +2267,13 @@ vn_WaitSemaphores(VkDevice device,
  
     const int64_t abs_timeout = os_time_get_absolute_timeout(timeout);
     VkResult result = VK_NOT_READY;
@@ -68,10 +68,9 @@ diff -ruN a/src/virtio/vulkan/vn_queue.c b/src/virtio/vulkan/vn_queue.c
     if (pWaitInfo->semaphoreCount > 1 &&
         !(pWaitInfo->flags & VK_SEMAPHORE_WAIT_ANY_BIT)) {
        uint32_t semaphore_count = pWaitInfo->semaphoreCount;
-diff -ruN a/src/virtio/vulkan/vn_renderer.h b/src/virtio/vulkan/vn_renderer.h
 --- a/src/virtio/vulkan/vn_renderer.h
 +++ b/src/virtio/vulkan/vn_renderer.h
-@@ -40,7 +40,11 @@
+@@ -40,7 +40,11 @@ struct vn_renderer_sync {
     uint32_t sync_id;
  };
  
@@ -83,7 +82,6 @@ diff -ruN a/src/virtio/vulkan/vn_renderer.h b/src/virtio/vulkan/vn_renderer.h
     struct {
        VkPhysicalDeviceDrmPropertiesEXT props;
     } drm;
-diff -ruN a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
 --- a/src/virtio/vulkan/vn_ring.c
 +++ b/src/virtio/vulkan/vn_ring.c
 @@ -5,6 +5,11 @@
@@ -98,7 +96,7 @@ diff -ruN a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
  
  #include "venus-protocol/vn_protocol_driver_transport.h"
  
-@@ -83,6 +88,28 @@
+@@ -83,6 +88,28 @@ struct vn_ring_submission {
     } indirect;
  };
  
@@ -127,7 +125,7 @@ diff -ruN a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
  static uint32_t
  vn_ring_load_head(const struct vn_ring *ring)
  {
-@@ -179,6 +206,39 @@
+@@ -179,6 +206,39 @@ vn_ring_wait_seqno(struct vn_ring *ring, uint32_t seqno)
     const enum vn_relax_reason reason = ring == ring->instance->ring.ring
                                            ? VN_RELAX_REASON_RING_SEQNO
                                            : VN_RELAX_REASON_TLS_RING_SEQNO;
@@ -167,7 +165,7 @@ diff -ruN a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
     struct vn_relax_state relax_state = vn_relax_init(ring->instance, reason);
     do {
        if (vn_ring_get_seqno_status(ring, seqno)) {
-@@ -452,7 +512,12 @@
+@@ -457,7 +517,12 @@ vn_ring_submit_internal(struct vn_ring *ring,
      * preemption can outlast that deadline within a single guest tick.
      * Do not suppress a wakeup when the host already reports idle.
      */

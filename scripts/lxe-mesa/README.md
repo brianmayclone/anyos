@@ -16,7 +16,7 @@ scripts/build_lxe_vulkan.py build/lxe-vulkan
 ```
 
 [The script](../build_lxe_vulkan.py) needs clang, ninja, pkg-config, dpkg-deb,
-patch and curl. It builds Mesa 25.0.7 with these changes:
+patch and curl. It builds Mesa 25.1.9 with these changes:
 
 | File | Purpose |
 |---|---|

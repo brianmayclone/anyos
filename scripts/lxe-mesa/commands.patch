@@ -1,7 +1,7 @@
 diff -ruN a/src/virtio/vulkan/vn_cs.c b/src/virtio/vulkan/vn_cs.c
 --- a/src/virtio/vulkan/vn_cs.c
 +++ b/src/virtio/vulkan/vn_cs.c
-@@ -201,6 +201,11 @@
+@@ -201,6 +201,11 @@ next_buffer_size(size_t cur_size, size_t min_size, size_t need)
     return next_size;
  }
  
@@ -13,7 +13,7 @@ diff -ruN a/src/virtio/vulkan/vn_cs.c b/src/virtio/vulkan/vn_cs.c
  static bool
  vn_cs_encoder_grow_buffer_array(struct vn_cs_encoder *enc)
  {
-@@ -259,6 +264,9 @@
+@@ -259,6 +264,9 @@ vn_cs_encoder_reserve_internal(struct vn_cs_encoder *enc, size_t size)
           return false;
     }
  

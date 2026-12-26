@@ -15,7 +15,7 @@ import shutil
 import subprocess
 
 from build_axe import acquire
-from build_axe_lavapipe import MESA, tools, unpack
+from build_axe_lavapipe import VENUS_MESA, tools, unpack
 from build_axe_tree import keep, key, link, run
 from build_mxe_mesa import CLANG
 
@@ -65,7 +65,7 @@ def library(cache, jobs, work, out):
     if os.getenv("ANYOS_AXE_OFFLINE") == "1":
         raise RuntimeError("offline cache has no Vulkan library for LXE")
     env = tools(work)
-    unpack(acquire(cache, MESA), work / "mesa")
+    unpack(acquire(cache, VENUS_MESA), work / "mesa")
     for patch in PATCHES:
         run("patch", "-s", "--fuzz=0", "-p1", "-d", work / "mesa", "-i", SOURCES / f"{patch}.patch")
     shutil.copy(SOURCES / "vn_renderer_lxe.c", work / "mesa/src/virtio/vulkan")
@@ -74,6 +74,7 @@ def library(cache, jobs, work, out):
     # Paths of the builder do not belong into the image.
     flags = [f"--sysroot={root}", "--target=x86_64-linux-gnu"]
     quoted = lambda values: "[" + ", ".join(f"'{v}'" for v in values) + "]"
+    # Venus reads structures through their common head, which the rules of C do not allow.
     cross = work / "cross.ini"
     cross.write_text(f"""[binaries]
 c = {quoted([CLANG, *flags])}
@@ -82,7 +83,7 @@ ar = 'ar'
 strip = 'strip'
 pkg-config = 'pkg-config'
 [built-in options]
-c_args = {quoted([f'-ffile-prefix-map={work}=/src', '-Wno-everything'])}
+c_args = {quoted([f'-ffile-prefix-map={work}=/src', '-Wno-everything', '-fno-strict-aliasing'])}
 cpp_args = {quoted([f'-ffile-prefix-map={work}=/src', '-Wno-everything'])}
 [properties]
 sys_root = '{root}'
@@ -96,7 +97,7 @@ endian = 'little'
     build = work / "build"
     mesa(env, "meson", "setup", build, work / "mesa", f"--cross-file={cross}", "--buildtype=release", "-Db_ndebug=true", "--wrap-mode=nofallback",
         "-Dplatforms=x11", "-Dgallium-drivers=", "-Dvulkan-drivers=virtio", "-Dbuild-tests=false", "-Dvideo-codecs=",
-        *(f"-D{part}=disabled" for part in ("llvm", "glx", "egl", "gbm", "gles1", "gles2", "shared-glapi", "libunwind", "valgrind",
+        *(f"-D{part}=disabled" for part in ("llvm", "glx", "egl", "gbm", "gles1", "gles2", "libunwind", "valgrind",
                                             "lmsensors")))
     mesa(env, "ninja", "-C", build, f"-j{jobs}", "src/virtio/vulkan/libvulkan_virtio.so")
     run("strip", "-o", out / LIBRARY, build / "src/virtio/vulkan/libvulkan_virtio.so")
@@ -117,7 +118,7 @@ endian = 'little'
 def name():
     """Of the cache entry: everything that decides about its content."""
     version = subprocess.run([CLANG, "--version"], check=True, capture_output=True, text=True).stdout
-    return "lxe-vulkan-" + key(Path(__file__), version, MESA[2], *sorted(p for p in SOURCES.iterdir() if p.suffix != ".md"))
+    return "lxe-vulkan-" + key(Path(__file__), version, VENUS_MESA[2], *sorted(p for p in SOURCES.iterdir() if p.suffix != ".md"))
 
 
 def main():

@@ -115,7 +115,7 @@ vn_android_window_destroy(struct vn_device *dev, struct vn_image *img)
    vn_FreeMemory(device, w->memory, NULL);
    if (w->pixels)
       munmap(w->pixels, w->mapped);
-   vk_free(&dev->base.base.alloc, w);
+   vk_free(&dev->base.vk.alloc, w);
 }
 
 static uint32_t
@@ -194,8 +194,14 @@ vn_android_window_init(struct vn_device *dev,
       .memory = w->memory,
    };
    result = vn_BindBufferMemory2(device, 1, &bind);
-   if (result == VK_SUCCESS)
-      result = vn_MapMemory(device, w->memory, 0, VK_WHOLE_SIZE, 0, &w->copy);
+   if (result == VK_SUCCESS) {
+      const VkMemoryMapInfo map_info = {
+         .sType = VK_STRUCTURE_TYPE_MEMORY_MAP_INFO,
+         .memory = w->memory,
+         .size = VK_WHOLE_SIZE,
+      };
+      result = vn_MapMemory2(device, &map_info, &w->copy);
+   }
    if (result != VK_SUCCESS)
       return result;
 
@@ -291,7 +297,7 @@ vn_QueueSignalReleaseImageANDROID(VkQueue _queue,
                                   int *pNativeFenceFd)
 {
    struct vn_queue *queue = vn_queue_from_handle(_queue);
-   struct vn_device *dev = (void *)queue->base.base.base.device;
+   struct vn_device *dev = (void *)queue->base.vk.base.device;
    const VkDevice device = vn_device_to_handle(dev);
    struct vn_image *img = vn_image_from_handle(image);
    struct vn_android_window *w = img->wsi.window;
@@ -299,7 +305,7 @@ vn_QueueSignalReleaseImageANDROID(VkQueue _queue,
    if (!w)
       return vn_error(dev->instance, VK_ERROR_INVALID_EXTERNAL_HANDLE);
 
-   VkResult result = vn_android_window_record(dev, img, queue->base.base.queue_family_index);
+   VkResult result = vn_android_window_record(dev, img, queue->base.vk.queue_family_index);
    if (result != VK_SUCCESS)
       return vn_error(dev->instance, result);
 
@@ -380,7 +386,7 @@ vn_android_image_from_anb(struct vn_device *dev,
    if (result != VK_SUCCESS)
       goto fail;
 
-   img->wsi.window = vk_zalloc(&dev->base.base.alloc, sizeof(*img->wsi.window), 8,
+   img->wsi.window = vk_zalloc(&dev->base.vk.alloc, sizeof(*img->wsi.window), 8,
                                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
    result = img->wsi.window ? vn_android_window_init(dev, img->wsi.window, create_info, anb_info)
                             : VK_ERROR_OUT_OF_HOST_MEMORY;

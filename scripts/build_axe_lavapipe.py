@@ -25,12 +25,15 @@ from build_axe_tree import NDK, keep, key, run
 RUNTIME = Path(__file__).resolve().parents[1] / "bin/axe/runtime"
 MESA = ("mesa-25.0.7.tar.xz", "https://archive.mesa3d.org/mesa-25.0.7.tar.xz",
         "592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6")
+# The driver of the virtual graphics card is newer: it passes ray tracing on.
+VENUS_MESA = ("mesa-25.1.9.tar.xz", "https://archive.mesa3d.org/mesa-25.1.9.tar.xz",
+              "412df33a1bb3c785ed698555a3972118a37c458e7accf6ae53f4bb87b3db454a")
 LLVM = ("llvm-project-19.1.7.src.tar.xz",
         "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/llvm-project-19.1.7.src.tar.xz",
         "82401fea7b79d0078043f7598b835284d6650a75b93e64b6f761ea7b63097501")
 DRM = ("libdrm-2.4.124.tar.xz", "https://dri.freedesktop.org/libdrm/libdrm-2.4.124.tar.xz",
        "ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379")
-SOURCES = (MESA, LLVM, DRM)
+SOURCES = (MESA, VENUS_MESA, LLVM, DRM)
 PATCHES = (*(RUNTIME / f"lavapipe{name}.patch" for name in ("", "-raster", "-micromap", "-samplers", "-window")),
            # Textures packed as BC7, shared with the graphics service.
            Path(__file__).resolve().parents[1] / "drivers/gpu/service/mesa.patch")
@@ -103,9 +106,11 @@ def library(cache, ndk, toolchain, jobs, work, out):
     env = tools(work)
     unpack(acquire(cache, MESA), work / "mesa")
     unpack(acquire(cache, DRM), work / "drm")
-    run("git", "apply", "--unidiff-zero", "--directory=mesa", *PATCHES, *VENUS, cwd=work, env={**env, "GIT_CEILING_DIRECTORIES": str(work.parent)})
+    unpack(acquire(cache, VENUS_MESA), work / "venus")
+    for source, patches in (("mesa", PATCHES), ("venus", VENUS)):
+        run("git", "apply", "--unidiff-zero", f"--directory={source}", *patches, cwd=work, env={**env, "GIT_CEILING_DIRECTORIES": str(work.parent)})
     for file in VENUS_FILES:
-        shutil.copy2(file, work / "mesa/src/virtio/vulkan")
+        shutil.copy2(file, work / "venus/src/virtio/vulkan")
     # Apart, so that a change to the patch does not build it again.
     compiler = keep(cache, "llvm-" + key(inspect.getsource(llvm), LLVM[2], NDK[2]),
                     lambda work, out: llvm(cache, toolchain, jobs, work, out))
@@ -144,22 +149,27 @@ endian = 'little'
         "-Dtests=false", **quiet)
     run("ninja", "-C", work / "drm-build", "install", **quiet)
     shutil.copyfile(prefix / "lib/pkgconfig/libdrm.pc", packages / "libdrm.pc")
-    build = work / "mesa-build"
-    run("meson", "setup", build, work / "mesa", f"--cross-file={cross}", "--buildtype=release", "-Db_ndebug=true",
-        "-Dplatforms=android", "-Dplatform-sdk-version=34", "-Dandroid-stub=true", "-Dandroid-strict=false",
-        "-Dgallium-drivers=llvmpipe", "-Dvulkan-drivers=swrast,virtio", "-Dllvm=enabled", "-Dshared-llvm=disabled", "-Dcpp_rtti=false",
-        "-Dopengl=false", "-Dbuild-tests=false", "-Dvideo-codecs=", *(f"-D{name}=disabled" for name in (
-            "android-libbacktrace", "egl", "gles1", "gles2", "gbm", "glx", "shared-glapi", "zstd", "xmlconfig", "expat")), **quiet)
-    built = {"lavapipe": "src/gallium/targets/lavapipe/libvulkan_lvp.so", "venus": "src/virtio/vulkan/libvulkan_virtio.so"}
-    run("ninja", "-C", build, f"-j{jobs}", *built.values(), **quiet)
-    for name, path in built.items():
+    common = (f"--cross-file={cross}", "--buildtype=release", "-Db_ndebug=true", "-Dplatforms=android", "-Dplatform-sdk-version=34",
+              "-Dandroid-stub=true", "-Dandroid-strict=false", "-Dopengl=false", "-Dbuild-tests=false", "-Dvideo-codecs=",
+              *(f"-D{name}=disabled" for name in (
+                  "android-libbacktrace", "egl", "gles1", "gles2", "gbm", "glx", "zstd", "xmlconfig", "expat")))
+    for name, source, path, options in (
+            ("lavapipe", "mesa", "src/gallium/targets/lavapipe/libvulkan_lvp.so",
+             ("-Dgallium-drivers=llvmpipe", "-Dvulkan-drivers=swrast", "-Dllvm=enabled", "-Dshared-llvm=disabled", "-Dcpp_rtti=false",
+              "-Dshared-glapi=disabled")),
+            ("venus", "venus", "src/virtio/vulkan/libvulkan_virtio.so",
+             # Venus reads structures through their common head, which the rules of C do not allow.
+             ("-Dgallium-drivers=", "-Dvulkan-drivers=virtio", "-Dllvm=disabled", "-Dc_args=-Wno-everything -fno-strict-aliasing"))):
+        build = work / f"{name}-build"
+        run("meson", "setup", build, work / source, *common, *options, **quiet)
+        run("ninja", "-C", build, f"-j{jobs}", path, **quiet)
         run(ndk / "llvm-strip", "-o", out / f"vulkan.{name}.so", build / path)
     licenses = out / "licenses"
     licenses.mkdir()
     shutil.copyfile(work / "mesa/docs/license.rst", licenses / "mesa.txt")
     shutil.copyfile(compiler / "LICENSE.TXT", licenses / "llvm.txt")
     # The shader for ASTC has other authors than the rest of Mesa.
-    shader = (work / "mesa/src/compiler/glsl/astc_decoder.glsl").read_text()
+    shader = (work / "venus/src/compiler/glsl/astc_decoder.glsl").read_text()
     (licenses / "astc-decoder.txt").write_text(next(c for c in re.findall(r"/\*.*?\*/", shader, re.S) if "Permission is" in c) + "\n")
     text = (work / "drm/xf86drm.h").read_text()
     (licenses / "libdrm.txt").write_text(next(c for c in re.findall(r"/\*.*?\*/", text, re.S) if "Permission is" in c) + "\n")

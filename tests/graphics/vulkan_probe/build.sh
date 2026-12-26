@@ -13,9 +13,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 mesa_port=$here/../../../scripts/lxe-mesa
 work=$(realpath -m "${1:-build/vulkan-probe}")
 mkdir -p "$work" && cd "$work"
-mesa=mesa-25.0.7.tar.xz
+mesa=mesa-25.1.9.tar.xz
 [[ -e $mesa ]] || { curl -fLSs "https://archive.mesa3d.org/$mesa" -o "$mesa.part" && mv "$mesa.part" "$mesa"; }
-echo "592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6  $mesa" | sha256sum -c -
+echo "412df33a1bb3c785ed698555a3972118a37c458e7accf6ae53f4bb87b3db454a  $mesa" | sha256sum -c -
 [[ -d virglrenderer ]] || git clone -q --depth 1 --branch 1.2.0 https://gitlab.freedesktop.org/virgl/virglrenderer.git
 rm -rf mesa host host-build guest-build shaders root
 mkdir mesa shaders && tar -xf "$mesa" -C mesa --strip-components=1
@@ -46,8 +46,9 @@ executable('long_commands', files('$here/../long_commands.c'),
   objects : libvulkan_virtio.extract_all_objects(recursive : true),
   include_directories : [inc_include], dependencies : [vn_deps], link_args : ['-static'])
 EOF
-off=(-D{glx,egl,gles1,gles2,shared-glapi,llvm,zstd,zlib,expat,xmlconfig,shader-cache}=disabled)
-meson setup guest-build mesa --buildtype=release -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=virtio \
+off=(-D{glx,egl,gles1,gles2,llvm,zstd,zlib,expat,xmlconfig,shader-cache}=disabled)
+# GCC 15 drops the contents of structures that Venus reads through their common head.
+CFLAGS="${CFLAGS:-} -fno-strict-aliasing" meson setup guest-build mesa --buildtype=release -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=virtio \
     -Dbuild-tests=false --wrap-mode=nofallback "${off[@]}" >guest.log
 ninja -C guest-build -j "${JOBS:-6}" src/virtio/vulkan/{vulkan_probe,long_commands} >>guest.log
 for program in vulkan_probe long_commands; do

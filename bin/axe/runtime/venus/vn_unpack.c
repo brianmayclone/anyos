@@ -93,8 +93,8 @@ vn_unpack_kind(VkFormat format)
 void
 vn_unpack_init_physical_device(struct vn_physical_device *physical_dev)
 {
-   struct vk_features *feats = &physical_dev->base.base.supported_features;
-   const struct vk_properties *props = &physical_dev->base.base.properties;
+   struct vk_features *feats = &physical_dev->base.vk.supported_features;
+   const struct vk_properties *props = &physical_dev->base.vk.properties;
    struct vn_unpack_support *support = &physical_dev->unpack;
 
    if ((feats->textureCompressionETC2 && feats->textureCompressionASTC_LDR) ||
@@ -397,7 +397,12 @@ vn_unpack_create_luts(struct vn_device *dev)
    if (result != VK_SUCCESS)
       return result;
    uint32_t *map;
-   result = vn_MapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, (void **)&map);
+   const VkMemoryMapInfo map_info = {
+      .sType = VK_STRUCTURE_TYPE_MEMORY_MAP_INFO,
+      .memory = memory,
+      .size = VK_WHOLE_SIZE,
+   };
+   result = vn_MapMemory2(device, &map_info, (void **)&map);
    if (result != VK_SUCCESS) {
       vn_DestroyBuffer(device, buffer, NULL);
       vn_FreeMemory(device, memory, NULL);
@@ -418,7 +423,8 @@ vn_unpack_create_luts(struct vn_device *dev)
    }
    for (uint32_t i = 0; i < VN_UNPACK_ASTC_SIZES; i++)
       memcpy(map + unpack->tables[i], partitions[i], partition_size[i]);
-   vn_UnmapMemory(device, memory);
+   vn_UnmapMemory2(device, &(VkMemoryUnmapInfo){
+      .sType = VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO, .memory = memory });
 
    unpack->luts = buffer;
    unpack->luts_memory = memory;
@@ -523,10 +529,10 @@ vn_unpack_get_pipeline(struct vn_device *dev, VkFormat format)
 static void
 vn_unpack_chunk_destroy(struct vn_command_pool *pool, struct vn_unpack_chunk *chunk)
 {
-   const VkDevice device = vn_device_to_handle(pool->device);
+   const VkDevice device = vn_device_to_handle((struct vn_device *)pool->base.vk.base.device);
    vn_DestroyBuffer(device, chunk->buffer, NULL);
    vn_FreeMemory(device, chunk->memory, NULL);
-   vk_free(&pool->allocator, chunk);
+   vk_free(&pool->base.vk.alloc, chunk);
 }
 
 void
@@ -541,7 +547,7 @@ vn_unpack_pool_trim(struct vn_command_pool *pool)
 void
 vn_unpack_cmd_reset(struct vn_command_buffer *cmd)
 {
-   struct vn_command_pool *pool = cmd->pool;
+   struct vn_command_pool *pool = vn_cmd_pool(cmd);
    list_for_each_entry_safe(struct vn_unpack_chunk, chunk, &cmd->unpack.chunks, head) {
       list_del(&chunk->head);
       if (pool->unpack_kept + chunk->size <= VN_UNPACK_KEEP_SIZE) {
@@ -560,7 +566,7 @@ vn_unpack_cmd_reset(struct vn_command_buffer *cmd)
 static struct vn_unpack_chunk *
 vn_unpack_alloc(struct vn_command_buffer *cmd, VkDeviceSize size, VkDeviceSize *offset)
 {
-   struct vn_command_pool *pool = cmd->pool;
+   struct vn_command_pool *pool = vn_cmd_pool(cmd);
    size = align64(size, VN_UNPACK_ALIGN);
 
    if (!list_is_empty(&cmd->unpack.chunks)) {
@@ -583,15 +589,15 @@ vn_unpack_alloc(struct vn_command_buffer *cmd, VkDeviceSize size, VkDeviceSize *
       }
    }
    if (!chunk) {
-      chunk = vk_zalloc(&pool->allocator, sizeof(*chunk), VN_DEFAULT_ALIGN,
+      chunk = vk_zalloc(&pool->base.vk.alloc, sizeof(*chunk), VN_DEFAULT_ALIGN,
                         VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
       if (!chunk)
          return NULL;
       chunk->size = MAX2(size, VN_UNPACK_CHUNK_SIZE);
-      if (vn_unpack_create_buffer(pool->device, chunk->size,
+      if (vn_unpack_create_buffer((struct vn_device *)pool->base.vk.base.device, chunk->size,
                                   VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &chunk->buffer,
                                   &chunk->memory, &chunk->address) != VK_SUCCESS) {
-         vk_free(&pool->allocator, chunk);
+         vk_free(&pool->base.vk.alloc, chunk);
          return NULL;
       }
    }
@@ -659,7 +665,7 @@ vn_unpack_prepare(struct vn_command_buffer *cmd,
                   struct vn_unpack_job *job)
 {
    const VkFormat format = img->packed_format;
-   const VkFormat plain = vn_unpack_format(&cmd->pool->device->physical_device->unpack, format);
+   const VkFormat plain = vn_unpack_format(&((struct vn_device *)cmd->base.vk.base.device)->physical_device->unpack, format);
    const uint32_t bw = vk_format_get_blockwidth(format);
    const uint32_t bh = vk_format_get_blockheight(format);
    const uint32_t block = vk_format_get_blocksize(format);
@@ -673,7 +679,7 @@ vn_unpack_prepare(struct vn_command_buffer *cmd,
    const uint64_t src_slice =
       DIV_ROUND_UP(region->bufferImageHeight ? region->bufferImageHeight : extent->height, bh) * src_row;
    const uint32_t slices =
-      vk_image_subresource_layer_count(&img->base.base, &region->imageSubresource);
+      vk_image_subresource_layer_count(&img->base.vk, &region->imageSubresource);
    if (!across || !down || !slices)
       return false;
    const VkDeviceSize src_size = (slices - 1) * src_slice + (down - 1) * src_row + across * block;
@@ -686,7 +692,7 @@ vn_unpack_prepare(struct vn_command_buffer *cmd,
    const struct vn_unpack_chunk *dst =
       src ? vn_unpack_alloc(cmd, dst_slice * slices, &dst_offset) : NULL;
    if (!dst) {
-      cmd->state = VN_COMMAND_BUFFER_STATE_INVALID;
+      cmd->base.vk.state = MESA_VK_COMMAND_BUFFER_STATE_INVALID;
       return false;
    }
 
@@ -731,7 +737,7 @@ vn_unpack_copy_to_image(struct vn_command_buffer *cmd,
                         const VkBufferImageCopy *regions)
 {
    const VkCommandBuffer handle = vn_command_buffer_to_handle(cmd);
-   struct vn_device *dev = cmd->pool->device;
+   struct vn_device *dev = (struct vn_device *)cmd->base.vk.base.device;
    struct vn_unpack *unpack = &dev->unpack;
    struct vn_unpack_cmd *state = &cmd->unpack;
    const struct vn_image *img = vn_image_from_handle(image);
@@ -740,7 +746,7 @@ vn_unpack_copy_to_image(struct vn_command_buffer *cmd,
    const VkPipeline pipeline = vn_unpack_get_pipeline(dev, img->packed_format);
    STACK_ARRAY(struct vn_unpack_job, jobs, region_count);
    if (!pipeline || !jobs) {
-      cmd->state = VN_COMMAND_BUFFER_STATE_INVALID;
+      cmd->base.vk.state = MESA_VK_COMMAND_BUFFER_STATE_INVALID;
       STACK_ARRAY_FINISH(jobs);
       return;
    }

@@ -1,7 +1,6 @@
-diff -ruN a/src/virtio/vulkan/vn_common.c b/src/virtio/vulkan/vn_common.c
 --- a/src/virtio/vulkan/vn_common.c
 +++ b/src/virtio/vulkan/vn_common.c
-@@ -110,6 +110,13 @@
+@@ -113,6 +113,13 @@
  }
  
  VkResult
@@ -15,7 +14,7 @@ diff -ruN a/src/virtio/vulkan/vn_common.c b/src/virtio/vulkan/vn_common.c
  vn_log_result(struct vn_instance *instance,
                VkResult result,
                const char *where)
-@@ -267,6 +274,8 @@
+@@ -270,6 +277,8 @@
        thrd_yield();
        return;
     }
@@ -24,10 +23,9 @@ diff -ruN a/src/virtio/vulkan/vn_common.c b/src/virtio/vulkan/vn_common.c
  
     if (unlikely(*iter % (1 << warn_order) == 0)) {
        struct vn_instance *instance = state->instance;
-diff -ruN a/src/virtio/vulkan/vn_common.h b/src/virtio/vulkan/vn_common.h
 --- a/src/virtio/vulkan/vn_common.h
 +++ b/src/virtio/vulkan/vn_common.h
-@@ -57,8 +57,11 @@
+@@ -59,8 +59,11 @@
  #define VN_DEBUG(category) (unlikely(vn_env.debug & VN_DEBUG_##category))
  #define VN_PERF(category)  (unlikely(vn_env.perf & VN_PERF_##category))
  
@@ -40,7 +38,7 @@ diff -ruN a/src/virtio/vulkan/vn_common.h b/src/virtio/vulkan/vn_common.h
  #define vn_result(instance, result)                                          \
     ((result) >= VK_SUCCESS ? (result) : vn_error((instance), (result)))
  
-@@ -66,6 +69,8 @@
+@@ -68,6 +71,8 @@
  #define VN_TRACE_FUNC()      MESA_TRACE_SCOPE(__func__)
  
  struct vn_instance;
@@ -49,10 +47,9 @@ diff -ruN a/src/virtio/vulkan/vn_common.h b/src/virtio/vulkan/vn_common.h
  struct vn_physical_device;
  struct vn_device;
  struct vn_queue;
-diff -ruN a/src/virtio/vulkan/vn_instance.h b/src/virtio/vulkan/vn_instance.h
 --- a/src/virtio/vulkan/vn_instance.h
 +++ b/src/virtio/vulkan/vn_instance.h
-@@ -50,6 +50,10 @@
+@@ -52,6 +52,10 @@
        struct vn_watchdog watchdog;
     } ring;
  
@@ -63,10 +60,9 @@ diff -ruN a/src/virtio/vulkan/vn_instance.h b/src/virtio/vulkan/vn_instance.h
     /* Between the driver and the app, VN_MAX_API_VERSION is what we advertise
      * and base.base.app_info.api_version is what the app requests.
      *
-diff -ruN a/src/virtio/vulkan/vn_query_pool.c b/src/virtio/vulkan/vn_query_pool.c
 --- a/src/virtio/vulkan/vn_query_pool.c
 +++ b/src/virtio/vulkan/vn_query_pool.c
-@@ -259,7 +259,7 @@
+@@ -285,7 +285,7 @@
     struct vn_relax_state relax_state =
        vn_relax_init(dev->instance, VN_RELAX_REASON_QUERY);
     for (uint32_t i = 0, j = 0; i < query_count; i++, j += step) {
@@ -75,7 +71,7 @@ diff -ruN a/src/virtio/vulkan/vn_query_pool.c b/src/virtio/vulkan/vn_query_pool.
           vn_relax(&relax_state);
        }
     }
-@@ -296,6 +296,8 @@
+@@ -322,6 +322,8 @@
  
        result = vn_get_query_pool_feedback(pool, firstQuery, queryCount, pData,
                                            stride, flags);
@@ -84,10 +80,9 @@ diff -ruN a/src/virtio/vulkan/vn_query_pool.c b/src/virtio/vulkan/vn_query_pool.
        return vn_result(dev->instance, result);
     }
  
-diff -ruN a/src/virtio/vulkan/vn_queue.c b/src/virtio/vulkan/vn_queue.c
 --- a/src/virtio/vulkan/vn_queue.c
 +++ b/src/virtio/vulkan/vn_queue.c
-@@ -1635,6 +1635,8 @@
+@@ -1633,6 +1633,8 @@
               */
              vn_async_vkWaitForFences(dev->primary_ring, device, 1, &_fence,
                                       VK_TRUE, UINT64_MAX);
@@ -96,7 +91,7 @@ diff -ruN a/src/virtio/vulkan/vn_queue.c b/src/virtio/vulkan/vn_queue.c
           }
        } else {
           result = vn_call_vkGetFenceStatus(dev->primary_ring, device, _fence);
-@@ -2190,10 +2192,13 @@
+@@ -2188,10 +2190,13 @@
        simple_mtx_unlock(&sem->feedback.async_wait_mtx);
  
        *pValue = counter;
@@ -112,7 +107,6 @@ diff -ruN a/src/virtio/vulkan/vn_queue.c b/src/virtio/vulkan/vn_queue.c
     }
  }
  
-diff -ruN a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
 --- a/src/virtio/vulkan/vn_ring.c
 +++ b/src/virtio/vulkan/vn_ring.c
 @@ -110,9 +110,36 @@
@@ -174,7 +168,17 @@ diff -ruN a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
           }
        }
     }
-@@ -731,6 +758,11 @@
+@@ -502,8 +529,7 @@
+    vn_ring_store_tail(ring);
+    const VkRingStatusFlagsMESA status = vn_ring_load_status(ring);
+    if (status & VK_RING_STATUS_FATAL_BIT_MESA) {
+-      vn_log(NULL, "vn_ring_submit abort on fatal");
+-      abort();
++      vn_instance_lose(ring->instance, "a command was refused");
+    }
+ 
+    vn_ring_retire_submits(ring, cur_seqno);
+@@ -736,6 +762,11 @@
  {
     assert(!vn_cs_encoder_is_empty(&submit->command));
  
@@ -186,7 +190,7 @@ diff -ruN a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
     vn_cs_encoder_commit(&submit->command);
  
     size_t reply_offset = 0;
-@@ -762,7 +794,9 @@
+@@ -767,7 +798,9 @@
           submit->reply =
              VN_CS_DECODER_INITIALIZER(reply_ptr, submit->reply_size);
           vn_ring_wait_seqno(ring, submit->ring_seqno);
@@ -197,7 +201,6 @@ diff -ruN a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
           vn_renderer_shmem_unref(ring->instance->renderer,
                                   submit->reply_shmem);
           submit->reply_shmem = NULL;
-diff -ruN a/src/virtio/vulkan/vn_ring.h b/src/virtio/vulkan/vn_ring.h
 --- a/src/virtio/vulkan/vn_ring.h
 +++ b/src/virtio/vulkan/vn_ring.h
 @@ -62,6 +62,10 @@
