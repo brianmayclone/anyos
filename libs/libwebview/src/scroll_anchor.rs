@@ -114,6 +114,18 @@ fn around(dom: &Dom, node: usize, scroller: Option<usize>) -> impl Iterator<Item
 }
 
 impl WebView {
+    /// Remembers which layout the user sees, for `scroll_since`. A layout can
+    /// be finished before the host has moved its view along.
+    pub fn scroll_mark(&self) -> i32 {
+        self.page_scroll_shifts - self.page_scroll_shift
+    }
+
+    /// Where the part of the page that was at `scroll` at the time of `mark`
+    /// is now. Input that waited meant what was visible then.
+    pub fn scroll_since(&self, scroll: i32, mark: i32) -> i32 {
+        scroll + self.page_scroll_shifts - mark
+    }
+
     fn anchor(&self, dom: &Dom, bx: &LayoutBox, scroller: Option<usize>, offset: i32, height: i32) -> Option<Anchor> {
         let styles = &self.resolved_styles_cache[..];
         let mut search = Search { styles, view: (offset, offset + height), found: Vec::new() };
@@ -178,7 +190,10 @@ impl WebView {
                         scrolled = true;
                     }
                 }
-                None => self.page_scroll_shift += top - anchor.offset,
+                None => {
+                    self.page_scroll_shift += top - anchor.offset;
+                    self.page_scroll_shifts += top - anchor.offset;
+                }
             }
         }
         if scrolled {
@@ -246,9 +261,15 @@ mod tests {
             <p><p><p><p><p><p><p><p>");
         page.relayout();
         page.shown_scroll_y = 700;
+        let before = page.scroll_mark();
         run(&mut page, "above.style.height = '150px'");
         assert_eq!(page.page_scroll_shift, 150);
+        // The host still shows the old picture.
+        assert_eq!(page.scroll_since(700, before), 850);
+        assert_eq!(page.scroll_since(700, page.scroll_mark()), 850);
         assert!(page.take_page_scroll_request().is_some());
+        assert_eq!(page.scroll_since(700, before), 850);
+        assert_eq!(page.scroll_since(850, page.scroll_mark()), 850);
         assert_eq!(page.page_scroll_shift, 0);
         // A script that scrolls the page itself is not corrected.
         page.shown_scroll_y = 700;

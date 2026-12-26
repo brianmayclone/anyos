@@ -742,6 +742,8 @@ pub struct WebView {
     page_scroll_request: Option<i32>,
     /// How far the page has to follow what is kept in place.
     page_scroll_shift: i32,
+    /// All of these shifts since the page was opened.
+    page_scroll_shifts: i32,
     last_render_scroll_y: i32,
     /// The scroll position that fixed and sticky boxes were placed for.
     shown_scroll_y: i32,
@@ -938,6 +940,7 @@ impl WebView {
             shown_scroll_y: 0,
             page_scroll_request: None,
             page_scroll_shift: 0,
+            page_scroll_shifts: 0,
             bg_color_cached: 0xFFFFFFFF,
             base_background: 0xFFFFFFFF,
             selection_drag: None,
@@ -1257,6 +1260,7 @@ impl WebView {
         self.layout_root = None;
         self.page_scroll_request = None;
         self.page_scroll_shift = 0;
+        self.page_scroll_shifts = 0;
         self.total_height_val = 0;
         self.last_render_scroll_y = 0;
         self.shown_scroll_y = 0;
