@@ -1,8 +1,8 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
-Stand: noch nicht spielbar. Fertig und getestet sind die Regeln der Geschichte mit den
-Aufgaben der Kapitel 1 und 2 (`apps/forger/src/story`) und das Land dazu (Landnummer 4).
-Menü, Gespräche, Speichern und Mehrspieler fehlen noch. Dieses Dokument legt Geschichte,
+Stand: Kapitel 1 und 2 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
+und Speichern. Es fehlen der Gleisbauwagen, die Kapitel 3 bis 8, die Geschichte für Gäste im
+Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
 ## Worum es geht
@@ -201,13 +201,13 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Baustein | Vorhanden | Fehlt |
 |---|---|---|
 | Land der Kampagne | Landnummer 4: Trasse **ohne Schienen**, ein Dorf an jedem der ersten neun Halte, gebrochener Viadukt, verschütteter Tunnel | Werk im Norden. In den freien Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
-| Geschichte | 23 einfache Aufgaben | Kapitel, Haupt- und Nebenaufgaben, Entscheidungen, Merker, Vertrauen je Dorf |
-| Gespräche | Handel, Gerüchte, Groll | Feste Personen, Antworten zur Auswahl, Tagebuch |
+| Geschichte | Aufgaben, Entscheidungen und Vertrauen für Kapitel 1 und 2 | Kapitel 3 bis 8, Folgen des Vertrauens |
+| Gespräche | Mara, Jorin, Kasper und Runa in Eikdal, Antworten zur Auswahl | Levin, Tagebuch |
 | Bahn | Schienen, Lok, Wagen, Fahrt | Gleisbauwagen, Lücken in Brücken und Tunneln |
 | Strom | Netz mit Grenzen, Dorfanschluss, Reaktor, Tokamak | Städte mit größerem Bedarf |
 | Dörfer | Bewohner, Berufe, Märkte, Reparatur | Wachsen durch geliefertes Material |
 | Ereignisse | Sturm, steigende Flüsse, Schnee | Geplanter Sturm und Flut zu einem Kapitel |
-| Speichern und Netz | Welten, Mehrspieler | Stand der Geschichte in beiden, für alle Spieler gemeinsam |
+| Speichern und Netz | Stand der Geschichte im Spielstand | Geschichte für alle Spieler gemeinsam |
 
 Alte Welten bleiben, wie sie sind. Die Kampagne ist eine eigene Wahl beim Anlegen einer Welt.
 

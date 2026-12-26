@@ -10,6 +10,8 @@ use crate::inventory::{on_page, Inventory, HOTBAR_SLOTS, MATERIALS, RECIPES};
 mod breath;
 #[path = "ui/chart.rs"]
 pub mod chart;
+#[path = "ui/tale.rs"]
+mod tale;
 #[path = "ui/deal.rs"]
 mod deal;
 #[path = "ui/lesson.rs"]
@@ -410,8 +412,13 @@ pub fn draw_company(s: &crate::state::GameState) {
     }
     draw_line(s);
     deal::draw(s);
+    let tale = tale::draw(s);
+    if s.settings.tasks && s.lessons.next().is_none() {
+        tale::tasks(s);
+    }
     chart::draw(s);
-    let mut y = h - 120 - s.talk.len() as i32 * 19;
+    // Messages stand above a talk.
+    let mut y = tale.map_or(h - 120, |top| (top - 6).max(120)) - s.talk.len() as i32 * 19;
     for (line, _) in &s.talk {
         shaded(c, 14, y, line);
         y += 19;

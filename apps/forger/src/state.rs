@@ -15,6 +15,8 @@ use crate::session::Session;
 pub enum AppMode {
     MainMenu,
     WorldSelect,
+    /// The page of the campaign.
+    Campaign,
     Settings,
     /// Looking for the games of others.
     Together,
@@ -61,6 +63,8 @@ pub struct GameState {
     pub sheet: Option<crate::ui::chart::Sheet>,
     pub deal: Option<(crate::life::village::Speech, u32)>,
     pub goals: crate::goals::Goals,
+    /// The story, in a world that has one.
+    pub campaign: Option<crate::campaign::Campaign>,
     /// Steps until the tasks are looked at again.
     pub goals_in: u32,
     /// The first steps of somebody new.
@@ -197,6 +201,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     }
     s.sim.plants.trees.shoots = snapshot.shoots;
     s.goals = snapshot.goals;
+    s.campaign = snapshot.story.map(crate::campaign::Campaign::new);
     show_land(s);
 
     s.inventory.restore_snapshot(
@@ -223,6 +228,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     s.current_world_id = snapshot.summary.id;
     s.current_world_name = snapshot.summary.name;
     s.autosave_at_ms = anyos_std::sys::uptime_ms().wrapping_add(4000);
+    crate::campaign::greet(s);
 }
 
 /// Meshes of all land that is there.
@@ -270,6 +276,7 @@ pub fn enter_as_guest(s: &mut GameState, survival: bool, pos: crate::math::V3) {
     show_land(s);
     s.inventory = Inventory::new();
     s.goals = crate::goals::Goals::default();
+    s.campaign = None;
     begin(s, crate::survival::Vitals::new(survival), pos);
     s.search = None;
     s.app_mode = AppMode::InGame;
@@ -305,6 +312,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         },
         weather: Some(crate::save::WeatherSnapshot::of(&s.sim.weather)),
         goals: s.goals,
+        story: s.campaign.as_ref().map(|c| c.story.clone()),
         favours: s.sim.life.village.done.clone(),
         lore: s.sim.life.lore.clone(),
         markets: s.sim.life.village.markets.clone(),

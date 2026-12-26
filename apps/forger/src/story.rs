@@ -26,6 +26,9 @@ pub enum Who {
 
 impl Who {
     pub const ALL: [Who; 5] = [Self::Mara, Self::Jorin, Self::Kasper, Self::Runa, Self::Levin];
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|w| w.name() == name)
+    }
     pub fn name(self) -> &'static str {
         ["Mara", "Jorin", "Kasper", "Runa", "Levin"][self as usize]
     }
@@ -110,9 +113,20 @@ impl Story {
         of(false).chain(of(true))
     }
 
-    /// The question of an open task.
+    fn brought(&self, task: &Task) -> bool {
+        task.needs.iter().enumerate().all(|(i, n)| !matches!(n, Need::Bring(_, _, most) if self.handed(task.number, i) < *most))
+    }
+
+    /// The open task somebody has to talk about: one they wait for things
+    /// for, or one they tell of.
+    pub fn business(&self, who: Who) -> Option<&'static Task> {
+        let waits = |t: &Task| t.needs.iter().enumerate().any(|(i, n)| matches!(n, Need::Bring(to, _, most) if *to == who && self.handed(t.number, i) < *most));
+        self.open().find(|t| waits(t)).or_else(|| self.open().find(|t| t.told.is_some_and(|(by, _)| by == who)))
+    }
+
+    /// The question of an open task, once everything for it was brought.
     pub fn question(&self) -> Option<(u8, &'static Choice)> {
-        self.open().flat_map(|t| t.needs).find_map(|n| match n {
+        self.open().filter(|t| self.brought(t)).flat_map(|t| t.needs).find_map(|n| match n {
             Need::Decide(c) if self.way(*c).is_none() => Some((*c, &CHOICES[*c as usize])),
             _ => None,
         })

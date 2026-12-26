@@ -81,35 +81,40 @@ pub fn beyond(world: &World, c: Cell, (d, high): End) -> Option<(Cell, usize)> {
     has(world, next, (back, false)).map(|e| (next, e)).or_else(|| has(world, below, (back, true)).map(|e| (below, e)))
 }
 
-/// Follow the rails from `c` to the east until they end, come round or
-/// `most` is reached. `each` sees every cell.
-pub fn follow(world: &World, c: Cell, most: usize, mut each: impl FnMut(Cell)) {
-    let Some(now) = shape(world, c) else { return };
-    let Some(mut out) = ends(now).iter().position(|e| e.0 == 1) else { return };
-    let mut at = c;
-    for _ in 0..most {
-        each(at);
-        let Some(shape) = shape(world, at) else { return };
-        let Some((next, into)) = beyond(world, at, ends(shape)[out]) else { return };
-        (at, out) = (next, 1 - into);
-        if at == c {
-            return;
-        }
-    }
+/// Follows the rails of the first line a little at a time, over and over.
+#[derive(Default)]
+pub struct Inspector {
+    /// Cell, the end it goes on at, and rails so far.
+    at: Option<(Cell, usize, u32)>,
+    far: i32,
 }
 
-/// The furthest stop of the first line that rails join to its first one.
-pub fn joined(world: &World) -> i32 {
-    let Some(home) = world.lines.home() else { return 0 };
-    let (mut far, mut last, mut n) = (0, home, 0);
-    follow(world, home, 40_000, |c| {
-        n += 1;
-        last = c;
-        if n % 16 == 0 {
-            far = far.max(world.lines.at_stop(c).unwrap_or(0));
+impl Inspector {
+    /// Go on for so many rails. At the end of the track comes the furthest
+    /// stop it reaches.
+    pub fn go(&mut self, world: &World, steps: usize) -> Option<i32> {
+        let home = world.lines.home()?;
+        let (mut c, mut out, mut n) = match self.at.take() {
+            Some(at) => at,
+            None => {
+                self.far = 0;
+                (home, ends(shape(world, home)?).iter().position(|e| e.0 == 1)?, 0)
+            }
+        };
+        for _ in 0..steps {
+            let next = shape(world, c).and_then(|shape| beyond(world, c, ends(shape)[out]));
+            n += 1;
+            if n % 16 == 0 || next.is_none() {
+                self.far = self.far.max(world.lines.at_stop(c).unwrap_or(0));
+            }
+            match next {
+                Some((next, into)) if next != home && n < 40_000 => (c, out) = (next, 1 - into),
+                _ => return Some(self.far),
+            }
         }
-    });
-    far.max(world.lines.at_stop(last).unwrap_or(0))
+        self.at = Some((c, out, n));
+        None
+    }
 }
 
 /// What the neighbour in `c` becomes to get this end, `None` if it is in use

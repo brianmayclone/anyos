@@ -76,6 +76,22 @@ pub struct Village {
     once: BTreeMap<(i32, i32), Chunk>,
 }
 
+/// People of the story live in the first village, one in each house. Their
+/// numbers in `NAMES`: Mara, Jorin, Kasper, Runa. Levin comes from afar.
+const CAST: [u8; 4] = [0, 1, 7, 4];
+const LEVIN: u8 = 23;
+
+/// The name of somebody in the land of the story. `house` counts the houses
+/// of the first village, elsewhere it is `None`.
+pub fn role(address: Address, house: Option<usize>) -> u8 {
+    if let Some(who) = house.and_then(|i| CAST.get(i)) {
+        return *who;
+    }
+    // Nobody else has these names.
+    let from = name(address);
+    (0..NAMES.len() as u8).map(|i| (from + i) % NAMES.len() as u8).find(|n| *n != LEVIN && !CAST.contains(n)).unwrap_or(from)
+}
+
 pub fn name(address: Address) -> u8 {
     let ([x, y, z], house) = address;
     // Neighbours never share a name.
@@ -89,6 +105,7 @@ impl Life {
         let address = c.mind.home?.address;
         // Stay a moment and listen.
         c.mind.rest = 5.0;
+        let called = c.master as u8;
         let done = self.village.done.get(&address).copied().unwrap_or(0);
         let (at, house) = address;
         let market = self.village.markets.at(at, Region::Meadow);
@@ -108,7 +125,7 @@ impl Life {
             self.village.asked.push((person, address, favour));
         }
         let rumour = self.village.rumour(at, house);
-        Some(Speech { name: name(address), thanks, favour, trade, friend: (done + thanks as u16).min(255) as u8, sulks, rumour })
+        Some(Speech { name: called, thanks, favour, trade, friend: (done + thanks as u16).min(255) as u8, sulks, rumour })
     }
 
     /// Somebody breaks a house of the village at `site`. Whoever sees it is
@@ -134,7 +151,9 @@ impl Life {
             let Some(site) = world.village(floor(p.pos[0]), floor(p.pos[2])) else { continue };
             self.village.trade_routes(world, &site);
             self.village.markets.at(site.pos, Region::Meadow).lit = world.lit(site.pos);
-            for house in land::houses(&site) {
+            let told = world.land == land::STORY;
+            let first = told && world.lines.at_stop(site.pos) == Some(0);
+            for (i, house) in land::houses(&site).enumerate() {
                 let home = Home { address: (site.pos, house.number), step: house.step(), bed: house.bed() };
                 let [x, y, z] = home.bed;
                 let at = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
@@ -145,7 +164,7 @@ impl Life {
                 let trade = self.village.markets.at(site.pos, Region::Meadow).trade_of(house.number);
                 let c = self.add(Species::Villager, at);
                 c.mind.home = Some(home);
-                c.master = name(home.address) as u32 | (trade as u32) << 8;
+                c.master = if told { role(home.address, first.then_some(i)) } else { name(home.address) } as u32 | (trade as u32) << 8;
             }
             self.village.survey(world, &site);
         }

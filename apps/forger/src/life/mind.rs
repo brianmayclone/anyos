@@ -49,6 +49,11 @@ pub struct Mind {
 }
 
 impl Mind {
+    /// Stay where one is for so many seconds.
+    pub fn listen(&mut self, seconds: f32) {
+        self.rest = seconds;
+    }
+
     pub(super) fn tick(&mut self, dt: f32) {
         self.wait -= dt;
         self.strike -= dt;

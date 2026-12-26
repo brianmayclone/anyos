@@ -312,9 +312,16 @@ fn vehicle_in_view(s: &GameState) -> Option<u32> {
     behind.then_some(id)
 }
 
+fn is_loco(s: &GameState, car: u32) -> bool {
+    s.sim.rails.seen.iter().any(|c| c.id == car && c.kind == block::LOCO)
+}
+
 /// Step into a vehicle on rails, stoke it or load it. False if none is in view.
 pub fn handle(s: &mut GameState) -> bool {
     let Some(car) = vehicle_in_view(s) else { return false };
+    if is_loco(s, car) && crate::campaign::cold(s) {
+        return true;
+    }
     let with = s.inventory.selected_block().unwrap_or(block::AIR);
     match &mut s.session {
         Session::Guest { client, .. } => client.send(ToServer::Handle { car, with }),
@@ -342,6 +349,9 @@ pub fn unrail(s: &mut GameState) -> bool {
         return false;
     }
     let Some(car) = vehicle_in_view(s) else { return false };
+    if is_loco(s, car) && crate::campaign::cold(s) {
+        return true;
+    }
     match &mut s.session {
         Session::Guest { client, .. } => client.send(ToServer::Unrail(car)),
         _ => {
@@ -882,6 +892,11 @@ pub fn speak(s: &mut GameState) -> bool {
         client.send(ToServer::Talk(id));
         return true;
     }
+    if crate::campaign::speak(s, id) {
+        s.deal = None;
+        return true;
+    }
+    crate::campaign::close(s);
     let inventory = &mut s.inventory;
     if let Some(speech) = s.sim.life.talk(id, HOST, |id| inventory.count(id)) {
         if speech.thanks {
@@ -1182,6 +1197,7 @@ pub fn look_at_goals(s: &mut GameState) {
         return;
     }
     s.goals_in = 30;
+    crate::campaign::tick(s);
     let (me, at) = (own(s), cell(place(s)));
     if let Some(chart) = s.sim.arrive(me, at) {
         s.goals.places = s.goals.places.saturating_add(1);

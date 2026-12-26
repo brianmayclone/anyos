@@ -76,6 +76,8 @@ pub struct Demo {
 
 #[derive(PartialEq)]
 enum Scene {
+    /// The beginning of the campaign.
+    Chapter,
     /// With the train along a line.
     Journey,
     Collapse,
@@ -240,8 +242,8 @@ impl Demo {
         let w = &s.sim.weather;
         let helpers = s.sim.life.creatures.iter().filter(|c| c.species == crate::life::Species::Helper).count();
         alloc::format!(
-            "tasks={:b} favours={} houses={} edits={} hash={:08x} supplies={} helpers={} place={},{} season={} weather={:?} wet={} snow={}",
-            s.goals.done, s.goals.favours, s.sim.life.village.done.len(), edits.len(), hash, supplies, helpers, x as i32, z as i32,
+            "story={:?} tasks={:b} favours={} houses={} edits={} hash={:08x} supplies={} helpers={} place={},{} season={} weather={:?} wet={} snow={}",
+            s.campaign.as_ref().map(|c| c.story.pack()), s.goals.done, s.goals.favours, s.sim.life.village.done.len(), edits.len(), hash, supplies, helpers, x as i32, z as i32,
             (w.season * 100.0) as i32, w.kind, (w.wet * 20.0 + 0.5) as i32, (w.snow * 20.0 + 0.5) as i32
         )
     }
@@ -415,6 +417,11 @@ impl Demo {
             Scene::Reload => return,
             Scene::Tour(_) => return self.travel(s, second),
             Scene::Talk => return self.converse(s, second),
+            Scene::Chapter if second != self.stage => {
+                self.stage = second;
+                return lastrail::tell(s, second);
+            }
+            Scene::Chapter => return,
             Scene::Craft(cruise) => return self.cruise(s, now, cruise),
             Scene::Train(trip) => return self.travel_by_train(s, now, trip),
             Scene::Journey => return self.go_far(s, second),

@@ -237,12 +237,17 @@ fn the_rails_of_the_story_end_after_the_platform() {
     assert_eq!(w.lines.rail([x + 25, y, z]), None);
 }
 
+fn joined(w: &World) -> i32 {
+    let mut inspector = physics::rail::Inspector::default();
+    (0..200).find_map(|_| inspector.go(w, 400)).unwrap()
+}
+
 /// Rails laid by hand into the old bed fit as they were, and join the stops.
 #[test]
 fn rails_laid_again_join_the_villages() {
     use physics::rail;
     let mut w = World::with_land(42, land::STORY);
-    assert_eq!(rail::joined(&w), 0);
+    assert_eq!(joined(&w), 0);
     let old = World::with_land(42, land::STORY);
     let start = w.lines.home().unwrap();
     // Everything of the first two legs that is missing.
@@ -266,12 +271,12 @@ fn rails_laid_again_join_the_villages() {
         rail::put(&mut w, c, [1.0, 0.0, 0.0], &|_| false);
     }
     let begin = std::time::Instant::now();
-    assert_eq!(rail::joined(&w), 3);
+    assert_eq!(joined(&w), 3);
     println!("{} rails to the fourth stop, followed in {:?}", cells.len(), begin.elapsed());
     // One missing rail and the train stands.
     let gap = cells[cells.len() / 2];
     w.set_block(gap[0], gap[1], gap[2], block::AIR);
-    assert_eq!(rail::joined(&w), 1);
+    assert_eq!(joined(&w), 1);
 }
 
 /// Free up to the fall, then rubble in the whole width, and free behind it.

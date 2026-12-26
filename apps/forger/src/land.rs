@@ -49,7 +49,7 @@ pub fn for_story(seed: u32) -> Origin {
     let fits = |of: &Origin| {
         let lines = Lines::new(*of);
         let (gone, buried) = lines.broken();
-        gone > 10 && buried > 8 && (0..=line::NEAR).all(|k| stop(*of, 0, k).village.is_some())
+        gone > 10 && buried > 8 && stop(*of, 0, 0).village.is_some_and(|v| houses(&v).count() >= 4) && (0..=line::NEAR).all(|k| stop(*of, 0, k).village.is_some())
     };
     let from = |i: u32| Origin { seed: seed.wrapping_add(i), land: STORY };
     (0..400).map(from).find(fits).unwrap_or(from(0))

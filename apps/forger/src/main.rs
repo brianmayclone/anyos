@@ -13,6 +13,7 @@ use libgl_client as gl;
 mod archery;
 mod audio;
 mod block;
+mod campaign;
 mod chase;
 mod circuit;
 mod fire;
@@ -52,6 +53,7 @@ mod render;
 mod save;
 mod settings;
 mod state;
+mod story;
 #[path = "render/surface.rs"]
 mod surface;
 mod survival;
@@ -145,6 +147,13 @@ fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
             }
         }
         return true;
+    }
+    if campaign::asks(s).is_some() {
+        let number = ch.wrapping_sub('1' as u32);
+        if number < 9 {
+            campaign::choose(s, number as u8);
+            return true;
+        }
     }
     if s.orders {
         let number = ch.wrapping_sub('1' as u32) as usize;
@@ -292,6 +301,7 @@ fn main() {
             sheet: None,
             deal: None,
             goals: goals::Goals::default(),
+            campaign: None,
             goals_in: 0,
             lessons,
             lift_hints: 0,
@@ -466,6 +476,9 @@ fn main() {
                     let trains = &s.sim.rails.trains;
                     anyos_std::println!("forger: new world, land {}, {} trains with {} cars", s.sim.world.land, trains.len(), trains.iter().map(|t| t.cars.len()).sum::<usize>());
                 }
+            }
+            if opts.split_whitespace().any(|arg| arg == "--story") {
+                s.demo = Some(demo::lastrail::first_chapter(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--last-rail") {
                 s.demo = Some(demo::lastrail::last_rail(s));
@@ -647,6 +660,7 @@ fn main() {
             }
             _ => match ke.keycode {
                 libanyui_client::KEY_ESCAPE if s.sheet.is_some() => s.sheet = None,
+                libanyui_client::KEY_ESCAPE if campaign::close(s) => {}
                 libanyui_client::KEY_ESCAPE => {
                     release_mouse(s);
                     menu::pause(s);

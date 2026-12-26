@@ -25,6 +25,8 @@ use crate::inventory::{Inventory, HOTBAR_SLOTS};
 mod machines;
 #[path = "save/charts.rs"]
 mod charts;
+#[path = "save/story.rs"]
+mod story;
 #[path = "save/lore.rs"]
 mod lore;
 #[path = "save/market.rs"]
@@ -83,6 +85,8 @@ pub struct WorldSnapshot {
     /// Trees on their way up.
     pub shoots: Vec<Shoot>,
     pub goals: crate::goals::Goals,
+    /// The campaign, in a world made for it.
+    pub story: Option<crate::story::Story>,
     pub weather: Option<WeatherSnapshot>,
 }
 
@@ -317,6 +321,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         charts: Vec::new(),
         lifts: BTreeMap::new(),
         goals: crate::goals::Goals::default(),
+        story: None,
         summary: WorldSummary {
             id: String::new(),
             name: String::from("Panorama"),
@@ -353,6 +358,12 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
 }
 
 pub fn create_world(name: &str, seed: u32, survival: bool) -> Option<WorldSummary> {
+    let of = crate::land::Origin { seed, land: crate::land::NEWEST };
+    let trains = crate::physics::train::Rails::at_the_station(&crate::world::World::with_land(seed, of.land));
+    create(name, of, survival, trains, None)
+}
+
+pub fn create(name: &str, of: crate::land::Origin, survival: bool, trains: Vec<Train>, story: Option<crate::story::Story>) -> Option<WorldSummary> {
     let trimmed = name.trim();
     let display_name = if trimmed.is_empty() {
         anyos_std::i18n::t("New world")
@@ -366,13 +377,14 @@ pub fn create_world(name: &str, seed: u32, survival: bool) -> Option<WorldSummar
     let summary = WorldSummary {
         id,
         name: String::from(display_name),
-        seed,
-        land: crate::land::NEWEST,
+        seed: of.seed,
+        land: of.land,
     };
 
-    let mut snapshot = fresh_world(seed, crate::land::NEWEST, survival);
+    let mut snapshot = fresh_world(of.seed, of.land, survival);
     snapshot.summary = summary.clone();
-    snapshot.trains = crate::physics::train::Rails::at_the_station(&crate::world::World::with_land(seed, summary.land));
+    snapshot.trains = trains;
+    snapshot.story = story;
 
     if !save_world_snapshot(&snapshot) {
         return None;
@@ -518,6 +530,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         labs: root["labs"].as_array().into_iter().flatten().filter_map(flask).take(256).collect(),
         shoots: root["shoots"].as_array().into_iter().flatten().filter_map(shoot).take(256).collect(),
         animals: root["animals"].as_array().into_iter().flatten().filter_map(animal).take(256).collect(),
+        story: story::read(&root["story"]),
         goals: crate::goals::Goals {
             done: root["goals"]["done"].as_u64().unwrap_or(0) as u32,
             favours: root["goals"]["favours"].as_u64().unwrap_or(0).min(9999) as u16,
@@ -663,6 +676,9 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     goals.set("favours", (snapshot.goals.favours as u32).into());
     goals.set("places", (snapshot.goals.places as u32).into());
     root.set("goals", goals);
+    if let Some(s) = &snapshot.story {
+        root.set("story", story::write(s));
+    }
 
     anyos_std::fs::write_bytes(
         &world_file_path(&snapshot.summary.id),

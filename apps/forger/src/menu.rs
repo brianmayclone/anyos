@@ -13,6 +13,8 @@ use crate::session::Session;
 use crate::settings::{DayLength, GameSettings};
 use crate::state::{AppMode, GameState};
 
+#[path = "menu/campaign.rs"]
+mod campaign;
 #[path = "menu/keys.rs"]
 mod keys;
 #[path = "menu/settings.rs"]
@@ -57,6 +59,8 @@ enum Action {
     Leave,
     Quit,
     Create,
+    /// Begin the campaign.
+    Story,
     World(String),
     Join(String),
     Open(bool),
@@ -141,6 +145,7 @@ fn pages(m: &mut Menu, s: &GameState) -> Option<Action> {
         AppMode::MainMenu => start(m, &mut v),
         AppMode::Paused => pause_page(m, &mut v, s),
         AppMode::WorldSelect => worlds(m, &mut v, s),
+        AppMode::Campaign => campaign::draw(m, &mut v, s),
         AppMode::Together => together(m, &mut v, s),
         AppMode::Settings => settings::draw(m, &mut v, s),
         AppMode::Keys => keys::draw(&mut v),
@@ -160,6 +165,7 @@ fn start(m: &Menu, v: &mut View) -> Option<Action> {
     v.p.curtain((v.p.w * 9 / 10).max(420), 0.9);
     let entries = [
         (block::GRASS, "Play", "Your worlds, or a new one", Action::Go(AppMode::WorldSelect)),
+        (block::RAIL, "Campaign", "The last rail: a story you decide", Action::Go(AppMode::Campaign)),
         (block::LAMP, "Play together", "Join a game in the local network", Action::Go(AppMode::Together)),
         (block::IRON_ORE, "Settings", "Picture, sound and controls", Action::Go(AppMode::Settings)),
         (block::WOOD_LOG, "Quit game", "", Action::Quit),
@@ -353,6 +359,15 @@ fn perform(s: &mut GameState, action: Action) {
             refresh_menu_state(s);
         }
         Action::Create => create_world(s),
+        Action::Story => {
+            let seed = anyos_std::sys::uptime_ms().wrapping_mul(1664525);
+            if let Some(world) = crate::campaign::create(seed) {
+                s.world_summaries = crate::save::load_world_summaries();
+                open_world(s, &world.id);
+            } else {
+                s.menu.status = String::from(t("The world could not be created."));
+            }
+        }
         Action::World(id) => open_world(s, &id),
         Action::Join(address) => join(s, &address),
         Action::Open(true) => {

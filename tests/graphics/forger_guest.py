@@ -167,7 +167,8 @@ def main():
                 for name, keys in [("pause", ("esc",)), ("settings", ("tab", "tab", "spc")),
                                    ("paused", ("esc",)), ("resumed", ("esc",)),
                                    ("title", ("esc", "down", "down", "down", "ret")),
-                                   ("worlds", ("ret", "o", "l", "a")), ("together", ("esc", "down", "ret"))]:
+                                   ("worlds", ("ret", "o", "l", "a")), ("campaign", ("esc", "down", "ret")),
+                                   ("together", ("esc", "down", "down", "ret"))]:
                     for key in keys:
                         guest.send("sendkey " + key)
                         time.sleep(0.3)
