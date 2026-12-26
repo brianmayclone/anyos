@@ -104,11 +104,7 @@ impl World {
     /// Something changed at the level of the banks: high water may find
     /// another way in the chunks around.
     pub(super) fn reroute(&mut self, x: i32, z: i32) {
-        for (dx, dz) in super::AROUND {
-            if let Some(chunk) = self.chunks.get_mut(&(super::chunk_coord(x + dx * REACH), super::chunk_coord(z + dz * REACH))) {
-                chunk.dirty = true;
-            }
-        }
+        self.reach(x, z, REACH);
     }
 
     /// Top of the water in this cell of a river, a lake or a basin.

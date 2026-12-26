@@ -16,6 +16,8 @@ pub mod sea;
 #[path = "world/skyline.rs"]
 pub mod skyline;
 
+/// Blocks around a change below ground where the light of day changes too.
+const GLOOM: i32 = 7;
 const CHUNK_X: usize = 16;
 pub const CHUNK_Y: usize = 256;
 const CHUNK_Z: usize = 16;
@@ -425,6 +427,10 @@ impl World {
             self.journal.push(([x, y, z], id));
         }
         self.mark_neighbor_chunks_dirty(x, z);
+        // Light goes far through tunnels, and a new roof keeps it out.
+        if y < self.top(x, z) || !self.is_solid(x, y - 1, z) {
+            self.reach(x, z, GLOOM);
+        }
         if (SEA_LEVEL..=SEA_LEVEL + 1).contains(&y) {
             self.reroute(x, z);
         }
@@ -486,6 +492,15 @@ impl World {
         if block::is_plant(id) || block::is_field(id) { self.plants.insert(cell) } else { self.plants.remove(&cell) };
         if id == block::CONCRETE_WET { self.casts.insert(cell) } else { self.casts.remove(&cell) };
         if matches!(block::logs(id), Some(block::Logs::Burning(_))) { self.hearths.insert(cell) } else { self.hearths.remove(&cell) };
+    }
+
+    /// Draw the chunks again that begin so many blocks around a column.
+    fn reach(&mut self, x: i32, z: i32, far: i32) {
+        for (dx, dz) in AROUND {
+            if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x + dx * far), chunk_coord(z + dz * far))) {
+                chunk.dirty = true;
+            }
+        }
     }
 
     fn mark_neighbor_chunks_dirty(&mut self, x: i32, z: i32) {

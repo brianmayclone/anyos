@@ -294,11 +294,12 @@ void main() {
     // Wind makes the small waves steep, too.
     vTilt = vec3(-tilt.x, -tilt.y, (1.0 + 2.4 * uSwell.w) * calm);
     // Its thin edge is clear.
-    vDepth = aLight - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
+    float own = aLight < 0.0 ? min(aLight + uRise * (1.0 - lost) * 2.7, 0.06) : aLight;
+    vDepth = own - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
     vDist = gl_Position.w;
     // How strongly the waves gather the sun on the ground. A low sun hardly
     // gets in.
-    vBed = (1.0 - vDepth) * uSunOpacity * clamp(uSunDir.y * 1.8 - 0.1, 0.0, 1.0);
+    vBed = (1.0 - max(vDepth, 0.0)) * uSunOpacity * clamp(uSunDir.y * 1.8 - 0.1, 0.0, 1.0);
 }
 ");
 

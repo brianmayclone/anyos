@@ -212,6 +212,17 @@ fn rim(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<f32> {
     (0..4).filter(|&i| columns[i] == Column::Cut).all(free).then_some(height)
 }
 
+/// How far the land stands above the water at a corner between both. Where the
+/// water has more room around it, the land runs out below it, so the edge of
+/// the water is a round line and no staircase.
+fn shore(world: &World, x: i32, z: i32) -> f32 {
+    // Near columns count more, so the line has no corners either.
+    const NEAR: [i32; 6] = [1, 2, 3, 3, 2, 1];
+    let wet: i32 = (0..36).filter(|i| matches!(Column::of(world, x - 3 + i % 6, z - 3 + i / 6), Column::Wet(_))).map(|i| NEAR[i as usize % 6] * NEAR[i as usize / 6]).sum();
+    let land = 0.5 - wet as f32 / 144.0;
+    land * if land < 0.0 { 2.4 } else { 0.8 }
+}
+
 /// The corner at the low end of cell `x`, `z`, between the four columns there.
 pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corner> {
     let wet = columns.iter().any(|c| matches!(c, Column::Wet(_)));
@@ -221,11 +232,16 @@ pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Cor
     if !wet && columns.contains(&Column::Cut) {
         return rim(world, columns, [x, z]).map(|height| Corner { height, low: i32::MIN });
     }
-    corner(columns, || {
+    let edge = || {
         let i = columns.iter().position(|c| matches!(c, Column::Wet(_))).unwrap_or(0) as i32;
-        level(world, x - 1 + i % 2, columns[i as usize].cell().unwrap_or(0), z - 1 + i / 2)
-    })
-    .map(|height| Corner { height, low: i32::MIN })
+        level(world, x - 1 + i % 2, columns[i as usize].cell().unwrap_or(0), z - 1 + i / 2) + shore(world, x, z)
+    };
+    let mut height = corner(columns, edge)?;
+    // The bed of a lake goes down slowly from its shore.
+    if columns.iter().all(|c| matches!(c, Column::Wet(_))) && (0..4).any(|i| world.get_block(x - 1 + i % 2, columns[i as usize].cell().unwrap_or(0) + 3, z - 1 + i / 2) != block::WATER) {
+        height = height.max(edge());
+    }
+    Some(Corner { height, low: i32::MIN })
 }
 
 /// Height of sloping ground at a place, `None` where blocks are blocks.

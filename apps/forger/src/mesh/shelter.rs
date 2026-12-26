@@ -3,13 +3,15 @@
 
 use alloc::vec::Vec;
 
+use super::skylight::Sky;
 use crate::block;
+use crate::math::floor;
 use crate::world::World;
 
 /// Below this much light nothing gets wet or white.
 const DRY: f32 = 0.6;
 /// Brighter things shine by themselves.
-const GLOWS: f32 = 1.5;
+pub const GLOWS: f32 = 1.5;
 /// Where the light of a vertex is.
 const LIGHT: usize = 5;
 
@@ -21,7 +23,8 @@ pub enum Shelter {
 }
 
 impl Shelter {
-    /// Share of the light of the sky.
+    /// Share of the light of the sky, seen from so far away that nobody can
+    /// tell how deep a room is.
     pub fn light(self) -> f32 {
         match self {
             Self::Open => 1.0,
@@ -29,14 +32,21 @@ impl Shelter {
             Self::Roof => 0.5,
         }
     }
+}
 
-    /// Darken what was built as if it stood outside.
-    pub fn cover(self, vertices: &mut [f32]) {
-        if self == Self::Open {
-            return;
-        }
-        for v in vertices.chunks_exact_mut(super::FLOATS_PER_VERTEX).filter(|v| v[LIGHT] < GLOWS) {
-            v[LIGHT] = (v[LIGHT] * self.light()).min(DRY);
+/// Darken what was drawn as if all of it stood outside.
+pub fn cover(world: &World, roofs: &Roofs, sky: Option<&Sky>, vertices: &mut [f32]) {
+    const N: usize = super::FLOATS_PER_VERTEX;
+    for side in vertices.chunks_exact_mut(3 * N) {
+        let n = [side[6], side[7], side[8]];
+        // The middle of a triangle tells in front of which cell it is.
+        let [x, y, z] = [0, 1, 2].map(|k| floor((side[k] + side[N + k] + side[2 * N + k]) / 3.0 + n[k] * 0.05));
+        // Sloping land ends inside of its blocks.
+        let y = (y..y + 4).find(|&y| !block::is_solid(world.get_block(x, y, z)) || block::is_transparent(world.get_block(x, y, z))).unwrap_or(y);
+        let most = if roofs.over(x, y, z) == Shelter::Open { f32::MAX } else { DRY };
+        for v in side.chunks_exact_mut(N).filter(|v| v[LIGHT] < GLOWS) {
+            let share = sky.map_or(1.0, |s| s.at([v[0], v[1], v[2]], n));
+            v[LIGHT] = (v[LIGHT] * share).min(most);
         }
     }
 }

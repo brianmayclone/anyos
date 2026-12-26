@@ -982,3 +982,55 @@ fn nothing_gets_wet_or_white_below_glass_or_a_roof() {
     println!("open {open}, glass {glass}, stone {stone}");
     assert!(open > 0.9 && glass <= 0.6 && glass > 0.5 && stone <= 0.6);
 }
+
+/// A tunnel into a block of stone, and a shaft: the deeper, the darker.
+#[test]
+fn it_gets_dark_below_ground_and_open_land_stays_bright() {
+    let mut w = world::World::new(1);
+    w.ensure_chunks_around(0, 0, 1);
+    for (x, y, z) in (-15..31).flat_map(|x| (120..140).flat_map(move |y| (-15..31).map(move |z| (x, y, z)))) {
+        w.set_block(x, y, z, block::STONE);
+    }
+    for x in 0..=30 {
+        w.set_block(x, 126, 8, block::AIR);
+        w.set_block(x, 127, 8, block::AIR);
+    }
+    w.set_block(31, 127, 8, block::AIR);
+    for y in 128..140 {
+        w.set_block(2, y, 3, block::AIR);
+    }
+    let start = std::time::Instant::now();
+    let sky = mesh::skylight::Sky::new(&w, 0, 0).unwrap();
+    println!("sky of a chunk: {:?}", start.elapsed());
+    let floor = |x: f32| sky.at([x, 126.0, 8.5], [0.0, 1.0, 0.0]);
+    println!("tunnel {:?}", [15.0, 10.0, 5.0, 1.0].map(floor));
+    assert!(floor(15.0) < 0.1 && floor(5.0) < 0.02 && floor(1.0) < 0.01);
+    let shaft = |y: f32| sky.at([2.5, y, 3.5], [0.0, 1.0, 0.0]);
+    println!("shaft {:?}", [139.0, 137.0, 134.0, 128.0].map(shaft));
+    assert!(shaft(139.0) > 0.8 && shaft(134.0) < 0.3 && shaft(128.0) < 0.05);
+    assert_eq!(sky.at([8.0, 140.0, 8.0], [0.0, 1.0, 0.0]), 1.0);
+}
+
+/// The edge of the water crosses the cells instead of following them.
+#[test]
+fn water_ends_in_a_round_line_and_gets_clear_there() {
+    let mut w = world::World::with_land(42, 3);
+    let (mut shores, mut between) = (0, 0);
+    let places: Vec<(i32, i32)> = (0..6400).map(|i| (i % 80 * 2 - 80, i / 80 * 2 - 80)).collect();
+    let mixed = |w: &world::World, c: &(i32, i32)| {
+        let wet = (0..16).filter(|i| w.height(c.0 * 16 + i % 4 * 5, c.1 * 16 + i / 4 * 5) < 64).count();
+        (4..12).contains(&wet)
+    };
+    let shores_at: Vec<_> = places.into_iter().filter(|c| mixed(&w, c)).take(24).collect();
+    for (cx, cz) in shores_at {
+        w.ensure_chunks_around(cx * 16, cz * 16, 1);
+        let m = mesh::build_chunk_mesh(&w, cx, cz);
+        for v in m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] == 65.0 && v[5] < 0.0) {
+            assert!((-1.61..=0.0).contains(&v[5]));
+            shores += 1;
+            between += ((v[5] + 0.8).abs() > 0.1) as i32;
+        }
+    }
+    println!("{shores} corners at a shore, {between} off the line");
+    assert!(shores > 300 && between * 4 > shores);
+}

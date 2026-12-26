@@ -37,6 +37,8 @@ mod ground;
 mod vegetation;
 #[path = "mesh/shelter.rs"]
 pub mod shelter;
+#[path = "mesh/skylight.rs"]
+pub mod skylight;
 #[path = "mesh/sunlight.rs"]
 pub mod sunlight;
 #[path = "mesh/visibility.rs"]
@@ -83,9 +85,19 @@ struct MaskCell {
     shore: u8,
     /// Under a roof or in a cave neither rain nor the sky reach it.
     shelter: shelter::Shelter,
+    /// Its light is told by `skylight` once everything is drawn.
+    exact: bool,
+}
+
+impl MaskCell {
+    fn sky(&self) -> f32 {
+        if self.exact { 1.0 } else { self.shelter.light() }
+    }
 }
 
 pub struct ChunkMesh {
+    /// Light below ground, for what moves there. `None` in open land.
+    pub sky: Option<skylight::Sky>,
     pub ranges: Ranges,
     /// Flames of the torches in this chunk.
     pub torches: Vec<[f32; 3]>,
@@ -129,6 +141,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
 
     if max_y == 0 {
         return ChunkMesh {
+            sky: None,
             vertices: Vec::new(),
             ranges,
             torches: Vec::new(),
@@ -355,6 +368,9 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         flood::build(world, cx, cz, ground, &mut water_vertices);
         ground.below_trees(world, &mut plants.trees);
         ground.ends(world, &mut plants.trees);
+        for part in layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]) {
+            shelter::cover(world, &plants.roofs, plants.sky.as_ref(), part);
+        }
     }
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
     let mut vertices = Vec::with_capacity(
@@ -379,6 +395,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     vertex_count += water_vertex_count;
 
     ChunkMesh {
+        sky: plants.sky,
         ranges,
         torches,
         vertices,
@@ -482,10 +499,11 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         block_id: id,
         tex_id: textures::face_block_id(id, tex_face),
         face,
-        single: id == block::WATER && wy == crate::world::SEA_LEVEL && world.sea.fine,
+        single: id == block::WATER && wy == crate::world::SEA_LEVEL && (world.sea.fine || beside_land(world, wx, wy, wz)),
         water_depth: if id == block::WATER { depths(world, wx, wy, wz) } else { [0; 4] },
         shore: if id == block::WATER { shore(world, wx, wy, wz) } else { 0 },
         shelter: shelter::Shelter::Open,
+        exact: false,
     })
 }
 
@@ -509,6 +527,10 @@ fn depths(world: &World, x: i32, y: i32, z: i32) -> [u8; 4] {
         let (sum, n) = wet.fold((0, 0), |(sum, n), d| (sum + d, n + 1));
         (sum * DEPTH_PARTS / n.max(1)) as u8
     })
+}
+
+fn beside_land(world: &World, x: i32, y: i32, z: i32) -> bool {
+    (0..9).any(|i| world.seen(x + i % 3 - 1, y, z + i / 3 - 1) != block::WATER)
 }
 
 /// Bit x + 2 z for each corner of the cell with land beside it.
@@ -642,7 +664,7 @@ fn emit_quad(
     } else if cell.block_id == block::SLAG {
         2.0
     } else {
-        FACE_LIGHT[cell.face] * cell.shelter.light()
+        FACE_LIGHT[cell.face] * cell.sky()
     };
     // The normal of a pane is longer the further its colour stands in the row,
     // the shader of the glass reads it from there.

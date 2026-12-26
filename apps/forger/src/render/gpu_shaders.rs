@@ -922,7 +922,7 @@ void main() {
     // whole blocks would be white while it begins to rise.
     float line = 1.0 - (place.y - ground) * clamp(1.4 / max(uRise, 0.05), 5.0, 28.0);
     // Not below 0: foam has to thin out across a block, not end at its edge.
-    vShore = mix(clamp(aTexCoord.x, 0.0, 1.0), max(line, 0.0), over) + aLight * 0.0;
+    vShore = mix(aLight < 0.0 && aTexCoord.y < 1.5 ? clamp(aLight * -1.25, 0.0, 1.5) : clamp(aTexCoord.x, 0.0, 1.0), max(line, 0.0), over);
 }
 ");
 

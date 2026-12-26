@@ -66,6 +66,8 @@ mod fall;
 mod far;
 #[path = "render/phases.rs"]
 mod phases;
+#[path = "render/skies.rs"]
+mod skies;
 #[path = "render/shade.rs"]
 mod shade;
 #[path = "render/layers.rs"]
@@ -264,6 +266,7 @@ pub struct Renderer {
     pub shadow_strength: f32,
     pub shadow_softness_scale: f32,
     shade: shade::Shade,
+    skies: skies::Skies,
     /// Colours that glass gives the sunlight.
     tint: Option<tint::Tint>,
 }
@@ -759,6 +762,7 @@ impl Renderer {
             shadow_strength: 0.72,
             shadow_softness_scale: 1.5,
             shade: shade::Shade::default(),
+            skies: skies::Skies::default(),
             tint,
             movers: Default::default(),
             movers_vbo: { let mut id = [0u32; 1]; gl::gen_buffers(1, &mut id); id[0] },
@@ -794,6 +798,7 @@ impl Renderer {
 
     pub fn remove_chunk(&mut self, cx: i32, cz: i32) {
         self.shade.changed(cx, cz);
+        self.skies.take((cx, cz), None);
         if self.surface.chunks.remove(&(cx, cz)).is_some() {
             self.surface.invalidate_chunk(cx, cz);
         }
@@ -810,6 +815,7 @@ impl Renderer {
             return;
         }
         let key = (cx, cz);
+        self.skies.take(key, mesh.sky);
         self.lamps.changed(cx, cz);
         self.shade.changed(cx, cz);
         if self.surface.chunks.get(&key) != mesh.surface.as_ref() {
@@ -862,6 +868,7 @@ impl Renderer {
         self.refine();
 
         self.phases.mark(0);
+        self.skies.cover(&mut self.movers.vertices);
         if !self.movers.vertices.is_empty() {
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
             gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.movers.vertices, gl::GL_STATIC_DRAW);

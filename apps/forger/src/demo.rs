@@ -56,6 +56,8 @@ pub mod portraits;
 pub mod sandbox;
 #[path = "demo/cave.rs"]
 pub mod cave;
+#[path = "demo/burrow.rs"]
+pub mod burrow;
 #[path = "demo/peaks.rs"]
 pub mod peaks;
 #[path = "demo/storm.rs"]
@@ -163,6 +165,8 @@ enum Scene {
     Portraits([i32; 3]),
     /// The people of the campaign in a row.
     Cast([i32; 3]),
+    /// Bottom of a pit.
+    Burrow([i32; 3]),
     /// Distant mountains in changing light.
     Peaks,
     /// Nothing happens here.
@@ -463,6 +467,10 @@ impl Demo {
             Scene::Crypt(at) if second != self.stage => {
                 return self.missed(second).for_each(|second| crypt::act(s, at, second));
             }
+            Scene::Burrow(at) if second != self.stage => {
+                return self.missed(second).for_each(|second| burrow::each(s, at, second));
+            }
+            Scene::Burrow(_) => return,
             Scene::Peaks if second != self.stage => {
                 return self.missed(second).for_each(|second| peaks::act(s, second));
             }

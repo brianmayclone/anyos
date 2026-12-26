@@ -27,7 +27,7 @@ pub fn glasshouse(s: &mut GameState) -> Demo {
 pub(super) fn work(s: &mut GameState, second: u32, new: bool) {
     let Some([hx, _, hz]) = s.sim.world.lines.home().filter(|_| new) else { return };
     let [x, z] = [hx, hz + AWAY];
-    let engine = s.sim.rails.seen.iter().filter(|e| e.kind == LOCO).last().map(|e| (e.id, e.pos.map(floor), e.speed));
+    let engine = s.sim.rails.seen.iter().filter(|e| e.kind == LOCO && (e.pos[0] - hx as f32).abs() < 1500.0).last().map(|e| (e.id, e.pos.map(floor), e.speed));
     let round = s.campaign.as_ref().and_then(|c| c.post.round);
     let ears = s.campaign.as_ref().map_or(0, |c| c.errands.glass);
     anyos_std::println!("forger: glasshouse {}s ears {} warmth {:.2} engine {:?} round {:?}", second, ears, s.sim.weather.cold(), engine, round);
@@ -62,6 +62,12 @@ pub(super) fn work(s: &mut GameState, second: u32, new: bool) {
             s.sim.rails.handle(HOST, id, AIR, 0);
         }
         38 => s.player.forward = true,
+        // Brake for the platform of the next stop, and stand there.
+        39.. => if let (Some((_, at, speed)), Some(r)) = (engine, round) {
+            let left = s.sim.world.lines.village(r.next()).map_or(i32::MAX, |v| (v[0] - at[0]).abs());
+            s.player.forward = left as f32 > speed * speed * 1.1 + 6.0 && left > 6;
+            s.player.backward = !s.player.forward && speed > 0.3;
+        },
         _ => {}
     }
 }

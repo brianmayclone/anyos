@@ -1,5 +1,6 @@
 //! Static details are generated only on a dirty chunk. The voxel data still
 //! drives mining, collision, saves and the coarser reflected silhouettes.
+use super::skylight::Sky;
 use super::shelter::{Roofs, Shelter};
 use super::{block, push_vertex, textures, visible_face_cell, MaskCell, Vec, World, FACE_NORMALS};
 
@@ -28,7 +29,8 @@ pub(super) fn unit(seed: u32, shift: u32) -> f32 {
 
 pub(super) struct Plants<'a> {
     ground: &'a super::ground::Ground,
-    roofs: Roofs,
+    pub roofs: Roofs,
+    pub sky: Option<Sky>,
     /// Without what is too small to be seen from afar.
     far: bool,
     pub trees: Vec<f32>,
@@ -37,20 +39,20 @@ pub(super) struct Plants<'a> {
 
 impl<'a> Plants<'a> {
     pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool) -> Self {
-        Self { ground, roofs: Roofs::new(world, cx, cz), far, trees: Vec::new(), detail: Vec::new() }
+        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, trees: Vec::new(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
         let mut cell = visible_face_cell(world, x, y, z, face)?;
         let [nx, ny, nz] = FACE_NORMALS[face].map(|n| n as i32);
         cell.shelter = self.roofs.over(x + nx, y + ny, z + nz);
+        cell.exact = !self.far;
+        cell.single |= self.sky.as_ref().is_some_and(|s| s.uneven(x + nx, y + ny, z + nz));
         match cell.block_id {
             id if block::is_shaped(id) && id != block::TORCH => {
                 // Nobody looks into a room from so far away.
                 if face == 0 && !(self.far && cell.shelter == Shelter::Roof) {
-                    let first = self.trees.len();
                     super::devices::device(&mut self.trees, world, [x, y, z], id);
-                    cell.shelter.cover(&mut self.trees[first..]);
                 }
                 return None;
             }
