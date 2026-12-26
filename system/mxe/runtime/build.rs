@@ -33,6 +33,16 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=-Wl,--wrap={name}");
     }
 
+    // Coverage of shapes, for CoreGraphics on both processors.
+    let source = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../libs/libraster/raster.c");
+    let object = PathBuf::from(env::var("OUT_DIR").unwrap()).join("raster.o");
+    println!("cargo:rerun-if-changed={}", source.parent().unwrap().display());
+    let done = Command::new(env::var("MXE_CLANG").unwrap_or_else(|_| "clang".into()))
+        .args(["-target", "x86_64-linux-gnu", "-c", "-O2", "-std=c11", "-fPIC", "-fvisibility=hidden", "-fno-math-errno", "-fno-stack-protector", "-U_FORTIFY_SOURCE", "-Wall", "-Werror", "-DRASTER_NAME(name)=mxe_raster_##name"])
+        .arg(&source).arg("-o").arg(&object).status().expect("clang is needed to build the functions for shapes");
+    assert!(done.success(), "the functions for shapes do not compile");
+    println!("cargo:rustc-link-arg-bins={}", object.display());
+
     // The folder with liba64.a, the translator for ARM64 programs.
     println!("cargo:rustc-check-cfg=cfg(mxe_arm64)");
     println!("cargo:rerun-if-env-changed=MXE_A64");
