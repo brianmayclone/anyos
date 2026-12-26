@@ -16,6 +16,7 @@ mod find;
 mod file_dialog;
 mod formats;
 mod keys;
+mod ownership;
 mod window_style;
 pub(super) mod host_news;
 mod palette;
@@ -1733,7 +1734,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     surface.embedded.store((embedded != 0) as u32, Ordering::Relaxed);
     surface.window_owned.store((creation[3] != 0) as u32, Ordering::Relaxed);
     if embedded == 0 {
-        surface.owner_host.store(peers::host(creation[3]), Ordering::Relaxed);
+        surface.owner_host.store(ownership::host(creation[3]), Ordering::Relaxed);
     }
     let mode = desktop(pd, |d| d.display_mode).flatten().map_or(0, |(w, h)| w | (h << 16));
     surface.display_mode.store(mode, Ordering::Relaxed);
@@ -2908,7 +2909,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     // A worker can present a notification owned by another thread. Never
     // borrow that thread's synchronous command slot or invoke its WNDPROC.
     // Only process-owned root windows may receive these atomic updates.
-    if matches!(nr, SHOW | IS_VISIBLE | GET_WINDOW_RECT | GET_RECT | SET_POS | CLIENT_FRAME | WINDOW_STYLE)
+    if matches!(nr, SHOW | IS_VISIBLE | GET_WINDOW_RECT | GET_RECT | SET_POS | CLIENT_FRAME | WINDOW_STYLE
+        | WINDOW_RELATION)
         && arg != 0 && arg < 0x4000_0000
     {
         let target = desktop(pd, |d| d.windows.iter().copied().find(|w| {
@@ -2921,6 +2923,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         let surface = unsafe { &*(target.address as *const Surface) };
         match nr {
             WINDOW_STYLE => return window_style::change(pd, &target, surface, regs.rdx),
+            WINDOW_RELATION => return ownership::change(pd, &target, surface, regs.rdx, regs.r8),
             CLIENT_FRAME => {
                 if target.owner != scheduler::current_tid() {
                     return 0;
@@ -2966,6 +2969,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 }
                 if mode != 0 { // SW_SHOWNOACTIVATE, SW_SHOWNA
                     surface.passive.store(matches!(mode, 4 | 8) as u32, Ordering::Release);
+                    ownership::shown(&target, surface);
                 }
                 return show_window(surface, mode != 0);
             }
@@ -2983,6 +2987,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             }
             SET_POS => {
                 let Some(flags) = stack_arg(regs, 7) else { return 0 };
+                if flags & 0x40 != 0 { // SWP_SHOWWINDOW
+                    ownership::shown(&target, surface);
+                }
                 if flags & 1 != 0 { // SWP_NOSIZE
                     place_window(surface, regs.r8 as u32, regs.r9 as u32, flags as u32);
                     return 1;

@@ -157,7 +157,9 @@ pub const LAYER_PIXELS: u32 = 0x018a;
 pub const WINDOW_STYLE: u32 = 0x018b;
 /// Text of the anyOS clipboard: direction, UTF-16 buffer and its units.
 pub const CLIPBOARD_TEXT: u32 = 0x018c;
-pub const LAST_SERVICE: u32 = CLIPBOARD_TEXT;
+/// Owner (0, window handle) or lock (1, 0 or 1) of a top-level window.
+pub const WINDOW_RELATION: u32 = 0x018d;
+pub const LAST_SERVICE: u32 = WINDOW_RELATION;
 /// One parent index, size and offset pairs (absolute and relative), opacity
 /// and an optional solid ARGB brush. All coordinates use IEEE-754 binary32.
 pub const SPRITE_BYTES: usize = 44;

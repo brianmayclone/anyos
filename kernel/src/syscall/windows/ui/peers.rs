@@ -172,6 +172,14 @@ fn find(hwnd: u64) -> Option<(WindowState, Option<ChildClass>, u64)> {
     })
 }
 
+/// Whether the top-level window behind a handle is shown, its native host and
+/// its own owner.
+pub(super) fn owner_step(hwnd: u64) -> Option<(bool, u32, u64)> {
+    let (window, ..) = if hwnd == 0 { return None } else { find(hwnd)? };
+    let style = word(window.shm, core::mem::offset_of!(Surface, window_style))?;
+    Some((style & WS_VISIBLE != 0, window.host, window.creation[3]))
+}
+
 /// Native host of the top-level window behind a handle, or zero.
 pub(super) fn host(hwnd: u64) -> u32 {
     if hwnd == 0 { 0 } else { find(hwnd).map_or(0, |(window, ..)| window.host) }

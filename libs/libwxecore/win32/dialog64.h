@@ -185,7 +185,9 @@ int WIN(EnableWindow, 8) EnableWindow(uintptr_t h, int enable) {
     int changed = !!(b->style & 0x08000000) == !!enable;
     if (enable) b->style &= ~0x08000000u;
     else b->style |= 0x08000000;
+    int top = !child_parent(b);
     leave();
+    if (changed && top) WxeWindowRelation(h, 1, !enable);
     if (changed) SendMessageW(h, 0x0a, !!enable, 0); // WM_ENABLE
     return disabled;
 }

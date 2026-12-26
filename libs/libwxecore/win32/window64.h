@@ -312,6 +312,8 @@ __declspec(dllexport) int GetLayeredWindowAttributes(uintptr_t hwnd, u32 *key, u
 
 DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 static uintptr_t change_style(uintptr_t h, u32 serial, int index, u32 old, u32 value);
+// Tells the desktop about a new owner (0) or a lock (1) of a top-level window.
+DISPATCH_IMPORT int WxeWindowRelation(uintptr_t, int, uintptr_t);
 static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintptr_t value) {
     if (h == DESKTOP_WINDOW) {
         if (write) return fail(5);
@@ -388,7 +390,9 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
         uintptr_t before = b ? b->parent : 0;
         if (b) b->parent = value;
         leave();
-        return b ? before : fail(1400);
+        if (!b) return fail(1400);
+        WxeWindowRelation(h, 0, value);
+        return before;
     }
     if (write && (index == -8 || (index == -12 && !(b->style & 0x40000000)))) {
         leave();

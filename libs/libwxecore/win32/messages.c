@@ -655,6 +655,19 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
             field = &owner->dialog_user;
         break;
     }
+    if (write && index == GWL_HWNDPARENT && !(info->style & 0x40000000u) && info->parent != (u32)-3) {
+        // A top-level window gets another owner, or none.
+        leave();
+        if (value && !IsWindow(value)) return fail(1400);
+        enter();
+        owner = find_window(h);
+        u32 before = owner ? owner->info.parent : 0;
+        if (owner) owner->info.parent = value;
+        leave();
+        if (!owner) return fail(1400);
+        wxe_call(0x18d, h, 0, value, 0); // WINDOW_RELATION
+        return before;
+    }
     int subclass = (index == GWL_WNDPROC || index == DWL_DLGPROC) && value;
     if (!field || (write && !subclass && index != GWL_USERDATA && index != DWL_MSGRESULT && index != DWL_USER)) {
         leave();

@@ -12,7 +12,8 @@ library() { # DLL NAME...
 }
 library kernel32 ExitProcess@4 Sleep@4
 library user32 CreateWindowExA@48 DestroyWindow@4 EnumWindows@8 SetForegroundWindow@4 GetForegroundWindow@0 \
-    PeekMessageA@20 DispatchMessageA@4 DefWindowProcA@16 RegisterClassA@4
+    PeekMessageA@20 DispatchMessageA@4 DefWindowProcA@16 RegisterClassA@4 \
+    SetWindowLongA@12 GetWindowLongA@8 SetWindowLongPtrA GetWindowLongPtrA EnableWindow@8 IsWindowEnabled@4
 build() { # OUT WIDTH TRIPLE MACHINE [LINKER OPTION]
     clang --target="$3-pc-windows-msvc" -O2 -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
         -c "$(dirname "$0")/windows_window_order.c" -o "$work/test$2.obj"

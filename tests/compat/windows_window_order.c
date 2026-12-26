@@ -27,6 +27,17 @@ typedef struct {
     const char *menu, *name;
 } WindowClass;
 API(void) Sleep(UINT);
+#ifdef _WIN64
+API(LPARAM) SetWindowLongPtrA(HWND, int, LPARAM);
+API(LPARAM) GetWindowLongPtrA(HWND, int);
+#else
+API(LPARAM) SetWindowLongA(HWND, int, LPARAM);
+API(LPARAM) GetWindowLongA(HWND, int);
+#define SetWindowLongPtrA SetWindowLongA
+#define GetWindowLongPtrA GetWindowLongA
+#endif
+API(int) EnableWindow(HWND, int);
+API(int) IsWindowEnabled(HWND);
 enum { OVERLAPPED = 0x10cf0000, POPUP = 0x90000000, TOPMOST = 8 };
 
 static HWND seen[16];
@@ -90,6 +101,20 @@ static int test(void) {
     pump(30);
     if (!before(top, second) || !before(top, first)) return 8;
     DestroyWindow(top);
+    // A window gets its owner later, through a hidden window in between.
+    HWND between = window(0, 0, 0, 0);
+    HWND dialog = window(0, 0x90c80000, 180, between);
+    if (!between || !dialog) return 11;
+    if (SetWindowLongPtrA(between, -8, (LPARAM)first) || GetWindowLongPtrA(between, -8) != (LPARAM)first) return 12;
+    if (SetWindowLongPtrA(dialog, -8, (LPARAM)first) != (LPARAM)between) return 13;
+    if (EnableWindow(first, 0) || IsWindowEnabled(first)) return 14;
+    SetForegroundWindow(first);
+    pump(30);
+    if (!before(dialog, first)) return 15;
+    if (!EnableWindow(first, 1) || !IsWindowEnabled(first)) return 16;
+    if (SetWindowLongPtrA(dialog, -8, 0) != (LPARAM)first) return 17;
+    DestroyWindow(dialog);
+    DestroyWindow(between);
     DestroyWindow(owned);
     DestroyWindow(second);
     return DestroyWindow(first) ? 0 : 9;

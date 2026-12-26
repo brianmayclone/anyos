@@ -6055,6 +6055,7 @@ user32.dll!WxeWindowClassAtom=wxe-ui:class:atom
 user32.dll!WxeWindowIcon=wxe-ui:window:icon
 user32.dll!WxeWindowMenu=wxe-ui:window:menu
 user32.dll!WxeWindowStyle=wxe-ui:window:style
+user32.dll!WxeWindowRelation=wxe-ui:window:relation
 user32.dll!WxeLayerPixels=wxe-ui:window:layer
 user32.dll!UpdateLayeredWindow=forward:wxegdi.dll!UpdateLayeredWindow
 user32.dll!UpdateLayeredWindowIndirect=forward:wxegdi.dll!UpdateLayeredWindowIndirect

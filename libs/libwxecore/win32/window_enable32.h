@@ -46,6 +46,7 @@ int WIN(EnableWindow, 8) EnableWindow(u32 h, int enable) {
     int changed = !!(o->info.style & STYLE_DISABLED) == !!enable;
     o->info.style = enable ? o->info.style & ~STYLE_DISABLED : o->info.style | STYLE_DISABLED;
     leave();
+    if (changed) wxe_call(0x18d, h, 1, !enable, 0); // WINDOW_RELATION
     if (changed) SendMessageW(h, 0x0a, !!enable, 0); // WM_ENABLE
     return disabled;
 }
