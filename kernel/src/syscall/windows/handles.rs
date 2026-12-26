@@ -1141,6 +1141,8 @@ impl WeakObject {
 
 struct NamedObject {
     uid: u16,
+    /// See `security::Names`.
+    shared: bool,
     name: String,
     state: WeakObject,
     policy: Policy,
@@ -1308,7 +1310,7 @@ pub(super) fn object_name(ptr: u64, wide: bool) -> Result<String, u32> {
         codepage::decode(0, &bytes, true).ok_or(87u32)?
     };
     // One session per principal. A Local prefix selects the same namespace
-    // as an unqualified name. Global names remain distinct and uid-scoped.
+    // as an unqualified name. Global names remain distinct, see `security::Names`.
     let local = name.starts_with("Local\\");
     let body = if local {
         &name[6..]
@@ -1334,8 +1336,8 @@ pub(super) fn with_policy<T>(object: &Object, action: impl FnOnce(&mut Policy, u
 }
 
 /// Does an object with a kernel handle have the name?
-pub(super) fn name_taken(uid: u16, name: &str) -> bool {
-    NAMES.lock().iter().any(|n| n.uid == uid && n.name == name && n.state.live())
+pub(super) fn name_taken(names: security::Names, name: &str) -> bool {
+    NAMES.lock().iter().any(|n| names.finds(n.uid, n.shared) && n.name == name && n.state.live())
 }
 
 // Lookup and publication are atomic with respect to every named object
@@ -1348,29 +1350,30 @@ pub(super) fn named_object(
 ) -> Result<(Object, bool), u32> {
     let (uid, gid, limits) = crate::task::scheduler::current_thread_credentials();
     let logged_in = security::authenticated(uid);
-    if super::job_names::taken(uid, &name) {
+    let space = security::Names::current();
+    if super::job_names::taken(space, &name) {
         return Err(6);
     }
     let mut names = NAMES.lock();
     names.retain(|entry| entry.state.live());
-    let existing = names
-        .iter()
-        .find(|m| m.uid == uid && m.name == name)
+    let same: Vec<&NamedObject> = names.iter().filter(|m| m.name == name).collect();
+    let existing = space.choose(same.iter().map(|m| (m.uid, m.shared)))
+        .map(|i| same[i])
         .and_then(|m| {
             let mut granted = access & !security::MAXIMUM_ALLOWED;
             if granted != access {
                 for right in (0..21).map(|bit| 1 << bit).filter(|right| kind.all() & right != 0) {
-                    if m.policy.permits_sync(uid, gid, limits, logged_in, right) {
+                    if m.policy.permits_sync(m.uid, uid, gid, limits, logged_in, right) {
                         granted |= right;
                     }
                 }
             }
-            Some((m.state.upgrade(granted)?, &m.policy, granted))
+            Some((m.state.upgrade(granted)?, m, granted))
         });
-    if let Some(((actual, object), policy, granted)) = existing {
+    if let Some(((actual, object), entry, granted)) = existing {
         // Explicitly requested rights must be granted in any case, and a
         // handle without a single right is a refusal.
-        let allowed = granted != 0 && policy.permits_sync(uid, gid, limits, logged_in, granted);
+        let allowed = granted != 0 && entry.policy.permits_sync(entry.uid, uid, gid, limits, logged_in, granted);
         // A section may own the final reference to a file.
         drop(names);
         if kind != actual {
@@ -1386,7 +1389,7 @@ pub(super) fn named_object(
         drop(names);
         return Err(8);
     }
-    names.push(NamedObject { uid, name, state, policy });
+    names.push(NamedObject { uid, shared: kind != Kind::Section && space.shares(&name), name, state, policy });
     Ok((object, false))
 }
 

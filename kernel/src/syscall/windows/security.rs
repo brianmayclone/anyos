@@ -161,6 +161,55 @@ pub(super) fn authenticated(uid: u16) -> bool {
     !name.is_empty() && !["guest", "anonymous", "nobody"].iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
+/// Which names of objects and pipes the current thread can find. Every account
+/// has names of its own. Root and approved installations manage the machine
+/// together, so they share the names that are global in Windows: an installer
+/// and its service find each other. Sandboxes of both and threads that act for
+/// a user do not take part. The access list of an object still decides. Shared
+/// memory stays apart: with it one could change the data of the other's program.
+#[derive(Clone, Copy)]
+pub(super) struct Names {
+    pub(super) uid: u16,
+    pub(super) manages: bool,
+}
+
+impl Names {
+    pub(super) fn current() -> Self {
+        let uid = crate::task::scheduler::current_thread_uid();
+        Self { uid, manages: crate::task::users::windows_setup::manages() }
+    }
+
+    /// Whether others that manage the machine find what this thread creates.
+    pub(super) fn shares(self, name: &str) -> bool {
+        self.manages && name.starts_with("Global\\")
+    }
+
+    /// The same for a pipe. All their names are global.
+    pub(super) fn shares_pipes(self) -> bool {
+        self.manages
+    }
+
+    /// Whether the thread finds something that `owner` created.
+    pub(super) fn finds(self, owner: u16, shared: bool) -> bool {
+        owner == self.uid || shared && self.manages
+    }
+
+    /// Position of the one to use. A shared one comes first, so that all who
+    /// manage the machine get the same.
+    pub(super) fn choose(self, found: impl Iterator<Item = (u16, bool)>) -> Option<usize> {
+        let mut own = None;
+        for (i, (owner, shared)) in found.enumerate() {
+            if self.finds(owner, shared) {
+                if shared && self.manages {
+                    return Some(i);
+                }
+                own = own.or(Some(i));
+            }
+        }
+        own
+    }
+}
+
 enum Trustee {
     Authenticated,
     Everyone,
@@ -584,8 +633,12 @@ impl Policy {
 
     // A synchronized object uses the caller's own desktop token. RPC ports
     // and services have separate principals, never infer them from this token.
-    pub(super) fn permits_sync(&self, uid: u16, gid: u16, limits: Restriction, logged_in: bool, remaining: u32) -> bool {
-        self.check(uid, gid, limits, true, logged_in, remaining)
+    // The owner can be the other account that manages the machine, see `Names`.
+    pub(super) fn permits_sync(&self, owner: u16, uid: u16, gid: u16, limits: Restriction, logged_in: bool, remaining: u32) -> bool {
+        let owns = owner == uid || self.admin_owner && installer(uid);
+        // Without a list only administrators get at the object of another account.
+        let default = owns || self.explicit() || installer(uid) && limits.each(|set| set & ADMINISTRATORS != 0);
+        default && self.check(uid, gid, limits, owns, logged_in, remaining)
     }
 
     fn check(&self, uid: u16, gid: u16, limits: Restriction, owner: bool, logged_in: bool, remaining: u32) -> bool {

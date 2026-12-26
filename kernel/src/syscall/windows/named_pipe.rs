@@ -95,6 +95,8 @@ fn allowed_level(flags: u32) -> u32 {
 pub(super) struct End {
     policy: security::Policy,
     uid: u16,
+    /// See `security::Names`.
+    shared: bool,
     gid: u16,
     pid: u32,
     name: String,
@@ -155,11 +157,11 @@ fn note(what: &str, end: &End, detail: u32) {
 
 /// One name per instance the current user can see, as the servers gave it
 pub(super) fn names() -> Vec<String> {
-    let uid = current_thread_uid();
+    let space = security::Names::current();
     let list = SERVERS.lock();
     list.iter()
         .filter_map(Weak::upgrade)
-        .filter(|server| server.uid == uid)
+        .filter(|server| space.finds(server.uid, server.shared))
         .map(|server| String::from(&server.title[1..]))
         .collect()
 }
@@ -202,9 +204,11 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     let size = |v: u32| if v == 0 { 4096 } else { v.min(MAX as u32) };
     let (_, gid, limits) = crate::task::scheduler::current_thread_credentials();
     let logged_in = security::authenticated(uid);
+    let space = security::Names::current();
     let end = Arc::new(End {
         policy,
         uid,
+        shared: space.shares_pipes(),
         gid,
         pid,
         name: path,
@@ -236,12 +240,15 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
         }
         let mut count = 0;
         for other in list.iter().filter_map(Weak::upgrade) {
-            if other.uid != uid || other.name != end.name {
+            if !space.finds(other.uid, other.shared) || other.name != end.name {
                 continue;
             }
             // New instances require FILE_CREATE_PIPE_INSTANCE. A descriptor
-            // may narrow the same-user namespace, never widen it.
-            if !other.policy.permits_sync(uid, gid, limits, logged_in, 4)
+            // may narrow the same-user namespace, never widen it. The other
+            // account that manages the machine needs a list that allows it, or
+            // it could answer in place of the server.
+            if other.uid != uid && !other.policy.explicit()
+                || !other.policy.permits_sync(other.uid, uid, gid, limits, logged_in, 4)
                 || flags & 0x80000 != 0 || other.limit != limit || other.timeout != end.timeout
                 || other.byte_stream != end.byte_stream || other.direction != end.direction {
                 return Err(5);
@@ -278,14 +285,15 @@ pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u
     // for another server. A client that writes does not need it.
     let required = required & !4;
     let mut error = 2u32;
+    let space = security::Names::current();
     let endpoint = {
         let list = SERVERS.lock();
         let mut found = None;
         for server in list.iter().filter_map(Weak::upgrade) {
-            if server.uid != uid || key != server.name {
+            if !space.finds(server.uid, server.shared) || key != server.name {
                 continue;
             }
-            if !server.policy.permits_sync(uid, gid, limits, logged_in, required) {
+            if !server.policy.permits_sync(server.uid, uid, gid, limits, logged_in, required) {
                 error = 5;
                 continue;
             }
@@ -303,6 +311,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u
             let peer = Arc::new(End {
                 policy: security::Policy::standard(security::MandatoryLabel::absent(security::Kind::Pipe)),
                 uid,
+                shared: false,
                 gid,
                 pid,
                 name: String::new(),
@@ -354,7 +363,7 @@ pub(super) fn refused(path: &str, error: u32) {
 fn ready(path: u64, ms: u32) -> Result<u64, u32> {
     let key = name(&read_user_utf16_z(path, 257).ok_or(123u32)?)?;
     let start = sys_uptime_ms();
-    let uid = current_thread_uid();
+    let space = security::Names::current();
     let places = [doorstep()];
     let sleeper = Sleeper::new(&places);
     loop {
@@ -363,7 +372,7 @@ fn ready(path: u64, ms: u32) -> Result<u64, u32> {
         {
             let list = SERVERS.lock();
             for server in list.iter().filter_map(Weak::upgrade) {
-                if server.uid != uid || key != server.name {
+                if !space.finds(server.uid, server.shared) || key != server.name {
                     continue;
                 }
                 if server.channel.lock().listening {
@@ -485,7 +494,7 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         // Type, both buffer sizes, instance limit, state and instance count.
         let server = end.owner()?;
         let instances = SERVERS.lock().iter().filter_map(Weak::upgrade)
-            .filter(|s| s.uid == server.uid && s.name == server.name).count() as u32;
+            .filter(|s| (s.uid == server.uid || s.shared && server.shared) && s.name == server.name).count() as u32;
         let info = [
             u32::from(end.server.is_none()) | u32::from(!end.byte_stream) << 2,
             end.sizes[0], end.sizes[1], end.limit,
