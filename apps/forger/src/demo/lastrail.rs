@@ -56,7 +56,7 @@ pub fn second_chapter(s: &mut GameState, last: bool) -> Demo {
 }
 
 /// The old line from the first station to a stop, cell by cell.
-fn bed(world: &crate::world::World, stop: i32) -> alloc::vec::Vec<[i32; 3]> {
+pub(super) fn bed(world: &crate::world::World, stop: i32) -> alloc::vec::Vec<[i32; 3]> {
     use crate::physics::rail::{ends, AHEAD};
     let mut out = alloc::vec::Vec::new();
     let Some(mut c) = world.lines.home() else { return out };
@@ -216,6 +216,9 @@ pub(super) fn tell(s: &mut GameState, second: u32) {
         return;
     }
     let who = Who::ALL.into_iter().find(|w| c.story.business(*w, |_| 0).is_some_and(|t| t.number == number));
+    if super::worth::work(s, second, number, needs, told) {
+        return;
+    }
     for (row, n) in needs.iter().enumerate() {
         match *n {
             Need::Bring(_, id, n) | Need::Carry(id, n) => while s.inventory.count(id) < n { s.inventory.add_block(id); },

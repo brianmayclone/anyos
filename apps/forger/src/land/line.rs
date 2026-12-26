@@ -438,6 +438,11 @@ impl Lines {
         ((x - sx).abs() <= 40 && (z - sz).abs() <= 48).then_some(k)
     }
 
+    /// The well of the village at a stop of the first line.
+    pub fn village(&self, stop: i32) -> Option<[i32; 3]> {
+        self::stop(self.of, 0, stop).village.map(|v| v.pos)
+    }
+
     /// The same for rails: they count once they lead to the platform.
     pub fn at_platform(&self, c: [i32; 3]) -> Option<i32> {
         let k = self.at_stop(c)?;

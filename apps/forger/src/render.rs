@@ -83,6 +83,8 @@ pub mod smoke;
 mod trains;
 #[path = "render/movers.rs"]
 pub mod movers;
+#[path = "render/faces.rs"]
+mod faces;
 #[path = "render/figures.rs"]
 pub mod figures;
 #[path = "render/flesh.rs"]

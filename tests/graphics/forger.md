@@ -274,11 +274,16 @@ and carts: floating, steering, climbing a block, mooring and what is refused.
 `--showcase --wagon` couples a track wagon before the engine in the campaign's
 first station and lays the old line while it drives; the log names place, speed
 and rails left. `--story=2` plays the second chapter from its first task on,
-`--story=ride` only its last one. All three need nothing else: the scene makes a
+`--story=ride` only its last one. `--story=3` plays the third chapter,
+`--story=water`, `--story=houses` and `--story=storm` begin at the river, at the
+new houses and before the storm, which comes sooner there. `--cast` shows the
+main persons beside each other. All of them but the last need nothing else: the scene makes a
 campaign world. Goods come from nowhere there, the people and the rules do not.
 `forger_train` covers the wagon's laying, slopes, supply and stops,
 `forger_land` joins the stops of twelve campaign lands, `forger_story` checks
-that somebody always tells of the main task.
+that somebody always tells of the main task, on every way through the decisions.
+`forger_homes` covers what makes a house fit to live in, `forger_machines` the
+water ram, its height and its pipes, `forger_life` that a storm sends people home.
 
 `--showcase --train` lays a ring of rails with a hill and a siding around a
 lake, stokes a steam engine and drives it round, first from the cab, then seen

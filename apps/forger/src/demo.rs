@@ -4,6 +4,8 @@ use crate::block;
 use crate::state::GameState;
 
 pub mod lastrail;
+#[path = "demo/worth.rs"]
+pub mod worth;
 pub mod home;
 #[path = "demo/farm.rs"]
 pub mod farm;
@@ -115,6 +117,8 @@ enum Scene {
     Crypt([i32; 3]),
     Works(works::Yard),
     Portraits([i32; 3]),
+    /// The people of the campaign in a row.
+    Cast([i32; 3]),
     /// Nothing happens here.
     Look,
     /// Top of the slope and the way down.
@@ -406,6 +410,7 @@ impl Demo {
                 return self.missed(second).for_each(|second| crypt::act(s, at, second));
             }
             Scene::Portraits(at) => return portraits::act(s, at, now.wrapping_sub(self.begin)),
+            Scene::Cast(at) => return portraits::stand(s, at, now.wrapping_sub(self.begin)),
             Scene::Apprentice(at) if second != self.stage => {
                 return self.missed(second).for_each(|second| apprentice::act(s, at, second));
             }

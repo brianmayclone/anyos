@@ -483,6 +483,7 @@ impl Sim {
         }
         self.life.air = crate::life::wild::Air { wind: self.weather.wind(), rain: self.weather.fall };
         self.life.spring = self.weather.season < 1.0;
+        self.life.village.indoors = self.weather.kind == crate::weather::Kind::Storm;
         self.life.litter = self.bodies.lying().collect();
         out.append(&mut self.words);
         for deed in self.life.step(&self.world, people, dark, dt) {

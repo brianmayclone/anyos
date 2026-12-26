@@ -1,7 +1,7 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
-Stand: Kapitel 1 und 2 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
-Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 3 bis 8, die Geschichte für Gäste im
+Stand: Kapitel 1 bis 3 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
+Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 4 bis 8, die Geschichte für Gäste im
 Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
@@ -57,11 +57,11 @@ Nach jedem Ende geht das Spiel weiter.
 ## Spielzeit, ehrlich gerechnet
 
 ```
-Hauptgeschichte 125 h gerechnet + 65 h geschätzt = 189 h
+Hauptgeschichte 123 h gerechnet + 65 h geschätzt = 187 h
 Nebenaufgaben   29 h gerechnet + 46 h geschätzt = 75 h
-Zusammen        154 h gerechnet + 111 h geschätzt = 264 h
-Davon Bahnfahrt 747 km = 21 h
-Vorsichtig, Schätzungen halbiert: 209 h, nur Hauptgeschichte 157 h
+Zusammen        151 h gerechnet + 110 h geschätzt = 262 h
+Davon Bahnfahrt 756 km = 21 h
+Vorsichtig, Schätzungen halbiert: 207 h, nur Hauptgeschichte 155 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -111,16 +111,19 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Bis zur Mühle | Gleis zu zwei weiteren Dörfern | 3.5 h | 0.6 h |
 | Fahrplan | Zwei Bahnhöfe, Verladerampen, Wasser und Kohle an der Strecke | 3.7 h | 1.0 h |
 
-### Kapitel 3: Was ein Dorf wert ist (20 h)
+### Kapitel 3: Was ein Dorf wert ist (17 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
-| Ware gegen Ware | Acht Fuhren zwischen fünf Dörfern, jede mit Umladen | 3.0 h | 1.6 h |
-| Das zerstrittene Dorf | Zwei Dörfer ohne Wasser: Wehr, Graben und Mauer bauen | 2.1 h | 1.0 h |
-| Entscheidung 3 | Wem gehört die Bahn: allen, dem Händler Kasper, dir allein | 1.3 h | 1.0 h |
-| Neue Häuser | Acht Häuser für Rückkehrer, Felder und Weiden | 2.9 h | 1.2 h |
-| Runas Labor | Alle dreizehn Stoffe herstellen, Seife und Salz für fünf Dörfer | 1.5 h | 1.5 h |
-| Sturmnacht | Ein Unwetter kündigt sich an: abstützen, danach aufbauen | 1.6 h | 1.0 h |
+| Das fünfte Dorf | Gleis zum vierten Halt | 1.3 h | 0.3 h |
+| Ware gegen Ware | Acht Lieferungen in vier Dörfer | 1.6 h | 1.2 h |
+| Zwei Dörfer, eine Quelle | Stoßheber am Fluss, Rohre und Brunnen für zwei Dörfer | 1.1 h | 1.0 h |
+| Entscheidung 3 | Wem gehört die Bahn: allen, dem Händler Kasper, dir allein; danach je Weg eine Aufgabe | 1.1 h | 0.5 h |
+| Neue Häuser | Acht Häuser für Rückkehrer, mit Tür, Bett und Licht | 2.3 h | 1.2 h |
+| Runas Labor | Alle dreizehn Stoffe herstellen | 0.9 h | 1.5 h |
+| Hausbesuche | Seife und Salz für vier Dörfer | 0.9 h | 0.3 h |
+| Das Barometer fällt | Stämme für drei Dörfer | 0.8 h | 0.3 h |
+| Sturmnacht | Abstützen, den Sturm überstehen, danach je Weg aufbauen | 0.4 h | 0.8 h |
 
 ### Kapitel 4: Das erste Licht (19 h)
 
@@ -201,12 +204,12 @@ Nachrechnen: `python3 tools/forger-campaign/hours.py`
 | Baustein | Vorhanden | Fehlt |
 |---|---|---|
 | Land der Kampagne | Landnummer 4: Trasse **ohne Schienen**, ein Dorf an jedem der ersten neun Halte, gebrochener Viadukt, verschütteter Tunnel | Werk im Norden. In den freien Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
-| Geschichte | Aufgaben, Entscheidungen und Vertrauen für Kapitel 1 und 2 | Kapitel 3 bis 8, Folgen des Vertrauens |
-| Gespräche | Mara, Jorin, Kasper und Runa in Eikdal, Antworten zur Auswahl | Levin, Tagebuch |
+| Geschichte | Aufgaben, Entscheidungen und Vertrauen für Kapitel 1 bis 3 | Kapitel 4 bis 8, Folgen des Vertrauens |
+| Gespräche | Mara, Jorin, Kasper und Runa in Eikdal mit eigenen Gesichtern, Leute an den Halten, Antworten zur Auswahl | Levin, Tagebuch |
 | Bahn | Schienen, Lok, Wagen, Fahrt, Gleisbauwagen, Lücken in Viadukt und Tunnel | Güterfahrten mit Auftrag |
 | Strom | Netz mit Grenzen, Dorfanschluss, Reaktor, Tokamak | Städte mit größerem Bedarf |
-| Dörfer | Bewohner, Berufe, Märkte, Reparatur | Wachsen durch geliefertes Material |
-| Ereignisse | Sturm, steigende Flüsse, Schnee | Geplanter Sturm und Flut zu einem Kapitel |
+| Dörfer | Bewohner, Berufe, Märkte, Reparatur, Zuzug in selbst gebaute Häuser, Wasser durch Rohre | Wachsen durch geliefertes Material |
+| Ereignisse | Sturm, auch angekündigt zu einem Kapitel, steigende Flüsse, Schnee | Flut zu einem Kapitel |
 | Speichern und Netz | Stand der Geschichte im Spielstand | Geschichte für alle Spieler gemeinsam |
 
 Alte Welten bleiben, wie sie sind. Die Kampagne ist eine eigene Wahl beim Anlegen einer Welt.

@@ -98,6 +98,11 @@ impl Weather {
         self.snow = snow.clamp(0.0, 1.0);
     }
 
+    /// This weather comes now and stays for some seconds.
+    pub fn brew(&mut self, kind: Kind, seconds: f32) {
+        (self.kind, self.left) = (kind, seconds);
+    }
+
     /// Jump there at once, for a loaded world and for pictures.
     pub fn settle(&mut self) {
         let (cloud, fall) = self.goal();

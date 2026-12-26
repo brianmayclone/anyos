@@ -5,7 +5,7 @@ use super::{push_vertex, textures, Vec, World};
 use crate::block::{self, *};
 use crate::circuit::lines;
 use crate::math::*;
-use crate::physics::{step, Cell};
+use crate::physics::{step, Cell, SIDES};
 
 /// A thing in one cell, drawn as if somebody looks north and turned after.
 pub(super) struct Piece<'a> {
@@ -121,6 +121,9 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, open: f32)
         }
         BELT => super::machines::belt(&mut p),
         LIFT => super::machines::base(&mut p),
+        RAM => super::machines::ram(&mut p),
+        PIPE => super::machines::pipe(&mut p, SIDES.map(|s| crate::machines::pipes::joins(world, step(cell, s)))),
+        TAP => super::machines::fountain(&mut p),
         // The movers draw it, it turns.
         WATER_WHEEL => {}
         LADDER => ladder(&mut p),

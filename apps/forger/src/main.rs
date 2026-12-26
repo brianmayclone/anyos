@@ -439,6 +439,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--crypt") {
                 s.demo = Some(demo::crypt::crypt(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--cast") {
+                s.demo = Some(demo::portraits::cast(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--portraits") {
                 s.demo = Some(demo::portraits::portraits(s));
             }
@@ -480,8 +483,11 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--story") {
                 s.demo = Some(demo::lastrail::first_chapter(s));
             }
-            if let Some(arg) = opts.split_whitespace().find(|arg| matches!(*arg, "--story=2" | "--story=ride")) {
-                s.demo = Some(demo::lastrail::second_chapter(s, arg == "--story=ride"));
+            if let Some(arg) = opts.split_whitespace().find(|arg| matches!(*arg, "--story=2" | "--story=ride" | "--story=3" | "--story=water" | "--story=houses" | "--story=storm")) {
+                s.demo = Some(match arg {
+                    "--story=3" | "--story=water" | "--story=houses" | "--story=storm" => demo::worth::third_chapter(s, arg),
+                    _ => demo::lastrail::second_chapter(s, arg == "--story=ride"),
+                });
             }
             if opts.split_whitespace().any(|arg| arg == "--wagon") {
                 s.demo = Some(demo::lastrail::wagon(s));

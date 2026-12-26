@@ -34,6 +34,19 @@ impl Who {
     }
 }
 
+/// Who takes goods: somebody of the story, or whoever lives at a stop.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Taker {
+    Cast(Who),
+    Stop(i32),
+}
+
+impl From<Who> for Taker {
+    fn from(who: Who) -> Self {
+        Self::Cast(who)
+    }
+}
+
 /// How far trust goes, up and down.
 pub const TRUST: i8 = 10;
 
@@ -49,6 +62,12 @@ pub struct Facts<'a> {
     /// Blocks below the ground.
     pub depth: f32,
     pub rides: bool,
+    /// Homes that were built in the first village.
+    pub homes: u16,
+    /// The stop at whose fountain water runs, while somebody is there.
+    pub water: Option<i32>,
+    /// A storm that was waited for has blown over.
+    pub blown: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -114,15 +133,24 @@ impl Story {
     }
 
     fn brought(&self, task: &Task) -> bool {
-        task.needs.iter().enumerate().all(|(i, n)| !matches!(n, Need::Bring(_, _, most) if self.handed(task.number, i) < *most))
+        task.needs.iter().enumerate().all(|(i, n)| n.goods().is_none_or(|(_, _, most)| self.handed(task.number, i) >= most))
+    }
+
+    /// Keep what cannot be seen any more later.
+    fn note(&mut self, task: u8, need: u8, n: u16) {
+        match self.given.iter_mut().find(|g| (g.0, g.1) == (task, need)) {
+            Some(g) => g.2 += n,
+            None => self.given.push((task, need, n)),
+        }
     }
 
     /// The open task somebody has to talk about: one they wait for things
     /// for, or one they tell of. The main story comes first, unless somebody
     /// brings something for another task.
-    pub fn business(&self, who: Who, carries: impl Fn(block::Id) -> u16) -> Option<&'static Task> {
-        let waits = |t: &Task, id: &dyn Fn(block::Id) -> bool| t.needs.iter().enumerate().any(|(i, n)| matches!(n, Need::Bring(to, what, most) if *to == who && self.handed(t.number, i) < *most && id(*what)));
-        let tells = |t: &Task| t.told.is_some_and(|(by, _)| by == who);
+    pub fn business(&self, who: impl Into<Taker>, carries: impl Fn(block::Id) -> u16) -> Option<&'static Task> {
+        let who = who.into();
+        let waits = |t: &Task, id: &dyn Fn(block::Id) -> bool| t.needs.iter().enumerate().any(|(i, n)| n.goods().is_some_and(|(to, what, most)| to == who && self.handed(t.number, i) < most && id(what)));
+        let tells = |t: &Task| t.told.is_some_and(|(by, _)| who == Taker::Cast(by));
         let brings = |t: &Task| waits(t, &|id| carries(id) > 0);
         let rank = |t: &Task| match () {
             _ if !t.side && waits(t, &|_| true) => 0,
@@ -158,12 +186,13 @@ impl Story {
 
     /// Give somebody what they wait for. What changes hands comes out; it is
     /// kept, so a long list can be brought in several loads.
-    pub fn hand(&mut self, who: Who, carries: impl Fn(block::Id) -> u16) -> Result<(block::Id, u16), Refused> {
+    pub fn hand(&mut self, who: impl Into<Taker>, carries: impl Fn(block::Id) -> u16) -> Result<(block::Id, u16), Refused> {
+        let who = who.into();
         let mut lacks = Refused::NotNow;
         let mut found = None;
         'search: for task in self.open() {
             for (i, need) in task.needs.iter().enumerate() {
-                let Need::Bring(to, id, most) = *need else { continue };
+                let Some((to, id, most)) = need.goods() else { continue };
                 let left = most.saturating_sub(self.handed(task.number, i));
                 if to != who || left == 0 {
                     continue;
@@ -179,29 +208,35 @@ impl Story {
             }
         }
         let (task, need, id, n) = found.ok_or(lacks)?;
-        match self.given.iter_mut().find(|g| (g.0, g.1) == (task, need)) {
-            Some(g) => g.2 += n,
-            None => self.given.push((task, need, n)),
-        }
+        self.note(task, need, n);
         Ok((id, n))
     }
 
     /// How far a need is: what there is and what it takes.
     pub fn progress(&self, task: &Task, need: usize, f: &Facts) -> (u32, u32) {
         match task.needs[need] {
-            Need::Bring(_, _, n) => (self.handed(task.number, need) as u32, n as u32),
+            Need::Bring(_, _, n) | Need::Supply(_, _, n) => (self.handed(task.number, need) as u32, n as u32),
             Need::Carry(id, n) => ((f.carries)(id).min(n) as u32, n as u32),
             Need::Stand(id, n) => ((f.stands)(id).min(n) as u32, n as u32),
             Need::Join(k) => (f.joined.clamp(0, k) as u32, k as u32),
             Need::Reach(stop) => ((f.stop == Some(stop)) as u32, 1),
             Need::Depth(n) => (f.depth.clamp(0.0, n as f32) as u32, n as u32),
             Need::Ride => (f.rides as u32, 1),
+            Need::Homes(n) => (f.homes.min(n) as u32, n as u32),
+            Need::Water(_) | Need::Storm => (self.handed(task.number, need).min(1) as u32, 1),
             Need::Decide(c) => (self.way(c).is_some() as u32, 1),
         }
     }
 
     /// Note what is over. The finished tasks come out.
     pub fn check(&mut self, f: &Facts) -> Vec<&'static Task> {
+        let seen: Vec<(u8, u8)> = self
+            .open()
+            .flat_map(|t| t.needs.iter().enumerate().map(move |(i, n)| (t.number, i, n)))
+            .filter(|(t, i, n)| self.handed(*t, *i) == 0 && match n { Need::Water(stop) => f.water == Some(*stop), Need::Storm => f.blown, _ => false })
+            .map(|(t, i, _)| (t, i as u8))
+            .collect();
+        seen.into_iter().for_each(|(t, i)| self.note(t, i, 1));
         let over: Vec<&'static Task> = self.open().filter(|t| (0..t.needs.len()).all(|i| { let (has, all) = self.progress(t, i, f); has >= all })).collect();
         for t in &over {
             self.done |= 1 << t.number;

@@ -226,6 +226,26 @@ fn every_story_finds_a_land_with_all_it_needs() {
     }
 }
 
+/// The third and the fourth village get their water from a river: how far it
+/// is, and how many rams it takes.
+#[test]
+fn dry_villages_of_the_story_have_a_river_in_reach() {
+    for seed in [42, 3, 164, 77_777, 5, 9001] {
+        let of = land::for_story(seed);
+        let w = World::with_land(of.seed, of.land);
+        for k in [2, 3] {
+            let [x, h, z] = land::stop(of, 0, k).village.unwrap().pos;
+            let flows = |x: i32, z: i32| math::length(w.current(x, z)) > 0.4 && land::column(of.seed, x, z, None, None).height < world::SEA_LEVEL;
+            let far = (4..700).step_by(4).find(|r| (0..96).any(|i| {
+                let (s, c) = (i as f32 * 0.06545).sin_cos();
+                flows(x + (c * *r as f32) as i32, z + (s * *r as f32) as i32)
+            }));
+            println!("{seed} stop {k}: {} above the water, river {far:?} blocks away", h - world::SEA_LEVEL);
+            assert!(far.is_some_and(|f| f < 500), "{seed} {k}");
+        }
+    }
+}
+
 #[test]
 fn the_rails_of_the_story_end_after_the_platform() {
     let mut w = World::with_land(42, land::STORY);

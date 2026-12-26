@@ -202,6 +202,25 @@ fn people_live_in_villages_and_sleep_at_home() {
 }
 
 #[test]
+fn nobody_walks_about_in_a_storm() {
+    let (mut w, site) = village(42);
+    let [x, h, z] = site.pos;
+    let mut life = Life::new(3);
+    let who = Person { id: 1, pos: [x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: false };
+    let inside = |life: &Life| life.creatures.iter().filter(|c| c.species == Species::Villager && math::length(math::sub(c.pos, physics::centre(c.mind.home.unwrap().bed))) < 2.0).count();
+    run(&mut w, &mut life, who, false, 40.0);
+    let all = life.creatures.iter().filter(|c| c.species == Species::Villager).count();
+    assert!(inside(&life) + 1 < all);
+    // In the middle of the day.
+    life.village.indoors = true;
+    run(&mut w, &mut life, who, false, 60.0);
+    assert!(inside(&life) + 1 >= all, "{} of {all} at home", inside(&life));
+    life.village.indoors = false;
+    run(&mut w, &mut life, who, false, 40.0);
+    assert!(inside(&life) + 1 < all);
+}
+
+#[test]
 fn a_village_mends_a_broken_house_but_not_a_small_change() {
     let (mut w, site) = village(42);
     let [x, h, z] = site.pos;

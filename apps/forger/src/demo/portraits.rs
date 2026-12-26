@@ -36,3 +36,29 @@ pub fn act(s: &mut GameState, [x, y, z]: [i32; 3], now: u32) {
         c.stride = if part == 0 { 0.0 } else { now as f32 * 0.0022 };
     }
 }
+
+/// Mara, Jorin, Runa, Kasper and Levin beside each other.
+const CAST: [u32; 5] = [0, 1, 4, 7, 23];
+
+pub fn cast(s: &mut GameState) -> Demo {
+    let demo = portraits(s);
+    let Scene::Portraits(at) = demo.scene else { return demo };
+    s.sim.life.creatures.clear();
+    for name in CAST {
+        s.sim.life.add(Species::Villager, at.map(|v| v as f32)).master = name;
+    }
+    Demo::of(Scene::Cast(at))
+}
+
+/// They stand there and turn around slowly.
+pub fn stand(s: &mut GameState, [x, y, z]: [i32; 3], now: u32) {
+    let (sn, cs) = crate::math::sin_cos((now / 3000 % 4) as f32 * 0.8 - 0.8);
+    s.sim.life.creatures.retain(|c| CAST.contains(&c.master) && c.species == Species::Villager);
+    for (i, c) in s.sim.life.creatures.iter_mut().enumerate() {
+        c.pos = [x as f32 + 0.5 + (i as f32 - 2.0) * 0.82, y as f32, z as f32 + 3.4];
+        c.vel = [0.0; 3];
+        c.hurt = 9.0;
+        c.ahead = [sn, 0.0, cs];
+        c.stride = 0.0;
+    }
+}

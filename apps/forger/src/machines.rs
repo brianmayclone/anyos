@@ -1,4 +1,4 @@
-//! Machines: water wheels, belts and lifts. What runs follows from the
+//! Machines: water wheels, belts, lifts and water pipes. What runs follows from the
 //! blocks around, so host and guests find out alike and nothing of it is
 //! saved but the height of the lifts. Rules only, `render/machines.rs`
 //! draws them.
@@ -7,6 +7,8 @@
 pub mod belt;
 #[path = "machines/lift.rs"]
 pub mod lift;
+#[path = "machines/pipes.rs"]
+pub mod pipes;
 #[path = "machines/wheel.rs"]
 pub mod wheel;
 
@@ -25,6 +27,7 @@ const BEAT: f32 = 0.2;
 pub struct Machines {
     wait: f32,
     pub lifts: lift::Lifts,
+    pub pipes: pipes::Pipes,
 }
 
 impl Machines {
@@ -51,6 +54,9 @@ impl Machines {
         let belts = belt::driven(world, of(world, block::BELT).into_iter().collect());
         world.running.extend(belts.into_iter().map(|c| (c, belt::SPEED)));
         self.lifts.look(world, of(world, block::LIFT));
+        let (rams, taps) = (of(world, block::RAM), of(world, block::TAP));
+        self.pipes.look(world, rams, taps, BEAT);
+        world.running.extend(self.pipes.flowing().map(|c| (c, 1.0)));
         true
     }
 }

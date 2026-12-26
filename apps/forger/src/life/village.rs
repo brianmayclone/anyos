@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use super::mind::{go, nearest, Others};
 use super::{Creature, Deed, Life, Person, Species, Wish};
 use crate::block;
+use super::homes::Room;
 use crate::land::{self, dice, Region};
 use super::market::{Markets, Trade, ANGRY};
 pub use super::market::Favour;
@@ -27,6 +28,9 @@ pub const NAMES: [&str; 24] = [
     "Mara", "Jorin", "Elske", "Tomas", "Runa", "Veit", "Alma", "Kasper", "Ida", "Bjarne", "Lene", "Oskar", "Frida", "Matti", "Nele", "Arvid", "Wanda", "Emil",
     "Tilda", "Henrik", "Sunna", "Piet", "Greta", "Levin",
 ];
+
+/// Houses players have built count from here.
+const NEW: u8 = 100;
 
 /// The village and the number of the house in it.
 pub type Address = (Cell, u8);
@@ -62,6 +66,10 @@ pub struct Village {
     /// Who asked whom, so nothing is handed over unasked.
     asked: Vec<(u32, Address, Favour)>,
     pub markets: Markets,
+    /// A storm blows, everybody stays at home.
+    pub indoors: bool,
+    /// Homes that players have built for others.
+    pub newcomers: Vec<Home>,
     /// Villages next to one along the railway.
     next: BTreeMap<Cell, Vec<Cell>>,
     /// Seconds until somebody complains again.
@@ -99,6 +107,14 @@ pub fn name(address: Address) -> u8 {
 }
 
 impl Life {
+    /// The homes somebody has built in the village at `site`. People move in
+    /// while players are near, and leave with the house.
+    pub fn settle(&mut self, site: Cell, homes: &[Room]) {
+        let new: Vec<Home> = homes.iter().zip(NEW..).map(|(r, n)| Home { address: (site, n), step: r.step, bed: r.floor }).collect();
+        self.creatures.retain(|c| c.mind.home.is_none_or(|h| h.address.1 < NEW || new.contains(&h)));
+        self.village.newcomers = new;
+    }
+
     /// Somebody is spoken to. With `thanks` the goods change hands.
     pub fn talk(&mut self, id: u32, person: u32, has: impl Fn(block::Id) -> u16) -> Option<Speech> {
         let c = self.creatures.iter_mut().find(|c| c.id == id)?;
@@ -153,15 +169,16 @@ impl Life {
             self.village.markets.at(site.pos, Region::Meadow).lit = world.lit(site.pos);
             let told = world.land == land::STORY;
             let first = told && world.lines.at_stop(site.pos) == Some(0);
-            for (i, house) in land::houses(&site).enumerate() {
-                let home = Home { address: (site.pos, house.number), step: house.step(), bed: house.bed() };
+            let old = land::houses(&site).map(|house| Home { address: (site.pos, house.number), step: house.step(), bed: house.bed() });
+            let new = self.village.newcomers.iter().copied().filter(|h| h.address.0 == site.pos);
+            for (i, home) in old.chain(new).collect::<Vec<_>>().into_iter().enumerate() {
                 let [x, y, z] = home.bed;
                 let at = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
                 let lives = self.creatures.iter().any(|c| c.mind.home.is_some_and(|h| h.address == home.address));
                 if lives || self.village.vacant.contains_key(&home.address) || length(sub(at, p.pos)) > AWAKE || !super::path::stands(world, home.bed, 2) {
                     continue;
                 }
-                let trade = self.village.markets.at(site.pos, Region::Meadow).trade_of(house.number);
+                let trade = self.village.markets.at(site.pos, Region::Meadow).trade_of(home.address.1);
                 let c = self.add(Species::Villager, at);
                 c.mind.home = Some(home);
                 c.master = if told { role(home.address, first.then_some(i)) } else { name(home.address) } as u32 | (trade as u32) << 8;
@@ -272,6 +289,9 @@ pub(super) fn dwell(c: &mut Creature, world: &World, people: &[Person], others: 
         return walk_home(c, world, home, 1.5, dt);
     }
     c.mind.rest -= dt;
+    if village.indoors {
+        return walk_home(c, world, home, 1.3, dt);
+    }
     if let Some((who, far)) = nearest(people, c.pos, |_| true) {
         // Who has time or was spoken to looks up.
         if far < 5.0 && c.mind.rest > 0.0 {

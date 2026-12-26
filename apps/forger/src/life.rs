@@ -9,6 +9,8 @@ pub mod mind;
 pub mod family;
 #[path = "life/farm.rs"]
 pub mod farm;
+#[path = "life/homes.rs"]
+pub mod homes;
 #[path = "life/learn.rs"]
 pub mod learn;
 #[path = "life/copy.rs"]

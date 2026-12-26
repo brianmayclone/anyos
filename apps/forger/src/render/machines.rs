@@ -47,6 +47,7 @@ impl Movers {
                     let part = (seconds * belt::SPEED as f64 * 4.0 % 1.0) as f32;
                     shapes::slats(&mut self.vertices, at, block::set(id).map_or(0, |s| s.direction), part);
                 }
+                block::TAP if far < BELTS && speed > 0.0 => shapes::splash(&mut self.vertices, at, (seconds % 1.0) as f32),
                 _ => {}
             }
         }

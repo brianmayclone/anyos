@@ -120,7 +120,8 @@ impl Plants {
     fn soak(&mut self, world: &mut World, climate: Climate, at: Cell, id: block::Id) {
         let [x, y, z] = at;
         let rain = climate.rain > 0.2 && climate.cold < 0.5 && open(world, [x, y + 1, z]);
-        let wet = rain || (-REACH..=REACH).any(|dx| (-REACH..=REACH).any(|dz| (-1..=0).any(|dy| world.get_block(x + dx, y + dy, z + dz) == block::WATER)));
+        let wet = rain || (-REACH..=REACH).any(|dx| (-REACH..=REACH).any(|dz| (-1..=0).any(|dy| world.get_block(x + dx, y + dy, z + dz) == block::WATER)))
+            || world.running.keys().any(|c| (c[0] - x).abs() <= REACH && (c[2] - z).abs() <= REACH && (0..=1).contains(&(c[1] - y)) && world.get_block(c[0], c[1], c[2]) == block::TAP);
         // The sun needs its time to dry it again.
         if wet && id == block::FIELD {
             world.set_block(x, y, z, block::WET_FIELD);

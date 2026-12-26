@@ -401,6 +401,20 @@ fn inspect(s: &mut GameState, at: Cell, id: block::Id) -> bool {
             State::Blocked => "Something is in the way of the paddles.",
             State::Still => "The water stands still here. Rivers flow, and fastest in their middle.",
         },
+        block::RAM => match crate::machines::pipes::ram(&s.sim.world, at) {
+            crate::machines::pipes::State::Works => "The valve beats. One ram lifts the water 20 blocks, more on the same pipes lift it higher.",
+            crate::machines::pipes::State::Dry => "The ram has to stand beside the water of a river.",
+            crate::machines::pipes::State::Still => "The water stands still here. The ram lives on the push of a river.",
+        },
+        block::TAP => match s.sim.machines.pipes.taps.get(&at) {
+            Some(crate::machines::pipes::Tap::Flows) => "Clear water, and nobody had to carry it.",
+            Some(crate::machines::pipes::Tap::TooHigh(n)) => {
+                let text = tf("The water does not climb this high, {} blocks are missing. Put another ram on the pipes.", &[n]);
+                say(s, "", &text);
+                return true;
+            }
+            _ => "No water. Pipes have to lead here from a ram beside a river.",
+        },
         block::BELT if !s.sim.world.running.contains_key(&at) => "The belt needs power, or a water wheel beside it.",
         block::LIFT if s.sim.machines.lifts.cabs.iter().any(|c| c.cells.contains(&at) && !c.powered) => "The lift has no power.",
         block::LIFT => {
@@ -438,7 +452,7 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         return true;
     }
     // With something in the hand one builds on.
-    if block::is_machine(id) && (hand == block::AIR || !block::is_collectible(hand) || block::is_carried(hand) || block::item(id) == block::WATER_WHEEL) && inspect(s, at, id) {
+    if block::is_machine(id) && (hand == block::AIR || !block::is_collectible(hand) || block::is_carried(hand) || matches!(block::item(id), block::WATER_WHEEL | block::TAP)) && inspect(s, at, id) {
         return true;
     }
     if let Some(text) = (hand == block::AIR || !block::is_collectible(hand) || block::is_carried(hand)).then(|| crate::ui::panel::note(&s.sim, at, id).or_else(|| crate::ui::ring::note(&s.sim, at, id))).flatten() {

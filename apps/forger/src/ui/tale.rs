@@ -9,9 +9,10 @@ use anyos_std::i18n::{t, tf};
 use super::ACCENT;
 use crate::block::name;
 use crate::paint::{wrap, Painter};
+use crate::campaign::Speaker;
 use crate::state::GameState;
 use crate::story::tasks::{Need, Task, CHAPTERS};
-use crate::story::{Facts, Story};
+use crate::story::{Facts, Story, Taker};
 
 const W: i32 = 520;
 const SOFT: u32 = 0xFFD0D6DA;
@@ -19,12 +20,22 @@ const QUIET: u32 = 0xFFB8C2C9;
 
 const LETTER: &str = "Eikdal. The train stops, the engine sighs once more, and behind the platform the rails simply end. Nobody can tell you who took them. Speak to the people: Mara lives here, and Jorin beside his cold engine.";
 
+/// What people say who wait for the train, one line for each stop.
+const LOCALS: [&str; 3] = [
+    "So the train really brings something? We had stopped waiting for it.",
+    "Set it down there. My children have never seen a wagon this full.",
+    "You are the one with the engine. We have made a list, it is not a short one.",
+];
+/// Rows a list has at most.
+const ROWS: usize = 6;
+
 /// What is needed, how much there is and what it takes.
 fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
     let count = format!("{} / {}", has, all);
     let mark = |has: u32| String::from(if has > 0 { "✓" } else { "" });
     match n {
         Need::Bring(who, id, _) => (tf("{} for {}", &[&t(name(*id)), &who.name()]), count),
+        Need::Supply(_, id, _) => (String::from(t(name(*id))), count),
         Need::Carry(id, _) => (String::from(t(name(*id))), count),
         Need::Stand(id, _) => (tf("{}, put down", &[&t(name(*id))]), count),
         Need::Join(_) => (String::from(t("Stops joined by rails")), count),
@@ -32,20 +43,51 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Depth(_) => (String::from(t("Metres below the ground")), count),
         Need::Ride => (String::from(t("Drive the engine")), mark(has)),
         Need::Decide(_) => (String::from(t("Decide")), mark(has)),
+        Need::Homes(_) => (String::from(t("Houses with door, bed and light")), count),
+        Need::Water(_) => (String::from(t("Water in the village")), mark(has)),
+        Need::Storm => (String::from(t("Get through the storm")), mark(has)),
     }
 }
 
+/// The rows of a task that are shown: what one taker waits for, or all of
+/// it. Long lists show what is left.
+fn rows(story: &Story, task: &Task, of: Option<Taker>) -> Vec<usize> {
+    let mut all: Vec<usize> = (0..task.needs.len()).filter(|&i| of.is_none_or(|of| task.needs[i].goods().is_some_and(|g| g.0 == of))).collect();
+    if all.len() > ROWS {
+        let done = |i: &usize| task.needs[*i].goods().is_some_and(|g| story.handed(task.number, *i) >= g.2);
+        all.sort_by_key(done);
+        all.truncate(ROWS);
+    }
+    all
+}
+
 /// Lines with the needs of a task. Returns the place below them.
-fn needs(p: &Painter, x: i32, mut y: i32, w: i32, story: &Story, task: &Task, f: &Facts) -> i32 {
-    for (i, n) in task.needs.iter().enumerate() {
+#[allow(clippy::too_many_arguments)]
+fn needs(p: &Painter, x: i32, mut y: i32, w: i32, s: &GameState, story: &Story, task: &Task, rows: &[usize], f: &Facts) -> i32 {
+    for &i in rows {
+        let n = &task.needs[i];
         let (has, all) = story.progress(task, i, f);
-        let (what, count) = need(n, (has, all));
+        let (mut what, count) = need(n, (has, all));
+        // Who takes it, where the list holds more than one village.
+        if let (Need::Supply(stop, id, _), true) = (n, rows.len() > 2) {
+            what = tf("{} for {}", &[&t(name(*id)), &place(s, *stop)]);
+        }
+        if let Need::Water(stop) = n {
+            what = tf("A fountain in {}", &[&place(s, *stop)]);
+        }
         p.fill(x, y + 5, 6, 6, 3, if has >= all { ACCENT } else { 0x50FFFFFF });
         p.text(x + 14, y, 12, if has >= all { QUIET } else { 0xFFFFFFFF }, &what);
         p.text_right(x + w, y, 12, QUIET, &count);
         y += 18;
     }
     y
+}
+
+/// Name of the village at a stop.
+fn place(s: &GameState, stop: i32) -> String {
+    let lines = &s.sim.world.lines;
+    let [x, _, z] = lines.village(stop).unwrap_or_default();
+    lines.called([x, z]).unwrap_or_default()
 }
 
 /// The open tasks in the upper right corner.
@@ -56,8 +98,9 @@ pub fn tasks(s: &GameState) {
     let Some(first) = open.first() else { return };
     let p = Painter::new(&s.canvas);
     let hint = wrap(t(first.hint), 12, WIDE - 28);
+    let shown = rows(&c.story, first, None);
     let more = &open[1..open.len().min(4)];
-    let h = 56 + (hint.len() + first.needs.len()) as i32 * 18 + if more.is_empty() { 0 } else { 10 + more.len() as i32 * 18 };
+    let h = 56 + (hint.len() + shown.len()) as i32 * 18 + if more.is_empty() { 0 } else { 10 + more.len() as i32 * 18 };
     let (x, y) = (s.canvas_w as i32 - WIDE - 14, 14);
     p.panel(x, y, WIDE, h, 10, 0xC0242B32, 0xCC171C21);
     p.text(x + 14, y + 9, 11, QUIET, t(CHAPTERS[first.chapter as usize - 1]));
@@ -68,7 +111,7 @@ pub fn tasks(s: &GameState) {
         p.text(x + 14, at, 12, SOFT, line);
         at += 18;
     }
-    at = crate::campaign::with_facts(s, |f| needs(&p, x + 14, at, WIDE - 28, &c.story, first, f));
+    at = crate::campaign::with_facts(s, |f| needs(&p, x + 14, at, WIDE - 28, s, &c.story, first, &shown, f));
     if !more.is_empty() {
         p.fill(x + 14, at + 3, WIDE - 28, 1, 0, 0x30FFFFFF);
         at += 10;
@@ -86,11 +129,13 @@ pub fn draw(s: &GameState) -> Option<i32> {
     let tale = c.tale.as_ref().filter(|_| !s.orders)?;
     let w = W.min(s.canvas_w as i32 - 28);
     let inner = w - 40;
-    let words = tale.task.and_then(|t| t.told).filter(|(by, _)| tale.who == Some(*by)).map(|t| t.1);
+    let words = tale.task.and_then(|t| t.told).filter(|(by, _)| tale.who == Speaker::Cast(*by)).map(|t| t.1);
+    let words = if let Speaker::Local(_, stop) = tale.who { Some(LOCALS[stop as usize % LOCALS.len()]) } else { words };
+    let shown = tale.task.map_or(Vec::new(), |t| rows(&c.story, t, if matches!(tale.who, Speaker::Local(..)) { tale.who.taker() } else { None }));
     let words = wrap(t(match tale.task { None => LETTER, Some(task) => words.unwrap_or(task.hint) }), 14, inner);
     let asked = crate::campaign::asks(s).map(|c| &crate::story::choices::CHOICES[c as usize]);
     let ways: Vec<(&str, Vec<String>)> = asked.map_or(Vec::new(), |c| c.ways.iter().map(|w| (t(w.name), wrap(t(w.means), 12, inner - 44))).collect());
-    let count = tale.task.map_or(0, |t| t.needs.len()) as i32;
+    let count = shown.len() as i32;
     let high_ways: i32 = ways.iter().map(|w| 34 + w.1.len() as i32 * 16).sum();
     let below = if asked.is_some() { 26 + high_ways } else { count * 18 };
     let h = 48 + words.len() as i32 * 20 + 10 + below + 30;
@@ -98,7 +143,11 @@ pub fn draw(s: &GameState) -> Option<i32> {
     let p = Painter::new(&s.canvas);
     p.panel(x, y, w, h, 14, 0xEC242B32, 0xF2171C21);
     p.frame(x, y, w, h, 14, 1.0, 0x30FFFFFF);
-    p.text(x + 20, y + 14, 17, 0xFFFFFFFF, tale.who.map_or(t("The last rail"), |w| w.name()));
+    p.text(x + 20, y + 14, 17, 0xFFFFFFFF, match tale.who {
+        Speaker::Letter => t("The last rail"),
+        Speaker::Cast(w) => w.name(),
+        Speaker::Local(name, _) => name,
+    });
     let mut at = y + 44;
     for line in &words {
         p.text(x + 20, at, 14, 0xFFE8ECEE, line);
@@ -121,8 +170,8 @@ pub fn draw(s: &GameState) -> Option<i32> {
         }
         "Choose with the number keys. It cannot be taken back."
     } else if let Some(task) = tale.task {
-        at = crate::campaign::with_facts(s, |f| needs(&p, x + 20, at, inner, &c.story, task, f));
-        let hands = task.needs.iter().any(|n| matches!(n, Need::Bring(to, id, _) if tale.who == Some(*to) && s.inventory.count(*id) > 0));
+        at = crate::campaign::with_facts(s, |f| needs(&p, x + 20, at, inner, s, &c.story, task, &shown, f));
+        let hands = task.needs.iter().any(|n| n.goods().is_some_and(|(to, id, _)| tale.who.taker() == Some(to) && s.inventory.count(id) > 0));
         if hands { "Right-click once more to hand over what you carry." } else { "Esc closes this." }
     } else {
         "Esc closes this."

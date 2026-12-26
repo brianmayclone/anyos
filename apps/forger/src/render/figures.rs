@@ -1,5 +1,6 @@
 //! Players and people of the villages, and who is drawn by which module.
 
+use super::faces::Look;
 use super::flesh::Stand;
 use super::movers::Movers;
 use crate::block;
@@ -36,7 +37,7 @@ impl Movers {
             Species::Husk => self.husk(c, now),
             Species::Villager => {
                 let n = c.master;
-                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + ((n & 255) % 5) as block::Id, Some(apron(n >> 8)), c.hurt < 0.25, Pose::Walks);
+                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + ((n & 255) % 5) as block::Id, Some(apron(n >> 8)), Look::of(n & 255), c.hurt < 0.25, Pose::Walks);
             }
             _ => self.helper(c, now),
         }
@@ -44,7 +45,7 @@ impl Movers {
 
     pub fn person(&mut self, p: &Shown, pull: f32, swims: bool, now: u32) {
         // Everybody wears another shirt.
-        self.human(p.pos, crate::net::server::turned(p.yaw), p.stride, -p.pitch * 0.7, if p.gear { DARK } else { SHIRT + (p.id % 5) as block::Id }, None, false, if swims { Pose::Swims((now % 1_000_000) as f32 * 0.0021 + p.id as f32, p.gear) } else if pull > 0.0 { Pose::Aims(-p.pitch, pull) } else { Pose::Walks });
+        self.human(p.pos, crate::net::server::turned(p.yaw), p.stride, -p.pitch * 0.7, if p.gear { DARK } else { SHIRT + (p.id % 5) as block::Id }, None, Look::default(), false, if swims { Pose::Swims((now % 1_000_000) as f32 * 0.0021 + p.id as f32, p.gear) } else if pull > 0.0 { Pose::Aims(-p.pitch, pull) } else { Pose::Walks });
         if p.gear {
             let (nod, sides) = (-p.pitch * 0.7, if length(sub(p.pos, self.eye)) < 14.0 { 14 } else { 7 });
             let on = Stand { pos: p.pos, turn: Turn::facing(crate::net::server::turned(p.yaw)), size: 1.0, hurt: false, sides };
@@ -53,14 +54,14 @@ impl Movers {
         }
     }
 
-    /// With an apron of this material and a straw hat, somebody of a village.
+    /// With an apron of this material, somebody of a village.
     #[allow(clippy::too_many_arguments)]
-    fn human(&mut self, pos: V3, ahead: V3, stride: f32, nod: f32, shirt: block::Id, apron: Option<block::Id>, hurt: bool, pose: Pose) {
+    fn human(&mut self, pos: V3, ahead: V3, stride: f32, nod: f32, shirt: block::Id, apron: Option<block::Id>, look: Look, hurt: bool, pose: Pose) {
         let far = length(sub(pos, self.eye));
         let on = Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt, sides: if far < 14.0 { 12 } else if far < 30.0 { 8 } else { 6 } };
         let (on, nod, stride) = if let Pose::Swims(beat, _) = pose { (lying(on), nod + LEAN * 0.8, beat) } else { (on, nod, stride) };
         // Whoever wears diving gear is in black rubber from head to foot.
-        let (hair, arms, trousers) = if shirt == DARK { (DARK, DARK, DARK) } else { (HAIR, SKIN, TROUSERS) };
+        let (look, arms, trousers) = if shirt == DARK { (Look { hair: DARK, ..Look::default() }, DARK, DARK) } else { (look, SKIN, TROUSERS) };
         let swims = matches!(pose, Pose::Swims(..));
         let phase = stride * 3.0;
         let (step, lift) = sin_cos(phase);
@@ -79,26 +80,8 @@ impl Movers {
         // A head on a neck. It nods around the neck.
         let (s, c) = sin_cos(nod);
         let head = |x: f32, y: f32, z: f32| [x, 1.46 + y * c - z * s, y * s + z * c];
-        self.tube(&on, &[([0.0, 1.42, 0.0], 0.065, 0.065), (head(0.0, 0.08, 0.0), 0.06, 0.06)], SKIN, 0.0);
-        self.tube(&on, &[
-            (head(0.0, 0.045, -0.02), 0.05, 0.055),
-            (head(0.0, 0.085, -0.012), 0.092, 0.105),
-            (head(0.0, 0.17, 0.0), 0.12, 0.132),
-            (head(0.0, 0.25, 0.005), 0.115, 0.13),
-            (head(0.0, 0.31, 0.01), 0.07, 0.085),
-        ], SKIN, 0.0);
-        self.tube(&on, &[
-            (head(0.0, 0.13, 0.055), 0.105, 0.09),
-            (head(0.0, 0.22, 0.032), 0.129, 0.118),
-            (head(0.0, 0.29, 0.012), 0.117, 0.132),
-            (head(0.0, 0.345, 0.012), 0.05, 0.06),
-        ], hair, 0.03);
-        self.bead(&on, head(0.0, 0.16, -0.138), [0.017, 0.026, 0.022], SKIN);
+        self.head(&on, &head, look);
         for side in [-1.0f32, 1.0] {
-            self.bead(&on, head(0.045 * side, 0.195, -0.121), [0.019, 0.014, 0.012], block::SNOW);
-            self.bead(&on, head(0.045 * side, 0.195, -0.13), [0.009, 0.012, 0.008], DARK);
-            self.tube(&on, &[(head(0.022 * side, 0.228, -0.128), 0.006, 0.006), (head(0.07 * side, 0.226, -0.112), 0.005, 0.005)], HAIR, 0.0);
-            self.bead(&on, head(0.122 * side, 0.18, 0.01), [0.014, 0.032, 0.022], SKIN);
             // Arms swing against the legs, with a bend in the elbow.
             let mut swing = step * 0.55 * side;
             let mut bend = 0.22 + swing.max(0.0) * 0.5;
@@ -133,8 +116,6 @@ impl Movers {
         }
         if let Some(apron) = apron {
             self.tube(&on, &[([0.0, 0.62, -0.035], 0.17, 0.115), ([0.0, 0.9, -0.02], 0.178, 0.132), ([0.0, 1.12, -0.02], 0.15, 0.115), ([0.0, 1.27, -0.035], 0.12, 0.122)], apron, 0.0);
-            // The hat has a wide brim that hangs a little.
-            self.tube(&on, &[(head(0.0, 0.265, 0.0), 0.29, 0.31), (head(0.0, 0.285, 0.0), 0.27, 0.29), (head(0.0, 0.3, 0.0), 0.135, 0.15), (head(0.0, 0.37, 0.0), 0.125, 0.14), (head(0.0, 0.415, 0.0), 0.07, 0.08)], STRAW, 0.0);
         }
     }
 }

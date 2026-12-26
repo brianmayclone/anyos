@@ -295,7 +295,7 @@ fn a_lift_takes_things_along() {
 fn every_state_of_a_machine_has_its_material() {
     for id in 0..=u16::MAX {
         if is_machine(id) {
-            assert!(known(id) && is_breakable(id) && !name(id).is_empty() && is_electric(id));
+            assert!(known(id) && is_breakable(id) && !name(id).is_empty() && (is_electric(id) || matches!(id, RAM | TAP)));
             assert!(is_collectible(item(id)) && (item(id) as usize) < KINDS);
         }
     }
@@ -332,4 +332,44 @@ fn a_belt_loads_a_goods_wagon() {
     s.bodies.drop_item(STONE, [4.5, 153.3, 0.5]);
     run(&mut s, 6.0, &[]);
     assert_eq!(s.rails.seen[0].load, (COAL_ORE, 5));
+}
+
+#[test]
+fn a_ram_lifts_river_water_through_pipes_to_a_fountain() {
+    use machines::pipes::{ram, State, Tap, LIFT};
+    let (mut w, [x, y, z], _) = river(42);
+    for up in 0..60 {
+        w.set_block(x, y + up, z, AIR);
+        w.set_block(x + 1, y + up, z, AIR);
+    }
+    w.set_block(x, y - 1, z, WATER);
+    w.set_block(x, y, z, RAM);
+    assert_eq!(ram(&w, [x, y, z]), State::Works);
+    let high = y + LIFT + 5;
+    (y + 1..high).for_each(|y| w.set_block(x, y, z, PIPE));
+    w.set_block(x, high, z, TAP);
+    let mut s = Sim::new(w);
+    let person = [person([x as f32 + 3.0, y as f32 + 40.0, z as f32])];
+    let tap = |s: &Sim| s.machines.pipes.taps[&[x, high, z]];
+    run(&mut s, 2.0, &person);
+    assert_eq!(tap(&s), Tap::TooHigh(5));
+    // A second one on the same pipes.
+    s.world.set_block(x + 1, y - 1, z, WATER);
+    s.world.set_block(x + 1, y, z, RAM);
+    s.world.set_block(x + 1, y + 1, z, PIPE);
+    run(&mut s, 2.0, &person);
+    assert_eq!(tap(&s), Tap::Flows);
+    assert!(s.world.running.contains_key(&[x, high, z]));
+    // A gap, and the fountain is dry.
+    s.world.set_block(x, y + 9, z, AIR);
+    run(&mut s, 2.0, &person);
+    assert_eq!(tap(&s), Tap::Alone);
+}
+
+#[test]
+fn a_ram_away_from_the_river_does_nothing() {
+    use machines::pipes::{ram, State};
+    let mut s = table();
+    s.world.set_block(0, Y, 0, RAM);
+    assert_eq!(ram(&s.world, [0, Y, 0]), State::Dry);
 }

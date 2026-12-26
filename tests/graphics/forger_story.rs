@@ -10,10 +10,15 @@ mod story;
 use std::collections::BTreeSet;
 use story::choices::*;
 use story::tasks::{Need, TASKS};
-use story::{Facts, Refused, Story, Who};
+use story::{Facts, Refused, Story, Taker, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false };
+
+/// The next village whose fountain is still dry.
+fn dry(s: &Story) -> Option<i32> {
+    s.open().flat_map(|t| t.needs.iter().enumerate().map(move |(i, n)| (t.number, i, n))).find_map(|(t, i, n)| if let Need::Water(k) = n { (s.handed(t, i) == 0).then_some(*k) } else { None })
+}
 
 /// Do everything that is open until nothing is left. `answer` decides.
 fn play(answer: &dyn Fn(u8) -> u8) -> (Story, Vec<u8>) {
@@ -26,8 +31,12 @@ fn play(answer: &dyn Fn(u8) -> u8) -> (Story, Vec<u8>) {
         for who in Who::ALL {
             while s.hand(who, |_| 7).is_ok() {}
         }
+        for stop in 0..9 {
+            while s.hand(Taker::Stop(stop), |_| 7).is_ok() {}
+        }
         let stop = s.open().flat_map(|t| t.needs).find_map(|n| if let Need::Reach(k) = n { Some(*k) } else { None });
-        order.extend(s.check(&Facts { stop, ..PLENTY }).iter().map(|t| t.number));
+        let water = dry(&s);
+        order.extend(s.check(&Facts { stop, water, ..PLENTY }).iter().map(|t| t.number));
         if s.open().next().is_none() {
             break;
         }
@@ -46,7 +55,7 @@ fn numbers_are_unique_and_lead_somewhere() {
             assert!((w as usize) < CHOICES[c as usize].ways.len(), "{}", t.name);
         }
         for n in t.needs {
-            if let Need::Bring(_, id, n) | Need::Carry(id, n) | Need::Stand(id, n) = n {
+            if let Need::Bring(_, id, n) | Need::Supply(_, id, n) | Need::Carry(id, n) | Need::Stand(id, n) = n {
                 assert!(*n > 0 && !block::name(*id).is_empty(), "{}", t.name);
             }
         }
@@ -56,9 +65,10 @@ fn numbers_are_unique_and_lead_somewhere() {
 #[test]
 fn every_way_can_be_played_to_the_end() {
     let mut met = BTreeSet::new();
-    for coal in 0..2 {
-        for rails in 0..3 {
-            let (s, order) = play(&|c| if c == COAL { coal } else { rails });
+    for owner in 0..3 {
+        for (coal, rails) in (0..2).flat_map(|c| (0..3).map(move |r| (c, r))) {
+            let (s, order) = play(&|c| [coal, rails, owner][c as usize]);
+            assert_eq!(s.way(OWNER), Some(owner));
             assert!(s.open().next().is_none(), "stuck at {:?}", s.open().map(|t| t.name).collect::<Vec<_>>());
             assert_eq!((s.way(COAL), s.way(RAILS)), (Some(coal), Some(rails)));
             for t in &TASKS {
@@ -157,7 +167,7 @@ fn somebody_always_tells_how_it_goes_on() {
             assert_eq!(now, if waits { main.number } else { 16 });
         }
         for n in main.needs {
-            if let Need::Bring(who, only, _) = *n {
+            if let Some((who, only, _)) = n.goods() {
                 while s.hand(who, |id| if id == only { 999 } else { 0 }).is_ok() {}
             }
         }
@@ -165,8 +175,46 @@ fn somebody_always_tells_how_it_goes_on() {
             assert!(s.decide(c, 0));
         }
         let stop = main.needs.iter().find_map(|n| if let Need::Reach(k) = n { Some(*k) } else { None });
-        assert!(s.check(&Facts { stop, ..PLENTY }).iter().any(|t| t.number == main.number), "{}", main.name);
+        // One village after the other.
+        while let Some(k) = dry(&s).filter(|_| main.needs.iter().filter(|n| matches!(n, Need::Water(_))).count() > 1) {
+            s.check(&Facts { water: Some(k), ..NOTHING });
+        }
+        s.check(&Facts { stop, ..PLENTY });
+        assert!(s.is_done(main.number), "{}", main.name);
         seen += 1;
     }
-    assert!(seen == 13 && !s.is_done(16), "{seen}");
+    assert!(seen == 24 && !s.is_done(16), "{seen}");
+}
+
+/// People at a stop take what is for them and nothing else, load by load.
+#[test]
+fn villages_along_the_line_are_supplied() {
+    let mut b = Story::default().pack();
+    // Everything of the first two chapters and the fifth village.
+    (b[0], b[1], b[2]) = (0xFF, 0xFF, 0b1111);
+    (b[16], b[17]) = (1, 1);
+    let mut s = Story::unpack(&b).unwrap();
+    assert_eq!(s.chapter(), 3);
+    assert_eq!(s.business(Taker::Stop(1), |_| 0).map(|t| t.number), Some(20));
+    assert_eq!(s.business(Taker::Stop(5), |_| 0).map(|t| t.number), None);
+    assert_eq!(s.business(Who::Kasper, |_| 0).map(|t| t.number), Some(20));
+    assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Ok((block::COAL_ORE, 120)));
+    assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Err(Refused::Lacks(block::GLASS, 24)));
+    assert_eq!(s.hand(Taker::Stop(4), |id| if id == block::COAL_ORE { 50 } else { 0 }), Ok((block::COAL_ORE, 50)));
+    let kept = Story::unpack(&s.pack()).unwrap();
+    assert_eq!((kept.handed(20, 0), kept.handed(20, 6)), (120, 50));
+}
+
+/// Water and a storm are over once they were seen, also after a save.
+#[test]
+fn what_was_seen_once_stays_true() {
+    let mut b = Story::default().pack();
+    (b[0], b[1], b[2]) = (0xFF, 0xFF, 0b1_1111);
+    (b[16], b[17]) = (1, 1);
+    let mut s = Story::unpack(&b).unwrap();
+    assert!(s.check(&Facts { water: Some(2), ..NOTHING }).is_empty());
+    assert!(s.check(&Facts { water: Some(1), ..NOTHING }).is_empty());
+    let mut s = Story::unpack(&s.pack()).unwrap();
+    assert_eq!(s.check(&Facts { water: Some(3), ..NOTHING }).iter().map(|t| t.number).collect::<Vec<_>>(), [21]);
+    assert_eq!(s.question().map(|q| q.0), Some(OWNER));
 }

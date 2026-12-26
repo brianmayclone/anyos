@@ -1,14 +1,16 @@
 //! What there is to do, chapter by chapter. Numbers are kept in saves and
 //! never change; new tasks take new ones.
 
-use super::choices::{COAL, RAILS};
-use super::{Who, Who::*};
+use super::choices::{COAL, OWNER, RAILS};
+use super::{Taker, Who, Who::*};
 use crate::block::{self, Id};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Need {
     /// Hand over to somebody.
     Bring(Who, Id, u16),
+    /// Hand over to anybody who lives at a stop.
+    Supply(i32, Id, u16),
     Carry(Id, u16),
     /// Blocks that stand close by.
     Stand(Id, u16),
@@ -19,6 +21,23 @@ pub enum Need {
     Depth(u16),
     Ride,
     Decide(u8),
+    /// Rooms with a door, a bed and light in the first village.
+    Homes(u16),
+    /// A fountain that runs in the village at a stop.
+    Water(i32),
+    /// Live through the storm that comes for it.
+    Storm,
+}
+
+impl Need {
+    /// Goods that change hands: who takes them, what and how many.
+    pub fn goods(&self) -> Option<(Taker, Id, u16)> {
+        match *self {
+            Self::Bring(who, id, n) => Some((Taker::Cast(who), id, n)),
+            Self::Supply(stop, id, n) => Some((Taker::Stop(stop), id, n)),
+            _ => None,
+        }
+    }
 }
 
 pub struct Task {
@@ -42,6 +61,8 @@ pub struct Task {
 pub const BOILER: u8 = 1;
 /// Jorin draws the track wagon.
 pub const WAGON: u8 = 13;
+/// From here on people move into new houses of the first village.
+pub const HOUSES: u8 = 26;
 
 pub const CHAPTERS: [&str; 8] = ["End of the line", "Silent tracks", "What a village is worth", "The first light", "The line to the north", "The glowing stone", "High water", "A sun in a ring"];
 
@@ -74,7 +95,7 @@ pub fn by_number(n: u8) -> Option<&'static Task> {
 
 use Need::*;
 
-pub const TASKS: [Task; 19] = [
+pub const TASKS: [Task; 34] = [
     // Chapter 1: the end of the line.
     main(0, 1, "The last train", "The line ends here. Make a workbench and torches before it gets dark.", &[], &[Stand(block::WORKBENCH, 1), Stand(block::TORCH, 2)]).by(Mara, "You came on the last train. There will be no other: somebody has taken up the rails. Make yourself a workbench and light before night falls."),
     main(1, 1, "An engine without rails", "Jorin wants to mend the boiler. Bring him iron and coal.", &[0], &[Bring(Jorin, block::IRON_ORE, 40), Bring(Jorin, block::COAL_ORE, 60)]).earns(&[(Jorin, 1)]).by(Jorin, "She has pulled forty years. Now her boiler is torn. Iron and coal, and I bring her back to life. Not that there is anywhere to go."),
@@ -94,6 +115,25 @@ pub const TASKS: [Task; 19] = [
     main(13, 2, "The track wagon", "Jorin draws a wagon that lays rails. He needs iron, cable and wheels.", &[18], &[Bring(Jorin, block::IRON, 60), Bring(Jorin, block::CABLE, 40), Bring(Jorin, block::WHEEL, 8)]).gives(block::LAYER, 1).by(Jorin, "By hand it takes us a year. I have drawn a wagon that lays them as it goes. Do not laugh, bring me the parts."),
     main(14, 2, "To the mill", "Two more villages wait for the train.", &[13], &[Join(3)]).earns(&[(Mara, 2)]).by(Mara, "They light a lantern for the train every evening, at the mill. Every evening since it stopped."),
     main(15, 2, "The timetable", "Ride the whole line and roll into the last stop.", &[14], &[Ride, Reach(3)]).earns(&[(Jorin, 2)]).by(Jorin, "The whole line, once from end to end. I will ring the bell myself."),
+    // Chapter 3: what a village is worth.
+    main(19, 3, "The fifth village", "Lead the rails to the next stop. Four villages trade already, the fifth waits.", &[15], &[Join(4)]).earns(&[(Jorin, 1)]).by(Jorin, "She runs as if she had never stood still. One stop further there are people who have not seen a stranger for three years."),
+    main(20, 3, "Goods for goods", "Every village has too much of one thing and none of another. Load the wagons and supply four of them.", &[19], &[Supply(1, block::COAL_ORE, 120), Supply(1, block::GLASS, 24), Supply(2, block::BRICK, 240), Supply(2, block::BREAD, 24), Supply(3, block::WOOD_PLANKS, 400), Supply(3, block::RAIL, 120), Supply(4, block::COAL_ORE, 120), Supply(4, block::WHEEL, 12)]).gives(block::GOLD_ORE, 24).earns(&[(Kasper, 1), (Mara, 1)]).by(Kasper, "They sit on their bricks and freeze, next door they sit on their coal and have no wall. Whoever drives between them does not need to ask for thanks. Go to the people there, they tell you what is missing."),
+    main(21, 3, "Two villages, one spring", "Their spring has run dry and each blames the other. Lift river water with a ram and lead it through pipes to a fountain in both villages.", &[20], &[Water(2), Water(3)]).earns(&[(Runa, 2)]).by(Runa, "Two villages, one spring, and it has run dry. They no longer greet each other. Water does not climb, they say. It does, if the river pushes it. I have drawn you a ram: it stands beside the river, pipes lead on, and a fountain belongs in the middle of the village."),
+    main(22, 3, "Whose railway is it?", "It runs, and everybody has an opinion. Decide who it belongs to.", &[21], &[Decide(OWNER)]).by(Kasper, "It runs. Now they all want to know who it belongs to. I would have an offer. Mara would have a speech. And you, what do you have?"),
+    main(23, 3, "The first assembly", "Four villages send their people. Bring bread to each of them for the way.", &[22], &[Supply(1, block::BREAD, 16), Supply(2, block::BREAD, 16), Supply(3, block::BREAD, 16), Supply(4, block::BREAD, 16)]).if_way(OWNER, 0).gives(block::RAIL, 800).earns(&[(Mara, 2)]).by(Mara, "Everybody's railway, then everybody sits at one table. Bring them bread for the way. Whoever eats together forges rails together afterwards."),
+    main(24, 3, "Kasper's timetable", "He pays, he decides. First he wants wheels and lamps for his trains.", &[22], &[Bring(Kasper, block::WHEEL, 24), Bring(Kasper, block::LAMP, 16)]).if_way(OWNER, 1).gives(block::RAIL, 1500).earns(&[(Kasper, 2)]).by(Kasper, "A wise decision. From today on she leaves when I say so. Wheels and lamps, and I pay with rails. More than you could ever forge."),
+    main(25, 3, "An office of your own", "Whoever owns a railway needs a place for it. Bring Jorin what he builds it from.", &[22], &[Bring(Jorin, block::BRICK, 300), Bring(Jorin, block::GLASS, 24), Bring(Jorin, block::WOOD_PLANKS, 200)]).if_way(OWNER, 2).earns(&[(Jorin, 3)]).by(Jorin, "Yours, then. Fine by me, I drive for you. But nobody will come and help by himself any more. Bring me bricks, glass and planks, a railway needs an office."),
+    main(26, 3, "New houses", "People come back. Build eight houses in Eikdal: closed, with a door, a bed and light.", &[23, 24, 25], &[Homes(8)]).earns(&[(Mara, 3)]).by(Mara, "A letter came with the train. Eight families want to come home. Build close to our houses. They need no palace: walls and a roof, a door, a bed and light. They move in as soon as it is ready."),
+    main(27, 3, "Runa's laboratory", "Thirteen substances belong on her shelf. Make one of each.", &[23, 24, 25], &[
+        Bring(Runa, block::SALT, 1), Bring(Runa, block::SULFUR, 1), Bring(Runa, block::LIME, 1), Bring(Runa, block::ACID, 1), Bring(Runa, block::LYE, 1), Bring(Runa, block::IRON, 1), Bring(Runa, block::GOLD, 1),
+        Bring(Runa, block::FERTILIZER, 1), Bring(Runa, block::SOAP, 1), Bring(Runa, block::CEMENT, 1), Bring(Runa, block::RED_GLASS, 1), Bring(Runa, block::GREEN_GLASS, 1), Bring(Runa, block::AMBER_GLASS, 1),
+    ]).earns(&[(Runa, 3)]).by(Runa, "I once had a shelf with thirteen jars, in the north. Everything one needs for a beginning. Help me fill one again, a single one of each is enough. Then I show you what I have learned."),
+    main(28, 3, "House calls", "Fever in four villages. Bring soap and salt with the train.", &[27], &[Supply(1, block::SOAP, 6), Supply(1, block::SALT, 6), Supply(2, block::SOAP, 6), Supply(2, block::SALT, 6), Supply(3, block::SOAP, 6), Supply(3, block::SALT, 6), Supply(4, block::SOAP, 6), Supply(4, block::SALT, 6)]).earns(&[(Runa, 2), (Mara, 1)]).by(Runa, "The fever travels by train as well, I should have known. Soap and salt for four villages, before it is in every bed."),
+    main(29, 3, "The glass is falling", "A storm is coming. Bring three villages logs, so that they can prop up their roofs.", &[26, 28], &[Supply(1, block::WOOD_LOG, 60), Supply(2, block::WOOD_LOG, 60), Supply(4, block::WOOD_LOG, 60)]).earns(&[(Mara, 1)]).by(Jorin, "Look at the barometer. In forty years I have never seen it this low. The others need logs to prop up their roofs, and you should look after your own walls: whatever stands high and thin goes first."),
+    main(30, 3, "The night of the storm", "It comes within minutes. Prop up what stands high and thin, then stay under a roof until it is over.", &[29], &[Storm]).by(Mara, "I am sending everybody inside. Tie down what you love, and then come in too. Nobody has to be brave tonight."),
+    main(31, 3, "Many hands", "The villages repair their own. Eikdal still needs planks.", &[30], &[Bring(Mara, block::WOOD_PLANKS, 300)]).if_way(OWNER, 0).earns(&[(Mara, 2)]).by(Mara, "This morning a train stood here, full of people with hammers. Nobody had called them. Planks are all we lack."),
+    main(32, 3, "Kasper sends an invoice", "He repairs everything at once. It costs gold.", &[30], &[Bring(Kasper, block::GOLD_ORE, 50), Bring(Kasper, block::WOOD_PLANKS, 200)]).if_way(OWNER, 1).earns(&[(Kasper, 1)]).by(Kasper, "By noon everything stood again. My people are quick. Here is the invoice, I have written it neatly."),
+    main(33, 3, "Alone on the roof", "Nobody comes unasked. Bring Jorin everything for the repairs.", &[30], &[Bring(Jorin, block::WOOD_PLANKS, 700), Bring(Jorin, block::BRICK, 300), Bring(Jorin, block::GLASS, 24)]).if_way(OWNER, 2).earns(&[(Jorin, 2)]).by(Jorin, "I looked down the line this morning. Nobody is coming. It is your railway, so they think it is your storm. Bring me the things, we do it together."),
     Task { number: 16, chapter: 1, side: true, name: "The great fish", hint: "Jorin's lunch is thin. Catch him five.", after: &[0], only: None, needs: &[Bring(Jorin, block::FISH, 5)], trust: &[(Jorin, 1)], gift: None, told: Some((Jorin, "Bread again. What I would give for a fish.")) },
     Task { number: 17, chapter: 2, side: true, name: "Salt and soap", hint: "Runa visits the sick. Bring her what she needs from your laboratory.", after: &[7], only: None, needs: &[Bring(Runa, block::SOAP, 12), Bring(Runa, block::SALT, 12)], trust: &[(Runa, 2)], gift: None, told: Some((Runa, "Three houses with fever. Soap helps more than any medicine, and salt when they cannot keep anything down.")) },
 ];
