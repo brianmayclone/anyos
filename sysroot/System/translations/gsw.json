@@ -4309,6 +4309,7 @@
   "Create a virtual machine": "Virtuelli Maschine erstelle",
   "Create disk": "Feschtplatte erstelle",
   "Ctrl + Alt + Del": "Strg + Alt + Entf",
+  "Ctrl + Shift + Esc": "Strg + Umschalt + Esc",
   "Direct boot from the Linux kernel": "Diräkt vom Linux-Kernel starte",
   "Direct boot · x86-64": "Diräktstart · x86-64",
   "Disk name": "Name vo dr Feschtplatte",

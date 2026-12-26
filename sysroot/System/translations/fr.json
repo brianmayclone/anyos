@@ -3551,6 +3551,7 @@
   "Create a virtual machine": "Créer une machine virtuelle",
   "Create disk": "Créer un disque",
   "Ctrl + Alt + Del": "Ctrl + Alt + Suppr",
+  "Ctrl + Shift + Esc": "Ctrl + Maj + Échap",
   "Direct boot from the Linux kernel": "Démarrage direct depuis le noyau Linux",
   "Direct boot · x86-64": "Démarrage direct · x86-64",
   "Disk name": "Nom du disque",
