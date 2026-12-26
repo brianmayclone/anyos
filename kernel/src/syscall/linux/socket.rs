@@ -2592,6 +2592,7 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         14 => return picture_memory::attach(fd, ptr) as u32,
         15 => return picture_memory::detach(ptr) as u32,
         16 => return wait_for_clients(fd, ptr, len) as u32,
+        17 => return picture_memory::is_own_program(fd, ptr != 0) as u32,
         _ => {}
     }
     let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) as u32; };

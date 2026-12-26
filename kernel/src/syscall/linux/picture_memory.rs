@@ -42,3 +42,10 @@ pub(super) fn attach(connection: u32, args: u64) -> u64 {
 pub(super) fn detach(address: u64) -> u64 {
     if sysv::detach(address) { 0 } else { linux_err(EINVAL) }
 }
+
+/// Whether the program at the other end of a connection descends from the
+/// server. Everyone on this computer can connect over TCP.
+pub(super) fn is_own_program(connection: u32, local: bool) -> bool {
+    let program = if local { socket::unix_peer(connection) } else { crate::net::tcp::loopback_peer(connection) };
+    program.and_then(scheduler::linux_child_ipc).is_some()
+}

@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
     int before = -1;
     unsigned pictures = 0;
     double start = now(), last = start;
-    printf("SCREEN %ux%u\n", w, h);
+    printf("SCREEN %ux%u on %s\n", w, h, getenv("DISPLAY"));
     while (now() - start < seconds) {
         xcb_shm_get_image_reply_t *big = xcb_shm_get_image_reply(
             c, xcb_shm_get_image(c, screen->root, 0, 0, w, h, ~0u, XCB_IMAGE_FORMAT_Z_PIXMAP, segment, 0), NULL);
@@ -56,7 +56,10 @@ int main(int argc, char **argv) {
         xcb_copy_area(c, screen->root, pixmap, gc, w / 2, h / 2, 0, 0, 64, 64);
         xcb_get_image_reply_t *copy = xcb_get_image_reply(
             c, xcb_get_image(c, XCB_IMAGE_FORMAT_Z_PIXMAP, pixmap, 0, 0, 64, 64, ~0u), NULL);
-        int state = !big || !small ? 8 : any(shared, count) | any((uint32_t *)xcb_get_image_data(small), 64 * 64) << 1;
+        // Another program than the one of this display has no shared memory with it.
+        int state = big && small ? 0 : 8;
+        if (any(shared, count)) state |= 1;
+        if (small && any((uint32_t *)xcb_get_image_data(small), 64 * 64)) state |= 2;
         if (copy && any((uint32_t *)xcb_get_image_data(copy), 64 * 64)) state |= 4;
         free(big), free(small), free(copy);
         ++pictures;

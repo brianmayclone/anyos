@@ -1214,6 +1214,11 @@ pub fn sys_boot_ready() -> u32 {
 /// architectures. Probing with a short buffer still returns the mode.
 /// The third info field describes the hardware pitch, not the output.
 pub fn sys_capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> u32 {
+    capture_screen(buf_ptr, buf_size, info_ptr).err().unwrap_or(0)
+}
+
+/// The number of bytes written to the buffer, or the status for the caller
+pub(super) fn capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> Result<u64, u32> {
     #[cfg(target_arch = "x86_64")]
     let mode = crate::drivers::gpu::with_gpu(|g| g.get_mode());
 
@@ -1221,19 +1226,19 @@ pub fn sys_capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> u32 {
     let mode = crate::drivers::framebuffer::info().filter(|fb| fb.bpp == 32)
         .map(|fb| (fb.width, fb.height, fb.pitch, 0u32));
 
-    let Some((width, height, pitch, _)) = mode else { return 1 };
+    let Some((width, height, pitch, _)) = mode else { return Err(1) };
     if info_ptr != 0 {
         let mut out = [0u8; 12];
         out[0..4].copy_from_slice(&width.to_le_bytes());
         out[4..8].copy_from_slice(&height.to_le_bytes());
         out[8..12].copy_from_slice(&pitch.to_le_bytes());
-        if !copy_to_user_bytes(info_ptr, &out, 12) { return 1; }
+        if !copy_to_user_bytes(info_ptr, &out, 12) { return Err(1); }
     }
     let row = width as u64 * 4;
-    if row == 0 || row > pitch as u64 || height == 0 { return 1; }
+    if row == 0 || row > pitch as u64 || height == 0 { return Err(1); }
     let needed = row * height as u64;
     if needed > buf_size as u64 || !super::helpers::is_user_range_writable(buf_ptr, needed) {
-        return 2;
+        return Err(2);
     }
     let copy = |base: *const u8| {
         let dst = buf_ptr as *mut u8;
@@ -1253,7 +1258,7 @@ pub fn sys_capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> u32 {
     };
 
     #[cfg(target_arch = "x86_64")]
-    {
+    let status = {
         use crate::memory::{address::{PhysAddr, VirtAddr}, virtual_mem};
         crate::drivers::gpu::with_gpu(|g| {
             // Pin the active mode across the copy. A modeset could have
@@ -1283,15 +1288,16 @@ pub fn sys_capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> u32 {
             for i in 0..mapped { virtual_mem::unmap_page(address(i)); }
             result
         }).unwrap_or(1)
-    }
+    };
     #[cfg(target_arch = "aarch64")]
-    {
+    let status = {
         match crate::drivers::framebuffer::info() {
             Some(fb) if fb.addr != 0 && fb.bpp == 32 &&
                 (fb.width, fb.height, fb.pitch) == (width, height, pitch) => copy(fb.addr as *const u8),
             _ => 1,
         }
-    }
+    };
+    if status == 0 { Ok(needed) } else { Err(status) }
 }
 
 // =========================================================================

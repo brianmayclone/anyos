@@ -422,8 +422,10 @@ Programs that record the screen read the root window. The first picture makes
 anyOS ask the user, and until then all of them are black. The question shows
 the name of the program, and an indicator stays visible while it records. After a
 refusal, a program is only asked about again once it has stopped reading for
-two seconds. A program that takes a single picture without waiting gets a
-black one. Copying from the root window to another drawable is not possible.
+ten seconds. Only the program that was started and its descendants get the
+picture, others that connect to the display see black. A program that takes a
+single picture without waiting gets a black one. Copying from the root window
+to another drawable is not possible.
 Each program has an X11 display of its own, so it cannot find the windows of
 other programs. [`linux_screen_record.c`](../../tests/compat/linux_screen_record.c)
 checks this in a test machine.

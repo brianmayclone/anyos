@@ -118,6 +118,12 @@ pub fn wait(handles: &[u32], ms: u32) {
     }
 }
 
+/// Whether the client belongs to the program that this server was started for.
+/// Everyone on this computer can connect over TCP.
+pub fn is_own_program(handle: u32) -> bool {
+    net::lxe_is_own_program(handle & !LOCAL, is_local(handle))
+}
+
 /// Shared memory of the client, with the client's own rights.
 pub fn segment(handle: u32, id: u32, read_only: bool) -> Option<Box<dyn Segment>> {
     let segment = LxeSegment::attach(handle & !LOCAL, is_local(handle), id, read_only).ok()?;

@@ -1378,6 +1378,13 @@ pub fn tcp_wait_readable(connections: &[u32], ms: u32) -> bool {
     syscall4(SYS_LXE_UNIX, 16, connections.len() as u64, connections.as_ptr() as u64, ms as u64) as i32 == 0
 }
 
+/// Whether a Linux program that descends from the caller is at the other end of
+/// a connection. `local` says that it is an `LxeStream`, not a TCP one.
+#[cfg(target_arch = "x86_64")]
+pub fn lxe_is_own_program(connection: u32, local: bool) -> bool {
+    syscall4(SYS_LXE_UNIX, 17, connection as u64, local as u64, 0) == 1
+}
+
 /// A shared memory segment (shmget) of the Linux program at the other end of
 /// a connection. The program can change it at any time, so bytes are only
 /// copied and never borrowed.

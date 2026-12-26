@@ -4,7 +4,10 @@
 //! the program never wait. It carries the name of the program, which the
 //! question shows. The picture stays apart from all drawables, so only
 //! GetImage on the root reaches it, and it is black without a consent.
-use super::protocol::{coord, error, id, put16, put32, word};
+use super::{
+    protocol::{coord, error, id, put16, put32, word},
+    transport,
+};
 use alloc::vec::Vec;
 use anyos_std::{
     process::{self, Thread},
@@ -19,6 +22,8 @@ use core::{
 
 /// A program that has not read for so long has ended its recording.
 const IDLE_MS: u32 = 2_000;
+/// Nobody is asked again before a refused program has paused for so long.
+const REFUSED_MS: u32 = 10_000;
 const OFF: u8 = 0;
 const RUNNING: u8 = 1;
 const REFUSED: u8 = 2;
@@ -50,8 +55,8 @@ static SHOWN: Slot<Frame> = Slot(UnsafeCell::new(Frame::NONE));
 /// after its end, because that waits for the thread and frees its stack.
 static THREAD: Slot<Option<Thread>> = Slot(UnsafeCell::new(None));
 
-fn idle() -> bool {
-    sys::uptime_ms().wrapping_sub(LAST_USE.load(Relaxed)) > IDLE_MS
+fn unused_for(ms: u32) -> bool {
+    sys::uptime_ms().wrapping_sub(LAST_USE.load(Relaxed)) > ms
 }
 
 fn recorder() {
@@ -61,7 +66,7 @@ fn recorder() {
     }
     let mut allowed = false;
     let end = loop {
-        if allowed && idle() {
+        if allowed && unused_for(IDLE_MS) {
             screen_record::stop();
             break OFF;
         }
@@ -89,7 +94,7 @@ fn recorder() {
 
 /// Called for each picture that a program wants.
 fn refresh(shown: &mut Frame, program: &str) {
-    let paused = idle();
+    let paused = unused_for(REFUSED_MS);
     let state = STATE.load(Acquire);
     LAST_USE.store(sys::uptime_ms(), Relaxed);
     if state == RUNNING {
@@ -120,7 +125,9 @@ fn refresh(shown: &mut Frame, program: &str) {
 }
 
 /// The whole answer to a core GetImage on the root window
-pub(super) fn image(seq: u16, b: &[u8], screen: (u32, u32), program: &str, out: &mut Vec<u8>) {
+/// for the client `fd`. Others than the program get a black picture and cause
+/// no question, because the consent is not for them.
+pub(super) fn image(fd: u32, seq: u16, b: &[u8], screen: (u32, u32), program: &str, out: &mut Vec<u8>) {
     out.clear();
     if b.len() != 20 {
         return out.extend_from_slice(&error(seq, 16, 73, 0));
@@ -135,7 +142,10 @@ pub(super) fn image(seq: u16, b: &[u8], screen: (u32, u32), program: &str, out: 
     }
     // SAFETY: only the thread of the server calls this.
     let frame = unsafe { &mut *SHOWN.0.get() };
-    refresh(frame, program);
+    let own = transport::is_own_program(fd);
+    if own {
+        refresh(frame, program);
+    }
     out.resize(32 + 4 * w * h, 0);
     out[..32].fill(0);
     out[0] = 1;
@@ -144,7 +154,7 @@ pub(super) fn image(seq: u16, b: &[u8], screen: (u32, u32), program: &str, out: 
     put32(out, 4, (w * h) as u32);
     put32(out, 8, super::VISUAL);
     let mask = id(b, 16) & 0xffffff;
-    let fits = (frame.width, frame.height) == screen;
+    let fits = own && (frame.width, frame.height) == screen;
     for (row, line) in out[32..].chunks_exact_mut(4 * w).enumerate() {
         if !fits {
             line.fill(0);
