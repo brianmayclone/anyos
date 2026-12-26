@@ -74,7 +74,7 @@ fn environment() -> Vec<String> {
         // Without Metal, Qt has to draw with the processor.
         list.push("QT_QUICK_BACKEND=software".into());
     }
-    for name in ["MXE_ARCH", "MXE_DEBUG", "MXE_METAL", "MXE_ROOT", "MXE_TOLERANT", "NO_COLOR"] {
+    for name in ["MXE_ARCH", "MXE_DEBUG", "MXE_METAL", "MXE_PROFILE", "MXE_ROOT", "MXE_TOLERANT", "NO_COLOR"] {
         if let Some(value) = variable(name) {
             list.push(format!("{}={}", name, value));
         }

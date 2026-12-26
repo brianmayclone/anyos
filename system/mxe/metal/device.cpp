@@ -1,6 +1,7 @@
 #include "device.h"
 #include <new>
 #include <string.h>
+#include <sys/resource.h>
 #include <vector>
 
 namespace metal {
@@ -24,7 +25,12 @@ static Device *start() {
   const char *shared = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, *rows = VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME, *used[4]; bool sharing = false; c.ppEnabledExtensionNames = used; 
   for (const VkExtensionProperties &x : list) { if (!strcmp(x.extensionName, shared)) { sharing = true; used[c.enabledExtensionCount++] = shared; } if (!strcmp(x.extensionName, rows)) { d->explicit_rows = true; used[c.enabledExtensionCount++] = rows; } }
   if (has(reading)) used[c.enabledExtensionCount++] = reading; if (has(ordering)) used[c.enabledExtensionCount++] = ordering; d->fetch = read.dynamicRenderingLocalRead; d->ordered = d->fetch && order.rasterizationOrderColorAttachmentAccess;
-  if (CreateDevice(d->physical, &c, nullptr, &d->device)) { delete d; return nullptr; } GetDeviceQueue(d->device, f, 0, &d->queue);
+  // Without a graphics card, threads of the driver do the work. They get what
+  // the program leaves, or its sound has gaps. They take over the priority of
+  // this thread, which is lowered only if it may go up again.
+  bool behind = !setpriority(PRIO_PROCESS, 0, -20) && !setpriority(PRIO_PROCESS, 0, 0);
+  VkResult made = CreateDevice(d->physical, &c, nullptr, &d->device); if (behind) setpriority(PRIO_PROCESS, 0, -20);
+  if (made) { delete d; return nullptr; } GetDeviceQueue(d->device, f, 0, &d->queue);
 #define F(n) if (!(d->n = reinterpret_cast<PFN_vk##n>(get("vk" #n)))) { delete d; return nullptr; }
   MXE_VULKAN(F)
 #undef F

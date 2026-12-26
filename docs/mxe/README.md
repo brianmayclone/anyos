@@ -214,7 +214,8 @@ reports loaded images and missing functions, and with it `SIGPWR` makes every
 thread tell what it is doing. A program that ends by a fault always reports the
 place, the registers and the calls on the error output. `MXE_PROFILE=FILE` writes to
 `FILE.PID` where the program spends its processor time (the runtime, translated
-code, code of the program) and how much sound came late; `MXE_SOUND=FILE`
+code, code of the program) and how much sound came late, and to `FILE.PID.steps` what the
+busiest threads did in every two seconds; `MXE_SOUND=FILE`
 receives the sound at its real speed. `rustc --test -O
 system/mxe/runtime/src/sys/pixels.rs` builds the test of the loops over pixels.
 
