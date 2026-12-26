@@ -173,6 +173,9 @@ final class Partner {
         return p;
     }
     private static boolean ask(int code, Intent i, IBinder client, long flags, String more) {
+        return ask(code, i, client, flags, more, null);
+    }
+    private static boolean ask(int code, Intent i, IBinder client, long flags, String more, IBinder reply) {
         IBinder to = gate();
         if (to == null) return false;
         Parcel p = parcel(), r = Parcel.obtain();
@@ -183,6 +186,7 @@ final class Partner {
             p.writeStrongBinder(client);
             p.writeLong(flags);
             p.writeString(more);
+            p.writeStrongBinder(reply);
             to.transact(code, p, r, 0);
             r.readException();
             return r.readInt() != 0;
@@ -215,6 +219,67 @@ final class Partner {
         if (found.isEmpty()) return null;
         Intent to = target(i, found);
         return ask(Gate.START, to, null, 0, null) ? to.getComponent() : null;
+    }
+    /** Where a result of the services arrives, once. */
+    static final class Reply extends Binder implements IBinder.DeathRecipient {
+        private Activities.Record source;
+        private final String who;
+        private final int request;
+        Reply(Activities.Record source, String who, int request) { this.source = source; this.who = who; this.request = request; }
+
+        static Reply to(Activities.Record source, String who, int request) {
+            IBinder from = source == null || request < 0 ? null : gate();
+            if (from == null) return null;
+            Reply r = new Reply(source, who, request);
+            try { from.linkToDeath(r, 0); } catch (RemoteException e) { /* asking them fails as well */ }
+            return r;
+        }
+        private void end(int code, Intent data) {
+            Activities.Record to;
+            synchronized (this) { to = source; source = null; }
+            if (to != null) Activities.deliver(to, who, request, code, data);
+        }
+        @Override public void binderDied() { end(android.app.Activity.RESULT_CANCELED, null); }
+        @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
+            if (code != Gate.ACTIVITY) return super.onTransact(code, p, reply, flags);
+            p.enforceInterface(Gate.TOKEN);
+            int result = p.readInt();
+            Intent i = p.readTypedObject(Intent.CREATOR);
+            if (i != null) i.prepareToEnterProcess(true, android.content.AttributionSource.myAttributionSource());
+            end(result, i);
+            return true;
+        }
+        static void send(IBinder to, int code, Intent data) {
+            Parcel p = parcel();
+            try {
+                data = data == null ? null : new Intent(data);
+                if (data != null) data.prepareToLeaveProcess(true);
+                p.writeInt(code);
+                p.writeTypedObject(data, 0);
+                to.transact(Gate.ACTIVITY, p, null, IBinder.FLAG_ONEWAY);
+            } catch (RemoteException | RuntimeException e) {
+                Log.w("AXE", "result", e);
+            } finally {
+                p.recycle();
+            }
+        }
+    }
+    private static String name(Activities.Record source) { return source == null ? null : source.info.name; }
+
+    /** Show an activity of the services. False if it is none of theirs. */
+    static boolean activity(Intent i, String type, Activities.Record source, String who, int request) {
+        List<ResolveInfo> found = activities(i, type);
+        if (found.isEmpty()) return false;
+        Reply r = Reply.to(source, who, request);
+        if (!ask(Gate.ACTIVITY, target(i, found), null, 0, name(source), r) || !Host.partnerWindow()) {
+            if (r != null) r.binderDied();  // The services may still answer, but only once.
+        }
+        return true;
+    }
+    /** The same for one that they have prepared. */
+    static boolean start(android.content.IIntentSender s, Intent fill, Activities.Record source, String who, int request) {
+        return s != null && ask(Gate.SENDER, fill, s.asBinder(), 0, name(source), Reply.to(source, who, request))
+                && Host.partnerWindow();
     }
     /** True if the broadcast was meant for the services. */
     static boolean broadcast(Intent i) {

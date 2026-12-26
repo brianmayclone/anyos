@@ -167,6 +167,12 @@ fn main() {
                 process::exit(1)
             }
         }
+        ["services"] => {
+            if let Err(message) = services::show() {
+                println!("AXE_FAILED {}", message);
+                process::exit(1)
+            }
+        }
         ["play"] => play::start(libaxe::Sample::Orbit),
         ["sample"] => play::start(libaxe::Sample::Colors),
         [action @ ("prepare" | "prepare-install")] => {

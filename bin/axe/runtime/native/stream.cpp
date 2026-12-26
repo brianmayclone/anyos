@@ -32,6 +32,8 @@ namespace {
 bool whole;     // Send everything, the desktop has the picture of another process.
 int front;      // The process whose activity is on top, 0 for this one.
 int out_fd = -1, in_fd = -1;
+bool passing;    // The window may go while the process stays.
+bool attached = true;
 
 bool transfer(int fd, void *p, size_t n, bool in) {
   auto *c = (char *)p;
@@ -91,7 +93,7 @@ bool hold_output() {
   return false;
 }
 // Asked with out_mutex held: no picture of this process may follow one of another.
-bool in_front() { std::lock_guard<std::mutex> g(mutex); return !front; }
+bool in_front() { std::lock_guard<std::mutex> g(mutex); return !front && attached; }
 // Both sides see the same pixels. The app only writes after AXE_FRAME_DONE.
 uint32_t *share(int w, int h) {
   size_t bytes = (size_t)w * h * 4;
@@ -110,6 +112,8 @@ uint32_t *share(int w, int h) {
 int width = 420, height = 800;
 
 void again() { std::lock_guard<std::mutex> g(mutex); whole = dirty = true; }
+// The window is gone, the reader of its events notices too.
+void lost() { std::lock_guard<std::mutex> g(mutex); attached = false; whole = dirty = true; }
 void present() {
   std::vector<uint32_t> frame, last;
   uint32_t *shared = nullptr;
@@ -120,7 +124,7 @@ void present() {
     bool all;
     {
       std::unique_lock<std::mutex> g(mutex);
-      changed.wait(g, [] { return dirty && acknowledged && !front; });
+      changed.wait(g, [] { return dirty && acknowledged && !front && attached; });
       w = width;
       h = height;
       timespec now;
@@ -167,7 +171,10 @@ void present() {
       if (!shared) {
         if (!in_front()) { lw = lh = 0; again(); continue; }
         LOG("AXE_BUFFER_FAILED %d", errno);
-        return;
+        if (!passing) return;
+        lost();
+        lw = lh = 0;
+        continue;
       }
     }
     for (int y = top; y < bottom; y++) {
@@ -179,7 +186,11 @@ void present() {
     { std::lock_guard<std::mutex> g(mutex); acknowledged = false; }
     std::lock_guard<std::mutex> g(out_mutex);
     if (!in_front()) { again(); continue; }  // Another process took over.
-    if (!transfer(out_fd, &message, sizeof message, false)) return;
+    if (!transfer(out_fd, &message, sizeof message, false)) {
+      if (!passing) return;
+      lost();
+      continue;
+    }
     last.swap(frame);
   }
 }
@@ -256,6 +267,23 @@ jboolean host_connect(JNIEnv *, jclass) {
   }
   std::thread(present).detach();
   return true;
+}
+void host_attach(JNIEnv *, jclass, jint fd) {
+  std::lock_guard<std::mutex> out(out_mutex);
+  std::lock_guard<std::mutex> g(mutex);
+  in_fd = out_fd = fd;
+  if (!std::exchange(passing, true)) std::thread(present).detach();
+  attached = acknowledged = whole = true;
+  tell_front({AXE_SHOW, 0, 0, 0, 0, {}});
+  invalidate();
+}
+// Called by the reader of the events, so nobody reads any more.
+void host_detach(JNIEnv *, jclass) {
+  std::lock_guard<std::mutex> out(out_mutex);
+  std::lock_guard<std::mutex> g(mutex);
+  attached = false;
+  if (out_fd >= 0) close(out_fd);
+  in_fd = out_fd = -1;
 }
 void host_size(JNIEnv *, jclass, jint w, jint h) {
   std::lock_guard<std::mutex> g(mutex);

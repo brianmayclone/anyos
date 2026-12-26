@@ -19,7 +19,7 @@ import java.util.Map;
  */
 final class Gate extends Binder {
     static final String TOKEN = "org.anyos.axe.Gate";
-    static final int HELLO = 1, BIND = 2, UNBIND = 3, START = 4, BROADCAST = 5, PROVIDER = 6;
+    static final int HELLO = 1, BIND = 2, UNBIND = 3, START = 4, BROADCAST = 5, PROVIDER = 6, ACTIVITY = 7, SENDER = 8;
     private static final int USERS = 10200;
 
     static final class Client {
@@ -47,6 +47,9 @@ final class Gate extends Binder {
         Activities.main.postDelayed(idle, IDLE_MS);
     }
 
+    /** This is the first process of the services. */
+    static boolean here() { return Partner.inside() && Processes.first(); }
+
     static void open() {
         rest();
         Host.offerPeers(new Gate());
@@ -54,6 +57,7 @@ final class Gate extends Binder {
             for (Object[] news; (news = Host.accept()) != null; ) {
                 String name = (String) news[0];
                 int[] files = (int[]) news[1];  // the connection, then the package
+                if (name.startsWith("!")) { Screen.offered(name.substring(1), files[0], files[1]); continue; }
                 try {
                     int uid;
                     synchronized (clients) { uid = USERS + next++ % 9000; }
@@ -144,6 +148,7 @@ final class Gate extends Binder {
             left = new ArrayList<>(c.connections);
         }
         for (IServiceConnection s : left) Components.unbind(s);
+        Activities.dismiss(c);
         rest();
         Log.i("AXE", "AXE_GUEST_LEFT " + c.info.packageName);
     }
@@ -155,7 +160,7 @@ final class Gate extends Binder {
     }
 
     @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
-        if (code < HELLO || code > PROVIDER) return super.onTransact(code, p, reply, flags);
+        if (code < HELLO || code > SENDER) return super.onTransact(code, p, reply, flags);
         p.enforceInterface(TOKEN);
         Client c = client(getCallingUid());
         if (c == null) throw new SecurityException("unknown");
@@ -181,8 +186,22 @@ final class Gate extends Binder {
         if (i != null) i.prepareToEnterProcess(true, android.content.AttributionSource.myAttributionSource());
         IBinder client = p.readStrongBinder();
         long how = p.readLong();
+        String more = p.readString();
+        IBinder answer = p.readStrongBinder();
         int done = 0;
-        if (code == UNBIND) {
+        if (code == ACTIVITY) {
+            List<ResolveInfo> found = Packages.activities(i, i.getType());
+            if (!found.isEmpty()) {
+                ActivityInfo info = found.get(0).activityInfo;
+                allow(info, info.permission, c);
+                done = Activities.serve(info, i, c, more, answer) ? 1 : 0;
+            }
+        } else if (code == SENDER) {
+            // One the services made themselves, so it may lead to what is not open to others.
+            Intent to = client instanceof Activities.Pending ? ((Activities.Pending) client).activity(i) : null;
+            List<ResolveInfo> found = to == null ? new ArrayList<>() : Packages.activities(to, to.getType());
+            if (!found.isEmpty()) done = Activities.serve(found.get(0).activityInfo, to, c, more, answer) ? 1 : 0;
+        } else if (code == UNBIND) {
             IServiceConnection s = IServiceConnection.Stub.asInterface(client);
             synchronized (clients) { c.connections.removeIf(o -> o.asBinder() == client); }
             done = Components.unbind(s) ? 1 : 0;

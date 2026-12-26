@@ -19,7 +19,8 @@ final class Input {
     private static long down;
     static IRemoteInputConnection connection;
 
-    static void start() {
+    /** Handle events of the desktop until the window is gone. */
+    static void start(Runnable gone) {
         Thread t = new Thread(() -> {
             long[] e;
             while ((e = Host.next()) != null) {
@@ -33,7 +34,7 @@ final class Input {
                 Activities.main.post(() -> handle(event));
             }
             while (Activities.main == null) SystemClock.sleep(5);
-            Activities.close();
+            gone.run();
         }, "axe-input");
         t.setDaemon(true);
         t.start();
@@ -55,15 +56,17 @@ final class Input {
             case CLOSE: Activities.close(); break;
             case NEARBY: Wireless.news((int) e[2], e); break;
             case NETWORK: Network_.changed((int) e[1]); break;
-            case RESIZE:
-                if (Main.width == e[1] && Main.height == e[2]) break;
-                Main.width = (int) e[1];
-                Main.height = (int) e[2];
-                Display.changed();
-                Activities.resized();
-                Windows.resized();
-                break;
+            case RESIZE: resize((int) e[1], (int) e[2], Main.density); break;
         }
+    }
+    static void resize(int width, int height, int density) {
+        if (Main.width == width && Main.height == height && Main.density == density) return;
+        Main.width = width;
+        Main.height = height;
+        Main.density = density;
+        Display.changed();
+        Activities.resized();
+        Windows.resized();
     }
 
     /** The text behind an event. */

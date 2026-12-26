@@ -6,6 +6,9 @@
 namespace axe {
 void host_root(JNIEnv *, jclass, jlong l);
 jboolean host_connect(JNIEnv *, jclass);
+// For the services that all apps share: a window that comes and goes.
+void host_attach(JNIEnv *, jclass, jint fd);
+void host_detach(JNIEnv *, jclass);
 void host_size(JNIEnv *, jclass, jint w, jint h);
 jlongArray host_next(JNIEnv *e, jclass);
 void host_send(JNIEnv *e, jclass, jint type, jbyteArray data);

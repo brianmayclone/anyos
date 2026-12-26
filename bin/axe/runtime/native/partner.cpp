@@ -38,17 +38,27 @@ ssize_t receive(int from, char *text, size_t size, int *files, int count) {
     const int more = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
     for (int i = 0; i < more && had < 4; i++) memcpy(&all[had++], CMSG_DATA(c) + i * sizeof(int), sizeof(int));
   }
-  if (n > 0 && had == count) { memcpy(files, all, sizeof(int) * count); return n; }
+  if (n > 0 && had == count) { if (count) memcpy(files, all, sizeof(int) * count); return n; }
   for (int i = 0; i < had; i++) close(all[i]);
   return -1;
 }
 
+int helper() {
+  static const int fd = number("AXE_PARTNER_FD");
+  return fd;
+}
+
 jint partner_ask(JNIEnv *, jclass) {
-  static const int helper = number("AXE_PARTNER_FD");
   char answer;
   int socket;
-  if (helper < 0 || send(helper, "?", 1, MSG_NOSIGNAL) != 1) return -1;
-  return receive(helper, &answer, 1, &socket, 1) == 1 ? socket : -1;
+  if (helper() < 0 || send(helper(), "?", 1, MSG_NOSIGNAL) != 1) return -1;
+  return receive(helper(), &answer, 1, &socket, 1) == 1 ? socket : -1;
+}
+
+// Ask the desktop for a window of the services.
+jboolean partner_window(JNIEnv *, jclass) {
+  char answer;
+  return helper() >= 0 && send(helper(), "W", 1, MSG_NOSIGNAL) == 1 && receive(helper(), &answer, 1, nullptr, 0) == 1 && answer == '+';
 }
 
 // The next app: its name, and the connection and the package as files.
@@ -78,6 +88,7 @@ void partner_close(JNIEnv *, jclass, jint fd) { close(fd); }
 void axe_partner_register(JNIEnv *e, jclass host) {
   const JNINativeMethod methods[] = {
       {"partner", "()I", (void *)partner_ask},
+      {"partnerWindow", "()Z", (void *)partner_window},
       {"accept", "()[Ljava/lang/Object;", (void *)partner_accept},
       {"close", "(I)V", (void *)partner_close},
   };

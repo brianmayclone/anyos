@@ -524,6 +524,14 @@ and run new code at places in memory that change hands. It ends with `all ok`.
 of ETC2, EAC and ASTC and compares every texel with Mesa's own decoders. It needs the patched
 source of Mesa and its build folder, runs on the processor and ends with `PASS`.
 
+## Windows of the shared services
+
+`partner` is a small app that opens windows of microG and shows what comes back.
+It needs no account. Build it like the other test apps and sign it: the services
+refuse a package without a signature. Expected: **Settings** opens in a window of
+its own, and closing that window gives `result 2 0`. **Again and again** ends
+with a fourth `result 4 0` and no window left. **Not for apps** is refused.
+
 ## Isolated processes
 
 `isolate.cpp` builds the view of an app, starts an isolated process in it and tries to

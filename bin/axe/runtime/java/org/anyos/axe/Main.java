@@ -56,9 +56,9 @@ public final class Main {
                 height = Integer.parseInt(edges[1]);
             }
             Host.size(width, height);
-            boolean shown = Host.connect();
+            boolean shown = !Gate.here() && Host.connect();
             if (turned) Activities.shape(first);
-            if (shown) Input.start();
+            if (shown) Input.start(Activities::close);
             if (System.getenv("AXE_WATCH") != null) watch(Thread.currentThread());
             Log.i("AXE", "AXE_BIND " + Processes.name() + " " + (System.nanoTime() - start) / 1000000 + " ms");
             ActivityThread.main(new String[] {"seq=1"});

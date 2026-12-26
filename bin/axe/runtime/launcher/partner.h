@@ -9,3 +9,5 @@ int partner_exists(const char* tree);
 int partner_listen(const char* user);
 // Serve the requests of an app until it ends. `argv` is the app's own start.
 void partner_serve(int app, const char* user, const char* apk, char** argv);
+// Give the services this window. Returns when they no longer need it.
+int partner_show(int window, const char* user, char** argv);

@@ -198,11 +198,13 @@ int main(int argc, char** argv) {
   // LXE lets nobody pass who may not also list the folder.
   private_directory(user, uid ? 0700 : 0755, uid, uid);
   private_directory(data, 0700, uid, uid ? uid : APP);
-  int services = 0, asks = partner_exists(tree), partner = -1, helper = -1;
+  int services = 0, show = 0, asks = partner_exists(tree), partner = -1, helper = -1;
   for (int i = 8; i < argc; i++) {
     if (!strcmp(argv[i], "+SERVICES=1")) services = 1;
+    if (!strcmp(argv[i], "+SHOW=1")) show = 1;
     if (!strcmp(argv[i], "AXE_DESCRIBE=1")) asks = 0;  // None of its code runs.
   }
+  if (show) return partner_show(window(argv[4]), user, argv);
   if (services) partner = partner_listen(user);
   else if (asks) {
     int ends[2];

@@ -168,6 +168,8 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"bind", "()V", (void *)host_bind},
       {"stub", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V", (void *)stub},
       {"connect", "()Z", (void *)host_connect},
+      {"attach", "(I)V", (void *)host_attach},
+      {"detach", "()V", (void *)host_detach},
       {"next", "()[J", (void *)host_next},
       {"send", "(I[B)V", (void *)host_send},
       {"size", "(II)V", (void *)host_size},

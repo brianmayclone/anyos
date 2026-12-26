@@ -30,6 +30,10 @@ final class Activities {
         boolean finishing;
         Bundle saved;
         ActivityOptions options;
+        /** In the services that all apps share: who asked for it, and where the result goes. */
+        Gate.Client caller;
+        String callerClass;
+        IBinder reply;
         int orientation, launches;
         long launched;
         /** The process it runs in, null for the first one. */
@@ -104,7 +108,7 @@ final class Activities {
 
     private static void launch(Record r) {
         // An activity of another process that ends the app is there to restart it.
-        Host.restart(r.process != null, Main.width, Main.height, r.process != null ? Restart.pack(r.intent) : null);
+        if (!Partner.inside()) Host.restart(r.process != null, Main.width, Main.height, r.process != null ? Restart.pack(r.intent) : null);
         long now = SystemClock.uptimeMillis();
         r.launches = now - r.launched < 60000 ? r.launches + 1 : 1;
         r.launched = now;
@@ -118,7 +122,7 @@ final class Activities {
     }
 
     /** Bring the top record to the foreground and stop the ones it covers. */
-    private static synchronized void settle() {
+    static synchronized void settle() {
         Record top = top();
         for (Record r : new ArrayList<>(stack)) {
             if (r == top) continue;
@@ -133,10 +137,12 @@ final class Activities {
                 run(r, PauseActivityItem.obtain(false, true, 0, false, false));
             }
         }
+        if (top == null && Gate.here()) { Screen.hide(); return; }
         if (top == null) {
             main.postDelayed(() -> { if (top() == null) quit(0); }, 300);
             return;
         }
+        if (Gate.here() && !Screen.shown()) { Screen.expect(); return; }
         shape(top.orientation, top);
         // It continues when the process is there.
         if (top.process != null && Processes.thread(top.process) == null) return;
@@ -174,10 +180,51 @@ final class Activities {
     private static void giveUp(Record r) {
         r.finishing = true;
         r.state = State.DESTROYED;
+        result(r, Activity.RESULT_CANCELED, null);
+    }
+    /** Pass on what an activity ends with. */
+    private static void result(Record r, int code, Intent data) {
+        if (r.reply != null) {
+            Partner.Reply.send(r.reply, code, data);
+            r.reply = null;
+            return;
+        }
         Record to = find(r.resultTo);
         if (to == null || r.request < 0) return;
         if (to.results == null) to.results = new ArrayList<>();
-        to.results.add(new ResultInfo(r.resultWho, r.request, Activity.RESULT_CANCELED, null));
+        to.results.add(new ResultInfo(r.resultWho, r.request, code, data));
+    }
+
+    /** In the services: an app asks for an activity. One app at a time has the window. */
+    static boolean serve(ActivityInfo info, Intent intent, Gate.Client c, String from, IBinder reply) {
+        intent = new Intent(intent);
+        intent.setSelector(null);
+        intent.setComponent(info.getComponentName());
+        intent.setFlags(0);  // They would be about the window of somebody else.
+        synchronized (Activities.class) {
+            for (Record o : stack) if (!o.finishing && o.caller != null && o.caller.uid != c.uid) return false;
+            Record r = new Record(info, intent);
+            r.caller = c;
+            r.callerClass = from;
+            r.reply = reply;
+            stack.add(r);
+        }
+        Log.i("AXE", "AXE_ACTIVITY " + name(info) + " for " + c.info.packageName);
+        main.post(Activities::settle);
+        return true;
+    }
+    /** In the services: end what is shown for this app, or everything. */
+    static void dismiss(Gate.Client c) {
+        synchronized (Activities.class) {
+            boolean other = false;
+            for (Record r : stack) {
+                if (r.caller != null) other = c != null && r.caller.uid != c.uid;
+                if (other || r.finishing) continue;
+                r.finishing = true;
+                result(r, Activity.RESULT_CANCELED, null);
+            }
+        }
+        main.post(Activities::settle);
     }
 
     /** A process ended. Its activities start again, as on a device, unless they keep failing. */
@@ -222,6 +269,8 @@ final class Activities {
                 out.putBoolean("visible", !r.finishing);
                 out.putBoolean("last", c.last());
                 out.putParcelable("caller", c.getCallingActivity(token));
+                out.putString("from", c.getLaunchedFromPackage(token));
+                out.putInt("uid", c.getLaunchedFromUid(token));
                 break;
         }
         return out;
@@ -285,6 +334,7 @@ final class Activities {
 
     /** Give the app a chance to save before the window closes. */
     static void close() {
+        if (Gate.here()) { main.post(() -> dismiss(null)); return; }
         main.post(() -> {
             synchronized (Activities.class) {
                 for (Record r : stack) {
@@ -340,6 +390,7 @@ final class Activities {
             deny(source, who, request, intent);
             return ActivityManager.START_SUCCESS;
         }
+        if (found.isEmpty() && Partner.activity(intent, type, source, who, request)) return ActivityManager.START_SUCCESS;
         if (found.isEmpty()) return External.start(source, who, request, intent, type);
         ActivityInfo info = found.get(0).activityInfo;
         intent.setComponent(info.getComponentName());
@@ -380,7 +431,8 @@ final class Activities {
             if (request >= 0) { r.resultTo = resultTo; r.resultWho = who; r.request = request; }
             if (source != null && (flags & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0) {
                 r.resultTo = source.resultTo; r.resultWho = source.resultWho; r.request = source.request;
-                source.resultTo = null;
+                r.reply = source.reply; r.caller = source.caller; r.callerClass = source.callerClass;
+                source.resultTo = source.reply = null;
             }
             // Transitions run in the window manager. Keep the bundle readable
             // without promising an animation.
@@ -388,7 +440,7 @@ final class Activities {
             stack.add(r);
         }
         Log.i("AXE", "AXE_ACTIVITY " + name(info));
-        Host.restart(true, Main.width, Main.height, Restart.pack(intent));
+        if (!Partner.inside()) Host.restart(true, Main.width, Main.height, Restart.pack(intent));
         main.post(Activities::settle);
         return ActivityManager.START_SUCCESS;
     }
@@ -429,11 +481,7 @@ final class Activities {
             synchronized (Activities.class) {
                 if (r == null || r.finishing) return true;
                 r.finishing = true;
-                Record to = find(r.resultTo);
-                if (to != null && r.request >= 0) {
-                    if (to.results == null) to.results = new ArrayList<>();
-                    to.results.add(new ResultInfo(r.resultWho, r.request, code, data));
-                }
+                result(r, code, data);
                 if (task != 0) for (Record o : stack) o.finishing = true;
             }
             main.post(Activities::settle);
@@ -456,11 +504,21 @@ final class Activities {
         int getDisplayId(IBinder t) { return 0; }
         ComponentName getCallingActivity(IBinder t) {
             Record r = find(t), to = r == null ? null : find(r.resultTo);
+            if (r != null && r.reply != null) return new ComponentName(r.caller.info.packageName, String.valueOf(r.callerClass));
             return to == null ? null : to.info.getComponentName();
         }
-        String getCallingPackage(IBinder t) { return getCallingActivity(t) == null ? null : Packages.app.packageName; }
-        int getLaunchedFromUid(IBinder t) { return Packages.app.uid; }
-        String getLaunchedFromPackage(IBinder t) { return Packages.app.packageName; }
+        String getCallingPackage(IBinder t) {
+            ComponentName n = getCallingActivity(t);
+            return n == null ? null : n.getPackageName();
+        }
+        private Gate.Client caller(IBinder t) {
+            Record r = find(t);
+            return r == null ? null : r.caller;
+        }
+        int getLaunchedFromUid(IBinder t) { return caller(t) == null ? Packages.app.uid : caller(t).uid; }
+        String getLaunchedFromPackage(IBinder t) {
+            return caller(t) == null ? Packages.app.packageName : caller(t).info.packageName;
+        }
         void setRequestedOrientation(IBinder t, int o) {
             Record r = find(t);
             if (r == null || r.orientation == o) return;
@@ -474,7 +532,7 @@ final class Activities {
         boolean convertToTranslucent(IBinder t, Bundle b) { return true; }
         void onBackPressed(IBinder t, IRequestFinishCallback c) throws RemoteException {
             // The last activity of a desktop window stays open.
-            if (!last()) c.requestFinish();
+            if (!last() || Partner.inside()) c.requestFinish();
         }
         boolean last() {
             int live = 0;
@@ -512,9 +570,12 @@ final class Activities {
         int getTaskForActivity(IBinder t, boolean root) { return TASK; }
         int getDisplayId(IBinder t) { return 0; }
         ComponentName getCallingActivity(IBinder t) { return state(t).getParcelable("caller", ComponentName.class); }
-        String getCallingPackage(IBinder t) { return getCallingActivity(t) == null ? null : Packages.app.packageName; }
-        int getLaunchedFromUid(IBinder t) { return Packages.app.uid; }
-        String getLaunchedFromPackage(IBinder t) { return Packages.app.packageName; }
+        String getCallingPackage(IBinder t) {
+            ComponentName n = getCallingActivity(t);
+            return n == null ? null : n.getPackageName();
+        }
+        int getLaunchedFromUid(IBinder t) { return state(t).getInt("uid", Packages.app.uid); }
+        String getLaunchedFromPackage(IBinder t) { return state(t).getString("from", Packages.app.packageName); }
         void setRequestedOrientation(IBinder t, int o) {
             Bundle b = new Bundle();
             b.putInt("value", o);
@@ -526,7 +587,7 @@ final class Activities {
         }
         boolean convertToTranslucent(IBinder t, Bundle b) { return true; }
         void onBackPressed(IBinder t, IRequestFinishCallback c) throws RemoteException {
-            if (!state(t).getBoolean("last")) c.requestFinish();
+            if (!state(t).getBoolean("last") || Partner.inside()) c.requestFinish();
         }
     }
 
@@ -547,7 +608,8 @@ final class Activities {
         }
         int startActivityIntentSender(IApplicationThread c, IIntentSender s, IBinder allow, Intent fill, String type,
                 IBinder to, String who, int request, int mask, int flags, Bundle o) {
-            return s instanceof Pending ? ((Pending) s).start(fill, to, who, request) : ActivityManager.START_CANCELED;
+            return s instanceof Pending ? ((Pending) s).start(fill, to, who, request)
+                    : Partner.start(s, fill, find(to), who, request) ? ActivityManager.START_SUCCESS : ActivityManager.START_CANCELED;
         }
         List<ActivityManager.RunningTaskInfo> getTasks(int n, boolean f, boolean e, int d) {
             ActivityManager.RunningTaskInfo t = new ActivityManager.RunningTaskInfo();
@@ -581,6 +643,14 @@ final class Activities {
         boolean cancelled;
         int request;
         Pending(int kind, Intent[] i, String[] t, int flags) { this.kind = kind; intents = i; types = t; this.flags = flags; }
+        /** The activity it stands for, or null. */
+        Intent activity(Intent fill) {
+            if (cancelled || kind != ActivityManager.INTENT_SENDER_ACTIVITY) return null;
+            Intent i = new Intent(intents[intents.length - 1]);
+            if (fill != null && (flags & PendingIntent.FLAG_IMMUTABLE) == 0) i.fillIn(fill, 0);
+            if ((flags & PendingIntent.FLAG_ONE_SHOT) != 0) cancelled = true;
+            return i;
+        }
         int start(Intent fill, IBinder to, String who, int request) {
             Intent i = new Intent(intents[intents.length - 1]);
             if (fill != null && (flags & PendingIntent.FLAG_IMMUTABLE) == 0) i.fillIn(fill, 0);
@@ -722,13 +792,19 @@ final class Activities {
         }
         void cancelIntentSender(IIntentSender s) { if (s instanceof Pending) ((Pending) s).cancelled = true; }
         int sendIntentSender(IApplicationThread c, IIntentSender s, IBinder allow, int code, Intent i, String type,
-                IIntentReceiver done, String perm, Bundle o) { return ((Pending) s).fire(i, done); }
+                IIntentReceiver done, String perm, Bundle o) throws RemoteException {
+            if (s instanceof Pending) return ((Pending) s).fire(i, done);
+            // It belongs to the services or to an app, which carry it out themselves.
+            if (Partner.inside() || !Partner.start(s, i, null, null, -1)) s.send(code, i, type, null, done, perm, null);
+            return 0;
+        }
         ActivityManager.PendingIntentInfo getInfoForIntentSender(IIntentSender s) {
+            if (!(s instanceof Pending)) return new ActivityManager.PendingIntentInfo(null, -1, false, 0);
             Pending p = (Pending) s;
             return new ActivityManager.PendingIntentInfo(Packages.app.packageName, Packages.app.uid,
                     (p.flags & PendingIntent.FLAG_IMMUTABLE) != 0, p.kind);
         }
-        boolean isIntentSenderAnActivity(IIntentSender s) { return ((Pending) s).kind == ActivityManager.INTENT_SENDER_ACTIVITY; }
+        boolean isIntentSenderAnActivity(IIntentSender s) { return s instanceof Pending && ((Pending) s).kind == ActivityManager.INTENT_SENDER_ACTIVITY; }
         List<ActivityManager.RunningAppProcessInfo> getRunningAppProcesses() {
             ActivityManager.RunningAppProcessInfo i = new ActivityManager.RunningAppProcessInfo(
                     Processes.name(), android.os.Process.myPid(), new String[] {Packages.app.packageName});

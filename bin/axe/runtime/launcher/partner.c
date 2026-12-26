@@ -66,16 +66,23 @@ static int pass(int to, const char* text, size_t size, const int* files, int cou
   return sendmsg(to, &h, MSG_NOSIGNAL) == (ssize_t)size;
 }
 
+// The window of the app listens for requests of its launcher.
+static int tell(const char* window, char what) {
+  struct sockaddr_un a = {.sun_family = AF_UNIX};
+  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0 || strlen(window) >= sizeof a.sun_path) return 0;
+  strcpy(a.sun_path, window);
+  int done = !connect(fd, (void*)&a, sizeof a) && send(fd, &what, 1, MSG_NOSIGNAL) == 1;
+  if (!done) fprintf(stderr, "axe: %s: %s\n", window, strerror(errno));
+  close(fd);
+  return done;
+}
+
 // The services outlive the app that needed them first. What an app's launcher
 // starts would end with it, so the window does it. It listens for this.
 static void start(const char* user, char** argv) {
   if (strcmp(argv[4], "-")) {
-    struct sockaddr_un a = {.sun_family = AF_UNIX};
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0 || strlen(argv[4]) >= sizeof a.sun_path) return;
-    strcpy(a.sun_path, argv[4]);
-    if (connect(fd, (void*)&a, sizeof a)) fprintf(stderr, "axe: %s: %s\n", argv[4], strerror(errno));
-    close(fd);
+    tell(argv[4], 'S');
     return;
   }
   pid_t child = fork();
@@ -126,6 +133,10 @@ void partner_serve(int app, const char* user, const char* apk, char** argv) {
       if (errno == EINTR) continue;
       return;
     }
+    if (ask == 'W') {  // The services have something to show. Only the desktop opens windows.
+      send(app, strcmp(argv[4], "-") && tell(argv[4], 'W') ? "+" : "-", 1, MSG_NOSIGNAL);
+      continue;
+    }
     int ends[2] = {-1, -1}, to = left-- > 0 ? reach(user, argv) : -1, package = open(apk, O_RDONLY | O_CLOEXEC);
     int done = to >= 0 && package >= 0 && !socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ends) &&
                pass(to, name, strlen(name), (int[]){ends[0], package}, 2) && pass(app, "+", 1, &ends[1], 1);
@@ -134,4 +145,18 @@ void partner_serve(int app, const char* user, const char* apk, char** argv) {
     if (package >= 0) close(package);
     if (ends[0] >= 0) { close(ends[0]); close(ends[1]); }
   }
+}
+
+int partner_show(int window, const char* user, char** argv) {
+  char text[64], end;
+  int ends[2], to = reach(user, argv);
+  // No package has a name like this.
+  int size = snprintf(text, sizeof text, "!%sx%sx%s", argv[5], argv[6], argv[7]);
+  if (to < 0 || size >= (int)sizeof text || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ends)) return 70;
+  int done = pass(to, text, size, (int[]){window, ends[0]}, 2);
+  close(to);
+  close(window);
+  close(ends[0]);
+  while (done && recv(ends[1], &end, 1, 0) < 0 && errno == EINTR) {}
+  return done ? 0 : 70;
 }

@@ -27,6 +27,11 @@ final class Host {
     }
     /** Connect to the desktop. Returns false when no window is attached. */
     static native boolean connect();
+    /** In the services that all apps share: use this window from now on, or none. */
+    static native void attach(int window);
+    static native void detach();
+    /** Ask the desktop for a window of those services. */
+    static native boolean partnerWindow();
     /** Block for the next desktop event. Null after the desktop closed. */
     static native long[] next();
     static native void send(int type, byte[] data);

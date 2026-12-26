@@ -346,7 +346,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         anyos_std::timezone::system_id()
     );
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} +WIDE={}x{} {}{}{}{}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} +WIDE={}x{} {}{}{}{}{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
         160 * scale / 100,
@@ -355,6 +355,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         system(online),
         if shared { " +OPEN=share" } else if !documents.is_empty() { " +OPEN=1" } else { "" },
         if ARM64.load(Ordering::Relaxed) { " +ARM64=1" } else { "" },
+        if crate::services::provides(package) { " +SHOW=1" } else { "" },
         anyos_std::camera::available().map_or(String::new(), |m| format!(" +CAMERA={}x{}", m.width, m.height))
     );
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
@@ -429,7 +430,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
                 if a.stream.is_none() {
                     a.stream = Some(stream);
                 } else {
-                    crate::services::start(&system(online));
+                    crate::services::answer(&stream, &system(online));
                 }
             }
         }
