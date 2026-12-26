@@ -636,8 +636,16 @@ Any thread may read and change a window of the program.
   `RedrawWindow` with `RDW_UPDATENOW` run on the thread of the window
   (`win32/owner_requests.h`). `InvalidateRect` only marks the area and wakes it.
 
+- **Paint now**: `UpdateWindow` sends `WM_PAINT` before it returns, for
+  top-level windows and children alike.
+
 The owner has to look for messages, as on Windows. Check:
 `tests/compat/windows_other_thread.c`.
+
+A 32-bit top-level window receives its first `WM_SIZE` and `WM_MOVE` before
+`ShowWindow` or a visible `CreateWindowEx` returns (`win32/first_size32.h`). The
+same size from the desktop is not reported again. Check:
+`tests/compat/windows_layered.c`.
 
 Not implemented: helper and message-only windows of other processes, handing the active title bar to the containing window
 while an embedded one has the focus, and destroying embedded windows together
