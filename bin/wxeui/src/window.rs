@@ -830,7 +830,8 @@ pub fn run(args: &str) {
             told = surface.queued();
             news::tell_owner();
         }
-        if pending() || surface.frame_ready.load(Ordering::Acquire) != 0 {
+        // The program waits for the end of a window that it has closed.
+        if pending() || surface.frame_ready.load(Ordering::Acquire) != 0 || surface.closed.load(Ordering::Acquire) != 0 {
             continue;
         }
         news::wait(seen, if busy != 0 { 1 } else { 10 });
