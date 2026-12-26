@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Home folders of Linux programs from Terminal, before and after an update.
+
+In older versions the programs of all accounts used /root. Here root opens the
+folder again, and an account leaves its settings there. After a restart they are
+in the home folder of that account, and programs of root run nothing of them.
+"""
+from pathlib import Path
+import re
+
+from common_base import ROOT, overlay
+from linux_gui import parser
+from lxe_shared_install import Machine, ROOTFS
+from overlay_files import inject_esp_kernel
+
+SHELL = "lxe run /bin/bash -i -c id"
+
+
+def main():
+    options = parser()  # --kernel takes a flat kernel here.
+    options.description = __doc__
+    args = options.parse_args()
+    args.root = args.output.resolve()
+    args.root.mkdir(parents=True)
+    args.nvme = True
+    changed = [((args.build / f"sysroot/System/bin/{name}").resolve(strict=True), f"/System/bin/{name}")
+               for name in ("lxe", "lxed")]
+    for name in ("account", "root"):
+        (args.root / name).write_text(f"echo SETTINGS-OF-{name.upper()}\n")
+        changed.append((args.root / name, f"/{name}.rc"))
+    if args.kernel:
+        changed.append((args.kernel.resolve(strict=True), "/System/kernel.bin"))
+    disk = args.root / "home.qcow2"
+    base = (ROOT / "current").resolve()
+    overlay(base, disk, changed)
+    if args.kernel:
+        inject_esp_kernel(base / "anyos-uefi.img", disk, args.kernel.resolve())
+    machine = Machine(args, disk)
+
+    def before(work):
+        work.guest.command(f"/System/bin/chmod 0xFFF {ROOTFS}/root")
+        work.guest.command(f"/System/bin/cp /root.rc {ROOTFS}/root/.profile")
+
+    def leave(work):
+        work.guest.command(f"/System/bin/cp /account.rc {ROOTFS}/root/.bashrc")
+        work.guest.command(f"/System/bin/cp /account.rc {ROOTFS}/root/.profile")
+
+    def as_root(work):
+        for command in (SHELL, "lxe run /bin/bash -l -c id"):
+            result = work.guest.command(command)
+            assert b"uid=0(root)" in result and b"SETTINGS-OF" not in result, result[-600:]
+        result = work.guest.command("lxe run /usr/bin/find /root -printf %p:%m:%u:")
+        assert b"/root:700:root:" in result and b"/root/older-files/.profile:" in result, result[-600:]
+        assert b"/root/.profile:" not in result and b"/root/.bashrc:" not in result, result[-600:]
+
+    def as_account(work):
+        result = work.guest.command(SHELL)
+        assert b"SETTINGS-OF-ACCOUNT" in result and b"uid=1000" in result, result[-600:]
+        result = work.guest.command("lxe run /usr/bin/env")
+        assert re.search(rb"HOME=/home/lxe-1000\r?\n", result) and b"USER=lxe-1000" in result, result[-600:]
+        work.guest.offset = work.guest.log.stat().st_size
+        work.guest.enter(f"/System/bin/cp /account.rc {ROOTFS}/root/.bashrc")
+        work.guest.wait(rb"exit: tid=\d+ parent=\d+ code=[1-9]")
+
+    def interrupt(work):
+        # As if the computer went off after the folder was closed.
+        work.guest.command(f"/System/bin/cp /root.rc {ROOTFS}/root/.bashrc")
+        work.guest.command(f"/System/bin/chmod 500 {ROOTFS}/root")
+
+    def resumed(work):
+        as_root(work)
+        result = work.guest.command("lxe run /usr/bin/find /root -printf %p:%m:%u:")
+        assert b"/root/older-files/.bashrc:" in result, result[-600:]
+
+    for uid, step in ((0, before), (1000, leave), (0, as_root), (1000, as_account), (0, interrupt), (0, resumed)):
+        machine.use(uid, step)
+        print("PASS", step.__name__, flush=True)
+
+
+if __name__ == "__main__":
+    main()

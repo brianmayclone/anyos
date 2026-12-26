@@ -669,22 +669,33 @@ fn build_spawn_argv(path: &str, args: &str) -> alloc::vec::Vec<alloc::string::St
     argv
 }
 
-fn default_envp() -> alloc::vec::Vec<alloc::string::String> {
+/// The home folder of an account is the one that lxed prepares and that
+/// `lxe run --user` names, see bin/lxe/linux/user.c. Only root uses `/root`.
+/// Programs run what they find there, so nobody else may be able to change it.
+fn default_envp(rootfs: &str, uid: u16) -> alloc::vec::Vec<alloc::string::String> {
+    let user = if uid == 0 { "root".into() } else { alloc::format!("lxe-{uid}") };
+    let own = if uid == 0 { "/root".into() } else { alloc::format!("/home/{user}") };
+    let private = |(owner, _, mode): (u16, u16, u16)| {
+        owner == uid && crate::fs::permissions::posix::shown(mode, true) & 0o222 == 0o200
+    };
+    let safe = crate::fs::vfs::get_permissions(&alloc::format!("{rootfs}{own}")).is_ok_and(private);
+    let home = if safe { own } else { "/dev/null".into() };
+    let prompt = if uid == 0 { "# " } else { "$ " };
     alloc::vec![
         alloc::string::String::from(
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         ),
-        alloc::string::String::from("HOME=/root"),
+        alloc::format!("HOME={home}"),
         alloc::string::String::from("PWD=/"),
         alloc::string::String::from("TERM=xterm-256color"),
         alloc::string::String::from("SHELL=/bin/bash"),
-        alloc::string::String::from("USER=root"),
-        alloc::string::String::from("LOGNAME=root"),
+        alloc::format!("USER={user}"),
+        alloc::format!("LOGNAME={user}"),
         // Without UTF-8 programs cannot show or save most characters. LC_ALL
         // stays unset, it would override the language a user selects.
         alloc::string::String::from("LANG=C.UTF-8"),
         alloc::string::String::from("LD_HWCAP_MASK=0"),
-        alloc::string::String::from("PS1=# "),
+        alloc::format!("PS1={prompt}"),
         alloc::string::String::from("LXE=1"),
     ]
 }
@@ -847,7 +858,7 @@ fn load_and_run_with_args_x86_64(
             }
         }
         env
-    } else { default_envp() };
+    } else { default_envp(&linux_rootfs, crate::task::scheduler::current_thread_uid()) };
     let abi = if is_mac {
         crate::task::abi::AbiPersonality::MacX86_64
     } else if android {
