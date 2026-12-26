@@ -477,6 +477,7 @@ fn build_and_run(
         if s.file_mgr.count() == 0 {
             s.welcome.show();
         }
+        logic::assist::attend_project();
     }
     logic::commands::update_status();
 

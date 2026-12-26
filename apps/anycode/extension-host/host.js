@@ -326,6 +326,11 @@ class Host {
       this.missing(`the command ${name}`);
       return undefined;
     }
+    const owner = this.extensions.find((e) => !this.allowed(e) && e.wakes.has(`onCommand:${name}`));
+    if (owner) {
+      this.connection.notify('anycode/trust', { extension: owner.name, asked: true });
+      return undefined;
+    }
     throw new Error(`command '${name}' not found`);
   }
 

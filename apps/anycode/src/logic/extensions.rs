@@ -660,8 +660,12 @@ pub fn told(method: &str, params: &Value) {
         "anycode/restart" => assist::restart_extensions(),
         "anycode/trust" => {
             let name = String::from(text(&params["extension"]));
-            if !s.extensions.waiting.contains(&name) {
-                s.extensions.waiting.push(name);
+            let known = s.extensions.waiting.contains(&name);
+            // The user may have closed the question and now wants the command.
+            if !known || params["asked"].as_bool() == Some(true) {
+                if !known {
+                    s.extensions.waiting.push(name);
+                }
                 notice::show(
                     TRUST,
                     notice::Level::Info,

@@ -42,7 +42,8 @@ pub enum Wish {
 }
 
 enum Input {
-    Pointer { at: (i32, i32, i32), down: Option<bool>, control: u32 },
+    /// With the time and the layout the user saw: it may wait for the page.
+    Pointer { at: (i32, i32, i32), down: Option<bool>, control: u32, time: u32, mark: i32 },
     Key(ui::KeyEvent, bool),
     Control(u32, usize, ControlInput),
     Click(u32),
@@ -599,12 +600,12 @@ impl WebPage {
                 Input::Wheel(x, y + scroll, ui::Canvas::wheel_delta(control).saturating_mul(-60))
             }
             (ui::EVENT_CLICK, Some(_)) => return,
-            (ui::EVENT_MOUSE_MOVE, Some(at)) => Input::Pointer { at, down: None, control },
+            (ui::EVENT_MOUSE_MOVE, Some(at)) => self.pointer(at, None, control),
             (ui::EVENT_MOUSE_DOWN, Some(at)) => {
                 ui::Control::from_id(control).focus();
-                Input::Pointer { at, down: Some(true), control }
+                self.pointer(at, Some(true), control)
             }
-            (ui::EVENT_MOUSE_UP, Some(at)) => Input::Pointer { at, down: Some(false), control },
+            (ui::EVENT_MOUSE_UP, Some(at)) => self.pointer(at, Some(false), control),
             (ui::EVENT_KEY | ui::EVENT_KEY_UP, _) => {
                 let key = ui::get_key_info();
                 let letter = letter(&key);
@@ -672,6 +673,10 @@ impl WebPage {
         }
     }
 
+    fn pointer(&self, at: (i32, i32, i32), down: Option<bool>, control: u32) -> Input {
+        Input::Pointer { at, down, control, time: anyos_std::sys::uptime_ms(), mark: self.view.scroll_mark() }
+    }
+
     fn take(&mut self, input: Input) {
         let moved = |i: &Input| matches!(i, Input::Pointer { down: None, .. });
         if moved(&input) && self.inputs.back().is_some_and(moved) {
@@ -686,10 +691,15 @@ impl WebPage {
 
     fn handle(&mut self, input: Input) {
         match input {
-            Input::Pointer { at: (x, y, scroll), down: None, .. } => {
+            Input::Pointer { at: (x, y, scroll), down: None, mark, .. } => {
+                let scroll = self.view.scroll_since(scroll, mark);
                 self.paint |= self.view.handle_mouse_move_at_viewport(x, y, scroll);
             }
-            Input::Pointer { at: (x, y, scroll), down: Some(down), control } => {
+            Input::Pointer { at: (x, y, scroll), down: Some(down), control, time, mark } => {
+                let scroll = self.view.scroll_since(scroll, mark);
+                if down {
+                    self.view.set_press_time(time);
+                }
                 let target = self.view.mouse_button_click_target(x, y, scroll, down);
                 self.paint = true;
                 let Some(target) = target else { return };

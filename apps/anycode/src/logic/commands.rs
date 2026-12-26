@@ -3740,6 +3740,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     if s.file_mgr.count() == 0 {
         s.welcome.show();
     }
+    super::assist::attend_project();
     super::testing::changed();
 }
 

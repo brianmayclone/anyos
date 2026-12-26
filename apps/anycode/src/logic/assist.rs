@@ -104,6 +104,18 @@ pub fn attend(index: usize) -> bool {
     own
 }
 
+/// Extensions work for the project, also without an open file.
+pub fn attend_project() {
+    let s = app();
+    let Some(project) = s.current_project.as_ref().filter(|_| !super::installer::installing()) else {
+        return;
+    };
+    if s.assist.servers.ensure_extensions(&project.root) {
+        s.assist.calm = 0;
+        start_timer(30);
+    }
+}
+
 /// Extensions were installed or removed, or the user wants a new start.
 pub fn restart_extensions() {
     if super::webviews::hold_restart() {
@@ -114,8 +126,7 @@ pub fn restart_extensions() {
     forget(Kind::Extensions);
     super::extensions::ended();
     commands::refresh_problem_views();
-    let active = s.file_mgr.active;
-    attend(active);
+    attend_project();
 }
 
 /// Drops everything a server has reported.
