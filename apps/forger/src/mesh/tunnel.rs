@@ -93,18 +93,21 @@ fn vault([x, z]: [i32; 2], bore: &Bore, out: &mut Vec<f32>) {
                 mason.front(0.0, true, &[a, b, [b[0], SPRING + BOW], [a[0], SPRING + BOW]], block::BRICK, |_| true);
             }
         }
-        if rib {
-            for i in 0..PARTS {
-                let [a, b] = [i, i + 1].map(|i| bow(i, BOW).0);
-                let [c, d] = [i + 1, i].map(|i| bow(i, BOW - RIB).0);
-                mason.front(WIDE - 0.5, true, &[a, b, c, d], block::STONE, |_| true);
-            }
+        if !rib {
+            continue;
         }
-        if rib && end == 1 {
-            for s in [-1.0f32, 1.0] {
-                let (low, high) = if s < 0.0 { (-BOW, RIB - BOW) } else { (BOW - RIB, BOW) };
-                mason.stone([-0.5 - WIDE, low, 0.0], [WIDE - 0.5, high, SPRING], block::STONE);
-                mason.front(-0.5 - WIDE, false, &[[low, 0.0], [high, 0.0], [high, SPRING], [low, SPRING]], block::STONE, |_| true);
+        let edge = WIDE - 0.5;
+        for i in 0..PARTS {
+            let ((a, na), (b, nb)) = (bow(i, BOW), bow(i + 1, BOW));
+            let [c, d] = [i + 1, i].map(|i| bow(i, BOW - RIB).0);
+            mason.worn(edge, &[a, b, c, d], [(na[0] + nb[0]) * 0.5, (na[1] + nb[1]) * 0.5], block::STONE);
+        }
+        for s in [-1.0f32, 1.0] {
+            let (low, high) = if s < 0.0 { (-BOW, RIB - BOW) } else { (BOW - RIB, BOW) };
+            mason.worn(edge, &[[low, 0.0], [high, 0.0], [high, SPRING], [low, SPRING]], [-s, 0.0], block::STONE);
+            // The side towards the rails, once for both ends.
+            if end == 1 {
+                mason.flat(1, s * (BOW - RIB), s < 0.0, &[[edge - 2.0 * WIDE, 0.0], [edge, 0.0], [edge, SPRING], [edge - 2.0 * WIDE, SPRING]], block::STONE, |_| true);
             }
         }
     }

@@ -100,6 +100,16 @@ impl Mason<'_> {
         self.to.append(&mut made);
     }
 
+    /// The worn edge of a stone, seen from the front. It takes light from the
+    /// side it leans to.
+    pub fn worn(&mut self, at: f32, shape: &[Flat], lean: Flat, tile: block::Id) {
+        let normal = self.turn(normalize([0.6, lean[0], lean[1]]));
+        let place = |[side, up]: Flat| (add(self.at, self.turn([at, side, up])), normal);
+        let mut made = Vec::new();
+        sheet(&mut made, shape, tile, place, |_| true);
+        self.to.append(&mut made);
+    }
+
     /// A shape seen from the front, given to the side and up.
     pub fn front(&mut self, at: f32, forward: bool, shape: &[Flat], tile: block::Id, keep: impl Fn(i32) -> bool) {
         let shape: Vec<Flat> = shape.iter().map(|p| [p[0] + 0.5, p[1]]).collect();
