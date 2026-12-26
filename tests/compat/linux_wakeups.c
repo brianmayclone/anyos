@@ -5,6 +5,7 @@
 // linux_wakeups idle SECONDS [mixed|many]: threads that wait for nothing, with
 // pipes and eventfds, with a TCP connection among them, or for 200 eventfds.
 // linux_wakeups killed COUNT: end processes that wait.
+// linux_wakeups many COUNT: times until the last of 300 threads is awake.
 // linux_wakeups once COUNT: each event reaches one of four waiting threads.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -393,8 +394,8 @@ static void killed(int count) {
 // Many threads wait for one eventfd. Those of killed processes come first, so
 // that the kernel has to find and remove what they left.
 enum { MANY = 300 };
-static int many_fd, many_ready;
-static double many_last;
+static int many_fd, many_ready, many_stay, many_free, many_awake;
+static double many_last, many_wrote;
 static pthread_mutex_t many_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *many_wait(void *unused) {
     (void)unused;
@@ -403,7 +404,10 @@ static void *many_wait(void *unused) {
     double end = now();
     pthread_mutex_lock(&many_lock);
     if (end > many_last) many_last = end;
+    many_awake++;
     pthread_mutex_unlock(&many_lock);
+    // Ending takes time as well. It is not what this measures.
+    while (many_stay && !__atomic_load_n(&many_free, __ATOMIC_ACQUIRE)) pause_ms(20);
     return NULL;
 }
 static void many_start(pthread_t *t) {
@@ -415,11 +419,9 @@ static void many_start(pthread_t *t) {
     while (__atomic_load_n(&many_ready, __ATOMIC_ACQUIRE) != MANY) pause_ms(1);
     pause_ms(50);
 }
-static void after_killed(void) {
+static double many_round(int kill_first) {
     static pthread_t t[MANY];
-    double best = 1e9;
-    CHECK((many_fd = eventfd(0, 0)) >= 0);
-    for (int round = 0; round < 3 || (best >= 80 && round < 12); round++) { // a busy computer needs luck
+    if (kill_first) {
         int ready[2];
         char c;
         CHECK(pipe(ready) == 0);
@@ -428,13 +430,29 @@ static void after_killed(void) {
         if (!child) { many_start(t); put(&ready[1]); for (;;) pause(); }
         CHECK(read(ready[0], &c, 1) == 1 && kill(child, SIGKILL) == 0 && waitpid(child, NULL, 0) == child);
         close(ready[0]); close(ready[1]);
-        many_start(t);
-        many_last = 0;
-        double start = now();
-        count_up(&many_fd);
-        for (int i = 0; i < MANY; i++) CHECK(pthread_join(t[i], NULL) == 0);
-        if (many_last - start < best) best = many_last - start;
-        drain(many_fd);
+    }
+    many_start(t);
+    many_last = 0; many_free = 0; many_awake = 0;
+    double start = now();
+    count_up(&many_fd);
+    many_wrote = now() - start;
+    for (int all = 0; !all; pause_ms(5)) {
+        pthread_mutex_lock(&many_lock);
+        all = many_awake == MANY;
+        pthread_mutex_unlock(&many_lock);
+    }
+    __atomic_store_n(&many_free, 1, __ATOMIC_RELEASE);
+    for (int i = 0; i < MANY; i++) CHECK(pthread_join(t[i], NULL) == 0);
+    drain(many_fd);
+    return many_last - start;
+}
+static void after_killed(void) {
+    double best = 1e9;
+    CHECK((many_fd = eventfd(0, 0)) >= 0);
+    many_stay = 1;
+    for (int round = 0; round < 3 || (best >= 80 && round < 12); round++) { // a busy computer needs luck
+        double took = many_round(1);
+        if (took < best) best = took;
     }
     close(many_fd);
     // The net of 100 ms would wake them as well, but not all within this time.
@@ -624,6 +642,17 @@ int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "once")) {
         for (int i = atoi(argv[2]); i--;) many_waiters(EPOLLIN | EPOLLONESHOT, "one shot");
         puts("linux_wakeups once OK");
+        return 0;
+    }
+    if (argc > 2 && !strcmp(argv[1], "many")) {
+        CHECK((many_fd = eventfd(0, 0)) >= 0);
+        for (int i = atoi(argv[2]); i--;) {
+            for (many_stay = 0; many_stay < 2; many_stay++) {
+                double alone = many_round(0), wrote = many_wrote, killed = many_round(1);
+                printf("%s 300 threads: %.1f ms (write %.1f), after 300 were killed: %.1f ms (write %.1f)\n",
+                       many_stay ? "stay" : "end ", alone, wrote, killed, many_wrote);
+            }
+        }
         return 0;
     }
     check();
