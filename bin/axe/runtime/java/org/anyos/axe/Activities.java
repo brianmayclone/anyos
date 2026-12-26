@@ -61,6 +61,7 @@ final class Activities {
     static void install() {
         Services.add("android.app.IActivityManager", new ActivityManagerService());
         Services.add("android.app.IActivityTaskManager", new TaskService());
+        Services.add("android.accounts.IAccountManager", new Accounts.Local());
         Services.add("android.app.IActivityClientController", Processes.first() ? new Client() : new Remote());
         controller = Services.local(IActivityClientController.class);
     }
@@ -74,6 +75,18 @@ final class Activities {
     static synchronized Record top() {
         for (int i = stack.size(); --i >= 0;) if (!stack.get(i).finishing) return stack.get(i);
         return null;
+    }
+
+    private static Record root() {
+        for (Record r : stack) if (!r.finishing) return r;
+        return null;
+    }
+    /** Another app that waits for one of them learns that nothing comes. */
+    private static void finishAll() {
+        for (Record r : stack) {
+            if (!r.finishing && r.reply != null) result(r, Activity.RESULT_CANCELED, null);
+            r.finishing = true;
+        }
     }
 
     private static void bind() throws RemoteException {
@@ -402,7 +415,7 @@ final class Activities {
             for (Record o : stack) if (!o.finishing && name(o.info).equals(name(info))) existing = o;
             boolean clear = (flags & Intent.FLAG_ACTIVITY_CLEAR_TASK) != 0 && (flags & Intent.FLAG_ACTIVITY_NEW_TASK) != 0;
             if (clear) {
-                for (Record o : stack) o.finishing = true;
+                finishAll();
                 existing = null;
             }
             boolean atTop = existing != null && existing == top();
@@ -480,15 +493,18 @@ final class Activities {
             Record r = find(t);
             synchronized (Activities.class) {
                 if (r == null || r.finishing) return true;
+                // Only the first activity takes the others with it, unless all are meant.
+                boolean all = task == Activity.FINISH_TASK_WITH_ACTIVITY
+                        || task == Activity.FINISH_TASK_WITH_ROOT_ACTIVITY && r == root();
                 r.finishing = true;
                 result(r, code, data);
-                if (task != 0) for (Record o : stack) o.finishing = true;
+                if (all) finishAll();
             }
             main.post(Activities::settle);
             return true;
         }
         boolean finishActivityAffinity(IBinder t) {
-            synchronized (Activities.class) { for (Record o : stack) o.finishing = true; }
+            synchronized (Activities.class) { finishAll(); }
             main.post(Activities::settle);
             return true;
         }

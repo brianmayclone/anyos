@@ -33,6 +33,34 @@ final class Permissions {
         return name.startsWith("android.permission.") && DANGEROUS.contains(name.substring(19));
     }
 
+    private static java.util.Set<String> everyone;
+
+    /** Whether Android gives this permission to every app that lists it. */
+    static synchronized boolean everyone(String name) {
+        if (everyone == null) {
+            java.util.Set<String> found = new java.util.HashSet<>();
+            try (android.content.res.XmlResourceParser x = new android.content.res.AssetManager.Builder().addApkAssets(
+                    android.content.res.ApkAssets.loadFromPath("/system/framework/framework-res.apk")).build()
+                    .openXmlResourceParser("AndroidManifest.xml")) {
+                for (int e; (e = x.next()) != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; ) {
+                    if (e != org.xmlpull.v1.XmlPullParser.START_TAG || !x.getName().equals("permission")) continue;
+                    String own = null;
+                    int level = 0;
+                    for (int i = 0; i < x.getAttributeCount(); i++) {
+                        if (x.getAttributeNameResource(i) == android.R.attr.name) own = x.getAttributeValue(i);
+                        if (x.getAttributeNameResource(i) == android.R.attr.protectionLevel) level = x.getAttributeIntValue(i, -1);
+                    }
+                    if (own != null && level == PermissionInfo.PROTECTION_NORMAL) found.add(own);
+                }
+            } catch (java.io.IOException | org.xmlpull.v1.XmlPullParserException | RuntimeException e) {
+                android.util.Log.w("AXE", "permissions", e);  // Then nobody has any.
+                found.clear();
+            }
+            everyone = found;
+        }
+        return everyone.contains(name);
+    }
+
     private static final java.util.Set<String> explained = new java.util.HashSet<>();
 
     /** Some apps close when they are refused something. Tell the user once what it was. */

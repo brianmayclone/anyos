@@ -19,7 +19,7 @@ import java.util.Map;
  * hands them to the right one.
  */
 final class Processes {
-    static final int ATTACH = 1, START = 2, STOP = 3, BIND = 4, UNBIND = 5, PROVIDER = 6, ACTIVITY = 7, NETWORK = 8, CLIENT = 9, GATE = 10, GUEST = 11, TELL = 12;
+    static final int ATTACH = 1, START = 2, STOP = 3, BIND = 4, UNBIND = 5, PROVIDER = 6, ACTIVITY = 7, NETWORK = 8, CLIENT = 9, GATE = 10, GUEST = 11, TELL = 12, ACCOUNTS = 13;
     private static final int ISOLATED = 99000;
     private static final String TOKEN = "org.anyos.axe.Processes";
 
@@ -244,6 +244,20 @@ final class Processes {
         }
     }
 
+    /** Who keeps the accounts. */
+    static IBinder accounts() {
+        Parcel p = parcel(name()), r = Parcel.obtain();
+        try {
+            parent.transact(ACCOUNTS, p, r, 0);
+            return r.readStrongBinder();
+        } catch (RemoteException e) {
+            return null;
+        } finally {
+            p.recycle();
+            r.recycle();
+        }
+    }
+
     /** In the services that all apps share: who a user or a package is. */
     static Gate.Client guest(int uid, String name) {
         Parcel p = parcel(name()), r = Parcel.obtain();
@@ -285,7 +299,7 @@ final class Processes {
 
     private static final class Requests extends Binder {
         @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
-            if (code < ATTACH || code > TELL) return super.onTransact(code, p, reply, flags);
+            if (code < ATTACH || code > ACCOUNTS) return super.onTransact(code, p, reply, flags);
             p.enforceInterface(TOKEN);
             String process = p.readString();
             int user = getCallingUid();
@@ -328,6 +342,10 @@ final class Processes {
                 Gate.Client c = !Partner.inside() ? null : name == null ? Gate.client(uid) : Gate.client(name);
                 reply.writeInt(c == null ? 0 : c.uid);
                 if (c != null) reply.writeTypedObject(c.info, 0);
+                return true;
+            }
+            if (code == ACCOUNTS) {
+                reply.writeStrongBinder(Accounts.place());
                 return true;
             }
             if (code == GATE) {

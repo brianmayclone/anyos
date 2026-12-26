@@ -16,26 +16,58 @@ public final class Main extends Activity {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         l.addView(text = new TextView(this));
-        text.setTextSize(20);
+        text.setTextSize(14);
+        text.setLines(2);
         say("ready");
         add(l, "Choose an account", 1, new Intent("com.google.android.gms.common.account.CHOOSE_ACCOUNT")
                 .setPackage("com.google.android.gms").putExtra("allowableAccountTypes", new String[] {"com.google"}));
         add(l, "Settings", 2, new Intent().setClassName("com.google.android.gms", "org.microg.gms.ui.SettingsActivity"));
+        Button which = button(l, "Which accounts?");
+        which.setOnClickListener(v -> new Thread(() -> {
+            android.accounts.AccountManager m = android.accounts.AccountManager.get(this);
+            StringBuilder s = new StringBuilder("sees");
+            for (android.accounts.Account a : m.getAccountsByType("com.google")) {
+                s.append(' ').append(a.name).append(' ');
+                try { s.append("password ").append(m.getPassword(a)); } catch (SecurityException e) { s.append("keeps its password"); }
+            }
+            // It lists the right of the system in its package, which must not help.
+            Intent keeper = new Intent("android.accounts.AccountAuthenticator").setPackage("com.google.android.gms");
+            boolean bound = bindService(keeper, new android.content.ServiceConnection() {
+                @Override public void onServiceConnected(android.content.ComponentName n, android.os.IBinder b) {
+                    android.os.Parcel p = android.os.Parcel.obtain(), r = android.os.Parcel.obtain();
+                    try {
+                        p.writeInterfaceToken("android.accounts.IAccountAuthenticator");
+                        p.writeStrongBinder(new android.os.Binder());
+                        p.writeString("com.google");
+                        b.transact(5, p, r, 0);  // editProperties
+                        r.readException();
+                        Log.i("PARTNERTEST", "FAILED: reached the keeper of the accounts");
+                    } catch (SecurityException e) { Log.i("PARTNERTEST", "the keeper refuses");
+                    } catch (android.os.RemoteException e) { Log.i("PARTNERTEST", "the keeper ended"); }
+                }
+                @Override public void onServiceDisconnected(android.content.ComponentName n) {}
+            }, BIND_AUTO_CREATE);
+            Log.i("PARTNERTEST", "bound " + bound);
+            runOnUiThread(() -> say(s.toString()));
+        }).start());
         add(l, "Again and again", 4, new Intent("com.google.android.gms.common.account.CHOOSE_ACCOUNT").setPackage("com.google.android.gms"));
         add(l, "Not for apps", 3, new Intent().setClassName("com.google.android.gms", "org.microg.gms.ui.AskPushPermission"));
         setContentView(l);
     }
     private void add(LinearLayout l, String name, int request, Intent i) {
-        Button b = new Button(this);
-        b.setText(name);
-        b.setOnClickListener(v -> {
+        button(l, name).setOnClickListener(v -> {
             try {
                 left = 3;
                 startActivityForResult(i, request);
                 say("asked " + request);
             } catch (RuntimeException e) { say("refused " + request + " " + e.getClass().getSimpleName()); }
         });
-        l.addView(b, new LinearLayout.LayoutParams(-1, 100));
+    }
+    private Button button(LinearLayout l, String name) {
+        Button b = new Button(this);
+        b.setText(name);
+        l.addView(b, new LinearLayout.LayoutParams(-1, 80));
+        return b;
     }
     @Override protected void onActivityResult(int request, int code, Intent data) {
         say("result " + request + " " + code + " " + (data == null ? "nothing" : String.valueOf(data.getExtras())));

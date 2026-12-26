@@ -83,6 +83,8 @@ final class Packages {
         for (PackageParser.Provider p : pkg.providers) fix(p.info, p.metaData);
         // Install-time permissions are granted. Dangerous ones need the user.
         for (String p : pkg.requestedPermissions) if (!Permissions.ask(p)) granted.add(p);
+        // The services keep the accounts, which is the task of the system on a device.
+        if (Partner.inside()) granted.add("android.permission.ACCOUNT_MANAGER");
         Host.mayRecord(granted.contains("android.permission.RECORD_AUDIO"));
         info = PackageParser.generatePackageInfo(pkg, new int[] {3003}, ALL,
                 apk.lastModified(), apk.lastModified(), granted, android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
@@ -273,6 +275,13 @@ final class Packages {
     }
 
     static List<ResolveInfo> activities(Intent i, String type) {
+        ComponentName n = i.getComponent();
+        ActivityInfo choice = n != null && Partner.inside() && "android".equals(n.getPackageName()) ? Accounts.window(n) : null;
+        if (choice != null) {
+            ResolveInfo r = new ResolveInfo();
+            r.activityInfo = choice;
+            return new ArrayList<>(java.util.Arrays.asList(r));
+        }
         return query(pkg.activities, c -> c.info, (r, c) -> r.activityInfo = c, i, type);
     }
     static List<ResolveInfo> receivers(Intent i, String type) {

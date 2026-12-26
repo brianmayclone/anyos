@@ -532,6 +532,16 @@ refuse a package without a signature. Expected: **Settings** opens in a window o
 its own, and closing that window gives `result 2 0`. **Again and again** ends
 with a fourth `result 4 0` and no window left. **Not for apps** is refused.
 
+Accounts are tested without network and only with invented names. The services
+keep them in `axe-accounts.json` in their data folder, for example
+`[{"name":"test@example.invalid","type":"com.google","password":"invented"}]`.
+Expected: **Which accounts?** names none before the choice. After **Choose an
+account** it names only the chosen one and says that it keeps its password. The
+app lists the right `ACCOUNT_MANAGER`, which must not help: the log says
+`bound false` or `the keeper refuses`, never `FAILED`. **Add account** opens the
+sign-in page. Its **Cancel** leads back to the choice, or without any account to
+`result 1 0`.
+
 ## Isolated processes
 
 `isolate.cpp` builds the view of an app, starts an isolated process in it and tries to

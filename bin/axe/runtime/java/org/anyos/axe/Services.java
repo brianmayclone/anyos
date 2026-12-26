@@ -56,6 +56,9 @@ final class Services {
     /** Implementations may take calls they have no method for. */
     interface Fallback { boolean call(Method m, Object[] args) throws Throwable; }
 
+    /** Or pass them on to somebody who answers. */
+    interface Forward { Object pass(Method m, Object[] args) throws Throwable; }
+
     static IBinder service(String name) {
         synchronized (binders) {
             IBinder b = binders.get(name);
@@ -136,6 +139,7 @@ final class Services {
             }
             Method call = find(m);
             if (call == null) {
+                if (target instanceof Forward) return ((Forward) target).pass(m, args);
                 if (target instanceof Fallback && ((Fallback) target).call(m, args)) return neutral(m.getReturnType());
                 String key = descriptor + "." + name;
                 if (reported.add(key)) Log.i(TAG, "AXE_UNIMPLEMENTED " + key);

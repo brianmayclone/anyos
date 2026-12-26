@@ -19,7 +19,7 @@ import java.util.Map;
  */
 final class Gate extends Binder {
     static final String TOKEN = "org.anyos.axe.Gate";
-    static final int HELLO = 1, BIND = 2, UNBIND = 3, START = 4, BROADCAST = 5, PROVIDER = 6, ACTIVITY = 7, SENDER = 8;
+    static final int HELLO = 1, BIND = 2, UNBIND = 3, START = 4, BROADCAST = 5, PROVIDER = 6, ACTIVITY = 7, SENDER = 8, ACCOUNTS = 9;
     private static final int USERS = 10200;
 
     static final class Client {
@@ -138,7 +138,9 @@ final class Gate extends Binder {
         if (c == null || !c.requests(permission)) return false;
         for (PackageParser.Permission p : Packages.pkg.permissions) if (p.info.name.equals(permission))
             return p.info.getProtection() == PermissionInfo.PROTECTION_NORMAL;
-        return !Permissions.ask(permission);  // One the user has to grant is not known here.
+        // An app may list what it likes. Only what Android gives to everyone counts:
+        // the rest belongs to the system, or the user would have to grant it.
+        return Permissions.everyone(permission);
     }
 
     private static void gone(Client c) {
@@ -160,7 +162,7 @@ final class Gate extends Binder {
     }
 
     @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
-        if (code < HELLO || code > SENDER) return super.onTransact(code, p, reply, flags);
+        if (code < HELLO || code > ACCOUNTS) return super.onTransact(code, p, reply, flags);
         p.enforceInterface(TOKEN);
         Client c = client(getCallingUid());
         if (c == null) throw new SecurityException("unknown");
@@ -170,6 +172,11 @@ final class Gate extends Binder {
             c.guest = guest;
             reply.writeNoException();
             reply.writeStrongBinder(this);
+            return true;
+        }
+        if (code == ACCOUNTS) {
+            reply.writeNoException();
+            reply.writeStrongBinder(Accounts.place());
             return true;
         }
         if (code == PROVIDER) {

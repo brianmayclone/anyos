@@ -33,6 +33,8 @@ final class Windows {
     private static final ArrayList<Win> windows = new ArrayList<>();
     private static final SurfaceSession session = new SurfaceSession();
     private static SurfaceControl root;
+    /** Behind a dialog of the services, which have no window of an app below it. */
+    private static SurfaceControl backdrop;
     private static final WindowLayout layout = new WindowLayout();
     private static Win focused;
     private static java.lang.reflect.Field windowField, rootsField;
@@ -88,6 +90,13 @@ final class Windows {
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
             int z = 10;
             Win top = null;
+            if (Partner.inside()) {
+                if (backdrop == null) backdrop = new SurfaceControl.Builder(session).setName("backdrop").setColorLayer()
+                        .setParent(root).setCallsite("AXE").build();
+                float shade = Display.configuration().isNightModeActive() ? 0.13f : 0.8f;
+                t.setLayer(backdrop, 1).setColor(backdrop, new float[] {shade, shade, shade})
+                        .setWindowCrop(backdrop, Main.width, Main.height).show(backdrop);
+            }
             for (Win w : order) {
                 if (w.surface == null) continue;
                 Activities.Record r = Activities.find(w.token);

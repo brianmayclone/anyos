@@ -167,6 +167,23 @@ final class Partner {
         }
         return gate;
     }
+    /** Who keeps the accounts. Null if the services cannot be reached. */
+    static IBinder accounts() {
+        IBinder to = gate();
+        if (to == null) return null;
+        Parcel p = parcel(), r = Parcel.obtain();
+        try {
+            to.transact(Gate.ACCOUNTS, p, r, 0);
+            r.readException();
+            return r.readStrongBinder();
+        } catch (RemoteException | RuntimeException e) {
+            Log.w("AXE", "partner", e);
+            return null;
+        } finally {
+            p.recycle();
+            r.recycle();
+        }
+    }
     static Parcel parcel() {
         Parcel p = Parcel.obtain();
         p.writeInterfaceToken(Gate.TOKEN);
@@ -237,6 +254,8 @@ final class Partner {
         private void end(int code, Intent data) {
             Activities.Record to;
             synchronized (this) { to = source; source = null; }
+            // It may be the account that the user chose for this app.
+            if (data != null && data.hasExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME)) Accounts.Local.chosen();
             if (to != null) Activities.deliver(to, who, request, code, data);
         }
         @Override public void binderDied() { end(android.app.Activity.RESULT_CANCELED, null); }
