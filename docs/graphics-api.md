@@ -274,24 +274,26 @@ keeps it, so replacing the file changes nothing until then.
 
 Programs with libgl, such as Forger, can draw through Vulkan without a change.
 [This driver](../drivers/gpu/vulkan/src/lib.rs) has the functions of the other libgl drivers,
-and libgl gives it shaders as [SPIR-V](../libs/libgl/src/compiler/backend_spirv.rs). It is
-**off** unless the environment says otherwise:
+and libgl gives it shaders as [SPIR-V](../libs/libgl/src/compiler/backend_spirv.rs). libgl
+takes it if a graphics card does the work, also the card of the host behind a virtual one. If the
+processor would do the work, libgl takes the driver of the virtual card (VirGL) or its own
+renderer, and does not start the graphics service. One word changes that:
 
 ```sh
-export ANYOS_GL=vulkan               # programs that this terminal starts, except apps
-echo vulkan > /System/etc/gl.conf    # all programs, also apps, from their next start on
+echo vulkan > /System/etc/gl.conf    # Vulkan also on the processor, for all programs
+echo old > /System/etc/gl.conf       # never Vulkan
+export ANYOS_GL=old                  # programs that this terminal starts, except apps
 ```
 
-The variable goes before the file. The word `card` instead of `vulkan` takes Vulkan only if a
-graphics card does the work. If the processor would do it, libgl takes the way of today, and
-without a card it does not even start the graphics service. Any other word means the way of today.
+The variable goes before the file. No word, or `card`, is the normal way. Any other word means
+never Vulkan. Programs read this when they start.
 
-If the driver finds no Vulkan, libgl takes the way it takes today. If the device is lost,
+If the driver finds no Vulkan, libgl takes the next way. If the device is lost,
 libgl draws on the processor from the next picture on.
 
 Results of `vulkanwindow 2 100`, median per picture, on 2026-12-26, each way in its own start:
 
-| | libgl as today | libgl over Vulkan | Vulkan itself |
+| | libgl without Vulkan | libgl over Vulkan | Vulkan itself |
 |---|---|---|---|
 | No card, the processor computes | 7.5 to 7.8 ms | 3.1 to 4.1 ms | 3.9 to 4.4 ms |
 
@@ -305,13 +307,22 @@ processor of the host, 800x600, each way in its own start: median 5 pictures per
 eight-fold anisotropic filtering, which the VirGL host silently leaves out, Vulkan
 reached only 1, so the driver asks for it only if a card does the work.
 
-It is not the default yet, for two reasons:
+Without a card, Forger would take Vulkan for a card, turn on all effects and fall from about 39
+pictures per second at 400x300 to 4 at 800x600. This is why the processor alone is not enough.
 
-* Nobody has measured it with a real card behind the virtual one.
-* Without a card, Forger takes Vulkan for a card, turns on all effects and falls from about 39
-  pictures per second at 400x300 to 4 at 800x600. The word `card` avoids this:
-  Forger then keeps its own way, median 38 pictures per second against 41 without the setting,
-  one run each.
+With an RTX 5090 of the host behind the virtual card, on 2026-12-26:
+
+* Forger at 800x600, four times 30 seconds in turns in one VM: median 62 pictures per second both
+  ways, which is the limit of Forger. After the first five seconds the lowest second had 49 over
+  Vulkan and 40 with VirGL. At the same time of day the pictures look the same.
+* `vulkanwindow`, two starts each way: libgl took a median of 0.34 to 0.38 ms over Vulkan and 0.62
+  to 1.64 ms with VirGL. The host was busy.
+* GL Demo ran at 61 to 62 pictures per second over Vulkan, which is its limit. `samplerprobe`,
+  `textureupload` and `vulkanwindow` passed, and no pixel differed from Vulkan itself.
+* In earlier runs the whole guest stood still for up to two seconds, with both drivers and also on
+  the empty desktop. The cause is unknown. In the run above it did not happen.
+
+A card that anyOS drives itself has not been tried, as there is no such driver yet.
 
 Two things in libgl held cards back, whichever driver they have. It never told the driver to
 leave out faces that look away (`GL_CULL_FACE`), and each `glClear` also cleared the picture in

@@ -480,15 +480,22 @@ pub fn load() -> Option<GpuDrv> {
     Adapter::detect().graphics()
 }
 
-/// The driver that draws through Vulkan, if the user wants it, see
-/// docs/graphics-api.md. It may still find no device when it starts.
+/// The driver that draws through Vulkan, on a graphics card unless the user
+/// wants something else, see docs/graphics-api.md. It may still find no
+/// device when it starts.
 pub fn load_vulkan() -> Option<GpuDrv> {
     match chosen().trim_ascii() {
         b"vulkan" => open_vulkan(false),
-        // Without a card nobody has to ask, which would start the graphics service.
-        b"card" if libsyscall::gpu_3d_has_hw() => open_vulkan(true),
+        b"card" | b"" if card_with_vulkan() => open_vulkan(true),
         _ => None,
     }
+}
+
+/// Does not start the graphics service, which would only find the processor.
+fn card_with_vulkan() -> bool {
+    use libsyscall::vulkan::{CAPS, ONLY_A_CARD};
+    let mut caps = [0u8; 256];
+    libsyscall::gpu_vulkan(CAPS, 0, caps.as_mut_ptr() as u64, caps.len() as u64, ONLY_A_CARD) != 0
 }
 
 /// The way that the user wants. Apps do not get the environment of a

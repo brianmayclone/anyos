@@ -1022,7 +1022,7 @@ FIFO display and device cursor. Guest checks used QEMU emulation. Native SVGA3D 
 <a id="driver-gpu-virtio"></a>
 ### VirtIO GPU
 
-Display and mouse pointer in a VM. With virglrenderer on the host, OpenGL runs on the graphics card of the host, checked on AMD Granite Ridge and a GeForce RTX 5090. With Venus, Vulkan programs run too, checked on the RTX 5090. Without these host features 3D is computed by the processor. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Display and mouse pointer in a VM. With virglrenderer on the host, OpenGL runs on the graphics card of the host, checked on AMD Granite Ridge and a GeForce RTX 5090. With Venus, Vulkan programs run too, checked on the RTX 5090. Programs with libgl then draw through Vulkan, checked with Forger and GL Demo. Without these host features 3D is computed by the processor. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `VirtIO VGA`, `VirGL`, `VirtIO GPU PCI`, `Venus`
 - **Device IDs** `1AF4:1050`

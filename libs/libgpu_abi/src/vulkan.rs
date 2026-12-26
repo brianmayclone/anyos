@@ -13,6 +13,8 @@ pub const CONTROL: u64 = 3;
 pub const MEMORY: u64 = 4;
 /// a: address for 256 bytes, b: 256.
 pub const CAPS: u64 = 7;
+/// For CAPS: only if a card does the work. Does not start the service.
+pub const ONLY_A_CARD: u64 = 1;
 /// a: address of the memory, b: number of its resource, 0 for the page of WATCH.
 pub const FREE: u64 = 8;
 /// a: bytes, b: a number that this program does not use yet, c: object or zero.
