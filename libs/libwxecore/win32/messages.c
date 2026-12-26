@@ -1871,6 +1871,19 @@ int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
     return native_paint(h, 0) || wxe_call(0x13a, h, U(rect), erase, 0);
 }
 
+// Only top-level windows answer the query for a surface. A child draws on the
+// one of the window around it. Message-only windows have none.
+static int has_surface(u32 h) {
+    enter();
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        Owner *o = find_window(h);
+        if (!o || !(o->info.style & 0x40000000u) || !o->info.parent) break; // not WS_CHILD
+        h = o->info.parent;
+    }
+    leave();
+    return wxe_call(0x14f, h, 0, 0, 0) != 0;
+}
+
 int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
     u32 serial = foreign_surface(h);
     if (serial)
@@ -1886,8 +1899,8 @@ int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
     u32 fallback = local ? 0 : wxe_call(0x12d, h, 0, 0, 0);
     if (!local && !fallback)
         return fail(50); // native child controls paint in the anyUI host
-    if (!wxe_call(0x14f, h, 0, 0, 0))
-        return 1; // message-only window, no surface
+    if (!has_surface(h))
+        return 1;
     // Stage earlier native events in order. Bound the work even under
     // continuous mouse motion and never call client code with the lock held.
     if (!native_paint(h, 1)) {

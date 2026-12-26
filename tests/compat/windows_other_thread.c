@@ -31,6 +31,7 @@ API(intptr_t) DispatchMessageW(const Msg *);
 API(int) InvalidateRect(H, const int *, int);
 API(int) ValidateRect(H, const int *);
 API(int) UpdateWindow(H);
+API(intptr_t) SendMessageW(H, U, H, intptr_t);
 API(int) RedrawWindow(H, const int *, H, U);
 API(int) GetClientRect(H, int *);
 API(int) GetWindowRect(H, int *);
@@ -72,7 +73,12 @@ static void check(const char *what, int ok) {
     }
     SetLastError(0);
 }
+enum { PAINT_NOW = 0x8001 }; // WM_APP + 1
 static intptr_t __stdcall proc(H h, U m, H w, intptr_t l) {
+    if (m == PAINT_NOW) { // no message loop runs between the two calls
+        U before = paints;
+        return InvalidateRect(h, 0, 0) && UpdateWindow(h) && paints == before + 1;
+    }
     if (m == 0x0f) return ++paints, ValidateRect(h, 0), 0;
     if (m == 0x05) ++sizes;
     if (m == 0x0c) ++texts;
@@ -103,6 +109,7 @@ static void paint(H h) {
     before = paints;
     check("UpdateWindow", InvalidateRect(h, 0, 0) && UpdateWindow(h));
     check("painted by UpdateWindow", paints > before);
+    check("UpdateWindow on its own thread", SendMessageW(h, PAINT_NOW, 0, 0) == 1);
     before = paints;
     check("RedrawWindow", RedrawWindow(h, 0, 0, 0x101)); // RDW_INVALIDATE | RDW_UPDATENOW
     check("painted by RedrawWindow", paints > before);
