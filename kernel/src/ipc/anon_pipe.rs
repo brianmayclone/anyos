@@ -9,6 +9,7 @@
 //!   `PIPES`, matching the TCP receive path's missed-wakeup fix.
 //! - Never hold the lock during `serial_println!` or `schedule()`.
 
+use super::watch::{notify, Source};
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, collections::VecDeque, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -270,6 +271,8 @@ pub(crate) fn open_fifo(
                 for &tid in &wake[..n] {
                     crate::task::scheduler::wake_thread(tid);
                 }
+                notify(Source::Data(previous));
+                notify(Source::Room(previous));
                 return Ok((previous, wait));
             }
         }
@@ -396,6 +399,7 @@ pub fn decref_read(pipe_id: u32) {
     for i in 0..wake_count {
         crate::task::scheduler::wake_thread(writers_to_wake[i]);
     }
+    notify(Source::Room(pipe_id));
 }
 
 /// Shut down a single AF_UNIX direction for every alias of the socket.
@@ -418,6 +422,8 @@ pub(crate) fn shutdown_channel(id: u32) {
     for &tid in readers[..nr].iter().chain(&writers[..nw]) {
         crate::task::scheduler::wake_thread(tid);
     }
+    notify(Source::Data(id));
+    notify(Source::Room(id));
 }
 
 /// Decrement the write-end reference count.
@@ -454,6 +460,7 @@ pub fn decref_write(pipe_id: u32) {
     for i in 0..wake_count {
         crate::task::scheduler::wake_thread(readers_to_wake[i]);
     }
+    notify(Source::Data(pipe_id));
 }
 
 /// Read from a pipe. Blocks if the buffer is empty and writers still exist.
@@ -565,8 +572,7 @@ pub fn read_with_info(pipe_id: u32, buf: &mut [u8], nonblock: bool, interruptibl
                     &mut pipe.blocked_reader_count,
                     tid,
                 );
-                let wake_at = crate::arch::hal::timer_current_ticks().wrapping_add(1);
-                crate::task::scheduler::prepare_to_block_until(wake_at);
+                prepare_to_block(registered, interruptible);
                 Err(!registered) // signal: must block; true = waiter list full
             }
         };
@@ -580,7 +586,10 @@ pub fn read_with_info(pipe_id: u32, buf: &mut [u8], nonblock: bool, interruptibl
         }
 
         match result {
-            Ok(n) => return n,
+            Ok(n) => {
+                notify(Source::Room(pipe_id));
+                return n;
+            }
             Err(overflow) => {
                 if overflow {
                     // Log OUTSIDE the lock — safe now
@@ -591,6 +600,9 @@ pub fn read_with_info(pipe_id: u32, buf: &mut [u8], nonblock: bool, interruptibl
                 }
                 // Block state was already published while holding PIPES above.
                 crate::task::scheduler::schedule();
+                if interruptible {
+                    crate::task::scheduler::arm_signal_sleep(None);
+                }
             }
         }
     }
@@ -659,6 +671,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
         let mut readers_to_wake: [u32; MAX_BLOCKED] = [0; MAX_BLOCKED];
         let mut r_wake = 0;
 
+        let mut queued = false;
         let result = {
             let mut guard = PIPES.lock();
             if !can_queue_rights(&*guard, pipe_id, &info) {
@@ -734,6 +747,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                 pipe.buffer.extend(&remaining[..n]);
                 pipe.writes = pipe.writes.wrapping_add(1);
                 written += n;
+                queued = true; // also a packet without data
 
                 // Wake blocked readers since we added data
                 r_wake = drain_waiters(
@@ -754,8 +768,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                         &mut pipe.blocked_writer_count,
                         tid,
                     );
-                    let wake_at = crate::arch::hal::timer_current_ticks().wrapping_add(1);
-                    crate::task::scheduler::prepare_to_block_until(wake_at);
+                    prepare_to_block(registered, interruptible);
                     Err(!registered) // signal: must block to write more; true = full
                 }
             } else if nonblock {
@@ -772,8 +785,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                     &mut pipe.blocked_writer_count,
                     tid,
                 );
-                let wake_at = crate::arch::hal::timer_current_ticks().wrapping_add(1);
-                crate::task::scheduler::prepare_to_block_until(wake_at);
+                prepare_to_block(registered, interruptible);
                 Err(!registered) // signal: must block; true = full
             }
         };
@@ -781,6 +793,11 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
         // Wake outside the lock
         for i in 0..r_wake {
             crate::task::scheduler::wake_thread(readers_to_wake[i]);
+        }
+
+        // Before a wait for more room too: the reader may poll.
+        if queued {
+            notify(Source::Data(pipe_id));
         }
 
         match result {
@@ -795,6 +812,9 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                 }
                 // Block state was already published while holding PIPES above.
                 crate::task::scheduler::schedule();
+                if interruptible {
+                    crate::task::scheduler::arm_signal_sleep(None);
+                }
             }
         }
     }
@@ -848,6 +868,8 @@ pub(crate) fn set_capacity(pipe_id: u32, size: usize) -> Option<u32> {
     let pipe = find_pipe(&mut guard, pipe_id)?;
     if pipe.buffer.len() > size { return None; }
     pipe.capacity = size;
+    drop(guard);
+    notify(Source::Room(pipe_id));
     Some(size as u32)
 }
 
@@ -927,6 +949,23 @@ fn find_pipe_slot<'a>(
 ) -> Option<&'a mut Option<Box<AnonPipe>>> {
     let slot = &mut slots[id as usize % MAX_PIPES];
     slot.as_ref().is_some_and(|p| p.id == id).then_some(slot)
+}
+
+/// Longest sleep of a thread that the other end will wake.
+const LONGEST_TICKS_MS: u32 = 100;
+
+/// Publish the sleep under PIPES. Only callers that signals can interrupt
+/// sleep long, since a signal wakes them too.
+fn prepare_to_block(registered: bool, interruptible: bool) {
+    use crate::{arch::hal, task::scheduler};
+    let now = hal::timer_current_ticks();
+    if registered && interruptible {
+        let ticks = (hal::timer_frequency_hz() as u32 * LONGEST_TICKS_MS / 1000).max(1);
+        if !scheduler::arm_signal_sleep(Some(now.wrapping_add(ticks))) {
+            return;
+        }
+    }
+    scheduler::prepare_to_block_until(now.wrapping_add(1));
 }
 
 fn remove_waiter(waiters: &mut [u32], count: &mut usize, tid: u32) {

@@ -11,3 +11,4 @@ pub mod pipe;
 pub mod pty;
 pub mod shared_memory;
 pub mod signal;
+pub(crate) mod watch;

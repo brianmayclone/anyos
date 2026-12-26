@@ -1407,17 +1407,20 @@ fn select_wait(
         }
         if data.is_none() {
             let mut wait = data_wait::DataWait::default();
+            wait.begin();
             for fd in 0..nfds as usize {
-                if input[0][fd / 8] & 1 << (fd % 8) != 0 {
+                let wanted = |set: usize| input[set][fd / 8] & 1 << (fd % 8) != 0;
+                let events = i16::from(wanted(0)) | i16::from(wanted(1)) << 2 | i16::from(wanted(2)) << 1;
+                if events != 0 {
                     if let Some(entry) = crate::task::scheduler::current_fd_get(fd as u32) {
-                        wait.add(entry.kind, 1);
+                        wait.add(entry.kind, events);
                     }
                 }
             }
             data = Some(wait);
         }
         if let Some(data) = &mut data {
-            data.sleep();
+            data.sleep(limit.map(|ticks| ticks.saturating_sub(waited_ticks(start))));
         }
     }
 }
@@ -1505,6 +1508,7 @@ fn poll_with_deadline(fds_ptr: u64, nfds: u32, timeout_ticks: Option<u32>) -> u6
         }
         if data.is_none() {
             let mut wait = data_wait::DataWait::default();
+            wait.begin();
             for entry in entries.iter().filter(|e| e.fd >= 0) {
                 if let Some(open) = crate::task::scheduler::current_fd_get(entry.fd as u32) {
                     wait.add(open.kind, entry.events);
@@ -1513,7 +1517,7 @@ fn poll_with_deadline(fds_ptr: u64, nfds: u32, timeout_ticks: Option<u32>) -> u6
             data = Some(wait);
         }
         if let Some(data) = &mut data {
-            data.sleep();
+            data.sleep(timeout_ticks.map(|limit| limit.saturating_sub(waited_ticks(start))));
         }
     };
     // Only revents is an output. Recheck permissions after a blocking wait

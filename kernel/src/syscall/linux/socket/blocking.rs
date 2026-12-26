@@ -47,7 +47,7 @@ pub(super) fn wait(
         if scheduler::current_signal_interrupts_io() {
             return Err(if limit == 0 { ERESTARTSYS } else { EINTR });
         }
-        data.sleep();
+        data.sleep(None);
     }
 }
 

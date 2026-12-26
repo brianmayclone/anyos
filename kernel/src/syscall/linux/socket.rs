@@ -2075,6 +2075,22 @@ pub(super) fn connection(socket_id: u32) -> Option<u32> {
     connection_of(&socket_entry(socket_id)?)
 }
 
+/// What wakes a thread that waits for a socket.
+pub(super) enum Wakes {
+    /// The channels of a connected Unix socket.
+    Pair { rx: u32, tx: u32 },
+    /// A listening Unix socket.
+    Listener(u32),
+}
+
+pub(super) fn wakes(socket_id: u32) -> Option<Wakes> {
+    match socket_entry(socket_id)?.state {
+        LinuxSocketState::UnixPair { rx, tx, .. } => Some(Wakes::Pair { rx, tx }),
+        LinuxSocketState::UnixBound { token } => Some(Wakes::Listener(token)),
+        _ => None,
+    }
+}
+
 fn connection_of(entry: &LinuxSocketEntry) -> Option<u32> {
     match entry.state {
         LinuxSocketState::TcpConnected { tcp_id, .. } | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => Some(tcp_id),

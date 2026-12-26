@@ -71,13 +71,30 @@ impl Timer {
         )
     }
 
-    pub(super) fn read(&self, ptr: u64, len: u64) -> u64 {
+    /// Ticks until the end, at least one. None if it is not set.
+    pub(super) fn ticks_left(&self) -> Option<u32> {
+        let state = self.state.lock();
+        if state.pending != 0 {
+            return Some(1);
+        }
+        if state.deadline == 0 {
+            return None;
+        }
+        // Setting the clock moves the end. The caller's limit covers that.
+        let left = state.deadline.saturating_sub(now(state.wall)).min(SECOND) as u64;
+        let end = crate::arch::hal::timer_tick_after_ns(left) as u32;
+        Some((end.wrapping_sub(crate::arch::hal::timer_current_ticks()) as i32).max(1) as u32)
+    }
+
+    pub(super) fn read(&self, id: u32, ptr: u64, len: u64) -> u64 {
         if len < 8 {
             return linux_err(EINVAL);
         }
         if !handlers::helpers::is_user_range_writable(ptr, 8) {
             return linux_err(EFAULT);
         }
+        let mut waiter = Waiter::default();
+        let registered = !self.nonblock.load(Ordering::Acquire) && waiter.add(Source::Event(id));
         loop {
             let count = {
                 let mut state = self.state.lock();
@@ -98,9 +115,8 @@ impl Timer {
             if scheduler::current_signal_interrupts_io() {
                 return linux_err(EINTR);
             }
-            // As for eventfd, sleep one native tick. Another thread can
-            // rearm a disarmed timer or move its deadline earlier.
-            crate::net::wait_for_poll_progress();
+            // Another thread can rearm the timer, which wakes this one.
+            data_wait::sleep_for(&waiter, registered, self.ticks_left());
         }
     }
 }
@@ -225,6 +241,9 @@ pub(in crate::syscall::linux) fn settime(
         };
         previous
     };
+    if let Some(FdKind::LinuxEvent { id }) = scheduler::current_fd_get(fd).map(|e| e.kind) {
+        notify(Source::Event(id));
+    }
     if prior == 0 {
         0
     } else {

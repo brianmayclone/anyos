@@ -296,6 +296,7 @@ pub(super) fn release(token: u32) {
     for peer in binding.pending {
         socket_decref(peer);
     }
+    crate::ipc::watch::notify(crate::ipc::watch::Source::Listener(token));
 }
 
 pub(in crate::syscall::linux) fn unlink(path: &str) -> Option<u64> {
@@ -575,10 +576,13 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         socket_decref(peer);
         return linux_err(outcome);
     }
+    crate::ipc::watch::notify(crate::ipc::watch::Source::Listener(token));
     0
 }
 
 pub(super) fn accept(fd: u32, token: u32, ptr: u64, lenp: u64, flags: u64) -> u64 {
+    let mut waiter = crate::ipc::watch::Waiter::default();
+    let registered = !fd_nonblock(fd) && waiter.add(crate::ipc::watch::Source::Listener(token));
     let socket_id = loop {
         {
             let mut bindings = BINDINGS.lock();
@@ -598,7 +602,7 @@ pub(super) fn accept(fd: u32, token: u32, ptr: u64, lenp: u64, flags: u64) -> u6
         if scheduler::current_has_pending_signal() {
             return linux_err(EINTR);
         }
-        handlers::sys_sleep(2);
+        data_wait::sleep_for(&waiter, registered, None);
     };
     publish_accepted(socket_id, flags, ptr, lenp, &(AF_UNIX as u16).to_ne_bytes())
 }

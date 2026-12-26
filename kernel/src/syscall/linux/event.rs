@@ -6,6 +6,7 @@ pub(super) mod inotify;
 pub(super) mod signalfd;
 pub(super) mod timerfd;
 use crate::{
+    ipc::watch::{notify, Source, Waiter},
     fs::fd_table::{FdKind, MAX_FDS},
     sync::spinlock::Spinlock,
     task::scheduler,
@@ -193,7 +194,7 @@ pub(super) fn counter_io(id: u32, ptr: u64, len: u64, nonblock: bool, write: boo
         return linux_err(EBADF);
     };
     if let Object::Timer(timer) = obj.as_ref() {
-        return if write { linux_err(EINVAL) } else { timer.read(ptr, len) };
+        return if write { linux_err(EINVAL) } else { timer.read(id, ptr, len) };
     }
     if let Object::Signal(signal) = obj.as_ref() {
         return if write { linux_err(EINVAL) } else { signal.read(ptr, len) };
@@ -222,6 +223,7 @@ pub(super) fn counter_io(id: u32, ptr: u64, len: u64, nonblock: bool, write: boo
         }
         0
     };
+    let mut waiting: Option<(Waiter, bool)> = None;
     loop {
         let mut counter = state.lock();
         let old = counter.value;
@@ -233,7 +235,15 @@ pub(super) fn counter_io(id: u32, ptr: u64, len: u64, nonblock: bool, write: boo
             if scheduler::current_has_pending_signal() {
                 return linux_err(EINTR);
             }
-            crate::net::wait_for_poll_progress();
+            match &waiting {
+                Some((waiter, registered)) => data_wait::sleep_for(waiter, *registered, None),
+                // Look again before the first sleep.
+                None => {
+                    let mut waiter = Waiter::default();
+                    let registered = waiter.add(Source::Event(id));
+                    waiting = Some((waiter, registered));
+                }
+            }
             continue;
         }
         let read = if *semaphore { 1 } else { old };
@@ -244,6 +254,7 @@ pub(super) fn counter_io(id: u32, ptr: u64, len: u64, nonblock: bool, write: boo
             counter.value -= read;
         }
         drop(counter);
+        notify(Source::Event(id));
         if !write && !copy_to_user_bytes(ptr, &read.to_le_bytes(), 8) {
             return linux_err(EFAULT);
         }
@@ -303,6 +314,37 @@ fn object_ready(id: u32, events: i16, depth: u8) -> (i16, u64) {
             )
         }
         _ => (0, 0),
+    }
+}
+
+/// What can wake a thread that waits for an object.
+pub(super) enum Kind {
+    Counter,
+    Timer,
+    /// The active watches with their events.
+    Epoll(Vec<(FdKind, i16)>),
+    /// Nothing does.
+    Other,
+}
+
+pub(super) fn kind(id: u32) -> Kind {
+    match lookup(id).as_deref() {
+        Some(Object::Counter { .. }) => Kind::Counter,
+        Some(Object::Timer(_)) => Kind::Timer,
+        Some(Object::Epoll(list)) => Kind::Epoll(active(&list.lock()).collect()),
+        _ => Kind::Other,
+    }
+}
+
+fn active(watches: &[Watch]) -> impl Iterator<Item = (FdKind, i16)> + '_ {
+    watches.iter().filter(|w| !w.disabled).map(|w| (w.kind, w.mask as i16))
+}
+
+/// Ticks until a timerfd ends. None if it is not set.
+pub(super) fn timer_ticks(id: u32) -> Option<u32> {
+    match lookup(id).as_deref() {
+        Some(Object::Timer(timer)) => timer.ticks_left(),
+        _ => None,
     }
 }
 
@@ -408,6 +450,12 @@ pub(super) fn control(epfd: u32, op: u32, fd: u32, ptr: u64) -> u64 {
         (3, Some(i)) => entries[i] = watch,
         _ => return linux_err(ENOENT),
     }
+    drop(entries);
+    drop(_graph);
+    // Another thread may wait for this instance with the old list.
+    if let Some(FdKind::LinuxEvent { id }) = scheduler::current_fd_get(epfd).map(|e| e.kind) {
+        notify(Source::Event(id));
+    }
     0
 }
 
@@ -435,6 +483,9 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
     // Size the snapshot to this epoll instance, independently of RLIMIT_NOFILE.
     let watches = list.lock().len();
     let mut snapshot = Vec::with_capacity(watches);
+    let FdKind::LinuxEvent { id } = scheduler::current_fd_get(fd).map_or(FdKind::None, |e| e.kind) else {
+        return linux_err(EBADF);
+    };
     let mut data = data_wait::DataWait::default();
     loop {
         let mut count = 0;
@@ -500,10 +551,13 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
             return linux_err(EINTR);
         }
         // Watches can change meanwhile. An edge-triggered one may leave data.
-        data.clear();
-        for watch in snapshot.iter().filter(|w| !w.disabled) {
-            data.add(watch.kind, watch.mask as i16);
+        if !data.covers(active(&snapshot)) {
+            data.begin();
+            for (kind, events) in active(&snapshot) {
+                data.add(kind, events);
+            }
+            data.add_instance(id);
         }
-        data.sleep();
+        data.sleep((ms >= 0).then(|| timeout.saturating_sub(io::waited_ticks(start))));
     }
 }
