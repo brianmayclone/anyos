@@ -122,7 +122,7 @@ def main():
                    ("mac panel | grep -i -e checks -e fail", "panel: 19 checks, 0 failures"),
                    ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
                    ("mac arrange | grep -i -e checks -e fail", "arrange: 49 checks, 0 failures"),
-                   ("mac layers | grep -i -e checks -e fail", "layers: 64 checks, 0 failures"),
+                   ("mac layers | grep -i -e checks -e fail", "layers: 72 checks, 0 failures"),
                    ("mac network | grep -i -e checks -e fail", "network: 20 checks, 0 failures"),
                    ("mac remote | grep -i -e checks -e fail", "remote: 30 checks, 0 failures"),
                    ("mac curl | grep -i -e checks -e fail", "12 checks, 0 failures"),
@@ -138,11 +138,11 @@ def main():
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 122 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 140 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
         if args.metal_library:
-            checks.append(("MXE_METAL=1 mac metal /opt/mxe/test.metallib | grep -i -e checks -e fail", "metal: 124 checks, 0 failures"))
+            checks.append(("MXE_METAL=1 mac metal /opt/mxe/test.metallib | grep -i -e checks -e fail", "124 checks, 0 failures"))
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
     script = args.output / "run.sh"
