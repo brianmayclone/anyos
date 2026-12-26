@@ -342,10 +342,10 @@ fn render_clock() {
         "December",
     ];
     let name = t(months.get(month.wrapping_sub(1) as usize).unwrap_or(&""));
-    let date = if matches!(i18n::lang(), "de" | "gsw") {
-        format!("{}. {}", day, name)
-    } else {
-        format!("{} {}", name, day)
+    let date = match i18n::lang() {
+        "de" | "gsw" => format!("{}. {}", day, name),
+        "fr" | "it" => format!("{} {}", day, name.to_lowercase()),
+        _ => format!("{} {}", name, day),
     };
     a.date.set_text(&date);
     let utc = timezone::now_utc();

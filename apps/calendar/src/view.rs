@@ -525,7 +525,7 @@ impl View {
             let is_today = day == today;
             let wd = day_name(weekday(day));
             let (_, _, dn) = civil_from_days(day);
-            text_centered(c, cx, 8, if is_today { k.accent } else { k.dim }, 0, 11, wd);
+            text_centered(c, cx, 2, if is_today { k.accent } else { k.dim }, 0, 11, wd);
             if is_today {
                 c.fill_circle(cx, 33, 15, k.accent);
                 text_centered(c, cx, 24, 0xFFFFFFFF, 1, 17, &format!("{}", dn));
