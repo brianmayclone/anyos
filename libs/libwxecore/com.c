@@ -737,6 +737,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return hr;
     ActivationFilter *filter = __atomic_load_n(&process_filter, __ATOMIC_ACQUIRE);
     static const Guid no_replacement = {{0}};
+int wxe_complete_class(const void *id);
+uint32_t wxe_complete_factory(const void *iid, void **out);
     Guid replacement = no_replacement;
     if (filter) {
         // Direct class requests are ACTIVATIONTYPE_UNCATEGORIZED. Apply
@@ -869,6 +871,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     Object *object = match->object;
     hr = object->vt->query(object, iid, out);
     enter();
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_complete_class(id))
+        return wxe_complete_factory(iid, out);
     --match->readers;
     object = detach(match);
     leave();
