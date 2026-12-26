@@ -337,6 +337,18 @@ unmaps the region or exits.
 
 Both calls require `CAP_AUDIO`. The output is interleaved S16_LE at 48 kHz. A write accepts up to 16 KiB, always in complete stereo frames. Retry only the remaining suffix. Command 6 takes a slot from 0 through 15 in `arg`. Commands 7 and 8 take a PID in `arg`, and 8 takes a gain from 0 through 100 in `value`. These three commands only expose streams owned by the current UID and return `u32::MAX` for invalid or inaccessible targets. The kernel selects the stream for write, stop and drain using the calling process leader.
 
+## Screen recording
+
+| # | Name | Args | Return | Description |
+|---|------|------|--------|-------------|
+| 733 | `screen_record` | operation, buf_ptr, buf_size, info_ptr | status | Requires `display` and the foreground desktop session. Operation 0 asks the user, 1 reads a picture, 2 ends the recording |
+
+Reading returns 0 until the user has answered, 1 with a picture, 2 if the
+buffer is too small and `u32::MAX` once the recording was refused or ended.
+Buffer and info are those of `capture_screen`. The grant belongs to the thread
+that asked. The desktop shows its name in the question and an indicator while
+it records. A recording that is not read for 5 seconds ends.
+
 ## Camera
 
 | # | Name | Args | Return | Description |

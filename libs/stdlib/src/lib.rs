@@ -98,6 +98,8 @@ pub mod audio;
 #[cfg(not(feature = "host"))]
 pub mod camera;
 #[cfg(not(feature = "host"))]
+pub mod screen_record;
+#[cfg(not(feature = "host"))]
 pub mod printing;
 #[cfg(not(feature = "host"))]
 pub mod bundle;

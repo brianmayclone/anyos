@@ -354,6 +354,10 @@ pub(crate) fn dispatch_inner(
             handlers::capture::control(18 + arg1 as u32, arg2, arg3 as u32)
         }
         #[cfg(target_arch = "x86_64")]
+        SYS_SCREEN_RECORD => {
+            handlers::capture::screen::sys_screen_record(arg1 as u32, arg2, arg3 as u32, arg4)
+        }
+        #[cfg(target_arch = "x86_64")]
         SYS_AUDIO_CTL if matches!(arg1, 11..=17 | 23..=25) => {
             handlers::capture::control(arg1 as u32, arg2, arg3 as u32)
         }

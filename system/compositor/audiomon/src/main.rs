@@ -6,7 +6,7 @@ anyos_std::entry!(main);
 #[path = "../../shared/src/tray.rs"]
 mod tray;
 use anyos_std::{
-    audio::{self, InputSource},
+    audio::{self, CaptureSource, InputSource},
     i18n::t,
 };
 use libcompositor_client::{
@@ -64,8 +64,8 @@ fn glyph(s: &mut Surface, x: i32, y: i32, input: bool, level: u8, color: u32) {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Levels {
-    /// Microphone and camera
-    captures: [Option<audio::CaptureRequest>; 2],
+    /// Microphone, camera and screen
+    captures: [Option<audio::CaptureRequest>; 3],
     usb: Option<audio::UsbRequest>,
     has_audio: bool,
     output: u8,
@@ -77,7 +77,7 @@ impl Levels {
         let usb = audio::usb_request();
         let has_audio = audio::audio_is_available();
         let input = audio::input_gain(None);
-        if !has_audio && input.is_none() && captures == [None, None] && usb.is_none() {
+        if !has_audio && input.is_none() && captures.iter().all(Option::is_none) && usb.is_none() {
             return None;
         }
         Some(Self {
@@ -102,7 +102,7 @@ impl Levels {
     fn rows(self) -> usize {
         usize::from(self.has_audio) + usize::from(self.input.is_some())
     }
-    /// From top to bottom, the camera first
+    /// From top to bottom, the screen first
     fn captures(self) -> impl Iterator<Item = audio::CaptureRequest> {
         self.captures.into_iter().rev().flatten()
     }
@@ -142,11 +142,13 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
             s.fill_rect(18, y, WIDTH - 36, 1, track);
         }
         s.fill_circle_aa(23, y + 20, 5, indicator(r));
-        let title = match (r.active, levels.input) {
-            (true, _) if r.camera => t("Camera in use"),
-            (false, _) if r.camera => t("Allow camera access?"),
-            (true, _) => t("Recording"),
-            (_, Some((InputSource::LineIn, _))) => t("Allow line input?"),
+        let title = match (r.source, r.active, levels.input) {
+            (CaptureSource::Screen, true, _) => t("Screen is being recorded"),
+            (CaptureSource::Screen, false, _) => t("Allow screen recording?"),
+            (CaptureSource::Camera, true, _) => t("Camera in use"),
+            (CaptureSource::Camera, false, _) => t("Allow camera access?"),
+            (_, true, _) => t("Recording"),
+            (_, _, Some((InputSource::LineIn, _))) => t("Allow line input?"),
             _ => t("Allow microphone access?"),
         };
         s.text(36, y + 20 - s.line_height(0, 14) / 2, fg, 0, 14, title);
@@ -158,7 +160,7 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
                 y + 58,
                 18,
                 254,
-                if r.camera {
+                if r.source == CaptureSource::Camera {
                     t("Stop camera")
                 } else {
                     t("Stop recording")
@@ -227,7 +229,7 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
 fn indicator(r: audio::CaptureRequest) -> u32 {
     if !r.active {
         0xffffad27
-    } else if r.camera {
+    } else if r.source == CaptureSource::Camera {
         0xff36d679
     } else {
         0xffff5838
@@ -269,9 +271,9 @@ fn main() {
             let next = Levels::read();
             let theme = anyos_std::ui::window::get_theme() != 0;
             if next != levels || light != theme {
-                let old = levels.map_or([None, None], |v| v.captures);
+                let old = levels.map_or([None; 3], |v| v.captures);
                 let asked = levels.and_then(|v| v.usb);
-                let changed = next.map_or([None, None], |v| v.captures) != old
+                let changed = next.map_or([None; 3], |v| v.captures) != old
                     || next.and_then(|v| v.usb) != asked;
                 if changed
                     || next.map(|v| v.has_audio) != levels.map(|v| v.has_audio)
@@ -289,7 +291,7 @@ fn main() {
                     let ink = if light { 0xff1d1d1f } else { 0xfff1f1f4 };
                     let mut px = [0; 48 * 48];
                     let mut icon = Surface::icon(&mut px);
-                    if v.captures().any(|r| r.camera) {
+                    if v.captures().any(|r| r.source == CaptureSource::Camera) {
                         camera(&mut icon, ink);
                     } else {
                         glyph(&mut icon, 8, 8, !v.has_audio, v.value(0), ink);
@@ -299,8 +301,9 @@ fn main() {
                         prompt_time = anyos_std::sys::uptime_ms();
                     }
                     // One dot each, so that a camera does not hide a recording
+                    let (step, size, dot) = if v.captures().count() > 2 { (5, 2, 32) } else { (10, 3, 45) };
                     for (i, r) in v.captures().enumerate() {
-                        icon.shape(13, 3 + 10 * i as i32, 3, indicator(r), |x, y| x * x + y * y <= 45 * 45);
+                        icon.shape(13, 3 + step * i as i32, size, indicator(r), |x, y| x * x + y * y <= dot * dot);
                     }
                     if v.captures().any(|r| r.active) {
                         let shown = client.try_set_icon(ICON, &px);

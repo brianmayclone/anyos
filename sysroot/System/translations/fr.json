@@ -6238,6 +6238,8 @@
   "Recording": "Enregistrement en cours",
   "Stop recording": "Arrêter l’enregistrement",
   "Allow camera access?": "Autoriser l’accès à la caméra ?",
+  "Allow screen recording?": "Autoriser l’enregistrement de l’écran ?",
+  "Screen is being recorded": "L’écran est enregistré",
   "Camera in use": "Caméra active",
   "Stop camera": "Arrêter la caméra",
   "Allow microphone access?": "Autoriser l’accès au microphone ?",

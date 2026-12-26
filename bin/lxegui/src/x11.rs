@@ -25,6 +25,7 @@ mod indirect;
 mod software;
 mod present;
 mod protocol;
+mod record;
 pub(crate) mod shared;
 pub(crate) mod shm;
 mod size;
@@ -2340,6 +2341,13 @@ impl Display {
                 }
                 self.dirty |= dest.mapped;
             }
+            73 if b.len() >= 8 && id(b, 4) == ROOT => {
+                let mut picture = Vec::new();
+                record::image(
+                    SEQUENCE.load(Ordering::Relaxed), b, self.desktop.screen, &self.application, &mut picture,
+                );
+                send(fd, &picture)?;
+            }
             73 => self.tree.get_image(
                 SEQUENCE.load(Ordering::Relaxed),
                 b,
@@ -2473,7 +2481,10 @@ fn shared_memory(
     let find = |displays: &[&mut Display]| displays.iter().position(|d| d.base == memory);
     let segment = find(&displays).and_then(|i| displays[i].segments.get(id(b, segment_at)));
     let owner = displays.iter().position(|d| d.base == surface);
-    let depth = owner.and_then(|i| displays[i].tree.get(id(b, 4)).ok()).map(|s| s.depth);
+    let root = b[1] == shm::GET && b.len() >= 8 && id(b, 4) == ROOT;
+    let depth = if root { Some(24) } else {
+        owner.and_then(|i| displays[i].tree.get(id(b, 4)).ok()).map(|s| s.depth)
+    };
     if b[1] == shm::PUT {
         return match shm::put(seq, b, segment, depth, picture) {
             Ok(event) => Ok(Some(event)),
@@ -2484,13 +2495,18 @@ fn shared_memory(
         Ok(core) => core,
         Err(error) => return send(fd, &error).map(|_| None),
     };
-    let d = &mut *displays[owner.ok_or("missing drawable")?];
-    d.shared.pull(id(b, 4), &mut d.tree);
-    picture.clear();
-    d.tree.get_image(seq, &core, &mut d.pixels, |part| {
-        picture.extend_from_slice(part);
-        Ok(())
-    })?;
+    if root {
+        let d = &mut *displays[0];
+        record::image(seq, &core, d.desktop.screen, &d.application, picture);
+    } else {
+        let d = &mut *displays[owner.ok_or("missing drawable")?];
+        d.shared.pull(id(b, 4), &mut d.tree);
+        picture.clear();
+        d.tree.get_image(seq, &core, &mut d.pixels, |part| {
+            picture.extend_from_slice(part);
+            Ok(())
+        })?;
+    }
     let segment = find(&displays).and_then(|i| displays[i].segments.get(id(b, segment_at)));
     send(fd, &shm::got(b, segment.ok_or("missing segment")?, picture)).map(|_| None)
 }

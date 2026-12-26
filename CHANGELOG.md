@@ -21,6 +21,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **VNC:** Return, Backspace, the arrows and the function keys work, and letters such as Y and L no longer act as other keys.
 - **Microsoft Office:** the setup no longer fails near its end when an administrator installs from the account of another user.
 - **Sound for more Linux programs:** programs that need PulseAudio, such as OBS Studio, can play sound and record from the microphone. anyOS asks before each recording and shows the name of the program.
+- **Linux programs can record the screen:** a program such as OBS Studio gets the picture of the screen after you have allowed it. An indicator stays visible while it records, and you can stop it there.
 - **Changed files show the right time:** a file that a program overwrites without changing its size gets a new modification time. Before, it kept the old one, and build tools could take it for unchanged.
 - **AVM, USB devices:** a running machine can have a USB device of the computer for itself, such as a drive or a serial adapter. anyOS asks first, and the device comes back when the machine ends. This was tested with Debian and made-up devices. Keyboards, sound devices, cameras and network adapters stay with anyOS.
 - **AVM, 3D:** programs in a Linux machine can draw with Vulkan if *3D acceleration* is on. This was tested with Fedora 45.

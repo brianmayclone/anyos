@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! Session-scoped recording. CAP_AUDIO or CAP_CAMERA permits a request, never consent.
+//! Session-scoped recording. CAP_AUDIO, CAP_CAMERA or CAP_DISPLAY permits a
+//! request, never consent.
 //! The compositor binds its own trusted audiomon child for the current
 //! desktop. A request can only be approved by that exact thread and PD.
-//! Microphone and camera have a place each, with their own consent and
+//! Microphone, camera and screen have a place each, with their own consent and
 //! indicator. A video with sound therefore asks twice.
 use super::{helpers::copy_to_user_bytes, is_compositor, sys_desktop_session, sys_uptime_ms};
 use crate::drivers::usb::{guest, xhci::microphone};
@@ -16,6 +17,8 @@ mod camera;
 
 #[path = "capture/linux.rs"]
 pub(crate) mod linux;
+#[path = "capture/screen.rs"]
+pub(crate) mod screen;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Identity {
@@ -40,11 +43,12 @@ struct Capture {
     session: u32,
     broker: Option<Identity>,
     next_id: u32,
-    requests: [Option<Request>; 2],
+    requests: [Option<Request>; 3],
 }
 
 const MICROPHONE: usize = 0;
 const CAMERA: usize = 1;
+const SCREEN: usize = 2;
 
 // Drop fields in declaration order. Retire the USB stream after releasing
 // the grant lock, including during logout, revocation and process exit.
@@ -78,7 +82,7 @@ fn lock() -> Locked {
 impl Locked {
     fn revoke(&mut self, place: usize) {
         if let Some(r) = self.requests[place].take() {
-            if r.active && r.camera.is_none() && r.microphone.is_none() {
+            if place == MICROPHONE && r.active && r.microphone.is_none() {
                 input::stop();
             }
             if r.recording.is_some() {
@@ -92,6 +96,7 @@ impl Locked {
     fn reset(&mut self) {
         self.revoke(MICROPHONE);
         self.revoke(CAMERA);
+        self.revoke(SCREEN);
         self.broker = None;
         self.session = 0;
     }
@@ -112,7 +117,7 @@ static STATE: Spinlock<Capture> = Spinlock::new(Capture {
     session: 0,
     broker: None,
     next_id: 0,
-    requests: [None, None],
+    requests: [None, None, None],
 });
 
 pub(crate) fn logout() {
@@ -125,7 +130,7 @@ pub(crate) fn exit(tid: u32) {
         state.reset();
         return;
     }
-    for place in [MICROPHONE, CAMERA] {
+    for place in [MICROPHONE, CAMERA, SCREEN] {
         if state.requests[place].as_ref().is_some_and(|r| r.owner.tid == tid) {
             state.revoke(place);
         }
@@ -175,7 +180,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         tid: scheduler::current_tid(),
         pd: scheduler::current_thread_page_directory()?.as_u64(),
     };
-    let name = if matches!(cmd, 11 | 18) {
+    let name = if matches!(cmd, 11 | 18 | screen::ASK) {
         scheduler::current_thread_name()
     } else {
         [0; 32]
@@ -198,7 +203,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         return None;
     }
     let broker = state.broker?;
-    for place in [MICROPHONE, CAMERA] {
+    for place in [MICROPHONE, CAMERA, SCREEN] {
         if state.requests[place]
             .as_ref()
             .is_some_and(|r| now.wrapping_sub(r.updated) > if r.active { 5000 } else { 30000 })
@@ -226,17 +231,19 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
     let place = match cmd {
         11..=13 => MICROPHONE,
         18..=21 => CAMERA,
+        screen::ASK..=screen::END => SCREEN,
         // The monitor asks for each place, and names a request by its number.
         14 => match value {
             40 => MICROPHONE,
             41 => CAMERA,
+            42 => SCREEN,
             _ => return None,
         },
         15 | 17 => (state.requests.iter())
             .position(|r| r.as_ref().is_some_and(|r| r.id as u64 == arg))?,
         _ => return None,
     };
-    if matches!(cmd, 11 | 18) {
+    if matches!(cmd, 11 | 18 | screen::ASK) {
         if state.requests[place].is_some() || caller == broker {
             return None;
         }
@@ -317,7 +324,15 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             }
             Some(n as u32)
         }
-        13 | 21 if caller == r.owner => {
+        // The caller reads the picture itself, right after this.
+        screen::CHECK if caller == r.owner => {
+            let allowed = r.active && r.visible;
+            if allowed {
+                r.updated = now;
+            }
+            Some(allowed as u32)
+        }
+        13 | 21 | screen::END if caller == r.owner => {
             state.revoke(place);
             Some(0)
         }
@@ -326,7 +341,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             buf[..4].copy_from_slice(&r.id.to_le_bytes());
             buf[4..8].copy_from_slice(&r.owner.tid.to_le_bytes());
             buf[8..].copy_from_slice(&r.name);
-            let mode = 1 + u32::from(r.active) + 2 * u32::from(r.camera.is_some());
+            let mode = 1 + u32::from(r.active) + 2 * place as u32;
             drop(state);
             copy_to_user_bytes(arg, &buf, 40).then_some(mode)
         }
@@ -338,7 +353,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             if value != 1 || r.active {
                 return None;
             }
-            if r.camera.is_none() && r.microphone.is_none() && input::start(now).is_none() {
+            if place == MICROPHONE && r.microphone.is_none() && input::start(now).is_none() {
                 state.revoke(place);
                 return None;
             }

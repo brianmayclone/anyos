@@ -510,6 +510,8 @@
   "Recording": "Aufnahme aktiv",
   "Stop recording": "Aufnahme beenden",
   "Allow camera access?": "Kamerazugriff erlauben?",
+  "Allow screen recording?": "Bildschirmaufnahme erlauben?",
+  "Screen is being recorded": "Bildschirm wird aufgenommen",
   "Camera in use": "Kamera aktiv",
   "Stop camera": "Kamera ausschalten",
   "Allow microphone access?": "Mikrofonzugriff erlauben?",

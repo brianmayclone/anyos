@@ -306,6 +306,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_SET_DLL_U32, "set_dll_u32"),
     (SYS_PRINT_RPC, "print_rpc"),
     (SYS_CAMERA, "camera"),
+    (SYS_SCREEN_RECORD, "screen_record"),
     (SYS_CHPASSWD, "chpasswd"),
     (SYS_GRANT_FRAMEBUFFER, "grant_framebuffer"),
     (SYS_REVOKE_FRAMEBUFFER, "revoke_framebuffer"),

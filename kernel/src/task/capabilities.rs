@@ -278,6 +278,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         syscall::SYS_SET_RESOLUTION
         | syscall::SYS_LIST_RESOLUTIONS
         | syscall::SYS_GPU_VIDEO
+        | syscall::SYS_SCREEN_RECORD
         | syscall::SYS_CAPTURE_SCREEN => CAP_DISPLAY,
 
         // Raw devices
