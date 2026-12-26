@@ -232,6 +232,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_CHMOD
         | syscall::SYS_CHOWN
         | syscall::SYS_WXE_ADOPT
+        | syscall::SYS_WXE_REGISTRY
         | syscall::SYS_SET_FILE_TIME
         | syscall::SYS_FILE_SIZE
         | syscall::SYS_RENAME

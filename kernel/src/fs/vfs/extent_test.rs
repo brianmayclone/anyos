@@ -8,7 +8,7 @@ use crate::sync::spinlock::Spinlock;
 use crate::task::scheduler;
 use alloc::{format, vec};
 
-pub(super) const MOUNT: &str = "/Volumes/kunit-extent";
+pub(crate) const MOUNT: &str = "/Volumes/kunit-extent";
 const WRITERS: usize = 4;
 const PIECE: usize = 1536;
 const PIECES: usize = 480;
@@ -236,7 +236,7 @@ fn round(seed: u64) -> Result<(), String> {
 
 /// Run something with an empty exFAT volume in memory at `MOUNT`. `None` if it
 /// cannot be mounted.
-pub(super) fn on_test_volume<T>(run: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn on_test_volume<T>(run: impl FnOnce() -> T) -> Option<T> {
     let own = vfs_lock().is_none();
     if own { init(); }
     crate::drivers::storage::register_device_io(DISK, read, write);

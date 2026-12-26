@@ -395,6 +395,8 @@ pub const SYS_MXE_SPAWN: u32 = 727;
 pub const SYS_WXE_SPAWN: u32 = 711;
 /// Give closed files of older Windows installations to the account of approved ones.
 pub const SYS_WXE_ADOPT: u32 = 731;
+/// Keys of Windows programs on the disk, see `syscall/windows/hives`.
+pub const SYS_WXE_REGISTRY: u32 = 734;
 
 // Multi-monitor display syscalls. The legacy SYS_SCREEN_SIZE / SYS_SET_RESOLUTION
 // / SYS_MAP_FRAMEBUFFER continue to operate on output 0 for backwards

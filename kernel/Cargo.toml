@@ -30,6 +30,7 @@ zeroize = { version = "1", default-features = false, features = ["alloc"] }
 libgpu_abi = { path = "../libs/libgpu_abi" }
 libinf = { path = "../libs/libinf" }
 libiso = { path = "../libs/libiso" }
+libregstore = { path = "../libs/libregstore" }
 libwifi = { path = "../libs/libwifi", features = ["station"] }
 libwxeui = { path = "../libs/libwxeui" }
 # Wire-Typen für das In-Kernel-FUSE-Subsystem (Request/Reply-Enums +

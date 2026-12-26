@@ -80,6 +80,7 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
         task::abi::NORMAL_USER_PRIORITY,
         "fs_writeback",
     );
+    task::scheduler::spawn(crate::syscall::windows::hives::thread, task::abi::NORMAL_USER_PRIORITY, "wxe_registry");
     // Opt-in (boot param `schedstress`): concurrent SMP scheduler stress test,
     // the safety net for the Phase 4b run-queue lock split. Prints
     // SCHEDSTRESS: PASS/FAIL to serial. Never runs by default.

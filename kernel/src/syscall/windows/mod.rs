@@ -60,6 +60,7 @@ mod job_names;
 mod toolhelp;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use threads::{register_module, register_plugin, register_plugin32, ThreadModule, NORMAL_PRIORITY};
+pub(crate) mod hives;
 pub(crate) mod registry;
 mod registry_watch;
 #[cfg(target_arch = "x86_64")]
@@ -1259,6 +1260,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         waits::WAKE_WORD => return waits::wake_word(a1, a2 as u32),
         waits::WAIT_NEWS => return waits::wait_news(a1 as u32, a2 as u32, a3, a4 as u32),
         waits::TELL => return waits::tell(a1 as u32),
+        hives::SERVICE => return hives::dispatch(a1),
         registry_watch::REGISTRY_WATCH => return registry_watch::dispatch(a1 as u32, a2, a3 as u32),
         handles::DUPLICATE => return handles::duplicate(regs, a1, a2, a3, a4),
         handles::QUEUE_CONDITION..=handles::WAKE_ALL => return handles::condition(nr, a1, a2 as u32),

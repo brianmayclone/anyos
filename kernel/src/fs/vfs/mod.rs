@@ -2371,6 +2371,13 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
     open_routed(path, flags, None, 0)
 }
 
+/// Open a file with keys of Windows programs. Only the thread that writes them
+/// may do so, see `hives`.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn open_registry(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
+    open_backing(path, flags, None, 0)
+}
+
 /// Open the file behind a shared mapping to write its pages back. The path
 /// comes from an open file, which has passed all checks. `on_disk` tells that
 /// it is the place on the disk already, which can be the hidden object of a
@@ -6794,6 +6801,8 @@ fn sync_all_inner(flush_hardware: bool) {
 
 /// Flush all dirty filesystem metadata and storage write caches.
 pub fn sync_all() {
+    #[cfg(target_arch = "x86_64")]
+    crate::syscall::windows::hives::settle();
     #[cfg(target_arch = "x86_64")]
     file_pages::settle(true);
     sync_all_inner(true);

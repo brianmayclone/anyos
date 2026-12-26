@@ -1247,6 +1247,9 @@ pub(super) fn route(path: &str) -> Route {
     if crate::fs::exfat::links::hidden(path) {
         return Route::Hidden;
     }
+    if crate::syscall::windows::hives::hidden(path) {
+        return Route::Hidden;
+    }
     if let Some(route) = crate::syscall::windows::registry::route(path) {
         return route;
     }

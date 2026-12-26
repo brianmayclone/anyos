@@ -33,6 +33,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_LXE_UNIX, "lxe_unix"),
     (SYS_WXE_SPAWN, "wxe_spawn"),
     (SYS_WXE_ADOPT, "wxe_adopt"),
+    (SYS_WXE_REGISTRY, "wxe_registry"),
     (SYS_MXE_SPAWN, "mxe_spawn"),
     (SYS_DEVLIST, "devlist"),
     (SYS_DEVOPEN, "devopen"),

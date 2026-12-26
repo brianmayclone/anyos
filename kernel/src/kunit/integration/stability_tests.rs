@@ -53,6 +53,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::fs::vfs::enter_test::test,
         },
         TestCase {
+            name: "windows_registry_files",
+            run: crate::syscall::windows::hives::test::test,
+        },
+        TestCase {
             name: "vfs_linux_environment",
             run: crate::fs::vfs::maintain_test::test,
         },
