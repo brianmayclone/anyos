@@ -60,6 +60,7 @@ mod surface;
 mod survival;
 mod textures;
 mod ui;
+mod update;
 mod weather;
 mod world;
 
@@ -233,6 +234,9 @@ fn main() {
     }
     // apply_settings brings the picture to its size.
     let settings = GameSettings::load(gl::get_hw_backend());
+    if settings.updates {
+        update::look();
+    }
     gl::set_target_refresh_hz(60);
     gl::enable(gl::GL_DEPTH_TEST);
     gl::depth_func(gl::GL_LESS);

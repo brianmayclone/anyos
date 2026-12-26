@@ -73,6 +73,9 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
         changed |= v.switch(x, next(), w, t("Show tasks"), &mut c.tasks);
         changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
         changed |= v.slider(x, next(), w, t("Mouse speed"), &mut c.mouse_speed);
+        if crate::update::possible() {
+            changed |= v.switch(x, next(), w, t("Automatic updates"), &mut c.updates);
+        }
         if s.in_world && !s.vitals.survival {
             let mut on = s.player.is_flying();
             if v.switch(x, next(), w, t("Fly"), &mut on) {

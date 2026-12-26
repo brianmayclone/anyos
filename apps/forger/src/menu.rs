@@ -60,6 +60,8 @@ enum Action {
     Back,
     Leave,
     Quit,
+    /// Start again as the newer version.
+    Update,
     Create,
     /// Begin the campaign.
     Story,
@@ -187,8 +189,17 @@ fn start(m: &Menu, v: &mut View) -> Option<Action> {
     }
     let name = t("About Forger");
     let w = width(name, 14) + 36;
-    if v.button(v.p.w - w - 20, v.p.h - 52, w, name, false) {
+    let (x, y) = (v.p.w - w - 20, v.p.h - 52);
+    if v.button(x, y, w, name, false) {
         out = Some(Action::Go(AppMode::About));
+    }
+    // It would come with the next start anyway, this is for the impatient.
+    if crate::update::ready() {
+        let name = t("New version: restart");
+        let w = width(name, 14) + 36;
+        if v.button(x - w - 12, y, w, name, true) {
+            out = Some(Action::Update);
+        }
     }
     out
 }
@@ -362,6 +373,11 @@ fn perform(s: &mut GameState, action: Action) {
         Action::Resume => resume(s),
         Action::Back => back(s),
         Action::Quit => ui::quit(),
+        Action::Update => {
+            if crate::update::restart() {
+                ui::quit();
+            }
+        }
         Action::Leave => {
             crate::session::leave(s);
             refresh_menu_state(s);
@@ -402,6 +418,9 @@ fn perform(s: &mut GameState, action: Action) {
 fn change(s: &mut GameState, new: GameSettings) {
     let old = core::mem::replace(&mut s.settings, new);
     s.settings.save(&old);
+    if s.settings.updates {
+        crate::update::look();
+    }
     crate::state::apply_settings(s);
 }
 

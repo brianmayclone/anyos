@@ -101,6 +101,8 @@ pub struct GameSettings {
     pub weather: bool,
     /// Show the next task.
     pub tasks: bool,
+    /// Load newer versions by itself, where the game can.
+    pub updates: bool,
     /// Steps of the introduction that are over, one bit each.
     pub lessons: u8,
     /// Name in games with others, empty for the name of the user.
@@ -130,6 +132,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/show_fps", false),
     default_bool("config/weather", true),
     default_bool("config/tasks", true),
+    default_bool("config/updates", true),
     default_int("config/lessons", 0),
     default_string("config/player_name", ""),
 ];
@@ -137,7 +140,7 @@ const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    9,
+    10,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -192,6 +195,7 @@ impl GameSettings {
             volume: schema().read_i64("config/volume").unwrap_or(70).clamp(0, 100) as u32,
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
             tasks: schema().read_bool("config/tasks").unwrap_or(true),
+            updates: schema().read_bool("config/updates").unwrap_or(true),
             lessons: schema().read_i64("config/lessons").unwrap_or(0) as u8,
             weather: schema().read_bool("config/weather").unwrap_or(true),
             player_name: text("config/player_name"),
@@ -241,6 +245,9 @@ impl GameSettings {
         }
         if self.tasks != old.tasks {
             let _ = schema().write_bool("config/tasks", self.tasks);
+        }
+        if self.updates != old.updates {
+            let _ = schema().write_bool("config/updates", self.updates);
         }
         if self.volume != old.volume {
             let _ = schema().write_i64("config/volume", self.volume as i64);
