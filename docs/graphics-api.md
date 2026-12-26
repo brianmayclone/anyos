@@ -148,6 +148,15 @@ their event channels.
   should trust the page. No event comes after closing, and the next instance
   has another number.
 
+Operation 13 lets pages of the program and of the card change places, so nobody has to
+copy a picture for each use. The kernel moves the contents along. If another thread writes
+to them meanwhile, that part starts again, so nothing is lost.
+
+- Undo it before `munmap`, `madvise` or a `fork`. Pages of a card are not inherited, and
+  a child that touches them crashes. `mprotect` does not change them.
+- No futex, and no input or output that still runs, may use the memory at that time.
+- Memory that another process has as well is refused.
+
 On 2026-12-26 a fence and its report took 78 to 128 microseconds in a VM on a
 busy host, with nothing to compute. No real guest has used this yet. A program
 that ended twelve times with 32 busy instances left nothing behind.
