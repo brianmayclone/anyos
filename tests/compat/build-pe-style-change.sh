@@ -10,7 +10,7 @@ imports() {
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 imports kernel32 GetModuleHandleA ExitProcess Sleep GetLastError SetLastError
-imports user32 RegisterClassW CreateWindowExW DefWindowProcW PeekMessageW DispatchMessageW ShowWindow IsZoomed \
+imports user32 RegisterClassW CreateWindowExW DefWindowProcW PeekMessageW DispatchMessageW ShowWindow IsZoomed GetSystemMetrics \
     IsWindowVisible SetWindowPos SetWindowLongPtrW GetWindowLongPtrW GetWindowRect GetClientRect AdjustWindowRectEx DestroyWindow
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_style_change.c" -o "$work/test.obj"

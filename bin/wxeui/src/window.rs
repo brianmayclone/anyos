@@ -325,7 +325,7 @@ pub fn run(args: &str) {
         key_released(k, false, releases.try_borrow().map_or(0, |c| c.focused_window()));
     });
     win.on_close_request(move |_| {
-        surface.push(WM_CLOSE, 0, 0);
+        surface.push(WM_CLOSE, SC_CLOSE, 0);
     });
     let mut child_pixels = alloc::vec::Vec::new();
     let mut pixels = anyos_std::vec![0u32; (width * height) as usize];

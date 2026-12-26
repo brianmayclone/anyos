@@ -907,7 +907,12 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             };
             // The PE dispatcher marks borderless popup layouts. A desktop
             // fullscreen transition also needs a full monitor-sized move.
-            let fullscreen = flags & 0x8000_0003 == 0x8000_0000 && x as u32 == 0 && y as u32 == 0
+            // A window that covers the monitor keeps what the call leaves out
+            // (SWP_NOSIZE and SWP_NOMOVE), as with a change of the order only.
+            let (x, y) = if s.fullscreen && flags & 2 != 0 { (0, 0) } else { (x, y) };
+            let (w, h) = if s.fullscreen && flags & 1 != 0 { (s.width as u64, s.height as u64) } else { (w, h) };
+            let complete = s.fullscreen || flags & 3 == 0;
+            let fullscreen = flags & 0x8000_0000 != 0 && complete && x as u32 == 0 && y as u32 == 0
                 && screen_size().is_some()
                 && current_process_pd().is_some_and(|pd| (w as u32, h as u32) == display_for(pd, &s).size());
             let (w, h) = if fullscreen {

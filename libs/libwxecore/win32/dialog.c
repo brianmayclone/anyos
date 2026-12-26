@@ -25,6 +25,7 @@ int __stdcall MulDiv(int, int, int);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
 size_t wxe_heap_size(const void *);
+int __stdcall ShowWindow(u32, int);
 static Session *active; // the newest open dialog, without the pages
 static Session modeless;
 // A modal wizard can own several modeless pages. Each child has its own
@@ -336,6 +337,12 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
         wxe_finish_input(h, l);
     if (msg == 0x10)
         DestroyWindow(h);
+    if (msg == 0x112) switch (w & 0xfff0) { // WM_SYSCOMMAND
+    case 0xf020: ShowWindow(h, 6); break;
+    case 0xf030: ShowWindow(h, 3); break;
+    case 0xf120: ShowWindow(h, 9); break;
+    case 0xf060: SendMessageW(h, 0x10, 0, 0); break;
+    }
     if (msg == 0x81 || msg == 0x84)
         return 1; // WM_NCCREATE, HTCLIENT
     return 0;

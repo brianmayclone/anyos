@@ -28,6 +28,7 @@ API int CALL PeekMessageW(Msg *, H, U, U, U);
 API H CALL DispatchMessageW(const Msg *);
 API int CALL ShowWindow(H, int);
 API int CALL IsZoomed(H);
+API int CALL GetSystemMetrics(int);
 API int CALL IsWindowVisible(H);
 API int CALL SetWindowPos(H, H, int, int, int, int, U);
 API H CALL SetWindowLongPtrW(H, int, H);
@@ -134,6 +135,20 @@ void mainCRTStartup(void) {
     if ((U)GetWindowLongPtrW(h, -16) != (popup | 0x10000000)) ExitProcess(17); // still visible
     if (!SetWindowPos(h, 0, 0, 0, 0, 0, 0x37)) ExitProcess(18);
     if (!size(h, 0, 640, 480) || !size(h, 1, 640, 480)) ExitProcess(19); // no frame
+
+    // A window that fills the screen stays there when only its order or its
+    // frame changes, and comes back with a size of its own.
+    int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1);
+    if (!SetWindowPos(h, 0, 0, 0, sw, sh, 0x20)) ExitProcess(40);
+    for (int i = 0; i < 100; ++i) pump(), Sleep(10);
+    if (!size(h, 1, sw, sh)) ExitProcess(41);
+    size_state = -1;
+    if (!SetWindowPos(h, 0, 0, 0, 0, 0, 0x33) || !SetWindowPos(h, 0, 0, 0, sw, sh, 2)) ExitProcess(42);
+    for (int i = 0; i < 100; ++i) pump(), Sleep(10);
+    if (!size(h, 1, sw, sh) || size_state != -1) ExitProcess(43); // no news of another size
+    if (!SetWindowPos(h, 0, 100, 90, 640, 480, 0x20)) ExitProcess(44);
+    for (int i = 0; i < 100 && !size(h, 0, 640, 480); ++i) pump(), Sleep(10);
+    if (!size(h, 0, 640, 480)) ExitProcess(45);
 
     SetWindowLongPtrW(h, -20, 0x00040000); // WS_EX_APPWINDOW
     if (!(GetWindowLongPtrW(h, -20) & 0x00040000)) ExitProcess(20);

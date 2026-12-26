@@ -173,6 +173,8 @@ pub mod display;
 pub mod virgl;
 pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;
+/// Marks a WM_CLOSE that comes from the close button.
+pub const SC_CLOSE: u32 = 0xf060;
 pub const WM_PAINT: u32 = 15;
 pub const WM_ACTIVATE: u32 = 0x06;
 pub const WM_SHOWWINDOW: u32 = 0x18;

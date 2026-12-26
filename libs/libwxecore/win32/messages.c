@@ -1476,6 +1476,7 @@ static int root_zoom(uintptr_t h, int zoomed) {
 #endif
 
 enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT };
+#include "close_button.h"
 #ifdef _M_IX86
 #include "mouse_target32.h"
 #endif
@@ -1573,6 +1574,7 @@ static int poll_native(uintptr_t painting) {
         capture_mouse(event);
     }
 #endif
+    if (status == 1) close_command(event);
     if (status == 1 && event[1] == 0x4e) {
         extern void wxe_link_click(uintptr_t, uintptr_t, u32);
         enter();
