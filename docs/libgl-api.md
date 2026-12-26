@@ -1168,7 +1168,7 @@ libgl.so
               Shader format: TGSI tokens
               Submitted via VIRTIO_GPU_CMD_SUBMIT_3D
 
-  With ANYOS_GL=vulkan in the environment or "vulkan" in /System/etc/gl.conf:
+  With ANYOS_GL=vulkan (or card) in the environment, or the same word in /System/etc/gl.conf:
         |-- vulkan.drv (whatever draws for Vulkan, also the processor)
               Shader format: SPIR-V, see graphics-api.md
 ```

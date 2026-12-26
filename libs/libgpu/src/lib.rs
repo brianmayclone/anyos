@@ -477,16 +477,20 @@ impl Adapter {
 /// Resolve the application 3D interface. A 2D-only plugin need not provide
 /// any shader symbols and can still be selected by Device2d.
 pub fn load() -> Option<GpuDrv> {
-    // The driver over Vulkan is there to be tried, see docs/graphics-api.md.
-    if chosen().trim_ascii() == b"vulkan" {
-        if let Some(driver) = load_vulkan() {
-            return Some(driver);
-        }
-    }
     Adapter::detect().graphics()
 }
 
-/// The driver that draws through Vulkan, on a graphics card or without one.
+/// The driver that draws through Vulkan, if the user wants it, see
+/// docs/graphics-api.md. It may still find no device when it starts.
+pub fn load_vulkan() -> Option<GpuDrv> {
+    match chosen().trim_ascii() {
+        b"vulkan" => open_vulkan(false),
+        // Without a card nobody has to ask, which would start the graphics service.
+        b"card" if libsyscall::gpu_3d_has_hw() => open_vulkan(true),
+        _ => None,
+    }
+}
+
 /// The way that the user wants. Apps do not get the environment of a
 /// terminal, so a file can say it for all programs.
 fn chosen() -> [u8; 16] {
@@ -505,12 +509,14 @@ fn chosen() -> [u8; 16] {
     choice
 }
 
-fn load_vulkan() -> Option<GpuDrv> {
+/// `card`: only if a graphics card does the work, not the processor.
+fn open_vulkan(card: bool) -> Option<GpuDrv> {
     let handle = open_plugin("vulkan")?;
     let features = unsafe { resolve::<extern "C" fn() -> u32>(&handle, "drv_features_v1") }?();
     if features & SPIRV_GRAPHICS == 0 {
         return None;
     }
+    unsafe { resolve::<extern "C" fn(u32)>(&handle, "drv_only_card_v1") }?(card as u32);
     let mut driver = resolve_graphics(handle)?;
     driver.spirv = true;
     Some(driver)

@@ -282,7 +282,9 @@ export ANYOS_GL=vulkan               # programs that this terminal starts, excep
 echo vulkan > /System/etc/gl.conf    # all programs, also apps, from their next start on
 ```
 
-The variable goes before the file. Any other word means the way of today.
+The variable goes before the file. The word `card` instead of `vulkan` takes Vulkan only if a
+graphics card does the work. If the processor would do it, libgl takes the way of today, and
+without a card it does not even start the graphics service. Any other word means the way of today.
 
 If the driver finds no Vulkan, libgl takes the way it takes today. If the device is lost,
 libgl draws on the processor from the next picture on.
@@ -307,7 +309,9 @@ It is not the default yet, for two reasons:
 
 * Nobody has measured it with a real card behind the virtual one.
 * Without a card, Forger takes Vulkan for a card, turns on all effects and falls from about 39
-  pictures per second at 400x300 to 4 at 800x600. It needs to know that the processor computes.
+  pictures per second at 400x300 to 4 at 800x600. The word `card` avoids this:
+  Forger then keeps its own way, median 38 pictures per second against 41 without the setting,
+  one run each.
 
 Two things in libgl held cards back, whichever driver they have. It never told the driver to
 leave out faces that look away (`GL_CULL_FACE`), and each `glClear` also cleared the picture in

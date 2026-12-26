@@ -25,7 +25,11 @@ pub fn deinit() {
 }
 
 pub fn init(width: u32, height: u32) -> bool {
-    let Some(driver) = libgpu::load() else { return false; };
+    start(libgpu::load_vulkan(), width, height) || start(libgpu::load(), width, height)
+}
+
+fn start(driver: Option<GpuDrv>, width: u32, height: u32) -> bool {
+    let Some(driver) = driver else { return false; };
     // A direct-screen-only driver bypasses window placement and leaves
     // the application canvas empty.
     if driver.drv_readback.is_none() || (driver.drv_init)(width, height) == 0 {

@@ -1,6 +1,7 @@
 LIBRARY drv_vulkan
 EXPORTS
     drv_init
+    drv_only_card_v1
     drv_deinit
     drv_features_v1
     drv_create_surface

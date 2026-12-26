@@ -25,27 +25,28 @@ pub struct Card {
 }
 
 impl Card {
-    pub fn open() -> Result<Self> {
+    /// `only_card`: not if the processor does the work.
+    pub fn open(only_card: bool) -> Result<Self> {
         let library = libgpu::Library::open(LIBRARY).ok_or(vk::Result::ERROR_INITIALIZATION_FAILED)?;
         // SAFETY: the library exports this name with this type and stays loaded.
         unsafe {
             let get = library.symbol::<vk::PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr")
                 .ok_or(vk::Result::ERROR_INITIALIZATION_FAILED)?;
-            Self::choose(&ash::Entry::from_static_fn(ash::StaticFn { get_instance_proc_addr: get }))
+            Self::choose(&ash::Entry::from_static_fn(ash::StaticFn { get_instance_proc_addr: get }), only_card)
         }
     }
 
-    unsafe fn choose(entry: &ash::Entry) -> Result<Self> {
+    unsafe fn choose(entry: &ash::Entry, only_card: bool) -> Result<Self> {
         let about = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_1);
         let instance = entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&about), None)?;
-        let found = Self::with_instance(&instance);
+        let found = Self::with_instance(&instance, only_card);
         if found.is_err() {
             instance.destroy_instance(None);
         }
         found
     }
 
-    unsafe fn with_instance(instance: &ash::Instance) -> Result<Self> {
+    unsafe fn with_instance(instance: &ash::Instance, only_card: bool) -> Result<Self> {
         let rank = |card: &vk::PhysicalDevice| match instance.get_physical_device_properties(*card).device_type {
             vk::PhysicalDeviceType::DISCRETE_GPU => 0,
             vk::PhysicalDeviceType::INTEGRATED_GPU => 1,
@@ -54,6 +55,9 @@ impl Card {
         };
         let physical = instance.enumerate_physical_devices()?.into_iter().min_by_key(rank)
             .ok_or(vk::Result::ERROR_INITIALIZATION_FAILED)?;
+        if only_card && rank(&physical) == 3 {
+            return Err(vk::Result::ERROR_INCOMPATIBLE_DRIVER);
+        }
         let family = instance.get_physical_device_queue_family_properties(physical).iter()
             .position(|f| f.queue_flags.contains(vk::QueueFlags::GRAPHICS))
             .ok_or(vk::Result::ERROR_INITIALIZATION_FAILED)? as u32;

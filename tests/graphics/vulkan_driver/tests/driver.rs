@@ -382,3 +382,16 @@ fn stored_textures_show_their_complete_levels() {
         assert_eq!(screen.at(8, 8), GREEN);
     }
 }
+
+/// This test runs on the processor, so a start that wants a card has to fail,
+/// and the next one without that wish has to work.
+#[test]
+fn a_start_can_insist_on_a_card() {
+    let guard = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    drv_only_card_v1(1);
+    let started = drv_init(16, 16);
+    drv_only_card_v1(0);
+    assert_eq!(started, 0);
+    drop(guard);
+    Screen::new(16, 16);
+}

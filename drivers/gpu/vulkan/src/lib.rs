@@ -21,6 +21,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use ash::vk;
 use core::slice;
+use core::sync::atomic::{AtomicBool, Ordering};
 use device::{Card, Result};
 use libgpu::{DrvAttrib, Update2d};
 
@@ -84,7 +85,7 @@ fn gl() -> Option<&'static mut Gl> {
 
 impl Gl {
     fn open(width: u32, height: u32) -> Result<Self> {
-        let card = Card::open()?;
+        let card = Card::open(ONLY_CARD.load(Ordering::Relaxed))?;
         let sets = frame::Sets::new(&card)?;
         let layouts = [sets.uniform_layout, sets.texture_layout];
         let (pipeline_layout, pipeline_cache) = unsafe {
@@ -180,6 +181,15 @@ fn number(result: Result<u32>) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_features_v1() -> u32 {
     libgpu::SPIRV_GRAPHICS
+}
+
+static ONLY_CARD: AtomicBool = AtomicBool::new(false);
+
+/// Whether the next start fails if the processor would do the work. Programs
+/// take the driver for a card and turn on effects that only a card can draw.
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_only_card_v1(yes: u32) {
+    ONLY_CARD.store(yes != 0, Ordering::Relaxed);
 }
 
 #[unsafe(no_mangle)]
