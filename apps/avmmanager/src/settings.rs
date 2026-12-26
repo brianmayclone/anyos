@@ -5,6 +5,7 @@ use libanyui_client::{self as ui, form, theme::colors, Widget};
 
 pub struct Settings {
     pub root: ui::View,
+    scroll: ui::ScrollView,
     title: ui::Label,
     pub name: ui::TextField,
     memory: Choice,
@@ -48,7 +49,7 @@ impl Settings {
         let cancel = form::action(&bar, t("Cancel"), 112, ui::DOCK_RIGHT);
         cancel.on_click(|_| app().library());
         let status = form::status(&bar);
-        let body = form::page(&root);
+        let (scroll, body) = form::scroll_page(&root);
 
         let (_, card) = form::section(&body, t("General"));
         let name = form::field(&card, t("Name"), "", true);
@@ -140,6 +141,7 @@ impl Settings {
         append.set_max_length(192);
         Self {
             root,
+            scroll,
             title,
             name,
             memory,
@@ -184,6 +186,7 @@ impl Settings {
     }
 
     fn fill(&mut self, vm: &Machine, computer: u32) {
+        self.scroll.set_scroll_offsets(0, 0);
         fit_text(self.title, &format!("{}  ·  {}", vm.name, t("Settings")), 1, 20);
         self.name.set_text(&vm.name);
         self.memory.fill(ram_choices(computer), vm.ram, memory_text);

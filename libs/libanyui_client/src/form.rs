@@ -8,6 +8,12 @@ const CAPTION_W: i32 = 170;
 
 /// The scrolling body of a window or a part of it. Add docked bars before.
 pub fn page(win: &Container) -> View {
+    scroll_page(win).1
+}
+
+/// Like [`page`], with the control that scrolls it. A page that is shown again
+/// for something else should start at its top.
+pub fn scroll_page(win: &Container) -> (ScrollView, View) {
     let tc = theme::colors();
     let scroll = ScrollView::new();
     scroll.set_dock(DOCK_FILL);
@@ -18,7 +24,7 @@ pub fn page(win: &Container) -> View {
     body.set_color(tc.window_bg);
     scroll.add(&body);
     win.add(&scroll);
-    body
+    (scroll, body)
 }
 
 /// A card below its caption. Hide or show both together.

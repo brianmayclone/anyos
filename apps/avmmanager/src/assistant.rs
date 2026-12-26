@@ -13,6 +13,7 @@ pub struct Assistant {
     /// First system of the list, for the keyboard.
     pub first: ui::PlainButton,
     pub root: ui::View,
+    scroll: ui::ScrollView,
     picture: ui::ImageView,
     title: ui::Label,
     note: ui::Label,
@@ -54,7 +55,7 @@ impl Assistant {
         back.on_click(|_| app().show(Page::Choose));
         let status = form::status(&bar);
 
-        let body = form::page(&root);
+        let (scroll, body) = form::scroll_page(&root);
         let (_, card) = form::section(&body, t("General"));
         let name = form::field(&card, t("Name"), "", true);
         name.set_max_length(64);
@@ -96,6 +97,7 @@ impl Assistant {
             choose,
             first,
             root,
+            scroll,
             picture,
             title,
             note,
@@ -173,6 +175,7 @@ impl Assistant {
 
     fn fill(&mut self, system: &'static System, existing: &[Machine], computer: u32) {
         self.system = system;
+        self.scroll.set_scroll_offsets(0, 0);
         system_picture(self.picture, system, 48);
         self.title.set_text(t(system.name));
         self.note.set_text(t(system.note));
