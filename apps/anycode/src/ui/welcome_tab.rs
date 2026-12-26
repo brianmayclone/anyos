@@ -230,7 +230,7 @@ impl WelcomeTab {
             let own = open.is_some_and(|open| entry == open || path::parent(entry) == open && !path::is_directory(entry));
             !own && crate::logic::project::valid_entry(entry)
         });
-        recent.truncate(4);
+        recent.truncate(3);
         let tc = ui::theme::colors();
         self.tools.clear();
         self.caption.set_text(if recent.is_empty() { t("Quick Access") } else { t("Recent Projects") });
@@ -240,6 +240,9 @@ impl WelcomeTab {
             item.on_click_raw(activate, 10 + index as u64);
             self.tools.add(&item);
         }
+        let clone = action("download", tc.accent, t("Clone Repository..."), "Git");
+        clone.on_click_raw(activate, 8);
+        self.tools.add(&clone);
         if recent.is_empty() {
             let keys = match crate::logic::shortcuts::current(&config.shortcuts, ("View: Command Palette", "Ctrl+Shift+P")) {
                 "" => String::new(),
@@ -305,7 +308,8 @@ extern "C" fn activate(_: u32, _: u32, id: u64) {
         4 => crate::app().command_palette.show_commands(),
         6 => commands::open_manifest(),
         7 => super::settings_dialog::show_toolchains(),
-        10..=13 => {
+        8 => super::clone_dialog::show(),
+        10..=12 => {
             // Opening it changes the list.
             let chosen = crate::app().welcome.recent.borrow().get((id - 10) as usize).cloned();
             if let Some(path) = chosen {

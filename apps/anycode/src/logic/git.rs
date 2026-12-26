@@ -325,6 +325,17 @@ impl GitProcess {
         }
     }
 
+    /// Ends the command. It leaves behind what it has written so far.
+    pub fn kill(&mut self) {
+        if !self.finished {
+            anyos_std::process::kill(self.tid);
+            self.finished = true;
+            for pipe in [self.pipe_id, self.input].into_iter().filter(|p| *p != 0) {
+                anyos_std::ipc::pipe_close(pipe);
+            }
+        }
+    }
+
     /// Check if the git command has finished. Returns Some(exit_code) if done.
     pub fn check_finished(&mut self) -> Option<u32> {
         if self.finished {

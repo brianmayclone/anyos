@@ -2,6 +2,7 @@ pub mod activity_bar;
 pub mod ai_panel;
 pub mod ai_settings_dialog;
 pub mod choice_dialog;
+pub mod clone_dialog;
 pub mod command_palette;
 pub mod connected_services_dialog;
 pub mod packages_dialog;

@@ -415,6 +415,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         1 => commands::new_file(),
         2 => commands::open_folder(),
         8 => commands::open_manifest(),
+        296 => crate::ui::clone_dialog::show(),
         90 => commands::show_recent_projects(),
         3 => commands::save(),
         4 => commands::save_all(),
@@ -1060,6 +1061,8 @@ pub fn wire_git_panel() {
         });
     }
     panel.btn_init.on_click(|_| crate::when_git_is_free(init_repository));
+    panel.btn_clone.on_click(|_| crate::ui::clone_dialog::show());
+    panel.btn_install.on_click(|_| crate::ui::workloads_dialog::offer(crate::logic::workloads::GIT));
     panel.btn_stage_all.on_click(|_| {
         crate::when_git_is_free(|| {
             crate::run_git(git::GitOp::Add, "add -A");
@@ -1461,6 +1464,7 @@ fn execute_palette_command(cmd_id: u32) {
         115 => commands::stop(),
         150 => commands::manage_crates(),
         170 => assist::request_actions(),
+        296 => crate::ui::clone_dialog::show(),
         295 => crate::logic::worktrees::choose(),
         294 => crate::ui::commits_window::show(""),
         246 => crate::logic::source_control::branches(),

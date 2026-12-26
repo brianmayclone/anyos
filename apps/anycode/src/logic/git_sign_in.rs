@@ -12,10 +12,20 @@ const SCRIPT: &str = "git-sign-in.sh";
 const CONNECTIONS: usize = 40;
 
 #[derive(Clone)]
-struct Login {
-    server: String,
-    name: String,
-    password: String,
+pub struct Login {
+    pub server: String,
+    pub name: String,
+    pub password: String,
+}
+
+impl Login {
+    /// Runs Git in a folder. Only this server gets the password.
+    pub fn run(&self, root: &str, command: &str) -> Option<GitProcess> {
+        let script = extensions::script(SCRIPT)?;
+        let command = workspace::linux_command(root, "env", &format!("sh {script} {} {command}", self.server))?;
+        let input = format!("{}\n{}\n", self.name, self.password).repeat(CONNECTIONS);
+        GitProcess::with_input(&command, input.as_bytes())
+    }
 }
 
 struct Attempt {
@@ -79,12 +89,7 @@ fn begin(attempt: Attempt) -> bool {
     let started = match &attempt.login {
         None => run_git(attempt.op, &attempt.command),
         Some(login) => {
-            let process = extensions::script(SCRIPT).and_then(|script| {
-                let args = format!("sh {script} {} {}", login.server, attempt.command);
-                let command = workspace::linux_command(&attempt.root, "env", &args)?;
-                let input = format!("{}\n{}\n", login.name, login.password).repeat(CONNECTIONS);
-                GitProcess::with_input(&command, input.as_bytes())
-            });
+            let process = login.run(&attempt.root, &attempt.command);
             process.is_some() && start_git(attempt.op, process)
         }
     };
@@ -101,36 +106,50 @@ pub fn ended(op: GitOp, output: &str, failed: bool) -> bool {
     let refusal = git_server::refused(output).filter(|_| failed && git::handles_files(&attempt.root));
     let Some(refusal) = refusal else {
         if let Some(login) = attempt.login.filter(|_| !failed) {
-            if attempt.keep {
-                keep(&login);
-            }
-            remember(&attempt.root, login);
+            accepted(&attempt.root, login, attempt.keep);
         }
         return false;
     };
+    let tried = attempt.login.clone().filter(|l| l.server == refusal.server);
+    let name = match next(&refusal, tried.as_ref()) {
+        Ok(login) => return begin(Attempt { login: Some(login), keep: false, ..attempt }),
+        Err(name) => name,
+    };
     let server = refusal.server;
-    let tried = attempt.login.filter(|l| l.server == server);
-    let state = state();
-    let known = state.logins.iter().find(|l| l.server == server).cloned();
-    state.logins.retain(|l| l.server != server);
-    let kept = kept(&server);
-    if tried.is_none() {
-        if let Some(login) = known.or(kept.clone()) {
-            return begin(Attempt { login: Some(login), keep: false, ..attempt });
-        }
-    }
-    let name = tried.as_ref().map(|l| &l.name).or(kept.as_ref().map(|l| &l.name)).cloned().unwrap_or(refusal.name);
     let status = if tried.is_some() { "{} did not accept the sign-in" } else { "{} wants a sign-in" };
     app().status.set_analysis_status(&tf(status, &[&git_server::host(&server)]));
     let (command, root) = (attempt.command, attempt.root);
     let wanted = server.clone();
-    crate::ui::sign_in_dialog::show(git_server::host(&wanted), git_server::is_open(&wanted), &name, tried.is_some(), move |name, password, keep| {
+    crate::ui::sign_in_dialog::show(&app().main_window(), git_server::host(&wanted), git_server::is_open(&wanted), &name, tried.is_some(), move |name, password, keep| {
         app().status.set_analysis_status("");
         let login = Login { server: server.clone(), name: name.into(), password: password.into() };
         self::state().next = Some(Attempt { op, command: command.clone(), root: root.clone(), login: Some(login), keep });
         when_git_is_free(resume);
     });
     true
+}
+
+/// What to try after a refusal: another login that is known, or the name to
+/// begin with when the user is asked.
+pub fn next(refusal: &git_server::Refusal, tried: Option<&Login>) -> Result<Login, String> {
+    let server = &refusal.server;
+    let state = state();
+    let known = state.logins.iter().find(|l| l.server == *server).cloned();
+    state.logins.retain(|l| l.server != *server);
+    let kept = kept(server);
+    match (tried, known.or(kept)) {
+        (None, Some(login)) => Ok(login),
+        (Some(login), _) => Err(login.name.clone()),
+        (None, None) => Err(refusal.name.clone()),
+    }
+}
+
+/// The server has accepted a login.
+pub fn accepted(root: &str, login: Login, keep: bool) {
+    if keep {
+        self::keep(&login);
+    }
+    remember(root, login);
 }
 
 fn resume() {

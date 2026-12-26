@@ -14,7 +14,7 @@ const WIDTH: u32 = 560;
 const ROW: u32 = 54;
 const FOOTER: u32 = 112;
 /// Room for one open group and the headers of the others.
-const LIST: u32 = 330;
+const LIST: u32 = 346;
 
 #[derive(PartialEq)]
 enum Phase {
@@ -374,6 +374,10 @@ fn finished(message: &str, installed: bool) {
         // The open project may be ready to build now.
         crate::logic::commands::refresh_project_metadata();
         crate::logic::commands::update_status();
+        match crate::app().current_project.as_ref().map(|p| p.root.clone()) {
+            Some(root) => crate::logic::commands::find_repository(&root),
+            None => crate::app().git_panel.show_no_repo(),
+        }
     }
     assist::restart();
     if crate::app().sidebar_view == 6 {

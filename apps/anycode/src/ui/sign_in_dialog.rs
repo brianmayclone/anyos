@@ -8,13 +8,13 @@ use ui::Widget;
 const WIDTH: u32 = 440;
 const FIELD: i32 = 136;
 
-/// `open` says that others can read what is sent, `again` that the last
+/// `above` waits for it. `open` says that others can read what is sent, `again` that the last
 /// sign-in was wrong. `accept` gets the name, the password and whether to keep
 /// both.
-pub fn show(host: &str, open: bool, name: &str, again: bool, accept: impl Fn(&str, &str, bool) + 'static) {
+pub fn show(above: &ui::Window, host: &str, open: bool, name: &str, again: bool, accept: impl Fn(&str, &str, bool) + 'static) {
     let tc = ui::theme::colors();
     let win = ui::Window::new(&tf("Sign In to {}", &[&host]), -1, -1, WIDTH, 278);
-    win.set_modal(&crate::app().main_window());
+    win.set_modal(above);
     let id = win.id();
     let content = ui::View::new();
     content.set_dock(ui::DOCK_FILL);

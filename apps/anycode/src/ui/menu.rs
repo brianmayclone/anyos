@@ -22,6 +22,7 @@ fn build() -> ui::MenuBarBuilder {
         .item(7, &row("New Storyboard / Workflow...", 109), 0)
         .item(2, &row("Open Folder...", 101), 0)
         .item(8, t("Open Project..."), 0)
+        .item(296, &row("Clone Repository...", 296), 0)
         .item(90, &row("Open Recent...", 107), 0)
         .separator()
         .item(3, &row("Save", 102), 0)

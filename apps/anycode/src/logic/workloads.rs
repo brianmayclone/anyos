@@ -227,6 +227,13 @@ pub const ALL: &[Workload] = &[
         packages: &[],
         toolchains: &["java", "gradle", "node", super::android::TOOLCHAIN],
     },
+    Workload {
+        title: "Git",
+        detail: "Versions of your files, and repositories on servers",
+        icon: "git-branch",
+        packages: &[("git", "/usr/bin/git"), ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt")],
+        toolchains: &[],
+    },
 ];
 
 /// Workloads that belong to one purpose, shown together.
@@ -236,6 +243,7 @@ pub struct Scenario {
 }
 
 pub const SCENARIOS: &[Scenario] = &[
+    Scenario { title: "Source Control", members: &[GIT] },
     Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, GO, JAVA, JAVA_GRADLE, WINDOWS] },
     Scenario { title: "Web and Services", members: &[NODE_TOOLS] },
     Scenario { title: "Data and Learning", members: &[DATABASE, DATA, LEARNING] },
@@ -277,6 +285,8 @@ pub const JAVA: usize = 15;
 pub const JAVA_GRADLE: usize = 16;
 /// Index of the tools for Android apps.
 pub const ANDROID: usize = 17;
+/// Index of Git alone.
+pub const GIT: usize = 18;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -499,6 +509,7 @@ mod tests {
         assert_eq!(ALL[JAVA_GRADLE].title, "Java with Gradle");
         assert_eq!(ALL[LEARNING].title, "Machine Learning");
         assert_eq!(ALL[ANDROID].title, "Android Apps");
+        assert_eq!(ALL[GIT].title, "Git");
     }
 
     #[test]

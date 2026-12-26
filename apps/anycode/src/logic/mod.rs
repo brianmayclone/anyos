@@ -2,6 +2,7 @@ pub mod ai;
 pub mod assist;
 pub mod bookmarks;
 pub mod build;
+pub mod clone_address;
 pub mod commands;
 pub mod config;
 pub mod conflicts;

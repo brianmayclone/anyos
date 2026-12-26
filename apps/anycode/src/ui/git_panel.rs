@@ -26,6 +26,8 @@ pub struct GitPanel {
     pub btn_commit: ui::PlainButton,
     pub btn_stage_all: ui::PlainButton,
     pub btn_init: ui::PlainButton,
+    pub btn_clone: ui::PlainButton,
+    pub btn_install: ui::PlainButton,
     pub btn_push: ui::PlainButton,
     pub btn_pull: ui::PlainButton,
     pub btn_refresh: ui::PlainButton,
@@ -149,6 +151,10 @@ impl GitPanel {
             t("Create a Git repository in the current project root"),
         );
         init_bar.add(&btn_init);
+        let btn_clone = action_button("download", t("Clone Repository..."), tc.accent, 178, t("Copy a repository from a server"));
+        init_bar.add(&btn_clone);
+        let btn_install = action_button("download", t("Install Git..."), tc.accent, 142, "");
+        init_bar.add(&btn_install);
 
         // Repository timeline graph at the bottom of source control.
         let timeline_panel = ui::View::new();
@@ -203,6 +209,8 @@ impl GitPanel {
             btn_commit,
             btn_stage_all,
             btn_init,
+            btn_clone,
+            btn_install,
             btn_push,
             btn_pull,
             btn_refresh,
@@ -338,7 +346,12 @@ impl GitPanel {
         self.repo_bar.set_visible(repository);
         self.commit_field.set_visible(repository);
         self.btn_bar.set_visible(repository);
-        self.init_bar.set_visible(create);
+        self.init_bar.set_visible(!repository);
+        let installed = crate::logic::workloads::ALL[crate::logic::workloads::GIT].installed();
+        self.btn_init.set_visible(create);
+        self.btn_clone.set_visible(installed);
+        self.btn_install.set_visible(!installed);
+        self.init_bar.set_size(200, if create { 58 } else { 30 });
         if !repository {
             for button in [&self.btn_compare, &self.btn_stage, &self.btn_discard] {
                 button.set_visible(false);
@@ -372,12 +385,13 @@ impl GitPanel {
         let t = anyos_std::i18n::t;
         self.changes_label.set_text(t("Changes"));
         self.shown = None;
-        self.show_controls(false, true);
+        let folder = crate::app().current_project.is_some();
+        self.show_controls(false, folder);
         self.tree.clear();
         self.rows.clear();
         let node = self
             .tree
-            .add_root(t("This folder has no repository yet"));
+            .add_root(t(if folder { "This folder has no repository yet" } else { "No folder is open" }));
         self.tree.set_node_text_color(node, tc.text_secondary);
         self.rows.push(None);
         self.timeline_tree.clear();
