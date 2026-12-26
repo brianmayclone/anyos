@@ -214,6 +214,12 @@ fn directory_error(error: crate::fs::vfs::FsError) -> u32 {
     }
 }
 
+/// A name was not found. Is the folder that should hold it missing as well?
+pub(super) fn folder_missing(path: &str) -> bool {
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    !dir.is_empty() && !matches!(crate::fs::vfs::stat(dir), Ok(st) if st.file_type == crate::fs::file::FileType::Directory)
+}
+
 fn query_path(ptr: u64, wide: bool) -> Result<String, u32> {
     let name = read_wxe_string(ptr, wide).ok_or(87u32)?;
     if name.is_empty() {
@@ -1340,7 +1346,7 @@ pub(super) fn temp_file(dir: u64, prefix: u64, unique: u32, out: u64) -> Result<
             match open_wxe_file_handle(&path, GENERIC_WRITE, CREATE_NEW, 0, false) {
                 Ok((fd, _)) => { sharing::close(fd as u32); }
                 Err(STATUS_OBJECT_NAME_COLLISION) => continue,
-                Err(STATUS_OBJECT_NAME_NOT_FOUND) => return Err(3),
+                Err(STATUS_OBJECT_NAME_NOT_FOUND | STATUS_OBJECT_PATH_NOT_FOUND) => return Err(3),
                 Err(_) => return Err(5),
             }
         }
