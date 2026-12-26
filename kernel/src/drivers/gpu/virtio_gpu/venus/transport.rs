@@ -23,6 +23,8 @@ struct Client {
     quarantine: bool,
     blobs: Vec<Blob>,
     rings: Vec<(u64, u32, u32)>,
+    /// The log already says that this program got no more rings.
+    refused: bool,
     instances: Vec<u32>,
 }
 impl Client {
@@ -53,6 +55,9 @@ enum State {
 }
 /// Resources of one program.
 const BLOBS: usize = 1024;
+/// Command rings of one program. Mesa makes one for every thread that creates
+/// pipelines, and the host runs a thread for each.
+const RINGS: usize = 64;
 fn bytes(words: &[u64]) -> &[u8] {
     unsafe { core::slice::from_raw_parts(words.as_ptr().cast(), core::mem::size_of_val(words)) }
 }
@@ -66,6 +71,7 @@ impl VirtioGpu {
                 quarantine: false,
                 blobs: Vec::new(),
                 rings: Vec::new(),
+                refused: false,
                 instances: Vec::new(),
             });
         }
@@ -406,8 +412,15 @@ impl VirtioGpu {
         }
         let ring = w[2] as u64 | (w[3] as u64) << 32;
         let pos = c.rings.iter().position(|v| v.0 == ring && v.2 == ctx);
+        if w[0] == 188 && pos.is_none() && c.rings.len() >= RINGS {
+            // The driver gives the thread an error instead of a ring.
+            if !core::mem::replace(&mut c.refused, true) {
+                crate::serial_println!("venus: a program already has {RINGS} command rings, it gets no more");
+            }
+            return false;
+        }
         match (w[0], w.len(), pos) {
-            (188, 35, None) if ring != 0 && c.rings.len() < 16 => {
+            (188, 35, None) if ring != 0 => {
                 let n = w[29];
                 if !n.is_power_of_two()
                     || !(4096..=1 << 20).contains(&n)

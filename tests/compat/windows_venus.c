@@ -85,5 +85,20 @@ void mainCRTStartup(void) {
     if (WxeVenusControl(packet, 140)) ExitProcess(21);
     packet[0] = 189;
     if (WxeVenusControl(packet, 16)) ExitProcess(22);
+    // One program has 64 command rings. The next one is refused, and a ring
+    // that is given back can be made again. The end of the program frees the
+    // rest: a second run finds all of them.
+    unsigned ring[65];
+    for (unsigned i = 0; n && i < 65; ++i) {
+        if (!WxeVenusMap(8192, ring + i)) ExitProcess(23);
+        packet[0] = 188, packet[2] = 100 + i, packet[14] = ring[i];
+        if (!!WxeVenusControl(packet, 140) != (i < 64)) ExitProcess(24);
+    }
+    if (n) {
+        packet[0] = 189, packet[2] = 100;
+        if (!WxeVenusControl(packet, 16) || WxeVenusControl(packet, 16)) ExitProcess(25);
+        packet[0] = 188, packet[2] = 164;
+        if (!WxeVenusControl(packet, 140)) ExitProcess(26);
+    }
     ExitProcess(0);
 }

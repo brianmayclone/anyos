@@ -243,6 +243,19 @@
 
     vn_renderer_shmem_pool_init(instance->renderer,
                                 &instance->reply_shmem_pool, 1u << 20);
+--- a/src/virtio/vulkan/vn_pipeline.c
++++ b/src/virtio/vulkan/vn_pipeline.c
+@@ -451,8 +451,9 @@
+       return dev->primary_ring;
+ 
+    struct vn_ring *ring = vn_tls_get_ring(dev->instance);
++   /* The kernel limits the rings of a program. The primary one has a lock. */
+    if (!ring)
+-      return NULL;
++      return dev->primary_ring;
+ 
+    if (ring != dev->primary_ring) {
+       /* Ensure pipeline create and pipeline cache retrieval dependencies are
 --- a/src/virtio/vulkan/vn_queue.c
 +++ b/src/virtio/vulkan/vn_queue.c
 @@ -10,7 +10,6 @@
@@ -435,7 +448,27 @@
     const struct VkRingPriorityInfoMESA priority_info = {
        .sType = VK_STRUCTURE_TYPE_RING_PRIORITY_INFO_MESA,
        .priority = prio,
-@@ -454,19 +448,11 @@
+@@ -358,8 +352,17 @@
+    struct vn_cs_encoder local_enc = VN_CS_ENCODER_INITIALIZER_LOCAL(
+       create_ring_data, sizeof(create_ring_data));
+    vn_encode_vkCreateRingMESA(&local_enc, 0, ring->id, &info);
+-   vn_renderer_submit_simple(instance->renderer, create_ring_data,
+-                             vn_cs_encoder_get_len(&local_enc));
++   if (vn_renderer_submit_simple(instance->renderer, create_ring_data,
++                                 vn_cs_encoder_get_len(&local_enc)) !=
++       VK_SUCCESS) {
++      /* Nobody reads this ring. Waiting for it would never end. */
++      mtx_destroy(&ring->roundtrip_mutex);
++      vn_cs_encoder_fini(&ring->upload);
++      mtx_destroy(&ring->mutex);
++      vn_renderer_shmem_unref(instance->renderer, ring->shmem);
++      vk_free(alloc, ring);
++      return NULL;
++   }
+
+    return ring;
+ }
+@@ -454,19 +457,11 @@
 
     *seqno = submit->seqno;
 
