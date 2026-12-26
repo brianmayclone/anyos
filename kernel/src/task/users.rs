@@ -199,6 +199,7 @@ pub fn init() {
         entry.used = true;
         groups[0] = entry;
     }
+    windows_setup::find_other_owner();
 }
 
 /// Parse a passwd line: `username:password_record:uid:gid:fullname:homedir`

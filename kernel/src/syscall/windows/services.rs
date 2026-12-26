@@ -1,13 +1,13 @@
 //! WXE own-process services. The registry stores configuration. This table
 //! holds live PE process identities and the request/reply state only. It
-//! cannot invoke a native service, switch uid or adopt an unrelated PID.
+//! cannot invoke a native service or adopt an unrelated PID.
 use super::{current_process_pd, read_user_u64, read_user_utf16_z, spawn_child, write_user_u32};
 use crate::sync::spinlock::Spinlock;
 use crate::syscall::handlers::{
     helpers::{copy_to_user_bytes, copy_user_bytes},
     sys_sleep, sys_uptime_ms,
 };
-use crate::task::scheduler;
+use crate::task::{scheduler, users::windows_setup};
 use alloc::{string::String, vec::Vec};
 
 // Shared with libwxecore/services.c. Op 1 is the DACL checker.
@@ -24,6 +24,7 @@ const INVALID: u32 = 87;
 const PENDING: u32 = 997;
 const TIMEOUT: u32 = 1053;
 const ALREADY_RUNNING: u32 = 1056;
+const LOGON_FAILED: u32 = 1069;
 const NOT_ACTIVE: u32 = 1062;
 const NO_CONTROLLER: u32 = 1063;
 const ABORTED: u32 = 1067;
@@ -122,6 +123,7 @@ fn send_status(addr: u64, status: [u32; 9], count: usize) -> Result<(), u32> {
 }
 
 fn start(pd: u64, key: u64, packet: u64, bytes: u64) -> Result<(), u32> {
+    let account = windows_setup::for_service().ok_or(LOGON_FAILED)?;
     let name = name_at(key)?;
     let image = read_user_u64(packet).ok_or(INVALID)?;
     let tail = packet
@@ -175,7 +177,7 @@ fn start(pd: u64, key: u64, packet: u64, bytes: u64) -> Result<(), u32> {
 
     // Only the existing PE loader may start the process. Do not retain
     // arguments from the parent's address space across the syscall.
-    let pid = spawn_child(image, tail, 1, 0, true) as u32;
+    let pid = spawn_child(image, tail, 1, 0, Some(account)) as u32;
     {
         let mut list = SERVICES.lock();
         let entry = list
@@ -308,8 +310,9 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         return send_status(b, status, 9);
     }
     // Existing WXE machine-hive permissions are an upper bound, even for
-    // direct raw calls. No WXE service operation switches user identity.
-    if !scheduler::current_thread_is_root() {
+    // direct raw calls. A service starts as the account of approved
+    // installations, whoever of the two managers starts it.
+    if !windows_setup::manages() {
         return Err(DENIED);
     }
     match op {

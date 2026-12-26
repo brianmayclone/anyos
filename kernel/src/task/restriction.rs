@@ -83,7 +83,7 @@ impl Restriction {
     }
 
     pub fn level(self, uid: u16) -> u32 {
-        self.level.min(if uid == 0 { HIGH } else { MEDIUM })
+        self.level.min(if crate::task::users::windows_setup::installer(uid) { HIGH } else { MEDIUM })
     }
 
     /// Nothing that everybody may use is left either. Such a process works

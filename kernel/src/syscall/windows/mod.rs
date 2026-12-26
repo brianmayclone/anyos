@@ -853,7 +853,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
                 && write_user_u64(a2, user * WINDOWS_TICK_HZ / hz)) as u64;
         }
         #[cfg(target_arch = "x86_64")]
-        0x029f => return spawn_child(a1, a2, a3 as u32, a4, false),
+        0x029f => return spawn_child(a1, a2, a3 as u32, a4, None),
         #[cfg(target_arch = "x86_64")]
         0x030c => {
             if a1 > u32::MAX as u64 || !super::syscall_capability_allowed(super::SYS_KILL) {
@@ -3234,7 +3234,7 @@ fn variables_of(pd: u64) -> Vec<u8> {
 /// Create a new WXE address space. The regular Windows loader enforces
 /// file access, PE validation, identity and capabilities for the child.
 #[cfg(target_arch = "x86_64")]
-fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) -> u64 {
+fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(u16, u16)>) -> u64 {
     use crate::task::{loader, scheduler};
     // Bit 0 selects wide arguments. Bits 1 and 2 select a directory
     // and a Unicode environment. Bit 3 requests the above-normal class.
@@ -3286,8 +3286,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
         Some(entries)
     } else {
         let Some(mut entries) = inherited_environment() else { return 0 };
-        if service || crt::machine_temp() {
-            let scope = if service {
+        if service.is_some() || crt::machine_temp() {
+            let scope = if service.is_some() {
                 crate::task::loader::windows_temp::ExecutionTemp::default()
             } else {
                 let Some(pd) = current_process_pd() else { return 0 };
@@ -3375,10 +3375,10 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
             (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits,
             (mode & 512 != 0).then_some((mode >> 10 & 15) as u8),
             (mode & 0x4000 != 0).then_some(
-                if mode & 0x8000 != 0 { console::Streams::KeepRedirected } else { console::Streams::Replace }))
+                if mode & 0x8000 != 0 { console::Streams::KeepRedirected } else { console::Streams::Replace }), service)
     };
     #[cfg(not(target_arch = "x86_64"))]
-    let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio);
+    let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio, service);
     #[cfg(not(target_arch = "x86_64"))]
     let handle = 0u64;
     match result {

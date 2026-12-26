@@ -4,6 +4,7 @@
 use super::{read_user_u16, read_user_u32, read_user_u64};
 use crate::syscall::handlers::helpers::copy_user_bytes;
 use crate::task::restriction::{Restriction, ADMINISTRATORS, AUTHENTICATED, EVERYONE, GROUP, LOGON, MEDIUM, USER};
+use crate::task::users::windows_setup::installer;
 use alloc::vec::Vec;
 
 const INVALID_ACL: u32 = 1336;
@@ -202,7 +203,7 @@ impl Trustee {
             Self::Everyone => (true, EVERYONE),
             Self::Authenticated => (logged_in, AUTHENTICATED),
             Self::OwnerRights => (owner.is_some(), owner.unwrap_or(0)),
-            Self::Administrators => (uid == 0, ADMINISTRATORS),
+            Self::Administrators => (installer(uid), ADMINISTRATORS),
             Self::User(id) => (*id == u32::from(uid), USER),
             Self::Group(id) => (*id == u32::from(gid), GROUP),
             Self::Logon(id) => (logged_in && *id == crate::syscall::handlers::sys_desktop_session(0), LOGON),
@@ -332,7 +333,7 @@ fn admin_owner(owner: Trustee) -> Result<bool, u32> {
     let uid = crate::task::scheduler::current_thread_uid();
     match owner {
         Trustee::User(id) if id == u32::from(uid) => Ok(false),
-        Trustee::Administrators if uid == 0 => Ok(true),
+        Trustee::Administrators if installer(uid) => Ok(true),
         _ => Err(1307), // ERROR_INVALID_OWNER
     }
 }
@@ -566,13 +567,14 @@ impl Policy {
 
     /// Whether an endpoint of the account `server` is open to the caller. One
     /// account does not see the endpoints of another. The exception are those
-    /// of the system account with an access list that grants it to the caller:
-    /// this is how a service of the machine serves its users.
+    /// of the system and of approved installations with an access list that
+    /// grants it to the caller: this is how a service of the machine serves its
+    /// users. Root needs no list.
     pub(super) fn admits(&self, server: u16, uid: u16, gid: u16, limits: Restriction, right: u32) -> bool {
         if server == uid {
             return self.permits(uid, gid, limits, right);
         }
-        server == 0 && self.explicit() && self.check(uid, gid, limits, false, false, right)
+        installer(server) && (self.explicit() || uid == 0) && self.check(uid, gid, limits, false, false, right)
     }
 
     /// Whether there is an access list and not only the default.
@@ -598,7 +600,7 @@ impl Policy {
     fn grants(&self, set: u32, uid: u16, gid: u16, owner: bool, logged_in: bool, mut remaining: u32) -> bool {
         let Some(rules) = &self.rules else {
             // The default is a grant to the user and to administrators.
-            return set & USER != 0 || (uid == 0 && set & ADMINISTRATORS != 0);
+            return set & USER != 0 || (installer(uid) && set & ADMINISTRATORS != 0);
         };
         // The owner is one identity of the caller, which has to be in force.
         let owner = owner.then_some(if self.admin_owner { ADMINISTRATORS } else { USER });
@@ -620,7 +622,7 @@ impl Policy {
     }
 }
 
-// Machine services have a common namespace. Only uid 0 can create them,
+// Machine services have a common namespace. Only administrators can create them,
 // and WXE does not support ownership transfer. Intersect this mask with
 // the caller's existing machine-hive permissions, never confer uid 0.
 pub(super) fn service_mask(sd: u64, size: u64, out: u64) -> Result<(), u32> {
@@ -644,7 +646,7 @@ pub(super) fn service_mask(sd: u64, size: u64, out: u64) -> Result<(), u32> {
     let mut access = 0;
     for bit in 0..20 {
         let right = 1 << bit;
-        if right & Kind::Service.all() != 0 && policy.check(uid, gid, limits, uid == 0, false, right) {
+        if right & Kind::Service.all() != 0 && policy.check(uid, gid, limits, installer(uid), false, right) {
             access |= right;
         }
     }

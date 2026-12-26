@@ -164,7 +164,7 @@ struct WxeRuntimePointers {
 
 /// Load and run a Windows x86_64 PE through wxe.
 pub fn load_and_run_with_args(path: &str, name: &str, args: &str) -> Result<u32, &'static str> {
-    load_and_run_with_args_stdio(path, name, args, super::SpawnStdio::NONE)
+    load_and_run_with_args_stdio(path, name, args, super::SpawnStdio::NONE, None)
 }
 
 pub fn load_and_run_with_args_stdio(
@@ -172,15 +172,16 @@ pub fn load_and_run_with_args_stdio(
     name: &str,
     args: &str,
     stdio: super::SpawnStdio,
+    account: Option<(u16, u16)>,
 ) -> Result<u32, &'static str> {
     #[cfg(not(target_arch = "x86_64"))]
     {
-        let _ = (path, name, args, stdio);
+        let _ = (path, name, args, stdio, account);
         return Err("wxe: Windows x86_64 ABI requires an x86_64 kernel");
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None, None, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None, None, None, account)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -200,6 +201,8 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // How the creator wants the first window to appear.
     show: Option<u8>,
     new_console: Option<crate::syscall::windows::console::Streams>,
+    // Runs as this account and not as the one of the creator.
+    account: Option<(u16, u16)>,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -382,7 +385,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
 
     // As on Windows, a thread that runs as a caller starts programs of its
     // own process.
-    let (uid, gid) = crate::task::scheduler::current_process_identity();
+    let (uid, gid) = account.unwrap_or_else(crate::task::scheduler::current_process_identity);
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
     if let Some(limits) = limits {
         crate::task::scheduler::install_limits(tid, limits);

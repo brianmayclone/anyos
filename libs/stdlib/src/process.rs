@@ -404,12 +404,23 @@ pub fn mxe_spawn(args: &[&str], env: &[&str]) -> u32 {
 
 /// Spawn a Windows x86_64 PE through wxe.
 pub fn wxe_spawn(path: &str, args: &str) -> u32 {
+    wxe_spawn_as(path, args, false)
+}
+
+/// The same for a service or a task of the machine. It runs as the account of
+/// approved Windows installations. Only root may do this.
+pub fn wxe_spawn_service(path: &str, args: &str) -> u32 {
+    wxe_spawn_as(path, args, true)
+}
+
+fn wxe_spawn_as(path: &str, args: &str, service: bool) -> u32 {
     let (Some(path_buf), Some(args_buf)) = (c_string(path), c_string(args)) else { return u32::MAX };
 
-    syscall2(
+    syscall3(
         SYS_WXE_SPAWN,
         path_buf.as_ptr() as u64,
         args_buf.as_ptr() as u64,
+        u64::from(service),
     )
 }
 

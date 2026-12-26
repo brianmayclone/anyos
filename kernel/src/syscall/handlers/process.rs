@@ -1326,7 +1326,13 @@ pub fn sys_mxe_spawn(args_ptr: u64, args_len: u64, env_ptr: u64, env_len: u64) -
 
 /// sys_wxe_spawn - Spawn a Windows x86_64 process through wxe.
 /// arg1=path_ptr, arg2=args_ptr (0=none). Returns TID or u32::MAX on error.
-pub fn sys_wxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
+pub fn sys_wxe_spawn(path_ptr: u64, args_ptr: u64, service: u32) -> u32 {
+    let account = if service == 1 {
+        let Some(account) = crate::task::users::windows_setup::for_service() else { return u32::MAX };
+        Some(account)
+    } else {
+        None
+    };
     let path = match read_user_str_safe(path_ptr) {
         Some(path) if !path.is_empty() => path,
         _ => return u32::MAX,
@@ -1345,7 +1351,7 @@ pub fn sys_wxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
     let stdin_pipe = crate::task::scheduler::current_thread_stdin_pipe();
     let (stdio, created_pty) = create_spawn_stdio(stdout_pipe, stdin_pipe, true);
 
-    match crate::task::loader::load_and_run_windows_with_args_stdio(path, name, args, stdio) {
+    match crate::task::loader::load_and_run_windows_with_args_stdio(path, name, args, stdio, account) {
         Ok(tid) => {
             tid
         }

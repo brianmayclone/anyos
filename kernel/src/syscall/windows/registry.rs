@@ -3,7 +3,7 @@
 //! request, failed allocation or attempted cross-user access falls back to disk.
 use crate::fs::vfs::tmpfs::{encode_mode, Route, Volume};
 use crate::sync::mutex::Mutex;
-use crate::task::{abi::AbiPersonality, scheduler};
+use crate::task::{abi::AbiPersonality, scheduler, users::windows_setup};
 use alloc::{string::ToString, sync::Arc, vec::Vec};
 
 const ROOT: &str = "/System/var/wxe/drive_c/Windows/WXEVolatile";
@@ -25,21 +25,22 @@ pub(crate) fn route(path: &str) -> Option<Route> {
     // digits. HKCU uses a per-user suffix. Other roots belong to the system.
     let system = relative.starts_with("/8000000") && !relative.starts_with("/80000001-");
     let owner = if system { 0 } else { uid };
+    let writes = !system || windows_setup::manages();
     let mut hives = HIVES.lock();
     let volume = if let Some((_, volume)) = hives.iter().find(|(id, _)| *id == owner) {
         volume.clone()
     } else {
-        if owner != uid || hives.len() >= 128 {
+        if !writes || hives.len() >= 128 {
             return Some(Route::Hidden);
         }
         let Ok(volume) = Volume::new(encode_mode(0o755, true), 8 << 20, 1024, true) else {
             return Some(Route::Hidden);
         };
-        hives.push((uid, volume.clone()));
+        hives.push((owner, volume.clone()));
         volume
     };
     drop(hives);
-    let volume = if owner != uid {
+    let volume = if !writes {
         let mut view = volume.bind_view();
         Arc::make_mut(&mut view).readonly = true;
         view

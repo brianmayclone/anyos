@@ -9,6 +9,7 @@
 //! with it, and only the kernel gives it to a process.
 use super::{GROUPS, USERS};
 use crate::task::restriction::{Restriction, ADMINISTRATORS, FULL};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Accounts of people start at 1000.
 pub const UID: u16 = 900;
@@ -37,6 +38,29 @@ pub fn unlimited(uid: u16, now: Restriction) -> bool {
     uid == UID && now.is_none()
 }
 
+/// Whether an owner is an administrator of Windows: root or this account.
+pub fn installer(uid: u16) -> bool {
+    uid == 0 || uid == UID && available()
+}
+
+/// Whether the current thread manages the services of the machine. A thread
+/// that runs as a caller does not, and neither does a sandbox.
+pub fn manages() -> bool {
+    use crate::task::scheduler::{current_thread_credentials, current_thread_is_root};
+    let (uid, _, limits) = current_thread_credentials();
+    current_thread_is_root() || unlimited(uid, limits) && available()
+}
+
+/// The account in which a manager starts a service or a task of the machine.
+/// `None` if the numbers are taken: then nothing starts, never as root instead.
+pub fn for_service() -> Option<(u16, u16)> {
+    if !available() {
+        crate::serial_println!("wxe: the numbers {} and {} belong to another account, so no Windows service starts", UID, NOBODY);
+        return None;
+    }
+    manages().then_some((UID, GID))
+}
+
 /// Whether a service of the account may run as this user for a call that the
 /// kernel knows. Never as root or in its group.
 pub fn may_act_for(uid: u16, gid: u16, loan: u64) -> bool {
@@ -56,9 +80,18 @@ pub fn keeps(owner: u16, mode: u16) -> bool {
     owner == UID && matches!(mode, 0xf00 | 0xf11)
 }
 
-/// Whether the account can be used. Somebody may have entered the number by
-/// hand in an older system. That account stays, and nothing can be approved.
+/// Somebody entered the numbers by hand in an older system.
+static TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// Whether the account can be used. If not, that other account stays, and
+/// nothing can be approved.
 pub fn available() -> bool {
-    !USERS.lock().iter().any(|u| u.used && ([UID, NOBODY].contains(&u.uid) || [GID, NOBODY].contains(&u.gid)))
-        && !GROUPS.lock().iter().any(|g| g.used && [GID, NOBODY].contains(&g.gid))
+    !TAKEN.load(Ordering::Relaxed)
+}
+
+/// Called once with the loaded accounts. Later nobody can take the numbers.
+pub(super) fn find_other_owner() {
+    let taken = USERS.lock().iter().any(|u| u.used && ([UID, NOBODY].contains(&u.uid) || [GID, NOBODY].contains(&u.gid)))
+        || GROUPS.lock().iter().any(|g| g.used && [GID, NOBODY].contains(&g.gid));
+    TAKEN.store(taken, Ordering::Relaxed);
 }

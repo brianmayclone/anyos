@@ -137,7 +137,7 @@ fn launch(task: &Value, machine: bool) -> Result<()> {
     if native.len() > 255 {
         return Err("Executable path too long");
     }
-    let tid = process::wxe_spawn(&native, tail);
+    let tid = if machine { process::wxe_spawn_service(&native, tail) } else { process::wxe_spawn(&native, tail) };
     if tid == 0 || tid == u32::MAX {
         return Err("Cannot launch Windows executable");
     }
@@ -414,7 +414,7 @@ pub fn session(machine: bool) {
     if machine {
         let config = libwxecore::config::WxeConfig::defaults();
         if let Some(path) = libwxecore::rootfs::automatic_services(&config) {
-            let tid = process::wxe_spawn(&path, "");
+            let tid = process::wxe_spawn_service(&path, "");
             if tid == 0 || tid == u32::MAX {
                 anyos_std::log_warn!("wxe: cannot start the automatic Windows services");
             } else {

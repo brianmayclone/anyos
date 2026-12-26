@@ -1076,7 +1076,7 @@ pub fn load_and_run_windows_with_args(
     name: &str,
     args: &str,
 ) -> Result<u32, &'static str> {
-    windows::load_and_run_with_args_stdio(path, name, args, SpawnStdio::NONE)
+    windows::load_and_run_with_args_stdio(path, name, args, SpawnStdio::NONE, None)
 }
 
 pub fn load_and_run_windows_with_args_stdio(
@@ -1084,8 +1084,9 @@ pub fn load_and_run_windows_with_args_stdio(
     name: &str,
     args: &str,
     stdio: SpawnStdio,
+    account: Option<(u16, u16)>,
 ) -> Result<u32, &'static str> {
-    windows::load_and_run_with_args_stdio(path, name, args, stdio)
+    windows::load_and_run_with_args_stdio(path, name, args, stdio, account)
 }
 
 fn load_and_run_with_args_abi_stdio(

@@ -4,6 +4,7 @@ use super::{current_process_pd, read_wxe_string, security, waits::tell_thread, S
 use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
 use crate::task::restriction::{new_loan, Restriction};
 use crate::task::scheduler::{current_process_identity, current_thread_credentials, current_thread_uid, current_tid, end_loan, run_thread_as};
+use crate::task::users::windows_setup::installer;
 use alloc::{string::String, sync::Arc, vec::Vec};
 
 const LIMIT: usize = 256 * 1024;
@@ -18,7 +19,6 @@ const PORT_CONNECT: u32 = 1;
 /// Endpoints of the COM runtime. Programs cannot reserve names of this form,
 /// and their own listeners neither see nor stop the calls that arrive here.
 const COM_PREFIX: &str = "wxe-com:";
-const SYSTEM: u16 = 0;
 /// SecurityImpersonation
 const IMPERSONATION: u8 = 2;
 
@@ -196,7 +196,8 @@ fn endpoint<'a>(all: &'a [Endpoint], name: &str, uid: u16) -> Result<&'a Endpoin
         .or_else(|| {
             all.iter()
                 .filter(named)
-                .find(|e| e.uid == SYSTEM && !e.com && e.policy.explicit())
+                .filter(|e| !e.com && installer(e.uid) && (e.policy.explicit() || uid == 0))
+                .min_by_key(|e| e.uid)
         })
         .ok_or(UNAVAILABLE)
 }

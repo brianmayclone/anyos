@@ -271,8 +271,12 @@ WXE has its own PE import graph, PEB/TEB state and GS-base handling.
 Planned native syscall:
 
 ```text
-SYS_WXE_SPAWN(path_ptr, args_ptr) -> tid or u32::MAX
+SYS_WXE_SPAWN(path_ptr, args_ptr, service) -> tid or u32::MAX
 ```
+
+With `service` = 1 root starts a service or a task of the machine. The program
+then runs as the account of approved installations (900) and not as root.
+Without that account the call fails.
 
 `path_ptr` may be an anyOS path or a Windows path. The userland `wxe` tool
 normalizes common command forms before calling the syscall, but the kernel
