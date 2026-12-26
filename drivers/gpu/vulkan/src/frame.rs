@@ -257,11 +257,20 @@ impl Gl {
 
     /// The picture of the window in `out`, top row first.
     pub fn read_back(&mut self, out: &mut [u8]) -> Result<()> {
-        let (width, height) = self.size;
-        let bytes = width as u64 * height as u64 * 4;
-        if out.len() as u64 != bytes {
+        if out.len() as u64 != self.size.0 as u64 * self.size.1 as u64 * 4 {
             return Err(vk::Result::ERROR_UNKNOWN);
         }
+        let map = self.fetch()?;
+        // SAFETY: as large as the picture, and the device has finished it.
+        unsafe { core::ptr::copy_nonoverlapping(map, out.as_mut_ptr(), out.len()) };
+        Ok(())
+    }
+
+    /// The picture of the window, top row first. It stays until the driver
+    /// has used all its turns, so at least until the next picture is done.
+    pub fn fetch(&mut self) -> Result<*const u8> {
+        let (width, height) = self.size;
+        let bytes = width as u64 * height as u64 * 4;
         self.list()?;
         self.leave_target()?;
         self.change(self.main.0, crate::images::State::Copied)?;
@@ -292,9 +301,8 @@ impl Gl {
             let d = &self.card.device;
             d.wait_for_fences(&[self.turns[at].done], true, PATIENCE)?;
             d.invalidate_mapped_memory_ranges(&[whole])?;
-            core::ptr::copy_nonoverlapping(map, out.as_mut_ptr(), out.len());
         }
-        Ok(())
+        Ok(map)
     }
 
     pub fn empty_all(&mut self) {

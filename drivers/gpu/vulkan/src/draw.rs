@@ -67,6 +67,8 @@ pub struct PipelineKey {
     modes: Modes,
     color: i32,
     has_depth: bool,
+    /// Leaves the alpha of the target alone.
+    opaque: bool,
 }
 
 /// What the commands of this turn have set already.
@@ -159,7 +161,8 @@ impl Gl {
             6 => vk::PrimitiveTopology::TRIANGLE_FAN,
             _ => vk::PrimitiveTopology::TRIANGLE_LIST,
         };
-        let mut mix = vk::PipelineColorBlendAttachmentState::default().color_write_mask(vk::ColorComponentFlags::RGBA);
+        let mut mix = vk::PipelineColorBlendAttachmentState::default().color_write_mask(
+            if key.opaque { vk::ColorComponentFlags::RGBA ^ vk::ColorComponentFlags::A } else { vk::ColorComponentFlags::RGBA });
         if let Some(blend) = key.modes.blend {
             let [from, to, from_alpha, to_alpha] = blend.map(factor);
             mix = mix.blend_enable(true).src_color_blend_factor(from).dst_color_blend_factor(to)
@@ -216,6 +219,7 @@ impl Gl {
         let key = PipelineKey {
             program: self.program, layout: self.layout(stride, attribs), topology: mode, modes: self.modes,
             color: formats.0.map_or(-1, vk::Format::as_raw), has_depth: formats.1,
+            opaque: self.opaque(),
         };
         let pipeline = self.pipeline(key, formats)?;
         let set = if textures > 0 { self.texture_set(textures)? } else { vk::DescriptorSet::null() };

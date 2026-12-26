@@ -281,6 +281,10 @@ pub struct GpuDrv {
     // Readback (optional — NULL if not supported)
     pub drv_readback: Option<extern "C" fn(*mut u8, u32) -> u32>,
 
+    /// The finished, opaque picture of so many bytes without a copy, valid
+    /// until the next one is done. Null if it failed.
+    pub drv_picture_v1: Option<extern "C" fn(u32) -> *const u8>,
+
     // Resize render target (optional — NULL if not supported)
     pub drv_resize: Option<extern "C" fn(u32, u32) -> u32>,
 
@@ -574,6 +578,7 @@ fn resolve_graphics(handle: DlHandle) -> Option<GpuDrv> {
             drv_finish: resolve(&handle, "drv_finish")?,
             drv_present: resolve(&handle, "drv_present")?,
             drv_readback: resolve(&handle, "drv_readback"),
+            drv_picture_v1: resolve(&handle, "drv_picture_v1"),
             drv_resize: resolve(&handle, "drv_resize"),
             drv_upload_texture: resolve(&handle, "drv_upload_texture"),
             drv_bind_sampler_view: resolve(&handle, "drv_bind_sampler_view"),

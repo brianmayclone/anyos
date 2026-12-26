@@ -191,7 +191,10 @@ pub extern "C" fn gl_deinit() {
     unsafe { PRESENTABLE = false; }
     thread_pool::shutdown_pool();
     // Drop resident VBOs while their owning driver is still loaded.
-    unsafe { CTX = None; }
+    unsafe {
+        CTX = None;
+        DRIVER_PICTURE = core::ptr::null();
+    }
     drv_loader::deinit();
     unsafe { USE_HW_BACKEND = false; }
     serial_println!("[libgl] gl_deinit done");
@@ -203,6 +206,9 @@ pub extern "C" fn gl_resize(width: u32, height: u32) {
     flush_pending_sw_draws();
     let c = ctx();
     let changed = (width, height) != (c.default_fb.width, c.default_fb.height);
+    if changed {
+        unsafe { DRIVER_PICTURE = core::ptr::null(); }
+    }
     let ok = c.default_fb.resize(width, height);
     unsafe { PRESENTABLE = ok; }
     if !ok {
@@ -218,7 +224,23 @@ pub extern "C" fn gl_resize(width: u32, height: u32) {
     }
 }
 
-/// Swap buffers — returns a pointer to the ARGB color buffer.
+/// The picture that the driver finished last and still holds, if libgl has no
+/// copy of it. As large as the window.
+static mut DRIVER_PICTURE: *const u32 = core::ptr::null();
+
+/// Copy the picture of the driver into the memory of the software renderer.
+fn keep_picture() {
+    unsafe {
+        let from = core::mem::replace(&mut *core::ptr::addr_of_mut!(DRIVER_PICTURE), core::ptr::null());
+        if !from.is_null() {
+            let to = &mut ctx().default_fb.color;
+            core::ptr::copy_nonoverlapping(from, to.as_mut_ptr(), to.len());
+        }
+    }
+}
+
+/// Swap buffers — returns a pointer to the ARGB color buffer, valid until the
+/// next call.
 ///
 /// When using a hardware 3D driver, calls drv_flush + drv_present.
 /// When using the software rasterizer, runs FXAA and returns the buffer pointer.
@@ -231,6 +253,25 @@ pub extern "C" fn gl_swap_buffers() -> *const u32 {
         if let Some(drv) = drv_loader::drv() {
             (drv.drv_flush)();
             (drv.drv_present)(0);
+
+            // Take the picture where the driver has it.
+            if let Some(picture) = drv.drv_picture_v1 {
+                let bytes = ctx().default_fb.color.len() as u64 * 4;
+                if bytes == 0 || bytes > u32::MAX as u64 {
+                    return core::ptr::null();
+                }
+                let pixels = picture(bytes as u32) as *const u32;
+                if pixels.is_null() {
+                    // The picture before stays for the processor to go on with.
+                    serial_println!("[libgl] GPU picture failed, using software");
+                    keep_picture();
+                    ctx().shadow_map_ready = false;
+                    unsafe { USE_HW_BACKEND = false; }
+                    return core::ptr::null();
+                }
+                unsafe { DRIVER_PICTURE = pixels; }
+                return pixels;
+            }
 
             // Read back HW-rendered pixels into the software color buffer
             if let Some(readback) = drv.drv_readback {
@@ -295,6 +336,7 @@ pub extern "C" fn gl_swap_buffers() -> *const u32 {
 pub extern "C" fn gl_get_backbuffer() -> *const u32 {
     flush_pending_sw_draws();
     if !unsafe { PRESENTABLE } { return core::ptr::null(); }
+    keep_picture();
     let c = ctx();
     c.default_fb.color.as_ptr()
 }
@@ -1389,6 +1431,7 @@ pub extern "C" fn glReadPixels(
 ) {
     if pixels.is_null() { return; }
     flush_pending_sw_draws();
+    keep_picture();
     let c = ctx();
     let fb_w = c.default_fb.width as i32;
     let dst = pixels as *mut u8;
@@ -1579,6 +1622,7 @@ pub extern "C" fn gl_set_hw_backend(enabled: u32) {
         (driver.drv_set_viewport)(c.viewport_x as u32, c.viewport_y as u32, c.viewport_w as u32, c.viewport_h as u32);
     } else {
         (driver.drv_flush)();
+        keep_picture();
     }
     c.shadow_map_ready = false;
     unsafe { USE_HW_BACKEND = want_hw; }

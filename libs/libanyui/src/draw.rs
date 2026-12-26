@@ -918,6 +918,12 @@ pub fn blur_rounded_rect(
     blur_region_rounded(s.pixels, s.width, s.height, x, y, w, h, r, radius, passes);
 }
 
+/// Whether nothing shines through. In pieces, which the compiler turns into
+/// wide instructions, and rows with holes usually end the search early.
+fn opaque(row: &[u32]) -> bool {
+    row.chunks(128).all(|part| part.iter().fold(u32::MAX, |all, px| all & *px) >> 24 == 255)
+}
+
 /// Blit an ARGB pixel buffer with alpha blending onto the surface at (x, y).
 pub fn blit_argb(s: &Surface, x: i32, y: i32, w: u32, h: u32, src: &[u32]) {
     if w == 0 || h == 0 || src.is_empty() {
@@ -947,7 +953,7 @@ pub fn blit_argb(s: &Surface, x: i32, y: i32, w: u32, h: u32, src: &[u32]) {
         }
         let src_row = &src[src_off + skip..src_off + skip + count];
         let dst_idx = dy as usize * s.width as usize + x0 as usize;
-        if src_row.iter().all(|px| (*px >> 24) == 255) {
+        if opaque(src_row) {
             unsafe {
                 core::ptr::copy_nonoverlapping(src_row.as_ptr(), s.pixels.add(dst_idx), count);
             }

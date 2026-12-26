@@ -44,6 +44,12 @@ impl Gl {
         (self.target.0.and_then(|i| self.image(i)).map(|i| i.format), self.target.1.is_some())
     }
 
+    /// The window has no alpha: nothing shines through it, whatever a program
+    /// writes there, and reading alpha gives 1.
+    pub fn opaque(&self) -> bool {
+        self.target.0 == Some(self.main.0)
+    }
+
     /// Passes with the same formats are compatible, whatever they start with.
     pub fn pass(&mut self, key: PassKey) -> Result<vk::RenderPass> {
         if let Some((_, pass)) = self.passes.iter().find(|(k, _)| *k == key) {
@@ -120,7 +126,11 @@ impl Gl {
                 frame
             }
         };
-        let color_value = vk::ClearValue { color: vk::ClearColorValue { float32: self.clear.0.take().unwrap_or([0.0; 4]) } };
+        let mut float32 = self.clear.0.take().unwrap_or([0.0; 4]);
+        if self.opaque() {
+            float32[3] = 1.0;
+        }
+        let color_value = vk::ClearValue { color: vk::ClearColorValue { float32 } };
         let depth_value = vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: self.clear.1.take().unwrap_or(1.0), stencil: 0 } };
         let values: &[_] = &if color.is_some() { [color_value, depth_value] } else { [depth_value; 2] };
         let area = vk::Rect2D { offset: vk::Offset2D::default(), extent };
@@ -160,7 +170,10 @@ impl Gl {
         }
         let size = [self.target.0, self.target.1].into_iter().flatten().find_map(|i| self.image(i)).map_or((0, 0), |i| i.size);
         let mut parts = Vec::new();
-        if let Some(float32) = color {
+        if let Some(mut float32) = color {
+            if self.opaque() {
+                float32[3] = 1.0;
+            }
             parts.push(vk::ClearAttachment { aspect_mask: vk::ImageAspectFlags::COLOR, color_attachment: 0,
                 clear_value: vk::ClearValue { color: vk::ClearColorValue { float32 } } });
         }

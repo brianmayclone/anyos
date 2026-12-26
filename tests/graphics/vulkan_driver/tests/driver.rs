@@ -344,6 +344,41 @@ fn colors_mix_and_the_window_changes_its_size() {
     }
 }
 
+/// Nothing shines through the window, whatever a program writes, and the
+/// driver hands out its picture without a copy.
+#[test]
+fn the_window_is_opaque() {
+    let screen = Screen::new(16, 16);
+    drv_use_program(program(PLACE, COLOR));
+    drv_set_viewport(0, 0, 16, 16);
+    for late in [false, true] {
+        if late {
+            // Within a pass, a clear takes another way.
+            uniform([0.0; 4]);
+            rectangle(ALL, 0.0);
+        }
+        drv_clear(0x4000, 0.0, 0.0, 1.0, 0.0, 1.0);
+        assert_eq!(screen.at(8, 8), 0xff00_00ff);
+        drv_clear(0x4000, 0.0, 0.0, 1.0, 0.25, 1.0);
+        uniform([1.0, 0.0, 0.0, 0.0]);
+        rectangle([-1.0, -1.0, 0.0, 1.0], 0.0);
+        // Alpha of the target counts as 1: blue stays, green comes on top.
+        drv_set_blend_separate(1, 0x304, 0x304, 0, 0);
+        uniform([0.0, 1.0, 0.0, 0.0]);
+        rectangle([0.0, -1.0, 1.0, 1.0], 0.0);
+        drv_set_blend_separate(0, 0, 0, 0, 0);
+        assert!(drv_picture_v1(15 * 16 * 4).is_null());
+        let first = drv_picture_v1(16 * 16 * 4) as *const u32;
+        assert!(!first.is_null());
+        let first = unsafe { std::slice::from_raw_parts(first, 256) };
+        assert_eq!((first[8 * 16 + 4], first[8 * 16 + 12]), (0xffff_0000, 0xff00_ffff));
+        // It stays as it is while the next one is drawn.
+        drv_clear(0x4000, 0.0, 1.0, 0.0, 1.0, 1.0);
+        assert_eq!(screen.at(4, 8), 0xff00_ff00);
+        assert_eq!(first[8 * 16 + 4], 0xffff_0000);
+    }
+}
+
 #[test]
 fn stored_textures_show_their_complete_levels() {
     let screen = Screen::new(16, 16);

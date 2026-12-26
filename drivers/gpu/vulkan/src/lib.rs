@@ -455,6 +455,16 @@ pub extern "C" fn drv_readback(out: *mut u8, len: u32) -> u32 {
     if gl.check("picture", done).is_some() { 0 } else { FAILED }
 }
 
+/// Like `drv_readback`, but the picture stays where the device put it. It has
+/// `len` bytes, all opaque, and is valid until the picture after the next one
+/// or the end of the driver. Null if it failed.
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_picture_v1(len: u32) -> *const u8 {
+    let Some(gl) = gl().filter(|gl| gl.size.0 as u64 * gl.size.1 as u64 * 4 == len as u64) else { return core::ptr::null() };
+    let done = gl.fetch();
+    gl.check("picture", done).unwrap_or(core::ptr::null())
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_upload_texture(name: u32, data: *const u8, len: u32, width: u32, height: u32) -> u32 {
     let fits = name != 0 && width != 0 && height != 0 && len as u64 == width as u64 * height as u64 * 4;

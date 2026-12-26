@@ -320,7 +320,8 @@ reached only 1, so the driver asks for it only if a card does the work.
 Without a card, Forger would take Vulkan for a card, turn on all effects and fall from about 39
 pictures per second at 400x300 to 4 at 800x600. This is why the processor alone is not enough.
 
-With an RTX 5090 of the host behind the virtual card, on 2026-12-26:
+With an RTX 5090 of the host behind the virtual card, on 2026-12-26, with the detailed log of the
+kernel on, which can make times longer:
 
 * Forger at 800x600, four times 30 seconds in turns in one VM: median 62 pictures per second both
   ways, which is the limit of Forger. After the first five seconds the lowest second had 49 over
@@ -337,6 +338,43 @@ With an RTX 5090 of the host behind the virtual card, on 2026-12-26:
   the empty desktop. The cause is unknown. In the run above it did not happen.
 
 A card that anyOS drives itself has not been tried, as there is no such driver yet.
+
+#### The way of a finished picture
+
+A picture goes from the driver through libgl and the canvas into the window, then to the desktop.
+At high resolutions these copies cost more than the commands. [framepath](../tests/graphics/frame_path/src/main.rs)
+measures each part with next to nothing to draw:
+
+```sh
+tests/graphics/frame_path/build.sh OUTPUT
+framepath 1600 860 150     # in the terminal of anyOS: width, height, pictures
+```
+
+Two passes over all pixels are gone since 2026-12-26. The driver for Vulkan hands out the
+picture where the device put it (`drv_picture_v1`) instead of filling the memory of libgl. The
+window has no alpha on the device, so libgl need not make it opaque afterwards. And the canvas checks
+rows for transparent pixels in wide steps.
+
+On the very busy build computer, without a card, three starts of a VM each way in turn, medians in ms:
+
+| | before | since then |
+|---|---|---|
+| Window 1600x860, software renderer | 0.73 to 0.86 | 0.34 to 0.46 |
+| Window 800x600, software renderer | 0.22 to 0.25 | 0.09 to 0.10 |
+| Window 800x600, with Vulkan | 0.31 to 0.38 | 0.11 to 0.21 |
+| Window 1600x860, with Vulkan | 1.0 to 2.0 | 0.6 to 1.9 |
+| Draw and fetch 1600x860, Vulkan on the processor | 2.4 to 5.3 | 1.6 to 4.2 |
+
+The first three lines improved in each pair. The last two did not, so they prove nothing. A
+real card has not been measured.
+
+Turn off the detailed log of the kernel before you measure (Settings, General, serial logging).
+Test systems often start with it, and it can make times much longer. It was on for the other
+times on this page that come from test systems of 2026-12-26, including those with the RTX 5090.
+Both ways ran with it, but the times themselves need to be repeated.
+
+The copy into the canvas stays, because programs draw on top of it. `glReadPixels` and
+`gl_get_backbuffer` fetch the picture into the memory of libgl when they need it.
 
 Two things in libgl held cards back, whichever driver they have. It never told the driver to
 leave out faces that look away (`GL_CULL_FACE`), and each `glClear` also cleared the picture in
