@@ -78,7 +78,7 @@ static int wave_ready(void) {
     return wave.count() != 0;
 }
 
-enum Kind { FACTORY, ENUMERATOR, COLLECTION, DEVICE, STORE, CLIENT, RENDER, CLOCK, VOLUME, KINDS };
+enum Kind { FACTORY, ENUMERATOR, COLLECTION, DEVICE, STORE, CLIENT, RENDER, CLOCK, VOLUME, SESSION, KINDS };
 typedef struct Object Object;
 typedef struct {
     WaveHeader header;
@@ -100,6 +100,8 @@ struct Object {
     int16_t *ring;
     u8 *buffer;
     Block *blocks;
+    u16 *text[2]; // of the session: display name and icon path
+    Guid group;
 };
 static const void *const *const tables[KINDS];
 static const Guid ids[KINDS] = {
@@ -112,6 +114,7 @@ static const Guid ids[KINDS] = {
     {0xf294acfc, 0x3146, 0x4483, {0xa7, 0xbf, 0xad, 0xdc, 0xa7, 0xc2, 0x60, 0xe2}},
     {0xcd63314f, 0x3fba, 0x4a1b, {0x81, 0x2c, 0xef, 0x96, 0x35, 0x87, 0x28, 0xe7}},
     {0x87ce5498, 0x68d6, 0x44e5, {0x92, 0x15, 0x6d, 0xa4, 0x7e, 0xf8, 0x83, 0xd8}},
+    {0xf4b1a599, 0x7266, 0x4319, {0xa8, 0xca, 0xe7, 0x0a, 0xcb, 0x11, 0xe8, 0xcd}},
 };
 
 static void enter(Object *o) {
@@ -138,6 +141,8 @@ static u32 API release(Object *o) {
     free(o->ring);
     free(o->buffer);
     free(o->blocks);
+    free(o->text[0]);
+    free(o->text[1]);
     free(o);
     return 0;
 }
@@ -505,7 +510,7 @@ static u32 API client_service(Object *o, const Guid *iid, void **out) {
     if (!iid || !out) return POINTER;
     *out = NULL;
     if (!o->initialized) return NOT_INITIALIZED;
-    for (u32 kind = RENDER; kind <= VOLUME; ++kind) {
+    for (u32 kind = RENDER; kind <= SESSION; ++kind) {
         if (!same(iid, &ids[kind])) continue;
         Object *s = make(kind);
         if (!s) return OOM;
@@ -599,6 +604,66 @@ static u32 API mute_get(Object *s, int *out) {
     return 0;
 }
 
+// The session of a client: its state and what a mixer would show for it.
+// Every client has a session of its own.
+static u32 API session_state(Object *s, u32 *out) {
+    if (!out) return POINTER;
+    enter(s->client);
+    *out = s->client->running != 0; // AudioSessionStateInactive, AudioSessionStateActive
+    return leave(s->client, 0);
+}
+static u32 text_get(Object *o, int which, void **out) {
+    if (!out) return POINTER;
+    enter(o);
+    static const u16 empty[1];
+    const u16 *text = o->text[which] ? o->text[which] : empty;
+    size_t n = 0;
+    while (text[n++]);
+    return leave(o, copy(text, n * sizeof *text, out));
+}
+static u32 text_set(Object *o, int which, const u16 *text) {
+    if (!text) return POINTER;
+    size_t n = 0;
+    while (text[n++]);
+    u16 *own = calloc(n, sizeof *own);
+    if (!own) return OOM;
+    __builtin_memcpy(own, text, n * sizeof *own);
+    enter(o);
+    u16 *old = o->text[which];
+    o->text[which] = own;
+    leave(o, 0);
+    free(old);
+    return 0;
+}
+static u32 API session_name(Object *s, void **out) { return text_get(s->client, 0, out); }
+static u32 API session_set_name(Object *s, const u16 *text, const Guid *context) {
+    (void)context;
+    return text_set(s->client, 0, text);
+}
+static u32 API session_icon(Object *s, void **out) { return text_get(s->client, 1, out); }
+static u32 API session_set_icon(Object *s, const u16 *text, const Guid *context) {
+    (void)context;
+    return text_set(s->client, 1, text);
+}
+static u32 API session_group(Object *s, Guid *out) {
+    if (!out) return POINTER;
+    enter(s->client);
+    *out = s->client->group;
+    return leave(s->client, 0);
+}
+static u32 API session_set_group(Object *s, const Guid *group, const Guid *context) {
+    (void)context;
+    if (!group) return POINTER;
+    enter(s->client);
+    s->client->group = *group;
+    return leave(s->client, 0);
+}
+// Nobody outside the program changes or ends its session, so no event is due.
+static u32 API session_notify(Object *s, void *events) {
+    (void)s;
+    return events ? 0 : POINTER;
+}
+
 #define COMMON query, retain, release
 static const void *const factory_table[] = {COMMON, factory_create, factory_lock};
 static const void *const enumerator_table[] = {COMMON, enum_endpoints, enum_default, enum_get, enum_notify, enum_notify};
@@ -611,8 +676,10 @@ static const void *const client_table[] = {COMMON, client_initialize, client_siz
 static const void *const render_table[] = {COMMON, render_get, render_release};
 static const void *const clock_table[] = {COMMON, clock_frequency, clock_position, clock_traits};
 static const void *const volume_table[] = {COMMON, volume_set, volume_get, mute_set, mute_get};
+static const void *const session_table[] = {COMMON, session_state, session_name, session_set_name, session_icon,
+    session_set_icon, session_group, session_set_group, session_notify, session_notify};
 static const void *const *const tables[KINDS] = {factory_table, enumerator_table, collection_table, device_table,
-    store_table, client_table, render_table, clock_table, volume_table};
+    store_table, client_table, render_table, clock_table, volume_table, session_table};
 
 static u32 API query(Object *o, const Guid *iid, void **out) {
     if (!iid || !out) return POINTER;
