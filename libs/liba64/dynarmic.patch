@@ -3436,7 +3436,7 @@ index 0018237..917e39a 100644
      }
  
 diff --git a/src/dynarmic/backend/x64/perf_map.cpp b/src/dynarmic/backend/x64/perf_map.cpp
-index 88691dbff..b304d2715 100644
+index 88691db..b304d27 100644
 --- a/src/dynarmic/backend/x64/perf_map.cpp
 +++ b/src/dynarmic/backend/x64/perf_map.cpp
 @@ -8,7 +8,7 @@
@@ -3466,7 +3466,7 @@ index 88691dbff..b304d2715 100644
 -
  #endif
 diff --git a/src/dynarmic/backend/x64/perf_map.h b/src/dynarmic/backend/x64/perf_map.h
-index 7d739ae63..39869c7d5 100644
+index 7d739ae..39869c7 100644
 --- a/src/dynarmic/backend/x64/perf_map.h
 +++ b/src/dynarmic/backend/x64/perf_map.h
 @@ -5,6 +5,15 @@
@@ -3492,10 +3492,18 @@ index 7d739ae63..39869c7d5 100644
 +
 +#endif
 diff --git a/src/dynarmic/backend/x64/reg_alloc.cpp b/src/dynarmic/backend/x64/reg_alloc.cpp
-index 61a3a6c..f4c6cbb 100644
+index 61a3a6c..82bc7f8 100644
 --- a/src/dynarmic/backend/x64/reg_alloc.cpp
 +++ b/src/dynarmic/backend/x64/reg_alloc.cpp
-@@ -17,6 +17,7 @@
+@@ -6,6 +6,7 @@
+ #include "dynarmic/backend/x64/reg_alloc.h"
+ 
+ #include <algorithm>
++#include <bit>
+ #include <numeric>
+ #include <utility>
+ 
+@@ -17,6 +18,7 @@
  #include "dynarmic/backend/x64/abi.h"
  #include "dynarmic/backend/x64/stack_layout.h"
  #include "dynarmic/backend/x64/verbose_debugging_output.h"
@@ -3503,8 +3511,11 @@ index 61a3a6c..f4c6cbb 100644
  
  namespace Dynarmic::Backend::X64 {
  
-@@ -259,12 +260,16 @@ RegAlloc::RegAlloc(BlockOfCode& code, std::vector<HostLoc> gpr_order, std::vecto
-         , hostloc_info(NonSpillHostLocCount + SpillCount)
+@@ -256,15 +258,18 @@ bool Argument::IsInMemory() const {
+ RegAlloc::RegAlloc(BlockOfCode& code, std::vector<HostLoc> gpr_order, std::vector<HostLoc> xmm_order)
+         : gpr_order(gpr_order)
+         , xmm_order(xmm_order)
+-        , hostloc_info(NonSpillHostLocCount + SpillCount)
          , code(code) {}
  
 -RegAlloc::ArgumentInfo RegAlloc::GetArgumentInfo(IR::Inst* inst) {
@@ -3544,6 +3555,55 @@ index 61a3a6c..f4c6cbb 100644
  Xbyak::Reg64 RegAlloc::UseGpr(Argument& arg) {
      ASSERT(!arg.allocated);
      arg.allocated = true;
+@@ -309,7 +318,7 @@ OpArg RegAlloc::UseOpArg(Argument& arg) {
+ void RegAlloc::Use(Argument& arg, HostLoc host_loc) {
+     ASSERT(!arg.allocated);
+     arg.allocated = true;
+-    UseImpl(arg.value, {host_loc});
++    UseImpl(arg.value, host_loc);
+ }
+ 
+ Xbyak::Reg64 RegAlloc::UseScratchGpr(Argument& arg) {
+@@ -327,7 +336,7 @@ Xbyak::Xmm RegAlloc::UseScratchXmm(Argument& arg) {
+ void RegAlloc::UseScratch(Argument& arg, HostLoc host_loc) {
+     ASSERT(!arg.allocated);
+     arg.allocated = true;
+-    UseScratchImpl(arg.value, {host_loc});
++    UseScratchImpl(arg.value, host_loc);
+ }
+ 
+ void RegAlloc::DefineValue(IR::Inst* inst, const Xbyak::Reg& reg) {
+@@ -353,7 +362,7 @@ Xbyak::Reg64 RegAlloc::ScratchGpr() {
+ }
+ 
+ Xbyak::Reg64 RegAlloc::ScratchGpr(HostLoc desired_location) {
+-    return HostLocToReg64(ScratchImpl({desired_location}));
++    return HostLocToReg64(ScratchImpl(desired_location));
+ }
+ 
+ Xbyak::Xmm RegAlloc::ScratchXmm() {
+@@ -361,10 +370,10 @@ Xbyak::Xmm RegAlloc::ScratchXmm() {
+ }
+ 
+ Xbyak::Xmm RegAlloc::ScratchXmm(HostLoc desired_location) {
+-    return HostLocToXmm(ScratchImpl({desired_location}));
++    return HostLocToXmm(ScratchImpl(desired_location));
+ }
+ 
+-HostLoc RegAlloc::UseImpl(IR::Value use_value, const std::vector<HostLoc>& desired_locations) {
++HostLoc RegAlloc::UseImpl(IR::Value use_value, HostLocs desired_locations) {
+     if (use_value.IsImmediate()) {
+         return LoadImmediate(use_value, ScratchImpl(desired_locations));
+     }
+@@ -396,7 +405,7 @@ HostLoc RegAlloc::UseImpl(IR::Value use_value, const std::vector<HostLoc>& desir
+     return destination_location;
+ }
+ 
+-HostLoc RegAlloc::UseScratchImpl(IR::Value use_value, const std::vector<HostLoc>& desired_locations) {
++HostLoc RegAlloc::UseScratchImpl(IR::Value use_value, HostLocs desired_locations) {
+     if (use_value.IsImmediate()) {
+         return LoadImmediate(use_value, ScratchImpl(desired_locations));
+     }
 @@ -408,6 +417,14 @@ HostLoc RegAlloc::UseScratchImpl(IR::Value use_value, const std::vector<HostLoc>
      const bool can_use_current_location = std::find(desired_locations.begin(), desired_locations.end(), current_location) != desired_locations.end();
      if (can_use_current_location && !LocInfo(current_location).IsLocked()) {
@@ -3559,7 +3619,87 @@ index 61a3a6c..f4c6cbb 100644
              MoveOutOfTheWay(current_location);
          } else {
              LocInfo(current_location).SetLastUse();
-@@ -575,7 +592,7 @@ HostLoc RegAlloc::LoadImmediate(IR::Value imm, HostLoc host_loc) {
+@@ -423,7 +440,7 @@ HostLoc RegAlloc::UseScratchImpl(IR::Value use_value, const std::vector<HostLoc>
+     return destination_location;
+ }
+ 
+-HostLoc RegAlloc::ScratchImpl(const std::vector<HostLoc>& desired_locations) {
++HostLoc RegAlloc::ScratchImpl(HostLocs desired_locations) {
+     const HostLoc location = SelectARegister(desired_locations);
+     MoveOutOfTheWay(location);
+     LocInfo(location).WriteLock();
+@@ -485,7 +502,7 @@ void RegAlloc::HostCall(IR::Inst* result_def,
+     }
+ 
+     for (HostLoc caller_saved : other_caller_save) {
+-        ScratchImpl({caller_saved});
++        ScratchImpl(caller_saved);
+     }
+ }
+ 
+@@ -504,8 +521,14 @@ void RegAlloc::ReleaseStackSpace(size_t stack_space) {
+ }
+ 
+ void RegAlloc::EndOfAllocScope() {
+-    for (auto& iter : hostloc_info) {
+-        iter.ReleaseAll();
++    for (size_t word = 0; word < occupied.size(); word++) {
++        for (u64 bits = occupied[word]; bits; bits &= bits - 1) {
++            auto& info = hostloc_info[word * 64 + std::countr_zero(bits)];
++            info.ReleaseAll();
++            if (!info.HasValues()) {
++                occupied[word] &= ~(bits & -bits);
++            }
++        }
+     }
+ }
+ 
+@@ -519,30 +542,34 @@ void RegAlloc::EmitVerboseDebuggingOutput() {
+     }
+ }
+ 
+-HostLoc RegAlloc::SelectARegister(const std::vector<HostLoc>& desired_locations) const {
+-    std::vector<HostLoc> candidates = desired_locations;
++HostLoc RegAlloc::SelectARegister(HostLocs desired_locations) const {
++    std::array<HostLoc, NonSpillHostLocCount> candidates;
++    const auto first = candidates.data();
++    auto last = std::copy(desired_locations.begin(), desired_locations.end(), first);
+ 
+     // Find all locations that have not been allocated..
+-    const auto allocated_locs = std::partition(candidates.begin(), candidates.end(), [this](auto loc) {
++    last = std::partition(first, last, [this](auto loc) {
+         return !this->LocInfo(loc).IsLocked();
+     });
+-    candidates.erase(allocated_locs, candidates.end());
+-    ASSERT_MSG(!candidates.empty(), "All candidate registers have already been allocated");
++    ASSERT_MSG(first != last, "All candidate registers have already been allocated");
+ 
+     // Selects the best location out of the available locations.
+     // TODO: Actually do LRU or something. Currently we just try to pick something without a value if possible.
+ 
+-    std::partition(candidates.begin(), candidates.end(), [this](auto loc) {
++    std::partition(first, last, [this](auto loc) {
+         return this->LocInfo(loc).IsEmpty();
+     });
+ 
+-    return candidates.front();
++    return *first;
+ }
+ 
+ std::optional<HostLoc> RegAlloc::ValueLocation(const IR::Inst* value) const {
+-    for (size_t i = 0; i < hostloc_info.size(); i++) {
+-        if (hostloc_info[i].ContainsValue(value)) {
+-            return static_cast<HostLoc>(i);
++    for (size_t word = 0; word < occupied.size(); word++) {
++        for (u64 bits = occupied[word]; bits; bits &= bits - 1) {
++            const size_t i = word * 64 + std::countr_zero(bits);
++            if (hostloc_info[i].ContainsValue(value)) {
++                return static_cast<HostLoc>(i);
++            }
+         }
+     }
+ 
+@@ -575,7 +602,7 @@ HostLoc RegAlloc::LoadImmediate(IR::Value imm, HostLoc host_loc) {
      if (HostLocIsGPR(host_loc)) {
          const Xbyak::Reg64 reg = HostLocToReg64(host_loc);
          const u64 imm_value = imm.GetImmediateAsU64();
@@ -3568,11 +3708,77 @@ index 61a3a6c..f4c6cbb 100644
              code.xor_(reg.cvt32(), reg.cvt32());
          } else {
              code.mov(reg, imm_value);
+@@ -667,6 +694,8 @@ HostLoc RegAlloc::FindFreeSpill() const {
+ 
+ HostLocInfo& RegAlloc::LocInfo(HostLoc loc) {
+     ASSERT(loc != HostLoc::RSP && loc != HostLoc::R15);
++    // Whoever does not only read it may change it.
++    occupied[static_cast<size_t>(loc) / 64] |= u64{1} << static_cast<size_t>(loc) % 64;
+     return hostloc_info[static_cast<size_t>(loc)];
+ }
+ 
 diff --git a/src/dynarmic/backend/x64/reg_alloc.h b/src/dynarmic/backend/x64/reg_alloc.h
-index 19debf5..6d8dfa6 100644
+index 19debf5..6a67fc2 100644
 --- a/src/dynarmic/backend/x64/reg_alloc.h
 +++ b/src/dynarmic/backend/x64/reg_alloc.h
-@@ -109,9 +109,16 @@ public:
+@@ -7,16 +7,19 @@
+ 
+ #include <array>
+ #include <functional>
++#include <initializer_list>
+ #include <optional>
+ #include <utility>
+ #include <vector>
+ 
++#include <boost/container/small_vector.hpp>
+ #include <mcl/stdint.hpp>
+ #include <xbyak/xbyak.h>
+ 
+ #include "dynarmic/backend/x64/block_of_code.h"
+ #include "dynarmic/backend/x64/hostloc.h"
+ #include "dynarmic/backend/x64/oparg.h"
++#include "dynarmic/backend/x64/stack_layout.h"
+ #include "dynarmic/ir/cond.h"
+ #include "dynarmic/ir/microinstruction.h"
+ #include "dynarmic/ir/value.h"
+@@ -29,6 +32,19 @@ namespace Dynarmic::Backend::X64 {
+ 
+ class RegAlloc;
+ 
++/// Where a value may go. Only looks at the list.
++struct HostLocs {
++    HostLocs(const std::vector<HostLoc>& v)
++            : first(v.data()), last(v.data() + v.size()) {}
++    HostLocs(const HostLoc& one)
++            : first(&one), last(&one + 1) {}
++    const HostLoc* begin() const { return first; }
++    const HostLoc* end() const { return last; }
++
++private:
++    const HostLoc *first, *last;
++};
++
+ struct HostLocInfo {
+ public:
+     bool IsLocked() const;
+@@ -44,6 +60,7 @@ public:
+     void ReleaseAll();
+ 
+     bool ContainsValue(const IR::Inst* inst) const;
++    bool HasValues() const { return !values.empty(); }
+     size_t GetMaxBitWidth() const;
+ 
+     void AddValue(IR::Inst* inst);
+@@ -62,7 +79,7 @@ private:
+     size_t total_uses = 0;
+ 
+     // Value state
+-    std::vector<IR::Inst*> values;
++    boost::container::small_vector<IR::Inst*, 4> values;
+     size_t max_bit_width = 0;
+ };
+ 
+@@ -109,9 +126,16 @@ public:
  
      explicit RegAlloc(BlockOfCode& code, std::vector<HostLoc> gpr_order, std::vector<HostLoc> xmm_order);
  
@@ -3591,7 +3797,7 @@ index 19debf5..6d8dfa6 100644
  
      Xbyak::Reg64 UseGpr(Argument& arg);
      Xbyak::Xmm UseXmm(Argument& arg);
-@@ -149,6 +156,8 @@ public:
+@@ -149,18 +173,20 @@ public:
  
      void EmitVerboseDebuggingOutput();
  
@@ -3600,7 +3806,36 @@ index 19debf5..6d8dfa6 100644
  private:
      friend struct Argument;
  
-@@ -182,7 +191,6 @@ private:
+     std::vector<HostLoc> gpr_order;
+     std::vector<HostLoc> xmm_order;
+ 
+-    HostLoc SelectARegister(const std::vector<HostLoc>& desired_locations) const;
++    HostLoc SelectARegister(HostLocs desired_locations) const;
+     std::optional<HostLoc> ValueLocation(const IR::Inst* value) const;
+ 
+-    HostLoc UseImpl(IR::Value use_value, const std::vector<HostLoc>& desired_locations);
+-    HostLoc UseScratchImpl(IR::Value use_value, const std::vector<HostLoc>& desired_locations);
+-    HostLoc ScratchImpl(const std::vector<HostLoc>& desired_locations);
++    HostLoc UseImpl(IR::Value use_value, HostLocs desired_locations);
++    HostLoc UseScratchImpl(IR::Value use_value, HostLocs desired_locations);
++    HostLoc ScratchImpl(HostLocs desired_locations);
+     void DefineValueImpl(IR::Inst* def_inst, HostLoc host_loc);
+     void DefineValueImpl(IR::Inst* def_inst, const IR::Value& use_inst);
+ 
+@@ -173,7 +199,11 @@ private:
+     void SpillRegister(HostLoc loc);
+     HostLoc FindFreeSpill() const;
+ 
+-    std::vector<HostLocInfo> hostloc_info;
++    static constexpr size_t location_count = NonSpillHostLocCount + SpillCount;
++    std::array<HostLocInfo, location_count> hostloc_info;
++    /// Locations that may have a value or be in use. All others are untouched, so
++    /// nobody has to look at them.
++    std::array<u64, (location_count + 63) / 64> occupied{};
+     HostLocInfo& LocInfo(HostLoc loc);
+     const HostLocInfo& LocInfo(HostLoc loc) const;
+ 
+@@ -182,7 +212,6 @@ private:
      void EmitMove(size_t bit_width, HostLoc to, HostLoc from);
      void EmitExchange(HostLoc a, HostLoc b);
  
@@ -3673,7 +3908,7 @@ index 7fc8bea..8d6decb 100644
      IR::U16 ReadMemory16(const IR::U64& vaddr, IR::AccType acc_type);
      IR::U32 ReadMemory32(const IR::U64& vaddr, IR::AccType acc_type);
 diff --git a/src/dynarmic/frontend/A64/decoder/a64.h b/src/dynarmic/frontend/A64/decoder/a64.h
-index d6f447e57..19a01fe38 100644
+index d6f447e..19a01fe 100644
 --- a/src/dynarmic/frontend/A64/decoder/a64.h
 +++ b/src/dynarmic/frontend/A64/decoder/a64.h
 @@ -23,8 +23,14 @@ namespace Dynarmic::A64 {
@@ -4510,7 +4745,7 @@ index 18d7fad..5c89ac3 100644
      bool HasTerminal() const;
  
 diff --git a/src/dynarmic/ir/microinstruction.cpp b/src/dynarmic/ir/microinstruction.cpp
-index 50af036..89cf564 100644
+index 50af036..90822f4 100644
 --- a/src/dynarmic/ir/microinstruction.cpp
 +++ b/src/dynarmic/ir/microinstruction.cpp
 @@ -129,6 +129,9 @@ bool Inst::IsExclusiveMemoryWrite() const {
@@ -4581,11 +4816,50 @@ index 50af036..89cf564 100644
          || IsCoprocessorInstruction();
  }
  
+@@ -621,23 +654,6 @@ Inst* Inst::GetAssociatedPseudoOperation(Opcode opcode) {
+     return nullptr;
+ }
+ 
+-Type Inst::GetType() const {
+-    if (op == Opcode::Identity)
+-        return args[0].GetType();
+-    return GetTypeOf(op);
+-}
+-
+-size_t Inst::NumArgs() const {
+-    return GetNumArgsOf(op);
+-}
+-
+-Value Inst::GetArg(size_t index) const {
+-    ASSERT_MSG(index < GetNumArgsOf(op), "Inst::GetArg: index {} >= number of arguments of {} ({})", index, op, GetNumArgsOf(op));
+-    ASSERT_MSG(!args[index].IsEmpty() || GetArgTypeOf(op, index) == IR::Type::Opaque, "Inst::GetArg: index {} is empty", index, args[index].GetType());
+-
+-    return args[index];
+-}
+-
+ void Inst::SetArg(size_t index, Value value) {
+     ASSERT_MSG(index < GetNumArgsOf(op), "Inst::SetArg: index {} >= number of arguments of {} ({})", index, op, GetNumArgsOf(op));
+     ASSERT_MSG(AreTypesCompatible(value.GetType(), GetArgTypeOf(op, index)), "Inst::SetArg: type {} of argument {} not compatible with operation {} ({})", value.GetType(), index, op, GetArgTypeOf(op, index));
 diff --git a/src/dynarmic/ir/microinstruction.h b/src/dynarmic/ir/microinstruction.h
-index 26b6b89..dafe985 100644
+index 26b6b89..5177efc 100644
 --- a/src/dynarmic/ir/microinstruction.h
 +++ b/src/dynarmic/ir/microinstruction.h
-@@ -105,6 +105,12 @@ public:
+@@ -10,13 +10,11 @@
+ #include <mcl/container/intrusive_list.hpp>
+ #include <mcl/stdint.hpp>
+ 
++#include "dynarmic/ir/opcodes.h"
+ #include "dynarmic/ir/value.h"
+ 
+ namespace Dynarmic::IR {
+ 
+-enum class Opcode;
+-enum class Type;
+-
+ constexpr size_t max_arg_count = 4;
+ 
+ /**
+@@ -105,6 +103,12 @@ public:
      /// Determines whether or not this instruction is a SetCheckBit operation.
      bool IsSetCheckBitOperation() const;
  
@@ -4598,6 +4872,223 @@ index 26b6b89..dafe985 100644
      /// Determines whether or not this instruction may have side-effects.
      bool MayHaveSideEffects() const;
  
+@@ -159,4 +163,44 @@ private:
+     Inst* next_pseudoop = nullptr;
+ };
+ 
++inline Type Inst::GetType() const {
++    if (op == Opcode::Identity)
++        return args[0].GetType();
++    return GetTypeOf(op);
++}
++
++inline size_t Inst::NumArgs() const {
++    return GetNumArgsOf(op);
++}
++
++inline Value Inst::GetArg(size_t index) const {
++    ASSERT_MSG(index < GetNumArgsOf(op), "Inst::GetArg: index {} >= number of arguments of {} ({})", index, op, GetNumArgsOf(op));
++    ASSERT_MSG(!args[index].IsEmpty() || GetArgTypeOf(op, index) == IR::Type::Opaque, "Inst::GetArg: index {} is empty", index, args[index].GetType());
++
++    return args[index];
++}
++
++inline bool Value::IsIdentity() const {
++    if (type == Type::Opaque)
++        return inner.inst->GetOpcode() == Opcode::Identity;
++    return false;
++}
++
++inline bool Value::IsIdentityOfImmediate() const {
++    return IsIdentity() && inner.inst->GetArg(0).IsImmediate();
++}
++
++inline Type Value::GetType() const {
++    if (IsIdentity())
++        return inner.inst->GetArg(0).GetType();
++    if (type == Type::Opaque)
++        return inner.inst->GetType();
++    return type;
++}
++
++inline Inst* Value::GetInst() const {
++    ASSERT(type == Type::Opaque);
++    return inner.inst;
++}
++
+ }  // namespace Dynarmic::IR
+diff --git a/src/dynarmic/ir/opcodes.cpp b/src/dynarmic/ir/opcodes.cpp
+index 88a52d4..74df37f 100644
+--- a/src/dynarmic/ir/opcodes.cpp
++++ b/src/dynarmic/ir/opcodes.cpp
+@@ -5,65 +5,8 @@
+ 
+ #include "dynarmic/ir/opcodes.h"
+ 
+-#include <array>
+-#include <vector>
+-
+-#include "dynarmic/ir/type.h"
+-
+ namespace Dynarmic::IR {
+ 
+-// Opcode information
+-
+-namespace OpcodeInfo {
+-
+-struct Meta {
+-    const char* name;
+-    Type type;
+-    std::vector<Type> arg_types;
+-};
+-
+-constexpr Type Void = Type::Void;
+-constexpr Type A32Reg = Type::A32Reg;
+-constexpr Type A32ExtReg = Type::A32ExtReg;
+-constexpr Type A64Reg = Type::A64Reg;
+-constexpr Type A64Vec = Type::A64Vec;
+-constexpr Type Opaque = Type::Opaque;
+-constexpr Type U1 = Type::U1;
+-constexpr Type U8 = Type::U8;
+-constexpr Type U16 = Type::U16;
+-constexpr Type U32 = Type::U32;
+-constexpr Type U64 = Type::U64;
+-constexpr Type U128 = Type::U128;
+-constexpr Type CoprocInfo = Type::CoprocInfo;
+-constexpr Type NZCV = Type::NZCVFlags;
+-constexpr Type Cond = Type::Cond;
+-constexpr Type Table = Type::Table;
+-constexpr Type AccType = Type::AccType;
+-
+-static const std::array opcode_info{
+-#define OPCODE(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
+-#define A32OPC(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
+-#define A64OPC(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
+-#include "./opcodes.inc"
+-#undef OPCODE
+-#undef A32OPC
+-#undef A64OPC
+-};
+-
+-}  // namespace OpcodeInfo
+-
+-Type GetTypeOf(Opcode op) {
+-    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).type;
+-}
+-
+-size_t GetNumArgsOf(Opcode op) {
+-    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).arg_types.size();
+-}
+-
+-Type GetArgTypeOf(Opcode op, size_t arg_index) {
+-    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).arg_types.at(arg_index);
+-}
+-
+ std::string GetNameOf(Opcode op) {
+     return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).name;
+ }
+diff --git a/src/dynarmic/ir/opcodes.h b/src/dynarmic/ir/opcodes.h
+index 404f4cd..49ea70e 100644
+--- a/src/dynarmic/ir/opcodes.h
++++ b/src/dynarmic/ir/opcodes.h
+@@ -5,14 +5,17 @@
+ 
+ #pragma once
+ 
++#include <array>
++#include <initializer_list>
++#include <stdexcept>
+ #include <string>
+ 
+ #include <fmt/format.h>
+ #include <mcl/stdint.hpp>
+ 
+-namespace Dynarmic::IR {
++#include "dynarmic/ir/type.h"
+ 
+-enum class Type;
++namespace Dynarmic::IR {
+ 
+ /**
+  * The Opcodes of our intermediate representation.
+@@ -31,14 +34,74 @@ enum class Opcode {
+ 
+ constexpr size_t OpcodeCount = static_cast<size_t>(Opcode::NUM_OPCODE);
+ 
++// Opcode information
++
++namespace OpcodeInfo {
++
++struct Meta {
++    const char* name;
++    Type type;
++    // Known when compiling: nothing to set up in each process.
++    std::array<Type, 4> arg_types{};
++    size_t arg_count = 0;
++
++    constexpr Meta(const char* name, Type type, std::initializer_list<Type> args)
++            : name(name), type(type), arg_count(args.size()) {
++        size_t i = 0;
++        for (const Type arg : args) {
++            arg_types.at(i++) = arg;
++        }
++    }
++};
++
++constexpr Type Void = Type::Void;
++constexpr Type A32Reg = Type::A32Reg;
++constexpr Type A32ExtReg = Type::A32ExtReg;
++constexpr Type A64Reg = Type::A64Reg;
++constexpr Type A64Vec = Type::A64Vec;
++constexpr Type Opaque = Type::Opaque;
++constexpr Type U1 = Type::U1;
++constexpr Type U8 = Type::U8;
++constexpr Type U16 = Type::U16;
++constexpr Type U32 = Type::U32;
++constexpr Type U64 = Type::U64;
++constexpr Type U128 = Type::U128;
++constexpr Type CoprocInfo = Type::CoprocInfo;
++constexpr Type NZCV = Type::NZCVFlags;
++constexpr Type Cond = Type::Cond;
++constexpr Type Table = Type::Table;
++constexpr Type AccType = Type::AccType;
++
++inline constexpr std::array opcode_info{
++#define OPCODE(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
++#define A32OPC(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
++#define A64OPC(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
++#include "./opcodes.inc"
++#undef OPCODE
++#undef A32OPC
++#undef A64OPC
++};
++
++}  // namespace OpcodeInfo
++
+ /// Get return type of an opcode
+-Type GetTypeOf(Opcode op);
++inline Type GetTypeOf(Opcode op) {
++    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).type;
++}
+ 
+ /// Get the number of arguments an opcode accepts
+-size_t GetNumArgsOf(Opcode op);
++inline size_t GetNumArgsOf(Opcode op) {
++    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).arg_count;
++}
+ 
+ /// Get the required type of an argument of an opcode
+-Type GetArgTypeOf(Opcode op, size_t arg_index);
++inline Type GetArgTypeOf(Opcode op, size_t arg_index) {
++    const auto& info = OpcodeInfo::opcode_info.at(static_cast<size_t>(op));
++    if (arg_index >= info.arg_count) {
++        throw std::out_of_range{"argument of an opcode"};
++    }
++    return info.arg_types[arg_index];
++}
+ 
+ /// Get the name of an opcode.
+ std::string GetNameOf(Opcode op);
 diff --git a/src/dynarmic/ir/opcodes.inc b/src/dynarmic/ir/opcodes.inc
 index dd060e0..806ad65 100644
 --- a/src/dynarmic/ir/opcodes.inc
@@ -5135,3 +5626,81 @@ index 703145b..32b4e25 100644
  void A64MergeInterpretBlocksPass(IR::Block& block, A64::UserCallbacks* cb);
  void ConstantPropagation(IR::Block& block);
  void DeadCodeElimination(IR::Block& block);
+diff --git a/src/dynarmic/ir/value.cpp b/src/dynarmic/ir/value.cpp
+index 20f94cb..772cca5 100644
+--- a/src/dynarmic/ir/value.cpp
++++ b/src/dynarmic/ir/value.cpp
+@@ -85,30 +85,6 @@ Value Value::EmptyNZCVImmediateMarker() {
+     return result;
+ }
+ 
+-bool Value::IsIdentity() const {
+-    if (type == Type::Opaque)
+-        return inner.inst->GetOpcode() == Opcode::Identity;
+-    return false;
+-}
+-
+-bool Value::IsImmediate() const {
+-    if (IsIdentity())
+-        return inner.inst->GetArg(0).IsImmediate();
+-    return type != Type::Opaque;
+-}
+-
+-bool Value::IsEmpty() const {
+-    return type == Type::Void;
+-}
+-
+-Type Value::GetType() const {
+-    if (IsIdentity())
+-        return inner.inst->GetArg(0).GetType();
+-    if (type == Type::Opaque)
+-        return inner.inst->GetType();
+-    return type;
+-}
+-
+ A32::Reg Value::GetA32RegRef() const {
+     ASSERT(type == Type::A32Reg);
+     return inner.imm_a32regref;
+@@ -129,11 +105,6 @@ A64::Vec Value::GetA64VecRef() const {
+     return inner.imm_a64vecref;
+ }
+ 
+-Inst* Value::GetInst() const {
+-    ASSERT(type == Type::Opaque);
+-    return inner.inst;
+-}
+-
+ Inst* Value::GetInstRecursive() const {
+     ASSERT(type == Type::Opaque);
+     if (IsIdentity())
+diff --git a/src/dynarmic/ir/value.h b/src/dynarmic/ir/value.h
+index 8f70110..bfe99e3 100644
+--- a/src/dynarmic/ir/value.h
++++ b/src/dynarmic/ir/value.h
+@@ -56,8 +56,8 @@ public:
+     static Value EmptyNZCVImmediateMarker();
+ 
+     bool IsIdentity() const;
+-    bool IsEmpty() const;
+-    bool IsImmediate() const;
++    bool IsEmpty() const { return type == Type::Void; }
++    bool IsImmediate() const { return type != Type::Opaque || IsIdentityOfImmediate(); }
+     Type GetType() const;
+ 
+     Inst* GetInst() const;
+@@ -131,6 +131,8 @@ public:
+     bool IsZero() const;
+ 
+ private:
++    bool IsIdentityOfImmediate() const;
++
+     Type type;
+ 
+     union {
+@@ -185,3 +187,6 @@ using NZCV = TypedValue<Type::NZCVFlags>;
+ using Table = TypedValue<Type::Table>;
+ 
+ }  // namespace Dynarmic::IR
++
++// The small functions need the instruction.
++#include "dynarmic/ir/microinstruction.h"
