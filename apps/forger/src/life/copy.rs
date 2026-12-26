@@ -92,6 +92,11 @@ pub(super) fn copy(c: &mut Creature, world: &World, who: Person, people: &[Perso
         c.mind.job = Some(job);
         return wish;
     }
+    let stands = job.parts.iter().filter(|(p, _)| is_there(world, p)).count();
+    // Something that was left half done is no building.
+    if stands * 10 >= job.parts.len() * 9 && known.built.len() < 8 {
+        known.built.push((core::array::from_fn(|i| (job.low[i] + job.high[i]) / 2), stands));
+    }
     deeds.push(Deed::Say(who.id, Word::Done));
     c.order = Order::Follow;
     Wish::default()

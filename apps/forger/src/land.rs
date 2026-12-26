@@ -22,6 +22,8 @@ pub mod ruin;
 pub mod route;
 #[path = "land/shore.rs"]
 pub mod shore;
+#[path = "land/remote.rs"]
+pub mod remote;
 #[path = "land/shed.rs"]
 pub mod shed;
 #[path = "land/mine.rs"]
@@ -37,7 +39,7 @@ use crate::noise::{fbm2d, noise2d, noise3d};
 use crate::world::{Chunk, SEA_LEVEL};
 use line::Bed;
 pub use line::{stop, Lines, Stop, HOP};
-pub use places::{houses, near, Kind, Site};
+pub use places::{houses, near, Kind, Site, SQUARE};
 
 /// Number of the way land is made. Kept with a world, so that it stays the
 /// same when newer ways follow. 0 is the land of the first worlds.

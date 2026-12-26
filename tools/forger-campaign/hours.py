@@ -127,13 +127,13 @@ SIDE = [
  ("Klopfen im Berg", "Drei Einbrüche einer Mine freigraben und abstützen, drei Leute hinauslassen", dig(350) + build(wood=12) + walk(2), 0.7),
  ("Kaspers Schulden", "Ihm Gold bringen und entscheiden; vier Ladungen Salz nachts an Wachen vorbei oder drei Dörfern Bescheid sagen", ride(20) + walk(5) + talk(6), 0.7),
  ("Der letzte Lokführer", "Eine verschüttete Lok ausgraben, reparieren, über eigene Schienen heimfahren und einen Rekord schlagen", dig(130) + bring(iron=54, glass=6, cable=12) + rails(0.06) + ride(28), 1.0),
+ ("Ein Helfer mit Ehrgeiz", "Ein Haus vormachen, den Helfer bis zur dritten Stufe üben lassen, drei Häuser in einer Straße, dann entscheiden", house(1) + bring(brick=400, plank=350, glass=30) + ride(4 * HOP), 0.8),
+ ("Der Wegweiser", "Nebenstrecke zu einem Dorf ohne Zug, mindestens 1,4 km, dann 192 Kohle dorthin", wagon(1.8) + bed(1.8, 2.5) + bridge(30) + bring(coal=192, hopper=2) + ride(12), 1.2),
  ("Die Wölfe des Nordens", "Fünf Orte einer Fährte finden, entscheiden; Wölfe jagen, drei Nächte Schafe hüten oder sie mit Fleisch wegführen", walk(3) + build(wood=24, plank=30), 0.6),
 ]
 
 # Tasks that are planned and not in the game yet.
 PLANNED = [
- ("Ein Helfer mit Ehrgeiz", "Einem Helfer ein Haus, dann eine Straße beibringen", house(4) + build(stone=1500), 2.0),
- ("Der Wegweiser", "Eigene Nebenbahn zu einem Weiler deiner Wahl, 3 km", wagon(3) + bed(3, 2.5) + bridge(60), 1.5),
 ]
 
 def total(rows): return sum(r[2] for r in rows), sum(r[3] for r in rows)

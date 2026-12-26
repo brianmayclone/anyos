@@ -46,6 +46,8 @@ pub struct Apprentice {
     pub skills: skill::Skills,
     pub taste: taste::Taste,
     pub fears: places::Places,
+    /// Buildings it has finished: middle and number of parts.
+    pub built: alloc::vec::Vec<(Cell, usize)>,
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]

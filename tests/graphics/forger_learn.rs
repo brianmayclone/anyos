@@ -146,6 +146,9 @@ fn a_helper_builds_what_it_has_watched_from_the_masters_supplies() {
     let xs: Vec<i32> = (1..20).filter(|x| (-20..20).any(|z| w.get_block(*x, 151, z) != block::AIR)).collect();
     assert_eq!(xs.len(), 4, "{xs:?}");
     assert!(life.lore.of(1).skills.level(Skill::Building) >= 1);
+    // The story hears of it: where, and how large.
+    let built = life.lore.of(1).built.clone();
+    assert!(built.len() == 1 && built[0].1 >= room().len() * 9 / 10, "{built:?}");
 }
 
 #[test]

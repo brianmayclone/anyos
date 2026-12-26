@@ -30,10 +30,11 @@ pub const LIGHT: u8 = 8;
 /// Beside the main story.
 pub const DEBT: u8 = 9;
 pub const WOLVES: u8 = 10;
+pub const AMBITION: u8 = 11;
 /// Questions with a place of their own in saves. Later ones are kept as notes.
 pub const KEPT: usize = 9;
 
-pub const CHOICES: [Choice; 11] = [
+pub const CHOICES: [Choice; 12] = [
     Choice { ask: "Who gets the last coal?", ways: &[
         way("The village", "The houses stay warm. The boiler freezes and needs new parts.", &[(Mara, 3), (Jorin, -2)]),
         way("The engine", "It can run sooner. One family will not stay.", &[(Jorin, 3), (Mara, -2)]),
@@ -83,6 +84,10 @@ pub const CHOICES: [Choice; 11] = [
         way("Hunt them", "The sheep are safe, and the hills are silent.", &[(Mara, 1), (Levin, -3)]),
         way("Guard the sheep", "They stay, and somebody has to stay awake.", &[(Levin, 2)]),
         way("Lead them away", "With meat, to a valley where nobody lives.", &[(Levin, 3), (Runa, 1)]),
+    ] },
+    Choice { ask: "What becomes of your helper?", ways: &[
+        way("A workshop of its own", "It builds for others now, and new houses stand in the fifth village.", &[(Mara, 2)]),
+        way("Stay with me", "It works for you, faster than before.", &[(Jorin, 1)]),
     ] },
 ];
 

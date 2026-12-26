@@ -88,6 +88,14 @@ pub enum Need {
     Cull(u16),
     Raids(u16),
     Lead(u16),
+    /// Houses a helper has built from what it was shown, its skill at that,
+    /// and houses it has put up in one village.
+    Copied(u16),
+    Skilled(u16),
+    Street(u16),
+    /// By train to a village off the line, and coal in wagons there.
+    Branch,
+    Cargo(u16),
     /// The second engine is dug out, it stands at the first station, and it
     /// was there within so many seconds.
     Shed,
@@ -151,6 +159,8 @@ impl Need {
             Self::Cull(n) => Some((f.culled, n)),
             Self::Raids(n) => Some((f.raids, n)),
             Self::Lead(n) => Some((f.led, n)),
+            Self::Copied(n) => Some((f.copied, n)),
+            Self::Street(n) => Some((f.street, n)),
             Self::Rescue(n) => Some((f.rescued, n)),
             Self::Quench(n) => Some((f.quenched, n)),
             _ => None,

@@ -155,6 +155,14 @@ pub struct Facts<'a> {
     pub shed: bool,
     pub second: bool,
     pub record: bool,
+    /// Houses a helper has built and how good it is at that; those of the
+    /// street count for themselves.
+    pub copied: u16,
+    pub street: u16,
+    pub skill: u16,
+    /// A train has come to a village off the line, and what its wagons hold.
+    pub branch: bool,
+    pub cargo: u16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -319,6 +327,9 @@ impl Story {
             Need::Reach(stop) => ((f.stop == Some(stop)) as u32, 1),
             Need::Depth(n) => (f.depth.clamp(0.0, n as f32) as u32, n as u32),
             Need::Ride => (f.rides as u32, 1),
+            Need::Skilled(n) => (f.skill as u32, n as u32),
+            Need::Branch => (f.branch as u32, 1),
+            Need::Cargo(n) => (f.cargo as u32, n as u32),
             Need::Shed => (f.shed as u32, 1),
             Need::Second => (f.second as u32, 1),
             Need::Record(_) => (f.record as u32, 1),
@@ -341,7 +352,7 @@ impl Story {
             Need::Leaks => (self.handed(task.number, need).count_ones(), LEAKS),
             Need::Dams => (self.handed(task.number, need).count_ones(), YARDS),
             Need::Ring(part, n) => (f.ring[part as usize].min(n) as u32, n as u32),
-            Need::Pages(n) | Need::Temples(n) | Need::Sail(n) | Need::Quench(n) | Need::Rescue(n) | Need::Smuggle(n) | Need::Trail(n) | Need::Cull(n) | Need::Raids(n) | Need::Lead(n) => (self.handed(task.number, need).min(n) as u32, n as u32),
+            Need::Pages(n) | Need::Temples(n) | Need::Sail(n) | Need::Quench(n) | Need::Rescue(n) | Need::Smuggle(n) | Need::Trail(n) | Need::Cull(n) | Need::Raids(n) | Need::Lead(n) | Need::Copied(n) | Need::Street(n) => (self.handed(task.number, need).min(n) as u32, n as u32),
             Need::Above(n) => (f.above.min(n) as u32, n as u32),
             Need::Herd(n) => (f.herd.min(n) as u32, n as u32),
             Need::Kinds(n) => (f.kinds.min(n) as u32, n as u32),

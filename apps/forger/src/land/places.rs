@@ -5,7 +5,7 @@ use crate::block;
 use crate::world::{Chunk, SEA_LEVEL};
 
 /// Side of a square with one place at most.
-pub(super) const SQUARE: i32 = 192;
+pub const SQUARE: i32 = 192;
 /// A place and the ground levelled around it stay this far inside.
 pub(super) const INSIDE: i32 = 48;
 

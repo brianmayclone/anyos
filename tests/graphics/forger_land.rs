@@ -617,3 +617,19 @@ fn every_land_has_a_fallen_engine_shed() {
     println!("{all:?} (blocks to the line, rubble)");
     assert!(all.iter().all(|(_, d)| (8..=100).contains(&d.0) && d.1 > 60 && d.2), "{all:?}");
 }
+
+#[test]
+fn every_land_has_villages_without_a_train() {
+    for seed in [1, 2, 3, 42, 164, 9001, 77_777, 0xDEAD_BEEF] {
+        let w = World::with_land(seed, land::STORY);
+        let (mut search, mut most) = (land::remote::Search::default(), 0);
+        for _ in 0..60 {
+            let began = std::time::Instant::now();
+            search.go(&w.lines, 4);
+            most = most.max(began.elapsed().as_millis());
+        }
+        let all: Vec<_> = search.found().collect();
+        println!("{seed}: {all:?}, at most {most} ms at once");
+        assert!(all.len() >= 3 && all.iter().all(|[x, z]| w.village(*x, *z).is_some_and(|v| !v.station)), "{seed}");
+    }
+}

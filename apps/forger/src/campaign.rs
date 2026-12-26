@@ -8,6 +8,8 @@ pub mod rescue;
 #[path = "campaign/wildfire.rs"]
 pub mod wildfire;
 pub mod wolves;
+pub mod ambition;
+pub mod branch;
 pub mod second;
 #[path = "campaign/errands.rs"]
 pub mod errands;
@@ -112,6 +114,8 @@ pub struct Campaign {
     pub debts: debts::Debts,
     pub wolves: wolves::Wolves,
     pub second: second::Second,
+    pub ambition: ambition::Ambition,
+    pub branch: branch::Branch,
     /// The task somebody keeps on the picture.
     pub pinned: Option<u8>,
     /// When it was last looked at.
@@ -172,15 +176,20 @@ struct Seen {
     shed: bool,
     second: bool,
     record: bool,
+    copied: u16,
+    street: u16,
+    skill: u16,
+    branch: bool,
+    cargo: u16,
 }
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), ambition: Default::default(), branch: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
-        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities, pages: self.errands.pages, temples: self.errands.temples, sailed: self.errands.sailed as u16, under: self.errands.under, herd: self.errands.herd, kinds: self.errands.kinds, rescued: self.rescue.saved, smuggled: self.debts.runs, trail: self.wolves.found, culled: self.wolves.shot, raids: self.wolves.kept, led: self.wolves.led, shed: self.second.free, second: self.second.home, record: self.second.won }
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities, pages: self.errands.pages, temples: self.errands.temples, sailed: self.errands.sailed as u16, under: self.errands.under, herd: self.errands.herd, kinds: self.errands.kinds, rescued: self.rescue.saved, smuggled: self.debts.runs, trail: self.wolves.found, culled: self.wolves.shot, raids: self.wolves.kept, led: self.wolves.led, shed: self.second.free, second: self.second.home, record: self.second.won, copied: self.ambition.copied, street: self.ambition.street, skill: self.ambition.skill, branch: self.branch.done, cargo: self.branch.cargo }
     }
 }
 
@@ -322,6 +331,8 @@ pub fn tick(s: &mut GameState) {
     debts::tick(s, dt);
     wolves::tick(s, dt);
     second::tick(s, dt);
+    ambition::tick(s);
+    branch::tick(s);
     look(s);
 }
 
@@ -463,6 +474,11 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         shed: seen.shed,
         second: seen.second,
         record: seen.record,
+        copied: seen.copied,
+        street: seen.street,
+        skill: seen.skill,
+        branch: seen.branch,
+        cargo: seen.cargo,
         spring: world.lines.north().and_then(|n| n.village).is_some_and(|v| s.sim.machines.pipes.flowing().any(|c| (c[0] - v.pos[0]).abs() < 64 && (c[2] - v.pos[2]).abs() < 64)),
     })
 }
@@ -474,6 +490,7 @@ fn look(s: &mut GameState) {
     c.errands.counted();
     c.rescue.saved = 0;
     c.debts.runs = 0;
+    (c.ambition.copied, c.ambition.street) = (0, 0);
     (c.wolves.found, c.wolves.shot, c.wolves.kept, c.wolves.led) = (0, 0, 0, 0);
     s.sim.quenched = 0;
     if !over.is_empty() {

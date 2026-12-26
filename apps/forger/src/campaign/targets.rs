@@ -45,6 +45,9 @@ pub fn targets(s: &GameState) -> Vec<Target> {
             }
             Need::Smuggle(_) => all.extend(c.debts.door.or_else(|| s.sim.world.lines.village(super::debts::STOP)).map(|d| Target { at: [d[0], d[2]], name: "The back door" })),
             // The first place only, from there on the prints lead.
+            Need::Street(_) => all.extend(stop(s, super::ambition::STREET).map(|at| Target { at, name: "The new street" })),
+            Need::Branch => all.extend(c.branch.goals.found().map(|at| Target { at, name: "A village without a train" })),
+            Need::Cargo(_) => all.extend(c.branch.goal.into_iter().chain(c.branch.goals.found().filter(|_| c.branch.goal.is_none())).map(|at| Target { at, name: "Coal for the village" })),
             Need::Shed => all.extend(c.second.shed.flatten().map(|d| Target { at: [d.yard()[0], d.yard()[2]], name: "The old engine shed" })),
             Need::Record(_) if c.second.race.is_none() => all.extend(stop(s, super::second::START).map(|at| Target { at, name: "Start of the race" })),
             Need::Record(_) | Need::Second => all.extend(stop(s, 0).map(|at| Target { at, name: "Platform of Eikdal" })),
