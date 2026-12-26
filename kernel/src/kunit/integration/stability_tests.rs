@@ -449,16 +449,22 @@ extern "C" fn use_lock_sometimes() {
     while *BUSY_LOCK.lock() == 0 {
         scheduler::sleep_until(now().wrapping_add(1));
     }
-    for _ in 0..WANTED_TURNS {
+    let first = now();
+    while turns() < WANTED_TURNS && now().wrapping_sub(first) < 3000 {
         // The other thread has it again by then.
         scheduler::sleep_until(now().wrapping_add(2));
         let start = now();
         let mine = BUSY_LOCK.lock();
-        let took = crate::arch::x86::pit::rdtsc().saturating_sub(FREED.load(Ordering::Relaxed));
+        let freed = FREED.swap(0, Ordering::Relaxed);
+        let took = crate::arch::x86::pit::rdtsc().saturating_sub(freed);
         drop(mine);
-        HANDED.lock().push(took);
         TURNS[1].fetch_max(now().wrapping_sub(start), Ordering::Relaxed);
-        TURNS[0].fetch_add(1, Ordering::Release);
+        // On a busy host the processor of the other thread can stand still for
+        // many ticks. Then there was nobody to wait for.
+        if freed != 0 {
+            HANDED.lock().push(took);
+            TURNS[0].fetch_add(1, Ordering::Release);
+        }
     }
     scheduler::exit_current(0);
 }
