@@ -39,6 +39,7 @@ cli.add_argument("--audio-capture", type=Path, help="WAV file for the sound of t
 cli.add_argument("--keep", action="store_true", help="the disk of the test keeps what the guest writes")
 cli.add_argument("--microphone", action="store_true", help="the guest hears a tone of 1 kHz")
 cli.add_argument("--netdev", help="an isolated network of the test, as QEMU takes it")
+cli.add_argument("--venus", action="store_true", help="with --host-gpu: programs of the guest reach Vulkan of the card. QEMU needs RENDER_SERVER_EXEC_PATH")
 cli.add_argument("steps", type=Path, help="file with one step in each line")
 args = cli.parse_args()
 base = args.base.resolve(strict=True)

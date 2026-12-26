@@ -139,7 +139,7 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
             ram = Path(work) / "ram"
             graphics = ["-display", f"egl-headless,rendernode={node}", "-vga", "none",
                         "-device", f"virtio-vga-gl,xres={across},yres={down}"
-                        + (",blob=on,hostmem=4G,venus=on" if getattr(args, "venus", False) else ""),
+                        + (f",blob=on,hostmem={getattr(args, 'graphics_window', 4)}G,venus=on" if getattr(args, "venus", False) else ""),
                         "-object", f"memory-backend-file,id=ram,size={MEMORY}M,mem-path={ram},share=on",
                         "-machine", "memory-backend=ram"]
         disk = Path(disk).resolve(strict=True)
