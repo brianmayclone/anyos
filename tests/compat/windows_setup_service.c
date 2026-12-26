@@ -6,7 +6,7 @@
 // With `stays` the service remains and starts with the computer. It and a task of
 // the machine with `task` leave a file below C:\Windows\Temp, whose owner shows
 // the account.
-// Exit code 0 is success, 1 to 40, 180 to 219 and 700 to 955 is a failure of this program or of the look at
+// Exit code 0 is success, 1 to 40, 180 to 249 and 700 to 955 is a failure of this program or of the look at
 // the endpoints, 100 and more name the step of the service.
 #include "../../libs/libwxecore/win32/rpc.h"
 typedef uint32_t U;
@@ -320,11 +320,13 @@ static H starts(H token, W *line) {
     if (!CreateProcessAsUserW(token, image, line, 0, 0, 0, 0, 0, 0, startup, process)) return 0;
     return process[0];
 }
+#include "windows_setup_pages.h"
 // What the service sees of a caller. NAMES: the token says who it is. The others
 // say what the thread cannot do meanwhile, BACK that it can do it afterwards.
 enum { NAMES = 1, NO_FILE = 2, NO_KEY = 4, NO_SECRET = 8, NO_NAME = 16, BACK = 32,
        ONLY_LOOKS = 64, NEW_THREAD = 128, ALL = 255, KEEPS = 0x10000, PLAIN = 0x20000, TOKEN = 0x40000, NAMED = 0x50000, HOLDER = 0x30000,
-       STRAY = 0x60000,
+       STRAY = 0x60000, ORPHANS = 0x70000,
+       PARK = 0x80000, PARKED = 0x90000, LEAVE = 0xa0000, BETWEEN = 0x2000000,
        LEAVES = 0x4000000, BOXED = 0x8000000, LENDS = 0x10000000, HOLDS = 0x20000000, CALLER = 0x40000000 };
 // The token of the caller is good for looking at it, nothing else.
 static int only_looks(void) {
@@ -418,6 +420,14 @@ static U leaves_a_thread(U pid) {
     for (U i = 0; i < 500 && !stray; ++i) Sleep(10);
     return stray == 3 ? 1 : 3;
 }
+// Two calls of one user are open, one of them from a sandbox. A thread that
+// answers neither must not get the rights of one, as it could be the wrong one.
+static volatile U parked;
+static U parks(void) {
+    parked = 1;
+    for (U i = 0; i < 6000 && parked == 1; ++i) Sleep(10);
+    return parked == 2;
+}
 static H borrowed; // the token, for a time without a call
 static U __stdcall takes_token(void *token) {
     return SetThreadToken(0, (H)token) || ImpersonateLoggedOnUser((H)token) ? 2 : 1;
@@ -440,10 +450,15 @@ static U with_token(U pid) {
 }
 // Without a call of the user the same token is worth nothing. This call is
 // one of another user, `uid`.
-static U without_call(void) {
+static U another_thread(H token) {
     U code = 0;
-    H thread = borrowed ? CreateThread(0, 0, takes_token, (void *)borrowed, 0, 0) : 0;
+    H thread = token ? CreateThread(0, 0, takes_token, (void *)token, 0, 0) : 0;
     return thread && !WaitForSingleObject(thread, 20000) && GetExitCodeThread(thread, &code) ? code : 3;
+}
+static U between_calls(U pid) {
+    H caller = OpenProcess(0x1000, 0, pid), token, impersonation;
+    if (!caller || !OpenProcessToken(caller, 10, &token) || !DuplicateTokenEx(token, 14, 0, 2, 2, &impersonation)) return 4;
+    return another_thread(impersonation);
 }
 static U names_root(H binding) {
     const W *user = 0;
@@ -463,8 +478,13 @@ static U holds(U pid) {
 static U answer(H binding, U uid) {
     if (uid == HOLDER) return held;
     if (uid == NAMED) return names_root(binding);
-    if (uid == TOKEN) return without_call();
+    if (uid == TOKEN) return another_thread(borrowed);
     if (uid == STRAY) return stray;
+    if (uid - ORPHANS < 3) return uses_orphan(uid - ORPHANS);
+    if (uid == PARK) return parks();
+    if (uid == PARKED) return parked;
+    if (uid == LEAVE) return parked = 2;
+    if (uid & BETWEEN) return between_calls(uid & ~BETWEEN);
     if (uid & BOXED) return boxed(uid & ~BOXED);
     if (uid & LEAVES) return leaves_a_thread(uid & ~LEAVES);
     if (uid & LENDS) return with_token(uid & ~LENDS);
@@ -533,14 +553,22 @@ static U user_tests(void) {
     // A sandbox without the identity of its user
     static W line[] = L"service.exe boxed 00000000";
     struct { void *sid; U attributes; } user;
-    H own, inside;
+    static W parks_line[] = L"service.exe parks";
+    H own, inside, limited;
     U bytes, text[16], code = 259, pid = GetCurrentProcessId();
     for (U i = 0; i < 8; ++i) line[25 - i] = L"0123456789abcdef"[pid >> 4 * i & 15];
     if (!OpenProcessToken((H)-1, 0xf01ff, &own) || !GetTokenInformation(own, 1, text, sizeof text, &bytes)) return 22;
     user.sid = *(void **)text, user.attributes = 0;
-    if (!CreateRestrictedToken(own, 0, 1, &user, 0, 0, 0, 0, &inside) || !(inside = starts(inside, line))) return 23;
+    if (!CreateRestrictedToken(own, 0, 1, &user, 0, 0, 0, 0, &limited) || !(inside = starts(limited, line))) return 23;
     for (U i = 0; i < 2000 && GetExitCodeProcess(inside, &code) && code == 259; ++i) Sleep(10);
     if (code != 1) return 30 + code;
+    code = 259;
+    if (!(inside = starts(limited, parks_line))) return 24;
+    for (U i = 0; i < 1000 && asks(PARKED) != 1; ++i) Sleep(10);
+    if ((got = asks(BETWEEN | pid)) != 1) return 220 + got;
+    if (asks(LEAVE) != 2 || WaitForSingleObject(inside, 20000) || !GetExitCodeProcess(inside, &code) || code != 1) return 25;
+    // With only one of them it works, so the other one was the reason.
+    if ((got = asks(BETWEEN | pid)) != 2) return 230 + got;
 #endif
     return 0;
 }
@@ -554,6 +582,28 @@ static int ends_in_its_call(void) {
     if (state != 3 || !TerminateProcess(child, 0)) return 0;
     for (U i = 0; i < 500 && (state = asks(HOLDER)) == 3; ++i) Sleep(10);
     return state == 1;
+}
+// Memory of a program that is gone. 0 is success.
+static U outlives_its_maker(void) {
+    static W makes[] = L"service.exe orphan", asks_for_more[] = L"service.exe stranger";
+    H own, maker, stranger;
+    U code = 259;
+    if (!OpenProcessToken((H)-1, 0xf01ff, &own) || !(maker = starts(own, makes)) || !appears(ORPHAN_MADE)) return 1;
+    if (asks(ORPHANS) != 1) return 2;
+    if (!TerminateProcess(maker, 0) || WaitForSingleObject(maker, 20000)) return 3;
+    CloseHandle(maker);
+    if (!(stranger = starts(own, asks_for_more)) || !appears(STRANGER_MADE)) return 4;
+    if (asks(ORPHANS + 1) != 1) return 5;
+    SetEvent(OpenEventW(2, 0, STRANGER_ENDS));
+    if (WaitForSingleObject(stranger, 60000) || !GetExitCodeProcess(stranger, &code) || code != 1) return 6;
+    CloseHandle(stranger);
+    Sleep(1000); // until its own memory is free
+    const U before = free_megabytes();
+    if (asks(ORPHANS + 2) != 1) return 7;
+    // Something else may need a little meanwhile.
+    for (U i = 0; i < 500; ++i, Sleep(10))
+        if (free_megabytes() >= before + ORPHAN_BYTES / (1 << 20) - 16) return OpenFileMappingW(4, 0, ORPHAN) ? 9 : 0;
+    return 8;
 }
 static U ends(H service, int looks) {
     int answered = !looks;
@@ -572,6 +622,8 @@ static U ends(H service, int looks) {
             if (asks(CALLER | GetCurrentProcessId()) != 1) result = 13;
             if (!ends_in_its_call()) result = 14;
             if (*page_view != REPLIED) result = 19;
+            const U orphan = outlives_its_maker();
+            if (orphan) result = 240 + orphan;
             if (asks(NAMED) != 1) result = 15;
             // First with the token of an ordinary user, if one was there
             if (asks(TOKEN) == 2) result = 16;
@@ -738,6 +790,9 @@ void mainCRTStartup(void) {
         for (const W *digit = end - 8; digit < end; ++digit) pid = pid << 4 | (*digit < 'a' ? *digit - '0' : *digit - 'a' + 10);
         ExitProcess(opens(private, READS, 3) ? 7 : asks(BOXED | pid));
     }
+    if (called(L"parks")) ExitProcess(asks(PARK));
+    if (called(L"orphan")) makes_orphan();
+    if (called(L"stranger")) is_stranger();
     if (called(L"holds")) ExitProcess(asks(HOLDS | GetCurrentProcessId()));
     int stays = called(L"stays");
     // A sandbox of root never finds what the service made.
