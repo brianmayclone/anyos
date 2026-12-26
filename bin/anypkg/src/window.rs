@@ -166,6 +166,17 @@ pub fn show(path: &str) {
         }
     });
     win.on_close(|_| ui::quit());
+    // Escape does what the button to leave does on every page.
+    win.on_key_down(|key| {
+        if key.keycode != ui::KEY_ESCAPE {
+            return;
+        }
+        if STATE.load(Acquire) == BUSY && BAR.load(Relaxed) != 0 {
+            STOP.store(true, Relaxed);
+        } else {
+            ui::quit();
+        }
+    });
     ui::run();
     ui::kill_timer(timer);
     // Closing the window stops the work. The worker removes what it wrote.
