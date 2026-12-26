@@ -466,10 +466,10 @@ fn wait_for_services() {
     wait_for_start(crate::rootfs::path_exists(ADOPTED));
 }
 
-fn tell_update(text: &str) {
+fn tell_update(text: &str, milliseconds: u32) {
     println!("wxe: Windows programs are being updated, please wait");
     if process::desktop_session().is_some() {
-        anyos_std::ui::window::show_notification("Windows programs", text, 8000);
+        anyos_std::ui::window::show_notification("Windows programs", text, milliseconds);
     }
 }
 
@@ -478,12 +478,14 @@ fn tell_update(text: &str) {
 /// minute, and nobody should think that the click got lost.
 fn wait_for_registry() {
     let started = anyos_std::sys::uptime_ms();
-    let mut told = false;
+    const AGAIN: u32 = 30_000;
+    let mut next = 1000;
     while !crate::registry_store::ready() {
         let waited = anyos_std::sys::uptime_ms().wrapping_sub(started);
-        if !told && waited >= 1000 {
-            told = true;
-            tell_update("They are being prepared after the update. This happens only once and can take some minutes. The program starts by itself after that.");
+        if waited >= next {
+            next = waited + AGAIN;
+            // Two lines of a notification
+            tell_update("One-time preparation after the update. Your program starts in a few minutes.", AGAIN);
         }
         process::sleep(if waited < 100 { 5 } else { 100 });
     }
@@ -508,7 +510,7 @@ fn wait_for_start(handed_over: bool) {
         }
         if !told && waited >= 1500 {
             told = true;
-            tell_update("They are being prepared after the update. The program starts in a moment.");
+            tell_update("They are being prepared after the update. The program starts in a moment.", 8000);
         }
         process::sleep(200);
     }
