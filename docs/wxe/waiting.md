@@ -120,4 +120,9 @@ millisecond.
 - `tests/compat/windows_loop_wakes.c`: a sleeping message loop gets a timer, a
   repaint, a message and an event from another thread. It prints how long each
   took and ends with 0 if none was lost or early.
+- `tests/compat/windows_desktop_restart.c`: threads that wait in `GetMessage`,
+  `MsgWaitForMultipleObjects` and `SendMessage` while somebody ends the desktop,
+  the second `compositor` in the output of `ps vax`. Afterwards the login screen
+  appears, nothing of the program is left, no processor is busy, and a Windows
+  program starts again. Repeat it in the same guest.
 - `windows_waits_are_woken` in the kernel tests.
