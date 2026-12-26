@@ -265,11 +265,14 @@ uniform vec3 uEye;
 uniform float uPhase;
 uniform vec4 uSwell;
 uniform float uSwellEnd;
+uniform vec3 uSunDir;
+uniform float uSunOpacity;
 varying vec3 vSurface;
 varying float vDepth;
 varying float vDist;
 varying vec3 vWave;
 varying vec3 vTilt;
+varying float vBed;
 void main() {
     // The second value of a corner tells how much of high water is lost on
     // its way, 2 is a basin of its own.
@@ -293,6 +296,9 @@ void main() {
     // Its thin edge is clear.
     vDepth = aLight - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
     vDist = gl_Position.w;
+    // How strongly the waves gather the sun on the ground. A low sun hardly
+    // gets in.
+    vBed = (1.0 - vDepth) * uSunOpacity * clamp(uSunDir.y * 1.8 - 0.1, 0.0, 1.0);
 }
 ");
 
@@ -312,6 +318,7 @@ varying float vDepth;
 varying float vDist;
 varying vec3 vWave;
 varying vec3 vTilt;
+varying float vBed;
 void main() {
     vec3 origin = vSurface;
     float a = sin(vWave.x);
@@ -336,9 +343,10 @@ void main() {
     vec3 deep = vec3(0.04, 0.25, 0.47);
     vec3 water = mix(shallow, deep, vDepth) * (0.32 + 0.78 * uBrightness);
     float caustic = clamp(1.0 - 4.5 * abs(a + b + fine * 0.46), 0.0, 1.0);
-    water += vec3(0.22, 0.27, 0.19) * caustic * caustic * (1.0 - vDepth) * uSunOpacity;
+    water += vec3(0.22, 0.27, 0.19) * caustic * caustic * vBed;
     float glint = clamp((dot(ray, uSunDir) - 0.987) * 78.0, 0.0, 1.0);
-    vec3 color = mix(water, sky, fresnel) + uSunColor * glint * glint * uSunOpacity * openSky * 0.56;
+    vec3 sparkle = uSunColor * (glint * glint * uSunOpacity * openSky);
+    vec3 color = mix(water, sky, fresnel) + sparkle * 0.56;
     float haze = clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
     float alpha = clamp(0.39 + 0.47 * vDepth + fresnel + haze, 0.0, 1.0);
     gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);

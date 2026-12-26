@@ -365,7 +365,7 @@ struct Water {
 
 impl Water {
     fn new(fragment: &str, linear: bool, traces: bool) -> Self {
-        let linear = linear.then(|| fragment.replace(gpu_shaders::WATER_END, gpu_shaders::WATER_LINEAR));
+        let linear = linear.then(|| fragment.replace(gpu_shaders::WATER_HAZE, gpu_shaders::WATER_AIR).replace(gpu_shaders::WATER_END, gpu_shaders::WATER_LINEAR));
         let fragment = linear.as_deref().unwrap_or(fragment);
         if let Some(traced) = traces.then(|| traced::water(fragment)).flatten() {
             let program = compile_program(VS_WATER, &traced);
@@ -1219,7 +1219,9 @@ impl Renderer {
         let swell = ([self.sea.phases[0], self.sea.phases[1], self.sea.phases[2], if self.shows_waves() { self.sea.force } else { 0.0 }], self.fog_distance - 20.0);
         gl::uniform4f(gl::get_uniform_location(water.program, "uSwell"), swell.0[0], swell.0[1], swell.0[2], swell.0[3]);
         gl::uniform1f(gl::get_uniform_location(water.program, "uSwellEnd"), swell.1);
-        gl::uniform2f(water.fog, fog_start, fog_end);
+        // As thick as the air over land at the height of the water.
+        let air = rich.map_or([fog_start, fog_end], |(_, [thick, reach], _)| [thick * 0.52, reach]);
+        gl::uniform2f(water.fog, air[0], air[1]);
         gl::uniform1f(water.brightness, sun.brightness * (0.5 + 0.5 * sun.direct));
         if self.traced.ready {
             self.traced.wet(water.program, view.as_ref(), width, height);

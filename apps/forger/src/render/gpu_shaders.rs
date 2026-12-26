@@ -368,10 +368,14 @@ pub const SKY_LINEAR: &str =
     dark = dark * (1.0 - cover * 0.7) + vec3(2.6, 2.7, 2.5) * moon * (1.0 - cover * 0.6);
     gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0);";
 pub const WATER_END: &str = "gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);";
-pub const WATER_LINEAR: &str = "color = mix(color, uSkyHorizon, haze);
-    color = color * color * clamp(uBrightness * 2.4, 0.0, 1.25);
+/// The haze of the land, or a far lake would stand out of it.
+pub const WATER_HAZE: &str = "clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);";
+pub const WATER_AIR: &str = "length(vSurface - uEye);
+    haze = max(1.0 - pow(0.36788, haze * haze * uFog.x), clamp(haze / uFog.y * 5.0 - 4.0, 0.0, 1.0));";
+pub const WATER_LINEAR: &str = "color = color * color * clamp(uBrightness * 2.4, 0.0, 1.25);
     float moon = clamp(-dot(ray, uSunDir) * 60.0 - 59.0, 0.0, 1.0) * (1.0 - uSunOpacity);
-    gl_FragColor = vec4(color + uSunColor * glint * glint * uSunOpacity * openSky * 3.0 + moon * 0.5, alpha);";
+    color += sparkle * 3.0 + moon * 0.5;
+    gl_FragColor = vec4(mix(color, uSkyHorizon * uSkyHorizon * 1.25, haze), alpha);";
 
 pub const VS_SCREEN: &str = "attribute vec2 aPosition;
 varying vec2 vUv;
@@ -966,7 +970,9 @@ void main() {
     // In a strong wind the crests break and leave streaks behind.
     float broken = texture2D(uVariation, fract(vWorld.xz * vec2(0.031, 0.083) + vec2(uTime * 0.12, 0.0))).r;
     float cap = clamp((vCrest.x - 0.16 + (broken - 0.45) * 0.9 + (bubbles - 0.45) * 0.45) * 3.2, 0.0, 1.0);
-    foam = max(foam, cap * clamp(vCrest.y * 2.5 - 1.0, 0.0, 1.0) * (0.35 + 0.8 * bubbles));
+    // Far away many of them share a point, and only their mean is left.
+    cap = mix(cap, 0.22, clamp(distance * 0.016 - 0.5, 0.0, 1.0));
+    foam = max(foam, cap * clamp(vCrest.y * 2.5 - 1.0, 0.0, 1.0) * (0.35 + 0.8 * mix(bubbles, 0.45, clamp(distance * 0.025 - 0.4, 0.0, 1.0))));
     vec3 beam;
     float far;
     float warm = 0.0;
