@@ -22,18 +22,28 @@ static void rectangle(CGPoint p, CGPoint q, bool smooth, Box clip, RowFunction r
   }
   free(cover);
 }
+// Only where an outline crosses a row does its coverage change. Those places are
+// marked, and what lies between them is filled at once.
+static inline void mark(uint64_t *m, int x) { m[x >> 6] |= 1ull << (x & 63); }
+static inline int marked(const uint64_t *m, int x, int end) {
+  uint64_t here = m[x >> 6] >> (x & 63); if (here) return MIN2(x + __builtin_ctzll(here), end);
+  for (int i = (x >> 6) + 1; i << 6 < end; i++) if (m[i]) return MIN2((i << 6) + __builtin_ctzll(m[i]), end);
+  return end;
+}
+static inline uint8_t share(int v, int bits) { return (uint8_t)MIN2(255, (v * 255 + (1 << bits >> 1)) >> bits); }
 void raster(const Lines *l, bool eo, bool smooth, Box clip, RowFunction row, void *info) {
-  if (box_empty(clip) || !l->n) return; CGPoint from_corner, to_corner; if (upright(l, &from_corner, &to_corner)) { rectangle(from_corner, to_corner, smooth, clip, row, info); return; } Edge *edges = malloc((l->n + 1) * sizeof(Edge)); size_t count = 0; double top = INFINITY, bottom = -INFINITY;
+  if (box_empty(clip) || !l->n) return; CGPoint from_corner, to_corner; if (upright(l, &from_corner, &to_corner)) { rectangle(from_corner, to_corner, smooth, clip, row, info); return; } Edge *edges = malloc((l->n + 1) * sizeof(Edge)); size_t count = 0; double top = INFINITY, bottom = -INFINITY, left = INFINITY, right = -INFINITY;
   for (size_t i = 0; i < l->parts; i++) {
     size_t a = l->starts[i], n = l->starts[i + 1] - a;
     for (size_t j = 0; j < n; j++) {
       CGPoint p = l->p[a + j], q = l->p[a + (j + 1) % n]; if (p.y == q.y) continue; int turn = 1; if (p.y > q.y) { CGPoint t = p; p = q; q = t; turn = -1; }
-      if (q.y <= clip.y0 || p.y >= clip.y1) continue; double slope = (q.x - p.x) / (q.y - p.y); edges[count++] = (Edge){p.x - p.y * slope, slope, p.y, q.y, turn}; top = fmin(top, p.y); bottom = fmax(bottom, q.y);
+      if (q.y <= clip.y0 || p.y >= clip.y1) continue; double slope = (q.x - p.x) / (q.y - p.y); edges[count++] = (Edge){p.x - p.y * slope, slope, p.y, q.y, turn}; top = fmin(top, p.y); bottom = fmax(bottom, q.y); left = fmin(left, fmin(p.x, q.x)); right = fmax(right, fmax(p.x, q.x));
     }
   }
   if (!count) { free(edges); return; }
+  const bool wide = right - left >= 64;  // for narrow shapes the marks cost more than they save
   qsort(edges, count, sizeof(Edge), by_top); int w = clip.x1 - clip.x0, subs = smooth ? 16 : 1, bits = smooth ? 12 : 8; size_t next = 0, active = 0; uint32_t *live = malloc(count * sizeof *live); Hit *hits = malloc(count * sizeof *hits);
-  int *part = calloc((size_t)w + 2, sizeof(int)), *step = calloc((size_t)w + 2, sizeof(int)); uint8_t *cover = malloc((size_t)w + 1);
+  int *part = calloc((size_t)w + 2, sizeof(int)), *step = calloc((size_t)w + 2, sizeof(int)); uint8_t *cover = malloc((size_t)w + 1); uint64_t *marks = calloc((size_t)w / 64 + 1, sizeof *marks);
   int from = top <= clip.y0 ? clip.y0 : (int)floor(top), to = bottom >= clip.y1 ? clip.y1 : (int)ceil(bottom);
   for (int y = from; y < to; y++) {
     int low = w, high = 0;
@@ -44,11 +54,21 @@ void raster(const Lines *l, bool eo, bool smooth, Box clip, RowFunction row, voi
         turns += hits[i].turn; if (!(eo ? turns & 1 : turns)) continue; double a = fmax(hits[i].x, 0), b = fmin(hits[i + 1].x, w); if (!(b > a)) continue;
         if (!smooth) { a = ceil(a - 0.5); b = ceil(b - 0.5); if (b <= a) continue; }
         int A = (int)lrint(a * 256), B = (int)lrint(b * 256), i0 = A >> 8, i1 = B >> 8; low = MIN2(low, i0); high = MAX2(high, (B + 255) >> 8);
-        if (i0 == i1) part[i0] += B - A; else { part[i0] += 256 - (A & 255); step[i0 + 1] += 256; step[i1] -= 256; part[i1] += B & 255; }
+        if (wide) { mark(marks, i0); mark(marks, i1); if (i0 < i1) mark(marks, i0 + 1); } if (i0 == i1) part[i0] += B - A; else { part[i0] += 256 - (A & 255); step[i0 + 1] += 256; step[i1] -= 256; part[i1] += B & 255; }
       }
     }
-    if (low >= high) continue; high = MIN2(high, w); int sum = 0; for (int x = low; x < high; x++) { sum += step[x]; int v = sum + part[x]; cover[x] = (uint8_t)MIN2(255, (v * 255 + (1 << bits >> 1)) >> bits); }
-    memset(part + low, 0, (size_t)(high - low + 1) * sizeof(int)); memset(step + low, 0, (size_t)(high - low + 2) * sizeof(int)); row(info, y, clip.x0 + low, clip.x0 + high, cover + low);
+    if (low >= high) continue; high = MIN2(high, w); int sum = 0;
+    if (!wide) {
+      for (int x = low; x < high; x++) { sum += step[x]; cover[x] = share(sum + part[x], bits); }
+      memset(part + low, 0, (size_t)(high - low + 1) * sizeof(int)); memset(step + low, 0, (size_t)(high - low + 2) * sizeof(int)); row(info, y, clip.x0 + low, clip.x0 + high, cover + low); continue;
+    }
+    for (int x = low; x < high;) {
+      int next = marked(marks, x, high);
+      if (next > x) { uint8_t same = share(sum, bits); if (next - x < 16) while (x < next) cover[x++] = same; else { memset(cover + x, same, (size_t)(next - x)); x = next; } continue; }
+      sum += step[x]; cover[x] = share(sum + part[x], bits); part[x] = step[x] = 0; x++;
+    }
+    part[high] = step[high] = 0; for (int i = low >> 6; i <= high >> 6; i++) marks[i] = 0;
+    row(info, y, clip.x0 + low, clip.x0 + high, cover + low);
   }
-  free(edges); free(live); free(hits); free(part); free(step); free(cover);
+  free(edges); free(live); free(hits); free(part); free(step); free(cover); free(marks);
 }
