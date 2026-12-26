@@ -3559,6 +3559,7 @@ impl ExFatFs {
         self.create_entry(parent_cluster, name, false, 0, 0, false)
     }
 
+    /// See `ResolvedEntry::owner_of_new` for `owner`.
     pub(crate) fn create_file_with_mode(
         &mut self, parent_cluster: u32, name: &str, mode: Option<u16>, owner: (u16, u16),
     ) -> Result<(), FsError> {
@@ -4068,11 +4069,13 @@ impl ExFatFsDriver {
         fs.delete_file(cluster, name)
     }
 
-    pub(crate) fn mkdir_at(&self, parent: &str, name: &str, mode: Option<u16>) -> Result<(), FsError> {
+    /// `system`: this is the volume of the system. Owners on other volumes say
+    /// nothing about accounts of this computer.
+    pub(crate) fn mkdir_at(&self, parent: &str, name: &str, mode: Option<u16>, system: bool) -> Result<(), FsError> {
         let mut fs = self.inner.lock();
         let dir = fs.folder(parent)?;
         let cluster = fs.folder_for_new(&dir, name)?;
-        fs.create_dir_with_mode(cluster, name, mode, dir.owner_of_new()).map(|_| ())
+        fs.create_dir_with_mode(cluster, name, mode, dir.owner_of_new(system)).map(|_| ())
     }
 
     pub(crate) fn cluster_bytes(&self) -> u32 {

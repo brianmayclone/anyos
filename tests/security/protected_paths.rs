@@ -30,13 +30,22 @@ mod task {
     pub mod capabilities {
         pub const CAP_MANAGE_PERMS: u32 = 1;
     }
+    pub mod users {
+        pub mod windows_setup {
+            pub const UID: u16 = 900;
+            pub fn available() -> bool {
+                true
+            }
+        }
+    }
     pub mod scheduler {
         use super::capabilities;
         pub fn current_system_image() -> u32 {
             0
         }
+        std::thread_local!(pub static CALLER: std::cell::Cell<u16> = std::cell::Cell::new(1000));
         pub fn current_thread_uid() -> u16 {
-            1000
+            CALLER.get()
         }
         pub fn current_thread_capabilities() -> u32 {
             capabilities::CAP_MANAGE_PERMS
@@ -112,5 +121,40 @@ mod vfs {
         }
         assert_eq!(protected::mount("/System/var/lxe/rootfs/mnt"), Ok(()));
         assert_eq!(protected::mount("/Volumes/x"), Ok(()));
+    }
+    #[test]
+    fn approved_installations_change_only_windows() {
+        const DRIVE: &str = "/System/var/wxe/drive_c";
+        let shared = ["Windows/System32/a.dll", "Program Files/Common Files/a", "Program Files (x86)/Common Files"];
+        for p in shared {
+            assert_eq!(protected::change(&format!("{DRIVE}/{p}")), Err(FsError::PermissionDenied), "{p}");
+        }
+        super::task::scheduler::CALLER.set(900);
+        for p in shared {
+            assert_eq!(protected::change(&format!("{DRIVE}/{p}")), Ok(()), "{p}");
+        }
+        for p in [
+            "/System/init", "/System/Drivers/a.sys", "/System/Drivers/dev/a", "/System/etc/svc/a", "/System/users/passwd",
+            "/boot/kernel.bin", "/x", "/Applications/A.app", "/System/var/lxe/rootfs/usr/bin/su", "/System/var/wxe",
+            "/System/var/wxe/db/drive-map", "/System/var/wxe/drive_c", "/System/var/wxe/drive_c/Windows",
+            "/System/var/wxe/drive_c/Program Files", "/System/var/wxe/drive_c/Windows/../../db/x",
+        ] {
+            assert_eq!(protected::change(p), Err(FsError::PermissionDenied), "{p}");
+        }
+        assert_eq!(protected::mount("/System/bin"), Err(FsError::PermissionDenied));
+        // A link must not lead out, neither at the end of a path nor inside it.
+        for from in ["Windows/System32", "Program Files/Common Files", "Program Files/A", "ProgramData/A"] {
+            let from = format!("{DRIVE}/{from}/link");
+            for to in ["/System/var/wxe/db", "/System/var/wxe", DRIVE, "/System/etc", "/System/bin", "/boot", "/Applications/A.app"] {
+                for leaf in ["", "file", "folder/file"] {
+                    // No account needs an approval for C:\name and the cache of WXE.
+                    let open = (to == DRIVE || to == "/System/var/wxe") && !leaf.is_empty() && from.contains("/A/");
+                    let expected = if open { Ok(()) } else { Err(FsError::PermissionDenied) };
+                    assert_eq!(protected::alias(&from, to, leaf), expected, "{from} {to} {leaf}");
+                    assert_eq!(protected::same_scope(&format!("{from}/{leaf}"), &format!("{to}/{leaf}")), open, "{from} {to} {leaf}");
+                }
+            }
+        }
+        assert_eq!(protected::alias(&format!("{DRIVE}/Windows/System32/a"), &format!("{DRIVE}/Windows/SysWOW64"), "b"), Ok(()));
     }
 }

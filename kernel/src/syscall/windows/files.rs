@@ -1130,6 +1130,12 @@ fn edit_path(name: &str, create: bool) -> Result<String, u32> {
     Ok(native)
 }
 
+/// The owners of installed programs: root and approved installations
+fn installer(uid: u16) -> bool {
+    use crate::task::users::windows_setup;
+    uid == 0 || uid == windows_setup::UID && windows_setup::available()
+}
+
 // Reuse the one parent lookup for permission checking and inheritance.
 // get_permissions can fall back to 0xFFF on lookup failure. Never widen
 // access when the backing directory could not be inspected.
@@ -1147,7 +1153,7 @@ fn checked_parent(path: &str, create: bool, require_drive: bool) -> Result<Optio
     if !check_permission(st.uid, st.gid, st.mode, if modify { PERM_CREATE } else { PERM_DELETE }) {
         return Err(FsError::PermissionDenied);
     }
-    Ok((mapped && st.uid == 0 && matches!(st.mode, 0xf00 | 0xf11)).then_some(st.mode))
+    Ok((mapped && installer(st.uid) && matches!(st.mode, 0xf00 | 0xf11)).then_some(st.mode))
 }
 
 pub(super) fn inherited_directory_mode(path: &str) -> Result<Option<u16>, crate::fs::vfs::FsError> {
@@ -1233,9 +1239,12 @@ pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
 /// access list (private to root, readable by all, open to all), or give it to an `existing` file or directory. Mode zero
 /// restores what the parent directory passes on.
 pub(super) fn restricted_directory(ptr: u64, mode: u64, existing: bool) -> Result<u64, u32> {
-    if !super::super::syscall_capability_allowed(super::super::SYS_MKDIR)
-        || !crate::task::scheduler::current_thread_is_root()
-    {
+    use crate::task::users::windows_setup;
+    // The account alone is not enough: a sandbox has no such right.
+    let (uid, _, limits) = crate::task::scheduler::current_thread_credentials();
+    let may = crate::task::scheduler::current_thread_is_root()
+        || (windows_setup::unlimited(uid, limits) && windows_setup::available());
+    if !super::super::syscall_capability_allowed(super::super::SYS_MKDIR) || !may {
         return Err(5);
     }
     if !(matches!(mode, 0xf00 | 0xf11 | 0xfff) || existing && mode == 0) {
@@ -1261,7 +1270,8 @@ fn protect_existing(ptr: u64, mode: u16) -> Result<u64, u32> {
     checked_parent(&path, true, true).map_err(code)?;
     // Links could lead out of the mapped drive, other owners keep their files.
     let st = vfs::lstat(&path).map_err(code)?;
-    if st.is_symlink || st.uid != 0 {
+    let caller = crate::task::scheduler::current_thread_uid();
+    if st.is_symlink || !installer(st.uid) || (caller != 0 && caller != st.uid) {
         return Err(5);
     }
     let mode = if mode != 0 { mode } else {

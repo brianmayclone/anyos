@@ -309,6 +309,25 @@ fn own_grants(path: &str, uid: u16) -> bool {
     parts.next().is_some_and(|dir| dir == alloc::format!("{}", uid)) && parts.all(|p| p != "..")
 }
 
+/// Whether an approved Windows installation may change this. It gets the shared
+/// parts of drive C:, not the drive itself or the database of WXE beside it.
+/// The rights of the files still count.
+fn setup_may(path: &str, uid: u16) -> bool {
+    use crate::task::users::windows_setup;
+    uid == windows_setup::UID && windows_setup::available() && setup_area(path)
+}
+
+fn setup_area(path: &str) -> bool {
+    let path = super::path::normalize_path(path);
+    let mut parts = path.split('/').filter(|s| !s.is_empty());
+    ["System", "var", "wxe", "drive_c"].iter().all(|d| parts.next().is_some_and(|p| p.eq_ignore_ascii_case(d)))
+        && parts.next().is_some_and(|top| {
+            // These three folders themselves stay, only what is in them changes.
+            ["Windows", "Program Files", "Program Files (x86)"].iter().any(|d| d.eq_ignore_ascii_case(top))
+        })
+        && parts.next().is_some()
+}
+
 fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
     if let Some(action) = action {
         if action == APPLICATIONS {
@@ -326,7 +345,8 @@ fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
 pub(super) fn change(path: &str) -> Result<(), FsError> {
     super::confined::change(path)?;
     super::fat_drive::change(path)?;
-    if may_grant(path, crate::task::scheduler::current_thread_uid()) {
+    let uid = crate::task::scheduler::current_thread_uid();
+    if may_grant(path, uid) || setup_may(path, uid) {
         return Ok(());
     }
     enforce(scope(path), cache_builder(path))
@@ -345,7 +365,7 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
             .ok_or(FsError::BadFd)?;
         let path = file.name();
         // Files without a place in the tree have no folder to protect.
-        if !path.contains('/') || may_grant(path, uid) {
+        if !path.contains('/') || may_grant(path, uid) || setup_may(path, uid) {
             return Ok(());
         }
         (scope(path), cache_builder(path))
@@ -377,7 +397,13 @@ pub(super) fn alias(source: &str, target: &str, leaf: &str) -> Result<(), FsErro
 }
 
 pub(super) fn same_scope(a: &str, b: &str) -> bool {
-    scope(a) == scope(b) && cache_builder(a) == cache_builder(b)
+    use crate::task::users::windows_setup::UID;
+    // For approved installations, the database of WXE and drive C: itself are
+    // not the same as the folders on it, although one approval covers all.
+    let shared = scope(a);
+    shared == scope(b) && cache_builder(a) == cache_builder(b)
+        && (shared != Some(WINDOWS_RUNTIME) || crate::task::scheduler::current_thread_uid() != UID
+            || setup_area(a) == setup_area(b))
 }
 
 #[cfg(test)]
@@ -413,6 +439,23 @@ mod tests {
         assert_eq!(tools("var/cache/fontconfig"), ["/usr/bin/fc-cache"]);
         for p in ["etc/passwd", "etc/ssl", "usr", "usr/share/mime/packages", "usr/share/mimes", "var/cache", "usr/share/glib-2.0"] {
             assert!(tools(p).is_empty(), "{p}");
+        }
+    }
+    #[test]
+    fn area_of_installations() {
+        for p in [
+            "/System/var/wxe/drive_c/Windows/System32/a.dll", "/system/VAR/wxe/Drive_C/windows/syswow64",
+            "/System/var/wxe/drive_c/Program Files/Common Files/x", "/System/var/wxe/drive_c/Program Files (x86)/A",
+        ] {
+            assert!(setup_area(p), "{p}");
+        }
+        for p in [
+            "/System/var/wxe/drive_c", "/System/var/wxe/drive_c/Windows", "/System/var/wxe/drive_c/Program Files/",
+            "/System/var/wxe/db/drive-map", "/System/var/wxe/drive_c/Windows/../../db/drive-map",
+            "/System/var/wxe/drive_c/Program Files/../../../../etc/x", "/System/var/wxe/drive_c/Users/a/x",
+            "/System/var/wxe/drive_cc/Windows/a", "/System/bin/ls", "/Applications/A.app", "/boot/a",
+        ] {
+            assert!(!setup_area(p), "{p}");
         }
     }
     #[test]

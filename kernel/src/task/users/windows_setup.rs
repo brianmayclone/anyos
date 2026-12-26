@@ -8,6 +8,7 @@
 //! The account exists only in the kernel. It has no password, nobody signs in
 //! with it, and only the kernel gives it to a process.
 use super::{GROUPS, USERS};
+use crate::task::restriction::{Restriction, ADMINISTRATORS, FULL};
 
 /// Accounts of people start at 1000.
 pub const UID: u16 = 900;
@@ -18,6 +19,25 @@ pub const NAME: &str = "windows-setup";
 /// Whether the numbers or the name are kept for this account.
 pub(super) fn reserved(name: &str, uid: u16, gid: u16) -> bool {
     uid == UID || gid == GID || name.eq_ignore_ascii_case(NAME)
+}
+
+/// The limits of every process of the account. They take nothing it has, but
+/// each file it opens by name is then checked without exceptions.
+pub fn limits() -> Restriction {
+    Restriction::new(ADMINISTRATORS, None, FULL)
+}
+
+/// Whether these are the rights of the installation itself. It can start a
+/// sandbox with fewer, and that one is no installer.
+pub fn unlimited(uid: u16, now: Restriction) -> bool {
+    uid == UID && now == limits()
+}
+
+/// Whether a folder passes on its owner to what an administrator adds. Only so
+/// can a later approved update change it. An open folder does not: whoever
+/// creates something there owns it.
+pub fn keeps(owner: u16, mode: u16) -> bool {
+    owner == UID && matches!(mode, 0xf00 | 0xf11)
 }
 
 /// Whether the account can be used. Somebody may have entered the number by

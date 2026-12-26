@@ -1245,6 +1245,7 @@ struct DetachedMkdir {
     backend: DetachedMkdirBackend,
     parent_path: String,
     name: String,
+    system: bool,
 }
 
 fn root_stat_backend(state: &VfsState) -> Option<DetachedStatBackend> {
@@ -1401,7 +1402,7 @@ fn execute_detached_open(
                         exfat.folder(parent_path)?
                     };
                     let pc = exfat.folder_for_new(&folder, filename)?;
-                    exfat.create_file_with_mode(pc, filename, mode, folder.owner_of_new())?;
+                    exfat.create_file_with_mode(pc, filename, mode, folder.owner_of_new(plan.fs_id == 3))?;
                     (0u32, FileType::Regular, 0u64, pc, FileTimes::default(), mode.unwrap_or(0xFFF))
                 }
                 Err(e) => return Err(e),
@@ -1717,6 +1718,7 @@ fn prepare_detached_mkdir(path: &str) -> Result<Option<DetachedMkdir>, FsError> 
                     backend: DetachedMkdirBackend::ExFat(driver),
                     parent_path,
                     name,
+                    system: false,
                 }))
             }
             _ => Ok(None),
@@ -1733,6 +1735,7 @@ fn prepare_detached_mkdir(path: &str) -> Result<Option<DetachedMkdir>, FsError> 
             backend: DetachedMkdirBackend::ExFat(Arc::clone(driver)),
             parent_path,
             name,
+            system: true,
         }));
     }
     Ok(None)
@@ -1740,7 +1743,7 @@ fn prepare_detached_mkdir(path: &str) -> Result<Option<DetachedMkdir>, FsError> 
 
 fn execute_detached_mkdir(plan: DetachedMkdir, mode: Option<u16>) -> Result<(), FsError> {
     match plan.backend {
-        DetachedMkdirBackend::ExFat(driver) => driver.mkdir_at(&plan.parent_path, &plan.name, mode),
+        DetachedMkdirBackend::ExFat(driver) => driver.mkdir_at(&plan.parent_path, &plan.name, mode, plan.system),
     }
 }
 
@@ -2025,11 +2028,20 @@ impl ResolvedEntry {
     }
 
     /// Whom a new name in this folder belongs to. What LXE installs belongs to
-    /// root. Its helpers still have to set the modes of their own files.
-    pub(crate) fn owner_of_new(&self) -> (u16, u16) {
-        use crate::task::scheduler;
+    /// root. Its helpers still have to set the modes of their own files. A
+    /// folder of approved Windows installations passes on its owner to what
+    /// root adds. It was read together with the folder under the lock of the
+    /// volume, so nobody can put something else in its place. This counts only
+    /// on the volume of the `system`: a removable drive can name any owner.
+    pub(crate) fn owner_of_new(&self, system: bool) -> (u16, u16) {
+        use crate::task::{scheduler, users::windows_setup};
         if self.maintained && !scheduler::current_thread_abi().is_linux() {
             return (0, 0);
+        }
+        if system && windows_setup::keeps(self.uid, self.mode) && scheduler::current_thread_is_root()
+            && windows_setup::available()
+        {
+            return (windows_setup::UID, windows_setup::GID);
         }
         (scheduler::current_thread_uid(), scheduler::current_thread_gid())
     }
@@ -2635,7 +2647,7 @@ fn open_backing(
                         let (parent_path, filename) = split_parent_name(relative_path)?;
                         let folder = exfat.folder(parent_path)?;
                         let pc = exfat.folder_for_new(&folder, filename)?;
-                        exfat.create_file_with_mode(pc, filename, mode, folder.owner_of_new())?;
+                        exfat.create_file_with_mode(pc, filename, mode, folder.owner_of_new(false))?;
                         (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                     }
                     Err(e) => return Err(e),
@@ -2726,7 +2738,7 @@ fn open_backing(
                     let (parent_path, filename) = split_parent_name(path)?;
                     let pr = path::write_parent(exfat, parent_path, filename)?;
                     let pc = exfat.folder_for_new(&pr, filename)?;
-                    exfat.create_file_with_mode(pc, filename, mode, pr.owner_of_new())?;
+                    exfat.create_file_with_mode(pc, filename, mode, pr.owner_of_new(true))?;
                     (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                 }
                 Err(e) => return Err(e),
@@ -5661,7 +5673,7 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
                 .find(|(p, _)| *p == mount_path_owned)
                 .map(|(_, fs)| fs)
                 .ok_or(FsError::IoError)?;
-            return exfat.mkdir_at(parent_rel, dirname, mode);
+            return exfat.mkdir_at(parent_rel, dirname, mode, false);
         }
         return Err(FsError::PermissionDenied); // read-only mount points
     }
@@ -7134,7 +7146,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
             let mut exfat = exfat.lock_inner();
             let pr = path::write_parent(&exfat, parent, name)?;
             let parent_cluster = exfat.folder_for_new(&pr, name)?;
-            exfat.create_symlink(parent_cluster, name, target, pr.owner_of_new())?;
+            exfat.create_symlink(parent_cluster, name, target, pr.owner_of_new(false))?;
             return Ok(());
         }
         if mnt_fs_type == FsType::Fuse {
@@ -7230,7 +7242,7 @@ fn execute_detached_symlink(plan: &DetachedSymlink) -> Result<(), FsError> {
             let mut exfat = driver.lock_inner();
             let pr = path::write_parent(&exfat, parent, name)?;
             let parent_cluster = exfat.folder_for_new(&pr, name)?;
-            exfat.create_symlink(parent_cluster, name, &plan.target, pr.owner_of_new())
+            exfat.create_symlink(parent_cluster, name, &plan.target, pr.owner_of_new(false))
         }
     }
 }
