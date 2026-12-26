@@ -203,6 +203,11 @@ pub fn date(time: &crate::timezone::DateTime) -> String {
     crate::quantity::date(time.year, time.month, time.day, lang())
 }
 
+/// A stored time, "2026-12-24 08:15:30", for people to read.
+pub fn stored_time(text: &str) -> String {
+    crate::quantity::stored_time(text, lang())
+}
+
 /// The day and the time of day, "24.12.2026 08:15".
 pub fn date_time(time: &crate::timezone::DateTime) -> String {
     alloc::format!("{} {:02}:{:02}", date(time), time.hour, time.minute)

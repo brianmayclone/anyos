@@ -2,7 +2,7 @@
 extern crate alloc;
 #[path = "../libs/stdlib/src/quantity.rs"]
 mod quantity;
-use quantity::{date, decimal, size};
+use quantity::{date, decimal, size, stored_time};
 
 #[test]
 fn dates() {
@@ -11,6 +11,16 @@ fn dates() {
     assert_eq!(date(2026, 1, 3, "fr"), "03/01/2026");
     assert_eq!(date(2026, 1, 3, "en"), "2026-01-03");
     assert_eq!(date(2026, 1, 3, "pl"), "2026-01-03");
+}
+
+#[test]
+fn stored_times() {
+    assert_eq!(stored_time("2026-12-24 08:15:30", "de"), "24.12.2026 08:15");
+    assert_eq!(stored_time("2026-12-24 08:15", "it"), "24/12/2026 08:15");
+    assert_eq!(stored_time("2026-12-24 08:15:30", "en"), "2026-12-24 08:15");
+    for other in ["", "2026-12-24", "24.12.2026 08:15", "Größe über alles ä"] {
+        assert_eq!(stored_time(other, "de"), other);
+    }
 }
 
 #[test]

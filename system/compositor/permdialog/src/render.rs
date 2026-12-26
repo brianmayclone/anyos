@@ -24,6 +24,19 @@ pub fn icon_path(bundle: &str) -> String {
     alloc::format!("{app}/Icon.ico")
 }
 
+/// The folder of an app that is not installed, for example a download.
+/// The name of an app says nothing about where it comes from.
+pub fn foreign_folder(bundle: &str) -> Option<&str> {
+    if bundle.starts_with("/Applications/") || bundle.starts_with("/System/") {
+        return None;
+    }
+    let app = bundle.find(".app").map_or(bundle, |end| &bundle[..end + 4]);
+    match app.rfind('/')? {
+        0 => Some("/"),
+        end => Some(&app[..end]),
+    }
+}
+
 /// Release the singleton lock pipe and exit with the given code.
 pub fn cleanup(lock_pipe: u32, code: u32) -> ! {
     if lock_pipe != 0 && lock_pipe != u32::MAX {

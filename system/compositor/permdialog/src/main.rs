@@ -90,7 +90,9 @@ fn main() {
     let title = anyos_std::i18n::tf("Allow access for {}?", &[&t(app_name)]);
     // A long name continues on a second line and moves the rest down.
     let extra = if ui::measure_text(&title, 1, 17).0 > CARD_W { 22 } else { 0 };
-    let header_h = HEADER_H + extra;
+    let origin = foreign_folder(bundle).map(|folder| anyos_std::i18n::tf("Not installed, started from {}", &[&folder]));
+    let origin_h = if origin.is_some() { 24 } else { 0 };
+    let header_h = HEADER_H + extra + origin_h;
     let content_h = header_h + list_h;
     // On a small screen the list scrolls and the buttons stay in sight.
     let dialog_h = (content_h + FOOTER_H).min(ui::work_area().3).max(FOOTER_H + ROW_H);
@@ -153,6 +155,16 @@ fn main() {
             label.set_font(1);
         }
         label.set_text_color(color);
+        label.set_text_align(ui::TEXT_ALIGN_CENTER);
+        page.add(&label);
+    }
+
+    if let Some(origin) = &origin {
+        let label = ui::Label::new(origin);
+        label.set_position(PAD, 154 + extra as i32);
+        label.set_size(CARD_W, 20);
+        label.set_font_size(12);
+        label.set_text_color(tc.text);
         label.set_text_align(ui::TEXT_ALIGN_CENTER);
         page.add(&label);
     }

@@ -245,6 +245,7 @@ fn populate_grid(s: &AppState) {
     // We need to store the number strings and preview strings
     // Since set_data takes &[Vec<&str>], we need owned buffers
     let mut num_strs: Vec<String> = Vec::new();
+    let times: Vec<String> = s.entries.iter().map(|e| i18n::stored_time(&e.time)).collect();
     let mut preview_strs: Vec<String> = Vec::new();
 
     for (i, entry) in s.entries.iter().enumerate() {
@@ -258,7 +259,7 @@ fn populate_grid(s: &AppState) {
         let mut row = Vec::new();
         row.push(num_strs[i].as_str());
         row.push(preview_strs[i].as_str());
-        row.push(s.entries[i].time.as_str());
+        row.push(times[i].as_str());
         rows.push(row);
     }
     s.grid.set_data(&rows);

@@ -231,6 +231,7 @@ fn refresh_ui() {
 }
 
 fn history_line(prefix: &str, at: &str, path: &str) -> String {
+    let at = i18n::stored_time(at);
     if at.is_empty() {
         i18n::tf("{}: Never", &[&prefix])
     } else if path.is_empty() {

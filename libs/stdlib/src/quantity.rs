@@ -28,6 +28,19 @@ pub fn size(bytes: u64, lang: &str) -> String {
     }
 }
 
+/// A stored time, "2026-12-24 08:15:30", for people to read: "24.12.2026 08:15".
+/// Any other text comes back unchanged.
+pub fn stored_time(text: &str, lang: &str) -> String {
+    let part = |from: usize, to: usize| text.get(from..to).and_then(|s| s.parse::<u32>().ok());
+    let marks = text.as_bytes();
+    match (part(0, 4), part(5, 7), part(8, 10), text.get(11..16)) {
+        (Some(year), Some(month), Some(day), Some(clock)) if marks[4] == b'-' && marks[7] == b'-' => {
+            format!("{} {}", date(year as i32, month, day, lang), clock)
+        }
+        _ => String::from(text),
+    }
+}
+
 /// A day: "24.12.2026", "24/12/2026" or "2026-12-24".
 pub fn date(year: i32, month: u32, day: u32, lang: &str) -> String {
     match lang {
