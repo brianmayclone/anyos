@@ -31,7 +31,8 @@ overlay(base, disk, changed)
 if args.kernel:
     inject_esp_kernel(base / "anyos-uefi.img", disk, args.kernel.resolve(strict=True))
 
-for start, steps in enumerate((("write", "check"), ("check", "write", "check"))):
+# "check" removes the entries when it has found them.
+for start, steps in enumerate((("write", "check", "write"), ("check", "write", "check"))):
     with boot(args, disk, fresh=start == 0, online=False, standard_user=True) as guest:
         # That can be before or after the sign-in.
         guest.offset = 0
