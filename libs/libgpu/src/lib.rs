@@ -203,6 +203,22 @@ unsafe fn cstr_eq(cstr: *const u8, name: &[u8]) -> bool {
     unsafe { *cstr.add(name.len()) == 0 }
 }
 
+/// A library that stays loaded until the process ends, for drivers, which do
+/// without `anyos_std`.
+pub struct Library(DlHandle);
+
+impl Library {
+    pub fn open(path: &str) -> Option<Self> {
+        dl_open(path).map(Self)
+    }
+
+    /// # Safety
+    /// `T` is the pointer type of the function with this name.
+    pub unsafe fn symbol<T>(&self, name: &str) -> Option<T> {
+        unsafe { resolve(&self.0, name) }
+    }
+}
+
 // ── GPU driver interface ─────────────────────────────────────────────────
 
 /// Vertex attribute descriptor passed to drv_draw_arrays / drv_draw_elements.
@@ -218,6 +234,8 @@ pub struct DrvAttrib {
 /// Resolved function pointers from a loaded `.drv` shared library.
 pub struct GpuDrv {
     _handle: DlHandle,
+    /// `drv_create_shader` takes SPIR-V instead of TGSI.
+    pub spirv: bool,
 
     // Lifecycle
     pub drv_init: extern "C" fn(u32, u32) -> u32,
@@ -459,7 +477,43 @@ impl Adapter {
 /// Resolve the application 3D interface. A 2D-only plugin need not provide
 /// any shader symbols and can still be selected by Device2d.
 pub fn load() -> Option<GpuDrv> {
+    // The driver over Vulkan is there to be tried, see docs/graphics-api.md.
+    if chosen().trim_ascii() == b"vulkan" {
+        if let Some(driver) = load_vulkan() {
+            return Some(driver);
+        }
+    }
     Adapter::detect().graphics()
+}
+
+/// The driver that draws through Vulkan, on a graphics card or without one.
+/// The way that the user wants. Apps do not get the environment of a
+/// terminal, so a file can say it for all programs.
+fn chosen() -> [u8; 16] {
+    let mut choice = [b' '; 16];
+    let length = libsyscall::getenv(b"ANYOS_GL", &mut choice);
+    if length == u32::MAX {
+        choice = [b' '; 16];
+        let file = libsyscall::open("/System/etc/gl.conf", 0);
+        if file != u32::MAX {
+            libsyscall::read(file, &mut choice);
+            libsyscall::close(file);
+        }
+    } else if let Some(rest) = choice.get_mut(length as usize..) {
+        rest.fill(b' ');
+    }
+    choice
+}
+
+fn load_vulkan() -> Option<GpuDrv> {
+    let handle = open_plugin("vulkan")?;
+    let features = unsafe { resolve::<extern "C" fn() -> u32>(&handle, "drv_features_v1") }?();
+    if features & SPIRV_GRAPHICS == 0 {
+        return None;
+    }
+    let mut driver = resolve_graphics(handle)?;
+    driver.spirv = true;
+    Some(driver)
 }
 
 fn open_plugin(type_name: &str) -> Option<DlHandle> {
@@ -529,6 +583,7 @@ fn resolve_graphics(handle: DlHandle) -> Option<GpuDrv> {
             drv_write_stored: resolve(&handle, "drv_write_stored_v1"),
             drv_bind_sampler_v2: resolve(&handle, "drv_bind_sampler_v2"),
             _handle: handle,
+            spirv: false,
         };
 
         Some(drv)

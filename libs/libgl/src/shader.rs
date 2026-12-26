@@ -368,6 +368,15 @@ impl ShaderStore {
             None => return 0,
         };
 
+        if drv.spirv {
+            let create = |stage: u32, ir| {
+                let words = compiler::backend_spirv::compile(ir, stage == 0);
+                (drv.drv_create_shader)(stage, 0, words.as_ptr().cast(), words.len() as u32 * 4)
+            };
+            let (vs, fs) = (create(0, vs_ir), create(1, fs_ir));
+            return if vs == 0 || fs == 0 { 0 } else { (drv.drv_link_program)(vs, fs, 0) };
+        }
+
         let (_, sampler_count) = compiler::backend_tgsi::sampler_uniforms(fs_ir);
         let vs_tgsi = compiler::backend_tgsi::compile(vs_ir, true, 0, 0);
         let fs_tgsi = compiler::backend_tgsi::compile(fs_ir, false, sampler_count as u32, 0);

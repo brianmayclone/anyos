@@ -862,6 +862,7 @@ endfunction()
 # GPU drivers
 add_gpu_driver(svga3d ${CMAKE_SOURCE_DIR}/drivers/gpu/svga3d)
 add_gpu_driver(virgl ${CMAKE_SOURCE_DIR}/drivers/gpu/virgl)
+add_gpu_driver(vulkan ${CMAKE_SOURCE_DIR}/drivers/gpu/vulkan)
 
 # Its search uses the regular expressions of libjs
 file(GLOB_RECURSE _REGEX_RS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/libs/libjs/src/regexp/*.rs")

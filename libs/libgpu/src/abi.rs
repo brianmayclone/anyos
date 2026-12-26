@@ -33,6 +33,8 @@ pub const SOURCE_OVER: u32 = 1 << 0;
 pub const TGSI_GRAPHICS: u32 = 1 << 1;
 /// Optional R32F fragment output and retained, typed sampler resources.
 pub const TGSI_PROJECTION: u32 = 1 << 2;
+/// Shaders as SPIR-V, with the interface of libgl's `backend_spirv`.
+pub const SPIRV_GRAPHICS: u32 = 1 << 4;
 pub const TENSOR_F32: u32 = 1;
 pub const TENSOR_F32X4: u32 = 2;
 pub const TENSOR_Q8X4: u32 = 3;

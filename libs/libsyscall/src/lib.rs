@@ -44,6 +44,7 @@ pub const SYS_FSYNC: u32 = 285;
 
 // DLL
 pub const SYS_DLL_LOAD: u32 = 80;
+pub const SYS_GETENV: u32 = 183;
 
 // Networking
 pub const SYS_NET_DNS: u32 = 43;
@@ -520,6 +521,15 @@ pub fn uptime_ms() -> u32 {
 /// Write to stdout (fd=1) for debug logging.
 pub fn log(msg: &[u8]) {
     write(1, msg);
+}
+
+/// Copy an environment variable into `value`. Returns its length, or
+/// `u32::MAX` if it does not exist.
+pub fn getenv(name: &[u8], value: &mut [u8]) -> u32 {
+    let mut key = [0u8; 65];
+    let len = name.len().min(64);
+    key[..len].copy_from_slice(&name[..len]);
+    syscall3(SYS_GETENV, key.as_ptr() as u64, value.as_mut_ptr() as u64, value.len() as u64) as u32
 }
 
 /// Load/map a shared library by path. Returns base address, or 0 on failure.

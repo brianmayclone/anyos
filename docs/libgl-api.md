@@ -1167,6 +1167,10 @@ libgl.so
               Translates drv_* → Gallium3D/virgl command buffers
               Shader format: TGSI tokens
               Submitted via VIRTIO_GPU_CMD_SUBMIT_3D
+
+  With ANYOS_GL=vulkan in the environment or "vulkan" in /System/etc/gl.conf:
+        |-- vulkan.drv (whatever draws for Vulkan, also the processor)
+              Shader format: SPIR-V, see graphics-api.md
 ```
 
 ### Driver API
@@ -1178,6 +1182,7 @@ Each `.drv` exports 21 `extern "C"` symbols covering lifecycle, resource managem
 Drivers are installed to `sysroot/System/Drivers/gpu/`:
 - `svga3d.drv` — VMware SVGA II 3D backend (`drivers/gpu/svga3d/`)
 - `virgl.drv` — VirtIO GPU virgl backend (`drivers/gpu/virgl/`)
+- `vulkan.drv` — Vulkan, off by default (`drivers/gpu/vulkan/`), see [graphics-api.md](graphics-api.md#libgl-over-vulkan)
 
 ### Kernel Syscalls
 

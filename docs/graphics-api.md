@@ -270,6 +270,61 @@ pieces of 1 MiB, and a program that replaces one in each picture gets three reso
 To compare drivers, start the system again for each one. The kernel loads a library once and
 keeps it, so replacing the file changes nothing until then.
 
+### libgl over Vulkan
+
+Programs with libgl, such as Forger, can draw through Vulkan without a change.
+[This driver](../drivers/gpu/vulkan/src/lib.rs) has the functions of the other libgl drivers,
+and libgl gives it shaders as [SPIR-V](../libs/libgl/src/compiler/backend_spirv.rs). It is
+**off** unless the environment says otherwise:
+
+```sh
+export ANYOS_GL=vulkan               # programs that this terminal starts, except apps
+echo vulkan > /System/etc/gl.conf    # all programs, also apps, from their next start on
+```
+
+The variable goes before the file. Any other word means the way of today.
+
+If the driver finds no Vulkan, libgl takes the way it takes today. If the device is lost,
+libgl draws on the processor from the next picture on.
+
+Results of `vulkanwindow 2 100`, median per picture, on 2026-12-26, each way in its own start:
+
+| | libgl as today | libgl over Vulkan | Vulkan itself |
+|---|---|---|---|
+| No card, the processor computes | 7.5 to 7.8 ms | 3.1 to 4.1 ms | 3.9 to 4.4 ms |
+
+With a virtual card, libgl over Vulkan took 1.6 to 1.7 ms and Vulkan itself 1.6 to 1.7 ms. The
+host was overloaded during the run with the VirGL driver, so there is no fair number for it.
+At most 1 of 480000 pixels differed from Vulkan itself.
+
+Forger (`--showcase --fps-log --hour=16 --day=60`) on the virtual card, computed by the busy
+processor of the host, 800x600, each way in its own start: median 5 pictures per second
+(4 to 6) over Vulkan and 4 (1 to 6) with the VirGL driver. The pictures look the same. With
+eight-fold anisotropic filtering, which the VirGL host silently leaves out, Vulkan
+reached only 1, so the driver asks for it only if a card does the work.
+
+It is not the default yet, for two reasons:
+
+* Nobody has measured it with a real card behind the virtual one.
+* Without a card, Forger takes Vulkan for a card, turns on all effects and falls from about 39
+  pictures per second at 400x300 to 4 at 800x600. It needs to know that the processor computes.
+
+Two things in libgl held cards back, whichever driver they have. It never told the driver to
+leave out faces that look away (`GL_CULL_FACE`), and each `glClear` also cleared the picture in
+memory. Both are corrected, the first one also in the VirGL driver.
+
+`tests/graphics/vulkan_driver/run.sh [LAYERS]` runs the driver on the host with the processor as
+the card and compares pixels. With the folder of the validation layer of Vulkan, any error that
+it reports is a failure. `SPIRV_VAL=... spirv_shaders` checks the shaders of Forger:
+
+```sh
+rustc --edition 2021 --test tests/graphics/spirv_shaders.rs -o build/spirv_shaders
+SPIRV_VAL=$(command -v spirv-val) build/spirv_shaders
+```
+
+In the guest, `samplerprobe` and `textureupload` from [virgl.md](../tests/graphics/virgl.md)
+check it as well.
+
 ## Speed and fallback
 
 Both are requirements, not extras.

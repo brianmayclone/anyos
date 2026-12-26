@@ -1,0 +1,22 @@
+# The Vulkan driver of libgl as an ordinary library of the host, so that the
+# validation layer of Vulkan can watch it. See run.sh.
+[workspace]
+
+[package]
+name = "vulkan"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["host"]
+host = []
+
+[lib]
+path = "../../../drivers/gpu/vulkan/src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+ash = { version = "=0.38.0", default-features = false }
+libgpu = { path = "host/libgpu" }
+libheap = { path = "host/libheap" }
+libsyscall = { path = "host/libsyscall" }
