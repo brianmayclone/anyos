@@ -4,6 +4,7 @@
 //! Opaque targets use division-free source-over, with an alpha-aware
 //! fallback for transparent layers. Filtered LCD coverage is cached.
 
+use crate::emoji::{is_emoji_by_default, may_have_emoji};
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, Ordering};
 use alloc::vec::Vec;
@@ -305,7 +306,7 @@ impl FontManager {
                 }
             }
         }
-        if primary != SYSTEM_FONT_EMOJI {
+        if primary != SYSTEM_FONT_EMOJI && may_have_emoji(ch) {
             if let Some(font) = self.get_font_mut(SYSTEM_FONT_EMOJI) {
                 let gid = font.char_to_glyph_cached(ch as u32);
                 if gid != 0 { return (gid, SYSTEM_FONT_EMOJI); }
@@ -332,7 +333,7 @@ impl FontManager {
 
     /// Glyph and face that show a character. Measuring and drawing share it.
     fn resolve(&mut self, primary: u16, ch: char, emoji: bool) -> (u16, u16) {
-        if emoji {
+        if emoji && may_have_emoji(ch) {
             if let Some(font) = self.get_font_mut(SYSTEM_FONT_EMOJI) {
                 let gid = font.char_to_glyph_cached(ch as u32);
                 if gid != 0 { return (gid, SYSTEM_FONT_EMOJI); }
@@ -956,19 +957,6 @@ pub fn caption_center(font_id: u16, size: u16) -> i32 {
     let Some(first) = rows.clone().position(ink) else { return fallback };
     let last = rows.rposition(ink).unwrap_or(first);
     2 * (ascent - g.y_offset) + (first + last + 1) as i32
-}
-
-/// The characters with the property Emoji_Presentation (UTS #51).
-fn is_emoji_by_default(ch: char) -> bool {
-    matches!(ch,
-        '\u{231a}'..='\u{231b}' | '\u{23e9}'..='\u{23ec}' | '\u{23f0}' | '\u{23f3}'
-        | '\u{25fd}'..='\u{25fe}' | '\u{2614}'..='\u{2615}' | '\u{2648}'..='\u{2653}' | '\u{267f}'
-        | '\u{2693}' | '\u{26a1}' | '\u{26aa}'..='\u{26ab}' | '\u{26bd}'..='\u{26be}'
-        | '\u{26c4}'..='\u{26c5}' | '\u{26ce}' | '\u{26d4}' | '\u{26ea}' | '\u{26f2}'..='\u{26f3}'
-        | '\u{26f5}' | '\u{26fa}' | '\u{26fd}' | '\u{2705}' | '\u{270a}'..='\u{270b}' | '\u{2728}'
-        | '\u{274c}' | '\u{274e}' | '\u{2753}'..='\u{2755}' | '\u{2757}' | '\u{2795}'..='\u{2797}'
-        | '\u{27b0}' | '\u{27bf}' | '\u{2b1b}'..='\u{2b1c}' | '\u{2b50}' | '\u{2b55}' | '\u{1f000}'..
-    )
 }
 
 /// The characters that produce glyphs, and whether a variation selector asks

@@ -32,6 +32,7 @@ mod grid_fit;
 mod kerning;
 pub(crate) mod inflate;
 pub(crate) mod png_decode;
+mod emoji;
 pub(crate) mod font_manager;
 pub(crate) mod brotli;
 pub(crate) mod woff2;
