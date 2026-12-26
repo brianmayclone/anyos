@@ -99,11 +99,21 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                     "-fno-stack-protector", HERE / "linux_wait_signal32.c", "-o", opt / "linux_wait_signal32"], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
                     "-fno-stack-protector", HERE / "linux_record_lock32.c", "-o", opt / "linux_record_lock32"], check=True)
+    repo = HERE.parents[1]
+    for detailed, name in enumerate(("quiet", "loud")):
+        subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie", "-mno-red-zone",
+                        "-I", repo / "include", f"-DDETAILED={detailed}", "-c", HERE / "native-log.c",
+                        "-o", work / "native.o"], check=True)
+        subprocess.run(["ld.lld", "-T", repo / "libs/stdlib/link.ld", "--oformat=binary",
+                        work / "native.o", "-o", root / f"System/bin/{name}"], check=True)
+    for bits in (32, 64):
+        (root / f"System/etc/quiet-locks{bits}").write_text(
+            f"quiet\nwxe run /System/bin/locks{bits}.exe > /tmp/locks{bits} && echo locks passed >> /tmp/locks{bits}\n"
+            f"loud\ncat /tmp/locks{bits}\n")
     if pressure:
         # This guest has no network and so no Linux base with these folders.
         for folder in ("tmp", "var/tmp"):
             (opt.parent / folder).mkdir(parents=True, exist_ok=True)
-        repo = HERE.parents[1]
         for name in ("swap", "shm", "serial", "event", "pipe"):
             subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie",
                             "-mno-red-zone", "-I", repo / "include", "-c", HERE / f"native-{name}.c",
@@ -424,8 +434,11 @@ class Guest:
             check(b"faults passed" in faults and result and int(result[1]) == expected,
                   f"PE{bits} processor exception or stack overflow test failed")
         for bits in (32, 64):
-            locks = self.command(f"wxe run /system/bin/locks{bits}.exe")
-            check(re.search(rb"wxe run: process \d+ exited with 0\b", locks), f"PE{bits} locks and waits failed")
+            # The detailed log goes through the serial port, and the picture of
+            # the machine stops that for up to a tenth of a second. The test
+            # measures waits, so it runs without the log.
+            locks = self.command(f"sh /System/etc/quiet-locks{bits}")
+            check(re.search(rb"\nlate 0\r?\nwxe run: process \d+ exited with 0\r?\nlocks passed\r?\n", locks), f"PE{bits} locks and waits failed")
             pipes = self.command(f"wxe run /system/bin/pipes{bits}.exe")
             check(re.search(rb"wxe run: process \d+ exited with 0\b", pipes), f"PE{bits} pipes failed")
         services = self.command("wxe run /System/var/wxe/drive_c/coreclr.exe")
