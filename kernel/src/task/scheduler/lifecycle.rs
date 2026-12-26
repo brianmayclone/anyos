@@ -130,32 +130,6 @@ pub(crate) fn end_siblings_calmly(code: u32) {
     drop(calm);
 }
 
-#[cfg(target_arch = "x86_64")]
-#[inline(never)]
-fn try_exit_diag_putc(c: u8) {
-    unsafe {
-        while crate::arch::x86::port::inb(0x3FD) & 0x20 == 0 {
-            core::hint::spin_loop();
-        }
-        crate::arch::x86::port::outb(0x3F8, c);
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-#[inline(never)]
-fn try_exit_diag_mark(mark: u8) {
-    try_exit_diag_putc(b'[');
-    try_exit_diag_putc(b't');
-    try_exit_diag_putc(b'x');
-    try_exit_diag_putc(b':');
-    try_exit_diag_putc(mark);
-    try_exit_diag_putc(b']');
-}
-
-#[cfg(not(target_arch = "x86_64"))]
-#[inline(always)]
-fn try_exit_diag_mark(_mark: u8) {}
-
 fn prepare_idle_recovery_context<F>(
     cpu_id: usize,
     mut update_sched: F,
@@ -208,7 +182,6 @@ fn enter_idle_recovery(
     idle_ctx: Option<*const CpuContext>,
 ) -> ! {
     let cpu_id = safe_cpu_id(cpu_id);
-    try_exit_diag_mark(b'S');
     if idle_ctx.is_none() {
         PER_CPU_HAS_THREAD[cpu_id].store(false, Ordering::Relaxed);
         PER_CPU_IS_USER[cpu_id].store(false, Ordering::Relaxed);
@@ -217,7 +190,6 @@ fn enter_idle_recovery(
     }
 
     if idle_ctx.is_some() {
-        try_exit_diag_mark(b'T');
         // Fault recovery must not rely on the normal context_switch path.
         // By the time we arrive here we already redirected the scheduler's
         // current_tid/current_idx to the per-CPU idle thread, updated TSS.RSP0,
@@ -227,13 +199,11 @@ fn enter_idle_recovery(
         // from a context that may have been corrupted by the fault.
         PER_CPU_FPU_OWNER[cpu_id].store(0, Ordering::Relaxed);
         crate::arch::hal::fpu_set_trap();
-        try_exit_diag_mark(b'U');
     }
 
     #[cfg(target_arch = "x86_64")]
     crate::arch::x86::idt::finish_fault_recovery(cpu_id);
     if idle_stack_top >= super::KERNEL_ADDR_MIN {
-        try_exit_diag_mark(b'V');
         unsafe {
             #[cfg(target_arch = "x86_64")]
             core::arch::asm!(
@@ -985,19 +955,15 @@ pub fn try_exit_current(code: u32) -> bool {
             Some(g) => g,
             None => return false,
         };
-        try_exit_diag_mark(b'C');
         let cpu_id = safe_cpu_id(get_cpu_id());
-        try_exit_diag_mark(b'D');
         let sched = match guard.as_mut() {
             Some(s) => s,
             None => return false,
         };
-        try_exit_diag_mark(b'E');
         let current_tid = match sched.per_cpu[cpu_id].current_tid {
             Some(t) => t,
             None => return false,
         };
-        try_exit_diag_mark(b'F');
         let idx = match sched.current_idx(cpu_id) {
             Some(i) => i,
             None => return false,
@@ -1006,10 +972,8 @@ pub fn try_exit_current(code: u32) -> bool {
             return false;
         }
         abi_tag = sched.threads[idx].abi.event_tag();
-        try_exit_diag_mark(b'G');
 
         let tick = crate::arch::hal::timer_current_ticks();
-        try_exit_diag_mark(b'H');
 
         // Fault-exit must stay small and non-blocking.  We still preserve the
         // dying address space for deferred teardown; otherwise a faulting LXE
@@ -1026,19 +990,15 @@ pub fn try_exit_current(code: u32) -> bool {
                 .map(|pd| Retirement::begin(cpu_id, pd.as_u64()));
         }
         sched.remove_from_all_queues(current_tid);
-        try_exit_diag_mark(b'I');
         sched.threads[idx].state.set(ThreadState::Terminated);
         sched.threads[idx].exit_code = Some(code);
         sched.threads[idx].cleanup.request(Cleanup::Exit { code, abi_tag, retire });
         sched.threads[idx].terminated_at_tick = Some(tick);
         sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
         sched.report_crash(idx, code);
-        try_exit_diag_mark(b'J');
 
-        try_exit_diag_mark(b'K');
         let idle_idx = sched.ensure_idle_thread(cpu_id);
         let idle_tid = sched.idle_tid[cpu_id];
-        try_exit_diag_mark(b'L');
         let kstack_top = sched.threads[idle_idx].kernel_stack_top();
         let kstack_bottom = sched.threads[idle_idx].kernel_stack_bottom();
         crate::arch::hal::set_kernel_stack_for_cpu(cpu_id, kstack_top);
@@ -1063,17 +1023,13 @@ pub fn try_exit_current(code: u32) -> bool {
             &sched.threads[idle_idx].fd_table,
         );
         idle_ctx = Some(&sched.threads[idle_idx].context as *const CpuContext);
-        try_exit_diag_mark(b'M');
     } // Lock released
-    try_exit_diag_mark(b'P');
 
     let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
     crate::arch::hal::switch_page_table(kernel_cr3);
-    try_exit_diag_mark(b'Q');
     if let Some(retirement) = retire {
         complete_fault_retirement(retirement);
     }
-    try_exit_diag_mark(b'R');
     crate::sched_diag::set(my_cpu, crate::sched_diag::PHASE_IDLE);
     enter_idle_recovery(my_cpu, idle_stack_top, idle_ctx);
 }
