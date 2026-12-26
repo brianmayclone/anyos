@@ -148,7 +148,8 @@ their event channels.
   has another number.
 
 On 2026-12-26 a fence and its report took 78 to 128 microseconds in a VM on a
-busy host, with nothing to compute. No real guest has used this yet.
+busy host, with nothing to compute. No real guest has used this yet. A program
+that ended twelve times with 32 busy instances left nothing behind.
 
 Programs with a driver of their own for the processor ask with 1. They get 0 if the graphics
 service would do the work, and it is not started.

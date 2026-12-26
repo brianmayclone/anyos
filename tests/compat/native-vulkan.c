@@ -137,7 +137,19 @@ static int guest(void) {
   CHECK(gpu(FENCE, b, 2, 1, 0) == 1);
   CHECK(event(w) && w[1] == b && w[2] == 0xffffffff && page[LOST] == 1);
   CHECK(gpu(CLOSE, b, 0, 0, 0) == 1);
-  call(SYS_EVT_CHAN_DESTROY, channel, 0, 0, 0, 0);
+  return 0;
+}
+
+// Ends in the middle of the work of as many instances as allowed. If the
+// kernel kept any, a few more runs would find none left.
+static int leave(void) {
+  for (int i = 0; i < 32; i++) {
+    uint64_t in = gpu(OPEN, 0, 0, 0, 0);
+    CHECK(in && gpu(WATCH, in, channel, 0, 0));
+    CHECK(gpu(COMMANDS, in, (uintptr_t)guest_commands, sizeof guest_commands, 0) == 1);
+    for (uint64_t n = 1; n <= 20; n++) CHECK(gpu(FENCE, in, 1, n, 0) == 1);
+  }
+  CHECK(!gpu(OPEN, 0, 0, 0, 0));
   return 0;
 }
 
@@ -145,6 +157,7 @@ __attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
 void _start(void) {
   int line = exercise();
   if (!line) line = guest();
+  if (!line) line = leave();
   char msg[] = "NATIVE_VULKAN_FAILED line 000\n";
   if (line) {
     for (int i = 28; i > 25; i--, line /= 10) msg[i] = '0' + line % 10;
