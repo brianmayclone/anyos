@@ -50,6 +50,8 @@ lxe run /usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/pg_ctl -D /v
   own command, such as `pg_ctl stop`, or with `kill`.
 - Jobs that stay in the session of the command still end with it. So does
   everything that a program started with `lxe gui` leaves behind.
+- Services also go on when their user signs out, as under Linux. Other standard
+  users cannot end them, an administrator can.
 - Before anyOS switches off or restarts, it asks all Linux programs to end
   and waits up to 10 seconds for them.
 

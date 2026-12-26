@@ -733,6 +733,7 @@ pub(crate) fn linux_services_go_on(ctx: &mut TestContext) {
         "the service goes on and keeps its helpers",
     );
     let idx = at(&sched, starter);
-    ctx.expect_eq(sched.terminate_children(idx, 2).count, 1, "the other one ends with the starter");
+    // The command is still in the list, as nothing has collected it here.
+    ctx.expect_eq(sched.terminate_children(idx, 2).count, 2, "the other one ends with the starter");
     ctx.expect_true(sched.threads[at(&sched, background)].retirement_requested(), "it is the job in the background");
 }
