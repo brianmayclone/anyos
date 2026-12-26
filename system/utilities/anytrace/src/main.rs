@@ -81,12 +81,9 @@ fn main() {
 
     // ── Toolbar (DOCK_TOP) ──
     let tb = toolbar::DebugToolbar::new(&win);
-    win.add(&tb.toolbar);
 
     // ── Status bar (DOCK_BOTTOM) ──
     let status = status_bar::StatusBar::new(&win);
-    status.view.set_dock(anyui::DOCK_BOTTOM);
-    win.add(&status.view);
 
     // ── Main split: process tree (left) | debug panels (right) ──
     let main_split = anyui::SplitView::new();

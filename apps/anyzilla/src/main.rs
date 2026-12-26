@@ -2403,9 +2403,9 @@ fn main() {
     // ── Toolbar ───────────────────────────────────────────────────────────────
     let toolbar = anyui::Toolbar::new();
     toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(960, 42);
+    toolbar.set_size(960, 46);
     toolbar.set_color(tc.window_bg);
-    toolbar.set_padding(9, 5, 9, 5);
+    toolbar.set_padding(9, 8, 9, 8);
 
     let heading = toolbar.add_label(anyos_std::i18n::t("Files"));
     heading.set_size(132, 32);
@@ -2415,7 +2415,7 @@ fn main() {
     let swap = toolbar.add_icon_button("");
     swap.set_size(34, 32);
     swap.set_flat_style(true);
-    swap.set_system_icon("arrows-exchange", IconType::Outline, tc.accent, 19);
+    swap.set_system_icon("arrows-exchange", IconType::Outline, tc.text, 19);
     swap.set_tooltip(anyos_std::i18n::t("Show local files or server"));
     let btn_sites = toolbar.add_icon_button("");
     btn_sites.set_size(34, 32);
@@ -2441,14 +2441,14 @@ fn main() {
     let btn_upload = toolbar.add_icon_button("");
     btn_upload.set_size(34, 32);
     btn_upload.set_flat_style(true);
-    btn_upload.set_system_icon("upload", IconType::Outline, tc.accent, 19);
+    btn_upload.set_system_icon("upload", IconType::Outline, tc.text, 19);
     btn_upload.set_tooltip(anyos_std::i18n::t("Upload (local → server)"));
     btn_upload.set_enabled(false);
 
     let btn_download = toolbar.add_icon_button("");
     btn_download.set_size(34, 32);
     btn_download.set_flat_style(true);
-    btn_download.set_system_icon("download", IconType::Outline, tc.accent, 19);
+    btn_download.set_system_icon("download", IconType::Outline, tc.text, 19);
     btn_download.set_tooltip(anyos_std::i18n::t("Download (server → local)"));
     btn_download.set_enabled(false);
 
@@ -2457,7 +2457,7 @@ fn main() {
     let btn_delete = toolbar.add_icon_button("");
     btn_delete.set_size(34, 32);
     btn_delete.set_flat_style(true);
-    btn_delete.set_system_icon("trash", IconType::Outline, tc.destructive, 19);
+    btn_delete.set_system_icon("trash", IconType::Outline, tc.text, 19);
     btn_delete.set_tooltip(anyos_std::i18n::t("Delete (Del)"));
     btn_delete.set_enabled(false);
 
@@ -2572,17 +2572,9 @@ fn main() {
     let quick::Connection { panel: qc_bar, host: qc_host, port: qc_port, user: qc_user,
         pass: qc_pass, primary: qc_btn, secondary: qc_btn_save } = quick::connection(&prefs, anyos_std::i18n::t("Save"));
     // ── Status bar ────────────────────────────────────────────────────────────
-    let status_bar = anyui::View::new();
-    status_bar.set_dock(anyui::DOCK_BOTTOM);
-    status_bar.set_size(960, 24);
-    status_bar.set_color(tc.sidebar_bg);
-    let status_label = anyui::Label::new(anyos_std::i18n::t("Not connected"));
-    status_label.set_dock(anyui::DOCK_FILL);
-    status_label.set_color(tc.sidebar_bg);
-    status_label.set_text_color(tc.text_secondary);
-    status_label.set_padding(12, 4, 0, 0);
-    status_bar.add(&status_label);
-    win.add(&status_bar);
+    let status_bar = anyui::bars::status_bar(&win);
+    let status_label = anyui::bars::status_text(&status_bar, anyui::DOCK_FILL, 600, anyui::TEXT_ALIGN_LEFT);
+    status_label.set_text(anyos_std::i18n::t("Not connected"));
 
     // ── Log panel ─────────────────────────────────────────────────────────────
     let log_view = anyui::View::new();

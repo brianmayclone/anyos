@@ -14,15 +14,15 @@ mod view;
 
 use anyos_std::i18n::t;
 use anyos_std::{format, String, Vec};
-use anyui::{IconType, Widget};
+use anyui::Widget;
 use libanyui_client as anyui;
 use picture::Picture;
 use view::View;
 
 anyos_std::entry!(main);
 
-const TOOLBAR_H: u32 = 46;
-const STATUS_H: u32 = 28;
+const TOOLBAR_H: u32 = anyui::bars::TOOLBAR_H;
+const STATUS_H: u32 = anyui::bars::STATUS_H;
 const MIN_W: u32 = 480;
 const MIN_H: u32 = 280;
 const CHECKER: usize = 8;
@@ -91,18 +91,10 @@ fn main() {
     win.set_min_size(MIN_W, MIN_H);
     let tc = anyui::theme::colors();
 
-    // ── Toolbar, with the measures of the Finder ──
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(w, TOOLBAR_H);
-    toolbar.set_color(tc.toolbar_bg);
-    toolbar.set_padding(9, 8, 9, 8);
-    win.add(&toolbar);
+    // ── Toolbar ──
+    let toolbar = anyui::bars::toolbar(&win);
     let tool = |glyph: &str, tip: &str, action: fn()| {
-        let button = toolbar.add_icon_button("");
-        button.set_size(32, 30);
-        button.set_system_icon(glyph, IconType::Outline, tc.text, 19);
-        button.set_tooltip(t(tip));
+        let button = toolbar.add_tool(glyph, t(tip));
         button.on_click(move |_| action());
         button
     };
@@ -123,23 +115,8 @@ fn main() {
     tools.push(tool("printer", "Print (Ctrl+P)", print));
 
     // ── Status bar ──
-    let status_bar = anyui::View::new();
-    status_bar.set_dock(anyui::DOCK_BOTTOM);
-    status_bar.set_size(w, STATUS_H);
-    status_bar.set_color(tc.card_bg);
-    win.add(&status_bar);
-    let status = |dock, width, align| {
-        let label = anyui::Label::new("");
-        label.set_dock(dock);
-        label.set_size(width, STATUS_H);
-        label.set_padding(0, 6, 0, 0);
-        label.set_margin(16, 0, 16, 0);
-        label.set_font_size(12);
-        label.set_text_color(tc.text_secondary);
-        label.set_text_align(align);
-        status_bar.add(&label);
-        label
-    };
+    let status_bar = anyui::bars::status_bar(&win);
+    let status = |dock, width, align| anyui::bars::status_text(&status_bar, dock, width, align);
     let percent = status(anyui::DOCK_RIGHT, 60, anyui::TEXT_ALIGN_RIGHT);
     let facts = status(anyui::DOCK_FILL, 300, anyui::TEXT_ALIGN_LEFT);
 

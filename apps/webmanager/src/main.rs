@@ -444,13 +444,14 @@ fn update_status() {
     };
 
     let text = format!(
-        "  {}: {}  ·  {}: {}  ·  {}: {}  ·  Ports: {}",
+        "{}: {}  ·  {}: {}  ·  {}: {}  ·  {}: {}",
         i18n::t("Web server"),
         status_str,
         i18n::t("Websites"),
         site_count,
         i18n::t("Enabled"),
         enabled_count,
+        i18n::t("Ports"),
         ports_str
     );
     s.status_label.set_text(&text);
@@ -488,39 +489,24 @@ fn main() {
     //  Toolbar (DOCK_TOP)
     // ═══════════════════════════════════════════════════════════════
 
-    let toolbar = ui::Toolbar::new();
-    toolbar.set_dock(ui::DOCK_TOP);
-    win.add(&toolbar);
-
-    let btn_new = toolbar.add_icon_button(i18n::t("New Site"));
-    btn_new.set_system_icon("circle-plus", ui::IconType::Outline, tc.text, 24);
-    toolbar.add_separator();
-    let btn_delete = toolbar.add_icon_button(i18n::t("Delete"));
-    btn_delete.set_system_icon("trash", ui::IconType::Outline, tc.text, 24);
+    let toolbar = ui::bars::toolbar(&win);
+    let btn_new = toolbar.add_tool("circle-plus", i18n::t("New Site"));
+    let btn_delete = toolbar.add_tool("trash", i18n::t("Delete"));
     btn_delete.set_enabled(false);
     toolbar.add_separator();
-    let btn_start = toolbar.add_icon_button(i18n::t("Start"));
-    btn_start.set_system_icon("player-play", ui::IconType::Outline, tc.success, 24);
-    let btn_stop = toolbar.add_icon_button(i18n::t("Stop"));
-    btn_stop.set_system_icon("player-stop", ui::IconType::Outline, tc.destructive, 24);
+    let btn_start = toolbar.add_tool("player-play", i18n::t("Start"));
+    let btn_stop = toolbar.add_tool("player-stop", i18n::t("Stop"));
     toolbar.add_separator();
-    let btn_apply = toolbar.add_icon_button(i18n::t("Apply"));
-    btn_apply.set_system_icon("device-floppy", ui::IconType::Outline, tc.text, 24);
+    let btn_apply = toolbar.add_tool("device-floppy", i18n::t("Apply"));
     btn_apply.set_enabled(false);
-    let btn_reload = toolbar.add_icon_button(i18n::t("Reload"));
-    btn_reload.set_system_icon("refresh", ui::IconType::Outline, tc.text, 24);
+    let btn_reload = toolbar.add_tool("refresh", i18n::t("Reload"));
 
     // ═══════════════════════════════════════════════════════════════
     //  Status bar (DOCK_BOTTOM)
     // ═══════════════════════════════════════════════════════════════
 
-    let status_label = ui::Label::new("");
-    status_label.set_dock(ui::DOCK_BOTTOM);
-    status_label.set_size(WIN_W, 24);
-    status_label.set_color(ui::theme::darken(tc.window_bg, 5));
-    status_label.set_text_color(tc.text_secondary);
-    status_label.set_font_size(11);
-    win.add(&status_label);
+    let status_bar = ui::bars::status_bar(&win);
+    let status_label = ui::bars::status_text(&status_bar, ui::DOCK_FILL, 600, ui::TEXT_ALIGN_LEFT);
 
     // ═══════════════════════════════════════════════════════════════
     //  Main split: sidebar (left) | properties (right)

@@ -311,44 +311,15 @@ fn main() {
     let menu = anyui::MenuBar::set(win.id(), menu_data);
 
     // ── Toolbar ──
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(700, 46);
-    toolbar.set_color(tc.toolbar_bg);
-    toolbar.set_padding(4, 4, 4, 4);
-
-    let btn_refresh = toolbar.add_icon_button("");
-    btn_refresh.set_size(34, 34);
-    btn_refresh.set_system_icon("refresh", anyui::IconType::Outline, 0xFFCCCCCC, 24);
-    btn_refresh.set_tooltip(i18n::t("Refresh"));
-
-    let btn_delete = toolbar.add_icon_button("");
-    btn_delete.set_size(34, 34);
-    btn_delete.set_system_icon("trash", anyui::IconType::Outline, 0xFFCCCCCC, 24);
-    btn_delete.set_tooltip(i18n::t("Delete Selected"));
-
+    let toolbar = anyui::bars::toolbar(&win);
+    let btn_refresh = toolbar.add_tool("refresh", i18n::t("Refresh"));
+    let btn_delete = toolbar.add_tool("trash", i18n::t("Delete Selected"));
     toolbar.add_separator();
-
-    let btn_clear = toolbar.add_icon_button("");
-    btn_clear.set_size(34, 34);
-    btn_clear.set_system_icon("trash-x", anyui::IconType::Outline, 0xFFCCCCCC, 24);
-    btn_clear.set_tooltip(i18n::t("Clear All"));
-
-    win.add(&toolbar);
+    let btn_clear = toolbar.add_tool("trash-x", i18n::t("Clear All"));
 
     // ── Status bar ──
-    let status_bar = anyui::View::new();
-    status_bar.set_dock(anyui::DOCK_BOTTOM);
-    status_bar.set_size(700, 24);
-    status_bar.set_color(tc.sidebar_bg);
-
-    let status_label = anyui::Label::new("");
-    status_label.set_position(8, 4);
-    status_label.set_text_color(tc.text_secondary);
-    status_label.set_font_size(12);
-    status_bar.add(&status_label);
-
-    win.add(&status_bar);
+    let status_bar = anyui::bars::status_bar(&win);
+    let status_label = anyui::bars::status_text(&status_bar, anyui::DOCK_FILL, 600, anyui::TEXT_ALIGN_LEFT);
 
     // ── Detail panel (DOCK_BOTTOM, above status bar) ──
     let detail_panel = anyui::View::new();

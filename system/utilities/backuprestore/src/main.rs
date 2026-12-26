@@ -14,7 +14,6 @@ anyos_std::entry!(main);
 
 const WIN_W: u32 = 720;
 const WIN_H: u32 = 388;
-const STATUS_H: u32 = 28;
 
 const CONF_DB_PATH: &str = "/System/sysdb/config.db";
 const RESTORE_TMP_PATH: &str = "/System/sysdb/config.restore.tmp";
@@ -91,19 +90,9 @@ fn main() {
     let win = ui::Window::new(anyos_std::i18n::t("Backup & Restore"), -1, -1, WIN_W, WIN_H);
     win.set_color(tc.window_bg);
 
-    let status_bar = ui::View::new();
-    status_bar.set_dock(ui::DOCK_BOTTOM);
-    status_bar.set_size(WIN_W, STATUS_H);
-    status_bar.set_color(tc.toolbar_bg);
-    status_bar.set_padding(10, 6, 10, 6);
-    win.add(&status_bar);
-
-    let status = ui::Label::new(anyos_std::i18n::t("Ready."));
-    status.set_position(10, 6);
-    status.set_size(WIN_W - 20, 16);
-    status.set_text_color(tc.text_secondary);
-    status.set_font_size(12);
-    status_bar.add(&status);
+    let status_bar = ui::bars::status_bar(&win);
+    let status = ui::bars::status_text(&status_bar, ui::DOCK_FILL, 600, ui::TEXT_ALIGN_LEFT);
+    status.set_text(anyos_std::i18n::t("Ready."));
 
     let root = ui::View::new();
     root.set_dock(ui::DOCK_FILL);

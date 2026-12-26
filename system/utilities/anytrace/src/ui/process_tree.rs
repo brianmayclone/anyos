@@ -32,9 +32,9 @@ impl ProcessTreeView {
 
     fn make_label(proc: &ProcessEntry) -> alloc::string::String {
         alloc::format!(
-            "[{}] {} ({})",
-            proc.tid,
+            "{}  ·  {}  ·  {}",
             proc.name,
+            proc.tid,
             format::thread_state_str(proc.state),
         )
     }

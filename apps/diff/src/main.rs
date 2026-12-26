@@ -3209,103 +3209,54 @@ fn main() {
     let tc = anyui::theme::colors();
 
     // ── Toolbar ──
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(800, 36);
-    toolbar.set_color(tc.toolbar_bg);
-    toolbar.set_padding(4, 4, 4, 4);
+    let toolbar = anyui::bars::toolbar(&win);
+    let btn_open_left = toolbar.add_tool("folder-open", i18n::t("Open Left"));
 
-    let ic = tc.text_secondary; // icon color
-    let isz: u32 = 18; // icon size
+    let btn_open_right = toolbar.add_tool("folder-open", i18n::t("Open Right"));
 
-    let btn_open_left = toolbar.add_icon_button("");
-    btn_open_left.set_size(34, 28);
-    btn_open_left.set_system_icon("folder-open", IconType::Outline, ic, isz);
-    btn_open_left.set_tooltip(i18n::t("Open Left"));
-
-    let btn_open_right = toolbar.add_icon_button("");
-    btn_open_right.set_size(34, 28);
-    btn_open_right.set_system_icon("folder-open", IconType::Outline, ic, isz);
-    btn_open_right.set_tooltip(i18n::t("Open Right"));
-
-    let btn_refresh = toolbar.add_icon_button("");
-    btn_refresh.set_size(34, 28);
-    btn_refresh.set_system_icon("refresh", IconType::Outline, ic, isz);
-    btn_refresh.set_tooltip(i18n::t("Reload"));
+    let btn_refresh = toolbar.add_tool("refresh", i18n::t("Reload"));
 
     toolbar.add_separator();
 
-    let btn_undo = toolbar.add_icon_button("");
-    btn_undo.set_size(34, 28);
-    btn_undo.set_system_icon("arrow-back-up", IconType::Outline, ic, isz);
-    btn_undo.set_tooltip(i18n::t("Undo"));
+    let btn_undo = toolbar.add_tool("arrow-back-up", i18n::t("Undo"));
 
-    let btn_redo = toolbar.add_icon_button("");
-    btn_redo.set_size(34, 28);
-    btn_redo.set_system_icon("arrow-forward-up", IconType::Outline, ic, isz);
-    btn_redo.set_tooltip(i18n::t("Redo"));
+    let btn_redo = toolbar.add_tool("arrow-forward-up", i18n::t("Redo"));
 
     toolbar.add_separator();
 
-    let btn_prev = toolbar.add_icon_button("");
-    btn_prev.set_size(34, 28);
-    btn_prev.set_system_icon("chevrons-left", IconType::Outline, ic, isz);
-    btn_prev.set_tooltip(i18n::t("Previous Hunk"));
+    let btn_prev = toolbar.add_tool("chevrons-left", i18n::t("Previous Hunk"));
 
-    let btn_next = toolbar.add_icon_button("");
-    btn_next.set_size(34, 28);
-    btn_next.set_system_icon("chevrons-right", IconType::Outline, ic, isz);
-    btn_next.set_tooltip(i18n::t("Next Hunk"));
+    let btn_next = toolbar.add_tool("chevrons-right", i18n::t("Next Hunk"));
 
     toolbar.add_separator();
 
-    let btn_merge_right = toolbar.add_icon_button("");
-    btn_merge_right.set_size(34, 28);
-    btn_merge_right.set_system_icon("arrow-bar-to-right", IconType::Outline, ic, isz);
-    btn_merge_right.set_tooltip(i18n::t("Merge Right"));
+    let btn_merge_right = toolbar.add_tool("arrow-bar-to-right", i18n::t("Merge Right"));
 
-    let btn_merge_left = toolbar.add_icon_button("");
-    btn_merge_left.set_size(34, 28);
-    btn_merge_left.set_system_icon("arrow-bar-to-left", IconType::Outline, ic, isz);
-    btn_merge_left.set_tooltip(i18n::t("Merge Left"));
+    let btn_merge_left = toolbar.add_tool("arrow-bar-to-left", i18n::t("Merge Left"));
 
-    let btn_del_left = toolbar.add_icon_button("");
-    btn_del_left.set_size(34, 28);
-    btn_del_left.set_system_icon("trash", IconType::Outline, tc.destructive, isz);
-    btn_del_left.set_tooltip(i18n::t("Delete Left"));
+    let btn_del_left = toolbar.add_tool("trash", i18n::t("Delete Left"));
 
-    let btn_del_right = toolbar.add_icon_button("");
-    btn_del_right.set_size(34, 28);
-    btn_del_right.set_system_icon("trash", IconType::Outline, tc.destructive, isz);
-    btn_del_right.set_tooltip(i18n::t("Delete Right"));
+    let btn_del_right = toolbar.add_tool("trash", i18n::t("Delete Right"));
 
     toolbar.add_separator();
 
-    let btn_save_left = toolbar.add_icon_button("");
-    btn_save_left.set_size(34, 28);
-    btn_save_left.set_system_icon("device-floppy", IconType::Outline, ic, isz);
-    btn_save_left.set_tooltip(i18n::t("Save Left"));
+    let btn_save_left = toolbar.add_tool("device-floppy", i18n::t("Save Left"));
 
-    let btn_save_right = toolbar.add_icon_button("");
-    btn_save_right.set_size(34, 28);
-    btn_save_right.set_system_icon("device-floppy", IconType::Outline, ic, isz);
-    btn_save_right.set_tooltip(i18n::t("Save Right"));
+    let btn_save_right = toolbar.add_tool("device-floppy", i18n::t("Save Right"));
 
     toolbar.add_separator();
 
     let btn_font_up = toolbar.add_icon_button("A+");
-    btn_font_up.set_size(34, 28);
+    btn_font_up.set_size(32, 30);
     btn_font_up.set_tooltip(i18n::t("Increase Font Size"));
 
     let btn_font_down = toolbar.add_icon_button("A-");
-    btn_font_down.set_size(34, 28);
+    btn_font_down.set_size(32, 30);
     btn_font_down.set_tooltip(i18n::t("Decrease Font Size"));
 
     toolbar.add_separator();
 
     let stats_label = toolbar.add_label("+0  −0  ~0");
-
-    win.add(&toolbar);
 
     // ── Menu bar ──
     let mut mb = anyui::MenuBarBuilder::new()
@@ -3346,25 +3297,9 @@ fn main() {
     });
 
     // ── Status bar (add DOCK_BOTTOM first — goes to very bottom) ──
-    let status_bar = anyui::View::new();
-    status_bar.set_dock(anyui::DOCK_BOTTOM);
-    status_bar.set_size(800, 24);
-    status_bar.set_color(tc.sidebar_bg);
-
-    let status_label = anyui::Label::new("");
-    status_label.set_position(8, 4);
-    status_label.set_size(580, 16);
-    status_label.set_text_color(tc.text_secondary);
-    status_label.set_font_size(12);
-    status_bar.add(&status_label);
-
-    let hunk_label = anyui::Label::new("");
-    hunk_label.set_position(600, 4);
-    hunk_label.set_text_color(tc.text_secondary);
-    hunk_label.set_font_size(12);
-    status_bar.add(&hunk_label);
-
-    win.add(&status_bar);
+    let status_bar = anyui::bars::status_bar(&win);
+    let hunk_label = anyui::bars::status_text(&status_bar, anyui::DOCK_RIGHT, 180, anyui::TEXT_ALIGN_RIGHT);
+    let status_label = anyui::bars::status_text(&status_bar, anyui::DOCK_FILL, 500, anyui::TEXT_ALIGN_LEFT);
 
     // ── File info bar (DOCK_BOTTOM, above status bar) ──
     let file_info_bar = anyui::View::new();

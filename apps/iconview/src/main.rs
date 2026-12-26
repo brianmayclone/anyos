@@ -435,14 +435,9 @@ fn main() {
     // Build minimal UI shell (only ~10 widget creations)
     let win = anyui::Window::new(i18n::t("Icon Browser"), -1, -1, 900, 600);
 
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(900, 36);
-    toolbar.set_color(anyui::theme::colors().toolbar_bg);
-    toolbar.set_padding(4, 4, 4, 4);
-
+    let toolbar = anyui::bars::toolbar(&win);
     let search = anyui::SearchField::new();
-    search.set_size(260, 28);
+    search.set_size(240, 30);
     search.set_placeholder(i18n::t("Search icons..."));
     toolbar.add(&search);
 
@@ -455,14 +450,14 @@ fn main() {
         i18n::t("Both")
     );
     let seg = anyui::SegmentedControl::new(&seg_str);
-    seg.set_size(240, 28);
+    seg.set_size(260, 30);
     seg.set_state(2);
     toolbar.add(&seg);
 
     toolbar.add_separator();
 
     let color_label = toolbar.add_label(i18n::t("Color:"));
-    color_label.set_size(56, 28);
+    color_label.set_size(56, 30);
     color_label.set_text_align(anyui::TEXT_ALIGN_CENTER);
 
     let color_well = anyui::ColorWell::new();
@@ -472,10 +467,7 @@ fn main() {
 
     toolbar.add_separator();
 
-    let btn_copy = toolbar.add_icon_button(i18n::t("Copy Name"));
-    btn_copy.set_size(130, 28);
-
-    win.add(&toolbar);
+    let btn_copy = toolbar.add_tool("copy", i18n::t("Copy Name"));
 
     // ── Menu bar ──
     let mut mb = anyui::MenuBarBuilder::new()
@@ -489,18 +481,9 @@ fn main() {
         _ => {}
     });
 
-    let status_bar = anyui::View::new();
-    status_bar.set_dock(anyui::DOCK_BOTTOM);
-    status_bar.set_size(900, 24);
-    status_bar.set_color(anyui::theme::colors().window_bg);
-
-    let status_label = anyui::Label::new(i18n::t("Loading..."));
-    status_label.set_position(8, 4);
-    status_label.set_size(800, 16);
-    status_label.set_text_color(anyui::theme::colors().text_secondary);
-    status_bar.add(&status_label);
-
-    win.add(&status_bar);
+    let status_bar = anyui::bars::status_bar(&win);
+    let status_label = anyui::bars::status_text(&status_bar, anyui::DOCK_FILL, 600, anyui::TEXT_ALIGN_LEFT);
+    status_label.set_text(i18n::t("Loading..."));
 
     let scroll = anyui::ScrollView::new();
     scroll.set_dock(anyui::DOCK_FILL);

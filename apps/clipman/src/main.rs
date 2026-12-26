@@ -236,6 +236,7 @@ fn populate_grid(s: &AppState) {
     if n == 0 {
         s.grid.set_row_count(0);
         s.grid.set_cell_colors(&[]);
+        update_status(s);
         return;
     }
 
@@ -833,19 +834,8 @@ fn main() {
     let menu = anyui::MenuBar::set(win.id(), menu_data);
 
     // ── Toolbar ──
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(600, 42);
-    toolbar.set_color(tc.toolbar_bg);
-    toolbar.set_padding(4, 4, 4, 4);
-
-    let command = |icon: &str, title: &str| {
-        let button = toolbar.add_icon_button("");
-        button.set_size(34, 34);
-        button.set_system_icon(icon, anyui::IconType::Outline, tc.text, 24);
-        button.set_tooltip(i18n::t(title));
-        button
-    };
+    let toolbar = anyui::bars::toolbar(&win);
+    let command = |icon: &str, title: &str| toolbar.add_tool(icon, i18n::t(title));
     let btn_copy = command("clipboard", "Paste");
     let btn_view = command("eye", "View");
     let btn_delete = command("trash", "Delete");
@@ -857,27 +847,10 @@ fn main() {
     let btn_settings = command("settings", "Settings");
     let btn_clear = command("clear-all", "Clear All");
 
-    win.add(&toolbar);
-
     // ── Status bar ──
-    let status_bar = anyui::View::new();
-    status_bar.set_dock(anyui::DOCK_BOTTOM);
-    status_bar.set_size(600, 24);
-    status_bar.set_color(tc.sidebar_bg);
-
-    let status_label = anyui::Label::new("");
-    status_label.set_position(8, 4);
-    status_label.set_text_color(tc.text_secondary);
-    status_label.set_font_size(12);
-    status_bar.add(&status_label);
-
-    let retention_label = anyui::Label::new("");
-    retention_label.set_position(350, 4);
-    retention_label.set_text_color(tc.text_secondary);
-    retention_label.set_font_size(12);
-    status_bar.add(&retention_label);
-
-    win.add(&status_bar);
+    let status_bar = anyui::bars::status_bar(&win);
+    let retention_label = anyui::bars::status_text(&status_bar, anyui::DOCK_RIGHT, 230, anyui::TEXT_ALIGN_RIGHT);
+    let status_label = anyui::bars::status_text(&status_bar, anyui::DOCK_FILL, 300, anyui::TEXT_ALIGN_LEFT);
 
     // ── Settings panel (DOCK_BOTTOM, above status bar) ──
     let settings_panel = anyui::View::new();

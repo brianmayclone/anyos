@@ -20,7 +20,7 @@ anyos_std::entry!(main);
 const LOG_DIR: &str = "/System/logs";
 const WIN_W: u32 = 800;
 const WIN_H: u32 = 520;
-const TOOLBAR_H: u32 = 36;
+const TOOLBAR_H: u32 = ui::bars::TOOLBAR_H;
 const DETAIL_H: u32 = 100;
 
 // ── Parsed log entry ─────────────────────────────────────────────────────────
@@ -63,9 +63,10 @@ fn parse_log_line(line: &str) -> Option<LogEntry> {
         return None;
     }
 
-    // Extract timestamp [YYYY-MM-DD HH:MM:SS]
+    // The time "[YYYY-MM-DD HH:MM:SS]", written for people with the seconds.
     let close = line.find(']')?;
-    let timestamp = String::from(&line[..close + 1]);
+    let stored = &line[1..close];
+    let timestamp = format!("{}{}", i18n::stored_time(stored), stored.get(16..19).unwrap_or(""));
 
     let rest = line[close + 1..].trim_start();
     if rest.is_empty() {
@@ -274,15 +275,8 @@ fn main() {
     let win = ui::Window::new(i18n::t("Event Viewer"), -1, -1, WIN_W, WIN_H);
 
     // ── Toolbar ──
-    let toolbar = ui::Toolbar::new();
-    toolbar.set_dock(ui::DOCK_TOP);
-    toolbar.set_size(WIN_W, TOOLBAR_H);
-    toolbar.set_padding(6, 4, 6, 4);
-    win.add(&toolbar);
-
-    let btn_refresh = toolbar.add_icon_button("");
-    btn_refresh.set_system_icon("refresh", ui::IconType::Outline, ui::theme::colors().text, 20);
-    btn_refresh.set_size(32, 28);
+    let toolbar = ui::bars::toolbar(&win);
+    let btn_refresh = toolbar.add_tool("refresh", i18n::t("Refresh"));
 
     toolbar.add_separator();
 
@@ -296,33 +290,23 @@ fn main() {
         i18n::t("Debug")
     );
     let seg_level = ui::SegmentedControl::new(&seg_items);
-    seg_level.set_size(470, 28);
+    seg_level.set_size(470, 30);
     toolbar.add(&seg_level);
 
     toolbar.add_separator();
 
     let search = ui::SearchField::new();
     search.set_placeholder(i18n::t("Search..."));
-    search.set_size(140, 28);
+    search.set_size(140, 30);
     toolbar.add(&search);
 
     // ── Theme colors ──
     let tc = ui::theme::colors();
 
     // ── Status bar (bottom) ──
-    let status_bar = ui::View::new();
-    status_bar.set_dock(ui::DOCK_BOTTOM);
-    status_bar.set_size(WIN_W, 28);
-    status_bar.set_color(tc.toolbar_bg);
-    status_bar.set_padding(12, 6, 12, 6);
-    win.add(&status_bar);
-
-    let status_label = ui::Label::new(i18n::t("Loading..."));
-    status_label.set_position(12, 6);
-    status_label.set_text_color(tc.text_secondary);
-    status_label.set_font_size(12);
-    status_label.set_size(500, 16);
-    status_bar.add(&status_label);
+    let status_bar = ui::bars::status_bar(&win);
+    let status_label = ui::bars::status_text(&status_bar, ui::DOCK_FILL, 600, ui::TEXT_ALIGN_LEFT);
+    status_label.set_text(i18n::t("Loading..."));
 
     // ── Detail pane (above status bar) ──
     let detail_view = ui::View::new();

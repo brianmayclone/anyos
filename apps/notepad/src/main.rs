@@ -8,7 +8,7 @@
 use alloc::format;
 use alloc::string::String;
 use anyos_std::i18n;
-use anyui::{IconType, Widget};
+use anyui::Widget;
 use libanyui_client as anyui;
 
 anyos_std::entry!(main);
@@ -63,19 +63,10 @@ fn main() {
     let win = anyui::Window::new(&title, -1, -1, 760, 540);
     let tc = anyui::theme::colors();
 
-    // ── Toolbar, with the measures of the Finder ──
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(760, 46);
-    toolbar.set_color(tc.toolbar_bg);
-    toolbar.set_padding(9, 8, 9, 8);
-    win.add(&toolbar);
+    // ── Toolbar ──
+    let toolbar = anyui::bars::toolbar(&win);
     let tool = |glyph: &str, tip: &str, action: fn()| {
-        let button = toolbar.add_icon_button("");
-        button.set_size(32, 30);
-        button.set_system_icon(glyph, IconType::Outline, tc.text, 19);
-        button.set_tooltip(i18n::t(tip));
-        button.on_click(move |_| action());
+        toolbar.add_tool(glyph, i18n::t(tip)).on_click(move |_| action());
     };
     tool("file-plus", "New (Ctrl+N)", new_file);
     tool("folder-open", "Open (Ctrl+O)", open_file);
@@ -89,25 +80,9 @@ fn main() {
     tool("search", "Find (Ctrl+F)", || app().find_bar.open(false));
 
     // ── Status bar ──
-    let status_bar = anyui::View::new();
-    status_bar.set_dock(anyui::DOCK_BOTTOM);
-    status_bar.set_size(760, 28);
-    status_bar.set_color(tc.card_bg);
-    win.add(&status_bar);
-    let status = |dock, width, align| {
-        let label = anyui::Label::new("");
-        label.set_dock(dock);
-        label.set_size(width, 28);
-        label.set_padding(0, 6, 0, 0);
-        label.set_margin(16, 0, 16, 0);
-        label.set_font_size(12);
-        label.set_text_color(tc.text_secondary);
-        label.set_text_align(align);
-        status_bar.add(&label);
-        label
-    };
-    status(anyui::DOCK_RIGHT, 60, anyui::TEXT_ALIGN_RIGHT).set_text("UTF-8");
-    let status_cursor = status(anyui::DOCK_FILL, 300, anyui::TEXT_ALIGN_LEFT);
+    let status_bar = anyui::bars::status_bar(&win);
+    anyui::bars::status_text(&status_bar, anyui::DOCK_RIGHT, 60, anyui::TEXT_ALIGN_RIGHT).set_text("UTF-8");
+    let status_cursor = anyui::bars::status_text(&status_bar, anyui::DOCK_FILL, 300, anyui::TEXT_ALIGN_LEFT);
 
     // ── Text ──
     let find_bar = anyui::FindBar::new();

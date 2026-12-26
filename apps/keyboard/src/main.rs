@@ -62,7 +62,7 @@ fn key_code_to_scancode(kc: u32) -> u32 {
 // ── Layout ──────────────────────────────────────────────────────────────────
 
 const WIN_W: u32 = 780;
-const WIN_H: u32 = 340;
+const WIN_H: u32 = 278 + ui::bars::TOOLBAR_H + ui::bars::STATUS_H;
 const KEY_GAP: i32 = 3;
 const KEY_H: i32 = 42;
 const BOARD_X: i32 = 8;
@@ -287,15 +287,10 @@ fn main() {
     let win = ui::Window::new(anyos_std::i18n::t("Keyboard"), -1, -1, WIN_W, WIN_H);
 
     // ── Toolbar with layout selector ──
-    let toolbar = ui::Toolbar::new();
-    toolbar.set_dock(DOCK_TOP);
-    toolbar.set_size(WIN_W, 38);
-    toolbar.set_color(ui::theme::darken(tc.window_bg, 10));
-    toolbar.set_padding(8, 4, 8, 4);
-    win.add(&toolbar);
+    let toolbar = ui::bars::toolbar(&win);
 
     let lbl = toolbar.add_label(anyos_std::i18n::t("Layout"));
-    lbl.set_size(60, 28);
+    lbl.set_size(60, 30);
     lbl.set_text_align(ui::TEXT_ALIGN_CENTER);
 
     // Build layout selector from available layouts
@@ -321,28 +316,17 @@ fn main() {
     }
 
     let layout_seg = ui::SegmentedControl::new(&seg_labels);
-    layout_seg.set_position(62, 5);
-    layout_seg.set_size(250, 28);
+    layout_seg.set_size(250, 30);
     layout_seg.set_state(initial_seg);
     toolbar.add(&layout_seg);
 
     // ── Status label ──
-    let status = ui::View::new();
-    status.set_dock(DOCK_BOTTOM);
-    status.set_size(WIN_W, 24);
-    status.set_color(ui::theme::darken(tc.window_bg, 6));
-    win.add(&status);
-
-    let status_label = ui::Label::new(anyos_std::i18n::t("Press a key to see raw scancode bytes"));
-    status_label.set_position(10, 4);
-    status_label.set_size(WIN_W - 20, 16);
-    status_label.set_font_size(11);
-    status_label.set_color(ui::theme::darken(tc.window_bg, 6));
-    status_label.set_text_color(tc.text_secondary);
-    status.add(&status_label);
+    let status = ui::bars::status_bar(&win);
+    let status_label = ui::bars::status_text(&status, DOCK_FILL, 600, ui::TEXT_ALIGN_LEFT);
+    status_label.set_text(anyos_std::i18n::t("Press a key to see raw scancode bytes"));
 
     // ── Keyboard canvas ──
-    let canvas = ui::Canvas::new(WIN_W - 16, WIN_H - 38 - 24 - 16);
+    let canvas = ui::Canvas::new(WIN_W - 16, 262);
     canvas.set_dock(DOCK_FILL);
     canvas.set_margin(8, 8, 8, 8);
     win.add(&canvas);

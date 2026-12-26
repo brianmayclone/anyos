@@ -12,8 +12,8 @@ anyos_std::entry!(main);
 
 const WIN_W: u32 = 1120;
 const WIN_H: u32 = 720;
-const TOOLBAR_H: u32 = 40;
-const STATUS_H: u32 = 28;
+const TOOLBAR_H: u32 = ui::bars::TOOLBAR_H;
+const STATUS_H: u32 = ui::bars::STATUS_H;
 const DETAIL_H: u32 = 230;
 const SIDEBAR_W: u32 = 260;
 const REFRESH_MS: u32 = 1500;
@@ -61,24 +61,17 @@ fn main() {
     let tc = ui::theme::colors();
     let win = ui::Window::new(anyos_std::i18n::t("Config Explorer"), -1, -1, WIN_W, WIN_H);
 
-    let toolbar = ui::Toolbar::new();
-    toolbar.set_dock(ui::DOCK_TOP);
-    toolbar.set_size(WIN_W, TOOLBAR_H);
-    toolbar.set_padding(8, 5, 8, 5);
-    win.add(&toolbar);
-
-    let btn_refresh = toolbar.add_icon_button("");
-    btn_refresh.set_system_icon("refresh", ui::IconType::Outline, tc.text, 16);
-    btn_refresh.set_size(32, 28);
+    let toolbar = ui::bars::toolbar(&win);
+    let btn_refresh = toolbar.add_tool("refresh", anyos_std::i18n::t("Refresh"));
 
     toolbar.add_separator();
     let scope_picker = ui::DropDown::new(anyos_std::i18n::t("System|User"));
-    scope_picker.set_size(120, 28);
+    scope_picker.set_size(120, 30);
     toolbar.add(&scope_picker);
 
     let search = ui::SearchField::new();
     search.set_placeholder(anyos_std::i18n::t("Search path, value, kind..."));
-    search.set_size(280, 28);
+    search.set_size(280, 30);
     toolbar.add(&search);
 
     let connection = toolbar.add_label(anyos_std::i18n::t("Connecting..."));
@@ -86,19 +79,9 @@ fn main() {
     connection.set_text_color(tc.text);
     connection.set_size(180, 16);
 
-    let status_bar = ui::View::new();
-    status_bar.set_dock(ui::DOCK_BOTTOM);
-    status_bar.set_size(WIN_W, STATUS_H);
-    status_bar.set_color(tc.toolbar_bg);
-    status_bar.set_padding(10, 6, 10, 6);
-    win.add(&status_bar);
-
-    let status = ui::Label::new(anyos_std::i18n::t("Waiting for confd..."));
-    status.set_position(10, 6);
-    status.set_size(WIN_W - 20, 16);
-    status.set_text_color(tc.text_secondary);
-    status.set_font_size(12);
-    status_bar.add(&status);
+    let status_bar = ui::bars::status_bar(&win);
+    let status = ui::bars::status_text(&status_bar, ui::DOCK_FILL, 600, ui::TEXT_ALIGN_LEFT);
+    status.set_text(anyos_std::i18n::t("Waiting for confd..."));
 
     let detail_view = ui::View::new();
     detail_view.set_dock(ui::DOCK_BOTTOM);
@@ -518,10 +501,7 @@ fn populate_grid(a: &App) {
         a.grid
             .set_cell(row as u32, 4, &format!("{} ms", item.updated_at));
 
-        text_colors[row * 5 + 1] = match item.kind {
-            NodeKind::Directory => tc.accent,
-            NodeKind::Value => tc.text_secondary,
-        };
+        text_colors[row * 5 + 1] = tc.text_secondary;
     }
 
     a.grid.set_cell_colors(&text_colors);

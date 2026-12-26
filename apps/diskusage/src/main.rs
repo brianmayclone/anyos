@@ -636,10 +636,10 @@ fn apply_theme() {
     a.toolbar.set_color(tc.toolbar_bg);
     a.path_panel.set_color(tc.window_bg);
     a.lbl_path.set_text_color(tc.text);
-    a.info_panel.set_color(tc.card_bg);
+    a.info_panel.set_color(tc.window_bg);
     a.lbl_info.set_text_color(tc.text_secondary);
-    a.status_bar.set_color(tc.toolbar_bg);
-    a.status_label.set_text_color(tc.text);
+    a.status_bar.set_color(tc.card_bg);
+    a.status_label.set_text_color(tc.text_secondary);
     a.progress.set_color(tc.accent);
     if a.mode == Mode::Browsing {
         let cw = a.chart.get_stride().max(450);
@@ -911,24 +911,14 @@ fn main() {
     let tc = anyui::theme::colors();
 
     // Toolbar
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(WIN_W, 36);
-    toolbar.set_color(tc.toolbar_bg);
-    toolbar.set_padding(4, 4, 4, 4);
-
-    let btn_back = toolbar.add_icon_button(anyos_std::i18n::t("Back"));
-    btn_back.set_size(66, 28);
+    let toolbar = anyui::bars::toolbar(&win);
+    let btn_back = toolbar.add_tool("chevron-left", anyos_std::i18n::t("Back"));
     btn_back.set_enabled(false);
-    let btn_up = toolbar.add_icon_button(anyos_std::i18n::t("Up"));
-    btn_up.set_size(54, 28);
+    let btn_up = toolbar.add_tool("arrow-up", anyos_std::i18n::t("Up"));
     btn_up.set_enabled(false);
-    let btn_refresh = toolbar.add_icon_button(anyos_std::i18n::t("Refresh"));
-    btn_refresh.set_size(100, 28);
-    let btn_home = toolbar.add_icon_button(anyos_std::i18n::t("Volumes"));
-    btn_home.set_size(86, 28);
-
-    win.add(&toolbar);
+    let btn_refresh = toolbar.add_tool("refresh", anyos_std::i18n::t("Refresh"));
+    toolbar.add_separator();
+    let btn_home = toolbar.add_tool("database", anyos_std::i18n::t("Volumes"));
 
     // Path label
     let path_panel = anyui::View::new();
@@ -957,17 +947,9 @@ fn main() {
     win.add(&info_panel);
 
     // Status bar
-    let status_bar = anyui::View::new();
-    status_bar.set_dock(anyui::DOCK_BOTTOM);
-    status_bar.set_size(WIN_W, 24);
-    status_bar.set_color(tc.toolbar_bg);
-    status_bar.set_padding(12, 5, 12, 0);
-    let status_label = anyui::Label::new(anyos_std::i18n::t("Ready"));
-    status_label.set_dock(anyui::DOCK_FILL);
-    status_label.set_text_color(tc.text);
-    status_label.set_font_size(11);
-    status_bar.add(&status_label);
-    win.add(&status_bar);
+    let status_bar = anyui::bars::status_bar(&win);
+    let status_label = anyui::bars::status_text(&status_bar, anyui::DOCK_FILL, 600, anyui::TEXT_ALIGN_LEFT);
+    status_label.set_text(anyos_std::i18n::t("Ready"));
 
     // Progress bar
     let progress = anyui::ProgressBar::new(0);

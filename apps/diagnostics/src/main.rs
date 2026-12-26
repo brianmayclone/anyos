@@ -677,23 +677,16 @@ fn main() {
     let win = anyui::Window::new(i18n::t("Diagnostics"), -1, -1, WIN_W, WIN_H);
 
     // Toolbar (DOCK_TOP)
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(WIN_W, 44);
-    toolbar.set_color(colors().toolbar_bg);
-    toolbar.set_padding(12, 8, 12, 8);
-
+    let toolbar = anyui::bars::toolbar(&win);
     let btn_start = toolbar.add_icon_button(i18n::t("Start"));
     btn_start.set_centered(true);
     symbol(&btn_start, "player-play");
-    btn_start.set_size(120, 28);
+    btn_start.set_size(120, 30);
 
     let btn_stress = toolbar.add_icon_button(i18n::t("Stress Test"));
     btn_stress.set_centered(true);
     symbol(&btn_stress, "activity");
-    btn_stress.set_size(150, 28);
-
-    win.add(&toolbar);
+    btn_stress.set_size(150, 30);
 
     // ── Menu bar ──
     let mut mb = anyui::MenuBarBuilder::new()

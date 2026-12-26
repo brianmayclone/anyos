@@ -33,6 +33,11 @@ const TOOLBAR_H: i32 = 66;
 const STATUS_H: i32 = 24;
 /// Below this width the date gets a row of its own above the buttons.
 const NARROW: i32 = 780;
+
+/// The names of the four views.
+fn views() -> &'static str {
+    either("Day|Week|Month|Agenda", "Tag|Woche|Monat|Agenda")
+}
 /// Below this height the list of calendars takes the place of the month.
 const MONTH_MIN_H: i32 = 372;
 /// Fits a screen of 1024x768 at 150 %.
@@ -98,7 +103,10 @@ impl App {
         self.top.set_size((w - SIDE) as u32, top_h as u32);
         let right = w - 16;
         let today_w = (ui::measure_text(either("Today", "Heute"), 0, 14).0 as i32 + 20).max(72);
-        let seg_w = if narrow { (w - SIDE - 112 - today_w).clamp(218, 246) as u32 } else if w < 960 { 218 } else { 246 };
+        // All segments are as wide as the longest name needs, "Settimana" for example.
+        let longest = views().split('|').map(|name| ui::measure_text(name, 0, 14).0 as i32).max().unwrap_or(0);
+        let needed = (longest + 18) * 4;
+        let seg_w = if narrow { needed.clamp(218, (w - SIDE - 112 - today_w).max(218)) } else { needed.max(if w < 960 { 218 } else { 246 }) } as u32;
         self.seg.set_size(seg_w, 30);
         self.seg.set_position(right - seg_w as i32, row);
         let x = if narrow { SIDE + 20 } else { right - seg_w as i32 - 84 - today_w };
@@ -581,7 +589,7 @@ fn main() {
     let search = ui::SearchField::new();
     search.set_placeholder(either("Search", "Suchen"));
     win.add(&search);
-    let seg = ui::SegmentedControl::new(either("Day|Week|Month|Agenda", "Tag|Woche|Monat|Agenda"));
+    let seg = ui::SegmentedControl::new(views());
     seg.set_state(2);
     win.add(&seg);
 

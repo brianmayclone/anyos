@@ -1285,7 +1285,24 @@ fn add_separator(&self) -> Divider              // 1x16 vertical divider
 fn add_icon_button(&self, icon_text: &str) -> IconButton
 ```
 
-**Important:** Toolbar defaults to size (0,0). Always call `set_size()`, `set_padding()`, and `set_color()` explicitly:
+**Use `bars` for the bars of a window.** They have the measures of the Finder,
+so all programs look alike:
+
+```rust
+use anyui::bars;
+let toolbar = bars::toolbar(&win);                    // docked at the top, 46 high
+let refresh = toolbar.add_tool("refresh", t("Refresh")); // symbol with a tip
+toolbar.add_separator();
+
+let status = bars::status_bar(&win);                  // docked at the bottom, 28 high
+let count = bars::status_text(&status, DOCK_RIGHT, 160, TEXT_ALIGN_RIGHT);
+let text = bars::status_text(&status, DOCK_FILL, 600, TEXT_ALIGN_LEFT); // DOCK_FILL last
+```
+
+Both add themselves to the window. Search fields and segments inside the
+toolbar are `bars::FIELD_H` (30) high.
+
+**Only for bars built by hand:** Toolbar defaults to size (0,0). Always call `set_size()`, `set_padding()`, and `set_color()` explicitly:
 
 ```rust
 toolbar.set_dock(DOCK_TOP);

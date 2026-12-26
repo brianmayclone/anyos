@@ -1575,19 +1575,8 @@ fn main() {
     let win = anyui::Window::new(i18n::t("Markdown Viewer"), -1, -1, 900, 600);
 
     // ── Toolbar ──
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(900, 42);
-    toolbar.set_color(colors().toolbar_bg);
-    toolbar.set_padding(4, 4, 4, 4);
-
-    let command = |icon: &str, title: &str| {
-        let button = toolbar.add_icon_button("");
-        button.set_size(34, 34);
-        button.set_system_icon(icon, anyui::IconType::Outline, colors().text, 24);
-        button.set_tooltip(i18n::t(title));
-        button
-    };
+    let toolbar = anyui::bars::toolbar(&win);
+    let command = |icon: &str, title: &str| toolbar.add_tool(icon, i18n::t(title));
     let btn_open = command("folder-open", "Open");
     let btn_source = command("code", "Source");
     let btn_save = command("device-floppy", "Save");
@@ -1598,8 +1587,6 @@ fn main() {
     let path_label = toolbar.add_label(i18n::t("No file open"));
     path_label.set_text_color(colors().text_secondary);
 
-    win.add(&toolbar);
-
     // ── TabBar ──
     let tab_bar = anyui::TabBar::new("");
     tab_bar.set_dock(anyui::DOCK_TOP);
@@ -1609,18 +1596,9 @@ fn main() {
     win.add(&tab_bar);
 
     // ── Status bar ──
-    let status_bar = anyui::View::new();
-    status_bar.set_dock(anyui::DOCK_BOTTOM);
-    status_bar.set_size(900, 24);
-    status_bar.set_color(colors().toolbar_bg);
-
-    let status_label = anyui::Label::new(i18n::t("Ready"));
-    status_label.set_position(8, 4);
-    status_label.set_text_color(colors().text_secondary);
-    status_label.set_font_size(12);
-    status_bar.add(&status_label);
-
-    win.add(&status_bar);
+    let status_bar = anyui::bars::status_bar(&win);
+    let status_label = anyui::bars::status_text(&status_bar, anyui::DOCK_FILL, 600, anyui::TEXT_ALIGN_LEFT);
+    status_label.set_text(i18n::t("Ready"));
 
     // ── Scroll view (DOCK_FILL) ──
     let scroll = anyui::ScrollView::new();

@@ -71,7 +71,8 @@ const CANVAS_W: u32 = 640;
 const CANVAS_H: u32 = 480;
 const SIDEBAR_W: u32 = 104;
 const WIN_W: u32 = SIDEBAR_W + CANVAS_W + 40;
-const WIN_H: u32 = CANVAS_H + 40 + 42 + 28;
+const BARS_H: u32 = ui::bars::TOOLBAR_H + ui::bars::STATUS_H;
+const WIN_H: u32 = CANVAS_H + 40 + BARS_H;
 
 // ── Application state (global, accessed from callbacks) ──────────────
 
@@ -119,37 +120,22 @@ fn main() {
     let tc = ui::theme::colors();
 
     // ── Toolbar (top) ────────────────────────────────────────────────
-    let toolbar = ui::Toolbar::new();
-    toolbar.set_dock(ui::DOCK_TOP);
-    toolbar.set_size(WIN_W, 42);
-    toolbar.set_padding(8, 4, 8, 4);
-    win.add(&toolbar);
-
-    let command = |icon: &str, title: &str| {
-        let button = toolbar.add_icon_button("");
-        button.set_size(34, 34);
-        button.set_system_icon(icon, ui::IconType::Outline, tc.text, 24);
-        button.set_tooltip(i18n::t(title));
-        button
-    };
+    let toolbar = ui::bars::toolbar(&win);
+    let command = |icon: &str, title: &str| toolbar.add_tool(icon, i18n::t(title));
     let btn_new = command("file-plus", "New");
     let btn_open = command("folder-open", "Open");
     let btn_save = command("device-floppy", "Save");
     toolbar.add_separator();
     let btn_size_down = command("minus", "Thinner");
     let size_label = ui::Label::new("3 px");
-    size_label.set_size(48, 34);
+    size_label.set_size(48, 30);
     size_label.set_text_align(ui::TEXT_ALIGN_CENTER);
     size_label.set_text_color(tc.text);
     toolbar.add(&size_label);
     let btn_size_up = command("plus", "Thicker");
 
     // ── Status bar (bottom) ──────────────────────────────────────────
-    let status = ui::View::new();
-    status.set_dock(ui::DOCK_BOTTOM);
-    status.set_size(WIN_W, 28);
-    status.set_color(tc.toolbar_bg);
-    win.add(&status);
+    let status = ui::bars::status_bar(&win);
     let note = |x: i32, width: u32, text: &str| {
         let label = ui::Label::new(text);
         label.set_position(x, 7);
@@ -233,7 +219,7 @@ fn main() {
         bg_ring.set_position(42, current_y + if low { 14 } else { 18 });
         fg_ring.set_position(22, current_y);
     };
-    arrange(win.get_size().1.saturating_sub(42 + 28));
+    arrange(win.get_size().1.saturating_sub(BARS_H));
 
     // ── Sheet (centre) ───────────────────────────────────────────────
     let desk = ui::ScrollView::new();
@@ -251,11 +237,11 @@ fn main() {
     let win_id = win.id();
     win.on_resize(move |_| {
         let (w, h) = ui::Control::from_id(win_id).get_size();
-        arrange(h.saturating_sub(42 + 28));
+        arrange(h.saturating_sub(BARS_H));
         let middle = |room: u32, sheet: u32| (room.saturating_sub(sheet) / 2).max(20) as i32;
         app().canvas.set_position(
             middle(w.saturating_sub(SIDEBAR_W), CANVAS_W),
-            middle(h.saturating_sub(42 + 28), CANVAS_H),
+            middle(h.saturating_sub(BARS_H), CANVAS_H),
         );
     });
 
