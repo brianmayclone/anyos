@@ -97,7 +97,7 @@ pub fn run_cli(raw: &str) {
             }
             log_ok!("wxe: ready at {}", config.drive_c);
         }
-        Some("repair") => repair(&config),
+        Some("repair") => repair(&config, has_arg(&argv[1..], "--registry")),
         Some("install-powershell") => {
             if !ensure_runtime(&config) {
                 process::exit(1);
@@ -255,7 +255,7 @@ fn usage() {
     println!("  wxe setup    (offline, also automatic on first launch)");
     println!("  wxe libreoffice [--version | --writer | --calc | --impress | --draw]    (experimental x64)");
     println!("  wxe init [--bootstrap-ms --accept-microsoft-licenses]");
-    println!("  wxe repair");
+    println!("  wxe repair [--registry]");
     println!("  wxe bootstrap-ms --accept-microsoft-licenses");
     println!("  wxe install-powershell    (PowerShell 7 from its project, for scripts of setup programs)");
     println!("  wxe apps     (show start menu programs in Applications again)");
@@ -351,8 +351,12 @@ fn init(config: &WxeConfig, args: &[&str]) {
     }
 }
 
-fn repair(config: &WxeConfig) {
+fn repair(config: &WxeConfig, registry: bool) {
     let _approval = maintenance(config, true);
+    if registry && !crate::registry_store::renew() {
+        log_error!("wxe repair: the registry cannot be renewed");
+        anyos_std::process::exit(1);
+    }
     if !crate::rootfs::ensure_rootfs_layout(config) {
         log_error!("wxe repair: root layout incomplete");
         anyos_std::process::exit(1);
@@ -726,6 +730,9 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     if !msi && !link && !ext.eq_ignore_ascii_case("exe") {
         return Err("WXE opens Windows programs and Windows Installer packages.");
     }
+    if let Some(message) = crate::registry_store::trouble() {
+        return Err(message);
+    }
     let config = WxeConfig::load();
     if !ensure_runtime(&config) {
         return Err("WXE setup failed. Check free space and run wxe repair.");
@@ -784,6 +791,10 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> bool {
         log_error!("wxe run: missing PE path");
         return false;
     };
+    if let Some(message) = crate::registry_store::trouble() {
+        log_error!("wxe run: {}", message);
+        return false;
+    }
     let native_path = program_path(config, path);
     // Report launcher failures to the shell. A started PE reports its own
     // exit code separately, including for nonzero application-specific results.

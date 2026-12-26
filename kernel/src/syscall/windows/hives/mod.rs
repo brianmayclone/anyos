@@ -17,7 +17,7 @@ use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
 use crate::task::{scheduler, users::windows_setup};
 use alloc::{string::String, vec::Vec};
 use libregstore::{Entry, Found, PART};
-pub(crate) use writer::{renew, settle, thread};
+pub(crate) use writer::{renew, settle, still, thread, Still};
 
 pub(super) const SERVICE: u32 = 0x0336;
 const FIND: u32 = 1;
@@ -34,6 +34,9 @@ const VOLATILE: u32 = 10;
 /// After an update: how many keys and values an older version of the system
 /// changed after they were taken over. Only for those who manage the machine.
 const LATER: u32 = 11;
+/// Puts a damaged file aside and begins an empty one. Only on request of
+/// somebody who may change its keys: nothing of that happens by itself.
+const RENEW: u32 = 12;
 /// Flag of `PUT`: only if there is none
 const FRESH: u32 = 1;
 
@@ -76,13 +79,18 @@ impl Owner {
     }
 }
 
-/// Programs find nothing at a path in the folder of these files, whoever asks
-/// and by whatever way.
+/// Programs find nothing at this folder and in it, whoever asks.
 pub(crate) fn hidden(path: &str) -> bool {
-    let Some(rest) = path.get(..writer::FOLDER.len()).filter(|p| p.eq_ignore_ascii_case(writer::FOLDER)) else { return false };
-    path[rest.len()..].starts_with('/') && !writer::is_writer(scheduler::current_tid())
+    let mut parts = path.split('/').filter(|part| !part.is_empty());
+    let mut folder = writer::FOLDER.split('/').skip(1);
+    folder.all(|name| parts.next().is_some_and(|part| part.eq_ignore_ascii_case(name)))
+        && !writer::may_enter(scheduler::current_tid())
 }
-/// Neither the folder nor one around it gets another name, or goes.
+/// The same for a path on this volume, however somebody got there
+pub(crate) fn hidden_on(fs: &crate::fs::exfat::ExFatFs, path: &str) -> bool {
+    hidden(path) && crate::fs::vfs::system_volume(fs)
+}
+/// None of the folders around it gets another name, or goes.
 pub(crate) fn fixed(path: &str) -> bool {
     let path = path.trim_end_matches('/');
     let around = writer::FOLDER.get(..path.len()).is_some_and(|p| p.eq_ignore_ascii_case(path))
@@ -187,14 +195,8 @@ fn later() -> Result<u64, u32> {
 /// Returns what the call tells, or an error of Windows.
 fn serve(at: u64) -> Result<u64, u32> {
     let call = Call::read(at).ok_or(87u32)?;
-    if call.op == FLUSH {
-        return writer::flush().map(|_| 0);
-    }
     if call.op == LATER {
         return if windows_setup::manages() { later() } else { Err(5) };
-    }
-    if call.op == VOLATILE {
-        return if super::registry::present(&call.path) { Ok(0) } else { Err(2) };
     }
     // The folder of all hives is always there.
     if call.path.is_empty() {
@@ -205,19 +207,37 @@ fn serve(at: u64) -> Result<u64, u32> {
                 call.answer(&out[..16]).map(|_| 0)
             }
             MAKE => Err(183),
+            VOLATILE => Err(2),
             _ => Err(5),
         };
     }
     let (owner, path) = place(&call.path)?;
     let path = path.as_bytes();
-    let writes = matches!(call.op, PUT | MAKE | REMOVE | MOVE);
+    let writes = matches!(call.op, PUT | MAKE | REMOVE | MOVE | RENEW);
     if !owner.permits(writes) {
         return Err(5);
     }
-    let disk = writer::disk(owner)?;
+    if call.op == VOLATILE {
+        return if super::registry::present(&call.path) { Ok(0) } else { Err(2) };
+    }
+    if call.op == RENEW {
+        let damaged = match writer::disk(owner) {
+            Ok(disk) => disk.damaged(),
+            Err(e) => e == disk::DAMAGED,
+        };
+        return if !damaged { Err(183) } else if writer::renew_owner(owner) { Ok(0) } else { Err(1016) };
+    }
+    let disk = match writer::disk(owner) {
+        // There is no room for the first file of this user. Nothing is in it.
+        Err(112) if !writes && writer::nothing_yet(owner) => return Err(2),
+        disk => disk?,
+    };
+    if call.op == FLUSH {
+        return writer::flush(&disk).map(|_| 0);
+    }
     let now = super::filetime_now();
     let change = |bytes: usize, f: &mut dyn FnMut(&mut libregstore::Hive<frames::Frames>) -> libregstore::Answer<()>| {
-        disk.change(bytes, writer::flush, f).map(|_| 0)
+        disk.change(bytes, || writer::flush(&disk), f).map(|_| 0)
     };
     match call.op {
         FIND => {

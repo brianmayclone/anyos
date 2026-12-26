@@ -1255,7 +1255,10 @@ pub(super) fn route(path: &str) -> Route {
     }
     if crate::task::linux_identity::MountNamespace::active() || path.contains("/dev/shm") || path.contains("/sys/") || path.ends_with("/sys") {
         if let Some(route) = crate::syscall::linux::private_mount(path) {
-            return route;
+            return match &route {
+                Route::Disk { backing, .. } if crate::syscall::windows::hives::hidden(backing) => Route::Hidden,
+                _ => route,
+            };
         }
     }
     if path.contains('\0') {

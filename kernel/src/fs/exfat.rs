@@ -2424,6 +2424,10 @@ impl ExFatFs {
     }
 
     pub(crate) fn lookup_with_metadata(&self, path: &str) -> Result<ResolvedEntry, FsError> {
+        #[cfg(target_arch = "x86_64")]
+        if crate::syscall::windows::hives::hidden_on(self, path) {
+            return Err(FsError::NotFound);
+        }
         let path = path.trim_start_matches('/');
         if path.is_empty() {
             return Ok(ResolvedEntry {

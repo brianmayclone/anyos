@@ -98,6 +98,7 @@ creates a missing user registry in the WXE Default profile on first use.
 | `wxe init` | Create root layout, install WXE DLLs and seed default files |
 | `wxe init --bootstrap-ms --accept-microsoft-licenses` | Download, unpack and install Microsoft-provided bootstrap payloads from official sources |
 | `wxe repair` | Reinstall missing WXE DLLs and repair default drive directories |
+| `wxe repair --registry` | The same, and begin an empty registry if the file is damaged. The damaged file is kept |
 | `wxe bootstrap-ms` | Download, unpack and install Microsoft-provided bootstrap payloads after explicit license acceptance |
 | `wxe install-powershell` | Download PowerShell 7 (MIT licence) from its project page, compare it with the known hash and unpack it to `C:\Program Files\PowerShell\7`. Asks for an administrator |
 | `wxe run` | Start an x64 Windows console or GUI executable through `SYS_WXE_SPAWN` |

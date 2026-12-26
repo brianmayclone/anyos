@@ -431,6 +431,10 @@ pub(super) fn alias(source: &str, target: &str, leaf: &str) -> Result<(), FsErro
     };
     let src = join(source);
     let dst = join(target);
+    #[cfg(target_arch = "x86_64")]
+    if crate::syscall::windows::hives::fixed(&dst) {
+        return Err(FsError::PermissionDenied);
+    }
     if !same_scope(&src, &dst) {
         return Err(FsError::PermissionDenied);
     }

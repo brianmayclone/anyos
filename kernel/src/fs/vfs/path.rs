@@ -162,6 +162,11 @@ fn resolve_exfat_inner(
         return Err(FsError::IoError);
     }
 
+    // Also by a link or a mount of a Linux program, which `route` cannot know.
+    #[cfg(target_arch = "x86_64")]
+    if crate::syscall::windows::hives::hidden_on(exfat, path) {
+        return Err(FsError::NotFound);
+    }
     let path = path.trim_start_matches('/');
     if path.is_empty() {
         return Ok(ResolvedEntry {

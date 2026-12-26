@@ -31,11 +31,20 @@ the next one waits until they are written.
   counts. Up to about a second of changes can be missing.
 - `RegFlushKey`, `sync`, shutdown and restart write everything at once.
 - Every page has a checksum. A damaged one leads to
-  `ERROR_REGISTRY_CORRUPT` (1015), never to wrong data.
+  `ERROR_REGISTRY_CORRUPT` (1015), never to wrong data. If one head is damaged,
+  the state of the other one counts, which is one commit older.
+- The kernel never replaces a damaged file by itself. WXE tells about it when a
+  program starts. `wxe repair --registry` renames damaged files to `former-…`
+  and begins empty ones. Those who may not change the keys of the machine can
+  only do this with their own.
+- Trouble with the file of one user does not affect the others.
+- A program can be ended while it waits for the disk. Whoever ends a program
+  first lets a change that is under way finish.
 - The file grows before a change is accepted that could need it. With a full
   disk, changes fail with `ERROR_DISK_FULL` (112), what was accepted is still
   written, and reading and removing go on.
-- Programs cannot open, list, move or delete the files, not even as root.
+- Programs cannot open, list, move or delete the files, not even as root, and
+  neither through links nor mounts. The files also belong to root alone (0600).
 - The kernel checks each access: only root and approved installations change
   the keys of the machine, and users get only their own keys.
 

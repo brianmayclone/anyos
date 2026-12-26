@@ -2378,7 +2378,20 @@ pub(crate) fn open_registry(path: &str, flags: FileFlags) -> Result<FileDescript
     open_backing(path, flags, None, 0)
 }
 /// Changes its size, on behalf of any program that changes a key.
-pub(crate) fn resize_registry(path: &str, size: u64) -> Result<(), FsError> { truncate_backing(path, size) }
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn resize_registry(path: &str, size: u64) -> Result<(), FsError> {
+    let _internal = enter::Internal::begin();
+    truncate_backing(path, size)
+}
+/// Whether this is the volume that the system runs from
+pub(crate) fn system_volume(fs: &ExFatFs) -> bool {
+    #[cfg(feature = "kunit")]
+    if fs.device_id == u32::from(crate::fs::exfat::links_test::DISK) {
+        return true;
+    }
+    fs.partition_start_lba == root_partition_lba()
+        && root_blockdev_id().and_then(crate::drivers::storage::blockdev::get_device).is_none_or(|d| u32::from(d.disk_id) == fs.device_id)
+}
 
 /// Open the file behind a shared mapping to write its pages back. The path
 /// comes from an open file, which has passed all checks. `on_disk` tells that

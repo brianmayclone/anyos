@@ -42,4 +42,9 @@ pub enum Error {
     /// A name or value is too long.
     TooLong,
 }
+/// The commit that wrote this page, 0 if it is empty or damaged. Tells a file
+/// whose first commit did not end from one that has lost its heads.
+pub fn commit_of(bytes: &Bytes, number: u32) -> u64 {
+    if page::check(bytes, number).is_ok() { page::generation(bytes) } else { 0 }
+}
 pub type Result<T> = core::result::Result<T, Error>;

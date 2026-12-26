@@ -3,13 +3,13 @@
 //!
 //! No file is read or written under `state`, which every reader needs. `gate`
 //! belongs to one change at a time, `writing` to one commit.
-use super::frames::Frames;
+use super::{frames::Frames, writer::resize};
 use crate::fs::file::{FileDescriptor, FileFlags};
 use crate::fs::vfs;
-use crate::sync::mutex::Mutex;
+use crate::sync::mutex::{Mutex, MutexGuard};
 use alloc::{boxed::Box, string::String, vec};
-use core::sync::atomic::{AtomicBool, Ordering};
-use libregstore::{Answer, Batch, Bytes, Error, Hive, No, Store, PAGE};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use libregstore::{commit_of, Answer, Batch, Bytes, Error, Hive, No, Store, PAGE};
 
 /// Errors of Windows
 pub(super) const DAMAGED: u32 = 1015;
@@ -23,6 +23,11 @@ const STEP: u32 = 256;
 const RUN: usize = 16;
 /// `Store::number`: when all old files were taken over, 0 before that
 const COMPLETE: usize = 2;
+/// `Store::number`: which table of capital letters the names were made with,
+/// `wxe_uppercase` in libwxecore. A table with other letters gets another
+/// number and has to rename the keys first.
+const LETTERS: usize = 3;
+const LETTERS_NOW: u64 = 1;
 
 pub(super) struct State {
     hive: Hive<Frames>,
@@ -37,6 +42,15 @@ pub(super) struct Disk {
     writing: Mutex<()>,
     /// There are changes that no commit has begun with.
     waiting: AtomicBool,
+    /// Error of the last commit, 0 if there was none
+    result: AtomicU32,
+    /// A page was damaged.
+    damaged: AtomicBool,
+}
+/// While it exists, no change is under way and nobody holds a lock of it.
+pub(super) struct Quiet<'a> {
+    _state: MutexGuard<'a, State>,
+    _gate: MutexGuard<'a, ()>,
 }
 
 pub(super) fn code(no: No) -> u32 {
@@ -89,12 +103,17 @@ impl Disk {
                 }
             },
             Err(vfs::FsError::NotFound) => {
-                vfs::open_registry(path, FileFlags { create: true, ..flags }).map_err(|_| IO)?
+                let file = vfs::open_registry(path, FileFlags { create: true, ..flags }).map_err(failure)?;
+                if let Err(e) = super::writer::private(path, false) {
+                    let _ = vfs::close(file);
+                    return Err(e);
+                }
+                file
             }
             Err(_) => return Err(IO),
         };
-        let fresh = vfs::resize_registry(path, 0)
-            .and_then(|_| vfs::resize_registry(path, u64::from(STEP) * PAGE64))
+        let fresh = resize(path, 0)
+            .and_then(|_| resize(path, u64::from(STEP) * PAGE64))
             .map_err(failure)
             .and_then(|_| Store::create(Frames, limit, STEP).map_err(error));
         match fresh {
@@ -113,6 +132,8 @@ impl Disk {
             gate: Mutex::new(()),
             writing: Mutex::new(()),
             waiting: AtomicBool::new(false),
+            result: AtomicU32::new(0),
+            damaged: AtomicBool::new(false),
         }
     }
     /// `None` if the file never became complete
@@ -121,19 +142,39 @@ impl Disk {
         if size < 2 * PAGE64 {
             return Ok(None);
         }
-        let heads = [read_page(file, 0)?, read_page(file, 1)?];
-        // Two empty heads: the first commit did not end.
-        if heads.iter().all(|h| h.iter().all(|b| *b == 0)) {
+        // One head that can be read is enough.
+        let (heads, unread) = match (read_page(file, 0), read_page(file, 1)) {
+            (Ok(a), Ok(b)) => ([a, b], false),
+            (Ok(a), Err(_)) => ([a, Box::new([0; PAGE])], true),
+            (Err(_), Ok(b)) => ([Box::new([0; PAGE]), b], true),
+            (Err(e), Err(_)) => return Err(e),
+        };
+        if commit_of(&heads[0], 0) == 0 && commit_of(&heads[1], 1) == 0 {
+            // Either the first commit did not end, then nothing is lost, or
+            // both heads are damaged. Such a file is not written over.
+            for number in libregstore::HEADS..(size / PAGE64).min(MOST.into()) as u32 {
+                if unread || commit_of(&*read_page(file, number)?, number) > 1 {
+                    return Err(DAMAGED);
+                }
+            }
             return Ok(None);
         }
         let store = Store::open(Frames, limit, (size / PAGE64).min(MOST.into()) as u32, [&heads[0], &heads[1]]).map_err(error)?;
         if store.number(COMPLETE) == 0 {
             return Ok(None);
         }
+        if store.number(LETTERS) != LETTERS_NOW {
+            crate::serial_println!("wxe registry: the names are those of another version");
+            return Err(DAMAGED);
+        }
         Hive::open(store).map(Some).map_err(error)
     }
     pub(super) fn complete(&self) -> Result<(), u32> {
-        self.state.lock().hive.store.set_number(COMPLETE, crate::syscall::windows::filetime_now().max(1));
+        {
+            let store = &mut self.state.lock().hive.store;
+            store.set_number(LETTERS, LETTERS_NOW);
+            store.set_number(COMPLETE, crate::syscall::windows::filetime_now().max(1));
+        }
         self.commit()
     }
     pub(super) fn completed(&self) -> u64 { self.state.lock().hive.store.number(COMPLETE) }
@@ -143,6 +184,17 @@ impl Disk {
         self.waiting.store(true, Ordering::Release);
     }
     pub(super) fn waits(&self) -> bool { self.waiting.load(Ordering::Acquire) }
+    /// What the last commit gave
+    pub(super) fn result(&self) -> Result<(), u32> {
+        match self.result.load(Ordering::Acquire) {
+            0 => Ok(()),
+            e => Err(e),
+        }
+    }
+    pub(super) fn quiet(&self) -> Option<Quiet<'_>> {
+        let gate = self.gate.try_lock()?;
+        Some(Quiet { _state: self.state.try_lock()?, _gate: gate })
+    }
     /// Pages in memory
     pub(super) fn pages(&self) -> usize { self.state.lock().hive.store.pages() }
     pub(super) fn shrink(&self) { self.state.lock().hive.store.shrink() }
@@ -156,8 +208,16 @@ impl Disk {
         }
         state.hive.store.supply(number, &page).map_err(error)
     }
+    fn run<T>(&self, f: impl FnMut(&mut Hive<Frames>) -> Answer<T>) -> Result<T, u32> {
+        let result = self.run_all(f);
+        if matches!(result, Err(DAMAGED)) && !self.damaged.swap(true, Ordering::Relaxed) {
+            crate::serial_println!("wxe registry: {} is damaged", self.path);
+        }
+        result
+    }
+    pub(super) fn damaged(&self) -> bool { self.damaged.load(Ordering::Relaxed) }
     /// `f` runs again after each page that it needed from the disk.
-    fn run<T>(&self, mut f: impl FnMut(&mut Hive<Frames>) -> Answer<T>) -> Result<T, u32> {
+    fn run_all<T>(&self, mut f: impl FnMut(&mut Hive<Frames>) -> Answer<T>) -> Result<T, u32> {
         loop {
             let (number, seen) = {
                 let mut state = self.state.lock();
@@ -189,7 +249,7 @@ impl Disk {
         let data = (bytes / PAGE) as u32;
         for step in [STEP, STEP / 4, STEP / 16] {
             let more = (most + step + data).min(MOST);
-            if more > most && vfs::resize_registry(&self.path, u64::from(more) * PAGE64).is_ok() {
+            if more > most && resize(&self.path, u64::from(more) * PAGE64).is_ok() {
                 self.state.lock().hive.store.set_most(more);
                 break;
             }
@@ -224,6 +284,11 @@ impl Disk {
 
     /// Writes everything that was changed before this call.
     pub(super) fn commit(&self) -> Result<(), u32> {
+        let result = self.commit_all();
+        self.result.store(result.err().unwrap_or(0), Ordering::Release);
+        result
+    }
+    fn commit_all(&self) -> Result<(), u32> {
         let _one = self.writing.lock();
         let batch = {
             let _change = self.gate.lock();

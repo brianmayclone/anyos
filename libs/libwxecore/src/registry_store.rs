@@ -43,6 +43,17 @@ mod running {
             }
         }
     }
+    /// Why the registry cannot be used, as an error of Windows. This is asked
+    /// before each start, and `anyos_std` has no name for the own keys.
+    pub fn trouble() -> Option<u32> {
+        let own = format!("80000001-{:08x}", anyos_std::process::getuid());
+        ["800000026", &own].iter().find_map(|hive| call(FIND, hive, &[], 0, &mut [0; 16]).err().filter(|e| !matches!(e, 2 | 3)))
+    }
+    /// See `RENEW` in the kernel
+    pub fn renew(own: bool) -> Result<u32, u32> {
+        let hive = if own { format!("80000001-{:08x}", anyos_std::process::getuid()) } else { String::from("800000026") };
+        call(12, &hive, &[], 0, &mut [])
+    }
     /// See `LATER` in the kernel
     pub fn later() -> u32 { call(11, "", &[], 0, &mut []).unwrap_or(0) }
     /// Names of the keys, or of the values
@@ -66,6 +77,22 @@ mod running {
             }
         }
     }
+}
+
+/// What to tell somebody whose registry cannot be used
+pub(crate) fn trouble() -> Option<&'static str> {
+    Some(match running::trouble()? {
+        1015 => "The registry of Windows programs is damaged. WXE has left it as it is. \
+                 The command \"wxe repair --registry\" keeps the damaged file and begins an empty registry. \
+                 Windows programs then have to be installed again.",
+        112 => "The disk is full. Windows programs need room for the registry.",
+        _ => "The registry of Windows programs cannot be read.",
+    })
+}
+/// Puts damaged files aside and begins empty ones. Returns whether both the
+/// own registry and that of the machine can be used now.
+pub(crate) fn renew() -> bool {
+    [false, true].iter().all(|own| matches!(running::renew(*own), Ok(_) | Err(running::EXISTS)))
 }
 
 /// How many entries an older version of the system changed after the kernel had

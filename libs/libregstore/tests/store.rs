@@ -122,6 +122,30 @@ fn write(s: &mut Store<Heap>, disk: &mut Disk) -> usize {
     batch.pages.len() + 1
 }
 
+/// The former state is there when the last head cannot be read, and an error
+/// when both cannot.
+#[test]
+fn the_other_head_counts_when_one_is_damaged() {
+    let mut r = Random(5);
+    let (mut disk, mut model) = (Disk::default(), Model::new());
+    let mut s = Store::create(Heap, 4000, 1 << 20).unwrap();
+    let mut former = Model::new();
+    for round in 1..=12u32 {
+        former = model.clone();
+        for _ in 0..80 { change(&mut s, &disk, &mut model, &mut r).unwrap() }
+        write(&mut s, &mut disk);
+        if round == 1 { continue }
+        let mut bad = disk.clone();
+        bad.safe.get_mut(&(round % 2)).unwrap()[200] ^= 1;
+        let mut old = bad.open(4000).expect("the other head");
+        assert!(all(&mut old, &bad).unwrap() == former, "round {round}");
+        bad.safe.get_mut(&(1 - round % 2)).unwrap().fill(0);
+        assert!(matches!(bad.open(4000), Err(Error::Damaged)));
+        assert!(bad.safe.iter().any(|(n, b)| libregstore::commit_of(b, *n) > 1));
+    }
+    assert!(former != model);
+}
+
 /// Damaged files give an error or data, never a panic or an endless search.
 #[test]
 fn damaged_files_are_refused() {

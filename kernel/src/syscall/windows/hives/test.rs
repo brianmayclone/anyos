@@ -1,7 +1,7 @@
 //! One file with keys on an exFAT volume in memory
 use super::disk::Disk;
 use super::import::import;
-use super::Owner;
+use super::{writer, Owner};
 use crate::fs::file::FileFlags;
 use crate::fs::exfat::links_test::{self, Random};
 use crate::fs::vfs::{self, extent_test::{on_test_disk, on_test_volume, remount, MOUNT}, FsError};
@@ -155,6 +155,126 @@ fn takes_over() -> Result<Vec<bool>, u32> {
     Ok(vec![begins, !empty && count == [2, 3, 1], found, other, stay])
 }
 
+/// No way leads to the files but that of the kernel. Their own rights are open
+/// here, so nothing else keeps anybody out.
+fn stays_closed() -> Result<Vec<bool>, u32> {
+    let e = |what: &'static str| move |e: FsError| {
+        crate::serial_println!("    {}: {:?}", what, e);
+        1u32
+    };
+    let wxe = format!("{MOUNT}/System/var/wxe");
+    let folder = format!("{wxe}/registry");
+    writer::as_writer(|| {
+        for path in [format!("{MOUNT}/System"), format!("{MOUNT}/System/var"), wxe.clone(), folder.clone()] {
+            vfs::mkdir(&path).map_err(e("folder"))?;
+            vfs::set_mode(&path, 0xFFF).map_err(e("mode"))?;
+        }
+        file(&format!("{folder}/machine"), b"secret")?;
+        vfs::set_mode(&format!("{folder}/machine"), 0xFFF).map_err(e("mode"))
+    })?;
+    vfs::mkdir(&format!("{MOUNT}/a")).map_err(e("folder"))?;
+    file(&format!("{MOUNT}/a/other"), b"x")?;
+    for (name, target) in [("file", "/System/var/wxe/registry/machine"), ("dir", "/System/var/wxe/registry"), ("above", "/System/var/wxe"),
+        ("var", "/System/var"), ("near", "../System/var/wxe/registry"), ("case", "/system/VAR//wxe/./REGISTRY"), ("twice", "above/registry")] {
+        vfs::create_symlink(&format!("{MOUNT}/a/{name}"), target).map_err(e("link"))?;
+    }
+    let mut results = vec![];
+    let refused = |what: &str, ok: bool| {
+        if !ok { crate::serial_println!("    possible: {}", what); }
+        ok
+    };
+    let (read, write) = (FileFlags::READ_ONLY, FileFlags { write: true, ..FileFlags::READ_ONLY });
+    let opens = |path: &str, flags: FileFlags| vfs::open_posix(path, flags, None).map(|fd| { let _ = vfs::close(fd); }).is_ok();
+    let (mut looks, mut changes) = (true, true);
+    let links = ["a/dir", "a/above/registry", "a/var/wxe/registry", "a/near", "a/case", "a/twice"];
+    for way in ["System/var/wxe/registry", "system/var/WXE/Registry"].iter().chain(&links) {
+        let (dir, path) = (format!("{MOUNT}/{way}"), format!("{MOUNT}/{way}/machine"));
+        for (what, ok) in [
+            ("open", !opens(&path, read)), ("stat", vfs::stat(&path).is_err()), ("list", vfs::read_dir(&dir).is_err()),
+            ("read", vfs::read_file_to_vec(&path).is_err()), ("rights", vfs::get_permissions(&path).is_err()),
+        ] {
+            looks &= refused(&format!("{what} {path}"), ok);
+        }
+        let (new, to) = (format!("{dir}/new"), format!("{MOUNT}/a/moved"));
+        for (what, ok) in [
+            ("open to write", !opens(&path, write)), ("new file", !opens(&new, FileFlags { create: true, ..write })),
+            ("new folder", vfs::mkdir(&new).is_err()), ("truncate", vfs::truncate(&path).is_err()),
+            ("rename", vfs::rename(&path, &to).is_err()), ("replace", vfs::rename(&format!("{MOUNT}/a/other"), &path).is_err()),
+            ("set rights of", vfs::set_mode(&path, 0xFFF).is_err()), ("link in", vfs::create_symlink(&new, "x").is_err()),
+            ("hard link to", vfs::links::create(&path, &to).is_err()), ("delete", vfs::delete(&path).is_err()),
+        ] {
+            changes &= refused(&format!("{what} {path}"), ok);
+        }
+    }
+    let link = format!("{MOUNT}/a/file");
+    looks &= refused("open the link", !opens(&link, read));
+    // Neither a second name nor a change of the link itself gets there.
+    let hard = format!("{MOUNT}/a/hard");
+    changes &= refused("use a second name", vfs::links::create(&link, &hard).is_err() || !opens(&hard, read));
+    let _ = opens(&link, write);
+    let _ = vfs::truncate(&link);
+    results.push(looks);
+    results.push(changes);
+    results.push(vfs::rename(&format!("{MOUNT}/a/var/wxe"), &format!("{MOUNT}/a/moved")).is_err());
+    let after = writer::as_writer(|| vfs::read_file_to_vec(&format!("{folder}/machine")).is_ok_and(|b| b == b"secret")
+        && vfs::read_dir(&folder).is_ok_and(|all| all.iter().filter(|x| x.name != "." && x.name != "..").count() == 1));
+    results.push(after);
+    // Files beside the folder stay in use.
+    results.push(vfs::read_dir(&wxe).is_ok_and(|all| all.iter().any(|x| x.name == "registry")));
+    Ok(results)
+}
+
+/// One damaged head does not matter. A file with two is left as it is.
+fn heads() -> Result<Vec<bool>, u32> {
+    let path = format!("{MOUNT}/heads");
+    let (disk, _) = Disk::open(&path, LIMIT)?;
+    disk.complete()?;
+    make(&disk, "K8")?;
+    for i in 0..5u32 {
+        put(&disk, "K8\\V", &i.to_le_bytes())?;
+        disk.commit()?;
+    }
+    drop(disk);
+    let read = |at: u64| -> Result<Vec<u8>, u32> {
+        let fd = vfs::open_posix(&path, FileFlags::READ_ONLY, None).map_err(|_| 1u32)?;
+        let mut page = vec![0; 4096];
+        let n = vfs::read_at(fd, at, &mut page).map_err(|_| 1u32);
+        let _ = vfs::close(fd);
+        n.map(|_| page)
+    };
+    let write = |at: u64, data: &[u8]| -> Result<(), u32> {
+        let fd = vfs::open_posix(&path, FileFlags { write: true, ..FileFlags::READ_ONLY }, None).map_err(|_| 1u32)?;
+        let n = vfs::write_at(fd, at, data).map_err(|_| 1u32);
+        let _ = vfs::close(fd);
+        n.map(|_| ())
+    };
+    let good = [read(0)?, read(4096)?];
+    let mut values = vec![];
+    for i in 0..2u64 {
+        write(i * 4096, &[0xa5; 512])?;
+        let (disk, empty) = Disk::open(&path, LIMIT)?;
+        if empty { return Err(2) }
+        values.push(get(&disk, "K8\\V")?[0]);
+        drop(disk);
+        write(i * 4096, &good[i as usize])?;
+    }
+    values.sort_unstable();
+    let mut kept = true;
+    for bytes in [[0u8; 4096], [0xa5; 4096]] {
+        write(0, &bytes)?;
+        write(4096, &bytes)?;
+        kept &= matches!(Disk::open(&path, LIMIT), Err(1015)) && read(4096)? == bytes;
+    }
+    write(0, &good[0])?;
+    write(4096, &good[1])?;
+    let (disk, empty) = Disk::open(&path, LIMIT)?;
+    let back = !empty && get(&disk, "K8\\V")?[0] == 4;
+    let one = disk.quiet();
+    let locks = one.is_some() && disk.quiet().is_none();
+    drop(one);
+    Ok(vec![values == [3, 4], kept, back, locks && disk.quiet().is_some()])
+}
+
 /// Fails after `left` writes. Everything goes on, but `image` stays as the
 /// disk was, and `stored` is the last step that was reported as stored then.
 struct Power { left: usize, random: Random, step: u32, stored: u32, image: Vec<u8> }
@@ -248,10 +368,10 @@ pub(crate) fn test(ctx: &mut TestContext) {
     ctx.expect_true(["", "8000000", "80000001-3E8", "80000001-00010000", "80000001-000003E8x", "A1234", "../x"].iter().all(|h| owner(h).is_none()),
         "other names belong to nobody");
     let hidden = |p: &str| super::hidden(p);
-    ctx.expect_true(hidden("/System/var/wxe/registry/machine") && hidden("/system/VAR/wxe/Registry/x") && !hidden("/System/var/wxe/registry")
-        && !hidden("/System/var/wxe/registry2/x") && !hidden("/System/var/wxe/drive_c/x"), "programs do not see the files");
+    ctx.expect_true(hidden("/System/var/wxe/registry/machine") && hidden("/system/VAR/wxe/Registry/x") && hidden("/System/var/wxe/registry")
+        && !hidden("/System/var/wxe") && !hidden("/System/var/wxe/registry2/x") && !hidden("/System/var/wxe/drive_c/x"), "programs do not see the files");
     let fixed = |p: &str| super::fixed(p);
-    ctx.expect_true(fixed("/System/var/wxe/registry") && fixed("/System/var/wxe/") && fixed("/system") && !fixed("/")
+    ctx.expect_true(fixed("/System/var/wxe/") && fixed("/system") && !fixed("/")
         && !fixed("/System/var/wx") && !fixed("/System/var/wxe/drive_c"), "their folder keeps its place");
     let mut run = |what: &str, names: &[&str], f: fn() -> Result<Vec<bool>, u32>| match on_test_volume(f) {
         Some(Ok(checks)) => {
@@ -269,6 +389,10 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "everything written is there after opening", "what was not written is not", "errors are those of Windows", "damage is reported"], stays);
     run("full disk", &["the file grows", "a full disk refuses changes", "everything accepted can be written", "and is there after opening",
         "reading goes on, changes stay refused", "removing works", "and makes room"], full);
+    run("ways to the files", &["nobody reads them, by whatever way", "nor changes them", "nor moves a folder above", "they are as before",
+        "what lies beside them can be used"], stays_closed);
+    run("heads", &["the former state counts when the last head is damaged", "a file with two damaged heads is not written over",
+        "and is there when they are back", "a change keeps others from ending threads"], heads);
     run("takes over", &["an interrupted takeover begins again", "it counts what it takes", "keys, values and lists are there",
         "not those of others", "the old files stay"], takes_over);
 }

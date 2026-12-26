@@ -203,6 +203,8 @@ static void full(void) {
     unsigned done, n = 0, bytes = 4, type, small;
     long err = 0;
     CHECK(file != (H)-1);
+    // The registry of this user is there before.
+    CHECK(!RegCreateKeyExW(USER, FULL, 0, 0, 0, 0xf003f, 0, &key, 0));
     int64_t end = 0;
     for (int64_t more = 1ll << 36; more >= 1 << 20; more /= 2)
         if (SetFilePointerEx(file, end + more, 0, 0) && SetEndOfFile(file)) end += more;
@@ -210,7 +212,6 @@ static void full(void) {
     for (unsigned size = sizeof block; size >= 512; size /= 2)
         while (WriteFile(file, block, size, &done, 0) && done == size) {}
     CHECK(CloseHandle(file));
-    CHECK(!RegCreateKeyExW(USER, FULL, 0, 0, 0, 0xf003f, 0, &key, 0));
     for (; n < 100000; ++n) {
         step(name, n);
         if ((err = RegCreateKeyExW(key, name, 0, 0, 0, 0xf003f, 0, &child, 0))) break;

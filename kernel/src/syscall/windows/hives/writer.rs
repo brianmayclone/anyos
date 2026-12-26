@@ -2,9 +2,9 @@
 //! disk, at the latest a second after the first one. All others only read.
 //! So the file rights of a program that waits do not matter, and it cannot
 //! end in the middle of the work.
-use super::{disk::Disk, import, Owner};
+use super::{disk::{Disk, Quiet}, import, Owner};
 use crate::arch::hal;
-use crate::sync::mutex::Mutex;
+use crate::sync::mutex::{Mutex, MutexGuard};
 use crate::task::scheduler;
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -27,18 +27,62 @@ enum Known {
     Failed(u32, u32),
 }
 static KNOWN: Mutex<Vec<(Owner, Known)>> = Mutex::new(Vec::new());
-/// Numbers of accounts that are about to be made
-static NEW: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+/// Whose file is put aside: that of an account that is about to be made, or a
+/// damaged one
+static NEW: Mutex<Vec<Owner>> = Mutex::new(Vec::new());
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// Rounds of the writer that were asked for, and that ended
 static ASKED: AtomicU64 = AtomicU64::new(0);
 static ENDED: AtomicU64 = AtomicU64::new(0);
-/// Error of the last round, 0 if there was none
-static RESULT: AtomicU32 = AtomicU32::new(0);
+/// The thread that makes a file longer right now. One after the other does it.
+static GROWS: AtomicU32 = AtomicU32::new(0);
+static GROWTH: Mutex<()> = Mutex::new(());
 
 fn ticks(ms: u64) -> u32 { (ms * hal::timer_frequency_hz().max(1) / 1000).max(1) as u32 }
 fn pause(ms: u64) { scheduler::sleep_until(hal::timer_current_ticks().wrapping_add(ticks(ms))) }
-pub(crate) fn is_writer(tid: u32) -> bool { tid != 0 && THREAD.load(Ordering::Relaxed) == tid }
+pub(super) fn is_writer(tid: u32) -> bool { tid != 0 && THREAD.load(Ordering::Relaxed) == tid }
+/// Whether the kernel works on the files for this thread
+pub(super) fn may_enter(tid: u32) -> bool { is_writer(tid) || (tid != 0 && GROWS.load(Ordering::Relaxed) == tid) }
+/// Changes the size of a file. A change of any program can need that.
+pub(super) fn resize(path: &str, size: u64) -> Result<(), crate::fs::vfs::FsError> {
+    let _one = GROWTH.lock();
+    GROWS.store(scheduler::current_tid(), Ordering::Relaxed);
+    let result = crate::fs::vfs::resize_registry(path, size);
+    GROWS.store(0, Ordering::Relaxed);
+    result
+}
+/// Runs a test as if it were the thread that writes.
+#[cfg(feature = "kunit")]
+pub(super) fn as_writer<T>(f: impl FnOnce() -> T) -> T {
+    let before = THREAD.swap(scheduler::current_tid(), Ordering::Relaxed);
+    let result = f();
+    THREAD.store(before, Ordering::Relaxed);
+    result
+}
+
+/// No program is inside of a change or holds a lock of the registry while this
+/// exists. For those who end threads, see `vfs::calm`.
+pub(crate) struct Still {
+    // Released before the files that they point into.
+    _quiet: Vec<Quiet<'static>>,
+    _disks: Vec<Arc<Disk>>,
+    _new: MutexGuard<'static, Vec<Owner>>,
+    _known: MutexGuard<'static, Vec<(Owner, Known)>>,
+}
+pub(crate) fn still() -> Option<Still> {
+    let known = KNOWN.try_lock()?;
+    let new = NEW.try_lock()?;
+    let disks = open_ones(&known);
+    let quiet = disks.iter().map(|disk| {
+        // SAFETY: the file lives in its Arc, which `Still` drops after this.
+        let disk: &'static Disk = unsafe { &*Arc::as_ptr(disk) };
+        disk.quiet()
+    }).collect::<Option<Vec<_>>>()?;
+    Some(Still { _quiet: quiet, _disks: disks, _new: new, _known: known })
+}
+/// The program that waits is about to end. It must not wait for a disk then.
+fn ends() -> bool { scheduler::user_retirement_requested() }
+const ABORTED: u32 = 995;
 
 /// The keys of the machine or of a user. The first call waits until the file
 /// is open, and until old keys are taken over.
@@ -56,62 +100,87 @@ pub(super) fn disk(owner: Owner) -> Result<Arc<Disk>, u32> {
                 None => known.push((owner, Known::Wanted)),
             }
         }
-        scheduler::wake_thread(THREAD.load(Ordering::Relaxed));
-        pause(2);
-    }
-}
-
-/// Before an account with this number is made: it does not get the keys that an
-/// earlier account with the same number left. They stay in a file of their own.
-pub(crate) fn renew(uid: u16) -> bool {
-    if THREAD.load(Ordering::Relaxed) == 0 {
-        return true;
-    }
-    NEW.lock().push(uid);
-    for _ in 0..5000 {
-        if !NEW.lock().contains(&uid) {
-            return true;
+        if ends() {
+            return Err(ABORTED);
         }
         scheduler::wake_thread(THREAD.load(Ordering::Relaxed));
         pause(2);
     }
-    NEW.lock().retain(|u| *u != uid);
+}
+/// Whether this user never had a key
+pub(super) fn nothing_yet(owner: Owner) -> bool {
+    let Owner::User(uid) = owner else { return false };
+    crate::fs::vfs::stat(&format!("{FORMER}/80000001-{uid:08x}")).is_err()
+}
+
+/// Before an account with this number is made: it does not get the keys that an
+/// earlier account with the same number left. They stay in a file of their own.
+pub(crate) fn renew(uid: u16) -> bool { renew_owner(Owner::User(uid)) }
+pub(super) fn renew_owner(owner: Owner) -> bool {
+    if THREAD.load(Ordering::Relaxed) == 0 {
+        return true;
+    }
+    NEW.lock().push(owner);
+    for _ in 0..5000 {
+        if !NEW.lock().contains(&owner) {
+            return true;
+        }
+        if ends() {
+            break;
+        }
+        scheduler::wake_thread(THREAD.load(Ordering::Relaxed));
+        pause(2);
+    }
+    NEW.lock().retain(|o| *o != owner);
     false
 }
-fn set_aside(uid: u16) -> Result<(), u32> {
-    let (owner, name) = (Owner::User(uid), name(Owner::User(uid)));
+fn set_aside(owner: Owner) -> Result<(), u32> {
+    let name = name(owner);
+    let (part, old) = match owner {
+        Owner::User(uid) => (format!("{uid:08x}"), format!("{FORMER}/80000001-{uid:08x}")),
+        Owner::Machine => (String::from("machine"), String::from(FORMER)),
+    };
     let there = |path: &str| crate::fs::vfs::stat(path).is_ok();
-    crate::syscall::windows::registry::forget(uid);
+    if let Owner::User(uid) = owner {
+        crate::syscall::windows::registry::forget(uid);
+    }
     let mut known = KNOWN.lock();
-    let old = known.iter().position(|(o, _)| *o == owner).map(|i| known.remove(i));
+    let former = known.iter().position(|(o, _)| *o == owner).map(|i| known.remove(i));
     drop(known);
-    if let Some((_, Known::Open(disk))) = old {
-        disk.commit()?;
+    if let Some((_, Known::Open(disk))) = former {
+        match disk.commit() {
+            Err(e) if !disk.damaged() => return Err(e),
+            _ => {}
+        }
     }
     let present = there(&name);
-    if !present && !there(&format!("{FORMER}/80000001-{uid:08x}")) {
+    if !present && !there(&old) {
         return Ok(());
     }
     if present {
-        let free = (1..10000).map(|n| format!("{FOLDER}/former-{uid:08x}-{n}")).find(|p| !there(p)).ok_or(1016u32)?;
+        let free = (1..10000).map(|n| format!("{FOLDER}/former-{part}-{n}")).find(|p| !there(p)).ok_or(1016u32)?;
         crate::fs::vfs::rename(&name, &free).map_err(|_| 1016u32)?;
     }
     folder()?;
     // Complete, so the folders of older versions are not taken over again.
-    Disk::open(&name, USER)?.0.complete()
+    Disk::open(&name, USER)?.0.complete()?;
+    // Somebody may have asked for it meanwhile, and got the former state.
+    KNOWN.lock().retain(|(o, _)| *o != owner);
+    Ok(())
 }
 
-/// Everything changed before this call is on the disk when it returns.
-pub(super) fn flush() -> Result<(), u32> {
+/// Everything changed in this file before the call is on the disk when it
+/// returns. Trouble with the file of another user does not matter.
+pub(super) fn flush(disk: &Disk) -> Result<(), u32> {
     let round = ASKED.fetch_add(1, Ordering::AcqRel) + 1;
     while ENDED.load(Ordering::Acquire) < round {
+        if ends() {
+            return Err(ABORTED);
+        }
         scheduler::wake_thread(THREAD.load(Ordering::Relaxed));
         pause(1);
     }
-    match RESULT.load(Ordering::Acquire) {
-        0 => Ok(()),
-        e => Err(e),
-    }
+    disk.result()
 }
 /// The same before the computer sleeps or ends. Gives up when a disk no longer
 /// answers.
@@ -131,9 +200,10 @@ pub(crate) fn settle() {
     crate::serial_println!("wxe registry: changes cannot be written");
 }
 
-fn disks() -> Vec<Arc<Disk>> {
-    KNOWN.lock().iter().filter_map(|(_, k)| if let Known::Open(d) = k { Some(d.clone()) } else { None }).collect()
+fn open_ones(known: &[(Owner, Known)]) -> Vec<Arc<Disk>> {
+    known.iter().filter_map(|(_, k)| if let Known::Open(d) = k { Some(d.clone()) } else { None }).collect()
 }
+fn disks() -> Vec<Arc<Disk>> { open_ones(&KNOWN.lock()) }
 /// Gives memory back that reading can fill again.
 pub(super) fn shrink() { disks().iter().for_each(|d| d.shrink()) }
 
@@ -148,9 +218,18 @@ fn folder() -> Result<(), u32> {
     for (end, _) in FOLDER.match_indices('/').skip(1).chain([(FOLDER.len(), "")]) {
         if crate::fs::vfs::stat(&FOLDER[..end]).is_err() {
             crate::fs::vfs::mkdir(&FOLDER[..end]).map_err(|_| 1016u32)?;
+            if end == FOLDER.len() {
+                private(FOLDER, true)?;
+            }
         }
     }
     Ok(())
+}
+
+/// For root alone, should somebody get past `hidden` one day
+pub(super) fn private(path: &str, folder: bool) -> Result<(), u32> {
+    let mode = crate::fs::vfs::tmpfs::encode_mode(if folder { 0o700 } else { 0o600 }, folder);
+    crate::fs::vfs::set_mode(path, mode).map_err(|_| 1016)
 }
 
 fn open(owner: Owner) -> Result<Disk, u32> {
@@ -176,13 +255,13 @@ pub(crate) extern "C" fn thread() {
     loop {
         loop {
             let new = NEW.lock().first().copied();
-            let Some(uid) = new else { break };
-            if let Err(e) = set_aside(uid) {
-                crate::serial_println!("wxe registry: keys of an earlier account {} stay, error {}", uid, e);
+            let Some(owner) = new else { break };
+            if let Err(e) = set_aside(owner) {
+                crate::serial_println!("wxe registry: former keys of {:?} stay, error {}", owner, e);
                 pause(PERIOD_MS);
                 break;
             }
-            NEW.lock().retain(|u| *u != uid);
+            NEW.lock().retain(|o| *o != owner);
         }
         loop {
             let wanted = KNOWN.lock().iter().find(|(_, k)| matches!(k, Known::Wanted)).map(|(o, _)| *o);
@@ -210,7 +289,6 @@ pub(crate) extern "C" fn thread() {
             crate::serial_println!("wxe registry: changes cannot be written, error {}", result);
         }
         noted = result != 0;
-        RESULT.store(result, Ordering::Release);
         ENDED.store(round, Ordering::Release);
         if disks.iter().map(|d| d.pages()).sum::<usize>() > ALL {
             shrink();

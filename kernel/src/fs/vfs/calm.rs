@@ -42,6 +42,9 @@ pub(crate) struct Calm {
     _lists: [Box<dyn Drop>; 3],
     _vfs: MutexGuard<'static, Option<VfsState>>,
     _gates: Vec<SlotWriter>,
+    /// A change of a key can make its file longer, so this comes first.
+    #[cfg(target_arch = "x86_64")]
+    _registry: crate::syscall::windows::hives::Still,
 }
 
 /// Wait until no thread is inside a file system or draws. `None` if the caller
@@ -115,6 +118,8 @@ const GRAPHICS: &str = "graphics";
 
 /// The order in which a system call takes them
 fn in_order(ms: u64, graphics: bool) -> Result<Calm, Stuck> {
+    #[cfg(target_arch = "x86_64")]
+    let registry = step(ms, crate::syscall::windows::hives::still).ok_or(("registry", None))?;
     let mut gates = Vec::with_capacity(NAME_GATES.len() + SLOT_WRITERS.len() + extent::GATES.len());
     for name in &NAME_GATES {
         gates.push(gate("name", name, ms)?);
@@ -177,5 +182,7 @@ fn in_order(ms: u64, graphics: bool) -> Result<Calm, Stuck> {
         _lists: lists,
         _vfs: vfs,
         _gates: gates,
+        #[cfg(target_arch = "x86_64")]
+        _registry: registry,
     })
 }

@@ -1503,7 +1503,7 @@ static int staging_file(const Key *key, Unit *temp, Handle *file) {
 static int app_save(const Unit *path);
 static int flush_key(const Key *key) {
     if (in_app(key->path)) return app_save(key->path);
-    return key->temporary || store_flush() ? 0 : (int)GetLastError();
+    return key->temporary || store_flush(key->path) ? 0 : (int)GetLastError();
 }
 
 static int set_key(const Key *to, const Unit *name, unsigned kind, const void *data, unsigned n) {

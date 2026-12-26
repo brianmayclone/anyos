@@ -126,9 +126,9 @@ static int key_get(const Unit *path, unsigned skip, void *out, unsigned capacity
     if (bytes != ~0u) *size = bytes;
     return bytes != ~0u;
 }
-static int store_flush(void) {
+static int store_flush(const Unit *path) {
     StoreCall call = {.op = STORE_FLUSH};
-    return registry_store(&call) != ~0u;
+    return store_call(&call, path) != ~0u;
 }
 
 // ---- Listing. A search holds some entries, and asks for more after them.
