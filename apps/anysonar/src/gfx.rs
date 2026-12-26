@@ -172,11 +172,13 @@ pub struct Fb {
     pub texts: Vec<TextCmd>,
     /// Clip rectangle (x0, y0, x1, y1), exclusive end.
     pub clip: (i32, i32, i32, i32),
+    /// The visible part of a page that scrolls. No other clip reaches beyond it.
+    pub page: Option<(i32, i32, i32, i32)>,
 }
 
 impl Fb {
     pub fn new() -> Self {
-        Fb { w: 0, h: 0, px: Vec::new(), texts: Vec::new(), clip: (0, 0, 0, 0) }
+        Fb { w: 0, h: 0, px: Vec::new(), texts: Vec::new(), clip: (0, 0, 0, 0), page: None }
     }
 
     pub fn resize(&mut self, w: i32, h: i32) {
@@ -188,11 +190,12 @@ impl Fb {
     }
 
     pub fn reset_clip(&mut self) {
-        self.clip = (0, 0, self.w, self.h);
+        self.clip = self.page.unwrap_or((0, 0, self.w, self.h));
     }
 
     pub fn set_clip(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        self.clip = (x.max(0), y.max(0), (x + w).min(self.w), (y + h).min(self.h));
+        let (left, top, right, bottom) = self.page.unwrap_or((0, 0, self.w, self.h));
+        self.clip = (x.max(left), y.max(top), (x + w).min(right), (y + h).min(bottom));
     }
 
     // ── Text ────────────────────────────────────────────────────────────────

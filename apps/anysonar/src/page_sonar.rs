@@ -12,7 +12,7 @@ use core::sync::atomic::Ordering;
 pub fn header(app: &mut App, area: Rect, title: &str, subtitle: &str) -> Rect {
     let fb = &mut app.ui.fb;
     fb.text(area.x, area.y, 28, FONT_BOLD, ui::TEXT, title);
-    fb.text(area.x + 1, area.y + 38, 13, FONT_REG, ui::TEXT_DIM, subtitle);
+    fb.text(area.x + 1, area.y + 45, 13, FONT_REG, ui::TEXT_DIM, subtitle);
     Rect::new(area.x, area.y + 74, area.w, area.h - 74)
 }
 

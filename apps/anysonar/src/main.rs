@@ -119,6 +119,26 @@ pub const PAGES: [(&str, &str); 12] = [
     ("Security", "Findings & advice"),
 ];
 
+/// Stands for the page itself in the list of what scrolls.
+const PAGE_SCROLL: u8 = 230;
+
+/// Height a page needs for all it shows. It scrolls in a lower window.
+/// `graph`: the port scanner shows several targets.
+fn page_height(page: usize, graph: bool) -> i32 {
+    match page {
+        1 if graph => 680,
+        0 => 560,
+        1 | 3 => 590,
+        2 => 540,
+        4 | 5 => 580,
+        6 | 9 | 10 => 840,
+        8 => 1100,
+        _ => 0,
+    }
+}
+
+/// Fits a screen of 1920x1080 at 200 %, below the menu bar and above the Dock.
+const MIN_H: u32 = 400;
 pub const TF_PORTS_TARGET: usize = 0;
 pub const TF_PORTS_RANGE: usize = 1;
 pub const TF_PING: usize = 2;
@@ -150,7 +170,8 @@ pub struct App {
     pub drives: page_drives::DrivePage,
     pub speed_consent: bool,
     pub report_private: bool,
-    pub tool_scroll: [usize;4],
+    /// How far each page is scrolled.
+    pub page_scroll: [usize; PAGES.len()],
     pub extra_pool: util::Pool,
     pub win: anyui::Window,
     pub canvas: anyui::Canvas,
@@ -515,12 +536,16 @@ impl App {
         let viewport = Rect::new(NAV_W + 26, 22, w - NAV_W - 50, h - 44);
         let mut area=viewport;
         let page_hits=self.ui.hits.len();let page_texts=self.ui.fb.texts.len();
-        if self.page == 6 || (8..=10).contains(&self.page) {
-            let extent=if self.page==8 {1100}else{840};
-            let scroll=&mut self.tool_scroll[if self.page == 6 {3} else {self.page-8}];
-            *scroll=(*scroll).min((extent-viewport.h).max(0)as usize);
-            area.y-=*scroll as i32;area.h=extent.max(viewport.h);area.w-=12;
-            self.ui.fb.set_clip(viewport.x,viewport.y,viewport.w,viewport.h);
+        let extent = page_height(self.page, self.ports_tab == 1);
+        let scrolls = extent > viewport.h;
+        if scrolls {
+            let scroll = &mut self.page_scroll[self.page];
+            *scroll = (*scroll).min((extent - viewport.h) as usize);
+            area.y -= *scroll as i32;
+            area.h = extent;
+            area.w -= 12;
+            self.ui.fb.page = Some((viewport.x, viewport.y, viewport.right(), viewport.bottom()));
+            self.ui.fb.reset_clip();
         }
         match self.page {
             0 => page_sonar::draw(self, area),
@@ -536,16 +561,21 @@ impl App {
             11 => page_security::draw(self, area),
             _ => page_device::draw(self, area),
         }
-        if self.page == 6 || (8..=10).contains(&self.page) {
-            let hits=self.ui.hits.split_off(page_hits);
-            for (r,a) in hits {if r.y>=viewport.y&&r.bottom()<=viewport.bottom(){self.ui.hits.push((r,a));}}
-            let texts=self.ui.fb.texts.split_off(page_texts);
-            for t in texts {if t.y>=viewport.y&&t.y+t.size as i32+4<=viewport.bottom(){self.ui.fb.texts.push(t);}}
-            for r in &mut self.tf_want {if let Some(rect)=r{if rect.y<viewport.y||rect.bottom()>viewport.bottom(){*r=None;}}}
-            self.ui.scrolls.push((viewport,230+if self.page == 6 {3} else {(self.page-8)as u8}));
+        if scrolls {
+            let hits = self.ui.hits.split_off(page_hits);
+            self.ui.hits.extend(hits.into_iter().filter(|(r, _)| r.y >= viewport.y && r.bottom() <= viewport.bottom()));
+            let texts = self.ui.fb.texts.split_off(page_texts);
+            self.ui.fb.texts.extend(texts.into_iter().filter(|t| t.y >= viewport.y && t.y + t.size as i32 + 4 <= viewport.bottom()));
+            for r in &mut self.tf_want {
+                if r.is_some_and(|r| r.y < viewport.y || r.bottom() > viewport.bottom()) {
+                    *r = None;
+                }
+            }
+            // First, so the lists on the page are found before the page.
+            self.ui.scrolls.insert(0, (viewport, PAGE_SCROLL));
+            self.ui.fb.page = None;
             self.ui.fb.reset_clip();
-            let extent=if self.page==8{1100}else{840};
-            ui::scrollbar(&mut self.ui.fb,Rect::new(viewport.right()-6,viewport.y,5,viewport.h),extent as usize,viewport.h as usize,self.tool_scroll[if self.page == 6 {3} else {self.page-8}]);
+            ui::scrollbar(&mut self.ui.fb, Rect::new(viewport.right() - 6, viewport.y, 5, viewport.h), extent as usize, viewport.h as usize, self.page_scroll[self.page]);
         }
         if self.editor.is_some() { self.draw_editor(w,h); }
         if self.ports_settings || self.port_detail.is_some() || self.ssh_target.is_some() || self.hist_detail.is_some() { page_ports::draw_modal(self,w,h); }
@@ -564,6 +594,9 @@ impl App {
     }
 
     fn draw_nav(&mut self, h: i32) {
+        // A low window has a smaller head and rows closer to each other.
+        let low = h < 505;
+        let up = if low { 16 } else { 0 };
         let t = self.ui.t;
         let fb = &mut self.ui.fb;
         // Rail glass.
@@ -571,14 +604,14 @@ impl App {
         fb.vline(NAV_W, 0, h, ui::CYAN, 60);
         fb.vline(NAV_W + 1, 0, h, ui::CYAN, 18);
         // Logo.
-        radar::mini(fb, 46.0, 52.0, 22.0, t);
-        fb.text(80, 32, 22, FONT_BOLD, ui::TEXT, "anySonar");
-        fb.text(81, 59, 11, FONT_REG, ui::CYAN, "NETWORK INTELLIGENCE");
-        fb.hline(20, 100, NAV_W - 40, ui::CYAN, 40);
+        radar::mini(fb, 46.0, (52 - up) as f32, 22.0, t);
+        fb.text(80, 32 - up, 22, FONT_BOLD, ui::TEXT, "anySonar");
+        fb.text(81, 59 - up, 11, FONT_REG, ui::CYAN, "NETWORK INTELLIGENCE");
+        fb.hline(20, if low { 68 } else { 100 }, NAV_W - 40, ui::CYAN, 40);
 
         // Items.
-        let mut y = 120;
-        let nav_step = ((h - 145) / PAGES.len() as i32).clamp(30,58);
+        let mut y = if low { 74 } else { 120 };
+        let nav_step = ((h - if low { 80 } else { 145 }) / PAGES.len() as i32).clamp(26, 58);
         for (i, (title, sub)) in PAGES.iter().enumerate() {
             let r = Rect::new(14, y, NAV_W - 28, nav_step - 4);
             let active = self.page == i;
@@ -588,16 +621,17 @@ impl App {
                 fb.rrect_glow(r.x, r.y, r.w, r.h, 12, 8, ui::CYAN, 70);
                 fb.rrect(r.x, r.y, r.w, r.h, 12, rgb(10, 70, 120), 210);
                 fb.rrect_stroke(r.x, r.y, r.w, r.h, 12, 1, ui::CYAN, 190);
-                fb.rrect(r.x + 4, r.y + 14, 3, 24, 1, ui::CYAN, 255);
+                let bar = (r.h - 10).min(24);
+                fb.rrect(r.x + 4, r.y + (r.h - bar) / 2, 3, bar, 1, ui::CYAN, 255);
             } else if hov {
                 fb.rrect(r.x, r.y, r.w, r.h, 12, ui::PANEL_HI, 160);
             }
             let ic = if active { rgb(200, 250, 255) } else { ui::CYAN_DIM };
             if active {
-                fb.glow(r.x as f32 + 30.0, r.y as f32 + 26.0, 22.0, ui::CYAN, 0.35);
+                fb.glow(r.x as f32 + 30.0, r.y as f32 + r.h as f32 / 2.0, 22.0, ui::CYAN, 0.35);
             }
             ui::nav_icon(fb, i, r.x as f32 + 30.0, r.y as f32 + r.h as f32/2.0, ic, t);
-            fb.text_fit(r.x + 54, r.y + 9, 14, FONT_BOLD, if active { ui::TEXT } else { ui::TEXT_DIM }, title, r.w - 78);
+            fb.text_fit(r.x + 54, r.y + if nav_step >= 48 { 9 } else { (r.h - 17) / 2 }, 14, FONT_BOLD, if active { ui::TEXT } else { ui::TEXT_DIM }, title, r.w - 78);
             if nav_step >= 48 { fb.text_fit(r.x + 54, r.y + 29, 11, FONT_REG, if active { ui::CYAN } else { ui::TEXT_FAINT }, sub, r.w - 62); }
             // Live activity dot per tool.
             let busy = match i {
@@ -612,8 +646,8 @@ impl App {
             if busy {
                 let p = 0.5 + 0.5 * gfx::sin(t * 5.0 + i as f32);
                 let fb = &mut self.ui.fb;
-                fb.glow(r.right() as f32 - 16.0, r.y as f32 + 26.0, 9.0, ui::GREEN, 0.4 + 0.5 * p);
-                fb.disc(r.right() as f32 - 16.0, r.y as f32 + 26.0, 3.0, ui::GREEN, 255);
+                fb.glow(r.right() as f32 - 16.0, r.y as f32 + r.h as f32 / 2.0, 9.0, ui::GREEN, 0.4 + 0.5 * p);
+                fb.disc(r.right() as f32 - 16.0, r.y as f32 + r.h as f32 / 2.0, 3.0, ui::GREEN, 255);
             }
             self.ui.hit(r, Act::Nav(i));
             y += nav_step;
@@ -1143,6 +1177,20 @@ impl App {
         }
     }
 
+    fn list_scroll(&mut self, id: u8) -> &mut usize {
+        match id {
+            0 => { self.dev_reveal = 0; &mut self.dev_scroll }
+            1 => &mut self.port_scroll,
+            2 => &mut self.trace_scroll,
+            3 => &mut self.dns_scroll,
+            5 => &mut self.multi_scroll,
+            6 => &mut self.hist_scroll,
+            page_device::SCROLL_ID => &mut self.mon_scroll,
+            page_activity::SCROLL_ID => &mut self.act_scroll,
+            _ => &mut self.net.conn_scroll,
+        }
+    }
+
     fn wheel(&mut self, dz: i32) {
         let (mx, my) = (self.ui.mx, self.ui.my);
         if self.graph.contains(mx, my) {
@@ -1160,18 +1208,25 @@ impl App {
         let Some(id) = self.ui.scrolls.iter().rev().find(|(r, _)| r.contains(mx, my)).map(|(_, id)| *id) else {
             return;
         };
-        if (230..=233).contains(&id) {let value=&mut self.tool_scroll[(id-230)as usize];if dz>0{*value=value.saturating_sub(56);}else if dz<0{*value=value.saturating_add(56);}return;}
-        let target = match id {
-            0 => { self.dev_reveal = 0; &mut self.dev_scroll }
-            1 => &mut self.port_scroll,
-            2 => &mut self.trace_scroll,
-            3 => &mut self.dns_scroll,
-            5 => &mut self.multi_scroll,
-            6 => &mut self.hist_scroll,
-            page_device::SCROLL_ID => &mut self.mon_scroll,
-            page_activity::SCROLL_ID => &mut self.act_scroll,
-            _ => &mut self.net.conn_scroll,
-        };
+        // Down moves the page to its end and then the list below the pointer,
+        // up the other way round.
+        if let Some(&(view, PAGE_SCROLL)) = self.ui.scrolls.first() {
+            let end = (page_height(self.page, self.ports_tab == 1) - view.h).max(0) as usize;
+            let list = if id == PAGE_SCROLL { 0 } else { *self.list_scroll(id) };
+            let at = &mut self.page_scroll[self.page];
+            if dz < 0 && *at < end {
+                *at = (*at + 56).min(end);
+                return;
+            }
+            if dz > 0 && list == 0 {
+                *at = at.saturating_sub(56);
+                return;
+            }
+            if id == PAGE_SCROLL {
+                return;
+            }
+        }
+        let target = self.list_scroll(id);
         let step = 3;
         if dz > 0 {
             *target = target.saturating_sub(step);
@@ -1250,11 +1305,11 @@ fn main() {
     port_history::init();
     devdata::init();
 
-    let (sw, sh) = anyui::screen_size();
-    let w = 1280u32.min(sw.saturating_sub(40)).max(900);
-    let h = 820u32.min(sh.saturating_sub(80)).max(440);
+    let (_, _, area_w, area_h) = anyui::work_area();
+    let w = 1280u32.min(area_w.saturating_sub(40)).max(900);
+    let h = 820u32.min(area_h.saturating_sub(48)).max(MIN_H);
     let win = anyui::Window::new("anySonar", -1, -1, w, h);
-    win.set_min_size(900, 440);
+    win.set_min_size(900, MIN_H);
     win.set_color(0xFF02_0814);
 
     let canvas = anyui::Canvas::new(w, h);
@@ -1355,7 +1410,7 @@ fn main() {
             drives: page_drives::DrivePage::new(),
             speed_consent: false,
             report_private: false,
-            tool_scroll: [0;4],
+            page_scroll: [0; PAGES.len()],
             extra_pool: util::Pool::new(),
             toast: None,
             last_click: (0, Act::Noop),

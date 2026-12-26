@@ -249,15 +249,16 @@ impl Radar {
         let oy = r.y + (r.h - size) / 2;
         let t = ui.t;
         let fb = &mut ui.fb;
+        let (left, top, right, bottom) = fb.clip;
         // Composite static layer.
         for y in 0..size {
             let fy = oy + y;
-            if fy < 0 || fy >= fb.h {
+            if fy < top || fy >= bottom {
                 continue;
             }
             for x in 0..size {
                 let fx = ox + x;
-                if fx < 0 || fx >= fb.w {
+                if fx < left || fx >= right {
                     continue;
                 }
                 let s = self.layer[(y * size + x) as usize];
@@ -289,7 +290,7 @@ impl Radar {
         let tint = if scanning { rgb(80, 220, 255) } else { rgb(60, 170, 235) };
         for y in 0..size {
             let fy = oy + y;
-            if fy < 0 || fy >= fb.h {
+            if fy < top || fy >= bottom {
                 continue;
             }
             let row = (y * size) as usize;
@@ -303,7 +304,7 @@ impl Radar {
                     continue;
                 }
                 let fx = ox + x;
-                if fx < 0 || fx >= fb.w {
+                if fx < left || fx >= right {
                     continue;
                 }
                 let k = self.trail[delta as usize] as u32;
