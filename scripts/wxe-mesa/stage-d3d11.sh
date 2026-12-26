@@ -37,6 +37,7 @@ if ! intact; then
     mkdir -p "$2"
     link_posix_names "$2/names" x86_64-w64-mingw32-{gcc,g++}-posix
     work=$(cd "$2" && pwd)/$id
+    PYTHONDONTWRITEBYTECODE=1 python3 "$here/../fetch_source.py" "$(dirname "$store")" mesa llvm
     bash "$here/build-d3d11.sh" "$work"
     mkdir -p "$(dirname "$store")"
     # Publish the complete directory at once. Another build may do the same.

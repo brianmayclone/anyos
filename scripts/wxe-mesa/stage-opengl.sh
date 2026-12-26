@@ -36,6 +36,7 @@ if ! intact; then
     mkdir -p "$2"
     link_posix_names "$2/names" x86_64-w64-mingw32-{gcc,g++}-posix
     work=$(cd "$2" && pwd)/$id
+    PYTHONDONTWRITEBYTECODE=1 python3 "$here/../fetch_source.py" "$work" mesa
     WXE_WGL_DRIVER=virgl bash "$here/build.sh" "$work"
     x86_64-w64-mingw32-strip "$work"/provider/{opengl32,wxe_gallium_wgl}.dll
     mkdir -p "$(dirname "$store")"

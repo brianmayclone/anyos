@@ -36,6 +36,7 @@ if ! intact; then
     mkdir -p "$2"
     link_posix_names "$2/names" i686-w64-mingw32-{gcc,g++}-posix
     work=$(cd "$2" && pwd)/$id
+    PYTHONDONTWRITEBYTECODE=1 python3 "$here/../fetch_source.py" "$work" mesa
     bash "$here/build-nine.sh" "$work"
     mkdir -p "$(dirname "$store")"
     # Publish the complete directory at once. Another build may do the same.
