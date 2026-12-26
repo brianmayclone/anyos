@@ -1,13 +1,14 @@
 """The free services that Android apps expect from Google: microG, for the AXE tree.
 
 They come from the packages that the project publishes, with fixed checksums.
-Only this processor's code is of use, and parts without a clear license stay out.
+Parts that are of no use here or have no clear license stay out.
 """
 import hashlib
 import inspect
 import shutil
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
+import axe_map_style
 from build_axe import acquire
 
 VERSION = "0.3.19.252432"
@@ -25,20 +26,24 @@ LICENSES = (
      "554cff8b6f6d2e77629e8c6eab769844ab86adc610ca2d60401ba2e0dce3c229"),
 )
 SOURCES = (SERVICES, COMPANION, *LICENSES)
-# The map style has no license of its own. No program library is needed by the
-# services themselves, only by functions that would run inside of apps.
-LEFT_OUT = ("lib/", "META-INF/", "assets/style-mapbox-outdoors-v12.json")
+# Maps are drawn inside of the app that shows them, with this library for the
+# processor of the app. No other library is needed.
+LEFT_OUT = ("lib/", "META-INF/")
+MAPS = ("lib/x86_64/libmapbox-gl.so", "lib/arm64-v8a/libmapbox-gl.so")
+# microG's own styles load everything from a company, with the key of the microG
+# project. One of them has no license of its own.
+STYLES = tuple(f"assets/style-{name}.json" for name in ("microg-normal-mapbox", "microg-satellite-mapbox", "mapbox-outdoors-v12"))
 
 
 def name():
-    return "services-" + hashlib.sha256((repr(SOURCES) + repr(LEFT_OUT) + inspect.getsource(pack) + inspect.getsource(build)).encode()).hexdigest()[:24]
+    return "services-" + hashlib.sha256((repr(SOURCES) + repr(LEFT_OUT + MAPS + STYLES) + axe_map_style.text().decode() + inspect.getsource(pack) + inspect.getsource(build)).encode()).hexdigest()[:24]
 
 
 def pack(source, target):
     """Repeat a package without those parts. Code and tables are stored so that they can be mapped."""
     with ZipFile(source) as old, ZipFile(target, "w") as new:
         for item in sorted(old.infolist(), key=lambda i: i.filename):
-            if item.filename.startswith(LEFT_OUT) or item.is_dir():
+            if item.is_dir() or item.filename.startswith(LEFT_OUT) and item.filename not in MAPS:
                 continue
             plain = item.compress_type == ZIP_STORED or item.filename.endswith((".dex", ".arsc"))
             entry = ZipInfo(item.filename, (2026, 1, 1, 0, 0, 0))
@@ -47,7 +52,7 @@ def pack(source, target):
             if plain:
                 at = new.start_dir + 30 + len(item.filename.encode())
                 entry.extra = b"\0" * (-at % 4)
-            new.writestr(entry, old.read(item))
+            new.writestr(entry, axe_map_style.text() if item.filename in STYLES else old.read(item))
 
 
 def build(cache, out):
