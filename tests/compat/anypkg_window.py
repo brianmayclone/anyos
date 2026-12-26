@@ -2,8 +2,8 @@
 """Install a signed package by double-clicking it, and packages of apkg.
 
 English, 1024x768, ordinary user. --user is the folder with the programs built
-for anyOS (after `anyelf bin`) and libanyui.so of the same build, --make the tool
-anypkg-make. The keys exist only for this run.
+for anyOS (after `anyelf bin`) with libanyui.so and anypkg.ico of the same
+build, --make the tool anypkg-make. The keys exist only for this run.
 """
 import hashlib
 import json
@@ -26,7 +26,8 @@ SECOND = (564, 554)
 APPROVE = (620, 505)  # the question for an administrator
 REPLACED = {"anypkg": "/System/bin/anypkg", "apkg": "/System/bin/apkg", "init": "/System/init",
             "compositor": "/System/compositor/compositor", "finder": "/Applications/Finder.app/Finder",
-            "libanyui.so": "/Libraries/libanyui.so"}
+            "libanyui.so": "/Libraries/libanyui.so",
+            "anypkg.ico": "/System/media/icons/apps/anypkg.ico"}
 
 
 def exercise(guest, socket):
