@@ -61,6 +61,14 @@ def whole(text):
     return re.sub(r"(?<=[^\n\r])((\[\d{4,}\]|compositor:) [^\n]*\n)+", "", text)
 
 
+def fits(line, wanted):
+    """Some tests check more where there is a network. None may check less, and nothing may fail."""
+    want, found = (re.fullmatch(r"(\w+: )?(\d+)( checks, 0 failures)", text) for text in (wanted, line))
+    if not want or not found:
+        return line == wanted
+    return want[1] == found[1] and int(found[2]) >= int(want[2])
+
+
 def main():
     cli = parser()
     cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
@@ -106,12 +114,12 @@ def main():
         files.append((shared, f"{GUEST}/shared.sh"))
     checks = [(f"mac {name} | grep -i -e checks -e fail", "149 checks, 0 failures") for name in ("abi-chained", "abi-opcodes")]
     if libraries:
-        checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 55 checks, 0 failures"),
+        checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 56 checks, 0 failures"),
                    ("mac cxx throw 2>&1 | grep -o 'std::runtime_error: nobody.*'", "std::runtime_error: nobody catches this"),
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
                    ("mac dispatch | grep -i -e checks -e fail", "dispatch: 44 checks, 0 failures"),
-                   ("mac foundation | grep -i -e checks -e fail", "foundation: 679 checks, 0 failures"),
+                   ("mac foundation | grep -i -e checks -e fail", "foundation: 687 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "93 checks, 0 failures"),
@@ -119,7 +127,7 @@ def main():
                    ("mac table | grep -i -e checks -e fail", "61 checks, 0 failures"),
                    ("mac image | grep -i -e checks -e fail", "image: 62 checks, 0 failures"),
                    ("mac editor | grep -i -e checks -e fail", "editor: 31 checks, 0 failures"),
-                   ("mac panel | grep -i -e checks -e fail", "panel: 19 checks, 0 failures"),
+                   ("mac panel | grep -i -e checks -e fail", "panel: 25 checks, 0 failures"),
                    ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
                    ("mac arrange | grep -i -e checks -e fail", "arrange: 49 checks, 0 failures"),
                    ("mac layers | grep -i -e checks -e fail", "layers: 72 checks, 0 failures"),
@@ -133,12 +141,12 @@ def main():
                    ("mac undo | grep -i -e checks -e fail", "undo: 133 checks, 0 failures"),
                    ("mac libs | grep -i -e checks -e fail", "libs: 42 checks, 0 failures"),
                    ("mac xpc | grep -i -e checks -e fail", "xpc: 32 checks, 0 failures"),
-                   ("mac sound | grep -i -e checks -e fail", "sound: 202 checks, 0 failures"),
+                   ("mac sound | grep -i -e checks -e fail", "sound: 214 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 140 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 141 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
         if args.metal_library:
@@ -187,7 +195,7 @@ def main():
         # While a thread ends, the kernel writes marks without starting a new line.
         text = re.sub(r"\[tx:.\]", "", whole(text))
         lines = [line.strip() for line in text.splitlines() if not re.match(r"\s*(\[(\d+\] |cursor-hb)|GPU-|MGMT-)", line)]
-        good = wanted in lines
+        good = any(fits(line, wanted) for line in lines)
         print("PASS" if good else "FAIL", command, "" if good else lines[-6:], flush=True)
         if not good:
             failures.append(command)
