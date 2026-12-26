@@ -1483,6 +1483,11 @@ pub extern "C" fn anyui_textfield_set_placeholder(id: ControlId, text: *const u8
             ControlKind::SearchField,
         ) {
             (&mut sf.placeholder, &mut sf.text_base.base)
+        } else if let Some(ac) = control::cast_mut::<controls::autocomplete_textfield::AutoCompleteTextField>(
+            ctrl,
+            ControlKind::AutoCompleteTextField,
+        ) {
+            (&mut ac.placeholder, &mut ac.text_base.base)
         } else {
             return;
         };
