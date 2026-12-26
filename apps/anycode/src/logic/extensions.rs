@@ -566,6 +566,7 @@ pub fn debug(run: u32, name: &str, configuration: Value, begin: debugging::Begin
         ("plain", Value::Bool(begin == debugging::Begin::Plain)),
         ("breakpoints", Remote::breakpoints(LINUX, breakpoints)),
         ("watches", Value::Array(watches)),
+        ("everyException", Value::Bool(app().config.every_exception)),
     ]);
     send(alloc::vec![("anycode/debugStart", params)]);
 }

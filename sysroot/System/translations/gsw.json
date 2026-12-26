@@ -3052,5 +3052,18 @@
   "Cannot open {}": "{} laat sich nöd uftue",
   "Not installed, started from {}": "Nöd installiert, gstartet us {}",
   "The quick brown fox jumps over the lazy dog": "Zwölf Boxkämpfer jaged de Viktor quer über de grossi Sylter Deich",
-  "Add a site to publish a folder.": "Leg e Website aa, zum en Ordner z veröffentliche."
+  "Add a site to publish a folder.": "Leg e Website aa, zum en Ordner z veröffentliche.",
+  "Change Value...|Copy Value|Add to Watch|Stop When It Changes": "Wert ändere...|Wert kopiere|Überwache|Bi Änderig aahalte",
+  "Change Value...|Copy Value|Remove|Stop When It Changes": "Wert ändere...|Wert kopiere|Entferne|Bi Änderig aahalte",
+  "A variable changed": "E Variable het gänderet",
+  "The function has returned": "D Funktion isch zruggcho",
+  "An exception was thrown": "En Usnahm isch usglöst worde",
+  "At every exception": "Bi jedere Usnahm",
+  "When {} changes": "Wänn sich {} änderet",
+  "{} changed": "{} het sich gänderet",
+  "{} changed from {} to {}": "{} het sich vo {} uf {} gänderet",
+  "{} no longer exists": "{} git's nüme",
+  "The debugger cannot watch this value": "Dä Wärt laat sich nöd überwache",
+  "The program stops at every exception": "S Programm haltet bi jedere Usnahm aa",
+  "The program stops only at exceptions that nothing handles": "S Programm haltet nume bi unbehandlete Usnahme aa"
 }

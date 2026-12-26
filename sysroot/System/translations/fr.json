@@ -6194,5 +6194,18 @@
   "Show in Finder": "Afficher dans le Finder",
   "Quit and cancel the downloads?": "Quitter et annuler les téléchargements ?",
   "Files that are not complete are deleted.": "Les fichiers incomplets sont supprimés.",
-  "Shown in the address bar when it is empty.": "Affiché dans la barre d’adresse vide."
+  "Shown in the address bar when it is empty.": "Affiché dans la barre d’adresse vide.",
+  "Change Value...|Copy Value|Add to Watch|Stop When It Changes": "Modifier la valeur...|Copier la valeur|Surveiller|Arrêter en cas de changement",
+  "Change Value...|Copy Value|Remove|Stop When It Changes": "Modifier la valeur...|Copier la valeur|Supprimer|Arrêter en cas de changement",
+  "A variable changed": "Une variable a changé",
+  "The function has returned": "La fonction est terminée",
+  "An exception was thrown": "Une exception a été levée",
+  "At every exception": "À chaque exception",
+  "When {} changes": "Quand {} change",
+  "{} changed": "{} a changé",
+  "{} changed from {} to {}": "{} est passé de {} à {}",
+  "{} no longer exists": "{} n'existe plus",
+  "The debugger cannot watch this value": "Cette valeur ne peut pas être surveillée",
+  "The program stops at every exception": "Le programme s'arrête à chaque exception",
+  "The program stops only at exceptions that nothing handles": "Le programme ne s'arrête qu'aux exceptions non traitées"
 }

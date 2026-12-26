@@ -704,6 +704,7 @@ fn wire_debug_tree() {
             Some(Node::Frame(level)) => debugging::show_frame(level),
             Some(Node::Thread(id)) => debugging::show_thread(id),
             Some(Node::Breakpoint(index)) => debugging::show_breakpoint(index),
+            Some(Node::Exceptions) => debugging::toggle_exceptions(),
             _ => {}
         }
     });
@@ -725,6 +726,13 @@ fn wire_debug_tree() {
     };
     let variable = menu("Change Value...|Copy Value|Add to Watch", variable_menu);
     let watch = menu("Change Value...|Copy Value|Remove", variable_menu);
+    let changing_variable = menu("Change Value...|Copy Value|Add to Watch|Stop When It Changes", variable_menu);
+    let changing_watch = menu("Change Value...|Copy Value|Remove|Stop When It Changes", variable_menu);
+    let change = menu("Remove", |_, node| {
+        if let Node::Change(id) = node {
+            debugging::forget_change(id);
+        }
+    });
     let place = menu("Go to Source", |_, node| match node {
         Node::Frame(level) => debugging::show_frame(level),
         Node::Thread(id) => debugging::show_thread(id),
@@ -742,11 +750,14 @@ fn wire_debug_tree() {
             tree.set_selected(tree.hovered());
         }
     });
-    s.run_panel.menus = Some(DebugMenus { variable, watch, place, breakpoint, breakpoints });
+    s.run_panel.menus = Some(DebugMenus { variable, watch, changing_variable, changing_watch, change, place, breakpoint, breakpoints });
 
     s.run_panel
         .breakpoints
-        .on_selection_changed(|e| debugging::show_breakpoint(e.index as usize));
+        .on_selection_changed(|e| match e.index as usize {
+            index if index == app().debug.breakpoints.len() && debugging::knows_exceptions() => debugging::toggle_exceptions(),
+            index => debugging::show_breakpoint(index),
+        });
     let menu = anyui::ContextMenu::new(anyos_std::i18n::t(BREAKPOINT_MENU));
     s.run_panel.breakpoints.set_context_menu(&menu);
     s.run_panel.panel.add(&menu);
@@ -797,6 +808,7 @@ fn variable_menu(entry: u32, node: Node) {
         }
         (2, Node::Variable { path, .. }) => debugging::watch_variable(&path),
         (2, Node::Watch { name, .. }) => debugging::remove_watch(&name),
+        (3, Node::Variable { path, .. } | Node::Watch { path, .. }) => debugging::stop_on_change(&path),
         _ => {}
     }
 }

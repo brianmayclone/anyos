@@ -10,7 +10,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Linux services:** a database server such as PostgreSQL goes on after the command that started it. LXE creates the users and folders that a package needs. Before anyOS switches off, it asks Linux programs to end and waits up to 10 seconds for them, for services up to 30.
 - **Faster Linux windows:** programs with GTK 3 draw blended pictures several times faster. DBeaver no longer hangs while it connects.
 - **Visual Studio:** Community 2026 builds a C# console program and runs it with Ctrl+F5. The program appears in a console window of its own. This was tested with a small project and without a signed-in account. .NET Framework 4.8 has to be installed first. Breakpoints, Windows Forms and C++ are not tested yet.
-- **anyOS Studio** shows parameters while typing, who calls a function and which types are derived from another. While a program is stopped, values stand behind the lines.
+- **anyOS Studio** shows parameters while typing, who calls a function and which types are derived from another. While a program is stopped, values stand behind the lines. A program can stop as soon as a variable changes, or at every exception.
 - **Font Viewer** opens font files again.
 
 ## 0.5.5874 (2026-12-26)

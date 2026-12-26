@@ -100,6 +100,8 @@ class Session {
     this.can = {};
     this.stops = 0;
     this.placed = new Map();
+    // Variables whose change stops the program.
+    this.changes = [];
     this.terminals = [];
     this.stopped = new Set();
     // Breakpoints that have counted far enough, for a debugger that stops there only once.
@@ -449,9 +451,30 @@ class Session {
 
   async exceptions() {
     const filters = (this.can.exceptionBreakpointFilters ?? [])
-      .filter((f) => f.default || this.about.exceptions?.includes(f.filter))
+      .filter((f) => this.debug.everyException || f.default || this.about.exceptions?.includes(f.filter))
       .map((f) => f.filter);
     if (this.can.exceptionBreakpointFilters?.length) await this.request('setExceptionBreakpoints', { filters }).catch(() => {});
+  }
+
+  /** Sends all of them, the protocol has no other way. False if the new one is refused. */
+  async watchChanges(list) {
+    const { breakpoints = [] } = await this.request('setDataBreakpoints', {
+      breakpoints: list.map(({ dataId, accessType }) => ({ dataId, accessType })),
+    });
+    list.forEach((c, i) => (c.real = breakpoints[i]?.id));
+    if (breakpoints.at(-1)?.verified === false && list.length > this.changes.length) {
+      await this.watchChanges(this.changes);
+      return false;
+    }
+    this.changes = list;
+    return true;
+  }
+
+  /** The variable that this stop is about, if the debugger lets us know. */
+  touched() {
+    if (this.reason?.reason !== 'data breakpoint') return undefined;
+    const hit = this.reason.hitBreakpointIds ?? [];
+    return (this.changes.find((c) => hit.includes(c.real)) ?? (this.changes.length === 1 ? this.changes[0] : undefined))?.name;
   }
 }
 
@@ -557,7 +580,8 @@ class Debug {
     this.host.connection.notify('anycode/debugChoices', { choices });
   }
 
-  async start({ run, name, configuration, breakpoints, watches, stopAtStart, plain }) {
+  async start({ run, name, configuration, breakpoints, watches, stopAtStart, plain, everyException }) {
+    this.everyException = everyException === true;
     // The last one may still be ending.
     await this.root?.stop();
     this.run = run;
@@ -772,6 +796,11 @@ class Debug {
     const session = this.active;
     // It may not have come up yet.
     if (action === 'stop') this.givenUp = number;
+    if (action === 'exceptions') {
+      this.everyException = open;
+      await Promise.all(this.sessions.filter((s) => s.send && s.state !== 'starting').map((s) => s.exceptions()));
+      return;
+    }
     if (!session) return;
     const thread = { threadId: session.thread };
     const run = async (command, args = thread) => {
@@ -821,6 +850,10 @@ class Debug {
           this.watched = this.watched.filter((w) => w !== text);
           return await this.look(session);
         case 'assign': return await this.assign(session, place, text);
+        case 'change': return await this.stopOnChange(session, place);
+        case 'unchange':
+          await session.watchChanges(session.changes.filter((c) => c.id !== id));
+          return this.show();
         case 'peek': {
           const answer = await this.evaluate(session, text, 'hover').catch(() => undefined);
           return this.tell('Value', { name: text, value: answer?.result ?? null });
@@ -835,6 +868,23 @@ class Debug {
     } catch (error) {
       if (session.state !== 'ended') this.write(`${error.message}\n`);
     }
+  }
+
+  async stopOnChange(session, place) {
+    const variable = this.find(place);
+    if (!variable || session.state !== 'stopped' || !session.can.supportsDataBreakpoints) return;
+    const frameId = this.view.frames.find((f) => f.level === this.view.frame)?.id;
+    const args = variable.container
+      ? { variablesReference: variable.container, name: variable.name }
+      : { name: variable.expression ?? variable.name, frameId };
+    const about = await session.request('dataBreakpointInfo', args).catch(() => undefined);
+    const accessType = about?.accessTypes?.includes('write') ? 'write' : about?.accessTypes?.[0];
+    if (!about?.dataId) return this.tell('Refused', {});
+    if (session.changes.some((c) => c.dataId === about.dataId)) return;
+    this.changeCount = (this.changeCount ?? 0) + 1;
+    const next = { id: this.changeCount, name: variable.name, dataId: about.dataId, accessType };
+    if (!(await session.watchChanges([...session.changes, next]).catch(() => false))) return this.tell('Refused', {});
+    this.show();
   }
 
   async pause() {
@@ -1091,6 +1141,9 @@ class Debug {
       reason: stopped ? active.reason?.reason : undefined,
       text: stopped ? (active.reason?.text ?? active.reason?.description) : undefined,
       placed: this.placed(),
+      changes: active.changes.map(({ id, name }) => ({ id, name })),
+      canWatch: active.can.supportsDataBreakpoints === true,
+      touched: stopped ? active.touched() : undefined,
       threads: stopped ? view.threads.map(({ id, name }) => ({ id, name })) : [],
       thread: view.threads.find((x) => x.session === active && x.real === active.thread)?.id ?? 0,
       frames: stopped ? view.frames.map(({ level, name, path: file, line }) => ({ level, name, path: file, line })) : [],
@@ -1105,4 +1158,4 @@ class Debug {
   }
 }
 
-module.exports = { Debug };
+module.exports = { Debug, Session };

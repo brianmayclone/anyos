@@ -7382,5 +7382,18 @@
   "Device not found.": "Gerät nicht gefunden.",
   "Not installed, started from {}": "Nicht installiert, gestartet aus {}",
   "The quick brown fox jumps over the lazy dog": "Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich",
-  "Add a site to publish a folder.": "Lege eine Website an, um einen Ordner zu veröffentlichen."
+  "Add a site to publish a folder.": "Lege eine Website an, um einen Ordner zu veröffentlichen.",
+  "Change Value...|Copy Value|Add to Watch|Stop When It Changes": "Wert ändern...|Wert kopieren|Überwachen|Bei Änderung anhalten",
+  "Change Value...|Copy Value|Remove|Stop When It Changes": "Wert ändern...|Wert kopieren|Entfernen|Bei Änderung anhalten",
+  "A variable changed": "Eine Variable hat sich geändert",
+  "The function has returned": "Die Funktion ist zurückgekehrt",
+  "An exception was thrown": "Eine Ausnahme wurde ausgelöst",
+  "At every exception": "Bei jeder Ausnahme",
+  "When {} changes": "Wenn sich {} ändert",
+  "{} changed": "{} hat sich geändert",
+  "{} changed from {} to {}": "{} hat sich von {} auf {} geändert",
+  "{} no longer exists": "{} gibt es nicht mehr",
+  "The debugger cannot watch this value": "Dieser Wert lässt sich nicht überwachen",
+  "The program stops at every exception": "Das Programm hält bei jeder Ausnahme an",
+  "The program stops only at exceptions that nothing handles": "Das Programm hält nur bei unbehandelten Ausnahmen an"
 }

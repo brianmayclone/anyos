@@ -21,6 +21,27 @@ pub struct View {
     pub failed: bool,
     /// The threads are the processors of a machine. Their names are numbers.
     pub machine: bool,
+    /// Variables whose change stops the program.
+    pub stops: Vec<Stop>,
+    /// The debugger can stop when a variable changes.
+    pub can_watch: bool,
+    /// The variable that has caused this stop.
+    pub touched: Option<Touched>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stop {
+    pub id: u32,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Touched {
+    pub name: String,
+    /// The value before and now, if the debugger says so.
+    pub values: Option<(String, String)>,
+    /// Its function has returned, so nothing watches it any more.
+    pub gone: bool,
 }
 
 impl Default for View {
@@ -36,6 +57,9 @@ impl Default for View {
             aborted: false,
             failed: false,
             machine: false,
+            stops: Vec::new(),
+            can_watch: false,
+            touched: None,
         }
     }
 }
@@ -75,6 +99,11 @@ pub trait Engine {
     fn busy(&self) -> bool;
     fn outcome(&self, breakpoint: &Breakpoint) -> Outcome;
     fn set_breakpoints(&mut self, wanted: &[Breakpoint]);
+    /// Stop at every exception, not only at those that nothing handles.
+    fn set_every_exception(&mut self, on: bool);
+    /// Stop when the variable changes. `Event::Refused` if that is impossible.
+    fn stop_on_change(&mut self, path: &str) -> bool;
+    fn forget_change(&mut self, id: u32);
     fn resume(&mut self) -> bool;
     fn pause(&mut self) -> bool;
     fn step_over(&mut self) -> bool;
@@ -155,7 +184,8 @@ fn variable(v: &Value) -> Variable {
 /// The reason as the window names it.
 fn reason(kind: &str, detail: &str) -> String {
     String::from(match kind {
-        "breakpoint" | "function breakpoint" | "data breakpoint" => "Breakpoint",
+        "breakpoint" | "function breakpoint" => "Breakpoint",
+        "data breakpoint" => "A variable changed",
         "step" | "goto" => "Step",
         "exception" if !detail.is_empty() => detail,
         "exception" => "The program aborted",
@@ -217,6 +247,7 @@ impl Remote {
                 let value = params["value"].as_str().map(String::from);
                 self.events.push(Event::Value(text(&params["name"]), value));
             }
+            "anycode/debugRefused" => self.events.push(Event::Refused),
             "anycode/debugEnded" => {
                 self.view.state = State::Ended;
                 self.events.push(match params["error"].as_str() {
@@ -264,9 +295,13 @@ impl Remote {
             frame: number(&params["frame"]),
             locals: list(&params["locals"]).iter().map(variable).collect(),
             watches: list(&params["watches"]).iter().map(variable).collect(),
-            aborted: false,
-            failed: false,
-            machine: false,
+            stops: list(&params["changes"])
+                .iter()
+                .map(|c| Stop { id: number(&c["id"]), name: text(&c["name"]) })
+                .collect(),
+            can_watch: params["canWatch"].as_bool() == Some(true),
+            touched: params["touched"].as_str().map(|name| Touched { name: name.into(), values: None, gone: false }),
+            ..View::default()
         };
         let stop = number(&params["stop"]);
         self.events.push(match self.view.state {
@@ -294,6 +329,19 @@ impl Engine for Remote {
     fn set_breakpoints(&mut self, wanted: &[Breakpoint]) {
         let breakpoints = Self::breakpoints(&self.mount, wanted);
         self.messages.push(("anycode/debugBreakpoints", object(&[("breakpoints", breakpoints)])));
+    }
+    fn set_every_exception(&mut self, on: bool) {
+        self.act("exceptions", &[("open", Value::Bool(on))]);
+    }
+    fn stop_on_change(&mut self, path: &str) -> bool {
+        self.view.is_stopped() && {
+            self.act("change", &[("path", path.into())]);
+            true
+        }
+    }
+    fn forget_change(&mut self, id: u32) {
+        self.view.stops.retain(|s| s.id != id);
+        self.act("unchange", &[("id", id.into())]);
     }
     fn resume(&mut self) -> bool {
         self.go("continue")

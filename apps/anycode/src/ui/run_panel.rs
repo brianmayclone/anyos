@@ -5,7 +5,7 @@ use libanyui_client as ui;
 use ui::IconType;
 
 use crate::logic::profile::short_name;
-use crate::logic::debugging::Debugging;
+use crate::logic::debugging::{self, Debugging};
 use crate::logic::gdb::{Outcome, State, Variable};
 use crate::logic::tasks::{TaskCategory, TaskManager};
 use crate::util::path;
@@ -50,6 +50,10 @@ pub struct RunPanel {
 pub struct DebugMenus {
     pub variable: ui::ContextMenu,
     pub watch: ui::ContextMenu,
+    /// For debuggers that can stop when a value changes.
+    pub changing_variable: ui::ContextMenu,
+    pub changing_watch: ui::ContextMenu,
+    pub change: ui::ContextMenu,
     pub place: ui::ContextMenu,
     pub breakpoint: ui::ContextMenu,
     pub breakpoints: ui::ContextMenu,
@@ -73,6 +77,10 @@ pub enum Node {
     Frame(u32),
     Thread(u32),
     Breakpoint(usize),
+    /// Stops at every exception, or not.
+    Exceptions,
+    /// A variable whose change stops the program.
+    Change(u32),
     Text,
 }
 
@@ -381,10 +389,12 @@ impl RunPanel {
         let t = anyos_std::i18n::t;
         self.session.set_visible(debug.active());
         self.idle.set_visible(!debug.active());
-        self.breakpoints_view.set_visible(!debug.breakpoints.is_empty());
         self.breakpoints.clear();
         for i in 0..debug.breakpoints.len() {
             breakpoint_row(&self.breakpoints, u32::MAX, debug, i);
+        }
+        if debugging::knows_exceptions() {
+            exceptions_row(&self.breakpoints, u32::MAX);
         }
         let Some(gdb) = debug.session.as_ref().map(|s| s.engine.view()) else {
             self.nodes.clear();
@@ -465,19 +475,29 @@ impl RunPanel {
                 }
             }
         }
-        if !debug.breakpoints.is_empty() {
-            let section = self.section(Section::Breakpoints, t("Breakpoints"), "circle-dot");
-            for i in 0..debug.breakpoints.len() {
-                breakpoint_row(&self.debug_tree, section, debug, i);
-                self.nodes.push(Node::Breakpoint(i));
-            }
+        let section = self.section(Section::Breakpoints, t("Breakpoints"), "circle-dot");
+        for i in 0..debug.breakpoints.len() {
+            breakpoint_row(&self.debug_tree, section, debug, i);
+            self.nodes.push(Node::Breakpoint(i));
+        }
+        for stop in &gdb.stops {
+            let node = self.debug_tree.add_child(section, &anyos_std::i18n::tf("When {} changes", &[&stop.name]));
+            set_node_icon(&self.debug_tree, node, "eye", tc.destructive);
+            self.nodes.push(Node::Change(stop.id));
+        }
+        if debugging::knows_exceptions() {
+            exceptions_row(&self.debug_tree, section);
+            self.nodes.push(Node::Exceptions);
         }
         self.opened = self.expanded();
         if let Some(menus) = &self.menus {
             for (i, node) in self.nodes.iter().enumerate() {
                 let menu = match node {
+                    Node::Variable { .. } if gdb.can_watch && stopped => &menus.changing_variable,
                     Node::Variable { .. } => &menus.variable,
+                    Node::Watch { .. } if gdb.can_watch && stopped => &menus.changing_watch,
                     Node::Watch { .. } => &menus.watch,
+                    Node::Change(_) => &menus.change,
                     Node::Frame(_) | Node::Thread(_) => &menus.place,
                     Node::Breakpoint(_) => &menus.breakpoint,
                     Node::Section(Section::Breakpoints) => &menus.breakpoints,
@@ -587,6 +607,16 @@ impl RunPanel {
         note(&self.run_command_label, t("Open a workspace or configure build tools."));
         note(&self.toolchain_label, t("Toolchain: not configured"));
     }
+}
+
+/// A click on this row switches it.
+fn exceptions_row(tree: &ui::TreeView, parent: u32) {
+    let tc = ui::theme::colors();
+    let on = crate::app().config.every_exception;
+    let label = anyos_std::i18n::t("At every exception");
+    let node = if parent == u32::MAX { tree.add_root(label) } else { tree.add_child(parent, label) };
+    set_node_icon(tree, node, if on { "circle-dot" } else { "circle" }, if on { tc.destructive } else { tc.text_secondary });
+    tree.set_node_text_color(node, if on { tc.text } else { tc.text_secondary });
 }
 
 fn breakpoint_row(tree: &ui::TreeView, parent: u32, debug: &Debugging, index: usize) {

@@ -2,7 +2,7 @@
 //! into text and answers into state, the caller moves the bytes.
 use alloc::{format, string::String, vec::Vec};
 
-use super::debug_engine::{Engine, View};
+use super::debug_engine::{Engine, Stop, Touched, View};
 
 const MAX_FRAMES: u32 = 200;
 const MAX_CHILDREN: u32 = 200;
@@ -231,6 +231,7 @@ pub enum Outcome {
 const LOG: &str = include_str!("breakpoint_log.py");
 const LOGGED: &str = "anyos-log:";
 
+const RUST_PANIC: &str = "std::panicking::rust_panic";
 const GO_PANIC: &str = "runtime.fatalpanic";
 const GO_FATAL: &str = "runtime.fatalthrow";
 
@@ -316,7 +317,12 @@ pub enum Event {
     Failed(String),
     /// What a breakpoint writes instead of stopping.
     Message(String),
+    /// The variable cannot be watched.
+    Refused,
 }
+
+/// Most bytes of a variable that the processor watches: four places of eight.
+const MOST_WATCHED: u32 = 32;
 
 #[derive(Clone, Debug)]
 enum Ask {
@@ -325,6 +331,14 @@ enum Ask {
     Connect,
     Resume,
     Break(Breakpoint),
+    /// Stop at every exception of C++.
+    Catch,
+    /// Steps to watch a variable: how the program names it, how large it is,
+    /// whether it has a place in memory.
+    ChangeName { name: String },
+    ChangeSize { name: String, expression: String },
+    ChangePlace { name: String, expression: String },
+    Change { name: String },
     Threads,
     Frames,
     Locals,
@@ -390,6 +404,11 @@ pub struct Gdb {
     /// Breakpoints with a message so far, which gives each its number.
     logs: u32,
     wanted: Vec<Breakpoint>,
+    /// Whether every exception is wanted, and the number once GDB knows.
+    exceptions: bool,
+    catching: Option<u32>,
+    /// Watched variables to give up at the next stop.
+    given_up: Vec<u32>,
     /// The condition of the breakpoint that comes next could not be checked.
     unknown: bool,
     /// Stopped only to change breakpoints, goes on by itself.
@@ -457,6 +476,7 @@ impl Gdb {
         let mut gdb = Self::prepared(mount, socket, breakpoints);
         // Else GDB would look for the libraries of a Linux process.
         gdb.view.machine = true;
+        gdb.view.can_watch = false;
         gdb.send(Ask::Ignore, "-gdb-set osabi none");
         gdb.send(Ask::Ignore, "-gdb-set architecture i386:x86-64");
         gdb.send(Ask::Program, &format!("-gdb-set solib-search-path {folder}"));
@@ -469,6 +489,7 @@ impl Gdb {
     pub fn kernel(mount: &str, program: &str, socket: &str, breakpoints: &[Breakpoint]) -> Self {
         let mut gdb = Self::prepared(mount, socket, breakpoints);
         gdb.view.machine = true;
+        gdb.view.can_watch = false;
         gdb.send(Ask::Ignore, "-gdb-set osabi none");
         gdb.send(Ask::Program, &format!("-file-exec-and-symbols {}", quote(program)));
         gdb.entry = "kernel_main";
@@ -493,6 +514,9 @@ impl Gdb {
             placed: Vec::new(),
             logs: 0,
             wanted: breakpoints.to_vec(),
+            exceptions: false,
+            catching: None,
+            given_up: Vec::new(),
             unknown: false,
             silent: false,
             open: Vec::new(),
@@ -525,6 +549,7 @@ impl Gdb {
         let trusted = quote(&format!("add-auto-load-safe-path {}", super::go::PRINTERS));
         gdb.send(Ask::Ignore, &format!("-interpreter-exec console {trusted}"));
         gdb.send(Ask::Ignore, "-enable-pretty-printing");
+        gdb.view.can_watch = true;
         gdb.python(&format!("exec(bytes.fromhex('{}').decode())", hex(LOG)));
         gdb
     }
@@ -553,6 +578,10 @@ impl Gdb {
              gdb.pretty_printers.append(lambda v: gdb_lookup.printer(v) if v.type.tag else None)"
         );
         self.send(Ask::Ignore, &format!("-interpreter-exec console {}", quote(&script)));
+        // A panic only unwinds the thread, and the cause would be lost.
+        if self.ends.is_empty() {
+            self.ends = &[RUST_PANIC];
+        }
     }
 
     /// Go ends a program by itself when nothing handles a panic. It has to stop
@@ -615,7 +644,9 @@ impl Gdb {
     // ── Breakpoints ────────────────────────────────────────────
 
     fn differs(&self) -> bool {
-        self.wanted.len() != self.placed.len()
+        self.exceptions != self.catching.is_some()
+            || !self.given_up.is_empty()
+            || self.wanted.len() != self.placed.len()
             || self.wanted.iter().any(|w| !self.placed.iter().any(|p| p.wanted == *w))
     }
 
@@ -625,6 +656,21 @@ impl Gdb {
     }
 
     fn place_breakpoints(&mut self) {
+        for number in core::mem::take(&mut self.given_up) {
+            self.send(Ask::Ignore, &format!("-break-delete {number}"));
+        }
+        match self.catching {
+            None if self.exceptions && !self.machine => {
+                // The answer brings the number.
+                self.catching = Some(0);
+                self.send(Ask::Catch, "-catch-throw");
+            }
+            Some(number) if !self.exceptions && number > 0 => {
+                self.catching = None;
+                self.send(Ask::Ignore, &format!("-break-delete {number}"));
+            }
+            _ => {}
+        }
         let mut kept = Vec::new();
         for placed in core::mem::take(&mut self.placed) {
             if self.wanted.contains(&placed.wanted) {
@@ -874,6 +920,54 @@ impl Gdb {
                 }
                 return;
             }
+            Ask::Catch => {
+                self.catching = answer.get("bkpt").map(|b| b.number("number")).filter(|_| !failed);
+                if failed {
+                    // Else it would be asked for at every stop.
+                    self.exceptions = false;
+                }
+                return;
+            }
+            Ask::ChangeName { name } => {
+                let expression = answer.string("path_expr");
+                if failed || expression.is_empty() {
+                    events.push(Event::Refused);
+                } else if stop == self.stop {
+                    self.watch_change(name, expression);
+                }
+                return;
+            }
+            Ask::ChangeSize { name, expression } => {
+                if failed || !(1..=MOST_WATCHED).contains(&answer.number("value")) {
+                    events.push(Event::Refused);
+                } else if stop == self.stop {
+                    let command = format!("-data-evaluate-expression {} {}", self.here(), quote(&format!("&({expression})")));
+                    self.send(Ask::ChangePlace { name, expression }, &command);
+                }
+                return;
+            }
+            Ask::ChangePlace { name, expression } => {
+                if failed {
+                    // It lives in a register. GDB would then stop the program
+                    // after every single instruction to look.
+                    events.push(Event::Refused);
+                } else if stop == self.stop {
+                    let command = format!("-break-watch {} {}", self.here(), quote(&expression));
+                    self.send(Ask::Change { name }, &command);
+                }
+                return;
+            }
+            Ask::Change { name } => {
+                match answer.get("wpt").filter(|_| !failed) {
+                    Some(info) => {
+                        let id = info.number("number");
+                        self.stops.push(Stop { id, name });
+                        events.push(Event::Changed);
+                    }
+                    None => events.push(Event::Refused),
+                }
+                return;
+            }
             Ask::Resume if failed => {
                 events.push(Event::Console(format!("{message}\n")));
                 return;
@@ -1119,10 +1213,15 @@ impl Gdb {
         self.frames = answer.get("frame").map(|f| self.read_frame(f)).into_iter().collect();
         let function = self.frames.first().map_or("", |f| f.function.as_str());
         let fatal = self.ends.contains(&function);
-        let panicked = function == GO_PANIC;
-        self.aborted |= fatal;
+        let panicked = matches!(function, GO_PANIC | RUST_PANIC);
+        let thrown = reason == "breakpoint-hit" && self.catching.is_some_and(|n| n > 0 && n == answer.number("bkptno"));
+        self.aborted |= fatal || thrown;
+        self.touched = self.touch(reason, answer);
         let text = match reason {
             "breakpoint-hit" if fatal => String::from(if panicked { "The program panicked" } else { "The program aborted" }),
+            "breakpoint-hit" if thrown => String::from("An exception was thrown"),
+            "watchpoint-trigger" => String::from("A variable changed"),
+            "watchpoint-scope" => String::from("The function has returned"),
             "breakpoint-hit" if unknown => String::from("The condition cannot be checked here"),
             "breakpoint-hit" => String::from("Breakpoint"),
             "end-stepping-range" | "location-reached" => String::from("Step"),
@@ -1139,6 +1238,31 @@ impl Gdb {
         };
         self.look();
         events.push(Event::Stopped(text));
+    }
+}
+
+impl Gdb {
+    fn watch_change(&mut self, name: String, expression: String) {
+        let command = format!("-data-evaluate-expression {} {}", self.here(), quote(&format!("sizeof ({expression})")));
+        self.send(Ask::ChangeSize { name, expression }, &command);
+    }
+
+    /// The watched variable that a stop is about.
+    fn touch(&mut self, reason: &str, answer: &Item) -> Option<Touched> {
+        let (id, values) = match reason {
+            "watchpoint-trigger" => {
+                let value = answer.get("value")?;
+                (answer.get("wpt")?.number("number"), Some((value.string("old"), value.string("new"))))
+            }
+            "watchpoint-scope" => (answer.number("wpnum"), None),
+            _ => return None,
+        };
+        let name = self.stops.iter().find(|s| s.id == id)?.name.clone();
+        let gone = values.is_none();
+        if gone {
+            self.stops.retain(|s| s.id != id);
+        }
+        Some(Touched { name, values, gone })
     }
 }
 
@@ -1321,6 +1445,34 @@ impl Engine for Gdb {
 
     fn set_breakpoints(&mut self, wanted: &[Breakpoint]) {
         self.wanted = wanted.to_vec();
+        self.apply();
+    }
+
+    fn set_every_exception(&mut self, on: bool) {
+        self.exceptions = on;
+        self.apply();
+    }
+
+    fn stop_on_change(&mut self, path: &str) -> bool {
+        if !self.is_stopped() || !self.can_watch {
+            return false;
+        }
+        let Some(variable) = self.variable(|v| v.path == path && !v.object.is_empty()) else { return false };
+        let (name, object) = (variable.name.clone(), variable.object.clone());
+        self.send(Ask::ChangeName { name }, &format!("-var-info-path-expression {object}"));
+        true
+    }
+
+    fn forget_change(&mut self, id: u32) {
+        self.stops.retain(|s| s.id != id);
+        self.given_up.push(id);
+        self.apply();
+    }
+}
+
+impl Gdb {
+    /// Tells GDB about changed breakpoints as soon as the program stands still.
+    fn apply(&mut self) {
         match self.state {
             State::Stopped => self.place_breakpoints(),
             // The program has to stand still for the change.
@@ -1494,6 +1646,24 @@ mod tests {
 
         impl Session {
             fn new(name: &str, breakpoints: &[Breakpoint]) -> Option<Self> {
+                let source = std::fs::canonicalize(SOURCE).unwrap();
+                Self::of(name, "cc", &["-O0", "-pthread"], source.to_str().unwrap(), breakpoints)
+            }
+
+            /// Builds a source text of the test itself.
+            fn written(name: &str, compiler: &str, text: &str, breakpoints: &[u32]) -> Option<Self> {
+                let kind = if compiler == "rustc" { "rs" } else { "cpp" };
+                let source = std::env::temp_dir().join(format!("anycode-{name}-{}.{kind}", std::process::id()));
+                std::fs::write(&source, text).unwrap();
+                let source = source.to_str().unwrap();
+                let stops: Vec<Breakpoint> = breakpoints
+                    .iter()
+                    .map(|&line| Breakpoint { file_path: format!("/mnt{source}"), line, enabled: true, ..Default::default() })
+                    .collect();
+                Self::of(name, compiler, &[], source, &stops)
+            }
+
+            fn of(name: &str, compiler: &str, options: &[&str], source: &str, breakpoints: &[Breakpoint]) -> Option<Self> {
                 if Command::new("gdb").arg("--version").output().is_err() {
                     std::eprintln!("gdb is missing, nothing was checked");
                     return None;
@@ -1501,8 +1671,7 @@ mod tests {
                 let folder = std::env::temp_dir().join(format!("anycode-gdb-{name}-{}", std::process::id()));
                 std::fs::create_dir_all(&folder).unwrap();
                 let program = folder.join("debuggee");
-                let source = std::fs::canonicalize(SOURCE).unwrap();
-                let built = Command::new("cc").args(["-g", "-O0", "-pthread", "-o"])
+                let built = Command::new(compiler).arg("-g").args(options).arg("-o")
                     .arg(&program).arg(source).status().unwrap();
                 assert!(built.success());
                 let mut child = Command::new("gdb").args(["-q", "-nx", "--interpreter=mi3"])
@@ -1519,6 +1688,9 @@ mod tests {
                     }
                 });
                 let mut gdb = Gdb::new("/mnt", program.to_str().unwrap(), "/s", breakpoints);
+                if compiler == "rustc" {
+                    gdb.ends = &[RUST_PANIC];
+                }
                 gdb.low_level = true;
                 gdb.program_waits();
                 Some(Self { gdb, child, output, events: Vec::new() })
@@ -1590,6 +1762,93 @@ mod tests {
             s.stop("The condition cannot be checked here");
             assert!(s.gdb.step_over());
             s.stop("Step");
+        }
+
+        const CHANGING: &str = "\
+#include <stdexcept>
+struct Point { int x; int y; };
+struct Big { long many[9]; };
+static int work(int n) {
+    int total = 0;
+    Point place{1, 2};
+    Big big{};
+    for (int i = 0; i < n; i++) total += i;
+    place.y = total;
+    return place.y + big.many[0];
+}
+int main() {
+    int all = work(3);
+    try { throw std::runtime_error(\"first\"); } catch (const std::exception &) { all++; }
+    return all;
+}
+";
+
+        fn touched(s: &Session) -> (String, Option<(String, String)>, bool) {
+            let t = s.gdb.touched.clone().unwrap();
+            (t.name, t.values, t.gone)
+        }
+
+        fn watch(s: &mut Session, path: &str) {
+            let before = s.gdb.stops.len();
+            assert!(s.gdb.stop_on_change(path));
+            s.until("watch", |s| s.gdb.stops.len() > before);
+            s.events.clear();
+        }
+
+        #[test]
+        fn a_change_stops_the_program() {
+            let Some(mut s) = Session::written("change", "g++", CHANGING, &[7]) else { return };
+            s.stop("Breakpoint");
+            watch(&mut s, "total");
+            s.gdb.set_open("place", true);
+            s.until("parts", |s| s.local("place").children.len() == 2 && !s.gdb.busy());
+            let member = s.local("place").children[1].path.clone();
+            watch(&mut s, &member);
+            // Larger than what the processor can watch.
+            assert!(s.gdb.stop_on_change("big"));
+            s.until("refused", |s| s.events.contains(&Event::Refused));
+            s.events.clear();
+            s.gdb.set_breakpoints(&[]);
+            let values = |a: &str, b: &str| Some((a.into(), b.into()));
+            s.gdb.resume();
+            s.stop("A variable changed");
+            // Adding zero is no change.
+            assert_eq!(touched(&s), ("total".into(), values("0", "1"), false));
+            let total = s.gdb.stops[0].id;
+            s.gdb.forget_change(total);
+            s.gdb.resume();
+            s.stop("A variable changed");
+            assert_eq!(touched(&s), ("y".into(), values("2", "3"), false));
+            s.gdb.resume();
+            s.stop("The function has returned");
+            assert_eq!(touched(&s), ("y".into(), None, true));
+            assert!(s.gdb.stops.is_empty());
+        }
+
+        #[test]
+        fn every_exception_stops_the_program() {
+            let Some(mut s) = Session::written("throw", "g++", CHANGING, &[13]) else { return };
+            s.gdb.set_every_exception(true);
+            s.stop("Breakpoint");
+            s.until("catch", |s| s.gdb.catching.is_some_and(|n| n > 0));
+            s.gdb.resume();
+            s.stop("An exception was thrown");
+            assert!(s.gdb.aborted);
+            assert!(s.gdb.frames.iter().any(|f| f.function == "main" && f.line == 13));
+            s.gdb.set_every_exception(false);
+            s.gdb.resume();
+            s.until("end", |s| s.events.iter().any(|e| matches!(e, Event::Ended(_))));
+        }
+
+        #[test]
+        fn a_panic_stops_a_rust_program() {
+            let text = "fn main() {\n    let v = vec![1];\n    let i = std::env::args().count() + 4;\n    println!(\"{}\", v[i]);\n}\n";
+            let Some(mut s) = Session::written("panic", "rustc", text, &[2]) else { return };
+            s.stop("Breakpoint");
+            assert!(s.gdb.resume());
+            s.stop("The program panicked");
+            let cause = s.gdb.frames.iter().find(|f| !f.handles_failure()).unwrap();
+            assert_eq!(cause.line, 3);
         }
 
         #[test]

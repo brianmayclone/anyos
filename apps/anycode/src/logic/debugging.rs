@@ -650,6 +650,7 @@ fn begin_session(target: Target) {
         for watch in &s.debug.watches {
             session.engine.watch(watch);
         }
+        session.engine.set_every_exception(s.config.every_exception);
     }
     s.debug.timer = ui::set_timer(TICK, poll);
     crate::start_build_timer();
@@ -750,6 +751,15 @@ pub fn run_to_cursor() {
     }
 }
 
+/// What happened to a variable that is watched.
+fn changed(touched: &super::debug_engine::Touched) -> String {
+    match &touched.values {
+        Some((old, new)) => tf("{} changed from {} to {}", &[&touched.name, old, new]),
+        None if touched.gone => tf("{} no longer exists", &[&touched.name]),
+        None => tf("{} changed", &[&touched.name]),
+    }
+}
+
 fn poll() {
     let s = app();
     let Some(session) = &mut s.debug.session else { return };
@@ -760,7 +770,10 @@ fn poll() {
         match event {
             Event::Stopped(reason) => {
                 assist::forget_value();
-                s.debug.reason = String::from(t(&reason));
+                s.debug.reason = match &session.engine.view().touched {
+                    Some(touched) => changed(touched),
+                    None => String::from(t(&reason)),
+                };
                 s.debug.arrived = true;
                 status(&s.debug.reason);
                 // The program's window may cover the code.
@@ -775,6 +788,7 @@ fn poll() {
             }
             Event::Changed => show = true,
             Event::Message(text) => s.output.append(&text),
+            Event::Refused => status(t("The debugger cannot watch this value")),
             Event::Console(text) => {
                 super::commands::program_wrote(&text);
                 s.output.append_debug(&text)
@@ -1018,6 +1032,41 @@ pub fn remove_breakpoint(index: usize) {
         list.remove(index);
         breakpoints_changed();
     }
+}
+
+/// Rust and Go always stop at a panic, a kernel has no exceptions of that kind.
+pub fn knows_exceptions() -> bool {
+    app().current_project.as_ref().is_some_and(|p| {
+        !p.kernel && p.driver.is_none() && !matches!(p.project_type, super::project::ProjectType::Cargo | super::project::ProjectType::RustFolder | super::project::ProjectType::Go)
+    })
+}
+
+/// Stop at every exception, or only at those that nothing handles.
+pub fn toggle_exceptions() {
+    let s = app();
+    s.config.every_exception = !s.config.every_exception;
+    let on = s.config.every_exception;
+    s.config.save();
+    if let Some(session) = &mut s.debug.session {
+        session.engine.set_every_exception(on);
+    }
+    status(t(if on { "The program stops at every exception" } else { "The program stops only at exceptions that nothing handles" }));
+    refresh();
+}
+
+/// Stops the program as soon as this variable gets another value.
+pub fn stop_on_change(path: &str) {
+    if !with(|e| e.stop_on_change(path)) {
+        status(t("The debugger cannot watch this value"));
+    }
+}
+
+pub fn forget_change(id: u32) {
+    with(|e| {
+        e.forget_change(id);
+        true
+    });
+    refresh();
 }
 
 pub fn remove_all_breakpoints() {
