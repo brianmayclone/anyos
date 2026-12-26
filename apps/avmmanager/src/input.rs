@@ -72,6 +72,7 @@ pub fn register(win: &ui::Window, screen: ui::Canvas) {
     });
     win.on_focus(|_| {
         app().console.focused = true;
+        app().console.text_due = true;
         app().choose_pointer();
     });
     win.on_blur(|_| {

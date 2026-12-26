@@ -7,6 +7,7 @@
 //! `NEEDS_RESET`, and the device stands still until the driver starts over.
 use alloc::vec::Vec;
 
+pub(super) mod console;
 pub(super) mod disk;
 pub(super) mod gpu;
 pub(super) mod network;

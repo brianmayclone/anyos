@@ -3695,6 +3695,8 @@
   "Choose the installation medium first.": "Choisissez d’abord le support d’installation.",
   "Disconnecting a disk keeps its file.": "Déconnecter un disque conserve son fichier.",
   "Windows has no drivers for them and does not start.": "Windows n’a pas de pilotes pour eux et ne démarre pas avec.",
+  "Share the clipboard": "Partager le presse-papiers",
+  "Copied text goes both ways. Linux needs spice-vdagent for this, Windows the SPICE guest tools.": "Le texte copié sert des deux côtés. Linux a besoin de spice-vdagent, Windows des outils invités SPICE.",
   "Fast disks and network for Linux": "Disques et réseau rapides pour Linux",
   "Disks": "Disques",
   "Disks and installation files are kept.": "Les disques et fichiers d’installation sont conservés.",

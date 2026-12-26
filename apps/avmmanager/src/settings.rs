@@ -20,6 +20,7 @@ pub struct Settings {
     uefi: (ui::View, ui::Toggle, ui::Label),
     secure: (ui::View, ui::Toggle),
     virtio: (ui::View, ui::Toggle),
+    clipboard: (ui::View, ui::Toggle),
     network: (ui::Label, ui::Card),
     nics: [ui::DropDown; 2],
     kernel: (ui::Label, ui::Card),
@@ -51,14 +52,6 @@ impl Settings {
         let status = form::status(&bar);
         let (scroll, body) = form::scroll_page(&root);
 
-        let (_, card) = form::section(&body, t("General"));
-        let name = form::field(&card, t("Name"), "", true);
-        name.set_max_length(64);
-
-        let (_, card) = form::section(&body, t("Performance"));
-        let memory = Choice::new(&card, t("Memory"), false);
-        let cpus = Choice::new(&card, t("Processors"), false);
-
         let switch = |card: &ui::Card, text: &str, last: bool| {
             let row = form::line(card, "", last);
             let toggle = ui::Toggle::new(false);
@@ -69,6 +62,16 @@ impl Settings {
             row.add(&toggle);
             (row, toggle)
         };
+        let (_, card) = form::section(&body, t("General"));
+        let name = form::field(&card, t("Name"), "", false);
+        name.set_max_length(64);
+        let clipboard = switch(&card, t("Share the clipboard"), true);
+        form::note(&body, t("Copied text goes both ways. Linux needs spice-vdagent for this, Windows the SPICE guest tools."));
+
+        let (_, card) = form::section(&body, t("Performance"));
+        let memory = Choice::new(&card, t("Memory"), false);
+        let cpus = Choice::new(&card, t("Processors"), false);
+
         let virtio = switch(&card, t("Fast disks and network for Linux"), true);
         form::note(&body, t("Windows has no drivers for them and does not start."));
 
@@ -157,6 +160,7 @@ impl Settings {
             uefi,
             secure,
             virtio,
+            clipboard,
             network,
             nics,
             kernel,
@@ -208,7 +212,9 @@ impl Settings {
         self.secure.0.set_visible(!direct);
         self.secure.1.set_state(vm.secure as u32);
         self.virtio.0.set_visible(!direct);
+        self.clipboard.0.set_visible(!direct);
         self.virtio.1.set_state(vm.fast_devices as u32);
+        self.clipboard.1.set_state(vm.clipboard as u32);
         self.show_buttons();
         self.network.0.set_visible(!direct);
         self.network.1.set_visible(!direct);
@@ -240,6 +246,7 @@ impl Settings {
             uefi: old.source != Source::Kernel && self.uefi.1.get_state() != 0,
             secure: old.source != Source::Kernel && self.uefi.1.get_state() != 0 && self.secure.1.get_state() != 0,
             fast_devices: old.source != Source::Kernel && self.virtio.1.get_state() != 0,
+            clipboard: old.source != Source::Kernel && self.clipboard.1.get_state() != 0,
         }
     }
 }

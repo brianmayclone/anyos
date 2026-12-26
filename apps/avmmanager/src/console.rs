@@ -1,5 +1,5 @@
 //! The running machine: its screen, or its text output for developers.
-use crate::{app, look::*};
+use crate::{app, clipboard::{self, Clipboard, Way}, look::*};
 use anyos_std::{format, i18n::t, String, Vec};
 use libanyui_client::{self as ui, theme::colors, Widget};
 
@@ -39,6 +39,12 @@ pub struct Console {
     pub pointer_hidden: bool,
     pub prefer_screen: bool,
     pub fullscreen: bool,
+    /// The machine may use the clipboard of anyOS.
+    pub shares_text: bool,
+    /// Look at the clipboard as soon as the machine is in front.
+    pub text_due: bool,
+    /// The text that both sides have
+    pub shared: String,
 }
 
 const LIGHT: u32 = 0xFFE6E6E8;
@@ -142,6 +148,9 @@ impl Console {
             focused: true,
             pointer_hidden: false,
             prefer_screen: false,
+            shares_text: false,
+            text_due: false,
+            shared: String::new(),
             fullscreen: false,
         }
     }
@@ -149,6 +158,7 @@ impl Console {
     pub fn show(&mut self, mode: Mode, running: bool) {
         self.mode = mode;
         self.viewing = mode == Mode::Screen;
+        self.text_due = true;
         self.text.set_visible(mode == Mode::Text);
         self.entry.set_visible(running);
         self.backdrop.set_visible(mode != Mode::Text);
@@ -158,6 +168,31 @@ impl Console {
             Mode::Screen => self.screen.focus(),
             Mode::Text if running => self.input.focus(),
             _ => self.root.focus(),
+        }
+    }
+
+    /// The guest takes part in the clipboard only while people work with it.
+    pub fn share_text(&mut self, slot: &Clipboard) {
+        let copied = slot.take(Way::FromGuest);
+        if !self.shares_text || !self.viewing || !self.focused {
+            return;
+        }
+        if let Some(text) = copied {
+            ui::clipboard_set(&text);
+            self.shared = text;
+        }
+        if !self.text_due {
+            return;
+        }
+        let mut data = anyos_std::vec![0; clipboard::LIMIT + 1];
+        let bytes = ui::clipboard_get(&mut data) as usize;
+        let text = core::str::from_utf8(&data[..bytes]).unwrap_or("");
+        // Nothing that the guest could take, or nothing new
+        if text.is_empty() || bytes > clipboard::LIMIT || text == self.shared {
+            self.text_due = false;
+        } else if slot.put(Way::ToGuest, text) {
+            self.shared = String::from(text);
+            self.text_due = false;
         }
     }
 

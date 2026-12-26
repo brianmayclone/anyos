@@ -24,6 +24,9 @@ pub const POWER_BUTTON: u8 = 0xfb;
 /// The packets that start with 0xfc to 0xff carry gamepad, pointer and keys.
 pub const DISPLAY_SIZE: u8 = 0xfa;
 
+/// Longest text of the clipboard that a guest and anyOS share, in bytes
+pub const CLIPBOARD_LIMIT: usize = 1 << 20;
+
 /// Bit in the width of a shared picture: it contains the pointer of the guest.
 pub const OWN_POINTER: u32 = 1 << 31;
 

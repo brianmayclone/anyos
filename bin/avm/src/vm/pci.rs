@@ -43,6 +43,7 @@ const NETWORK_SLOTS: [u8; 2] = [5, 7];
 /// Capability of a virtio device for interrupt messages
 const MESSAGES: u8 = 0x90;
 const DISK_SLOTS: [u8; 3] = [8, 9, 10];
+const CHANNEL_SLOT: u8 = 11;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TrainingSlot {
@@ -136,6 +137,15 @@ impl PciBus {
     /// A disk of `virtio/disk.rs`.
     pub(super) fn add_disk(&mut self, index: usize) {
         self.devices.push(PciDevice::virtio(DISK_SLOTS[index], 0x1042, 1, 1));
+    }
+
+    /// The channel of `virtio/console.rs`.
+    pub(super) fn add_channel(&mut self) {
+        self.devices.push(PciDevice::virtio(CHANNEL_SLOT, 0x1043, 7, 6));
+    }
+
+    pub(super) fn channel(&self) -> Option<VirtioSlot> {
+        self.virtio(CHANNEL_SLOT, 0)
     }
 
     /// In the slot of the other card, so that systems keep the name.

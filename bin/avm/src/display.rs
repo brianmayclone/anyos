@@ -1,6 +1,6 @@
 //! Optional shared-memory video link to the desktop application.
-use crate::transfer;
-use anyos_std::{ipc, sys, Vec};
+use crate::{clipboard::{self, Clipboard, Way}, transfer};
+use anyos_std::{ipc, sys, String, Vec};
 use avm::vm::VmInstance;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -14,6 +14,9 @@ pub struct Display {
     published_size: (usize, usize),
     frame: Vec<u32>,
     tray: Option<(transfer::Slot, transfer::Receiver)>,
+    clipboard: Option<Clipboard>,
+    /// Text of the guest that the manager has no room for yet
+    copied: Option<String>,
 }
 
 impl Display {
@@ -38,8 +41,11 @@ impl Display {
         } else {
             None
         };
+        let room = ipc::shm_size(id) as usize >= clipboard::SIZE;
         Ok(Some(Self {
             tray,
+            clipboard: room.then(|| unsafe { Clipboard::new(base as *mut u8) }),
+            copied: None,
             id,
             address: base as usize,
             seq: 0,
@@ -52,6 +58,15 @@ impl Display {
     pub fn receive(&mut self, inst: &mut VmInstance) {
         if let Some((tray, receiver)) = &mut self.tray {
             receiver.step(tray, |image| inst.insert_dvd(image));
+        }
+        if let Some(clipboard) = &self.clipboard {
+            if let Some(text) = clipboard.take(Way::ToGuest) {
+                inst.offer_text(text);
+            }
+            self.copied = inst.copied_text().or_else(|| self.copied.take());
+            if self.copied.as_ref().is_some_and(|text| clipboard.put(Way::FromGuest, text)) {
+                self.copied = None;
+            }
         }
     }
 

@@ -5,6 +5,8 @@
 anyos_std::entry!(main);
 
 mod assistant;
+#[path = "../../../bin/avm/src/clipboard.rs"]
+mod clipboard;
 mod console;
 mod disc;
 mod display;
@@ -398,6 +400,8 @@ impl App {
             self.running = Some(vm.name.clone());
             self.console.import.enabled = vm.source != Source::Kernel && vm.medium.is_empty();
             self.console.prefer_screen = vm.source != Source::Kernel;
+            self.console.shares_text = vm.clipboard;
+            self.console.shared.clear();
             let starting = format!("{}  ·  {}", vm.name, t("Starting…"));
             self.console.wait_for(&starting);
         }
@@ -443,6 +447,7 @@ impl App {
         let mut appeared = false;
         if let Some(mut display) = s.display.take() {
             self.console.import.poll(&display.tray);
+            self.console.share_text(&display.clipboard);
             let first = !display.ready();
             if first || self.console.viewing {
                 let area = self.console.backdrop.get_size();

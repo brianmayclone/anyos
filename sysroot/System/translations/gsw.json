@@ -2741,6 +2741,8 @@
   "Choose the installation medium first.": "Wähl zersch ds Installationsmedium.",
   "Disconnecting a disk keeps its file.": "Bim Trenne vonere Feschtplatte blibt ihri Datei erhalte.",
   "Windows has no drivers for them and does not start.": "Windows hät defür kei Triiber und startet demit nöd.",
+  "Share the clipboard": "Zwüscheablag gmeinsam bruuche",
+  "Copied text goes both ways. Linux needs spice-vdagent for this, Windows the SPICE guest tools.": "Kopierte Text gilt uf beidne Siite. Linux bruucht defür spice-vdagent, Windows d SPICE-Gasttools.",
   "Fast disks and network for Linux": "Schnälli Feschtplatte und schnälls Netzwerk für Linux",
   "Disks": "Feschtplatte",
   "Disks and installation files are kept.": "Feschtplatte u Installationsdateie blybe erhalte.",

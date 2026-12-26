@@ -71,6 +71,8 @@ pub struct Machine {
     /// Attaches virtio disks. A system that was installed without them may miss
     /// the driver at its start.
     pub fast_devices: bool,
+    /// Copied text goes to the guest and back.
+    pub clipboard: bool,
 }
 
 impl Machine {
@@ -104,6 +106,7 @@ impl Machine {
             uefi: false,
             secure: false,
             fast_devices: false,
+            clipboard: false,
         }
     }
 
@@ -273,6 +276,9 @@ impl Machine {
             if self.fast_devices {
                 out.push_str("disks=virtio\nnetwork=virtio\n");
             }
+            if self.clipboard {
+                out.push_str("clipboard=yes\n");
+            }
         }
         Ok(out)
     }
@@ -311,6 +317,9 @@ pub fn encode(vms: &[Machine]) -> String {
         }
         if vm.fast_devices {
             s.push_str(":v");
+        }
+        if vm.clipboard {
+            s.push_str(":c");
         }
         if vm.uefi {
             s.push_str(if vm.secure { ":p" } else { ":u" });
@@ -354,6 +363,7 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
             (_, Some(rest)) => (rest, true, true),
             _ => (line, false, false),
         };
+        let (line, clipboard) = line.strip_suffix(":c").map_or((line, false), |rest| (rest, true));
         let (line, fast_devices) = line.strip_suffix(":v").map_or((line, false), |rest| (rest, true));
         let mut f = line.split(':');
         let vm = Machine {
@@ -361,6 +371,7 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
             uefi,
             secure,
             fast_devices,
+            clipboard,
             source: Source::from_index(f.next()?.parse().ok()?)?,
             ram: f.next()?.parse().ok()?,
             cpus: f.next()?.parse().ok()?,

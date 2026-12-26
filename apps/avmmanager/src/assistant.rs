@@ -238,6 +238,7 @@ impl Assistant {
             fast_devices: source != Source::Kernel
                 && self.disk.get() != EXISTING
                 && self.system.family.fast_devices(),
+            clipboard: source != Source::Kernel && self.system.family.virtio_graphics(),
             medium,
             ram: self.memory.get(),
             cpus: self.cpus.get(),

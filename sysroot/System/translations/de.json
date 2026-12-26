@@ -7035,6 +7035,8 @@
   "Choose the installation medium first.": "Wähle zuerst das Installationsmedium.",
   "Disconnecting a disk keeps its file.": "Beim Trennen einer Festplatte bleibt ihre Datei erhalten.",
   "Windows has no drivers for them and does not start.": "Windows hat dafür keine Treiber und startet damit nicht.",
+  "Share the clipboard": "Zwischenablage gemeinsam nutzen",
+  "Copied text goes both ways. Linux needs spice-vdagent for this, Windows the SPICE guest tools.": "Kopierter Text gilt auf beiden Seiten. Linux braucht dafür spice-vdagent, Windows die SPICE-Gasttools.",
   "Fast disks and network for Linux": "Schnelle Festplatten und schnelles Netzwerk für Linux",
   "Disks": "Festplatten",
   "Disks and installation files are kept.": "Festplatten und Installationsdateien bleiben erhalten.",

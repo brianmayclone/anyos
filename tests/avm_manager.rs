@@ -71,9 +71,11 @@ fn fast_devices_are_a_choice_that_older_profiles_do_not_have() {
     assert!(!vm.boot_config().unwrap().contains("disks="));
     assert!(!encode(&[vm.clone()]).contains(":v"));
     vm.fast_devices = true;
+    assert!(!vm.boot_config().unwrap().contains("clipboard="));
+    assert!(Machine { clipboard: true, ..vm.clone() }.boot_config().unwrap().contains("\nclipboard=yes\n"));
     assert!(vm.boot_config().unwrap().contains("\ndisks=virtio\nnetwork=virtio\n"));
-    for (uefi, secure) in [(false, false), (true, false), (true, true)] {
-        let vm = Machine { uefi, secure, ..vm.clone() };
+    for (uefi, secure, clipboard) in [(false, false, false), (true, false, true), (true, true, false), (false, false, true)] {
+        let vm = Machine { uefi, secure, clipboard, ..vm.clone() };
         assert_eq!(decode(&encode(&[vm.clone()])).unwrap(), [vm]);
     }
     for system in systems::SYSTEMS {

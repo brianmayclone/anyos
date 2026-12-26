@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use crate::errors::VmError;
 
 mod acpi;
+mod agent;
 mod apic;
 mod assessment;
 mod background;
@@ -124,6 +125,9 @@ pub struct VmInstance {
     gpu: Option<virtio::gpu::Gpu>,
     /// Disks of guests with a virtio driver, the others are in `ide`
     disks: Vec<virtio::disk::Disk>,
+    /// Channel for the clipboard, and who speaks there
+    channel: Option<virtio::console::Console>,
+    agent: agent::Agent,
     apic: ApicState,
     msrs: MsrState,
     processors: Vec<smp::Processor>,
@@ -190,6 +194,8 @@ pub struct MachineOptions<'a> {
     pub virtio_graphics: bool,
     /// Size of the window that a virtio graphics card fills, see [`VmInstance::window`].
     pub window: (u32, u32),
+    /// Programs in the guest can share the clipboard.
+    pub clipboard: bool,
     /// Virtio network cards instead of the Intel ones.
     pub virtio_network: bool,
     /// Attach the disks as virtio disks. The DVD drive stays an IDE one.
@@ -319,6 +325,16 @@ impl VmInstance {
 
     pub fn insert_dvd(&mut self, data: alloc::vec::Vec<u8>) -> bool {
         self.ide.insert_dvd(data)
+    }
+
+    /// Text of this computer that the guest may paste
+    pub fn offer_text(&mut self, text: alloc::string::String) {
+        self.agent.offer(text);
+    }
+
+    /// Text that was copied in the guest
+    pub fn copied_text(&mut self) -> Option<alloc::string::String> {
+        self.agent.take()
     }
 
     pub fn mouse_input(&mut self, buttons: u8, x: i8, y: i8) {
@@ -555,6 +571,10 @@ fn start_with_plan(
             networks.push(Network { slot, card, cable });
         }
     }
+    let channel = options.clipboard.then(|| {
+        pci.add_channel();
+        virtio::console::Console::new()
+    });
     if !options.driver.is_empty() {
         pci.add_training();
     }
@@ -641,6 +661,8 @@ fn start_with_plan(
         display: vga::GuestFramebuffer::default(),
         gpu,
         disks,
+        channel,
+        agent: agent::Agent::default(),
         apic: ApicState::default(),
         msrs: {
             let mut msrs = MsrState::default();
@@ -885,10 +907,7 @@ fn handle_emulated_exit(
     if handle_apic_mmio_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
-    if handle_graphics_exit(instance, vcpu, exit)? {
-        return Ok(true);
-    }
-    if handle_disk_exit(instance, vcpu, exit)? {
+    if handle_virtio_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
     if handle_network_exit(instance, vcpu, exit)? {
@@ -1331,22 +1350,6 @@ fn handle_network_exit(
     exit: &VmExitInfo,
 ) -> Result<bool, VmError> {
     for index in 0..instance.networks.len() {
-        if exit.reason == exit_reason::EPT_VIOLATION {
-            let slot = instance.pci.virtio_network(instance.networks[index].slot);
-            let base = slot.and_then(|slot| slot.base);
-            if let Some(base) = base.filter(|base| exit.guest_phys_addr.wrapping_sub(*base) < virtio::BYTES) {
-                handle_mmio_exit(instance, vcpu, exit, |instance, access| {
-                    let Card::Virtio(card) = &mut instance.networks[index].card else { return Ok(None) };
-                    let offset = (access.guest_phys_addr - base) as u32;
-                    if access.is_read != 0 {
-                        return Ok(Some(card.read(offset, access.access_size)));
-                    }
-                    card.write(offset, access.access_size, access.io_data);
-                    Ok(None)
-                })?;
-                return Ok(true);
-            }
-        }
         let Some(slot) = instance.pci.network(instance.networks[index].slot) else { continue };
         if exit.reason == exit_reason::EPT_VIOLATION {
             let Some(base) = slot.memory else { continue };
@@ -1383,28 +1386,88 @@ fn handle_network_exit(
 }
 
 #[cfg(not(target_os = "linux"))]
-fn handle_graphics_exit(
+fn handle_virtio_exit(
     instance: &mut VmInstance,
     vcpu: &libavm::AvmVcpu,
     exit: &VmExitInfo,
 ) -> Result<bool, VmError> {
-    if instance.gpu.is_none() || exit.reason != exit_reason::EPT_VIOLATION {
+    if exit.reason != exit_reason::EPT_VIOLATION {
         return Ok(false);
     }
-    let Some(base) = instance.pci.graphics().and_then(|slot| slot.base) else { return Ok(false) };
-    if exit.guest_phys_addr.wrapping_sub(base) >= virtio::BYTES {
-        return Ok(false);
-    }
+    let within = |slot: Option<pci::VirtioSlot>| {
+        slot?.base.filter(|base| exit.guest_phys_addr.wrapping_sub(*base) < virtio::BYTES)
+    };
+    let pci = &instance.pci;
+    let found = within(pci.graphics())
+        .map(|base| (VirtioDevice::Graphics, base))
+        .or_else(|| Some((VirtioDevice::Channel, within(pci.channel())?)))
+        .or_else(|| (0..3).find_map(|i| Some((VirtioDevice::Disk(i), within(pci.disk(i))?))))
+        .or_else(|| (0..2).find_map(|i| Some((VirtioDevice::Network(i), within(pci.virtio_network(i))?))));
+    let Some((device, base)) = found else { return Ok(false) };
     handle_mmio_exit(instance, vcpu, exit, |instance, access| {
-        let Some(gpu) = &mut instance.gpu else { return Ok(None) };
-        let offset = (access.guest_phys_addr - base) as u32;
-        if access.is_read != 0 {
-            return Ok(Some(gpu.read(offset, access.access_size)));
+        let (offset, width) = ((access.guest_phys_addr - base) as u32, access.access_size);
+        macro_rules! access {
+            ($device:expr) => {
+                match $device {
+                    Some(device) if access.is_read != 0 => Some(device.read(offset, width)),
+                    Some(device) => {
+                        device.write(offset, width, access.io_data);
+                        None
+                    }
+                    None => None,
+                }
+            };
         }
-        gpu.write(offset, access.access_size, access.io_data);
-        Ok(None)
+        Ok(match device {
+            VirtioDevice::Graphics => access!(&mut instance.gpu),
+            VirtioDevice::Channel => access!(&mut instance.channel),
+            VirtioDevice::Disk(index) => access!(instance.disks.get_mut(index)),
+            VirtioDevice::Network(slot) => access!(instance.networks.iter_mut().find_map(|network| match &mut network.card {
+                Card::Virtio(card) if network.slot == slot => Some(card),
+                _ => None,
+            })),
+        })
     })?;
     Ok(true)
+}
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Copy)]
+enum VirtioDevice {
+    Graphics,
+    Channel,
+    Disk(usize),
+    Network(usize),
+}
+
+/// Lets the channel for the clipboard work and returns its interrupt line.
+#[cfg(not(target_os = "linux"))]
+fn run_channel(instance: &mut VmInstance) -> Option<u8> {
+    let console = instance.channel.as_mut()?;
+    let slot = instance.pci.channel()?;
+    let ram = if slot.dma && instance.guest_memory_addr != 0 {
+        // One thread at a time works on the devices.
+        unsafe {
+            core::slice::from_raw_parts_mut(
+                instance.guest_memory_addr as *mut u8,
+                instance.guest_memory_size,
+            )
+        }
+    } else {
+        &mut []
+    };
+    let agent = &mut instance.agent;
+    console.collect(ram, |news| match news {
+        Ok(data) => agent.feed(data),
+        Err(event) => agent.restart(event == virtio::console::Event::Opened),
+    });
+    console.outgoing.extend(agent.output.drain(..));
+    console.deliver(ram);
+    let (line, messages) = virtio_interrupts(&mut console.transport, &slot);
+    for (address, data) in messages {
+        smp::message(instance, address, data);
+    }
+    line
 }
 
 /// Lets the virtio graphics card work and returns its interrupt line.
@@ -1438,32 +1501,6 @@ fn virtio_interrupts(device: &mut virtio::Transport, slot: &pci::VirtioSlot) -> 
         Some(allowed) => (None, device.take_messages(allowed)),
         None => (slot.line.filter(|_| device.irq()), Vec::new()),
     }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn handle_disk_exit(
-    instance: &mut VmInstance,
-    vcpu: &libavm::AvmVcpu,
-    exit: &VmExitInfo,
-) -> Result<bool, VmError> {
-    if exit.reason != exit_reason::EPT_VIOLATION {
-        return Ok(false);
-    }
-    let place = (0..instance.disks.len()).find_map(|index| {
-        let base = instance.pci.disk(index)?.base?;
-        (exit.guest_phys_addr.wrapping_sub(base) < virtio::BYTES).then_some((index, base))
-    });
-    let Some((index, base)) = place else { return Ok(false) };
-    handle_mmio_exit(instance, vcpu, exit, |instance, access| {
-        let disk = &mut instance.disks[index];
-        let offset = (access.guest_phys_addr - base) as u32;
-        if access.is_read != 0 {
-            return Ok(Some(disk.read(offset, access.access_size)));
-        }
-        disk.write(offset, access.access_size, access.io_data);
-        Ok(None)
-    })?;
-    Ok(true)
 }
 
 /// Lets the virtio disks work and returns their interrupt lines.
@@ -1577,6 +1614,7 @@ fn inject_pending_device_irqs(
     let networks = run_networks(instance, now);
     let graphics = run_graphics(instance);
     let disks = run_disks(instance);
+    let channel = run_channel(instance);
     let [timer, ps2, rtc, power] = instance.platform_io.pending_irqs(now);
     let mut usb = [None; 3];
     for (i, controller) in instance.usb.iter_mut().enumerate() {
@@ -1600,7 +1638,7 @@ fn inject_pending_device_irqs(
     let [ata, cd] = instance.ide.pending_irqs();
     let serial = instance.serial.pending_irq().then_some(SERIAL_IRQ);
     let mut pic = None;
-    for line in [timer, ps2, rtc, power, serial, ata, cd, usb[0], usb[1], usb[2], networks[0], networks[1], graphics]
+    for line in [timer, ps2, rtc, power, serial, ata, cd, usb[0], usb[1], usb[2], networks[0], networks[1], graphics, channel]
         .into_iter()
         .chain(disks)
         .flatten()

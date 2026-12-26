@@ -5,6 +5,7 @@ use anyos_std::{println, process};
 use libavm::*;
 anyos_std::entry!(main);
 
+mod clipboard;
 mod display;
 mod driver_test;
 mod kernel_test;
@@ -293,6 +294,7 @@ fn boot(input: &str) -> Result<()> {
         window: (1024, 768),
         virtio_disks: profile.virtio_disks,
         virtio_network: profile.virtio_network,
+        clipboard: profile.clipboard,
         read_only: false,
         driver: profile.driver,
         program: "",
