@@ -51,6 +51,9 @@ impl Loaded {
 pub struct Dyld {
     pub images: Vec<&'static mut Loaded>,
     by_path: HashMap<String, usize>,
+    /// The parts of the system by the names that images use. Each symbol asks for its
+    /// part, so the file system answers only once.
+    system: HashMap<String, usize>,
     main_dir: String,
     rpaths: Vec<String>,
     traps: HashMap<String, usize>,
@@ -261,6 +264,9 @@ impl Dyld {
         if symbols::is_host_library(name) {
             return Ok(Provider::Host);
         }
+        if let Some(&index) = self.system.get(name) {
+            return Ok(Provider::Image(index));
+        }
         let mut candidates = Vec::new();
         if let Some(rest) = name.strip_prefix("@rpath") {
             candidates.extend(self.rpaths.iter().rev().map(|r| format!("{r}{rest}")));
@@ -275,7 +281,11 @@ impl Dyld {
         }
         for path in candidates {
             if let Ok(path) = std::fs::canonicalize(&path) {
-                return self.load(&path.to_string_lossy()).map(Provider::Image);
+                let index = self.load(&path.to_string_lossy())?;
+                if system_library(name).is_some() {
+                    self.system.insert(name.to_string(), index);
+                }
+                return Ok(Provider::Image(index));
             }
         }
         Ok(Provider::Missing)
