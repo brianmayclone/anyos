@@ -193,7 +193,11 @@ impl Angling {
                 }
                 let to = add(l.float, scale(l.vel, dt));
                 let [x, y, z] = cell(to);
-                if world.get_block(x, y, z) == block::WATER {
+                if world.get_block(x, y, z) == block::WATER && world.frozen(to[0], to[2]) > 0.0 {
+                    // It slides on the ice.
+                    l.float = [to[0], world.level(), to[2]];
+                    (l.state, l.since) = (State::Ashore, 0.0);
+                } else if world.get_block(x, y, z) == block::WATER {
                     l.float = [to[0], surface(world, to).unwrap_or(to[1]), to[2]];
                     (l.state, l.since) = (State::Waiting, 0.0);
                     news.push((l.person, News::Splash, l.float));
@@ -217,7 +221,7 @@ impl Angling {
                     let step = scale([-away[0], 0.0, -away[2]], REEL * dt / far.max(0.1));
                     let to = add(l.float, step);
                     let [x, y, z] = cell(to);
-                    if far < LANDING || world.is_solid(x, y, z) {
+                    if far < LANDING || world.is_solid(x, y, z) || world.frozen(to[0], to[2]) > 0.0 {
                         return false;
                     }
                     l.float = to;

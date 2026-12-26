@@ -206,6 +206,11 @@ impl Client {
                 sim.bodies.chips(id, pos, count.min(40) as usize, if count >= 40 { 9.0 } else { 2.6 });
             }
             ToGuest::Supplies(counts) => news.push(News::Supplies(counts)),
+            ToGuest::Ice { holes, strains, breaks } => {
+                let ice = &mut sim.world.ice;
+                (ice.holes, ice.strains, ice.breaks) = (holes, strains, breaks);
+                ice.changes += 1;
+            }
             ToGuest::Strike { damage, from } => news.push(News::Strike { damage, from }),
             ToGuest::Teleport(pos) => news.push(News::Teleport(pos)),
             ToGuest::Chat { from, text } => news.push(News::Said { from, text }),

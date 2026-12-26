@@ -54,6 +54,8 @@ pub struct Player {
     pub carried: [f32; 3],
     /// Height of the platform of a lift below the feet.
     pub floor: Option<f32>,
+    /// Lower side of the ice above a diver.
+    pub lid: Option<f32>,
     /// Stands on a slope, which the bodies of the library do not know.
     footed: bool,
 }
@@ -83,6 +85,7 @@ impl Player {
             seat: None,
             carried: [0.0; 3],
             floor: None,
+            lid: None,
             footed: false,
         }
     }
@@ -111,6 +114,7 @@ impl Player {
             seat: None,
             carried: [0.0; 3],
             floor: None,
+            lid: None,
             footed: false,
         }
     }
@@ -263,6 +267,10 @@ impl Player {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
+        // Nobody comes up through ice.
+        if let Some(lid) = self.lid {
+            vy = vy.min(((lid - PLAYER_HEIGHT - y) / dt).max(-2.0));
+        }
         if let Some(ground) = ground {
             // Down a slope the feet stay on it.
             let holds = stood && vy <= 0.0 && y - ground < 0.3 && !flying && !swimming && !climbing;
@@ -365,6 +373,14 @@ pub struct RayHit {
     pub prev_x: i32,
     pub prev_y: i32,
     pub prev_z: i32,
+}
+
+/// The ice somebody looks at, if it is nearer than a block.
+pub fn ice_ahead(world: &World, eye: [f32; 3], yaw: f32, pitch: f32, hit: Option<&RayHit>) -> Option<RayHit> {
+    let way = [gl::sin(yaw) * gl::cos(pitch), -gl::sin(pitch), -gl::cos(yaw) * gl::cos(pitch)];
+    let before = hit.map_or(REACH, |h| crate::math::length(crate::math::sub([h.x as f32 + 0.5, h.y as f32 + 0.5, h.z as f32 + 0.5], eye)) - 0.3);
+    let [x, y, z] = world.ice_ahead(eye, way, before)?;
+    Some(RayHit { x, y, z, prev_x: x, prev_y: y + 1, prev_z: z })
 }
 
 pub fn raycast(world: &World, ox: f32, oy: f32, oz: f32, yaw: f32, pitch: f32) -> Option<RayHit> {

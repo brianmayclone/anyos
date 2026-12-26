@@ -256,6 +256,26 @@ fn a_ship_leans_away_from_the_wind_and_stands_up_again() {
 }
 
 #[test]
+fn thin_ice_breaks_at_the_bow_and_thick_ice_holds_a_ship() {
+    let way = |cm: f32| {
+        let mut y = Yard::new();
+        y.raft(WOOD_PLANKS);
+        y.board([0, SEA_LEVEL + 1, -1]).unwrap();
+        y.run(1.0, [0.0, 0.0]);
+        let from = y.me()[2];
+        y.w.ice.grown = cm;
+        y.run(3.0, [1.0, 0.0]);
+        (from - y.me()[2], y.w.ice.holes.len())
+    };
+    // The basin is shallow, so nearly all of it counts.
+    let (open, thin, thick) = (way(0.0), way(12.0), way(34.0));
+    println!("open {open:?} thin {thin:?} thick {thick:?}");
+    assert!(open.0 > 8.0 && open.1 == 0);
+    assert!(thin.0 > 0.8 && thin.0 < open.0 * 0.8 && thin.1 > 0);
+    assert!(thick.0 < 0.1 && thick.1 == 0);
+}
+
+#[test]
 fn a_raft_rides_the_waves_of_a_storm() {
     let mut season = 1.0;
     let mut ride = |force: f32| {

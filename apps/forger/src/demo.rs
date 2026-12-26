@@ -66,6 +66,8 @@ pub mod storm;
 pub mod chapel;
 #[path = "demo/chemistry.rs"]
 pub mod chemistry;
+#[path = "demo/ice.rs"]
+pub mod ice;
 #[path = "demo/glasshouse.rs"]
 pub mod glasshouse;
 #[path = "demo/second.rs"]
@@ -109,6 +111,8 @@ pub struct Demo {
 
 #[derive(PartialEq)]
 enum Scene {
+    /// A lake in winter.
+    Ice,
     /// The beginning of the campaign.
     Chapter,
     /// The track wagon at work.
@@ -508,6 +512,9 @@ impl Demo {
             }
             Scene::Glasshouse => {
                 return self.each(second, |second, new| glasshouse::work(s, second, new));
+            }
+            Scene::Ice => {
+                return self.each(second, |second, new| ice::work(s, second, new));
             }
             Scene::Wolves(way) => {
                 return self.each(second, |second, new| wolves::work(s, way, second, new));

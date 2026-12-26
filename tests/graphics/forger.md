@@ -264,7 +264,8 @@ guest. New worlds have land 3 for this, `forger_land` pins the sums of the older
 ones. `--showcase --land=3 --seed=42 --crypt --reload-at=46` shows a tower, its
 chamber, the chest and the map (`[forger/reload] charts same=true`).
 
-`--front` looks to where a storm front comes up, breaks and stays. `--burrow`
+`--front` looks to where a storm front comes up, breaks and stays. `--ice`
+lets a lake freeze over, cuts a hole and breaks through in the thaw. `--burrow`
 goes down a pit into a tunnel, by day alone and with a torch, and ends at a
 shore. `--story=flock` shows sheep and wolves, `--story=glass` a house of glass
 in winter and the mail train. `--peaks`

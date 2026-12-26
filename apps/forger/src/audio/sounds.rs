@@ -99,6 +99,9 @@ pub const SWITCH: &[Layer] = &[n(1500.0, 7000.0, 0.02, 1.3), t(Triangle, 340.0, 
 pub const PICK_UP: &[Layer] = &[t(Sine, 420.0, 880.0, 0.09, 0.28)];
 pub const BLOW: &[Layer] = &[t(Sine, 150.0, 60.0, 0.16, 1.2), n(200.0, 1500.0, 0.07, 1.2)];
 pub const SPLASH: &[Layer] = &[n(350.0, 4200.0, 0.55, 1.3).swell(0.02), n(1200.0, 7000.0, 0.4, 0.5).after(0.1).swell(0.06), t(Sine, 190.0, 420.0, 0.14, 0.25).after(0.16)];
+/// Ice that gives a little, and ice that breaks.
+pub const CRACKS: &[Layer] = &[n(1400.0, 8200.0, 0.03, 1.1), t(Sine, 1500.0, 260.0, 0.22, 0.32), n(700.0, 4200.0, 0.05, 0.7).after(0.09), t(Sine, 980.0, 170.0, 0.3, 0.2).after(0.1)];
+pub const ICE: &[Layer] = &[n(900.0, 8800.0, 0.09, 1.5), t(Sine, 1300.0, 180.0, 0.25, 0.4), n(500.0, 5200.0, 0.12, 1.0).after(0.07), n(350.0, 3800.0, 0.6, 1.1).after(0.16).swell(0.03)];
 pub const PADDLE: &[Layer] = &[n(300.0, 2400.0, 0.4, 0.5).swell(0.12), t(Sine, 260.0, 480.0, 0.08, 0.1).after(0.2)];
 pub const EXPLOSION: &[Layer] = &[
     n(1000.0, 9000.0, 0.09, 2.2),

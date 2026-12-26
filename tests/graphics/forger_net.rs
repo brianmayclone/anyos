@@ -346,6 +346,7 @@ fn every_message_survives_the_way() {
         ToGuest::Things(vec![Thing { key: 9, item: true, id: block::SAIL, pos: [5.0; 3], turn: [0; 6] }]),
         ToGuest::Strike { damage: 4.0, from: [1.0; 3] },
         ToGuest::Left(4),
+        ToGuest::Ice { holes: vec![world::ice::Hole { at: [1.5, -7.0], wide: 1.25, cm: 2.0 }], strains: vec![world::ice::Strain { person: 2, at: [3.0, 4.0], by: 0.5 }], breaks: 3 },
         ToGuest::Word(life::learn::Word::Watched),
         ToGuest::Word(life::learn::Word::Lacks(block::BRICK, 300)),
         ToGuest::Word(life::learn::Word::Better(life::learn::skill::Skill::Fighting, 4)),

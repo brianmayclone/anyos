@@ -9,6 +9,8 @@ pub mod cover;
 pub mod dam;
 #[path = "world/flood.rs"]
 pub mod flood;
+#[path = "world/ice.rs"]
+pub mod ice;
 #[path = "world/lay.rs"]
 mod lay;
 #[path = "world/sea.rs"]
@@ -230,6 +232,8 @@ pub struct World {
     pub rise: f32,
     /// Waves on them.
     pub sea: sea::Sea,
+    /// Ice on them.
+    pub ice: ice::Ice,
     skyline: skyline::Skyline,
     /// Helms of ships, and whether something has changed since they were looked at.
     pub helms: alloc::collections::BTreeSet<[i32; 3]>,
@@ -264,6 +268,7 @@ impl World {
         World {
             rise: 0.0,
             sea: Default::default(),
+            ice: Default::default(),
             skyline: Default::default(),
             helms: Default::default(),
             hulls: false,

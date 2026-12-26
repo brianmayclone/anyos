@@ -26,11 +26,12 @@ use crate::reactor::{Core, Plant, Yield};
 use crate::research::Research;
 use crate::sim::plant::Unit;
 use crate::sim::ring;
+use crate::world::ice::{Hole, Strain};
 use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 31;
+pub const VERSION: u16 = 32;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -163,6 +164,8 @@ pub enum ToGuest {
     /// Time of the day, sent now and then.
     Hour(f32),
     Weather { season: f32, kind: Kind, wet: f32, snow: f32, stage: f32 },
+    /// Holes in the ice, cracks below people, and how many holes there were.
+    Ice { holes: Vec<Hole>, strains: Vec<Strain>, breaks: u32 },
     /// Somebody of a village answers.
     Speech(Speech),
     /// What was in a chest, or a place somebody told of.
@@ -559,6 +562,18 @@ impl ToGuest {
             Self::Strike { damage, from } => Out::new(13).f32(*damage).v3(*from).done(),
             Self::Teleport(pos) => Out::new(14).v3(*pos).done(),
             Self::Chat { from, text } => Out::new(15).text(from, NAME).text(text, CHAT).done(),
+            Self::Ice { holes, strains, breaks } => {
+                let mut o = Out::new(34);
+                o.u32(*breaks).u16(holes.len() as u16);
+                for h in holes {
+                    o.f32(h.at[0]).f32(h.at[1]).f32(h.wide).f32(h.cm);
+                }
+                o.u16(strains.len() as u16);
+                for s in strains {
+                    o.u32(s.person).f32(s.at[0]).f32(s.at[1]).f32(s.by);
+                }
+                o.done()
+            }
             Self::Hour(hour) => Out::new(16).f32(*hour).done(),
             Self::Weather { season, kind, wet, snow, stage } => Out::new(17).u8(*kind as u8).f32(*season).f32(*wet).f32(*snow).f32(*stage).done(),
             Self::Ride { body, seat } => Out::new(19).u32(*body).v3(*seat).done(),
@@ -773,6 +788,17 @@ impl ToGuest {
             13 => Self::Strike { damage: r.f32()?.clamp(0.0, 100.0), from: r.place()? },
             14 => Self::Teleport(r.place()?),
             15 => Self::Chat { from: r.text(NAME)?, text: r.text(CHAT)? },
+            34 => {
+                fn point(r: &mut In) -> Option<[f32; 2]> {
+                    let at = [r.f32()?, r.f32()?];
+                    at.iter().all(|v| v.abs() < BORDER).then_some(at)
+                }
+                Self::Ice {
+                    breaks: r.u32()?,
+                    holes: r.list(16, |r| Some(Hole { at: point(r)?, wide: r.f32()?.clamp(0.0, 12.0), cm: r.f32()?.clamp(0.0, 100.0) }))?,
+                    strains: r.list(16, |r| Some(Strain { person: r.u32()?, at: point(r)?, by: r.f32()?.clamp(0.0, 1.0) }))?,
+                }
+            }
             16 => Self::Hour(r.f32()?.clamp(0.0, 24.0)),
             17 => {
                 let kind = Kind::from_u8(r.u8()?)?;

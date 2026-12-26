@@ -68,7 +68,7 @@ fn every_shader_of_forger_is_valid() {
     let lit = traced::shader(&land).unwrap();
     for (name, source) in [
         ("terrain", rich::VS_TERRAIN), ("layered", &near), ("tint", rich::VS_TINT), ("screen", rich::VS_SCREEN),
-        ("shore", rich::VS_SHORE), ("block", plain::VS_BLOCK), ("shadow", plain::VS_SHADOW), ("sky", plain::VS_SKY),
+        ("shore", rich::VS_SHORE), ("ice", rich::VS_ICE), ("block", plain::VS_BLOCK), ("shadow", plain::VS_SHADOW), ("sky", plain::VS_SKY),
         ("glass", plain::VS_GLASS), ("water", plain::VS_WATER), ("fall", plain::VS_FALL), ("smoke", plain::VS_SMOKE),
     ] {
         check(name, source, types::GL_VERTEX_SHADER);
@@ -78,7 +78,7 @@ fn every_shader_of_forger_is_valid() {
         ("occlusion", rich::FS_OCCLUSION), ("bright", rich::FS_BRIGHT), ("blur", rich::FS_BLUR), ("rays", rich::FS_RAYS),
         ("mist", rich::FS_MIST), ("beams", rich::FS_BEAMS), ("focus", rich::FS_FOCUS), ("picture", rich::FS_PICTURE),
         ("gather", rich::FS_GATHER), ("moves", rich::FS_MOVES), ("sharp", rich::FS_SHARP), ("smooth", rich::FS_SMOOTH),
-        ("shore", rich::FS_SHORE), ("block", plain::FS_BLOCK), ("shadow", plain::FS_SHADOW), ("sky", plain::FS_SKY),
+        ("shore", rich::FS_SHORE), ("ice", rich::FS_ICE), ("block", plain::FS_BLOCK), ("shadow", plain::FS_SHADOW), ("sky", plain::FS_SKY),
         ("glass", plain::FS_GLASS), ("refract", plain::FS_GLASS_REFRACT), ("water", plain::FS_WATER),
         ("reflect", plain::FS_REFLECT), ("fall", plain::FS_FALL), ("bubble", plain::FS_BUBBLE), ("smoke", plain::FS_SMOKE),
     ] {

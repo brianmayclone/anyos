@@ -926,6 +926,81 @@ void main() {
 }
 ");
 
+pub const VS_ICE: &str = concat!("attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+attribute float aLight;
+attribute vec3 aNormal;
+uniform mat4 uMVP;
+uniform float uRise;
+uniform vec3 uEye;
+uniform vec4 uSwell;
+uniform float uSwellEnd;
+varying vec3 vWorld;
+varying float vDeep;
+varying float vFlat;
+void main() {
+    vec3 place = vec3(aPosition.x, aPosition.y + uRise * (1.0 - clamp(aTexCoord.y, 0.0, 1.0)), aPosition.z);
+", swell!(), "    gl_Position = uMVP * vec4(place.x, place.y + swell, place.z, 1.0);
+    vWorld = place;
+    vDeep = aLight;
+    // Not on the sides of falls, not where high water runs over land.
+    vFlat = clamp(aNormal.y, 0.0, 1.0) * (1.0 - clamp(aTexCoord.y, 0.0, 1.0));
+}
+");
+
+pub const FS_ICE: &str = "varying vec3 vWorld;
+varying float vDeep;
+varying float vFlat;
+uniform sampler2D uVariation;
+uniform sampler2D uHoles;
+uniform vec3 uEye;
+uniform vec3 uLight;
+uniform vec3 uSky;
+uniform vec3 uSun;
+uniform vec2 uFog;
+uniform vec3 uGround;
+uniform vec4 uMap;
+void main() {
+    vec3 eye = vWorld - uEye;
+    float distance = length(eye);
+    float wide = texture2D(uVariation, fract(vWorld.xz * 0.021)).r;
+    float fine = texture2D(uVariation, fract(vWorld.zx * 0.13 + wide * 0.35)).r;
+    float grain = texture2D(uVariation, fract(vWorld.xz * 0.71)).r;
+    float cm = uGround.x - max(vDeep, 0.0) * uGround.z + (wide - 0.45) * 2.5 + (fine - 0.45) * 1.6;
+    // Holes and cracks are only known around the eye.
+    vec3 known = texture2D(uHoles, fract(vWorld.xz * uMap.x)).rgb;
+    float near = clamp(uMap.y - max(abs(eye.x), abs(eye.z)), 0.0, 1.0);
+    float torn = mix(1.0, known.r, near) + (grain - 0.45) * 0.22;
+    float broken = known.g * near;
+    cm = min(cm, torn > 0.93 ? 90.0 : torn * uMap.z);
+    float cover = clamp(cm * 0.9, 0.0, 1.0) * vFlat * clamp((vDeep + 0.86) * 9.0, 0.0, 1.0);
+    float thick = clamp(cm * 0.07, 0.0, 1.0);
+    // Long cracks run through thick ice, bubbles hang in it.
+    float far = clamp(1.0 - distance * 0.018, 0.0, 1.0);
+    float seam = clamp(1.0 - abs(wide - 0.47) * 85.0, 0.0, 1.0) * clamp(1.4 - abs(fine - 0.5) * 3.0, 0.0, 1.0);
+    seam = max(seam, clamp(1.0 - abs(fine - 0.44) * 30.0, 0.0, 1.0) * 0.45) * clamp(thick * 2.0 - 0.3, 0.0, 1.0) * far;
+    float star = clamp(1.0 - abs(grain - 0.46) * 14.0, 0.0, 1.0) + clamp(1.0 - abs(fine - 0.5) * 22.0, 0.0, 1.0);
+    float white = clamp(max(seam, clamp(star * broken * 1.6, 0.0, 1.0)), 0.0, 1.0);
+    vec3 body = mix(vec3(0.020, 0.062, 0.075), vec3(0.30, 0.43, 0.49), thick * (0.45 + 0.75 * fine));
+    body = mix(body, vec3(0.72, 0.80, 0.84), white);
+    // The wind leaves the snow in drifts, thin ice is swept bare.
+    float snow = clamp((uGround.y * 1.25 - wide * 1.1 - fine * 0.35 + 0.12) * 5.0, 0.0, 1.0) * clamp(thick * 3.0 - 0.7, 0.0, 1.0);
+    body = mix(body, vec3(0.78, 0.82, 0.88), snow);
+    vec3 n = normalize(vec3((fine - 0.45) * 0.09, 1.0, (grain - 0.45) * 0.05 * far));
+    vec3 to = eye / max(distance, 0.001);
+    float grazing = 1.0 - abs(dot(to, n));
+    float mirrors = (0.04 + 0.62 * grazing * grazing * grazing * grazing) * (1.0 - snow * 0.92) * (1.0 - white * 0.6);
+    float glint = pow(max(dot(reflect(to, n), uSun), 0.001), 220.0) * (1.0 - snow);
+    vec3 color = body * uLight * (1.0 - mirrors) + uSky * mirrors + uLight * glint * 2.2;
+    float alpha = max(mix(0.42, 0.95, clamp(thick * 1.8, 0.0, 1.0)), max(white * 0.85, snow)) * cover;
+    float haze = 1.0 - pow(0.36788, distance * distance * uFog.x);
+    haze = max(haze, clamp((distance - uFog.y * 0.8) / (uFog.y * 0.2), 0.0, 1.0));
+    // Without the light of a graphics card colours are finished here.
+    color = mix(color, sqrt(max(color, vec3(0.0001))), uMap.w);
+    gl_FragColor = vec4(color, clamp(alpha * (1.0 - haze), 0.0, 1.0));
+}
+";
+
 macro_rules! mirrored_lamp {
     ($name:literal) => {
         concat!(

@@ -95,6 +95,8 @@ pub struct Server {
     next: u32,
     beat: f32,
     hour_in: f32,
+    /// Changes of the ice the guests know of.
+    ice: u32,
 }
 
 /// Number of the player at the hosting machine.
@@ -105,11 +107,17 @@ fn weather(sim: &Sim) -> ToGuest {
     ToGuest::Weather { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow, stage: w.stage }
 }
 
+/// Holes and cracks, the date tells a guest the rest.
+fn ice(sim: &Sim) -> ToGuest {
+    ToGuest::Ice { holes: sim.world.ice.holes.clone(), strains: sim.world.ice.strains.clone(), breaks: sim.world.ice.breaks }
+}
+
 impl Server {
     pub fn new(survival: bool, day_seconds: u32, host: Option<String>) -> Self {
         Self {
             guests: Vec::new(),
             absent: Vec::new(),
+            ice: 0,
             survival,
             day_seconds,
             host,
@@ -264,7 +272,8 @@ impl Server {
             }
             ToServer::Break(c) => {
                 let id = sim.world.get_block(c[0], c[1], c[2]);
-                let time = block::break_time_seconds(id, guest.inventory.tool());
+                let tool = guest.inventory.tool();
+                let time = sim.world.ice_time(c, tool == block::ToolKind::Pick).or_else(|| block::break_time_seconds(id, tool));
                 match time.filter(|t| near(c) && guest.dig >= t * 0.75) {
                     Some(time) => {
                         guest.dig -= time * 0.75;
@@ -580,6 +589,7 @@ impl Server {
             }
         }
         out.extend(weather(sim).encode());
+        out.extend(ice(sim).encode());
         self.guests[at].out.extend(out);
         self.tell(&ToGuest::Joined { id, name: name.clone() }, id);
         self.news.push((name, Notice::Joined));
@@ -590,6 +600,9 @@ impl Server {
         let edits = core::mem::take(&mut sim.world.journal);
         for part in edits.chunks(EDITS) {
             self.tell(&ToGuest::Edits(part.to_vec()), 0);
+        }
+        if core::mem::replace(&mut self.ice, sim.world.ice.changes) != sim.world.ice.changes {
+            self.tell(&ice(sim), 0);
         }
         for (id, pos, count) in sim.bodies.bursts.drain(..) {
             self.tell(&ToGuest::Burst { id, pos, count: count.min(40) as u8 }, 0);

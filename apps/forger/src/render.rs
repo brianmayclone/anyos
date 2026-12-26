@@ -119,6 +119,8 @@ mod bowmen;
 mod tackle;
 #[path = "render/glow.rs"]
 mod glow;
+#[path = "render/ice.rs"]
+mod ice;
 #[path = "render/shore.rs"]
 mod shore;
 #[path = "render/lamps.rs"]
@@ -177,6 +179,10 @@ pub struct Renderer {
     /// Only with the high quality picture.
     far: Option<far::Far>,
     shore: Option<shore::Shore>,
+    /// Made in the first winter somebody sees.
+    ice: Option<ice::Sheet>,
+    /// Centimetres of ice in the shallows.
+    frost: f32,
     /// The land is visible up to the horizon, not only the chunks.
     wide: bool,
     /// How far there is land around the camera.
@@ -691,6 +697,8 @@ impl Renderer {
             fires: Vec::new(),
             far: rich.then(far::Far::new),
             shore: rich.then(shore::Shore::new),
+            ice: None,
+            frost: 0.0,
             wide: false,
             horizon: 0.0,
             phases: phases::Phases::default(),
@@ -1255,6 +1263,30 @@ impl Renderer {
             self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
             gl::depth_func(gl::GL_LESS);
         }
+        if let Some(sheet) = self.ice.as_ref().filter(|_| self.frost > 0.0) {
+            let (light, sky, fog) = match &rich {
+                Some((_, fog, light)) => ([0, 1, 2].map(|k| (light[0][k] * 0.5 + light[1][k]) * self.bright), sun.sky_horizon.map(|c| c * c * self.bright), *fog),
+                None => ([sun.brightness * (0.5 + 0.5 * sun.direct); 3], sun.sky_horizon.map(|c| c * c), [1.0 / (fog_end * fog_end * 0.4), fog_end]),
+            };
+            sheet.begin(&ice::Scene {
+                mvp: &mvp,
+                eye: [cam_x, cam_y, cam_z],
+                light,
+                sky,
+                sun: rich.map_or([0.0, 1.0, 0.0], |(dir, _, _)| dir),
+                fog,
+                clouds: self.clouds,
+                rise: self.rise,
+                swell,
+                grown: self.frost,
+                snow: self.weather.snow,
+                plain: rich.is_none(),
+            });
+            gl::depth_func(gl::GL_LEQUAL);
+            self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
+            self.draw_distant(stride, Kind::Water);
+            gl::depth_func(gl::GL_LESS);
+        }
         gl::disable(gl::GL_BLEND);
         self.phases.mark(4);
         if self.glass_in_view([cam_x, cam_y, cam_z], &mvp) {
@@ -1496,6 +1528,10 @@ impl Renderer {
         self.weather = weather.cloned().unwrap_or_else(|| Weather::new(1));
         self.rise = world.rise;
         self.sea = world.sea;
+        self.frost = world.ice.grown;
+        if self.frost > 0.0 {
+            self.ice.get_or_insert_with(ice::Sheet::new).look(&world.ice, [x, 0.0, z], now);
+        }
         if self.weather.fall > 0.01 {
             self.fall.look(world, x, z, now);
         }

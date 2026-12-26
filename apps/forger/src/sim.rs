@@ -226,7 +226,12 @@ impl Sim {
     pub fn soak(&mut self, people: &[Person], dt: f32) -> Vec<Effect> {
         let calm = !self.rough;
         self.world.rise = if calm { 0.0 } else { self.weather.rise() };
-        self.world.sea.follow(self.weather.season, if calm { 0.0 } else { self.weather.waves });
+        let mut ice = core::mem::take(&mut self.world.ice);
+        ice.follow(if calm { 0.0 } else { self.weather.frost() }, self.weather.cold(), dt);
+        let feet: Vec<(u32, V3)> = people.iter().map(|p| (p.id, p.pos)).collect();
+        ice.bear(&self.world, &feet, dt);
+        self.world.sea.follow(self.weather.season, if calm { 0.0 } else { self.weather.waves * (1.0 - ice.calms()) });
+        self.world.ice = ice;
         self.bodies.moored.step(&mut self.world, dt);
         let cover = if calm { Cover::default() } else { Cover::of(self.weather.snow, self.weather.thaws()) };
         let places: Vec<[i32; 2]> = people.iter().map(|p| [floor(p.pos[0]), floor(p.pos[2])]).collect();
@@ -437,6 +442,11 @@ impl Sim {
     /// A player digs. The own helper watches.
     pub fn dig_as(&mut self, person: u32, at: Cell, by: V3) {
         let id = self.world.get_block(at[0], at[1], at[2]);
+        if self.world.ice_time(at, false).is_some() {
+            self.world.ice.open([at[0] as f32 + 0.5, at[2] as f32 + 0.5], 0.8);
+            self.bodies.chips(block::SNOW, add(middle(at), [0.0, 0.6, 0.0]), 8, 1.8);
+            return;
+        }
         let house = self.house_of(at, id);
         self.dig(at, by);
         if self.world.get_block(at[0], at[1], at[2]) != id {

@@ -18,6 +18,7 @@ mod chase;
 mod circuit;
 mod credits;
 mod fire;
+mod frost;
 mod game;
 mod hearth;
 mod gait;
@@ -363,6 +364,8 @@ fn main() {
             outside: false,
             chase: Default::default(),
             sway: Default::default(),
+            frost: Default::default(),
+            on_lift: false,
             fps_last_ms: anyos_std::sys::uptime_ms(),
             fps_display: 0,
             upscale_buffer: vec![0u32; (canvas_w * canvas_h) as usize],
@@ -439,6 +442,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--ship") {
                 s.demo = Some(demo::ride::ship(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--ice") {
+                s.demo = Some(demo::ice::ice(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--anchor") {
                 s.demo = Some(demo::ride::anchor(s));

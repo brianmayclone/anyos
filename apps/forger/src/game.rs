@@ -169,11 +169,14 @@ fn simulate(s: &mut crate::state::GameState) {
     s.player.fins = s.vitals.breath.worn;
     s.player.carried = s.sim.carries([x, y, z]);
     let floor = s.sim.machines.lifts.floor([x, y, z]);
-    if s.player.floor.is_none() && floor.is_some() {
+    if !s.on_lift && floor.is_some() {
         crate::session::on_a_lift(s);
     }
-    s.player.floor = floor;
+    s.on_lift = floor.is_some();
+    s.player.floor = floor.or_else(|| s.sim.world.ice_floor([x, y, z]).filter(|_| !rides));
+    s.player.lid = s.sim.world.ice_lid([x, y, z]).filter(|_| !rides);
     s.player.update(&s.sim.world, STEP, wet, climbs);
+    crate::frost::step(s, wet);
     let (x, y, z) = s.player.position();
     let deck = s.sim.bodies.moored.below([x, y, z]).filter(|_| !rides);
     s.sway.follow(deck.map(|ship| crate::math::sub(ship.point([x, y, z]), [x, y, z])), STEP);
@@ -511,7 +514,8 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     s.outside &= s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn || s.vitals.suit;
     let ([hx, hy, hz], yaw, pitch) = crate::session::sight(s);
     let ray_hit = player::raycast(&s.sim.world, hx, hy, hz, yaw, pitch);
-    update_mining(s, ray_hit.as_ref(), STEP * steps as f32);
+    let ice = player::ice_ahead(&s.sim.world, [hx, hy, hz], yaw, pitch, ray_hit.as_ref());
+    update_mining(s, ice.as_ref().or(ray_hit.as_ref()), STEP * steps as f32);
     sync_selected_block(&s.inventory, &mut s.player);
     if let Some(mut demo) = s.demo.take() {
         demo.play(s, now);
@@ -705,7 +709,9 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
         s.mining_progress = 0.0;
     }
 
-    let Some(break_time) = block::break_time_seconds(target.block_id, s.inventory.tool()) else {
+    let tool = s.inventory.tool();
+    let ice = s.sim.world.ice_time([target.x, target.y, target.z], tool == block::ToolKind::Pick);
+    let Some(break_time) = ice.or_else(|| block::break_time_seconds(target.block_id, tool)) else {
         reset_mining(s);
         return;
     };

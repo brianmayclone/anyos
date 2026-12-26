@@ -98,6 +98,15 @@ impl Weather {
         (inside * 6.0).clamp(0.0, 1.0)
     }
 
+    /// Centimetres of ice on shallow water. It grows until the middle of
+    /// winter and is gone some time after the thaw begins.
+    pub fn frost(&self) -> f32 {
+        const MOST: f32 = 34.0;
+        let grows = (self.season - 2.9) * 55.0;
+        let melts = MOST * (1.0 - self.season / 0.3);
+        if self.season < 1.0 { melts.max(0.0) } else { grows.clamp(0.0, MOST) }
+    }
+
     pub fn season_name(&self) -> &'static str {
         ["Spring", "Summer", "Autumn", "Winter"][self.season as usize % 4]
     }

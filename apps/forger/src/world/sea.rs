@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use super::{chunk_coord, World, SEA_LEVEL};
 use crate::block;
-use crate::math::{floor, sin_cos};
+use crate::math::{cell, floor, sin_cos};
 
 /// Direction times wave number, turns in a year and height in a storm. The
 /// shaders have the same numbers.
@@ -72,17 +72,22 @@ impl World {
         if self.sea.force <= 0.0 {
             return 0.0;
         }
-        // The mean of the columns around a corner, and between the corners.
-        let deep = |x: i32, z: i32| (0..DEEP).take_while(|d| self.seen(x, SEA_LEVEL - d, z) == block::WATER).count() as i32;
-        let (x0, z0) = (floor(x) as i32, floor(z) as i32);
+        self.sea.height(x, z) * self.fathom(x, z, DEEP) / DEEP as f32
+    }
+
+    /// Blocks of water below a place, at most `most`: the mean of the columns
+    /// around a corner, and between the corners without steps.
+    pub fn fathom(&self, x: f32, z: f32, most: i32) -> f32 {
+        let [x0, _, z0] = cell([x, 0.0, z]);
+        let deep = |x: i32, z: i32| (0..most).take_while(|d| self.seen(x, SEA_LEVEL - d, z) == block::WATER).count() as i32;
         let columns: [i32; 9] = core::array::from_fn(|i| deep(x0 + i as i32 % 3 - 1, z0 + i as i32 / 3 - 1));
         let corner = |i: usize| {
             let wet = [0, 1, 3, 4].map(|k| columns[i + k]).into_iter().filter(|d| *d > 0);
             let (sum, n) = wet.fold((0, 0), |(sum, n), d| (sum + d, n + 1));
-            sum as f32 / (n.max(1) * DEEP) as f32
+            sum as f32 / n.max(1) as f32
         };
         let (u, v) = (x - x0 as f32, z - z0 as f32);
         let (a, b) = (corner(0) + (corner(1) - corner(0)) * u, corner(3) + (corner(4) - corner(3)) * u);
-        self.sea.height(x, z) * (a + (b - a) * v)
+        a + (b - a) * v
     }
 }

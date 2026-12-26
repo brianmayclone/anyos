@@ -120,6 +120,8 @@ pub struct GameState {
     pub chase: crate::chase::Chase,
     /// What a ship at anchor below the feet adds to the place.
     pub sway: crate::player::Sway,
+    pub frost: crate::frost::Watch,
+    pub on_lift: bool,
     pub fps_display: u32,
     pub upscale_buffer: Vec<u32>,
     pub clock: crate::survival::Clock,

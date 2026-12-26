@@ -66,6 +66,8 @@ pub struct Craft {
     rock: [f32; 2],
     mass: f32,
     grounded: bool,
+    /// Centimetres of ice at the bow.
+    ice: f32,
 }
 
 /// Materials that belong to a craft. The ground does not come along.
@@ -227,6 +229,7 @@ impl Bodies {
             rock: [0.0; 2],
             mass: mass.max(0.1),
             grounded: false,
+            ice: 0.0,
         };
         let id = self.number();
         let mut body = Body::shown(id, pivot, None, parts);
@@ -314,7 +317,17 @@ impl Bodies {
                 self.park(world, flow, body);
                 continue;
             }
+            // The ice at the bow holds it fast, or breaks along the hull.
+            let half = sqrt(body.parts.len() as f32) * 0.5;
+            let way = scale(body.turn.apply(craft.ahead), if craft.wish[0] < 0.0 { -1.0 } else { 1.0 });
+            let wide = half.max(1.2) + 0.6;
+            let [bow, before] = [half, half + wide + 0.3].map(|far| add(add(body.pivot, body.moved), scale(way, far)));
+            craft.ice = world.frozen(bow[0], bow[2]).max(world.frozen(before[0], before[2]));
             let hit = craft.drive(body, world, wind, dt);
+            let breaks = craft.ice < crate::world::ice::LOCKS && length(craft.vel) > 0.3;
+            if breaks && world.frozen(bow[0], bow[2]) > 0.0 {
+                world.ice.open([bow[0], bow[2]], wide);
+            }
             body.craft = Some(craft);
             if hit > 4.0 {
                 let (pos, id) = (add(body.pivot, body.moved), body.parts[0].1);
@@ -414,6 +427,8 @@ impl Craft {
         // Whoever steers ahead sets the sails, else they hang loose.
         let level = normalize([ahead[0], 0.0, ahead[2]]);
         let (blown, lean) = if wet && push > 0.0 { self.rig.drive(level, wind, self.mass) } else { (0.0, 0.0) };
+        let ice = if wet { (1.0 - self.ice / crate::world::ice::LOCKS).max(0.0) } else { 1.0 };
+        let (top, blown) = (top * ice, blown * ice);
         let goal = scale(ahead, if push < 0.0 { push * top * 0.4 } else { (push * top + blown).max(0.0) });
         for axis in [0, 2] {
             self.vel[axis] += (goal[axis] - self.vel[axis]) * (grip * dt).min(1.0);

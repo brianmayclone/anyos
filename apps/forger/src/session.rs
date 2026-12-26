@@ -873,6 +873,9 @@ pub fn dig(s: &mut GameState, at: Cell) {
         Session::Guest { client, .. } => {
             // Shown at once, the server tells the rest.
             client.send(ToServer::Break(at));
+            if s.sim.world.ice_time(at, false).is_some() {
+                return;
+            }
             for [x, y, z] in crate::sim::whole(&s.sim.world, at) {
                 s.sim.world.set_block(x, y, z, block::AIR);
             }
