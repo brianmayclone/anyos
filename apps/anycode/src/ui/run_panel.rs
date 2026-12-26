@@ -442,16 +442,25 @@ impl RunPanel {
         }
         if stopped {
             let section = self.section(Section::Stack, t("Call Stack"), "stack-2");
+            let mut outside = false;
             for frame in &gdb.frames {
+                let current = frame.level == gdb.frame;
+                // Bare addresses help with a kernel or a driver only.
+                let nameless = !gdb.machine && frame.is_nameless();
+                if nameless && outside && !current {
+                    continue;
+                }
+                outside = nameless;
                 let known = !frame.file_path.is_empty();
-                let label = if known {
+                let label = if nameless {
+                    String::from(t("External Code"))
+                } else if known {
                     format!("{}  {}:{}", short_name(&frame.function), path::basename(&frame.file_path), frame.line + 1)
                 } else {
                     short_name(&frame.function)
                 };
                 let node = self.debug_tree.add_child(section, &label);
                 self.nodes.push(Node::Frame(frame.level));
-                let current = frame.level == gdb.frame;
                 self.debug_tree.set_node_text_color(node, if known { tc.text } else { tc.text_secondary });
                 if current {
                     self.debug_tree.set_node_style(node, STYLE_BOLD);

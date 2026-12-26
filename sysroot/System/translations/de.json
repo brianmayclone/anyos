@@ -8571,5 +8571,6 @@
   "Change staged": "Änderung vorgemerkt",
   "The change is no longer staged": "Die Änderung ist nicht mehr vorgemerkt",
   "Only whole files can be staged here": "Hier lassen sich nur ganze Dateien vormerken",
-  "Stage or Unstage Change at Cursor": "Änderung am Cursor vormerken oder nicht"
+  "Stage or Unstage Change at Cursor": "Änderung am Cursor vormerken oder nicht",
+  "External Code": "Externer Code"
 }

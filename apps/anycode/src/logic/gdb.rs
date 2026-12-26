@@ -264,6 +264,11 @@ fn stack_depth(frames: &[Frame]) -> usize {
 }
 
 impl Frame {
+    /// Only the address is known, as in a library without debug information.
+    pub fn is_nameless(&self) -> bool {
+        self.file_path.is_empty() && (self.function.is_empty() || self.function.starts_with("0x"))
+    }
+
     /// Part of ending the program after a failure. Its cause is in a caller.
     pub fn handles_failure(&self) -> bool {
         let name = self.function.split(['<', '(']).next().unwrap_or("");
@@ -1587,6 +1592,13 @@ mod tests {
         for name in ["main", "drivers::usb::uhci::init_controller", "tasks::panic", "<Store as core::ops::Drop>::drop", ""] {
             assert!(!handles(name), "{name}");
         }
+    }
+
+    #[test]
+    fn frames_without_a_name() {
+        let nameless = |function: &str, file: &str| Frame { function: function.into(), file_path: file.into(), ..Default::default() }.is_nameless();
+        assert!(nameless("0x00000000047ee0b1", "") && nameless("", ""));
+        assert!(!nameless("__libc_start_main", "") && !nameless("0x1000", "/p/a.c"));
     }
 
     #[test]
