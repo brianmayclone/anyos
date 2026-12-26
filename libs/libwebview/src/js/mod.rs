@@ -1726,6 +1726,7 @@ pub struct JsRuntime {
     pub(crate) stuck: Arc<Vec<(usize, i32)>>,
     measurement_css: Option<Arc<crate::style::PreparedStylesheets>>,
     layout_owner: Option<forced::Owner>,
+    layout_seed: Option<Arc<forced::Seed>>,
     /// The document a copy for scripts takes the adopted style sheets from.
     sheet_document: Option<JsValue>,
     layout_copy: forced::Slot,
@@ -2113,6 +2114,19 @@ impl JsRuntime {
         self.layout_stale |= incomplete;
     }
 
+    /// Only the first layout for scripts has nothing to build on.
+    pub(crate) fn wants_seed(&self) -> bool {
+        self.layout_copy.try_borrow().is_ok_and(|copy| copy.is_none())
+    }
+
+    pub(crate) fn offer_seed(&mut self, seed: forced::Seed) {
+        self.layout_seed = Some(Arc::new(seed));
+    }
+
+    pub(crate) fn withdraw_seed(&mut self) {
+        self.layout_seed = None;
+    }
+
     pub(crate) fn lays_out_frame(&self) -> bool {
         matches!(self.layout_owner, Some(forced::Owner::Frame(_)))
     }
@@ -2122,6 +2136,7 @@ impl JsRuntime {
     fn forced_turn(&mut self) -> forced::Turn {
         forced::Turn {
             owner: self.layout_owner.clone(),
+            seed: self.layout_seed.clone(),
             document: Some(self.engine.get_global("document")),
             slot: self.layout_copy.clone(),
             stale: self.layout_stale,
@@ -2241,6 +2256,7 @@ impl JsRuntime {
             stuck: Arc::default(),
             measurement_css: None,
             layout_owner: None,
+            layout_seed: None,
             sheet_document: None,
             layout_copy: Default::default(),
             layout_stale: false,
@@ -3469,6 +3485,7 @@ impl JsRuntime {
         self.geometry = Arc::new(Geometry::default());
         self.document_changed();
         self.layout_copy = Default::default();
+        self.layout_seed = None;
         self.measurement_css = None;
         self.mouse_pointer.set(MousePointer::default());
         self.canvases.borrow_mut().clear();

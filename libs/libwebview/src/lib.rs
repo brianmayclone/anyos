@@ -690,7 +690,7 @@ pub struct WebView {
     offered_images: Option<Arc<js::forced::ImageSizes>>,
     /// Cached inline `<style>` blocks — parsed once in `set_html()`, reused on relayout.
     /// Invalidated only by `set_html()` (new page) or JS mutations that alter `<style>` tags.
-    inline_sheets: Vec<(css::MediaList, css::Stylesheet)>,
+    inline_sheets: Vec<(css::MediaList, Arc<css::Stylesheet>)>,
     /// Owner, media and text each inline sheet was parsed from.
     inline_sheet_sources: Vec<(usize, String, String)>,
     /// What the attributes of `<link>` elements say about their sheets. Pages
@@ -774,11 +774,13 @@ pub struct WebView {
     patched_styles: alloc::collections::BTreeSet<usize>,
     /// What the script measured before its last changes.
     measured: Option<js::forced::Measured>,
-    style_reuse: style::StyleReuse,
+    /// Scripts borrow it for their first layout, see `js::forced::Seed`.
+    style_reuse: Arc<style::StyleReuse>,
     /// Complete layouts so far, for tests and measurements.
     layout_passes: u64,
     animated_styles: animated_styles::AnimatedStyles,
-    layout_reuse: Option<alloc::boxed::Box<layout::LayoutReuse>>,
+    /// Lent out like `style_reuse`.
+    layout_reuse: Option<Arc<layout::LayoutReuse>>,
     /// Last fully resolved styles used for layout. Reused for safe local DOM
     /// mutations that do not require a global restyle pass.
     resolved_styles_cache: Arc<Vec<style::ComputedStyle>>,
@@ -1237,7 +1239,7 @@ impl WebView {
         // Node IDs restart at zero for every document. Never transition from
         // another page's styles or apply its animation and scroll state.
         self.prev_styles = Arc::default();
-        self.style_reuse.clear();
+        Arc::make_mut(&mut self.style_reuse).clear();
         self.layout_reuse = None;
         self.anim_overrides.clear();
         self.scroll_offsets.clear();
@@ -1343,7 +1345,7 @@ impl WebView {
                     } else {
                         let mut sheet = sheet.clone();
                         sheet.source_order = alloc::vec![i, usize::MAX];
-                        (css::MediaList::parse(media), sheet)
+                        (css::MediaList::parse(media), Arc::new(sheet))
                     };
                     self.inline_sheets.push(sheet);
                     self.inline_sheet_sources.push(source);
@@ -1378,7 +1380,7 @@ impl WebView {
                     } else {
                         let mut sheet = css::parse_stylesheet(&source.2);
                         sheet.source_order.extend_from_slice(&[i, usize::MAX]);
-                        (css::MediaList::parse(&source.1), sheet)
+                        (css::MediaList::parse(&source.1), Arc::new(sheet))
                     };
                     self.inline_sheets.push(sheet);
                     self.inline_sheet_sources.push(source);
@@ -1397,12 +1399,12 @@ impl WebView {
                 // Components usually share one sheet between all their roots.
                 let twin = self.inline_sheet_sources.iter().position(|(at, _, text)| *at > usize::MAX - 65537 && *text == source.2);
                 let mut sheet = match twin {
-                    Some(twin) => self.inline_sheets[twin].1.clone(),
+                    Some(twin) => css::Stylesheet::clone(&self.inline_sheets[twin].1),
                     None => css::parse_stylesheet(&source.2),
                 };
                 sheet.source_order = alloc::vec![order];
                 sheet.owned_by = Some(tree);
-                (css::MediaList::parse(""), sheet)
+                (css::MediaList::parse(""), Arc::new(sheet))
             };
             self.inline_sheets.push(sheet);
             self.inline_sheet_sources.push(source);
@@ -1470,11 +1472,11 @@ impl WebView {
             page.link_media.iter().find(|(id, _, _)| Some(id) == link).map(|(_, _, media)| media)
         };
         let external = page.external_sheets.iter().filter_map(|sheet| Some((owner(sheet)?, link_media(sheet), &**sheet)));
-        let inline = page.inline_sheets.iter().filter_map(|(media, sheet)| Some((owner(sheet)?, Some(media), sheet)));
+        let inline = page.inline_sheets.iter().filter_map(|(media, sheet)| Some((owner(sheet)?, Some(media), &**sheet)));
         let sheets: Vec<_> = external.chain(inline).collect();
         let moved = self.set_sheet_places(page.sheet_places.clone());
         self.inline_sheets_dirty = false;
-        let held = self.external_sheets.iter().map(|sheet| &**sheet).chain(self.inline_sheets.iter().map(|(_, sheet)| sheet));
+        let held = self.external_sheets.iter().map(|sheet| &**sheet).chain(self.inline_sheets.iter().map(|(_, sheet)| &**sheet));
         // The caller starts a new copy when the text of a sheet changes.
         if self.prepared_stylesheets.is_some()
             && !moved
@@ -1489,7 +1491,7 @@ impl WebView {
             let mut sheet = sheet.clone();
             sheet.owned_by = Some(owner);
             match media {
-                Some(media) => self.inline_sheets.push((media.clone(), sheet)),
+                Some(media) => self.inline_sheets.push((media.clone(), Arc::new(sheet))),
                 None => self.external_sheets.push(Arc::new(sheet)),
             }
         }
@@ -2012,6 +2014,40 @@ impl WebView {
         }
     }
 
+    /// The boxes of the last layout. The copy for scripts may still share them.
+    fn take_layout_reuse(&mut self) -> alloc::boxed::Box<layout::LayoutReuse> {
+        self.layout_reuse.take().map(Arc::unwrap_or_clone).unwrap_or_default().into()
+    }
+
+    /// What this page knows about its layout, for the first one of a copy.
+    pub(crate) fn layout_seed(&self) -> js::forced::Seed {
+        js::forced::Seed {
+            style_reuse: self.style_reuse.clone(),
+            layout_reuse: self.layout_reuse.clone(),
+            prepared: self.prepared_stylesheets.clone(),
+            external: self.external_sheets.clone(),
+            inline: self.inline_sheets.clone(),
+            inline_sources: self.inline_sheet_sources.clone(),
+            link_media: self.link_media.clone(),
+            places: self.sheet_places.clone(),
+            cache: self.sheet_cache.clone(),
+        }
+    }
+
+    /// Continue from what another page with the same document knows.
+    pub(crate) fn plant(&mut self, seed: &js::forced::Seed) {
+        self.style_reuse = seed.style_reuse.clone();
+        self.layout_reuse = seed.layout_reuse.clone();
+        self.prepared_stylesheets = seed.prepared.clone();
+        self.external_sheets = seed.external.clone();
+        self.inline_sheets = seed.inline.clone();
+        self.inline_sheet_sources = seed.inline_sources.clone();
+        self.link_media = seed.link_media.clone();
+        self.sheet_places = seed.places.clone();
+        self.sheet_cache = seed.cache.clone();
+        self.keyframes_dirty = true;
+    }
+
     fn offer_layout(&mut self) {
         if self.js_runtime.lays_out_frame() {
             return;
@@ -2025,6 +2061,10 @@ impl WebView {
             || self.prepared_stylesheets.is_none();
         let page = self.layout_source(Some(images));
         self.js_runtime.offer_layout(page, incomplete);
+        if self.js_runtime.wants_seed() {
+            let seed = self.layout_seed();
+            self.js_runtime.offer_seed(seed);
+        }
     }
 
     /// Execute JavaScript scripts and apply DOM mutations.
@@ -6400,6 +6440,7 @@ impl WebView {
         d: &dom::Dom,
         incremental_mutations: Option<&[js::DomMutation]>,
     ) {
+        self.js_runtime.withdraw_seed();
         activate_fonts(ActiveFonts {
             page: self.web_fonts.clone(),
             system: self.system_fonts.clone(),
@@ -6510,7 +6551,7 @@ impl WebView {
         let layout_budget = self.layout_budget_for_document(d);
         let style_budget = self.style_budget_for_document(d);
         if style_budget.is_none() {
-            let mut reuse = self.layout_reuse.take().unwrap_or_default();
+            let mut reuse = self.take_layout_reuse();
             // Unless a mutation was applied to a copy, these are the styles
             // of the last cascade.
             let (pass, _) = self.style_reuse.last_pass();
@@ -6524,7 +6565,7 @@ impl WebView {
         let mut root = self.layout_page(
             d, &styles, &mut pseudo_styles, layout_budget, style_budget,
         );
-        self.layout_reuse = pseudo_styles.reuse.take();
+        self.layout_reuse = pseudo_styles.reuse.take().map(|reuse| Arc::new(*reuse));
         if !self.scroll_offsets.is_empty() {
             if layout_budget.is_none() && style_budget.is_none() {
                 self.limit_scroll_offsets(&root);
@@ -6978,7 +7019,7 @@ impl WebView {
     /// Whether the styles of this layout went by wrong sizes of containers.
     fn containers_differ(&mut self, round: u32) -> bool {
         let Some(root) = &self.layout_root else { return false };
-        self.style_reuse.measure_containers(root) && round < 3
+        Arc::make_mut(&mut self.style_reuse).measure_containers(root) && round < 3
     }
 
     /// Returns false if the styles have to be computed again.
@@ -7018,6 +7059,9 @@ impl WebView {
 
         // Phase A: Parse inline <style> blocks — cached across relayouts.
         // Only re-parsed when dirty (new page via set_html, or JS mutations).
+        // No script runs now. As the only owner, the cascade can change its
+        // results in place.
+        self.js_runtime.withdraw_seed();
         if self.inline_sheets_dirty {
             self.prime_inline_stylesheets_from_dom(d);
         }
@@ -7079,7 +7123,7 @@ impl WebView {
                 vh,
                 &mut self.inline_style_cache,
                 &self.selector_state,
-                &mut self.style_reuse,
+                Arc::make_mut(&mut self.style_reuse),
             )
         };
         // The layout pass, transition history, and relayout cache all read
@@ -7089,9 +7133,9 @@ impl WebView {
             self.prev_styles = self.style_reuse.previous();
         }
         if style_budget.is_none() {
-            self.style_reuse.keep(&styles);
+            Arc::make_mut(&mut self.style_reuse).keep(&styles);
         } else {
-            self.style_reuse.clear();
+            Arc::make_mut(&mut self.style_reuse).clear();
             self.layout_reuse = None;
         }
         let _style_elapsed_ms = anyos_std::sys::uptime_ms().wrapping_sub(style_start_ms);
@@ -7187,7 +7231,7 @@ impl WebView {
         #[cfg(feature = "host")]
         let layout_start = std::time::Instant::now();
         if style_budget.is_none() {
-            let mut reuse = self.layout_reuse.take().unwrap_or_default();
+            let mut reuse = self.take_layout_reuse();
             let (pass, replaced) = self.style_reuse.last_pass();
             let previous = if replaced.is_some() { pass - 1 } else { 0 };
             let restyled = replaced.unwrap_or_default().iter().map(|(id, _)| *id);
@@ -7200,8 +7244,8 @@ impl WebView {
         let mut root = self.layout_page(
             d, &styles, &mut pseudo_styles, layout_budget, style_budget,
         );
-        self.layout_reuse = pseudo_styles.reuse.take();
-        if style_budget.is_none() && self.style_reuse.measure_containers(&root) && round < 3 {
+        self.layout_reuse = pseudo_styles.reuse.take().map(|reuse| Arc::new(*reuse));
+        if style_budget.is_none() && Arc::make_mut(&mut self.style_reuse).measure_containers(&root) && round < 3 {
             return false;
         }
         // Apply JS scroll offsets (element.scrollTop/scrollLeft) to layout boxes.

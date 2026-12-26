@@ -39,6 +39,21 @@ pub(crate) struct Page {
     pub(crate) anim_overrides: Vec<(usize, Vec<crate::css::Declaration>)>,
 }
 
+/// The styles and boxes of a page and the rules they come from. The copy
+/// starts with them, so its first pass also only looks at what is different. Nodes with
+/// the same mark are equal in both documents.
+pub(crate) struct Seed {
+    pub(crate) style_reuse: Arc<crate::style::StyleReuse>,
+    pub(crate) layout_reuse: Option<Arc<crate::layout::LayoutReuse>>,
+    pub(crate) prepared: Option<Arc<crate::style::PreparedStylesheets>>,
+    pub(crate) external: Vec<Arc<crate::css::Stylesheet>>,
+    pub(crate) inline: Vec<(crate::css::MediaList, Arc<crate::css::Stylesheet>)>,
+    pub(crate) inline_sources: Vec<(usize, String, String)>,
+    pub(crate) link_media: Vec<(usize, String, crate::css::MediaList)>,
+    pub(crate) places: Vec<usize>,
+    pub(crate) cache: crate::style::SheetCache,
+}
+
 /// Address, width, height and whether only the ratio counts.
 pub(crate) type ImageSizes = Vec<(String, u32, u32, crate::renderer::Extent)>;
 
@@ -130,6 +145,7 @@ pub fn total_ms() -> u32 {
 #[derive(Default)]
 pub(super) struct Turn {
     pub(super) owner: Option<Owner>,
+    pub(super) seed: Option<Arc<Seed>>,
     pub(super) document: Option<libjs::JsValue>,
     pub(super) slot: Slot,
     /// The committed document has changes its last layout does not include.
@@ -369,6 +385,7 @@ impl DomBridge {
             return;
         }
         let started = anyos_std::sys::uptime_ms();
+        let seed = self.forced.seed.take();
         let Ok(copy) = self.forced.slot.clone().try_borrow_mut().map(|mut slot| slot.take()) else { return };
         let page = match &owner {
             // SAFETY: the frame owns this runtime and stays in its box while
@@ -383,6 +400,9 @@ impl DomBridge {
                 let mut view = Box::new(WebView::new_headless(page.viewport.0 as u32, page.viewport.1));
                 view.current_url = page.url.clone();
                 view.skip_progressive_layout = true;
+                if let Some(seed) = &seed {
+                    view.plant(seed);
+                }
                 Copy { view, images: None, commit: None, span: None }
             });
         if !self.forced.synced && !changed && copy.commit == Some(self.forced.commit) {
@@ -523,5 +543,55 @@ impl DomBridge {
         }
         self.forced.applied = self.mutations.len();
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::WebView;
+
+    impl WebView {
+        /// Drop the copy, so that the next measurement makes a new one.
+        fn forget_copy(&mut self) {
+            *self.js_runtime.layout_copy.borrow_mut() = None;
+        }
+    }
+
+    // Tests compare every style and box that a pass takes over with a new one.
+    #[test]
+    fn first_layout_builds_on_the_page() {
+        let mut page = WebView::new_headless(500, 400);
+        page.set_html(
+            "<style>.a{float:left;width:80px}.b{display:flex;gap:3px}.c{position:absolute;right:0}\
+             .d{display:none}.b>.a{color:red}.e::before{content:'x '}.a+p{padding:4px}</style>\
+             <style id=s>.f{width:50%}</style><body><div id=r></div><script>var ready=1</script>",
+        );
+        page.eval_js_for_devtools(
+            "var r=document.getElementById('r'),seed=5,all=[];\
+             function rnd(n){seed=(seed*1103515245+12345)%2147483648;return Math.floor(seed/65536)%n}\
+             function make(d){var e=document.createElement(['div','p','ol','li','a','span'][rnd(6)]);\
+               e.className='abcdef'[rnd(6)];e.appendChild(document.createTextNode('word '.repeat(rnd(9))));\
+               all.push(e);for(var i=0;d&&i<3;i++)e.appendChild(make(d-1));return e}\
+             for(var i=0;i<5;i++)r.appendChild(make(3));\
+             function sum(){var t='';for(var e of all){var b=e.getBoundingClientRect();t+=[b.x,b.y,b.width,b.height,getComputedStyle(e).color]+';'}return t}\
+             function step(n){var e=all[rnd(all.length)];switch(rnd(6)){\
+               case 0:e.className='abcdef'[rnd(6)];break;case 1:e.firstChild.data='other text '+rnd(99);break;\
+               case 2:e.appendChild(make(1));break;case 3:e.style.height=rnd(90)+'px';break;\
+               case 4:document.getElementById('s').textContent='.f{width:'+rnd(90)+'%}';break;\
+               case 5:r.insertBefore(make(1),r.firstChild)}return sum()}",
+        );
+        page.relayout();
+        let mut shared = 0;
+        for step in 0..150 {
+            page.forget_copy();
+            page.eval_js_for_devtools("var seen=step()");
+            shared += page.js_runtime.layout_copy.borrow().as_ref()
+                .is_some_and(|copy| copy.view.style_reuse.last_pass().1.is_some()) as u32;
+            page.relayout();
+            page.eval_js_for_devtools("var now=sum()");
+            let [seen, now] = ["seen", "now"].map(|name| page.js_runtime.engine.get_global(name).to_js_string());
+            assert!(seen.len() > 1000 && seen == now, "step {step}");
+        }
+        assert!(shared > 100, "{shared}");
     }
 }

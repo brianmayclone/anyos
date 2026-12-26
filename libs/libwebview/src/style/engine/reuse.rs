@@ -9,7 +9,7 @@
 // selectors that look elsewhere, such as :has(), are evaluated in every pass
 // and restyle a node only if one of them changed its answer.
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct StyleReuse {
     prepared: Option<alloc::sync::Arc<PreparedStylesheets>>,
     viewport: (i32, i32),
@@ -69,7 +69,7 @@ struct Fingerprint {
 }
 
 /// What selectors can name of a node.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Tokens {
     /// Classes, ID and attributes, each with a hash of its value, in order.
     names: Vec<(u64, u64)>,

@@ -5,7 +5,7 @@
 // then compares them with those of its layout and repeats both where needed.
 
 /// Sizes of the containers of one document.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Containers {
     /// Of the content, from the last layout.
     measured: BTreeMap<NodeId, (i32, i32)>,

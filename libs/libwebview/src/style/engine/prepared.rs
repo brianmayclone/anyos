@@ -593,7 +593,7 @@ type SheetKey = (usize, usize, usize, bool, u64);
 
 /// Parts of the sheets of the previous preparation. They own their rules, so
 /// that an address cannot come to stand for another sheet.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SheetCache(BTreeMap<SheetKey, alloc::sync::Arc<SheetParts>>);
 
 impl SheetParts {

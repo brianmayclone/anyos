@@ -89,7 +89,7 @@ impl<'a> IntoIterator for &'a Nodes {
 }
 
 /// Which nodes changed since someone looked at them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Seen {
     marks: Vec<u64>,
     modal: Vec<usize>,

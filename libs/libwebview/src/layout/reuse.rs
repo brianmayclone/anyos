@@ -98,6 +98,7 @@ const KEPT_PER_NODE: usize = 3;
 
 /// Children of a positioned box after the out-of-flow ones among them got
 /// their places. The box contains all of them, so where it is does not matter.
+#[derive(Clone)]
 struct Placed {
     /// The list as layout had left it.
     from: super::Children,
@@ -106,7 +107,7 @@ struct Placed {
     children: super::Children,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct LayoutReuse {
     prints: Vec<u64>,
     frames: Vec<u64>,
@@ -698,7 +699,7 @@ mod tests {
                 continue;
             }
             // `verify` sees boxes before out-of-flow ones get their places.
-            let reuse = page.layout_reuse.take().unwrap();
+            let reuse = page.take_layout_reuse();
             found += reuse.found.get();
             placed += reuse.placed_again.get();
             let made = page.layout_root.take();
