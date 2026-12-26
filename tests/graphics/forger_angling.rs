@@ -230,3 +230,42 @@ fn nobody_fishes_under_water() {
     a.step(&w, core::slice::from_ref(&diving), DT);
     assert!(a.line(ME).is_none());
 }
+
+/// Ice carries the float away, a hole lets it in, and the fish comes up
+/// through it to somebody who stands on the ice.
+#[test]
+fn a_hole_in_the_ice_is_enough() {
+    let y = world::SEA_LEVEL;
+    let mut w = World::new(164);
+    w.ensure_chunks_around(0, 0, 4);
+    for (x, z) in (-30..=30).flat_map(|x| (-30..=30).map(move |z| (x, z))) {
+        for h in y - 7..=y + 12 {
+            w.set_block(x, h, z, if h <= y - 6 { block::STONE } else if h <= y { block::WATER } else { block::AIR });
+        }
+    }
+    w.ice.follow(world::ice::BEHIND + 20.0, 1.0, 0.0);
+    let who = Person { pos: [0.5, w.level(), 6.5], ..angler() };
+    let mut a = Angling::new(5);
+    assert!(a.cast(&w, ME, who.pos, LOOK));
+    assert_eq!(until(&w, &mut a, &who, 4.0, |_| {}, |n| *n == News::Splash), None, "it slides on the ice");
+    // Where it came down there is a hole now.
+    let mut a = Angling::new(5);
+    a.cast(&w, ME, who.pos, LOOK);
+    while a.line(ME).unwrap().state == State::Flying {
+        a.step(&w, &[who], DT);
+    }
+    let f = a.line(ME).unwrap().float;
+    w.ice.open([f[0], f[2]], 1.4);
+    let mut landed = 0;
+    for seed in 1..=8 {
+        let mut a = Angling::new(seed * 7);
+        a.cast(&w, ME, who.pos, LOOK);
+        assert_eq!(until(&w, &mut a, &who, 5.0, |_| {}, |n| *n == News::Splash), Some(News::Splash));
+        a.shoal.fish.clear();
+        a.shoal.add(Kind::Trout, 0.8, add(f, [2.0, -1.5, 0.0]));
+        assert_eq!(until(&w, &mut a, &who, 90.0, |_| {}, |n| *n == News::Bites), Some(News::Bites));
+        a.reel(ME, true);
+        landed += matches!(until(&w, &mut a, &who, 120.0, calm, over), Some(News::Caught(..))) as i32;
+    }
+    assert!(landed >= 6, "{landed} of 8");
+}

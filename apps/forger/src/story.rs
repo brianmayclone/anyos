@@ -8,6 +8,8 @@ pub mod choices;
 pub mod curtain;
 #[path = "story/epilogue.rs"]
 pub mod epilogue;
+#[path = "story/voyage.rs"]
+pub mod voyage;
 #[path = "story/post.rs"]
 pub mod post;
 #[path = "story/bonds.rs"]
@@ -147,6 +149,15 @@ pub struct Facts<'a> {
     pub kinds: u16,
     /// Flames put out since the last look.
     pub quenched: u16,
+    /// Pieces of coal belts have brought to boilers, fish from below the ice
+    /// and metres on foot over it, all since the last look.
+    pub fed: u16,
+    pub icefish: u16,
+    pub frozen: u16,
+    /// Beside a lighthouse; metres out from one, and back at it in the dark.
+    pub beacon: bool,
+    pub voyage: u16,
+    pub home: bool,
     pub rescued: u16,
     /// Loads that came past the guards since the last look.
     pub smuggled: u16,
@@ -338,15 +349,17 @@ impl Story {
             Need::Skilled(n) => (f.skill as u32, n as u32),
             Need::Branch => (f.branch as u32, 1),
             Need::Cargo(n) => (f.cargo as u32, n as u32),
+            Need::Beacon => (f.beacon as u32, 1),
             Need::Shed => (f.shed as u32, 1),
             Need::Second => (f.second as u32, 1),
             Need::Record(_) => (f.record as u32, 1),
             Need::Homes(n) => (f.homes.min(n) as u32, n as u32),
             Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) | Need::Spring | Need::Flood | Need::Under(_) => (self.handed(task.number, need).min(1) as u32, 1),
-            Need::Works(_, n) | Need::Power(n) | Need::Lit(n) | Need::Chain(n) | Need::Burns(n) => {
+            Need::Voyage(n) | Need::Works(_, n) | Need::Power(n) | Need::Lit(n) | Need::Chain(n) | Need::Burns(n) => {
                 let there = match task.needs[need] {
                     _ if self.handed(task.number, need) > 0 => n,
                     Need::Works(id, _) => (f.works)(id),
+                    Need::Voyage(_) => f.voyage,
                     Need::Power(_) => f.power as u16,
                     Need::Chain(_) => f.chain as u16,
                     Need::Burns(_) => f.burns as u16,
@@ -360,7 +373,7 @@ impl Story {
             Need::Leaks => (self.handed(task.number, need).count_ones(), LEAKS),
             Need::Dams => (self.handed(task.number, need).count_ones(), YARDS),
             Need::Ring(part, n) => (f.ring[part as usize].min(n) as u32, n as u32),
-            Need::Pages(n) | Need::Temples(n) | Need::Sail(n) | Need::Quench(n) | Need::Rescue(n) | Need::Smuggle(n) | Need::Trail(n) | Need::Cull(n) | Need::Raids(n) | Need::Lead(n) | Need::Copied(n) | Need::Street(n) | Need::Post(n) => (self.handed(task.number, need).min(n) as u32, n as u32),
+            Need::Fed(n) | Need::IceFish(n) | Need::Frozen(n) | Need::Pages(n) | Need::Temples(n) | Need::Sail(n) | Need::Quench(n) | Need::Rescue(n) | Need::Smuggle(n) | Need::Trail(n) | Need::Cull(n) | Need::Raids(n) | Need::Lead(n) | Need::Copied(n) | Need::Street(n) | Need::Post(n) => (self.handed(task.number, need).min(n) as u32, n as u32),
             Need::Above(n) => (f.above.min(n) as u32, n as u32),
             Need::Glass(n) => (f.glass.min(n) as u32, n as u32),
             Need::Herd(n) => (f.herd.min(n) as u32, n as u32),

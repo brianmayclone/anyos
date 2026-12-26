@@ -4,6 +4,8 @@
 extern crate alloc;
 #[path = "../../apps/forger/src/block.rs"]
 mod block;
+#[path = "../../apps/forger/src/math.rs"]
+mod math;
 #[path = "../../apps/forger/src/story.rs"]
 mod story;
 
@@ -12,8 +14,8 @@ use story::choices::*;
 use story::tasks::{all, by_number, Need};
 use story::{Facts, Refused, Story, Taker, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2, pages: 1, temples: 1, sailed: 400, under: 99, above: 255, herd: 9, kinds: 6, quenched: 60, rescued: 1, smuggled: 1, trail: 1, culled: 1, raids: 1, led: 1, shed: true, second: true, record: true, copied: 1, street: 1, skill: 5, branch: true, cargo: 999, posted: 1, glass: 99 };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0, pages: 0, temples: 0, sailed: 0, under: 0, above: 0, herd: 0, kinds: 0, quenched: 0, rescued: 0, smuggled: 0, trail: 0, culled: 0, raids: 0, led: 0, shed: false, second: false, record: false, copied: 0, street: 0, skill: 0, branch: false, cargo: 0, posted: 0, glass: 0 };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2, pages: 1, temples: 1, sailed: 400, under: 99, above: 255, herd: 9, kinds: 6, quenched: 60, fed: 40, icefish: 1, frozen: 400, beacon: true, voyage: 900, home: true, rescued: 1, smuggled: 1, trail: 1, culled: 1, raids: 1, led: 1, shed: true, second: true, record: true, copied: 1, street: 1, skill: 5, branch: true, cargo: 999, posted: 1, glass: 99 };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0, pages: 0, temples: 0, sailed: 0, under: 0, above: 0, herd: 0, kinds: 0, quenched: 0, fed: 0, icefish: 0, frozen: 0, beacon: false, voyage: 0, home: false, rescued: 0, smuggled: 0, trail: 0, culled: 0, raids: 0, led: 0, shed: false, second: false, record: false, copied: 0, street: 0, skill: 0, branch: false, cargo: 0, posted: 0, glass: 0 };
 
 /// The next village whose fountain is still dry.
 fn dry(s: &Story) -> Option<i32> {
@@ -435,7 +437,7 @@ fn ways_and_finds_add_up() {
     assert_eq!(again.check(&Facts { pages: 1, ..NOTHING })[0].number, 90);
     assert_eq!(story::sheets::SHEETS.len(), 12);
     // Side tasks never hold the story up, and open with it.
-    assert!(all().filter(|t| t.side).all(|t| t.after.iter().any(|n| !by_number(*n).unwrap().side || matches!(*n, 91 | 103 | 106 | 109 | 110 | 114 | 115 | 116 | 118 | 119 | 120 | 122 | 125))));
+    assert!(all().filter(|t| t.side).all(|t| t.after.iter().any(|n| !by_number(*n).unwrap().side || matches!(*n, 81 | 84 | 86 | 91 | 103 | 106 | 109 | 110 | 114 | 115 | 116 | 118 | 119 | 120 | 122 | 125))));
     assert!(all().filter(|t| !t.side).all(|t| t.after.iter().all(|n| !by_number(*n).unwrap().side)));
 }
 
@@ -525,4 +527,27 @@ fn letters_have_to_be_in_time() {
     step(&mut round, true, Some(0), 0.5);
     assert!((0..200).all(|_| step(&mut round, true, None, 0.5).is_none()));
     assert!((0..200).filter_map(|_| step(&mut round, false, None, 0.5)).eq([News::GivenUp]));
+}
+
+#[test]
+fn a_voyage_ends_at_the_light_in_the_dark() {
+    use story::voyage::{step, Moment, News, Trip};
+    let light = [100.0, 50.0];
+    let sail = |trip: &mut Option<Trip>, x: f32, dark: bool, ship: bool| {
+        let near = (x - light[0]).abs() < 70.0;
+        step(trip, &Moment { at: [x, 50.0], ship, light: near.then_some(light), dark }, 800.0, 0.5)
+    };
+    let mut trip = None;
+    assert_eq!(sail(&mut trip, 100.0, true, false), None, "nobody begins on foot");
+    assert_eq!(sail(&mut trip, 400.0, true, true), None, "nor away from a light");
+    assert_eq!(sail(&mut trip, 120.0, false, true), Some(News::Begun));
+    assert_eq!(sail(&mut trip, 500.0, false, true), None);
+    assert_eq!(sail(&mut trip, 110.0, true, true), None, "that was not far enough");
+    assert_eq!(sail(&mut trip, 910.0, false, true), Some(News::Out));
+    assert_eq!(sail(&mut trip, 120.0, false, true), Some(News::Early));
+    assert_eq!(sail(&mut trip, 120.0, false, true), None);
+    assert_eq!(sail(&mut trip, 120.0, true, true), Some(News::Home));
+    assert_eq!(trip, None);
+    sail(&mut trip, 120.0, false, true);
+    assert!((0..130).filter_map(|_| sail(&mut trip, 300.0, false, false)).eq([News::GivenUp]));
 }

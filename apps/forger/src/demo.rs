@@ -86,6 +86,8 @@ pub mod errands;
 pub mod coal;
 #[path = "demo/coal_yard.rs"]
 pub mod coal_yard;
+#[path = "demo/cape.rs"]
+pub mod cape;
 #[path = "demo/sun.rs"]
 pub mod sun;
 #[path = "demo/hunt.rs"]
@@ -109,12 +111,16 @@ pub struct Demo {
     /// Corner of the furnished house, where things happen at the stops.
     home: Option<[i32; 3]>,
     pasture: Option<[i32; 3]>,
+    /// A bank, and the way to the water.
+    shore: Option<([f32; 3], [f32; 3])>,
     /// Plants grow faster than they should.
     grows: bool,
 }
 
 #[derive(PartialEq)]
 enum Scene {
+    /// A lighthouse.
+    Cape,
     /// A lake in winter.
     Ice,
     /// The beginning of the campaign.
@@ -199,13 +205,13 @@ impl Demo {
         let (x, _, z) = s.sim.world.spawn();
         let (x, z) = (x as i32 - W / 2, z as i32 - 17);
         let y = (0..=W).flat_map(|i| [s.sim.world.top(x + i, z), s.sim.world.top(x + i, z + W)]).max().unwrap_or(70);
-        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse, by_hand: false, reload_at: None, home: None, pasture: None, grows: false };
+        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse, by_hand: false, reload_at: None, home: None, pasture: None, shore: None, grows: false };
         demo.raise(s);
         demo
     }
 
     fn of(scene: Scene) -> Demo {
-        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None, home: None, pasture: None, grows: false }
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None, home: None, pasture: None, shore: None, grows: false }
     }
 
     /// Begin at a later stop of a tour.
@@ -532,6 +538,10 @@ impl Demo {
             }
             Scene::Mine => {
                 return self.each(second, |second, new| mine::work(s, second, new));
+            }
+            Scene::Cape => {
+                let shore = self.shore;
+                return self.each(second, |second, new| cape::work(s, shore, second, new));
             }
             Scene::Wildfire => {
                 return self.each(second, |second, new| wildfire::work(s, second, new));

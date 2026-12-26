@@ -49,13 +49,15 @@ pub struct Smoke {
     pub shines: Vec<(V3, f32, bool)>,
     /// Tokamaks with burning gas: the middle, and how bright it is.
     pub rings: Vec<(V3, f32)>,
+    /// Beams of lighthouses.
+    pub beams: Vec<Disc>,
 }
 
 impl Smoke {
     pub fn new() -> Self {
         let mut ids = [0u32; 1];
         gl::gen_buffers(1, &mut ids);
-        Self { program: compile_program(VS_SMOKE, FS_SMOKE), vbo: ids[0], puffs: Vec::new(), beats: Vec::new(), random: Random(11), then: 0, passed: 0.0, tongues: Vec::new(), shines: Vec::new(), rings: Vec::new() }
+        Self { program: compile_program(VS_SMOKE, FS_SMOKE), vbo: ids[0], puffs: Vec::new(), beats: Vec::new(), random: Random(11), then: 0, passed: 0.0, tongues: Vec::new(), shines: Vec::new(), rings: Vec::new(), beams: Vec::new() }
     }
 
     fn puff(&mut self, pos: V3, vel: V3, life: f32, size: f32, grows: f32, light: f32, dense: f32) {
@@ -178,6 +180,7 @@ impl Smoke {
         self.tongues.clear();
         self.shines.clear();
         self.rings.clear();
+        self.beams.clear();
     }
 
     pub fn draw(&self, mvp: &[f32; 16], eye: V3, right: V3, up: V3, color: V3) {
@@ -215,7 +218,8 @@ impl Smoke {
             })
         });
         let list = list.chain(shines).chain(halos);
-        discs(self.program, self.vbo, list.collect(), mvp, eye, right, up, color);
+        let beams = self.beams.iter().map(|d| Disc { ..*d });
+        discs(self.program, self.vbo, list.chain(beams).collect(), mvp, eye, right, up, color);
     }
 }
 
@@ -227,7 +231,7 @@ impl Smoke {
 }
 
 /// Something round that always faces the eye.
-pub(super) struct Disc {
+pub struct Disc {
     pub pos: V3,
     pub wide: f32,
     pub high: f32,

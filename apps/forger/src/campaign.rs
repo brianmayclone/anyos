@@ -7,6 +7,7 @@ pub mod debts;
 pub mod rescue;
 #[path = "campaign/wildfire.rs"]
 pub mod wildfire;
+pub mod coast;
 pub mod wolves;
 pub mod ambition;
 pub mod bonds;
@@ -120,6 +121,7 @@ pub struct Campaign {
     pub branch: branch::Branch,
     pub bonds: bonds::Bonds,
     pub post: post::Post,
+    pub coast: coast::Coast,
     /// The task somebody keeps on the picture.
     pub pinned: Option<u8>,
     /// When it was last looked at.
@@ -187,15 +189,20 @@ struct Seen {
     cargo: u16,
     posted: u16,
     glass: u16,
+    icefish: u16,
+    frozen: u16,
+    beacon: bool,
+    voyage: u16,
+    home: bool,
 }
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), ambition: Default::default(), branch: Default::default(), bonds: Default::default(), post: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), ambition: Default::default(), branch: Default::default(), bonds: Default::default(), post: Default::default(), coast: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
-        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities, pages: self.errands.pages, temples: self.errands.temples, sailed: self.errands.sailed as u16, under: self.errands.under, herd: self.errands.herd, kinds: self.errands.kinds, rescued: self.rescue.saved, smuggled: self.debts.runs, trail: self.wolves.found, culled: self.wolves.shot, raids: self.wolves.kept, led: self.wolves.led, shed: self.second.free, second: self.second.home, record: self.second.won, copied: self.ambition.copied, street: self.ambition.street, skill: self.ambition.skill, branch: self.branch.done, cargo: self.branch.cargo, posted: self.post.done, glass: self.errands.glass }
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities, pages: self.errands.pages, temples: self.errands.temples, sailed: self.errands.sailed as u16, under: self.errands.under, herd: self.errands.herd, kinds: self.errands.kinds, rescued: self.rescue.saved, smuggled: self.debts.runs, trail: self.wolves.found, culled: self.wolves.shot, raids: self.wolves.kept, led: self.wolves.led, shed: self.second.free, second: self.second.home, record: self.second.won, copied: self.ambition.copied, street: self.ambition.street, skill: self.ambition.skill, branch: self.branch.done, cargo: self.branch.cargo, posted: self.post.done, glass: self.errands.glass, icefish: self.coast.fish, frozen: self.coast.walked as u16, beacon: self.coast.light, voyage: self.coast.trip.map_or(0, |t| t.far as u16), home: self.coast.home }
     }
 }
 
@@ -343,6 +350,7 @@ pub fn tick(s: &mut GameState) {
     branch::tick(s);
     bonds::tick(s, dt);
     post::tick(s, dt);
+    coast::tick(s, dt);
     look(s);
 }
 
@@ -475,6 +483,12 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         herd: seen.herd,
         kinds: seen.kinds,
         quenched: s.sim.quenched,
+        fed: s.sim.boilers.fed,
+        icefish: seen.icefish,
+        frozen: seen.frozen,
+        beacon: seen.beacon,
+        voyage: seen.voyage,
+        home: seen.home,
         rescued: seen.rescued,
         smuggled: seen.smuggled,
         trail: seen.trail,
@@ -500,12 +514,14 @@ fn look(s: &mut GameState) {
     let chapter = c.story.chapter();
     let over = facts(s, c.seen(), |f| c.story.check(f));
     c.errands.counted();
+    c.coast.counted();
+    c.coast.home = false;
     c.rescue.saved = 0;
     c.post.done = 0;
     c.debts.runs = 0;
     (c.ambition.copied, c.ambition.street) = (0, 0);
     (c.wolves.found, c.wolves.shot, c.wolves.kept, c.wolves.led) = (0, 0, 0, 0);
-    s.sim.quenched = 0;
+    (s.sim.quenched, s.sim.boilers.fed) = (0, 0);
     if !over.is_empty() {
         c.tale = c.tale.take().filter(|t| t.task.is_none_or(|t| !c.story.is_done(t.number)));
     }

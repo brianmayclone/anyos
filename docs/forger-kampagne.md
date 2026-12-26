@@ -1,7 +1,7 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
 Stand: alle acht Kapitel sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen,
-Speichern, dem Gleisbauwagen und den vier Enden. Fünfundzwanzig Geschichten am Rand gibt es, zusammen 37 Aufgaben. Es fehlen auch die Geschichte für Gäste im Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
+Speichern, dem Gleisbauwagen und den vier Enden. Achtundzwanzig Geschichten am Rand gibt es, zusammen 45 Aufgaben. Es fehlen auch die Geschichte für Gäste im Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
 ## Worum es geht
@@ -57,10 +57,10 @@ Nach jedem Ende geht das Spiel weiter.
 
 ```
 Hauptgeschichte 100 h gerechnet + 58 h geschätzt = 158 h
-Nebenaufgaben   15 h gerechnet + 21 h geschätzt = 36 h
-Zusammen        115 h gerechnet + 79 h geschätzt = 194 h
-Davon Bahnfahrt 686 km = 19 h
-Vorsichtig, Schätzungen halbiert: 155 h, nur Hauptgeschichte 129 h
+Nebenaufgaben   20 h gerechnet + 24 h geschätzt = 45 h
+Zusammen        120 h gerechnet + 83 h geschätzt = 203 h
+Davon Bahnfahrt 699 km = 19 h
+Vorsichtig, Schätzungen halbiert: 162 h, nur Hauptgeschichte 129 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -216,7 +216,7 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Was die Antwort verlangt | Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See | 0.6 h | 0.6 h |
 | Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt | 5.2 h | 1.5 h |
 
-### Nebenaufgaben im Spiel (36 h)
+### Nebenaufgaben im Spiel (45 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
@@ -245,6 +245,14 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Sommer hinter Glas | Geschlossenes Gewächshaus mit Glasdach und Wasser, darin sechzig Ähren | 0.3 h | 0.6 h |
 | Der lange Tisch | Brot, gebratener Fisch, Milch, Eier und Weizen für ein Fest | 0.3 h | 0.8 h |
 | Die Wölfe des Nordens | Fünf Orte einer Fährte finden, entscheiden; Wölfe jagen, drei Nächte Schafe hüten oder sie mit Fleisch wegführen | 0.3 h | 0.6 h |
+| Der große Schornstein | Kohlekraftwerk mit 300 kW: Kessel, gemauerter Schornstein, Turbinen, Wasser | 0.8 h | 0.6 h |
+| Kohle von allein | Förderband oder Güterwagen bringt 96 Kohle zum Kessel | 0.3 h | 0.4 h |
+| Das tiefe Flöz | Schacht mit Aufzug auf 60 m, vierzig Stämme, acht Lampen, 160 Kohle | 1.3 h | 0.8 h |
+| Das Licht am Kap | Leuchtturm am Wasser mit Lampe unter Strom | 0.5 h | 0.4 h |
+| Heim bei Nacht | Vom Leuchtturm 600 m hinaus und im Dunkeln zurück | 0.2 h | 0.3 h |
+| Ein Loch im See | Im Winter acht Fische durch das Eis angeln | 0.2 h | 0.2 h |
+| Die Winterstraße | 1500 m über Eis, dann Brot und Wolle für Levin | 0.4 h | 0.2 h |
+| Die dunklen Wochen | Zwei Kessel an einer Leitung, 600 kW, Licht in fünf Dörfern, Kohle in drei davon | 1.7 h | 0.6 h |
 
 ## Was dafür gebaut werden muss
 

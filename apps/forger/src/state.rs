@@ -38,6 +38,7 @@ pub struct MiningTarget {
 }
 
 pub struct GameState {
+    pub beacons: crate::beacon::Beacons,
     pub canvas: libanyui_client::Canvas,
     pub window: libanyui_client::Window,
     pub menu: Menu,

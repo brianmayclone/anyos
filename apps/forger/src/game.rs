@@ -469,6 +469,8 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
             s.renderer.fires.push([cell[0] as f32 + 0.5, cell[1] as f32 + 0.35, cell[2] as f32 + z]);
         }
     }
+    s.beacons.look(&s.sim.world, now);
+    s.renderer.smoke.beams = s.beacons.beams(eye, crate::render::hour(now), now);
     let (px, py, pz) = s.player.position();
     let eye = [px, py + crate::player::EYE_HEIGHT, pz];
     let shining = s.sim.reactors.units.iter().map(|(c, u)| {

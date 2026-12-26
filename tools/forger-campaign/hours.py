@@ -133,6 +133,14 @@ SIDE = [
  ("Sommer hinter Glas", "Geschlossenes Gewächshaus mit Glasdach und Wasser, darin sechzig Ähren", build(glass=100, brick=60) + plan(10), 0.6),
  ("Der lange Tisch", "Brot, gebratener Fisch, Milch, Eier und Weizen für ein Fest", h(24 * 40), 0.8),
  ("Die Wölfe des Nordens", "Fünf Orte einer Fährte finden, entscheiden; Wölfe jagen, drei Nächte Schafe hüten oder sie mit Fleisch wegführen", walk(3) + build(wood=24, plank=30), 0.6),
+ ("Der große Schornstein", "Kohlekraftwerk mit 300 kW: Kessel, gemauerter Schornstein, Turbinen, Wasser", build(brick=210, stone=40, turbine=2, cable=30, iron=40) + bring(coal=64) + plan(10), 0.6),
+ ("Kohle von allein", "Förderband oder Güterwagen bringt 96 Kohle zum Kessel", build(iron=24, plank=24, cable=12) + bring(coal=96, hopper=1), 0.4),
+ ("Das tiefe Flöz", "Schacht mit Aufzug auf 60 m, vierzig Stämme, acht Lampen, 160 Kohle", dig(3200) + build(wood=40, plank=60, iron=12, cable=80, glass=8) + bring(coal=160) + walk(1), 0.8),
+ ("Das Licht am Kap", "Leuchtturm am Wasser mit Lampe unter Strom", build(brick=190, stone=60, glass=16, cable=30) + walk(1.5) + plan(12), 0.4),
+ ("Heim bei Nacht", "Vom Leuchtturm 600 m hinaus und im Dunkeln zurück", h(1200 / 4.0) + plan(5), 0.3),
+ ("Ein Loch im See", "Im Winter acht Fische durch das Eis angeln", h(8 * 50) + walk(0.6), 0.2),
+ ("Die Winterstraße", "1500 m über Eis, dann Brot und Wolle für Levin", walk(1.5 * 1.4) + bring(food=24) + h(12 * 15), 0.2),
+ ("Die dunklen Wochen", "Zwei Kessel an einer Leitung, 600 kW, Licht in fünf Dörfern, Kohle in drei davon", build(brick=250, stone=40, turbine=2, cable=40, iron=40) + bring(coal=320) + ride(4 * HOP) + plan(10), 0.6),
 ]
 
 # Tasks that are planned and not in the game yet.

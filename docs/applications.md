@@ -343,6 +343,8 @@ An endless land with villages, weather and seasons, drawn through libgl
   to 340 kW, a piece of coal lasts 40 seconds at full fire. Belts that pass it feed it,
   and goods wagons that stand beside a running belt tip their load onto it. A boiler
   without water loses its steam and its fire, but does not burst.
+- Lighthouse: a lamp under power, 18 blocks above the water, 12 above the ground and
+  close to wide water. At night its two beams go around, once in twelve seconds.
 - Tokamak: sixteen vessels in a circle around a heart, eight magnet coils on them,
   coolers, heaters, pumps in water, turbines and a control panel, all within eight
   blocks. A still beside water collects heavy water, flask by flask. The coils carry

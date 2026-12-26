@@ -1246,6 +1246,7 @@ fn told(s: &mut GameState, word: Word) {
 
 fn angled(s: &mut GameState, news: Bite) {
     use crate::audio::sounds;
+    crate::campaign::coast::angled(s, &news);
     let (recipe, line) = match news {
         Bite::Splash => (sounds::PLOP, None),
         Bite::Bites => (sounds::BITE, Some(String::from(t("Something bites! Right-click to strike.")))),

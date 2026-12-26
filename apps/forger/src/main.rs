@@ -34,6 +34,7 @@ mod inventory;
 mod lab;
 mod land;
 mod angling;
+mod beacon;
 mod life;
 mod net;
 mod session;
@@ -313,6 +314,7 @@ fn main() {
 
     unsafe {
         STATE = Some(GameState {
+            beacons: Default::default(),
             canvas,
             window,
             menu,
@@ -597,6 +599,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--story=fire") {
                 s.demo = Some(demo::wildfire::wildfire(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--story=cape") {
+                s.demo = Some(demo::cape::cape(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--story=errands") {
                 s.demo = Some(demo::errands::errands(s));

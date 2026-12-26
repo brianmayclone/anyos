@@ -545,6 +545,9 @@ chimney, two boilers on three turbines, a belt and a goods wagon that bring coal
 `--showcase --coal --land=3 --seed=42` shows one. Measured in anyOS over VirGL on an
 RTX card at 1600x900: medians of 46 to 61 pictures a second by day and at night.
 
+`--showcase --story=cape --hour=22` shows a lighthouse at night and somebody who fishes
+through the ice in winter; `forger_angling.rs` lands the fish from there.
+
 `--showcase --plant` runs a plant from its start to the meltdown, with the
 pages of panel and desk. Measured in anyOS over VirGL on an RTX card at
 800x600: 58 to 62 pictures a second, 46 while the page of the desk opened. With

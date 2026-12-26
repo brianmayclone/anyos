@@ -109,6 +109,15 @@ pub enum Need {
     Rescue(u16),
     /// Flames put out with buckets.
     Quench(u16),
+    /// Pieces of coal that belts bring to boilers.
+    Fed(u16),
+    /// Beside a lighthouse whose lamp burns; so many metres out from it by
+    /// ship, and back at it in the dark.
+    Beacon,
+    Voyage(u16),
+    /// Fish through a hole in the ice, and metres on foot over ice.
+    IceFish(u16),
+    Frozen(u16),
     /// So many kinds of machines run close by at the same time.
     Kinds(u16),
 }
@@ -168,6 +177,9 @@ impl Need {
             Self::Post(n) => Some((f.posted, n)),
             Self::Rescue(n) => Some((f.rescued, n)),
             Self::Quench(n) => Some((f.quenched, n)),
+            Self::Fed(n) => Some((f.fed, n)),
+            Self::IceFish(n) => Some((f.icefish, n)),
+            Self::Frozen(n) => Some((f.frozen, n)),
             _ => None,
         }
     }
@@ -180,6 +192,7 @@ impl Need {
             Self::Works(id, n) => (f.works)(id) >= n,
             Self::Power(n) => f.power >= n as f32,
             Self::Lit(n) => f.lit >= n,
+            Self::Voyage(_) => f.home,
             Self::Catch => f.caught,
             Self::Spring => f.spring,
             Self::Flood => f.flooded,
