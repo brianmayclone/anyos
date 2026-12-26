@@ -813,6 +813,10 @@ fn restore_scrollback_into(buf: &mut TerminalBuffer, scrollback: &str) {
     buf.current_fg = saved_fg;
 }
 
+/// Files without this number can contain hidden input. The Terminal showed it
+/// then in Linux shells, see `load_recovery`.
+const RECOVERY_VERSION: i64 = 2;
+
 /// Save full recovery state: all tabs with their splits, cwd, and scrollback.
 fn save_recovery(a: &TerminalApp) {
     use anyos_std::json::Value;
@@ -831,6 +835,7 @@ fn save_recovery(a: &TerminalApp) {
 
     root.set("tabs", tabs_arr);
     root.set("active_tab", Value::from(a.active_tab as i64));
+    root.set("version", Value::from(RECOVERY_VERSION));
 
     let json = root.to_json_string_pretty();
 
@@ -838,7 +843,12 @@ fn save_recovery(a: &TerminalApp) {
     if let Some(pos) = path.rfind('/') {
         mkdir_p(&path[..pos]);
     }
-    let _ = fs::write_bytes(&path, json.as_bytes());
+    // What was in the window is nobody else's business. An empty file first,
+    // so that the text is never there with other rights.
+    if fs::write_bytes(&path, b"").is_ok() {
+        fs::chmod_unix(&path, 0o600);
+        let _ = fs::write_bytes(&path, json.as_bytes());
+    }
 }
 
 /// Serialize a PaneNode to JSON including scrollback text per leaf.
@@ -874,6 +884,21 @@ fn pane_to_json_with_scrollback(node: &PaneNode) -> anyos_std::json::Value {
     }
 }
 
+/// Keep the tabs, splits and folders of a saved window, but not its text.
+fn forget_scrollback(layout: &mut anyos_std::json::Value) {
+    use anyos_std::json::Value;
+    if layout["scrollback"].as_str().is_some() {
+        layout.set("scrollback", Value::from(""));
+    }
+    for part in ["left", "right", "top", "bottom"] {
+        let mut inner = layout[part].clone();
+        if inner.as_object().is_some() {
+            forget_scrollback(&mut inner);
+            layout.set(part, inner);
+        }
+    }
+}
+
 /// Load recovery state. Returns saved tabs if recovery file exists.
 fn load_recovery() -> Option<Vec<SavedTab>> {
     let path = recovery_file_path();
@@ -893,13 +918,18 @@ fn load_recovery() -> Option<Vec<SavedTab>> {
     let text = core::str::from_utf8(&data[..n as usize]).ok()?;
     let val = anyos_std::json::Value::parse(text.trim()).ok()?;
     let tabs_arr = val["tabs"].as_array()?;
+    let with_text = val["version"].as_i64().is_some_and(|version| version >= RECOVERY_VERSION);
 
     let mut tabs = Vec::new();
     for item in tabs_arr {
+        let mut layout = item["layout"].clone();
+        if !with_text {
+            forget_scrollback(&mut layout);
+        }
         tabs.push(SavedTab {
             title: activity::caption(item["title"].as_str().unwrap_or("Tab")),
             manual_title: saved_manual_title(item),
-            layout: item["layout"].clone(),
+            layout,
         });
     }
 
