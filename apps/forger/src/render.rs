@@ -93,6 +93,8 @@ mod faces;
 pub mod figures;
 #[path = "render/detail.rs"]
 pub mod detail;
+#[path = "render/skin.rs"]
+mod skin;
 #[path = "render/flesh.rs"]
 mod flesh;
 #[path = "render/beasts.rs"]

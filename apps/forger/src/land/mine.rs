@@ -119,7 +119,7 @@ fn fits(lines: &Lines, m: &Mine) -> bool {
         [-HALF - 1, 0, HALF + 1].iter().all(|&b| {
             let [x, y, z] = m.at(a, b, m.floor(a));
             let over = if a <= DOWN { 2 } else { 9 };
-            let free = places::near(lines.of, x, z).is_none_or(|s| s.reach(x, z) <= 0.0) && lines.bed(x, z).is_none();
+            let free = lines.near(x, z).is_none_or(|s| s.reach(x, z) <= 0.0) && lines.bed(x, z).is_none();
             height(a, b) > (y + over).max(SEA_LEVEL) && free
         })
     }) && (2..=BACK + 2).step_by(2).all(|a| {

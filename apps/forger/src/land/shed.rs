@@ -105,7 +105,7 @@ fn fits(lines: &Lines, s: &Shed) -> bool {
     (-YARD..=LONG).step_by(5).chain([LONG]).all(|a| {
         [-HALF, 0, HALF].iter().all(|&b| {
             let [x, y, z] = s.at(a, b, 0);
-            let free = places::near(lines.of, x, z).is_none_or(|p| p.reach(x, z) <= 0.0) && lines.bed(x, z).is_none();
+            let free = lines.near(x, z).is_none_or(|p| p.reach(x, z) <= 0.0) && lines.bed(x, z).is_none();
             (wild(seed, x, z).height - y).abs() <= 4 && y > SEA_LEVEL + 1 && free && !(-4..=1).any(|up| hollow(seed, x, y + up, z))
         })
     })

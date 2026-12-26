@@ -34,7 +34,7 @@ impl Search {
         let end = (last[0] - first[0]) / SQUARE + 2 * wide;
         for strip in self.strip..(self.strip + strips).min(end + 1) {
             for b in -wide..=wide {
-                let Some(site) = near(lines.of, first[0] + (strip - wide) * SQUARE, first[2] + b * SQUARE) else { continue };
+                let Some(site) = lines.near(first[0] + (strip - wide) * SQUARE, first[2] + b * SQUARE) else { continue };
                 let [x, _, z] = site.pos;
                 let far = self.stops.iter().map(|v| length([(v[0] - x) as f32, 0.0, (v[2] - z) as f32]) as i32).min().unwrap_or(0);
                 if site.kind == Kind::Village && !site.station && (NEAR..=FAR).contains(&far) {

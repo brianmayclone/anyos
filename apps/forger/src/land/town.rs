@@ -26,7 +26,7 @@ pub fn houses(lines: &Lines, stop: i32) -> Vec<(Cabin, i32)> {
     spots.retain(|d| (NEAREST * NEAREST..=FURTHEST * FURTHEST).contains(&far(d)));
     spots.sort_by_key(|d| (far(d), d[0], d[1]));
     let mut found: Vec<(Cabin, i32)> = Vec::new();
-    let own = places::near(lines.of, wx, wz);
+    let own = lines.near(wx, wz);
     for [dx, dz] in spots {
         let (x, z) = (wx + dx, wz + dz);
         if found.iter().any(|(c, _)| (c.middle[0] - x).abs().max((c.middle[2] - z).abs()) < APART) {
@@ -39,7 +39,7 @@ pub fn houses(lines: &Lines, stop: i32) -> Vec<(Cabin, i32)> {
         let ground: Option<Vec<i32>> = (-6..=6).step_by(3).flat_map(|a| (-6..=6).step_by(3).map(move |b| (a, b))).map(|(a, b)| height(a, b)).collect();
         let Some(ground) = ground else { continue };
         let (low, high) = (ground.iter().min().copied().unwrap_or(0), ground.iter().max().copied().unwrap_or(0));
-        let other = || places::near(lines.of, x, z).is_some_and(|s| own.is_none_or(|o| o.pos != s.pos) && s.reach(x, z) > 0.0);
+        let other = || lines.near(x, z).is_some_and(|s| own.is_none_or(|o| o.pos != s.pos) && s.reach(x, z) > 0.0);
         if high - low > STEEP || low <= SEA_LEVEL + 2 || other() {
             continue;
         }

@@ -1,92 +1,16 @@
 //! Round shapes for everything that lives: tubes through rings, with smooth
 //! light around them.
 
-use alloc::vec::Vec;
-
+pub(super) use super::skin::{Ring, Stand};
 use super::movers::Movers;
 use crate::math::*;
 use crate::textures;
 
-/// Where a figure stands, how large it is and what it looks like when hit.
-pub(super) struct Stand {
-    pub pos: V3,
-    pub turn: Turn,
-    pub size: f32,
-    pub hurt: bool,
-    /// Corners around a tube, fewer from afar.
-    pub sides: usize,
-}
-
-/// One ring: its middle, half of the width and half of the height.
-pub(super) type Ring = (V3, f32, f32);
-
-/// The way through a tile and back, so that no seam shows.
-fn there_and_back(t: f32) -> f32 {
-    let t = t - 2.0 * floor(t * 0.5) as f32;
-    if t > 1.0 { 2.0 - t } else { t }
-}
-
 impl Movers {
     /// A skin over rings. `rough` makes wool of it. Both ends are closed.
     pub(super) fn tube(&mut self, on: &Stand, rings: &[Ring], id: crate::block::Id, rough: f32) {
-        let id = if on.hurt { textures::RED } else { id };
-        let (u0, v0, u1, v1) = textures::block_uv(id);
-        // From far away the ends and the middle make the shape.
-        let few: Vec<Ring>;
-        let rings = if on.sides < 5 && rings.len() > 4 {
-            few = rings.iter().enumerate().filter(|(i, _)| i % 2 == 0 || i + 1 == rings.len()).map(|(_, r)| *r).collect();
-            &few
-        } else {
-            rings
-        };
-        let (count, sides) = (rings.len(), on.sides);
-        let mut points: Vec<(V3, V3, [f32; 2])> = Vec::with_capacity(count * (sides + 1));
-        let mut way = 0.0;
-        for (i, &(at, wide, high)) in rings.iter().enumerate() {
-            let (before, after) = (rings[i.saturating_sub(1)], rings[(i + 1).min(count - 1)]);
-            let along = normalize(sub(after.0, before.0));
-            let side = [1.0, 0.0, 0.0];
-            // Tubes that go sideways need another direction.
-            let up = if along[0].abs() > 0.8 { normalize(cross(along, [0.0, 0.0, 1.0])) } else { normalize(cross(side, along)) };
-            let right = cross(along, up);
-            let long = length(sub(after.0, before.0)).max(0.001);
-            let slope = (before.1 + before.2 - after.1 - after.2) * 0.5 / long;
-            way += length(sub(at, before.0));
-            for k in 0..=sides {
-                let (s, c) = sin_cos((k % sides) as f32 / sides as f32 * core::f32::consts::TAU);
-                let bump = if rough > 0.0 { 1.0 + rough * sin_cos((k % sides) as f32 * 2.7 + i as f32 * 4.1).0 } else { 1.0 };
-                let p = add(at, add(scale(right, c * wide * bump), scale(up, s * high * bump)));
-                let n = add(add(scale(right, c / wide.max(0.004)), scale(up, s / high.max(0.004))), [0.0; 3]);
-                let n = normalize(add(normalize(n), scale(along, slope.clamp(-3.0, 3.0))));
-                // Hair hangs down, so it goes around a body and not along.
-                let u = there_and_back(way * 1.6);
-                let v = there_and_back(k as f32 / sides as f32 * if wide > 0.15 { 4.0 } else { 2.0 });
-                points.push((add(on.pos, on.turn.apply(scale(p, on.size))), on.turn.apply(n), [-(u0 + (u1 - u0) * u), v0 + (v1 - v0) * v]));
-            }
-        }
-        let row = sides + 1;
-        for i in 0..count - 1 {
-            for k in 0..sides {
-                let [a, b, c, d] = [i * row + k, i * row + k + 1, (i + 1) * row + k + 1, (i + 1) * row + k];
-                for n in [a, b, c, a, c, d] {
-                    let (p, normal, uv) = points[n];
-                    self.vertex(p, uv, 0.95, normal, 0.0);
-                }
-            }
-        }
-        for (end, first) in [(0, true), (count - 1, false)] {
-            let next = if first { 1 } else { count - 2 };
-            let out = normalize(sub(rings[end].0, rings[next].0));
-            let normal = on.turn.apply(out);
-            let middle = add(on.pos, on.turn.apply(scale(rings[end].0, on.size)));
-            for k in 0..sides {
-                let (a, b) = (points[end * row + k], points[end * row + k + 1]);
-                let (a, b) = if first { (b, a) } else { (a, b) };
-                self.vertex(middle, a.2, 0.95, normal, 0.0);
-                self.vertex(a.0, a.2, 0.95, normal, 0.0);
-                self.vertex(b.0, b.2, 0.95, normal, 0.0);
-            }
-        }
+        let (u0, v0, u1, v1) = textures::block_uv(if on.hurt { textures::RED } else { id });
+        self.skin.tube(&mut self.vertices, on, rings, [u0, v0, u1, v1], rough);
     }
 
     /// An egg around a place, for eyes, noses and wings.

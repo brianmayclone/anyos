@@ -98,7 +98,7 @@ impl Ruin {
             let heights: Vec<i32> = around.clone().map(|(x, z)| wild(seed, x, z).height).collect();
             let rough = heights.iter().map(|v| (v - h).abs()).max().unwrap_or(0);
             let wet = heights.iter().any(|v| *v <= SEA_LEVEL + 2);
-            let taken = around.clone().any(|(x, z)| places::near(lines.of, x, z).is_some_and(|s| s.reach(x, z) > 0.0));
+            let taken = around.clone().any(|(x, z)| lines.near(x, z).is_some_and(|s| s.reach(x, z) > 0.0));
             if wet || taken || h > 150 {
                 continue;
             }

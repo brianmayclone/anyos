@@ -24,10 +24,11 @@ pub fn build(world: &World, cx: i32, cz: i32, far: bool, out: &mut Vec<f32>) {
     if world.lines.leg(cx * 16, cz * 16).is_none() && world.lines.leg(cx * 16 + 15, cz * 16 + 15).is_none() {
         return;
     }
+    let heights = portal::Heights::new(world);
     for (x, z) in (0..256).map(|i| (cx * 16 + i % 16, cz * 16 + i / 16)) {
         let Some(bore) = world.lines.bore(x, z) else { continue };
         if bore.mouth != [false; 2] {
-            portal::build(world, [x, z], &bore, out);
+            portal::build(&heights, [x, z], &bore, out);
         }
         if bore.beside == 0 && !far && whole(world, [x, z], &bore) {
             vault([x, z], &bore, out);

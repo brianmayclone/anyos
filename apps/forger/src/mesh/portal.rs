@@ -1,7 +1,9 @@
 //! The wall around the mouth of a tunnel. It holds the hill above the cutting
 //! and carries an arch of cut stones.
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use super::masonry::Mason;
 use super::tunnel::{BOW, SPRING};
@@ -26,9 +28,27 @@ const JOINT: f32 = 0.014;
 const RUBBLE: block::Id = block::COBBLESTONE;
 const ASHLAR: block::Id = block::STONE;
 
+/// Heights of the land as it was made. The stones of one mouth ask for the
+/// same few columns hundreds of times, and each takes much reckoning.
+pub struct Heights<'a> {
+    world: &'a World,
+    known: RefCell<BTreeMap<[i32; 2], i32>>,
+}
+
+impl<'a> Heights<'a> {
+    pub fn new(world: &'a World) -> Self {
+        Self { world, known: RefCell::default() }
+    }
+
+    fn at(&self, [x, z]: [i32; 2]) -> i32 {
+        *self.known.borrow_mut().entry([x, z]).or_insert_with(|| self.world.lines.height(x, z))
+    }
+}
+
 /// A mouth, seen from one column of the hill right behind it.
 struct Mouth<'a> {
     world: &'a World,
+    heights: &'a Heights<'a>,
     at: [i32; 2],
     /// Directions out of the hill and along its face.
     out: [i32; 2],
@@ -43,8 +63,7 @@ impl Mouth<'_> {
 
     /// Height of the land above the floor of the tunnel, as it was made.
     fn land(&self, out: i32, side: i32) -> f32 {
-        let [x, z] = self.column(out, side);
-        (self.world.lines.height(x, z) - self.y) as f32
+        (self.heights.at(self.column(out, side)) - self.y) as f32
     }
 
     /// The same between two columns, `half` steps to the side.
@@ -60,13 +79,13 @@ impl Mouth<'_> {
     }
 }
 
-pub fn build(world: &World, [x, z]: [i32; 2], bore: &Bore, out: &mut Vec<f32>) {
+pub fn build(heights: &Heights, [x, z]: [i32; 2], bore: &Bore, out: &mut Vec<f32>) {
     for end in 0..2 {
         if !bore.mouth[end] {
             continue;
         }
         let way = [[0, -1], [1, 0], [0, 1], [-1, 0]][(bore.ahead + if end == 1 { 0 } else { 2 }) % 4];
-        let mouth = Mouth { world, at: [x, z], out: way, side: [-way[1], way[0]], y: bore.y };
+        let mouth = Mouth { world: heights.world, heights, at: [x, z], out: way, side: [-way[1], way[0]], y: bore.y };
         let [ox, oz] = way.map(|n| n as f32);
         let mut mason = Mason { to: out, at: [x as f32 + 0.5 + ox * 0.5, bore.y as f32 + 1.0, z as f32 + 0.5 + oz * 0.5], out: [ox, oz], deep: false };
         if bore.beside == 0 {

@@ -371,11 +371,23 @@ impl Bed {
 pub struct Lines {
     pub of: Origin,
     legs: RefCell<BTreeMap<(i32, i32), Arc<Leg>>>,
+    /// Places by square. To find the next station takes long.
+    sites: RefCell<BTreeMap<(i32, i32), Option<Site>>>,
 }
 
 impl Lines {
     pub fn new(of: Origin) -> Self {
-        Self { of, legs: Default::default() }
+        Self { of, legs: Default::default(), sites: Default::default() }
+    }
+
+    /// The place whose ground reaches this column.
+    pub fn near(&self, x: i32, z: i32) -> Option<Site> {
+        let mut sites = self.sites.borrow_mut();
+        let key = super::places::square(x, z);
+        if sites.len() > 96 && !sites.contains_key(&key) {
+            sites.clear();
+        }
+        *sites.entry(key).or_insert_with(|| super::places::near(self.of, x, z))
     }
 
     /// The leg whose columns these could be.

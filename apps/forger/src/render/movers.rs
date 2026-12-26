@@ -40,6 +40,7 @@ pub struct Movers {
     /// Shapes of furniture: by cell while it falls, by material as a thing.
     pieces: BTreeMap<block::Id, Vec<f32>>,
     things: BTreeMap<block::Id, Vec<f32>>,
+    pub(super) skin: super::skin::Skin,
     ropes: super::beasts::Ropes,
     pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,

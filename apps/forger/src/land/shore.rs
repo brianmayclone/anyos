@@ -101,7 +101,7 @@ fn fits(seed: u32, y: &Yard) -> Option<i32> {
 /// Whether another place or a railway is there already.
 fn taken(lines: &Lines, y: &Yard) -> bool {
     let corners = [-2, LONG / 2, LONG + 1].into_iter().flat_map(|a| [0, DEEP + 1].map(|b| y.at(a, b, 0)));
-    corners.into_iter().any(|[x, _, z]| places::near(lines.of, x, z).is_some_and(|s| s.reach(x, z) > 0.0) || lines.bed(x, z).is_some())
+    corners.into_iter().any(|[x, _, z]| lines.near(x, z).is_some_and(|s| s.reach(x, z) > 0.0) || lines.bed(x, z).is_some())
 }
 
 /// The lower houses of the first villages down the line.

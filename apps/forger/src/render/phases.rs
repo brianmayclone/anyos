@@ -4,7 +4,9 @@
 
 use libgl_client as gl;
 
-pub const NAMES: [&str; 14] = ["world", "shadow", "sky", "terrain", "water", "glass", "weather", "present", "wait", "rules", "chunks", "near", "distant", "movers"];
+/// `card` is the end of a picture: what the graphics card still draws, and the
+/// way back. `present` hands it to the window, `wait` is all between pictures.
+pub const NAMES: [&str; 15] = ["world", "shadow", "sky", "terrain", "water", "glass", "weather", "present", "wait", "rules", "chunks", "near", "distant", "movers", "card"];
 
 #[derive(Default)]
 pub struct Phases {

@@ -32,7 +32,7 @@ pub fn pockets(lines: &Lines, ruin: &Ruin) -> Vec<Cell> {
             let to = |a: i32, b: i32, n: u32| a + ((b - a) as f32 * along + (luck(n) - 0.5) * 2.0 * ASIDE) as i32;
             let (x, z) = (to(ax, bx, 1), to(az, bz, 2));
             let h = wild(lines.of.seed, x, z).height;
-            let taken = places::near(lines.of, x, z).is_some_and(|s| s.reach(x, z) > 0.0);
+            let taken = lines.near(x, z).is_some_and(|s| s.reach(x, z) > 0.0);
             let lonely = found.iter().all(|f| (f[0] - x).abs().max((f[2] - z).abs()) >= APART);
             // Dry ground, away from the plant and from the last station.
             let fits = h > SEA_LEVEL + 3 && !taken && lonely && (az - z).abs() > 44 && (bz - z).abs() > 60;

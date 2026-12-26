@@ -5,7 +5,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::shelter::GLOWS;
 use crate::block;
 use crate::math::V3;
 use crate::world::{Chunk, World};
@@ -227,17 +226,24 @@ impl Sky {
         (0..5).find_map(|up| self.mean([q[0], q[1] + up as f32 * 0.5, q[2]])).unwrap_or(0.0)
     }
 
-    /// Darken things that move about in this chunk.
-    pub fn cover(&self, v: &mut [f32]) {
-        const LIGHT: usize = 5;
-        if v[LIGHT] < GLOWS {
-            v[LIGHT] *= self.at([v[0], v[1], v[2]], [0.0; 3]);
+    /// Whether this cell and the seven after it lie under the open sky.
+    fn open(&self, [x, y, z]: [i32; 3]) -> bool {
+        let (x, z) = (x - self.from[0], z - self.from[1]);
+        let inside = 0..KEPT as i32 - 1;
+        if y < 0 || !inside.contains(&x) || !inside.contains(&z) {
+            return false;
         }
+        let first = (y as usize * KEPT + z as usize) * KEPT + x as usize;
+        // Above everything kept is only air.
+        [0, KEPT, KEPT * KEPT, KEPT * KEPT + KEPT].iter().all(|row| self.cells.get(first + row..first + row + 2).is_none_or(|two| two == [FULL; 2]))
     }
 
     /// Mean of the cells around that light gets into.
     fn mean(&self, q: V3) -> Option<f32> {
         let low = q.map(crate::math::floor);
+        if self.open(low) {
+            return Some(1.0);
+        }
         let part: V3 = core::array::from_fn(|i| q[i] - low[i] as f32);
         let (mut sum, mut all) = (0.0, 0.0);
         for i in 0..8 {

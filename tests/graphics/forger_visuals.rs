@@ -21,6 +21,8 @@ mod detail;
 mod glow;
 #[path = "../../apps/forger/src/render/surface.rs"]
 mod surface;
+#[path = "../../apps/forger/src/render/skies.rs"]
+mod skies;
 #[path = "../../apps/forger/src/textures.rs"]
 mod textures;
 #[path = "../../apps/forger/src/land.rs"]
@@ -1042,4 +1044,39 @@ fn water_ends_in_a_round_line_and_gets_clear_there() {
     println!("{dim} of {} chunks with dark places, sky {:?} of {:?}", keys.len(), time(&|x, z| drop(mesh::skylight::Sky::new(&w, x, z))), time(&|x, z| drop(mesh::build_chunk_mesh(&w, x, z))));
     println!("{shores} corners at a shore, {between} off the line");
     assert!(shores > 300 && between * 4 > shores);
+}
+
+/// Corners come again and again, and each gets the light of its own place.
+#[test]
+fn moving_things_get_the_light_of_their_place() {
+    let mut w = world::World::with_land(42, 3);
+    w.ensure_chunks_around(8, 8, 1);
+    // A roof over open land, with a wall on one side.
+    for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+        w.set_block(x, 125, z, block::STONE);
+        w.set_block(x, 130, z, block::STONE);
+        if x == 0 {
+            (126..130).for_each(|y| w.set_block(x, y, z, block::STONE));
+        }
+    }
+    let mut skies = skies::Skies::default();
+    skies.take((0, 0), mesh::skylight::Sky::new(&w, 0, 0));
+    let mut random = math::Random(5);
+    // Far more places than are remembered, each of them six times, some glow.
+    let places: Vec<[f32; 3]> = (0..3000).map(|i| [random.unit() * 20.0 - 2.0, if i % 7 == 0 { 140.0 } else { 126.0 + random.unit() * 4.0 }, random.unit() * 16.0]).collect();
+    let mut vertices = vec![];
+    for (i, _) in (0..6).flat_map(|_| places.chunks(4).enumerate()).collect::<Vec<_>>() {
+        for (k, p) in places.chunks(4).nth(i).unwrap().iter().enumerate() {
+            vertices.extend([p[0], p[1], p[2], 0.0, 0.0, if k == 3 { 5.0 } else { 0.95 }, 0.0, 1.0, 0.0, 0.0]);
+        }
+    }
+    skies.cover(&mut vertices);
+    let mut dark = 0;
+    for v in vertices.chunks_exact(mesh::FLOATS_PER_VERTEX) {
+        let share = skies.at([v[0], v[1], v[2]]);
+        dark += (share < 0.6) as u32;
+        let wanted = if v[5] > 1.5 { 5.0 } else { 0.95 * share };
+        assert!((v[5] - wanted).abs() < 1e-5, "{v:?} wants {wanted}");
+    }
+    assert!(dark > 1000, "{dark}");
 }

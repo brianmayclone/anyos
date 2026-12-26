@@ -598,6 +598,7 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
 
 fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
     let fb_ptr = libgl_client::swap_buffers();
+    s.renderer.phases.mark(14);
     if fb_ptr.is_null() {
         return;
     }
@@ -617,6 +618,7 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
     if rw == cw && rh == ch {
         s.canvas.copy_pixels_from(src);
         draw_overlay_if_needed(s, draw_hud);
+        s.renderer.phases.mark(7);
         return;
     }
 

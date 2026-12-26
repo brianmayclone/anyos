@@ -197,7 +197,7 @@ pub fn column(seed: u32, x: i32, z: i32, site: Option<&Site>, bed: Option<Bed>) 
 
 impl Lines {
     pub fn height(&self, x: i32, z: i32) -> i32 {
-        column(self.of.seed, x, z, near(self.of, x, z).as_ref(), self.bed(x, z)).height
+        column(self.of.seed, x, z, self.near(x, z).as_ref(), self.bed(x, z)).height
     }
 }
 
@@ -244,7 +244,7 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     let (x0, z0) = (cx * 16, cz * 16);
     // Sites keep away from the borders of their regions, which are borders
     // of chunks too.
-    let site = near(lines.of, x0, z0);
+    let site = lines.near(x0, z0);
     let columns: alloc::vec::Vec<Column> = (0..WIDE * WIDE)
         .map(|i| {
             let (x, z) = (x0 - MARGIN + i % WIDE, z0 - MARGIN + i / WIDE);
