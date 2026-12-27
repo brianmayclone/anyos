@@ -202,5 +202,9 @@ fn show_folder(path: &str) {
 
 /// Like a double click in the Finder, which also asks if no program fits.
 fn open(path: &str) {
-    process::spawn("/System/bin/open", &format!("open --choose {}", path));
+    let tid = process::spawn("/System/bin/open", &format!("open --choose {}", path));
+    if tid != u32::MAX {
+        // What it starts stays open without Surf.
+        process::detach(tid);
+    }
 }
