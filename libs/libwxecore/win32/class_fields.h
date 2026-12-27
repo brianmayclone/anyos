@@ -217,6 +217,7 @@ static int query_class(Handle instance, const void *key, void *out, int wide, in
         return 1;
     }
     if ((Handle)key == LISTBOX_ATOM) key = L"ListBox";
+    if ((Handle)key == SCROLLBAR_ATOM) key = L"ScrollBar";
     if ((Handle)key >= 65536) wxe_classic_class(key);
 #else
     Extended control;

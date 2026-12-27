@@ -3,6 +3,7 @@
 // and accessibility properties for the lifetime of the corresponding HWND.
 #include "link_notify.h"
 #include "button.h"
+#include "sibling_order.h"
 DISPATCH_IMPORT int WxeControlPixels(uintptr_t, u32, u32, const u32 *);
 int WIN(InvalidateRect, 12) InvalidateRect(uintptr_t, const void *, int);
 DISPATCH_IMPORT int GetClientRect(uintptr_t, void *);
@@ -237,6 +238,7 @@ static u32 window_serial(uintptr_t h) {
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
 // Another thread can end the parent while a child is created, and a new window
 // gets the number at once. The child does not belong to that one.
+DISPATCH_IMPORT int WxeSetWindowPos(uintptr_t, uintptr_t, int, int, int, int, u32);
 static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
     if (!h || !serial || window_serial(parent) == serial) return h;
     DestroyWindow(h);
@@ -250,7 +252,7 @@ static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
             u32 style, int x, int y, int w, int height, uintptr_t parent, uintptr_t id, \
             uintptr_t module, void *parameter) { \
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
-        if (cls == 0x83) cls = (uintptr_t)wxe_control_name(3, #S[0] == 'W'); \
+        if (cls == 0x83 || cls == 0x84) cls = (uintptr_t)wxe_control_name((int)cls - 0x80, #S[0] == 'W'); \
         register_named(cls, #S[0] == 'W'); /* drawn in the process, unlike the other controls */ \
         if (!(style & 0x40000000) && control_index(cls, #S[0] == 'W') == 2) { \
             register_named((uintptr_t)L"WxeStatic", 1); \
@@ -271,6 +273,7 @@ static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
         if (carrier) h = settle_carrier(h, parent, carrier); \
         h = keep_parent(h, parent, above); \
         if (!h) return h; \
+        if (wxe_starts_behind(h, style)) WxeSetWindowPos(h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS); \
         const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, asked, ex}; \
         if (own.base < 0 && derived_class(asked, #S[0] == 'W', module, style).base >= 0) { \
             /* The first window of the class told us what it is. Replace it. */ \
@@ -646,7 +649,7 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
         apply_style(h);
         if (!measure_later) client_frame(h, root, style);
     }
-    u32 layout = (p.flags & 0x7fffffffu) | (popup ? 0x80000000u : 0);
+    u32 layout = wxe_child_layout(h, p.after, p.flags) | (popup ? 0x80000000u : 0);
     int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
     if (result && measure_later && (p.flags & 0x20)) client_frame(h, root, style);
     if (result && serial) {
