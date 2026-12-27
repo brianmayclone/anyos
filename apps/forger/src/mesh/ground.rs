@@ -74,6 +74,11 @@ fn stony(tile: block::Id) -> bool {
     matches!(tile, block::GRAVEL | block::COBBLESTONE)
 }
 
+/// Whether a vertex with these values was marked so.
+pub(super) fn marked(u: f32, mark: f32) -> bool {
+    u < 0.0 && mark > MARK * 0.99 && mark < 0.085
+}
+
 /// Whether a tile beside a column takes part in its border with `other`.
 fn joins(own: block::Id, other: block::Id, tile: block::Id) -> bool {
     // The number of sand lies between those of the two, its noise would turn.

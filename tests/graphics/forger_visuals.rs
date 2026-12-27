@@ -1223,3 +1223,26 @@ fn sandstone_and_rock_share_the_borders_of_a_wall() {
     println!("{mixed} borders, {torn} torn");
     assert!(mixed > 20 && torn * 10 < mixed, "{mixed} {torn}");
 }
+
+/// The length of a normal tells how a tile lies on a steep face. It must not
+/// move the place its light is asked for, or whole triangles stand out dark.
+#[test]
+fn light_does_not_jump_between_the_faces_of_a_slope() {
+    use std::collections::BTreeMap;
+    let mut scene = world::World::with_land(42, 3);
+    let (x, _, z) = scene.spawn();
+    let (cx, cz) = ((x as i32).div_euclid(16), (z as i32).div_euclid(16));
+    scene.ensure_chunks_around(x as i32, z as i32, 7);
+    // Points of the open land, the light from every face that has them.
+    let mut points: BTreeMap<[i32; 3], Vec<f32>> = BTreeMap::new();
+    for (i, k) in (-5..=5).flat_map(|i| (-5..=5).map(move |k| (i, k))) {
+        let out = mesh::build_chunk_mesh(&scene, cx + i, cz + k);
+        for p in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|p| p[3] < 0.0 && p[7] > 0.0 && (0.0100001..0.085).contains(&p[9])) {
+            points.entry([p[0], p[1], p[2]].map(|c| (c * 32.0).round() as i32)).or_default().push(p[5]);
+        }
+    }
+    let shared = points.values().filter(|l| l.len() > 1).count();
+    let torn = points.values().filter(|l| l.iter().any(|v| (v - l[0]).abs() > 0.05)).count();
+    println!("{shared} points, {torn} torn");
+    assert!(shared > 10_000 && torn * 500 < shared, "{torn} of {shared}");
+}

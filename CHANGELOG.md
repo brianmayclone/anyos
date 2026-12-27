@@ -19,6 +19,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Forger:** gravel and sand on steep slopes and walls, above all under water, are no longer drawn out into long streaks. The net of sunlight on the bed of a lake fades on upright walls instead of running down them in white lines.
 - **Forger:** a hint that is given again replaces the same one still on the screen, so the keys no longer stand there twice after boarding a raft.
 - **Forger:** the sandy shore of a pond you build runs up to the blocks around it. It no longer drops to the bed in sharp points where something built stands beside the water. Upright walls of sandstone and rock run into each other softly, and sandstone there no longer looks like grey rock.
+- **Forger:** single dark triangles no longer stand out on steep mountains, and the ground at the foot of a tree gets as light, wet and white as the land around it. Both counted as lying under a roof.
 - **OpenGL programs** can ask for a larger shadow map with `gl_shadow_set_map_size` (1024, 2048 or 4096). A processor stays at 1024.
 - **More files open at once:** Linux programs that ask for it can have 8192 files open instead of 1024. Programs with very many files leave some to the others.
 - **Installing Linux programs:** the question for an administrator names the packages.
