@@ -2592,7 +2592,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                         tab_index,
                         slot,
                         url,
-                        body: Vec::new(),
+                        body: libwebview::js::FAILED_SCRIPT.into(),
                         headers: resp.headers,
                         timing: Some(resp.timing),
                         from_cache: false,
@@ -2601,13 +2601,12 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                 }
                 _ => {
                     surf_net_log!("script fetch failed: {} ({})", src, key);
-                    // Send an empty body so the slot is filled and JS execution
-                    // is not blocked forever waiting for this slot.
+                    // Fill the slot, or the scripts after it wait forever.
                     enqueue_result(FetchResult::ScriptDone {
                         tab_index,
                         slot,
                         url,
-                        body: Vec::new(),
+                        body: libwebview::js::FAILED_SCRIPT.into(),
                         headers: String::new(),
                         timing: Some(instant_timing(request_id, submitted_ms, dequeued_ms)),
                         from_cache: false,

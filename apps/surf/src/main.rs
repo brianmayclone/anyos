@@ -3482,7 +3482,8 @@ fn handle_script_done(
         return;
     }
 
-    let text = resources::decode_http_body(&body, &headers);
+    let failed = body == libwebview::js::FAILED_SCRIPT.as_bytes();
+    let text = if failed { String::new() } else { resources::decode_http_body(&body, &headers) };
     st.tabs[tab_index].debugger.received(slot, &text);
     devtools::sources_updated(tab_index);
     let label = st.tabs[tab_index]
@@ -3506,7 +3507,9 @@ fn handle_script_done(
         .get(slot)
         .cloned()
         .unwrap_or(libwebview::js::ScriptMode::Blocking);
-    if matches!(mode, libwebview::js::ScriptMode::Module) {
+    if failed {
+        st.tabs[tab_index].pending_scripts[slot] = Some(libwebview::js::FAILED_SCRIPT.into());
+    } else if matches!(mode, libwebview::js::ScriptMode::Module) {
         let address = module_url_key(&url);
         let imports = static_imports(tab_index, &url, &text);
         let tab = &mut st.tabs[tab_index];

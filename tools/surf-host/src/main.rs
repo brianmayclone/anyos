@@ -5266,7 +5266,11 @@ fn run_javascript(
                         eprintln!("[js]   not valid UTF-8, skipping");
                     }
                 } else {
-                    eprintln!("[js]   fetch failed, skipping");
+                    eprintln!("[js]   fetch failed");
+                    scripts.push(libwebview::js::FAILED_SCRIPT.into());
+                    script_urls.push(None);
+                    script_modes.push(libwebview::js::ScriptMode::Blocking);
+                    slots.push(Some(idx));
                 }
             }
         }

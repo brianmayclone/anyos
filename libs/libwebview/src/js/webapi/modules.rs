@@ -133,3 +133,20 @@ fn data_addresses_hold_modules() {
     page.eval_js_for_devtools("seen + ' ' + window.refused");
     assert_eq!(page.js_console().last().unwrap(), "< 9 true");
 }
+
+#[cfg(test)]
+#[test]
+fn scripts_of_the_source_text_report_load_and_error() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html_no_js("<script>var log = []</script>
+        <script src=a.js onload=\"log.push('load ' + this.id + event.type + document.currentScript)\" id=a></script>
+        <script src=b.js onload=\"log.push('wrong')\" onerror=\"log.push(event.type)\"></script>
+        <script src=c.js id=c></script><script onload=\"log.push('inline')\">c.onload = () => log.push('c')</script>");
+    page.enable_html_clicks("");
+    let failed = crate::js::FAILED_SCRIPT;
+    for (slot, text) in ["var log = []", "log.push('a runs')", failed, "", "log.push('last')"].iter().enumerate() {
+        page.execute_indexed_js(&[(*text).into()], Default::default(), &[Some(slot)]);
+    }
+    page.eval_js_for_devtools("log.join()");
+    assert_eq!(page.js_console().last().unwrap(), "< a runs,load aloadnull,error,last");
+}

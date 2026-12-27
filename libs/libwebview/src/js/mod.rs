@@ -1284,6 +1284,10 @@ pub enum ScriptMode {
     Module,
 }
 
+/// Stands in for the text of a script that could not be fetched. Its element
+/// gets `error`. No script consists of this character.
+pub const FAILED_SCRIPT: &str = "\0";
+
 #[derive(Clone)]
 pub enum ScriptEntry {
     /// Inline `<script>` with text content.
@@ -2824,6 +2828,9 @@ impl JsRuntime {
             );
             let slot = slots.get(idx).copied().unwrap_or(Some(idx));
             let doc = self.engine.vm().get_global("document");
+            let external = slot.and_then(|slot| nodes.get(slot)).map(|(id, _)| *id)
+                .filter(|id| dom.tag(*id) == Some(Tag::Script) && dom.attr(*id, "src").is_some());
+            let failed = script == FAILED_SCRIPT;
             let current = match slot.and_then(|slot| nodes.get(slot)) {
                 Some((id, mode)) if !matches!(mode, ScriptMode::Module) && dom.tag(*id) == Some(Tag::Script) => {
                     element::make_element(self.engine.vm(), *id as i64)
@@ -2840,6 +2847,7 @@ impl JsRuntime {
             doc.set_property(String::from("currentScript"), current);
             let outer = libjs::vm::modules::enter_script(self.engine.vm(), &address, script);
             let result = match (hook.take(), slot) {
+                _ if failed => JsValue::Undefined,
                 (Some(callback), Some(index)) => self.engine.eval_debug(script, index as u32, callback),
                 _ => self.engine.eval_shared(script),
             };
@@ -2886,6 +2894,17 @@ impl JsRuntime {
                         js_trace!("[js] engine #{}: {}", idx, log_msg);
                     }
                     self.engine.vm().engine_log.clear();
+                }
+            }
+
+            // The parser goes on only after the handlers of its script.
+            if let Some(id) = external {
+                self.engine.vm().steps = 0;
+                let element = element::make_element(self.engine.vm(), id as i64);
+                element::script_done(self.engine.vm(), element, if failed { "error" } else { "load" });
+                if self.engine.vm().last_exception.is_some() {
+                    self.engine.vm().steps = 0;
+                    errors::settle(self.engine.vm(), "script event");
                 }
             }
 
@@ -2992,14 +3011,15 @@ impl JsRuntime {
     ///   `document.location` inside the JS environment.
     pub fn execute_scripts(&mut self, dom: &Dom, url: &str) {
         let entries = Self::collect_script_entries(dom);
-        let scripts: Vec<String> = entries
+        let (slots, scripts): (Vec<_>, Vec<String>) = entries
             .into_iter()
-            .filter_map(|e| match e {
-                ScriptEntry::Inline { text, .. } => Some(text),
+            .enumerate()
+            .filter_map(|(slot, entry)| match entry {
+                ScriptEntry::Inline { text, .. } => Some((Some(slot), text)),
                 ScriptEntry::External { .. } => None,
             })
-            .collect();
-        self.execute_script_sources(dom, url, &scripts);
+            .unzip();
+        self.execute_indexed_sources(dom, url, &scripts, ScriptExecutionLimits::default(), &slots);
     }
 
     /// The console also works in documents without any script.
