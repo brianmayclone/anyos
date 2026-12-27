@@ -145,7 +145,17 @@ pub unsafe extern "C" fn dup(from: c_int) -> c_int {
     r
 }
 pub unsafe extern "C" fn mincore(at: *mut c_void, len: usize, out: *mut u8) -> c_int {
-    libc::mincore(at, len, out)
+    // One byte for each page of the program, which can be several of the kernel.
+    let page = super::pages::size();
+    let mut parts = [0u8; 16];
+    let count = page / 4096;
+    for i in 0..len.div_ceil(page) {
+        if libc::mincore(at.cast::<u8>().add(i * page).cast(), page, parts.as_mut_ptr()) != 0 {
+            return -1;
+        }
+        *out.add(i) = parts[..count].iter().fold(0, |all, part| all | part);
+    }
+    0
 }
 pub unsafe extern "C" fn madvise(at: *mut c_void, len: usize, advice: c_int) -> c_int {
     let advice = match advice {

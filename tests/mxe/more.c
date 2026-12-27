@@ -169,7 +169,7 @@ static void java(void) {
   n = 6; uint64_t id = 0; CHECK(!thread_info(mach_thread_self(), 4, v, &n) && (memcpy(&id, v, 8), id)); n = 10; CHECK(!thread_info(mach_thread_self(), 3, v, &n) && v[6] == 1);
   int me = 0; CHECK(proc_listpids(1, 0, &me, 4) == 4 && me == getpid()); uint64_t use[12]; CHECK(proc_pidinfo(me, 4, 0, use, sizeof use) == 96 && use[1] > 4096 && use[0] >= use[1]);
   int open_now = proc_pidinfo(me, 1, 0, NULL, 0) / 8, two[2]; CHECK(open_now >= 3 && !pipe(two) && proc_pidinfo(me, 1, 0, NULL, 0) / 8 == open_now + 2); close(two[0]); close(two[1]);
-  size_t page = (size_t)getpagesize(); char *room, in = 0; CHECK(!posix_memalign((void **)&room, page, page)); *room = 1; CHECK(!mincore(room, page, &in) && in & 1); free(room);
+  size_t page = (size_t)getpagesize(); char *room, in[8]; memset(in, 77, sizeof in); CHECK(!posix_memalign((void **)&room, page, 2 * page)); room[0] = room[page] = 1; CHECK(!mincore(room, 2 * page, in) && in[0] & 1 && in[1] & 1 && in[2] == 77 && in[7] == 77); free(room);
   struct group *team = getgrgid(getgid()), copy, *same = NULL; char room2[200]; CHECK(team && *team->gr_name && !getgrgid_r(0, &copy, room2, sizeof room2, &same) && same == &copy && copy.gr_gid == 0 && getgrnam(copy.gr_name) && !getgrnam("nobody has this"));
   pthread_attr_t a; int how = 0; pthread_attr_init(&a); CHECK(!pthread_attr_getdetachstate(&a, &how) && how == PTHREAD_CREATE_JOINABLE && !pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED) && !pthread_attr_getdetachstate(&a, &how) && how == PTHREAD_CREATE_DETACHED);
   char path[80], names[64]; snprintf(path, sizeof path, "%s/java", folder); int fd = open(path, O_CREAT | O_RDWR, 0600); CHECK(fd >= 0 && clonefile(path, "x", 0) == -1 && errno == ENOTSUP);
