@@ -48,6 +48,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** pages that use the icons of Font Awesome with React work, such as the one of the Heroic Games Launcher, and so do the pages of LMMS and Microsoft Learn.
 - **Surf:** icons and logos have their proper size and place on more pages, among them those of LMMS, Krita, OBS Studio and PeaZip.
 - **Surf:** the page of IrfanView has its wide layout. Surf skipped rules for wide windows when a comment stood inside their condition.
+- **Surf:** background pictures that fill their area are sharp. They were kept too small when they were wider or higher than the area.
 - **Surf:** pictures and texts that a page centres by half the height of a flexible column sit in their place, and pages that use the old name `-webkit-flex` show their menus. Seen on the download page of Opera.
 - **Surf:** pages with very large scripts no longer close the tab or mix up names. The download page of Discord did.
 - **Surf:** an error in an `async` function of a page no longer stops the code that called it. The download page of TeamViewer showed an error message because of this.
