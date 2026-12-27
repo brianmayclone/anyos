@@ -1189,7 +1189,6 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
 // WXE currently exposes one logical monitor. Some GPU drivers enumerate
 // modes and read EDID in output_info, so avoid doing so on every poll.
 fn screen_refresh_hz() -> u32 {
-    #[cfg(target_arch = "x86_64")]
     {
         use core::sync::atomic::AtomicU64;
         static SAMPLE: AtomicU64 = AtomicU64::new(0);
@@ -1205,13 +1204,10 @@ fn screen_refresh_hz() -> u32 {
         SAMPLE.store((u64::from(now) << 32) | u64::from(hz), Ordering::Relaxed);
         hz
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    libwxeui::display::refresh_hz(None)
 }
 
 fn screen_size() -> Option<(u32, u32)> {
     let size = crate::drivers::framebuffer::info().map(|fb| (fb.width, fb.height));
-    #[cfg(target_arch = "x86_64")]
     let size = crate::drivers::gpu::with_gpu(|g| g.get_mode())
         .map(|m| (m.0, m.1))
         .or(size);
@@ -2270,7 +2266,6 @@ fn gpu_fill(regs: &SyscallRegs) -> Option<bool> {
     ))
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;

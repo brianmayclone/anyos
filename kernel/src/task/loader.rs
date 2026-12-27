@@ -23,23 +23,20 @@ mod image;
 mod linux;
 pub(crate) use linux::{spawn_android, spawn_mac, MXE_HOST};
 mod windows;
-#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::{
     inspection_image as windows_inspection_image, inspection_layout as windows_inspection_layout, inspection_image_size as windows_inspection_image_size,
 };
-#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::{contract_host, contract_library, foreign_library, load_plugin as load_windows_plugin, load_plugin32 as load_windows_plugin32, plugin_dependency32 as windows_plugin_dependency32};
-#[cfg(target_arch = "x86_64")]
+/// Processor of the 64-bit Windows programs that run here.
+pub(crate) const WINDOWS_MACHINE: u16 = windows::MACHINE;
 pub(crate) use windows::load_and_run_with_args_x86_64 as load_windows_child;
-#[cfg(target_arch = "x86_64")]
 /// A new process would exceed the process limit of a job.
 pub(crate) const JOB_FULL: &str = "wxe: job is full";
 pub(crate) use windows::shared::{forget as forget_image, reclaim as reclaim_images};
-#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+#[cfg(feature = "kunit")]
 pub(crate) use windows::gaps::test as test_image_gaps;
 pub(crate) use windows::temp as windows_temp;
 pub(crate) use windows::profile_environment as windows_profile_environment;
-#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::service_environment;
 pub(crate) use windows::split_command_line as split_windows_command_line;
 
@@ -1494,7 +1491,6 @@ pub(crate) extern "C" fn user_thread_trampoline() {
     // Consume the launch record even if a job was closed before first dispatch.
     #[cfg(target_arch = "x86_64")]
     crate::task::scheduler::stop_retired_user_thread();
-    #[cfg(target_arch = "x86_64")]
     if crate::syscall::windows::console::at_start() {
         // Opening the window takes a while. The process may be gone by now.
         crate::task::scheduler::stop_retired_user_thread();
@@ -1515,7 +1511,8 @@ pub(crate) extern "C" fn user_thread_trampoline() {
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        jump_to_user_mode(entry, user_stack, user_lr);
+        let (first, link, platform) = crate::syscall::windows::arm64::start_registers(user_stack, user_lr);
+        jump_to_user_mode(entry, user_stack, link, first, platform);
     }
 }
 
@@ -1562,7 +1559,8 @@ pub extern "C" fn thread_create_trampoline() {
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        jump_to_user_mode(entry, user_stack, user_lr);
+        let (first, link, platform) = crate::syscall::windows::arm64::start_registers(user_stack, user_lr);
+        jump_to_user_mode(entry, user_stack, link, first, platform);
     }
 }
 
@@ -1664,7 +1662,7 @@ fn enable_irqs_before_user_entry() {}
 /// all general-purpose registers to prevent kernel address leaks and
 /// issues `eret`.
 #[cfg(target_arch = "aarch64")]
-unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64) -> ! {
+unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64, first: u64, platform: u64) -> ! {
     core::arch::asm!(
         // Set the return address (ELR_EL1) and user stack (SP_EL0)
         "msr elr_el1, {entry}",
@@ -1674,7 +1672,7 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64) -> ! {
         // Ensure the updated exception return state is visible to `eret`.
         "isb",
         // Clear all general-purpose registers to prevent kernel leaks
-        "mov x0, #0",
+        "mov x0, x21",
         "mov x1, #0",
         "mov x2, #0",
         "mov x3, #0",
@@ -1692,7 +1690,7 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64) -> ! {
         "mov x15, #0",
         "mov x16, #0",
         "mov x17, #0",
-        "mov x18, #0",
+        "mov x18, x22",
         "mov x19, #0",
         "mov x20, #0",
         "mov x21, #0",
@@ -1710,6 +1708,8 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64) -> ! {
         entry = in(reg) entry,
         sp = in(reg) user_stack,
         in("x30") user_lr,
+        in("x21") first,
+        in("x22") platform,
         options(noreturn)
     );
 }

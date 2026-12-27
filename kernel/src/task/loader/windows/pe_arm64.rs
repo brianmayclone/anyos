@@ -1,0 +1,82 @@
+// What the loader does differently on ARM64, a part of windows.rs.
+
+/// Programs stay locked until one with threads and a handled exception runs
+/// through, see docs/arm64-wxe-abi.md.
+const READY: bool = false;
+
+const IMAGE_FILE_MACHINE_NATIVE: u16 = 0xaa64;
+
+const IMPORT_STUB_SIZE: usize = 20;
+
+static IMPORT_STUBS: [u8; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT] = {
+    let mut page = [0; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT];
+    let mut slot = 0;
+    while slot < IMPORT_STUB_COUNT {
+        let code: [u32; IMPORT_STUB_SIZE / 4] = [
+            0xaa1e_03e0,                      // mov x0, x30 (return address)
+            0x5280_0001 | (slot as u32) << 5, // mov w1, #slot
+            0x5280_5fe8,                      // mov w8, #WXE_PRIV_UNRESOLVED_STUB
+            0xd400_0001,                      // svc #0 returns zero
+            0xd65f_03c0,                      // ret
+        ];
+        let mut i = 0;
+        while i < IMPORT_STUB_SIZE {
+            page[slot * IMPORT_STUB_SIZE + i] = code[i / 4].to_le_bytes()[i % 4];
+            i += 1;
+        }
+        slot += 1;
+    }
+    page
+};
+
+/// The stack pointer of the first thread. X0 and X30 are stored there.
+fn initial_stack(
+    pd: PhysAddr,
+    top: u64,
+    imports: &mut WxeLoadContext,
+) -> Result<u64, &'static str> {
+    let stack = (top & !0xF) - 32;
+    let module = ensure_wxe_module_loaded(imports, pd, "ntdll.dll")?;
+    let exit = resolve_export_by_name(imports, pd, module, "WxeProcessExit", 0)?;
+    copy_to_user_pd(pd, stack, &WXE_PEB_BASE.to_le_bytes());
+    copy_to_user_pd(pd, stack + 8, &exit.to_le_bytes());
+    Ok(stack)
+}
+
+fn copy_to_user_pd(pd_phys: PhysAddr, dst: u64, src: &[u8]) {
+    if src.is_empty() {
+        return;
+    }
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    let old = virtual_mem::current_cr3();
+    crate::arch::hal::switch_page_table(pd_phys.as_u64());
+    // SAFETY: the loader mapped the range writable, and nothing else runs
+    // on this processor until its own page table is back.
+    unsafe {
+        core::ptr::copy_nonoverlapping(src.as_ptr(), dst as *mut u8, src.len());
+        crate::arch::arm64::mmu::sync_code(dst as *mut u8, src.len());
+    }
+    crate::arch::hal::switch_page_table(old);
+    crate::arch::hal::restore_interrupt_state(saved);
+}
+
+const PROCESSOR_ARCHITECTURE: &str = "PROCESSOR_ARCHITECTURE=ARM64";
+
+fn processor_entries(entries: &mut Vec<String>) {
+    let id: u64;
+    // SAFETY: reading the identification register changes nothing.
+    unsafe { core::arch::asm!("mrs {}, midr_el1", out(reg) id, options(nomem, nostack, preserves_flags)) };
+    let (part, variant, revision) = (id >> 4 & 0xfff, id >> 20 & 15, id & 15);
+    entries.push(alloc::format!(
+        "PROCESSOR_IDENTIFIER=ARMv8 (64-bit) Family 8 Model {part:X} Revision {variant}{revision:02X}"
+    ));
+    entries.push(String::from("PROCESSOR_LEVEL=8"));
+    entries.push(alloc::format!("PROCESSOR_REVISION={part:03x}"));
+    let count = crate::arch::hal::cpu_count().clamp(1, 64);
+    entries.push(alloc::format!("NUMBER_OF_PROCESSORS={count}"));
+}
+
+/// A start value for addresses, different at each start.
+fn seed() -> u64 {
+    crate::arch::hal::cycles::now()
+}

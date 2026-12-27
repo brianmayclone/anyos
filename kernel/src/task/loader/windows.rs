@@ -3,32 +3,19 @@ use super::*;
 mod args;
 mod variables;
 pub(crate) mod temp;
-#[cfg(target_arch = "x86_64")]
 mod image;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod shared;
-#[cfg(target_arch = "aarch64")]
-#[path = "without_windows.rs"]
-pub(crate) mod shared;
-#[cfg(target_arch = "x86_64")]
 mod assembly;
 mod reloc;
 pub(crate) mod gaps;
-#[cfg(target_arch = "x86_64")]
 mod api_set;
 pub(crate) use args::split as split_command_line;
 
-#[cfg(target_arch = "x86_64")]
 mod ldr;
-#[cfg(target_arch = "x86_64")]
 mod managed;
-#[cfg(target_arch = "x86_64")]
 mod resources;
-#[cfg(target_arch = "x86_64")]
 mod tls;
-#[cfg(target_arch = "x86_64")]
 mod pe32;
-#[cfg(target_arch = "x86_64")]
 pub(crate) use pe32::{load_plugin32, plugin_dependency32};
 
 use crate::memory::address::{PhysAddr, VirtAddr};
@@ -38,9 +25,14 @@ use alloc::{
     vec::Vec,
 };
 
+#[cfg(target_arch = "x86_64")]
+include!("windows/pe_x86.rs");
+#[cfg(target_arch = "aarch64")]
+include!("windows/pe_arm64.rs");
+
 const IMAGE_DOS_SIGNATURE: u16 = 0x5A4D;
 const IMAGE_NT_SIGNATURE: u32 = 0x0000_4550;
-const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
+pub(crate) const MACHINE: u16 = IMAGE_FILE_MACHINE_NATIVE;
 const IMAGE_NT_OPTIONAL_HDR64_MAGIC: u16 = 0x20B;
 const IMAGE_SUBSYSTEM_WINDOWS_GUI: u16 = 2;
 const IMAGE_SUBSYSTEM_WINDOWS_CUI: u16 = 3;
@@ -135,7 +127,6 @@ struct PeSection {
     characteristics: u32,
 }
 
-#[cfg(target_arch = "x86_64")]
 struct WxeLoadedModule {
     path: String,
     name: String,
@@ -143,7 +134,6 @@ struct WxeLoadedModule {
     info: PeImageInfo,
 }
 
-#[cfg(target_arch = "x86_64")]
 struct WxeLoadContext {
     app_dir: String,
     /// Library directories of the App-V package of the program.
@@ -177,17 +167,10 @@ pub fn load_and_run_with_args_stdio(
     stdio: super::SpawnStdio,
     account: Option<(u16, u16)>,
 ) -> Result<u32, &'static str> {
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        let _ = (path, name, args, stdio, account);
-        return Err("wxe: Windows x86_64 ABI requires an x86_64 kernel");
-    }
 
-    #[cfg(target_arch = "x86_64")]
     load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None, None, None, account)
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn load_and_run_with_args_x86_64(
     path: &str,
     name: &str,
@@ -218,6 +201,10 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     }
 
+    #[cfg(target_arch = "aarch64")]
+    if !READY {
+        return Err("wxe: Windows programs cannot start on this processor yet");
+    }
     let mut data = image::program(path)?;
     let mut info = inspect_pe_inner(&data, true, true)?;
     if info.is_dll {
@@ -442,7 +429,6 @@ pub(crate) fn load_and_run_with_args_x86_64(
     Ok(tid)
 }
 
-#[cfg(target_arch = "x86_64")]
 fn load_pe_image_into_pd(
     data: &[u8],
     pd_phys: PhysAddr,
@@ -590,8 +576,11 @@ fn load_pe_image_into_pd(
         .ok_or("wxe: image brk overflow")?
         .max(PROGRAM_LOAD_ADDR);
 
+    #[cfg(target_arch = "aarch64")]
+    let stack_top = initial_stack(pd_phys, aslr_stack_top, &mut imports)?;
     // Windows x64 callees expect a 32-byte home area. Entering via iretq is
     // jump-like, so place RSP in a call-compatible state (`RSP % 16 == 8`).
+    #[cfg(target_arch = "x86_64")]
     let stack_top = (aslr_stack_top & !0xF).saturating_sub(8 + 32);
 
     Ok(super::LoadResult {
@@ -602,7 +591,6 @@ fn load_pe_image_into_pd(
     })
 }
 
-#[cfg(target_arch = "x86_64")]
 fn install_wxe_process_block(
     pd_phys: PhysAddr,
     info: &PeImageInfo,
@@ -740,7 +728,6 @@ fn install_wxe_process_block(
     })
 }
 
-#[cfg(target_arch = "x86_64")]
 fn write_teb(block: &mut [u8], stack_top: u64, stack_bottom: u64) {
     // NT_TIB.StackBase / StackLimit must describe the *actual* (ASLR-adjusted)
     // user stack, otherwise stack-walking / SEH / __chkstk see a range that
@@ -914,7 +901,6 @@ fn wow64_environment(mut vars: Vec<String>, wow64: bool) -> Vec<String> {
 
 /// The environment of a service: that of the machine. Of its starter it takes only
 /// the language and the settings of WXE, for example the version of Windows.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn service_environment(starter: Vec<String>) -> Vec<String> {
     let mut entries = profile_environment(false, true);
     entries.extend(starter.into_iter().filter(|e| e.split_once('=').is_some_and(|(name, _)| for_windows(name))));
@@ -950,8 +936,10 @@ pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<Str
     } else {
         entries.push(String::from("ProgramFiles=C:\\Program Files"));
         entries.push(String::from("CommonProgramFiles=C:\\Program Files\\Common Files"));
-        entries.push(String::from("PROCESSOR_ARCHITECTURE=AMD64"));
+        entries.push(String::from(PROCESSOR_ARCHITECTURE));
     }
+    #[cfg(target_arch = "aarch64")]
+    processor_entries(&mut entries);
     #[cfg(target_arch = "x86_64")]
     {
         // Report the native CPU even to WoW64. PROCESSOR_ARCHITECTURE
@@ -1077,7 +1065,6 @@ fn put_block_u64(block: &mut [u8], addr: u64, value: u64) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 fn install_import_stub_page(pd_phys: PhysAddr) -> Result<u32, &'static str> {
     let pages = virtual_mem::map_pages_range_in_pd(
         pd_phys,
@@ -1093,32 +1080,8 @@ fn install_import_stub_page(pd_phys: PhysAddr) -> Result<u32, &'static str> {
 // The page is immutable before any DLL runs. Each importer can reuse its
 // slots, including late loads, by correlating the caller RIP with the image.
 // Slot zero remains the fallback for absent DLLs and overflow.
-const IMPORT_STUB_SIZE: usize = 17;
 const IMPORT_STUB_COUNT: usize = PAGE_SIZE as usize / IMPORT_STUB_SIZE;
 
-#[cfg(target_arch = "x86_64")]
-static IMPORT_STUBS: [u8; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT] = {
-    let code: [u8; IMPORT_STUB_SIZE] = [
-        0x4C, 0x8B, 0x14, 0x24, // mov r10, [rsp] (return address)
-        0xBA, 0, 0, 0, 0, // mov edx, slot
-        0xB8, 0xFF, 0x02, 0, 0, // mov eax, WXE_PRIV_UNRESOLVED_STUB
-        0x0F, 0x05, // syscall returns zero
-        0xC3, // ret
-    ];
-    let mut page = [0; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT];
-    let mut i = 0;
-    while i < page.len() {
-        page[i] = if i % IMPORT_STUB_SIZE == 5 {
-            (i / IMPORT_STUB_SIZE) as u8
-        } else {
-            code[i % IMPORT_STUB_SIZE]
-        };
-        i += 1;
-    }
-    page
-};
-
-#[cfg(target_arch = "x86_64")]
 fn reserve_image(pd: PhysAddr, start: u64, pages: u64) -> Result<(), &'static str> {
     use crate::memory::{user_vmap, vma};
     // The PE loader installs pages directly. Reserve any part of the image
@@ -1136,7 +1099,6 @@ fn reserve_image(pd: PhysAddr, start: u64, pages: u64) -> Result<(), &'static st
     Ok(())
 }
 
-#[cfg(target_arch = "x86_64")]
 fn relocate_pe64(
     data: &mut [u8],
     info: &PeImageInfo,
@@ -1156,7 +1118,6 @@ fn relocate_pe64(
     )
 }
 
-#[cfg(target_arch = "x86_64")]
 fn map_pe_module_into_pd(
     data: &mut [u8],
     pd_phys: PhysAddr,
@@ -1201,7 +1162,6 @@ fn map_pe_module_into_pd(
     map_reserved_pe(data, pd_phys, info, image_start, size)
 }
 
-#[cfg(target_arch = "x86_64")]
 fn map_reserved_pe(
     data: &[u8], pd_phys: PhysAddr, info: &PeImageInfo, image_start: u64, size: u64,
 ) -> Result<u32, &'static str> {
@@ -1232,7 +1192,6 @@ fn map_reserved_pe(
 
 /// Discover one dependency at a time before reserving the importer's
 /// mapping or TLS slot. The caller walks the dependency graph iteratively.
-#[cfg(target_arch = "x86_64")]
 fn plugin_dependency(pd: PhysAddr, data: &[u8], info: &PeImageInfo) -> Result<Option<String>, &'static str> {
     if info.import_rva == 0 && info.import_size == 0 {
         return Ok(None);
@@ -1268,7 +1227,6 @@ fn plugin_dependency(pd: PhysAddr, data: &[u8], info: &PeImageInfo) -> Result<Op
 
 /// Take back a library that was mapped into the current process, but whose
 /// pages do not count for it yet.
-#[cfg(target_arch = "x86_64")]
 fn remove_image(pd: PhysAddr, info: &PeImageInfo) {
     let (base, bytes) = (info.image_base, align_up(info.size_of_image as u64, PAGE_SIZE));
     crate::syscall::handlers::discard_process_pages(base, base + bytes);
@@ -1277,7 +1235,6 @@ fn remove_image(pd: PhysAddr, info: &PeImageInfo) {
 
 /// LoadLibrary on a program: the image is there for its resources, metadata
 /// and exports. As on Windows its imports, TLS and entry point are not used.
-#[cfg(target_arch = "x86_64")]
 fn load_program_image(
     pd: PhysAddr,
     path: &str,
@@ -1304,7 +1261,6 @@ fn load_program_image(
 
 /// Map one additional DLL in the caller's address space. All callbacks
 /// run after SYSCALL returns to the generated LoadLibrary wrapper.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn load_plugin(
     path: &str,
     index: usize,
@@ -1354,7 +1310,6 @@ pub(crate) fn load_plugin(
     Ok((module, entry))
 }
 
-#[cfg(target_arch = "x86_64")]
 fn protect_pe_image(
     pd_phys: PhysAddr,
     data: &[u8],
@@ -1385,7 +1340,6 @@ fn protect_pe_image(
 /// The library behind an API set contract that has no file in System32, or
 /// one that the caller may not read. Windows resolves a contract without any
 /// file, so a restricted token does not matter.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn contract_host(name: &str) -> Option<&'static str> {
     use crate::fs::{permissions, vfs};
     let host = api_set::host(name)?;
@@ -1401,14 +1355,12 @@ pub(crate) fn contract_host(name: &str) -> Option<&'static str> {
 
 /// The library behind any contract. A contract file only forwards the names
 /// it knows; the others come from here.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn contract_library(name: &str) -> Option<&'static str> {
     api_set::host(name)
 }
 
 /// Resolve an import of a dynamically loaded plugin from the generated
 /// System32 libraries. Stateful dependencies require the normal attach path.
-#[cfg(target_arch = "x86_64")]
 fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
     let name = normalize_dll_name(dll);
     if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)) {
@@ -1452,13 +1404,11 @@ fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
     Some(base)
 }
 
-#[cfg(target_arch = "x86_64")]
 enum ImportSource<'a> {
     Startup(&'a mut WxeLoadContext, usize),
     Resident(u64),
 }
 
-#[cfg(target_arch = "x86_64")]
 fn resolve_imports_for_image(
     pd_phys: PhysAddr,
     data: &[u8],
@@ -1629,7 +1579,6 @@ fn resolve_imports_for_image(
     Err("wxe: too many import descriptors")
 }
 
-#[cfg(target_arch = "x86_64")]
 fn ensure_wxe_module_loaded(
     ctx: &mut WxeLoadContext,
     pd_phys: PhysAddr,
@@ -1741,12 +1690,10 @@ fn is_foreign(info: &PeImageInfo) -> bool {
     info.entry_rva != 0 && info.import_size != 0
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn foreign_library(path: &str) -> bool {
     image::dll64(path).is_ok_and(|(_, info)| is_foreign(&info))
 }
 
-#[cfg(target_arch = "x86_64")]
 fn find_loaded_module(ctx: &WxeLoadContext, name: &str) -> Option<usize> {
     ctx.modules
         .iter()
@@ -1774,7 +1721,6 @@ fn crt_variable(dll: &str, name: &str) -> Option<u64> {
     None
 }
 
-#[cfg(target_arch = "x86_64")]
 fn resolve_export_by_name(
     ctx: &mut WxeLoadContext,
     pd_phys: PhysAddr,
@@ -1850,7 +1796,6 @@ fn resolve_export_by_name(
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 fn resolve_export_by_ordinal(
     ctx: &mut WxeLoadContext,
     pd_phys: PhysAddr,
@@ -1875,7 +1820,6 @@ fn resolve_export_by_ordinal(
     resolve_export_by_ordinal_index(ctx, pd_phys, module_idx, ordinal_index, depth)
 }
 
-#[cfg(target_arch = "x86_64")]
 fn resolve_export_by_ordinal_index(
     ctx: &mut WxeLoadContext,
     pd_phys: PhysAddr,
@@ -1949,7 +1893,6 @@ fn resolve_export_by_ordinal_index(
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 fn resolve_forwarder(
     ctx: &mut WxeLoadContext,
     pd_phys: PhysAddr,
@@ -2105,7 +2048,11 @@ fn inspect_pe_headers(
     if section_count as usize > MAX_PE_SECTIONS {
         return Err("wxe: too many PE sections");
     }
-    if (!i386 && machine != IMAGE_FILE_MACHINE_AMD64)
+    #[cfg(target_arch = "aarch64")]
+    if matches!(machine, 0x14c | 0x8664) {
+        return Err("wxe: x86 programs need a translator on this processor");
+    }
+    if (!i386 && machine != IMAGE_FILE_MACHINE_NATIVE)
         || read_u16(data, opt)? != (if i386 { 0x10b } else { IMAGE_NT_OPTIONAL_HDR64_MAGIC })
     {
         return Err("wxe: PE machine and optional header mismatch");
@@ -2229,7 +2176,6 @@ fn inspect_pe_headers(
 }
 
 /// The checked headers of a file for inspection as an image.
-#[cfg(target_arch = "x86_64")]
 struct InspectedImage {
     prefix: Vec<u8>,
     headers: usize,
@@ -2237,7 +2183,6 @@ struct InspectedImage {
     sections: Vec<PeSection>,
 }
 
-#[cfg(target_arch = "x86_64")]
 fn read_image_file(id: u32, mut offset: u64, mut data: &mut [u8]) -> Result<(), u32> {
     while !data.is_empty() {
         let n = crate::fs::vfs::read_at(id, offset, data).map_err(|_| 30u32)?;
@@ -2250,7 +2195,6 @@ fn read_image_file(id: u32, mut offset: u64, mut data: &mut [u8]) -> Result<(), 
     Ok(())
 }
 
-#[cfg(target_arch = "x86_64")]
 fn inspect_image(id: u32, file_len: u64) -> Result<InspectedImage, u32> {
     const BAD_IMAGE: u32 = 193;
     let prefix_size = file_len.min(128 << 10) as usize;
@@ -2280,13 +2224,11 @@ fn inspect_image(id: u32, file_len: u64) -> Result<InspectedImage, u32> {
 }
 
 /// Check the headers of a file and return the size of its image.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn inspection_image_size(id: u32, file_len: u64) -> Result<u64, u32> {
     inspect_image(id, file_len).map(|image| image.size)
 }
 
 /// The same with the places of its parts, to load them on first access.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn inspection_layout(id: u32, file_len: u64) -> Result<Option<crate::fs::vfs::mapped::Layout>, u32> {
     let image = inspect_image(id, file_len)?;
     let mut parts = Vec::new();
@@ -2299,7 +2241,6 @@ pub(crate) fn inspection_layout(id: u32, file_len: u64) -> Result<Option<crate::
 
 /// Make a file-inspection image only. No imports, relocation, TLS, code
 /// execution or loader registration occur for these read-only mappings.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn inspection_image(id: u32, file_len: u64) -> Result<crate::fs::vfs::shm::Object, u32> {
     use crate::fs::vfs;
     let image = inspect_image(id, file_len)?;
@@ -2336,7 +2277,6 @@ fn validate_user_image_range(image_base: u64, size_of_image: u64) -> Result<(), 
     Ok(())
 }
 
-#[cfg(target_arch = "x86_64")]
 fn copy_section_to_user(
     data: &[u8],
     pd_phys: PhysAddr,
@@ -2365,7 +2305,6 @@ fn copy_section_to_user(
     Ok(())
 }
 
-#[cfg(target_arch = "x86_64")]
 fn protect_section(
     pd_phys: PhysAddr,
     image_base: u64,
@@ -2402,7 +2341,6 @@ fn protect_section(
     Ok(())
 }
 
-#[cfg(target_arch = "x86_64")]
 /// The first access to this page of the initial thread's stack is its overflow.
 fn protect_stack_guard(pd_phys: PhysAddr, bottom: u64) -> Result<(), &'static str> {
     let page = crate::syscall::windows::faults::initial_guard(bottom);
@@ -2431,25 +2369,6 @@ fn parse_section(data: &[u8], off: usize) -> Result<PeSection, &'static str> {
         raw_ptr: read_u32(data, off + 20)?,
         characteristics: read_u32(data, off + 36)?,
     })
-}
-
-#[cfg(target_arch = "x86_64")]
-fn copy_to_user_pd(pd_phys: PhysAddr, dst: u64, src: &[u8]) {
-    if src.is_empty() {
-        return;
-    }
-    unsafe {
-        let saved_flags: u64;
-        core::arch::asm!("pushfq; pop {}", out(reg) saved_flags, options(nomem));
-        core::arch::asm!("cli", options(nostack));
-        let old_pt = virtual_mem::current_cr3();
-        core::arch::asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
-
-        core::ptr::copy_nonoverlapping(src.as_ptr(), dst as *mut u8, src.len());
-
-        core::arch::asm!("mov cr3, {}", in(reg) old_pt);
-        core::arch::asm!("push {}; popfq", in(reg) saved_flags);
-    }
 }
 
 fn read_data_dir(

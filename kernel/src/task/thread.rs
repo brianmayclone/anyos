@@ -376,7 +376,6 @@ pub struct Thread {
     /// CPU ticks consumed by this thread (incremented each scheduler tick while running).
     pub cpu_ticks: u32,
     /// CPU samples taken in kernel mode, a subset of cpu_ticks.
-    #[cfg(target_arch = "x86_64")]
     pub kernel_ticks: u32,
     /// CPU time of normally exited Linux pthreads, accumulated by the leader.
     pub linux_retired_ticks: u64,
@@ -385,7 +384,6 @@ pub struct Thread {
     /// CPU ticks and their user part of the children a Linux process waited for.
     pub linux_children_ticks: (u64, u64),
     /// Reaped PE32+ workers' kernel and user samples, held by their leader.
-    #[cfg(target_arch = "x86_64")]
     pub windows_retired_ticks: (u64, u64),
     /// Saved FPU/SSE/AVX register state (XSAVE format).
     pub fpu_state: FxState,
@@ -498,13 +496,10 @@ pub struct Thread {
     pub parent_tid: u32,
     /// WXE leaders and workers share an identity independent of recycled TIDs and page directories.
     pub(crate) windows_generation: u64,
-    #[cfg(target_arch = "x86_64")]
     pub(crate) windows_parent_generation: u64,
     /// WXE execution-speed preference. None delegates the decision to the scheduler.
-    #[cfg(target_arch = "x86_64")]
     pub(crate) windows_eco: Option<bool>,
     /// The same for the whole process. It holds for threads without their own.
-    #[cfg(target_arch = "x86_64")]
     pub(crate) windows_process_eco: Option<bool>,
     /// Userspace ABI personality for syscall dispatch.
     pub abi: AbiPersonality,
@@ -728,12 +723,10 @@ impl Thread {
             pty_id: 0,
             created_ticks: crate::arch::hal::timer_current_ticks64(),
             cpu_ticks: 0,
-            #[cfg(target_arch = "x86_64")]
             kernel_ticks: 0,
             linux_retired_ticks: 0,
             linux_retired_user: 0,
             linux_children_ticks: (0, 0),
-            #[cfg(target_arch = "x86_64")]
             windows_retired_ticks: (0, 0),
             fpu_state: FxState::new_default(),
             pending_fork: None,
@@ -785,11 +778,8 @@ impl Thread {
             linux_subreaper: false,
             parent_tid: 0,
             windows_generation: 0,
-            #[cfg(target_arch = "x86_64")]
             windows_eco: None,
-            #[cfg(target_arch = "x86_64")]
             windows_process_eco: None,
-            #[cfg(target_arch = "x86_64")]
             windows_parent_generation: 0,
             abi: AbiPersonality::AnyOs,
             linux_rootfs: [0u8; 512],

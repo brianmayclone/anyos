@@ -577,7 +577,6 @@ pub fn try_waitpid(tid: u32) -> u32 {
 
 /// Resolve an active PE process under the scheduler lock. A worker can
 /// exit without ending the lifetime of handles in the other threads.
-#[cfg(target_arch = "x86_64")]
 fn windows_owner(sched: &super::Scheduler, caller: usize) -> Option<(u32, u64)> {
     let current = &sched.threads[caller];
     let pd = current.page_directory?;
@@ -593,7 +592,6 @@ fn windows_owner(sched: &super::Scheduler, caller: usize) -> Option<(u32, u64)> 
 
 /// Assign ownership before a newly loaded PE process becomes runnable.
 /// Native launchers keep ordinary waitpid semantics.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn register_windows_process(tid: u32, windows_parent: bool) -> Option<()> {
     static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
     let mut guard = SCHEDULER.lock();
@@ -618,7 +616,6 @@ pub(crate) fn register_windows_process(tid: u32, windows_parent: bool) -> Option
 
 /// Called under SCHEDULER for both observing and terminating a child.
 /// A reused parent TID or a sibling worker must not qualify as a child.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn owned_windows_child(sched: &super::Scheduler, tid: u32) -> Option<usize> {
     let (owner, generation) = windows_owner(sched, sched.current_idx(get_cpu_id())?)?;
     let index = sched.find_idx(tid)?;
@@ -636,7 +633,6 @@ pub(super) fn owned_windows_child(sched: &super::Scheduler, tid: u32) -> Option<
 /// Descriptors and rights of a Windows process at the point of a handle
 /// transfer. The caller verified its user and pins the WXE process identity
 /// across this check, so a recycled address space cannot receive a handle.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_resources(
     tid: u32, pd: u64,
 ) -> Option<(super::Arc<super::Spinlock<super::FdTable>>, crate::task::capabilities::CapSet)> {
@@ -652,7 +648,6 @@ pub(crate) fn windows_resources(
 
 /// Poll an owned PE child without conflating a DWORD exit code with a
 /// waitpid sentinel. The WXE runtime caches the result for both handles.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn poll_windows_child(tid: u32, release: bool) -> Option<Option<u32>> {
     let mut guard = SCHEDULER.lock();
     let sched = guard.as_mut()?;

@@ -16,6 +16,9 @@ impl Messages {
 /// The line stays closed until there are queues that can answer it.
 pub(super) const SINGLE_AT_START: u64 = REG_INTMS;
 
+/// For the log
+pub(super) const EACH: &str = "one MSI-X interrupt";
+
 pub(super) fn map_registers(pci: Option<&PciDevice>, phys: u64, pages: usize) -> Result<u64, &'static str> {
     pci_arm::map_registers(pci.ok_or("no PCI function")?, phys, pages).ok_or("registers outside BAR0")
 }

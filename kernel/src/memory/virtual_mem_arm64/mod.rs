@@ -48,8 +48,10 @@ const KERNEL_RAM: core::ops::Range<u64> = 0xFFFF_0000_8000_0000..0xFFFF_0000_C00
 mod faults;
 pub(crate) mod blocks;
 mod demand;
+pub(crate) mod debug_access;
 mod device_pages;
 mod fork;
+mod image_frames;
 mod mapping;
 mod readers;
 mod reclaim;
@@ -63,6 +65,7 @@ pub(crate) use faults::*;
 pub(crate) use demand::*;
 pub(crate) use device_pages::*;
 pub(crate) use fork::*;
+pub(crate) use image_frames::*;
 pub(crate) use mapping::*;
 pub(crate) use reclaim::*;
 pub(crate) use rights::*;
@@ -81,6 +84,8 @@ pub(crate) use cow_test::*;
 mod parallel_test;
 #[cfg(feature = "kunit")]
 pub(crate) use parallel_test::one_page_on_all_processors;
+#[path = "../virtual_mem/access.rs"]
+mod access;
 #[path = "../virtual_mem/file_cow.rs"]
 pub(crate) mod file_cow;
 #[path = "../virtual_mem/foreign.rs"]

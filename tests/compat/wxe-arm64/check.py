@@ -90,6 +90,8 @@ IMPORTS = {
     },
     "wxe-threads.exe": {"kernel32.dll": {"CreateThread", "WaitForSingleObject",
                                          "GetExitCodeThread", "CloseHandle", "ExitProcess"}},
+    "wxe-x18.exe": {"kernel32.dll": {"CreateThread", "WaitForSingleObject",
+                                         "GetExitCodeThread", "CloseHandle", "ExitProcess"}},
 }
 
 

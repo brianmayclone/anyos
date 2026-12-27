@@ -111,6 +111,8 @@ pub(super) fn install(
     if startup.len() == 4 {
         return Ok((entry, pages));
     }
+    #[cfg(target_arch = "aarch64")]
+    return Err("wxe: libraries with start code are not supported on this processor yet");
     startup.extend_from_slice(&[0x48, 0x83, 0xc4, 0x28, 0x48, 0xb8]);
     startup.extend_from_slice(&entry.to_le_bytes());
     startup.extend_from_slice(&[0xff, 0xe0]);

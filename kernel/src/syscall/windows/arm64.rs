@@ -1,4 +1,55 @@
-//! No USB or I²C touchpad inventory is exported by the ARM64 drivers.
+//! The calls of ARM64 Windows programs and the registers they start with.
+//! The contract is in docs/arm64-wxe-abi.md.
+
+use super::*;
+use crate::arch::arm64::exceptions::ExceptionFrame;
+use crate::task::scheduler;
+
+/// NtContinue and NtRaiseException. On x86-64 the runtime does both itself.
+const CONTINUE: u32 = 0x0013;
+const RAISE_EXCEPTION: u32 = 0x0014;
+
+/// Service in X8, the first eight arguments in X0 to X7.
+pub(crate) fn call(frame: &mut ExceptionFrame) -> u64 {
+    let [first, second, third, fourth, ..] = frame.x;
+    // These two replace all registers, X0 included.
+    match frame.x[8] as u32 {
+        CONTINUE => return faults::resume(frame, first),
+        RAISE_EXCEPTION => return faults::raise(frame, first, second, third as u32 != 0),
+        _ => {}
+    }
+    let mut regs = crate::syscall::linux::arm64::registers(frame.x[8] as u32 as u64, frame);
+    // The shared services expect the order of x86-64.
+    (regs.r10, regs.rdx, regs.r8, regs.r9) = (first, second, third, fourth);
+    let result = dispatch(&mut regs);
+    // X18 is the thread environment block, whatever the program did to it.
+    frame.x[18] = scheduler::current_thread_windows_gs_base();
+    result
+}
+
+/// Argument `n`, counted from one. The ninth is at SP.
+pub(super) fn argument(regs: &SyscallRegs, n: u32) -> Option<u64> {
+    match n {
+        0..=4 => None,
+        // SAFETY: the registers live on the kernel stack for the whole call.
+        5..=8 => Some(unsafe { (*regs.frame).x[n as usize - 1] }),
+        _ => read_user_u64(regs.rsp.checked_add((n as u64 - 9) * 8)?),
+    }
+}
+
+/// X0, X30 and X18 of a new thread. A Windows thread finds the first two in
+/// the reserved area at the top of its stack.
+pub(crate) fn start_registers(stack: u64, link: u64) -> (u64, u64, u64) {
+    use crate::task::abi::AbiPersonality::WindowsX86_64;
+    if scheduler::current_thread_abi() != WindowsX86_64 {
+        return (0, link, 0);
+    }
+    let first = read_user_u64(stack).unwrap_or(0);
+    let back = read_user_u64(stack + 8).unwrap_or(0);
+    (first, back, scheduler::current_thread_windows_gs_base())
+}
+
+/// The drivers export no list of USB or I²C touchpads.
 pub(super) fn devices() -> u64 {
     0
 }

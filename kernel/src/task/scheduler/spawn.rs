@@ -421,9 +421,7 @@ pub(crate) fn prepare_thread_in_current_process(
             let t = &sched.threads[i];
             (t.stdout_pipe, t.stdin_pipe, t.pty_id)
         });
-        #[cfg(target_arch = "x86_64")]
         let generation = parent.map_or(0, |i| sched.threads[i].windows_generation);
-        #[cfg(target_arch = "x86_64")]
         let eco = parent.and_then(|i| sched.threads[i].windows_process_eco);
         if let (Some(mask), Some(thread)) = (mask, sched.thread_by_tid_mut(tid).filter(|t| {
             t.state == ThreadState::Blocked && t.worker_start.preparing()

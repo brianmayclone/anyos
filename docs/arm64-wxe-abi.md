@@ -62,7 +62,8 @@ Threadstatus, Fehler beim Schließen und verändertes X18. Der Worker liefert
 
 ## Aufruf aus EL0
 
-Ein WXE-Thread hat eine eigene Prozesskennung `WindowsArm64`. Der Kernel
+Ein WXE-Thread hat die Kennung der 64-Bit-Windows-Prozesse. Wie bei Linux
+steht sie auf ARM64 für die ABI dieses Prozessors. Der Kernel
 wählt anhand der gespeicherten Kennung den WXE-Einstieg vor dem nativen
 Fork-Sonderfall und der Linux-Übersetzung. Dieselbe Zahl in X8 kann bei
 einer anderen Prozesskennung eine andere Bedeutung haben.
@@ -210,6 +211,8 @@ der Kernel Flags, Benutzeradressen, 4-Byte-PC-Ausrichtung, SP-Ausrichtung,
 X18 und die zulässigen CPSR-Bits. Er erzwingt EL0 und stellt auch die
 gesicherten Vektorregister wieder her. Ein erfolgreicher Kontextwechsel
 darf X0 nicht durch den normalen SVC-Rückgabewert überschreiben.
+`brk #0xf003` beendet den Prozess mit `0xc0000409`, ohne einen Handler zu
+rufen.
 
 ## Unwind in der Laufzeit
 

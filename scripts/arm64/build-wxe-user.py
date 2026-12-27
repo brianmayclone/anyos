@@ -155,7 +155,7 @@ def build(work, out):
         dll(name, 'ucrt', exports, ['ntdll', 'kernel32'])
     dll('vcruntime140', 'vcrt', memory)
     dll('oleaut32', 'decimal64')
-    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('seh', 'ntdll'),
+    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('x18', 'kernel32'), ('seh', 'ntdll'),
                       ('console', 'msvcrt'), ('memory-order', 'kernel32'), ('process', 'kernelbase'),
                       ('stdio', 'ucrtbase')]:
         obj = work / (test + '-test.obj')

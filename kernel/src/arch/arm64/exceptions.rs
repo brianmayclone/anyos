@@ -140,6 +140,12 @@ pub extern "C" fn arm64_user_irq_handler(frame: &mut ExceptionFrame) {
     crate::syscall::handlers::after_interrupt(frame);
 }
 
+/// A signal of a Linux program or an exception of a Windows program.
+fn program_handles(frame: &mut ExceptionFrame, esr: u64, far: u64) -> bool {
+    crate::syscall::handlers::after_fault(frame, esr, far)
+        || crate::syscall::windows::faults::deliver(frame, esr, far)
+}
+
 /// Synchronous exception dispatch — called from exceptions.S.
 ///
 /// Reads ESR_EL1 to determine the exception class and dispatches accordingly.
@@ -150,7 +156,7 @@ pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64, frame: &mut E
     let abort = matches!(ec, EC_DATA_ABORT_LOWER | EC_INST_ABORT_LOWER);
     let of_program = frame.spsr_el1 & SPSR_MODE == 0;
     // Aborts may only need a page and come to this below.
-    if of_program && !abort && crate::syscall::handlers::after_fault(frame, esr, far) {
+    if of_program && !abort && program_handles(frame, esr, far) {
         return;
     }
 
@@ -178,7 +184,7 @@ pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64, frame: &mut E
             if super::faults::resolve(frame, esr, far) {
                 return;
             }
-            if of_program && crate::syscall::handlers::after_fault(frame, esr, far) {
+            if of_program && program_handles(frame, esr, far) {
                 return;
             }
             crate::serial_verbose_println!(
@@ -205,7 +211,7 @@ pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64, frame: &mut E
             if super::faults::resolve(frame, esr, far) {
                 return;
             }
-            if of_program && crate::syscall::handlers::after_fault(frame, esr, far) {
+            if of_program && program_handles(frame, esr, far) {
                 return;
             }
             crate::serial_verbose_println!(

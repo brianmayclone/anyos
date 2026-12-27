@@ -576,7 +576,6 @@ pub(crate) fn map_thread_storage(size: u64, high: bool) -> u64 {
 }
 
 /// The same for a stack. Its pages appear on first use.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn map_thread_stack(size: u64, high: bool) -> u64 {
     use crate::memory::vma;
     let Some(size) = size.checked_add(4095).map(|end| end & !4095).filter(|&size| size != 0) else {

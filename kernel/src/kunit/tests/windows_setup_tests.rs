@@ -13,7 +13,6 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "sandbox", run: sandbox },
         TestCase { name: "acts_for_callers", run: acts_for_callers },
         TestCase { name: "unknown_account", run: unknown_account },
-        #[cfg(target_arch = "x86_64")]
         TestCase { name: "volatile_keys", run: volatile_keys },
     ],
 };
@@ -94,7 +93,6 @@ fn acts_for_callers(ctx: &mut TestContext) {
 
 /// Root opens its own settings first. The keys of the machine still belong to
 /// installations, and nobody finds those of somebody else.
-#[cfg(target_arch = "x86_64")]
 fn volatile_keys(ctx: &mut TestContext) {
     use crate::syscall::windows::registry::hive;
     let mut hives = alloc::vec::Vec::new();

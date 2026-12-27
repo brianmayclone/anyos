@@ -205,7 +205,6 @@ pub(crate) fn record_timer_origin(user: bool) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn current_cpu_times() -> Option<(u64, u64)> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
@@ -215,7 +214,6 @@ pub(crate) fn current_cpu_times() -> Option<(u64, u64)> {
 
 /// Creation, kernel and user ticks for this caller only. Keep the same
 /// scheduler lock for sampling live, terminated and already reaped workers.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_cpu_times(process: bool) -> Option<(u64, u64, u64)> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
@@ -223,7 +221,6 @@ pub(crate) fn windows_cpu_times(process: bool) -> Option<(u64, u64, u64)> {
 }
 
 /// The same for any process, named by its first thread and address space.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_times_of(pid: u32, pd: u64) -> Option<(u64, u64, u64)> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
@@ -232,7 +229,6 @@ pub(crate) fn windows_times_of(pid: u32, pd: u64) -> Option<(u64, u64, u64)> {
     (t.page_directory.or(t.retiring_pd)?.as_u64() == pd).then(|| sample_windows_times(sched, idx, true))?
 }
 
-#[cfg(target_arch = "x86_64")]
 fn sample_windows_times(sched: &Scheduler, idx: usize, process: bool) -> Option<(u64, u64, u64)> {
     let me = &sched.threads[idx];
     let pd = me.page_directory.or(me.retiring_pd)?;
@@ -761,7 +757,6 @@ fn drain_missed(cpu: usize, outgoing: Option<&mut Thread>) {
     let Some(thread) = outgoing else { return };
     let system = missed - user;
     thread.cpu_ticks = thread.cpu_ticks.wrapping_add(missed);
-    #[cfg(target_arch = "x86_64")]
     { thread.kernel_ticks = thread.kernel_ticks.wrapping_add(system); }
     if let Some(groups) = &thread.linux_identity.devices {
         groups.cpu.group.throttled(missed);
@@ -1897,7 +1892,6 @@ impl Scheduler {
                     // We collect it and drop it after releasing the SCHEDULER lock
                     // in deferred_reaper_thread.
                     let thread = self.threads.swap_remove(i);
-                    #[cfg(target_arch = "x86_64")]
                     if thread.abi == crate::task::abi::AbiPersonality::WindowsX86_64 && thread.pd_shared {
                         if let Some(pd) = thread.retiring_pd.or(thread.page_directory) {
                             if let Some(leader) = self.threads.iter_mut().find(|t| {
@@ -3169,7 +3163,6 @@ fn schedule_inner(source: ScheduleSource) -> bool {
                         groups.cpu.group.throttled(1);
                         groups.cpuacct.group.account(user, 1);
                     }
-                    #[cfg(target_arch = "x86_64")]
                     if !user {
                         sched.threads[idx].kernel_ticks = sched.threads[idx].kernel_ticks.wrapping_add(1);
                     }

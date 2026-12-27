@@ -28,6 +28,7 @@ pub enum AbiPersonality {
     /// 64-bit Linux process. On ARM64 it has the ABI of that processor, like
     /// the Android and macOS processes below.
     LinuxX86_64,
+    /// 64-bit Windows process, on ARM64 with the ABI of that processor.
     WindowsX86_64,
     /// i386 Windows application, using WXE services via an in-process 64-bit gate.
     WindowsI386,

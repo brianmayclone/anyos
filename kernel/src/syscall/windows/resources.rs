@@ -110,9 +110,6 @@ fn resource(
     // Handles of LOAD_LIBRARY_AS_DATAFILE and AS_IMAGE_RESOURCE are tagged in
     // the low bits. Accept only the exact base of a view in this process.
     let (base, limit, flat) = if base & 3 != 0 {
-        #[cfg(not(target_arch = "x86_64"))]
-        return None;
-        #[cfg(target_arch = "x86_64")]
         {
             let start = base & !3;
             let (end, image) = sections::view_end(super::current_process_pd()?, start)?;

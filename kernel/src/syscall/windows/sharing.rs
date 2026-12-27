@@ -443,7 +443,6 @@ pub(super) fn duplicate_file(fd: u32, inherit: bool, desired: Option<u32>) -> Re
 /// rights of the handle or only the desired ones.
 /// Pin the existing VFS description rather than reopening by path. Serialize
 /// its shared offset across processes, but keep lock ownership process-local.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn send_file(
     fd: u32,
     move_source: bool,
@@ -574,7 +573,6 @@ pub(super) fn granted(desired: u32) -> u32 {
 
 /// The granted rights of an open file, or the number of handles to it in all
 /// Windows processes.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn object_info(fd: u32, count: bool) -> Result<u32, u32> {
     if !count {
         return with_open(fd, |file| Ok(file.rights(fd)));

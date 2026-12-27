@@ -299,7 +299,6 @@ fn place(object: &Object) -> usize {
         Object::Event { signal, .. } => Arc::as_ptr(signal) as usize,
         Object::Mutex { state, .. } => Arc::as_ptr(state) as usize,
         Object::Semaphore { count, .. } => Arc::as_ptr(count) as usize,
-        #[cfg(target_arch = "x86_64")]
         Object::Pipe(end) => Arc::as_ptr(end) as usize,
         // The end of a thread or process wakes everybody who may wait for it.
         _ => 0,
@@ -310,7 +309,6 @@ fn place(object: &Object) -> usize {
 fn take(object: &Object, tid: u32) -> Option<u64> {
     match object {
         Object::Event { signal, .. } => signal.lock().acquire(None).then_some(0),
-        #[cfg(target_arch = "x86_64")]
         Object::Pipe(end) => end.is_signaled().then_some(0),
         Object::Process { status, .. } => (status.load(Ordering::Acquire) & EXITED != 0).then_some(0),
         Object::Thread { tid, .. } => (!scheduler::thread_exists(*tid)).then_some(0),
@@ -350,7 +348,6 @@ fn signaled(object: &Object, tid: u32, exists: &dyn Fn(u32) -> bool) -> bool {
             old == 0 || (owner == tid && old as u32 != u32::MAX) || !exists(owner)
         }
         Object::Semaphore { count, .. } => count.load(Ordering::Acquire) != 0,
-        #[cfg(target_arch = "x86_64")]
         Object::Pipe(end) => end.is_signaled(),
         _ => false,
     }
@@ -372,7 +369,6 @@ fn error(code: u32) -> u64 {
 
 fn waitable(handle: u64) -> Result<Object, u32> {
     let object = lookup(handle).ok_or(6u32)?;
-    #[cfg(target_arch = "x86_64")]
     if matches!(object, Object::Section(..) | Object::ProcessSnapshot(_) | Object::Power(_) | Object::VenusMemory { .. }) {
         return Err(6);
     }
@@ -531,7 +527,6 @@ fn take_all(objects: &[Object], tid: u32) -> Option<u64> {
     let ready = objects.iter().all(|object| match object {
         Object::Thread { tid, .. } => !scheduler::thread_exists(*tid),
         Object::Process { status, .. } => status.load(Ordering::Acquire) & EXITED != 0,
-        #[cfg(target_arch = "x86_64")]
         Object::Pipe(end) => end.is_signaled(),
         Object::Mutex { state, .. } => {
             let old = state.load(Ordering::Acquire);

@@ -1,7 +1,7 @@
 //! Who gives memory back, for the verbose log: calls of NtFreeVirtualMemory
 //! per process, calling module, kind and size, with their time.
 use super::{current_process_pd, read_user_u64, samples, WXE_PROCESSES};
-use crate::arch::x86::pit;
+use crate::arch::hal::cycles;
 use crate::memory::{address::PhysAddr, vma::reservation};
 use crate::sync::spinlock::Spinlock;
 use alloc::{string::String, vec::Vec};
@@ -60,9 +60,9 @@ pub(super) fn measured(stack: u64, base: u64, size: u64, kind: u64, free: impl F
     let base = read_user_u64(base).unwrap_or(0);
     let bytes = if release { extent(pd, base) } else { read_user_u64(size).unwrap_or(0) };
     let caller = caller(pd, stack);
-    let begun = pit::rdtsc();
+    let begun = cycles::now();
     let status = free();
-    let cycles = pit::rdtsc().saturating_sub(begun);
+    let cycles = cycles::now().saturating_sub(begun);
     let size = class(bytes);
     let mut rows = ROWS.lock();
     match rows.iter_mut().find(|r| r.pd == pd && r.release == release && r.size == size && r.caller == caller) {
@@ -77,7 +77,7 @@ pub(super) fn measured(stack: u64, base: u64, size: u64, kind: u64, free: impl F
 }
 
 pub(super) fn report(pd: u64) {
-    let per_us = (pit::tsc_hz() / 1_000_000).max(1);
+    let per_us = (cycles::per_second() / 1_000_000).max(1);
     let mut lines: Vec<_> = {
         let rows = ROWS.lock();
         rows.iter().filter(|r| r.pd == pd).map(|r| {
