@@ -91,9 +91,25 @@ static void picture(const char *path) {
   CGFontRef f1 = font("inter-regular.ttf"), f2 = font("jetbrains-mono.ttf"), f3 = font("test.otf"); CGContextSetGrayFillColor(c, 0.1, 1); if (f1) { text(c, f1, 13, 20, 10, "Inter 13: The quick brown fox jumps over 0123 &@"); text(c, f1, 22, 40, 225, "Buttons"); } if (f2) text(c, f2, 13, 330, 10, "mono { x -> 12; }"); if (f3) text(c, f3, 24, 250, 170, "OpenType Rag &8 QS"); CGFontRelease(f1); CGFontRelease(f2); CGFontRelease(f3);
   FILE *f = fopen(path, "wb"); fprintf(f, "P6 480 320 255\n"); for (int y = 319; y >= 0; y--) for (int x = 0; x < 480; x++) { uint32_t v = at(c, x, y); fputc(v >> 16, f); fputc(v >> 8, f); fputc(v, f); } fclose(f); CGGradientRelease(g); CGColorSpaceRelease(s); CGContextRelease(c);
 }
+// The profiles of spaces with a name, as other programs and files need them.
+static double part(const UInt8 *p, const char *tag, int place) { for (UInt32 i = 0, n = CFSwapInt32BigToHost(*(UInt32 *)(p + 128)); i < n; i++) { const UInt8 *t = p + 132 + i * 12; if (!memcmp(t, tag, 4)) return (SInt32)CFSwapInt32BigToHost(*(UInt32 *)(p + CFSwapInt32BigToHost(*(UInt32 *)(t + 4)) + 8 + place * 4)) / 65536.; } return -1; }
+static void profiles(const char *folder) {
+  const CFStringRef names[] = {kCGColorSpaceSRGB, kCGColorSpaceDisplayP3, kCGColorSpaceAdobeRGB1998, kCGColorSpaceLinearSRGB, kCGColorSpaceITUR_709, kCGColorSpaceGenericGrayGamma2_2};
+  for (int i = 0; i < 6; i++) {
+    CGColorSpaceRef s = CGColorSpaceCreateWithName(names[i]); CFDataRef d = CGColorSpaceCopyICCData(s); CHECK(d && CFDataGetLength(d) > 200); if (!d) continue;
+    const UInt8 *p = CFDataGetBytePtr(d); CHECK(CFSwapInt32BigToHost(*(UInt32 *)p) == (UInt32)CFDataGetLength(d) && !memcmp(p + 36, "acsp", 4)); CGColorSpaceRef again = CGColorSpaceCreateWithICCData(d); CHECK(again && CGColorSpaceGetModel(again) == CGColorSpaceGetModel(s));
+    // Red, green and blue give the white of the profile together.
+    if (i < 5) for (int k = 0; k < 3; k++) CHECK(fabs(part(p, "rXYZ", k) + part(p, "gXYZ", k) + part(p, "bXYZ", k) - part(p, "wtpt", k)) < .0005);
+    if (!i) CHECK(fabs(part(p, "rXYZ", 0) - .4361) < .0005 && fabs(part(p, "gXYZ", 1) - .7169) < .0005 && fabs(part(p, "bXYZ", 2) - .7142) < .0005);
+    if (folder) { char f[512]; snprintf(f, sizeof f, "%s/profile%d.icc", folder, i); FILE *o = fopen(f, "w"); if (o) { fwrite(p, 1, (size_t)CFDataGetLength(d), o); fclose(o); } }
+    CFRelease(d); CGColorSpaceRelease(s); CGColorSpaceRelease(again);
+  }
+  CGColorSpaceRef device = CGColorSpaceCreateDeviceRGB(); CHECK(!CGColorSpaceCopyICCData(device)); CGColorSpaceRelease(device);
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
-    geometry(); paths(); CGContextRef c = bitmap(60, 60); CHECK(CFGetTypeID(c) == CGContextGetTypeID() && CGContextGetTypeID() != CGPathGetTypeID()); shapes(c); clips(c); blending(c); colors(c); images(c); fonts(c); CHECK(CGContextGetCTM(c).a == 1); CGContextRelease(c); if (argc > 1) picture(argv[1]);
+    geometry(); paths(); CGContextRef c = bitmap(60, 60); CHECK(CFGetTypeID(c) == CGContextGetTypeID() && CGContextGetTypeID() != CGPathGetTypeID()); shapes(c); clips(c); blending(c); colors(c); images(c); fonts(c); profiles(getenv("MXE_PROFILES")); CHECK(CGContextGetCTM(c).a == 1); CGContextRelease(c); if (argc > 1) picture(argv[1]);
   }
   printf("graphics: %d checks, %d failures\n", checks, failures); return failures != 0;
 }

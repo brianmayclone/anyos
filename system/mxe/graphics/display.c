@@ -63,3 +63,9 @@ enum { NO_ARGUMENT = 1001 };
 CGError CGBeginDisplayConfiguration(void **c) { static int one; if (!c) return NO_ARGUMENT; *c = &one; return 0; }
 CGError CGConfigureDisplayWithDisplayMode(void *c, CGDirectDisplayID d, CGDisplayModeRef m, CFDictionaryRef o) { return c ? CGDisplaySetDisplayMode(d, m, o) : NO_ARGUMENT; }
 CGError CGCompleteDisplayConfiguration(void *c, uint32_t how) { return c ? 0 : NO_ARGUMENT; }
+uint32_t CGDisplayUsesForceToGray(void) { return 0; }
+// What only the system's own programs should use, but browsers do: letters are always smooth, windows stay as they are.
+uint32_t CGFontRenderingGetFontSmoothingDisabled(void) { return 0; }
+CGError CGSSetWindowAlpha(int connection, int window, float alpha) { return 1000; } CGError CGSSetWindowWarp(int connection, int window, int w, int h, const void *mesh) { return 1000; }
+CGError CGSSetWindowCaptureExcludeShape(int connection, int window, CFTypeRef region) { return 1000; } CFTypeRef CGRegionCreateWithRect(CGRect r) { return CFDataCreate(NULL, (const UInt8 *)&r, sizeof r); }
+const CFStringRef kCGDisplayStreamColorSpace = CFSTR("kCGDisplayStreamColorSpace"), kCGDisplayStreamDestinationRect = CFSTR("kCGDisplayStreamDestinationRect"), kCGDisplayStreamPreserveAspectRatio = CFSTR("kCGDisplayStreamPreserveAspectRatio");
