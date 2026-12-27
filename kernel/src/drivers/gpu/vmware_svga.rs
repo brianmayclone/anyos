@@ -231,7 +231,7 @@ pub struct VmwareSvgaGpu {
     dma_staging_gmr: Option<u32>,
 }
 
-// ── IRQ handler (free function for register_irq_chain) ────────────
+// ── IRQ handler (free function for register_irq) ──────────────────
 
 /// VMware SVGA IRQ handler. Reads and acknowledges the IRQSTATUS port,
 /// accumulates pending flags, and wakes any thread waiting on a fence.
@@ -1347,8 +1347,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         }
         SVGA_IRQ_PENDING.store(0, Ordering::Relaxed);
 
-        // Register IRQ handler (use chain since SVGA may share IRQ with other devices)
-        crate::arch::x86::irq::register_irq_chain(irq, svga_irq_handler);
+        crate::arch::x86::irq::register_irq(irq, svga_irq_handler);
         if crate::arch::x86::apic::is_initialized() {
             crate::arch::x86::ioapic::unmask_irq(irq);
         } else {

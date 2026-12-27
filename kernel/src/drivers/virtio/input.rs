@@ -570,10 +570,10 @@ fn input_irq_handler(_irq: u8) {
         if isr_status & 1 == 0 {
             continue;
         }
-        if let Some(mut guard) = BUSES[i].try_lock() {
-            if let Some(bus) = guard.as_mut() {
-                bus.poll_events();
-            }
+        // Holders of this lock have interrupts off and are quick. Going on
+        // without it could leave a key in the queue until the next one.
+        if let Some(bus) = BUSES[i].lock().as_mut() {
+            bus.poll_events();
         }
     }
 }
@@ -895,7 +895,8 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
     // 10. DRIVER_OK.
     bus.vdev.set_driver_ok();
 
-    // 11. Install the bus.
+    // 11. Install the bus. New queues do not interrupt.
+    bus.eventq.enable_interrupts();
     {
         let mut guard = BUSES[slot].lock();
         *guard = Some(bus);
@@ -910,6 +911,10 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
         crate::arch::x86::ioapic::unmask_irq(irq);
     } else {
         crate::arch::x86::pic::unmask(irq);
+    }
+    // Whatever came before that did not interrupt.
+    if let Some(bus) = BUSES[slot].lock().as_mut() {
+        bus.poll_events();
     }
 
     // 13. Return a thin Driver shell so the PCI bus reports a registered

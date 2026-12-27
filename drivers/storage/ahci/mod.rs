@@ -1987,9 +1987,8 @@ pub fn init_and_register(pci: &PciDevice) {
                     "  AHCI: MSI vector {} registered (dedicated interrupt)",
                     vec
                 );
-            } else if irq > 0 && irq < 32 {
+            } else if irq > 0 && irq < 32 && crate::arch::x86::irq::register_irq(irq, ahci_irq_handler) {
                 // Fallback: legacy IRQ via IOAPIC
-                crate::arch::x86::irq::register_irq_chain(irq, ahci_irq_handler);
                 if crate::arch::x86::apic::is_initialized() {
                     crate::arch::x86::ioapic::unmask_irq(irq);
                 } else {

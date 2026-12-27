@@ -116,6 +116,21 @@ pub trait Driver: Send {
     fn ioctl(&mut self, cmd: u32, arg: u32) -> Result<u32, DriverError>;
 }
 
+/// A device that the kernel serves by itself. It has to appear all the same:
+/// one without a driver would get a second one from the system update.
+#[cfg(target_arch = "x86_64")]
+pub(crate) struct Served(pub &'static str, pub DriverType);
+
+#[cfg(target_arch = "x86_64")]
+impl Driver for Served {
+    fn name(&self) -> &str { self.0 }
+    fn driver_type(&self) -> DriverType { self.1 }
+    fn init(&mut self) -> Result<(), DriverError> { Ok(()) }
+    fn read(&self, _: usize, _: &mut [u8]) -> Result<usize, DriverError> { Err(DriverError::NotSupported) }
+    fn write(&self, _: usize, _: &[u8]) -> Result<usize, DriverError> { Err(DriverError::NotSupported) }
+    fn ioctl(&mut self, _: u32, _: u32) -> Result<u32, DriverError> { Err(DriverError::NotSupported) }
+}
+
 // ──────────────────────────────────────────────
 // HAL Device Registry
 // ──────────────────────────────────────────────

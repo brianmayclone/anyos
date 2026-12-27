@@ -1,122 +1,68 @@
 /// Dynamic IRQ handler registration.
 /// Uses AtomicPtr for lock-free access from interrupt context.
-/// Supports shared IRQs: up to 2 handlers per IRQ line (primary + chained).
+/// Several PCI devices can share a line. All handlers of a line are called,
+/// and each asks its own device whether it has something to do.
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 /// IRQ handler function type. Takes the IRQ number as parameter.
 pub type IrqHandler = fn(irq: u8);
 
 const MAX_IRQS: usize = 32;
+/// Old chipsets put every PCI device on two or three lines. The handlers of a
+/// line fill one cache line.
+const SHARED: usize = 8;
 
-/// Primary handler per IRQ line. Null means no handler registered.
+/// Handlers per IRQ line. Null means a free place.
 /// IRQ 0-15: legacy PIC / I/O APIC (INT 32-47)
 /// IRQ 16+:  LAPIC vectors (INT 48+): 16=LAPIC timer, etc.
-static IRQ_HANDLERS: [AtomicPtr<()>; MAX_IRQS] = {
-    const NULL: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
-    [NULL; MAX_IRQS]
-};
+#[repr(align(64))]
+struct Line([AtomicPtr<()>; SHARED]);
+static LINES: [Line; MAX_IRQS] =
+    [const { Line([const { AtomicPtr::new(core::ptr::null_mut()) }; SHARED]) }; MAX_IRQS];
 
-/// Secondary (chained) handler per IRQ line, for shared PCI interrupts.
-static IRQ_CHAIN: [AtomicPtr<()>; MAX_IRQS] = {
-    const NULL: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
-    [NULL; MAX_IRQS]
-};
-
-/// Register an IRQ handler. If the primary slot is empty, claims it; otherwise
-/// falls through to the chained slot. This auto-chaining lets multiple PCI
-/// devices share the same legacy IRQ line without silently overwriting each
-/// other's handlers (which would deliver interrupts only to the last
-/// registrant). Returns true if a slot was claimed, false if both slots were
-/// already in use.
+/// Add a handler to a line. Those of other devices stay. Returns false if the
+/// line has no free place.
 pub fn register_irq(irq: u8, handler: IrqHandler) -> bool {
-    if (irq as usize) >= MAX_IRQS {
-        return false;
+    let Some(line) = LINES.get(irq as usize) else { return false };
+    let added = line.0.iter().any(|place| {
+        place
+            .compare_exchange(core::ptr::null_mut(), handler as *mut (), Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    });
+    if !added {
+        crate::serial_println!("[irq] WARNING: IRQ {} has {} handlers, no room for more", irq, SHARED);
     }
-    let primary = &IRQ_HANDLERS[irq as usize];
-    if primary
-        .compare_exchange(
-            core::ptr::null_mut(),
-            handler as *mut (),
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        )
-        .is_ok()
-    {
-        return true;
-    }
-    let chain = &IRQ_CHAIN[irq as usize];
-    if chain
-        .compare_exchange(
-            core::ptr::null_mut(),
-            handler as *mut (),
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        )
-        .is_ok()
-    {
-        return true;
-    }
-    crate::serial_println!(
-        "[irq] WARNING: IRQ {} already has primary + chained handlers; cannot register more",
-        irq
-    );
-    false
+    added
 }
 
-/// Register a chained IRQ handler for shared IRQ lines.
-/// Both the primary and chained handlers are called on each interrupt.
-pub fn register_irq_chain(irq: u8, handler: IrqHandler) {
-    if (irq as usize) < MAX_IRQS {
-        IRQ_CHAIN[irq as usize].store(handler as *mut (), Ordering::SeqCst);
-    }
-}
-
-/// Unregister an IRQ handler.
+/// Release every handler of a line.
 pub fn unregister_irq(irq: u8) {
-    if (irq as usize) < MAX_IRQS {
-        IRQ_HANDLERS[irq as usize].store(core::ptr::null_mut(), Ordering::SeqCst);
+    for place in LINES.get(irq as usize).iter().flat_map(|line| &line.0) {
+        place.store(core::ptr::null_mut(), Ordering::SeqCst);
     }
 }
 
 /// Release only the specified handler, preserving any other shared user.
 pub fn unregister_handler(irq: u8, handler: IrqHandler) {
-    let index = irq as usize;
-    if index >= MAX_IRQS {
-        return;
-    }
-    let handler = handler as *mut ();
-    for slot in [&IRQ_HANDLERS[index], &IRQ_CHAIN[index]] {
-        if slot
-            .compare_exchange(handler, core::ptr::null_mut(), Ordering::SeqCst, Ordering::SeqCst)
+    let Some(line) = LINES.get(irq as usize) else { return };
+    line.0.iter().any(|place| {
+        place
+            .compare_exchange(handler as *mut (), core::ptr::null_mut(), Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
-        {
-            return;
-        }
-    }
+    });
 }
 
 /// Dispatch an IRQ to its registered handler(s).
 /// Returns true if at least one handler was found and called.
 pub fn dispatch_irq(irq: u8) -> bool {
-    if (irq as usize) >= MAX_IRQS {
-        return false;
-    }
-
     let mut handled = false;
-
-    let primary = IRQ_HANDLERS[irq as usize].load(Ordering::SeqCst);
-    if !primary.is_null() {
-        let func: IrqHandler = unsafe { core::mem::transmute(primary) };
-        func(irq);
-        handled = true;
+    for place in LINES.get(irq as usize).iter().flat_map(|line| &line.0) {
+        let handler = place.load(Ordering::Acquire);
+        if !handler.is_null() {
+            let handler: IrqHandler = unsafe { core::mem::transmute(handler) };
+            handler(irq);
+            handled = true;
+        }
     }
-
-    let chained = IRQ_CHAIN[irq as usize].load(Ordering::SeqCst);
-    if !chained.is_null() {
-        let func: IrqHandler = unsafe { core::mem::transmute(chained) };
-        func(irq);
-        handled = true;
-    }
-
     handled
 }

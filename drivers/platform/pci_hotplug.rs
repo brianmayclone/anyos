@@ -57,7 +57,10 @@ impl Slot {
             let new = if on { old | 0x0100 } else { old | 0x0700 };
             self.access(self.capability + 0x18, 2, Some(new));
         }
-        // Events are read by polling. Clear the recorded ones.
+        self.forget_events();
+    }
+    /// Events are read by polling. Clear the recorded ones.
+    fn forget_events(&self) {
         let events = self.read(0x1a, 2) & 0x011f;
         self.access(self.capability + 0x1a, 2, Some(events));
     }
@@ -230,11 +233,19 @@ fn pause(ms: u32) {
 static SLOTS: Spinlock<Vec<Slot>> = Spinlock::new(Vec::new());
 /// Called once after the devices of the start have their drivers.
 pub(crate) fn start() {
-    let found = slots();
+    let mut found = slots();
+    // Some slots do not tell that they hold a device. It works, so leave it
+    // alone instead of taking it for removed.
+    found.retain(|slot| slot.occupied() || !slot.present);
     if found.is_empty() {
         return;
     }
     crate::serial_println!("PCI: {} slot(s) with hot-plug support", found.len());
+    // The firmware leaves what happened before the start, often a press of the
+    // button. Taken for a new one, it would switch the device off.
+    for slot in &found {
+        slot.forget_events();
+    }
     *SLOTS.lock() = found;
     scheduler::spawn_worker(watch, 40, "pci_hotplug");
 }

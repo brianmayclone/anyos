@@ -6,6 +6,7 @@
 //! VirtIO device IDs:
 //! - 0x1002 (transitional) / 0x1045 (modern) — virtio-balloon
 
+use crate::drivers::hal::{DriverType, Served};
 use crate::drivers::pci::PciDevice;
 use crate::drivers::virtio::virtqueue::VirtQueue;
 use crate::drivers::virtio::{self, VirtioDevice, VIRTIO_F_VERSION_1};
@@ -142,6 +143,5 @@ pub fn probe(pci: &PciDevice) -> Option<alloc::boxed::Box<dyn crate::drivers::ha
 
     crate::serial_verbose_println!("VirtIO Balloon: initialized, memory ballooning available");
 
-    // Return None — stored globally.
-    None
+    Some(alloc::boxed::Box::new(Served("VirtIO Balloon", DriverType::Unknown)))
 }

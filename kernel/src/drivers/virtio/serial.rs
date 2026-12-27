@@ -21,7 +21,7 @@ use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use core::fmt::Write as _;
 
-use crate::drivers::hal::{self, Driver, DriverError, DriverType};
+use crate::drivers::hal::{self, Driver, DriverError, DriverType, Served};
 use crate::drivers::pci::PciDevice;
 use crate::drivers::virtio::virtqueue::VirtQueue;
 use crate::drivers::virtio::{self, VirtioDevice, VIRTIO_F_VERSION_1};
@@ -669,7 +669,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
             (Some(crx), Some(ctx), Some(txp)) => {
                 let tx_p = txp.as_u64();
                 unsafe {
-                    core::ptr::write_bytes(tx_p as *mut u8, 0, BUF_SIZE);
+                    core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(tx_p), 0, BUF_SIZE);
                 }
                 // Allocate CTRL_RX_SLOTS separate RX buffers so back-to-back
                 // PORT_NAME / PORT_OPEN events from QEMU never get dropped.
@@ -749,7 +749,16 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
         SERIAL_ISR_ADDR.store(isr_addr, core::sync::atomic::Ordering::Relaxed);
         let irq = pci.interrupt_line;
         crate::serial_println!("[virtio-serial] registering IRQ handler on line {}", irq);
-        crate::arch::x86::irq::register_irq(irq, serial_irq_handler);
+        if crate::arch::x86::irq::register_irq(irq, serial_irq_handler) {
+            if let Some(queue) = BUS.lock().as_mut().and_then(|bus| bus.control_rx.as_mut()) {
+                queue.enable_interrupts();
+            }
+            if crate::arch::x86::apic::is_initialized() {
+                crate::arch::x86::ioapic::unmask_irq(irq);
+            } else {
+                crate::arch::x86::pic::unmask(irq);
+            }
+        }
     }
 
     // 9. Register /dev/vportN per-port up-front so userspace can open them
@@ -802,8 +811,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
         register_named_aliases(port_id, &name);
     }
 
-    // We've already registered devices via HAL with custom paths — return None
-    // so the caller doesn't double-register us under /dev/charN.
+    // The ports have their own paths. This stands for the PCI device.
     let _ = VIRTIO_CONSOLE_F_SIZE;
-    None
+    Some(Box::new(Served("VirtIO Serial", DriverType::Bus)))
 }

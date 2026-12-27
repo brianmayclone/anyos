@@ -229,20 +229,27 @@ fn test_irq_chain(ctx: &mut TestContext) {
         fn secondary(_irq: u8) {
             COUNT.fetch_add(10, core::sync::atomic::Ordering::Relaxed);
         }
+        fn third(_irq: u8) {
+            COUNT.fetch_add(100, core::sync::atomic::Ordering::Relaxed);
+        }
 
         COUNT.store(0, core::sync::atomic::Ordering::Relaxed);
         irq::register_irq(29, primary);
-        irq::register_irq_chain(29, secondary);
+        irq::register_irq(29, secondary);
+        irq::register_irq(29, third);
         irq::dispatch_irq(29);
-        irq::unregister_irq(29);
+        ctx.expect_eq(COUNT.swap(0, core::sync::atomic::Ordering::Relaxed), 111, "three devices share a line");
 
-        let val = COUNT.load(core::sync::atomic::Ordering::Relaxed);
-        // Both primary (1) and chain (10) must have fired.
-        ctx.expect_eq(
-            val,
-            11u32,
-            "primary + chain handler both called (sum == 11)",
-        );
+        // One leaves, the others keep their interrupts.
+        irq::unregister_handler(29, secondary);
+        irq::dispatch_irq(29);
+        ctx.expect_eq(COUNT.swap(0, core::sync::atomic::Ordering::Relaxed), 101, "the others stay");
+
+        irq::unregister_irq(29);
+        ctx.expect_false(irq::dispatch_irq(29), "the line is empty again");
+        let places = (0..64).take_while(|_| irq::register_irq(29, primary)).count();
+        irq::unregister_irq(29);
+        ctx.expect_true((4..64).contains(&places), "a full line refuses another handler");
     }
     #[cfg(not(target_arch = "x86_64"))]
     ctx.expect_true(true, "skipped (non-x86)");
