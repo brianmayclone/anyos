@@ -14,6 +14,7 @@ API int GetWindowRect(H, int *);
 API int GetClientRect(H, int *);
 API int DestroyWindow(H);
 API int GetSystemMetrics(int);
+API int AdjustWindowRectEx(int *, U, int, U);
 API __declspec(noreturn) void ExitProcess(U);
 void mainCRTStartup(void) {
     static const Class class = {.proc = DefWindowProcW, .name = L"SizeProbe"};
@@ -24,6 +25,10 @@ void mainCRTStartup(void) {
         H h = CreateWindowExW(0, L"SizeProbe", L"Size", styles[i], 40, 40, 200, 100, 0, 0, 0, 0);
         if (!h) ExitProcess(10 * i + 2);
         if (!SetWindowPos(h, 0, 0, 0, 500, 450, 0x16) || !GetWindowRect(h, r) || r[2] - r[0] != 500 || r[3] - r[1] != 450) ExitProcess(10 * i + 3);
+        // The client area and the frame together are the whole window, also for a popup.
+        int whole[4];
+        if (!GetClientRect(h, whole) || whole[2] >= 500 || whole[3] >= 450) ExitProcess(10 * i + 7);
+        if (!AdjustWindowRectEx(whole, styles[i], 0, 0) || whole[2] - whole[0] != 500 || whole[3] - whole[1] != 450) ExitProcess(10 * i + 8);
         if (i) { DestroyWindow(h); continue; }
         if (!SetWindowPos(h, 0, 0, 0, 6000, 6000, 0x16) || !GetClientRect(h, r)) ExitProcess(4);
         if (r[2] < sw / 2 || r[2] > sw || r[3] < sh / 2 || r[3] > sh) ExitProcess(5);

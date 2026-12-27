@@ -1319,7 +1319,8 @@ struct Frame {
 impl Frame {
     fn overlapped(metrics: DisplayMetrics, style: u32, ex: u32, menu: bool) -> Self {
         const CAPTION: u32 = 0x00c0_0000;
-        if style & (0xc000_0000 | CAPTION) != CAPTION {
+        // A popup with a caption has the same frame as a normal window.
+        if style & (0x4000_0000 | CAPTION) != CAPTION {
             return Self::default();
         }
         // Match AdjustWindowRectEx at the caller's DPI, including the

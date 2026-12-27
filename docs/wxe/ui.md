@@ -694,6 +694,15 @@ Windows does, unless the window is a popup or child without such a frame.
 WXE does not send `WM_GETMINMAXINFO` for this. `windows_window_size.c`
 checks it.
 
+## Popups with a title bar
+
+A window with `WS_POPUP` and the whole `WS_CAPTION` has the same frame as a
+normal window: the client area is smaller than the window by what
+`AdjustWindowRectEx` adds. Qt creates its windows like this. A 64-bit program
+can take the frame away in `WM_NCCALCSIZE`. Popups without a title bar, such as
+menus and tooltips, have no frame. `windows_window_size.c` and
+`windows_caption.c` check it.
+
 ## Group boxes and labels on the program's background
 
 Labels and group boxes lie on what the program painted. If the text color of

@@ -130,9 +130,9 @@ static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
         free(t);
         return fail(87);
     }
-    // The template describes the client area. Overlapped windows with a
-    // caption are created by their outer size, popups by the client size.
-    if ((f->style & 0xc0c00000u) == 0x00c00000u) {
+    // The template describes the client area. Windows with a caption are
+    // created by their outer size.
+    if ((f->style & 0x40c00000u) == 0x00c00000u) {
         int r[4] = {0, 0, width, height};
         if (AdjustWindowRectEx(r, f->style, 0, f->extended)) {
             width = r[2] - r[0];
