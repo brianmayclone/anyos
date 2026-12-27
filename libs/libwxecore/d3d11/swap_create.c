@@ -84,9 +84,10 @@ Hr factory_swapchain(Object *f, void *raw, void *desc, void **out) {
         return swap_create1(f,device,d->window,&one,&full,NULL,out);
     }
     // The single buffer is preserved across Present. This also supplies
-    // the sequential model's content guarantee without a buffer rotation.
-    if (!d->windowed || !dx_color_format(d->format) || d->effect > 1 || d->flags || d->samples != 1 ||
-        d->quality || d->buffers != 1 || (d->usage & ~0x10u) != 0x20) {
+    // the sequential model's content guarantee without a buffer rotation. More
+    // buffers only make a queue for the screen, which is not needed here.
+    if (!d->windowed || !dx_color_format(d->format) || d->effect > 1 || (d->flags & ~2u) || d->samples != 1 ||
+        d->quality || !d->buffers || d->buffers > SWAP_BUFFERS || (d->usage & ~0x10u) != 0x20) {
         real_release(real);
         return UNSUPPORTED;
     }
@@ -114,7 +115,7 @@ static Hr swap_create1(Object *f, void *raw, uintptr_t window, const SwapDesc1 *
                : !flips || d->scaling || d->alpha == ALPHA_STRAIGHT) return INVALID_CALL;
     if (d->stereo || d->quality || d->samples != 1 || output || (full && !full->windowed) ||
         !dx_color_format(d->format) || d->format != dx_linear_format(d->format) ||
-        (d->flags & ~(flips ? 2u | SWAP_WAITABLE : 2u)) || (d->usage & ~0x30u) || (!flips && d->buffers != 1)) return UNSUPPORTED;
+        (d->flags & ~(flips ? 2u | SWAP_WAITABLE : 2u)) || (d->usage & ~0x30u) || (!flips && (!d->buffers || d->buffers > SWAP_BUFFERS))) return UNSUPPORTED;
     SwapDesc old = {d->width,d->height,0,0,d->format,0,0,1,0,d->usage,d->buffers,window,1,d->effect,d->flags};
     if (full) {
         old.numerator = full->numerator;

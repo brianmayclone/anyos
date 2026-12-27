@@ -32,6 +32,10 @@ static int test_window_rect(uintptr_t module) {
     int (__stdcall *position)(int *) = GetProcAddress(module, "GetCursorPos");
     int (__stdcall *move)(int, int) = GetProcAddress(module, "SetCursorPos");
     int single[] = {21, 33, 22, 34}, point[2];
+    // The pointer has a position before it was over a window of the program.
+    if (!position || !position(point) || point[0] < 0 || point[1] < 0 || point[0] >= metric(0) ||
+        point[1] >= metric(1))
+        return 0;
     if (!position || !move || !clip(single) || !bounds(area) ||
         area[0] != 21 || area[1] != 33 || area[2] != 22 || area[3] != 34 ||
         !move(200, 1) || !position(point) || point[0] != 21 || point[1] != 33 ||

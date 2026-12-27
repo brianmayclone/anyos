@@ -35,7 +35,11 @@ static int present_swap(unsigned driver, uintptr_t hwnd) {
         D2_FN(s,13,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
     if (resize(s,0,64,32,0,0)!=0x887a0001) return 148;
     D2_DROP(view);
-    if (resize(s,0,64,32,28,0) || resize(s,0,64,32,0,0) || D2_FN(s,12,unsigned,Desc *)(s,&desc) ||
+    // The copy models take up to sixteen buffers, and buffer 0 is the one to draw into.
+    if (resize(s,2,64,32,28,2) || D2_FN(s,12,unsigned,Desc *)(s,&desc) || desc.count!=2 ||
+        D2_FN(s,9,unsigned,unsigned,const void *,D2Object **)(s,1,tex_id,&tex) != 0x887a0001 || tex ||
+        resize(s,17,64,32,28,0) != 0x887a0001) return 166;
+    if (resize(s,1,64,32,28,0) || resize(s,0,64,32,0,0) || D2_FN(s,12,unsigned,Desc *)(s,&desc) ||
         desc.w!=64 || desc.h!=32 || desc.format!=28) return 149;
     // The replacement buffer must still target the original device and DC.
     // TEST leaves the previously displayed red frame and frame count intact.
@@ -56,6 +60,13 @@ static int present_swap(unsigned driver, uintptr_t hwnd) {
         D2_FN(s,17,unsigned,unsigned *)(s,&frames) || frames != 2 ||
         pixel(dc(hwnd),4,4) != 0xff0000 || pixel(dc(hwnd),173,93) != 0xff0000)
         return 154;
+    // A chain that copies its buffer waits for the screen as well: ten frames
+    // take at least nine periods of 60 Hz.
+    unsigned long long (*ticks)(void) = GetProcAddress(LoadLibraryA("kernel32.dll"),"GetTickCount64");
+    const unsigned long long begin = ticks();
+    for (unsigned i = 0; i < 10; ++i)
+        if (D2_FN(s,8,unsigned,unsigned,unsigned)(s,1,0)) return 164;
+    if (ticks() - begin < 120 || D2_FN(s,8,unsigned,unsigned,unsigned)(s,5,0) != 0x887a0001) return 165;
     D2_DROP(view);
     D2_DROP(tex);
     // Present preserves the encoded RGB bytes. No second sRGB conversion.

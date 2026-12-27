@@ -232,8 +232,8 @@ before the fill. Alpha remains linear and BGRX clears set X to 255.
 Map, UpdateSubresource and copies preserve the raw bytes, including copies
 between UNORM and sRGB within one channel family. Copies across distinct
 families are rejected. Present converts RGBA to opaque
-BGRA in the window DC and scales on the CPU. Sync intervals above zero
-are unsupported. The device profile is incomplete even at 9_1.
+BGRA in the window DC and scales on the CPU. Sync intervals up to 4 space
+the frames by the time of a 60 Hz screen. The device profile is incomplete even at 9_1.
 
 ## Regression checks
 

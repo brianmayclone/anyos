@@ -59,6 +59,12 @@ static Hr swap_desc(Swap *s, SwapDesc *out) {
     __atomic_clear(&s->busy,__ATOMIC_RELEASE);
     return 0;
 }
+// A window that covers the screen takes the place of the exclusive mode.
+static Hr swap_set_fullscreen(Swap *s, int on, void *output) {
+    (void)s;
+    if (!on) return output ? INVALID_CALL : 0;
+    return (Hr)0x887a0022; // DXGI_ERROR_NOT_CURRENTLY_AVAILABLE
+}
 static Hr swap_fullscreen(Swap *s, int *out, void **monitor) {
     (void)s;
     if (!out) return INVALID_CALL;
@@ -177,7 +183,7 @@ static Hr swap_color_support(Swap *s, unsigned space, unsigned *out) {
 static Hr swap_set_color(Swap *s, unsigned space) { (void)s; return space ? INVALID_CALL : 0; }
 const void *const swap_methods[] = {
     swap_query,com_retain,swap_release,com_set_data,com_set_interface,com_get_data,swap_factory,
-    swap_device,swap_present,swap_buffer,com_unsupported,swap_fullscreen,swap_desc,swap_resize,
+    swap_device,swap_present,swap_buffer,swap_set_fullscreen,swap_fullscreen,swap_desc,swap_resize,
     com_unsupported,com_unsupported,com_unsupported,swap_count,
     swap_desc1,swap_fullscreen_desc,swap_window,swap_core_window,swap_present1,swap_mono,
     swap_output,swap_set_background,swap_background,swap_set_rotation,swap_rotation,
