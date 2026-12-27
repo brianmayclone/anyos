@@ -2374,6 +2374,7 @@ fn gpu_fill(regs: &SyscallRegs) -> Option<bool> {
     ))
 }
 
+#[cfg(target_arch = "x86_64")]
 pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;

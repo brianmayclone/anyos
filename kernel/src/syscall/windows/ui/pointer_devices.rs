@@ -25,6 +25,10 @@ pub(super) fn enumerate(count: u64, out: u64) -> Result<u64, u32> {
     Ok(1)
 }
 
+#[cfg(target_arch = "aarch64")]
+use super::super::arm64::devices;
+
+#[cfg(target_arch = "x86_64")]
 fn devices() -> u64 {
     let usb = crate::drivers::usb::hid::touchpad_mask();
     let i2c = crate::drivers::input::i2c_hid::is_available();

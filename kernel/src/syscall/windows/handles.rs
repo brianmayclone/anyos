@@ -803,7 +803,6 @@ fn count_handles(status: Option<&Arc<Life>>) -> Result<u32, u32> {
 }
 
 /// The process behind a handle that may duplicate handles, by its own state.
-#[cfg(target_arch = "x86_64")]
 fn duplicating(handle: u64) -> Result<(u32, Arc<Life>), u32> {
     if handle == NT_CURRENT_PROCESS {
         return current_identity().ok_or(6);
@@ -1410,6 +1409,7 @@ pub(super) fn named_object(
     let (uid, gid, limits) = crate::task::scheduler::current_thread_credentials();
     let logged_in = security::authenticated(uid);
     let space = security::Names::current();
+    #[cfg(target_arch = "x86_64")]
     if super::job_names::taken(space, &name) {
         return Err(6);
     }
@@ -1450,6 +1450,9 @@ pub(super) fn named_object(
     }
     // Memory only if its creator chose who may use it, and never a file: the
     // other side may not be allowed to open that one. No view can run code.
+    #[cfg(not(target_arch = "x86_64"))]
+    let memory = false;
+    #[cfg(target_arch = "x86_64")]
     let memory = matches!(&object, Object::Section(section, _) if section.page_backed());
     let shared = space.shares(&name) && (kind != Kind::Section || memory && policy.chosen());
     names.push(NamedObject { uid, shared, name, state, policy });
