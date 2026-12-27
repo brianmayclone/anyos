@@ -119,6 +119,12 @@ pub unsafe extern "C" fn sandbox_init_with_parameters(rules_text: *const c_char,
     if let Some(name) = parameters.get("CRASH_PORT").and_then(|n| CString::new(n).ok()) {
         super::port::bootstrap::keep(&name);
     }
+    // The rules of Chromium leave the way to the service of its browser open.
+    if let (Some(bundle), Some(browser)) = (parameters.get("BUNDLE_ID"), parameters.get("BROWSER_PID")) {
+        if let Ok(name) = CString::new(format!("{bundle}.MachPortRendezvousServer.{browser}")) {
+            super::port::bootstrap::keep(&name);
+        }
+    }
     crate::debug!("sandbox: this process gives up its rights");
     crate::arm64::leave_cache();
     if libc::syscall(CONFINE, rules.as_ptr(), rules.len()) == 0 {
