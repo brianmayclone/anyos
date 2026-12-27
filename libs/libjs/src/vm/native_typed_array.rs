@@ -228,7 +228,9 @@ fn store_element(vm: &mut Vm, buf: &RefCell<Vec<u8>>, offset: usize, kind: Typed
         JsValue::Number(number) if !kind.is_bigint() => *number,
         _ if kind.is_bigint() => {
             let Some(value) = super::native_bigint::to_bigint(vm, value) else { return false };
-            buf.borrow_mut()[offset..offset + 8].copy_from_slice(&low_word(&value).to_le_bytes());
+            if let Some(place) = buf.borrow_mut().get_mut(offset..offset + 8) {
+                place.copy_from_slice(&low_word(&value).to_le_bytes());
+            }
             return true;
         }
         _ => super::native_array::to_number_vm(vm, value),
@@ -236,7 +238,11 @@ fn store_element(vm: &mut Vm, buf: &RefCell<Vec<u8>>, offset: usize, kind: Typed
     if vm.pending_exception.is_some() {
         return false;
     }
-    write_element(&mut buf.borrow_mut(), offset, kind, number);
+    let mut bytes = buf.borrow_mut();
+    // The conversion may have taken the bytes away.
+    if offset + kind.bytes_per_element() <= bytes.len() {
+        write_element(&mut bytes, offset, kind, number);
+    }
     true
 }
 
@@ -457,13 +463,15 @@ pub fn create_typed_array(vm: &mut Vm, kind: TypedArrayKind, args: &[JsValue]) -
     obj.set_hidden(String::from("byteOffset"),
         JsValue::Number(byte_offset as f64),
     );
-    obj.set_hidden(String::from("buffer"), buf_val);
+    obj.set_hidden(String::from("buffer"), buf_val.clone());
     obj.set_hidden(
         String::from("BYTES_PER_ELEMENT"),
         JsValue::Number(elem_size as f64),
     );
 
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    let view = JsValue::Object(Rc::new(RefCell::new(obj)));
+    super::linear_memory::note(vm, &buf_val, &view);
+    view
 }
 
 // ── Constructors ──
@@ -565,9 +573,11 @@ pub fn ctor_dataview(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     obj.set_hidden(String::from("byteLength"),
         JsValue::Number(byte_length as f64),
     );
-    obj.set_hidden(String::from("buffer"), buf_val);
+    obj.set_hidden(String::from("buffer"), buf_val.clone());
 
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    let view = JsValue::Object(Rc::new(RefCell::new(obj)));
+    super::linear_memory::note(vm, &buf_val, &view);
+    view
 }
 
 // ── TypedArray.prototype methods ──
@@ -799,7 +809,9 @@ pub fn typed_array_subarray(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         JsValue::Number(new_offset as f64),
     );
 
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    let view = JsValue::Object(Rc::new(RefCell::new(obj)));
+    super::linear_memory::note(vm, &this.get_property("buffer"), &view);
+    view
 }
 
 /// `TypedArray.prototype.slice(begin, end?)`
@@ -1273,7 +1285,7 @@ pub fn install_arraybuffer(vm: &mut Vm) {
 // ── ArrayBuffer.prototype.transfer ──
 
 /// Marks buffers whose bytes moved on.
-const DETACHED: &str = "\0detached";
+pub(super) const DETACHED: &str = "\0detached";
 
 fn detached(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     JsValue::Bool(vm.current_this.get_property(DETACHED).to_boolean())
@@ -1284,7 +1296,9 @@ fn detached(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 fn arraybuffer_transfer(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(args) = &super::native_string::numbers(vm, args, &[0]) else { return JsValue::Undefined };
     let this = vm.current_this.clone();
-    let Some(source) = get_buffer(&this).filter(|_| !this.get_property(DETACHED).to_boolean()) else {
+    let Some(source) = get_buffer(&this).filter(|_| {
+        !this.get_property(DETACHED).to_boolean() && !super::linear_memory::is_memory(&this)
+    }) else {
         vm.throw_native(vm.make_type_error("ArrayBuffer.prototype.transfer requires an attached ArrayBuffer"));
         return JsValue::Undefined;
     };
@@ -1310,6 +1324,20 @@ fn arraybuffer_transfer(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     this.set_hidden_property("byteLength".into(), JsValue::Number(0.0));
     this.set_hidden_property(DETACHED.into(), JsValue::Bool(true));
     made
+}
+
+/// Leaves a view of a detached buffer without elements.
+pub(super) fn detach_view(object: &mut JsObject) {
+    object.buffer_data = Some(Rc::default());
+    if let Some(view) = &mut object.view {
+        (view.offset, view.length) = (0, 0);
+        object.set_hidden("length".into(), JsValue::Number(0.0));
+    } else {
+        object.set_hidden(BYTE_OFF_KEY.into(), JsValue::Number(0.0));
+        object.set_hidden(BYTE_LEN_KEY.into(), JsValue::Number(0.0));
+    }
+    object.set_hidden("byteLength".into(), JsValue::Number(0.0));
+    object.set_hidden("byteOffset".into(), JsValue::Number(0.0));
 }
 
 // ── ArrayBuffer.prototype.slice ──

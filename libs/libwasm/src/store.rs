@@ -217,6 +217,20 @@ impl Store {
         self.globals[global as usize].value = value;
     }
 
+    /// Whether code of the store is running, so more values than those of
+    /// `external_values` can be in use.
+    pub fn is_running(&self) -> bool {
+        self.depth > 0
+    }
+
+    /// The values of the embedder that tables and variables hold.
+    pub fn external_values(&self) -> impl Iterator<Item = u64> + '_ {
+        let tables = self.tables.iter().filter(|table| table.kind.element == ValType::ExternRef);
+        let globals = self.globals.iter().filter(|global| global.kind.value == ValType::ExternRef);
+        tables.flat_map(|table| table.items.iter().copied()).chain(globals.map(|global| global.value))
+            .filter(|value| *value != NULL)
+    }
+
     fn fits(&self, wanted: &ExternType, given: Extern) -> Result<(), &'static str> {
         let limits = |wanted: Limits, size: usize, max: Option<u32>| {
             let room = wanted.max.is_none_or(|most| max.is_some_and(|max| max <= most));

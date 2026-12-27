@@ -123,7 +123,7 @@ mod literals;
 pub(crate) mod operands;
 mod templates;
 pub mod native_array;
-mod native_bigint;
+pub mod native_bigint;
 pub mod native_console;
 pub mod native_date;
 mod native_zone;
@@ -145,6 +145,7 @@ pub mod native_string;
 pub mod native_symbol;
 pub mod native_timer;
 pub mod native_typed_array;
+pub mod linear_memory;
 pub mod native_weakref;
 mod shape;
 mod spread;
@@ -372,6 +373,9 @@ pub struct Vm {
     /// Number of steps at which to look at cancellation and the limit again.
     next_check: u64,
     pub userdata: *mut u8,
+    /// The state of WebAssembly, which belongs to the embedder.
+    pub webassembly: Option<Rc<dyn core::any::Any>>,
+    linear_views: linear_memory::Views,
     /// Current `this` binding for the active native call.
     pub current_this: JsValue,
     /// Property name currently being resolved through a native accessor.
@@ -570,6 +574,8 @@ impl Vm {
             steps: 0,
             next_check: STEP_CHECK_INTERVAL,
             userdata: core::ptr::null_mut(),
+            webassembly: None,
+            linear_views: Default::default(),
             current_this: JsValue::Undefined,
             current_property_name: String::new().into(),
             run_target_depth: 0,
@@ -623,6 +629,13 @@ impl Vm {
         self.cancellation
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+
+    /// Counts work that native code did for a script. False if the script
+    /// has to end.
+    pub fn charge(&mut self, steps: u64) -> bool {
+        self.steps += steps;
+        !self.cancelled() && self.steps <= self.step_limit
     }
 
     pub fn set_step_limit(&mut self, limit: u64) {
