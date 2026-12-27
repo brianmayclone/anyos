@@ -327,7 +327,9 @@ pub fn run(args: &str) {
     win.on_close_request(move |_| {
         surface.push(WM_CLOSE, SC_CLOSE, 0);
     });
-    let mut child_pixels = alloc::vec::Vec::new();
+    let mut child_pixels = alloc::vec::Vec::<u32>::new();
+    // Child and size of the picture that `child_pixels` holds so far.
+    let mut child_part = (0, 0);
     let mut pixels = anyos_std::vec![0u32; (width * height) as usize];
     let mut dimensions = (width, height);
     let mut clear = false; // the window has no color of its own
@@ -721,26 +723,36 @@ pub fn run(args: &str) {
             let target = surface.frame_child.load(Ordering::Relaxed);
             let size = surface.frame_size.load(Ordering::Relaxed);
             let (w, h) = (size & 0xffff, size >> 16);
+            let rows = surface.frame_rows.load(Ordering::Relaxed);
+            let (top, rows) = (rows & 0xffff, rows >> 16);
+            if top == 0 {
+                child_pixels.clear();
+                child_part = (target, size);
+            }
             // Treat the shared header as untrusted. Do not read past this
             // mapping, and keep child frames separate from the root canvas.
-            if let Some(bytes) = child_frame_bytes(w, h, capacity) {
-                let count = bytes / 4;
-                child_pixels.clear();
-                if child_pixels.try_reserve(count).is_ok() {
+            let done = (top * w) as usize;
+            if child_frame_rows(w, h, capacity).is_some_and(|most| rows <= most && top + rows <= h)
+                && child_part == (target, size) && child_pixels.len() == done
+                && child_pixels.try_reserve_exact((w * h) as usize - done).is_ok()
+            {
+                let count = (rows * w) as usize;
+                // This picture belongs to the host until frame_ready is zero.
+                unsafe {
                     let src = (addr + PIXELS) as *const u32;
-                    // This picture belongs to the host until frame_ready is zero.
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(src, child_pixels.as_mut_ptr(), count);
-                        child_pixels.set_len(count);
-                    }
-                    if frame != FRAME_CHILD_ALPHA {
-                        child_pixels.iter_mut().for_each(|p: &mut u32| *p |= 0xff000000);
-                    }
-                    surface.frame_ready.store(0, Ordering::Release);
-                    news::tell_owner();
-                    controls.present_child(target, &child_pixels, w, h, frame == FRAME_CHILD_ALPHA);
-                    return;
+                    core::ptr::copy_nonoverlapping(src, child_pixels.as_mut_ptr().add(done), count);
+                    child_pixels.set_len(done + count);
                 }
+                surface.frame_ready.store(0, Ordering::Release);
+                news::tell_owner();
+                if top + rows == h {
+                    let alpha = frame == FRAME_CHILD_ALPHA;
+                    if !alpha {
+                        child_pixels.iter_mut().for_each(|p| *p |= 0xff000000);
+                    }
+                    controls.present_child(target, &child_pixels, w, h, alpha);
+                }
+                return;
             }
             surface.frame_ready.store(0, Ordering::Release);
             news::tell_owner();

@@ -470,6 +470,9 @@ pub struct Surface {
     /// Changed part of a FRAME_ROOT, see `change::unpack`. The buffer always
     /// holds the whole picture for a host that missed the one before.
     pub frame_area: AtomicU64,
+    /// Rows of the child picture that the buffer holds, first | number << 16.
+    /// A child larger than the buffer sends its picture in several parts.
+    pub frame_rows: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;
@@ -532,22 +535,27 @@ pub fn surface_size(w: u32, h: u32) -> Option<usize> {
     Some(PIXELS + (w * h * 4) as usize)
 }
 
-/// A presented child may fill the root client after a maximize. Both
+/// Rows of a child picture that fit into the buffer of its root at once. Both
 /// endpoints use their own mapping capacity, never a guest-reported limit.
-pub fn child_frame_bytes(w: u32, h: u32, capacity: usize) -> Option<usize> {
-    let len = surface_size(w, h)?;
-    (len <= capacity).then_some(len - PIXELS)
+pub fn child_frame_rows(w: u32, h: u32, capacity: usize) -> Option<u32> {
+    surface_size(w, h)?;
+    let rows = (capacity.checked_sub(PIXELS)? / (w as usize * 4)).min(h as usize) as u32;
+    (rows != 0).then_some(rows)
 }
 
 #[test]
-fn child_frames_may_fill_the_mapped_display() {
+fn child_frames_of_every_size_fit_in_parts() {
     let full = surface_size(1920, 1080).unwrap();
-    assert_eq!(child_frame_bytes(1920, 920, full), Some(1920 * 920 * 4));
-    assert_eq!(child_frame_bytes(1920, 1080, full), Some(full - PIXELS));
-    assert_eq!(child_frame_bytes(1920, 1080, full - 1), None);
-    assert_eq!(child_frame_bytes(4097, 1, full), None);
-    assert_eq!(child_frame_bytes(0, 1080, full), None);
-    assert_eq!(child_frame_bytes(u32::MAX, u32::MAX, usize::MAX), None);
+    assert_eq!(child_frame_rows(1920, 920, full), Some(920));
+    assert_eq!(child_frame_rows(1920, 1080, full), Some(1080));
+    assert_eq!(child_frame_rows(1920, 1080, full - 1), Some(1079));
+    assert_eq!(child_frame_rows(1024, 4096, full), Some(2025));
+    assert_eq!(child_frame_rows(4096, 4096, PIXELS + 4096 * 4), Some(1));
+    assert_eq!(child_frame_rows(4096, 4096, PIXELS + 4096 * 4 - 1), None);
+    assert_eq!(child_frame_rows(4097, 1, full), None);
+    assert_eq!(child_frame_rows(0, 1080, full), None);
+    assert_eq!(child_frame_rows(u32::MAX, u32::MAX, usize::MAX), None);
+    assert_eq!(child_frame_rows(1, 1, 0), None);
 }
 
 /// Only updated by the native host of this surface. A single atomic byte

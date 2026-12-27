@@ -39,6 +39,8 @@ pub(super) struct WindowState {
     placed: bool,
     /// Another thread than the owner that waits until the host takes a picture.
     frame_waiter: u32,
+    /// Thread that has sent a part of a child picture, but not yet all of it.
+    child_sender: u32,
     shm: u32,
     address: u64,
     width: u32,
@@ -2078,18 +2080,45 @@ fn renderer_child(pd: u64, nr: u32, regs: &SyscallRegs) -> Option<u64> {
     }
 }
 
+/// A child may be larger than its root and the buffer of it. Its picture then
+/// goes to the host in parts.
 fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs) -> Option<u64> {
     let (w, h) = (u32::try_from(regs.rdx).ok()?, u32::try_from(regs.r8).ok()?);
-    let bytes = child_frame_bytes(w, h, root.capacity)?;
-    let pixels = helpers::copy_user_bytes(regs.r9, bytes, root.capacity - PIXELS)?;
-    publish_worker_frame(pd, root, Some(hwnd), w, h, &pixels, false, false)
+    let most = child_frame_rows(w, h, root.capacity)?;
+    let mut top = 0;
+    while top < h {
+        let rows = most.min(h - top);
+        let bytes = (w * rows * 4) as usize;
+        let part = ChildPart { hwnd, height: h, top };
+        let sent = helpers::copy_user_bytes(regs.r9.wrapping_add((top * w * 4) as u64), bytes, root.capacity - PIXELS)
+            .and_then(|pixels| publish_worker_frame(pd, root, Some(part), w, rows, &pixels, false, false));
+        if sent.is_none() {
+            let me = scheduler::current_tid();
+            desktop(pd, |d| {
+                d.windows.iter_mut().filter(|w| w.child_sender == me).for_each(|w| w.child_sender = 0);
+            });
+            return None;
+        }
+        top += rows;
+    }
+    Some(1)
 }
 
-// Milliseconds to wait until the window host has taken the previous frame.
-// The host can be late for long when a program keeps every processor busy.
-// Presenting never fails on Windows for that, and programs give up when it
-// does. A host that has ended is noticed at once.
-const FRAME_PATIENCE: u32 = 10_000;
+/// The rows of a child picture from `top` on. `height` is that of all.
+#[derive(Copy, Clone)]
+struct ChildPart {
+    hwnd: u32,
+    height: u32,
+    top: u32,
+}
+
+/// Whether to wait longer until the host takes the previous picture. It can be
+/// late for long, when programs keep every processor busy or while it shows a
+/// dialog. Presenting never fails on Windows for that, and programs give up or
+/// stay dark when it does. Only the end of the host or of the caller counts.
+fn host_may_take(host: u32) -> bool {
+    host != 0 && scheduler::thread_exists(host) && !scheduler::user_retirement_requested()
+}
 
 /// Copy a root picture into the buffer of its window and publish it. The caller
 /// has the buffer for itself (FRAME_WRITING).
@@ -2114,7 +2143,7 @@ unsafe fn publish_root(address: u64, w: u32, h: u32, row: impl Fn(usize) -> *con
 fn publish_worker_frame(
     pd: u64,
     root: WindowState,
-    child: Option<u32>,
+    child: Option<ChildPart>,
     w: u32,
     h: u32,
     pixels: &[u8],
@@ -2122,9 +2151,9 @@ fn publish_worker_frame(
     layer: bool,
 ) -> Option<u64> {
     let len = PIXELS + pixels.len();
-    let start = crate::syscall::handlers::sys_uptime_ms();
-    let news = super::waits::News::of_thread(scheduler::current_tid());
-    while crate::syscall::handlers::sys_uptime_ms().wrapping_sub(start) < FRAME_PATIENCE {
+    let me = scheduler::current_tid();
+    let news = super::waits::News::of_thread(me);
+    while host_may_take(root.host) {
         let seen = news.count();
         if !helpers::is_user_range_writable(root.address, len as u64) {
             return None;
@@ -2136,7 +2165,7 @@ fn publish_worker_frame(
                 live.address == root.address && live.capacity >= len &&
                 (child.is_some() || (live.width == w && live.height == h)) &&
                 !live.close_sent && live.quit.is_none()) ||
-                child.is_some_and(|hwnd| !d.children.iter().any(|c| c.hwnd == hwnd && c.owner == root.owner))
+                child.is_some_and(|part| !d.children.iter().any(|c| c.hwnd == part.hwnd && c.owner == root.owner))
             {
                 return None;
             }
@@ -2151,18 +2180,20 @@ fn publish_worker_frame(
             // CreateWindow may return while wxeui is still negotiating
             // the caption. Let the host initialize before its first frame.
             if surface.frame_protocol.load(Ordering::Acquire) != 1 {
-                return if child.is_none() { Some(0) } else { None };
+                return Some(0);
             }
-            if surface.frame_ready.compare_exchange(0, FRAME_WRITING,
+            let live = d.windows.iter_mut().find(|live| live.shm == root.shm)?;
+            // The parts of one child picture follow each other. The sender always
+            // comes back from here, even when it is to end.
+            let others = child.is_some() && live.child_sender != 0 && live.child_sender != me;
+            if others || surface.frame_ready.compare_exchange(0, FRAME_WRITING,
                 Ordering::Acquire, Ordering::Relaxed).is_err()
             {
-                if let Some(live) = d.windows.iter_mut().find(|live| live.shm == root.shm) {
-                    live.frame_waiter = scheduler::current_tid();
-                }
+                live.frame_waiter = me;
                 return Some(0);
             }
             if layer { surface.layered.store(1, Ordering::Relaxed); }
-            let Some(hwnd) = child else {
+            let Some(part) = child else {
                 let stride = w as usize * 4;
                 unsafe {
                     publish_root(root.address, w, h, |y| {
@@ -2175,9 +2206,11 @@ fn publish_worker_frame(
             surface.frame_base.store(0, Ordering::Relaxed);
             let dest = (root.address as usize + PIXELS) as *mut u8;
             unsafe { core::ptr::copy_nonoverlapping(pixels.as_ptr(), dest, pixels.len()); }
-            surface.frame_child.store(hwnd, Ordering::Relaxed);
-            surface.frame_size.store(w | (h << 16), Ordering::Relaxed);
-            let alpha = d.children.iter().any(|c| c.hwnd == hwnd && c.pixel_alpha);
+            surface.frame_child.store(part.hwnd, Ordering::Relaxed);
+            surface.frame_size.store(w | (part.height << 16), Ordering::Relaxed);
+            surface.frame_rows.store(part.top | (h << 16), Ordering::Relaxed);
+            live.child_sender = if part.top + h < part.height { me } else { 0 };
+            let alpha = d.children.iter().any(|c| c.hwnd == part.hwnd && c.pixel_alpha);
             surface.frame_ready.store(if alpha { FRAME_CHILD_ALPHA } else { FRAME_CHILD }, Ordering::Release);
             Some(1)
         })??;
@@ -2262,8 +2295,7 @@ fn dib_source(s: WindowState, regs: &SyscallRegs) -> Option<Dib> {
 fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
     let dib = dib_source(s, regs)?;
     let pitch = dib.width as usize * 4;
-    let start = crate::syscall::handlers::sys_uptime_ms();
-    while crate::syscall::handlers::sys_uptime_ms().wrapping_sub(start) < FRAME_PATIENCE {
+    while host_may_take(s.host) {
         if surface.closed.load(Ordering::Acquire) != 0 {
             return None;
         }
