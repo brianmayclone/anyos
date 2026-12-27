@@ -3,6 +3,7 @@
 // with events, at 48 kHz float and at 44.1 kHz in 16 bits. The user allows it
 // meanwhile. Exits with 0 after half a second of sound, with 30 when it heard
 // only silence, and with 20 without a microphone. Other codes name the check.
+// With LOOPBACK it plays a tone of 1 kHz and records the sound of the system.
 #include <stdint.h>
 typedef uintptr_t H;
 typedef unsigned U;
@@ -29,11 +30,41 @@ static const Guid client_id = {0x1cb9ad4c, 0xdbfa, 0x4c32, {0xb1, 0x78, 0xc2, 0x
 static const Guid render_id = {0xf294acfc, 0x3146, 0x4483, {0xa7, 0xbf, 0xad, 0xdc, 0xa7, 0xc2, 0x60, 0xe2}};
 static const Guid capture_id = {0xc8adbd64, 0xe71e, 0x48a0, {0xa4, 0xde, 0x18, 0x5c, 0x39, 0x5c, 0xd3, 0x17}};
 
+#ifdef LOOPBACK
+enum { FLOW = 0, FLAGS = 0x20000 };
+static Com *player, *play;
+static U phase, room;
+static void tone(void) {
+    static const Format f = {1, 2, 48000, 192000, 4, 16, 0};
+    static const Guid *const id = &render_id;
+    U waiting = 0;
+    if (!room) {
+        CHECK(40, !M(player, 3, Com *, U, U, int64_t, int64_t, const Format *, void *)(player, 0, 0, 2000000, 0, &f, 0));
+        CHECK(41, !M(player, 14, Com *, const Guid *, Com **)(player, id, &play) && !M(player, 4, Com *, U *)(player, &room));
+        CHECK(42, !M(player, 10, Com *)(player));
+    }
+    CHECK(43, !M(player, 6, Com *, U *)(player, &waiting) && waiting <= room);
+    short *out = 0;
+    U n = room - waiting;
+    if (!n) return;
+    CHECK(44, !M(play, 3, Com *, U, void **)(play, n, (void **)&out));
+    // A triangle of 48 frames
+    for (U i = 0; i < n; ++i, phase = (phase + 1) % 48) {
+        int x = (int)(phase < 24 ? phase : 48 - phase) * 800 - 9600;
+        out[2 * i] = out[2 * i + 1] = (short)x;
+    }
+    CHECK(45, !M(play, 4, Com *, U, U)(play, n, 0));
+}
+#else
+enum { FLOW = 1, FLAGS = 0 };
+static void tone(void) {}
+#endif
+
 static Com *open_client(Com *device, const Format *f, U flags, H event, Com **capture) {
     Com *c = 0, *wrong = 0;
     U size = 0;
     CHECK(4, !M(device, 3, Com *, const Guid *, U, void *, Com **)(device, &client_id, 23, 0, &c));
-    CHECK(5, !M(c, 3, Com *, U, U, int64_t, int64_t, const Format *, void *)(c, 0, flags, 2000000, 0, f, 0));
+    CHECK(5, !M(c, 3, Com *, U, U, int64_t, int64_t, const Format *, void *)(c, 0, flags | FLAGS, 2000000, 0, f, 0));
     CHECK(6, !M(c, 13, Com *, H)(c, event) && !M(c, 4, Com *, U *)(c, &size) && size >= f->rate / 5);
     CHECK(7, M(c, 14, Com *, const Guid *, Com **)(c, &render_id, &wrong) && !wrong);
     CHECK(8, !M(c, 14, Com *, const Guid *, Com **)(c, &capture_id, capture));
@@ -44,7 +75,10 @@ static Com *open_client(Com *device, const Format *f, U flags, H event, Com **ca
 static U listen(Com *c, Com *capture, const Format *f, H event, U ms, U enough) {
     U loud = 0, total = 0, start = GetTickCount(), spent;
     uint64_t expected = 0;
+    U rises = 0;
+    float before = 0;
     while ((spent = GetTickCount() - start) < ms && loud < enough) {
+        tone();
         CHECK(10, !WaitForSingleObject(event, 2000));
         for (;;) {
             U next = 0, n = 0, flags = 0;
@@ -59,6 +93,8 @@ static U listen(Com *c, Com *capture, const Format *f, H event, U ms, U enough) 
                 float x = f->bits == 32 ? ((float *)data)[i * f->channels] : ((short *)data)[i * f->channels] / 32768.0f;
                 if (flags & 2) CHECK(15, x == 0);
                 loud += x > 0.01f || x < -0.01f;
+                rises += before < 0 && x >= 0;
+                before = x;
             }
             CHECK(16, !M(capture, 4, Com *, U)(capture, n));
             expected = position + n;
@@ -67,6 +103,8 @@ static U listen(Com *c, Com *capture, const Format *f, H event, U ms, U enough) 
     }
     // Silence and sound both come at the pace of the clock.
     if (spent >= 2000) CHECK(17, total > f->rate / 1000 * spent / 2 && total < f->rate / 1000 * spent * 3 / 2);
+    // 1 kHz has one rise in 48 frames, a gap or a click adds or takes some.
+    if (FLAGS != 0 && loud >= enough) CHECK(19, rises > enough / (f->rate / 1000) - 12 && rises < enough / (f->rate / 1000) + 40);
     CHECK(18, !M(c, 11, Com *)(c) && !M(c, 12, Com *)(c));
     M(capture, 2, Com *)(capture);
     M(c, 2, Com *)(c);
@@ -78,11 +116,14 @@ void mainCRTStartup(void) {
     U count = 0, flow = 9;
     CoInitializeEx(0, 0);
     CHECK(3, !CoCreateInstance(&cls, 0, 23, &list, (void **)&e));
-    if (M(e, 4, Com *, U, U, Com **)(e, 1, 0, &d)) ExitProcess(20);
-    CHECK(21, !M(e, 3, Com *, U, U, Com **)(e, 1, 1, &all) && !M(all, 3, Com *, U *)(all, &count) && count == 1);
+    if (M(e, 4, Com *, U, U, Com **)(e, FLOW, 0, &d)) ExitProcess(20);
+#ifdef LOOPBACK
+    CHECK(46, !M(d, 3, Com *, const Guid *, U, void *, Com **)(d, &client_id, 23, 0, &player));
+#endif
+    CHECK(21, !M(e, 3, Com *, U, U, Com **)(e, FLOW, 1, &all) && !M(all, 3, Com *, U *)(all, &count) && count == 1);
     static const Guid endpoint = {0x1be09788, 0x6894, 0x4089, {0x85, 0x86, 0x9a, 0x2a, 0x6c, 0x26, 0x5a, 0xc5}};
     Com *view = 0;
-    CHECK(22, !M(d, 0, Com *, const Guid *, Com **)(d, &endpoint, &view) && !M(view, 3, Com *, U *)(view, &flow) && flow == 1);
+    CHECK(22, !M(d, 0, Com *, const Guid *, Com **)(d, &endpoint, &view) && !M(view, 3, Com *, U *)(view, &flow) && flow == FLOW);
     H event = CreateEventW(0, 0, 0, 0);
     Com *c = open_client(d, &native, 0x40000, event, &capture);
     if (listen(c, capture, &native, event, 20000, 24000) < 24000) ExitProcess(30);

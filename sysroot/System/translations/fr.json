@@ -6599,6 +6599,8 @@
   "Allow camera access?": "Autoriser l’accès à la caméra ?",
   "Allow screen recording?": "Autoriser l’enregistrement de l’écran ?",
   "Screen is being recorded": "L’écran est enregistré",
+  "Allow system sound recording?": "Autoriser l’enregistrement du son ?",
+  "System sound is being recorded": "Son du système en enregistrement",
   "Camera in use": "Caméra active",
   "Stop camera": "Arrêter la caméra",
   "Allow microphone access?": "Autoriser l’accès au microphone ?",

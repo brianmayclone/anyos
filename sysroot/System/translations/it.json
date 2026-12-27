@@ -6599,6 +6599,8 @@
   "Allow camera access?": "Consentire l’accesso alla fotocamera?",
   "Allow screen recording?": "Consentire la registrazione dello schermo?",
   "Screen is being recorded": "Schermo in registrazione",
+  "Allow system sound recording?": "Consentire la registrazione audio?",
+  "System sound is being recorded": "Audio di sistema in registrazione",
   "Camera in use": "Fotocamera in uso",
   "Stop camera": "Disattiva fotocamera",
   "Allow microphone access?": "Consentire l’accesso al microfono?",

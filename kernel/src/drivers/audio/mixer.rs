@@ -53,6 +53,16 @@ pub fn stop() {
     }
 }
 
+/// Record what all programs play, before the volume of the device. Only for
+/// `capture`, which has asked the user.
+pub(crate) fn listen(on: bool) {
+    MIXER.lock().listen(on);
+}
+
+pub(crate) fn heard(out: &mut [u8]) -> usize {
+    MIXER.lock().heard(out)
+}
+
 pub fn has_pending_data() -> bool {
     MIXER.lock().busy()
 }

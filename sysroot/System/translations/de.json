@@ -512,6 +512,8 @@
   "Allow camera access?": "Kamerazugriff erlauben?",
   "Allow screen recording?": "Bildschirmaufnahme erlauben?",
   "Screen is being recorded": "Bildschirm wird aufgenommen",
+  "Allow system sound recording?": "Systemton aufnehmen lassen?",
+  "System sound is being recorded": "Systemton wird aufgenommen",
   "Camera in use": "Kamera aktiv",
   "Stop camera": "Kamera ausschalten",
   "Allow microphone access?": "Mikrofonzugriff erlauben?",

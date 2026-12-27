@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Recording from the microphone through IAudioCaptureClient, shared mode.
+// Recording from the microphone or of the sound that all programs play
+// (loopback) through IAudioCaptureClient, shared mode.
 // The kernel takes sound only after the desktop user has allowed it, on the
 // thread that asked, so the worker of the client asks, reads and ends. Until
 // then, and after a refusal, the program gets silence at the usual pace, as
@@ -8,16 +9,17 @@
 // open a device that failed again and again, and each time would ask anew.
 #ifdef _M_IX86
 u32 wxe_call(u32, u32, u32, u32, u32);
-static u32 microphone(u32 op, void *data, u32 bytes) { return wxe_call(0x2e4, op, (uintptr_t)data, bytes, 0); }
+static u32 sound_service(u32 op, void *data, u32 bytes) { return wxe_call(0x2e4, op, (uintptr_t)data, bytes, 0); }
 #else
 DISPATCH_IMPORT u32 WxePlayback(u32, const void *, u32);
-static u32 microphone(u32 op, void *data, u32 bytes) { return WxePlayback(op, data, bytes); }
+static u32 sound_service(u32 op, void *data, u32 bytes) { return WxePlayback(op, data, bytes); }
 #endif
-enum { MIC_PRESENT = 10, MIC_ASK = 11, MIC_READ = 12, MIC_END = 13, SOURCE_RATE = 48000, PACKET = 480, SILENT = 2,
+// The services for the sound of the system follow in the same order.
+enum { MIC_PRESENT = 10, SOURCE_ASK = 11, SOURCE_READ = 12, SOURCE_END = 13, SYSTEM = 3, SOURCE_RATE = 48000, PACKET = 480, SILENT = 2,
        DISCONTINUITY = 1 };
-static int microphone_refused;
+static int refused[2]; // microphone, system
 
-static int microphone_ready(void) { return microphone(MIC_PRESENT, NULL, 0) == 1; }
+static int microphone_ready(void) { return sound_service(MIC_PRESENT, NULL, 0) == 1; }
 
 static int64_t time_100ns(void) {
     int64_t now, rate;
@@ -44,8 +46,13 @@ static void capture_packet(Object *o, const int16_t *sound) {
     }
     u32 slot = (o->first + o->packets) % o->packet_limit;
     Packet *p = &o->packet[slot];
+    // Several packets can arrive at once. Their times are one period apart, and
+    // the clock pulls them gently.
+    int64_t now = time_100ns(), behind = now - o->due;
+    int64_t when = o->due && behind < 2000000 && behind > -2000000 ? o->due + (behind >> 5) : now;
+    o->due = when + 100000;
     *p = (Packet){.frames = n, .flags = (sound ? 0 : SILENT) | (o->lost ? DISCONTINUITY : 0), .position = o->written,
-                  .when = (u64)time_100ns()};
+                  .when = (u64)when};
     o->lost = 0;
     u8 *out = o->buffer + slot * PACKET * o->align;
     float gain = o->mute ? 0 : o->volume;
@@ -68,7 +75,8 @@ static u32 API capture_work(void *data) {
     Object *o = data;
     int16_t sound[PACKET * 2];
     u32 have = 0, last = GetTickCount(), retry = last;
-    int asked = 0;
+    int asked = 0, quiet = 0, system = o->flow != CAPTURE_FLOW, *no = &refused[system];
+    u32 service = system ? SYSTEM : 0;
     for (;;) {
         u32 now = GetTickCount();
         enter(o);
@@ -76,26 +84,33 @@ static u32 API capture_work(void *data) {
         if (!running) o->worker = 0;
         leave(o, 0);
         if (!running) {
-            if (asked) microphone(MIC_END, NULL, 0);
+            if (asked) sound_service(service + SOURCE_END, NULL, 0);
             release(o);
             return 0;
         }
         // Another program may record at the moment. Look again each second.
-        if (!asked && (int)(now - retry) >= 0 && !__atomic_load_n(&microphone_refused, __ATOMIC_ACQUIRE)) {
-            asked = microphone(MIC_ASK, NULL, 0) == 0;
+        if (!asked && (int)(now - retry) >= 0 && !__atomic_load_n(no, __ATOMIC_ACQUIRE)) {
+            asked = sound_service(service + SOURCE_ASK, NULL, 0) == 0;
             retry = now + 1000;
         }
         int delivered = 0;
         for (int turn = 0; asked && turn < 8; ++turn) {
-            u32 got = microphone(MIC_READ, (u8 *)sound + have, sizeof sound - have);
+            u32 got = sound_service(service + SOURCE_READ, (u8 *)sound + have, sizeof sound - have);
             if (got == UINT32_MAX) { // refused, ended by the user, or the device is gone
-                __atomic_store_n(&microphone_refused, 1, __ATOMIC_RELEASE);
+                __atomic_store_n(no, 1, __ATOMIC_RELEASE);
                 asked = o->heard = 0;
                 have = 0;
                 break;
             }
             if (!got) break;
+            // Programs play again. The pause before belongs in the recording.
+            for (; system && quiet && now - last >= 10; last += 10) {
+                enter(o);
+                capture_packet(o, NULL);
+                leave(o, 0);
+            }
             last = now;
+            quiet = 0;
             o->heard = 1;
             if ((have += got) < sizeof sound) continue;
             have = 0;
@@ -107,11 +122,14 @@ static u32 API capture_work(void *data) {
         // Silence replaces sound that does not come. Real sound arrives in
         // pieces of up to 100 ms, that is not a gap yet.
         if (now - last > 1000) last = now - 1000;
-        for (u32 wait = asked && o->heard ? 100 : 10; now - last >= wait; last += 10) {
+        for (u32 wait = asked && o->heard && !(system && quiet) ? 100 : 10; now - last >= wait; last += 10) {
+            // The end of the last sound first
+            if (have) __builtin_memset((u8 *)sound + have, 0, sizeof sound - have);
             enter(o);
-            capture_packet(o, NULL);
+            capture_packet(o, have ? sound : NULL);
             leave(o, 0);
-            delivered = 1;
+            have = 0;
+            delivered = quiet = 1;
         }
         uintptr_t event = o->event;
         if (delivered && event) SetEvent(event);

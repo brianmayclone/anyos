@@ -304,7 +304,7 @@ oder Abmeldung verwerfen die Freigabe. Der Kernel verwirft unbeantwortete
 Anfragen nach 30 Sekunden und ungenutzte Freigaben nach 5 Sekunden bei
 der nächsten Prüfung durch den Audiomonitor oder die App.
 
-Mikrofon, Kamera und Bildschirm haben je einen eigenen Platz mit eigener Zustimmung.
+Mikrofon, Kamera, Bildschirm und Systemton haben je einen eigenen Platz mit eigener Zustimmung.
 Eine App kann also ein Video mit Ton aufnehmen und fragt dafür zweimal. Wird
 eine der Freigaben beendet, laufen die anderen weiter.
 
@@ -313,10 +313,13 @@ eine der Freigaben beendet, laufen die anderen weiter.
 | 11 | keine | 0 bei erfolgreicher Anfrage |
 | 12 | Ausgabepuffer, Länge | Bis zu 4096 Bytes S16LE, 48 kHz, Stereo. 0 vor Freigabe oder bei leerem Ring |
 | 13 | keine | Eigene Anfrage oder Aufnahme beenden |
-| 14 | Puffer, 40 bis 42 | Nur Audiomonitor. 40 fragt nach dem Mikrofon, 41 nach der Kamera, 42 nach dem Bildschirm. Mikrofon 1 angefragt, 2 aktiv. Kamera 3 angefragt, 4 aktiv. Bildschirm 5 angefragt, 6 aktiv. Puffer enthält Anfrage-ID und TID als u32 LE sowie 32 Byte Threadname |
+| 14 | Puffer, 40 bis 43 | Nur Audiomonitor. 40 fragt nach dem Mikrofon, 41 nach der Kamera, 42 nach dem Bildschirm, 43 nach dem Systemton. Mikrofon 1 angefragt, 2 aktiv. Kamera 3 angefragt, 4 aktiv. Bildschirm 5 angefragt, 6 aktiv. Systemton 7 angefragt, 8 aktiv. Puffer enthält Anfrage-ID und TID als u32 LE sowie 32 Byte Threadname |
 | 15 | Anfrage-ID, 1 oder 0 | Nur Audiomonitor. Freigeben oder ablehnen bzw. widerrufen |
 | 16 | TID | Nur Compositor. Audiomonitor der angemeldeten Sitzung registrieren |
 | 17 | Anfrage-ID | Nur Audiomonitor. Aktive Kameraanzeige bestätigen |
+| 29 | keine | Systemton anfragen, also was alle Programme zusammen abspielen |
+| 30 | Ausgabepuffer, Länge | Wie 12. Liefert nur Ton, den das Gerät schon abgespielt hat, vor der Gesamtlautstärke. 0, solange nichts spielt |
+| 31 | keine | Eigene Anfrage oder Aufnahme des Systemtons beenden |
 
 Fehler liefern `u32::MAX`. Die App erhält weder DMA-Adressen noch Zugriff
 auf den Aufnahmering. Der Kernel bevorzugt einen verfügbaren HDA-Eingang.

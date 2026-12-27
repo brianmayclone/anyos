@@ -851,6 +851,9 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
                 10 => super::handlers::capture::microphone_present() as u32,
                 #[cfg(target_arch = "x86_64")]
                 11..=13 => super::handlers::capture::control(a1 as u32, a2, a3 as u32),
+                // The sound of the system
+                #[cfg(target_arch = "x86_64")]
+                14..=16 => super::handlers::capture::control(a1 as u32 + 15, a2, a3 as u32),
                 _ => u32::MAX,
             } as u64;
         }

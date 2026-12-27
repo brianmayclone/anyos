@@ -932,9 +932,9 @@ queue of the process, so both can play at once. Tests: `build-pe-wasapi.sh` and
 `win32/core_audio_capture.h` records from the microphone through `IAudioCaptureClient`.
 anyOS asks the user as for any other program. Until the answer, and after a refusal, the
 program gets silence at the usual pace, and it is not asked again before it starts anew.
-Recording the sound of other programs (loopback) is not available. Test:
-`build-pe-wasapi-capture.sh`, exit code 0 with sound, 30 with silence, 20 without a
-microphone.
+With `AUDCLNT_STREAMFLAGS_LOOPBACK` it records what all programs play, behind a question
+of its own. Test: `build-pe-wasapi-capture.sh`, with `LOOPBACK=1` for the sound of the
+system, exit code 0 with sound, 30 with silence, 20 without a microphone or output.
 
 `msvcrt.dll` offers the older names that libraries packed with UPX ask for. `ws2_32.dll` and
 `wsock32.dll` also answer to numbers, and `WSAAsyncSelect` sends its window messages. Tests:

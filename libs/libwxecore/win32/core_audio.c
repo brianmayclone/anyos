@@ -3,8 +3,8 @@
 // one output and one microphone, IAudioClient and the services for rendering,
 // recording, the clock and the volume. Sound goes through waveOut of winmm.dll,
 // whose mixer is the only owner of the kernel queue. The microphone is in
-// core_audio_capture.h. Recording what other programs play (loopback) and
-// exclusive mode are not available.
+// core_audio_capture.h, as is recording what all programs play (loopback).
+// Exclusive mode is not available.
 #include "dispatcher.h"
 #include "divide64.h"
 typedef uint8_t u8;
@@ -112,7 +112,8 @@ struct Object {
     // Recording: packets of one period each, their sound is in `buffer`
     Packet *packet;
     u32 packet_limit, first, packets, remainder;
-    int lost, heard;
+    int records, lost, heard;
+    int64_t due; // time stamp of the next packet
 };
 static const void *const *const tables[KINDS];
 static const Guid ids[KINDS] = {
@@ -160,6 +161,7 @@ static u32 API release(Object *o) {
     return 0;
 }
 static u32 API query(Object *o, const Guid *iid, void **out);
+enum { RENDER_FLOW, CAPTURE_FLOW, ALL_FLOWS, ACTIVE = 1 };
 #include "core_audio_capture.h"
 
 // The class and the enumerator
@@ -185,7 +187,6 @@ u32 wxe_audio_factory(const void *iid, void **out) {
     return hr;
 }
 
-enum { RENDER_FLOW, CAPTURE_FLOW, ALL_FLOWS, ACTIVE = 1 };
 static const void *const endpoint_table[];
 static u32 new_device(u32 flow, Object **out) {
     Object *d = make(DEVICE);
@@ -417,10 +418,11 @@ static u32 API client_initialize(Object *o, u32 mode, u32 flags, int64_t length,
     if (mode > 1 || length < 0) return INVALID;
     if (mode != SHARED) return NO_EXCLUSIVE;
     int record = o->flow == CAPTURE_FLOW;
-    if (flags & LOOPBACK) return record ? 0x88890003u : UNSUPPORTED; // AUDCLNT_E_WRONG_ENDPOINT_TYPE
+    if (flags & LOOPBACK && record) return 0x88890003u; // AUDCLNT_E_WRONG_ENDPOINT_TYPE
     u32 tag = sample_kind(f, (flags & ((u32)CONVERT | RATE_ADJUST)) != 0);
     if (!tag) return BAD_FORMAT;
     if (!(record ? microphone_ready() : wave_ready())) return CREATE_FAILED;
+    record |= (flags & LOOPBACK) != 0;
     enter(o);
     if (o->initialized) return leave(o, ALREADY_INITIALIZED);
     if (length > 20000000) length = 20000000; // two seconds
@@ -450,6 +452,7 @@ static u32 API client_initialize(Object *o, u32 mode, u32 flags, int64_t length,
     }
 opened:
     o->flags = flags, o->rate = f->rate, o->channels = f->channels, o->tag = tag, o->align = f->align;
+    o->records = record;
     o->initialized = 1;
     return leave(o, 0);
 }
@@ -468,7 +471,7 @@ static u32 API client_padding(Object *o, u32 *out) {
     *out = 0;
     if (!o->initialized) return NOT_INITIALIZED;
     enter(o);
-    *out = o->flow == CAPTURE_FLOW ? capture_waiting(o) : pending(o);
+    *out = o->records ? capture_waiting(o) : pending(o);
     return leave(o, 0);
 }
 static u32 API client_mix(Object *o, void **out) {
@@ -499,7 +502,7 @@ static u32 API client_start(Object *o) {
     o->running = 1;
     if (!o->worker) {
         retain(o);
-        uintptr_t thread = CreateThread(NULL, 0, o->flow == CAPTURE_FLOW ? capture_work : work, o, 0, NULL);
+        uintptr_t thread = CreateThread(NULL, 0, o->records ? capture_work : work, o, 0, NULL);
         if (!thread) {
             o->running = 0;
             leave(o, 0);
@@ -542,7 +545,7 @@ static u32 API client_service(Object *o, const Guid *iid, void **out) {
     if (!o->initialized) return NOT_INITIALIZED;
     for (u32 kind = RENDER; kind <= CAPTURE; ++kind) {
         if (!same(iid, &ids[kind])) continue;
-        if (kind == (o->flow == CAPTURE_FLOW ? RENDER : CAPTURE)) return 0x88890003u; // AUDCLNT_E_WRONG_ENDPOINT_TYPE
+        if (kind == (o->records ? RENDER : CAPTURE)) return 0x88890003u; // AUDCLNT_E_WRONG_ENDPOINT_TYPE
         Object *s = make(kind);
         if (!s) return OOM;
         retain(o);
@@ -594,7 +597,7 @@ static u32 API clock_position(Object *s, u64 *out, u64 *when) {
     Object *o = s->client;
     if (!out) return POINTER;
     enter(o);
-    *out = o->written - (o->flow == CAPTURE_FLOW ? 0 : pending(o));
+    *out = o->written - (o->records ? 0 : pending(o));
     leave(o, 0);
     if (when) *when = (u64)time_100ns();
     return 0;
