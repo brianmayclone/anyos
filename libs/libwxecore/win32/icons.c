@@ -795,8 +795,8 @@ uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 
     if (kind == 0)
         return load_bitmap(module, name, w, h, flags);
 #else
-    // Embedded bitmap with optional LR_CREATEDIBSECTION and LR_LOADTRANSPARENT.
-    if (kind == 0 && !(flags & ~0x2020u)) {
+    // Embedded bitmap with optional LR_CREATEDIBSECTION, LR_LOADTRANSPARENT and LR_LOADMAP3DCOLORS.
+    if (kind == 0 && !(flags & ~0x3020u)) {
         extern uintptr_t wxe_resource_bitmap(const u8 *, size_t, int, int, unsigned);
         Resource *r = FindResourceW(module, name, (const u16 *)2);
         if (!r)

@@ -1207,6 +1207,7 @@ EXPORT unsigned GetDIBColorTable(Handle id, unsigned first, unsigned count, Colo
 EXPORT unsigned SetDIBColorTable(Handle id, unsigned first, unsigned count, const Color *in) {
   return section_colors(id, first, count, NULL, in);
 }
+#include "win32/load_colors.h"
 // RT_BITMAP contains a packed DIB (without a BITMAPFILEHEADER). A 32-bit
 // caller may consume alpha directly via the returned DIB section.
 Handle wxe_resource_bitmap(const uint8_t *data, size_t length, int w, int h,
@@ -1235,11 +1236,8 @@ Handle wxe_resource_bitmap(const uint8_t *data, size_t length, int w, int h,
       __builtin_memcpy(&c, data + src.size + i * 4, 4);
       palette[i] = c & 0xffffff;
     }
-    if (flags & 0x20) {
-      unsigned key = data[offset] >> (8 - src.depth);
-      if (key >= colors) return 0;
-      palette[key] = swap_rb(GetSysColor(5));
-    }
+    // The palette has the bytes of a color table.
+    load_colors((uint8_t *)palette, colors, data[offset] >> (8 - src.depth), flags, GetSysColor);
   }
   if (!w) w = src.width;
   if (!h) h = height;
