@@ -150,7 +150,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Pidgin 2.14.12](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Pingus 0.7.6](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Followed the story and started the first level. |
 | [Pluma 1.26.0-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved a writable copy with Save As and verified the reopened text. |
-| [PrusaSlicer 2.5.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✗ | Ends at the start, because the language en_US is missing in the Linux environment. After this language was added by hand, it opened an STL cube, sliced it and saved the G-code. |
+| [PrusaSlicer 2.5.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened an STL cube, sliced it and saved the G-code. Needs the package `locales-all`, which the App Store installs with it. Without it, the program ends at the start. |
 | [PuTTY 0.78-2+deb12u2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved and reloaded a local SSH profile. Network login was not tested. |
 | [Qalculate! 4.5.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 after the window finished drawing. [Early input can crash the app](https://github.com/brianmayclone/anyos/issues/1952). |
 | [qBittorrent 4.5.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
