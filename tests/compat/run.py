@@ -339,7 +339,13 @@ class Guest:
         started = (rb"(?:spawn: '/Applications/Terminal\.app(?:/Terminal)?' -> T"
                    rb"|\[sessionhost/launch\] done tid=)(\d+)[ \r\n]")
         for attempt in range(3):
-            if attempt:
+            # A window of the first session that opens later takes the keyboard,
+            # and the field closes. This happens while the disk is slow.
+            shown = re.findall(rb"create_window tid=(\d+) win=\d+ size=580x64", self.log.read_bytes())
+            if attempt and shown and rb"lxe exit: tid=" + shown[-1] + rb" " in self.log.read_bytes():
+                self.key("alt-r")
+                time.sleep(3)
+            elif attempt:
                 self.key("ctrl-a")
             self.enter("terminal")
             try:
