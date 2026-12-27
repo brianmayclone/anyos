@@ -17,8 +17,9 @@
 use crate::drivers::pci::PciDevice;
 use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::virtual_mem;
-use crate::sync::spinlock::Spinlock;
+use crate::sync::mutex::Mutex;
 use alloc::boxed::Box;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 // ── SDHCI Register Offsets ──────────────────────────────────────────────────
 
@@ -46,7 +47,8 @@ const STATE_CMD_INHIBIT: u32 = 1 << 0;
 const STATE_DAT_INHIBIT: u32 = 1 << 1;
 const STATE_CARD_INSERTED: u32 = 1 << 16;
 const STATE_CARD_STABLE: u32 = 1 << 17;
-const STATE_WRITE_PROTECT: u32 = 1 << 19;
+/// Position of the switch on the card
+const STATE_WRITE_ENABLED: u32 = 1 << 19;
 
 // Interrupt Status bits
 const INT_CMD_COMPLETE: u32 = 1 << 0;
@@ -95,15 +97,22 @@ struct SdhciController {
     mmio: u64,
     irq: u8,
     card_rca: u16, // Relative Card Address
+    /// The card can be used.
     card_inserted: bool,
     card_sdhc: bool, // SDHC/SDXC (block addressing)
     total_sectors: u64,
+    base_mhz: u32,
+    /// The switch on the card forbids writing.
+    locked: bool,
     disk_id: u8,
     /// Buffer below 4 GiB for controller DMA. None = copy through the port.
     bounce: Option<u32>,
 }
 
-static SDHCI_STATE: Spinlock<Option<SdhciController>> = Spinlock::new(None);
+static SDHCI_STATE: Mutex<Option<SdhciController>> = Mutex::new(None);
+static PRESENT: AtomicBool = AtomicBool::new(false);
+/// The same slot as other card readers
+const DISK: u8 = 10;
 
 // ── MMIO Helpers ────────────────────────────────────────────────────────────
 
@@ -164,7 +173,7 @@ fn send_cmd(mmio: u64, cmd: u16, arg: u32, resp_type: u8) -> Option<[u32; 4]> {
 
     // Clear interrupts
     unsafe {
-        wr32(mmio, SDHCI_INT_STATUS, 0xFFFFFFFF);
+        wr32(mmio, SDHCI_INT_STATUS, !INT_CARD_REMOVE);
     }
 
     // Set argument
@@ -194,7 +203,7 @@ fn send_cmd(mmio: u64, cmd: u16, arg: u32, resp_type: u8) -> Option<[u32; 4]> {
         let status = unsafe { rd32(mmio, SDHCI_INT_STATUS) };
         if status & INT_ERROR != 0 {
             unsafe {
-                wr32(mmio, SDHCI_INT_STATUS, status);
+                wr32(mmio, SDHCI_INT_STATUS, status & !INT_CARD_REMOVE);
             }
             return None;
         }
@@ -307,7 +316,7 @@ fn reset_lines(mmio: u64) {
             }
             core::hint::spin_loop();
         }
-        wr32(mmio, SDHCI_INT_STATUS, 0xFFFF_FFFF);
+        wr32(mmio, SDHCI_INT_STATUS, !INT_CARD_REMOVE);
     }
 }
 
@@ -316,7 +325,7 @@ fn wait_status(mmio: u64, bit: u32) -> bool {
     // Cards may stay busy for 250 ms after a write.
     for _ in 0..5_000_000 {
         let status = unsafe { rd32(mmio, SDHCI_INT_STATUS) };
-        if status & INT_ERROR != 0 {
+        if status & (INT_ERROR | INT_CARD_REMOVE) != 0 {
             return false;
         }
         if status & bit != 0 {
@@ -443,7 +452,7 @@ fn sdhci_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
         Some(s) => s,
         None => return false,
     };
-    if disk_id != sd.disk_id {
+    if disk_id != sd.disk_id || !sd.card_inserted {
         return false;
     }
 
@@ -486,7 +495,7 @@ fn sdhci_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
         Some(s) => s,
         None => return false,
     };
-    if disk_id != sd.disk_id {
+    if disk_id != sd.disk_id || !sd.card_inserted {
         return false;
     }
 
@@ -557,17 +566,8 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
         wr8(mmio, SDHCI_TIMEOUT_CONTROL, 0x0E);
     } // Max timeout
 
-    // Power on: 3.3V
-    unsafe {
-        wr8(mmio, SDHCI_POWER_CONTROL, 0x0F);
-    } // SD Bus Power + 3.3V
-
-    // Identification runs at 400 kHz or less.
     let field = (caps >> 8) & if version & 0xFF >= 2 { 0xFF } else { 0x3F };
     let base_mhz = if field == 0 { 50 } else { field };
-    set_clock(mmio, base_mhz, 400);
-    // The card needs 74 clock cycles after power-up.
-    crate::arch::hal::delay_ms(2);
 
     // Enable interrupts
     unsafe {
@@ -575,103 +575,156 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
         wr32(mmio, SDHCI_SIGNAL_ENABLE, 0); // Polling mode (no IRQ signal)
     }
 
-    // Check for card
-    let state = unsafe { rd32(mmio, SDHCI_PRESENT_STATE) };
-    if state & STATE_CARD_INSERTED == 0 {
-        crate::serial_println!("  SDHCI: no card inserted");
-        // Still register — card can be hot-inserted later
-        *SDHCI_STATE.lock() = Some(SdhciController {
-            mmio,
-            irq,
-            card_rca: 0,
-            card_inserted: false,
-            card_sdhc: false,
-            total_sectors: 0,
-            disk_id: 10,
-            bounce: None,
-        });
+    let mut sd = SdhciController {
+        mmio,
+        irq,
+        card_rca: 0,
+        card_inserted: false,
+        card_sdhc: false,
+        total_sectors: 0,
+        base_mhz,
+        locked: false,
+        disk_id: DISK,
+        // Capability bit 22: single-buffer DMA.
+        bounce: if caps & (1 << 22) != 0 { alloc_bounce() } else { None },
+    };
+    let ready = inserted(mmio) && start_card(&mut sd);
+    *SDHCI_STATE.lock() = Some(sd);
+    PRESENT.store(true, Ordering::Release);
+    if ready {
+        publish();
+    } else {
         crate::serial_println!("[OK] SDHCI controller ready (no card)");
-        return true;
     }
-
-    // Initialize card
-    match init_card(mmio) {
-        Some((rca, is_sdhc, sectors)) => {
-            let disk_id = 10u8; // Fixed disk ID for SD card
-            let total_sectors = sectors;
-            set_clock(mmio, base_mhz, 25_000);
-
-            // The partition scan below already reads through this state.
-            *SDHCI_STATE.lock() = Some(SdhciController {
-                mmio,
-                irq,
-                card_rca: rca,
-                card_inserted: true,
-                card_sdhc: is_sdhc,
-                total_sectors,
-                disk_id,
-                // Capability bit 22: single-buffer DMA.
-                bounce: if caps & (1 << 22) != 0 { alloc_bounce() } else { None },
-            });
-
-            // Register block device
-            let mut sd_label = [0u8; 40];
-            if is_sdhc {
-                sd_label[..12].copy_from_slice(b"SD/SDHC Card");
-            } else {
-                sd_label[..7].copy_from_slice(b"SD Card");
-            }
-            super::blockdev::register_device(super::blockdev::BlockDevice {
-                transport: super::blockdev::Transport::Sd,
-                id: 0,
-                disk_id,
-                partition: None,
-                part_type: crate::fs::partition::PartitionType::Empty,
-                start_lba: 0,
-                size_sectors: total_sectors,
-                label: sd_label,
-            });
-
-            // Register I/O handler
-            super::blockdev::mark_removable(disk_id);
-            super::register_device_io(disk_id, sdhci_read, sdhci_write);
-
-            // Scan partitions and auto-mount under /Volumes/
-            super::blockdev::scan_and_register_partitions(disk_id);
-            super::blockdev::auto_mount_removable(disk_id);
-
-            crate::serial_println!(
-                "[OK] SDHCI: SD{} card ({} sectors, RCA={:#06x})",
-                if is_sdhc { "HC" } else { "SC" },
-                total_sectors,
-                rca
-            );
-
-            // Emit device attached event
-            crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
-                crate::ipc::event_bus::EVT_DEVICE_ATTACHED,
-                disk_id as u32,
-                0,
-                0,
-                0,
-            ));
-        }
-        None => {
-            crate::serial_println!("  SDHCI: card initialization failed");
-            *SDHCI_STATE.lock() = Some(SdhciController {
-                mmio,
-                irq,
-                card_rca: 0,
-                card_inserted: false,
-                card_sdhc: false,
-                total_sectors: 0,
-                disk_id: 10,
-                bounce: None,
-            });
-        }
-    }
-
     true
+}
+
+fn inserted(mmio: u64) -> bool {
+    let wanted = STATE_CARD_INSERTED | STATE_CARD_STABLE;
+    unsafe { rd32(mmio, SDHCI_PRESENT_STATE) & wanted == wanted }
+}
+
+/// Power up a card and make it ready. The controller cuts the power itself
+/// when a card is pulled out.
+fn start_card(sd: &mut SdhciController) -> bool {
+    let mmio = sd.mmio;
+    unsafe {
+        wr32(mmio, SDHCI_INT_STATUS, 0xFFFF_FFFF);
+        wr8(mmio, SDHCI_POWER_CONTROL, 0x0F); // SD Bus Power + 3.3V
+    }
+    reset_lines(mmio);
+    // Identification runs at 400 kHz or less.
+    set_clock(mmio, sd.base_mhz, 400);
+    // The card needs 74 clock cycles after power-up.
+    crate::arch::hal::delay_ms(2);
+    let Some((rca, is_sdhc, sectors)) = init_card(mmio) else {
+        crate::serial_println!("  SDHCI: card initialization failed");
+        return false;
+    };
+    set_clock(mmio, sd.base_mhz, 25_000);
+    sd.card_rca = rca;
+    sd.card_sdhc = is_sdhc;
+    sd.total_sectors = sectors;
+    sd.locked = unsafe { rd32(mmio, SDHCI_PRESENT_STATE) } & STATE_WRITE_ENABLED == 0;
+    sd.card_inserted = true;
+    true
+}
+
+/// Announce the card that is ready, and mount what is on it. The state must
+/// not be locked, looking for partitions reads through it.
+fn publish() -> bool {
+    use super::blockdev;
+    let Some((is_sdhc, sectors, rca)) =
+        SDHCI_STATE.lock().as_ref().filter(|sd| sd.card_inserted).map(|sd| (sd.card_sdhc, sd.total_sectors, sd.card_rca))
+    else {
+        return false;
+    };
+    let mut label = [0u8; 40];
+    let name: &[u8] = if is_sdhc { b"SD/SDHC Card" } else { b"SD Card" };
+    label[..name.len()].copy_from_slice(name);
+    blockdev::mark_removable(DISK);
+    super::register_device_io(DISK, sdhci_read, sdhci_write);
+    blockdev::register_device(blockdev::BlockDevice {
+        transport: blockdev::Transport::Sd,
+        id: 0,
+        disk_id: DISK,
+        partition: None,
+        part_type: crate::fs::partition::PartitionType::Empty,
+        start_lba: 0,
+        size_sectors: sectors,
+        label,
+    });
+    blockdev::scan_and_register_partitions(DISK);
+    if !crate::boot::SETUP_MODE.load(Ordering::Relaxed) {
+        blockdev::auto_mount_removable(DISK);
+    }
+    crate::serial_println!(
+        "[OK] SDHCI: SD{} card ({} sectors, RCA={:#06x})",
+        if is_sdhc { "HC" } else { "SC" },
+        sectors,
+        rca
+    );
+    crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
+        crate::ipc::event_bus::EVT_DEVICE_ATTACHED,
+        DISK as u32,
+        0,
+        0,
+        0,
+    ));
+    true
+}
+
+pub(crate) fn present() -> bool {
+    PRESENT.load(Ordering::Acquire)
+}
+
+/// Whether another card may take the place of this disk
+pub(crate) fn owns(disk: u8) -> bool {
+    disk == DISK && present()
+}
+
+/// Whether the switch on this card forbids writing
+pub(crate) fn read_only(disk: u8) -> bool {
+    disk == DISK && present() && SDHCI_STATE.lock().as_ref().is_some_and(|sd| sd.card_inserted && sd.locked)
+}
+
+/// Notices cards that are inserted and pulled out.
+pub(crate) extern "C" fn worker() {
+    use super::blockdev;
+    use crate::arch::hal;
+    let mut published = blockdev::find_device(DISK, None).is_some();
+    // Ejected by the user or not usable: leave the card alone until it changes.
+    let mut leave = false;
+    loop {
+        crate::task::scheduler::sleep_until(hal::timer_current_ticks().wrapping_add((hal::timer_frequency_hz() as u32 / 4).max(1)));
+        let Some(mmio) = SDHCI_STATE.lock().as_ref().map(|sd| sd.mmio) else { return };
+        let gone = !inserted(mmio) || unsafe { rd32(mmio, SDHCI_INT_STATUS) } & INT_CARD_REMOVE != 0;
+        let ejected = published && blockdev::find_device(DISK, None).is_none();
+        if gone || ejected {
+            if let Some(sd) = SDHCI_STATE.lock().as_mut() {
+                sd.card_inserted = false;
+            }
+            if published && !ejected && !blockdev::detach(DISK, true) {
+                continue;
+            }
+            published = false;
+            leave = !gone;
+            if !gone || !inserted(mmio) {
+                continue;
+            }
+        }
+        if published || leave || blockdev::find_device(DISK, None).is_some() || super::has_io_override(DISK) {
+            continue;
+        }
+        // Contacts bounce while a card slides in.
+        crate::task::scheduler::sleep_until(hal::timer_current_ticks().wrapping_add((hal::timer_frequency_hz() as u32 / 10).max(1)));
+        if !inserted(mmio) {
+            continue;
+        }
+        let ready = SDHCI_STATE.lock().as_mut().is_some_and(start_card);
+        published = ready && publish();
+        leave = !published;
+    }
 }
 
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
@@ -680,13 +733,4 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     } else {
         None
     }
-}
-
-/// Check if an SD card is currently inserted.
-pub fn is_card_inserted() -> bool {
-    SDHCI_STATE
-        .lock()
-        .as_ref()
-        .map(|s| s.card_inserted)
-        .unwrap_or(false)
 }

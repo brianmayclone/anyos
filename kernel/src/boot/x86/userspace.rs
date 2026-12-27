@@ -52,6 +52,9 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     if !crate::boot::SETUP_MODE.load(Ordering::Relaxed) {
         task::scheduler::spawn(drivers::storage::optical::worker, 50, "optical");
     }
+    if drivers::storage::sdhci::present() {
+        task::scheduler::spawn(drivers::storage::sdhci::worker, 50, "sdhci_hotplug");
+    }
     if drivers::rts522a::native::enabled() {
         task::scheduler::spawn(drivers::rts522a::native::worker, 50, "rts522a_hotplug");
     }

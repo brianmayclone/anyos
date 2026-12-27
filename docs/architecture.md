@@ -723,7 +723,7 @@ I/O is routed to the active backend, auto-detected at boot:
 | **Intel VMD** | NVMe drives behind Intel Rapid Storage (`drivers/storage/vmd.rs`); no RAID volumes |
 | **ATAPI** | CD-ROM / ISO 9660 access |
 | **LSI SCSI** | LSI MegaRAID SCSI controller |
-| **SDHCI** | SD Host Controller (PCI class 08:05, SD/SDHC/SDXC cards, DMA with PIO fallback, Realtek/O2 Micro/Genesys Logic) |
+| **SDHCI** | SD Host Controller (PCI class 08:05, SD/SDHC/SDXC cards, inserted and pulled out while running, DMA with PIO fallback, Realtek/O2 Micro/Genesys Logic) |
 
 The NVMe driver gives every CPU a queue, up to eight on the first drive and two
 on the others. Requests go to the drive at once and do not take the global disk

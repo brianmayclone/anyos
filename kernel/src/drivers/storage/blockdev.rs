@@ -85,7 +85,7 @@ impl BlockDevice {
                 // IDs are retired on detach, so a saved clone must never
                 // return bytes from a replacement card.
                 #[cfg(target_arch = "x86_64")]
-                if crate::drivers::rts522a::native::read_only(did) {
+                if super::sdhci::owns(did) || super::read_only(did) {
                     if get_device(self.id).is_none() {
                         return false;
                     }

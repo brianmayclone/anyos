@@ -45,7 +45,7 @@ pub(super) fn mount(path: &str, device: BlockDevice) -> Result<(), FsError> {
     let disk = Disk { disk: device.disk_id, start: device.start_lba as u32 };
     let mut volume = Volume::open(disk, device.size_sectors)?;
     #[cfg(target_arch = "x86_64")]
-    if crate::drivers::rts522a::native::read_only(device.disk_id) {
+    if crate::drivers::storage::read_only(device.disk_id) {
         volume.protect();
     }
     crate::serial_println!("vfs: {} has {:?}", path, volume.kind);
