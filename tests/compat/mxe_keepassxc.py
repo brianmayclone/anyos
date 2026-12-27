@@ -8,7 +8,8 @@ import sys
 import tempfile
 
 STEPS = r"""
-wait 14
+expect "first_present tid=" 90
+wait 10
 click 450 386
 wait 1
 click 180 12
