@@ -18,6 +18,25 @@ mod source;
 const TESTED: &str = include_str!("../../apps/store/catalog.tsv");
 const DEBIAN: &str = include_str!("../../apps/store/debian.tsv");
 
+/// Files with one entry per line, so no parser is needed.
+#[test]
+fn every_description_is_translated() {
+    for (language, texts) in [
+        ("de", include_str!("../../sysroot/System/translations/de.json")),
+        ("fr", include_str!("../../sysroot/System/translations/fr.json")),
+        ("it", include_str!("../../sysroot/System/translations/it.json")),
+    ] {
+        let linux = TESTED.lines().skip(1).filter_map(|row| row.split('\t').nth(4));
+        let mac = include_str!("../../libs/libmxecore/catalog.tsv")
+            .lines()
+            .filter(|row| !row.starts_with('#'))
+            .filter_map(|row| row.split('\t').nth(10));
+        for text in linux.chain(mac).filter(|text| !text.is_empty()) {
+            assert!(texts.contains(&format!("\"{text}\": ")), "{language}: {text}");
+        }
+    }
+}
+
 #[test]
 fn validate_debian_before_replacing_cache() {
     assert!(catalog::valid_debian(DEBIAN));
