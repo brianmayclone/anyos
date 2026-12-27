@@ -1,6 +1,6 @@
 //! Shared file transaction for signed online updates and trusted installer media.
 //! Only the caller chooses a volume, validates the manifest and acquires the lock.
-use super::manifest::FileEntry;
+use super::{journal::{self, Place}, manifest::FileEntry};
 use alloc::string::String;
 use anyos_std::fs::{self, File, Read, Write};
 use libtls::crypto::sha256::Sha256;
@@ -137,11 +137,18 @@ fn revert_failed_swap(change: &Change) -> bool {
     }
 }
 
-pub(super) fn publish(changes: &[Change]) -> Result<()> {
+/// Writes down what is about to be exchanged, before the first copy is made.
+pub(super) fn announce(place: Place, changes: &[Change]) -> Result<()> {
+    journal::begin(place, changes.iter().map(|c| (c.target, c.temp.as_str(), c.backup.as_str(), c.existed)))
+}
+
+pub(super) fn publish(place: Place, changes: &[Change]) -> Result<()> {
+    journal::ready(place)?;
     for (i, c) in changes.iter().enumerate() {
         let saved = c.atomic_swap || !c.existed || fs::rename(c.target, &c.backup) == 0;
         if !saved || fs::rename(&c.temp, c.target) != 0 {
-            let mut ok = !c.atomic_swap || revert_failed_swap(c);
+            let mut ok = journal::back(place).is_ok();
+            ok &= !c.atomic_swap || revert_failed_swap(c);
             if saved && c.existed && !c.atomic_swap {
                 ok &= fs::rename(&c.backup, c.target) == 0;
             }

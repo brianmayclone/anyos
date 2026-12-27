@@ -7,16 +7,20 @@ use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs::{self, File, Read};
 use libtls::crypto::sha256::Sha256;
 
+#[path = "../../../bin/sysupdate/src/journal.rs"]
+mod journal;
 #[path = "../../../bin/sysupdate/src/manifest.rs"]
 mod manifest;
 #[path = "../../../bin/sysupdate/src/replacement.rs"]
 mod replacement;
-use replacement::{matches, parents, prepare, publish, stat, Change};
+use journal::Place;
+use replacement::{announce, matches, parents, prepare, publish, stat, Change};
 type Result<T> = core::result::Result<T, &'static str>;
 
 const ROOT: &str = "/mnt/target";
 const ESP: &str = "/mnt/updateesp";
 const LOCK: &str = "/mnt/target/System/.sysupdate";
+const PLACE: Place = Place { root: ROOT, boot: ESP };
 const BOOT: &str = "/System/Boot/bootx64.efi";
 const EFI_TARGET: &str = "/mnt/updateesp/EFI/BOOT/BOOTX64.EFI";
 const KERNEL_TARGET: &str = "/mnt/updateesp/System/kernel.bin";
@@ -291,6 +295,11 @@ fn update(installed: &Installed, progress: fn(u32), phase: fn(&str), log: fn(&st
             targets.push((item, String::from(dst), true));
         }
     }
+    const UNFINISHED: &str = "An unfinished update was found.";
+    if journal::pending(PLACE) {
+        log("Finishing an update that was interrupted");
+        journal::recover(PLACE).map_err(|_| UNFINISHED)?;
+    }
     let mut buf = vec![0; 64 * 1024];
     let mut changes = Vec::new();
     let mut needed = [8 * 1024 * 1024u64, 0];
@@ -310,10 +319,6 @@ fn update(installed: &Installed, progress: fn(u32), phase: fn(&str), log: fn(&st
         if !boot {
             parents(target, false, ROOT.len())?
         }
-        let info = stat(target)?;
-        if *boot && !info.is_some_and(|s| s[0] == 0 && s[1] != 0) {
-            return Err("The anyOS boot volume is incomplete.");
-        }
         // A previous swap can leave the new target in place alongside its backup.
         let (temp, backup) = match target.as_str() {
             KERNEL_TARGET => (
@@ -326,8 +331,10 @@ fn update(installed: &Installed, progress: fn(u32), phase: fn(&str), log: fn(&st
             ),
             _ => (format!("{target}.au-new"), format!("{target}.au-old")),
         };
-        if stat(&temp)?.is_some() || (!boot && stat(&backup)?.is_some()) {
-            return Err("An unfinished update was found.");
+        journal::settle(target, &temp, &backup, *boot).map_err(|_| UNFINISHED)?;
+        let info = stat(target)?;
+        if *boot && !info.is_some_and(|s| s[0] == 0 && s[1] != 0) {
+            return Err("The anyOS boot volume is incomplete.");
         }
         if matches(target, file, &mut buf)? {
             continue;
@@ -360,6 +367,7 @@ fn update(installed: &Installed, progress: fn(u32), phase: fn(&str), log: fn(&st
         {
             return Err("Not enough free space for this update.");
         }
+        announce(PLACE, &changes)?;
         phase("Staging and verifying the update");
         let stage_total: u64 = changes.iter().map(|c| weight(c.file.size)).sum();
         let mut staged = 0u64;
@@ -400,15 +408,14 @@ fn update(installed: &Installed, progress: fn(u32), phase: fn(&str), log: fn(&st
         }
         phase("Activating verified files");
         progress(92);
-        publish(&changes)
+        publish(PLACE, &changes)
     })();
     if result != Err("recovery") {
         for change in &changes {
             fs::unlink(&change.temp);
         }
-        fs::unlink(LOCK);
+        journal::finish(PLACE)?;
     }
-    fs::sync();
     match result {
         Err("recovery") => Err("Rollback incomplete. Keep the backup files."),
         Err("install") => Err("Update cancelled. Previous files restored."),

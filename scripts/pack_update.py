@@ -74,7 +74,10 @@ def package(root, kernel, dest, version, *, manifest_only=False):
             ):
                 raise ValueError(f"Unrepresentable path {name!r}")
             files.append((name, path))
-    files.sort()
+    # The installer reads which release is on a disk. Its own medium has the file.
+    if not (root / "System/version").exists():
+        files.append(("/System/version", (version + "\n").encode("ascii")))
+    files.sort(key=lambda file: file[0])
     files.append(("/System/krnl64", kernel))
     dest.mkdir(exist_ok=True, parents=True)
     records = []
@@ -86,7 +89,7 @@ def package(root, kernel, dest, version, *, manifest_only=False):
             if name.lower() in names:
                 raise ValueError(f"Case collision for {name}")
             names.add(name.lower())
-            content = path.read_bytes()
+            content = path if isinstance(path, bytes) else path.read_bytes()
             records.append(
                 f"{hashlib.sha256(content).hexdigest()}\t{len(content)}\t{name}\n"
             )

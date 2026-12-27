@@ -30,6 +30,7 @@ mod windows_update;
 fn t(en: &'static str, _: &'static str) -> &'static str {
     en
 }
+mod journal;
 mod manifest;
 mod replacement;
 mod transaction;

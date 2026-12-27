@@ -1,8 +1,9 @@
 //! All replacement files are staged and read back before the first rename.
 //! Publish the kernel last. Keep backups on any rollback failure.
 use super::{
+    journal::{self, Place},
     manifest::{Manifest, KERNEL},
-    replacement::{matches, parents, prepare, publish, stat, Change},
+    replacement::{announce, matches, parents, prepare, publish, stat, Change},
     Result, Source,
 };
 use alloc::{format, string::String, vec, vec::Vec};
@@ -12,6 +13,7 @@ use anyos_std::{
 };
 use core::sync::atomic::{AtomicU32, Ordering};
 
+const HERE: Place = Place { root: "", boot: "/boot" };
 const LOCK: &str = "/System/.sysupdate";
 const CACHE: &str = "/System/.sysupdate/transfer";
 const EFI: &str = "/boot/System/kernel.bin";
@@ -35,11 +37,7 @@ extern "C" fn downloaded(done: u32, _total: u32, size: u64) {
 }
 
 fn install(src: &Source, size: u32, changes: &[Change], buf: &mut [u8]) -> Result<()> {
-    for c in changes {
-        if stat(&c.temp)?.is_some() || (stat(&c.backup)?.is_some() && c.target != EFI) {
-            return Err("busy");
-        }
-    }
+    announce(HERE, changes)?;
     let path = if src.online {
         if !libhttp_client::download_progress(&src.path("payload"), CACHE, downloaded, size as u64)
         {
@@ -69,10 +67,29 @@ fn install(src: &Source, size: u32, changes: &[Change], buf: &mut [u8]) -> Resul
             return Err("storage");
         }
     }
-    publish(changes)
+    publish(HERE, changes)
 }
 
 pub fn execute(src: &Source, plan: &Manifest, apply: bool) -> Result<()> {
+    if !apply {
+        return exchange(src, plan, false);
+    }
+    // `init` finishes what an earlier start left behind, so this one is alive.
+    if stat(LOCK)?.is_some() || fs::mkdir(LOCK) != 0 {
+        return Err("busy");
+    }
+    let result = exchange(src, plan, true);
+    // The next start tries again to bring the old files back.
+    if result != Err("recovery") {
+        journal::finish(HERE)?;
+    }
+    result?;
+    println!("UPDATE PROGRESS 100");
+    println!("UPDATE DONE {}", plan.tag);
+    Ok(())
+}
+
+fn exchange(src: &Source, plan: &Manifest, apply: bool) -> Result<()> {
     let kernel = kernel_path()?;
     let mut changes = Vec::new();
     let mut bytes = 0u64;
@@ -84,10 +101,6 @@ pub fn execute(src: &Source, plan: &Manifest, apply: bool) -> Result<()> {
             file.path
         };
         parents(target, false, 0)?;
-        if matches(target, file, &mut buf)? {
-            continue;
-        }
-        let info = stat(target)?;
         let (temp, backup) = if target == EFI {
             (
                 String::from("/boot/System/kernel.new"),
@@ -96,6 +109,13 @@ pub fn execute(src: &Source, plan: &Manifest, apply: bool) -> Result<()> {
         } else {
             (format!("{}.au-new", target), format!("{}.au-old", target))
         };
+        if apply {
+            journal::settle(target, &temp, &backup, target == EFI)?;
+        }
+        if matches(target, file, &mut buf)? {
+            continue;
+        }
+        let info = stat(target)?;
         bytes += file.size as u64;
         changes.push(Change {
             file,
@@ -125,24 +145,11 @@ pub fn execute(src: &Source, plan: &Manifest, apply: bool) -> Result<()> {
     if fs::statfs("/").ok_or("storage")?.free_bytes < needed {
         return Err("storage");
     }
-    if stat(LOCK)?.is_some() || fs::mkdir(LOCK) != 0 {
-        return Err("busy");
-    }
     let result = install(src, plan.size, &changes, &mut buf);
-    if result != Err("busy") && result != Err("recovery") {
+    if result != Err("recovery") {
         for change in &changes {
             fs::unlink(&change.temp);
         }
     }
-    if src.online {
-        fs::unlink(CACHE);
-    }
-    if result != Err("recovery") {
-        fs::unlink(LOCK);
-    }
-    fs::sync();
-    result?;
-    println!("UPDATE PROGRESS 100");
-    println!("UPDATE DONE {}", plan.tag);
-    Ok(())
+    result
 }

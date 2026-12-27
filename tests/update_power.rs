@@ -1,0 +1,332 @@
+//! The power fails after every single step of an update, and again after every
+//! step of the recovery. The system is then completely old or completely new.
+#![allow(dead_code)]
+extern crate alloc;
+extern crate self as anyos_std;
+extern crate self as libtls;
+
+#[path = "../libs/libtls/src/crypto/sha256.rs"]
+pub mod sha256;
+pub mod crypto {
+    pub use crate::sha256;
+}
+#[path = "../bin/sysupdate/src/journal.rs"]
+mod journal;
+#[path = "../bin/sysupdate/src/manifest.rs"]
+mod manifest;
+#[path = "../bin/sysupdate/src/replacement.rs"]
+mod replacement;
+
+use journal::{Outcome, Place};
+use manifest::FileEntry;
+use replacement::{announce, prepare, publish, Change};
+use std::{cell::RefCell, collections::BTreeMap};
+
+/// The content of a folder is `None`.
+type Disk = BTreeMap<String, Option<Vec<u8>>>;
+#[derive(Default)]
+struct State {
+    disk: Disk,
+    /// Changes until the power fails
+    left: Option<u32>,
+    /// This name can not be replaced.
+    stuck: Option<&'static str>,
+}
+thread_local!(static STATE: RefCell<State> = RefCell::default());
+struct PowerFailure;
+
+fn change<T>(f: impl FnOnce(&mut Disk) -> T) -> T {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if let Some(left) = &mut s.left {
+            if *left == 0 {
+                drop(s);
+                std::panic::resume_unwind(Box::new(PowerFailure));
+            }
+            *left -= 1;
+        }
+        f(&mut s.disk)
+    })
+}
+fn disk() -> Disk {
+    STATE.with(|s| s.borrow().disk.clone())
+}
+
+pub mod error {
+    pub enum Error {
+        NotFound,
+    }
+}
+pub mod fs {
+    use super::*;
+    pub use std::io::{Read, Write};
+    pub struct File {
+        path: String,
+        data: std::io::Cursor<Vec<u8>>,
+        new: bool,
+    }
+    impl File {
+        pub fn open(path: &str) -> Result<Self, ()> {
+            let data = disk().get(path).cloned().flatten().ok_or(())?;
+            Ok(Self { path: path.into(), data: std::io::Cursor::new(data), new: false })
+        }
+        pub fn create(path: &str) -> Result<Self, ()> {
+            change(|disk| disk.insert(path.into(), Some(Vec::new())));
+            Ok(Self { path: path.into(), data: Default::default(), new: true })
+        }
+        pub fn fd(&self) -> u32 {
+            if self.new {
+                change(|disk| disk.insert(self.path.clone(), Some(self.data.get_ref().clone())));
+            }
+            0
+        }
+    }
+    impl Read for File {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            self.data.read(b)
+        }
+    }
+    impl Write for File {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.data.write(b)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    /// Every file of the new release has this content.
+    pub fn read(_: u32, b: &mut [u8]) -> u32 {
+        b.fill(2);
+        b.len() as u32
+    }
+    pub fn lseek(_: u32, n: i32, _: i32) -> u32 {
+        n as u32
+    }
+    pub fn read_to_string(path: &str) -> Result<String, ()> {
+        String::from_utf8(disk().get(path).cloned().flatten().ok_or(())?).map_err(|_| ())
+    }
+    pub fn lstat_result(path: &str, stat: &mut [u32; 7]) -> Result<u32, error::Error> {
+        match disk().get(path).ok_or(error::Error::NotFound)? {
+            Some(data) => stat[1] = data.len() as u32,
+            None => stat[0] = 1,
+        }
+        Ok(0)
+    }
+    pub fn fsync(_: i32) -> bool {
+        true
+    }
+    pub fn sync() {}
+    pub fn chmod(_: &str, _: u16) -> u32 {
+        0
+    }
+    pub fn mkdir(path: &str) -> u32 {
+        change(|disk| disk.insert(path.into(), None));
+        0
+    }
+    pub fn unlink(path: &str) -> u32 {
+        // The boot volume never removes a file that it starts from.
+        assert!(path != KERNEL && !path.ends_with("BOOTX64.EFI"));
+        change(|disk| disk.remove(path).is_none() as u32)
+    }
+    pub fn rename(old: &str, new: &str) -> u32 {
+        if STATE.with(|s| s.borrow().stuck == Some(new)) && old.ends_with("new") {
+            return 1;
+        }
+        change(|disk| {
+            assert!(!new.starts_with("/boot/EFI"), "the running system can not do that");
+            if new.starts_with("/boot") && disk.contains_key(new) {
+                return 1;
+            }
+            let Some(data) = disk.remove(old) else { return 1 };
+            let previous = disk.insert(new.into(), data);
+            if let Some(previous) = previous.filter(|_| new.starts_with("/esp")) {
+                // Both names change in one sector.
+                assert!(disk.insert(old.rsplit_once('.').unwrap().0.to_string() + ".bak", previous).is_none());
+            }
+            0
+        })
+    }
+}
+
+const KERNEL: &str = "/boot/System/kernel.bin";
+const NAMES: [&str; 4] = ["/Libraries/a.so", "/System/new", "/System/init", KERNEL];
+const RUNNING: Place = Place { root: "", boot: "/boot" };
+const DISC: Place = Place { root: "/disk", boot: "/esp" };
+
+fn paths(place: Place) -> Vec<String> {
+    let mut names: Vec<String> = NAMES
+        .iter()
+        .map(|n| match n.strip_prefix("/boot") {
+            Some(rest) => format!("{}{rest}", place.boot),
+            None => format!("{}{n}", place.root),
+        })
+        .collect();
+    if place.root != "" {
+        names.insert(3, "/esp/EFI/BOOT/BOOTX64.EFI".into());
+    }
+    names
+}
+
+fn old_system(place: Place) {
+    let mut disk = Disk::new();
+    for folder in ["/System", "/Libraries"] {
+        disk.insert(format!("{}{folder}", place.root), None);
+    }
+    for path in paths(place).into_iter().filter(|p| !p.ends_with("/new")) {
+        disk.insert(path, Some(vec![1; 8]));
+    }
+    STATE.with(|s| *s.borrow_mut() = State { disk, ..State::default() });
+}
+
+fn update(place: Place) -> Result<(), &'static str> {
+    let mut hash = sha256::Sha256::new();
+    hash.update(&[2; 8]);
+    let file = FileEntry { path: "", size: 8, hash: hash.finalize(), offset: 0 };
+    let paths = paths(place);
+    let changes: Vec<_> = paths
+        .iter()
+        .map(|target| {
+            let boot = target.starts_with(place.boot);
+            let name = target.strip_suffix(".bin").or(target.strip_suffix(".EFI")).unwrap_or(target);
+            let (temp, backup) = if boot { (".new", ".bak") } else { (".au-new", ".au-old") };
+            Change {
+                file: &file,
+                target,
+                temp: format!("{name}{temp}"),
+                backup: format!("{name}{backup}"),
+                existed: !target.ends_with("/new"),
+                mode: 0,
+                boot,
+                atomic_swap: boot && place.root != "",
+            }
+        })
+        .collect();
+    fs::mkdir(&format!("{}/System/.sysupdate", place.root));
+    announce(place, &changes)?;
+    fs::File::create(&format!("{}/System/.sysupdate/transfer", place.root)).map_err(|_| "transfer")?;
+    let source = fs::File::open(&paths[0]).map_err(|_| "source")?;
+    for c in &changes {
+        prepare(c, &source, &mut [0; 64], 0, c.target.len())?;
+    }
+    let result = publish(place, &changes);
+    if result != Err("recovery") {
+        for c in &changes {
+            fs::unlink(&c.temp);
+        }
+        journal::finish(place)?;
+    }
+    result
+}
+
+/// Runs until the power fails after `steps` changes. `None`: it did not.
+fn cut<T>(steps: u32, f: impl FnOnce() -> T) -> Option<T> {
+    STATE.with(|s| s.borrow_mut().left = Some(steps));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    STATE.with(|s| s.borrow_mut().left = None);
+    match result {
+        Ok(result) => Some(result),
+        Err(why) if why.is::<PowerFailure>() => None,
+        Err(why) => std::panic::resume_unwind(why),
+    }
+}
+
+/// 1 or 2, the release that all files come from
+fn release(place: Place, step: &str) -> u8 {
+    let disk = disk();
+    let paths = paths(place);
+    let version = disk[&paths[0]].as_ref().unwrap()[0];
+    for path in &paths {
+        let expected = (version == 2 || !path.ends_with("/new")).then(|| vec![version; 8]);
+        assert_eq!(disk.get(path).cloned().flatten(), expected, "{path} {step}");
+    }
+    let rest: Vec<_> = disk
+        .keys()
+        .filter(|name| !paths.contains(name) && !name.ends_with("/System") && !name.ends_with("/Libraries"))
+        .filter(|name| !name.ends_with(".bak"))
+        .collect();
+    assert!(rest.is_empty(), "{rest:?} {step}");
+    version
+}
+
+fn every_step(place: Place, stuck: Option<&'static str>) -> Vec<u8> {
+    let mut releases = Vec::new();
+    for first in 0.. {
+        for second in 0.. {
+            old_system(place);
+            STATE.with(|s| s.borrow_mut().stuck = stuck);
+            let done = cut(first, || update(place)).is_some();
+            STATE.with(|s| s.borrow_mut().stuck = None);
+            if done {
+                release(place, "without a power failure");
+                return releases;
+            }
+            let step = format!("after {first} and {second} steps");
+            let system = || paths(place).iter().map(|p| disk().get(p).cloned()).collect::<Vec<_>>();
+            let before = system();
+            let outcome = cut(second, || journal::recover(place).unwrap());
+            if outcome.is_none() {
+                journal::recover(place).unwrap();
+            }
+            let version = release(place, &step);
+            assert!(!journal::pending(place));
+            if let Some(outcome) = outcome {
+                // What has changed needs another start.
+                assert!(system() == before || outcome == Outcome::Changed, "{step}");
+                releases.push(version);
+                break;
+            }
+        }
+    }
+    unreachable!()
+}
+
+#[test]
+fn the_running_system_is_never_a_mixture() {
+    let releases = every_step(RUNNING, None);
+    assert!(releases.starts_with(&[1]) && releases.ends_with(&[2]), "{releases:?}");
+    assert!(releases.windows(2).all(|two| two[0] <= two[1]), "{releases:?}");
+}
+
+#[test]
+fn the_installer_never_leaves_a_mixture() {
+    let releases = every_step(DISC, None);
+    assert!(releases.starts_with(&[1]) && releases.ends_with(&[2]), "{releases:?}");
+}
+
+#[test]
+fn a_failed_exchange_is_taken_back() {
+    old_system(RUNNING);
+    STATE.with(|s| s.borrow_mut().stuck = Some("/System/init"));
+    assert_eq!(update(RUNNING), Err("install"));
+    assert_eq!(release(RUNNING, ""), 1);
+}
+
+#[test]
+fn a_lock_of_an_older_release_does_not_stay() {
+    old_system(RUNNING);
+    let before = disk();
+    fs::mkdir("/System/.sysupdate");
+    let _ = fs::File::create("/System/.sysupdate/transfer");
+    assert_eq!(journal::recover(RUNNING), Ok(Outcome::Dropped));
+    assert_eq!(disk(), before);
+    assert_eq!(journal::recover(RUNNING), Ok(Outcome::Nothing));
+}
+
+#[test]
+fn a_journal_of_the_installer_is_finished_by_the_running_system() {
+    old_system(RUNNING);
+    let loader = "/boot/EFI/BOOT/BOOTX64.EFI";
+    let init = ("/System/init", "/System/init.au-new", "/System/init.au-old", true);
+    let entries = [init, (loader, "/boot/EFI/BOOT/bootx64.new", "/boot/EFI/BOOT/bootx64.bak", true)];
+    change(|disk| {
+        disk.insert("/System/.sysupdate".into(), None);
+        disk.insert(loader.into(), Some(vec![1; 8]));
+        disk.insert(entries[0].1.into(), Some(vec![2; 8]));
+        disk.insert(entries[1].1.into(), Some(vec![2; 8]));
+    });
+    journal::begin(RUNNING, entries.into_iter()).unwrap();
+    journal::ready(RUNNING).unwrap();
+    assert_eq!(journal::recover(RUNNING), Ok(Outcome::Changed));
+    assert_eq!(disk()["/System/init"], Some(vec![2; 8]));
+    assert_eq!(disk()[loader], Some(vec![1; 8]));
+}

@@ -469,7 +469,7 @@ fn fsync_failure_during_staging_does_not_publish_any_files() {
 }
 
 #[test]
-fn matching_files_do_not_hide_an_interrupted_update() {
+fn leftovers_of_an_interrupted_update_do_not_block_the_next_one() {
     for (target, leftover) in [
         (format!("{ROOT}{}", FILES[1]), format!("{ROOT}{}.au-old", FILES[1])),
         (format!("{ROOT}{}", FILES[1]), format!("{ROOT}{}.au-new", FILES[1])),
@@ -477,18 +477,17 @@ fn matching_files_do_not_hide_an_interrupted_update() {
         (EFI.into(), "/mnt/updateesp/EFI/BOOT/bootx64.new".into()),
     ] {
         let d = setup(true);
-        let before = with(|s| {
+        with(|s| {
             let content = if target.starts_with(ROOT) {
                 s.files[FILES[1]].clone()
             } else {
                 vec![2; 512]
             };
             s.files.insert(target, content);
-            s.files.insert(leftover, vec![42]);
-            s.files.clone()
+            s.files.insert(leftover.clone(), vec![42]);
         });
-        assert_eq!(apply(&d), Err("An unfinished update was found."));
-        with(|s| assert_eq!(s.files, before));
+        assert_eq!(apply(&d), Ok(()));
+        with(|s| assert!(!s.files.contains_key(&leftover)));
     }
 }
 

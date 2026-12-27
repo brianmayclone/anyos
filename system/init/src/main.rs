@@ -21,6 +21,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 anyos_std::entry!(main);
 
 mod assets;
+#[allow(dead_code)]
+#[path = "../../../bin/sysupdate/src/journal.rs"]
+mod journal;
 mod retire_asl;
 mod retire_code;
 
@@ -314,6 +317,20 @@ fn worker_entry() {
     WORKER_DONE.store(true, Ordering::Release);
 }
 
+/// Finishes an update during which the power failed. This comes before the first
+/// window: `init` and the libraries can be of two releases now.
+fn finish_update() {
+    match journal::recover(journal::Place { root: "", boot: "/boot" }) {
+        Ok(journal::Outcome::Nothing) => {}
+        Ok(journal::Outcome::Dropped) => println!("init: an interrupted update had not changed anything"),
+        Ok(journal::Outcome::Changed) => {
+            println!("init: finished an interrupted update, starting again");
+            process::reboot();
+        }
+        Err(_) => println!("init: the interrupted update could not be finished"),
+    }
+}
+
 fn recover_pending_upgrade() {
     set_status("Finishing an interrupted update…");
     PROGRESS.store(2, Ordering::Release);
@@ -345,6 +362,7 @@ fn recover_pending_upgrade() {
 // ── Main (GUI) ──────────────────────────────────────────────────────────────
 
 fn main() {
+    finish_update();
     // Try GUI mode; fall back to headless if anyui is unavailable
     if !ui::init() {
         println!("init: no GUI available, running headless");

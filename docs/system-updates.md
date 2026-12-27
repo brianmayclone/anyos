@@ -1,8 +1,7 @@
 # Updating an x86-64 test installation
 
 Use a virtual machine and take a snapshot with the VM powered off. Keep a copy of the previous disk until the upgraded
-system has booted. Do not interrupt installation or power off during file
-replacement. Recovery after a power loss is not automatic.
+system has booted.
 
 ## Settings
 
@@ -48,7 +47,29 @@ The native client verifies an RSA-3072 signature on the manifest using either
 embedded public key. It checks paths, sizes, architecture and per-file
 SHA-256 hashes, stages changed files and reads them back before publishing.
 Renames preserve backups during replacement. On failure it tries to roll
-back in reverse order. A recovery error requires restoring the snapshot.
+back in reverse order.
+
+### After a power failure
+
+The updater writes a list of all files to `/System/.sysupdate` before it makes
+the first copy, and the mark `ready` once all copies are complete. `init` reads
+both before anything else (bin/sysupdate/src/journal.rs):
+
+* without `ready`, it removes the copies and the download. The old release
+  starts, and the update can be installed again.
+* with `ready`, it exchanges the remaining files and starts the computer again.
+* with `back`, an exchange had failed. It brings the old files back.
+
+The installer does the same for the disk that it upgrades. If the power fails
+while the files of the desktop are exchanged, the desktop may not start far
+enough for `init`. Then start the installer and choose the upgrade.
+
+Up to 0.5.6640, an interrupted update blocked all later ones with "Another
+update is already running". Remove the folder `/System/.sysupdate` as
+administrator to install the next one.
+
+### Kernel
+
 The kernel is published last. A recognized anyOS EFI partition keeps
 /boot/System/kernel.bak. The BIOS image uses /System/krnl64. The update
 is refused if no supported kernel path exists.
