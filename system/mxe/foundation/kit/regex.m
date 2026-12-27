@@ -92,3 +92,22 @@ static NSString *escape(NSString *s, const char *special) { NSMutableString *r =
 - (NSUInteger)replaceMatchesInString:(NSMutableString *)s options:(NSMatchingOptions)o range:(NSRange)r withTemplate:(NSString *)t { NSArray *all = [self matchesInString:s options:o range:r]; NSString *old = [[s copy] autorelease]; for (NSTextCheckingResult *m in [all reverseObjectEnumerator]) [s replaceCharactersInRange:[m range] withString:[self replacementStringForResult:m inString:old offset:0 template:t]]; return [all count]; }
 - (NSString *)stringByReplacingMatchesInString:(NSString *)s options:(NSMatchingOptions)o range:(NSRange)r withTemplate:(NSString *)t { NSMutableString *x = [[s mutableCopy] autorelease]; [self replaceMatchesInString:x options:o range:r withTemplate:t]; return x; }
 @end
+
+// What the methods of strings do with NSRegularExpressionSearch. An expression
+// with an error is found nowhere.
+static NSRegularExpression *of_search(NSString *pattern, NSStringCompareOptions o) {
+  return [NSRegularExpression regularExpressionWithPattern:pattern options:o & NSCaseInsensitiveSearch ? NSRegularExpressionCaseInsensitive : 0 error:NULL];
+}
+static NSMatchingOptions of_match(NSStringCompareOptions o) { return o & NSAnchoredSearch ? NSMatchingAnchored : 0; }
+
+@implementation NSString (MXEExpressions)
+- (NSRange)_rangeOfExpression:(NSString *)pattern options:(NSStringCompareOptions)o range:(NSRange)r {
+  NSRegularExpression *e = of_search(pattern, o);
+  return e ? [e rangeOfFirstMatchInString:self options:of_match(o) range:r] : NSMakeRange(NSNotFound, 0);
+}
+@end
+@implementation NSMutableString (MXEExpressions)
+- (NSUInteger)_replaceExpression:(NSString *)pattern with:(NSString *)template options:(NSStringCompareOptions)o range:(NSRange)r {
+  return [of_search(pattern, o) replaceMatchesInString:self options:of_match(o) range:r withTemplate:template];
+}
+@end
