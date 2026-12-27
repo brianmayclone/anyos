@@ -6,6 +6,8 @@ use core::mem::{align_of, offset_of, size_of};
 
 pub const FPSIMD_MAGIC: u32 = 0x4650_8001;
 pub const FRAME_SIZE: usize = size_of::<RtSigFrame>();
+/// MINSIGSTKSZ, larger than on x86-64 because of the area for extensions
+pub const MINIMUM_STACK: u64 = 5120;
 
 #[repr(C)]
 pub struct Stack {

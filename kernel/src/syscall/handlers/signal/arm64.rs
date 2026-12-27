@@ -8,7 +8,7 @@ use super::{
 use crate::arch::arm64::{exceptions::ExceptionFrame, syscall::with_interrupts};
 use crate::ipc::signal::{SignalInfo, SIGBUS, SIGFPE, SIGILL, SIGKILL, SIGSEGV, SIGSTOP, SIGTRAP};
 use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes, is_valid_user_ptr};
-use crate::syscall::linux::layout::signal::{ContextHeader, FpsimdContext, RtSigFrame, Stack, FPSIMD_MAGIC};
+use crate::syscall::linux::layout::signal::{ContextHeader, FpsimdContext, RtSigFrame, Stack, FPSIMD_MAGIC, MINIMUM_STACK};
 use crate::syscall::linux::{ERESTARTNOINTR, ERESTARTSYS};
 use crate::syscall::SyscallRegs;
 use crate::task::loader::SIGRETURN_TRAMPOLINE_ADDR;
@@ -100,7 +100,9 @@ pub(crate) fn after_fault(frame: &mut ExceptionFrame, syndrome: u64, addr: u64) 
             _ => (SIGBUS, 3, addr),
         },
         0x00 | 0x0e | 0x18 => (SIGILL, 1, pc),
-        0x22 | 0x26 => (SIGBUS, 1, addr),
+        0x22 => (SIGBUS, 1, addr),
+        // The processor reports no address for a misaligned stack.
+        0x26 => (SIGBUS, 1, frame.sp_el0),
         0x2c => (SIGFPE, 0, pc),
         0x30 | 0x3c => (SIGTRAP, 1, pc),
         0x32 => (SIGTRAP, 2, pc),
@@ -260,7 +262,22 @@ fn restore(frame: &mut ExceptionFrame) -> Option<()> {
     frame.sp_el0 = machine.sp;
     frame.elr_el1 = machine.pc;
     frame.spsr_el1 = machine.pstate & PSTATE_FLAGS;
+    restore_stack(&old.uc.uc_stack, machine.sp);
     Some(())
+}
+
+/// The stack for signals as the handler left it in the frame. As on Linux, a
+/// stack in use stays, and a wrong one is ignored.
+fn restore_stack(stack: &Stack, sp: u64) {
+    let (base, size) = scheduler::current_altstack(None);
+    if sp.wrapping_sub(base) < size {
+        return;
+    }
+    match stack.ss_flags {
+        2 => scheduler::current_altstack(Some((0, 0))),
+        0 | 1 if stack.ss_size >= MINIMUM_STACK => scheduler::current_altstack(Some((stack.ss_sp, stack.ss_size))),
+        _ => return,
+    };
 }
 
 /// The record with the vector registers. An empty record ends the list.

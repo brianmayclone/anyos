@@ -1,6 +1,12 @@
 use super::*;
+#[cfg(target_arch = "aarch64")]
+use super::layout::signal::MINIMUM_STACK;
 use crate::sync::spinlock::Spinlock;
 use core::sync::atomic::{AtomicU32, Ordering};
+
+/// MINSIGSTKSZ
+#[cfg(not(target_arch = "aarch64"))]
+const MINIMUM_STACK: u64 = 2048;
 
 static WAIT4_DEBUG_SEQ: AtomicU32 = AtomicU32::new(0);
 
@@ -1196,7 +1202,7 @@ pub(super) fn linux_sigaltstack(ss: u64, old_ss: u64, rsp: u64) -> u64 {
         let len = signal_word(&stack[2 * word..], word);
         match flags {
             2 => Some((0, 0)), // SS_DISABLE
-            0 if len < 2048 => return linux_err(ENOMEM),
+            0 if len < MINIMUM_STACK => return linux_err(ENOMEM),
             0 if word == 4 && addr + len > 1u64 << 32 => return linux_err(EFAULT),
             // The memory is only checked when a signal uses it, as on Linux.
             // .NET keeps a page without access at the lower end.
