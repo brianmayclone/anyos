@@ -49,6 +49,8 @@ fn relay(
 ) -> u32 {
     let mut buf = [0u8; 4096];
     let mut exit = None;
+    // After the end of the program, others can still write into its pipe.
+    let mut left = shell::PIPE_ROOM;
     loop {
         if exit.is_none() {
             terminal::forward(tid, stdin);
@@ -66,7 +68,10 @@ fn relay(
             output.save(exit.is_some());
         }
         let to_file = output.as_ref().is_some_and(|output| output.is_all());
-        let count = if to_file { 0 } else { ipc::pipe_read(pipe, &mut buf) };
+        let count = if to_file || left == 0 { 0 } else { ipc::pipe_read(pipe, &mut buf) };
+        if exit.is_some() {
+            left = left.saturating_sub(count as usize);
+        }
         if count == 0 || count == u32::MAX {
             if let Some(code) = exit {
                 let saved = output.take().map_or(Ok(()), shell::FileOutput::finish);

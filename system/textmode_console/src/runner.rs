@@ -204,11 +204,13 @@ fn drain_pipe(pipe: u32, output: &mut Option<FileOutput>, buf: &mut [u8], mut ke
     if let Some(output) = output {
         output.save(true);
     }
-    loop {
+    let mut left = shell::PIPE_ROOM;
+    while left > 0 {
         let n = ipc::pipe_read(pipe, &mut buf[kept..]);
         if n == 0 || n == u32::MAX {
             break;
         }
+        left = left.saturating_sub(n as usize);
         kept = write_output(buf, kept + n as usize);
     }
 }

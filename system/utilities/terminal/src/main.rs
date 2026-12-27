@@ -3156,7 +3156,7 @@ impl Shell {
 
             let status = process::try_waitpid(fp.tid);
             if status != process::STILL_RUNNING {
-                read_child(&mut fp, buf, usize::MAX);
+                read_child(&mut fp, buf, LAST_READS);
                 if fp.pipe_id != 0 {
                     ipc::pipe_close(fp.pipe_id);
                 }
@@ -4895,17 +4895,21 @@ fn paste(sess: &mut Session) {
     }
 }
 
+const READ: usize = 2048;
+/// For what is left of a program that has ended. The reads can be short.
+const LAST_READS: usize = 2 * anyos_std::shell::PIPE_ROOM / READ;
+
 fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, limit: usize) -> bool {
     if fp.pipe_id == 0 {
         return false;
     }
     if let Some(output) = &mut fp.output {
-        output.save(limit == usize::MAX);
+        output.save(limit == LAST_READS);
         if output.is_all() {
             return false;
         }
     }
-    let mut bytes = [0u8; 2048];
+    let mut bytes = [0u8; READ];
     let mut changed = false;
     for _ in 0..limit {
         let n = ipc::pipe_read(fp.pipe_id, &mut bytes);
@@ -4980,7 +4984,7 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
         return;
     }
     if status != process::STILL_RUNNING {
-        read_child(fp, &mut sess.buf, usize::MAX);
+        read_child(fp, &mut sess.buf, LAST_READS);
         sess.buf.finish_child(status != 0, now);
         let pipe_id = fp.pipe_id;
         let stdin_pipe_id = fp.stdin_pipe;
