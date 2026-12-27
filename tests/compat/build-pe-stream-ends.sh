@@ -5,7 +5,8 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 declare -A names=(
-    [kernel32]='ExitProcess@4 GetStdHandle@4 GetFileType@4 GetLastError@0 GetTickCount@0 Sleep@4 GetConsoleMode@8 ReadConsoleW@20 ReadConsoleA@20 SetConsoleTextAttribute@8 ReadFile@20 WriteFile@20 CreateFileW@28 CloseHandle@4 GetCommandLineW@0 GetModuleFileNameW@12 CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8'
+    [kernel32]='ExitProcess@4 GetStdHandle@4 GetFileType@4 GetLastError@0 GetTickCount@0 Sleep@4 GetConsoleMode@8 ReadConsoleW@20 ReadConsoleA@20 SetConsoleTextAttribute@8 ReadFile@20 WriteFile@20 CreateFileW@28 CloseHandle@4 GetCommandLineW@0 GetModuleFileNameW@12 CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8 GlobalAlloc@8 GlobalLock@4 GlobalUnlock@4'
+    [user32]='CreateWindowExW@48 DestroyWindow@4 OpenClipboard@4 EmptyClipboard@0 SetClipboardData@8 CloseClipboard@0'
 )
 for bits in 32 64; do
     if [[ $bits == 32 ]]; then machine=i386 target=i686 link=x86 out=$1; else machine=i386:x86-64 target=x86_64 link=x64 out=$2; fi

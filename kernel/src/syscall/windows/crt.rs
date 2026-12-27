@@ -172,15 +172,29 @@ pub(super) fn wxe_console_read_w(handle: u64, buffer: u64, count_chars: u64, rea
     };
     let count = count_chars as u32 as usize;
     let mut units = 0usize;
+    let mut unreadable = false;
+    // False once the buffer is full. The unit then comes with the next call.
     let mut put = |unit: u16| {
-        let stored = units < count && write_user_u16(buffer + units as u64 * 2, unit);
+        if units == count {
+            console_rest(unit);
+            return false;
+        }
+        let stored = write_user_u16(buffer + units as u64 * 2, unit);
+        unreadable |= !stored;
         units += usize::from(stored);
         stored
     };
-    let mut ended = count == 0 || line_feed_due(false) && put(10);
+    let mut ended = count == 0;
+    let mut room = count;
+    if !ended {
+        let rest = console_rest(0);
+        if rest != 0 {
+            ended = !put(rest) || rest == 10 || count == 1;
+            room -= 1;
+        }
+    }
     let mut character: Vec<u8> = Vec::new();
     let mut one = [0u8; 1];
-    let mut room = count;
     while !ended {
         let n = crate::syscall::handlers::read_fd_kernel(fd, &mut one, true);
         if n == 0 {
@@ -198,10 +212,7 @@ pub(super) fn wxe_console_read_w(handle: u64, buffer: u64, count_chars: u64, rea
         match one[0] {
             b'\r' => continue,
             b'\n' => {
-                put(13);
-                if !put(10) {
-                    line_feed_due(true);
-                }
+                let _ = put(13) && put(10);
                 break;
             }
             byte => character.push(byte),
@@ -219,17 +230,20 @@ pub(super) fn wxe_console_read_w(handle: u64, buffer: u64, count_chars: u64, rea
         character.clear();
         ended |= room == 0;
     }
+    if unreadable {
+        return 0;
+    }
     if read_ptr != 0 {
         let _ = write_user_u32(read_ptr, units as u32);
     }
     1
 }
 
-/// Whether the last line still owes its LF. Stores the new state.
-fn line_feed_due(now: bool) -> bool {
-    let Some(pd) = current_process_pd() else { return false };
+/// What the last line still owes, or 0. Stores the new state.
+fn console_rest(now: u16) -> u16 {
+    let Some(pd) = current_process_pd() else { return 0 };
     let mut processes = WXE_PROCESSES.lock();
-    processes.iter_mut().find(|p| p.pd == pd).is_some_and(|p| core::mem::replace(&mut p.console_line_feed, now))
+    processes.iter_mut().find(|p| p.pd == pd).map_or(0, |p| core::mem::replace(&mut p.console_rest, now))
 }
 
 fn console_error(code: u32) -> u64 {

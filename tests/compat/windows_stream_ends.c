@@ -32,6 +32,15 @@ API(U) GetModuleFileNameW(H, W *, U);
 API(int) CreateProcessW(const W *, W *, void *, void *, int, U, void *, const W *, void *, void *);
 API(U) WaitForSingleObject(H, U);
 API(int) GetExitCodeProcess(H, U *);
+API(H) GlobalAlloc(U, uintptr_t);
+API(void *) GlobalLock(H);
+API(int) GlobalUnlock(H);
+API(H) CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
+API(int) DestroyWindow(H);
+API(int) OpenClipboard(H);
+API(int) EmptyClipboard(void);
+API(H) SetClipboardData(U, H);
+API(int) CloseClipboard(void);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 static H in, out, err;
 static U length(const char *s) { U n = 0; while (s[n]) ++n; return n; }
@@ -55,6 +64,25 @@ static void talk(void) {
     CHECK(put(out, "again: ") && ReadConsoleA(in, part, 4, &n, 0) && n == 4 && part[0] == 'h' && part[3] == 'l');
     CHECK(ReadConsoleW(in, line, 2, &n, 0) && n == 2 && line[0] == 'o' && line[1] == '\r');
     CHECK(ReadConsoleW(in, line, 2, &n, 0) && n == 1 && line[0] == '\n');
+    // A character outside the first plane has two halves.
+    // It is in the clipboard for whoever cannot type it.
+    const H global = GlobalAlloc(2, 6);
+    W *smile = GlobalLock(global);
+    CHECK(smile);
+    smile[0] = 0xd83d, smile[1] = 0xde00, smile[2] = 0;
+    GlobalUnlock(global);
+    const H owner = CreateWindowExW(0, L"STATIC", 0, 0, 0, 0, 1, 1, 0, 0, 0, 0);
+    CHECK(owner && OpenClipboard(owner) && EmptyClipboard() && SetClipboardData(13, global) && CloseClipboard());
+    CHECK(DestroyWindow(owner));
+    CHECK(put(out, "paste the smile: "));
+    CHECK(ReadConsoleW(in, line, 1, &n, 0) && n == 1 && line[0] == 0xd83d);
+    CHECK(ReadConsoleW(in, line, 1, &n, 0) && n == 1 && line[0] == 0xde00);
+    CHECK(ReadConsoleW(in, line, 1, &n, 0) && n == 1 && line[0] == '\r');
+    // Nothing of a line is kept for the next one if the buffer cannot be written.
+    CHECK(ReadConsoleW(in, line, 1, &n, 0) && n == 1 && line[0] == '\n');
+    CHECK(put(out, "only Enter: ") && !ReadConsoleW(in, (void *)16, 1, &n, 0));
+    CHECK(put(out, "type x: ") && ReadConsoleW(in, line, 1, &n, 0) && n == 1 && line[0] == 'x');
+    CHECK(ReadConsoleW(in, line, 64, &n, 0) && n == 2 && line[0] == '\r' && line[1] == '\n');
     CHECK(!ReadConsoleA(out + 1000, part, 4, &sum, 0) && GetLastError() == 6);
     CHECK(put(out, "press Ctrl+C\r\n"));
     Sleep(60000);

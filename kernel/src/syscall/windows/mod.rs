@@ -303,8 +303,9 @@ struct WxeProcessState {
     console_modes: [u32; 2],
     /// Descriptors opened as CONIN$, see crt::open_console.
     console_inputs: Vec<u32>,
-    /// The LF of a line whose CR filled the buffer of ReadConsole.
-    console_line_feed: bool,
+    /// The next unit of the line where the buffer of ReadConsole was full, or
+    /// 0: the LF after a CR, or the second half of a surrogate pair.
+    console_rest: u16,
     created_filetime: u64,
     pd: u64,
     peb_base: u64,
@@ -400,7 +401,7 @@ pub fn register_process(init: WxeProcessInit) {
         rules: 0,
         console_modes: [0x1f7, 3],
         console_inputs: Vec::new(),
-        console_line_feed: false,
+        console_rest: 0,
         created_filetime,
         pd: init.pd,
         peb_base: init.peb_base,
@@ -3112,7 +3113,8 @@ const MAX_BOX_ARGUMENTS: usize = 4095;
 
 fn show_message_box(owner: u64, text: &str, caption: &str, flags: u32) -> u64 {
     if background::refuses_question() {
-        crate::serial_println!("wxe: a service has a message: {}: {}", caption, text);
+        // logd takes this over to the system log.
+        crate::serial_println!("wxe: a service has a message: {}: {}", background::Line(caption, 60), background::Line(text, 300));
         return 0;
     }
     if owner != 0 {

@@ -53,3 +53,19 @@ pub(super) fn refuses_question() -> bool {
     }
     refused
 }
+
+/// A text of a program for one line of the log: at most so many characters,
+/// and none that could begin another line or control a terminal.
+pub(super) struct Line<'a>(pub &'a str, pub usize);
+
+impl core::fmt::Display for Line<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        use core::fmt::Write;
+        for c in self.0.chars().take(self.1) {
+            // Marks for the direction of text can hide what stands there.
+            let hidden = c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            f.write_char(if hidden { ' ' } else { c })?;
+        }
+        if self.0.chars().nth(self.1).is_some() { f.write_str("...") } else { Ok(()) }
+    }
+}
