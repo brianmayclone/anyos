@@ -95,6 +95,11 @@
     orr     x0, x0, #(1 << 0)      /* M: MMU enable */
     orr     x0, x0, #(1 << 2)      /* C: Data cache enable */
     orr     x0, x0, #(1 << 12)     /* I: Instruction cache enable */
+    /* Programs may clear memory with DC ZVA, make code at run time and wait */
+    orr     x0, x0, #(3 << 14)     /* DZE, UCT */
+    orr     x0, x0, #(1 << 16)     /* nTWI */
+    orr     x0, x0, #(1 << 18)     /* nTWE */
+    orr     x0, x0, #(1 << 26)     /* UCI */
     msr     sctlr_el1, x0
     isb
 .endm

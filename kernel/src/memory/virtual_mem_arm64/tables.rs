@@ -133,7 +133,7 @@ pub(super) fn replace(slot: *mut u64, addr: u64, entry: u64) -> bool {
         if old == new {
             return true;
         }
-        if pte::runs_code(new) && (!pte::runs_code(old) || (old ^ new) & ADDR_MASK != 0) {
+        if pte::runs_code(new) && (!pte::runs_code(old) || (old ^ new) & ADDR_MASK != 0 || pte::seals(old, new)) {
             // The bytes were written as data, perhaps through the direct map.
             if let Some(code) = physmap::phys_to_virt(PhysAddr::new(new & ADDR_MASK)) {
                 mmu::sync_code(code, FRAME_SIZE);

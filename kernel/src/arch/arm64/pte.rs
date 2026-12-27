@@ -211,6 +211,12 @@ pub fn is_valid(d: u64) -> bool {
     d & VALID != 0
 }
 
+/// Whether a page can no longer be written. The loader of a program maps it
+/// for all, writes the code and then takes the right to write back.
+pub fn seals(old: u64, new: u64) -> bool {
+    old & (VALID | READ_ONLY) == VALID && new & READ_ONLY != 0
+}
+
 /// Programs may execute this page.
 pub fn runs_code(d: u64) -> bool {
     d & (VALID | EL0 | UXN) == VALID | EL0

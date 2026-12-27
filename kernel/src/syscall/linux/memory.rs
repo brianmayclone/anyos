@@ -1,10 +1,7 @@
 use super::*;
 
-#[cfg(target_arch = "x86_64")]
 mod private_file;
-#[cfg(target_arch = "x86_64")]
 mod advice;
-#[cfg(target_arch = "x86_64")]
 pub(super) use advice::linux_madvise_fork;
 
 // File mappings already stream sequentially. Go above the small-read
@@ -129,7 +126,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
                         // A named memory object owns the same frames across
                         // distinct opens and after unlink. Never fall through
                         // to disk write-back beneath a private mount.
-                        #[cfg(target_arch = "x86_64")]
                         if let Some(result) = file.shared_pages(offset, len, prot & LINUX_PROT_WRITE != 0) {
                             let (pages, writable) = match result {
                                 Ok(value) => value,
@@ -146,7 +142,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             }
         }
     }
-    #[cfg(target_arch = "x86_64")]
     if shared && !anonymous {
         if let Some(crate::fs::fd_table::FdKind::File { global_id }) =
             crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind)
@@ -217,7 +212,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     // JavaScript engines reserve memory privately from an empty memfd, for its
     // name in /proc, and expect MADV_DONTNEED to work. Private pages of a
     // blank file are plain anonymous memory.
-    #[cfg(target_arch = "x86_64")]
     let anonymous = anonymous || (private && offset % 4096 == 0
         && matches!(crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind),
             Some(crate::fs::fd_table::FdKind::File { global_id })
@@ -228,11 +222,9 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     // sees the mount: stores through a writable shared mapping by way of another
     // mount only appear once they are written back. All other files keep their
     // common frames, which show stores at once.
-    #[cfg(target_arch = "x86_64")]
     let view = shared && !anonymous && prot & LINUX_PROT_WRITE == 0
         && matches!(shared_file_path, Some((_, _, false))) && private_file::on_readonly_mount(fd);
     // Load the pages on first access where the file allows it.
-    #[cfg(target_arch = "x86_64")]
     let lazy = if (private || view) && !anonymous && prot & 7 != 0 && offset & 4095 == 0
         && flags & (MAP_LOCKED | MAP_POPULATE) == 0
         && offset.checked_add(len).is_some_and(|end| end <= i64::MAX as u64)
@@ -241,7 +233,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     } else {
         None
     };
-    #[cfg(target_arch = "x86_64")]
     let source = if lazy.is_none() && private && !anonymous && len >= FILE_MAP_COPY_CHUNK as u64
         && prot & 7 != 0 && offset & 4095 == 0
     {
@@ -255,10 +246,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     } else {
         None
     };
-    #[cfg(target_arch = "x86_64")]
     let stream = source.is_some() || lazy.is_some();
-    #[cfg(not(target_arch = "x86_64"))]
-    let stream = false;
     let no_access = (prot & (LINUX_PROT_READ | LINUX_PROT_WRITE | LINUX_PROT_EXEC)) == 0;
     // JVM heaps replace pieces of an existing reservation with MAP_FIXED.
     // Thread stacks and allocator arenas also reserve MiBs at a time. Let
@@ -340,7 +328,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         return linux_err(ENOMEM);
     }
 
-    #[cfg(target_arch = "x86_64")]
     // A private anonymous reservation remains eligible for MADV_DONTNEED
     // even if first reserved as PROT_NONE and committed via mprotect later.
     // The pager independently checks actual page flags before eviction.
@@ -353,7 +340,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         // end of that page. Shared mappings pass whole pages on and write
         // them back, so a rest left at zero would damage the file.
         let whole = len.next_multiple_of(4096);
-        #[cfg(target_arch = "x86_64")]
         let loaded = if let Some(file) = lazy {
             match crate::task::scheduler::current_thread_page_directory() {
                 Some(pd) if crate::memory::vma::lazy_files::insert(
@@ -365,8 +351,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             (None, Some(pages)) => fill_shared(pages, fd, mapped, whole, offset),
             (None, None) => linux_fill_mapping_from_fd(fd, mapped, whole, offset),
         } };
-        #[cfg(not(target_arch = "x86_64"))]
-        let loaded = linux_fill_mapping_from_fd(fd, mapped, whole, offset);
         if let Err(errno) = loaded {
             let _ = linux_munmap(mapped, len);
             crate::serial_verbose_println!(
@@ -403,7 +387,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     }
     // Small mappings are populated right away through writable pages. Take
     // the write permission back, as the demand pager does for large ones.
-    #[cfg(target_arch = "x86_64")]
     if private && !stream && !demand_zero && prot & LINUX_PROT_WRITE == 0 {
         let end = align_page_up(len).and_then(|n| mapped.checked_add(n));
         if !end.is_some_and(|end| crate::memory::virtual_mem::protect_user_pages(mapped, end, prot)) {
@@ -607,7 +590,6 @@ pub(super) fn linux_mremap(
 
     // Moving a shared tmpfs mapping by copying its bytes to anonymous
     // pages would silently break coherence. In-place shrink is safe above.
-    #[cfg(target_arch = "x86_64")]
     if crate::task::scheduler::current_thread_page_directory().is_some_and(|pd| {
         crate::memory::vma::overlaps_tmpfs(pd, old_addr, old_addr + old_aligned)
     }) {
@@ -616,7 +598,6 @@ pub(super) fn linux_mremap(
 
     // Other threads may read the target while it is replaced. They must see
     // the old or the new page, never an empty one in between.
-    #[cfg(target_arch = "x86_64")]
     if fixed && new_aligned == old_aligned && old_aligned <= 65536
         && handlers::helpers::is_user_range_accessible(new_addr, new_aligned)
         && crate::task::scheduler::current_thread_page_directory()
@@ -709,7 +690,6 @@ pub(super) fn linux_mremap(
                 return linux_err(ENOMEM);
             };
             let tail = (new_aligned - old_aligned) as usize;
-            #[cfg(target_arch = "x86_64")]
             let changes = mapping.pages().map(|p| p.changes());
             let mut chunk = alloc::vec![0u8; tail.min(FILE_MAP_COPY_CHUNK)];
             let result = read_global_at_buffered(global, target + old_aligned, tail,
@@ -720,13 +700,11 @@ pub(super) fn linux_mremap(
                 return linux_err(errno);
             }
             // A write in between leaves this process with its own tail.
-            #[cfg(target_arch = "x86_64")]
             if let Some((pages, changes)) = mapping.pages().zip(changes) {
                 pages.join(target + old_aligned, tail as u64, mapping.file_offset + old_aligned, changes);
             }
             super::shared_mmap::note_initial_fill_complete(target + old_aligned, tail as u64);
         }
-        #[cfg(target_arch = "x86_64")]
         if let Some(pages) = mapping.pages() {
             pages.join(target, copy_len, mapping.file_offset, pages.changes());
         }
@@ -781,7 +759,6 @@ pub(super) fn linux_mremap(
 /// Exchange two ranges of private read-only pages at once. The Android linker
 /// publishes its table for control flow checks this way, while other threads
 /// use it. False if the ranges are of another kind; nothing has changed then.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn swap_readonly_pages(pd: crate::memory::address::PhysAddr, src: u64, dst: u64, len: u64) -> bool {
     use crate::memory::virtual_mem;
     let mut swapped = false;
@@ -838,7 +815,6 @@ fn linux_mremap_shrink_in_place(
 
 /// Read a file into a new shared mapping and unite it with the other shared
 /// mappings of the file.
-#[cfg(target_arch = "x86_64")]
 fn fill_shared(pages: &crate::fs::vfs::file_pages::FilePages, fd: u32, addr: u64, len: u64, offset: u64)
     -> Result<(), i32>
 {
@@ -856,10 +832,7 @@ fn fill_shared(pages: &crate::fs::vfs::file_pages::FilePages, fd: u32, addr: u64
 fn restrict_readonly_mapping(addr: u64, len: u64, prot: Option<u64>) -> bool {
     let Some(prot) = prot else { return true; };
     let Some(end) = align_page_up(len).and_then(|n| addr.checked_add(n)) else { return false; };
-    #[cfg(target_arch = "x86_64")]
-    return crate::memory::virtual_mem::restrict_shared_user_pages(addr, end, prot);
-    #[cfg(not(target_arch = "x86_64"))]
-    false
+    crate::memory::virtual_mem::restrict_shared_user_pages(addr, end, prot)
 }
 
 pub(super) fn linux_mprotect(addr: u64, len: u64, prot: u64) -> u64 {
@@ -871,7 +844,6 @@ pub(super) fn linux_mprotect(addr: u64, len: u64, prot: u64) -> u64 {
     if prot & LINUX_PROT_WRITE != 0 && super::shared_mmap::opened_readonly(addr, end) {
         return linux_err(EACCES);
     }
-    #[cfg(target_arch = "x86_64")]
     if !crate::memory::virtual_mem::protect_user_pages(addr, end, prot) {
         return linux_err(EACCES);
     }
@@ -882,7 +854,6 @@ pub(super) fn linux_mprotect(addr: u64, len: u64, prot: u64) -> u64 {
 }
 
 /// mlock and mlock2: load the pages and keep them in memory.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_mlock(addr: u64, len: u64, flags: u64) -> u64 {
     const MLOCK_ONFAULT: u64 = 1;
     if flags & !MLOCK_ONFAULT != 0 {
@@ -907,7 +878,6 @@ pub(super) fn linux_mlock(addr: u64, len: u64, flags: u64) -> u64 {
     0
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_munlock(addr: u64, len: u64) -> u64 {
     match locked_range(addr, len) {
         Ok((start, end)) if start < end && !crate::memory::pager::set_locked(start, end, false, 0) => linux_err(ENOMEM),
@@ -917,7 +887,6 @@ pub(super) fn linux_munlock(addr: u64, len: u64) -> u64 {
 }
 
 /// The whole pages of a range that is mapped without a gap.
-#[cfg(target_arch = "x86_64")]
 fn locked_range(addr: u64, len: u64) -> Result<(u64, u64), i32> {
     const PAGE_SIZE: u64 = 4096;
     let start = addr & !(PAGE_SIZE - 1);
@@ -1122,7 +1091,6 @@ pub(super) fn linux_arch_prctl(code: u64, addr: u64) -> u64 {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn map_shm_object(
     object: &crate::fs::vfs::shm::Object,
     addr: u64,
@@ -1234,10 +1202,7 @@ fn populate(addr: u64, len: u64, shared: bool) -> Option<u64> {
 
     const PAGE_SIZE: u64 = 4096;
     let aligned_size = align_page_up(len)?;
-    #[cfg(target_arch = "x86_64")]
     let extra_flags = if shared { virtual_mem::PTE_SHARED } else { 0 };
-    #[cfg(not(target_arch = "x86_64"))]
-    let extra_flags = 0;
 
     let mut mapped_until = addr;
     while mapped_until < addr + aligned_size {
