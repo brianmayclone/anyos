@@ -51,6 +51,15 @@ pub(crate) fn search_url(template: &str, words: &str) -> String {
     }
 }
 
+/// The address for what another program started Surf with: an address or the
+/// path of a file as it is.
+pub(crate) fn of_argument(text: &str) -> String {
+    match text.starts_with('/') && !text.starts_with("//") {
+        true => alloc::format!("file://{text}"),
+        false => text.into(),
+    }
+}
+
 pub(crate) fn read(text: &str) -> Entry {
     let text = text.trim();
     let address = |url: String, guessed| Entry::Address { url: url.replace(' ', "%20"), guessed };
@@ -115,6 +124,12 @@ mod tests {
             Entry::Address { url, guessed } => Some((url, guessed)),
             Entry::Words => None,
         }
+    }
+
+    #[test]
+    fn files_from_other_programs_are_opened() {
+        assert_eq!(of_argument("/Users/a/Downloads/Mein Bild für Oma #1.svg"), "file:///Users/a/Downloads/Mein Bild für Oma #1.svg");
+        assert_eq!(of_argument("https://example.org/a b"), "https://example.org/a b");
     }
 
     #[test]

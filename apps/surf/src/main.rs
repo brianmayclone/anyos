@@ -3619,7 +3619,7 @@ fn main() {
             Some(surf_config.homepage.clone())
         }
     } else {
-        Some(String::from(arg_url))
+        Some(address::of_argument(arg_url))
     };
 
     // ── Window ──────────────────────────────────────────────────────────────
