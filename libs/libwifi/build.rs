@@ -64,16 +64,21 @@ fn main() {
         .arg(ssl.join("src"))
         .arg(here.join("eap_tls.c"));
     let mut files = Vec::new();
-    if target == "none" {
-        assert_eq!(std::env::var("CARGO_CFG_TARGET_ARCH").unwrap(), "x86_64");
-        cc.args([
-            "--target=x86_64-unknown-none-elf",
-            "-mno-red-zone",
-            "-DANYOS_EAP_NATIVE",
-        ]);
+    let use_x64_archive = if target == "none" {
+        let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+        match arch.as_str() {
+            "x86_64" => cc.args(["--target=x86_64-unknown-none-elf", "-mno-red-zone"]),
+            "aarch64" => cc.arg("--target=aarch64-none-elf"),
+            _ => panic!("unsupported anyOS architecture: {arch}"),
+        };
+        cc.arg("-DANYOS_EAP_NATIVE");
+        arch == "x86_64"
     } else {
-        // The anyOS archive is non-PIC. Build the vendored code privately
-        // for PIE test binaries without introducing a host TLS dependency.
+        false
+    };
+    if !use_x64_archive {
+        // Only x86_64 ships a prebuilt archive. Compile the portable sources
+        // for ARM64 and for host PIE tests that need position-independent code.
         println!("cargo:rerun-if-changed={}", ssl.join("src").display());
         sources(&ssl.join("src"), &mut files);
         files.sort();
@@ -89,7 +94,7 @@ fn main() {
     run(&mut ar);
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=wifi_tls");
-    if target == "none" {
+    if use_x64_archive {
         let native = ssl.join("build_x64");
         println!(
             "cargo:rerun-if-changed={}",
