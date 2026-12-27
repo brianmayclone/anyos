@@ -58,6 +58,8 @@ impl<'a> Sleeper<'a> {
         for &place in places {
             bucket(place).lock().push(Entry { place, tid, woken: false, always });
         }
+        // Whoever changes an object then looks at `COUNT`, with a fence between.
+        hal::order::full_after_atomic();
         Self { places, tid }
     }
 
