@@ -8,7 +8,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 Focus: Stabilize ([what that means](docs/releases.md)).
 
-- **A double click opens downloads with the right part of anyOS.** Windows programs, macOS disk images and packages, and Android apps start with their layer, from the Finder, the desktop, the search and the downloads in Surf. If something cannot be opened, anyOS says why. Files that anyOS does not know ask for a program, and "Always use for this file type" is remembered for each user. Settings has a new page "File Types" where you see and change all of them.
+**Known problem: Android apps cannot be installed in this version.** Only the game Orbit
+is included. The Android system files stay out of the published versions until their
+licenses are settled. Computers that get this version as an update keep older files, which
+this version no longer maintains.
+
+- **A double click opens downloads with the right part of anyOS.** Windows programs, macOS disk images and packages start with their layer, from the Finder, the desktop, the search and the downloads in Surf. If something cannot be opened, anyOS says why. Files that anyOS does not know ask for a program, and "Always use for this file type" is remembered for each user. Settings has a new page "File Types" where you see and change all of them.
 - **Every user has the folders Documents and Downloads.** They are created when you sign in and come back if they were deleted. Only you can read them.
 - **Remote Driver Assistance, first part:** if a device does not work with anyOS, a developer can give you a ticket number for this app. After you agree with your password, the computer signs out and sends its list of devices and its system messages, encrypted, over the internet. It goes on by itself after a restart, and *End* stops it at any time. Names, serial numbers and network addresses are removed, and nobody sees your screen or your files. **This version only reads, it does not try any drivers yet.** Without a ticket the app does nothing.
 - Programs that start others while memory is short no longer give them empty pages.
@@ -31,9 +36,6 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Surf, moving parts of pages:** waiting circles turn, and notices that fade in appear, such as the cookie notice of angular.dev. Before, many of these stood still or stayed invisible. Pages whose symbols come from a font, such as Material Symbols, show the symbols instead of their names.
 - **Symbols and letters:** signs such as ☰, ☐ and ✔, phonetic writing in dictionaries and Armenian or Georgian letters no longer show as empty boxes, in Surf and in all other programs. In Surf, the play buttons of news videos appear at once and not only after scrolling.
 - **Copying and moving files in the Terminal** can no longer destroy a file. `cp` and `mv` notice when both paths lead to the same file, also through a link. An existing file stays as it was until the new one is complete, for example when the disk is full. When a folder moves to another disk, only what has arrived there is removed. Programs stay programs after copying, and all four file commands work inside linked folders.
-- **Android packages from the web:** double-click an `.apk` in Downloads to install the app and start it. The window shows what happens meanwhile. If a file is damaged, incomplete or made for a newer Android, it says so. An app that is already installed starts at once.
-- **Android apps that fail while you close them** stay closed. Some started again without a window and kept running.
-- **More Android apps start:** apps with a modern interface no longer crash when an entry leaves a list or when they use shaders. Apps can also read back what their window shows, for example to share a picture of it. Apps written in Go no longer close by themselves, such as SyncUp, and apps that are complete only for ARM64 start.
 - **Quick search:** a file that was found now opens. Before, nothing happened. If nothing matches, the search says so.
 - **Files without a program:** opening such a file from the quick search or a mail now shows it in the Finder and asks which program to use, instead of doing nothing. The list starts at the top and names programs in your language.
 - **Finder:** a single program file that does not belong to an installed program asks before it starts.
@@ -51,16 +53,6 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **AMI Console:** the selected row is readable in the light design.
 - **Numbers:** About anyOS, anyBench and anySonar write decimals the way the chosen language does.
 - **App Store:** at half the width of a small screen the apps stand in one column instead of being cut off.
-- **Language and dark look of Android apps:** if an app offers its own choice of a language or a dark look in its settings, the choice now takes effect at once and stays. Before, about every tenth app ignored it.
-- **Sound effects in Android apps:** equalizer, bass boost, reverb, louder playback and the moving bars of music players work.
-- **Buttons of Android apps answer the mouse:** they change visibly when pressed. Shortcuts with signs such as Ctrl and plus reach the app, and its window no longer turns black for a moment before it closes.
-- **ARM64 apps written in Go are more stable:** several signals at once no longer end them.
-- **ARM64 apps that record or play sound:** some of them, for example the music player phiola, ended by chance as soon as a recording started. This no longer happens.
-- **Android apps get an answer to more questions:** asking for sensors that come and go, for accounts while the services do not run, or for a shared internet connection no longer ends an app or makes it wait. The same goes for contacts, the calendar, fingerprints, place names and devices in the network: apps now hear that there are none. Apps such as Tasks.org can also open Android's list of accounts.
-- **Android apps that insist on a permission no longer slow down the computer:** an app that asks again after every refusal has to wait a little.
-- **Closed is closed:** an Android app that fails only while it cleans up after its last page no longer shows an error.
-- **Downloads in Android apps work:** about every fourth app hands its downloads to Android. Such apps failed before. An interrupted download goes on by itself, and a click on the message saves a copy in your own folders.
-- **VPN and firewall apps for Android no longer crash:** a VPN is still not possible in Android apps. The app now gets a no instead of an error, and a message tells you why.
 - **USB sticks and memory cards with FAT:** anyOS can now write on them: create, copy, rename and delete files and folders on FAT12, FAT16 and FAT32, with long names. Before, it could only read them.
 - **Memory cards** can be inserted, changed and pulled out while anyOS runs. Before, a card reader found only the card that was in it at the start. The write lock on a card is respected. Tested in a virtual machine, not on a real reader yet.
 - **Card reader Realtek RTS525A**, found in many notebooks from 2016 on: anyOS reads SDHC and SDXC cards in it. Checked against a model of the chip only, not on a real computer yet.
@@ -80,7 +72,6 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Names with quotes or backslashes** reach the commands of the Terminal unchanged. `head -5` and `tail -5` work.
 - **Shell scripts:** a function may stand on one line, as in `f() { echo done; }`. Before, it was not recognized. Patterns of `case` can have quotes in the middle, as in `'my file'*`, and a quoted `*` or `?` stands for itself. `case` works on one line too, and wildcards can stand in every part of a path, as in `*/src/*.rs`.
 - **Output and errors in the Terminal** can go to files of their own in one command, as in `make > out 2> log`, also with `<` and in each part of `a | b`.
-- **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
 - **Test drivers for AMD and Intel graphics** (start menu, *AMD 3D driver test* and *Intel 3D driver test*, shown only if the image contains the driver): the resolution can be changed in the settings while the desktop runs. Before, only the one from the start was offered. Another monitor can be connected as well and gets its own resolution. Checked with modelled cards, not yet on real ones.
 - **Full resolution with AMD and NVIDIA cards:** anyOS starts in the resolution of the screen, also without a driver for the card. Before, only Intel graphics did, all others always started with 1024x768. Notebook screens up to 3840x2400 are possible. In virtual machines the start stays at 1024x768.
 - **Notebooks with two graphics chips:** the settings no longer offer resolutions that do not exist when the firmware does not say which chip shows the picture. Choosing one confused the desktop. Intel graphics keep the picture of the firmware at the usual start, and the test of their copy engine only runs from the start menu. A new entry there, *Second graphics chip asleep*, lets an unused NVIDIA or AMD chip sleep to save power. Checked with modelled chips, not yet on real ones.

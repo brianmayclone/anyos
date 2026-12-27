@@ -27,7 +27,8 @@ one, which needs root. Then restart.
 ## Programs
 
 - **Android** programs update themselves. You can turn that off in
-  **Settings → Software Update**.
+  **Settings → Software Update**. In the published versions of anyOS, they
+  [cannot be installed yet](../axe/README.md#published-versions).
 - **App Store → Updates** lists new versions of native, Android and macOS programs.
 - **Linux** programs are not updated there yet.
 

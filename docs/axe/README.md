@@ -2,6 +2,16 @@
 
 **Alpha testing · x86-64**
 
+## Published versions
+
+**No Android apps can be installed in the published versions of anyOS, from 0.5.6893 on.**
+This concerns the ISO images and the updates. They do not contain the Android system
+files, whose licenses have to be settled first. Earlier versions could install only a few
+apps.
+
+The game Orbit is included and does not need these files. The results for all other apps
+below come from images with the Android system files, which a local build contains by default.
+
 ## Play Orbit
 
 Run `axe play` in

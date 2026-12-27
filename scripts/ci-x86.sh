@@ -11,7 +11,8 @@ fi
 mkdir -p build/ci-tests dist
 bash scripts/ci-tests.sh
 # Keep public media minimal until the matching source bundle is published.
-cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
+# The Android system files stay out until their licenses are settled.
+cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DANYOS_AXE_RUNTIME=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
 cmake --build build --parallel "${ANYOS_JOBS:-4}" --target iso image bios-image
 # A missing tool only makes CMake leave a part out. Releases need them all.
 python3 scripts/pack_update.py --check build/sysroot

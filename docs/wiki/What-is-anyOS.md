@@ -17,7 +17,7 @@ and its source is open under the [MIT License](../../LICENSE).
 | --- | --- | --- |
 | Linux | LXE | Beta |
 | Windows | WXE | Beta |
-| Android | AXE | Alpha |
+| Android | AXE | Alpha, [apps not yet in published versions](../axe/README.md#published-versions) |
 | macOS | MXE | Alpha |
 
 Not every program works. The [compatibility list](../app-compatibility.md) names

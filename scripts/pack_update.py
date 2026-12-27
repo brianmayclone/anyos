@@ -20,7 +20,8 @@ PARTS = (
     "System/share/lxe/vulkan/libvulkan_anyos.so",
     "System/bin/graphics-service",
     "System/mxe/bin/mxe-host",
-    "System/axe/SHA256SUMS",
+    "System/axe/system/bin/activity",
+    "System/axe/system/app/Orbit/Orbit.apk",
     "System/Drivers/modules/amdgpu.mod",
     "Libraries/libvulkan.so",
 )

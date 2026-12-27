@@ -21,6 +21,10 @@ Get programs only from their makers. You need your own license.
 
 ## Android (alpha)
 
+> **Android apps cannot be installed yet in the published versions of anyOS.** They lack
+> the Android system files. Only the game Orbit is included. The steps below work only with an image that
+> [you build yourself](../building.md). [Details](../axe/README.md#published-versions)
+
 - Easiest: the page **Android** in the App Store.
 - Or double-click an **.apk**, **.apks**, **.apkm** or **.xapk** file in Finder.
 

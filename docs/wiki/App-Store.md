@@ -8,6 +8,9 @@
 4. Choose **Get**. When it is done, choose **Open**. The program is also in
    **Applications**.
 
+The apps on the page **Android** cannot be installed yet in the published versions of
+anyOS. [Details](../axe/README.md#published-versions)
+
 ## What the labels mean
 
 | Label | Meaning |
