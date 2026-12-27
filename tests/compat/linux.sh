@@ -11,7 +11,8 @@ cd /tmp
 # Only the offline base brings a compiler. Debian's kernel headers cannot be
 # installed later on a file system that ignores case, see docs/lxe/cli.md.
 if command -v gcc; then
-    make --version
+    # Rust brings gcc, but not make.
+    if command -v make; then make --version; fi
     gcc --version
     cc --version
     echo 'int main(void) { return 0; }' > compat.c
