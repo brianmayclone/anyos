@@ -31,6 +31,7 @@ int API Process32First(U, void *);
 int API Process32Next(U, void *);
 U API GetCurrentProcessId(void);
 U API GetCurrentThreadId(void);
+int API GetThreadIOPendingFlag(U, int *);
 U API timeSetEvent(U, U, U, U, U);
 U API timeKillEvent(U);
 int API EnumDisplaySettingsA(const char *, U, void *);
@@ -117,6 +118,13 @@ static U __stdcall sleeper(void *arg) {
 }
 static void other_thread(void) {
     U code = 0, thread = CreateThread(0, 0, sleeper, 0, 0, 0);
+    int pending = 7;
+    check(GetThreadIOPendingFlag(thread, &pending) && !pending, 26);
+    pending = 7;
+    check(GetThreadIOPendingFlag((U)-2, &pending) && !pending, 26);
+    check(!GetThreadIOPendingFlag(thread, 0) && GetLastError() == 87, 26);
+    pending = 7;
+    check(!GetThreadIOPendingFlag(0, &pending) && GetLastError() == 6 && pending == 7, 26);
     for (U i = 0; i < 4; ++i) {
         for (U k = 0; k < 400 && stage != i; ++k) SleepEx(5, 0);
         SleepEx(20, 0);

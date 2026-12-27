@@ -6,6 +6,7 @@
 #include "runtime.h"
 extern u32 __stdcall GetLastError(void);
 extern u32 __stdcall GetCurrentThreadId(void);
+extern u32 __stdcall GetThreadId(u32);
 extern u32 __stdcall GetProcessHeap(void);
 extern void *__stdcall HeapAlloc(u32, u32, u32);
 extern int __stdcall HeapFree(u32, u32, void *);
@@ -112,6 +113,13 @@ int WIN(CancelIo, 4) CancelIo(u32 h) {
 int WIN(CancelIoEx, 8) CancelIoEx(u32 h, void *ov) {
     if (overlapped_pipe(h)) return wxe_cancel_reads(h, ov, 0);
     return !h || h == UINT32_MAX ? fail(6) : fail(1168); // ERROR_NOT_FOUND
+}
+// Requests belong to their file. The end of the issuing thread cancels none.
+int WIN(GetThreadIOPendingFlag, 8) GetThreadIOPendingFlag(u32 thread, int *pending) {
+    if (!pending) return fail(87);
+    if (!GetThreadId(thread)) return 0;
+    *pending = 0;
+    return 1;
 }
 
 // ---- Dispatcher

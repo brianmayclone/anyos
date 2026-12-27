@@ -33,7 +33,7 @@ make_imports rstrtmgr RmStartSession@12 RmRegisterResources@28 RmGetList@20 RmEn
 make_imports crypt32 CryptQueryObject@44 CertCloseStore@8 CryptMsgClose@4 CryptMsgGetParam@20 \
     CryptMsgOpenToDecode@24 CryptMsgUpdate@16 CryptDecodeObject@28 CertNameToStrW@20 \
     CertVerifyCertificateChainPolicy@16
-make_imports wintrust WinVerifyTrust@12 WTHelperProvDataFromStateData@4 WTHelperGetProvSignerFromChain@16 \
+make_imports wintrust WinVerifyTrust@12 WinVerifyTrustEx@12 WTHelperProvDataFromStateData@4 WTHelperGetProvSignerFromChain@16 \
     CryptCATOpen@20 CryptCATClose@4 CryptCATEnumerateCatAttr@8 \
     CryptCATAdminAcquireContext@12 CryptCATAdminReleaseContext@8 CryptCATAdminAddCatalog@16 \
     CryptCATAdminRemoveCatalog@12 CryptCATAdminReleaseCatalogContext@12 CryptCATCatalogInfoFromContext@12 \

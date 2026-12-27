@@ -4913,6 +4913,7 @@ crypt32.dll!CryptFormatObject=forward:wxegdi.dll!CryptFormatObject
 crypt32.dll!CryptHashPublicKeyInfo=forward:wxegdi.dll!CryptHashPublicKeyInfo
 crypt32.dll!CertVerifyCertificateChainPolicy=forward:wxegdi.dll!CertVerifyCertificateChainPolicy
 wintrust.dll!WinVerifyTrust=forward:wxegdi.dll!WinVerifyTrust
+wintrust.dll!WinVerifyTrustEx=forward:wxegdi.dll!WinVerifyTrustEx
 wintrust.dll!CryptCATOpen=forward:wxegdi.dll!CryptCATOpen
 wintrust.dll!CryptCATClose=forward:wxegdi.dll!CryptCATClose
 wintrust.dll!CryptCATEnumerateCatAttr=forward:wxegdi.dll!CryptCATEnumerateCatAttr

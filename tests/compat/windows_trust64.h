@@ -56,7 +56,7 @@ static int trust_status(const W *path, U expected) {
     const U policy[4] = {0x00aac56b, 0x11d0cd44, 0xc000c28c, 0xee95c24f};
     uintptr_t file[4] = {32, (uintptr_t)path, 0, 0};
     uintptr_t data[11] = {88, 0, 0, 2, 1, (uintptr_t)file, 1, 0, 0, 0x40, 0};
-    if (WinVerifyTrust(0, NULL, data) != 0x800b0002 || WinVerifyTrust(0, policy, data) != expected)
+    if (WinVerifyTrustEx(0, NULL, data) != 0x800b0002 || WinVerifyTrust(0, policy, data) != expected)
         return 0;
     Handle handle = data[7];
     U *provider = WTHelperProvDataFromStateData(handle);
@@ -77,5 +77,5 @@ static int trust_status(const W *path, U expected) {
         CertVerifyCertificateChainPolicy(7, chain, params, result))
         return 0;
     data[7] = handle;
-    return !handle || WinVerifyTrust(0, policy, data) == 0x80070006;
+    return !handle || WinVerifyTrustEx(0, policy, data) == 0x80070006;
 }

@@ -543,6 +543,10 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
 #endif
     return status;
 }
+// The same with a declared type of the data. OneDrive's setup calls it.
+u32 WIN(WinVerifyTrustEx, 12) WinVerifyTrustEx(uintptr_t window, const void *action, Trust *data) {
+    return WinVerifyTrust(window, action, data);
+}
 
 #ifdef _WIN64
 // Is this file signed below one of Microsoft's roots? The answer for the

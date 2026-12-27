@@ -48,6 +48,7 @@ API Handle CryptMsgOpenToDecode(U, U, U, Handle, void *, void *);
 API int CryptMsgUpdate(Handle, const Byte *, U, int);
 API int CryptDecodeObject(U, const char *, const Byte *, U, U, void *, U *);
 API U WinVerifyTrust(Handle, const void *, void *);
+API U WinVerifyTrustEx(Handle, const void *, void *);
 API U *WTHelperProvDataFromStateData(Handle);
 API U *WTHelperGetProvSignerFromChain(const U *, U, int, U);
 API int CertVerifyCertificateChainPolicy(uintptr_t, const U *, const U *, U *);
@@ -196,7 +197,7 @@ static int trust_status(const W *path, U expected) {
     const U policy[4] = {0x00aac56b, 0x11d0cd44, 0xc000c28c, 0xee95c24f};
     U file[4] = {16, (U)path, 0, 0};
     U data[13] = {52, 0, 0, 2, 0, 1, (U)file, 1, 0, 0, 0x40, 0, 0};
-    if (WinVerifyTrust(0, NULL, data) != 0x800b0002 || WinVerifyTrust(0, policy, data) != expected)
+    if (WinVerifyTrustEx(0, NULL, data) != 0x800b0002 || WinVerifyTrust(0, policy, data) != expected)
         return 0;
     U handle = data[8];
     U *provider = WTHelperProvDataFromStateData(handle);
@@ -210,7 +211,7 @@ static int trust_status(const W *path, U expected) {
         CertVerifyCertificateChainPolicy(7, chain, params, result))
         return 0;
     data[8] = handle;
-    return !handle || WinVerifyTrust(0, policy, data) == 0x80070006;
+    return !handle || WinVerifyTrustEx(0, policy, data) == 0x80070006;
 }
 
 #else
