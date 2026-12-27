@@ -2,6 +2,7 @@
 
 use super::faces::Look;
 use super::flesh::Stand;
+use super::footing::Walker;
 use super::movers::Movers;
 use crate::sim::beds::Berth;
 use crate::survival::Outfit;
@@ -36,19 +37,21 @@ impl Movers {
         if c.is_animal() {
             return self.beast(c, now);
         }
+        let share = self.footing.swing(Walker::Creature(c.id), c.stride, now);
         match c.species {
-            Species::Husk => self.husk(c, now),
+            Species::Husk => self.husk(c, share, now),
             Species::Villager => {
                 let n = c.master;
-                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + ((n & 255) % 5) as block::Id, Some(apron(n >> 8)), Look::of(n & 255), c.hurt < 0.25, Pose::Walks);
+                self.human(c.pos, c.ahead, (c.stride, share), 0.0, SHIRT + ((n & 255) % 5) as block::Id, Some(apron(n >> 8)), Look::of(n & 255), c.hurt < 0.25, Pose::Walks);
             }
-            _ => self.helper(c, now),
+            _ => self.helper(c, share, now),
         }
     }
 
     pub fn person(&mut self, p: &Shown, pull: f32, swims: bool, now: u32) {
+        let share = self.footing.swing(Walker::Person(p.id), p.stride, now);
         // Everybody wears another shirt.
-        self.human(p.pos, crate::net::server::turned(p.yaw), p.stride, -p.pitch * 0.7, if p.gear == Outfit::Diving { DARK } else if p.gear == Outfit::Suit { SHIRT + 2 } else { SHIRT + (p.id % 5) as block::Id }, None, Look { covered: p.gear == Outfit::Suit, ..Look::default() }, false, if swims { Pose::Swims((now % 1_000_000) as f32 * 0.0021 + p.id as f32, p.gear == Outfit::Diving) } else if pull > 0.0 { Pose::Aims(-p.pitch, pull) } else { Pose::Walks });
+        self.human(p.pos, crate::net::server::turned(p.yaw), (p.stride, share), -p.pitch * 0.7, if p.gear == Outfit::Diving { DARK } else if p.gear == Outfit::Suit { SHIRT + 2 } else { SHIRT + (p.id % 5) as block::Id }, None, Look { covered: p.gear == Outfit::Suit, ..Look::default() }, false, if swims { Pose::Swims((now % 1_000_000) as f32 * 0.0021 + p.id as f32, p.gear == Outfit::Diving) } else if pull > 0.0 { Pose::Aims(-p.pitch, pull) } else { Pose::Walks });
         if p.gear != Outfit::None {
             let (nod, sides) = (-p.pitch * 0.7, if length(sub(p.pos, self.eye)) < 14.0 { 14 } else { 7 });
             let on = Stand { pos: p.pos, turn: Turn::facing(crate::net::server::turned(p.yaw)), size: 1.0, hurt: false, sides };
@@ -59,14 +62,14 @@ impl Movers {
 
     /// Somebody in bed, without the gear.
     pub fn sleeper(&mut self, p: &Shown, berth: Berth, now: u32) {
-        self.human(berth.feet, crate::net::server::turned(p.yaw), 0.0, 0.0, SHIRT + (p.id % 5) as block::Id, None, Look::default(), false, Pose::Sleeps(berth));
+        self.human(berth.feet, crate::net::server::turned(p.yaw), (0.0, 0.0), 0.0, SHIRT + (p.id % 5) as block::Id, None, Look::default(), false, Pose::Sleeps(berth));
         let on = Stand { pos: berth.feet, turn: Turn::facing([0.0, 0.0, -1.0]), size: 1.0, hurt: false, sides: 14 };
         self.blanket(&super::sleepers::on_the_back(on, &berth), now, p.id);
     }
 
     /// With an apron of this material, somebody of a village.
     #[allow(clippy::too_many_arguments)]
-    fn human(&mut self, pos: V3, ahead: V3, stride: f32, nod: f32, shirt: block::Id, apron: Option<block::Id>, look: Look, hurt: bool, pose: Pose) {
+    fn human(&mut self, pos: V3, ahead: V3, (stride, share): (f32, f32), nod: f32, shirt: block::Id, apron: Option<block::Id>, look: Look, hurt: bool, pose: Pose) {
         let far = length(sub(pos, self.eye));
         let on = Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt, sides: super::detail::sides(far) };
         let (on, nod, stride) = if let Pose::Swims(beat, _) = pose { (lying(on), nod + LEAN * 0.8, beat) } else { (on, nod, stride) };
@@ -75,7 +78,9 @@ impl Movers {
         let (look, arms, trousers) = if shirt == DARK { (Look { hair: DARK, ..Look::default() }, DARK, DARK) } else if look.covered { (look, DARK, SHIRT + 2) } else { (look, SKIN, TROUSERS) };
         let swims = matches!(pose, Pose::Swims(..));
         let phase = stride * 3.0;
+        let share = if swims { 1.0 } else { share };
         let (step, lift) = sin_cos(phase);
+        let (step, lift) = (step * share, lift * share);
         // The body goes up and down with the steps and turns a little.
         let up = step.abs() * -0.025;
         let on = Stand { pos: add(on.pos, [0.0, up, 0.0]), ..on };

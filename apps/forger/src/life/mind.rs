@@ -237,6 +237,11 @@ pub(super) fn graze(c: &mut Creature, world: &World, people: &[Person], others: 
         }
     }
     c.mind.rest -= dt;
+    // At the end of its rope an animal gives in instead of pulling for ever.
+    if matches!(c.farm.tie, Tie::Post(_)) && c.mind.is_stuck() {
+        c.mind.stuck = 0.0;
+        c.mind.rest = c.mind.rest.max(2.0 + random.unit() * 4.0);
+    }
     // Animals sleep at night and stop often by day.
     if dark || c.mind.rest > 0.0 {
         c.mind.way.clear();

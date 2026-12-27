@@ -42,6 +42,7 @@ pub struct Movers {
     things: BTreeMap<block::Id, Vec<f32>>,
     pub(super) skin: super::skin::Skin,
     ropes: super::beasts::Ropes,
+    pub(super) footing: super::footing::Footing,
     pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,
     tracks: super::wildlife::Tracks,
@@ -133,6 +134,7 @@ impl Movers {
             let pull = archery.pull(p.id);
             self.person(p, pull, crate::angling::dives(world, p.pos), now);
         }
+        self.footing.sweep(now);
         let mut hands = alloc::vec![me];
         hands.extend(people.iter().map(|p| (p.id, p.pos, crate::net::server::turned(p.yaw))));
         self.ropes.step(world, creatures, &hands, now);

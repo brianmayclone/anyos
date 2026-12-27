@@ -583,7 +583,9 @@ impl Creature {
         // Nobody hops along a fence.
         let [x, y, z] = cell(add(add(self.pos, [0.0, 0.2, 0.0]), ahead));
         let up = add(self.pos, [0.0, 1.05, 0.0]);
-        !block::is_barrier(world.get_block(x, y, z)) && self.fits(world, up) && self.fits(world, add(up, scale(ahead, 0.6)))
+        // What only touches the side is not in the way.
+        let blocked = !self.fits(world, add(self.pos, scale(ahead, 0.6)));
+        blocked && !block::is_barrier(world.get_block(x, y, z)) && self.fits(world, up) && self.fits(world, add(up, scale(ahead, 0.6)))
     }
 
     fn walk(&mut self, world: &World, wish: Wish, crowd: &[Neighbour], dt: f32) {

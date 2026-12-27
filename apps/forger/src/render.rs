@@ -89,6 +89,8 @@ pub mod movers;
 mod faces;
 #[path = "render/sleepers.rs"]
 pub mod sleepers;
+#[path = "render/footing.rs"]
+pub mod footing;
 #[path = "render/figures.rs"]
 pub mod figures;
 #[path = "render/detail.rs"]
