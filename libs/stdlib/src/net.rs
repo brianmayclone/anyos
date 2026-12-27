@@ -1380,7 +1380,7 @@ pub fn tcp_wait_readable(connections: &[u32], ms: u32) -> bool {
 
 /// Whether a Linux program that descends from the caller is at the other end of
 /// a connection. `local` says that it is an `LxeStream`, not a TCP one.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub fn lxe_is_own_program(connection: u32, local: bool) -> bool {
     syscall4(SYS_LXE_UNIX, 17, connection as u64, local as u64, 0) == 1
 }
@@ -1388,14 +1388,14 @@ pub fn lxe_is_own_program(connection: u32, local: bool) -> bool {
 /// A shared memory segment (shmget) of the Linux program at the other end of
 /// a connection. The program can change it at any time, so bytes are only
 /// copied and never borrowed.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub struct LxeSegment {
     base: *mut u8,
     size: usize,
     read_only: bool,
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 impl LxeSegment {
     /// With the rights of that program, which must descend from the caller.
     /// `local` says that the connection is an `LxeStream`, not a TCP one.
@@ -1431,7 +1431,7 @@ unsafe fn copy_shared(from: *const u8, to: *mut u8, len: usize) {
         options(nostack, preserves_flags));
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 impl Drop for LxeSegment {
     fn drop(&mut self) {
         syscall4(SYS_LXE_UNIX, 15, 0, self.base as u64, 0);
@@ -1486,4 +1486,27 @@ pub fn tcp_accept_v6(listener:u32)->(u32,[u8;16],u16){
     let mut out=[0u8;24];
     if syscall2(SYS_TCP_ACCEPT_V6,listener as u64,out.as_mut_ptr()as u64)!=0{return(u32::MAX,[0;16],0);}
     (u32::from_le_bytes(out[..4].try_into().unwrap()),out[4..20].try_into().unwrap(),u16::from_le_bytes([out[20],out[21]]))
+}
+
+// Like rep movsb above, access shared memory without forming Rust references.
+// Byte accesses allow unaligned ranges. Order the copy against surrounding
+// shared-memory accesses. The copy itself is not atomic.
+#[cfg(target_arch = "aarch64")]
+unsafe fn copy_shared(from: *const u8, to: *mut u8, len: usize) {
+    core::arch::asm!(
+        "cbz {len}, 3f",
+        "dmb ish",
+        "2:",
+        "ldrb {byte:w}, [{src}], #1",
+        "strb {byte:w}, [{dst}], #1",
+        "sub {len}, {len}, #1",
+        "cbnz {len}, 2b",
+        "dmb ish",
+        "3:",
+        src = inout(reg) from => _,
+        dst = inout(reg) to => _,
+        len = inout(reg) len => _,
+        byte = out(reg) _,
+        options(nostack, preserves_flags),
+    );
 }
