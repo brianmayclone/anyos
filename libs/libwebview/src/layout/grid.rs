@@ -30,6 +30,7 @@ pub(super) struct GridSpace<'a> {
     /// None if the height depends on the content.
     pub height: Option<i32>,
     pub min_height: i32,
+    pub max_height: Option<i32>,
     /// Tracks of the parent grid for a subgrid.
     pub columns: Option<Tracks<'a>>,
     pub rows: Option<Tracks<'a>>,
@@ -769,8 +770,13 @@ pub(super) fn layout_grid(
             Some(height) => size(Space::Definite(height)),
             None => {
                 let heights = size(Space::Open);
-                if total(&heights, rows.gap) < space.min_height {
+                let used = total(&heights, rows.gap);
+                // Flexible rows share what the limits leave (CSS Grid 2, 12.7.1).
+                let flexible = || rows.tracks.iter().any(|track| matches!(track.max, TrackBreadth::Fr(_)));
+                if used < space.min_height {
                     size(Space::Definite(space.min_height))
+                } else if let Some(most) = space.max_height.filter(|&most| used > most.max(space.min_height) && flexible()) {
+                    size(Space::Definite(most.max(space.min_height)))
                 } else {
                     heights
                 }
@@ -985,6 +991,7 @@ fn lay_out_subgrid(
             width: bx.width - across,
             height: style.height.map(inner),
             min_height: inner(style.mixed.min_height_calc.map_or(style.min_height, |(px, _)| px / 100).max(0)),
+            max_height: style.max_height.filter(|&most| most > 0).map(inner),
             columns: columns.zip(column_sizes.as_deref()).map(|(tracks, sizes)| Tracks { sizes, ..tracks }),
             rows: rows.zip(row_sizes.as_deref()).map(|(tracks, sizes)| Tracks { sizes, ..tracks }),
         },

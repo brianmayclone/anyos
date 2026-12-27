@@ -1,5 +1,5 @@
 //! Text in boxes of generated content.
-use crate::layout::LayoutBox;
+use crate::layout::{BoxType, LayoutBox};
 use crate::WebView;
 use alloc::string::String;
 
@@ -142,4 +142,113 @@ fn a_box_without_a_width_underlines_with_its_shadow() {
     let green = |x: i32, y: i32| pixels[(y * 300 + x) as usize] & 0xFFFFFF == 0x00FF00;
     assert_eq!([height - 4, height - 3, height - 1].map(|y| green(2, y)), [false, true, true]);
     assert!(!green(200, height - 1));
+}
+
+#[test]
+fn floats_know_the_sides_of_the_text_direction() {
+    let left_of = |outer: &str, rule: &str| {
+        let mut view = crate::WebView::new_headless(300, 200);
+        view.set_html_no_js(&alloc::format!(
+            "<style>body{{margin:0}} div{{width:300px}} b{{{rule};width:50px;height:10px}}</style><div {outer}><b id=t></b></div>"
+        ));
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("t")).unwrap();
+        view.node_bounds(id).unwrap().0
+    };
+    assert_eq!(left_of("", "float:inline-start"), 0);
+    assert_eq!(left_of("", "float:inline-end"), 250);
+    assert_eq!(left_of("style='direction:rtl'", "float:inline-start"), 250);
+    assert_eq!(left_of("style='direction:rtl'", "float:inline-end"), 0);
+}
+
+/// The colour of a background that is clipped to the text belongs to the
+/// letters. It must not fill the box behind them.
+#[test]
+fn a_background_clipped_to_text_leaves_the_box_empty() {
+    let corner = |html: &str| {
+        let mut view = crate::WebView::new_headless(200, 60);
+        view.set_html_no_js(&alloc::format!(
+            "<style>body{{margin:0;background:#fff}} .t{{background-color:#f00;color:transparent;background-clip:text;font-size:30px}}\
+             .g{{background-image:linear-gradient(to right,#00f,#00f)}}</style>{html}"
+        ));
+        view.relayout();
+        view.render_viewport_at(0);
+        let mut pixels = alloc::vec![0u32; 200 * 60];
+        view.snapshot_viewport_pixels(&mut pixels, 200, 60, 0);
+        pixels[200 + 1]
+    };
+    for html in ["<div class=t>&nbsp;x</div>", "<span class=t>&nbsp;x</span>", "<span class='t g'>&nbsp;x</span>", "<div class='t g'>&nbsp;x</div>"] {
+        assert_eq!(corner(html) & 0xffffff, 0xffffff, "{html}");
+    }
+}
+
+/// The answers of Chrome. Consent dialogs keep their buttons in view this way.
+#[test]
+fn flexible_rows_share_the_greatest_height() {
+    let mut view = WebView::new_headless(400, 700);
+    view.set_html_no_js(
+        "<style>body{margin:0}main{display:grid;max-height:300px;width:200px;grid-template-rows:minmax(50px,1fr) min-content;overflow:auto}\
+         #a{overflow:hidden}</style><main><div id=a><div style='height:400px'></div></div><div id=b style='height:40px'></div></main>",
+    );
+    let place = |id: &str| {
+        let node = node_by_id(&view, id);
+        let (_, y, _, height) = view.node_bounds(node).unwrap();
+        (y, height)
+    };
+    assert_eq!((place("a"), place("b")), ((0, 260), (260, 40)));
+}
+
+#[test]
+fn a_select_never_falls_apart_in_a_line() {
+    let mut view = WebView::new_headless(400, 200);
+    view.set_html_no_js("<style>select{display:inline}</style><select id=s><option>a<option>b<option>c<option>d</select>");
+    let node = node_by_id(&view, "s");
+    let (_, _, width, height) = view.node_bounds(node).unwrap();
+    assert!(height < 30 && width > 15, "{width} x {height}");
+}
+
+fn node_by_id(view: &WebView, id: &str) -> usize {
+    let dom = view.dom().unwrap();
+    (0..dom.nodes.len()).find(|&node| dom.attr(node, "id") == Some(id)).unwrap()
+}
+
+/// A picture without a size of its own fills the box around it.
+#[test]
+fn a_generated_picture_fits_the_width_of_its_box() {
+    fn picture(bx: &LayoutBox) -> Option<(&LayoutBox, &LayoutBox)> {
+        bx.children.iter().find_map(|child| if child.image_src.is_some() { Some((bx, child)) } else { picture(child) })
+    }
+    let mut view = WebView::new_headless(400, 300);
+    view.add_ratio_only_svg("d.svg", alloc::vec![0; 200 * 100], 200, 100);
+    view.set_html_no_js(
+        "<style>p{font-size:20px}p::before{content:url(d.svg);display:inline-block;width:1em;padding-right:6px}</style><p>x</p>",
+    );
+    view.relayout();
+    let (line, picture) = picture(view.layout_root_ref().unwrap()).unwrap();
+    assert_eq!((picture.width, picture.height, line.baseline), (20, 10, 10));
+    fn widths(bx: &LayoutBox, out: &mut Vec<i32>) {
+        out.extend((bx.box_type == BoxType::InlineBlock).then_some(bx.width));
+        bx.children.iter().for_each(|child| widths(child, out));
+    }
+    let mut found = Vec::new();
+    widths(view.layout_root_ref().unwrap(), &mut found);
+    assert_eq!(found, [26]);
+}
+
+/// The answers of Chrome for a box that a consent dialog moves into view.
+#[test]
+fn the_property_scale_also_scales_a_translation() {
+    let place = |rule: &str| {
+        let mut view = WebView::new_headless(400, 300);
+        view.set_html_no_js(&alloc::format!(
+            "<style>body{{margin:0}}#a{{position:absolute;left:300px;top:0;width:100px;height:40px;{rule}}}</style><div id=a></div>"
+        ));
+        view.relayout();
+        // Without the scaling itself, only moved.
+        view.node_bounds(node_by_id(&view, "a")).unwrap().0
+    };
+    assert_eq!(place("scale:.5;transform:translate(-200px,0)"), 200);
+    assert_eq!(place("scale:.5;translate:-200px 0"), 100);
+    assert_eq!(place("transform:translate(-200px,0) scale(.5)"), 100);
 }

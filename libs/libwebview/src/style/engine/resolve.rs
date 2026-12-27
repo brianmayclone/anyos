@@ -620,6 +620,8 @@ fn resolve_styles_prepared_impl(
 
             // Phase 3: Inline styles that depend on nothing in the rules.
             if !inline_applied {
+                let mut below = Below::wanted_by(inline_decls.iter().any(reverts_layer));
+                below.enter(|| INLINE_LAYER, &style, set_flags);
                 for important in [false, true] {
                     apply_decls(
                         &mut style,
@@ -634,6 +636,7 @@ fn resolve_styles_prepared_impl(
                         parent_fs,
                         root_font_size,
                         &mut set_flags,
+                        below.get(),
                     );
                 }
             }
@@ -1159,6 +1162,7 @@ fn apply_author_rules(
             }
         }
     }
+    let mut below = Below::wanted_by(phases & REVERTS != 0 || inline.iter().any(reverts_layer));
     for (phase, important) in [
         (BASIS_NORMAL, false),
         (BASIS_IMPORTANT, true),
@@ -1191,8 +1195,13 @@ fn apply_author_rules(
             continue;
         }
         sort(matches, important);
-        let rules = matches.iter().map(|&(_, idx)| &all_rules[idx].0.declarations[..]);
-        for declarations in rules.chain(core::iter::once(inline)) {
+        below.restart();
+        let rules = matches.iter().map(|&(_, idx)| (Some(idx), &all_rules[idx].0.declarations[..]));
+        for (rule, declarations) in rules.chain(core::iter::once((None, inline))) {
+            below.enter(|| rule.map_or(INLINE_LAYER, |idx| (
+                scope_rank(rule_scopes[idx], selector_state, dom, node_id, important),
+                cascade_layer_key(all_rules[idx].0.layer_index, important, layer_count),
+            )), style, set_flags);
             apply_decls(
                 style,
                 declarations,
@@ -1206,6 +1215,7 @@ fn apply_author_rules(
                 parent_fs,
                 root_fs,
                 &mut set_flags,
+                below.get(),
             );
         }
     }
@@ -1229,7 +1239,8 @@ fn apply_author_rules(
 fn settle_control_display(style: &mut ComputedStyle, tag: Tag) {
     let part = style.table_part;
     match tag {
-        Tag::Button if style.display == Display::Inline => style.display = Display::InlineBlock,
+        // The parts of these controls are never parts of the line.
+        Tag::Button | Tag::Select if style.display == Display::Inline => style.display = Display::InlineBlock,
         Tag::Input | Tag::Select | Tag::Textarea | Tag::Button if !matches!(part, TablePart::None | TablePart::Table) => {
             (style.display, style.table_part) = (Display::InlineBlock, TablePart::None);
         }

@@ -13,6 +13,8 @@ const BASIS_NORMAL: u8 = 16;
 const BASIS_IMPORTANT: u8 = 32;
 /// Values in line heights or widths of letters.
 const LINES: u8 = 64;
+/// A value refers to the layers below.
+const REVERTS: u8 = 128;
 
 /// Relative lengths need the final font size, logical sizes the final axes
 /// and light-dark() the final color scheme.
@@ -999,6 +1001,9 @@ impl RuleIndex {
             if in_lines(decl) {
                 phases |= LINES;
             }
+            if reverts_layer(decl) {
+                phases |= REVERTS;
+            }
             if is_basis(&decl.property) {
                 phases |= if decl.important { BASIS_IMPORTANT } else { BASIS_NORMAL };
             }
@@ -1272,12 +1277,18 @@ fn resolve_pseudo_matches(
         &custom_props[node_id][..]
     };
     let mut flags = 0;
+    let mut below = Below::wanted_by(matches.iter().any(|&(_, idx)| all_rules[idx].0.declarations.iter().any(reverts_layer)));
     for (basis, important) in [(true, false), (true, true), (false, false), (false, true)] {
         sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_context, dom, node_id);
+        below.restart();
         for &(_, idx) in matches.iter() {
+            below.enter(|| (
+                scope_rank(rule_scopes[idx], selector_context, dom, node_id, important),
+                cascade_layer_key(all_rules[idx].0.layer_index, important, layer_count),
+            ), &ps, flags);
             apply_decls(
                 &mut ps, &all_rules[idx].0.declarations, important, basis, Some(base), dom,
-                node_id, vars, custom_props, base.font_size, root_fs, &mut flags,
+                node_id, vars, custom_props, base.font_size, root_fs, &mut flags, below.get(),
             );
         }
     }
@@ -1338,6 +1349,7 @@ fn apply_decl_with_vars(
     parent_fs: FontSize,
     root_fs: FontSize,
     set_flags: &mut u32,
+    below: Option<&(ComputedStyle, u32)>,
 ) {
     // https://www.w3.org/TR/css-variables-1/#substitute-a-var
     let text = match &decl.value {
@@ -1356,6 +1368,7 @@ fn apply_decl_with_vars(
             for part in &parts {
                 apply_decl_with_vars(
                     style, part, parent_style, dom, node_id, node_cp, ancestors_cp, parent_fs, root_fs, set_flags,
+                    below,
                 );
             }
             return;
@@ -1371,7 +1384,7 @@ fn apply_decl_with_vars(
         decl
     };
     if let Some(keyword) = wide_keyword(&decl.value) {
-        apply_wide_keyword(style, &decl.property, keyword, parent_style, dom.tag(node_id), set_flags);
+        apply_wide_keyword(style, &decl.property, keyword, parent_style, dom.tag(node_id), set_flags, below);
         return;
     }
     if let (Property::Content, CssValue::Keyword(raw)) = (&decl.property, &decl.value) {
@@ -1391,6 +1404,7 @@ fn apply_wide_keyword(
     parent: Option<&ComputedStyle>,
     tag: Option<Tag>,
     set_flags: &mut u32,
+    below: Option<&(ComputedStyle, u32)>,
 ) {
     if matches!(property, Property::Font | Property::FontDetails) {
         let parts: &[Property] = if *property == Property::Font { &[Property::FontSize] } else {
@@ -1398,8 +1412,21 @@ fn apply_wide_keyword(
                 Property::LineHeight]
         };
         for part in parts {
-            apply_wide_keyword(style, part, keyword, parent, tag, set_flags);
+            apply_wide_keyword(style, part, keyword, parent, tag, set_flags, below);
         }
+        return;
+    }
+    // Without a layer below there is only the style of the browser.
+    let keyword = if keyword == WideKeyword::RevertLayer && below.is_none() { WideKeyword::Revert } else { keyword };
+    if let (WideKeyword::RevertLayer, Some((below, flags))) = (keyword, below) {
+        let kept = if *property == Property::All {
+            reset_all(style, keyword, parent, below);
+            EARLY_FLAGS
+        } else {
+            copy_property(style, below, property);
+            !decl_set_flag(property)
+        };
+        *set_flags = *set_flags & kept | flags & !kept;
         return;
     }
     // Both the browser's own style and the initial values are rarely needed.
@@ -1408,18 +1435,17 @@ fn apply_wide_keyword(
         // `default_style` starts most elements as a block.
         _ => (ComputedStyle { display: Display::Inline, ..default_style() }, 0),
     };
-    let early = SET_FONT_SIZE | SET_FONT_FAMILY | SET_WRITING_MODE | SET_DIRECTION | decl_set_flag(&Property::ColorScheme);
     if *property == Property::All {
         reset_all(style, keyword, parent, &origin);
         let set = if keyword == WideKeyword::Initial { !0 } else { origin_flags | SET_TEXT_DECO };
-        *set_flags = *set_flags & early | set & !early;
+        *set_flags = *set_flags & EARLY_FLAGS | set & !EARLY_FLAGS;
         return;
     }
     let flag = decl_set_flag(property);
     let inherits = match keyword {
         WideKeyword::Initial => false,
         WideKeyword::Inherit => true,
-        WideKeyword::Unset => is_inherited(property),
+        WideKeyword::Unset | WideKeyword::RevertLayer => is_inherited(property),
         WideKeyword::Revert => is_inherited(property) && origin_flags & flag == 0,
     };
     if !inherits {
@@ -1485,7 +1511,7 @@ fn coming_font_basis<'a>(
         if decl.important == important && matches!(decl.property, Property::LineHeight | Property::FontDetails) {
             // Its own `lh` refers to the lines of the parent.
             apply_decl_with_vars(
-                &mut trial, decl, parent_style, dom, node_id, node_cp, ancestors_cp, style.font_size, root_fs, &mut flags,
+                &mut trial, decl, parent_style, dom, node_id, node_cp, ancestors_cp, style.font_size, root_fs, &mut flags, None,
             );
         }
     }
@@ -1521,6 +1547,7 @@ fn apply_decls(
     parent_fs: FontSize,
     root_fs: FontSize,
     set_flags: &mut u32,
+    below: Option<&(ComputedStyle, u32)>,
 ) {
     for decl in declarations {
         if decl.important == important
@@ -1538,6 +1565,7 @@ fn apply_decls(
                 parent_fs,
                 root_fs,
                 set_flags,
+                below,
             );
         }
     }

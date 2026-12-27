@@ -6,6 +6,7 @@ enum WideKeyword {
     Inherit,
     Unset,
     Revert,
+    RevertLayer,
 }
 
 fn wide_keyword(value: &CssValue) -> Option<WideKeyword> {
@@ -15,7 +16,8 @@ fn wide_keyword(value: &CssValue) -> Option<WideKeyword> {
             "initial" => Some(WideKeyword::Initial),
             "inherit" => Some(WideKeyword::Inherit),
             "unset" => Some(WideKeyword::Unset),
-            "revert" | "revert-layer" => Some(WideKeyword::Revert),
+            "revert" => Some(WideKeyword::Revert),
+            "revert-layer" => Some(WideKeyword::RevertLayer),
             _ => None,
         },
         _ => None,
@@ -28,13 +30,15 @@ fn is_inherited(property: &Property) -> bool {
             | Property::BorderCollapse | Property::BorderSpacing | Property::Cursor)
 }
 
+const EARLY_FLAGS: u32 = SET_FONT_SIZE | SET_FONT_FAMILY | SET_WRITING_MODE | SET_DIRECTION | SET_COLOR_SCHEME;
+
 /// `all` except the properties that the cascade resolves first.
 fn reset_all(style: &mut ComputedStyle, keyword: WideKeyword, parent: Option<&ComputedStyle>, initial: &ComputedStyle) {
     let (font_size, writing_mode, direction) = (style.font_size, style.writing_mode, style.direction);
     let (font_family, color_scheme) = (style.font_family.take(), style.color_scheme);
     match (keyword, parent) {
         (WideKeyword::Inherit, Some(parent)) => style.clone_from(parent),
-        (WideKeyword::Initial, _) | (_, None) => style.clone_from(initial),
+        (WideKeyword::Initial | WideKeyword::RevertLayer, _) | (_, None) => style.clone_from(initial),
         (_, Some(parent)) => {
             style.clone_from(initial);
             inherit_unset(style, parent, SET_TEXT_DECO);
@@ -348,6 +352,27 @@ mod wide_keyword_tests {
         assert_eq!(page("font-weight:revert").font_weight.0, 700);
         let all = page("all:unset");
         assert_eq!((all.color, all.margin_left, all.font_weight.0), (0xff010203, 0, 400));
+    }
+
+    #[test]
+    fn revert_layer_shows_what_the_layers_below_say() {
+        let page = |rules: &str, inline: &str| style_of(&alloc::format!(
+            "<style>@layer low, high; @layer low {{ b {{ color:#010203; margin:7px; width:50px; font-size:20px }} }}{rules}</style>\
+             <div style='color:#040506'><b id=t style='{inline}'>x</b></div>"
+        ));
+        let one = page("@layer high { b { margin:9px; color:red; width:10px } #t { margin:revert-layer; color:revert-layer } }", "");
+        assert_eq!((one.margin_left, one.color, one.width), (7, 0xff010203, Some(10)));
+        let all = page("@layer high { b { margin:9px; font-size:30px; font-weight:300 } #t { all:revert-layer } }", "");
+        assert_eq!((all.margin_left, all.color, all.width), (7, 0xff010203, Some(50)));
+        assert_eq!((all.font_size.px(), all.font_weight.0), (20, 700));
+        // Below the lowest layer there is the browser, for colours the parent.
+        let lowest = page("@layer low { #t { margin:revert-layer; color:revert-layer; font-weight:revert-layer } }", "");
+        assert_eq!((lowest.margin_left, lowest.color, lowest.font_weight.0), (0, 0xff040506, 700));
+        // Rules outside of layers are above them, the attribute is above all.
+        assert_eq!(page("b { margin:9px } #t { margin:var(--none, revert-layer) }", "").margin_left, 7);
+        assert_eq!(page("b { margin:9px }", "margin:1px;margin:revert-layer").margin_left, 9);
+        let hidden = page("@supports not (all: revert-layer) { b { margin:1px } }", "");
+        assert_eq!(hidden.margin_left, 7);
     }
 
     #[test]

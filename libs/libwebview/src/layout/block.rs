@@ -843,6 +843,9 @@ fn build_block_fresh(
             width: inner_w,
             height: definite_parent_content_h,
             min_height: min_height.max(0),
+            max_height: style.max_height.filter(|&most| most > 0)
+                .or_else(|| style.mixed.max_height_calc.and_then(resolve_height_calc))
+                .map(|most| if is_border_box { (most - vertical_non_content).max(0) } else { most }),
             ..GridSpace::default()
         };
         layout_grid(dom, styles, pseudo, children, space, &mut bx, images, viewport_w)
@@ -1366,6 +1369,56 @@ pub(super) fn without_shares(ps: &ComputedStyle) -> alloc::borrow::Cow<'_, Compu
     alloc::borrow::Cow::Owned(ps)
 }
 
+/// Whether a generated picture stands in a box with a width of its own.
+/// Otherwise the box is only as large as the picture.
+fn frames_picture(ps: &ComputedStyle) -> bool {
+    ps.display != Display::Inline
+        && ps.generated.content_url.as_deref().is_some_and(|url| !url.is_empty())
+        && (ps.width.is_some() || ps.width_pct.is_some() || ps.mixed.width_calc.is_some())
+}
+
+/// A box of a given width with a picture. One without a size of its own fills
+/// the width (CSS 2, 10.3.2).
+fn framed_picture(
+    ps: &ComputedStyle,
+    available_w: i32,
+    outer_width: Option<i32>,
+    images: &crate::ImageCache,
+    viewport_w: i32,
+) -> LayoutBox {
+    let mut frame = look(None, ps);
+    (frame.effects.transform_sx, frame.effects.transform_sy) = (ps.effects.transform_sx, ps.effects.transform_sy);
+    frame.padding = resolve_box_padding(ps, available_w.max(0));
+    let (top, right, bottom, left) = resolve_margins(ps, available_w);
+    frame.margin = super::edges_from(top, right, bottom, left);
+    frame.width = outer_width.unwrap_or_else(|| generated_outer_width(ps, available_w, images, viewport_w));
+    let across = frame.padding.left + frame.padding.right + frame.border_left_width + frame.border_right_width;
+    let down = frame.padding.top + frame.padding.bottom + frame.border_top_width + frame.border_bottom_width;
+
+    let mut picture = LayoutBox::new(None, BoxType::Inline);
+    picture.image_src = ps.generated.content_url.clone();
+    let entry = picture.image_src.as_deref().and_then(|url| images.peek(url));
+    (picture.width, picture.height) = entry.map_or((0, 0), |image| {
+        let (w, h) = (image.width.min(65535) as i32, image.height.min(65535) as i32);
+        if image.extent == crate::renderer::Extent::Ratio {
+            let inner = (frame.width - across).max(0);
+            (inner, (inner as i64 * h as i64 / w.max(1) as i64) as i32)
+        } else {
+            (w, h)
+        }
+    });
+    picture.x = frame.border_left_width + frame.padding.left;
+    picture.y = frame.border_top_width + frame.padding.top;
+    picture.visibility_hidden = frame.visibility_hidden;
+    frame.height = match (ps.height, ps.box_sizing) {
+        (Some(height), BoxSizing::BorderBox) => height.max(down),
+        (Some(height), BoxSizing::ContentBox) => height.saturating_add(down),
+        _ => picture.height + down,
+    };
+    frame.children.push(picture);
+    frame
+}
+
 /// Shrink-to-fit width of a generated border box.
 pub(super) fn generated_outer_width(
     ps: &ComputedStyle,
@@ -1373,7 +1426,7 @@ pub(super) fn generated_outer_width(
     images: &crate::ImageCache,
     viewport_w: i32,
 ) -> i32 {
-    if ps.generated.content_url.is_some() {
+    if ps.generated.content_url.is_some() && !frames_picture(ps) {
         return build_pseudo_element_box(ps, available_w, images, viewport_w).map_or(0, |bx| bx.width) + super::inline_edges(ps);
     }
     let padding = resolve_box_padding(ps, available_w.max(0));
@@ -1539,6 +1592,9 @@ fn build_generated_box(
     images: &crate::ImageCache,
     viewport_w: i32,
 ) -> Option<LayoutBox> {
+    if frames_picture(ps) {
+        return Some(framed_picture(ps, available_w, outer_width, images, viewport_w));
+    }
     let mut content_text = ps.generated.content.as_deref().unwrap_or("");
     let is_block = outer_width.is_some() || is_block_pseudo(ps);
     // Spaces alone make no line in a box of their own. Pages write them for

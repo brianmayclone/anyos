@@ -1251,9 +1251,13 @@ pub fn apply_declaration(
         }
         Property::Float => {
             if let CssValue::Keyword(ref kw) = decl.value {
+                // Sides of the containing block (CSS Logical Properties, 2.2).
+                let rtl = parent_style.is_some_and(|parent| parent.direction == Direction::Rtl);
                 style.float = match kw.as_str() {
                     "left" => FloatVal::Left,
                     "right" => FloatVal::Right,
+                    "inline-start" => if rtl { FloatVal::Right } else { FloatVal::Left },
+                    "inline-end" => if rtl { FloatVal::Left } else { FloatVal::Right },
                     "none" => FloatVal::None,
                     _ => style.float,
                 };
@@ -1264,9 +1268,12 @@ pub fn apply_declaration(
         }
         Property::Clear => {
             if let CssValue::Keyword(ref kw) = decl.value {
+                let rtl = parent_style.is_some_and(|parent| parent.direction == Direction::Rtl);
                 style.clear = match kw.as_str() {
                     "left" => ClearVal::Left,
                     "right" => ClearVal::Right,
+                    "inline-start" => if rtl { ClearVal::Right } else { ClearVal::Left },
+                    "inline-end" => if rtl { ClearVal::Left } else { ClearVal::Right },
                     "both" => ClearVal::Both,
                     "none" => ClearVal::None,
                     _ => style.clear,

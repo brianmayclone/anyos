@@ -116,7 +116,9 @@ fn push_generated_fragment(
         if let Some(mut text) = icon.children.pop() {
             let mut line = LayoutBox::new(None, BoxType::LineBox);
             (line.x, line.y, line.width, line.height) = (text.x, text.y, text.width, text.height);
-            line.baseline = super::font_metrics(text.font_size, text.custom_font_id, text.bold, text.italic).1;
+            line.baseline = if text.image_src.is_some() { text.height } else {
+                super::font_metrics(text.font_size, text.custom_font_id, text.bold, text.italic).1
+            };
             (text.x, text.y) = (0, 0);
             line.children.push(text);
             icon.children.push(line);
@@ -1782,6 +1784,9 @@ fn collect_inline_fragments(
                             set_rare!(frag.layout_box, background, clip, parent_style.backdrop.background_clip);
                             frag.layout_box.background.image =
                                 parent_style.backdrop.background_image.clone();
+                            if frag.layout_box.bg_color == 0 {
+                                frag.layout_box.bg_color = parent_style.background_color;
+                            }
                         }
                         break;
                     }

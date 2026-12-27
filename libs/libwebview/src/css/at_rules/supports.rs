@@ -1,3 +1,5 @@
+const WIDE_KEYWORDS: [&str; 5] = ["initial", "inherit", "unset", "revert", "revert-layer"];
+
 /// `CSS.supports(condition)`; a bare declaration counts as a condition.
 pub(crate) fn supports_condition(cond: &str) -> bool {
     let cond = cond.trim();
@@ -10,6 +12,9 @@ pub(crate) fn supports_declaration(name: &str, value: &str) -> bool {
     if value.is_empty() || name.starts_with("-moz-") || name.starts_with("-ms-") {
         return false;
     }
+    if name.eq_ignore_ascii_case("all") {
+        return WIDE_KEYWORDS.iter().any(|word| value.eq_ignore_ascii_case(word));
+    }
     name.starts_with("--") || parse_property(name).is_some() && known_keyword(name, value)
 }
 
@@ -19,7 +24,7 @@ fn known_keyword(name: &str, value: &str) -> bool {
     let value = value.to_ascii_lowercase();
     match name.to_ascii_lowercase().as_str() {
         "position" => matches!(value.as_str(), "static" | "relative" | "absolute" | "fixed" | "sticky"),
-        _ => matches!(value.as_str(), "initial" | "inherit" | "unset" | "revert" | "revert-layer") || is_deferred(&value)
+        _ => WIDE_KEYWORDS.contains(&value.as_str()) || is_deferred(&value)
             || parse_property(name).is_none_or(|property| !is_unknown_keyword(&property, &value)),
     }
 }

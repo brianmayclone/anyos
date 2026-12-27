@@ -653,11 +653,16 @@ pub(super) fn apply_transform_translation(bx: &mut LayoutBox, style: &ComputedSt
 }
 
 fn transform_shift(bx: &LayoutBox, style: &ComputedStyle) -> [i32; 2] {
-    let part = |size: i32, percent: i32| percent_of(size, percent);
-    [
-        style.effects.transform_tx + part(bx.width, style.effects.transform_tx_pct),
-        style.effects.transform_ty + part(bx.height, style.effects.transform_ty_pct),
-    ]
+    let effects = &style.effects;
+    let shift = [
+        effects.transform_tx + percent_of(bx.width, effects.transform_tx_pct),
+        effects.transform_ty + percent_of(bx.height, effects.transform_ty_pct),
+    ];
+    if !style.scales_its_transform() {
+        return shift;
+    }
+    let scaled = |length: i32, scale: i32| (length as i64 * scale as i64 / 1000) as i32;
+    [scaled(shift[0], effects.transform_sx), scaled(shift[1], effects.transform_sy)]
 }
 
 impl LayoutBox {
