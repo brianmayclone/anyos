@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**546 app and platform combinations** · 216 Linux · 54 Windows · 252 Android · 24 macOS
+**547 app and platform combinations** · 216 Linux · 54 Windows · 252 Android · 25 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -604,6 +604,7 @@ A run on 27 December 2026 used Audacity, Firefox, KeePassXC, MacVim and Transmis
 | [MuseScore Studio 4.7.8](../tests/compat/mxe_musescore.py) | macOS · MXE | ? | ✓ | ARM64 (translated). Opened a MusicXML file, played it (all eight recorded notes were right) and quit. The online services and additional sounds are untested. |
 | [Nextcloud 35.0.7](mxe/README.md) | macOS · MXE | ? | ? | Intel. The sign-in page opened. No server was connected, so syncing is untested. Its extension for the file manager needs Swift, which MXE does not have yet. |
 | [pandoc 3.15](../tests/compat/mxe_pandoc.py) | macOS · MXE | ? | ✓ | ARM64 (translated). Turned Markdown with a table and a formula into HTML, DOCX and EPUB. |
+| [rclone 1.76.1](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ✓ | ARM64 (translated), command line. Downloaded a file over HTTPS, refused a server with an expired certificate, copied a folder with blanks and umlauts in its name and compared both copies. Cloud storage and mounting are untested. |
 | [Rectangle 2.0.7](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ✗ | Intel. Does not start: it needs the Swift runtime and SwiftUI, which MXE does not have yet. |
 | [ripgrep 16.0.0](../tests/compat/mxe_guest.py) | macOS · MXE | ? | ✓ | Intel, command line. Searched a file and a folder. |
 | [TextMate 2.0.23](../tests/compat/mxe_textmate.py) | macOS · MXE | ? | ✓ | ARM64 (translated). Opened a C file with colours, moved with shortcuts of the Mac, typed, saved, quit and opened it again. Windows with web pages (HTML output, help) are missing; bundles that run commands, the file browser and printing are untested. |

@@ -14,7 +14,7 @@ tracked in issue #2224.
 | --- | --- |
 | Mach-O loading, C level of libSystem, threads, signals, kqueue | works for the programs below |
 | jq, ripgrep, fd, bat (x86-64) | run in an anyOS guest |
-| GitHub CLI (x86-64) | starts, network access needs CoreFoundation and Security |
+| Programs in Go: rclone (ARM64), GitHub CLI (x86-64) | rclone downloads over HTTPS and compares folders in the guest; GitHub CLI shows its version there, requests are untested |
 | C++ library, exceptions (libc++, libc++abi, libunwind) | the C++ test passes in the guest, no larger program uses them yet |
 | Objective-C runtime, ARC, blocks | the Objective-C test passes in the guest, every function that six larger applications import is there |
 | Signals while a program computes | registers, AVX state, FS, GS and the 128 bytes below the stack pointer survive in the guest |
@@ -45,7 +45,7 @@ tracked in issue #2224.
 | Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, DB Browser for SQLite, TextMate, HandBrake, darktable, MuseScore, pandoc, Audacity, GIMP, LibreOffice Writer, Transmission, Cyberduck and Firefox pass in the guest; the code is translated, see below |
 | Services of an application in a process of their own (`NSXPCConnection` to `Contents/XPCServices`) | the test passes on the host; replies, progress, objects of the program and new starts after a crash work; no services of other programs or of the system, no C interface |
 | Mach ports, memory entries, `CFMessagePort`, `IOSurface` between processes | the tests pass on the host and in the guest for the ports, on the host for the others; ports go by name between programs of the same user, not to services of macOS |
-| `sandbox_init_with_parameters` | enforced for browsers built like Firefox: the kernel closes the network, other processes and all writing, and only the program, its extensions, libraries and fonts can be read. The names and attributes of files stay visible, as on macOS. Rules of other programs are not understood and **not applied** |
+| `sandbox_init_with_parameters` | enforced for browsers built like Firefox: the kernel closes the network, other processes and all writing, and only the program, its extensions, libraries and fonts can be read. Programs built with Electron keep their own rules, and their network part reaches the internet, but no service on this computer except the name service that is set. The names and attributes of files stay visible, as on macOS. Rules of other programs are not understood and **not applied** |
 | Allocators of a program (`malloc_zone_register`) | the test passes on the host |
 | Bluetooth, location, MIDI, screen recording, text recognition, `AVAssetReader`, voices, printers through CUPS | the interfaces exist and report that nothing is there |
 | `SMAppService`, `FileProvider`, GSS | the interfaces exist and report that nothing is there |
