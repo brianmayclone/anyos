@@ -46,6 +46,23 @@ pub(super) fn plain(key: &ui::KeyEvent) -> Option<i32> {
     })
 }
 
+/// Android key code of a sign in a shortcut, such as Ctrl and plus to enlarge a page.
+fn sign(key: &ui::KeyEvent) -> Option<i32> {
+    Some(match char::from_u32(key.char_code).filter(|c| *c > ' ').or_else(|| char::from_u32(key.keycode))? {
+        ',' => 55,
+        '.' => 56,
+        '-' => 69,
+        '=' => 70,
+        '[' => 71,
+        ']' => 72,
+        '\\' => 73,
+        ';' => 74,
+        '/' => 76,
+        '+' => 81,
+        _ => return None,
+    })
+}
+
 pub(super) fn key(key: &ui::KeyEvent, action: i32) {
     if key.keycode == ui::KEY_ESCAPE {
         if action == 0 {
@@ -60,7 +77,8 @@ pub(super) fn key(key: &ui::KeyEvent, action: i32) {
         }
     }
     let shortcut = key.ctrl() && !key.alt();
-    let code = special(key.keycode).or_else(|| (shortcut || !app().typing).then(|| plain(key)).flatten());
+    let code = special(key.keycode).or_else(|| (shortcut || !app().typing).then(|| plain(key)).flatten())
+        .or_else(|| shortcut.then(|| sign(key)).flatten());
     if let Some(code) = code {
         if shortcut && action == 0 {
             offer_clipboard();

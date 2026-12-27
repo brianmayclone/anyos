@@ -115,6 +115,7 @@ final class Input {
             pressing = true;
             captured = Windows.hit(x, y);
             down = SystemClock.uptimeMillis();
+            Ripples.pressed(captured);
         } else if (!pressing) return;
         if (captured != null) send(captured, motion(action, down, x - captured.frame.left, y - captured.frame.top,
                 InputDevice.SOURCE_TOUCHSCREEN));

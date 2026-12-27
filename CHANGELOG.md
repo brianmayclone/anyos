@@ -25,6 +25,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **App Store:** at half the width of a small screen the apps stand in one column instead of being cut off.
 - **Language and dark look of Android apps:** if an app offers its own choice of a language or a dark look in its settings, the choice now takes effect at once and stays. Before, about every tenth app ignored it.
 - **Sound effects in Android apps:** equalizer, bass boost, reverb, louder playback and the moving bars of music players work.
+- **Buttons of Android apps answer the mouse:** they change visibly when pressed. Shortcuts with signs such as Ctrl and plus reach the app, and its window no longer turns black for a moment before it closes.
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
 - **Test drivers for AMD and Intel graphics** (start menu, *AMD 3D driver test* and *Intel 3D driver test*): the resolution can be changed in the settings while the desktop runs. Before, only the one from the start was offered. Another monitor can be connected as well and gets its own resolution. Checked with modelled cards, not yet on real ones.
 - **Full resolution with AMD and NVIDIA cards:** anyOS starts in the resolution of the screen, also without a driver for the card. Before, only Intel graphics did, all others always started with 1024x768. Notebook screens up to 3840x2400 are possible. In virtual machines the start stays at 1024x768.

@@ -140,8 +140,9 @@ void present() {
       dirty = drawn = false;
       frame.assign((size_t)w * h, 0xff000000u);
       if (root) paint({frame.data(), w, h}, root, {{}, {0, 0, w, h}, 1});
-      // The picture before stays until this process has one.
-      if (whole && !drawn) continue;
+      // The picture before stays: this process has none yet, one page follows
+      // another, or the last page is gone and the window about to close.
+      if (!drawn) continue;
       all = std::exchange(whole, false);
     }
     int top = 0, bottom = h, left = 0, right = w;
