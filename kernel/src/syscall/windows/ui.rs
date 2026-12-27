@@ -1585,7 +1585,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         write_user_u32(last_error_address(), 1158); // ERROR_NO_MORE_USER_HANDLES
         return None;
     }
-    // Only a child of another process's window gets here with WS_CHILD.
+    // Only a child of a window of another process or thread gets here with WS_CHILD.
     let embedded = if regs.r9 & 0x4000_0000 != 0 { creation[3] } else { 0 };
     if embedded != 0 {
         // Children often start empty and get their size later.
@@ -3017,10 +3017,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, CREATE_A | CREATE_W) {
         let tooltip = regs.rdx > 0xffff && read_wxe_string(regs.rdx, nr == CREATE_W)
             .is_some_and(|name| name.eq_ignore_ascii_case("tooltips_class32"));
-        // A child of another process's window needs a native host of its own.
+        // A child of a window of another process or thread needs a native
+        // host of its own, because only one thread can use a host.
         let foreign = regs.r9 & 0x4000_0000 != 0
             && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386
-            && stack_arg(regs, 9).is_some_and(|parent| peers::is_foreign(pd, parent));
+            && stack_arg(regs, 9).is_some_and(|parent| {
+                let owner = window_owner(pd, parent);
+                (parent < HELPER_BASE && owner != 0 && owner != scheduler::current_tid()) || peers::is_foreign(pd, parent)
+            });
         if (regs.r9 & 0x40000000 == 0 && !tooltip) || foreign {
             let previous = read_user_u32(last_error_address()).unwrap_or(0);
             write_user_u32(last_error_address(), 8);

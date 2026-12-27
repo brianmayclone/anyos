@@ -536,6 +536,17 @@ int WIN(AreDpiAwarenessContextsEqual, 8) AreDpiAwarenessContextsEqual(intptr_t a
 
 // CREATE_PROC passes a stack-local CREATESTRUCT. Establish the binding
 // before WM_NCCREATE so the app may set GWLP_USERDATA or subclass there.
+// Whether a window of another thread, or one above it, ends right now.
+// Called with the queue lock held.
+static int parent_gone(uintptr_t parent) {
+    const Window64 *up = parent ? binding(parent) : NULL;
+    if (!up || up->tid == me()) return 0;
+    for (unsigned depth = 0; up && depth < WINDOWS; ++depth) {
+        if (up->ending) return 1;
+        up = child_parent(up) ? binding(child_parent(up)) : NULL;
+    }
+    return 0;
+}
 static u32 create_binding(uintptr_t h, uintptr_t *create, uintptr_t *icon) {
     u32 size = 0;
     uintptr_t proc = wxe_class_info(h, &size, icon);
@@ -554,13 +565,14 @@ static u32 create_binding(uintptr_t h, uintptr_t *create, uintptr_t *icon) {
             break;
         }
     Window64 *b = binding(0);
-    if (!b) {
+    u32 style = create[6];
+    int late = style & 0x40000000 && parent_gone(create[3]);
+    if (!b || late) {
         leave();
         if (extra)
             free(extra);
-        return fail(8);
+        return fail(late ? 1400 : 8);
     }
-    u32 style = create[6];
     if (!++next_serial)
         ++next_serial;
     u32 serial = next_serial;

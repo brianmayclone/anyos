@@ -226,6 +226,23 @@ static void register_named(uintptr_t name, int wide);
 static uintptr_t make_carrier(uintptr_t parent, u32 style);
 static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier);
 
+// The window that has this number now, 0 for none of this program.
+static u32 window_serial(uintptr_t h) {
+    enter();
+    const Window64 *b = h ? binding(h) : NULL;
+    u32 serial = b ? b->serial : 0;
+    leave();
+    return serial;
+}
+int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
+// Another thread can end the parent while a child is created, and a new window
+// gets the number at once. The child does not belong to that one.
+static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
+    if (!h || !serial || window_serial(parent) == serial) return h;
+    DestroyWindow(h);
+    return fail(1400);
+}
+
 #define CREATE_CONTROL(S) \
     DISPATCH_IMPORT uintptr_t WxeCreateWindowEx##S(u32, uintptr_t, const void *, u32, int, int, \
                                                    int, int, uintptr_t, uintptr_t, uintptr_t, void *); \
@@ -241,6 +258,7 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
         } \
         if (ex & 0x40) \
             return mdi_create(parent, ex, cls, title, style, x, y, w, height, module, parameter, #S[0] == 'W'); \
+        u32 above = style & 0x40000000 ? window_serial(parent) : 0; \
         uintptr_t carrier = make_carrier(parent, style), asked = cls; \
         Derived own = derived_class(cls, #S[0] == 'W', module, style); \
         if (own.base >= 0) cls = (uintptr_t)wxe_control_name(own.base, #S[0] == 'W'); \
@@ -251,6 +269,7 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
             h && (style & 0x40000000) && edit_class(cls, #S[0] == 'W'), \
             h ? control_class(cls, #S[0] == 'W') : NULL); \
         if (carrier) h = settle_carrier(h, parent, carrier); \
+        h = keep_parent(h, parent, above); \
         if (!h) return h; \
         const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, asked, ex}; \
         if (own.base < 0 && derived_class(asked, #S[0] == 'W', module, style).base >= 0) { \
@@ -355,6 +374,7 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t, uintptr_t, int, int, int, int,
 int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
 int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t, const int *, uintptr_t, u32);
 int WIN(EnableWindow, 8) EnableWindow(uintptr_t, int);
+int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
 static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
     if (h) {
         enter();
@@ -363,6 +383,11 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
             u32 serial = b->serial;
             leave();
             return send_to_owner((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, serial);
+        }
+        if (b && m == END_WINDOW) {
+            int same = b->serial == (u32)w; // the number can belong to a new window already
+            leave();
+            return same && DestroyWindow(h);
         }
         if (b && m >= PLACE_WINDOW && m <= ENABLE_CONTROL) {
             leave();
@@ -779,6 +804,26 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
 // The native thunk detaches the surface before dispatching WM_DESTROY.
 // Preserve the final placement until WM_NCDESTROY releases this binding.
 int wxe_departing(uintptr_t);
+// Children that other threads created go with the window as well. Their threads
+// end them, and nobody waits here: such a thread may be waiting for this one.
+static int child_locked(uintptr_t, uintptr_t);
+int WIN(SendNotifyMessageW, 16) SendNotifyMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+__attribute__((noinline)) static void end_children_elsewhere(uintptr_t h) {
+    uintptr_t found[WINDOWS];
+    u32 serials[WINDOWS];
+    unsigned count = 0;
+    enter();
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        const Window64 *b = &bindings[i];
+        if (!b->h || !b->proc || b->tid == me() || !child_locked(h, b->h)) continue;
+        const Window64 *up = binding(child_parent(b));
+        if (!up || up->tid == b->tid) continue; // only the uppermost one of its thread
+        serials[count] = b->serial;
+        found[count++] = b->h;
+    }
+    leave();
+    for (unsigned i = 0; i < count; ++i) SendNotifyMessageW(found[i], END_WINDOW, serials[i], 0);
+}
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     if (wxe_departing(h)) return wxe_end_early(h); // from a WM_DESTROY of this tree
     enter();
@@ -794,6 +839,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     }
     uintptr_t tree[WINDOWS];
     unsigned windows = serial ? wxe_end_tree(h, tree) : 0;
+    if (serial) end_children_elsewhere(h); // from here on parent_gone() refuses new ones
     if (!serial) end_front(h);
     int ok = WxeDestroyWindow(h);
     wxe_end_done(tree, windows);
