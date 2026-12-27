@@ -58,12 +58,26 @@ pub fn executable(name: &str) -> Option<String> {
     Some(format!("/System/axe/system/bin/{name}"))
 }
 
-pub fn x86_64_shared_header(data: &[u8]) -> bool {
+fn shared_header(data: &[u8], machine: u8) -> bool {
     data.len() >= 64
         && data.starts_with(b"\x7fELF\x02\x01\x01")
-        && data[16..24] == [3, 0, 62, 0, 1, 0, 0, 0]
+        && data[16..24] == [3, 0, machine, 0, 1, 0, 0, 0]
         && data[52..54] == [64, 0]
 }
+
+pub fn x86_64_shared_header(data: &[u8]) -> bool {
+    shared_header(data, 62) // EM_X86_64
+}
+
+pub fn arm64_shared_header(data: &[u8]) -> bool {
+    shared_header(data, 183) // EM_AARCH64
+}
+
+// Both 64-bit Android runtimes use linker64 and lib64. Check the ELF itself.
+#[cfg(target_arch = "aarch64")]
+pub use arm64_shared_header as native_shared_header;
+#[cfg(not(target_arch = "aarch64"))]
+pub use x86_64_shared_header as native_shared_header;
 
 #[cfg(target_os = "none")]
 fn read(file: &mut anyos_std::fs::File, mut buf: &mut [u8]) -> Option<()> {
@@ -81,7 +95,7 @@ fn read(file: &mut anyos_std::fs::File, mut buf: &mut [u8]) -> Option<()> {
 pub fn probe(path: &str) -> Option<bool> {
     let mut f = anyos_std::fs::File::open(path).ok()?;
     let mut h = [0; 64];
-    Some(read(&mut f, &mut h).is_some() && x86_64_shared_header(&h))
+    Some(read(&mut f, &mut h).is_some() && native_shared_header(&h))
 }
 #[cfg(target_os = "none")]
 fn read_apk(path: &str) -> Result<Vec<u8>, &'static str> {
@@ -133,6 +147,12 @@ impl Sample {
 
     /// The kernel independently validates the fixed system path and ZIP member.
     pub fn range(self, data: Vec<u8>) -> Option<(u32, u32)> {
+        #[cfg(target_arch = "aarch64")]
+        let (name, id) = match self {
+            Self::Orbit => ("lib/arm64-v8a/liborbit.so", "org.anyos.axe.orbit"),
+            Self::Colors => ("lib/arm64-v8a/libcolors.so", "org.anyos.axe.colors"),
+        };
+        #[cfg(not(target_arch = "aarch64"))]
         let (name, id) = match self {
             Self::Orbit => ("lib/x86_64/liborbit.so", "org.anyos.axe.orbit"),
             Self::Colors => ("lib/x86_64/libcolors.so", "org.anyos.axe.colors"),
@@ -160,7 +180,7 @@ impl Sample {
         }
         let off = e.data_offset as usize;
         let bytes = zip.data.get(off..off + e.uncompressed_size as usize)?;
-        if !x86_64_shared_header(bytes) || libzip::crc32::crc32(bytes) != e.crc32 {
+        if !native_shared_header(bytes) || libzip::crc32::crc32(bytes) != e.crc32 {
             return None;
         }
         let location = (e.data_offset, e.uncompressed_size);
@@ -185,6 +205,8 @@ fn metadata(zip: &libzip::zip::ZipReader) -> Result<(String, bool, &'static str)
     let mut dex = false;
     let mut native = false;
     let mut x64 = false;
+    #[cfg(target_arch = "aarch64")]
+    let mut arm64 = false;
     for e in &zip.entries {
         match e.name.as_str() {
             "AndroidManifest.xml" => {
@@ -196,6 +218,10 @@ fn metadata(zip: &libzip::zip::ZipReader) -> Result<(String, bool, &'static str)
             name if name.starts_with("lib/") && name.ends_with(".so") => {
                 native = true;
                 x64 |= name.starts_with("lib/x86_64/");
+                #[cfg(target_arch = "aarch64")]
+                {
+                    arm64 |= name.starts_with("lib/arm64-v8a/");
+                }
             }
             _ => {}
         }
@@ -224,6 +250,15 @@ fn metadata(zip: &libzip::zip::ZipReader) -> Result<(String, bool, &'static str)
         return Err("Manifest size or CRC mismatch");
     }
     let package = manifest::package(xml).ok_or("Invalid or unsupported binary manifest")?;
+    #[cfg(target_arch = "aarch64")]
+    let libs = match (arm64, x64, native) {
+        (true, true, _) => "arm64-v8a and x86_64 listed",
+        (true, false, _) => "arm64-v8a listed",
+        (false, true, _) => "x86_64 listed, no arm64-v8a listed",
+        (false, false, true) => "no arm64-v8a listed",
+        _ => "none listed",
+    };
+    #[cfg(not(target_arch = "aarch64"))]
     let libs = if x64 {
         "x86_64 listed"
     } else if native {

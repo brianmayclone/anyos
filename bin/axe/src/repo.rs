@@ -244,7 +244,7 @@ fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
         let path = file["name"].as_str()?;
         let signer = m["signer"]["sha256"].as_array()?;
         let made_for = |name: &str| m["nativecode"].as_array().is_none_or(|v| v.is_empty() || v.iter().any(|abi| abi.as_str() == Some(name)));
-        let translated = !made_for("x86_64");
+        let Some(translated) = crate::abi::catalog(cfg!(target_arch = "aarch64"), made_for) else { continue };
         if best[translated as usize].as_ref().is_some_and(|b| number <= b.code)
             || size > APK_LIMIT
             || size == 0
@@ -253,7 +253,6 @@ fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
             || signer.len() != 1
             || signer[0].as_str()? != preferred
             || m["usesSdk"]["minSdkVersion"].as_u64().unwrap_or(1) > 34
-            || (translated && !made_for("arm64-v8a"))
             || !path.starts_with('/')
             || !path.ends_with(".apk")
             || path.len() > 250

@@ -3,6 +3,7 @@
 anyos_std::entry!(main);
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
+mod abi;
 mod ahead;
 mod apps;
 mod camera;
@@ -95,7 +96,7 @@ fn check_runtime(report: bool, prefix: &str) -> bool {
                 "{}  {}",
                 path,
                 if ready {
-                    "ELF64 x86_64"
+                    if cfg!(target_arch = "aarch64") { "ELF64 AArch64" } else { "ELF64 x86_64" }
                 } else {
                     "missing or invalid ELF"
                 }

@@ -2,7 +2,7 @@
 //! container can read it, the record of what was verified in the private
 //! store of the account. Each app has its own data folder.
 extern crate alloc;
-use crate::{repo, session, signature};
+use crate::{abi::{self, belongs, ABIS}, repo, session, signature};
 use anyos_std::{format, fs, ipc, process, String, Vec};
 use libaxe::ManifestInfo;
 use libtls::crypto::sha256::sha256;
@@ -17,9 +17,12 @@ type Result<T> = core::result::Result<T, String>;
 
 /// Whether the general Android runtime is present.
 pub fn ready() -> bool {
-    let mut info = [0; 7];
-    fs::lstat(&format!("{}{}/enter", session::ROOTFS, session::BASE), &mut info) == 0
-        && fs::lstat(&format!("{}{}/tree/system/framework/axe.jar", session::ROOTFS, session::BASE), &mut info) == 0
+    #[cfg(target_arch = "aarch64")]
+    if !abi::RUNTIME.iter().all(|part| {
+        libaxe::probe(&format!("{}{}/tree/{part}", session::ROOTFS, session::BASE)) == Some(true)
+    }) { return false; }
+    let present = |name: &str| fs::lstat(&format!("{}{}/{name}", session::ROOTFS, session::BASE), &mut [0; 7]) == 0;
+    present("enter") && present("tree/system/framework/axe.jar")
 }
 
 /// A package whose signature and requirements were checked.
@@ -42,14 +45,6 @@ struct Piece {
     bytes: Vec<u8>,
 }
 
-/// As they appear in an APK and in the name of a part.
-const ABIS: [(&str, &str); 5] = [
-    ("x86_64", "x86_64"),
-    ("arm64-v8a", "arm64_v8a"),
-    ("armeabi-v7a", "armeabi_v7a"),
-    ("armeabi", "armeabi"),
-    ("x86", "x86"),
-];
 const DAMAGED: &str = "This package is damaged or incomplete.";
 const FOREIGN: &str = "This file is not an Android package.";
 pub const NO_RUNTIME: &str = "The support for Android apps is missing on this computer.";
@@ -62,9 +57,6 @@ impl Piece {
             return Err("The name of this package is invalid.".into());
         }
         let signer = signature::publisher(&zip, manifest.target)?;
-        let belongs = |name: &str, abi: &str| {
-            name.strip_prefix("lib/").and_then(|n| n.strip_prefix(abi)).is_some_and(|n| n.starts_with('/') && n.ends_with(".so"))
-        };
         let native = |abi: &str| zip.entries.iter().any(|e| belongs(&e.name, abi));
         let code = ["x86_64", "arm64-v8a"].map(|abi| {
             zip.entries.iter().filter(|e| belongs(&e.name, abi)).map(|e| u64::from(e.uncompressed_size) + 1).sum()
@@ -75,8 +67,7 @@ impl Piece {
 
     /// The processor a part was made for, by its name.
     fn made_for(&self) -> Option<&'static str> {
-        let (_, kind) = self.manifest.part.as_deref()?.rsplit_once("config.")?;
-        ABIS.iter().find(|(_, name)| *name == kind).map(|(folder, _)| *folder)
+        abi::split(self.manifest.part.as_deref()?)
     }
 }
 
@@ -128,16 +119,9 @@ impl Checked {
         if main.manifest.min > SDK {
             return Err("This app needs a newer version of Android than anyOS offers (Android 14).".into());
         }
-        // ARM64 code is translated while it runs.
         let has = |abi: &str| main.abis.contains(&abi) || pieces.iter().any(|p| p.abis.contains(&abi) || p.made_for() == Some(abi));
-        // Some apps bring only a helper for x86-64 and forgot the program itself.
-        // The launcher decides the same way, see enter.c.
-        let [own, arm] = [0, 1].map(|i| main.code[i] + pieces.iter().map(|p| p.code[i]).sum::<u64>());
-        let order = if arm / 4 > own { ["arm64-v8a", "x86_64"] } else { ["x86_64", "arm64-v8a"] };
-        let chosen = order.into_iter().find(|abi| has(abi));
-        if chosen.is_none() && ABIS.iter().any(|(abi, _)| has(abi)) {
-            return Err("This app is only made for 32-bit processors.".into());
-        }
+        let sizes = [0, 1].map(|i| main.code[i] + pieces.iter().map(|p| p.code[i]).sum::<u64>());
+        let chosen = abi::select(cfg!(target_arch = "aarch64"), sizes, has)?;
         pieces.retain(|p| p.made_for().map_or(true, |abi| Some(abi) == chosen));
         if main.manifest.split && pieces.is_empty() {
             return Err("Parts of this app are missing. Choose the complete package.".into());
@@ -435,7 +419,6 @@ pub fn installed() -> alloc::collections::BTreeMap<String, Record> {
     out
 }
 
-/// Run an installed app until its window closes.
 /// The record of an app whose package is still what was installed.
 pub fn verified(id: &str) -> Result<Record> {
     let record = find(id).ok_or("This app is not installed.")?;
