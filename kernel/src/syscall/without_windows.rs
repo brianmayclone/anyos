@@ -2,6 +2,11 @@
 //! programs. There are no such programs, so nothing has to be told or ended.
 //! Files of a registry that another computer left stay closed for everybody.
 
+// Shared PE limits and name handling have no native side effects.
+pub(crate) use super::wxe::{
+    normalize_module_name, MAX_WXE_EXPORTS, MAX_WXE_MODULES_PER_PROCESS, MAX_WXE_SYMBOL_BYTES,
+};
+
 /// ERROR_NOT_SUPPORTED, as `hives::native` returns errors
 const NOT_SUPPORTED: u32 = 1 << 31 | 50;
 
