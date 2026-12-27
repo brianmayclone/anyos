@@ -15,15 +15,33 @@ fn list() -> Value {
     let at = json!({ "type": "string", "description": "PCI address such as 00:1f.3" });
     json!([
         tool("devices", "PCI and USB devices of the tester's computer, and which driver holds each.", json!({}), json!([])),
+        tool("work", "The list of this visit: every device that is unknown, has no driver or has one that was never proved, and what became of it.", json!({}), json!([])),
+        tool("decide", "Marks a device of the list. `works` only with what proved it on this computer, `given-up` only with the reason. `open` takes it back.", json!({
+            "device": { "type": "string", "description": "As it is called in the list" },
+            "state": { "type": "string", "enum": ["works", "given-up", "open"] },
+            "text": { "type": "string", "description": "One sentence: the proof or the reason" } }), json!(["device", "state"])),
+        tool("reference", "The sources of the version of anyOS on that computer: a file, a folder, or with `search` all lines with a word. Start with drivers/module/include/anyos_module.h.", json!({
+            "path": { "type": "string" }, "search": { "type": "string" } }), json!([])),
+        tool("write_source", "Writes one file of a driver, .c or .h. An empty text removes it.", json!({
+            "driver": { "type": "string", "description": "Name with small letters, digits and hyphens" },
+            "file": { "type": "string" }, "text": { "type": "string" } }), json!(["driver", "file", "text"])),
+        tool("read_source", "One file of a driver, or without arguments the list of all.", json!({
+            "driver": { "type": "string" }, "file": { "type": "string" } }), json!([])),
+        tool("try_driver", "Builds a driver, has it signed and loads it for one device. Its result comes with `status`. If the computer stops, it starts again without the driver.", json!({
+            "driver": { "type": "string" }, "device": at }), json!(["driver", "device"])),
+        tool("unload", "Unloads a driver.", json!({ "driver": { "type": "string" } }), json!(["driver"])),
         tool("log", "New kernel messages since the last call. Private things are removed.", json!({}), json!([])),
         tool("config", "PCI configuration space of one device, as hexadecimal numbers.", json!({ "device": at }), json!(["device"])),
-        tool("table", "One ACPI table, as hexadecimal numbers.", json!({
+        tool("table", "8 KiB of one ACPI table from the position `from`, or with `search` the positions of a text such as a device name.", json!({
+            "from": { "type": "integer", "minimum": 0 }, "search": { "type": "string" },
             "name": { "type": "string", "enum": ["DSDT", "SSDT", "FACP", "APIC", "MCFG", "DMAR", "IVRS"] },
             "number": { "type": "integer", "minimum": 0, "maximum": 63 } }), json!(["name"])),
         tool("status", "State of the visit and of a loaded driver.", json!({}), json!([])),
-        tool("restart", "Restarts the tester's computer. The visit goes on by itself, at most five times. Takes a minute.", json!({}), json!([])),
+        tool("restart", "Restarts the tester's computer. The visit goes on by itself, as often as needed within its time. Takes a minute.", json!({}), json!([])),
+        tool("test_graphics", "Restarts the tester's computer and tests a complete graphics driver of anyOS in that one start. If it does not get as far as this visit, the next start is without it. The person may have to switch the computer off and on if the screen stays black for some minutes, so tell the developer before. Read the log afterwards.", json!({
+            "driver": { "type": "string", "enum": ["i915"], "description": "i915 for Intel" } }), json!(["driver"])),
         tool("say", "Shows the tester what is being done now.", json!({
-            "phase": { "type": "string", "enum": ["looking", "reading", "writing", "building", "trying", "works", "works-not", "waiting", "finished"] },
+            "phase": { "description": "`finished` is refused as long as a device of the list is open.", "type": "string", "enum": ["looking", "reading", "writing", "building", "trying", "works", "works-not", "waiting", "finished"] },
             "device": at }), json!(["phase"])),
     ])
 }

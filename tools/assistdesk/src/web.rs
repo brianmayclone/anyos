@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::desk::Desk;
 
-const BODY: usize = 64 << 10;
+const BODY: usize = 3 << 20;
 
 struct Asked {
     method: String,
@@ -75,6 +75,7 @@ fn answer(asked: &Asked, desk: &Arc<Desk>, port: u16) -> (u16, &'static str, Vec
         }
         ("POST", _) if asked.header("x-assist-page") != Some("1") => no(403),
         ("POST", "/api/ticket") => result(desk.create(body["note"].as_str().unwrap_or(""), body["hours"].as_u64().unwrap_or(0))),
+        ("POST", "/api/drivers") => result(desk.drivers(body["id"].as_str().unwrap_or(""), body["allowed"] == true)),
         ("POST", "/api/end") => {
             desk.end(body["id"].as_str().unwrap_or(""));
             json_text(json!({}))

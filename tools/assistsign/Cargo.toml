@@ -1,0 +1,17 @@
+[package]
+name = "assistsign"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Builds and signs drivers for visits of Remote Driver Assistance"
+
+# For the developer's computer, not part of the anyOS workspace. Build with:
+# cargo +stable build --release
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = 2
+
+[workspace]

@@ -6,7 +6,7 @@ use libassist::{message::Phase, power::Power, ticket::Ticket};
 use ui::{steps, theme, Icon, Widget};
 
 use crate::{
-    facts,
+    facts, relay,
     state::{self, Step, Why},
     t, visit,
 };
@@ -35,7 +35,11 @@ pub fn open() {
     let mut flags = ui::WIN_FLAG_NOT_RESIZABLE;
     if state::own_session() {
         // It is all there is on the screen, and only its button ends the visit.
-        flags |= ui::WIN_FLAG_NO_CLOSE | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE;
+        flags |= ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE;
+        // Tests close it to see what the desktop does without this program.
+        if !relay::TEST {
+            flags |= ui::WIN_FLAG_NO_CLOSE;
+        }
     }
     let win = ui::Window::new_with_flags(NAME, -1, -1, steps::WIDTH, steps::HEIGHT + HEADER_HEIGHT, flags);
     header(&win);
@@ -168,22 +172,38 @@ fn show(page: &Shared) {
 
 fn consent(view: &ui::View) {
     let c = theme::colors();
-    heading(view, NAME, t("This version only reads. It does not try drivers yet.", "Diese Version liest nur. Sie probiert noch keine Treiber aus."), 18);
-    let mut y = 100;
-    for (icon, text) in [
+    let (what, danger) = if anyos_std::driver_visit::tries_drivers() {
+        (
+            t("Drivers for your devices are tried on this computer.", "Hier werden Treiber für deine Geräte ausprobiert."),
+            t("It signs out, may crash and restarts. Save your work.", "Er meldet sich ab und kann abstürzen. Sichere deine Arbeit."),
+        )
+    } else {
+        (
+            t("This version only reads. It does not try drivers yet.", "Diese Version liest nur. Sie probiert noch keine Treiber aus."),
+            t("The computer signs out and may restart. Save your work.", "Er meldet sich ab und startet neu. Sichere deine Arbeit."),
+        )
+    };
+    heading(view, NAME, what, 18);
+    let mut y = 94;
+    let mut points = alloc::vec![
         ("cpu", t("Devices and kernel messages are read and sent encrypted.", "Geräte und Systemmeldungen werden verschlüsselt gesendet.")),
         ("lock", t("Names, serial numbers and network addresses are removed.", "Namen, Seriennummern und Netzwerkadressen werden entfernt.")),
         ("eye-off", t("Nobody sees your screen or your files, or can type here.", "Niemand sieht Bildschirm oder Dateien oder kann hier tippen.")),
-        ("logout", t("The computer signs out and may restart. Save your work.", "Er meldet sich ab und startet neu. Sichere deine Arbeit.")),
+        ("logout", danger),
         ("alert-triangle", t("Use a computer without important data only.", "Nutze nur einen Rechner ohne wichtige Daten.")),
-        ("x", t("You can end it at any time.", "Du kannst es jederzeit beenden.")),
-    ] {
+        ("x", t("It holds for 8 hours, also after restarts. End it any time.", "Das gilt 8 Stunden, auch nach Neustarts. Beenden geht immer.")),
+    ];
+    if anyos_std::driver_visit::tries_drivers() {
+        points.insert(4, ("power", t("If the screen stays black, switch it off and on again.", "Bleibt der Bildschirm schwarz, schalte ihn aus und wieder ein.")));
+    }
+    let step = if points.len() > 6 { 26 } else { 30 };
+    for (icon, text) in points {
         let mark = ui::ImageView::new(20, 20);
         mark.set_position(EDGE, y + 1);
         mark.set_system_icon(icon, ui::IconType::Outline, c.text_secondary, 20);
         view.add(&mark);
         steps::label(view, text, EDGE + 32, y, WIDE - 32, 13, c.text);
-        y += 30;
+        y += step;
     }
     steps::button(view, t("Agree", "Zustimmen"), 0, true, |_| {
         go(if facts::power().0 == Power::Mains { Step::Number } else { Step::Power });
@@ -282,7 +302,7 @@ fn sentence(phase: Phase) -> (&'static str, &'static str) {
         Phase::Reading => (t("Reading a device", "Ein Gerät wird gelesen"), t("Nothing is changed.", "Es wird nichts verändert.")),
         Phase::Writing => (t("A driver is being written", "Ein Treiber wird geschrieben"), t("This can take a while.", "Das kann eine Weile dauern.")),
         Phase::Building => (t("The driver is being built", "Der Treiber wird gebaut"), t("In a moment it will be tried here.", "Gleich wird er hier ausprobiert.")),
-        Phase::Trying => (t("Trying the driver", "Der Treiber wird ausprobiert"), t("The computer may restart.", "Der Rechner kann neu starten.")),
+        Phase::Trying => (t("Trying the driver", "Der Treiber wird ausprobiert"), t("If the screen stays black, switch the computer off and on.", "Bleibt der Rechner schwarz, schalte ihn aus und wieder ein.")),
         Phase::Works => (t("The driver works", "Der Treiber funktioniert"), t("Well done, thank you!", "Geschafft, danke!")),
         Phase::WorksNot => (t("Not yet right", "Noch nicht richtig"), t("The next try follows.", "Es folgt der nächste Versuch.")),
         Phase::Restarting => (t("The computer restarts", "Der Rechner startet neu"), t("It continues by itself. You do not have to sign in.", "Es geht danach von allein weiter, ohne Anmeldung.")),
@@ -293,11 +313,14 @@ fn sentence(phase: Phase) -> (&'static str, &'static str) {
 
 fn busy(view: &ui::View, page: &Shared, title: &str, text: &str) {
     heading(view, title, text, 64);
-    let spinner = ui::Spinner::new();
-    spinner.set_position((steps::WIDTH as i32 - 24) / 2, 188);
-    spinner.set_size(24, 24);
-    view.add(&spinner);
-    page.borrow_mut().spinner = spinner.start();
+    // Nothing goes on any more once it is finished.
+    if !matches!(page.borrow().shown, Step::Visit(Phase::Finished, ..)) {
+        let spinner = ui::Spinner::new();
+        spinner.set_position((steps::WIDTH as i32 - 24) / 2, 188);
+        spinner.set_size(24, 24);
+        view.add(&spinner);
+        page.borrow_mut().spinner = spinner.start();
+    }
     steps::button(view, t("End", "Beenden"), 0, true, |_| state::end());
     sent_line(view);
 }

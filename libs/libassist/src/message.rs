@@ -52,8 +52,11 @@ pub enum Request {
     Log(u64),
     Load { permit: Vec<u8>, signature: Vec<u8>, driver: Vec<u8> },
     Status,
-    Unload,
+    /// The driver with this name.
+    Unload(String),
     Restart,
+    /// Restarts and tests this driver for graphics in that one start.
+    Graphics(String),
     /// About the device with this number in the list, if any.
     Say(Phase, Option<u16>),
     End,
@@ -86,7 +89,7 @@ pub enum Answer {
     Bytes(Vec<u8>),
     /// The text, and the position behind it.
     Log(u64, String),
-    /// State, reason, and what the driver printed.
+    /// One line for each driver, and what they printed.
     Status { state: String, why: String, printed: String },
     Done,
     /// It was not done, and why.
@@ -168,7 +171,7 @@ impl Request {
             Self::Log(from) => w.raw(&[4]).raw(&from.to_le_bytes()),
             Self::Load { permit, signature, driver } => w.raw(&[5]).bytes(permit).bytes(signature).bytes(driver),
             Self::Status => w.raw(&[6]),
-            Self::Unload => w.raw(&[7]),
+            Self::Unload(name) => w.raw(&[7]).bytes(name.as_bytes()),
             Self::Restart => w.raw(&[8]),
             Self::Say(phase, device) => {
                 w.raw(&[9, *phase as u8]);
@@ -178,6 +181,7 @@ impl Request {
                 }
             }
             Self::End => w.raw(&[10]),
+            Self::Graphics(name) => w.raw(&[11]).bytes(name.as_bytes()),
         };
         w.0
     }
@@ -197,13 +201,14 @@ impl Request {
             4 => Self::Log(u64::from_le_bytes(r.array()?)),
             5 => Self::Load { permit: r.bytes()?.into(), signature: r.bytes()?.into(), driver: r.bytes()?.into() },
             6 => Self::Status,
-            7 => Self::Unload,
+            7 => Self::Unload(r.text()?),
             8 => Self::Restart,
             9 => {
                 let phase = *Phase::ALL.get(r.byte()? as usize).ok_or(Broken)?;
                 Self::Say(phase, r.maybe(Reader::short)?)
             }
             10 => Self::End,
+            11 => Self::Graphics(r.text()?),
             _ => return Err(Broken),
         };
         r.all(out)

@@ -11,7 +11,7 @@ use std::{
 
 use libassist::{
     end::{delete, hex, place, put, valid_run, Call, End},
-    message::{Answer, Request},
+    message::{Answer, Device, Request},
     pairing::{Attempts, Developer, Fresh, Paired, Wrong},
     relay::{decode, encode, piece},
     ticket::Ticket,
@@ -20,6 +20,7 @@ use libassist::{
 use crate::{
     net::Relay,
     store::{now, random, Saved, Store},
+    work::Work as List,
 };
 
 /// A visit never moves more than this through the relay.
@@ -36,6 +37,8 @@ pub struct Seen {
     pub heard: u64,
     pub version: String,
     pub kernel: String,
+    /// Number of the visit there. None if that version tries no drivers.
+    pub number: Option<[u8; 16]>,
     pub crashed: Option<String>,
     pub devices: Option<Answer>,
     pub log: String,
@@ -92,10 +95,24 @@ impl Visit {
         }
     }
 
+    pub fn device(&self, at: [u8; 3]) -> Option<Device> {
+        match &self.seen.lock().unwrap().devices {
+            Some(Answer::Devices { pci, .. }) => pci.iter().find(|d| d.at == at).cloned(),
+            _ => None,
+        }
+    }
+
     pub fn end(&self) {
         if let Some(asks) = &*self.asks.lock().unwrap() {
             let _ = asks.send(Ask(Request::End, mpsc::channel().0));
         }
+    }
+
+    /// Changes the list of what there is to do and keeps it.
+    pub fn work(&self, store: &Store, change: impl FnOnce(&mut List) -> Result<(), String>) -> Result<(), String> {
+        let mut saved = self.saved.lock().unwrap();
+        change(&mut saved.work)?;
+        store.save(&saved).map_err(|e| format!("The list could not be saved: {e}"))
     }
 
     pub fn event(&self, what: &'static str) {
@@ -318,9 +335,9 @@ impl Work<'_> {
             for message in messages {
                 self.visit.seen.lock().unwrap().heard = now();
                 match Answer::read(&message) {
-                    Ok(Answer::Hello { version, kernel, crashed, .. }) => {
+                    Ok(Answer::Hello { version, kernel, crashed, visit: number }) => {
                         let mut seen = self.visit.seen.lock().unwrap();
-                        (seen.version, seen.kernel, seen.crashed, seen.connected) = (version, kernel, crashed, true);
+                        (seen.version, seen.kernel, seen.crashed, seen.connected, seen.number) = (version, kernel, crashed, true, number);
                         // The computer may have started again.
                         seen.position = 0;
                         drop(seen);

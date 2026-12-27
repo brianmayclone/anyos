@@ -9,6 +9,8 @@ use std::{
 
 use serde_json::{json, Value};
 
+use crate::work::Work;
+
 pub fn hex(bytes: &[u8]) -> String {
     libassist::end::hex(bytes)
 }
@@ -41,13 +43,16 @@ pub struct Saved {
     pub paired: Option<([u8; 32], [u8; 16])>,
     /// Why it is over.
     pub over: Option<String>,
+    /// The developer allowed the session to try drivers there.
+    pub drivers: bool,
+    pub work: Work,
 }
 
 impl Saved {
     fn json(&self) -> Value {
         json!({
             "id": self.id, "ticket": self.ticket, "note": self.note, "made": self.made, "until": self.until,
-            "begun": self.begun, "wrong": self.wrong, "own": hex(&self.own), "over": self.over,
+            "begun": self.begun, "wrong": self.wrong, "own": hex(&self.own), "over": self.over, "drivers": self.drivers, "work": self.work.json(),
             "theirs": self.paired.map(|p| hex(&p.0)), "place": self.paired.map(|p| hex(&p.1)),
         })
     }
@@ -68,6 +73,8 @@ impl Saved {
             own: unhex(v["own"].as_str()?)?,
             paired,
             over: text("over"),
+            drivers: v["drivers"] == true,
+            work: Work::parse(&v["work"]),
         })
     }
 }
