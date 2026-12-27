@@ -19,7 +19,7 @@
 //!   * `mode_w`          (int):     pixel width
 //!   * `mode_h`          (int):     pixel height
 //!   * `mode_refresh_mhz`(int):     refresh in millihertz (60000 = 60 Hz)
-//!   * `scale_percent`   (int):     100 = 1.0x, 200 = 2.0x, etc.
+//!   * `scale_percent`   (int):     100 = 1.0x, 200 = 2.0x, etc. Missing: from the pixel density
 //!   * `fractional_scale`(bool):    enable non-integer scale steps
 //!                                  (125, 150, 175). Off by default
 //!                                  because it costs sharpness, same

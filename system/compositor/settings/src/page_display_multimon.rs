@@ -224,7 +224,7 @@ fn output_config_from_info(idx: usize, info: &display::DisplayInfo) -> displayd:
         };
     }
     if cfg.scale_percent == 0 {
-        cfg.scale_percent = 100;
+        cfg.scale_percent = ui::theme::get_scale_factor();
     }
     cfg.enabled = if info.is_connected() { 1 } else { 0 };
     cfg.virtual_x = st().initial_layout_x.get(idx).copied().unwrap_or(0);

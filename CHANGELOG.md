@@ -17,6 +17,8 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **App Store:** at half the width of a small screen the apps stand in one column instead of being cut off.
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
 - **Test drivers for AMD and Intel graphics** (start menu, *AMD 3D driver test* and *Intel 3D driver test*): the resolution can be changed in the settings while the desktop runs. Before, only the one from the start was offered. Another monitor can be connected as well and gets its own resolution. Checked with modelled cards, not yet on real ones.
+- **Full resolution with AMD and NVIDIA cards:** anyOS starts in the resolution of the screen, also without a driver for the card. Before, only Intel graphics did, all others always started with 1024x768. Notebook screens up to 3840x2400 are possible. In virtual machines the start stays at 1024x768.
+- **Text and buttons have a readable size on screens with many pixels.** Until you choose a scale yourself, anyOS takes one that fits the screen, for example 175% on a notebook with 2880x1800.
 - **Changing the resolution:** the settings wait up to 20 seconds for a slow screen instead of reporting an error after five.
 - **Back to the Future: The Game, episode 5** starts. A Windows function was missing for 32-bit programs, and Steam showed "Application load error".
 - **Windows programs, certificates:** revoked certificates are also recognized when a certificate has expired as well or when another revocation list is not available. This applies to signed files and to servers.

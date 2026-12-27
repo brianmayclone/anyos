@@ -359,7 +359,8 @@ unsafe fn read_output_config_into(edid_hash: u64, addr: u64) -> bool {
     let mode_w = read_i64_default("mode_w", 0, &mut any);
     let mode_h = read_i64_default("mode_h", 0, &mut any);
     let refresh = read_i64_default("mode_refresh_mhz", 60_000, &mut any);
-    let scale = read_i64_default("scale_percent", 100, &mut any);
+    // 0: nobody has chosen one, density.rs does
+    let scale = read_i64_default("scale_percent", 0, &mut any);
     let frac = read_bool_default("fractional_scale", false, &mut any);
     let virtual_x = read_i64_default("virtual_x", 0, &mut any);
     let virtual_y = read_i64_default("virtual_y", 0, &mut any);

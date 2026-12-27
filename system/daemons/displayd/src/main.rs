@@ -7,6 +7,7 @@
 #![no_std]
 #![no_main]
 
+mod density;
 mod protocol;
 mod schema;
 
@@ -546,7 +547,7 @@ fn apply_layout(change: &Change) -> u32 {
             .read_i64(&output_key(&hex, "scale_percent"))
             .filter(|&v| (100..=300).contains(&v))
             .map(|v| ((v as u16 + 12) / 25) * 25)
-            .unwrap_or(100);
+            .unwrap_or_else(|| density::scale((w, h), info.physical_mm_pair()));
         // The mode itself (w,h) stays at the panel's native landscape
         // resolution — that's what the hardware scanout always produces.
         // The rotation is encoded in LayoutEntry.flags and applied by
