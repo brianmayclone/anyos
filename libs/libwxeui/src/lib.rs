@@ -77,6 +77,9 @@ pub const DISPLAY_CAPS: u32 = 0x0144;
 pub const CAP_MODE: u32 = 0x10000;
 pub const CAP_SET_MODE: u32 = 0x10001;
 pub const CAP_MODE_NATIVE: u32 = 0xffff_ffff;
+/// CAP_CARD names the graphics card on the PCI bus. The value selects the
+/// answer: 0 vendor | device << 16, 1 the same of the board, 2 the revision.
+pub const CAP_CARD: u32 = 0x10002;
 pub const REGISTER_CLIPBOARD_FORMAT_W: u32 = 0x0145;
 pub const CLIPBOARD_FORMAT_NAME_W: u32 = 0x0146;
 pub const ENABLE_WINDOW: u32 = 0x0147;

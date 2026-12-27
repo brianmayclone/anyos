@@ -7,6 +7,7 @@ use core::sync::atomic::Ordering;
 use libwxeui::display::DisplayMetrics;
 use libwxeui::*;
 
+mod card;
 mod clipboard;
 mod combo;
 mod desktop_window;
@@ -2844,6 +2845,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     // Keep the display context process-local and leave real HWND lookup intact.
     if nr == GET_DC && matches!(arg, 0 | 1) && s.host == 0 {
         return u32::MAX as u64;
+    }
+    if nr == DISPLAY_CAPS && arg as u32 == CAP_CARD {
+        return u64::from(card::number(regs.rdx as u32));
     }
     if nr == DISPLAY_CAPS && matches!(arg as u32, CAP_MODE | CAP_SET_MODE) {
         let native = s.metrics(screen_size().unwrap_or_default()).size();
