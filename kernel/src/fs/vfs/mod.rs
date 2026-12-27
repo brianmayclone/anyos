@@ -5645,9 +5645,8 @@ pub fn delete(path: &str) -> Result<(), FsError> {
 /// Rename (move) a file or directory from old_path to new_path.
 pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     confined::change(old_path)?;
-    confinement::change(old_path)?;
     confined::change(new_path)?;
-    confinement::change(new_path)?;
+    confinement::rename(old_path, new_path)?;
     let routes = (tmpfs::route(old_path), tmpfs::route(new_path));
     let (old_path, new_path) = match &routes {
         (tmpfs::Route::Ram(a, old), tmpfs::Route::Ram(b, new)) if Arc::ptr_eq(a, b) => return a.rename(old, new),
@@ -7284,7 +7283,7 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
 /// Create a symbolic link at `link_path` pointing to `target`.
 /// Only supported on exFAT filesystems.
 pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
-    confinement::change(link_path)?;
+    confinement::link(link_path)?;
     let route = tmpfs::route(link_path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.symlink(rel, target);

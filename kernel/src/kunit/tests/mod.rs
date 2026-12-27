@@ -2,6 +2,7 @@ pub mod alloc_tests;
 pub mod blockcache_tests;
 pub mod buddy_tests;
 pub mod capabilities_tests;
+pub mod confinement_tests;
 pub mod restriction_tests;
 #[cfg(target_arch = "x86_64")]
 pub mod open_file_tests;

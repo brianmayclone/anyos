@@ -220,6 +220,7 @@ fn install(id: u32, state: LinuxSocketState) -> bool {
 }
 
 pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
+    if crate::task::confinement::current().is_some() { return linux_err(EACCES); }
     let (address, name) = match address(ptr, len, true) {
         Ok(value) => value,
         Err(e) => return linux_err(e),
@@ -469,6 +470,7 @@ fn names_file(ptr: u64, len: u64) -> bool {
 }
 
 pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
+    if crate::task::confinement::current().is_some() { return linux_err(EACCES); }
     let (address, _) = match address(ptr, len, false) {
         Ok(value) => value,
         Err(e) => return linux_err(e),

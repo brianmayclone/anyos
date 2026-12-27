@@ -1121,6 +1121,7 @@ fn linux_renameat_impl(
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if let Err(error) = confined_change(&[&old_path, &new_path]) { return error; }
     if mounts::crosses_mount(&old_path, &new_path) || tmpfs::different_volumes(&old_path, &new_path) { return linux_err(18); } // EXDEV
     if mounts::busy(&old_path) || mounts::busy(&new_path) {
         return linux_err(EBUSY);
@@ -1391,6 +1392,7 @@ pub(super) fn linux_mkdirat(dirfd: i32, path_ptr: u64, mode: u64) -> u64 {
 }
 
 fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
+    if let Err(error) = confined_change(&[path]) { return error; }
     if let Some(result) = devices::change_dir(path, true) { return result; }
     // Follow links in the parent directory. Even a dangling link at the
     // final component occupies the name and must cause EEXIST.
@@ -1459,6 +1461,7 @@ pub(super) fn linux_unlinkat(dirfd: i32, path_ptr: u64, flags: u64) -> u64 {
 // Controller groups are virtual. Their ancestors are not ordinary
 // directories in the underlying tmpfs, even in a private namespace.
 fn unlink_entry(path: String, remove_dir: bool) -> u64 {
+    if let Err(error) = confined_change(&[&path]) { return error; }
     if remove_dir {
         if let Some(result) = devices::change_dir(&path, false) { return result; }
     }
@@ -1468,7 +1471,14 @@ fn unlink_entry(path: String, remove_dir: bool) -> u64 {
     }
 }
 
+/// Sockets, pipes, queues and groups have names of their own, which the file
+/// system does not check. So the rules of a confined process come first.
+fn confined_change(paths: &[&str]) -> Result<(), u64> {
+    paths.iter().try_for_each(|path| crate::task::confinement::change(&linux_strip_rootfs(path))).map_err(linux_fs_err)
+}
+
 pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
+    if let Err(error) = confined_change(&[path]) { return error; }
     if mounts::readonly(path) { return linux_err(30); }
     if mounts::busy(path) {
         return linux_err(EBUSY);
