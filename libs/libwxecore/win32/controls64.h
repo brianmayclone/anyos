@@ -632,13 +632,17 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
     int popup = window && (window->style & 0xc0c00000u) == 0x80000000u;
     u32 root = window && !child_parent(window) && window->tid == me() ? window->serial : 0;
     u32 style = root ? window->style : 0;
+    // Coming back from a popup without a frame, which may cover the monitor,
+    // the frame can only be measured in its new place.
+    int measure_later = root && (window->framed & 0xc00000u) != 0xc00000u;
     leave();
     if (root && (p.flags & 0x20)) { // SWP_FRAMECHANGED
         apply_style(h);
-        client_frame(h, root, style);
+        if (!measure_later) client_frame(h, root, style);
     }
     u32 layout = (p.flags & 0x7fffffffu) | (popup ? 0x80000000u : 0);
     int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
+    if (result && measure_later && (p.flags & 0x20)) client_frame(h, root, style);
     if (result && serial) {
         if (measured && GetWindowRect(h, after_rect)) {
             if (before[0] == after_rect[0] && before[1] == after_rect[1])

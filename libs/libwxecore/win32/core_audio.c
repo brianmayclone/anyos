@@ -160,6 +160,8 @@ static u32 API release(Object *o) {
 }
 static u32 API query(Object *o, const Guid *iid, void **out);
 enum { RENDER_FLOW, CAPTURE_FLOW, ALL_FLOWS, ACTIVE = 1 };
+static u32 copy(const void *data, size_t size, void **out);
+#include "core_audio_session.h"
 #include "core_audio_capture.h"
 
 // The class and the enumerator
@@ -248,7 +250,6 @@ static u32 copy(const void *data, size_t size, void **out) {
     __builtin_memcpy(*out, data, size);
     return 0;
 }
-#include "core_audio_session.h"
 static u32 API device_activate(Object *o, const Guid *iid, u32 context, void *params, void **out) {
     (void)context, (void)params;
     if (!iid || !out) return POINTER;
