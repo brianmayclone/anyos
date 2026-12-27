@@ -217,7 +217,18 @@ pub(super) fn process_ended(pd: u64) {
             target.events.push_back(event);
         }
     }
-    release(|owner| owner.pd == pd);
+}
+
+/// Whether this process debugs others.
+pub(super) fn owns(pd: u64) -> bool {
+    active() && STATE.lock().owners.iter().any(|owner| owner.pd == pd)
+}
+
+/// Ends the debuggees as well, so the caller may have to wait.
+pub(super) fn owner_ended(pd: u64) {
+    if active() {
+        release(|owner| owner.pd == pd);
+    }
 }
 
 /// Debuggers end. Windows ends their debuggees too, unless told otherwise.

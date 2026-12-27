@@ -1099,6 +1099,16 @@ automation it works invisibly, and painting a half-built document ended it.
 Tests: `tests/compat/windows_package_files.c`,
 `tests/compat/windows_delete_on_close.c`.
 
+The last thread of a program closes its files before the kernel marks it as
+ended (`windows::close_files`). Closing can wait for the disk with the file
+system locked, and an ended thread never continues. After a crash, or if the
+last two threads end at the same moment, the reaper closes what is left
+(`cleanup_ended_process`, `release_remains`). Tests:
+`tests/compat/windows_exit_files.c` and `tests/compat/windows_exit_owner.c`.
+
+A program that ends with its last thread has the end code of that thread, and
+one that crashes has the code of the exception.
+
 ## Automation
 
 Word, Excel and PowerPoint create, change, save and reopen documents through

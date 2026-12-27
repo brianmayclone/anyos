@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Windows programs that still had files open when they ended could block the whole system.** Nothing could be read or written until a restart. This also was why the main window of Microsoft Teams stopped answering after its sign-in window was closed.
+- **Windows programs that sleep without an end no longer keep a processor busy.**
 - **Windows programs can record from the microphone.** anyOS asks first and names the program. Until you allow it, and after you refuse, the program only gets silence. OBS Studio for Windows recorded a test tone this way.
 - **Windows and Linux programs can record what the computer plays**, such as the desktop audio in OBS Studio. anyOS asks for this separately.
 - **Video Player plays the sound of videos.** The picture follows the sound, and the controls have a button and a slider for the volume. The up and down arrow keys change it, too.

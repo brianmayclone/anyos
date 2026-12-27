@@ -802,6 +802,7 @@ fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) -> bool {
     }
     if frame.cs & 3 == 3 {
         // This end does not go through exit_current.
+        crate::syscall::windows::faults::crashed();
         crate::task::debug::exiting(crate::task::scheduler::linux_signal_exit(number));
     }
     let tid = crate::task::scheduler::debug_current_tid();

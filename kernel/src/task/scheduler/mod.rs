@@ -3148,6 +3148,9 @@ fn pd_still_referenced(sched: &Scheduler, pd: crate::memory::address::PhysAddr) 
 
 fn drain_deferred_scheduler_work() {
     let pds = DEFERRED_PD_DESTROY.lock().drain();
+    // After the list was taken: what a program left comes before its address
+    // space here, and a new process may get the same one.
+    crate::syscall::windows::release_remains();
     for (pd, tid) in pds {
         // exit_group can run on a worker while the leader is still executing
         // on another CPU. The scheduler publishes the next TID before the

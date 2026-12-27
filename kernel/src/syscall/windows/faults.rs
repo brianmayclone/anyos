@@ -39,6 +39,8 @@ pub(super) struct StackGuard {
     /// Nobody handled the exception at this instruction. Its repetition is
     /// reported and ends the process like any other fault.
     unhandled: AtomicU64,
+    /// Code of the last exception, the end code of a process that crashes.
+    code: AtomicU32,
 }
 
 impl StackGuard {
@@ -48,6 +50,7 @@ impl StackGuard {
             page: AtomicU64::new(initial_guard(low)),
             guarantee: AtomicU32::new(0),
             unhandled: AtomicU64::new(NOWHERE),
+            code: AtomicU32::new(0),
         })
     }
 
@@ -178,6 +181,16 @@ pub(crate) fn deliver(frame: &mut InterruptFrame, vector: u64, address: u64) -> 
     done
 }
 
+/// The current thread ends its process with an exception that nobody handled.
+pub(crate) fn crashed() {
+    if let Some(guard) = current() {
+        match guard.code.load(Ordering::Acquire) {
+            0 => {}
+            code => super::handles::record_exit(code),
+        }
+    }
+}
+
 /// The verbose log says as much about an exception as the event log of Windows
 /// about a crash. Many programs handle such exceptions as part of their work.
 fn report(code: u32, ip: u64, args: [u64; 2]) {
@@ -208,6 +221,7 @@ fn prepare(frame: &mut InterruptFrame, vector: u64, address: u64) -> Option<()> 
     } else if vector == 14 && frame.err_code & 1 == 0 && crate::memory::vma::lazy_files::allowed(address) {
         code = IN_PAGE_ERROR;
     }
+    guard.code.store(code, Ordering::Release);
     report(code, ip, args);
     let flags = frame.rflags & if vector == 1 { !0x100 } else { u64::MAX };
     if guard.compat {
