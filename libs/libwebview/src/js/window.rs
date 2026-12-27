@@ -1418,7 +1418,7 @@ fn win_custom_element_registry_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue 
         String::from("whenDefined"),
         native_fn("whenDefined", win_custom_elements_when_defined),
     );
-    registry.set_property(String::from("upgrade"), native_fn("upgrade", win_noop));
+    registry.set_property(String::from("upgrade"), native_fn("upgrade", super::element::components::upgrade_tree));
     registry
 }
 

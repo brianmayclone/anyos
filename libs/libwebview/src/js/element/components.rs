@@ -485,7 +485,6 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
     };
     node.set_hidden_property("__lifecycle".into(), hooks);
     node.set_hidden_property("__upgraded".into(), JsValue::Bool(true));
-    mark_defined(vm, extract_node_id(node));
     // HTML construction stack: one current element per definition, with the
     // outer one restored after a nested upgrade.
     let mut constructing = registry.get_property("__constructing");
@@ -495,14 +494,50 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
     }
     let outer = constructing.get_property(&name);
     constructing.set_property(name.clone(), node.clone());
+    let earlier = vm.last_exception.take();
     vm.construct_into(&ctor, &[], node.clone());
     constructing.set_property(name, outer);
+    if vm.last_exception.is_some() || vm.pending_exception.is_some() {
+        // A failed element never hears from its definition (HTML 4.13.5).
+        node.set_hidden_property("__lifecycle".into(), JsValue::Undefined);
+        crate::js::errors::settle(vm, "custom element");
+        vm.last_exception = earlier;
+        return;
+    }
+    vm.last_exception = earlier;
+    mark_defined(vm, extract_node_id(node));
     for (name, value) in initial {
         if vm.pending_exception.is_some() {
             break;
         }
         notify_attribute(vm, node.clone(), &name, JsValue::Null, JsValue::String(value.into()));
     }
+}
+
+/// `customElements.upgrade(root)`: also for trees outside the document.
+pub(in crate::js) fn upgrade_tree(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let mut pending = alloc::vec![args.first().map_or(-9999, extract_node_id)];
+    let mut seen = BTreeSet::new();
+    let mut found = Vec::new();
+    while let Some(id) = pending.pop() {
+        if id == -9999 || !seen.insert(id) {
+            continue;
+        }
+        pending.extend(read_all_child_ids(vm, id).into_iter().rev());
+        let wrapper = get_bridge(vm).and_then(|bridge| bridge.element_wrappers.get(&id).cloned());
+        if let Some(node) = wrapper {
+            pending.push(extract_node_id(&node.get_property("shadowRoot")));
+        }
+        if is_defined(vm, id) {
+            found.push(id);
+        }
+    }
+    for id in found {
+        let node = make_element(vm, id);
+        let tag = super::read_tag_name(vm, id);
+        upgrade(vm, &node, &tag);
+    }
+    JsValue::Undefined
 }
 
 fn is_defined(vm: &mut Vm, id: i64) -> bool {
@@ -1450,6 +1485,33 @@ mod tests {
             run('closed',true);
         "#)]);
         assert_eq!(js.engine.vm().get_global("events").to_js_string(), "ih.i.ih.");
+    }
+
+    #[test]
+    fn failed_elements_get_no_callbacks_and_trees_upgrade_on_demand() {
+        let mut page = crate::WebView::new(400, 300);
+        page.set_html_no_js("<body><x-bad a=1></x-bad></body>");
+        page.execute_js(&[String::from(r#"
+            const log = [];
+            class Bad extends HTMLElement {
+                static observedAttributes = ['a'];
+                constructor() { super(); log.push('made'); throw new Error('broken'); }
+                connectedCallback() { log.push('connected'); }
+                attributeChangedCallback() { log.push('attribute'); }
+            }
+            customElements.define('x-bad', Bad);
+            const bad = document.querySelector('x-bad');
+            bad.setAttribute('a', 2); document.body.append(bad);
+            const box = document.createElement('div'), late = document.createElement('x-late');
+            box.append(late);
+            customElements.define('x-late', class extends HTMLElement { constructor() { super(); this.up = true; } });
+            const before = late.up;
+            customElements.upgrade(box);
+            console.log([log, before, late.up].join());
+        "#)]);
+        let out = page.js_console().join("\n");
+        assert!(out.contains("made,,true"), "{out}");
+        assert!(out.contains("broken"), "{out}");
     }
 
     #[test]
