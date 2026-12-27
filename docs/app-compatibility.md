@@ -48,10 +48,10 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Clementine 1.4.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window. Closing it leaves the player running in the menu bar. No music was played. |
 | [Code::Blocks 20.03](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended after its dialogs were closed. No task was tested. |
 | [CuteCom 0.51.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [darktable 4.2.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
+| [darktable 4.2.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened a photo, made it black and white and exported it as JPEG. Raw files of cameras are untested. |
 | [DaVinci Resolve Free 21.2.2](lxe/grid.md#davinci-resolve-free) | Linux · LXE | ✓ | ✗ | Created a persistent timeline in the [editor](../assets/screenshots/anyos-resolve-editor.png) with shared graphics and Grid. [First-frame rendering failed](https://github.com/brianmayclone/anyos/issues/596). Playback and export are open. |
 | [DB Browser for SQLite](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Imported CSV, ran SQL, reopened a committed row and checked database integrity. |
-| [Dia 0.97.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
+| [Dia 0.97.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Drew a flowchart with text and saved it. |
 | [Diffuse 0.7.7-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Highlighted the first difference in two panes with python3-distutils installed. |
 | [digiKam 7.9.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its setup dialog at the first start. Photo management was not tested. |
 | [Disk Usage Analyzer 43.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
@@ -69,7 +69,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [File Roller 43.0-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Extracted four TAR members and checked sizes and three hashes. The Dock showed a placeholder icon. |
 | [FileZilla 3.63.0-1+deb12u3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Reopened an FTP profile with password storage disabled. No server connection was tested. |
 | [Firefox ESR](../assets/screenshots/anyos-firefox-lxe.png) | Linux · LXE | ✓ | ✓ | Loaded a local page and accepted keyboard input. Firefox reported reduced protection. |
-| [FreeCAD 0.20.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
+| [FreeCAD 0.20.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened an STL part from OpenSCAD, turned the 3D view and saved the document, without a graphics card. Designing a part was not tested. |
 | [Fritzing 0.9.6](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [galculator 2.1.4-1.2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 and displayed 42. |
 | [GCompris 3.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
@@ -88,7 +88,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [GNOME Text Editor 43.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened a text file, accepted umlauts from the keyboard and saved a new file. It needs `gsettings-desktop-schemas`, which LXE adds for GTK programs. |
 | [GNOME Web 43.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Loaded a page with a script and a style sheet inside its own sandbox. The very first start took about a minute until the page appeared. |
 | [GNU Octave 7.3.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [GnuCash 4.13](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its main window within ten seconds and ended normally. In older versions of anyOS it stands at its splash screen. No task was tested. |
+| [GnuCash 4.13](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a book with the usual accounts, posted a salary and saved it. |
 | [Godot 3.2.3](https://github.com/brianmayclone/anyos/issues/1986) | Linux · LXE | ✓ | ✓ | Installed the Debian package, opened a 3D project and ran a lit cube with F5 over AMD VirGL. A later installation from the App Store on an NVMe disk opened as well. Audio, debugger and text color issues remain. |
 | [Google Chrome 159](../tests/compat/linux_chrome.py) | Linux · LXE | ✓ | ✓ | Local navigation and [WebGL 2 via VirGL](../assets/screenshots/anyos-chrome-webgl2.png) passed. [Linux sandbox support is incomplete](lxe/README.md). |
 | [GPicView 0.2.5-3+b2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between two images and back. The expected colors matched. |
@@ -111,8 +111,8 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Konsole 22.12.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Krita 5.1.5](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Drew on a two-layer image, saved a KRA and reopened it. |
 | [LibreOffice Calc](https://github.com/brianmayclone/anyos/issues/931) | Linux · LXE | ✓ | ✓ | Saved and reopened [formulas in ODS and XLSX](../tests/compat/libreoffice.py). Macros remain untested. |
-| [LibreOffice Draw 7.4.7](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended normally. No task was tested. |
-| [LibreOffice Impress 7.4.7](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended after its dialogs were closed. No task was tested. |
+| [LibreOffice Draw 7.4.7](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Drew shapes with text and saved an ODG file. |
+| [LibreOffice Impress 7.4.7](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✗ | Created slides from a template and saved them. Starting the slide show with F5 crashes the program. |
 | [LibreOffice Writer](../tests/compat/libreoffice.py) | Linux · LXE | ✓ | ✓ | Saved and reopened an ODT document. Copied text arrived in the Terminal. After Writer was closed and opened again, it was pasted with its bold part. Copied and pasted within one document, the bold part became normal text, also without the shared clipboard. |
 | [LMMS 1.2.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended after its dialogs were closed. No task was tested. |
 | [LXImage-Qt 1.2.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | After a fresh installation the toolbar icons appeared. Switched images by mouse and keyboard. |
@@ -134,9 +134,9 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Neverball 1.6.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [OBS Studio 29.0.2](https://github.com/brianmayclone/anyos/issues/2365) | Linux · LXE | ✓ | ✓ | Installed from the App Store. Recorded scenes with a color, text, a picture, a video file and the screen to MKV and MP4, also with a change of the scene while recording. The microphone and the whole screen work after a question of anyOS. In a busy virtual machine without a graphics card 1 to 15 percent of the pictures came late with the screen in the scene, in an earlier test up to half of them. Recording a single window, cameras and the sound of other programs do not work yet. |
 | [Okular 22.12.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened a PDF that Xournal++ had made and showed its page and thumbnail. Printing is untested. |
-| [OpenSCAD 2021.01](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
+| [OpenSCAD 2021.01](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Rendered a part from a script, saved it and exported it as STL. |
 | [OpenShot 2.6.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [OpenTTD 13.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
+| [OpenTTD 13.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Generated a world and laid rails. It needs the free graphics from `openttd-opengfx` or downloads them after a question. Sound is untested. |
 | [PCManFM 1.3.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed a file in the dialog and verified the result in Caja. |
 | [Picard 2.8.5](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Pidgin 2.14.12](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
@@ -150,21 +150,21 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [qpdfview 0.5.0+ds-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Navigated to the last PDF page and back with Ctrl+End and Ctrl+Home. |
 | [Qt Creator 9.0.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [QTerminal 1.2.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42` and returned to the prompt. The Dock icon was a placeholder. |
-| [RawTherapee 5.9](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
+| [RawTherapee 5.9](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened a JPEG, corrected its exposure and saved a new file. Raw files of cameras are untested. |
 | [Remmina 1.4.29](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and accepted keys without a crash. Closing the window leaves the program running without a symbol in the menu bar. No remote connection was tested. |
 | [Rhythmbox 3.4.6](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Ristretto 0.12.4-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched images in both directions. Installing Tumbler alongside the viewer restored thumbnails and removed both prompts. |
 | [rxvt-unicode 9.30-2+b4](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42` in urxvt and returned to the prompt. |
 | [Sakura 3.8.6-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42`, returned to the prompt and exited cleanly. |
 | [SciTE 5.3.3-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved four bytes and checked the reopened text. |
-| [Scribus 1.5.8](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
+| [Scribus 1.5.8](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a page with a text frame and saved it. |
 | [ScummVM 2.7.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Shotcut 22.12.21](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Slack](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ? | Installed and started from a standard account. Sign-in page verified. Account access untested. |
 | [SpeedCrunch 0.12.0-6](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 and displayed 42. |
 | [Spyder 5.4.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/81) | Linux · LXE | ? | ✗ | Reached the animated loading screen. The helper timed out before sign-in. |
-| [Stellarium 0.22.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
+| [Stellarium 0.22.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Showed the sky and found Jupiter at about 18 frames per second without a graphics card. Up to 0.5.6915 it has no icon among the applications. Start it with `lxe gui stellarium`. |
 | [Strawberry 1.0.14](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [SuperTuxKart 1.4](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Showed its menu and a race of four computer-driven karts with Vulkan over the [graphics service](graphics-api.md#programs-with-windows) without a card, at 103 and 112 FPS in 800×600. Nobody steered, and sound was off. |
 | [sxiv 26-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between images using N and P. |
