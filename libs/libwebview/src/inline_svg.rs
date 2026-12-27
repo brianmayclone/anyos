@@ -3,6 +3,7 @@ use crate::WebView;
 use alloc::{string::String, vec::Vec};
 
 mod references;
+pub mod sprites;
 pub use references::LocalSvgRoots;
 
 /// Bytes of a drawing that the page may style. Detailed landscapes have few

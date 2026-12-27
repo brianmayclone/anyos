@@ -1824,17 +1824,8 @@ fn queue_svg_sprite_fetches(tab_index: usize, sprite_urls: Vec<String>) {
 }
 
 fn svg_use_sprite_url(use_tag: &str, base_url: &crate::http::Url) -> Option<String> {
-    let href = extract_attr_value(use_tag, "href")
-        .or_else(|| extract_attr_value(use_tag, "xlink:href"))?
-        .trim();
-    if href.is_empty() || href.starts_with('#') || href.starts_with("data:") {
-        return None;
-    }
-    let hash = href.rfind('#')?;
-    if hash == 0 || href[hash + 1..].is_empty() {
-        return None;
-    }
-    let url = crate::http::resolve_url(base_url, &href[..hash]);
+    let (file, _) = libwebview::inline_svg::sprites::reference(use_tag)?;
+    let url = crate::http::resolve_url(base_url, file);
     // External use references are same-origin, unlike ordinary images.
     if url.scheme != base_url.scheme || !url.host.eq_ignore_ascii_case(&base_url.host)
         || url.port != base_url.port
@@ -1850,139 +1841,10 @@ fn expand_svg_uses_from_sprite(
     sprite_url: &str,
     sprite_text: &str,
 ) -> Option<String> {
-    let mut out = String::with_capacity(svg.len());
-    let mut cursor = 0usize;
-    let mut changed = false;
-
-    while let Some(rel_start) = svg[cursor..].find("<use") {
-        let start = cursor + rel_start;
-        out.push_str(&svg[cursor..start]);
-        let Some(tag_end_rel) = svg[start..].find('>') else {
-            out.push_str(&svg[start..]);
-            return changed.then_some(out);
-        };
-        let tag_end = start + tag_end_rel + 1;
-        let use_tag = &svg[start..tag_end];
-
-        let replacement = extract_attr_value(use_tag, "href")
-            .or_else(|| extract_attr_value(use_tag, "xlink:href"))
-            .and_then(|href| expand_sprite_use(href, base_url, sprite_url, sprite_text));
-
-        if let Some(replacement) = replacement {
-            out.push_str(&replacement);
-            changed = true;
-        } else {
-            out.push_str(use_tag);
-        }
-
-        cursor = tag_end;
-        if !use_tag.trim_end().ends_with("/>") {
-            if let Some(close_rel) = svg[cursor..].find("</use>") {
-                cursor += close_rel + "</use>".len();
-            }
-        }
-    }
-
-    out.push_str(&svg[cursor..]);
-    changed.then_some(out)
-}
-
-fn expand_sprite_use(
-    href: &str,
-    base_url: &crate::http::Url,
-    sprite_url: &str,
-    sprite_text: &str,
-) -> Option<String> {
-    let href = href.trim();
-    if href.is_empty() || href.starts_with('#') || href.starts_with("data:") {
-        return None;
-    }
-    let hash = href.rfind('#')?;
-    let url = crate::http::resolve_url(base_url, &href[..hash]);
-    if crate::ui::format_url(&url) != sprite_url {
-        return None;
-    }
-    let symbol_id = &href[hash + 1..];
-    if symbol_id.is_empty() {
-        return None;
-    }
-    extract_svg_fragment_by_id(sprite_text, symbol_id)
-}
-
-fn extract_svg_fragment_by_id(sprite: &str, id: &str) -> Option<String> {
-    let mut id_dq = String::from("id=\"");
-    id_dq.push_str(id);
-    id_dq.push('"');
-    let mut id_sq = String::from("id='");
-    id_sq.push_str(id);
-    id_sq.push('\'');
-    let mut id_bare = String::from("id=");
-    id_bare.push_str(id);
-
-    let id_pos = [id_dq.as_str(), id_sq.as_str(), id_bare.as_str()]
-        .iter()
-        .filter_map(|needle| sprite.find(needle))
-        .min()?;
-    let tag_start = sprite[..id_pos].rfind('<')?;
-    if sprite[tag_start..].starts_with("</") {
-        return None;
-    }
-    let tag_end = tag_start + sprite[tag_start..].find('>')?;
-    let open_tag = &sprite[tag_start..=tag_end];
-    let tag_name = svg_tag_name(open_tag)?;
-    let view_box =
-        extract_attr_value(open_tag, "viewBox").or_else(|| extract_attr_value(open_tag, "viewbox"));
-
-    if open_tag.trim_end().ends_with("/>") {
-        return Some(String::from(open_tag));
-    }
-
-    let mut close = String::from("</");
-    close.push_str(tag_name);
-    close.push('>');
-    let inner_start = tag_end + 1;
-    let inner_rel_end = sprite[inner_start..].find(&close)?;
-    let inner = &sprite[inner_start..inner_start + inner_rel_end];
-
-    if tag_name.eq_ignore_ascii_case("symbol") {
-        let mut nested = String::from("<svg");
-        if let Some(vb) = view_box {
-            nested.push_str(" viewBox=\"");
-            nested.push_str(&escape_xml_attr(vb));
-            nested.push('"');
-        }
-        nested.push_str(" width=\"100%\" height=\"100%\" preserveAspectRatio=\"xMidYMid meet\">");
-        nested.push_str(inner);
-        nested.push_str("</svg>");
-        Some(nested)
-    } else {
-        let mut group = String::from("<g>");
-        group.push_str(inner);
-        group.push_str("</g>");
-        Some(group)
-    }
-}
-
-fn svg_tag_name(open_tag: &str) -> Option<&str> {
-    let body = open_tag.strip_prefix('<')?.trim_start();
-    let end = body
-        .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
-        .unwrap_or(body.len());
-    (end > 0).then_some(&body[..end])
-}
-
-fn escape_xml_attr(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("&quot;"),
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    libwebview::inline_svg::sprites::expand(svg, |file| {
+        (crate::ui::format_url(&crate::http::resolve_url(base_url, file)) == sprite_url)
+            .then(|| String::from(sprite_text))
+    })
 }
 
 // ═══════════════════════════════════════════════════════════
