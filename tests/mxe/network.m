@@ -20,6 +20,16 @@ static int checks, failures;
 - (void)URLSession:(NSURLSession *)s didBecomeInvalidWithError:(NSError *)e { [log appendString:@"closed"]; ended = YES; }
 @end
 
+@interface Old : NSObject <NSURLConnectionDataDelegate> { @public NSMutableString *log; NSMutableData *data; NSError *error; NSThread *thread; }
+@end
+@implementation Old
+- (instancetype)init { if ((self = [super init])) { log = [NSMutableString new]; data = [NSMutableData new]; } return self; }
+- (void)connection:(NSURLConnection *)c didReceiveResponse:(NSURLResponse *)r { thread = NSThread.currentThread; [log appendFormat:@"r%ld ", (long)((NSHTTPURLResponse *)r).statusCode]; }
+- (void)connection:(NSURLConnection *)c didReceiveData:(NSData *)d { [data appendData:d]; }
+- (void)connectionDidFinishLoading:(NSURLConnection *)c { [log appendString:@"end"]; }
+- (void)connection:(NSURLConnection *)c didFailWithError:(NSError *)e { error = e; [log appendString:@"error"]; }
+@end
+
 static BOOL until(BOOL (^b)(void)) { for (int i = 0; i < 1000 && !b(); i++) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]]; return b(); }
 static NSData *load(NSURLRequest *q, NSHTTPURLResponse **r, NSError **e) {
   __block NSData *got; __block NSURLResponse *answer; __block NSError *problem; __block BOOL done = NO;
@@ -58,4 +68,18 @@ static void sessions(int port) {
   BOOL refused = NO; @try { [s dataTaskWithURL:at(@"/hello")]; } @catch (NSException *x) { refused = YES; } CHECK(refused);
 }
 
-int main(int argc, char **argv) { @autoreleasepool { services(); if (argc > 1) sessions(atoi(argv[1])); printf("network: %d checks, %d failures\n", checks, failures); return failures != 0; } }
+// The interface before NSURLSession.
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static void connections(int port) {
+  NSURLRequest *(^at)(NSString *) = ^(NSString *p) { return [NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%d%@", port, p]]]; };
+  NSURLResponse *r = nil; NSError *e = nil; NSData *d = [NSURLConnection sendSynchronousRequest:at(@"/hello") returningResponse:&r error:&e]; CHECK(d.length == 5 && ((NSHTTPURLResponse *)r).statusCode == 200 && !e);
+  d = [NSURLConnection sendSynchronousRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:1/"]] returningResponse:&r error:&e]; CHECK(!d && !r && e.code == NSURLErrorCannotConnectToHost);
+  CHECK([NSURLConnection canHandleRequest:at(@"/hello")] && ![NSURLConnection canHandleRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"mailto:a@b.c"]]]);
+  Old *o = [Old new]; NSURLConnection *c = [NSURLConnection connectionWithRequest:at(@"/big") delegate:o]; CHECK(c && !o->log.length); CHECK(until(^{ return [o->log hasSuffix:@"end"]; })); CHECK([o->log isEqual:@"r200 end"] && o->data.length == 3000000 && o->thread == NSThread.currentThread);
+  o = [Old new]; CHECK([NSURLConnection connectionWithRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:1/"]] delegate:o] && until(^{ return (BOOL)(o->log.length > 0); })); CHECK([o->log isEqual:@"error"] && o->error.code == NSURLErrorCannotConnectToHost);
+  o = [Old new]; c = [[NSURLConnection alloc] initWithRequest:at(@"/hello") delegate:o startImmediately:NO]; c.delegateQueue = [NSOperationQueue new]; [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]]; CHECK(!o->log.length); [c start]; for (int i = 0; i < 500 && ![o->log hasSuffix:@"end"]; i++) usleep(10000); CHECK([o->log isEqual:@"r200 end"] && o->thread != NSThread.currentThread);
+  o = [Old new]; c = [NSURLConnection connectionWithRequest:at(@"/hello") delegate:o]; [c cancel]; [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.3]]; CHECK(!o->log.length);
+  __block NSData *got = nil; [NSURLConnection sendAsynchronousRequest:at(@"/hello") queue:NSOperationQueue.mainQueue completionHandler:^(NSURLResponse *a, NSData *x, NSError *y) { got = x; }]; CHECK(until(^{ return (BOOL)(got != nil); }) && got.length == 5);
+}
+
+int main(int argc, char **argv) { @autoreleasepool { services(); if (argc > 1) { sessions(atoi(argv[1])); connections(atoi(argv[1])); } printf("network: %d checks, %d failures\n", checks, failures); return failures != 0; } }
