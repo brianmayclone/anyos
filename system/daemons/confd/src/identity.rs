@@ -1,6 +1,7 @@
 //! Validate the thread and reply channel of a ConfD client.
-//! The existing byte-stream protocol carries a caller-supplied TID. A kernel
-//! thread lookup verifies liveness and UID, but is not a pipe peer credential.
+//! The byte-stream protocol carries the TID of the caller. The kernel refuses a
+//! request that names a thread of another process, and only lets confd answer
+//! (kernel/src/ipc/pipe.rs). The lookup here verifies liveness and UID.
 //! Host tests: rustc --edition 2021 --test system/daemons/confd/src/identity.rs
 
 pub const THREAD_ENTRY_SIZE: usize = 80;

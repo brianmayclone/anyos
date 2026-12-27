@@ -377,24 +377,29 @@ fn test_pipe_close(ctx: &mut TestContext) {
 fn test_keyring_pipes(ctx: &mut TestContext) {
     use pipe::{turn_of, Turn};
     let own = b"42\tkeyring-42-1\tGET\tname\n";
+    let alone = |_: u32| false;
+    ctx.expect_true(turn_of(own, 43, |tid| tid == 42, None) == Turn::Now, "another thread of the same process");
+    ctx.expect_true(turn_of(own, 43, |tid| tid == 41, None) == Turn::Never, "a thread of another process");
     let half = &own[..own.len() - 1];
-    ctx.expect_true(turn_of(own, 42, None) == Turn::Now, "the sender names itself");
-    ctx.expect_true(turn_of(own, 43, None) == Turn::Never, "the sender names another thread");
-    ctx.expect_true(turn_of(half, 42, None) == Turn::Now, "the first part of a request");
-    ctx.expect_true(turn_of(b"rest\n", 42, Some((42, 5))) == Turn::Now, "its last part");
-    ctx.expect_true(turn_of(b"rest\n", 42, None) == Turn::Never, "a part without a start");
-    ctx.expect_true(turn_of(own, 42, Some((7, 5))) == Turn::Later, "another request is unfinished");
-    ctx.expect_true(turn_of(own, 42, Some((7, 20_000))) == Turn::Over, "its sender has stopped");
-    ctx.expect_true(turn_of(b"rest\n", 42, Some((7, 20_000))) == Turn::Never, "nobody else can finish it");
+    ctx.expect_true(turn_of(own, 42, alone, None) == Turn::Now, "the sender names itself");
+    ctx.expect_true(turn_of(own, 43, alone, None) == Turn::Never, "the sender names another thread");
+    ctx.expect_true(turn_of(half, 42, alone, None) == Turn::Now, "the first part of a request");
+    ctx.expect_true(turn_of(b"rest\n", 42, alone, Some((42, 5))) == Turn::Now, "its last part");
+    ctx.expect_true(turn_of(b"rest\n", 42, alone, None) == Turn::Never, "a part without a start");
+    ctx.expect_true(turn_of(own, 42, alone, Some((7, 5))) == Turn::Later, "another request is unfinished");
+    ctx.expect_true(turn_of(own, 42, alone, Some((7, 20_000))) == Turn::Over, "its sender has stopped");
+    ctx.expect_true(turn_of(b"rest\n", 42, alone, Some((7, 20_000))) == Turn::Never, "nobody else can finish it");
     ctx.expect_true(
-        turn_of(b"42\tkeyring-42-1\tGET\tname\n7\tkeyring-7-1\tGET\tname\n", 42, None) == Turn::Never,
+        turn_of(b"42\tkeyring-42-1\tGET\tname\n7\tkeyring-7-1\tGET\tname\n", 42, alone, None) == Turn::Never,
         "a second line for another thread",
     );
-    ctx.expect_true(turn_of(b"x\n7\tkeyring-7-1\tGET\tname\n", 42, Some((42, 5))) == Turn::Never, "also in a later part");
-    ctx.expect_true(turn_of(b"42", 42, None) == Turn::Never, "a number that could still grow");
-    ctx.expect_true(turn_of(b"", 42, None) == Turn::Never, "nothing");
+    ctx.expect_true(turn_of(b"x\n7\tkeyring-7-1\tGET\tname\n", 42, alone, Some((42, 5))) == Turn::Never, "also in a later part");
+    ctx.expect_true(turn_of(b"42", 42, alone, None) == Turn::Never, "a number that could still grow");
+    ctx.expect_true(turn_of(b"", 42, alone, None) == Turn::Never, "nothing");
     ctx.expect_eq(pipe::create("keyringd"), 0u32, "only the service creates its pipe");
     ctx.expect_eq(pipe::create("contactsd"), 0u32, "nor that of the contacts");
+    ctx.expect_eq(pipe::create("confd"), 0u32, "nor that of the settings");
+    ctx.expect_eq(pipe::create("confd-4000000000-1"), 0u32, "answers with settings belong to the thread they name");
     ctx.expect_eq(pipe::create("keyring-4000000000-1"), 0u32, "answers belong to the thread they name");
     ctx.expect_eq(pipe::create("contacts-4000000000-1"), 0u32, "also those with contacts");
 }

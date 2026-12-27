@@ -177,24 +177,21 @@ fn wait_for_confd_ready() -> bool {
 
 fn confd_ping_ready() -> bool {
     const REQ_PIPE: &str = "confd";
-    const REPLY_PIPE: &str = "confd-init-ready";
+    // The kernel only lets a program write under its own number.
+    let tid = anyos_std::process::getpid();
+    let reply_name = format!("confd-{}-0", tid);
 
     let req_pipe = anyos_std::ipc::pipe_open(REQ_PIPE);
     if req_pipe == 0 || req_pipe == u32::MAX {
         return false;
     }
 
-    let old_reply = anyos_std::ipc::pipe_open(REPLY_PIPE);
-    if old_reply != 0 && old_reply != u32::MAX {
-        anyos_std::ipc::pipe_close(old_reply);
-    }
-
-    let reply_pipe = anyos_std::ipc::pipe_create(REPLY_PIPE);
+    let reply_pipe = anyos_std::ipc::pipe_create(&reply_name);
     if reply_pipe == 0 || reply_pipe == u32::MAX {
         return false;
     }
 
-    let written = anyos_std::ipc::pipe_write(req_pipe, b"0\tconfd-init-ready\tPING\n");
+    let written = anyos_std::ipc::pipe_write(req_pipe, format!("{}\t{}\tPING\n", tid, reply_name).as_bytes());
     if written == 0 || written == u32::MAX {
         anyos_std::ipc::pipe_close(reply_pipe);
         return false;

@@ -637,9 +637,16 @@ impl ConfClient {
             line.push('\t');
             line.push_str(command);
             line.push('\n');
-            let written = anyos_std::ipc::pipe_write(self.req_pipe, line.as_bytes());
-            if written == 0 || written == u32::MAX {
-                return Err(ConfError::Disconnected);
+            // The pipe takes one request at a time and a long one in parts.
+            let mut left = line.as_bytes();
+            let send_deadline = libsyscall::uptime_ms().wrapping_add(SINGLE_LINE_TIMEOUT_MS);
+            while !left.is_empty() {
+                match anyos_std::ipc::pipe_write(self.req_pipe, left) {
+                    u32::MAX => return Err(ConfError::Disconnected),
+                    0 if deadline_reached(send_deadline) => return Err(ConfError::Timeout),
+                    0 => anyos_std::process::sleep(REQUEST_POLL_SLEEP_MS),
+                    n => left = &left[(n as usize).min(left.len())..],
+                }
             }
 
             let mut data = Vec::new();

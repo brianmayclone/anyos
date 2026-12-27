@@ -26,7 +26,7 @@ struct Pipe {
 }
 
 /// Some services decide by the thread that a request names, so the kernel
-/// checks that it is the sender. Nobody else can take the requests or read
+/// checks that it belongs to the sender's process. Nobody else can take the requests or read
 /// the answers.
 #[derive(Clone, Copy, PartialEq)]
 enum Guard {
@@ -46,8 +46,12 @@ struct Unfinished {
 }
 
 /// Pipe of a service, start of the names of its answers, number of its program.
-const SERVICES: [(&str, &str, u32); 3] =
-    [("keyringd", "keyring-", 11), ("contactsd", "contacts-", 18), ("certd", "certd-", 19)];
+const SERVICES: [(&str, &str, u32); 4] = [
+    ("keyringd", "keyring-", 11),
+    ("contactsd", "contacts-", 18),
+    ("certd", "certd-", 19),
+    ("confd", "confd-", 29),
+];
 
 /// Whether a write to the pipe of a service may go on.
 #[derive(Debug, PartialEq)]
@@ -90,8 +94,13 @@ impl Guard {
         match self {
             Self::None => Turn::Now,
             Self::Requests { open, .. } => {
-                let open = open.map(|open| (open.sender, now().wrapping_sub(open.since)));
-                turn_of(data, scheduler::current_tid(), open)
+                let open = open.map(|open| {
+                    // Nobody waits for a sender that has ended.
+                    let gone = scheduler::process_of(open.sender).is_none();
+                    (open.sender, if gone { u32::MAX } else { now().wrapping_sub(open.since) })
+                });
+                let tid = scheduler::current_tid();
+                turn_of(data, tid, |named| scheduler::process_of(named).is_some() && process(named) == process(tid), open)
             }
             Self::Answers { image, .. } if scheduler::current_system_image() == image => Turn::Now,
             Self::Answers { .. } => Turn::Never,
@@ -116,9 +125,10 @@ fn process(tid: u32) -> u32 {
 }
 
 /// A request is one line that starts with the number of its sender. A large
-/// one arrives in parts. `open` is who sent the last part and how many ticks
-/// ago.
-pub(crate) fn turn_of(data: &[u8], tid: u32, open: Option<(u32, u32)>) -> Turn {
+/// one arrives in parts. `mate` tells whether a number is another thread of the
+/// same process, because threads share their connection. `open` is who sent the
+/// last part and how many ticks ago.
+pub(crate) fn turn_of(data: &[u8], tid: u32, mate: impl Fn(u32) -> bool, open: Option<(u32, u32)>) -> Turn {
     const PATIENCE: u32 = 10_000;
     if data.iter().position(|&b| b == b'\n').is_some_and(|line| line + 1 != data.len()) {
         return Turn::Never;
@@ -127,7 +137,8 @@ pub(crate) fn turn_of(data: &[u8], tid: u32, open: Option<(u32, u32)>) -> Turn {
         return Turn::Now;
     }
     let named = data.split(|&b| b == b'\t').next().filter(|sender| sender.len() < data.len());
-    if named.and_then(|s| core::str::from_utf8(s).ok()).and_then(|s| s.parse().ok()) != Some(tid) {
+    let named = named.and_then(|s| core::str::from_utf8(s).ok()).and_then(|s| s.parse::<u32>().ok());
+    if !named.is_some_and(|named| named == tid || mate(named)) {
         return Turn::Never;
     }
     match open {
