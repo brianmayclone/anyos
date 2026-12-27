@@ -8,7 +8,7 @@
 use super::*;
 use core::sync::atomic::{AtomicU32, AtomicU64};
 
-pub(in crate::syscall::windows) const PEERS: u32 = 0x0317;
+pub(in super::super) const PEERS: u32 = 0x0317;
 const QUERY: u32 = 0;
 const SEND: u32 = 1;
 const TAKE: u32 = 2;
@@ -603,7 +603,7 @@ pub(super) fn finish(tid: u32) {
 }
 
 /// The same for all threads of a process, however it ended.
-pub(in crate::syscall::windows) fn finish_process(pd: u64) {
+pub(in super::super) fn finish_process(pd: u64) {
     release(|m| m.sender != 0 && m.processes[0] == pd, |m| m.processes[1] == pd);
 }
 
@@ -636,7 +636,7 @@ fn release(sent: impl Fn(&Mail) -> bool, received: impl Fn(&Mail) -> bool) {
 }
 
 /// Low word of `op` is the operation, the high part a buffer capacity.
-pub(in crate::syscall::windows) fn dispatch(op: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+pub(in super::super) fn dispatch(op: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     let Some(pd) = current_process_pd() else { return 0 };
     let capacity = ((op >> 32) as usize).min(DATA_LIMIT);
     let done = match op as u32 {

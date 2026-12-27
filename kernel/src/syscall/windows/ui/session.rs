@@ -4,7 +4,7 @@
 use super::*;
 
 impl Desktop {
-    pub(in crate::syscall::windows) fn new() -> Self {
+    pub(in super::super) fn new() -> Self {
         let session = crate::syscall::handlers::sys_desktop_session(0);
         let mut desktop = Self::default();
         if session as u16 == scheduler::current_thread_uid() {

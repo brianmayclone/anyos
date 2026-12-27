@@ -17,6 +17,8 @@ pub(crate) mod atl;
 mod access32;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod faults;
+#[cfg(target_arch = "aarch64")]
+mod arm64;
 mod atoms;
 mod codepage;
 pub(crate) mod console;
@@ -47,9 +49,11 @@ mod unload32;
 mod remote;
 #[cfg(target_arch = "x86_64")]
 mod debugger;
+#[cfg(target_arch = "x86_64")]
 mod priority;
 #[cfg(target_arch = "x86_64")]
 mod power;
+#[cfg(target_arch = "x86_64")]
 mod library;
 mod restrict;
 #[cfg(target_arch = "x86_64")]
@@ -479,6 +483,7 @@ pub fn cleanup_process(pd: u64) {
 
 // Keep the first requests and periodic samples for each hot service.
 // Synchronous serial output for every file probe can dominate deployment.
+#[cfg(target_arch = "x86_64")]
 fn trace_service(nr: u32, op: u64, size: u64) -> bool {
     use core::sync::atomic::AtomicU32;
     if let Some(index) = trace::poll_index(nr, op, size) {
@@ -539,6 +544,7 @@ fn trace_service(nr: u32, op: u64, size: u64) -> bool {
     true
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     if !crate::drivers::serial::is_verbose() {
         #[cfg(target_arch = "x86_64")]
@@ -561,6 +567,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     result
 }
 
+#[cfg(target_arch = "x86_64")]
 fn serve(regs: &mut SyscallRegs) -> u64 {
     let nr = regs.rax as u32;
     let a1 = regs.r10;
@@ -3208,7 +3215,6 @@ fn run_tool(args: &str) -> u64 {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 // Windows limits single variables to 32767 characters, not the block.
 fn child_environment(mut ptr: u64) -> Option<Vec<String>> {
     let mut entries = Vec::new();

@@ -3,10 +3,10 @@
 use super::*;
 use core::sync::atomic::Ordering;
 
-pub(in crate::syscall::windows) const LOCK: u32 = 0x02c6;
-pub(in crate::syscall::windows) const UNLOCK: u32 = 0x02c7;
-pub(in crate::syscall::windows) const LOCK_EX: u32 = 0x02c8;
-pub(in crate::syscall::windows) const UNLOCK_EX: u32 = 0x02c9;
+pub(in super::super) const LOCK: u32 = 0x02c6;
+pub(in super::super) const UNLOCK: u32 = 0x02c7;
+pub(in super::super) const LOCK_EX: u32 = 0x02c8;
+pub(in super::super) const UNLOCK_EX: u32 = 0x02c9;
 
 pub(super) struct Range {
     start: u64,
@@ -70,7 +70,7 @@ fn change(pd: u64, state: &Arc<FileIo>, range: Range, unlock: bool) -> Result<()
     Ok(())
 }
 
-pub(in crate::syscall::windows) fn denied(
+pub(in super::super) fn denied(
     state: &Arc<FileIo>,
     start: u64,
     len: impl Into<u64>,
@@ -85,7 +85,7 @@ enum Access {
     Extend,
 }
 
-pub(in crate::syscall::windows) fn resize_denied(
+pub(in super::super) fn resize_denied(
     state: &Arc<FileIo>, size: u64, new_size: u64,
 ) -> bool {
     // Growing EOF does not overwrite existing data. A process can hold
@@ -182,13 +182,13 @@ fn request(regs: &SyscallRegs, nr: u32) -> Result<(), u32> {
         write_user_u64(ov + 8, 0);
         write_user_u64(ov, 0);
         if let Some(event) = signal {
-            crate::syscall::windows::waits::signal(&event, true);
+            super::super::waits::signal(&event, true);
         }
     }
     Ok(())
 }
 
-pub(in crate::syscall::windows) fn dispatch(regs: &SyscallRegs, nr: u32) -> u64 {
+pub(in super::super) fn dispatch(regs: &SyscallRegs, nr: u32) -> u64 {
     match request(regs, nr) {
         Ok(()) => 1,
         Err(error) => {

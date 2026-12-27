@@ -155,7 +155,7 @@ fn set_aside(owner: Owner) -> Result<(), u32> {
     };
     let there = |path: &str| crate::fs::vfs::stat(path).is_ok();
     if let Owner::User(uid) = owner {
-        crate::syscall::windows::registry::forget(uid);
+        super::super::registry::forget(uid);
     }
     let mut known = KNOWN.lock();
     let former = known.iter().position(|(o, _)| *o == owner).map(|i| known.remove(i));

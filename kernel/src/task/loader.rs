@@ -22,10 +22,6 @@ pub(crate) use flat::{is_program as is_flat_program, Parts};
 mod image;
 mod linux;
 pub(crate) use linux::{spawn_android, spawn_mac, MXE_HOST};
-#[cfg(target_arch = "x86_64")]
-mod windows;
-#[cfg(target_arch = "aarch64")]
-#[path = "loader/without_windows.rs"]
 mod windows;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::{
@@ -41,13 +37,10 @@ pub(crate) const JOB_FULL: &str = "wxe: job is full";
 pub(crate) use windows::shared::{forget as forget_image, reclaim as reclaim_images};
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
 pub(crate) use windows::gaps::test as test_image_gaps;
-#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::temp as windows_temp;
-#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::profile_environment as windows_profile_environment;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::service_environment;
-#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::split_command_line as split_windows_command_line;
 
 pub use anyos::exec_current_process;

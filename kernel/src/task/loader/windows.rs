@@ -7,6 +7,9 @@ pub(crate) mod temp;
 mod image;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod shared;
+#[cfg(target_arch = "aarch64")]
+#[path = "without_windows.rs"]
+pub(crate) mod shared;
 #[cfg(target_arch = "x86_64")]
 mod assembly;
 mod reloc;
@@ -733,6 +736,7 @@ fn install_wxe_process_block(
     })
 }
 
+#[cfg(target_arch = "x86_64")]
 fn write_teb(block: &mut [u8], stack_top: u64, stack_bottom: u64) {
     // NT_TIB.StackBase / StackLimit must describe the *actual* (ASLR-adjusted)
     // user stack, otherwise stack-walking / SEH / __chkstk see a range that

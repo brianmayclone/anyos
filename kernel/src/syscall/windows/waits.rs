@@ -492,10 +492,8 @@ pub(super) fn wait_all(count: u32, ptr: u64, ms: u32) -> u64 {
         let key = match &object {
             Object::Thread { tid, .. } => (0, *tid as usize),
             Object::Process { status, .. } => (1, Arc::as_ptr(status) as usize),
-            #[cfg(target_arch = "x86_64")]
             Object::Pipe(end) => (2, Arc::as_ptr(end) as usize),
             Object::Event { .. } | Object::Mutex { .. } | Object::Semaphore { .. } => (3, place(&object)),
-            #[cfg(target_arch = "x86_64")]
             _ => return error(6),
         };
         // Reject aliases as well as duplicate handles. Acquiring one lock
