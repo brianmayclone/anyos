@@ -4602,6 +4602,8 @@ fn refresh_graphics(
         load_wanted_fonts(wv, base_url);
     }
     let mut changed = rasterize_inline_svgs(wv, base_url, image_backend);
+    // Like Surf: a new element may name a picture that is already here.
+    wv.notify_cached_images();
     for image in start_image_loading(wv, base_url, image_backend).drain() {
         let y = wv.node_bounds(image.node_id).map_or(image.priority_y, |bounds| bounds.1);
         if y <= bottom || y == i32::MAX {
