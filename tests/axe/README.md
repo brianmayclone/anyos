@@ -674,6 +674,12 @@ with `square.comp.h` as in `tests/graphics/vulkan_probe/build.sh`. In anyOS with
 program gets a limited number of command rings, and the threads beyond that share one. The log ends
 with `MANY THREADS PASS`.
 
+## Terminals
+
+`terminal/` runs the shell of Android in a terminal: the answer, the size of the window, Ctrl+C and the
+end of the shell have to be right. Expected: `TERMINAL_OK`. Build `terminal.c` as
+`lib/x86_64/libterminal.so`. It runs in anyOS only, as the launcher makes the terminals.
+
 ## Questions to the services
 
 `asks/` calls every method of every Android service that takes simple values or a listener, about 3400.

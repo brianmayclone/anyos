@@ -232,10 +232,12 @@ def assemble(root, tree):
     """Only what the runtime opens: no phone apps, no 32-bit code, no services."""
     copy(root / "system", tree / "system", {"app", "priv-app", "apex", "framework/x86", "framework/oat/x86", "lib",
                                              "bin", "media", "xbin"})
-    for name in ("linker64", "app_process64", "sh", "toybox"):
+    for name in ("linker64", "app_process64", "sh", "toybox", "toolbox"):
         copy(root / "system/bin" / name, tree / "system/bin" / name)
-    for name in ("cat", "ls", "id", "getprop", "ps", "sleep"):
-        (tree / "system/bin" / name).symlink_to("toybox")
+    # The commands of the shell, for apps with a terminal. Two programs hold them all.
+    for link in sorted((root / "system/bin").iterdir()):
+        if link.is_symlink() and os.readlink(link) in ("toybox", "toolbox"):
+            (tree / "system/bin" / link.name).symlink_to(os.readlink(link))
     for lib in (root / "vendor/lib64/egl").glob("*_angle.so"):
         copy(lib, tree / "vendor/lib64/egl" / lib.name)
     # The audio driver. Its sound card is the host layer.
