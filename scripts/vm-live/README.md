@@ -149,6 +149,8 @@ tickets, ends visits, and leads to the conversation of a visit.
 
     --desk 8793
 
+While the desk uses the relay for tests, `--desk-local` says so on the page.
+
 The desk itself listens only on this computer and has no sign-in. The page asks
 it on behalf of the owner: numbers of tickets are only shown, and tickets only
 made or ended, after the PIN.

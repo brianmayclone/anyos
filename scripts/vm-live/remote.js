@@ -75,6 +75,7 @@ async function pollRemote() {
     ok = true;
     asks.may = data.answers;
     $('#desk').hidden = !data.running;
+    $('#desklocal').hidden = !data.local;
     say.hidden = data.running;
     if (!data.available) {
       say.textContent = 'Visits are only shown over Tailscale, because this address has no sign-in. ';

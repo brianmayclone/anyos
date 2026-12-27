@@ -164,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
         desk, may = getattr(self.server, "desk", None), self.may_answer()
         if not desk:
             return dict(available=False, link=getattr(self.server, "chat_link", None))
-        return dict(desk.state(bool(may and may["signed"])), available=True, answers=may)
+        return dict(desk.state(bool(may and may["signed"])), available=True, answers=may, local=self.server.desk_local)
 
     # ---- answers ----
 
@@ -271,6 +271,7 @@ def main():
     parser.add_argument("--terminals", metavar="FILE", help="List of the tmux sessions, for --answers")
     parser.add_argument("--releases", metavar="SESSION", help="tmux session that gets the orders for releases, for --answers")
     parser.add_argument("--desk", type=int, metavar="PORT", help="Port of Remote Driver Assistance here, for --answers")
+    parser.add_argument("--desk-local", action="store_true", help="Say that the desk uses a relay for tests on this computer")
     args = parser.parse_args()
     network = ipaddress.IPv4Network(args.allow)
     host = ipaddress.IPv4Address(args.bind)
@@ -312,6 +313,7 @@ def main():
                 server.release_terminal = args.releases
             if args.desk:
                 server.desk = remote.Desk(args.desk)
+                server.desk_local = args.desk_local
         if args.chat:
             server.chat = chat.Chat(lambda: chat.transcripts(HERE.parents[1]), args.private)
             server.chat.start()
