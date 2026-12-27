@@ -8,7 +8,7 @@ declare -A names=(
     [kernel32]='GetModuleHandleW@4 GetCommandLineW@0 ExitProcess@4'
     [user32]='RegisterClassW@4 CreateWindowExW@48 DestroyWindow@4 DefWindowProcW@16 SendMessageW@16 GetMessageW@16
         DispatchMessageW@4 TranslateMessage@4 GetClientRect@8 GetWindowRect@8 GetParent@4 SetParent@8 MoveWindow@24
-        IsWindow@4 UpdateWindow@4'
+        IsWindow@4 UpdateWindow@4 SetWindowTextW@8 GetWindowTextW@12 GetWindowTextLengthW@4'
     [comctl32]='InitCommonControlsEx@4 CreateStatusWindowW@16 CreateToolbarEx@52 ImageList_GetImageCount@4'
 )
 for bits in 32 64; do

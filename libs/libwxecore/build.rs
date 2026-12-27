@@ -22,6 +22,7 @@ fn main() {
     println!("cargo:rerun-if-changed=stdole.rs");
     std::fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("stdole2.tlb"), stdole::library()).unwrap();
     println!("cargo:rerun-if-changed=win32/double_click.h");
+    println!("cargo:rerun-if-changed=win32/key_target.h");
     println!("cargo:rerun-if-changed=win32/control_kit.h");
     println!("cargo:rerun-if-changed=win32/header_control.h");
     println!("cargo:rerun-if-changed=win32/combo_ex.h");

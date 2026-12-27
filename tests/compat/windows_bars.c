@@ -15,6 +15,7 @@ typedef struct {
     U height, most, step, ideal; H data; U header;
 } Band;
 typedef struct { U mask; I index; const wchar_t *text; int room, image, selected, overlay, indent; H data; } Item;
+typedef struct { Header header; int changed, selection; wchar_t text[260]; int why; } EndEdit;
 typedef struct { U style; H (__stdcall *proc)(H, U, H, H); int a, b; H module, icon, cursor, brush; const wchar_t *menu, *name; } Class;
 API(H) GetModuleHandleW(const wchar_t *);
 API(const wchar_t *) GetCommandLineW(void);
@@ -34,12 +35,16 @@ API(H) SetParent(H, H);
 API(int) MoveWindow(H, int, int, int, int, int);
 API(int) IsWindow(H);
 API(int) UpdateWindow(H);
+API(int) SetWindowTextW(H, const wchar_t *);
+API(int) GetWindowTextW(H, wchar_t *, int);
+API(int) GetWindowTextLengthW(H);
 API(int) InitCommonControlsEx(const U *);
 API(H) CreateStatusWindowW(int, const wchar_t *, H, U);
 API(H) CreateToolbarEx(H, U, U, int, H, H, const Button *, int, int, int, int, int, U);
 API(int) ImageList_GetImageCount(H);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
-static int command, drawn, dropped, height_told, tip_asked;
+static int command, drawn, dropped, height_told, tip_asked, edit_why, edit_answer;
+static wchar_t edit_text[40];
 static H command_from, bar, combo;
 static int same(const wchar_t *a, const wchar_t *b) {
     while (*a && *a == *b) ++a, ++b;
@@ -53,6 +58,11 @@ static H __stdcall proc(H h, U m, H w, H l) {
         if (n->code == -831) ++height_told;
         if (n->code == -710) return ++dropped, 0;
         if (n->code == -719) ++tip_asked;
+        if (n->code == -806) {
+            const EndEdit *e = (const EndEdit *)l;
+            for (int i = 0; i < 39; ++i) if (!(edit_text[i] = e->text[i])) break;
+            return edit_why = e->why, edit_answer;
+        }
     }
     if (m == 0x10 && GetCommandLineW()) ExitProcess(0);
     return DefWindowProcW(h, m, w, l);
@@ -156,6 +166,17 @@ static H address_bar(H root) {
     CHECK(SendMessageW(combo, 0x14e, 1, 0) == 1 && SendMessageW(combo, 0x147, 0, 0) == 1);
     item.mask = 1, item.text = L"C:\\Users";
     CHECK(SendMessageW(combo, 0x40c, 0, (H)&item) && SendMessageW(combo, 0x0d, 40, (H)text) == 8 && same(text, L"C:\\Users"));
+    // The window functions reach the field as well.
+    CHECK(SetWindowTextW(combo, L"D:\\Work") && GetWindowTextLengthW(combo) == 7);
+    CHECK(GetWindowTextW(combo, text, 40) == 7 && same(text, L"D:\\Work"));
+    // Enter and Escape in the field are told with its text, the caller may keep them.
+    const H field = SendMessageW(combo, 0x407, 0, 0);
+    edit_answer = 1;
+    CHECK(!SendMessageW(field, 0x100, 13, 0) && edit_why == 2 && same(edit_text, L"D:\\Work"));
+    SendMessageW(field, 0x100, 27, 0);
+    CHECK(edit_why == 3);
+    SendMessageW(field, 0x100, 'A', 0);
+    CHECK(edit_why == 3);
     CHECK(SendMessageW(combo, 0x407, 0, 0) && SendMessageW(combo, 0x144, 0, 0) == 1 && SendMessageW(combo, 0x150, 0, 0) == 43);
     // The bands have ids, change places and go away.
     band = (Band){.size = sizeof band, .mask = 0x100, .id = 9};

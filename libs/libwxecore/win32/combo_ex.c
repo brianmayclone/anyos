@@ -5,11 +5,13 @@
 #include "combo_ex.h"
 uintptr_t __stdcall GetParent(uintptr_t);
 int __stdcall GetWindowRect(uintptr_t, int *);
+uintptr_t __stdcall CallWindowProcW(uintptr_t, uintptr_t, u32, uintptr_t, uintptr_t);
 
 enum { CB_ADDSTRING = 0x143, CB_DELETESTRING, CB_DIR, CB_GETCOUNT, CB_GETCURSEL, CB_GETLBTEXT, CB_GETLBTEXTLEN, CB_INSERTSTRING,
        CB_RESETCONTENT, CB_FINDSTRING, CB_SELECTSTRING, CB_SETCURSEL, CB_GETITEMDATA = 0x150, CB_SETITEMDATA = 0x151 };
 enum { CBEIF_TEXT = 1, CBEIF_IMAGE = 2, CBEIF_SELECTED = 4, CBEIF_OVERLAY = 8, CBEIF_INDENT = 16, CBEIF_LPARAM = 32 };
-enum { CBEN_INSERTITEM = -801, CBEN_DELETEITEM = -802 };
+enum { CBEN_INSERTITEM = -801, CBEN_DELETEITEM = -802, CBEN_ENDEDITA = -805, CBEN_ENDEDITW = -806 };
+enum { CBENF_RETURN = 2, CBENF_ESCAPE = 3, FIELD_LIMIT = 260 };
 enum { WS_CHILD_VISIBLE = 0x50000000, COMBO_STYLES = 0x0020ffff, CB_LAST = 0x166 };
 typedef struct {
     u32 mask;
@@ -19,8 +21,10 @@ typedef struct {
     uintptr_t data;
 } Item; // COMBOBOXEXITEM
 typedef struct { NoticeHeader header; Item item; } ItemNotice; // NMCOMBOBOXEX
+typedef struct { NoticeHeader header; int changed, selection; u16 text[FIELD_LIMIT]; int why; } EditNoticeW; // NMCBEENDEDITW
+typedef struct { NoticeHeader header; int changed, selection; char text[FIELD_LIMIT]; int why; } EditNoticeA;
 typedef struct {
-    uintptr_t combo, images;
+    uintptr_t combo, images, combo_proc;
     Item *items;
     int count, room, placing, ansi;
     u32 extended;
@@ -108,6 +112,36 @@ static int set(ComboEx *c, const Item *from, int ansi) {
     return 1;
 }
 
+// Enter and Escape end the editing of the field. True if the program does not
+// want the key to do anything else.
+static int end_edit(uintptr_t h, ComboEx *c, int why) {
+    const int selection = why == CBENF_RETURN ? (int)SendMessageW(c->combo, CB_GETCURSEL, 0, 0) : -1;
+    union { EditNoticeA narrow; EditNoticeW wide; } *n = allocate(sizeof *n);
+    if (!n) return 0;
+    uintptr_t handled;
+    if (c->ansi) {
+        n->narrow.selection = selection, n->narrow.why = why;
+        read_text(c, -1, n->narrow.text, FIELD_LIMIT, 1);
+        handled = tell(h, CBEN_ENDEDITA, n);
+    } else {
+        n->wide.selection = selection, n->wide.why = why;
+        read_text(c, -1, n->wide.text, FIELD_LIMIT, 0);
+        handled = tell(h, CBEN_ENDEDITW, n);
+    }
+    release(n);
+    return handled != 0;
+}
+// Before the procedure of the combo box inside.
+static uintptr_t __stdcall field_proc(uintptr_t combo, u32 m, uintptr_t w, uintptr_t l) {
+    const uintptr_t h = GetParent(combo);
+    ComboEx *c = h ? (ComboEx *)GetWindowLongPtrW(h, 0) : NULL;
+    if (!c || c->combo != combo) return DefWindowProcW(combo, m, w, l);
+    const uintptr_t next = c->combo_proc;
+    if (m == 0x100 && (w == 13 || w == 27) && (style_of(combo) & 3) != 3 &&
+        end_edit(h, c, w == 13 ? CBENF_RETURN : CBENF_ESCAPE)) return 0;
+    return CallWindowProcW(next, combo, m, w, l);
+}
+
 // As high as the closed combo box. The height that the program gave is that
 // of the open list.
 static void place(uintptr_t h, ComboEx *c) {
@@ -130,6 +164,7 @@ static int create(uintptr_t h, uintptr_t l) {
                                made->height, h, GetWindowLongPtrW(h, -12), 0, NULL);
     if (!c->combo) return release(c), 0;
     SetWindowLongPtrW(h, 0, (uintptr_t)c);
+    c->combo_proc = SetWindowLongPtrW(c->combo, -4, (uintptr_t)field_proc);
     place(h, c);
     return 1;
 }

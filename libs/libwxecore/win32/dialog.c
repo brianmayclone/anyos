@@ -345,7 +345,7 @@ u32 __stdcall BeginPaint(u32, void *);
 int __stdcall EndPaint(u32, const void *);
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x47) return placed(h, PTR(l));
-    if (msg == 0x0c) return SetWindowTextW(h, PTR(l));
+    if (msg == 0x0c) return wxe_call(0x120, h, l, 0, 0); // SetWindowText would send it again
     if (msg == 0x0d) return (int)w > 0 ? (int)wxe_call(0x122, h, l, w, 0) : 0;
     if (msg == 0x0e) // WM_GETTEXTLENGTH
         return wxe_call(0x124, h, 0, 0, 0);

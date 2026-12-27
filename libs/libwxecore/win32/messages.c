@@ -1507,6 +1507,7 @@ static int root_zoom(uintptr_t h, int zoomed) {
 enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT };
 #include "close_button.h"
 #include "double_click.h"
+#include "key_target.h"
 #ifdef _M_IX86
 #include "mouse_target32.h"
 #endif
@@ -1541,6 +1542,7 @@ static int poll_native(uintptr_t painting) {
         relative = wxe_relative_mouse(event, motion);
         wxe_confine_mouse(event);
         target_mouse(event);
+        target_key(event);
         u32 message = event[1];
         if ((message >= 0x100 && message <= 0x109) || (message >= 0x200 && message <= 0x20e) ||
             message == 0x111 || message == 0x10) {
@@ -1556,6 +1558,7 @@ static int poll_native(uintptr_t painting) {
 #else
     int status = WxeTryMessage(event);
     if (status == 1) {
+        target_key(event);
         u32 message = event[1];
         if (message == 0x2a3) {
             enter();
