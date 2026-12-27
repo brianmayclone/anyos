@@ -2,7 +2,6 @@
 // Functions of msvcrt.dll that PE32 programs of its time import by name. Newer
 // compilers build most of them into the program instead.
 #include "runtime.h"
-#include "divide64.h"
 #include <stddef.h>
 typedef __builtin_va_list List;
 extern int *_errno(void);
@@ -31,13 +30,11 @@ static int file_error(void) {
     return failed(e == 5 || e == 32 ? 13 : e == 183 || e == 80 ? 17 : e == 145 ? 41 : 2);
 }
 
+#include "crt_names.h"
+
 // ---- Numbers
-CRT int abs(int n) { return n < 0 ? (int)(0u - (u32)n) : n; }
 CRT long labs(long n) { return abs(n); }
 CRT int64_t _abs64(int64_t n) { return n < 0 ? (int64_t)(0u - (uint64_t)n) : n; }
-typedef struct { int quot, rem; } Quotient;
-CRT Quotient div(int a, int b) { return (Quotient){a / b, a % b}; }
-CRT Quotient ldiv(long a, long b) { return div(a, b); }
 // The compiler keeps the names of the rotations for itself.
 #pragma comment(linker, "/export:_rotl=_rotate_left")
 #pragma comment(linker, "/export:_lrotl=_rotate_left")
@@ -45,9 +42,7 @@ CRT Quotient ldiv(long a, long b) { return div(a, b); }
 #pragma comment(linker, "/export:_lrotr=_rotate_right")
 u32 rotate_left(u32 v, int n) { return v << (n & 31) | v >> (-n & 31); }
 u32 rotate_right(u32 v, int n) { return v >> (n & 31) | v << (-n & 31); }
-CRT double _hypot(double x, double y) { return __builtin_sqrt(x * x + y * y); }
 CRT double _copysign(double x, double y) { return __builtin_copysign(x, y); }
-CRT double _chgsign(double x) { return -x; }
 CRT u32 _control87(u32 value, u32 mask) { return (u32)_controlfp(value, mask); }
 
 // Old compilers call these for (int)x and (__int64)x: the value is on the
@@ -78,7 +73,6 @@ CRT int fprintf(void *f, const char *format, ...) { VARIADIC(vfprintf(f, format,
 CRT int _snwprintf(u16 *out, size_t size, const u16 *format, ...) { VARIADIC(_vsnwprintf(out, size, format, args)) }
 CRT int _scprintf(const char *format, ...) { VARIADIC(__stdio_common_vsprintf(2, NULL, 0, format, NULL, args)) }
 
-static char low(char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 static char high(char c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 CRT char *_strlwr(char *s) {
     for (char *p = s; *p; ++p) *p = low(*p);
@@ -88,49 +82,10 @@ CRT char *_strupr(char *s) {
     for (char *p = s; *p; ++p) *p = high(*p);
     return s;
 }
-CRT char *_strrev(char *s) {
-    char *a = s, *b = s;
-    while (*b) ++b;
-    while (a < b && a < --b) {
-        char c = *a;
-        *a++ = *b;
-        *b = c;
-    }
-    return s;
-}
-CRT char *_strset(char *s, int c) {
-    for (char *p = s; *p; ++p) *p = (char)c;
-    return s;
-}
-CRT char *_strnset(char *s, int c, size_t n) {
-    for (char *p = s; n-- && *p; ++p) *p = (char)c;
-    return s;
-}
-CRT int _memicmp(const void *left, const void *right, size_t n) {
-    const char *a = left, *b = right;
-    for (; n; --n, ++a, ++b) {
-        int d = (u8)low(*a) - (u8)low(*b);
-        if (d) return d;
-    }
-    return 0;
-}
-CRT void *_memccpy(void *to, const void *from, int stop, size_t n) {
-    u8 *out = to;
-    for (const u8 *in = from; n--;)
-        if ((*out++ = *in++) == (u8)stop) return out;
-    return NULL;
-}
 CRT u16 *wcsncpy(u16 *out, const u16 *in, size_t n) {
     size_t i = 0;
     for (; i < n && in[i]; ++i) out[i] = in[i];
     for (; i < n; ++i) out[i] = 0;
-    return out;
-}
-CRT u16 *wcsncat(u16 *out, const u16 *in, size_t n) {
-    u16 *end = out;
-    while (*end) ++end;
-    while (n-- && *in) *end++ = *in++;
-    *end = 0;
     return out;
 }
 CRT const u16 *wcsrchr(const u16 *s, u16 c) {
@@ -147,33 +102,9 @@ CRT const u16 *wcspbrk(const u16 *s, const u16 *set) {
     return NULL;
 }
 
-static char *digits(uint64_t value, int negative, char *out, u32 base) {
-    char text[66];
-    unsigned n = 0;
-    if (base < 2 || base > 36) {
-        failed(22);
-        return *out = 0, out;
-    }
-    do {
-        const u32 digit = divide(&value, base);
-        text[n++] = (char)(digit < 10 ? '0' + digit : 'a' + digit - 10);
-    } while (value);
-    char *p = out;
-    if (negative) *p++ = '-';
-    while (n) *p++ = text[--n];
-    *p = 0;
-    return out;
-}
-// Only a decimal number has a sign.
-CRT char *_i64toa(int64_t v, char *out, int base) {
-    const int negative = base == 10 && v < 0;
-    return digits(negative ? 0u - (uint64_t)v : (uint64_t)v, negative, out, (u32)base);
-}
-CRT char *_ui64toa(uint64_t v, char *out, int base) { return digits(v, 0, out, (u32)base); }
 CRT char *_itoa(int v, char *out, int base) {
     return base == 10 ? _i64toa(v, out, 10) : digits((u32)v, 0, out, (u32)base);
 }
-CRT char *_ltoa(long v, char *out, int base) { return _itoa(v, out, base); }
 
 // ---- Paths and files
 CRT char *_fullpath(char *out, const char *path, size_t room) {
@@ -205,44 +136,6 @@ CRT char *_getcwd(char *out, int room) {
 CRT int _chdir(const char *path) { return !path ? failed(22) : SetCurrentDirectoryA(path) ? 0 : file_error(); }
 CRT int _mkdir(const char *path) { return !path ? failed(22) : CreateDirectoryA(path, NULL) ? 0 : file_error(); }
 CRT int _rmdir(const char *path) { return !path ? failed(22) : RemoveDirectoryA(path) ? 0 : file_error(); }
-
-#define SPLIT(name, unit)                                                                        \
-    static void part_##name(unit *out, const unit *from, const unit *to, unsigned room) {        \
-        if (!out) return;                                                                        \
-        while (from < to && --room) *out++ = *from++;                                            \
-        *out = 0;                                                                                \
-    }                                                                                            \
-    CRT void name(const unit *path, unit *drive, unit *folder, unit *file, unit *extension) {    \
-        const unit *root = path[0] && path[1] == ':' ? path + 2 : path, *base = root, *end, *dot; \
-        for (end = root; *end; ++end)                                                            \
-            if (*end == '/' || *end == '\\') base = end + 1;                                     \
-        for (dot = end; dot > base && *dot != '.';) --dot;                                       \
-        if (*dot != '.') dot = end;                                                              \
-        part_##name(drive, path, root, 3);                                                       \
-        part_##name(folder, root, base, 256);                                                    \
-        part_##name(file, base, dot, 256);                                                       \
-        part_##name(extension, dot, end, 256);                                                   \
-    }                                                                                            \
-    static unit *add_##name(unit *p, const unit *text) {                                         \
-        while (text && *text) *p++ = *text++;                                                    \
-        return p;                                                                                \
-    }
-SPLIT(_splitpath, char)
-SPLIT(_wsplitpath, u16)
-#define JOIN(name, split, unit)                                                                       \
-    CRT void name(unit *out, const unit *drive, const unit *folder, const unit *file, const unit *ext) { \
-        unit *p = out;                                                                                \
-        if (drive && *drive) *p++ = *drive, *p++ = ':';                                               \
-        if (folder && *folder) {                                                                      \
-            p = add_##split(p, folder);                                                               \
-            if (p[-1] != '/' && p[-1] != '\\') *p++ = '\\';                                           \
-        }                                                                                             \
-        p = add_##split(p, file);                                                                     \
-        if (ext && *ext && *ext != '.') *p++ = '.';                                                   \
-        *add_##split(p, ext) = 0;                                                                     \
-    }
-JOIN(_makepath, _splitpath, char)
-JOIN(_wmakepath, _wsplitpath, u16)
 
 // struct _stat of msvcrt.dll has 32 bits for the size and for each time.
 typedef struct {
