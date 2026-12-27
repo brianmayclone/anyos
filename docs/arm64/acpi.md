@@ -1,31 +1,60 @@
 # ARM64 firmware boot on QEMU virt
 
-Build the ARM64 kernel and provide a raw anyOS boot image. From the repository
-root, run the following checks with the local Rust compiler, Clang, LLD,
-QEMU and AAVMF. Set AAVMF_DIR if the firmware lives outside /usr/share/AAVMF.
+Use the local nightly Rust toolchain with rust-src, the cached dependencies
+of bootloader/uefi/Cargo.lock, a C compiler, QEMU and AAVMF. The EFI build
+runs offline. Set AAVMF_DIR if the firmware lives outside /usr/share/AAVMF.
+Start with build/arm64/kernel.elf and the GPT disk from build-image.sh.
 
 ```sh
-bash scripts/arm64/build-uefi.sh build/arm64/kernel.elf build/arm64/BOOTAA64.EFI
-bash tests/compat/arm64-acpi.sh build/arm64/kernel.elf build/arm64/anyos.img
+bash scripts/arm64/build-uefi-image.sh build/arm64/kernel.elf build/arm64/anyos.img build/arm64/anyos-uefi.img
+bash tests/compat/arm64-uefi.sh
+bash tests/compat/arm64-acpi.sh
 rustc --edition 2021 --test kernel/src/arch/arm64/acpi/tables/tests.rs -o build/arm64/acpi-tests
 build/arm64/acpi-tests
 ```
 
-The smoke test builds its own EFI application in a temporary directory.
-AAVMF loads it from a disposable FAT volume. The application embeds the
-kernel's physical ELF segments. A separate NVMe snapshot provides the root
-filesystem. The test uses Cortex-A72, two CPUs, GICv3 with ITS and 512 MiB.
-On this host the AAVMF run with CPU model max stalled before the EFI entry.
+The image builder keeps the exFAT volume at LBA 2048 in a copy of the
+source disk and appends a 32 MiB FAT16 EFI System Partition. To stage the
+files alone, run the following command.
+
+```sh
+bash scripts/arm64/build-uefi.sh build/arm64/kernel.elf build/arm64/esp/EFI/BOOT/BOOTAA64.EFI
+```
+
+AAVMF loads EFI/BOOT/BOOTAA64.EFI from NVMe. The shared anyOS Rust loader
+selects a GOP mode, shows the menu and reads System/kernel.bin from that ESP.
+The ARM64 file is a physical-load ELF. The loader checks its machine, entry
+point, file bounds and segment layout before copying it into reserved RAM.
+
+The four-CPU test boots through graphical login and then corrupts the ELF
+in a disposable image to verify rejection before handoff. The two-CPU ACPI
+test uses a separate temporary ESP, exercises GOP without VirtIO graphics,
+and checks interrupt delivery, SMMUv3 and the missing-ACPI case.
+
+For an interactive boot with temporary disk writes, use the following command.
+
+```sh
+qemu-system-aarch64 -machine virt,gic-version=3,its=on,acpi=on \
+  -cpu cortex-a72 -smp 4 -m 512M -bios "${AAVMF_DIR:-/usr/share/AAVMF}/AAVMF_CODE.fd" \
+  -device ramfb -device virtio-keyboard-device -device virtio-mouse-device \
+  -drive if=none,id=os,file=build/arm64/anyos-uefi.img,format=raw,snapshot=on \
+  -device nvme,drive=os,serial=anyOS-uefi,addr=2,bootindex=1 -nic none -serial stdio
+```
+
+With QEMU 10.2.1 and AAVMF 2025.11, a diskless control with CPU model max
+reproduced an EL1 instruction abort at 0x18eac immediately after a TCR_EL1
+write, before anyOS ran. Cortex-A72 reached the boot manager in the same
+control. The control does not distinguish a QEMU defect from a firmware defect.
 
 ## Handoff
 
-Direct ELF boot uses the device tree. EFI boot reserves the page at
-0x403ff000 and passes its address in x0 after ExitBootServices. Its first
-four little-endian 64-bit words are the magic 0x41435049414e594f, the
-exclusive end of usable RAM, the ACPI 2 RSDP address and the number of
-ACPI memory ranges. Each following pair is a physical start and exclusive
-end. The allocator reserves the low pages through the kernel. Its usable
-memory ends before the first gap or outstanding reservation. The ACPI
+Direct ELF boot uses the device tree. EFI boot passes the shared BootInfo
+layout at 0x403ff000 in x0. It contains the RSDP, GOP geometry and address,
+boot parameters, kernel extent and a pointer to the E820 array at 0x403f9000.
+After ExitBootServices the loader sorts the map and cleans the cache before
+entering boot.S, which handles EL2 and installs the kernel page tables.
+The allocator reserves the low pages through the kernel. Its usable memory
+ends before the first gap, framebuffer or outstanding reservation. The ACPI
 reader accepts only advertised reclaim and NVS ranges in mapped RAM.
 
 Both paths populate the same hardware description. The shared ACPI reader

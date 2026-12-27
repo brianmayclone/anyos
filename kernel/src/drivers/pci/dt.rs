@@ -37,6 +37,8 @@ pub(crate) struct Host {
     pub last: u8,
     pub coherent: bool,
     pub dma_supported: bool,
+    /// Firmware has relinquished the storage controller to the kernel.
+    pub take_storage: bool,
     pub ranges: Vec<Range>,
     mask: [u32; 4],
     interrupts: Vec<Interrupt>,
@@ -223,6 +225,7 @@ fn parse_tree(tree: &Tree) -> Option<Host> {
     }
     let mut host = Host {
         ecam, first, last, coherent: coherent.unwrap_or(false), dma_supported,
+        take_storage: false,
         ranges: windows(node, parent, ecam, bytes)?,
         mask: [u32::MAX; 4],
         interrupts: Vec::new(),
@@ -255,7 +258,7 @@ impl Host {
         }
         let window = |cpu, size, wide| Range { pci: cpu, cpu, size, wide, io: false, prefetch: false };
         Self {
-            ecam, first: 0, last: 255, coherent, dma_supported,
+            ecam, first: 0, last: 255, coherent, dma_supported, take_storage: true,
             ranges: alloc::vec![window(0x1000_0000, 0x2eff_0000, false),
                                 window(0x80_0000_0000, 0x80_0000_0000, true)],
             mask: [0x1800, 0, 0, 7], interrupts, msi_mask: 0xffff, msi_map: Vec::new(),

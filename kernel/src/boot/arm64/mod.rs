@@ -1,6 +1,7 @@
 //! ARM64 boot flow orchestration.
 
 use crate::arch;
+use crate::arch::arm64::uefi;
 use crate::boot::{self, GPU_ACCEL, GPU_HW_CURSOR, NOGUI, SETUP_MODE};
 use crate::drivers;
 use crate::fs;
@@ -16,7 +17,18 @@ pub(super) fn kernel_main(firmware: u64) -> ! {
     crate::drivers::serial::init();
     crate::drivers::serial::set_verbose(true);
 
-    boot::set_boot_mode(0);
+    let gop = if firmware == uefi::HANDOFF {
+        let handoff = uefi::read().expect("Invalid ARM64 UEFI BootInfo");
+        let (count, rsdp) = (handoff.info.memory_map_count, handoff.info.rsdp_addr);
+        boot::set_boot_mode(1);
+        serial_println!("[ARM64] UEFI BootInfo: E820={} RSDP={:#x} ram_end={:#x}",
+            count, rsdp, handoff.ram_end);
+        boot_params(&handoff.info.boot_params);
+        handoff.fb
+    } else {
+        boot::set_boot_mode(0);
+        None
+    };
 
     serial_println!("  .anyOS Kernel (arm64) v{}", env!("CARGO_PKG_VERSION"));
 
@@ -26,7 +38,7 @@ pub(super) fn kernel_main(firmware: u64) -> ! {
     arch::arm64::power::init();
     run_unit_tests();
     init_platform();
-    init_devices(hw.pci);
+    init_devices(hw.pci, gop);
     init_scheduler();
     enable_interrupts();
     start_processors(hw.cpus.len());
@@ -40,6 +52,23 @@ pub(super) fn kernel_main(firmware: u64) -> ! {
     }
     run_integration_tests();
     init_userspace();
+}
+
+fn boot_params(params: &[u8; 64]) {
+    let n = params.iter().position(|&b| b == 0).unwrap_or(params.len());
+    let Ok(text) = core::str::from_utf8(&params[..n]) else { return };
+    if !text.is_empty() {
+        serial_println!("Boot params: \"{}\"", text);
+    }
+    for token in text.split_ascii_whitespace() {
+        match token {
+            "verbose" | "bootlog" => drivers::serial::set_verbose(true),
+            "nogui" => NOGUI.store(true, Ordering::Relaxed),
+            "setup" => SETUP_MODE.store(true, Ordering::Relaxed),
+            "lxe_trace" | "lxetrace" => crate::syscall::linux::set_trace_enabled(true),
+            _ => {}
+        }
+    }
 }
 
 fn init_cpu() {
@@ -91,7 +120,7 @@ fn init_platform() {
     serial_println!("[OK] ARM64 platform initialized");
 }
 
-fn init_devices(pci: Option<drivers::pci::dt::Host>) {
+fn init_devices(pci: Option<drivers::pci::dt::Host>, gop: Option<uefi::RamFb>) {
     drivers::hal::init();
     drivers::hal::register_legacy_devices();
 
@@ -105,6 +134,11 @@ fn init_devices(pci: Option<drivers::pci::dt::Host>) {
         }
     }
 
+    if let Some(fb) = gop {
+        if !drivers::arm::gpu::is_available() {
+            drivers::arm::gpu::init_gop(fb);
+        }
+    }
     drivers::pci::arm::init(pci);
     drivers::boot_console::init();
 }
