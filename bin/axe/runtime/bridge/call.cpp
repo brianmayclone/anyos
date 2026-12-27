@@ -111,6 +111,9 @@ u32 specials_state = 0;  // counts changes
 
 pthread_key_t thread_key;
 thread_local Thread* current;
+// Only this thread and its signal handlers use them.
+thread_local int waits = 0;  // SignalsWait inside each other
+thread_local u64 postponed = 0;
 
 void end_thread(void* p) {
   auto* t = static_cast<Thread*>(p);
@@ -301,6 +304,41 @@ extern "C" [[gnu::used, gnu::visibility("hidden")]] void axe_guest_entry(Registe
 const u64 guest_return = reinterpret_cast<u64>(&axe_call_native) + 1;
 const u64 signal_return = guest_return + 1;
 
+void signals_wait() {
+  waits = waits + 1;
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
+}
+
+void signals_arrive() {
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
+  waits = waits - 1;
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
+  if (waits || !__atomic_load_n(&postponed, __ATOMIC_RELAXED)) return;
+  const u64 arrived = __atomic_exchange_n(&postponed, 0, __ATOMIC_SEQ_CST);
+  for (int s = 1; s < 64; s++) if (arrived >> s & 1) hand_over_signal(s, nullptr);
+}
+
+SignalsWait::SignalsWait() { signals_wait(); }
+SignalsWait::~SignalsWait() { signals_arrive(); }
+
+bool postpone_signal(int signal) {
+  if (!waits) return false;
+  __atomic_or_fetch(&postponed, u64{1} << signal, __ATOMIC_SEQ_CST);
+  return true;
+}
+
+void hand_over_signal(int signal, void* info) {
+  Thread& t = self();
+  if (__atomic_load_n(&t.running, __ATOMIC_SEQ_CST)) {
+    __atomic_or_fetch(&t.pending, u64{1} << signal, __ATOMIC_SEQ_CST);
+    a64_stop(t.cpu);
+  } else {
+    const int e = errno;
+    deliver_signal(t, signal, info);
+    errno = e;
+  }
+}
+
 void want_exact_faults() { __atomic_store_n(&exact_faults, true, __ATOMIC_RELEASE); }
 
 void run_thread_exit(Thread& t) {
@@ -315,8 +353,8 @@ Thread& start_thread_state(char* stack, size_t size) {
   static std::once_flag once;
   std::call_once(once, [] {
     pthread_key_create(&thread_key, end_thread);
-    pthread_atfork([] { special_lock.lock(); hold_for_fork(); }, [] { release_after_fork(false, current); special_lock.unlock(); },
-                   [] { release_after_fork(true, current); new (&special_lock) std::shared_mutex; });
+    pthread_atfork([] { signals_wait(); special_lock.lock(); hold_for_fork(); }, [] { release_after_fork(false, current); special_lock.unlock(); signals_arrive(); },
+                   [] { release_after_fork(true, current); new (&special_lock) std::shared_mutex; signals_arrive(); });
   });
   auto* t = new Thread;
   t->own_stack = !stack;
@@ -390,6 +428,7 @@ void* callable(u64 function, const char* shorty, bool critical) {
     }
   }
   name.append(reinterpret_cast<const char*>(&function), 8);
+  const SignalsWait wait;
   std::lock_guard guard(lock);
   void*& found = made[name];
   if (found) {
@@ -455,12 +494,14 @@ void report_fault(void* address) {
 }
 
 void add_special(void* address, Special special) {
+  const SignalsWait wait;
   std::unique_lock guard(special_lock);
   specials[reinterpret_cast<u64>(address)] = special;
   __atomic_add_fetch(&specials_state, 1, __ATOMIC_RELEASE);
 }
 
 Special find_special(u64 address) {
+  const SignalsWait wait;
   std::shared_lock guard(special_lock);
   const auto it = specials.find(address);
   return it == specials.end() ? nullptr : it->second;

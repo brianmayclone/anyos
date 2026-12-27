@@ -78,6 +78,20 @@ bool guest_fault(int signal, void* info, void* context);
 // take part from their next call on.
 void want_exact_faults();
 void report_fault(void* address);
+
+// Handlers of the guest need the locks of the bridge like all other code of it.
+// While a thread holds one, signals wait: it would wait for itself. Has to be
+// there before the lock and stay longer.
+class SignalsWait {
+ public:
+  SignalsWait();
+  ~SignalsWait();
+  SignalsWait(const SignalsWait&) = delete;
+};
+void signals_wait();
+void signals_arrive();
+bool postpone_signal(int signal);  // false: hand it over now
+void hand_over_signal(int signal, void* info);  // info may be null
 bool enter_guest_fault(int signal, void* info, void* context);
 
 // A native function that needs more than converted registers.

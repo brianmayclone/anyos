@@ -273,15 +273,7 @@ u64 blocked_by(int s, const struct sigaction& action) {
 }
 
 void on_signal(int s, siginfo_t* info, void*) {
-  Thread& t = self();
-  if (__atomic_load_n(&t.running, __ATOMIC_SEQ_CST)) {
-    __atomic_or_fetch(&t.pending, u64{1} << s, __ATOMIC_SEQ_CST);
-    a64_stop(t.cpu);
-  } else {
-    const int e = errno;
-    deliver_signal(t, s, info);
-    errno = e;
-  }
+  if (!postpone_signal(s)) hand_over_signal(s, info);
 }
 
 int set_action(int s, const struct sigaction* wanted, struct sigaction* old) {
