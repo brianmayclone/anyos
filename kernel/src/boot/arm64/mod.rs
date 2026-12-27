@@ -34,6 +34,7 @@ pub(super) fn kernel_main(dtb_addr: u64) -> ! {
 fn init_cpu() {
     arch::arm64::cpu_features::detect();
     arch::arm64::power::init();
+    arch::arm64::exceptions::init();
 }
 
 fn init_memory() {
@@ -47,7 +48,7 @@ fn init_memory() {
 }
 
 fn init_platform() {
-    arch::arm64::exceptions::init();
+    graphics::cc_font::init();
     arch::arm64::gic::init_distributor();
     arch::arm64::smp::init_bsp();
     arch::arm64::gic::init_cpu(arch::hal::cpu_id());

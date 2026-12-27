@@ -167,6 +167,8 @@ pub(super) fn write_leaf_pte(virt: VirtAddr, entry: u64) -> bool {
     slot(root(addr), addr).is_ok_and(|slot| replace(slot, addr, entry))
 }
 
+/// The way to a page: the tables in use, and the entry of every level in the
+/// flags of this module.
 pub(crate) fn fault_walk(addr: u64) -> (u64, [u64; 4]) {
     locked(|| {
         let start = root(addr);
@@ -174,11 +176,19 @@ pub(crate) fn fault_walk(addr: u64) -> (u64, [u64; 4]) {
         let mut entries = [0; 4];
         for (entry, shift) in entries.iter_mut().zip([39, 30, 21, 12]) {
             // SAFETY: tables of a live address space, stable under the lock.
-            *entry = unsafe { table(phys).add(index(addr, shift)).read_volatile() };
-            if *entry & TABLE != TABLE {
+            let at = unsafe { table(phys).add(index(addr, shift)) };
+            if shift == 12 {
+                // SAFETY: as above, and this is the last level.
+                *entry = unsafe { load_leaf(at) };
                 break;
             }
-            phys = *entry;
+            // SAFETY: as above.
+            phys = unsafe { at.read_volatile() };
+            if phys & TABLE != TABLE {
+                break;
+            }
+            // Tables restrict nothing here, only the last level does.
+            *entry = phys & ADDR_MASK | PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER;
         }
         (start, entries)
     })

@@ -200,6 +200,7 @@ _kernel_sync_handler:
     mrs     x0, esr_el1         /* ESR */
     mrs     x1, far_el1         /* FAR */
     mrs     x2, elr_el1         /* ELR */
+    mov     x3, sp              /* saved registers */
     bl      arm64_sync_handler
     RESTORE_REGS
     eret
@@ -256,6 +257,7 @@ _user_sync_handler:
     mrs     x0, esr_el1
     mrs     x1, far_el1
     mrs     x2, elr_el1
+    mov     x3, sp
     bl      arm64_sync_handler
     mov     x0, xzr
     bl      arm64_set_active_user_frame
@@ -279,6 +281,7 @@ _unhandled_exception:
     mrs     x0, esr_el1
     mrs     x1, far_el1
     mrs     x2, elr_el1
+    mov     x3, sp
     bl      arm64_sync_handler
     RESTORE_REGS
     eret

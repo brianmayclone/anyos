@@ -147,7 +147,7 @@ pub extern "C" fn arm64_user_irq_handler(frame: *mut ExceptionFrame) {
 ///
 /// Reads ESR_EL1 to determine the exception class and dispatches accordingly.
 #[no_mangle]
-pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64) {
+pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64, frame: &mut ExceptionFrame) {
     let ec = ((esr >> 26) & 0x3F) as u32;
     let iss = (esr & 0x01FF_FFFF) as u32;
 
@@ -172,7 +172,7 @@ pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64) {
                 0x20 => "alignment fault",
                 _ => "unknown",
             };
-            if ec == EC_DATA_ABORT_LOWER && crate::task::dll::handle_dll_demand_page(far) {
+            if super::faults::resolve(frame, esr, far) {
                 return;
             }
             crate::serial_verbose_println!(
@@ -196,7 +196,7 @@ pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64) {
                 0x10 => "synchronous external abort",
                 _ => "unknown",
             };
-            if ec == EC_INST_ABORT_LOWER && crate::task::dll::handle_dll_demand_page(far) {
+            if super::faults::resolve(frame, esr, far) {
                 return;
             }
             crate::serial_verbose_println!(
