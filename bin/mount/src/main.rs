@@ -64,7 +64,11 @@ fn main() {
                 }
                 let mut parts = line.splitn(3, '\t');
                 let path = parts.next().unwrap_or("");
-                let fstype = parts.next().unwrap_or("unknown");
+                let fstype = match parts.next() {
+                    // The kernel's name for FAT12, FAT16 and FAT32 alike
+                    Some("fat16") => "fat",
+                    other => other.unwrap_or("unknown"),
+                };
                 anyos_std::println!("{} type {}", path, fstype);
             }
         }
