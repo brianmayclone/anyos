@@ -77,7 +77,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [gedit 44.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved and reopened UTF-8 text. The updated X11 display accepted Bell requests and the editor exited cleanly. |
 | [Geeqie 1:2.0.1-8+b1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Browsed copies in the temporary directory. Originals under `/opt` showed broken-image symbols. |
 | [GHex 43.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Changed the first byte from 0x73 to 0x53 using [XInput2](https://github.com/brianmayclone/anyos/issues/1961), saved and reopened the file. |
-| [GIMP 2.10](lxe/cli.md#gimp) | Linux · LXE | ✓ | ✓ | [Opened an image](../assets/screenshots/anyos-gimp-lxe.png). Editing and export remain unverified. One installation through the App Store [failed](https://github.com/brianmayclone/anyos/issues/2194). The setup step passed when repeated, and a later installation from the App Store on an NVMe disk passed. |
+| [GIMP 2.10](lxe/cli.md#gimp) | Linux · LXE | ✓ | ✓ | [Opened an image](../assets/screenshots/anyos-gimp-lxe.png). Editing and export remain unverified. One installation through the App Store [failed](https://github.com/brianmayclone/anyos/issues/2194). The setup step passed when repeated, and a later installation from the App Store on an NVMe disk passed. A copied picture could still be pasted as a new image after changing to another window. |
 | [GNOME 2048 3.38.2-3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Combined two tiles and scored four points. The full board fit above the Dock at 1024 × 768. |
 | [GNOME Calculator 43.0.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [GNOME Character Map 1:15.0.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Found U+20AC and displayed €. Some currency glyphs were missing. |
@@ -113,7 +113,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [LibreOffice Calc](https://github.com/brianmayclone/anyos/issues/931) | Linux · LXE | ✓ | ✓ | Saved and reopened [formulas in ODS and XLSX](../tests/compat/libreoffice.py). Macros remain untested. |
 | [LibreOffice Draw 7.4.7](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended normally. No task was tested. |
 | [LibreOffice Impress 7.4.7](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended after its dialogs were closed. No task was tested. |
-| [LibreOffice Writer](../tests/compat/libreoffice.py) | Linux · LXE | ✓ | ✓ | Saved and reopened an ODT document. |
+| [LibreOffice Writer](../tests/compat/libreoffice.py) | Linux · LXE | ✓ | ✓ | Saved and reopened an ODT document. Copied text arrived in the Terminal. After Writer was closed and opened again, it was pasted with its bold part. Copied and pasted within one document, the bold part became normal text, also without the shared clipboard. |
 | [LMMS 1.2.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended after its dialogs were closed. No task was tested. |
 | [LXImage-Qt 1.2.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | After a fresh installation the toolbar icons appeared. Switched images by mouse and keyboard. |
 | [LXTerminal 0.4.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42`, returned to the prompt and exited cleanly. |
@@ -125,7 +125,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Minecraft Launcher](lxe/minecraft.md) | Linux · LXE | ✓ | ? | Updated and reached sign-in. Gameplay remains unverified. |
 | [Minetest 5.6.1](https://github.com/brianmayclone/anyos/issues/1986) | Linux · LXE | ✓ | ✓ | Entered a world and moved the camera with AMD VirGL. |
 | [Mosaic Studio](../examples/compat/mosaic/) | Linux · LXE | ? | ✓ | Edited and saved a pixel-art scene in the sample app. |
-| [Mousepad 0.5.10-2](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Saved a text file, then reopened it after editing in Geany. The updated launcher returned success on exit. |
+| [Mousepad 0.5.10-2](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Saved a text file, then reopened it after editing in Geany. The updated launcher returned success on exit. Pasted text that another Linux program had copied. |
 | [mpv 0.35.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Played a 720p film of 20 seconds with Vulkan over the [graphics service](graphics-api.md#programs-with-windows) without a card. It dropped 20 of 600 pictures. Sound was off. |
 | [MuPDF 1.21.1+ds2-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Navigated a two-page PDF in both directions. |
 | [MuseScore 3.2.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended after its dialogs were closed. No task was tested. |
