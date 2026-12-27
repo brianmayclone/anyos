@@ -491,7 +491,7 @@ fn ffmpeg_validates_native_sps_pps_with_known_slice_data() {
         let n = e.encode(&pixels(), 17, false, &mut b).unwrap();
         stream.extend_from_slice(&b[..n]);
     }
-    let mut decoder = Command::new("ffmpeg")
+    let decoder = Command::new("ffmpeg")
         .args([
             "-nostdin",
             "-loglevel",
@@ -513,8 +513,12 @@ fn ffmpeg_validates_native_sps_pps_with_known_slice_data() {
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .spawn();
+    let mut decoder = match decoder {
+        // Only this check needs it, and not every computer has it.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return println!("skipped, ffmpeg is missing"),
+        decoder => decoder.unwrap(),
+    };
     decoder.stdin.take().unwrap().write_all(&stream).unwrap();
     let decoded = decoder.wait_with_output().unwrap();
     assert!(decoded.status.success());
