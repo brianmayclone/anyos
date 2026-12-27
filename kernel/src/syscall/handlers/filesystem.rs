@@ -133,86 +133,47 @@ pub fn sys_readdir_long(path_ptr: u64, buf_ptr: u64, buf_size: u32) -> u32 {
 }
 
 pub fn sys_stat(path_ptr: u64, buf_ptr: u64) -> u32 {
-    let raw_path = unsafe { read_user_str(path_ptr) };
-    let path = resolve_path(raw_path);
-
-    match crate::fs::vfs::stat(&path) {
-        Ok(st) => {
-            if buf_ptr != 0 {
-                let type_val: u32 = match st.file_type {
-                    crate::fs::file::FileType::Directory => 1,
-                    crate::fs::file::FileType::Device => 2,
-                    _ => 0, // Regular
-                };
-                let flags: u32 = if st.is_symlink { 1 } else { 0 };
-                // Filesystems without UID storage (FAT, NTFS, ISO) always return
-                // uid=0.  Substitute the caller's real UID so that ownership
-                // checks (e.g. libgit2) work correctly for non-root users.
-                let caller_uid = crate::task::scheduler::current_thread_uid() as u32;
-                let file_uid = if st.uid == 0 {
-                    caller_uid
-                } else {
-                    st.uid as u32
-                };
-                let mut out = [0u8; 28];
-                // Legacy 32-bit syscall ABI carries the size as u32 —
-                // saturate values beyond 4 GiB.
-                let size32 = st.size.min(u32::MAX as u64) as u32;
-                out[0..4].copy_from_slice(&type_val.to_le_bytes());
-                out[4..8].copy_from_slice(&size32.to_le_bytes());
-                out[8..12].copy_from_slice(&flags.to_le_bytes());
-                out[12..16].copy_from_slice(&file_uid.to_le_bytes());
-                out[16..20].copy_from_slice(&(st.gid as u32).to_le_bytes());
-                out[20..24].copy_from_slice(&(st.mode as u32).to_le_bytes());
-                out[24..28].copy_from_slice(&st.times.mtime.to_le_bytes());
-                if !copy_to_user_bytes(buf_ptr, &out, 28) {
-                    return fs_err(crate::fs::vfs::FsError::InvalidPath);
-                }
-            }
-            0
-        }
-        Err(e) => fs_err(e),
-    }
+    let path = resolve_path(unsafe { read_user_str(path_ptr) });
+    put_stat(&path, crate::fs::vfs::stat(&path), buf_ptr)
 }
 
 pub fn sys_lstat(path_ptr: u64, buf_ptr: u64) -> u32 {
-    let raw_path = unsafe { read_user_str(path_ptr) };
-    let path = resolve_path(raw_path);
+    let path = resolve_path(unsafe { read_user_str(path_ptr) });
+    put_stat(&path, crate::fs::vfs::lstat(&path), buf_ptr)
+}
 
-    match crate::fs::vfs::lstat(&path) {
-        Ok(st) => {
-            if buf_ptr != 0 {
-                let type_val: u32 = match st.file_type {
-                    crate::fs::file::FileType::Directory => 1,
-                    crate::fs::file::FileType::Device => 2,
-                    _ => 0, // Regular
-                };
-                let flags: u32 = if st.is_symlink { 1 } else { 0 };
-                let caller_uid = crate::task::scheduler::current_thread_uid() as u32;
-                let file_uid = if st.uid == 0 {
-                    caller_uid
-                } else {
-                    st.uid as u32
-                };
-                let mut out = [0u8; 28];
-                // Legacy 32-bit syscall ABI carries the size as u32 —
-                // saturate values beyond 4 GiB.
-                let size32 = st.size.min(u32::MAX as u64) as u32;
-                out[0..4].copy_from_slice(&type_val.to_le_bytes());
-                out[4..8].copy_from_slice(&size32.to_le_bytes());
-                out[8..12].copy_from_slice(&flags.to_le_bytes());
-                out[12..16].copy_from_slice(&file_uid.to_le_bytes());
-                out[16..20].copy_from_slice(&(st.gid as u32).to_le_bytes());
-                out[20..24].copy_from_slice(&(st.mode as u32).to_le_bytes());
-                out[24..28].copy_from_slice(&st.times.mtime.to_le_bytes());
-                if !copy_to_user_bytes(buf_ptr, &out, 28) {
-                    return fs_err(crate::fs::vfs::FsError::InvalidPath);
-                }
-            }
-            0
-        }
-        Err(e) => fs_err(e),
+/// [type, size, flags, uid, gid, mode, mtime] as u32
+fn put_stat(
+    path: &str, found: Result<crate::fs::vfs::StatResult, crate::fs::vfs::FsError>, buf_ptr: u64,
+) -> u32 {
+    use crate::fs::file::FileType;
+    let st = match found {
+        Ok(st) => st,
+        Err(e) => return fs_err(e),
+    };
+    if buf_ptr == 0 {
+        return 0;
     }
+    let kind = match st.file_type {
+        FileType::Directory => 1,
+        FileType::Device => 2,
+        _ => 0,
+    };
+    let fields = [
+        kind,
+        // Only 32 bits here, see SYS_FILE_SIZE.
+        st.size.min(u32::MAX as u64) as u32,
+        st.is_symlink as u32,
+        crate::fs::vfs::shown_owner(path, st.uid, crate::task::scheduler::current_thread_uid()) as u32,
+        st.gid as u32,
+        st.mode as u32,
+        st.times.mtime,
+    ];
+    let mut out = [0u8; 28];
+    for (bytes, field) in out.chunks_exact_mut(4).zip(fields) {
+        bytes.copy_from_slice(&field.to_le_bytes());
+    }
+    if copy_to_user_bytes(buf_ptr, &out, 28) { 0 } else { fs_err(crate::fs::vfs::FsError::InvalidPath) }
 }
 
 /// SYS_FILE_SIZE: The size of a file as u64. The other calls have only 32 bits

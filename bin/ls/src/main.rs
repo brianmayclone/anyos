@@ -138,17 +138,8 @@ fn list_directory(
             continue;
         }
 
-        let (uid, gid, mode, mtime) = if long {
-            let full_path = build_path(path, &name);
-            let mut stat_buf = [0u32; 7];
-            if anyos_std::fs::stat(&full_path, &mut stat_buf) == 0 {
-                (stat_buf[3] as u16, stat_buf[4] as u16, stat_buf[5], stat_buf[6])
-            } else {
-                (0u16, 0u16, 0u32, 0u32)
-            }
-        } else {
-            (0, 0, 0, 0)
-        };
+        let info = if long { entry(&build_path(path, &name), "", true) } else { None };
+        let (uid, gid, mode, mtime) = info.map_or((0, 0, 0, 0), |e| (e.uid, e.gid, e.mode, e.mtime));
 
         entries.push(Entry {
             name,
@@ -314,30 +305,8 @@ fn print_entries(
             let mut link_target = [0u8; 256];
             let mut link_len = 0usize;
             if e.is_symlink {
-                let mut full = [0u8; 512];
-                let mut full_len = 0usize;
-                let path_bytes = base_path.as_bytes();
-                for &b in path_bytes {
-                    if full_len < 511 {
-                        full[full_len] = b;
-                        full_len += 1;
-                    }
-                }
-                if full_len > 0 && full[full_len - 1] != b'/' {
-                    if full_len < 511 {
-                        full[full_len] = b'/';
-                        full_len += 1;
-                    }
-                }
-                for &b in e.name.as_bytes() {
-                    if full_len < 511 {
-                        full[full_len] = b;
-                        full_len += 1;
-                    }
-                }
-                full[full_len] = 0;
-                let full_str = core::str::from_utf8(&full[..full_len]).unwrap_or("");
-                let n = anyos_std::fs::readlink(full_str, &mut link_target);
+                let full = if base_path.is_empty() { e.name.clone() } else { build_path(base_path, &e.name) };
+                let n = anyos_std::fs::readlink(&full, &mut link_target);
                 if n != u32::MAX {
                     link_len = n as usize;
                 }
@@ -387,115 +356,38 @@ fn print_entries(
     }
 }
 
-/// List paths as entries without descending into directories (for -d flag).
-fn list_as_entries(
-    paths: &[&str],
-    long: bool,
-    one_per_line: bool,
-    human: bool,
-    sort_size: bool,
-    reverse: bool,
-    color: bool,
-) {
-    let mut entries = anyos_std::Vec::new();
-    for &p in paths {
-        let mut stat_buf = [0u32; 7];
-        let ret = anyos_std::fs::stat(p, &mut stat_buf);
-        let (etype, size, is_sym, uid, gid, mode, mtime) = if ret == 0 {
-            (
-                stat_buf[0] as u8,
-                anyos_std::fs::full_size(p, stat_buf[1]),
-                stat_buf[2] & 1 != 0,
-                stat_buf[3] as u16,
-                stat_buf[4] as u16,
-                stat_buf[5],
-                stat_buf[6],
-            )
-        } else {
-            anyos_std::eprintln!("ls: cannot access '{}': No such file or directory", p);
-            continue;
-        };
-        entries.push(Entry {
-            name: anyos_std::String::from(p),
-            size,
-            entry_type: etype,
-            is_symlink: is_sym,
-            uid,
-            gid,
-            mode,
-            mtime,
-        });
+/// Data of a path. `link` shows a link itself, otherwise the file behind it.
+/// A link that leads nowhere is always shown itself.
+fn entry(path: &str, name: &str, link: bool) -> Option<Entry> {
+    use anyos_std::fs;
+    let mut info = [0u32; 7];
+    if link || fs::stat(path, &mut info) != 0 {
+        if fs::lstat(path, &mut info) != 0 {
+            return None;
+        }
     }
-    if sort_size {
-        entries.sort_unstable_by(|a, b| b.size.cmp(&a.size));
-    } else {
-        entries.sort_unstable_by(cmp_entry_name_ci);
-    }
-    if reverse {
-        entries.reverse();
-    }
-    print_entries(&entries, ".", long, one_per_line, human, color);
+    let is_symlink = info[2] & 1 != 0;
+    Some(Entry {
+        name: anyos_std::String::from(name),
+        size: if is_symlink { info[1] as u64 } else { fs::full_size(path, info[1]) },
+        entry_type: info[0] as u8,
+        is_symlink,
+        uid: info[3] as u16,
+        gid: info[4] as u16,
+        mode: info[5],
+        mtime: info[6],
+    })
 }
 
-/// List individual files (from glob expansion or explicit file args).
-fn list_files(
-    args: &anyos_std::args::ParsedArgs,
-    long: bool,
-    one_per_line: bool,
-    human: bool,
-    sort_size: bool,
-    reverse: bool,
-    color: bool,
-) {
+/// List the paths themselves, folders too.
+fn list_paths(paths: &[&str], link: bool, long: bool, one_per_line: bool, human: bool, sort_size: bool, reverse: bool, color: bool) {
     let mut entries = anyos_std::Vec::new();
-
-    for idx in 0..args.pos_count {
-        let name_str = args.positional[idx];
-        // Stat the file to get type/size info
-        let mut stat_buf = [0u32; 7];
-        let ret = anyos_std::fs::stat(name_str, &mut stat_buf);
-        let (etype, size, is_sym, uid, gid, mode, mtime) = if ret == 0 {
-            (
-                stat_buf[0] as u8,
-                anyos_std::fs::full_size(name_str, stat_buf[1]),
-                stat_buf[2] & 1 != 0,
-                stat_buf[3] as u16,
-                stat_buf[4] as u16,
-                stat_buf[5],
-                stat_buf[6],
-            )
-        } else {
-            (0u8, 0u64, false, 0u16, 0u16, 0u32, 0u32)
-        };
-
-        // Extract just the filename part for display
-        let display_name = if let Some(pos) = name_str.rfind('/') {
-            &name_str[pos + 1..]
-        } else {
-            name_str
-        };
-
-        if ret != 0 {
-            anyos_std::eprintln!(
-                "ls: cannot access '{}': No such file or directory",
-                name_str
-            );
-            continue;
+    for path in paths {
+        match entry(path, path, link) {
+            Some(entry) => entries.push(entry),
+            None => anyos_std::eprintln!("ls: cannot access '{}': No such file or directory", path),
         }
-
-        entries.push(Entry {
-            name: anyos_std::String::from(display_name),
-            size,
-            entry_type: etype,
-            is_symlink: is_sym,
-            uid,
-            gid,
-            mode,
-            mtime,
-        });
     }
-
-    // Sort
     if sort_size {
         entries.sort_unstable_by(|a, b| b.size.cmp(&a.size));
     } else {
@@ -504,8 +396,7 @@ fn list_files(
     if reverse {
         entries.reverse();
     }
-
-    print_entries(&entries, ".", long, one_per_line, human, color);
+    print_entries(&entries, "", long, one_per_line, human, color);
 }
 
 // ANSI color codes for --color output
@@ -543,7 +434,7 @@ fn main() {
 
     if args.pos_count == 0 {
         if dir_itself {
-            list_as_entries(&["."], long, one_per_line, human, sort_size, reverse, color);
+            list_paths(&["."], true, long, one_per_line, human, sort_size, reverse, color);
         } else {
             if recursive {
                 anyos_std::println!(".:");
@@ -565,11 +456,12 @@ fn main() {
         for idx in 0..args.pos_count {
             paths.push(args.positional[idx]);
         }
-        list_as_entries(&paths, long, one_per_line, human, sort_size, reverse, color);
+        list_paths(&paths, true, long, one_per_line, human, sort_size, reverse, color);
     } else if args.pos_count == 1 {
         let path = args.positional[0];
         let mut stat_buf = [0u32; 7];
-        if anyos_std::fs::stat(path, &mut stat_buf) == 0 && stat_buf[0] == 1 {
+        let link = long && !path.ends_with('/') && entry(path, path, true).is_some_and(|e| e.is_symlink);
+        if !link && anyos_std::fs::stat(path, &mut stat_buf) == 0 && stat_buf[0] == 1 {
             if recursive {
                 anyos_std::println!("{}:", path);
             }
@@ -585,7 +477,7 @@ fn main() {
                 color,
             );
         } else {
-            list_files(&args, long, one_per_line, human, sort_size, reverse, color);
+            list_paths(&[path], long, long, one_per_line, human, sort_size, reverse, color);
         }
     } else {
         let mut files: anyos_std::Vec<&str> = anyos_std::Vec::new();
@@ -595,7 +487,8 @@ fn main() {
             let path = args.positional[idx];
             let mut stat_buf = [0u32; 7];
             let ret = anyos_std::fs::stat(path, &mut stat_buf);
-            if ret == 0 && stat_buf[0] == 1 {
+            let link = long && !path.ends_with('/') && entry(path, path, true).is_some_and(|e| e.is_symlink);
+            if !link && ret == 0 && stat_buf[0] == 1 {
                 dirs.push(path);
             } else {
                 files.push(path);
@@ -603,52 +496,7 @@ fn main() {
         }
 
         if !files.is_empty() {
-            let mut entries = anyos_std::Vec::new();
-            for name_str in &files {
-                let mut stat_buf = [0u32; 7];
-                let ret = anyos_std::fs::stat(name_str, &mut stat_buf);
-                let (etype, size, is_sym, uid, gid, mode, mtime) = if ret == 0 {
-                    (
-                        stat_buf[0] as u8,
-                        anyos_std::fs::full_size(name_str, stat_buf[1]),
-                        stat_buf[2] & 1 != 0,
-                        stat_buf[3] as u16,
-                        stat_buf[4] as u16,
-                        stat_buf[5],
-                        stat_buf[6],
-                    )
-                } else {
-                    anyos_std::eprintln!(
-                        "ls: cannot access '{}': No such file or directory",
-                        name_str
-                    );
-                    continue;
-                };
-                let display = if let Some(pos) = name_str.rfind('/') {
-                    &name_str[pos + 1..]
-                } else {
-                    name_str
-                };
-                entries.push(Entry {
-                    name: anyos_std::String::from(display),
-                    size,
-                    entry_type: etype,
-                    is_symlink: is_sym,
-                    uid,
-                    gid,
-                    mode,
-                    mtime,
-                });
-            }
-            if sort_size {
-                entries.sort_unstable_by(|a, b| b.size.cmp(&a.size));
-            } else {
-                entries.sort_unstable_by(cmp_entry_name_ci);
-            }
-            if reverse {
-                entries.reverse();
-            }
-            print_entries(&entries, ".", long, one_per_line, human, color);
+            list_paths(&files, long, long, one_per_line, human, sort_size, reverse, color);
         }
 
         for (i, dir) in dirs.iter().enumerate() {

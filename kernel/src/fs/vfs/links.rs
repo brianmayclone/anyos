@@ -37,6 +37,22 @@ pub(super) fn volume(state: &VfsState, path: &str) -> Option<(String, Arc<ExFatF
     }
 }
 
+/// The owner that a program sees. FAT, NTFS and ISO store none, and on an
+/// exFAT disk from another computer nobody has set one. There the caller
+/// stands in for root, otherwise programs such as Git refuse the user's files.
+pub(crate) fn shown_owner(path: &str, owner: u16, caller: u16) -> u16 {
+    if owner != 0 || caller == 0 {
+        return owner;
+    }
+    let volume = vfs_lock().as_ref().and_then(|state| volume(state, path));
+    if stores_owners(volume.as_ref().map(|(mount, _)| mount.as_str())) { owner } else { caller }
+}
+
+/// For the exFAT volume mounted there, None on other file systems
+pub(super) fn stores_owners(mount: Option<&str>) -> bool {
+    mount.is_some_and(str::is_empty)
+}
+
 /// Run an operation on a path, or on the object that the path names.
 pub(super) fn following<T>(
     path: &str, op: impl Fn(&str) -> Result<T, FsError>,

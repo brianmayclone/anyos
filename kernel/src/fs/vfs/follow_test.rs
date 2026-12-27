@@ -76,7 +76,7 @@ fn areas() -> Result<bool, FsError> {
     Ok(linux)
 }
 
-fn run() -> Result<[bool; 13], FsError> {
+fn run() -> Result<[bool; 14], FsError> {
     for folder in ["real", "real/sub", "other", "closed"] {
         mkdir(&at(folder))?;
     }
@@ -135,7 +135,11 @@ fn run() -> Result<[bool; 13], FsError> {
     let rights = refused(save("shut", b"x", WRITE)) && refused(save("shut-new", b"x", CREATE));
     scheduler::set_thread_identity(tid, 0, 0);
     let rights = rights && has("closed/d", b"old") && missing("closed/new");
-    Ok([file, steps, emptied, created, loops, names && exists, only_link, late, root, owners, rights, follow::areas(), areas()?])
+    // There is no system disk here, so its rule is asked directly.
+    let shown = links::stores_owners(Some("")) && !links::stores_owners(Some(MOUNT)) && !links::stores_owners(None)
+        && shown_owner(&at("real/a"), 0, CALLER) == CALLER && shown_owner(&at("real/a"), 0, 0) == 0
+        && shown_owner(&at("real/a"), OTHER, CALLER) == OTHER;
+    Ok([file, steps, emptied, created, loops, names && exists, only_link, late, root, owners, rights, follow::areas(), areas()?, shown])
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
@@ -153,6 +157,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "the rights of the real folder count",
         "links stay in the area of their programs",
         "no chain of links leads out of an area",
+        "the caller stands in for root only where no owner is stored",
     ];
     match on_test_volume(run) {
         Some(Ok(checks)) => for (ok, name) in checks.into_iter().zip(names) { ctx.expect_true(ok, name); },

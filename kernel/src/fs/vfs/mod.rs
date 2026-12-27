@@ -32,6 +32,7 @@ pub(crate) mod maintain_test;
 pub(crate) mod file_bind;
 pub(crate) mod links;
 pub(crate) mod follow;
+pub(crate) use links::shown_owner;
 #[cfg(feature = "kunit")]
 pub(crate) mod follow_test;
 pub(crate) mod ofd;
