@@ -1,17 +1,15 @@
 //! The glowing stone in the story: the old core that is shut in, slag that
 //! leaks from the plant, a reactor that runs well, and the fog that lifts.
 
+use super::stage::{line, place, say, Stage};
 use alloc::vec::Vec;
-use anyos_std::i18n::{t, tf};
 
 use crate::block;
 use crate::land::leak::{self, POCKETS};
 use crate::math::*;
 use crate::physics::Cell;
 use crate::reactor::Alarm;
-use crate::session::{place, say};
 use crate::sim::shell;
-use crate::state::GameState;
 use crate::story::tasks::{Need, SEALED};
 
 /// Looks at the tasks between two looks at the shell.
@@ -44,7 +42,7 @@ impl Stone {
     }
 }
 
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
     let Some(c) = &mut s.campaign else { return };
     let Some(ruin) = c.site.ruin else { return };
@@ -78,7 +76,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
         let before = c.story.counted(Need::Leaks);
         c.stone.closed = bits;
         if bits & !before != 0 {
-            news = Some(tf("Leak {} of {} is closed.", &[&(before | bits).count_ones(), &(POCKETS as u32)]));
+            news = Some(line("Leak {} of {} is closed.").number((before | bits).count_ones()).number(POCKETS as u32));
         }
     }
     let core = ruin.core();
@@ -86,13 +84,13 @@ pub fn tick(s: &mut GameState, dt: f32) {
         c.stone.sealed = (shell::closed(world, core) * 100.0) as u16;
     }
     if let Some(news) = news {
-        say(s, "", &news);
+        say(s, news);
     }
 }
 
 /// Whether a finished task lets the fog lift.
-pub fn after(s: &mut GameState, task: u8) {
+pub fn after(s: &mut Stage, task: u8) {
     if task == SEALED {
-        say(s, "", t("The counter falls silent. Slowly the fog begins to lift."));
+        say(s, line("The counter falls silent. Slowly the fog begins to lift."));
     }
 }

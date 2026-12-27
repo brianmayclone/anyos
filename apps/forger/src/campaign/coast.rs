@@ -1,11 +1,9 @@
 //! The light on the cape, the voyage back to it, and winter on the ice.
 
-use anyos_std::i18n::t;
 
+use super::stage::{line, own, place, say, Stage};
 use crate::angling::News as Bite;
 use crate::math::*;
-use crate::session::{own, place, say};
-use crate::state::GameState;
 use crate::story::tasks::Need;
 use crate::story::voyage::{self, Moment, News, Trip};
 
@@ -37,7 +35,7 @@ impl Coast {
     }
 }
 
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
     let Some(c) = &s.campaign else { return };
     let need = c.story.open().flat_map(|t| t.needs).find_map(|n| if let Need::Voyage(n) = n { Some(*n as f32) } else { None });
@@ -59,7 +57,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
         coast.trip = None;
         return;
     };
-    let line = match voyage::step(&mut coast.trip, &moment, need, dt) {
+    let words = match voyage::step(&mut coast.trip, &moment, need, dt) {
         Some(News::Begun) => "The light is behind you. Sail out, and come back in the dark.",
         Some(News::Out) => "Far enough. Turn around and look for the light.",
         Some(News::Early) => "You are back, but it is still day. Wait aboard until it is dark.",
@@ -70,11 +68,11 @@ pub fn tick(s: &mut GameState, dt: f32) {
         }
         None => return,
     };
-    say(s, "", t(line));
+    say(s, line(words));
 }
 
 /// Somebody has a fish on the line.
-pub fn angled(s: &mut GameState, news: &Bite) {
+pub fn angled(s: &mut Stage, news: &Bite) {
     let at = place(s);
     let near = |h: &crate::world::ice::Hole| length([h.at[0] - at[0], 0.0, h.at[1] - at[2]]) < HOLE;
     let through = matches!(news, Bite::Caught(..)) && s.sim.world.ice.grown >= crate::world::ice::CARRIES && s.sim.world.ice.holes.iter().any(near);

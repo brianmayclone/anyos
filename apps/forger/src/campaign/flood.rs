@@ -1,18 +1,14 @@
 //! The seventh chapter in the world: the lower houses at the water, whether
 //! their dams would hold, and the night in which the river comes.
 
-use alloc::string::String;
+use super::stage::{line, place, say, Cue, Line, Stage, Tone};
 use alloc::vec::Vec;
-use anyos_std::i18n::{t, tf};
 
-use super::{floor3, near_stop, night};
-use crate::audio::sounds;
+use super::{course::near_stop, night};
 use crate::block;
 use crate::land::shore::{self, Yard, DEEP, LONG};
 use crate::life::homes;
 use crate::math::*;
-use crate::session::{place, say};
-use crate::state::GameState;
 use crate::story::choices::{DAM, POWER};
 use crate::story::tasks::Need;
 use crate::weather::{Kind, APPROACH};
@@ -93,7 +89,7 @@ fn ruin(world: &mut World, yard: &Yard) {
     world.sweep(&gone);
 }
 
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
     let Some(c) = &mut s.campaign else { return };
     let wants = |n: fn(&Need) -> bool| c.story.open().any(|t| t.needs.iter().any(n));
@@ -115,7 +111,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
     }
     let news = if flood { night(s, dt) } else { None };
     if let Some(news) = news {
-        say(s, "", &news);
+        say(s, news);
     }
     let Some(c) = &mut s.campaign else { return };
     c.flood.wait = c.flood.wait.wrapping_add(1);
@@ -140,12 +136,12 @@ pub fn tick(s: &mut GameState, dt: f32) {
         }
     }
     if let Some(news) = news {
-        say(s, "", t(news));
+        say(s, line(news));
     }
 }
 
 /// The water is told of, it comes, it takes something, and it goes.
-fn night(s: &mut GameState, dt: f32) -> Option<String> {
+fn night(s: &mut Stage, dt: f32) -> Option<Line> {
     let c = s.campaign.as_mut()?;
     let before = c.flood.since;
     let now = before + dt;
@@ -161,7 +157,7 @@ fn night(s: &mut GameState, dt: f32) -> Option<String> {
     }
     if passes(CALM) {
         weather.crest = true;
-        return Some(String::from(t("The river is over its banks. Now the dams have to hold.")));
+        return Some(line("The river is over its banks. Now the dams have to hold."));
     }
     if passes(CALM + HIGHEST) {
         return takes(s, held);
@@ -170,17 +166,17 @@ fn night(s: &mut GameState, dt: f32) -> Option<String> {
         c.flood.over = true;
         weather.crest = false;
         weather.brew(Kind::Cloudy, 180.0);
-        return Some(String::from(t("The water is falling. The night is over.")));
+        return Some(line("The water is falling. The night is over."));
     }
     if passes(0.0) || WARNINGS.iter().any(|w| passes(CALM - w)) {
         let left = if passes(0.0) { CALM } else { CALM - now };
-        return Some(if left < 60.0 { String::from(t("The water comes any moment.")) } else { tf("High water in {} minutes.", &[&((left / 60.0 + 0.5) as u32)]) });
+        return Some(if left < 60.0 { line("The water comes any moment.") } else { line("High water in {} minutes.").number((left / 60.0 + 0.5) as u32) });
     }
     None
 }
 
 /// At its highest the river takes what nobody holds.
-fn takes(s: &mut GameState, held: Option<u8>) -> Option<String> {
+fn takes(s: &mut Stage, held: Option<u8>) -> Option<Line> {
     let world = &mut s.sim.world;
     let washed = world.lines.washed(BRIDGE);
     let near = washed.first().copied();
@@ -198,9 +194,7 @@ fn takes(s: &mut GameState, held: Option<u8>) -> Option<String> {
             let through = leaks.unwrap_or_else(|| (0..DEEP).map(|b| yard.at(LONG / 2, b, 0)).map(|c| [c[0], c[2]]).collect());
             burst(world, &through);
             ruin(world, yard);
-            if let Some(sound) = &mut s.sound {
-                sound.at(sounds::SPLASH, yard.middle().map(|v| v as f32), 1.5, 90.0);
-            }
+            s.cues.push(Cue::At(Tone::Splash, yard.middle().map(|v| v as f32), 1.5, 90.0));
         }
     }
     if held == Some(1) {
@@ -213,5 +207,5 @@ fn takes(s: &mut GameState, held: Option<u8>) -> Option<String> {
         }
     }
     let bridge = near.map(|c| near_stop(s, c)).unwrap_or_default();
-    Some(if held == Some(0) { tf("The lower houses are lost, and the bridge near {} is gone.", &[&bridge]) } else { tf("The bridge near {} is gone.", &[&bridge]) })
+    Some(if held == Some(0) { line("The lower houses are lost, and the bridge near {} is gone.").name(bridge) } else { line("The bridge near {} is gone.").name(bridge) })
 }

@@ -73,5 +73,5 @@ pub(super) fn work(s: &mut GameState, second: u32, new: bool) {
         }
     }
     let open = s.campaign.as_ref().and_then(|c| c.story.open().next()).map_or("", |t| t.name);
-    anyos_std::println!("forger: fog {}s task {} health {} rays {} mist {}", second, open, s.vitals.health as i32, (s.sound.as_ref().map_or(0.0, |a| a.rays) * 100.0) as i32, (crate::campaign::ruin::mist(s, session::place(s)) * 100.0) as i32);
+    anyos_std::println!("forger: fog {}s task {} health {} rays {} mist {}", second, open, s.vitals.health as i32, (s.sound.as_ref().map_or(0.0, |a| a.rays) * 100.0) as i32, (crate::campaign::mist(s, session::place(s)) * 100.0) as i32);
 }

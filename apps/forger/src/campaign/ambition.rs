@@ -1,16 +1,14 @@
 //! A helper that wants more: it builds what it was shown, gets better at it,
 //! puts up a street, and may go its own way in the end.
 
+use super::stage::{line, place, say, Stage};
 use alloc::vec::Vec;
-use anyos_std::i18n::{t, tf};
 
 use super::floor3;
 use crate::land::cabin::Cabin;
 use crate::land::town;
 use crate::life::learn::skill::Skill;
 use crate::net::server::HOST;
-use crate::session::{place, say};
-use crate::state::GameState;
 use crate::story::choices::AMBITION;
 use crate::story::tasks::Need;
 
@@ -34,7 +32,7 @@ pub struct Ambition {
     wait: u8,
 }
 
-pub fn tick(s: &mut GameState) {
+pub fn tick(s: &mut Stage) {
     let at = floor3(place(s));
     let Some(c) = &mut s.campaign else { return };
     let a = &mut c.ambition;
@@ -49,15 +47,15 @@ pub fn tick(s: &mut GameState) {
             break;
         }
         if parts < HOUSE {
-            words = Some(t("That was a small thing. A whole house has more to it.").into());
+            words = Some(line("That was a small thing. A whole house has more to it."));
         } else if copies {
             a.copied += 1;
-            words = Some(t("It stands back and looks at the house. Its own house.").into());
+            words = Some(line("It stands back and looks at the house. Its own house."));
         } else if s.sim.world.lines.at_stop(middle) == Some(STREET) || s.sim.world.lines.village(STREET).is_some_and(|v| (v[0] - middle[0]).abs().max((v[2] - middle[2]).abs()) < REACH) {
             a.street += 1;
-            words = Some(t("One more house in the street.").into());
+            words = Some(line("One more house in the street."));
         } else {
-            words = Some(t("A good house, but the street is somewhere else.").into());
+            words = Some(line("A good house, but the street is somewhere else."));
         }
     }
     match c.story.way(AMBITION) {
@@ -73,7 +71,7 @@ pub fn tick(s: &mut GameState) {
                     world.lay(&house.clear());
                     world.lay(&house.cells(*deep));
                     let name = world.lines.called([site[0], site[2]]).unwrap_or_default();
-                    words = Some(tf("Your helper of old has built a house in {}.", &[&name]));
+                    words = Some(line("Your helper of old has built a house in {}.").name(name));
                 }
             }
         }
@@ -86,7 +84,6 @@ pub fn tick(s: &mut GameState) {
         _ => {}
     }
     if let Some(words) = words {
-        let words: alloc::string::String = words;
-        say(s, "", &words);
+        say(s, words);
     }
 }

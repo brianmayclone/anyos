@@ -142,7 +142,7 @@ pub(super) fn work(s: &mut GameState, way: u8, second: u32, new: bool) {
     // The feast begins on the platform; the picture needs the view above.
     if done(s, 79) && !done(s, FEAST) && second % 4 == 0 {
         mark(s, &[FEAST]);
-        crate::campaign::sun::after(s, FEAST);
+        crate::campaign::after(s, FEAST);
     }
     let Some(c) = &s.campaign else { return };
     let part = c.sun.finale.as_ref().map(|f| f.part());

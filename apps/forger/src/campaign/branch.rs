@@ -1,13 +1,11 @@
 //! A railway of one's own: from any stop of the line to a village that no
 //! train has ever come to. The ride itself proves the track.
 
-use anyos_std::i18n::t;
 
+use super::stage::{engine, line, place, say, Stage};
 use crate::block;
 use crate::land::remote::Search;
 use crate::math::*;
-use crate::session::{engine, place, say};
-use crate::state::GameState;
 use crate::story::tasks::Need;
 
 /// Close enough to its well.
@@ -29,7 +27,7 @@ fn flat(p: V3, [x, z]: [i32; 2]) -> f32 {
     length([p[0] - x as f32, 0.0, p[2] - z as f32])
 }
 
-pub fn tick(s: &mut GameState) {
+pub fn tick(s: &mut Stage) {
     let cab = engine(s).map(|e| (e.pos, e.speed));
     let at = place(s);
     let Some(c) = &mut s.campaign else { return };
@@ -47,13 +45,13 @@ pub fn tick(s: &mut GameState) {
         match cab {
             Some((pos, _)) if lines.at_stop(pos.map(floor)).is_some() => {
                 if !core::mem::replace(&mut b.rolls, true) {
-                    words = Some(t("Off you go. Stay in the cab until you are there."));
+                    words = Some(line("Off you go. Stay in the cab until you are there."));
                 }
             }
             Some((pos, _)) if b.rolls => {
                 if let Some(goal) = b.goals.found().find(|g| flat(pos, *g) < THERE) {
                     (b.done, b.goal) = (true, Some(goal));
-                    words = Some(t("People come out of their doors. Nobody here has ever seen a train."));
+                    words = Some(line("People come out of their doors. Nobody here has ever seen a train."));
                 }
             }
             Some(_) => {}
@@ -67,6 +65,6 @@ pub fn tick(s: &mut GameState) {
         b.cargo = near.map(load).max().unwrap_or(0);
     }
     if let Some(words) = words {
-        say(s, "", words);
+        say(s, words);
     }
 }

@@ -1,8 +1,8 @@
 //! The wolves of the north: a trail of prints from the last village to their
 //! den. Then they are hunted, kept from the sheep, or led away with meat.
 
+use super::stage::{line, place, say, Stage};
 use alloc::vec::Vec;
-use anyos_std::i18n::{t, tf};
 
 use crate::life::errand::Errand;
 use crate::life::trail::{heading, steps, way, TRAIL};
@@ -10,9 +10,7 @@ use crate::life::{ground, Species};
 use crate::math::*;
 use crate::physics::Cell;
 use crate::render;
-use crate::session::{place, say};
 use crate::sim::middle;
-use crate::state::GameState;
 use crate::story::tasks::Need;
 use crate::world::World;
 
@@ -63,12 +61,13 @@ fn flat(at: [i32; 2], p: V3) -> f32 {
     length([at[0] as f32 + 0.5 - p[0], 0.0, at[1] as f32 + 0.5 - p[2]])
 }
 
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
     let Some(c) = &mut s.campaign else { return };
     let need = c.story.open().flat_map(|t| t.needs).find(|n| matches!(n, Need::Trail(_) | Need::Cull(_) | Need::Raids(_) | Need::Lead(_))).copied();
-    let life = &mut s.sim.life;
-    let world = &s.sim.world;
+    let sim = &mut *s.sim;
+    let life = &mut sim.life;
+    let world = &sim.world;
     let w = &mut c.wolves;
     life.trail.clear();
     let Some(need) = need else {
@@ -107,8 +106,8 @@ pub fn tick(s: &mut GameState, dt: f32) {
             if flat(next, at) < FOUND {
                 w.found += 1;
                 words = Some(match w.way.get(count + 1).filter(|_| count + 1 < all) {
-                    Some(to) => tf("They have rested here. The prints go on {}.", &[&t(heading(next, *to))]),
-                    None => t("Bones and a hollow in the ground: this is their den.").into(),
+                    Some(to) => line("They have rested here. The prints go on {}.").text(heading(next, *to)),
+                    None => line("Bones and a hollow in the ground: this is their den."),
                 });
             }
         }
@@ -121,7 +120,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
                 w.shot += 1;
             }
             if w.shot > 0 {
-                words = Some(t("One less.").into());
+                words = Some(line("One less."));
             }
             call(life, den, PACK.min((all as usize).saturating_sub(count + w.shot as usize)));
         }
@@ -130,14 +129,14 @@ pub fn tick(s: &mut GameState, dt: f32) {
             let stage = count.min(all as usize);
             let (Some(from), Some(to)) = (w.way.get(TRAIL - 1 + stage).copied(), w.way.get(TRAIL + stage).copied()) else { return };
             call(life, from, PACK - 1);
-            if s.sim.baited.iter().any(|p| flat(to, *p) < BAIT) {
+            if sim.baited.iter().any(|p| flat(to, *p) < BAIT) {
                 w.led += 1;
                 words = Some(match w.way.get(TRAIL + stage + 1).filter(|_| stage + 1 < all as usize) {
-                    Some(next) => tf("They have eaten and follow you. Go on {}.", &[&t(heading(to, *next))]),
-                    None => t("They sniff the wind and stay. This valley is theirs now.").into(),
+                    Some(next) => line("They have eaten and follow you. Go on {}.").text(heading(to, *next)),
+                    None => line("They sniff the wind and stay. This valley is theirs now."),
                 });
             }
-            s.sim.baited.clear();
+            sim.baited.clear();
         }
         Need::Raids(_) => {
             let first = !core::mem::replace(&mut w.told, true);
@@ -158,7 +157,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
                     life.add(Species::Woolly, [x as f32 + 0.5, y as f32, z as f32 + 0.5]).mind.errand = Some(Errand::Flock(yard));
                 }
                 if first {
-                    words = Some(t("The sheep of the village. Light, fences and a torch in your hand keep wolves away.").into());
+                    words = Some(line("The sheep of the village. Light, fences and a torch in your hand keep wolves away."));
                 }
                 if dark && w.rest <= 0.0 && sheep == SHEEP {
                     let begin = life.random.unit() * core::f32::consts::TAU;
@@ -170,7 +169,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
                     });
                     if let Some(come) = come {
                         w.raid = Some(0.0);
-                        words = Some(tf("A howl {}. They are coming.", &[&t(heading([yard[0], yard[2]], come))]));
+                        words = Some(line("A howl {}. They are coming.").text(heading([yard[0], yard[2]], come)));
                     }
                 }
             } else if let Some(time) = &mut w.raid {
@@ -181,17 +180,17 @@ pub fn tick(s: &mut GameState, dt: f32) {
                 if sheep < LIVE {
                     (w.raid, w.rest) = (None, REST);
                     life.creatures.retain(|m| !is_pack(m));
-                    words = Some(t("Too many sheep are dead. The village brings others, and the wolves will be back.").into());
+                    words = Some(line("Too many sheep are dead. The village brings others, and the wolves will be back."));
                 } else if over {
                     (w.raid, w.rest) = (None, REST);
                     w.kept += 1;
-                    words = Some(tf("The wolves are gone. {} sheep live.", &[&(sheep as u32)]));
+                    words = Some(line("The wolves are gone. {} sheep live.").number(sheep as u32));
                 }
             }
         }
         _ => {}
     }
     if let Some(words) = words {
-        say(s, "", &words);
+        say(s, words);
     }
 }

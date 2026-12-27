@@ -1,11 +1,8 @@
 //! Letters on the line: what the train does, told to the rules of the round.
 
-use alloc::string::String;
-use anyos_std::i18n::{t, tf};
+use super::stage::{engine, line, say, Stage, Tone};
 
 use crate::math::floor;
-use crate::session::{engine, say};
-use crate::state::GameState;
 use crate::story::post::{step, News, Round};
 use crate::story::tasks::Need;
 
@@ -19,7 +16,7 @@ pub struct Post {
     pub done: u16,
 }
 
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     if !s.campaign.as_ref().is_some_and(|c| c.story.open().any(|t| t.needs.iter().any(|n| matches!(n, Need::Post(_))))) {
         return;
     }
@@ -29,20 +26,20 @@ pub fn tick(s: &mut GameState, dt: f32) {
     let Some(c) = &mut s.campaign else { return };
     let Some(news) = step(&mut c.post.round, train.is_some(), at, dt) else { return };
     let words = match news {
-        News::Loaded => String::from(t("The bags are aboard. The clock starts when the train leaves.")),
+        News::Loaded => line("The bags are aboard. The clock starts when the train leaves."),
         News::Handed(stop, left) => {
             let [x, _, z] = lines.village(stop).unwrap_or_default();
-            tf("Letters for {}, {} seconds early.", &[&lines.called([x, z]).unwrap_or_default(), &left])
+            line("Letters for {}, {} seconds early.").name(lines.called([x, z]).unwrap_or_default()).number(left)
         }
         News::Done => {
             c.post.done += 1;
-            String::from(t("The last bag, and in time. The round counts."))
+            line("The last bag, and in time. The round counts.")
         }
-        News::Late => String::from(t("Too late. The round does not count, begin again at one end of the line.")),
-        News::GivenUp => String::from(t("The mail stands on the line, and nobody is in the cab. Begin again at one end.")),
+        News::Late => line("Too late. The round does not count, begin again at one end of the line."),
+        News::GivenUp => line("The mail stands on the line, and nobody is in the cab. Begin again at one end."),
     };
-    if let Some(sound) = s.sound.as_mut().filter(|_| matches!(news, News::Handed(..) | News::Done)) {
-        sound.near(crate::audio::sounds::PICK_UP, 0.9);
+    if matches!(news, News::Handed(..) | News::Done) {
+        s.near(Tone::PickUp, 0.9);
     }
-    say(s, "", &words);
+    say(s, words);
 }

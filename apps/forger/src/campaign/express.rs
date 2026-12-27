@@ -1,13 +1,10 @@
 //! The fast train in the story: how fast it goes under the wire, and the
 //! ride against the clock.
 
-use alloc::string::String;
-use anyos_std::i18n::{t, tf};
+use super::stage::{engine, line, say, Line, Stage};
 
 use crate::block;
 use crate::math::floor;
-use crate::session::{engine, say};
-use crate::state::GameState;
 use crate::story::dash::{Dash, Moment, News};
 use crate::story::tasks::Need;
 
@@ -22,7 +19,7 @@ pub struct Express {
     pub ride: Dash,
 }
 
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     let Some(c) = &s.campaign else { return };
     let needs = || c.story.open().flat_map(|t| t.needs);
     let limit = needs().find_map(|n| if let Need::Dash(all) = n { Some(*all as u32) } else { None });
@@ -41,14 +38,14 @@ pub fn tick(s: &mut GameState, dt: f32) {
     };
     let news = c.express.ride.step(&moment, limit, dt);
     c.express.won |= matches!(news, Some(News::Won(_)));
-    let time = |line: &str, all: u32| tf(line, &[&(all / 60), &(all % 60)]);
-    let words: String = match news {
+    let time = |text, all: u32| line(text).number(all / 60).number(all % 60);
+    let words = match news {
         None => return,
-        Some(News::Ready) => t("The clock starts as soon as your train leaves the station.").into(),
-        Some(News::Off) => t("The clock runs. To the second stop!").into(),
+        Some(News::Ready) => line("The clock starts as soon as your train leaves the station."),
+        Some(News::Off) => line("The clock runs. To the second stop!"),
         Some(News::Won(all)) => time("{} minutes and {} seconds. Nobody has ever been faster.", all),
         Some(News::Late(all)) => time("{} minutes and {} seconds. That was too slow.", all),
-        Some(News::GivenUp) => t("The race is over, nobody is in the cab.").into(),
+        Some(News::GivenUp) => line("The race is over, nobody is in the cab."),
     };
-    say(s, "", &words);
+    say(s, words);
 }

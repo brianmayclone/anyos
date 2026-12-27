@@ -523,7 +523,7 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     }
     let id = s.sim.world.get_block(x, y, z);
     if id == block::JOURNAL {
-        crate::campaign::ruin::read(s, at);
+        crate::campaign::read(s, at);
         return true;
     }
     let hand = s.inventory.selected_block().unwrap_or(block::AIR);
@@ -1290,7 +1290,7 @@ fn told(s: &mut GameState, word: Word) {
 
 fn angled(s: &mut GameState, news: Bite) {
     use crate::audio::sounds;
-    crate::campaign::coast::angled(s, &news);
+    crate::campaign::angled(s, &news);
     let (recipe, line) = match news {
         Bite::Splash => (sounds::PLOP, None),
         Bite::Bites => (sounds::BITE, Some(String::from(t("Something bites! Right-click to strike.")))),
@@ -1369,7 +1369,7 @@ pub fn look_at_goals(s: &mut GameState) {
     if let Some(chart) = s.sim.arrive(me, at) {
         s.goals.places = s.goals.places.saturating_add(1);
         say(s, "", &tf("You have found it: {}", &[&t(crate::land::hoard::name(chart.kind))]));
-        crate::campaign::errands::arrived(s, chart.kind);
+        crate::campaign::arrived(s, chart.kind);
     }
     if !s.vitals.survival {
         return;

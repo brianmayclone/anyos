@@ -1,15 +1,12 @@
 //! The last chapter in the world: the parts of the ring, the gas that burns,
 //! two towns that want a lot of power, and the feast at the end.
 
+use super::stage::{line, say, Cue, Stage};
 use alloc::vec::Vec;
-use anyos_std::i18n::t;
 
-use super::town;
-use crate::render;
+use super::{town, Campaign};
 use crate::research::{Deed, Topic};
-use crate::session::say;
 use crate::sim::ring::Unit;
-use crate::state::GameState;
 use crate::story::choices::{End, CORE, LIGHT};
 use crate::story::tasks::{Need, Part, FEAST, TOWN};
 use crate::story::{curtain, epilogue};
@@ -57,7 +54,7 @@ fn parts(u: &Unit) -> [u16; Part::COUNT] {
     [p.vessels as u16, p.coils as u16, p.coolers[0] as u16, p.heaters[0] as u16, p.pumps[0] as u16, p.turbines as u16, (u.ring.fuel * 100.0 + 0.5) as u16]
 }
 
-pub fn tick(s: &mut GameState) {
+pub fn tick(s: &mut Stage) {
     let Some(c) = &mut s.campaign else { return };
     if c.sun.finale.as_ref().is_some_and(|f| f.part().is_none()) {
         c.sun.finale = None;
@@ -76,14 +73,14 @@ pub fn tick(s: &mut GameState) {
     c.sun.cities = world.cities.keys().filter(|site| world.lit(**site)).count() as u16;
 }
 
-pub fn after(s: &mut GameState, task: u8) {
+pub fn after(s: &mut Stage, task: u8) {
     let Some(c) = &mut s.campaign else { return };
     if task == TOWN && c.story.way(CORE).is_some_and(|w| w != 0) {
         // Who runs no reactor learns from the books of the old plant.
         let book = &mut s.sim.science.research;
         book.known |= 1 << Topic::Fuel as u32 | 1 << Topic::Fission as u32 | 1 << Topic::Safety as u32;
         book.reach(Deed::QuietMinutes, BOOKS);
-        return say(s, "", t("Runa has saved the books of the old plant. What it knew about the chain, you know now."));
+        return say(s, line("Runa has saved the books of the old plant. What it knew about the chain, you know now."));
     }
     if task != FEAST {
         return;
@@ -92,11 +89,11 @@ pub fn after(s: &mut GameState, task: u8) {
         let lines = epilogue::lines(&c.story, end);
         c.sun.finale = Some(Finale { end, lines, since: anyos_std::sys::uptime_ms() });
         c.tale = None;
-        render::set_day(s.settings.day_seconds(), EVENING);
+        s.cues.push(Cue::Hour(EVENING));
     }
 }
 
 /// Leave the end early. False if nothing is told.
-pub fn skip(s: &mut GameState) -> bool {
-    s.campaign.as_mut().is_some_and(|c| c.sun.finale.take().is_some())
+pub fn skip(c: &mut Campaign) -> bool {
+    c.sun.finale.take().is_some()
 }

@@ -1,15 +1,13 @@
 //! People in a mine that came down. They wait at its end, and walk out by
 //! themselves as soon as somebody has dug through to them.
 
+use super::stage::{line, place, say, Stage};
 use alloc::vec::Vec;
-use anyos_std::i18n::t;
 
 use crate::land::mine::{self, Mine};
 use crate::life::errand::Errand;
 use crate::life::Species;
 use crate::math::*;
-use crate::session::{place, say};
-use crate::state::GameState;
 use crate::story::tasks::Need;
 
 /// Names of the three.
@@ -32,7 +30,7 @@ pub struct Rescue {
 /// So long nobody gets on before the player hears of it.
 const STUCK: f32 = 20.0;
 
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
     let Some(c) = &mut s.campaign else { return };
     let Some(need) = c.story.open().flat_map(|t| t.needs).find(|n| matches!(n, Need::Rescue(_))).copied() else { return };
@@ -92,12 +90,12 @@ pub fn tick(s: &mut GameState, dt: f32) {
     let knocks = !c.rescue.knocked && !below.is_empty() && length(sub(crate::sim::middle(waits[0]), at)) < HEARD;
     c.rescue.knocked |= knocks;
     if stuck {
-        say(s, "", t("The people from the mine cannot get past the rubble."));
+        say(s, line("The people from the mine cannot get past the rubble."));
     }
     if knocks {
-        say(s, "", t("Somebody knocks behind the rubble."));
+        say(s, line("Somebody knocks behind the rubble."));
     }
     if out > 0 {
-        say(s, "", t("Somebody is out of the mine."));
+        say(s, line("Somebody is out of the mine."));
     }
 }

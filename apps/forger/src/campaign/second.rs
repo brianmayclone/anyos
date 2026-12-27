@@ -1,13 +1,11 @@
 //! The second engine: it stands in a shed that fell in, has to be dug out and
 //! mended, comes home over its own rails, and then races against a record.
 
-use anyos_std::i18n::{t, tf};
 
+use super::stage::{engine, line, place, say, Stage};
 use crate::block;
 use crate::land::shed::{self, Shed};
 use crate::math::*;
-use crate::session::{engine, place, say};
-use crate::state::GameState;
 use crate::story::tasks::{Need, SECOND};
 
 /// So much rubble may stay in the corners.
@@ -34,13 +32,13 @@ pub struct Second {
 }
 
 /// Whether an engine is the one in the shed that nobody has mended yet.
-pub fn cold(s: &GameState, car: u32) -> bool {
+pub fn cold(s: &Stage, car: u32) -> bool {
     let Some(c) = &s.campaign else { return false };
     let Some(shed) = c.second.shed.flatten().filter(|_| !c.story.is_done(SECOND)) else { return false };
     s.sim.rails.seen.iter().any(|e| e.id == car && shed.holds(e.pos))
 }
 
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
     let aboard = engine(s).map(|e| (e.pos, e.speed));
     let Some(c) = &mut s.campaign else { return };
@@ -54,7 +52,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
     if !digs && c.second.shed.is_none() && !c.story.open().any(|t| t.number == SECOND) {
         return;
     }
-    let sim = &mut s.sim;
+    let sim = &mut *s.sim;
     let (world, w) = (&mut sim.world, &mut c.second);
     let mut words = None;
     let shed = *w.shed.get_or_insert_with(|| {
@@ -79,7 +77,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
         let left = shed.inside().filter(|c| matches!(world.get_block(c[0], c[1], c[2]), block::GRAVEL | block::WOOD_PLANKS)).count();
         if left <= REST && !w.free {
             w.free = true;
-            words = Some(t("The rubble is gone. There she stands, and her boiler is whole.").into());
+            words = Some(line("The rubble is gone. There she stands, and her boiler is whole."));
         }
     }
     if homes {
@@ -92,7 +90,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
         match (&mut w.race, aboard) {
             (None, Some((pos, _))) if stop(pos) == Some(START) => {
                 if !core::mem::replace(&mut w.ready, true) {
-                    words = Some(t("The clock starts as soon as you leave the stop to the west.").into());
+                    words = Some(line("The clock starts as soon as you leave the stop to the west."));
                 }
             }
             (None, Some((pos, speed))) if w.ready && speed.abs() > 0.5 => {
@@ -101,7 +99,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
                 let west = world.lines.village(START).is_some_and(|v| pos[0] < v[0] as f32);
                 if west {
                     w.race = Some(0.0);
-                    words = Some(tf("The clock runs. Eikdal in {} minutes!", &[&(limit(c.story.open().flat_map(|t| t.needs)) / 60)]));
+                    words = Some(line("The clock runs. Eikdal in {} minutes!").number(limit(c.story.open().flat_map(|t| t.needs)) / 60));
                 }
             }
             (Some(time), _) => {
@@ -111,21 +109,20 @@ pub fn tick(s: &mut GameState, dt: f32) {
                 if there && time <= all {
                     w.won = true;
                     w.race = None;
-                    words = Some(tf("{} minutes and {} seconds. The record is yours.", &[&(time / 60), &(time % 60)]));
+                    words = Some(line("{} minutes and {} seconds. The record is yours.").number(time / 60).number(time % 60));
                 } else if there {
                     w.race = None;
-                    words = Some(tf("{} minutes and {} seconds. Henrik was faster.", &[&(time / 60), &(time % 60)]));
+                    words = Some(line("{} minutes and {} seconds. Henrik was faster.").number(time / 60).number(time % 60));
                 } else if w.off > OFF {
                     w.race = None;
-                    words = Some(t("The race is over, nobody is in the cab.").into());
+                    words = Some(line("The race is over, nobody is in the cab."));
                 }
             }
             _ => {}
         }
     }
     if let Some(words) = words {
-        let words: alloc::string::String = words;
-        say(s, "", &words);
+        say(s, words);
     }
 }
 

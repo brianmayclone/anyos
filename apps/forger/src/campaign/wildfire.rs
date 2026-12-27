@@ -1,15 +1,13 @@
 //! A forest beside water catches fire while the task for it is open. Whoever
 //! is there with buckets can stop it, and cut trees out of its way.
 
+use super::stage::{line, place, say, Stage};
 use alloc::vec::Vec;
-use anyos_std::i18n::t;
 
 use super::floor3;
 use crate::block;
 use crate::math::*;
 use crate::physics::Cell;
-use crate::session::{place, say};
-use crate::state::GameState;
 use crate::story::tasks::Need;
 use crate::world::{World, SEA_LEVEL};
 
@@ -76,7 +74,7 @@ pub fn forest(world: &World, [x, _, z]: Cell) -> Option<Vec<Cell>> {
     None
 }
 
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     let at = floor3(place(s));
     let Some(c) = &mut s.campaign else { return };
     if !c.story.open().any(|t| t.needs.iter().any(|n| matches!(n, Need::Quench(_)))) {
@@ -88,7 +86,7 @@ pub fn tick(s: &mut GameState, dt: f32) {
     }
     if c.wildfire.at.take().is_some() {
         c.wildfire.wait = RESTS;
-        say(s, "", t("The fire is out."));
+        say(s, line("The fire is out."));
         return;
     }
     c.wildfire.wait -= dt;
@@ -106,6 +104,6 @@ pub fn tick(s: &mut GameState, dt: f32) {
         let [x, y, z] = crowns[0];
         c.wildfire.at = Some([x, z]);
         anyos_std::println!("forger: forest burns at {:?}", [x, y, z]);
-        say(s, "", t("Smoke! The forest is burning. Fetch water."));
+        say(s, line("Smoke! The forest is burning. Fetch water."));
     }
 }

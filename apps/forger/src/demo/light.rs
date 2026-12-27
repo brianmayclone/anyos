@@ -80,7 +80,7 @@ pub(super) fn work(s: &mut GameState, second: u32, new: bool) {
     let Some(c) = &s.campaign else { return };
     let (cut, caught) = (c.story.is_done(DARK), c.story.is_done(WATCH));
     let levin = s.sim.life.creatures.iter().find(|c| c.master == LEVIN as u32).map(|c| (c.pos, c.mind.errand));
-    let lit = crate::campaign::night::lit(s);
+    let lit = crate::campaign::night::lit(&s.sim.world);
     let Some([x, y, z]) = s.sim.world.lines.village(0) else { return };
     if new && second % 3 == 0 {
         let open = s.campaign.as_ref().and_then(|c| c.story.open().next()).map_or("", |t| t.name);

@@ -1,14 +1,12 @@
 //! Two villages grow: with every load of stone, wood and glass their people
 //! put up new houses, and somebody moves in.
 
-use anyos_std::i18n::{t, tf};
 
+use super::stage::{line, place, say, Stage};
 use super::floor3;
 use crate::land::cabin::Cabin;
 use crate::land::town;
 use crate::life::homes;
-use crate::session::{place, say};
-use crate::state::GameState;
 use crate::story::tasks::{Need, TOWN};
 
 use alloc::vec::Vec;
@@ -26,7 +24,7 @@ pub struct Town {
 }
 
 /// So many houses there is material for: the scarcest one counts.
-fn paid(s: &GameState, stop: i32) -> usize {
+fn paid(s: &Stage, stop: i32) -> usize {
     let Some(c) = &s.campaign else { return 0 };
     if c.story.is_done(TOWN) {
         return town::HOUSES;
@@ -39,7 +37,7 @@ fn paid(s: &GameState, stop: i32) -> usize {
     task.needs.iter().enumerate().filter_map(part).min().unwrap_or(0)
 }
 
-pub fn tick(s: &mut GameState) {
+pub fn tick(s: &mut Stage) {
     let at = floor3(place(s));
     let Some(which) = STOPS.iter().position(|k| s.sim.world.lines.village(*k).is_some_and(|v| (v[0] - at[0]).abs().max((v[2] - at[2]).abs()) < REACH)) else { return };
     let ready = paid(s, STOPS[which]);
@@ -61,7 +59,7 @@ pub fn tick(s: &mut GameState) {
         world.lay(&house.clear());
         world.lay(&house.cells(*deep));
         let name = world.lines.called([site[0], site[2]]).unwrap_or_default();
-        say(s, "", &tf("A new house stands in {}.", &[&name]));
+        say(s, line("A new house stands in {}.").name(name));
         return;
     }
     if c.town.wait % (REST * 4) == 0 && world.is_loaded(site[0], site[2]) {

@@ -1,8 +1,8 @@
 //! Salt without a stamp: at night it goes to a back door in a village that
 //! is guarded. Whoever is seen by a guard loses the load.
 
+use super::stage::{line, place, say, Stage};
 use alloc::vec::Vec;
-use anyos_std::i18n::t;
 
 use crate::block;
 use crate::life::errand::Errand;
@@ -10,9 +10,7 @@ use crate::life::{ground, path, Species};
 use crate::math::*;
 use crate::physics::Cell;
 use crate::render;
-use crate::session::{place, say};
 use crate::sim::middle;
-use crate::state::GameState;
 use crate::story::tasks::Need;
 use crate::world::World;
 
@@ -72,11 +70,11 @@ impl Debts {
     }
 }
 
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
     let dark = render::dark(render::hour(anyos_std::sys::uptime_ms()));
-    let world = &s.sim.world;
-    let life = &mut s.sim.life;
+    let sim = &mut *s.sim;
+    let (world, life) = (&sim.world, &mut sim.life);
     let Some(c) = &mut s.campaign else { return };
     let d = &mut c.debts;
     let guards = |e: Option<Errand>| matches!(e, Some(Errand::Paces(..) | Errand::Halts));
@@ -119,25 +117,25 @@ pub fn tick(s: &mut GameState, dt: f32) {
         (d.unload, d.rest, d.seen) = (0.0, RESTS, true);
         words = Some(if has {
             s.inventory.trade((block::SALT, LOAD), (block::AIR, 0));
-            t("Halt! The guards have seen you and keep the salt.")
+            line("Halt! The guards have seen you and keep the salt.")
         } else {
-            t("Halt! The guards have seen you, but you carry nothing.")
+            line("Halt! The guards have seen you, but you carry nothing.")
         });
     } else if far < DOOR && has && d.rest <= 0.0 {
         d.unload += dt;
         if d.unload >= UNLOADS && s.inventory.trade((block::SALT, LOAD), (block::AIR, 0)) {
             (d.unload, d.rest) = (0.0, RESTS);
             d.runs += 1;
-            words = Some(t("The door opens a crack, and the salt is gone. Nobody has seen you."));
+            words = Some(line("The door opens a crack, and the salt is gone. Nobody has seen you."));
         }
     } else {
         d.unload = 0.0;
         if !d.told && far < 34.0 {
             d.told = true;
-            words = Some(t("Guards with lanterns. Stay out of their sight, behind walls and at their backs."));
+            words = Some(line("Guards with lanterns. Stay out of their sight, behind walls and at their backs."));
         }
     }
     if let Some(words) = words {
-        say(s, "", words);
+        say(s, words);
     }
 }

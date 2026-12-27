@@ -1,18 +1,16 @@
 //! Who takes the light: a mast falls far away, and somebody comes in the
 //! nights after it until they are caught.
 
+use super::stage::{line, place, say, Cue, Stage, Tone};
 use alloc::vec::Vec;
-use anyos_std::i18n::{t, tf};
 
-use super::{floor3, near_stop, tale, Speaker};
+use super::{course::{near_stop, tale}, floor3, Speaker};
 use crate::block;
 use crate::life::errand::Errand;
 use crate::life::{ground, village::LEVIN, Species};
 use crate::math::*;
 use crate::physics::Cell;
 use crate::render;
-use crate::session::{place, say};
-use crate::state::GameState;
 use crate::story::tasks::{Need, DARK, WATCH};
 use crate::story::Who;
 use crate::world::World;
@@ -63,7 +61,7 @@ fn fell(world: &mut World, head: Cell) {
 }
 
 /// The light goes out: a mast of the line falls where nobody is.
-pub fn breaks(s: &mut GameState) {
+pub fn breaks(s: &mut Stage) {
     let at = place(s);
     let world = &s.sim.world;
     // Out of sight, but not at the other end of the land.
@@ -83,21 +81,21 @@ pub fn breaks(s: &mut GameState) {
         c.night.hold = NOTICE;
     }
     let near = near_stop(s, head);
-    say(s, "", &tf("The light has gone out along the line. It must be broken near {}.", &[&near]));
+    say(s, line("The light has gone out along the line. It must be broken near {}.").name(near));
 }
 
-fn levin(s: &mut GameState) -> Option<&mut crate::life::Creature> {
+fn levin<'a>(s: &'a mut Stage) -> Option<&'a mut crate::life::Creature> {
     s.sim.life.creatures.iter_mut().find(|c| c.species == Species::Villager && c.master == LEVIN as u32 && !c.is_down())
 }
 
-fn arrive(s: &mut GameState, at: Cell, errand: Option<Errand>) {
+fn arrive(s: &mut Stage, at: Cell, errand: Option<Errand>) {
     let new = s.sim.life.add(Species::Villager, [at[0] as f32 + 0.5, at[1] as f32, at[2] as f32 + 0.5]);
     new.master = LEVIN as u32;
     new.mind.errand = errand;
 }
 
 /// Somebody steps out of the dark behind a mast they can get to.
-fn comes(s: &mut GameState) -> bool {
+fn comes(s: &mut Stage) -> bool {
     let at = place(s);
     let world = &s.sim.world;
     let lonely = |c: &Cell| world.village(c[0], c[2]).is_none_or(|v| (v.pos[0] - c[0]).abs().max((v.pos[2] - c[2]).abs()) > STREETS);
@@ -127,7 +125,7 @@ fn comes(s: &mut GameState) -> bool {
 }
 
 /// Twice a second.
-pub fn tick(s: &mut GameState, dt: f32) {
+pub fn tick(s: &mut Stage, dt: f32) {
     let Some(c) = &mut s.campaign else { return };
     c.night.hold = (c.night.hold - dt).max(0.0);
     let wanted = c.story.open().any(|t| t.needs.contains(&Need::Catch));
@@ -143,17 +141,15 @@ pub fn tick(s: &mut GameState, dt: f32) {
             if let Some(c) = &mut s.campaign {
                 c.night.caught = true;
             }
-            super::look(s);
+            super::course::look(s);
             let task = s.campaign.as_ref().and_then(|c| c.story.business(Who::Levin, |_| 0));
             tale(s, Speaker::Cast(Who::Levin), task);
         }
         Some((Some(Errand::Fells(_, done)), pos)) if done > 0.0 => {
             if !told {
-                say(s, "", t("Somebody is sawing at a mast close by."));
+                say(s, line("Somebody is sawing at a mast close by."));
             }
-            if let Some(sound) = &mut s.sound {
-                sound.at(crate::audio::sounds::SAW, pos, 1.0, 40.0);
-            }
+            s.cues.push(Cue::At(Tone::Saw, pos, 1.0, 40.0));
             if let Some(c) = &mut s.campaign {
                 c.night.told = true;
             }
@@ -195,13 +191,13 @@ pub fn tick(s: &mut GameState, dt: f32) {
 }
 
 /// Whether a finished task lets the light go out.
-pub fn after(s: &mut GameState, task: u8) {
+pub fn after(s: &mut Stage, task: u8) {
     if task == DARK {
         breaks(s);
     }
 }
 
-pub fn lit(s: &GameState) -> u16 {
-    let world = &s.sim.world;
+/// How many towns have light.
+pub fn lit(world: &World) -> u16 {
     world.towns.keys().filter(|site| world.lit(**site)).count() as u16
 }

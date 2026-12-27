@@ -1,16 +1,15 @@
 //! The line to the north before it is built: where the stakes of both ways
 //! belong, which of them stand, and how far the rails follow a way.
 
+use super::stage::{line, place, say, Stage};
 use alloc::vec::Vec;
-use anyos_std::i18n::{t, tf};
 
+use super::Campaign;
 use crate::block;
 use crate::land::route::{self, MARKS};
 use crate::land::{Lines, Stop};
 use crate::physics::rail::Inspector;
 use crate::physics::Cell;
-use crate::session::{place, say};
-use crate::state::GameState;
 use crate::story::choices::{CHOICES, NORTH};
 use crate::story::tasks::Need;
 use crate::world::World;
@@ -64,8 +63,7 @@ fn stands(world: &World, [mx, mz]: [i32; 2]) -> bool {
 
 /// What of the two ways is on the map now: which way, and the marks that
 /// still want a stake.
-pub fn shown(s: &GameState) -> Vec<(&Route, u16)> {
-    let Some(c) = &s.campaign else { return Vec::new() };
+pub fn shown(c: &Campaign) -> Vec<(&Route, u16)> {
     let of = |way: u8, left: u16| c.survey.routes.get(way as usize).map(|r| (r, left));
     let all = (1 << MARKS) - 1;
     c.story.open().flat_map(|t| t.needs).flat_map(|n| match *n {
@@ -76,26 +74,26 @@ pub fn shown(s: &GameState) -> Vec<(&Route, u16)> {
     }).flatten().collect()
 }
 
-pub fn tick(s: &mut GameState) {
+pub fn tick(s: &mut Stage) {
     let at = place(s);
     let Some(c) = &mut s.campaign else { return };
     let world = &s.sim.world;
-    let (mut stakes, mut line, mut ask) = (Vec::new(), None, false);
+    let (mut stakes, mut follows, mut ask) = (Vec::new(), None, false);
     for n in c.story.open().flat_map(|t| t.needs) {
         match *n {
             Need::Survey(way) => stakes.push(way),
-            Need::Line(way) => line = Some(way),
+            Need::Line(way) => follows = Some(way),
             Need::Decide(NORTH) => ask = true,
             _ => {}
         }
     }
-    if stakes.is_empty() && line.is_none() && !ask {
+    if stakes.is_empty() && follows.is_none() && !ask {
         return;
     }
     if c.survey.routes.is_empty() {
         c.survey.routes = routes(&world.lines);
     }
-    if let Some((route, north)) = line.and_then(|w| c.survey.routes.get(w as usize)).zip(world.lines.north()) {
+    if let Some((route, north)) = follows.and_then(|w| c.survey.routes.get(w as usize)).zip(world.lines.north()) {
         if let Some(bits) = c.survey.inspector.follow(world, WEST, STEPS, |c| passed(route, &north, c)) {
             c.survey.line = bits as u16;
         }
@@ -112,6 +110,6 @@ pub fn tick(s: &mut GameState) {
         }
     }
     for (n, name) in news {
-        say(s, "", &tf("{}: stake {} of {} stands.", &[&t(name), &n, &(MARKS as u32)]));
+        say(s, line("{}: stake {} of {} stands.").text(name).number(n).number(MARKS as u32));
     }
 }

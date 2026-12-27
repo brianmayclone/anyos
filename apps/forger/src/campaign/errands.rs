@@ -1,14 +1,12 @@
 //! What tasks beside the story look at: old places somebody finds, ways on
 //! the water, the depth of a dive, animals of a yard and halls of machines.
 
-use anyos_std::i18n::t;
 
-use super::{floor3, signs, tale, Speaker};
+use super::stage::{line, own, place, say, Stage};
+use super::{course::tale, floor3, signs, Speaker};
 use crate::block;
 use crate::land::Kind;
 use crate::math::*;
-use crate::session::say;
-use crate::state::GameState;
 use crate::story::sheets::SHEETS;
 use crate::story::tasks::Need;
 
@@ -42,19 +40,19 @@ impl Errands {
     }
 }
 
-fn wants(s: &GameState, f: impl Fn(&Need) -> bool) -> bool {
+fn wants(s: &Stage, f: impl Fn(&Need) -> bool) -> bool {
     s.campaign.as_ref().is_some_and(|c| c.story.open().any(|t| t.needs.iter().any(&f)))
 }
 
 /// Metres of water above the eyes.
-fn dive(s: &GameState, at: V3) -> u16 {
+fn dive(s: &Stage, at: V3) -> u16 {
     let [x, y, z] = floor3([at[0], at[1] + crate::player::EYE_HEIGHT, at[2]]);
     (0..60).take_while(|up| s.sim.world.get_block(x, y + up, z) == block::WATER).count() as u16
 }
 
-pub fn tick(s: &mut GameState) {
-    let at = crate::session::place(s);
-    let sails = wants(s, |n| matches!(n, Need::Sail(_))) && s.sim.bodies.riding(crate::session::own(s)).is_some_and(|(b, _)| b.craft.as_ref().is_some_and(|c| c.is_ship()));
+pub fn tick(s: &mut Stage) {
+    let at = place(s);
+    let sails = wants(s, |n| matches!(n, Need::Sail(_))) && s.sim.bodies.riding(own(s)).is_some_and(|(b, _)| b.craft.as_ref().is_some_and(|c| c.is_ship()));
     let herd = if wants(s, |n| matches!(n, Need::Herd(_))) {
         s.sim.life.creatures.iter().filter(|c| c.is_animal() && c.farm.kept && !c.is_down() && length(sub(c.pos, at)) < YARD).count() as u16
     } else {
@@ -62,7 +60,7 @@ pub fn tick(s: &mut GameState) {
     };
     let under = if wants(s, |n| matches!(n, Need::Under(_))) { dive(s, at) } else { 0 };
     let harvest = wants(s, |n| matches!(n, Need::Glass(_)));
-    let kinds = if wants(s, |n| matches!(n, Need::Kinds(_))) { MACHINES.iter().filter(|id| signs::works(s, **id, floor3(at)) > 0).count() as u16 } else { 0 };
+    let kinds = if wants(s, |n| matches!(n, Need::Kinds(_))) { MACHINES.iter().filter(|id| signs::works(s.sim, **id, floor3(at)) > 0).count() as u16 } else { 0 };
     let Some(c) = &mut s.campaign else { return };
     let e = &mut c.errands;
     (e.herd, e.under, e.kinds) = (herd, under, kinds);
@@ -78,7 +76,7 @@ pub fn tick(s: &mut GameState) {
 }
 
 /// Somebody has come to an old place.
-pub fn arrived(s: &mut GameState, kind: Kind) {
+pub fn arrived(s: &mut Stage, kind: Kind) {
     let page = wants(s, |n| matches!(n, Need::Pages(_)));
     let Some(c) = &mut s.campaign else { return };
     c.errands.temples += (kind == Kind::Temple) as u16;
@@ -87,6 +85,6 @@ pub fn arrived(s: &mut GameState, kind: Kind) {
     }
     let n = c.story.counted(Need::Pages(SHEETS.len() as u16));
     c.errands.pages += 1;
-    say(s, "", t("A page lies here, under a stone."));
+    say(s, line("A page lies here, under a stone."));
     tale(s, Speaker::Sheet(n as u8), None);
 }
