@@ -141,6 +141,8 @@ pub struct LayoutBox {
     pub effects: Rare<EffectParts>,
     /// If true, children that extend outside this box should be clipped.
     pub overflow_hidden: bool,
+    /// Content is cut off on the left and right only.
+    pub clips_across: bool,
     /// If true, this box is invisible but still takes up space.
     /// The box itself is not painted. Descendants may still be visible.
     pub visibility_hidden: bool,
@@ -536,6 +538,7 @@ impl LayoutBox {
             mask: Rare::default(),
             effects: Rare::default(),
             overflow_hidden: false,
+            clips_across: false,
             visibility_hidden: false,
             subtree_hidden: false,
             pointer_events_none: false,
@@ -2392,8 +2395,7 @@ fn legacy_alignment(dom: &Dom, node: NodeId, align: TextAlignVal) -> TextAlignVa
 }
 
 fn establishes_block_formatting_context(style: &ComputedStyle) -> bool {
-    style.overflow_x != OverflowVal::Visible
-        || style.overflow_y != OverflowVal::Visible
+    style.scrolls()
         || matches!(
             style.display,
             Display::InlineBlock

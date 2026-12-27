@@ -255,7 +255,7 @@ impl Walk<'_> {
         let reach = if b.overflow_hidden {
             (b.width, b.height)
         } else {
-            (b.width.max(sw.saturating_add(b.border_left_width)),
+            (if b.clips_across { b.width } else { b.width.max(sw.saturating_add(b.border_left_width)) },
              b.height.max(sh.saturating_add(b.border_top_width)))
         };
         Found { reach, movable: movable && inner.movable }

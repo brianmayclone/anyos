@@ -408,7 +408,7 @@ impl QueryStyle {
     }
 
     pub(super) fn shows_overflow(&self) -> bool {
-        self.overflow == [OverflowVal::Visible; 2]
+        self.overflow.iter().all(|value| matches!(value, OverflowVal::Visible | OverflowVal::Clip))
     }
 
     pub(super) fn scrolls_smoothly(&self) -> bool {
@@ -514,6 +514,7 @@ impl QueryStyle {
         });
         let [x, y] = self.overflow.map(|value| match value {
             OverflowVal::Visible => "visible",
+            OverflowVal::Clip => "clip",
             OverflowVal::Hidden => "hidden",
             OverflowVal::Scroll => "scroll",
             OverflowVal::Auto => "auto",

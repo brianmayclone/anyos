@@ -131,7 +131,8 @@ impl Search {
                 self.offer(self.place, Hit { node, fixed: around.fixed, scrollers });
             }
         }
-        clipped.flow |= bx.overflow_hidden && !inside;
+        clipped.flow |= bx.overflow_hidden && !inside
+            || bx.clips_across && !(self.x >= x && self.x < x + bx.width);
         let (absolute, fixed) = bx.contains_positioned();
         if absolute {
             clipped.absolute = clipped.flow;

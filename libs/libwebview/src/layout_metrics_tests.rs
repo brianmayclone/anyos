@@ -3713,3 +3713,22 @@ fn a_scrolling_row_of_fixed_cards_does_not_widen_its_grid() {
         <div id=m style='display:flex;width:max-content'><i style='flex:0 0 300px'></i><i style='flex:0 1 300px'></i></div>");
     assert_eq!(["s", "r", "m"].map(|id| rect(&view, id).2), [500, 500, 300]);
 }
+
+#[test]
+fn clipped_content_neither_widens_the_page_nor_scrolls() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        "<body style='margin:0'><div style='overflow-x:clip'><p id=a style='margin:10px 0;width:2000px;height:20px'></p></div>\
+        <div id=b style='overflow:clip;height:10px'><p style='height:90px'></p></div>",
+    );
+    // No formatting context of its own: the margins stand outside.
+    assert_eq!(rect(&view, "a"), (0, 10, 2000, 20));
+    // So does the margin of the paragraph in the second box.
+    assert_eq!(rect(&view, "b"), (0, 46, 640, 10));
+    fn find(b: &LayoutBox, test: &dyn Fn(&LayoutBox) -> bool) -> bool {
+        test(b) || b.children.iter().any(|child| find(child, test))
+    }
+    let root = view.layout_root_ref().unwrap();
+    assert!(find(root, &|b| b.clips_across && !b.overflow_hidden));
+    assert!(find(root, &|b| b.overflow_hidden && b.height == 10));
+}

@@ -399,8 +399,7 @@ fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> Layo
     let mut bx = LayoutBox::new(Some(node_id), BoxType::Inline);
     bx.is_positioned = style.position != Position::Static;
     bx.visibility_hidden = matches!(style.visibility, Visibility::Hidden | Visibility::Collapse);
-    bx.overflow_hidden = !matches!(style.overflow_x, OverflowVal::Visible)
-        || !matches!(style.overflow_y, OverflowVal::Visible);
+    (bx.overflow_hidden, bx.clips_across) = style.cuts_off();
     bx.pointer_events_none = matches!(style.pointer_events, crate::style::PointerEventsVal::None);
     bx.opacity = style.opacity;
     set_rare!(bx, effects, backdrop_filter_blur, style.effects.backdrop_filter.blur_px);

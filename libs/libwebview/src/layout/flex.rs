@@ -533,7 +533,7 @@ pub(super) fn with_basis(style: &ComputedStyle, content: i32) -> i32 {
         width = width.max(basis);
     }
     // Other items are at least as wide as their content.
-    if style.flex_grow == 0 && (!style.min_width_auto || !matches!(style.overflow_x, crate::style::OverflowVal::Visible)) {
+    if style.flex_grow == 0 && (!style.min_width_auto || style.scrolls()) {
         width = width.min(basis);
     }
     limit_content_width(style, width, edges)
@@ -1217,8 +1217,7 @@ pub fn layout_flex(
                 item.minimum = limit(kind);
             }
         }
-        let visible = crate::style::OverflowVal::Visible;
-        item.minimum_pending = min_auto && st.overflow_x == visible && st.overflow_y == visible;
+        item.minimum_pending = min_auto && !st.scrolls();
         if item.generated.is_some() && core::mem::take(&mut item.minimum_pending)
             && st.generated.content.as_deref().is_some_and(|text| !text.is_empty())
         {

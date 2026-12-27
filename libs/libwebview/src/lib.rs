@@ -7958,7 +7958,7 @@ fn document_paint_width(
         if b.node_id.is_some() && b.width > available && b.height > 0 && x >= 0 && x < available {
             *right = (*right).max(x.saturating_add(b.width));
         }
-        if !b.overflow_hidden {
+        if !b.overflow_hidden && !b.clips_across {
             for child in &b.children {
                 visit(child, x, available, right);
             }

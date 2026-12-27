@@ -317,8 +317,7 @@ pub(super) fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox 
     // Overflow clipping: `hidden` and `scroll` always clip.
     // `auto` clips too (a scrollbar would hide overflow; since we don't render
     // scrollbars, we clip to prevent content from overlapping other boxes).
-    bx.overflow_hidden = !matches!(style.overflow_x, OverflowVal::Visible)
-        || !matches!(style.overflow_y, OverflowVal::Visible);
+    (bx.overflow_hidden, bx.clips_across) = style.cuts_off();
     // A non-invertible scale suppresses painting and hit testing of the
     // entire subtree, but the original dimensions still participate in flow.
     bx.visibility_hidden = matches!(style.visibility, Visibility::Hidden | Visibility::Collapse)
@@ -1241,7 +1240,7 @@ fn apply_block_align_content(bx: &mut LayoutBox, style: &ComputedStyle, vertical
     let content_top = bx.border_top_width + bx.padding.top;
     let content_h = (bx.height - bx.padding.top - bx.padding.bottom - vertical_border).max(0);
     let free = content_h - group_h;
-    let unsafe_align = !matches!(style.overflow_y, OverflowVal::Visible);
+    let unsafe_align = style.scrolls();
     let offset = match style.align_content {
         _ if style.align_content_is_normal => free.max(0) / 2,
         AlignContent::FlexEnd => {

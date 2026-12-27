@@ -482,6 +482,7 @@ fn parse_place_content_value(kw: &str) -> (AlignContent, JustifyContent) {
 fn parse_overflow_keyword(kw: &str) -> OverflowVal {
     match kw {
         "visible" => OverflowVal::Visible,
+        "clip" => OverflowVal::Clip,
         "hidden" => OverflowVal::Hidden,
         "scroll" => OverflowVal::Scroll,
         "auto" => OverflowVal::Auto,

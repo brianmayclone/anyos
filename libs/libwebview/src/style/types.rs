@@ -476,6 +476,8 @@ pub struct SelectorState {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OverflowVal {
     Visible,
+    /// Cuts off what sticks out, but is no scroll container.
+    Clip,
     Hidden,
     Scroll,
     Auto,

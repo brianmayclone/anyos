@@ -487,14 +487,14 @@ impl<'a> Item<'a> {
         };
         let (_, right, _, left) = self.margins(basis);
         let mut width = width;
-        let scrolls = || self.own().is_some_and(|style| !matches!(style.overflow_x, OverflowVal::Visible));
+        let scrolls = || self.own().is_some_and(|style| style.scrolls());
         if kind == Contribution::Minimum || kind == Contribution::Shown && scrolls() {
             // Sections 6.6 and 12.5: the content only counts for an automatic
             // minimum width, and never for a scroll container. A percentage
             // of the track that is being sized counts as nothing.
             if let Some(style) = self.own() {
                 let sized = style.width.is_some_and(|width| width > 0);
-                let automatic = style.min_width_auto && matches!(style.overflow_x, OverflowVal::Visible);
+                let automatic = style.min_width_auto && !style.scrolls();
                 if !automatic && !sized {
                     let edges = style.padding_left + style.padding_right
                         + style.border_left.width + style.border_right.width;
@@ -635,7 +635,7 @@ fn row_needs(items: &[Item], width: i32) -> (Vec<Span>, Vec<[i32; 2]>) {
             let full = bx.map_or(0, |bx| bx.height);
             // Only the edges of a scroll container keep a row open (6.6).
             let least = item.own().zip(bx)
-                .filter(|(own, _)| !matches!(own.overflow_y, OverflowVal::Visible) && own.height.is_none()
+                .filter(|(own, _)| own.scrolls() && own.height.is_none()
                     && own.mixed.height_calc.is_none())
                 .map_or(full, |(own, bx)| {
                     let edges = bx.padding.top + bx.padding.bottom + bx.border_top_width + bx.border_bottom_width;

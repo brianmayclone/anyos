@@ -3,7 +3,7 @@
 //! CSS Containment 2, 3.3 and 3.5; Filter Effects 1, 5).
 use crate::{
     css::{CssValue, Declaration, Property},
-    style::{ComputedStyle, Position},
+    style::{ComputedStyle, OverflowVal, Position},
 };
 
 pub(super) fn apply(style: &mut ComputedStyle, decl: &Declaration) {
@@ -51,6 +51,17 @@ fn bit(property: &Property) -> u8 {
 impl ComputedStyle {
     /// Whether the top and the bottom padding are above zero, but too small
     /// to take any space. Margins do not collapse through them.
+    /// Whether the box is a scroll container (CSS Overflow 3, section 3.1).
+    pub(crate) fn scrolls(&self) -> bool {
+        ![self.overflow_x, self.overflow_y].iter().all(|value| matches!(value, OverflowVal::Visible | OverflowVal::Clip))
+    }
+
+    /// Whether the content is cut off on all sides, or only left and right.
+    pub(crate) fn cuts_off(&self) -> (bool, bool) {
+        let all = self.scrolls() || (self.overflow_x, self.overflow_y) == (OverflowVal::Clip, OverflowVal::Clip);
+        (all, !all && self.overflow_x == OverflowVal::Clip)
+    }
+
     pub(crate) fn has_thin_padding(&self) -> [bool; 2] {
         [(self.padding_top, self.mixed.padding_top_pct), (self.padding_bottom, self.mixed.padding_bottom_pct)]
             .map(|size| size == (0, Some(0)))
