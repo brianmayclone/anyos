@@ -88,82 +88,6 @@ fn local_file_url(path: &str) -> crate::http::Url {
     }
 }
 
-fn strip_local_url_suffix(raw: &str) -> &str {
-    let query = raw.find('?').unwrap_or(raw.len());
-    let hash = raw.find('#').unwrap_or(raw.len());
-    &raw[..core::cmp::min(query, hash)]
-}
-
-fn local_resource_path(base_path: &str, raw_ref: &str) -> Option<String> {
-    let raw = raw_ref.trim();
-    if raw.is_empty()
-        || raw.starts_with('#')
-        || raw.starts_with("//")
-        || raw.starts_with("http://")
-        || raw.starts_with("https://")
-        || raw.starts_with("data:")
-        || raw.starts_with("blob:")
-        || raw.starts_with("about:")
-        || raw.starts_with("javascript:")
-    {
-        return None;
-    }
-
-    let raw = raw.strip_prefix("file://").unwrap_or(raw);
-    let raw = strip_local_url_suffix(raw);
-    if raw.is_empty() {
-        return None;
-    }
-    if raw.starts_with('/') {
-        return Some(normalize_local_path(raw));
-    }
-
-    let mut combined = String::new();
-    if let Some(slash) = base_path.rfind('/') {
-        combined.push_str(&base_path[..slash + 1]);
-    }
-    combined.push_str(raw);
-    Some(normalize_local_path(&combined))
-}
-
-fn normalize_local_path(path: &str) -> String {
-    let absolute = path.starts_with('/');
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        if part.is_empty() || part == "." {
-            continue;
-        }
-        if part == ".." {
-            if !parts.is_empty() {
-                parts.pop();
-            } else if !absolute {
-                parts.push(part);
-            }
-            continue;
-        }
-        parts.push(part);
-    }
-
-    let mut out = String::new();
-    if absolute {
-        out.push('/');
-    }
-    for (idx, part) in parts.iter().enumerate() {
-        if idx > 0 {
-            out.push('/');
-        }
-        out.push_str(part);
-    }
-    if out.is_empty() {
-        if absolute {
-            out.push('/');
-        } else {
-            out.push('.');
-        }
-    }
-    out
-}
-
 fn read_local_text(path: &str) -> Option<String> {
     let bytes = anyos_std::fs::read_to_vec(path).ok()?;
     Some(crate::resources::decode_http_body(&bytes, ""))
@@ -191,7 +115,7 @@ fn load_local_images(tab_index: usize, document_path: &str) -> bool {
             let Some(data) = crate::resources::inline_bytes(tab_index, &key) else { continue };
             data
         } else {
-            let Some(path) = local_resource_path(document_path, &key) else { continue };
+            let Some(path) = crate::local_address::path_of(document_path, &key) else { continue };
             let Ok(bytes) = anyos_std::fs::read_to_vec(&path) else { continue };
             (bytes, path.to_ascii_lowercase().ends_with(".svg"))
         };
@@ -243,7 +167,7 @@ fn load_local_stylesheet_with_imports(
 
     let mut loaded = 1usize;
     for import in imports {
-        if let Some(path) = local_resource_path(css_path, &import) {
+        if let Some(path) = crate::local_address::path_of(css_path, &import) {
             loaded += load_local_stylesheet_with_imports(tab_index, &path, seen, depth + 1);
         }
     }
@@ -289,7 +213,7 @@ fn load_local_stylesheets(tab_index: usize, document_path: &str) -> usize {
     let mut seen = Vec::new();
     let mut loaded = 0usize;
     for href in hrefs {
-        if let Some(path) = local_resource_path(document_path, &href) {
+        if let Some(path) = crate::local_address::path_of(document_path, &href) {
             loaded += load_local_stylesheet_with_imports(tab_index, &path, &mut seen, 0);
         }
     }
@@ -323,7 +247,7 @@ fn load_local_module_dependencies(
     );
 
     for specifier in specs {
-        let Some(path) = local_resource_path(referrer_path, &specifier) else {
+        let Some(path) = crate::local_address::path_of(referrer_path, &specifier) else {
             continue;
         };
         let url = local_file_url(&path);
@@ -1061,7 +985,7 @@ fn navigate_file(path: &str, replace: bool, revisit: bool) {
         return;
     }
     let html = crate::resources::decode_http_body(&body, "");
-    let html = crate::plain_document::wrap(mime, &html, &alloc::format!("file://{}", path)).unwrap_or(html);
+    let html = crate::plain_document::wrap(mime, &html, &crate::local_address::of_path(path)).unwrap_or(html);
 
     // Build a file:// URL for display and history.
     let mut url_str = String::from("file://");
@@ -1161,7 +1085,7 @@ fn navigate_file(path: &str, replace: bool, revisit: bool) {
             }
             libwebview::js::ScriptEntry::External { src, mode } => {
                 let label = src.clone();
-                let Some(script_path) = local_resource_path(path, src) else {
+                let Some(script_path) = crate::local_address::path_of(path, src) else {
                     crate::surf_log!("[surf] skipped non-local file script [{}]: {}", slot, src);
                     pending.push(None);
                     modes.push(mode.clone());

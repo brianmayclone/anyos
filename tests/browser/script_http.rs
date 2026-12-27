@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 mod http;
 #[path = "../../apps/surf/src/plain_document.rs"]
 mod plain_document;
+#[path = "../../apps/surf/src/local_address.rs"]
+mod local_address;
 #[path = "../../apps/surf/src/address.rs"]
 mod address;
 mod event_source {

@@ -230,7 +230,11 @@ fn handle_page_click(ctrl_id: u32, canvas: Option<((i32, i32, i32), usize)>) {
         if wish.is_some_and(|wish| crate::downloads::from_page(tab, link_url, &wish)) {
             return;
         }
-        let resolved = if link_url.starts_with("file://") {
+        let page = tab.base_url().filter(|base| base.scheme == "file");
+        let file = page.and_then(|page| crate::local_address::path_of(&page.path, link_url));
+        let resolved = if let Some(path) = file {
+            alloc::format!("file://{path}")
+        } else if link_url.starts_with("file://") {
             String::from(link_url)
         } else if let Some(base) = tab.base_url() {
             let resolved_url = crate::http::resolve_url(&base, link_url);

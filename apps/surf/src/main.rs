@@ -59,6 +59,7 @@ mod plain_document;
 mod callbacks;
 mod image_priority;
 mod keyboard;
+mod local_address;
 mod config;
 mod deflate {
     use alloc::vec::Vec;

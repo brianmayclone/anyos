@@ -1,6 +1,6 @@
 //! Documents around content that is no markup itself: pictures and plain text.
 extern crate alloc;
-use crate::http::download::{picture, plain};
+use crate::http::download::{percent_decoded, picture, plain};
 use alloc::{format, string::String};
 
 fn escaped(text: &str) -> String {
@@ -20,9 +20,10 @@ fn escaped(text: &str) -> String {
 /// the server did not name one.
 pub(crate) fn wrap(mime: &str, text: &str, url: &str) -> Option<String> {
     if picture(mime) {
+        let name = url.rsplit('/').next().unwrap_or("").split('?').next().unwrap_or("");
         return Some(format!("<!DOCTYPE html><html><head><title>{0}</title><style>body{{margin:0;background:#1c1c1e;\
 text-align:center}}img{{max-width:100%}}</style></head><body><img src=\"{1}\"></body></html>",
-            escaped(url.rsplit('/').next().unwrap_or("").split('?').next().unwrap_or("")), escaped(url)));
+            escaped(&String::from_utf8_lossy(&percent_decoded(name))), escaped(url)));
     }
     let markup = || text.trim_start_matches('\u{FEFF}').trim_start().starts_with('<');
     if plain(mime) || (mime.is_empty() && !text.trim().is_empty() && !markup()) {
