@@ -1,6 +1,7 @@
 // Freestanding anyOS x86-64 binary, started by an administrator in the test
 // guest. A process of an ordinary account must not reach the memory, the
 // messages or the input of others.
+#include "native-start.h"
 #include <sys/syscall.h>
 #include <stdint.h>
 
@@ -114,8 +115,7 @@ static int exercise(void) {
   return guesses(second);
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
   int rc = exercise();
   char msg[] = "NATIVE_PRIVATE_FAILED 00\n";
   if (rc) {

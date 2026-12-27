@@ -1,6 +1,7 @@
 // Freestanding anyOS x86-64 named-pipe test. Run on a disposable disk.
 // The timings include complete native syscalls, in TSC ticks per poll or
 // write/read pair. Functional checks are independent of timing.
+#include "native-start.h"
 #include <stdint.h>
 #include <sys/syscall.h>
 
@@ -136,8 +137,7 @@ static int exercise(void) {
     return 0;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     int rc = exercise();
     if (rc) {
         char line[] = "NATIVE_PIPE_FAILED 0\n";

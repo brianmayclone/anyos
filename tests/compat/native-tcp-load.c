@@ -1,4 +1,5 @@
 // Native TCP and DNS load generator for tcp_install.py. No Linux runtime lease.
+#include "native-start.h"
 #include <stdint.h>
 #include <sys/syscall.h>
 
@@ -99,8 +100,7 @@ static int exercise(void) {
     }
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     int code = exercise();
     if (code)
         REPORT("NET_FAIL", code);

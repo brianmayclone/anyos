@@ -3,6 +3,7 @@
 // clang -O2 -ffreestanding -fno-stack-protector -fno-pie -mno-red-zone -I include -c tests/compat/native-vulkan.c -o native.o
 // (or gcc with the same options)
 // ld.lld -T libs/stdlib/link.ld --oformat=binary native.o -o vulkantest
+#include "native-start.h"
 #include <sys/syscall.h>
 #include <stdint.h>
 #include "native-vulkan-commands.h"
@@ -153,8 +154,7 @@ static int leave(void) {
   return 0;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
   int line = exercise();
   if (!line) line = guest();
   if (!line) line = leave();

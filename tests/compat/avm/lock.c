@@ -1,4 +1,5 @@
 // Native anyOS probe for the disposable exFAT AVM fixtures.
+#include "../native-start.h"
 #include <stdint.h>
 #include <sys/syscall.h>
 
@@ -34,8 +35,7 @@ static int run(void) {
     return 0;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     int rc = run();
     const char *msg = rc ? "AVM LOCK FAIL\n" : "AVM LOCK PASS\n";
     call(SYS_WRITE, 1, (uintptr_t)msg, sizeof("AVM LOCK PASS\n") - 1);

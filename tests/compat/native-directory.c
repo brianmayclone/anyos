@@ -1,4 +1,5 @@
 // Run on a disposable anyOS exFAT system disk. Verify with check-directory.py.
+#include "native-start.h"
 #include <sys/syscall.h>
 #include <stdint.h>
 
@@ -11,8 +12,7 @@ static uint64_t call(uint64_t nr, uint64_t a, uint64_t b, uint64_t c) {
     return nr;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
 #ifdef REOPEN
     const int flags = 0;
     const int ready = 1;
