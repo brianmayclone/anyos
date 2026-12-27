@@ -8,7 +8,6 @@ __declspec(dllimport) void *WxeRawAlloc(size_t);
 __declspec(dllimport) void *WxeRawRealloc(void *, size_t);
 __declspec(dllimport) size_t WxeRawSize(void *);
 __declspec(dllimport) int WxeRawFree(void *);
-__declspec(dllimport) int NtTerminateProcess(void *, unsigned);
 
 int *_errno(void) {
     unsigned char *teb;
@@ -73,4 +72,3 @@ void *calloc(size_t count, size_t width) {
     return p ? memset(p, 0, count * width) : NULL;
 }
 size_t _msize(void *p) { return WxeRawSize(p); }
-void _exit(int status) { NtTerminateProcess((void *)-1, status); __builtin_trap(); }

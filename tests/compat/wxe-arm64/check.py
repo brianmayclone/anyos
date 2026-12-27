@@ -26,15 +26,62 @@ KERNEL = {"NtClose", "NtTerminateProcess", "NtTerminateThread", "WxeCreateThread
           "WxeGetExitCodeThread", "WxeThreadExit", "WxeWaitForSingleObject",
           "RtlRaiseException", "RtlAddVectoredExceptionHandler", "RtlAddVectoredContinueHandler",
           "RtlRemoveVectoredExceptionHandler", "RtlRemoveVectoredContinueHandler", "WxeVirtualQuery"}
-CRT = {"NtTerminateProcess", "WxeRawAlloc", "WxeRawFree", "WxeRawRealloc", "WxeRawSize"}
+RAW = {"WxeRawAlloc", "WxeRawFree", "WxeRawRealloc", "WxeRawSize"}
+KERNEL.update(RAW, {"RtlGetCurrentPeb", "NtDelayExecution", "NtQuerySystemTime",
+                    "NtQueryPerformanceCounter", "NtAllocateVirtualMemory", "NtFreeVirtualMemory",
+                    "NtProtectVirtualMemory"})
+SERVICE_MAP = {}
+for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines():
+    if line and not line.startswith("#"):
+        number, name = line.split()
+        SERVICE_MAP["Wxe" + name.lstrip("+")] = int(number, 16)
+KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExceptionFilter"})
+CRT = {"ntdll.dll": RAW, "kernel32.dll": set("""
+    AcquireSRWLockExclusive CloseHandle CreateFileW EnterCriticalSection ExitProcess FlsAlloc
+    FlsFree FlsGetValue FlsSetValue FlushFileBuffers GetCurrentThreadId GetEnvironmentVariableW
+    GetFileSizeEx GetFileType GetLastError GetModuleFileNameW GetProcessHeap GetStdHandle
+    HeapAlloc HeapFree HeapReAlloc InitializeCriticalSectionEx LeaveCriticalSection
+    MultiByteToWideChar ReadFile ReleaseSRWLockExclusive SetEndOfFile SetFilePointer
+    SetFilePointerEx SetLastError Sleep WideCharToMultiByte WriteFile""".split())}
 IMPORTS = {
     "ntdll.dll": {},
     "vcruntime140.dll": {},
     "oleaut32.dll": {},
     "kernel32.dll": {"ntdll.dll": KERNEL},
-    "kernelbase.dll": {"ntdll.dll": KERNEL},
-    "msvcrt.dll": {"ntdll.dll": CRT},
-    "ucrtbase.dll": {"ntdll.dll": CRT},
+    "kernelbase.dll": {"kernel32.dll": set()},
+    "msvcrt.dll": CRT,
+    "ucrtbase.dll": CRT,
+    "wxe-stdio.exe": {
+        "ucrtbase.dll": set("""
+            _initterm atexit exit fclose feof ferror fflush fopen fprintf fread fseek ftell fwrite
+            printf""".split()),
+        "kernel32.dll": set("""
+            DeleteFileW ExitProcess GetCurrentProcessId""".split()),
+    },
+    "wxe-process.exe": {
+        "kernelbase.dll": set("""
+            ExitProcess FindClose FindFirstFileW FlsAlloc FlsFree FlsGetValue FlsSetValue
+            FreeLibrary GetCurrentProcessId GetModuleHandleW GetProcAddress GetProcessHeap
+            GetStdHandle GetSystemInfo GetSystemTimeAsFileTime HeapAlloc HeapFree HeapReAlloc
+            HeapSize LoadLibraryW QueryPerformanceCounter QueryPerformanceFrequency Sleep
+            RaiseException SetUnhandledExceptionFilter VirtualAlloc VirtualFree VirtualProtect WriteConsoleW""".split()),
+    },
+    "wxe-memory-order.exe": {
+        "kernel32.dll": set("""
+            AcquireSRWLockExclusive CloseHandle CreateEventW CreateThread ExitProcess
+            GetExitCodeThread InterlockedCompareExchange InterlockedExchange
+            ReleaseSRWLockExclusive SetEvent WaitForSingleObject""".split()),
+    },
+    "wxe-console.exe": {
+        "msvcrt.dll": set("""
+            __getmainargs printf""".split()),
+        "kernel32.dll": set("""
+            AcquireSRWLockExclusive CloseHandle CreateFileW CreateThread DeleteFileW ExitProcess
+            FreeEnvironmentStringsW GetCommandLineW GetCurrentProcessId GetEnvironmentStringsW
+            GetEnvironmentVariableW GetExitCodeThread GetProcessHeap HeapAlloc HeapFree ReadFile
+            ReleaseSRWLockExclusive SleepConditionVariableSRW TlsAlloc TlsFree TlsGetValue
+            TlsSetValue WaitForSingleObject WakeAllConditionVariable WriteFile""".split()),
+    },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
         "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},
@@ -55,9 +102,18 @@ def check_imports(folder):
         for record in re.findall(r"^Import \{\n(.*?)^\}", text, re.M | re.S):
             dll = re.search(r"^  Name: (\S+)", record, re.M)[1].lower()
             imports.setdefault(dll, set()).update(re.findall(r"^  Symbol: (\S+)", record, re.M))
+        if image == "kernelbase.dll":
+            expected = {"kernel32.dll": exports["kernel32.dll"]}
         if imports != expected or "DelayImport {" in text:
             raise SystemExit(f"{image}: unexpected imports {imports}, expected {expected}")
         exports[image] = set(re.findall(r"^Export \{\n  Ordinal: \d+\n  Name: (\S+)", text, re.M))
+    if exports["kernelbase.dll"] != exports["kernel32.dll"]:
+        raise SystemExit("kernelbase exports differ from kernel32")
+    for dll in ("ucrtbase.dll", "msvcrt.dll"):
+        missing = {"__getmainargs", "_initterm", "printf", "atexit", "exit", "fopen",
+                   "fread", "fwrite", "fclose", "__stdio_common_vfprintf"} - exports[dll]
+        if missing:
+            raise SystemExit(f"{dll} lacks {sorted(missing)}")
     required = {"KiUserExceptionDispatcher", "RtlVirtualUnwind", "RtlUnwindEx",
                 "RtlRestoreContext", "RtlAddFunctionTable", "RtlDeleteFunctionTable"}
     missing = required - exports["ntdll.dll"]
@@ -90,7 +146,11 @@ def check_services(path):
         "WxeWaitForSingleObject": 0x274, "WxeCreateThread": 0x27a,
         "WxeGetExitCodeThread": 0x27c,
     }
-    for name, number in services.items():
+    # Pin key private numbers independently of the table used to generate thunks.
+    services.update(WxeCreateFileW=0x106, WxeWriteConsoleW=0x210, WxeGetEnvironmentVariableW=0x221,
+                    WxeSetEvent=0x271, WxeTlsAlloc=0x275, WxeWaitCondition=0x281, WxeReadFile=0x2b9,
+                    WxeWriteFile=0x2ba, WxeEnvironmentBlock=0x2d9, WxeWaitWord=0x331, WxeWakeWord=0x332)
+    for name, number in (SERVICE_MAP | services).items():
         expect(name, 0x52800008 | (number << 5), svc, ret)  # mov w8, #number
     # Forward W0 to W1 and load the full-width -1 / -2 pseudohandle in X0.
     expect("WxeProcessExit", 0x2a0003e1, 0x92800000, 0x52800028, svc, brk)

@@ -22,6 +22,15 @@ typedef int (*Vector)(ExceptionPointers *);
 typedef struct { Vector fn; U64 id; } Slot;
 typedef struct { Slot slots[MAX_VEH]; U32 count; } List;
 static List handlers, continuations;
+static Vector top_filter;
+EXPORT Vector WxeSetUnhandledExceptionFilter(Vector next) {
+    return __atomic_exchange_n(&top_filter, next, __ATOMIC_ACQ_REL);
+}
+EXPORT int WxeUnhandledExceptionFilter(ExceptionPointers *info) {
+    Vector fn = __atomic_load_n(&top_filter, __ATOMIC_ACQUIRE);
+    return fn && info && info->record && info->context ? fn(info) : 0;
+}
+
 static U64 sequence;
 static U8 busy;
 
@@ -218,7 +227,8 @@ EXPORT NORETURN void RtlUnwindEx(U64 frame, U64 target, Record *r, U64 value,
 
 EXPORT NORETURN void KiUserExceptionDispatcher(Record *r, Context *ctx) {
     if (!ctx || !r || r->count > 15) terminate(0xc000000d);
-    if (notify(&handlers, r, ctx) || walk(r, ctx, 0)) {
+    ExceptionPointers info = {r, ctx};
+    if (notify(&handlers, r, ctx) || walk(r, ctx, 0) || WxeUnhandledExceptionFilter(&info) < 0) {
         if (r->flags & NONCONTINUABLE) terminate(0xc0000025);
         notify(&continuations, r, ctx);
         RtlRestoreContext(ctx, r);

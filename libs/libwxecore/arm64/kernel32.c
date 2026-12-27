@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Minimal PE32+ kernel32 for the native Windows ARM64 WXE thread tests.
+// Native Windows ARM64 WXE process, thread and exception entry points.
 // Only ntdll issues SVC. WXE's private services return Win32 results and
 // set LastError in the calling thread's TEB on failure.
 #if !defined(_M_ARM64)
@@ -40,6 +40,13 @@ EXPORT void SetLastError(DWORD error) {
     *(volatile DWORD *)(current_teb() + 0x68) = error;
 }
 
+void WxeFlsCleanup(void);
+static __declspec(noreturn) void worker_return(DWORD code) {
+    WxeFlsCleanup();
+    WxeThreadExit(code);
+    __builtin_trap();
+}
+
 EXPORT HANDLE CreateThread(const void *security, SIZE_T stack, ThreadProc entry,
                            void *arg, DWORD flags, DWORD *tid) {
     if (security) {
@@ -54,7 +61,7 @@ EXPORT HANDLE CreateThread(const void *security, SIZE_T stack, ThreadProc entry,
     // WXE 0x027a takes these six arguments in X0-X5. The kernel starts
     // PC=entry with X0=arg, X18=worker TEB and LR=on_return. A normal
     // return therefore delivers the worker's W0 to ntdll!WxeThreadExit.
-    return WxeCreateThread(WxeThreadExit, stack, entry, arg, flags, tid);
+    return WxeCreateThread(worker_return, stack, entry, arg, flags, tid);
 }
 
 EXPORT DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds) {
@@ -79,11 +86,13 @@ EXPORT int CloseHandle(HANDLE handle) {
 }
 
 EXPORT __declspec(noreturn) void ExitThread(DWORD code) {
+    WxeFlsCleanup();
     NtTerminateThread(CURRENT_THREAD, code);
     __builtin_trap();
 }
 
 EXPORT __declspec(noreturn) void ExitProcess(DWORD code) {
+    WxeFlsCleanup();
     NtTerminateProcess(CURRENT_PROCESS, code);
     __builtin_trap();
 }

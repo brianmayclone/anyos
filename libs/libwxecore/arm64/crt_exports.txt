@@ -1,0 +1,31 @@
+printf fprintf sprintf vprintf vfprintf vsprintf wprintf fwprintf vwprintf vfwprintf
+snprintf vsnprintf _snprintf _vsnprintf _snwprintf _vsnwprintf _scprintf _vscprintf
+_snprintf_s _vsnprintf_s sprintf_s scanf fscanf sscanf swscanf
+__stdio_common_vfprintf __stdio_common_vfwprintf __stdio_common_vsprintf
+__stdio_common_vswprintf __stdio_common_vsprintf_s __stdio_common_vswprintf_s
+__stdio_common_vsnprintf_s __stdio_common_vsnwprintf_s __stdio_common_vfscanf
+__stdio_common_vsscanf __stdio_common_vswscanf
+__acrt_iob_func __iob_func __p__iob _iob,data _get_stream_buffer_pointers
+puts fputs putchar putc fputc fputwc getchar getc fgetc fgets fgetws fgetwc ungetc ungetwc
+fopen fopen_s _fsopen _wfopen _wfopen_s _wfsopen _fdopen fclose fflush fread fwrite
+fseek ftell _fseeki64 _ftelli64 rewind fgetpos fsetpos feof clearerr ferror _fileno
+setbuf setvbuf _lock_file _unlock_file _getmaxstdio _setmaxstdio perror
+_read _write _open _wopen _sopen _wsopen _sopen_s _wsopen_s _close _creat _lseek _lseeki64
+_telli64 _get_osfhandle _open_osfhandle _isatty _setmode _set_fmode _get_fmode
+atoi atol atoll _atoi64 _wtoi _wtol _wtoi64 strtol strtoul strtoll strtoull _strtoi64 _strtoui64
+wcstol wcstoul wcstoll wcstoull _wcstoi64 _wcstoui64 _itoa_s _ultoa_s _i64toa_s _ui64toa_s
+_itow_s _ltow_s _ultow_s _i64tow_s _ui64tow_s
+__argc,data __argv,data __wargv,data _environ,data _wenviron,data __initenv,data __winitenv,data _acmdln,data _wcmdln,data _commode,data _fmode,data __mb_cur_max,data
+__p___argc __p___argv __p___wargv __p__environ __p__wenviron __p__acmdln __p__wcmdln
+__p__fmode __p__commode __p__pgmptr __p__wpgmptr _get_pgmptr _get_wpgmptr
+__getmainargs __wgetmainargs _configure_narrow_argv _configure_wide_argv
+_initialize_narrow_environment _initialize_wide_environment
+_get_initial_narrow_environment _get_initial_wide_environment getenv getenv_s
+_initterm _initterm_e _set_app_type __set_app_type _query_app_type _set_new_mode _query_new_mode
+__lconv_init ___lc_codepage_func ___mb_cur_max_func _fpreset _amsg_exit _XcptFilter _seh_filter_exe
+_initialize_onexit_table _register_onexit_function _execute_onexit_table
+_register_thread_local_exe_atexit_callback _crt_atexit atexit _onexit __dllonexit
+_cexit _c_exit exit _Exit abort
+signal raise _set_abort_behavior _set_error_mode _set_invalid_parameter_handler
+_set_new_handler _set_thread_local_invalid_parameter_handler _invalid_parameter_noinfo_noreturn
+__doserrno _wgetenv _wgetenv_s _filelength _filelengthi64 _commit _chsize_s

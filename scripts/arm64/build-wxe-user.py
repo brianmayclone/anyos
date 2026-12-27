@@ -27,6 +27,7 @@ strcat strcoll strcspn strerror strnlen strpbrk strspn strxfrm tolower toupper
 towlower towupper wcscoll wcscspn wcsncmp wcsnlen wcspbrk wcsspn wcsstr wcsxfrm
  wctype wmemcpy_s wmemmove_s strcpy_s strcat_s strncpy_s strncat_s
 wcsncpy_s wcsncat_s _wcslwr_s _wcsupr_s _strlwr_s strerror_s'''
+crt += ' ' + (arm / 'crt_exports.txt').read_text()
 nt = memory + ''' RtlInitUnicodeString RtlCopyUnicodeString RtlIntegerToUnicodeString
 RtlCompareUnicodeString RtlEqualUnicodeString RtlPrefixUnicodeString RtlUpcaseUnicodeChar'''
 services = {name: int(route[3:], 16) for dll, name, route in manifest
@@ -36,6 +37,18 @@ services.update(NtContinue=0x13, NtRaiseException=0x14, WxeVirtualQuery=0x228,
                 NtQuerySystemInformation=17, WxeRawAlloc=0x200, WxeRawFree=0x201,
                 WxeRawRealloc=0x202, WxeRawSize=0x203, WxeWaitForSingleObject=0x274,
                 WxeCreateThread=0x27a, WxeGetExitCodeThread=0x27c)
+
+
+# Only forward calls whose register and return layouts already match.
+forward = ["SetUnhandledExceptionFilter", "UnhandledExceptionFilter"]
+for line in (arm / 'services.txt').read_text().splitlines():
+    if not line or line.startswith('#'):
+        continue
+    number, name = line.split()
+    if name.startswith('+'):
+        name = name[1:]
+        forward.append(name)
+    services['Wxe' + name] = int(number, 16)
 
 
 def run(*cmd):
@@ -56,6 +69,19 @@ def stubs(work):
     run('clang', '-target', target, '-c', asm, '-o', work / 'ntdll.obj')
 
 
+def thunks(work, unit, functions, prefix='', local=''):
+    # Tail-branch through the IAT without changing LR, SP or argument registers.
+    lines = ['.text']
+    for name in functions:
+        symbol = '__imp_' + prefix + name
+        name = local + name
+        lines += ['.globl ' + name, name + ':', 'adrp x16, ' + symbol,
+                  'ldr x16, [x16, :lo12:' + symbol + ']', 'br x16']
+    asm = work / (unit + '.s')
+    asm.write_text('\n'.join(lines) + '\n')
+    run('clang', '-target', target, '-c', asm, '-o', work / (unit + '.obj'))
+
+
 def portable(work):
     # Same single-code-unit casing rule as libwxecore/build.rs.
     for case in ('upper', 'lower'):
@@ -70,7 +96,9 @@ def portable(work):
     version = re.search(r'clang version (\d+)', run('clang', '--version'))[1]
     units = []
     for name in ['strings', 'win32/nt_string', 'win32/crt64', 'win32/msvcrt64',
-                 'win32/crt_checked64', 'win32/strtod', 'arm64/crt']:
+                 'win32/crt_checked64', 'win32/strtod', 'arm64/crt',
+                 'win32/format', 'win32/stdio', 'win32/crt_stream64',
+                 'arm64/crt_printf', 'arm64/crt_start']:
         obj = work / (Path(name).name + '.bc')
         options = [] if name == 'arm64/crt' else [
             '-D__declspec(x)=WXE_##x', '-DWXE_dllexport=', '-DWXE_dllimport=',
@@ -83,7 +111,7 @@ def portable(work):
     def select(group, names):
         code = work / (group + '.bc')
         run('opt-' + version, '-passes=internalize,globaldce',
-            '-internalize-public-api-list=' + ','.join(names.split()), work / 'all.bc', '-o', code)
+            '-internalize-public-api-list=' + ','.join(names.replace(',data', '').split()), work / 'all.bc', '-o', code)
         run(*cc, code, '-o', work / (group + '.obj'))
 
     select('rtl', nt)
@@ -96,7 +124,8 @@ def build(work, out):
     stubs(work)
     portable(work)
     run('clang', '-target', target, '-c', arm / 'context.s', '-o', work / 'context.obj')
-    for name in ('arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32'):
+    for name in ('arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32',
+                 'arm64/process', 'arm64/sync'):
         run(*cc, src / (name + '.c'), '-o', work / (Path(name).name + '.obj'))
     images = {}
 
@@ -111,19 +140,30 @@ def build(work, out):
 
     dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context',
         nt + ' RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit ' + ' '.join(sorted(services)))
-    for name in ('kernel32', 'kernelbase'):
-        dll(name, 'kernel32 compare', 'CompareStringOrdinal', ['ntdll'])
+    thunks(work, 'forward', forward, prefix='Wxe')
+    dll('kernel32', 'kernel32 compare process sync forward',
+        'CompareStringOrdinal ' + ' '.join(forward), ['ntdll'])
+    # Keep one process-wide set of WaitOnAddress queues and SLIST locks.
+    table = run('llvm-readobj', '--coff-exports', images['kernel32'])
+    functions = re.findall(r'^  Name: (\S+)', table, re.M)
+    thunks(work, 'base', functions, local='Base_')
+    dll('kernelbase', 'base', ' '.join(f'{f}=Base_{f}' for f in functions), ['kernel32'])
     for name in ('ucrtbase', 'msvcrt'):
-        dll(name, 'ucrt', crt, ['ntdll'])
+        # The WXE loader resolves process data imports only for msvcrt.
+        exports = ' '.join(e for e in crt.split() if not e.endswith(',data') or
+                           (name == 'msvcrt' and e not in ('_environ,data', '_wenviron,data')))
+        dll(name, 'ucrt', exports, ['ntdll', 'kernel32'])
     dll('vcruntime140', 'vcrt', memory)
     dll('oleaut32', 'decimal64')
-    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('seh', 'ntdll')]:
+    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('seh', 'ntdll'),
+                      ('console', 'msvcrt'), ('memory-order', 'kernel32'), ('process', 'kernelbase'),
+                      ('stdio', 'ucrtbase')]:
         obj = work / (test + '-test.obj')
         flags = ['-fms-extensions', '-fexceptions'] if test == 'seh' else []
         run(*cc, *flags, repo / 'tests/compat/wxe-arm64' / (test + '.c'), '-o', obj)
         exe = work / ('wxe-' + test + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, work / (lib + '.lib'),
-            *([work / 'kernel32.lib'] if test == 'seh' else []))
+            *([work / 'kernel32.lib'] if test in ('seh', 'console', 'stdio') else []))
         images[exe.stem] = exe
 
     out.mkdir(parents=True, exist_ok=True)
