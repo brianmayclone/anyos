@@ -51,6 +51,9 @@ impl Body {
                 content_type: Some("application/x-www-form-urlencoded;charset=UTF-8".into()),
             };
         }
+        if let Some((bytes, content_type)) = super::form_data::body(value) {
+            return Self { bytes, content_type: Some(content_type) };
+        }
         if let Some(data) = super::window::blob_data(value) {
             let mime = value.get_property("type").to_js_string();
             return Self {

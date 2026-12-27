@@ -17,6 +17,7 @@ mod tree_walker;
 mod element;
 mod computed;
 pub(crate) mod forced;
+mod form_data;
 mod measured;
 mod measurement;
 mod names;
@@ -3325,7 +3326,7 @@ impl JsRuntime {
             "Image",
             native_ctor_fn("Image", document::native_image_ctor),
         );
-        let form_data = window::make_native_constructor(vm, "FormData", native_formdata_ctor, None);
+        let form_data = window::make_native_constructor(vm, "FormData", form_data::construct, None);
         win.set_property("FormData".into(), form_data.clone());
         vm.set_global("FormData", form_data);
         // The first object of each kind fills the shared prototype.
@@ -5930,80 +5931,6 @@ fn extract_origin(url: &str) -> String {
     origin
 }
 
-// ═══════════════════════════════════════════════════════════
-// ═══════════════════════════════════════════════════════════
-// FormData API (W3C XMLHttpRequest §5)
-// ═══════════════════════════════════════════════════════════
-
-/// The entry list of a form (HTML, 4.10.22.4).
-fn form_entries(vm: &mut Vm, form: Option<&JsValue>, submitter: Option<&JsValue>) -> Vec<JsValue> {
-    let mut out = Vec::new();
-    let Some(form) = form.filter(|form| form.is_object()) else { return out };
-    let JsValue::Array(controls) = vm.get_property_invoking_getter(form, "elements") else { return out };
-    let controls = controls.borrow().to_dense_vec();
-    for control in controls {
-        let text = |vm: &mut Vm, name: &str| match vm.get_property_invoking_getter(&control, name) {
-            JsValue::Undefined | JsValue::Null => String::new(),
-            value => value.to_js_string(),
-        };
-        let name = text(vm, "name");
-        if name.is_empty() || vm.get_property_invoking_getter(&control, "disabled").to_boolean() {
-            continue;
-        }
-        let kind = text(vm, "type").to_ascii_lowercase();
-        let tag = text(vm, "tagName");
-        let pushed = match kind.as_str() {
-            "checkbox" | "radio" => vm.get_property_invoking_getter(&control, "checked").to_boolean(),
-            "submit" | "image" | "button" | "reset" => submitter.is_some_and(|s| s.strict_eq(&control)),
-            _ => matches!(tag.as_str(), "INPUT" | "TEXTAREA"),
-        };
-        let mut push = |value: JsValue| out.push(JsValue::new_array(vec![JsValue::String(name.clone().into()), value]));
-        if tag == "SELECT" {
-            if let JsValue::Array(options) = vm.get_property_invoking_getter(&control, "selectedOptions") {
-                for option in options.borrow().to_dense_vec() {
-                    push(vm.get_property_invoking_getter(&option, "value"));
-                }
-            }
-        } else if pushed {
-            let mut value = text(vm, "value");
-            if value.is_empty() && matches!(kind.as_str(), "checkbox" | "radio") {
-                value = "on".into();
-            }
-            push(JsValue::String(value.into()));
-        }
-    }
-    out
-}
-
-/// `new FormData()` or `new FormData(formElement)`.
-/// Stores entries as an internal `__entries` array of [name, value] pairs on the object.
-fn native_formdata_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let form = JsValue::new_object();
-    // Store entries as __entries: [[name, value], ...]
-    let entries = form_entries(vm, args.first(), args.get(1));
-    form.set_hidden_property(String::from("__entries"), JsValue::new_array(entries));
-    let Some(methods) = shared_methods(vm, &form, "FormData", "append") else { return form };
-    methods.set_hidden_property(String::from("append"), native_fn("append", formdata_append));
-    methods.set_hidden_property(String::from("set"), native_fn("set", formdata_set));
-    methods.set_hidden_property(String::from("get"), native_fn("get", formdata_get));
-    methods.set_hidden_property(
-        String::from("getAll"),
-        native_fn("getAll", formdata_get_all),
-    );
-    methods.set_hidden_property(String::from("has"), native_fn("has", formdata_has));
-    methods.set_hidden_property(String::from("delete"), native_fn("delete", formdata_delete));
-    let entries = native_fn("entries", formdata_entries);
-    methods.set_hidden_property(libjs::vm::native_symbol::WELL_KNOWN_ITERATOR.into(), entries.clone());
-    methods.set_hidden_property(String::from("entries"), entries);
-    methods.set_hidden_property(String::from("keys"), native_fn("keys", formdata_keys));
-    methods.set_hidden_property(String::from("values"), native_fn("values", formdata_values));
-    methods.set_hidden_property(
-        String::from("forEach"),
-        native_fn("forEach", formdata_foreach),
-    );
-    form
-}
-
 /// Methods of a class live once on its prototype. Links `object` to it and
 /// answers where to put the methods while it does not have them yet.
 fn shared_methods(vm: &mut Vm, object: &JsValue, class: &str, method: &str) -> Option<JsValue> {
@@ -6049,14 +5976,18 @@ fn pair_iterator(vm: &mut Vm, pairs: fn(&JsValue) -> Vec<(String, String)>, key:
     vm.make_internal_iterator(items)
 }
 
-fn each_pair(vm: &mut Vm, pairs: Vec<(String, String)>, callback: &JsValue, this: Option<&JsValue>, list: &JsValue) -> JsValue {
+fn text_values(pairs: Vec<(String, String)>) -> Vec<(String, JsValue)> {
+    pairs.into_iter().map(|(name, value)| (name, JsValue::String(value.into()))).collect()
+}
+
+fn each_pair(vm: &mut Vm, pairs: Vec<(String, JsValue)>, callback: &JsValue, this: Option<&JsValue>, list: &JsValue) -> JsValue {
     if !callback.is_function() {
         vm.throw_native(vm.make_type_error("forEach needs a function"));
         return JsValue::Undefined;
     }
     let this = this.cloned().unwrap_or(JsValue::Undefined);
     for (name, value) in pairs {
-        vm.call_value(callback, &[JsValue::String(value.into()), JsValue::String(name.into()), list.clone()], this.clone());
+        vm.call_value(callback, &[value, JsValue::String(name.into()), list.clone()], this.clone());
         if vm.last_exception.is_some() {
             break;
         }
@@ -9070,187 +9001,6 @@ mod tests {
             "score callback should receive a finite score"
         );
     }
-}
-
-/// Helper: read all [name, value] pairs from FormData's __entries.
-fn formdata_read_entries(vm: &Vm) -> Vec<(String, String)> {
-    let this = vm.current_this.clone();
-    if let JsValue::Object(ref obj_rc) = this {
-        if let Some(prop) = obj_rc.borrow().properties.get("__entries") {
-            if let JsValue::Array(ref arr_rc) = prop.value {
-                let arr = arr_rc.borrow();
-                let mut entries = Vec::new();
-                for i in 0..arr.length {
-                    if let Some(elem) = arr.elements.get(&i) {
-                        if let JsValue::Array(ref pair_rc) = elem {
-                            let pair = pair_rc.borrow();
-                            let name = pair
-                                .elements
-                                .get(&0)
-                                .map(|v| v.to_js_string())
-                                .unwrap_or_default();
-                            let value = pair
-                                .elements
-                                .get(&1)
-                                .map(|v| v.to_js_string())
-                                .unwrap_or_default();
-                            entries.push((name, value));
-                        }
-                    }
-                }
-                return entries;
-            }
-        }
-    }
-    Vec::new()
-}
-
-/// Helper: write entries back to FormData's __entries.
-fn formdata_write_entries(vm: &Vm, entries: &[(String, String)]) {
-    let this = vm.current_this.clone();
-    if let JsValue::Object(ref obj_rc) = this {
-        let pairs: Vec<JsValue> = entries
-            .iter()
-            .map(|(n, v)| {
-                JsValue::new_array(alloc::vec![
-                    JsValue::String(n.clone().into()),
-                    JsValue::String(v.clone().into()),
-                ])
-            })
-            .collect();
-        obj_rc
-            .borrow_mut()
-            .set(String::from("__entries"), JsValue::new_array(pairs));
-    }
-}
-
-fn formdata_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(vm, args, 0);
-    let value = arg_string(vm, args, 1);
-    let mut entries = formdata_read_entries(vm);
-    entries.push((name, value));
-    formdata_write_entries(vm, &entries);
-    JsValue::Undefined
-}
-
-fn formdata_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(vm, args, 0);
-    let value = arg_string(vm, args, 1);
-    let mut entries = formdata_read_entries(vm);
-    let mut replacement = Some(value);
-    entries.retain_mut(|(key, current)| {
-        if key != &name {
-            return true;
-        }
-        let Some(value) = replacement.take() else {
-            return false;
-        };
-        *current = value;
-        true
-    });
-    if let Some(value) = replacement {
-        entries.push((name, value));
-    }
-    formdata_write_entries(vm, &entries);
-    JsValue::Undefined
-}
-
-fn formdata_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(vm, args, 0);
-    let entries = formdata_read_entries(vm);
-    for (n, v) in &entries {
-        if n == &name {
-            return JsValue::String(v.clone().into());
-        }
-    }
-    JsValue::Null
-}
-
-fn formdata_get_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(vm, args, 0);
-    let entries = formdata_read_entries(vm);
-    let vals: Vec<JsValue> = entries
-        .iter()
-        .filter(|(n, _)| n == &name)
-        .map(|(_, v)| JsValue::String(v.clone().into()))
-        .collect();
-    JsValue::new_array(vals)
-}
-
-fn formdata_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(vm, args, 0);
-    let entries = formdata_read_entries(vm);
-    JsValue::Bool(entries.iter().any(|(n, _)| n == &name))
-}
-
-fn formdata_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(vm, args, 0);
-    let mut entries = formdata_read_entries(vm);
-    entries.retain(|(n, _)| n != &name);
-    formdata_write_entries(vm, &entries);
-    JsValue::Undefined
-}
-
-// Web IDL pair iterators read the current entry list on every step.
-// A snapshot would lose appends and keep deleted values alive.
-fn formdata_iterator(vm: &Vm, kind: &str) -> JsValue {
-    let mut iter = JsObject::with_tag("FormData Iterator");
-    iter.prototype = Some(vm.iterator_proto.clone());
-    iter.set_hidden("__form".into(), vm.current_this.clone());
-    iter.set_hidden("__index".into(), JsValue::Number(0.0));
-    iter.set_hidden("__kind".into(), JsValue::String(kind.into()));
-    iter.set_hidden("next".into(), native_fn("next", formdata_next));
-    JsValue::Object(Rc::new(RefCell::new(iter)))
-}
-
-fn formdata_next(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    let iter = &vm.current_this;
-    if !matches!(iter, JsValue::Object(o) if o.borrow().internal_tag.as_deref() == Some("FormData Iterator")) {
-        let error = vm.make_type_error("Invalid FormData iterator receiver");
-        vm.throw_native(error);
-        return JsValue::Undefined;
-    }
-    let index = iter.get_property("__index").to_number() as usize;
-    let entries = iter.get_property("__form").get_property("__entries");
-    let pair = match entries {
-        JsValue::Array(list) => list.borrow().get(index),
-        _ => JsValue::Undefined,
-    };
-    let result = JsValue::new_object();
-    if let JsValue::Array(pair) = pair {
-        let pair = pair.borrow();
-        let value = match iter.get_property("__kind").to_js_string().as_str() {
-            "keys" => pair.get(0),
-            "values" => pair.get(1),
-            _ => JsValue::new_array(alloc::vec![pair.get(0), pair.get(1)]),
-        };
-        iter.set_hidden_property("__index".into(), JsValue::Number(index as f64 + 1.0));
-        result.set_property("value".into(), value);
-        result.set_property("done".into(), JsValue::Bool(false));
-    } else {
-        iter.set_hidden_property("__form".into(), JsValue::Undefined);
-        result.set_property("value".into(), JsValue::Undefined);
-        result.set_property("done".into(), JsValue::Bool(true));
-    }
-    result
-}
-
-fn formdata_entries(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    formdata_iterator(vm, "entries")
-}
-
-fn formdata_keys(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    formdata_iterator(vm, "keys")
-}
-
-fn formdata_values(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    formdata_iterator(vm, "values")
-}
-
-fn formdata_foreach(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let (form, entries) = (vm.current_this.clone(), formdata_read_entries(vm));
-    each_pair(vm, entries, &callback, args.get(1), &form)
 }
 
 // ═══════════════════════════════════════════════════════════

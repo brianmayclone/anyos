@@ -256,6 +256,7 @@ pub fn make_request_constructor() -> JsValue {
             proto.set(String::from("signal"), JsValue::Null);
             install_body_accessors(&mut proto);
             proto.set("blob".into(), native_fn("blob", body_blob));
+            proto.set("formData".into(), native_fn("formData", body_form_data));
         }
     }
     if let JsValue::Function(func) = &ctor {
@@ -530,6 +531,24 @@ fn body_blob(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     wrap_promise_resolve(vm, blob)
 }
 
+fn body_form_data(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if let Err(rejected) = consume_response(vm, body_form_data) {
+        return rejected;
+    }
+    if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, body_form_data)) {
+        return pending;
+    }
+    let bytes = http::Body::from_js(&vm.current_this.get_property("__body")).bytes;
+    let mime = vm.current_this.get_property("headers").get_property("_headers").get_property("content-type");
+    match super::form_data::parse(vm, &bytes, &mime.to_js_string()) {
+        Some(form) => wrap_promise_resolve(vm, form),
+        None => {
+            let error = vm.make_type_error("The body is not a form");
+            native_promise::promise_reject(vm, &[error])
+        }
+    }
+}
+
 fn body_array_buffer(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if let Err(rejected) = consume_response(vm, body_array_buffer) {
         return rejected;
@@ -670,6 +689,7 @@ fn make_response(vm: &mut Vm, status: f64, status_text: &str, url: &str, body: O
         String::from("arrayBuffer"),
         native_fn("arrayBuffer", body_array_buffer),
     );
+    obj.set("formData".into(), native_fn("formData", body_form_data));
     obj.set(String::from("clone"), native_fn("clone", resp_clone));
 
     JsValue::Object(Rc::new(RefCell::new(obj)))
@@ -828,7 +848,7 @@ pub fn native_headers_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     methods.set_hidden_property("forEach".into(), native_fn("forEach", |vm, args| {
         let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
         let headers = vm.current_this.clone();
-        super::each_pair(vm, sorted_headers(&headers), &callback, args.get(1), &headers)
+        super::each_pair(vm, super::text_values(sorted_headers(&headers)), &callback, args.get(1), &headers)
     }));
     super::install_pair_iterators(&methods,
         |vm, _| super::pair_iterator(vm, sorted_headers, true, true),

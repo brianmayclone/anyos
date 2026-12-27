@@ -2799,6 +2799,12 @@ fn search_param_pairs(params: &JsValue) -> Option<Vec<(String, String)>> {
     Some(pairs)
 }
 
+/// The pairs of an `application/x-www-form-urlencoded` text.
+pub(super) fn parse_search_params(vm: &mut Vm, text: String) -> Vec<(String, String)> {
+    let list = win_url_search_params(vm, &[JsValue::String(text.into())]);
+    search_param_pairs(&list).unwrap_or_default()
+}
+
 fn set_search_param_pairs(params: &JsValue, entries: Vec<(String, String)>) {
     let entries = entries
         .into_iter()
@@ -2939,7 +2945,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     methods.set_hidden_property("forEach".into(), native_fn("forEach", |vm, args| {
         let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
         let params = vm.current_this.clone();
-        super::each_pair(vm, search_param_pairs(&params).unwrap_or_default(), &callback, args.get(1), &params)
+        super::each_pair(vm, super::text_values(search_param_pairs(&params).unwrap_or_default()), &callback, args.get(1), &params)
     }));
     super::install_pair_iterators(&methods,
         |vm, _| super::pair_iterator(vm, |params| search_param_pairs(params).unwrap_or_default(), true, true),
