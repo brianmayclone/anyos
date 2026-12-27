@@ -526,8 +526,13 @@ int WIN(SetForegroundWindow, 4) SetForegroundWindow(u32 hwnd) {
 }
 u32 __stdcall GetParent(u32);
 u32 WIN(GetWindow, 8) GetWindow(u32 hwnd, u32 cmd) {
-    if (cmd == 4 && hwnd && window_proc(hwnd)) // GW_OWNER, a child has none
-        return GetWindowLongW(hwnd, -16) & 0x40000000 ? 0 : GetParent(hwnd);
+    if (cmd == 4 && hwnd && window_proc(hwnd)) { // GW_OWNER, a child has none
+        if (GetWindowLongW(hwnd, -16) & 0x40000000) return 0;
+        // GetParent names the owner of a popup only.
+        u32 owner = GetParent(hwnd);
+        if (!owner) owner = GetWindowLongW(hwnd, -8);
+        return owner == (u32)-3 ? 0 : owner; // HWND_MESSAGE
+    }
     return wxe_call(0x162, hwnd, cmd, 0, 0);
 }
 short WIN(GetAsyncKeyState, 4) GetAsyncKeyState(int vk) { return (short)wxe_call(0x164, vk, 0, 0, 0); }
