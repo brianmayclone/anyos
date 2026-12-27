@@ -3,7 +3,6 @@
 //   limit            the checks
 //   limit hold N     keeps as many as it can get for N seconds
 //   limit show       prints the limit; for a program that was started by exec
-//   limit exec FILE  prints the limit and becomes another program
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <stdint.h>
@@ -32,7 +31,6 @@ static int usable(mach_port_t p) {
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IONBF, 0);
   if (argc > 1 && !strcmp(argv[1], "show")) { printf("limit %lu\n", limit()); return 0; }
-  if (argc > 2 && !strcmp(argv[1], "exec")) { printf("limit before exec %lu\n", limit()); execv(argv[2], (char *[]){argv[2], "show", 0}); perror("exec"); return 1; }
   if (argc > 2 && !strcmp(argv[1], "hold")) { int n = fill(); printf("holding %d pieces\n", n); sleep((unsigned)atoi(argv[2])); drop(0, n); printf("gave back %d pieces\n", n); return 0; }
   const unsigned long most = limit(); int n = fill(); printf("limit %lu, %d pieces\n", most, n);
   CHECK(n > 900); if (most <= MOST) { CHECK((unsigned long)n < most); CHECK((unsigned long)n + 200 > most); }

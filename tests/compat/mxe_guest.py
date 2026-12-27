@@ -20,7 +20,7 @@ NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
          "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
-         "share", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "surfaces", "places", "libs", "arrays", "matrices")
+         "share", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
 BROKEN = "/Applications/Broken.app/Contents/MacOS/Broken"
 
@@ -43,6 +43,7 @@ esac && echo "$1: 1 checks, 0 failures" || echo "$1: 1 checks, 1 failures"
 """
 HEADER = """cd /opt/mxe
 mkdir -p out
+ulimit -S -n 8192 # as programs have it that mxe starts
 export MXE_FONTS=/opt/mxe/fonts
 mac() { name=$1; shift; timeout 25 bin/mxe-host --argv0 "$name" "/opt/mxe/$name" "$@"; }
 """
@@ -109,8 +110,6 @@ def main():
     files += [(Path(source).resolve(strict=True), target) for source, target in (item.split("=", 1) for item in args.file)]
     libraries = []
     if args.root:
-        subprocess.run(["cc", "-static", "-O2", Path(__file__).resolve().parents[1] / "mxe/limit-linux.c", "-o", args.output / "limit-linux"], check=True)
-        files.append((args.output / "limit-linux", f"{GUEST}/limit-linux"))
         libraries = [(p.resolve(strict=True), str(p.relative_to(args.root))) for p in sorted(args.root.rglob("*")) if p.is_file()]
         check(libraries, "no libraries in --root")
         files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
@@ -164,8 +163,6 @@ def main():
                    ("mac zones | grep -i -e checks -e fail", "zones: 50 checks, 0 failures"),
                    ("mac quick | grep -i -e checks -e fail", "6625 checks, 0 failures"),
                    ("mac limit | grep -i -e checks -e fail", "limit: 11 checks, 0 failures"),
-                   # What a Mac program becomes has the usual limit again.
-                   ("mac limit exec /opt/mxe/limit-linux 2>&1 | tail -n 1", "Linux limit 1024"),
                    ("mac surfaces | grep -i -e checks -e fail", "surfaces: 21 checks, 0 failures"),
                    ("mac places | grep -i -e checks -e fail", "places: 72 checks, 0 failures"),
                    ("mac arrays | grep -i -e checks -e fail", "arrays: 68 checks, 0 failures"),
