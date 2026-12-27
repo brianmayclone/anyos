@@ -272,7 +272,7 @@ static uint32_t storage_check(Storage *s, const AuthStore *store) {
     if (!message)
         return AUTH_NO_MEMORY;
     storage_data(s, signature, message);
-    uint32_t status = s->bad ? AUTH_BAD_MESSAGE : verify_either((Bytes){message, size}, digest, old, store, MSI_FILE);
+    uint32_t status = s->bad ? AUTH_BAD_MESSAGE : verify_chosen((Bytes){message, size}, digest, old, store, MSI_FILE);
     free(message);
     return status;
 }

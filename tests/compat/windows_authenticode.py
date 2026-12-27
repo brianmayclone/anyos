@@ -36,7 +36,12 @@ class Store(c.Structure):
                 ("root_crl", Bytes), ("signing_crl", Bytes), ("timestamp_crl", Bytes),
                 ("record", c.c_void_p), ("context", c.c_void_p),
                 ("root2011", Bytes), ("root2011_crl", Bytes), ("signing2011_crl", Bytes),
-                ("legacy", c.c_int), ("signing2024_crl", Bytes * 2), ("anchor", c.c_void_p), ("purposes", c.POINTER(Bytes))]
+                ("legacy", c.c_int), ("signing2024_crl", Bytes * 2), ("anchor", c.c_void_p), ("purposes", c.POINTER(Bytes)), ("choice", c.c_void_p)]
+
+
+class Choice(c.Structure):
+    """Which signature counts: AuthChoice"""
+    _fields_ = [("index", c.c_uint32), ("only", c.c_int), ("others", c.c_uint32), ("checked", c.c_uint32)]
 
 
 def build(folder):

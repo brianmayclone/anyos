@@ -34,9 +34,19 @@ typedef struct {
     uintptr_t state;
     const u16 *url;
     u32 flags, context;
-    const void *settings;
+    struct Settings *settings;
 } Trust;
 _Static_assert(sizeof(Trust) == (sizeof(void *) == 4 ? 52 : 88), "WINTRUST_DATA");
+// CERT_STRONG_SIGN_PARA and WINTRUST_SIGNATURE_SETTINGS
+typedef struct {
+    u32 size, choice;
+    const char *oid;
+} Strong;
+typedef struct Settings {
+    u32 size, index, flags, others, checked;
+    const Strong *policy;
+} Settings;
+_Static_assert(sizeof(Settings) == (sizeof(void *) == 4 ? 24 : 32), "WINTRUST_SIGNATURE_SETTINGS");
 _Static_assert(sizeof(FileInfo) == 4 * sizeof(void *), "WINTRUST_FILE_INFO");
 
 static const u32 generic_v2[] = {0x00aac56b, 0x11d0cd44, 0xc000c28c, 0xee95c24f};
@@ -479,6 +489,24 @@ u32 wxe_trust_package(Bytes signature, AuthPackage *digests, u16 *publisher, u32
     return status;
 }
 
+// What a caller may ask for in WINTRUST_SIGNATURE_SETTINGS. The policies of
+// Windows for strong signatures want SHA-256 and 2048 bits or more. The checks
+// here do so except for the old profile, which is then not used.
+static int read_settings(const Settings *s, AuthChoice *choice, int *strong) {
+    enum { VERIFY_SPECIFIC = 1, COUNT_OTHERS = 2 };
+    if (s->size < sizeof *s || (s->flags & ~(u32)(VERIFY_SPECIFIC | COUNT_OTHERS))) return 0;
+    if (s->policy) {
+        static const char current[] = "1.3.6.1.4.1.311.72.1.1"; // szOID_CERT_STRONG_SIGN_OS_1, and its prefix
+        const Strong *p = s->policy;
+        if (p->size < sizeof *p || p->choice != 2 || !p->oid) return 0;
+        u32 n = 0;
+        while (current[n] && p->oid[n] == current[n]) ++n;
+        if (p->oid[n] || (n != sizeof current - 1 && n != sizeof current - 3)) return 0;
+        *strong = 1;
+    }
+    *choice = (AuthChoice){s->index, s->flags & VERIFY_SPECIFIC, 0, 0};
+    return 1;
+}
 // The checks cover the whole chain with its revocation lists, so flags that
 // ask for less, for no user interface or for cached lists change nothing. Only
 // the SHA-1 profile and that of other vendors have no such lists and refuse
@@ -492,8 +520,12 @@ static u32 verify_trust(uintptr_t window, const void *action, Trust *data) {
     if (data->action == 2) // WTD_STATEACTION_CLOSE
         return release(data);
     if (data->choice != 1 || data->action > 1 || data->state || data->policy || data->sip ||
-        data->revocation > 1 || data->context > 1 || (data->flags & ~(u32)TRUST_FLAGS) ||
-        (data->size == sizeof *data && data->settings))
+        data->revocation > 1 || data->context > 1 || (data->flags & ~(u32)TRUST_FLAGS))
+        return AUTH_UNSUPPORTED;
+    Settings *settings = data->size == sizeof *data ? data->settings : NULL;
+    AuthChoice choice;
+    int strong = 0;
+    if (settings && !read_settings(settings, &choice, &strong))
         return AUTH_UNSUPPORTED;
     const FileInfo *info = data->file;
     if (!info || info->size != sizeof *info || !info->path || !*info->path)
@@ -515,8 +547,9 @@ static u32 verify_trust(uintptr_t window, const void *action, Trust *data) {
         // SHA-1 has no revocation lists here. WTD_REVOKE_NONE needs none. With
         // WTD_CACHE_ONLY_URL_RETRIEVAL a list that is not there is no error
         // either: Windows allows that by default (WTPF_OFFLINEOK_IND and _COM).
-        store.legacy = !data->revocation && (!(data->flags & (0x20 | 0x40 | 0x80)) || (data->flags & 0x1000));
+        store.legacy = !strong && !data->revocation && (!(data->flags & (0x20 | 0x40 | 0x80)) || (data->flags & 0x1000));
         store.anchor = wxe_tls_root;
+        store.choice = settings ? &choice : NULL;
         if (data->action == 1) {
             store.record = record;
             store.context = &state;
@@ -524,6 +557,10 @@ static u32 verify_trust(uintptr_t window, const void *action, Trust *data) {
         status = auth_file((void *)handle, read_exact, (u32)size, &store);
         if (!status && store.record)
             status = publish(state, data, window, store.now);
+        if (settings) {
+            settings->others = choice.others;
+            settings->checked = choice.checked;
+        }
         wxe_free_trust(&store);
     }
     if (info->file)

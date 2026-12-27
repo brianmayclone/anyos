@@ -627,6 +627,17 @@ All revocation lists of a chain are evaluated. A revocation is reported before a
 expired certificate and before a list that is not available.
 `tests/compat/windows_revocation_order.py` tests that with an authority of its own.
 
+The setup passes `WINTRUST_SIGNATURE_SETTINGS`. They name the signature that
+counts, ask for the number of further ones, or ask for strong algorithms.
+Asking for the number changes no result. These are refused: an index behind the
+last signature, an unknown flag or policy, and SHA-1 under a strong policy.
+`CERT_CHAIN_POLICY_MICROSOFT_ROOT` looks only at the root of a chain. An expired
+certificate or a missing revocation list stays in the errors of the chain, in
+the base policy and in `WinVerifyTrust`.
+`tests/compat/windows_signature_choice.py` runs the checker on the host with
+changed files, a foreign root and an expired signature without a time.
+`tests/compat/windows_signature_settings.c` does the same with the Windows calls.
+
 For catalogs, also pass `--catalog-root` with the DER certificate for
 Microsoft Root Certificate Authority 2011. Include
 `MicRooCerAut2011_2011_03_22.crl` and `MicCodSigPCA2011_2011-07-08.crl`

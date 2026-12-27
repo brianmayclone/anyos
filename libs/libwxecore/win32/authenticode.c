@@ -776,30 +776,37 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
     uint32_t vendor = vendor_message(signature, digest, store, kind);
     return !vendor || status == (uint32_t)AUTH_BAD_MESSAGE ? vendor : status;
 }
-// The signature that an older one carries in an attribute without a signature
-// of its own. It covers the whole file as if it were alone.
-static int second_signature(Bytes input, Bytes *second) {
+// The signatures that the first one carries in an attribute without a signature
+// of its own. Each covers the whole file as if it were alone. Returns their
+// number, UINT32_MAX if the message is damaged, and finds the one at INDEX.
+static uint32_t further_signatures(Bytes input, uint32_t index, Bytes *found) {
     static const uint8_t nested_oid[] = {43, 6, 1, 4, 1, 130, 55, 2, 4, 1};
-    Bytes outer, id, wrapper, fields, signers, values, found = {0};
+    Bytes outer, id, wrapper, fields, signers, values, one;
     Signer signer = {0};
+    uint32_t count = 0;
+    *found = (Bytes){0};
     if (!der(&input, 0x30, &outer, NULL) || !oid(&outer, &id) || !IS_OID(id, signed_oid) ||
         !der(&outer, 0xa0, &wrapper, NULL) || outer.n || !der(&wrapper, 0x30, &fields, NULL) || wrapper.n ||
         !der(&fields, 2, NULL, NULL) || !der(&fields, 0x31, NULL, NULL) || !der(&fields, 0x30, NULL, NULL) ||
         !der(&fields, 0xa0, NULL, NULL) || !der(&fields, 0x31, &signers, NULL) || fields.n ||
         !signer_info(&signers, &signer) || signers.n)
-        return 0;
+        return UINT32_MAX;
     for (Bytes list = signer.unauthenticated; list.n;) {
         if (!attribute(&list, &id, &values))
-            return 0;
-        if (IS_OID(id, nested_oid) && (found.n || !der(&values, 0x30, NULL, &found) || values.n))
-            return 0;
+            return UINT32_MAX;
+        while (IS_OID(id, nested_oid) && values.n) {
+            if (!der(&values, 0x30, NULL, &one))
+                return UINT32_MAX;
+            if (count++ == index)
+                *found = one;
+        }
     }
-    *second = found;
-    return found.n != 0;
+    return count;
 }
-// A file's signature with SHA-256 or, from before 2016, with SHA-1.
+// A file's signature with SHA-256 or, from before 2016, with SHA-1. CHECKED is
+// the one that was accepted: 0, or 1 for the new one beside an old one.
 static uint32_t verify_either(Bytes signature, const uint8_t digest[32], const uint8_t old[20],
-                              const AuthStore *store, enum FileKind kind) {
+                              const AuthStore *store, enum FileKind kind, uint32_t *checked) {
     // The digest algorithms are signed, so a file belongs to one profile only.
     uint32_t result = verify_message(signature, digest, store, kind);
     if (result != (uint32_t)AUTH_BAD_MESSAGE || !store)
@@ -815,8 +822,39 @@ static uint32_t verify_either(Bytes signature, const uint8_t digest[32], const u
     // digest belongs to this file, and its signer signed it.
     Bytes second;
     if (result && legacy != (uint32_t)AUTH_BAD_MESSAGE && legacy != (uint32_t)AUTH_BAD_DIGEST &&
-        second_signature(signature, &second))
+        further_signatures(signature, 0, &second) == 1) {
         result = verify_message(second, digest, store, kind);
+        *checked = !result;
+    }
+    return result;
+}
+// The same for a caller that names one of several signatures, or that wants to
+// know their number. Asking for the number alone changes nothing in the result.
+static uint32_t verify_chosen(Bytes signature, const uint8_t digest[32], const uint8_t old[20],
+                              const AuthStore *store, enum FileKind kind) {
+    AuthChoice *choice = store ? store->choice : NULL;
+    uint32_t checked = 0;
+    if (!choice)
+        return verify_either(signature, digest, old, store, kind, &checked);
+    Bytes one;
+    choice->others = further_signatures(signature, choice->index - 1, &one);
+    if (choice->others == UINT32_MAX) {
+        choice->others = 0;
+        return AUTH_BAD_MESSAGE;
+    }
+    uint32_t result;
+    if (!choice->only) {
+        result = verify_either(signature, digest, old, store, kind, &checked);
+    } else if (choice->index > choice->others) {
+        return AUTH_NO_SIGNATURE;
+    } else {
+        checked = choice->index;
+        result = verify_message(checked ? one : signature, digest, store, kind);
+        if (!checked && store->legacy && result == (uint32_t)AUTH_BAD_MESSAGE)
+            result = legacy_message(signature, old, store, kind);
+    }
+    if (!result)
+        choice->checked = checked;
     return result;
 }
 #include "authenticode_msi.h"
@@ -964,7 +1002,7 @@ static uint32_t verify_file(Reader *r, const AuthStore *store) {
     }
     uint8_t old[20];
     br_sha1_out(&r->legacy, old);
-    return verify_either(signature, digest, old, store, pe ? PE_FILE : CAB_FILE);
+    return verify_chosen(signature, digest, old, store, pe ? PE_FILE : CAB_FILE);
 }
 
 uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *store) {

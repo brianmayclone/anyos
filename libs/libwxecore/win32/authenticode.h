@@ -35,6 +35,13 @@ typedef struct {
     Bytes algorithm, public_key;
     AuthTime start, end;
 } AuthCertificate;
+// Which signature of a file counts: the first one, 0, or one that it carries.
+typedef struct {
+    uint32_t index;
+    int only;         // else the others may answer for it
+    uint32_t others;  // out: number of signatures beside the first one
+    uint32_t checked; // out: the one that was accepted
+} AuthChoice;
 typedef struct {
     Bytes root;
     AuthTime now;
@@ -56,6 +63,8 @@ typedef struct {
     // Identifiers of which the signer's certificate must name one as its
     // purpose, up to an empty one. NULL asks for none beyond signing code.
     const Bytes *purposes;
+    // For WINTRUST_SIGNATURE_SETTINGS, NULL without them
+    AuthChoice *choice;
 } AuthStore;
 // SHA-256 values that the signature of an MSIX package covers.
 typedef struct {
