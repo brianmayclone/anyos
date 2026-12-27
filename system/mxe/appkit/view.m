@@ -59,7 +59,7 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
 }
 - (void)dealloc { [_drawable clearDrawable]; [_layer _setHost:nil]; [_layer release]; [self _forget]; [self _forgetRules]; [_rules release]; for (NSView *v in _subviews) { v->_superview = nil; if (v->_next == self) v->_next = nil; if (v->_controller && v->_controller->_next == self) v->_controller->_next = nil; } [_subviews release]; [_context release]; [_toolTip release]; [_identifier release]; [super dealloc]; }
 
-- (NSWindow *)window { return _window; } - (NSView *)superview { return _superview; } - (NSArray *)subviews { return [[_subviews copy] autorelease]; }
+- (NSWindow *)window { return _window; } - (NSView *)superview { return _superview ? _superview : frame_of_content(self); } - (NSArray *)subviews { return [[_subviews copy] autorelease]; }
 - (NSView *)opaqueAncestor { return self; }
 - (BOOL)isFlipped { return NO; } - (BOOL)isOpaque { return NO; }
 // No view fills the screen without its window.

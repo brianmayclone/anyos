@@ -87,7 +87,22 @@ static void pattern(void) {
   CHECK(same && at(b, 50, 8)[3] == 0);
 }
 
+@interface NSTextView (Client)
+- (NSDictionary *)markedTextAttributes; - (NSRange)markedRange; - (NSUInteger)characterIndexForInsertionAtPoint:(NSPoint)p; - (BOOL)writeSelectionToPasteboard:(NSPasteboard *)p types:(NSArray *)t; - (BOOL)readSelectionFromPasteboard:(NSPasteboard *)p;
+@end
+@interface NSAttributedString (Words) - (NSUInteger)nextWordFromIndex:(NSUInteger)i forward:(BOOL)on; @end
+@interface NSColorList : NSObject - (id)initWithName:(NSString *)n; - (void)setColor:(NSColor *)c forKey:(NSString *)k; - (void)insertColor:(NSColor *)c key:(NSString *)k atIndex:(NSUInteger)i; - (NSColor *)colorWithKey:(NSString *)k; - (NSArray *)allKeys; @end
+static void client(void) {
+  NSTextView *v = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)]; v.string = @"one two";
+  CHECK([v.markedTextAttributes count] && v.markedRange.location == NSNotFound);
+  CHECK([v characterIndexForInsertionAtPoint:NSMakePoint(0, 5)] == 0 && [v characterIndexForInsertionAtPoint:NSMakePoint(290, 5)] == 7);
+  NSPasteboard *p = [NSPasteboard pasteboardWithUniqueName]; CHECK(![v writeSelectionToPasteboard:p types:@[NSPasteboardTypeString]]); v.selectedRange = NSMakeRange(4, 3); CHECK([v writeSelectionToPasteboard:p types:@[NSPasteboardTypeString]] && [[p stringForType:NSPasteboardTypeString] isEqual:@"two"]);
+  v.selectedRange = NSMakeRange(0, 3); CHECK([v readSelectionFromPasteboard:p] && [v.string isEqual:@"two two"]);
+  NSAttributedString *w = [[NSAttributedString alloc] initWithString:@"one, two three"]; CHECK([w nextWordFromIndex:1 forward:YES] == 5 && [w nextWordFromIndex:12 forward:NO] == 9 && [w nextWordFromIndex:9 forward:NO] == 5 && [w nextWordFromIndex:14 forward:YES] == 14);
+  NSColorList *l = [[NSColorList alloc] initWithName:@"x"]; [l setColor:NSColor.redColor forKey:@"a"]; [l insertColor:NSColor.blueColor key:@"b" atIndex:0]; [l setColor:NSColor.greenColor forKey:@"a"]; CHECK([l.allKeys isEqual:(@[@"b", @"a"])] && [[l colorWithKey:@"a"] isEqual:NSColor.greenColor]);
+}
 int main(void) {
+    client();
   @autoreleasepool { lines(); pattern(); printf("glyphs: %d checks, %d failures\n", checks, failures); }
   return failures != 0;
 }

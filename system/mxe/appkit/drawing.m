@@ -130,6 +130,7 @@ static CGFloat usual_width = 1;
 + (void)strokeRect:(NSRect)r { [[self bezierPathWithRect:r] stroke]; }
 + (void)strokeLineFromPoint:(NSPoint)a toPoint:(NSPoint)b { NSBezierPath *p = [self bezierPath]; [p moveToPoint:a]; [p lineToPoint:b]; [p stroke]; }
 + (void)clipRect:(NSRect)r { NSRectClip(r); }
+- (CGPathRef)CGPath { return _p; } - (void)setCGPath:(CGPathRef)p { CGMutablePathRef n = p ? CGPathCreateMutableCopy(p) : CGPathCreateMutable(); CGPathRelease(_p); _p = n; }
 - (void)moveToPoint:(NSPoint)p { CGPathMoveToPoint(_p, NULL, p.x, p.y); }
 - (void)lineToPoint:(NSPoint)p { if (CGPathIsEmpty(_p)) [NSException raise:NSGenericException format:@"*** -[NSBezierPath lineToPoint:]: no current point"]; CGPathAddLineToPoint(_p, NULL, p.x, p.y); }
 - (void)curveToPoint:(NSPoint)p controlPoint1:(NSPoint)a controlPoint2:(NSPoint)b { if (CGPathIsEmpty(_p)) [NSException raise:NSGenericException format:@"*** -[NSBezierPath curveToPoint:]: no current point"]; CGPathAddCurveToPoint(_p, NULL, a.x, a.y, b.x, b.y, p.x, p.y); }

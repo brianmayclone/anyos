@@ -11,6 +11,8 @@ import time
 
 os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "MXE/as a user")
 from common_base import DISK, ROOT, overlay
+from PIL import Image, ImageChops
+
 from linux_gui import boot, parser
 from overlay_files import inject_esp_kernel
 from qmp_mouse import pointer
@@ -25,11 +27,22 @@ FAILED = rb"MXE_LAUNCH_FAILED"
 WINDOW = rb"first_present tid=(\d+) win=\d+ size=(\d+)x(\d+)"
 
 
+def same(folder, first, second):
+    """Whether two pictures show the same windows. The menu bar and the dock may differ."""
+    a, b = (Image.open(folder / f"verify-{name}.png").convert("RGB") for name in (first, second))
+    if a.size != b.size:
+        return False
+    inner = (0, 27, a.width, a.height - 80)
+    changed = ImageChops.difference(a.crop(inner), b.crop(inner)).convert("L").point(lambda v: 255 * (v > 6))
+    return changed.histogram()[255] < a.width * a.height * .01
+
+
 def main():
     cli = parser()
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     cli.add_argument("--host", type=Path, help="mxe-host executable")
     cli.add_argument("--command", type=Path, help="mxe command of anyOS")
+    cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
     cli.add_argument("--root", type=Path, help="libraries built by system/mxe/libraries.py")
     cli.add_argument("--root-arm64", type=Path, help="the same for ARM64")
     cli.add_argument("--dmg", type=Path, required=True, help="disk image with one application")
@@ -44,7 +57,7 @@ def main():
     args.output = args.output.resolve()
     args.output.mkdir(parents=True)
     disk = args.output / "test.qcow2"
-    parts = ((args.host, "/System/mxe/bin/mxe-host"), (args.command, "/System/bin/mxe"), (args.dmg, f"{FOLDER}/{args.name}{args.dmg.suffix}"))
+    parts = ((args.host, "/System/mxe/bin/mxe-host"), (args.command, "/System/bin/mxe"), (args.anyui, "/Libraries/libanyui.so"), (args.dmg, f"{FOLDER}/{args.name}{args.dmg.suffix}"))
     libraries = [(p.resolve(), f"/System/mxe/{name}/{p.relative_to(root)}") for root, name in ((args.root, "root"), (args.root_arm64, "root-arm64")) if root
                  for p in sorted(root.rglob("*")) if p.is_file()]
     overlay(base, disk, [(path.resolve(strict=True), target) for path, target in parts if path] + libraries)
@@ -93,6 +106,9 @@ def main():
                     if re.search(rb"exit: tid=%d " % process, text):
                         report(False, f"{what}: it ended by itself")
                         return None
+                    if same(args.output, "before", what):
+                        report(False, f"{what}: its windows are gone")
+                        return None
                     report(True, what)
                     return process
                 except TimeoutError:
@@ -122,6 +138,9 @@ def main():
                 report(False, f"{what}: still there")
                 return False
 
+            click(FIRST_ICON)
+            time.sleep(.7)
+            guest.screenshot("before")
             click(FIRST_ICON, 2)
             guest.wait(rb"MXE_IMAGE_CONFIRM", 240)
             time.sleep(.6)

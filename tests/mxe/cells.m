@@ -29,6 +29,15 @@ static void combo(void) {
   b.stringValue = @"100 %"; CHECK([c.stringValue isEqual:@"100 %"]);
 }
 
+// Very wide content, as programs use it for an endless scroll view. The desktop must go on with this program.
+static void wide(void) {
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(200, 200, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO;
+  NSScrollView *s = [[NSScrollView alloc] initWithFrame:w.contentView.bounds]; NSView *d = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 150000, 50)]; s.hasHorizontalScroller = YES; s.documentView = d; [w.contentView addSubview:s];
+  NSButton *b = [NSButton buttonWithTitle:@"Still here" target:nil action:NULL]; [d addSubview:b];
+  [w orderFront:nil]; d.frameSize = NSMakeSize(160000, 50); [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.3]];
+  CHECK(seen(drawn(b)) >= 40); [w close];
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     [NSApplication sharedApplication]; combo(); NSView *all = [[Flipped alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; CGFloat y = 10;
@@ -40,6 +49,7 @@ int main(int argc, char **argv) {
     NSButton *off = [NSButton checkboxWithTitle:@"Checked" target:nil action:NULL]; off.frame = check.frame; CHECK(differ(off, check)); off.state = NSControlStateValueOn; CHECK(!differ(off, check)); off.enabled = NO; CHECK(differ(off, check));
     NSSlider *other = [NSSlider sliderWithValue:80 minValue:0 maxValue:100 target:nil action:NULL]; other.frame = slide.frame; CHECK(differ(other, slide)); other.doubleValue = 30; CHECK(!differ(other, slide));
     NSSliderCell *c = (NSSliderCell *)slide.cell; CHECK([c isKindOfClass:[NSSliderCell class]]); CHECK(c.doubleValue == 30); c.integerValue = 40; CHECK(slide.doubleValue == 40); slide.doubleValue = 30; CHECK(c.floatValue == 30); { NSSliderCell *free = [[NSSliderCell alloc] init]; free.doubleValue = .5; CHECK(free.doubleValue == .5); } NSRect k = [c knobRectFlipped:NO]; CHECK(NSMidX(k) > 20 && NSMidX(k) < slide.bounds.size.width / 2); CHECK(!c.vertical);
+    wide();
     NSBitmapImageRep *b = drawn(all); CHECK(seen(b) > 2000); printf("cells: %d checks, %d failures\n", checks, failures); fflush(stdout);
     if (argc > 1 && !strcmp(argv[1], "show")) { NSImage *i = [[NSImage alloc] initWithSize:all.frame.size]; [i addRepresentation:b]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(200, 200, 300, 260) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; NSImageView *v = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; v.image = i; w.title = @"Cells"; w.contentView = v; [w makeKeyAndOrderFront:nil]; [NSApp run]; }
   }

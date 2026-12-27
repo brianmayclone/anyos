@@ -74,6 +74,11 @@ int main(void) {
         CHECK([@"Mac OS X" isCaseInsensitiveLike:@"mac*"] && ![@"Mac OS X" isLike:@"mac*"] && [@"Mac" isLike:@"M?c"]);
         // Toolkits put cells of their own into the controls.
         CHECK([OwnSearch cellClass] != [OwnCell class]); [OwnSearch setCellClass:[OwnCell class]]; CHECK([OwnSearch cellClass] == [OwnCell class] && [NSSearchField cellClass] != [OwnCell class] && [[[[OwnSearch alloc] initWithFrame:NSMakeRect(0, 0, 90, 20)] cell] isKindOfClass:[OwnCell class]]);
+        {
+            NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES]; NSView *c = w.contentView, *f = c.superview, *in = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 30, 40)]; [c addSubview:in];
+            CHECK(f && f == c.superview && !f.superview && f.window == w && f.subviews.count == 1 && f.subviews[0] == c && f.frame.size.height == w.frame.size.height);
+            CHECK(NSEqualRects([in convertRect:in.bounds toView:f], NSMakeRect(10, 20, 30, 40)) && in.superview == c && ![[NSView alloc] init].superview);
+        }
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

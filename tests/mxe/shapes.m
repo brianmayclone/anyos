@@ -30,6 +30,28 @@ static Shape shape(Bits *b) {
     for (int i = arc4random_uniform(6); i >= 0; i--) { CGRect r = any(); HIShapeUnionWithRect(s, &r); for (int y = r.origin.y; y < CGRectGetMaxY(r); y++) for (int x = r.origin.x; x < CGRectGetMaxX(r); x++) b->on[y][x] = true; }
     return s;
 }
+@interface NSBezierPath (Older)
+- (NSInteger)elementCount; - (NSBezierPathElement)elementAtIndex:(NSInteger)i associatedPoints:(NSPoint *)p; - (NSBezierPath *)bezierPathByFlatteningPath;
+- (void)transformUsingAffineTransform:(NSAffineTransform *)t; - (void)appendBezierPathWithGlyphs:(uint32_t *)g count:(NSInteger)n inFont:(NSFont *)f;
+@end
+@interface NSScrollView (Older) + (NSSize)frameSizeForContentSize:(NSSize)s hasHorizontalScroller:(BOOL)h hasVerticalScroller:(BOOL)v borderType:(NSUInteger)b; @end
+@interface NSCalendarDate : NSDate
++ (NSCalendarDate *)dateWithYear:(NSInteger)y month:(NSUInteger)m day:(NSUInteger)d hour:(NSUInteger)h minute:(NSUInteger)i second:(NSUInteger)s timeZone:(NSTimeZone *)z;
+- (NSInteger)dayOfMonth; - (NSInteger)hourOfDay; - (NSInteger)dayOfWeek; - (NSInteger)yearOfCommonEra;
+@end
+@interface NSDate (Older) - (NSCalendarDate *)dateWithCalendarFormat:(NSString *)f timeZone:(NSTimeZone *)z; @end
+static void older(void) {
+  NSBezierPath *p = [NSBezierPath bezierPath]; [p moveToPoint:NSMakePoint(0, 0)]; [p curveToPoint:NSMakePoint(30, 0) controlPoint1:NSMakePoint(0, 20) controlPoint2:NSMakePoint(30, 20)]; [p lineToPoint:NSMakePoint(30, -10)]; [p closePath];
+  NSPoint q[3]; CHECK(p.elementCount >= 4 && [p elementAtIndex:0 associatedPoints:q] == NSBezierPathElementMoveTo && [p elementAtIndex:1 associatedPoints:q] == NSBezierPathElementCurveTo && q[1].y == 20 && q[2].x == 30 && [p elementAtIndex:3 associatedPoints:NULL] == NSBezierPathElementClosePath);
+  NSBezierPath *f = p.bezierPathByFlatteningPath; BOOL straight = YES; CGFloat top = 0; for (NSInteger i = 0; i < f.elementCount; i++) { NSBezierPathElement k = [f elementAtIndex:i associatedPoints:q]; straight &= k != NSBezierPathElementCurveTo; if (k == NSBezierPathElementLineTo) top = fmax(top, q[0].y); } CHECK(straight && f.elementCount > 6 && top > 14 && top < 15.1);
+  BOOL thrown = NO; @try { [p elementAtIndex:99 associatedPoints:q]; } @catch (NSException *e) { thrown = [e.name isEqual:NSRangeException]; } CHECK(thrown);
+  NSAffineTransform *t = [NSAffineTransform transform]; [t translateXBy:5 yBy:7]; [p transformUsingAffineTransform:t]; [p elementAtIndex:0 associatedPoints:q]; CHECK(q[0].x == 5 && q[0].y == 7);
+  NSFont *font = [NSFont systemFontOfSize:20]; unichar c[2] = {'H', 'i'}; CGGlyph g[2]; CTFontGetGlyphsForCharacters((__bridge CTFontRef)font, c, g, 2); uint32_t wide[2] = {g[0], g[1]}; NSBezierPath *word = [NSBezierPath bezierPath]; [word moveToPoint:NSMakePoint(3, 4)]; [word appendBezierPathWithGlyphs:wide count:2 inFont:font]; CHECK(word.elementCount > 12 && word.currentPoint.x > 15 && word.currentPoint.y == 4);
+  CHECK([NSScrollView frameSizeForContentSize:NSMakeSize(10, 20) hasHorizontalScroller:YES hasVerticalScroller:YES borderType:1].width == 12);
+  NSTextView *v = [[NSTextView alloc] init]; CHECK([v.linkTextAttributes[NSForegroundColorAttributeName] numberOfComponents] == 4);
+  NSTimeZone *z = [NSTimeZone timeZoneForSecondsFromGMT:3600]; NSCalendarDate *d = [NSClassFromString(@"NSCalendarDate") dateWithYear:2026 month:12 day:27 hour:9 minute:5 second:7 timeZone:z];
+  CHECK(d.dayOfMonth == 27 && d.hourOfDay == 9 && d.dayOfWeek == 0 && d.yearOfCommonEra == 2026 && [d.description isEqual:@"2026-12-27 09:05:07 +0100"]); CHECK([[[NSDate dateWithTimeIntervalSinceReferenceDate:0] dateWithCalendarFormat:@"%d.%m.%Y" timeZone:z].description isEqual:@"01.01.2001"]);
+}
 int main(void) {
     @autoreleasepool {
     int right = 0;
@@ -50,6 +72,7 @@ int main(void) {
     int called = 0; CHECK(HIShapeEnumerate(two, 0, stop, &called) == -128 && called == 3);
     uint32_t pixels[16 * 16] = {0}; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(pixels, 16, 16, 8, 64, rgb, kCGImageAlphaPremultipliedLast);
     CGContextSetRGBFillColor(c, 1, 1, 1, 1); CHECK(!HIShapeReplacePathInCGContext(one, c)); CGContextFillPath(c); int white = 0; for (int i = 0; i < 256; i++) white += pixels[i] == 0xffffffff; CHECK(white == 40);
+    older();
     printf("shapes: %d checks, %d failures\n", checks, failures); }
     return failures != 0;
 }

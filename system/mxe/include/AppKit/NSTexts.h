@@ -106,6 +106,7 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 @property (readonly, nullable) NSLayoutManager *layoutManager;
 @property (assign, nullable) NSTextContainer *textContainer;
 @property NSSize textContainerInset;
+@property (readonly) NSPoint textContainerOrigin;
 @property (copy) NSDictionary<NSAttributedStringKey, id> *typingAttributes, *linkTextAttributes, *selectedTextAttributes;
 @property (copy, nullable) NSColor *insertionPointColor;
 @property BOOL allowsUndo, usesFindBar, usesFindPanel, incrementalSearchingEnabled, displaysLinkToolTips;

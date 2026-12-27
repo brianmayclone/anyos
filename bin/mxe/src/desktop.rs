@@ -16,6 +16,8 @@ use libanyui_client::{self as ui, dpi, Widget};
 use crate::microphone::{self, Microphone};
 
 const MAX_EDGE: u32 = 8192;
+/// Views inside a window may be larger than it: what a scroll view moves.
+const MAX_INNER: u32 = 1 << 20;
 const MAX_MESSAGE: usize = 1 << 20;
 const MAX_WINDOWS: usize = 256;
 const MAX_PARTS: usize = 16384;
@@ -186,6 +188,8 @@ struct State {
     panes: Vec<Pane>,
     parts: Vec<Part>,
     clipboard: String,
+    /// How many requests could not be done.
+    refused: u32,
     scale: u32,
     closing: Option<u32>,
     /// Number, owner, wishes and texts of a file dialog to open.
@@ -434,7 +438,7 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
     let value = |i| word(data, i);
     let (parent, kind, x, y, w, h) = (value(0)?, value(1)?, value(2)? as i32, value(3)? as i32, value(4)?, value(5)?);
     let text = core::str::from_utf8(data.get(24..)?).ok()?;
-    if !known(kind) || id == 0 || w > 4 * MAX_EDGE || h > 1 << 20 || text.len() > MAX_TEXT
+    if !known(kind) || id == 0 || w.max(h) > MAX_INNER || text.len() > MAX_TEXT
         || pane(id).is_some() || part(id).is_some() || app().parts.len() >= MAX_PARTS {
         return None;
     }
@@ -870,7 +874,7 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
             }
             message::PLACE => {
                 let (w, h) = (word(data, 2)?, word(data, 3)?);
-                if w > 4 * MAX_EDGE || h > 1 << 20 {
+                if w.max(h) > MAX_INNER {
                     return None;
                 }
                 p.control.set_position(word(data, 0)? as i32, word(data, 1)? as i32);
@@ -971,6 +975,16 @@ fn flush() {
     }
 }
 
+/// Say which request was left out, but not without end.
+fn refused(kind: u32, id: u32, data: &[u8]) {
+    let a = app();
+    a.refused += 1;
+    if a.refused <= 20 {
+        let first: Vec<i32> = (0..6).map_while(|i| word(data, i)).map(|v| v as i32).collect();
+        println!("mxe: request {} for {} left out, {} bytes, {:?}", kind, id, data.len(), first);
+    }
+}
+
 /// Handle everything the program has sent. None after it has gone.
 fn receive() -> Option<bool> {
     let a = app();
@@ -1001,7 +1015,10 @@ fn receive() -> Option<bool> {
             return None;
         }
         let Some(data) = rest.get(12..12 + length) else { break };
-        handle(kind, id, data)?;
+        // One request that cannot be done must not close every window of the program.
+        if handle(kind, id, data).is_none() {
+            refused(kind, id, data);
+        }
         rest = &rest[12 + length..];
     }
     a.input = rest.to_vec();
@@ -1099,6 +1116,7 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
             panes: Vec::new(),
             parts: Vec::new(),
             clipboard: String::new(),
+            refused: 0,
             scale,
             closing: None,
             pick: None,

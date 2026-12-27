@@ -42,3 +42,17 @@ PLAIN(id, delegate, setDelegate, _delegate) - (NSArray *)tabViewItems { return [
 - (void)_changed:(NSTabViewItem *)i view:(NSView *)old { control_text(_bar, TEXT_TEXT, [_bar _startText]); [_bar _show]; if (i != _chosen || old == i->_view) return; [old removeFromSuperview]; [self _place:i->_view]; }
 - (void)selectTabViewItem:(NSTabViewItem *)i { if (!i || i == _chosen) return; [[_chosen view] removeFromSuperview]; _chosen = i; [self _place:i->_view]; [_bar _show]; if ([_delegate respondsToSelector:@selector(tabView:didSelectTabViewItem:)]) [_delegate performSelector:@selector(tabView:didSelectTabViewItem:) withObject:self withObject:i]; }
 @end
+@implementation NSTabView (NSTabPlaces)
+// The bar shows the tabs with the same width.
+- (NSTabViewItem *)tabViewItemAtPoint:(NSPoint)p {
+  const NSRect c = [self contentRect];
+  const NSUInteger n = [[self tabViewItems] count];
+  const CGFloat w = [self bounds].size.width;
+  if (!n || p.y < NSMaxY(c) || p.y >= [self bounds].size.height || p.x < 0 || p.x >= w) return nil;
+  return [[self tabViewItems] objectAtIndex:MIN(n - 1, (NSUInteger)(p.x * n / w))];
+}
+@end
+@implementation NSTabViewItem (NSLabels)
+- (NSSize)sizeOfLabel:(BOOL)cut { return [[self label] sizeWithAttributes:[NSDictionary dictionaryWithObject:[NSFont systemFontOfSize:13] forKey:NSFontAttributeName]]; }
+- (void)drawLabel:(BOOL)cut inRect:(NSRect)r { [[self label] drawInRect:r withAttributes:[NSDictionary dictionaryWithObjectsAndKeys:[NSFont systemFontOfSize:13], NSFontAttributeName, [NSColor controlTextColor], NSForegroundColorAttributeName, nil]]; }
+@end

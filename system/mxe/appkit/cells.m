@@ -44,9 +44,18 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @end
 @implementation NSSecureTextFieldCell
 @end
-@interface NSSearchFieldCell : NSTextFieldCell
+// The desktop draws the lens on the left and the cross on the right.
+@interface NSSearchFieldCell : NSTextFieldCell { NSButtonCell *_lens, *_cross; BOOL _asked; }
 @end
 @implementation NSSearchFieldCell
+- (void)dealloc { [_lens release]; [_cross release]; [super dealloc]; }
+- (void)_buttons { if (_asked) return; _asked = YES; _lens = [[NSButtonCell alloc] init]; _cross = [[NSButtonCell alloc] init]; }
+- (NSButtonCell *)searchButtonCell { [self _buttons]; return _lens; } - (NSButtonCell *)cancelButtonCell { [self _buttons]; return _cross; }
+- (void)setSearchButtonCell:(NSButtonCell *)c { [self _buttons]; [_lens autorelease]; _lens = [c retain]; } - (void)setCancelButtonCell:(NSButtonCell *)c { [self _buttons]; [_cross autorelease]; _cross = [c retain]; }
+- (NSRect)searchButtonRectForBounds:(NSRect)r { [self _buttons]; r.size.width = _lens ? 24 : 0; return r; }
+- (NSRect)cancelButtonRectForBounds:(NSRect)r { [self _buttons]; CGFloat w = _cross ? 24 : 0; return NSMakeRect(NSMaxX(r) - w, r.origin.y, w, r.size.height); }
+- (NSRect)searchTextRectForBounds:(NSRect)r { CGFloat a = [self searchButtonRectForBounds:r].size.width, b = [self cancelButtonRectForBounds:r].size.width; return NSMakeRect(r.origin.x + a, r.origin.y, fmax(0, r.size.width - a - b), r.size.height); }
+- (NSArray *)recentSearches { id v = [self controlView]; return [v respondsToSelector:_cmd] ? [v performSelector:_cmd] : [NSArray array]; }
 @end
 @implementation NSTableHeaderCell
 @end
