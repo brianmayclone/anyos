@@ -5623,13 +5623,37 @@ fn complete_svg_size(data: &[u8]) -> Option<Vec<u8>> {
     Some(format!("{} {missing}=\"{size}\"{}", &text[..start], &text[start..]).into_bytes())
 }
 
+/// A drawing with a view box in another size. resvg then places it as
+/// `preserveAspectRatio` says; scaling its picture would stretch it.
+fn svg_with_size(data: &[u8], (w, h): (u32, u32)) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(data).ok()?;
+    let start = text.find("<svg")? + 4;
+    let end = start + text[start..].find('>')?;
+    let mut tag = text[start..end].to_string();
+    if w == 0 || h == 0 || !tag.contains("viewBox=") {
+        return None;
+    }
+    for name in [" width=", " height="] {
+        while let Some(at) = tag.find(name) {
+            let value = at + name.len();
+            let quote = tag[value..].chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let close = value + 1 + tag[value + 1..].find(quote)?;
+            tag.replace_range(at..=close, "");
+        }
+    }
+    Some(format!("{} width=\"{w}\" height=\"{h}\"{tag}{}", &text[..start], &text[end..]).into_bytes())
+}
+
 fn decode_svg_at_size(
     data: &[u8], image_backend: ImageBackend, target: Option<(u32, u32)>,
 ) -> Option<(Vec<u32>, u32, u32)> {
     if image_backend == ImageBackend::Anyos {
         return decode_svg_libsvg(data, target);
     }
-    let completed = complete_svg_size(data);
+    let completed = match target {
+        Some((w, h)) => svg_with_size(data, libwebview::inline_svg::raster_size(w, h)),
+        None => None,
+    }.or_else(|| complete_svg_size(data));
     let data = completed.as_deref().unwrap_or(data);
     let tree = resvg::usvg::Tree::from_data(data, &resvg::usvg::Options::default()).ok()?;
     let size = tree.size();
