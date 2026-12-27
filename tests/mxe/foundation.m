@@ -214,6 +214,10 @@ static void streams(void) {
   NSDate *end = [NSDate dateWithTimeIntervalSinceNow:3]; while (!(l->events & NSStreamEventEndEncountered) && end.timeIntervalSinceNow > 0) [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]]; SAME(l->got, [@"through" dataUsingEncoding:NSUTF8StringEncoding]); CHECK(l->events == (NSStreamEventOpenCompleted | NSStreamEventHasBytesAvailable | NSStreamEventEndEncountered)); [i close];
 }
 
+@interface Errand : NSObject @property (strong) NSMutableArray *order; @end
+@implementation Errand
+- (void)take:(NSNumber *)n { [_order addObject:n]; if (n.intValue == 1) { NSDate *end = [NSDate dateWithTimeIntervalSinceNow:2]; while (_order.count < 3 && end.timeIntervalSinceNow > 0) [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:.1]]; [_order addObject:@-1]; } }
+@end
 @interface Ear : NSObject { @public int heard; NSMutableArray *log; }
 @end
 @implementation Ear
@@ -242,6 +246,14 @@ static void threads(void) {
   CHECK([step lockWhenCondition:2 beforeDate:end]); [step unlock]; CHECK(ran && !main); SAME(name, @"worker"); SAME(a, (@[[NSThread mainThread], @YES])); while (!t.isFinished && end.timeIntervalSinceNow > 0) usleep(1000); CHECK(t.isFinished); RAISES(NSInvalidArgumentException, [t start]); CHECK(![step lockWhenCondition:9 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]]);
   __block BOOL stop = NO; NSThread *looping = [[NSThread alloc] initWithBlock:^{ [[NSRunLoop currentRunLoop] addTimer:[NSTimer timerWithTimeInterval:100 repeats:YES block:^(NSTimer *x) {}] forMode:NSDefaultRunLoopMode]; while (!stop) [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]]; }]; [looping start];
   [a removeAllObjects]; [e performSelector:@selector(work:) onThread:looping withObject:a waitUntilDone:YES]; SAME(a, (@[looping, @NO])); stop = YES;
+  // Running the loop once ends with the message of another thread, long before its time.
+  [a removeAllObjects]; NSDate *began = [NSDate date]; [NSThread detachNewThreadWithBlock:^{ usleep(20000); [e performSelectorOnMainThread:@selector(work:) withObject:a waitUntilDone:NO]; }];
+  CHECK([[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:8]]); CHECK(-began.timeIntervalSinceNow < 4 && a.count == 2);
+  // A message that runs the loop itself sees the ones after it, all in their order.
+  NSMutableArray *order = [NSMutableArray array]; Errand *in = [Errand new]; in.order = order;
+  for (NSNumber *n in @[@1, @2, @3]) [in performSelectorOnMainThread:@selector(take:) withObject:n waitUntilDone:NO]; [in performSelectorOnMainThread:@selector(take:) withObject:@9 waitUntilDone:NO modes:@[@"Elsewhere"]];
+  [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:1]]; SAME(order, (@[@1, @2, @3, @-1]));
+  [[NSRunLoop currentRunLoop] runMode:@"Elsewhere" beforeDate:[NSDate dateWithTimeIntervalSinceNow:1]]; CHECK([order.lastObject isEqual:@9]); CHECK(![[NSRunLoop currentRunLoop] runMode:@"Elsewhere" beforeDate:[NSDate date]]); // its source is gone
   NSLock *l = [[NSLock alloc] init]; [l lock]; CHECK(![l tryLock]); CHECK(![l lockBeforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]]); [l unlock]; CHECK([l tryLock]); [l unlock]; NSRecursiveLock *r = [[NSRecursiveLock alloc] init]; [r lock]; CHECK([r tryLock]); [r unlock]; [r unlock];
   __block int sum = 0; dispatch_apply(8, dispatch_get_global_queue(0, 0), ^(size_t n) { for (int i = 0; i < 2000; i++) { [l lock]; sum++; [l unlock]; } }); CHECK(sum == 16000);
   NSProcessInfo *p = [NSProcessInfo processInfo]; SAME(p.processName, @"foundation"); CHECK(p.processIdentifier == getpid() && p.processorCount >= 1 && p.physicalMemory > 1 << 20 && p.systemUptime > 0); CHECK(p.operatingSystemVersion.majorVersion >= 11); CHECK(([p isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){10, 15, 0}])); CHECK(p.environment.count > 0 && p.arguments.count >= 1); CHECK(![p.globallyUniqueString isEqual:p.globallyUniqueString]);
