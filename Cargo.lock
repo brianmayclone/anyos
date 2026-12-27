@@ -1663,6 +1663,7 @@ name = "grep"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libregex",
 ]
 
 [[package]]

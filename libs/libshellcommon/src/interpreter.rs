@@ -446,6 +446,7 @@ impl ShellState {
             "exit" => {
                 return actions_one(ShellAction::Exit);
             }
+            "reboot" | "shutdown" | "poweroff" if args.contains("--help") => out.write_line(&format!("Usage: {}", cmd)),
             "reboot" => {
                 out.write_line("Rebooting...");
                 return actions_one(ShellAction::Reboot);
@@ -499,9 +500,12 @@ impl ShellState {
             (line, false)
         };
 
-        let (command, raw_bg_args) = shell::split_command(cmd_line);
+        let (command, mut bg_tokens) = shell::expand_command(cmd_line, &self.cwd);
         let mut bg_cmd = command.as_str();
-        let mut bg_tokens = shell::expand_args(raw_bg_args, &self.cwd);
+        if bg_cmd.is_empty() {
+            // Only a variable without a value
+            return actions_one(ShellAction::Done);
+        }
         if crate::is_shell_script_name(bg_cmd) {
             bg_tokens.insert(0, String::from(bg_cmd));
             bg_cmd = "sh";

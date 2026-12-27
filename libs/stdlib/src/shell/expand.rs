@@ -120,6 +120,10 @@ fn expand_inserted(token: &str, fields: bool) -> String {
                     result.push('{');
                     i = start;
                 }
+            } else if bytes[i + 1] == LITERAL as u8 && matches!(bytes.get(i + 2), Some(b'?' | b'*')) {
+                // In quotes these two are marked, here they are names.
+                result.push_str(&expand_vars(if bytes[i + 2] == b'?' { "$?" } else { "$*" }));
+                i += 3;
             } else if bytes[i + 1] == b'?' {
                 result.push_str(&env::value("?").unwrap_or_else(|| String::from("0")));
                 i += 2;
@@ -278,6 +282,17 @@ pub fn expand_args(raw: &str, cwd: &str) -> Vec<String> {
     let tokens = expand_vars_vec(tokens);
     let tokens = expand_tildes_vec(tokens);
     expand_globs_vec(tokens, cwd).iter().map(|token| unmark(token)).collect()
+}
+
+/// The command of a line and its arguments, ready to start. The command may
+/// come from a variable, also together with first arguments. It is empty when
+/// nothing is left to start.
+pub fn expand_command(line: &str, cwd: &str) -> (String, Vec<String>) {
+    let mut words = expand_args(line, cwd);
+    if words.is_empty() {
+        return (String::new(), words);
+    }
+    (words.remove(0), words)
 }
 
 /// `NAME=value` as the whole line, with the expanded value. Quotes and

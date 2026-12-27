@@ -6,7 +6,7 @@ set -euo pipefail
 version=$(python3 scripts/version.py)
 mkdir -p build/ci-tests
 failed=()
-for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.rs tests/installer_upgrade.rs tests/storage/update_esp.rs tests/{compositor_pixels,window_stacking,title_actions,anyui_controls,anyui_menu,anyui_modal,anyui_damage,anyui_transition,popup_layout,scroll_glide,conf_text,menu_layout,boot_screen,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update,update_power,init_retire_asl}.rs \
+for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.rs tests/installer_upgrade.rs tests/storage/update_esp.rs tests/{compositor_pixels,window_stacking,title_actions,anyui_controls,anyui_menu,anyui_modal,anyui_damage,anyui_transition,popup_layout,scroll_glide,conf_text,menu_layout,boot_screen,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update,update_power,shell_words,init_retire_asl}.rs \
             tests/{file_ops,stdlib_mem,translations,libdb_power,run_queue,cascade_exit,thread_cleanup,event_bus,named_pipes,anyui_queue,compositor_damage,display_transfer,sysinfo,network/ethernet_dma}.rs tests/network/tcp_stream.rs tests/browser/{page_numbers,mailboxes,places}.rs \
             tests/compat/{exfat_timestamps,linux_maps,store,xz_stream,virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations,windows_api_set}.rs \
             drivers/storage/ide/prd.rs tests/drivers/{ps2,ps2_led,aml_pci,lpss,xhci_legacy,notebook,intel_wlan,quz_mac,pci_missing,amd_pad}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
@@ -44,6 +44,9 @@ cc -std=gnu11 -O2 -Ithird_party/uacpi/include tests/power/events.c third_party/u
 build/ci-tests/events build/ci-tests/events.aml
 rustc --edition 2021 -Awarnings --test -O drivers/gpu/intel/backlight.rs -o build/ci-tests/backlight
 build/ci-tests/backlight
+rustc --edition 2021 -Awarnings --crate-type rlib -O libs/libregex/src/lib.rs -o build/ci-tests/liblibregex.rlib
+rustc --edition 2021 -Awarnings --test -O --extern libregex=build/ci-tests/liblibregex.rlib tests/grep_pattern.rs -o build/ci-tests/grep_pattern
+build/ci-tests/grep_pattern
 cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features host --lib
 nasm -f elf64 libs/libwxecore/msvcrt.asm -o build/ci-tests/msvcrt.o
 cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o build/ci-tests/windows_crt

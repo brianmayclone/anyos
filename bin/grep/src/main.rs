@@ -3,87 +3,40 @@
 
 anyos_std::entry!(main);
 
-fn to_lower(b: u8) -> u8 {
-    if b >= b'A' && b <= b'Z' {
-        b + 32
-    } else {
-        b
-    }
-}
+mod pattern;
+use pattern::{Options, Pattern, Syntax};
 
-fn find_needle(haystack: &[u8], needle: &[u8], ignore_case: bool) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(0);
-    }
-    if needle.len() > haystack.len() {
-        return None;
-    }
-    for i in 0..=haystack.len() - needle.len() {
-        let mut ok = true;
-        for j in 0..needle.len() {
-            let a = if ignore_case {
-                to_lower(haystack[i + j])
-            } else {
-                haystack[i + j]
-            };
-            let b = if ignore_case {
-                to_lower(needle[j])
-            } else {
-                needle[j]
-            };
-            if a != b {
-                ok = false;
-                break;
-            }
-        }
-        if ok {
-            return Some(i);
-        }
-    }
-    None
-}
+const HELP: &str = "grep - Search text for pattern matches
 
-fn is_word_char(b: u8) -> bool {
-    (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'_'
-}
+Usage: grep [OPTIONS] PATTERN [FILE...]
 
-fn matches_line(line: &[u8], needle: &[u8], ignore_case: bool, whole_word: bool) -> bool {
-    if !whole_word {
-        return find_needle(line, needle, ignore_case).is_some();
-    }
-    // Word boundary check
-    let mut start = 0;
-    loop {
-        match find_needle(&line[start..], needle, ignore_case) {
-            None => return false,
-            Some(pos) => {
-                let abs = start + pos;
-                let before_ok = abs == 0 || !is_word_char(line[abs - 1]);
-                let after_ok =
-                    abs + needle.len() >= line.len() || !is_word_char(line[abs + needle.len()]);
-                if before_ok && after_ok {
-                    return true;
-                }
-                start = abs + 1;
-                if start + needle.len() > line.len() {
-                    return false;
-                }
-            }
-        }
-    }
-}
+Options:
+  -E             Extended patterns: a|b, a+, a?, (ab){2}
+  -F             The pattern is plain text
+  -e PATTERN     The pattern, also when it begins with -
+  -i             Case-insensitive matching
+  -v             Invert match (show non-matching lines)
+  -n             Show line numbers
+  -c             Show match count only
+  -l             Show filenames only
+  -q             Show nothing, only the exit code
+  -s             No message about files that cannot be read
+  -w             Match whole words only
+  -x             Match whole lines only
+  -h, -H         Without or with the name of the file
 
-fn grep_stream(
-    fd: u32,
-    needle: &[u8],
-    ignore_case: bool,
+Exit code: 0 found, 1 not found, 2 error";
+
+struct Output {
     invert: bool,
     show_num: bool,
     count_only: bool,
-    list_only: bool,
-    whole_word: bool,
-    prefix: &str,
-) -> bool {
+    /// One match is enough
+    first_only: bool,
+}
+
+/// Whether a line of the file was found
+fn grep_stream(fd: u32, pattern: &Pattern, how: &Output, prefix: &str) -> bool {
     // Streams line by line: works on inputs of any size without loading
     // them into memory.
     let mut reader = anyos_std::lines::LineReader::new(fd);
@@ -94,15 +47,14 @@ fn grep_stream(
 
     while let Some(line) = reader.next_line() {
         line_no += 1;
-        let mut hit = matches_line(line, needle, ignore_case, whole_word);
-        if invert {
-            hit = !hit;
-        }
-        if !hit {
+        if pattern.matches(line) == how.invert {
             continue;
         }
+        if how.first_only {
+            return true;
+        }
         match_count += 1;
-        if count_only || list_only {
+        if how.count_only {
             continue;
         }
         tmp.clear();
@@ -110,14 +62,14 @@ fn grep_stream(
             tmp.push_str(prefix);
             tmp.push(':');
         }
-        if show_num {
+        if how.show_num {
             tmp.push_str(&anyos_std::format!("{}:", line_no));
         }
         out.write(tmp.as_bytes());
         out.write_line(line);
     }
 
-    if count_only {
+    if how.count_only {
         out.flush();
         if !prefix.is_empty() {
             anyos_std::println!("{}:{}", prefix, match_count);
@@ -128,70 +80,81 @@ fn grep_stream(
     match_count > 0
 }
 
-fn main() {
+fn main() -> u32 {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
-    let args = anyos_std::args::parse(raw, b"");
-
-    if raw.contains("--help") {
-        anyos_std::println!("grep - Search text for pattern matches\n\nUsage: grep PATTERN [FILE...]\n\nOptions:\n  -i             Case-insensitive matching\n  -v             Invert match (show non-matching lines)\n  -n             Show line numbers\n  -c             Show match count only\n  -l             Show filenames only\n  -w             Match whole words only");
-        return;
+    if raw.split_whitespace().any(|word| word == "--help") {
+        anyos_std::println!("{}", HELP);
+        return 0;
+    }
+    let args = anyos_std::args::parse(raw, b"e");
+    if let Some(option) = (b'!'..=b'~').find(|&o| args.has(o) && !b"EFGivnclqswxhH".contains(&o)) {
+        anyos_std::eprintln!("grep: unknown option '-{}'", option as char);
+        return 2;
     }
 
-    let ignore_case = args.has(b'i');
-    let invert = args.has(b'v');
-    let show_num = args.has(b'n');
-    let count_only = args.has(b'c');
-    let list_only = args.has(b'l');
-    let whole_word = args.has(b'w');
+    let mut files = &args.positional[..args.pos_count];
+    let text = match (args.opt(b'e'), files.split_first()) {
+        (Some(text), _) => text,
+        (None, Some((text, rest))) => {
+            files = rest;
+            *text
+        }
+        _ => {
+            anyos_std::eprintln!("Usage: grep [-EFivnclqswxhH] PATTERN [FILE...]");
+            return 2;
+        }
+    };
+    let syntax = match (args.has(b'F'), args.has(b'E')) {
+        (true, _) => Syntax::Fixed,
+        (_, true) => Syntax::Extended,
+        _ => Syntax::Basic,
+    };
+    let options = Options { ignore_case: args.has(b'i'), whole_word: args.has(b'w'), whole_line: args.has(b'x') };
+    let pattern = match Pattern::new(text, syntax, options) {
+        Ok(pattern) => pattern,
+        Err(message) => {
+            anyos_std::eprintln!("grep: {}", message);
+            return 2;
+        }
+    };
+    let (quiet, list_only) = (args.has(b'q'), args.has(b'l'));
+    let how = Output {
+        invert: args.has(b'v'),
+        show_num: args.has(b'n'),
+        count_only: args.has(b'c'),
+        first_only: quiet || list_only,
+    };
 
-    if args.pos_count == 0 {
-        anyos_std::println!("Usage: grep [-ivnclw] PATTERN [FILE...]");
-        return;
+    let (mut found, mut failed) = (false, false);
+    if files.is_empty() {
+        found = grep_stream(0, &pattern, &how, "");
+        if found && list_only && !quiet {
+            anyos_std::println!("(standard input)");
+        }
     }
-
-    let pattern = args.positional[0];
-    let needle = pattern.as_bytes();
-    let multi = args.pos_count > 2;
-
-    if args.pos_count == 1 {
-        // Read from stdin
-        grep_stream(
-            0,
-            needle,
-            ignore_case,
-            invert,
-            show_num,
-            count_only,
-            list_only,
-            whole_word,
-            "",
-        );
-        return;
-    }
-
-    for i in 1..args.pos_count {
-        let path = args.positional[i];
+    let named = !args.has(b'h') && (files.len() > 1 || args.has(b'H'));
+    for path in files {
         let fd = anyos_std::fs::open(path, 0);
         if fd == u32::MAX {
-            anyos_std::println!("grep: {}: No such file or directory", path);
+            failed = true;
+            if !args.has(b's') {
+                anyos_std::eprintln!("grep: {}: No such file or directory", path);
+            }
             continue;
         }
-        let prefix = if multi { path } else { "" };
-        let found = grep_stream(
-            fd,
-            needle,
-            ignore_case,
-            invert,
-            show_num,
-            count_only,
-            list_only,
-            whole_word,
-            prefix,
-        );
+        let hit = grep_stream(fd, &pattern, &how, if named { path } else { "" });
         anyos_std::fs::close(fd);
-        if list_only && found {
+        found |= hit;
+        if hit && quiet {
+            return 0;
+        }
+        if hit && list_only {
             anyos_std::println!("{}", path);
         }
+    }
+    match (failed, found) {
+        (true, _) => 2,
+        (_, found) => !found as u32,
     }
 }

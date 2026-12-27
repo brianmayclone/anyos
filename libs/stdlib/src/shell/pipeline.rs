@@ -1,9 +1,9 @@
 //! Starting programs with pipes.
 
-use crate::shell_line::{split_command, split_pipe_segments, Redirect};
+use crate::shell_line::{split_pipe_segments, Redirect};
 use crate::{format, ipc, process, String, Vec};
 use super::redirect::{open_redirect, parse_redirects, write_redirect};
-use super::{expand_args, join, resolve_cmd_path, FileOutput};
+use super::{expand_command, join, resolve_cmd_path, FileOutput};
 
 /// Result of spawning a pipeline.
 pub struct PipelineResult {
@@ -128,13 +128,11 @@ pub fn run_pipeline_err(
         if segment.is_empty() {
             continue;
         }
-        let (cmd, raw_args) = split_command(segment);
+        let (cmd, mut arg_tokens) = expand_command(segment, cwd);
         let cmd = cmd.as_str();
         if cmd.is_empty() {
             continue;
         }
-
-        let mut arg_tokens = expand_args(raw_args, cwd);
 
         // Shell builtins that only produce output (echo, pwd) can feed a
         // pipeline: write their output into this stage's pipe and mark it

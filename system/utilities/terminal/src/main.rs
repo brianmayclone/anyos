@@ -2779,6 +2779,10 @@ impl Shell {
             "theme" => cmd_theme(args, buf),
             "opacity" => cmd_opacity(args, buf),
             "exit" => return (false, None, None),
+            "reboot" | "shutdown" | "poweroff" if args.contains("--help") => {
+                buf.current_fg = COLOR_FG;
+                buf.write_str(&format!("Usage: {}\n", cmd));
+            }
             "reboot" => {
                 buf.current_fg = COLOR_FG;
                 buf.write_str("Rebooting...\n");
@@ -2811,11 +2815,12 @@ impl Shell {
                 };
 
                 // Re-parse cmd and args from the (possibly trimmed) line
-                let (command, raw_bg_args) = anyos_std::shell::split_command(cmd_line);
+                let (command, mut bg_tokens) = anyos_std::shell::expand_command(cmd_line, &self.cwd);
                 let mut bg_cmd = command.as_str();
-
-                // POSIX-style expansions: tilde and glob
-                let mut bg_tokens = expand_args(raw_bg_args, &self.cwd);
+                if bg_cmd.is_empty() {
+                    // Only a variable without a value
+                    return (true, None, None);
+                }
 
                 if libshellcommon::is_shell_script_name(bg_cmd) {
                     bg_tokens.insert(0, String::from(bg_cmd));
