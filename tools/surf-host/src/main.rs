@@ -5660,7 +5660,13 @@ fn svg_with_size(data: &[u8], (w, h): (u32, u32)) -> Option<Vec<u8>> {
     let start = text.find("<svg")? + 4;
     let end = start + text[start..].find('>')?;
     let mut tag = text[start..end].to_string();
-    if w == 0 || h == 0 || !tag.contains("viewBox=") {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    // One with an error counts as none, and the drawing would be cut.
+    let value = tag.split_once("viewBox=")?.1;
+    let value = value.get(1..)?.split(['"', '\'']).next()?;
+    if value.split([' ', ',']).filter(|part| !part.is_empty()).any(|part| part.trim().parse::<f32>().is_err()) {
         return None;
     }
     for name in [" width=", " height="] {
@@ -5685,7 +5691,10 @@ fn decode_svg_at_size(
         None => None,
     }.or_else(|| complete_svg_size(data));
     let data = completed.as_deref().unwrap_or(data);
-    let tree = resvg::usvg::Tree::from_data(data, &resvg::usvg::Options::default()).ok()?;
+    // libsvg also reads drawings that are no well-formed XML, as Surf does.
+    let Ok(tree) = resvg::usvg::Tree::from_data(data, &resvg::usvg::Options::default()) else {
+        return decode_svg_libsvg(data, target);
+    };
     let size = tree.size();
     let fallback_w = size.width() as u32;
     let fallback_h = size.height() as u32;
