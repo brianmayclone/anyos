@@ -89,11 +89,17 @@ pub unsafe fn with<T>(path: *const c_char, f: impl FnOnce(*const c_char) -> T) -
     }
 }
 
-/// With `MXE_DEBUG=1`, names the files that a program may not use as it wants.
+/// With `MXE_DEBUG=1`, names the files that a program may not use as it wants, with 2 all of them.
 unsafe fn told<T>(path: &CStr, f: impl FnOnce(*const c_char) -> T) -> T {
     let error = libc::__errno_location();
     let before = std::mem::replace(&mut *error, 0);
     let result = f(path.as_ptr());
+    let each = crate::NAME_FILES.load(std::sync::atomic::Ordering::Relaxed);
+    if each && matches!(*error, 0 | libc::ENOENT) {
+        let missing = *error;
+        eprintln!("mxe: {}{}", path.to_string_lossy(), if missing == 0 { "" } else { ": not found" });
+        *error = missing;
+    }
     match *error {
         0 => *error = before,
         libc::ENOENT => {}

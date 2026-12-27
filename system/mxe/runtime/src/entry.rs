@@ -31,6 +31,7 @@ pub unsafe fn run(program: dyld::Start, path: &str, args: Vec<CString>) -> ! {
     let apple = leak(vec![CString::new(format!("executable_path={path}")).unwrap_or_default()]);
     *vectors() = Vectors { argc: argc as c_int, argv: argv.as_ptr(), apple: apple.as_ptr() };
 
+    crate::sys::misc::PROGNAME = crate::sys::misc::getprogname();
     dyld::run_initializers();
     match program {
         dyld::Start::Main(main) => {

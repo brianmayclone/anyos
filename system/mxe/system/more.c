@@ -19,6 +19,7 @@
 #include <pwd.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -517,3 +518,22 @@ int timespec_get(struct timespec *t, int base) { return base == 1 && !clock_gett
 // Memory stays where the system puts it. Only root may ask for this.
 int mlockall(int how) { errno = EPERM; return -1; } int munlockall(void) { return 0; }
 void *voucher_adopt(void *v) { return NULL; }
+// A thread that has nothing to do lets others run. The time is in milliseconds.
+int thread_switch(mach_port_t to, int how, unsigned ms) { if (how == 2 && ms) usleep(ms * 1000); else sched_yield(); return 0; }
+mach_port_t task_self_trap(void) { return mach_task_self(); }
+// Values without an own instruction, as the compiler asks for them. `asm`: the names belong to the compiler.
+static _Atomic unsigned char wide[64];
+static _Atomic unsigned char *wide_begin(const volatile void *at) { _Atomic unsigned char *l = &wide[(uintptr_t)at / 64 % 64]; while (atomic_exchange_explicit(l, 1, memory_order_acquire)) sched_yield(); return l; }
+static void wide_end(_Atomic unsigned char *l) { atomic_store_explicit(l, 0, memory_order_release); }
+void mxe_atomic_load(size_t n, const volatile void *from, void *to, int order) __asm("___atomic_load");
+void mxe_atomic_load(size_t n, const volatile void *from, void *to, int order) { _Atomic unsigned char *l = wide_begin(from); memcpy(to, (const void *)from, n); wide_end(l); }
+void mxe_atomic_store(size_t n, volatile void *to, const void *from, int order) __asm("___atomic_store");
+void mxe_atomic_store(size_t n, volatile void *to, const void *from, int order) { _Atomic unsigned char *l = wide_begin(to); memcpy((void *)to, from, n); wide_end(l); }
+static int by_block(void *f, const void *a, const void *b) { return ((int (^)(const void *, const void *))f)(a, b); }
+void qsort_b(void *base, size_t count, size_t width, int (^f)(const void *, const void *)) { qsort_r(base, count, width, (void *)f, by_block); }
+// The caller's frame and the address to go back to. Nothing is signed or split here.
+uintptr_t pthread_stack_frame_decode_np(uintptr_t frame, uintptr_t *back) { if (back) *back = ((uintptr_t *)frame)[1]; return *(uintptr_t *)frame; }
+// The text goes into the report of a crash there, here to the error output.
+int abort_report_np(const char *format, ...) { va_list a; va_start(a, format); vfprintf(stderr, format, a); va_end(a); fputc('\n', stderr); return 0; }
+struct mstats { size_t bytes_total, chunks_used, bytes_used, chunks_free, bytes_free; };
+struct mstats mstats(void) { struct { unsigned blocks; size_t in_use, most, allocated; } s = {}; extern void malloc_zone_statistics(void *, void *); malloc_zone_statistics(NULL, &s); return (struct mstats){s.allocated, s.blocks, s.in_use, 0, s.allocated - s.in_use}; }

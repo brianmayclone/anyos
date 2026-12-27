@@ -10,7 +10,12 @@
 #include <stdio.h>
 
 #define NS_ENUM(type, name) enum name : type name; enum name : type
+// In C++ the values stay numbers, or they could not be combined.
+#ifdef __cplusplus
+#define NS_OPTIONS(type, name) type name; enum : type
+#else
 #define NS_OPTIONS(type, name) enum name : type name; enum name : type
+#endif
 #ifdef __cplusplus
 #define FOUNDATION_EXPORT extern "C" __attribute__((visibility("default")))
 #else

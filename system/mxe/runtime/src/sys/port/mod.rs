@@ -512,6 +512,16 @@ pub unsafe extern "C" fn mach_port_type(task: u32, name: u32, out: *mut u32) -> 
     let there = ask(task, Act::Type, [name, 0, 0]);
     give(there.map_or_else(|| space().kinds(name), split), out)
 }
+/// Whether a message waits. Its size and number are not told.
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mach_port_peek(_task: u32, name: u32, _kind: u32, _number: *mut u32, _size: *mut u32, _id: *mut c_int, _trailer: *mut u8, _room: *mut u32) -> c_int {
+    let mut space = space();
+    if !space.ports.get(&name).is_some_and(|p| p.receive || p.is_set) {
+        return INVALID_NAME;
+    }
+    const NONE: c_int = 5;
+    if space.ready(name).is_ok() { SUCCESS } else { NONE }
+}
 pub unsafe extern "C" fn mach_port_get_refs(task: u32, name: u32, right: u32, out: *mut u32) -> c_int {
     let there = ask(task, Act::Count, [name, right, 0]);
     give(there.map_or_else(|| space().count(name, right), split), out)

@@ -141,6 +141,7 @@ void objc_autoreleasePoolPop(void *token) { own_pool(); if (token) drain((size_t
 void *_objc_autoreleasePoolPush(void) { return objc_autoreleasePoolPush(); }
 void _objc_autoreleasePoolPop(void *t) { objc_autoreleasePoolPop(t); }
 static id autorelease_root(id x) { own_pool().objects.push_back((__bridge void *)x); return x; }
+id _objc_rootAutorelease(id x) { return x ? autorelease_root(x) : x; }
 id objc_autorelease(id x) {
   void *o = (__bridge void *)x; bool meta;
   if (!o) return x;
@@ -168,7 +169,6 @@ id objc_opt_self(id x) { return send<id>(x, SEL_OF("self")); }
 Class objc_opt_class(id x) { return send<Class>(x, SEL_OF("class")); }
 BOOL objc_opt_isKindOfClass(id x, Class c) { return x && send<BOOL>(x, SEL_OF("isKindOfClass:"), c); }
 BOOL objc_opt_respondsToSelector(id x, SEL s) { return x && send<BOOL>(x, SEL_OF("respondsToSelector:"), s); }
-Class objc_loadClassref(Class *c) { return (Class)(__bridge id)(void *)(*(uintptr_t *)c & ~(uintptr_t)1); }
 
 // ---- weak references
 }  // extern "C"

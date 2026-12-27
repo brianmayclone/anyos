@@ -96,7 +96,7 @@ fn by_name(name: &str) -> Option<Value> {
         "kern.memorystatus_level" => Int(100),
         "hw.nperflevels" | "hw.packages" => Int(1),
         "hw.memsize" | "hw.memsize_usable" => Long(memory()),
-        "hw.pagesize" => Long(4096),
+        "hw.pagesize" => Long(super::pages::size() as i64),
         "vm.swapusage" => Bytes(swap()),
         "hw.byteorder" => Int(1234),
         "hw.cputype" => Int(7),
@@ -228,7 +228,7 @@ pub unsafe extern "C" fn sysconf(name: c_int) -> c_long {
         8 => return 200809,
         26 => _SC_STREAM_MAX,
         27 => _SC_TZNAME_MAX,
-        29 => _SC_PAGESIZE,
+        29 => return super::pages::size() as c_long,
         56 => return 1024,
         57 => _SC_NPROCESSORS_CONF,
         58 => _SC_NPROCESSORS_ONLN,
@@ -267,4 +267,11 @@ pub unsafe extern "C" fn confstr(name: c_int, out: *mut c_char, len: usize) -> u
         super::strlcpy(out, text.as_ptr(), len);
     }
     text.to_bytes_with_nul().len()
+}
+
+/// Major, minor and patch number.
+pub unsafe extern "C" fn os_system_version(out: *mut [u32; 3]) -> std::ffi::c_int {
+    let mut parts = PRODUCT.split('.').map(|p| p.parse().unwrap_or(0));
+    *out = std::array::from_fn(|_| parts.next().unwrap_or(0));
+    0
 }

@@ -24,13 +24,49 @@ struct Zone {
     destroy: unsafe extern "C" fn(usize),
     name: *const std::ffi::c_char,
     batch: [usize; 2],
-    introspect: &'static [usize; 24],
+    introspect: &'static Inspection,
     version: usize,
     memalign: unsafe extern "C" fn(usize, usize, usize) -> *mut c_void,
     free_sized: unsafe extern "C" fn(usize, *mut c_void, usize),
     rest: [usize; 8],
 }
 unsafe impl Sync for Zone {}
+/// What a zone tells about itself. Electron copies these functions when it
+/// starts and stops if one of the first is missing.
+#[repr(C)]
+struct Inspection {
+    enumerator: unsafe extern "C" fn(u32, usize, u32, usize, usize, usize) -> c_int,
+    good_size: unsafe extern "C" fn(usize, usize) -> usize,
+    check: unsafe extern "C" fn(usize) -> u32,
+    print: unsafe extern "C" fn(usize, u32),
+    log: unsafe extern "C" fn(usize, usize),
+    lock: unsafe extern "C" fn(usize),
+    unlock: unsafe extern "C" fn(usize),
+    statistics: unsafe extern "C" fn(usize, *mut Statistics),
+    locked: unsafe extern "C" fn(usize) -> u32,
+    rest: [usize; 15],
+}
+static INSPECTION: Inspection = Inspection {
+    enumerator: own_enumerator, good_size: own_good_size, check: own_check, print: own_print, log: own_log, lock: own_lock, unlock: own_lock,
+    statistics: malloc_zone_statistics, locked: own_locked, rest: [0; 15],
+};
+/// The blocks are not listed.
+unsafe extern "C" fn own_enumerator(_task: u32, _context: usize, _kinds: u32, _zone: usize, _reader: usize, _recorder: usize) -> c_int {
+    5 // KERN_FAILURE
+}
+unsafe extern "C" fn own_good_size(_zone: usize, size: usize) -> usize {
+    super::misc::good_size(size)
+}
+unsafe extern "C" fn own_check(_zone: usize) -> u32 {
+    1
+}
+unsafe extern "C" fn own_print(_zone: usize, _verbose: u32) {}
+unsafe extern "C" fn own_log(_zone: usize, _block: usize) {}
+/// The allocator takes care of `fork` itself.
+unsafe extern "C" fn own_lock(_zone: usize) {}
+unsafe extern "C" fn own_locked(_zone: usize) -> u32 {
+    0
+}
 /// The functions of a zone by their place in it.
 const SIZE: usize = 2;
 const MALLOC: usize = 3;
@@ -44,7 +80,7 @@ const MEMALIGN: usize = 14;
 const fn zone(name: &'static std::ffi::CStr) -> Zone {
     Zone {
         reserved: [0; 2], size: own_size, malloc: own_malloc, calloc: own_calloc, valloc: own_valloc, free: own_free, realloc: own_realloc,
-        destroy: own_destroy, name: name.as_ptr(), batch: [0; 2], introspect: &[0; 24], version: 6, memalign: own_memalign, free_sized: own_free_sized, rest: [0; 8],
+        destroy: own_destroy, name: name.as_ptr(), batch: [0; 2], introspect: &INSPECTION, version: 6, memalign: own_memalign, free_sized: own_free_sized, rest: [0; 8],
     }
 }
 static ZONE: Zone = zone(c"DefaultMallocZone");

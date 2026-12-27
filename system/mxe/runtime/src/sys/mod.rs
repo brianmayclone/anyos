@@ -18,6 +18,7 @@ pub mod locale;
 pub mod mach;
 pub mod misc;
 pub mod net;
+pub mod pages;
 pub mod pdf;
 pub mod picture;
 pub mod pixels;

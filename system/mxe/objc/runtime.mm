@@ -47,6 +47,9 @@ SEL selector(const char *name) { return intern(name, true); }
 struct Tables {
   std::unordered_map<std::string_view, ClassObject *> classes;
   std::unordered_map<std::string_view, ProtocolData *> protocols;
+  // Categories of classes that Swift has not completed yet.
+  struct Later { const struct CategoryData *category; bool class_properties; };
+  std::unordered_map<ClassObject *, std::vector<Later>> later;
 };
 static Tables &tables() { return forever<Tables>(); }
 
@@ -138,14 +141,33 @@ static void add_properties(State *s, PropertyList *list) {
 // at the end of the outermost call.
 static int realizing;
 static State *filled;
-State *realize(ClassObject *c) {
+static void attach_category(ClassObject *, const CategoryData *, bool);
+static void attach_later(ClassObject *c) {
+  auto found = tables().later.find(c); if (found == tables().later.end()) return;
+  auto list = std::move(found->second); tables().later.erase(found);
+  for (auto &l : list) attach_category(c, l.category, l.class_properties);
+}
+ClassObject *class_named(const char *name) {
+  if (!name) return nullptr;
+  Guard g(lock); auto f = tables().classes.find(name); return f == tables().classes.end() ? nullptr : f->second;
+}
+void move_categories(ClassObject *from, ClassObject *to) {
+  Guard g(lock); auto found = tables().later.find(from); if (found == tables().later.end()) return;
+  auto list = std::move(found->second); tables().later.erase(found);
+  auto &all = tables().later[to]; all.insert(all.end(), list.begin(), list.end());
+}
+State *realize(ClassObject *c) { prepare(c); return realize_now(c); }
+State *realize_now(ClassObject *c) {
   Guard g(lock);
   if (State *s = c->state) return s;
   struct Depth { Depth() { realizing++; } ~Depth() { if (--realizing) return; while (State *s = filled) { filled = s->next; s->complete.store(true, std::memory_order_release); } } } depth;
   auto data = c->image_data();
   State *parent = c->superclass ? realize(c->superclass) : nullptr;
   auto s = new State;
-  s->cls = c; s->data = data; s->meta = data->flags & RO_META; s->name = data->name;
+  s->cls = c; s->data = data; s->meta = data->flags & RO_META;
+  // Swift names a generic class only when it is asked. Then the metaclass knows its class here.
+  const char *name = data->name ? data->name : swift_name(s->meta ? (ClassObject *)data->layout : c);
+  s->name = name ? swift_shown(name) : "";
   s->instance_class = c;
   s->start = data->start; s->size = data->size; s->layout = data->layout; s->weak_layout = data->weak_layout;
   if (parent) {
@@ -177,7 +199,8 @@ State *realize(ClassObject *c) {
   if (s->methods.count(construct)) s->constructs = true;
   if (s->methods.count(destruct)) s->destructs = true;
   add_protocols(s, data->protocols); add_properties(s, data->properties);
-  if (s->meta && s->instance_class == c) {
+  attach_later(c);
+  if (s->meta && s->instance_class == c && data->name) {
     // A message to a class arrives here first. The class has the same name.
     auto found = tables().classes.find(data->name);
     if (found != tables().classes.end() && class_of(found->second) == c) realize(found->second);
@@ -297,9 +320,18 @@ template <class T, class F> static void each_entry(const mach_header_64 *header,
 }
 
 struct Image { const mach_header_64 *header; intptr_t slide; };
+static bool waits_for_swift(ClassObject *c) {
+  // Small numbers in the first word are stubs, see swift.mm.
+  uintptr_t first = c->isa.load(std::memory_order_relaxed); if (first && first < 16) return true;
+  for (; c && !c->state; c = c->superclass) if (c->image_data()->flags & RO_SWIFT_COMPLETES) return true;
+  return false;
+}
 static void attach_category(const CategoryData *category, bool class_properties) {
   ClassObject *c = category->cls;
   if (!c) return;  // of a class that this system does not have
+  if (waits_for_swift(c)) tables().later[c].push_back({category, class_properties}); else attach_category(c, category, class_properties);
+}
+static void attach_category(ClassObject *c, const CategoryData *category, bool class_properties) {
   State *s = realize(c), *meta = realize(class_of(c));
   each_method(category->instance, [&](SEL n, const char *t, IMP i) { add_method(s, n, t, i); });
   each_method(category->meta, [&](SEL n, const char *t, IMP i) { add_method(meta, n, t, i); });
@@ -330,6 +362,7 @@ static void add_image(const mach_header *h, intptr_t slide) {
   uint32_t flags = 0;
   each_section<uint32_t>(header, slide, "__objc_imageinfo", [&](uint32_t *info, size_t count) { if (count > 1) flags = info[1]; });
   each_entry<CategoryData *>(header, slide, "__objc_catlist", [&](CategoryData *&c) { attach_category(c, flags & 0x40); });
+  each_entry<CategoryData *>(header, slide, "__objc_catlist2", [&](CategoryData *&c) { attach_category(c, flags & 0x40); });
   // These have a +load method and must exist before it runs.
   each_entry<ClassObject *>(header, slide, "__objc_nlclslist", [](ClassObject *&c) { realize(c); });
 }
@@ -484,15 +517,23 @@ void object_setIvarWithStrongDefault(id o, Ivar v, id x) {
 Ivar object_getInstanceVariable(id o, const char *n, void **out) { Ivar v = o ? class_getInstanceVariable(object_getClass(o), n) : nullptr; if (out) *out = v ? (__bridge void *)object_getIvar(o, v) : nullptr; return v; }
 Ivar object_setInstanceVariable(id o, const char *n, void *x) { Ivar v = o ? class_getInstanceVariable(object_getClass(o), n) : nullptr; if (v) object_setIvar(o, v, object(x)); return v; }
 
-Class objc_lookUpClass(const char *n) { if (!n) return nil; Guard g(lock); auto f = tables().classes.find(n); return f == tables().classes.end() ? nil : (realize(f->second), cls(f->second)); }
+Class objc_lookUpClass(const char *n) {
+  if (!n) return nil;
+  ClassObject *c = class_named(n); if (!c) c = class_named(swift_stored(n, false).c_str());
+  return c ? (realize(c), cls(c)) : swift_class(n);
+}
 Class objc_getClass(const char *n) { return objc_lookUpClass(n); }
 Class objc_getRequiredClass(const char *n) { Class c = objc_lookUpClass(n); if (!c) fatal("class %s is required", n); return c; }
 Class objc_getMetaClass(const char *n) { return object_getClass((id)objc_lookUpClass(n)); }
-static std::vector<Class> all_classes() { Guard g(lock); std::vector<Class> v; for (auto &c : tables().classes) v.push_back((realize(c.second), cls(c.second))); return v; }
+static std::vector<Class> all_classes() {
+  std::vector<Class> v; { Guard g(lock); for (auto &c : tables().classes) v.push_back(cls(c.second)); }
+  for (Class c : v) realize(raw(c));
+  return v;
+}
 int objc_getClassList(Class *out, int room) { auto v = all_classes(); if (out) for (int i = 0; i < room && i < (int)v.size(); i++) out[i] = v[i]; return (int)v.size(); }
 Class *objc_copyClassList(unsigned *n) { return copy_list(all_classes(), n); }
 extern "C" int dladdr(const void *, void *);
-const char *class_getImageName(Class c) { const char *info[4] = {}; return c && dladdr((__bridge void *)c, info) ? info[0] : nullptr; }
+const char *class_getImageName(Class c) { return image_of(c); }
 const char **objc_copyClassNamesForImage(const char *image, unsigned *n) {
   std::vector<const char *> v;
   for (Class c : all_classes()) if (const char *i = class_getImageName(c); i && !std::strcmp(i, image)) v.push_back(class_getName(c));
@@ -633,7 +674,7 @@ Class objc_allocateClassPair(Class super, const char *name, size_t extra) {
   return objc_initializeClassPair(super, name, cls((ClassObject *)calloc(1, sizeof(ClassObject) + extra)), cls((ClassObject *)calloc(1, sizeof(ClassObject) + extra)));
 }
 void objc_registerClassPair(Class c) { if (!c) return; Guard g(lock); known(c)->registered = true; tables().classes.emplace(known(c)->data->name, raw(c)); }
-Class objc_readClassPair(Class c, const void *) { if (c) { Guard g(lock); realize(raw(c)); tables().classes.emplace(known(c)->data->name, raw(c)); } return c; }
+Class objc_readClassPair(Class c, const objc_image_info *) { if (c) { Guard g(lock); realize_now(raw(c)); if (auto n = known(c)->data->name) tables().classes.emplace(n, raw(c)); } return c; }
 void objc_disposeClassPair(Class c) {
   if (!c) return;
   Guard g(lock); State *s = known(c);
@@ -648,7 +689,7 @@ Class objc_duplicateClass(Class c, const char *name, size_t extra) {
   to->ivars = from->ivars; to->properties = from->properties; to->protocols = from->protocols; to->size = from->size; to->start = from->start;
   to->layout = from->layout; to->weak_layout = from->weak_layout; to->constructs = from->constructs; to->destructs = from->destructs;
   for (auto m : from->own_methods) add_method(to, m->name, m->types, m->imp);
-  objc_registerClassPair(n); return n;
+  objc_registerClassPair(n); copied(c, n); return n;
 }
 
 SEL method_getName(Method m) { return m ? m->name : nullptr; }
@@ -691,11 +732,11 @@ char *property_copyAttributeValue(objc_property_t p, const char *n) {
   free(list); return out;
 }
 
-Protocol *objc_getProtocol(const char *n) { if (!n) return nil; Guard g(lock); auto f = tables().protocols.find(n); return f == tables().protocols.end() ? nil : protocol(f->second); }
+Protocol *objc_getProtocol(const char *n) { if (!n) return nil; Guard g(lock); auto f = tables().protocols.find(n); if (f == tables().protocols.end()) f = tables().protocols.find(swift_stored(n, true)); return f == tables().protocols.end() ? nil : protocol(f->second); }
 Protocol *__unsafe_unretained *objc_copyProtocolList(unsigned *n) { Guard g(lock); std::vector<ProtocolData *> v; for (auto &p : tables().protocols) v.push_back(p.second); return (Protocol **)copy_list(v, n); }
 BOOL protocol_conformsToProtocol(Protocol *a, Protocol *b) { Guard g(lock); return a && b && conforms(raw(a), raw(b)->name); }
 BOOL protocol_isEqual(Protocol *a, Protocol *b) { return a == b || (a && b && !std::strcmp(raw(a)->name, raw(b)->name)); }
-const char *protocol_getName(Protocol *p) { return p ? raw(p)->name : "nil"; }
+const char *protocol_getName(Protocol *p) { return !p ? "nil" : std::strncmp(raw(p)->name, "_TtP", 4) ? raw(p)->name : (const char *)selector(swift_shown(raw(p)->name).c_str()); }
 objc_method_description protocol_getMethodDescription(Protocol *p, SEL s, BOOL required, BOOL instance) {
   objc_method_description out{};
   if (!p) return out;

@@ -26,7 +26,7 @@ struct ProtocolData {
   // Present if `size` covers them.
   const char **extended_types; const char *demangled; PropertyList *class_properties;
 };
-enum { RO_META = 1, RO_ROOT = 2, RO_HAS_CXX = 4 };
+enum { RO_META = 1, RO_ROOT = 2, RO_HAS_CXX = 4, RO_SWIFT_COMPLETES = 64 };
 struct ClassData {
   uint32_t flags, start, size, reserved; const uint8_t *layout; const char *name; MethodList *methods; ProtocolList *protocols;
   IvarList *ivars; const uint8_t *weak_layout; PropertyList *properties;
@@ -76,6 +76,14 @@ struct Lock {
 };
 extern constinit Lock lock;  // protects classes, selectors and protocols
 State *realize(ClassObject *);
+State *realize_now(ClassObject *);  // without asking Swift before
+ClassObject *class_named(const char *);  // as its image calls it
+void move_categories(ClassObject *from, ClassObject *to);
+// swift.mm. `shown` is a name as programs see it, `stored` as an image has it, or empty.
+std::string swift_shown(const char *name), swift_stored(const char *name, bool protocol);
+Class swift_class(const char *name);
+const char *swift_name(ClassObject *), *image_of(Class);
+void copied(Class from, Class to), prepare(ClassObject *);
 inline State *state(ClassObject *c) {
   State *s = c->state.load(std::memory_order_acquire);
   return __builtin_expect(s && s->complete.load(std::memory_order_acquire), 1) ? s : realize(c);

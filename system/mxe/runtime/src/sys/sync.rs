@@ -33,15 +33,63 @@ pub unsafe extern "C" fn os_unfair_lock_unlock(lock: &AtomicU32) {
     }
 }
 
+/// A lock that its owner may take again. The word holds the port of that thread; the top bit
+/// says that others wait.
+#[repr(C)]
+pub struct RecursiveLock {
+    owner: AtomicU32,
+    again: AtomicU32,
+}
+const WAITED_FOR: u32 = 1 << 31;
+pub unsafe extern "C" fn os_unfair_recursive_lock_trylock(lock: &RecursiveLock) -> bool {
+    let me = super::pthread::port();
+    match lock.owner.compare_exchange(0, me, Acquire, Relaxed) {
+        Ok(_) => true,
+        Err(now) if now & !WAITED_FOR == me => {
+            lock.again.fetch_add(1, Relaxed);
+            true
+        }
+        Err(_) => false,
+    }
+}
+pub unsafe extern "C" fn os_unfair_recursive_lock_lock(lock: &RecursiveLock, _options: u32) {
+    if os_unfair_recursive_lock_trylock(lock) {
+        return;
+    }
+    let me = super::pthread::port();
+    loop {
+        let now = lock.owner.load(Relaxed);
+        if now == 0 {
+            // Others may wait as well, so the next owner must wake them.
+            if lock.owner.compare_exchange(0, me | WAITED_FOR, Acquire, Relaxed).is_ok() {
+                return;
+            }
+        } else if now & WAITED_FOR != 0 || lock.owner.compare_exchange(now, now | WAITED_FOR, Relaxed, Relaxed).is_ok() {
+            futex_wait(&lock.owner, now | WAITED_FOR, None);
+        }
+    }
+}
+pub unsafe extern "C" fn os_unfair_recursive_lock_unlock(lock: &RecursiveLock) {
+    if lock.again.load(Relaxed) != 0 {
+        lock.again.fetch_sub(1, Relaxed);
+    } else if lock.owner.swap(0, Release) & WAITED_FOR != 0 {
+        futex_wake(&lock.owner, 1);
+    }
+}
 
-// Times are monotonic ticks. Wall clock times have the top bit set and are
-// stored negated.
+// Times are monotonic ticks. Those with only the topmost bit set are ticks of
+// the clock that goes on during sleep, those with both top bits negated times
+// of day.
 fn wall() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64)
 }
 pub extern "C" fn dispatch_time(base: u64, delta: i64) -> u64 {
     if base == u64::MAX {
         return base;
+    }
+    if base >> 62 == 2 {
+        const CONTINUOUS: u64 = 1 << 63;
+        return ((base & !CONTINUOUS) as i64).saturating_add(delta).clamp(1, (1 << 62) - 1) as u64 | CONTINUOUS;
     }
     if base >> 63 != 0 {
         return (base as i64).saturating_sub(delta).min(-2) as u64;

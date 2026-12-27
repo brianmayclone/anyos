@@ -370,6 +370,7 @@ impl Dyld {
         let system = |n: usize| self.images[index].image.dylibs.get(n).is_some_and(|l| symbols::is_host_library(&unversioned(&l.path)) || l.path.starts_with("/usr/lib/system/"));
         let found = match bind.ordinal {
             Ordinal::Library(n) if found.is_none() && system(n) => self.more(bind.name),
+            Ordinal::Flat if found.is_none() => self.more(bind.name),
             _ => found,
         };
         match found {
@@ -393,6 +394,9 @@ impl Dyld {
                     // As for a class that an older macOS does not have.
                     eprintln!("mxe: {class} ({framework}) is not available yet");
                     return 0;
+                }
+                if is_constant(bind.name) {
+                    return self.constant(bind.name);
                 }
                 self.trap(bind.name, library)
             }
@@ -478,6 +482,23 @@ impl Dyld {
             .and_then(|i| self.export(i, name, 0))
     }
 
+    /// A text with its own name in place of a constant that no library has. As
+    /// a key or the name of a message it matches nothing.
+    fn constant(&mut self, name: &str) -> usize {
+        if let Some(&address) = self.traps.get(name) {
+            return address;
+        }
+        const CLASS: &str = "___CFConstantStringClassReference";
+        let Some(class) = self.flat(CLASS) else { return Box::leak(Box::new(0usize)) as *const usize as usize };
+        let text = CString::new(name.strip_prefix('_').unwrap_or(name)).unwrap_or_default();
+        const BYTES_WITH_END: usize = 0x7c8;
+        let length = text.as_bytes().len();
+        let object: &'static [usize; 4] = Box::leak(Box::new([class, BYTES_WITH_END, text.into_raw() as usize, length]));
+        let address = Box::leak(Box::new(object.as_ptr() as usize)) as *const usize as usize;
+        self.traps.insert(name.to_string(), address);
+        address
+    }
+
     /// Code address that names the missing function when it is called.
     fn trap(&mut self, name: &str, library: &str) -> usize {
         if let Some(&address) = self.traps.get(name) {
@@ -517,6 +538,19 @@ impl Dyld {
     pub fn containing(&self, address: usize) -> Option<usize> {
         self.images.iter().position(|l| (l.header..l.end).contains(&address))
     }
+}
+
+/// Whether a name of a framework stands for a constant and not for a function.
+/// Nearly all constants are texts.
+fn is_constant(name: &str) -> bool {
+    let name = name.strip_prefix('_').unwrap_or(name);
+    let capital = |n: usize| name.as_bytes().get(n).is_some_and(u8::is_ascii_uppercase);
+    if name.starts_with('k') && capital(1) {
+        return true;
+    }
+    const WITHOUT_FUNCTIONS: [&str; 6] = ["VN", "CI", "CB", "UN", "MP", "CH"];
+    let class = capital(0) && capital(1) && capital(2);
+    class && (WITHOUT_FUNCTIONS.iter().any(|p| name.starts_with(p)) || ["Key", "Notification", "Name", "Attribute"].iter().any(|e| name.ends_with(e)))
 }
 
 /// Names the place of an address for messages about errors.
@@ -864,5 +898,19 @@ pub mod api {
         }
         std::ptr::copy_nonoverlapping(path.as_ptr() as *const c_char, buffer, path.len());
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_constant;
+    #[test]
+    fn constants_are_told_from_functions() {
+        for name in ["_kSecAttrTokenID", "_kCATransactionDisableActions", "_VNBarcodeSymbologyQR", "_NSURLContentTypeKey", "_CIDetectorTypeFace"] {
+            assert!(is_constant(name), "{name}");
+        }
+        for name in ["_kill", "_kevent", "_CGDisplayBounds", "_NSStringFromClass", "_Ares_Key", "_notify_post", "_UTTypeCopyDescription", "_objc_msgSend"] {
+            assert!(!is_constant(name), "{name}");
+        }
     }
 }

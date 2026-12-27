@@ -12,6 +12,10 @@ typedef struct objc_object Protocol;
 #endif
 struct objc_method_description { SEL name; char *types; };
 typedef struct { const char *name, *value; } objc_property_attribute_t;
+/* For other languages that make classes. A hook gets the one before it, to ask that too. */
+typedef BOOL (*objc_hook_getClass)(const char *name, Class *out); typedef BOOL (*objc_hook_getImageName)(Class c, const char **out); typedef const char *(*objc_hook_lazyClassNamer)(Class c);
+OBJC_EXPORT void objc_setHook_getClass(objc_hook_getClass f, objc_hook_getClass *old); OBJC_EXPORT void objc_setHook_getImageName(objc_hook_getImageName f, objc_hook_getImageName *old); OBJC_EXPORT void objc_setHook_lazyClassNamer(objc_hook_lazyClassNamer f, objc_hook_lazyClassNamer *old);
+struct objc_image_info; OBJC_EXPORT Class objc_readClassPair(Class c, const struct objc_image_info *info); OBJC_EXPORT Class _objc_realizeClassFromSwift(Class c, void *before); OBJC_EXPORT Class objc_loadClassref(Class *ref);
 typedef uintptr_t objc_AssociationPolicy;
 enum { OBJC_ASSOCIATION_ASSIGN = 0, OBJC_ASSOCIATION_RETAIN_NONATOMIC = 1, OBJC_ASSOCIATION_COPY_NONATOMIC = 3, OBJC_ASSOCIATION_RETAIN = 01401, OBJC_ASSOCIATION_COPY = 01403 };
 OBJC_EXPORT Class object_getClass(id); OBJC_EXPORT Class object_setClass(id, Class); OBJC_EXPORT BOOL object_isClass(id);

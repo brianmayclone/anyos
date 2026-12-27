@@ -2,7 +2,7 @@
 //!
 //! `mxe-host [--argv0 NAME] PROGRAM [ARGUMENT...]`
 //!
-//! `MXE_DEBUG=1` reports loaded images and missing functions.
+//! `MXE_DEBUG=1` reports loaded images and missing functions, 2 also each file that is asked for.
 #![no_main]
 #![allow(clashing_extern_declarations, clippy::missing_safety_doc)]
 
@@ -21,6 +21,7 @@ use std::ffi::{c_char, c_int, CStr, CString};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 static DEBUG: AtomicBool = AtomicBool::new(false);
+pub static NAME_FILES: AtomicBool = AtomicBool::new(false);
 
 pub fn debug() -> bool {
     DEBUG.load(Relaxed)
@@ -48,7 +49,9 @@ unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
 }
 
 unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
-    DEBUG.store(std::env::var_os("MXE_DEBUG").is_some(), Relaxed);
+    let level = std::env::var_os("MXE_DEBUG");
+    DEBUG.store(level.is_some(), Relaxed);
+    NAME_FILES.store(level.is_some_and(|l| l == "2"), Relaxed);
     report::init();
     sys::signal::report_faults();
     if DEBUG.load(Relaxed) {

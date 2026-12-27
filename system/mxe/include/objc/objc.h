@@ -3,6 +3,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <Availability.h>
 #include <sys/cdefs.h>
 #include <sys/types.h>
 #ifdef __cplusplus

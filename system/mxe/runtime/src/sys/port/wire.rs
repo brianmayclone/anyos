@@ -372,7 +372,7 @@ pub unsafe fn new_memory(bytes: &[u8]) -> Option<usize> {
     if bytes.is_empty() {
         return Some(0);
     }
-    let p = libc::mmap(std::ptr::null_mut(), bytes.len(), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
+    let p = crate::sys::pages::fresh(bytes.len());
     if p == libc::MAP_FAILED {
         return None;
     }

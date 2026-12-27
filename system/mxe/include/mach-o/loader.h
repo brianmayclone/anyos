@@ -21,6 +21,7 @@ struct mach_header_64 { uint32_t magic; int32_t cputype, cpusubtype; uint32_t fi
 #define LC_REQ_DYLD 0x80000000
 #define LC_SEGMENT 1
 #define LC_SYMTAB 2
+#define LC_DYSYMTAB 0xb
 #define LC_LOAD_DYLIB 0xc
 #define LC_ID_DYLIB 0xd
 #define LC_LOAD_WEAK_DYLIB (0x18 | LC_REQ_DYLD)
@@ -34,6 +35,16 @@ struct mach_header_64 { uint32_t magic; int32_t cputype, cpusubtype; uint32_t fi
 #define SEG_LINKEDIT "__LINKEDIT"
 struct load_command { uint32_t cmd, cmdsize; };
 union lc_str { uint32_t offset; };
+/* Names of the file and their texts. */
+struct symtab_command { uint32_t cmd, cmdsize, symoff, nsyms, stroff, strsize; };
+/* Which of them are its own, exported or missing, and the table of the indirect ones. */
+struct dysymtab_command {
+    uint32_t cmd, cmdsize, ilocalsym, nlocalsym, iextdefsym, nextdefsym, iundefsym, nundefsym, tocoff, ntoc, modtaboff, nmodtab;
+    uint32_t extrefsymoff, nextrefsyms, indirectsymoff, nindirectsyms, extreloff, nextrel, locreloff, nlocrel;
+};
+#define SECTION_TYPE 0xff
+#define S_NON_LAZY_SYMBOL_POINTERS 6
+#define S_LAZY_SYMBOL_POINTERS 7
 struct dylib { union lc_str name; uint32_t timestamp, current_version, compatibility_version; };
 struct dylib_command { uint32_t cmd, cmdsize; struct dylib dylib; };
 struct uuid_command { uint32_t cmd, cmdsize; uint8_t uuid[16]; };

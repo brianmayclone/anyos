@@ -36,7 +36,7 @@ filesystem/path fstream functional future hash ios ios.instantiations iostream l
 mutex_destructor new_handler new_helpers optional ostream print random random_shuffle regex ryu/d2fixed
 ryu/d2s ryu/f2s shared_mutex stdexcept string strstream system_error thread typeinfo valarray variant vector
 verbose_abort""".split()
-OBJC = [HERE / "objc" / s for s in (f"messenger-{ARCH}.S", "runtime.mm", "arc.mm")]
+OBJC = [HERE / "objc" / s for s in (f"messenger-{ARCH}.S", "runtime.mm", "arc.mm", "swift.mm")]
 
 DISPATCH = [HERE / "dispatch" / s for s in ("queue.mm", "source.mm", "log.mm")]
 OBJECTIVE = ["-fobjc-runtime=macosx-11", "-fno-objc-arc", "-fobjc-weak", "-fexceptions", "-fobjc-exceptions", "-fblocks"]
@@ -294,7 +294,7 @@ class Builder:
         self.codec()
         # Small libraries of the system: one source file each.
         single = {f.stem: self.objects("lib", [f], self.system) for f in sorted((HERE / "lib").glob("*.c"))}
-        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "old.c", "systemlog.c")], [*self.system, "-fno-builtin"])
+        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "old.c", "swift.c", "systemlog.c", "notify.c", "rights.c")], [*self.system, "-fno-builtin"])
         bear = party / "bearssl"
         more += self.objects("more", [HERE / "system/cryptor.c"], ["-I", bear / "inc", *self.system, "-fno-builtin"])
         more += self.objects("bearssl", [bear / "src" / f"{n}.c" for n in ("symcipher/aes_ct64", "symcipher/aes_ct64_enc", "symcipher/aes_ct64_dec", "symcipher/aes_ct64_cbcenc", "symcipher/aes_ct64_cbcdec",
@@ -306,6 +306,7 @@ class Builder:
         zlib = self.link("/usr/lib/libz.1.dylib", zlib, system)
         self.link("/usr/lib/libbz2.1.0.dylib", bzip2, system)
         self.link("/usr/lib/libbsm.0.dylib", single["bsm"], system)
+        self.link("/usr/lib/libsandbox.1.dylib", single["sandbox"], system)
         self.link("/usr/lib/libcups.2.dylib", single["cups"], system)
         self.link("/usr/lib/libcompression.dylib", single["compression"], zlib, system)
         self.link("/usr/lib/libcurl.4.dylib", [*curl, *ssl], "-exported_symbol", "_curl_*", "-dead_strip", zlib, system)

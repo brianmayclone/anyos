@@ -51,15 +51,30 @@ pub unsafe extern "C" fn mmap(at: *mut c_void, len: usize, prot: c_int, flags: c
     let fd = if flags & ANON != 0 { -1 } else { fd };
     const FIXED: c_int = 0x10;
     let _leaving = (flags & FIXED != 0).then(|| super::port::memory_leaves(at as usize, len));
-    let p = libc::mmap(at, len, protection(prot), map_flags(flags), fd, offset);
+    let p = super::pages::map(at, len, protection(prot), map_flags(flags), fd, offset);
     if p != libc::MAP_FAILED && fd < 0 && prot & 7 == 3 {
         super::port::area_begins(p as usize, len);
     }
+    if p == libc::MAP_FAILED {
+        refused("mmap", at as usize, len, format_args!("rights {prot}, flags {flags:#x}, file {fd} at {offset:#x}"));
+    }
     p
+}
+/// Tells of a call for memory that failed, if messages are wanted. Leaves the error as it is.
+pub fn refused(what: &str, at: usize, len: usize, more: std::fmt::Arguments) {
+    if crate::debug() {
+        let error = std::io::Error::last_os_error();
+        eprintln!("mxe: {what} of {len:#x} bytes at {at:#x} failed: {error}; {more}");
+        unsafe { *libc::__errno_location() = error.raw_os_error().unwrap_or(0) };
+    }
 }
 pub unsafe extern "C" fn munmap(at: *mut c_void, len: usize) -> c_int {
     let _leaving = super::port::memory_leaves(at as usize, len);
-    libc::munmap(at, len)
+    let r = super::pages::unmap(at, len);
+    if r != 0 {
+        refused("munmap", at as usize, len, format_args!("both must be whole pages"));
+    }
+    r
 }
 /// Translated code is only read, never executed.
 pub fn protection(prot: c_int) -> c_int {
@@ -69,7 +84,11 @@ pub unsafe extern "C" fn mprotect(at: *mut c_void, len: usize, prot: c_int) -> c
     if prot & 7 != 3 && at as usize != 0 && (at as usize).checked_add(len).is_some() {
         super::port::area_ends(at as usize, len);
     }
-    libc::mprotect(at, len, protection(prot))
+    let r = libc::mprotect(at, len, protection(prot));
+    if r != 0 {
+        refused("mprotect", at as usize, len, format_args!("rights {prot}"));
+    }
+    r
 }
 pub extern "C" fn code_is_new(at: usize, len: usize) {
     if crate::arm64::active() {
@@ -139,7 +158,11 @@ pub unsafe extern "C" fn madvise(at: *mut c_void, len: usize, advice: c_int) -> 
     if advice == libc::MADV_FREE && super::port::metal_holds(start, at as usize + len - start) {
         return 0;
     }
-    libc::madvise(start as *mut c_void, at as usize + len - start, advice)
+    let r = libc::madvise(start as *mut c_void, at as usize + len - start, advice);
+    if r != 0 {
+        refused("madvise", at as usize, len, format_args!("advice {advice}"));
+    }
+    r
 }
 pub unsafe extern "C" fn msync(at: *mut c_void, len: usize, flags: c_int) -> c_int {
     let flags = super::bits(flags as u32, &[(1, libc::MS_ASYNC as u32), (2, libc::MS_INVALIDATE as u32), (0x10, libc::MS_SYNC as u32)]);
@@ -302,6 +325,8 @@ pub extern "C" fn get_environ() -> *mut c_void {
     }
     (&raw mut environ).cast()
 }
+/// For programs that read the name themselves; filled in before they run.
+pub static mut PROGNAME: *const c_char = c"".as_ptr();
 pub unsafe extern "C" fn getprogname() -> *const c_char {
     let argv = (*crate::entry::vectors()).argv;
     if argv.is_null() || (*argv).is_null() {

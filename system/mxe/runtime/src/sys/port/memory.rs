@@ -1,7 +1,7 @@
 //! Memory and files that a port stands for, and memory of other processes.
 //! macOS shares any memory of a program. Here only a file in memory can be
 //! shared, so memory moves into one when a program makes an entry for it.
-use super::super::{misc::protection, put};
+use super::super::{misc::protection, pages, put};
 use super::{codes::*, space, wire, Memory, Thing};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_int, c_void};
@@ -14,7 +14,7 @@ const NEW_MEMORY: c_int = 0x20000;
 const ANYWHERE: c_int = 1;
 const OVERWRITE: c_int = 0x4000;
 const FAILURE: c_int = 5;
-const PAGE: usize = 4096;
+const PAGE: usize = pages::SMALL;
 
 /// Shared memory of this process by its address: length, file and offset.
 static SHARED: Mutex<BTreeMap<usize, (usize, Arc<OwnedFd>, u64)>> = Mutex::new(BTreeMap::new());
@@ -200,7 +200,7 @@ pub unsafe extern "C" fn mach_make_memory_entry_64(_task: u32, size: *mut u64, a
 pub unsafe extern "C" fn mach_vm_map(
     _task: u32, address: *mut usize, size: usize, mask: usize, flags: c_int, object: u32, offset: u64, copy: c_int, rights: c_int, _most: c_int, _inherit: c_int,
 ) -> c_int {
-    let size = size.next_multiple_of(PAGE);
+    let size = if object == 0 { pages::whole(size) } else { size.next_multiple_of(PAGE) };
     if size == 0 {
         return INVALID_ARGUMENT;
     }
@@ -221,31 +221,24 @@ pub unsafe extern "C" fn mach_vm_map(
         Some(_) if copy != 0 => libc::MAP_PRIVATE,
         Some(_) => libc::MAP_SHARED,
     };
-    let none = std::ptr::null_mut();
     let place = if flags & ANYWHERE == 0 {
         (*address as *mut c_void, if flags & OVERWRITE != 0 { libc::MAP_FIXED } else { libc::MAP_FIXED_NOREPLACE })
-    } else if mask >= PAGE {
-        // Room for an address with these bits clear.
-        let all = libc::mmap(none, size + mask + 1, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0);
+    } else {
+        // Room for an address with these bits clear, at the edge of a page.
+        let align = (mask | pages::size() - 1) + 1;
+        let all = pages::reserve(pages::whole(size), align, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE);
         if all == libc::MAP_FAILED {
             return NO_SPACE;
         }
-        let (start, end) = (all as usize, all as usize + size + mask + 1);
-        let at = (start + mask) & !mask;
-        if at > start {
-            libc::munmap(all, at - start);
-        }
-        if end > at + size {
-            libc::munmap((at + size) as *mut c_void, end - at - size);
-        }
-        (at as *mut c_void, libc::MAP_FIXED)
-    } else {
-        (none, 0)
+        (all, libc::MAP_FIXED)
     };
     let _leaving = (place.1 & libc::MAP_FIXED != 0).then(|| Leaving::begin(place.0 as usize, size));
     let p = libc::mmap(place.0, size, protection(rights), kind | place.1, fd, offset as i64);
     if p == libc::MAP_FAILED {
-        return if *libc::__errno_location() == libc::EACCES { 2 } else { NO_SPACE };
+        crate::sys::misc::refused("mach_vm_map", *address, size, format_args!("mask {mask:#x}, flags {flags:#x}, object {object}, rights {rights}"));
+        // An entry that allows less than the program wants. Chromium looks for just this answer.
+        const INVALID_RIGHT: c_int = 17;
+        return if *libc::__errno_location() == libc::EACCES { INVALID_RIGHT } else { NO_SPACE };
     }
     if place.1 & libc::MAP_FIXED != 0 {
         forget_shared(p as usize, size);
@@ -312,13 +305,13 @@ pub unsafe extern "C" fn mach_vm_read_overwrite(task: u32, at: usize, size: usiz
     SUCCESS
 }
 pub unsafe extern "C" fn mach_vm_read(task: u32, at: usize, size: usize, out: *mut usize, count: *mut u32) -> c_int {
-    let p = libc::mmap(std::ptr::null_mut(), size.max(1), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
+    let p = crate::sys::pages::fresh(size.max(1));
     if p == libc::MAP_FAILED {
         return NO_SPACE;
     }
     let result = mach_vm_read_overwrite(task, at, size, p as usize, std::ptr::null_mut());
     if result != SUCCESS {
-        libc::munmap(p, size.max(1));
+        crate::sys::pages::unmap(p, size.max(1));
         return result;
     }
     *out = p as usize;

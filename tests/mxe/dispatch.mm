@@ -7,6 +7,7 @@
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <memory>
+#include <notify.h>
 #include <pthread.h>
 #include <string>
 #include <unistd.h>
@@ -158,12 +159,41 @@ static void data() {
   dispatch_io_close(io, 0); CHECK(done(end)); CHECK(error == 0 && read_back == 5); close(fd);
 }
 
+// Messages under a name, see notify.h.
+static void messages() {
+  dispatch_queue_t q = dispatch_queue_create("test.notify", nullptr); __block int seen = 0, got = 0; int a = -1, b = -1, c = -1, check = 0; const char *name = "org.anyos.test";
+  CHECK(!notify_post(name) && notify_post("") == NOTIFY_STATUS_INVALID_NAME && !notify_is_valid_token(1));
+  CHECK(!notify_register_dispatch(name, &a, q, ^(int t) { seen++; got = t; }) && notify_is_valid_token(a));
+  CHECK(!notify_register_check(name, &b) && b != a && !notify_check(b, &check) && check && !notify_check(b, &check) && !check);
+  CHECK(!notify_post(name)); dispatch_sync(q, ^{}); CHECK(seen == 1 && got == a); CHECK(!notify_check(b, &check) && check);
+  uint64_t state = 1; CHECK(!notify_get_state(a, &state) && !state && !notify_set_state(b, 77) && !notify_get_state(a, &state) && state == 77);
+  // Several while nobody wants to hear arrive as one.
+  CHECK(!notify_suspend(a)); notify_post(name); notify_post(name); dispatch_sync(q, ^{}); CHECK(seen == 1); CHECK(!notify_resume(a)); dispatch_sync(q, ^{}); CHECK(seen == 2);
+  int fd = -1; CHECK(!notify_register_file_descriptor(name, &fd, 0, &c)); notify_post(name); unsigned char n[4] = {}; CHECK(read(fd, n, 4) == 4 && (n[2] << 8 | n[3]) == c);
+  dispatch_sync(q, ^{}); int before = seen;
+  CHECK(!notify_cancel(a) && !notify_is_valid_token(a) && notify_cancel(a) == NOTIFY_STATUS_INVALID_TOKEN); notify_post(name); dispatch_sync(q, ^{}); CHECK(seen == before);
+  CHECK(!notify_cancel(b) && !notify_cancel(c) && read(fd, n, 4) < 0); CHECK(!notify_register_check(name, &a) && !notify_get_state(a, &state) && !state && !notify_cancel(a)); dispatch_release(q);
+}
+// What Swift's library for tasks takes from the system.
+extern "C" int pthread_key_init_np(int, void (*)(void *)); extern "C" void os_unfair_recursive_lock_lock_with_options(void *, uint32_t); extern "C" void os_unfair_recursive_lock_unlock(void *);
+static thread_local int own = 5;
+static void swift() {
+  CHECK(!pthread_key_init_np(103, nullptr) && !pthread_getspecific(103)); own = 6; pthread_setspecific(103, &own);
+  CHECK(own == 6 && pthread_getspecific(103) == &own); own = 7; CHECK(pthread_getspecific(103) == &own && own == 7); pthread_setspecific(103, nullptr); CHECK(own == 7);
+  struct { uint32_t owner, count; } lock = {}; os_unfair_recursive_lock_lock_with_options(&lock, 0); os_unfair_recursive_lock_lock_with_options(&lock, 0); os_unfair_recursive_lock_unlock(&lock); CHECK(lock.owner); os_unfair_recursive_lock_unlock(&lock); CHECK(!lock.owner);
+  // A time of the clock that goes on during sleep, as bits 63 and 62 say.
+  timespec from, to; clock_gettime(CLOCK_MONOTONIC_RAW, &from); dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); dispatch_time_t at = (now + 60000000) | 1ull << 63;
+  dispatch_after(at, dispatch_get_global_queue(0, 0), ^{ dispatch_semaphore_signal(done); }); CHECK(!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5000000000)));
+  clock_gettime(CLOCK_MONOTONIC_RAW, &to); long ms = (to.tv_sec - from.tv_sec) * 1000 + (to.tv_nsec - from.tv_nsec) / 1000000; CHECK(ms >= 59 && ms < 3000); dispatch_release(done);
+}
+
 int main(int argc, char **argv) {
   if (argc > 1) { dispatch_queue_t q = dispatch_queue_create("test.deadlock", nullptr); dispatch_sync(q, ^{ dispatch_sync(q, ^{}); }); return 0; }
   static dispatch_once_t once; __block int first = 0;
   for (int i = 0; i < 3; i++) dispatch_once(&once, ^{ first++; });
   CHECK(first == 1);
-  queues(); memory(); sources(); data();
+  queues(); memory(); sources(); data(); messages(); swift();
   dispatch_async(dispatch_get_global_queue(0, 0), ^{
     dispatch_sync(dispatch_get_main_queue(), ^{ CHECK(pthread_main_np()); });
     dispatch_async(dispatch_get_main_queue(), ^{ std::printf("dispatch: %d checks, %d failures\n", checks, failures); std::exit(failures != 0); });

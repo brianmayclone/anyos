@@ -28,6 +28,7 @@ pub fn active() -> bool {
 pub const AVAILABLE: bool = cfg!(mxe_arm64);
 pub fn activate() {
     ACTIVE.store(true, Relaxed);
+    crate::sys::pages::tell();
     crate::sys::signal::catch_steps();
     // The translator has a handler as well, which takes the lock of the cache.
     // The one registered last runs first: other threads must have stopped by

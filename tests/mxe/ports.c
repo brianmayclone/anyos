@@ -122,7 +122,7 @@ int main(int argc, char **argv) {
     uint64_t at = 0; CHECK(mach_vm_map(mach_task_self(), &at, 8192, 0xffff, VM_FLAGS_ANYWHERE, entry, 0, 0, 3, 3, 0) == 0 && !(at & 0xffff) && !strcmp((char *)at, "from the child"));
     // Another entry of the same memory, with which nobody can write.
     mach_port_t look = 0; uint64_t size = 8192, seen = 0; CHECK(mach_make_memory_entry_64(mach_task_self(), &size, 0, 1, &look, entry) == 0);
-    CHECK(mach_vm_map(mach_task_self(), &seen, 8192, 0, VM_FLAGS_ANYWHERE, look, 0, 0, 3, 3, 0) != 0 && mach_vm_map(mach_task_self(), &seen, 8192, 0, VM_FLAGS_ANYWHERE, look, 0, 0, 1, 1, 0) == 0);
+    CHECK(mach_vm_map(mach_task_self(), &seen, 8192, 0, VM_FLAGS_ANYWHERE, look, 0, 0, 3, 3, 0) == 17 && mach_vm_map(mach_task_self(), &seen, 8192, 0, VM_FLAGS_ANYWHERE, look, 0, 0, 1, 1, 0) == 0);
     strcpy((char *)at, "from the parent"); CHECK(!strcmp((char *)seen, "from the parent")); CHECK(semaphore_signal(s) == 0); CHECK(write(file, "piped", 5) == 5); close(file);
     CHECK(small(once, MOVE_ONCE, 0, 0, 1, -1) == 0); CHECK(once != to && small(once, MOVE_ONCE, 0, 0, 1, 0) == 0x10000003);
     mach_port_t moved = receiver(); mach_port_insert_right(mach_task_self(), moved, moved, MAKE_SEND); CHECK(small(moved, COPY_SEND, 0, 0, 3, -1) == 0);

@@ -142,7 +142,7 @@ fn own(t: &mut Table) {
         "CC_SHA512_Final" => digest::finish::<digest::Sha512>, "CC_SHA512" => digest::whole::<digest::Sha512>,
         "CCHmac" => digest::hmac,
         "getifaddrs" => net::getifaddrs, "freeifaddrs" => net::freeifaddrs, "getmntinfo" => fs::getmntinfo,
-        "sandbox_init_with_parameters" => confine::sandbox_init_with_parameters,
+        "sandbox_init_with_parameters" => confine::sandbox_init_with_parameters, "sandbox_check" => confine::sandbox_check,
         "removexattr" => extra::removexattr, "lchmod" => fs::lchmod, "quotactl" => misc::unsupported,
         "__swbuf" => stream::swbuf, "__srget" => stream::srget, "fopen" => stream::fopen, "fdopen" => stream::fdopen, "fmemopen" => stream::fmemopen, "freopen" => stream::freopen,
         "popen" => stream::popen, "system" => proc::system, "pclose" => stream::pclose, "tmpfile" => stream::tmpfile, "fclose" => stream::fclose, "setvbuf" => stream::setvbuf,
@@ -183,7 +183,7 @@ fn own(t: &mut Table) {
         "pthread_get_stacksize_np" => pthread::pthread_get_stacksize_np,
         "pthread_setname_np" => pthread::pthread_setname_np, "pthread_getname_np" => pthread::pthread_getname_np,
         "pthread_set_qos_class_self_np" => pthread::success, "pthread_mutexattr_setpolicy_np" => pthread::success, "responsibility_spawnattrs_setdisclaim" => pthread::success, "pthread_attr_set_qos_class_np" => pthread::success,
-        "pthread_key_create" => pthread::pthread_key_create, "pthread_key_delete" => pthread::pthread_key_delete,
+        "pthread_key_create" => pthread::pthread_key_create, "pthread_key_delete" => pthread::pthread_key_delete, "pthread_key_init_np" => pthread::pthread_key_init_np,
         "pthread_getspecific" => pthread::pthread_getspecific, "pthread_setspecific" => pthread::pthread_setspecific,
         "pthread_attr_init" => pthread::pthread_attr_init, "pthread_attr_destroy" => pthread::pthread_attr_destroy,
         "pthread_attr_getstacksize" => pthread::pthread_attr_getstacksize,
@@ -215,6 +215,9 @@ fn own(t: &mut Table) {
 
         "os_unfair_lock_lock" => sync::os_unfair_lock_lock, "os_unfair_lock_lock_with_options" => sync::os_unfair_lock_lock, "os_unfair_lock_trylock" => sync::os_unfair_lock_trylock,
         "os_unfair_lock_unlock" => sync::os_unfair_lock_unlock,
+        "os_unfair_recursive_lock_lock" => sync::os_unfair_recursive_lock_lock, "os_unfair_recursive_lock_lock_with_options" => sync::os_unfair_recursive_lock_lock,
+        "os_unfair_recursive_lock_trylock" => sync::os_unfair_recursive_lock_trylock, "os_unfair_recursive_lock_unlock" => sync::os_unfair_recursive_lock_unlock,
+        "os_system_version_get_current_version" => sysctl::os_system_version,
         "__ulock_wait" => sync::ulock_wait, "__ulock_wait2" => sync::ulock_wait2, "__ulock_wake" => sync::ulock_wake,
         "OSSpinLockLock" => sync::os_unfair_lock_lock, "OSSpinLockUnlock" => sync::os_unfair_lock_unlock,
         "dispatch_time" => sync::dispatch_time, "dispatch_walltime" => sync::dispatch_walltime,
@@ -253,7 +256,7 @@ fn own(t: &mut Table) {
         "mach_port_mod_refs" => port::mach_port_mod_refs, "mach_port_insert_right" => port::mach_port_insert_right,
         "mach_port_extract_right" => port::mach_port_extract_right, "mach_port_insert_member" => port::mach_port_insert_member,
         "mach_port_extract_member" => port::mach_port_extract_member, "mach_port_move_member" => port::mach_port_move_member,
-        "mach_port_type" => port::mach_port_type, "mach_port_get_refs" => port::mach_port_get_refs,
+        "mach_port_type" => port::mach_port_type, "mach_port_peek" => port::mach_port_peek, "mach_port_get_refs" => port::mach_port_get_refs,
         "mach_port_set_attributes" => port::mach_port_set_attributes, "mach_port_request_notification" => port::mach_port_request_notification,
         "mach_port_set_context" => port::mach_port_set_context, "mach_port_get_context" => port::mach_port_get_context,
         "mach_msg" => port::mach_msg, "mach_msg_overwrite" => port::mach_msg_overwrite,
@@ -284,6 +287,7 @@ fn own(t: &mut Table) {
         "posix_spawn_file_actions_addchdir_np" => proc::actions_chdir,
         "posix_spawnattr_init" => proc::attr_init, "posix_spawnattr_destroy" => proc::attr_destroy,
         "posix_spawnattr_setflags" => proc::attr_setflags, "posix_spawnattr_setpgroup" => proc::attr_setpgroup,
+        "posix_spawnattr_set_csm_np" => mach::success,
         "posix_spawnattr_setsigdefault" => proc::attr_setsigdefault,
         "posix_spawnattr_setsigmask" => proc::attr_setsigmask,
         "getgrgid" => group::getgrgid, "getgrnam" => group::getgrnam, "getgrgid_r" => group::getgrgid_r, "getgrnam_r" => group::getgrnam_r,
@@ -327,7 +331,7 @@ fn own(t: &mut Table) {
 
         "exit" => misc::exit, "_exit" => libc::_exit, "_Exit" => libc::_exit,
         "__stack_chk_fail" => misc::stack_chk_fail, "__assert_rtn" => misc::assert_rtn,
-        "mmap" => misc::mmap, "munmap" => misc::munmap, "_mxe_shared_memory" => misc::shared_memory, "_availability_version_check" => misc::availability,
+        "getpagesize" => pages::for_programs, "mmap" => misc::mmap, "munmap" => misc::munmap, "_mxe_shared_memory" => misc::shared_memory, "_availability_version_check" => misc::availability,
         "_mxe_gl_create" => crate::gl::create, "_mxe_gl_destroy" => crate::gl::destroy, "_mxe_gl_current" => crate::gl::current,
         "_mxe_gl_many" => crate::gl::many, "_mxe_metal" => crate::gl::metal, "_mxe_video" => crate::gl::video, "mprotect" => misc::mprotect, "sys_icache_invalidate" => misc::code_is_new, "sys_dcache_flush" => misc::zero,
         "pthread_jit_write_protect_np" => misc::zero, "pthread_jit_write_protect_supported_np" => misc::zero, "__clear_cache" => misc::clear_cache,
@@ -356,8 +360,8 @@ fn own(t: &mut Table) {
         "getprogname" => misc::getprogname,
         "_NSGetArgc" => misc::get_argc, "_NSGetArgv" => misc::get_argv, "_NSGetEnviron" => misc::get_environ,
 
-        // The Go runtime calls both once before it forks and ignores the result.
-        "notify_is_valid_token" => misc::zero, "xpc_date_create_from_current" => misc::none,
+        // The Go runtime calls this once before it forks and ignores the result.
+        "xpc_date_create_from_current" => misc::none,
 
         "setjmp" => musl::setjmp, "_setjmp" => musl::setjmp, "sigsetjmp" => musl::sigsetjmp,
         "longjmp" => musl::longjmp, "_longjmp" => musl::longjmp, "siglongjmp" => musl::longjmp,
@@ -418,6 +422,7 @@ fn own(t: &mut Table) {
     unsafe { errno::fill_texts() };
     variables! { t:
         "__stdinp" => misc::STDIN, "__stdoutp" => misc::STDOUT, "__stderrp" => misc::STDERR,
+        "__progname" => misc::PROGNAME,
         "__mb_cur_max" => locale::MB_CUR_MAX,
         "__stack_chk_guard" => misc::STACK_GUARD,
         "_c_locale" => locale::C_LOCALE, "_DefaultRuneLocale" => locale::DEFAULT, "_CurrentRuneLocale" => locale::CURRENT,
