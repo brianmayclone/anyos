@@ -4922,6 +4922,18 @@ fn script_request(
     if let Some(referrer) = request.referrer.header(&request.url) {
         send = send.set("Referer", &referrer);
     }
+    // The same as `apps/surf/src/http.rs` sends.
+    let supplied = |wanted: &str| request.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(wanted));
+    if !supplied("accept") {
+        send = send.set("Accept", "*/*");
+    }
+    if !supplied("accept-language") {
+        send = send.set("Accept-Language", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7");
+    }
+    send = send
+        .set("Sec-Fetch-Dest", request.destination.header())
+        .set("Sec-Fetch-Mode", if request.no_cors { "no-cors" } else { "cors" })
+        .set("Sec-Fetch-Site", if request.cross_origin { "cross-site" } else { "same-origin" });
     for (name, value) in &request.headers {
         send = send.set(name, value);
     }
