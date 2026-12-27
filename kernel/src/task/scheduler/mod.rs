@@ -52,6 +52,8 @@ pub(crate) mod scheduling_tests;
 mod services;
 mod signals;
 mod spawn;
+#[cfg(feature = "kunit")]
+pub(crate) use spawn::outputs_test;
 mod thread_config;
 mod wait;
 

@@ -18,12 +18,38 @@ pub fn parse_input_redirect(line: &str, cwd: &str) -> (String, Option<InputRedir
 /// Creates the file of a redirect. It is there even if nothing is printed.
 /// The error is the path that cannot be written. The command must not run then.
 pub fn open_redirect(redirect: &mut Option<Redirect>) -> Result<(), String> {
-    let Some(redirect) = redirect else { return Ok(()) };
-    write_redirect(redirect, b"");
-    if redirect.file.is_none() && redirect.target != "/dev/null" {
-        return Err(redirect.target.clone());
+    let mut next = redirect.as_mut();
+    while let Some(redirect) = next {
+        if redirect.open().is_none() {
+            return Err(redirect.target.clone());
+        }
+        next = redirect.other.as_deref_mut();
     }
     Ok(())
+}
+
+impl Redirect {
+    /// Descriptor of the file. The first call opens it, and empties it for `>`.
+    fn open(&mut self) -> Option<u32> {
+        if self.file.is_none() {
+            let mode = if self.append { fs::O_APPEND } else { fs::O_TRUNC };
+            let flags = fs::O_WRITE | fs::O_CREATE | mode;
+            self.file = fs::File::open_with(&self.target, flags).ok().map(alloc::rc::Rc::new);
+        }
+        self.file.as_ref().map(|file| file.fd())
+    }
+
+    /// Descriptors for output and errors of a program
+    pub(super) fn descriptors(&mut self) -> [Option<u32>; 2] {
+        let own = self.open();
+        if self.both {
+            return [own, own];
+        }
+        if self.errors {
+            return [None, own];
+        }
+        [own, self.other.as_mut().and_then(|errors| errors.open())]
+    }
 }
 
 /// Write data to a redirect target file. The first call opens it, and empties
@@ -32,11 +58,7 @@ pub fn write_redirect(redirect: &mut Redirect, data: impl AsRef<[u8]>) {
     if redirect.target == "/dev/null" {
         return;
     }
-    if redirect.file.is_none() {
-        let mode = if redirect.append { fs::O_APPEND } else { fs::O_TRUNC };
-        let flags = fs::O_WRITE | fs::O_CREATE | mode;
-        redirect.file = fs::File::open_with(&redirect.target, flags).ok().map(alloc::rc::Rc::new);
-    }
+    redirect.open();
     let Some(file) = &redirect.file else { return };
     let mut data = data.as_ref();
     while !data.is_empty() {
@@ -66,26 +88,14 @@ pub fn finish_redirect(redirect: &mut Redirect) -> Result<(), String> {
 /// still write into its pipe, nobody waits for them.
 pub const PIPE_ROOM: usize = 256 * 1024;
 
-/// Output of a running program on its way to a file.
+/// Output of a running program on its way to a file. The pipe carries only
+/// this output, the rest goes to the terminal.
 pub struct FileOutput {
     pub(super) redirect: Redirect,
     pub(super) pipe: u32,
-    /// The pipe carries only this output, the rest goes to the terminal.
-    pub(super) own_pipe: bool,
 }
 
 impl FileOutput {
-    /// For a program whose whole output comes through `pipe`. Its errors are
-    /// mixed in there, so there is nothing to save for `2>`.
-    pub fn all(redirect: Option<Redirect>, pipe: u32) -> Option<Self> {
-        redirect.filter(|r| !r.errors).map(|redirect| Self { redirect, pipe, own_pipe: false })
-    }
-
-    /// Nothing is left for the terminal.
-    pub fn is_all(&self) -> bool {
-        !self.own_pipe
-    }
-
     /// Writes all that is left, see [`finish_redirect`].
     pub fn finish(mut self) -> Result<(), String> {
         self.save(true);
@@ -118,8 +128,6 @@ impl FileOutput {
 
 impl Drop for FileOutput {
     fn drop(&mut self) {
-        if self.own_pipe {
-            ipc::pipe_close(self.pipe);
-        }
+        ipc::pipe_close(self.pipe);
     }
 }

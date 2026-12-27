@@ -2,6 +2,7 @@
 
 use crate::shell_line::{split_command, split_pipe_segments, Redirect};
 use crate::{format, ipc, process, String, Vec};
+use super::redirect::{open_redirect, parse_redirects, write_redirect};
 use super::{expand_args, join, resolve_cmd_path, FileOutput};
 
 /// Result of spawning a pipeline.
@@ -27,24 +28,29 @@ pub fn spawn_job(
     file_input: bool,
     redirect: Option<Redirect>,
 ) -> (u32, Option<FileOutput>) {
-    if file_input {
-        // A PTY would show the text and change it.
-        return (process::spawn_streams(path, args, stdout, stdin), FileOutput::all(redirect, stdout));
-    }
-    if stdin == 0 {
-        return (process::spawn_piped_full(path, args, stdout, stdin), FileOutput::all(redirect, stdout));
-    }
-    let Some(redirect) = redirect else {
-        return (process::spawn_piped_full(path, args, stdout, stdin), None);
+    let Some(mut redirect) = redirect else {
+        // A PTY would show the text of a file and change it.
+        let start = if file_input { process::spawn_streams } else { process::spawn_piped_full };
+        return (start(path, args, stdout, stdin), None);
     };
+    if file_input || redirect.other.is_some() {
+        return (spawn_into_files(path, args, stdout, stdin, file_input, &mut redirect), None);
+    }
     let pipe = create_job_pipe();
     let fd = match (redirect.errors, redirect.both) {
         (_, true) => 3,
         (true, _) => 2,
         _ => 1,
     };
-    let output = FileOutput { redirect, pipe, own_pipe: true };
+    let output = FileOutput { redirect, pipe };
     (process::spawn_redirected(path, args, stdout, stdin, fd, pipe), Some(output))
+}
+
+/// The program writes into the files of `redirect` itself. What has no file
+/// goes to `stdout`.
+fn spawn_into_files(path: &str, args: &str, stdout: u32, stdin: u32, streams: bool, redirect: &mut Redirect) -> u32 {
+    let [output, errors] = redirect.descriptors();
+    process::spawn_files(path, args, stdout, stdin, output, errors, streams)
 }
 
 /// Allocate a pipe for one command, unique across shell instances and panes.
@@ -62,7 +68,8 @@ pub fn create_job_pipe() -> u32 {
 /// and returns a [`PipelineResult`] with the display pipe and extra pipes to
 /// clean up.  Returns `None` if any command fails to spawn (pipes are closed).
 ///
-/// `input` comes from `< file` and goes to the first command.
+/// `input` comes from `< file` and goes to the first command. Each command
+/// has its own `>` and `2>`.
 ///
 /// `pipe_counter` still tracks allocated pipes for callers. Names are process-wide.
 pub fn run_pipeline(
@@ -74,19 +81,34 @@ pub fn run_pipeline(
     run_pipeline_err(line, cwd, pipe_counter, input).ok()
 }
 
-/// Like [`run_pipeline`] but returns the name of the failed command on error.
+/// Why a pipeline did not start
+pub enum PipelineError {
+    /// There is no such command.
+    Command(String),
+    /// This file of a `>` or `2>` cannot be written.
+    File(String),
+}
+
+/// Like [`run_pipeline`] but says what failed.
 pub fn run_pipeline_err(
     line: &str,
     cwd: &str,
     pipe_counter: &mut u32,
     input: Option<Vec<u8>>,
-) -> Result<PipelineResult, String> {
+) -> Result<PipelineResult, PipelineError> {
     let segments: Vec<&str> = split_pipe_segments(line);
     if segments.len() < 2 {
-        return Err(String::from("pipeline"));
+        return Err(PipelineError::Command(String::from("pipeline")));
+    }
+    // All files are there before the first command runs.
+    let mut stages = Vec::new();
+    for segment in segments {
+        let (command, mut redirect) = parse_redirects(segment, cwd);
+        open_redirect(&mut redirect).map_err(PipelineError::File)?;
+        stages.push((command, redirect));
     }
 
-    let n = segments.len();
+    let n = stages.len();
     let mut pipes: Vec<u32> = Vec::new();
     for _ in 0..n {
         *pipe_counter = pipe_counter.wrapping_add(1);
@@ -101,7 +123,7 @@ pub fn run_pipeline_err(
     let display_pipe = pipes[n - 1];
     let mut last_tid = 0u32;
 
-    for (i, segment) in segments.iter().enumerate() {
+    for (i, (segment, mut redirect)) in stages.into_iter().enumerate() {
         let segment = segment.trim();
         if segment.is_empty() {
             continue;
@@ -119,7 +141,12 @@ pub fn run_pipeline_err(
         // finished. (The last stage is spawned normally.)
         if i + 1 < n {
             if let Some(text) = builtin_pipe_output(cmd, &arg_tokens, cwd) {
-                ipc::pipe_write(pipes[i], text.as_bytes());
+                match redirect.as_mut().filter(|redirect| !redirect.errors) {
+                    Some(redirect) => write_redirect(redirect, text),
+                    None => {
+                        ipc::pipe_write(pipes[i], text.as_bytes());
+                    }
+                }
                 ipc::pipe_set_eof(pipes[i]);
                 continue;
             }
@@ -144,13 +171,16 @@ pub fn run_pipeline_err(
 
         // Plain byte streams (no PTY): a PTY would echo the upstream data
         // back into this stage's output and translate "\n" to "\r\n".
-        let tid = process::spawn_streams(&path, &full_args, stdout_pipe, stdin_pipe);
+        let tid = match &mut redirect {
+            Some(redirect) => spawn_into_files(&path, &full_args, stdout_pipe, stdin_pipe, true, redirect),
+            None => process::spawn_streams(&path, &full_args, stdout_pipe, stdin_pipe),
+        };
         if tid == u32::MAX {
             for &p in &pipes {
                 ipc::pipe_close(p);
             }
             ipc::pipe_close(first_stdin);
-            return Err(String::from(cmd));
+            return Err(PipelineError::Command(String::from(cmd)));
         }
         last_tid = tid;
     }
@@ -161,7 +191,7 @@ pub fn run_pipeline_err(
             ipc::pipe_close(p);
         }
         ipc::pipe_close(first_stdin);
-        return Err(String::from("pipeline"));
+        return Err(PipelineError::Command(String::from("pipeline")));
     }
 
     let mut extra_pipes: Vec<u32> = pipes[..n - 1].to_vec();

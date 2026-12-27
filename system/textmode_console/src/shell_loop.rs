@@ -254,7 +254,7 @@ fn execute_command_line(
                 if background {
                     println("[bg] pipeline background not supported, running in foreground");
                 }
-                let status = run_pipeline(cmd_line, cwd, redirect, stdin_data, pipe_counter);
+                let status = run_pipeline(cmd_line, cwd, stdin_data, pipe_counter);
                 sync_term_size();
                 return ExecResult::Continue(status);
             }

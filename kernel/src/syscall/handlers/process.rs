@@ -981,6 +981,7 @@ fn create_spawn_stdio(
             stdout_pipe,
             stdin_pipe,
             pty_id,
+            files: [None; 2],
         },
         created_pty,
     )
@@ -1014,6 +1015,24 @@ pub fn sys_spawn_redirected(path_ptr: u64, terminal: u32, args_ptr: u64, stdin_p
     spawn_with_stdio(path_ptr, terminal, args_ptr, stdin_pipe, Stdio::Redirected { fd, pipe })
 }
 
+/// Start a program whose output or errors go to files that the caller has
+/// open for writing. It shares the position in them and gets nothing else.
+/// arg2=output pipe, arg4=stdin pipe,
+/// arg5=descriptor for 1, plus 1 | the same for 2 << 16 | 1 << 32 for pipes
+/// as they are, otherwise the program has a terminal over both
+pub fn sys_spawn_files(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, files: u64) -> u32 {
+    let pipes = [stdout_pipe, stdin_pipe];
+    let file = |shift: u32| (files >> shift & 0xFFFF).checked_sub(1).map(|fd| fd as u32);
+    let (output, errors) = (file(0), file(16));
+    if pipes.iter().any(|&p| p == 0 || p == u32::MAX) || stdout_pipe == stdin_pipe
+        || files >> 33 != 0 || output.is_none() && errors.is_none()
+    {
+        return u32::MAX;
+    }
+    let streams = files >> 32 != 0;
+    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Files { output, errors, streams })
+}
+
 enum Stdio {
     /// A terminal over both pipes.
     Terminal,
@@ -1021,6 +1040,8 @@ enum Stdio {
     Redirected { fd: u32, pipe: u32 },
     /// The pipes as they are.
     Streams,
+    /// One of both, with files of the caller for 1 and 2.
+    Files { output: Option<u32>, errors: Option<u32>, streams: bool },
 }
 
 /// Start a protocol peer with byte streams. A PTY would echo requests
@@ -1175,22 +1196,31 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
         None
     };
 
-    let (stdio, created_pty) = if matches!(kind, Stdio::Terminal) && stdout_pipe == INHERIT_STDIO {
+    // Held until the program is loaded, also if another thread closes them.
+    let mut held = None;
+    if let Stdio::Files { output, errors, .. } = kind {
+        held = crate::task::scheduler::InheritedFiles::outputs([output, errors]);
+        if held.is_none() {
+            return u32::MAX;
+        }
+    }
+    let (mut stdio, created_pty) = if matches!(kind, Stdio::Terminal) && stdout_pipe == INHERIT_STDIO {
         // The child talks to the same terminal or pipes as its parent.
-        let stdio = crate::task::loader::SpawnStdio {
-            stdout_pipe: crate::task::scheduler::current_thread_stdout_pipe(),
-            stdin_pipe: crate::task::scheduler::current_thread_stdin_pipe(),
-            pty_id: crate::task::scheduler::current_thread_pty_id(),
-        };
+        let (stdio, files) = crate::task::loader::SpawnStdio::of_caller();
+        held = files;
         (stdio, false)
     } else if let Stdio::Redirected { fd, pipe } = kind {
         let pty_id = crate::ipc::pty::create_redirected(stdin_pipe, stdout_pipe, fd);
-        (crate::task::loader::SpawnStdio { stdout_pipe: pipe, stdin_pipe, pty_id }, true)
-    } else if matches!(kind, Stdio::Terminal) {
+        (crate::task::loader::SpawnStdio { stdout_pipe: pipe, stdin_pipe, pty_id, files: [None; 2] }, true)
+    } else if matches!(kind, Stdio::Terminal | Stdio::Files { streams: false, .. }) {
         create_spawn_stdio(stdout_pipe, stdin_pipe, false)
     } else {
-        (crate::task::loader::SpawnStdio { stdout_pipe, stdin_pipe, pty_id: 0 }, false)
+        (crate::task::loader::SpawnStdio { stdout_pipe, stdin_pipe, pty_id: 0, files: [None; 2] }, false)
     };
+
+    if let Some(held) = &held {
+        stdio.files = held.output_files();
+    }
 
     match crate::task::loader::load_and_run_with_args_stdio(path, name, args, stdio) {
         Ok(tid) => {
@@ -1222,12 +1252,9 @@ pub fn sys_lxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
     };
     let name = path.rsplit('/').next().unwrap_or("linux");
 
-    let stdout_pipe = crate::task::scheduler::current_thread_stdout_pipe();
-    let stdin_pipe = crate::task::scheduler::current_thread_stdin_pipe();
     // A caller with both pipes but no terminal talks a protocol over them
     // (SYS_SPAWN_STREAMS). Its child needs the same untouched bytes.
-    let pty_id = crate::task::scheduler::current_thread_pty_id();
-    let stdio = crate::task::loader::SpawnStdio { stdout_pipe, stdin_pipe, pty_id };
+    let (stdio, _held) = crate::task::loader::SpawnStdio::of_caller();
 
     match crate::task::loader::load_and_run_linux_with_args_stdio(path, name, args, stdio) {
         Ok(tid) => {
@@ -1253,10 +1280,12 @@ pub fn sys_axe_spawn(path_ptr: u64, args_ptr: u64, input: u32, output: u32) -> u
     if args.len() > 256 || input == u32::MAX || output == u32::MAX || (input != 0 && input == output) {
         return u32::MAX;
     }
+    let (own, _held) = crate::task::loader::SpawnStdio::of_caller();
     let stdio = crate::task::loader::SpawnStdio {
-        stdin_pipe: if input == 0 { crate::task::scheduler::current_thread_stdin_pipe() } else { input },
-        stdout_pipe: if output == 0 { crate::task::scheduler::current_thread_stdout_pipe() } else { output },
-        pty_id: if input == 0 && output == 0 { crate::task::scheduler::current_thread_pty_id() } else { 0 },
+        stdin_pipe: if input == 0 { own.stdin_pipe } else { input },
+        stdout_pipe: if output == 0 { own.stdout_pipe } else { output },
+        pty_id: if input == 0 && output == 0 { own.pty_id } else { 0 },
+        files: if output == 0 { own.files } else { [None; 2] },
     };
     crate::task::loader::spawn_android(&path, &alloc::string::String::from(args), stdio, None, None).unwrap_or(u32::MAX)
 }
@@ -1270,7 +1299,7 @@ pub fn sys_axe_activity(package: u64, offset: u32, len: u32, input: u32, output:
     let Some(name) = read_user_str_safe(package) else { return u32::MAX };
     let name = alloc::string::String::from(name);
     let streams = crate::task::loader::SpawnStdio {
-        stdin_pipe: input, stdout_pipe: output, pty_id: 0,
+        stdin_pipe: input, stdout_pipe: output, ..crate::task::loader::SpawnStdio::NONE
     };
     crate::task::loader::spawn_android(
         "/System/axe/system/bin/activity", "", streams, Some((&name, offset, len)), None,
@@ -1310,11 +1339,7 @@ pub fn sys_mxe_spawn(args_ptr: u64, args_len: u64, env_ptr: u64, env_len: u64) -
     let (Some(args), Some(env)) = (strings(args_ptr, args_len, 64 << 10), strings(env_ptr, env_len, 32 << 10)) else {
         return u32::MAX;
     };
-    let stdio = crate::task::loader::SpawnStdio {
-        stdout_pipe: crate::task::scheduler::current_thread_stdout_pipe(),
-        stdin_pipe: crate::task::scheduler::current_thread_stdin_pipe(),
-        pty_id: crate::task::scheduler::current_thread_pty_id(),
-    };
+    let (stdio, _held) = crate::task::loader::SpawnStdio::of_caller();
     match crate::task::loader::spawn_mac(args, env, stdio) {
         Ok(tid) => tid,
         Err(e) => {
@@ -1350,12 +1375,12 @@ pub fn sys_wxe_spawn(path_ptr: u64, args_ptr: u64, service: u32) -> u32 {
         .unwrap_or("windows");
 
     // A service neither reads nor writes where its starter does.
+    let (own, _held) = crate::task::loader::SpawnStdio::of_caller();
     let (stdio, created_pty) = if account.is_some() {
         (crate::task::loader::SpawnStdio::NONE, false)
     } else {
-        let stdout_pipe = crate::task::scheduler::current_thread_stdout_pipe();
-        let stdin_pipe = crate::task::scheduler::current_thread_stdin_pipe();
-        create_spawn_stdio(stdout_pipe, stdin_pipe, true)
+        let (stdio, created) = create_spawn_stdio(own.stdout_pipe, own.stdin_pipe, true);
+        (crate::task::loader::SpawnStdio { files: own.files, ..stdio }, created)
     };
 
     match crate::task::loader::load_and_run_windows_with_args_stdio(path, name, args, stdio, account) {

@@ -3219,6 +3219,13 @@ pub(crate) fn try_incref(slot_id: u32) -> bool {
     false
 }
 
+/// The slot belongs to an open file that takes writes.
+pub(crate) fn opened_for_writing(slot_id: u32) -> bool {
+    vfs_lock().as_ref()
+        .and_then(|state| state.open_files.get(slot_id as usize)?.as_ref())
+        .is_some_and(|file| file.flags.write || file.flags.append)
+}
+
 /// Preferred userspace copy chunk for writes into this global file slot.
 ///
 /// exFAT benefits from larger chunks because the write path can coalesce full

@@ -301,6 +301,7 @@ pub const SYS_THREAD_INFO_EX: u32 = 313;
 pub const SYS_DETACH: u32 = 314;
 pub const SYS_SPAWN_STREAMS: u32 = 315;
 pub const SYS_SPAWN_REDIRECTED: u32 = 728;
+pub const SYS_SPAWN_FILES: u32 = 735;
 /// Set the time a file was last changed.
 pub const SYS_SET_FILE_TIME: u32 = 729;
 /// The size of a file with 64 bits.

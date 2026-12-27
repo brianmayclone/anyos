@@ -3186,6 +3186,7 @@ fn run_tool(args: &str) -> u64 {
         stdout_pipe: scheduler::current_thread_stdout_pipe(),
         stdin_pipe: 0,
         pty_id: scheduler::current_thread_pty_id(),
+        ..loader::SpawnStdio::NONE
     };
     match loader::load_and_run_with_args_stdio("/System/bin/wxe", "wxe", args, streams) {
         Ok(tid) => scheduler::waitpid(tid) as u64,
@@ -3342,6 +3343,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
         stdout_pipe: scheduler::current_thread_stdout_pipe(),
         stdin_pipe: scheduler::current_thread_stdin_pipe(),
         pty_id: scheduler::current_thread_pty_id(),
+        ..loader::SpawnStdio::NONE
     } };
     #[cfg(target_arch = "x86_64")]
     let mut handle = 0;

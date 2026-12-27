@@ -1,6 +1,7 @@
 //! `<`, `>`, `>>` and `2>`.
 
 use super::words::unquoted;
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 
@@ -13,6 +14,8 @@ pub struct Redirect {
     pub errors: bool,
     /// `> file 2>&1`: the errors go to the file too.
     pub both: bool,
+    /// `> file 2> log`: the errors go to a file of their own.
+    pub other: Option<Box<Redirect>>,
     /// The open file after the first output.
     pub(crate) file: Option<alloc::rc::Rc<crate::fs::File>>,
     /// Some output could not be written.
@@ -25,11 +28,6 @@ pub struct InputRedirect {
     pub source: String,
 }
 
-fn find_unquoted(line: &str, pattern: &str) -> Option<usize> {
-    let plain = unquoted(line);
-    line.match_indices(pattern).map(|(pos, _)| pos).find(|&pos| plain[pos])
-}
-
 /// Split "file rest". `expand` makes the name of the file out of the word.
 fn split_target<'a>(text: &'a str, expand: &dyn Fn(&str) -> String) -> (String, &'a str) {
     let plain = unquoted(text);
@@ -37,68 +35,109 @@ fn split_target<'a>(text: &'a str, expand: &dyn Fn(&str) -> String) -> (String, 
         .char_indices()
         .find(|&(i, c)| c.is_whitespace() && plain[i])
         .map_or(text.len(), |(i, _)| i);
-    (expand(&text[..end]), text[end..].trim())
+    (expand(&text[..end]), text[end..].trim_start())
+}
+
+/// Where an output goes.
+#[derive(Clone, PartialEq)]
+enum Goal {
+    Screen,
+    File { target: String, append: bool },
+}
+
+/// `>`, `>>`, `2>`, `2>>`, `1>`, `1>>`, `&>`, `2>&1` or `>&2` at `at`:
+/// (its length, outputs it is for, appends, copies the other output)
+fn output_operator(line: &str, plain: &[bool], at: usize) -> Option<(usize, [bool; 2], bool, bool)> {
+    let bytes = line.as_bytes();
+    let is = |i: usize, c: u8| bytes.get(i) == Some(&c) && plain[i];
+    // A digit belongs to the operator only as a word of its own.
+    let starts_word = at == 0 || bytes[at - 1].is_ascii_whitespace() && plain[at - 1];
+    let (mut end, outputs) = match bytes[at] {
+        b'>' if plain[at] => (at + 1, [true, false]),
+        b'1' if starts_word && is(at + 1, b'>') => (at + 2, [true, false]),
+        b'2' if starts_word && is(at + 1, b'>') => (at + 2, [false, true]),
+        b'&' if plain[at] && is(at + 1, b'>') => (at + 2, [true, true]),
+        _ => return None,
+    };
+    let append = is(end, b'>');
+    end += append as usize;
+    let source = if outputs[0] { b'2' } else { b'1' };
+    let copies = !append && outputs != [true, true] && is(end, b'&') && is(end + 1, source);
+    end += if copies { 2 } else { 0 };
+    Some((end - at, outputs, append, copies))
 }
 
 /// Strip output redirect operators from `line` and return (clean_cmd, redirect).
 ///
-/// Handles: `>`, `>>`, `2>`, `2>>`, `1>`, `1>>`, `2>&1` (merged to stdout).
-/// Relative paths are resolved against `cwd`.
+/// They count from left to right: in `2>&1 > file` the errors still go to the
+/// terminal. Relative paths are resolved against `cwd`. A line with `|` stays
+/// as it is, every command of it has its own redirects.
 pub(crate) fn parse_redirects(line: &str, cwd: &str, expand: &dyn Fn(&str) -> String) -> (String, Option<Redirect>) {
-    // Check longer patterns first to avoid partial matches
-    let patterns: &[(&str, bool)] = &[
-        ("2>>", true),
-        ("1>>", true),
-        ("2>&1", false), // merge stderr to stdout → /dev/null redirect
-        ("2>", false),
-        ("1>", false),
-        (">>", true),
-        (">", false),
-    ];
-
-    for &(pattern, is_append) in patterns {
-        if let Some(pos) = find_unquoted(line, pattern) {
-            let cmd_part = line[..pos].trim();
-            let after = line[pos + pattern.len()..].trim_start();
-
-            // 2>&1: errors go where the output goes at this point. In
-            // `2>&1 > file` that is still the terminal.
-            if pattern == "2>&1" {
-                let behind = parse_redirects(cmd_part, cwd, expand).1.is_some_and(|r| !r.errors);
-                let line = format!("{} {}", cmd_part, after);
-                let (line, mut redirect) = parse_redirects(line.trim_end(), cwd, expand);
-                if let Some(redirect) = &mut redirect {
-                    redirect.both = behind && !redirect.errors;
-                }
-                return (line, redirect);
-            }
-
-            let (target, rest) = split_target(after, expand);
+    if super::operators::split_pipe_segments(line).len() > 1 {
+        return (String::from(line), None);
+    }
+    let plain = unquoted(line);
+    let mut goals = [Goal::Screen, Goal::Screen];
+    let mut command = String::new();
+    let (mut start, mut at) = (0, 0);
+    while at < line.len() {
+        let Some((len, outputs, append, copies)) = output_operator(line, &plain, at) else {
+            at += 1;
+            continue;
+        };
+        let behind = &line[at + len..];
+        let mut end = at + len;
+        if copies {
+            goals = if outputs[0] { [goals[1].clone(), goals[1].clone()] } else { [goals[0].clone(), goals[0].clone()] };
+        } else {
+            let name = behind.trim_start();
+            let (target, rest) = split_target(name, expand);
             if target.is_empty() {
+                at += len;
                 continue;
             }
+            end = line.len() - rest.len();
+            let goal = Goal::File { target: resolve_redirect_path(&target, cwd), append };
+            for (output, _) in outputs.iter().enumerate().filter(|(_, wanted)| **wanted) {
+                goals[output] = goal.clone();
+            }
+        }
+        add_part(&mut command, &line[start..at]);
+        start = end;
+        at = end;
+    }
+    if start == 0 {
+        return (String::from(line), None);
+    }
+    add_part(&mut command, &line[start..]);
+    let both = goals[0] == goals[1];
+    let [output, errors] = goals;
+    let mut redirect = Redirect::to(output, false);
+    match &mut redirect {
+        Some(redirect) if both => redirect.both = true,
+        Some(redirect) => redirect.other = Redirect::to(errors, true).map(Box::new),
+        None => redirect = Redirect::to(errors, true),
+    }
+    (command, redirect)
+}
 
-            // Anything after "operator target" is part of cmd (shouldn't happen but handle it)
-            let abs_target = resolve_redirect_path(&target, cwd);
-            let clean = if rest.is_empty() {
-                String::from(cmd_part)
-            } else {
-                format!("{} {}", cmd_part, rest)
-            };
-            return (
-                clean,
-                Some(Redirect {
-                    target: abs_target,
-                    append: is_append,
-                    errors: pattern.starts_with('2'),
-                    both: false,
-                    file: None,
-                    lost: None,
-                }),
-            );
+fn add_part(command: &mut String, part: &str) {
+    let part = part.trim();
+    if !command.is_empty() && !part.is_empty() {
+        command.push(' ');
+    }
+    command.push_str(part);
+}
+
+impl Redirect {
+    fn to(goal: Goal, errors: bool) -> Option<Self> {
+        match goal {
+            Goal::Screen => None,
+            Goal::File { target, append } => {
+                Some(Redirect { target, append, errors, both: false, other: None, file: None, lost: None })
+            }
         }
     }
-    (String::from(line), None)
 }
 
 /// Strip input redirect `< file` from `line`. Returns (clean_cmd, redirect).
@@ -190,7 +229,38 @@ mod tests {
             let output = output.unwrap();
             assert_eq!((command.as_str(), output.target.as_str(), output.both, output.errors), ("make -k", "/log", both, false), "{line}");
         }
-        let (line, output) = parse_redirects("make 2>&1 | more", "/");
-        assert!(line == "make | more" && output.is_none());
+        for line in ["make 2>&1 > log", "make &> log"] {
+            assert_eq!(parse_redirects(line, "/").1.unwrap().both, line.contains('&') && !line.contains("2>"), "{line}");
+        }
+        let (line, output) = parse_redirects("make 2> log >&2", "/");
+        assert!(line == "make" && output.unwrap().both);
+        let (line, output) = parse_redirects("echo oops >&2", "/");
+        assert!(line == "echo oops" && output.is_none());
+    }
+
+    #[test]
+    fn both_outputs_have_a_file() {
+        for line in ["make -k > out 2>> log", "make 2>> log -k > out", "make 2>>log >out -k"] {
+            let (command, output) = parse_redirects(line, "/tmp");
+            let output = output.unwrap();
+            assert_eq!((command.as_str(), output.target.as_str(), output.append, output.both), ("make -k", "/tmp/out", false, false), "{line}");
+            let errors = output.other.unwrap();
+            assert!(errors.errors && errors.append && errors.target == "/tmp/log", "{line}");
+        }
+    }
+
+    #[test]
+    fn digits_in_words_are_no_descriptors() {
+        let (line, output) = parse_redirects("echo a2> file", "/");
+        assert!(line == "echo a2" && !output.unwrap().errors);
+        let (line, output) = parse_redirects("echo 2 > file", "/");
+        assert!(line == "echo 2" && !output.unwrap().errors);
+    }
+
+    #[test]
+    fn a_pipeline_keeps_its_redirects() {
+        let line = "make 2> log | sort > out";
+        let (kept, output) = parse_redirects(line, "/");
+        assert!(kept == line && output.is_none());
     }
 }

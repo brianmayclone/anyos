@@ -57,6 +57,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::fs::vfs::follow_test::test,
         },
         TestCase {
+            name: "spawn_output_files",
+            run: crate::task::scheduler::outputs_test::test,
+        },
+        TestCase {
             name: "windows_registry_files",
             run: crate::syscall::windows::hives::test::test,
         },

@@ -2795,7 +2795,7 @@ impl Shell {
 
                 // Check for pipeline: "cmd1 | cmd2 | cmd3"
                 if anyos_std::shell::has_pipe(&line) {
-                    if let Some(fp) = self.execute_pipeline(&line, redirect, input_data, buf) {
+                    if let Some(fp) = self.execute_pipeline(&line, input_data, buf) {
                         return (true, Some(fp), None);
                     }
                     return (true, None, None);
@@ -3178,7 +3178,6 @@ impl Shell {
     fn execute_pipeline(
         &mut self,
         line: &str,
-        redirect: Option<Redirect>,
         input: Option<Vec<u8>>,
         buf: &mut TerminalBuffer,
     ) -> Option<ForegroundProcess> {
@@ -3187,15 +3186,19 @@ impl Shell {
                 filter_progress: false,
                 tid: r.last_tid,
                 pipe_id: r.display_pipe,
-                output: FileOutput::all(redirect, r.display_pipe),
+                output: None,
                 stdin_pipe: 0,
                 extra_pipes: r.extra_pipes,
                 input: Some(r.input),
                 command: String::from(line),
             }),
-            Err(failed_cmd) => {
+            Err(error) => {
+                use anyos_std::shell::PipelineError;
                 buf.current_fg = COLOR_FG;
-                buf.write_str(&anyos_std::i18n::tf("{}: command not found\n", &[&(failed_cmd)]));
+                buf.write_str(&match error {
+                    PipelineError::Command(name) => anyos_std::i18n::tf("{}: command not found\n", &[&name]),
+                    PipelineError::File(path) => format!("{}\n", anyos_std::i18n::tf("Cannot open {}", &[&path])),
+                });
                 None
             }
         }
@@ -4905,9 +4908,6 @@ fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, limit: usize
     }
     if let Some(output) = &mut fp.output {
         output.save(limit == LAST_READS);
-        if output.is_all() {
-            return false;
-        }
     }
     let mut bytes = [0u8; READ];
     let mut changed = false;
@@ -4933,12 +4933,11 @@ fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, limit: usize
 fn poll_session(sess: &mut Session, focused: bool, now: u32) {
     for job in sess.shell.bg_jobs.iter_mut().filter(|job| !job.finished && !job.stopped) {
         // A full pipe would stop the program. Nobody sees what it prints.
-        let all = job.output.as_mut().is_some_and(|output| {
+        if let Some(output) = &mut job.output {
             output.save(false);
-            output.is_all()
-        });
+        }
         let mut bytes = [0u8; 4096];
-        while !all && job.pipe_id != 0 && !matches!(ipc::pipe_read(job.pipe_id, &mut bytes), 0 | u32::MAX) {}
+        while job.pipe_id != 0 && !matches!(ipc::pipe_read(job.pipe_id, &mut bytes), 0 | u32::MAX) {}
     }
     let Some(fp) = &mut sess.fg_proc else { return };
     sess.buf.activity.start(fp.tid, &fp.command);

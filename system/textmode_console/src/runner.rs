@@ -76,11 +76,10 @@ pub fn run_external(
 // ─── Pipeline ────────────────────────────────────────────────────────────────
 
 /// Run a shell pipeline (`cmd1 | cmd2 | …`) and pump the final stage's output
-/// to the console (or `redirect`).
+/// to the console.
 pub fn run_pipeline(
     line: &str,
     cwd: &str,
-    redirect: Option<Redirect>,
     input: Option<Vec<u8>>,
     pipe_counter: &mut u32,
 ) -> u32 {
@@ -97,7 +96,7 @@ pub fn run_pipeline(
         0,
         result.last_tid,
         Some(result.input),
-        FileOutput::all(redirect, result.display_pipe),
+        None,
     );
 
     ipc::pipe_close(result.display_pipe);
@@ -146,7 +145,7 @@ fn pump_pipe(
             output.save(false);
         }
         // Drain all currently available bytes.
-        while !output.as_ref().is_some_and(|output| output.is_all()) {
+        loop {
             let n = ipc::pipe_read(pipe, &mut buf[kept..]);
             if n == 0 || n == u32::MAX {
                 break;

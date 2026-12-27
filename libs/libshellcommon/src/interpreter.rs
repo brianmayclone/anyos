@@ -43,10 +43,10 @@ pub enum ShellAction {
         args: String,
         command: String,
     },
-    /// Run a pipeline (caller uses anyos_std::shell::run_pipeline).
+    /// Run a pipeline (caller uses anyos_std::shell::run_pipeline). Its
+    /// commands have their own `>` and `2>` in the line.
     RunPipeline {
         line: String,
-        redirect: Option<shell::Redirect>,
         input_data: Option<Vec<u8>>,
     },
     /// Prompt the user for a password (su command).
@@ -486,7 +486,6 @@ impl ShellState {
         if shell::has_pipe(line) {
             return actions_one(ShellAction::RunPipeline {
                 line: String::from(line),
-                redirect,
                 input_data,
             });
         }

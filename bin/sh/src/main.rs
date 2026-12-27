@@ -67,8 +67,7 @@ fn relay(
         if let Some(output) = &mut output {
             output.save(exit.is_some());
         }
-        let to_file = output.as_ref().is_some_and(|output| output.is_all());
-        let count = if to_file || left == 0 { 0 } else { ipc::pipe_read(pipe, &mut buf) };
+        let count = if left == 0 { 0 } else { ipc::pipe_read(pipe, &mut buf) };
         if exit.is_some() {
             left = left.saturating_sub(count as usize);
         }
@@ -199,12 +198,12 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
                 input_data,
                 ..
             } => foreground(&path, &args, redirect, input_data),
-            ShellAction::RunPipeline { line, redirect, input_data } => {
+            ShellAction::RunPipeline { line, input_data } => {
                 let Some(p) = shell::run_pipeline(&line, &state.cwd, &mut state.pipe_counter, input_data)
                 else {
                     return 1;
                 };
-                let code = relay(p.last_tid, p.display_pipe, 0, Some(p.input), shell::FileOutput::all(redirect, p.display_pipe));
+                let code = relay(p.last_tid, p.display_pipe, 0, Some(p.input), None);
                 for pipe in p.extra_pipes {
                     ipc::pipe_close(pipe);
                 }

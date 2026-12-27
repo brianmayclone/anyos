@@ -991,13 +991,38 @@ pub struct SpawnStdio {
     pub stdout_pipe: u32,
     pub stdin_pipe: u32,
     pub pty_id: u32,
+    /// Global numbers of open files for output and errors instead. The creator
+    /// holds them until the program is loaded.
+    pub(crate) files: [Option<u32>; 2],
 }
 
 impl SpawnStdio {
+    /// The terminal, pipes and files that the current program has itself. The
+    /// second value holds the files, it must live until the program is loaded.
+    pub(crate) fn of_caller() -> (Self, Option<crate::task::scheduler::InheritedFiles>) {
+        let held = crate::task::scheduler::InheritedFiles::own_outputs();
+        let stdio = Self {
+            stdout_pipe: crate::task::scheduler::current_thread_stdout_pipe(),
+            stdin_pipe: crate::task::scheduler::current_thread_stdin_pipe(),
+            pty_id: crate::task::scheduler::current_thread_pty_id(),
+            files: held.as_ref().map_or([None; 2], |held| held.output_files()),
+        };
+        (stdio, held)
+    }
+
+    /// Descriptors 0 to 2 of a program with these streams
+    fn descriptors(&self) -> [crate::fs::fd_table::FdKind; 3] {
+        match self.pty_id {
+            0 => [crate::fs::fd_table::FdKind::Tty; 3],
+            id => crate::ipc::pty::stdio(id),
+        }
+    }
+
     pub const NONE: Self = Self {
         stdout_pipe: 0,
         stdin_pipe: 0,
         pty_id: 0,
+        files: [None; 2],
     };
 }
 
@@ -1018,6 +1043,9 @@ pub(crate) fn apply_spawn_stdio(tid: u32, stdio: SpawnStdio) {
     }
     if stdio.pty_id != 0 {
         crate::task::scheduler::attach_thread_pty(tid, stdio.pty_id);
+    }
+    if stdio.files != [None; 2] {
+        crate::task::scheduler::InheritedFiles::with_outputs(stdio.descriptors(), stdio.files).install(tid);
     }
 }
 

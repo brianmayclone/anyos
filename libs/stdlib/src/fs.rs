@@ -4,6 +4,7 @@
 //! against the process's current working directory via `getcwd`.
 
 use crate::raw::*;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 // Open flags (bit flags, match kernel/src/syscall/handlers.rs sys_open)
 pub const O_WRITE: u32 = 1;
@@ -86,13 +87,21 @@ pub fn prepare_path(path: &str, buf: &mut [u8; 257]) -> usize {
 }
 
 pub fn write(fd: u32, buf: &[u8]) -> u32 {
-    sys_err(syscall3(
+    let written = syscall3(
         SYS_WRITE,
         fd as u64,
         buf.as_ptr() as u64,
         buf.len() as u64,
-    ))
+    );
+    if fd == 1 && error::Error::from_syscall(written) == Err(error::Error::NoSpace) {
+        OUTPUT_LOST.store(true, Ordering::Relaxed);
+    }
+    sys_err(written)
 }
+
+/// Output of this program did not fit on the disk. Most programs do not look
+/// at each line they print, `process::exit` tells it at the end.
+pub(crate) static OUTPUT_LOST: AtomicBool = AtomicBool::new(false);
 
 pub fn read(fd: u32, buf: &mut [u8]) -> u32 {
     sys_err(syscall3(

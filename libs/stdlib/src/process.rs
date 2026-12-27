@@ -20,6 +20,11 @@ unsafe extern "C" {
 }
 
 pub fn exit(code: u32) -> ! {
+    let mut code = code;
+    if crate::fs::OUTPUT_LOST.swap(false, core::sync::atomic::Ordering::Relaxed) {
+        crate::eprintln!("cannot write the output: {}", crate::error::Error::NoSpace);
+        code = code.max(1);
+    }
     unsafe {
         #[cfg(target_arch = "x86_64")]
         asm!(
@@ -700,6 +705,19 @@ pub fn spawn_piped_full(path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u3
 pub fn spawn_redirected(path: &str, args: &str, terminal: u32, stdin_pipe: u32, fd: u32, pipe: u32) -> u32 {
     let redirect = (fd as u64) << 32 | pipe as u64;
     spawn_with_stdio(SYS_SPAWN_REDIRECTED, path, args, terminal, stdin_pipe, redirect)
+}
+
+/// Like spawn_piped_full, or like spawn_streams with `streams`, but output or
+/// errors go to files that this program has open for writing. The child writes
+/// into them itself and gets no other descriptor.
+pub fn spawn_files(
+    path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32,
+    output: Option<u32>, errors: Option<u32>, streams: bool,
+) -> u32 {
+    let slot = |fd: Option<u32>| fd.map_or(Some(0), |fd| (fd < 0xFFFF).then_some(fd as u64 + 1));
+    let (Some(output), Some(errors)) = (slot(output), slot(errors)) else { return u32::MAX };
+    let files = output | errors << 16 | (streams as u64) << 32;
+    spawn_with_stdio(SYS_SPAWN_FILES, path, args, stdout_pipe, stdin_pipe, files)
 }
 
 /// Like spawn_piped_full, but with separate byte streams and no terminal

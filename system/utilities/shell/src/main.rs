@@ -836,14 +836,12 @@ fn main() {
             if let Some(input) = &mut fg.input {
                 input.pump();
             }
-            let mut to_file = false;
             if let Some(output) = &mut fg.output {
                 output.save(false);
-                to_file = output.is_all();
             }
             let mut read_buf = [0u8; 1024];
             let mut got_output = false;
-            while !to_file {
+            loop {
                 let n = ipc::pipe_read(fg.stdout_pipe, &mut read_buf);
                 if n == 0 || n == u32::MAX {
                     break;
@@ -862,7 +860,7 @@ fn main() {
                 if let Some(output) = &mut fg.output {
                     output.save(status != process::STOPPED);
                 }
-                while !to_file {
+                loop {
                     let n = ipc::pipe_read(fg.stdout_pipe, &mut read_buf);
                     if n == 0 || n == u32::MAX {
                         break;
@@ -946,7 +944,6 @@ fn main() {
                             }
                             libshellcommon::interpreter::ShellAction::RunPipeline {
                                 line,
-                                redirect,
                                 input_data,
                             } => {
                                 if let Some(result) = anyos_std::shell::run_pipeline(
@@ -962,7 +959,7 @@ fn main() {
                                         command: String::from(line.as_str()),
                                         extra_pipes: result.extra_pipes,
                                         input: Some(result.input),
-                                        output: anyos_std::shell::FileOutput::all(redirect, result.display_pipe),
+                                        output: None,
                                     });
                                     chain_needs_fg = true;
                                 }
@@ -1327,7 +1324,7 @@ fn main() {
                                                 buf.feed(msg.as_bytes());
                                             }
                                         }
-                                        libshellcommon::interpreter::ShellAction::RunPipeline { line, redirect, input_data } => {
+                                        libshellcommon::interpreter::ShellAction::RunPipeline { line, input_data } => {
                                             show_prompt = false;
                                             if let Some(result) = anyos_std::shell::run_pipeline(&line, &shell.cwd, &mut shell.pipe_counter, input_data) {
                                                 let tid = result.last_tid;
@@ -1338,7 +1335,7 @@ fn main() {
                                                     command: String::from(line.as_str()),
                                                     extra_pipes: result.extra_pipes,
                                                     input: Some(result.input),
-                                                    output: anyos_std::shell::FileOutput::all(redirect, result.display_pipe),
+                                                    output: None,
                                                 });
                                             } else {
                                                 buf.feed(b"shell: pipeline failed\n");

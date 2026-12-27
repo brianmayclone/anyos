@@ -38,7 +38,7 @@ pub use expand::{assignment, expand_args, expand_tilde, expand_vars, home_folder
 pub use glob::{glob_match, has_glob_chars};
 #[cfg(not(feature = "host"))]
 pub use pipeline::{
-    create_job_pipe, has_pipe, run_pipeline, run_pipeline_err, spawn_job, InputFeed, PipelineResult,
+    create_job_pipe, has_pipe, run_pipeline, run_pipeline_err, spawn_job, InputFeed, PipelineError, PipelineResult,
 };
 #[cfg(not(feature = "host"))]
 pub use redirect::{finish_redirect, open_redirect, parse_input_redirect, parse_redirects, write_redirect, FileOutput, PIPE_ROOM};
