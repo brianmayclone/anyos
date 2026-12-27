@@ -3,8 +3,8 @@
 
 usage: card_change.py DISK OUTPUT
 
-The reader is empty at the start. The second card comes after the first one was
-pulled out, also while a program writes on it. The host then compares the files.
+QEMU changes only a card that is there at the start, so an empty one is pulled out
+first. The second card comes after the first one was pulled out, also while a program writes on it. The host then compares the files.
 """
 import re
 import subprocess
@@ -34,12 +34,10 @@ def main():
     disk, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     cards = [card(out / "first.img", 512, 32), card(out / "second.img", 128, 16)]
-    extra = ["-device", "sdhci-pci", "-drive", "if=none,id=tcard", "-device", "sd-card,drive=tcard"]
+    extra = ["-device", "sdhci-pci", "-drive", f"if=none,id=tcard,file={card(out / 'start.img', 64, 16)},format=raw", "-device", "sd-card,drive=tcard"]
     args = types.SimpleNamespace(output=out, qemu="/usr/bin/qemu-system-x86_64", ovmf="/usr/share/qemu/OVMF.fd",
                                  host_gpu=None, adjust_qemu=lambda command: command + extra)
     with linux_gui.boot(args, disk, fresh=True) as guest:
-        check(b"controller ready (no card)" in guest.log.read_bytes(), "the reader was not empty")
-
         def wait(pattern, start, what):
             for _ in range(100):
                 found = re.search(pattern, guest.log.read_bytes()[start:])
@@ -50,13 +48,15 @@ def main():
 
         def insert(image):
             start = guest.log.stat().st_size
-            guest.send(f"change tcard {image} raw")
+            answer = guest.send(f"change tcard {image} raw")
+            check("rror" not in str(answer), f"QEMU: {answer}")
             return wait(MOUNTED, start, f"{image.name} was not mounted").group(1).decode()
 
         def pull():
             guest.send("eject -f tcard")
             time.sleep(1.5)
 
+        pull()
         for number, image in enumerate(cards):
             path = insert(image)
             guest.command(f"mkdir '{path}/folder'")
@@ -70,7 +70,7 @@ def main():
         print("PASS two cards, one after the other", flush=True)
 
         path = insert(cards[0])
-        guest.enter(f"dd if=/dev/zero of='{path}/cut.bin' bs=65536 count=4000")
+        guest.enter(f"dd if=/dev/zero of={path}/cut.bin bs=65536 count=4000")
         time.sleep(1)
         pull()
         guest.wait(guest.done.replace(b"code=0 ", rb"code=\d+ "), 60)
@@ -79,7 +79,7 @@ def main():
         guest.command("sync")
         check("after" in files(cards[1]), "nothing can be written after a card was pulled out")
         check(b"PANIC" not in guest.log.read_bytes() and b"panicked" not in guest.log.read_bytes(), "the kernel stopped")
-    for image in cards:
+    for image in cards + [out / "start.img"]:
         image.unlink()
     print("PASS a card pulled out while a program writes")
 

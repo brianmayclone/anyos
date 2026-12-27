@@ -730,6 +730,8 @@ pub(crate) extern "C" fn worker() {
             }
             published = false;
             leave = !gone;
+            // Some controllers report the next card only after this.
+            unsafe { wr32(mmio, SDHCI_INT_STATUS, INT_CARD_REMOVE | INT_CARD_INSERT) };
             if !gone || !inserted(mmio) {
                 continue;
             }

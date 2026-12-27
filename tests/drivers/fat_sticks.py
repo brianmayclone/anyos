@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
 import linux_gui
-from fat_files import files
+from fat_files import add, files
 from run import check
 
 # Name, size in MiB, format, device in front of the drive
@@ -24,6 +24,19 @@ MEDIA = [
     ("uas", 300, 32, ["-device", "usb-uas,id=tuas,bus=txhci.0,port=2"], "scsi-hd,bus=tuas.0,removable=on"),
     ("card", 512, 32, ["-device", "sdhci-pci"], "sd-card"),
 ]
+
+
+# Typed keys get lost on a busy host, so the medium brings its own commands.
+SCRIPT = b"""cp /System/bin/node "$1/first.bin" || exit 11
+mkdir "$1/A folder with a long name" || exit 12
+cp "$1/first.bin" "$1/A folder with a long name/The copy.bin" || exit 13
+cp /System/bin/ls "$1/program" || exit 14
+mv "$1/first.bin" "$1/renamed file.bin" || exit 15
+cp /System/bin/cat "$1/gone" || exit 16
+rm "$1/gone" || exit 17
+if [ -n "$2" ]; then cp "$1/renamed file.bin" "$2/from another.bin" || exit 18; fi
+sync
+"""
 
 
 def main():
@@ -37,6 +50,7 @@ def main():
             f.truncate(size << 20)
         subprocess.run(["/usr/sbin/mkfs.fat", "-F", str(bits), "-n", name.upper(), image], check=True,
                        stdout=subprocess.DEVNULL)
+        add(image, "DO.SH", SCRIPT)
         extra += before + ["-drive", f"if=none,id=t{name},file={image},format=raw,snapshot=off", "-device", f"{device},drive=t{name}"]
 
     args = types.SimpleNamespace(output=out, qemu="/usr/bin/qemu-system-x86_64", ovmf="/usr/share/qemu/OVMF.fd",
@@ -45,34 +59,27 @@ def main():
         log = guest.log.read_bytes()
         paths = sorted(set(line.split()[2].decode() for line in log.splitlines() if b"vfs: /Volumes/" in line and b" has Fat" in line))
         check(len(paths) == len(MEDIA), f"mounted {paths}")
-        guest.command("ls /Volumes")
         for path in paths:
-            guest.command(f"mkdir '{path}/A folder with a long name'")
-            guest.command(f"dd if=/dev/urandom of='{path}/first.bin' bs=65536 count=40")
-            guest.command(f"cp '{path}/first.bin' '{path}/A folder with a long name/The copy.bin'")
-            guest.command(f"cp /System/bin/ls '{path}/program'")
-            guest.command(f"mv '{path}/first.bin' '{path}/renamed file.bin'")
-            guest.command(f"cp /System/bin/cat '{path}/gone'")
-            guest.command(f"rm '{path}/gone'")
-        # From one medium to the next
-        guest.command(f"cp '{paths[0]}/renamed file.bin' '{paths[-1]}/from the first.bin'")
-        guest.command("sync")
+            # The last one also copies to the first one.
+            guest.command(f"sh {path}/DO.SH {path}" + (f" {paths[0]}" if path == paths[-1] else ""))
         # The media are read while the guest is on: sync has to be enough.
         found = {name: files(out / f"{name}.img") for name, *_ in MEDIA}
     copied = 0
     for name, *_ in MEDIA:
         have = found[name]
-        copied += "from the first.bin" in have
+        copied += "from another.bin" in have
         wanted = {"A folder with a long name/The copy.bin", "renamed file.bin", "program"}
-        check(wanted == set(have) - {"from the first.bin"}, f"{name}: {sorted(have)}")
+        check(wanted == set(have) - {"from another.bin", "DO.SH"}, f"{name}: {sorted(have)}")
+        check(have["DO.SH"] == SCRIPT, f"{name}: the script has changed")
         check(have["renamed file.bin"] == have["A folder with a long name/The copy.bin"], f"{name}: the copy differs")
-        check(len(have["renamed file.bin"]) == 65536 * 40, f"{name}: wrong size")
+        check(len(have["renamed file.bin"]) > 2 << 20, f"{name}: wrong size")
         verdict = subprocess.run(["/usr/sbin/fsck.fat", "-n", out / f"{name}.img"], capture_output=True, text=True)
         check(verdict.returncode == 0 and "irty" not in verdict.stdout, f"{name}: {verdict.stdout}")
         print("PASS", name, hashlib.md5(have["renamed file.bin"]).hexdigest())
         (out / f"{name}.img").unlink()
     programs = {found[name]["program"] for name, *_ in MEDIA}
     check(len(programs) == 1, "the copies of one program differ")
+    check(len({found[name]["renamed file.bin"] for name, *_ in MEDIA}) == 1, "the copies of one file differ")
     check(copied == 1, "nothing was copied between two media")
     print("PASS sticks and card")
 

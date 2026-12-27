@@ -53,3 +53,36 @@ def files(path):
 
     folder(chain(u32(44)) if wide else data[root:start], "")
     return result
+
+
+def add(path, name, content):
+    """Put a file into the root folder of a freshly formatted image. `name` is an 8.3 name in capitals."""
+    data = bytearray(open(path, "rb").read())
+    u16 = lambda at: struct.unpack_from("<H", data, at)[0]
+    cluster, reserved, tables, slots = data[13] * 512, u16(14), data[16], u16(17)
+    wide = u16(22) == 0
+    length = struct.unpack_from("<I", data, 36)[0] if wide else u16(22)
+    root = (reserved + tables * length) * 512
+    start = root + slots * 32
+    form, step, end = ("<I", 4, 0x0FFFFFFF) if wide else ("<H", 2, 0xFFFF)
+    count = -(-len(content) // cluster)
+    first = next(n for n in range(3, 1000) if struct.unpack_from(form, data, reserved * 512 + n * step)[0] == 0)
+    for table in range(tables):
+        for i in range(count):
+            at = (reserved + table * length) * 512 + (first + i) * step
+            assert struct.unpack_from(form, data, at)[0] == 0
+            struct.pack_into(form, data, at, end if i == count - 1 else first + i + 1)
+    at = start + (first - 2) * cluster
+    data[at:at + len(content)] = content
+    folder = start + (struct.unpack_from("<I", data, 44)[0] - 2) * cluster if wide else root
+    while data[folder]:
+        folder += 32
+    stem, _, ending = name.partition(".")
+    data[folder:folder + 32] = struct.pack("<11sB8xHHHHI", f"{stem:8}{ending:3}".encode(), 32, first >> 16, 0, 0x5C21,
+                                           first & 0xFFFF, len(content))
+    if wide:
+        # The number of free clusters
+        info = u16(48) * 512
+        free = struct.unpack_from("<I", data, info + 488)[0]
+        struct.pack_into("<I", data, info + 488, free - count)
+    open(path, "wb").write(data)
