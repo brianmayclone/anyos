@@ -8761,7 +8761,6 @@
   "Could not save the file: you may not change it": "Die Datei konnte nicht gespeichert werden: Sie dürfen sie nicht ändern",
   "The program crashed: {}": "Das Programm ist abgestürzt: {}",
   "Stack overflow": "Stapelüberlauf",
-  "Draw diagrams and flowcharts. Quitting can take several seconds.": "Diagramme und Ablaufpläne zeichnen. Das Beenden kann einige Sekunden dauern.",
   "Notes and to-dos in notebooks. Synchronisation is untested.": "Notizen und Aufgaben in Notizbüchern. Der Abgleich ist ungeprüft.",
   "Cut videos without encoding them again.": "Videos schneiden, ohne sie neu zu kodieren.",
   "Record video files and the microphone. Text, the screen, windows and cameras do not work yet.": "Videodateien und das Mikrofon aufnehmen. Text, Bildschirm, Fenster und Kameras gehen noch nicht.",

@@ -34,7 +34,7 @@ static NSString *typed(unsigned key, NSEventModifierFlags f) {
         CGEventSetIntegerValueField(e, kCGKeyboardEventKeycode, _code);
         CGEventSetIntegerValueField(e, kCGKeyboardEventAutorepeat, _again);
     } else {
-        const NSPoint p = _window ? [_window convertPointToScreen:[self locationInWindow]] : [self locationInWindow];
+        NSWindow *w = [self window]; const NSPoint p = w ? [w convertPointToScreen:[self locationInWindow]] : [self locationInWindow];
         CGEventSetLocation(e, CGPointMake(p.x, NSMaxY([[[NSScreen screens] firstObject] frame]) - p.y));
         CGEventSetIntegerValueField(e, kCGMouseEventClickState, [self clickCount]);
         CGEventSetIntegerValueField(e, kCGMouseEventButtonNumber, [self buttonNumber]);

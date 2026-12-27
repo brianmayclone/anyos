@@ -134,7 +134,7 @@ static NSView *wanting_keys(NSView *v) {
   [self _gestures:e];
   NSEventType t = [e type]; if (t == NSEventTypeFlagsChanged) { NSResponder *r = [self firstResponder]; [r && r != self ? r : (NSResponder *)_content flagsChanged:e]; return; } if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) { NSResponder *r = [self firstResponder]; if (t == NSEventTypeKeyUp) [r == self ? (NSResponder *)_content : r keyUp:e]; else if (r != self) [r keyDown:e]; else [self keyDown:e]; return; }
   // The view that got the button keeps the mouse until it is released.
-  NSView *v = e->_view; switch (t) {
+  NSView *v = [e _view]; switch (t) {
     case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown: { NSView *h = [_content hitTest:e->_at]; if (h) v = h; _tracked = v; if (t == NSEventTypeLeftMouseDown && v != [self firstResponder] && [v acceptsFirstResponder]) [self makeFirstResponder:v]; t == NSEventTypeLeftMouseDown ? [v mouseDown:e] : t == NSEventTypeRightMouseDown ? [v rightMouseDown:e] : [v otherMouseDown:e]; break; }
     case NSEventTypeLeftMouseUp: case NSEventTypeRightMouseUp: case NSEventTypeOtherMouseUp: { NSView *w = _tracked ? _tracked : v; _tracked = nil; t == NSEventTypeLeftMouseUp ? [w mouseUp:e] : t == NSEventTypeRightMouseUp ? [w rightMouseUp:e] : [w otherMouseUp:e]; break; }
     case NSEventTypeLeftMouseDragged: [_tracked ? _tracked : v mouseDragged:e]; break; case NSEventTypeRightMouseDragged: [_tracked ? _tracked : v rightMouseDragged:e]; break; case NSEventTypeOtherMouseDragged: [_tracked ? _tracked : v otherMouseDragged:e]; break;
