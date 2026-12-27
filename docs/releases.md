@@ -11,12 +11,33 @@ three releases make a cycle:
 
 After Optimize the next cycle begins with Extend.
 
+## Stable and Testing
+
+There are two kinds of downloads:
+
+| | **Stable** | **Testing** |
+|---|---|---|
+| For whom | Everyone | People who want to try a correction or a new feature early, on a computer without important data |
+| Contents | One finished step of the cycle | The state between two steps, for example support for a certain notebook |
+| Tests | All, including a new installation and an update | The kernel's own tests and a start of the installer. The notes say what else was tested and what was not |
+| On GitHub | Marked **Latest** | Marked **Pre-release**, with *Testing* in the title |
+| System Update | Offers it | Never offers it. From a Testing version it leads to the next Stable one, because that has a higher number |
+
+With Testing the pattern reads **T-E-S-O**. Testing is not a fourth step. A
+Testing release can come before any of the three, as often as it helps, and
+does not count in the cycle. It has the same kind of number as every version,
+so nobody has to guess which one is newer.
+
+A Testing release never contains a fault that is known to lose data. If one is
+found afterwards, the release is withdrawn or its notes say so in the first
+line.
+
 ## What holds for every release
 
 - **The focus decides what comes first, not what is allowed.** A small feature
   can come with a Stabilize release when it is finished and tested. Large
   rebuilds wait for the release they belong to.
-- **Every release is fit for daily use.** An Extend release passes the same
+- **Every Stable release is fit for daily use.** An Extend release passes the same
   tests as the others. "Stabilize comes next" is no reason to ship a known
   crash or a loss of data.
 - **Urgent corrections do not wait.** Security holes, lost data and systems

@@ -1,5 +1,10 @@
 # Download
 
+> **Stable or Testing?** The latest release is the stable one, and the right choice for
+> nearly everyone. Releases marked *Pre-release* with *Testing* in the title are early
+> versions to try a correction or new hardware support. Use them on a computer without
+> important data. [More about the difference](../releases.md#stable-and-testing)
+
 1. Open the [latest release](https://github.com/brianmayclone/anyos/releases/latest).
 2. Download **anyos-x86_64.iso**. This is the installer.
 3. Read *Known issues* on the same page.

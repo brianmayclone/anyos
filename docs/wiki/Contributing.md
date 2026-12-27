@@ -49,7 +49,8 @@ python3 scripts/build_wiki.py build/wiki
 
 Releases follow the pattern **Extend, Stabilize, Optimize**: one release brings new
 features, the next makes them reliable, the third makes them fast. Corrections of security
-holes and lost data do not wait for their turn. See [Releases](../releases.md).
+holes and lost data do not wait for their turn. Testing releases
+come in between and are marked as pre-releases. See [Releases](../releases.md).
 
 Maintainers prepare a release with the workflow *anyOS Release* and sign it on their own
 computer. See [Building and verification](../system-updates.md#building-and-verification).
