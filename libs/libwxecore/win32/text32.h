@@ -29,7 +29,7 @@ u32 WIN(GetGlyphOutlineW, 28) GetGlyphOutlineW(u32 dc, u32 ch, u32 flags, GlyphM
         return UINT32_MAX;
     }
     __builtin_memset(mask, 0, side * side);
-    TextRequest r = {.flags = 0x821, .size = tm.height, .width = side, .height = side};
+    TextRequest r = {.flags = 0x821 | face_flag(context(dc)), .size = tm.height - tm.internal, .width = side, .height = side};
     u32 result = UINT32_MAX;
     for (int top = 0; top < side; top += r.rows) {
         r.top = top;
@@ -171,7 +171,7 @@ static int text_at(Context *d, const TextMetrics *tm, int x, int y, const u16 *s
     if (!pixels) return 0;
     Rect line = {x, y, x, y};
     clip = overlap(clip, dc_bounds(d, width, height));
-    int ok = draw_wide(d->surface, s, n, &line, 0x920, tm->height, pixels, width, height, width,
+    int ok = draw_wide(d->surface, s, n, &line, 0x920 | face_flag(d), tm->height - tm->internal, pixels, width, height, width,
                        opaque_color(d, d->text), opaque_color(d, d->background), opaque, clip);
     wxe_dc_dirty(d->handle);
     return ok;

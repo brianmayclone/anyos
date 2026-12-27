@@ -158,6 +158,9 @@ fn main() {
     println!("cargo:rerun-if-changed=graphics_stats.h");
     println!("cargo:rerun-if-changed=gdi_text.h");
     println!("cargo:rerun-if-changed=text_fallback.h");
+    println!("cargo:rerun-if-changed=fixed_font.h");
+    println!("cargo:rerun-if-changed=clip_hole.h");
+    println!("cargo:rerun-if-changed=win32/list_ansi64.h");
     println!("cargo:rerun-if-changed=gdi_large_text.h");
     println!("cargo:rerun-if-changed=layer_pixels.h");
     println!("cargo:rerun-if-changed=gdi_draw_ex.h");

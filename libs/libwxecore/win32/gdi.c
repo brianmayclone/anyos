@@ -44,6 +44,7 @@ u32 WIN(GetSysColor, 4) GetSysColor(int index) {
 // Each GetDC has independent selection and colour state. A serial in the
 // handle prevents a released context from referring to the next occupant.
 enum { DC_BASE = 0x5d000000, STOCK = 0x5c000000, DEFAULT_BITMAP = STOCK + 20 };
+#include "../clip_hole.h"
 // Save drawing attributes and selections, never the surface or paint lifetime.
 typedef struct {
     u32 font, brush, pen, bitmap, text, background, dc_brush, dc_pen;
@@ -54,6 +55,7 @@ typedef struct {
     u32 align;
     Rect clip; // in device pixels
     int clipped, rop, fill_mode;
+    ClipHole hole;
 } SavedDC;
 typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
@@ -64,6 +66,7 @@ typedef struct {
     Point window_org, viewport_org, position;
     u32 align;
     Rect clip; // in device pixels
+    ClipHole hole; // in the clip
     int clipped, rop, fill_mode;
     u32 *local_pixels;
     DibMirror *mirror; // of the selected bitmap section
@@ -1231,6 +1234,12 @@ typedef struct {
     u8 italic, underlined, struck, family, charset, pad[3];
 } TextMetrics;
 _Static_assert(sizeof(TextMetrics) == 60, "TEXTMETRICW layout");
+#include "../fixed_font.h"
+static int fixed_object(u32 font) {
+    const LogicalFont *f = font_object(font);
+    return f && (font == STOCK + 10 || font == STOCK + 11 || font == STOCK + 16 || fixed_font(f->face, f->attr.pitch));
+}
+static u32 face_flag(const Context *d) { return fixed_object(d->font) ? TEXT_FIXED : 0; }
 static int metrics(u32 dc, TextMetrics *m) {
     Context *d = context(dc);
     if (!d)
@@ -1261,8 +1270,15 @@ static int metrics(u32 dc, TextMetrics *m) {
                        .italic = a.italic,
                        .underlined = a.underline,
                        .struck = a.strikeout,
-                       .family = 0x30,
+                       .family = 0x27, // FF_SWISS, TrueType, vector, variable widths
                        .charset = a.charset};
+    if (fixed_object(d->font)) {
+        const FixedFont x = fixed_metrics(a.height);
+        m->ascent = x.ascent, m->descent = x.descent, m->height = x.ascent + x.descent;
+        m->internal = m->height - x.size; // text is drawn in the size of the characters
+        m->average = m->maximum = x.width;
+        m->family = 0x36; // FF_MODERN, and no TMPF_FIXED_PITCH, which means the opposite
+    }
     return 1;
 }
 int WIN(GetTextMetricsW, 8) GetTextMetricsW(u32 dc, TextMetrics *out) {
@@ -1287,7 +1303,7 @@ int WIN(SetBrushOrgEx, 16) SetBrushOrgEx(u32 dc, int x, int y, Point *out) {
     return 1;
 }
 
-static int paint_rect(Context *d, Rect area, u32 handle, u32 op) {
+static int paint_part(Context *d, Rect area, u32 handle, u32 op) {
     if (!device_point(d, &area.left, &area.top) || !device_point(d, &area.right, &area.bottom)) return 0;
     if ((op == PATCOPY || op == PATINVERT) && handle == STOCK + 5) return 1;
     int w, h;
@@ -1297,6 +1313,12 @@ static int paint_rect(Context *d, Rect area, u32 handle, u32 op) {
     if (!brush_rect(d, &im, overlap(area, dc_bounds(d, w, h)), handle, op)) return 0;
     wxe_dc_dirty(d->handle);
     return 1;
+}
+static int paint_rect(Context *d, Rect area, u32 handle, u32 op) {
+    ClipWalk walk = {0};
+    int ok = 0;
+    while (d && clip_next(&d->hole, &d->clip, &d->clipped, &walk)) ok |= paint_part(d, area, handle, op);
+    return ok;
 }
 int WIN(FillRect, 12) FillRect(u32 dc, const Rect *rect, u32 handle) {
     Context *d = context(dc);
@@ -1317,7 +1339,7 @@ int WIN(PatBlt, 24) PatBlt(u32 dc, int x, int y, int w, int h, u32 op) {
     return paint_rect(d, (Rect){x, y, x + w, y + h}, d->brush, op);
 }
 
-int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
+static int rectangle_part(u32 dc, int l, int t, int r, int b) {
     Context *d = context(dc);
     if (!d || l >= r || t >= b || !limited(l) || !limited(t) || !limited(r) || !limited(b))
         return 0;
@@ -1352,6 +1374,13 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
     }
     wxe_dc_dirty(dc);
     return 1;
+}
+int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
+    Context *d = context(dc);
+    ClipWalk walk = {0};
+    int ok = 0;
+    while (d && clip_next(&d->hole, &d->clip, &d->clipped, &walk)) ok |= rectangle_part(dc, l, t, r, b);
+    return ok;
 }
 
 int WIN(LineTo, 12) LineTo(u32 dc, int x, int y) {
@@ -1430,7 +1459,7 @@ int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, i
             Rect line = {0};
             // DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX. Ampersands are
             // literal and the caller's string need not be NUL-terminated.
-            if (!draw_wide(surface, s, n, &line, 0xc20, m.height, NULL, 0, 0, 0,
+            if (!draw_wide(surface, s, n, &line, 0xc20 | face_flag(context(dc)), m.height - m.internal, NULL, 0, 0, 0,
                            0, 0, 0, (Rect){0}))
                 return 0;
             out[0] = line.right;
@@ -1474,7 +1503,7 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
             !device_point(d, &mapped.right, &mapped.bottom)) return 0;
         r = &mapped;
     }
-    int result = draw_wide(d->surface, s, n, r, flags, m.height, pixels, width, height, width,
+    int result = draw_wide(d->surface, s, n, r, flags | face_flag(d), m.height - m.internal, pixels, width, height, width,
                            opaque_color(d, d->text), opaque_color(d, d->background), d->opaque == 2,
                            dc_bounds(d, width, height));
     if (!result && flags & 0x400 && n) result = estimate_text(s, n, r, flags, m.average, m.height);

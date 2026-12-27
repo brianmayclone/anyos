@@ -261,6 +261,8 @@ static int legacy_register(u32 groups);
 void wxe_register_list(void) { legacy_register(LIST_GROUP); }
 uintptr_t wxe_list_proc_w(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { return list_proc_w(h, m, w, l); }
 uintptr_t wxe_list_proc_a(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { return list_proc_a(h, m, w, l); }
+uintptr_t wxe_list_procedure(int wide) { return wide ? (uintptr_t)list_proc_w : (uintptr_t)list_proc_a; }
+int wxe_list_has_texts(u32 style) { return list_strings(style); }
 #endif
 static int legacy_register(u32 groups) {
     static const struct {

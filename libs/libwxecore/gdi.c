@@ -94,6 +94,7 @@ typedef struct {
   DibMirror mirror; // a section whose layout differs from the image
 } Object;
 typedef struct { float xx, xy, yx, yy, dx, dy; } World;
+#include "clip_hole.h"
 typedef struct {
   Handle id, target;
   Object *selected[REGION];
@@ -102,6 +103,7 @@ typedef struct {
   int mode, graphics;
   World world;
   Rect window_bounds, app_clip;
+  ClipHole hole; // in the clip
   int shaped, clipped;
   int bk_mode, rop, stretch, screen, window, dirty;
   int fill_mode; // zero is ALTERNATE
@@ -1695,7 +1697,7 @@ int wxe_draw_icon(Handle id, int x, int y, int width, int height, Handle brush,
   return 1;
 }
 
-EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
+static int fillrect_part(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
   RECORD(d, r && object(brush) ? wxe_meta_fill(m, id, (const int *)r, brush) : 0);
   Image *im = image(d);
@@ -1710,6 +1712,13 @@ EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
     brush_fill(d, im, b, dc_bounds(d, image_bounds(im)), r->left, r->top, r->right, r->bottom);
   changed(d);
   return 1;
+}
+EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
+  Context *d = context(id);
+  ClipWalk walk = {0};
+  int ok = 0;
+  while (d && clip_next(&d->hole, &d->app_clip, &d->clipped, &walk)) ok |= fillrect_part(id, r, brush);
+  return ok;
 }
 EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
@@ -1808,7 +1817,7 @@ EXPORT int LineTo(Handle id, int x, int y) {
   changed(d);
   return 1;
 }
-EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
+static int rectangle_part(Handle id, int l, int t, int r, int b) {
   Context *d = context(id);
   RECORD(d, wxe_meta_shape(m, id, 43, (const int[]){l, t, r - 1, b - 1}, 4, (const int[]){min_i(l, r), min_i(t, b), max_i(l, r), max_i(t, b)}));
   Image *im = image(d);
@@ -1831,6 +1840,13 @@ EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
                    pen->width, dc_color(d, pen), d->rop);
   changed(d);
   return 1;
+}
+EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
+  Context *d = context(id);
+  ClipWalk walk = {0};
+  int ok = 0;
+  while (d && clip_next(&d->hole, &d->app_clip, &d->clipped, &walk)) ok |= rectangle_part(id, l, t, r, b);
+  return ok;
 }
 
 #include "gdi_shapes.h"
@@ -2105,6 +2121,15 @@ EXPORT int GetTextCharsetInfo(Handle id, uint32_t *signature, unsigned flags) {
 EXPORT int GetTextCharset(Handle id) {
   return GetTextCharsetInfo(id, NULL, 0);
 }
+#include "fixed_font.h"
+static int fixed_object(const Object *o) {
+  enum { OEM_FIXED = 10, ANSI_FIXED = 11, SYSTEM_FIXED = 16 };
+  return o == &objects[OEM_FIXED] || o == &objects[ANSI_FIXED] || o == &objects[SYSTEM_FIXED] || fixed_font(o->face, o->pitch);
+}
+int wxe_fixed_width(Handle dc) {
+  const Context *d = context(dc);
+  return d && fixed_object(d->selected[FONT]) ? fixed_metrics(d->selected[FONT]->requested_height).width : 0;
+}
 EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   Context *d = context(id);
   if (!d || !m)
@@ -2118,6 +2143,13 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
                      .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = 0xfffd, .fallback = '?',
                      .space = ' ', .italic = o->italic, .underlined = o->underline,
                      .struck = o->strikeout, .family = 0x27, .charset = o->charset};
+  if (fixed_object(o)) {
+    const FixedFont f = fixed_metrics(o->requested_height);
+    m->ascent = f.ascent, m->descent = f.descent, m->height = f.ascent + f.descent;
+    m->internal = m->height - f.size; // text is drawn in the size of the characters
+    m->average = m->maximum = f.width;
+    m->family = 0x36; // FF_MODERN, and no TMPF_FIXED_PITCH, which means the opposite
+  }
   return 1;
 }
 #include "textmetrics.h"
@@ -2423,6 +2455,7 @@ EXPORT int SelectClipRgn(Handle id, Handle rgn) {
 #endif
   dc->clipped = !!r;
   dc->app_clip = r ? *r : (Rect){0};
+  dc->hole.set = 0;
   Rect box;
   return GetClipBox(id, &box);
 }
@@ -2913,7 +2946,8 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
   TextMetrics m;
   if (d && GetTextMetricsW(id, &m) && ((surface && surface != UINT32_MAX) || m.height > 256)) {
     // Drawing happens in device pixels. Measured sizes stay logical.
-    int size = m.height;
+    int size = m.height - m.internal;
+    const unsigned face = fixed_object(d->selected[FONT]) ? TEXT_FIXED : 0;
     if (!(flags & 0x400) &&
         !map_length(&size, d->graphics == 2 ? d->world.yy : 1, d->window_ext.y, d->viewport_ext.y))
       return 0;
@@ -2927,7 +2961,7 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
         return 0;
       r = &mapped;
     }
-    int result = draw_wide(surface, s, n, r, flags, size, bits, width, height, pitch,
+    int result = draw_wide(surface, s, n, r, flags | face, size, bits, width, height, pitch,
                            d->text, d->background, d->bk_mode == 2,
                            dc_bounds(d, (Rect){0, 0, width, height}));
     if (bits && result)

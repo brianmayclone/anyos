@@ -418,8 +418,10 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
 
 // ANSI programs get the ANSI procedure of a native control.
 static uintptr_t control_w(uintptr_t, u32, uintptr_t, uintptr_t), control_a(uintptr_t, u32, uintptr_t, uintptr_t);
+extern uintptr_t wxe_list_procedure(int wide);
 static uintptr_t own_kind(uintptr_t proc, int index, int kind) {
-    return index == -4 && kind == TEXT_ANSI && proc == (uintptr_t)control_w ? (uintptr_t)control_a : proc;
+    if (index != -4 || kind != TEXT_ANSI) return proc;
+    return proc == (uintptr_t)control_w ? (uintptr_t)control_a : proc == wxe_list_procedure(1) ? wxe_list_procedure(0) : proc;
 }
 static uintptr_t set_window_data(uintptr_t h, int index, uintptr_t value, int kind) {
     uintptr_t old = own_kind(window_data(h, index, 8, 1, value), index, kind);

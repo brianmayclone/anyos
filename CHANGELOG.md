@@ -145,6 +145,7 @@ this version no longer maintains.
 - **Back to the Future: The Game, episode 5** starts. A Windows function was missing for 32-bit programs, and Steam showed "Application load error".
 - **Installers made with Inno Setup work.** Many Windows programs use such an installer. Before, it ended right after the start and installed nothing. The start of the installed program from the last page, its shortcut and the removal work as well.
 - **Windows programs, small windows and fields:** texts and check boxes stand in their place when a program changes the size of its window, 32-bit programs paint their background, and low input fields have a clean round border.
+- **PuTTY works as a terminal.** The window stayed black before. Windows programs now also draw fonts such as Courier New and Consolas with characters of the same width, so columns line up.
 - **Visual Studio 2026:** *Attach to Process* shows the running programs instead of closing Visual Studio.
 - **Windows programs, certificates:** revoked certificates are also recognized when a certificate has expired as well or when another revocation list is not available. This applies to signed files and to servers.
 - **Forger, playing together:** the connection is encrypted and can be protected with a password. A name belongs to the player who used it first on a server. An invitation contains the key of the server, so you know that it is the right one. If the connection breaks, the game connects again by itself for about a minute.

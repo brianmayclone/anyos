@@ -518,7 +518,10 @@ uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t h, u32 m, uintptr_t w, ui
     if (power_message(h, m, w)) return power_deliver((u32)w, 1);
     return control_message(h, m, w, l, 1);
 }
+#include "list_ansi64.h"
 uintptr_t WIN(SendMessageA, 16) SendMessageA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    uintptr_t result;
+    if (list_ansi_message(h, m, w, l, &result)) return result;
     if (power_message(h, m, w)) return power_deliver((u32)w, 0);
     return control_message(h, m, w, l, 0);
 }
