@@ -278,6 +278,7 @@ class Builder:
         zlib = self.objects("zlib", sorted((party / "zlib").glob("*.c")), ["-DHAVE_UNISTD_H", "-DHAVE_STDARG_H", *self.system])
         flags = ["-w", "-D_FILE_OFFSET_BITS=64", *self.system]
         bzip2 = self.objects("bzip2", [party / f"bzip2/{n}.c" for n in ("blocksort", "bzlib", "compress", "crctable", "decompress", "huffman", "randtable")], flags)
+        self.program("/usr/bin/sw_vers", self.objects("programs", [HERE / "programs/sw_vers.c"], self.system))
         self.program("/usr/bin/bzip2", bzip2 + self.objects("bzip2", [party / "bzip2/bzip2.c"], flags))
         ssl = party / "bearssl"
         ssl = self.objects("bearssl", sorted((ssl / "src").rglob("*.c")), ["-fvisibility=hidden", "-I", ssl / "inc", "-I", ssl / "src", *self.system])

@@ -190,6 +190,11 @@ extern int sysctl(int *, unsigned, void *, size_t *, void *, size_t), copyfile(c
 static bool named(const char *path, const char *folder_, const char *name) { static char a[1024], b[1024]; return dirname_r(path, a) && basename_r(path, b) && !strcmp(a, folder_) && !strcmp(b, name); }
 static void files(void) {
   CHECK(named("/usr/lib/x", "/usr/lib", "x") && named("/usr//lib/", "/usr", "lib") && named("/", "/", "/") && named("x", ".", "x") && named("", ".", ".") && named("/x", "/", "x"));
+  // Names by number: one with a number of its own, one without, one that does not exist.
+  int number[8]; size_t most = sizeof number, room = 64; char value[64] = ""; int by_name[] = {0, 3}, cores = 0;
+  CHECK(!sysctl(by_name, 2, number, &most, "kern.osrelease", 14) && most == 8 && !sysctl(number, 2, value, &room, NULL, 0) && strchr(value, '.')); most = sizeof number; room = sizeof cores;
+  CHECK(!sysctl(by_name, 2, number, &most, "hw.physicalcpu", 14) && !sysctl(number, 2, &cores, &room, NULL, 0) && cores > 0); most = sizeof number;
+  CHECK(sysctl(by_name, 2, number, &most, "kern.nothing", 12) == -1 && errno == ENOENT); FILE *version = popen("sw_vers -productVersion", "r"); CHECK(version && fgets(value, sizeof value, version) && atoi(value) >= 11 && !pclose(version));
   int ask[] = {8, 1}; size_t n = 0; char list[200]; CHECK(!sysctl(ask, 2, NULL, &n, NULL, 0) && n > 4 && n < sizeof list && !sysctl(ask, 2, list, &n, NULL, 0) && strlen(list) == n - 1 && strstr(list, "/usr/bin"));
   char a[80], b[80], got[8] = ""; snprintf(a, sizeof a, "%s/from", folder); snprintf(b, sizeof b, "%s/to", folder); FILE *f = fopen(a, "w"); fputs("text", f); fclose(f); chmod(a, 0640);
   struct stat s; CHECK(!copyfile(a, b, NULL, 15) && !stat(b, &s) && s.st_size == 4 && (s.st_mode & 0777) == 0640); CHECK(copyfile(a, b, NULL, 8 | 1 << 17) == -1 && errno == EEXIST);

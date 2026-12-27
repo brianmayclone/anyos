@@ -1,6 +1,7 @@
 //! System information.
 use super::errno;
 use std::ffi::{c_char, c_int, c_long, c_void, CStr};
+use std::sync::Mutex;
 
 pub const RELEASE: &str = "23.6.0";
 pub const PRODUCT: &str = "14.7";
@@ -185,31 +186,62 @@ const NUMBERS: [(c_int, c_int, &str); 22] = [
     (6, 3, "hw.ncpu"), (6, 4, "hw.byteorder"), (6, 7, "hw.pagesize"), (6, 24, "hw.memsize"), (6, 25, "hw.activecpu"),
     (6, 16, "hw.cachelinesize"), (6, 17, "hw.l1icachesize"), (6, 18, "hw.l1dcachesize"), (6, 20, "hw.l2cachesize"), (2, 5, "vm.swapusage"),
 ];
+/// Other names get a number of ours when somebody asks for it.
+const OURS: c_int = 0x4d58;
+static NAMED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn number_of(name: &str) -> Option<[c_int; 2]> {
+    if let Some(n) = NUMBERS.iter().find(|n| n.2 == name) {
+        return Some([n.0, n.1]);
+    }
+    if by_name(name).is_none() {
+        crate::debug!("sysctl {name} is not known");
+        return None;
+    }
+    let mut named = NAMED.lock().unwrap();
+    let at = named.iter().position(|n| n == name).unwrap_or_else(|| {
+        named.push(name.to_owned());
+        named.len() - 1
+    });
+    Some([OURS, at as c_int])
+}
+fn name_of(numbers: [c_int; 2]) -> Option<String> {
+    if numbers[0] == OURS {
+        return NAMED.lock().unwrap().get(numbers[1] as usize).cloned();
+    }
+    NUMBERS.iter().find(|n| [n.0, n.1] == numbers).map(|n| n.2.to_owned())
+}
+
 /// The numbers for `sysctl` that stand for a name.
 pub unsafe extern "C" fn sysctlnametomib(name: *const c_char, out: *mut c_int, len: *mut usize) -> c_int {
     let name = CStr::from_ptr(name).to_string_lossy();
-    let Some(found) = NUMBERS.iter().find(|n| n.2 == name) else { return errno::fail(libc::ENOENT) };
+    let Some(found) = number_of(&name) else { return errno::fail(libc::ENOENT) };
     if *len < 2 {
         return errno::fail(libc::ENOMEM);
     }
-    (*out, *out.add(1), *len) = (found.0, found.1, 2);
+    (*out, *out.add(1), *len) = (found[0], found[1], 2);
     0
 }
 
-pub unsafe extern "C" fn sysctl(mib: *const c_int, count: u32, out: *mut u8, len: *mut usize, new: *const c_void, _: usize) -> c_int {
-    if !new.is_null() {
-        return errno::fail(libc::EPERM);
-    }
+pub unsafe extern "C" fn sysctl(mib: *const c_int, count: u32, out: *mut u8, len: *mut usize, new: *const c_void, new_len: usize) -> c_int {
     let mib = std::slice::from_raw_parts(mib, count as usize);
+    if !new.is_null() {
+        // Go asks for the numbers of a name this way.
+        if *mib != [0, 3] {
+            return errno::fail(libc::EPERM);
+        }
+        let name = std::slice::from_raw_parts(new.cast::<u8>(), new_len);
+        let name = String::from_utf8_lossy(name.split(|&b| b == 0).next().unwrap());
+        let found = number_of(&name).map(|n| Bytes(n.iter().flat_map(|n| n.to_le_bytes()).collect()));
+        return answer(found, out, len);
+    }
     match *mib {
         // The folders of the standard programs.
         [8, 1] => answer(Some(Text("/usr/bin:/bin:/usr/sbin:/sbin".into())), out, len),
         [6, 7] => answer(Some(Int(4096)), out, len),
         // Without such a process the answer is empty.
         [1, 14, 1, pid] => answer(Some(Bytes(process(pid).unwrap_or_default())), out, len),
-        [one, two] if NUMBERS.iter().any(|n| (n.0, n.1) == (one, two)) => {
-            answer(by_name(NUMBERS.iter().find(|n| (n.0, n.1) == (one, two)).unwrap().2), out, len)
-        }
+        [one, two] if name_of([one, two]).is_some() => answer(by_name(&name_of([one, two]).unwrap()), out, len),
         _ => {
             crate::debug!("sysctl {mib:?} is not known");
             errno::fail(libc::ENOENT)

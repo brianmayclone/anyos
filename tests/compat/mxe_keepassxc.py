@@ -28,10 +28,11 @@ key esc
 click 247 439
 wait 3
 click 623 536
-wait 2
+wait 6
 click 623 574
-wait 2
+wait 6
 click 530 245
+wait 1
 text "Geheim-4711-Wort-Baum-Haus-Wolke"
 key tab
 wait 1
