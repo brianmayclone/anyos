@@ -6,6 +6,9 @@ pub(super) type Messages = crate::drivers::pci_msix::Msix;
 /// A single message is open from the start.
 pub(super) const SINGLE_AT_START: u64 = REG_INTMC;
 
+/// For the log
+pub(super) const EACH: &str = "an interrupt each";
+
 #[inline(always)]
 pub(super) fn map_registers(_pci: Option<&PciDevice>, phys: u64, pages: usize) -> Result<u64, &'static str> {
     virtual_mem::map_mmio(PhysAddr::new(phys), pages).map(|v| v.as_u64()).ok_or("no room for registers")

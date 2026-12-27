@@ -3,7 +3,7 @@
  *
  * Entry conditions (QEMU -kernel or U-Boot):
  *   - CPU in EL1 or EL2 (QEMU: EL1, U-Boot: typically EL2)
- *   - X0 = physical address of DTB
+ *   - X0 = physical address of DTB or reserved UEFI handoff page
  *   - MMU off, caches may be on or off
  *   - BSP only; APs are parked via PSCI
  *
@@ -13,7 +13,7 @@
  *   3. Enables the MMU
  *   4. Jumps to virtual (higher-half) address
  *   5. Sets up the boot stack, zeros BSS
- *   6. Jumps to kernel_main(dtb_addr)
+ *   6. Jumps to kernel_main(firmware)
  *
  * Page table structure (4 KiB granule):
  *   Level 0 (PGD): ONLY table descriptors allowed.
@@ -34,7 +34,7 @@
 .type _boot_start, %function
 
 _boot_start:
-    /* Save DTB address from x0 (callee-saved register) */
+    /* Save firmware address from x0 (callee-saved register) */
     mov     x19, x0
 
     enter_el1

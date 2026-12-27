@@ -2,7 +2,7 @@
 //! The caller supplies a mapped, bounded FDT slice. No references to boot
 //! memory survive discovery. Addresses here are physical, not kernel VAs.
 #[path = "dt/fdt.rs"]
-mod fdt;
+pub(crate) mod fdt;
 use alloc::vec::Vec;
 use fdt::{cell, number, take, Node, Tree};
 
@@ -176,7 +176,10 @@ fn msi_map(tree: &Tree, node: &Node, host: &mut Host) -> Option<()> {
 }
 
 pub(crate) fn parse(blob: &[u8]) -> Option<Host> {
-    let tree = Tree::read(blob)?;
+    parse_tree(&Tree::read(blob)?)
+}
+
+fn parse_tree(tree: &Tree) -> Option<Host> {
     let mut hosts = tree.nodes.iter().filter(|n| {
         n.compatible(b"pci-host-ecam-generic") && tree.enabled(n)
     });
@@ -226,8 +229,8 @@ pub(crate) fn parse(blob: &[u8]) -> Option<Host> {
         msi_mask: 0xffff,
         msi_map: Vec::new(),
     };
-    interrupts(&tree, node, &mut host)?;
-    msi_map(&tree, node, &mut host)?;
+    interrupts(tree, node, &mut host)?;
+    msi_map(tree, node, &mut host)?;
     Some(host)
 }
 
@@ -236,3 +239,68 @@ pub(crate) fn parse(blob: &[u8]) -> Option<Host> {
 mod tests;
 #[cfg(feature = "kunit")]
 pub(crate) use tests::{test_interrupt_map, test_ranges};
+
+impl Host {
+    /// QEMU virt's fixed root apertures. The ACPI description is restricted
+    /// to this board until generic AML _CRS and _PRT evaluation is available.
+    pub(crate) fn virt(ecam: u64, coherent: bool, dma_supported: bool) -> Self {
+        let mut interrupts = Vec::new();
+        for slot in 0..4 {
+            for pin in 1..=4 {
+                interrupts.push(Interrupt {
+                    key: [slot << 11, 0, 0, pin],
+                    intid: 35 + (slot + pin - 1) % 4,
+                });
+            }
+        }
+        let window = |cpu, size, wide| Range { pci: cpu, cpu, size, wide, io: false, prefetch: false };
+        Self {
+            ecam, first: 0, last: 255, coherent, dma_supported,
+            ranges: alloc::vec![window(0x1000_0000, 0x2eff_0000, false),
+                                window(0x80_0000_0000, 0x80_0000_0000, true)],
+            mask: [0x1800, 0, 0, 7], interrupts, msi_mask: 0xffff, msi_map: Vec::new(),
+        }
+    }
+
+    pub(crate) fn add_msi(&mut self, first: u32, end: u32, its: u64, device: u32) {
+        self.msi_map.push(Msi { first, end, its, device });
+    }
+}
+
+/// Read QEMU virt platform resources and the PCI host in a single walk.
+pub(crate) fn hardware(blob: &[u8]) -> Option<crate::arch::arm64::boot::Hardware> {
+    use crate::arch::arm64::boot::Hardware;
+    let tree = Tree::read(blob)?;
+    let find = |name: &[u8]| tree.nodes.iter().find(|n| n.compatible(name) && tree.enabled(n));
+    let mut cpus = Vec::new();
+    for n in &tree.nodes {
+        if n.get(b"device_type") == Some(b"cpu\0") && tree.enabled(n) {
+            let mut r = n.get(b"reg")?;
+            cpus.push(number(&mut r, tree.nodes[n.parent?].address_cells()?)?);
+        }
+    }
+    let psci_hvc = match find(b"arm,psci-0.2")?.get(b"method")? {
+        b"hvc\0" => true,
+        b"smc\0" => false,
+        _ => return None,
+    };
+    let mut regs = find(b"arm,gic-v3")?.get(b"reg")?;
+    let gicd = number(&mut regs, 2)?;
+    let _dist_size = number(&mut regs, 2)?;
+    let gicr = number(&mut regs, 2)?;
+    let gicr_size = number(&mut regs, 2)?;
+    let serial = find(b"arm,pl011")?;
+    let (uart, _) = reg(tree.bus(serial)?, serial)?;
+    let mut irq = serial.get(b"interrupts")?;
+    if cell(&mut irq)? != 0 { return None; }
+    let uart_irq = cell(&mut irq)?.checked_add(32)?;
+    let mut timer = find(b"arm,armv8-timer")?.get(b"interrupts")?.get(12..)?;
+    if cell(&mut timer)? != 1 { return None; }
+    let timer_irq = cell(&mut timer)?.checked_add(16)?;
+    let smmu = find(b"arm,smmu-v3").is_some();
+    let mut pci = parse_tree(&tree);
+    if smmu {
+        if let Some(h) = &mut pci { h.dma_supported = false; }
+    }
+    Some(Hardware { cpus, psci_hvc, gicd, gicr, gicr_size, timer_irq, uart, uart_irq, smmu, pci })
+}

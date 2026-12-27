@@ -2775,14 +2775,14 @@ RAID controller. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-storage-nvme"></a>
 ### NVM Express
 
-Namespace 1 with 512-byte sectors. On x86-64 up to four drives and repeated VM suspend cycles. On ARM64 one root-bus NVMe boot drive with coherent direct DMA when no VirtIO MMIO disk is present. QEMU virt tested with GICv3 ITS MSI-X and INTx, exFAT root and Flush including an injected error. Physical ARM64 hardware unverified. ARM64 also tested with VirtIO MMIO as disk 0, NVMe as disk 1 and a separate USB disk.
+Namespace 1 with 512-byte sectors. On x86-64 up to four drives and repeated VM suspend cycles. On ARM64 one root-bus NVMe boot drive with coherent direct DMA when no VirtIO MMIO disk is present. QEMU virt tested with GICv3 ITS MSI-X and INTx, exFAT root and Flush including an injected error. Physical ARM64 hardware unverified. ARM64 also tested with VirtIO MMIO as disk 0, NVMe as disk 1 and a separate USB disk. QEMU virt UEFI via AAVMF with ACPI MCFG and IORT reaches the NVMe exFAT root. PCI DMA remains disabled with SMMUv3.
 
 - **Models** `NVMe`, `VirtualBox NVMe`, `QEMU NVMe`
 - **Device IDs** `1B36:0010`, `80EE:4E56`
 - **Class codes** `01:08:02`
 - **License** MIT
 - **Source** [kernel/src/drivers/storage/nvme.rs](../kernel/src/drivers/storage/nvme.rs)
-- **Evidence** [tests/compat/arm64-pci.sh](../tests/compat/arm64-pci.sh), [kernel/src/drivers/pci/dt/tests.rs](../kernel/src/drivers/pci/dt/tests.rs), [tests/power/README.md](../tests/power/README.md), [tests/compat/arm64-usb.py](../tests/compat/arm64-usb.py)
+- **Evidence** [tests/compat/arm64-pci.sh](../tests/compat/arm64-pci.sh), [tests/compat/arm64-acpi.sh](../tests/compat/arm64-acpi.sh), [kernel/src/drivers/pci/dt/tests.rs](../kernel/src/drivers/pci/dt/tests.rs), [tests/power/README.md](../tests/power/README.md), [tests/compat/arm64-usb.py](../tests/compat/arm64-usb.py)
 
 <a id="driver-free-nvme"></a>
 ### NVMe

@@ -4048,10 +4048,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Namespace 1 with 512-byte sectors. On x86-64 up to four drives and repeated VM suspend cycles. On ARM64 one root-bus NVMe boot drive with coherent direct DMA when no VirtIO MMIO disk is present. QEMU virt tested with GICv3 ITS MSI-X and INTx, exFAT root and Flush including an injected error. Physical ARM64 hardware unverified. ARM64 also tested with VirtIO MMIO as disk 0, NVMe as disk 1 and a separate USB disk.",
+    "scope": "Namespace 1 with 512-byte sectors. On x86-64 up to four drives and repeated VM suspend cycles. On ARM64 one root-bus NVMe boot drive with coherent direct DMA when no VirtIO MMIO disk is present. QEMU virt tested with GICv3 ITS MSI-X and INTx, exFAT root and Flush including an injected error. Physical ARM64 hardware unverified. ARM64 also tested with VirtIO MMIO as disk 0, NVMe as disk 1 and a separate USB disk. QEMU virt UEFI via AAVMF with ACPI MCFG and IORT reaches the NVMe exFAT root. PCI DMA remains disabled with SMMUv3.",
     "source": "kernel/src/drivers/storage/nvme.rs",
     "evidence": [
       "tests/compat/arm64-pci.sh",
+      "tests/compat/arm64-acpi.sh",
       "kernel/src/drivers/pci/dt/tests.rs",
       "tests/power/README.md",
       "tests/compat/arm64-usb.py"

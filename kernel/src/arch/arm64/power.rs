@@ -26,7 +26,6 @@ pub fn reset() -> ! {
 
 /// Initialize power management.
 pub fn init() {
-    super::psci::init();
     crate::serial_verbose_println!(
         "[OK] Power management: PSCI available ({})",
         super::psci::conduit_name(),

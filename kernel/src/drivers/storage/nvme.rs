@@ -533,7 +533,7 @@ pub(crate) fn spread_interrupts() {
         let how = match &*drive.interrupts.lock() {
             Interrupts::None => "no interrupts",
             Interrupts::Single => "one interrupt",
-            Interrupts::Each(_) => "an interrupt each",
+            Interrupts::Each(_) => own::EACH,
         };
         crate::serial_println!("NVMe: disk {}: {} queues, {}", drive.disk, drive.queues().len(), how);
     }

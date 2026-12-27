@@ -11,7 +11,7 @@ pub(crate) mod arm;
 pub(crate) mod dt;
 #[cfg(target_arch = "aarch64")]
 #[path = "pci_ecam.rs"]
-mod ecam;
+pub(crate) mod ecam;
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
