@@ -5,6 +5,9 @@
 NAME(WKWebsiteDataTypeCookies, "WKWebsiteDataTypeCookies") NAME(WKWebsiteDataTypeDiskCache, "WKWebsiteDataTypeDiskCache") NAME(WKWebsiteDataTypeMemoryCache, "WKWebsiteDataTypeMemoryCache") NAME(WKWebsiteDataTypeLocalStorage, "WKWebsiteDataTypeLocalStorage") NAME(WKErrorDomain, "WKErrorDomain")
 
 @interface WKUserScript : NSObject @property (nonatomic, readonly, copy) NSString *source; @property (nonatomic, readonly) NSInteger injectionTime; @property (nonatomic, readonly, getter=isForMainFrameOnly) BOOL forMainFrameOnly; @end
+// Programs count on descriptions that live as long as the program, as those of WebKit do.
+static NSError *web_error(NSInteger code, NSString *what) { return [NSError errorWithDomain:WKErrorDomain code:code userInfo:[NSDictionary dictionaryWithObject:what forKey:NSLocalizedDescriptionKey]]; }
+
 @implementation WKUserScript
 - (id)initWithSource:(NSString *)s injectionTime:(NSInteger)t forMainFrameOnly:(BOOL)y { if ((self = [super init])) { _source = [s copy]; _injectionTime = t; _forMainFrameOnly = y; } return self; }
 - (void)dealloc { [_source release]; [super dealloc]; }
@@ -20,8 +23,8 @@ NAME(WKWebsiteDataTypeCookies, "WKWebsiteDataTypeCookies") NAME(WKWebsiteDataTyp
 @interface WKContentRuleListStore : NSObject @end
 @implementation WKContentRuleListStore
 + (id)defaultStore { static id s; static dispatch_once_t once; dispatch_once(&once, ^{ s = [[self alloc] init]; }); return s; }
-- (void)compileContentRuleListForIdentifier:(NSString *)i encodedContentRuleList:(NSString *)l completionHandler:(void (^)(id, NSError *))f { f(nil, [NSError errorWithDomain:WKErrorDomain code:6 userInfo:nil]); }
-- (void)lookUpContentRuleListForIdentifier:(NSString *)i completionHandler:(void (^)(id, NSError *))f { f(nil, [NSError errorWithDomain:WKErrorDomain code:7 userInfo:nil]); }
+- (void)compileContentRuleListForIdentifier:(NSString *)i encodedContentRuleList:(NSString *)l completionHandler:(void (^)(id, NSError *))f { f(nil, web_error(6, @"The content rules could not be used")); }
+- (void)lookUpContentRuleListForIdentifier:(NSString *)i completionHandler:(void (^)(id, NSError *))f { f(nil, web_error(7, @"The content rules could not be used")); }
 @end
 @interface WKPreferences : NSObject @property (nonatomic) BOOL javaScriptEnabled, javaScriptCanOpenWindowsAutomatically, tabFocusesLinks; @property (nonatomic) CGFloat minimumFontSize; @end
 @implementation WKPreferences
@@ -69,6 +72,6 @@ NAME(WKWebsiteDataTypeCookies, "WKWebsiteDataTypeCookies") NAME(WKWebsiteDataTyp
 - (WKNavigation *)reload { return _url ? [self _fail:_url] : nil; } - (WKNavigation *)reloadFromOrigin { return [self reload]; } - (void)stopLoading { } - (WKNavigation *)goBack { return nil; } - (WKNavigation *)goForward { return nil; }
 - (NSURL *)URL { return _url; } - (NSString *)title { return @""; } - (BOOL)isLoading { return NO; } - (double)estimatedProgress { return 0; } - (BOOL)canGoBack { return NO; } - (BOOL)canGoForward { return NO; } - (BOOL)hasOnlySecureContent { return NO; }
 - (void)setMagnification:(CGFloat)m centeredAtPoint:(NSPoint)p { [self setMagnification:m]; }
-- (void)evaluateJavaScript:(NSString *)s completionHandler:(void (^)(id, NSError *))f { if (f) { NSError *e = [NSError errorWithDomain:WKErrorDomain code:4 userInfo:nil]; dispatch_async(dispatch_get_main_queue(), ^{ f(nil, e); }); } }
+- (void)evaluateJavaScript:(NSString *)s completionHandler:(void (^)(id, NSError *))f { if (f) { NSError *e = web_error(4, @"A JavaScript exception occurred"); dispatch_async(dispatch_get_main_queue(), ^{ f(nil, e); }); } }
 - (void)setValue:(id)v forUndefinedKey:(NSString *)k { } - (id)valueForUndefinedKey:(NSString *)k { return nil; }
 @end

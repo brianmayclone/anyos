@@ -35,10 +35,11 @@ int main(void) {
         WKWebViewConfiguration *set = [[WKWebViewConfiguration alloc] init]; [[set userContentController] addUserScript:[[WKUserScript alloc] initWithSource:@"1" injectionTime:0 forMainFrameOnly:YES]];
         WKWebView *web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 100, 80) configuration:set]; Watcher *w = [[Watcher alloc] init]; [web setNavigationDelegate:w];
         CHECK([[[[[web configuration] userContentController] userScripts] firstObject] isKindOfClass:[WKUserScript class]]);
-        id n = [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://example.org/"]]]; __block int answered = 0; [web evaluateJavaScript:@"1" completionHandler:^(id r, NSError *e) { answered = !r && e; }];
+        id n = [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://example.org/"]]]; __block int answered = 0; __block __unsafe_unretained NSString *why = nil; [web evaluateJavaScript:@"1" completionHandler:^(id r, NSError *e) { answered = !r && e; why = e.localizedDescription; }];
         CHECK(n && !w->started && [[[web URL] host] isEqual:@"example.org"]);
         for (int i = 0; i < 100 && !(w->error && answered); i++) [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
         CHECK(w->started == 1 && w->same); CHECK([[w->error domain] isEqual:NSURLErrorDomain] && [[w->error localizedDescription] length]); CHECK(answered == 1);
+        @autoreleasepool { for (int i = 0; i < 200; i++) (void)[NSString stringWithFormat:@"something else in the same memory %d", i]; } CHECK([why isEqual:@"A JavaScript exception occurred"]); // PrusaSlicer keeps it without a claim
 
         NSImage *picture = [[NSImage alloc] initWithSize:NSMakeSize(12, 7)]; NSTextAttachment *a = [[NSTextAttachment alloc] init]; [a setImage:picture];
         NSAttributedString *t = [NSAttributedString attributedStringWithAttachment:a]; CHECK([t length] == 1 && [[t string] characterAtIndex:0] == 0xfffc && [t attribute:@"NSAttachment" atIndex:0 effectiveRange:NULL] == a); CHECK([[a attachmentCell] cellSize].width == 12);
