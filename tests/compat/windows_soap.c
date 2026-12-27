@@ -70,15 +70,15 @@ static int same(const W *a, const W *b) {
 static int before(void *message, void *h, void *state, void *e) {
     const W *value = state, *secret = L"a&b";
     (void)h;
-    if (WsAddMappedHeader(message, &probe, WSZ, 2, &(const W *){L"x\r\nEvil: 1"}, 8, e) != ARG) return ARG;
-    int hr = WsAddMappedHeader(message, &probe, WSZ, 2, &value, 8, e);
-    return hr ? hr : WsAddCustomHeader(message, &e_token, 2, &secret, 8, 0, e);
+    if (WsAddMappedHeader(message, &probe, WSZ, 2, &(const W *){L"x\r\nEvil: 1"}, sizeof(void *), e) != ARG) return ARG;
+    int hr = WsAddMappedHeader(message, &probe, WSZ, 2, &value, sizeof(void *), e);
+    return hr ? hr : WsAddCustomHeader(message, &e_token, 2, &secret, sizeof(void *), 0, e);
 }
 static int after(void *message, void *h, void *state, void *e) {
     void *none = &none;
     int hr = WsGetMappedHeader(message, &answer, 2, 0, U32, 1, h, state, 4, e);
     if (hr) return hr;
-    hr = WsGetMappedHeader(message, &absent, 2, 0, WSZ, 3, h, &none, 8, e);
+    hr = WsGetMappedHeader(message, &absent, 2, 0, WSZ, 3, h, &none, sizeof(void *), e);
     return hr ? hr : none ? ARG : 0;
 }
 static int call(void *proxy, const W *in, U *count, const W **out, const P *props, U n) {
@@ -103,8 +103,8 @@ static void session(U at, void *proxy, const Address *address, int modern) {
     CHECK(at + 6, !WsResetError(error) && call(proxy, L"fault", &count, &out, 0, 0) == FAULT);
     CHECK(at + 7, !WsGetFaultErrorProperty(error, 0, &fault, sizeof fault) && fault && fault->count == 1 && fault->reasons->text.n == 4);
     CHECK(at + 8, fault->code && fault->code->local.n == 6 && !!fault->code->sub == modern && (!modern || fault->code->sub->ns.n == 5));
-    CHECK(at + 9, !WsGetFaultErrorDetail(error, &m_problem, 3, heap, &detail, 8) && detail && *(U *)detail == 7);
-    CHECK(at + 10, !WsGetFaultErrorDetail(error, &m_out, 3, heap, &detail, 8) && !detail);
+    CHECK(at + 9, !WsGetFaultErrorDetail(error, &m_problem, 3, heap, &detail, sizeof(void *)) && detail && *(U *)detail == 7);
+    CHECK(at + 10, !WsGetFaultErrorDetail(error, &m_out, 3, heap, &detail, sizeof(void *)) && !detail);
     CHECK(at + 11, !WsGetErrorProperty(error, 0, &sub, 4) && sub);
     // The proxy works after a fault.
     CHECK(at + 12, !WsResetError(error) && !call(proxy, L"", &count, &out, 0, 0) && count == 44 && same(out, L"|-|-"));

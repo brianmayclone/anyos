@@ -164,7 +164,7 @@ static void structures(void) {
     static const char empty[] = "<root xmlns:i='http://www.w3.org/2001/XMLSchema-instance' i:nil='true'/>";
     CHECK(34, !input(empty) && !WsReadType(reader, 1, 26, &root, 4, heap, &r, sizeof r, error) && !r);
     CHECK(35, !input(empty) && WsReadType(reader, 1, 26, &root, 2, heap, &r, sizeof r, error) == FORMAT);
-    CHECK(36, !input("<a/>") && WsReadType(reader, 1, 26, &root, 2, heap, &r, 4, error) == ARG);
+    CHECK(36, !input("<a/>") && WsReadType(reader, 1, 26, &root, 2, heap, &r, sizeof r - 2, error) == ARG);
     int v;
     CHECK(37, !input("<a>2147483648</a>") && WsReadType(reader, 1, 3, 0, 1, heap, &v, 4, error) == FORMAT);
     CHECK(38, !input("<a>-2147483648</a>") && !WsReadType(reader, 1, 3, 0, 1, heap, &v, 4, error) && v == (int)0x80000000);
