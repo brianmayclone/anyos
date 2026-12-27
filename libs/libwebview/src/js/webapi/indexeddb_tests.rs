@@ -1,4 +1,4 @@
-//! `indexedDB` as pages use it.
+//! `indexedDB` and `caches` as pages use them.
 
 use alloc::string::{String, ToString};
 
@@ -125,4 +125,22 @@ fn new_versions_wait_for_old_connections() {
         console.log((await indexedDB.databases()).length);
     "#);
     assert_eq!(out, "asked 1 3\nblocked\nupgrade 1\n3 1 VersionError\nfirst,first,second\n0");
+}
+
+#[test]
+fn answers_are_stored_with_their_requests() {
+    let out = run(r#"
+        const cache = await caches.open('v1'), url = 'https://site.test/a?x=1';
+        const response = new Response('text', { status: 201, headers: { 'X-Own': 'yes', Vary: 'Accept' } });
+        await cache.put(url, response);
+        const found = await cache.match('/a?x=1#part');
+        console.log(found.status, found.headers.get('x-own'), await found.text(), await (await caches.match(url)).text(), response.bodyUsed);
+        console.log(await cache.match('/a'), (await cache.match('/a', { ignoreSearch: true })).status, await cache.match(new Request(url, { headers: { Accept: 'image/png' } })));
+        await cache.put(url, new Response('new'));
+        console.log((await cache.keys()).map(request => request.url).join(), (await cache.matchAll()).length, await (await cache.match(url)).text());
+        console.log(await cache.put(new Request(url, { method: 'POST', body: '1' }), new Response('')).catch(error => error.name), await cache.put(url, response).catch(error => error.name));
+        console.log(await cache.delete(url), await cache.delete(url), await caches.has('v1'), (await caches.keys()).join(), await caches.delete('v1'), await caches.has('v1'), String(caches), cache instanceof Cache);
+    "#);
+    assert_eq!(out, "201 yes text text true\nundefined 201 undefined\nhttps://site.test/a?x=1 1 new\nTypeError TypeError\n\
+        true false true v1 true false [object CacheStorage] true");
 }

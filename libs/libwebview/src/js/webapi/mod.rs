@@ -168,6 +168,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
     (include_str!("worker.js"), &[("", "Worker __workerCodec")]),
     (include_str!("indexeddb.js"), &[("", "indexedDB IDBFactory IDBDatabase IDBTransaction IDBObjectStore IDBIndex \
         IDBRequest IDBOpenDBRequest IDBKeyRange IDBCursor IDBCursorWithValue IDBVersionChangeEvent")]),
+    (include_str!("caches.js"), &[("", "caches Cache CacheStorage")]),
     (include_str!("wasm.js"), &[("", "WebAssembly")]),
     (include_str!("crypto/crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
 ];
