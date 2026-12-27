@@ -57,12 +57,15 @@ pub(super) fn destination_v6(entry: &LinuxSocketEntry, ptr: u64, len: u64) -> Re
     Ok((ip, port))
 }
 
-pub(super) fn has_route_v6(ip: Ipv6Addr) -> bool {
-    if crate::task::confinement::current().is_some() && crate::net::namespace::current().config().stays_here_v6(ip) {
-        return false;
+pub(super) fn has_route_v6(ip: Ipv6Addr, port: u16) -> bool {
+    if crate::task::confinement::current().is_some() {
+        let cfg = crate::net::namespace::current().config();
+        if cfg.stays_here_v6(ip) && !cfg.is_name_server_v6(ip, port) {
+            return false;
+        }
     }
     if let Some(ip) = dual_stack::embedded(ip) {
-        return udp_has_route(ip);
+        return udp_has_route(ip, port);
     }
     let stack = crate::net::namespace::current();
     if ip.is_loopback() {

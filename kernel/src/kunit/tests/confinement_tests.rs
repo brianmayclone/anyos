@@ -11,6 +11,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "spellings", run: spellings },
         TestCase { name: "links", run: links },
         TestCase { name: "this_computer", run: this_computer },
+        TestCase { name: "own_name_service", run: own_name_service },
         TestCase { name: "refused_rules", run: refused_rules },
     ],
 };
@@ -75,6 +76,23 @@ fn this_computer(ctx: &mut TestContext) {
         ctx.expect_true(net.stays_here_v6(v6(ip)), "IPv6 here");
     }
     ctx.expect_true(!net.stays_here_v6(v6([0x2001, 0xdb8, 0, 0, 0, 0, 0, 8])) && !net.stays_here_v6(v6([0, 0, 0, 0, 0, 0xffff, 0x0101, 0x0101])), "IPv6 elsewhere");
+}
+
+fn own_name_service(ctx: &mut TestContext) {
+    let mapped = |a: [u8; 4]| Ipv6Addr([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, a[0], a[1], a[2], a[3]]);
+    let mut net = NetConfig::new();
+    net.dns = Ipv4Addr::ZERO;
+    ctx.expect_true(!net.is_name_server(Ipv4Addr::ZERO, 53) && !net.is_name_server_v6(Ipv6Addr([0; 16]), 53), "none is set");
+    ctx.expect_true(!net.is_name_server_v6(mapped([0; 4]), 53), "none is set, IPv4 inside of IPv6");
+    net.dns = Ipv4Addr([127, 0, 0, 1]);
+    ctx.expect_true(net.is_name_server(Ipv4Addr([127, 0, 0, 1]), 53) && net.is_name_server_v6(mapped([127, 0, 0, 1]), 53), "the one that is set");
+    ctx.expect_true(!net.is_name_server(Ipv4Addr([127, 0, 0, 1]), 80) && !net.is_name_server_v6(mapped([127, 0, 0, 1]), 5353), "another port");
+    ctx.expect_true(!net.is_name_server(Ipv4Addr([127, 0, 0, 2]), 53) && !net.is_name_server_v6(mapped([127, 0, 0, 2]), 53), "another address");
+    let mut own = [0u8; 16];
+    own[15] = 1;
+    ctx.expect_true(!net.is_name_server_v6(Ipv6Addr(own), 53), "IPv6 is not set");
+    net.ipv6_dns = Ipv6Addr(own);
+    ctx.expect_true(net.is_name_server_v6(Ipv6Addr(own), 53) && !net.is_name_server_v6(Ipv6Addr(own), 54), "IPv6 is set");
 }
 
 fn links(ctx: &mut TestContext) {

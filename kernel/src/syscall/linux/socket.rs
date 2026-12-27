@@ -75,10 +75,14 @@ const EADDRINUSE: i32 = 98;
 /// indefinitely because the same socket polls writable.
 /// All ways to a destination ask this or `datagram::has_route_v6`. Confined
 /// programs get no way to this computer: services that trust their own
-/// computer, such as displays of Linux programs, listen there.
-fn udp_has_route(dst: Ipv4Addr) -> bool {
-    if crate::task::confinement::current().is_some() && (crate::net::namespace::current().config().stays_here(dst) || crate::net::links::own(dst)) {
-        return false;
+/// computer, such as displays of Linux programs, listen there. The one
+/// exception is the name service that this computer is set to use.
+fn udp_has_route(dst: Ipv4Addr, port: u16) -> bool {
+    if crate::task::confinement::current().is_some() {
+        let cfg = crate::net::namespace::current().config();
+        if (cfg.stays_here(dst) || crate::net::links::own(dst)) && !cfg.is_name_server(dst, port) {
+            return false;
+        }
     }
     if dst.0[0] == 127 { return crate::net::namespace::current().loopback_up(); }
     if dst == Ipv4Addr::BROADCAST || dst.is_multicast() {
@@ -328,7 +332,7 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             Ok(v) => v,
             Err(e) => return linux_err(e),
         };
-        if ip.0[0] != 127 || !udp_has_route(ip) { return linux_err(ENETUNREACH); }
+        if ip.0[0] != 127 || !udp_has_route(ip, 0) { return linux_err(ENETUNREACH); }
         return if socket_set_state(socket_id, LinuxSocketState::Echo { id, peer: Some(ip) }) {
             0
         } else { linux_err(EBADF) };
@@ -360,7 +364,7 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 _ => {}
             }
 
-            if !datagram::has_route_v6(remote_ip) {
+            if !datagram::has_route_v6(remote_ip, remote_port) {
                 return linux_err(ENETUNREACH);
             }
             let tcp_id = crate::net::tcp::connect::connect_start_v6_for_stream(
@@ -379,7 +383,7 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            if !udp_has_route(remote_ip) {
+            if !udp_has_route(remote_ip, remote_port) {
                 return linux_err(ENETUNREACH);
             }
             if ensure_udp_bound(socket_id).is_err() {
@@ -395,7 +399,7 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            if !datagram::has_route_v6(remote_ip) {
+            if !datagram::has_route_v6(remote_ip, remote_port) {
                 return linux_err(ENETUNREACH);
             }
             if ensure_udp_bound(socket_id).is_err() {
@@ -424,7 +428,7 @@ fn connect_v4(fd: u32, socket_id: u32, entry: &LinuxSocketEntry, remote_ip: Ipv4
         _ => {}
     }
 
-    if !udp_has_route(remote_ip) {
+    if !udp_has_route(remote_ip, remote_port) {
         return linux_err(ENETUNREACH);
     }
     let tcp_id = crate::net::tcp::connect::connect_start_for_stream(remote_ip, remote_port, entry.stream_key);
@@ -772,7 +776,7 @@ pub(super) fn linux_sendto(
                     Err(e) => return linux_err(e),
                 }
             };
-            if dst.0[0] != 127 || !udp_has_route(dst) { return linux_err(ENETUNREACH); }
+            if dst.0[0] != 127 || !udp_has_route(dst, 0) { return linux_err(ENETUNREACH); }
             if !(8..=1480).contains(&len) { return linux_err(EINVAL); }
             let Some(mut bytes) = handlers::helpers::copy_user_bytes(buf_ptr, len as usize, 1480) else {
                 return linux_err(EFAULT);
@@ -799,7 +803,7 @@ pub(super) fn linux_sendto(
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            if !udp_has_route(remote_ip) {
+            if !udp_has_route(remote_ip, remote_port) {
                 return linux_err(ENETUNREACH);
             }
             if len > ipv4_errors::MAX_PAYLOAD as u64 {
@@ -826,7 +830,7 @@ pub(super) fn linux_sendto(
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            if !datagram::has_route_v6(remote_ip) {
+            if !datagram::has_route_v6(remote_ip, remote_port) {
                 return linux_err(ENETUNREACH);
             }
             let local_port = match ensure_udp_bound(socket_id) {
@@ -2537,7 +2541,7 @@ fn socket_send_iov(fd: u32, msg: &Message, flags: u64, socket_kind: LinuxSocketK
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            if !datagram::has_route_v6(remote_ip) {
+            if !datagram::has_route_v6(remote_ip, remote_port) {
                 return linux_err(ENETUNREACH);
             }
             datagram::send_v6(remote_ip, local_port, remote_port, &datagram)
@@ -2546,7 +2550,7 @@ fn socket_send_iov(fd: u32, msg: &Message, flags: u64, socket_kind: LinuxSocketK
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            if !udp_has_route(remote_ip) {
+            if !udp_has_route(remote_ip, remote_port) {
                 return linux_err(ENETUNREACH);
             }
             if let Err(errno) = datagram_options::send(&entry, remote_ip, local_port, remote_port, &datagram) {
