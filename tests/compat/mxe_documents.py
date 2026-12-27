@@ -6,12 +6,15 @@ program that shows a file. All paths have spaces and umlauts, as downloads do.""
 import os
 from pathlib import Path
 import plistlib
+import time
 
 os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "MXE/documents")
 import guest_files
 from common_base import DISK, ROOT, overlay
 from linux_gui import boot, check, parser
+from mxe_user import ALLOW, PERMISSION
 from overlay_files import inject_esp_kernel
+from qmp_mouse import pointer
 
 PLACE = "/Users/Shared/Neue Äpfel"
 NOTES = "/Users/Shared/opened.txt"
@@ -50,12 +53,12 @@ def main():
     documents = [f"{PLACE}/Bild für Oma {n}.drp" for n in range(3)]
     for n, path in enumerate(documents):
         put(f"document{n}", b"x", path)
-    script = ""
     # `open` before the second program is there: until then only one opens these documents.
-    for name, first in (("Öffner", f'mxe run {root}/usr/bin/open "{documents[0]}"'), ("Addresses", f'mxe launch "/Applications/Addresses.app" "{documents[0]}"')):
-        script += f'mxe install "{PLACE}/{name}.app"\n{first} &\nsleep 12\n'
-        script += "".join(f'mxe launch "/Applications/{name}.app" "{d}"\n' for d in documents[1:]) + "sleep 2\n"
-    put("documents.sh", script.encode(), "/Users/Shared/documents.sh")
+    # One script for all, for the windows of the programs take the keys of the terminal.
+    more = lambda name: "".join(f'mxe launch "/Applications/{name}.app" "{d}"\n' for d in documents[1:]) + "sleep 2\n"
+    script = f'mxe install "{PLACE}/Öffner.app"\ncd "{PLACE}"\nmxe run {root}/usr/bin/open "{Path(documents[0]).name}"\nsleep 25\n' + more("Öffner")
+    script += f'mxe install "{PLACE}/Addresses.app"\nmxe launch "/Applications/Addresses.app" "{documents[0]}" &\nsleep 12\n' + more("Addresses")
+    put("documents.sh", (script + "sync\necho DOCUMENTS-DONE\n").encode(), "/Users/Shared/documents.sh")
     disk = args.output / "test.qcow2"
     overlay(base, disk, files)
     if args.kernel:
@@ -64,10 +67,17 @@ def main():
         subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
         inject_esp_kernel(base / DISK, disk, flat)
     args.persistent_overlay = True  # The results are read from the disk afterwards.
-    with boot(args, disk, fresh=True) as guest:
-        guest.command("sh /Users/Shared/documents.sh", 150)
+    socket = str(args.output / "q")
+    with boot(args, disk, fresh=True, qmp=socket) as guest:
+        guest.enter("sh /Users/Shared/documents.sh")
+        # The desktop starts the program and asks as at every first start.
+        guest.wait(PERMISSION, 90)
+        time.sleep(2)
+        guest.screenshot("permission")
+        with pointer(guest, socket) as mouse:
+            mouse(ALLOW, "left-down", "left-up")
+        guest.wait(rb"DOCUMENTS-DONE", 150)
         guest.screenshot("documents")
-        guest.command("sync", 60)
     confs = [f"/Applications/{name}.app/Info.conf" for name in ("Öffner", "Addresses")]
     found = guest_files.read(disk, [NOTES, *confs])
     failures = []

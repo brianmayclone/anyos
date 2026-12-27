@@ -68,6 +68,11 @@ and `ls` are one program, [toybox](../../third_party/toybox/LICENSE), which goes
 name it is started with. Their options are those of toybox: where macOS differs, as in
 `stat -f` or `date -r SECONDS`, a script may fail. xz is missing.
 
+`/usr/bin/open` shows a page in Surf, a file in the program for its type and a
+folder in the Finder. Command-line programs start it to sign in with the browser.
+The Finder decides and asks as usual; `open` cannot start programs (`-a`) or wait
+for their end (`-W`), and says so.
+
 The image build includes MXE if Rust has the target
 `x86_64-unknown-linux-musl` (see below), and says so if it is missing.
 `-DANYOS_MXE_RUNTIME=OFF` leaves the runtime out. The libraries also
