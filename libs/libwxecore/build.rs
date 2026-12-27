@@ -30,6 +30,8 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/load_colors.h");
     println!("cargo:rerun-if-changed=win32/print_window.h");
     println!("cargo:rerun-if-changed=win32/status_bar.h");
+    println!("cargo:rerun-if-changed=win32/placement.h");
+    println!("cargo:rerun-if-changed=win32/core_audio_session.h");
     println!("cargo:rerun-if-changed=win32/static_box.h");
     println!("cargo:rerun-if-changed=win32/std_images.h");
     println!("cargo:rerun-if-changed=win32/tool_bar.h");

@@ -61,7 +61,7 @@ static void capture_packet(Object *o, const int16_t *sound) {
                   .when = (u64)when};
     o->lost = 0;
     u8 *out = o->buffer + slot * PACKET * o->align;
-    float gain = o->mute ? 0 : o->volume;
+    float gain = o->session->mute ? 0 : o->session->volume;
     for (u32 i = 0; i < n; ++i) {
         u32 at = i * PACKET, k = at / n, part = at % n, next = k + 1 < PACKET ? k + 1 : k;
         int32_t s[2] = {0, 0};
