@@ -377,6 +377,30 @@ Geräteliste ab. Der Grund steht in allen Fällen nur im Protokoll. Der Start is
 ([`graphics_stopped.py`](../tests/drivers/graphics_stopped.py)), der Ausfall in der Sitzung mit
 nachgebildeten Karten ([`desktop_copy.py`](../tests/drivers/desktop_copy.py)).
 
+#### Auflösung im Betrieb
+
+Das Modul nennt dem Desktop mit `ak_display_modes` alle Größen, die der Bildschirm meldet, höchstens
+32. Bei einem eingebauten Display kommen übliche kleinere Größen dazu, die Karte vergrößert sie. Zu
+jeder Größe gehört der Modus, den der Bildschirm bevorzugt, sonst der schnellste, der nicht schneller ist
+als der beim Start. Der Bildpuffer ist von Anfang an so groß wie die größte Auflösung, höchstens
+64 MiB. Ein Wechsel ändert deshalb nur den Bildmodus, Adresse und Zeilenabstand bleiben. Der Treiber
+prüft den neuen Modus vorher. Lehnt er ihn ab, bleibt das alte Bild. Der Wechsel läuft in einem
+Arbeitsthread des Moduls ([`picture.c`](../drivers/gpu/linux/picture.c)), der Aufrufer wartet
+darauf. NVIDIAs Modul bietet weiterhin nur eine Größe an.
+
+`desktop_copy.py --sizes` stellt im Gast über den Anzeigedienst um, wie es die Einstellungen tun:
+kleiner, größer als die bevorzugte Größe, eine unbekannte Größe und zurück. Nach jedem Schritt und
+nach dem Rollen eines Terminals wird jeder Bildpunkt verglichen. Mit `--panel` (Intel) ist das
+eingebaute Display eines Notebooks angeschlossen.
+
+Wird ein Bildschirm angesteckt, fragt das Modul alle Anschlüsse neu ab und nennt dem Kernel die neuen
+Größen und die Kennung des Bildschirms (EDID). Ein anderer Bildschirm als vorher bekommt seine
+bevorzugte Größe, höchstens so groß wie der Bildpuffer vom Start. Danach stellt der Anzeigedienst her,
+was für diesen Bildschirm gespeichert ist. Ist der Anschluss des Desktops leer und ein anderer belegt,
+zieht der Desktop dorthin um. Ohne Bildschirm bleibt alles, wie es war. `desktop_copy.py --replug` (AMD)
+steckt einen kleineren Bildschirm an und dann wieder den ersten. Der Umzug auf einen anderen Anschluss
+ist nicht geprüft, die Nachbildung hat nur einen. Auf echter Hardware ist beides nicht gelaufen.
+
 #### Kopieren für den Desktop
 
 Für AMD und Intel gilt derselbe Weg: Der Compositor zeichnet mit dem Prozessor in einen Bildspeicher

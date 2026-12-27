@@ -49,15 +49,21 @@ CLOCKS = {0x46010: 0, 0x46014: 8, 0x46040: 16, 0x46060: 24}  # generator: its lo
 FLIP_DONE, VBLANK = 8, 1
 
 
-def edid():
-    """1920x1080 at 60 Hz"""
+def edid(small=False):
+    """Prefers 1920x1080 at 60 Hz, shows 1920x1200, 1280x1024, 1024x768 and 800x600 too.
+    small: prefers 1280x1024 instead and has nothing larger."""
     e = bytearray(128)
     e[:8] = bytes([0, 255, 255, 255, 255, 255, 255, 0])
     e[8:20] = struct.pack(">H", 1 << 10 | 14 << 5 | 25) + bytes([1, 0, 1, 0, 0, 0, 1, 36, 1, 4])
     e[20:25] = bytes([0xA5, 52, 29, 120, 0x06])
     e[25:35] = bytes.fromhex("ee91a3544c99260f5054")
-    e[38:54] = b"\1" * 16
+    e[35:37] = bytes([0x21, 0x08])
+    e[38:54] = bytes.fromhex("d1008180") + b"\1" * 12
     e[54:72] = bytes.fromhex("023a801871382d40582c450008222100001e")
+    if small:
+        e[12:16] = struct.pack("<I", 2)  # another one, by its serial number
+        e[38:42] = bytes.fromhex("8180") + b"\1" * 2
+        e[54:72] = bytes.fromhex("302a009851002a403070130008222100001e")
     e[72:90] = bytes([0, 0, 0, 0xFC, 0]) + b"anyOS model\n".ljust(13)
     e[90:108] = bytes([0, 0, 0, 0xFD, 0, 50, 75, 30, 90, 17, 0]) + b"\n".ljust(7)
     e[108:126] = bytes([0, 0, 0, 0x10]) + bytes(14)

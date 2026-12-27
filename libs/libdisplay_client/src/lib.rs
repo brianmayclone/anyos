@@ -108,6 +108,10 @@ impl Default for OutputConfig {
     }
 }
 
+/// A screen may need several seconds for a new mode, above all when the card
+/// negotiates the cable's speed again.
+const MODE_TIMEOUT_MS: u32 = 20_000;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct GlobalConfig {
@@ -201,7 +205,7 @@ impl DisplaydClient {
         }
         let req = [CMD_PUSH_LAYOUT, self.sub, shm, entries.len() as u32, 0];
         ipc::evt_chan_emit(self.chan, &req);
-        let result = self.wait_response(EVT_LAYOUT_PUSHED).map(|e| e[1]);
+        let result = self.wait_for(EVT_LAYOUT_PUSHED, MODE_TIMEOUT_MS).map(|e| e[1]);
         ipc::shm_unmap(shm);
         ipc::shm_destroy(shm);
         result
@@ -230,7 +234,7 @@ impl DisplaydClient {
         }
         let req = [CMD_SET_OUTPUT_CONFIG, self.sub, shm, 0, 0];
         ipc::evt_chan_emit(self.chan, &req);
-        let result = self.wait_response(EVT_OUTPUT_CONFIG_OK).map(|e| e[1]);
+        let result = self.wait_for(EVT_OUTPUT_CONFIG_OK, MODE_TIMEOUT_MS).map(|e| e[1]);
         ipc::shm_unmap(shm);
         ipc::shm_destroy(shm);
         result
@@ -364,7 +368,10 @@ impl DisplaydClient {
     /// Times out after roughly 5 seconds to avoid hanging an app on
     /// a stuck displayd.
     fn wait_response(&self, want: u32) -> Option<[u32; 5]> {
-        const TIMEOUT_MS: u32 = 5_000;
+        self.wait_for(want, 5_000)
+    }
+
+    fn wait_for(&self, want: u32, timeout_ms: u32) -> Option<[u32; 5]> {
         let mut elapsed = 0u32;
         loop {
             ipc::evt_chan_wait(self.chan, self.sub, 100);
@@ -375,7 +382,7 @@ impl DisplaydClient {
                     return Some(evt);
                 }
             }
-            if elapsed >= TIMEOUT_MS {
+            if elapsed >= timeout_ms {
                 return None;
             }
         }

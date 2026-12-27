@@ -387,7 +387,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-21"></a>
 ### AMD RDNA 2 Navi 21
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, also after a change of the resolution or the monitor, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 21`, `RX 6800`, `RX 6900 XT`, `RX 6950 XT`
 - **Device IDs** `1002:73A0`, `1002:73A1`, `1002:73A2`, `1002:73A3`, `1002:73A5`, `1002:73A8`, `1002:73A9`, `1002:73AB`, `1002:73AC`, `1002:73AD`, `1002:73AE`, `1002:73AF`, `1002:73BF`

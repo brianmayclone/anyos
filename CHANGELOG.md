@@ -16,6 +16,8 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Finder:** a single program file that does not belong to an installed program asks before it starts.
 - **App Store:** at half the width of a small screen the apps stand in one column instead of being cut off.
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
+- **Test drivers for AMD and Intel graphics** (start menu, *AMD 3D driver test* and *Intel 3D driver test*): the resolution can be changed in the settings while the desktop runs. Before, only the one from the start was offered. Another monitor can be connected as well and gets its own resolution. Checked with modelled cards, not yet on real ones.
+- **Changing the resolution:** the settings wait up to 20 seconds for a slow screen instead of reporting an error after five.
 - **Back to the Future: The Game, episode 5** starts. A Windows function was missing for 32-bit programs, and Steam showed "Application load error".
 - **Windows programs, certificates:** revoked certificates are also recognized when a certificate has expired as well or when another revocation list is not available. This applies to signed files and to servers.
 - **Forger, playing together:** the connection is encrypted and can be protected with a password. A name belongs to the player who used it first on a server. An invitation contains the key of the server, so you know that it is the right one. If the connection breaks, the game connects again by itself for about a minute.

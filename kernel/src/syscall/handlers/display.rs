@@ -165,7 +165,17 @@ pub fn sys_screen_size(buf_ptr: u64) -> u32 {
 /// kernel's identity window consistently.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_set_resolution(width: u32, height: u32) -> u32 {
-    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+    if width == 0 || height == 0 {
+        return u32::MAX;
+    }
+    if let Some(Some(result)) = crate::drivers::gpu::with_gpu(|g| {
+        g.set_mode_sleeps().then(|| g.set_mode(width, height, 32))
+    }) {
+        let Some((w, h, _, _)) = result else { return u32::MAX };
+        notify_resolution_changed(w, h, false);
+        return 0;
+    }
+    if width > 4096 || height > 4096 {
         return u32::MAX;
     }
 
@@ -207,7 +217,7 @@ pub fn sys_set_resolution(width: u32, height: u32) -> u32 {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn notify_resolution_changed(width: u32, height: u32, managed: bool) {
+pub(crate) fn notify_resolution_changed(width: u32, height: u32, managed: bool) {
     #[cfg(target_arch = "x86_64")]
     cover_new_mode();
     // Update kernel-side cursor bounds for the new resolution

@@ -28,7 +28,7 @@ import amd_tables
 from dead_card import Card
 from desktop_frame import compare
 from i2c_pad import CONFIG, DMA_MAP, IRQ, READ, REGION, RESET, SET_IRQS, WRITE, answer
-from intel_gpu import Monitor, save
+from intel_gpu import Monitor, edid, save
 
 MIB = 1 << 20
 MEMORY = 256 * MIB
@@ -111,6 +111,18 @@ class Radeon(Card):
 
     # ---- monitor ----
 
+    def plug(self):
+        """Takes the monitor off, or connects the other one of two"""
+        status = self.n.at["HPD0_DC_HPD_INT_STATUS"]
+        there = self.v.get(status, 0) & 2
+        if not there:
+            self.small = not getattr(self, "small", False)
+            self.monitor = Monitor(False)
+            self.monitor.edid = edid(self.small)
+        self.v[status] = 1 if there else 0x13
+        self.interrupt(9)
+        print("monitor: " + ("none" if there else "small" if self.small else "large"), flush=True)
+
     def aux_data(self, value):
         """The buffer of 20 bytes with its place, which moves on"""
         if value is None:
@@ -188,6 +200,8 @@ class Radeon(Card):
             return value & ~4 | (value & 2) << 1
         if name.endswith("_OTG_MASTER_UPDATE_LOCK"):
             return value & ~0x100 | (value & 1) << 8
+        if name.endswith("_MPCC_STATUS"):  # idle once nothing goes through it
+            return self.get(name.replace("STATUS", "OPP_ID")) & 15 == 15
         if name == "DMCUB_SCRATCH0":
             return 3 if self.get("DMCUB_CNTL") >> 16 & 3 == 1 else 0
         if name == "DMCUB_SCRATCH7":
@@ -391,6 +405,7 @@ def main():
         os.unlink(args.socket)
     card = Radeon(args.include, args.trace, args.fault)
     signal.signal(signal.SIGUSR1, lambda *_: args.picture and card.picture(args.picture))
+    signal.signal(signal.SIGUSR2, lambda *_: card.plug())
     listener = socket.socket(socket.AF_UNIX)
     listener.bind(args.socket)
     listener.listen(1)

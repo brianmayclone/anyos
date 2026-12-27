@@ -6,7 +6,8 @@
 Logs in, scrolls in a terminal and drags its window. After each step the picture
 on the screen is compared with the compositor's finished frame, pixel by pixel.
 --fault: the card copies wrongly or stops, and the desktop has to go on with the
-processor. --bootloader is one whose third last entry starts with the driver
+processor. --sizes changes the resolution with the program of screen_size.rs, which
+asks as the Settings do. --bootloader is one whose third last entry starts with the driver
 ("verbose gpu=i915" instead of "bootlog gpu=i915", or with gpu=amdgpu). --sysroot is changed.
 """
 import os
@@ -25,8 +26,40 @@ import amd_tables
 import intel_boot
 import linux_gui
 
+# Smaller, larger than the monitor prefers, one it does not have, and back
+SIZES = ((1024, 768, 0), (1920, 1200, 0), (1234, 1000, 5), (1280, 1024, 0), (1920, 1080, 0))
 SYSTEM_MENU, SLEEP = 20, 227  # places in the menu bar and in its first menu
 CARDS = {"amd": ("amd_gpu.py", "amdgpu.mod"), "intel": ("intel_gpu.py", "i915.mod")}
+
+# A built-in panel has one size, the card enlarges the usual smaller ones
+PANEL_SIZES = ((1024, 768, 0), (1234, 1000, 5), (1280, 800, 0), (1920, 1080, 0))
+
+
+def size_program(folder, to):
+    """tests/drivers/screen_size.rs for the guest"""
+    work = folder / "program"
+    work.mkdir(exist_ok=True)
+    (work / "Cargo.toml").write_text(f"""
+[package]
+name = "screensize"
+version = "0.1.0"
+edition = "2021"
+[[bin]]
+name = "screensize"
+path = "{ROOT}/tests/drivers/screen_size.rs"
+[dependencies]
+anyos_std = {{ path = "{ROOT}/libs/stdlib" }}
+libdisplay_client = {{ path = "{ROOT}/libs/libdisplay_client" }}
+[profile.release]
+panic = "abort"
+[workspace]
+""")
+    with (folder / "program.log").open("w") as log:
+        for command in (["cargo", "rustc", "--release", "--manifest-path", work / "Cargo.toml", "--target-dir", work / "target",
+                         "--target", ROOT / "x86_64-anyos.json", "-Zbuild-std=core,alloc",
+                         "-Zbuild-std-features=compiler-builtins-mem", "--", "-C", f"link-arg=-T{ROOT}/libs/stdlib/link.ld"],
+                        [ROOT / "build/buildsystem/anyelf", "bin", work / "target/x86_64-anyos/release/screensize.elf", to]):
+            subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
 
 
 def stage(args, folder):
@@ -45,6 +78,8 @@ def stage(args, folder):
     else:
         shutil.copy(build / "amdgpu" / module, modules / module)
     shutil.copy(build / "sysroot/System/compositor/compositor", root / "System/compositor/compositor")
+    if args.sizes:
+        size_program(folder, root / "System/bin/screensize")
     if args.load:
         program = root / "System/var/lxe/rootfs/opt/load"
         program.parent.mkdir(parents=True, exist_ok=True)
@@ -69,6 +104,9 @@ def main():
     cli.add_argument("--no-copy", action="store_true", help="start AMD's driver without the copy engine")
     cli.add_argument("--fault", help="passed to the model")
     cli.add_argument("--load", action="store_true", help="AMD: a program uses and hangs the same engine meanwhile")
+    cli.add_argument("--panel", action="store_true", help="Intel: the built-in display of a notebook")
+    cli.add_argument("--replug", action="store_true", help="AMD: connect another monitor and then the first one again")
+    cli.add_argument("--sizes", action="store_true", help="change the resolution while the desktop runs")
     cli.add_argument("--sleep", action="store_true", help="suspend to RAM, where the card loses its power, and wake up")
     args = cli.parse_args()
     args.output = args.output.resolve()
@@ -80,7 +118,7 @@ def main():
     with told.open("w") as log:
         model = subprocess.Popen(
             [sys.executable, "-u", ROOT / "tests/drivers" / CARDS[args.card][0], "--socket", socket,
-             "--picture", args.output / "screen.png", *(["--fault", args.fault] if args.fault else [])],
+             "--picture", args.output / "screen.png", *(["--fault", args.fault] if args.fault else []), *(["--panel"] if args.panel else [])],
             stdout=log, stderr=log)
 
     def adjust(command):
@@ -154,6 +192,34 @@ def main():
                 guest.wait(rb"CLIENT result of the hang", 60)
                 good &= look("hang")
                 guest.wait(rb"CLIENT PASS", 60)
+            if args.sizes:
+                guest.enter("screensize")
+                guest.wait(rb"SIZE end", 20)
+                for width, height, answer in PANEL_SIZES if args.panel else SIZES:
+                    guest.enter(f"screensize {width} {height}")
+                    guest.wait(rb"SIZE %dx%d answer Some\(%d\)" % (width, height, answer), 30)
+                    if answer == 0:
+                        size = f"{width}x{height}"
+                    time.sleep(4)
+                    good &= look(f"size-{width}x{height}")
+                    shown = [l for l in told.read_text().splitlines() if l.startswith("picture:")][-1]
+                    print("   ", shown)
+                    good &= shown.startswith(f"picture: {size},")
+                    guest.enter("ls -la /System/bin")  # scrolls in the new size
+                    time.sleep(3)
+                    good &= look(f"scrolled-{width}x{height}")
+            if args.replug:
+                # The second one has its own size, the first one gets back what it had.
+                for size in ("1280x1024", "1920x1080"):
+                    for wait in (3, 6):  # off, and on again
+                        model.send_signal(signal.SIGUSR2)
+                        time.sleep(wait)
+                    guest.enter("ls -la /System/bin")
+                    time.sleep(3)
+                    good &= look(f"monitor-{size}")
+                    shown = [l for l in told.read_text().splitlines() if l.startswith("picture:")][-1]
+                    print("   ", shown)
+                    good &= shown.startswith(f"picture: {size},")
             if args.sleep:
                 with intel_boot.monitor_of(args.output / "qmp") as ask:
                     for x, y, name in ((SYSTEM_MENU, 14, "menu"), (SYSTEM_MENU + 60, SLEEP, "chosen")):
@@ -200,7 +266,7 @@ def main():
     if not args.load:  # a card that failed is told once
         told_user = text.count('"title": "Graphics acceleration is off"')
         print("notifications:", told_user)
-        good &= told_user == bool(args.fault)
+        good &= told_user == bool(args.fault or args.no_copy)
     # What the kernel has to say about the card
     works, wrong, stops = ("copying by the card works" in text, "gives wrong pixels" in text,
                            "stopped copying" in text)

@@ -5,7 +5,7 @@
 //! only names what has changed, which covers fills, moved windows and scrolling
 //! alike. The card fetches that. Small areas and everything after a failure are
 //! copied here by the processor, so the compositor never has to know.
-use super::GpuDriver;
+use super::{displayport::Edid, GpuDriver};
 use crate::drivers::framebuffer;
 use crate::memory::{address::VirtAddr, virtual_mem, FRAME_SIZE};
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -29,8 +29,19 @@ pub(crate) trait Copier: Send {
     fn unmap(&self, at: u64, pages: usize);
 }
 
+/// The sizes that the screen can show, the preferred one first
+pub(crate) struct Modes {
+    pub sizes: Vec<(u32, u32)>,
+    /// How the monitor describes itself
+    pub edid: Option<Edid>,
+    /// Changes the screen, or leaves it as it is and returns false. May sleep.
+    pub set: Box<dyn FnMut(u32, u32) -> bool + Send>,
+}
+
 /// The compositor's finished frame, rows without a gap
 struct Frame {
+    /// After a change of the mode the compositor needs a moment for a new one.
+    size: (u32, u32),
     /// Mapping of the pages here, and where the frame starts in it
     map: u64,
     pages: usize,
@@ -42,7 +53,9 @@ struct Picture<H> {
     /// Mapped in every address space
     kernel: u64,
     pages: Vec<u64>,
-    mode: [(u32, u32); 1],
+    mode: (u32, u32),
+    modes: Modes,
+    owner: (u8, u8, u8),
     pitch: u32,
     copier: Option<Box<dyn Copier>>,
     /// The card has failed or not passed its test. The processor copies.
@@ -56,7 +69,7 @@ struct Picture<H> {
 
 impl<H: Send> Picture<H> {
     fn row(&self, frame: &Frame, x: u32, y: u32) -> (*mut u8, *mut u8) {
-        let from = frame.map + u64::from(frame.offset) + (u64::from(y) * u64::from(self.mode[0].0) + u64::from(x)) * 4;
+        let from = frame.map + u64::from(frame.offset) + (u64::from(y) * u64::from(frame.size.0) + u64::from(x)) * 4;
         (from as *mut u8, (self.kernel + super::damage::scanout_offset(self.pitch, x, y)) as *mut u8)
     }
 
@@ -78,7 +91,7 @@ impl<H: Send> Picture<H> {
     /// Whether the card copies exactly what it is told to: a pattern goes through
     /// the frame and is read back from the screen, with the edge around it.
     fn test(&mut self, frame: &Frame) -> bool {
-        let (width, height) = (self.mode[0].0.min(200), self.mode[0].1.min(40));
+        let (width, height) = (frame.size.0.min(200), frame.size.1.min(40));
         if width < 16 || height < 16 {
             return false;
         }
@@ -119,14 +132,52 @@ impl<H: Send> GpuDriver for Picture<H> {
         &self.name
     }
     fn set_mode(&mut self, width: u32, height: u32, bpp: u32) -> Option<(u32, u32, u32, u32)> {
-        (bpp == 32 && (width, height) == self.mode[0]).then(|| self.get_mode())
+        let new = (width, height);
+        if bpp != 32 || (new != self.mode && !(self.modes.sizes.contains(&new) && (self.modes.set)(width, height))) {
+            return None;
+        }
+        if new != self.mode {
+            crate::serial_println!("[OK] {}: {}x{}", self.name, width, height);
+            self.mode = new;
+            framebuffer::update_of(Some(self.owner), self.kernel, self.pitch, width, height, 32);
+        }
+        Some(self.get_mode())
+    }
+    fn set_mode_sleeps(&self) -> bool {
+        true
     }
     fn get_mode(&self) -> (u32, u32, u32, u32) {
-        let (width, height) = self.mode[0];
+        let (width, height) = self.mode;
         (width, height, self.pitch, u32::try_from(self.pages[0]).unwrap_or(0))
     }
+    /// The size that the monitor prefers
+    fn display_info(&self, output: u32) -> Option<(u32, u32, bool)> {
+        let &(width, height) = self.modes.sizes.first().filter(|_| output == 0)?;
+        Some((width, height, true))
+    }
+    fn new_modes(&mut self, mut modes: Modes) -> bool {
+        modes.sizes.retain(|&m| fits(m, self.pitch, self.pages.len() * FRAME_SIZE));
+        if modes.sizes.is_empty() {
+            return false;
+        }
+        crate::serial_println!("[OK] {}: a monitor was plugged in, {} sizes", self.name, modes.sizes.len());
+        let old = core::mem::replace(&mut self.modes, modes);
+        let same = self.modes.edid.as_ref().map(|e| &e.data) == old.edid.as_ref().map(|e| &e.data);
+        if !same || !self.modes.sizes.contains(&self.mode) {
+            let (width, height) = self.modes.sizes[0];
+            // A refusal leaves the desktop in its size, partly out of sight or with an edge.
+            self.set_mode(width, height, 32);
+        }
+        true
+    }
+    fn monitor_edid(&mut self, output: u32) -> Option<Edid> {
+        self.modes.edid.clone().filter(|_| output == 0)
+    }
+    fn read_edid(&mut self, output: u32) -> Option<[u8; 128]> {
+        self.monitor_edid(output)?.data[..128].try_into().ok()
+    }
     fn supported_modes(&self) -> &[(u32, u32)] {
-        &self.mode
+        &self.modes.sizes
     }
     fn framebuffer_kernel_addr(&self) -> u64 {
         self.kernel
@@ -149,8 +200,8 @@ impl<H: Send> GpuDriver for Picture<H> {
             return false;
         }
         let Some(map) = self.copier.as_ref().and_then(|c| c.map(pages)) else { return false };
-        let frame = Frame { map, pages: pages.len(), offset };
-        let pitch = self.mode[0].0 * 4;
+        let frame = Frame { size: self.mode, map, pages: pages.len(), offset };
+        let pitch = self.mode.0 * 4;
         self.broken = !self.copier.as_mut().is_some_and(|c| c.source(Some(pages), offset, pitch)) || !self.test(&frame);
         if self.broken {
             self.note();
@@ -177,12 +228,13 @@ impl<H: Send> GpuDriver for Picture<H> {
         self.frame.is_some()
     }
     fn transfer_rect(&mut self, x: u32, y: u32, width: u32, height: u32) {
-        let (right, bottom) = self.mode[0];
+        let Some(frame) = self.frame.take() else { return };
+        let (right, bottom) = (self.mode.0.min(frame.size.0), self.mode.1.min(frame.size.1));
         if x >= right || y >= bottom {
+            self.frame = Some(frame);
             return;
         }
         let (width, height) = (width.min(right - x), height.min(bottom - y));
-        let Some(frame) = self.frame.take() else { return };
         let bytes = width as usize * height as usize * 4;
         if self.broken || bytes < SMALL {
             self.copy_here(&frame, x, y, width, height);
@@ -214,6 +266,13 @@ pub(crate) fn choose(params: &str) {
     });
     CHOSEN.store(vendor.unwrap_or(0), Ordering::Relaxed);
 }
+/// Whether the desktop is on a module's picture
+pub(crate) fn showing() -> bool {
+    SHOWING.lock().is_some()
+}
+fn fits((width, height): (u32, u32), pitch: u32, bytes: usize) -> bool {
+    width != 0 && height != 0 && width.checked_mul(4).is_some_and(|row| row <= pitch) && pitch as usize * height as usize <= bytes
+}
 /// Whether a driver module runs this device. Some(false): the full driver of a
 /// graphics card was asked for and does not run.
 pub(crate) fn module_runs(device: &PciDevice) -> Option<bool> {
@@ -226,16 +285,20 @@ pub(crate) fn module_runs(device: &PciDevice) -> Option<bool> {
 }
 
 /// `kernel` is a write-combining mapping of the whole picture, 32 bits each.
-/// `owner` is the card. Only before the desktop has started.
+/// `owner` is the card. Without `modes` the size is fixed. Only before the desktop
+/// has started.
 pub(crate) fn show<H: Send + 'static>(
     name: String, kernel: u64, (width, height): (u32, u32), pitch: u32, owner: (u8, u8, u8),
-    copier: Option<Box<dyn Copier>>, hold: H,
+    copier: Option<Box<dyn Copier>>, modes: Option<Modes>, hold: H,
 ) -> bool {
-    let bytes = pitch as usize * height as usize;
-    let row = width.checked_mul(4);
-    if width == 0 || bytes == 0 || bytes > MOST || pitch % 4 != 0 || row.is_none_or(|r| r > pitch)
-        || kernel % FRAME_SIZE as u64 != 0
-    {
+    let mut modes = modes.unwrap_or_else(|| Modes { sizes: Vec::new(), edid: None, set: Box::new(|_, _| false) });
+    modes.sizes.retain(|&m| fits(m, pitch, MOST));
+    if !modes.sizes.contains(&(width, height)) {
+        modes.sizes.push((width, height));
+    }
+    let highest = modes.sizes.iter().map(|m| m.1).max().unwrap_or(height);
+    let bytes = pitch as usize * highest as usize;
+    if !fits((width, height), pitch, MOST) || pitch % 4 != 0 || kernel % FRAME_SIZE as u64 != 0 {
         return false;
     }
     let count = bytes.div_ceil(FRAME_SIZE);
@@ -249,9 +312,9 @@ pub(crate) fn show<H: Send + 'static>(
             _ => return false,
         }
     }
-    crate::serial_println!("[OK] Desktop on {}: {}x{}, pitch {}", name, width, height, pitch);
+    crate::serial_println!("[OK] Desktop on {}: {}x{}, pitch {}, {} sizes", name, width, height, pitch, modes.sizes.len());
     super::register(Box::new(Picture {
-        name, kernel, pages, mode: [(width, height)], pitch, copier,
+        name, kernel, pages, mode: (width, height), modes, owner, pitch, copier,
         broken: false, frame: None, copies: 0, copied: 0, _hold: hold,
     }), None);
     framebuffer::update_of(Some(owner), kernel, pitch, width, height, 32);

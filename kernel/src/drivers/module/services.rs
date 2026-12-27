@@ -40,7 +40,7 @@ exports! {
     ak_device_new ak_device_free ak_fd_new ak_fd_file ak_fd_close ak_area_page ak_area_revoke
     ak_interrupted ak_privileged ak_process ak_user_present
     ak_file ak_random ak_user_hold ak_user_release ak_user_same ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_power ak_program_32bit
-    ak_display ak_display_begin ak_display_copy
+    ak_display ak_display_begin ak_display_copy ak_display_modes
 }
 
 pub fn lookup(name: &str) -> Option<u64> {
@@ -804,10 +804,48 @@ unsafe extern "C" fn ak_display(display: *const Display) -> i32 {
     let card = ((*d.card).bus, (*d.card).slot, (*d.card).function);
     let hold = Use::of(d.name as u64, Kind::Mapping);
     let copier = COPY.lock().take().map(|c| Box::new(c) as Box<dyn Copier>);
-    crate::drivers::gpu::picture::show(name, d.picture as u64, (d.width, d.height), d.pitch, card, copier, hold).into()
+    let modes = MODES.lock().take();
+    crate::drivers::gpu::picture::show(name, d.picture as u64, (d.width, d.height), d.pitch, card, copier, modes, hold).into()
 }
 
-use crate::drivers::gpu::picture::Copier;
+use crate::drivers::gpu::{displayport::Edid, picture::{Copier, Modes}};
+
+#[repr(C)]
+struct DisplayModes {
+    sizes: *const [u32; 2],
+    count: usize,
+    edid: *const u8,
+    edid_size: usize,
+    set: extern "C" fn(*mut c_void, u32, u32) -> i32,
+    context: *mut c_void,
+}
+/// Waits for the picture that it belongs to.
+static MODES: Spinlock<Option<Modes>> = Spinlock::new(None);
+unsafe extern "C" fn ak_display_modes(modes: *const DisplayModes) {
+    let modes = modes.as_ref().filter(|m| !m.sizes.is_null()).map(|m| {
+        let (set, context) = (m.set, m.context as usize);
+        let sizes = core::slice::from_raw_parts(m.sizes, m.count).iter().map(|s| (s[0], s[1])).collect();
+        let edid = if m.edid.is_null() { &[][..] } else { core::slice::from_raw_parts(m.edid, m.edid_size) };
+        Modes { sizes, edid: Edid::from_bytes(edid), set: Box::new(move |width, height| set(context as *mut c_void, width, height) != 0) }
+    });
+    match modes {
+        // The desktop already has the picture, only the monitor is another one.
+        Some(modes) if crate::drivers::gpu::picture::showing() => {
+            let Some((true, before, now)) = crate::drivers::gpu::with_gpu(|g| {
+                let before = g.get_mode();
+                (g.new_modes(modes), before, g.get_mode())
+            }) else {
+                return;
+            };
+            if (before.0, before.1) != (now.0, now.1) {
+                crate::syscall::handlers::notify_resolution_changed(now.0, now.1, false);
+            }
+            crate::drivers::gpu::push_display_event(crate::drivers::gpu::output::DisplayEvent::HotplugChanged);
+        }
+        modes => *MODES.lock() = modes,
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Copy {

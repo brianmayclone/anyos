@@ -664,7 +664,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry \"AMD 3D driver test\" loads AMD's open driver with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry \"AMD 3D driver test\" loads AMD's open driver with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, also after a change of the resolution or the monitor, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
       "tests/graphics/amd.md",

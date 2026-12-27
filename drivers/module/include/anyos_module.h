@@ -224,3 +224,25 @@ struct ak_display_copy {
 	void *context;
 };
 void ak_display_copy(const struct ak_display_copy *);
+
+/* Before ak_display, if the screen can show other sizes too. sizes names width
+ * and height of each, the one the monitor prefers first.
+ * edid is the monitor's own description, or NULL. The list is only valid during
+ * the call. The picture's memory then has to be large enough for all of them and
+ * keeps its place and pitch, the screen shows its upper left corner.
+ *
+ * set may sleep, is never called together with the functions above and returns 1
+ * once the new size is on the screen. Otherwise the old one has to stay.
+ *
+ * Once more later, from a thread that holds no lock which set waits for, when
+ * a monitor was plugged in. If it is not the one from before, or if it cannot show
+ * the present size, the desktop asks for the size that it prefers. */
+struct ak_display_modes {
+	const uint32_t (*sizes)[2];
+	size_t count;
+	const uint8_t *edid;
+	size_t edid_size;
+	int (*set)(void *context, uint32_t width, uint32_t height);
+	void *context;
+};
+void ak_display_modes(const struct ak_display_modes *);

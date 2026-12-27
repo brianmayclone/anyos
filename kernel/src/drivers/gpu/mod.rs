@@ -204,6 +204,18 @@ pub trait GpuDriver: Send {
     /// Set display resolution. Returns (width, height, pitch, fb_phys) on success.
     fn set_mode(&mut self, width: u32, height: u32, bpp: u32) -> Option<(u32, u32, u32, u32)>;
 
+    /// Whether `set_mode` waits for the card. It then needs interrupts and
+    /// none of the kernel's low mappings.
+    fn set_mode_sleeps(&self) -> bool {
+        false
+    }
+
+    /// The module that shows the picture has another monitor. False: not such
+    /// a picture.
+    fn new_modes(&mut self, _modes: picture::Modes) -> bool {
+        false
+    }
+
     /// Get current mode: (width, height, pitch, fb_phys).
     ///
     /// `fb_phys` is the address of the FIRST physical frame backing the
