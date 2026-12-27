@@ -52,3 +52,14 @@ fn values_are_property_names_too() {
         r#"{"true":1,"false":2,"null":3,"if":4}|1,2,3|1|2|1|3|true|5|6|7|8"#);
     check("let r; try { eval('var true = 1'); r = 'no' } catch (e) { r = e.name } r", "SyntaxError");
 }
+
+#[test]
+fn private_names_tell_whether_a_class_made_an_object() {
+    check("class A { #x; #m() {} get #g() { return 1 } static #s = 1;
+            static has(o) { return [#x in o, #m in o, #g in o].join() } static own(o) { return #s in o } static not(o) { return !(#x in o) && 'no' } }
+        class B extends A {}
+        const seen = [], proxy = new Proxy(new A, { has(t, k) { seen.push(k); return true } });
+        let error; try { A.has(1) } catch (e) { error = e.name }
+        [A.has(new A), A.has(new B), A.has({}), A.own(A), A.own({}), A.not({}), A.has(proxy), seen.length, error].join('|')",
+        "true,true,true|true,true,true|false,false,false|true|false|no|false,false,false|0|TypeError");
+}

@@ -2354,7 +2354,18 @@ impl Parser {
     }
 
     fn parse_relational(&mut self) -> Expr {
-        let mut left = self.parse_shift();
+        // `#name in object` asks whether the class made the object.
+        let private = match self.peek() {
+            TokenKind::PrivateIdent(name) if matches!(self.peek2(), TokenKind::In) => Some(name.clone()),
+            _ => None,
+        };
+        let mut left = match private {
+            Some(name) => {
+                self.pos += 1;
+                Expr::String(crate::vm::Vm::mangle_private_name(&name).into())
+            }
+            None => self.parse_shift(),
+        };
         loop {
             let op = match self.peek() {
                 TokenKind::Lt => BinaryOp::Lt,

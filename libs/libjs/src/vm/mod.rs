@@ -275,6 +275,9 @@ impl TypeNames {
 /// Where a worker keeps its global object. No script can write this name.
 const HIDDEN_WINDOW: &str = "\0window";
 
+/// Private members lie under this name in the object.
+const PRIVATE_SLOT: &str = "__private_slot_";
+
 /// The JavaScript virtual machine.
 pub struct Vm {
     /// Set to Some(Default::default()) to begin a per-VM dispatch trace.
@@ -723,8 +726,8 @@ impl Vm {
         }
     }
 
-    fn mangle_private_name(name: &str) -> String {
-        alloc::format!("__private_slot_{}", name)
+    pub(crate) fn mangle_private_name(name: &str) -> String {
+        alloc::format!("{PRIVATE_SLOT}{name}")
     }
 
     fn is_private_name(name: &str) -> bool {
@@ -4974,6 +4977,10 @@ impl Vm {
         }
         if let JsValue::Object(o) = obj {
             if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
+                // Private names pass by the handler and its target.
+                if key.starts_with(PRIVATE_SLOT) {
+                    return Some(o.borrow().has(key));
+                }
                 return native_proxy::proxy_has(self, obj, key);
             }
         }
