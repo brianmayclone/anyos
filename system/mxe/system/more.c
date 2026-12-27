@@ -1,5 +1,6 @@
 // The rest of libSystem that needs nothing from the host: written in terms of
 // other functions of it. Loaded when a program asks for one of these names.
+#include <wchar.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -486,3 +487,32 @@ int csr_get_active_config(unsigned *flags) { *flags = 0; return 0; }
 int voucher_mach_msg_set(mach_msg_header_t *m) { return 0; }
 // How often a process may wake the processor: no limit is kept.
 int proc_get_wakemon_params(pid_t p, int *rate, int *flags) { *rate = 0; *flags = 0; return 0; }
+
+// ---- Small functions of the C library
+ldiv_t ldiv(long a, long b) { return (ldiv_t){a / b, a % b}; }
+char *rindex(const char *s, int c) { return strrchr(s, c); }
+int __isnanf(float x) { return x != x; }
+// The format of a program's translation if it asks for the same values as the original, else the original.
+const char *fmtcheck(const char *given, const char *known) {
+  if (!given) return known;
+  const char *a = given, *b = known;
+  for (;;) {
+    char x[8], y[8]; int n[2] = {0, 0};
+    for (int k = 0; k < 2; k++) {
+      const char **p = k ? &b : &a; char *to = k ? y : x;
+      for (; **p; ++*p) { if (**p != '%') continue; if ((*p)[1] == '%') { ++*p; continue; } break; }
+      if (!**p) continue;
+      for (++*p; **p && strchr("#0- +'123456789.*$", **p); ++*p) if (**p == '*' && n[k] < 6) to[n[k]++] = '*';
+      while (**p && strchr("hlqjztL", **p)) { if (n[k] < 6) to[n[k]++] = **p; ++*p; }
+      char c = **p; if (c) ++*p; if (n[k] < 7) to[n[k]++] = strchr("dioxXuc", c) && c ? 'd' : strchr("aAeEfFgG", c) && c ? 'f' : c;
+    }
+    if (n[0] != n[1] || memcmp(x, y, (size_t)n[0])) return known;
+    if (!n[0]) return given;
+  }
+}
+size_t wcslcpy(wchar_t *to, const wchar_t *from, size_t room) { const size_t n = wcslen(from); if (room) { const size_t k = n < room ? n : room - 1; wmemcpy(to, from, k); to[k] = 0; } return n; }
+size_t wcslcat(wchar_t *to, const wchar_t *from, size_t room) { const size_t n = wcsnlen(to, room); return n == room ? n + wcslen(from) : n + wcslcpy(to + n, from, room - n); }
+int timespec_get(struct timespec *t, int base) { return base == 1 && !clock_gettime(CLOCK_REALTIME, t) ? 1 : 0; }
+// Memory stays where the system puts it. Only root may ask for this.
+int mlockall(int how) { errno = EPERM; return -1; } int munlockall(void) { return 0; }
+void *voucher_adopt(void *v) { return NULL; }

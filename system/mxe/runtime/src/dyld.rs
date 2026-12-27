@@ -361,7 +361,8 @@ impl Dyld {
                 // Names have moved between frameworks. Another one may have it here.
                 Some(&p) => self.provided(p, bind.name, 0).or_else(|| match p {
                     Provider::Host => None,
-                    _ => self.flat(bind.name),
+                    // The newer names of LAPACK are the same functions here.
+                    _ => self.flat(bind.name).or_else(|| self.flat(&format!("{}_", bind.name.strip_suffix("$NEWLAPACK")?))),
                 }),
                 None => None,
             },

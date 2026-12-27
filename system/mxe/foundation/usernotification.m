@@ -1,11 +1,12 @@
 // Questions of programs without windows of their own (CFUserNotification), shown as an alert of AppKit.
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
+#include <pthread.h>
 @interface NSObject (MXEAlert) - (void)setMessageText:(NSString *)s; - (void)setInformativeText:(NSString *)s; - (void)setAlertStyle:(NSUInteger)s; - (id)addButtonWithTitle:(NSString *)s; - (NSInteger)runModal; + (id)sharedApplication; @end
 
 SInt32 CFUserNotificationDisplayAlert(CFTimeInterval timeout, CFOptionFlags flags, CFURLRef icon, CFURLRef sound, CFURLRef names, CFStringRef header, CFStringRef message, CFStringRef first, CFStringRef second, CFStringRef third, CFOptionFlags *answer) {
     if (answer) *answer = 3; // cancelled
-    if (!header || ![NSThread isMainThread]) return -1;
+    if (!header || !pthread_main_np()) return -1;
     if (!NSClassFromString(@"NSAlert")) dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY);
     Class kind = NSClassFromString(@"NSAlert");
     if (!kind) return -1;

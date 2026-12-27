@@ -208,6 +208,10 @@ static void expressions(void) {
 static int near(double complex a, double complex b) { return cabs(a - b) < 1e-12 * (1 + cabs(b)); }
 static void numbers(void) {
   const double complex z = 1.5 - 0.75 * I;
+  // Known values in all four quarters, and the functions of which they are the inverse.
+  int right = 0; for (int i = 0; i < 4; i++) { const double complex q = (i & 1 ? -1 : 1) * 0.6 + (i & 2 ? -1 : 1) * 0.35 * I; right += near(csin(casin(q)), q) && near(ccos(cacos(q)), q) && near(ctan(catan(q)), q) && near(csinh(casinh(q)), q) && near(ccosh(cacosh(q)), q) && near(ctanh(catanh(q)), q); }
+  CHECK(right == 4 && near(cacos(2 + 0 * I), 0 - 1.3169578969248166 * I) && near(casin(1 + I), 0.66623943249251526 + 1.0612750619050357 * I) && near(catanh(2 + I), 0.40235947810852507 + 1.3389725222944935 * I));
+  CHECK(cabsf(casinf(0.5f) - 0.5235988f) < 1e-6f);
   CHECK(near(csqrt(z) * csqrt(z), z) && near(csqrt(-4), 2 * I) && near(clog(cexp(z)), z) && near(cpow(z, 2), z * z));
   CHECK(near(ccos(z) * ccos(z) + csin(z) * csin(z), 1) && near(ctan(z) * ccos(z), csin(z)) && near(ctanh(z) * ccosh(z), csinh(z)) && near(cexp(3.14159265358979323846 * I), -1));
   volatile float complex top = 3 + 4 * I, low = 1 - 2 * I; volatile double complex huge = 1e300 + 1e300 * I, zero = 0;

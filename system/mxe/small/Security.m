@@ -41,3 +41,4 @@ CFDictionaryRef SecTrustCopyResult(CFTypeRef t) { return NULL; }
 OSStatus SecTrustSetOptions(CFTypeRef t, UInt32 o) { return 0; }
 OSStatus SecIdentityCopyCertificate(CFTypeRef i, CFTypeRef *out) { if (out) *out = NULL; return i ? -25300 : -50; }
 OSStatus SSLGetBufferedReadSize(CFTypeRef c, size_t *n) { if (n) *n = 0; return -909; } OSStatus SSLSetPeerID(CFTypeRef c, const void *id, size_t n) { return -909; }
+const CFStringRef kSecCodeInfoEntitlementsDict = CFSTR("entitlements-dict"); CFTypeRef SecIdentityCreate(CFAllocatorRef a, CFTypeRef c, CFTypeRef key) { return NULL; }

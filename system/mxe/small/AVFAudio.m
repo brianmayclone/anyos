@@ -30,3 +30,4 @@ static uint32_t word(const UInt8 *p, int n) { uint32_t v = 0; for (int i = 0; i 
 }
 - (void)pause { player_stop(&_player); } - (void)stop { player_stop(&_player); }
 @end
+NSString *const AVChannelLayoutKey = @"AVChannelLayoutKey", *const AVEncoderAudioQualityKey = @"AVEncoderQualityKey", *const AVEncoderBitDepthHintKey = @"AVEncoderBitDepthHintKey", *const AVEncoderBitRateKey = @"AVEncoderBitRateKey";

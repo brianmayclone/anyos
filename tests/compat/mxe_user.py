@@ -20,6 +20,7 @@ FOLDER = "/check"
 # The middle of the screen, 1024x768.
 FIRST_ICON, INSTALL, APPROVE, OPEN, ALLOW = (383, 224), (690, 554), (620, 505), (690, 554), (640, 610)
 OVERVIEW = (332, 725)
+PERMISSION = rb"first_present tid=\d+ win=\d+ size=400x494"
 WINDOW = rb"first_present tid=(\d+) win=\d+ size=(\d+)x(\d+)"
 
 
@@ -28,9 +29,12 @@ def main():
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     cli.add_argument("--host", type=Path, help="mxe-host executable")
     cli.add_argument("--command", type=Path, help="mxe command of anyOS")
+    cli.add_argument("--root", type=Path, help="libraries built by system/mxe/libraries.py")
+    cli.add_argument("--root-arm64", type=Path, help="the same for ARM64")
     cli.add_argument("--dmg", type=Path, required=True, help="disk image with one application")
     cli.add_argument("--name", required=True, help="name of the application")
     cli.add_argument("--first", type=float, default=30, help="seconds until the first picture of the application")
+    cli.add_argument("--answer", type=int, nargs=2, metavar=("X", "Y"), help="where to click if the program asks a question before it ends")
     cli.add_argument("--cpus", type=int, default=4)
     cli.add_argument("--online", action="store_true")
     args = cli.parse_args()
@@ -39,7 +43,9 @@ def main():
     args.output.mkdir(parents=True)
     disk = args.output / "test.qcow2"
     parts = ((args.host, "/System/mxe/bin/mxe-host"), (args.command, "/System/bin/mxe"), (args.dmg, f"{FOLDER}/{args.name}{args.dmg.suffix}"))
-    overlay(base, disk, [(path.resolve(strict=True), target) for path, target in parts if path])
+    libraries = [(p.resolve(), f"/System/mxe/{name}/{p.relative_to(root)}") for root, name in ((args.root, "root"), (args.root_arm64, "root-arm64")) if root
+                 for p in sorted(root.rglob("*")) if p.is_file()]
+    overlay(base, disk, [(path.resolve(strict=True), target) for path, target in parts if path] + libraries)
     if args.kernel:
         flat = args.output / "kernel.bin"
         subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
@@ -84,6 +90,10 @@ def main():
                 if process is None:
                     return
                 guest.key("ctrl-q")
+                if args.answer:
+                    time.sleep(4)
+                    guest.screenshot(f"{what} question")
+                    click(tuple(args.answer))
                 try:
                     guest.wait(rb"exit: tid=%d " % process, 30)
                     report(True, what)
@@ -104,7 +114,9 @@ def main():
             guest.screenshot("installed")
             report(True, "installed")
             click(OPEN)
-            time.sleep(3)
+            # Asked by the desktop. Later windows belong to the program.
+            guest.wait(PERMISSION, 60)
+            time.sleep(2)
             guest.screenshot("permission")
             click(ALLOW)
             quits(runs("first start", args.first), "first quit")

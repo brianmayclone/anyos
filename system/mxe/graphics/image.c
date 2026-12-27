@@ -131,3 +131,4 @@ const Pixel *image_pixels(CGImageRef i) {
   if (i->masked && px) { CGImageRef m = i->masked; const Pixel *q = image_pixels(m); if (q) for (size_t y = 0; y < i->h; y++) for (size_t x = 0; x < i->w; x++) { Pixel v = q[(y * 2 + 1) * m->h / (2 * i->h) * m->w + (x * 2 + 1) * m->w / (2 * i->w)]; px[y * i->w + x] = pixel_scale(px[y * i->w + x], m->mask || !m->space ? v >> 24 : v >> 8 & 255); } }
   i->px = px; pthread_mutex_unlock(&i->lock); return px;
 }
+uint32_t CGImageGetByteOrderInfo(CGImageRef i) { return CGImageGetBitmapInfo(i) & 0x7000; } uint32_t CGImageGetPixelFormatInfo(CGImageRef i) { return CGImageGetBitmapInfo(i) & 0xf0000; }

@@ -45,6 +45,13 @@ CFArrayRef CGWindowListCopyWindowInfo(uint32_t o, uint32_t w) { return CFArrayCr
 // A program may watch its own events. Its windows get them first, so nothing arrives here.
 CFMachPortRef CGEventTapCreateForPid(int p, uint32_t w, uint32_t o, uint64_t m, void *f, void *i) { if (p != getpid()) return NULL; CFMachPortContext c = {0, i}; return CFMachPortCreate(NULL, NULL, &c, NULL); }
  CFMachPortRef CGEventTapCreate(uint32_t t, uint32_t w, uint32_t o, uint64_t m, void *f, void *i) { return NULL; } void CGEventTapEnable(CFMachPortRef p, bool y) {} bool CGEventTapIsEnabled(CFMachPortRef p) { return false; }
+// A program cannot have the screen for itself. Full windows of its own work.
+CGError CGDisplayCapture(CGDirectDisplayID d) { return WRONG; } CGError CGDisplayRelease(CGDirectDisplayID d) { return 0; } CGError CGCaptureAllDisplays(void) { return WRONG; } CGError CGReleaseAllDisplays(void) { return 0; } int32_t CGShieldingWindowLevel(void) { return 2147483628; }
+CGError CGGetDisplayTransferByTable(CGDirectDisplayID d, uint32_t room, float *r, float *g, float *b, uint32_t *n) {
+  const uint32_t k = room < 256 ? room : 256; if (!r || !g || !b || !n) return 1001; for (uint32_t i = 0; i < k; i++) r[i] = g[i] = b[i] = k > 1 ? (float)i / (float)(k - 1) : 1; *n = k; return 0; }
+CGError CGSetDisplayTransferByTable(CGDirectDisplayID d, uint32_t n, const float *r, const float *g, const float *b) { return WRONG; }
+bool CGPreflightScreenCaptureAccess(void) { return false; } bool CGRequestScreenCaptureAccess(void) { return false; } CFArrayRef CGWindowListCreate(uint32_t o, uint32_t w) { return CFArrayCreate(NULL, NULL, 0, NULL); }
+CGError CGSGetCursorScale(int connection, float *scale) { if (scale) *scale = 1; return 0; }
 void CGRestorePermanentDisplayConfiguration(void) { } CGError CGWarpMouseCursorPosition(CGPoint p) { return WRONG; } CGError CGAssociateMouseAndMouseCursorPosition(uint32_t y) { return 0; }
 bool CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID d) { return false; }
 // Levels of windows by their number in CGWindowLevel.h, as AppKit has them.

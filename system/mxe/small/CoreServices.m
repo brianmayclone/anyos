@@ -94,3 +94,6 @@ const char *GetMacOSStatusErrorString(OSStatus e) {
   return "";
 }
 const char *GetMacOSStatusCommentString(OSStatus e) { return ""; }
+#define ITEM(k) const CFStringRef k = CFSTR(#k);
+ITEM(kMDItemBitsPerSample) ITEM(kMDItemColorSpace) ITEM(kMDItemCreator) ITEM(kMDItemHasAlphaChannel) ITEM(kMDItemHeadline) ITEM(kMDItemLayerNames) ITEM(kMDItemPixelCount) ITEM(kMDItemPixelHeight) ITEM(kMDItemPixelWidth) ITEM(kMDItemProfileName) ITEM(kMDItemResolutionHeightDPI) ITEM(kMDItemResolutionWidthDPI)
+OSStatus LSSharedFileListItemResolve(CFTypeRef i, UInt32 f, CFURLRef *u, void *r) { if (u) *u = NULL; return -43; }

@@ -79,7 +79,7 @@ ICU = """-DU_ATTRIBUTE_DEPRECATED= -DU_SHOW_CPLUSPLUS_API=1 -DU_SHOW_INTERNAL_AP
 CF = """-x objective-c -std=gnu11 -fconstant-cfstrings -fdollars-in-identifiers -fno-common -DCF_BUILDING_CF
 -DDEPLOYMENT_RUNTIME_OBJC=1 -DDEPLOYMENT_RUNTIME_SWIFT=0 -DHAVE_STRUCT_TIMESPEC -DINCLUDE_OBJC=1
 -DDEPLOYMENT_ENABLE_LIBDISPATCH""".split()
-CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed resource messageport orderedset references filedescriptor".split()
+CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed resource messageport orderedset references filedescriptor usernotification".split()
 # On macOS the files are below `Versions`, with links to them. Here they have the
 # places of the links, and the loader knows both.
 FRAMEWORKS = "/System/Library/Frameworks"

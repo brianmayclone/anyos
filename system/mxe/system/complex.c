@@ -45,11 +45,35 @@ static D back(D z) { return made(cimag(z), -creal(z)); }
 D ccos(D z) { return ccosh(turned(z)); }
 D csin(D z) { return back(csinh(turned(z))); }
 D ctan(D z) { return back(ctanh(turned(z))); }
+// The inverse functions: asin z = -i log(iz + sqrt(1 - z z)), the others by it. Both parts of
+// atanh by real functions, as the quotient in its definition loses digits near 1.
+D casin(D z) {
+  const double x = creal(z), y = cimag(z);
+  const D w = csqrt(made(1 - (x - y) * (x + y), -2 * x * y));
+  return back(clog(made(creal(w) - y, cimag(w) + x)));
+}
+D cacos(D z) { const D w = casin(z); return made(M_PI_2 - creal(w), -cimag(w)); }
+D catanh(D z) {
+  const double x = creal(z), y = cimag(z), d = 1 - x;
+  return made(log1p(4 * x / (d * d + y * y)) / 4, atan2(2 * y, d * (1 + x) - y * y) / 2);
+}
+D casinh(D z) { return back(casin(turned(z))); }
+D catan(D z) { return back(catanh(turned(z))); }
+D cacosh(D z) { const D w = cacos(z); return signbit(cimag(z)) ? back(w) : turned(w); }
 
 float cabsf(F z) { return hypotf(creal(z), cimag(z)); }
 float cargf(F z) { return atan2f(cimag(z), creal(z)); }
 #define SMALL(name) F name##f(F z) { return (F)name((D)z); }
 SMALL(cexp) SMALL(clog) SMALL(csqrt) SMALL(ccosh) SMALL(csinh) SMALL(ctanh) SMALL(ccos) SMALL(csin) SMALL(ctan)
+SMALL(casin) SMALL(cacos) SMALL(catan) SMALL(casinh) SMALL(cacosh) SMALL(catanh)
+#if __LDBL_MANT_DIG__ == 53
+// Apple Silicon has no larger numbers than double.
+typedef long double _Complex L;
+#define LONG(name) L name##l(L z) { return (L)name((D)z); }
+LONG(cexp) LONG(clog) LONG(csqrt) LONG(ccosh) LONG(csinh) LONG(ctanh) LONG(ccos) LONG(csin) LONG(ctan) LONG(casin) LONG(cacos) LONG(catan) LONG(casinh) LONG(cacosh) LONG(catanh)
+long double cargl(L z) { return carg((D)z); }
+L cpowl(L z, L w) { return (L)cpow((D)z, (D)w); }
+#endif
 F cpowf(F z, F w) { return (F)cpow((D)z, (D)w); }
 
 // What compilers call for a quotient of `complex`. Infinite and undefined parts follow annex G of C.

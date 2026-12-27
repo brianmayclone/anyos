@@ -72,3 +72,4 @@ OSStatus HIThemeDrawTrack(const TrackInfo *i, const CGRect *ghost, CGContextRef 
   paint(c, r, [NSColor separatorColor]); paint(c, part, i->enabled == 1 ? [NSColor controlAccentColor] : [NSColor tertiaryLabelColor]); return 0;
 }
 double GetCurrentEventTime(void) { return [[NSProcessInfo processInfo] systemUptime]; } double GetEventTime(void *e) { return GetCurrentEventTime(); }
+UInt32 GetCurrentEventButtonState(void) { return (UInt32)[NSEvent pressedMouseButtons]; }
