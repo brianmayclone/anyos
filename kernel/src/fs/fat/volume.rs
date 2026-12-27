@@ -82,7 +82,7 @@ pub(crate) struct Volume<M> {
     free: Option<u32>,
     window: Vec<u8>,
     window_at: Option<u32>,
-    window_changed: bool,
+    window_changed: core::ops::Range<usize>,
     /// Nothing may be written, from the beginning or after a failure
     fixed: bool,
     /// The volume is marked as being in use.
@@ -172,7 +172,7 @@ impl<M: Medium> Volume<M> {
             free: None,
             window: Vec::new(),
             window_at: None,
-            window_changed: false,
+            window_changed: 0..0,
             // Somebody uses only one of the tables, or a later format.
             fixed: kind == Kind::Fat32 && (boot[40] & 0x80 != 0 || u16_at(&boot, 42) != 0),
             changed: false,

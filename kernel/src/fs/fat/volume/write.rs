@@ -113,7 +113,7 @@ impl<M: Medium> Volume<M> {
     fn give_up(&mut self) {
         self.fixed = true;
         self.window_at = None;
-        self.window_changed = false;
+        self.window_changed = 0..0;
         self.folders.clear();
         self.places = Default::default();
     }
@@ -131,14 +131,14 @@ impl<M: Medium> Volume<M> {
 
     /// Write the changed part of the table to all its copies.
     pub(super) fn store_window(&mut self) -> Result<(), FsError> {
-        let (true, Some(at)) = (self.window_changed, self.window_at) else { return Ok(()) };
+        let changed = core::mem::replace(&mut self.window_changed, 0..0);
+        let (false, Some(at)) = (changed.is_empty(), self.window_at) else { return Ok(()) };
         let window = core::mem::take(&mut self.window);
         let mut result = Ok(());
         for copy in 0..self.copies {
-            result = result.and_then(|_| self.put(self.fat + copy * self.fat_sectors + at, &window));
+            result = result.and_then(|_| self.put(self.fat + copy * self.fat_sectors + at + changed.start as u32, &window[changed.start * SECTOR..changed.end * SECTOR]));
         }
         self.window = window;
-        self.window_changed = false;
         result
     }
 
@@ -158,7 +158,13 @@ impl<M: Medium> Volume<M> {
                 self.window[at..at + 4].copy_from_slice(&value.to_le_bytes());
             }
         }
-        self.window_changed = true;
+        // Only the sectors that changed are written.
+        let last = at + if self.kind == Kind::Fat32 { 3 } else { 1 };
+        let (from, to) = (at / SECTOR, last / SECTOR + 1);
+        self.window_changed = match &self.window_changed {
+            old if old.is_empty() => from..to,
+            old => old.start.min(from)..old.end.max(to),
+        };
         Ok(())
     }
 
