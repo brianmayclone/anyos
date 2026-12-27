@@ -355,6 +355,12 @@ fn main() {
     ];
     grid.set_columns(&cols);
     win.add(&grid);
+    // The messages take what the other columns leave.
+    let messages = grid.clone();
+    win.on_resize(move |e| {
+        let width = ui::Control::from_id(e.id).get_size().0;
+        messages.set_column_width(3, width.saturating_sub(170 + 92 + 100 + 14).max(450));
+    });
 
     // ── Initialize app state ──
     let entries = load_log_files();

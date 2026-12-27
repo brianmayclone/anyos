@@ -201,7 +201,7 @@ svc status vdagent
 ps | grep vdagent
 ```
 
-Health-States: `starting` → `ready` (oder `failed:virtio_serial_missing`,
+Health-States: `starting` → `ready` (oder `not_needed` ohne virtio-serial-Port,
 `disabled`).
 
 ### Kernel sieht den Port?

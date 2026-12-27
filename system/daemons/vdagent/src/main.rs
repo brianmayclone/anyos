@@ -773,12 +773,14 @@ fn main() {
     // Open the VirtIO serial port (named, alias, or fallback).
     let (fd, opened_path) = open_port(&cfg);
     if fd == u32::MAX {
-        vd_error!(
-            "no virtio-serial port found (tried /dev/virtio-ports/{}, alias, /dev/vport0)",
+        // Normal on a real computer and in most virtual machines.
+        vd_info!(
+            "not needed, no virtio-serial port found (tried /dev/virtio-ports/{}, alias, /dev/vport0)",
             cfg.port_name
         );
         if let Some(lifecycle) = lifecycle.as_mut() {
-            let _ = lifecycle.notify_failed("virtio_serial_missing");
+            let _ = lifecycle.set_health("not_needed");
+            let _ = lifecycle.notify_ready();
         }
         return;
     }

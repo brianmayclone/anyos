@@ -143,7 +143,8 @@ fn get_mounts() -> Vec<MountInfo> {
         let mut parts = line.splitn(3, '\t');
         let path = parts.next().unwrap_or("");
         let fstype = parts.next().unwrap_or("");
-        if path.is_empty() {
+        // Device files take no space.
+        if path.is_empty() || fstype == "devfs" {
             continue;
         }
         let (total, used, free) = if let Some(st) = fs::statfs(path) {

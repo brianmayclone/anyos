@@ -9,17 +9,13 @@ use anyos_std::Vec;
 use anyui::Widget;
 use libanyui_client as anyui;
 
+mod grid;
+
 anyos_std::entry!(main);
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const MAX_DISPLAY: usize = 60;
-const CELL_W: u32 = 80;
-const CELL_H: u32 = 72;
-const ICON_SIZE: u32 = 32;
 const ICO_PAK_PATH: &str = "/System/media/ico.pak";
-const CELLS_PER_TICK: usize = 3; // cells created per timer tick during init
-const ICONS_PER_TICK: usize = 3; // icons rendered per timer tick
 
 // ── Data model ───────────────────────────────────────────────────────────────
 
@@ -29,34 +25,19 @@ struct UniqueIcon {
     has_outline: bool,
 }
 
-struct IconCell {
-    container: anyui::StackPanel,
-    image: anyui::ImageView,
-    label: anyui::Label,
-}
-
 struct AppState {
+    win: anyui::Window,
     status_label: anyui::Label,
-    flow: anyui::FlowPanel,
+    grid: grid::Grid,
 
     all_icons: Vec<UniqueIcon>,
-    cells: Vec<IconCell>,
+    /// Places in `all_icons` that fit the search, the best first
+    matches: Vec<usize>,
 
     current_color: u32,
     icon_mode: u32, // 0=filled, 1=outline, 2=both
     search_query: String,
-
-    selected_cell: Option<usize>,
     selected_icon_name: String,
-
-    // Incremental rendering state
-    pending_matches: Vec<(usize, u32)>,
-    render_cursor: usize,
-    render_timer: u32,
-
-    // Deferred init state
-    init_timer: u32,
-    init_done: bool,
 }
 
 anyos_std::global_app_state!(AppState);
@@ -191,36 +172,19 @@ extern "C" fn on_cell_clicked(_id: u32, _event_type: u32, userdata: u64) {
     select_cell(userdata as usize);
 }
 
-fn select_cell(cell_idx: usize) {
+fn select_cell(cell: usize) {
     let s = app();
+    let Some(entry) = s.grid.select(cell) else { return };
+    let Some(&icon) = s.matches.get(entry) else { return };
+    s.selected_icon_name = s.all_icons[icon].name.clone();
+    s.status_label.set_text(&anyos_std::format!("{}  ·  {}", s.selected_icon_name, count_text(s)));
+}
 
-    if let Some(prev) = s.selected_cell {
-        if prev < s.cells.len() {
-            s.cells[prev].container.set_color(0x00000000);
-        }
-    }
-
-    if cell_idx >= s.cells.len() {
-        return;
-    }
-
-    s.cells[cell_idx].container.set_color(0xFF3A3D41);
-    s.selected_cell = Some(cell_idx);
-
-    let matches = filter_icons(s);
-    if cell_idx < matches.len() {
-        let (idx, _) = matches[cell_idx];
-        let name = s.all_icons[idx].name.clone();
-        let total = s.all_icons.len();
-        let matched = matches.len();
-        s.status_label.set_text(&anyos_std::format!(
-            "{}  ·  {} / {} {}",
-            name,
-            matched,
-            total,
-            i18n::t("icons")
-        ));
-        s.selected_icon_name = name;
+fn count_text(s: &AppState) -> String {
+    if s.matches.len() == s.all_icons.len() {
+        anyos_std::format!("{} {}", s.matches.len(), i18n::t("icons"))
+    } else {
+        anyos_std::format!("{} / {} {}", s.matches.len(), s.all_icons.len(), i18n::t("icons"))
     }
 }
 
@@ -249,170 +213,34 @@ fn filter_icons(s: &AppState) -> Vec<(usize, u32)> {
     matches
 }
 
-// ── Deferred cell creation (runs inside event loop) ──────────────────────────
-
-fn init_tick() {
-    let s = app();
-    if s.init_done {
-        if s.init_timer != 0 {
-            anyui::kill_timer(s.init_timer);
-            s.init_timer = 0;
-        }
-        return;
-    }
-
-    let current = s.cells.len();
-    let target = (current + CELLS_PER_TICK).min(MAX_DISPLAY);
-
-    for i in current..target {
-        let container = anyui::StackPanel::vertical();
-        container.set_size(CELL_W, CELL_H);
-        container.set_margin(2, 2, 2, 2);
-
-        let image = anyui::ImageView::new(ICON_SIZE, ICON_SIZE);
-        image.set_size(CELL_W, ICON_SIZE + 8); // full width, icon height + padding
-        container.add(&image);
-
-        let label = anyui::Label::new("");
-        label.set_size(CELL_W, 28);
-        label.set_text_color(anyui::theme::colors().text_secondary);
-        label.set_font_size(10);
-        label.set_text_align(anyui::TEXT_ALIGN_CENTER);
-        container.add(&label);
-
-        anyui::Control::from_id(container.id()).on_click_raw(on_cell_clicked, i as u64);
-        container.set_visible(false);
-
-        s.flow.add(&container);
-
-        s.cells.push(IconCell {
-            container,
-            image,
-            label,
-        });
-    }
-
-    s.status_label.set_text(&anyos_std::format!(
-        "{} {}/{}",
-        i18n::t("Loading..."),
-        s.cells.len(),
-        MAX_DISPLAY
-    ));
-
-    if s.cells.len() >= MAX_DISPLAY {
-        s.init_done = true;
-        if s.init_timer != 0 {
-            anyui::kill_timer(s.init_timer);
-            s.init_timer = 0;
-        }
-        refresh_display();
-    }
-}
-
 // ── Display refresh ──────────────────────────────────────────────────────────
 
+/// Shows what fits the search and the chosen style.
 fn refresh_display() {
     let s = app();
-    if !s.init_done {
-        return;
-    }
-    s.selected_cell = None;
-
-    if s.render_timer != 0 {
-        anyui::kill_timer(s.render_timer);
-        s.render_timer = 0;
-    }
-
-    let matches = filter_icons(s);
-    let display_count = matches.len().min(MAX_DISPLAY);
-
-    for j in 0..s.cells.len() {
-        if j < display_count {
-            let (idx, _) = matches[j];
-            let icon_name = s.all_icons[idx].name.as_str();
-
-            let display_name = if icon_name.len() > 12 {
-                let mut t = String::from(&icon_name[..11]);
-                t.push_str("..");
-                t
-            } else {
-                String::from(icon_name)
-            };
-            s.cells[j].label.set_text(display_name.as_str());
-            s.cells[j].container.set_tooltip(icon_name);
-            s.cells[j].container.set_color(0x00000000);
-            s.cells[j].container.set_visible(true);
-        } else {
-            s.cells[j].container.set_visible(false);
-        }
-    }
-
-    let cols = ((900 - 16) / (CELL_W + 4)).max(1);
-    let rows = ((display_count as u32) + cols - 1) / cols;
-    s.flow.set_size(900, rows * (CELL_H + 4) + 16);
-
-    let matched = matches.len();
-    let status = if matched <= display_count {
-        anyos_std::format!("{} {}", matched, i18n::t("icons"))
-    } else {
-        anyos_std::format!(
-            "{} / {} {}",
-            display_count,
-            matched,
-            i18n::t("icons")
-        )
-    };
-    s.status_label.set_text(&status);
-
-    s.pending_matches = matches;
-    s.render_cursor = 0;
-    s.render_timer = anyui::set_timer(50, render_batch);
+    s.matches = filter_icons(s).into_iter().map(|(icon, _)| icon).collect();
+    s.selected_icon_name.clear();
+    s.status_label.set_text(&count_text(s));
+    s.grid.show(s.matches.len());
+    draw_rows();
 }
 
-fn render_batch() {
+/// Draws the rows in view.
+fn draw_rows() {
     let s = app();
-    let display_count = s.pending_matches.len().min(MAX_DISPLAY);
-    let color = s.current_color;
-    let icon_mode = s.icon_mode;
-
-    let start = s.render_cursor;
-    let end = (start + ICONS_PER_TICK).min(display_count);
-
-    for j in start..end {
-        let (idx, _) = s.pending_matches[j];
-        let icon_name = s.all_icons[idx].name.as_str();
-
-        let icon_type = match icon_mode {
-            0 => anyui::IconType::Filled,
-            1 => anyui::IconType::Outline,
-            _ => {
-                if s.all_icons[idx].has_filled {
-                    anyui::IconType::Filled
-                } else {
-                    anyui::IconType::Outline
-                }
-            }
-        };
-
-        if let Some(icon) = anyui::Icon::system(
-            icon_name,
-            icon_type,
-            color,
-            // The picture fills the height of its field.
-            anyui::dpi::scale_size(ICON_SIZE + 8, anyui::theme::get_scale_factor()),
-        ) {
-            icon.apply_to(&s.cells[j].image);
-        }
-    }
-
-    s.render_cursor = end;
-
-    if end >= display_count {
-        if s.render_timer != 0 {
-            anyui::kill_timer(s.render_timer);
-            s.render_timer = 0;
-        }
-    }
+    let (width, height) = s.win.get_size();
+    let size = (width, height.saturating_sub(anyui::bars::TOOLBAR_H + anyui::bars::STATUS_H));
+    let (icons, matches, mode, color) = (&s.all_icons, &s.matches, s.icon_mode, s.current_color);
+    s.grid.update(
+        size,
+        |entry| icons[matches[entry]].name.clone(),
+        |entry, size| {
+            let icon = &icons[matches[entry]];
+            let filled = mode == 0 || (mode != 1 && icon.has_filled);
+            let style = if filled { anyui::IconType::Filled } else { anyui::IconType::Outline };
+            anyui::Icon::system(&icon.name, style, color, size)
+        },
+    );
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────
@@ -486,42 +314,23 @@ fn main() {
     let status_label = anyui::bars::status_text(&status_bar, anyui::DOCK_FILL, 600, anyui::TEXT_ALIGN_LEFT);
     status_label.set_text(i18n::t("Loading..."));
 
-    let scroll = anyui::ScrollView::new();
-    scroll.set_dock(anyui::DOCK_FILL);
-    scroll.set_color(anyui::theme::colors().window_bg);
+    let grid = grid::Grid::new(&win, draw_rows, on_cell_clicked);
 
-    let flow = anyui::FlowPanel::new();
-    flow.set_size(900, 600);
-    flow.set_padding(8, 8, 8, 8);
-    scroll.add(&flow);
-
-    win.add(&scroll);
-
-    // NO cell creation here — deferred to after event loop starts
-
-    // Initialize global state
     unsafe {
         APP = Some(AppState {
+            win: win.clone(),
             status_label,
-            flow,
+            grid,
             all_icons,
-            cells: Vec::new(),
+            matches: Vec::new(),
             current_color: anyui::theme::colors().text,
             icon_mode: 2,
             search_query: String::new(),
-            selected_cell: None,
             selected_icon_name: String::new(),
-            pending_matches: Vec::new(),
-            render_cursor: 0,
-            render_timer: 0,
-            init_timer: 0,
-            init_done: false,
         });
     }
-
-    // Start deferred cell creation AFTER event loop is running
-    // Use longer interval to give compositor time to process
-    app().init_timer = anyui::set_timer(80, init_tick);
+    refresh_display();
+    win.on_resize(|_| draw_rows());
 
     // Register callbacks
     search.on_text_changed(|e| {
