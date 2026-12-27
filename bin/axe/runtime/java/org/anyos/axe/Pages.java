@@ -1,8 +1,12 @@
 package org.anyos.axe;
 
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.HardwareRenderer;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.RecordingCanvas;
 import android.graphics.RenderNode;
 import android.hardware.HardwareBuffer;
@@ -22,10 +26,14 @@ final class Pages implements View.OnAttachStateChangeListener {
     private static final int LARGEST = 4096;
     private static final Map<WebView, Pages> pages = new WeakHashMap<>();
 
+    private static final Paint copy = new Paint();
+    static { copy.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC)); }
+
     private final RenderNode node = new RenderNode("page");
     private HardwareRenderer renderer;
     private ImageReader reader;
-    private Bitmap shown;
+    /** The page, and the buffer as it came if its rows are longer. */
+    private Bitmap shown, frame;
     private boolean failed;
 
     /** The page as it is now, or null if the view has to draw itself. */
@@ -81,11 +89,20 @@ final class Pages implements View.OnAttachStateChangeListener {
             }
             Image.Plane p = i.getPlanes()[0];
             int wide = p.getRowStride() / p.getPixelStride();
-            if (shown == null || shown.isRecycled() || shown.getWidth() != wide || shown.getHeight() != h)
-                shown = Bitmap.createBitmap(wide, h, Bitmap.Config.ARGB_8888);
-            shown.copyPixelsFromBuffer(p.getBuffer());
+            shown = sized(shown, w, h);
+            if (wide == w) {
+                shown.copyPixelsFromBuffer(p.getBuffer());
+            } else {
+                frame = sized(frame, wide, h);
+                frame.copyPixelsFromBuffer(p.getBuffer());
+                new Canvas(shown).drawBitmap(frame, 0, 0, copy);
+            }
             return shown;
         }
+    }
+
+    private static Bitmap sized(Bitmap b, int w, int h) {
+        return b != null && !b.isRecycled() && b.getWidth() == w && b.getHeight() == h ? b : Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
     }
 
     private void close() {
@@ -96,7 +113,7 @@ final class Pages implements View.OnAttachStateChangeListener {
         if (reader != null) reader.close();
         renderer = null;
         reader = null;
-        shown = null;
+        shown = frame = null;
     }
 
     @Override public void onViewAttachedToWindow(View v) {}
