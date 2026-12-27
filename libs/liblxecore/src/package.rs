@@ -1500,14 +1500,83 @@ pub(crate) fn install_deb(
     finish_package(config, rootfs, info, progress, files, &manifest)
 }
 
+/// A file that describes a package, such as `control`.
+fn control_file(deb: &[u8], name: &str) -> Option<Vec<u8>> {
+    let tar = ar_entry(deb, "control.tar.xz").and_then(libzip_client::unxz)
+        .or_else(|| ar_entry(deb, "control.tar.gz").map(|data| data.to_vec()))?;
+    let control = crate::deb_tar::parse(tar, 0)?;
+    let index = control.entries.iter().position(|e| e.name.trim_start_matches("./") == name)?;
+    control.entry_data(index).map(<[u8]>::to_vec)
+}
+
+/// What a package file says about itself. Its file name says nothing.
+pub(crate) fn file_info(config: &LxeConfig, deb: &[u8], path: &str) -> Result<PackageInfo, &'static str> {
+    if !libzip_client::init() {
+        return Err("libzip unavailable");
+    }
+    let control = control_file(deb, "control").ok_or("this is not a Debian package, or it is damaged")?;
+    let field = |key: &[u8]| field_value(&control, key).unwrap_or_default();
+    let (package, version, arch) = (field(b"Package"), field(b"Version"), field(b"Architecture"));
+    // The name becomes the name of a file.
+    let name = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'+' | b'-' | b'.');
+    if package.len() < 2 || package.len() > 128 || !package.bytes().all(name) || !package.as_bytes()[0].is_ascii_alphanumeric()
+        || version.is_empty() || version.contains(|c: char| c.is_whitespace() || c.is_control() || c == '/')
+    {
+        return Err("the package has no valid name or version");
+    }
+    if arch != config.apt_arch && arch != "all" {
+        return Err("the package is for another kind of processor");
+    }
+    Ok(PackageInfo {
+        package,
+        version,
+        filename: String::from(path),
+        size: deb.len(),
+        installed_bytes: crate::model::installed_bytes(&field(b"Installed-Size")),
+        sha256: String::new(),
+        depends: field(b"Depends"),
+        pre_depends: field(b"Pre-Depends"),
+    })
+}
+
+/// The packages that `info`, a package from a file, needs and that are missing.
+/// The list of packages is only fetched if there are any.
+pub(crate) fn resolve_file_plan(
+    config: &LxeConfig,
+    info: &PackageInfo,
+    rootfs: &str,
+    progress: &mut InstallProgress,
+) -> Option<Vec<PackageInfo>> {
+    let mut groups = parse_depends(&info.pre_depends);
+    groups.extend(parse_depends(&info.depends));
+    groups.retain(|group| !group.iter().any(|name| is_installed(config, preferred_package(name).unwrap_or(name), rootfs)));
+    let mut plan = Vec::new();
+    if groups.is_empty() {
+        return Some(plan);
+    }
+    let index = apt_index::load_or_fetch(config, progress)?;
+    let lookup = PackageLookup::new(&config.apt_arch, &index);
+    let mut pending = alloc::vec![info.package.clone()];
+    for group in &groups {
+        if !resolve_dependency_group(config, &lookup, group, rootfs, 0, &mut pending, &mut plan, progress) {
+            return None;
+        }
+    }
+    let support = crate::removal::support(|name| {
+        name == info.package || plan_contains(&plan, name) || is_installed(config, name, rootfs)
+    });
+    for name in support {
+        if !resolve_package_plan_inner(config, &lookup, name, rootfs, 0, &mut pending, &mut plan, progress) {
+            return None;
+        }
+    }
+    Some(plan)
+}
+
 /// What LXE takes from the postinst of a package, which it does not run.
 fn configure(deb: &[u8], rootfs: &str) {
-    let tar = ar_entry(deb, "control.tar.xz").and_then(libzip_client::unxz)
-        .or_else(|| ar_entry(deb, "control.tar.gz").map(|data| data.to_vec()));
-    let Some(control) = tar.and_then(|tar| crate::deb_tar::parse(tar, 0)) else { return };
-    let script = control.entries.iter().position(|e| e.name.trim_start_matches("./") == "postinst")
-        .and_then(|i| control.entry_data(i));
-    if let Some(script) = script.and_then(|data| core::str::from_utf8(data).ok()) {
+    let script = control_file(deb, "postinst");
+    if let Some(script) = script.as_deref().and_then(|data| core::str::from_utf8(data).ok()) {
         crate::system_users::configure(rootfs, script);
         crate::alternatives::configure(rootfs, script);
     }

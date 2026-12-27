@@ -47,7 +47,7 @@ struct Mail {
     state: State,
 }
 
-/// Shared with `win32/peers64.h`.
+/// Shared with `win32/peers.h`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Header {
@@ -63,7 +63,7 @@ struct Header {
 }
 const HEADER: usize = core::mem::size_of::<Header>();
 
-/// Shared with `win32/peers64.h`. Rectangles are x, y, width and height.
+/// Shared with `win32/peers.h`. Rectangles are x, y, width and height.
 #[repr(C)]
 struct Info {
     parent: u64,
@@ -635,10 +635,51 @@ fn release(sent: impl Fn(&Mail) -> bool, received: impl Fn(&Mail) -> bool) {
     waiting.into_iter().for_each(waits::tell_thread);
 }
 
+/// Whether a message waits for this thread.
+pub(super) fn waiting() -> bool {
+    if IN_TRANSIT.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let tid = scheduler::current_tid();
+    MAIL.lock().iter().any(|m| m.target == tid && m.state == State::Waiting)
+}
+
+/// The calls of 32-bit programs. A ticket has 64 bits and travels in the
+/// header, the capacity of a buffer is the last argument.
+fn narrow(pd: u64, op: u32, a2: u64, a3: u64, a4: u64) -> Result<u64, u32> {
+    let capacity = (a4 as usize).min(DATA_LIMIT);
+    match op {
+        QUERY | SEND if confined() => Err(1400),
+        QUERY => query(pd, a2, a3).map(|()| 1),
+        SEND => {
+            let ticket = send(pd, a2, a3)?;
+            if helpers::copy_to_user_bytes(a2, &ticket.to_le_bytes(), 8) {
+                return Ok(1);
+            }
+            cancel(ticket);
+            Err(998)
+        }
+        TAKE => take(a2, a3, capacity),
+        REPLY => reply(a2, a3),
+        RESULT => result(read_header(a2)?.ticket, a2, a3, capacity),
+        CANCEL => {
+            cancel(read_header(a2)?.ticket);
+            Ok(1)
+        }
+        _ => Err(87),
+    }
+}
+
 /// Low word of `op` is the operation, the high part a buffer capacity.
 pub(in super::super) fn dispatch(op: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     let Some(pd) = current_process_pd() else { return 0 };
     let capacity = ((op >> 32) as usize).min(DATA_LIMIT);
+    if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
+        return narrow(pd, op as u32, a2, a3, a4).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        });
+    }
     let done = match op as u32 {
         QUERY | SEND | EMBED if confined() => Err(1400),
         QUERY => query(pd, a2, a3).map(|()| 1),

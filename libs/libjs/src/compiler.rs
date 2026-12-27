@@ -120,7 +120,7 @@ struct Scope {
     chunk: Chunk,
     /// Hash of each pooled constant to its first index, so that a bundle's
     /// outer function does not scan tens of thousands of names per use.
-    constants: BTreeMap<u64, u16>,
+    constants: BTreeMap<u64, u32>,
     locals: Vec<Local>,
     /// Hash of a name to its newest slot. Only kept for large functions,
     /// see INDEXED_LOCALS. Older slots follow through `Local::older`.
@@ -298,6 +298,10 @@ pub struct Compiler {
     with_depth: u32,
     /// Lexical home for super property reads, inherited by arrow functions.
     super_base: SuperBase,
+    /// Fields that `super()` sets here, and those of the constructor that
+    /// comes next.
+    fields: Option<Rc<Stmt>>,
+    fields_of_next: Option<Rc<Stmt>>,
     /// Source of the function or class compiled next.
     pending_source: SourceText,
     /// Names used so far. All functions share one copy of each.
@@ -317,7 +321,7 @@ impl Compiler {
     }
 
     fn mangle_private_name(name: &str) -> String {
-        alloc::format!("__private_slot_{}", name).into()
+        alloc::format!("{}{name}", crate::value::PRIVATE_SLOT).into()
     }
 
     pub fn new() -> Self {
@@ -328,6 +332,8 @@ impl Compiler {
             binding_is_global: false,
             with_depth: 0,
             super_base: SuperBase::Instance,
+            fields: None,
+            fields_of_next: None,
             pending_source: SourceText::default(),
             names: Table::new(),
             outer: None,
@@ -962,7 +968,7 @@ impl Compiler {
         name
     }
 
-    fn add_const(&mut self, mut c: Constant) -> u16 {
+    fn add_const(&mut self, mut c: Constant) -> u32 {
         let Some(hash) = c.pool_hash() else {
             return self.scope_mut().chunk.add_const(c);
         };
@@ -3037,8 +3043,28 @@ impl Compiler {
         is_generator: bool,
         is_arrow: bool,
     ) {
+        // Only the constructor and arrow functions in it can call `super()`.
+        let own = self.fields_of_next.take();
+        let around = self.fields.clone();
+        if !is_arrow {
+            self.fields = own;
+        }
+        self.compile_function_body(name, params, body, is_async, named_expr, is_generator, is_arrow);
+        self.fields = around;
+    }
+
+    fn compile_function_body(
+        &mut self,
+        name: Option<&String>,
+        params: &[Param],
+        body: &[Stmt],
+        is_async: bool,
+        named_expr: bool,
+        is_generator: bool,
+        is_arrow: bool,
+    ) {
         let source = core::mem::take(&mut self.pending_source);
-        let postponed = source.outline().is_some() && self.with_depth == 0 && !self.eager && !Self::mentions_eval(&source);
+        let postponed = source.outline().is_some() && self.fields.is_none() && self.with_depth == 0 && !self.eager && !Self::mentions_eval(&source);
         // Detect strict mode early (before param validation) — check if body
         // starts with "use strict" directive (ES2023 §10.2.1 step 4).
         let fn_strict = self.is_strict
@@ -3520,23 +3546,23 @@ impl Compiler {
                 ref body,
             } = ctor_member.kind
             {
-                let mut full_body = if super_class.is_some() {
-                    Self::insert_instance_initializers_after_super(body, &instance_inits)
+                let mut full_body = Vec::new();
+                if super_class.is_some() {
+                    self.fields_of_next = instance_inits.pop().map(Rc::new);
                 } else {
-                    let mut body_with_inits = instance_inits.clone();
-                    body_with_inits.extend(body.iter().cloned());
-                    body_with_inits
-                };
+                    full_body = instance_inits;
+                }
+                full_body.extend(body.iter().cloned());
                 self.compile_function(name, params, &full_body, false);
                 self.mark_last_function_as_class_constructor();
             }
         } else {
             if super_class.is_some() {
-                let mut default_body = vec![Stmt::Expr(Expr::Call {
+                let default_body = [Stmt::Expr(Expr::Call {
                     callee: Box::new(Expr::Ident(String::from("super"))),
                     arguments: vec![Expr::Spread(Box::new(Expr::Ident(String::from("args"))))],
                 })];
-                default_body.extend(instance_inits.iter().cloned());
+                self.fields_of_next = instance_inits.pop().map(Rc::new);
                 let params = vec![Param {
                     pattern: Pattern::Ident(String::from("args")),
                     default: None,
@@ -3827,122 +3853,6 @@ impl Compiler {
         self.super_base = enclosing_static;
     }
 
-    /// Check if an expression is a direct super() call.
-    fn expr_is_super_call(expr: &Expr) -> bool {
-        matches!(expr, Expr::Call { callee, .. } if matches!(callee.as_ref(), Expr::Ident(name) if name == "super"))
-    }
-
-    /// Check if an expression contains a super() call (at any nesting depth).
-    fn expr_contains_super_call(expr: &Expr) -> bool {
-        match expr {
-            Expr::Call { callee, .. } => {
-                matches!(callee.as_ref(), Expr::Ident(name) if name == "super")
-            }
-            // Comma expression / sequence: super(), this.init()
-            Expr::Sequence(exprs) => exprs.iter().any(Self::expr_contains_super_call),
-            Expr::Template { expressions, .. } => expressions.iter().any(Self::expr_contains_super_call),
-            // Assignment: const x = super()  or  this.x = super()
-            Expr::Assign { right, .. } => Self::expr_contains_super_call(right),
-            // Binary op with comma: (super(), expr)
-            Expr::Binary { left, right, .. } => {
-                Self::expr_contains_super_call(left) || Self::expr_contains_super_call(right)
-            }
-            _ => false,
-        }
-    }
-
-    fn is_top_level_super_call(stmt: &Stmt) -> bool {
-        match stmt {
-            // Direct: super(args);
-            Stmt::Expr(expr) => Self::expr_contains_super_call(expr),
-            // return super(...arguments);
-            Stmt::Return(Some(expr)) => Self::expr_contains_super_call(expr),
-            // const x = super();  /  let x = super();
-            Stmt::VarDecl { decls, .. } => decls.iter().any(|d| {
-                d.init
-                    .as_ref()
-                    .map_or(false, Self::expr_contains_super_call)
-            }),
-            _ => false,
-        }
-    }
-
-    /// Check if an expression is a sequence (comma expr) with super() as first element.
-    fn expr_is_sequence_with_super(expr: &Expr) -> bool {
-        match expr {
-            Expr::Sequence(exprs) => exprs.first().map_or(false, Self::expr_is_super_call),
-            _ => false,
-        }
-    }
-
-    /// Split a sequence expression at the super() call:
-    /// `super(), a, b` → (super(), Sequence([a, b]))
-    fn split_sequence_at_super(expr: &Expr) -> (Expr, Option<Expr>) {
-        if let Expr::Sequence(exprs) = expr {
-            let super_expr = exprs[0].clone();
-            let rest: Vec<Expr> = exprs[1..].to_vec();
-            let rest_expr = if rest.is_empty() {
-                None
-            } else if rest.len() == 1 {
-                Some(rest.into_iter().next().unwrap())
-            } else {
-                Some(Expr::Sequence(rest))
-            };
-            (super_expr, rest_expr)
-        } else {
-            (expr.clone(), None)
-        }
-    }
-
-    fn insert_instance_initializers_after_super(
-        body: &[Stmt],
-        instance_inits: &[Stmt],
-    ) -> Vec<Stmt> {
-        if instance_inits.is_empty() {
-            return body.to_vec();
-        }
-
-        let mut full_body = Vec::with_capacity(body.len() + instance_inits.len());
-        let mut inserted = false;
-        for stmt in body.iter().cloned() {
-            if !inserted && Self::is_top_level_super_call(&stmt) {
-                match &stmt {
-                    // `return super(...args);` → `super(...args); <inits>; return this;`
-                    Stmt::Return(Some(expr)) if Self::expr_contains_super_call(expr) => {
-                        full_body.push(Stmt::Expr(expr.clone()));
-                        full_body.extend(instance_inits.iter().cloned());
-                        full_body.push(Stmt::Return(Some(Expr::This)));
-                    }
-                    // `super(), rest;` — split sequence: `super(); <inits>; rest;`
-                    Stmt::Expr(expr) if Self::expr_is_sequence_with_super(expr) => {
-                        let (super_part, rest) = Self::split_sequence_at_super(expr);
-                        full_body.push(Stmt::Expr(super_part));
-                        full_body.extend(instance_inits.iter().cloned());
-                        if let Some(rest_expr) = rest {
-                            full_body.push(Stmt::Expr(rest_expr));
-                        }
-                    }
-                    // Simple: `super(args);` → `super(args); <inits>;`
-                    _ => {
-                        full_body.push(stmt);
-                        full_body.extend(instance_inits.iter().cloned());
-                    }
-                }
-                inserted = true;
-            } else {
-                full_body.push(stmt);
-            }
-        }
-
-        if !inserted {
-            let mut fallback = instance_inits.to_vec();
-            fallback.extend(body.iter().cloned());
-            return fallback;
-        }
-
-        full_body
-    }
-
     // ── Expressions ──
 
     fn compile_expr(&mut self, expr: &Expr) {
@@ -4022,7 +3932,7 @@ impl Compiler {
                             self.emit(Op::LoadEmpty);
                         }
                     }
-                    self.emit(Op::NewArray(elements.len() as u16));
+                    self.emit(Op::NewArray(elements.len() as u32));
                 }
             }
             Expr::Object(props) => {
@@ -4187,6 +4097,10 @@ impl Compiler {
                                 self.compile_expr(arg);
                             }
                             self.emit(Op::SuperCall(arguments.len() as u8));
+                        }
+                        // The object exists from here on, whatever branch this is.
+                        if let Some(fields) = self.fields.clone() {
+                            self.compile_stmt(&fields);
                         }
                     }
                     Expr::Member { object, .. } | Expr::Index { object, .. }

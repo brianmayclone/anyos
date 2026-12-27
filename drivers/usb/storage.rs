@@ -174,10 +174,6 @@ pub fn flush(disk_id: u8) -> Option<bool> {
         cb_length: 10,
         cb,
     };
-    #[cfg(target_arch = "aarch64")]
-    return Some(matches!(send_command(dev, &command)
-        .and_then(|_| finish_command(dev, tag)), Ok(0)));
-    #[cfg(target_arch = "x86_64")]
     Some(
         send_command(dev, &command)
             .and_then(|_| finish_command(dev, tag))

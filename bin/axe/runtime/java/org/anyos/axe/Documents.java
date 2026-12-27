@@ -222,7 +222,7 @@ final class Documents extends ContentProvider {
             if (w.folder) {
                 android.os.FileUtils.closeQuietly(file);
                 String[] parts = name.split("\u001f", 2);
-                w.chosen.add(android.provider.DocumentsContract.buildTreeDocumentUri(Folders.AUTHORITY, parts[0] + ":"));
+                w.chosen.add(android.provider.DocumentsContract.buildTreeDocumentUri(Folders.AUTHORITY, parts[0] + ":" + (parts.length > 1 ? parts[1] : "")));
                 return;
             }
             String[] parts = name.split("\u001f", 2);

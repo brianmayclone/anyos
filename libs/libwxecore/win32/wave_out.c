@@ -7,6 +7,7 @@
 #define CALL __stdcall
 typedef uintptr_t Handle;
 typedef uint8_t byte;
+DISPATCH_IMPORT int CALL SetThreadPriority(Handle, int);
 DISPATCH_IMPORT Handle CALL CreateThread(void *, size_t, u32(CALL *)(void *), void *, u32, u32 *);
 DISPATCH_IMPORT int CALL SetEvent(Handle);
 DISPATCH_IMPORT Handle CALL LoadLibraryW(const u16 *);
@@ -217,6 +218,7 @@ static u32 CALL pump(void *unused) {
 static int start(void) {
     if (running || !active()) return 1;
     Handle thread = CreateThread(NULL, 0, pump, NULL, 0, NULL);
+    if (thread) SetThreadPriority(thread, 2); // before the picture, as on Windows
     if (!thread) return 0;
     dispatch_close(thread);
     return running = 1;

@@ -70,10 +70,10 @@ static const u16 *extension(const u16 *path) {
 
 // ---- What programs registered for an extension
 static int class_text(const u16 *name, const u16 *below, u16 *out, u32 cap) {
-    u16 key[PATH + 16];
+    u16 key[PATH + 32];
     u32 n = copy(key, name, PATH), type = 0, bytes = (cap - 1) * 2;
     uintptr_t h;
-    copy(key + n, below, 16);
+    copy(key + n, below, 32);
     out[0] = 0;
     if (RegOpenKeyExW((uintptr_t)(intptr_t)(int32_t)0x80000000u, key, 0, 0x20019, &h)) return 0; // KEY_READ
     int status = RegQueryValueExW(h, NULL, NULL, &type, out, &bytes);
@@ -81,6 +81,16 @@ static int class_text(const u16 *name, const u16 *below, u16 *out, u32 cap) {
     if (status || (type != 1 && type != 2)) bytes = 0;
     out[bytes / 2] = 0;
     return out[0] != 0;
+}
+// The command that opens a file, as the program of its extension registered it.
+int wxe_open_command(const u16 *path, u16 *out, u32 capacity) {
+    static const u16 below[] = L"\\shell\\open\\command";
+    u16 class[PATH], text[1024];
+    const u16 *ext = extension(path);
+    if (!*ext || !class_text(ext, L"", class, PATH)) copy(class, ext, PATH);
+    if (!*class || !class_text(class, below, text, 1024)) return 0;
+    const u32 n = ExpandEnvironmentStringsW(text, out, capacity);
+    return n && n <= capacity;
 }
 // Office registers most of its icons this way: C:\...\WINWORD.EXE,13
 static int registered_icon(const u16 *path, const u16 *ext, Source *out) {
@@ -235,7 +245,7 @@ static void type_name(const u16 *path, u32 attributes, u16 *out) {
 
 uintptr_t WIN(SHGetFileInfoW, 20) SHGetFileInfoW(const u16 *path, u32 attrs, FileInfo *info, u32 size, u32 flags) {
     u16 resolved[PATH];
-    if (!info || size < sizeof *info || !path || !*path || ((flags & PIDL) && (flags & USE_ATTRIBUTES))) {
+    if (!info || size < sizeof *info || !path || (!*path && !(flags & USE_ATTRIBUTES)) || ((flags & PIDL) && (flags & USE_ATTRIBUTES))) {
         SetLastError(87);
         return 0;
     }

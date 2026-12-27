@@ -21,7 +21,6 @@ FILES = {
     "Mac Übung.dmg": ("/System/bin/mxe", b"koly"),
     "Äpfel.APK": ("/System/bin/axe", b"PK\x03\x04"),
 }
-NOTICE = rb"\[sessionhost/launch\] spawn path='/Applications/Finder.app'"
 
 
 def elf():
@@ -81,8 +80,7 @@ def exercise(guest, socket):
         script(f"f{index}", rb"\[sessionhost/launch\] spawn path='" + wanted.encode() + b"'")
         print("PASS", name, "->", wanted)
     script("type", rb"spawn path='/Applications/Image Viewer.app'")
-    script("linux", NOTICE)
-    guest.key("alt-f4")
+    script("linux", rb"LXEOPEN_CONFIRM start")  # Escape closes the question
     script("ask", rb"create_window tid=\d+ win=\d+ size=380x420")
     guest.key("alt-f4")  # the Finder, the terminal is below
     time.sleep(1)

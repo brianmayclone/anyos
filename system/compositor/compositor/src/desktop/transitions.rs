@@ -42,23 +42,30 @@ impl Desktop {
     pub(super) fn finish_motion(&mut self) {
         self.finish_transition();
         while let Some(f) = self.fades.pop() {
-            self.end_fade(f, true);
+            self.end_fade(f);
         }
     }
 
     fn finish_fade_of(&mut self, layer: u32) {
         if let Some(i) = self.fades.iter().position(|f| f.layer == layer) {
             let f = self.fades.remove(i);
-            self.end_fade(f, true);
+            self.end_fade(f);
         }
     }
 
-    fn end_fade(&mut self, f: Fade, in_place: bool) {
+    /// Where the window of an opening layer belongs by now. A program may have
+    /// moved it since the animation began, even to where it is drawn just now.
+    fn resting_place(&self, f: &Fade) -> (i32, i32) {
+        self.windows.iter().find(|w| f.action == Action::Open && w.layer_id == f.layer)
+            .map_or((f.x, f.y), |w| (w.x, w.y))
+    }
+
+    fn end_fade(&mut self, f: Fade) {
+        let (x, y) = self.resting_place(&f);
         match f.action {
             Action::Close => return self.compositor.remove_layer(f.layer),
             Action::Hide => self.compositor.move_layer(f.layer, -10000, -10000),
-            Action::Open if in_place => self.compositor.move_layer(f.layer, f.x, f.y),
-            Action::Open => {}
+            Action::Open => self.compositor.move_layer(f.layer, x, y),
         }
         self.compositor.set_layer_opacity(f.layer, 255);
     }
@@ -107,10 +114,11 @@ impl Desktop {
             let age = now.wrapping_sub(f.start);
             // The user may grab a window before it has settled.
             let moved = self.compositor.get_layer(f.layer)
-                .is_none_or(|l| l.x != f.x || l.y != f.drawn_y);
+                .is_none_or(|l| l.x != f.x || l.y != f.drawn_y)
+                || self.resting_place(&f) != (f.x, f.y);
             if moved || !enabled || age >= duration {
                 self.fades.remove(i);
-                self.end_fade(f, !moved);
+                self.end_fade(f);
                 continue;
             }
             let (opacity, away) = fade(age, duration, f.shift, entering);

@@ -154,7 +154,8 @@ def check_recording(simple, binary, folder):
         begin = time.monotonic()
         assert not any(record(simple, Spec(S16, 48000, 2), 0.5, 4))
         assert 0.3 < time.monotonic() - begin < 1.0
-    with Server(binary, folder):
+    with Server(binary, folder, SOUND_REFUSE="1"):
+        # Without a consent the monitor still has the sound of the program itself.
         spec = Spec(F32, 48000, 2)
         data = tone(F32, 48000, 2, 1.5, 440)
         s = connect(simple, PLAYBACK, spec, buffer=Buffer(0xffffffff, len(data), 4800, 0xffffffff, 0xffffffff))
@@ -165,6 +166,41 @@ def check_recording(simple, binary, folder):
             print([round(max(map(abs, pcm[i:i + 960])), 2) for i in range(0, len(pcm), 960)])
             raise AssertionError
         simple.pa_simple_free(s)
+
+
+def check_system(simple, binary, folder):
+    """The monitor has the sound of all programs once the user has allowed it."""
+    short = Buffer(0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 4800)
+    spec, name = Spec(F32, 48000, 1), b"anyos_output.monitor"
+    asked = folder / "asked"
+
+    def monitor(seconds):
+        begin = time.monotonic()
+        pcm = array.array("f", record(simple, spec, seconds, 4, name, short))
+        return pcm, time.monotonic() - begin
+
+    with Server(binary, folder, SOUND_ASKED=str(asked)):
+        pcm, _ = monitor(0.8)
+        print(f"system: level {level(pcm[14400:], 2000):.3f}")
+        assert abs(level(pcm[14400:], 2000) - 16000 / 32768) < 0.03
+    assert asked.read_text() == "system\n", "one question, for the system only"
+    with Server(binary, folder, SOUND_PAUSE="1"):
+        # Pauses belong in the recording, which stays as long as the time.
+        pcm, took = monitor(2.4)
+        loud = sum(max(map(abs, pcm[i:i + 480])) > 0.1 for i in range(0, len(pcm), 480)) / 240
+        print(f"system with pauses: {took:.2f} s for 2.4 s, {loud:.0%} loud")
+        assert 2.2 < took < 2.8 and 0.35 < loud < 0.65
+    with Server(binary, folder, SOUND_LATE="1"):
+        # Late sound is complete, no silence takes its place.
+        pcm, took = monitor(2.4)
+        begin = next(i for i, x in enumerate(pcm) if x)
+        holes = sum(max(map(abs, pcm[i:i + 480])) < 0.1 for i in range(begin, len(pcm) - 480, 480))
+        print(f"system, late: {took:.2f} s for 2.4 s, {holes} holes")
+        assert holes == 0
+    with Server(binary, folder, SOUND_REFUSE="1"):
+        # Refused: the own sound stays, nothing of the others.
+        pcm, took = monitor(0.6)
+        assert not any(pcm) and 0.4 < took < 1.1
 
 
 def check_questions(pulse, binary, folder):
@@ -307,6 +343,7 @@ def main():
         check_questions(pulse, binary, folder)
         check_playback(simple, binary, folder)
         check_recording(simple, binary, folder)
+        check_system(simple, binary, folder)
 
 
 if __name__ == "__main__":

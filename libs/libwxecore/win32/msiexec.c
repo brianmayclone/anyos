@@ -55,7 +55,7 @@ enum { NONE, INSTALL, REMOVE };
 static const W title[] = L"Windows Installer";
 static W package[1024], properties[8193], product[256], code[64], logfile[1024];
 static U length, status, step;
-static int action, quiet, reduced, failed;
+static int action, quiet, reduced, failed, report;
 static H back, track, bar;
 
 static W lower(W c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -132,6 +132,8 @@ static U parse(const W *at) {
         else if (lower(*option) == 'q') {
             W kind = lower(option[1]);
             if (kind && kind != 'n' && kind != 'b' && kind != 'r' && kind != 'f') return BAD_COMMAND;
+            // "+" ends with a message. The desktop passes it with the full interface.
+            report = kind && option[2] == '+';
             quiet = !kind || kind == 'n';
             reduced = kind == 'b' || kind == 'r';
         } else if (is(option, L"package") || is(option, L"uninstall")) {
@@ -237,6 +239,22 @@ static void number(W *out, U n) {
     out[digits] = 0;
     do out[--digits] = '0' + n % 10; while (n /= 10);
 }
+// "Name of the product" between two pieces of text.
+static const W *sentence(const W *before, const W *after) {
+    static W out[400];
+    const W *parts[] = {before, *product ? product : L"this program", after};
+    U n = 0;
+    for (U i = 0; i < 3; ++i)
+        for (const W *p = parts[i]; *p && n < 399; ++p) out[n++] = *p;
+    out[n] = 0;
+    return out;
+}
+// The dialogs of the package are not shown. A user who opened it is asked here.
+static int agreed(void) {
+    if (!report || quiet || reduced) return 1;
+    return MessageBoxW(0, action == INSTALL ? sentence(L"Do you want to install ", L"?\n\nInstall programs only from sources you trust.")
+                                            : sentence(L"Do you want to remove ", L"?"), title, 0x24) == 6;
+}
 static const W *explain(void) {
     switch (status) {
     case NOT_FOUND: return L"The installation package could not be opened. Check that the file exists.";
@@ -258,6 +276,7 @@ void mainCRTStartup(void) {
     if (!status) {
         if (*package != '{') read_package();
         if (action == REMOVE && *package != '{' && !*code) status = NOT_FOUND;
+        else if (!agreed()) status = 1602;
         else if (quiet || !show()) status = perform();
     }
     if (*logfile) {
@@ -277,5 +296,7 @@ void mainCRTStartup(void) {
     }
     if (!quiet && status && status != REBOOT && status != 1602 && status != 1641)
         MessageBoxW(0, explain(), title, 0x10);
+    else if (report && (!status || status == REBOOT))
+        MessageBoxW(0, action == INSTALL ? sentence(L"", L" is installed.") : sentence(L"", L" was removed."), title, 0x40);
     ExitProcess(status);
 }

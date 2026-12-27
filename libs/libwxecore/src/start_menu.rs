@@ -7,13 +7,14 @@
 //!
 //! Shortcuts on the Windows desktop become the same bundles on the desktop of
 //! the signed-in user. Each user has an own list of them.
-use crate::{config::WxeConfig, shell_link};
+use crate::{config::WxeConfig, file_types, registry_store, shell_link};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
 
 const APPLICATIONS: &str = "/Applications";
 const LAUNCHER: &str = "/System/bin/wxelaunch";
 const MARK: &str = "wxe_link=";
+const OPENS: &str = "opens=";
 const MENUS: [&str; 2] = [
     "ProgramData/Microsoft/Windows/Start Menu/Programs",
     "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
@@ -174,10 +175,80 @@ fn published(dir: &str, depth: usize, found: &mut Vec<(String, String)>) {
             continue;
         }
         let info = format!("{path}/Info.conf");
-        if size(&info).is_some_and(|n| n <= 16384) {
+        if size(&info).is_some_and(|n| n <= 32768) {
             if let Some(link) = fs::read_to_string(&info).ok().as_deref().unwrap_or("").lines().find_map(|l| l.strip_prefix(MARK)) {
                 found.push((link.into(), path));
             }
+        }
+    }
+}
+
+struct Classes<'a>(&'a str);
+
+impl file_types::Registry for Classes<'_> {
+    fn keys(&self, path: &str) -> Vec<String> {
+        registry_store::keys(self.0, path)
+    }
+    fn values(&self, path: &str) -> Vec<String> {
+        registry_store::values(self.0, path)
+    }
+    fn text(&self, path: &str) -> Option<String> {
+        let record = registry_store::read(self.0, path)?;
+        let units: Vec<u16> = record.get(4..)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+        matches!(record[0], 1 | 2).then(|| String::from_utf16_lossy(&units))
+    }
+}
+
+/// The file types that installers have written into the registry
+pub fn file_types(config: &WxeConfig) -> Vec<file_types::FileType> {
+    file_types::all(&Classes(&config.drive_c), &format!("80000001-{:08X}", process::getuid()))
+}
+
+fn tell_programs(bundle: &str) {
+    let tid = process::spawn("/System/bin/open", &format!("open --refresh {bundle}"));
+    if tid != 0 && tid != u32::MAX {
+        process::waitpid(tid);
+    }
+}
+
+/// Writes into each bundle what its program opens, so that anyOS offers it for
+/// these files. A program with several shortcuts is offered once.
+fn associate(config: &WxeConfig) {
+    let types = file_types(config);
+    let mut bundles = Vec::new();
+    published(APPLICATIONS, 0, &mut bundles);
+    let mut links: Vec<_> = bundles
+        .into_iter()
+        .filter_map(|(link, bundle)| read(&format!("{}/{link}", config.drive_c)).map(|link| (link, bundle)))
+        .collect();
+    // The plain shortcut stands for the program, not one for a special mode.
+    links.sort_by_key(|(link, bundle)| (!link.arguments.is_empty(), bundle.len()));
+    let mut seen: Vec<String> = Vec::new();
+    for (link, bundle) in links {
+        let program = link.target.to_lowercase();
+        let first = !seen.contains(&program);
+        let opens = if first { file_types::opens(&types, &program) } else { String::new() };
+        seen.push(program);
+        let file = format!("{bundle}/Info.conf");
+        let Ok(info) = fs::read_to_string(&file) else { continue };
+        if info.lines().find_map(|line| line.strip_prefix(OPENS)).unwrap_or("") == opens {
+            continue;
+        }
+        let mut lines: Vec<&str> = info.lines().filter(|line| !line.starts_with(OPENS)).collect();
+        let line = format!("{OPENS}{opens}");
+        if !opens.is_empty() {
+            lines.push(&line);
+        }
+        // A bundle of an older version starts its program without the file.
+        let start = format!("{bundle}/Launch");
+        if let Ok(launcher) = fs::read_to_vec(LAUNCHER) {
+            if fs::read_to_vec(&start).is_ok_and(|old| old != launcher) && fs::write_bytes(&start, &launcher).is_err() {
+                continue;
+            }
+        }
+        // Without the right to change the bundle it stays as it is.
+        if fs::write_bytes(&file, (lines.join("\n") + "\n").as_bytes()).is_ok() {
+            tell_programs(&bundle);
         }
     }
 }
@@ -196,6 +267,7 @@ fn user_desktop() -> Option<String> {
 /// or off the desktop stay away until `restore` asks for them.
 pub fn sync(config: &WxeConfig, restore: bool) -> bool {
     let menu = mirror(config, &MENUS, 0, APPLICATIONS, &format!("{}/start-menu", config.db), restore);
+    associate(config);
     let Some(desktop) = user_desktop() else { return menu };
     let registry = format!("{}/desktop-{}", config.db, process::getuid());
     // Only what lies on the desktop itself, not in its folders.
@@ -222,6 +294,9 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
     let mut ok = true;
     for (link, bundle) in present.iter().filter(|(link, _)| !items.iter().any(|item| item.link == *link)) {
         if remove(bundle) {
+            if root == APPLICATIONS {
+                tell_programs(bundle);
+            }
             // The folder of a removed program goes with its last entry.
             if let Some((folder, _)) = bundle.rsplit_once('/').filter(|(folder, _)| root == APPLICATIONS && *folder != root) {
                 if fs::read_dir(folder).is_ok_and(|mut left| left.next().is_none()) {

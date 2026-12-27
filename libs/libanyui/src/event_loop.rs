@@ -1094,10 +1094,11 @@ pub fn run_once() -> u32 {
                                                 ) {
                                                     let should_open = cb.request_popup || cb.open;
                                                     cb.request_popup = false;
-                                                    cb.open = should_open;
+                                                    let items = cb.popup_items();
+                                                    cb.open = should_open && !items.is_empty();
                                                     (
                                                         should_open,
-                                                        cb.popup_items(),
+                                                        items,
                                                         cb.text_base.base.w,
                                                         cb.text_base.base.h,
                                                         control::abs_position(
@@ -1383,7 +1384,9 @@ pub fn run_once() -> u32 {
                                     let cb_h = cb.text_base.base.h;
                                     if cb.request_popup {
                                         cb.request_popup = false;
-                                        (true, cb.popup_items(), cb_w, cb_h, nav, accept)
+                                        let items = cb.popup_items();
+                                        cb.open = !items.is_empty();
+                                        (true, items, cb_w, cb_h, nav, accept)
                                     } else {
                                         (false, alloc::vec::Vec::new(), cb_w, cb_h, nav, accept)
                                     }

@@ -134,8 +134,7 @@ impl Queue {
             state.tail = (state.tail + 1) % self.entries;
         }
         fence(Ordering::SeqCst);
-        #[cfg(target_arch = "aarch64")]
-        super::arm::before_mmio();
+        crate::arch::hal::device::before_mmio();
         unsafe { (self.tail_bell as *mut u32).write_volatile(u32::from(state.tail)) };
     }
 
@@ -164,8 +163,7 @@ impl Queue {
                 found += 1;
             }
             if found > 0 {
-                #[cfg(target_arch = "aarch64")]
-                super::arm::before_mmio();
+                crate::arch::hal::device::before_mmio();
                 unsafe { (self.head_bell as *mut u32).write_volatile(u32::from(state.head)) };
             }
         }

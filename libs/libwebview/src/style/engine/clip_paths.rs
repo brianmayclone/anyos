@@ -309,6 +309,10 @@ fn parse_clip_path_value(s: &str, parent_fs: FontSize, root_fs: FontSize) -> Cli
         return ClipPathVal::Shape(shape);
     }
 
+    if let Some(inner) = s.strip_prefix("rect(").or_else(|| s.strip_prefix("xywh(")).and_then(|v| v.strip_suffix(')')) {
+        return parse_edges(inner, s.starts_with("xywh("), &dimension).unwrap_or(ClipPathVal::None);
+    }
+
     if let Some(inner) = s.strip_prefix("inset(").and_then(|v| v.strip_suffix(')')) {
         let tokens = split_whitespace_respecting_parens(inner);
         let mut tokens = tokens.iter().map(|token| token.trim());
@@ -400,3 +404,59 @@ fn parse_shape_position(words: &[&str], dimension: &impl Fn(&str) -> Option<Clip
 }
 
 // ---------------------------------------------------------------------------
+
+/// `rect(top right bottom left)` and `xywh(x y width height)` as distances
+/// from the edges, https://www.w3.org/TR/css-shapes-1/#funcdef-basic-shape-rect
+fn parse_edges(inner: &str, sized: bool, dimension: &dyn Fn(&str) -> Option<ClipLength>) -> Option<ClipPathVal> {
+    let tokens = split_whitespace_respecting_parens(inner);
+    let (values, round) = tokens.split_at_checked(4)?;
+    let radius = match round {
+        [] => ClipLength::Px(0),
+        [word, radius, ..] if word.trim() == "round" => dimension(radius.trim())?,
+        _ => return None,
+    };
+    let parts = |length| match length {
+        ClipLength::Px(px) => (px, 0),
+        ClipLength::Percent(share) => (0, share),
+        ClipLength::Sum(px, share) => (px, share),
+    };
+    let length = |px, share| match (px, share) {
+        (px, 0) => ClipLength::Px(px),
+        (0, share) => ClipLength::Percent(share),
+        (px, share) => ClipLength::Sum(px, share),
+    };
+    // From the far edge instead of the near one.
+    let opposite = |(px, share): (i32, i32)| length(-px, 10_000 - share);
+    let value = |at: usize| dimension(values[at].trim()).map(parts);
+    let edges = if sized {
+        let [x, y, width, height] = [value(0)?, value(1)?, value(2)?, value(3)?];
+        [
+            length(y.0, y.1),
+            opposite((x.0 + width.0, x.1 + width.1)),
+            opposite((y.0 + height.0, y.1 + height.1)),
+            length(x.0, x.1),
+        ]
+    } else {
+        let edge = |at: usize, far: bool| match (values[at].trim() == "auto", far) {
+            (true, _) => Some(ClipLength::Px(0)),
+            (_, true) => value(at).map(opposite),
+            _ => value(at).map(|(px, share)| length(px, share)),
+        };
+        [edge(0, false)?, edge(1, true)?, edge(2, true)?, edge(3, false)?]
+    };
+    Some(ClipPathVal::Inset { edges, radius })
+}
+
+#[cfg(test)]
+#[test]
+fn rectangles_clip_like_insets() {
+    let size = FontSize::MEDIUM;
+    for (text, inset) in [
+        ("rect(auto 20% auto auto)", "inset(0px 80% 0px 0px)"), ("rect(5px 30px 40px 10px round 3px)",
+            "inset(5px calc(100% - 30px) calc(100% - 40px) 10px round 3px)"),
+        ("rect(auto calc(26480/128000 * 100%) auto auto)", "inset(0px 79.31% 0px 0px)"),
+        ("xywh(10px 0 50% 100%)", "inset(0px calc(50% - 10px) 0px 10px)"), ("rect(1px 2px)", "none"),
+    ] {
+        assert_eq!(parse_clip_path_value(text, size, size).text(), inset, "{text}");
+    }
+}

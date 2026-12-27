@@ -322,17 +322,17 @@ static void raw_release_thread(u32 tid) {
 void wxe_gdi_destroy(uintptr_t);
 DISPATCH_IMPORT int WxeDestroyWindow(uintptr_t);
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
-static void child_placed(uintptr_t, uintptr_t);
+static void window_placed(uintptr_t, uintptr_t);
 DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
 DISPATCH_IMPORT int GetClientRect(uintptr_t, void *);
 DISPATCH_IMPORT int ClientToScreen(uintptr_t, void *);
 DISPATCH_IMPORT int WxeClientFrame(uintptr_t, int, uint64_t, u32);
-DISPATCH_IMPORT int SetWindowTextW(uintptr_t, const void *);
-DISPATCH_IMPORT int SetWindowTextA(uintptr_t, const void *);
-DISPATCH_IMPORT int GetWindowTextW(uintptr_t, void *, int);
-DISPATCH_IMPORT int GetWindowTextA(uintptr_t, void *, int);
-DISPATCH_IMPORT int GetWindowTextLengthW(uintptr_t);
-DISPATCH_IMPORT int GetWindowTextLengthA(uintptr_t);
+DISPATCH_IMPORT int WxeNativeSetTextW(uintptr_t, const void *);
+DISPATCH_IMPORT int WxeNativeSetTextA(uintptr_t, const void *);
+DISPATCH_IMPORT int WxeNativeGetTextW(uintptr_t, void *, int);
+DISPATCH_IMPORT int WxeNativeGetTextA(uintptr_t, void *, int);
+DISPATCH_IMPORT int WxeNativeTextLengthW(uintptr_t);
+DISPATCH_IMPORT int WxeNativeTextLengthA(uintptr_t);
 static int caption_hit(uintptr_t h, uintptr_t point);
 static void keep_normal(uintptr_t h);
 static uintptr_t caption_button(uintptr_t h, int down, uintptr_t hit, uintptr_t point);
@@ -341,6 +341,7 @@ uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t, u32, uintptr_t, uintptr_
 static void focus_activation(uintptr_t, uintptr_t);
 static uintptr_t default_erase(uintptr_t, uintptr_t);
 static void default_paint(uintptr_t);
+#include "print_window.h"
 uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     (void)w;
     if (msg == 0x83 && l) { // WM_NCCALCSIZE
@@ -354,14 +355,15 @@ uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t
         }
         return 0;
     }
-    // The text calls address the stored caption and never send a message.
-    if (msg == 0x0c) return SetWindowTextW(h, (const void *)l);
-    if (msg == 0x0d) return w && l ? GetWindowTextW(h, (void *)l, w > INT32_MAX ? INT32_MAX : (int)w) : 0;
-    if (msg == 0x0e) return GetWindowTextLengthW(h);
+    // The stored text. SetWindowText and GetWindowText would send this message again.
+    if (msg == 0x0c) return WxeNativeSetTextW(h, (const void *)l);
+    if (msg == 0x0d) return w && l ? WxeNativeGetTextW(h, (void *)l, w > INT32_MAX ? INT32_MAX : (int)w) : 0;
+    if (msg == 0x0e) return WxeNativeTextLengthW(h);
     if (msg == 0x0f) return default_paint(h), 0;
     if (msg == 0x14) return default_erase(h, w);
+    if (msg == 0x317) return wxe_print_window(h, w, (u32)l), 0;
     if (msg == 0x47)
-        child_placed(h, l);
+        window_placed(h, l);
     if (msg == 6)
         focus_activation(h, w);
     if ((msg == 0xa1 || msg == 0xa3) && w == 2) {
@@ -392,9 +394,9 @@ uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t
 }
 uintptr_t WIN(DefWindowProcA, 16) DefWindowProcA(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     switch (msg) {
-    case 0x0c: return SetWindowTextA(h, (const void *)l);
-    case 0x0d: return w && l ? GetWindowTextA(h, (void *)l, w > INT32_MAX ? INT32_MAX : (int)w) : 0;
-    case 0x0e: return GetWindowTextLengthA(h);
+    case 0x0c: return WxeNativeSetTextA(h, (const void *)l);
+    case 0x0d: return w && l ? WxeNativeGetTextA(h, (void *)l, w > INT32_MAX ? INT32_MAX : (int)w) : 0;
+    case 0x0e: return WxeNativeTextLengthA(h);
     }
     return DefWindowProcW(h, msg, w, l);
 }

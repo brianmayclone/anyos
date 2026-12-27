@@ -211,6 +211,11 @@ pub(super) fn sample(vm: &mut Vm, viewport: [u32; 2], time: u64) -> JsValue {
             .map(|(v, percent)| if percent { v * rw / 100. } else { v });
         let mut entries = Vec::new();
         for target in &mut group.targets {
+            // The next layout tells about elements that no layout has seen.
+            let id = bridge.resolve_node_id(extract_node_id_pub(&target.element));
+            if target.previous.is_none() && id.is_none_or(|id| id >= bridge.geometry.len()) {
+                continue;
+            }
             let frame = rect(&target.element);
             let (x, y, w, h) = frame.unwrap_or_default();
             let x0 = x.max(rx - left);

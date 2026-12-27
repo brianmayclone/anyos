@@ -133,6 +133,19 @@ pub fn resolve_inset(
     value
 }
 
+impl ComputedStyle {
+    /// Whether its height or place depends on the height of its parent.
+    pub(crate) fn uses_parent_height(&self) -> bool {
+        self.height_pct.is_some() || self.mixed.height_calc.is_some() || self.moves_by_parent_height()
+    }
+
+    /// Whether it is moved by a share of the height of its parent.
+    pub(crate) fn moves_by_parent_height(&self) -> bool {
+        let share = |calc: Option<(i32, i32)>| calc.is_some_and(|(_, percent)| percent != 0);
+        self.position == super::Position::Relative && (share(self.mixed.top_calc) || share(self.mixed.bottom_calc))
+    }
+}
+
 pub fn resolve_margins(style: &ComputedStyle, containing_width: i32) -> (i32, i32, i32, i32) {
     let mt = style
         .mixed.margin_top_calc

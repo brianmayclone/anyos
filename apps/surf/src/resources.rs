@@ -1220,6 +1220,7 @@ struct IframeSnapshotCandidate {
     width: u32,
     height: u32,
     runs_scripts: bool,
+    saves_files: bool,
 }
 
 pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usize) -> usize {
@@ -1344,6 +1345,8 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                 width: w.max(1).min(1920) as u32,
                 height: h.max(1).min(1200) as u32,
                 runs_scripts: libwebview::sandbox::runs_scripts(dom, node_id),
+                // Advertisements often lie in frames within frames.
+                saves_files: within.is_empty() && libwebview::sandbox::saves_files(dom, node_id),
             });
         }
         }
@@ -1379,6 +1382,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                     width: candidate.width,
                     height: candidate.height,
                     runs_scripts: candidate.runs_scripts,
+                    saves_files: candidate.saves_files,
                     generation,
                 });
                 submitted += 1;

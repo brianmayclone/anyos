@@ -1,4 +1,5 @@
 //! Mouse, keyboard and clipboard of the desktop for the app.
+use super::characters::{plain, sign};
 use super::protocol::event;
 use super::layout::resized;
 use super::{app, send};
@@ -30,39 +31,6 @@ pub(super) fn special(code: u32) -> Option<i32> {
     })
 }
 
-/// Android key code of a character on the main block.
-pub(super) fn plain(key: &ui::KeyEvent) -> Option<i32> {
-    let c = match (char::from_u32(key.char_code), key.keycode) {
-        // With Ctrl held the character can be a control code.
-        (Some(c), _) if c > ' ' => c,
-        (_, ui::KEY_SPACE) => ' ',
-        (_, code) => char::from_u32(code).filter(|c| c.is_ascii())?,
-    };
-    Some(match c.to_ascii_lowercase() {
-        c @ 'a'..='z' => 29 + c as i32 - 'a' as i32,
-        c @ '0'..='9' => 7 + c as i32 - '0' as i32,
-        ' ' => 62,
-        _ => return None,
-    })
-}
-
-/// Android key code of a sign in a shortcut, such as Ctrl and plus to enlarge a page.
-fn sign(key: &ui::KeyEvent) -> Option<i32> {
-    Some(match char::from_u32(key.char_code).filter(|c| *c > ' ').or_else(|| char::from_u32(key.keycode))? {
-        ',' => 55,
-        '.' => 56,
-        '-' => 69,
-        '=' => 70,
-        '[' => 71,
-        ']' => 72,
-        '\\' => 73,
-        ';' => 74,
-        '/' => 76,
-        '+' => 81,
-        _ => return None,
-    })
-}
-
 pub(super) fn key(key: &ui::KeyEvent, action: i32) {
     if key.keycode == ui::KEY_ESCAPE {
         if action == 0 {
@@ -77,8 +45,8 @@ pub(super) fn key(key: &ui::KeyEvent, action: i32) {
         }
     }
     let shortcut = key.ctrl() && !key.alt();
-    let code = special(key.keycode).or_else(|| (shortcut || !app().typing).then(|| plain(key)).flatten())
-        .or_else(|| shortcut.then(|| sign(key)).flatten());
+    let code = special(key.keycode).or_else(|| (shortcut || !app().typing).then(|| plain(if key.keycode == ui::KEY_SPACE { ' ' as u32 } else { key.char_code })).flatten())
+        .or_else(|| shortcut.then(|| sign(key.char_code)).flatten());
     if let Some(code) = code {
         if shortcut && action == 0 {
             offer_clipboard();

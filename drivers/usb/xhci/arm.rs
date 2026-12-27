@@ -9,25 +9,6 @@ pub(super) fn delay_ms(ms: u32) {
     crate::arch::hal::delay_ms(u64::from(ms));
 }
 
-// A DMA master can be outside the CPUs' inner shareable domain.
-#[inline]
-pub(super) fn publish() {
-    // All TRB words precede the producer cycle bit.
-    unsafe { core::arch::asm!("dmb oshst", options(nostack, preserves_flags)); }
-}
-
-#[inline]
-pub(super) fn consume() {
-    // The event cycle bit precedes reads of status and any received bytes.
-    unsafe { core::arch::asm!("dmb oshld", options(nostack, preserves_flags)); }
-}
-
-#[inline]
-pub(super) fn before_mmio() {
-    // Finish event reads before ERDP, and publish requests before doorbells.
-    unsafe { core::arch::asm!("dmb osh", options(nostack, preserves_flags)); }
-}
-
 pub(super) fn window(p: &PciDevice) -> Option<(u64, u64)> {
     if !pci::dma_coherent() {
         return None;
@@ -50,7 +31,7 @@ pub(super) fn map(p: &PciDevice, phys: u64, bytes: u64) -> Option<u64> {
     if enabled == 0xffff || enabled & 6 != 6 {
         return None;
     }
-    consume();
+    crate::arch::hal::device::after_read();
     Some(mmio)
 }
 

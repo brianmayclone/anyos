@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Property sheets and wizards for PE32+. The frame and its pages are ordinary
 // dialogs of the calling thread, the tabs are the native tab control.
+DISPATCH_IMPORT int SetWindowTextW(uintptr_t, const void *);
 typedef struct {
     u32 size, flags;
     uintptr_t instance;

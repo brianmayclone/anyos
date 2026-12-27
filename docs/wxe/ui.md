@@ -602,7 +602,7 @@ bitmap formats are later milestones.
 ## Windows of other processes
 
 A process can address the windows of every process of the same user and session
-(`kernel/src/syscall/windows/ui/peers.rs`, `win32/peers64.h`; PE32+ only).
+(`kernel/src/syscall/windows/ui/peers.rs`, `win32/peers.h`).
 
 - **Queries** (`IsWindow`, `GetWindowRect`, `GetClassName`, `GetParent`,
   `GetAncestor`, styles, thread and process) are answered by the kernel from the
@@ -611,8 +611,10 @@ A process can address the windows of every process of the same user and session
   them, also while it waits inside a call of its own, so calls can nest in both
   directions. `WM_COPYDATA`, `WM_SETTEXT` and `WM_GETTEXT` copy their buffers.
   Other messages with pointers fail with 50 when sent and 1159 when posted. If
-  the owner ends, the sender's call returns 0.
-- **Containment**: `CreateWindowEx` with `WS_CHILD` and a foreign parent, and
+  the owner ends, the sender's call returns 0. Programs of 32 and 64 bits reach
+  each other. A 32-bit message loop learns together with its input that a call
+  waits, so it asks the kernel nothing more.
+- **Containment** (64 bits only): `CreateWindowEx` with `WS_CHILD` and a foreign parent, and
   `SetParent` from either side, put a window with its own native surface inside a
   window of another process. The kernel stores the relation. The host process
   announces it with `CMD_SET_EMBEDDED`, and the compositor asks the kernel for the
@@ -691,6 +693,23 @@ without a resize frame. If a program asks for more, WXE cuts the size as
 Windows does, unless the window is a popup or child without such a frame.
 WXE does not send `WM_GETMINMAXINFO` for this. `windows_window_size.c`
 checks it.
+
+## Popups with a title bar
+
+A window with `WS_POPUP` and the whole `WS_CAPTION` has the same frame as a
+normal window: the client area is smaller than the window by what
+`AdjustWindowRectEx` adds. Qt creates its windows like this. A 64-bit program
+can take the frame away in `WM_NCCALCSIZE`. Popups without a title bar, such as
+menus and tooltips, have no frame. `windows_window_size.c` and
+`windows_caption.c` check it.
+
+## WM_MOVE of top-level windows
+
+`DefWindowProc` answers `WM_WINDOWPOSCHANGED` with `WM_MOVE` when the position
+changed, also while the window is hidden. The message carries the origin of the
+client area. Qt keeps the position of a window from it and uses it again for
+the next size. `WM_SIZE` of a top-level window comes from the desktop.
+`windows_window_size.c` checks the position.
 
 ## Group boxes and labels on the program's background
 

@@ -27,6 +27,13 @@ API int GetClientRect(H, int *);
 API int GetWindowPlacement(H, Placement *);
 API int SetWindowPlacement(H, const Placement *);
 API int GetSystemMetrics(int);
+API int SystemParametersInfoW(U, U, void *, U);
+static int place(const Placement *p, const int *screen) { // WINDOWPLACEMENT counts from the work area
+    int work[4];
+    if (!SystemParametersInfoW(0x30, 0, work, 0)) return 0;
+    for (int i = 0; i < 4; ++i) if (p->r[i] != screen[i] - work[i & 1]) return 0;
+    return 1;
+}
 
 static int size_state = -1, state_changes, active = -1, closing;
 static H proc(H h, U m, H w, H l) {
@@ -75,8 +82,8 @@ void mainCRTStartup(void) {
     static const W frame[] = {'f', 'r', 'a', 'm', 'e', 0}, plain[] = {'p', 'l', 'a', 'i', 'n', 0};
     Class own = {.proc = whole, .inst = c.inst, .name = frame}, usual = {.proc = DefWindowProcW, .inst = c.inst, .name = plain};
     if (!RegisterClassW(&own) || !RegisterClassW(&usual)) ExitProcess(20);
-    if (caption_of(c.inst, frame, 0x00c80000)) ExitProcess(21);
-    if (caption_of(c.inst, plain, 0x00c80000) < 10) ExitProcess(22);
+    if (caption_of(c.inst, frame, 0x00c80000) || caption_of(c.inst, frame, 0x80c80000)) ExitProcess(21);
+    if (caption_of(c.inst, plain, 0x00c80000) < 10 || caption_of(c.inst, plain, 0x80c80000) < 10) ExitProcess(22);
     H h = CreateWindowExW(0, name, name, 0x00cf0000, 100, 90, 500, 400, 0, 0, c.inst, 0);
     if (!h) ExitProcess(2);
     ShowWindow(h, 5);
@@ -91,7 +98,7 @@ void mainCRTStartup(void) {
     ShowWindow(h, 3);
     if (!IsZoomed(h)) ExitProcess(6); // at once, before any message
     Placement p = {.length = sizeof p};
-    if (!GetWindowPlacement(h, &p) || p.show != 3 || !same(p.r, normal)) ExitProcess(7);
+    if (!GetWindowPlacement(h, &p) || p.show != 3 || !place(&p, normal)) ExitProcess(7);
     if (!wait_state(2) || !IsZoomed(h) || !state_changes) ExitProcess(8);
     if (!GetWindowRect(h, big) || big[2] - big[0] <= 500 || !GetClientRect(h, client)) ExitProcess(9);
     if (client[2] != big[2] - big[0] || client[3] != big[3] - big[1]) ExitProcess(10); // no second caption
@@ -106,7 +113,7 @@ void mainCRTStartup(void) {
     if (!wait_state(0) || IsZoomed(h) || state_changes == before) ExitProcess(14);
     for (int i = 0; i < 100 && !(GetWindowRect(h, now) && same(now, normal)); ++i) { wait_state(9 - 9); Sleep(10); }
     if (!same(now, normal)) ExitProcess(15);
-    if (!GetWindowPlacement(h, &p) || p.show != 1 || !same(p.r, normal)) ExitProcess(16);
+    if (!GetWindowPlacement(h, &p) || p.show != 1 || !place(&p, normal)) ExitProcess(16);
 
     size_state = -1;
     SendMessageW(h, 0x112, 0xf030, 0); // SC_MAXIMIZE

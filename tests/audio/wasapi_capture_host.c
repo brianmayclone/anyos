@@ -22,13 +22,14 @@ struct Object {
     uintptr_t event;
     u32 rate, channels, tag, align, capacity, reserved, flow, packet_limit, first, packets, remainder;
     u64 written;
-    float volume;
-    int mute, lost, heard;
+    struct { float volume; int mute; } *session;
+    int lost, heard;
     u8 *buffer;
     Packet *packet;
     int64_t due;
 };
 static Object o;
+static __typeof__(*o.session) sound = {.volume = 1};
 static u32 now, played, taken; // ms and frames
 static u32 stop_at, stop_for, pause_at, pause_for, end;
 static u32 got, silent, holes, backwards;
@@ -81,7 +82,7 @@ static u32 WxePlayback(u32 op, const void *data, u32 bytes) {
 static int run(const char *name, u32 stop, u32 pause, u32 least, u32 most) {
     now = played = taken = got = silent = holes = backwards = before = stamp = 0;
     stop_at = 2000, stop_for = stop, pause_at = pause ? 3000 : 100000, pause_for = pause, end = 6000;
-    o = (Object){.running = 1, .rate = 48000, .channels = 2, .tag = 1, .align = 4, .volume = 1, .packet_limit = 22};
+    o = (Object){.running = 1, .rate = 48000, .channels = 2, .tag = 1, .align = 4, .session = &sound, .packet_limit = 22};
     o.capacity = o.packet_limit * PACKET;
     o.buffer = calloc(o.capacity, 4), o.packet = calloc(o.packet_limit, sizeof *o.packet);
     capture_work(&o);

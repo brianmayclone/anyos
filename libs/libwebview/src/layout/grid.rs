@@ -30,9 +30,19 @@ pub(super) struct GridSpace<'a> {
     /// None if the height depends on the content.
     pub height: Option<i32>,
     pub min_height: i32,
-    /// Track sizes and gap of the parent grid for a subgrid.
-    pub columns: Option<(&'a [i32], i32)>,
-    pub rows: Option<(&'a [i32], i32)>,
+    pub max_height: Option<i32>,
+    /// Tracks of the parent grid for a subgrid.
+    pub columns: Option<Tracks<'a>>,
+    pub rows: Option<Tracks<'a>>,
+}
+
+/// The tracks of a grid that a subgrid spans.
+#[derive(Clone, Copy)]
+pub(super) struct Tracks<'a> {
+    sizes: &'a [i32],
+    gap: i32,
+    /// Names of the lines around the tracks, one more than there are tracks.
+    lines: &'a [Vec<String>],
 }
 
 enum Source {
@@ -89,18 +99,22 @@ impl Axis {
         list: Option<&TrackList>,
         auto: &[TrackSize],
         gap: i32,
-        inherited: Option<(&[i32], i32)>,
+        inherited: Option<Tracks>,
         size: Option<i32>,
         area_tracks: usize,
     ) -> Self {
         let auto = if auto.is_empty() { vec![AUTO_TRACK] } else { auto.to_vec() };
         let mut axis = Self { tracks: Vec::new(), lines: vec![Vec::new()], fitted: 0..0, auto, gap, limited: false };
         if let Some(list) = list {
-            if let (true, Some((sizes, gap))) = (list.subgrid, inherited) {
-                axis.tracks = sizes.iter().map(|&px| fixed_track(px)).collect();
+            if let (true, Some(outer)) = (list.subgrid, inherited) {
+                axis.tracks = outer.sizes.iter().map(|&px| fixed_track(px)).collect();
                 axis.lines = list.lines.clone();
-                axis.lines.resize(sizes.len() + 1, Vec::new());
-                axis.gap = gap;
+                axis.lines.resize(outer.sizes.len() + 1, Vec::new());
+                // The names of the parent grid apply too (section 9).
+                for (own, names) in axis.lines.iter_mut().zip(outer.lines) {
+                    own.extend_from_slice(names);
+                }
+                axis.gap = outer.gap;
                 axis.limited = true;
                 return axis;
             }
@@ -145,6 +159,11 @@ impl Axis {
         }
         self.tracks.splice(repeat.at..repeat.at, tracks);
         self.lines.splice(repeat.at..=repeat.at, lines);
+    }
+
+    /// The tracks of an item that is a subgrid. `sizes` are those of all tracks.
+    fn part<'a>(&'a self, sizes: &'a [i32], (start, span): Span) -> Tracks<'a> {
+        Tracks { sizes: &sizes[start..start + span], gap: self.gap, lines: &self.lines[start..=start + span] }
     }
 
     fn name_lines(&mut self, areas: &[GridArea], edges: impl Fn(&GridArea) -> (i32, i32)) {
@@ -238,12 +257,14 @@ impl Axis {
             // The pattern of automatic tracks repeats backwards from line 1.
             let extra: Vec<_> = (0..before).map(|t| self.auto[(auto - (before - t) % auto) % auto]).collect();
             self.tracks.splice(0..0, extra);
+            self.lines.splice(0..0, vec![Vec::new(); before]);
             self.fitted = self.fitted.start + before..self.fitted.end + before;
         }
         let explicit = self.tracks.len();
         while self.tracks.len() < count {
             self.tracks.push(self.auto[(self.tracks.len() - explicit) % auto]);
         }
+        self.lines.resize(self.tracks.len() + 1, Vec::new());
     }
 
     /// Remove the empty tracks of `repeat(auto-fit)` along with their gaps.
@@ -260,6 +281,11 @@ impl Axis {
         let keep = |track: usize| used[track] || !fitted.contains(&track);
         for (start, _) in spans {
             *start -= (0..*start).filter(|&track| !keep(track)).count();
+        }
+        // The lines on both sides of a removed track become one.
+        for track in (0..self.tracks.len()).rev().filter(|&track| !keep(track)) {
+            let names = self.lines.remove(track + 1);
+            self.lines[track].extend(names);
         }
         let mut track = 0;
         self.tracks.retain(|_| {
@@ -565,7 +591,7 @@ fn uses_subgrid(style: &ComputedStyle, list: &Option<alloc::sync::Arc<TrackList>
 /// Collect the items of a subgrid with their columns in the parent grid. What
 /// surrounds the subgrid adds to the items at its edges (section 9).
 fn collect_subgrid_columns<'a>(
-    cx: &Context<'a>, id: NodeId, columns: Span, edges: (i32, i32), basis: i32, out: &mut Vec<(Item<'a>, i32)>,
+    cx: &Context<'a>, id: NodeId, outer: Tracks, first: usize, edges: (i32, i32), basis: i32, out: &mut Vec<(Item<'a>, i32)>,
 ) {
     let style = &cx.styles[id];
     let (_, right, _, left) = super::resolve_margins(style, basis);
@@ -574,18 +600,18 @@ fn collect_subgrid_columns<'a>(
         edges.1 + right + style.padding_right + style.border_right.width,
     );
     let mut items = collect_items(cx, id, cx.pseudo.children(cx.dom, id));
-    let sizes = vec![0; columns.1];
-    let space = GridSpace { columns: Some((&sizes, 0)), ..GridSpace::default() };
-    arrange(style, &space, None, &mut items);
+    let space = GridSpace { columns: Some(outer), ..GridSpace::default() };
+    let columns = arrange(style, &space, None, &mut items).columns;
     for mut item in items {
         let extra = (
             if item.columns.0 == 0 { edges.0 } else { 0 },
-            if item.columns.0 + item.columns.1 == columns.1 { edges.1 } else { 0 },
+            if item.columns.0 + item.columns.1 == outer.sizes.len() { edges.1 } else { 0 },
         );
-        item.columns.0 += columns.0;
+        let own = item.columns;
+        item.columns.0 += first;
         match item.source {
             Source::Element(inner) if uses_subgrid(item.style, &item.style.grid.grid_template_columns) =>
-                collect_subgrid_columns(cx, inner, item.columns, extra, basis, out),
+                collect_subgrid_columns(cx, inner, columns.part(outer.sizes, own), item.columns.0, extra, basis, out),
             _ => out.push((item, extra.0 + extra.1)),
         }
     }
@@ -599,13 +625,15 @@ fn size_columns(
     items: &mut [Item],
 ) -> Vec<i32> {
     let basis = if let Space::Definite(width) = space { width } else { 0 };
-    // Items of subgrids take part instead of the subgrids.
+    // Items of subgrids take part instead of the subgrids. Their places do not
+    // depend on the sizes.
+    let unknown = vec![0; axis.tracks.len()];
     let mut inner = Vec::new();
     let mut own = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
         match item.source {
             Source::Element(id) if uses_subgrid(item.style, &item.style.grid.grid_template_columns) =>
-                collect_subgrid_columns(cx, id, item.columns, (0, 0), basis, &mut inner),
+                collect_subgrid_columns(cx, id, axis.part(&unknown, item.columns), item.columns.0, (0, 0), basis, &mut inner),
             _ => own.push(index),
         }
     }
@@ -696,8 +724,8 @@ pub(super) fn layout_grid(
     let mut items = collect_items(&cx, container, child_ids);
     let Placement { columns, rows } = arrange(style, &space, Some(width), &mut items);
 
-    let inherited = |tracks: Option<(&[i32], i32)>, count: usize| {
-        let mut sizes = tracks.map_or(Vec::new(), |(sizes, _)| sizes.to_vec());
+    let inherited = |tracks: Option<Tracks>, count: usize| {
+        let mut sizes = tracks.map_or(Vec::new(), |tracks| tracks.sizes.to_vec());
         sizes.resize(count, 0);
         sizes
     };
@@ -726,8 +754,7 @@ pub(super) fn layout_grid(
             .or(space.height.filter(|_| single));
         item.layout = lay_out_item(&cx, item, style, area, height, None);
         if let (Some(bx), Source::Element(id)) = (&mut item.layout, &item.source) {
-            let (start, span) = item.columns;
-            lay_out_subgrid(&cx, *id, bx, Some((&widths[start..start + span], columns.gap)), None);
+            lay_out_subgrid(&cx, *id, bx, Some(columns.part(&widths, item.columns)), None);
         }
     }
 
@@ -743,8 +770,13 @@ pub(super) fn layout_grid(
             Some(height) => size(Space::Definite(height)),
             None => {
                 let heights = size(Space::Open);
-                if total(&heights, rows.gap) < space.min_height {
+                let used = total(&heights, rows.gap);
+                // Flexible rows share what the limits leave (CSS Grid 2, 12.7.1).
+                let flexible = || rows.tracks.iter().any(|track| matches!(track.max, TrackBreadth::Fr(_)));
+                if used < space.min_height {
                     size(Space::Definite(space.min_height))
+                } else if let Some(most) = space.max_height.filter(|&most| used > most.max(space.min_height) && flexible()) {
+                    size(Space::Definite(most.max(space.min_height)))
                 } else {
                     heights
                 }
@@ -761,12 +793,10 @@ pub(super) fn layout_grid(
         let Some(mut bx) = item.layout.take() else { continue };
         let area = (extent(&widths, item.columns, column_gap), extent(&heights, item.rows, row_gap));
         if let Source::Element(id) = item.source {
-            let (column, columns_spanned) = item.columns;
-            let (row, rows_spanned) = item.rows;
             lay_out_subgrid(
                 &cx, id, &mut bx,
-                Some((&widths[column..column + columns_spanned], columns.gap)),
-                Some((&heights[row..row + rows_spanned], rows.gap)),
+                Some(columns.part(&widths, item.columns)),
+                Some(rows.part(&heights, item.rows)),
             );
         }
         let (margin_top, margin_right, margin_bottom, margin_left) = item.margins(width);
@@ -787,8 +817,9 @@ pub(super) fn layout_grid(
                 let current = if stretches { room } else { bx.height };
                 super::constrained_outer_size(own, false, area.1, edges, current)
             });
-            if target != bx.height {
-                if depends_on_height(&cx, &item.source) {
+            let moves = matches!(item.source, Source::Element(id) if super::flex::moves_children(dom, cx.styles, cx.pseudo, id));
+            if target != bx.height || moves {
+                if moves || depends_on_height(&cx, &item.source) {
                     if let Some(again) = lay_out_item(&cx, item, style, area.0, Some(area.1), Some(target)) {
                         bx = again;
                     }
@@ -855,8 +886,7 @@ fn depends_on_height(cx: &Context, source: &Source) -> bool {
         || cx.pseudo.children(cx.dom, id).iter().any(|&child| {
             let style = &cx.styles[child];
             style.display != Display::None
-                && (style.height_pct.is_some() || style.mixed.height_calc.is_some()
-                    || matches!(style.position, Position::Absolute))
+                && (style.uses_parent_height() || matches!(style.position, Position::Absolute))
         })
 }
 
@@ -917,8 +947,8 @@ fn lay_out_subgrid(
     cx: &Context,
     id: NodeId,
     bx: &mut LayoutBox,
-    columns: Option<(&[i32], i32)>,
-    rows: Option<(&[i32], i32)>,
+    columns: Option<Tracks>,
+    rows: Option<Tracks>,
 ) {
     let style = &cx.styles[id];
     let uses = |list: &Option<alloc::sync::Arc<TrackList>>| list.as_ref().is_some_and(|list| list.subgrid);
@@ -932,22 +962,22 @@ fn lay_out_subgrid(
     let across = bx.padding.left + bx.padding.right + bx.border_left_width + bx.border_right_width;
     let down = bx.padding.top + bx.padding.bottom + bx.border_top_width + bx.border_bottom_width;
     // The edges of the subgrid lie within its first and last track.
-    let inset = |tracks: Option<(&[i32], i32)>, first: i32, last: i32| {
-        tracks.map(|(sizes, gap)| {
-            let mut sizes = sizes.to_vec();
+    let inset = |tracks: Option<Tracks>, first: i32, last: i32| {
+        tracks.map(|tracks| {
+            let mut sizes = tracks.sizes.to_vec();
             if let Some(size) = sizes.first_mut() {
                 *size = (*size - first).max(0);
             }
             if let Some(size) = sizes.last_mut() {
                 *size = (*size - last).max(0);
             }
-            (sizes, gap)
+            sizes
         })
     };
-    let columns = inset(
+    let column_sizes = inset(
         columns.filter(|_| by_column), bx.padding.left + bx.border_left_width, bx.padding.right + bx.border_right_width,
     );
-    let rows = inset(
+    let row_sizes = inset(
         rows.filter(|_| by_row), bx.padding.top + bx.border_top_width, bx.padding.bottom + bx.border_bottom_width,
     );
     let children = cx.pseudo.children(cx.dom, id);
@@ -961,8 +991,9 @@ fn lay_out_subgrid(
             width: bx.width - across,
             height: style.height.map(inner),
             min_height: inner(style.mixed.min_height_calc.map_or(style.min_height, |(px, _)| px / 100).max(0)),
-            columns: columns.as_ref().map(|(sizes, gap)| (sizes.as_slice(), *gap)),
-            rows: rows.as_ref().map(|(sizes, gap)| (sizes.as_slice(), *gap)),
+            max_height: style.max_height.filter(|&most| most > 0).map(inner),
+            columns: columns.zip(column_sizes.as_deref()).map(|(tracks, sizes)| Tracks { sizes, ..tracks }),
+            rows: rows.zip(row_sizes.as_deref()).map(|(tracks, sizes)| Tracks { sizes, ..tracks }),
         },
         bx, cx.images, cx.viewport_w,
     );
@@ -1094,6 +1125,22 @@ mod tests {
             "<div id=k style='display:grid;width:600px;grid-template-columns:1fr 1fr;row-gap:8px'>{}{}</div>",
             card(["a", "b", "c"], [50, 20, 20]), card(["d", "e", "f"], [20, 70, 20]),
         )), "0,0,600,158 1,1,298,50 1,59,298,20 1,137,298,20 301,1,298,20 301,59,298,70 301,137,298,20");
+    }
+
+    #[test]
+    fn a_subgrid_knows_the_line_names_of_its_parent() {
+        // As Chrome places them.
+        assert_eq!(places("<style>.w{display:grid;grid-template-columns:[full-start] 50px [col-start] repeat(4,60px) [col-end] 50px [full-end];column-gap:10px}\
+             .f{display:grid;grid-column:full;grid-template-columns:subgrid}.f div{height:20px}</style>\
+             <div class=w><div class=f><div id=a style='grid-column:col'></div><div id=b style='grid-column:col-start/span 2'></div>\
+             <div id=c style='grid-column:full'></div></div>\
+             <div class=f style='grid-template-columns:subgrid [x] [y]'><div id=d style='grid-column:y'></div></div>\
+             <div class=f style='grid-column:col'><div class=f style='grid-column:2/-1'><div id=e style='grid-column:1/col-end'></div></div></div></div>"),
+            "60,0,270,20 60,20,130,20 0,40,390,20 60,60,60,20 130,80,200,20");
+        // An implicit track in front moves the names along.
+        assert_eq!(places("<div style='display:grid;grid-template-columns:[m] 40px [n] 40px;grid-auto-columns:30px'>\
+             <div style='grid-column:-4;height:9px'></div><div style='display:grid;grid-column:1/3;grid-template-columns:subgrid'>\
+             <div id=a style='grid-column:n;height:9px'></div></div></div>"), "70,0,40,9");
     }
 
     #[test]

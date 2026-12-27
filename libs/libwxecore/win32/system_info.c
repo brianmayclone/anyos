@@ -77,14 +77,6 @@ int WIN(SetConsoleCtrlHandler, 8) SetConsoleCtrlHandler(void *handler, int add) 
     (void)add;
     return 1; // The native terminal ends a console program directly.
 }
-int WIN(ReadConsoleW, 20) ReadConsoleW(u32 handle, u16 *out, u32 count, u32 *done, const void *control) {
-    (void)handle;
-    (void)out;
-    (void)count;
-    (void)control;
-    if (done) *done = 0;
-    return fail(NOT_SUPPORTED);
-}
 int WIN(DeviceIoControl, 32) DeviceIoControl(u32 device, u32 code, void *in, u32 in_size, void *out, u32 out_size,
                                              u32 *done, void *overlapped) {
     (void)device;

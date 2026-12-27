@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: MIT
-// WXE regular file handles are native CRT descriptors. Binary descriptors
-// need no separate text translation buffer or per-process shadow table.
+// WXE file handles are native CRT descriptors, see descriptor_mode.h for what
+// they know beyond that.
 CRT int _wsopen_s(int *out, const u16 *path, int flags, int sharing, int permissions) {
     enum {
-        WRITE = 1, UPDATE = 2, RANDOM_ACCESS = 0x10, SEQUENTIAL = 0x20, NOINHERIT = 0x80,
+        WRITE = 1, UPDATE = 2, APPEND = 8, TEMPORARY = 0x40, SHORT_LIVED = 0x1000, TEXT = 0x4000, RANDOM_ACCESS = 0x10, SEQUENTIAL = 0x20, NOINHERIT = 0x80,
         CREATE = 0x100, TRUNCATE = 0x200, EXCLUSIVE = 0x400, BINARY = 0x8000
     };
     if (!out)
         return crt_errno = 22;
     *out = -1;
     int mode = flags & 3;
-    if (!path || !*path || !(flags & BINARY) ||
-        flags & ~(WRITE | UPDATE | RANDOM_ACCESS | SEQUENTIAL | NOINHERIT |
+    if (!path || !*path || 
+        flags & ~(APPEND | TEMPORARY | SHORT_LIVED | TEXT | WRITE | UPDATE | RANDOM_ACCESS | SEQUENTIAL | NOINHERIT |
                   CREATE | TRUNCATE | EXCLUSIVE | BINARY) ||
         mode == 3 || (!mode && (flags & TRUNCATE)) ||
-        ((flags & EXCLUSIVE) && !(flags & CREATE)) ||
         ((flags & CREATE) && (permissions & ~0x180)))
         return crt_errno = 22;
     u32 share;
@@ -34,12 +33,18 @@ CRT int _wsopen_s(int *out, const u16 *path, int flags, int sharing, int permiss
         void *descriptor;
         int inherit;
     } attrs = {sizeof attrs, NULL, !(flags & NOINHERIT)};
-    u32 attributes = (flags & CREATE) && permissions == 0x100 ? 1 : 0x80;
+    u32 attributes = (flags & CREATE) && !(permissions & 0x80) ? 1 : 0x80; // without _S_IWRITE
+    if (flags & TEMPORARY) attributes |= 0x04000000, access |= 0x10000, share |= 4; // removed by its last close
     uintptr_t fd = CreateFileW(path, access, share, (const void *)&attrs, creation, attributes, 0);
     if (fd == UINTPTR_MAX) {
         u32 e = GetLastError();
-        return crt_errno = e == 2 || e == 3 ? 2 : e == 80 || e == 183 ? 17 :
-                           e == 8 ? 12 : e == 87 ? 22 : 13;
+        return crt_errno = e == 2 || e == 3 || e == 206 ? 2 : e == 80 || e == 183 ? 17 :
+                           e == 8 ? 12 : e == 87 || e == 123 ? 22 : e == 4 ? 24 : e == 112 ? 28 : 13;
+    }
+    const int text = flags & TEXT || (!(flags & BINARY) && !default_binary());
+    if (!set_mode_of((int)fd, (text ? FD_TEXT : 0) | (flags & APPEND ? FD_APPEND : 0))) {
+        CloseHandle(fd);
+        return crt_errno = 24; // EMFILE
     }
     *out = (int)fd;
     return 0;
@@ -52,17 +57,14 @@ CRT int _wsopen_dispatch(const u16 *path, int flags, int sharing, int permission
     return _wsopen_s(out, path, flags, sharing, secure ? permissions : permissions & 0x180);
 }
 
-#ifdef _M_IX86
-int __stdcall SetFilePointerEx(u32, int64_t, int64_t *, u32);
-#else
-IMPORT int SetFilePointerEx(uintptr_t, int64_t, int64_t *, u32);
-#endif
 CRT int64_t _lseeki64(int fd, int64_t offset, int method) {
     int64_t pos;
-    if (fd < 0 || (unsigned)method > 2 || !SetFilePointerEx(fd, offset, &pos, method)) {
+    if (fd < 0 || (unsigned)method > 2 || !SetFilePointerEx(handle_of(fd), offset, &pos, method)) {
         crt_errno = fd < 0 || ((unsigned)method <= 2 && GetLastError() == 6) ? 9 : 22;
         return -1;
     }
+    DescriptorMode *m = mode_of(fd);
+    if (m) m->flags &= (u8)~(FD_END | FD_HELD);
     return pos;
 }
 
@@ -71,15 +73,18 @@ static int descriptor_transfer(int fd, void *data, unsigned count, int writing) 
         crt_errno = fd < 0 ? 9 : 22;
         return -1;
     }
-    uintptr_t h = fd < 3 ? GetStdHandle(-10 - fd) : (uintptr_t)fd;
+    uintptr_t h = handle_of(fd);
+    DescriptorMode *m = mode_of(fd);
+    if (writing && m && m->flags & FD_APPEND) SetFilePointerEx(h, 0, NULL, 2);
+    if (m && m->flags & FD_TEXT) return writing ? write_text(h, data, count) : read_text(h, m, data, count);
     unsigned done = 0;
     while (done < count) {
         u32 n = count - done, actual = 0;
         if (n > 65536)
             n = 65536;
         u8 *ptr = (u8 *)data + done;
-        if (!(writing ? WriteFile(h, ptr, n, &actual, NULL) : ReadFile(h, ptr, n, &actual, NULL))) {
-            crt_errno = GetLastError() == 6 ? 9 : 5;
+        if (writing ? !WriteFile(h, ptr, n, &actual, NULL) : !read_some(h, ptr, n, &actual)) {
+            if (writing) crt_errno = io_errno(GetLastError());
             return done ? (int)done : -1;
         }
         done += actual;
@@ -107,7 +112,7 @@ CRT int _wopen(const u16 *path, int flags, ...) {
         permissions = va_arg(args, int);
         va_end(args);
     }
-    return _wsopen_s(&fd, path, flags, 0x40, permissions) ? -1 : fd;
+    return _wsopen_s(&fd, path, flags, 0x40, permissions & 0x180) ? -1 : fd;
 }
 
 CRT int _open(const char *path, int flags, ...) {
@@ -150,15 +155,30 @@ CRT intptr_t _get_osfhandle(int fd) {
     return handle;
 }
 
+#endif
+
 CRT int _close(int fd) {
-    if (fd < 0 || !CloseHandle(fd < 3 ? GetStdHandle(-10 - fd) : (u32)fd)) {
+    // Forgotten first: as soon as the handle is closed, its number can be used again.
+    if (fd > 2) set_mode_of(fd, 0);
+    if (fd < 0 || !CloseHandle(handle_of(fd))) {
         crt_errno = 9;
         return -1;
     }
     return 0;
 }
-
-#endif
+// Files, pipes and devices. The descriptor owns the handle from now on.
+CRT int _open_osfhandle(intptr_t handle, int flags) {
+    const uintptr_t h = (uintptr_t)handle;
+    if (!h || h > INT32_MAX || !GetFileType(h)) {
+        crt_errno = 9;
+        return -1;
+    }
+    if (h > 2 && !set_mode_of((int)h, (flags & 0x4000 ? FD_TEXT : 0) | (flags & 8 ? FD_APPEND : 0))) {
+        crt_errno = 24;
+        return -1;
+    }
+    return (int)h;
+}
 
 CRT long _lseek(int fd, long offset, int method) {
     int64_t result = _lseeki64(fd, offset, method);

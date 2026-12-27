@@ -71,6 +71,13 @@ void start(void) {
     uint32_t count = 9;
     CHECK(7, !CALL1(props, 3, &count) && !count);
     CHECK(8, !CALL2(props, 6, &app_id, (&(Value){.type = 31, .text = u"Old"})));
+    // A BSTR is kept as VT_LPWSTR, as setup programs of Inno Setup give the id.
+    static const struct { uint32_t bytes; uint16_t text[6]; } bstr = {10, u"Basic"};
+    Value kept;
+    CHECK(50, !CALL2(props, 6, &app_id, (&(Value){.type = 8, .text = bstr.text})));
+    CHECK(51, !CALL2(props, 5, &app_id, &kept) && kept.type == 31 && equal(kept.text, bstr.text) && !PropVariantClear(&kept));
+    CHECK(52, !CALL2(props, 6, &app_id, (&(Value){.type = 8})));
+    CHECK(53, !CALL2(props, 5, &app_id, &kept) && kept.type == 31 && !*kept.text && !PropVariantClear(&kept));
     CHECK(9, !CALL2(props, 6, &hidden, (&(Value){.type = 11, .number = 0xffff})));
     CHECK(10, !CALL2(props, 6, &other, (&(Value){.type = 72, .guid = &store})));
     CHECK(11, !CALL2(props, 6, &pin, (&(Value){.type = 19, .number = 1})));

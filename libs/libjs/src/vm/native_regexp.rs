@@ -114,7 +114,8 @@ fn is_global_or_sticky(val: &JsValue) -> bool {
 }
 
 /// The flags in the order of the specification.
-const FLAGS: [(char, &str, fn(&RegexFlags) -> bool); 7] = [
+const FLAGS: [(char, &str, fn(&RegexFlags) -> bool); 8] = [
+    ('d', "hasIndices", |f| f.has_indices),
     ('g', "global", |f| f.global),
     ('i', "ignoreCase", |f| f.ignore_case),
     ('m', "multiline", |f| f.multiline),
@@ -188,7 +189,7 @@ pub(super) fn install_accessors(proto: &mut JsObject) {
         };
     }
     type Getter = fn(&mut Vm, &[JsValue]) -> JsValue;
-    let list: [(&str, Getter); 7] = flag!(0 1 2 3 4 5 6);
+    let list: [(&str, Getter); 8] = flag!(0 1 2 3 4 5 6 7);
     let texts: [(&str, Getter); 2] = [
         ("source", |vm, _| read(vm, "(?:)", |regex| JsValue::String(source_text(regex).into()))),
         ("flags", flags),
@@ -262,22 +263,12 @@ fn last_match_part(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// Build a match result array (like `exec` returns).
-fn build_exec_result(vm: &Vm, m: &crate::regexp::Match, input: &JsStr) -> JsValue {
+fn build_exec_result(vm: &Vm, regex: &Regex, m: &crate::regexp::Match, input: &JsStr) -> JsValue {
     let text = |range: (usize, usize)| JsValue::String(input.unit_slice(range.0, range.1).into());
     let groups = m.groups.iter().map(|group| group.map_or(JsValue::Undefined, text)).collect();
     let mut result = JsArray::from_vec(groups);
 
-    // ES2018: named groups as .groups property
-    let named = match m.named_groups.is_empty() {
-        true => JsValue::Undefined,
-        false => {
-            let named = JsValue::new_object();
-            for (name, index) in &m.named_groups {
-                named.set_property(name.clone(), result.get(*index as usize));
-            }
-            named
-        }
-    };
+    let named = named_values(m, &result);
     let names = &vm.regexp_names;
     result.properties.expect(3);
     for (name, value) in [
@@ -287,7 +278,28 @@ fn build_exec_result(vm: &Vm, m: &crate::regexp::Match, input: &JsStr) -> JsValu
     ] {
         result.properties.insert_key(name.clone(), Property::data(value));
     }
+    if regex.flags.has_indices {
+        let place = |(start, end): (usize, usize)| JsValue::new_array(vec![JsValue::Number(start as f64), JsValue::Number(end as f64)]);
+        let places = m.groups.iter().map(|group| group.map_or(JsValue::Undefined, place)).collect();
+        let mut places = JsArray::from_vec(places);
+        let named = named_values(m, &places);
+        places.properties.insert_key(names.groups.clone(), Property::data(named));
+        let places = JsValue::Array(Rc::new(RefCell::new(places)));
+        result.properties.insert("indices".into(), Property::data(places));
+    }
     JsValue::Array(Rc::new(RefCell::new(result)))
+}
+
+/// The entries of `list` that belong to groups with a name.
+fn named_values(m: &crate::regexp::Match, list: &JsArray) -> JsValue {
+    if m.named_groups.is_empty() {
+        return JsValue::Undefined;
+    }
+    let named = JsValue::new_object();
+    for (name, index) in &m.named_groups {
+        named.set_property(name.clone(), list.get(*index as usize));
+    }
+    named
 }
 
 // ── RegExp.prototype methods ──
@@ -338,7 +350,7 @@ pub fn regexp_exec(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             if is_global_or_sticky(&this) {
                 set_last_index(vm, &this, m.end);
             }
-            let result = build_exec_result(vm, &m, &input);
+            let result = build_exec_result(vm, &regex, &m, &input);
             remember(vm, &input, m.groups);
             result
         }
@@ -395,7 +407,7 @@ pub fn regexp_symbol_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         JsValue::new_array(elements)
     } else {
         match regex.exec_on(&subject(vm, &input, &regex), 0) {
-            Some(m) => build_exec_result(vm, &m, &input),
+            Some(m) => build_exec_result(vm, &regex, &m, &input),
             None => JsValue::Null,
         }
     }
@@ -535,7 +547,7 @@ pub fn string_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         // Non-global: return first exec result
         match regex.exec_on(&subject(vm, &this_str, &regex), 0) {
             Some(m) => {
-                let result = build_exec_result(vm, &m, &this_str);
+                let result = build_exec_result(vm, &regex, &m, &this_str);
                 remember(vm, &this_str, m.groups);
                 result
             }
@@ -814,7 +826,7 @@ fn match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let matches = regex.all_in(&subject(vm, &this_str, &regex));
     let elements: Vec<JsValue> = matches
         .iter()
-        .map(|m| build_exec_result(vm, m, &this_str))
+        .map(|m| build_exec_result(vm, &regex, m, &this_str))
         .collect();
     vm.iterator_over(
         super::iterators::Class::RegExpString,

@@ -11,7 +11,8 @@ use crate::dom::{Attr, Dom, NodeId, NodeType, Tag};
 // ---------------------------------------------------------------------------
 
 enum Token {
-    Doctype,
+    /// Whether it asks for the rules of old browsers.
+    Doctype(bool),
     StartTag {
         name: String,
         attrs: Vec<(String, String)>,
@@ -601,7 +602,7 @@ pub fn tokenize(html: &str) -> Vec<Token> {
                     pos += 1;
                 }
                 if bytes[declaration..pos].get(..7).is_some_and(|s| s.eq_ignore_ascii_case(b"doctype")) {
-                    tokens.push(Token::Doctype);
+                    tokens.push(Token::Doctype(crate::doctype::is_legacy(&html[declaration + 7..pos])));
                 } else {
                     tokens.push(Token::Comment { start: declaration, end: pos });
                 }
@@ -1090,7 +1091,12 @@ pub fn parse(html: &str) -> Dom {
 
     for tok in tokens {
         match tok {
-            Token::Doctype => dom.has_doctype = true,
+            Token::Doctype(legacy) => {
+                if !dom.has_doctype {
+                    dom.legacy_doctype = legacy;
+                }
+                dom.has_doctype = true;
+            }
             Token::Comment { start, end } => {
                 let parent = stack.last().copied().unwrap_or(root);
                 dom.add_node(NodeType::Comment(String::from(&html[start..end])), Some(parent));
@@ -1373,7 +1379,7 @@ fn parse_fragment_inner(html: &str, context: Tag, mut comments: Option<&mut allo
 
     for tok in tokens {
         match tok {
-            Token::Doctype => {}
+            Token::Doctype(_) => {}
             Token::Comment {start, end} => {
                 if let Some(map) = &mut comments {
                     let parent = stack.last().copied().unwrap_or(root);

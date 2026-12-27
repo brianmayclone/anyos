@@ -785,6 +785,10 @@ impl Control for TextArea {
             }
             EventResponse::CHANGED
         } else if keycode == KEY_ENTER {
+            if self.single_line() {
+                // Not for the text: the window may have a default button.
+                return EventResponse::IGNORED;
+            }
             if self.read_only || !self.insert(b"\n") {
                 return EventResponse::CONSUMED;
             }

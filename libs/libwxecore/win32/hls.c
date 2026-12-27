@@ -43,3 +43,16 @@ u32 WIN(ColorHLSToRGB, 12) ColorHLSToRGB(u16 hue, u16 light, u16 saturation) {
     return channel(hue + 80, low, high) | (channel(hue, low, high) << 8)
            | (channel(hue - 80, low, high) << 16);
 }
+
+// N is in thousandths of the whole range, added to the lightness or, without
+// ADD, the new one.
+u32 WIN(ColorAdjustLuma, 12) ColorAdjustLuma(u32 rgb, int n, int add) {
+    u16 hue, light, saturation;
+    if (n > 1000) n = 1000;
+    if (n < -1000) n = -1000;
+    if (add && !n) return rgb;
+    ColorRGBToHLS(rgb, &hue, &light, &saturation);
+    int l = (add ? light : 0) + n * 240 / 1000;
+    l = l < 0 ? 0 : l > 240 ? 240 : l;
+    return ColorHLSToRGB(hue, (u16)l, saturation);
+}

@@ -2421,7 +2421,8 @@ struct Shell {
     /// Remaining commands from a `&&`/`||`/`;` chain waiting for the current
     /// foreground process to finish before continuing.
     pending_chain: Vec<(LogicalOp, String)>,
-    chain_last_success: bool,
+    /// What the last command ended with, for `$?`, `&&` and `||`.
+    status: u32,
     script_depth: u32,
 }
 
@@ -2447,7 +2448,7 @@ impl Shell {
             pipe_counter: 0,
             suppress_history: false,
             pending_chain: Vec::new(),
-            chain_last_success: true,
+            status: 0,
             script_depth: 0,
         }
     }
@@ -2548,12 +2549,14 @@ impl Shell {
         // will resume the chain when the foreground process exits.
         if let Some(chain) = split_logical_operators(&raw_line) {
             self.pending_chain.clear();
-            self.chain_last_success = true;
             // Feed the full chain into pending_chain and fall through to
             // resume_pending_chain() which will execute the first command.
             self.pending_chain = chain;
             return self.resume_pending_chain(buf);
         }
+
+        let before = core::mem::replace(&mut self.status, 0);
+        anyos_std::env::set("?", &before.to_string());
 
         // Expand aliases: replace first word if it matches an alias
         let expanded_line = {
@@ -2574,6 +2577,7 @@ impl Shell {
         if let Err(path) = anyos_std::shell::open_redirect(&mut redirect) {
             buf.current_fg = COLOR_FG;
             buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&path]));
+            self.status = 1;
             return (true, None, None);
         }
 
@@ -2598,6 +2602,7 @@ impl Shell {
             Some((Err(_), path)) => {
                 buf.current_fg = COLOR_FG;
                 buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&path]));
+                self.status = 1;
                 return (true, None, None);
             }
             None => None,
@@ -2627,6 +2632,7 @@ impl Shell {
             "clear" => buf.clear(),
             "true" => {}
             "false" => {
+                self.status = 1;
                 return (true, None, None);
             }
             "uname" => {
@@ -2665,6 +2671,7 @@ impl Shell {
                     let saved_input = core::mem::replace(&mut self.line.text, eval_line);
                     let saved_cursor = self.line.cursor;
                     self.line.cursor_end();
+                    self.status = before;
                     let (cont, fg, su) = self.submit(buf);
                     self.line.text = saved_input;
                     self.line.cursor = saved_cursor;
@@ -2683,6 +2690,7 @@ impl Shell {
                 if tokens.is_empty() {
                     buf.current_fg = COLOR_FG;
                     buf.write_str(anyos_std::i18n::t("sh: missing script path\n"));
+                    self.status = 2;
                     return (true, None, None);
                 }
                 let script_path = tokens[0].clone();
@@ -2753,6 +2761,7 @@ impl Shell {
                 } else {
                     buf.current_fg = COLOR_FG;
                     buf.write_str(anyos_std::i18n::t("fg: no current job\n"));
+                    self.status = 1;
                 }
             }
             "bg" => {
@@ -2773,6 +2782,7 @@ impl Shell {
                 } else {
                     buf.current_fg = COLOR_FG;
                     buf.write_str(anyos_std::i18n::t("bg: no stopped job\n"));
+                    self.status = 1;
                 }
             }
             "profile" => cmd_profile(args, buf),
@@ -2802,6 +2812,7 @@ impl Shell {
                     if let Some(fp) = self.execute_pipeline(&line, input_data, buf) {
                         return (true, Some(fp), None);
                     }
+                    self.status = 127;
                     return (true, None, None);
                 }
 
@@ -2865,10 +2876,13 @@ impl Shell {
                     full_args_buf = format!("{} {}", name, bg_args_quoted);
                     &full_args_buf
                 };
+                let (path, full_args) = anyos_std::shell::program(path, String::from(full_args));
+                let full_args = full_args.as_str();
 
                 if full_args.len() >= process::ARGS_MAX {
                     buf.current_fg = COLOR_FG;
                     buf.write_str(anyos_std::i18n::t("Command line too long\n"));
+                    self.status = 126;
                     return (true, None, None);
                 }
 
@@ -2895,6 +2909,7 @@ impl Shell {
                     if tid == u32::MAX {
                         buf.current_fg = COLOR_FG;
                         buf.write_str(anyos_std::i18n::t("Unknown command: "));
+                        self.status = 127;
                         buf.write_str(bg_cmd);
                         buf.write_str("\n");
                     } else if tid != process::LAUNCH_ASKING {
@@ -2922,6 +2937,7 @@ impl Shell {
                     if tid == u32::MAX {
                         buf.current_fg = COLOR_FG;
                         buf.write_str(anyos_std::i18n::t("Unknown command: "));
+                        self.status = 127;
                         buf.write_str(bg_cmd);
                         buf.write_str(anyos_std::i18n::t("\nType 'help' for available commands.\n"));
                     }
@@ -2951,6 +2967,7 @@ impl Shell {
                         ipc::pipe_close(stdin_pipe);
                         buf.current_fg = COLOR_FG;
                         buf.write_str(anyos_std::i18n::t("Unknown command: "));
+                        self.status = 127;
                         buf.write_str(bg_cmd);
                         buf.write_str(anyos_std::i18n::t("\nType 'help' for available commands.\n"));
                     } else {
@@ -2996,7 +3013,7 @@ impl Shell {
                 if let Err(message) = anyos_std::shell::finish_redirect(redir) {
                     buf.write_str(&message);
                     buf.write_str("\n");
-                    self.chain_last_success = false;
+                    self.status = 1;
                 }
             }
         }
@@ -3017,8 +3034,8 @@ impl Shell {
             let (op, cmd_str) = self.pending_chain.remove(0);
             let should_run = match op {
                 LogicalOp::None | LogicalOp::Semicolon => true,
-                LogicalOp::And => self.chain_last_success,
-                LogicalOp::Or => !self.chain_last_success,
+                LogicalOp::And => self.status == 0,
+                LogicalOp::Or => self.status != 0,
             };
             if !should_run {
                 continue;
@@ -3062,8 +3079,7 @@ impl Shell {
                     return (true, None, Some(su));
                 }
                 (true, None, None) => {
-                    // Builtin completed — continue chain
-                    self.chain_last_success = true;
+                    // Builtin completed, its status decides about the next one.
                 }
             }
         }
@@ -3097,6 +3113,7 @@ impl Shell {
         if self.script_depth >= MAX_SCRIPT_DEPTH {
             buf.current_fg = COLOR_FG;
             buf.write_str(anyos_std::i18n::t("sh: maximum script recursion depth reached\n"));
+            self.status = 1;
             return (true, None, None);
         }
 
@@ -3106,6 +3123,7 @@ impl Shell {
                 buf.current_fg = COLOR_FG;
                 buf.write_str(&err.message());
                 buf.write_char('\n');
+                self.status = 2;
                 return (true, None, None);
             }
         };
@@ -3121,12 +3139,12 @@ impl Shell {
                 buf.current_fg = COLOR_FG;
                 buf.write_str(&err.message());
                 buf.write_char('\n');
+                self.status = 2;
                 return (true, None, None);
             }
         };
 
         let saved_pending = core::mem::replace(&mut self.pending_chain, Vec::new());
-        let saved_chain_success = self.chain_last_success;
         self.script_depth += 1;
         let script_result = {
             let mut executor = TerminalScriptExecutor { shell: self, buf };
@@ -3134,7 +3152,7 @@ impl Shell {
         };
         self.script_depth -= 1;
         self.pending_chain = saved_pending;
-        self.chain_last_success = saved_chain_success;
+        self.status = script_result.status;
 
         match script_result.control {
             libshellcommon::ScriptControl::Exit => (false, None, None),
@@ -3543,6 +3561,7 @@ impl Shell {
             buf.write_str("cd: ");
             buf.write_str(&new_path);
             buf.write_str(anyos_std::i18n::t(": No such directory\n"));
+            self.status = 1;
             return;
         }
         // stat_buf[0] = type: 0=regular file, 1=directory
@@ -3551,6 +3570,7 @@ impl Shell {
             buf.write_str("cd: ");
             buf.write_str(&new_path);
             buf.write_str(": Not a directory\n");
+            self.status = 1;
             return;
         }
 
@@ -3607,8 +3627,8 @@ struct TerminalScriptExecutor<'a> {
     buf: &'a mut TerminalBuffer,
 }
 
-impl<'a> libshellcommon::ScriptExecutor for TerminalScriptExecutor<'a> {
-    fn run_command(&mut self, command: &str) -> libshellcommon::ScriptExecResult {
+impl TerminalScriptExecutor<'_> {
+    fn run(&mut self, command: &str) -> libshellcommon::ScriptExecResult {
         let trimmed = command.trim();
         if let Some(result) = libshellcommon::control_command(trimmed, &self.shell.cwd, &mut |message| {
             self.buf.current_fg = COLOR_FG;
@@ -3635,11 +3655,11 @@ impl<'a> libshellcommon::ScriptExecutor for TerminalScriptExecutor<'a> {
         let mut status = if let Some(fp) = fg {
             self.shell.wait_foreground_blocking(fp, self.buf)
         } else {
-            0
+            self.shell.status
         };
 
         while !self.shell.pending_chain.is_empty() {
-            self.shell.chain_last_success = status == 0;
+            self.shell.status = status;
             let (cont, next_fg, next_su) = self.shell.resume_pending_chain(self.buf);
             if !cont {
                 return libshellcommon::ScriptExecResult {
@@ -3654,7 +3674,7 @@ impl<'a> libshellcommon::ScriptExecutor for TerminalScriptExecutor<'a> {
             if let Some(fp) = next_fg {
                 status = self.shell.wait_foreground_blocking(fp, self.buf);
             } else {
-                status = if self.shell.chain_last_success { 0 } else { 1 };
+                status = self.shell.status;
                 break;
             }
         }
@@ -3664,7 +3684,15 @@ impl<'a> libshellcommon::ScriptExecutor for TerminalScriptExecutor<'a> {
             control: libshellcommon::ScriptControl::None,
         }
     }
+}
 
+impl libshellcommon::ScriptExecutor for TerminalScriptExecutor<'_> {
+    fn run_command(&mut self, command: &str) -> libshellcommon::ScriptExecResult {
+        anyos_std::env::set("?", &self.shell.status.to_string());
+        let result = self.run(command);
+        self.shell.status = result.status;
+        result
+    }
     fn set_var(&mut self, name: &str, value: &str) {
         anyos_std::env::set(name, value);
     }
@@ -5020,8 +5048,8 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
         // Resume pending command chain (&&, ||, ;) if there are
         // remaining commands.  The exit code of the just-finished
         // process determines whether && / || branches are taken.
+        sess.shell.status = exit_code;
         if !sess.shell.pending_chain.is_empty() {
-            sess.shell.chain_last_success = exit_code == 0;
             let (cont, new_fg, _su) = sess.shell.resume_pending_chain(&mut sess.buf);
             if let Some(fp) = new_fg {
                 sess.fg_proc = Some(fp);
@@ -5185,6 +5213,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                         } else {
                             format!("{} {}", prog, args_str)
                         };
+                        let (path, full_args) = anyos_std::shell::program(path, full_args);
                         let pipe_id = anyos_std::shell::create_job_pipe();
                         let input = InputFeed::new(format!("{}\n", heredoc_text).into_bytes());
                         let stdin_pipe = input.pipe;
@@ -5205,6 +5234,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                             ipc::pipe_close(stdin_pipe);
                             sess.buf.current_fg = COLOR_FG;
                             sess.buf.write_str(anyos_std::i18n::t("Unknown command: "));
+                            sess.shell.status = 127;
                             sess.buf.write_str(prog);
                             sess.buf.write_char('\n');
                             sess.show_prompt();

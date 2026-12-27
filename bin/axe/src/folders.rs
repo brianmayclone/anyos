@@ -173,9 +173,12 @@ impl Folders {
 
     fn perform(&mut self, operation: u32, id: u32, below: &str, argument: &str, file: &mut Option<u32>) -> Option<String> {
         match operation {
-            KEPT => return Some(self.all.iter().filter(|f| f.kept).map(|f| match f.file {
-                None => format!("{}\x1e", f.id),
-                Some(change) => format!("{}\x1f{}\x1f{}\x1e", f.id, f.path.rsplit('/').next().unwrap_or(""), change as u32),
+            KEPT => return Some(self.all.iter().filter(|f| f.kept).map(|f| {
+                let name = f.path.rsplit('/').next().unwrap_or("");
+                match f.file {
+                    None => format!("{}\x1f{name}\x1e", f.id),
+                    Some(change) => format!("{}\x1f{name}\x1f{}\x1e", f.id, change as u32),
+                }
             }).collect()),
             KEEP | RELEASE => {
                 self.all.iter_mut().find(|f| f.id == id)?.kept = operation == KEEP;

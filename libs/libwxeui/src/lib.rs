@@ -39,7 +39,6 @@ pub const SEND_A: u32 = 0x012b;
 pub const GET_PARENT: u32 = 0x012c;
 pub const GET_WINDOW: u32 = 0x012d;
 pub const TRANSLATE: u32 = 0x012e;
-pub const CREATE_STATUS_W: u32 = 0x012f;
 pub const IS_VISIBLE: u32 = 0x0130;
 pub const LOAD_ACCEL_W: u32 = 0x0131;
 pub const TRANSLATE_ACCEL: u32 = 0x0132;
@@ -48,6 +47,17 @@ pub const STREAM_OUT: u32 = 0x0134;
 pub const EDIT_LOAD_FAILED: u32 = 0x0135;
 pub const OPEN_FILE_W: u32 = 0x0136;
 pub const SAVE_FILE_W: u32 = 0x0137;
+/// The text of OPEN_FILE_W and SAVE_FILE_W: the fields of an anyUI file panel,
+/// which are flags, folder, file name, title, label of the button, extensions.
+/// The answer has one path or, with DIALOG_MANY, several.
+pub const DIALOG_FIELD: char = '\x1f';
+pub const DIALOG_NEXT: char = '\x1e';
+pub const DIALOG_FILES: u32 = 1;
+pub const DIALOG_FOLDERS: u32 = 2;
+pub const DIALOG_MANY: u32 = 4;
+pub const DIALOG_HIDDEN: u32 = 16;
+/// OPENFILENAME.lStructSize of a private request for a folder.
+pub const FOLDER_REQUEST: u32 = 0x4657_5845;
 pub const DIALOG_ERROR: u32 = 0x0138;
 pub const MESSAGE_BOX_INDIRECT_W: u32 = 0x0139;
 pub const INVALIDATE: u32 = 0x013a;
@@ -205,9 +215,6 @@ pub const CHILD_DISABLED: u32 = 1 << 9;
 pub const CHILD_HIDDEN: u32 = 1 << 10;
 pub const CHILD_GROUP: u32 = 1 << 11;
 pub const CONTROL_KIND: u32 = 2;
-pub const REBAR_CONFIG: u32 = 3;
-pub const REBAR_INSERT: u32 = 4;
-pub const COMBO_INSERT: u32 = 5;
 pub const COMBO_PARAM: u32 = 7;
 pub const SHOW_DIALOG: u32 = 8;
 pub const DIALOG_PENDING: u32 = u32::MAX;
@@ -215,8 +222,6 @@ pub const DIALOG_PENDING: u32 = u32::MAX;
 pub const EDIT: u32 = 1;
 pub const BUTTON: u32 = 2;
 pub const STATIC: u32 = 3;
-pub const STATUS: u32 = 4;
-pub const REBAR: u32 = 5;
 pub const COMBO: u32 = 6;
 pub const RICHEDIT: u32 = 7;
 pub const PROGRESS: u32 = 8;
@@ -224,7 +229,6 @@ pub const SYSLINK: u32 = 9;
 pub const CUSTOM_CHILD: u32 = 10;
 pub const TAB_CONTROL: u32 = 11;
 pub const TOOLTIP: u32 = 12;
-pub const LIST_VIEW: u32 = 13;
 pub const CB_ADDSTRING: u32 = 0x143;
 pub const CB_DELETESTRING: u32 = 0x144;
 pub const CB_GETCOUNT: u32 = 0x146;
@@ -239,20 +243,6 @@ pub const CB_SETCURSEL: u32 = 0x14e;
 pub const CB_GETITEMDATA: u32 = 0x150;
 pub const CB_SETITEMDATA: u32 = 0x151;
 pub const CB_FINDSTRINGEXACT: u32 = 0x158;
-pub const LVM_GETNEXTITEM: u32 = 0x100c;
-pub const LVM_SETITEMSTATE: u32 = 0x102b;
-pub const LVM_GETITEMSTATE: u32 = 0x102c;
-pub const LVM_GETSELECTEDCOUNT: u32 = 0x1032;
-pub const LVM_GETITEMCOUNT: u32 = 0x1004;
-pub const LVM_INSERTITEMA: u32 = 0x1007;
-pub const LVM_DELETEITEM: u32 = 0x1008;
-pub const LVM_DELETEALLITEMS: u32 = 0x1009;
-pub const LVM_ENSUREVISIBLE: u32 = 0x1013;
-pub const LVM_GETITEMTEXTA: u32 = 0x102d;
-pub const LVM_SETITEMTEXTA: u32 = 0x102e;
-pub const LVM_INSERTITEMW: u32 = 0x104d;
-pub const LVM_GETITEMTEXTW: u32 = 0x1073;
-pub const LVM_SETITEMTEXTW: u32 = 0x1074;
 pub const TTM_ADDTOOLA: u32 = 0x404;
 pub const TTM_DELTOOLA: u32 = 0x405;
 pub const TTM_UPDATETIPTEXTA: u32 = 0x40c;
@@ -274,6 +264,8 @@ pub const TCM_GETITEMW: u32 = 0x133c;
 pub const TCM_SETITEMW: u32 = 0x133d;
 pub const TCM_INSERTITEMW: u32 = 0x133e;
 pub const WM_NOTIFY: u32 = 0x4e;
+/// The user gave the keys to the native control in lParam.
+pub const WM_SETFOCUS: u32 = 7;
 pub const LM_GETIDEALHEIGHT: u32 = 0x701;
 pub const LM_SETITEM: u32 = 0x702;
 pub const LM_GETITEM: u32 = 0x703;
@@ -305,33 +297,6 @@ impl Command {
         for (attr, n) in self.args.iter().zip(args) {
             attr.store(*n, Ordering::Relaxed);
         }
-    }
-
-    // Keep the normal filename at the front. Legacy hosts only read len
-    // bytes and ignore the optional title at the other end of the buffer.
-    pub fn set_dialog_title(&self, title: &str, name_len: usize) -> [u32; 2] {
-        let n = title.len();
-        if n == 0 || n > 1024 || name_len > TEXT_CAP - n {
-            return [0; 2];
-        }
-        for (byte, value) in self.text[TEXT_CAP - n..].iter().zip(title.bytes()) {
-            byte.store(value, Ordering::Relaxed);
-        }
-        [0x5449544c, n as u32]
-    }
-
-    pub fn dialog_title<'a>(&self, buf: &'a mut [u8; 1024]) -> Option<&'a str> {
-        let [tag, len, ..] = self.args();
-        let n = len as usize;
-        if tag != 0x5449544c || n > buf.len()
-            || self.len.load(Ordering::Relaxed) as usize > TEXT_CAP - n
-        {
-            return None;
-        }
-        for (byte, value) in buf.iter_mut().zip(&self.text[TEXT_CAP - n..]) {
-            *byte = value.load(Ordering::Relaxed);
-        }
-        core::str::from_utf8(&buf[..n]).ok()
     }
 
     pub fn set_text(&self, text: &str) -> bool {

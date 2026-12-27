@@ -943,11 +943,13 @@ static int shell_error(ShellInfo *info, u32 error, u32 legacy) {
     return 0;
 }
 #ifdef _M_IX86
-#define WxeOpenPage(url) wxe_call(0x320, (u32)(url), 0, 0, 0)
+#define WxeOpenPage(what, file) wxe_call(0x320, (u32)(what), file, 0, 0)
 #else
-DISPATCH_IMPORT u32 WxeOpenPage(const char *);
+DISPATCH_IMPORT u32 WxeOpenPage(const void *, uintptr_t file);
 #endif
 // A web address goes to the browser of the desktop. Not an address: -1.
+int __stdcall SHGetPathFromIDListW(uintptr_t, u16 *);
+int __stdcall SHGetPathFromIDListA(uintptr_t, char *);
 static int open_page(const void *file, unsigned n, int wide) {
     char url[240];
     unsigned colon = 0;
@@ -967,7 +969,7 @@ static int open_page(const void *file, unsigned n, int wide) {
         url[i] = (char)c;
     }
     url[n] = 0;
-    return WxeOpenPage(url) != 0;
+    return WxeOpenPage(url, 0) != 0;
 }
 DISPATCH_IMPORT void __stdcall OutputDebugStringA(const char *);
 static int unsupported_options(ShellInfo *info, u32 options) {
@@ -976,6 +978,8 @@ static int unsupported_options(ShellInfo *info, u32 options) {
     OutputDebugStringA(line);
     return shell_error(info, 50, 31);
 }
+#include "shell_shortcut.h"
+#include "shell_document.h"
 static int execute(ShellInfo *info, int wide) {
     if (!info || info->size != sizeof *info) {
         SetLastError(87);
@@ -983,14 +987,15 @@ static int execute(ShellInfo *info, int wide) {
     }
     info->process = 0;
     // Direct executable launches are synchronous up to process creation.
-    // No implicit association or class activation. Web pages open in the browser.
+    // Web pages open in the browser, shortcuts start their program, documents
+    // and folders open as from the Finder.
     // Shares are reached by their path and files carry no zone, so the options
     // for a drive letter (0x80) and against zone checks (0x800000) change
     // nothing. Neither do NOASYNC, NO_UI, NO_CONSOLE and ASYNCOK.
-    enum { KEEP_PROCESS = 0x40, EXPAND_ENV = 0x200 };
-    // Classes, item lists, icons, hot keys, monitors, waiting for idle and a
+    enum { ITEM_LIST = 4, KEEP_PROCESS = 0x40, EXPAND_ENV = 0x200 };
+    // Classes, context menus, icons, hot keys, monitors, waiting for idle and a
     // site. Bits without a documented meaning are ignored, as on Windows.
-    u32 unknown = info->mask & (0x0b20003fu | (wide ? 0 : EXPAND_ENV));
+    u32 unknown = info->mask & (0x0b20003bu | (wide ? 0 : EXPAND_ENV));
     if (unknown) return unsupported_options(info, unknown);
     if (info->verb && unit(info->verb, 0, wide) && !shell_equal(info->verb, 0, wide, "open")) {
         if (!shell_equal(info->verb, 0, wide, "runas"))
@@ -998,9 +1003,15 @@ static int execute(ShellInfo *info, int wide) {
         if (!elevated())
             return shell_error(info, 5, 5);
     }
-    if (!info->file || !unit(info->file, 0, wide))
-        return shell_error(info, 2, 2);
     const void *file = info->file, *dir = info->directory;
+    u16 item[260];
+    if (info->mask & ITEM_LIST) {
+        if (!info->id_list || !(wide ? SHGetPathFromIDListW(info->id_list, item) : SHGetPathFromIDListA(info->id_list, (char *)item)))
+            return shell_error(info, 1155, 31); // an item without a file
+        file = item;
+    }
+    if (!file || !unit(file, 0, wide))
+        return shell_error(info, 2, 2);
     u16 file_buf[512], dir_buf[512];
     if (info->mask & EXPAND_ENV) {
         u32 length = ExpandEnvironmentStringsW(file, file_buf, 512);
@@ -1041,8 +1052,11 @@ static int execute(ShellInfo *info, int wide) {
         info->instance = 33;
         return 1;
     }
-    if (!page || n < 4 || !shell_equal(file, n - 4, wide, ".exe"))
-        return shell_error(info, 1155, 31);
+    if (page && n > 4 && shell_equal(file, n - 4, wide, ".lnk"))
+        return open_shortcut(info, file, wide);
+    if (!page) return shell_error(info, 1155, 31);
+    if (n < 4 || !shell_equal(file, n - 4, wide, ".exe"))
+        return open_document(info, file, dir, wide);
     Result child;
     if (!launch(file, info->parameters, dir && unit(dir, 0, wide) ? dir : NULL,
                 NULL, NULL, &child, wide, 0, NULL, NULL, 512 | ((u32)info->show & 15) << 10)) {

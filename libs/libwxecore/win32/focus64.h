@@ -8,7 +8,7 @@ DISPATCH_IMPORT uintptr_t WxeSetFocus(uintptr_t);
 DISPATCH_IMPORT uintptr_t WxeGetFocus(uintptr_t);
 typedef struct {
     u32 tid;
-    int none;       // SetFocus(NULL) while the host kept `host`
+    int kept;       // the host still names `host`, but the focus is on `told`
     uintptr_t told; // last window that was sent WM_SETFOCUS
     uintptr_t host;
 } FocusState;
@@ -29,11 +29,11 @@ uintptr_t WIN(GetFocus, 0) GetFocus(void) {
     uintptr_t host = WxeGetFocus(told);
     enter();
     f = focus_state();
-    int none = f && f->none && f->host == host;
+    int kept = f && f->kept && f->host == host && f->told == told;
     leave();
-    // The host counts controls only. Without one the focus is on the
-    // window that was told so.
-    return none ? 0 : host ? host : IsWindow(told) ? told : 0;
+    // The host counts controls only. Without one, or after SetFocus of a
+    // top-level window or NULL, the focus is on the window that was told so.
+    return host && !kept ? host : IsWindow(told) ? told : 0;
 }
 static int focus_refused(uintptr_t h) {
     for (unsigned depth = 0; h && depth < WINDOWS; ++depth) {
@@ -67,10 +67,16 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
     if (h) WxeSetFocus(h);
     uintptr_t host = WxeGetFocus(h);
     enter();
-    if ((f = focus_state())) f->none = !h, f->host = host;
+    if ((f = focus_state())) f->kept = host != h, f->host = host;
     leave();
     if (h) SendMessageW(h, 7, old == h ? 0 : old, 0);
     return old;
+}
+
+// The user chose a control of the desktop. The program may have moved the
+// focus since then, and that counts.
+void wxe_focus_follow(uintptr_t h) {
+    if (h && WxeGetFocus(h) == h) SetFocus(h);
 }
 
 // DefWindowProc for WM_ACTIVATE. A window gets the focus on activation, and
@@ -85,7 +91,7 @@ static void focus_activation(uintptr_t h, uintptr_t w) {
     enter();
     FocusState *f = focus_state();
     uintptr_t told = f ? f->told : 0;
-    if (f) f->told = 0;
+    if (f) f->told = 0, f->kept = 0;
     leave();
     if (told && IsWindow(told)) SendMessageW(told, 8, 0, 0);
 }

@@ -42,12 +42,7 @@ uintptr_t WIN(LoadCursorFromFileW, 4) LoadCursorFromFileW(const u16 *path) { ret
 u32 WIN(SendInput, 12) SendInput(u32 count, const void *events, int size) {
     return (u32)(!count || !events || size != 28 ? fail(87) : fail(5));
 }
-
-int WIN(ReadConsoleA, 20) ReadConsoleA(u32 console, char *out, u32 count, u32 *done, const void *control) {
-    (void)console, (void)out, (void)count, (void)control;
-    if (done) *done = 0;
-    return fail(6);
-}
+void WIN(mouse_event, 20) mouse_event(u32 flags, u32 x, u32 y, u32 data, uintptr_t extra) { (void)flags, (void)x, (void)y, (void)data, (void)extra; }
 
 // What a title bar shows. Without a caption its parts are not there.
 typedef struct {
@@ -75,11 +70,11 @@ int WIN(GetTitleBarInfo, 8) GetTitleBarInfo(u32 h, TitleBarInfo *info) {
 
 // The compositor has no attention state for a title bar. The documented
 // result is the caption state before the call.
-int __stdcall IsWindow(u32);
+int wxe_own_window(u32);
 int __stdcall ShowWindow(u32, int);
 typedef struct { u32 size, window, flags, count, timeout; } FlashInfo;
 int WIN(FlashWindowEx, 4) FlashWindowEx(const FlashInfo *info) {
     if (!info || info->size != sizeof *info) return fail(87);
-    return IsWindow(info->window) ? GetActiveWindow() == info->window : fail(1400);
+    return wxe_own_window(info->window) ? GetActiveWindow() == info->window : fail(1400);
 }
-int WIN(OpenIcon, 4) OpenIcon(u32 h) { return IsWindow(h) ? (ShowWindow(h, 9), 1) : fail(1400); }
+int WIN(OpenIcon, 4) OpenIcon(u32 h) { return wxe_own_window(h) ? (ShowWindow(h, 9), 1) : fail(1400); }

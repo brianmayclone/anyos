@@ -3,28 +3,49 @@
 use super::*;
 use crate::drivers::pci::arm as pci_arm;
 
-/// Publish writes and finish reading consumed completions before ringing a
-/// doorbell. The controller is outside the CPUs' inner shareable domain.
-#[inline]
-pub(super) fn before_mmio() {
-    unsafe { core::arch::asm!("dmb osh", options(nostack, preserves_flags)) }
+/// One MSI-X table entry for all queues. `pci::arm` has set it up for good.
+pub(super) struct Messages;
+
+impl Messages {
+    pub(super) fn vectors(&self) -> core::ops::Range<u8> {
+        0..1
+    }
+    pub(super) fn program(&self) {}
 }
 
-/// The phase bit or controller status was observed. Subsequent loads must
-/// see the DMA data preceding it, even when a different CPU finishes the I/O.
-#[inline]
-pub(super) fn after_read() {
-    unsafe { core::arch::asm!("dmb oshld", options(nostack, preserves_flags)) }
+/// The line stays closed until there are queues that can answer it.
+pub(super) const SINGLE_AT_START: u64 = REG_INTMS;
+
+pub(super) fn map_registers(pci: Option<&PciDevice>, phys: u64, pages: usize) -> Result<u64, &'static str> {
+    pci_arm::map_registers(pci.ok_or("no PCI function")?, phys, pages).ok_or("registers outside BAR0")
 }
+
+pub(super) fn processors() -> usize {
+    crate::arch::hal::cpu_count()
+}
+
+/// The controller answers, has room for the first queue and takes 4 KiB pages.
+pub(super) fn usable(cap: u64, entries: u16) -> bool {
+    cap != u64::MAX && entries >= ADMIN_QUEUE_SIZE && cap >> 48 & 0xf == 0
+}
+
+/// Every message goes to the first processor so far.
+pub(super) fn spread(_messages: &mut Messages) {}
 
 impl Drive {
+    pub(super) fn queues_ready(&self) {
+        if matches!(*self.interrupts.lock(), Interrupts::Single) {
+            self.write32(REG_INTMC, 1);
+        }
+    }
+
     // No queue remains to acknowledge a late, level-triggered completion
     // once close() has run. Drain the posted mask write before closing it.
     pub(super) fn mask_before_close(&self) {
         if matches!(*self.interrupts.lock(), Interrupts::Single) {
             self.write32(REG_INTMS, u32::MAX);
             self.read32(REG_CSTS);
-            after_read();
+            hal::device::after_read();
         }
     }
 
@@ -33,7 +54,7 @@ impl Drive {
         // One MSI-X table entry (index 0) or one INTx line for every CQ.
         listen(vector, self, u32::MAX);
         let mode = if msix {
-            Interrupts::Table
+            Interrupts::Each(Messages)
         } else {
             // Admin completions are polled. Do not let a level IRQ starve the poller.
             self.write32(REG_INTMS, u32::MAX);
@@ -61,7 +82,7 @@ fn attach(pci: &PciDevice) -> Result<(), &'static str> {
     if enabled == u32::MAX || enabled & 6 != 6 {
         return Err("cannot enable memory decoding and bus mastering");
     }
-    after_read();
+    hal::device::after_read();
     let result = try_attach(phys, Some(pci));
     if result.is_err() {
         pci_config_write32(pci.bus, pci.device, pci.function, 4, command & !4);
@@ -90,5 +111,5 @@ pub fn check_secondary() -> Option<bool> {
     let mut sector = [0u8; 512];
     Some(super::super::blockdev::find_device(disk, None)
         .is_some_and(|dev| dev.read_sectors(0, 1, &mut sector))
-        && super::super::flush_disk_checked(disk))
+        && flush(disk))
 }

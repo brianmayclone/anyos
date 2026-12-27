@@ -5,6 +5,7 @@
 //                             all refused, 1: something worked, 2: all worked
 //   accounts install PATH     (administrator) lets a service with the program PATH
 //                             attack the window "root" and then open its own one
+//                             and one of a child
 // The service writes to C:\ProgramData\accounts-service.txt. It may only look at
 // processes of users: Open-query and the like work, reading and ending do not.
 #include <stddef.h>
@@ -25,6 +26,8 @@ API(H) OpenSCManagerW(const W *, const W *, U); API(H) CreateServiceW(H, const W
 API(int) StartServiceW(H, U, void *); API(int) DeleteService(H); API(int) StartServiceCtrlDispatcherW(const void *);
 API(H) RegisterServiceCtrlHandlerW(const W *, void *); API(int) SetServiceStatus(H, void *);
 API(int) MessageBoxW(H, const W *, const W *, U); API(int) SetForegroundWindow(H); API(int) UpdateWindow(H);
+API(int) InvalidateRect(H, const void *, int); API(int) Shell_NotifyIconW(U, void *); API(int) GetOpenFileNameW(void *);
+API(int) CreateProcessW(const W *, W *, void *, void *, int, U, void *, const W *, void *, void *); API(U) GetModuleFileNameW(H, W *, U);
 API(int) ReadProcessMemory(H, H, void *, H, H *);
 static H out; static volatile U hits, last; static U worked, refused, painted, shown;
 static void text(const char *s) { U n = 0, d; while (s[n]) ++n; WriteFile(out, s, n, &d, 0); }
@@ -53,7 +56,12 @@ static void window(const W *name) {
         // A window of a service works for the service. Nobody sees it or a box.
         report("Own-visible", IsWindowVisible(h)); report("Own-message", SendMessageTimeoutW(h, 0x400 + 78, 0, 0, 2, 1000, (H[1]){0}) != 0);
         SetForegroundWindow(h); ShowWindow(h, 0); report("Own-hidden", !IsWindowVisible(h)); ShowWindow(h, 5); UpdateWindow(h);
-        SetLastError(0); report("Box", MessageBoxW(0, L"Nobody can answer", L"Service", 1));
+        SetLastError(0); report("Box", MessageBoxW(0, L"Nobody can answer\nthis\x1b[31m question", L"Service", 1));
+        // NOTIFYICONDATAW and OPENFILENAMEW with their sizes for this width.
+        static H tray[976 / sizeof(H)], open[152 / sizeof(H)]; static W picked[260];
+        *(U *)tray = sizeof(H) == 8 ? 976 : 956, tray[1] = h; report("Tray", Shell_NotifyIconW(0, tray));
+        *(U *)open = sizeof(H) == 8 ? 152 : 88, open[sizeof(H) == 8 ? 6 : 7] = (H)picked, ((U *)open)[sizeof(H) == 8 ? 14 : 8] = 260; report("Open-file", GetOpenFileNameW(open));
+        U before = painted; for (int i = 0; i < 3; ++i) InvalidateRect(h, 0, 1), UpdateWindow(h); report("Repaint", painted - before == 3);
         for (int i = 0; i < 50; ++i) { H msg[8]; while (PeekMessageW(msg, 0, 0, 0, 1)) DispatchMessageW(msg); Sleep(100); }
         text("Own "); number("painted", painted); number("shown", shown); number("keys", hits); text("\r\n");
     }
@@ -80,7 +88,11 @@ static H state; static void __stdcall handler(U c) { (void)c; }
 static void __stdcall service(U n, W **a) {
     (void)n, (void)a; state = RegisterServiceCtrlHandlerW(L"WxeAccounts", handler); U s[7] = {16, 4, 1}; SetServiceStatus(state, s);
     out = CreateFileW(L"C:\\ProgramData\\accounts-service.txt", 0x40000000, 7, 0, 2, 0, 0);
-    attack(L"root"); text("service done\r\n"); window(L"svc"); s[1] = 1; SetServiceStatus(state, s);
+    attack(L"root"); text("service done\r\n");
+    // What a service starts has no desktop either.
+    static W self[260], line[] = L"x window svc-child"; static H start[17], made[4]; start[0] = sizeof(H) == 8 ? 104 : 68;
+    GetModuleFileNameW(0, self, 260); report("Child", CreateProcessW(self, line, 0, 0, 0, 0, 0, 0, start, made));
+    window(L"svc"); s[1] = 1; SetServiceStatus(state, s);
 }
 void mainCRTStartup(void) {
     out = GetStdHandle((U)-11); const W *c = GetCommandLineW(); if (*c == '"') { ++c; while (*c && *c != '"') ++c; } while (*c && *c != ' ') ++c; while (*c == ' ') ++c;

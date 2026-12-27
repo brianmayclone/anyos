@@ -98,7 +98,7 @@ def exercise(guest, mouse, rounds):
     for k in ("x", "y", "o", "o", "m"):
         guest.key(k)
     time.sleep(1)
-    click(552, 189)
+    click(552, 204)
     start = guest.log.stat().st_size
     click(329, 470)
     installer = await_log(start, rb"spawn: '/System/bin/lxe' -> T(\d+) ")[1]

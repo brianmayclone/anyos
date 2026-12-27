@@ -79,7 +79,6 @@ pub fn sys_set_time(buf_ptr: u64) -> u32 {
     }
     let unix = crate::drivers::rtc::civil::to_unix((year, month, day, hour, min, sec));
     crate::drivers::rtc::set_utc(unix, ahead);
-    crate::time::clock_was_set(unix as u64);
     crate::serial_println!(
         "Clock set: {:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC, hardware clock {:+} min",
         year,

@@ -380,6 +380,8 @@ pub fn run(args: &str) {
     let mut wanted = false;
     let mut asked: Option<(bool, u32)> = None;
     let mut desktop_client = false;
+    // Size that the program gave its window while it still covered the monitor.
+    let mut back: Option<(u32, u32)> = None;
     // When a desktop-mode window last left full screen without asking.
     let mut left: Option<u32> = None;
     let mut custom_frame = frame != 0;
@@ -465,6 +467,12 @@ pub fn run(args: &str) {
         }
         if wanted == fullscreen && (resized.replace(false) || transition.is_some()) {
             let (mut lw, mut lh) = win.get_size();
+            // The compositor restores the size from before the full screen. The
+            // program has asked for another one since then, which counts.
+            if transition == Some(false) && !desktop_client && back.take() == Some(current) {
+                (lw, lh) = (dpi::logical_size(current.0, scale).max(1), dpi::logical_size(current.1, scale).max(1));
+                win.resize(lw, lh);
+            }
             if desktop_client {
                 // Desktop mode may be the first window request. In that
                 // case there are no usable saved windowed bounds to restore.
@@ -503,6 +511,7 @@ pub fn run(args: &str) {
             shown.set(None);
             if !resize(w, h, false, desktop) { return false; }
             desktop_client = desktop;
+            back = (fullscreen && !desktop).then_some((w, h));
             if desktop && fullscreen {
                 // No further transition follows. Keep filling the monitor.
                 let (lw, lh) = win.get_size();

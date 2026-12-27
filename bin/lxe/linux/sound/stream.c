@@ -148,7 +148,7 @@ void start(struct stream *s, bool now) {
 void cork(struct stream *s, bool stop) {
     bool again = s->corked && !stop;
     s->corked = stop;
-    if (s->record && again && s->source == MICROPHONE) microphone_wanted();
+    if (s->record && again) recording_wanted(s->source);
     if (s->record) s->held = 0;
     else if (again) {
         start_when_full(s);
@@ -443,5 +443,5 @@ void create_stream(struct client *c, uint32_t tag, struct reader *r, bool record
     if (v >= (record ? 22 : 21)) put_format(w);
     send_packet(c, w);
     send_event((record ? ON_OUTPUT : ON_INPUT) | CREATED, s->index);
-    if (record && source == MICROPHONE && !s->corked) microphone_wanted();
+    if (record) recording_wanted(source);
 }

@@ -95,6 +95,11 @@ fn push_made(
     out.push(InlineFragment { width: 0, height: 0, drift: 0, layout_box: float, breaks_after: false });
 }
 
+/// `baseline_shift` of generated boxes that stand at an edge of their line.
+/// They have no node that would tell.
+const LINE_TOP: i32 = i32::MIN;
+const LINE_BOTTOM: i32 = i32::MAX;
+
 fn push_generated_fragment(
     ps: &ComputedStyle,
     available: i32,
@@ -111,7 +116,9 @@ fn push_generated_fragment(
         if let Some(mut text) = icon.children.pop() {
             let mut line = LayoutBox::new(None, BoxType::LineBox);
             (line.x, line.y, line.width, line.height) = (text.x, text.y, text.width, text.height);
-            line.baseline = super::font_metrics(text.font_size, text.custom_font_id, text.bold, text.italic).1;
+            line.baseline = if text.image_src.is_some() { text.height } else {
+                super::font_metrics(text.font_size, text.custom_font_id, text.bold, text.italic).1
+            };
             (text.x, text.y) = (0, 0);
             line.children.push(text);
             icon.children.push(line);
@@ -119,6 +126,8 @@ fn push_generated_fragment(
         let height = (icon.height + icon.margin.top + icon.margin.bottom).max(0);
         icon.baseline_shift = match ps.vertical_align {
             VerticalAlign::Middle => font_size_px(ps) / 4 - height / 2,
+            VerticalAlign::Top => LINE_TOP,
+            VerticalAlign::Bottom => LINE_BOTTOM,
             _ => inline_shift(ps, Some(ps)),
         };
         let width = icon.width + icon.margin.left + icon.margin.right;
@@ -248,6 +257,8 @@ pub(super) struct InlineBox {
     pub(super) end: usize,
     /// Nothing in it takes room. Scripts still ask where it is.
     empty: bool,
+    /// Of the inline elements around it, as its box does not lie in theirs.
+    opacity: i32,
 }
 
 pub(super) struct TextMeasureCache {
@@ -562,7 +573,11 @@ fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut
     let mut edges = 0;
     for (child, &advance) in line.children.iter().zip(advances.iter()) {
         let atomic = child.text.is_none() || child.form_field.is_some();
-        let align = child.node_id.filter(|_| atomic).and_then(|id| styles.get(id)).map(|style| style.vertical_align);
+        let align = match child.baseline_shift {
+            LINE_TOP => Some(VerticalAlign::Top),
+            LINE_BOTTOM => Some(VerticalAlign::Bottom),
+            _ => child.node_id.filter(|_| atomic).and_then(|id| styles.get(id)).map(|style| style.vertical_align),
+        };
         let up = if !atomic {
             let (height, ascent) =
                 super::font_metrics(child.font_size, child.custom_font_id, child.bold, child.italic);
@@ -619,7 +634,7 @@ fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut
         }
         child.y += match place {
             Some(up) => above - up,
-            None if child.node_id.and_then(|id| styles.get(id))
+            None if child.baseline_shift == LINE_BOTTOM || child.node_id.and_then(|id| styles.get(id))
                 .is_some_and(|style| matches!(style.vertical_align, VerticalAlign::Bottom)) => height - advance,
             None => 0,
         };
@@ -1280,6 +1295,9 @@ fn anchor_positioned(
                         anchor = Some((index, bx));
                     }
                     Some((_, bx)) => {
+                        // Its last line can end left of where the first one starts.
+                        bx.static_position_x = Some(part.x + part.width - bx.x);
+                        bx.static_position_y = Some(down + part.y - bx.y);
                         bx.width = (part.x + part.width - bx.x).max(0);
                         bx.height = down + part.y + part.height - bx.y;
                     }
@@ -1346,6 +1364,7 @@ fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBo
             }
         }
         bx.text_shadows.clear();
+        bx.opacity = (bx.opacity.clamp(0, 255) * inline_box.opacity + 127) / 255;
         bx.inline_role = super::InlineRole::Part;
         if style.position != Position::Static {
             (bx.z_index, bx.z_index_auto) = (style.z_index, style.z_index_auto);
@@ -1771,6 +1790,9 @@ fn collect_inline_fragments(
                             set_rare!(frag.layout_box, background, clip, parent_style.backdrop.background_clip);
                             frag.layout_box.background.image =
                                 parent_style.backdrop.background_image.clone();
+                            if frag.layout_box.bg_color == 0 {
+                                frag.layout_box.bg_color = parent_style.background_color;
+                            }
                         }
                         break;
                     }
@@ -2018,7 +2040,7 @@ fn collect_inline_fragments(
             let (at, begin) = (text_measure_cache.boxes.len(), out.len());
             if own_box.is_some() {
                 let start = out.len();
-                text_measure_cache.boxes.push(InlineBox { node_id, start, end: start, empty: false });
+                text_measure_cache.boxes.push(InlineBox { node_id, start, end: start, empty: false, opacity: 255 });
             }
             edge(style.border_left.width.max(0) + pl, true, out, text_measure_cache);
 
@@ -2147,14 +2169,27 @@ fn collect_inline_fragments(
                         breaks_after: false,
                     });
                 }
-                text_measure_cache.boxes.insert(at, InlineBox { node_id, start: begin, end: out.len(), empty: true });
+                text_measure_cache.boxes.insert(at, InlineBox { node_id, start: begin, end: out.len(), empty: true, opacity: 255 });
             }
             edge(mr, false, out, text_measure_cache);
+
+            if style.opacity < 255 {
+                let under = |own: i32| (own.clamp(0, 255) * style.opacity.max(0) + 127) / 255;
+                for frag in &mut out[begin..] {
+                    frag.layout_box.opacity = under(frag.layout_box.opacity);
+                }
+                for inner in text_measure_cache.boxes[at..].iter_mut().filter(|inner| inner.node_id != node_id) {
+                    inner.opacity = under(inner.opacity);
+                }
+            }
 
             let shift = inline_shift(style, pseudo.flat.slots.style_parent(dom, node_id).and_then(|id| styles.get(id)));
             if shift != 0 {
                 for frag in out.iter_mut().skip(fragment_start) {
-                    frag.layout_box.baseline_shift += shift;
+                    let own = &mut frag.layout_box.baseline_shift;
+                    if !matches!(*own, LINE_TOP | LINE_BOTTOM) {
+                        *own += shift;
+                    }
                 }
             }
 

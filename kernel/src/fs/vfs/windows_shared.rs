@@ -9,7 +9,8 @@ const DRIVE: &str = "/System/var/wxe/drive_c";
 const SHARED: [&str; 4] = ["Windows", "Program Files", "Program Files (x86)", "ProgramData"];
 
 /// How far the start of the system is with the libraries of Windows programs,
-/// `adopt` and the automatic services: 0 not begun, 1 busy, 2 finished.
+/// `adopt` and the automatic services: 0 not begun, 1 busy, 2 finished,
+/// 3 not planned, as in the text console.
 /// Programs wait for it.
 static PREPARED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// The thread that does it. Nobody waits any more once it has ended.
@@ -18,6 +19,7 @@ pub(crate) fn prepared() -> u32 {
     use core::sync::atomic::Ordering::Acquire;
     match PREPARED.load(Acquire) {
         1 if !crate::task::scheduler::thread_exists(PREPARING.load(Acquire)) => 2,
+        3 => 2,
         state => state,
     }
 }
@@ -25,8 +27,14 @@ pub(crate) fn prepared() -> u32 {
 pub(crate) fn begin_preparing(tid: u32) {
     use core::sync::atomic::Ordering::{AcqRel, Acquire};
     if PREPARING.compare_exchange(0, tid, AcqRel, Acquire).is_ok() {
-        let _ = PREPARED.compare_exchange(0, 1, AcqRel, Acquire);
+        let _ = PREPARED.fetch_update(AcqRel, Acquire, |state| matches!(state, 0 | 3).then_some(1));
     }
+}
+/// Nothing prepares Windows programs, so they need not wait. If somebody does
+/// it later nevertheless, programs wait from then on.
+pub(crate) fn not_planned() {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire};
+    let _ = PREPARED.compare_exchange(0, 3, AcqRel, Acquire);
 }
 pub(crate) fn finish_preparing() {
     PREPARED.store(2, core::sync::atomic::Ordering::Release);

@@ -15,6 +15,9 @@ const CALCRECT: u32 = 0x400;
 const NOPREFIX: u32 = 0x800;
 const HIDEPREFIX: u32 = 0x0010_0000;
 const PREFIXONLY: u32 = 0x0020_0000;
+/// TEXT_FIXED of libwxecore/fixed_font.h: all characters have the same width.
+const FIXED: u32 = 0x0800_0000;
+const CONSOLE_FONT: u32 = 4;
 
 fn normalize(source: &str, flags: u32) -> String {
     let mut chars = source.chars().peekable();
@@ -102,6 +105,8 @@ fn line_starts(source: &str, text: &str, lines: &[(&str, u32)], len: usize) -> O
 
 pub fn execute(cmd: &Command, buf: &mut [u8]) -> Option<u32> {
     let [flags, size, width, height, top, rows] = cmd.args();
+    let face = if flags & FIXED != 0 { CONSOLE_FONT } else { 0 };
+    let flags = flags & !FIXED;
     let len = width.checked_mul(rows)? as usize;
     if width > 8192
         || height > 8192
@@ -118,11 +123,11 @@ pub fn execute(cmd: &Command, buf: &mut [u8]) -> Option<u32> {
     }
     let (text, marks) = libwxeui::mnemonic::parse(&normalize(source, flags), flags & NOPREFIX != 0);
     let size = size as u16;
-    let step = font::line_height(0, size);
+    let step = font::line_height(face, size);
     if !(1..=1024).contains(&step) {
         return None;
     }
-    let lines = layout(&text, flags, width, |s| font::measure(0, size, s).0);
+    let lines = layout(&text, flags, width, |s| font::measure(face, size, s).0);
     if flags == LINE_STARTS && top == 0 && rows == height {
         let reply = line_starts(source, &text, &lines, len)?;
         cmd.set_args(&[lines.len() as u32, step, LINE_REPLY]);
@@ -175,7 +180,7 @@ pub fn execute(cmd: &Command, buf: &mut [u8]) -> Option<u32> {
                     x,
                     y,
                     0xffffffff,
-                    0,
+                    face,
                     size,
                     line,
                 );
@@ -195,8 +200,8 @@ pub fn execute(cmd: &Command, buf: &mut [u8]) -> Option<u32> {
                         break;
                     }
                     let end = pos + line[pos..].chars().next()?.len_utf8();
-                    pen += font::measure(0, size, &line[from..pos]).0 as i32;
-                    let next = pen + font::measure(0, size, &line[pos..end]).0 as i32;
+                    pen += font::measure(face, size, &line[from..pos]).0 as i32;
+                    let next = pen + font::measure(face, size, &line[pos..end]).0 as i32;
                     let l = pen.clamp(0, width as i32) as usize;
                     let r = next.clamp(0, width as i32) as usize;
                     for row in y0.max(0)..(y0 + thickness).min(rows as i32) {

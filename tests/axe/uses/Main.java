@@ -55,6 +55,26 @@ public class Main extends Activity {
     }
     private static void check(boolean good, String what) { if (!good) throw new AssertionError(what); }
 
+    /** Every sign of the keyboard as a key, and back. Terminals and games read the keys themselves. */
+    private void keyboard() {
+        on("signs of the keyboard", () -> {
+            KeyCharacterMap map = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
+            StringBuilder missing = new StringBuilder();
+            for (char c = ' '; c < 127; c++) {
+                KeyEvent[] keys = map.getEvents(new char[] {c});
+                boolean found = false;
+                if (keys != null) for (KeyEvent k : keys) found |= k.getAction() == KeyEvent.ACTION_DOWN && k.getUnicodeChar() == c;
+                if (!found) missing.append(c);
+            }
+            check(missing.length() == 0, "missing: " + missing);
+            for (int i = 0; i < 10; i++)
+                check(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_0 + i).getUnicodeChar() == '0' + i, "digit " + i);
+        });
+    }
+    private void files() {
+        on("the usual name of the shared files", () -> check(new File("/sdcard").getCanonicalPath()
+                .equals(Environment.getExternalStorageDirectory().getCanonicalPath()), "another folder"));
+    }
     private void query(String name, Uri uri) {
         on("query " + name, () -> {
             // Without the right the answer is a refusal, as on every device.
@@ -64,6 +84,8 @@ public class Main extends Activity {
     }
 
     private void steps() throws Throwable {
+        keyboard();
+        files();
         query("contacts", ContactsContract.Contacts.CONTENT_URI);
         query("calls", CallLog.Calls.CONTENT_URI);
         query("calendar", CalendarContract.Events.CONTENT_URI);

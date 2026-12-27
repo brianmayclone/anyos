@@ -3,7 +3,7 @@
 use crate::shell_line::{split_pipe_segments, Redirect};
 use crate::{format, ipc, process, String, Vec};
 use super::redirect::{open_redirect, parse_redirects, write_redirect};
-use super::{expand_command, join, resolve_cmd_path, FileOutput};
+use super::{expand_command, join, program, resolve_cmd_path, FileOutput};
 
 /// Result of spawning a pipeline.
 pub struct PipelineResult {
@@ -44,6 +44,18 @@ pub fn spawn_job(
     };
     let output = FileOutput { redirect, pipe };
     (process::spawn_redirected(path, args, stdout, stdin, fd, pipe), Some(output))
+}
+
+/// Starts a program that keeps the input and output of this one, except for the
+/// files of `redirect`.
+pub fn spawn_here(path: &str, args: &str, redirect: Option<&mut Redirect>) -> u32 {
+    match redirect {
+        Some(redirect) => {
+            let [output, errors] = redirect.descriptors();
+            process::spawn_files(path, args, u32::MAX, 0, output, errors, false)
+        }
+        None => process::spawn_here(path, args),
+    }
 }
 
 /// The program writes into the files of `redirect` itself. What has no file
@@ -163,6 +175,7 @@ pub fn run_pipeline_err(
         } else {
             format!("{} {}", name, quoted_args)
         };
+        let (path, full_args) = program(path, full_args);
 
         let stdin_pipe = if i > 0 { pipes[i - 1] } else { first_stdin };
         let stdout_pipe = pipes[i];

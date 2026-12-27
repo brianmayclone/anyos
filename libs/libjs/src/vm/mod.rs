@@ -276,9 +276,6 @@ impl TypeNames {
 /// Where a worker keeps its global object. No script can write this name.
 const HIDDEN_WINDOW: &str = "\0window";
 
-/// Private members lie under this name in the object.
-const PRIVATE_SLOT: &str = "__private_slot_";
-
 /// The JavaScript virtual machine.
 pub struct Vm {
     /// Set to Some(Default::default()) to begin a per-VM dispatch trace.
@@ -1344,7 +1341,7 @@ impl Vm {
     /// Plain data on the browser's global object, without a `with` scope.
     /// Everything else takes the complete lookup.
     #[inline]
-    fn window_global(&self, frame_idx: usize, name_idx: u16) -> Option<JsValue> {
+    fn window_global(&self, frame_idx: usize, name_idx: u32) -> Option<JsValue> {
         let frame = &self.frames[frame_idx];
         if !frame.with_scopes.is_empty() {
             return None;
@@ -1378,9 +1375,10 @@ impl Vm {
             | "__import_meta__" | "__import_wait__" | "__reexport__" | "__exports__")
     }
 
-    fn browser_window_global_set(&mut self, name: &str, value: &JsValue) {
+    /// Whether a setter took the value, so that nothing else may keep it.
+    fn browser_window_global_set(&mut self, name: &str, value: &JsValue) -> bool {
         if matches!(name, "window" | "self" | "globalThis") {
-            return;
+            return false;
         }
         let window = self.browser_global();
         if let JsValue::Object(window_obj) = &window {
@@ -1389,12 +1387,13 @@ impl Vm {
                 let outer = core::mem::replace(&mut self.current_property_name, String::from(name).into());
                 self.call_value(&setter, &[value.clone()], window.clone());
                 self.current_property_name = outer;
-                return;
+                return true;
             }
             window_obj
                 .borrow_mut()
                 .set(String::from(name), value.clone());
         }
+        false
     }
 
     /// `this` of a frame, see `CallFrame::global_this`.
@@ -2118,9 +2117,11 @@ impl Vm {
                             return JsValue::Undefined;
                         }
                     } else {
-                        self.browser_window_global_set(&name, &val);
+                        let taken = self.browser_window_global_set(&name, &val);
                         self.window_may_change(&name);
-                        self.globals.borrow_mut().set(name.into(), val);
+                        if !taken {
+                            self.globals.borrow_mut().set(name.into(), val);
+                        }
                     }
                 }
                 Op::StoreGlobalDirect(name_idx) => {
@@ -2150,9 +2151,11 @@ impl Vm {
                             return JsValue::Undefined;
                         }
                     } else {
-                        self.browser_window_global_set(&name, &val);
+                        let taken = self.browser_window_global_set(&name, &val);
                         self.window_may_change(&name);
-                        self.globals.borrow_mut().set(name.into(), val);
+                        if !taken {
+                            self.globals.borrow_mut().set(name.into(), val);
+                        }
                     }
                 }
                 Op::StoreName(name_idx, hint) => {
@@ -2266,9 +2269,11 @@ impl Vm {
                             return JsValue::Undefined;
                         }
                     } else {
-                        self.browser_window_global_set(&name, &val);
+                        let taken = self.browser_window_global_set(&name, &val);
                         self.window_may_change(&name);
-                        self.globals.borrow_mut().set(name.into(), val);
+                        if !taken {
+                            self.globals.borrow_mut().set(name.into(), val);
+                        }
                     }
                 }
                 Op::EnterWith => {
@@ -4588,7 +4593,7 @@ impl Vm {
 
     #[cfg(feature = "host")]
     fn describe_op(&self, chunk: &Chunk, op: Op) -> String {
-        let const_str = |idx: u16| -> Option<&str> {
+        let const_str = |idx: u32| -> Option<&str> {
             match chunk.constants.get(idx as usize) {
                 Some(Constant::String(s)) => Some(s.as_str()),
                 _ => None,
@@ -4684,7 +4689,7 @@ impl Vm {
 
     // ── Helpers ──
 
-    pub fn load_constant(&self, frame_idx: usize, idx: u16) -> JsValue {
+    pub fn load_constant(&self, frame_idx: usize, idx: u32) -> JsValue {
         match &self.frames[frame_idx].chunk.constants[idx as usize] {
             Constant::Number(n) => JsValue::Number(*n),
             Constant::Template(texts) => self.templates.object(texts),
@@ -4711,7 +4716,7 @@ impl Vm {
         }
     }
 
-    pub fn get_const_string(&self, frame_idx: usize, idx: u16) -> JsStr {
+    pub fn get_const_string(&self, frame_idx: usize, idx: u32) -> JsStr {
         match &self.frames[frame_idx].chunk.constants[idx as usize] {
             Constant::String(s) => s.clone(),
             Constant::Number(n) => format_number(*n).into(),
@@ -4941,6 +4946,7 @@ impl Vm {
                             .is_undefined()
                 }
             }
+            JsValue::Function(_) if key.starts_with(PRIVATE_SLOT) => self.has_private_member(obj, key),
             JsValue::Function(f) => {
                 // A static accessor exists even when its getter returns
                 // undefined. Inspect descriptors without running user code.
@@ -5253,6 +5259,10 @@ impl Vm {
                 f.own_props.contains_key(key)
                     || f.own_props.contains_key(&alloc::format!("__get_{}", key))
                     || f.own_props.contains_key(&alloc::format!("__set_{}", key))
+            }
+            JsValue::Array(array) => {
+                let array = array.borrow();
+                array.properties.get(key).is_some() || array.prototype.as_ref().is_some_and(|proto| proto.borrow().has(key))
             }
             _ => false,
         }
@@ -5921,8 +5931,13 @@ impl Vm {
         // The saved depth is the caller's frame count. A handler at exactly
         // that depth must wait until the native bridge returns and propagates
         // the exception, or its catch value gets overwritten by the result.
+        // An async function turns what leaves it into a rejected promise. The
+        // caller never sees it, whatever handlers it has.
+        let boundary = self.frames.iter().skip(self.run_target_depth)
+            .rposition(|frame| frame.chunk.is_async && !frame.chunk.is_generator)
+            .map(|at| at + self.run_target_depth);
         if let Some(handler) = self.try_handlers.last() {
-            if handler.frame_depth > self.run_target_depth {
+            if handler.frame_depth > boundary.unwrap_or(self.run_target_depth) {
                 #[cfg(feature = "host")]
                 {
                     if std::env::var_os("LIBJS_DEBUG_CAUGHT").is_some() {
@@ -5953,22 +5968,13 @@ impl Vm {
             }
         }
 
-        if self.frames.last().is_some_and(|frame| frame.chunk.is_async && !frame.chunk.is_generator) {
-            let frame_depth = self.frames.len();
-            let stack_base = self
-                .frames
-                .last()
-                .map(|frame| frame.stack_base)
-                .unwrap_or(0);
+        if let Some(at) = boundary {
+            let stack_base = self.frames[at].stack_base;
             self.close_iterators_in_stack_range(stack_base);
-            while let Some(handler) = self.try_handlers.last() {
-                if handler.frame_depth >= frame_depth {
-                    self.try_handlers.pop();
-                } else {
-                    break;
-                }
+            while self.try_handlers.last().is_some_and(|handler| handler.frame_depth > at) {
+                self.try_handlers.pop();
             }
-            self.frames.pop();
+            self.frames.truncate(at);
             self.last_exception = None;
             self.stack.truncate(stack_base);
             self.stack.push(native_promise::make_rejected_promise(self, val));

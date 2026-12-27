@@ -2,19 +2,19 @@
 
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
-Current releases from F-Droid and IzzyOnDroid, tested on 23 and 24 December 2026.
+Current releases from F-Droid and IzzyOnDroid, tested from 23 to 27 December 2026.
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
-151 packages were tried, 65 of them games. The selection holds well-known apps
+176 packages were tried, 71 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 151 | 151 |
-| Games | 65 | 65 |
-| Apps | 86 | 86 |
-| Only with ARM64 code, translated | 28 | 28 |
+| All | 176 | 176 |
+| Games | 71 | 71 |
+| Apps | 105 | 105 |
+| Only with ARM64 code, translated | 35 | 35 |
 
 ## What the columns mean
 
@@ -69,13 +69,17 @@ tried. **✗** means that it did not get that far.
 | 2048 (Privacy Friendly) | 1.4.2 | none | ✓ | **✓** Played some moves with swipes and scored. |
 | 21Life | 9.3.2 | ARM64 | ✓ | **?** Opened the start page with sign-in and quick game. Nothing was played. |
 | 99Managers Futsal Edition | v1.0.0 | ARM64 | ✓ | **✓** Godot. Created a manager, took over a team and reached the season overview. The first start takes more than 20 seconds. |
+| Album Jigsaw Puzzle | 0.5.0 | x86-64 | ✓ | **✓** Opened a folder with a picture, made a puzzle of it and moved pieces to the board with the mouse. |
 | Armbat | 0.2.1 | ARM64 | ✓ | **?** Opened its empty start page. No app was added. |
 | Arrow Escape: Infinite Puzzle | 1.0.16 | x86-64 | ✓ | **✓** Sent the first arrows off the board in the first level. |
 | Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ | **?** Named a village and went on to the questions about training. No training was entered. |
 | Block Blast | 1.0.7 | x86-64 | ✓ | **✓** Placed a block in the first level and got points for it. |
 | Block Sort - Reassemble Grid | 1.0.1 | x86-64 | ✓ | **✓** Turned a piece and placed it in the first level. |
 | BlockDrop: Block Puzzle | 1.0.82 | x86-64 | ✓ | **✓** Placed blocks in a running game. |
+| Braincup | 3.9.1 | x86-64 | ✓ | **✓** Solved the first task of the daily challenge. |
+| Brixy | 1.0.0 | x86-64 | ✓ | **✓** Slid the first two blocks out of the board. |
 | Brogue CE Android | 1.16.0.2 | x86-64 | ✓ | **✓** Started a game and walked through the first room. |
+| Bubble Shooter | 1.0.2 | x86-64 | ✓ | **✓** Aimed with the mouse and popped a whole row. |
 | Cards With Cats | 1.6.1 | x86-64 | ✓ | **✓** Passed cards to another player in a game of Hearts. |
 | CBG -- Clavierhaus BackGammon | 1.0.6 | ARM64 | ✓ | **✓** Played a turn against GNU Backgammon, it answered. Opens in a wide window. |
 | Chess | 10.8.0 | x86-64 | ✓ | **✓** Moved a pawn by dragging it, the computer answered. |
@@ -117,6 +121,7 @@ tried. **✗** means that it did not get that far.
 | Planes Android | 0.5.0.8 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
 | Pocket Foundry | 0.9.7 | ARM64 | ✓ | **?** Opened, but calls the package from the store a modified copy. It was not continued. |
 | PPSSPP | v2.0 | x86-64 | ✓ | **✓** Installed a free game from the built-in store and started it. |
+| Principia | 2026.12.18 | x86-64 | ✓ | **✓** 3D. Loaded a community level from the internet and moved the robot in the rain. |
 | Puzzle Games | 2.0.9 | x86-64 | ✓ | **✓** Flutter. Scored in a math game. In the puzzle Slitherlink no line appeared after a click or a drag. |
 | PySolFC | 3.7.0 | ARM64 | ✓ | **✓** Python 3.14. Opened a game of Klondike and turned cards of the stock. The first start unpacks the game and takes about 50 seconds, later ones about 15 seconds. |
 | Queens | 1.0.12 | x86-64 | ✓ | **✓** Solved the first level. |
@@ -127,6 +132,7 @@ tried. **✗** means that it did not get that far.
 | Shikaku | 1.0.3 | x86-64 | ✓ | **✓** Solved the first level. |
 | Square Chess | 1.9.0 | ARM64 | ✓ | **✓** Played the first moves against the computer. |
 | SuperTuxKart | 1.4 | x86-64 | ✓ | **✓** 3D. Clicked through the menus and drove in the tutorial race with music. |
+| TacticMaster | 1.0.46 | none | ✓ | **✓** Played the right first move of a chess puzzle, the computer answered. |
 | TheXTech | 1.7.4.3 | x86-64 | ✓ | **?** Opened the start screen. |
 | Torch Client | 0.1.16 | ARM64 | ✓ | **?** Opened. It needs game data from another company, which was not loaded. |
 | Unciv | 5.0.7 | x86-64 | ✓ | **✓** Quick start in German: played a turn of a new game. |
@@ -138,6 +144,7 @@ tried. **✗** means that it did not get that far.
 |---|---|---|---|---|
 | Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **✓** Set up a vault with a password and added an entry with test data, its code is shown. |
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **✓** Created a folder in the shared storage of the app. |
+| AndBible: Bible Study | 6.0.1295 | x86-64 | ✓ | **✓** Loaded the catalog from the internet, installed the Luther Bible of 1912 and scrolled in it. |
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
 | AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✓** Added a card with a front and a back, the deck shows it as due. |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **✓** Searched for a podcast and played an episode from the internet with sound. A folder of the user can be added as a podcast, it was not played. |
@@ -149,23 +156,33 @@ tried. **✗** means that it did not get that far.
 | Binary Eye | 1.77.1 | x86-64 | ✓ | **✓** Read a QR code from the camera after anyOS had asked, and showed its text. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **✓** Searched for a place and showed its weather and the forecast, also after a restart. |
 | Briar | 1.5.24 | x86-64 | ✓ | **?** Created an account that exists only on the computer and opened the contacts. No message was sent. |
+| Calculator M3 | 1.9.0 | ARM64 | ✓ | **✓** Multiplied two numbers. In the small window of a low screen the keys leave no room for the result, a larger window shows it. |
+| Calendula | 3.0.0 | x86-64 | ✓ | **✗** Opened, but it shows the calendar of Android, which AXE does not have. It stops at the question for access. |
 | Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✓** Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
+| Daylight | 1.9.0 | ARM64 | ✓ | **✓** Rated the day, the entry was still there after the second start. |
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
+| Dispensa | 0.1.25-fdroid | x86-64 | ✓ | **✓** Changed the number of a product in the pantry and saved it. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **✓** Went through the introduction and opened two web pages. |
+| Easy Diary | 1.4.363.202612220 | x86-64 | ✓ | **✓** Wrote an entry, it was still there after the second start. |
 | Element Classic | 1.6.62 | x86-64 | ✓ | **?** Opened the start page and the sign-in page. No sign-in. |
 | Element X - Secure Chat & Call | 26.12.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
 | F-Droid | 2.1.0-alpha1 | x86-64 | ✓ | **?** Loaded the list of apps from the internet and went through the first start. No app was installed. |
 | FairEmail | 1.2344 | x86-64 | ✓ | **?** Opened the welcome page. No account was added. |
 | Fennec F-Droid | 162.0.0 | ARM64 | ✓ | **✓** Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
+| Flex | 2.2.54 | ARM64 | ✓ | **✓** Flutter. Added a training set, it was still there after the second start. |
 | Fossify Calendar | 1.12.2 | x86-64 | ✓ | **✓** Entered an event with a title, the month shows it. |
 | Fossify Clock | 1.6.0 | x86-64 | ✓ | **✓** A timer of four seconds ran out, and its notification appeared on the desktop. |
+| Fossify Documents | 1.3.0 | x86-64 | ✓ | **✓** Created a text file with the save dialog of anyOS and wrote in it. The file has the text in anyOS, too. |
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ | **✓** Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
+| Fractal Forge | 1.2.2 | x86-64 | ✓ | **✓** Opened the Mandelbrot set and zoomed into it with the mouse wheel. |
+| Ghost Commander | 1.64.2b6 | none | ✓ | **✓** Went through the folders of the app and created a new one, it was still there after the second start. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
 | Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **✓** Created a project, opened it in the editor and added a 3D scene. |
 | Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ | **✓** Created a project and opened it in the 3D editor, with the Vulkan renderer. |
 | Gramophone | 1.1.2 | x86-64 | ✓ | **✓** Asked for the music of the user, listed the songs with their covers and played one of them. |
+| Grit | 6.5.6 | x86-64 | ✓ | **✓** Added a task, it was still there after the second start. |
 | Home Assistant | 2026.11.1-minimal | x86-64 | ✓ | **?** Searched the network for a server. It needs an own server. |
 | Immich | 3.4.3 | x86-64 | ✓ | **?** Flutter. Opened the settings. It needs an own server. |
 | Impress Remote | 2.6.1 | none | ✓ | **?** Opened the page to add a computer. No computer was connected. |
@@ -177,6 +194,7 @@ tried. **✗** means that it did not get that far.
 | KDE Connect | 1.37.6 | x86-64 | ✓ | **?** Opened its menu. No device was paired. |
 | KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **✓** Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
 | Key Mapper | 4.7.2-foss | x86-64 | ✓ | **?** Opened the list of key maps. The access it needs is not available. |
+| Koler | 1.7.0 | x86-64 | ✓ | **?** Opened. It makes phone calls and shows contacts, AXE has neither. The app gets no access and says so. |
 | KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. |
 | LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **✓** Showed a text document that was opened from Finder. |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. A double click on an FB2 book in the Finder opens it in the app. |
@@ -186,9 +204,11 @@ tried. **✗** means that it did not get that far.
 | Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
 | Material Files | 1.7.5 | x86-64 | ✓ | **✓** Created a file, the list shows it. |
+| Money Manager Ex | 5.6.3-release | x86-64 | ✓ | **✓** Created a database and an account and booked an expense, the balance was right after the second start. |
 | mpv-android | 2026-09-17-release | x86-64 | ✓ | **✓** Played a film with sound that was opened from Finder. |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ | **?** Opened the sign-in page and the settings. No connection was made. |
 | MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
+| Myne | 5.2.0 | x86-64 | ✓ | **✓** Downloaded a book from its catalog and opened it in the built-in reader. |
 | Neo Store | 1.3.3 | x86-64 | ✓ | **?** Opened the setup. No app was installed. |
 | NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. |
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
@@ -202,6 +222,9 @@ tried. **✗** means that it did not get that far.
 | OsmAnd~ | 5.5.4 | ARM64 | ✓ | **?** Skipped the first download and opened the overview map with its towns. No detailed map was loaded. |
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **?** Opened the start page and its import menu. No document was read. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
+| PaperCraft | 0.14.4 | ARM64 | ✓ | **✓** Created a notebook, opened it after a new start and drew a line with the mouse. |
+| PennyWise | 2.29.0 | ARM64 | ✓ | **✓** Booked an expense by hand, it was still there after the second start. It cannot read bank messages, AXE has no SMS. |
+| Photok | 3.12.0 | x86-64 | ✓ | **✓** Created a safe with a test password, unlocked it after the second start, imported a picture and showed it. |
 | Proton VPN (non-reproducible builds) | 5.22.38.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in and no connection. |
 | qBitController | 2.3.1 | x86-64 | ✓ | **?** Opened the page to add a server. No server was added. |
 | Shader Editor | 2.37.0 | x86-64 | ✓ | **✓** Showed the source and the moving picture of the example at 60 frames per second. |
@@ -209,6 +232,7 @@ tried. **✗** means that it did not get that far.
 | Tasks.org: Open-source To-Do Lists & Reminders | 15.14.2 | x86-64 | ✓ | **✓** Added a task, the list shows it. |
 | Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |
 | Thunderbird: Free Your Inbox | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to the page for a new account. |
+| Time Tracking | 1.7.0 | ARM64 | ✓ | **✓** Checked in for work, the day shows the time. |
 | Tomato | 2.0.1 | x86-64 | ✓ | **✓** Started a timer, which counted down. |
 | Tor VPN Beta | 1.10.0Beta | ARM64 | ✓ | **?** Go and Rust. Opened the welcome page. No connection was made. |
 | Tower Collector | 3.0.2 | none | ✓ | **?** Opened its empty start page. There are no mobile networks. |
@@ -221,4 +245,5 @@ tried. **✗** means that it did not get that far.
 | Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **✓** Recorded a test tone into the folder Documents of its storage after anyOS had asked, and listed the recording. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ | **?** Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **✓** Searched, opened the article of the day with its pictures and scrolled in it. |
+| Word Hunter Pocket | 1.2.7 | ARM64 | ✓ | **✓** Opened a German book and looked at a word in it. The first page takes about ten seconds. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |

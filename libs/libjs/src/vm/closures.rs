@@ -9,7 +9,7 @@ use super::*;
 
 impl Vm {
     /// The function of this constant for the running code of a frame.
-    pub(crate) fn new_closure(&mut self, frame_idx: usize, idx: u16) -> JsValue {
+    pub(crate) fn new_closure(&mut self, frame_idx: usize, idx: u32) -> JsValue {
         let chunk = match &self.frames[frame_idx].chunk.constants[idx as usize] {
             Constant::Function(c) => match &c.pending {
                 Some(pending) => pending.compiled.get().unwrap_or(c).clone(),

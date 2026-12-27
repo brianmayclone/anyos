@@ -48,6 +48,12 @@ impl Desktop {
         *self.containers(id).last().unwrap_or(&id)
     }
 
+    /// Whether the full screen, if any, leaves room for a window: it is the one
+    /// that fills the screen, or it lies inside of that.
+    pub(super) fn in_fullscreen(&self, id: u32) -> bool {
+        self.fullscreen_window.map_or(true, |active| active == id || self.containers(id).contains(&active))
+    }
+
     pub(super) fn owner_of(&self, id: u32) -> u32 {
         self.windows.iter().find(|w| w.id == id).map_or(0, |w| w.owner_tid)
     }

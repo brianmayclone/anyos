@@ -294,6 +294,8 @@ int main(int argc, char** argv) {
   for (unsigned i = 0; i < sizeof empty / sizeof *empty; i++)
     if (mkdir(AT(empty[i]), 0755)) die(path);
   if (!compile) attach(OLD(data), AT("/data"), MS_NOSUID | MS_NODEV);
+  // The usual name of the shared files. Many apps have it built in.
+  if (symlink("/data/media/0", AT("/sdcard"))) die(path);
   file(AT("/app/base.apk"));
   attach(OLD(apk), path, MS_RDONLY | MS_NOSUID | MS_NODEV);
   // Further parts of the app lie beside it, numbered from 1.
@@ -316,7 +318,7 @@ int main(int argc, char** argv) {
     attach(code, path, (compile ? 0 : MS_RDONLY) | MS_NOSUID | MS_NODEV);
   }
   attach(OLD("/proc"), AT("/proc"), 0);  // LXE answers for the caller's own processes
-  static const char* const devices[] = {"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"};
+  static const char* const devices[] = {"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty"};
   for (unsigned i = 0; i < sizeof devices / sizeof *devices; i++) {
     file(AT(devices[i]));
     attach(OLD(devices[i]), path, 0);
@@ -324,11 +326,15 @@ int main(int argc, char** argv) {
   processors("/newroot");
   // Crash reports go to Android's log socket. Collect them on stderr.
   if (mkdir(AT("/dev/socket"), 0755)) die(path);
+  if (mkdir(AT("/dev/pts"), 0755)) die(path);
   if (umount2("/oldroot", MNT_DETACH)) die("detach the old root");
   int old = open("/", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
   if (old < 0 || chdir("/newroot") || syscall(SYS_pivot_root, ".", ".") || fchdir(old) ||
       umount2(".", MNT_DETACH) || chdir("/")) die("final root");
   close(old);
+  // Terminals of its own, for apps with a command line. The others start without them, too.
+  if (!compile && (mount("devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "newinstance,ptmxmode=0666,mode=0620") ||
+      symlink("pts/ptmx", "/dev/ptmx"))) perror("axe: no terminals");
 
   umask(0077);
   log_to_stderr();

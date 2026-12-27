@@ -771,6 +771,10 @@ fn pseudo_class_matches(
         PseudoClass::Has(list) => list.iter().any(|chain| {
             relative_matches(dom, node_id, chain, selector_state)
         }),
+        PseudoClass::Lang(ranges) => crate::css::language_matches(
+            ranges,
+            core::iter::successors(Some(node_id), |&at| dom.nodes[at].parent).filter_map(|at| dom.attr(at, "lang")),
+        ),
         PseudoClass::FocusVisible => selector_state.state.focus_visible_node == Some(node_id),
         PseudoClass::FocusWithin => {
             selector_state.state.focused_node == Some(node_id)

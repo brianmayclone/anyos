@@ -85,6 +85,15 @@ pub fn paragraph(v: &View, text: &str, mut y: i32, color: u32) -> i32 {
 
 /// Places count from the right edge. The main button is number 0.
 pub fn button(v: &View, text: &str, place: i32, primary: bool, click: impl FnMut(&ClickEvent) + 'static) {
+    add_button(v, text, place, primary, click);
+}
+
+/// The main button of a page. The Enter key presses it, too.
+pub fn main_button(v: &View, text: &str, click: impl FnMut(&ClickEvent) + 'static) {
+    add_button(v, text, 0, true, click).focus();
+}
+
+fn add_button(v: &View, text: &str, place: i32, primary: bool, click: impl FnMut(&ClickEvent) + 'static) -> Button {
     let b = Button::new(text);
     b.set_size(116, 34);
     b.set_position(WIDTH as i32 - EDGE - 116 - place * 126, HEIGHT as i32 - 54);
@@ -93,4 +102,5 @@ pub fn button(v: &View, text: &str, place: i32, primary: bool, click: impl FnMut
     }
     b.on_click(click);
     v.add(&b);
+    b
 }

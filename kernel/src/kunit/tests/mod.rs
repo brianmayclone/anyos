@@ -3,6 +3,8 @@ pub mod blockcache_tests;
 pub mod buddy_tests;
 pub mod capabilities_tests;
 pub mod restriction_tests;
+#[cfg(target_arch = "x86_64")]
+pub mod open_file_tests;
 pub mod windows_setup_tests;
 pub mod driver_visit_tests;
 pub mod awake_tests;

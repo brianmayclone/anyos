@@ -195,6 +195,8 @@ fn system(dll: &str) -> bool {
             | "lz32.dll"
             | "winmm.dll"
             | "winspool.drv"
+            | "mpr.dll"
+            | "sensapi.dll"
             | "dwrite.dll"
             | "dwmapi.dll"
             | "msctf.dll"

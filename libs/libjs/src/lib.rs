@@ -2308,6 +2308,29 @@ b`.length, (function () { return `${arguments.length}${this.k}` }).call({ k: 'k'
     }
 
     #[test]
+    fn errors_in_async_functions_reject_their_promise() {
+        // How it fails, and whether the caller has a handler.
+        for body in ["throw 'no'", "fail()", "[1].forEach(fail)", "await fail()", "for (const x of [1]) fail()",
+            "try { fail() } finally { log += 'f' }", "try { fail() } catch (e) { throw e }", "await 1; fail()"] {
+            for call in ["try { p = run() } catch (e) { log += 'thrown' }", "p = run()", "p = (() => run())()",
+                "try { p = [1].map(run)[0] } catch (e) { log += 'thrown' }"] {
+                let mut engine = JsEngine::new();
+                engine.set_step_limit(1_000_000);
+                engine.eval(&alloc::format!(
+                    "var log = '', p; function fail() {{ throw 'no' }} async function run() {{ {body} }} \
+                     function outer() {{ {call}; log += typeof p.then; p.then(() => log += 'fulfilled', e => log += e) }} outer()"));
+                let log = engine.eval("log").to_js_string();
+                assert_eq!(log.replace('f', "").replace("unction", ""), "no", "{body} / {call}: {log}");
+            }
+        }
+        let mut engine = JsEngine::new();
+        engine.eval("var log = ''; async function inner() { throw 'a' } \
+            async function outer() { try { await inner(); log += 'x' } catch (e) { log += e; throw 'b' } } \
+            outer().catch(e => log += e); (async ({ x }) => {})().catch(e => log += e.name)");
+        assert_eq!(engine.eval("log").to_js_string(), "aTypeErrorb");
+    }
+
+    #[test]
     fn async_map_callback_rejection_does_not_escape_synchronously() {
         let mut engine = JsEngine::new();
         engine.set_step_limit(1_000_000);

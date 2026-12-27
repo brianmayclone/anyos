@@ -145,6 +145,8 @@ fn woke(start: u64) {
     while mouse::read_event().is_some() {}
     let now = pit::real_ms_since_boot();
     ENDED.store(now, Ordering::Relaxed);
+    // The uptime knows rests of less than a day only.
+    crate::drivers::rtc::follow();
     ASLEEP.store(false, Ordering::Release);
     frost::freeze(0);
     backlight::dark(false);

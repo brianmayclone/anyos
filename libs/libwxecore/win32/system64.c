@@ -60,11 +60,6 @@ EXPORT int LookupPrivilegeValueA(const char *system, const char *name, u32 *luid
     if (!MultiByteToWideChar(0, 0, name, -1, text, 64)) return fail(1313); // ERROR_NO_SUCH_PRIVILEGE
     return LookupPrivilegeValueW(host, text, luid);
 }
-EXPORT u32 SetEntriesInAclA(u32 count, void *entries, void *old, void **out) {
-    (void)count, (void)entries, (void)old;
-    if (out) *out = NULL;
-    return 120;
-}
 EXPORT long RegCreateKeyW(uintptr_t key, const u16 *name, uintptr_t *out) {
     static const u16 none[1];
     return out ? RegCreateKeyExW(key, name ? name : none, 0, NULL, 0, 0x02000000, NULL, out, NULL) : 87;

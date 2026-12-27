@@ -143,7 +143,7 @@ fn resolve_styles_prepared_impl(
     container_sizes: &BTreeMap<NodeId, (i32, i32)>,
 ) -> (Vec<ComputedStyle>, PseudoStyles) {
     set_viewport_size(viewport_width, viewport_height);
-    super::bare_lengths::set_quirks(!dom.has_doctype);
+    super::bare_lengths::set_quirks(dom.quirks());
 
     let count = dom.nodes.len();
     let resolved_count = node_budget.unwrap_or(count).min(count);
@@ -364,6 +364,12 @@ fn resolve_styles_prepared_impl(
             }
         };
 
+        if dom.tag(id) == Some(Tag::Table) && dom.quirks() {
+            // Text settings end at a table (HTML, 15.3.8).
+            set_flags |= SET_FONT_SIZE | SET_FONT_WEIGHT | SET_FONT_STYLE | SET_FONT_VARIANT | SET_LINE_HEIGHT
+                | SET_WHITE_SPACE | SET_TEXT_ALIGN;
+        }
+
         // Seed inheritable runtime-critical values early so relative units and
         // currentColor-dependent properties see the same baseline that later
         // inheritance will preserve.
@@ -401,6 +407,10 @@ fn resolve_styles_prepared_impl(
             if set_flags & SET_TEXT_ALIGN == 0 {
                 style.text_align = parent.text_align;
                 style.text_align_set = parent.text_align_set;
+                if dom.tag(id) == Some(Tag::Table) && parent.text_align_set && moved_by_attribute(dom, id, &styles) {
+                    (style.text_align, style.text_align_set) = (TextAlignVal::Left, false);
+                    set_flags |= SET_TEXT_ALIGN;
+                }
                 if dom.tag(id) == Some(Tag::Th) && !parent.text_align_set {
                     style.text_align = TextAlignVal::Center;
                     set_flags |= SET_TEXT_ALIGN;
@@ -612,6 +622,10 @@ fn resolve_styles_prepared_impl(
             uses[id] = matches.iter().fold(references_of(inline_decls), |bits, &(_, rule)| {
                 bits | prepared.rule_references[rule]
             });
+            // These also decide whether the rules apply.
+            for query in candidates.iter().filter_map(|&key| all_rules[prepared.rule_index.selectors[key].rule].0.container_query.as_ref()) {
+                uses[id] |= query_references(query);
+            }
             if slots.slot(id).is_some() {
                 // Its own list repeats the values of the shadow tree.
                 uses[id] = u64::MAX;
@@ -620,6 +634,8 @@ fn resolve_styles_prepared_impl(
 
             // Phase 3: Inline styles that depend on nothing in the rules.
             if !inline_applied {
+                let mut below = Below::wanted_by(inline_decls.iter().any(reverts_layer));
+                below.enter(|| INLINE_LAYER, &style, set_flags);
                 for important in [false, true] {
                     apply_decls(
                         &mut style,
@@ -634,6 +650,7 @@ fn resolve_styles_prepared_impl(
                         parent_fs,
                         root_font_size,
                         &mut set_flags,
+                        below.get(),
                     );
                 }
             }
@@ -843,7 +860,8 @@ fn resolve_styles_prepared_impl(
                 let rule = all_rules[item.rule].0;
                 let sel = &rule.selectors[item.branch];
                 if let Some(ref query) = rule.container_query {
-                    if !container_query_matches(query, &pseudo_active_containers) {
+                    uses[id] |= query_references(query);
+                    if !container_query_matches(query, &pseudo_active_containers, &|name| custom_property_value(name, dom, id, &custom_props)) {
                         continue;
                     }
                 }
@@ -1065,7 +1083,8 @@ fn apply_author_rules(
         let item = rule_index.selectors[key];
         let rule = all_rules[item.rule].0;
         if let Some(ref query) = rule.container_query {
-            if !container_query_matches(query, active_containers) {
+            let value_of = |name: &str| custom_property_value(name, dom, node.parent?, ancestors_cp);
+            if !container_query_matches(query, active_containers, &value_of) {
                 continue;
             }
         }
@@ -1159,6 +1178,7 @@ fn apply_author_rules(
             }
         }
     }
+    let mut below = Below::wanted_by(phases & REVERTS != 0 || inline.iter().any(reverts_layer));
     for (phase, important) in [
         (BASIS_NORMAL, false),
         (BASIS_IMPORTANT, true),
@@ -1191,8 +1211,13 @@ fn apply_author_rules(
             continue;
         }
         sort(matches, important);
-        let rules = matches.iter().map(|&(_, idx)| &all_rules[idx].0.declarations[..]);
-        for declarations in rules.chain(core::iter::once(inline)) {
+        below.restart();
+        let rules = matches.iter().map(|&(_, idx)| (Some(idx), &all_rules[idx].0.declarations[..]));
+        for (rule, declarations) in rules.chain(core::iter::once((None, inline))) {
+            below.enter(|| rule.map_or(INLINE_LAYER, |idx| (
+                scope_rank(rule_scopes[idx], selector_state, dom, node_id, important),
+                cascade_layer_key(all_rules[idx].0.layer_index, important, layer_count),
+            )), style, set_flags);
             apply_decls(
                 style,
                 declarations,
@@ -1206,6 +1231,7 @@ fn apply_author_rules(
                 parent_fs,
                 root_fs,
                 &mut set_flags,
+                below.get(),
             );
         }
     }
@@ -1229,7 +1255,8 @@ fn apply_author_rules(
 fn settle_control_display(style: &mut ComputedStyle, tag: Tag) {
     let part = style.table_part;
     match tag {
-        Tag::Button if style.display == Display::Inline => style.display = Display::InlineBlock,
+        // The parts of these controls are never parts of the line.
+        Tag::Button | Tag::Select if style.display == Display::Inline => style.display = Display::InlineBlock,
         Tag::Input | Tag::Select | Tag::Textarea | Tag::Button if !matches!(part, TablePart::None | TablePart::Table) => {
             (style.display, style.table_part) = (Display::InlineBlock, TablePart::None);
         }
@@ -1339,6 +1366,24 @@ fn apply_embedded_attributes(style: &mut ComputedStyle, dom: &Dom, id: NodeId, t
         (style.border_top, style.border_right) = (side, side);
         (style.border_bottom, style.border_left) = (side, side);
     }
+}
+
+/// Whether `<center>` or the `align` attribute gives this place its alignment.
+/// They move a table as a whole and leave its text alone,
+/// https://html.spec.whatwg.org/#align-descendants
+fn moved_by_attribute(dom: &Dom, id: NodeId, styles: &[ComputedStyle]) -> bool {
+    let mut above = dom.nodes[id].parent;
+    while let Some(id) = above {
+        if dom.tag(id) == Some(Tag::Center) || dom.attr(id, "align").is_some() {
+            return true;
+        }
+        above = dom.nodes[id].parent;
+        // The one that sets it in a stylesheet is where the search ends.
+        if !above.is_some_and(|parent| styles[parent].text_align == styles[id].text_align && styles[parent].text_align_set) {
+            return false;
+        }
+    }
+    false
 }
 
 /// Presentational hints of table elements,

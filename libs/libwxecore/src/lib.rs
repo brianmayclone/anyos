@@ -10,6 +10,8 @@ pub mod apartment_abi;
 pub mod automation_abi;
 pub mod msi;
 pub mod shell_link;
+pub mod program_check;
+pub mod file_types;
 #[cfg(not(feature = "host"))]
 pub mod start_menu;
 #[cfg(not(feature = "host"))]

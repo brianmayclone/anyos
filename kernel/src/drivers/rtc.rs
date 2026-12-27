@@ -140,30 +140,25 @@ pub fn set_utc(unix: i64, quarters: i8) {
         let _guard = CMOS.lock();
         AHEAD.store(ahead, Ordering::Relaxed);
     }
-    *RECENT.lock() = None;
+    crate::time::clock_was_set(unix as u64);
 }
 
-/// The last sample and its age reference, for `recent_time`.
-static RECENT: crate::sync::spinlock::Spinlock<Option<(u64, RtcTime)>> =
-    crate::sync::spinlock::Spinlock::new(None);
+/// The hardware clock went on alone, as while the computer sleeps for days.
+pub fn follow() {
+    crate::time::clock_was_set(read_time().unix().max(0) as u64);
+}
 
-/// A sample at most half a second old. Reading the clock takes about twenty
-/// port accesses, and file systems need a time stamp for every new entry.
+/// The current time in UTC without the hardware clock. Reading that takes about
+/// twenty port accesses, each of which leaves a virtual machine, with interrupts
+/// off and all other processors waiting. The kernel's own clock began with it.
 pub fn recent_time() -> RtcTime {
-    let now = crate::arch::x86::pit::real_ms_since_boot();
-    if let Some((then, time)) = *RECENT.lock() {
-        if now.checked_sub(then).is_some_and(|age| age < 500) {
-            return time;
-        }
-    }
-    let time = read_time();
-    *RECENT.lock() = Some((now, time));
-    time
+    let (year, month, day, hours, minutes, seconds) = civil::from_unix(crate::time::wall_clock_unix_secs() as i64);
+    RtcTime { seconds, minutes, hours, day, month, year }
 }
 
-/// Read datetime as a tuple: (year, month, day, hour, minute, second)
+/// `recent_time` as a tuple: (year, month, day, hour, minute, second)
 pub fn read_datetime() -> (u16, u8, u8, u8, u8, u8) {
-    let t = read_time();
+    let t = recent_time();
     (t.year, t.month, t.day, t.hours, t.minutes, t.seconds)
 }
 

@@ -1143,6 +1143,7 @@ endif()
 
 add_rust_user_program(lxe)
 add_rust_user_program(lxelaunch)
+add_rust_user_program(lxeopen)
 add_rust_user_program(lxegui)
 add_rust_user_program(wxe)
 add_rust_user_program(wxelaunch)

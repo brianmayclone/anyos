@@ -389,7 +389,18 @@ static int only_waits(U pid) {
     for (U bit = 0; bit < 20; ++bit)
         if (bit != 4 && bit != 10 && bit != 12 && // 4: see `reads_caller`
              (OpenProcess(SYNCHRONIZE | 1u << bit, 0, pid) || GetLastError() != 5)) return 0;
-    return !OpenProcess(0x02000000, 0, pid) && !OpenThread(SYNCHRONIZE, 0, pid);
+    // MAXIMUM_ALLOWED gives the two rights from above and no other, and does
+    // not help a request that is refused without it.
+    H most = OpenProcess(0x02000000, 0, pid);
+    if (!most || WaitForSingleObject(most, 0) != 258 || !GetExitCodeProcess(most, &code) || code != 259) return 0;
+    if (TerminateProcess(most, 1) || GetLastError() != 5) return 0;
+    if (ReadProcessMemory(most, (void *)0x400000, space, 4, &bytes) || GetLastError() != 5) return 0;
+    for (U right = 1; right < 0x100000; right <<= 1)
+        if (right != 0x1000 && DuplicateHandle((H)-1, most, (H)-1, &more, right, 0, 0)) return 0;
+    for (U bit = 0; bit < 20; ++bit)
+        if (bit != 4 && bit != 10 && bit != 12 &&
+            (OpenProcess(0x02000000 | 1u << bit, 0, pid) || GetLastError() != 5)) return 0;
+    return !OpenThread(SYNCHRONIZE, 0, pid);
 }
 // The caller ends during its call. Until this thread reverts it has no rights at
 // all, then those of the service again. HOLDER asks for the result, 1 is good.

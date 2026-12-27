@@ -689,6 +689,8 @@ pub(super) struct MousePointer {
 
 struct DomBridge {
     dom: *const Dom,
+    /// Everything that scripts changed since the page took over changes last,
+    /// also in earlier callbacks of the same round.
     mutations: Vec<DomMutation>,
     /// The same changes, prepared for queries.
     pending: core::cell::RefCell<alloc::rc::Rc<selector::Pending>>,
@@ -2672,7 +2674,7 @@ impl JsRuntime {
         );
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(), base: Default::default(),
+            mutations: core::mem::take(&mut self.mutations), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -3414,7 +3416,7 @@ impl JsRuntime {
     ) -> JsValue {
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(), base: Default::default(),
+            mutations: core::mem::take(&mut self.mutations), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -3458,10 +3460,13 @@ impl JsRuntime {
         let hooks = unsafe { HookScope::enter(core::ptr::addr_of_mut!(bridge)) };
         let result = action(&mut self.engine);
         errors::settle(self.engine.vm(), "exception");
+        // Reactions follow the task that caused them, before anything else.
+        self.engine.vm().drain_microtasks();
+        errors::settle(self.engine.vm(), "exception");
         drop(hooks);
 
         self.collect_engine_console();
-        self.mutations.extend(bridge.mutations);
+        self.mutations = bridge.mutations;
         self.virtual_nodes = bridge.virtual_nodes;
         self.next_virtual_id = bridge.next_virtual_id;
         self.real_node_ids = bridge.real_node_ids;
@@ -4140,7 +4145,7 @@ impl JsRuntime {
         // Set up bridge so DOM-access and event-control native functions work.
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(), base: Default::default(),
+            mutations: core::mem::take(&mut self.mutations), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -4239,7 +4244,7 @@ impl JsRuntime {
         // Collect all side-effects from the dispatch.
         self.active_style_animations.extend(bridge.pending_style_animations);
         self.collect_engine_console();
-        self.mutations.extend(bridge.mutations);
+        self.mutations = bridge.mutations;
         self.virtual_nodes = bridge.virtual_nodes;
         self.next_virtual_id = bridge.next_virtual_id;
         self.real_node_ids = bridge.real_node_ids;
@@ -4369,9 +4374,10 @@ impl JsRuntime {
             eprintln!("[js-dom-debug] drain microtasks");
         }
 
+        let queued = self.mutations.len();
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(), base: Default::default(),
+            mutations: core::mem::take(&mut self.mutations), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -4446,7 +4452,7 @@ impl JsRuntime {
         }
         self.engine.vm().engine_log.clear();
 
-        let produced_work = !bridge.mutations.is_empty()
+        let produced_work = bridge.mutations.len() != queued
             || !bridge.event_listeners.is_empty()
             || !bridge.remove_listeners.is_empty()
             || !bridge.pending_http_requests.is_empty()
@@ -4456,7 +4462,7 @@ impl JsRuntime {
             || !bridge.motion_final_styles.is_empty()
             || !bridge.timers.is_empty();
 
-        self.mutations.extend(bridge.mutations);
+        self.mutations = bridge.mutations;
         self.virtual_nodes = bridge.virtual_nodes;
         self.next_virtual_id = bridge.next_virtual_id;
         self.real_node_ids = bridge.real_node_ids;
@@ -4671,7 +4677,7 @@ impl JsRuntime {
                 }
                 let mut bridge = DomBridge {
                     dom: dom as *const Dom,
-                    mutations: Vec::new(), pending: Default::default(), base: Default::default(),
+                    mutations: core::mem::take(&mut self.mutations), pending: Default::default(), base: Default::default(),
                     event_listeners: Vec::new(),
                     focus: None,
                     installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -4779,7 +4785,7 @@ impl JsRuntime {
                 // visible. Keep callback deadlines intact here: the same
                 // function may schedule successive chunks of foreground work.
                 // New timers run in a later tick, never in the current snapshot.
-                self.mutations.extend(bridge.mutations);
+                self.mutations = bridge.mutations;
                 self.virtual_nodes = bridge.virtual_nodes;
                 self.next_virtual_id = bridge.next_virtual_id;
                 self.real_node_ids = bridge.real_node_ids;
@@ -7097,7 +7103,7 @@ mod tests {
                 el.className = 'before';
                 document.getElementById('root').appendChild(el);
                 setTimeout(() => {
-                    el.setAttribute('className', 'after');
+                    el.setAttribute('class', 'after');
                     el.textContent = 'updated';
                 }, 1);
                 "#,
@@ -8618,7 +8624,8 @@ mod tests {
         assert_eq!(window.get_property("__iframe_loaded").to_number() as i32, 1);
         assert_eq!(
             window.get_property("__iframe_listener_loaded").to_number() as i32,
-            1
+            // Once for the empty frame, once for its address.
+            2
         );
         assert!(matches!(
             window.get_property("__iframe_event_ok"),

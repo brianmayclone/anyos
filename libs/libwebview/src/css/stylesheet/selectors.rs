@@ -14,9 +14,10 @@ fn lower_qualified_rule_ast(node: &CssQualifiedRuleNode, around: &Surroundings, 
         Some(parent) => combine_nested_selector_preludes(parent, &node.prelude),
         None => node.prelude.clone(),
     };
+    let prelude = without_comments(prelude);
     let list = parse_selector_list_ast(&prelude);
     // Selectors 4, 3.9: one invalid selector makes the list invalid.
-    if list.iter().any(is_malformed) {
+    if list.iter().any(is_malformed) || !crate::js::selector::is_valid(&prelude) {
         return;
     }
     let selectors = lower_selector_list_ast(&list);
@@ -31,6 +32,20 @@ fn lower_qualified_rule_ast(node: &CssQualifiedRuleNode, around: &Surroundings, 
         let inner = Surroundings { parent: Some(prelude), ..around.clone() };
         lower_ast_items(&node.block.items, &inner, sheet);
     }
+}
+
+fn without_comments(text: String) -> String {
+    if !text.contains("/*") {
+        return text;
+    }
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("/*") {
+        out.push_str(&rest[..at]);
+        rest = rest[at + 2..].find("*/").map_or("", |end| &rest[at + end + 4..]);
+    }
+    out.push_str(rest);
+    out
 }
 
 fn is_malformed(selector: &CssSelectorAst) -> bool {
@@ -294,6 +309,7 @@ fn lower_pseudo_class_ast(ast: &CssPseudoClassAst) -> Option<PseudoClass> {
         CssPseudoClassAst::Part(names) => PseudoClass::Part(names.clone()),
         CssPseudoClassAst::FocusVisible => PseudoClass::FocusVisible,
         CssPseudoClassAst::FocusWithin => PseudoClass::FocusWithin,
+        CssPseudoClassAst::Lang(ranges) => PseudoClass::Lang(ranges.clone()),
         CssPseudoClassAst::PlaceholderShown => PseudoClass::PlaceholderShown,
         CssPseudoClassAst::Modal => PseudoClass::Modal,
         CssPseudoClassAst::PopoverOpen => PseudoClass::PopoverOpen,

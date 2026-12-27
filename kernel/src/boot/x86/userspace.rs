@@ -100,6 +100,7 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     task::thread::scatter_numbers();
 
     if nogui {
+        crate::fs::vfs::windows_shared::not_planned();
         start_textmode_console(true);
     } else {
         start_graphical_userspace(framebuffer.width, framebuffer.height);

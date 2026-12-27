@@ -206,15 +206,13 @@ fn rd32(base: u64, off: u32) -> u32 {
 
 #[inline]
 fn wr32(base: u64, off: u32, v: u32) {
-    #[cfg(target_arch = "aarch64")]
-    arm::before_mmio();
+    crate::arch::hal::device::before_mmio();
     unsafe { core::ptr::write_volatile((base + off as u64) as *mut u32, v) }
 }
 
 #[inline]
 fn wr64(base: u64, off: u32, v: u64) {
-    #[cfg(target_arch = "aarch64")]
-    arm::before_mmio();
+    crate::arch::hal::device::before_mmio();
     unsafe { core::ptr::write_volatile((base + off as u64) as *mut u64, v) }
 }
 
@@ -345,8 +343,7 @@ impl Ring {
             }
         }
         fence(Ordering::Release);
-        #[cfg(target_arch = "aarch64")]
-        arm::publish();
+        crate::arch::hal::device::before_mmio();
         self.page.put32(first + 12, commit);
         self.page.0 + first as u64
     }
@@ -475,8 +472,7 @@ impl XhciController {
         if ctrl & TRB_C != self.evt_cycle {
             return None;
         }
-        #[cfg(target_arch = "aarch64")]
-        arm::consume();
+        crate::arch::hal::device::after_read();
         fence(Ordering::Acquire);
         let event = unsafe { p.read_volatile() };
         self.evt_dequeue += 1;

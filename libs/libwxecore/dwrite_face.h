@@ -58,6 +58,7 @@ static DwGlyph dw_glyph(Object *o, unsigned id) {
 // GDI and DirectWrite expose the same installed face. Keep its cmap and
 // design metrics in this translation unit instead of duplicating the tables.
 int wxe_font_height(Handle);
+int wxe_fixed_width(Handle); // 0 for other fonts
 __declspec(dllexport) unsigned GetGlyphIndicesW(Handle dc, const uint16_t *text,
                                                 int count, uint16_t *out, unsigned flags) {
     if (!GetCurrentObject(dc, 6) || !text || !out || count < 0 || (flags & ~1u))
@@ -115,7 +116,11 @@ static int glyph_widths(Handle dc, unsigned first, unsigned count, const uint16_
 }
 __declspec(dllexport) int GetCharABCWidthsW(Handle dc, unsigned first, unsigned last, GdiABC *out) {
     if (last > 0xffff || first > last) return 0;
-    return glyph_widths(dc, first, last - first + 1, NULL, out, 1);
+    if (!glyph_widths(dc, first, last - first + 1, NULL, out, 1)) return 0;
+    // Outlines are of the system font. The three make up the advance.
+    const int cell = wxe_fixed_width(dc);
+    for (unsigned i = 0; cell && i <= last - first; ++i) out[i] = (GdiABC){0, (unsigned)cell, 0};
+    return 1;
 }
 __declspec(dllexport) int GetCharABCWidthsI(Handle dc, unsigned first, unsigned count,
                                             const uint16_t *ids, GdiABC *out) {

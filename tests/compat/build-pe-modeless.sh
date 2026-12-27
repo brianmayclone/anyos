@@ -13,7 +13,7 @@ imports() {
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 imports kernel32 GetModuleHandleA ExitProcess GetProcessHeap HeapAlloc HeapFree GetLastError LoadLibraryA GetProcAddress
-imports user32 RegisterClassExW DefDlgProcA GetDlgCtrlID SetDlgItemTextW GetDlgItemTextW DialogBoxParamW DialogBoxIndirectParamW EndDialog PostMessageW IsWindowEnabled CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
+imports user32 RegisterClassExA SetWindowTextA GetWindowTextA GetWindowTextW RegisterClassExW DefDlgProcA GetDlgCtrlID SetDlgItemTextW GetDlgItemTextW DialogBoxParamW DialogBoxIndirectParamW EndDialog PostMessageW IsWindowEnabled CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
     SetWindowLongPtrW DestroyWindow SendMessageW GetWindowRect MapWindowPoints GetKeyState GetKeyboardState \
     SendDlgItemMessageW CheckDlgButton IsDlgButtonChecked ChangeWindowMessageFilterEx \
     CreateDialogParamA DialogBoxParamA GetDlgItemTextA SetDlgItemTextA SendDlgItemMessageA MapDialogRect \
@@ -32,6 +32,13 @@ END
 78 DIALOG 0,0,180,120
 STYLE 0x80000040
 CLASS "AppDialog"
+CAPTION "Custom"
+FONT 8, "MS Shell Dlg"
+BEGIN
+END
+79 DIALOG 0,0,180,120
+STYLE 0x80000040
+CLASS "NarrowDialog"
 CAPTION "Custom"
 FONT 8, "MS Shell Dlg"
 BEGIN

@@ -155,7 +155,9 @@ EXPORT int ExcludeClipRect(Handle id, int left, int top, int right, int bottom) 
   else if (high && cut.right >= clip.right) clip.right = cut.left;
   else {
     RECORD_STATE(dc, 29, left, top, right, bottom);
-    return 3;
+    // Fills leave the piece out. One hole at a time, the first one stays.
+    if (!dc->hole.set && map_bounds(dc, &cut, 0)) dc->hole = (ClipHole){cut, 1};
+    return 3; // COMPLEXREGION
   }
   return IntersectClipRect(id, clip.left, clip.top, clip.right, clip.bottom);
 }

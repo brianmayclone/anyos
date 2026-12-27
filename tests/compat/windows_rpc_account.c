@@ -170,9 +170,10 @@ static unsigned single(unsigned what) {
     unsigned got = 0;
     return ask(L"ncalrpc:[WXE_account_all]", L"NT AUTHORITY\\SYSTEM", what, &got) ? 0 : got;
 }
-// Each right alone: end, suspend, read or set the context, write memory
+// Each right alone: end, suspend, read or set the context, write memory. The
+// last one is MAXIMUM_ALLOWED, which is nothing here.
 static unsigned opens(void) {
-    static const unsigned thread[] = {1, 2, 8, 16, 0x1fffff}, process[] = {1, 8, 16, 32, 0x400, 0x800, 0x1fffff};
+    static const unsigned thread[] = {1, 2, 8, 16, 0x1fffff}, process[] = {1, 8, 16, 32, 0x400, 0x800, 0x1fffff, 0x2000000};
     const unsigned tid = single(WHICH), pid = single(WHOSE);
     if (!tid || !pid) return 30;
     for (unsigned i = 0; i < sizeof thread / sizeof *thread; ++i)

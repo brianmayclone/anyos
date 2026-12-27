@@ -72,6 +72,13 @@ impl ComputedStyle {
         self.effects.holds & bit(&Property::Transform) != 0
     }
 
+    /// The property `scale` comes before `transform` and so also scales the
+    /// lengths in there (CSS Transforms 2, 6.1).
+    pub(crate) fn scales_its_transform(&self) -> bool {
+        let kinds = [Property::Transform, Property::Translate, Property::Scale].map(|kind| self.effects.holds & bit(&kind) != 0);
+        kinds == [true, false, true]
+    }
+
     /// Absolute descendants are placed in the padding box of this element.
     pub(crate) fn holds_absolute(&self) -> bool {
         self.position != Position::Static || self.is_transformed_layer()

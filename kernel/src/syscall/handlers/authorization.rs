@@ -35,6 +35,8 @@ pub(crate) const WINDOWS_RUNTIME: u32 = 2;
 pub(crate) const OWN_DRIVERS: u32 = 7;
 /// The applications of this computer, which every account starts.
 pub(crate) const APPLICATIONS: u32 = 9;
+/// Install, change or remove Linux packages.
+const LINUX_PACKAGES: u32 = 3;
 pub(crate) const INSTALL_DRIVER: u32 = 7;
 pub(crate) const REMOVE_DRIVER: u32 = 8;
 /// Drivers from outside are tried on this computer. Everybody is asked.
@@ -275,6 +277,18 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
             return DENIED;
         }
         subject[..end].copy_from_slice(&name[..end]);
+    }
+    // LXE names the packages it is about to change. An empty text asks in general.
+    if op == 1 && matches!(arg, LINUX_PACKAGES | LINUX_SETUP) && LINUX_TOOLS.contains(&image) {
+        if let Some(name) = copy_user_bytes(ptr, 64, 64) {
+            let end = name.iter().position(|&b| b == 0).unwrap_or(64);
+            let plain = name[..end.min(64)]
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b" +.-".contains(b));
+            if plain && end < 64 {
+                subject[..end].copy_from_slice(&name[..end]);
+            }
+        }
     }
     // Recover slots left behind by a killed process, without nesting locks.
     if op == 1 {

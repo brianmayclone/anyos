@@ -10,6 +10,9 @@
 //! as `:checked`, positions, `:is()`, `:not()`, `:has()`, and groups. Texts
 //! outside the grammar are errors, which libraries rely on to try their own.
 
+mod names;
+pub(crate) use names::is_valid;
+
 use crate::css::{AttrOp, Nth};
 use crate::dom::{Dom, NodeType, Tag};
 use alloc::borrow::Cow;
@@ -533,16 +536,8 @@ impl<'t> Tree<'t> {
             CompoundPart::List(inner, negated) => inner.matches_in(self, id, scope) != *negated,
             CompoundPart::Has(inner) => self.has_relative(inner, id),
             CompoundPart::Lang(ranges) => {
-                let mut at = Some(id);
-                while let Some(node) = at {
-                    if let Some(lang) = self.attr(node, "lang") {
-                        return ranges.iter().any(|range| range == "*" && !lang.is_empty()
-                            || lang.get(..range.len()).is_some_and(|start| start.eq_ignore_ascii_case(range))
-                                && matches!(lang.as_bytes().get(range.len()), None | Some(b'-')));
-                    }
-                    at = self.parent(node);
-                }
-                false
+                crate::css::language_matches(ranges, core::iter::successors(Some(id), |&node| self.parent(node))
+                    .filter_map(|node| self.attr(node, "lang")))
             }
             CompoundPart::State(state) => self.state(*state, id),
         }
@@ -817,8 +812,7 @@ fn state_named(name: &str) -> Option<State> {
         "invalid" => State::Invalid,
         "in-range" => State::InRange,
         "out-of-range" => State::OutOfRange,
-        "visited" | "hover" | "active" | "target" | "host" | "autofill" | "-webkit-autofill"
-        | "fullscreen" | "-webkit-full-screen" | "before" | "after" | "first-line" | "first-letter" => State::Never,
+        _ if names::is_idle_state(name) => State::Never,
         _ => return None,
     })
 }
@@ -1160,11 +1154,16 @@ fn parse_selector(mut sel: &str, depth: u8, relative: bool) -> Option<Vec<Select
         if n == 0 {
             return None;
         }
-        parts.push(SelectorPart { combinator: before, compound: tokenize_compound(&sel[..n], depth)? });
+        let (compound, ended) = tokenize_compound(&sel[..n], depth)?;
+        parts.push(SelectorPart { combinator: before, compound });
         sel = sel[n..].trim_start();
         before = combinator(&mut sel);
         if before.is_none() {
             return Some(parts);
+        }
+        // Nothing stands below a pseudo-element.
+        if ended {
+            return None;
         }
     }
 }
@@ -1261,7 +1260,8 @@ enum CompoundPart<'a> {
 }
 
 /// Tokenize a compound selector like `div.cls#id[href]` into parts.
-fn tokenize_compound(s: &str, depth: u8) -> Option<Vec<CompoundPart<'_>>> {
+/// Also tells whether they end in a pseudo-element.
+fn tokenize_compound(s: &str, depth: u8) -> Option<(Vec<CompoundPart<'_>>, bool)> {
     let mut parts = Vec::new();
     let bytes = s.as_bytes();
     let mut i = match bytes {
@@ -1278,9 +1278,16 @@ fn tokenize_compound(s: &str, depth: u8) -> Option<Vec<CompoundPart<'_>>> {
     } else if i > 0 {
         return None;
     }
+    // The pseudo-element that the rest is about.
+    let mut inside: Option<String> = None;
     while let Some(&b) = bytes.get(i) {
         i += 1;
+        if inside.is_some() && b != b':' {
+            return None;
+        }
         match b {
+            // Outside of a nested rule this is the same as `:scope`.
+            b'&' => parts.push(CompoundPart::Scope),
             b'#' | b'.' => {
                 let (name, end) = ident(s, i)?;
                 i = end;
@@ -1302,25 +1309,24 @@ fn tokenize_compound(s: &str, depth: u8) -> Option<Vec<CompoundPart<'_>>> {
                     i = end + 1;
                     s[start..end].trim()
                 });
-                parts.extend(if element {
-                    pseudo_element(&name, argument.is_some()).then(|| alloc::vec![CompoundPart::State(State::Never)])?
+                if inside.as_deref().is_some_and(|before| !names::may_follow(before, element, &name)) {
+                    return None;
+                }
+                if element {
+                    // Lists of other selectors take elements only.
+                    if depth > 0 || !names::is_element(&name, argument.is_some()) {
+                        return None;
+                    }
+                    parts.push(CompoundPart::State(State::Never));
+                    inside = Some(name);
                 } else {
-                    pseudo_class(&name, argument, depth)?
-                });
+                    parts.extend(pseudo_class(&name, argument, depth)?);
+                }
             }
             _ => return None,
         }
     }
-    (!parts.is_empty()).then_some(parts)
-}
-
-/// Elements never match a pseudo-element, yet asking for one is no error.
-fn pseudo_element(name: &str, function: bool) -> bool {
-    if function {
-        return matches!(name, "part" | "slotted" | "highlight" | "cue");
-    }
-    name.starts_with("-webkit-") || matches!(name, "before" | "after" | "first-line" | "first-letter" | "marker"
-        | "placeholder" | "selection" | "backdrop" | "file-selector-button" | "cue")
+    (!parts.is_empty()).then_some((parts, inside.is_some()))
 }
 
 fn pseudo_class<'a>(name: &str, argument: Option<&'a str>, depth: u8) -> Option<Vec<CompoundPart<'a>>> {
@@ -1340,11 +1346,10 @@ fn pseudo_class<'a>(name: &str, argument: Option<&'a str>, depth: u8) -> Option<
     }
     let part = match name {
         "not" => CompoundPart::List(Selector::compile(argument, depth + 1, false)?, true),
-        "is" | "where" | "matches" | "-webkit-any" => CompoundPart::List(Selector::forgiving(argument, depth + 1), false),
+        "is" | "where" | "-webkit-any" => CompoundPart::List(Selector::forgiving(argument, depth + 1), false),
         "has" => CompoundPart::Has(Selector::compile(argument, depth + 1, true)?),
-        "lang" => CompoundPart::Lang(argument.split(',')
-            .map(|range| String::from(range.trim().trim_matches(['"', '\'']))).collect()),
-        "host" | "host-context" => CompoundPart::State(State::Never),
+        "lang" => CompoundPart::Lang(crate::css::language_ranges(argument)),
+        _ if names::is_idle_function(name) => CompoundPart::State(State::Never),
         "nth-child" | "nth-last-child" => {
             // An+B may be followed by "of" and a selector list.
             let lower = argument.to_ascii_lowercase();

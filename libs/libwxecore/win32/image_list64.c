@@ -76,8 +76,6 @@ EXPORT int ImageList_SetOverlayImage(Handle list, int image, int overlay) {
     (void)list, (void)image;
     return fail_with(overlay < 1 || overlay > 15 ? 87 : 50);
 }
-EXPORT Handle ImageList_Read(void *stream) { return (Handle)fail_with(stream ? 50 : 87); }
-EXPORT int ImageList_Write(Handle list, void *stream) { return fail_with(list && stream ? 50 : 87); }
 static u16 control_language;
 EXPORT void InitMUILanguage(u16 language) { control_language = language; }
 EXPORT u16 GetMUILanguage(void) { return control_language; }

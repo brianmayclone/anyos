@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -29,11 +30,12 @@ static long now_ms(clockid_t clock) {
 static void note(int sig) { (void)sig; caught++; }
 
 static long cpu;
+static atomic_long received;
 
 static void *receiver(void *arg) {
     long got = 0;
     siginfo_t info;
-    while (got < 5 && sigwaitinfo(arg, &info) == SIGUSR1) got++;
+    while (got < 5 && sigwaitinfo(arg, &info) == SIGUSR1) received = ++got;
     cpu = now_ms(CLOCK_THREAD_CPUTIME_ID);
     return (void *)got;
 }
@@ -50,6 +52,14 @@ int main(void) {
         pthread_kill(thread, SIGUSR1);
         /* Another blocked signal must not end the wait. */
         pthread_kill(thread, SIGCHLD);
+        /* A second one while the first is pending would be lost. On a busy
+         * computer the receiver may need longer than the pause above. */
+        long sent = now_ms(CLOCK_MONOTONIC);
+        while (received <= i && now_ms(CLOCK_MONOTONIC) - sent < 10000) usleep(10000);
+        if (received <= i) {
+            check(0, "the signal did not end the wait");
+            return 1;
+        }
     }
     void *got;
     pthread_join(thread, &got);

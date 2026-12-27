@@ -35,6 +35,7 @@ mod desktop;
 pub use desktop::application_name;
 pub mod config;
 pub mod installation;
+pub mod local_file;
 pub mod model;
 
 #[cfg(not(feature = "host"))]
@@ -56,6 +57,8 @@ pub mod runtime;
 mod elf;
 #[cfg_attr(feature = "host", allow(dead_code))]
 mod case_names;
+#[cfg_attr(feature = "host", allow(dead_code))]
+mod subject;
 #[cfg_attr(feature = "host", allow(dead_code))]
 mod removal;
 #[cfg(not(feature = "host"))]

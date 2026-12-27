@@ -127,6 +127,14 @@ pub(crate) fn parse(
     for arg in &argv[program + 1..] {
         let value = match arg.as_str() {
             "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => continue,
+            // An option for the document, as --startup-script=%f of Stellarium.
+            _ if arg.starts_with('-')
+                && arg.split_once('=').is_some_and(|(_, value)| {
+                    matches!(value, "%f" | "%F" | "%u" | "%U")
+                }) =>
+            {
+                continue
+            }
             "%i" if icon.is_empty() => continue,
             "%i" => {
                 result.push("--icon".into());
@@ -257,6 +265,20 @@ mod tests {
             entry("Exec=env GDK_BACKEND=x11 editor %U").unwrap().argv,
             ["/usr/bin/env", "GDK_BACKEND=x11", "/usr/bin/editor"]
         );
+    }
+
+    #[test]
+    fn option_for_a_document_is_left_out() {
+        let exec = |line: &str| {
+            let text = format!("[Desktop Entry]\nType=Application\nName=Sky\nExec={line}\n");
+            parse(&text, "sky.desktop", |s| Some(format!("/usr/bin/{s}"))).map(|entry| entry.argv)
+        };
+        let plain = alloc::vec![String::from("/usr/bin/sky"), "--full".into()];
+        for field in ["%f", "%F", "%u", "%U"] {
+            assert_eq!(exec(&format!("sky --startup-script={field} --full")), Some(plain.clone()));
+        }
+        assert_eq!(exec("sky --size=%x"), None);
+        assert_eq!(exec("sky --file=a%f"), None);
     }
 
     #[test]

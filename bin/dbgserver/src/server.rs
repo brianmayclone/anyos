@@ -167,14 +167,17 @@ impl Server {
         // Encoding of the kernel for programs that a signal ended.
         const BY_SIGNAL: u64 = 0x5343_0000;
         let code = code as u32 as u64;
-        self.session.reason = if (BY_SIGNAL..BY_SIGNAL + 32).contains(&code) {
-            format!("X{:02x}", code & 0xff)
-        } else if code >= u32::MAX as u64 - 1 {
-            format!("X{:02x}", SIGKILL)
+        let signal = if (BY_SIGNAL..BY_SIGNAL + 32).contains(&code) {
+            Some(code as u32 & 0xff)
         } else {
-            format!("W{:02x}", code & 0xff)
+            (code >= u32::MAX as u64 - 1).then_some(SIGKILL)
+        };
+        self.session.reason = match signal {
+            Some(signal) => format!("X{signal:02x}"),
+            None => format!("W{:02x}", code & 0xff),
         };
         process::sleep(10);
-        Next::End((code & 0xff) as u32)
+        // Like a shell, 128 and the number of the signal.
+        Next::End(signal.map_or(code as u32 & 0xff, |signal| 128 + signal))
     }
 }

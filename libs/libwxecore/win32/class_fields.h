@@ -142,6 +142,8 @@ static int window_class_name(Handle hwnd, void *out, int capacity, int wide) {
     if ((uintptr_t)hwnd == DESKTOP_WINDOW) source = DESKTOP_CLASS;
     else if (atom == 0x82) source = L"Static";
     else if (index < COUNT && classes[index].wc.proc) source = classes[index].name;
+    static const u16 own_static[] = L"WxeStatic"; // without a parent, see static_box.c
+    if (source && !__builtin_memcmp(source, own_static, sizeof own_static)) source = L"Static";
 #ifndef _M_IX86
     static const u16 dialog[] = L"WXE64Dialog"; // see dialog_atom
     if (source && !__builtin_memcmp(source, dialog, sizeof dialog)) source = L"#32770";
@@ -223,6 +225,7 @@ static int query_class(Handle instance, const void *key, void *out, int wide, in
         __builtin_memcpy(out, &control, extended ? sizeof control : 72);
         return 1;
     }
+    if ((Handle)key >= 65536) wxe_classic_class(key);
 #endif
     lock();
     u32 index = WxeLookupClassW(key, instance) - FIRST_ATOM;

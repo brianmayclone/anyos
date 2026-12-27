@@ -392,6 +392,17 @@ fn location_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     navigate_location(vm, argument, false)
 }
 
+/// `location` of a window or document. The object always stays: assigning a
+/// text to it goes to that address, as with `location.href`. Native code
+/// reads the object from the data slot.
+pub(super) fn location_property(location: &JsValue) -> Property {
+    let get = Vm::make_bound_native_callback("get location", |_, args| args[0].clone(), alloc::vec![location.clone()]);
+    let mut property = Property::accessor(Some(get), Some(native_fn("set location", location_assign)));
+    property.value = location.clone();
+    property.configurable = false;
+    property
+}
+
 fn location_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let argument = arg_string(vm, args, 0);
     navigate_location(vm, argument, true)
@@ -539,7 +550,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     );
     obj.set(
         String::from("compatMode"),
-        JsValue::String(String::from("CSS1Compat").into()),
+        JsValue::String(if dom.quirks() { "BackCompat" } else { "CSS1Compat" }.into()),
     );
     obj.set(String::from("defaultView"), JsValue::Null);
     obj.set(String::from("currentScript"), JsValue::Null);
@@ -580,7 +591,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
             native_fn("toString", |vm, _| vm.current_this.get_property("href")),
         );
     }
-    obj.set(String::from("location"), loc);
+    obj.properties.insert("location".into(), location_property(&loc));
 
     // implementation sub-object.
     obj.set(String::from("implementation"), element::parsed::implementation());

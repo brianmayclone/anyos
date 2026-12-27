@@ -30,6 +30,7 @@ int WIN(SelectClipRgn, 8) SelectClipRgn(u32 dc, u32 region) {
     if (!d || (region && !GetRgnBox(region, &box))) return 0;
     d->clipped = region != 0;
     d->clip = box;
+    d->hole.set = 0;
     return clip_kind(dc);
 }
 int WIN(GetClipRgn, 8) GetClipRgn(u32 dc, u32 region) {
@@ -52,8 +53,8 @@ int WIN(IntersectClipRect, 20) IntersectClipRect(u32 dc, int l, int t, int r, in
     d->clipped = 1;
     return clip_kind(dc);
 }
-// An exclusion is exact while it cuts a full side. A hole in the middle would
-// need a complex clip, so it keeps the old one.
+// An exclusion that cuts a full side makes the clip smaller. Another one is a
+// hole, which fills leave out. One at a time, the first one stays.
 int WIN(ExcludeClipRect, 20) ExcludeClipRect(u32 dc, int l, int t, int r, int b) {
     Rect clip;
     int kind = GetClipBox(dc, &clip);
@@ -65,7 +66,12 @@ int WIN(ExcludeClipRect, 20) ExcludeClipRect(u32 dc, int l, int t, int r, int b)
     else if (wide && cut.bottom >= clip.bottom) clip.bottom = cut.top;
     else if (high && cut.left <= clip.left) clip.left = cut.right;
     else if (high && cut.right >= clip.right) clip.right = cut.left;
-    else return 3; // COMPLEXREGION
+    else {
+        Context *d = context(dc);
+        if (d && !d->hole.set && device_point(d, &cut.left, &cut.top) && device_point(d, &cut.right, &cut.bottom))
+            d->hole = (ClipHole){cut, 1};
+        return 3; // COMPLEXREGION
+    }
     return IntersectClipRect(dc, clip.left, clip.top, clip.right, clip.bottom);
 }
 int WIN(RectVisible, 8) RectVisible(u32 dc, const Rect *rect) {

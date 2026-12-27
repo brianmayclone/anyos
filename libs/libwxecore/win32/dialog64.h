@@ -119,8 +119,7 @@ DISPATCH_IMPORT int WxeIsWindowEnabled(uintptr_t);
 DISPATCH_IMPORT int WxeEnableWindow(uintptr_t, int);
 uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT int TranslateMessage(const WinMessage *);
-DISPATCH_IMPORT uintptr_t DispatchMessageW(const WinMessage *);
-DISPATCH_IMPORT uintptr_t DispatchMessageA(const WinMessage *);
+#include "dispatch64.h"
 
 int WIN(ChangeWindowMessageFilterEx, 16)
 ChangeWindowMessageFilterEx(uintptr_t h, u32 message, u32 action, u32 *filter) {
@@ -203,31 +202,44 @@ static int disabled_target(uintptr_t h) {
     return 0;
 }
 
+// Windows sets all upper bits of a key that is down. Qt looks at 0x80.
+enum { KEY_DOWN = -128 };
 short WIN(GetKeyState, 4) GetKeyState(int vk) {
     if ((unsigned)vk >= 256) return 0;
     // Shift, Ctrl and Alt are queue input too. Querying the latest host
     // window loses modifiers when an app creates hidden helper windows.
     if (vk && vk != 3 && vk < 7) {
         int down = queue_button(vk);
-        return down < 0 ? WxeGetKeyState(vk) : (short)(down << 15);
+        if (down < 0) down = WxeGetKeyState(vk) < 0;
+        return down ? KEY_DOWN : 0;
     }
-    if (vk == 0x14 || vk == 0x90)
-        return WxeGetKeyState(vk);
+    short lock = vk == 0x14 || vk == 0x90 ? WxeGetKeyState(vk) : 0;
     enter();
     unsigned slot = queue_slot(me());
+    if (vk == 0x14 || vk == 0x90) {
+        if (slot < THREADS) lock ^= queue_flips[slot][vk == 0x90];
+        leave();
+        return lock;
+    }
     unsigned state = slot < THREADS ? queue_keys[slot][vk] : 0;
     leave();
-    return (short)((state & 0x80) << 8 | (state & 1));
+    return (short)((state & 0x80 ? KEY_DOWN : 0) | (state & 1));
 }
 
-// Replaces the key state of the calling thread's queue. Mouse buttons and
-// Caps Lock and Num Lock stay with the native host.
+// Replaces the key state of the calling thread's queue. Mouse buttons stay
+// with the native host. Caps Lock and Num Lock do too, but this queue sees
+// them turned over if the program asked for the other state.
 int WIN(SetKeyboardState, 4) SetKeyboardState(const unsigned char *state) {
     if (!state) return fail(87);
     if (!ensure_queue()) return 0;
+    const short caps = WxeGetKeyState(0x14), num = WxeGetKeyState(0x90);
     enter();
     unsigned slot = queue_slot(me());
-    if (slot < THREADS) __builtin_memcpy(queue_keys[slot], state, 256);
+    if (slot < THREADS) {
+        __builtin_memcpy(queue_keys[slot], state, 256);
+        queue_flips[slot][0] = (caps ^ state[0x14]) & 1;
+        queue_flips[slot][1] = (num ^ state[0x90]) & 1;
+    }
     leave();
     return slot < THREADS ? 1 : fail(8);
 }

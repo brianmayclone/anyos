@@ -14,7 +14,7 @@ wxe init
 wxe init --bootstrap-ms --accept-microsoft-licenses
 wxe repair
 wxe bootstrap-ms --accept-microsoft-licenses
-wxe run [--env NAME=VALUE]... [--compat-build 17763|19041] <windows-pe> [args...]
+wxe run [--status] [--env NAME=VALUE]... [--compat-build 17763|19041] <windows-pe> [args...]
 wxe gimp [--version]
 wxe libreoffice [--version | --writer | --calc | --draw | --impress]
 wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]
@@ -109,9 +109,10 @@ creates a missing user registry in the WXE Default profile on first use.
 | `wxe import-ms` | Future opt-in import path for Microsoft payloads after license acceptance |
 
 `wxe run` returns status 1 if it cannot prepare WXE, read the file, validate
-the image or start the process. A successful launch returns status 0 and
-prints the Windows process exit code separately. Check that code when
-verifying an installer. For PE32 programs, WXE installs its own runtime in
+the image or start the process. Otherwise it returns the exit code of the
+Windows program. -1, -2 and -3 become 255, 254 and 253, because anyOS uses
+these numbers itself. In a terminal it also prints the full code. In a pipe or
+a file there is only what the program writes, unless you add `--status`. For PE32 programs, WXE installs its own runtime in
 `C:\Windows\SysWOW64`. A `WXE32: missing` diagnostic identifies the first
 unresolved import called by the program. The process then exits with 127.
 

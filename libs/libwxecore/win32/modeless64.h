@@ -17,10 +17,12 @@ static uintptr_t dialog_font(uintptr_t h) {
     leave();
     return font;
 }
-static uintptr_t modeless_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+// `ends` receives what neither the program nor the dialog manager uses. Texts
+// stay narrow on the way through DefDlgProcA.
+static uintptr_t dialog_rest(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, WindowProc64 ends) {
     WindowProc64 proc = (WindowProc64)GetWindowLongPtrW(h, 8);
     if (!proc)
-        return m == 0x31 ? dialog_font(h) : DefWindowProcW(h, m, w, l);
+        return m == 0x31 ? dialog_font(h) : ends(h, m, w, l);
     SetWindowLongPtrW(h, 0, 0);
     uintptr_t result = proc(h, m, w, l);
     if (m == 0x110 || m == 0x37 || m == 0x39 || m == 0x2e || m == 0x2f ||
@@ -50,7 +52,10 @@ static uintptr_t modeless_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         SetWindowLongPtrW(h, 24, 0x534b0000u | (w & 0xffff));
         return 1;
     }
-    return DefWindowProcW(h, m, w, l);
+    return ends(h, m, w, l);
+}
+static uintptr_t modeless_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    return dialog_rest(h, m, w, l, (WindowProc64)DefWindowProcW);
 }
 
 // Dialog classes supplied by the program call DefDlgProc from their
@@ -59,7 +64,7 @@ uintptr_t WIN(DefDlgProcW, 16) DefDlgProcW(uintptr_t h, u32 m, uintptr_t w, uint
     return modeless_proc(h, m, w, l);
 }
 uintptr_t WIN(DefDlgProcA, 16) DefDlgProcA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
-    return modeless_proc(h, m, w, l);
+    return dialog_rest(h, m, w, l, (WindowProc64)DefWindowProcA);
 }
 
 int AdjustWindowRectEx(int *, u32, int, u32);
@@ -125,9 +130,9 @@ static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
         free(t);
         return fail(87);
     }
-    // The template describes the client area. Overlapped windows with a
-    // caption are created by their outer size, popups by the client size.
-    if ((f->style & 0xc0c00000u) == 0x00c00000u) {
+    // The template describes the client area. Windows with a caption are
+    // created by their outer size.
+    if ((f->style & 0x40c00000u) == 0x00c00000u) {
         int r[4] = {0, 0, width, height};
         if (AdjustWindowRectEx(r, f->style, 0, f->extended)) {
             width = r[2] - r[0];

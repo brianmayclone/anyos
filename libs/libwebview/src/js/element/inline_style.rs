@@ -1,6 +1,7 @@
 //! Element.style is a [SameObject, PutForwards=cssText] attribute.
 //! Keep the lazy declaration cached on the element for native readers too.
 use super::*;
+use crate::css::longhands;
 
 pub(super) fn install(element: &mut JsObject) {
     element.properties.insert(
@@ -98,7 +99,7 @@ fn text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
             }
             result.push_str(name);
             result.push_str(": ");
-            result.push_str(value);
+            result.push_str(longhands::with_leading_zeros(name, value).as_deref().unwrap_or(value));
             result.push(';');
         }
     });
@@ -165,6 +166,8 @@ pub(super) fn refresh(owner: &JsValue, source: &str) {
                 camel_case(&name.to_ascii_lowercase())
             };
             let value = crate::css::strip_important(value).0;
+            let full = longhands::with_leading_zeros(name, value);
+            let value = full.as_deref().unwrap_or(value);
             super::style_writes::follow(&mut view, name, value);
             view.set(key, JsValue::String(value.into()));
         }

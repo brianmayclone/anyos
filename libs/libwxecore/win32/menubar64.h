@@ -63,10 +63,10 @@ static void refresh_menus(void) {
         Window64 *b = &bindings[i];
         uintptr_t h = b->h, menu = b->id;
         u32 serial = b->serial, sent = b->menu_hash;
-        int root = h && !child_parent(b), shown = b->shown || (b->style & 0x10000000);
+        int root = h && !child_parent(b);
         int own = b->tid == me();
         leave();
-        if (!root || !shown || (!menu && !sent)) continue;
+        if (!root || (!menu && !sent) || !IsWindowVisible(h)) continue;
         if (!own) {
             mine = 1; // its own thread still has to look
             continue;

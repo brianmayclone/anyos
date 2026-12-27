@@ -994,19 +994,21 @@ pub fn sys_spawn_redirected(path_ptr: u64, terminal: u32, args_ptr: u64, stdin_p
 
 /// Start a program whose output or errors go to files that the caller has
 /// open for writing. It shares the position in them and gets nothing else.
-/// arg2=output pipe, arg4=stdin pipe,
+/// arg2=output pipe, arg4=stdin pipe. With u32::MAX and 0, everything that is
+/// not in a file is what the caller has itself.
 /// arg5=descriptor for 1, plus 1 | the same for 2 << 16 | 1 << 32 for pipes
 /// as they are, otherwise the program has a terminal over both
 pub fn sys_spawn_files(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, files: u64) -> u32 {
     let pipes = [stdout_pipe, stdin_pipe];
     let file = |shift: u32| (files >> shift & 0xFFFF).checked_sub(1).map(|fd| fd as u32);
     let (output, errors) = (file(0), file(16));
-    if pipes.iter().any(|&p| p == 0 || p == u32::MAX) || stdout_pipe == stdin_pipe
+    let streams = files >> 32 != 0;
+    let inherits = pipes == [INHERIT_STDIO, 0] && !streams;
+    if !inherits && (pipes.iter().any(|&p| p == 0 || p == u32::MAX) || stdout_pipe == stdin_pipe)
         || files >> 33 != 0 || output.is_none() && errors.is_none()
     {
         return u32::MAX;
     }
-    let streams = files >> 32 != 0;
     spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Files { output, errors, streams })
 }
 
@@ -1181,10 +1183,11 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
             return u32::MAX;
         }
     }
-    let (mut stdio, created_pty) = if matches!(kind, Stdio::Terminal) && stdout_pipe == INHERIT_STDIO {
+    let mut _held_own = None;
+    let (mut stdio, created_pty) = if matches!(kind, Stdio::Terminal | Stdio::Files { .. }) && stdout_pipe == INHERIT_STDIO {
         // The child talks to the same terminal or pipes as its parent.
         let (stdio, files) = crate::task::loader::SpawnStdio::of_caller();
-        held = files;
+        _held_own = files;
         (stdio, false)
     } else if let Stdio::Redirected { fd, pipe } = kind {
         let pty_id = crate::ipc::pty::create_redirected(stdin_pipe, stdout_pipe, fd);
@@ -1196,7 +1199,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
     };
 
     if let Some(held) = &held {
-        stdio.files = held.output_files();
+        stdio.choose_files(held.output_files());
     }
 
     match crate::task::loader::load_and_run_with_args_stdio(path, name, args, stdio) {
@@ -1351,21 +1354,17 @@ pub fn sys_wxe_spawn(path_ptr: u64, args_ptr: u64, service: u32) -> u32 {
         .next()
         .unwrap_or("windows");
 
-    // A service neither reads nor writes where its starter does.
+    // A service neither reads nor writes where its starter does. Everything
+    // else keeps the streams of the caller: its terminal, or plain pipes
+    // without one, whose bytes must arrive unchanged.
     let (own, _held) = crate::task::loader::SpawnStdio::of_caller();
-    let (stdio, created_pty) = if account.is_some() {
-        (crate::task::loader::SpawnStdio::NONE, false)
-    } else {
-        let (stdio, created) = create_spawn_stdio(own.stdout_pipe, own.stdin_pipe, true);
-        (crate::task::loader::SpawnStdio { files: own.files, ..stdio }, created)
-    };
+    let stdio = if account.is_some() { crate::task::loader::SpawnStdio::NONE } else { own };
 
     match crate::task::loader::load_and_run_windows_with_args_stdio(path, name, args, stdio, account) {
         Ok(tid) => {
             tid
         }
         Err(e) => {
-            destroy_created_spawn_stdio(stdio, created_pty);
             crate::serial_verbose_println!("sys_wxe_spawn: FAILED path='{}': {}", path, e);
             u32::MAX
         }

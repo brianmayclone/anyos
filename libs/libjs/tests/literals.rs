@@ -75,3 +75,24 @@ fn values_live_exactly_as_long_as_needed() {
         "470",
     );
 }
+
+/// Pages put whole tables into one script.
+#[test]
+fn a_script_may_hold_more_than_65536_constants() {
+    let mut texts = String::from("var list = [");
+    let mut objects = String::from("var rows = [");
+    for i in 0..70_000 {
+        texts.push_str(&format!("'t{i}',"));
+        objects.push_str(&format!("{{n{i}: {i}.5}},"));
+    }
+    let source = format!(
+        "{texts}]; {objects}]; var last = {{ name: 'end', get size() {{ return 7 }} }}; \
+         function late() {{ return last.name + last.size + /x+/.exec('axx')[0] }} \
+         [list.length, list[69999], list[0], rows.length, rows[69999].n69999, rows[1].n1, late(), typeof missing].join()"
+    );
+    let mut engine = libjs::JsEngine::new();
+    assert_eq!(engine.eval(&source).to_js_string(), "70000,t69999,t0,70000,69999.5,1.5,end7xx,undefined");
+    let nested = format!("var made = (function () {{ {source}; return list.length + rows[69999].n69999 + late() }})()");
+    engine.eval(&nested);
+    assert_eq!(engine.eval("made").to_js_string(), "139999.5end7xx");
+}

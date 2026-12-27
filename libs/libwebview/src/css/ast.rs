@@ -116,6 +116,7 @@ enum CssPseudoClassAst {
     FocusVisible,
     FocusWithin,
     PlaceholderShown,
+    Lang(Vec<String>),
     Modal,
     PopoverOpen,
     Defined,

@@ -107,7 +107,7 @@ def store_calc(guest, click):
     path = "/home/lxe-1000/formula.ods"
 
     def launch(first):
-        click(552, 189)
+        click(552, 204)
         if first:
             guest.wait(rb"PERM_NEEDED for '/Applications/LibreOffice Calc.app'")
             time.sleep(1)
