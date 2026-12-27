@@ -1070,6 +1070,17 @@ pub fn load_and_run_with_args_stdio(
         crate::task::abi::AbiPersonality::AnyOs,
         stdio,
         None,
+        None,
+    )
+}
+
+/// The program of a visit, with the account that only the kernel gives.
+#[cfg(feature = "driver-visit")]
+pub(crate) fn load_for_visit(path: &str) -> Result<u32, &'static str> {
+    use crate::task::users::driver_visit::{begins, GID, UID};
+    begins();
+    load_and_run_with_args_abi_stdio(
+        path, "driver-visit", "driverassist visit", crate::task::abi::AbiPersonality::AnyOs, SpawnStdio::NONE, None, Some((UID, GID)),
     )
 }
 
@@ -1080,7 +1091,7 @@ pub(crate) fn load_with_files(
     files: crate::task::scheduler::InheritedFiles,
 ) -> Result<u32, &'static str> {
     load_and_run_with_args_abi_stdio(
-        path, name, args, crate::task::abi::AbiPersonality::AnyOs, SpawnStdio::NONE, Some(files),
+        path, name, args, crate::task::abi::AbiPersonality::AnyOs, SpawnStdio::NONE, Some(files), None,
     )
 }
 
@@ -1128,6 +1139,8 @@ fn load_and_run_with_args_abi_stdio(
     abi: crate::task::abi::AbiPersonality,
     stdio: SpawnStdio,
     files: Option<crate::task::scheduler::InheritedFiles>,
+    // Runs as this account and not as the one of the creator.
+    account: Option<(u16, u16)>,
 ) -> Result<u32, &'static str> {
     if abi.is_linux() {
         return linux::load_and_run_with_args_stdio(path, name, args, stdio);
@@ -1440,6 +1453,7 @@ fn load_and_run_with_args_abi_stdio(
             if crate::task::permissions::system_bundle(actual_path) { caps } else { crate::task::capabilities::of_user(caps) }
         }
     };
+    let caps = if account.is_some() { crate::task::users::driver_visit::capabilities(caps) } else { caps };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
     let immutable_app_id = bundle_app_id.as_deref().unwrap_or(name);
     crate::task::scheduler::set_thread_app_id(tid, immutable_app_id);
@@ -1447,8 +1461,8 @@ fn load_and_run_with_args_abi_stdio(
     crate::task::scheduler::set_system_image(tid, image);
 
     // Inherit uid/gid from parent thread (processes start with same identity)
-    let (parent_uid, parent_gid) = crate::task::scheduler::current_process_identity();
-    crate::task::scheduler::set_thread_identity(tid, parent_uid, parent_gid);
+    let (uid, gid) = account.unwrap_or_else(crate::task::scheduler::current_process_identity);
+    crate::task::scheduler::set_thread_identity(tid, uid, gid);
 
     let fmt = if is_elf(&data) { "elf64" } else { "flat" };
     crate::serial_verbose_println!(

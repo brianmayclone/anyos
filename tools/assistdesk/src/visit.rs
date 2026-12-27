@@ -98,7 +98,7 @@ impl Visit {
         }
     }
 
-    fn event(&self, what: &'static str) {
+    pub fn event(&self, what: &'static str) {
         let mut seen = self.seen.lock().unwrap();
         seen.events.push((now(), what));
         let more = seen.events.len().saturating_sub(100);

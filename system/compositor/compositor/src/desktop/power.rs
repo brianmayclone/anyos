@@ -123,6 +123,9 @@ impl Desktop {
     }
 
     fn rest(&mut self) {
+        if self.visit {
+            return;
+        }
         if power::Policy::current().lock {
             self.lock_session(true);
         } else {
@@ -140,6 +143,8 @@ impl Desktop {
                 self.draw_menubar();
                 self.compositor.damage_all();
             }
+            // Nobody can be asked. The next start goes on with the visit.
+            power::Action::Ask if self.visit => self.shutdown_mode = 1,
             // The sign-in screen has a menu of its own.
             power::Action::Ask if !self.session => {
                 if let Some(id) = self.focused_window {

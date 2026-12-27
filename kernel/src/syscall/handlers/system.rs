@@ -146,6 +146,14 @@ pub fn sys_dmesg(buf_ptr: u64, buf_size: u32) -> u32 {
     written as u32
 }
 
+/// Whether the caller sees which devices there are. The visit of Remote Driver
+/// Assistance may read the plain lists without any access to devices.
+#[cfg(target_arch = "x86_64")]
+fn lists_devices(plain: bool) -> bool {
+    use crate::task::{capabilities::CAP_DEVICE, scheduler, users::driver_visit};
+    scheduler::current_thread_capabilities() & CAP_DEVICE != 0 || plain && driver_visit::is_current()
+}
+
 /// sys_sysinfo - Get system information.
 /// arg1=cmd: 0=memory, 1=threads, 2=cpus, 3=cpu_load, 4=hardware,
 ///           5=cpu_power, 6=cpu_frequency, 7=numa, 8=unmatched PCI device types,
@@ -256,7 +264,7 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
         10 => crate::task::scheduler::has_system_mcp_parent() as u32,
         #[cfg(target_arch = "x86_64")]
         14..=17 => {
-            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+            if !lists_devices(matches!(cmd, 14 | 17)) {
                 return u32::MAX;
             }
             if cmd == 14 || cmd == 17 {
@@ -312,7 +320,7 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
         }
         #[cfg(target_arch = "x86_64")]
         13 => {
-            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+            if !lists_devices(true) {
                 return u32::MAX;
             }
             // Preserve the allocation-free fast path for normal requests.
@@ -354,7 +362,7 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
         #[cfg(target_arch = "x86_64")]
         18 => {
             use crate::drivers::usb;
-            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+            if !lists_devices(true) {
                 return u32::MAX;
             }
             let stride = usb::EXTENDED_INTERFACE_ROW;

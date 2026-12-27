@@ -1,14 +1,11 @@
 // QEMU-only SSDT: a battery at 63% and a power adapter that the test plugs in.
-// Byte 0x6E of the CMOS memory says whether it is: `o /b 0x70 0x6e` and
-// `o /b 0x71 1` in the monitor. Zero after the start.
+// The spare byte of a serial port that nobody else uses says whether it is:
+// `o /b 0x2ef 1` in the monitor. Zero after the start.
 DefinitionBlock ("", "SSDT", 2, "ANYOS", "ASSIST", 1) {
     Scope (\_SB) {
-        OperationRegion (CMOS, SystemIO, 0x70, 2)
-        Field (CMOS, ByteAcc, NoLock, Preserve) { INDX, 8, DATA, 8 }
-        Method (PLUG, 0, Serialized) {
-            Store (0x6E, INDX)
-            Return (LEqual (DATA, One))
-        }
+        OperationRegion (SPAR, SystemIO, 0x2EF, 1)
+        Field (SPAR, ByteAcc, NoLock, Preserve) { DATA, 8 }
+        Method (PLUG, 0) { Return (LEqual (DATA, One)) }
         Device (AC0) {
             Name (_HID, "ACPI0003")
             Method (_PSR, 0) { If (PLUG ()) { Return (One) } Return (Zero) }

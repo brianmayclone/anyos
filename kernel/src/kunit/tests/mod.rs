@@ -4,6 +4,7 @@ pub mod buddy_tests;
 pub mod capabilities_tests;
 pub mod restriction_tests;
 pub mod windows_setup_tests;
+pub mod driver_visit_tests;
 pub mod awake_tests;
 pub mod job_tests;
 pub mod crypto_tests;

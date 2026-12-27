@@ -9,6 +9,7 @@ mod session;
 mod shutdown;
 mod supervisor;
 mod system_events;
+mod visit;
 
 pub fn run() {
     match supervisor::start() {

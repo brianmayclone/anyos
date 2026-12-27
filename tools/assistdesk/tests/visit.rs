@@ -280,7 +280,7 @@ fn the_tools_of_the_session() {
         serde_json::from_str::<Value>(&line).unwrap()["result"].clone()
     };
     ask("initialize", json!({ "protocolVersion": "2025-06-18" }));
-    assert_eq!(ask("tools/list", json!({}))["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(ask("tools/list", json!({}))["tools"].as_array().unwrap().len(), 7);
     let mut tool = |name: &str, arguments: Value| ask("tools/call", json!({ "name": name, "arguments": arguments }));
     let text = |v: Value| v["content"][0]["text"].as_str().unwrap().to_string();
     assert!(text(tool("devices", json!({}))).contains("00:1f.3 8086:1234 0001:0002 040300 01 no driver"));

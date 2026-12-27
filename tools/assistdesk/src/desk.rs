@@ -138,6 +138,7 @@ impl Desk {
                 Request::Table(table, arguments["number"].as_u64().unwrap_or(0).min(63) as u8)
             }
             "status" => Request::Status,
+            "restart" => Request::Restart,
             "say" => {
                 let phase = phase(arguments["phase"].as_str().unwrap_or("")).ok_or("There is no such sentence")?;
                 let device = at("device")?.and_then(|at| visit.number(at));
@@ -145,7 +146,13 @@ impl Desk {
             }
             _ => return Err("There is no such tool".into()),
         };
-        Ok(text(visit.ask(request)?))
+        let restart = matches!(request, Request::Restart);
+        let answer = visit.ask(request)?;
+        if restart && matches!(answer, Answer::Done) {
+            visit.seen.lock().unwrap().connected = false;
+            visit.event("restarts");
+        }
+        Ok(text(answer))
     }
 }
 

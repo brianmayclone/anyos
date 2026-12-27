@@ -4,6 +4,7 @@
 #![no_main]
 
 mod facts;
+mod kept;
 mod lock;
 mod relay;
 mod state;
@@ -21,6 +22,12 @@ fn main() {
         return;
     }
     anyos_std::i18n::init();
+    // Only the kernel gives this account, see `anyos_std::driver_visit`.
+    let mut args = [0; 64];
+    if anyos_std::process::args(&mut args).split_ascii_whitespace().any(|w| w == "visit") {
+        state::set_own_session();
+        visit::go_on();
+    }
     window::open();
     libanyui_client::run();
     // The other side is told, but nobody has to wait for it long.
@@ -30,5 +37,9 @@ fn main() {
             break;
         }
         anyos_std::process::sleep(50);
+    }
+    if state::own_session() {
+        // The sign-in follows.
+        anyos_std::driver_visit::end();
     }
 }

@@ -8,12 +8,14 @@
 //! The C side of the interface is `drivers/module/include/anyos_module.h`.
 #[path = "../../../drivers/module/image.rs"]
 mod image;
+mod kept;
 pub(crate) mod device;
 pub(crate) mod host;
 pub(crate) mod live;
 pub(crate) mod own;
 pub mod program;
 mod services;
+pub(crate) mod visit;
 pub(crate) use services::power;
 mod window;
 
@@ -43,7 +45,12 @@ pub fn start(params: &str) {
     if prepared {
         live::start_host_driver();
     }
-    if params.split_whitespace().any(|p| matches!(p, "nogui" | "setup")) {
+    let has = |mode: &str| params.split_whitespace().any(|p| p == mode);
+    if !has("setup") {
+        // The text mode has its own sign-in, so it ends a visit.
+        visit::start(!has("nogui"));
+    }
+    if has("nogui") || has("setup") {
         return;
     }
     let mut names = shipped();

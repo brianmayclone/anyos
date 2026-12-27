@@ -12,6 +12,7 @@ use crate::desktop::wallpaper;
 use crate::render::{acquire_lock, desktop_ref, release_lock, signal_render};
 use libconf::{ConfClient, ConfValue, RegistryScope};
 
+use super::visit::Visit;
 use super::disk;
 use super::ipc::{emit_to_registered_apps, emit_to_target, handle_ipc_commands};
 use super::session::perform_logout;
@@ -129,6 +130,10 @@ pub(crate) fn management_loop(
     let mut signed_in: Option<u32> = None;
     let mut last_login: Option<process::Thread> = None;
     let mut profile: Option<process::Thread> = None;
+    let mut visit = None;
+    if !*init_pending && !*login_pending && !*dock_spawned {
+        before_login(&mut visit, &mut login_due, &mut login_programs);
+    }
     const MAX_LOGIN_RETRIES: u32 = 10;
 
     let boot_start_ms: u32 = sys::uptime_ms();
@@ -328,8 +333,10 @@ pub(crate) fn management_loop(
             let code = super::bootstrap::init_exit_code();
             println!("compositor: init completed (exit={})", code);
             *init_pending = false;
-            login_due = true;
-            login_programs = start_login();
+            before_login(&mut visit, &mut login_due, &mut login_programs);
+        }
+        if visit.as_mut().is_some_and(|v: &mut Visit| !v.goes_on()) {
+            before_login(&mut visit, &mut login_due, &mut login_programs);
         }
 
         if login_due && !login_asked && login_programs.as_mut().is_none_or(|t| t.try_join().is_some()) {
@@ -471,7 +478,7 @@ pub(crate) fn management_loop(
             release_lock();
         }
         if !*init_pending && !*login_pending && !login_due && signed_in.is_none() && !session_due && !*dock_spawned && !login_failed
-            && setup.finished(service_tids)
+            && visit.is_none() && setup.finished(service_tids)
         {
             acquire_lock();
             let desktop = unsafe { desktop_ref() };
@@ -623,6 +630,8 @@ pub(crate) fn management_loop(
             acquire_lock();
             let desktop = unsafe { desktop_ref() };
             let wallpaper = desktop.wallpaper_to_save.take();
+            // The visit that an application began goes on in its own session.
+            desktop.logout_requested |= desktop.session && anyos_std::driver_visit::restarts().is_some();
             // Close under this lock: a picture that is shown before it was saved above.
             let logout = desktop.logout_requested && !session_due && signed_in.is_none() && {
                 let since = *logout_since.get_or_insert(now_ms);
@@ -658,8 +667,7 @@ pub(crate) fn management_loop(
                 disk::reopen();
                 reset_sessionhost_tracking_after_logout();
                 // The programs of the login screen ended with the session.
-                login_due = true;
-                login_programs = start_login();
+                before_login(&mut visit, &mut login_due, &mut login_programs);
             }
         }
 
@@ -688,6 +696,18 @@ pub(crate) fn management_loop(
 static SIGNED_IN_UID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// Written by `read_login_programs`, taken by the loop after that thread has ended
 static mut LOGIN_PROGRAMS: Vec<config::Program> = Vec::new();
+
+/// Nobody is signed in: the login screen follows, or a visit for drivers.
+fn before_login(visit: &mut Option<Visit>, due: &mut bool, programs: &mut Option<process::Thread>) {
+    *visit = Visit::begin();
+    acquire_lock();
+    unsafe { desktop_ref() }.visit = visit.is_some();
+    release_lock();
+    if visit.is_none() {
+        *due = true;
+        *programs = start_login();
+    }
+}
 
 /// Read which programs belong to the login screen, on a thread if possible
 fn start_login() -> Option<process::Thread> {

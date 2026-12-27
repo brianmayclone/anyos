@@ -21,6 +21,7 @@ fn list() -> Value {
             "name": { "type": "string", "enum": ["DSDT", "SSDT", "FACP", "APIC", "MCFG", "DMAR", "IVRS"] },
             "number": { "type": "integer", "minimum": 0, "maximum": 63 } }), json!(["name"])),
         tool("status", "State of the visit and of a loaded driver.", json!({}), json!([])),
+        tool("restart", "Restarts the tester's computer. The visit goes on by itself, at most five times. Takes a minute.", json!({}), json!([])),
         tool("say", "Shows the tester what is being done now.", json!({
             "phase": { "type": "string", "enum": ["looking", "reading", "writing", "building", "trying", "works", "works-not", "waiting", "finished"] },
             "device": at }), json!(["phase"])),

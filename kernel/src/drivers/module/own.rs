@@ -2,13 +2,11 @@
 //! the system, after all others, and only on the kernel they were built for.
 //! `drivers/module/trial.rs` keeps a faulty one from stopping every start.
 //!
-//! Files in anyOS may be changed by everyone unless their mode says otherwise.
-//! So the kernel writes these itself and trusts them only if they belong to the
-//! administrator and nobody else can change them.
-use super::{live, services};
+//! The kernel writes their files itself, see `kept`.
+use super::{kept, live, services};
 use crate::{
     crypto::sha256::sha256_hex,
-    fs::{file::{FileFlags, FileType}, vfs},
+    fs::vfs,
     sync::{mutex::Mutex, spinlock::Spinlock},
 };
 use alloc::{format, string::String, vec::Vec};
@@ -22,8 +20,6 @@ use trial::{Entry, Outcome, State};
 const FOLDER: &str = "/System/Drivers/dev";
 const LIST: &str = "/System/Drivers/dev/list";
 const SHIPPED: &str = "/System/Drivers/modules";
-/// Only the owner, root, may do anything.
-const MODE: u16 = 0xf00;
 const EEXIST: i32 = -17;
 const MOST: usize = 32;
 /// The system has to run this long after somebody has signed in, or without.
@@ -54,43 +50,12 @@ fn path(name: &str) -> String {
     format!("{FOLDER}/{name}.mod")
 }
 
-fn protected(path: &str, kind: FileType) -> bool {
-    let plain = vfs::lstat(path).is_ok_and(|s| !s.is_symlink && s.file_type == kind);
-    plain && vfs::get_permissions(path).is_ok_and(|(uid, _, mode)| uid == 0 && mode & 0xff == 0)
-}
 fn read(path: &str) -> Option<Vec<u8>> {
-    if !protected(FOLDER, FileType::Directory) || !protected(path, FileType::Regular) {
-        return None;
-    }
-    vfs::read_file_to_vec(path).ok()
+    kept::read(FOLDER, path)
 }
 /// True once it is on the disk.
 fn write(path: &str, data: &[u8]) -> bool {
-    let _internal = vfs::enter::Internal::begin();
-    if vfs::lstat(FOLDER).is_err() {
-        let made = vfs::mkdir(FOLDER).is_ok() && vfs::set_owner(FOLDER, 0, 0).is_ok();
-        if !made || vfs::set_mode(FOLDER, MODE).is_err() {
-            return false;
-        }
-    }
-    if !protected(FOLDER, FileType::Directory) {
-        return false;
-    }
-    let Ok(fd) = vfs::open(path, FileFlags::CREATE_WRITE) else { return false };
-    let mut rest = data;
-    while !rest.is_empty() {
-        match vfs::write(fd, rest) {
-            Ok(n) if n > 0 => rest = &rest[n.min(rest.len())..],
-            _ => break,
-        }
-    }
-    let closed = vfs::close(fd).is_ok();
-    let owned = vfs::set_owner(path, 0, 0).is_ok() && vfs::set_mode(path, MODE).is_ok();
-    if !rest.is_empty() || !closed || !owned {
-        return false;
-    }
-    vfs::sync_all();
-    read(path).is_some_and(|found| found == data)
+    kept::write(FOLDER, path, data)
 }
 fn save(drivers: &[Driver]) -> bool {
     let list: Vec<Entry> = drivers.iter().map(|d| d.entry.clone()).collect();

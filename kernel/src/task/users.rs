@@ -3,6 +3,7 @@
 //! Stores user/group entries parsed from `/System/users/passwd` and `/System/users/group`.
 //! Provides authentication via salted PBKDF2-HMAC-SHA256 password hashing.
 
+pub mod driver_visit;
 mod profile_digest;
 mod provision;
 pub mod windows_setup;
@@ -200,6 +201,7 @@ pub fn init() {
         groups[0] = entry;
     }
     windows_setup::find_other_owner();
+    driver_visit::find_other_owner();
 }
 
 /// Parse a passwd line: `username:password_record:uid:gid:fullname:homedir`
@@ -378,7 +380,7 @@ pub fn add_user(
     fullname: &str,
     homedir: &str,
 ) -> bool {
-    if windows_setup::reserved(username, uid, gid) { return false; }
+    if windows_setup::reserved(username, uid, gid) || driver_visit::reserved(username, uid, gid) { return false; }
     let Some(_guard) = provision::begin() else { return false; };
     let mut users = USERS.lock();
 
@@ -454,7 +456,7 @@ fn update_password_hash(username: &str, new_hash: &str) -> bool {
 
 /// Add a new group. Returns true on success.
 pub fn add_group(name: &str, gid: u16) -> bool {
-    if windows_setup::reserved(name, gid, gid) { return false; }
+    if windows_setup::reserved(name, gid, gid) || driver_visit::reserved(name, gid, gid) { return false; }
     let Some(_guard) = provision::begin() else { return false; };
     let mut groups = GROUPS.lock();
     for group in groups.iter() {
@@ -588,10 +590,12 @@ pub fn get_username(uid: u16, buf: &mut [u8]) -> usize {
             return len;
         }
     }
-    if uid == windows_setup::UID {
-        let len = windows_setup::NAME.len().min(buf.len());
-        buf[..len].copy_from_slice(&windows_setup::NAME.as_bytes()[..len]);
-        return len;
+    for (own, name) in [(windows_setup::UID, windows_setup::NAME), (driver_visit::UID, driver_visit::NAME)] {
+        if uid == own {
+            let len = name.len().min(buf.len());
+            buf[..len].copy_from_slice(&name.as_bytes()[..len]);
+            return len;
+        }
     }
     0
 }

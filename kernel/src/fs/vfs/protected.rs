@@ -5,6 +5,8 @@ use super::{vfs_lock, FileDescriptor, FsError};
 use crate::syscall::handlers::authorization::{self, APPLICATIONS, LINUX_RUNTIME, OWN_DRIVERS, WINDOWS_RUNTIME};
 
 const SYSTEM_PARENT: u32 = u32::MAX;
+/// Not even an administrator writes there, see `drivers::module::kept`.
+const KERNEL_ONLY: u32 = u32::MAX - 1;
 
 pub(crate) const SCREENSHOT: u32 = 22;
 pub(crate) const VNCD: u32 = 23;
@@ -13,11 +15,12 @@ pub(crate) const DOCK: u32 = 25;
 pub(crate) const SESSIONHOST: u32 = 26;
 pub(crate) const NOTIFYD: u32 = 27;
 pub(crate) const VDAGENT: u32 = 28;
+pub(crate) const DRIVER_ASSISTANCE: u32 = 30;
 
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 25] = [
+const IMAGES: [(&str, u32); 26] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -43,6 +46,7 @@ const IMAGES: [(&str, u32); 25] = [
     ("/System/Sessionhost", SESSIONHOST),
     ("/System/notifyd", NOTIFYD),
     ("/System/bin/vdagent", VDAGENT),
+    ("/Applications/Remote Driver Assistance.app/Remote Driver Assistance", DRIVER_ASSISTANCE),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.
@@ -129,6 +133,10 @@ fn classify(path: &str) -> Option<u32> {
     // Everybody checks servers with these files.
     if env.eq_ignore_ascii_case("certificates") {
         return Some(SYSTEM_PARENT);
+    }
+    // The visit of Remote Driver Assistance
+    if env.eq_ignore_ascii_case("assist") {
+        return Some(KERNEL_ONLY);
     }
     if env.eq_ignore_ascii_case("lxe") {
         let Some(dir) = parts.next() else {
@@ -361,6 +369,9 @@ fn open_to_sandbox(path: &str, uid: u16) -> bool {
 
 fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
     if let Some(action) = action {
+        if action == KERNEL_ONLY {
+            return if super::enter::internal() { Ok(()) } else { Err(FsError::PermissionDenied) };
+        }
         if action == APPLICATIONS {
             return if authorization::applications() { Ok(()) } else { Err(FsError::PermissionDenied) };
         }
@@ -430,7 +441,7 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
 
 /// Nobody may cover a system folder with another volume, or uncover it.
 pub(super) fn mount(path: &str) -> Result<(), FsError> {
-    enforce(scope(path).filter(|s| matches!(*s, SYSTEM_PARENT | APPLICATIONS)), &[])
+    enforce(scope(path).filter(|s| matches!(*s, SYSTEM_PARENT | APPLICATIONS | KERNEL_ONLY)), &[])
 }
 
 /// A writer must not keep an unprotected descriptor alias for a protected
@@ -533,6 +544,9 @@ mod tests {
     #[test]
     fn mixed_case_and_directory_boundaries() {
         assert_eq!(scope("/System/etc/PrINter.conf"), Some(SYSTEM_PARENT));
+        for p in ["/System/var/assist", "/system/VAR/Assist/visit", "/System/var/x/../assist/visit"] {
+            assert_eq!(scope(p), Some(KERNEL_ONLY), "{p}");
+        }
         for p in [
             "/System", "/system/init", "/System/Drivers/nt/a/b.sys", "/System/bin/ls",
             "/System/etc/svc/logd", "/System/users/passwd", "/boot/kernel.bin", "/Libraries/libfont.so",

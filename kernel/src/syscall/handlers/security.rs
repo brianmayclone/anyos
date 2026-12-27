@@ -445,6 +445,9 @@ pub fn sys_set_identity(uid: u32) -> u32 {
     }
 
     let uid16 = uid as u16;
+    if uid16 == crate::task::users::driver_visit::UID && crate::task::users::driver_visit::available() {
+        return u32::MAX;
+    }
     // Only the kernel starts programs with this account.
     if [crate::task::users::windows_setup::UID, crate::task::users::windows_setup::NOBODY].contains(&uid16)
         && crate::task::users::windows_setup::available() {

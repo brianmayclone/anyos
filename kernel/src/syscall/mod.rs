@@ -116,6 +116,11 @@ pub fn init() {
 // =========================================================================
 
 fn syscall_capability_allowed(syscall_num: u32) -> bool {
+    use crate::task::users::driver_visit;
+    if driver_visit::is_current() && !driver_visit::may_call(syscall_num) {
+        crate::serial_println!("DENIED: {} ({}) during a visit for drivers", table::syscall_name(syscall_num), syscall_num);
+        return false;
+    }
     let required = crate::task::capabilities::required_cap(syscall_num);
     if required == 0 {
         return true;
@@ -566,6 +571,7 @@ pub(crate) fn dispatch_inner(
         SYS_ACPI_SLEEP => handlers::sys_acpi_sleep(arg1 as u32),
         #[cfg(target_arch = "x86_64")]
         SYS_POWER => handlers::sys_power(arg1 as u32, arg2 as u32),
+        SYS_DRIVER_VISIT => handlers::driver_visit::dispatch(arg1 as u32, arg2, arg3 as u32),
         #[cfg(target_arch = "x86_64")]
         SYS_ACPI_PERF => handlers::sys_acpi_perf(arg1 as u32, arg2 as u32),
         #[cfg(target_arch = "x86_64")]
@@ -808,6 +814,9 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
     // Currently x86_64-only; ARM64 fork uses a separate ERET-based path.
     #[cfg(target_arch = "x86_64")]
     if syscall_num == SYS_FORK {
+        if !syscall_capability_allowed(syscall_num) {
+            return u32::MAX as u64;
+        }
         let result = handlers::sys_fork(regs);
         handlers::deliver_pending_signal_default();
         return result as u64;

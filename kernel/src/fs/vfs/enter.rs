@@ -54,7 +54,7 @@ pub(super) fn places() -> usize {
     INTERNAL.lock().iter().filter(|place| **place == FREE).count()
 }
 
-fn internal() -> bool {
+pub(super) fn internal() -> bool {
     let tid = current_tid();
     INTERNAL.lock().contains(&tid)
 }

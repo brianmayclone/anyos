@@ -12,6 +12,10 @@ pub enum Why {
     /// By the developer, or the time was over.
     There,
     WrongNumber,
+    /// The kernel could not keep the visit.
+    NotKept,
+    /// Nobody allowed it with a password.
+    NotAllowed,
     NoNetwork,
 }
 
@@ -21,7 +25,11 @@ pub enum Step {
     /// Not plugged in, or nobody knows.
     Power,
     Number,
+    /// The question of the system is on the screen.
+    Asking,
     Connecting,
+    /// This session ends, the visit goes on in its own.
+    SigningOut,
     /// What is being done, and the name of the device.
     Visit(Phase, String),
     /// The network is away for a moment.
@@ -33,6 +41,16 @@ static STEP: Lock<Step> = Lock::new(Step::Consent);
 static SENT: AtomicU8 = AtomicU8::new(0);
 static END: AtomicBool = AtomicBool::new(false);
 static WORKING: AtomicBool = AtomicBool::new(false);
+static OWN: AtomicBool = AtomicBool::new(false);
+
+/// The visit has the computer for itself, without a desktop around it.
+pub fn own_session() -> bool {
+    OWN.load(Ordering::Acquire)
+}
+pub fn set_own_session() {
+    OWN.store(true, Ordering::Release);
+    STEP.with(|s| *s = Step::Connecting);
+}
 
 pub fn step() -> Step {
     STEP.with(|s| s.clone())
@@ -47,7 +65,7 @@ pub fn set(step: Step) {
 }
 /// Before another number is tried.
 pub fn begin() {
-    STEP.with(|s| *s = Step::Connecting);
+    STEP.with(|s| *s = Step::Asking);
     END.store(false, Ordering::Release);
 }
 

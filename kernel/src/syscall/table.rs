@@ -126,6 +126,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_DIRECTORY_PROFILE, "directory_profile"),
     (SYS_CPU_AFFINITY, "cpu_affinity"),
     (SYS_POWER, "power"),
+    (SYS_DRIVER_VISIT, "driver_visit"),
     (SYS_CONFIGURE_DIRECTORY, "configure_directory"),
     (SYS_GETUSERNAME, "getusername"),
     (SYS_GETHOMEDIR, "gethomedir"),

@@ -32,7 +32,11 @@ struct Page {
 type Shared = Rc<RefCell<Page>>;
 
 pub fn open() {
-    let flags = ui::WIN_FLAG_NOT_RESIZABLE;
+    let mut flags = ui::WIN_FLAG_NOT_RESIZABLE;
+    if state::own_session() {
+        // It is all there is on the screen, and only its button ends the visit.
+        flags |= ui::WIN_FLAG_NO_CLOSE | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE;
+    }
     let win = ui::Window::new_with_flags(NAME, -1, -1, steps::WIDTH, steps::HEIGHT + HEADER_HEIGHT, flags);
     header(&win);
     let view = ui::View::new();
@@ -65,6 +69,10 @@ pub fn open() {
         }
     });
     ui::set_timer(150, move || {
+        if state::own_session() && state::working() && anyos_std::driver_visit::restarts().is_none() {
+            // The time ran out, even if the network hangs.
+            state::set(Step::Over(Why::There));
+        }
         let step = state::step();
         let sent = state::sent();
         if page.borrow().shown != step || page.borrow().sent != sent {
@@ -127,6 +135,18 @@ fn show(page: &Shared) {
         Step::Power => power(&view, page),
         Step::Number => number(&view, page),
         Step::Connecting => busy(&view, page, t("Connecting…", "Verbinden…"), t("This can take a moment.", "Das kann einen Moment dauern.")),
+        Step::Asking => busy(
+            &view,
+            page,
+            t("Permission needed", "Erlaubnis nötig"),
+            t("The system asks for the password.", "Das System fragt nach dem Passwort."),
+        ),
+        Step::SigningOut => busy(
+            &view,
+            page,
+            t("Connected", "Verbunden"),
+            t("The computer signs out and continues by itself.", "Der Rechner meldet sich ab und macht von allein weiter."),
+        ),
         Step::Interrupted => busy(
             &view,
             page,
@@ -148,12 +168,13 @@ fn show(page: &Shared) {
 
 fn consent(view: &ui::View) {
     let c = theme::colors();
-    heading(view, NAME, t("A developer looks for drivers for this computer.", "Eine Entwicklung sucht Treiber für diesen Rechner."), 18);
+    heading(view, NAME, t("This version only reads. It does not try drivers yet.", "Diese Version liest nur. Sie probiert noch keine Treiber aus."), 18);
     let mut y = 100;
     for (icon, text) in [
-        ("cpu", t("Devices and kernel messages are read and sent encrypted.", "Geräte und Systemmeldungen werden gelesen und verschlüsselt gesendet.")),
+        ("cpu", t("Devices and kernel messages are read and sent encrypted.", "Geräte und Systemmeldungen werden verschlüsselt gesendet.")),
         ("lock", t("Names, serial numbers and network addresses are removed.", "Namen, Seriennummern und Netzwerkadressen werden entfernt.")),
         ("eye-off", t("Nobody sees your screen or your files, or can type here.", "Niemand sieht Bildschirm oder Dateien oder kann hier tippen.")),
+        ("logout", t("The computer signs out and may restart. Save your work.", "Er meldet sich ab und startet neu. Sichere deine Arbeit.")),
         ("alert-triangle", t("Use a computer without important data only.", "Nutze nur einen Rechner ohne wichtige Daten.")),
         ("x", t("You can end it at any time.", "Du kannst es jederzeit beenden.")),
     ] {
@@ -162,7 +183,7 @@ fn consent(view: &ui::View) {
         mark.set_system_icon(icon, ui::IconType::Outline, c.text_secondary, 20);
         view.add(&mark);
         steps::label(view, text, EDGE + 32, y, WIDE - 32, 13, c.text);
-        y += 34;
+        y += 30;
     }
     steps::button(view, t("Agree", "Zustimmen"), 0, true, |_| {
         go(if facts::power().0 == Power::Mains { Step::Number } else { Step::Power });
@@ -188,8 +209,8 @@ fn power(view: &ui::View, page: &Shared) {
     view.add(&mark);
     let mut y = 168;
     for line in [
-        t("This can take hours. If the power runs out while a driver", "Das kann Stunden dauern. Geht der Strom aus, während ein Treiber"),
-        t("is being tried, files can be damaged.", "ausprobiert wird, können Dateien beschädigt werden."),
+        t("This can take hours. If the power runs out meanwhile,", "Das kann Stunden dauern. Geht dabei der Strom aus,"),
+        t("files can be damaged.", "können Dateien beschädigt werden."),
     ] {
         steps::label(view, line, EDGE, y, WIDE, 13, c.text).set_text_align(CENTRE);
         y += 22;
@@ -264,7 +285,7 @@ fn sentence(phase: Phase) -> (&'static str, &'static str) {
         Phase::Trying => (t("Trying the driver", "Der Treiber wird ausprobiert"), t("The computer may restart.", "Der Rechner kann neu starten.")),
         Phase::Works => (t("The driver works", "Der Treiber funktioniert"), t("Well done, thank you!", "Geschafft, danke!")),
         Phase::WorksNot => (t("Not yet right", "Noch nicht richtig"), t("The next try follows.", "Es folgt der nächste Versuch.")),
-        Phase::Restarting => (t("The computer restarts", "Der Rechner startet neu"), t("Then sign in as usual.", "Melde dich danach wie gewohnt an.")),
+        Phase::Restarting => (t("The computer restarts", "Der Rechner startet neu"), t("It continues by itself. You do not have to sign in.", "Es geht danach von allein weiter, ohne Anmeldung.")),
         Phase::Waiting => (t("Waiting for the developer", "Die Entwicklung denkt nach"), t("You do not have to do anything.", "Du musst nichts tun.")),
         Phase::Finished => (t("Finished for now", "Fürs Erste fertig"), t("You can end the visit now.", "Du kannst den Besuch jetzt beenden.")),
     }
@@ -298,11 +319,22 @@ fn over(view: &ui::View, why: Why) {
         Why::Here => (t("Ended", "Beendet"), t("Nothing more is read or sent.", "Es wird nichts mehr gelesen oder gesendet.")),
         Why::There => (t("The visit is over", "Der Besuch ist zu Ende"), t("Thank you for your help!", "Danke für deine Hilfe!")),
         Why::WrongNumber => (t("That did not work", "Das hat nicht geklappt"), t("The number is wrong or no longer valid.", "Die Nummer ist falsch oder nicht mehr gültig.")),
+        Why::NotKept => (t("That did not work", "Das hat nicht geklappt"), t("anyOS could not save the visit on this computer.", "anyOS konnte den Besuch auf diesem Rechner nicht speichern.")),
+        Why::NotAllowed => (t("Not permitted", "Nicht erlaubt"), t("Drivers can only be tried with the permission of an administrator.", "Treiber dürfen nur mit Erlaubnis der Verwaltung ausprobiert werden.")),
         Why::NoNetwork => (t("No connection", "Keine Verbindung"), t("Check the network and try again.", "Prüfe das Netzwerk und versuche es erneut.")),
     };
+    if state::own_session() {
+        let next = t("After a restart you can sign in as usual.", "Nach einem Neustart kannst du dich wie gewohnt anmelden.");
+        heading(view, title, &format!("{text}\n{next}"), 64);
+        steps::button(view, t("Restart", "Neu starten"), 0, true, |_| {
+            anyos_std::driver_visit::end();
+            anyos_std::driver_visit::restart();
+        });
+        return;
+    }
     heading(view, title, text, 64);
     steps::button(view, t("Close", "Schließen"), 0, true, |_| ui::quit());
-    if matches!(why, Why::WrongNumber | Why::NoNetwork) {
+    if matches!(why, Why::WrongNumber | Why::NoNetwork | Why::NotAllowed) {
         steps::button(view, t("Try again", "Nochmal"), 1, false, |_| state::again());
     }
 }

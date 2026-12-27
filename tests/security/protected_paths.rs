@@ -5,6 +5,16 @@
 #![allow(dead_code, unused_imports)]
 extern crate alloc;
 mod syscall {
+    pub mod windows {
+        pub mod hives {
+            pub fn fixed(_: &str) -> bool {
+                false
+            }
+            pub fn hidden(_: &str) -> bool {
+                false
+            }
+        }
+    }
     pub mod handlers {
         pub mod authorization {
             pub const LINUX_RUNTIME: u32 = 1;
@@ -77,6 +87,12 @@ mod vfs {
             Ok(())
         }
     }
+    pub mod enter {
+        std::thread_local!(pub static KERNEL: std::cell::Cell<bool> = std::cell::Cell::new(false));
+        pub fn internal() -> bool {
+            KERNEL.get()
+        }
+    }
     pub mod confined {
         pub fn change(_: &str) -> Result<(), super::FsError> {
             Ok(())
@@ -111,6 +127,17 @@ mod vfs {
     }
     #[path = "../../kernel/src/fs/vfs/protected.rs"]
     pub mod protected;
+    #[test]
+    fn only_the_kernel_writes_a_visit() {
+        let file = "/System/var/assist/visit";
+        for user in [0, 902, 1000] {
+            crate::task::scheduler::CALLER.set(user);
+            assert_eq!(protected::change(file), Err(FsError::PermissionDenied), "{user}");
+        }
+        enter::KERNEL.set(true);
+        assert_eq!(protected::change(file), Ok(()));
+        assert_eq!(protected::change("/System/init"), Err(FsError::PermissionDenied));
+    }
     #[test]
     fn users_cannot_change_or_cover_system_folders() {
         for p in ["/System/init", "/System/Drivers", "/boot", "/x", "/Applications", "/Users", "/media/x"] {

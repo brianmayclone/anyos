@@ -275,6 +275,13 @@ impl Dialog {
                 ),
                 tr("Remove", "Entfernen"),
             ),
+            Action::DriverVisit => (
+                tr(
+                    "Show devices to a developer, restart.",
+                    "Geräte übermitteln, Rechner neu starten.",
+                ),
+                tr("Authorize", "Erlauben"),
+            ),
             Action::Applications => (
                 tr(
                     "Change the applications of all users.",
@@ -298,6 +305,7 @@ impl Dialog {
             14 => tr("Settings", "Einstellungen"),
             15 => tr("macOS Apps", "macOS-Programme"),
             16 => "anyOS Studio",
+            30 => tr("Driver Assistance", "Treiberhilfe"),
             20 => tr("App Installer", "App-Installation"),
             _ => tr("Unknown application", "Unbekanntes Programm"),
         };

@@ -366,7 +366,9 @@ pub(super) fn run(start: super::supervisor::Start) {
     }
 
     // If init could not start, use the same login path immediately.
-    let mut login_tid = if setup_mode || init_pending {
+    // A visit for drivers takes the place of the login, see `visit`.
+    let visit = anyos_std::driver_visit::restarts().is_some();
+    let mut login_tid = if setup_mode || init_pending || visit {
         u32::MAX
     } else {
         spawn_initial_login(config::login_programs())

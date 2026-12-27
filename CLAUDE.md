@@ -55,6 +55,7 @@ Affected files:
 - `libs/libimage/` / `libs/libimage_client/` -- Image decoding (BMP, PNG, JPEG, GIF, ICO)
 - `libs/librender/` / `libs/librender_client/` -- 2D rendering primitives
 - `libs/libdb/` / `libs/libdb_client/` -- Key-value database
+- `libs/libassist/` -- Remote Driver Assistance: tickets, sealed connection and messages (shared by `apps/driverassist` and `tools/assistdesk`)
 - `libs/libanypkg/` -- Signed packages with one application (format, publishers, installation)
 - `libs/libprep/` -- Preparing an installer of anyOS: releases, Windows drivers, ISO images (shared by `tools/preptool` and `apps/installprep`)
 - `libs/libzip/` / `libs/libzip_client/` -- ZIP/TAR/GZIP archive handling
@@ -116,6 +117,7 @@ Affected files:
 - `webmanager/` -- Web manager
 - `demo_anyui/` -- anyui widget demo/showcase
 - `button_demo/` -- Button demo
+- `driverassist/` -- Remote Driver Assistance: shows a developer the devices of this computer, with a ticket (only with `ANYOS_DRIVER_ASSISTANCE`)
 - `installprep/` -- Install-Preparation: adds drivers to the anyOS installer (offered as a package, not in the image)
 
 ## Documentation
@@ -125,6 +127,7 @@ Affected files:
 - `docs/architecture.md` -- System architecture overview
 - `docs/services.md` -- System services documentation
 - `docs/packages.md` -- Signed packages (.anypkg): format, making, installing
+- `docs/remote-driver-assistance.md` -- Remote Driver Assistance: visits, security, relay, desk
 - `docs/ami.md` -- Package manager / system info daemon documentation
 - `docs/libc-api.md` -- C library reference (32-bit)
 - `docs/libcxx-api.md` -- 64-bit C (libc64) and C++20 (libcxx) standard library reference

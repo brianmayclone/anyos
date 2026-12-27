@@ -105,6 +105,7 @@ resources.
 | 171 | `set_priority` | tid (0=self), priority (0–127) | 0 or error | Change thread scheduling priority (0=lowest/idle, 127=highest/real-time) |
 | 725 | `cpu_affinity` | 0, writable u64 pointer or 1, mask low u32, mask high u32 | 0 or error | Read or replace the calling process CPU set. Bit 0 selects CPU 0. Reject empty sets and offline CPUs. |
 | 726 | `power` | op, value | value, 0 or error | Built-in display and sleep. 0 brightness in percent, 1 set it, 2 lid (0 none, 1 closed, 2 open), 3 sleep and 4 display dark (desktop or root only), 5/6 read and 7/8 replace the two settings words of `anyos_std::power::Policy` |
+| 736 | `driver_visit` | op, ptr, len | value, 0 on error | The visit of Remote Driver Assistance, only in versions built with `ANYOS_DRIVER_ASSISTANCE`, otherwise always 0. 0 answers 1 + restarts that are left (0 without a visit). 1 begins one with up to 4096 bytes of data (only the app, after `Action::DriverVisit`). 2 reads and 3 replaces the data, 5 restarts the computer (only the program of the visit). 4 ends it (that program, or the desktop before a sign-in). 6 starts the program with the account `driver-visit` and answers its TID (only the desktop before a sign-in) |
 | 172 | `set_critical` | — | 0 | Mark thread as critical (won't be killed on process exit) |
 
 ## Memory Management

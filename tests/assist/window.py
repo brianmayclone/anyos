@@ -2,11 +2,14 @@
 """The app in a virtual machine, with the desk and the test relay on this
 computer: plug it in, type a number, watch, read the devices, end it.
 
-German, 1024x768, ordinary user. --user is the folder with driverassist.elf,
-built with ASSIST_RELAY=http://10.0.2.2:8794, --base a published shared image
-(docs/compat-vms.md). Build tools/assistdesk before. With --firebase and the
-file with the secret of the desk everything goes over the real relay, and the
-app has to be built with ASSIST_RELAY=firebase. The pictures are for
+The visit goes on in a session of its own, also after a restart, and ends at
+the sign-in. With --crash the computer is reset again and again instead.
+
+German, 1024x768, ordinary user. --image is build/anyos-uefi.img, built with
+-DANYOS_DRIVER_ASSISTANCE=ON and ASSIST_RELAY=http://10.0.2.2:8894 in the
+environment. It is not changed. Build tools/assistdesk before. With --firebase
+and the file with the secret of the desk everything goes over the real relay,
+and the image has to be built with ASSIST_RELAY=firebase. The pictures are for
 looking at them.
 """
 import json
@@ -21,7 +24,6 @@ import urllib.request
 os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Remote/app")
 SOURCE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SOURCE / "tests/compat"))
-from common_base import overlay
 from linux_gui import boot, parser
 from qmp_mouse import pointer
 from run import check
@@ -30,6 +32,8 @@ NAME = "Remote Driver Assistance"
 APP = f"/Applications/{NAME}.app"
 PRIMARY = (690, 602)  # the window is 480x456 and centred
 SECOND = (564, 602)
+APPROVE = (620, 505)  # the question for an administrator
+RESTARTS = 5
 DESK = SOURCE / "tools/assistdesk/target/x86_64-unknown-linux-gnu/release/assistdesk"
 
 
@@ -44,7 +48,14 @@ def program(*command):
     return process, process.stdout.readline().strip()
 
 
-def exercise(guest, socket, desk, folder):
+def starts(guest):
+    """The computer starts again, with its messages on the serial port."""
+    guest.wait(rb"\[UEFI\] Framebuffer:", 90)
+    time.sleep(1)
+    guest.key("v")
+
+
+def exercise(guest, socket, desk, folder, crash):
     def visit():
         with urllib.request.urlopen(desk + "/api/state", timeout=10) as answer:
             return json.load(answer)["visits"][0]
@@ -56,8 +67,7 @@ def exercise(guest, socket, desk, folder):
             time.sleep(.2)
 
     def plug(on):
-        guest.send("o /b 0x70 0x6e")
-        guest.send(f"o /b 0x71 {int(on)}")
+        guest.send(f"o /b 0x2ef {int(on)}")
 
     ticket = post(desk, "/api/ticket", {"note": "VM", "hours": 1}, X_Assist_Page="1")
     guest.open_terminal()
@@ -81,6 +91,10 @@ def exercise(guest, socket, desk, folder):
         guest.text("456789012")
         guest.screenshot("typed")
         click(PRIMARY)
+        guest.wait(rb"ASSIST Asking", 20)
+        time.sleep(2)
+        guest.screenshot("permission")
+        click(APPROVE)
         guest.wait(rb"ASSIST Over\(WrongNumber\)", 40)
         guest.screenshot("wrong")
         click(SECOND)
@@ -88,7 +102,10 @@ def exercise(guest, socket, desk, folder):
         guest.text(ticket["ticket"].replace(" ", ""))
         guest.screenshot("number")
         click(PRIMARY)
+        guest.wait(rb"ASSIST SigningOut", 40)
+        guest.wait(rb"a visit for drivers instead of the sign-in", 40)
         guest.wait(rb"ASSIST Visit\(Looking", 40)
+        time.sleep(1)
         guest.screenshot("visit")
         until("the desk does not see the computer", lambda: visit()["connected"])
 
@@ -124,61 +141,79 @@ def exercise(guest, socket, desk, folder):
         guest.wait(rb"ASSIST Visit\(Looking", 150)
         until("not connected again", lambda: visit()["connected"])
         check("1af4:" in tool("devices"), "no devices after the interruption")
-        begun = time.monotonic()
-        click(PRIMARY)
-        guest.wait(rb"ASSIST Over\(Here\)", 20)
-        guest.screenshot("ended")
-        until("the desk does not know the end", lambda: visit()["over"] == "ended there")
-        print(f"The desk knew it after {time.monotonic() - begun:.1f} s")
-        click(PRIMARY)
+        check(tool("restart") == "done", "no restart")
+        guest.wait(rb"ASSIST Visit\(Restarting", 20)
+        guest.screenshot("restarting")
+        starts(guest)
+        guest.wait(rb"driver visit: goes on, 4 more restarts", 60)
+        guest.wait(rb"a visit for drivers instead of the sign-in", 90)
+        guest.wait(rb"ASSIST Visit\(Looking", 90)
+        until("not connected after the restart", lambda: visit()["connected"])
+        log, devices = tool("log"), tool("devices")
+        check("driver visit: goes on" in log or "networkd" in log or "TCP" in log, f"no messages after the restart: {log[:200]}")
+        check("1af4:" in devices, f"no devices after the restart: {devices[:200]}")
         time.sleep(1)
-        guest.enter(f'"{APP}/{NAME}" &')
-        time.sleep(4)
-        click(PRIMARY)
-        guest.wait(rb"ASSIST Power", 20)
+        guest.screenshot("again")
+        if crash:
+            for left in range(RESTARTS - 2, -1, -1):
+                guest.send("system_reset")
+                starts(guest)
+                guest.wait(rb"driver visit: goes on, %d more restarts" % left, 60)
+                guest.wait(rb"a visit for drivers instead of the sign-in", 90)
+            guest.send("system_reset")
+            starts(guest)
+            guest.wait(rb"driver visit: does not go on after this start", 60)
+        else:
+            begun = time.monotonic()
+            click(PRIMARY)
+            guest.wait(rb"ASSIST Over\(Here\)", 20)
+            guest.screenshot("ended")
+            until("the desk does not know the end", lambda: visit()["over"] == "ended there")
+            print(f"The desk knew it after {time.monotonic() - begun:.1f} s")
+            mouse(PRIMARY, "left-down", "left-up")  # the mouse is gone right after
+            starts(guest)
+        start = len(guest.log.read_bytes())
+        guest.wait_login_ready()
         time.sleep(1)
-        click(PRIMARY)
-        guest.wait(rb"ASSIST Number", 20)
-        guest.screenshot("anyway")
+        guest.screenshot("sign-in")
+        check(b"instead of the sign-in" not in guest.log.read_bytes()[start:], "the visit goes on")
+    refused = [line for line in guest.log.read_bytes().splitlines() if b"during a visit for drivers" in line
+               and b"kill" not in line]  # must not work
+    check(not refused, f"the program needs more calls: {refused[:5]}")
     print("PASS see the pictures")
 
 
 def main():
     cli = parser()
-    cli.add_argument("--user", type=Path, required=True)
-    cli.add_argument("--base", type=Path, required=True)
+    cli.add_argument("--crash", action="store_true")
     cli.add_argument("--firebase", type=Path, metavar="SECRET")
     args = cli.parse_args()
     out = args.output = args.output.resolve()
     out.mkdir(parents=True)
-    program_file = out / "program"
-    subprocess.run([args.base / "buildsystem/anyelf", "bin", args.user / "driverassist.elf", program_file], check=True)
-    app = SOURCE / "apps/driverassist"
     subprocess.run(["iasl", "-p", out / "battery", SOURCE / "tests/assist/battery.asl"], check=True, capture_output=True)
-    args.adjust_qemu = lambda cmd: [*cmd, "-acpitable", f"file={out / 'battery.aml'}"]
-    disk = out / "guest.qcow2"
-    overlay(args.base, disk, [(program_file, f"{APP}/{NAME}"), (app / "Icon.ico", f"{APP}/Icon.ico"), (app / "Info.conf", f"{APP}/Info.conf")])
+    args.adjust_qemu = lambda cmd: [*(c for c in cmd if c != "-no-reboot"), "-acpitable", f"file={out / 'battery.aml'}",
+                                    "-chardev", "null,id=plug", "-device", "isa-serial,chardev=plug,iobase=0x2e8,irq=5,index=3"]
     folder = out / "desk"
     folder.mkdir()
     secret, address = args.firebase or folder / "secret", "firebase"
     if not args.firebase:
         secret.write_text("desk")
-        address = "http://127.0.0.1:8794"
+        address = "http://127.0.0.1:8894"
     claude = folder / "claude"  # only so that there is a key for its tools
     claude.write_text("#!/bin/sh\nexec sleep 600\n")
     claude.chmod(0o700)
     started = []
     try:
         if not args.firebase:
-            relay, _ = program("python3", SOURCE / "tests/assist/relay.py", "--port", 8794, "--secret", "desk", "--wait", 5)
+            relay, _ = program("python3", SOURCE / "tests/assist/relay.py", "--port", 8894, "--secret", "desk", "--wait", 5)
             started.append(relay)
         desk, address = program(DESK, "--port", 0, "--relay", address, "--secret", secret,
                                 "--folder", folder, "--claude", claude)
         started.append(desk)
         socket = str(out / "qmp")
-        with boot(args, disk, qmp=socket, online=True, standard_user=True, fresh=True) as guest:
+        with boot(args, args.image, qmp=socket, online=True, standard_user=True, fresh=True) as guest:
             try:
-                exercise(guest, socket, address, folder)
+                exercise(guest, socket, address, folder, args.crash)
             except Exception:
                 guest.screenshot("failed")
                 raise

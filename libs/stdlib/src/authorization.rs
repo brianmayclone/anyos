@@ -18,6 +18,9 @@ pub enum Action {
     RemoveDriver = 8,
     /// Install, replace or remove an application in `/Applications`.
     Applications = 9,
+    /// Try drivers from outside in a session of its own. Only Remote Driver
+    /// Assistance may ask, see `driver_visit`.
+    DriverVisit = 10,
 }
 
 const WAIT: u32 = 1;
@@ -98,6 +101,7 @@ impl Prompt {
             7 => Action::InstallDriver,
             8 => Action::RemoveDriver,
             9 => Action::Applications,
+            10 => Action::DriverVisit,
             _ => return None,
         };
         let mut subject = [0u8; 64];

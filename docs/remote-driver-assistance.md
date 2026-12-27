@@ -1,13 +1,14 @@
 # Remote Driver Assistance
 
 **Status: being built.** These parts exist: the protocol (`libs/libassist`,
-tested by `tests/assist/protocol.sh`), the desk (`tools/assistdesk`), and the
-app (`apps/driverassist`), which so far only reads. `tests/assist/window.py`
-runs all of it with a virtual machine and a relay for tests
-(`tests/assist/relay.py`). The session of its own, the signer and the changes
-to the kernel do not exist yet. The app
-is only in an image with the build switch `ANYOS_DRIVER_ASSISTANCE`, which is
-off.
+tested by `tests/assist/protocol.sh`), the desk (`tools/assistdesk`), the app
+(`apps/driverassist`), which so far only reads, and the session of its own
+that goes on after a restart. `tests/assist/window.py` runs all of it with a
+virtual machine and a relay for tests (`tests/assist/relay.py`). Choosing a
+wireless network, the list of finished devices, the signer and loading drivers
+do not exist yet. App and session are only in an image with the build switch
+`ANYOS_DRIVER_ASSISTANCE`, which is off. The first release with it only reads,
+and the app and the changelog say so.
 
 Somebody runs a Testing version of anyOS on a computer whose hardware is not
 fully supported. They get a ticket number, type it into an app and watch. On
@@ -26,6 +27,16 @@ anyOS.
 | **Kernel** (`kernel/src/drivers/module`) | The tester's computer | Checks the signature and loads the driver from memory |
 
 Both sides only make outgoing HTTPS connections. No VPN, no open port.
+
+The desk has no page of its own. Tickets and visits are the tab "Remote" of the
+developer's internal page (`scripts/vm-live/remote.py`, `remote.js`), which asks
+the desk on port 8793 of the same computer. That page can also be opened over
+the developer's own Tailscale network. There, seeing a ticket number, making a
+ticket and ending a visit need the developer's PIN. The desk itself answers
+only on `127.0.0.1`.
+
+There, desk and relay for tests run as services of the developer's account on
+ports 8793 and 8794. The tests use other ports.
 
 ## A visit
 
@@ -59,22 +70,65 @@ also over restarts, and nobody has to sign in again in between.
   kernel gives it to a process, and only to the app.
 - **Screen:** the background and the window of the app. No Dock, no menu bar,
   no Finder, no terminal, no shortcuts that start programs. Somebody who comes
-  by can only read, choose a wireless network, and end the visit. Files of the
-  users stay closed.
-- **Begin:** after the pairing an administrator confirms with the password. The
-  kernel then stores the visit, and the desktop signs the user out. Other
+  by can only read, choose a wireless network, and end the visit. The window
+  has no button to close it, only **End**. Files of the users stay closed.
+- **Begin:** an administrator confirms with the password before the number is
+  used, so that a refusal wastes no ticket. After the pairing the kernel stores
+  the visit, and the desktop signs the user out. Other
   programs are asked to close as at any sign-out, so the app says before that
   open documents should be saved.
 - **What is stored:** end, restarts that are left, the keys of this pairing and
-  the progress. Only the kernel writes it, only the account reads it. No
-  driver and no ticket number.
+  the progress. Only the kernel writes it, not even an administrator, and only
+  the account reads it. One thread of the kernel does all the writing, so that
+  a program that is ended in the middle leaves nothing half done. No driver and
+  no ticket number.
 - **Every start:** if a visit is open, the desktop starts this session instead
   of the sign-in. The kernel counts the restart before anything is loaded, so
   a computer that crashes again and again ends at the sign-in after the fifth.
 - **Without a network, or if the desk is away,** the window waits, says so and
   offers a wireless network and **End**.
+- **Time:** a visit is over after 8 hours by the clock or by the time that the
+  computer ran since it began, whichever is longer. The running time is saved
+  every minute. A clock that is more than 15 hours before the begin ends it.
+- **In doubt it ends:** a stored visit that is damaged, or that could not be
+  written to the disk, does not go on.
 - **After the end** the stored visit is deleted first. Then the computer
   restarts, so that no driver of the visit is left in memory.
+
+Rules from the review by anyOS Drivers:
+
+1. Only the kernel starts the app with this account, from its fixed, protected
+   place, only with an open visit and only when the desktop asks for it before
+   a sign-in. The desktop has no way to give accounts to other programs. The
+   app starts no programs. It may read the lists of devices, but has no access
+   to a device.
+2. It restarts the computer only through its visit, while restarts are left.
+3. The wireless network that was picked holds until the end of the visit and is
+   deleted then. It is neither in the stored visit nor in what is sent.
+4. A version without visits (`ANYOS_DRIVER_ASSISTANCE` off) deletes one that
+   was left and starts to the sign-in. So does the text mode.
+5. The computer does not sleep during a visit, also not with a closed lid, and
+   installs no update.
+6. The power button switches it off. The next start counts as a restart.
+7. End and time limit work even if the app hangs. After its second crash the
+   sign-in appears.
+8. Nothing that belongs to a sign-in runs: clipboard, calendar, store.
+9. A test resets a virtual machine until no restarts are left. It has to end
+   at the sign-in (`tests/assist/window.py --crash`).
+
+10. Its program may use only the system calls on a list
+    (`kernel/src/task/users/driver_visit.rs`), so also none that is added later.
+    If an older system already has an account with this number or name, there
+    are no visits on it.
+
+Remote access during a visit: the remote desktop (`rdpd`) needs somebody who is
+signed in, so it is closed. **Still open:** VNC (`vncd`), if the owner switched
+it on, also shows this session, as it shows the sign-in. anyOS installs no
+update by itself, only `cron` renews the list of trusted authorities.
+
+The kernel part is `kernel/src/drivers/module/visit.rs` with the rules in
+`drivers/module/visit.rs`, the call is `SYS_DRIVER_VISIT`, and the desktop part
+is `system/compositor/compositor/src/app/visit.rs`.
 
 ### When it is finished
 
@@ -354,7 +408,7 @@ hour and is renewed during a visit.
 ## Order of work
 
 1. Protocol library in `libs/`, with tests: CPace, messages, reconnection.
-2. Test relay on `127.0.0.1` that behaves like Firebase, desk page, app in the
+2. Test relay on `127.0.0.1` that behaves like Firebase, desk, app in the
    VM. Reading only.
 3. Kernel visit and signer. A driver for a test device of QEMU: load, unload,
    refuse a wrong signature, device, kernel and visit.

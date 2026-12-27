@@ -5,6 +5,7 @@ use super::{
     is_compositor, sys_desktop_session,
 };
 use crate::{
+    fs::vfs::DRIVER_ASSISTANCE,
     sync::spinlock::Spinlock,
     task::{scheduler, users},
 };
@@ -36,6 +37,8 @@ pub(crate) const OWN_DRIVERS: u32 = 7;
 pub(crate) const APPLICATIONS: u32 = 9;
 pub(crate) const INSTALL_DRIVER: u32 = 7;
 pub(crate) const REMOVE_DRIVER: u32 = 8;
+/// Drivers from outside are tried on this computer. Everybody is asked.
+pub(crate) const DRIVER_VISIT: u32 = 10;
 /// Only this program asks for them.
 const DRIVERCTL: u32 = 13;
 /// LXE Manager, App Store and LXE; and WXE. See `protected::system_image`.
@@ -116,6 +119,9 @@ pub(super) fn existing_right() -> bool {
 
 /// Whether nobody has to be asked.
 fn unasked(action: u32) -> bool {
+    if action == DRIVER_VISIT {
+        return false;
+    }
     if scope(action) == OWN_DRIVERS {
         return scheduler::current_thread_uid() == 0;
     }
@@ -128,6 +134,7 @@ fn scope(action: u32) -> u32 {
         2 | 6 => WINDOWS_RUNTIME,
         INSTALL_DRIVER | REMOVE_DRIVER => OWN_DRIVERS,
         APPLICATIONS => APPLICATIONS,
+        DRIVER_VISIT if cfg!(feature = "driver-visit") => DRIVER_VISIT,
         _ => 0,
     }
 }
@@ -162,6 +169,12 @@ pub(crate) fn linux_tool() -> bool {
 pub(crate) fn driver_change(action: u32, name: &str) -> bool {
     let same = |r: &Request| r.action == action && r.subject.split(|&b| b == 0).next() == Some(name.as_bytes());
     scheduler::current_system_image() == DRIVERCTL && (unasked(action) || granted(same))
+}
+
+/// Whether a visit may begin.
+#[cfg(feature = "driver-visit")]
+pub(crate) fn driver_visit() -> bool {
+    scheduler::current_system_image() == DRIVER_ASSISTANCE && allowed(DRIVER_VISIT)
 }
 
 /// An answer is good for one change, whether it worked or not.
@@ -248,6 +261,9 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
     let now = monotonic_ms();
     let image = scheduler::current_system_image();
     let mut subject: Subject = [0; 64];
+    if arg == DRIVER_VISIT && image != DRIVER_ASSISTANCE {
+        return DENIED;
+    }
     if op == 1 && scope(arg) == OWN_DRIVERS {
         // The prompt shows the name, so it must not hold anything else.
         let Some(name) = copy_user_bytes(ptr, 64, 64) else { return DENIED };

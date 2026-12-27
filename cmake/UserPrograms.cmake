@@ -1420,8 +1420,6 @@ add_app(imgview     ${CMAKE_SOURCE_DIR}/apps/imgview        "Image Viewer")
 add_app(videoplayer ${CMAKE_SOURCE_DIR}/apps/videoplayer    "Video Player")
 add_app_in_folder(diagnostics ${CMAKE_SOURCE_DIR}/apps/diagnostics    "Diagnostics" "Management")
 add_app(devicemanager        ${CMAKE_SOURCE_DIR}/apps/devicemanager  "Device Manager")
-# Only for Testing versions, see docs/remote-driver-assistance.md
-option(ANYOS_DRIVER_ASSISTANCE "Include Remote Driver Assistance" OFF)
 if(ANYOS_DRIVER_ASSISTANCE)
   add_app(driverassist ${CMAKE_SOURCE_DIR}/apps/driverassist "Remote Driver Assistance")
 endif()

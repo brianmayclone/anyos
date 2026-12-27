@@ -13,6 +13,7 @@ pub(crate) mod authorization;
 mod device;
 mod disk;
 mod display;
+pub(crate) mod driver_visit;
 mod filesystem;
 pub(crate) mod helpers;
 mod io;

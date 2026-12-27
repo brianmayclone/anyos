@@ -91,6 +91,14 @@ impl Pass {
         let text = |name: &str| answer[name].as_str().and_then(token).map(String::from).ok_or(Failed::Away);
         Ok(Self { now: text("idToken")?, refresh: text("refreshToken")? })
     }
+    /// The part that is good for the whole visit.
+    pub fn lasting(&self) -> &str {
+        &self.refresh
+    }
+    /// From the lasting part. The first use renews the other one.
+    pub fn again(lasting: &str) -> Option<Self> {
+        Some(Self { now: String::new(), refresh: token(lasting)?.into() })
+    }
     fn renew(&mut self) -> Result<(), Failed> {
         let (address, body) = service().ok_or(Failed::Away)?.renew(&self.refresh);
         let answer = post(&address, &body)?;
@@ -142,8 +150,12 @@ static HEARD: Lock<Heard> =
     Lock::new(Heard { current: 0, address: String::new(), texts: VecDeque::new(), alive: 0, ended: true, over: false });
 
 /// Listens from now on to this path, and to nothing else.
-pub fn listen(path: &str, pass: &Pass) {
+pub fn listen(path: &str, pass: &mut Pass) {
     let Some(service) = service() else { return };
+    if pass.now.is_empty() && pass.renew().is_err() {
+        // `heard` says why.
+        pass.now.clear();
+    }
     HEARD.with(|h| {
         h.address = service.place(path, &pass.now, false);
         h.texts.clear();

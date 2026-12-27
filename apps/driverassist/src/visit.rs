@@ -1,7 +1,7 @@
 //! The visit: from the number to the end, in a thread of its own. It answers
 //! a fixed list of questions and nothing else.
 use alloc::{format, string::String};
-use anyos_std::{process, sys};
+use anyos_std::{authorization::Action, driver_visit, ipc, process, sys};
 use libassist::{
     end::{hex, End},
     message::{Answer, Device, Phase, Request},
@@ -11,18 +11,36 @@ use libassist::{
 
 use crate::{
     facts,
+    kept::Kept,
     lock::Lock,
     relay::{self, Failed, Pass},
     state::{self, Step, Why},
 };
 
-static NUMBER: Lock<Option<Ticket>> = Lock::new(None);
+/// The next number to try, and whether a thread with the permission waits for it.
+static NUMBER: Lock<(Option<Ticket>, bool)> = Lock::new((None, false));
+/// The permission ends after ten minutes.
+const PERMITTED: u32 = 8 * 60_000;
 
 pub fn start(ticket: Ticket) {
-    NUMBER.with(|n| *n = Some(ticket));
     state::begin();
     state::set_working(true);
-    match process::Thread::spawn_with_stack(run, 1 << 20, "assist-visit") {
+    let waits = NUMBER.with(|n| {
+        n.0 = Some(ticket);
+        core::mem::replace(&mut n.1, true)
+    });
+    if !waits {
+        spawn(prepare);
+    }
+}
+/// In the session of the visit.
+pub fn go_on() {
+    spawn(run);
+}
+
+fn spawn(work: fn()) {
+    state::set_working(true);
+    match process::Thread::spawn_with_stack(work, 1 << 20, "assist-visit") {
         Ok(thread) => thread.detach(),
         Err(_) => {
             state::set_working(false);
@@ -37,24 +55,92 @@ fn random<const N: usize>() -> Option<[u8; N]> {
     sys::random_strong(&mut out).then_some(out)
 }
 
-fn run() {
-    let why = NUMBER.with(|n| n.take()).map_or(Why::There, |ticket| work(&ticket).unwrap_or(Why::NoNetwork));
-    state::set(Step::Over(why));
+fn done(why: Option<Why>) {
+    if let Some(why) = why {
+        if state::own_session() {
+            // Before anything else, so that the next start is an ordinary one.
+            driver_visit::end();
+        }
+        state::set(Step::Over(why));
+    }
     state::set_working(false);
 }
 
-fn work(ticket: &Ticket) -> Option<Why> {
-    let own = random()?;
-    let (paired, mut pass) = match pair(ticket, own)? {
-        Ok(done) => done,
-        Err(Failed::No) => return Some(Why::WrongNumber),
-        Err(Failed::Away) => return Some(Why::NoNetwork),
+/// Asks for permission, connects and hands over to a session of its own.
+/// Somebody who mistypes the number is not asked for the password again.
+fn prepare() {
+    // First, so that no number is used up in vain. Holds for this thread.
+    let approval = Action::DriverVisit.request();
+    let since = sys::uptime_ms();
+    if approval.is_err() {
+        NUMBER.with(|n| *n = (None, false));
+        return done(Some(Why::NotAllowed));
+    }
+    loop {
+        let late = sys::uptime_ms().wrapping_sub(since) > PERMITTED;
+        let (ticket, leave) = NUMBER.with(|n| {
+            let ticket = n.0.take();
+            let leave = late && ticket.is_none();
+            n.1 = !leave;
+            (ticket, leave)
+        });
+        match ticket {
+            Some(ticket) => done(hand_over(&ticket)),
+            None if leave => return,
+            None => process::sleep(100),
+        }
+    }
+}
+/// None if it goes on there.
+fn hand_over(ticket: &Ticket) -> Option<Why> {
+    if state::ending() {
+        return Some(Why::Here);
+    }
+    state::set(Step::Connecting);
+    let Some(own) = random() else { return Some(Why::NoNetwork) };
+    let (paired, pass) = match pair(ticket, own) {
+        Some(Ok(done)) => done,
+        Some(Err(Failed::No)) => return Some(Why::WrongNumber),
+        Some(Err(Failed::Away)) | None => return Some(Why::NoNetwork),
     };
+    // Long enough to be read.
+    state::set(Step::SigningOut);
+    for _ in 0..40 {
+        process::sleep(100);
+        if state::ending() {
+            return Some(Why::Here);
+        }
+    }
+    let kept = Kept { own, paired, pass };
+    (!kept.begin()).then_some(Why::NotKept)
+}
+
+/// Right after a start the network is still being set up, which cuts
+/// connections without a word. Without the service it goes on as well.
+fn await_network() {
+    for _ in 0..150 {
+        let pipe = ipc::pipe_open("networkd");
+        if pipe != 0 {
+            ipc::pipe_close(pipe);
+            return;
+        }
+        process::sleep(100);
+    }
+}
+
+fn run() {
+    await_network();
+    done(Some(Kept::read().and_then(work).unwrap_or(Why::There)));
+}
+
+fn work(Kept { own, paired, mut pass }: Kept) -> Option<Why> {
     let mut about = About::default();
     loop {
         match connection(own, &paired, &mut pass, &mut about)? {
             Some(why) => return Some(why),
             None if state::ending() => return Some(Why::Here),
+            // Its time is over, or it could not be kept.
+            None if driver_visit::restarts().is_none() => return Some(Why::There),
             None => {
                 state::set(Step::Interrupted);
                 process::sleep(2000);
@@ -136,9 +222,18 @@ fn connection(own: [u8; 32], paired: &Paired, pass: &mut Pass, about: &mut About
         let Ok(messages) = end.take(path.trim_start_matches('/'), &text) else { return Some(None) };
         for message in messages {
             let Ok(request) = Request::read(&message) else { return Some(None) };
+            let restart = matches!(request, Request::Restart);
             let Some(answer) = answer(request, about) else { return Some(Some(Why::There)) };
             if end.send(&answer.write()).is_err() {
                 return Some(None);
+            }
+            if restart && answer == Answer::Done {
+                end.calls().iter().for_each(|c| drop(relay::call(c, pass)));
+                state::set(Step::Visit(Phase::Restarting, String::new()));
+                process::sleep(3000);
+                if !state::ending() {
+                    driver_visit::restart();
+                }
             }
         }
     }
@@ -172,8 +267,11 @@ fn answer(request: Request, about: &mut About) -> Option<Answer> {
             Answer::Done
         }
         Request::End => return None,
-        // They need the kernel, which has no visits yet.
+        Request::Restart => match driver_visit::restarts() {
+            Some(1..) => Answer::Done,
+            _ => refused("no restarts are left"),
+        },
         Request::Config(_) | Request::Table(..) => refused("this version cannot read it yet"),
-        Request::Load { .. } | Request::Unload | Request::Restart => refused("this version cannot do it yet"),
+        Request::Load { .. } | Request::Unload => refused("this version cannot do it yet"),
     })
 }

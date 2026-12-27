@@ -1,6 +1,7 @@
-//! The page, for this computer only. A page of somebody else in the same
-//! browser must not reach it: the name of the host has to be right, and a
-//! change needs a header that only a page from here can send.
+//! What the internal page of the agents (`scripts/vm-live/remote.py`) and the
+//! sessions ask for, on this computer only. A page of somebody else in a
+//! browser here must not reach it: the name of the host has to be right, and a
+//! change needs a header that such a page cannot send.
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -66,7 +67,7 @@ fn answer(asked: &Asked, desk: &Arc<Desk>, port: u16) -> (u16, &'static str, Vec
     let body: Value = serde_json::from_slice(&asked.body).unwrap_or_default();
     let result = |r: Result<Value, String>| json_text(r.unwrap_or_else(|e| json!({ "error": e })));
     match (asked.method.as_str(), asked.path.as_str()) {
-        ("GET", "/") => (200, "text/html; charset=utf-8", include_bytes!("page.html").to_vec()),
+        // The page shows these fields, so both change together.
         ("GET", "/api/state") => json_text(desk.state()),
         ("POST", "/api/tool") => {
             let done = desk.tool(asked.header("x-assist-key").unwrap_or(""), body["tool"].as_str().unwrap_or(""), &body["arguments"]);
@@ -93,8 +94,7 @@ pub fn serve(listener: TcpListener, desk: Arc<Desk>) {
             let head = format!(
                 "HTTP/1.1 {code} -\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
                  X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\n\
-                 Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
-                 img-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'\r\n\r\n",
+                 Content-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\n\r\n",
                 body.len()
             );
             let _ = (&stream).write_all(&[head.as_bytes(), &body].concat());

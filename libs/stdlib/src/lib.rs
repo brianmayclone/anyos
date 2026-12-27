@@ -125,6 +125,8 @@ pub mod permissions;
 #[cfg(not(feature = "host"))]
 pub mod authorization;
 #[cfg(not(feature = "host"))]
+pub mod driver_visit;
+#[cfg(not(feature = "host"))]
 pub mod power;
 
 #[cfg(not(feature = "host"))]

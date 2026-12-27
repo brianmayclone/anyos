@@ -213,6 +213,8 @@ pub struct Desktop {
     /// Set to true when the user selects "Log Out" from the system menu.
     /// The management loop checks this flag and initiates the logout sequence.
     pub(crate) logout_requested: bool,
+    /// Drivers are being tried in place of a sign-in. The computer stays on.
+    pub(crate) visit: bool,
 
     /// Shutdown/restart mode: 0 = none, 1 = power off, 2 = reboot.
     /// Set by the system menu, consumed by the management loop.
@@ -366,6 +368,7 @@ impl Desktop {
             session: false,
             frame_ack_queue: Vec::new(),
             logout_requested: false,
+            visit: false,
             shutdown_mode: 0,
             logo_renderer: false,
             logo_white: Vec::new(),
