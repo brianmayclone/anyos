@@ -269,11 +269,71 @@ static void waiting_sender(void) {
     close(pair[0]); close(pair[1]);
 }
 
+struct letter { int socket, flags, file; size_t size; long result; int error; volatile int done; };
+
+/* Sends a packet with an open file, with data or without. */
+static void *send_file(void *arg) {
+    struct letter *l = arg;
+    char data[900] = {0};
+    union { struct cmsghdr head; char bytes[CMSG_SPACE(sizeof(int))]; } control = {0};
+    struct iovec part = {data, l->size};
+    struct msghdr message = {.msg_iov = &part, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = sizeof control};
+    control.head = (struct cmsghdr){.cmsg_len = CMSG_LEN(sizeof(int)), .cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS};
+    memcpy(CMSG_DATA(&control.head), &l->file, sizeof(int));
+    l->result = sendmsg(l->socket, &message, l->flags);
+    l->error = errno;
+    l->done = 1;
+    return 0;
+}
+
+/* A sender waits for room in a full queue, and its packet arrives once, with
+ * its file. One that must not wait is told so, and nothing of it arrives. */
+static void full_queue(const char *name, size_t size) {
+    static char bytes[16000];
+    int pair[2], ends[2], full = 0, plain = 0, files = 0, last = -1, file = -1;
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0 && pipe(ends) == 0, name, "creation");
+    while (full < 100000 && send(pair[0], bytes, size, MSG_DONTWAIT) == (ssize_t)size) full++;
+    check(full < 100000 && errno == EAGAIN, name, "full queue");
+    struct letter hasty = {pair[0], MSG_DONTWAIT, ends[1], size, 0, 0, 0}, patient = {pair[0], 0, ends[1], size, 0, 0, 0};
+    send_file(&hasty);
+    check(hasty.result == -1 && hasty.error == EAGAIN, name, "no room for a file");
+    pthread_t thread;
+    pthread_create(&thread, 0, send_file, &patient);
+    usleep(300000);
+    check(!patient.done, name, "the sender waits");
+    struct timeval limit = {2, 0};
+    setsockopt(pair[1], SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    for (int i = 0; i <= full; i++) {
+        union { struct cmsghdr head; char bytes[CMSG_SPACE(4 * sizeof(int))]; } control;
+        struct iovec part = {bytes, sizeof bytes};
+        struct msghdr message = {.msg_iov = &part, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = sizeof control};
+        ssize_t n = recvmsg(pair[1], &message, 0);
+        if (n < 0) break;
+        struct cmsghdr *c = CMSG_FIRSTHDR(&message);
+        if (!c) { plain += n == (ssize_t)size; continue; }
+        files += (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+        memcpy(&file, CMSG_DATA(c), sizeof file);
+        last = n == (ssize_t)size ? i : -1;
+    }
+    pthread_join(thread, 0);
+    check(patient.result == (long)size, name, "the sender wakes up");
+    check(plain == full && files == 1 && last == full, name, "every packet once, the one with the file last");
+    check(recv(pair[1], bytes, sizeof bytes, MSG_DONTWAIT) == -1 && errno == EAGAIN, name, "nothing more arrives");
+    close(ends[1]);
+    char byte = 0;
+    check(write(file, "x", 1) == 1 && read(ends[0], &byte, 1) == 1 && byte == 'x', name, "the file can be used");
+    close(file);
+    check(read(ends[0], &byte, 1) == 0, name, "no second copy of the file is left");
+    close(ends[0]); close(pair[0]); close(pair[1]);
+}
+
 int main(void) {
     repeat_connect();
     packets();
     empty_packets();
     waiting_sender();
+    full_queue("full of empty packets", 0);
+    full_queue("full of data", 900);
     send_while_connecting();
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     socklen_t size = sizeof address;

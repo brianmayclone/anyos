@@ -186,6 +186,7 @@ pub(super) fn send(
         anon_pipe::INTERRUPTED => Err(EINTR),
         u32::MAX => Err(32),
         0 if !data.is_empty() => Err(EAGAIN),
+        anon_pipe::FULL => Err(EAGAIN),
         n => Ok(n as u64),
     }
 }

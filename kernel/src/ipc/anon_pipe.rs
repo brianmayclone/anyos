@@ -635,13 +635,18 @@ pub fn write(pipe_id: u32, data: &[u8]) -> u32 {
 
 /// A nonblocking write returns the accepted byte count, zero when full.
 pub fn write_with_mode(pipe_id: u32, data: &[u8], nonblock: bool, interruptible: bool) -> u32 {
-    write_with_info(pipe_id, data, nonblock, interruptible, PacketInfo::default(), false)
+    match write_with_info(pipe_id, data, nonblock, interruptible, PacketInfo::default(), false) {
+        FULL => 0,
+        n => n,
+    }
 }
 
 /// Avoid reference cycles through unread SCM_RIGHTS. Check and publish
 /// under PIPES so simultaneous A -> B and B -> A cannot both succeed.
 /// The walk is iterative and bounded even for many duplicate descriptors.
 pub const RIGHTS_LIMIT: u32 = u32::MAX - 2;
+/// No room for a packet without data. Others say so with 0 bytes.
+pub const FULL: u32 = u32::MAX - 3;
 
 fn can_queue_rights(pipes: &[Option<Box<AnonPipe>>], source: u32, info: &PacketInfo) -> bool {
     let Some(rights) = info.rights.as_ref() else { return true };
@@ -788,7 +793,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                     Err(!registered) // signal: must block to write more; true = full
                 }
             } else if nonblock {
-                return written as u32;
+                return if data.is_empty() { FULL } else { written as u32 };
             } else {
                 // Buffer completely full — block
                 let tid = crate::task::scheduler::current_tid();

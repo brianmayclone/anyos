@@ -1351,10 +1351,13 @@ pub(super) fn pair_send_data(tx: u32, packet: bool, data: Payload, len: u64, non
     } else { anon_pipe::PacketInfo::default() };
     if packet && len > anon_pipe::UNIX_PACKET_MAX as u64 { return linux_err(90); } // EMSGSIZE
     if len == 0 {
-        if packet && anon_pipe::write_with_info(tx, &[], nonblock, true, info, nosignal) == u32::MAX {
-            return linux_err(32);
-        }
-        return 0;
+        if !packet { return 0; }
+        return match anon_pipe::write_with_info(tx, &[], nonblock, true, info, nosignal) {
+            anon_pipe::FULL => linux_err(EAGAIN),
+            anon_pipe::INTERRUPTED => linux_err(EINTR),
+            u32::MAX => linux_err(32),
+            _ => 0,
+        };
     }
     // A packet must fit whole. Only streams may return a short write.
     let limit = if packet {
