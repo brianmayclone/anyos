@@ -186,7 +186,7 @@ static uint32_t dialog_pick(OpenDialog *d, uintptr_t owner) {
     uint16_t path[ITEM_LIMIT] = {0};
     if (d->options & 0x20) { // FOS_PICKFOLDERS
         __builtin_memcpy(path, d->folder, sizeof path);
-        if (!wxe_choose_folder(owner, d->title, path)) return 0x800704c7u;
+        if (!wxe_choose_folder(owner, d->title, path)) return CommDlgExtendedError() ? 0x80004005u : 0x800704c7u;
         return SHCreateItemFromParsingName(path, NULL, &shell_item_id, (void **)&d->result);
     }
     if (d->save) __builtin_memcpy(path, d->name, sizeof path);
