@@ -117,7 +117,7 @@ def build(work, out):
         dll(name, 'ucrt', crt, ['ntdll'])
     dll('vcruntime140', 'vcrt', memory)
     dll('oleaut32', 'decimal64')
-    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('seh', 'ntdll')]:
+    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('x18', 'kernel32'), ('seh', 'ntdll')]:
         obj = work / (test + '-test.obj')
         flags = ['-fms-extensions', '-fexceptions'] if test == 'seh' else []
         run(*cc, *flags, repo / 'tests/compat/wxe-arm64' / (test + '.c'), '-o', obj)
