@@ -14,6 +14,7 @@ from PIL import Image
 
 import chat
 import server
+import usage
 
 
 def entry(role, content, second, **more):
@@ -27,6 +28,18 @@ def picture(second):
     Image.new("RGB", (1200, 600), "navy").save(out, "PNG")
     source = dict(type="base64", media_type="image/png", data=base64.b64encode(out.getvalue()).decode())
     return entry("user", [dict(type="tool_result", tool_use_id="t1", content=[dict(type="image", source=source)])], second)
+
+
+class Limits(unittest.TestCase):
+    def test_read(self):
+        limits = usage.read("You use your subscription\n\nCurrent session: 3% used · resets 11:30pm (Europe/Berlin)\n"
+                            "Current week (all models): 10% used · day 1 of 7 · resets Jan 3, 2027, 3am (Europe/Berlin)\n"
+                            "Current week (Fable): 0% used · resets soon\n  99%  Run fewer sessions")
+        self.assertEqual([(l["kind"], l["scope"], l["used"]) for l in limits],
+                         [("session", "", 3), ("week", "", 10), ("week", "Fable", 0)])
+        self.assertEqual(usage.datetime.fromtimestamp(limits[1]["resets"]).isoformat(), "2027-01-03T03:00:00")
+        self.assertGreater(limits[0]["resets"], usage.time.time())
+        self.assertIsNone(limits[2]["resets"])
 
 
 class Reading(unittest.TestCase):

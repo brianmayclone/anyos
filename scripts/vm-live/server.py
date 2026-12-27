@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "tests" / "compat"))
 from vm_preview import runtime
 import chat
+import usage
 
 ROOT = runtime()
 ID = r"[0-9a-f]{20}"
@@ -83,7 +84,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 payload, kind = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
-            elif path in ("/chat.js", "/icons.js", "/chat.css"):
+            elif path in ("/chat.js", "/icons.js", "/awake.js", "/chat.css"):
                 payload = (HERE / path[1:]).read_bytes()
                 kind = ("text/javascript" if path.endswith("js") else "text/css") + "; charset=utf-8"
             elif path == "/api/chat":
@@ -146,7 +147,8 @@ class Handler(BaseHTTPRequestHandler):
             return dict(available=False, link=getattr(self.server, "chat_link", None))
         query = {name: values[0] for name, values in parse_qs(self.path.partition("?")[2]).items()}
         number = lambda name: int(query[name]) if query.get(name, "").isdecimal() else None
-        return dict(talk.page(number("after"), number("before"), query.get("agent")), available=True)
+        return dict(talk.page(number("after"), number("before"), query.get("agent")), available=True,
+                    usage=self.server.usage.now() if hasattr(self.server, "usage") else None)
 
 
 def main():
@@ -189,6 +191,7 @@ def main():
         if args.chat:
             server.chat = chat.Chat(lambda: chat.transcripts(HERE.parents[1]), args.private)
             server.chat.start()
+            server.usage = usage.Usage()
         ROOT.mkdir(mode=0o700, exist_ok=True)
         # Multiple listeners may serve the same preview producers.
         with (ROOT / "listeners.lock").open("a") as lock:

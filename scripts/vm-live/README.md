@@ -95,6 +95,13 @@ listener behind a proxy that knows its visitors, such as Tailscale Serve. A
 listener for the local network has no sign-in. Give it the address of the
 other one with `--chat-link`, then its second tab leads there.
 
+The ring at the top shows how much of the weekly Claude limit is used, tap it
+for the rest. `usage.py` asks `claude -p /usage` every five minutes while
+somebody looks at the chat. That costs nothing and starts no conversation.
+
+On phones and tablets the sun button keeps the screen on. It is off until
+somebody taps it, works only over HTTPS, and ends when the page is hidden.
+
 ## Private HTTPS with Tailscale Serve
 
 Run a second listener under the same OS user as the preview producers.

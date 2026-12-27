@@ -98,9 +98,9 @@ function markdown(text) {
   return out;
 }
 
-const clock = time => new Date(time*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-const ago = time => Date.now()/1000-time < 43200 ? clock(time) : new Date(time*1000).toLocaleDateString([],{day:'numeric',month:'numeric'});
-const dayOf = time => new Date(time*1000).toLocaleDateString([],{weekday:'long',day:'numeric',month:'long'});
+const clock = time => new Date(time*1000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+const ago = time => Date.now()/1000-time < 43200 ? clock(time) : new Date(time*1000).toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+const dayOf = time => new Date(time*1000).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
 
 // All messages of a page as elements. `edge` remembers what the next one can join.
 function build(messages, edge) {
@@ -171,6 +171,25 @@ function drawAgents() {
   if (focus) row.querySelector(`[data-agent="${focus}"]`)?.focus();
 }
 
+function drawUsage(usage) {
+  const week = usage?.limits.find(l => l.kind === 'week' && !l.scope);
+  const button = $('#usage');
+  button.hidden = !week;
+  if (!week || button.dataset.at === String(usage.at)) return;
+  button.dataset.at = usage.at;
+  const percent = l => Math.round(l.used)+' %';
+  button.querySelector('b').textContent = percent(week);
+  button.querySelector('.used').style.strokeDasharray = week.used+' 100';
+  button.ariaLabel = percent(week)+' of the weekly limit used. Show details';
+  $('#limits div').replaceChildren(...usage.limits.map(l => {
+    const bar = make('i');
+    bar.style.width = l.used+'%';
+    const name = (l.kind === 'week' ? 'This week' : 'Current session')+(l.scope ? ' · '+l.scope : '');
+    const reset = l.resets && 'Resets '+new Date(l.resets*1000).toLocaleString('en-GB',{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
+    return make('section','',make('p','',make('b','',name),make('span','',percent(l))),make('div','bar',bar),make('small','',reset || ''));
+  }),make('small','','As of '+clock(usage.at)));
+}
+
 async function ask(query) {
   const only = chat.only;
   const response = await fetch('api/chat?'+new URLSearchParams({...query,...(only && {agent:only})}),
@@ -210,6 +229,7 @@ async function pollChat() {
       return;
     }
     if (chat.run && chat.run !== data.run) { restartChat(); return; }
+    drawUsage(data.usage);
     chat.agents = new Map(data.agents.map(a => [a.id,a]));
     drawAgents();
     if (!chat.run && data.ready) {
