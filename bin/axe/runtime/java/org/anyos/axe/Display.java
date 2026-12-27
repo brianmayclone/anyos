@@ -3,7 +3,6 @@ package org.anyos.axe;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.hardware.display.IDisplayManagerCallback;
-import android.os.LocaleList;
 import android.util.DisplayMetrics;
 import android.view.DisplayInfo;
 
@@ -48,7 +47,7 @@ final class Display {
         c.setToDefaults();
         c.fontScale = 1f;
         c.densityDpi = Main.density;
-        c.setLocales(LocaleList.forLanguageTags(android.os.SystemProperties.get("persist.sys.locale", "en-US")));
+        Look.apply(c);
         int w = Main.width * 160 / Main.density, h = Main.height * 160 / Main.density;
         c.screenWidthDp = c.compatScreenWidthDp = w;
         c.screenHeightDp = c.compatScreenHeightDp = h;
@@ -66,9 +65,6 @@ final class Display {
         c.keyboardHidden = c.hardKeyboardHidden = Configuration.KEYBOARDHIDDEN_NO;
         c.navigation = Configuration.NAVIGATION_NONAV;
         c.navigationHidden = Configuration.NAVIGATIONHIDDEN_YES;
-        c.uiMode = Configuration.UI_MODE_TYPE_NORMAL
-                | ("yes".equals(android.os.SystemProperties.get("persist.axe.night")) ? Configuration.UI_MODE_NIGHT_YES
-                        : Configuration.UI_MODE_NIGHT_NO);
         c.seq = 1;
         Rect r = new Rect(0, 0, Main.width, Main.height);
         c.windowConfiguration.setBounds(r);

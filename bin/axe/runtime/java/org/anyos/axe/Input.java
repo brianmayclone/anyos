@@ -66,7 +66,7 @@ final class Input {
         Main.height = height;
         Main.density = density;
         Display.changed();
-        Activities.resized();
+        Activities.reconfigured();
         Windows.resized();
     }
 

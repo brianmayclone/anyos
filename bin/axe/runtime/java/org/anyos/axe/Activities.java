@@ -35,6 +35,8 @@ final class Activities {
         String callerClass;
         IBinder reply;
         int orientation, launches;
+        /** What it was started with or told since. */
+        android.content.res.Configuration config;
         long launched;
         /** The process it runs in, null for the first one. */
         final String process;
@@ -128,8 +130,9 @@ final class Activities {
         r.state = State.RESUMED;
         ArrayList<ResultInfo> results = r.results;
         r.results = null;
+        r.config = Display.configuration();
         run(r, ResumeActivityItem.obtain(true, false), LaunchActivityItem.obtain(r.intent, System.identityHashCode(r),
-                r.info, Display.configuration(), new android.content.res.Configuration(), 0, Packages.app.packageName, null,
+                r.info, r.config, new android.content.res.Configuration(), 0, Packages.app.packageName, null,
                 ActivityManager.PROCESS_STATE_TOP, r.saved, null, results, null, r.options, true, null,
                 r.assist, r.process == null ? controller : null, r.shareable, false, null));
     }
@@ -164,11 +167,14 @@ final class Activities {
         Host.front(top.process == null ? 0 : Processes.number(top.process));
         if (top.state == State.LAUNCHING) launch(top);
         else if (top.state != State.RESUMED || top.results != null) {
-            ClientTransactionItem[] items = top.results == null ? new ClientTransactionItem[0]
-                    : new ClientTransactionItem[] {ActivityResultItem.obtain(top.results)};
+            ArrayList<ClientTransactionItem> items = new ArrayList<>();
+            android.content.res.Configuration now = Display.configuration();
+            now.seq = configSeq;
+            if (anew(top, now) != 0) items.add(relaunch(top, now));
+            if (top.results != null) items.add(ActivityResultItem.obtain(top.results));
             top.results = null;
             top.state = State.RESUMED;
-            run(top, ResumeActivityItem.obtain(true, false), items);
+            run(top, ResumeActivityItem.obtain(true, false), items.toArray(new ClientTransactionItem[0]));
         }
         if (focused) foremost(top);
         main.removeCallbacks(stopHidden);
@@ -375,7 +381,20 @@ final class Activities {
         if (r != null) run(r, null, TopResumedActivityChangeItem.obtain(true));
     }
 
-    static void resized() {
+    /** Changes that need a new start of the activity: another language or look that it does not handle itself. */
+    private static int anew(Record r, android.content.res.Configuration c) {
+        return r.config.diff(c) & ~r.info.getRealConfigChanged()
+                & (ActivityInfo.CONFIG_LOCALE | ActivityInfo.CONFIG_LAYOUT_DIRECTION | ActivityInfo.CONFIG_UI_MODE);
+    }
+    private static ClientTransactionItem relaunch(Record r, android.content.res.Configuration c) {
+        int changes = anew(r, c);
+        r.config = c;
+        return android.app.servertransaction.ActivityRelaunchItem.obtain(null, null, changes,
+                new android.util.MergedConfiguration(c, new android.content.res.Configuration()), false);
+    }
+
+    /** The size of the window, the language or the look is another one. */
+    static void reconfigured() {
         android.content.res.Configuration c = Display.configuration();
         c.seq = ++configSeq;
         try {
@@ -386,7 +405,12 @@ final class Activities {
                 for (Record r : stack) if (r.state != State.LAUNCHING && r.state != State.DESTROYED) {
                     int handled = r.info.getRealConfigChanged() | ActivityInfo.CONFIG_WINDOW_CONFIGURATION;
                     if (r == top()) Log.i("AXE", "resize handled=" + Integer.toHexString(handled));
-                    run(r, null, ActivityConfigurationChangeItem.obtain(new android.content.res.Configuration(c)));
+                    if (anew(r, c) == 0) {
+                        r.config = c;
+                        run(r, null, ActivityConfigurationChangeItem.obtain(new android.content.res.Configuration(c)));
+                    } else if (r.state == State.RESUMED) {
+                        run(r, ResumeActivityItem.obtain(false, false), relaunch(r, c));
+                    }  // Others follow when they come to the front.
                 }
             }
         } catch (RemoteException e) {

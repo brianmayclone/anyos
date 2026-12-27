@@ -304,13 +304,15 @@ final class Misc {
         int getCurrentModeType() { return android.content.res.Configuration.UI_MODE_TYPE_NORMAL; }
         int getNightMode() { return "yes".equals(SystemProperties.get("persist.axe.night")) ? 2 : 1; }
         float getContrast() { return 0f; }
+        void setApplicationNightMode(int mode) { Look.night(mode); }
     }
     static final class Policy {
         int getStorageEncryptionStatus(String p, int u) { return 5; }
     }
     static final class Locales {
-        LocaleList getApplicationLocales(String p, int u) { return LocaleList.getEmptyLocaleList(); }
-        LocaleList getSystemLocales() { return Display.configuration().getLocales(); }
+        LocaleList getApplicationLocales(String p, int u) { return Look.locales(); }
+        void setApplicationLocales(String p, int u, LocaleList l, boolean delegate) { Look.locales(l); }
+        LocaleList getSystemLocales() { return Look.system(); }
     }
     private Misc() {}
 }

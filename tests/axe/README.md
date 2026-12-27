@@ -628,3 +628,9 @@ picture.
 `front/` opens a second page and closes it again. `onTopResumedActivityChanged` has to arrive in the
 order of Android, also right after the start. The log must end with `FRONT_TEST_OK`. Some apps stay
 empty until this message comes.
+
+## Language and look of an app
+
+`look/` chooses German on its first page and the dark look on the second. Both pages have to start
+anew with it, also the one behind. The log ends with `LOOK_TEST_OK`. The next start must say
+`LOOK_TEST_KEPT`, after which the app goes back to what the system says.
