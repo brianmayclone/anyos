@@ -99,6 +99,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Mac apps for Apple processors:** text and buttons that belong in the middle or at the right edge are there. The two were swapped before.
 - **Mac apps:** apps built with Electron load pages from the internet. Before, their network part found no server and gave up each secure connection.
 - **Mac apps from makers without an Apple certificate:** some of them, such as QOwnNotes, were refused as changed although they were complete.
+- **Long paths:** files in deeply nested folders can be copied, renamed and deleted when their path has more than 256 characters. FreeCAD for Mac could not be installed because of this.
 - **Mac apps:** messages show their warning, stop, information or question sign. In many apps the place was black.
 - **Mac apps:** a file that an app wants to show opens its folder in the Finder. If an app asks to open a program, the Finder asks you first.
 - **Mac apps with a protected part, such as browsers:** that part can reach the internet if the app allows it, but neither this computer's own services nor its network settings.

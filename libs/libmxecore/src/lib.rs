@@ -14,8 +14,8 @@ use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 use libdmg::plist::{self, Value};
 use libdmg::{Error, Kind, Result, Volume};
 
-/// Longest path that the anyOS file functions accept.
-const PATH: usize = 255;
+/// Longest path that the anyOS file functions accept, `anyos_std::fs::PATH_MAX`.
+const PATH: usize = 1023;
 /// Length of `/Applications/.mxe-NUMBER-old/`, where a bundle is prepared.
 const STAGE: usize = 34;
 /// Length of `/Applications/NAME.app/` without the name.

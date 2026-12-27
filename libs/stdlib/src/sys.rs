@@ -85,14 +85,14 @@ pub fn cpu_count() -> u32 {
 
 /// Enable a regular file as swap backing store.
 pub fn swapon(path: &str, flags: u32) -> u32 {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; crate::fs::PATH_MAX + 1];
     crate::fs::prepare_path(path, &mut path_buf);
     syscall2(SYS_SWAPON, path_buf.as_ptr() as u64, flags as u64)
 }
 
 /// Disable a swap backing file if no slots are currently in use.
 pub fn swapoff(path: &str) -> u32 {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; crate::fs::PATH_MAX + 1];
     crate::fs::prepare_path(path, &mut path_buf);
     syscall1(SYS_SWAPOFF, path_buf.as_ptr() as u64)
 }

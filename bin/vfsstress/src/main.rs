@@ -1046,6 +1046,7 @@ fn run_full_suite(cfg: &Config, summary: &mut Summary) {
         directory_scaling_perf_case(cfg)
     });
     run_named(cfg, summary, "long names", || long_name_case(cfg));
+    run_named(cfg, summary, "long paths", || long_path_case(cfg));
     run_named(cfg, summary, "long-name large io", || {
         long_name_large_io_case(cfg)
     });
@@ -3928,6 +3929,42 @@ fn directory_scaling_perf_case(cfg: &Config) -> Result<String, &'static str> {
         "bis {} Eintraege: create={} ms, stat={} ms, readdir={} ms, unlink={} ms",
         last_count, last_create_ms, last_stat_ms, last_readdir_ms, last_unlink_ms
     ))
+}
+
+/// Paths beyond 256 bytes work, and one that is too long never means the file
+/// whose path is its beginning.
+fn long_path_case(cfg: &Config) -> Result<String, &'static str> {
+    let root = format!("{}/long-path", cfg.dir);
+    let _ = fs::remove_tree(&root);
+    let mut path = root.clone();
+    if fs::mkdir(&path) != 0 { return Err("long-path-root"); }
+    while path.len() < 600 {
+        path = format!("{}/{}", path, "folder-with-a-rather-long-name-".repeat(3));
+        if fs::mkdir(&path) != 0 { return Err("long-path-mkdir"); }
+    }
+    let file = format!("{}/file", path);
+    if write_bytes_file(&file, b"far down").is_err() || verify_file_bytes(&file, b"far down").is_err() {
+        return Err("long-path-file");
+    }
+    // The first 256 and the first 1023 bytes of these name a file.
+    for most in [256, fs::PATH_MAX] {
+        let mut short = root.clone();
+        while most - short.len() > 200 {
+            short = format!("{}/{}", short, "d".repeat(100));
+            let _ = fs::mkdir(&short);
+        }
+        short = format!("{}/{}", short, "f".repeat(most - short.len() - 1));
+        if write_bytes_file(&short, b"other").is_err() { return Err("long-path-other"); }
+        let longer = format!("{}x", short);
+        if fs::unlink(&longer) == 0 || fs::rename(&longer, &file) == 0 || verify_file_bytes(&short, b"other").is_err() {
+            return Err("long-path-shortened");
+        }
+    }
+    let far = format!("{}/{}", root, "e/".repeat(600));
+    let mut stat = [0u32; 7];
+    if fs::mkdir(&far) == 0 || fs::stat(&far, &mut stat) == 0 { return Err("long-path-too-long"); }
+    if !fs::remove_tree(&root) || fs::stat(&root, &mut stat) == 0 { return Err("long-path-remove"); }
+    Ok(format!("{} bytes", file.len()))
 }
 
 fn long_name_case(cfg: &Config) -> Result<String, &'static str> {
