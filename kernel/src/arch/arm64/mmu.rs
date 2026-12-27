@@ -133,7 +133,8 @@ pub fn flush_tlb_all() {
     }
 }
 
-/// Invalidate TLB entry for a specific virtual address.
+/// Invalidate the entry of one page on all processors. Above the 44 bits of
+/// the page number are a hint for the table level and the ASID, both 0.
 #[inline]
 pub fn flush_tlb_va(vaddr: u64) {
     unsafe {
@@ -142,7 +143,7 @@ pub fn flush_tlb_va(vaddr: u64) {
             "tlbi vale1is, {}",
             "dsb ish",
             "isb",
-            in(reg) vaddr >> 12,
+            in(reg) (vaddr >> 12) & 0xFFF_FFFF_FFFF,
             options(nostack),
         );
     }

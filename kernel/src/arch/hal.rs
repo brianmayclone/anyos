@@ -586,16 +586,7 @@ pub fn flush_tlb(vaddr: u64) {
 #[cfg(target_arch = "aarch64")]
 #[inline]
 pub fn flush_tlb(vaddr: u64) {
-    unsafe {
-        core::arch::asm!(
-            "dsb ishst",
-            "tlbi vale1is, {}",
-            "dsb ish",
-            "isb",
-            in(reg) vaddr >> 12,
-            options(nostack),
-        );
-    }
+    crate::arch::arm64::mmu::flush_tlb_va(vaddr);
 }
 
 /// Flush the entire TLB.
