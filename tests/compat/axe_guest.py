@@ -182,6 +182,13 @@ def colors(guest, socket):
     print("PASS AXE independent NDK sample, RGB cycle and clean exit")
 
 
+def newest_in_dock(screen):
+    """The Dock icon of the program started last: the mark on the right."""
+    marks = [x for x in range(screen.width) if min(screen.getpixel((x, 753))) > 200]
+    check(marks, "no running program in the Dock")
+    return marks[-1] - 1, 725
+
+
 def exercise(guest, socket, bootstrap):
     if bootstrap:
         output = guest.command("axe run bootstrap", 45)
@@ -201,8 +208,7 @@ def exercise(guest, socket, bootstrap):
         else:
             raise RuntimeError("no score change after pointer input")
         mouse((208, 382), "left-down", "left-up")
-        picture(guest, "background")
-        mouse((662, 725), "left-down", "left-up")
+        mouse(newest_in_dock(picture(guest, "background")), "left-down", "left-up")
         restored = picture(guest, "restored")
         check(restored.getpixel((300, 272)) == (210, 255, 129), "score lost after Dock restore")
         check(planet(restored) != planet(picture(guest, "resumed")), "game did not resume")
