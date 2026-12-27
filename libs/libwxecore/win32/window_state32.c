@@ -42,6 +42,7 @@ uintptr_t WIN(LoadCursorFromFileW, 4) LoadCursorFromFileW(const u16 *path) { ret
 u32 WIN(SendInput, 12) SendInput(u32 count, const void *events, int size) {
     return (u32)(!count || !events || size != 28 ? fail(87) : fail(5));
 }
+void WIN(mouse_event, 20) mouse_event(u32 flags, u32 x, u32 y, u32 data, uintptr_t extra) { (void)flags, (void)x, (void)y, (void)data, (void)extra; }
 
 int WIN(ReadConsoleA, 20) ReadConsoleA(u32 console, char *out, u32 count, u32 *done, const void *control) {
     (void)console, (void)out, (void)count, (void)control;

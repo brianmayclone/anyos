@@ -210,15 +210,6 @@ u32 WIN(WNetGetUniversalNameA, 16) WNetGetUniversalNameA(const char *path, u32 l
     (void)out;
     return !path || !size || level < 1 || level > 2 ? 87 : 2250; // ERROR_NOT_CONNECTED
 }
-u32 WIN(WNetOpenEnumA, 20) WNetOpenEnumA(u32 scope, u32 type, u32 usage, void *resource, u32 *out) {
-    (void)scope, (void)type, (void)usage, (void)resource;
-    if (out) *out = 0;
-    return out ? 1222 : 487; // ERROR_NO_NETWORK
-}
-u32 WIN(WNetEnumResourceA, 16) WNetEnumResourceA(u32 h, u32 *count, void *out, u32 *size) {
-    return (void)h, (void)count, (void)out, (void)size, 6;
-}
-u32 WIN(WNetCloseEnum, 4) WNetCloseEnum(u32 h) { return (void)h, 6; }
 
 // ---- Services without an implementation behind them
 int WIN(WinHelpA, 16) WinHelpA(u32 window, const char *file, u32 command, u32 data) {
