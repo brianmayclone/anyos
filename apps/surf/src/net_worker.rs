@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use libanyui_client as ui_lib;
 
+use crate::mailboxes::Mailboxes;
 use crate::page_numbers::PAGES;
 use crate::http::{self, ConnPool, CookieJar, FetchError, Url};
 use crate::not_opened::{Cause, Refusal};
@@ -281,6 +282,36 @@ impl FetchResult {
             | FetchResult::ModuleScriptDone { tab_index, .. } => *tab_index,
         }
     }
+
+    /// The page this was loaded for.
+    pub(crate) fn page(&self) -> u32 {
+        match self {
+            FetchResult::NavDone { generation, .. }
+            | FetchResult::NavError { generation, .. }
+            | FetchResult::CssDone { generation, .. }
+            | FetchResult::ImageDone { generation, .. }
+            | FetchResult::VideoDone { generation, .. }
+            | FetchResult::IframeSnapshotDone { generation, .. }
+            | FetchResult::FontDone { generation, .. }
+            | FetchResult::ScriptDone { generation, .. }
+            | FetchResult::ModuleScriptDone { generation, .. } => *generation,
+        }
+    }
+
+    /// The tab of the page may have moved since the request.
+    fn set_tab_index(&mut self, index: usize) {
+        match self {
+            FetchResult::NavDone { tab_index, .. }
+            | FetchResult::NavError { tab_index, .. }
+            | FetchResult::CssDone { tab_index, .. }
+            | FetchResult::ImageDone { tab_index, .. }
+            | FetchResult::VideoDone { tab_index, .. }
+            | FetchResult::IframeSnapshotDone { tab_index, .. }
+            | FetchResult::FontDone { tab_index, .. }
+            | FetchResult::ScriptDone { tab_index, .. }
+            | FetchResult::ModuleScriptDone { tab_index, .. } => *tab_index = index,
+        }
+    }
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -296,7 +327,6 @@ static REQUEST_LOCK_BACKGROUND: AtomicBool = AtomicBool::new(false);
 static RESULT_LOCK: AtomicBool = AtomicBool::new(false);
 static CACHE_LOCK: AtomicBool = AtomicBool::new(false);
 static HOST_LIMIT_LOCK: AtomicBool = AtomicBool::new(false);
-const RESULT_MAILBOX_COUNT: usize = 16;
 const MAX_CONNECTIONS_PER_HOST: u32 = 8;
 const CRITICAL_WORKER_LANES: u32 = 4;
 const TLS_WORKER_LANES: u32 = 8;
@@ -313,7 +343,7 @@ static mut REQUEST_QUEUE_SCRIPT: Option<Vec<QueuedFetchRequest>> = None;
 static mut REQUEST_QUEUE_FONT: Option<Vec<QueuedFetchRequest>> = None;
 static mut REQUEST_QUEUE_VISIBLE: Option<Vec<QueuedFetchRequest>> = None;
 static mut REQUEST_QUEUE_BACKGROUND: Option<Vec<QueuedFetchRequest>> = None;
-static mut RESULT_MAILBOXES: Option<Vec<Vec<FetchResult>>> = None;
+static mut RESULT_MAILBOXES: Mailboxes<FetchResult> = Mailboxes::new();
 static mut SUBRESOURCE_CACHE: Option<SubResourceCache> = None;
 static mut HOST_ACTIVE_COUNTS: Option<Vec<HostActiveCount>> = None;
 
@@ -548,7 +578,6 @@ pub(crate) fn init() {
         REQUEST_QUEUE_FONT = Some(Vec::new());
         REQUEST_QUEUE_VISIBLE = Some(Vec::new());
         REQUEST_QUEUE_BACKGROUND = Some(Vec::new());
-        RESULT_MAILBOXES = Some((0..RESULT_MAILBOX_COUNT).map(|_| Vec::new()).collect());
         SUBRESOURCE_CACHE = Some(SubResourceCache::new());
         HOST_ACTIVE_COUNTS = Some(Vec::new());
     }
@@ -680,114 +709,77 @@ fn record_started(req: &FetchRequest) -> u32 {
 /// During scrolling keep expensive DOM/script work queued. Take at most
 /// one decoded raster per poll, preferring the current viewport.
 pub(crate) fn take_decoded_image(tab_index: usize) -> Option<FetchResult> {
-    acquire(&RESULT_LOCK);
-    let result = unsafe {
-        RESULT_MAILBOXES.as_mut().and_then(|tabs| tabs.get_mut(tab_index)).and_then(|queue| {
-            let mut candidate = None;
-            for (index, result) in queue.iter().enumerate() {
-                if let FetchResult::ImageDone { decoded_raster: Some(_), priority, .. } = result {
-                    candidate.get_or_insert(index);
-                    if matches!(priority, ImagePriority::Viewport) {
-                        candidate = Some(index);
-                        break;
-                    }
+    let page = page_in(tab_index)?;
+    with_mailboxes(|boxes| {
+        let mut candidate = None;
+        for (index, result) in boxes.of(page).iter().enumerate() {
+            if let FetchResult::ImageDone { decoded_raster: Some(_), priority, .. } = result {
+                candidate.get_or_insert(index);
+                if matches!(priority, ImagePriority::Viewport) {
+                    candidate = Some(index);
+                    break;
                 }
             }
-            candidate.map(|index| queue.remove(index))
-        })
-    };
+        }
+        let mut result = boxes.take_one(page, candidate?)?;
+        result.set_tab_index(tab_index);
+        Some(result)
+    })
+}
+
+/// The number of the page in a tab. Only for the UI thread.
+fn page_in(tab_index: usize) -> Option<u32> {
+    crate::state().tabs.get(tab_index).map(|tab| tab.load_state.generation)
+}
+
+fn with_mailboxes<R>(action: impl FnOnce(&mut Mailboxes<FetchResult>) -> R) -> R {
+    acquire(&RESULT_LOCK);
+    // SAFETY: the lock serializes every access.
+    let result = action(unsafe { &mut *(&raw mut RESULT_MAILBOXES) });
     release(&RESULT_LOCK);
     result
 }
 
 /// Drain completed results for one tab from its mailbox.
 pub(crate) fn drain_results_for_tab(tab_index: usize) -> Vec<FetchResult> {
-    acquire(&RESULT_LOCK);
-    let results = unsafe {
-        if let Some(mailboxes) = RESULT_MAILBOXES.as_mut() {
-            if let Some(mailbox) = mailboxes.get_mut(tab_index) {
-                if mailbox.is_empty() {
-                    Vec::new()
-                } else {
-                    surf_net_log!("mailbox poll: tab={} pending={}", tab_index, mailbox.len());
-                    core::mem::replace(mailbox, Vec::new())
-                }
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
-        }
-    };
-    release(&RESULT_LOCK);
+    let Some(page) = page_in(tab_index) else { return Vec::new() };
+    let mut results = with_mailboxes(|boxes| boxes.take(page));
+    for result in &mut results {
+        result.set_tab_index(tab_index);
+    }
     results
 }
 
 #[cfg(feature = "debug_surf")]
 pub(crate) fn mailbox_pending_counts() -> Vec<usize> {
-    acquire(&RESULT_LOCK);
-    let counts = unsafe {
-        RESULT_MAILBOXES
-            .as_ref()
-            .map(|mailboxes| mailboxes.iter().map(|mailbox| mailbox.len()).collect())
-            .unwrap_or_default()
-    };
-    release(&RESULT_LOCK);
-    counts
+    let pages: Vec<u32> = crate::state().tabs.iter().map(|tab| tab.load_state.generation).collect();
+    with_mailboxes(|boxes| pages.iter().map(|&page| boxes.of(page).len()).collect())
 }
 
 pub(crate) fn result_mailboxes_pending() -> bool {
-    acquire(&RESULT_LOCK);
-    let pending = unsafe {
-        RESULT_MAILBOXES
-            .as_ref()
-            .is_some_and(|mailboxes| mailboxes.iter().any(|mailbox| !mailbox.is_empty()))
-    };
-    release(&RESULT_LOCK);
-    pending
+    with_mailboxes(|boxes| !boxes.is_empty())
 }
 
 /// Apply image backpressure only to decoded image/iframe work. Fonts and
 /// script imports can fill the mailbox while the first layout is running.
 /// They do not occupy a visible-image worker or a queued raster slot.
 pub(crate) fn image_backlog_full(tab_index: usize, limit: usize) -> bool {
-    acquire(&RESULT_LOCK);
-    let full = unsafe {
-        RESULT_MAILBOXES
-            .as_ref()
-            .and_then(|tabs| tabs.get(tab_index))
-            .is_some_and(|queue| crate::image_priority::backlog_full(
-                queue, limit,
-                |item| matches!(item, FetchResult::ImageDone { .. } | FetchResult::IframeSnapshotDone { .. }),
-            ))
-    };
-    release(&RESULT_LOCK);
-    full
+    let Some(page) = page_in(tab_index) else { return false };
+    with_mailboxes(|boxes| crate::image_priority::backlog_full(
+        boxes.of(page), limit,
+        |item| matches!(item, FetchResult::ImageDone { .. } | FetchResult::IframeSnapshotDone { .. }),
+    ))
 }
 
-/// Requeue results to the front of a tab mailbox so they are seen on the next UI poll.
-pub(crate) fn prepend_results_for_tab(tab_index: usize, mut results: Vec<FetchResult>) {
-    let requeued = results.len();
-    if requeued == 0 {
-        return;
-    }
-    acquire(&RESULT_LOCK);
-    unsafe {
-        if let Some(mailboxes) = RESULT_MAILBOXES.as_mut() {
-            if let Some(mailbox) = mailboxes.get_mut(tab_index) {
-                let pending = core::mem::replace(mailbox, Vec::new());
-                results.extend(pending);
-                *mailbox = results;
-                surf_net_log!(
-                    "mailbox requeue: tab={} requeued={} pending_now={}",
-                    tab_index,
-                    requeued,
-                    mailbox.len()
-                );
-            }
+/// Give results of one page back, so that the next UI poll sees them first.
+/// Processing an earlier one may have started another page in the tab.
+pub(crate) fn put_results_back(results: Vec<FetchResult>) {
+    let Some(page) = results.first().map(FetchResult::page) else { return };
+    with_mailboxes(|boxes| {
+        if PAGES.is_valid(page) {
+            boxes.put_back(page, results);
         }
-    }
-    release(&RESULT_LOCK);
+    });
     notify_result_ready();
 }
 
@@ -823,29 +815,15 @@ pub(crate) fn new_generation(previous: u32) -> u32 {
         }
         release(lock);
     }
-    // Also clear stale results.
-    acquire(&RESULT_LOCK);
-    unsafe {
-        if let Some(mailboxes) = RESULT_MAILBOXES.as_mut() {
-            for mailbox in mailboxes.iter_mut() {
-                mailbox.retain(|r| match r {
-                    FetchResult::NavDone { .. } | FetchResult::NavError { .. } => true,
-                    FetchResult::CssDone { generation, .. }
-                    | FetchResult::ImageDone { generation, .. }
-                    | FetchResult::VideoDone { generation, .. }
-                    | FetchResult::IframeSnapshotDone { generation, .. }
-                    | FetchResult::FontDone { generation, .. }
-                    | FetchResult::ScriptDone { generation, .. }
-                    | FetchResult::ModuleScriptDone { generation, .. } => PAGES.is_valid(*generation),
-                });
-            }
-        }
-    }
-    release(&RESULT_LOCK);
+    with_mailboxes(|boxes| boxes.keep(|page| PAGES.is_valid(page)));
     gen
 }
 
+/// Forget the work for a tab that is about to be removed.
 pub(crate) fn handle_closed_tab(closed_idx: usize) {
+    if let Some(page) = page_in(closed_idx) {
+        PAGES.end(page);
+    }
     for class in [
         WorkerClass::Critical,
         WorkerClass::Tls,
@@ -880,16 +858,7 @@ pub(crate) fn handle_closed_tab(closed_idx: usize) {
         release(lock);
     }
 
-    acquire(&RESULT_LOCK);
-    unsafe {
-        if let Some(mailboxes) = RESULT_MAILBOXES.as_mut() {
-            if closed_idx < mailboxes.len() {
-                mailboxes.remove(closed_idx);
-                mailboxes.push(Vec::new());
-            }
-        }
-    }
-    release(&RESULT_LOCK);
+    with_mailboxes(|boxes| boxes.keep(|page| PAGES.is_valid(page)));
     notify_result_ready();
 }
 
@@ -917,14 +886,7 @@ pub(crate) fn has_pending_activity() -> bool {
         }
     }
 
-    acquire(&RESULT_LOCK);
-    let result_non_empty = unsafe {
-        RESULT_MAILBOXES
-            .as_ref()
-            .is_some_and(|mailboxes| mailboxes.iter().any(|mailbox| !mailbox.is_empty()))
-    };
-    release(&RESULT_LOCK);
-    result_non_empty
+    result_mailboxes_pending()
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -1586,43 +1548,19 @@ fn request_tab_index_mut(req: &mut FetchRequest) -> Option<&mut usize> {
 /// Enqueue a result for the UI thread to pick up.
 fn enqueue_result(mut result: FetchResult) {
     stamp_result_enqueued(&mut result);
-    acquire(&RESULT_LOCK);
-    unsafe {
-        if let Some(mailboxes) = RESULT_MAILBOXES.as_mut() {
-            let tab_index = result.tab_index();
-            let Some(mailbox) = mailboxes.get_mut(tab_index) else {
-                surf_net_log!("dropping result for out-of-range tab {}", tab_index);
-                release(&RESULT_LOCK);
-                return;
-            };
-            match &result {
-                FetchResult::ScriptDone {
-                    tab_index,
-                    slot,
-                    url,
-                    body,
-                    generation,
-                    ..
-                } => {
-                    surf_net_log!(
-                        "enqueue ScriptDone: tab={} slot={} url={}://{}{} bytes={} gen={} queue_before={}",
-                        tab_index,
-                        slot,
-                        url.scheme,
-                        url.host,
-                        url.path,
-                        body.len(),
-                        generation,
-                        mailbox.len()
-                    );
-                }
-                _ => {}
-            }
-            mailbox.push(result);
+    let page = result.page();
+    // Checked under the lock that a leaving page takes to clear its box, or
+    // the result would stay there and hold up all other pages.
+    let kept = with_mailboxes(|boxes| {
+        let valid = PAGES.is_valid(page);
+        if valid {
+            boxes.put(page, result);
         }
+        valid
+    });
+    if kept {
+        notify_result_ready();
     }
-    release(&RESULT_LOCK);
-    notify_result_ready();
 }
 
 fn stamp_result_enqueued(result: &mut FetchResult) {

@@ -88,6 +88,7 @@ mod script_order;
 mod stylesheet_loads;
 mod tab;
 mod mailbox;
+mod mailboxes;
 mod memory;
 mod media;
 mod timer;
@@ -2008,7 +2009,7 @@ fn process_fetched_results(results: Vec<net_worker::FetchResult>) {
                 deferred_images.len(),
                 tab_index
             );
-            net_worker::prepend_results_for_tab(tab_index, deferred_images);
+            net_worker::put_results_back(deferred_images);
         }
 
         let mut urgent = nav_results;
@@ -2048,7 +2049,7 @@ fn process_fetched_results(results: Vec<net_worker::FetchResult>) {
                         processed,
                         elapsed
                     );
-                    net_worker::prepend_results_for_tab(tab_index, urgent);
+                    net_worker::put_results_back(urgent);
                     ensure_net_poll_timer();
                 }
                 break;
