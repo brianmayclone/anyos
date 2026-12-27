@@ -124,10 +124,10 @@ def current(out, uses, how, line):
 
 
 class Builder:
-    def __init__(self, llvm, work, root):
+    def __init__(self, llvm, work, root, jobs=16):
         self.llvm, self.work, self.root = llvm, work, root
         self.icu, self.cf = llvm.parent / "icu", llvm.parent / "corefoundation"
-        self.pool = ThreadPoolExecutor(min(os.cpu_count() or 1, 16))
+        self.pool = ThreadPoolExecutor(min(os.cpu_count() or 1, jobs))
         self.config = work / "config"
         write(self.config / "__config_site", SITE)
         write(self.config / "__assertion_handler", (llvm / "libcxx/vendor/llvm/default_assertion_handler.in").read_text())
@@ -220,6 +220,15 @@ class Builder:
                         ", dyld_stub_binder ]\n...\n")
         return stub
 
+    def system_more(self):
+        party = HERE.parent.parent / "third_party"
+        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "old.c", "systemlog.c")], [*self.system, "-fno-builtin"])
+        bear = party / "bearssl"
+        more += self.objects("more", [HERE / "system/cryptor.c"], ["-I", bear / "inc", *self.system, "-fno-builtin"])
+        more += self.objects("bearssl", [bear / "src" / f"{n}.c" for n in ("symcipher/aes_ct64", "symcipher/aes_ct64_enc", "symcipher/aes_ct64_dec", "symcipher/aes_ct64_cbcenc", "symcipher/aes_ct64_cbcdec",
+                             "codec/dec32le", "codec/enc32le")], ["-I", bear / "inc", "-I", bear / "src", "-fvisibility=hidden", *self.system])
+        self.link("/usr/lib/system/libsystem_more.dylib", more, self.libsystem(more))
+
     def build(self):
         llvm = self.llvm
         unwind = self.objects("unwind", [llvm / "libunwind/src" / s for s in UNWIND],
@@ -294,12 +303,7 @@ class Builder:
         self.codec()
         # Small libraries of the system: one source file each.
         single = {f.stem: self.objects("lib", [f], self.system) for f in sorted((HERE / "lib").glob("*.c"))}
-        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "old.c", "systemlog.c")], [*self.system, "-fno-builtin"])
-        bear = party / "bearssl"
-        more += self.objects("more", [HERE / "system/cryptor.c"], ["-I", bear / "inc", *self.system, "-fno-builtin"])
-        more += self.objects("bearssl", [bear / "src" / f"{n}.c" for n in ("symcipher/aes_ct64", "symcipher/aes_ct64_enc", "symcipher/aes_ct64_dec", "symcipher/aes_ct64_cbcenc", "symcipher/aes_ct64_cbcdec",
-                             "codec/dec32le", "codec/enc32le")], ["-I", bear / "inc", "-I", bear / "src", "-fvisibility=hidden", *self.system])
-        self.link("/usr/lib/system/libsystem_more.dylib", more, self.libsystem(more))
+        self.system_more()
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit + opengl
                                 + [o for parts in single.values() for o in parts] + zlib + bzip2 + ssl + curl + terminal + xml + xslt + exslt + expat + ffi + sqlite + [o for group in (small, quartz) for part in group.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
