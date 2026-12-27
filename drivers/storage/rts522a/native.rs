@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Native PCI and removable disk binding. Only the worker publishes media.
 //! Never enter the VFS, the block cache or partition discovery with SLOT held.
-use super::{Bus, Reader};
+use super::{Bus, Chip, Reader};
 use crate::arch::x86::pit;
 use crate::drivers::{
     hal, pci,
@@ -22,7 +22,7 @@ struct Mmio(u64);
 
 impl Bus for Mmio {
     fn read32(&mut self, offset: u32) -> u32 {
-        // Only BAR0 offsets 0x10..0x18 are used, all naturally aligned.
+        // Only offsets 0x10..0x18 are used, all naturally aligned.
         unsafe { core::ptr::read_volatile((self.0 + offset as u64) as *const u32) }
     }
     fn write32(&mut self, offset: u32, value: u32) {
@@ -61,7 +61,7 @@ pub(crate) fn rest() {
 pub(crate) fn wake() {
     if let Some(reader) = SLOT.lock().as_mut() {
         if let Err(e) = reader.initialize() {
-            crate::serial_println!("[rts522a] did not come back: {:?}", e);
+            crate::serial_println!("[card reader] did not come back: {:?}", e);
         }
         RESTING.store(false, Ordering::Release);
     }
@@ -91,10 +91,11 @@ fn write(_: u8, _: u32, _: u32, _: &[u8]) -> bool {
 }
 
 pub(crate) fn probe(dev: &pci::PciDevice) -> Option<Box<dyn hal::Driver>> {
-    if (dev.vendor_id, dev.device_id) != (0x10ec, 0x522a) || enabled() || pit::tsc_hz() == 0 {
+    let chip = Chip::of(dev.vendor_id, dev.device_id)?;
+    if enabled() || pit::tsc_hz() == 0 {
         return None;
     }
-    let bar = super::bar0(dev.bars[0], dev.bars[1])?;
+    let bar = chip.registers(&dev.bars)?;
     let offset = bar & 4095;
     let mut slot = SLOT.lock();
     if slot.is_some() {
@@ -108,13 +109,13 @@ pub(crate) fn probe(dev: &pci::PciDevice) -> Option<Box<dyn hal::Driver>> {
     // Enable memory decode only. Zeroes in the status half preserve W1C bits.
     let config = |v: u16| pci::pci_config_write32(dev.bus, dev.device, dev.function, 4, v as u32);
     config((cmd | 2) & !4);
-    let mut reader = Reader::new(Mmio(base));
+    let mut reader = Reader::new(Mmio(base), chip);
     if let Err(e) = reader.initialize() {
         config(cmd);
-        crate::serial_println!("[rts522a] initialization failed: {:?}", e);
+        crate::serial_println!("[card reader] initialization failed: {:?}", e);
         return None;
     }
-    let driver = storage::create_hal_driver("Realtek RTS522A SD Card Reader")?;
+    let driver = storage::create_hal_driver(chip.name())?;
     *slot = Some(reader);
     CLAIMED.store(true, Ordering::Release);
     Some(driver)
@@ -143,7 +144,7 @@ pub(crate) extern "C" fn worker() {
             }
             Err(e) => {
                 if last_error != Some(e) && e != super::Error::Changed {
-                    crate::serial_println!("[rts522a] card inactive: {:?}", e);
+                    crate::serial_println!("[card reader] card inactive: {:?}", e);
                 }
                 last_error = Some(e);
                 None
@@ -194,7 +195,7 @@ pub(crate) extern "C" fn worker() {
         }
         published = Some(card);
         blockdev::scan_and_register_partitions(DISK);
-        crate::serial_println!("[rts522a] read-only SD card, {} sectors", card.sectors);
+        crate::serial_println!("[card reader] read-only SD card, {} sectors", card.sectors);
         if !crate::boot::SETUP_MODE.load(Ordering::Relaxed) {
             blockdev::auto_mount_removable(DISK);
         }

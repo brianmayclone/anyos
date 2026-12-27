@@ -1,12 +1,41 @@
 // SPDX-License-Identifier: MIT
-//! Realtek RTS522A (10ec:522a) SD slot. Polled HAIMR and ping-pong RAM,
+//! Realtek RTS522A (10ec:522a) and RTS525A (10ec:525a) SD slot. Polled HAIMR and ping-pong RAM,
 //! no bus mastering. The SD protocol is deliberately restricted to 3.3 V,
 //! one-bit SDHC/SDXC and CMD17. This is not an SDHCI controller.
 //!
 //! Register references: Linux include/linux/rtsx_pci.h, rts5227.c,
-//! rtsx_pcr.c and rtsx_pci_sdmmc.c (v6.8).
+//! rts5249.c, rtsx_pcr.c and rtsx_pci_sdmmc.c (v6.8), FreeBSD sys/dev/rtsx.
 #[cfg(all(not(test), target_arch = "x86_64"))]
 pub mod native;
+
+/// Both chips share the registers. They differ in where these are mapped, how
+/// the 3.3 V output is chosen, and in the pull resistors of the slot.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Chip {
+    Rts522a,
+    Rts525a,
+}
+impl Chip {
+    pub fn of(vendor: u16, device: u16) -> Option<Self> {
+        match (vendor, device) {
+            (0x10ec, 0x522a) => Some(Self::Rts522a),
+            (0x10ec, 0x525a) => Some(Self::Rts525a),
+            _ => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rts522a => "Realtek RTS522A SD Card Reader",
+            Self::Rts525a => "Realtek RTS525A SD Card Reader",
+        }
+    }
+    /// The registers are in the first memory range of the RTS522A and in the
+    /// second of the RTS525A.
+    pub fn registers(self, bars: &[u32; 6]) -> Option<u64> {
+        let first = self as usize;
+        bar0(bars[first], bars[first + 1])
+    }
+}
 
 // The HAIMR, pending and enable dwords must all fit in our one-page map.
 pub fn bar0(lo: u32, hi: u32) -> Option<u64> {
@@ -58,6 +87,7 @@ pub struct Media {
 
 pub struct Reader<B> {
     bus: B,
+    chip: Chip,
     current: Option<Media>,
     generation: u64,
     // A card with a protocol or electrical fault stays off until removed.
@@ -66,9 +96,10 @@ pub struct Reader<B> {
 }
 
 impl<B: Bus> Reader<B> {
-    pub fn new(bus: B) -> Self {
+    pub fn new(bus: B, chip: Chip) -> Self {
         Self {
             bus,
+            chip,
             current: None,
             generation: 0,
             fault: None,
@@ -158,7 +189,10 @@ impl<B: Bus> Reader<B> {
             (0xfe75, 6, 0),
             (0xfd61, 0xff, 0x55),
             (0xfd62, 0xff, 0xd5),
-        ] {
+        ]
+        .into_iter()
+        .chain((self.chip == Chip::Rts525a).then_some([(0xfd60, 0xff, 0x66), (0xfd63, 0xff, 0x55)]).into_iter().flatten())
+        {
             if let Err(e) = self.set(addr, mask, data) {
                 if e == Error::Gone {
                     return Err(e);
@@ -195,26 +229,23 @@ impl<B: Bus> Reader<B> {
 
     fn power_up(&mut self) -> Result<(), Error> {
         self.check()?;
-        // Set the RTS522A 3.3 V output before connecting the card rail.
-        for (addr, value) in [(0xfe3d, 0xe4), (0xfe3e, 0x57), (0xfe3f, 8), (0xfe3c, 0x81)] {
-            self.set(addr, 0xff, value)?;
-        }
-        let mut ready = false;
-        for _ in 0..100 {
-            if self.get(0xfe3c)? & 0x80 == 0 {
-                ready = true;
-                break;
+        // Choose the 3.3 V output before connecting the card rail.
+        match self.chip {
+            Chip::Rts522a => self.output_522a()?,
+            Chip::Rts525a => {
+                self.set(0xff73, 7, 7)?; // card supply
+                self.set(0xff71, 7, 7)?; // signal lines
             }
-            self.bus.delay_us(10)
-        }
-        if !ready {
-            return Err(Error::Timeout);
         }
         self.set(0xfda6, 0x80, 0)?; // pad voltage 3.3 V, never enter UHS
         self.set(0xfd5c, 7, 2)?;
         self.set(0xfd52, 15, 4)?;
         self.clock(true)?;
         self.set(0xfd69, 4, 4)?;
+        if self.chip == Chip::Rts525a {
+            self.set(0xfd60, 0xff, 0x66)?;
+            self.set(0xfd63, 0xff, 0xaa)?;
+        }
         self.set(0xfd61, 0xff, 0xaa)?;
         self.set(0xfd62, 0xff, 0xe9)?;
         self.set(0xfc00, 2, 0)?;
@@ -238,6 +269,21 @@ impl<B: Bus> Reader<B> {
         self.set(0xfda5, 0xc0, 0x80)?;
         self.bus.delay_us(1000);
         self.set(0xfda5, 0xc0, 0)
+    }
+
+    fn output_522a(&mut self) -> Result<(), Error> {
+        for (addr, value) in [(0xfe3d, 0xe4), (0xfe3e, 0x57), (0xfe3f, 8), (0xfe3c, 0x81)] {
+            self.set(addr, 0xff, value)?;
+        }
+        let mut ready = false;
+        for _ in 0..100 {
+            if self.get(0xfe3c)? & 0x80 == 0 {
+                ready = true;
+                break;
+            }
+            self.bus.delay_us(10)
+        }
+        ready.then_some(()).ok_or(Error::Timeout)
     }
 
     fn command(&mut self, index: u8, arg: u32) -> Result<[u8; 16], Error> {

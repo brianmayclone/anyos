@@ -4055,18 +4055,19 @@
   },
   {
     "id": "storage.rts522a",
-    "name": "Realtek RTS522A",
+    "name": "Realtek RTS522A and RTS525A",
     "category": "storage",
     "bus": "pci",
     "devices": [
-      "10EC:522A"
+      "10EC:522A",
+      "10EC:525A"
     ],
     "classes": [],
     "models": [],
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only one-bit 3.3 V SDHC and SDXC. Host tests cover single-block transfers, overcurrent shutdown and invalidation of partial reads. Suspend to RAM: implemented, not run on a device yet. The card is detached and attached again.",
+    "scope": "Card reader in many notebooks. Read-only one-bit 3.3 V SDHC and SDXC. Host tests cover single-block transfers, overcurrent shutdown and invalidation of partial reads. Suspend to RAM: implemented, not run on a device yet. The card is detached and attached again. RTS525A: against a register model only.",
     "source": "drivers/storage/rts522a/mod.rs",
     "evidence": [
       "tests/drivers/rts522a.rs"
