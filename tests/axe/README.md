@@ -691,6 +691,15 @@ lists what only programs of the system ask.
 drawing a PDF or opening a page of the settings. Expected: `USES_TEST_OK`. A step fails with an exception or
 if it takes longer than six seconds.
 
+## Web pages and videos
+
+`canvas/` shows a web page that draws in six ways and reads the window back. Four of them have to appear:
+`CANVAS_OK`. The other two are known gaps.
+
+`pictures/` fills a buffer in each of the two formats of decoders and cameras with four colors and
+has a shader read them through Vulkan: `PICTURES_OK`. `corners.comp` is built with `glslc
+--target-env=vulkan1.1 -mfmt=c` into the array `corners_comp` in `corners.comp.h`.
+
 ## Downloads and certificates
 
 `loads/` has a small web server and loads from it with `DownloadManager`: a file, a file that has moved,

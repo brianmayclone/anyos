@@ -34,7 +34,7 @@ LLVM = ("llvm-project-19.1.7.src.tar.xz",
 DRM = ("libdrm-2.4.124.tar.xz", "https://dri.freedesktop.org/libdrm/libdrm-2.4.124.tar.xz",
        "ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379")
 SOURCES = (MESA, VENUS_MESA, LLVM, DRM)
-PATCHES = (*(RUNTIME / f"lavapipe{name}.patch" for name in ("", "-raster", "-micromap", "-samplers", "-window")),
+PATCHES = (*(RUNTIME / f"lavapipe{name}.patch" for name in ("", "-raster", "-micromap", "-samplers", "-window", "-video")),
            # Textures packed as BC7, shared with the graphics service.
            Path(__file__).resolve().parents[1] / "drivers/gpu/service/mesa.patch")
 SHARED = Path(__file__).resolve().parent / "lxe-mesa"
