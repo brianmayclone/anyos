@@ -1005,6 +1005,12 @@ pub fn apply_declaration(
                 style.z_index = 0;
                 style.z_index_auto = true;
             }
+            CssValue::Keyword(ref text) => {
+                if let Some(whole) = crate::css::parse_whole_number(text) {
+                    style.z_index = whole;
+                    style.z_index_auto = false;
+                }
+            }
             _ => {
                 if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                     style.z_index = px;

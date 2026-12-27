@@ -150,20 +150,50 @@
 
   define(document, 'getAnimations', function getAnimations() { return []; });
   define(document, 'hasFocus', function hasFocus() { return !document.hidden; });
+  // What lies under a point, topmost first (CSSOM View, section 5; the order
+  // of layers is CSS 2, appendix E, without floats).
   define(document, 'elementsFromPoint', function elementsFromPoint(x, y) {
-    var out = [];
-    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return out;
-    (function visit(node) {
-      var style = getComputedStyle(node); if (style.display === 'none') return;
-      for (var child = node.firstElementChild; child; child = child.nextElementSibling) visit(child);
-      if (style.visibility === 'hidden' || style.pointerEvents === 'none') return;
+    if (!(x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight)) return [];
+    var root = document.documentElement, all = document.querySelectorAll('*'), found = [], known = new Map();
+    function covers(node) {
       var r = node.getBoundingClientRect();
-      if (r.width && r.height && x >= r.left && x < r.right && y >= r.top && y < r.bottom) out.push(node);
-    })(document.documentElement);
-    // Later boxes paint above earlier ones; ancestors stay below their content.
-    var order = out.map(function (n, i) { var depth = 0; for (var p = n; p; p = p.parentElement) depth++; return [n, depth, i]; });
-    order.sort(function (a, b) { return b[1] - a[1] || b[2] - a[2]; });
-    return order.map(function (e) { return e[0]; });
+      return r.width > 0 && r.height > 0 && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    }
+    // `context` leads to the stacking context, `path` to the layer of the
+    // node. The point can be cut off for content in the flow (`flow`), and
+    // for absolute boxes only by what contains those (`absolute`).
+    function place(node) {
+      var made = known.get(node);
+      if (made) return made;
+      var up = node.parentElement ? place(node.parentElement) : { context: [], path: [], flow: false, absolute: false, flex: false };
+      var style = getComputedStyle(node), position = style.position, z = style.zIndex;
+      var positioned = position !== 'static', index = Array.prototype.indexOf.call(all, node);
+      var moved = style.transform !== 'none' && !!style.transform;
+      var level = z !== 'auto' && (positioned || up.flex) ? +z : 0;
+      var context = z !== 'auto' && (positioned || up.flex) || position === 'fixed' || position === 'sticky' || +style.opacity < 1 || moved || node === root;
+      var cut = position === 'fixed' ? false : position === 'absolute' ? up.absolute : up.flow;
+      var clips = !/^(visible)?$/.test(style.overflowX) || !/^(visible)?$/.test(style.overflowY);
+      var inside = cut || clips && node !== root && node !== document.body && !covers(node);
+      var path = context ? up.context.concat([[level, 1, index]]) : positioned ? up.context.concat([[0, 1, index]]) : up.path;
+      made = { context: context ? path : up.context, path: path, flow: inside, absolute: positioned || moved ? inside : up.absolute,
+        flex: /flex|grid/.test(style.display), cut: cut, own: context || positioned ? path : path.concat([[0, 0, index]]),
+        hit: style.visibility !== 'hidden' && style.pointerEvents !== 'none' };
+      known.set(node, made);
+      return made;
+    }
+    for (var i = 0; i < all.length; i++) if (covers(all[i])) {
+      var at = place(all[i]);
+      if (at.hit && !at.cut) found.push([all[i], at.own]);
+    }
+    found.sort(function (a, b) {
+      a = a[1]; b = b[1];
+      for (var i = 0; i < a.length && i < b.length; i++)
+        for (var k = 0; k < 3; k++) if (a[i][k] !== b[i][k]) return b[i][k] - a[i][k];
+      return b.length - a.length;
+    });
+    found = found.map(function (entry) { return entry[0]; });
+    if (found.indexOf(root) < 0) found.push(root);
+    return found;
   });
   define(document, 'elementFromPoint', function elementFromPoint(x, y) { return document.elementsFromPoint(x, y)[0] || null; });
   // Editing commands are not implemented; the standard answer is false.

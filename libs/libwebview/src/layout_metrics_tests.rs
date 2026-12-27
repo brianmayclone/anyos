@@ -3762,3 +3762,31 @@ fn notices_show_in_a_body_that_is_a_flex_or_grid_container() {
         assert_eq!(rect(&view, "a"), (0, 0, 640, 50), "{display}");
     }
 }
+
+#[test]
+fn large_stacking_levels_stay_apart() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html(
+        "<style>:root{--top:2147483646}div{position:fixed;inset:0}</style>\
+        <div id=a style='z-index:9999999'></div><div id=b style='z-index:9999998'></div>\
+        <div id=c style='z-index:99999999999'></div><div id=d style='z-index:-9999999'></div>\
+        <div id=e style='z-index:var(--top)'></div><div id=f style='z-index:12'></div>",
+    );
+    view.execute_js(&["document.title=[...document.querySelectorAll('div')].map(e=>getComputedStyle(e).zIndex).join()+' '\
+        +document.elementsFromPoint(9,9).slice(0,5).map(e=>e.id).join('')".into()]);
+    assert_eq!(view.get_title().as_deref(), Some("9999999,9999998,2147483647,-9999999,2147483646,12 ceabf"));
+}
+
+#[test]
+fn scripts_ask_for_what_lies_on_top() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html(
+        "<style>body{margin:0}div{width:50px;height:50px}.a{position:absolute;left:0;top:0}</style>\
+        <div id=low class=a style='z-index:1'><div id=in class=a style='z-index:99'></div></div>\
+        <div id=high class=a style='z-index:2'></div><div id=flow></div><div id=under class=a style='z-index:-1'></div>\
+        <div id=box style='overflow:hidden;height:10px'><p id=cut style='margin:0;height:90px'></p></div>",
+    );
+    view.execute_js(&["var n=(x,y)=>document.elementsFromPoint(x,y).map(e=>e.id||e.tagName).join();\
+        document.title=n(5,5)+' '+n(5,55)+' '+n(5,70)+' '+document.elementsFromPoint(-1,5).length".into()]);
+    assert_eq!(view.get_title().as_deref(), Some("high,in,low,flow,BODY,under,HTML cut,box,BODY,HTML HTML 0"));
+}

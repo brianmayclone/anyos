@@ -2,6 +2,13 @@
 /// numeric for integer properties and alpha interpolation.
 fn property_dimension(property: &Property, raw: &str) -> Option<CssValue> {
     let v = try_parse_dimension(raw)?;
+    // Fixed-point numbers end near five million, but pages stack notices and
+    // their backdrops with 9999999 and 9999998.
+    if matches!(property, Property::ZIndex) {
+        if let Some(whole) = parse_whole_number(raw).filter(|whole| whole.unsigned_abs() > 1_000_000) {
+            return Some(CssValue::Keyword(whole.to_string()));
+        }
+    }
     match (property, v) {
         (Property::Opacity, CssValue::Percentage(p)) =>
             Some(CssValue::Number(p.clamp(0, 10000) / 100)),
@@ -13,6 +20,17 @@ fn property_dimension(property: &Property, raw: &str) -> Option<CssValue> {
         (Property::Opacity, CssValue::Number(n)) => Some(CssValue::Number(n.clamp(0, 100))),
         (_, other) => Some(other),
     }
+}
+
+/// An integer, limited to what fits (CSS Values 4, section 5.2).
+pub(crate) fn parse_whole_number(raw: &str) -> Option<i32> {
+    let raw = raw.trim();
+    let digits = raw.strip_prefix(['-', '+']).unwrap_or(raw);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let limit = if raw.starts_with('-') { i32::MIN } else { i32::MAX };
+    Some(raw.parse().unwrap_or(limit))
 }
 
 fn try_parse_dimension(s: &str) -> Option<CssValue> {
