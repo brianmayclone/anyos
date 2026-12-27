@@ -5998,8 +5998,11 @@ fn shared_methods(vm: &mut Vm, object: &JsValue, class: &str, method: &str) -> O
     if proto.borrow().prototype.is_none() {
         proto.borrow_mut().prototype = Some(vm.object_proto.clone());
     }
+    proto.borrow_mut().properties.insert(
+        libjs::vm::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(),
+        libjs::value::Property::class_name(class),
+    );
     let proto = JsValue::Object(proto);
-    proto.set_hidden_property(libjs::vm::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String(class.into()));
     proto.set_hidden_property("constructor".into(), JsValue::Function(constructor));
     Some(proto)
 }

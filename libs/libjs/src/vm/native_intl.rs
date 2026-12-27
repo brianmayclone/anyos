@@ -2,7 +2,7 @@
 //! Keep the formatter's immutable options on the bound function so callers
 //! can pass `formatter.format` directly to array operations.
 use super::{native_ctor_fn, native_fn, Vm};
-use crate::value::JsValue;
+use crate::value::{JsValue, Property};
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 
 pub(super) fn install(vm: &mut Vm) {
@@ -19,7 +19,7 @@ pub(super) fn install(vm: &mut Vm) {
             let mut proto = proto.borrow_mut();
             proto.prototype = Some(vm.object_proto.clone());
             proto.set_hidden("constructor".into(), ctor.clone());
-            proto.set_hidden(super::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String(alloc::format!("Intl.{name}").into()));
+            proto.properties.insert(super::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), Property::class_name(&alloc::format!("Intl.{name}")));
         }
         intl.set_property(name.into(), ctor);
     }

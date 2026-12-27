@@ -27,7 +27,7 @@ pub(super) fn retag(vm: &Vm, list: List, nodes: JsValue) -> JsValue {
 /// Lets `for (x of object)` read `length` and the numbered entries, as every
 /// interface with an indexed getter does (Web IDL, 3.7.10).
 pub(super) fn iterate_by_index(object: &mut JsObject, interface: &str) {
-    object.set_hidden(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String(interface.into()));
+    object.properties.insert(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), libjs::value::Property::class_name(interface));
     object.set_hidden(
         native_symbol::WELL_KNOWN_ITERATOR.into(),
         native_fn("values", libjs::vm::native_array::array_values),
@@ -74,7 +74,7 @@ pub(super) fn install(vm: &mut Vm, list: List, ctor: &JsValue) {
             }));
         }
         let tag = if matches!(list, List::Nodes) { "NodeList" } else { "HTMLCollection" };
-        proto.set_hidden(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String(tag.into()));
+        proto.properties.insert(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), libjs::value::Property::class_name(tag));
         if matches!(list, List::Collection) {
             proto.internal_tag = Some(libjs::vm::NAMED_TAG.into());
         }
@@ -86,7 +86,7 @@ pub(super) fn install_attributes(vm: &mut Vm) {
     let mut proto = element::attribute_map_prototype(vm);
     let iterator = vm.array_proto.borrow().get(native_symbol::WELL_KNOWN_ITERATOR);
     proto.set_hidden(native_symbol::WELL_KNOWN_ITERATOR.into(), iterator);
-    proto.set_hidden(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String("NamedNodeMap".into()));
+    proto.properties.insert(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), libjs::value::Property::class_name("NamedNodeMap"));
     vm.list_prototypes[List::Attributes as usize] = Some(Rc::new(RefCell::new(proto)));
 }
 

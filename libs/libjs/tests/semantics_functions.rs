@@ -36,3 +36,22 @@ fn json_keeps_the_text_of_numbers() {
     "#).to_js_string();
     assert_eq!(out, r#"a=9007199254740993,0=1.0,c="x\n",1=undefined,2=null,b=undefined,=undefined | 9007199254740993 | {"raw":9007199254740993,"list":[9007199254740993,"s"]} | true | false | true |  | rawJSON | 9007199254740993 | true,true,true,true,true,true,true,true | 1:1,3:undefined | 1"#);
 }
+
+#[test]
+fn class_names_can_not_be_overwritten() {
+    let mut engine = libjs::JsEngine::new();
+    let out = engine.eval(r#"
+        const tag = Symbol.toStringTag, own = o => Object.getOwnPropertyDescriptor(o, tag), out = [];
+        for (const proto of [ArrayBuffer.prototype, Object.getPrototypeOf([][Symbol.iterator]()), Intl.NumberFormat.prototype]) {
+            const { value, writable, enumerable, configurable } = own(proto);
+            out.push([value, writable, enumerable, configurable].join());
+        }
+        const home = Iterator.prototype, plain = Object.create(home);
+        plain[tag] = 'Mine';
+        let refused = '';
+        try { own(home).set.call(home, 'x') } catch (e) { refused = e.name }
+        out.push(home[tag], plain[tag], Object.keys(home).length, refused, String(Object.create(home)));
+        out.join(' | ');
+    "#).to_js_string();
+    assert_eq!(out, "ArrayBuffer,false,false,true | Array Iterator,false,false,true | Intl.NumberFormat,false,false,true | Iterator | Mine | 0 | TypeError | [object Iterator]");
+}

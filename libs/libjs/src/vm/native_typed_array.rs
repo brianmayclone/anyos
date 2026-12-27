@@ -1265,7 +1265,7 @@ pub fn install_arraybuffer(vm: &mut Vm) {
             proto.properties.insert(name.into(), property);
         }
         proto.invalidate_shape();
-        proto.set_hidden(super::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String("ArrayBuffer".into()));
+        proto.properties.insert(super::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), crate::value::Property::class_name("ArrayBuffer"));
     }
     vm.set_global("ArrayBuffer", ctor);
 }

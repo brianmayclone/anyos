@@ -332,7 +332,7 @@ pub(crate) fn init(vm: &mut Vm) {
         if class == Class::Helper {
             proto.set_hidden("return".into(), native_fn("return", helper_return));
         }
-        proto.set_hidden(WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String(String::from(tag).into()));
+        proto.properties.insert(WELL_KNOWN_TO_STRING_TAG.into(), Property::class_name(tag));
     }
 }
 
@@ -347,6 +347,28 @@ pub(crate) fn install(vm: &mut Vm) {
     }
     vm.iterator_proto.borrow_mut().set_hidden("constructor".into(), constructor.clone());
     vm.set_global("Iterator", constructor);
+    // An accessor, so that classes with a field of this name still work
+    // (ECMA-262, 27.1.4.14).
+    let mut tag = Property::accessor(
+        Some(native_fn("get [Symbol.toStringTag]", |_, _| JsValue::String(String::from("Iterator").into()))),
+        Some(native_fn_with_length("set [Symbol.toStringTag]", set_tag, 1)),
+    );
+    tag.enumerable = false;
+    vm.iterator_proto.borrow_mut().properties.insert(WELL_KNOWN_TO_STRING_TAG.into(), tag);
+}
+
+/// SetterThatIgnoresPrototypeProperties: the receiver gets a property of its
+/// own, and the prototype stays as it is.
+fn set_tag(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let this = vm.current_this.clone();
+    let home = matches!(&this, JsValue::Object(object) if Rc::ptr_eq(object, &vm.iterator_proto));
+    if home || !matches!(this, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
+        let error = vm.make_type_error("Cannot set Symbol.toStringTag of this value");
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    this.set_property(WELL_KNOWN_TO_STRING_TAG.into(), args.first().cloned().unwrap_or(JsValue::Undefined));
+    JsValue::Undefined
 }
 
 fn result(value: JsValue, done: bool) -> JsValue {
