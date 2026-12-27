@@ -9,18 +9,21 @@
 @end
 @implementation MXECommandBuffer
 - (id)initWithQueue:(MXECommandQueue *)q { if ((self = [super initWith:CALL(COMMANDS, 0, 0, 0, 0) device:q->_device])) { _queue = [q retain]; _kept = [NSMutableArray new]; _scheduled = [NSMutableArray new]; _completed = [NSMutableArray new]; _shown = [NSMutableArray new]; _done = dispatch_group_create(); dispatch_group_enter(_done); } return self; }
-- (void)dealloc { if (_status < 2) dispatch_group_leave(_done); dispatch_release(_done); [_queue release]; [_scheduled release]; [_completed release]; [_shown release]; [_waits release]; [_signals release]; if (handle) CALL(FREE, handle, 0, 0, 0); handle = 0; [_kept release]; [super dealloc]; }
+- (void)dealloc { if (_status < 2) dispatch_group_leave(_done); dispatch_release(_done); [_queue release]; [_scheduled release]; [_completed release]; [_shown release]; [_waits release]; [_signals release]; [_surfaces release]; if (handle) CALL(FREE, handle, 0, 0, 0); handle = 0; [_kept release]; [super dealloc]; }
 - (void)keep:(id)o { if (o && [_kept lastObject] != o) [_kept addObject:o]; } - (id)commandQueue { return _queue; } - (BOOL)retainedReferences { return YES; } - (NSUInteger)status { return _status; } - (NSError *)error { return _status == 5 ? MXEMetalError(@"MTLCommandBufferErrorDomain", 1, @"The graphics driver did not accept every command.") : nil; }
 - (void)addScheduledHandler:(void (^)(id))h { h = [h copy]; [_scheduled addObject:h]; [h release]; } - (void)addCompletedHandler:(void (^)(id))h { h = [h copy]; [_completed addObject:h]; [h release]; } - (void)presentDrawable:(id)d { if (d) [_shown addObject:d]; } - (void)presentDrawable:(id)d atTime:(CFTimeInterval)t { [self presentDrawable:d]; } - (void)presentDrawable:(id)d afterMinimumDuration:(CFTimeInterval)t { [self presentDrawable:d]; }
 - (void)enqueue { if (!_status) _status = 1; }
 // A queue that once waited for an event sends everything from there on, so the order stays.
 - (void)commit {
-  if (_status >= 2) return; _status = 2; [self retain]; @synchronized(_queue) { if ([_waits count] && !_queue->_before) _queue->_before = dispatch_queue_create("anyos.mxe.metal.wait", NULL); if (!_queue->_before) { [self _send]; return; } }
+  if (_status >= 2) return; _status = 2; [self retain];
+  for (id o in _kept) if ([o isKindOfClass:[MXETexture class]]) { MXETexture *t = o; while (t->_parent) t = t->_parent; if (t->_buffer && t->_buffer->_surface) { if (!_surfaces) _surfaces = [NSMutableArray new]; if ([_surfaces indexOfObjectIdenticalTo:t->_buffer] == NSNotFound) [_surfaces addObject:t->_buffer]; } }
+  if (_surfaces) MXESurfacesBegin(_surfaces);
+  @synchronized(_queue) { if ([_waits count] && !_queue->_before) _queue->_before = dispatch_queue_create("anyos.mxe.metal.wait", NULL); if (!_queue->_before) { [self _send]; return; } }
   dispatch_async(_queue->_before, ^{ @autoreleasepool { for (NSArray *w in _waits) [(MXEEvent *)[w objectAtIndex:0] _waitFor:[[w objectAtIndex:1] unsignedLongLongValue] until:nil]; [self _send]; } });
 }
 - (void)_send {
   BOOL sent = CALL(COMMIT, handle, 0, 0, 0) != 0; _status = 3; for (void (^h)(id) in _scheduled) h(self);
-  dispatch_async(_queue->_after, ^{ NSAutoreleasePool *p = [NSAutoreleasePool new]; uint64_t r = sent ? CALL(WAIT, handle, UINT64_MAX, 0, 0) : 2; for (id d in _shown) [d present]; for (NSArray *w in _signals) [(MXEEvent *)[w objectAtIndex:0] setSignaledValue:[[w objectAtIndex:1] unsignedLongLongValue]]; _status = r == 1 ? 4 : 5; for (void (^h)(id) in _completed) h(self); [_completed removeAllObjects]; dispatch_group_leave(_done); [p release]; [self release]; });
+  dispatch_async(_queue->_after, ^{ NSAutoreleasePool *p = [NSAutoreleasePool new]; uint64_t r = sent ? CALL(WAIT, handle, UINT64_MAX, 0, 0) : 2; if (_surfaces) MXESurfacesEnd(_surfaces); for (id d in _shown) [d present]; for (NSArray *w in _signals) [(MXEEvent *)[w objectAtIndex:0] setSignaledValue:[[w objectAtIndex:1] unsignedLongLongValue]]; _status = r == 1 ? 4 : 5; for (void (^h)(id) in _completed) h(self); [_completed removeAllObjects]; dispatch_group_leave(_done); [p release]; [self release]; });
 }
 - (void)encodeSignalEvent:(id)e value:(uint64_t)v { if (!e) return; if (!_signals) _signals = [NSMutableArray new]; [_signals addObject:@[e, @(v)]]; }
 - (void)encodeWaitForEvent:(id)e value:(uint64_t)v { if (!e) return; for (NSArray *s in _signals) if ([s objectAtIndex:0] == e && [[s objectAtIndex:1] unsignedLongLongValue] >= v) return; if (!_waits) _waits = [NSMutableArray new]; [_waits addObject:@[e, @(v)]]; }

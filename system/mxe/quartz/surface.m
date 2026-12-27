@@ -3,6 +3,7 @@
 // is all that another process needs.
 #import <Foundation/Foundation.h>
 #include <IOSurface/IOSurface.h>
+#include <unistd.h>
 #include <mach/mach_vm.h>
 #include <stdatomic.h>
 
@@ -22,9 +23,10 @@ typedef struct {
   Plane whole, plane[MOST_PLANES];
   _Atomic uint32_t seed;
   _Atomic int32_t uses;
+  _Atomic uint32_t begun, ended; // work of the graphics card on the picture, of all processes
 } Shared;
 
-@interface IOSurface : NSObject { @public Shared *_s; mach_port_t _port; NSMutableDictionary *_values; }
+@interface IOSurface : NSObject { @public Shared *_s; mach_port_t _port; NSMutableDictionary *_values; _Atomic BOOL _late; }
 @end
 static CFMutableDictionaryRef known; // the surfaces of this process by their number, not retained
 #define KEY(n) ((const void *)(uintptr_t)(n))
@@ -124,7 +126,17 @@ IOSurfaceRef IOSurfaceLookupFromMachPort(mach_port_t port) {
 }
 CFTypeID IOSurfaceGetTypeID(void) { static CFTypeID t; if (!t) { NSObject *o = [[NSObject alloc] init]; t = CFGetTypeID((CFTypeRef)o); [o release]; } return t; } // that of all objects
 IOSurfaceID IOSurfaceGetID(IOSurfaceRef s) { return s ? S(s)->number : 0; }
-int IOSurfaceLock(IOSurfaceRef s, uint32_t o, uint32_t *seed) { if (!s) return BAD_ARGUMENT; if (seed) *seed = S(s)->seed; return 0; }
+// Who reads the picture waits for the graphics card, also when another process
+// gave it the work. That one may have ended in between: after a second the
+// picture is taken as it is, and from then on without waiting until all is done once.
+void MXESurfaceBegin(IOSurfaceRef s) { S(s)->begun++; }
+void MXESurfaceEnd(IOSurfaceRef s) { S(s)->ended++; }
+BOOL MXESurfaceWait(IOSurfaceRef s) {
+  uint32_t until = S(s)->begun; IOSurface *o = (IOSurface *)s;
+  for (int i = 0; (int32_t)(S(s)->ended - until) < 0; i++) { if (o->_late || i == 2000) { o->_late = YES; return NO; } usleep(500); }
+  o->_late = NO; return YES;
+}
+int IOSurfaceLock(IOSurfaceRef s, uint32_t o, uint32_t *seed) { if (!s) return BAD_ARGUMENT; MXESurfaceWait(s); if (seed) *seed = S(s)->seed; return 0; }
 int IOSurfaceUnlock(IOSurfaceRef s, uint32_t o, uint32_t *seed) { if (!s) return BAD_ARGUMENT; if (!(o & kIOSurfaceLockReadOnly)) S(s)->seed++; if (seed) *seed = S(s)->seed; return 0; }
 uint32_t IOSurfaceGetSeed(IOSurfaceRef s) { return s ? S(s)->seed : 0; }
 

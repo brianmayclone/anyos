@@ -125,7 +125,7 @@ static CGAffineTransform between(CALayer *a, CALayer *b) { return a == b ? CGAff
 static BOOL surface(id c) { return [c isKindOfClass:NSClassFromString(@"IOSurface")]; }
 static BOOL has_alpha(uint32_t format) { return format == 'BGRA' || format == 'RGBA'; }
 static CGImageRef picture(id c, CGFloat scale) CF_RETURNS_RETAINED {
-  if (!c) return NULL; if (surface(c)) { IOSurfaceRef s = (IOSurfaceRef)c; uint32_t f = IOSurfaceGetPixelFormat(s); if (IOSurfaceGetBytesPerElement(s) != 4) return NULL; BOOL red = f == 'RGBA'; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGDataProviderRef p = CGDataProviderCreateWithData(NULL, IOSurfaceGetBaseAddress(s), IOSurfaceGetBytesPerRow(s) * IOSurfaceGetHeight(s), NULL);
+  if (!c) return NULL; if (surface(c)) { IOSurfaceRef s = (IOSurfaceRef)c; uint32_t f = IOSurfaceGetPixelFormat(s); if (IOSurfaceGetBytesPerElement(s) != 4) return NULL; MXESurfaceWait(s); BOOL red = f == 'RGBA'; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGDataProviderRef p = CGDataProviderCreateWithData(NULL, IOSurfaceGetBaseAddress(s), IOSurfaceGetBytesPerRow(s) * IOSurfaceGetHeight(s), NULL);
     CGImageRef i = CGImageCreate(IOSurfaceGetWidth(s), IOSurfaceGetHeight(s), 8, 32, IOSurfaceGetBytesPerRow(s), rgb, red ? kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big : (has_alpha(f) ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst) | kCGBitmapByteOrder32Little, p, NULL, true, kCGRenderingIntentDefault); CGDataProviderRelease(p); CGColorSpaceRelease(rgb); return i; }
   if (CFGetTypeID((CFTypeRef)c) == CGImageGetTypeID()) return CGImageRetain((CGImageRef)c); SEL s = @selector(CGImageForProposedRect:context:hints:); if ([c respondsToSelector:s]) return CGImageRetain(((CGImageRef (*)(id, SEL, CGRect *, id, id))[c methodForSelector:s])(c, s, NULL, nil, nil)); return NULL;
 }
@@ -163,7 +163,7 @@ static CGImageRef picture(id c, CGFloat scale) CF_RETURNS_RETAINED {
     CALayer *next = nil; for (CALayer *s in l->_layers) if (!s->_hidden && ![s _empty]) { if (next) return NO; next = s; } if (!next || next->_flipped) return NO; CGRect f = [next frame]; if (!CGSizeEqualToSize(f.size, l->_bounds.size)) return NO; at.x = f.origin.x - l->_bounds.origin.x; at.y = f.origin.y - l->_bounds.origin.y; if (at.x != 0 || at.y != 0) return NO; l = next;
   }
   id shown = [one contents]; if (!surface(shown) || !CGRectEqualToRect(one->_part, CGRectMake(0, 0, 1, 1))) return NO; IOSurfaceRef s = (IOSurfaceRef)shown; uint32_t f = IOSurfaceGetPixelFormat(s); if (f == 'RGBA' || IOSurfaceGetBytesPerElement(s) != 4 || IOSurfaceGetWidth(s) != w || IOSurfaceGetHeight(s) != h) return NO;
-  if (![one->_gravity isEqual:kCAGravityResize] && !(one->_scale * one->_bounds.size.width == w && one->_scale * one->_bounds.size.height == h)) return NO; const uint8_t *from = IOSurfaceGetBaseAddress(s); size_t row = IOSurfaceGetBytesPerRow(s); for (size_t y = 0; y < h; y++) memcpy(pixels + y * w, from + y * row, w * 4);
+  if (![one->_gravity isEqual:kCAGravityResize] && !(one->_scale * one->_bounds.size.width == w && one->_scale * one->_bounds.size.height == h)) return NO; MXESurfaceWait(s); const uint8_t *from = IOSurfaceGetBaseAddress(s); size_t row = IOSurfaceGetBytesPerRow(s); for (size_t y = 0; y < h; y++) memcpy(pixels + y * w, from + y * row, w * 4);
   if (!has_alpha(f)) for (size_t i = 0; i < w * h; i++) pixels[i] |= 0xff000000; else if (_back) return NO; [one _shown:shown]; return YES;
 }
 @end
