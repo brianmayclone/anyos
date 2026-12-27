@@ -6,6 +6,7 @@
 typedef struct { int index; u32 value, old; } StyleChange;
 u32 __stdcall GetWindowLongW(u32, int);
 u32 __stdcall GetLastError(void);
+void wxe_repaint_layer(u32 window);
 
 // Only the owning thread changes a style, as it hears the two messages.
 static u32 change_style(u32 h, int index, u32 value) {
@@ -28,8 +29,15 @@ static u32 change_style(u32 h, int index, u32 value) {
     else if (own)
         o->info.extended = styles.after;
     if (own) o->restyled = 1;
+    // A window that is no longer layered forgets its opacity and color key.
+    int plain = own && o->layer[1] >> 8 && !(o->info.extended & 0x80000);
+    if (plain) o->layer[0] = o->layer[1] = 0;
     leave();
     if (!own) return fail(1400);
+    if (plain) {
+        wxe_call(0x184, h, 2, 0, 255); // CHILD_LAYER
+        wxe_repaint_layer(h);
+    }
     styles.before = old;
     SendMessageW(h, 0x7d, (u32)index, U(&styles)); // WM_STYLECHANGED
     SetLastError(0);

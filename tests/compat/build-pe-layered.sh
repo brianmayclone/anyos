@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 kernel32=(ExitProcess:4 GetLastError:0 GetModuleHandleW:4 Sleep:4 CreateThread:24 WaitForSingleObject:8 GetExitCodeThread:8)
 user32=(RegisterClassExW:4 DefWindowProcW:16 CreateWindowExW:48 ShowWindow:8 DestroyWindow:4 GetWindowRect:8
     GetClientRect:8 FillRect:12 GetDC:4 ReleaseDC:8 UpdateLayeredWindow:36 UpdateLayeredWindowIndirect:8
-    SetLayeredWindowAttributes:16 GetLayeredWindowAttributes:16)
+    SetLayeredWindowAttributes:16 GetLayeredWindowAttributes:16 SetWindowLongW:12)
 gdi32=(CreateCompatibleDC:4 CreateDIBSection:24 SelectObject:8 CreateSolidBrush:4 DeleteObject:4 DeleteDC:4)
 build() {
     local triple=$1 machine=$2 link=$3 entry=$4 out=$5 dll item

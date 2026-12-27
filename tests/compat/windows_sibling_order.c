@@ -2,7 +2,9 @@
 // Which of two child windows in the same place is seen? With WS_CLIPSIBLINGS
 // the one created first, without it the one created last. HWND_BOTTOM puts a
 // window behind the others. In each of the four places the red window has to be
-// in front of a blue one. windows_sibling_order.py checks the picture. PE32 and PE32+.
+// in front of a blue one. The whole window starts with opacity 0, as programs do
+// that fade in, and is seen once it is no longer layered.
+// windows_sibling_order.py checks the picture. PE32 and PE32+.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 enum { SIDE = 100, PLACES = 4 };
@@ -36,7 +38,7 @@ void start(void) {
     c.lpfnWndProc = DefWindowProcW;
     c.lpszClassName = L"SiblingFrame";
     if (!RegisterClassW(&c)) ExitProcess(1);
-    frame = CreateWindowExW(0, L"SiblingFrame", L"Siblings", WS_POPUP, 100, 100, PLACES * SIDE, SIDE, NULL, NULL, c.hInstance, NULL);
+    frame = CreateWindowExW(WS_EX_LAYERED, L"SiblingFrame", L"Siblings", WS_POPUP, 100, 100, PLACES * SIDE, SIDE, NULL, NULL, c.hInstance, NULL);
     if (!frame) ExitProcess(2);
     child(0, 1, WS_CLIPSIBLINGS), child(0, 2, WS_CLIPSIBLINGS);
     child(1, 2, 0), child(1, 1, 0);
@@ -47,7 +49,10 @@ void start(void) {
     child(3, 1, WS_CLIPSIBLINGS);
     if (!CreateWindowExW(0, L"LISTBOX", NULL, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 3 * SIDE, 0, SIDE, SIDE, frame, NULL, c.hInstance, NULL))
         ExitProcess(2);
+    if (!SetLayeredWindowAttributes(frame, 0, 0, LWA_ALPHA)) ExitProcess(4);
     ShowWindow(frame, SW_SHOWNORMAL);
+    UpdateWindow(frame);
+    SetWindowLongW(frame, GWL_EXSTYLE, 0);
     SetTimer(frame, 1, 60000, NULL);
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0 && m.message != WM_TIMER && m.message != WM_KEYDOWN) DispatchMessageW(&m);

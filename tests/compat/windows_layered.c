@@ -28,6 +28,7 @@ typedef struct { U size; H screen; const int *place, *extent; H source; const in
 I(int) UpdateLayeredWindowIndirect(H, const Update *);
 I(int) SetLayeredWindowAttributes(H, U, unsigned char, U);
 I(int) GetLayeredWindowAttributes(H, U *, unsigned char *, U *);
+I(int) SetWindowLongW(H, int, int);
 I(H) CreateThread(void *, H, U (__stdcall *)(void *), void *, U, U *);
 I(U) WaitForSingleObject(H, U);
 I(int) GetExitCodeThread(H, U *);
@@ -116,6 +117,11 @@ void start(void) {
     ShowWindow(top, 5);
     CHECK(20, SetLayeredWindowAttributes(top, 0, 128, 2) && SetLayeredWindowAttributes(top, 0x123456, 90, 3));
     CHECK(21, GetLayeredWindowAttributes(top, &key, &alpha, &flags) && key == 0x123456 && alpha == 90 && flags == 3);
+    // Without the style the attributes are gone, also when it comes back.
+    CHECK(25, SetWindowLongW(top, -20, 0) & 0x80000);
+    CHECK(26, !GetLayeredWindowAttributes(top, &key, &alpha, &flags));
+    SetWindowLongW(top, -20, 0x80000);
+    CHECK(27, !GetLayeredWindowAttributes(top, &key, &alpha, &flags) && GetLastError() == 87);
     CHECK(22, DestroyWindow(top));
     CHECK(11, DestroyWindow(h) && DestroyWindow(plain));
     DeleteDC(dc);
