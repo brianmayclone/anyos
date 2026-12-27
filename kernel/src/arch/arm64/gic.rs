@@ -216,14 +216,14 @@ pub fn disable_irq(irq: u32) {
 /// Send a Software Generated Interrupt (SGI) to a specific CPU.
 /// Used for IPIs on ARM64.
 pub fn send_sgi(target_cpu: usize, sgi_id: u8) {
-    // ICC_SGI1R_EL1 format for GICv3:
-    // Bits [23:16] = TargetList (1 << target_cpu within affinity)
-    // Bits [3:0]   = INTID (SGI number 0-15)
-    // Bits [55:48] = Aff3, [39:32] = Aff2, [31:24] = Aff1
-    // For QEMU virt with flat topology: Aff0 = cpu_id
-    let val: u64 = ((1u64 << target_cpu) << 16) | (sgi_id as u64);
+    // ICC_SGI1R_EL1: the targets are one bit each in 0 to 15, the number of
+    // the interrupt is in 24 to 27. The affinity above stays 0, as on QEMU virt.
+    debug_assert!(target_cpu < 16);
+    let val = (sgi_id as u64 & 0xF) << 24 | 1u64 << target_cpu;
     unsafe {
         core::arch::asm!(
+            // The other processor must see what it is woken for.
+            "dsb ishst",
             "msr icc_sgi1r_el1, {}",
             in(reg) val,
             options(nostack),
