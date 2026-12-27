@@ -61,15 +61,15 @@ def main():
             for name in ("head", "sort"):
                 answer = guest.command(f"lxe run /usr/bin/{name} --version")
                 assert f"{name} (GNU coreutils)".encode() in answer, answer
-            assert b"-> true" in guest.command("lxe run /usr/bin/ls -l /usr/bin/HEAD")
-            assert b"other sort" in guest.command("lxe run /usr/bin/cat /usr/bin/SORT")
+            assert b"-> true" in guest.command("lxe run /bin/ls -l /usr/bin/HEAD")
+            assert b"other sort" in guest.command("lxe run /bin/cat /usr/bin/SORT")
         assert b"/include" in guest.command(f"/System/bin/cat {root}/var/lib/lxe/case-names")
         # A newer version replaces only its own files.
         guest.command(f"lxe pkg install {cache}/caseprobe_2_caseprobe.deb")
-        assert b"newer sort" in guest.command("lxe run /usr/bin/cat /usr/bin/SORT")
-        assert b"-> false" in guest.command("lxe run /usr/bin/ls -l /usr/bin/HEAD")
+        assert b"newer sort" in guest.command("lxe run /bin/cat /usr/bin/SORT")
+        assert b"-> false" in guest.command("lxe run /bin/ls -l /usr/bin/HEAD")
         guest.command("lxe apt remove -y caseprobe")
-        listing = guest.command("lxe run /usr/bin/ls /usr/bin").replace(b"\r", b"").split()
+        listing = guest.command("lxe run /bin/ls /usr/bin").replace(b"\r", b"").split()
         assert b"HEAD" not in listing and b"SORT" not in listing
         for name in ("head", "sort"):
             answer = guest.command(f"lxe run /usr/bin/{name} --version")

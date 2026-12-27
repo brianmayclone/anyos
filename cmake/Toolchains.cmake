@@ -154,6 +154,8 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
 
     add_custom_target(lxe-tray DEPENDS "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}" "${LXE_USER_ELF}")
     list(APPEND C_TOOLCHAIN_DEPS "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}")
+  else()
+    message(STATUS "LXE sound server, menu bar symbols and keyring disabled (install libxcb1-dev and libsystemd0)")
   endif()
 
   # Restricted offline IL dispatch requires only the Linux C runtime.
@@ -224,6 +226,28 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
     message(STATUS "LXE Vulkan compute ICD disabled (missing Vulkan development headers)")
   endif()
 endif()
+
+# An update leaves /System/var alone. So the helpers of LXE also come in a
+# place that it replaces, and lxed takes them from there.
+set(LXE_HELPERS "${LXE_USER_ELF}" ${LXE_TRAY_ELF} ${LXE_SESSION_ELF} ${LXE_SECRETS_ELF} ${LXE_SOUND_ELF} ${LXE_GRID_ELF})
+if(LXE_SECRETS_ELF)
+  list(APPEND LXE_HELPERS "${LXE_SECRETS_DIR}/org.freedesktop.secrets.service")
+endif()
+if(LXE_ALSA_FILES)
+  list(APPEND LXE_HELPERS "${LXE_ALSA_ROOT}/usr/local/lib/libasound_module_pcm_anyos.so")
+endif()
+foreach(helper IN LISTS LXE_HELPERS)
+  get_filename_component(name "${helper}" NAME)
+  set(shipped "${SYSROOT_DIR}/System/share/lxe/helpers/${name}")
+  add_custom_command(
+    OUTPUT "${shipped}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/share/lxe/helpers"
+    COMMAND ${CMAKE_COMMAND} -E copy "${helper}" "${shipped}"
+    DEPENDS "${helper}"
+    VERBATIM
+  )
+  list(APPEND C_TOOLCHAIN_DEPS "${shipped}")
+endforeach()
 
 set(LIBC64_DIR "${CMAKE_SOURCE_DIR}/libs/libc64")
 set(LIBC64_A "${LIBC64_DIR}/libc64.a")
