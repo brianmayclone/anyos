@@ -109,7 +109,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **More Mac apps:** Shotcut, LosslessCut, MarkText, Joplin, VSCodium and draw.io work in anyOS: videos were cut and exported, texts, notes and diagrams written and saved. The App Store has them. VSCodium needs 8 GB of memory. draw.io can take several seconds to quit.
 - **Mac apps:** lists and menus of apps built with Qt react to the mouse, and their windows with 3D or video show a picture. Warnings have their text and buttons.
 - **Games made with Unity:** Windows games that wait for the screen in the older way show their picture. Alex Kidd in Miracle World DX from Steam stayed grey before. Games with the overlay of Steam no longer end when they look for input devices. (#2437)
-- **Large installations:** installing a program with tens of thousands of files no longer fills the memory of the system and stops it. (#2430)
 
 ## 0.5.6915 (2026-12-27)
 
