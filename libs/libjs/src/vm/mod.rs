@@ -232,7 +232,7 @@ pub struct CallFrame {
     /// The ECMAScript `new.target` value for constructor frames.
     pub new_target: JsValue,
     /// Where the machine code goes on after the call it made last.
-    pub(crate) after: crate::native::After,
+    pub(crate) after: FrameAfter,
 }
 
 impl CallFrame {
@@ -6384,3 +6384,10 @@ pub fn native_ctor_fn_with_length(
     }
     func
 }
+
+// The frame macros enumerate every field. Interpreter-only targets need
+// the same field names but no storage for a native return address.
+#[cfg(target_arch = "x86_64")]
+type FrameAfter = crate::native::After;
+#[cfg(not(target_arch = "x86_64"))]
+type FrameAfter = ();
