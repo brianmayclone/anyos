@@ -2470,6 +2470,8 @@ impl JsRuntime {
         }
         vm.import_map.as_ref()?.find(referrer, specifier)
             .or_else(|| is_prefetchable_module_specifier(specifier).then(|| String::from(specifier)))
+            // The address itself holds the script.
+            .filter(|address| !address.starts_with("data:"))
     }
 
     /// The runtime that remains in the view while a worker has the real one.
