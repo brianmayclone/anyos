@@ -109,4 +109,16 @@ static void kinds(void) {
   [c removeChildViewControllerAtIndex:0]; CHECK(c.tabViewItems.count == 1 && !a.parentViewController);
   NSScrubber *s = [[NSScrubber alloc] initWithFrame:NSMakeRect(0, 0, 100, 30)]; [s registerClass:[NSScrubberTextItemView class] forItemIdentifier:@"t"]; NSScrubberTextItemView *v = [s makeItemWithIdentifier:@"t" owner:nil]; v.title = @"x"; CHECK([v.title isEqual:@"x"] && s.selectedIndex == -1 && s.scrubberLayout.scrubber == s);
 }
-int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); scaled(); pictures(); kinds(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }
+// Chromium learns this way when its picture has been shown.
+@interface CATransaction : NSObject
++ (void)addCommitHandler:(void (^)(void))f forPhase:(int)p;
+@end
+static void phases(void) {
+  NSMutableString *order = [NSMutableString string]; __block BOOL again = NO;
+  [CATransaction addCommitHandler:^{ [order appendString:@"after "]; [CATransaction addCommitHandler:^{ again = YES; } forPhase:2]; } forPhase:2];
+  [CATransaction addCommitHandler:^{ [order appendString:@"layout "]; } forPhase:0]; [CATransaction addCommitHandler:^{ [order appendString:@"commit "]; } forPhase:1];
+  CHECK(!order.length);
+  for (int i = 0; i < 100 && !again; i++) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+  CHECK([order isEqual:@"layout commit after "]); CHECK(again);
+}
+int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); scaled(); pictures(); kinds(); phases(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }

@@ -76,6 +76,28 @@ static _Thread_local BOOL still; static _Thread_local CFTimeInterval duration = 
   return nil;
 }
 static NSRecursiveLock *all(void) { static NSRecursiveLock *l; static dispatch_once_t o; dispatch_once(&o, ^{ l = [[NSRecursiveLock alloc] init]; }); return l; }
+// What runs around the next commit, which comes after this turn of the main
+// queue: before the layout, before the commit and after it.
+enum { PHASES = 3 };
+static NSMutableArray *around[PHASES];
+static void commit_all(void) {
+  for (int i = 0; i < PHASES; i++) {
+    NSArray *now; @synchronized([CATransaction class]) { now = around[i]; around[i] = nil; }
+    for (void (^f)(void) in now) f();
+    [now release];
+  }
+}
++ (void)addCommitHandler:(void (^)(void))f forPhase:(int)p {
+  if (!f || p < 0 || p >= PHASES) return;
+  BOOL first = YES; void (^kept)(void) = [f copy];
+  @synchronized(self) {
+    for (int i = 0; i < PHASES; i++) if (around[i]) first = NO;
+    if (!around[p]) around[p] = [[NSMutableArray alloc] init];
+    [around[p] addObject:kept];
+  }
+  [kept release];
+  if (first) dispatch_async(dispatch_get_main_queue(), ^{ commit_all(); });
+}
 + (void)lock { [all() lock]; } + (void)unlock { [all() unlock]; }
 + (void)begin { } + (void)commit { } + (void)flush { } + (void)setDisableActions:(BOOL)y { still = y; } + (BOOL)disableActions { return still; } + (void)setAnimationDuration:(CFTimeInterval)t { duration = t; } + (CFTimeInterval)animationDuration { return duration; }
 + (void)setAnimationTimingFunction:(CAMediaTimingFunction *)f { } + (CAMediaTimingFunction *)animationTimingFunction { return nil; } + (void)setCompletionBlock:(void (^)(void))b { if (b) dispatch_async(dispatch_get_main_queue(), b); }
