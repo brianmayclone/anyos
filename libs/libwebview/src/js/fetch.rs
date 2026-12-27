@@ -268,6 +268,10 @@ pub fn make_request_constructor() -> JsValue {
                 String::from("arrayBuffer"),
                 native_fn("arrayBuffer", body_array_buffer),
             );
+            proto.set(
+                String::from("bytes"),
+                native_fn("bytes", body_bytes),
+            );
             proto.set(String::from("json"), native_fn("json", resp_json));
         }
     }
@@ -429,6 +433,10 @@ fn make_request(vm: &mut Vm, input: &JsValue, init: &JsValue, transfer: bool) ->
         String::from("arrayBuffer"),
         native_fn("arrayBuffer", body_array_buffer),
     );
+    obj.set(
+        String::from("bytes"),
+        native_fn("bytes", body_bytes),
+    );
     obj.set(String::from("json"), native_fn("json", resp_json));
 
     JsValue::Object(Rc::new(RefCell::new(obj)))
@@ -561,6 +569,19 @@ fn body_array_buffer(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     wrap_promise_resolve(vm, buffer)
 }
 
+fn body_bytes(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if let Err(rejected) = consume_response(vm, body_bytes) {
+        return rejected;
+    }
+    if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, body_bytes)) {
+        return pending;
+    }
+    let bytes = http::Body::from_js(&vm.current_this.get_property("__body")).bytes;
+    let buffer = snapshot_buffer(vm, &bytes);
+    let bytes = libjs::vm::native_typed_array::ctor_uint8array(vm, &[buffer]);
+    wrap_promise_resolve(vm, bytes)
+}
+
 /// `new Response(body, init)`.
 pub fn native_response_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let body = args.get(0).cloned().unwrap_or(JsValue::Null);
@@ -688,6 +709,10 @@ fn make_response(vm: &mut Vm, status: f64, status_text: &str, url: &str, body: O
     obj.set(
         String::from("arrayBuffer"),
         native_fn("arrayBuffer", body_array_buffer),
+    );
+    obj.set(
+        String::from("bytes"),
+        native_fn("bytes", body_bytes),
     );
     obj.set("formData".into(), native_fn("formData", body_form_data));
     obj.set(String::from("clone"), native_fn("clone", resp_clone));

@@ -1014,6 +1014,7 @@ pub fn make_window(
     win.set_hidden_property("__workers".into(), native_fn("workers", super::workers::native));
     win.set_hidden_property("__popover".into(), native_fn("popover", super::element::popover::mark));
     win.set_hidden_property("__fonts".into(), native_fn("fonts", super::fonts::native));
+    win.set_hidden_property("__compression".into(), native_fn("compression", super::webapi::native_compression));
     win.set_hidden_property("__crypto".into(), native_fn("crypto", super::webapi::native_crypto));
     super::webapi::install(vm, &win);
     if let JsValue::Object(win_obj) = &win {

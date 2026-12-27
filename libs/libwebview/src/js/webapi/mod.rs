@@ -16,6 +16,8 @@ use super::element::{el_get_attribute, el_remove_attribute, el_set_attribute};
 use super::native_fn;
 use libjs::vm::accessor_fn;
 
+mod compression;
+pub(in crate::js) use compression::native as native_compression;
 mod crypto;
 pub(in crate::js) use crypto::{integrity_matches, native as native_crypto, sha1};
 #[cfg(test)]
@@ -129,6 +131,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("ReadableStream", "from"),
         ("ReadableStream.prototype", "pipeTo pipeThrough tee values __symbol__0_Symbol.asyncIterator"),
     ]),
+    (include_str!("compression.js"), &[("", "CompressionStream DecompressionStream")]),
     (include_str!("svg.js"), &[
         ("", "SVGPoint SVGRect SVGMatrix SVGLength SVGTransform SVGTransformList SVGAnimatedLength SVGAnimatedRect \
             SVGAnimatedTransformList"),

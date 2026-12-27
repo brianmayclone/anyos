@@ -12,6 +12,7 @@ libpublicsuffix = { path = "../libpublicsuffix" }
 libjs = { path = "../libjs" }
 # The calculations of `crypto.subtle`.
 libtls = { path = "../libtls" }
+libzip = { path = "../libzip", features = ["embedded"] }
 libmailcrypt = { path = "../libmailcrypt" }
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"] }

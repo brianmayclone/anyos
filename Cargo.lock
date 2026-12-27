@@ -2508,6 +2508,7 @@ dependencies = [
  "libpublicsuffix",
  "libstd",
  "libtls",
+ "libzip",
  "p256",
  "p384",
 ]

@@ -625,3 +625,24 @@ fn attribute_names_ignore_case_on_html_elements_only() {
     assert_eq!(page.js_console().last().unwrap(),
         "< a|true|svgsrc foobar|0 0 2 2|<img foobar=\"1\">|<svg viewBox=\"0 0 2 2\"></svg>|0 0 1 1");
 }
+
+#[test]
+fn streams_pack_and_unpack() {
+    let out = run(r#"
+        const log = (n, p) => p.then(v => console.log(n, v), e => console.log(n, e.name));
+        const through = (data, s) => new Response(new Blob([data]).stream().pipeThrough(s)).arrayBuffer();
+        const text = b => new TextDecoder().decode(b), long = 'Surf '.repeat(9000);
+        for (const f of ['gzip', 'deflate', 'deflate-raw'])
+            log(f, through(long, new CompressionStream(f)).then(async p =>
+                [p.byteLength < 9000, text(await through(p, new DecompressionStream(f))) === long].join()));
+        log('broken', through('no archive', new DecompressionStream('gzip')));
+        log('bytes', new Response('Hi').bytes().then(b => b instanceof Uint8Array && b.join()));
+        log('empty', through('', new CompressionStream('gzip')).then(p => p.byteLength > 17));
+        try { new DecompressionStream('br'); } catch (e) { console.log('format', e.name); }
+        console.log('tag', String(new CompressionStream('gzip')));
+    "#);
+    for line in ["gzip true,true", "deflate true,true", "deflate-raw true,true", "broken TypeError", "empty true", "bytes 72,105",
+        "format TypeError", "tag [object CompressionStream]"] {
+        assert!(out.lines().any(|l| l.ends_with(line)), "{line}: {out}");
+    }
+}
