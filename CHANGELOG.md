@@ -32,6 +32,15 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Closed is closed:** an Android app that fails only while it cleans up after its last page no longer shows an error.
 - **Downloads in Android apps work:** about every fourth app hands its downloads to Android. Such apps failed before. An interrupted download goes on by itself, and a click on the message saves a copy in your own folders.
 - **VPN and firewall apps for Android no longer crash:** a VPN is still not possible in Android apps. The app now gets a no instead of an error, and a message tells you why.
+- **USB sticks and memory cards with FAT:** anyOS can now write on them: create, copy, rename and delete files and folders on FAT12, FAT16 and FAT32, with long names. Before, it could only read them.
+- **Drives in the terminal:** `ls /Volumes` shows the connected drives instead of an error.
+- **Hardware, VMware:** VMware's original drivers for its virtual disks (PVSCSI) and network card (vmxnet3) now work. We tested them in QEMU, not yet in VMware itself.
+- **Hardware, two drivers on one device:** anyOS no longer installs a second driver for VirtIO random numbers, memory and serial ports, which it serves itself.
+- **Hardware, shared interrupts:** up to eight devices can now share an interrupt line instead of two. Before, the third one started but never answered, and the driver for SATA disks could cut off another device, such as the network card or sound. Mostly older computers and virtual machines are affected.
+- **Hardware, slots for changing devices while the computer runs:** a device in such a slot is no longer switched off right after the start when the slot does not report it.
+- **Virtual machines, VirtIO keyboard and mouse:** they work even when no other device shares their interrupt. Before, input could stay away completely.
+- **Only programs start as programs:** anyOS now refuses text, pictures and other files instead of running their content.
+- **Surf, web pages:** pages that choose their look with *true* and *false* now get both. The switches of MediaMarkt and Saturn were bare circles before.
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
 - **Test drivers for AMD and Intel graphics** (start menu, *AMD 3D driver test* and *Intel 3D driver test*): the resolution can be changed in the settings while the desktop runs. Before, only the one from the start was offered. Another monitor can be connected as well and gets its own resolution. Checked with modelled cards, not yet on real ones.
 - **Full resolution with AMD and NVIDIA cards:** anyOS starts in the resolution of the screen, also without a driver for the card. Before, only Intel graphics did, all others always started with 1024x768. Notebook screens up to 3840x2400 are possible. In virtual machines the start stays at 1024x768.

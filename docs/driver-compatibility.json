@@ -4210,11 +4210,13 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
     "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/ehci.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/drivers/fat_sticks.py"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -4239,7 +4241,8 @@
     "source": "drivers/usb/xhci.rs",
     "evidence": [
       "tests/drivers/xhci_legacy.rs",
-      "tests/power/README.md"
+      "tests/power/README.md",
+      "tests/drivers/fat_sticks.py"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4260,11 +4263,13 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
     "scope": "Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk prevents suspend to RAM. The computer uses its lighter sleep then.",
     "source": "drivers/usb/storage.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/drivers/fat_sticks.py"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -4283,11 +4288,13 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
     "scope": "One outstanding command on LUN 0. Requires compatible endpoint and stream support.",
     "source": "drivers/usb/uas.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/drivers/fat_sticks.py"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -5227,11 +5234,13 @@
       "SDXC"
     ],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
     "scope": "Standard PCI SD host interface. Proprietary PCIe readers require their own drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/storage/sdhci.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/drivers/fat_sticks.py"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -11222,6 +11231,87 @@
     "license": "BSD-3-Clause",
     "redistributable": true,
     "origin": "https://github.com/virtio-win/kvm-guest-drivers-windows",
+    "firmware": "",
+    "bus": "pci"
+  },
+  {
+    "id": "win.pvscsi",
+    "name": "VMware paravirtual SCSI (pvscsi.sys)",
+    "category": "storage",
+    "devices": [
+      "15AD:07C0"
+    ],
+    "models": [
+      "pvscsi.sys"
+    ],
+    "scope": "VMware's driver 1.3.29 from Windows Update, unchanged. Files read, copied and written in a QEMU machine and compared by digest. Not tried in VMware itself. The system disk needs a native driver.",
+    "source": "drivers/nt/storport.rs",
+    "classes": [],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "evidence": [
+      "docs/windows-drivers.md"
+    ],
+    "basis": "windows",
+    "shipped": false,
+    "license": "VMware license, text not checked",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": "",
+    "bus": "pci"
+  },
+  {
+    "id": "win.vmxnet3",
+    "name": "VMware vmxnet3 (vmxnet3.sys)",
+    "category": "network",
+    "devices": [
+      "15AD:07B0"
+    ],
+    "models": [
+      "vmxnet3.sys"
+    ],
+    "scope": "VMware's driver 1.9.21 from Windows Update, unchanged. Address by DHCP after a restart, as the only adapter of a QEMU machine. Not tried in VMware itself.",
+    "source": "drivers/nt/ndis.rs",
+    "classes": [],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "evidence": [
+      "docs/windows-drivers.md"
+    ],
+    "basis": "windows",
+    "shipped": false,
+    "license": "VMware license, text not checked",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": "",
+    "bus": "pci"
+  },
+  {
+    "id": "win.igb",
+    "name": "Intel gigabit server adapters (e1i63x64.sys)",
+    "category": "network",
+    "devices": [
+      "8086:10C9"
+    ],
+    "models": [
+      "e1i63x64.sys"
+    ],
+    "scope": "Intel's driver from Windows Update, unchanged. Address by DHCP with an 82576 in a QEMU machine. Not tried with a physical card.",
+    "source": "drivers/nt/ndis.rs",
+    "classes": [],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "evidence": [
+      "docs/windows-drivers.md"
+    ],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Intel license, text not checked",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
     "firmware": "",
     "bus": "pci"
   },
