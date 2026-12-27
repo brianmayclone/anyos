@@ -28,6 +28,7 @@ pub(super) fn kernel_main(dtb_addr: u64) -> ! {
     init_devices();
     init_scheduler();
     enable_interrupts();
+    start_processors();
     run_integration_tests();
     init_storage();
     init_userspace();
@@ -51,6 +52,14 @@ fn init_memory() {
 fn run_unit_tests() {
     #[cfg(feature = "kunit")]
     crate::kunit::runner::run_unit_tests();
+}
+
+/// The tests also use all of them.
+fn start_processors() {
+    let count = arch::arm64::boot::detect_cpu_count().min(arch::hal::MAX_CPUS);
+    if count > 1 {
+        arch::arm64::smp::start_aps(count);
+    }
 }
 
 fn run_integration_tests() {
@@ -167,11 +176,6 @@ fn init_userspace() -> ! {
         0,
         0,
     ));
-
-    let cpu_count = arch::arm64::boot::detect_cpu_count().min(arch::hal::MAX_CPUS);
-    if cpu_count > 1 {
-        arch::arm64::smp::start_aps(cpu_count);
-    }
 
     if !NOGUI.load(Ordering::Relaxed) {
         load_boot_dlls();

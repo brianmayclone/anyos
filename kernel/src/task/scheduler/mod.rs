@@ -2258,6 +2258,8 @@ impl Scheduler {
 /// perturb real pending wakes.
 #[cfg(feature = "kunit")]
 pub fn kunit_deferred_wake_no_clobber_on_overflow() -> bool {
+    // Other processors empty the queue only under this lock.
+    let _scheduler = SCHEDULER.lock();
     let flags = crate::arch::hal::save_and_disable_interrupts();
     let mut saved = [0u32; DEFERRED_WAKE_SLOTS];
     for (i, slot) in DEFERRED_WAKE_TIDS.iter().enumerate() {
