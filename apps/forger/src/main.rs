@@ -41,6 +41,7 @@ mod angling;
 mod beacon;
 mod life;
 mod net;
+mod lines;
 mod session;
 mod sim;
 mod machines;

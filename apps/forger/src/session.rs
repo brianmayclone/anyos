@@ -30,8 +30,6 @@ use crate::state::{AppMode, GameState};
 use crate::survival::STEP;
 use crate::{player, render};
 
-/// Milliseconds a line of the talk stays on the picture.
-const TALK: u32 = 9000;
 
 pub enum Session {
     Alone,
@@ -830,14 +828,11 @@ pub fn home(s: &mut GameState) -> (f32, f32, f32) {
 
 pub fn say(s: &mut GameState, from: &str, text: &str) {
     let line = if from.is_empty() { String::from(text) } else { alloc::format!("{}: {}", from, text) };
-    s.talk.push((line, anyos_std::sys::uptime_ms()));
-    if s.talk.len() > 6 {
-        s.talk.remove(0);
-    }
+    crate::lines::put(&mut s.talk, line, from.is_empty(), anyos_std::sys::uptime_ms());
 }
 
 pub fn forget_old_talk(s: &mut GameState, now: u32) {
-    s.talk.retain(|(_, then)| now.wrapping_sub(*then) < TALK);
+    crate::lines::forget(&mut s.talk, now);
 }
 
 /// Send a line everybody reads.
