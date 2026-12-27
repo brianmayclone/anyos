@@ -23,7 +23,7 @@ wait 1
 click 954 155
 wait 1
 shot list
-click 552 426
+click 925 426
 wait 1
 shot page
 click 329 489
@@ -36,7 +36,7 @@ shot progress
 expect "/Applications/Transmission.app" 120
 wait 6
 shot installed
-click 552 426
+click 925 426
 expect "PERM_NEEDED for '/Applications/Transmission.app'" 30
 wait 1
 key ret
@@ -46,7 +46,7 @@ key ctrl-q
 wait 4
 shot quit
 # the page of the program, Remove
-click 353 409
+click 726 409
 wait 1
 shot page2
 click 453 489

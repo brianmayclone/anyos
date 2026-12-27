@@ -42,5 +42,6 @@ mac/drawio	9009	4f3ef63cbef1bdbff30493abf99028404aab96e974522506f4f981e1175a4908
 mac/joplin	32988	f0c477be1226e28969815997f654720180682862eb35e45ef5159fbe17949859	https://raw.githubusercontent.com/laurent22/joplin/b976a52a673b1a5820c663558ae8cb6364fefc32/Assets/LinuxIcons/256x256.png
 mac/losslesscut	30223	632605bc66f1c980601544635baf2145b9a8a4036736c8c448ecb01fd834d57a	https://dashboard.snapcraft.io/site_media/appmedia/2020/03/app-512.png
 mac/marktext	30688	5e58c5e8409df05888a0ecdd4cc9f1487f49eb7adb85bc8d63177cfd7c53732e	https://raw.githubusercontent.com/marktext/marktext/b35418715b83cc1f83b66014a1d12c52886966fb/packages/desktop/static/icon.png
+mac/obs-studio	163961	6f867db160e177f84211051b4d0e9c3f08f44a55f54654508b1aab88d7765daa	https://raw.githubusercontent.com/obsproject/obs-studio/f2aa9ce69caa7239ef26660b5889de4f53d9880e/frontend/cmake/macos/Assets.xcassets/AppIcon.appiconset/icon_256x256.png
 mac/shotcut	26899	869faf19541ad142f7f3d14817ac7001edd514e3e8da74d3caacde51f61d2630	https://dashboard.snapcraft.io/site_media/appmedia/2026/09/shotcut-logo-512x512.png
 mac/vscodium	58924	91e1d14bf3e3538f46670efbe846d091a8ebee012c9b66c9e8e6739762e03253	https://dashboard.snapcraft.io/site_media/appmedia/2021/12/codium_only.png

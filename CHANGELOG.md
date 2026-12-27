@@ -112,6 +112,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Mac apps:** a file that an app wants to show opens its folder in the Finder. If an app asks to open a program, the Finder asks you first.
 - **Mac apps with a protected part, such as browsers:** that part can reach the internet if the app allows it, but neither this computer's own services nor its network settings.
 - **More Mac apps:** Shotcut, LosslessCut, MarkText, Joplin, VSCodium and draw.io work in anyOS: videos were cut and exported, texts, notes and diagrams written and saved. The App Store has them. VSCodium needs 8 GB of memory. draw.io can take several seconds to quit.
+- **OBS Studio for Mac records:** version 33.0.3 records video files with their sound and the microphone, after anyOS has asked you. Text stays invisible, and the screen, windows and cameras cannot be recorded yet. The App Store has it beside the Linux version.
 - **Mac apps:** lists and menus of apps built with Qt react to the mouse, and their windows with 3D or video show a picture. Warnings have their text and buttons.
 - **Games made with Unity:** Windows games that wait for the screen in the older way show their picture. Alex Kidd in Miracle World DX from Steam stayed grey before. Games with the overlay of Steam no longer end when they look for input devices. (#2437)
 - **Microsoft Teams no longer crashes on its sign-in page.**

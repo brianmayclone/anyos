@@ -8838,6 +8838,7 @@
   "Draw diagrams and flowcharts. Quitting can take several seconds.": "Dessiner des diagrammes et des organigrammes. La fermeture peut prendre quelques secondes.",
   "Notes and to-dos in notebooks. Synchronisation is untested.": "Notes et tâches dans des carnets. Synchronisation non testée.",
   "Cut videos without encoding them again.": "Couper des vidéos sans les réencoder.",
+  "Record video files and the microphone. Text, the screen, windows and cameras do not work yet.": "Enregistrer des vidéos et le microphone. Texte, écran, fenêtres et caméras ne marchent pas encore.",
   "Write Markdown and see the finished text at once.": "Écrire en Markdown et voir aussitôt le texte final.",
   "Edit videos on a timeline and export them.": "Monter des vidéos sur une ligne de temps et les exporter.",
   "Edit source code, with a terminal. Needs 8 GB of memory. Extensions are untested.": "Modifier du code source, avec un terminal. Nécessite 8 Go de mémoire. Extensions non testées.",
