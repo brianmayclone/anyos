@@ -16,7 +16,8 @@ const DEFAULT_INSTALLED_DB: &str = "/System/var/lxe/db/bookworm/installed";
 const DEFAULT_APT_BASE: &str = "http://deb.debian.org/debian";
 const DEFAULT_APT_DIST: &str = "bookworm";
 const DEFAULT_APT_COMPONENT: &str = "main";
-const DEFAULT_APT_ARCH: &str = "amd64";
+pub(crate) mod linux;
+use linux::DEFAULT_APT_ARCH;
 const DEFAULT_WGET: &str = "/System/bin/wget";
 const DEFAULT_DOWNLOAD_ATTEMPTS: i64 = 4;
 const DEFAULT_DOWNLOAD_JOBS: i64 = 4;
@@ -180,6 +181,8 @@ impl LxeConfig {
             return Self::load();
         }
         let mut cfg = Self { root, rootfs, ..Self::defaults() };
+        #[cfg(target_arch = "aarch64")]
+        read_confd_string("apt/arch", &mut cfg.apt_arch);
         cfg.normalize();
         cfg
     }

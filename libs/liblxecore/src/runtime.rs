@@ -13,7 +13,7 @@ pub use crate::rootfs::restart::{delete_last_run, forget_last_run};
 
 pub fn prepare_rootfs(config: &LxeConfig) {
     crate::rootfs::ensure_rootfs_layout(config);
-    crate::rootfs::repair_rootfs_runtime(&config.rootfs);
+    crate::rootfs::repair_rootfs_runtime(config);
     // Import packages installed before desktop integration was available.
     if !crate::desktop::sync(config, false) {
         anyos_std::println!("lxed: could not publish all desktop applications");

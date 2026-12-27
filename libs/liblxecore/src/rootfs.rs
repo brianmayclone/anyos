@@ -1,3 +1,4 @@
+use crate::config::linux::{paths, LinuxPaths};
 pub(crate) mod certificates;
 pub(crate) mod containers;
 pub(crate) mod graphics;
@@ -42,7 +43,9 @@ pub(crate) fn ensure_rootfs_layout(config: &LxeConfig) {
     // here. Ensure both parent directories exist before the first launch.
     ensure_dir_recursive(&alloc::format!("{}/sys/fs/cgroup", rootfs));
     ensure_dir(&alloc::format!("{}/lib", rootfs));
-    ensure_dir(&alloc::format!("{}/lib64", rootfs));
+    if paths(&config.apt_arch).interp_dir == "/lib64" {
+        ensure_dir(&alloc::format!("{}/lib64", rootfs));
+    }
     ensure_dir(&alloc::format!("{}/usr", rootfs));
     ensure_dir(&alloc::format!("{}/usr/bin", rootfs));
     ensure_dir(&alloc::format!("{}/usr/sbin", rootfs));
@@ -92,7 +95,7 @@ deb [signed-by={}] {} {}-security {}\n",
         b"APT::Cache-Start \"134217728\";\nAPT::Cache-Grow \"16777216\";\nAPT::Cache-Limit \"0\";\nDir::Log::Planner \"/dev/null\";\nDpkg::Use-Pty \"false\";\nAcquire::Check-Valid-Until \"false\";\nAcquire::Languages \"none\";\nAcquire::PDiffs \"false\";\nAcquire::Queue-Mode \"access\";\nAcquire::http::Pipeline-Depth \"0\";\nAcquire::http::No-Cache \"true\";\nAcquire::http::No-Store \"true\";\n",
     );
     reset_apt_binary_cache_once(rootfs);
-    ensure_linux_account_files(rootfs);
+    ensure_linux_account_files(config);
     ensure_linux_network_files(rootfs);
     machine_id::ensure(rootfs);
     ensure_linux_timezone_files(rootfs);
@@ -157,7 +160,9 @@ fn debian_security_base(apt_base: &str) -> String {
     }
 }
 
-fn ensure_linux_account_files(rootfs: &str) {
+fn ensure_linux_account_files(config: &LxeConfig) {
+    let rootfs = config.rootfs.as_str();
+    let layout = paths(&config.apt_arch);
     ensure_rootfs_file(
         rootfs,
         "/etc/passwd",
@@ -207,8 +212,7 @@ fn ensure_linux_account_files(rootfs: &str) {
     ensure_standard_accounts(rootfs, "group", "gshadow", ":");
     const STOCK: &str = "passwd: files\ngroup: files\nshadow: files\nhosts: files dns\nnetworks: files\nprotocols: files\nservices: files\nethers: files\nrpc: files\n";
     const NSS: &str = "/etc/nsswitch.conf";
-    const MODULE: &str = "/usr/lib/x86_64-linux-gnu/libnss_lxe.so.2";
-    if regular_file_exists(&linux_path_in_rootfs(rootfs, MODULE)) {
+    if regular_file_exists(&linux_path_in_rootfs(rootfs, layout.nss)) {
         // Only migrate our own exact bootstrap file. Preserve custom NSS
         // policy and keep local Debian accounts first in lookup order.
         let config = STOCK.replacen(": files\n", ": files lxe\n", 2);
@@ -778,13 +782,15 @@ fn resolve_link_target(rootfs: &str, parent: &str, target: &str, remaining: &[&s
     normalize_abs_path(&path)
 }
 
-pub(crate) fn repair_rootfs_runtime(rootfs: &str) {
-    ensure_dir_recursive(&linux_path_in_rootfs(rootfs, "/lib64"));
-    ensure_linux_account_files(rootfs);
+pub(crate) fn repair_rootfs_runtime(config: &LxeConfig) {
+    let rootfs = config.rootfs.as_str();
+    let layout = paths(&config.apt_arch);
+    ensure_dir_recursive(&linux_path_in_rootfs(rootfs, layout.interp_dir));
+    ensure_linux_account_files(config);
     ensure_linux_network_files(rootfs);
     ensure_linux_timezone_files(rootfs);
-    repair_dynamic_loader(rootfs);
-    repair_tool_links(rootfs);
+    repair_dynamic_loader(rootfs, layout);
+    repair_tool_links(config);
     // Migrate older installations that have anchors but no generated bundle.
     let certs = linux_path_in_rootfs(rootfs, "/var/lib/dpkg/info/ca-certificates.list");
     if !path_exists_no_follow(&linux_path_in_rootfs(rootfs, "/etc/ssl/certs/ca-certificates.crt")) {
@@ -794,17 +800,19 @@ pub(crate) fn repair_rootfs_runtime(rootfs: &str) {
             }
         }
     }
-    repair_common_library_links(rootfs, "/lib/x86_64-linux-gnu");
-    repair_common_library_links(rootfs, "/usr/lib/x86_64-linux-gnu");
+    repair_common_library_links(rootfs, layout.lib, layout.loader_name);
+    repair_common_library_links(rootfs, layout.usr_lib, layout.loader_name);
 }
 
 /// Debian normally installs these links from maintainer scripts. LXE's
 /// archive bootstrap does not run update-alternatives. Keep explicit choices
 /// and existing alternatives intact, including symlinks.
-pub(crate) fn repair_tool_links(rootfs: &str) {
+pub(crate) fn repair_tool_links(config: &LxeConfig) {
+    let rootfs = config.rootfs.as_str();
+    let layout = paths(&config.apt_arch);
     // Debian normally registers BLAS and LAPACK via update-alternatives.
     // GEGL loads the SONAMEs from the multiarch directory.
-    let lib = linux_path_in_rootfs(rootfs, "/usr/lib/x86_64-linux-gnu");
+    let lib = linux_path_in_rootfs(rootfs, layout.usr_lib);
     for name in ["blas", "lapack"] {
         let soname = alloc::format!("lib{}.so.3", name);
         let target = alloc::format!("{}/{}", name, soname);
@@ -840,12 +848,12 @@ pub(crate) fn repair_tool_links(rootfs: &str) {
     }
 }
 
-fn repair_dynamic_loader(rootfs: &str) {
-    let interp = linux_path_in_rootfs(rootfs, "/lib64/ld-linux-x86-64.so.2");
+fn repair_dynamic_loader(rootfs: &str, layout: &LinuxPaths) {
+    let interp = linux_path_in_rootfs(rootfs, layout.interp);
     if is_elf_file(&interp) || path_is_symlink(&interp) {
         return;
     }
-    let candidates = ["/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"];
+    let candidates = [layout.loader];
     for candidate in &candidates {
         let src = linux_path_in_rootfs(rootfs, candidate);
         if is_elf_file(&src) {
@@ -855,7 +863,7 @@ fn repair_dynamic_loader(rootfs: &str) {
     }
 }
 
-fn repair_common_library_links(rootfs: &str, linux_dir: &str) {
+fn repair_common_library_links(rootfs: &str, linux_dir: &str, loader_name: &str) {
     let dir = linux_path_in_rootfs(rootfs, linux_dir);
     let entries = read_dir_entries(&dir);
     for name in &entries {
@@ -863,7 +871,7 @@ fn repair_common_library_links(rootfs: &str, linux_dir: &str) {
             let src = alloc::format!("{}/{}", dir, name);
             repair_known_library_symlink(
                 &src,
-                &alloc::format!("{}/ld-linux-x86-64.so.2", dir),
+                &alloc::format!("{}/{}", dir, loader_name),
                 name,
             );
         } else if name.starts_with("libc-") && name.ends_with(".so") {

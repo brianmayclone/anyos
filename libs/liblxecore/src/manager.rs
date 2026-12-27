@@ -98,7 +98,7 @@ pub fn install_or_repair(
         0,
         0,
     );
-    crate::rootfs::repair_rootfs_runtime(&config.rootfs);
+    crate::rootfs::repair_rootfs_runtime(config);
     publish(
         sink,
         98,
@@ -166,7 +166,7 @@ pub fn repair_only(
         0,
         0,
     );
-    crate::rootfs::repair_rootfs_runtime(&config.rootfs);
+    crate::rootfs::repair_rootfs_runtime(config);
     publish(
         sink,
         92,
