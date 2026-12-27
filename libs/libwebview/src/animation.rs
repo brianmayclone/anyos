@@ -33,6 +33,12 @@ impl Paint {
     /// Like `set`, for values that need the other values of the style.
     fn apply(&mut self, declaration: &Declaration, base: Option<&super::style::ComputedStyle>, root_font: crate::style::FontSize) -> bool {
         let (transform, layers) = match declaration.property {
+            // The last frame already shows it like this.
+            Property::Visibility => return base.is_some_and(|base| {
+                let mut style = base.clone();
+                super::style::apply_declaration(&mut style, declaration, None, base.font_size, root_font);
+                style.visibility == base.visibility
+            }),
             Property::Transform | Property::Translate | Property::Scale | Property::Rotate => (true, false),
             Property::BackgroundPosition | Property::BackgroundPositionX | Property::BackgroundPositionY => (false, true),
             _ => return self.set(&declaration.property, &declaration.value),
@@ -108,7 +114,7 @@ impl WebView {
     pub(super) fn seen_animations(&self, frame: &[(usize, Vec<Declaration>)]) -> Vec<(usize, Vec<Declaration>)> {
         let quiet = |declarations: &[Declaration]| !declarations.is_empty()
             && declarations.iter().all(|declaration| match (&declaration.property, &declaration.value) {
-                (Property::Opacity | Property::BackgroundColor | Property::Color | Property::BorderColor
+                (Property::Opacity | Property::BackgroundColor | Property::Color | Property::Visibility | Property::BorderColor
                     | Property::BackgroundPosition | Property::BackgroundPositionX | Property::BackgroundPositionY, _) => true,
                 (Property::Transform, CssValue::Keyword(text)) => super::js::stays_in_place(text),
                 _ => false,
@@ -507,7 +513,7 @@ mod tests {
                     assert_eq!(view.layout_passes, passes, "{from}: laid out");
                     let patched = picture(&mut view, y);
                     let rects = view.js_runtime.eval(rect).to_js_string();
-                    let (_, frame) = view.js_runtime.advance_animations(0, &view.keyframes);
+                    let (_, frame) = view.js_runtime.advance_animations(0, &view.keyframes, &view.resolved_styles_cache);
                     view.anim_overrides = frame;
                     view.relayout();
                     view.anim_overrides.clear();

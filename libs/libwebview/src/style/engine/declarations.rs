@@ -1321,7 +1321,7 @@ pub fn apply_declaration(
         },
         Property::TransitionProperty => match decl.value {
             CssValue::Keyword(ref kw) => {
-                set_names(&mut style.effects.transitions, kw, || UNNAMED_TRANSITION, |entry, name| entry.property = name);
+                set_names(&mut style.effects.transitions, kw, || UNNAMED_TRANSITION, |entry, name| entry.property = name.to_ascii_lowercase());
             }
             CssValue::None => set_rare!(style, effects, transitions, Vec::new()),
             _ => {}

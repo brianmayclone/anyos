@@ -81,6 +81,8 @@ pub fn parse_value(property: &Property, value_str: &str) -> CssValue {
             | Property::BackdropFilter
             | Property::ClipPath
             | Property::Cursor
+            | Property::Animation
+            | Property::AnimationName
     );
     if is_case_sensitive {
         CssValue::Keyword(String::from(s))

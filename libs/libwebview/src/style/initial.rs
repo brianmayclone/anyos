@@ -55,6 +55,8 @@ pub(super) fn default_style() -> ComputedStyle {
         white_space: WhiteSpace::Normal,
         position: Position::Static,
         inherit_position: false,
+        own_color: false,
+        own_visibility: false,
         top: None,
         right_offset: None,
         bottom_offset: None,

@@ -1042,6 +1042,9 @@ pub struct ComputedStyle {
     pub white_space: WhiteSpace,
     pub position: Position,
     pub inherit_position: bool,
+    /// These do not come from the parent.
+    pub own_color: bool,
+    pub own_visibility: bool,
     pub top: Option<i32>,
     pub right_offset: Option<i32>,
     pub bottom_offset: Option<i32>,

@@ -64,6 +64,7 @@ pub struct KeyframeSet {
 
 #[derive(Clone)]
 pub struct KeyframeStop {
+    /// In thousandths.
     pub offset: i32,
     pub declarations: Vec<Declaration>,
 }

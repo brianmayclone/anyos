@@ -12,13 +12,13 @@ fn parse_keyframes(p: &mut Parser) -> Option<KeyframeSet> {
         }
         let name = core::str::from_utf8(&p.input[start..p.pos])
             .unwrap_or("")
-            .to_ascii_lowercase();
+            .to_string();
         if !p.eof() {
             p.pos += 1;
         }
         name
     } else {
-        p.read_ident().to_ascii_lowercase()
+        p.read_ident().to_string()
     };
 
     if name.is_empty() {
@@ -61,10 +61,10 @@ fn parse_keyframes(p: &mut Parser) -> Option<KeyframeSet> {
             if !token.is_empty() {
                 let offset = match token.as_str() {
                     "from" => Some(0),
-                    "to" => Some(100),
+                    "to" => Some(1000),
                     _ => token.strip_suffix('%').and_then(|v| v.trim().parse::<f32>().ok())
                         .filter(|pct| (0.0..=100.0).contains(pct))
-                        .map(|pct| pct as i32),
+                        .map(|pct| (pct * 10.0 + 0.5) as i32),
                 };
                 if let Some(value) = offset {
                     offsets.push(value);

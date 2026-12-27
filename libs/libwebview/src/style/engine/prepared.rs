@@ -1287,6 +1287,8 @@ fn resolve_pseudo_matches(
     if ps.text_decoration == TextDeco::None {
         propagate_decoration(&mut ps, base);
     }
+    ps.own_color = flags & SET_COLOR != 0;
+    ps.own_visibility = flags & SET_VISIBILITY != 0;
     lines.settle(&mut ps);
     ps.settle();
     Some(ps)

@@ -38,7 +38,8 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     if child.inherit_position {
         child.position = parent.position;
     }
-    if set & SET_COLOR == 0 {
+    child.own_color = set & SET_COLOR != 0;
+    if !child.own_color {
         child.color = parent.color;
     }
     if set & SET_FONT_SIZE == 0 {
@@ -90,7 +91,8 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     if set & SET_TEXT_DECO == 0 || child.text_decoration == TextDeco::None || child.display == Display::Contents {
         propagate_decoration(child, parent);
     }
-    if set & SET_VISIBILITY == 0 {
+    child.own_visibility = set & SET_VISIBILITY != 0;
+    if !child.own_visibility {
         child.visibility = parent.visibility;
     }
     if set & SET_TEXT_TRANSFORM == 0 {

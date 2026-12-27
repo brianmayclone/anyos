@@ -2028,7 +2028,7 @@ impl WebView {
             scroll_offsets: self.scroll_offsets.clone(),
             selector_state: self.selector_state,
             anim_overrides: if self.anim_overrides.is_empty() {
-                self.js_runtime.running_values(&self.keyframes)
+                self.js_runtime.running_values(&self.keyframes, &self.resolved_styles_cache)
             } else {
                 self.anim_overrides.clone()
             },
@@ -2917,7 +2917,7 @@ impl WebView {
 
             let (any_active, overrides) = self
                 .js_runtime
-                .advance_animations(delta_ms, &self.keyframes);
+                .advance_animations(delta_ms, &self.keyframes, &self.resolved_styles_cache);
             if !overrides.is_empty() {
                 let seen = self.seen_animations(&overrides);
                 if !seen.is_empty() && !self.paint_animation_frame(&seen) {
@@ -6374,7 +6374,8 @@ impl WebView {
     /// Nodes with values that `apply_animation_overrides_to_styles` sets.
     fn altered_nodes(&self) -> Vec<usize> {
         let completed = self.js_runtime.completed_animations.iter().map(|(node, _, _)| *node);
-        completed.chain(self.anim_overrides.iter().chain(&self.running_values).map(|(node, _)| *node)).collect()
+        completed.chain(self.anim_overrides.iter().chain(&self.running_values).map(|(node, _)| *node))
+            .chain(self.animated_styles.passed.iter().copied()).collect()
     }
 
     /// The cached styles get other values for these nodes, call before.
@@ -6405,9 +6406,10 @@ impl WebView {
         &mut self,
         d: &dom::Dom,
         styles: &mut Arc<Vec<style::ComputedStyle>>,
+        generated: &mut style::PseudoStyles,
     ) {
         self.running_values = if self.anim_overrides.is_empty() {
-            self.js_runtime.running_values(&self.keyframes)
+            self.js_runtime.running_values(&self.keyframes, &self.resolved_styles_cache)
         } else {
             Vec::new()
         };
@@ -6423,12 +6425,13 @@ impl WebView {
         kept.altered = self.altered_nodes();
         #[cfg(test)]
         assert!(kept.styles == *styles, "kept styles differ from the cascade");
-        self.apply_overrides(d, Arc::make_mut(&mut kept.styles).as_mut_slice());
+        self.apply_overrides(d, Arc::make_mut(&mut kept.styles).as_mut_slice(), &mut kept.passed);
+        kept.pass_to_generated(generated);
         *styles = Arc::clone(&kept.styles);
         self.animated_styles = kept;
     }
 
-    fn apply_overrides(&self, d: &dom::Dom, styles: &mut [style::ComputedStyle]) {
+    fn apply_overrides(&self, d: &dom::Dom, styles: &mut [style::ComputedStyle], passed: &mut Vec<usize>) {
         let root_fs = if !styles.is_empty() {
             styles[0].font_size
         } else {
@@ -6452,6 +6455,7 @@ impl WebView {
                         root_fs
                     }
                 };
+                let before = animated_styles::Inherited::of(&styles[*node_id]);
                 for decl in decls {
                     style::apply_declaration(
                         &mut styles[*node_id],
@@ -6461,6 +6465,7 @@ impl WebView {
                         root_fs,
                     );
                 }
+                before.pass_on(d, *node_id, styles, passed);
             }
         }
     }
@@ -6512,8 +6517,8 @@ impl WebView {
                     Self::build_incremental_relayout_plan(d, &self.resolved_styles_cache, mutations)
                 {
                     let mut styles = self.resolved_styles_cache.clone();
-                    self.apply_animation_overrides_to_styles(d, &mut styles);
-                    let pseudo_styles = self.resolved_pseudo_styles.clone();
+                    let mut pseudo_styles = self.resolved_pseudo_styles.clone();
+                    self.apply_animation_overrides_to_styles(d, &mut styles, &mut pseudo_styles);
                     if plan.target_nodes.len() == 1 {
                         let target_node = plan.target_nodes[0];
                         if self.apply_incremental_layout_for_node(
@@ -6546,7 +6551,7 @@ impl WebView {
             } else {
                 let direct = Self::directly_set(mutations);
                 let mut styles = self.resolved_styles_cache.clone();
-                let pseudo_styles = self.resolved_pseudo_styles.clone();
+                let mut pseudo_styles = self.resolved_pseudo_styles.clone();
                 Self::apply_style_mutations_to_cached_styles(d, Arc::make_mut(&mut styles).as_mut_slice(), mutations);
                 if let Some(plan) = Self::build_incremental_relayout_plan(d, &styles, mutations) {
                     // First, because the new layout already refreshes the
@@ -6554,7 +6559,7 @@ impl WebView {
                     self.note_direct(direct.into_iter());
                     self.resolved_styles_cache = styles.clone();
                     let mut shown = styles;
-                    self.apply_animation_overrides_to_styles(d, &mut shown);
+                    self.apply_animation_overrides_to_styles(d, &mut shown, &mut pseudo_styles);
                     if plan.target_nodes.len() == 1 {
                         let target_node = plan.target_nodes[0];
                         if self.apply_incremental_layout_for_node(
@@ -6601,7 +6606,7 @@ impl WebView {
             self.note_direct(Self::directly_set(mutations).into_iter());
             self.resolved_styles_cache = Arc::clone(&styles);
         }
-        self.apply_animation_overrides_to_styles(d, &mut styles);
+        self.apply_animation_overrides_to_styles(d, &mut styles, &mut pseudo_styles);
 
         self.layout_root = None;
         let layout_budget = self.layout_budget_for_document(d);
@@ -7245,7 +7250,7 @@ impl WebView {
 
         // Cache the cascade before applying ephemeral animation values.
         // Subsequent frames can now reuse computed styles safely.
-        self.apply_animation_overrides_to_styles(d, &mut styles);
+        self.apply_animation_overrides_to_styles(d, &mut styles, &mut pseudo_styles);
 
         #[cfg(feature = "debug_surf")]
         debug_surf!(

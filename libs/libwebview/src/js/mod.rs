@@ -47,6 +47,7 @@ mod lists;
 mod page_scroll;
 mod transformed;
 mod ready;
+mod keyframes;
 mod running;
 mod webapi;
 pub mod websocket;
@@ -4900,7 +4901,7 @@ impl JsRuntime {
         }
         for node_id in nodes {
             let Some(new_s) = after.style(node_id) else { continue };
-            if new_s.effects.transitions.iter().all(|known| known.duration_ms == 0) || !shown(node_id, true) {
+            if new_s.effects.transitions.iter().all(|known| known.duration_ms == 0 && known.delay_ms == 0) || !shown(node_id, true) {
                 continue;
             }
             let Some(old_s) = before.style(node_id) else { continue };
@@ -4908,7 +4909,7 @@ impl JsRuntime {
             // For each transition definition on this node, check if the
             // corresponding property changed between old and new styles.
             for tdef in &new_s.effects.transitions {
-                if tdef.duration_ms == 0 {
+                if tdef.duration_ms == 0 && tdef.delay_ms == 0 {
                     continue;
                 }
 
@@ -4962,7 +4963,7 @@ impl JsRuntime {
             let duration = u64::from(old.duration_ms.max(1));
             let fraction = (elapsed.min(duration) * 1000 / duration) as i32;
             let t = apply_timing(old.timing, fraction).clamp(0, 1000);
-            if let Some(current) = interpolate_decl(old.from_decl.as_ref(), &old.to_decl, t) {
+            if let Some(current) = keyframes::between(old.from_decl.as_ref().unwrap_or(&old.to_decl), &old.to_decl, t, None) {
                 new.from_decl = Some(current);
             }
             if new.from_decl.as_ref().is_some_and(|from| from.value == new.to_decl.value) {
@@ -4989,8 +4990,10 @@ impl JsRuntime {
                 None => return node == 0,
             }
         };
+        // One without a duration can still set its end.
+        let runs = |animation: &crate::style::AnimationDef| animation.duration_ms > 0 || animation.fill_forwards;
         let present = |node: usize, name: &str| styles.get(node).is_some_and(|s|
-            s.effects.animations.iter().any(|a| a.name == name && a.duration_ms > 0)) && rendered(node);
+            s.effects.animations.iter().any(|a| a.name == name && runs(a))) && rendered(node);
         let mut cancelled = Vec::new();
         self.active_animations.retain(|a| {
             let stays = present(a.node_id, &a.keyframe_name);
@@ -5008,7 +5011,7 @@ impl JsRuntime {
                 continue;
             }
             'anim: for adef in &style.effects.animations {
-                if adef.name.is_empty() || adef.duration_ms == 0 {
+                if adef.name.is_empty() || !runs(adef) {
                     continue;
                 }
                 if self.completed_animations.iter().any(|(node, name, _)|
@@ -5025,7 +5028,7 @@ impl JsRuntime {
                 self.active_animations.push(ActiveAnimation {
                     node_id,
                     keyframe_name: adef.name.clone(),
-                    duration_ms: adef.duration_ms,
+                    duration_ms: adef.duration_ms.max(1),
                     timing: adef.timing,
                     delay_ms: adef.delay_ms,
                     iteration_count: adef.iteration_count,
@@ -5157,6 +5160,8 @@ impl JsRuntime {
         &mut self,
         delta_ms: u64,
         keyframe_sets: &[KeyframeSet],
+        // Without values of animations.
+        styles: &[crate::style::ComputedStyle],
     ) -> (bool, Vec<(NodeId, Vec<Declaration>)>) {
         let mut overrides: Vec<(NodeId, Vec<Declaration>)> = Vec::new();
         let mut any_active = false;
@@ -5208,7 +5213,7 @@ impl JsRuntime {
                 // An empty override asks the renderer to restore base style.
                 Vec::new()
             } else {
-                interpolate_keyframe(kf, apply_timing(anim.timing, t).clamp(0, 1000))
+                keyframes::values(kf, anim.node_id, styles, anim.timing, t)
             };
             ended |= finished;
             if finished {
@@ -5225,12 +5230,11 @@ impl JsRuntime {
         let transitions = core::mem::take(&mut self.active_transitions);
         let mut keep_transitions = Vec::new();
         for mut tr in transitions {
-            if tr.duration_ms == 0 {
-                continue;
-            }
             tr.elapsed_ms += delta_ms;
             let elapsed = tr.elapsed_ms.saturating_sub(tr.delay_ms as u64);
-            let t_raw = ((elapsed * 1000) / tr.duration_ms as u64).min(1000) as i32;
+            let t_raw = if tr.elapsed_ms < u64::from(tr.delay_ms) { 0 } else {
+                if tr.duration_ms == 0 { 1000 } else { ((elapsed * 1000) / u64::from(tr.duration_ms)).min(1000) as i32 }
+            };
             let t = apply_timing(tr.timing, t_raw).clamp(0, 1000);
             let mut report = |event, elapsed| events.push((tr.node_id, event, style_events::css_name(&tr.to_decl.property), elapsed));
             if tr.elapsed_ms >= u64::from(tr.delay_ms) && !core::mem::replace(&mut tr.started, true) {
@@ -5240,7 +5244,7 @@ impl JsRuntime {
                 report("transitionend", u64::from(tr.duration_ms));
             }
 
-            let decl = interpolate_decl(tr.from_decl.as_ref(), &tr.to_decl, t);
+            let decl = keyframes::between(tr.from_decl.as_ref().unwrap_or(&tr.to_decl), &tr.to_decl, t, None);
             if let Some(d) = decl {
                 overrides.push((tr.node_id, vec![d]));
             }
@@ -9158,78 +9162,6 @@ fn native_request_animation_frame(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // Animation / transition interpolation
 // ═══════════════════════════════════════════════════════════
 
-/// Interpolate a complete keyframe set at time `t` (0–1000 fixed-point).
-fn interpolate_keyframe(kf: &KeyframeSet, t: i32) -> Vec<crate::css::Declaration> {
-    if kf.stops.is_empty() {
-        return Vec::new();
-    }
-
-    // Keep per-mille precision. Rounding to whole percentages visibly
-    // stutters on long animations, especially for pixel translations.
-    let next = kf.stops.partition_point(|stop| stop.offset * 10 < t);
-    if next == 0 || next == kf.stops.len() {
-        return kf.stops[next.min(kf.stops.len() - 1)].declarations.clone();
-    }
-    let prev = &kf.stops[next - 1];
-    let next = &kf.stops[next];
-    if next.offset * 10 == t {
-        return next.declarations.clone();
-    }
-    let span = ((next.offset - prev.offset) * 10).max(1);
-    let seg_t = ((t - prev.offset * 10) * 1000 / span).clamp(0, 1000);
-
-    let mut result = Vec::new();
-    for next_decl in &next.declarations {
-        let from_decl = prev.declarations.iter().find(|d| {
-            core::mem::discriminant(&d.property) == core::mem::discriminant(&next_decl.property)
-        });
-        if let Some(blended) = interpolate_decl(from_decl, next_decl, seg_t) {
-            result.push(blended);
-        }
-    }
-    result
-}
-
-/// Interpolate one declaration from `from` to `to` at `t` (0–1000).
-fn interpolate_decl(
-    from: Option<&crate::css::Declaration>,
-    to: &crate::css::Declaration,
-    t: i32,
-) -> Option<crate::css::Declaration> {
-    use crate::css::CssValue;
-
-    let from_val = from.map(|d| &d.value);
-    let blended = match (&from_val, &to.value) {
-        (Some(CssValue::Keyword(a)), CssValue::Keyword(b))
-            if matches!(to.property, Property::Transform) =>
-        {
-            interpolate_transform_value(a, b, t).map(CssValue::Keyword)?
-        }
-        (Some(CssValue::Number(a)), CssValue::Number(b)) => CssValue::Number(lerp_i32(*a, *b, t)),
-        (Some(CssValue::Length(a, ua)), CssValue::Length(b, ub)) if ua == ub => {
-            CssValue::Length(lerp_i32(*a, *b, t), *ub)
-        }
-        (Some(CssValue::Percentage(a)), CssValue::Percentage(b)) => {
-            CssValue::Percentage(lerp_i32(*a, *b, t))
-        }
-        (Some(CssValue::Color(a)), CssValue::Color(b)) => CssValue::Color(lerp_color(*a, *b, t)),
-        _ => {
-            if t >= 1000 {
-                to.value.clone()
-            } else if let Some(f) = from_val {
-                f.clone()
-            } else {
-                to.value.clone()
-            }
-        }
-    };
-
-    Some(crate::css::Declaration {
-        property: to.property.clone(),
-        value: blended,
-        important: to.important,
-    })
-}
 
 /// Linear interpolation for i32 fixed-point values.
 #[inline]
@@ -9499,6 +9431,7 @@ const ANIMATABLE_PROPERTIES: &[Property] = &[
     Property::Order,
     Property::ZIndex,
     Property::Transform,
+    Property::Visibility,
 ];
 
 /// A size that depends on its container, as hundredths of px and percent.
@@ -9576,6 +9509,11 @@ fn computed_style_to_decl(
         Property::RowGap => CssValue::Length(s.row_gap * 100, Unit::Px),
         Property::ColumnGap => CssValue::Length(s.column_gap * 100, Unit::Px),
         Property::Order => CssValue::Number(s.order),
+        Property::Visibility => CssValue::Keyword(String::from(match s.visibility {
+            crate::style::Visibility::Visible => "visible",
+            crate::style::Visibility::Hidden => "hidden",
+            crate::style::Visibility::Collapse => "collapse",
+        })),
         Property::ZIndex => CssValue::Number(s.z_index),
         Property::Transform => CssValue::Keyword(format!(
             "translate({}px, {}px) translate({}%, {}%) scale({}, {}) rotate({}deg)",

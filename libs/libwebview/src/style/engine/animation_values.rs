@@ -113,7 +113,7 @@ fn set_names<D: Clone>(entries: &mut Vec<D>, list: &str, unnamed: impl Fn() -> D
     }
     entries.truncate(names.len().max(1));
     for (entry, name) in entries.iter_mut().zip(names) {
-        set(entry, name.trim().to_ascii_lowercase());
+        set(entry, name.trim().trim_matches(['"', '\'']).to_string());
     }
 }
 
@@ -210,7 +210,10 @@ fn parse_animation_shorthand(s: &str) -> Vec<AnimationDef> {
         }
         let mut def = UNNAMED_ANIMATION;
         let mut time_count = 0u32;
-        for tok in &tokens {
+        for word in &tokens {
+            // Only the name depends on the case.
+            let lower = word.to_ascii_lowercase();
+            let tok = &lower.as_str();
             if tok.strip_suffix("ms").or_else(|| tok.strip_suffix('s'))
                 .is_some_and(|number| number.parse::<f32>().is_ok())
             {
@@ -236,7 +239,7 @@ fn parse_animation_shorthand(s: &str) -> Vec<AnimationDef> {
             } else if let Ok(n) = tok.parse::<u32>() {
                 def.iteration_count = n;
             } else if !tok.is_empty() && def.name.is_empty() {
-                def.name = tok.to_ascii_lowercase();
+                def.name = word.trim_matches(['"', '\'']).to_string();
             }
         }
         if !def.name.is_empty() {
