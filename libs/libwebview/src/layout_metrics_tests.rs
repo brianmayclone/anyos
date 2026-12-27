@@ -3907,3 +3907,18 @@ fn pictures_named_by_content_are_wanted_and_shown() {
     page.relayout();
     assert_eq!(["a", "b"].map(|id| { let r = rect(&page, id); (r.2, r.3) }), [(60, 20); 2]);
 }
+
+/// Comments may stand anywhere before a block, also inside of a condition.
+#[test]
+fn comments_in_conditions_and_selectors_are_left_out() {
+    let mut page = WebView::new_headless(800, 600);
+    page.set_html_no_js(r#"<style>div{width:10px}
+        @media screen and
+        /*(min-width: 9992px)*/
+        (min-width: 40em) { #a { width: 20px } }
+        @media /* , { } */ (max-width: 90em) { #b { width: 30px } }
+        @supports /* no */ (display: flex) { #c { width: 40px } }
+        #d/* one { */.x, /* two */ #e { width: 50px }</style>
+        <div id=a></div><div id=b></div><div id=c></div><div id=d class=x></div><div id=e></div>"#);
+    assert_eq!(["a", "b", "c", "d", "e"].map(|id| rect(&page, id).2), [20, 30, 40, 50, 50]);
+}
