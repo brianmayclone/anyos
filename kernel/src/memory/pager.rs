@@ -281,7 +281,11 @@ pub fn pageout(addr: u64, len: u64) -> Result<usize, swap::SwapError> {
 pub fn reclaim_if_low(fault: u64) {
     let low = (physical::total_frames() / 8).min(16384);
     let free = physical::free_frame_count();
-    if free >= 2 * low || swap::stats().free_pages == 0 {
+    if free >= 2 * low {
+        return;
+    }
+    crate::memory::stacks::release_warm();
+    if swap::stats().free_pages == 0 {
         return;
     }
     // anyOS uses bounded reclaim, not an OOM killer. Bias only the

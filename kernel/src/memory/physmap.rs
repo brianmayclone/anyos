@@ -347,6 +347,8 @@ pub fn init(boot_info: &BootInfo) {
 
     // Installed before the first process copies the kernel's PML4 entries.
     JOIN_PDPT.store(unsafe { child_table(pml4, JOIN_PML4_INDEX) } as u64, Ordering::Release);
+    #[cfg(target_arch = "x86_64")]
+    super::stacks::init(unsafe { child_table(pml4, super::stacks::PML4_INDEX) } as u64);
 
     // TLB flush is not strictly needed yet — nobody has touched
     // physmap addresses pre-init — but a CR3 reload is the cheapest

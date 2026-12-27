@@ -532,7 +532,7 @@ Stack layout (8 MiB, grows downward):
   └─────────────────────┘  ← stack_bottom
 ```
 
-Kernel stacks have a similar mechanism with a dedicated guard page at the bottom of each 512 KiB kernel stack, plus a canary word above the guard for early detection.
+Kernel stacks have a similar mechanism with a dedicated guard page at the bottom of each 512 KiB kernel stack, plus a canary word above the guard for early detection. On x86_64 they have an address range of their own (`kernel/src/memory/stacks.rs`): each stack ends a slot of 4 MiB, its frames are free as soon as the thread is gone, and the slot is used again only after all processors have forgotten its addresses.
 
 **Source:** `kernel/src/task/loader.rs` (guard page allocation), `kernel/src/arch/x86/idt.rs` (fault handler)
 

@@ -144,18 +144,26 @@ context_switch:
     jne .bad_checksum            ; fields modified since save = corruption
 
     ; 3. Range validation for heap-corrupted CpuContext.
-    ; RSP must be >= KERNEL_VMA (0xFFFFFFFF80100000) — covers both:
-    ;   - boot/idle stacks in BSS area (0xFFFFFFFF803xxxxx)
-    ;   - heap-allocated thread stacks (0xFFFFFFFF82xxxxxx+)
+    ; RSP must be one of:
+    ;   - boot/idle stacks in the kernel image (>= 0xFFFFFFFF80100000)
+    ;   - stacks of threads in their own 64 GiB range (memory/stacks.rs)
     ; RIP must be in kernel code range (>= KERNEL_VMA AND < HEAP_START)
     ;   because context_switch RIP is always a kernel text address.
     ; At this point we have NOT modified RSP or loaded any new state.
 
-    ; Check RSP >= 0xFFFFFFFF80100000 (kernel virtual base)
+    ; Check RSP. An empty stack points right behind the last slot at most.
+    mov rax, [rsi + 120]
+    mov rcx, 0xFFFFC88000000000  ; BASE in memory/stacks.rs
+    sub rax, rcx
+    mov rcx, 0x1000000000        ; SLOTS * SLOT_BYTES
+    cmp rax, rcx
+    jbe .rsp_ok
     mov rax, [rsi + 120]
     mov rcx, 0xFFFFFFFF80100000
     cmp rax, rcx
-    jb .bad_ctx                 ; RSP below kernel = corrupt
+    jb .bad_ctx                 ; neither a stack nor the kernel = corrupt
+.rsp_ok:
+    mov rcx, 0xFFFFFFFF80100000
 
     ; Check RIP >= 0xFFFFFFFF80100000 (kernel text)
     mov rax, [rsi + 128]

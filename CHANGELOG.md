@@ -21,6 +21,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **USB sticks and other USB 2 devices are found on more computers.** The driver for USB 3
   controllers asked a device its first question without the pause it needs after it got its
   address. It now waits, asks again, and then asks in the way Windows does.
+- **Computers with little memory stay usable after programs with many threads.** The memory of a
+  thread's kernel stack is free again as soon as the thread has ended. Before, the kernel kept it
+  until the next start, and new programs could fail although hardly anything was running
+  ([#2390](https://github.com/brianmayclone/anyos/issues/2390)).
 
 ## 0.5.6915 (2026-12-27)
 

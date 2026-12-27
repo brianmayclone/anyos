@@ -348,7 +348,7 @@ extern "C" fn ap_entry() -> ! {
 
     crate::task::scheduler::register_ap_idle(cpu_id);
     let idle_kstack = crate::task::scheduler::idle_stack_top(cpu_id);
-    assert!(idle_kstack >= 0xFFFF_FFFF_8000_0000, "missing AP idle stack");
+    assert!(crate::memory::stacks::plausible(idle_kstack), "missing AP idle stack");
 
     // This final transition must never use the temporary stack again,
     // including the frame pointer. Publish READY (0 -> 1) only after

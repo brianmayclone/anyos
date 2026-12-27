@@ -15,6 +15,8 @@ pub mod physical;
 pub mod pager;
 pub mod physmap;
 pub mod slab;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod stacks;
 pub mod swap;
 #[cfg(target_arch = "x86_64")]
 pub mod virtual_mem;

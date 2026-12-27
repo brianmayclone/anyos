@@ -13,6 +13,13 @@ use crate::task::capabilities::CapSet;
 use crate::task::context::CpuContext;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+const PAGE_SIZE: usize = 4096;
+
+#[cfg(target_arch = "x86_64")]
+use crate::memory::stacks::KernelStack;
+#[cfg(target_arch = "aarch64")]
+use PageAlignedStack as KernelStack;
+
 /// A page-aligned kernel stack allocation.
 ///
 /// The kernel heap allocator (`heap.rs`) ignores the `align` field in `Layout` and
@@ -24,8 +31,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 /// manually round the pointer up to the next 4K boundary.  The guard page is
 /// installed at that aligned pointer, which is guaranteed to be on a page owned
 /// exclusively by this stack.
-const PAGE_SIZE: usize = 4096;
-
+#[cfg(target_arch = "aarch64")]
 struct PageAlignedStack {
     /// Original pointer returned by the allocator (may not be page-aligned).
     raw_ptr: *mut u8,
@@ -38,9 +44,12 @@ struct PageAlignedStack {
 }
 
 // SAFETY: the raw pointer is owned exclusively; no aliasing across threads.
+#[cfg(target_arch = "aarch64")]
 unsafe impl Send for PageAlignedStack {}
+#[cfg(target_arch = "aarch64")]
 unsafe impl Sync for PageAlignedStack {}
 
+#[cfg(target_arch = "aarch64")]
 impl PageAlignedStack {
     /// Allocate a zero-filled, page-aligned stack of `size` usable bytes.
     fn alloc(size: usize) -> Option<Self> {
@@ -73,6 +82,7 @@ impl PageAlignedStack {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
 impl Drop for PageAlignedStack {
     fn drop(&mut self) {
         use alloc::alloc::dealloc;
@@ -293,7 +303,7 @@ pub struct Thread {
     pub tid: u32,
     pub state: AtomicThreadState,
     pub context: CpuContext,
-    pub kernel_stack: PageAlignedStack,
+    pub(crate) kernel_stack: KernelStack,
     pub priority: u8,
     /// Batch workers keep their normal priority but do not preempt a
     /// running task immediately when they wake from a blocking operation.
@@ -587,9 +597,8 @@ impl Thread {
     }
 
     /// Threads that join a running program, and kernel workers that opt in,
-    /// use a smaller guarded stack. Stacks come from the kernel heap, which
-    /// is much smaller than the RAM, so their size limits the threads of all
-    /// programs together. A browser needs hundreds of them. The deepest use
+    /// use a smaller guarded stack. Its memory is in use as long as the thread
+    /// lives, and a browser needs hundreds of threads. The deepest use
     /// measured there, with DLL loading and process creation, was 86 KiB.
     pub(super) fn new_worker(
         entry: extern "C" fn(),
@@ -619,15 +628,11 @@ impl Thread {
             tid = NEXT_TID.fetch_add(1, Ordering::Relaxed);
         }
 
-        // Allocate kernel stack with 4096-byte alignment so set_guard_page()
-        // marks only the first page of the stack — not adjacent heap data.
-        let stack = PageAlignedStack::alloc(size)?;
+        let stack = KernelStack::alloc(size)?;
         let stack_top = stack.as_ptr() as u64 + stack.len() as u64;
 
         // Write canary at the first word ABOVE the guard page.
         // Layout (low → high): [guard page 4K | canary 8B | ... usable stack ... | stack_top]
-        // alloc_zeroed has already demand-paged all frames including the guard page itself,
-        // so set_guard_page can immediately mark it PRESENT=0 without a prior touch.
         // The canary lives at ptr+PAGE_SIZE (PRESENT=1) and is safe to read back.
         unsafe {
             *((stack.as_ptr() as usize + PAGE_SIZE) as *mut u64) = STACK_CANARY;
@@ -635,8 +640,11 @@ impl Thread {
 
         // Mark the very bottom 4 KiB as a guard page (PRESENT=0, PTE_GUARD=1).
         // Stack overflows beyond the canary trigger an immediate detectable #PF.
-        let bottom_va = crate::memory::address::VirtAddr::new(stack.as_ptr() as u64);
-        crate::memory::virtual_mem::set_guard_page(bottom_va);
+        // On x86_64 the stack comes without this page.
+        #[cfg(target_arch = "aarch64")]
+        crate::memory::virtual_mem::set_guard_page(
+            crate::memory::address::VirtAddr::new(stack.as_ptr() as u64),
+        );
 
         // Write exit trampoline address at stack_top - 8 so that when the
         // entry function does `ret`, it returns into kernel_thread_exit()
