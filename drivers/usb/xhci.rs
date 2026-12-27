@@ -97,6 +97,8 @@ const TRB_LINK: u32 = 6;
 const TRB_ENABLE_SLOT: u32 = 9;
 const TRB_DISABLE_SLOT: u32 = 10;
 const TRB_ADDRESS_DEVICE: u32 = 11;
+/// Of Address Device: block the SET_ADDRESS request
+const TRB_BSR: u32 = 1 << 9;
 const TRB_CONFIG_ENDPOINT: u32 = 12;
 const TRB_EVALUATE_CONTEXT: u32 = 13;
 const TRB_RESET_ENDPOINT: u32 = 14;
@@ -118,6 +120,8 @@ const TRB_DIR_IN: u32 = 1 << 16;
 
 // Completion codes (in event TRB status[31:24])
 const CC_SUCCESS: u8 = 1;
+const CC_BABBLE: u8 = 3;
+const CC_TRANSACTION_ERROR: u8 = 4;
 const CC_STALL: u8 = 6;
 const CC_SHORT_PACKET: u8 = 13;
 
@@ -200,6 +204,10 @@ type ResultHC<T> = Result<T, &'static str>;
 
 /// The controller answered and changed nothing.
 const COMMAND_REFUSED: &str = "xHCI: command failed";
+const NO_ANSWER: &str = "xHCI: device does not answer";
+/// Time for a device to take its new address. USB 2.0 section 9.2.6.3 grants
+/// 2 ms, many need more.
+const ADDRESS_MS: u32 = 10;
 
 /// Controller-owned memory. CPU accesses go through the higher-half direct
 /// map, including when a user process issues a filesystem call.
@@ -504,14 +512,15 @@ impl XhciController {
     }
 
     fn endpoint_command(&mut self, kind: u32, id: u8, dci: usize, param: u64) -> ResultHC<u8> {
+        self.command_trb(kind, (id as u32) << 24 | (dci as u32) << 16 | kind << 10, param)
+    }
+
+    fn command_trb(&mut self, kind: u32, ctrl: u32, param: u64) -> ResultHC<u8> {
         if self.halted {
             return Err("xHCI: halted");
         }
-        let at = self.cmd.submit(&[Trb {
-            param,
-            status: 0,
-            ctrl: (id as u32) << 24 | (dci as u32) << 16 | kind << 10,
-        }]);
+        let id = ctrl >> 24;
+        let at = self.cmd.submit(&[Trb { param, status: 0, ctrl }]);
         self.doorbell(0, 0);
         let event =
             self.wait_event(|e| (e.ctrl >> 10) & 63 == TRB_CMD_COMPLETION && e.param == at)?;
@@ -612,8 +621,9 @@ impl XhciController {
                         dci,
                         cc
                     );
-                    if cc == CC_STALL && dci == 1 {
-                        // Rejecting an optional class request halts EP0. Reset
+                    if dci == 1 && matches!(cc, CC_STALL | CC_BABBLE | CC_TRANSACTION_ERROR) {
+                        // Rejecting an optional class request halts EP0, and
+                        // so does a device that did not answer. Reset
                         // the endpoint and skip the failed TD's remaining
                         // stages, preserving the producer cycle at ring wrap.
                         // A new SETUP clears the control pipe's device stall.
@@ -622,10 +632,11 @@ impl XhciController {
                         self.endpoint_command(TRB_RESET_ENDPOINT, id, dci, 0)?;
                         self.endpoint_command(TRB_SET_DEQUEUE, id, dci, dequeue)?;
                     }
-                    return Err(if cc == CC_STALL {
-                        "xHCI: endpoint stalled"
-                    } else {
-                        "xHCI: transfer failed"
+                    return Err(match cc {
+                        CC_STALL => "xHCI: endpoint stalled",
+                        CC_TRANSACTION_ERROR => NO_ANSWER,
+                        CC_BABBLE => "xHCI: device sent too much",
+                        _ => "xHCI: transfer failed",
                     });
                 }
             }
@@ -811,7 +822,8 @@ impl XhciController {
         Ok(())
     }
 
-    fn enumerate(&mut self, path: Path, psi: u32, addr: u8) -> ResultHC<UsbDevice> {
+    /// A slot for a new device. `silent` leaves the device at address zero.
+    fn address(&mut self, path: Path, psi: u32, addr: u8, silent: bool) -> ResultHC<(usize, UsbSpeed, u16)> {
         let (speed, initial) = match psi {
             PSI_LOW => (UsbSpeed::Low, 8),
             PSI_FULL => (UsbSpeed::Full, 8),
@@ -850,9 +862,53 @@ impl XhciController {
         self.input.clear();
         self.slot_input(idx, psi, 1, 1 << 1);
         self.endpoint_input(idx, 1, 4, initial);
-        self.command(TRB_ADDRESS_DEVICE, id, self.input.0)?;
+        let block = if silent { TRB_BSR } else { 0 };
+        self.command_trb(TRB_ADDRESS_DEVICE, (id as u32) << 24 | TRB_ADDRESS_DEVICE << 10 | block, self.input.0)?;
+        Ok((idx, speed, initial))
+    }
 
-        let head = self.descriptor(idx, DESC_DEVICE, 8)?;
+    /// Some devices only know hosts that first ask for 64 bytes of the
+    /// descriptor at address zero and then reset the port again, as Windows and
+    /// Linux do. The answer does not matter. The caller resets the port.
+    fn greet(&mut self, path: Path, psi: u32, addr: u8) {
+        if self.halted || self.slots.iter().any(|s| s.path == path) {
+            return;
+        }
+        if let Ok((idx, ..)) = self.address(path, psi, addr, true) {
+            let _ = self.control(idx, &SetupPacket {
+                bm_request_type: DIR_DEVICE_TO_HOST,
+                b_request: REQ_GET_DESCRIPTOR,
+                w_value: DESC_DEVICE,
+                w_index: 0,
+                w_length: 64,
+            });
+        }
+        self.drop_slot(path);
+    }
+
+    fn drop_slot(&mut self, path: Path) {
+        if let Some(idx) = self.slots.iter().position(|s| s.path == path && s.addr != 0) {
+            self.disable(idx);
+        }
+    }
+
+    /// The first question to a device. It may still be busy with its address.
+    fn first_descriptor(&mut self, idx: usize) -> ResultHC<[u8; 8]> {
+        for _ in 0..2 {
+            match self.descriptor(idx, DESC_DEVICE, 8) {
+                Err(NO_ANSWER) => crate::arch::x86::pit::delay_ms(ADDRESS_MS),
+                other => return other.map(|d| d[..8].try_into().unwrap()),
+            }
+        }
+        self.descriptor(idx, DESC_DEVICE, 8).map(|d| d[..8].try_into().unwrap())
+    }
+
+    fn enumerate(&mut self, path: Path, psi: u32, addr: u8) -> ResultHC<UsbDevice> {
+        let (idx, speed, initial) = self.address(path, psi, addr, false)?;
+        let (id, port) = (self.slots[idx].id, self.slots[idx].port);
+        crate::arch::x86::pit::delay_ms(ADDRESS_MS);
+
+        let head = self.first_descriptor(idx)?;
         let mps = match (speed, head[7]) {
             (UsbSpeed::Super, 9) => 512,
             (UsbSpeed::High, 64) => 64,
@@ -1019,9 +1075,7 @@ impl XhciController {
         }
         let result = self.enumerate(path, psi, addr);
         if result.is_err() {
-            if let Some(idx) = self.slots.iter().position(|s| s.path == path && s.addr != 0) {
-                self.disable(idx);
-            }
+            self.drop_slot(path);
         }
         result
     }
@@ -1833,11 +1887,20 @@ fn poll_controller(index: usize, boot: bool) {
             XHCI_CTRL.lock().hosts[index].trouble[port as usize] = Some("no connection after the reset");
             continue;
         }
-        let psi = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
+        let mut psi = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
+        let path = Path { root: port, ..Path::default() };
+        if link::greets(psi >= PSI_SUPER, attempts) {
+            let mut guard = XHCI_CTRL.lock();
+            if let Ok(addr) = guard.new_address() {
+                guard.hosts[index].greet(path, psi, addr);
+            }
+            drop(guard);
+            status = reset_port(op, off, false);
+            psi = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
+        }
         let result = {
             let mut guard = XHCI_CTRL.lock();
             guard.new_address().and_then(|addr| {
-                let path = Path { root: port, ..Path::default() };
                 let dev = guard.hosts[index].attach(path, psi, addr)?;
                 let host = &mut guard.hosts[index];
                 host.ports[port as usize] = RootPort::Bound;
