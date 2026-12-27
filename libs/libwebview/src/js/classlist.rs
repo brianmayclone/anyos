@@ -411,3 +411,23 @@ fn interfaces_convert_objects_with_their_own_methods() {
     let seen = page.js_runtime().engine.vm().get_global("window").get_property("seen").to_js_string();
     assert_eq!(seen, "OK,noOK");
 }
+
+#[test]
+fn text_assigned_to_class_list_becomes_the_class() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html(r#"<p id=t class=a></p><script>
+        const made = document.createElement('i'), log = [];
+        for (const e of [t, made]) {
+            e.classList = 'b c';
+            const list = e.classList;
+            log.push(list.length + e.className, list === e.classList);
+            e.classList = 'd';
+            log.push(list.contains('d') + e.getAttribute('class'), list === e.classList);
+            list.add('x'); log.push(e.className);
+            e.className = 'y'; log.push(list.value);
+        }
+        window.seen = log.join();
+    </script>"#);
+    let seen = page.js_runtime().engine.vm().get_global("window").get_property("seen").to_js_string();
+    assert_eq!(seen, "2b c,true,trued,true,d x,y,2b c,true,trued,true,d x,y");
+}

@@ -1174,9 +1174,19 @@ mod style_names;
 
 fn install_element_views(obj: &mut JsObject) {
     inline_style::install(obj);
-    for name in ["classList", "dataset"] {
-        obj.properties.insert(name.into(), Property::accessor(Some(accessor_fn(name, false, el_view)), None));
-    }
+    obj.properties.insert("classList".into(), Property::accessor(
+        Some(accessor_fn("classList", false, el_view)), Some(accessor_fn("classList", true, set_class_list)),
+    ));
+    obj.properties.insert("dataset".into(), Property::accessor(Some(accessor_fn("dataset", false, el_view)), None));
+}
+
+/// The list of an element that somebody asked for.
+const CLASS_LIST: &str = "\0classList";
+
+/// `classList` is [SameObject, PutForwards=value].
+fn set_class_list(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let value = arg_string(vm, args, 0);
+    el_set_attribute(vm, &[JsValue::String("class".into()), JsValue::String(value.into())])
 }
 
 fn el_view(vm: &mut Vm, _: &[JsValue]) -> JsValue {
@@ -1187,6 +1197,11 @@ fn el_view(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     }
     let view = match name {
         "classList" => {
+            // The setter stays, so the list has a place of its own.
+            let known = vm.current_this.get_property(CLASS_LIST);
+            if known.is_object() {
+                return known;
+            }
             let value = vm.current_this.get_property("__dom_prop_className");
             let class = match value {
                 JsValue::String(s) => s,
@@ -1195,7 +1210,9 @@ fn el_view(vm: &mut Vm, _: &[JsValue]) -> JsValue {
                     _ => String::new().into(),
                 },
             };
-            classlist::make_class_list(vm, node_id, &class)
+            let list = classlist::make_class_list(vm, node_id, &class);
+            vm.current_this.set_hidden_property(CLASS_LIST.into(), list.clone());
+            return list;
         }
         "dataset" => make_dataset(vm, node_id),
         _ => return JsValue::Undefined,
@@ -1924,7 +1941,7 @@ pub(super) fn cache_class(element: &JsValue, value: &JsValue) {
     let class = if value.is_null() { JsValue::String(String::new().into()) } else { value.clone() };
     element.set_hidden_property("__classAttribute".into(), value.clone());
     element.set_hidden_property(reflected_storage_name("className"), class.clone());
-    element.get_property("classList").set_property("__value".into(), class);
+    element.get_property(CLASS_LIST).set_property("__value".into(), class);
 }
 
 // Keep id, getAttribute and hasAttribute coherent between layout commits.
