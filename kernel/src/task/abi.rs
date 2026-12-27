@@ -25,6 +25,8 @@ pub const LINUX_MAX_USER_PRIORITY: u8 = NORMAL_USER_PRIORITY;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbiPersonality {
     AnyOs,
+    /// 64-bit Linux process. On ARM64 it has the ABI of that processor, like
+    /// the Android and macOS processes below.
     LinuxX86_64,
     WindowsX86_64,
     /// i386 Windows application, using WXE services via an in-process 64-bit gate.

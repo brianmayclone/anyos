@@ -8,6 +8,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 mod abi;
+#[cfg(target_arch = "aarch64")]
+pub(crate) mod arm64;
+#[cfg(target_arch = "aarch64")]
+mod numbers_arm64;
 #[cfg(target_arch = "x86_64")]
 mod venus;
 #[cfg(target_arch = "x86_64")]

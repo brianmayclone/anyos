@@ -16,3 +16,5 @@ pub mod smp;
 pub mod syscall;
 #[cfg(feature = "kunit")]
 pub(crate) mod program_test;
+#[cfg(feature = "kunit")]
+mod linux_call_test;

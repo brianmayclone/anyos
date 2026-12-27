@@ -217,28 +217,10 @@ _user_sync_handler:
     cmp     x1, #0x15           /* EC_SVC_AARCH64 */
     b.ne    .user_sync_not_svc
 
-    /* Syscall: x8=nr, x0-x5=args */
-    /* Reload args from saved frame (x0 was clobbered by ESR read) */
-    ldp     x1, x2, [sp, #(0 * 8)]   /* saved x0, x1 → arg0, arg1 */
-    ldp     x3, x4, [sp, #(2 * 8)]   /* saved x2, x3 → arg2, arg3 */
-    ldp     x5, x6, [sp, #(4 * 8)]   /* saved x4, x5 → arg4, arg5 */
-    ldr     x0, [sp, #(8 * 8)]       /* saved x8 → syscall nr */
-    cmp     x0, #10                  /* SYS_FORK */
-    b.eq    .user_sync_fork
-    /* x0=nr, x1=arg0, x2=arg1, x3=arg2, x4=arg3, x5=arg4, x6=arg5 */
-    bl      arm64_syscall_dispatch
-    /* Store return value in saved x0 position */
-    str     x0, [sp, #(0 * 8)]
-    mov     x0, xzr
-    bl      arm64_set_active_user_frame
-    bl      arm64_user_exception_exit
-    RESTORE_REGS
-    eret
-
-.user_sync_fork:
+    /* Number and arguments mean different things to each kind of program.
+     * The result goes into the frame. */
     mov     x0, sp
-    bl      arm64_syscall_fork
-    str     x0, [sp, #(0 * 8)]
+    bl      arm64_syscall
     mov     x0, xzr
     bl      arm64_set_active_user_frame
     bl      arm64_user_exception_exit

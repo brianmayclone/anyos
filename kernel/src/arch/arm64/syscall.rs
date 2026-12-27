@@ -5,70 +5,58 @@
 //! - X0-X5 = arguments
 //! - X0 = return value
 //!
-//! The SVC exception handler in exceptions.S saves the user context,
-//! extracts the syscall number from X8, and calls `arm64_syscall_dispatch`.
+//! The handler in exceptions.S saves the registers and calls `arm64_syscall`.
 
 use crate::arch::arm64::exceptions::ExceptionFrame;
 use crate::syscall::{
     SYS_FORK, SYS_MAP_FRAMEBUFFER, SYS_MMAP, SYS_MMAP64, SYS_MUNMAP, SYS_MUNMAP64, SYS_SBRK,
 };
 
-/// Dispatch a syscall from user space.
-///
-/// Called from exceptions.S after saving the user context.
-/// Arguments are passed in registers X0-X5, syscall number in X8.
+/// A program called the kernel. Its kind decides what the number means:
+/// 10 is fork for anyOS programs and fgetxattr for Linux programs.
 #[no_mangle]
-pub extern "C" fn arm64_syscall_dispatch(
-    nr: u64,
-    arg0: u64,
-    arg1: u64,
-    arg2: u64,
-    arg3: u64,
-    arg4: u64,
-    arg5: u64,
-) -> u64 {
-    // Forward to the common syscall dispatcher (5 args max)
-    let _ = arg5; // reserved for future use
+pub extern "C" fn arm64_syscall(frame: &mut ExceptionFrame) {
+    let abi = crate::task::scheduler::current_thread_abi();
+    frame.x[0] = if abi.is_linux() {
+        crate::syscall::linux::arm64::dispatch(abi, frame)
+    } else if frame.x[8] as u32 == SYS_FORK {
+        fork(frame)
+    } else {
+        native(frame)
+    };
+}
+
+/// Number in X8, up to five arguments in X0 to X4.
+fn native(frame: &ExceptionFrame) -> u64 {
+    let nr = frame.x[8] as u32;
+    let [arg0, arg1, arg2, arg3, arg4, ..] = frame.x;
 
     // Pointer-bearing syscalls that must keep full 64-bit arguments/returns
     // (cannot go through the u32-oriented dispatch_inner path).
-    match nr as u32 {
+    match nr {
         SYS_SBRK => return crate::syscall::handlers::sys_sbrk_u64(arg0 as i64),
         SYS_MMAP => return crate::syscall::handlers::sys_mmap_u64(arg0),
         SYS_MUNMAP => return crate::syscall::handlers::sys_munmap_u64(arg0, arg1),
         SYS_MMAP64 => return crate::syscall::handlers::sys_mmap64(arg0),
         SYS_MUNMAP64 => return crate::syscall::handlers::sys_munmap64(arg0, arg1),
-        SYS_MAP_FRAMEBUFFER => {
-            let r = crate::syscall::handlers::sys_map_framebuffer(arg0);
-            return if r == u32::MAX { u64::MAX } else { r as u64 };
-        }
+        SYS_MAP_FRAMEBUFFER => return extended(crate::syscall::handlers::sys_map_framebuffer(arg0)),
         _ => {}
     }
-
-    let ret = crate::syscall::dispatch_inner(nr as u32, arg0, arg1, arg2, arg3, arg4);
-    if ret == u32::MAX {
-        u64::MAX
-    } else {
-        ret as u64
-    }
+    extended(crate::syscall::dispatch_inner(nr, arg0, arg1, arg2, arg3, arg4))
 }
 
-/// Dispatch `fork()` from the ARM64 SVC path.
-///
-/// `fork()` needs the full saved EL0 register frame so the child can resume
-/// with an `eret`-based return path and X0=0.
-#[no_mangle]
-pub extern "C" fn arm64_syscall_fork(frame: *const ExceptionFrame) -> u64 {
-    let cpu_id = crate::arch::hal::cpu_id();
-    crate::task::scheduler::set_last_syscall(cpu_id, SYS_FORK);
-    let frame = unsafe { &*frame };
+/// The error value of native calls fills the whole register.
+fn extended(result: u32) -> u64 {
+    if result == u32::MAX { u64::MAX } else { result as u64 }
+}
+
+/// `fork()` needs the full saved register frame so the child can resume with
+/// an `eret`-based return path and X0=0.
+fn fork(frame: &ExceptionFrame) -> u64 {
+    crate::task::scheduler::set_last_syscall(crate::arch::hal::cpu_id(), SYS_FORK);
     let result = crate::syscall::handlers::sys_fork(frame);
     crate::task::scheduler::check_current_stack_canary(SYS_FORK);
-    if result == u32::MAX {
-        u64::MAX
-    } else {
-        result as u64
-    }
+    extended(result)
 }
 
 /// Initialize syscall handling for the BSP.

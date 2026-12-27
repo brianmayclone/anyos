@@ -1,0 +1,89 @@
+//! A Linux program calls the kernel with the numbers of ARM64.
+
+use super::program_test::{soon, Program, CODE, DATA};
+use crate::memory::{physical, physmap};
+use crate::task::{abi::AbiPersonality, scheduler};
+use core::sync::atomic::{AtomicU32, Ordering};
+
+core::arch::global_asm!(include_str!("linux_call_test_code.S"));
+
+extern "C" {
+    static linux_call_test_code: u8;
+    static linux_call_test_end: u8;
+}
+
+const EBADF: u64 = -9i64 as u64;
+const ENOSYS: u64 = -38i64 as u64;
+const NO_FILE: u64 = 99;
+
+/// Name, number, arguments and a check of the result, which also gets the
+/// number of the process.
+type Call = (&'static str, u64, [u64; 6], fn(u64, u64) -> bool);
+
+const CALLS: [Call; 7] = [
+    ("getpid", 172, [0; 6], |r, pid| r == pid),
+    ("gettid", 178, [0; 6], |r, pid| r != pid && r < 1 << 31),
+    // fork for programs of anyOS
+    ("fgetxattr", 10, [NO_FILE, 0, 0, 0, 0, 0], |r, _| r == EBADF),
+    ("close", 57, [NO_FILE, 0, 0, 0, 0, 0], |r, _| r == EBADF),
+    // getpid on x86-64
+    ("umount2", 39, [0; 6], |r, _| (r as i64) < 0),
+    ("reserved", 250, [0; 6], |r, _| r == ENOSYS),
+    ("mmap", 222, [0, 8192, 3, 0x22, u64::MAX, 0], |r, _| r as i64 > 0 && r % 4096 == 0),
+];
+
+static WORKER: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn leader() {
+    let new = scheduler::create_thread_in_current_process(CODE, DATA, 0, "kunit/linux", 100);
+    WORKER.store(new, Ordering::Release);
+    loop {
+        scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(10));
+    }
+}
+
+/// Runs in a thread of its own, like the programs of `program_test`.
+pub(super) fn run() -> Result<(), &'static str> {
+    // SAFETY: both labels are in the same piece of code.
+    let program = Program::new(unsafe {
+        let start = &raw const linux_call_test_code;
+        core::slice::from_raw_parts(start, (&raw const linux_call_test_end).offset_from(start) as usize)
+    })?;
+    let words = physmap::phys_to_virt(program.data).ok_or("data")?.cast::<u64>();
+    // SAFETY: the frame belongs to the test and holds more calls than these.
+    unsafe {
+        for (i, (_, number, arguments, _)) in CALLS.iter().enumerate() {
+            words.add(i * 8).write_volatile(*number);
+            for (n, a) in arguments.iter().enumerate() {
+                words.add(i * 8 + 1 + n).write_volatile(*a);
+            }
+        }
+        words.add(CALLS.len() * 8).write_volatile(u64::MAX);
+    }
+    WORKER.store(0, Ordering::Release);
+    let first = program.start(leader, AbiPersonality::LinuxX86_64)?;
+    // SAFETY: as above.
+    let result = |i: usize| unsafe { words.add(i * 8 + 7).read_volatile() };
+    let done = soon(|| result(CALLS.len()) == 1);
+    let worker = WORKER.load(Ordering::Acquire);
+    scheduler::kill_thread(worker);
+    scheduler::kill_thread(first);
+    if !soon(|| scheduler::thread_is_gone(worker) && scheduler::thread_is_gone(first)) {
+        return Err("the Linux program goes on after the end");
+    }
+    scheduler::waitpid(first);
+    if !done {
+        return Err("the Linux program did not finish its calls");
+    }
+    let mut right = true;
+    for (i, (name, number, _, check)) in CALLS.iter().enumerate() {
+        if !check(result(i), first as u64) {
+            crate::serial_println!(
+                "[kunit] Linux call {} ({}) returned {:#x} in process {}", name, number, result(i), first);
+            right = false;
+        }
+    }
+    physical::free_frame(program.code);
+    physical::free_frame(program.data);
+    if right { Ok(()) } else { Err("a Linux call has a wrong result") }
+}

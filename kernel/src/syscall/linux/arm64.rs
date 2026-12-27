@@ -1,0 +1,58 @@
+//! System calls of Linux programs on ARM64. They have their own numbers and
+//! registers. Behind this file both computers use the numbers of x86-64.
+
+use super::{linux_err, numbers_arm64, SyscallRegs, ENOSYS, ERESTARTNOINTR, ERESTARTSYS};
+use crate::arch::arm64::exceptions::ExceptionFrame;
+use crate::task::abi::AbiPersonality;
+
+const CLONE: u64 = 56;
+
+/// Number in X8, arguments in X0 to X5.
+pub(crate) fn dispatch(abi: AbiPersonality, frame: &ExceptionFrame) -> u64 {
+    // An unknown number must not be taken for one of x86-64.
+    let Some(number) = numbers_arm64::to_x86_64(frame.x[8]) else {
+        return linux_err(ENOSYS);
+    };
+    let mut regs = registers(number, frame);
+    let result = match abi {
+        AbiPersonality::LinuxX86_64 => super::dispatch(&mut regs),
+        AbiPersonality::AndroidX86_64 => super::dispatch_android(&mut regs),
+        AbiPersonality::MacX86_64 => super::dispatch_mac(&mut regs),
+        _ => return linux_err(ENOSYS),
+    };
+    // Signals are not delivered yet, so nothing could restart a call.
+    if [ERESTARTSYS, ERESTARTNOINTR].map(linux_err).contains(&result) {
+        return linux_err(super::EINTR);
+    }
+    result
+}
+
+fn registers(number: u64, frame: &ExceptionFrame) -> SyscallRegs {
+    let [a1, a2, a3, mut a4, mut a5, a6, ..] = frame.x;
+    if number == CLONE {
+        // ARM64 has the thread pointer before the address of the child number.
+        (a4, a5) = (a5, a4);
+    }
+    SyscallRegs {
+        rax: number,
+        rdi: a1,
+        rsi: a2,
+        rdx: a3,
+        r10: a4,
+        r8: a5,
+        r9: a6,
+        rip: frame.elr_el1,
+        rsp: frame.sp_el0,
+        rbp: frame.x[29],
+        r15: 0,
+        r14: 0,
+        r13: 0,
+        r12: 0,
+        r11: 0,
+        rcx: 0,
+        rbx: 0,
+        cs: 0,
+        rflags: 0,
+        ss: 0,
+    }
+}

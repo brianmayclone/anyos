@@ -7,11 +7,11 @@ use crate::memory::virtual_mem::{self, PAGE_NX, PAGE_USER, PAGE_WRITABLE, PTE_BO
 use crate::memory::{heap, physical, physmap, vma};
 use crate::sync::spinlock::Spinlock;
 use crate::syscall::SYS_GETPID;
-use crate::task::scheduler;
+use crate::task::{abi::AbiPersonality, scheduler};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-const CODE: u64 = 0x5000_0000;
-const DATA: u64 = CODE + 0x1000;
+pub(super) const CODE: u64 = 0x5000_0000;
+pub(super) const DATA: u64 = CODE + 0x1000;
 /// One only counts, the others also fill all vector registers.
 const WORKERS: usize = 4;
 const ROUNDS: usize = 24;
@@ -56,7 +56,7 @@ extern "C" fn leader() {
     scheduler::exit_current(7);
 }
 
-fn soon(done: impl Fn() -> bool) -> bool {
+pub(super) fn soon(done: impl Fn() -> bool) -> bool {
     let start = hal::timer_elapsed_ns();
     while !done() {
         if hal::timer_elapsed_ns() - start > 5_000_000_000 {
@@ -78,25 +78,52 @@ fn counters(data: *mut u64, worker: usize) -> (u64, u64) {
     unsafe { (data.add(worker * 8).read_volatile(), data.add(worker * 8 + 1).read_volatile()) }
 }
 
-fn round(number: usize, code: PhysAddr, data: PhysAddr) -> Result<(), &'static str> {
-    virtual_mem::zero_frame(data);
-    let words = physmap::phys_to_virt(data).ok_or("data")?.cast::<u64>();
+/// A program of one page of code and one page of data.
+pub(super) struct Program {
+    pub code: PhysAddr,
+    pub data: PhysAddr,
+}
+
+impl Program {
+    pub fn new(program: &[u8]) -> Result<Self, &'static str> {
+        assert!(program.len() <= 4096);
+        let code = physical::alloc_frame().ok_or("no memory")?;
+        let data = physical::alloc_frame().ok_or("no memory")?;
+        virtual_mem::zero_frame(code);
+        virtual_mem::zero_frame(data);
+        let page = physmap::phys_to_virt(code).ok_or("code")?.cast::<u8>();
+        // SAFETY: a fresh frame of RAM.
+        unsafe { page.copy_from_nonoverlapping(program.as_ptr(), program.len()) };
+        super::mmu::sync_code(page.cast(), 4096);
+        Ok(Self { code, data })
+    }
+
+    /// Runs `leader` as the first thread of a new process.
+    pub fn start(&self, leader: extern "C" fn(), abi: AbiPersonality) -> Result<u32, &'static str> {
+        let pd = virtual_mem::create_user_page_directory().ok_or("no memory")?;
+        let rights = PAGE_USER | PAGE_WRITABLE | PAGE_NX | PTE_BORROWED;
+        if !virtual_mem::map_page_in_pd(pd, VirtAddr::new(CODE), self.code, PAGE_USER | PTE_BORROWED)
+            || !virtual_mem::map_page_in_pd(pd, VirtAddr::new(DATA), self.data, rights)
+        {
+            return Err("no page");
+        }
+        let first = scheduler::spawn_blocked(leader, 100, "kunit/program");
+        vma::init_process(pd, 0x7000_0000);
+        scheduler::set_thread_user_info(first, pd, 0x6000_0000);
+        scheduler::set_thread_abi(first, abi);
+        scheduler::wake_thread(first);
+        Ok(first)
+    }
+}
+
+fn round(number: usize, program: &Program) -> Result<(), &'static str> {
+    virtual_mem::zero_frame(program.data);
+    let words = physmap::phys_to_virt(program.data).ok_or("data")?.cast::<u64>();
     STARTED.store(false, Ordering::Release);
     END.store(false, Ordering::Release);
     TIDS.iter().for_each(|tid| tid.store(0, Ordering::Release));
 
-    let pd = virtual_mem::create_user_page_directory().ok_or("no memory")?;
-    let rights = PAGE_USER | PAGE_WRITABLE | PAGE_NX | PTE_BORROWED;
-    if !virtual_mem::map_page_in_pd(pd, VirtAddr::new(CODE), code, PAGE_USER | PTE_BORROWED)
-        || !virtual_mem::map_page_in_pd(pd, VirtAddr::new(DATA), data, rights)
-    {
-        return Err("no page");
-    }
-    let first = scheduler::spawn_blocked(leader, 100, "kunit/program");
-    vma::init_process(pd, 0x7000_0000);
-    scheduler::set_thread_user_info(first, pd, 0x6000_0000);
-    scheduler::wake_thread(first);
-
+    let first = program.start(leader, AbiPersonality::AnyOs)?;
     if !soon(|| STARTED.load(Ordering::Acquire)) {
         return Err("the program does not start");
     }
@@ -158,18 +185,12 @@ extern "C" fn control() {
 }
 
 fn all_rounds() -> Result<usize, &'static str> {
-    let code = physical::alloc_frame().ok_or("no memory")?;
-    let data = physical::alloc_frame().ok_or("no memory")?;
-    virtual_mem::zero_frame(code);
-    let page = physmap::phys_to_virt(code).ok_or("code")?;
-    // SAFETY: a fresh frame of RAM, and the code between the labels.
-    unsafe {
+    super::linux_call_test::run()?;
+    // SAFETY: both labels are in the same piece of code.
+    let program = Program::new(unsafe {
         let from = &raw const program_test_code;
-        let len = (&raw const program_test_end).offset_from(from) as usize;
-        assert!(len <= 4096);
-        page.cast::<u8>().copy_from_nonoverlapping(from, len);
-    }
-    super::mmu::sync_code(page.cast(), 4096);
+        core::slice::from_raw_parts(from, (&raw const program_test_end).offset_from(from) as usize)
+    })?;
     let mut before = 0;
     for number in 0..ROUNDS {
         if number == WARM {
@@ -177,13 +198,13 @@ fn all_rounds() -> Result<usize, &'static str> {
             scheduler::sleep_until(hal::timer_current_ticks().wrapping_add(1500));
             before = available();
         }
-        round(number, code, data)?;
+        round(number, &program)?;
     }
     // The reaper releases the address spaces a little later.
     soon(|| available() + 8 >= before);
     let missing = before.saturating_sub(available());
-    physical::free_frame(code);
-    physical::free_frame(data);
+    physical::free_frame(program.code);
+    physical::free_frame(program.data);
     crate::serial_println!("[kunit] {} programs ended, {} pages missing", ROUNDS, missing);
     Ok(missing)
 }
