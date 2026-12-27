@@ -76,14 +76,27 @@ int WIN(GetCalendarInfoW, 24) GetCalendarInfoW(u32 locale, u32 calendar, u32 typ
     u16 name[85];
     return LCIDToLocaleName(locale, name, 85, 0) ? GetCalendarInfoEx(name, calendar, 0, type, out, room, value) : fail(87);
 }
+static int calendar_text(u32 locale, u32 calendar, u32 type, u16 *text, int room) {
+    if (type & 0x20000000) return fail(1004);
+    return GetCalendarInfoW(locale, calendar, type, text, room, 0);
+}
+// Only the Gregorian calendar exists.
+#define ONE_CALENDAR(c) ((c) == UINT32_MAX ? 1 : (c))
 int WIN(EnumCalendarInfoExW, 16)
 EnumCalendarInfoExW(int(API *each)(const u16 *, u32), u32 locale, u32 calendar, u32 type) {
     u16 text[256];
+    calendar = ONE_CALENDAR(calendar);
     if (!each) return fail(87);
-    if (calendar == UINT32_MAX) calendar = 1; // only the Gregorian calendar exists
-    if (type & 0x20000000) return fail(1004);
-    if (!GetCalendarInfoW(locale, calendar, type, text, 256, 0)) return 0;
+    if (!calendar_text(locale, calendar, type, text, 256)) return 0;
     each(text, calendar);
+    return 1;
+}
+int WIN(EnumCalendarInfoW, 16)
+EnumCalendarInfoW(int(API *each)(const u16 *), u32 locale, u32 calendar, u32 type) {
+    u16 text[256];
+    if (!each) return fail(87);
+    if (!calendar_text(locale, ONE_CALENDAR(calendar), type, text, 256)) return 0;
+    each(text);
     return 1;
 }
 int WIN(EnumTimeFormatsW, 12) EnumTimeFormatsW(int(API *each)(const u16 *), u32 locale, u32 flags) {

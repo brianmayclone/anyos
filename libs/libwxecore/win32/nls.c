@@ -398,6 +398,41 @@ static u32 mui_index(u32 id) {
         if (locales[i].id == id) return i;
     return 0;
 }
+static uintptr_t mui_preferences(void) {
+    u32 slot = __atomic_load_n(&mui_slot, __ATOMIC_ACQUIRE);
+    return slot == UINT32_MAX ? 0 : (uintptr_t)FlsGetValue(slot);
+}
+static int mui_prefer(uintptr_t packed) {
+    u32 slot = __atomic_load_n(&mui_slot, __ATOMIC_ACQUIRE);
+    if (slot == UINT32_MAX && packed) {
+        u32 fresh = FlsAlloc(NULL);
+        if (fresh == UINT32_MAX) return 0;
+        if (__atomic_compare_exchange_n(&mui_slot, &slot, fresh, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            slot = fresh;
+        else FlsFree(fresh);
+    }
+    return slot == UINT32_MAX || FlsSetValue(slot, (void *)packed);
+}
+u16 WIN(GetThreadUILanguage, 0) GetThreadUILanguage(void) {
+    u32 saved = GetLastError(), index = mui_preferences() & 255;
+    SetLastError(saved);
+    return index && index < sizeof locales / sizeof locales[0] ? locales[index].id : user_language(1);
+}
+// Zero asks for a language that a console can show, which is any here.
+u16 WIN(SetThreadUILanguage, 4) SetThreadUILanguage(u32 id) {
+    u32 saved = GetLastError(), index = mui_index((u16)id);
+    if (!(u16)id) return GetThreadUILanguage();
+    if (!index) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!mui_prefer(index)) return 0;
+    SetLastError(saved);
+    return (u16)id;
+}
+
+#ifdef _WIN64
 static u32 mui_hex(const u16 *s) {
     u32 id = 0;
     for (unsigned i = 0; i < 4; ++i) {
@@ -424,16 +459,7 @@ SetThreadPreferredUILanguages(u32 flags, const u16 *names, u32 *count) {
         }
         while (*names++) {}
     }
-    u32 slot = __atomic_load_n(&mui_slot, __ATOMIC_ACQUIRE);
-    if (slot == UINT32_MAX && n) {
-        u32 fresh = FlsAlloc(NULL);
-        if (fresh == UINT32_MAX) return 0;
-        if (__atomic_compare_exchange_n(&mui_slot, &slot, fresh, 0,
-                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-            slot = fresh;
-        else FlsFree(fresh);
-    }
-    if (slot != UINT32_MAX && !FlsSetValue(slot, (void *)packed)) return 0;
+    if (!mui_prefer(packed)) return 0;
     if (count) *count = n;
     SetLastError(saved);
     return 1;
@@ -447,8 +473,7 @@ GetThreadPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
         SetLastError(1004);
         return 0;
     }
-    u32 slot = __atomic_load_n(&mui_slot, __ATOMIC_ACQUIRE);
-    uintptr_t packed = slot == UINT32_MAX ? 0 : (uintptr_t)FlsGetValue(slot);
+    uintptr_t packed = mui_preferences();
     u32 indices[7], n = 0;
     for (; packed && n < 5; packed >>= MUI_BITS) {
         u32 index = packed & MUI_MASK;
