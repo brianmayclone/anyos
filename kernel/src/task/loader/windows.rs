@@ -1170,8 +1170,9 @@ fn map_pe_module_into_pd(
     let mut size = align_up(info.image_base - image_start + info.size_of_image as u64, PAGE_SIZE);
     let occupied = |start, size| virtual_mem::any_mapped_in_pd(pd_phys, start, size / PAGE_SIZE);
     // Two MSVC-built DLLs commonly have the same default ImageBase.
-    // Check both committed pages and reserved, uncommitted ranges.
-    if occupied(image_start, size) || reserve_image(pd_phys, image_start, size / PAGE_SIZE).is_err() {
+    // Check both committed pages and reserved, uncommitted ranges. Below the
+    // load floor every library moves.
+    if !info.i386 && image_start < PROGRAM_LOAD_ADDR || occupied(image_start, size) || reserve_image(pd_phys, image_start, size / PAGE_SIZE).is_err() {
         if info.i386 {
             return Err("wxe: PE32 address range occupied");
         }
@@ -2128,10 +2129,12 @@ fn inspect_pe_headers(
         {
             return Err("wxe: invalid PE32 image range");
         }
-    } else if allow_low_exe && image_base < PROGRAM_LOAD_ADDR {
+    } else if (allow_low_exe || read_u16(data, coff + 18)? & 0x2000 != 0) && image_base < PROGRAM_LOAD_ADDR {
+        // A library with such an address is moved, see map_pe_module_into_pd.
         if image_base < 0x10000 || image_base % 65536 != 0 {
             return Err("wxe: invalid low executable base");
         }
+        validate_user_image_range(PROGRAM_LOAD_ADDR, size_of_image as u64)?;
     } else {
         validate_user_image_range(image_base, size_of_image as u64)?;
     }

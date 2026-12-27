@@ -3432,13 +3432,19 @@ pub(crate) fn set_startup_show(pd: u64, show: Option<u8>) {
 
 /// The file that a path of a program means.
 fn dos_path_to_native(path: &str) -> Option<String> {
-    let native = dos_path_as_written(path)?;
+    let mut native = dos_path_as_written(path)?;
+    if crt::is_pe32() {
+        if let Some(rest) = below_sysnative(&native) {
+            native = alloc::format!("{}/Windows/System32{}", WXE_DRIVE_C_ROOT, rest);
+        }
+    }
     #[cfg(target_arch = "x86_64")]
     let native = appv::view(native);
     Some(native)
 }
 
 /// The same without a look at the files, for calls that only change the text.
+/// The alias `Sysnative` stays, since its target has another name.
 fn dos_path_as_written(path: &str) -> Option<String> {
     let mut raw = path.trim();
     if raw.is_empty() {
@@ -3498,13 +3504,7 @@ fn dos_path_as_written(path: &str) -> Option<String> {
             native.push(if ch == '\\' { '/' } else { ch });
         }
     }
-    let native = crate::fs::path::normalize(&native);
-    if crt::is_pe32() {
-        if let Some(rest) = below_sysnative(&native) {
-            return Some(alloc::format!("{}/Windows/System32{}", WXE_DRIVE_C_ROOT, rest));
-        }
-    }
-    Some(native)
+    Some(crate::fs::path::normalize(&native))
 }
 
 /// The part after `C:\Windows\Sysnative`. This alias exists only for 32-bit

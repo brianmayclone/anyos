@@ -222,6 +222,9 @@ fn load_parts(file: &File, len: u64, system: bool, gaps: bool) -> Option<Shared>
         return None;
     }
     let moves = info.dynamic_base && !system && info.reloc_rva != 0 && info.reloc_size != 0;
+    if !moves && info.image_base < PROGRAM_LOAD_ADDR {
+        return None; // The private path moves it.
+    }
     if gaps {
         info.gaps = Gaps::choose(&head, &info);
         // Gaps are only possible where the kernel keeps books on addresses.
