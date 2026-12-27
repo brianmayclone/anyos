@@ -64,6 +64,8 @@ cc -O2 -Wall -Wextra tests/compat/layer_pixels_host.c -o build/ci-tests/layer_pi
 build/ci-tests/layer_pixels
 # With the PulseAudio library, if the computer has it.
 python3 tests/audio/lxe_sound.py
+cc -O2 -Wall -Wextra tests/audio/wasapi_capture_host.c -o build/ci-tests/wasapi_capture
+build/ci-tests/wasapi_capture
 python3 tests/compat/serial_log_test.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored

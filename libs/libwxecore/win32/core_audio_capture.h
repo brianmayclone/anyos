@@ -16,7 +16,13 @@ static u32 sound_service(u32 op, void *data, u32 bytes) { return WxePlayback(op,
 #endif
 // The services for the sound of the system follow in the same order.
 enum { MIC_PRESENT = 10, SOURCE_ASK = 11, SOURCE_READ = 12, SOURCE_END = 13, SYSTEM = 3, SOURCE_RATE = 48000, PACKET = 480, SILENT = 2,
-       DISCONTINUITY = 1 };
+       DISCONTINUITY = 1,
+       PAUSE = 1, // instead of a number of bytes: nobody plays
+       // How long sound may be late, in ms, before silence takes its place. A
+       // microphone sends pieces of up to 100 ms. An output that stops for a
+       // moment, as on a busy host of a virtual machine, catches up afterwards:
+       // silence would tear a hole and move all later sound behind the picture.
+       LATE = 100, LATE_SYSTEM = 500 };
 static int refused[2]; // microphone, system
 
 static int microphone_ready(void) { return sound_service(MIC_PRESENT, NULL, 0) == 1; }
@@ -49,7 +55,7 @@ static void capture_packet(Object *o, const int16_t *sound) {
     // Several packets can arrive at once. Their times are one period apart, and
     // the clock pulls them gently.
     int64_t now = time_100ns(), behind = now - o->due;
-    int64_t when = o->due && behind < 2000000 && behind > -2000000 ? o->due + (behind >> 5) : now;
+    int64_t when = o->due && behind < 6000000 && behind > -6000000 ? o->due + (behind >> 5) : now;
     o->due = when + 100000;
     *p = (Packet){.frames = n, .flags = (sound ? 0 : SILENT) | (o->lost ? DISCONTINUITY : 0), .position = o->written,
                   .when = (u64)when};
@@ -93,8 +99,10 @@ static u32 API capture_work(void *data) {
             asked = sound_service(service + SOURCE_ASK, NULL, 0) == 0;
             retry = now + 1000;
         }
-        int delivered = 0;
-        for (int turn = 0; asked && turn < 8; ++turn) {
+        int delivered = 0, paused = 0;
+        // The rest of a pause comes before the sound that follows it.
+        int pausing = system && quiet && now - last >= 10;
+        for (int turn = 0; asked && !pausing && turn < 8; ++turn) {
             u32 got = sound_service(service + SOURCE_READ, (u8 *)sound + have, sizeof sound - have);
             if (got == UINT32_MAX) { // refused, ended by the user, or the device is gone
                 __atomic_store_n(no, 1, __ATOMIC_RELEASE);
@@ -102,13 +110,8 @@ static u32 API capture_work(void *data) {
                 have = 0;
                 break;
             }
-            if (!got) break;
-            // Programs play again. The pause before belongs in the recording.
-            for (; system && quiet && now - last >= 10; last += 10) {
-                enter(o);
-                capture_packet(o, NULL);
-                leave(o, 0);
-            }
+            if (got == PAUSE) paused = 1;
+            if (got <= PAUSE) break;
             last = now;
             quiet = 0;
             o->heard = 1;
@@ -119,10 +122,11 @@ static u32 API capture_work(void *data) {
             leave(o, 0);
             delivered = 1;
         }
-        // Silence replaces sound that does not come. Real sound arrives in
-        // pieces of up to 100 ms, that is not a gap yet.
+        // Silence replaces sound that does not come, not more at once than
+        // the program can take.
         if (now - last > 1000) last = now - 1000;
-        for (u32 wait = asked && o->heard && !(system && quiet) ? 100 : 10; now - last >= wait; last += 10) {
+        u32 wait = !asked || !o->heard || paused || (system && quiet) ? 10 : system ? LATE_SYSTEM : LATE;
+        for (int turn = 0; now - last >= wait && turn < 8; ++turn, last += 10) {
             // The end of the last sound first
             if (have) __builtin_memset((u8 *)sound + have, 0, sizeof sound - have);
             enter(o);
