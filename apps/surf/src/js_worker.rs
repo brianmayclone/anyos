@@ -164,7 +164,14 @@ pub(crate) fn submit(req: JsWorkerRequest) -> Result<(), JsWorkerRequest> {
     }
 }
 
+/// Only for the UI thread, which also starts a worker for jobs left behind.
 pub(crate) fn drain_results() -> Vec<JsWorkerResult> {
+    acquire(&REQUEST_LOCK);
+    let queued = unsafe { REQUEST_QUEUE.as_ref().is_some_and(|q| !q.is_empty()) };
+    release(&REQUEST_LOCK);
+    if queued {
+        ensure_worker();
+    }
     acquire(&RESULT_LOCK);
     let results = unsafe {
         RESULT_QUEUE
@@ -373,6 +380,26 @@ pub(crate) fn run_web_socket_job(
     }
 }
 
+/// Freeing a large page takes long. Leave the queue to another worker first,
+/// so that the page that follows does not wait for it.
+fn free_abandoned(state: libwebview::JsExecutionState, epoch: u32) {
+    acquire(&REQUEST_LOCK);
+    if WORKER_EPOCH.load(Ordering::SeqCst) == epoch {
+        unsafe { RUNNING = None };
+        WAITING_SINCE.store(anyos_std::sys::uptime_ms(), Ordering::Relaxed);
+        WORKER_EPOCH.fetch_add(1, Ordering::SeqCst);
+        ACTIVE_WORKERS.store(0, Ordering::SeqCst);
+    }
+    release(&REQUEST_LOCK);
+    notify_result_ready();
+    let start_ms = anyos_std::sys::uptime_ms();
+    drop(state);
+    let ms = anyos_std::sys::uptime_ms().wrapping_sub(start_ms);
+    if ms >= 100 {
+        crate::surf_log!("[surf-perf] freed an abandoned page in {} ms", ms);
+    }
+}
+
 fn worker_entry() {
     let epoch = WORKER_EPOCH.load(Ordering::SeqCst);
     if CLAIMED_EPOCH.swap(epoch, Ordering::SeqCst) == epoch {
@@ -400,11 +427,7 @@ fn worker_entry() {
             continue;
         };
         if req.cancelled.load(Ordering::Relaxed) {
-            let current = finish_job(epoch);
-            notify_result_ready();
-            if current {
-                continue;
-            }
+            free_abandoned(req.state, epoch);
             break;
         }
         req.state.set_cancellation(Some(req.cancelled.clone()));
@@ -449,14 +472,10 @@ fn worker_entry() {
         };
         let script_end = anyos_std::sys::uptime_ms();
         if req.cancelled.load(Ordering::Relaxed) {
-            let current = finish_job(epoch);
-            notify_result_ready();
             if option_env!("SURF_TRACE_WORKERS").is_some() {
                 crate::surf_log!("[surf] cancelled stale JS generation {}", req.generation);
             }
-            if current {
-                continue;
-            }
+            free_abandoned(req.state, epoch);
             break;
         }
         req.state.set_cancellation(None);
