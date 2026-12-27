@@ -158,7 +158,7 @@ body:has(dialog[open]){overflow:hidden}
   </span>
  </button>
 </template>
-<dialog aria-labelledby="title">
+<dialog id="machine" aria-labelledby="title">
  <div class="toolbar row">
   <div class="info"><h2 class="name" id="title"></h2><p class="meta"></p></div><span class="tag row"></span>
   <div class="tools row">
@@ -186,7 +186,7 @@ body:has(dialog[open]){overflow:hidden}
 <script>
 'use strict';
 const $ = selector => document.querySelector(selector);
-const dialog = $('dialog'), grid = $('#grid'), viewport = $('#viewport'), zoomed = $('#zoomed');
+const dialog = $('#machine'), grid = $('#grid'), viewport = $('#viewport'), zoomed = $('#zoomed');
 const machines = new Map();
 let view = 'machines';  // or 'chat', see chat.js
 let selected = null, connected = false, zoom = 1, lastUpdate = 0;
