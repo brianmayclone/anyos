@@ -416,7 +416,7 @@ fn read_name(bytes: &[u8], pos: &mut usize) -> String {
 /// Parse attributes inside a tag. `pos` should be right after the tag name.
 /// Returns list of (name, value) pairs and whether the tag is self-closing.
 pub(crate) fn parse_attrs(bytes: &[u8], pos: &mut usize) -> (Vec<(String, String)>, bool) {
-    let mut attrs = Vec::new();
+    let mut attrs: Vec<(String, String)> = Vec::new();
     loop {
         skip_whitespace(bytes, pos);
         if *pos >= bytes.len() {
@@ -450,14 +450,18 @@ pub(crate) fn parse_attrs(bytes: &[u8], pos: &mut usize) -> (Vec<(String, String
         }
         skip_whitespace(bytes, pos);
         // Check for '='
-        if *pos < bytes.len() && bytes[*pos] == b'=' {
+        let value = if *pos < bytes.len() && bytes[*pos] == b'=' {
             *pos += 1; // skip '='
             skip_whitespace(bytes, pos);
-            let value = read_attr_value(bytes, pos);
-            attrs.push((name, value));
+            read_attr_value(bytes, pos)
         } else {
             // Boolean attribute (no value)
-            attrs.push((name, String::new()));
+            String::new()
+        };
+        // Of several attributes with one name only the first counts
+        // (https://html.spec.whatwg.org/#attribute-name-state).
+        if !attrs.iter().any(|(known, _)| *known == name) {
+            attrs.push((name, value));
         }
     }
     (attrs, false)
@@ -1452,6 +1456,16 @@ fn parse_fragment_inner(html: &str, context: Tag, mut comments: Option<&mut allo
     }
 
     dom
+}
+
+#[cfg(test)]
+mod attribute_tests {
+    #[test]
+    fn the_first_of_equal_attributes_counts() {
+        let (attrs, closed) = super::parse_attrs(b" a=1 B='2' b=3 a c c=4 />", &mut 0);
+        let found: alloc::vec::Vec<_> = attrs.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        assert_eq!((found.as_slice(), closed), ([("a", "1"), ("b", "2"), ("c", "")].as_slice(), true));
+    }
 }
 
 #[cfg(test)]
