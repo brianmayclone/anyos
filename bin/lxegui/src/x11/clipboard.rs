@@ -26,19 +26,30 @@ pub(super) struct Bridge {
     /// Its owner and since when, as seen last.
     owner: Option<(u32, u32, u32)>,
     fetch: Option<(u32, Transfer)>,
-    /// The text that anyOS and the Linux program both know.
-    known: Vec<u8>,
+    /// What programs get from the bridge. It is taken when the user turns to
+    /// the program, never when a program asks: one in the background must not
+    /// read what the user copies elsewhere, such as a password.
+    held: Held,
+    /// Takes turns, so that a late part of an old copy is not mistaken for new.
+    second: bool,
     attention: Attention,
     look: bool,
     looked: Option<u32>,
+}
+
+#[derive(Default)]
+struct Held {
+    text: Vec<u8>,
+    html: Vec<u8>,
+    secret: bool,
 }
 
 /// Requests of a program for the window of the bridge. False: like others.
 pub(super) fn request(bridge: &mut Display, b: &[u8]) -> bool {
     match b[0] {
         // The program wants to know when its last part was taken. It always
-        // gets to know that.
-        2 => true,
+        // gets to know that. Nobody else moves, shows or closes this window.
+        2 | 4..=13 => true,
         18 if b.len() >= 24 => {
             // An error message would end many programs. An empty content says
             // the same to the bridge.
@@ -56,7 +67,7 @@ pub(super) fn request(bridge: &mut Display, b: &[u8]) -> bool {
 }
 
 pub(super) fn is_for_bridge(b: &[u8]) -> bool {
-    b.len() >= 8 && matches!(b[0], 2 | 18 | 25) && id(b, 4) == WINDOW
+    b.len() >= 8 && matches!(b[0], 2 | 4..=13 | 18 | 25) && id(b, 4) == WINDOW
 }
 
 impl Bridge {
@@ -71,7 +82,7 @@ impl Bridge {
                 match event.0 {
                     FOCUS => {
                         self.attention.focus(event.1 == 0, now);
-                        self.look |= event.1 == 0;
+                        self.look = event.1 == 0;
                     }
                     KEY | BUTTON => {
                         self.attention.input(now);
@@ -84,7 +95,12 @@ impl Bridge {
         if self.look && self.fetch.is_none() && self.selection != 0 {
             self.look = false;
             self.looked = Some(now);
-            self.offer(now, clients, selections);
+            let (text, secret) = marked_text();
+            if !text.is_empty() && (text != self.held.text || self.owner.is_none()) {
+                let html = ui::clipboard_get_html().filter(|h| h.len() <= HTML_BYTES).unwrap_or_default();
+                self.held = Held { text, html: html.into_bytes(), secret };
+                self.claim(now, clients, selections);
+            }
         }
     }
 
@@ -95,7 +111,6 @@ impl Bridge {
             let mut connection = Connection::unseen(BASE, WINDOW);
             connection.display.state.share_atoms(&first.display.state);
             self.selection = connection.display.state.intern(b"CLIPBOARD");
-            self.look = true;
             clients.push(connection);
         }
         let owner = selections.owner(self.selection);
@@ -114,11 +129,11 @@ impl Bridge {
                 }
                 // The program ended. The others can still paste its text.
                 None if lost => {
-                    self.known.clear();
-                    self.look = true;
                     let next = self.fetch.as_mut().map(|f| f.1.failed(now));
                     self.go_on(next, clients);
-                    self.offer(now, clients, selections);
+                    if !self.held.text.is_empty() {
+                        self.claim(now, clients, selections);
+                    }
                 }
                 None => {}
             }
@@ -138,13 +153,8 @@ impl Bridge {
         self.go_on(next, clients);
     }
 
-    /// Own the selection if anyOS has something that the program lacks.
-    fn offer(&mut self, now: u32, clients: &mut [Connection], selections: &mut protocol::Selections) {
-        let text = desktop_text();
-        if text.is_empty() || (text == self.known && self.owner.is_some()) {
-            return;
-        }
-        self.known = text;
+    /// Become the owner of the selection, with what is held.
+    fn claim(&mut self, now: u32, clients: &mut [Connection], selections: &mut protocol::Selections) {
         let mut claim = [0; 16];
         claim[0] = 22; // SetSelectionOwner
         put32(&mut claim, 4, WINDOW);
@@ -163,7 +173,8 @@ impl Bridge {
     fn ask(&mut self, format: Format, clients: &mut [Connection]) {
         let (Some((owner, window, since)), Some(own)) = (self.owner, bridge(clients)) else { return };
         let target = target(own, format);
-        let property = own.state.intern(b"ANYOS_CLIPBOARD");
+        self.second = !self.second;
+        let property = own.state.intern(place(self.second));
         own.state.take(WINDOW, property);
         let mut event = [0; 32];
         event[0] = SELECTION_REQUEST;
@@ -190,7 +201,7 @@ impl Bridge {
     fn take(&mut self, now: u32, clients: &mut [Connection]) {
         let (Some((owner, transfer)), Some(own)) = (self.fetch.as_mut(), bridge(clients)) else { return };
         let owner = *owner;
-        let property = own.state.intern(b"ANYOS_CLIPBOARD");
+        let property = own.state.intern(place(self.second));
         let Some((kind, bytes)) = own.state.take(WINDOW, property) else { return };
         let next = if transfer.format() == Format::List {
             transfer.offered(offered(&own.state, &bytes), now)
@@ -238,7 +249,11 @@ impl Bridge {
                 ui::clipboard_set_html(html);
             }
         }
-        self.known = text;
+        // Remember it as anyOS has it. Otherwise a small difference would look
+        // like a new copy and take the selection away from the program.
+        let (kept, secret) = marked_text();
+        let text = if kept.is_empty() { text } else { kept };
+        self.held = Held { text, html: content.html, secret: secret || content.secret };
     }
 
     /// A program pastes what was copied in anyOS.
@@ -269,7 +284,6 @@ impl Bridge {
     }
 
     fn content(&self, state: &mut State, wanted: u32) -> Option<(u32, u8, Vec<u8>)> {
-        let html = || ui::clipboard_get_html().filter(|h| !h.is_empty() && h.len() <= HTML_BYTES);
         let utf8 = state.intern(b"UTF8_STRING");
         let name = state.name(wanted)?;
         match name.as_slice() {
@@ -278,26 +292,26 @@ impl Bridge {
                     b"TARGETS", b"TIMESTAMP", b"UTF8_STRING", b"text/plain;charset=utf-8", b"text/plain", b"TEXT",
                     b"STRING",
                 ];
-                if html().is_some() {
+                if !self.held.html.is_empty() {
                     names.push(b"text/html");
                 }
-                if marked_text().1 {
+                if self.held.secret {
                     names.push(SECRET);
                 }
                 let list = names.into_iter().flat_map(|name| state.intern(name).to_le_bytes()).collect();
                 Some((4, 32, list))
             }
             b"TIMESTAMP" => Some((19, 32, self.owner?.2.to_le_bytes().to_vec())),
-            b"UTF8_STRING" | b"TEXT" => Some((utf8, 8, desktop_text())),
-            b"text/plain;charset=utf-8" | b"text/plain" => Some((wanted, 8, desktop_text())),
+            b"UTF8_STRING" | b"TEXT" => Some((utf8, 8, self.held.text.clone())),
+            b"text/plain;charset=utf-8" | b"text/plain" => Some((wanted, 8, self.held.text.clone())),
             // Latin-1 by definition. Refuse what does not fit.
             b"STRING" => {
-                let text = String::from_utf8(desktop_text()).ok()?;
+                let text = core::str::from_utf8(&self.held.text).ok()?;
                 let bytes = text.chars().map(|c| u8::try_from(c as u32).ok()).collect::<Option<Vec<u8>>>()?;
                 Some((STRING, 8, bytes))
             }
-            SECRET => marked_text().1.then(|| (wanted, 8, b"secret".to_vec())),
-            b"text/html" => Some((wanted, 8, html()?.into_bytes())),
+            SECRET => self.held.secret.then(|| (wanted, 8, b"secret".to_vec())),
+            b"text/html" if !self.held.html.is_empty() => Some((wanted, 8, self.held.html.clone())),
             _ => None,
         }
     }
@@ -334,11 +348,12 @@ fn offered(state: &State, list: &[u8]) -> Offer {
     offer
 }
 
-fn desktop_text() -> Vec<u8> {
-    marked_text().0
+/// Property for the answer of a program.
+fn place(second: bool) -> &'static [u8] {
+    if second { b"ANYOS_CLIPBOARD_2" } else { b"ANYOS_CLIPBOARD" }
 }
 
-/// The text, and whether it must not be kept.
+/// The text of anyOS, and whether it must not be kept.
 fn marked_text() -> (Vec<u8>, bool) {
     let mut text = alloc::vec![0; TEXT_BYTES];
     let (n, secret) = ui::clipboard_get_marked(&mut text);
