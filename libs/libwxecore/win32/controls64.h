@@ -378,6 +378,7 @@ int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
 int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t, const int *, uintptr_t, u32);
 int WIN(EnableWindow, 8) EnableWindow(uintptr_t, int);
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
+int wxe_departing(uintptr_t);
 static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
     if (h) {
         enter();
@@ -390,7 +391,8 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
         if (b && m == END_WINDOW) {
             int same = b->serial == (u32)w; // the number can belong to a new window already
             leave();
-            return same && DestroyWindow(h);
+            // Its thread may be ending it already, and answers this meanwhile.
+            return same && (wxe_departing(h) || DestroyWindow(h));
         }
         if (b && m >= PLACE_WINDOW && m <= ENABLE_CONTROL) {
             leave();
@@ -818,7 +820,6 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
 }
 // The native thunk detaches the surface before dispatching WM_DESTROY.
 // Preserve the final placement until WM_NCDESTROY releases this binding.
-int wxe_departing(uintptr_t);
 // Children that other threads created go with the window as well. Their threads
 // end them, after the window itself has heard WM_DESTROY. DestroyWindow returns
 // when they are done. A thread that waits for this one instead of its messages

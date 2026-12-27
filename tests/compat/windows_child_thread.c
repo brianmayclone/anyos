@@ -9,9 +9,13 @@
 static HWND parent, child, grandchild;
 static HANDLE ready;
 static DWORD child_tid;
+static int together; // both threads close at the same time
+enum { ASK = WM_APP, CLOSE_CHILD };
 static volatile LONG order, child_destroy, child_final, grand_destroy, grand_final, parent_destroy, parent_final;
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == ASK) return 42;
+    if (m == CLOSE_CHILD) return DestroyWindow(h);
     if (m == WM_DESTROY || m == WM_NCDESTROY) {
         CHECK(GetCurrentThreadId() == GetWindowThreadProcessId(h, NULL));
         volatile LONG *slot = h == parent ? (m == WM_DESTROY ? &parent_destroy : &parent_final)
@@ -19,6 +23,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                                           : (m == WM_DESTROY ? &grand_destroy : &grand_final);
         CHECK(!*slot); // once each
         *slot = InterlockedIncrement(&order);
+        // The thread that waits in DestroyWindow answers the child.
+        if (h == child && m == WM_DESTROY) CHECK(SendMessageW(parent, ASK, 0, 0) == 42 || together);
         if (h == child && m == WM_NCDESTROY) PostQuitMessage(7);
     }
     return DefWindowProcW(h, m, w, l);
@@ -51,7 +57,8 @@ static void wait_for(HANDLE event) {
 int main(void) {
     WNDCLASSW c = {.lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"ChildThread"};
     CHECK(RegisterClassW(&c));
-    for (int round = 0; round < 3; ++round) {
+    for (int round = 0; round < 23; ++round) {
+        together = round >= 3;
         order = child_destroy = child_final = grand_destroy = grand_final = parent_destroy = parent_final = 0;
         child = grandchild = NULL;
         parent = CreateWindowExW(0, L"ChildThread", L"Child of another thread", WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN,
@@ -62,9 +69,15 @@ int main(void) {
         CHECK(ready && thread);
         wait_for(ready);
         CHECK(GetWindowThreadProcessId(child, NULL) == child_tid && GetParent(child) == parent);
+        if (together) {
+            CHECK(PostMessageW(child, CLOSE_CHILD, 0, 0));
+            for (volatile int wait = (round - 3) * 20000; wait; --wait) {}
+        }
+        DWORD begin = GetTickCount();
         CHECK(DestroyWindow(parent));
-        CHECK(parent_destroy == 1 && parent_final && !IsWindow(parent));
-        CHECK(child_destroy > parent_destroy && grand_destroy > child_destroy); // sent, so already handled
+        CHECK(GetTickCount() - begin < 900); // nobody waited until the time was up
+        CHECK((parent_destroy == 1 || (together && parent_destroy)) && parent_final && !IsWindow(parent));
+        CHECK(together || (child_destroy > parent_destroy && grand_destroy > child_destroy)); // sent, so already handled
         wait_for(thread);                                                      // its loop ends with WM_NCDESTROY
         CHECK(child_final && grand_final && !IsWindow(child) && !IsWindow(grandchild));
         CloseHandle(thread);

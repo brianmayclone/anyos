@@ -95,8 +95,12 @@ void start(void) {
     CHECK(move(h, DIR L"b*.tmp", 1) == ERROR_INVALID_NAME);
     static const WCHAR guarded[] = L"C:\\Windows\\System32\\rename-b.tmp";
     HANDLE probe = file(guarded, GENERIC_WRITE, 0, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE);
-    if (probe == INVALID_HANDLE_VALUE) CHECK(move(h, guarded, 1) == ERROR_ACCESS_DENIED); // an ordinary user
-    else CloseHandle(probe);
+    if (probe == INVALID_HANDLE_VALUE) { // an ordinary user
+        CHECK(move(h, guarded, 1) == ERROR_ACCESS_DENIED && !there(guarded) && first(b, 1) == '3');
+        static const char note[] = "a protected folder was refused\r\n";
+        DWORD written;
+        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), note, sizeof note - 1, &written, NULL);
+    } else CloseHandle(probe);
     // Requests that do not fit
     CHECK(request(h, c, 0, h, 0, 0) && request(h, c, 0, NULL, 2, 0) == ERROR_INVALID_PARAMETER);
     CHECK(request(h, c, 0, NULL, -1, 0) == ERROR_INVALID_PARAMETER && request(h, c, 0, NULL, 0, sizeof c) == ERROR_BAD_LENGTH);
@@ -117,6 +121,18 @@ void start(void) {
     CHECK(ReadFile(other, text, 3, &n, NULL) && n == 2 && text[0] == '7' && text[1] == '8' && put(other, '9'));
     CHECK(FlushFileBuffers(other) && CloseHandle(h) && CloseHandle(copy) && first(c, 3) == '7' && first(b, 1) == 'x');
     CHECK(CloseHandle(other) && !there(c) && first(b, 1) == 'x');
+    clean();
+
+    // The same after MoveFileEx: the file goes away, not a new one with its old name.
+    h = file(a, ACCESS, ALL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE);
+    CHECK(put(h, 'd') && MoveFileExW(a, b, 0));
+    make(a, 'n');
+    CHECK(CloseHandle(h) && !there(b) && first(a, 1) == 'n');
+    make(b, 'o'); // and when it replaces another one
+    h = file(a, ACCESS, ALL, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE);
+    CHECK(h != INVALID_HANDLE_VALUE && MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING));
+    make(a, 'm');
+    CHECK(CloseHandle(h) && !there(b) && first(a, 1) == 'm');
     clean();
 
     // The file of the handle is renamed, not another one that has its old name.
