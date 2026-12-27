@@ -79,6 +79,8 @@ static os_unfair_lock content_lock = OS_UNFAIR_LOCK_INIT;
 - (void)setContents:(id)c { [self _take:[c retain]]; _drawn = NO; [self _changed]; } // the same memory may show something new
 - (id)delegate { return objc_loadWeak(&_delegate); } - (void)setDelegate:(id)d { objc_storeWeak(&_delegate, d); }
 - (BOOL)contentsAreFlipped { BOOL f = NO; for (CALayer *l = self; l; l = l->_super) f ^= l->_flipped; return f; } - (BOOL)wantsExtendedDynamicRangeContent { return NO; } - (void)setWantsExtendedDynamicRangeContent:(BOOL)y { }
+// The screen shows the usual range of brightness.
+- (NSString *)preferredDynamicRange { return @"standard"; } - (void)setPreferredDynamicRange:(NSString *)r { } - (CGFloat)contentsHeadroom { return 0; } - (void)setContentsHeadroom:(CGFloat)h { }
 
 // Tree
 - (CALayer *)superlayer { return _super; } - (NSArray *)sublayers { TREE return [_layers count] ? [[_layers copy] autorelease] : nil; }

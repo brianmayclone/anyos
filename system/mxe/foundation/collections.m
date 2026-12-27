@@ -166,6 +166,7 @@ void *const __NSArray0__ = &__NSArray0__struct, *const __NSDictionary0__ = &__NS
 + (id)arrayWithObjects:(id)first, ... { COLLECT(first, n, l); id a = [[self alloc] initWithObjects:l count:n]; COLLECTED(l); return [a autorelease]; }
 + (id)arrayWithArray:(NSArray *)a { return [[[self alloc] initWithArray:a] autorelease]; }
 + (id)arrayWithContentsOfFile:(NSString *)p { return [[[self alloc] initWithContentsOfFile:p] autorelease]; }
++ (id)arrayWithContentsOfURL:(NSURL *)u error:(NSError **)e { return [[[self alloc] initWithContentsOfURL:u error:e] autorelease]; }
 + (id)arrayWithContentsOfURL:(NSURL *)u { return [[[self alloc] initWithContentsOfURL:u] autorelease]; }
 - (id)initWithObjects:(id)first, ... { COLLECT(first, n, l); self = [self initWithObjects:l count:n]; COLLECTED(l); return self; }
 - (id)initWithArray:(NSArray *)a { return [self initWithArray:a copyItems:NO]; }
@@ -176,10 +177,17 @@ void *const __NSArray0__ = &__NSArray0__struct, *const __NSDictionary0__ = &__NS
   if (copy) for (NSUInteger i = 0; i < n; i++) [l[i] release];
   free(l); return self;
 }
+static id plist_or_error(NSURL *u, Class c, NSError **e) {
+  if (e) *e = nil; NSData *d = [NSData dataWithContentsOfURL:u options:0 error:e]; if (!d) return nil;
+  id p = [(id)CFPropertyListCreateWithData(DEFAULT, (CFDataRef)d, 0, NULL, (CFErrorRef *)e) autorelease]; if (p && e) *e = nil; else if (e) [*e autorelease];
+  if (!p || [p isKindOfClass:c]) return p;
+  if (e) *e = [NSError errorWithDomain:NSCocoaErrorDomain code:3840 userInfo:nil]; return nil;
+}
 static id plist(NSData *d, Class c, BOOL m) { id p = d ? [(id)CFPropertyListCreateWithData(DEFAULT, (CFDataRef)d, m ? kCFPropertyListMutableContainers : 0, NULL, NULL) autorelease] : nil; return [p isKindOfClass:c] ? p : nil; }
 #define FROM_FILE(cluster, how) \
   - (id)initWithContentsOfFile:(NSString *)p { id x = plist([NSData dataWithContentsOfFile:p], [cluster class], YES); if (!x) { [self release]; return nil; } return [self how:x]; } \
-  - (id)initWithContentsOfURL:(NSURL *)u { id x = plist([NSData dataWithContentsOfURL:u], [cluster class], YES); if (!x) { [self release]; return nil; } return [self how:x]; }
+  - (id)initWithContentsOfURL:(NSURL *)u { id x = plist([NSData dataWithContentsOfURL:u], [cluster class], YES); if (!x) { [self release]; return nil; } return [self how:x]; } \
+  - (id)initWithContentsOfURL:(NSURL *)u error:(NSError **)e { id x = plist_or_error(u, [cluster class], e); if (!x) { [self release]; return nil; } return [self how:x]; }
 FROM_FILE(NSArray, initWithArray)
 @end
 
@@ -342,6 +350,7 @@ static id pairs(NSDictionary *d, id *l, NSUInteger n) {
 + (id)dictionaryWithDictionary:(NSDictionary *)d { return [[[self alloc] initWithDictionary:d] autorelease]; }
 + (id)dictionaryWithObjects:(NSArray *)o forKeys:(NSArray *)k { return [[[self alloc] initWithObjects:o forKeys:k] autorelease]; }
 + (id)dictionaryWithContentsOfFile:(NSString *)p { return [[[self alloc] initWithContentsOfFile:p] autorelease]; }
++ (id)dictionaryWithContentsOfURL:(NSURL *)u error:(NSError **)e { return [[[self alloc] initWithContentsOfURL:u error:e] autorelease]; }
 + (id)dictionaryWithContentsOfURL:(NSURL *)u { return [[[self alloc] initWithContentsOfURL:u] autorelease]; }
 + (id)sharedKeySetForKeys:(NSArray *)k { return k; }
 - (id)initWithDictionary:(NSDictionary *)d { return [self initWithDictionary:d copyItems:NO]; }

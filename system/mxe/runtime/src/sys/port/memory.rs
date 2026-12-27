@@ -238,7 +238,11 @@ pub unsafe extern "C" fn mach_vm_map(
         crate::sys::misc::refused("mach_vm_map", *address, size, format_args!("mask {mask:#x}, flags {flags:#x}, object {object}, rights {rights}"));
         // An entry that allows less than the program wants. Chromium looks for just this answer.
         const INVALID_RIGHT: c_int = 17;
-        return if *libc::__errno_location() == libc::EACCES { INVALID_RIGHT } else { NO_SPACE };
+        let answer = if *libc::__errno_location() == libc::EACCES { INVALID_RIGHT } else { NO_SPACE };
+        if flags & ANYWHERE != 0 {
+            pages::unmap(place.0, pages::whole(size));
+        }
+        return answer;
     }
     if place.1 & libc::MAP_FIXED != 0 {
         forget_shared(p as usize, size);
