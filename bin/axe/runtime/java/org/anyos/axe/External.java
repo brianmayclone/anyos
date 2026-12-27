@@ -39,6 +39,15 @@ final class External {
             Activities.deliver(source, who, request, android.app.Activity.RESULT_CANCELED, null);
             return ActivityManager.START_SUCCESS;
         }
+        // The page that asks which certificate of the device the app may use. There is none.
+        if ("com.android.keychain.CHOOSER".equals(action)) {
+            android.security.IKeyChainAliasCallback asks = android.security.IKeyChainAliasCallback.Stub.asInterface(i.getExtras().getBinder("response"));
+            // The app may wait in its answer, so not on this thread.
+            if (asks != null) new Thread(() -> {
+                try { asks.alias(null); } catch (android.os.RemoteException e) { /* It is gone. */ }
+            }, "axe-keychain").start();
+            return ActivityManager.START_SUCCESS;
+        }
         // Android always has these pages. Here the request ends as if the user
         // had gone back without a choice.
         if (action != null && (action.startsWith("android.settings.") || SYSTEM.contains(action))) {

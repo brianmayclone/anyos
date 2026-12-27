@@ -655,3 +655,10 @@ anew with it, also the one behind. The log ends with `LOOK_TEST_OK`. The next st
 with `square.comp.h` as in `tests/graphics/vulkan_probe/build.sh`. In anyOS with a graphics card a
 program gets a limited number of command rings, and the threads beyond that share one. The log ends
 with `MANY THREADS PASS`.
+
+## Downloads and certificates
+
+`loads/` has a small web server and loads from it with `DownloadManager`: a file, a file that has moved,
+to a chosen place, after an interruption, one that is missing, and one that is removed meanwhile.
+Then it asks for a certificate of the device, and there is none. The log ends with `LOADS_TEST_OK`.
+It needs no Internet. Two messages offer to save a copy.
