@@ -24,6 +24,9 @@ _Static_assert(sizeof(WinMessage) == (sizeof(uintptr_t) == 8 ? 48 : 28), "MSG AB
 typedef struct {
     u32 tid, category, seen, hook, sender;
     u32 internal_paint;
+#ifdef _M_X64
+    u32 released; // see released_modifiers
+#endif
     WinMessage data;
 } Message;
 static u32 threads[THREADS], count, lock, reserved;
@@ -1155,6 +1158,27 @@ static unsigned queue_slot(u32 tid) {
 }
 
 static int shared_input(u32 a, u32 b);
+#ifdef _M_X64
+DISPATCH_IMPORT short WxeGetKeyState(int);
+// Another window, as a file dialog, may have seen the end of a key. Modifiers
+// that neither the event nor the keyboard still names, as bits of 0x10 + n.
+static u32 released_modifiers(void) {
+    u32 up = 0;
+    for (int i = 0; i < 3; ++i)
+        if (WxeGetKeyState(0x10 + i) >= 0 && WxeGetKeyState(0x110 + i) >= 0) up |= 1u << i;
+    return up;
+}
+// Queue lock held.
+static void release_keys(u32 tid, u32 up, int others) {
+    for (unsigned j = 0; j < THREADS; ++j) {
+        if (!threads[j] || !shared_input(tid, threads[j])) continue;
+        for (unsigned vk = 7; vk < 256; ++vk) {
+            int modifier = vk >= 0x10 && vk <= 0x12 ? (int)vk - 0x10 : vk >= 0xa0 && vk <= 0xa5 ? (int)(vk - 0xa0) / 2 : -1;
+            if (modifier < 0 ? others : up >> modifier & 1) queue_keys[j][vk] &= 1;
+        }
+    }
+}
+#endif
 int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
     if (!a || !b || a == b) return fail(87);
     enter();
@@ -1712,6 +1736,12 @@ static int poll_native(uintptr_t painting, int mail) {
             point[1] = (int16_t)(native_position[slot] >> 16);
         }
     }
+#ifdef _M_X64
+    // SendInput and posted keys do not come this way.
+    const int pressed = msg == 0x100 || msg == 0x104, active = msg == 6 && (u16)event[2];
+    const u32 up = pressed || active ? released_modifiers() : 0;
+    if (active) release_keys(me(), up, 1);
+#endif
     u32 start = count;
     // The frame changes before the window does. Programs that paint their
     // own caption take its colors from this message.
@@ -1727,6 +1757,9 @@ static int poll_native(uintptr_t painting, int mail) {
                    : msg > 0x200 && msg <= 0x20e  ? 4
                                                   : 0x108;
     queue[count++] = (Message){.tid = me(), .category = category,
+#ifdef _M_X64
+                               .released = pressed ? up : 0,
+#endif
                                .data = {.h = event[0], .msg = msg + 2 * twice, .w = event[2], .l = event[3],
                                         .ticks = GetTickCount()}};
 #ifdef _M_X64
@@ -2215,6 +2248,7 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
             if (m->category == 1 && out->w < 256 &&
                 (out->msg == 0x100 || out->msg == 0x101 ||
                  out->msg == 0x104 || out->msg == 0x105)) {
+                if (m->released) release_keys(tid, m->released, 0);
                 for (unsigned j = 0; j < THREADS; ++j)
                     if (threads[j] && shared_input(tid, threads[j])) {
                         unsigned char down = (out->msg & 1) ? 0 : 0x80;

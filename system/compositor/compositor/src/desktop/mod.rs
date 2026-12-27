@@ -899,9 +899,9 @@ impl Desktop {
         // Filter only during drawing. A background app may present or open
         // a still-hidden window at any time. Preserve its own visibility,
         // frame acknowledgements and surfaces across fullscreen switches.
-        if let Some(active) = self.fullscreen_window {
+        if self.fullscreen_window.is_some() {
             for w in &self.windows {
-                if w.id == active {
+                if self.in_fullscreen(w.id) {
                     continue;
                 }
                 if let Some(i) = self.compositor.layer_index(w.layer_id) {

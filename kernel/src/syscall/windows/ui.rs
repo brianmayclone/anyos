@@ -3180,6 +3180,15 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         KEY_STATE if arg == 0x90 => crate::drivers::input::keyboard::modifiers().num_lock as u64,
         KEY_STATE if arg == 0x14 => crate::drivers::input::keyboard::modifiers().caps_lock as u64,
+        // The keyboard itself. Another window may have seen the last keys.
+        KEY_STATE if matches!(arg, 0x110..=0x112) => {
+            let now = crate::drivers::input::keyboard::modifiers();
+            (match arg {
+                0x110 => now.shift,
+                0x111 => now.ctrl || now.altgr,
+                _ => now.alt || now.altgr,
+            } as u64) << 15
+        }
         KEY_STATE => {
             let down = match arg {
                 0x10 => s.modifiers & 4 != 0,
