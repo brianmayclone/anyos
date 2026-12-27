@@ -165,10 +165,9 @@ fn init_userspace() -> ! {
     // Frees the stacks of ended threads. Before every program, as on x86-64.
     task::scheduler::spawn(task::scheduler::deferred_reaper_thread, 120, "deferred_reaper");
 
-    if drivers::network::is_available() {
-        net::init();
-        net::load_config_files();
-    }
+    // Also without a network card: programs talk to each other over loopback.
+    net::init();
+    net::load_config_files();
 
     ipc::event_bus::system_emit(ipc::event_bus::EventData::new(
         ipc::event_bus::EVT_BOOT_COMPLETE,
