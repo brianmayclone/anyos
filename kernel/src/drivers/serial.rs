@@ -201,15 +201,59 @@ pub unsafe fn emergency_write_byte(byte: u8) {
 /// see both messages whole.
 pub fn emergency_message(write: impl FnOnce()) {
     let flags = crate::arch::hal::save_and_disable_interrupts();
+    let alone = emergency_lock();
+    #[cfg(target_arch = "x86_64")]
+    EMERGENCIES.fetch_add(1, Ordering::SeqCst);
     #[cfg(target_arch = "x86_64")]
     let owns = pause_consumer();
     write();
     #[cfg(target_arch = "x86_64")]
-    if owns {
-        DRAIN_STATE.store(DRAIN_IDLE, Ordering::Release);
-        try_drain(256);
+    {
+        EMERGENCIES.fetch_sub(1, Ordering::SeqCst);
+        if owns {
+            DRAIN_STATE.store(DRAIN_IDLE, Ordering::Release);
+        }
+        // Also without owning the queue: the consumer may have given way.
+        if ASYNC_TX.load(Ordering::Acquire) {
+            try_drain(256);
+        }
+    }
+    if alone {
+        EMERGENCY_CPU.store(NO_CPU, Ordering::Release);
     }
     crate::arch::hal::restore_interrupt_state(flags);
+}
+
+const NO_CPU: u8 = 0xFF;
+/// The processor that writes an emergency message.
+static EMERGENCY_CPU: AtomicU8 = AtomicU8::new(NO_CPU);
+
+/// Processors that wait for the same lock report at the same moment. One
+/// message comes after the other, but none waits for long: the first writer
+/// may stand still. Expects interrupts to be off. Returns whether the lock
+/// was taken and has to be given back.
+fn emergency_lock() -> bool {
+    const MOST_SPINS: u32 = 1_000_000;
+    // Before cpu_id(), which may not work in a crash.
+    if PANIC_MODE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let cpu = crate::arch::hal::cpu_id() as u8;
+    for _ in 0..MOST_SPINS {
+        match EMERGENCY_CPU.compare_exchange(NO_CPU, cpu, Ordering::Acquire, Ordering::Relaxed) {
+            Ok(_) => return true,
+            // An exception inside the message of this very processor.
+            Err(owner) if owner == cpu => return false,
+            Err(_) => core::hint::spin_loop(),
+        }
+        // Another processor may wait for this one to drop old translations.
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::x86::smp::poll_tlb_shootdown();
+        if PANIC_MODE.load(Ordering::Relaxed) {
+            break;
+        }
+    }
+    false
 }
 
 /// Become the consumer of the queue and finish its current line. The wait is
@@ -260,6 +304,40 @@ pub(crate) fn kunit_emergency_message() -> bool {
     emergency_message(|| emergency_message(|| calls += 1));
     if calls != 2 || !ASYNC_TX.load(Ordering::Acquire) {
         return calls == 2;
+    }
+    // The lock is free again after both, belongs to one processor at a time,
+    // and a writer that stands still holds nobody up for ever.
+    let flags = crate::arch::hal::save_and_disable_interrupts();
+    let cpu = crate::arch::hal::cpu_id() as u8;
+    let (first, inside) = (emergency_lock(), emergency_lock());
+    let other = cpu.wrapping_add(1);
+    EMERGENCY_CPU.store(other, Ordering::Release);
+    let foreign = emergency_lock();
+    let kept = EMERGENCY_CPU.load(Ordering::Acquire) == other;
+    EMERGENCY_CPU.store(NO_CPU, Ordering::Release);
+    crate::arch::hal::restore_interrupt_state(flags);
+    if !first || inside || foreign || !kept {
+        return false;
+    }
+    // Nothing leaves the queue while a message is on its way, not even if the
+    // consumer is free.
+    let flags = crate::arch::hal::save_and_disable_interrupts();
+    EMERGENCIES.fetch_add(1, Ordering::SeqCst);
+    for _ in 0..50_000_000u32 {
+        if DRAIN_STATE.load(Ordering::Acquire) == DRAIN_IDLE {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    let tail = TX_TAIL.load(Ordering::Acquire);
+    crate::serial_println!("serial: this line waits for the emergency message");
+    try_drain(256);
+    let still = tail == TX_TAIL.load(Ordering::Acquire) && tail != TX_HEAD.load(Ordering::Acquire);
+    EMERGENCIES.fetch_sub(1, Ordering::SeqCst);
+    try_drain(256);
+    crate::arch::hal::restore_interrupt_state(flags);
+    if !still {
+        return false;
     }
     crate::serial_println!("serial: the queue goes on after an emergency message");
     for _ in 0..50_000_000u32 {
@@ -390,6 +468,12 @@ const DRAIN_IDLE: u8 = 0;
 #[cfg(target_arch = "x86_64")]
 const DRAIN_ACTIVE: u8 = 1;
 
+/// Emergency messages on their way. The consumer gives way to them after each
+/// burst. It may have stood still for so long, on a virtual processor without
+/// time on the host, that the message no longer waits for it.
+#[cfg(target_arch = "x86_64")]
+static EMERGENCIES: AtomicUsize = AtomicUsize::new(0);
+
 #[cfg(target_arch = "x86_64")]
 fn try_drain(max: usize) {
     const IDLE: u8 = DRAIN_IDLE;
@@ -407,7 +491,7 @@ fn try_drain(max: usize) {
         unsafe {
             let _ = inb(COM1 + 2);
         }
-        while budget > 0 && ASYNC_TX.load(Ordering::Acquire) {
+        while budget > 0 && ASYNC_TX.load(Ordering::Acquire) && EMERGENCIES.load(Ordering::SeqCst) == 0 {
             let tail = TX_TAIL.load(Ordering::Relaxed);
             let head = TX_HEAD.load(Ordering::Acquire);
             let available = head.wrapping_sub(tail) & (TX_BUF_SIZE - 1);
@@ -439,8 +523,10 @@ fn try_drain(max: usize) {
         // An intervening drain can at worst cause one extra empty IRQ.
         unsafe { outb(COM1 + 1, 0); }
         if pending {
-            DRAIN_STATE.store(IDLE, Ordering::Release);
-            if ASYNC_TX.load(Ordering::Acquire) {
+            DRAIN_STATE.store(IDLE, Ordering::SeqCst);
+            // The end of an emergency message starts the consumer again.
+            // Until then the interrupt would only come back at once.
+            if ASYNC_TX.load(Ordering::Acquire) && EMERGENCIES.load(Ordering::SeqCst) == 0 {
                 unsafe { outb(COM1 + 1, 0x02); }
             }
             return;
