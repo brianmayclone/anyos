@@ -264,10 +264,24 @@ fn test_per_cpu_ticks(ctx: &mut TestContext) {
     );
 }
 
+/// Whether a lock was left behind. Another processor may hold it for a moment,
+/// so one look is not enough.
+pub(super) fn stays_locked(locked: impl Fn() -> bool) -> bool {
+    let start = crate::arch::hal::timer_elapsed_ns();
+    while locked() {
+        if crate::arch::hal::timer_elapsed_ns() - start > 100_000_000 {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
+    false
+}
+
 fn test_not_locked(ctx: &mut TestContext) {
     // The scheduler spinlock must not be held when we're running tests.
-    let locked = scheduler::is_scheduler_locked();
-    ctx.expect_false(locked, "scheduler not locked during tests");
+    let own = scheduler::is_scheduler_locked_by_cpu(crate::arch::hal::cpu_id() as u32);
+    ctx.expect_false(own, "scheduler not locked by the processor of the tests");
+    ctx.expect_false(stays_locked(scheduler::is_scheduler_locked), "scheduler not locked during tests");
 }
 
 fn test_no_active_thread(ctx: &mut TestContext) {

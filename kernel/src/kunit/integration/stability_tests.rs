@@ -311,14 +311,14 @@ fn test_heap_not_locked(ctx: &mut TestContext) {
     // test will deadlock forever. This also catches "heap taken during context
     // switch" bugs where an interrupt fires inside an allocator critical section.
     ctx.expect_false(
-        crate::memory::heap::is_heap_locked(),
+        super::scheduler_tests::stays_locked(crate::memory::heap::is_heap_locked),
         "heap must not be locked when tests run",
     );
 }
 
 fn test_sched_not_locked(ctx: &mut TestContext) {
     ctx.expect_false(
-        scheduler::is_scheduler_locked(),
+        super::scheduler_tests::stays_locked(scheduler::is_scheduler_locked),
         "scheduler spinlock must not be held when tests run",
     );
 }
