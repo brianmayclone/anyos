@@ -5,7 +5,7 @@
 
 void *malloc(size_t);
 void free(void *);
-int __stdcall IsWindow(u32);
+int wxe_own_window(u32);
 int __stdcall GetSystemMetrics(int);
 int __stdcall GlobalMemoryStatusEx(void *);
 
@@ -106,7 +106,7 @@ u32 WIN(DirectDrawCreateEx, 16)
 static u32 CALL cooperative(Draw *d, u32 window, u32 flags) {
     if (flags != 8)
         return UNSUPPORTED; // DDSCL_NORMAL
-    if (window && !IsWindow(window))
+    if (window && !wxe_own_window(window))
         return BAD;
     d->normal = 1;
     return 0;

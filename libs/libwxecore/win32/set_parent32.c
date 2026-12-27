@@ -3,13 +3,13 @@
 // move between top-level windows is refused, as is a top-level window that
 // should become a child.
 #include "dispatcher.h"
-int __stdcall IsWindow(uintptr_t);
+int wxe_own_window(uintptr_t);
 uintptr_t __stdcall GetParent(uintptr_t);
 void wxe_parent_changed(uintptr_t, uintptr_t);
 enum { REPARENT_CHILD = 0x0175, NOT_SUPPORTED = 50, BAD_WINDOW = 1400 };
 
 uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
-    if (!IsWindow(h) || (parent && !IsWindow(parent))) {
+    if (!wxe_own_window(h) || (parent && !wxe_own_window(parent))) {
         SetLastError(BAD_WINDOW);
         return 0;
     }

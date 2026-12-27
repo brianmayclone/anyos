@@ -76,11 +76,11 @@ int WIN(GetTitleBarInfo, 8) GetTitleBarInfo(u32 h, TitleBarInfo *info) {
 
 // The compositor has no attention state for a title bar. The documented
 // result is the caption state before the call.
-int __stdcall IsWindow(u32);
+int wxe_own_window(u32);
 int __stdcall ShowWindow(u32, int);
 typedef struct { u32 size, window, flags, count, timeout; } FlashInfo;
 int WIN(FlashWindowEx, 4) FlashWindowEx(const FlashInfo *info) {
     if (!info || info->size != sizeof *info) return fail(87);
-    return IsWindow(info->window) ? GetActiveWindow() == info->window : fail(1400);
+    return wxe_own_window(info->window) ? GetActiveWindow() == info->window : fail(1400);
 }
-int WIN(OpenIcon, 4) OpenIcon(u32 h) { return IsWindow(h) ? (ShowWindow(h, 9), 1) : fail(1400); }
+int WIN(OpenIcon, 4) OpenIcon(u32 h) { return wxe_own_window(h) ? (ShowWindow(h, 9), 1) : fail(1400); }

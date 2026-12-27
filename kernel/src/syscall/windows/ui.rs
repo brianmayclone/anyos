@@ -2276,6 +2276,15 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == MAP_VIRTUAL_KEY {
         return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
     }
+    // A message loop of a 32-bit program learns here that another program calls.
+    // 64-bit programs leave anything in this register and ask themselves.
+    if nr == TRY_MESSAGE
+        && regs.rdx == 1
+        && scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386
+        && peers::waiting()
+    {
+        return 4; // POLL_MAIL in messages.c
+    }
     // Keep legacy callers on the original per-process context. New clients
     // use an independently owned context for each simultaneous VkInstance.
     let (nr, instance) = if nr == VENUS_INSTANCE {

@@ -28,7 +28,7 @@ int __stdcall ShowWindow(u32, int);
 int __stdcall SetWindowPos(u32, u32, int, int, int, int, u32);
 #include "defer_position32.h"
 int WIN(ShowWindowAsync, 8) ShowWindowAsync(u32 h, int mode) {
-    if (!IsWindow(h)) return fail(1400);
+    if (!wxe_own_window(h)) return fail(1400);
     if (GetWindowThreadProcessId(h, NULL) == me()) return ShowWindow(h, mode), 1;
     return SetWindowPos(h, 0, 0, 0, 0, 0, 0x4017 | (mode ? 0x40 : 0x80)); // SWP_ASYNCWINDOWPOS
 }
@@ -85,14 +85,14 @@ int WIN(ChangeWindowMessageFilterEx, 16) ChangeWindowMessageFilterEx(u32 h, u32 
     (void)message;
     if (action > 2 || (filter && filter[0] != 8)) return fail(87);
     if (filter) filter[1] = 0;
-    return fail(IsWindow(h) ? 50 : 1400);
+    return fail(wxe_own_window(h) ? 50 : 1400);
 }
 
 // Every window shares the awareness of its process. The hosting behavior is
 // only a property of the thread, kept in the USER32 area of its TEB.
 int __stdcall GetThreadDpiAwarenessContext(void);
 int WIN(GetWindowDpiAwarenessContext, 4) GetWindowDpiAwarenessContext(u32 h) {
-    return IsWindow(h) ? GetThreadDpiAwarenessContext() : fail(1400);
+    return wxe_own_window(h) ? GetThreadDpiAwarenessContext() : fail(1400);
 }
 #define dpi_hosting DWORD(teb() + 0x44)
 int WIN(GetThreadDpiHostingBehavior, 0) GetThreadDpiHostingBehavior(void) { return (int)dpi_hosting; }
@@ -103,12 +103,12 @@ int WIN(SetThreadDpiHostingBehavior, 4) SetThreadDpiHostingBehavior(int mode) {
     return previous;
 }
 int WIN(GetWindowDpiHostingBehavior, 4) GetWindowDpiHostingBehavior(u32 h) {
-    return IsWindow(h) ? 0 : fail(1400) - 1;
+    return wxe_own_window(h) ? 0 : fail(1400) - 1;
 }
-int WIN(EnableNonClientDpiScaling, 4) EnableNonClientDpiScaling(u32 h) { return IsWindow(h) ? 1 : fail(1400); }
+int WIN(EnableNonClientDpiScaling, 4) EnableNonClientDpiScaling(u32 h) { return wxe_own_window(h) ? 1 : fail(1400); }
 // Windows and the screen use the same pixels.
 int WIN(LogicalToPhysicalPointForPerMonitorDPI, 8) LogicalToPhysicalPointForPerMonitorDPI(u32 h, int *point) {
-    return !point ? fail(87) : h && !IsWindow(h) ? fail(1400) : 1;
+    return !point ? fail(87) : h && !wxe_own_window(h) ? fail(1400) : 1;
 }
 int WIN(PhysicalToLogicalPointForPerMonitorDPI, 8) PhysicalToLogicalPointForPerMonitorDPI(u32 h, int *point) {
     return LogicalToPhysicalPointForPerMonitorDPI(h, point);
@@ -117,7 +117,7 @@ int WIN(PhysicalToLogicalPointForPerMonitorDPI, 8) PhysicalToLogicalPointForPerM
 // Base units belong to the system font: average width and character height.
 int WIN(GetDialogBaseUnits, 0) GetDialogBaseUnits(void) { return 16 << 16 | 8; }
 int WIN(ShowScrollBar, 12) ShowScrollBar(u32 h, int bar, int show) {
-    if (!IsWindow(h)) return fail(1400);
+    if (!wxe_own_window(h)) return fail(1400);
     if (bar < 0 || bar > 3) return fail(87);
     if (bar == 2) return ShowWindow(h, show ? 5 : 0), 1; // SB_CTL
     u32 bits = bar == 0 ? 0x100000 : bar == 1 ? 0x200000 : 0x300000;
@@ -129,7 +129,7 @@ int WIN(ShowScrollBar, 12) ShowScrollBar(u32 h, int bar, int show) {
 }
 int __stdcall EnableWindow(u32, int);
 int WIN(EnableScrollBar, 12) EnableScrollBar(u32 h, u32 bar, u32 arrows) {
-    if (!IsWindow(h)) return fail(1400);
+    if (!wxe_own_window(h)) return fail(1400);
     if (bar > 3 || arrows > 3) return fail(87);
     if (bar == 2) return EnableWindow(h, arrows != 3) == (arrows != 3);
     return fail(50); // window scroll bars have no separate disabled state
@@ -137,7 +137,7 @@ int WIN(EnableScrollBar, 12) EnableScrollBar(u32 h, u32 bar, u32 arrows) {
 // The compositor animates windows itself, so only the final state applies.
 int WIN(AnimateWindow, 12) AnimateWindow(u32 h, u32 time, u32 flags) {
     (void)time;
-    if (!IsWindow(h)) return fail(1400);
+    if (!wxe_own_window(h)) return fail(1400);
     ShowWindow(h, flags & 0x10000 ? 0 : flags & 0x20000 ? 5 : 8);
     return 1;
 }

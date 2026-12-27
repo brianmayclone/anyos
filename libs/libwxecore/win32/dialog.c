@@ -1021,7 +1021,7 @@ static void close_session(Session *s) {
     if (!s->opening) __atomic_store_n(&s->taken, 0, __ATOMIC_RELEASE);
 }
 
-int __stdcall IsWindow(u32);
+int wxe_own_window(u32);
 u32 __stdcall VirtualQuery(const void *, u32 *, u32);
 
 static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc proc,
@@ -1031,7 +1031,7 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
         return -1;
     }
     if (parent == GetDesktopWindow()) parent = 0;
-    if (parent && !IsWindow(parent)) {
+    if (parent && !wxe_own_window(parent)) {
         SetLastError(1400);
         return -1;
     }
@@ -1095,10 +1095,10 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
     int result = modal(t, session, instance, param);
     session->opening = 0;
     // Before the dialog goes, or the desktop activates another program.
-    if (locked && IsWindow(owner)) EnableWindow(owner, 1);
+    if (locked && wxe_own_window(owner)) EnableWindow(owner, 1);
     if (blocking || result == -1 || session->done)
         close_session(session);
-    if (locked && IsWindow(owner)) SetForegroundWindow(owner);
+    if (locked && wxe_own_window(owner)) SetForegroundWindow(owner);
     free(t);
     return result;
 }

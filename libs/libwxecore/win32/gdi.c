@@ -124,13 +124,13 @@ static u32 allocate_dc(u32 owner, u32 surface) {
     SetLastError(8);
     return 0;
 }
-int __stdcall IsWindow(u32);
+int wxe_own_window(u32);
 // A valid window without pixels, such as a message-only or hidden helper,
 // gets a metric DC. It selects fonts and reports capabilities.
 static void check_canvas(u32 window);
 u32 WIN(GetDC, 4) GetDC(u32 owner) {
     u32 surface = wxe_call(0x118, owner, 0, 0, 0);
-    if (!surface && owner && IsWindow(owner)) surface = UINT32_MAX;
+    if (!surface && owner && wxe_own_window(owner)) surface = UINT32_MAX;
     if (!surface) {
         SetLastError(1400);
         return 0;

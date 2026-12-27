@@ -252,13 +252,16 @@ u32 WIN(GetSystemMenu, 8) GetSystemMenu(u32 h, int revert) {
     return menu;
 }
 
-int WIN(IsWindow, 4) IsWindow(u32 h) {
+// A window of this program or the desktop.
+int wxe_own_window(u32 h) {
     if (h == DESKTOP_WINDOW) return 1;
     enter();
     int valid = h && raw_owner(h) != 0;
     leave();
     return valid;
 }
+#define own_window(h) wxe_own_window(h)
+int __stdcall IsWindow(uintptr_t);
 
 typedef u32 (__stdcall *WindowProc32)(u32, u32, u32, u32);
 u32 WIN(CallWindowProcW, 20) CallWindowProcW(WindowProc32 proc, u32 h, u32 m, u32 w, u32 l) {
@@ -281,7 +284,7 @@ static void free_properties(struct WindowProperty *list);
 #ifdef _M_X64
 u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "message_hooks64.h"
-#include "peers64.h"
+#include "peers.h"
 #include "edit_lines.h"
 #include "window64.h"
 #include "dialog64.h"
@@ -359,8 +362,13 @@ u32 __stdcall GetWindow(u32, u32);
 int __stdcall ShowWindow(u32, int);
 typedef int(__stdcall *EnumOwnProc)(uintptr_t, intptr_t);
 int __stdcall EnumWindows(EnumOwnProc, intptr_t);
+static int dispatch_sent(void);
+#include "peers.h"
 #include "sent.h"
-#include "owner_requests.h"
+int WIN(IsWindow, 4) IsWindow(u32 h) {
+    PeerInfo peer;
+    return own_window(h) || peer_info(h, &peer);
+}
 extern int wxe_place_requested(u32, const void *); // dialog.c
 static int wxe_style_requested(u32, void *);       // window_style32.h
 int __stdcall IsWindowVisible(u32);
@@ -375,6 +383,9 @@ static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, i
     Owner *o = find_window(h);
     u32 serial = o && o->tid != me() ? o->serial : 0;
     leave();
+    PeerInfo peer;
+    if (!o && peer_info(h, &peer))
+        return peer_send((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, 0, UINT32_MAX, NULL);
     if (serial)
         return send_to_owner((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, serial);
     if (m == PLACE_WINDOW) return wxe_place_requested(h, (const void *)l);
@@ -393,7 +404,7 @@ static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, i
     run_hook(RETURN_HOOK, 0, 1, (uintptr_t)&info);
     return result;
 }
-// Notifications and bounded calls reach the windows of this process.
+// Notifications and bounded calls. A broadcast reaches the windows of this process.
 typedef struct { WinMessage m; int wide, bounded, ok; u32 ms; } Delivery;
 static int __stdcall deliver_to(uintptr_t h, intptr_t data) {
     Delivery *d = (Delivery *)data;
@@ -403,7 +414,13 @@ static int __stdcall deliver_to(uintptr_t h, intptr_t data) {
     Owner *o = find_window(h);
     u32 serial = o ? o->serial : 0, tid = o ? o->tid : 0;
     leave();
-    if (!tid) d->ok = fail(1400);
+    PeerInfo peer;
+    if (!tid && peer_info(h, &peer)) {
+        int done = 1;
+        if (d->bounded) d->m.ticks = peer_send(m, d->wide, 0, d->ms, &done);
+        else done = peer_send(m, d->wide, PEER_POSTED | PEER_NOTIFY, 0, NULL) != 0;
+        d->ok &= done;
+    } else if (!tid) d->ok = fail(1400);
     else if (tid == me()) d->m.ticks = control_message(h, m.msg, m.w, m.l, d->wide);
     else if (!d->bounded) d->ok &= queue_send(m, d->wide, serial, 1) != 0;
     else {
@@ -464,7 +481,7 @@ static int __stdcall show_popup(uintptr_t h, intptr_t data) {
 }
 int WIN(ShowOwnedPopups, 8) ShowOwnedPopups(uintptr_t h, int show) {
     const uintptr_t owner[2] = {h, show};
-    return IsWindow(h) ? (EnumWindows(show_popup, (intptr_t)owner), 1) : fail(1400);
+    return own_window(h) ? (EnumWindows(show_popup, (intptr_t)owner), 1) : fail(1400);
 }
 // There is no MDICLIENT class, so frames and documents are ordinary windows.
 int WIN(DefFrameProcA, 20) DefFrameProcA(u32 h, u32 client, u32 m, u32 w, u32 l) { return (void)client, DefWindowProcA(h, m, w, l); }
@@ -684,7 +701,7 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
         // A top-level window gets another owner, or none.
         leave();
         if (value == 1) value = 0; // GetDesktopWindow, which owns nothing
-        if (value && !IsWindow(value)) return fail(1400);
+        if (value && !own_window(value)) return fail(1400);
         enter();
         owner = find_window(h);
         u32 before = owner ? owner->info.parent : 0;
@@ -1106,12 +1123,12 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t h, u32 *
     enter();
     u32 tid = raw_owner(h);
     leave();
+#endif
     PeerInfo peer;
     if (!tid && peer_info(h, &peer)) {
         if (pid) *pid = peer.pid;
         return peer.tid;
     }
-#endif
     if (!tid)
         return fail(1400);
     if (pid)
@@ -1230,7 +1247,6 @@ int WIN(PostMessageW, 16) PostMessageW(uintptr_t h, u32 msg, uintptr_t w, uintpt
     if (!h && !ensure_queue())
         return 0;
     u32 tid = h ? GetWindowThreadProcessId(h, NULL) : me();
-#ifdef _M_X64
     enter();
     int local = !tid || !h || raw_owner(h);
     leave();
@@ -1241,7 +1257,6 @@ int WIN(PostMessageW, 16) PostMessageW(uintptr_t h, u32 msg, uintptr_t w, uintpt
             return 0;
         return peer_send((WinMessage){.h = h, .msg = msg, .w = w, .l = l}, 1, PEER_POSTED, 0, NULL) != 0;
     }
-#endif
     return tid && enqueue(tid, h, msg, w, l, 0x108);
 }
 int WIN(PostMessageA, 16) PostMessageA(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) { return PostMessageW(h, msg, w, l); }
@@ -1504,14 +1519,15 @@ static int root_zoom(uintptr_t h, int zoomed) {
 }
 #endif
 
-enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT };
+enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT, POLL_MAIL = 4 };
 #include "close_button.h"
 #include "double_click.h"
 #include "key_target.h"
 #ifdef _M_IX86
 #include "mouse_target32.h"
 #endif
-static int poll_native(uintptr_t painting) {
+// With `mail` a call from another program comes before the input.
+static int poll_native(uintptr_t painting, int mail) {
     enter();
     if (poll_tracking()) {
         leave();
@@ -1528,7 +1544,8 @@ static int poll_native(uintptr_t painting) {
     uint64_t event[6];
     int relative = 0, motion[2] = {0, 0};
 #ifdef _M_IX86
-    int status = wxe_call(0x14c, U(event), 0, 0, 0);
+    int status = wxe_call(0x14c, U(event), mail, 0, 0);
+    if (status == POLL_MAIL) peer_look(), status = 0;
     if (status == 1 && event[1] == 0x111 && event[3]) {
         // The desktop reports a control through its top-level window. The
         // notification belongs to the direct parent, e.g. a page.
@@ -1556,6 +1573,7 @@ static int poll_native(uintptr_t painting) {
         }
     }
 #else
+    (void)mail; // see dispatch_sent
     int status = WxeTryMessage(event);
     if (status == 1) {
         target_key(event);
@@ -1721,7 +1739,7 @@ static int poll_native(uintptr_t painting) {
 // DirectInput polling must see new events behind unread messages. Leave
 // half of the queue to applications that never remove window messages.
 void wxe_stage_input(void) {
-    while (__atomic_load_n(&count, __ATOMIC_RELAXED) < LIMIT / 2 && poll_native(0) == POLL_STAGED) {}
+    while (__atomic_load_n(&count, __ATOMIC_RELAXED) < LIMIT / 2 && poll_native(0, 0) == POLL_STAGED) {}
 }
 #endif
 
@@ -1976,7 +1994,7 @@ int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
     if (!native_paint(h, 1)) {
         int status = POLL_STAGED;
         for (unsigned i = 0; i < LIMIT && status == POLL_STAGED; ++i)
-            status = poll_native(h);
+            status = poll_native(h, 0);
         if (status != POLL_PAINT)
             return status == POLL_IDLE ? 1 : fail(1816);
     }
@@ -2059,7 +2077,7 @@ int WIN(GetMessageTime, 0) GetMessageTime(void) {
 // this query. The high word describes what is still available to read.
 static u32 queue_status(u32 mask, int observe) {
     if (!mask || !ensure_queue()) return 0;
-    for (unsigned i = 0; i < LIMIT && poll_native(0) == POLL_STAGED; ++i) {}
+    for (unsigned i = 0; i < LIMIT && poll_native(0, 0) == POLL_STAGED; ++i) {}
     if (mask & QS_TIMER) stage_user_timer(0, 0, 0, mask);
     u32 tid = me(), pending = 0, fresh = 0;
     enter();
@@ -2243,10 +2261,22 @@ static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 fl
 #endif
     if (__atomic_load_n(&wxe_view_observers, __ATOMIC_ACQUIRE))
         wxe_view_poll(me(), GetTickCount());
+    int mail = 1;
+#ifdef _M_IX86
+    // A queue that is never empty would hide the calls of other programs.
+    static u32 calls;
+    if (!(__atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED) & 63)) peer_look();
+#endif
     for (;;) {
         while (dispatch_sent()) {}
         if (!find(out, h, low, high, flags, flags >> 16, 0, modal)) {
-            poll_native(0);
+            poll_native(0, mail);
+#ifdef _M_IX86
+            if (mail && peer_ready()) {
+                mail = 0;
+                continue;
+            }
+#endif
             if (!find(out, h, low, high, flags, flags >> 16, 0, modal) &&
                 !(stage_user_timer(h, low, high, flags >> 16) &&
                   find(out, h, low, high, flags, flags >> 16, 0, modal))) {
@@ -2429,7 +2459,10 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
         if ((mask & 0x40) && dispatch_sent()) // QS_SENDMESSAGE
             return n;
         if (mask) {
-            poll_native(0);
+            poll_native(0, (mask & 0x40) != 0);
+#ifdef _M_IX86
+            if ((mask & 0x40) && dispatch_sent()) return n;
+#endif
             if (find(NULL, 0, 0, 0, flags, mask, 1, 0) ||
                 ((mask & QS_TIMER) && stage_user_timer(0, 0, 0, mask) &&
                  find(NULL, 0, 0, 0, flags, mask, 1, 0)))
@@ -2457,7 +2490,7 @@ int WIN(WaitMessage, 0) WaitMessage(void) {
     return MsgWaitForMultipleObjectsEx(0, NULL, UINT32_MAX, 0x4ff, 0) != UINT32_MAX; // QS_ALLINPUT
 }
 int __stdcall ShowWindow(uintptr_t, int);
-int WIN(CloseWindow, 4) CloseWindow(uintptr_t h) { return IsWindow(h) ? (ShowWindow(h, 6), 1) : fail(1400); }
+int WIN(CloseWindow, 4) CloseWindow(uintptr_t h) { return own_window(h) ? (ShowWindow(h, 6), 1) : fail(1400); }
 #ifdef _M_IX86
 #include "open_file32.h"
 int WIN(GetUpdateRect, 12) GetUpdateRect(u32 h, int *rect, int erase) {

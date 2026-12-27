@@ -39,7 +39,7 @@ u32 WIN(BeginDeferWindowPos, 4) BeginDeferWindowPos(int count) {
 }
 u32 WIN(DeferWindowPos, 32)
 DeferWindowPos(u32 handle, u32 window, u32 after, int x, int y, int width, int height, u32 flags) {
-    int known = IsWindow(window);
+    int known = wxe_own_window(window);
     enter();
     DeferredBatch *b = deferred_batch(handle);
     if (!b) {

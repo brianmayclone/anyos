@@ -20,4 +20,4 @@ int WIN(ToAscii, 20) ToAscii(u32 key, u32 scan, const u8 *state, u16 *out, u32 f
 int WIN(GetKeyboardType, 4) GetKeyboardType(int what) { return what == 0 ? 4 : what == 2 ? 12 : 0; }
 // Popups of another window are not tracked here. The window itself is the
 // documented result when it has no active popup.
-u32 WIN(GetLastActivePopup, 4) GetLastActivePopup(u32 h) { return IsWindow(h) ? h : (u32)fail(1400); }
+u32 WIN(GetLastActivePopup, 4) GetLastActivePopup(u32 h) { return wxe_own_window(h) ? h : (u32)fail(1400); }
