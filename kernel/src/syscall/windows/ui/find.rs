@@ -44,9 +44,7 @@ impl Filter {
                         BUTTON => "button",
                         EDIT => "edit",
                         STATIC => "static",
-                        STATUS => "msctls_statusbar32",
-                        REBAR => "rebarwindow32",
-                        COMBO => "comboboxex32",
+                        COMBO => "combobox",
                         RICHEDIT => {
                             return ["richedit20a", "richedit20w", "richedit50w"]
                                 .iter()

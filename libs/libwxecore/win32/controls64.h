@@ -139,9 +139,6 @@ static int edit_class(uintptr_t cls, int wide) {
     return 0;
 }
 
-// Applications may use the common-controls classes before their first
-// explicit InitCommonControls call. Register the toolbar on demand.
-static int register_toolbar(void);
 static int class_equals(uintptr_t cls, int wide, const char *name) {
     if (cls <= 65535) return 0;
     for (unsigned i = 0; ; ++i) {
@@ -153,12 +150,12 @@ static int class_equals(uintptr_t cls, int wide, const char *name) {
 
 // The desktop draws these controls, so no class of the process names them.
 // Programs still tell controls apart by class, e.g. to lay out a dialog.
-enum { CONTROL_NAMES = 17 };
+enum { CONTROL_NAMES = 14 };
 #define CONTROL_LIST(X) \
     X("Button") X("Edit") X("Static") X("ListBox") X("ScrollBar") X("ComboBox") /* atoms from 0x80 */ \
-    X("ComboBoxEx32") X("RichEdit20A") X("RichEdit20W") X("RICHEDIT50W") X("msctls_statusbar32") \
+    X("RichEdit20A") X("RichEdit20W") X("RICHEDIT50W") \
     X("msctls_progress32") X("SysLink") X("SysTabControl32") X("SysAnimate32") \
-    X("ReBarWindow32") X("tooltips_class32")
+    X("tooltips_class32")
 #define NAME_W(s) L##s,
 #define NAME_A(s) s,
 static const u16 *const control_names[] = {CONTROL_LIST(NAME_W)};
@@ -235,7 +232,6 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
     __declspec(dllexport) uintptr_t CreateWindowEx##S(u32 ex, uintptr_t cls, const void *title, \
             u32 style, int x, int y, int w, int height, uintptr_t parent, uintptr_t id, \
             uintptr_t module, void *parameter) { \
-        if ((style & 0x40000000) && class_equals(cls, #S[0] == 'W', "toolbarwindow32")) register_toolbar(); \
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
         if (cls == 0x83) cls = (uintptr_t)wxe_control_name(3, #S[0] == 'W'); \
         register_named(cls, #S[0] == 'W'); /* drawn in the process, unlike the other controls */ \

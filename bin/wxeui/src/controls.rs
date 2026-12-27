@@ -12,14 +12,6 @@ use crate::combo::Combo;
 #[path = "sprites.rs"]
 mod sprites;
 
-struct Band {
-    hwnd: u32,
-    id: u32,
-    break_line: bool,
-    width: u32,
-    height: u32,
-}
-
 struct Tool {
     tip: u32,
     owner: u32,
@@ -37,7 +29,6 @@ struct Child {
     z_order: i64, // highest first. A new child starts below the others.
     kind: u32,
     parent: u32,
-    bands: Vec<Band>,
     combo: Option<Combo>,
     links: Option<crate::syslink::Links>,
     items: Vec<(String, u32, u32)>,
@@ -547,32 +538,6 @@ impl Controls {
         }
     }
 
-    fn layout_bands(&self, idx: usize, surface: &Surface) {
-        let bar = &self.children[idx];
-        let width = bar.ctrl.get_size().0;
-        let (mut x, mut y, mut height) = (0u32, 0u32, 0u32);
-        for band in &bar.bands {
-            let Some(ch) = self
-                .children
-                .iter()
-                .find(|ch| ch.hwnd == band.hwnd && ch.visible)
-            else {
-                continue;
-            };
-            if band.break_line || x + band.width > width {
-                x = 0;
-                y += height;
-                height = 0;
-            }
-            ch.ctrl.set_position(x as i32, y as i32);
-            ch.ctrl.set_size(band.width.min(width), band.height);
-            x += band.width;
-            height = height.max(band.height);
-        }
-        bar.ctrl.set_size(width, (y + height).min(4096));
-        self.publish_geometry(surface, bar.hwnd);
-    }
-
     fn execute(&mut self, win: &ui::Window, surface: &'static Surface, op: u32) -> Option<u32> {
         let cmd = &surface.command;
         let target = cmd.target.load(Ordering::Relaxed);
@@ -749,11 +714,8 @@ impl Controls {
                 let parent = self
                     .children
                     .iter_mut()
-                    .find(|ch| ch.hwnd == target && matches!(ch.kind, REBAR | CUSTOM_CHILD))?;
-                if kind == REBAR && parent.kind != CUSTOM_CHILD { return None; }
-                if parent.kind == CUSTOM_CHILD {
-                    parent.backing_view();
-                }
+                    .find(|ch| ch.hwnd == target && ch.kind == CUSTOM_CHILD)?;
+                parent.backing_view();
                 Some(ui::View::from_id(parent.ctrl.id()))
             };
             let mut combo = None;
@@ -782,7 +744,7 @@ impl Controls {
                 .map(|s| caption(s, caption_style.literal)).unwrap_or_default();
             let text = if source.is_some() { display.as_str() } else { text };
             let ctrl = match kind {
-                REBAR | SYSLINK | CUSTOM_CHILD | TOOLTIP => **ui::View::new(),
+                SYSLINK | CUSTOM_CHILD | TOOLTIP => **ui::View::new(),
                 TAB_CONTROL => {
                     let tabs = ui::TabBar::new("");
                     tabs.show_plus(false);
@@ -829,10 +791,10 @@ impl Controls {
                 // Keep the original text available through GET_TEXT_W. An
                 // owner-drawn static paints only the pixels from WM_DRAWITEM.
                 STATIC if button_type == 13 => **ui::View::new(),
-                STATIC | STATUS => {
+                STATIC => {
                     let label = ui::Label::new(text);
                     let style = (a >> 16) & 0x1f;
-                    if kind == STATIC && style <= 2 {
+                    if style <= 2 {
                         label.set_text_align(style);
                     }
                     *label
@@ -891,22 +853,13 @@ impl Controls {
             if cue != 0 {
                 ctrl.set_style(ui::STYLE_MNEMONIC, cue);
             }
-            if kind == REBAR {
-                ctrl.set_position(0, 0);
-                ctrl.set_size(parent_view.as_ref().map_or_else(|| win.get_size(), |v| v.get_size()).0, 0);
-            } else if kind == STATUS {
-                let (width, height) = parent_view.as_ref().map_or_else(|| win.get_size(), |v| v.get_size());
-                ctrl.set_position(10, height.saturating_sub(25) as i32);
-                ctrl.set_size(width.saturating_sub(20), 25);
-            } else {
-                ctrl.set_position(pos(c), pos(d));
-                let height = match kind {
-                    COMBO => COMBO_HEIGHT,
-                    TAB_CONTROL => size(f).min(TAB_ROW_HEIGHT),
-                    _ => size(f),
-                };
-                ctrl.set_size(size(e), height);
-            }
+            ctrl.set_position(pos(c), pos(d));
+            let height = match kind {
+                COMBO => COMBO_HEIGHT,
+                TAB_CONTROL => size(f).min(TAB_ROW_HEIGHT),
+                _ => size(f),
+            };
+            ctrl.set_size(size(e), height);
             if let Some(view) = parent_view {
                 view.add(&ctrl);
             } else {
@@ -953,7 +906,6 @@ impl Controls {
                 parent: target,
                 kind,
                 combo,
-                bands: Vec::new(),
                 items: Vec::new(),
                 tab_height: size(f),
                 page: None,
@@ -1093,51 +1045,6 @@ impl Controls {
                 ctrl.set_tooltip(text);
             }
             return Some(1);
-        }
-        if op == REBAR_INSERT {
-            if self.children[idx].kind != REBAR
-                || self.children[idx].bands.iter().any(|band| band.id == b)
-                || self.children[idx].bands.iter().any(|band| band.hwnd == a)
-            {
-                return None;
-            }
-            let ctrl = self
-                .children
-                .iter()
-                .find(|ch| ch.hwnd == a && ch.parent == target)?
-                .ctrl;
-            let (w, h) = ctrl.get_size();
-            self.children[idx].bands.push(Band {
-                hwnd: a,
-                id: b,
-                break_line: c & 1 != 0,
-                width: size(d).max(w),
-                height: size(e).max(h),
-            });
-            self.layout_bands(idx, surface);
-            return Some(1);
-        }
-        if op == SEND_W && self.children[idx].kind == REBAR {
-            let bands = &self.children[idx].bands;
-            return match a {
-                0x410 => Some(
-                    bands
-                        .iter()
-                        .position(|band| band.id == b)
-                        .map_or(u32::MAX, |i| i as u32),
-                ),
-                0x41b => Some(dpi::scale_size(self.children[idx].ctrl.get_size().1, scale)),
-                0x423 => {
-                    let hwnd = bands.get(b as usize)?.hwnd;
-                    let child = self.children.iter_mut().find(|ch| ch.hwnd == hwnd)?;
-                    child.visible = c != 0;
-                    child.ctrl.set_visible(child.visible);
-                    surface.publish_visibility(hwnd, Some(child.visible));
-                    self.layout_bands(idx, surface);
-                    Some(1)
-                }
-                _ => None,
-            };
         }
         let child = &mut self.children[idx];
         let ctrl = child.ctrl;
@@ -1393,11 +1300,6 @@ impl Controls {
                 surface.publish_progress_pos(target, *pos);
                 return Some(old);
             }
-            REBAR_CONFIG if child.kind == REBAR => self.layout_bands(idx, surface),
-            COMBO_INSERT => {
-                let combo = child.combo.as_mut()?;
-                return Some(combo.insert(a, cmd.read_text(&mut self.buf)?, [b, c]));
-            }
             COMBO_PARAM => cmd.set_args(&child.combo.as_ref()?.data(a)?),
             SEND_W if child.combo.is_some() => {
                 return match a {
@@ -1458,8 +1360,6 @@ impl Controls {
                     page.set_position(x, y);
                     page.set_size(ctrl.get_size().0, child.tab_height);
                     self.publish_geometry(surface, target);
-                } else if child.kind == REBAR && e & 1 == 0 && !child.bands.is_empty() {
-                    self.layout_bands(idx, surface);
                 } else if e & 3 != 3 {
                     self.publish_geometry(surface, target);
                 }
@@ -1496,7 +1396,6 @@ impl Controls {
                     self.focus = 0;
                 }
                 for ch in &mut self.children {
-                    ch.bands.retain(|band| !gone(band.hwnd));
                 }
                 self.update_title(win, surface);
             }

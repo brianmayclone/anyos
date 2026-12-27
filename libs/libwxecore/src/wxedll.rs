@@ -675,7 +675,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:text-get-a" => raw_syscall_stub(libwxeui::GET_TEXT_A),
         "anyui:window:text-len-w" => raw_syscall_stub(libwxeui::TEXT_LENGTH_W),
         "anyui:window:text-len-a" => raw_syscall_stub(libwxeui::TEXT_LENGTH_A),
-        "anyui:window:status-w" => raw_syscall_stub(libwxeui::CREATE_STATUS_W),
         "anyui:window:visible" => raw_syscall_stub(libwxeui::IS_VISIBLE),
         "anyui:window:focus" => raw_syscall_stub(libwxeui::SET_FOCUS),
         "anyui:window:get-focus" => raw_syscall_stub(libwxeui::GET_FOCUS),

@@ -504,13 +504,11 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
         // over the simple control of the desktop.
         "richedit20a" | "richedit20w" | "richedit50w"
             if class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, ClassUse::Create).is_err() => RICHEDIT,
-        "rebarwindow32" => REBAR,
-        "combobox" | "comboboxex32" => COMBO,
+        "combobox" => COMBO,
         // Animations of setup programs stay an empty area. Refusing the control
         // would fail the whole dialog.
         "static" | "sysanimate32" => STATIC,
         "button" => BUTTON,
-        "msctls_statusbar32" => STATUS,
         "msctls_progress32" => PROGRESS,
         "syslink" => SYSLINK,
         "systabcontrol32" => TAB_CONTROL,
@@ -1154,73 +1152,10 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 // PBM_SETSTEP and PBM_STEPIT take only scalar arguments.
                 send(SEND_W, &[a as u32, b as u32, 0], "")
             }
-            0x404 => {
-                // RB_SETBARINFO, no image list
-                if read_user_u32(c)? != 16 || read_user_u32(c.checked_add(4)?)? != 0 {
-                    return None;
-                }
-                send(REBAR_CONFIG, &[], "")
-            }
-            0x40a if send(CONTROL_KIND, &[], "")? == REBAR as u64 => {
-                // RB_INSERTBANDW, x64 REBARBANDINFOW with child and ID
-                let field = |off| read_user_u32(c.checked_add(off)?);
-                if b as u32 != u32::MAX || field(0)? < 76 || field(4)? & 0x110 != 0x110 {
-                    return None;
-                }
-                let hwnd = u32::try_from(read_user_u64(c.checked_add(40)?)?).ok()?;
-                send(
-                    REBAR_INSERT,
-                    &[hwnd, field(72)?, field(8)?, field(56)?, field(52)?],
-                    "",
-                )
-            }
-            0x40b => match send(CONTROL_KIND, &[], "")? as u32 {
-                STATUS => {
-                    // SB_SETTEXTW
-                    let text = if c == 0 {
-                        String::new()
-                    } else {
-                        read_wxe_string(c, true)?
-                    };
-                    send(SET_TEXT_W, &[], &text)
-                }
-                COMBO => {
-                    // CBEM_INSERTITEMW
-                    let mask = read_user_u32(c)?;
-                    if mask & 1 == 0 {
-                        return None;
-                    }
-                    let index = read_user_u64(c.checked_add(8)?)? as u32;
-                    let text = read_wxe_string(read_user_u64(c.checked_add(16)?)?, true)?;
-                    let param = if mask & 0x20 != 0 {
-                        read_user_u64(c.checked_add(48)?)?
-                    } else {
-                        0
-                    };
-                    send(
-                        COMBO_INSERT,
-                        &[index, param as u32, (param >> 32) as u32],
-                        &text,
-                    )
-                }
-                _ => None,
-            },
             msg @ (CB_ADDSTRING | CB_DELETESTRING | CB_GETCOUNT | CB_GETCURSEL | CB_GETLBTEXT
             | CB_GETLBTEXTLEN | CB_INSERTSTRING | CB_RESETCONTENT | CB_FINDSTRING | CB_SELECTSTRING
             | CB_SETCURSEL | CB_GETITEMDATA | CB_SETITEMDATA | CB_FINDSTRINGEXACT) => {
                 combo::message(surface, target, msg, b, c, nr == SEND_W)
-            }
-            0x40d if send(CONTROL_KIND, &[], "")? == COMBO as u64 => {
-                // CBEM_GETITEMW
-                if read_user_u32(c)? != 0x20 {
-                    return None;
-                }
-                let index = read_user_u64(c.checked_add(8)?)? as u32;
-                if send(COMBO_PARAM, &[index], "")? == 0 {
-                    return None;
-                }
-                let [lo, hi, ..] = surface.command.args();
-                Some(write_user_u64(c.checked_add(48)?, lo as u64 | ((hi as u64) << 32)) as u64)
             }
             0x43a if send(CONTROL_KIND, &[], "")? == RICHEDIT as u64 => {
                 // EM_GETCHARFORMAT. The plain editor exposes one family/size.
@@ -2606,7 +2541,6 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     }
     let target = match nr {
         CREATE_A | CREATE_W => stack_arg(regs, 9).unwrap_or(0),
-        CREATE_STATUS_W => regs.r8,
         PROCEDURE | TRANSLATE => read_user_u64(regs.r10).unwrap_or(0),
         // The first argument points to OPENFILENAMEW, not the owner HWND.
         // choose() independently validates that its snapshot still names
@@ -3262,25 +3196,6 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 write_user_u32(last_error_address(), 1407);
                 0
             }),
-        CREATE_STATUS_W if regs.r8 == s.shm as u64
-            || regs.r8.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64 => {
-            let text = if regs.rdx == 0 {
-                String::new()
-            } else {
-                let Some(t) = read_wxe_string(regs.rdx, true) else {
-                    return 0;
-                };
-                t
-            };
-            request(
-                surface,
-                regs.r8 as u32,
-                CREATE_CONTROL,
-                &[STATUS, regs.r9 as u32, 0, 0, 0, 0],
-                &text,
-            )
-            .unwrap_or(0) as u64
-        }
         CREATE_PROC if arg == s.shm as u64 => {
             if copy_creation(s.creation, regs.rdx) {
                 s.procedure

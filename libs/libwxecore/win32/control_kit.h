@@ -29,6 +29,7 @@ int __stdcall EndPaint(uintptr_t, const void *);
 uintptr_t __stdcall CreateCompatibleDC(uintptr_t);
 uintptr_t __stdcall CreateCompatibleBitmap(uintptr_t, int, int);
 uintptr_t __stdcall SelectObject(uintptr_t, uintptr_t);
+uintptr_t __stdcall GetStockObject(int);
 int __stdcall DeleteDC(uintptr_t);
 int __stdcall DeleteObject(uintptr_t);
 int __stdcall BitBlt(uintptr_t, int, int, int, int, uintptr_t, int, int, u32);
@@ -100,8 +101,10 @@ static inline int same_letter(u16 a, u16 b) {
     return a == b;
 }
 
+// Without WM_SETFONT these controls use the font of the interface.
+static inline uintptr_t font_or_default(uintptr_t font) { return font ? font : GetStockObject(17); }
 static inline int text_width(uintptr_t font, const u16 *text, int *height) {
-    uintptr_t dc = CreateCompatibleDC(0), old = dc && font ? SelectObject(dc, font) : 0;
+    uintptr_t dc = CreateCompatibleDC(0), old = dc ? SelectObject(dc, font_or_default(font)) : 0;
     int r[4] = {0};
     if (dc && text) DrawTextW(dc, text, -1, r, DRAW_MEASURE);
     if (old) SelectObject(dc, old);
@@ -126,7 +129,7 @@ static inline int open_sheet(Sheet *s, uintptr_t h, uintptr_t target, uintptr_t 
     s->bitmap = CreateCompatibleBitmap(target, r[2], r[3]);
     if (s->bitmap) s->before = SelectObject(s->dc, s->bitmap);
     if (s->before) {
-        if (font) s->font = SelectObject(s->dc, font);
+        s->font = SelectObject(s->dc, font_or_default(font));
         SetBkMode(s->dc, 1);
         return 1;
     }

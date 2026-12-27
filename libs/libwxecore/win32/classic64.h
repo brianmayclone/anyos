@@ -3,6 +3,10 @@
 #pragma once
 #include "header_control.h"
 #include "list_view.h"
+#include "combo_ex.h"
+#include "rebar.h"
+#include "status_bar.h"
+#include "tool_bar.h"
 #include "tree_view.h"
 #ifdef _M_X64
 #include "resource.h"
@@ -202,7 +206,7 @@ LEGACY_PROC(ANIMATE_CTL)
 #endif
 #undef LEGACY_PROC
 
-enum { LIST_GROUP = 1 << 16 }; // apart from the documented ICC_ bits
+enum { LIST_GROUP = 1 << 16, BARS = 1 << 17 }; // apart from the documented ICC_ bits
 #ifdef _M_X64
 int BitBlt(uintptr_t, int, int, int, int, uintptr_t, int, int, u32);
 int FrameRect(uintptr_t, const int *, uintptr_t);
@@ -225,6 +229,10 @@ static int legacy_register(u32 groups) {
         {1, L"SysListView32", wxe_list_view_proc},
         {2, L"SysTreeView32", wxe_tree_proc},
         {4, L"msctls_trackbar32", proc_TRACK_CTL},
+        {4 | BARS, L"ToolbarWindow32", wxe_tool_bar_proc},
+        {4 | BARS, L"msctls_statusbar32", wxe_status_bar_proc},
+        {0x200, L"ComboBoxEx32", wxe_combo_ex_proc},
+        {0x400, L"ReBarWindow32", wxe_rebar_proc},
         {16, L"msctls_updown32", proc_SPIN_CTL},
         {64, L"msctls_hotkey32", proc_HOTKEY_CTL},
         {LIST_GROUP, L"ListBox", list_proc_w},
@@ -232,7 +240,7 @@ static int legacy_register(u32 groups) {
         {128, L"SysAnimate32", proc_ANIMATE_CTL},
 #endif
     };
-    enum { DOUBLE_GROUPS = 1 | 2 | LIST_GROUP, DOUBLE_CLICKS = 8 };
+    enum { DOUBLE_GROUPS = 1 | 2 | 0x400 | LIST_GROUP | BARS,  DOUBLE_CLICKS = 8 };
     static u32 guard, registered;
     while (__atomic_exchange_n(&guard, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
     int ok = 1;
@@ -247,7 +255,7 @@ static int legacy_register(u32 groups) {
                             (uintptr_t)classes[i].name, 0};
 #endif
         if (!RegisterClassExW(wc)) { ok = 0; break; }
-        done |= classes[i].group;
+        done |= classes[i].group & ~(u32)BARS;
     }
     if (ok) registered |= done;
     __atomic_store_n(&guard, 0, __ATOMIC_RELEASE);
@@ -259,6 +267,7 @@ static int legacy_register(u32 groups) {
 static void register_named(uintptr_t name, int wide) {
     static const struct { const char *name; u32 group; } known[] = {
         {"sysheader32", 1}, {"syslistview32", 1}, {"systreeview32", 2}, {"msctls_trackbar32", 4}, {"msctls_updown32", 16},
+        {"toolbarwindow32", 4}, {"msctls_statusbar32", 4}, {"comboboxex32", 0x200}, {"rebarwindow32", 0x400},
         {"msctls_hotkey32", 64}, {"listbox", LIST_GROUP}};
     for (unsigned i = 0; name > 65535 && i < sizeof known / sizeof *known; ++i)
         for (unsigned j = 0;; ++j) {
@@ -273,4 +282,13 @@ static void register_named(uintptr_t name, int wide) {
 }
 #ifdef _M_X64
 void wxe_classic_class(const u16 *name) { register_named((uintptr_t)name, 1); }
+#endif
+
+#ifdef _M_X64
+void WIN(InitCommonControls, 0) InitCommonControls(void) { legacy_register(255); }
+int WIN(InitCommonControlsEx, 4) InitCommonControlsEx(const u32 *request) {
+    if (!request || request[0] != 8) return fail(87);
+    if (request[1] & ~(255u | 512u | 1024u | 16384u)) return fail(50);
+    return legacy_register(request[1]);
+}
 #endif

@@ -341,6 +341,7 @@ uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t, u32, uintptr_t, uintptr_
 static void focus_activation(uintptr_t, uintptr_t);
 static uintptr_t default_erase(uintptr_t, uintptr_t);
 static void default_paint(uintptr_t);
+#include "print_window.h"
 uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     (void)w;
     if (msg == 0x83 && l) { // WM_NCCALCSIZE
@@ -360,6 +361,7 @@ uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t
     if (msg == 0x0e) return GetWindowTextLengthW(h);
     if (msg == 0x0f) return default_paint(h), 0;
     if (msg == 0x14) return default_erase(h, w);
+    if (msg == 0x317) return wxe_print_window(h, w, (u32)l), 0;
     if (msg == 0x47)
         child_placed(h, l);
     if (msg == 6)

@@ -340,6 +340,7 @@ static int placed(u32 h, const WindowPos *place) {
     if (!(p.flags & 2) && (proc = wxe_own_proc(h))) proc(h, 3, 0, (u16)p.x | (u32)(u16)p.y << 16);
     return 0;
 }
+#include "print_window.h"
 u32 __stdcall BeginPaint(u32, void *);
 int __stdcall EndPaint(u32, const void *);
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
@@ -354,6 +355,7 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
         return 0;
     }
     if (msg == 0x14) return wxe_default_erase(h, w);
+    if (msg == 0x317) return wxe_print_window(h, w, l), 0;
     if (msg == 0x7f || msg == 0x80)
         return icon_message(h, msg, w, l);
     if (msg == 0xff)

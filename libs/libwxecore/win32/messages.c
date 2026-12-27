@@ -293,7 +293,7 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "device_notify.h"
 #include "accelerator64.h"
 #include "modeless64.h"
-#include "toolbar64.h"
+#include "classic64.h"
 static int mdi_show(uintptr_t, int);
 #else
 int __stdcall GetWindowRect(uintptr_t, void *);
