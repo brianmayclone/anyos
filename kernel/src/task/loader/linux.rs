@@ -262,7 +262,7 @@ fn copy_to_user_pd(pd_phys: crate::memory::address::PhysAddr, dst: u64, src: &[u
         #[cfg(target_arch = "aarch64")]
         {
             core::arch::asm!("mrs {}, daif", out(reg) saved_daif, options(nomem, nostack));
-            core::arch::asm!("msr daifset, #0xf", options(nomem, nostack));
+            core::arch::asm!("msr daifset, #0xf", options(nostack));
         }
 
         let old_pt = virtual_mem::current_cr3();
@@ -285,7 +285,7 @@ fn copy_to_user_pd(pd_phys: crate::memory::address::PhysAddr, dst: u64, src: &[u
         {
             core::arch::asm!("msr ttbr0_el1, {}", in(reg) old_pt, options(nomem, nostack));
             core::arch::asm!("isb", options(nomem, nostack));
-            core::arch::asm!("msr daif, {}", in(reg) saved_daif, options(nomem, nostack));
+            core::arch::asm!("msr daif, {}", in(reg) saved_daif, options(nostack));
         }
     }
 }

@@ -73,7 +73,7 @@ pub fn enable_interrupts() {
 #[inline]
 pub fn enable_interrupts() {
     unsafe {
-        core::arch::asm!("msr daifclr, #0xf", options(nomem, nostack));
+        core::arch::asm!("msr daifclr, #0xf", options(nostack));
     }
 }
 
@@ -90,7 +90,7 @@ pub fn disable_interrupts() {
 #[inline]
 pub fn disable_interrupts() {
     unsafe {
-        core::arch::asm!("msr daifset, #0xf", options(nomem, nostack));
+        core::arch::asm!("msr daifset, #0xf", options(nostack));
     }
 }
 
@@ -155,7 +155,7 @@ pub fn save_and_disable_interrupts() -> u64 {
     let daif: u64;
     unsafe {
         core::arch::asm!("mrs {}, daif", out(reg) daif, options(nomem, nostack));
-        core::arch::asm!("msr daifset, #0xf", options(nomem, nostack));
+        core::arch::asm!("msr daifset, #0xf", options(nostack));
     }
     daif
 }
@@ -175,7 +175,7 @@ pub fn restore_interrupt_state(saved: u64) {
 #[inline]
 pub fn restore_interrupt_state(saved: u64) {
     unsafe {
-        core::arch::asm!("msr daif, {}", in(reg) saved, options(nomem, nostack));
+        core::arch::asm!("msr daif, {}", in(reg) saved, options(nostack));
     }
 }
 
