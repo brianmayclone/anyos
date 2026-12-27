@@ -73,4 +73,15 @@ static void views(void) {
   NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(5, 5, 30, 20)]; CHECK(v.layer == nil); v.wantsLayer = YES; CALayer *l = v.layer; CHECK(l && l.delegate == (id)v && CGSizeEqualToSize(l.bounds.size, CGSizeMake(30, 20))); [v setFrameSize:NSMakeSize(12, 13)]; CHECK(CGSizeEqualToSize(l.bounds.size, CGSizeMake(12, 13)));
   Filled *f = [[Filled alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 40, 40) styleMask:0 backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; w.contentView = f; CHECK(f.layer.geometryFlipped); [f.layer layoutIfNeeded]; int n = f.displays; [f setNeedsDisplay:YES]; [f.layer displayIfNeeded]; CHECK(f.displays == n + 1);
 }
-int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }
+// Qt sets the scale of its layer only when AppKit tells of it: once the view is in a window.
+@interface Scaled : NSView { @public int told; }
+@end
+@implementation Scaled
+- (void)viewDidChangeBackingProperties { told += self.window != nil; self.layer.contentsScale = self.window.backingScaleFactor; }
+@end
+static void scaled(void) {
+  Scaled *v = [[Scaled alloc] initWithFrame:NSMakeRect(0, 0, 20, 10)]; v.wantsLayer = YES; v.layer.contentsScale = 0; NSView *over = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)]; [over addSubview:v]; CHECK(v->told == 0);
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 40, 40) styleMask:0 backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; [w.contentView addSubview:over]; CHECK(v->told == 1 && v.layer.contentsScale == w.backingScaleFactor);
+  [over removeFromSuperview]; CHECK(v->told == 1); [w close];
+}
+int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); scaled(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }

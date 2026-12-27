@@ -29,7 +29,7 @@ typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) { NSViewNotSizable, NS
 - (void)resizeSubviewsWithOldSize:(NSSize)s; - (void)resizeWithOldSuperviewSize:(NSSize)s; - (void)layout; - (void)layoutSubtreeIfNeeded;
 - (void)drawRect:(NSRect)r; - (void)display; - (void)displayIfNeeded; @property (strong, nullable) CALayer *layer; - (CALayer *)makeBackingLayer; @property (readonly) BOOL wantsUpdateLayer; - (void)updateLayer;
 - (void)setNeedsDisplayInRect:(NSRect)r;
-- (void)viewWillMoveToWindow:(nullable NSWindow *)w; - (void)viewDidMoveToWindow; - (void)viewWillMoveToSuperview:(nullable NSView *)v; - (void)viewDidMoveToSuperview; - (void)didAddSubview:(NSView *)v; - (void)willRemoveSubview:(NSView *)v; - (void)viewDidHide; - (void)viewDidUnhide; - (void)viewWillStartLiveResize; - (void)viewDidEndLiveResize;
+- (void)viewWillMoveToWindow:(nullable NSWindow *)w; - (void)viewDidMoveToWindow; - (void)viewDidChangeBackingProperties; - (void)viewWillMoveToSuperview:(nullable NSView *)v; - (void)viewDidMoveToSuperview; - (void)didAddSubview:(NSView *)v; - (void)willRemoveSubview:(NSView *)v; - (void)viewDidHide; - (void)viewDidUnhide; - (void)viewWillStartLiveResize; - (void)viewDidEndLiveResize;
 - (void)invalidateIntrinsicContentSize; - (void)updateTrackingAreas; - (void)resetCursorRects;
 @end
 APPKIT_EXTERN NSNotificationName const NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification;

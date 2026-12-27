@@ -101,9 +101,9 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
 - (void)_moveTo:(NSWindow *)w {
   if (_window != w) {
     const BOOL seen = [w isVisible]; NSViewController *c = [[_controller retain] autorelease];
-    [c _willShow:seen]; [self viewWillMoveToWindow:w]; _window = w; [self _realize]; for (NSView *v in [self subviews]) [v _moveTo:w]; [self viewDidMoveToWindow]; [c _didShow:seen];
+    [c _willShow:seen]; [self viewWillMoveToWindow:w]; _window = w; [self _realize]; for (NSView *v in [self subviews]) [v _moveTo:w]; [self viewDidMoveToWindow]; if (w && _window == w) [self viewDidChangeBackingProperties]; [c _didShow:seen];
   } else { [self _realize]; for (NSView *v in [self subviews]) [v _moveTo:w]; } }
-- (void)viewWillMoveToWindow:(NSWindow *)w { } - (void)viewDidMoveToWindow { } - (void)viewWillMoveToSuperview:(NSView *)v { } - (void)viewDidMoveToSuperview { } - (void)didAddSubview:(NSView *)v { } - (void)willRemoveSubview:(NSView *)v { } - (void)viewDidHide { } - (void)viewDidUnhide { } - (void)viewWillStartLiveResize { } - (void)viewDidEndLiveResize { } - (void)updateTrackingAreas { } - (void)resetCursorRects { }
+- (void)viewWillMoveToWindow:(NSWindow *)w { } - (void)viewDidMoveToWindow { } - (void)viewDidChangeBackingProperties { } - (void)viewWillMoveToSuperview:(NSView *)v { } - (void)viewDidMoveToSuperview { } - (void)didAddSubview:(NSView *)v { } - (void)willRemoveSubview:(NSView *)v { } - (void)viewDidHide { } - (void)viewDidUnhide { } - (void)viewWillStartLiveResize { } - (void)viewDidEndLiveResize { } - (void)updateTrackingAreas { } - (void)resetCursorRects { }
 
 // ---- Geometry
 - (NSRect)frame { return _frame; } - (NSRect)bounds { return _bounds; }
