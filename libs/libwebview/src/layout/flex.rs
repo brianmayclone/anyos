@@ -667,7 +667,7 @@ fn content_width_fine(
     }
 
     if matches!(dom.tag(node_id), Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Iframe | Tag::Video)) || dom.has_tag_name(node_id, "a-img") {
-        return fine(super::replaced_max_content(dom, node_id, st, images));
+        return fine(super::replaced_max_content(dom, styles, node_id, st, images));
     }
 
     let children = pseudo.children(dom, node_id);

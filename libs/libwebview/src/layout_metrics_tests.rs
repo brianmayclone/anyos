@@ -3839,3 +3839,16 @@ fn rounding_does_not_break_a_line_of_boxes() {
     );
     assert_eq!([rect(&view, "a").1 == rect(&view, "b").1, rect(&view, "c").0 > 0], [true, false]);
 }
+
+#[test]
+fn a_picture_as_high_as_its_box_gives_the_box_its_width() {
+    let mut view = WebView::new_headless(1097, 900);
+    view.set_html_no_js(
+        "<style>body{margin:0}canvas{display:block;height:100%;width:auto}.r{display:flex;width:600px;height:60px}.h{height:100%}</style>\
+        <div class=r><a id=a class=h><canvas width=400 height=200></canvas></a></div>\
+        <div class=r><a id=b style='padding:10px 0'><canvas width=400 height=200></canvas></a></div>\
+        <div class=r><a id=c class=h style='display:flex;align-items:center'><i style='display:flex;height:40px;padding:5px 0;box-sizing:border-box'><canvas width=400 height=200></canvas></i></a></div>\
+        <div class=r style='height:auto'><a id=d><canvas width=400 height=200></canvas></a></div>",
+    );
+    assert_eq!(["a", "b", "c", "d"].map(|id| rect(&view, id).2), [120, 80, 60, 400]);
+}

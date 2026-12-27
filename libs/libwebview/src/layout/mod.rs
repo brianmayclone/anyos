@@ -1094,12 +1094,48 @@ pub(super) fn natural_size(
 }
 
 /// Outer width of a replaced element while its parent measures itself.
-pub(super) fn replaced_max_content(dom: &Dom, node_id: NodeId, style: &ComputedStyle, images: &ImageCache) -> i32 {
+pub(super) fn replaced_max_content(
+    dom: &Dom, styles: &[ComputedStyle], node_id: NodeId, style: &ComputedStyle, images: &ImageCache,
+) -> i32 {
     let across = inline_edges(style);
     let down = style.padding_top + style.padding_bottom + style.border_top.width + style.border_bottom.width;
-    let around = replaced::Surroundings { width: None, height: 0, edges: (across, down) };
+    let by_parent = style.height_pct.is_some() || style.mixed.height_calc.is_some()
+        || style.max_height.is_some_and(|limit| limit < 0) || style.mixed.max_height_calc.is_some();
+    let height = if by_parent { height_around(dom, styles, node_id).unwrap_or(0) } else { 0 };
+    let around = replaced::Surroundings { width: None, height, edges: (across, down) };
     let natural = natural_size(dom, node_id, images, style.generated.content_url.as_deref(), style);
     replaced::used_size(style, natural, around).0.saturating_add(across)
+}
+
+/// Content height of the box around `node_id`, if the styles alone tell it.
+/// A picture as high as its box has its width from there, also while the
+/// boxes around it still measure themselves.
+fn height_around(dom: &Dom, styles: &[ComputedStyle], node_id: NodeId) -> Option<i32> {
+    let parent = dom.nodes[node_id].parent?;
+    let style = styles.get(parent)?;
+    let outside = dom.nodes[parent].parent.and_then(|outer| styles.get(outer));
+    let item = outside.is_some_and(|outer| matches!(outer.display, Display::Flex | Display::InlineFlex));
+    if style.display == Display::Contents || style.display == Display::Inline && !item {
+        return height_around(dom, styles, parent);
+    }
+    let edges = style.padding_top + style.padding_bottom + style.border_top.width + style.border_bottom.width;
+    let sized = |height: i32| if style.box_sizing == BoxSizing::BorderBox { height - edges } else { height };
+    if let Some(height) = style.height {
+        return Some(sized(height).max(0));
+    }
+    if let Some(share) = style.height_pct {
+        return height_around(dom, styles, parent).map(|height| sized(percent_of(height, share)).max(0));
+    }
+    // An item stretched across its line is as high as the container.
+    let outer = outside.filter(|_| item && style.mixed.height_calc.is_none())?;
+    let stretched = matches!(style.align_self.unwrap_or(outer.align_items), AlignItems::Stretch)
+        && matches!(outer.flex_direction, FlexDirection::Row | FlexDirection::RowReverse)
+        && outer.flex_wrap == crate::style::FlexWrap::Nowrap && !style.margin_top_auto && !style.margin_bottom_auto;
+    if !stretched {
+        return None;
+    }
+    height_around(dom, styles, parent)
+        .map(|height| (height - style.margin_top - style.margin_bottom - edges).max(0))
 }
 
 fn scaled_image_dimension(size: i32, numerator: i32, divisor: i32) -> i32 {
@@ -4044,7 +4080,7 @@ fn measure_abs_auto_width(
     // An image may be known by its attributes before it has loaded.
     if dom.tag(node_id) == Some(Tag::Img) || style.generated.content_url.is_some() {
         return filled_width(dom, node_id, images, style, max_width)
-            .unwrap_or_else(|| replaced_max_content(dom, node_id, style, images)).min(max_width).max(1);
+            .unwrap_or_else(|| replaced_max_content(dom, styles, node_id, style, images)).min(max_width).max(1);
     }
     let content = flex::max_content_width(dom, styles, pseudo, node_id, images, viewport_w);
     // build_block takes an available width and deducts the item's own
