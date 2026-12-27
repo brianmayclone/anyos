@@ -1,4 +1,6 @@
 //! Gradients (CSS Images 4, section 3): parsing, and placing on a box.
+mod first_spelling;
+
 use super::font_size::FontSize;
 use alloc::vec::Vec;
 
@@ -140,6 +142,9 @@ fn position(words: &[&str], font_size: FontSize) -> Option<[GradientLength; 2]> 
 impl Gradient {
     /// `text` is the whole function in lower case.
     pub fn parse(text: &str, font_size: FontSize) -> Option<Self> {
+        if text.starts_with("-webkit-gradient(") {
+            return Self::parse(&first_spelling::translated(text)?, font_size);
+        }
         let (name, inner) = text.strip_suffix(')')?.split_once('(')?;
         let (repeating, kind) = match name.strip_prefix("repeating-") {
             Some(kind) => (true, kind),
