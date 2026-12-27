@@ -30,7 +30,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Service Manager:** the helper for virtual machines (`vdagent`) is no longer listed as failed on computers that do not need it.
 - **Disk Usage** no longer offers the device folder.
 - **Finder:** asks only once before it deletes something on a USB stick or a memory card.
-- **Power button of the computer:** while anyOS starts, pressing it no longer puts the computer to sleep. If the start takes longer than a minute, it shuts the computer down. On the sign-in screen it opens a menu with *Sleep*, *Restart* and *Shut Down*. The button at the top right of that screen opens the same menu, it switched the computer off at once before.
+- **Power button of the computer:** while anyOS starts, pressing it no longer puts the computer to sleep. If the start takes longer than a minute, it shuts the computer down, even if the desktop does not come up at all. On the sign-in screen it opens a menu with *Sleep*, *Restart* and *Shut Down*. The button at the top right of that screen opens the same menu, it switched the computer off at once before.
 - **Settings, Devices:** a display shows the resolution it is set to now, not the one from the start of the computer. A mouse has its own symbol, and devices are numbered only if there are several of the same kind.
 - **Tables:** in Event Viewer, Notifications, Clipboard, AMI Console, Config Explorer and the FTP settings, the column with the text takes the free width of the window. **FTP settings** say *Read and write* instead of `rw`.
 - Calculator, Minesweeper, Mouse Test and the windows that install a program can no longer be maximized. Their contents stayed small in a corner.

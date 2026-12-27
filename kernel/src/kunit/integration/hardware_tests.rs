@@ -19,6 +19,10 @@ pub static SUITE: TestSuite = TestSuite {
     cases: &[
         // ── ACPI ──────────────────────────────────────────────────────────────
         TestCase {
+            name: "power_button_without_a_desktop",
+            run: test_power_button_without_a_desktop,
+        },
+        TestCase {
             name: "acpi_present",
             run: test_acpi_present,
         },
@@ -90,6 +94,19 @@ pub static SUITE: TestSuite = TestSuite {
 };
 
 // ── ACPI ──────────────────────────────────────────────────────────────────────
+
+fn test_power_button_without_a_desktop(ctx: &mut TestContext) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::arch::x86::acpi_pm::events::alone;
+        ctx.expect_true(!alone(0, 0, 59_999), "the start has a minute");
+        ctx.expect_true(alone(0, 0, 60_000), "a start without a desktop");
+        ctx.expect_true(!alone(7, 0, 900_000), "a desktop decides itself");
+        ctx.expect_true(!alone(0, 900_000, 930_000), "the desktop may come back");
+        ctx.expect_true(alone(0, 900_000, 960_000), "it did not come back");
+    }
+    let _ = ctx;
+}
 
 fn test_acpi_present(ctx: &mut TestContext) {
     let c = current_ctx();

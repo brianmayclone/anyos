@@ -92,10 +92,33 @@ extern "C" fn anyos_power_event(kind: u32, value: u32) {
             }
         }
         LID => LID_STATE.store(value + 1, Ordering::Release),
+        POWER_BUTTON if nobody_listens() => {
+            static ONCE: AtomicBool = AtomicBool::new(false);
+            if !ONCE.swap(true, Ordering::AcqRel) && scheduler::spawn(turn_off, 100, "power-button") == 0 {
+                ONCE.store(false, Ordering::Release);
+            }
+            return;
+        }
         UNKNOWN => crate::serial_verbose_println!("[ACPI] key {:#x} has no meaning here", value),
         _ => {}
     }
     push(kind, value);
+}
+
+/// The desktop decides what a button does. Without one for a minute, because
+/// it never started or did not come back, the button still has to work.
+fn nobody_listens() -> bool {
+    use crate::syscall::handlers::{COMPOSITOR_TID, DESKTOP_GONE_MS};
+    let now = pit::real_ms_since_boot();
+    alone(COMPOSITOR_TID.load(Ordering::Acquire), DESKTOP_GONE_MS.load(Ordering::Acquire), now)
+}
+pub(crate) fn alone(desktop: u32, gone: u64, now: u64) -> bool {
+    desktop == 0 && now.saturating_sub(gone) >= 60_000
+}
+/// Needs a thread of its own: the power worker prepares the firmware for it.
+extern "C" fn turn_off() {
+    crate::serial_println!("[ACPI] power button without a desktop");
+    crate::syscall::handlers::sys_shutdown(0);
 }
 pub(crate) fn push(kind: u32, value: u32) {
     {

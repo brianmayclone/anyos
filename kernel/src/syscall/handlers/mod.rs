@@ -56,6 +56,9 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 /// TID of the registered compositor process. 0 = none registered.
 pub(crate) static COMPOSITOR_TID: AtomicU32 = AtomicU32::new(0);
 
+/// When the last desktop ended, in milliseconds since the start. 0 = never.
+pub(crate) static DESKTOP_GONE_MS: AtomicU64 = AtomicU64::new(0);
+
 /// Page directory (CR3) of the registered compositor. 0 = none.
 /// Used to identify compositor child threads (render thread etc.)
 /// that share the same address space.
@@ -81,6 +84,8 @@ pub(crate) fn release_screen(pd: u64) {
     }
     let _ = DISPLAY_OWNER_PD.compare_exchange(pd, 0, Ordering::SeqCst, Ordering::SeqCst);
     if COMPOSITOR_PD.compare_exchange(pd, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        #[cfg(target_arch = "x86_64")]
+        DESKTOP_GONE_MS.store(crate::arch::x86::pit::real_ms_since_boot(), Ordering::SeqCst);
         COMPOSITOR_TID.store(0, Ordering::SeqCst);
     }
 }
