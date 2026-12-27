@@ -11,6 +11,10 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Surf, web pages:** pages that choose their look with *true* and *false* now get both. The switches of MediaMarkt and Saturn were bare circles before. Pages that load many small program parts, such as those of ING and Aldi Nord, are complete.
 - **Copying and moving files in the Terminal** can no longer destroy a file. `cp` and `mv` notice when both paths lead to the same file, also through a link. An existing file stays as it was until the new one is complete, for example when the disk is full. When a folder moves to another disk, only what has arrived there is removed. Programs stay programs after copying, and all four file commands work inside linked folders.
 - **More Android apps start:** apps with a modern interface no longer crash when an entry leaves a list or when they use shaders. Apps can also read back what their window shows, for example to share a picture of it. Apps written in Go no longer close by themselves, such as SyncUp, and apps that are complete only for ARM64 start.
+- **Quick search:** a file that was found now opens. Before, nothing happened. If nothing matches, the search says so.
+- **Files without a program:** opening such a file from the quick search or a mail now shows it in the Finder and asks which program to use, instead of doing nothing. The list starts at the top and names programs in your language.
+- **Finder:** a single program file that does not belong to an installed program asks before it starts.
+- **App Store:** at half the width of a small screen the apps stand in one column instead of being cut off.
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
 - **Back to the Future: The Game, episode 5** starts. A Windows function was missing for 32-bit programs, and Steam showed "Application load error".
 - **Windows programs, certificates:** revoked certificates are also recognized when a certificate has expired as well or when another revocation list is not available. This applies to signed files and to servers.

@@ -130,6 +130,8 @@ impl MessageBox {
         win.on_close(move |_| reply(false));
         win.add(&cancel);
         win.add(&accept);
+        // Return does nothing that cannot be undone.
+        cancel.focus();
 
         win.on_key_down(move |key| {
             if key.keycode == KEY_ESCAPE {

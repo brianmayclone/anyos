@@ -796,7 +796,7 @@ fn attachment_action(id: usize, act: AttAction) {
             let _ = anyos_std::fs::mkdir(dir);
             let path = format!("{}/{}", dir, safe_name(&display_name(a, i)));
             if anyos_std::fs::write_bytes(&path, &a.data).is_ok() {
-                anyos_std::process::spawn("/System/bin/open", &format!("open {}", path));
+                anyos_std::process::spawn("/System/bin/open", &format!("open --choose {}", path));
             } else {
                 crate::set_status(t("Could not write the attachment."));
             }

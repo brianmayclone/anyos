@@ -9,6 +9,11 @@ anyos_std::entry!(main);
 fn main() {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
+    // For programs with windows: their user does not see what is printed.
+    let (raw, choose) = match raw.strip_prefix("--choose ") {
+        Some(rest) => (rest, true),
+        None => (raw, false),
+    };
 
     if raw.contains("--help") {
         anyos_std::println!("open - Open file or application\n\nUsage: open FILE|APP");
@@ -26,6 +31,8 @@ fn main() {
         anyos_std::println!("  open Something.app       Launch an application");
         anyos_std::println!("  open file.txt            Open file with associated app");
         anyos_std::println!("  open /path/to/file       Open by full path");
+        anyos_std::println!("  open folder              Show a folder in the Finder");
+        anyos_std::println!("  open --choose FILE       Ask for an application if none is set");
         return;
     }
 
@@ -55,17 +62,19 @@ fn main() {
         return;
     }
 
-    // It's a directory — check if it's a .app bundle by name
+    // Bundles have been started above.
     if stat_buf[0] == 1 {
-        // Directory — could be a .app bundle or a regular directory
-        // For now, just report it
-        anyos_std::println!("open: {}: is a directory", path);
+        finder(&absolute(path));
         return;
     }
 
     // It's a regular file — look up by extension
-    let ext = match path.rfind('.') {
-        Some(dot) => &path[dot + 1..],
+    let ext = match path.rsplit('/').next().and_then(|name| name.rsplit_once('.')) {
+        Some((_, ext)) => ext,
+        None if choose => {
+            finder(&alloc::format!("--choose {}", absolute(path)));
+            return;
+        }
         None => {
             anyos_std::println!(
                 "open: {}: no file extension, cannot determine application",
@@ -86,10 +95,25 @@ fn main() {
                 anyos_std::println!("open: failed to launch {} for {}", app_path, path);
             }
         }
+        None if choose => finder(&alloc::format!("--choose {}", absolute(path))),
         None => {
             anyos_std::println!("open: no application associated with .{} files", ext);
         }
     }
+}
+
+fn absolute(path: &str) -> alloc::string::String {
+    if path.starts_with('/') {
+        return path.into();
+    }
+    let mut buf = [0u8; 512];
+    let len = fs::getcwd(&mut buf) as usize;
+    let folder = core::str::from_utf8(buf.get(..len).unwrap_or(&[])).unwrap_or("");
+    alloc::format!("{}/{}", folder.trim_end_matches(['/', '\0']), path)
+}
+
+fn finder(args: &str) {
+    process::launch_app("/Applications/Finder.app", &alloc::format!("Finder {}", args));
 }
 
 fn launch_app(path: &str) {

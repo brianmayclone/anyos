@@ -4,6 +4,7 @@ use crate::catalog::Coverage;
 use crate::apkg::{format_size, PkgStatus};
 use crate::{apkg, art, lxe, AppState};
 use alloc::vec::Vec;
+use core::cell::Cell;
 use alloc::{format, string::String};
 use anyos_std::i18n::t;
 use libanyui_client as ui;
@@ -429,11 +430,11 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
             PkgStatus::Updatable => t("Update"),
         }
     };
-    if !activity(state, index, x + width as i32 - 54, y + 21, link()) {
+    if !activity(state, index, x + width as i32 - 54, y + 16, link()) {
         pill(
             view,
             x + width as i32 - 84,
-            y + 19,
+            y + 14,
             84,
             action,
             tc.control_hover,
@@ -620,7 +621,36 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     }
 }
 
-pub fn detail(state: &AppState, index: usize, w: u32) {
+/// Places the parts of a page below each other. Each has its usual place and
+/// moves down if longer texts above it need the room.
+struct Flow {
+    x: i32,
+    width: u32,
+    /// A low window has no room for the usual gaps.
+    low: bool,
+    bottom: Cell<i32>,
+    /// Where the next button of the row begins
+    button: Cell<Option<(i32, i32)>>,
+}
+
+impl Flow {
+    fn at(&self, usual: i32) -> i32 {
+        if self.low { self.bottom.get() } else { self.bottom.get().max(usual) }
+    }
+
+    /// The next button, in a row of its own if this one is full.
+    fn button(&self, usual: i32, width: u32) -> (i32, i32) {
+        let (mut x, mut y) = self.button.get().unwrap_or_else(|| (self.x, self.at(usual).max(self.bottom.get() + 8)));
+        if x > self.x && x + width as i32 > self.x + self.width as i32 {
+            (x, y) = (self.x, y + 42);
+        }
+        self.button.set(Some((x + width as i32 + 16, y)));
+        self.bottom.set(y + 42);
+        (x, y)
+    }
+}
+
+pub fn detail(state: &AppState, index: usize, w: u32, h: u32) {
     let view = &state.content;
     let pkg = &state.packages[index];
     let tc = ui::theme::colors();
@@ -667,7 +697,9 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         format!("{}  ·  {}", pkg.version, category_name(pkg))
     };
     view.add(&text(&fit(&metadata, inner, 12), x, 185, inner, 12, tc.text_secondary, false));
+    let flow = Flow { x, width: inner, low: h < 480, bottom: Cell::new(213), button: Cell::new(None) };
     let line = |s: &str, y: i32, sz: u32, color: u32| {
+        let y = flow.at(y);
         let mut part = String::new();
         let mut offset = y;
         for word in s.split_whitespace() {
@@ -683,17 +715,17 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         }
         let last = text(&part, x, offset, inner, sz, color, false);
         view.add(&last);
+        flow.bottom.set(offset + sz as i32 + 12);
         last
     };
     let body = pkg.description.trim();
     let remaining = body.split_once(". ").map_or("", |(_, rest)| rest);
     let notes = if ui::measure_text(summary(pkg), 0, 14).0 > width { body } else { remaining };
-    let below = if notes.is_empty() {
-        213
-    } else {
-        line(&fit(notes, inner * 2 - 60, 15), 213, 15, tc.text).get_position().1 + 31
-    };
-    if activity(state, index, x, 311, link()) {
+    if !notes.is_empty() {
+        line(&fit(notes, inner * 2 - 60, 15), 213, 15, tc.text);
+    }
+    if activity(state, index, x, flow.at(311), link()) {
+        flow.bottom.set(flow.at(311) + 32);
         line(
             t(if state.removing {
                 "Removing"
@@ -718,16 +750,19 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             return;
         }
         if app.runnable {
-            pill(view, x, 398, 122, if pkg.present { t("Open") } else { t("Install") },
+            let (x, y) = flow.button(398, 122);
+            pill(view, x, y, 122, if pkg.present { t("Open") } else { t("Install") },
                 tc.accent, 0xffffffff, move |_| {
                     if crate::app().packages[index].present { crate::action(index); }
                     else { crate::install_package(index, false); }
                 });
         }
         if pkg.present {
-            remove_pill(view, x + 140, 398, move |_| crate::install_package(index, true));
+            let (x, y) = flow.button(398, 130);
+            remove_pill(view, x, y, move |_| crate::install_package(index, true));
             if app.runnable && app.update {
-                pill(view, x + 288, 398, 130, t("Update"), tc.control_hover, link(),
+                let (x, y) = flow.button(398, 130);
+                pill(view, x, y, 130, t("Update"), tc.control_hover, link(),
                     move |_| crate::install_package(index, false));
             }
         }
@@ -747,15 +782,16 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             _ if entry.coverage==Coverage::Experimental=>"This Debian package has not been tested on anyOS. It may fail to install or run.",
             _=>"Desktop launchers appear directly in Applications.",
         };
-        line(t(note), below, 13, tc.text_secondary);
+        line(t(note), 213, 13, tc.text_secondary);
         let config = liblxecore::config::LxeConfig::load();
         let ready = lxe::ready(&config);
         if pkg.present && ready {
             if pkg.bundle.is_some() {
+                let (x, y) = flow.button(312, 124);
                 pill(
                     view,
                     x,
-                    312,
+                    y,
                     124,
                     t("Open"),
                     tc.accent,
@@ -771,15 +807,13 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                     tc.text_secondary,
                 );
             }
-            // Without a launcher the text above takes the first place.
-            let y = if pkg.bundle.is_some() { 312 } else { 398 };
-            let mut x = if pkg.bundle.is_some() { x + 140 } else { x };
             if pkg.outdated {
+                let (x, y) = flow.button(398, 130);
                 pill(view, x, y, 130, t("Update"), tc.control_hover, link(),
                     move |_| crate::install_linux(index, false));
-                x += 146;
             }
             if lxe::removable(&config, entry) {
+                let (x, y) = flow.button(398, 130);
                 remove_pill(view, x, y, move |_| crate::remove_linux(index));
             }
             return;
@@ -807,14 +841,16 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             }
         };
         let confirm = ui::Button::new(choice);
-        confirm.set_position(x, 399);
+        let (left, top) = flow.button(399, 232);
+        confirm.set_position(left, top);
         confirm.set_size(232, 34);
         confirm.set_color(tc.accent);
         confirm.set_enabled(state.install.is_none());
         view.add(&confirm);
         confirm.on_click(move |_| crate::install_linux(index, !ready));
         let cancel = ui::Button::new(t("Cancel"));
-        cancel.set_position(x + 246, 399);
+        let (left, top) = flow.button(399, 118);
+        cancel.set_position(left, top);
         cancel.set_size(118, 34);
         view.add(&cancel);
         cancel.on_click(|_| {
@@ -823,7 +859,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             s.render();
         });
     } else if pkg.mac.is_some() {
-        mac_detail(state, index, x, &line);
+        mac_detail(state, index, &flow, &line);
     } else {
         let status = apkg::get_status(pkg, &state.installed);
         if pkg.size != 0 {
@@ -838,10 +874,11 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             line(&pkg.depends.join(", "), 290, 13, tc.text_secondary);
         }
         if status != PkgStatus::Installed {
+            let (x, y) = flow.button(312, 122);
             pill(
                 view,
                 x,
-                398,
+                y,
                 122,
                 if status == PkgStatus::Updatable {
                     t("Update")
@@ -853,10 +890,11 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                 move |_| crate::install_package(index, false),
             );
         } else if pkg.bundle.is_some() {
+            let (x, y) = flow.button(312, 122);
             pill(
                 view,
                 x,
-                398,
+                y,
                 122,
                 t("Open"),
                 tc.accent,
@@ -874,15 +912,13 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             );
         }
         if state.installed.iter().any(|p| p.name == pkg.name) {
-            // Without a button to open or update it stands first.
-            let first = status == PkgStatus::Installed && pkg.bundle.is_none();
-            let x = if first { x } else { x + 140 };
-            remove_pill(view, x, 398, move |_| crate::install_package(index, true));
+            let (x, y) = flow.button(312, 130);
+            remove_pill(view, x, y, move |_| crate::install_package(index, true));
         }
     }
 }
 
-fn mac_detail(state: &AppState, index: usize, x: i32, line: &dyn Fn(&str, i32, u32, u32) -> ui::Label) {
+fn mac_detail(state: &AppState, index: usize, flow: &Flow, line: &dyn Fn(&str, i32, u32, u32) -> ui::Label) {
     let view = &state.content;
     let pkg = &state.packages[index];
     let tc = ui::theme::colors();
@@ -892,7 +928,8 @@ fn mac_detail(state: &AppState, index: usize, x: i32, line: &dyn Fn(&str, i32, u
         line(&format!("{}: {}", t("Download"), format_size(pkg.size)), 316, 13, tc.text_secondary);
     }
     let first = if pkg.present { "Open" } else { "Install" };
-    pill(view, x, 398, 122, t(first), tc.accent, 0xffffffff, move |_| {
+    let (x, y) = flow.button(398, 122);
+    pill(view, x, y, 122, t(first), tc.accent, 0xffffffff, move |_| {
         let pkg = &crate::app().packages[index];
         match &pkg.bundle {
             Some(path) if pkg.present => crate::open_bundle(&path.clone()),
@@ -900,9 +937,11 @@ fn mac_detail(state: &AppState, index: usize, x: i32, line: &dyn Fn(&str, i32, u
         }
     });
     if pkg.present {
-        remove_pill(view, x + 140, 398, move |_| crate::install_package(index, true));
+        let (x, y) = flow.button(398, 130);
+        remove_pill(view, x, y, move |_| crate::install_package(index, true));
         if offered && pkg.outdated {
-            pill(view, x + 288, 398, 130, t("Update"), tc.control_hover, link(), move |_| crate::install_package(index, false));
+            let (x, y) = flow.button(398, 130);
+            pill(view, x, y, 130, t("Update"), tc.control_hover, link(), move |_| crate::install_package(index, false));
         }
     }
 }

@@ -7,7 +7,7 @@ use anyos_std::icons;
 use anyos_std::process;
 use anyos_std::String;
 use anyos_std::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use libconf_schema::{default_string, manifest, RegistryScope, ServiceSchema};
 
 use libanyui_client as ui;
@@ -100,6 +100,7 @@ struct Location {
     path: String,
 }
 
+mod programs;
 mod copying;
 mod disc_image;
 mod volumes;
@@ -781,26 +782,12 @@ fn open_entry(idx: usize) {
                 Ok(folder) => navigate(&folder),
                 Err(reason) => ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(reason), None),
             }
-        } else if is_program(&full_path) {
-            process::spawn(&full_path, &full_path);
+        } else if programs::is_program(&full_path) {
+            programs::start(&full_path);
         } else {
             show_open_with(idx);
         }
     }
-}
-
-/// Whether a file holds machine code. Data must never be started: the loader
-/// takes any bytes that are not an ELF image as a flat program.
-fn is_program(path: &str) -> bool {
-    let fd = fs::open(path, 0);
-    if fd == u32::MAX {
-        return false;
-    }
-    let mut head = [0u8; 4];
-    let read = fs::read(fd, &mut head);
-    fs::close(fd);
-    // Flat programs begin with the prologue of `_start`: push rax; call.
-    read == 4 && (head == *b"\x7fELF" || head[..2] == [0x50, 0xE8])
 }
 
 fn show_package_contents(idx: usize) {
@@ -1819,7 +1806,7 @@ fn enumerate_applications(ext: &str) -> Vec<AppInfo> {
     let mut apps = Vec::new();
     let system = icons::collect_app_bundles().into_iter().map(|path| (path, false));
     for (bundle_path, fits) in system.chain(personal_apps_for(ext).into_iter().map(|path| (path, true))) {
-        let display_name = icons::app_bundle_name(&bundle_path);
+        let display_name = String::from(i18n::t(&icons::app_bundle_name(&bundle_path)));
         apps.push(AppInfo {
             display_name,
             bundle_path,
@@ -1829,6 +1816,30 @@ fn enumerate_applications(ext: &str) -> Vec<AppInfo> {
 
     apps.sort_by(|a, b| b.fits.cmp(&a.fits).then_with(|| a.display_name.as_str().cmp(b.display_name.as_str())));
     apps
+}
+
+/// Another program could not open `file`, as no application is set for it.
+fn choose_for(file: &str) {
+    let folder = parent_path(file);
+    if app().cwd != folder {
+        return; // the user was faster
+    }
+    let found = app().entries.iter().position(|e| build_full_path(folder, e.name_str()) == file);
+    if let Some(idx) = found {
+        select_entry(idx);
+        open_entry(idx);
+    }
+}
+
+fn select_entry(idx: usize) {
+    let s = app();
+    if s.view_mode == VIEW_ICONS {
+        select_icon_item_with_mods(idx, 0);
+    } else {
+        // set_selected_row scrolls the row into view by itself.
+        s.grid.set_selected_row(idx as u32);
+    }
+    update_selection_status(idx);
 }
 
 fn show_open_with(idx: usize) {
@@ -1902,19 +1913,19 @@ fn choose_app(title: &str, action: &str, apps: Vec<AppInfo>, ext: String, full_p
 
     let chk_default = ui::Checkbox::new(i18n::t("Always use for this file type"));
     chk_default.set_position(12, 8);
-    chk_default.set_size(250, 20);
+    chk_default.set_size(356, 20);
     chk_default.set_visible(!ext.is_empty());
     bottom.add(&chk_default);
 
     let ok_btn = ui::Button::new(action);
     ok_btn.set_size(80, 28);
-    ok_btn.set_position(200, 34);
+    ok_btn.set_position(288, 34);
     ok_btn.set_color(tc.accent);
     bottom.add(&ok_btn);
 
     let cancel_btn = ui::Button::new(i18n::t("Cancel"));
-    cancel_btn.set_size(80, 28);
-    cancel_btn.set_position(288, 34);
+    cancel_btn.set_size(100, 28);
+    cancel_btn.set_position(180, 34);
     bottom.add(&cancel_btn);
 
     win.add(&bottom);
@@ -2231,13 +2242,7 @@ fn typeahead_key(ch: char) {
         buf.chars().all(|b| name.next() == Some(b))
     });
     if let Some(idx) = found {
-        if s.view_mode == VIEW_ICONS {
-            select_icon_item_with_mods(idx, 0);
-        } else {
-            // set_selected_row scrolls the row into view by itself.
-            s.grid.set_selected_row(idx as u32);
-        }
-        update_selection_status(idx);
+        select_entry(idx);
     }
 }
 
@@ -3090,7 +3095,20 @@ fn main() {
     };
     let saved_view = finder_schema().read_i64("config/view_mode").unwrap_or(0);
     set_view_mode(if (0..=2).contains(&saved_view) { saved_view as u32 } else { VIEW_LIST });
-    navigate(initial_path);
+    match raw_args.strip_prefix("--choose ") {
+        Some(file) => {
+            // The list needs its size first to scroll to the file.
+            let file = String::from(file.trim());
+            navigate(parent_path(&file));
+            static TIMER: AtomicU32 = AtomicU32::new(0);
+            let timer = ui::set_timer(100, move || {
+                ui::kill_timer(TIMER.load(Ordering::Relaxed));
+                choose_for(&file);
+            });
+            TIMER.store(timer, Ordering::Relaxed);
+        }
+        None => navigate(initial_path),
+    }
 
     // ── Event handlers ───────────────────────────────────────────────────
 

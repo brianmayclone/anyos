@@ -1124,6 +1124,9 @@ impl DataGrid {
         let row_top = vis_row as i32 * rh;
         let row_bottom = row_top + rh;
         let viewport_h = self.data_viewport_height() as i32;
+        if viewport_h < rh {
+            return; // without a size yet, every row would end up above the view
+        }
         if row_top < self.scroll_y {
             self.scroll_y = row_top;
         } else if row_bottom > self.scroll_y + viewport_h {

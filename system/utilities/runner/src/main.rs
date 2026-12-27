@@ -39,7 +39,9 @@ fn main() {
                 anyos_std::process::launch_app(&path, "");
             }
             state::Launch::File(path) => {
-                anyos_std::process::spawn("/System/bin/open", &path);
+                let tid = anyos_std::process::spawn("/System/bin/open", &anyos_std::format!("open --choose {}", path));
+                // This program ends now and would take it along.
+                anyos_std::process::detach(tid);
             }
         }
     }

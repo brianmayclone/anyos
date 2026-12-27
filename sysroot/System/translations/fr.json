@@ -313,6 +313,8 @@
   "Checking": "Vérification de",
   "Choose an application": "Choisir une application",
   "Choose an application:": "Choisir une application :",
+  "Start the program “{}”?": "Démarrer le programme « {} » ?",
+  "Only start it if you trust where it comes from.": "Démarrez-le seulement si vous faites confiance à sa source.",
   "Clear All": "Tout effacer",
   "Clipboard Manager": "Presse-papiers",
   "Software Update": "Mise à jour",

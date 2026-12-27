@@ -608,6 +608,8 @@
   "Share {} Files With...": "{} Dateien teilen mit …",
   "Share": "Teilen",
   "Choose an application:": "Anwendung auswählen:",
+  "Start the program “{}”?": "Programm „{}“ starten?",
+  "Only start it if you trust where it comes from.": "Starte es nur, wenn du der Herkunft vertraust.",
   "Clear All": "Alle löschen",
   "Clipboard Manager": "Zwischenablage",
   "Software Update": "Softwareupdate",

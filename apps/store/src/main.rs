@@ -358,7 +358,7 @@ impl AppState {
         if self.starting {
             ui::loading(self, inner, h, t("Loading apps…"));
         } else if let Some(index) = self.detail {
-            ui::detail(self, index, inner);
+            ui::detail(self, index, inner, h);
         } else {
             ui::browse(self, inner, h);
         }
@@ -828,7 +828,8 @@ fn select(tab: usize) {
 }
 
 /// Fits a screen of 1024x768 at 150 %.
-const MIN_W: u32 = 620;
+/// Half of the smallest usual screen still shows one column.
+const MIN_W: u32 = 500;
 const MIN_H: u32 = 370;
 
 fn main() {

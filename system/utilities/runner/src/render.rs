@@ -8,6 +8,8 @@ use libanyui_client as ui;
 
 pub const SEARCH_HEIGHT: u32 = 64;
 const BOTTOM: u32 = 10;
+/// Below the field while nothing matches
+pub const EMPTY_HEIGHT: u32 = 48;
 const HEADING: u32 = 30;
 const X: i32 = 66;
 
@@ -101,7 +103,7 @@ pub fn draw(
     panel.round(1, 1, w - 2, h - 2, 19, tint);
     panel.search(23, 19, secondary);
     panel.round(w - 61, 20, 40, 24, 7, key);
-    if !results.is_empty() {
+    if h > SEARCH_HEIGHT + extra {
         panel.round(20, SEARCH_HEIGHT + extra - 1, w - 40, 1, 0, edge);
     }
     for (idx, y, rh, _) in rows(results) {
@@ -146,6 +148,10 @@ pub fn draw(
                 }
             }
         }
+    }
+    if results.is_empty() && h > SEARCH_HEIGHT + extra {
+        let y = (SEARCH_HEIGHT + extra + 14) as i32;
+        label(canvas, y, secondary, 0, 14, anyos_std::i18n::t("Nothing found"), w - 90);
     }
     canvas.draw_text((w - 52) as i32, 25, secondary, 0, 12, "Esc");
     for (idx, y, rh, heading) in rows(results) {

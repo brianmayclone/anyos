@@ -200,7 +200,9 @@ fn redraw() {
     let extra = lines.saturating_sub(1) * 28;
     field.set_size(s.width - 134, 46 + extra);
     s.extra = extra;
-    let new_h = (render::calc_height(&s.results) + extra).min(s.limit);
+    let nothing = s.results.is_empty() && s.scan.is_none() && !read_query(s.field_id).trim().is_empty();
+    let empty = if nothing { render::EMPTY_HEIGHT } else { 0 };
+    let new_h = (render::calc_height(&s.results) + empty + extra).min(s.limit);
     s.first = s.first.min(s.selected);
     while s.first < s.selected
         && render::calc_height(&s.results[s.first..=s.selected]) + extra > new_h
