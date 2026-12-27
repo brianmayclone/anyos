@@ -86,3 +86,15 @@ tested	xpdf	Xpdf	office	Viewer for PDF files.	xpdf
 tested	xterm	XTerm	system	Classic Linux terminal.	xterm
 tested	zathura	Zathura	office	PDF viewer that is operated with the keyboard.	org.pwmt.zathura
 tested	qiv	qiv	graphics	Simple image viewer for the keyboard.	qiv
+tested	cherrytree	CherryTree	office	Notes with formatting, arranged as a tree.	net.giuspen.cherrytree
+tested	gnome-calculator	GNOME Calculator	utils	Calculator that reads whole formulas.	org.gnome.Calculator
+tested	gnome-chess	GNOME Chess	games	Play chess against the computer.	org.gnome.Chess
+tested	gnome-text-editor	GNOME Text Editor	utils	Simple text editor of the GNOME desktop.	org.gnome.TextEditor
+tested	gwenview	Gwenview	graphics	View and rotate pictures.	org.kde.gwenview
+tested	homebank	HomeBank	office	Personal accounts, budget and charts.	
+tested	kate	Kate	dev	Text editor for source code with tabs and projects.	org.kde.kate
+tested	keepassxc	KeePassXC	utils	Password manager with an encrypted file. The browser connection is untested.	org.keepassxc.KeePassXC
+tested	kolourpaint	KolourPaint	graphics	Simple painting program.	org.kde.kolourpaint
+tested	okular	Okular	office	Document viewer for PDF files and other formats.	org.kde.okular
+tested	xournalpp	Xournal++	office	Handwritten notes, with export to PDF.	com.github.xournalpp.xournalpp
+tested	zim	Zim	office	Notes that link to each other like a wiki.	org.zim_wiki.Zim
