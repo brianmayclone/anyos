@@ -740,6 +740,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--journey") {
                 s.demo = Some(demo::line::journey(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--hull") {
+                s.demo = Some(demo::hull::hull(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--train") {
                 s.demo = Some(demo::rails::train(s));
             }

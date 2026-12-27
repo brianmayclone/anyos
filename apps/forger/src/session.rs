@@ -352,7 +352,7 @@ pub fn ride(s: &mut GameState) {
     let Ok(place) = seat(s) else { return };
     let Some((at, course)) = place else {
         if let Some((at, _)) = s.player.seat.take() {
-            let [x, y, z] = craft::footing(&s.sim.world, at);
+            let [x, y, z] = crate::physics::hull::alight(&s.sim.world, &s.sim.rails.seen, at);
             s.player.move_to(x, y, z);
         }
         return;

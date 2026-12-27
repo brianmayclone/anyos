@@ -179,7 +179,12 @@ fn simulate(s: &mut crate::state::GameState) {
         crate::session::on_a_lift(s);
     }
     s.on_lift = floor.is_some();
-    s.player.floor = floor.or_else(|| s.sim.world.ice_floor([x, y, z]).filter(|_| !rides));
+    let hull = if rides { Default::default() } else { crate::physics::hull::meet(&s.sim.rails.seen, [x, y, z], STEP) };
+    s.player.shove = hull.shove;
+    if let Some((_, way)) = hull.floor {
+        s.player.carried = way;
+    }
+    s.player.floor = floor.or(hull.floor.map(|f| f.0)).or_else(|| s.sim.world.ice_floor([x, y, z]).filter(|_| !rides));
     s.player.lid = s.sim.world.ice_lid([x, y, z]).filter(|_| !rides);
     s.player.update(&s.sim.world, STEP, wet, climbs);
     crate::frost::step(s, wet);

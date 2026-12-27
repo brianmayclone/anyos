@@ -52,6 +52,8 @@ pub struct Player {
     pub seat: Option<([f32; 3], f32)>,
     /// What a belt or a river adds to the own steps.
     pub carried: [f32; 3],
+    /// Velocity out of the way of a vehicle.
+    pub shove: [f32; 3],
     /// Height of the platform of a lift below the feet.
     pub floor: Option<f32>,
     /// Lower side of the ice above a diver.
@@ -84,6 +86,7 @@ impl Player {
             look_speed: 1.0,
             seat: None,
             carried: [0.0; 3],
+            shove: [0.0; 3],
             floor: None,
             lid: None,
             footed: false,
@@ -113,6 +116,7 @@ impl Player {
             look_speed: 1.0,
             seat: None,
             carried: [0.0; 3],
+            shove: [0.0; 3],
             floor: None,
             lid: None,
             footed: false,
@@ -208,8 +212,8 @@ impl Player {
         };
 
         let carried = if flying { [0.0; 3] } else { self.carried };
-        let mut vx = dx * speed + carried[0];
-        let mut vz = dz * speed + carried[2];
+        let mut vx = dx * speed + carried[0] + self.shove[0];
+        let mut vz = dz * speed + carried[2] + self.shove[2];
 
         let vy = if flying {
             let mut v = 0.0f32;

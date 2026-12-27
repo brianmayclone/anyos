@@ -784,7 +784,7 @@ impl Server {
                     }
                 }
                 None if guest.ride.take().is_some() => {
-                    guest.pos = crate::physics::craft::footing(&sim.world, guest.pos);
+                    guest.pos = crate::physics::hull::alight(&sim.world, &sim.rails.seen, guest.pos);
                     guest.out.extend(ToGuest::Ride { body: 0, seat: [0.0; 3] }.encode());
                     guest.out.extend(ToGuest::Teleport(guest.pos).encode());
                 }
