@@ -217,9 +217,63 @@ static void packets(void) {
     close(queue); close(pair[0]); close(pair[1]);
 }
 
+/* Packets without data take no bytes, but there is a limit for them as well. */
+static void empty_packets(void) {
+    char byte;
+    int pair[2], sent = 0, taken = 0;
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair) == 0, "empty packets", "socketpair");
+    while (sent < 100000 && send(pair[0], "", 0, 0) == 0) sent++;
+    check(errno == EAGAIN && sent >= 32 && sent < 100000, "empty packets", "the queue has an end");
+    struct pollfd out = {pair[0], POLLOUT, 0};
+    check(poll(&out, 1, 0) == 0, "empty packets", "no room in a full queue");
+    // Linux tells of room only when a good part is free.
+    while (taken < sent && poll(&out, 1, 0) == 0 && recv(pair[1], &byte, 1, 0) == 0) taken++;
+    check(taken > 0 && poll(&out, 1, 0) == 1 && send(pair[0], "", 0, 0) == 0, "empty packets", "room after reading");
+    close(pair[0]); close(pair[1]);
+}
+
+static void *send_large(void *arg) {
+    static char large[16000];
+    memset(large, 'L', sizeof large);
+    return (void *)send(*(int *)arg, large, sizeof large, 0);
+}
+
+/* The sender of a large packet sleeps while small ones are taken one by one. */
+static void waiting_sender(void) {
+    static char bytes[16000];
+    int pair[2], small = 0, got = 0, in_order = 1;
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0, "waiting sender", "socketpair");
+    for (; small < 100000; small++) {
+        memcpy(bytes, &small, sizeof small);
+        if (send(pair[0], bytes, 900, MSG_DONTWAIT) != 900) break;
+    }
+    check(errno == EAGAIN, "waiting sender", "full queue");
+    pthread_t thread;
+    void *result = 0;
+    pthread_create(&thread, 0, send_large, &pair[0]);
+    usleep(200000);
+    struct timeval limit = {5, 0};
+    setsockopt(pair[1], SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    ssize_t n;
+    while ((n = recv(pair[1], bytes, sizeof bytes, 0)) == 900) {
+        int number;
+        memcpy(&number, bytes, sizeof number);
+        in_order &= number == got++;
+        if (got % 8 == 0) usleep(1000);
+    }
+    check(got == small && in_order, "waiting sender", "all small packets arrive in order");
+    check(n == sizeof bytes && bytes[0] == 'L' && bytes[sizeof bytes - 1] == 'L', "waiting sender", "the large packet arrives whole");
+    if (n != sizeof bytes) shutdown(pair[0], SHUT_RDWR);
+    pthread_join(thread, &result);
+    check((long)result == sizeof bytes, "waiting sender", "the sender wakes up");
+    close(pair[0]); close(pair[1]);
+}
+
 int main(void) {
     repeat_connect();
     packets();
+    empty_packets();
+    waiting_sender();
     send_while_connecting();
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     socklen_t size = sizeof address;
