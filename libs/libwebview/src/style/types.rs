@@ -656,6 +656,8 @@ pub enum WordBreak {
     Normal,
     BreakAll,
     KeepAll,
+    /// The old name for `overflow-wrap: anywhere`.
+    BreakWord,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

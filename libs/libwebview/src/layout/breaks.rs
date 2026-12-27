@@ -30,7 +30,7 @@ pub(super) fn parts(word: &str) -> impl Iterator<Item = &str> {
     .filter(|part| !part.is_empty())
 }
 
-fn may_break(before: char, after: char) -> bool {
+pub(super) fn may_break(before: char, after: char) -> bool {
     let word = |c: char| c.is_alphanumeric();
     match before {
         ZERO_WIDTH_SPACE => return after != ZERO_WIDTH_SPACE,

@@ -240,6 +240,7 @@ impl More {
             WordBreak::Normal => "normal",
             WordBreak::BreakAll => "break-all",
             WordBreak::KeepAll => "keep-all",
+            WordBreak::BreakWord => "break-word",
         });
         word("overflowWrap", break_word);
         word("wordWrap", break_word);

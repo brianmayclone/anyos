@@ -49,6 +49,13 @@ fn bit(property: &Property) -> u8 {
 }
 
 impl ComputedStyle {
+    /// Whether the top and the bottom padding are above zero, but too small
+    /// to take any space. Margins do not collapse through them.
+    pub(crate) fn has_thin_padding(&self) -> [bool; 2] {
+        [(self.padding_top, self.mixed.padding_top_pct), (self.padding_bottom, self.mixed.padding_bottom_pct)]
+            .map(|size| size == (0, Some(0)))
+    }
+
     /// Absolute descendants are placed in the padding box of this element.
     pub(crate) fn holds_absolute(&self) -> bool {
         self.position != Position::Static || self.is_transformed_layer()

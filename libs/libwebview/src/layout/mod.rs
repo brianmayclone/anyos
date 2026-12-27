@@ -17,6 +17,8 @@ pub mod form;
 pub mod grid;
 pub(crate) mod replaced;
 mod tracks;
+mod joined;
+mod long_words;
 pub mod inline;
 pub mod table;
 
@@ -2440,6 +2442,7 @@ pub(super) fn margins_meet(made: &LayoutBox, style: &ComputedStyle) -> bool {
     made.height == 0
         && made.padding.top == 0
         && made.padding.bottom == 0
+        && style.has_thin_padding() == [false; 2]
         && made.border_top_width == 0
         && made.border_bottom_width == 0
         && style.clear == ClearVal::None
@@ -2494,6 +2497,7 @@ pub(super) fn layout_children_ex_with_budget(
     let mut can_collapse_top = !parent_is_bfc
         && top_border == 0
         && parent.padding.top == 0
+        && !styles.get(_parent_node).is_some_and(|style| style.has_thin_padding()[0])
         && parent.children.is_empty()
         && before_block.is_none()
         && parent.node_id == Some(_parent_node);
@@ -3855,9 +3859,7 @@ fn min_content_width(
             .and_then(|family| crate::lookup_web_font_variant(family, st.font_cut(), italic))
             .unwrap_or(0);
         // Lines may break between any two characters.
-        if st.word_break == crate::style::WordBreak::BreakAll
-            || st.overflow_wrap == crate::style::OverflowWrapVal::Anywhere
-        {
+        if long_words::breaks_anywhere(st) {
             let mut glyph = [0; 4];
             return text.chars().filter(|c| !c.is_whitespace()).take(64)
                 .map(|c| measure_text(c.encode_utf8(&mut glyph), fs, custom_font_id, bold, italic).0)
@@ -3957,6 +3959,9 @@ fn min_content_width(
             let margins = if child.display == Display::Inline { 0 } else { child.margin_left + child.margin_right };
             width = width.max(cw.saturating_add(margins));
         }
+    }
+    if !unbroken && !matches!(st.display, Display::Flex | Display::InlineFlex) && is_block_container(dom, styles, pseudo, node_id) {
+        width = width.max(joined::widest_word(dom, styles, pseudo, node_id));
     }
     width.saturating_add(pad_border)
 }

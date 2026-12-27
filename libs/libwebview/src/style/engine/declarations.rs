@@ -12,15 +12,22 @@ fn relative_margin(value: &CssValue) -> Option<(i32, i32)> {
 }
 
 /// Whole pixels, or a share of the containing block's width.
+/// Less than half a pixel takes no space, but still keeps margins apart. It
+/// is kept as a share of zero, see `ComputedStyle::has_thin_padding`.
 pub(super) fn padding_length(value: &CssValue, parent_fs: FontSize, root_fs: FontSize) -> Option<(i32, Option<i32>)> {
     match *value {
+        CssValue::Percentage(0) | CssValue::Calc(0, 0) => Some((0, None)),
         CssValue::Percentage(share) => Some((0, Some(share))),
         CssValue::Calc(0, share) => Some((0, Some(share))),
         CssValue::Calc(px, share) if share != 0 => {
             let sum = [crate::css::deferred::Node::Linear(px, share)];
             Some((px / 100, crate::css::deferred::intern(&sum)))
         }
-        _ => Some((resolve_length(value, parent_fs, root_fs)?, None)),
+        _ => {
+            let px = resolve_length(value, parent_fs, root_fs)?;
+            let thin = px == 0 && matches!(*value, CssValue::Length(size, _) | CssValue::Calc(size, _) if size > 0);
+            Some((px, thin.then_some(0)))
+        }
     }
 }
 
@@ -1446,6 +1453,7 @@ pub fn apply_declaration(
             if let CssValue::Keyword(ref kw) = decl.value {
                 style.word_break = match kw.as_str() {
                     "break-all" => WordBreak::BreakAll,
+                    "break-word" => WordBreak::BreakWord,
                     "keep-all" => WordBreak::KeepAll,
                     _ => WordBreak::Normal,
                 };

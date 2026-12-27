@@ -707,6 +707,33 @@ fn negative_top_margin_collapses_through_empty_fixed_header_wrapper() {
 }
 
 #[test]
+fn thin_padding_keeps_margins_inside() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}div>div{margin:24px 0;height:20px}</style>
+        <div id="thin" style="padding:0.05px 0"><div id="inner"></div></div>
+        <div id="share" style="padding:0%"><div></div></div>
+        <div id="none" style="padding:0"><div></div></div>"#,
+    );
+    assert_eq!(rect(&view, "thin"), (0, 0, 640, 68));
+    assert_eq!(rect(&view, "inner"), (0, 24, 640, 20));
+    assert_eq!(rect(&view, "share"), (0, 92, 640, 20));
+    assert_eq!(rect(&view, "none"), (0, 136, 640, 20));
+}
+
+#[test]
+fn clipping_leaves_the_baseline_of_inline_flex_alone() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}span{overflow:hidden;align-items:center;height:32px}i{display:block;width:20px;height:20px}</style>
+        <div id="flex"><span style="display:inline-flex"><i></i></span></div>
+        <div id="block"><span style="display:inline-block"><i></i></span></div>"#,
+    );
+    assert_eq!(rect(&view, "flex").3, 32);
+    assert!(rect(&view, "block").3 > 32);
+}
+
+#[test]
 fn adjoining_margins_keep_both_extremes_and_ignore_relative_offsets() {
     let mut view = WebView::new_headless(640, 480);
     view.set_html_no_js(

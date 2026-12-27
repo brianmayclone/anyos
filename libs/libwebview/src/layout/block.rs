@@ -921,6 +921,7 @@ fn build_block_fresh(
             && height_is_auto
             && cell_borders.is_none()
             && bx.padding.bottom == 0
+            && !style.has_thin_padding()[1]
             && bx.border_bottom_width == 0
         {
             let mut last_margin = 0;

@@ -195,13 +195,13 @@ fn is_edge(piece: &LayoutBox) -> bool {
 }
 
 /// Represents a single inline fragment before line-breaking.
-struct InlineFragment {
-    width: i32,
+pub(super) struct InlineFragment {
+    pub(super) width: i32,
     /// What the exact width has more than `width`, in 1/256 of a pixel.
-    drift: i32,
-    height: i32,
-    layout_box: LayoutBox,
-    breaks_after: bool,
+    pub(super) drift: i32,
+    pub(super) height: i32,
+    pub(super) layout_box: LayoutBox,
+    pub(super) breaks_after: bool,
 }
 
 // Page-wide measurement cache.  Shared across every inline formatting context
@@ -216,7 +216,7 @@ const TEXT_MEASURE_CACHE_BUCKETS: usize = 8192;
 const INLINE_WRAP_EPSILON_PX: i32 = 1;
 /// Boxes have whole pixels, so up to half a pixel may be missing from the space
 /// for a line. In 1/256 of a pixel.
-const WRAP_TOLERANCE: i32 = FINE / 2;
+pub(super) const WRAP_TOLERANCE: i32 = FINE / 2;
 
 struct TextMeasureCacheEntry {
     text: String,
@@ -241,11 +241,11 @@ struct PersistentMeasure {
 thread_slot!(static PERSISTENT_MEASURE: PersistentMeasure);
 
 /// The fragments of an inline element that paints a box of its own.
-struct InlineBox {
+pub(super) struct InlineBox {
     node_id: NodeId,
     /// Range of fragments, including the edges at both ends.
-    start: usize,
-    end: usize,
+    pub(super) start: usize,
+    pub(super) end: usize,
     /// Nothing in it takes room. Scripts still ask where it is.
     empty: bool,
 }
@@ -581,11 +581,15 @@ fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut
                 align => {
                     let baseline = if child.form_field.is_some() {
                         control_baseline(child)
-                    } else if matches!(child.box_type, BoxType::InlineBlock) && !child.overflow_hidden {
+                    } else if matches!(child.box_type, BoxType::InlineBlock) {
                         let items = child.node_id.and_then(|id| styles.get(id))
                             .is_some_and(|style| matches!(style.display, Display::InlineFlex | Display::InlineGrid));
-                        if items { items_baseline(child) } else { last_baseline(child) }
-                            .map(|baseline| child.margin.top + baseline)
+                        // Clipped content only counts here (CSS 2, section 10.8.1).
+                        if items {
+                            items_baseline(child).map(|baseline| baseline.min(child.height))
+                        } else {
+                            last_baseline(child).filter(|_| !child.overflow_hidden)
+                        }.map(|baseline| child.margin.top + baseline)
                     } else {
                         None
                     };
@@ -791,14 +795,16 @@ pub fn layout_inline_content_with_pseudo(
     {
         line.children.reserve_exact(fragments.len());
     }
-    let boxes = core::mem::take(&mut text_measure_cache.boxes);
+    let mut boxes = core::mem::take(&mut text_measure_cache.boxes);
     let leading = core::mem::take(&mut text_measure_cache.leading);
     let trailing = core::mem::take(&mut text_measure_cache.trailing);
     // Which fragment each child of a line came from.
     let mut origins: Vec<Vec<usize>> = Vec::new();
     let mut origin: Vec<usize> = Vec::new();
     let mut starts: Vec<i32> = Vec::new();
-    let can_break = break_opportunities(dom, &pseudo.flat.slots, &fragments, &leading, &trailing, styles);
+    let mut can_break = break_opportunities(dom, &pseudo.flat.slots, &fragments, &leading, &trailing, styles);
+    let at_need = super::long_words::split(
+        &mut fragments, &mut can_break, &mut boxes, styles, available_width, &mut text_measure_cache);
     let balanced = child_ids.first().and_then(|&id| pseudo.flat.slots.box_parent(dom, styles, id)).and_then(|id| styles.get(id))
         .filter(|style| style.balances_lines && beside.as_ref().is_none_or(|beside| beside.is_free()))
         .and_then(|_| balanced_width(&fragments, &can_break, text_indent, available_width));
@@ -892,7 +898,11 @@ pub fn layout_inline_content_with_pseudo(
                 Some(origin.len())
             } else {
                 (1..origin.len()).rev().find(|&at| can_break[origin[at]])
-            };
+            }.or_else(|| if *at_need.get(frag_index)? {
+                Some(origin.len())
+            } else {
+                (1..origin.len()).rev().find(|&at| at_need[origin[at]])
+            });
             if let Some(keep) = keep {
                 let moved: Vec<LayoutBox> = line.children.drain(keep..).collect();
                 let moved_origin = origin.split_off(keep);
