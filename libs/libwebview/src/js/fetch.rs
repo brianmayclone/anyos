@@ -588,10 +588,8 @@ pub fn native_response_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn response_static_json(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let stringify = vm.get_global("JSON").get_property("stringify");
-    let text = vm.call_value(&stringify, &[value], JsValue::Undefined);
-    if let Some(error) = vm.last_exception.take() {
-        vm.throw_native(error);
+    let text = libjs::vm::native_json::json_stringify(vm, &[value]);
+    if vm.pending_exception.is_some() {
         return JsValue::Undefined;
     }
     if text.is_undefined() {
@@ -706,19 +704,8 @@ fn resp_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         return pending;
     }
     let body_str = body_text(vm);
-    // Parse JSON using the global JSON.parse.
-    let json_obj = vm.get_global("JSON");
-    let parse_fn = json_obj.get_property("parse");
-    let parsed = if let JsValue::Function(f) = parse_fn {
-        let kind = f.borrow().kind.clone();
-        if let libjs::value::FnKind::Native(native) = kind {
-            native(vm, &[JsValue::String(body_str.into())])
-        } else {
-            JsValue::Undefined
-        }
-    } else {
-        JsValue::Undefined
-    };
+    // The page may have replaced JSON.parse; the standard asks for our own.
+    let parsed = libjs::vm::native_json::json_parse(vm, &[JsValue::String(body_str.into())]);
     if let Some(error) = vm.pending_exception.take() {
         return native_promise::promise_reject(vm, &[error]);
     }

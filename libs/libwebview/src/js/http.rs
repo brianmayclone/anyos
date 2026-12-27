@@ -1141,6 +1141,23 @@ mod tests {
         assert_eq!(win.get_property("opaque").to_js_string(), "opaque");
     }
 
+    /// core-js replaces the functions of JSON on many pages.
+    #[test]
+    fn replies_are_read_without_the_json_functions_of_the_page() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            JSON.parse = function () { return "wrong" };
+            JSON.stringify = function () { return "wrong" };
+            window.seen = [];
+            new Response('{"a":[1,2]}').json().then(v => seen.push(v.a.length));
+            Response.json({ b: 3 }).text().then(v => seen.push(v));
+            new Response('{').json().catch(e => seen.push(e.name));
+        "#)]);
+        let seen = runtime.engine.vm().get_global("window").get_property("seen");
+        assert_eq!(seen.to_js_string(), "2,{\"b\":3},SyntaxError");
+    }
+
     #[test]
     fn cors_exposed_range_headers_respect_credentials_and_cookie_exclusions() {
         let dom = html::parse("<body></body>");
