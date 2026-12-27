@@ -203,9 +203,9 @@ static uintptr_t mdi_client_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     case 0x86:
         if (active) SendMessageW(active, m, w, l);
         return 1;
-    case MDI_CREATE: {
+    case MDI_CREATE: { // with MDIS_ALLCHILDSTYLES a document may start hidden, frameworks show it later
         const MdiCreate64 *i = (const MdiCreate64 *)l;
-        return i ? mdi_create(h, 0, (uintptr_t)i->cls, i->title, i->style | 0x10000000, i->x, i->y,
+        return i ? mdi_create(h, 0, (uintptr_t)i->cls, i->title, i->style, i->x, i->y,
                               i->cx, i->cy, i->owner, (void *)i->lparam, 1) : 0;
     }
     case MDI_DESTROY:

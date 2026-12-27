@@ -105,6 +105,15 @@ void start(void) {
     CHECK(!IsZoomed(one) && (GetWindowLongW(one, -16) & 0x10000000));
     unsigned info[15] = {60};
     CHECK(GetWindowInfo(one, info) && info[3] - info[1] == 200 && !GetWindowInfo(two, info));
-    CHECK(DestroyWindow(one) && !active(0) && DestroyWindow(frame) && !IsWindow(client));
+    // A document can be created hidden. It is not the active one before it shows,
+    // and then takes the size that was asked for.
+    CHECK(DestroyWindow(one) && !active(0));
+    create[5] = 0x00cf0000;
+    H late = (H)SendMessageW(client, 0x220, 0, (intptr_t)create);
+    CHECK(late && !(GetWindowLongW(late, -16) & 0x10000000) && !active(0));
+    ShowWindow(late, 3);
+    CHECK((GetWindowLongW(late, -16) & 0x10000000) && active(&zoomed) == late && zoomed);
+    CHECK(GetClientRect(late, a) && a[2] == 500 && a[3] == 320);
+    CHECK(DestroyWindow(late) && !active(0) && DestroyWindow(frame) && !IsWindow(client));
     ExitProcess(0);
 }
