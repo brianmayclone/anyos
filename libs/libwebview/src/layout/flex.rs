@@ -514,6 +514,20 @@ fn line_part_width(
 }
 
 /// Whole pixels in the unit of widths that add up.
+/// Sizes are whole pixels here. Two items of `calc(50% - 7.68px)` must stay on
+/// one line although each of them is rounded up.
+fn only_rounded(items: &[FlexItem], styles: &[ComputedStyle], width: i32, over: i32) -> bool {
+    let mut excess = 0i64;
+    for item in items {
+        let style = item.style(styles);
+        let Some((px, share)) = style.mixed.width_calc.filter(|calc| !crate::css::deferred::is_expression(calc.1)) else { continue };
+        let exact = px as i64 * 100 + width as i64 * share as i64;
+        excess += (percent_of(width, share) as i64 + px as i64 / 100) * 10_000 - exact;
+    }
+    // The gaps are rounded as well, by at most half a pixel each.
+    excess > 0 && excess + (items.len() as i64 - 1) * 5_000 >= over as i64 * 10_000
+}
+
 fn fine(pixels: i32) -> i32 {
     pixels.saturating_mul(super::FINE)
 }
@@ -1263,7 +1277,10 @@ pub fn layout_flex(
         let with_gap = if line_start < i { gap } else { 0 };
         let new_main = line_main + item_main + with_gap;
 
-        if wrap != FlexWrap::Nowrap && line_start < i && wrap_limit > 0 && new_main > wrap_limit {
+        let over = new_main.saturating_sub(wrap_limit);
+        if wrap != FlexWrap::Nowrap && line_start < i && wrap_limit > 0 && over > 0
+            && !(is_row && over <= 2 && only_rounded(&items[line_start..=i], styles, available_width, over))
+        {
             lines.push(FlexLine {
                 start: line_start,
                 end: i,

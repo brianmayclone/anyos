@@ -20,6 +20,8 @@ pub(super) enum Space {
 pub(super) enum Contribution {
     /// The size below which the item may not shrink.
     Minimum,
+    /// The same without the content, which then may stick out.
+    Fixed,
     /// The narrowest content, or nothing for a scroll container. This is what
     /// other browsers use for automatic tracks of a grid as narrow as its
     /// content; otherwise a row that scrolls would widen the whole page.

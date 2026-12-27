@@ -468,13 +468,11 @@ fn build_block_fresh(
         Some(px_part + pct_part)
     } else if style.aspect_ratio > 0 {
         definite_h_for_aspect.map(|h| {
-            let content_h = if is_border_box {
-                (h - bx.padding.top - bx.padding.bottom - vertical_border).max(0)
-            } else {
-                h.max(0)
-            };
-            let content_w = super::replaced::ratio_width(style, content_h);
-            content_w + bx.padding.left + bx.padding.right + horizontal_border
+            let edges = (
+                bx.padding.left + bx.padding.right + horizontal_border,
+                bx.padding.top + bx.padding.bottom + vertical_border,
+            );
+            super::replaced::ratio_outer_width(style, h, edges)
         })
     } else {
         None
@@ -746,8 +744,8 @@ fn build_block_fresh(
         // This makes the height definite for the purpose of resolving
         // percentage heights on descendants (and abs-positioned descendants
         // resolving their containing block height against the padding box).
-        let ar_h = super::replaced::ratio_height(style, inner_w);
-        Some(ar_h + vertical_non_content)
+        let across = bx.padding.left + bx.padding.right + horizontal_border;
+        Some(super::replaced::ratio_outer_height(style, inner_w, (across, vertical_non_content)))
     } else {
         None
     };
@@ -992,9 +990,19 @@ fn build_block_fresh(
         }
     } else if style.aspect_ratio > 0 && bx.width > 0 {
         // aspect-ratio: width / height — compute height from width.
-        let content_w = bx.width - bx.padding.left - bx.padding.right - horizontal_border;
-        let ar_h = super::replaced::ratio_height(style, content_w);
-        bx.height = ar_h + bx.padding.top + bx.padding.bottom + vertical_border;
+        let across = bx.padding.left + bx.padding.right + horizontal_border;
+        bx.height = super::replaced::ratio_outer_height(style, bx.width - across, (across, vertical_non_content));
+        // The content is the least height (CSS Sizing 4, section 5.1.1).
+        if style.min_height_auto && !style.scrolls()
+            && !matches!(tag, Some(Tag::Img | Tag::Svg | Tag::Video | Tag::Canvas | Tag::Iframe))
+        {
+            let needed = if matches!(style.display, Display::Grid | Display::InlineGrid) {
+                content_h + vertical_non_content
+            } else {
+                content_h + bx.padding.bottom + bx.border_bottom_width
+            };
+            bx.height = bx.height.max(needed);
+        }
     } else if matches!(style.display, Display::Grid | Display::InlineGrid) {
         // layout_grid returns only the track extent, excluding both insets.
         bx.height = content_h + vertical_non_content;

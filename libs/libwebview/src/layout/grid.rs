@@ -488,13 +488,13 @@ impl<'a> Item<'a> {
         let (_, right, _, left) = self.margins(basis);
         let mut width = width;
         let scrolls = || self.own().is_some_and(|style| style.scrolls());
-        if kind == Contribution::Minimum || kind == Contribution::Shown && scrolls() {
+        if matches!(kind, Contribution::Minimum | Contribution::Fixed) || kind == Contribution::Shown && scrolls() {
             // Sections 6.6 and 12.5: the content only counts for an automatic
             // minimum width, and never for a scroll container. A percentage
             // of the track that is being sized counts as nothing.
             if let Some(style) = self.own() {
                 let sized = style.width.is_some_and(|width| width > 0);
-                let automatic = style.min_width_auto && !style.scrolls();
+                let automatic = kind != Contribution::Fixed && style.min_width_auto && !style.scrolls();
                 if !automatic && !sized {
                     let edges = style.padding_left + style.padding_right
                         + style.border_left.width + style.border_right.width;
@@ -611,8 +611,12 @@ fn size_columns(
     }
     let spans: Vec<Span> = own.iter().map(|&index| items[index].columns)
         .chain(inner.iter().map(|(item, _)| item.columns)).collect();
+    // Section 6.6: across several tracks, one of them flexible, there is no
+    // automatic minimum width.
+    let free: Vec<bool> = spans.iter()
+        .map(|&(start, span)| span > 1 && axis.tracks[start..start + span].iter().any(|track| matches!(track.max, TrackBreadth::Fr(_)))).collect();
     size_tracks(&axis.tracks, axis.gap, space, stretch, &spans, &mut |at, kind| match own.get(at) {
-        Some(&index) => items[index].contribution(cx, kind, basis),
+        Some(&index) => items[index].contribution(cx, if free[at] && kind == Contribution::Minimum { Contribution::Fixed } else { kind }, basis),
         None => {
             let (item, extra) = &mut inner[at - own.len()];
             item.contribution(cx, kind, basis).saturating_add(*extra)

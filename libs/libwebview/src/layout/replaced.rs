@@ -21,6 +21,29 @@ pub(super) fn ratio_width(style: &ComputedStyle, height: i32) -> i32 {
     scale(height, style.aspect_ratio as i64, RATIO)
 }
 
+/// Which box the ratio is about (CSS Sizing 4, section 5.1).
+fn ratio_of_border_box(style: &ComputedStyle) -> bool {
+    style.box_sizing == BoxSizing::BorderBox && !style.aspect_ratio_auto
+}
+
+/// Outer height by the ratio. `edges` are padding and border across and down.
+pub(super) fn ratio_outer_height(style: &ComputedStyle, content_width: i32, edges: (i32, i32)) -> i32 {
+    if ratio_of_border_box(style) {
+        ratio_height(style, content_width + edges.0).max(edges.1)
+    } else {
+        ratio_height(style, content_width) + edges.1
+    }
+}
+
+/// Outer width by the ratio, from the height that `box-sizing` is about.
+pub(super) fn ratio_outer_width(style: &ComputedStyle, height: i32, edges: (i32, i32)) -> i32 {
+    if ratio_of_border_box(style) {
+        return ratio_width(style, height).max(edges.0);
+    }
+    let content = if style.box_sizing == BoxSizing::BorderBox { height - edges.1 } else { height };
+    ratio_width(style, content.max(0)) + edges.0
+}
+
 /// What the content brings along: its size (0 if unknown) and its ratio.
 #[derive(Clone, Copy)]
 pub(super) struct Natural {

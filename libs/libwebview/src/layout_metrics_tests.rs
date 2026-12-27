@@ -3801,3 +3801,41 @@ fn rounded_lengths_take_percentages() {
     );
     assert_eq!(["a", "b", "c", "d"].map(|id| rect(&view, id).2), [46, 50, 151, 15]);
 }
+
+#[test]
+fn a_side_ratio_is_about_the_box_that_is_sized() {
+    let mut view = WebView::new_headless(1097, 900);
+    view.set_html_no_js(
+        "<style>body{margin:0}.x{width:300px;aspect-ratio:3/2}.b{box-sizing:border-box}p{height:350px;margin:0}</style>\
+        <div id=a class=x style='padding:10px'></div><div id=b class='x b' style='padding:10px'></div>\
+        <div id=c class='x b' style='padding-bottom:300px'></div><div id=d class='x b' style='aspect-ratio:auto 3/2;padding:10px'></div>\
+        <div id=e class=x><p></p></div><div id=f class=x style='min-height:0'><p></p></div>\
+        <div id=g class=x style='overflow:hidden'><p></p></div>\
+        <div id=h class='x b' style='width:auto;height:200px;padding:10px;position:absolute'></div>",
+    );
+    let sizes = ["a", "b", "c", "d", "e", "f", "g", "h"].map(|id| {
+        let (_, _, w, h) = rect(&view, id);
+        (w, h)
+    });
+    assert_eq!(sizes, [(320, 220), (300, 200), (300, 300), (300, 207), (300, 350), (300, 200), (300, 200), (300, 200)]);
+}
+
+#[test]
+fn items_across_flexible_columns_have_no_automatic_width() {
+    let mut view = WebView::new_headless(1097, 900);
+    view.set_html_no_js(
+        "<style>body{margin:0}.g{display:grid;grid-template-columns:repeat(3,1fr);width:300px}p{width:500px;height:9px;margin:0}</style>\
+        <div class=g><div id=a style='grid-column:span 3'><p></p></div></div><div class=g><div id=b><p></p></div></div>",
+    );
+    assert_eq!([rect(&view, "a").2, rect(&view, "b").2], [300, 500]);
+}
+
+#[test]
+fn rounding_does_not_break_a_line_of_boxes() {
+    let mut view = WebView::new_headless(1097, 900);
+    view.set_html_no_js(
+        "<style>body{margin:0}.g{display:flex;flex-wrap:wrap;column-gap:1.92rem;width:992px}.g>*{width:calc(50% - 0.96rem);height:9px}</style>\
+        <div class=g><p id=a></p><p id=b></p></div><div class=g style='column-gap:34px'><p></p><p id=c></p></div>",
+    );
+    assert_eq!([rect(&view, "a").1 == rect(&view, "b").1, rect(&view, "c").0 > 0], [true, false]);
+}
