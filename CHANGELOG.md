@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Windows games with Direct3D 9:** black spots no longer flicker on figures. They were visible in Back to the Future: The Game.
+
 ## 0.5.6893 (2026-12-27)
 
 Focus: Stabilize ([what that means](docs/releases.md)).
@@ -77,7 +79,6 @@ this version no longer maintains.
 - **Notebooks with two graphics chips:** the settings no longer offer resolutions that do not exist when the firmware does not say which chip shows the picture. Choosing one confused the desktop. Intel graphics keep the picture of the firmware at the usual start, and the test of their copy engine only runs from the start menu. A new entry there, *Second graphics chip asleep*, lets an unused NVIDIA or AMD chip sleep to save power. Checked with modelled chips, not yet on real ones.
 - **Text and buttons have a readable size on screens with many pixels.** Until you choose a scale yourself, anyOS takes one that fits the screen, for example 175% on a notebook with 2880x1800.
 - **Changing the resolution:** the settings wait up to 20 seconds for a slow screen instead of reporting an error after five.
-- **Windows games with Direct3D 9:** black spots no longer flicker on figures. They were visible in Back to the Future: The Game.
 - **Back to the Future: The Game, episode 5** starts. A Windows function was missing for 32-bit programs, and Steam showed "Application load error".
 - **Installers made with Inno Setup work.** Many Windows programs use such an installer. Before, it ended right after the start and installed nothing. The start of the installed program from the last page, its shortcut and the removal work as well.
 - **Windows programs, small windows and fields:** texts and check boxes stand in their place when a program changes the size of its window, 32-bit programs paint their background, and low input fields have a clean round border.
