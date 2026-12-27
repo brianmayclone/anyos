@@ -198,9 +198,18 @@ fn win_message_channel(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         vm.throw_native(vm.make_type_error("MessageChannel requires new"));
         return JsValue::Undefined;
     }
+    if let Some([port1, port2]) = pair(vm) {
+        vm.current_this.set_property("port1".into(), port1);
+        vm.current_this.set_property("port2".into(), port2);
+    }
+    JsValue::Undefined
+}
+
+/// Two ports that belong together.
+pub(in crate::js) fn pair(vm: &mut Vm) -> Option<[JsValue; 2]> {
     let ctor = vm.get_global("MessagePort");
     let JsValue::Object(proto) = vm.get_property_with_proto(&ctor, "prototype") else {
-        return JsValue::Undefined;
+        return None;
     };
     let make_port = || {
         let mut port = JsObject::with_tag("MessagePort");
@@ -215,20 +224,23 @@ fn win_message_channel(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let port2 = make_port();
     port1.set_hidden_property("__peer".into(), port2.clone());
     port2.set_hidden_property("__peer".into(), port1.clone());
-    vm.current_this.set_property("port1".into(), port1);
-    vm.current_this.set_property("port2".into(), port2);
-    JsValue::Undefined
+    Some([port1, port2])
 }
 
 fn port_start(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let port = vm.current_this.clone();
+    start(vm, &port);
+    JsValue::Undefined
+}
+
+/// Deliver what waits at a port and all that comes later.
+pub(in crate::js) fn start(vm: &mut Vm, port: &JsValue) {
     if let JsValue::Array(queue) = port.get_property("__pending") {
         port.set_hidden_property("__pending".into(), JsValue::Null);
         for message in queue.borrow().elements.values() {
-            schedule_message(vm, &port, message.clone());
+            schedule_message(vm, port, message.clone());
         }
     }
-    JsValue::Undefined
 }
 
 fn port_close(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -242,14 +254,23 @@ fn port_close(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn port_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let peer = vm.current_this.get_property("__peer");
-    if peer.is_nullish() {
+    let port = vm.current_this.clone();
+    if port.get_property("__peer").is_nullish() {
         return JsValue::Undefined;
     }
     let data = args.first().cloned().unwrap_or(JsValue::Undefined);
     let data = cloned(vm, data);
-    if vm.pending_exception.is_some() {
-        return JsValue::Undefined;
+    if vm.pending_exception.is_none() {
+        post(vm, &port, data);
+    }
+    JsValue::Undefined
+}
+
+/// Send `data` through `port` to the other end of its channel.
+pub(in crate::js) fn post(vm: &mut Vm, port: &JsValue, data: JsValue) {
+    let peer = port.get_property("__peer");
+    if peer.is_nullish() {
+        return;
     }
     if let JsValue::Array(queue) = peer.get_property("__pending") {
         if queue.borrow().len() < super::super::MAX_PENDING_TIMERS {
@@ -258,10 +279,9 @@ fn port_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         schedule_message(vm, &peer, data);
     }
-    JsValue::Undefined
 }
 
-fn is_message_port(value: &JsValue) -> bool {
+pub(in crate::js) fn is_message_port(value: &JsValue) -> bool {
     matches!(value, JsValue::Object(object) if object.borrow().internal_tag.as_deref() == Some("MessagePort"))
 }
 

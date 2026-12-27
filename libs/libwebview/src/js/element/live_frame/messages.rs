@@ -8,7 +8,7 @@ use libjs::vm::native_json::{json_parse, json_stringify};
 
 const LIMIT: usize = 32;
 const MAX_BYTES: usize = 512 * 1024;
-pub(in crate::js) type Outbox = Rc<RefCell<Vec<(String, String)>>>;
+pub(in crate::js) type Outbox = Rc<RefCell<Vec<Post>>>;
 
 pub(in crate::js) fn install_parent(vm: &mut Vm, win: &JsValue) {
     let proxy = JsValue::new_object();
@@ -19,72 +19,103 @@ pub(in crate::js) fn install_parent(vm: &mut Vm, win: &JsValue) {
     }
 }
 
-fn encode(vm: &mut Vm, args: &[JsValue]) -> Option<(String, String)> {
-    let destination = match args.get(1)? {
-        JsValue::String(s) if s.len() <= 2048 => s.clone(),
-        _ => return None,
+/// The page a message is for, which has to be of this origin, or a port.
+pub(super) enum To {
+    Window(String),
+    Port(u32),
+}
+
+pub(in crate::js) struct Post {
+    pub(super) to: To,
+    pub(super) data: String,
+    /// Ports that travel along.
+    pub(super) ports: Vec<u32>,
+}
+
+/// A value as it travels.
+pub(super) fn text(vm: &mut Vm, value: Option<&JsValue>) -> Option<String> {
+    match json_stringify(vm, value.map(core::slice::from_ref)?) {
+        JsValue::String(data) if data.len() <= MAX_BYTES => Some(data.into()),
+        _ => None,
+    }
+}
+
+/// `postMessage(message, targetOrigin, transfer)` or `postMessage(message, options)`.
+fn post_window(vm: &mut Vm, args: &[JsValue], frame: Option<usize>) {
+    let (target, transfer) = match args.get(1) {
+        Some(options @ JsValue::Object(_)) => (options.get_property("targetOrigin"), options.get_property("transfer")),
+        Some(target) => (target.clone(), args.get(2).cloned().unwrap_or(JsValue::Undefined)),
+        None => return,
     };
-    let JsValue::String(data) = json_stringify(vm, &args[..1]) else {
-        return None;
-    };
-    (data.len() <= MAX_BYTES).then_some((destination.into(), data.into()))
+    let JsValue::String(target) = target else { return };
+    if target.len() > 2048 {
+        return;
+    }
+    if let Some(data) = text(vm, args.first()) {
+        let ports = ports::hand_over(vm, &transfer, frame);
+        send(vm, frame, Post { to: To::Window(target.into()), data, ports });
+    }
 }
 
 fn post_parent(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if let Some((dest, data)) = encode(vm, args) {
-        if let Some(queue) = get_bridge(vm).and_then(|b| b.parent_messages.as_ref()) {
-            let mut messages = queue.borrow_mut();
-            if messages.len() < LIMIT
-                && messages.iter().map(|(_, m)| m.len()).sum::<usize>() + data.len() <= MAX_BYTES
-            {
-                messages.push((dest, data));
-            }
-        }
-    }
+    post_window(vm, args, None);
     JsValue::Undefined
 }
 
 fn post_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let receiver = vm.current_this.clone();
-    if let Some((dest, data)) = encode(vm, args) {
-        if let Some(b) = get_bridge(vm) {
-            for (&id, frame) in &b.live_frames {
-                if !frame.isolated
-                    || !frame
-                        .target
-                        .get_property("contentWindow")
-                        .strict_eq(&receiver)
-                    || !frame.is_current()
-                    || (dest != "*" && !same_origin(&dest, &frame.page.current_url))
-                {
-                    continue;
-                }
-                if !frame.attached(b.dom(), id) {
-                    break;
-                }
-                let Some(frame) = b.live_frames.get_mut(&id) else {
-                    break;
-                };
-                let runtime = &mut frame.page.js_runtime;
-                let source = runtime.engine.vm().get_global("parent");
-                enqueue(runtime, source, frame.owner_origin.clone(), data, None);
-                break;
-            }
-        }
+    let frame = get_bridge(vm).and_then(|b| b.live_frames.iter().find_map(|(&id, frame)| {
+        (frame.isolated && frame.target.get_property("contentWindow").strict_eq(&receiver)).then_some(id)
+    }));
+    if frame.is_some() {
+        post_window(vm, args, frame);
     }
     JsValue::Undefined
 }
 
-fn enqueue(rt: &mut JsRuntime, source: JsValue, sender: String, data: String, node: Option<usize>) {
+/// Send to an embedded page, or without one to the page around this one.
+pub(super) fn send(vm: &mut Vm, frame: Option<usize>, post: Post) {
+    let Some(b) = get_bridge(vm) else { return };
+    let Some(id) = frame else {
+        if let Some(queue) = b.parent_messages.as_ref() {
+            let mut messages = queue.borrow_mut();
+            if messages.len() < LIMIT
+                && messages.iter().map(|post| post.data.len()).sum::<usize>() + post.data.len() <= MAX_BYTES
+            {
+                messages.push(post);
+            }
+        }
+        return;
+    };
+    let open = b.live_frames.get(&id).is_some_and(|frame| {
+        frame.isolated
+            && frame.is_current()
+            && frame.attached(b.dom(), id)
+            && !matches!(&post.to, To::Window(target) if target != "*" && !same_origin(target, &frame.page.current_url))
+    });
+    let Some(frame) = b.live_frames.get_mut(&id).filter(|_| open) else { return };
+    let runtime = &mut frame.page.js_runtime;
+    let source = runtime.engine.vm().get_global("parent");
+    enqueue(runtime, source, frame.owner_origin.clone(), post, None);
+}
+
+fn enqueue(rt: &mut JsRuntime, source: JsValue, sender: String, post: Post, node: Option<usize>) {
     if rt.timers.len() >= js::MAX_PENDING_TIMERS {
         return;
     }
     let id = rt.next_timer_id;
     rt.next_timer_id += 1;
-    let mut args = alloc::vec![JsValue::String(sender.into()), JsValue::String(data.into())];
-    if let Some(n) = node {
-        args.push(JsValue::Number(n as f64));
-    }
+    let ports = post.ports.into_iter().map(|number| JsValue::Number(number.into())).collect();
+    let args = alloc::vec![
+        JsValue::String(sender.into()),
+        JsValue::String(post.data.into()),
+        node.map_or(JsValue::Undefined, |n| JsValue::Number(n as f64)),
+        JsValue::new_array(ports),
+        match post.to {
+            To::Port(number) => JsValue::Number(number.into()),
+            To::Window(_) => JsValue::Undefined,
+        },
+    ];
     push_pending_timer(
         &mut rt.timers,
         PendingTimer {
@@ -102,8 +133,11 @@ fn enqueue(rt: &mut JsRuntime, source: JsValue, sender: String, data: String, no
 
 fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let source = vm.current_this.clone();
-    if let Some(JsValue::Number(id)) = args.get(2) {
-        let id = *id as usize;
+    let node = match args[2] {
+        JsValue::Number(id) => Some(id as usize),
+        _ => None,
+    };
+    if let Some(id) = node {
         if !get_bridge(vm).is_some_and(|b| {
             b.live_frames.get(&id).is_some_and(|f| {
                 f.isolated
@@ -114,11 +148,17 @@ fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             return JsValue::Undefined;
         }
     }
+    if let JsValue::Number(number) = args[4] {
+        ports::deliver(vm, node, number as u32, args[1].clone());
+        return JsValue::Undefined;
+    }
     let data = json_parse(vm, &args[1..2]);
+    let ports = ports::take_over(vm, &args[3], node);
     let window = vm.get_global("window");
     let evt = js::window::messages::event(vm, window.clone(), data);
     js::window::messages::set_field(&evt, "origin", args[0].clone());
     js::window::messages::set_field(&evt, "source", source);
+    js::window::messages::set_field(&evt, "ports", JsValue::new_array(ports));
     js::window::messages::deliver(vm, &evt);
     JsValue::Undefined
 }
@@ -133,19 +173,19 @@ impl JsRuntime {
             let Some(queue) = &frame.page.js_runtime.parent_messages else {
                 continue;
             };
-            for (dest, data) in queue.borrow_mut().drain(..) {
-                if dest == "*" || same_origin(&dest, &frame.owner_origin) {
+            for post in queue.borrow_mut().drain(..) {
+                if !matches!(&post.to, To::Window(target) if target != "*" && !same_origin(target, &frame.owner_origin)) {
                     batch.push((
                         id,
                         frame.target.get_property("contentWindow"),
                         js::extract_origin(&frame.page.current_url),
-                        data,
+                        post,
                     ));
                 }
             }
         }
-        for (id, source, sender, data) in batch {
-            enqueue(self, source, sender, data, Some(id));
+        for (id, source, sender, post) in batch {
+            enqueue(self, source, sender, post, Some(id));
         }
     }
 }
@@ -448,4 +488,37 @@ fn frame_document_scroll_reaches_below_fold_button() {
         owner.run_timers_with_budget(16, 8);
     }
     assert_eq!(owner.js_runtime.engine.vm().get_global("choice").to_js_string(), "settings");
+}
+
+#[test]
+fn ports_travel_between_pages_of_different_origins() {
+    let (mut owner, id) = super::tests::parent();
+    owner.eval_js_for_devtools(r#"
+        globalThis.log = [];
+        f.onload = () => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = e => { log.push(e.data.got); if (e.data.got < 3) channel.port1.postMessage(e.data.got + 1); };
+            f.contentWindow.postMessage('start', '*', [channel.port2]);
+        };
+        addEventListener('message', e => { log.push(e.data); e.ports[0].postMessage('back'); });"#);
+    let mut child = WebView::new_headless(300, 150);
+    let url = "https://other.test/input.html";
+    child.set_url(url);
+    child.set_html_dom_only("<body></body>");
+    child.enable_frame_messaging();
+    child.execute_js(&[String::from(r#"
+        onmessage = e => {
+            const port = e.ports[0];
+            port.onmessage = e => port.postMessage({got: e.data});
+            port.postMessage({got: 1});
+            const channel = new MessageChannel();
+            channel.port1.onmessage = e => port.postMessage({got: e.data});
+            parent.postMessage('mine', {targetOrigin: 'https://site.test', transfer: [channel.port2]});
+        };"#)]);
+    assert!(owner.complete_frame_navigation(id, "input.html", url, Box::new(child)));
+    for _ in 0..30 {
+        owner.run_timers_with_budget(16, 8);
+    }
+    owner.eval_js_for_devtools("globalThis.answer = log.map(String).sort().join()");
+    assert_eq!(owner.js_runtime.engine.vm().get_global("answer").to_js_string(), "1,2,3,back,mine");
 }

@@ -13,6 +13,7 @@ use alloc::{boxed::Box, collections::BTreeMap, string::String};
 use libjs::{library::detached, vm::native_fn, JsValue, Vm};
 
 pub(in crate::js) mod messages;
+mod ports;
 
 pub(crate) struct LiveFrame {
     // Keep the child private: all mutations outside an event commit (e.g.
