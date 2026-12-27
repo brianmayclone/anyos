@@ -24,7 +24,7 @@ First devices: NVIDIA Spark (desktop and notebooks with the same chip), then not
 1. The ARM64 kernel in the tree **does not build today**. It is an older start for one QEMU machine, not a port for real computers.
 2. The kernel is less tied to x86 than it looks. The largest problem is not assembly but **1,821 conditions for the processor, spread over 163 shared files**. Many exclude code that would work on ARM64.
 3. The largest risk is **memory ordering**: code that is right on x86 only by luck. QEMU on a PC does not show this. It needs real ARM64 hardware.
-4. macOS programs need almost nothing that only Apple processors have. **4 KiB pages are enough to start with.**
+4. macOS programs need almost nothing that only Apple processors have. We assume that 4 KiB pages are enough for them, and test that early.
 5. For Windows programs for x86 and x64, **FEX** is the best candidate. Writing our own translator would be a project as large as WXE.
 6. Spark comes before Snapdragon, because Snapdragon notebooks do not describe their hardware well enough through ACPI.
 
@@ -110,22 +110,25 @@ The selection happens while building. There are no function pointers and no trai
 - Small commits per file. Moving code and changing code are separate commits.
 - No renaming and no reformatting of shared files.
 - New ARM64 code goes into new files. `main` cannot conflict with them.
-- `main` is merged at least daily and before each stage, without rebasing.
+- `main` is merged at least daily and before each stage, without rebasing. The number of conflicts is written down each time.
+- Up to stage 3, a shared file is only cleaned when a stage needs it. There is no large rework of files that `main` changes every day.
+- The check for new conditions stays on this branch. A new place that comes from `main` is an entry in the work list, not an error of `main`.
 
 ### How we prove that x86-64 stays the same
 
-A change that only moves code or replaces a condition must give the **same machine code for x86-64**. We compare the kernel before and after.
+A change that only moves code or replaces a condition must give the **same machine code for x86-64**. We compare function by function, with a build that leaves out source locations. Otherwise every moved line changes the panic messages and hides real differences.
 Where it differs, the commit says why, and speed is measured in alternating pairs. The test suites of `main` run on the branch as well.
 
 ## 3. What could tear us apart
 
 | Risk | Why | How we notice | How we prevent it |
 |---|---|---|---|
-| **Memory ordering** | x86 keeps writes in order, ARM does not. The kernel has 1,256 relaxed atomic accesses, 662 volatile ones and 59 `static mut`. To read first: 43 relaxed writes of flags in 13 files. The 4 places with `compiler_fence`, which orders nothing on ARM, were read and are right (`drivers/storage/ahci/mod.rs` has a real fence beside it, `task/scheduler/accessors.rs` stays on one processor). | Not in QEMU on a PC. Stress tests on real ARM64 hardware, Miri for small parts. | Read all lock-free code once, by list. One set of barriers for drivers (`before device`, `after device`) instead of single fences. Errors that also matter on x86 are reported separately. |
+| **Memory ordering** | x86 keeps writes in order, ARM does not. The kernel has 1,256 relaxed atomic accesses, 662 volatile ones and 59 `static mut`. The 43 relaxed writes of flags were read: none needs a change on x86-64. Only the flag `READY` in `drivers/textcon.rs` announces other data; it gets release and acquire here. The 4 places with `compiler_fence`, which orders nothing on ARM, were read and are right (`drivers/storage/ahci/mod.rs` has a real fence beside it, `task/scheduler/accessors.rs` stays on one processor). | Not in QEMU on a PC. Stress tests on real ARM64 hardware, Miri for small parts. | Read all lock-free code once, by list. One set of barriers for drivers (`before device`, `after device`) instead of single fences. Errors that also matter on x86 are reported separately. |
+| **Order the compiler chooses** | Port instructions and the switches for interrupts are marked `nomem`, so the compiler may move memory accesses across them. Seen in the x86-64 kernel (VMMDev, release of spinlocks), reported for `main`. The ARM64 versions have the same mark. | Reading the machine code. | Remove the mark on this branch for ARM64, take over the x86-64 correction from `main`. |
 | **Caches and new code** | After writing code, ARM needs the data cache cleaned and the instruction cache cleared. x86 does it alone. Concerns the loader, page cache, translators, JavaScript. | QEMU hides it. On hardware: rare crashes with valid code. | Do it at one place: when a page becomes executable. Programs get the usual functions of each system. |
 | **DMA** | Devices may not see the caches. | Damaged data on some devices only. | Allocate through one function that knows from ACPI whether the device is coherent. 266 places in 79 files deal with physical addresses. |
 | **Changing page tables** | ARM demands to remove an entry and clear the TLB before writing a different one. | Rare faults on hardware. | Only the memory module writes entries. A check in the KUnit build rejects forbidden changes. |
-| **Page size** | macOS uses 16 KiB, x86 programs and most Linux programs for ARM64 expect 4 KiB. | Programs that refuse to start. | Stay with 4 KiB, see [section 5](#5-macos-programs-without-translation). |
+| **Page size** | macOS uses 16 KiB, x86 programs and most Linux programs for ARM64 expect 4 KiB. | Programs that refuse to start. | Stay with 4 KiB, test macOS programs early, see [section 5](#5-macos-programs-without-translation). |
 | **Two versions of the same code** | This already happened: the `*_arm64.rs` files fell behind and broke the build. | The build of the other processor fails. | Rules above. ARM64 is built after each merge. |
 | **Speed on x86-64** | Additional layers. | Comparison of the machine code, measurements. | Selection while building. |
 | **Time for building and testing** | Mesa, LLVM and all programs a second time. | Longer runs. | Kernel and base first. Large parts prebuilt per processor, as for x86-64 today. |
@@ -190,7 +193,7 @@ Audacity, KeePassXC, Firefox and others), 433 million instructions.
 | Load-acquire of ARMv8.3 (`LDAPR`) | 1,144 files | Same. Raspberry Pi 4 lacks both and could not run these programs. |
 
 - **Memory order:** programs for Apple processors use the normal ARM order. The x86 order of Apple processors is only for Rosetta. Nothing to do.
-- **Page size:** MXE reports 4 KiB today and runs these programs translated. Files are laid out for 16 KiB, which also fits 4 KiB. Programs with a fixed 16 KiB in their own memory management may need exceptions. A 16 KiB kernel would break Windows programs for x86 and most of the shared code (1,551 places). Mixed sizes per process are possible on ARM and stay a later option.
+- **Page size:** MXE reports 4 KiB today and runs these programs translated. Files are laid out for 16 KiB, which also fits 4 KiB. **That 4 KiB are enough natively is an assumption.** Programs with a fixed 16 KiB in their own memory management may fail. Before anything is built on it, two or three such programs (a browser, one that generates code) run natively on the ARM64 test computer, whose Linux uses 4 KiB. A 16 KiB kernel would break Windows programs for x86 and most of the shared code (1,551 places). Mixed sizes per process are possible on ARM and stay a later option.
 - **Register X18** belongs to the system on macOS and Windows and is free on Linux. Windows needs it as pointer to the thread block. The kernel must keep it in every thread. ARM64EC and native code of the host must not use it (`-ffixed-x18`).
 - **Thread pointer:** macOS reads `TPIDRRO_EL0`, Linux `TPIDR_EL0`. Both fit in one process. Only the kernel can write the first, so it needs a call for it.
 - **Different calling convention:** Apple passes unnamed arguments on the stack, Linux in registers. `runtime/src/arm64.rs` handles this today between two processors and becomes smaller.
@@ -250,22 +253,24 @@ Notes:
 
 ### The ARM64 test computer
 
-A notebook with the Spark chip (20 cores) is available for building and testing in WSL 2. Reported by its session: WSL 3.0.5 with Ubuntu, 143 GB free.
-Page size, instructions (`LSE`, `LRCPC`, `BF16`, `SVE`), memory, `/dev/kvm` and tools are still to be listed.
+A notebook with the Spark chip (20 cores) is available for building and testing in WSL 2. Reported by its session:
+
+| | |
+|---|---|
+| System | WSL 2, Linux 6.18, Ubuntu 26.04.1, 4 KiB pages |
+| Processors | 20, all reported as Cortex-X925, 64-bit only |
+| Memory | 46 GB, 43 GB available |
+| Instructions | `LSE`, `LRCPC`, `BF16`, `I8MM`, `SVE2`, signed pointers and others |
+| Missing | `BTI` is not reported, so nothing may rely on it. No `/dev/kvm`. |
+| Tools present | git, clang, lld, llvm-objcopy, cmake, ninja, python3, rustup with the nightly of this project and `rust-src` |
+| Tools missing | `iasl`, `qemu-system-aarch64` |
+
+A build of today's `main` stopped there with the same 103 kernel errors. Outside the kernel it also found `libs/libwifi/build.rs` (and by reading `libs/libhttps/build.rs`), which insist on x86-64, and six system programs that `anyelf` refuses.
 
 It is somebody's daily computer. Rules: only inside WSL, nothing changed in Windows, bounded load, sources only through this branch.
 
-Tools needed there, in this order:
-
-| For | Packages (Ubuntu) |
-|---|---|
-| Lock tests, kernel, programs | `git curl build-essential clang lld llvm cmake ninja-build python3 pkg-config`, Rust through `rustup` in the own folder |
-| Running anyOS | `qemu-system-arm qemu-efi-aarch64 mtools dosfstools` |
-| Host tests | `acpica-tools musl-tools` |
-| FEX, later | `ccache libssl-dev`, a Windows toolchain for ARM64EC unpacked into the own folder |
-
-Proposal: a **second Ubuntu in WSL only for anyOS**. Packages then never touch the existing one, and it can be removed with one command.
-Unpacking packages into a folder would work without any installation, but compilers and QEMU then need many path settings, which makes results less reliable.
+Only QEMU has to be installed to run anyOS there (`qemu-system-arm qemu-efi-aarch64`), by the owner. Locks, the kernel and programs can be built and tested without it.
+A second Ubuntu only for anyOS is not needed for this. `ccache`, `libssl-dev` and a toolchain for ARM64EC follow with FEX, if it is chosen.
 
 ## 8. Stages
 
@@ -274,11 +279,11 @@ Each stage ends with something that can be checked. x86-64 passes its tests at t
 | # | Stage | Done when |
 |---|---|---|
 | 1 | **Kernel builds and starts again.** Shared modules instead of `*_arm64.rs`, memory and processors found instead of assumed. | The kernel from today's sources starts in QEMU, KUnit runs, x86-64 machine code is unchanged or each difference is explained. |
-| 2 | **Clean line.** Conditions leave the shared files, one area at a time, each with its measurements. | No `arch::x86` outside the places named in section 2. A test in `ci-tests.sh` counts and refuses new ones. |
+| 2 | **Clean line, where needed.** Only files that stage 3 needs lose their conditions, each with its comparison. The rest follows with the stage that needs it. | The files of stage 3 have no `arch::x86` left. A check on this branch lists new places from `main` as work. |
 | 3 | **Start like a real computer.** Boot loader for ARM64, ACPI, PCI, GIC with ITS, NVMe, xHCI, several processors. | QEMU with UEFI starts from an NVMe disk to a login on the console. The list of lock-free code is read, stress tests ran on ARM64 hardware. |
 | 4 | **Desktop.** All own programs and libraries for ARM64, network, sound, installer, updates and packages that know the processor. | Installation, first start, update and the tests of the desktop in QEMU. |
 | 5 | **LXE and AXE native.** | Terminal, `apt` and a graphical program of the ARM64 base; an ARM64 app without translator. |
-| 6 | **MXE native.** | The programs of the compatibility list that run today, without translator. |
+| 6 | **MXE native.** The test with 4 KiB pages comes before it. | The programs of the compatibility list that run today, without translator. |
 | 7 | **WXE, first ARM64, then x64, then x86.** Libraries as ARM64X, FEX behind `libs/libx86run`. | An ARM64 program, then an x64 program, then a 32-bit program with threads. Later .NET, Office, Visual Studio. Comparison with Prism. |
 | 8 | **NVIDIA Spark.** | Starts from a stick: picture, keyboard, disk, USB, network. Then graphics. |
 | 9 | **Snapdragon X.** Device tree, first with one model. | Same as 8 for that model. |
@@ -294,7 +299,7 @@ Commit 9b4e4d208. "None" means nothing works on ARM64 yet.
 |---|---|---|
 | Start | BIOS and UEFI; menu, normal and verbose | Kernel does not build (UEFI only planned) |
 | Installation | From ISO and stick, with drivers added | none |
-| Update | From the settings, twice in a row | none |
+| Update | From the settings | none. The boot partition gets at least 128 MiB, so that several kernels fit. |
 | Several processors, NUMA, sleep, power | yes | processors: old code, rest none |
 | Memory | Swap, copy on write, large pages, shared files | none |
 | Disks | NVMe, AHCI, SCSI, USB, SD, Intel VMD | none |
@@ -319,13 +324,13 @@ For the owner of the project:
 
 1. **FEX (MIT)** as translator for x86 programs, before stage 7. Work until then does not depend on it.
 2. **Moving shared code on this branch** (stage 2), under the proof in section 2.
-3. **A second Ubuntu in WSL** on the ARM64 test computer. Later: QEMU with the hypervisor of Windows, and whether anyOS may start there directly.
+3. **On the ARM64 test computer:** installing QEMU in WSL. Later: QEMU with the hypervisor of Windows, and whether anyOS may start there directly.
 4. **First Snapdragon model**, before stage 9.
 5. Whether virtual machines (AVM) belong to the bar, since Snapdragon does not allow them.
 
 Decided here for technical reasons, unless somebody objects:
 
-- 4 KiB pages.
+- 4 KiB pages, until the early test with macOS programs says otherwise.
 - Processors from ARMv8.1 with atomic instructions. This includes Spark, Snapdragon X and Raspberry Pi 5, and excludes Raspberry Pi 4.
 - UEFI and ACPI before the device tree.
 - No 32-bit ARM programs at first.
