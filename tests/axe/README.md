@@ -657,6 +657,13 @@ with `square.comp.h` as in `tests/graphics/vulkan_probe/build.sh`. In anyOS with
 program gets a limited number of command rings, and the threads beyond that share one. The log ends
 with `MANY THREADS PASS`.
 
+## Questions to the services
+
+`asks/` calls every method of every Android service that takes simple values or a listener, about 3400.
+A service may refuse or know nothing, but no question may end in an exception that apps do not expect, in a wait
+of more than three seconds or in the end of the process. Expected: `ASKS_TEST_OK`. `SYSTEM` in `Main.java`
+lists what only programs of the system ask.
+
 ## Downloads and certificates
 
 `loads/` has a small web server and loads from it with `DownloadManager`: a file, a file that has moved,

@@ -663,6 +663,7 @@ final class Activities {
 
     static final class TaskService {
         IActivityClientController getActivityClientController() { return controller; }
+        android.graphics.Point getAppTaskThumbnailSize() { return new android.graphics.Point(256, 256); }
         int startActivity(IApplicationThread c, String pkg, String feature, Intent i, String type, IBinder to,
                 String who, int request, int flags, ProfilerInfo p, Bundle o) {
             return start(i, type, to, who, request, o);

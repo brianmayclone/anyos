@@ -128,5 +128,15 @@ V int no_sensor_service(void *) __asm__("_ZN7android13SensorManager20waitForSens
 int no_sensor_service(void *) { return -2; }
 V int no_sensors(void *) __asm__("_ZN7android13SensorManager17assertStateLockedEv");
 int no_sensors(void *) { return -2; }
+// These use the service without looking whether there is one.
+#define SENSOR(n, sym, result, ...) V long n(__VA_ARGS__) __asm__("_ZN7android13SensorManager" sym); long n(__VA_ARGS__) { return result; }
+SENSOR(sensors_dynamic, "20getDynamicSensorListERNS_6VectorINS_6SensorEEE", 0, void *, void *)
+SENSOR(sensors_dynamic_list, "20getDynamicSensorListEPPKPKNS_6SensorE", (*list = nullptr, 0), void *, void **list)
+SENSOR(sensors_runtime, "20getRuntimeSensorListEiRNS_6VectorINS_6SensorEEE", 0, void *, int, void *)
+SENSOR(sensor_channel, "19createDirectChannelEimiPK13native_handle", -ENODEV, void *, int, size_t, int, const void *)
+SENSOR(sensor_channel_first, "19createDirectChannelEmiPK13native_handle", -ENODEV, void *, size_t, int, const void *)
+SENSOR(sensor_configure, "22configureDirectChannelEiii", -ENODEV, void *, int, int, int)
+SENSOR(sensor_parameter, "21setOperationParameterEiiRKNS_6VectorIfEERKNS1_IiEE", -ENODEV, void *, int, int, const void *, const void *)
+SENSOR(sensor_injection, "22isDataInjectionEnabledEv", 0, void *)
 V int surface_refresh(void *, int64_t *) __asm__("_ZN7android7Surface30getDisplayRefreshCycleDurationEPl");
 int surface_refresh(void *, int64_t *out) { *out = FRAME; return 0; }

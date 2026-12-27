@@ -58,6 +58,20 @@ final class Accounts extends IAccountManager.Stub {
         Account[] getAccountsAsUser(String type, int user, String op) throws RemoteException {
             return idle() ? new Account[0] : to().getAccountsAsUser(type, user, op);
         }
+        /** Also asked on a computer where the services do not run. */
+        android.accounts.AuthenticatorDescription[] getAuthenticatorTypes(int user) {
+            try {
+                return to().getAuthenticatorTypes(user);
+            } catch (RemoteException e) {
+                return new android.accounts.AuthenticatorDescription[0];
+            }
+        }
+        java.util.Map getAccountsAndVisibilityForPackage(String pkg, String type) throws RemoteException {
+            return idle() ? new java.util.HashMap<>() : to().getAccountsAndVisibilityForPackage(pkg, type);
+        }
+        void invalidateAuthToken(String type, String token) throws RemoteException {
+            if (!idle()) to().invalidateAuthToken(type, token);
+        }
         void registerAccountListener(String[] types, String op) {}
         void unregisterAccountListener(String[] types, String op) {}
         void onAccountAccessed(String token) {}
@@ -70,8 +84,13 @@ final class Accounts extends IAccountManager.Stub {
             try {
                 return m.invoke(to(), args);
             } catch (InvocationTargetException e) {
-                throw e.getCause();
+                if (!(e.getCause() instanceof RemoteException)) throw e.getCause();
+            } catch (RemoteException e) {
             }
+            // The services do not run. That is like an account server out of reach, not the end of the system.
+            if (args != null && args.length > 0 && args[0] instanceof IAccountManagerResponse)
+                ((IAccountManagerResponse) args[0]).onError(AccountManager.ERROR_CODE_NETWORK_ERROR, "The accounts cannot be reached.");
+            return Services.neutral(m.getReturnType());
         }
     }
 

@@ -41,7 +41,8 @@ final class Misc {
         Services.add("android.view.accessibility.IAccessibilityManager", new Accessibility());
         Services.add("android.app.IUiModeManager", new UiMode());
         Services.add("android.app.admin.IDevicePolicyManager", new Policy());
-        Services.add("com.android.internal.app.IBatteryStats", new Object());
+        Services.add("com.android.internal.app.IBatteryStats", new Usage());
+        Services.add("android.net.ITetheringConnector", new Hotspot());
         Services.add("android.app.ILocaleManager", new Locales());
         Services.add("android.webkit.IWebViewUpdateService", new WebViews());
         Services.add("android.os.IDeviceIdentifiersPolicyService", new Identifiers());
@@ -54,6 +55,42 @@ final class Misc {
         // What Android tells apps without a special right.
         String getSerial() { return Build.UNKNOWN; }
         String getSerialForPackage(String name, String feature) { return Build.UNKNOWN; }
+    }
+
+    /** What the app has used: nothing is counted. */
+    static final class Usage {
+        private static android.os.health.HealthStatsParceler none() {
+            return new android.os.health.HealthStatsParceler(new android.os.health.HealthStatsWriter(
+                    new android.os.health.HealthKeys.Constants(android.os.health.UidHealthStats.class)));
+        }
+        android.os.health.HealthStatsParceler takeUidSnapshot(int uid) { return none(); }
+        android.os.health.HealthStatsParceler[] takeUidSnapshots(int[] uids) {
+            android.os.health.HealthStatsParceler[] r = new android.os.health.HealthStatsParceler[uids.length];
+            for (int i = 0; i < r.length; i++) r[i] = none();
+            return r;
+        }
+    }
+
+    /** Sharing the connection is a matter of anyOS. Without an answer apps wait for seconds. */
+    static final class Hotspot implements Services.Fallback {
+        void registerTetheringEventCallback(android.net.ITetheringEventCallback c, String pkg) throws android.os.RemoteException {
+            android.net.TetheringCallbackStartedParcel p = new android.net.TetheringCallbackStartedParcel();
+            p.config = new android.net.TetheringConfigurationParcel();
+            p.config.tetherableUsbRegexs = p.config.tetherableWifiRegexs = p.config.tetherableBluetoothRegexs =
+                    p.config.legacyDhcpRanges = p.config.provisioningApp = new String[0];
+            p.states = new android.net.TetherStatesParcel();
+            p.states.availableList = p.states.tetheredList = p.states.localOnlyList = p.states.erroredIfaceList =
+                    new android.net.TetheringInterface[0];
+            p.states.lastErrorList = new int[0];
+            p.tetheredClients = new ArrayList<>();
+            c.onCallbackStarted(p);
+        }
+        @Override public boolean call(java.lang.reflect.Method m, Object[] args) throws Throwable {
+            Object last = args == null || args.length == 0 ? null : args[args.length - 1];
+            if (!(last instanceof android.net.IIntResultListener)) return false;
+            ((android.net.IIntResultListener) last).onResult(android.net.TetheringManager.TETHER_ERROR_UNSUPPORTED);
+            return true;
+        }
     }
 
     static final class Restrictions {
@@ -270,6 +307,11 @@ final class Misc {
         SyncNotedAppOp noteOperation(int op, int uid, String p, String t, boolean a, String m, boolean s) { return new SyncNotedAppOp(mode(op), op, null, p); }
         SyncNotedAppOp startOperation(IBinder b, int op, int uid, String p, String t, boolean d, boolean a, String m,
                 boolean s, int f, int c) { return new SyncNotedAppOp(mode(op), op, null, p); }
+        SyncNotedAppOp noteProxyOperation(int op, android.content.AttributionSource s, boolean a, String m, boolean x, boolean y) {
+            return new SyncNotedAppOp(mode(op), op, null, s.getPackageName());
+        }
+        SyncNotedAppOp startProxyOperation(IBinder b, int op, android.content.AttributionSource s, boolean d, boolean a, String m,
+                boolean x, boolean y, int f, int g, int c) { return new SyncNotedAppOp(mode(op), op, null, s.getPackageName()); }
         int checkOperation(int op, int uid, String p) { return mode(op); }
         int checkOperationRaw(int op, int uid, String p, String t) { return mode(op); }
         int checkPackage(int uid, String p) { return 0; }
