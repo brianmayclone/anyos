@@ -74,3 +74,7 @@ OSStatus HIThemeDrawTrack(const TrackInfo *i, const CGRect *ghost, CGContextRef 
 }
 double GetCurrentEventTime(void) { return [[NSProcessInfo processInfo] systemUptime]; } double GetEventTime(void *e) { return GetCurrentEventTime(); }
 UInt32 GetCurrentEventButtonState(void) { return (UInt32)[NSEvent pressedMouseButtons]; }
+// The queue of these events is therefore empty.
+void *GetMainEventQueue(void) { static int q; return &q; } void *RetainEvent(void *e) { return e; } void ReleaseEvent(void *e) { }
+OSStatus ReceiveNextEvent(unsigned long n, const void *kinds, double wait, Boolean take, void **out) { enum { TIMED_OUT = -9875 }; if (out) *out = NULL; return TIMED_OUT; }
+UInt8 LMGetKbdLast(void) { return LMGetKbdType(); }

@@ -521,6 +521,9 @@ class Builder:
         for name in ("keychain", "trust"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
             run("ld64.lld", *common, *parts, security, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security]), "-o", out / name)
+        asked = [security, services, self.root / "usr/lib/libcups.2.dylib", *(self.root / f"{FRAMEWORKS}/{n}".lstrip("/") for n in ("HIServices.framework/HIServices", "HIToolbox.framework/HIToolbox"))]
+        parts = self.objects("test", [source / "refusals.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants", "-Wno-multichar"])
+        run("ld64.lld", *common, *parts, *asked, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *asked]), "-o", out / "refusals")
         party = HERE.parent.parent / "third_party"
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])

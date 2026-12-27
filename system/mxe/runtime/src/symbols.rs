@@ -306,7 +306,7 @@ fn own(t: &mut Table) {
         "getpwnam" => proc::getpwnam, "getpwuid" => proc::getpwuid,
         "getpwnam_r" => proc::getpwnam_r, "getpwuid_r" => proc::getpwuid_r,
 
-        "__maskrune" => locale::maskrune, "__istype" => locale::istype,
+        "__maskrune" => locale::maskrune, "__maskrune_l" => locale::maskrune, "__toupper_l" => locale::to_upper, "__tolower_l" => locale::to_lower, "__istype" => locale::istype,
         "__tolower" => locale::to_lower, "__toupper" => locale::to_upper,
         "setlocale" => locale::setlocale, "newlocale" => locale::newlocale,
         "localeconv" => locale::localeconv, "localeconv_l" => locale::localeconv_l,
@@ -419,6 +419,7 @@ fn own(t: &mut Table) {
         "makecontext" => share::nothing, "swapcontext" => share::no_context, "vm_remap" => share::vm_remap, "mach_vm_remap" => share::vm_remap,
         "res_9_ninit" => share::no_resolver, "res_9_nclose" => share::nothing, "res_9_nmkquery" => share::no_resolver,
         "res_9_nsend" => share::no_resolver, "res_9_nquery" => share::no_resolver, "res_9_ndestroy" => share::nothing, "res_9_setservers" => share::nothing,
+        "res_9_nsearch" => share::no_resolver, "res_9_getservers" => pthread::success,
         "__sincosf_stret" => share::sincosf_stret, "pthread_attr_setscope" => pthread::success, "pthread_atfork" => libc::pthread_atfork,
         "posix_spawn_file_actions_addchdir" => proc::actions_chdir,
 

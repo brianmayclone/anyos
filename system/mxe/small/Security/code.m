@@ -97,3 +97,8 @@ OSStatus SessionGetInfo(UInt32 session, UInt32 *number, UInt32 *what) {
     if (what) *what = HAS_DESKTOP;
     return 0;
 }
+OSStatus SecCodeCopyStaticCode(CFTypeRef c, UInt32 f, CFTypeRef *out) { if (!c || !out) return NO_PLACE; *out = CFRetain(c); return 0; }
+OSStatus SecCodeCopyDesignatedRequirement(CFTypeRef c, UInt32 f, CFTypeRef *out) { if (out) *out = NULL; return UNSIGNED; }
+OSStatus SecRequirementCreateWithData(CFDataRef d, UInt32 f, CFTypeRef *out) { if (out) *out = NULL; return UNSIGNED; }
+OSStatus SecRequirementCopyData(CFTypeRef r, UInt32 f, CFDataRef *out) { if (out) *out = NULL; return UNSIGNED; }
+OSStatus SecRequirementCopyString(CFTypeRef r, UInt32 f, CFStringRef *out) { if (out) *out = NULL; return UNSIGNED; }

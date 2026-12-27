@@ -31,3 +31,11 @@ CFTypeRef SecCertificateCopyPublicKey(CFTypeRef c) { return NULL; }
 static CFTypeRef refuse(CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, NO_ITEM, NULL); return NULL; }
 CFDataRef SecKeyCopyExternalRepresentation(CFTypeRef k, CFErrorRef *e) { return refuse(e); }
 CFDataRef SecKeyCreateSignature(CFTypeRef k, CFStringRef how, CFDataRef d, CFErrorRef *e) { return refuse(e); }
+// Keys that the system makes and keeps, such as in the chip of a Mac.
+CFTypeRef SecKeyCreateRandomKey(CFDictionaryRef d, CFErrorRef *e) { return refuse(e); }
+CFTypeRef SecKeyCopyPublicKey(CFTypeRef k) { return NULL; }
+CFDataRef SecKeyCreateEncryptedData(CFTypeRef k, CFStringRef how, CFDataRef d, CFErrorRef *e) { return refuse(e); }
+CFDataRef SecKeyCreateDecryptedData(CFTypeRef k, CFStringRef how, CFDataRef d, CFErrorRef *e) { return refuse(e); }
+Boolean SecKeyIsAlgorithmSupported(CFTypeRef k, long use, CFStringRef how) { return false; }
+CFTypeID SecKeyGetTypeID(void) { return CFDataGetTypeID(); }
+OSStatus SecItemExport(CFTypeRef i, uint32_t format, uint32_t flags, const void *how, CFDataRef *out) { if (out) *out = NULL; return -4; }
