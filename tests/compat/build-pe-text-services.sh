@@ -5,9 +5,9 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 kernel32=(ExitProcess:4)
-user32=(CreateWindowExW:48 DestroyWindow:4 SetFocus:4)
+user32=(CreateWindowExW:48 DestroyWindow:4 SetFocus:4 GetKeyboardLayout:4)
 msctf=(TF_CreateThreadMgr:4 TF_GetThreadMgr:4)
-ole32=(CoInitializeEx:8 CoCreateInstance:20)
+ole32=(CoInitializeEx:8 CoCreateInstance:20 CoTaskMemFree:4)
 build() {
     local triple=$1 machine=$2 link=$3 entry=$4 out=$5 dll item
     for dll in kernel32 user32 msctf ole32; do

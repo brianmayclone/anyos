@@ -1386,6 +1386,7 @@ gdi32.dll!CombineTransform=forward:wxegdi.dll!CombineTransform
 gdi32.dll!GetGlyphOutlineA=forward:wxegdi.dll!GetGlyphOutlineA
 dwrite.dll!DWriteCreateFactory=forward:wxegdi.dll!DWriteCreateFactory
 dwmapi.dll!DwmSetWindowAttribute=win32:unsupported
+msctf.dll!TF_CreateInputProcessorProfiles=forward:wxegdi.dll!TF_CreateInputProcessorProfiles
 msctf.dll!TF_CreateThreadMgr=forward:wxegdi.dll!TF_CreateThreadMgr
 msctf.dll!TF_GetThreadMgr=forward:wxegdi.dll!TF_GetThreadMgr
 dwmapi.dll!DwmIsCompositionEnabled=forward:wxegdi.dll!DwmIsCompositionEnabled
