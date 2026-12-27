@@ -7,6 +7,19 @@ use crate::memory::address::PhysAddr;
 /// Large enough to be quick, small enough to keep interrupts waiting briefly.
 const CHUNK: usize = 64 * 1024;
 
+/// Bytes that are enough to recognize a program
+const HEAD: usize = 512;
+pub(crate) const REFUSED: &str = "This file is not a program";
+
+/// Without this check, any text, picture or download would run as machine
+/// code. Every flat program begins with the entry of `anyos_std`: `push rax`
+/// and a longer instruction. Text has no zero bytes. `anyelf` refuses to
+/// write a program that does not pass here.
+pub(crate) fn is_program(data: &[u8]) -> bool {
+    let head = &data[..data.len().min(HEAD)];
+    matches!(head, [0x50, 0x48 | 0x80.., ..]) && head.contains(&0)
+}
+
 pub(super) fn pages(size: u64) -> u64 {
     size.div_ceil(PAGE_SIZE)
 }
@@ -36,8 +49,9 @@ pub(super) fn open(path: &str) -> Option<virtual_mem::file_cow::Program> {
     let file = vfs::mapped::of(fd);
     vfs::decref(fd);
     let file = file?;
-    let mut magic = [0u8; 4];
-    if file.read(0, 0, &mut magic)? != magic.len() || is_elf(&magic) {
+    let mut head = [0u8; HEAD];
+    let length = file.read(0, 0, &mut head)?;
+    if !is_program(&head[..length]) {
         return None;
     }
     file_cow::Program::load(&file)

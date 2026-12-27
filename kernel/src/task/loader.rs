@@ -17,6 +17,8 @@ use crate::sync::spinlock::Spinlock;
 mod anyos;
 mod elf;
 mod flat;
+#[cfg(feature = "kunit")]
+pub(crate) use flat::is_program as is_flat_program;
 mod image;
 mod linux;
 pub(crate) use linux::{spawn_android, spawn_mac, MXE_HOST};
@@ -1223,6 +1225,10 @@ fn load_and_run_with_args_abi_stdio(
 
     if data.is_empty() && kept.is_none() {
         return Err("Program file is empty");
+    }
+    #[cfg(target_arch = "x86_64")]
+    if kept.is_none() && !is_elf(&data) && !flat::is_program(&data) {
+        return Err(flat::REFUSED);
     }
 
     // Create per-process PML4 (clones kernel mappings, empty user space).

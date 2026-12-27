@@ -5,6 +5,15 @@
 
 /* ── Mode: flat binary (by vaddr) ─────────────────────────────────────── */
 
+/* Programs lie at this address. The kernel starts a flat file only if it
+ * begins like one, see is_program() in kernel/src/task/loader/flat.rs. */
+#define PROGRAM_BASE 0x08000000ull
+
+static int is_program(const uint8_t *flat, size_t size) {
+    return size > 2 && flat[0] == 0x50 && (flat[1] == 0x48 || flat[1] >= 0x80)
+        && memchr(flat, 0, size < 512 ? size : 512) != NULL;
+}
+
 int do_bin(const char *input, const char *output) {
     size_t size;
     uint8_t *data = read_file(input, &size);
@@ -37,6 +46,13 @@ int do_bin(const char *input, const char *output) {
     for (int i = 0; i < nsegs; i++) {
         size_t dest = (size_t)(segs[i].vaddr - base);
         memcpy(flat + dest, data + segs[i].offset, (size_t)segs[i].filesz);
+    }
+
+    if (base == PROGRAM_BASE && !is_program(flat, flat_size)) {
+        fprintf(stderr, "anyelf: '%s' does not begin like a program of anyos_std, "
+                "anyOS would not start it. Keep it as an ELF file.\n", input);
+        free(flat); free(segs); free(data);
+        return 1;
     }
 
     FILE *fp = fopen(output, "wb");
