@@ -1400,13 +1400,13 @@ u32 wxe_directory_mode(const WxeDescriptor *d, u32 *mode) {
     if (sd.owner && !wxe_root_owner(sd.owner)) return 50;
     return wxe_list_mode(sd.dacl, 1, UINT32_MAX, mode);
 }
+#endif
 
 // Trustees given by SID look the same in both character sets.
 u32 WIN(SetEntriesInAclA, 16)
 SetEntriesInAclA(u32 count, const ExplicitAccess *entries, const WxeAcl *old, WxeAcl **result) {
     return SetEntriesInAclW(count, entries, old, result);
 }
-#endif
 
 int WIN(InitializeSecurityDescriptor, 8)
 InitializeSecurityDescriptor(WxeDescriptor *d, u32 revision) {

@@ -574,7 +574,9 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
     if pid == 0 {
         return fail(87);
     }
-    let access = process_access(rights);
+    // MAXIMUM_ALLOWED: every right this caller may have, decided below.
+    let maximum = rights & security::MAXIMUM_ALLOWED != 0;
+    let access = process_access(rights & !security::MAXIMUM_ALLOWED);
     // Some ask for more than they use.
     let reads = access.is_some_and(|access| access & VM_READ != 0 && access & !(READS | VM_OPERATION | VM_WRITE) == 0);
     let looks = access.is_some_and(|access| access & !(LOOKS | QUERY) == 0);
@@ -599,7 +601,7 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
         },
         Err(code) => return fail(code),
     };
-    let Some(access) = access.map(|access| access & only) else { return fail(5) };
+    let Some(access) = access.map(|access| if maximum { only } else { access & only }) else { return fail(5) };
     let handle = open_slot(Object::Process { access: access | bound, pid, status }, Some(inherit));
     if handle == 0 { fail(4) } else { handle }
 }
