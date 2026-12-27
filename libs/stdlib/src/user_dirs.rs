@@ -1,0 +1,29 @@
+//! The folders every user has.
+
+use crate::{format, fs, process, String};
+
+const MINE: u16 = 0xF00;
+
+/// The folder of the current user, `/Users/NAME`. None for system accounts.
+pub fn home() -> Option<String> {
+    let mut buf = [0u8; 257];
+    let len = process::gethomedir(process::getuid(), &mut buf) as usize;
+    let home = core::str::from_utf8(buf.get(..len)?).ok()?.trim_end_matches(['/', '\0']);
+    home.strip_prefix("/Users/").is_some_and(|name| !name.is_empty()).then(|| home.into())
+}
+
+/// Creates `Documents` and `Downloads` if they are missing, readable only for
+/// the user. What is already there stays as it is.
+pub fn ensure() {
+    let Some(home) = home() else { return };
+    let mut stat = [0u32; 7];
+    if fs::stat(&home, &mut stat) != 0 {
+        return;
+    }
+    for name in ["Documents", "Downloads"] {
+        let path = format!("{home}/{name}");
+        if fs::lstat(&path, &mut stat) != 0 && fs::mkdir(&path) == 0 {
+            fs::chmod(&path, MINE);
+        }
+    }
+}

@@ -210,12 +210,13 @@ while(I LESS USER_COUNT)
       endif()
     endif()
 
-    # Ensure home dir, Documents and .config exist. User-space apps (Terminal,
+    # Documents and Downloads are created when the user signs in, see
+    # docs/file-types.md. Then they belong to the user.
+    # Ensure home dir and .config exist. User-space apps (Terminal,
     # ClipMan, etc.) store per-user state under ~/.config/<app>/ and expect
     # the .config parent to already exist — their `mkdir -p` helpers
     # ignore errors and never force-create missing ancestors.
     file(MAKE_DIRECTORY "${SYSROOT_HOME}")
-    file(MAKE_DIRECTORY "${SYSROOT_HOME}/Documents")
     file(MAKE_DIRECTORY "${SYSROOT_HOME}/.config")
     message(STATUS "Created home directory: ${UHOME}")
   endif()

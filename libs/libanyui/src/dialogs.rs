@@ -214,7 +214,8 @@ fn copy_path_to_dialog(path: &[u8]) {
 }
 
 fn init_dialog_dir() {
-    use anyos_std::{fs, process};
+    use anyos_std::{fs, process, user_dirs};
+    user_dirs::ensure();
     let mut buf = [0u8; 256];
     let len = process::gethomedir(process::getuid(), &mut buf) as usize;
     let home = buf
