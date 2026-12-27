@@ -70,20 +70,10 @@ context_switch:
     cbnz    x11, .save_checksum
     str     x9, [x0, #368]      /* store checksum */
 
-    /* Ensure context fields/canary/checksum are globally visible before
-     * save_complete becomes observable by another CPU. */
-    dmb     ishst
-
-    /* Set save_complete = 1 only after the full save is visible. */
-    mov     x9, #1
-    str     x9, [x0, #352]
-
     /* ---- Validate and restore new context ---- */
 
-    /* Verify save_complete. */
-    ldr     x9, [x1, #352]
-    cmp     x9, #1
-    b.ne    .bad_context
+    /* The scheduler has checked save_complete under its lock. Here it can be
+     * 0: the idle thread may switch to itself. */
 
     /* Verify canary. */
     ldr     x9, =0xCAFEBABEDEADBEEF
@@ -126,8 +116,9 @@ context_switch:
     b.eq    .skip_ttbr
     msr     ttbr0_el1, x9
     isb
-    tlbi    vmalle1is
-    dsb     ish
+    /* Only this processor changes the address space. */
+    tlbi    vmalle1
+    dsb     nsh
     isb
 .skip_ttbr:
 
@@ -138,6 +129,13 @@ context_switch:
     /* Restore SP */
     ldr     x9, [x1, #312]
     mov     sp, x9
+
+    /* save_complete = 1 for the old thread. From here on another processor
+     * may run it, or release its stack and page tables, so this one must
+     * have left both. The release store also shows the saved registers. */
+    add     x9, x0, #352
+    mov     x10, #1
+    stlr    x10, [x9]
 
     /* Load the target PC from the saved context.
      * Use a dedicated register so the UART diagnostics below don't clobber it. */

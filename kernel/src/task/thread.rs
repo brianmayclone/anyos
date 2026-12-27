@@ -670,12 +670,8 @@ impl Thread {
             context.x[29] = 0;
             // PSTATE: EL1h with interrupts unmasked for kernel threads.
             context.set_flags(0x0);
-            // Use the current page table base (kernel TTBR0_EL1)
-            let ttbr0: u64;
-            unsafe {
-                core::arch::asm!("mrs {}, ttbr0_el1", out(reg) ttbr0, options(nomem, nostack));
-            }
-            context.set_page_table(ttbr0);
+            // As on x86-64 never the current page directory.
+            context.set_page_table(crate::memory::virtual_mem::kernel_cr3());
         }
         // Recompute checksum after modifying fields above
         context.checksum = context.compute_checksum();
