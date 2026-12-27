@@ -197,6 +197,13 @@ They needed the following additions:
   which runs the program in the bridge. GoDroid plays with GNU Go this way.
   A program that makes the system call itself is not covered.
 
+MXE, the layer for macOS programs, uses the same library. It added two things:
+
+- Instructions that sign and check pointers work as on a processor without this
+  feature: nothing is signed, and the jumps and returns that check first just go on.
+- The time counters `CNTVCT_EL0`, `CNTPCTSS_EL0` and `CNTVCTSS_EL0` run at 1 GHz like
+  `CNTPCT_EL0`. `tests/axe/arm64/signed.c` tests both.
+
 ## Open
 
 1. Disc Tracker still needs six seconds in anyOS, on the Linux host one.

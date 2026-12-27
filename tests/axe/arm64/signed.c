@@ -35,6 +35,11 @@ void _start(void) {
     good = good && a == 602 * 3 && base == data + 602;
     asm(".arch armv8.3-a\npacga %0, %3, %4\npacga %1, %3, %4\npacga %2, %4, %3" : "=&r"(a), "=&r"(b), "=&r"(c) : "r"(1234567ul), "r"(99ul));
     good = good && a == b && a != c && !(a << 32);
+    // The counters of the time show one clock that only goes forward.
+    u64 t[4];
+    asm("isb\n mrs %0, cntvct_el0\n isb\n mrs %1, S3_3_C14_C0_6\n mrs %2, S3_3_C14_C0_5\n isb\n mrs %3, cntvct_el0"
+        : "=&r"(t[0]), "=&r"(t[1]), "=&r"(t[2]), "=&r"(t[3]));
+    good = good && t[0] && t[0] <= t[1] && t[2] && t[0] <= t[3];
     sys(64, 1, (long)(good ? "good\n" : "wrong\n"), good ? 5 : 6);
     sys(93, !good, 0, 0);
 }
