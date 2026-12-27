@@ -69,6 +69,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Older Windows programs talk to each other.** 32-bit programs reach the windows of other programs. The uninstallers of many programs reported an error at the end although everything was removed.
 - **More Windows programs written in Delphi start.** Pictures that belong to their windows are loaded, as in the window of Inno Setup itself. Its installers also set the name for the taskbar in a shortcut without an error.
 - **PuTTY works as a terminal.** The window stayed black before. Windows programs now also draw fonts such as Courier New and Consolas with characters of the same width, so columns line up.
+- **Terminal:** a command that failed stops a chain with `&&`. Before, `cd folder && rm *` went on in the wrong folder when the folder was missing. `$?` holds the real result, also after `ls` for a missing file.
+- **Terminal and scripts:** Ctrl+D ends the input of every program, for example of `cat > note.txt`. When `lxe apt` or `apkg` asks whether to go on, it means no. A program whose output goes to a file can still ask for input. A Windows program starts by its path alone, such as `./tool.exe`.
+- **anyOS Studio, debugger:** if a program crashes while it is being debugged, Studio says why in words.
 
 ## 0.5.6915 (2026-12-27)
 
