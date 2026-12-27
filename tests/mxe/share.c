@@ -1,5 +1,6 @@
 /* Memory and semaphores that programs share, waiting for a child by its
  * state, patterns of file names and the page that describes the processor. */
+#include <sys/socket.h>
 #include <dirent.h>
 #include <signal.h>
 #include <stdint.h>
@@ -57,6 +58,19 @@ static void accents(void) {
     CHECK(rmdir(folder) == 0);
 }
 
+// Both directions of a socket become ready at once, but the caller has room for one event. The other must not be lost.
+static void edges(void) {
+    int s[2], q = kqueue(); struct timespec none = {0, 0}, some = {0, 300000000}; struct kevent k[2], e[2]; char c[8]; CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, s) == 0 && write(s[1], "abc", 3) == 3);
+    EV_SET(&k[0], s[0], EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, 0); EV_SET(&k[1], s[0], EVFILT_WRITE, EV_ADD | EV_CLEAR, 0, 0, 0); CHECK(kevent(q, k, 2, 0, 0, 0) == 0);
+    int seen = 0; for (int i = 0; i < 2; i++) if (kevent(q, 0, 0, e, 1, &some) == 1) seen |= e[0].filter == EVFILT_READ ? 1 : 2; CHECK(seen == 3); CHECK(kevent(q, 0, 0, e, 1, &none) == 0);
+    // Only the reader wants each change once, the writer is told as long as there is room.
+    k[1].flags = EV_ADD; CHECK(kevent(q, k, 2, 0, 0, 0) == 0); CHECK(kevent(q, 0, 0, e, 2, &some) == 2);
+    for (int i = 0; i < 3; i++) CHECK(kevent(q, 0, 0, e, 2, &some) == 1 && e[0].filter == EVFILT_WRITE);
+    CHECK(write(s[1], "d", 1) == 1); seen = 0; for (int i = 0; i < 4; i++) if (kevent(q, 0, 0, e, 1, &some) == 1) seen |= e[0].filter == EVFILT_READ ? 1 : 2; CHECK(seen == 3);
+    CHECK(write(s[1], "e", 1) == 1); int n = kevent(q, 0, 0, e, 2, &some); CHECK(n == 2 && e[0].filter != e[1].filter);
+    // What waits for its turn goes with its watch.
+    k[0].flags = k[1].flags = EV_DELETE; CHECK(kevent(q, k, 2, 0, 0, 0) == 0 && kevent(q, 0, 0, e, 2, &none) == 0); CHECK(read(s[0], c, 8) == 5); close(s[0]); close(s[1]); close(q);
+}
 int main(void) {
     accents();
     int m = shmget(0, 8192, CREATE | 0600), s = semget(0, 1, CREATE | 0600);
@@ -81,7 +95,7 @@ int main(void) {
     const char *page = (const char *)0x7fffffe00000; uint64_t can = *(uint64_t *)(page + 16);
     CHECK(!strcmp(page, "commpage 64-bit")); CHECK((can & 0x207) == 0x207); CHECK((uint8_t)page[0x36] == (can >> 16 & 255) && page[0x36]);
 #endif
-    watched();
+    watched(); edges();
     printf("share: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
