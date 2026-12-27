@@ -356,8 +356,6 @@ class Builder:
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         appkit = self.link(f"{FRAMEWORKS}/AppKit.framework/AppKit", appkit, "-ObjC", "-reexport_library", text, opengl, layers, surface, imageio, graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
-        parts = self.objects("programs", [HERE / "programs/open.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", "-fconstant-cfstrings"])
-        self.program("/usr/bin/open", parts, appkit, kit, core, objc)
         # Small frameworks of one file each, then those that only pass on others.
         below = [appkit, layers, surface, graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
         made = {"AppKit": appkit, "Foundation": kit, "CoreFoundation": core, "CoreGraphics": graphics, "CoreText": text, "ImageIO": imageio,
@@ -392,6 +390,9 @@ class Builder:
         parts = self.objects("toybox-lib", [toybox / "main.c", *sorted((toybox / "lib").glob("*.c"))], flags)
         parts += self.objects("toybox", sorted(toybox.glob("toys/*/*.c")), flags)
         self.program("/usr/bin/toybox", parts)
+        # After all libraries, for it changes the list of what libSystem has.
+        parts = self.objects("programs", [HERE / "programs/open.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", "-fconstant-cfstrings"])
+        self.program("/usr/bin/open", parts, appkit, kit, core, objc)
 
     def matrices(self):
         """BLAS and LAPACK. The archive holds original files of CLAPACK."""

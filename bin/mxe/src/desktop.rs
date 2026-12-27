@@ -1079,19 +1079,32 @@ fn open(kind: u32, target: &str) {
     let page = target.starts_with("https://") || target.starts_with("http://");
     match kind {
         1 if page && !target.contains(' ') => {
-            process::launch_app_async("/Applications/Surf.app", &format!("Surf {}", target));
+            // A program such as `open` ends at once. The request must arrive before.
+            if let Some(launch) = process::launch_app_async("/Applications/Surf.app", &format!("Surf {}", target)) {
+                for _ in 0..40 {
+                    if launch.poll().is_some() {
+                        break;
+                    }
+                    process::sleep(25);
+                }
+            }
         }
         2 if target.starts_with('/') && !target.trim_end_matches('/').ends_with(".app") => {
             // The Finder asks before it starts a program, and says what does not work.
-            process::spawn("/System/bin/open", &format!("open --choose {}", target));
+            present(target);
         }
         // The folder that the file is in.
         3 if target.starts_with('/') => {
             let folder = target.trim_end_matches('/').rsplit_once('/').map_or("/", |(folder, _)| if folder.is_empty() { "/" } else { folder });
-            process::spawn("/System/bin/open", &format!("open --choose {}", folder));
+            present(folder);
         }
         _ => {}
     }
+}
+
+/// Stays open when the program that asked for it ends.
+fn present(path: &str) {
+    process::detach(process::spawn("/System/bin/open", &format!("open --choose {}", path)));
 }
 
 /// Every request gets exactly one answer.

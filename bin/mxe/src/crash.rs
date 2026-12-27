@@ -35,6 +35,7 @@ impl Report {
             fs::unlink(&self.path);
             return;
         }
-        process::spawn("/System/CrashDialog.app", &format!("CrashDialog --text {} {}|{}", status, self.name, self.path));
+        // It stays open after the end of this process.
+        process::detach(process::spawn("/System/CrashDialog.app", &format!("CrashDialog --text {} {}|{}", status, self.name, self.path)));
     }
 }
