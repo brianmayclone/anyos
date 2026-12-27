@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **USB sticks and other USB 2 devices are found on more computers.** The driver for USB 3
+  controllers asked a device its first question without the pause it needs after it got its
+  address. It now waits, asks again, and then asks in the way Windows does.
+
 ## 0.5.6915 (2026-12-27)
 
 Corrections for 0.5.6893. This version stands outside of the cycle of releases ([why](docs/releases.md)).
