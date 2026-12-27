@@ -262,7 +262,24 @@ macro_rules! entry {
             start = sym __anyos_start,
         );
 
-        #[cfg_attr(not(target_arch = "x86_64"), export_name = "_start")]
+        // Align SP before entering Rust, including when a loader supplies
+        // the x86-style 8-byte bias. Keep these instructions in sync with anyelf.
+        #[cfg(target_arch = "aarch64")]
+        core::arch::global_asm!(
+            ".pushsection .text._start,\"ax\",%progbits",
+            ".p2align 2",
+            ".globl _start",
+            ".type _start, %function",
+            "_start:",
+            "mov x9, sp",
+            "and sp, x9, #-16",
+            "b {start}",
+            ".size _start, . - _start",
+            ".popsection",
+            start = sym __anyos_start,
+        );
+
+        #[cfg_attr(not(any(target_arch = "x86_64", target_arch = "aarch64")), export_name = "_start")]
         extern "C" fn __anyos_start() -> ! {
             $crate::heap::init();
             let code = $crate::MainReturn::to_exit_code($main());

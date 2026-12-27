@@ -9,7 +9,16 @@
  * begins like one, see is_program() in kernel/src/task/loader/flat.rs. */
 #define PROGRAM_BASE 0x08000000ull
 
-static int is_program(const uint8_t *flat, size_t size) {
+#define EM_AARCH64 183
+
+static int is_program(const uint8_t *flat, size_t size, int ei_class, uint16_t machine) {
+    if (machine == EM_AARCH64) {
+        /* anyos_std::entry!: mov x9, sp; and sp, x9, #-16; b __anyos_start.
+         * The branch displacement is supplied by the linker. */
+        static const uint8_t align_sp[] = {0xe9, 0x03, 0x00, 0x91, 0x3f, 0xed, 0x7c, 0x92};
+        return ei_class == ELFCLASS64 && size >= 12 &&
+            memcmp(flat, align_sp, sizeof(align_sp)) == 0 && (flat[11] & 0xfc) == 0x14;
+    }
     return size > 2 && flat[0] == 0x50 && (flat[1] == 0x48 || flat[1] >= 0x80)
         && memchr(flat, 0, size < 512 ? size : 512) != NULL;
 }
@@ -72,7 +81,9 @@ int do_bin(const char *input, const char *output) {
         memcpy(flat + dest, data + segs[i].offset, (size_t)segs[i].filesz);
     }
 
-    if (base == PROGRAM_BASE && !is_program(flat, flat_size)) {
+    uint16_t machine = ei_class == ELFCLASS64 ? ((Elf64_Ehdr *)data)->e_machine
+                                               : ((Elf32_Ehdr *)data)->e_machine;
+    if (base == PROGRAM_BASE && !is_program(flat, flat_size, ei_class, machine)) {
         fprintf(stderr, "anyelf: '%s' does not begin like a program of anyos_std, "
                 "anyOS would not start it. Keep it as an ELF file.\n", input);
         free(flat); free(segs); free(data);
