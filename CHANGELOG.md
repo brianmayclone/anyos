@@ -60,6 +60,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Enter and Escape work in search fields with a list.** They press the default button or close the window when no list is open.
 - **Windows programs get Windows paths** from the dialogs for opening and saving, such as `C:\Notes\a.txt`.
 - **Windows programs notice changes in folders** that they show.
+- **More Windows programs written in Delphi start.** Pictures that belong to their windows are loaded, as in the window of Inno Setup itself. Its installers also set the name for the taskbar in a shortcut without an error.
 - **PuTTY works as a terminal.** The window stayed black before. Windows programs now also draw fonts such as Courier New and Consolas with characters of the same width, so columns line up.
 
 ## 0.5.6915 (2026-12-27)
