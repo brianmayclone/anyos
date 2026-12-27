@@ -3779,6 +3779,22 @@ impl Vm {
                     key.push_to(&mut self.stack);
                 }
 
+                Op::NameFunction(before) => {
+                    let before = ["", "get ", "set "][before as usize];
+                    if let [.., key, JsValue::Function(function)] = &self.stack[..] {
+                        let key = key.to_js_string();
+                        let name = if key.starts_with("__symbol") {
+                            match native_symbol::symbol_description_from_raw(&key) {
+                                JsValue::Undefined => String::from(before),
+                                text => alloc::format!("{before}[{}]", text.to_js_string()),
+                            }
+                        } else {
+                            alloc::format!("{before}{key}")
+                        };
+                        function.borrow_mut().name = Some(name.as_str().into());
+                    }
+                }
+
                 // ── Iteration ──
                 Op::GetIterator => {
                     let val = self.stack.pop().unwrap_or(JsValue::Undefined);

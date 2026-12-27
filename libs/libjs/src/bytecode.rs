@@ -352,6 +352,10 @@ pub enum Op {
     /// Stack after:  [..., object]
     DefineSetterComputed,
 
+    /// Gives a function the name of its key, after "get " (1) or "set " (2).
+    /// Stack: [..., key, function], and stays so.
+    NameFunction(u8),
+
     /// Define a method on an object (non-enumerable, writable, configurable).
     /// Like SetPropNamed but creates a non-enumerable property (ES2023 §14.5.14).
     /// Stack before: [..., object, method_fn]
