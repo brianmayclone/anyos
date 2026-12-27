@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**518 app and platform combinations** · 216 Linux · 52 Windows · 226 Android · 24 macOS
+**519 app and platform combinations** · 216 Linux · 52 Windows · 227 Android · 24 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -543,6 +543,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Open Recorder 1.0.5](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✗ | Starts, but cannot record: an Android app may not record the screen in anyOS. |
 | [HFUT-Schedule 4.22.1.2](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | Started and showed its terms. Its main use needs an account of a university. |
 | [OpenBible 3.5.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | Downloaded its index and a translation, read two chapters and kept the place for the next start. Not installed through the App Store in this test. |
+| [phiola 2.17](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | ARM64. Recorded sound, found the file in the folder of recordings and played it. |
 
 ## macOS apps
 
