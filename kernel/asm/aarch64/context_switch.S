@@ -6,7 +6,7 @@
  * CpuContext layout (must match Rust struct in arch::arm64::context):
  *   Offset  Field
  *   0       x[0..31]   (31 × 8 = 248 bytes)
- *   248     d[0..7]    (D8-D15 low 64-bit lanes)
+ *   248     d[0..7]    (unused)
  *   312     sp
  *   320     pc         (ELR_EL1)
  *   328     pstate     (SPSR_EL1)
@@ -15,6 +15,10 @@
  *   352     save_complete
  *   360     canary
  *   368     checksum
+ *
+ * The vector registers belong to programs. The kernel is built without them,
+ * and the scheduler keeps them in fpu_state. Here they are trapped already:
+ * using them would load those of the next thread and then damage them.
  */
 
 .section .text
@@ -34,10 +38,6 @@ context_switch:
     stp     x25, x26, [x0, #(25 * 8)]
     stp     x27, x28, [x0, #(27 * 8)]
     stp     x29, x30, [x0, #(29 * 8)]
-    stp     d8,  d9,  [x0, #248]
-    stp     d10, d11, [x0, #264]
-    stp     d12, d13, [x0, #280]
-    stp     d14, d15, [x0, #296]
 
     /* Save SP */
     mov     x9, sp
@@ -149,10 +149,6 @@ context_switch:
     ldp     x25, x26, [x1, #(25 * 8)]
     ldp     x27, x28, [x1, #(27 * 8)]
     ldp     x29, x30, [x1, #(29 * 8)]
-    ldp     d8,  d9,  [x1, #248]
-    ldp     d10, d11, [x1, #264]
-    ldp     d12, d13, [x1, #280]
-    ldp     d14, d15, [x1, #296]
 
     /* Branch to the saved PC. */
     br      x11
