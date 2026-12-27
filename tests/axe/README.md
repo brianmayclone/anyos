@@ -640,3 +640,18 @@ anew with it, also the one behind. The log ends with `LOOK_TEST_OK`. The next st
 `effects/` plays a quiet tone and measures the output. The equalizer has to lower it by more than
 8 dB, switching it off has to bring it back, and the loudness enhancer has to raise it by about
 10 dB. The log ends with `EFFECTS_TEST_OK`.
+
+## Apps that behave badly
+
+- `insist/` asks for a permission after every refusal, forever. The log says after five seconds how
+  often it asked: about a dozen times is `INSIST_TEST_OK`, without the brake it is more than 40000.
+- `clumsy/` closes itself and throws an error while it cleans up. It has to end with code 0 and
+  without a message.
+- `vpn/` asks for a VPN. The answer is no, a message says why, and the app goes on: `VPN_TEST_OK`.
+
+## Many threads with Vulkan
+
+`rings/` runs `tests/graphics/many_threads.c` in an app. Build `rings.c` as `lib/x86_64/librings.so`
+with `square.comp.h` as in `tests/graphics/vulkan_probe/build.sh`. In anyOS with a graphics card a
+program gets a limited number of command rings, and the threads beyond that share one. The log ends
+with `MANY THREADS PASS`.

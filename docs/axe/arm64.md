@@ -187,6 +187,9 @@ They needed the following additions:
 
 - Go programs install signal handlers with direct system calls, use a signal stack
   and read registers that describe the processor. The bridge answers for these.
+  A signal that arrives in translated code waits for the end of the block. The
+  signals its handler wants blocked are then blocked by the bridge, or handlers
+  would pile up until the signal stack is full.
 - The child of `vfork` shares the memory of its parent, and with it the registers of
   the translated code. `vfork` is therefore a `fork`. Python uses it to start programs.
 - Apps may bring ARM64 programs and start them as processes. `libaxe.so` notices this
