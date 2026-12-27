@@ -5,6 +5,7 @@
 //! that space, where all zeros is a valid initial state, so statically
 //! initialized objects need no preparation.
 use super::errno;
+#[cfg(target_arch = "x86_64")]
 use std::arch::asm;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CStr};
@@ -15,7 +16,7 @@ use std::sync::Mutex;
 const SLOTS: usize = 768;
 const FIRST_KEY: usize = 256;
 
-/// GS points here. Slot 0 holds the address of the block itself, which is
+/// GS (x86) or host TLS (ARM64) points here. Slot 0 holds the address of the block itself, which is
 /// also the `pthread_t` of the program.
 #[repr(C, align(64))]
 pub struct Thread {
@@ -46,10 +47,22 @@ fn new_thread() -> *mut Thread {
     }
 }
 
+// TPIDR_EL0 belongs to libc, and TPIDRRO_EL0 is not writable by userspace.
+// Keep the Darwin thread block separately for both the main and child threads.
+#[cfg(target_arch = "aarch64")]
+thread_local! {
+    static DARWIN_THREAD: std::cell::Cell<*mut Thread> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
 unsafe fn enter(t: *mut Thread) {
-    const ARCH_SET_GS: c_int = 0x1001;
-    if libc::syscall(libc::SYS_arch_prctl, ARCH_SET_GS, t) != 0 {
-        crate::fail(format_args!("this kernel does not provide a second thread pointer"));
+    #[cfg(target_arch = "aarch64")]
+    DARWIN_THREAD.set(t);
+    #[cfg(target_arch = "x86_64")]
+    {
+        const ARCH_SET_GS: c_int = 0x1001;
+        if libc::syscall(libc::SYS_arch_prctl, ARCH_SET_GS, t) != 0 {
+            crate::fail(format_args!("this kernel does not provide a second thread pointer"));
+        }
     }
     (*t).native = libc::pthread_self();
     (*t).port.store(libc::gettid() as u32, Release);
@@ -118,6 +131,17 @@ pub fn init_main() {
 }
 static MAIN: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(target_arch = "aarch64")]
+#[inline]
+fn current() -> *mut Thread {
+    let t = DARWIN_THREAD.get();
+    if t.is_null() {
+        crate::fail(format_args!("no Darwin thread block on this thread"));
+    }
+    t
+}
+
+#[cfg(target_arch = "x86_64")]
 #[inline]
 fn current() -> *mut Thread {
     let t: *mut Thread;

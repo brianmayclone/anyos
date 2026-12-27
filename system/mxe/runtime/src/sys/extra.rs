@@ -85,12 +85,16 @@ unsafe fn list(out: *mut c_char, size: usize, ask: impl Fn(*mut c_char, usize) -
 
 // ---- The chain of calls
 pub unsafe extern "C" fn backtrace(out: *mut usize, most: c_int) -> c_int {
+    #[cfg(target_arch = "x86_64")]
     if crate::arm64::active() {
         let calls = crate::arm64::calls(most.max(0) as usize);
         std::ptr::copy_nonoverlapping(calls.as_ptr(), out, calls.len());
         return calls.len() as c_int;
     }
     let mut frame: *const usize;
+    #[cfg(target_arch = "aarch64")]
+    std::arch::asm!("mov {}, x29", out(reg) frame, options(nomem, nostack, preserves_flags));
+    #[cfg(target_arch = "x86_64")]
     std::arch::asm!("mov {}, rbp", out(reg) frame, options(nomem, nostack, preserves_flags));
     let (mut n, low) = (0, frame as usize);
     // A chain only leads up the stack.

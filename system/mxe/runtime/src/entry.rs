@@ -50,6 +50,21 @@ pub unsafe fn run(program: dyld::Start, path: &str, args: Vec<CString>) -> ! {
             stack.push(0);
             stack.extend(apple.iter().map(|p| *p as usize));
             // Keep the vector at the top of the real stack, 16-byte aligned.
+            #[cfg(target_arch = "aarch64")]
+            std::arch::asm!(
+                "sub sp, sp, x9",
+                "mov x10, sp",
+                "2:",
+                "ldr x13, [x11], #8", "str x13, [x10], #8",
+                "subs x12, x12, #1", "b.ne 2b",
+                "mov x29, xzr", "mov x30, xzr",
+                "mov x0, xzr", "mov x1, xzr", "mov x2, xzr", "mov x3, xzr",
+                "br x16",
+                in("x9") std::mem::size_of_val(stack.as_slice()).next_multiple_of(16),
+                in("x11") stack.as_ptr(), in("x12") stack.len(), in("x16") start,
+                options(noreturn)
+            );
+            #[cfg(target_arch = "x86_64")]
             std::arch::asm!(
                 "lea rax, [rcx * 8 + 15]", "and rax, -16", "sub rsp, rax", "and rsp, -16",
                 "mov rdi, rsp", "rep movsq",

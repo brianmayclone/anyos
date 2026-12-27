@@ -48,13 +48,16 @@ mod musl {
     extern "C" {
         pub fn setjmp();
         pub fn longjmp();
+        #[cfg_attr(all(target_arch = "aarch64", target_env = "gnu"), link_name = "__sigsetjmp")]
         pub fn sigsetjmp();
         pub fn posix_madvise();
         pub fn exp10();
         pub fn exp10f();
         pub fn sincos();
         pub fn sincosf();
+        #[cfg_attr(all(target_arch = "aarch64", target_env = "gnu"), link_name = "res_mkquery")]
         pub fn __res_mkquery();
+        #[cfg_attr(all(target_arch = "aarch64", target_env = "gnu"), link_name = "dn_expand")]
         pub fn __dn_expand();
         pub static environ: usize;
         pub static optarg: usize;
@@ -460,7 +463,7 @@ pub fn part_of_system(name: &str) -> Option<&'static str> {
         ("/usr/lib/system/libdispatch.dylib", &["_dispatch_", "__dispatch_", "_os_retain", "_os_release", "_os_log", "__os_log",
             "_os_activity", "__os_activity", "_os_signpost", "__os_signpost", "_OBJC_CLASS_$_OS_", "_OBJC_METACLASS_$_OS_"]),
     ];
-    if crate::arm64::active() && crate::arm64::JUMP_NAMES.contains(&name) {
+    if (cfg!(target_arch = "aarch64") || crate::arm64::active()) && crate::arm64::JUMP_NAMES.contains(&name) {
         return Some(crate::arm64::JUMP);
     }
     if is_quick(name) {
@@ -482,7 +485,7 @@ pub fn find(name: &str) -> Option<usize> {
         // For lazy binding. All names are bound at the start, so nobody calls it.
         return Some(keep_registers as *const () as usize);
     }
-    let arm64 = crate::arm64::active();
+    let arm64 = cfg!(target_arch = "aarch64") || crate::arm64::active();
     if arm64 && crate::arm64::JUMP_NAMES.contains(&name) || is_quick(name) {
         return None;
     }

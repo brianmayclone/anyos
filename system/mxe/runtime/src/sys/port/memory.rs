@@ -99,12 +99,23 @@ unsafe extern "C" fn mxe_memory_around(at: usize, size: usize, start: *mut usize
     (*start, *length) = (from, bytes);
     true
 }
+#[cfg(mxe_metal)]
 extern "C" {
     fn mxe_metal_leave(at: usize, size: u64);
     fn mxe_metal_left();
     fn mxe_metal_apart(at: usize, size: u64);
     fn mxe_metal_holds(at: usize, size: u64) -> bool;
 }
+// Without Metal there are no graphics mappings to synchronize.
+#[cfg(not(mxe_metal))]
+unsafe fn mxe_metal_leave(_: usize, _: u64) {}
+#[cfg(not(mxe_metal))]
+unsafe fn mxe_metal_left() {}
+#[cfg(not(mxe_metal))]
+unsafe fn mxe_metal_apart(_: usize, _: u64) {}
+#[cfg(not(mxe_metal))]
+unsafe fn mxe_metal_holds(_: usize, _: u64) -> bool { false }
+
 pub fn metal_holds(at: usize, size: usize) -> bool {
     unsafe { mxe_metal_holds(at, size as u64) }
 }

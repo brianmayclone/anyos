@@ -103,17 +103,19 @@ pub fn library_root() -> String {
     std::env::var("MXE_ROOT").unwrap_or_else(|_| {
         let exe = std::env::current_exe().unwrap_or_default();
         let dir = exe.parent().and_then(|d| d.parent()).unwrap_or(std::path::Path::new("/"));
-        dir.join(if crate::arm64::active() { "root-arm64" } else { "root" }).to_string_lossy().into_owned()
+        dir.join(if cfg!(target_arch = "aarch64") || crate::arm64::active() { "root-arm64" } else { "root" }).to_string_lossy().into_owned()
     })
 }
 
 /// The processor whose code this process runs.
+#[cfg(target_arch = "x86_64")]
 fn processor() -> u32 {
     if crate::arm64::active() { libmacho::CPU_ARM64 } else { libmacho::CPU_X86_64 }
 }
 
 /// A program that has code for both runs without the translator, unless
 /// `MXE_ARCH=arm64` says otherwise.
+#[cfg(target_arch = "x86_64")]
 fn choose(slices: &[libmacho::Slice], path: &str) -> Result<(), Fail> {
     let has = |cpu| slices.iter().any(|s| s.cpu == cpu);
     let native = has(libmacho::CPU_X86_64);
@@ -202,11 +204,16 @@ impl Dyld {
             return Ok(index);
         }
         let (file, data) = read_file(path)?;
+        #[cfg(target_arch = "aarch64")]
+        let slice = libmacho::arm64_slice(data).map_err(text)?;
+        #[cfg(target_arch = "x86_64")]
         let slices = libmacho::slices(data).map_err(text)?;
         if self.images.is_empty() {
+            #[cfg(target_arch = "x86_64")]
             choose(&slices, path)?;
             crate::place::release();
         }
+        #[cfg(target_arch = "x86_64")]
         let slice = slices.iter().find(|s| s.cpu == processor()).ok_or("no code for this kind of program in this file")?;
         let image = Image::parse(&data[slice.offset as usize..][..slice.size as usize]).map_err(text)?;
         if image.encrypted {
@@ -300,6 +307,9 @@ impl Dyld {
                 let slot = |at: u64| this.slide.wrapping_add(at as usize) as *mut usize;
                 match fixup {
                     Fixup::Rebase { auth: Some(_), .. } | Fixup::Bind { auth: Some(_), .. } => {
+                        #[cfg(target_arch = "aarch64")]
+                        return Err(Error::Unsupported("authenticated arm64e pointers"));
+                        #[cfg(target_arch = "x86_64")]
                         return Err(Error::Unsupported("signed pointers on x86-64"));
                     }
                     Fixup::Rebase { at, target, high, .. } => unsafe {
@@ -486,10 +496,16 @@ impl Dyld {
         const SIZE: usize = 32;
         let (page, used) = self.trap_page;
         let (page, used) = if page == 0 || used + SIZE > 4096 {
-            let page = if crate::arm64::active() { crate::arm64::native_pages(1) as *mut c_void } else { unsafe {
+            let page = {
+                #[cfg(target_arch = "x86_64")]
+                if crate::arm64::active() { crate::arm64::native_pages(1) as *mut c_void } else { allocate_trap_page() }
+                #[cfg(target_arch = "aarch64")]
+                allocate_trap_page()
+            };
+            fn allocate_trap_page() -> *mut c_void { unsafe {
                 libc::mmap(std::ptr::null_mut(), 4096, libc::PROT_READ | libc::PROT_WRITE,
                     libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0)
-            } };
+            } }
             assert!(page != libc::MAP_FAILED, "out of memory");
             (page as usize, 0)
         } else {
@@ -497,15 +513,32 @@ impl Dyld {
             (page, used)
         };
         let mut code = Vec::with_capacity(SIZE);
-        code.extend([0x48, 0x83, 0xec, 0x08]); // sub rsp, 8
-        code.extend([0x48, 0xbf]); // mov rdi, message
-        code.extend((message.into_raw() as usize).to_le_bytes());
-        code.extend([0x48, 0xb8]); // mov rax, missing
-        code.extend((missing as extern "C" fn(*const c_char) -> usize as usize).to_le_bytes());
-        code.extend([0xff, 0xd0, 0x48, 0x83, 0xc4, 0x08, 0xc3]); // call rax; add rsp, 8; ret
+        #[cfg(target_arch = "x86_64")]
+        {
+            code.extend([0x48, 0x83, 0xec, 0x08]); // sub rsp, 8
+            code.extend([0x48, 0xbf]); // mov rdi, message
+            code.extend((message.into_raw() as usize).to_le_bytes());
+            code.extend([0x48, 0xb8]); // mov rax, missing
+            code.extend((missing as extern "C" fn(*const c_char) -> usize as usize).to_le_bytes());
+            code.extend([0xff, 0xd0, 0x48, 0x83, 0xc4, 0x08, 0xc3]); // call rax; add rsp, 8; ret
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            // Load the message and tail-call missing, preserving the caller's LR.
+            for word in [0x58000080u32, 0x580000b0, 0xd61f0200, 0xd503201f] {
+                code.extend(word.to_le_bytes()); // ldr x0,+16; ldr x16,+20; br x16; nop
+            }
+            code.extend((message.into_raw() as usize).to_le_bytes());
+            code.extend((missing as *const () as usize).to_le_bytes());
+        }
         let address = page + used;
         unsafe {
             std::ptr::copy_nonoverlapping(code.as_ptr(), address as *mut u8, code.len());
+            #[cfg(target_arch = "aarch64")]
+            {
+                extern "C" { fn __clear_cache(start: usize, end: usize); }
+                __clear_cache(address, address + code.len());
+            }
             libc::mprotect(page as *mut c_void, 4096, libc::PROT_READ | libc::PROT_EXEC);
         }
         self.trap_page = (page, used + SIZE);
@@ -555,12 +588,13 @@ fn map(image: &Image, file: &std::fs::File, slice: u64, low: u64, size: usize) -
     let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE;
     let fixed = if movable { 0 } else { libc::MAP_FIXED_NOREPLACE };
     let hint = match movable {
+        #[cfg(target_arch = "x86_64")]
         true if crate::arm64::active() => crate::arm64::image_place(size),
         true => 0,
         false => low as usize,
     };
     // Pages have 16 KB on Apple processors.
-    let spare = if movable && crate::arm64::active() { 16 << 10 } else { 0 };
+    let spare = if movable && (cfg!(target_arch = "aarch64") || crate::arm64::active()) { 16 << 10 } else { 0 };
     let base = unsafe { libc::mmap(hint as *mut c_void, size + spare, libc::PROT_NONE, flags | fixed, -1, 0) };
     if base == libc::MAP_FAILED {
         return Err(error());
@@ -594,6 +628,7 @@ fn map(image: &Image, file: &std::fs::File, slice: u64, low: u64, size: usize) -
                 unsafe { std::ptr::write_bytes((start + s.filesize as usize) as *mut u8, 0, tail) };
             }
         }
+        #[cfg(target_arch = "x86_64")]
         if s.initprot & 4 != 0 && crate::arm64::active() {
             crate::arm64::add_image(start, s.filesize as usize);
         }
@@ -619,8 +654,12 @@ enum Step {
 /// Whether the file is a library for this processor. Loads nothing.
 pub fn can_load(name: &str) -> bool {
     let path = system_library(name).unwrap_or_else(|| name.to_string());
-    symbols::is_host_library(name)
-        || read_file(&path).ok().and_then(|(_, data)| libmacho::slices(data).ok()).is_some_and(|s| s.iter().any(|s| s.cpu == processor()))
+    #[cfg(target_arch = "aarch64")]
+    return symbols::is_host_library(name)
+        || read_file(&path).is_ok_and(|(_, data)| libmacho::arm64_slice(data).is_ok());
+    #[cfg(target_arch = "x86_64")]
+    return symbols::is_host_library(name)
+        || read_file(&path).ok().and_then(|(_, data)| libmacho::slices(data).ok()).is_some_and(|s| s.iter().any(|s| s.cpu == processor()));
 }
 
 /// Runs constructors of all new images, dependencies first.
