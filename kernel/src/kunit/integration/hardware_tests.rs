@@ -23,6 +23,13 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_power_button_without_a_desktop,
         },
         TestCase {
+            name: "scsi_answers",
+            run: |ctx| {
+                let result = crate::drivers::storage::scsi::test_formats();
+                ctx.expect_true(result.is_ok(), result.err().unwrap_or(""));
+            },
+        },
+        TestCase {
             name: "acpi_present",
             run: test_acpi_present,
         },

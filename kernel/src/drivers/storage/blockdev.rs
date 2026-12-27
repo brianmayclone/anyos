@@ -27,6 +27,7 @@ pub enum Transport {
     Iscsi = 5,
     NvmeTcp = 6,
     Nvme = 7,
+    Scsi = 8,
 }
 
 /// Block device representing a whole disk or a partition on a disk.

@@ -15,7 +15,9 @@ pub mod async_io;
 pub mod ata;
 pub mod atapi;
 pub mod blockdev;
-pub mod lsi_scsi;
+#[cfg(target_arch = "x86_64")]
+#[path = "../../../../drivers/storage/scsi/mod.rs"]
+pub(crate) mod scsi;
 pub mod nvme;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod optical;
@@ -129,8 +131,15 @@ fn add_disk(
 }
 
 /// An NVMe drive is always the first disk. Without this, a SATA disk in the
-/// same computer would have no number. Runs once, after all controllers.
-pub(crate) fn add_sata_beside_nvme() {
+/// same computer would have no number. SCSI disks also come after the first
+/// one. Runs once, after all controllers.
+pub(crate) fn add_disks_beside_first() {
+    add_sata_beside_nvme();
+    #[cfg(target_arch = "x86_64")]
+    scsi::add_remaining();
+}
+
+fn add_sata_beside_nvme() {
     let sectors = ahci::disk_total_sectors();
     if unsafe { BACKEND } != StorageBackend::Nvme || sectors == 0 {
         return;
@@ -177,7 +186,8 @@ enum StorageBackend {
     Ata,
     Ahci,
     Nvme,
-    LsiScsi,
+    #[cfg(target_arch = "x86_64")]
+    Scsi,
 }
 
 static mut BACKEND: StorageBackend = StorageBackend::Ata;
@@ -206,7 +216,6 @@ const MAX_LOCKED_READAHEAD_SECTORS: u32 = 64;
 const MAX_LOCKED_WRITE_SECTORS: u32 = 256;
 const MAX_LOCKED_WRITEBACK_SECTORS: u32 = 256;
 const MAX_LOCKED_DMA_IO_SECTORS: u32 = 1024;
-const MAX_LOCKED_LSI_IO_SECTORS: u32 = 128;
 const MAX_UNLOCKED_IO_SECTORS: u32 = 1024;
 // Release the cache lock every 32 KiB so interrupts and other CPUs can
 // progress. Let timer preemption decide when to switch away from a hot copy.
@@ -643,6 +652,8 @@ pub(crate) fn try_quiet() -> Option<DiskQuiet> {
 fn primary_serialized() -> bool {
     match unsafe { BACKEND } {
         StorageBackend::Ahci => !ahci::supports_parallel_io(),
+        #[cfg(target_arch = "x86_64")]
+        StorageBackend::Scsi => true,
         _ => io_lock_required(0, IO_OP_READ),
     }
 }
@@ -652,6 +663,11 @@ fn io_lock_required(disk_id: u8, op_kind: u32) -> bool {
     if network_block::owns(disk_id) {return false;}
     // Every processor has its own queue there.
     if nvme::owns(disk_id) {
+        return false;
+    }
+    // These adapters have their own lock.
+    #[cfg(target_arch = "x86_64")]
+    if scsi::owns(disk_id) {
         return false;
     }
     if disk_id != 0 {
@@ -685,15 +701,7 @@ fn locked_io_batch_sectors(disk_id: u8, op_kind: u32) -> u32 {
                     return MAX_LOCKED_DMA_IO_SECTORS;
                 }
             }
-            StorageBackend::LsiScsi => {
-                if matches!(
-                    op_kind,
-                    IO_OP_READ | IO_OP_READAHEAD | IO_OP_WRITE | IO_OP_WRITEBACK
-                ) {
-                    return MAX_LOCKED_LSI_IO_SECTORS;
-                }
-            }
-            StorageBackend::Ata | StorageBackend::Nvme => {}
+            _ => {}
         }
     }
 
@@ -852,11 +860,16 @@ pub fn set_backend_nvme() {
     }
 }
 
-/// Switch the active storage backend to LSI Logic SCSI.
-pub fn set_backend_lsi() {
-    unsafe {
-        BACKEND = StorageBackend::LsiScsi;
+/// A SCSI disk comes first in a computer without a disk of another kind.
+/// Runs once, after all controllers.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn primary_scsi() -> Option<(u64, [u8; 40])> {
+    if unsafe { BACKEND } == StorageBackend::Nvme || ahci::disk_total_sectors() > 0 || ata::disk_total_sectors() > 0 {
+        return None;
     }
+    let first = scsi::claim_first()?;
+    unsafe { BACKEND = StorageBackend::Scsi };
+    Some(first)
 }
 
 /// Read `count` sectors starting at `lba` into `buf`.
@@ -1169,7 +1182,8 @@ fn read_sectors_raw_for_disk(attachment: Attachment, lba: u32, count: u32, buf: 
         }
         StorageBackend::Ahci => ahci::read_sectors(lba, count, buf),
         StorageBackend::Nvme => nvme::read_sectors(lba, count, buf),
-        StorageBackend::LsiScsi => lsi_scsi::read_sectors(lba, count, buf),
+        #[cfg(target_arch = "x86_64")]
+        StorageBackend::Scsi => scsi::read_sectors(0, lba, count, buf),
     }
 }
 
@@ -1294,7 +1308,8 @@ fn write_sectors_raw_for_disk(attachment: Attachment, lba: u32, count: u32, buf:
         }
         StorageBackend::Ahci => ahci::write_sectors(lba, count, buf),
         StorageBackend::Nvme => nvme::write_sectors(lba, count, buf),
-        StorageBackend::LsiScsi => lsi_scsi::write_sectors(lba, count, buf),
+        #[cfg(target_arch = "x86_64")]
+        StorageBackend::Scsi => scsi::write_sectors(0, lba, count, buf),
     }
 }
 
@@ -1377,7 +1392,11 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
         return ata::flush();
     }
     let nvme = nvme::owns(disk_id);
-    if !nvme && !matches!(unsafe { BACKEND }, StorageBackend::Ahci) && !ahci::owns(disk_id) {
+    #[cfg(target_arch = "x86_64")]
+    let scsi = scsi::owns(disk_id);
+    #[cfg(not(target_arch = "x86_64"))]
+    let scsi = false;
+    if !nvme && !scsi && !matches!(unsafe { BACKEND }, StorageBackend::Ahci) && !ahci::owns(disk_id) {
         return true;
     }
     let generation = disk_write_generation(disk_id);
@@ -1390,7 +1409,12 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
     if use_legacy_lock {
         io_lock_acquire(IoLockOp::new(IO_OP_FLUSH, disk_id, 0, 0));
     }
-    let ok = if nvme { nvme::flush(disk_id) } else { ahci::flush_disk(disk_id) };
+    let ok = match (nvme, scsi) {
+        (true, _) => nvme::flush(disk_id),
+        #[cfg(target_arch = "x86_64")]
+        (_, true) => scsi::flush(disk_id),
+        _ => ahci::flush_disk(disk_id),
+    };
     if use_legacy_lock {
         io_lock_release();
     }

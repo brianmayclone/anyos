@@ -89,6 +89,10 @@ pub(super) fn matches_pci(rule: &PciMatch, dev: &PciDevice) -> bool {
 // │ VendorDevice │ 8086:100F│ Intel 82545EM Ethernet (Network, VMware)      │
 // │ VendorDevice │ 8086:10D3│ Intel 82574L PCIe Ethernet (Network)           │
 // │ VendorDevice │ 1000:0030│ LSI Logic Fusion-MPT SCSI (Storage)           │
+// │ VendorDevice │ 1000:005x│ LSI Logic Fusion-MPT SAS (Storage)            │
+// │ VendorDevice │ 1AF4:1004│ VirtIO SCSI (transitional)                    │
+// │ VendorDevice │ 1AF4:1048│ VirtIO SCSI (modern)                          │
+// │ VendorDevice │ 15AD:07C0│ VMware Paravirtual SCSI (Storage)             │
 // │ VendorDevice │ 80EE:4E56│ VirtualBox NVMe (Storage)                     │
 // │ VendorDevice │ 80EE:CAFE│ VirtualBox VMMDev (Guest Integration)         │
 // │ VendorDevice │ 1AF4:1005│ VirtIO RNG (transitional)                    │
@@ -239,7 +243,55 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
             vendor: 0x1000,
             device: 0x0030,
         },
-        factory: |pci| crate::drivers::storage::lsi_scsi::probe(pci),
+        factory: |pci| crate::drivers::storage::scsi::probe_mpt(pci),
+        specificity: 2,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::VendorDevice {
+            vendor: 0x1000,
+            device: 0x0050,
+        },
+        factory: |pci| crate::drivers::storage::scsi::probe_mpt(pci),
+        specificity: 2,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::VendorDevice {
+            vendor: 0x1000,
+            device: 0x0054,
+        },
+        factory: |pci| crate::drivers::storage::scsi::probe_mpt(pci),
+        specificity: 2,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::VendorDevice {
+            vendor: 0x1000,
+            device: 0x0058,
+        },
+        factory: |pci| crate::drivers::storage::scsi::probe_mpt(pci),
+        specificity: 2,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::VendorDevice {
+            vendor: 0x1AF4,
+            device: 0x1004,
+        },
+        factory: |pci| crate::drivers::storage::scsi::probe_virtio(pci),
+        specificity: 2,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::VendorDevice {
+            vendor: 0x1AF4,
+            device: 0x1048,
+        },
+        factory: |pci| crate::drivers::storage::scsi::probe_virtio(pci),
+        specificity: 2,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::VendorDevice {
+            vendor: 0x15AD,
+            device: 0x07C0,
+        },
+        factory: |pci| crate::drivers::storage::scsi::probe_pvscsi(pci),
         specificity: 2,
     },
     PciDriverEntry {

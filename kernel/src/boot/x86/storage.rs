@@ -150,6 +150,8 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
             (sectors, model, blockdev::Transport::Nvme)
         } else if ahci_sectors > 0 {
             (ahci_sectors, drivers::storage::ahci::disk_model(), blockdev::Transport::Sata)
+        } else if let Some((sectors, model)) = drivers::storage::primary_scsi() {
+            (sectors, model, blockdev::Transport::Scsi)
         } else {
             (
                 drivers::storage::ata::disk_total_sectors(),
@@ -184,7 +186,7 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
     }
 
     blockdev::scan_and_register_partitions(0);
-    drivers::storage::add_sata_beside_nvme();
+    drivers::storage::add_disks_beside_first();
 
     if setup {
         return;
