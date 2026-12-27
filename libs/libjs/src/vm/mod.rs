@@ -276,9 +276,6 @@ impl TypeNames {
 /// Where a worker keeps its global object. No script can write this name.
 const HIDDEN_WINDOW: &str = "\0window";
 
-/// Private members lie under this name in the object.
-const PRIVATE_SLOT: &str = "__private_slot_";
-
 /// The JavaScript virtual machine.
 pub struct Vm {
     /// Set to Some(Default::default()) to begin a per-VM dispatch trace.
@@ -4941,6 +4938,7 @@ impl Vm {
                             .is_undefined()
                 }
             }
+            JsValue::Function(_) if key.starts_with(PRIVATE_SLOT) => self.has_private_member(obj, key),
             JsValue::Function(f) => {
                 // A static accessor exists even when its getter returns
                 // undefined. Inspect descriptors without running user code.
@@ -5253,6 +5251,10 @@ impl Vm {
                 f.own_props.contains_key(key)
                     || f.own_props.contains_key(&alloc::format!("__get_{}", key))
                     || f.own_props.contains_key(&alloc::format!("__set_{}", key))
+            }
+            JsValue::Array(array) => {
+                let array = array.borrow();
+                array.properties.get(key).is_some() || array.prototype.as_ref().is_some_and(|proto| proto.borrow().has(key))
             }
             _ => false,
         }

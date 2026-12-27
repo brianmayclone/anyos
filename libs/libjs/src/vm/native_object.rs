@@ -101,6 +101,7 @@ fn is_function_hidden_prop_key(key: &str) -> bool {
         || key.starts_with("__set_")
         || key.starts_with("__desc_")
         || key.starts_with("__deleted_builtin_")
+        || key.starts_with(crate::value::PRIVATE_SLOT)
         || key == "__constructable__"
 }
 

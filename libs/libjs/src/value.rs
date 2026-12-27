@@ -1096,7 +1096,7 @@ impl JsObject {
             return keys;
         }
         let mut keys: Vec<_> = self.properties.iter()
-            .filter(|(k, p)| (!enumerable || p.enumerable) && k.starts_with("__symbol_") == symbols)
+            .filter(|(k, p)| (!enumerable || p.enumerable) && k.starts_with("__symbol_") == symbols && !k.starts_with(PRIVATE_SLOT))
             .map(|(key, property)| {
                 let index = if key.starts_with('0') && key.len() > 1 || key.starts_with('+') {
                     u32::MAX
@@ -1131,10 +1131,14 @@ impl JsObject {
 }
 
 /// Whether the engine keeps a state of the object under this name. A script
-/// that copies all properties of a frozen object must not copy that.
+/// that copies all properties of a frozen object must not copy that. Private
+/// fields are no properties for a script either.
 pub(crate) fn is_mark(name: &str) -> bool {
-    matches!(name, "__non_extensible__" | "__null_proto__")
+    matches!(name, "__non_extensible__" | "__null_proto__") || name.starts_with(PRIVATE_SLOT)
 }
+
+/// Begins the name under which an object keeps a private field.
+pub(crate) const PRIVATE_SLOT: &str = "__private_slot_";
 
 pub(crate) mod elements;
 mod extras;
@@ -1910,7 +1914,9 @@ impl JsValue {
                         a.set_length(new_len);
                     }
                 } else {
-                    a.properties.insert(key, Property::data(value));
+                    // Private fields are in no list of keys.
+                    let enumerable = !key.starts_with(PRIVATE_SLOT);
+                    a.properties.insert(key, Property { enumerable, ..Property::data(value) });
                 }
             }
             JsValue::Function(f) => {
