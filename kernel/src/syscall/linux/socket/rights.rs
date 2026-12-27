@@ -312,7 +312,6 @@ pub(super) fn receive(
 /// no caller-supplied descriptor or pathname. The queued SCM_RIGHTS owns
 /// the original reference. The sender gets either its own FD or a mapping
 /// that pins the same sealed pages independently of both FD tables.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn share_buffer(tx: u32, len: u64, output: Option<u64>) -> Result<u64, i32> {
     use crate::fs::{fd_table::FdFlags, vfs};
     // A sealed vtest mapping may hold a full 4096² RGBA8 surface.
@@ -379,7 +378,6 @@ pub(super) fn share_buffer(tx: u32, len: u64, output: Option<u64>) -> Result<u64
 }
 
 /// How native services pass bytes together with descriptors.
-#[cfg(target_arch = "x86_64")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct NativeMessage {
@@ -388,12 +386,9 @@ struct NativeMessage {
     count: u64,
     fds: [u32; NATIVE_FDS],
 }
-#[cfg(target_arch = "x86_64")]
 const NATIVE_FDS: usize = 16;
-#[cfg(target_arch = "x86_64")]
 const NATIVE_BYTES: usize = 64 * 1024;
 
-#[cfg(target_arch = "x86_64")]
 fn native_message(ptr: u64) -> Result<NativeMessage, i32> {
     const SIZE: usize = core::mem::size_of::<NativeMessage>();
     let bytes = handlers::helpers::copy_user_bytes(ptr, SIZE, SIZE).ok_or(EFAULT)?;
@@ -402,7 +397,6 @@ fn native_message(ptr: u64) -> Result<NativeMessage, i32> {
 }
 
 /// Returns the bytes read. The descriptors came with the first of them.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn receive_native(rx: u32, ptr: u64) -> Result<u64, i32> {
     let mut msg = native_message(ptr)?;
     let (ready, closed, _) = anon_pipe::read_status(rx);
@@ -451,7 +445,6 @@ pub(super) fn receive_native(rx: u32, ptr: u64) -> Result<u64, i32> {
 }
 
 /// The caller keeps its own descriptors.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn send_native(tx: u32, ptr: u64) -> Result<u64, i32> {
     let msg = native_message(ptr)?;
     if msg.len == 0 || msg.len > NATIVE_BYTES as u64 || msg.count > NATIVE_FDS as u64 {

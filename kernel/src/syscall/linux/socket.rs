@@ -2582,12 +2582,10 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         }
         return new as u32;
     }
-    #[cfg(target_arch = "x86_64")]
     if (8..=12).contains(&op) {
         return native_buffer(op, fd, ptr, len) as u32;
     }
     // Shared memory of the program at the other end, see picture_memory.
-    #[cfg(target_arch = "x86_64")]
     match op {
         14 => return picture_memory::attach(fd, ptr) as u32,
         15 => return picture_memory::detach(ptr) as u32,
@@ -2599,10 +2597,8 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
     let Some(entry) = socket_entry(id) else { return linux_err(EBADF) as u32; };
     let result = match (op, entry.state) {
         // Bytes together with descriptors, see NativeMessage.
-        #[cfg(target_arch = "x86_64")]
         (6, LinuxSocketState::UnixPair { rx, packet: false, .. }) =>
             rights::receive_native(rx, ptr).unwrap_or_else(linux_err),
-        #[cfg(target_arch = "x86_64")]
         (7, LinuxSocketState::UnixPair { tx, packet: false, .. }) =>
             rights::send_native(tx, ptr).unwrap_or_else(linux_err),
         // Bytes to read, or EPIPE when none can come any more.
@@ -2627,13 +2623,11 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         }
         // Servers outlive their clients: an error, no signal.
         (3, LinuxSocketState::UnixPair { tx, packet: false, .. }) => pair_send(tx, false, ptr, len, true, MSG_NOSIGNAL),
-        #[cfg(target_arch = "x86_64")]
         (4, LinuxSocketState::UnixPair { tx, packet: false, .. }) if ptr == 0 => {
             if len == 0 { 0 } else { rights::share_buffer(tx, len, None).unwrap_or_else(linux_err) }
         }
         // Return a private virtual address instead of retaining a sender FD.
         // Zero arguments probe support without sending a descriptor.
-        #[cfg(target_arch = "x86_64")]
         (5, LinuxSocketState::UnixPair { tx, packet: false, .. }) => {
             if len == 0 && ptr == 0 { 0 }
             else if ptr == 0 || len > 1024 * 1024 { linux_err(EINVAL) }
@@ -2646,7 +2640,6 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
 
 /// Sleep until one of `count` TCP connections has something to read, at most
 /// for some milliseconds.
-#[cfg(target_arch = "x86_64")]
 fn wait_for_clients(count: u32, ids: u64, ms: u64) -> u64 {
     let mut list = [0u32; 64];
     let Some(list) = list.get_mut(..count as usize).filter(|l| !l.is_empty()) else { return linux_err(EINVAL) };
@@ -2662,7 +2655,6 @@ fn wait_for_clients(count: u32, ids: u64, ms: u64) -> u64 {
 }
 
 /// The process at the other end of a local socket.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn unix_peer(fd: u32) -> Option<u32> {
     match socket_entry(fd_socket_id(fd).ok()?)?.state {
         LinuxSocketState::UnixPair { peer, .. } => Some(peer.pid),
@@ -2672,11 +2664,15 @@ pub(super) fn unix_peer(fd: u32) -> Option<u32> {
 
 /// What a native display server does with descriptors of Linux programs:
 /// shared memory and buffers of graphics cards.
-#[cfg(target_arch = "x86_64")]
 fn native_buffer(op: u64, fd: u32, ptr: u64, len: u64) -> u64 {
     match op {
         // The first card for calculations, for programs that ask for it.
+        #[cfg(target_arch = "x86_64")]
         8 => module_dev::open_render(),
+        // Shared memory works without a render node. Keep device operations
+        // unavailable until a graphics driver can supply DMA buffers.
+        #[cfg(target_arch = "aarch64")]
+        8 | 10 | 11 => linux_err(ENODEV),
         // Map all of it, readable and writable. The address goes to ptr.
         9 => {
             if !handlers::helpers::is_user_range_writable(ptr, 8) { return linux_err(EFAULT); }
@@ -2689,8 +2685,10 @@ fn native_buffer(op: u64, fd: u32, ptr: u64, len: u64) -> u64 {
             0
         }
         // DMA_BUF_IOCTL_SYNC, waits for the card. ptr has the flags.
+        #[cfg(target_arch = "x86_64")]
         10 => module_dev::ioctl(fd, 0x4008_6200, ptr).unwrap_or(linux_err(EINVAL)),
         // The size of a buffer of a card.
+        #[cfg(target_arch = "x86_64")]
         11 => module_dev::seek(fd, 0, 2).unwrap_or(linux_err(EINVAL)),
         // Wake Linux programs that wait on this word in shared memory.
         12 => process::linux_futex(ptr, 1, i32::MAX as u64, 0, 0, 0, false),
