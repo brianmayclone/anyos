@@ -23,7 +23,7 @@ The results below distinguish the two paths.
 | 44 | HandBrakeCLI 1.12.0 | Portable ZIP | Console | Converted a short video with sound to MKV with x264. | The graphical edition is untested. |
 | 46 | DB Browser for SQLite 3.13.1 | Portable ZIP | Yes | Created a database with one table through the save dialog. SQLite on the host read it. | Three warnings at the start, letters cut off at the bottom. |
 | – | Notepad3 7.26.602.1 | Portable ZIP | Yes | Opened, changed and saved a text file. | Black background behind some pictures of the tool bar, empty status bar. |
-| – | KeePassXC 2.8.0 | Portable ZIP | Yes | Not possible: the text appears as empty boxes. | The main window stays empty. |
+| – | KeePassXC 2.8.0 | Portable ZIP | Yes | Created a database, added an entry, saved and closed it, twice in a row. The password opened it again. | There is no Windows Hello, and the program says that it cannot keep its window out of screenshots. |
 
 ## Additional applications and games
 
