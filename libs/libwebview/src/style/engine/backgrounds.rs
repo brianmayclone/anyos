@@ -303,6 +303,18 @@ fn parse_individual_rotate(value: &CssValue) -> Option<i32> {
     }
 }
 
+/// The turn in hundredths of a degree and the scales in thousandths of a
+/// `matrix()` (CSS Transforms 1, 12.2).
+fn matrix_parts(a: f32, b: f32, c: f32, d: f32) -> (i32, i32, i32) {
+    let whole = |value: f32| (value + if value < 0.0 { -0.5 } else { 0.5 }) as i32;
+    if (b, c) == (0.0, 0.0) {
+        return (0, whole(a * 1000.0), whole(d * 1000.0));
+    }
+    let x = libjs::vm::native_math::sqrt_f64(f64::from(a * a + b * b)) as f32;
+    let y = if x == 0.0 { 0.0 } else { (a * d - b * c) / x };
+    (whole(crate::style::atan2_degrees(b, a) * 100.0), whole(x * 1000.0), whole(y * 1000.0))
+}
+
 fn parse_angle_deg100(s: &str) -> Option<i32> {
     // Convert units before rounding to hundredths of a degree. For example,
     // quantizing 0.125turn first turns an exact 45 degrees into 43.2.

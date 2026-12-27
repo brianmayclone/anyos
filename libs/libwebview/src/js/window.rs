@@ -1710,7 +1710,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // A page's layout runs after the script. Until then what the script just
     // wrote is newer than the cascade.
-    if let Some(style) = style.filter(|_| pending) {
+    if let Some(style) = style.as_ref().filter(|_| pending) {
         style.expose(|key, value| {
             let written = obj.get(key);
             let value = match &written {
@@ -1749,6 +1749,12 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     super::computed::offsets::resolve(vm, node_id, &mut obj);
+    if let Some(style) = style.filter(|_| !pending || obj.get("transform").is_undefined()) {
+        let size = super::element::laid_out_rect(vm, node_id).map_or([0; 2], |[_, _, width, height]| [width, height]);
+        if let Some(text) = style.matrix(size) {
+            obj.set("transform".into(), JsValue::String(text.into()));
+        }
+    }
 
     // A hidden element has no used box, but fixed CSS dimensions remain
     // observable while a script prepares to reveal the element.

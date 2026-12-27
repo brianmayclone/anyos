@@ -67,6 +67,11 @@ impl ComputedStyle {
             .map(|size| size == (0, Some(0)))
     }
 
+    /// Whether `transform` itself is set, and not one of its relatives.
+    pub(crate) fn has_transform(&self) -> bool {
+        self.effects.holds & bit(&Property::Transform) != 0
+    }
+
     /// Absolute descendants are placed in the padding box of this element.
     pub(crate) fn holds_absolute(&self) -> bool {
         self.position != Position::Static || self.is_transformed_layer()

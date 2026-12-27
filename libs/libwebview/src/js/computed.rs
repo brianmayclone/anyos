@@ -42,6 +42,7 @@ pub(super) struct QueryStyle {
 }
 
 mod effects;
+pub(super) mod matrix;
 pub(super) mod offsets;
 
 /// A length of the cascade: pixels and percent, each times 100.
@@ -76,6 +77,7 @@ struct More {
     select: UserSelectVal,
     outline: (i32, BorderStyleVal, u32),
     clip_path: ClipPathVal,
+    matrix: Option<matrix::Parts>,
     transitions: Vec<TransitionDef>,
     animations: Vec<AnimationDef>,
 }
@@ -120,6 +122,7 @@ impl More {
         select: UserSelectVal::Auto,
         outline: (3, BorderStyleVal::None, 0),
         clip_path: ClipPathVal::None,
+        matrix: None,
         transitions: Vec::new(),
         animations: Vec::new(),
     };
@@ -170,6 +173,7 @@ impl More {
                 line => (style.effects.outline_width, line, style.effects.outline_color),
             },
             clip_path: style.effects.clip_path.clone(),
+            matrix: matrix::Parts::of(style),
             transitions: style.effects.transitions.iter().filter(|known| !known.property.is_empty()).cloned().collect(),
             animations: style.effects.animations.iter().filter(|known| !known.name.is_empty()).cloned().collect(),
         }

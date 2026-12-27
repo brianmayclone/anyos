@@ -1820,6 +1820,25 @@ pub fn apply_declaration(
                                     }
                                 }
                             }
+                            "matrix" => {
+                                let mut parts = args.split(',').map(|part| part.trim().parse::<f32>().ok());
+                                let mut next = || parts.next().flatten();
+                                if let [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)] =
+                                    [next(), next(), next(), next(), next(), next()]
+                                {
+                                    // Taken apart into turn and scale; what is
+                                    // left of it as a skew is not drawn.
+                                    let (angle, x, y) = matrix_parts(a, b, c, d);
+                                    tx = tx.saturating_add(scaled(e as i32, sx));
+                                    ty = ty.saturating_add(scaled(f as i32, sy));
+                                    sx = scaled(sx, x);
+                                    sy = scaled(sy, y);
+                                    has_scale = true;
+                                    if angle != 0 {
+                                        rotation = Some(rotation.unwrap_or(0).saturating_add(angle));
+                                    }
+                                }
+                            }
                             "scaleX" | "scalex" => {
                                 if let Ok(x) = args.trim().parse::<f32>() {
                                     sx = scaled(sx, (x * 1000.0) as i32);
