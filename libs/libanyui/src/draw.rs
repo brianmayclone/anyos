@@ -360,7 +360,9 @@ pub fn draw_border(s: &Surface, x: i32, y: i32, w: u32, h: u32, color: u32) {
 
 /// Draw a 1px rounded border following the same arc as fill_rounded_rect.
 pub fn draw_rounded_border(s: &Surface, x: i32, y: i32, w: u32, h: u32, r: u32, color: u32) {
-    if r == 0 || w < r * 2 || h < r * 2 {
+    // Like the fill: a low field gets round ends, not a square frame.
+    let r = r.min(w / 2).min(h / 2);
+    if r == 0 {
         draw_border(s, x, y, w, h, color);
         return;
     }
