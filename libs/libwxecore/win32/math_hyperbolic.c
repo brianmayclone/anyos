@@ -184,6 +184,7 @@ CRT double erf(double x) {
     if (x != x || !a) return x;
     return sign(a < 1e-150 ? a * 1.1283791670955126 : a < 1 ? error_series(a) : 1 - error_fraction(a), x);
 }
+CRT float erff(float x) { return (float)erf(x); }
 CRT double erfc(double x) {
     if (x != x) return x;
     if (x >= 1) return error_fraction(x);

@@ -121,7 +121,13 @@ typedef struct {
     const unsigned char *narrow;
     const u16 *wide;
     size_t limit;
+    unsigned point; // 0 for the dot of the C locale
 } NumberText;
+#ifdef _M_IX86
+#define WxeDecimalPoint(locale) '.'
+#else
+__declspec(dllimport) int WxeDecimalPoint(const void *locale);
+#endif
 
 static unsigned at(NumberText text, size_t index) {
     if (text.limit && index >= text.limit)
@@ -142,6 +148,7 @@ static uint64_t parse_number(NumberText text, size_t *used, int single) {
         *_errno() = 22;
         return 0;
     }
+    unsigned mark = text.point ? text.point : '.';
     size_t p = 0;
     while (at(text, p) == ' ' || (at(text, p) >= '\t' && at(text, p) <= '\r'))
         ++p;
@@ -167,7 +174,7 @@ static uint64_t parse_number(NumberText text, size_t *used, int single) {
         bits = single ? 0x7fc00000 : UINT64_C(0x7ff8000000000000);
     } else {
         int hex = at(text, p) == '0' && (at(text, p + 1) | 32) == 'x' &&
-                  (digit(at(text, p + 2)) < 16 || (at(text, p + 2) == '.' && digit(at(text, p + 3)) < 16));
+                  (digit(at(text, p + 2)) < 16 || (at(text, p + 2) == mark && digit(at(text, p + 3)) < 16));
         int radix = hex ? 16 : 10, step = hex ? 4 : 1;
         if (hex)
             p += 2;
@@ -175,7 +182,7 @@ static uint64_t parse_number(NumberText text, size_t *used, int single) {
         int point = 0, any = 0, digits = 0, sticky = 0;
         int64_t power = 0;
         for (;; ++p) {
-            if (at(text, p) == '.' && !point) {
+            if (at(text, p) == mark && !point) {
                 point = 1;
                 continue;
             }
@@ -222,24 +229,28 @@ static uint64_t parse_number(NumberText text, size_t *used, int single) {
 // scanf may supply a counted buffer with no terminator or a narrower
 // field width. Bound all lookahead, including inf/nan and exponent probes.
 uint64_t wxe_scan_number(const void *src, u32 count, int wide, int single, u32 *length) {
-    NumberText input = {wide ? NULL : src, wide ? src : NULL, count};
+    NumberText input = {wide ? NULL : src, wide ? src : NULL, count, WxeDecimalPoint(NULL)};
     size_t used = 0;
     uint64_t bits = count ? parse_number(input, &used, single) : 0;
     *length = (u32)used;
     return bits;
 }
 
-CRT double strtod(const char *text, char **end) {
+static double narrow_number(const char *text, char **end, unsigned point) {
     size_t used;
-    union { uint64_t bits; double number; } result = {parse_number((NumberText){.narrow = (const unsigned char *)text}, &used, 0)};
+    NumberText input = {.narrow = (const unsigned char *)text, .point = point};
+    union { uint64_t bits; double number; } result = {parse_number(input, &used, 0)};
     if (end)
         *end = text ? (char *)text + used : NULL;
     return result.number;
 }
+CRT double strtod(const char *text, char **end) { return narrow_number(text, end, WxeDecimalPoint(NULL)); }
+// For the system's own formats, which do not depend on the locale.
+double wxe_strtod_c(const char *text, char **end) { return narrow_number(text, end, '.'); }
 
 CRT double wcstod(const u16 *text, u16 **end) {
     size_t used;
-    union { uint64_t bits; double number; } result = {parse_number((NumberText){.wide = text}, &used, 0)};
+    union { uint64_t bits; double number; } result = {parse_number((NumberText){.wide = text, .point = WxeDecimalPoint(NULL)}, &used, 0)};
     if (end)
         *end = text ? (u16 *)text + used : NULL;
     return result.number;
@@ -250,23 +261,32 @@ CRT double _wtof(const u16 *text) { return wcstod(text, NULL); }
 
 CRT float wcstof(const u16 *text, u16 **end) {
     size_t used;
-    union { uint32_t bits; float number; } result = {(uint32_t)parse_number((NumberText){.wide = text}, &used, 1)};
+    union { uint32_t bits; float number; } result = {(uint32_t)parse_number((NumberText){.wide = text, .point = WxeDecimalPoint(NULL)}, &used, 1)};
     if (end)
         *end = text ? (u16 *)text + used : NULL;
     return result.number;
 }
 
 CRT double atof(const char *text) { return strtod(text, NULL); }
-#ifndef _M_IX86
-// The only supported numeric locale is C.
 CRT double _strtod_l(const char *text, char **end, const void *locale) {
-    (void)locale;
-    return strtod(text, end);
+    (void)locale; // PE32 has the C locale alone
+    return narrow_number(text, end, WxeDecimalPoint(locale));
 }
-
+#ifdef _M_IX86
+// PE32 programs have the C locale alone, as setlocale says. There is nothing to
+// store, but a caller takes NULL for a failure.
+CRT void *_create_locale(int category, const char *name) {
+    static const char c_locale;
+    if (category < 0 || category > 5 || !name || (*name && (name[0] != 'C' || name[1])))
+        return NULL;
+    return (void *)&c_locale;
+}
+CRT void _free_locale(void *locale) { (void)locale; }
+#else
+CRT double strtold(const char *text, char **end) { return strtod(text, end); } // long double is double
 CRT float strtof(const char *text, char **end) {
     size_t used;
-    NumberText input = {.narrow = (const unsigned char *)text};
+    NumberText input = {.narrow = (const unsigned char *)text, .point = WxeDecimalPoint(NULL)};
     union { uint32_t bits; float number; } result = {(uint32_t)parse_number(input, &used, 1)};
     if (end)
         *end = text ? (char *)text + used : NULL;

@@ -32,6 +32,7 @@ size_t wcstombs(char *, const u16 *, size_t);
 int _controlfp_s(u32 *, u32, u32);
 int _wmkdir(const u16 *);
 int _wremove(const u16 *);
+int _wrename(const u16 *, const u16 *);
 int __stdio_common_vsprintf(uint64_t, char *, size_t, const char *, void *, const uintptr_t *);
 
 static int failed(int code) {
@@ -232,7 +233,7 @@ CRT int _ecvt_s(char *out, size_t size, double value, int count, int *point, int
     if (n <= 0) return crt_errno = 22;
     int i = 0, used = 0;
     for (; i < n && text[i] != 'e'; ++i)
-        if (text[i] != '.' && used < count) out[used++] = text[i];
+        if (text[i] >= '0' && text[i] <= '9' && used < count) out[used++] = text[i];
     out[used] = 0;
     if (i + 1 < n && v.d) {
         int minus = text[i + 1] == '-', exponent = 0;
@@ -464,6 +465,16 @@ CRT int _mkdir(const char *path) {
 CRT int _unlink(const char *path) {
     u16 wide[1024];
     return narrow_path(path, wide) ? _wremove(wide) : -1;
+}
+CRT int _wunlink(const u16 *path) { return _wremove(path); }
+// Each function holds one path: both together need a stack probe.
+__attribute__((noinline)) static int rename_to(const u16 *from, const char *to) {
+    u16 wide[1024];
+    return narrow_path(to, wide) ? _wrename(from, wide) : -1;
+}
+CRT int rename(const char *from, const char *to) {
+    u16 wide[1024];
+    return narrow_path(from, wide) ? rename_to(wide, to) : -1;
 }
 CRT int _wrmdir(const u16 *path) {
     if (!path) return failed(22);

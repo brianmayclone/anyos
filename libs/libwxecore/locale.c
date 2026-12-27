@@ -93,45 +93,82 @@ EXPORT int _configthreadlocale(int mode) {
     return previous;
 }
 enum { COLLATE = 1, CTYPE, MONETARY, NUMERIC, TIME };
-static const Unit english[] = {'e','n','-','U','S',0};
-static const Unit c_name[] = {'C',0};
-static const Unit utf8_name[] = {'e','n','_','U','S','.','U','T','F','-','8',0};
+// Each category owns four bits: the region and whether its text is UTF-8.
+// These are the regions that nls.c describes. All of them use code page 1252.
+enum { REGION_C, REGION_US, REGION_DE, REGION_GB, REGION = 3, UTF8 = 4, CHOICE = 7 };
+static const Unit *const region_names[] = {NULL, u"en-US", u"de-DE", u"en-GB"};
+static const struct { const Unit *wide; const char *text; } locale_names[] = {
+    {u"C", "C"}, {u"en-US", "en-US"}, {u"de-DE", "de-DE"}, {u"en-GB", "en-GB"},
+    {u"C", "C"}, {u"en_US.UTF-8", "en_US.UTF-8"}, {u"de_DE.UTF-8", "de_DE.UTF-8"},
+    {u"en_GB.UTF-8", "en_GB.UTF-8"},
+};
 
-static int enabled(LocaleState *state, int category) {
-    return (__atomic_load_n(&state->categories, __ATOMIC_ACQUIRE) & (1u << category)) != 0;
+static unsigned chosen(LocaleState *state, int category) {
+    return __atomic_load_n(&state->categories, __ATOMIC_ACQUIRE) >> (4 * category) & CHOICE;
+}
+static int enabled(LocaleState *state, int category) { return chosen(state, category) != 0; }
+static unsigned code_page(LocaleState *state, int category) {
+    unsigned choice = chosen(state, category);
+    return !choice ? 0 : choice & UTF8 ? 65001 : 1252;
 }
 
-static int matches(const Unit *s, const char *name) {
-    while (*s && *name) {
+// Compares up to the end of name, or up to the dot before a code page.
+static const Unit *matches(const Unit *s, const char *name) {
+    while (*name) {
         unsigned c = *s++;
         if (c >= 'A' && c <= 'Z') c += 32;
-        if (c != (unsigned char)*name++) return 0;
+        if (c != (unsigned char)*name++) return NULL;
     }
-    return !*s && !*name;
+    return !*s || *s == '.' ? s : NULL;
 }
 
-static const Unit *select_locale(LocaleState *state, unsigned category, const Unit *name) {
-    if (category > TIME) return NULL;
+// Tags such as de-DE, the older names with language and country, and an
+// optional code page. Returns -1 for a locale or code page that is not there.
+static int parse_locale(const Unit *name) {
+    static const struct { const char *text; int region; } known[] = {
+        {"c", REGION_C}, {"", REGION_US},
+        {"en-us", REGION_US}, {"en_us", REGION_US}, {"english_united states", REGION_US},
+        {"english", REGION_US}, {"american", REGION_US},
+        {"de-de", REGION_DE}, {"de_de", REGION_DE}, {"german_germany", REGION_DE},
+        {"german", REGION_DE},
+        {"en-gb", REGION_GB}, {"en_gb", REGION_GB}, {"english_united kingdom", REGION_GB},
+    };
+    if (!*name) return REGION_C;
+    for (unsigned i = 0; i < sizeof known / sizeof *known; ++i) {
+        const Unit *page = matches(name, known[i].text);
+        if (!page) continue;
+        if (!*page) return known[i].region;
+        if (matches(page + 1, "utf8") || matches(page + 1, "utf-8") || matches(page + 1, "65001"))
+            return (known[i].region ? known[i].region : REGION_US) | UTF8;
+        if (known[i].region && (matches(page + 1, "1252") || matches(page + 1, "acp")))
+            return known[i].region;
+        return -1;
+    }
+    return -1;
+}
+
+// The caller holds locale_guard or owns the state alone.
+static int select_locale(LocaleState *state, unsigned category, const Unit *name) {
+    if (category > TIME) return -1;
     if (name) {
-        unsigned mask = category ? 1u << category : 0x3e;
-        if (matches(name, "c") || !*name) {
-            __atomic_fetch_and(&state->categories, ~mask, __ATOMIC_ACQ_REL);
-        } else if (matches(name, "en_us.utf-8") || matches(name, "en-us.utf-8") ||
-                   matches(name, "en_us.utf8") || matches(name, ".utf8") ||
-                   matches(name, ".utf-8") || matches(name, "c.utf-8")) {
-            __atomic_fetch_or(&state->categories, mask, __ATOMIC_ACQ_REL);
-        } else {
-            return NULL;
-        }
+        int choice = parse_locale(name);
+        if (choice < 0) return -1;
+        unsigned all = 0x111110, mask = category ? 1u << (4 * category) : all;
+        unsigned rest = __atomic_load_n(&state->categories, __ATOMIC_ACQUIRE) & ~(mask * 15);
+        __atomic_store_n(&state->categories, rest | mask * (unsigned)choice, __ATOMIC_RELEASE);
     }
-    return enabled(state, category ? category : CTYPE) ? utf8_name : c_name;
+    return (int)chosen(state, category ? category : CTYPE);
 }
 
-EXPORT const Unit *_wsetlocale(unsigned category, const Unit *name) {
+static int change_locale(unsigned category, const Unit *name) {
     _lock_locales();
-    const Unit *result = select_locale(active(), category, name);
+    int choice = select_locale(active(), category, name);
     _unlock_locales();
-    return result;
+    return choice;
+}
+EXPORT const Unit *_wsetlocale(unsigned category, const Unit *name) {
+    int choice = change_locale(category, name);
+    return choice < 0 ? NULL : locale_names[choice].wide;
 }
 
 static int widen_name(Unit tmp[32], const char *name) {
@@ -149,8 +186,8 @@ static int widen_name(Unit tmp[32], const char *name) {
 EXPORT const char *setlocale(unsigned category, const char *name) {
     Unit tmp[32];
     if (!widen_name(tmp, name)) return NULL;
-    const Unit *result = _wsetlocale(category, name ? tmp : NULL);
-    return result ? (result == utf8_name ? "en_US.UTF-8" : "C") : NULL;
+    int choice = change_locale(category, name ? tmp : NULL);
+    return choice < 0 ? NULL : locale_names[choice].text;
 }
 
 // _locale_t is an opaque snapshot. Creating a handle must not change
@@ -158,7 +195,7 @@ EXPORT const char *setlocale(unsigned category, const char *name) {
 EXPORT LocaleState *_wcreate_locale(unsigned category, const Unit *name) {
     if (!name || category > TIME) return NULL;
     LocaleState *state = allocate(sizeof *state);
-    if (state && !select_locale(state, category, name)) {
+    if (state && select_locale(state, category, name) < 0) {
         release(state);
         return NULL;
     }
@@ -179,11 +216,15 @@ EXPORT const Unit **___lc_locale_name_func(void) {
     LocaleState *state = active();
     _lock_locales();
     for (unsigned i = COLLATE; i <= TIME; ++i)
-        __atomic_store_n(&state->names[i], enabled(state, i) ? english : NULL, __ATOMIC_RELEASE);
+        __atomic_store_n(&state->names[i], region_names[chosen(state, i) & REGION], __ATOMIC_RELEASE);
     _unlock_locales();
     return state->names;
 }
-EXPORT unsigned ___lc_codepage_func(void) { return enabled(active(), CTYPE) ? 65001 : 0; }
+// For the numbers of printf and strtod. NULL means the locale of the thread.
+EXPORT int WxeDecimalPoint(LocaleState *state) {
+    return (chosen(state ? state : active(), NUMERIC) & REGION) == REGION_DE ? ',' : '.';
+}
+EXPORT unsigned ___lc_codepage_func(void) { return code_page(active(), CTYPE); }
 // Locale-independent MBCS routines use this separate selection. WXE
 // implements only CP1252 and UTF-8. Never silently accept another page.
 EXPORT int _setmbcp(int page) {
@@ -198,8 +239,8 @@ EXPORT int _getmbcp(void) {
     unsigned cp = __atomic_load_n(&active()->multibyte, __ATOMIC_ACQUIRE);
     return cp == 65001 ? 65001 : 0;
 }
-EXPORT unsigned ___lc_collate_cp_func(void) { return enabled(active(), COLLATE) ? 65001 : 0; }
-EXPORT int ___mb_cur_max_func(void) { return enabled(active(), CTYPE) ? 4 : 1; }
+EXPORT unsigned ___lc_collate_cp_func(void) { return code_page(active(), COLLATE); }
+EXPORT int ___mb_cur_max_func(void) { return chosen(active(), CTYPE) & UTF8 ? 4 : 1; }
 
 // UCRT bit flags. Index -1 denotes EOF. Non-ASCII UTF-8 bytes are not
 // complete characters and cannot be classified in isolation.
@@ -243,26 +284,40 @@ EXPORT int __initialize_lconv_for_unsigned_char(void) {
 }
 
 EXPORT const struct conventions *localeconv(void) {
-    static const Unit dot[] = {'.',0}, comma[] = {',',0}, empty[] = {0};
-    static const Unit dollar[] = {'$',0}, usd[] = {'U','S','D',' ',0}, minus[] = {'-',0};
-    static const struct conventions data[6] = {
+    static const Unit empty[] = {0};
 #define C_NUM ".", "", ""
 #define US_NUM ".", ",", "\3"
+#define DE_NUM ",", ".", "\3"
 #define C_MONEY(n) "", "", "", "", "", "", "", {n,n,n,n,n,n,n,n}
 #define US_MONEY "USD ", "$", ".", ",", "\3", "", "-", {2,2,1,0,1,0,1,1}
+#define DE_MONEY(euro) "EUR ", euro, ",", ".", "\3", "", "-", {2,2,0,1,0,1,1,1}
+#define GB_MONEY(pound) "GBP ", pound, ".", ",", "\3", "", "-", {2,2,1,0,1,0,1,1}
 #define WC_MONEY empty, empty, empty, empty, empty, empty
-#define WUS_MONEY usd, dollar, dot, comma, empty, minus
-        {C_NUM, C_MONEY(127), dot, empty, WC_MONEY},
-        {US_NUM, C_MONEY(127), dot, comma, WC_MONEY},
-        {C_NUM, US_MONEY, dot, empty, WUS_MONEY},
-        {US_NUM, US_MONEY, dot, comma, WUS_MONEY},
-        {C_NUM, C_MONEY(255), dot, empty, WC_MONEY},
-        {US_NUM, C_MONEY(255), dot, comma, WC_MONEY},
+#define WUS_MONEY u"USD ", u"$", u".", u",", empty, u"-"
+#define WDE_MONEY u"EUR ", u"\x20ac", u",", u".", empty, u"-"
+#define WGB_MONEY u"GBP ", u"\xa3", u".", u",", empty, u"-"
+#define NUMBERS(money, wide) { \
+        {C_NUM, money, u".", empty, wide}, \
+        {US_NUM, money, u".", u",", wide}, \
+        {DE_NUM, money, u",", u".", wide}}
+    // Indexed by the choice for money, then by the format of numbers. The free
+    // place of UTF-8 without a region holds C with an unsigned char.
+    static const struct conventions data[8][3] = {
+        NUMBERS(C_MONEY(127), WC_MONEY),
+        NUMBERS(US_MONEY, WUS_MONEY),
+        NUMBERS(DE_MONEY("\x80"), WDE_MONEY),
+        NUMBERS(GB_MONEY("\xa3"), WGB_MONEY),
+        NUMBERS(C_MONEY(255), WC_MONEY),
+        NUMBERS(US_MONEY, WUS_MONEY),
+        NUMBERS(DE_MONEY("\xe2\x82\xac"), WDE_MONEY),
+        NUMBERS(GB_MONEY("\xc2\xa3"), WGB_MONEY),
     };
-    unsigned snapshot = __atomic_load_n(&active()->categories, __ATOMIC_ACQUIRE);
-    unsigned money = (snapshot >> MONETARY) & 1;
-    if (!money && __atomic_load_n(&unsigned_char_mode, __ATOMIC_ACQUIRE)) money = 2;
-    return data + ((snapshot >> NUMERIC) & 1) + 2 * money;
+    static const unsigned char number_format[] = {0, 1, 2, 1};
+    LocaleState snapshot = {0};
+    copy_settings(&snapshot, active());
+    unsigned money = chosen(&snapshot, MONETARY);
+    if (!money && __atomic_load_n(&unsigned_char_mode, __ATOMIC_ACQUIRE)) money = UTF8;
+    return &data[money][number_format[chosen(&snapshot, NUMERIC) & REGION]];
 }
 
 // In the single-byte C and Western code pages, every byte is one character.

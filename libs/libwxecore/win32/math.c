@@ -477,6 +477,17 @@ CRT float fmaxf(float x, float y) {
     if (y != y) return x;
     return x > y || (x == y && !__builtin_signbit(x)) ? x : y;
 }
+// The same for double.
+CRT double fmin(double x, double y) {
+    if (x != x) return y;
+    if (y != y) return x;
+    return x < y || (x == y && __builtin_signbit(x)) ? x : y;
+}
+CRT double fmax(double x, double y) {
+    if (x != x) return y;
+    if (y != y) return x;
+    return x > y || (x == y && !__builtin_signbit(x)) ? x : y;
+}
 CRT float fmodf(float x, float y) { return (float)fmod(x, y); }
 
 // long has 32 bits; out of range and NaN give the indefinite integer.
@@ -484,6 +495,11 @@ CRT long lrint(double x) {
     x = nearbyint(x);
     return x >= -2147483648.0 && x <= 2147483647.0 ? (long)x : (long)0x80000000;
 }
+CRT int64_t llrint(double x) {
+    x = nearbyint(x);
+    return x >= -0x1p63 && x < 0x1p63 ? (int64_t)x : INT64_MIN;
+}
+CRT int64_t llrintf(float x) { return llrint(x); }
 // FP_INFINITE 1, FP_NAN 2, FP_NORMAL -1, FP_SUBNORMAL -2, FP_ZERO 0.
 CRT short _ldclass(double x) {
     uint64_t bits = (Real){.x = x}.bits & ~SIGN;

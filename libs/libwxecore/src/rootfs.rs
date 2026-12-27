@@ -142,6 +142,8 @@ imagehlp.dll
 mswsock.dll
 dbghelp.dll
 dhcpcsvc.dll
+avrt.dll
+avicap32.dll
 ";
 
 const DLL_ROUTES: &str = "\
@@ -2322,6 +2324,11 @@ ucrtbase.dll!_query_app_type=crt:leaf
 ucrtbase.dll!__acrt_iob_func=crt:leaf
 ucrtbase.dll!_get_stream_buffer_pointers=crt:leaf
 ucrtbase.dll!fopen=forward:wxegdi.dll!fopen
+api-ms-win-crt-stdio-l1-1-0.dll!_sopen=forward:wxegdi.dll!_sopen
+ucrtbase.dll!_sopen=forward:wxegdi.dll!_sopen
+api-ms-win-crt-stdio-l1-1-0.dll!_wsopen=forward:wxegdi.dll!_wsopen
+ucrtbase.dll!_wsopen=forward:wxegdi.dll!_wsopen
+msvcrt.dll!_wsopen=forward:wxegdi.dll!_wsopen
 ucrtbase.dll!_wsopen_s=forward:wxegdi.dll!_wsopen_s
 ucrtbase.dll!_wsopen_dispatch=forward:wxegdi.dll!_wsopen_dispatch
 ucrtbase.dll!_lseeki64=forward:wxegdi.dll!_lseeki64
@@ -2739,6 +2746,39 @@ ucrtbase.dll!_fdopen=forward:wxegdi.dll!_fdopen
 api-ms-win-crt-math-l1-1-0.dll!_hypotf=forward:wxegdi.dll!_hypotf
 ucrtbase.dll!_hypotf=forward:wxegdi.dll!_hypotf
 msvcrt.dll!_hypotf=forward:wxegdi.dll!_hypotf
+api-ms-win-crt-math-l1-1-0.dll!fmin=forward:wxegdi.dll!fmin
+ucrtbase.dll!fmin=forward:wxegdi.dll!fmin
+msvcrt.dll!fmin=forward:wxegdi.dll!fmin
+api-ms-win-crt-math-l1-1-0.dll!fmax=forward:wxegdi.dll!fmax
+ucrtbase.dll!fmax=forward:wxegdi.dll!fmax
+msvcrt.dll!fmax=forward:wxegdi.dll!fmax
+api-ms-win-crt-math-l1-1-0.dll!llrint=forward:wxegdi.dll!llrint
+ucrtbase.dll!llrint=forward:wxegdi.dll!llrint
+msvcrt.dll!llrint=forward:wxegdi.dll!llrint
+api-ms-win-crt-math-l1-1-0.dll!llrintf=forward:wxegdi.dll!llrintf
+ucrtbase.dll!llrintf=forward:wxegdi.dll!llrintf
+msvcrt.dll!llrintf=forward:wxegdi.dll!llrintf
+api-ms-win-crt-math-l1-1-0.dll!erff=forward:wxegdi.dll!erff
+ucrtbase.dll!erff=forward:wxegdi.dll!erff
+msvcrt.dll!erff=forward:wxegdi.dll!erff
+api-ms-win-crt-math-l1-1-0.dll!lrint=forward:wxegdi.dll!lrint
+msvcrt.dll!lrint=forward:wxegdi.dll!lrint
+api-ms-win-crt-convert-l1-1-0.dll!strtold=forward:wxegdi.dll!strtold
+ucrtbase.dll!strtold=forward:wxegdi.dll!strtold
+msvcrt.dll!strtold=forward:wxegdi.dll!strtold
+api-ms-win-crt-convert-l1-1-0.dll!strtoumax=forward:wxegdi.dll!strtoumax
+ucrtbase.dll!strtoumax=forward:wxegdi.dll!strtoumax
+msvcrt.dll!strtoumax=forward:wxegdi.dll!strtoumax
+api-ms-win-crt-filesystem-l1-1-0.dll!rename=forward:wxegdi.dll!rename
+ucrtbase.dll!rename=forward:wxegdi.dll!rename
+msvcrt.dll!rename=forward:wxegdi.dll!rename
+api-ms-win-crt-filesystem-l1-1-0.dll!_wunlink=forward:wxegdi.dll!_wunlink
+ucrtbase.dll!_wunlink=forward:wxegdi.dll!_wunlink
+msvcrt.dll!_wunlink=forward:wxegdi.dll!_wunlink
+api-ms-win-crt-filesystem-l1-1-0.dll!_fullpath=forward:wxegdi.dll!_fullpath
+ucrtbase.dll!_fullpath=forward:wxegdi.dll!_fullpath
+api-ms-win-crt-stdio-l1-1-0.dll!putc=forward:wxegdi.dll!putc
+ucrtbase.dll!putc=forward:wxegdi.dll!putc
 api-ms-win-crt-math-l1-1-0.dll!erf=forward:wxegdi.dll!erf
 ucrtbase.dll!erf=forward:wxegdi.dll!erf
 msvcrt.dll!erf=forward:wxegdi.dll!erf
@@ -4179,6 +4219,14 @@ dbghelp.dll!StackWalk64=forward:wxegdi.dll!StackWalk64
 dhcpcsvc.dll!DhcpCApiInitialize=forward:wxegdi.dll!DhcpCApiInitialize
 dhcpcsvc.dll!DhcpCApiCleanup=forward:wxegdi.dll!DhcpCApiCleanup
 dhcpcsvc.dll!DhcpRequestParams=forward:wxegdi.dll!DhcpRequestParams
+avrt.dll!AvSetMmThreadCharacteristicsA=forward:wxegdi.dll!AvSetMmThreadCharacteristicsA
+avrt.dll!AvSetMmThreadCharacteristicsW=forward:wxegdi.dll!AvSetMmThreadCharacteristicsW
+avrt.dll!AvSetMmThreadPriority=forward:wxegdi.dll!AvSetMmThreadPriority
+avrt.dll!AvRevertMmThreadCharacteristics=forward:wxegdi.dll!AvRevertMmThreadCharacteristics
+avicap32.dll!capCreateCaptureWindowA=forward:wxegdi.dll!capCreateCaptureWindowA
+avicap32.dll!capCreateCaptureWindowW=forward:wxegdi.dll!capCreateCaptureWindowW
+avicap32.dll!capGetDriverDescriptionA=forward:wxegdi.dll!capGetDriverDescriptionA
+avicap32.dll!capGetDriverDescriptionW=forward:wxegdi.dll!capGetDriverDescriptionW
 dbghelp.dll!ImageNtHeader=forward:wxegdi.dll!ImageNtHeader
 imagehlp.dll!ImageNtHeader=forward:wxegdi.dll!ImageNtHeader
 imagehlp.dll!ImageDirectoryEntryToData=forward:wxegdi.dll!ImageDirectoryEntryToData
@@ -6609,6 +6657,8 @@ const BASE_DLLS: &[&str] = &[
     "mswsock.dll",
     "dbghelp.dll",
     "dhcpcsvc.dll",
+    "avrt.dll",
+    "avicap32.dll",
 ];
 
 /// Native path of services.exe if it has an automatic service to start.

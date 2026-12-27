@@ -77,7 +77,7 @@ static u32 parse_double(Name t, double *out, WebError *e) {
         text[j] = c;
     }
     text[t.length] = 0;
-    *out = strtod(text, &end);
+    *out = wxe_strtod_c(text, &end);
     return *end ? VALUE("A number is not valid.") : 0;
 }
 static u32 days_before(u32 y, u32 m, u32 d) {  // since 0001-01-01
@@ -630,7 +630,8 @@ static u32 write_scalar(Writer *w, u32 type, const void *d, const void *p, WebEr
             // The shortest text that reads back as the same number.
             for (int precision = type == T_FLOAT ? 6 : 15; precision < 18; ++precision) {
                 n = _snprintf(text, sizeof text, "%.*g", precision, v);
-                double again = strtod(text, NULL);
+                for (char *c = text; *c; ++c) if (*c == ',') *c = '.'; // not the point of the locale
+                double again = wxe_strtod_c(text, NULL);
                 if (type == T_FLOAT ? (float)again == (float)v : again == v) break;
             }
         }

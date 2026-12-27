@@ -18,6 +18,7 @@ CRT int fopen_s(Stream **out, const char *path, const char *mode) {
     *out = _fsopen(path, mode, 0x80); // _SH_SECURE
     return *out ? 0 : crt_errno;
 }
+CRT int putc(int c, Stream *s) { return fputc(c, s); }
 CRT int putchar(int c) { return fputc(c, __acrt_iob_func(1)); }
 
 // The stream object keeps its address and takes over the new file.

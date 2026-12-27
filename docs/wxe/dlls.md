@@ -912,6 +912,19 @@ queue of the process, so both can play at once. Tests: `build-pe-wasapi.sh` and
 Handles that one program copies into another also work between 32-bit and 64-bit programs.
 Test: `build-pe-mixed-handles.sh`.
 
+## Multimedia tasks, cameras and regions
+
+`avrt.dll` (`win32/multimedia_tasks.c`) raises the priority of threads for sound and
+video, at most to `THREAD_PRIORITY_HIGHEST`. `avicap32.dll` (`win32/video_capture.c`)
+says that there is no camera. Both serve both widths. Test: `build-pe-multimedia.sh`,
+exit code 0.
+
+`setlocale`, `_create_locale` and with them `std::locale` know the regions en-US, de-DE
+and en-GB, as `en-US`, `German_Germany.1252` or `de-DE.UTF-8`. Without a code page a
+region uses 1252. Other names fail. `localeconv`, `printf` and `strtod`
+follow the region. PE32 programs have only the C locale. Test:
+`tests/compat/windows_crt.c`.
+
 ## Checking the files on drive C
 
 WXE compares its own files on drive C with the content in the program when

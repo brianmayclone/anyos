@@ -107,6 +107,19 @@ int main(void) {
     assert(_wsetlocale(4, u"C") && !test_localeconv()->thousands[0]);
     assert(test_localeconv()->currency[0] == '$' && ___lc_collate_cp_func() == 65001);
     assert(test_setlocale(0, "C") && ___mb_cur_max_func() == 1 && !___lc_locale_name_func()[2]);
+    // A regional locale uses its ANSI code page, unless its name asks for UTF-8.
+    assert(!strcmp(test_setlocale(0, "en-US"), "en-US") && ___lc_codepage_func() == 1252);
+    assert(___mb_cur_max_func() == 1 && test_localeconv()->thousands[0] == ',');
+    assert(!strcmp(test_setlocale(0, "German_Germany.1252"), "de-DE"));
+    assert(test_wcscmp(___lc_locale_name_func()[1], u"de-DE") == 0);
+    assert(test_localeconv()->decimal[0] == ',' && !strcmp(test_localeconv()->currency, "\x80"));
+    assert(test_setlocale(4, "C") && test_localeconv()->decimal[0] == '.');
+    assert(!strcmp(test_localeconv()->iso, "EUR ") && test_localeconv()->wcurrency[0] == 0x20ac);
+    assert(!strcmp(test_setlocale(0, "de-DE.utf8"), "de_DE.UTF-8") && ___mb_cur_max_func() == 4);
+    assert(!strcmp(test_localeconv()->currency, "\xe2\x82\xac"));
+    assert(!strcmp(test_setlocale(0, "en-GB"), "en-GB") && test_localeconv()->wcurrency[0] == 0xa3);
+    assert(!test_setlocale(0, "en-GBx") && !test_setlocale(0, "xx-YY") && !test_setlocale(0, "en-US.932"));
+    assert(!strcmp(test_setlocale(0, NULL), "en-GB") && test_setlocale(0, "C"));
     LocaleState *utf8 = _create_locale(2, ".utf8");
     assert(utf8 && enabled(utf8, 2) && !enabled(utf8, 1));
     assert(!___lc_codepage_func() && _configthreadlocale(1) == 2);

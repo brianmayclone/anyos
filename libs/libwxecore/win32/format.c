@@ -42,7 +42,14 @@ typedef struct {
     size_t size;
     u32 used;
     int wide;
+    const void *locale; // for the decimal point, NULL is the locale of the thread
+    int invariant;
 } Buffer;
+#ifdef _M_IX86
+#define WxeDecimalPoint(locale) '.'
+#else
+__declspec(dllimport) int WxeDecimalPoint(const void *locale);
+#endif
 static unsigned unit(const void *src, int wide, u32 i) {
     return wide ? ((const u16 *)src)[i] : ((const u8 *)src)[i];
 }
@@ -149,6 +156,7 @@ PARSE_INTEGER(wcstoll, int64_t, u16, 1)
 PARSE_INTEGER(wcstoull, uint64_t, u16, 0)
 #undef PARSE_INTEGER
 CRT int64_t _strtoi64(const char *s, char **end, int base) { return strtoll(s, end, base); }
+CRT uint64_t strtoumax(const char *s, char **end, int base) { return strtoull(s, end, base); }
 CRT uint64_t _strtoui64(const char *s, char **end, int base) { return strtoull(s, end, base); }
 CRT int64_t _wcstoi64(const u16 *s, u16 **end, int base) { return wcstoll(s, end, base); }
 CRT uint64_t _wcstoui64(const u16 *s, u16 **end, int base) { return wcstoull(s, end, base); }
@@ -327,7 +335,7 @@ static int decimal(Buffer *b, uint64_t raw, u32 options, int precision, int widt
     for (int j = places + whole - 1; j >= places; --j)
         put(b, b->used++, '0' + (j < count ? digits[j] : 0));
     if (point)
-        put(b, b->used++, '.');
+        put(b, b->used++, b->invariant ? '.' : WxeDecimalPoint(b->locale));
     for (int j = 0; j < precision && j < places; ++j) {
         int index = places - j - 1;
         put(b, b->used++, '0' + (index < count ? digits[index] : 0));
@@ -507,8 +515,8 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
 }
 
 static int format(uint64_t options, void *dst, size_t cap, size_t limit, const void *fmt, const Arg *args, int wide,
-                  int secure, int user32) {
-    Buffer b = {dst, cap, 0, wide};
+                  int secure, int user32, const void *locale) {
+    Buffer b = {dst, cap, 0, wide, locale, user32};
     if (!fmt || (!dst && cap) || (secure && !cap) || (wide && cap > SIZE_MAX / 2)) {
         *_errno() = 22;
         return -1;
@@ -544,7 +552,7 @@ static int format(uint64_t options, void *dst, size_t cap, size_t limit, const v
 // USER32 formats at most 1024 characters. A longer text is cut.
 static int user_format(void *dst, const void *fmt, const Arg *args, int wide) {
     enum { CAPACITY = sizeof(void *) == 8 ? 1025 : 1024 };
-    int n = format(wide ? 4 : 0, dst, CAPACITY, 0, fmt, args, wide, 0, 1);
+    int n = format(wide ? 4 : 0, dst, CAPACITY, 0, fmt, args, wide, 0, 1, NULL);
     if (n >= 0 || !dst || !fmt) return n;
     for (n = 0; wide ? ((u16 *)dst)[n] : ((char *)dst)[n];) ++n;
     return n;
@@ -576,26 +584,24 @@ CRT int wsprintfA(char *dst, const char *fmt, ...) {
 #define FORMAT(name, type, wide)                                                                            \
     CRT int __stdio_common_v##name(uint64_t opts, type *dst, size_t cap, const type *fmt, void *locale,     \
                                    const Arg *args) {                                                       \
-        (void)locale;                                                                                       \
-        return format(opts, dst, cap, 0, fmt, args, wide, 0, 0);                                               \
+        return format(opts, dst, cap, 0, fmt, args, wide, 0, 0, locale); \
     }                                                                                                       \
     CRT int __stdio_common_v##name##_s(uint64_t opts, type *dst, size_t cap, const type *fmt, void *locale, \
                                        const Arg *args) {                                                   \
-        (void)locale;                                                                                       \
-        return format(opts, dst, cap, cap, fmt, args, wide, 1, 0);                                             \
+        return format(opts, dst, cap, cap, fmt, args, wide, 1, 0, locale); \
     }
 #ifdef _M_IX86
 CRT int sprintf(char *dst, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    int n = format(0, dst, SIZE_MAX, 0, fmt, (const Arg *)ap, 0, 0, 0);
+    int n = format(0, dst, SIZE_MAX, 0, fmt, (const Arg *)ap, 0, 0, 0, NULL);
     va_end(ap);
     return n;
 }
 #endif
 // Legacy Microsoft snprintf semantics allow an exact fit without a terminator.
 CRT int _vsnprintf(char *dst, size_t cap, const char *fmt, const Arg *args) {
-    return format(1, dst, cap, 0, fmt, args, 0, 0, 0);
+    return format(1, dst, cap, 0, fmt, args, 0, 0, 0, NULL);
 }
 CRT int _snprintf(char *dst, size_t cap, const char *fmt, ...) {
     va_list ap;
@@ -605,19 +611,17 @@ CRT int _snprintf(char *dst, size_t cap, const char *fmt, ...) {
     return n;
 }
 CRT int _vscprintf(const char *fmt, const Arg *args) {
-    return format(0, NULL, 0, 0, fmt, args, 0, 0, 0);
+    return format(0, NULL, 0, 0, fmt, args, 0, 0, 0, NULL);
 }
 FORMAT(sprintf, char, 0)
 FORMAT(swprintf, u16, 1)
 CRT int __stdio_common_vsnprintf_s(uint64_t opts, char *dst, size_t cap, size_t limit, const char *fmt,
                                    void *locale, const Arg *args) {
-    (void)locale;
-    return format(opts, dst, cap, limit, fmt, args, 0, 1, 0);
+    return format(opts, dst, cap, limit, fmt, args, 0, 1, 0, locale);
 }
 CRT int __stdio_common_vsnwprintf_s(uint64_t opts, u16 *dst, size_t cap, size_t limit, const u16 *fmt, void *locale,
                                     const Arg *args) {
-    (void)locale;
-    return format(opts, dst, cap, limit, fmt, args, 1, 1, 0);
+    return format(opts, dst, cap, limit, fmt, args, 1, 1, 0, locale);
 }
 
 // Secure CRT integer conversions use a sign only for signed decimal.
@@ -625,7 +629,7 @@ CRT int __stdio_common_vsnwprintf_s(uint64_t opts, u16 *dst, size_t cap, size_t 
 static int int_string(uint64_t value, int negative, void *out, size_t cap, int radix, int wide) {
     if (!out || !cap)
         return *_errno() = 22;
-    Buffer b = {out, cap, 0, wide};
+    Buffer b = {.dest = out, .size = cap, .wide = wide};
     put(&b, 0, 0);
     if (radix < 2 || radix > 36)
         return *_errno() = 22;
@@ -864,7 +868,7 @@ static u32 format_message(u32 flags, const void *source, u32 id, u32 lang, u16 *
         s = system_text(id);
     if (!s)
         return failed(317);
-    Buffer b = {NULL, 0, 0, 1};
+    Buffer b = {.wide = 1};
     if (!message(&b, s, flags, args, ansi))
         return failed(b.used >= MSG_CAP ? 234 : 87);
     u32 len = b.used;
@@ -1109,7 +1113,7 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
                 int units = text == wide ? (int)n : convert(text, start, n, NULL, 0);
                 if (units <= 0)
                     goto invalid;
-                Buffer b = {dst, cap, 0, text};
+                Buffer b = {.dest = dst, .size = cap, .wide = text};
                 if ((u32)units > cap || ((u32)units == cap && c != 'c')) {
                     if (c != 'c')
                         put(&b, 0, 0);

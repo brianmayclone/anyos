@@ -13,7 +13,7 @@ enum {
 };
 extern void *malloc(size_t);
 extern void free(void *);
-double strtod(const char *, char **);
+double wxe_strtod_c(const char *, char **);
 int __stdio_common_vsprintf(uint64_t, char *, size_t, const char *, void *, __builtin_va_list);
 int GetLocaleInfoW(u32, u32, u16 *, int);
 int GetDateFormatW(u32, u32, const SystemTime *, const u16 *, u16 *, int);
@@ -281,7 +281,7 @@ OLE u32 VarR8FromStr(const u16 *s, u32 lcid, u32 flags, double *out) {
     while (is_space(*s)) ++s;
     if (*s || !digits) return MISMATCH;
     text[n] = 0;
-    double v = strtod(text, NULL);
+    double v = wxe_strtod_c(text, NULL);
     if (v - v != 0) return OVERFLOWED;
     *out = negative ? -v : v;
     return 0;

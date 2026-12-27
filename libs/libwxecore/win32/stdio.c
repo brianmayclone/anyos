@@ -308,6 +308,16 @@ CRT int _sopen(const char *path, int flags, int sharing, ...) {
     }
     return _wsopen_s(&fd, name, flags, sharing, mode) ? -1 : fd;
 }
+CRT int _wsopen(const u16 *path, int flags, int sharing, ...) {
+    int fd, mode = 0;
+    if (flags & 0x100) {
+        __builtin_va_list args;
+        __builtin_va_start(args, sharing);
+        mode = __builtin_va_arg(args, int);
+        __builtin_va_end(args);
+    }
+    return _wsopen_s(&fd, path, flags, sharing, mode) ? -1 : fd;
+}
 
 IMPORT int API DuplicateHandle(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
 CRT int _dup(int fd) {

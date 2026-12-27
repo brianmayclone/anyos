@@ -132,6 +132,21 @@ static unsigned private_locale(void *unused) {
     return 0;
 }
 
+// A German number is read and written with a comma, unless a handle says otherwise.
+static void test_regional_numbers(void) {
+    uintptr_t crt = LoadLibraryA("msvcrt.dll");
+    const char *(*select)(unsigned, const char *) = GetProcAddress(crt, "setlocale");
+    double (*read)(const char *, char **) = GetProcAddress(crt, "strtod");
+    int (*print)(char *, size_t, const char *, ...) = GetProcAddress(crt, "_snprintf");
+    static char text[16];
+    char *end;
+    if (!select || !read || !print || !select(0, "de-DE") || read("1,5", &end) != 1.5 || *end)
+        ExitProcess(2830);
+    if (print(text, sizeof text, "%.2f", 2.25) != 4 || text[1] != ',' || !select(0, "C") ||
+        read("1.5", &end) != 1.5 || *end)
+        ExitProcess(2831);
+}
+
 static unsigned change_locale(void *ready) {
     if (!SetEvent((uintptr_t)ready))
         return 1;
@@ -744,6 +759,7 @@ void test_runtime(void) {
         ExitProcess(sddl_error);
     test_dispatch();
     test_file_stream();
+    test_regional_numbers();
     test_legacy_locale();
     test_locale_lock();
     uintptr_t cp_module = GetModuleHandleA("kernel32.dll");
