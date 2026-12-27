@@ -138,3 +138,26 @@ fn the_mouse_goes_before_the_turning() {
     let (yaws, _) = sideways(|i| if i == 110 { 0.1 } else { 0.0 });
     assert!(yaws[109] < 1.25 && (yaws[170] - yaws[111]).abs() < 0.001, "{} {} {}", yaws[109], yaws[111], yaws[170]);
 }
+
+#[test]
+fn between_walls_the_view_goes_to_the_seat_and_does_not_flicker() {
+    let mut chase = Chase::default();
+    let eye = [0.5, 2.0, 0.5];
+    let mut see = |west: i32, from: u32| {
+        let solid = move |x: i32, y: i32, _: i32| y < 0 || x < west;
+        let mut turns = 0;
+        let mut was = chase.cramped();
+        for i in 0..400 {
+            chase.follow(solid, eye, [-1.0, 0.0, 0.0], 8.0, f32::MAX, from + i * 16);
+            let is = chase.cramped();
+            turns += (is != was) as u32;
+            was = is;
+        }
+        (was, turns)
+    };
+    assert_eq!(see(-6, 0), (false, 1));
+    assert_eq!(see(0, 6400), (true, 1));
+    // A bit more room is not enough to go out again.
+    assert_eq!(see(-1, 12800), (true, 0));
+    assert_eq!(see(-6, 19200), (false, 1));
+}

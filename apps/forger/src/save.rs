@@ -23,6 +23,8 @@ use crate::inventory::{Inventory, HOTBAR_SLOTS};
 
 #[path = "save/keep.rs"]
 mod keep;
+#[path = "save/fires.rs"]
+mod fires;
 #[path = "save/machines.rs"]
 mod machines;
 #[path = "save/charts.rs"]
@@ -87,6 +89,7 @@ pub struct WorldSnapshot {
     pub lore: crate::life::learn::Lore,
     /// Flasks and what is in them.
     pub labs: BTreeMap<[i32; 3], Vessel>,
+    pub fires: Vec<crate::hearth::Fire>,
     pub science: crate::sim::science::Science,
     pub boilers: BTreeMap<[i32; 3], crate::sim::firebox::Firebox>,
     pub cores: BTreeMap<[i32; 3], crate::reactor::Core>,
@@ -359,6 +362,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         helper: None,
         animals: Vec::new(),
         labs: BTreeMap::new(),
+        fires: Vec::new(),
         science: Default::default(),
         boilers: BTreeMap::new(),
         cores: BTreeMap::new(),
@@ -541,6 +545,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         lifts: machines::read(&root["lifts"]),
         guests,
         helper,
+        fires: fires::read(&root["fires"]),
         labs: root["labs"].as_array().into_iter().flatten().filter_map(flask).take(256).collect(),
         shoots: root["shoots"].as_array().into_iter().flatten().filter_map(shoot).take(256).collect(),
         animals: root["animals"].as_array().into_iter().flatten().filter_map(animal).take(256).collect(),
@@ -671,6 +676,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     let mut animals = Value::new_array();
     snapshot.animals.iter().for_each(|a| animals.push(set_animal(a)));
     root.set("animals", animals);
+    root.set("fires", fires::write(&snapshot.fires));
     let mut labs = Value::new_array();
     snapshot.labs.iter().for_each(|(at, v)| labs.push(set_flask(*at, v)));
     root.set("labs", labs);

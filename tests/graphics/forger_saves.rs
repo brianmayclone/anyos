@@ -176,6 +176,8 @@ fn everything_comes_back_and_nothing_is_lost_by_saving_again() {
     sim.boilers.units.insert(at, steam::Unit::new(fire));
     sim.rings.units.insert(at, ring::Unit::new(tokamak::Ring::new(), Default::default()));
     sim.machines.lifts.told.insert(at, 9.0);
+    let fires = [hearth::Fire { at: [5, 80, 4], left: 31.5, food: Some((block::MEAT, 0.5)) }, hearth::Fire { at: [9, 80, 4], left: 12.0, food: None }];
+    sim.hearths.restore(&fires);
     snapshot.keep(&sim);
     assert!(save_world_snapshot(&snapshot));
     let first = text(&summary.id);
@@ -190,6 +192,7 @@ fn everything_comes_back_and_nothing_is_lost_by_saving_again() {
     assert_eq!((sim.reactors.units[&at].core.heat, sim.reactors.units[&at].core.fuel), (312.0, 0.75));
     assert_eq!((sim.boilers.units[&at].fire.coal, sim.boilers.units[&at].fire.heat), (12.0, 143.0));
     assert!(sim.rings.units.contains_key(&at));
+    assert_eq!(sim.hearths.kept(), fires);
 
     // A server saves again and again, without anybody having been there.
     again.keep(&sim);

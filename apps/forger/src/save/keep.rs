@@ -17,6 +17,7 @@ impl WorldSnapshot {
         self.lore = sim.life.lore.clone();
         self.lifts = sim.machines.lifts.heights().into_iter().collect();
         self.labs = sim.labs.vessels.clone();
+        self.fires = sim.hearths.kept();
         self.science = sim.science.clone();
         self.cores = sim.reactors.units.iter().map(|(at, u)| (*at, u.core)).collect();
         self.boilers = sim.boilers.units.iter().map(|(at, u)| (*at, u.fire)).collect();
@@ -42,6 +43,7 @@ impl WorldSnapshot {
         sim.life.lore = take(&mut self.lore);
         sim.machines.lifts.told = take(&mut self.lifts);
         sim.labs.vessels = take(&mut self.labs);
+        sim.hearths.restore(&take(&mut self.fires));
         sim.science = take(&mut self.science);
         sim.reactors.units = take(&mut self.cores).into_iter().map(|(at, core)| (at, plant::Unit::new(core))).collect();
         sim.boilers.units = take(&mut self.boilers).into_iter().map(|(at, fire)| (at, steam::Unit::new(fire))).collect();

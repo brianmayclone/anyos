@@ -330,6 +330,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         markets: Default::default(),
         lifts: Default::default(),
         labs: Default::default(),
+        fires: Default::default(),
         science: Default::default(),
         cores: Default::default(),
         boilers: Default::default(),
