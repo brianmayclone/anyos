@@ -20,7 +20,7 @@
 
 @implementation NSColorSpace (NSToolkit)
 // Colours are not matched to a device: every profile is taken for sRGB.
-- (id)initWithICCProfileData:(NSData *)d { CGColorSpaceRef s = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); self = [self initWithCGColorSpace:s]; CGColorSpaceRelease(s); return self; } - (NSData *)ICCProfileData { return nil; }
+- (id)initWithICCProfileData:(NSData *)d { CGColorSpaceRef s = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); self = [self initWithCGColorSpace:s]; CGColorSpaceRelease(s); return self; }
 @end
 
 @implementation NSCursor (NSToolkit)

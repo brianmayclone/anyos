@@ -11,7 +11,7 @@ SPACE(deviceGrayColorSpace, kCGColorSpaceGenericGray) SPACE(genericGrayColorSpac
 + (BOOL)supportsSecureCoding { return YES; } - (void)encodeWithCoder:(NSCoder *)c { [c encodeInteger:[self numberOfColorComponents] forKey:@"NSID"]; }
 - (id)initWithCoder:(NSCoder *)c { [self release]; NSInteger n = [c decodeIntegerForKey:@"NSID"]; return [n == 1 ? [NSColorSpace genericGrayColorSpace] : n == 4 ? [NSColorSpace genericCMYKColorSpace] : [NSColorSpace sRGBColorSpace] retain]; }
 - (CGColorSpaceRef)CGColorSpace { return _space; } - (NSInteger)numberOfColorComponents { return (NSInteger)CGColorSpaceGetNumberOfComponents(_space); } - (NSInteger)colorSpaceModel { return CGColorSpaceGetModel(_space); }
-- (NSString *)localizedName { return [(id)CGColorSpaceCopyName(_space) autorelease]; } - (NSData *)ICCProfileData { return nil; }
+- (NSString *)localizedName { return [(id)CGColorSpaceCopyName(_space) autorelease]; } - (NSData *)ICCProfileData { return [(id)CGColorSpaceCopyICCData(_space) autorelease]; }
 - (BOOL)isEqual:(id)o { return o == self || ([o isKindOfClass:[NSColorSpace class]] && CFEqual(_space, [o CGColorSpace])); } - (NSUInteger)hash { return CFHash(_space); }
 @end
 @implementation NSColor (NSColorSpaces)
