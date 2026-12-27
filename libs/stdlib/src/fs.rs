@@ -807,12 +807,19 @@ pub fn read_dir(path: &str) -> error::Result<ReadDir> {
     if expected == u32::MAX {
         return Err(error::Error::NotFound);
     }
-    let mut buf = vec![0u8; READDIR_LONG_ENTRY_SIZE * expected as usize];
-    let count = readdir_long(path, &mut buf);
-    if count == u32::MAX {
-        return Err(error::Error::NotFound);
-    }
-    let count = count as usize;
+    // Files can be added in between. A full buffer may have left some out.
+    let mut room = expected as usize + 8;
+    let (buf, count) = loop {
+        let mut buf = vec![0u8; READDIR_LONG_ENTRY_SIZE * room];
+        let count = readdir_long(path, &mut buf);
+        if count == u32::MAX {
+            return Err(error::Error::NotFound);
+        }
+        if (count as usize) < room {
+            break (buf, count as usize);
+        }
+        room *= 2;
+    };
     let mut entries = Vec::with_capacity(count);
     for i in 0..count {
         let base = i * READDIR_LONG_ENTRY_SIZE;
