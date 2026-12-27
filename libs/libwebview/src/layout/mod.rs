@@ -169,6 +169,8 @@ pub struct LayoutBox {
     /// What this box stands for if an inline element made it.
     pub inline_role: InlineRole,
     /// Hypothetical in-flow static-position rectangle for abs/fixed alignment.
+    /// For the anchor of an inline element on several lines: the upper right
+    /// corner of its last part.
     pub static_position_x: Option<i32>,
     pub static_position_y: Option<i32>,
     pub static_position_width: Option<i32>,
@@ -1883,11 +1885,13 @@ fn insert_positioned_pseudo<'a>(
     generated.creates_stacking_context |= fixed;
     let follows = !before && bx.inline_role == InlineRole::Anchor;
     generated.static_position_x = Some(if follows {
-        bx.width - bx.border_right_width - bx.padding.right
+        bx.static_position_x.unwrap_or(bx.width) - bx.border_right_width - bx.padding.right
     } else {
         bx.border_left_width + bx.padding.left
     });
-    generated.static_position_y = Some(if before || follows {
+    generated.static_position_y = Some(if follows {
+        bx.static_position_y.unwrap_or(0) + bx.border_top_width + bx.padding.top
+    } else if before {
         bx.border_top_width + bx.padding.top
     } else {
         bx.height - bx.border_bottom_width - bx.padding.bottom

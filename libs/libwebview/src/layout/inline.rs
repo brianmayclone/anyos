@@ -1293,6 +1293,9 @@ fn anchor_positioned(
                         anchor = Some((index, bx));
                     }
                     Some((_, bx)) => {
+                        // Its last line can end left of where the first one starts.
+                        bx.static_position_x = Some(part.x + part.width - bx.x);
+                        bx.static_position_y = Some(down + part.y - bx.y);
                         bx.width = (part.x + part.width - bx.x).max(0);
                         bx.height = down + part.y + part.height - bx.y;
                     }

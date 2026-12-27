@@ -252,3 +252,33 @@ fn the_property_scale_also_scales_a_translation() {
     assert_eq!(place("scale:.5;translate:-200px 0"), 100);
     assert_eq!(place("transform:translate(-200px,0) scale(.5)"), 100);
 }
+
+/// The answer of Chrome for the footer of a page with a table around it.
+#[test]
+fn children_without_a_place_stand_below_the_rows_of_their_table() {
+    let places = crate::layout::columns::tests::places(
+        "<style>#t{display:table;width:200px}#r{display:table-row}#r>i{display:table-cell;height:50px}\
+         b{position:absolute;width:20px;height:10px}</style>\
+         <div id=t style='position:relative'><b id=a></b><div id=r><i></i></div><b id=b style='margin-top:4px'></b><b id=c style='top:3px'></b></div>",
+    );
+    assert_eq!(places.replace("0,0,200,50 0,0,20,10 0,0,200,50 ", ""), "0,54,20,10 0,3,20,10");
+}
+
+/// The mark behind a link that goes on in the next line, as in Chrome.
+#[test]
+fn an_absolute_box_after_a_wrapped_element_follows_its_last_line() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(
+        "<!DOCTYPE html><style>body{margin:0;font:16px/20px Arial;width:200px}b{display:inline-block;width:60px;height:10px}\
+         a{padding-right:18px}a::after{content:'';position:absolute;width:10px;height:10px;background:red}</style>\
+         <body><b></b> <a><b></b> <b></b></a>",
+    );
+    view.relayout();
+    fn find(bx: &LayoutBox, x: i32, y: i32) -> Option<(i32, i32)> {
+        let (x, y) = (x + bx.x, y + bx.y);
+        if (bx.width, bx.height, bx.is_out_of_flow) == (10, 10, true) { return Some((x, y)) }
+        bx.children.iter().find_map(|child| find(child, x, y))
+    }
+    let (x, y) = find(view.layout_root_ref().unwrap(), 0, 0).unwrap();
+    assert_eq!((x, y >= 20), (60, true), "{y}");
+}

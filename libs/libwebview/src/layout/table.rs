@@ -865,7 +865,18 @@ impl Context<'_> {
         }
 
         if !anonymous {
+            let rows = bx.children.len();
             super::block::append_out_of_flow_children(dom, styles, pseudo, node, used, &mut bx, images, viewport_w);
+            // Without a place of its own, a child stands below the rows before it.
+            let children = pseudo.children(dom, node);
+            let last_row = children.iter().rposition(|&id| is_internal(&styles[id]));
+            let end = bx.height - bx.padding.bottom - bx.border_bottom_width;
+            for child in &mut bx.children[rows..] {
+                let place = child.node_id.and_then(|id| children.iter().position(|&own| own == id));
+                if last_row.is_some() && place > last_row {
+                    child.static_position_y = Some(end);
+                }
+            }
         }
 
         // ---- Caption and position ----
