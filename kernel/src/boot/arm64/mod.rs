@@ -29,8 +29,8 @@ pub(super) fn kernel_main(dtb_addr: u64) -> ! {
     init_scheduler();
     enable_interrupts();
     start_processors();
-    run_integration_tests();
     init_storage();
+    run_integration_tests();
     init_userspace();
 }
 

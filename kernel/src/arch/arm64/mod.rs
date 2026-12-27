@@ -15,3 +15,5 @@ pub mod pte;
 pub mod serial;
 pub mod smp;
 pub mod syscall;
+#[cfg(feature = "kunit")]
+pub(crate) mod program_test;

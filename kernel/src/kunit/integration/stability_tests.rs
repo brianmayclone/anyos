@@ -172,6 +172,17 @@ pub static SUITE: TestSuite = TestSuite {
             name: "per_cpu_state_consistent",
             run: test_per_cpu_consistent,
         },
+        #[cfg(target_arch = "aarch64")]
+        TestCase {
+            name: "programs_end_on_all_processors",
+            run: |ctx| {
+                use crate::arch::arm64::program_test::{programs_end_on_all_processors, TOLERATED};
+                match programs_end_on_all_processors() {
+                    Ok(missing) => ctx.expect_true(missing <= TOLERATED, "all memory comes back"),
+                    Err(why) => ctx.expect_true(false, why),
+                }
+            },
+        },
     ],
 };
 
