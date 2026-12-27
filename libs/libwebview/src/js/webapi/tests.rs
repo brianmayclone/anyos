@@ -606,3 +606,22 @@ fn documents_of_scripts_have_a_root() {
     "#);
     assert!(out.contains("A 2 feed HTML") && out.contains("B 1 false true"), "{out}");
 }
+
+#[test]
+fn attribute_names_ignore_case_on_html_elements_only() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html("<body><svg id=s viewBox='0 0 1 1'></svg></body>");
+    page.eval_js_for_devtools(r#"
+        const box = document.createElement('div'), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        box.innerHTML = '<img svgSrc="a">';
+        const img = box.firstChild;
+        img.setAttribute('fooBar', 1);
+        svg.setAttribute('viewBox', '0 0 2 2');
+        const seen = [img.getAttribute('svgSrc'), img.hasAttribute('SVGSRC'), img.getAttributeNames().join(' '), svg.getAttribute('viewBox')];
+        img.removeAttribute('SvgSrc');
+        seen.push(img.outerHTML, svg.outerHTML, document.getElementById('s').getAttribute('viewBox'));
+        seen.join('|')
+    "#);
+    assert_eq!(page.js_console().last().unwrap(),
+        "< a|true|svgsrc foobar|0 0 2 2|<img foobar=\"1\">|<svg viewBox=\"0 0 2 2\"></svg>|0 0 1 1");
+}

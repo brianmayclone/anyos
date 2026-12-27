@@ -1836,9 +1836,25 @@ pub(super) fn hidden_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     el_set_attribute(vm, &[name, JsValue::String(attr.into())])
 }
 
+/// Elements of HTML know their attributes in lower case (DOM, 4.9). Others,
+/// such as those of SVG, keep names like `viewBox`.
+fn attribute_name(vm: &Vm, mut name: String) -> String {
+    if name.bytes().any(|byte| byte.is_ascii_uppercase()) && name != "className" {
+        let html = match vm.current_this.get_property("namespaceURI") {
+            JsValue::String(space) => space.as_str() == "http://www.w3.org/1999/xhtml",
+            _ => true,
+        };
+        if html {
+            name.make_ascii_lowercase();
+        }
+    }
+    name
+}
+
 pub(super) fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let name = arg_string(vm, args, 0);
+    let name = attribute_name(vm, name);
     if name.eq_ignore_ascii_case("dir") {
         let pending = vm.current_this.get_property("__dirAttribute");
         if !pending.is_undefined() {
@@ -1908,6 +1924,7 @@ pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if vm.pending_exception.is_some() || super::names::refused(vm, &name, super::names::attribute(&name)) {
         return JsValue::Undefined;
     }
+    name = attribute_name(vm, name);
     let old = super::live_attribute(vm,nid,&name);
     let value = arg_string(vm, args, 1);
     if vm.pending_exception.is_some() {
@@ -2807,10 +2824,8 @@ fn install_frame_methods(obj: &JsValue) {
 
 /// toggleAttribute preserves the value when force matches current presence.
 fn el_toggle_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let mut name = arg_string(vm, args, 0);
-    if matches!(vm.current_this.get_property("namespaceURI"), JsValue::String(ns) if ns=="http://www.w3.org/1999/xhtml") {
-        name.make_ascii_lowercase();
-    }
+    let name = arg_string(vm, args, 0);
+    let name = attribute_name(vm, name);
     if name.is_empty() || name.bytes().any(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | 0)) {
         vm.throw_native(vm.make_error("InvalidCharacterError"));
         return JsValue::Undefined;
@@ -2829,6 +2844,7 @@ fn el_toggle_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub(super) fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(vm, args, 0);
+    name = attribute_name(vm, name);
     if name == "className" {
         name = String::from("class");
     }
