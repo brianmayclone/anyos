@@ -46,3 +46,7 @@ mach_port_t IONotificationPortGetMachPort(struct notices *n) {
   return n->port;
 }
 void IODispatchCalloutFromMessage(void *unused, mach_msg_header_t *m, void *port) {}
+kern_return_t IOServiceAddInterestNotification(struct notices *n, mach_port_t service, const char *what, void *call, void *x, mach_port_t *out) { if (out) *out = 0; return KERN_SUCCESS; }
+// 0: a program may listen to the devices, as there are none.
+int IOHIDCheckAccess(int what) { return 0; }
+CFTypeRef IOHIDElementGetParent(CFTypeRef e) { return NULL; } uint32_t IOHIDElementGetReportID(CFTypeRef e) { return 0; } uint32_t IOHIDElementGetReportSize(CFTypeRef e) { return 0; } const uint8_t *IOHIDValueGetBytePtr(CFTypeRef v) { return NULL; }

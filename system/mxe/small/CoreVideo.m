@@ -128,3 +128,6 @@ int32_t CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(CFAllocatorRef a, CF
   id f = [q->_wanted objectForKey:(id)kCVPixelBufferPixelFormatTypeKey]; if ([f isKindOfClass:[NSArray class]]) f = [f firstObject]; return make((size_t)[[q->_wanted objectForKey:(id)kCVPixelBufferWidthKey] integerValue], (size_t)[[q->_wanted objectForKey:(id)kCVPixelBufferHeightKey] integerValue], [f unsignedIntValue], q->_wanted, q, out);
 }
 int32_t CVPixelBufferPoolCreatePixelBuffer(CFAllocatorRef a, CFTypeRef p, CFTypeRef *out) { return CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(a, p, NULL, out); }
+int32_t CVDisplayLinkGetCurrentTime(CFTypeRef l, Stamp *out) { if (!l || !out) return WRONG; if (!L(l)->_running) return STOPPED; const uint64_t now = nanoseconds(); *out = (Stamp){.videoTimeScale = 60000, .videoTime = (int64_t)(now / 1000 * 60000 / 1000000), .hostTime = mach_absolute_time(), .rateScalar = 1, .videoRefreshPeriod = 1000, .flags = 1 | 2 | 8 | 16}; return 0; }
+KEY(kCVImageBufferAmbientViewingEnvironmentKey, "AmbientViewingEnvironment") KEY(kCVPixelFormatComponentRange, "ComponentRange")
+CFDictionaryRef CVPixelFormatDescriptionCreateWithPixelFormatType(CFAllocatorRef a, uint32_t format) { return NULL; }

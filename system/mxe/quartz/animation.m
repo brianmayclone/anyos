@@ -57,10 +57,26 @@ CFTimeInterval CACurrentMediaTime(void) { mach_timebase_info_data_t t; mach_time
 @implementation CAAnimationGroup
 - (void)dealloc { [_animations release]; [super dealloc]; }
 @end
+NSString *const kCATransactionDisableActions = @"kCATransactionDisableActions", *const kCATransactionAnimationDuration = @"animationDuration", *const kCATransactionAnimationTimingFunction = @"animationTimingFunction", *const kCATransactionCompletionBlock = @"completionBlock";
 @interface CATransaction : NSObject
 @end
 @implementation CATransaction
+// Layers change at once. The settings are only kept to be read again.
+static _Thread_local BOOL still; static _Thread_local CFTimeInterval duration = .25;
+// The same settings by name.
++ (void)setValue:(id)v forKey:(NSString *)k {
+  if ([k isEqualToString:kCATransactionDisableActions]) [self setDisableActions:[v boolValue]];
+  else if ([k isEqualToString:kCATransactionAnimationDuration]) [self setAnimationDuration:[v doubleValue]];
+  else if ([k isEqualToString:kCATransactionAnimationTimingFunction]) [self setAnimationTimingFunction:v];
+  else if ([k isEqualToString:kCATransactionCompletionBlock]) [self setCompletionBlock:v];
+}
++ (id)valueForKey:(NSString *)k {
+  if ([k isEqualToString:kCATransactionDisableActions]) return [NSNumber numberWithBool:[self disableActions]];
+  if ([k isEqualToString:kCATransactionAnimationDuration]) return [NSNumber numberWithDouble:[self animationDuration]];
+  return nil;
+}
 static NSRecursiveLock *all(void) { static NSRecursiveLock *l; static dispatch_once_t o; dispatch_once(&o, ^{ l = [[NSRecursiveLock alloc] init]; }); return l; }
 + (void)lock { [all() lock]; } + (void)unlock { [all() unlock]; }
-+ (void)begin { } + (void)commit { } + (void)flush { } + (void)setDisableActions:(BOOL)y { } + (void)setAnimationDuration:(CFTimeInterval)t { } + (void)setCompletionBlock:(void (^)(void))b { if (b) dispatch_async(dispatch_get_main_queue(), b); }
++ (void)begin { } + (void)commit { } + (void)flush { } + (void)setDisableActions:(BOOL)y { still = y; } + (BOOL)disableActions { return still; } + (void)setAnimationDuration:(CFTimeInterval)t { duration = t; } + (CFTimeInterval)animationDuration { return duration; }
++ (void)setAnimationTimingFunction:(CAMediaTimingFunction *)f { } + (CAMediaTimingFunction *)animationTimingFunction { return nil; } + (void)setCompletionBlock:(void (^)(void))b { if (b) dispatch_async(dispatch_get_main_queue(), b); }
 @end

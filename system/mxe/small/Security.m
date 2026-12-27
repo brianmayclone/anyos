@@ -52,3 +52,8 @@ OSStatus SecPolicySearchCopyNext(CFTypeRef search, CFTypeRef *out) {
   CFMutableArrayRef all = (CFMutableArrayRef)search; *out = NULL; if (!CFArrayGetCount(all)) return -25241; // no more policies
   *out = CFRetain(CFArrayGetValueAtIndex(all, 0)); CFArrayRemoveValueAtIndex(all, 0); return 0;
 }
+// Flags of the signature as `csops` gives them.
+uint32_t SecTaskGetCodeSignStatus(CFTypeRef task) { return 0; }
+// A set of keys never changes behind the program's back here.
+OSStatus SecKeychainAddCallback(void *f, UInt32 events, void *x) { return f ? 0 : -50; } OSStatus SecKeychainRemoveCallback(void *f) { return 0; }
+CFStringRef SecTaskCopySigningIdentifier(CFTypeRef t, CFErrorRef *e) { if (e) *e = NULL; return NULL; }

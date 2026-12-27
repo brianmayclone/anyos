@@ -7,3 +7,7 @@ void DARegisterDiskAppearedCallback(CFTypeRef s, CFDictionaryRef m, void *f, voi
 const CFStringRef kDADiskDescriptionDeviceModelKey = CFSTR("DADeviceModel"), kDADiskDescriptionDeviceProtocolKey = CFSTR("DADeviceProtocol"), kDADiskDescriptionMediaEjectableKey = CFSTR("DAMediaEjectable"), kDADiskDescriptionMediaRemovableKey = CFSTR("DAMediaRemovable");
 // Without drives there is nothing to eject. No callback is due, as a program cannot have a disk to name.
 void DADiskEject(CFTypeRef d, UInt32 o, void *f, void *x) { } void DADiskUnmount(CFTypeRef d, UInt32 o, void *f, void *x) { }
+void DARegisterDiskDescriptionChangedCallback(CFTypeRef s, CFDictionaryRef m, CFArrayRef watch, void *f, void *x) { } CFTypeRef DADiskCopyWholeDisk(CFTypeRef d) { return NULL; }
+const CFStringRef kDADiskDescriptionDeviceRevisionKey = CFSTR("DADeviceRevision"), kDADiskDescriptionDeviceVendorKey = CFSTR("DADeviceVendor"), kDADiskDescriptionMediaSizeKey = CFSTR("DAMediaSize"), kDADiskDescriptionVolumeUUIDKey = CFSTR("DAVolumeUUID");
+static const void *mountable[] = {CFSTR("DAVolumeMountable")}, *yes[1], *watched[] = {CFSTR("DAVolumePath")}; CFDictionaryRef kDADiskDescriptionMatchVolumeMountable; CFArrayRef kDADiskDescriptionWatchVolumePath;
+__attribute__((constructor)) static void begin(void) { yes[0] = kCFBooleanTrue; kDADiskDescriptionMatchVolumeMountable = CFDictionaryCreate(NULL, mountable, yes, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); kDADiskDescriptionWatchVolumePath = CFArrayCreate(NULL, watched, 1, &kCFTypeArrayCallBacks); }

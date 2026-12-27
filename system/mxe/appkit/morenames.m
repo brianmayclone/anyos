@@ -16,3 +16,5 @@ NAME(NSWorkspaceSessionDidBecomeActiveNotification, "NSWorkspaceSessionDidBecome
 @implementation NSInputManager
 + (NSInputManager *)currentInputManager { return nil; }
 @end
+NAME(NSImageCompressionFactor, "NSImageCompressionFactor") NAME(NSFontSymbolicTrait, "NSCTFontSymbolicTrait") NAME(NSMenuDidEndTrackingNotification, "NSMenuDidEndTrackingNotification") NAME(NSScreenColorSpaceDidChangeNotification, "NSScreenColorSpaceDidChangeNotification")
+NAME(NSWritingDirectionAttributeName, "NSWritingDirection") NAME(NSTouchBarItemIdentifierCandidateList, "NSTouchBarItemIdentifierCandidateList")

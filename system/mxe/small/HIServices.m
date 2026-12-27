@@ -38,3 +38,4 @@ OSStatus TransformProcessType(const void *who, UInt32 kind) { NSApplicationActiv
 Boolean UAZoomEnabled(void) { return false; }
 OSStatus UAZoomChangeFocus(const CGRect *r, const CGRect *selected, UInt32 what) { return 0; }
 OSStatus PasteboardSetPasteLocation(CFTypeRef p, CFURLRef u) { return p && u ? 0 : -50; } // promised files go where the receiver says
+OSStatus SetApplicationIsDaemon(Boolean yes) { return 0; }

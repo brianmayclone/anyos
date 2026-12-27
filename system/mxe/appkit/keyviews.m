@@ -29,6 +29,7 @@ static void collect(NSView *v, NSMutableArray *all) {
     NSView *next = back ? [v previousValidKeyView] : [v nextValidKeyView];
     if (next) [self makeFirstResponder:next];
 }
+- (NSUInteger)keyViewSelectionDirection { return 0; }
 - (void)selectNextKeyView:(id)sender {
     id v = [self firstResponder];
     [self _from:[v isKindOfClass:[NSView class]] ? v : [self contentView] back:NO];

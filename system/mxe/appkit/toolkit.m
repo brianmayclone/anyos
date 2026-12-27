@@ -9,6 +9,11 @@
 + (NSColor *)colorWithDeviceCyan:(CGFloat)c magenta:(CGFloat)m yellow:(CGFloat)y black:(CGFloat)k alpha:(CGFloat)a { return [self colorWithSRGBRed:(1 - c) * (1 - k) green:(1 - m) * (1 - k) blue:(1 - y) * (1 - k) alpha:a]; }
 - (void)getCyan:(CGFloat *)c magenta:(CGFloat *)m yellow:(CGFloat *)y black:(CGFloat *)k alpha:(CGFloat *)a { NSColor *s = [self colorUsingColorSpace:[NSColorSpace sRGBColorSpace]]; CGFloat r = [s redComponent], g = [s greenComponent], b = [s blueComponent], d = 1 - fmax(r, fmax(g, b)), l = d < 1 ? 1 - d : 1; if (c) *c = (1 - r - d) / l; if (m) *m = (1 - g - d) / l; if (y) *y = (1 - b - d) / l; if (k) *k = d; if (a) *a = [s alphaComponent]; }
 - (void)getWhite:(CGFloat *)w alpha:(CGFloat *)a { NSColor *s = [self colorUsingColorSpace:[NSColorSpace genericGrayColorSpace]]; if (w) *w = [s whiteComponent]; if (a) *a = [s alphaComponent]; }
+// The older way to the colours of the system: the name is that of the method.
++ (NSColor *)colorWithCatalogName:(NSString *)list colorName:(NSString *)name {
+  if (![list isEqualToString:@"System"] || ![name hasSuffix:@"Color"]) return nil; SEL s = NSSelectorFromString(name);
+  id c = [self respondsToSelector:s] ? [self performSelector:s] : nil; return [c isKindOfClass:[NSColor class]] ? c : nil;
+}
 + (NSArray *)alternatingContentBackgroundColors { return [NSArray arrayWithObjects:[self controlBackgroundColor], [[self labelColor] colorWithAlphaComponent:.05], nil]; } + (NSArray *)controlAlternatingRowBackgroundColors { return [self alternatingContentBackgroundColors]; }
 - (NSColor *)highlightWithLevel:(CGFloat)k { return [self blendedColorWithFraction:k ofColor:[NSColor whiteColor]]; } - (NSColor *)shadowWithLevel:(CGFloat)k { return [self blendedColorWithFraction:k ofColor:[NSColor blackColor]]; }
 @end
