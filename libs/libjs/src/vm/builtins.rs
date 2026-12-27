@@ -16,6 +16,7 @@ use super::native_function;
 use super::native_generator;
 use super::native_globals;
 use super::native_json;
+use super::raw_json;
 use super::native_map;
 use super::native_math;
 use super::native_number;
@@ -1471,6 +1472,8 @@ impl Vm {
                 String::from("stringify"),
                 native_fn_with_length("stringify", native_json::json_stringify, 3),
             );
+            j.set_hidden("rawJSON".into(), native_fn_with_length("rawJSON", raw_json::raw_json, 1));
+            j.set_hidden("isRawJSON".into(), native_fn_with_length("isRawJSON", raw_json::is_raw_json, 1));
         }
         self.set_global("JSON", JsValue::Object(json_rc));
     }

@@ -6,6 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+use super::raw_json::Source;
 use super::Vm;
 use crate::value::*;
 
@@ -106,7 +107,7 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .unwrap_or_default();
 
     // §25.5.2 step 11–12: wrap the value in a holder and call SerializeJSONProperty.
-    let wrapper = JsValue::new_object();
+    let wrapper = JsValue::Object(JsObject::allocate(Some(vm.object_proto.clone())));
     wrapper.set_property(String::new(), val);
     let mut state = StringifyState {
         ancestors: Vec::new(),
@@ -279,6 +280,10 @@ fn serialize_json_property(
         JsValue::Number(n) if n.is_nan() || n.is_infinite() => out.push_str("null"),
         JsValue::Number(n) => push_number(out, n),
         JsValue::Array(_) | JsValue::Object(_) => {
+            if let Some(text) = super::raw_json::text_of(&value) {
+                out.push_str(&text);
+                return Some(true);
+            }
             // Per spec: dispatch via IsArray so Proxy([]) is handled as an
             // array (the trap may throw on the length read).
             let is_arr = match super::native_array::is_array_value(vm, &value) {
@@ -476,9 +481,10 @@ pub fn json_parse(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // object and walk it via InternalizeJSONProperty.
     let reviver = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     if reviver.is_function() {
-        let root = JsValue::new_object();
+        let root = JsValue::Object(JsObject::allocate(Some(vm.object_proto.clone())));
         root.set_property(String::new(), val);
-        return internalize_json_property(vm, &root, "", &reviver).unwrap_or(JsValue::Undefined);
+        let source = Source::read(&s, &mut 0);
+        return internalize_json_property(vm, &root, "", &reviver, source.as_ref()).unwrap_or(JsValue::Undefined);
     }
     val
 }
@@ -490,6 +496,7 @@ fn internalize_json_property(
     holder: &JsValue,
     name: &str,
     reviver: &JsValue,
+    source: Option<&Source>,
 ) -> Option<JsValue> {
     let val = vm.get_property_invoking_getter(holder, name);
     if vm.pending_exception.is_some() {
@@ -517,7 +524,7 @@ fn internalize_json_property(
             };
             for i in 0..len {
                 let key = alloc::format!("{}", i);
-                let new_element = internalize_json_property(vm, &val, &key, reviver)?;
+                let new_element = internalize_json_property(vm, &val, &key, reviver, source.and_then(|s| s.at(i)))?;
                 if matches!(new_element, JsValue::Undefined) {
                     if !vm.delete_property_or_throw(&val, &key) {
                         return None;
@@ -540,7 +547,7 @@ fn internalize_json_property(
                 return None;
             }
             for key in keys {
-                let new_element = internalize_json_property(vm, &val, &key, reviver)?;
+                let new_element = internalize_json_property(vm, &val, &key, reviver, source.and_then(|s| s.named(&key)))?;
                 if matches!(new_element, JsValue::Undefined) {
                     if !vm.delete_property_or_throw(&val, &key) {
                         return None;
@@ -559,9 +566,13 @@ fn internalize_json_property(
             }
         }
     }
+    let context = JsValue::Object(JsObject::allocate(Some(vm.object_proto.clone())));
+    if let Some(text) = source.and_then(|source| source.of(vm, &val)) {
+        context.set_property("source".into(), JsValue::String(text.into()));
+    }
     let result = vm.call_value(
         reviver,
-        &[JsValue::String(String::from(name).into()), val],
+        &[JsValue::String(String::from(name).into()), val, context],
         holder.clone(),
     );
     if let Some(exc) = vm.last_exception.take() {
@@ -574,7 +585,13 @@ fn internalize_json_property(
     Some(result)
 }
 
-fn skip_ws(bytes: &[u8], pos: &mut usize) {
+/// The value of a text that contains nothing else.
+pub(super) fn parse_one(vm: &mut Vm, text: &str) -> Option<JsValue> {
+    let mut pos = 0;
+    parse_value(vm, &mut Names::default(), text, &mut pos).filter(|_| pos == text.len())
+}
+
+pub(super) fn skip_ws(bytes: &[u8], pos: &mut usize) {
     while *pos < bytes.len() && matches!(bytes[*pos], b' ' | b'\t' | b'\n' | b'\r') {
         *pos += 1;
     }
@@ -657,7 +674,7 @@ fn parse_literal(bytes: &[u8], pos: &mut usize, expected: &[u8], val: JsValue) -
 }
 
 /// The text of a string, borrowed if it has no escapes.
-fn parse_string<'a>(text: &'a str, pos: &mut usize) -> Option<Cow<'a, str>> {
+pub(super) fn parse_string<'a>(text: &'a str, pos: &mut usize) -> Option<Cow<'a, str>> {
     let bytes = text.as_bytes();
     if bytes.get(*pos) != Some(&b'"') {
         return None;

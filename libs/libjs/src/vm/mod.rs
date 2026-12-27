@@ -113,6 +113,7 @@ pub mod iter;
 pub(crate) mod iterators;
 mod builtin_call;
 pub(crate) mod quick;
+mod raw_json;
 mod dense;
 mod legacy_accessors;
 mod literals;
