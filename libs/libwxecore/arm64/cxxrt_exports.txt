@@ -1,0 +1,8 @@
+??_7type_info@@6B@,data
+??2@YAPEAX_K@Z ??_U@YAPEAX_K@Z
+??3@YAXPEAX@Z ??_V@YAXPEAX@Z
+??3@YAXPEAX_K@Z ??_V@YAXPEAX_K@Z
+?terminate@@YAXXZ=terminate
+?terminate@std@@YAXXZ=terminate
+?set_terminate@std@@YAP6AXXZP6AXXZ@Z=set_terminate
+?get_terminate@std@@YAP6AXXZXZ=_get_terminate

@@ -45,7 +45,38 @@ CRT = {"ntdll.dll": RAW, "kernel32.dll": set("""
     SetFilePointerEx SetLastError Sleep WideCharToMultiByte WriteFile""".split())}
 IMPORTS = {
     "ntdll.dll": {},
-    "vcruntime140.dll": {},
+    "vcruntime140.dll": {
+        "ntdll.dll": {"WxeCxxFrameHandler3", "WxeCxxFrameHandler4", "WxeCxxThrowException",
+                      "WxeWaitWord", "WxeWakeWord", "wxe_data_image", "wxe_span"},
+        "kernel32.dll": {"ExitProcess", "GetProcessHeap", "HeapAlloc", "HeapFree",
+                         "TlsAlloc", "TlsFree", "TlsGetValue2", "TlsSetValue"},
+        "ucrtbase.dll": {"atexit", "free", "malloc"},
+    },
+    "wxe-cxx-simple.exe": {
+        "vcruntime140.dll": {"_CxxThrowException", "__CxxFrameHandler3"},
+        "kernel32.dll": {"ExitProcess"}, "ucrtbase.dll": {"free"},
+    },
+    "wxe-cxx-terminate.exe": {
+        "vcruntime140.dll": {"_CxxThrowException", "__CxxFrameHandler3",
+                             "__std_terminate", "set_terminate"},
+        "kernel32.dll": {"ExitProcess"}, "ucrtbase.dll": {"free"},
+    },
+    "wxe-cxx.exe": {
+        "vcruntime140.dll": {"_CxxThrowException", "__CxxFrameHandler3", "__CxxFrameHandler4",
+                             "__std_terminate", "_Init_thread_header", "_Init_thread_abort",
+                             "_Init_thread_footer"},
+        "kernel32.dll": {"CloseHandle", "CreateThread", "ExitProcess",
+                         "GetExitCodeThread", "WaitForSingleObject"},
+        "ucrtbase.dll": {"free"},
+    },
+    "wxe-cxx-runtime.exe": {
+        "vcruntime140.dll": set("""
+            ??0exception@std@@QEAA@AEBV01@@Z ??0exception@std@@QEAA@PEBD@Z
+            ??1exception@std@@UEAA@XZ ??2@YAPEAX_K@Z ??3@YAXPEAX_K@Z
+            ?what@exception@std@@UEBAPEBDXZ __CxxFrameHandler3 __RTDynamicCast __RTtypeid
+            __std_type_info_compare __std_type_info_hash _purecall _set_purecall_handler""".split()),
+        "kernel32.dll": {"ExitProcess"}, "ucrtbase.dll": {"_initterm", "atexit", "exit", "free"},
+    },
     "oleaut32.dll": {},
     "kernel32.dll": {"ntdll.dll": KERNEL},
     "kernelbase.dll": {"kernel32.dll": set()},
@@ -166,6 +197,11 @@ def check(folder):
         subprocess.run(["rustc", "--edition=2021", "--cfg", "test", "-Ccodegen-units=1",
                         "-o", tool, "-"], input=PREFLIGHT, text=True, cwd=REPO, check=True)
         subprocess.run([tool, *(folder / name for name in IMPORTS)], check=True)
+        host = Path(work) / "cxxmeta"
+        subprocess.run(["clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                        REPO / "tests/compat/wxe-arm64/cxxmeta.c",
+                        REPO / "libs/libwxecore/arm64/cxxmeta.c", "-o", host], check=True)
+        subprocess.run([host], check=True)
     check_imports(folder)
     check_services(folder / "ntdll.dll")
     print(f"PASS {len(IMPORTS)} PE images, imports, service numbers, exit thunks and PEB access")
