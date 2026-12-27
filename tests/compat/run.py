@@ -193,7 +193,8 @@ def hidden_input(guest):
             guest.send(f'screendump "{path}"')
             header, _, pixels = path.read_bytes().partition(b"\n255\n")
             check(header == b"P6\n1024 768", "the stock desktop shows the Terminal")
-            return [pixels[3 * (1024 * y + 200):3 * (1024 * y + 820)] for y in range(250, 600)]
+            # Right of the first column, where the cursor blinks
+            return [pixels[3 * (1024 * y + 208):3 * (1024 * y + 820)] for y in range(250, 600)]
         finally:
             path.unlink(missing_ok=True)
 
