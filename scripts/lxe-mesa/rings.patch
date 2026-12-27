@@ -1,0 +1,38 @@
+--- a/src/virtio/vulkan/vn_pipeline.c
++++ b/src/virtio/vulkan/vn_pipeline.c
+@@ -461,9 +461,12 @@
+    if (vn_tls_get_async_pipeline_create())
+       return dev->primary_ring;
+ 
++   /* anyOS: a program gets a limited number of rings. Threads beyond that
++    * share the one of the device.
++    */
+    struct vn_ring *ring = vn_tls_get_ring(dev->instance);
+    if (!ring)
+-      return NULL;
++      return dev->primary_ring;
+ 
+    if (ring != dev->primary_ring) {
+       /* Ensure pipeline create and pipeline cache retrieval dependencies are
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -439,8 +439,17 @@
+    struct vn_cs_encoder local_enc = VN_CS_ENCODER_INITIALIZER_LOCAL(
+       create_ring_data, sizeof(create_ring_data));
+    vn_encode_vkCreateRingMESA(&local_enc, 0, ring->id, &info);
+-   vn_renderer_submit_simple(instance->renderer, create_ring_data,
+-                             vn_cs_encoder_get_len(&local_enc));
++   if (vn_renderer_submit_simple(instance->renderer, create_ring_data,
++                                 vn_cs_encoder_get_len(&local_enc)) !=
++       VK_SUCCESS) {
++      /* Nobody reads this ring. Waiting for it would never end. */
++      mtx_destroy(&ring->roundtrip_mutex);
++      vn_cs_encoder_fini(&ring->upload);
++      mtx_destroy(&ring->mutex);
++      vn_renderer_shmem_unref(instance->renderer, ring->shmem);
++      vk_free(alloc, ring);
++      return NULL;
++   }
+ 
+    return ring;
+ }

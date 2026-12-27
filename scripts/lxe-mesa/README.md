@@ -24,6 +24,7 @@ patch and curl. It builds Mesa 25.1.9 with these changes:
 | `wake.patch` | Wake the other side directly instead of polling |
 | `lost.patch` | Report a lost device when the renderer ends |
 | `commands.patch` | Build long command buffers from blocks of at most 4 MiB, because the kernel refuses larger ones |
+| `rings.patch` | Threads beyond the command rings that the kernel gives a program share the main one, instead of waiting without end |
 | `device.patch` | Come before the driver of the distribution |
 | `picture.patch` | Hand finished pictures to the X server in shared memory |
 

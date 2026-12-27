@@ -448,6 +448,12 @@ command buffer and checks every word they write, three times with other data. Ad
 `--expect 'LONG COMMANDS (PASS|FAIL)'` and read the log. It passed on 2026-12-26 with a
 virtual card and with the graphics service.
 
+`/bin/many_threads 40` builds pipelines in 40 threads at once. Every thread asks for a
+command ring of its own, but the kernel gives a program only some. The other threads
+share the main ring. Before, they waited without end. It passed on 2026-12-27 with a
+virtual card (up to 200 threads) and with the graphics service. `many_threads 40 kill`
+ends while its threads hold the rings, and the next start got rings again.
+
 The same program without a virtual card, computed by the graphics service in
 the guest. The program is the one that the build puts into the image:
 
