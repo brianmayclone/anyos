@@ -493,8 +493,11 @@ fn test_mutex_reservation(ctx: &mut TestContext) {
     ctx.expect_true(open(of(8, 500), 7, 600), "who stopped looking loses the place");
     ctx.expect_false(open(of(8, u32::MAX), 7, 5), "also when the ticks start again");
 
-    scheduler::spawn(use_lock_always, 100, "kunit/lock_always");
+    // The waiting thread first, it sleeps until the other one has begun. This
+    // test runs below both: a tick between the two starts would otherwise let
+    // the busy thread use up its whole time before the waiting one exists.
     scheduler::spawn(use_lock_sometimes, 100, "kunit/lock_wait");
+    scheduler::spawn(use_lock_always, 100, "kunit/lock_always");
     let now = crate::arch::hal::timer_current_ticks;
     let start = now();
     while turns() < WANTED_TURNS && now().wrapping_sub(start) < 3500 {
