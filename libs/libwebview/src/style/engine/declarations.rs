@@ -133,6 +133,9 @@ pub fn apply_declaration(
     } else {
         decl
     };
+    if super::bare_lengths::is_ignored(&decl.property, &decl.value) {
+        return;
+    }
     // Resolve logical dimensions against the element's axes before applying
     // the same units, percentages and resets as a physical dimension.
     let property = match decl.property {

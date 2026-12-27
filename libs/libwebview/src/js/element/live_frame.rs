@@ -164,6 +164,7 @@ impl LayoutProjection {
 
         let source = page.dom()?;
         let mut dom = view.dom_val.take().unwrap_or_else(Dom::new);
+        dom.has_doctype = source.has_doctype;
         let mut ids = BTreeMap::new();
         for old in order {
             let node = source.get(old);

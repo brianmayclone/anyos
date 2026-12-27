@@ -2530,6 +2530,8 @@ pub(super) fn make_blob_object(vm: &mut Vm, bytes: Vec<u8>, mut typ: String) -> 
     obj.set("text".into(), native_fn("text", win_blob_text));
     obj.set("arrayBuffer".into(), native_fn("arrayBuffer", win_blob_array_buffer));
     obj.set("slice".into(), native_fn("slice", win_blob_slice));
+    obj.set("stream".into(), native_fn("stream", win_blob_stream));
+    obj.set("bytes".into(), native_fn("bytes", win_blob_bytes));
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
@@ -2544,6 +2546,19 @@ fn win_blob_array_buffer(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let data = blob_data(&vm.current_this).unwrap_or_default();
     let copy = fetch::snapshot_buffer(vm, &data.borrow());
     promise_resolve_value(vm, copy)
+}
+
+fn win_blob_bytes(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let data = blob_data(&vm.current_this).unwrap_or_default();
+    let copy = fetch::snapshot_buffer(vm, &data.borrow());
+    let view = libjs::vm::native_typed_array::ctor_uint8array(vm, &[copy]);
+    promise_resolve_value(vm, view)
+}
+
+fn win_blob_stream(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let data = blob_data(&vm.current_this).unwrap_or_default();
+    let copy = fetch::snapshot_buffer(vm, &data.borrow());
+    readable::response_stream(vm, &copy)
 }
 
 fn win_blob_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {

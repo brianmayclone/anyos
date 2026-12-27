@@ -1449,9 +1449,12 @@ fn binary_blob_roundtrip_preserves_parts_offsets_slices_and_consumption() {
         });
         resp.blob().catch(() => console.log("consumed"));
         file.slice(3,4).text().then(v => console.log("lossy", v));
+        file.bytes().then(v => console.log("bytes", v instanceof Uint8Array, v.length));
+        new Response(new Blob(["ab", "c"]).stream().pipeThrough(new TextDecoderStream())
+            .pipeThrough(new TextEncoderStream())).text().then(v => console.log("stream", v));
     "#)]);
     let log = page.js_console().join(" ");
-    for expected in ["true 5 video/webm true", "255 0 7 195 132", "copy 255", "consumed", "lossy �"] {
+    for expected in ["true 5 video/webm true", "255 0 7 195 132", "copy 255", "consumed", "lossy �", "bytes true 5", "stream abc"] {
         assert!(log.contains(expected), "{log}");
     }
 }

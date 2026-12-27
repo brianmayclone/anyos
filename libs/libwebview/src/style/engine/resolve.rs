@@ -143,6 +143,7 @@ fn resolve_styles_prepared_impl(
     container_sizes: &BTreeMap<NodeId, (i32, i32)>,
 ) -> (Vec<ComputedStyle>, PseudoStyles) {
     set_viewport_size(viewport_width, viewport_height);
+    super::bare_lengths::set_quirks(!dom.has_doctype);
 
     let count = dom.nodes.len();
     let resolved_count = node_budget.unwrap_or(count).min(count);
