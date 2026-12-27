@@ -6,7 +6,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 Focus: Stabilize ([what that means](docs/releases.md)).
 
-- **Surf, web pages:** pages that choose their look with *true* and *false* now get both. The switches of MediaMarkt and Saturn were bare circles before.
+- **Surf remembers what you chose on a website**, also after you close it: sign-ins and answers to cookie notices stay until they expire. Before, some pages asked again on each visit. *Delete Website Data* in the settings removes all of it. The notices of Commerzbank, Vodafone, Aldi Nord, DKB and the Bundesagentur für Arbeit, which were missing, appear.
+- **Surf, web pages:** pages that choose their look with *true* and *false* now get both. The switches of MediaMarkt and Saturn were bare circles before. Pages that load many small program parts, such as those of ING and Aldi Nord, are complete.
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
 - **Back to the Future: The Game, episode 5** starts. A Windows function was missing for 32-bit programs, and Steam showed "Application load error".
 
