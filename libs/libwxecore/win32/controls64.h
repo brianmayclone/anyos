@@ -829,8 +829,9 @@ int WIN(SetWindowPlacement, 8) SetWindowPlacement(uintptr_t h, const Placement64
     if (p->flags || (p->show != 0 && p->show != 1 && p->show != 4 && p->show != 5 &&
                      p->show != 8 && p->show != 9 && p->show != 10))
         return fail(50);
-    u32 flags = 4 | (p->show ? 0x40 : 0x80);
-    if (!p->show || p->show == 4 || p->show == 8)
-        flags |= 0x10;
-    return SetWindowPos(h, 0, p->left, p->top, (int)width, (int)height, flags);
+    if (!SetWindowPos(h, 0, p->left, p->top, (int)width, (int)height, 0x14)) return 0;
+    if (!IsWindow(h)) return fail(1400);
+    // Showing it this way for the first time tells the program as usual.
+    ShowWindow(h, (int)p->show);
+    return 1;
 }
