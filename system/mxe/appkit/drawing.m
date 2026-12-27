@@ -213,14 +213,17 @@ SAME(labelFontOfSize, 10) SAME(menuFontOfSize, 13) SAME(menuBarFontOfSize, 13) S
 - (void)set { }
 @end
 
+CTTextAlignment NSTextAlignmentToCTTextAlignment(NSTextAlignment a) { return a == NSTextAlignmentRight ? kCTTextAlignmentRight : a == NSTextAlignmentCenter ? kCTTextAlignmentCenter : (CTTextAlignment)a; }
+NSTextAlignment NSTextAlignmentFromCTTextAlignment(CTTextAlignment a) { return a == kCTTextAlignmentRight ? NSTextAlignmentRight : a == kCTTextAlignmentCenter ? NSTextAlignmentCenter : (NSTextAlignment)a; }
 @implementation NSParagraphStyle (AppKit)
 + (NSParagraphStyle *)defaultParagraphStyle { static NSParagraphStyle *p; static dispatch_once_t o; dispatch_once(&o, ^{ p = [[NSParagraphStyle alloc] init]; }); return p; }
 // AppKit counts like CoreText, only the types have other sizes.
 #define GET(type, inner, getter, Spec) - (type)getter { inner v = 0; CTParagraphStyleGetValueForSpecifier((CTParagraphStyleRef)self, kCTParagraphStyleSpecifier##Spec, sizeof v, &v); return (type)v; }
-#define EACH(X) X(CGFloat, CGFloat, lineSpacing, setLineSpacing, LineSpacing) X(CGFloat, CGFloat, paragraphSpacing, setParagraphSpacing, ParagraphSpacing) X(CGFloat, CGFloat, headIndent, setHeadIndent, HeadIndent) X(CGFloat, CGFloat, tailIndent, setTailIndent, TailIndent) X(CGFloat, CGFloat, firstLineHeadIndent, setFirstLineHeadIndent, FirstLineHeadIndent) X(CGFloat, CGFloat, minimumLineHeight, setMinimumLineHeight, MinimumLineHeight) X(CGFloat, CGFloat, maximumLineHeight, setMaximumLineHeight, MaximumLineHeight) X(CGFloat, CGFloat, lineHeightMultiple, setLineHeightMultiple, LineHeightMultiple) X(CGFloat, CGFloat, paragraphSpacingBefore, setParagraphSpacingBefore, ParagraphSpacingBefore) X(CGFloat, CGFloat, defaultTabInterval, setDefaultTabInterval, DefaultTabInterval) X(NSTextAlignment, CTTextAlignment, alignment, setAlignment, Alignment) X(NSLineBreakMode, CTLineBreakMode, lineBreakMode, setLineBreakMode, LineBreakMode) X(NSWritingDirection, CTWritingDirection, baseWritingDirection, setBaseWritingDirection, BaseWritingDirection)
+#define EACH(X) X(CGFloat, CGFloat, lineSpacing, setLineSpacing, LineSpacing) X(CGFloat, CGFloat, paragraphSpacing, setParagraphSpacing, ParagraphSpacing) X(CGFloat, CGFloat, headIndent, setHeadIndent, HeadIndent) X(CGFloat, CGFloat, tailIndent, setTailIndent, TailIndent) X(CGFloat, CGFloat, firstLineHeadIndent, setFirstLineHeadIndent, FirstLineHeadIndent) X(CGFloat, CGFloat, minimumLineHeight, setMinimumLineHeight, MinimumLineHeight) X(CGFloat, CGFloat, maximumLineHeight, setMaximumLineHeight, MaximumLineHeight) X(CGFloat, CGFloat, lineHeightMultiple, setLineHeightMultiple, LineHeightMultiple) X(CGFloat, CGFloat, paragraphSpacingBefore, setParagraphSpacingBefore, ParagraphSpacingBefore) X(CGFloat, CGFloat, defaultTabInterval, setDefaultTabInterval, DefaultTabInterval) X(NSLineBreakMode, CTLineBreakMode, lineBreakMode, setLineBreakMode, LineBreakMode) X(NSWritingDirection, CTWritingDirection, baseWritingDirection, setBaseWritingDirection, BaseWritingDirection)
 #define X(t, i, g, s, S) GET(t, i, g, S)
 EACH(X)
 #undef X
+- (NSTextAlignment)alignment { CTTextAlignment v = 0; CTParagraphStyleGetValueForSpecifier((CTParagraphStyleRef)self, kCTParagraphStyleSpecifierAlignment, sizeof v, &v); return NSTextAlignmentFromCTTextAlignment(v); }
 @end
 // In CoreText: changes one value of a paragraph style that is still being made.
 extern void _MXEParagraphSet(CTParagraphStyleRef p, CTParagraphStyleSpecifier s, const void *v);
@@ -229,6 +232,7 @@ extern void _MXEParagraphSet(CTParagraphStyleRef p, CTParagraphStyleSpecifier s,
 #define X(t, i, g, s, S) - (void)s:(t)value { i v = (i)value; _MXEParagraphSet((CTParagraphStyleRef)self, kCTParagraphStyleSpecifier##S, &v); }
 EACH(X)
 #undef X
+- (void)setAlignment:(NSTextAlignment)a { CTTextAlignment v = NSTextAlignmentToCTTextAlignment(a); _MXEParagraphSet((CTParagraphStyleRef)self, kCTParagraphStyleSpecifierAlignment, &v); }
 - (void)setParagraphStyle:(NSParagraphStyle *)p {
 #define X(t, i, g, s, S) [self s:[p g]];
   EACH(X)

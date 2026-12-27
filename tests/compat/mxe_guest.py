@@ -156,7 +156,7 @@ def main():
                    ("mac encode | grep -i -e checks -e fail", "encode: 423 checks, 0 failures"),
                    ("mac drag | grep -i -e checks -e fail", "drag: 23 checks, 0 failures"),
                    ("mac print | grep -i -e checks -e fail", "79 checks, 0 failures"),
-                   ("mac cells | grep -i -e checks -e fail", "cells: 33 checks, 0 failures"),
+                   ("mac cells | grep -i -e checks -e fail", "cells: 45 checks, 0 failures"),
                    ("mac watch | grep -i -e checks -e fail", "watch: 17 checks, 0 failures"),
                    ("mac events | grep -i -e checks -e fail", "events: 22 checks, 0 failures"),
                    ("mac ports | grep -i -e checks -e fail", "ports: 76 checks, 0 failures"),

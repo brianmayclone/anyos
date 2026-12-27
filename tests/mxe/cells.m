@@ -42,6 +42,28 @@ static long red(NSBitmapImageRep *b) {
   return n;
 }
 // Text with a look of its own, and the steps that programs replace. SWT does both.
+// Where the drawn text begins and ends.
+static void ends(NSView *v, NSInteger *from, NSInteger *to) {
+  NSBitmapImageRep *b = drawn(v); *from = b.pixelsWide; *to = -1;
+  for (NSInteger x = 0; x < b.pixelsWide; x++) for (NSInteger y = 0; y < b.pixelsHigh; y++) { NSColor *c = [b colorAtX:x y:y]; if (c.alphaComponent > .5 && c.redComponent > .5) { if (x < *from) *from = x; if (x > *to) *to = x; } }
+}
+// The numbers for the middle and the right are not the same for both kinds of computers.
+static void sides(void) {
+  NSTextField *f = [NSTextField labelWithString:@"Side"]; f.frame = NSMakeRect(0, 0, 200, 20); f.textColor = NSColor.redColor; NSInteger a, b;
+#if defined(__x86_64__)
+  CHECK(NSTextAlignmentRight == 1 && NSTextAlignmentCenter == 2 && NSImageResizingModeStretch == 0);
+#else
+  CHECK(NSTextAlignmentRight == 2 && NSTextAlignmentCenter == 1 && NSImageResizingModeStretch == 1);
+#endif
+  for (int way = 0; way < 2; way++) for (int i = 0; i < 3; i++) {
+    NSTextAlignment all[] = {NSTextAlignmentLeft, NSTextAlignmentCenter, NSTextAlignmentRight};
+    if (way) { NSMutableParagraphStyle *p = [[NSMutableParagraphStyle alloc] init]; p.alignment = all[i]; CHECK(p.alignment == all[i]); f.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Side" attributes:@{NSParagraphStyleAttributeName: p}]; } else f.alignment = all[i];
+    ends(f, &a, &b); CHECK(i == 0 ? a < 10 && b < 60 : i == 1 ? a > 70 && b < 130 : a > 140 && b > 180);
+  }
+  // A long text asks for more lines where it has less room.
+  NSCell *c = [[NSCell alloc] initTextCell:@"A long text that needs more than one line here"]; c.wraps = YES; NSSize one = c.cellSize, more = [c cellSizeForBounds:NSMakeRect(0, 0, one.width / 2.5, 1000)];
+  CHECK(more.width <= one.width / 2.5 && more.height >= one.height * 2.5); CHECK([c cellSizeForBounds:NSMakeRect(0, 0, 1000, 1000)].height == one.height);
+}
 static void titles(void) {
   NSButton *b = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 120, 28)]; b.title = @"Next";
   CHECK([b.attributedTitle.string isEqual:@"Next"] && !red(drawn(b)));
@@ -72,7 +94,7 @@ static void wide(void) {
 
 int main(int argc, char **argv) {
   @autoreleasepool {
-    [NSApplication sharedApplication]; combo(); titles(); NSView *all = [[Flipped alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; CGFloat y = 10;
+    [NSApplication sharedApplication]; combo(); sides(); titles(); NSView *all = [[Flipped alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; CGFloat y = 10;
     NSButton *push = [NSButton buttonWithTitle:@"Push" target:nil action:NULL], *main = [NSButton buttonWithTitle:@"Default" target:nil action:NULL], *check = [NSButton checkboxWithTitle:@"Checked" target:nil action:NULL], *radio = [NSButton radioButtonWithTitle:@"Radio" target:nil action:NULL];
     main.keyEquivalent = @"\r"; check.state = NSControlStateValueOn; NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 160, 28) pullsDown:NO]; [list addItemsWithTitles:@[@"One", @"Two"]]; [list selectItemAtIndex:1];
     NSSlider *slide = [NSSlider sliderWithValue:30 minValue:0 maxValue:100 target:nil action:NULL]; NSProgressIndicator *bar = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 160, 12)]; bar.indeterminate = NO; bar.doubleValue = 60; NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 160, 28)]; field.stringValue = @"Text"; ((NSCell *)field.cell).bezeled = YES;

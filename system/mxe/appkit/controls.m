@@ -65,7 +65,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_pad:(BOOL)y { _padded = y; } - (NSRect)_seen { return _padded && _translates ? NSInsetRect(_frame, 5, 1) : _frame; }
 - (BOOL)_stays { return _type == NSButtonTypePushOnPushOff || _type == NSButtonTypeToggle || _type == NSButtonTypeOnOff; }
 - (void)_show {
-  int k = [self _part]; if (k != KIND_BUTTON && k != KIND_ICON_BUTTON) { control_set(self, SET_STATE, _state != 0); return; } BOOL on = _state && [self _stays], lit = (on && !_second && !(_plain && [self _pictured])) || [_key isEqual:@"\r"]; if (lit || [self _stays]) control_set(self, SET_COLOR, lit ? argb([NSColor controlAccentColor]) : 0); if (k != KIND_ICON_BUTTON || !_number) return;
+  int k = [self _part]; if (k != KIND_BUTTON && k != KIND_ICON_BUTTON) { control_set(self, SET_STATE, _state != 0); return; } BOOL on = _state && [self _stays], lit = (on && !_second && !(_plain && [self _pictured])) || [_key isEqual:@"\r"]; if ((lit || [self _stays]) && [self _kind] == k) control_set(self, SET_COLOR, lit ? argb([NSColor controlAccentColor]) : 0); if (k != KIND_ICON_BUTTON || !_number) return;
   control_set(self, SET_FLAT, _plain || [self _low]); NSColor *c = lit ? [NSColor whiteColor] : _tint; NSSize s = NSMakeSize(_frame.size.width - (_plain ? 0 : 4), _frame.size.height - (_plain ? 0 : 4)); control_picture(self, 0, 0, NO, picture_data(on && _second ? _second : _image, s, c));
 }
 - (void)_describe { _made = [self _part]; [super _describe]; NSColor *c = colour_of([self _ownTitle]); if (c) control_set(self, SET_TEXT_COLOR, argb(c)); }
