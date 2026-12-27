@@ -200,6 +200,7 @@ const FILE_ATTRIBUTE_READONLY: u32 = 0x0000_0001;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
 const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
 const GENERIC_WRITE: u64 = 0x4000_0000;
+const GENERIC_ALL: u64 = 0x1000_0000;
 const FILE_WRITE_DATA: u64 = 0x0000_0002;
 const FILE_APPEND_DATA: u64 = 0x0000_0004;
 const CREATE_NEW: u64 = 1;
@@ -2729,7 +2730,7 @@ fn open_wxe_file_handle(
     }
     let native = dos_path_to_native(path).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
     let reservation = sharing::Reservation::acquire(&native, desired_access, share)?;
-    let wants_write = (desired_access & (GENERIC_WRITE | FILE_WRITE_DATA)) != 0;
+    let wants_write = (desired_access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA)) != 0;
     let append_only = !wants_write && (desired_access & FILE_APPEND_DATA) != 0;
     let create = matches!(creation, CREATE_NEW | CREATE_ALWAYS | OPEN_ALWAYS);
     let truncate = matches!(creation, CREATE_ALWAYS | TRUNCATE_EXISTING);

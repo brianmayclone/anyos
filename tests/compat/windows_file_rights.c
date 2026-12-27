@@ -66,5 +66,10 @@ void start(void) {
     CHECK(19, CloseHandle(file) && WriteFile(copy, "x", 1, &n, 0) && !WriteFile(again, "x", 1, &n, 0));
     CHECK(20, CloseHandle(copy) && !WriteFile(again, "x", 1, &n, 0) && GetLastError() == 5 && CloseHandle(again));
     CHECK(21, CloseHandle(self) && DeleteFileW(NAME));
+    // GENERIC_ALL includes writing
+    file = CreateFileW(NAME, 0x10000000, 0, 0, 1, 0x04000100, 0);
+    CHECK(22, file != BAD && WriteFile(file, "all", 3, &n, 0) && n == 3 && !SetFilePointer(file, 0, 0, 0));
+    CHECK(23, ReadFile(file, data, 3, &n, 0) && n == 3 && data[2] == 'l' && CloseHandle(file));
+    CHECK(24, CreateFileW(NAME, READ, 0, 0, 3, 0x80, 0) == BAD); // it was deleted with its handle
     ExitProcess(0);
 }
