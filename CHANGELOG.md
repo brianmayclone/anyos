@@ -215,6 +215,10 @@ this version no longer maintains.
 - **Windows programs for 32 bit can open several dialog windows** at the same time. Before, a second one stayed away without a message, unless it belonged to a dialog that blocks its owner.
 - **Windows programs, buttons with their own look:** text that a 32-bit program writes on such a button stays visible. Before, anyOS painted over it.
 - **Windows programs, threads:** libraries now hear about the end of every thread, and a new thread calls a library only after that library has finished its start.
+- **More Mac apps start:** Thunderbird, Krita, Shotcut and Prism Launcher now start and can be used. VLC no longer fails at its first start.
+- **Mac apps:** a request that the desktop cannot fulfil no longer closes the app, and a question beside an open file dialog can be answered.
+- **Mac apps for Apple processors:** text and buttons that belong in the middle or at the right edge are there. The two were swapped before.
+- **Mac apps with a protected part, such as browsers:** that part can reach the internet if the app allows it, but neither this computer's own services nor its network settings.
 
 ## 0.5.6640 (2026-12-27)
 

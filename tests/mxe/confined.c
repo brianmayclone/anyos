@@ -175,6 +175,12 @@ static void only_reads(void) {
   // Told of links and addresses at most: every other group is refused.
   for (int g = 0; g < 32; g++) if (g != 0 && g != 1 && g != 4 && g != 8) { name.groups = 1u << g; CHECK(linux_call(49, s, (long)&name, sizeof name, 0, 0, 0) < 0); }
   name.groups = 0x111; CHECK(linux_call(49, s, (long)&name, sizeof name, 0, 0, 0) == 0);
+  // The older way: flags, address, mask, routes, name, hardware address, size, up to the queue, and of both interfaces.
+  const uint32_t requests[] = {0x8914, 0x8916, 0x891a, 0x890b, 0x890c, 0x8923, 0x8924, 0x8922, 0x8918, 0x891c, 0x8936, 0x8943, 0x8953, 0x8955}; const long inet = linux_call(41, 2, 2, 0, 0, 0, 0); CHECK(inet >= 0);
+  for (size_t i = 0; i < sizeof requests / 4; i++) for (int n = 0; n < 2; n++) for (int up = 0; up < 2; up++) {
+    union { char name[16]; uint8_t all[120]; } q = {.name = {0}}; strcpy(q.name, n ? "eth0" : "lo"); q.all[16] = up ? 0x49 : 0; // up, loopback, running
+    CHECK(linux_call(16, inet, requests[i], (long)&q, 0, 0, 0) == NOT_PERMITTED); CHECK(linux_call(16, s, requests[i], (long)&q, 0, 0, 0) == NOT_PERMITTED); }
+  linux_call(3, inet, 0, 0, 0, 0, 0);
   memset(&m, 0, sizeof m); m.size = 40; m.kind = 22; m.flags = 0x301; CHECK(linux_call(44, s, (long)&m, sizeof m, 0, 0, 0) == sizeof m); linux_call(3, s, 0, 0, 0, 0, 0); // the list itself
 }
 #else
