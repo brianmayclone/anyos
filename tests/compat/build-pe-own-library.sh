@@ -7,11 +7,12 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 LoadLibraryA@4 GetProcAddress@8 >"$tmp/kernel32.def"
 printf '%s\n' 'LIBRARY avrt.dll' EXPORTS AvRevertMmThreadCharacteristics@4 >"$tmp/avrt.def"
+printf '%s\n' 'LIBRARY d3dcompiler_47.dll' EXPORTS D3DCreateBlob@8 >"$tmp/d3dcompiler_47.def"
 for bits in 32 64; do
     if [[ $bits == 32 ]]; then machine=i386 target=i686 link=x86 strip=; else machine=i386:x86-64 target=x86_64 link=x64 strip='s/@[0-9]+$//'; fi
     out=$1/own$bits
     mkdir -p "$out"
-    for dll in kernel32 avrt; do
+    for dll in kernel32 avrt d3dcompiler_47; do
         sed -E "$strip" "$tmp/$dll.def" >"$tmp/now.def"
         llvm-dlltool -m "$machine" -k -d "$tmp/now.def" -l "$tmp/$dll.lib"
     done
@@ -25,5 +26,5 @@ for bits in 32 64; do
             "/implib:$tmp/unused.lib" "$tmp/library.obj"
     done
     lld-link /machine:$link /nodefaultlib /entry:mainCRTStartup /subsystem:console "/out:$out/own.exe" \
-        "$tmp/own.obj" "$tmp"/{kernel32,avrt}.lib
+        "$tmp/own.obj" "$tmp"/{kernel32,avrt,d3dcompiler_47}.lib
 done

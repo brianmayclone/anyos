@@ -137,7 +137,8 @@ gets its own.
 sources. The build needs `gcc-mingw-w64-x86-64-posix`, `gcc-mingw-w64-i686-posix`,
 `bison` and `flex`, and keeps its result in `~/.cache/anyos/wxe-d3dcompiler`. Set
 `-DANYOS_WXE_D3DCOMPILER=OFF` to leave it out deliberately.
-`bash tests/graphics/build-d3dcompiler.sh` builds the probes.
+`bash tests/graphics/build-d3dcompiler.sh` builds the probes. `tests/compat/build-pe-own-library.sh`
+builds one that brings its own copy.
 
 ## Direct3D 11 for PE32+
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-// A program that brings libraries with the names of system libraries gets its
-// own, both for an import and for LoadLibrary. Exit code 0, else the failed step.
-// The same source builds the libraries, whose functions return numbers that the
+// A program that brings its own d3dcompiler_47.dll gets that one, both for an
+// import and for LoadLibrary. Its own avrt.dll is a name that WXE provides itself:
+// it must start all the same. Exit code 0, else the failed step.
+// The same source builds the libraries. Their functions return numbers that the
 // ones of the system never return.
 #ifdef LIBRARY
 __declspec(dllexport) int __stdcall AvRevertMmThreadCharacteristics(void *handle) {
@@ -19,11 +20,14 @@ int __stdcall DllMain(void *module, unsigned reason, void *reserved) {
 #else
 #define API __declspec(dllimport)
 API int __stdcall AvRevertMmThreadCharacteristics(void *);
+API int __stdcall D3DCreateBlob(void *, void *);
 API void *__stdcall LoadLibraryA(const char *);
 API void *__stdcall GetProcAddress(void *, const char *);
 API void __stdcall ExitProcess(unsigned);
 void __cdecl mainCRTStartup(void) {
-    if (AvRevertMmThreadCharacteristics(0) != 4711) ExitProcess(1);
+    int avrt = AvRevertMmThreadCharacteristics(0);
+    if (avrt && avrt != 4711) ExitProcess(1);
+    if (D3DCreateBlob(0, 0) != 4712) ExitProcess(5);
     void *compiler = LoadLibraryA("d3dcompiler_47.dll");
     if (!compiler) ExitProcess(2);
     int(__stdcall *blob)(void *, void *) = (int(__stdcall *)(void *, void *))GetProcAddress(compiler, "D3DCreateBlob");
