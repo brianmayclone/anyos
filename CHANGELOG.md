@@ -27,7 +27,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Mac apps:** sorting, comparing texts and locks between threads are much faster, above all in apps for Apple processors.
 - **Mac apps draw faster:** text appears many times faster because each letter is worked out only once, and areas, round shapes and pictures of another size take a half to a tenth of the time.
 - **Mac apps:** an app for Apple processors no longer ends when it uses an address with a mark in its upper byte and has no handler for faults.
-- **Windows games with 32 bits run faster and more reliably:** their memory needs far fewer calls into the system, and sound that is read slightly past its end no longer closes a game.
 - **Windows games with 32 bits run faster and more reliably:** asking for a small piece of memory took about 800 nanoseconds and now takes 25, because it no longer calls into the system. Sound that is read slightly past its end no longer closes a game.
 - **Closing Windows games:** the close button ends games that before went on without a window.
 - **Full screen:** a window that is larger than the desktop and then fills the screen no longer shows scroll bars.
