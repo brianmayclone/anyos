@@ -242,7 +242,11 @@ static const W *explain(void) {
     case NOT_FOUND: return L"The installation package could not be opened. Check that the file exists.";
     case 1605: return L"This product is not installed.";
     case 1612: return L"The files of this installation package are missing.";
-    case 1620: return L"This installation package is damaged or needs Windows Installer features that are not supported yet.";
+    case 1620:
+        // The product is known once the tables of the package could be read.
+        return *code ? L"This package needs Windows Installer features that anyOS does not support yet."
+                     : L"This installation package is damaged. Download it again and try once more.";
+    case 1638: return L"Another version of this product is already installed. Remove it first, then install this one.";
     case BAD_COMMAND: return L"The command line is not valid.\n\nmsiexec /i package.msi [/qn] [/l*v log] [PROPERTY=value]\nmsiexec /x package.msi or {ProductCode} [/qn]";
     case NOT_IMPLEMENTED: return L"This Windows Installer option is not supported.";
     default: return L"The installation could not be completed.";

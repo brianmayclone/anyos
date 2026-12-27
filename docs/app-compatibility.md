@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**519 app and platform combinations** · 216 Linux · 52 Windows · 227 Android · 24 macOS
+**520 app and platform combinations** · 216 Linux · 53 Windows · 227 Android · 24 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -257,7 +257,8 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
 | [0 A.D. 0.28.0](https://github.com/brianmayclone/anyos/issues/1186) | Windows · WXE | ✓ | ✓ | Trained a worker, switched fullscreen modes and played stereo audio. Requires a separate [graphics provider and runtime DLLs](wxe/ui.md). |
-| [7-Zip 26.06](wxe/everyday-apps.md) | Windows · WXE | ✓ | ✓ | The EXE installed. File Manager, GUI worker and CLI packed and extracted identical bytes. File Manager needed a restart to show the archive. A close-time error and MSI failure remain. |
+| [7-Zip 25.01, MSI package](https://github.com/brianmayclone/anyos/issues/2416) | Windows · WXE | ✓ | ? | The official 64-bit package installed on a system without 7-Zip and over the EXE of the same version. File Manager opened. The package was removed again. Archives were not packed with this copy. A newer package does not replace an older one yet. Checked on 27 December 2026. |
+| [7-Zip 26.06](wxe/everyday-apps.md) | Windows · WXE | ✓ | ✓ | The EXE installed. File Manager, GUI worker and CLI packed and extracted identical bytes. File Manager needed a restart to show the archive. A close-time error remains. The MSI is refused over files of an older version ([#2419](https://github.com/brianmayclone/anyos/issues/2419)). |
 | [7-Zip Extra 26.06](../tests/compat/windows_archive.py) | Windows · WXE | ? | ✓ | Compressed and extracted a Unicode filename with the portable CLI. An independent reader verified every byte. |
 | [Act of Aggression](https://github.com/brianmayclone/anyos/issues/2377) | Windows · WXE | ✓ | ✓ | Installed by Steam. Fought a skirmish with mouse and keyboard, built a refinery, saved, loaded, quit and started again. 60 frames per second at 1920×1080 in the first minutes of a battle, the limit of the screen, in a virtual machine with Vulkan on an RTX 5090. The game needs a separate Direct3D 11 library for 32-bit programs. The films and the moving background of the menu are missing, because `WMVCore.dll` is not there. The campaign was not tested. |
 | [Age of Empires II HD](https://github.com/brianmayclone/anyos/issues/2392) | Windows · WXE | ✓ | ✓ | Installed by Steam and started from there through its launcher, also a second time. Played a random map with new villagers and food, saved, loaded and quit. About 58 pictures per second in a match at 1920×1080 with the system log off, in a virtual machine with VirGL on an RTX 5090. It was clearly slower while other programs kept the host busy. The lower parts of some letters are cut off. |

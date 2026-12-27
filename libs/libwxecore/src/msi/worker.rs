@@ -1099,6 +1099,37 @@ fn related(db: &super::Streams, op: u16, drive: &str) -> Result<(), u32> {
     Ok(())
 }
 
+/// A search may find the directory of an earlier installation. It counts like
+/// one that the user has chosen, so the receipt names it for the removal.
+fn found_directories(
+    db: &super::Streams,
+    search: &super::appsearch::Search,
+    options: &mut super::options::Options,
+    drive: &str,
+) -> Result<(), u32> {
+    let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+    let found = super::folders::found(db, &pool, &search.values).ok_or(BAD_PACKAGE)?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    // A repetition finds what the first installation has written itself. The
+    // product stays where it is.
+    let code = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
+    let stored = cached(drive, code, false)?.map(|(_, _, stored)| stored);
+    for (id, path) in found {
+        let path = match &stored {
+            None => path.into(),
+            Some(stored) => {
+                let known = stored.split(';').find_map(|f| f.strip_prefix(id)?.strip_prefix('='));
+                let Some(known) = known else { continue };
+                format!("C:\\{}", known.replace('/', "\\"))
+            }
+        };
+        options.values.insert(id.into(), path);
+    }
+    Ok(())
+}
+
 fn prepare(
     terminal: &mut Terminal,
     db: &super::Streams,
@@ -1107,7 +1138,11 @@ fn prepare(
     drive: &str,
 ) -> Result<super::options::Options, u32> {
     if db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
-        options.search = Some(search(db, &options, drive)?);
+        let search = search(db, &options, drive)?;
+        if op == 1 {
+            found_directories(db, &search, &mut options, drive)?;
+        }
+        options.search = Some(search);
     }
     if op == 1 {
         let pool = super::strings(db).ok_or(BAD_PACKAGE)?;

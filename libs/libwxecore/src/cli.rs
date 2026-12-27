@@ -785,7 +785,11 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     let quoted = alloc::format!("\"{}\"", path);
     match launch(&engine, &["/i", &quoted]) {
         Some(0 | 1641 | 3010) => Ok(()),
-        Some(1602) => Ok(()), // User cancelled.
+        // The installer explains its own results, a cancellation needs no word.
+        Some(code) if code < 0x10000 => {
+            println!("wxe: Windows Installer ended with {}", code);
+            Ok(())
+        }
         _ => Err("Windows Installer could not install this package."),
     }
 }

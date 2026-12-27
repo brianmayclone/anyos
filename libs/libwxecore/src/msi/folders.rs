@@ -1,6 +1,6 @@
 //! Type 51 folder references are WXE logical properties. They never refer
 //! to the host environment, raw package paths or caller-provided paths.
-use alloc::{collections::BTreeMap, string::String};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 pub(super) type Aliases<'a> = BTreeMap<&'a str, &'static str>;
 
@@ -55,6 +55,24 @@ pub(super) fn overrides<'a>(
         }
         if let Some(value) = values.get(id).filter(|v| !v.is_empty()) {
             result.insert(id, guest_path(value)?);
+        }
+    }
+    Some(result)
+}
+
+/// The directories of the package that a search has found on this drive.
+pub(super) fn found<'a, 'v>(
+    db: &super::Streams,
+    pool: &[&'a str],
+    values: &'v BTreeMap<String, Option<String>>,
+) -> Option<Vec<(&'a str, &'v str)>> {
+    let mut result = Vec::new();
+    let table = db.get("!Directory").map_or(&[][..], |t| &t[..]);
+    for row in 0..table.len() / 6 {
+        let id = *pool.get(super::word(table, 2 * row)?)?;
+        let Some(Some(path)) = values.get(id) else { continue };
+        if canonical(id).is_none() && guest_path(path).is_some_and(|p| !p.is_empty()) {
+            result.push((id, path.as_str()));
         }
     }
     Some(result)

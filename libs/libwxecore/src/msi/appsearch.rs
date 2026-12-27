@@ -174,7 +174,19 @@ pub(super) fn query(
         }
     }
     let mut remaining = 1024 * 1024usize;
+    // Components first, then the registry, then directories (Windows
+    // Installer SDK, "AppSearch Table"). A value that is found replaces an
+    // earlier one, so a property may have several searches.
+    let mut order = Vec::with_capacity(rows);
     for i in 0..rows {
+        let id = text(table, 2 * (rows + i))?;
+        order.push((
+            if components.contains_key(id) { 0 } else if locators.contains_key(id) { 1 } else { 2 },
+            i,
+        ));
+    }
+    order.sort_unstable();
+    for (_, i) in order {
         let prop = text(table, 2 * i)?;
         let id = text(table, 2 * (rows + i))?;
         if !identifier(prop) || !identifier(id) {
@@ -187,7 +199,6 @@ pub(super) fn query(
                 prop,
                 "ADDLOCAL" | "REINSTALL" | "REMOVE" | "INSTALLLEVEL" | "ALLUSERS" | "REBOOT"
             )
-            || result.values.contains_key(prop)
         {
             result.unsupported += 1;
             continue;
@@ -261,7 +272,7 @@ pub(super) fn query(
                 .and_then(|s| s.strip_suffix(']'))
                 .is_some_and(|k| identifier(k) && !props.contains_key(k))
             {
-                result.values.insert(prop.into(), None);
+                result.values.entry(prop.into()).or_insert(None);
                 continue;
             }
             let (Some(key), Some(name)) = (expand(key, &props), expand(name, &props)) else {
@@ -312,7 +323,9 @@ pub(super) fn query(
             }
             None => None,
         };
-        result.values.insert(prop.into(), value);
+        if value.is_some() || !result.values.contains_key(prop) {
+            result.values.insert(prop.into(), value);
+        }
     }
     Ok(result)
 }
@@ -345,6 +358,83 @@ mod tests {
         assert!(format_value(1, b"x").is_none());
         assert!(format_value(1, b"x\0\0\0y\0").is_none());
         assert!(format_value(4, b"1").is_none());
+    }
+
+    // Tables hold numbers of strings, column after column.
+    fn table(pool: &mut Vec<&'static str>, rows: &[&[&'static str]]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for column in 0..rows[0].len() {
+            for row in rows {
+                let text = row[column];
+                let value = match text.strip_prefix('=') {
+                    Some(number) => number.parse::<u16>().unwrap() ^ 0x8000,
+                    None if text.is_empty() => 0,
+                    None => {
+                        let at = pool.iter().position(|s| *s == text).unwrap_or_else(|| {
+                            pool.push(text);
+                            pool.len() - 1
+                        });
+                        at as u16 + 1
+                    }
+                };
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn several_searches_set_one_property() {
+        let mut pool = Vec::new();
+        let mut db = Streams::new();
+        let rows: &[&[&'static str]] = &[
+            &["INSTALLDIR", "Machine"],
+            &["INSTALLDIR", "Machine64"],
+            &["INSTALLDIR", "User"],
+            &["OTHER", "User"],
+        ];
+        db.insert("!AppSearch".into(), table(&mut pool, rows));
+        let rows: &[&[&'static str]] = &[
+            &["Machine", "=2", r"Software\Demo", "Path", "=2"],
+            &["Machine64", "=2", r"Software\Demo", "Path64", "=2"],
+            &["User", "=1", r"Software\Demo", "Path", "=2"],
+        ];
+        db.insert("!RegLocator".into(), table(&mut pool, rows));
+        let rows: &[&[&'static str]] =
+            &[&["TARGETDIR", "", "SourceDir"], &["INSTALLDIR", "TARGETDIR", "Demo"]];
+        db.insert("!Directory".into(), table(&mut pool, rows));
+        let mut index = alloc::vec![0; 4];
+        let mut data = Vec::new();
+        for text in &pool {
+            index.extend_from_slice(&(text.len() as u16).to_le_bytes());
+            index.extend_from_slice(&1u16.to_le_bytes());
+            data.extend_from_slice(text.as_bytes());
+        }
+        db.insert("!_StringPool".into(), index);
+        db.insert("!_StringData".into(), data);
+        let run = |known: &[(u32, &str, &str)]| {
+            let search = query(&db, &Default::default(), |root, _, name| {
+                Ok(known.iter().find(|k| (k.0, k.1) == (root, name)).map(|k| {
+                    (1, k.2.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>())
+                }))
+            })
+            .unwrap();
+            assert_eq!(search.unsupported, 0);
+            let names = strings(&db).unwrap();
+            let found = super::super::folders::found(&db, &names, &search.values).unwrap();
+            (search.values["INSTALLDIR"].clone(), found.len())
+        };
+        // Nothing there, one of them there, and a later result replaces an earlier one.
+        assert_eq!(run(&[]), (None, 0));
+        assert_eq!(run(&[(2, "Path", r"C:\Old\")]), (Some(r"C:\Old\".into()), 1));
+        assert_eq!(
+            run(&[(2, "Path", r"C:\Old\"), (1, "Path", r"C:\Mine\")]),
+            (Some(r"C:\Mine\".into()), 1)
+        );
+        // What cannot be a place for files on drive C is no destination.
+        for bad in [r"D:\Old\", r"C:\", r"C:\..\Old"] {
+            assert_eq!(run(&[(2, "Path64", bad)]), (Some(bad.into()), 0));
+        }
     }
 
     #[test]
