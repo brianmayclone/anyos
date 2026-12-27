@@ -161,6 +161,7 @@ Without a window, for tests:
 | The work of the program for anyOS (`libs/libprep`) | Tested on Linux with a local server: resume, cancellation, damaged downloads |
 | The window of the program for anyOS | Tested in a VM: selection, cancel and resume, failure without a network. In its ISO file only the expected blocks differ from the release, and the driver files are unchanged. That file was not started |
 | Window, download, drivers and ISO file on Linux, Windows and macOS | Tested |
+| ISO file from the public anyOS 0.5.6893 with all 30 packages, made on Linux | Tested: checksum matches, every driver file arrived unchanged. That file was not started |
 | Start of such an ISO from a virtual USB stick, installation to NVMe | Tested in a VM with all 34 packages: every file arrived |
 | The same with a test build of anyOS 0.5, also started as a CD | Tested in a VM with 30 packages: every file arrived unchanged, and an emulated Bluetooth radio worked at the first start without internet |
 | Writing a drive | Tested with virtual drives on all three systems, not yet with a real stick |
