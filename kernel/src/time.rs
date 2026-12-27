@@ -17,6 +17,7 @@ static BOOT_OFFSET_NS: AtomicU64 = AtomicU64::new(0);
 static INITIALISED: AtomicBool = AtomicBool::new(false);
 
 /// Konvertiert (Jahr, Monat, Tag, Stunde, Minute, Sekunde) UTC in Unix-Sekunden.
+#[cfg(target_arch = "x86_64")]
 fn ymd_hms_to_unix(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8) -> u64 {
     const CUMUL: [u32; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
     let year = if year < 1970 { 1970u32 } else { year as u32 };
@@ -53,7 +54,7 @@ pub fn clock_was_set(unix: u64) {
 /// Liefert die aktuelle Unix-Zeit in Sekunden (UTC).
 ///
 /// Auf x86_64: einmaliger RTC-Read beim ersten Aufruf, danach PIT-relativ.
-/// Auf anderen Architekturen: Epoch (0), bis ein Plattform-RTC-Pfad existiert.
+/// Auf ARM64: ebenso, mit der PL031 und dem Zähler des Prozessors.
 pub fn wall_clock_unix_secs() -> u64 {
     wall_clock_unix_ms() / 1000
 }
@@ -76,25 +77,30 @@ pub fn wall_clock_unix_ms() -> u64 {
 
 /// UTC in nanoseconds, on the same time base.
 pub fn wall_clock_unix_ns() -> u64 {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let now = crate::arch::x86::pit::elapsed_ns();
-        if !INITIALISED.load(Ordering::Acquire) {
-            let t = crate::drivers::rtc::read_time();
-            let unix = ymd_hms_to_unix(t.year, t.month, t.day, t.hours, t.minutes, t.seconds);
-            // Races sind harmlos: letzter Schreiber gewinnt, beide sehen die
-            // gleiche RTC-Sekunde (±1).
-            BOOT_UNIX_SECS.store(unix, Ordering::Relaxed);
-            BOOT_OFFSET_NS.store(now, Ordering::Relaxed);
-            INITIALISED.store(true, Ordering::Release);
-            return unix * 1_000_000_000;
-        }
-        let base = BOOT_UNIX_SECS.load(Ordering::Relaxed);
-        let off = BOOT_OFFSET_NS.load(Ordering::Relaxed);
-        base * 1_000_000_000 + now.saturating_sub(off)
+    let now = crate::arch::hal::timer_elapsed_ns();
+    if !INITIALISED.load(Ordering::Acquire) {
+        let unix = hardware_clock();
+        // Races sind harmlos: letzter Schreiber gewinnt, beide sehen die
+        // gleiche RTC-Sekunde (±1).
+        BOOT_UNIX_SECS.store(unix, Ordering::Relaxed);
+        BOOT_OFFSET_NS.store(now, Ordering::Relaxed);
+        INITIALISED.store(true, Ordering::Release);
+        return unix * 1_000_000_000;
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        0
-    }
+    let base = BOOT_UNIX_SECS.load(Ordering::Relaxed);
+    let off = BOOT_OFFSET_NS.load(Ordering::Relaxed);
+    base * 1_000_000_000 + now.saturating_sub(off)
+}
+
+/// What the clock of the computer shows, in seconds since 1970.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn hardware_clock() -> u64 {
+    let t = crate::drivers::rtc::read_time();
+    ymd_hms_to_unix(t.year, t.month, t.day, t.hours, t.minutes, t.seconds)
+}
+
+#[cfg(target_arch = "aarch64")]
+fn hardware_clock() -> u64 {
+    crate::arch::arm64::clock::unix_secs()
 }

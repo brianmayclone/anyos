@@ -98,11 +98,8 @@ pub(crate) fn current_dos_datetime() -> (u16, u16) {
     (date, time)
 }
 
-/// ARM64 stub: returns a fixed date (2024-01-01 00:00:00) until an RTC driver is available.
+/// The current time as DOS (date, time) pair.
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn current_dos_datetime() -> (u16, u16) {
-    // 2024-01-01 00:00:00 in DOS format
-    let date = ((44u16) << 9) | (1u16 << 5) | 1u16; // year=2024-1980=44
-    let time = 0u16;
-    (date, time)
+    unix_to_dos_datetime(crate::time::wall_clock_unix_secs() as u32)
 }

@@ -1,11 +1,12 @@
 //! ARM64 (AArch64) architecture-specific modules for QEMU virt machine.
 
 pub mod boot;
+pub mod clock;
 pub mod context;
 pub mod cpu_features;
 pub mod exceptions;
-pub mod generic_timer;
 mod faults;
+pub mod generic_timer;
 pub mod gic;
 pub mod mmu;
 pub mod power;
