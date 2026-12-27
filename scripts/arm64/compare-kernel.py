@@ -16,6 +16,9 @@ import sys
 
 HASH = re.compile(r"\s*\(?\.llvm\.\d+\)?")
 LINE = re.compile(r"\s*([0-9a-f]+):\s+(\S+)\s*(.*)")
+# The compiler names constants after the unit that holds them. Moving code
+# between files changes that name, but neither the number nor the constant.
+UNIT = re.compile(r"\banon\.[0-9a-f]{32}\.")
 NUMBER = re.compile(r"-?0x[0-9a-f]+")
 
 
@@ -28,7 +31,7 @@ class Kernel:
         self.symbols = []
         for line in run("llvm-nm", "-C", "-n", "--defined-only", path).splitlines():
             address, _, name = line.split(" ", 2)
-            self.symbols.append((int(address, 16), HASH.sub("", name)))
+            self.symbols.append((int(address, 16), UNIT.sub("anon.", HASH.sub("", name))))
         self.starts = [address for address, _ in self.symbols]
         self.code = []
         low, high = 1 << 64, 0
