@@ -616,6 +616,10 @@ fn resolve_styles_prepared_impl(
             uses[id] = matches.iter().fold(references_of(inline_decls), |bits, &(_, rule)| {
                 bits | prepared.rule_references[rule]
             });
+            // These also decide whether the rules apply.
+            for query in candidates.iter().filter_map(|&key| all_rules[prepared.rule_index.selectors[key].rule].0.container_query.as_ref()) {
+                uses[id] |= query_references(query);
+            }
             if slots.slot(id).is_some() {
                 // Its own list repeats the values of the shadow tree.
                 uses[id] = u64::MAX;
@@ -850,7 +854,8 @@ fn resolve_styles_prepared_impl(
                 let rule = all_rules[item.rule].0;
                 let sel = &rule.selectors[item.branch];
                 if let Some(ref query) = rule.container_query {
-                    if !container_query_matches(query, &pseudo_active_containers) {
+                    uses[id] |= query_references(query);
+                    if !container_query_matches(query, &pseudo_active_containers, &|name| custom_property_value(name, dom, id, &custom_props)) {
                         continue;
                     }
                 }
@@ -1072,7 +1077,8 @@ fn apply_author_rules(
         let item = rule_index.selectors[key];
         let rule = all_rules[item.rule].0;
         if let Some(ref query) = rule.container_query {
-            if !container_query_matches(query, active_containers) {
+            let value_of = |name: &str| custom_property_value(name, dom, node.parent?, ancestors_cp);
+            if !container_query_matches(query, active_containers, &value_of) {
                 continue;
             }
         }

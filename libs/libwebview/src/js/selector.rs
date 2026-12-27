@@ -536,16 +536,8 @@ impl<'t> Tree<'t> {
             CompoundPart::List(inner, negated) => inner.matches_in(self, id, scope) != *negated,
             CompoundPart::Has(inner) => self.has_relative(inner, id),
             CompoundPart::Lang(ranges) => {
-                let mut at = Some(id);
-                while let Some(node) = at {
-                    if let Some(lang) = self.attr(node, "lang") {
-                        return ranges.iter().any(|range| range == "*" && !lang.is_empty()
-                            || lang.get(..range.len()).is_some_and(|start| start.eq_ignore_ascii_case(range))
-                                && matches!(lang.as_bytes().get(range.len()), None | Some(b'-')));
-                    }
-                    at = self.parent(node);
-                }
-                false
+                crate::css::language_matches(ranges, core::iter::successors(Some(id), |&node| self.parent(node))
+                    .filter_map(|node| self.attr(node, "lang")))
             }
             CompoundPart::State(state) => self.state(*state, id),
         }
@@ -1356,8 +1348,7 @@ fn pseudo_class<'a>(name: &str, argument: Option<&'a str>, depth: u8) -> Option<
         "not" => CompoundPart::List(Selector::compile(argument, depth + 1, false)?, true),
         "is" | "where" | "-webkit-any" => CompoundPart::List(Selector::forgiving(argument, depth + 1), false),
         "has" => CompoundPart::Has(Selector::compile(argument, depth + 1, true)?),
-        "lang" => CompoundPart::Lang(argument.split(',')
-            .map(|range| String::from(range.trim().trim_matches(['"', '\'']))).collect()),
+        "lang" => CompoundPart::Lang(crate::css::language_ranges(argument)),
         _ if names::is_idle_function(name) => CompoundPart::State(State::Never),
         "nth-child" | "nth-last-child" => {
             // An+B may be followed by "of" and a selector list.

@@ -309,6 +309,7 @@ fn lower_pseudo_class_ast(ast: &CssPseudoClassAst) -> Option<PseudoClass> {
         CssPseudoClassAst::Part(names) => PseudoClass::Part(names.clone()),
         CssPseudoClassAst::FocusVisible => PseudoClass::FocusVisible,
         CssPseudoClassAst::FocusWithin => PseudoClass::FocusWithin,
+        CssPseudoClassAst::Lang(ranges) => PseudoClass::Lang(ranges.clone()),
         CssPseudoClassAst::PlaceholderShown => PseudoClass::PlaceholderShown,
         CssPseudoClassAst::Modal => PseudoClass::Modal,
         CssPseudoClassAst::PopoverOpen => PseudoClass::PopoverOpen,

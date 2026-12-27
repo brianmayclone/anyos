@@ -122,25 +122,82 @@ fn estimated_content_block_size(style: &ComputedStyle, available_block_size: i32
     }
 }
 
-fn container_query_matches(query: &ContainerQuery, containers: &[ActiveContainer]) -> bool {
-    let height = query.condition.asks_height();
+/// `value_of` gives the custom properties of the nearest element that can be
+/// a container: everything is one for `style()`.
+fn container_query_matches(
+    query: &ContainerQuery,
+    containers: &[ActiveContainer],
+    value_of: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    let condition = &query.condition;
+    let (size, height) = (condition.asks_size(), condition.asks_height());
     let container = containers.iter().rev().filter(|container| container.tall || !height).find(|container| {
-        if let Some(ref wanted_name) = query.name {
-            container
-                .names
-                .iter()
-                .any(|name| eq_ignore_ascii_case(name, wanted_name))
-        } else {
-            true
-        }
+        query.name.as_ref().is_none_or(|wanted| container.names.iter().any(|name| eq_ignore_ascii_case(name, wanted)))
     });
-    container.is_some_and(|container| {
-        query.condition.evaluate(container.inline_size as f32, container.block_size as f32) == Some(true)
-    }) && query.outer.as_ref().is_none_or(|outer| container_query_matches(outer, containers))
+    // Only containers for sizes are known by name.
+    if container.is_none() && (size || query.name.is_some()) {
+        return false;
+    }
+    let (width, height) = container.map_or((0, 0), |container| (container.inline_size, container.block_size));
+    let style = |name: &str, wanted: Option<&str>| {
+        if query.name.is_some() {
+            return None;
+        }
+        let value = value_of(name);
+        Some(match wanted {
+            Some(wanted) => value.is_some_and(|value| value == wanted),
+            None => value.is_some(),
+        })
+    };
+    condition.evaluate_with(width as f32, height as f32, &style) == Some(true)
+        && query.outer.as_ref().is_none_or(|outer| container_query_matches(outer, containers, value_of))
+}
+
+/// The custom properties whose values decide about a query.
+fn query_references(query: &ContainerQuery) -> u64 {
+    let mut bits = 0;
+    query.condition.each_custom_property(&mut |name| bits |= variable_bit(name));
+    bits | query.outer.as_ref().map_or(0, |outer| query_references(outer))
 }
 
 #[cfg(test)]
 mod container_tests {
+    #[test]
+    fn rules_can_ask_for_the_language() {
+        let mut page = crate::WebView::new_headless(400, 300);
+        page.set_html("<html lang=de-AT><style>p{margin:0;height:10px}html{&:is(:lang(de),:lang(fr)){p{height:20px}}}\
+            p:lang(en,'fr'){height:30px!important}p:lang(d){height:40px!important}p:not(:lang('de')){width:50px}</style>\
+            <p id=a></p><div id=box lang=en-GB><p id=b></p></div>");
+        let size = |page: &mut crate::WebView, id: &str| {
+            page.eval_js_for_devtools(&alloc::format!(
+                "(r=>r.width+'x'+r.height)(document.getElementById('{id}').getBoundingClientRect())"));
+            page.js_console().last().cloned().unwrap()
+        };
+        assert_eq!(size(&mut page, "a"), "< 384x20");
+        assert_eq!(size(&mut page, "b"), "< 50x30");
+        page.eval_js_for_devtools("document.getElementById('box').lang='de'");
+        assert_eq!(size(&mut page, "b"), "< 384x20");
+    }
+
+    #[test]
+    fn queries_ask_for_custom_properties() {
+        let mut page = crate::WebView::new_headless(400, 300);
+        page.set_html("<style>:root{--Up: yes}p{margin:0;height:10px;@container style(--Up: yes){height:20px}}\
+            @container style(--Up: no){#a{width:50px}}@container style(--Up){#a{width:60px}}\
+            @container style(--up){#b{width:70px}}@container not style(--other){#c{width:80px}}</style>\
+            <p id=a></p><div id=box style='--Up:no'><p id=b></p></div><p id=c>");
+        let size = |page: &mut crate::WebView, id: &str| {
+            page.eval_js_for_devtools(&alloc::format!(
+                "(r=>r.width+'x'+r.height)(document.getElementById('{id}').getBoundingClientRect())"));
+            page.js_console().last().cloned().unwrap()
+        };
+        assert_eq!(size(&mut page, "a"), "< 60x20");
+        assert_eq!(size(&mut page, "b"), "< 384x10");
+        assert_eq!(size(&mut page, "c"), "< 80x20");
+        page.eval_js_for_devtools("document.getElementById('box').style.setProperty('--Up','yes')");
+        assert_eq!(size(&mut page, "b"), "< 384x20");
+    }
+
     #[test]
     fn queries_ask_for_the_size_in_the_layout() {
         let mut page = crate::WebView::new_headless(400, 300);

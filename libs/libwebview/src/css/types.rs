@@ -98,6 +98,8 @@ pub enum MediaExpr {
     Any(Vec<MediaExpr>),
     Size(MediaSize, MediaCompare, f32),
     Scheme { dark: bool },
+    /// `style(--name)` or `style(--name: value)` in a container query.
+    Style { name: String, value: Option<String> },
 }
 
 #[derive(Clone, Copy)]
@@ -283,6 +285,8 @@ pub enum PseudoClass {
     /// what follows the element within.
     Part(Vec<String>),
     Has(Vec<RelativeSelector>),
+    /// `:lang(…)` with its languages.
+    Lang(Vec<String>),
     Empty,
     Checked,
     Disabled,
