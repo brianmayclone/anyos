@@ -40,10 +40,7 @@ fn form_entries(vm: &mut Vm, form: Option<&JsValue>, submitter: Option<&JsValue>
         } else if pushed && kind == "file" {
             out.extend(files_of(vm, &control).into_iter().map(|file| (name.clone(), file)));
         } else if pushed {
-            let mut value = text(vm, "value");
-            if value.is_empty() && matches!(kind.as_str(), "checkbox" | "radio") {
-                value = "on".into();
-            }
+            let value = text(vm, "value");
             out.push((name, JsValue::String(value.into())));
         }
     }

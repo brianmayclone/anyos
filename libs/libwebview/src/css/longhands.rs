@@ -100,6 +100,28 @@ pub(crate) fn joined(sides: [&str; 4]) -> String {
     sides[..count].join(" ")
 }
 
+/// Numbers as the object model gives them back: with a digit in front of the
+/// point (CSSOM, section 6.7.2). Scripts compare such texts.
+pub(crate) fn with_leading_zeros(name: &str, value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let short = |at: usize| {
+        bytes[at] == b'.' && bytes.get(at + 1).is_some_and(u8::is_ascii_digit)
+            && (at == 0 || matches!(bytes[at - 1], b' ' | b',' | b'(' | b'+' | b'-' | b'*' | b'/'))
+    };
+    if name.starts_with("--") || value.contains(['"', '\'', '\\']) || value.contains("url(") {
+        return None;
+    }
+    let first = (0..bytes.len()).find(|&at| short(at))?;
+    let mut text = String::from(&value[..first]);
+    for (at, ch) in value.char_indices().skip_while(|&(at, _)| at < first) {
+        if short(at) {
+            text.push('0');
+        }
+        text.push(ch);
+    }
+    Some(text)
+}
+
 /// Whether a script may set `name` to `value`. Only what is surely wrong is
 /// refused: words the property does not know and lengths without a unit.
 pub(crate) fn accepts(name: &str, value: &str) -> bool {

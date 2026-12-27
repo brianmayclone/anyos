@@ -7097,7 +7097,7 @@ mod tests {
                 el.className = 'before';
                 document.getElementById('root').appendChild(el);
                 setTimeout(() => {
-                    el.setAttribute('className', 'after');
+                    el.setAttribute('class', 'after');
                     el.textContent = 'updated';
                 }, 1);
                 "#,

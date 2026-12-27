@@ -1454,6 +1454,13 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
             };
             JsValue::String(if matches!(kind.as_str(), "button" | "reset") { kind } else { "submit".into() }.into())
         }
+        // Mode "default/on" (HTML 4.10.5.4).
+        "value" if choice::control_kind(vm).is_some_and(|kind| matches!(kind.to_js_string().as_str(), "checkbox" | "radio")) => {
+            match super::live_attribute(vm, this_node_id(vm), "value") {
+                JsValue::String(value) => JsValue::String(value),
+                _ => JsValue::String("on".into()),
+            }
+        }
         "type" if choice::control_kind(vm).is_some() => choice::control_kind(vm).unwrap_or(JsValue::Undefined),
         "innerHTML" => JsValue::String(read_inner_html(vm, this_node_id(vm)).into()),
         "outerHTML" => JsValue::String(crate::js::read_outer_html(vm, this_node_id(vm)).into()),
@@ -1863,7 +1870,7 @@ pub(super) fn hidden_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// Elements of HTML know their attributes in lower case (DOM, 4.9). Others,
 /// such as those of SVG, keep names like `viewBox`.
 fn attribute_name(vm: &Vm, mut name: String) -> String {
-    if name.bytes().any(|byte| byte.is_ascii_uppercase()) && name != "className" {
+    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
         let html = match vm.current_this.get_property("namespaceURI") {
             JsValue::String(space) => space.as_str() == "http://www.w3.org/1999/xhtml",
             _ => true,
@@ -2955,6 +2962,8 @@ fn attribute_node(owner: &JsValue, name: String, value: String) -> JsValue {
     attr.set_property("nodeValue".into(), JsValue::String(value.clone().into()));
     attr.set_property("value".into(), JsValue::String(value.into()));
     attr.set_property("ownerElement".into(), owner.clone());
+    // Always true. Old versions of jQuery ignore attributes without it.
+    attr.set_hidden_property("specified".into(), JsValue::Bool(true));
     attr
 }
 
