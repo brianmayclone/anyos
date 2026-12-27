@@ -5,7 +5,7 @@
 // handles pointer and keyboard of the control itself.
 extern int wxe_derived_class(uintptr_t, int, uintptr_t, const u16 **, uintptr_t *, u32 *);
 extern int wxe_base_class(uintptr_t);
-static void child_placed(uintptr_t h, uintptr_t data);
+static void window_placed(uintptr_t h, uintptr_t data);
 static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide);
 
 typedef struct {
@@ -26,7 +26,7 @@ uintptr_t wxe_control_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wid
     switch (m) {
     case 0x81: return 1; // The native control exists by now.
     case 1: case 2: case 0x82: case 0x46: return 0;
-    case 0x47: child_placed(h, l); return 0;
+    case 0x47: window_placed(h, l); return 0;
     }
     return native_message(h, m, w, l, wide);
 }

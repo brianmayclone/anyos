@@ -703,6 +703,14 @@ can take the frame away in `WM_NCCALCSIZE`. Popups without a title bar, such as
 menus and tooltips, have no frame. `windows_window_size.c` and
 `windows_caption.c` check it.
 
+## WM_MOVE of top-level windows
+
+`DefWindowProc` answers `WM_WINDOWPOSCHANGED` with `WM_MOVE` when the position
+changed, also while the window is hidden. The message carries the origin of the
+client area. Qt keeps the position of a window from it and uses it again for
+the next size. `WM_SIZE` of a top-level window comes from the desktop.
+`windows_window_size.c` checks the position.
+
 ## Group boxes and labels on the program's background
 
 Labels and group boxes lie on what the program painted. If the text color of
