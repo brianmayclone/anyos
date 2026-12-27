@@ -121,6 +121,15 @@ impl FunctionExtras {
 }
 
 impl JsFunction {
+    /// Whether the function has a `prototype` of its own: all that `new`
+    /// takes except bound ones, and generators (ECMA-262, 10.4.1.3, 15.5).
+    pub(crate) fn has_prototype(&self) -> bool {
+        self.own_props.contains_key("prototype") || self.bound_target.is_none() && match &self.kind {
+            FnKind::Bytecode(chunk) => chunk.is_constructable() || chunk.is_generator,
+            FnKind::Native(_) => matches!(self.own_props.get("__constructable__"), Some(JsValue::Bool(true))),
+        }
+    }
+
     /// Everything that only some functions have, to be released.
     pub fn take_extras(&mut self) -> Option<Box<FunctionExtras>> {
         self.extras.0.take()

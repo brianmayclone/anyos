@@ -5163,7 +5163,7 @@ impl Vm {
                 let exists = borrowed.own_props.contains_key(key)
                     || key == "name"
                     || key == "length"
-                    || (key == "prototype" && !borrowed.kind.is_arrow());
+                    || (key == "prototype" && borrowed.has_prototype());
                 let non_extensible = matches!(
                     borrowed.own_props.get("__non_extensible__"),
                     Some(JsValue::Bool(true))

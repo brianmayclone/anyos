@@ -116,12 +116,7 @@ pub(super) fn function_has_own(func: &JsFunction, key: &str) -> bool {
     }
     let builtin = match key {
         "name" | "length" => true,
-        "prototype" => match &func.kind {
-            FnKind::Bytecode(chunk) => chunk.is_constructable() || chunk.is_generator,
-            FnKind::Native(_) => matches!(
-                func.own_props.get("__constructable__"), Some(JsValue::Bool(true))
-            ),
-        },
+        "prototype" => func.has_prototype(),
         _ => false,
     };
     builtin && !function_builtin_deleted(func, key)
@@ -238,7 +233,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
                     accessors: None,
                 }),
                 "prototype"
-                    if !func.kind.is_arrow() && !function_builtin_deleted(&func, "prototype") =>
+                    if func.has_prototype() && !function_builtin_deleted(&func, "prototype") =>
                 {
                     func.prototype.as_ref().map(|proto| Property {
                         order: 0,
@@ -1321,7 +1316,7 @@ pub fn object_get_own_property_names(_vm: &mut Vm, args: &[JsValue]) -> JsValue 
             if !function_builtin_deleted(&func, "name") {
                 keys.push(JsValue::String(String::from("name").into()));
             }
-            if !func.kind.is_arrow() && !function_builtin_deleted(&func, "prototype") {
+            if func.has_prototype() && !function_builtin_deleted(&func, "prototype") {
                 keys.push(JsValue::String(String::from("prototype").into()));
             }
             for k in function_public_own_prop_names(&func) {
@@ -1485,8 +1480,8 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
             })
         }
         "prototype" => {
-            if func.kind.is_arrow() || function_builtin_deleted(&func, "prototype") {
-                return JsValue::Undefined; // Arrow functions have no .prototype
+            if !func.has_prototype() || function_builtin_deleted(&func, "prototype") {
+                return JsValue::Undefined;
             }
             let proto_val = if let Some(ref proto) = func.prototype {
                 JsValue::Object(proto.clone())
@@ -1567,7 +1562,7 @@ pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsV
             if !matches!(name_desc, JsValue::Undefined) {
                 result.set_property(String::from("name"), name_desc);
             }
-            if !f.kind.is_arrow() {
+            if f.has_prototype() {
                 let proto_desc = fn_get_own_property_descriptor(func, "prototype");
                 if !matches!(proto_desc, JsValue::Undefined) {
                     result.set_property(String::from("prototype"), proto_desc);
@@ -1866,7 +1861,7 @@ pub fn object_has_own(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 func.own_props.contains_key(&key)
                     || key == "name"
                     || key == "length"
-                    || (key == "prototype" && !func.kind.is_arrow()),
+                    || (key == "prototype" && func.has_prototype()),
             )
         }
         _ => JsValue::Bool(false),
