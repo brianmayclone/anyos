@@ -8,6 +8,7 @@ pub mod exceptions;
 mod faults;
 pub mod generic_timer;
 pub mod gic;
+pub(crate) mod membarrier;
 pub mod mmu;
 pub mod power;
 pub mod psci;
