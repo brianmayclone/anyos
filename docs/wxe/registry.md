@@ -22,9 +22,12 @@ application hives (`RegLoadAppKey`) in a section that their programs share.
 At most 16 MiB for the machine and 4 MiB for each user, never more than 1/64
 of the memory for the machine unless that is below 4 MiB. Above 32 MiB for all,
 the kernel gives pages back that it can read again. If too many changes wait,
-the next one waits until they are written. When the computer runs out of
-memory, each file still keeps 128 KiB. That is enough to read and for small
-changes.
+the next one waits until they are written.
+
+With less than 128 MiB of free memory, each file goes down to 2 MiB within half
+a second, before the kernel has to take memory from programs. With less than
+16 MiB it keeps 128 KiB. That is enough to read and for small changes. The pages
+come from all of the memory, not from the lowest 64 MiB that drivers need.
 
 ## Safety
 

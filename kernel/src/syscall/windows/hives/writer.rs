@@ -2,7 +2,7 @@
 //! disk, at the latest a second after the first one. All others only read.
 //! So the file rights of a program that waits do not matter, and it cannot
 //! end in the middle of the work.
-use super::{disk::{Disk, Quiet}, import, Owner};
+use super::{disk::{Disk, Quiet}, frames, import, Owner};
 use crate::arch::hal;
 use crate::sync::mutex::{Mutex, MutexGuard};
 use crate::task::scheduler;
@@ -218,7 +218,7 @@ fn open_ones(known: &[(Owner, Known)]) -> Vec<Arc<Disk>> {
 }
 fn disks() -> Vec<Arc<Disk>> { open_ones(&KNOWN.lock()) }
 /// Gives memory back that reading can fill again.
-pub(super) fn shrink() { disks().iter().for_each(|d| d.shrink()) }
+fn shrink(disks: &[Arc<Disk>], most: usize) { disks.iter().for_each(|d| d.shrink(most)) }
 
 fn name(owner: Owner) -> String {
     match owner {
@@ -303,8 +303,11 @@ pub(crate) extern "C" fn thread() {
         }
         noted = result != 0;
         ENDED.store(round, Ordering::Release);
-        if disks.iter().map(|d| d.pages()).sum::<usize>() > ALL {
-            shrink();
+        let share = frames::share();
+        if share != usize::MAX {
+            shrink(&disks, share);
+        } else if disks.iter().map(|d| d.pages()).sum::<usize>() > ALL {
+            shrink(&disks, 0);
         }
         if ASKED.load(Ordering::Acquire) == round {
             pause(PERIOD_MS);

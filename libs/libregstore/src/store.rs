@@ -224,13 +224,14 @@ impl<M: Memory> Store<M> {
         self.numbers[i] = value;
         self.altered = true;
     }
-    /// Pages in memory
-    pub fn pages(&self) -> usize { self.cache.len() }
+    /// Pages of memory in use
+    pub fn pages(&self) -> usize { self.cache.held() }
     /// Size of the file in pages
     pub fn size(&self) -> u32 { self.end }
-    /// Gives back all memory that no waiting change needs.
-    pub fn shrink(&mut self) {
+    /// Gives memory back until at most `most` pages are left, or only what the
+    /// waiting changes need.
+    pub fn shrink(&mut self, most: usize) {
         let durable = self.durable;
-        self.cache.shrink(|_, b| page::generation(b) > durable);
+        self.cache.shrink(most, |_, b| page::generation(b) > durable);
     }
 }

@@ -275,6 +275,32 @@ fn little_memory_is_enough_to_read_and_for_small_changes() {
     }
 }
 
+/// Memory goes back in the amount asked for, and nothing is lost with it.
+#[test]
+fn memory_goes_back() {
+    let d = sample();
+    let left = Rc::new(Cell::new(1000));
+    let mut h = Hive::open(d.open_in(Scarce(left.clone()), 1024).unwrap()).unwrap();
+    let read = |h: &mut Hive<Scarce>| for k in 0..150u32 {
+        let mut out = [0; 4];
+        assert_eq!(on(h, &d, |h| h.read(format!("KKey{k}\\VValue7").as_bytes(), 0, &mut out)), Ok(104));
+        assert_eq!(out, k.to_le_bytes());
+    };
+    read(&mut h);
+    assert!(h.store.pages() > 100);
+    for most in [100, 50, 0] {
+        h.store.shrink(most);
+        assert_eq!(h.store.pages(), most.max(32));
+        assert_eq!(left.get(), 1000 - h.store.pages());
+    }
+    on(&mut h, &d, |h| h.put(b"KEmpty\\VWaits", [b"here", b""], false, 2)).unwrap();
+    h.store.shrink(0);
+    let mut out = [0; 4];
+    assert_eq!(on(&mut h, &d, |h| h.read(b"KEmpty\\VWaits", 0, &mut out)), Ok(4));
+    assert_eq!(&out, b"here");
+    read(&mut h);
+}
+
 /// Without memory for a change it does not happen at all.
 #[test]
 fn no_memory_leaves_no_half_change() {

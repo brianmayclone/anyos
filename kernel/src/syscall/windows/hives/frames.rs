@@ -8,14 +8,32 @@ pub(super) struct Frame(PhysAddr, *mut Bytes);
 // SAFETY: a frame has one owner, and its address holds on every processor.
 unsafe impl Send for Frame {}
 
+/// With less free memory than this, 128 MiB, the files give some back. That is
+/// before the kernel lets other caches go, at 96 MiB, and long before it moves
+/// programs to the disk.
+const SHORT: usize = 32 * 1024;
+/// With less than this, 16 MiB, they keep only what they cannot do without.
+const NONE_LEFT: usize = 4 * 1024;
+
+/// The most pages of one file at this moment, apart from its own limit. 2 MiB
+/// have room for the longest value.
+pub(super) fn share() -> usize {
+    match physical::free_frames() {
+        free if free < NONE_LEFT => 32,
+        free if free < SHORT => 512,
+        _ => usize::MAX,
+    }
+}
+
 impl Memory for Frames {
     type Frame = Frame;
-    fn frame(&self) -> Option<Frame> {
-        // Leave some memory for programs. The caller does with less.
-        if physical::free_frames() < 4096 {
+    fn frame(&self, held: usize) -> Option<Frame> {
+        // Programs come first. A file does with less.
+        if held >= share() {
             return None;
         }
-        let at = physical::alloc_frame()?;
+        // The lowest memory is for those who can use no other.
+        let at = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
         let Some(ptr) = physmap::phys_to_virt(at) else {
             physical::free_frame(at);
             return None;

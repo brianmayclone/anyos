@@ -201,7 +201,7 @@ impl Disk {
     }
     /// Pages in memory
     pub(super) fn pages(&self) -> usize { self.state.lock().hive.store.pages() }
-    pub(super) fn shrink(&self) { self.state.lock().hive.store.shrink() }
+    pub(super) fn shrink(&self, most: usize) { self.state.lock().hive.store.shrink(most) }
 
     fn load(&self, number: u32, seen: u64) -> Result<(), u32> {
         let page = read_page(self.file, number)?;

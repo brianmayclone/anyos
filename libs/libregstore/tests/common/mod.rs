@@ -7,7 +7,7 @@ use std::{cell::Cell, collections::BTreeMap, ops::{Deref, DerefMut}, rc::Rc};
 pub struct Heap;
 impl Memory for Heap {
     type Frame = Box<Bytes>;
-    fn frame(&self) -> Option<Box<Bytes>> { Some(Box::new([0xa5; PAGE])) }
+    fn frame(&self, _: usize) -> Option<Box<Bytes>> { Some(Box::new([0xa5; PAGE])) }
 }
 /// A computer with memory for so many pages
 #[derive(Clone)]
@@ -15,7 +15,7 @@ pub struct Scarce(pub Rc<Cell<usize>>);
 pub struct Piece(Box<Bytes>, Rc<Cell<usize>>);
 impl Memory for Scarce {
     type Frame = Piece;
-    fn frame(&self) -> Option<Piece> {
+    fn frame(&self, _: usize) -> Option<Piece> {
         self.0.set(self.0.get().checked_sub(1)?);
         Some(Piece(Box::new([0xa5; PAGE]), self.0.clone()))
     }
