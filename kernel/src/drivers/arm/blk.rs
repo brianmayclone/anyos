@@ -1,12 +1,13 @@
 //! VirtIO Block Device driver (DeviceID = 2) over MMIO transport.
 //!
 //! Implements sector-level read/write using a single requestq (VirtQueue 0).
-//! Each I/O operation uses a 3-descriptor chain: header → data → status.
+//! Each I/O operation uses one descriptor chain: header → data → status. The
+//! data has a descriptor for each page, as its frames can lie anywhere.
 
 use core::ptr;
 
 use crate::memory::address::VirtAddr;
-use crate::memory::physical;
+use crate::memory::{physical, FRAME_SIZE};
 use crate::sync::spinlock::Spinlock;
 
 use super::virtqueue::{VirtQueue, DEFAULT_QUEUE_SIZE, VRING_DESC_F_WRITE};
@@ -137,12 +138,41 @@ pub fn write_sectors(sector: u64, count: u32, buf: &[u8]) -> bool {
     do_io(VIRTIO_BLK_T_OUT, sector, count, buf_mut)
 }
 
-/// Perform a block I/O request (read or write).
+/// Pages in one request.
+const MAX_PAGES: usize = 30;
+/// A descriptor of the chain: physical address, length, flags.
+type Segment = (u64, u32, u16);
+
+/// Perform a block I/O (read or write) with as many requests as it needs.
 fn do_io(req_type: u32, sector: u64, count: u32, buf: &mut [u8]) -> bool {
     let byte_len = count as usize * 512;
     if buf.len() < byte_len {
         return false;
     }
+    buf[..byte_len].chunks_mut(MAX_PAGES * FRAME_SIZE).enumerate().all(|(i, part)| {
+        request(req_type, sector + (i * MAX_PAGES * FRAME_SIZE / 512) as u64, part)
+    })
+}
+
+/// Describe `buf` page by page. The addresses come from the active page tables,
+/// so buffers of the kernel and of programs work. Returns the number of
+/// segments, None if a page is missing.
+fn describe(buf: &[u8], flags: u16, segments: &mut [Segment]) -> Option<usize> {
+    let (mut at, end) = (buf.as_ptr() as usize, buf.as_ptr() as usize + buf.len());
+    let mut used = 0;
+    while at < end {
+        let len = (FRAME_SIZE - at % FRAME_SIZE).min(end - at);
+        let phys = crate::memory::virtual_mem::virt_to_phys(VirtAddr::new(at as u64))?;
+        *segments.get_mut(used)? = (phys, len as u32, flags);
+        used += 1;
+        at += len;
+    }
+    Some(used)
+}
+
+/// One request of at most `MAX_PAGES` pages of data.
+fn request(req_type: u32, sector: u64, buf: &mut [u8]) -> bool {
+    let count = (buf.len() / 512) as u32;
 
     let mut guard = BLK_DEVICE.lock();
     let blk = match guard.as_mut() {
@@ -177,32 +207,23 @@ fn do_io(req_type: u32, sector: u64, count: u32, buf: &mut [u8]) -> bool {
 
     let status_phys = hdr_phys + 16;
 
-    // For the data buffer, we need a physical address.
-    // Translate through the active page tables so both kernel buffers and
-    // user-space buffers work on ARM64.
-    let buf_phys =
-        match crate::memory::virtual_mem::virt_to_phys(VirtAddr::new(buf.as_ptr() as u64)) {
-            Some(pa) => pa,
-            None => {
-                physical::free_frame(hdr_frame);
-                return false;
-            }
-        };
-
-    // Build 3-descriptor chain: header(R) → data(R or W) → status(W)
+    // Build the chain: header(R) → data(R or W) → status(W)
     let data_flags = if req_type == VIRTIO_BLK_T_IN {
         VRING_DESC_F_WRITE // Device writes to buffer (read op)
     } else {
         0 // Device reads from buffer (write op)
     };
 
-    let chain = [
-        (hdr_phys, 16u32, 0u16),                 // header (device-readable)
-        (buf_phys, byte_len as u32, data_flags), // data
-        (status_phys, 1u32, VRING_DESC_F_WRITE), // status (device-writable)
-    ];
+    // A buffer that starts inside a page touches one page more.
+    let mut chain: [Segment; MAX_PAGES + 3] = [(0, 0, 0); MAX_PAGES + 3];
+    chain[0] = (hdr_phys, 16, 0); // header (device-readable)
+    let Some(pages) = describe(buf, data_flags, &mut chain[1..MAX_PAGES + 2]) else {
+        physical::free_frame(hdr_frame);
+        return false;
+    };
+    chain[pages + 1] = (status_phys, 1, VRING_DESC_F_WRITE); // status (device-writable)
 
-    let _head = match blk.queue.push_chain(&chain) {
+    let _head = match blk.queue.push_chain(&chain[..pages + 2]) {
         Some(h) => h,
         None => {
             physical::free_frame(hdr_frame);
