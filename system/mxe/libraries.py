@@ -307,6 +307,7 @@ class Builder:
         self.link("/usr/lib/libbz2.1.0.dylib", bzip2, system)
         self.link("/usr/lib/libbsm.0.dylib", single["bsm"], system)
         self.link("/usr/lib/libcups.2.dylib", single["cups"], system)
+        self.link("/usr/lib/libcompression.dylib", single["compression"], zlib, system)
         self.link("/usr/lib/libcurl.4.dylib", [*curl, *ssl], "-exported_symbol", "_curl_*", "-dead_strip", zlib, system)
         self.link("/usr/lib/libncurses.5.4.dylib", terminal, system)
         xml = self.link("/usr/lib/libxml2.2.dylib", xml, zlib, system)
@@ -493,7 +494,7 @@ class Builder:
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])
         run("ld64.lld", *common, *parts, *net, self.libsystem(parts, net), "-o", out / "curl")
-        libs = [self.root / f"usr/lib/lib{n}.dylib" for n in ("xml2.2", "xslt.1", "exslt.0", "expat.1", "sqlite3", "ffi")]
+        libs = [self.root / f"usr/lib/lib{n}.dylib" for n in ("xml2.2", "xslt.1", "exslt.0", "expat.1", "sqlite3", "ffi", "compression")]
         parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "expat/lib", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
                              "-I", HERE / "ffi", "-I", party / f"libffi/src/{'aarch64' if ARCH == 'arm64' else 'x86'}", *self.system])
         run("ld64.lld", *common, *parts, *libs, self.libsystem(parts, libs), "-o", out / "libs")

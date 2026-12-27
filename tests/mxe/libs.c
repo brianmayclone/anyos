@@ -1,4 +1,5 @@
 // Libraries that belong to macOS besides the frameworks: libxml2, libxslt, SQLite, libffi.
+#include <compression.h>
 #include <ffi.h>
 #include <libexslt/exslt.h>
 #include <libxml/HTMLparser.h>
@@ -16,6 +17,16 @@
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 
+static void packed(void) {
+  enum { N = 200000 }; static uint8_t in[N], out[N], back[N]; for (int i = 0; i < N; i++) in[i] = (uint8_t)(i / 100 * 7);
+  size_t n = compression_encode_buffer(out, N, in, N, NULL, COMPRESSION_ZLIB); CHECK(n > 100 && n < N / 10);
+  CHECK(compression_decode_buffer(back, N, out, n, NULL, COMPRESSION_ZLIB) == N && !memcmp(in, back, N)); CHECK(compression_decode_buffer(back, 1000, out, n, NULL, COMPRESSION_ZLIB) == 1000);
+  CHECK(!compression_encode_buffer(out + n, 10, in, N, NULL, COMPRESSION_ZLIB)); memset(back, 0, N);
+  compression_stream s; CHECK(compression_stream_init(&s, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK); size_t at = 0, got = 0; compression_status r = COMPRESSION_STATUS_OK; s.src_size = 0;
+  while (r == COMPRESSION_STATUS_OK && got < N + 1) { if (!s.src_size && at < n) { s.src_ptr = out + at; s.src_size = n - at < 77 ? n - at : 77; at += s.src_size; } s.dst_ptr = back + got; s.dst_size = N - got < 999 ? N - got : 999; r = compression_stream_process(&s, at == n ? COMPRESSION_STREAM_FINALIZE : 0); got = (size_t)(s.dst_ptr - back); }
+  CHECK(r == COMPRESSION_STATUS_END && got == N && !memcmp(in, back, N)); CHECK(compression_stream_destroy(&s) == COMPRESSION_STATUS_OK && !s.state);
+  CHECK(!compression_decode_buffer(back, N, out, n / 2, NULL, COMPRESSION_ZLIB)); CHECK(compression_stream_init(&s, COMPRESSION_STREAM_DECODE, COMPRESSION_LZFSE) == COMPRESSION_STATUS_ERROR);
+}
 static void quiet(void *x, const char *f, ...) {}
 static void xml(void) {
   const char *text = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><r xmlns:a=\"urn:a\"><a:b n=\"1\">Gr\xfc\xdf""e</a:b><c>2</c><c>40</c></r>";
@@ -70,4 +81,4 @@ static void events(void) {
   char many[4096] = "<!DOCTYPE a [<!ENTITY x0 \"yyyyyyyyyyyyyyyyyyyy\">"; for (int i = 1; i < 12; i++) { char one[128]; snprintf(one, sizeof one, "<!ENTITY x%d \"&x%d;&x%d;&x%d;&x%d;&x%d;&x%d;&x%d;&x%d;\">", i, i - 1, i - 1, i - 1, i - 1, i - 1, i - 1, i - 1, i - 1); strlcat(many, one, sizeof many); }
   strlcat(many, "]><a>&x11;</a>", sizeof many); p = XML_ParserCreate(NULL); CHECK(XML_Parse(p, many, (int)strlen(many), 1) == XML_STATUS_ERROR && XML_GetErrorCode(p) == XML_ERROR_AMPLIFICATION_LIMIT_BREACH); XML_ParserFree(p);
 }
-int main(void) { xml(); events(); base(); calls(); printf("libs: %d checks, %d failures\n", checks, failures); return failures != 0; }
+int main(void) { xml(); packed(); events(); base(); calls(); printf("libs: %d checks, %d failures\n", checks, failures); return failures != 0; }
