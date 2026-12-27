@@ -300,6 +300,7 @@ u32 WIN(SetPixel, 16) SetPixel(u32 dc, int x, int y, u32 color) {
     wxe_dc_dirty(dc);
     return color & 0xffffff;
 }
+int WIN(SetPixelV, 16) SetPixelV(u32 dc, int x, int y, u32 color) { return SetPixel(dc, x, y, color) != UINT32_MAX; }
 
 const u32 *wxe_pixels_of(u32 bitmap, int *w, int *h);
 int wxe_has_alpha(u32 bitmap);

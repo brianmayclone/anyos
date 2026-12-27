@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SAXXMLReader: reports a document to the handlers of a program.
 #include "sax.h"
+#include "xml_address.h"
 uintptr_t API CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, uintptr_t);
 int API GetFileSizeEx(uintptr_t, int64_t *);
 int API ReadFile(uintptr_t, void *, u32, u32 *, void *);
@@ -430,36 +431,13 @@ static u32 API rd_parse(Reader *r, Variant v) {
     return BAD_ARG;
 }
 static u32 API rd_parse_url(Reader *r, const u16 *url) {
-    static const u16 scheme[] = L"file:///";
-    u16 path[520];
-    u32 n = 0, i = 0;
+    u16 room[XML_ADDRESS_LIMIT];
     int64_t size = 0;
     if (!url) return BAD_ARG;
-    while (scheme[i] && (url[i] | (i < 4 ? 32 : 0)) == scheme[i]) ++i;
-    if (scheme[i]) {
-        // Only files. An address with another scheme sax_is not fetched.
-        for (i = 0; url[i]; ++i)
-            if (i > 1 && url[i] == ':' && url[i + 1] == '/' && url[i + 2] == '/') return UNSUPPORTED;
-        i = 0;
-    }
-    int address = i != 0;
-    for (; url[i]; ++i) {
-        u16 c = url[i];
-        if (address && c == '%') {
-            u32 value = 0;
-            for (unsigned k = 0; k < 2; ++k) {
-                u16 d = url[++i];
-                u32 digit = d >= '0' && d <= '9' ? d - '0' : (u32)((d | 32) - 'a') < 6 ? (d | 32) - 'a' + 10u : 16;
-                if (digit > 15) return BAD_ARG;
-                value = 16 * value + digit;
-            }
-            if (value > 127) return UNSUPPORTED;
-            c = (u16)value;
-        }
-        if (n == 519) return 0x800700ceu;
-        path[n++] = address && c == '/' ? '\\' : c;
-    }
-    path[n] = 0;
+    const u16 *path = xml_path(url, room);
+    // Only files. An address with another scheme is not fetched.
+    for (u32 i = 0; path[i]; ++i)
+        if (i > 1 && path[i] == ':' && path[i + 1] == '/' && path[i + 2] == '/') return UNSUPPORTED;
     TRY(begin(r));
     uintptr_t file = CreateFileW(path, 0x80000000u, 7, NULL, 3, 0, 0);
     u32 hr = 0, used = 0;

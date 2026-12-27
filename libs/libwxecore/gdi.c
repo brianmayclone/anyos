@@ -1769,6 +1769,7 @@ EXPORT Color SetPixel(Handle id, int x, int y, Color color) {
   changed(d);
   return color & 0xffffff;
 }
+EXPORT int SetPixelV(Handle id, int x, int y, Color color) { return SetPixel(id, x, y, color) != (Color)-1; }
 EXPORT int SetROP2(Handle id, int mode) {
   Context *d = context(id);
   if (!d || mode < 1 || mode > 16)
