@@ -33,6 +33,7 @@ typedef struct TlsChain {
     TlsCert certs[16];
     u32 count, refs, days, seconds, anchor, validation;
     int central; // Judged by the common check
+    int expired; // A date is wrong, whatever else VALIDATION says
     u32 root_kind; // Of a code signing chain: 1 or 2 for a Microsoft root
     struct TlsChain *next;
 } TlsChain;
@@ -364,15 +365,21 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
     int anchored = tls_anchor(v);
     v->central = tls_today(at);
     u32 status = v->central ? tls_ask_today(v) : anchored ? tls_check(v, NULL) : AUTH_UNTRUSTED_ROOT;
+    if (status == 0x800b0101u) {
+        v->expired = 1;
+        status = 0;
+    }
     if (!status && (flags & 0x70000000u))
         status = flags & REVOCATION_CACHE_ONLY || !anchored ? (u32)AUTH_OFFLINE : tls_revocation(v, budget);
-    v->validation = status;
+    v->validation = chain_dated(v, status);
 built:
-    if (!v->validation && named && !tls_named_usage(v, usage, params->requested.match)) v->validation = 0x800b0110u;
+    // A caller that excuses a date or a missing list still gets no wrong purpose.
+    if ((!v->validation || v->validation == 0x800b0101u || v->validation == (u32)AUTH_OFFLINE) && named && !tls_named_usage(v, usage, params->requested.match)) v->validation = 0x800b0110u;
     status = v->validation;
     u32 errors = !status ? 0 : status == (u32)AUTH_OFFLINE ? 0x01000040 : status == (u32)AUTH_REVOKED ? 4 :
                  status == 0x800b0101u ? 1 : status == 0x800b0110u ? 16 :
                  status == 0x800b0109u ? 32 : status == 0x80096004u ? 8 : 0x10000;
+    if (v->expired) errors |= 1;
     for (u32 i = 0; i < v->count; ++i) {
         v->elements[i].size = sizeof(Element);
         v->elements[i].cert = v->certs[i];
@@ -413,14 +420,9 @@ void WIN(CertFreeCertificateChain, 4) CertFreeCertificateChain(const Chain *chai
     if (v) tls_drop(v);
 }
 
-// The base, Authenticode and Microsoft root policies for a built chain. The
-// flags let only the failure pass that they name.
+// The base, Authenticode and Microsoft root policies for a built chain.
 static int chain_policy(TlsChain *v, u32 policy, u32 flags, PolicyResult *out) {
-    u32 status = v->validation;
-    if (status == (u32)AUTH_OFFLINE && (flags & 0xf00) == 0xf00) status = 0;
-    if (status == 0x800b0101u && (flags & 1)) status = 0;
-    if (status == 0x800b0109u && (flags & 0x10) && policy != 7) status = 0;
-    if (!status && policy == 7 && v->root_kind != (flags & 0x20000u ? 2 : 1)) status = AUTH_UNTRUSTED_ROOT;
+    u32 status = chain_verdict(v->validation, v->root_kind, policy, flags);
     *out = (PolicyResult){out->size, status, status ? 0 : UINT32_MAX, status ? 0 : UINT32_MAX, NULL};
     tls_drop(v);
     return 1;
@@ -530,7 +532,7 @@ static int tls_policy(const Chain *chain, const Policy *params, PolicyResult *ou
     if (!v) return tls_error(6);
     u32 status = v->root_kind ? 0x800b0109u : v->validation;
     // The common check knows the server by its name, with what the user allowed.
-    int asked = v->central && named && status != (u32)AUTH_OFFLINE && status != 0x800b0110u;
+    int asked = v->central && named && status != (u32)AUTH_OFFLINE && status != 0x800b0110u && status != (u32)AUTH_REVOKED;
     if (asked) status = tls_ask(v, host);
     if ((status == (u32)AUTH_OFFLINE && (flags & 0xf00) == 0xf00) || (status == 0x800b0101u && flags & 1) ||
         ((status == 0x800b0109u || status == 0x800b010au) && flags & 0x10) || (status == 0x800b0110u && flags & 0x20)) {

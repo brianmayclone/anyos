@@ -95,18 +95,17 @@ static u32 tls_revocation(TlsChain *v, u32 budget) {
     GetSystemTime(t);
     AuthTime now = {t[0] * 10000u + t[1] * 100u + t[3], t[4] * 10000u + t[5] * 100u + t[6]};
     if (!wxe_certificate_metadata(wxe_tls_root(v->anchor), &issuer)) return AUTH_OFFLINE;
-    for (u32 i = v->count; i > 0; --i) {
+    u32 status = 0;
+    for (u32 i = v->count; i > 0 && status != (u32)AUTH_REVOKED; --i) {
         TlsCert cert = v->certs[i-1];
         Bytes uri = {0};
-        if (!wxe_certificate_metadata((Bytes){cert->encoded, cert->size}, &subject) ||
-            !tls_details(&subject, &uri) || !tls_details(&issuer, NULL) ||
-            subject.issuer.n != issuer.subject.n ||
-            memcmp(subject.issuer.p, issuer.subject.p, subject.issuer.n)) return AUTH_OFFLINE;
-        u32 elapsed = GetTickCount() - start;
-        if (elapsed >= budget) return AUTH_OFFLINE;
-        u32 status = tls_fetch_crl(uri, now, &issuer, &subject, i > 1, budget - elapsed);
-        if (status) return status;
+        if (!wxe_certificate_metadata((Bytes){cert->encoded, cert->size}, &subject)) return AUTH_OFFLINE;
+        u32 elapsed = GetTickCount() - start, found = AUTH_OFFLINE;
+        if (tls_details(&subject, &uri) && tls_details(&issuer, NULL) && subject.issuer.n == issuer.subject.n &&
+            !memcmp(subject.issuer.p, issuer.subject.p, subject.issuer.n) && elapsed < budget)
+            found = tls_fetch_crl(uri, now, &issuer, &subject, i > 1, budget - elapsed);
+        status = auth_both(status, found);
         issuer = subject;
     }
-    return GetTickCount() - start > budget ? AUTH_OFFLINE : 0;
+    return auth_both(status, GetTickCount() - start > budget ? (u32)AUTH_OFFLINE : 0);
 }

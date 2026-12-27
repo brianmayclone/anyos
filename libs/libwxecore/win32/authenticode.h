@@ -23,6 +23,13 @@ typedef int (*AuthRead)(void *file, void *target, uint32_t length);
 typedef struct {
     uint32_t date, clock; // UTC YYYYMMDD and hhmmss
 } AuthTime;
+// The answers of several revocation lists together. A list that is missing or
+// too old never hides that another one names a certificate as revoked.
+static inline uint32_t auth_both(uint32_t first, uint32_t second) {
+    if (first == (uint32_t)AUTH_REVOKED || second == (uint32_t)AUTH_REVOKED)
+        return AUTH_REVOKED;
+    return first ? first : second;
+}
 typedef struct {
     Bytes encoded, tbs, signature, issuer, subject, serial, extensions, key_id, authority_id;
     Bytes algorithm, public_key;

@@ -749,17 +749,15 @@ static uint32_t microsoft_message(Bytes signature, const uint8_t digest[32], con
         return AUTH_BAD_CHAIN;
     uint32_t status = revocation(store->root_crl, store->now, &root,
                                  &timestamp.issuer, anchor == &root ? &signing.issuer : NULL);
-    if (!status && anchor != &root)
-        status = revocation(store->root2011_crl, store->now, anchor, &signing.issuer, NULL);
-    if (!status) {
-        // Several authorities below a root sign code. Each list counts only
-        // for the authority that issued and signed it.
-        status = revocation(signing_crl, store->now, &signing.issuer, &signing.signer, NULL);
-        for (unsigned i = 0; i < 2 && status == (uint32_t)AUTH_OFFLINE; i++)
-            status = revocation(store->signing2024_crl[i], store->now, &signing.issuer, &signing.signer, NULL);
-    }
-    if (!status)
-        status = revocation(store->timestamp_crl, store->now, &timestamp.issuer, &timestamp.signer, NULL);
+    if (anchor != &root)
+        status = auth_both(status, revocation(store->root2011_crl, store->now, anchor, &signing.issuer, NULL));
+    // Several authorities below a root sign code. Each list counts only
+    // for the authority that issued and signed it.
+    uint32_t signer = revocation(signing_crl, store->now, &signing.issuer, &signing.signer, NULL);
+    for (unsigned i = 0; i < 2 && signer == (uint32_t)AUTH_OFFLINE; i++)
+        signer = revocation(store->signing2024_crl[i], store->now, &signing.issuer, &signing.signer, NULL);
+    status = auth_both(status, signer);
+    status = auth_both(status, revocation(store->timestamp_crl, store->now, &timestamp.issuer, &timestamp.signer, NULL));
     const Certificate *chain[] = {&signing.signer, &signing.issuer, anchor};
     if (!status && store->record && !store->record(store->context, chain, &msg.signer, at, anchor != &root))
         return AUTH_NO_MEMORY;

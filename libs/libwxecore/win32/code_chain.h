@@ -85,6 +85,22 @@ static int chain_add(TlsChain *v, Bytes data) {
     return 1;
 }
 
+// One error stands for the whole chain. The end of a certificate comes before
+// a missing list, but it never hides a revocation: callers may excuse it.
+static u32 chain_dated(const TlsChain *v, u32 status) {
+    return v->expired && (!status || status == (u32)AUTH_OFFLINE) ? 0x800b0101u : status;
+}
+
+// What the base, Authenticode and Microsoft root policies say about a chain
+// with this error. The flags let only the failure pass that they name.
+static u32 chain_verdict(u32 status, u32 root_kind, u32 policy, u32 flags) {
+    if (status == (u32)AUTH_OFFLINE && (flags & 0xf00) == 0xf00) status = 0;
+    if (status == 0x800b0101u && (flags & 1)) status = 0;
+    if (status == 0x800b0109u && (flags & 0x10) && policy != 7) status = 0;
+    if (!status && policy == 7 && root_kind != (flags & 0x20000u ? 2 : 1)) status = AUTH_UNTRUSTED_ROOT;
+    return status;
+}
+
 // Extend v from its first certificate to a pinned root and verify all of it.
 static u32 code_chain(TlsChain *v, const WxeFileTime *at, uintptr_t store, u32 flags, u32 budget, int timestamp) {
     u32 start = GetTickCount(), status = AUTH_BAD_CHAIN;
@@ -150,17 +166,19 @@ static u32 code_chain(TlsChain *v, const WxeFileTime *at, uintptr_t store, u32 f
         const AuthCertificate *c = &path[i];
         if (when.date < c->start.date || (when.date == c->start.date && when.clock < c->start.clock) ||
             when.date > c->end.date || (when.date == c->end.date && when.clock > c->end.clock)) {
-            status = 0x800b0101u;
-            goto finish;
+            v->expired = 1;
         }
     }
     if (flags & 0x70000000u) {
-        for (u32 i = last; i-- && !status;) {
+        for (u32 i = last; i-- && status != (u32)AUTH_REVOKED;) {
             u32 spent = GetTickCount() - start;
-            status = spent < budget ? chain_revocation(&path[i + 1], &path[i], &local, budget - spent,
-                                                       !!(flags & REVOCATION_CACHE_ONLY)) : (u32)AUTH_OFFLINE;
+            status = auth_both(status, spent < budget
+                                           ? chain_revocation(&path[i + 1], &path[i], &local, budget - spent,
+                                                              !!(flags & REVOCATION_CACHE_ONLY))
+                                           : (u32)AUTH_OFFLINE);
         }
     }
+    status = chain_dated(v, status);
 finish:
     wxe_free_trust(&local);
     return status;

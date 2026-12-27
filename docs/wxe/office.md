@@ -623,6 +623,10 @@ also needs the signed DER revocation lists in the directory passed to
 The guest checks signatures and freshness. These inputs affect only the
 disposable WXE profile.
 
+All revocation lists of a chain are evaluated. A revocation is reported before an
+expired certificate and before a list that is not available.
+`tests/compat/windows_revocation_order.py` tests that with an authority of its own.
+
 For catalogs, also pass `--catalog-root` with the DER certificate for
 Microsoft Root Certificate Authority 2011. Include
 `MicRooCerAut2011_2011_03_22.crl` and `MicCodSigPCA2011_2011-07-08.crl`
