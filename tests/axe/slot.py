@@ -12,7 +12,7 @@ import io
 
 
 APK_SHA256 = "a2fcf26b4995e3add78b5508d3d434ebffff1e839ad0edee27a4d269f0ca1739"
-KERNEL = Path(__file__).resolve().parents[2] / "kernel/src/syscall/linux/android"
+KERNEL = Path(__file__).resolve().parents[2] / "kernel/src/syscall/linux/android/package/x86_64"
 
 
 def check(apk, update=False):

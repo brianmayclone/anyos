@@ -8,7 +8,6 @@ mod arm64;
 use self::arm64::STAT_SIZE;
 #[cfg(not(target_arch = "aarch64"))]
 const STAT_SIZE: u64 = 144;
-#[cfg(target_arch = "x86_64")]
 mod package;
 
 fn runtime_data(path: &str) -> bool {
@@ -138,7 +137,6 @@ fn open_store(flags: u64) -> u64 {
 }
 
 fn runtime_fd(fd: u64) -> bool {
-    #[cfg(target_arch = "x86_64")]
     if package::snapshot(fd).is_some() { return true; }
     (3..=u32::MAX as u64).contains(&fd)
         && linux_fd_path(fd as u32)
@@ -180,9 +178,13 @@ fn open(ptr: u64, flags: u64) -> u64 {
     } else {
         return linux_err(ENOENT);
     };
-    #[cfg(target_arch = "x86_64")]
     if let Some(spec) = package::resolve(&path) {
         return package::open(spec, flags).unwrap_or_else(linux_err);
+    }
+    #[cfg(target_arch = "aarch64")]
+    if package::requires_pin(&path) {
+        crate::serial_println!("AXE: no approved ARM64 package or library for {}", path);
+        return linux_err(EACCES);
     }
     if path == STORE_SLOT { return open_store(flags); }
     let native = alloc::format!("/System/axe{}", path);
@@ -207,7 +209,6 @@ fn readlink(ptr: u64, dst: u64, len: u64) -> u64 {
     if fd < 3 || len == 0 {
         return linux_err(EINVAL);
     }
-    #[cfg(target_arch = "x86_64")]
     if let Some((spec, _)) = package::snapshot(u64::from(fd)) {
         return linux_copy_readlink_target(spec.path, dst, len);
     }
@@ -255,7 +256,6 @@ fn low_heap(length: u64, prot: u64) -> u64 {
 // Bionic expands the exit-handler array while it is writable. Limit
 // MAYMOVE growth to small private anonymous regions and allocate the
 // zero-filled replacement with NX before any page becomes user-visible.
-#[cfg(target_arch = "x86_64")]
 fn grow_private(r: &SyscallRegs) -> u64 {
     let (src, len, size) = (r.rdi, r.rsi, r.rdx);
     if len == 0 || size <= len || size > 65536 || (src | len | size) & 4095 != 0
@@ -301,7 +301,6 @@ fn grow_private(r: &SyscallRegs) -> u64 {
 
 // The Android linker publishes CFI shadow pages by moving a read-only
 // anonymous mapping over an equally sized read-only reservation.
-#[cfg(target_arch = "x86_64")]
 fn remap_readonly(r: &SyscallRegs) -> u64 {
     use crate::task::scheduler;
     const MAYMOVE_FIXED: u64 = 3;
@@ -434,9 +433,7 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_ARCH_PRCTL if regs.rdi == LINUX_ARCH_SET_GS => regs.rsi < 1u64 << 47,
         #[cfg(target_arch = "x86_64")]
         LINUX_SYS_ARCH_PRCTL => regs.rdi == LINUX_ARCH_SET_FS && regs.rsi < (1u64 << 47),
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MREMAP if regs.r10 == 1 => return grow_private(regs),
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MREMAP => return remap_readonly(regs),
         LINUX_SYS_MPROTECT => regs.rdx & !(LINUX_PROT_READ | LINUX_PROT_WRITE) == 0,
         LINUX_SYS_SET_TID_ADDRESS | LINUX_SYS_SIGALTSTACK => true,
@@ -454,7 +451,6 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
             {
                 return low_heap(regs.rsi, regs.rdx);
             }
-            #[cfg(target_arch = "x86_64")]
             if flags == LINUX_MAP_PRIVATE || flags == LINUX_MAP_SHARED {
                 if let Some((spec, apk)) = package::snapshot(regs.r8) {
                     if regs.rdx & LINUX_PROT_EXEC != 0 || flags == LINUX_MAP_SHARED {
