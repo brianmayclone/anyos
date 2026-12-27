@@ -555,7 +555,10 @@ fn dataset_property_hook(data: *mut u8, key: &str, value: &JsValue) {
             attr.push(ch);
         }
     }
-    element::queue_attribute(unsafe { &mut *target }, node_id, attr, value.to_js_string());
+    let bridge = unsafe { &mut *target };
+    let observers = bridge.observers.clone();
+    observers.borrow_mut().write(node_id, &attr, || attribute_in(bridge, node_id, &attr));
+    element::queue_attribute(bridge, node_id, attr, value.to_js_string());
 }
 
 fn apply_react_motion_final_styles(
@@ -5285,68 +5288,59 @@ fn make_array(elements: Vec<JsValue>) -> JsValue {
 /// Live reads for content attribute accessors. Avoid scanning the mutation
 /// list for every default property when constructing a new element wrapper.
 fn live_attribute(vm: &mut Vm, node_id: i64, name: &str) -> JsValue {
-    let value = written_attribute(vm, node_id, name);
+    get_bridge(vm).map_or(JsValue::Null, |bridge| attribute_in(bridge, node_id, name))
+}
+
+/// The attribute with everything that scripts have changed so far.
+fn attribute_in(bridge: &DomBridge, node_id: i64, name: &str) -> JsValue {
+    let value = written_attribute(bridge, node_id, name);
     if name.eq_ignore_ascii_case("style") {
-        if let Some(bridge) = get_bridge(vm) {
-            let raw = if let JsValue::String(text) = &value { text.as_str() } else { "" };
-            if let Some(css) = bridge.resolve_node_id(node_id).and_then(|id| element::inline_style::with_writes(bridge, id, raw)) {
-                return JsValue::String(css.into());
-            }
+        let raw = if let JsValue::String(text) = &value { text.as_str() } else { "" };
+        if let Some(css) = bridge.resolve_node_id(node_id).and_then(|id| element::inline_style::with_writes(bridge, id, raw)) {
+            return JsValue::String(css.into());
         }
     }
     value
 }
 
 /// Without the properties that scripts set in the style attribute.
-fn written_attribute(vm: &mut Vm, node_id: i64, name: &str) -> JsValue {
-    if let Some(bridge) = get_bridge(vm) {
-        if let Some(nid) = bridge.resolve_node_id(node_id) {
-            // Parsed nodes and already committed wrappers read from a snapshot.
-            // Consult pending writes newest-first, including a virtual alias
-            // that may have been assigned an arena ID in an earlier batch.
-            for change in bridge.mutations.iter().rev() {
-                match change {
-                    DomMutation::SetAttribute { node_id, name: key, value }
-                        if key.eq_ignore_ascii_case(name)
-                            && bridge.resolve_node_id(*node_id) == Some(nid) =>
-                    {
-                        return JsValue::String(value.clone().into());
-                    }
-                    DomMutation::RemoveAttribute { node_id, name: key }
-                        if key.eq_ignore_ascii_case(name)
-                            && bridge.resolve_node_id(*node_id) == Some(nid) =>
-                    {
-                        return JsValue::Null;
-                    }
-                    _ => {}
+fn written_attribute(bridge: &DomBridge, node_id: i64, name: &str) -> JsValue {
+    if let Some(nid) = bridge.resolve_node_id(node_id) {
+        // Parsed nodes and already committed wrappers read from a snapshot.
+        // Consult pending writes newest-first, including a virtual alias
+        // that may have been assigned an arena ID in an earlier batch.
+        for change in bridge.mutations.iter().rev() {
+            match change {
+                DomMutation::SetAttribute { node_id, name: key, value }
+                    if key.eq_ignore_ascii_case(name) && bridge.resolve_node_id(*node_id) == Some(nid) =>
+                {
+                    return JsValue::String(value.clone().into());
                 }
+                DomMutation::RemoveAttribute { node_id, name: key }
+                    if key.eq_ignore_ascii_case(name) && bridge.resolve_node_id(*node_id) == Some(nid) =>
+                {
+                    return JsValue::Null;
+                }
+                _ => {}
             }
         }
     }
-    read_attribute(vm, node_id, name)
+    committed_attribute(bridge, node_id, name)
 }
 
 /// Read an attribute from a real DOM node or virtual node.
 fn read_attribute(vm: &mut Vm, node_id: i64, name: &str) -> JsValue {
-    if let Some(bridge) = get_bridge(vm) {
-        if let Some(nid) = bridge.resolve_node_id(node_id) {
-            let dom = bridge.dom();
-            if nid < dom.nodes.len() {
-                return match dom.attr(nid, name) {
-                    Some(val) => JsValue::String(String::from(val).into()),
-                    None => JsValue::Null,
-                };
-            }
-        } else if let Some(vn) = bridge.get_virtual(node_id) {
-            for (k, v) in &vn.attrs {
-                if k == name {
-                    return JsValue::String(v.clone().into());
-                }
-            }
-            return JsValue::Null;
-        }
-    }
-    JsValue::Null
+    get_bridge(vm).map_or(JsValue::Null, |bridge| committed_attribute(bridge, node_id, name))
+}
+
+fn committed_attribute(bridge: &DomBridge, node_id: i64, name: &str) -> JsValue {
+    let value = if let Some(nid) = bridge.resolve_node_id(node_id) {
+        let dom = bridge.dom();
+        if nid < dom.nodes.len() { dom.attr(nid, name).map(String::from) } else { None }
+    } else {
+        bridge.get_virtual(node_id).and_then(|node| node.attrs.iter().find(|(key, _)| key == name)).map(|(_, value)| value.clone())
+    };
+    value.map_or(JsValue::Null, |value| JsValue::String(value.into()))
 }
 
 /// Read the text content of a real or virtual node.

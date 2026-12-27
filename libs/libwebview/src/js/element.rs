@@ -1514,7 +1514,7 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: String) -> 
             _ => value.to_js_string(),
         };
         let node_id = this_node_id(vm);
-        super::mutation_observer::changing(vm, node_id);
+        super::mutation_observer::text(vm, node_id);
         vm.current_this.set_property("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
         vm.current_this.set_hidden_property("__dom_prop_textContent".into(), JsValue::String(text.clone().into()));
         if let Some(bridge) = get_bridge(vm) {
@@ -1600,7 +1600,12 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: String) -> 
             }
             "contentWindow" | "contentDocument" => {}
             _ => {
-                queue_attribute(bridge, nid, reflected_attribute_name(&name).into(), value.to_js_string());
+                let attribute = reflected_attribute_name(&name);
+                let old = super::live_attribute(vm, nid, attribute);
+                super::mutation_observer::attribute(vm, &vm.current_this.clone(), attribute, &old);
+                if let Some(bridge) = get_bridge(vm) {
+                    queue_attribute(bridge, nid, attribute.into(), value.to_js_string());
+                }
             }
         }
     }
@@ -1913,12 +1918,14 @@ pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         if !default.is_undefined() {
             // The input keeps the text that was entered or assigned.
             let text = JsValue::String(value.into());
+            super::mutation_observer::attribute(vm, &vm.current_this.clone(), "value", &default);
             vm.current_this.set_hidden_property(DEFAULT_VALUE.into(), text.clone());
             refresh_attribute_map(vm, &vm.current_this.clone());
             components::attribute_changed(vm, &name, default, text);
             return JsValue::Undefined;
         }
     }
+    super::mutation_observer::attribute(vm, &vm.current_this.clone(), if name == "className" { "class" } else { &name }, &old);
     if name.eq_ignore_ascii_case("src") {
         super::media::source::attach(vm, &value);
     }
@@ -2069,9 +2076,11 @@ fn iframe_src_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if option_env!("SURF_TRACE_FRAMES").is_some() {
         anyos_std::println!("[js-frame] source changed");
     }
+    let nid = this_node_id(vm);
+    let old = super::live_attribute(vm, nid, "src");
+    super::mutation_observer::attribute(vm, &frame, "src", &old);
     frame.set_hidden_property(String::from("_src"), JsValue::String(value.clone().into()));
 
-    let nid = this_node_id(vm);
     if let Some(bridge) = get_bridge(vm) {
         bridge.mutations.push(DomMutation::SetAttribute {
             node_id: nid,
@@ -2092,9 +2101,11 @@ fn iframe_srcdoc_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 fn iframe_srcdoc_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = arg_string(vm, args, 0);
     let frame = vm.current_this.clone();
+    let nid = this_node_id(vm);
+    let old = super::live_attribute(vm, nid, "srcdoc");
+    super::mutation_observer::attribute(vm, &frame, "srcdoc", &old);
     frame.set_hidden_property(String::from("_srcdoc"), JsValue::String(value.clone().into()));
 
-    let nid = this_node_id(vm);
     if let Some(bridge) = get_bridge(vm) {
         bridge.mutations.push(DomMutation::SetAttribute {
             node_id: nid,
@@ -2825,6 +2836,9 @@ pub(super) fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name.eq_ignore_ascii_case("value") {
         let default = vm.current_this.get_property(DEFAULT_VALUE);
         if !default.is_undefined() {
+            if !default.is_null() {
+                super::mutation_observer::attribute(vm, &vm.current_this.clone(), "value", &default);
+            }
             vm.current_this.set_hidden_property(DEFAULT_VALUE.into(), JsValue::Null);
             refresh_attribute_map(vm, &vm.current_this.clone());
             components::attribute_changed(vm, &name, default, JsValue::Null);
@@ -2833,6 +2847,9 @@ pub(super) fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     let old = super::live_attribute(vm, nid, &name);
+    if !old.is_null() {
+        super::mutation_observer::attribute(vm, &vm.current_this.clone(), &name, &old);
+    }
     update_dataset(&vm.current_this, &name, None);
     if name.eq_ignore_ascii_case("style") {
         inline_style::refresh(&vm.current_this, "");
@@ -3847,9 +3864,11 @@ pub(super) fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 });
             }
         }
+        let group = super::mutation_observer::group(vm);
         for fragment_child in &children {
             js_append_child(vm, &parent, fragment_child.clone());
         }
+        drop(group);
         connect_fragment(vm, &parent, &children);
         return child;
     }
@@ -3896,7 +3915,7 @@ fn el_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     let parent = vm.current_this.clone();
-    js_remove_child(&parent, child_id, Some(&child));
+    js_remove_child(vm, &parent, child_id, &child, false);
     clear_js_parent_links(&child);
     slots::children_changed(vm, &parent);
     components::removed(vm, &child);
@@ -3934,9 +3953,11 @@ fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 });
             }
         }
+        let group = super::mutation_observer::group(vm);
         for fragment_child in &children {
             js_insert_before(vm, &parent, fragment_child.clone(), &ref_node);
         }
+        drop(group);
         connect_fragment(vm, &parent, &children);
         return new_node;
     }
@@ -3984,8 +4005,10 @@ fn el_replace_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     let parent = vm.current_this.clone();
+    let group = super::mutation_observer::group(vm);
     js_insert_before(vm, &parent, new_node, &old_node);
-    js_remove_child(&parent, old_id, Some(&old_node));
+    js_remove_child(vm, &parent, old_id, &old_node, false);
+    drop(group);
     clear_js_parent_links(&old_node);
     components::removed(vm, &old_node);
     components::inserted(vm, &parent, new_id);
@@ -4429,84 +4452,55 @@ fn el_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn el_prepend(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let args = &text_nodes(vm, args)[..];
-    if placement::refused(vm, &vm.current_this.clone(), args) {
+    let parent = vm.current_this.clone();
+    if placement::refused(vm, &parent, args) {
         return JsValue::Undefined;
     }
-    ensure_children(vm, &vm.current_this.clone());
+    ensure_children(vm, &parent);
     frame_dom::adopt(vm, args);
-    let parent_id = this_node_id(vm);
-    let parent_js = vm.current_this.clone();
-    for arg in args {
-        if let Some(children) = fragment_children(arg) {
-            for child in &children {
-                let child_id = extract_node_id(child);
-                if let Some(bridge) = get_bridge(vm) {
-                    let first_child_id = if parent_id >= 0 {
-                        bridge
-                            .dom()
-                            .nodes
-                            .get(parent_id as usize)
-                            .and_then(|n| n.children.first().copied())
-                            .map(|id| id as i64)
-                    } else {
-                        bridge
-                            .get_virtual(parent_id)
-                            .and_then(|vn| vn.child_ids.first().copied())
-                    };
-                    if let Some(ref_id) = first_child_id {
-                        bridge.mutations.push(DomMutation::InsertBefore {
-                            parent_id,
-                            new_child_id: child_id,
-                            ref_child_id: ref_id,
-                        });
-                    } else {
-                        bridge.mutations.push(DomMutation::AppendChild {
-                            parent_id,
-                            child_id,
-                        });
-                    }
-                }
-            }
-            for child in children.iter().rev() {
-                js_prepend_child(vm, &parent_js, child.clone());
-            }
-            connect_fragment(vm, &parent_js, &children);
-            continue;
-        }
-
-        let child_id = extract_node_id(arg);
-        if let Some(bridge) = get_bridge(vm) {
-            // InsertBefore the first child — we use the first child as ref.
-            // If no first child, this degrades to AppendChild.
-            let first_child_id = if parent_id >= 0 {
-                bridge
-                    .dom()
-                    .nodes
-                    .get(parent_id as usize)
-                    .and_then(|n| n.children.first().copied())
-                    .map(|id| id as i64)
-            } else {
-                bridge
-                    .get_virtual(parent_id)
-                    .and_then(|vn| vn.child_ids.first().copied())
-            };
-            if let Some(ref_id) = first_child_id {
-                bridge.mutations.push(DomMutation::InsertBefore {
-                    parent_id,
-                    new_child_id: child_id,
-                    ref_child_id: ref_id,
-                });
-            } else {
-                bridge.mutations.push(DomMutation::AppendChild {
-                    parent_id,
-                    child_id,
-                });
-            }
-        }
-        js_prepend_child(vm, &parent_js, arg.clone());
-        components::inserted(vm, &parent_js, child_id);
+    let children = expanded(args);
+    let mut reference = parent.get_property("firstChild");
+    while reference.is_object() && children.iter().any(|child| child.strict_eq(&reference)) {
+        reference = reference.get_property("nextSibling");
+    }
+    let group = super::mutation_observer::group(vm);
+    insert_nodes(vm, &parent, &children, &reference);
+    drop(group);
+    for child in &children {
+        components::inserted(vm, &parent, extract_node_id(child));
     }
     JsValue::Undefined
+}
+
+/// The nodes with the children of fragments in their place.
+fn expanded(nodes: &[JsValue]) -> Vec<JsValue> {
+    nodes.iter().flat_map(|node| fragment_children(node).unwrap_or_else(|| alloc::vec![node.clone()])).collect()
+}
+
+/// Put nodes before `reference`, or at the end, now and at the next commit.
+fn insert_nodes(vm: &mut Vm, parent: &JsValue, children: &[JsValue], reference: &JsValue) {
+    let parent_id = extract_node_id(parent);
+    let ref_child_id = extract_node_id(reference);
+    if children.len() > 1 {
+        // Several nodes leave their places before the first one goes in.
+        for child in children {
+            js_detach_from_old_parent(vm, child);
+        }
+    }
+    for child in children {
+        let id = extract_node_id(child);
+        if id == -9999 {
+            continue;
+        }
+        if let Some(bridge) = get_bridge(vm) {
+            bridge.mutations.push(if ref_child_id == -9999 {
+                DomMutation::AppendChild { parent_id, child_id: id }
+            } else {
+                DomMutation::InsertBefore { parent_id, new_child_id: id, ref_child_id }
+            });
+        }
+        js_insert_before(vm, parent, child.clone(), reference);
+    }
 }
 
 /// ParentNode and ChildNode methods accept strings in place of text nodes.
@@ -4529,6 +4523,7 @@ fn el_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
     let parent_js = vm.current_this.clone();
+    let _group = super::mutation_observer::group(vm);
     for arg in args {
         if let Some(children) = fragment_children(arg) {
             for child in &children {
@@ -4666,9 +4661,7 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
     if !loose {
         ensure_children(vm, &parent);
     }
-    let children: Vec<_> = args.iter().flat_map(|node| {
-        fragment_children(node).unwrap_or_else(|| alloc::vec![node.clone()])
-    }).collect();
+    let children = expanded(args);
     let keep_source = children.iter().any(|child| child.strict_eq(&source));
     let mut reference = if after || replace {
         vm.get_property_invoking_getter(&source, "nextSibling")
@@ -4686,30 +4679,18 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
         super::document::change_fragment(vm, &parent, &children, &reference, (replace && !keep_source).then_some(source));
         return JsValue::Undefined;
     }
-    let ref_child_id = extract_node_id(&reference);
-    for child in &children {
-        let id = extract_node_id(child);
-        if id == -9999 {
-            continue;
-        }
-        if let Some(bridge) = get_bridge(vm) {
-            bridge.mutations.push(if ref_child_id == -9999 {
-                DomMutation::AppendChild { parent_id, child_id: id }
-            } else {
-                DomMutation::InsertBefore { parent_id, new_child_id: id, ref_child_id }
-            });
-        }
-        js_insert_before(vm, &parent, child.clone(), &reference);
-    }
+    let group = super::mutation_observer::group(vm);
+    insert_nodes(vm, &parent, &children, &reference);
     if replace && !keep_source {
         let child_id = extract_node_id(&source);
         if let Some(bridge) = get_bridge(vm) {
             bridge.mutations.push(DomMutation::RemoveChild { parent_id, child_id });
         }
-        js_remove_child(&parent, child_id, Some(&source));
+        js_remove_child(vm, &parent, child_id, &source, false);
         clear_js_parent_links(&source);
         components::removed(vm, &source);
     }
+    drop(group);
     for child in &children {
         components::inserted(vm, &parent, extract_node_id(child));
     }
@@ -5361,13 +5342,17 @@ fn splice_child(
     }
 }
 
-pub(super) fn js_remove_child(parent: &JsValue, child_id: i64, child: Option<&JsValue>) {
+pub(super) fn js_remove_child(vm: &mut Vm, parent: &JsValue, child_id: i64, child: &JsValue, moving: bool) {
     if child_id == -9999 {
         return;
     }
     let (nodes, elements) = js_children(parent);
+    let child_value = child;
+    let child = Some(child);
     if let Some(index) = child_index(&nodes, child_id, child) {
+        let (previous, next) = neighbours(&nodes, index, 1);
         splice_child(parent, &nodes, index, None, false);
+        super::mutation_observer::removed(vm, parent, child_value, &previous, &next, moving);
     }
     if let Some(index) = child_index(&elements, child_id, child) {
         splice_child(parent, &elements, index, None, true);
@@ -5393,10 +5378,18 @@ fn js_detach_from_old_parent(vm: &mut Vm, child: &JsValue) {
         .unwrap_or_else(|| if id >= 0 { make_element(vm, id) } else { link });
     if !parent.is_null() && !parent.is_undefined() {
         ensure_children(vm, &parent);
-        js_remove_child(&parent, child_id, Some(child));
+        js_remove_child(vm, &parent, child_id, child, true);
         slots::children_changed(vm, &parent);
     }
     clear_js_parent_links(child);
+}
+
+/// The nodes before and after `count` nodes from `index` on.
+fn neighbours(nodes: &JsValue, index: usize, count: usize) -> (JsValue, JsValue) {
+    let JsValue::Array(nodes) = nodes else { return (JsValue::Null, JsValue::Null) };
+    let nodes = nodes.borrow();
+    let node = |at: Option<usize>| at.and_then(|at| nodes.elements.get(&at)).cloned().unwrap_or(JsValue::Null);
+    (node(index.checked_sub(1)), node(Some(index + count)))
 }
 
 fn js_append_child(vm: &mut Vm, parent: &JsValue, child: JsValue) {
@@ -5439,7 +5432,9 @@ pub(super) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, re
             splice_child(parent, &elements, position.min(count), Some(&child), true);
         }
     }
+    let (previous, next) = neighbours(&nodes, index, 0);
     splice_child(parent, &nodes, index, Some(&child), false);
+    super::mutation_observer::inserted(vm, parent, &child, &previous, &next);
     if let JsValue::Object(obj) = &child {
         if obj.borrow().properties.contains_key("__freshScript") {
             prepare_script(vm, parent, &child);
@@ -5811,10 +5806,13 @@ pub(super) fn script_done(vm: &mut Vm, script: JsValue, event: &str) {
 fn js_replace_children(vm: &mut Vm, parent: &JsValue, new_children: &[JsValue]) {
     ensure_children(vm, parent);
     let (nodes, elements) = js_children(parent);
+    let _group = super::mutation_observer::group(vm);
     if let JsValue::Array(arr) = &nodes {
-        for child in arr.borrow().elements.values() {
+        let before: Vec<JsValue> = arr.borrow().elements.values().cloned().collect();
+        for child in &before {
             clear_js_parent_links(child);
         }
+        super::mutation_observer::cleared(vm, parent, &before);
     }
     for array in [nodes, elements] {
         if let JsValue::Array(arr) = array {

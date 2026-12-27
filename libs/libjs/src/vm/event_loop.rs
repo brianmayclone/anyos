@@ -11,7 +11,9 @@
 //! evaluation, and `tick()` for timer-based macrotasks.
 
 use alloc::collections::VecDeque;
+use alloc::rc::Rc;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use crate::value::JsValue;
 
@@ -44,6 +46,8 @@ pub struct TimerEntry {
 pub struct EventLoop {
     /// Microtask queue (FIFO). Drained completely after each macrotask.
     pub microtasks: VecDeque<Task>,
+    /// Microtasks from places of the host that cannot reach the engine.
+    pub late: Rc<RefCell<Vec<Task>>>,
     /// Timer registry.
     pub timers: Vec<TimerEntry>,
     /// Next timer ID.
@@ -54,6 +58,7 @@ impl EventLoop {
     pub fn new() -> Self {
         EventLoop {
             microtasks: VecDeque::new(),
+            late: Rc::default(),
             timers: Vec::new(),
             next_timer_id: 1,
         }
@@ -61,6 +66,7 @@ impl EventLoop {
 
     /// Enqueue a microtask (e.g., Promise .then callback).
     pub fn enqueue_microtask(&mut self, callback: JsValue, args: Vec<JsValue>) {
+        self.join_late();
         self.microtasks.push_back(Task { callback, args });
     }
 
@@ -89,8 +95,16 @@ impl EventLoop {
         }
     }
 
+    fn join_late(&mut self) {
+        let mut late = self.late.borrow_mut();
+        if !late.is_empty() {
+            self.microtasks.extend(late.drain(..));
+        }
+    }
+
     /// Dequeue the next microtask, if any.
     pub fn pop_microtask(&mut self) -> Option<Task> {
+        self.join_late();
         self.microtasks.pop_front()
     }
 
@@ -121,7 +135,7 @@ impl EventLoop {
 
     /// Check if there are pending microtasks.
     pub fn has_microtasks(&self) -> bool {
-        !self.microtasks.is_empty()
+        !self.microtasks.is_empty() || !self.late.borrow().is_empty()
     }
 
     /// Check if there are any pending timers.

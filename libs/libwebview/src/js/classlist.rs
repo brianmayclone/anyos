@@ -158,6 +158,11 @@ fn set_class_value(vm: &mut Vm, new_val: &str) {
         vm.call_value(&set, &[name, JsValue::String(new_val.into())], element);
         return;
     }
+    if nid != -9999 {
+        let owner = super::element::make_element(vm, nid);
+        let old = super::live_attribute(vm, nid, "class");
+        super::mutation_observer::attribute(vm, &owner, "class", &old);
+    }
     if let JsValue::Object(obj) = &vm.current_this {
         obj.borrow_mut().set(
             String::from("__value"),

@@ -33,12 +33,17 @@ pub(super) fn filter(style: &mut JsObject, key: &str, value: &JsValue) -> Option
 
 /// Pass a declaration on to the document and note what it does to others.
 fn emit(style: &mut JsObject, name: &str, text: &str, important: bool) {
+    // Observers hear of real changes only.
+    let changed = match style.properties.get(&*camel_case(name)) {
+        Some(Property { value: JsValue::String(known), .. }) => known.as_str() != text,
+        _ => !text.is_empty(),
+    };
     follow(style, name, text);
     let mut text = String::from(text);
     if important && !text.is_empty() {
         text.push_str(" !important");
     }
-    declare(style.set_hook_data as usize as i64, name, text);
+    declare(style.set_hook_data as usize as i64, name, text, changed);
 }
 
 /// Keep the texts of a shorthand and of its parts consistent.
@@ -154,7 +159,7 @@ pub(super) fn style_get_priority(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// Note the declaration for the next commit.
-fn declare(node_id: i64, name: &str, mut text: String) {
+fn declare(node_id: i64, name: &str, mut text: String, changed: bool) {
     // A negative ID identifies a dynamically created node even after insertion.
     // Only an explicit animation can supply a replacement for authored CSS.
     if let Some(value) = super::super::motion_final_style_value(node_id, name) {
@@ -167,6 +172,11 @@ fn declare(node_id: i64, name: &str, mut text: String) {
         eprintln!("[js-dom-debug] style write nid={node_id} {name}={text}");
     }
     let Some(target) = super::super::hook_target() else { return };
+    if changed {
+        let bridge = unsafe { &*target };
+        let observers = bridge.observers.clone();
+        observers.borrow_mut().write(node_id, "style", || super::super::attribute_in(bridge, node_id, "style"));
+    }
     // A virtual element can be styled before its first commit. Keep its
     // attribute and the eventual real node in sync across frames.
     if node_id < 0 {

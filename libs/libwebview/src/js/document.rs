@@ -1209,7 +1209,7 @@ fn frag_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let child = args.first().cloned().unwrap_or(JsValue::Null);
     if child.get_property("parentNode").strict_eq(&vm.current_this) {
-        element::js_remove_child(&vm.current_this, element::extract_node_id_pub(&child), Some(&child));
+        element::js_remove_child(vm, &vm.current_this.clone(), element::extract_node_id_pub(&child), &child, false);
         element::clear_js_parent_links(&child);
     }
     child
