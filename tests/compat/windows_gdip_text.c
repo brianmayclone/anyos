@@ -52,6 +52,9 @@ void mainCRTStartup(void) {
     CHECK(GdipGetGenericFontFamilySansSerif(&family) == 18);
     CHECK(!GdiplusStartup(&token, input, 0));
     CHECK(GdipCreateFontFamilyFromName(L"No such family", 0, &family) == 14 && !family);
+    // A family of every Windows is there, whatever the font service has.
+    CHECK(!GdipCreateFontFamilyFromName(L"Palatino Linotype", 0, &family) && family && !GdipDeleteFontFamily(family));
+    family = 0;
     CHECK(!GdipGetGenericFontFamilySansSerif(&family) && !GdipGetFamilyName(family, name, 0) && name[0]);
     CHECK(!GdipCreateFontFamilyFromName(name, 0, &other) && !GdipDeleteFontFamily(other));
     CHECK(!GdipGetEmHeight(family, 0, &em) && !GdipGetLineSpacing(family, 0, &spacing) && em >= 1000 && spacing > em);

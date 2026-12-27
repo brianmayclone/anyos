@@ -53,6 +53,23 @@ static int family_new(const LogicalFont *font, FontFamily **out) {
     **out = family;
     return OK;
 }
+// Families that come with every Windows. Programs use them without a second
+// choice and draw nothing if one is missing. The mapper chooses for them.
+// Symbol fonts are not among them, their characters have other shapes.
+static int ships_with_windows(const u16 *name) {
+    static const char families[] =
+        "arial\0calibri\0cambria\0candara\0comic sans ms\0consolas\0constantia\0corbel\0courier new\0"
+        "franklin gothic medium\0georgia\0impact\0lucida console\0lucida sans unicode\0microsoft sans serif\0"
+        "palatino linotype\0segoe ui\0sylfaen\0tahoma\0times new roman\0trebuchet ms\0verdana\0";
+    for (const char *f = families; *f; ++f) {
+        u32 n = 0;
+        while (f[n] && (name[n] >= 'A' && name[n] <= 'Z' ? name[n] + 32 : name[n]) == (u8)f[n]) ++n;
+        if (!f[n] && !name[n]) return 1;
+        while (f[n]) ++n;
+        f += n;
+    }
+    return 0;
+}
 int WIN(GdipCreateFontFamilyFromName, 12)
 GdipCreateFontFamilyFromName(const u16 *name, const void *collection, FontFamily **out) {
     if (!gdip_active()) return UNINITIALIZED;
@@ -68,7 +85,7 @@ GdipCreateFontFamilyFromName(const u16 *name, const void *collection, FontFamily
     if (!dc) return NO_MEMORY;
     EnumFontFamiliesExW(dc, &font, found, (intptr_t)real, 0);
     DeleteDC(dc);
-    return real[0] ? family_new(&font, out) : NO_FAMILY;
+    return real[0] || ships_with_windows(name) ? family_new(&font, out) : NO_FAMILY;
 }
 static int generic(FontFamily **out, uint8_t pitch) {
     if (!gdip_active()) return UNINITIALIZED;
