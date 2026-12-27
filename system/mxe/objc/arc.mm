@@ -60,7 +60,8 @@ static Part &part(const void *o) { static Part *all = new Part[64]; return all[(
 // ---- counting
 
 constexpr uintptr_t LIMIT = 0x3fff, HALF = 0x2000;
-static bool simple(const void *o, bool *meta) { State *s = state(class_of(o)); *meta = s->meta; return !s->custom_counting; }
+// Small values are counted as little as classes are.
+static bool simple(const void *o, bool *meta) { if (__builtin_expect(small(o), 0)) return !(*meta = true); State *s = state(class_of(o)); *meta = s->meta; return !s->custom_counting; }
 
 static void retain_plain(void *o) {
   auto &isa = ((Object *)o)->isa;
@@ -240,7 +241,7 @@ void objc_setAssociatedObject(id x, const void *key, id value, objc_AssociationP
   {
     auto &p = part(o); Guard g(p.lock);
     if (value) {
-      if (!object_isClass(x)) attach(x);
+      if (!small(o) && !object_isClass(x)) attach(x);
       old = std::exchange(p.associated[o][key], {(__bridge void *)value, policy});
     } else if (auto f = p.associated.find(o); f != p.associated.end()) {
       if (auto e = f->second.find(key); e != f->second.end()) { old = e->second; f->second.erase(e); }

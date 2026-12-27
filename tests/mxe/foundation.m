@@ -426,10 +426,26 @@ static void attributed(void) {
 // What the test above starts.
 static int echo(char **v) { char b[64] = "", c[1024] = ""; long n = 0, r; while ((r = read(0, b + n, 60 - n)) > 0) n += r; getcwd(c, sizeof c); printf("%s|%s|%s", v[2], b, strrchr(c, '/') + 1); fflush(stdout); return 7; }
 
+// Dates that programs keep without counting, as kitty does, and all that can meet such a date.
+static void small_dates(void) {
+  void *kept; @autoreleasepool { NSDate *d = [NSDate dateWithTimeIntervalSinceReferenceDate:812345678.123456]; kept = (__bridge void *)d; }
+  for (int i = 0; i < 3; i++) CFRelease((CFTypeRef)kept);
+  NSDate *d = (__bridge NSDate *)kept; CHECK(d.timeIntervalSinceReferenceDate == 812345678.123456 && [d isKindOfClass:[NSDate class]] && [d class] != Nil && object_getClass(d));
+  const double all[] = {0, 1.5, -1.5, 2, -2, -978307200, 63113904000.0, -63114076800.0, 1e19, -1e19, 1e20, 1e300, 5e-324, 812345678.123456}; const int n = sizeof all / sizeof *all;
+  BOOL good = YES; for (int i = 0; i < n; i++) good &= [NSDate dateWithTimeIntervalSinceReferenceDate:all[i]].timeIntervalSinceReferenceDate == all[i]; CHECK(good);
+  CFDateRef c = CFDateCreate(NULL, 812345678.123456); NSDate *later = [d dateByAddingTimeInterval:5];
+  CHECK([d isEqual:(__bridge id)c] && [(__bridge id)c isEqual:d] && CFEqual(c, kept) && CFEqual(kept, c) && CFHash(c) == CFHash(kept) && CFGetTypeID(kept) == CFDateGetTypeID());
+  CHECK(CFDateGetTimeIntervalSinceDate((__bridge CFDateRef)later, c) == 5 && CFDateGetTimeIntervalSinceDate(c, (__bridge CFDateRef)later) == -5 && CFDateCompare(c, (__bridge CFDateRef)later, NULL) == kCFCompareLessThan); CFRelease(c);
+  __weak NSDate *w = d; CHECK(w == d); static char key; objc_setAssociatedObject(d, &key, @"note", OBJC_ASSOCIATION_RETAIN); SAME(objc_getAssociatedObject(d, &key), @"note"); objc_setAssociatedObject(d, &key, nil, OBJC_ASSOCIATION_RETAIN);
+  BOOL inside = NO; @synchronized(d) { inside = YES; } CHECK(inside && [d copy] == d); SAME(([[NSSet setWithObjects:d, later, nil] member:d]), d); SAME(([@[later, d] sortedArrayUsingSelector:@selector(compare:)]), (@[d, later]));
+  NSData *list = [NSPropertyListSerialization dataWithPropertyList:@{@"at": d} format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL]; SAME(([NSPropertyListSerialization propertyListWithData:list options:0 format:NULL error:NULL][@"at"]), d);
+  BOOL thrown = NO; @try { [(id)d length]; } @catch (NSException *e) { thrown = [e.reason containsString:@"length"]; } CHECK(thrown); CHECK([d description].length > 10 && ([NSString stringWithFormat:@"%@", d]).length > 10);
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "echo")) return echo(argv);
   setvbuf(stdout, NULL, _IONBF, 0);
-  @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); beats(); one_timer(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
+  @autoreleasepool { small_dates(); strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); beats(); one_timer(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
   { uint32_t old[1][2] = {{1, 0x000a0e00}}, far[1][2] = {{1, 0x00630000}}, two[2][2] = {{2, 0x00630000}, {1, 0x000b0000}}; CHECK(_availability_version_check(1, old) && !_availability_version_check(1, far) && _availability_version_check(2, two));
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"]; { NSError *bad = nil; CHECK([[NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:@"/System/Library/CoreServices/SystemVersion.plist"] error:&bad] isEqual:d] && !bad);
       CHECK(![NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:@"/nothing/here"] error:&bad] && bad.code == 260); bad = nil; CHECK(![NSArray arrayWithContentsOfURL:[NSURL fileURLWithPath:@"/System/Library/CoreServices/SystemVersion.plist"] error:&bad] && bad); }

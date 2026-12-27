@@ -81,9 +81,18 @@ __objc_empty_cache:
 
 // The upper 17 bits of an object's first word count its references.
 FUNCTION _objc_msgSend
-    cbz x0, 9f
+    cmp x0, #0
+    b.le 8f
     ldr x16, [x0]
     and x16, x16, #0x7fffffffffff
+    DISPATCH
+    SLOW _mxe_objc_lookup
+// Nil, or a small value, see runtime.h.
+8:  b.eq 9f
+    ubfx x16, x0, #59, #4
+    adrp x17, _mxe_small_classes@PAGE
+    add x17, x17, _mxe_small_classes@PAGEOFF
+    ldr x16, [x17, x16, lsl #3]
     DISPATCH
     SLOW _mxe_objc_lookup
 9:  mov x1, #0

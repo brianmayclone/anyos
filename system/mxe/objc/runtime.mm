@@ -460,6 +460,7 @@ static std::vector<std::string> split_types(const char *t) {
   return all;
 }
 }  // namespace mxe
+namespace mxe { extern "C" __attribute__((visibility("default"))) ClassObject *mxe_small_classes[16] = {}; }
 using namespace mxe;
 
 @implementation Protocol

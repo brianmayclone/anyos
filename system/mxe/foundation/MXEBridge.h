@@ -213,8 +213,16 @@ typedef NSUInteger NSStringCompareOptions, NSCalendarUnit; typedef NSInteger NST
 
 // The class in the first word; the runtime keeps flags in the bits above it.
 #define MXE_CLASS_MASK ((1ul << 47) - 1)
+// Values that live in the pointer itself have no first word, see runtime.h of the
+// Objective-C library.
+#if __arm64__
+#define MXE_IS_SMALL(object) ((intptr_t)(object) < 0)
+#else
+#define MXE_IS_SMALL(object) ((uintptr_t)(object) & 1)
+#endif
 extern char __CFConstantStringClassReference[];
 static inline Boolean _MXEIsForeign(CFTypeID type, const void *object) {
+    if (__builtin_expect(MXE_IS_SMALL(object), 0)) return true;
     uintptr_t cls = *(const uintptr_t *)object & MXE_CLASS_MASK;
     if (cls == 0 || cls == __CFISAForTypeID(type)) return false;
     return !(type == _kCFRuntimeIDCFString && cls == (uintptr_t)__CFConstantStringClassReference);

@@ -62,11 +62,22 @@ struct Object { std::atomic<uintptr_t> isa; };
 // references or associated objects exist. Below is the class.
 constexpr uintptr_t ONE = 1ull << 50, MORE = 1ull << 49, DEALLOCATING = 1ull << 48, ATTACHED = 1ull << 47, CLASS_MASK = ATTACHED - 1;
 
+// Small values can live in the pointer itself, without memory: one bit marks such
+// a pointer, four name its class, and 59 are the value. Swift's library knows
+// which bit it is on each processor.
+#if __arm64__
+constexpr uintptr_t SMALL = 1ull << 63; constexpr int SMALL_CLASS = 59;
+#else
+constexpr uintptr_t SMALL = 1; constexpr int SMALL_CLASS = 1;
+#endif
+extern "C" struct ClassObject *mxe_small_classes[16];
+inline bool small(const void *o) { return (uintptr_t)o & SMALL; }
+
 inline Object *raw(id o) { return (Object *)(__bridge void *)o; }
 inline ClassObject *raw(Class c) { return (ClassObject *)(__bridge void *)c; }
 inline Class cls(ClassObject *c) { return (__bridge Class)(void *)c; }
 inline id object(const void *o) { return (__bridge id)(void *)o; }
-inline ClassObject *class_of(const void *o) { return (ClassObject *)(((Object *)o)->isa.load(std::memory_order_relaxed) & CLASS_MASK); }
+inline ClassObject *class_of(const void *o) { if (__builtin_expect(small(o), 0)) return mxe_small_classes[(uintptr_t)o >> SMALL_CLASS & 15]; return (ClassObject *)(((Object *)o)->isa.load(std::memory_order_relaxed) & CLASS_MASK); }
 
 // Usable before any constructor has run.
 struct Lock {
