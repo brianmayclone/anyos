@@ -7,7 +7,8 @@
 //! indicator. A video with sound therefore asks twice.
 use super::{helpers::copy_to_user_bytes, is_compositor, sys_desktop_session, sys_uptime_ms};
 use crate::drivers::usb::{guest, xhci::microphone};
-use crate::{drivers::audio::hda::input, sync::spinlock::Spinlock, task::scheduler};
+use crate::task::{abi::AbiPersonality, scheduler};
+use crate::{drivers::audio::hda::input, sync::spinlock::Spinlock};
 
 #[cfg(not(anyos_test_uvc))]
 use crate::drivers::usb::xhci::camera;
@@ -141,6 +142,11 @@ pub(crate) fn control(cmd: u32, arg: u64, value: u32) -> u32 {
     run(cmd, arg, value).unwrap_or(u32::MAX)
 }
 
+/// Whether a recording could be asked for. Nothing is opened or asked.
+pub(crate) fn microphone_present() -> bool {
+    input::available() || microphone::select().is_some()
+}
+
 /// The session of the caller, if someone is there to answer its questions. Also
 /// for the Linux programs of root, so they may ask for a USB device as well.
 pub(crate) fn watched() -> Option<u32> {
@@ -181,7 +187,10 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         pd: scheduler::current_thread_page_directory()?.as_u64(),
     };
     let name = if matches!(cmd, 11 | 18 | screen::ASK) {
-        scheduler::current_thread_name()
+        match scheduler::current_thread_abi() {
+            AbiPersonality::WindowsX86_64 | AbiPersonality::WindowsI386 => scheduler::process_leader_name(),
+            _ => scheduler::current_thread_name(),
+        }
     } else {
         [0; 32]
     };

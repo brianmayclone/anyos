@@ -836,7 +836,8 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             }.unwrap_or(0);
         }
         // WinMM playback shares the native per-process queue. Expose only
-        // playback, never master gain or another application's stream.
+        // playback, never master gain or another application's stream. The
+        // microphone gives sound after the desktop user has allowed it.
         0x02e4 => {
             if !super::syscall_capability_allowed(super::SYS_AUDIO_CTL)
                 || !super::syscall_capability_allowed(super::SYS_AUDIO_WRITE)
@@ -846,6 +847,10 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             return match a1 {
                 0 | 4 | 5 => super::handlers::sys_audio_ctl(a1 as u32, 0, 0),
                 1 if a3 <= 16384 && a3 % 4 == 0 => super::handlers::sys_audio_write(a2, a3 as u32),
+                #[cfg(target_arch = "x86_64")]
+                10 => super::handlers::capture::microphone_present() as u32,
+                #[cfg(target_arch = "x86_64")]
+                11..=13 => super::handlers::capture::control(a1 as u32, a2, a3 as u32),
                 _ => u32::MAX,
             } as u64;
         }
