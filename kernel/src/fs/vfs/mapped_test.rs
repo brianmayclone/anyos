@@ -220,7 +220,7 @@ fn all() -> Result<(), String> {
     let fail = |e: FsError| format!("{e:?}");
     let expect = |ok: bool, what: &str| if ok { Ok(()) } else { Err(String::from(what)) };
     mapped::sweep();
-    let before = physical::free_frame_count();
+    let (before, heap) = (physical::free_frame_count(), crate::memory::heap::heap_stats().1);
     let empty = space();
     let path = create("library", 1).map_err(fail)?;
     expect(run(&path).map_err(fail)? == (1, 0), "a new file has no pages yet")?;
@@ -266,7 +266,11 @@ fn all() -> Result<(), String> {
     expect(run(&path).map_err(fail)? == (5, PAGES), "the end of another volume does not matter")?;
     mapped::forget_volume(MOUNT);
     expect(open_files() == 0, "nothing on the volume is open, so that it can be removed")?;
-    expect(physical::free_frame_count() + 64 >= before, "no memory is lost")
+    // The kernel heap grows in large parts and keeps them. That can happen at
+    // any time and is no page of a file.
+    let grown = crate::memory::heap::heap_stats().1.saturating_sub(heap) / FRAME_SIZE;
+    let now = physical::free_frame_count() + grown;
+    expect(now + 64 >= before, "no memory is lost")
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
