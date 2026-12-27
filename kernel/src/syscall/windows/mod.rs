@@ -65,6 +65,7 @@ pub(crate) use threads::{register_module, register_plugin, register_plugin32, Th
 pub(crate) mod hives;
 pub(crate) mod registry;
 mod registry_watch;
+mod rename;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod appv;
 mod resources;

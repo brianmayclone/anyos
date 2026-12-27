@@ -518,6 +518,9 @@ pub(super) fn set_handle_info(handle: u64, class: u32, data: u64, bytes: u32) ->
     if class == 0 { // FileBasicInfo
         return set_basic_info(handle, fd, data, bytes);
     }
+    if class == 3 { // FileRenameInfo
+        return super::rename::by_handle(fd, data, bytes);
+    }
     let flags = match class {
         4 if bytes >= 1 => u32::from(helpers::copy_user_bytes(data, 1, 1).ok_or(998u32)?[0] != 0),
         21 if bytes >= 4 => read_user_u32(data).ok_or(998u32)?,
@@ -1161,14 +1164,20 @@ pub(super) fn crt_find(op: u32, arg: u64, out: u64) -> Option<u64> {
 }
 
 /// The path of something that a program makes, changes or removes.
-fn valid_path(name: &str) -> Result<String, u32> {
+pub(super) fn valid_path(name: &str) -> Result<String, u32> {
     Some(name).filter(|n| !forbidden_name(n)).and_then(dos_path_to_native).ok_or(123)
 }
 
 fn edit_path(name: &str, create: bool) -> Result<String, u32> {
     let native = valid_path(name)?;
-    checked_parent(&native, create, true).map_err(|e| if matches!(e, crate::fs::vfs::FsError::NotFound) { 3u32 } else { 5 })?;
+    may_edit(&native, create)?;
     Ok(native)
+}
+
+/// Whether the program may make (`create`) or change this name.
+pub(super) fn may_edit(native: &str, create: bool) -> Result<(), u32> {
+    checked_parent(native, create, true).map(|_| ())
+        .map_err(|e| if matches!(e, crate::fs::vfs::FsError::NotFound) { 3 } else { 5 })
 }
 
 use crate::task::users::windows_setup::installer;
@@ -1431,12 +1440,18 @@ fn existing_file(ptr: u64) -> Result<String, u32> {
 
 fn checked_file(ptr: u64, unlink: bool) -> Result<String, u32> {
     let path = edit_path(&read_wxe_string(ptr, true).ok_or(87u32)?, false)?;
-    let st = crate::fs::vfs::lstat(&path).map_err(file_error)?;
-    if unlink && st.is_symlink { return Ok(path); }
+    if unlink && crate::fs::vfs::lstat(&path).map_err(file_error)?.is_symlink { return Ok(path); }
+    plain_file(&path)?;
+    Ok(path)
+}
+
+/// Neither a folder nor a link, and not read-only.
+pub(super) fn plain_file(path: &str) -> Result<(), u32> {
+    let st = crate::fs::vfs::lstat(path).map_err(file_error)?;
     if st.file_type != crate::fs::file::FileType::Regular || st.is_symlink || read_only(st.mode) || st.dos_attrs & 1 != 0 {
         return Err(5);
     }
-    Ok(path)
+    Ok(())
 }
 
 /// RemoveDirectoryW only operates on empty directories on the WXE drive.
@@ -1531,6 +1546,7 @@ pub(super) fn move_file(src: u64, dst: u64, flags: u32) -> Result<u64, u32> {
         sync_path(&old)?;
     }
     vfs::shm::rename(&old, &new).map_err(file_error)?;
+    sharing::renamed(&old, &new);
     Ok(1)
 }
 
@@ -1579,6 +1595,7 @@ pub(super) fn replace_file(dst: u64, src: u64, backup: u64, flags: u32) -> Resul
     }
     let Some(backup) = backup else {
         vfs::shm::rename(&new, &old).map_err(file_error)?;
+        sharing::renamed(&new, &old);
         return Ok(1);
     };
     vfs::shm::rename(&old, &backup).map_err(|_| 1175u32)?; // ERROR_UNABLE_TO_REMOVE_REPLACED

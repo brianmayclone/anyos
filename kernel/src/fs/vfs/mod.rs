@@ -5644,11 +5644,28 @@ pub fn delete(path: &str) -> Result<(), FsError> {
 
 /// Rename (move) a file or directory from old_path to new_path.
 pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
+    rename_file(None, old_path, new_path)
+}
+
+/// Rename the file behind an open description, on exFAT only. The check of its
+/// name and the rename happen under the same gates, as every rename and
+/// removal of a name takes them.
+fn rename_description(id: FileDescriptor, old_path: &str, new_path: &str) -> Result<(), FsError> {
+    rename_file(Some(id), old_path, new_path)
+}
+
+fn still_named(id: FileDescriptor, path: &str) -> bool {
+    vfs_lock().as_ref().and_then(|state| state.open_files.get(id as usize)?.as_ref())
+        .is_some_and(|file| !file.name_gone() && file.name().eq_ignore_ascii_case(path))
+}
+
+fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> Result<(), FsError> {
     confined::change(old_path)?;
     confined::change(new_path)?;
     confinement::rename(old_path, new_path)?;
     let routes = (tmpfs::route(old_path), tmpfs::route(new_path));
     let (old_path, new_path) = match &routes {
+        (tmpfs::Route::Ram(..), _) if open.is_some() => return Err(FsError::NotSupported),
         (tmpfs::Route::Ram(a, old), tmpfs::Route::Ram(b, new)) if Arc::ptr_eq(a, b) => return a.rename(old, new),
         (tmpfs::Route::Ram(..), _) | (_, tmpfs::Route::Ram(..)) => return Err(FsError::NotSupported),
         (a, b) => (a.writable(old_path)?, b.writable(new_path)?),
@@ -5671,17 +5688,23 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
         return Err(FsError::PermissionDenied);
     }
     if let Some(result) = links::rename(old_path, new_path) {
-        return result;
+        return if open.is_some() { Err(FsError::NotSupported) } else { result };
     }
     sync_open_exfat_path(old_path, Reach::Disk)?;
     sync_open_exfat_path(new_path, Reach::Disk)?;
     if let Some(plan) = prepare_detached_rename(old_path, new_path)? {
         let _gate = extent::gates(old_path, new_path);
+        if open.is_some_and(|id| !still_named(id, old_path)) {
+            return Err(FsError::PermissionDenied);
+        }
         #[cfg(target_arch = "x86_64")]
         let _leaving = (!old_path.eq_ignore_ascii_case(new_path)).then(|| shm::content_leaves(new_path));
         execute_detached_rename(plan)?;
         retarget_open_exfat_paths_after_rename(old_path, new_path);
         return Ok(());
+    }
+    if open.is_some() {
+        return Err(FsError::NotSupported);
     }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
