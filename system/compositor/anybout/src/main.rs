@@ -20,19 +20,14 @@ fn memory_bytes() -> u64 {
     total_frames as u64 * 4096
 }
 
-/// Format bytes as a human-readable string (e.g. "128 MB").
+/// The installed memory, without a place after the mark if it is zero.
 fn format_memory(bytes: u64) -> alloc::string::String {
-    let mb = (bytes / (1024 * 1024)) as u32;
-    if mb >= 1024 {
-        let gb = mb / 1024;
-        let remainder = (mb % 1024) / 100;
-        if remainder > 0 {
-            format!("{}.{} GB", gb, remainder)
-        } else {
-            format!("{} GB", gb)
-        }
-    } else {
-        format!("{} MB", mb)
+    const GB: u64 = 1 << 30;
+    let tenths = (bytes * 10 + GB / 2) / GB;
+    match (tenths, tenths % 10) {
+        (0..=9, _) => format!("{} MB", bytes >> 20),
+        (_, 0) => format!("{} GB", tenths / 10),
+        _ => format!("{} GB", anyos_std::i18n::decimal(tenths)),
     }
 }
 

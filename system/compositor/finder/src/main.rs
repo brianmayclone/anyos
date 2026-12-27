@@ -100,6 +100,7 @@ struct Location {
     path: String,
 }
 
+mod columns;
 mod programs;
 mod copying;
 mod disc_image;
@@ -1185,6 +1186,13 @@ fn rebuild_sidebar() {
 
     fit_volume_names();
     refresh_sidebar_selection_visuals();
+}
+
+/// The list takes what the sidebar leaves of a window of this width.
+fn fit_columns(window: u32) {
+    let s = app();
+    let side = match s.sidebar_scroll.get_size().0 { 0 => SIDEBAR_WIDTH, width => width };
+    columns::fit(&s.grid, window.saturating_sub(side));
 }
 
 /// Shortens drive names in the middle: the number at the end tells two drives
@@ -2914,25 +2922,30 @@ fn main() {
     rename_panel.set_visible(false);
 
     let rename_lbl = ui::Label::new(i18n::t("Rename:"));
-    rename_lbl.set_position(8, 8);
+    rename_lbl.set_dock(ui::DOCK_LEFT);
+    rename_lbl.set_size(100, 34);
+    rename_lbl.set_padding(12, 8, 0, 0);
     rename_lbl.set_text_color(tc.text);
     rename_lbl.set_font_size(13);
     rename_panel.add(&rename_lbl);
 
     let rename_field = ui::TextField::new();
-    rename_field.set_position(100, 4);
-    rename_field.set_size(400, 26);
-    rename_panel.add(&rename_field);
+    rename_field.set_dock(ui::DOCK_FILL);
+    rename_field.set_margin(4, 4, 4, 4);
 
     let btn_rename_cancel = ui::Button::new(i18n::t("Cancel"));
-    btn_rename_cancel.set_position(510, 4);
-    btn_rename_cancel.set_size(90, 26);
-    rename_panel.add(&btn_rename_cancel);
+    btn_rename_cancel.set_dock(ui::DOCK_RIGHT);
+    btn_rename_cancel.set_margin(4, 4, 4, 4);
+    btn_rename_cancel.set_size(100, 26);
 
     let btn_rename_ok = ui::Button::new(i18n::t("Rename"));
-    btn_rename_ok.set_position(608, 4);
+    btn_rename_ok.set_dock(ui::DOCK_RIGHT);
+    btn_rename_ok.set_margin(4, 4, 8, 4);
     btn_rename_ok.set_size(116, 26);
+    // The first one docked is the outermost, the field takes the rest.
     rename_panel.add(&btn_rename_ok);
+    rename_panel.add(&btn_rename_cancel);
+    rename_panel.add(&rename_field);
 
     win.add(&rename_panel);
 
@@ -2955,7 +2968,10 @@ fn main() {
     sidebar_scroll.set_color(tc.window_bg);
     sidebar_scroll.add(&sidebar_panel);
     split.add(&sidebar_scroll);
-    split.on_split_changed(|_| fit_volume_names());
+    split.on_split_changed(|e| {
+        fit_volume_names();
+        fit_columns(ui::Control::from_id(e.id).get_size().0);
+    });
 
     // ── Right: content area (holds both DataGrid and Canvas) ─────────────
     let content_panel = ui::View::new();
@@ -3344,10 +3360,13 @@ fn main() {
         }
     });
 
-    win.set_min_size(680, 360);
+    win.set_min_size(480, 320);
     win.on_resize(|e| {
         let width = ui::Control::from_id(e.id).get_size().0;
-        app().path_box.set_size(width.saturating_sub(532).max(130), 30);
+        // Below this the bar moves its last commands into a menu.
+        let path = if width < 680 { 170 } else { width - 532 };
+        app().path_box.set_size(path, 30);
+        fit_columns(width);
         draw_path();
     });
     win.on_close(|_| {

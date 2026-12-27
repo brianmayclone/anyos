@@ -139,6 +139,7 @@ fn main() {
 
     let (width, height) = preferred_size(ui::screen_size());
     let win = ui::Window::new(t("Settings"), -1, -1, width, height);
+    win.set_min_size(480, 320);
 
     // ── Left: Sidebar ───────────────────────────────────────────────
     let tc = ui::theme::colors();

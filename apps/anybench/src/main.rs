@@ -181,7 +181,7 @@ fn disk_rate_text(index: usize, raw: u64) -> String {
     let test_ms = workloads::DISK_TEST_MS as u64;
     if index < 2 {
         let mb10 = raw * 1000 * 10 / test_ms / (1024 * 1024);
-        format!("{}.{} MB/s", mb10 / 10, mb10 % 10)
+        format!("{} MB/s", i18n::decimal(mb10))
     } else {
         format!("{} ops/s", raw * 1000 / test_ms)
     }
@@ -1664,9 +1664,7 @@ fn tick_benchmark() {
                 let test_secs = workloads::DISK_TEST_MS as u64;
                 let tp_text = if a.current_test < 2 {
                     // Bytes-based: compute MB/s (result = total bytes in test_secs ms)
-                    let mb_s = result * 1000 / test_secs / (1024 * 1024);
-                    let mb_frac = (result * 1000 / test_secs * 10 / (1024 * 1024)) % 10;
-                    format!("{}.{} MB/s", mb_s, mb_frac)
+                    format!("{} MB/s", i18n::decimal(result * 1000 / test_secs * 10 / (1024 * 1024)))
                 } else {
                     // Ops-based: compute ops/s
                     let ops_s = result * 1000 / test_secs;

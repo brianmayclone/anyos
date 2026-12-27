@@ -62,7 +62,7 @@ fn main() {
 
     let tc = ui::theme::colors();
     let win = ui::Window::new(anyos_std::i18n::t("AMI Console"), -1, -1, WIN_W, WIN_H);
-    win.set_min_size(500, 320);
+    win.set_min_size(500, 420);
 
     let toolbar = ui::bars::toolbar(&win);
     let btn_refresh = toolbar.add_tool("refresh", anyos_std::i18n::t("Refresh AMI snapshot"));
@@ -397,7 +397,8 @@ fn populate_grid(a: &App) {
             minimap_colors[row] = tc.accent;
         }
         for col in 0..GRID_COLS {
-            bg_colors[row * GRID_COLS + col] = highlight;
+            // Zero: the list draws its own rows and the selection.
+            bg_colors[row * GRID_COLS + col] = if highlight == base { 0 } else { highlight };
         }
 
         if matches!(&item.value, AmiValue::String(s) if s == "failed" && item.key.ends_with(".state")) {

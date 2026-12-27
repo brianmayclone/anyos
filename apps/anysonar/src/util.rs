@@ -288,7 +288,7 @@ pub fn fmt_us(us: u32) -> String {
         return String::from("<1 ms");
     }
     if us < 10_000 {
-        return format!("{}.{} ms", us / 1000, (us % 1000) / 100);
+        return format!("{} ms", anyos_std::i18n::decimal(us as u64 / 100));
     }
     format!("{} ms", (us + 500) / 1000)
 }
@@ -296,11 +296,11 @@ pub fn fmt_us(us: u32) -> String {
 pub fn fmt_bytes(b: u64) -> String {
     const K: u64 = 1024;
     if b >= K * K * K {
-        format!("{}.{} GB", b / (K * K * K), (b % (K * K * K)) * 10 / (K * K * K))
+        format!("{} GB", anyos_std::i18n::decimal(b / (K * K) * 10 / K))
     } else if b >= K * K {
-        format!("{}.{} MB", b / (K * K), (b % (K * K)) * 10 / (K * K))
+        format!("{} MB", anyos_std::i18n::decimal(b * 10 / (K * K)))
     } else if b >= K {
-        format!("{}.{} KB", b / K, (b % K) * 10 / K)
+        format!("{} KB", anyos_std::i18n::decimal(b * 10 / K))
     } else {
         format!("{} B", b)
     }
@@ -309,9 +309,9 @@ pub fn fmt_bytes(b: u64) -> String {
 pub fn fmt_rate(bytes_per_s: u64) -> String {
     let bits = bytes_per_s * 8;
     if bits >= 1_000_000 {
-        format!("{}.{} Mbit/s", bits / 1_000_000, (bits % 1_000_000) / 100_000)
+        format!("{} Mbit/s", anyos_std::i18n::decimal(bits / 100_000))
     } else if bits >= 1000 {
-        format!("{}.{} kbit/s", bits / 1000, (bits % 1000) / 100)
+        format!("{} kbit/s", anyos_std::i18n::decimal(bits / 100))
     } else {
         format!("{} bit/s", bits)
     }
