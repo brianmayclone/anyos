@@ -12,6 +12,9 @@ const ERRNO: u32 = 0x50000;
 const ALLOW: u32 = 0x7fff0000;
 const ACTION: u32 = 0xffff0000;
 const AUDIT_ARCH_AARCH64: u32 = 0xc000_00b7;
+/// Result register at the start of the handler for TRAP. On ARM64 it is also
+/// the first argument, the number of the signal.
+const IN_HANDLER: u64 = if cfg!(target_arch = "aarch64") { 31 } else { 0 };
 const MAX_INSNS: usize = 4096;
 const MAX_CHAIN: usize = 32768;
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -178,8 +181,7 @@ pub(super) fn syscall(op: u64, flags: u64, ptr: u64) -> u64 {
         };
         return match u32::from_le_bytes(data[..].try_into().unwrap()) {
             KILL_PROCESS | KILL_THREAD | ERRNO | ALLOW => 0,
-            // Needs a signal frame, which ARM64 does not have yet.
-            TRAP if !cfg!(target_arch = "aarch64") && !compat32() => 0,
+            TRAP if !compat32() => 0,
             _ => linux_err(EOPNOTSUPP),
         };
     }
@@ -255,7 +257,7 @@ pub(super) fn check(nr: u32, ip: u64, args: [u64; 6], regs: Option<&mut SyscallR
             if action == TRAP && regs.is_some_and(|frame|
                 handlers::deliver_linux_seccomp_trap(frame, nr, result as u16))
             {
-                return Some(0);
+                return Some(IN_HANDLER);
             }
             let action = if action == TRAP { KILL_PROCESS } else { action };
             let code = scheduler::LINUX_SECCOMP_EXIT;

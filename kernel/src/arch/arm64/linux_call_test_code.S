@@ -1,7 +1,10 @@
 /* Program of linux_call_test.rs. SP points to a list of calls, 64 bytes each:
  * number, six arguments, result. A number of all ones ends the list. Then the
- * program makes a child and a thread, which use the 64 bytes behind the list,
- * and writes 1 as its result. It is copied into a page of a program. */
+ * program makes a child and a thread, which use the 96 bytes behind the list,
+ * takes two signals and writes 1 as its result. It is copied into a page of a program. */
+
+/* The seventh call of the list. */
+.equ MMAP_RESULT, 6 * 64 + 56
 
 .section .rodata.linux_call_test, "a"
 .balign 16
@@ -63,8 +66,58 @@ linux_call_test_code:
     str     w0, [x20, #36]
 6:  ldar    w1, [x4]
     cbnz    w1, 6b
-7:  mov     x1, #1
+7:
+    /* Two signals, on the memory of the call to mmap. One comes from the
+     * program itself, one from a load that the handler skips. Everything is
+     * as before afterwards. */
+    ldr     x22, [sp, #MMAP_RESULT]
+    mov     x23, sp
+    add     sp, x22, #8192
+    str     xzr, [x20, #48]
+    adr     x0, handler
+    mov     x1, #0x04000000         /* SA_RESTORER */
+    adr     x2, restorer
+    stp     x0, x1, [x20, #64]
+    stp     x2, xzr, [x20, #80]
+    mov     x0, #10                 /* SIGUSR1 */
+    bl      catch
+    mov     x0, #11                 /* SIGSEGV */
+    bl      catch
+    mov     x8, #178                /* gettid */
+    svc     #0
+    mov     x1, #10
+    mov     x8, #130                /* tkill */
+    svc     #0
+    mov     x0, #0x10
+    ldr     x0, [x0]
+    sub     x0, sp, x22
+    add     x0, x0, x21
+    str     x0, [x20, #56]
+    mov     sp, x23
+    mov     x1, #1
     str     x1, [x19, #56]
 3:  b       3b
+
+catch:
+    add     x1, x20, #64
+    mov     x2, xzr
+    mov     x3, #8
+    mov     x8, #134                /* rt_sigaction */
+    svc     #0
+    ret
+handler:
+    ldr     x3, [x20, #48]
+    add     x3, x3, x0
+    str     x3, [x20, #48]
+    mov     x21, xzr
+    cmp     x0, #11
+    b.ne    8f
+    ldr     x3, [x2, #440]          /* pc in ucontext_t */
+    add     x3, x3, #4
+    str     x3, [x2, #440]
+8:  ret
+restorer:
+    mov     x8, #139                /* rt_sigreturn */
+    svc     #0
 linux_call_test_end:
 .text

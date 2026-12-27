@@ -117,3 +117,28 @@ pub(super) fn forget_live(tid: u32) {
         crate::arch::hal::fpu_set_trap();
     }
 }
+
+/// The buffer of a thread as `fpu_save` writes it.
+#[cfg(target_arch = "aarch64")]
+#[repr(C)]
+pub struct SavedVectors {
+    pub registers: [u128; 32],
+    pub control: u64,
+    pub status: u64,
+}
+
+/// Read or change the vector registers of the running thread. They are in its
+/// buffer since it entered the kernel, and are loaded again on the way back.
+#[cfg(target_arch = "aarch64")]
+pub fn with_saved_vectors(run: impl FnOnce(&mut SavedVectors)) {
+    let flags = crate::arch::hal::save_and_disable_interrupts();
+    let cpu_id = get_cpu_id();
+    let buffer = PER_CPU_FPU_PTR[cpu_id].load(Ordering::Relaxed) as *mut SavedVectors;
+    // SAFETY: the buffer is larger, aligned to 64 bytes and only used here
+    // while the thread runs in the kernel without interrupts.
+    if let Some(saved) = unsafe { buffer.as_mut() } {
+        run(saved);
+    }
+    forget_live(PER_CPU_CURRENT_TID[cpu_id].load(Ordering::Relaxed));
+    crate::arch::hal::restore_interrupt_state(flags);
+}

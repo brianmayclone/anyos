@@ -470,6 +470,9 @@ fn write_linux_initial_stack_vectors(
 fn map_linux_sigreturn_trampoline(
     pd_phys: crate::memory::address::PhysAddr,
 ) -> Result<u32, &'static str> {
+    #[cfg(target_arch = "aarch64")]
+    return super::sigreturn_arm64::map(pd_phys);
+    #[cfg(not(target_arch = "aarch64"))]
     install_sigreturn_trampoline(pd_phys)
 }
 

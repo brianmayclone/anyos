@@ -26,6 +26,9 @@ pub const EC_FP_TRAP: u32 = 0x07; // FP/SIMD trap (CPACR_EL1)
 pub const EC_BREAKPOINT_LOWER: u32 = 0x30; // Breakpoint from EL0
 pub const EC_SS_LOWER: u32 = 0x32; // Software Step from EL0
 
+/// Mode in SPSR_EL1, 0 for programs.
+const SPSR_MODE: u64 = 0xF;
+
 /// IRQ handler function pointer table (indexed by interrupt ID).
 static mut IRQ_HANDLERS: [Option<fn()>; 1024] = [None; 1024];
 
@@ -122,8 +125,9 @@ pub extern "C" fn arm64_user_exception_exit() {
 /// Interrupt of a program. Its registers are in the frame on the stack of its
 /// thread, so the thread can be switched like one inside the kernel.
 #[no_mangle]
-pub extern "C" fn arm64_user_irq_handler() {
+pub extern "C" fn arm64_user_irq_handler(frame: &mut ExceptionFrame) {
     dispatch_irq(true);
+    crate::syscall::handlers::after_interrupt(frame);
 }
 
 /// Synchronous exception dispatch — called from exceptions.S.
@@ -133,6 +137,12 @@ pub extern "C" fn arm64_user_irq_handler() {
 pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64, frame: &mut ExceptionFrame) {
     let ec = ((esr >> 26) & 0x3F) as u32;
     let iss = (esr & 0x01FF_FFFF) as u32;
+    let abort = matches!(ec, EC_DATA_ABORT_LOWER | EC_INST_ABORT_LOWER);
+    let of_program = frame.spsr_el1 & SPSR_MODE == 0;
+    // Aborts may only need a page and come to this below.
+    if of_program && !abort && crate::syscall::handlers::after_fault(frame, esr, far) {
+        return;
+    }
 
     match ec {
         EC_SVC_AARCH64 => {
@@ -158,6 +168,9 @@ pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64, frame: &mut E
             if super::faults::resolve(frame, esr, far) {
                 return;
             }
+            if of_program && crate::syscall::handlers::after_fault(frame, esr, far) {
+                return;
+            }
             crate::serial_verbose_println!(
                 "DATA ABORT ({}{}): FAR={:#018x} ELR={:#018x} ESR={:#018x}",
                 if write_fault { "write " } else { "read " },
@@ -180,6 +193,9 @@ pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64, frame: &mut E
                 _ => "unknown",
             };
             if super::faults::resolve(frame, esr, far) {
+                return;
+            }
+            if of_program && crate::syscall::handlers::after_fault(frame, esr, far) {
                 return;
             }
             crate::serial_verbose_println!(

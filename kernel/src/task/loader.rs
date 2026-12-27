@@ -387,6 +387,8 @@ pub struct ForkChildRegs {
 #[cfg(target_arch = "aarch64")]
 mod fork_arm64;
 #[cfg(target_arch = "aarch64")]
+mod sigreturn_arm64;
+#[cfg(target_arch = "aarch64")]
 pub use fork_arm64::ForkChildRegs;
 
 /// Resume the child's saved user frame with the fork result set to zero.

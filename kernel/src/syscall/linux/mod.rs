@@ -12,7 +12,7 @@ mod abi;
 pub(crate) mod arm64;
 #[cfg(target_arch = "aarch64")]
 #[allow(dead_code)]
-mod layout;
+pub(crate) mod layout;
 #[cfg(target_arch = "aarch64")]
 mod numbers_arm64;
 #[cfg(target_arch = "x86_64")]

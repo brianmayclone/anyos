@@ -244,6 +244,7 @@ _user_sync_handler:
 _user_irq_handler:
     SAVE_REGS
     bl      arm64_user_exception_enter
+    mov     x0, sp
     bl      arm64_user_irq_handler
     bl      arm64_user_exception_exit
     RESTORE_REGS

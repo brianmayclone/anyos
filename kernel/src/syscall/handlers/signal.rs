@@ -135,6 +135,12 @@ pub fn deliver_pending_signal_default() {
 }
 
 const LINUX_RT_SIGFRAME_MAGIC: u64 = 0x5349_4746_524d_3634;
+#[cfg(target_arch = "aarch64")]
+mod arm64;
+#[cfg(target_arch = "aarch64")]
+pub(crate) use arm64::{
+    after_fault, after_interrupt, after_linux_call, deliver_linux_seccomp_trap, return_from_handler,
+};
 #[cfg(target_arch = "x86_64")]
 mod i386;
 #[cfg(target_arch = "x86_64")]
@@ -532,6 +538,7 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, mut 
 
 /// Synchronous Linux x86-64 SYS_SECCOMP. RIP already points beyond
 /// SYSCALL and the saved RAX holds the denied call number.
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn deliver_linux_seccomp_trap(
     regs: &mut super::super::SyscallRegs,
     syscall: u32,
@@ -557,6 +564,21 @@ pub(crate) fn deliver_linux_seccomp_trap(
         *((info + 28) as *mut u32) = 0xc000003e; // AUDIT_ARCH_X86_64
     }
     true
+}
+
+/// What changes for the program while the handler of `sig` runs.
+#[inline(always)]
+fn enter_handler_mask(sig: u32, flags: u64, active: u64, mask: u64) {
+    // A one-shot handler may re-raise the signal before rt_sigreturn.
+    // Reset the disposition before handing control to user space.
+    if flags & LINUX_SA_RESETHAND != 0 {
+        crate::task::scheduler::current_signal_set_action(sig, 0, 0, 0, 0);
+    }
+    let mut blocked = active | mask;
+    if (flags & LINUX_SA_NODEFER) == 0 {
+        blocked |= crate::ipc::signal::signal_bit(sig);
+    }
+    crate::task::scheduler::current_signal_set_blocked(blocked);
 }
 
 fn install_linux_signal(
@@ -624,16 +646,7 @@ fn install_linux_signal(
         *((frame_base + LINUX_RT_SIGFRAME_MAGIC_OFFSET) as *mut u64) = LINUX_RT_SIGFRAME_MAGIC;
     }
 
-    // A one-shot handler may re-raise the signal before rt_sigreturn.
-    // Reset the disposition before handing control to user space.
-    if flags & LINUX_SA_RESETHAND != 0 {
-        crate::task::scheduler::current_signal_set_action(sig, 0, 0, 0, 0);
-    }
-    let mut new_blocked = active_mask | mask;
-    if (flags & LINUX_SA_NODEFER) == 0 {
-        new_blocked |= crate::ipc::signal::signal_bit(sig);
-    }
-    crate::task::scheduler::current_signal_set_blocked(new_blocked);
+    enter_handler_mask(sig, flags, active_mask, mask);
 
     if !mac_program() {
         crate::serial_verbose_println!(

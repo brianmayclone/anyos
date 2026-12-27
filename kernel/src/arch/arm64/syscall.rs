@@ -8,6 +8,7 @@
 //! The handler in exceptions.S saves the registers and calls `arm64_syscall`.
 
 use crate::arch::arm64::exceptions::ExceptionFrame;
+use crate::arch::hal;
 use crate::syscall::{
     SYS_FORK, SYS_MAP_FRAMEBUFFER, SYS_MMAP, SYS_MMAP64, SYS_MUNMAP, SYS_MUNMAP64, SYS_SBRK,
 };
@@ -20,10 +21,20 @@ pub extern "C" fn arm64_syscall(frame: &mut ExceptionFrame) {
     frame.x[0] = if abi.is_linux() {
         crate::syscall::linux::arm64::dispatch(abi, frame)
     } else if frame.x[8] as u32 == SYS_FORK {
-        fork(frame)
+        with_interrupts(|| fork(frame))
     } else {
-        native(frame)
+        with_interrupts(|| native(frame))
     };
+}
+
+/// The processor enters the kernel with interrupts off. A call that waits or
+/// takes long needs them, and memory of the program may come from a disk. The
+/// way back needs them off again.
+pub(crate) fn with_interrupts<T>(run: impl FnOnce() -> T) -> T {
+    hal::enable_interrupts();
+    let result = run();
+    hal::disable_interrupts();
+    result
 }
 
 /// Number in X8, up to five arguments in X0 to X4.
@@ -52,7 +63,7 @@ fn extended(result: u32) -> u64 {
 
 /// `fork()` needs the full saved register frame so the child can resume with
 /// an `eret`-based return path and X0=0.
-fn fork(frame: &ExceptionFrame) -> u64 {
+fn fork(frame: &mut ExceptionFrame) -> u64 {
     crate::task::scheduler::set_last_syscall(crate::arch::hal::cpu_id(), SYS_FORK);
     let regs = crate::syscall::linux::arm64::registers(SYS_FORK as u64, frame);
     let result = crate::syscall::handlers::sys_fork(&regs);
