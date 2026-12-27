@@ -222,13 +222,28 @@ pub(super) fn folder_missing(path: &str) -> bool {
 
 fn query_path(ptr: u64, wide: bool) -> Result<String, u32> {
     let name = read_wxe_string(ptr, wide).ok_or(87u32)?;
+    if forbidden_name(&name) {
+        return Err(123);
+    }
+    named_path(&name)
+}
+
+/// Whether a path holds characters that Windows allows in no file name. Such
+/// a name must not get onto the disk, other programs fail when they meet it.
+pub(super) fn forbidden_name(path: &str) -> bool {
+    let name = [r"\\?\", r"\??\", r"\\.\"].iter().find_map(|p| path.strip_prefix(p)).unwrap_or(path);
+    // Paths of anyOS itself follow its own rules.
+    !name.starts_with('/') && name.chars().any(|c| c < ' ' || matches!(c, '"' | '<' | '>' | '|' | '?' | '*'))
+}
+
+fn named_path(name: &str) -> Result<String, u32> {
     if name.is_empty() {
         return Err(123);
     }
     if name.starts_with(r"\\") && !name.starts_with(r"\\?\") && !name.starts_with(r"\\.\") {
         return Err(3);
     }
-    dos_path_to_native(&name).ok_or(3)
+    dos_path_to_native(name).ok_or(3)
 }
 
 fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
@@ -721,7 +736,7 @@ fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
 pub(super) fn find_first(ptr: u64, out: u64) -> Result<u64, u32> {
     let pd = current_process_pd().ok_or(6u32)?;
     let pipes = read_wxe_string(ptr, true).and_then(|p| pipe_files::search(&p));
-    let native = if pipes.is_some() { String::new() } else { query_path(ptr, true)? };
+    let native = if pipes.is_some() { String::new() } else { named_path(&read_wxe_string(ptr, true).ok_or(87u32)?)? };
     let search = if let Some(found) = pipes {
         let mut search = found?;
         write_find_entry(&search.next().ok_or(2u32)?, out).ok_or(87u32)?;
@@ -1125,8 +1140,13 @@ pub(super) fn crt_find(op: u32, arg: u64, out: u64) -> Option<u64> {
     Some(0)
 }
 
+/// The path of something that a program makes, changes or removes.
+fn valid_path(name: &str) -> Result<String, u32> {
+    Some(name).filter(|n| !forbidden_name(n)).and_then(dos_path_to_native).ok_or(123)
+}
+
 fn edit_path(name: &str, create: bool) -> Result<String, u32> {
-    let native = dos_path_to_native(name).ok_or(123u32)?;
+    let native = valid_path(name)?;
     checked_parent(&native, create, true).map_err(|e| if matches!(e, crate::fs::vfs::FsError::NotFound) { 3u32 } else { 5 })?;
     Ok(native)
 }
@@ -1261,7 +1281,7 @@ fn protect_existing(ptr: u64, mode: u16) -> Result<u64, u32> {
         return Err(5);
     }
     let name = read_wxe_string(ptr, true).ok_or(87u32)?;
-    let path = dos_path_to_native(&name).ok_or(123u32)?;
+    let path = valid_path(&name)?;
     checked_parent(&path, true, true).map_err(code)?;
     // Links could lead out of the mapped drive, other owners keep their files.
     let st = vfs::lstat(&path).map_err(code)?;
@@ -1284,7 +1304,7 @@ pub(super) fn create_directory(ptr: u64) -> Result<u64, u32> {
 fn mkdir_mode(ptr: u64, requested: Option<u16>) -> Result<u64, u32> {
     use crate::fs::vfs::{self, FsError};
     let name = read_wxe_string(ptr, true).ok_or(87u32)?;
-    let path = dos_path_to_native(&name).ok_or(123u32)?;
+    let path = valid_path(&name)?;
     // Programs create a path level by level and rely on 183 for the levels that
     // exist, also below a folder in which they may not create anything.
     let refused = || if path != WXE_DRIVE_C_ROOT && vfs::stat(&path).is_ok() { 183u32 } else { 5 };
@@ -1318,13 +1338,16 @@ pub(super) fn temp_path(capacity: u32, out: u64) -> Result<u64, u32> {
     let pd = current_process_pd().ok_or(87u32)?;
     let path = crate::task::loader::windows_temp::directory(|key| crt::environment_value(pd, key));
     let units = path.encode_utf16().count();
-    if capacity as usize <= units {
-        return Ok(units as u64 + 1);
-    }
-    if crt::write_user_wide(out, &path, capacity as usize) != units {
+    let fits = capacity as usize > units;
+    // Windows fills the rest of the buffer with zeros, and programs append a
+    // name without its end. A path that does not fit leaves an empty string.
+    let room = if fits { capacity.min(32767) } else { capacity.min(1) } as usize;
+    let text = path.encode_utf16().take(if fits { units } else { 0 }).chain(core::iter::repeat(0)).take(room);
+    let bytes: Vec<u8> = text.flat_map(u16::to_le_bytes).collect();
+    if room != 0 && !helpers::copy_to_user_bytes(out, &bytes, bytes.len()) {
         return Err(87);
     }
-    Ok(units as u64)
+    Ok(units as u64 + u64::from(!fits))
 }
 
 pub(super) fn temp_file(dir: u64, prefix: u64, unique: u32, out: u64) -> Result<u64, u32> {

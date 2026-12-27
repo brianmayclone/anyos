@@ -90,6 +90,7 @@ const STATUS_INVALID_PARAMETER: u32 = 0xC000_000D;
 const STATUS_NO_MEMORY: u32 = 0xC000_0017;
 const STATUS_CONFLICTING_ADDRESSES: u32 = 0xC000_0018;
 const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
+const STATUS_OBJECT_NAME_INVALID: u32 = 0xC000_0033;
 const STATUS_OBJECT_NAME_NOT_FOUND: u32 = 0xC000_0034;
 const STATUS_OBJECT_NAME_COLLISION: u32 = 0xC000_0035;
 const STATUS_USER_MAPPED_FILE: u32 = 0xc000_0243;
@@ -2510,6 +2511,7 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
         }
         Err(status) => {
             let error = match status {
+                STATUS_OBJECT_NAME_INVALID => 123,
                 STATUS_OBJECT_NAME_NOT_FOUND => 2,
                 STATUS_OBJECT_PATH_NOT_FOUND => 3,
                 STATUS_OBJECT_NAME_COLLISION => 80,
@@ -2721,6 +2723,9 @@ fn open_wxe_file_handle(
                 Err(STATUS_NO_MEMORY)
             }
         };
+    }
+    if files::forbidden_name(path) {
+        return Err(STATUS_OBJECT_NAME_INVALID);
     }
     let native = dos_path_to_native(path).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
     let reservation = sharing::Reservation::acquire(&native, desired_access, share)?;
