@@ -64,3 +64,9 @@ pub(crate) fn start_registers(stack: u64, link: u64) -> (u64, u64, u64) {
 pub(super) fn devices() -> u64 {
     0
 }
+
+/// Time since the start in steps of 100 ns.
+pub(super) fn elapsed_100ns() -> u64 {
+    use crate::arch::hal::cycles;
+    (u128::from(cycles::now()) * 10_000_000 / u128::from(cycles::per_second().max(1))) as u64
+}
