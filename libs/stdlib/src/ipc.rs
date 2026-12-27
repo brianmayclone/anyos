@@ -101,6 +101,14 @@ pub fn terminal_keys(on: bool) -> Option<(u32, u32)> {
     }
 }
 
+/// Whether a person types the input of this program. Then an empty read is
+/// Ctrl+D, while an empty pipe may only have nothing yet.
+pub fn has_terminal() -> bool {
+    let has = terminal_keys(true).is_some();
+    terminal_keys(false);
+    has
+}
+
 // ─── Event Bus — System Events ────────────────────────────────────────
 
 /// Subscribe to system events. filter=0 means all events. Returns sub_id.

@@ -350,7 +350,7 @@ fn main() -> u32 {
             break;
         }
         if n == 0 {
-            if raw != "-i" {
+            if raw != "-i" || ipc::has_terminal() {
                 break;
             }
             process::sleep(16);

@@ -1027,12 +1027,15 @@ fn print_install_list(packages: &[&PackageInfo]) {
 }
 
 /// Prompt "Do you want to continue? [Y/n]" and read one line from stdin.
-/// Returns true for yes/empty (apt's default), false for an explicit no.
+/// Returns true for yes/empty (apt's default), false for no and Ctrl+D.
 fn confirm_continue() -> bool {
     print!("Do you want to continue? [Y/n] ");
     let mut buf = [0u8; 8];
     let n = fs::read(0, &mut buf);
     println!();
+    if n == 0 && anyos_std::ipc::has_terminal() {
+        return false; // Ctrl+D
+    }
     if n == 0 || n == u32::MAX {
         return true; // non-interactive / no input → apt default is Yes
     }
