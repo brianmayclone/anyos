@@ -518,8 +518,9 @@ class Builder:
         media = self.root / f"{FRAMEWORKS}/CoreMedia.framework/CoreMedia".lstrip("/")
         parts = self.objects("test", [source / "places.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
         run("ld64.lld", *common, *parts, security, services, media, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security, services, media]), "-o", out / "places")
-        parts = self.objects("test", [source / "keychain.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
-        run("ld64.lld", *common, *parts, security, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security]), "-o", out / "keychain")
+        for name in ("keychain", "trust"):
+            parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
+            run("ld64.lld", *common, *parts, security, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security]), "-o", out / name)
         party = HERE.parent.parent / "third_party"
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])

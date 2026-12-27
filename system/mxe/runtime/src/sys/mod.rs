@@ -5,6 +5,7 @@ pub mod areas;
 pub mod commpage;
 pub mod confine;
 pub mod catalog;
+pub mod certificates;
 pub mod digest;
 pub mod ending;
 pub mod errno;
