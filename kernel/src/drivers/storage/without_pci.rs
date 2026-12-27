@@ -60,34 +60,6 @@ pub(crate) mod ata {
     }
 }
 
-pub(crate) mod nvme {
-    use super::Model;
-
-    pub fn read_sectors(_lba: u32, _count: u32, _buf: &mut [u8]) -> bool {
-        false
-    }
-    pub fn write_sectors(_lba: u32, _count: u32, _buf: &[u8]) -> bool {
-        false
-    }
-    pub fn flush(_disk: u8) -> bool {
-        false
-    }
-    pub fn write_runs(_disk: u8, _runs: &[(u32, &[u8])]) -> bool {
-        false
-    }
-    pub fn owns(_disk: u8) -> bool {
-        false
-    }
-    pub fn geometry() -> Option<(u64, Model)> {
-        None
-    }
-    /// Nothing runs, so everything is quiet at once.
-    pub fn pause_requests(_limit: Option<u32>) -> bool {
-        true
-    }
-    pub fn resume_requests() {}
-}
-
 pub(crate) mod scsi {
     use super::Model;
 

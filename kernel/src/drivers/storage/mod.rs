@@ -22,7 +22,6 @@ pub mod blockdev;
 #[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/storage/scsi/mod.rs"]
 pub(crate) mod scsi;
-#[cfg(target_arch = "x86_64")]
 pub mod nvme;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod optical;
@@ -35,11 +34,11 @@ mod recent_writes;
 mod sd_csd;
 #[cfg(target_arch = "x86_64")]
 pub mod sdhci;
-// The controllers behind PCI answer "no" for every disk.
+// The remaining unported controllers answer "no" for every disk.
 #[cfg(target_arch = "aarch64")]
 mod without_pci;
 #[cfg(target_arch = "aarch64")]
-pub(crate) use without_pci::{ahci, ata, mmio, nvme, optical, scsi, sdhci};
+pub(crate) use without_pci::{ahci, ata, mmio, optical, scsi, sdhci};
 
 pub(crate) use recent_writes::{changed_since, disk_write_generation, note_disk_write};
 #[cfg(feature = "kunit")]
