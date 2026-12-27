@@ -182,15 +182,15 @@ unsafe fn sync_executable_frame_icache(frame: PhysAddr) {
         core::arch::asm!("dc cvau, {}", in(reg) addr, options(nostack, preserves_flags));
         addr += dline;
     }
-    core::arch::asm!("dsb ish", options(nomem, nostack));
+    core::arch::asm!("dsb ish", options(nostack));
 
     let mut addr = start & !(iline - 1);
     while addr < end {
         core::arch::asm!("ic ivau, {}", in(reg) addr, options(nostack, preserves_flags));
         addr += iline;
     }
-    core::arch::asm!("dsb ish", options(nomem, nostack));
-    core::arch::asm!("isb", options(nomem, nostack));
+    core::arch::asm!("dsb ish", options(nostack));
+    core::arch::asm!("isb", options(nostack));
 }
 
 #[inline]

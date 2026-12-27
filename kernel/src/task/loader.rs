@@ -154,15 +154,15 @@ unsafe fn sync_user_text_range_for_exec(start: u64, len: usize) {
         core::arch::asm!("dc cvau, {}", in(reg) addr, options(nostack, preserves_flags));
         addr += dline;
     }
-    core::arch::asm!("dsb ish", options(nomem, nostack));
+    core::arch::asm!("dsb ish", options(nostack));
 
     let mut addr = istart;
     while addr < end {
         core::arch::asm!("ic ivau, {}", in(reg) addr, options(nostack, preserves_flags));
         addr += iline;
     }
-    core::arch::asm!("dsb ish", options(nomem, nostack));
-    core::arch::asm!("isb", options(nomem, nostack));
+    core::arch::asm!("dsb ish", options(nostack));
+    core::arch::asm!("isb", options(nostack));
 }
 
 /// Generate a random page offset in `[0, max_pages)` using hardware RNG
@@ -928,8 +928,8 @@ unsafe fn copy_elf_chunk(
         core::arch::asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
         #[cfg(target_arch = "aarch64")]
         {
-            core::arch::asm!("msr ttbr0_el1, {}", in(reg) pd_phys.as_u64(), options(nomem, nostack));
-            core::arch::asm!("isb", options(nomem, nostack));
+            core::arch::asm!("msr ttbr0_el1, {}", in(reg) pd_phys.as_u64(), options(nostack));
+            core::arch::asm!("isb", options(nostack));
         }
 
         core::ptr::copy_nonoverlapping(bytes.as_ptr(), vaddr as *mut u8, bytes.len());
@@ -945,8 +945,8 @@ unsafe fn copy_elf_chunk(
         }
         #[cfg(target_arch = "aarch64")]
         {
-            core::arch::asm!("msr ttbr0_el1, {}", in(reg) old_pt, options(nomem, nostack));
-            core::arch::asm!("isb", options(nomem, nostack));
+            core::arch::asm!("msr ttbr0_el1, {}", in(reg) old_pt, options(nostack));
+            core::arch::asm!("isb", options(nostack));
             core::arch::asm!("msr daif, {}", in(reg) saved_daif, options(nostack));
         }
     }

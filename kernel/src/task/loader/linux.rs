@@ -270,8 +270,8 @@ fn copy_to_user_pd(pd_phys: crate::memory::address::PhysAddr, dst: u64, src: &[u
         core::arch::asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
         #[cfg(target_arch = "aarch64")]
         {
-            core::arch::asm!("msr ttbr0_el1, {}", in(reg) pd_phys.as_u64(), options(nomem, nostack));
-            core::arch::asm!("isb", options(nomem, nostack));
+            core::arch::asm!("msr ttbr0_el1, {}", in(reg) pd_phys.as_u64(), options(nostack));
+            core::arch::asm!("isb", options(nostack));
         }
 
         core::ptr::copy_nonoverlapping(src.as_ptr(), dst as *mut u8, src.len());
@@ -283,8 +283,8 @@ fn copy_to_user_pd(pd_phys: crate::memory::address::PhysAddr, dst: u64, src: &[u
         }
         #[cfg(target_arch = "aarch64")]
         {
-            core::arch::asm!("msr ttbr0_el1, {}", in(reg) old_pt, options(nomem, nostack));
-            core::arch::asm!("isb", options(nomem, nostack));
+            core::arch::asm!("msr ttbr0_el1, {}", in(reg) old_pt, options(nostack));
+            core::arch::asm!("isb", options(nostack));
             core::arch::asm!("msr daif, {}", in(reg) saved_daif, options(nostack));
         }
     }
@@ -1124,8 +1124,8 @@ pub fn exec_current_linux_process(
         }
         #[cfg(target_arch = "aarch64")]
         {
-            core::arch::asm!("msr ttbr0_el1, {}", in(reg) new_pd.as_u64(), options(nomem, nostack));
-            core::arch::asm!("isb", options(nomem, nostack));
+            core::arch::asm!("msr ttbr0_el1, {}", in(reg) new_pd.as_u64(), options(nostack));
+            core::arch::asm!("isb", options(nostack));
         }
     }
 

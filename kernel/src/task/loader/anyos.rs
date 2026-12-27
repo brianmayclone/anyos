@@ -148,8 +148,8 @@ pub fn exec_current_process(data: alloc::vec::Vec<u8>, args: &str) -> &'static s
         }
         #[cfg(target_arch = "aarch64")]
         {
-            core::arch::asm!("msr ttbr0_el1, {}", in(reg) new_pd.as_u64(), options(nomem, nostack));
-            core::arch::asm!("isb", options(nomem, nostack));
+            core::arch::asm!("msr ttbr0_el1, {}", in(reg) new_pd.as_u64(), options(nostack));
+            core::arch::asm!("isb", options(nostack));
         }
     }
 
