@@ -1808,6 +1808,7 @@ pub(crate) mod device_pages;
 pub(crate) mod file_cow;
 mod forking;
 pub use forking::{ForkGate, LayoutChange};
+pub(crate) use forking::is_forking;
 pub(crate) mod debug_access;
 pub(crate) mod foreign;
 pub(crate) mod blocks;

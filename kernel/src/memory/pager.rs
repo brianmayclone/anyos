@@ -29,6 +29,8 @@ pub(super) struct SwapMap {
     /// Ranges of mlock, whose pages stay resident.
     locked: vma::Ranges,
     pages: BTreeMap<u64, Arc<Image>>,
+    /// Pages that came back during a fork. Its child can have missed them.
+    returned: BTreeMap<u64, Arc<Image>>,
     cursor: u64,
 }
 
@@ -39,6 +41,12 @@ impl SwapMap {
         while let Some((&page, _)) = self.pages.range(start..end).next() {
             self.pages.remove(&page);
         }
+        self.returned.retain(|page, _| !(start..end).contains(page));
+    }
+
+    fn forget(&mut self, page: u64) {
+        self.pages.remove(&page);
+        self.returned.remove(&page);
     }
 
     fn scan(&mut self) -> Option<(u64, u64)> {
@@ -69,9 +77,18 @@ impl SwapMap {
         self.includes(addr) && !self.locked.contains(addr)
     }
 
-    /// A child of fork does not inherit the locks of its parent.
-    pub(super) fn for_child(&self) -> Self {
-        Self { locked: Default::default(), ..self.clone() }
+    /// A child of fork does not inherit the locks of its parent. A page that
+    /// the kernel brought back after the page tables were copied is still on
+    /// the disk for the child.
+    pub(super) fn for_child(&mut self, child: PhysAddr) -> Self {
+        let returned = core::mem::take(&mut self.returned);
+        let mut map = Self { locked: Default::default(), ..self.clone() };
+        for (page, image) in returned {
+            if map.includes(page) && vm::foreign::entry(child, page) & 1 == 0 {
+                map.pages.entry(page).or_insert(image);
+            }
+        }
+        map
     }
 }
 
@@ -171,7 +188,7 @@ pub fn dontneed(addr: u64, len: u64) -> Result<(), swap::SwapError> {
             if !m.includes(page) {
                 return None;
             }
-            m.pages.remove(&page);
+            m.forget(page);
             let pte = vm::take_page(VirtAddr::new(page));
             if pte & 1 != 0 {
                 invalidate_inactive_cpus();
@@ -207,8 +224,8 @@ fn dontneed_shared(pd: PhysAddr, start: u64, end: u64) -> Result<(), swap::SwapE
                 if !m.includes(page) {
                     return Err(swap::SwapError::NotFound);
                 }
-                if !m.pages.is_empty() {
-                    m.pages.remove(&page);
+                if !m.pages.is_empty() || !m.returned.is_empty() {
+                    m.forget(page);
                 }
                 match vm::take_private_page(VirtAddr::new(page)) {
                     Some(pte) if pte & 1 != 0 => {
@@ -326,6 +343,11 @@ pub fn restore(pd: PhysAddr, addr: u64) -> Option<bool> {
             }
             if !vm::map_page(va, phys, 7) {
                 return false;
+            }
+            // In user mode this waits for a fork. A system call cannot.
+            // Look after mapping it: a fork that begins now copies the page.
+            if vm::is_forking(pd) {
+                m.returned.insert(addr, Arc::clone(&image));
             }
             m.pages.remove(&addr);
             true

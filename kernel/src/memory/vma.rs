@@ -549,9 +549,9 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
         mmap64_hint: hint64,
         #[cfg(target_arch = "x86_64")]
         swap: reg
-            .iter()
+            .iter_mut()
             .find(|p| p.pd == src_pd)
-            .map(|p| p.swap.for_child())
+            .map(|p| p.swap.for_child(dst_pd))
             .unwrap_or_default(),
     };
     #[allow(unused_mut)]

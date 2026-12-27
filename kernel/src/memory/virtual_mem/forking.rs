@@ -39,6 +39,10 @@ fn running(directory: u64) -> bool {
         && FORKS.iter().any(|f| f.0.load(Ordering::SeqCst) == directory)
 }
 
+pub(crate) fn is_forking(directory: PhysAddr) -> bool {
+    running(directory.as_u64())
+}
+
 /// Keeps the address space of the caller as it is while a fork copies it.
 /// The child must see one moment: a later write of another thread never
 /// without the earlier ones. Until this value is dropped, user page faults

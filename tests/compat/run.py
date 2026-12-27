@@ -92,7 +92,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                 "linux_wait_signal", "linux_signal_sleep", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge", "linux_wakeups", "linux_thread_name",
                 "linux_blocking_socket", "linux_reuse_address", "linux_socket_type", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_held_file", "linux_dual_stack", "linux_hard_link",
                 "linux_sysv", "linux_shared_files", "linux_shared_view", "linux_shared_kill", "linux_release", "linux_random", "linux_proc_threads", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "lxe_loopback", "linux_service", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts", "linux_kvm_memory",
-                "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_order", "linux_fork_snapshot",
+                "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_swap", "linux_fork_order", "linux_fork_snapshot",
                 "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads", "linux_vector_state",
                 "linux_table_registers", "linux_fork_storm", "linux_dontfork"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
@@ -898,6 +898,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                              "memory that a program keeps from its children")
                 guest.passes(b"linux_fork_threads: PASS", "lxe run /opt/linux_fork_threads 4",
                              "memory of a program with threads that forks")
+                guest.passes(b"linux_fork_swap: PASS", "lxe run /opt/linux_fork_swap 10",
+                             "a fork while pages come back from the swap file")
                 guest.passes(b"linux_fork_order: PASS", "lxe run /opt/linux_fork_order 4",
                              "all threads see a write to a page copied after a fork")
                 guest.passes(b"linux_fork_snapshot: PASS", "lxe run /opt/linux_fork_snapshot 4",
