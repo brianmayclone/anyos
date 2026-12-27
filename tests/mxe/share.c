@@ -1,5 +1,7 @@
 /* Memory and semaphores that programs share, waiting for a child by its
  * state, patterns of file names and the page that describes the processor. */
+#include <errno.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <dirent.h>
 #include <signal.h>
@@ -71,6 +73,19 @@ static void edges(void) {
     // What waits for its turn goes with its watch.
     k[0].flags = k[1].flags = EV_DELETE; CHECK(kevent(q, k, 2, 0, 0, 0) == 0 && kevent(q, 0, 0, e, 2, &none) == 0); CHECK(read(s[0], c, 8) == 5); close(s[0]); close(s[1]); close(q);
 }
+// How programs wait for a number in memory since macOS 14.4.
+extern int os_sync_wait_on_address(void *, uint64_t, size_t, uint32_t), os_sync_wait_on_address_with_timeout(void *, uint64_t, size_t, uint32_t, uint32_t, uint64_t), os_sync_wake_by_address_any(void *, size_t, uint32_t), os_sync_wake_by_address_all(void *, size_t, uint32_t);
+static _Atomic uint64_t word8 = 1; static _Atomic uint32_t word4 = 1;
+static void *waits(void *wide) { if (wide) while (word8 == 1) os_sync_wait_on_address((void *)&word8, 1, 8, 0); else while (word4 == 1) os_sync_wait_on_address((void *)&word4, 1, 4, 0); return wide; }
+static void addresses(void) {
+    /* macOS has no such folder. Programs look there first and would find MXE. */
+    char self[1024]; CHECK(readlink("/proc/self/exe", self, sizeof self) == -1 && errno == ENOENT); CHECK(access("/proc", 0) == -1 && access("/processes", 0) == -1 && mkdir("/proc/x", 0700) == -1);
+    CHECK(os_sync_wait_on_address((void *)&word4, 2, 4, 0) >= 0); CHECK(os_sync_wait_on_address((void *)&word4, 1, 3, 0) == -1 && errno == EINVAL);
+    CHECK(os_sync_wait_on_address_with_timeout((void *)&word4, 1, 4, 0, 32, 30000000) == -1 && errno == ETIMEDOUT); CHECK(os_sync_wait_on_address_with_timeout((void *)&word8, 1, 8, 1, 32, 30000000) == -1 && errno == ETIMEDOUT);
+    CHECK(os_sync_wake_by_address_any((void *)&word4, 4, 0) == -1 && errno == ENOENT);
+    for (int wide = 0; wide < 2; wide++) { pthread_t t; pthread_create(&t, 0, waits, (void *)(long)wide); usleep(20000); if (wide) { word8 = 1ull << 32 | 1; os_sync_wake_by_address_all((void *)&word8, 8, 0); } else { word4 = 2; os_sync_wake_by_address_any((void *)&word4, 4, 0); } void *r; CHECK(!pthread_join(t, &r) && r == (void *)(long)wide); }
+    extern void *sbrk(int); char *at = sbrk(4096); CHECK(at != (char *)-1 && sbrk(0) == at + 4096); at[0] = at[4095] = 1; CHECK(sbrk(5 << 20) == (void *)-1 && errno == ENOMEM && sbrk(-4096) == at + 4096 && sbrk(0) == at);
+}
 int main(void) {
     accents();
     int m = shmget(0, 8192, CREATE | 0600), s = semget(0, 1, CREATE | 0600);
@@ -95,7 +110,7 @@ int main(void) {
     const char *page = (const char *)0x7fffffe00000; uint64_t can = *(uint64_t *)(page + 16);
     CHECK(!strcmp(page, "commpage 64-bit")); CHECK((can & 0x207) == 0x207); CHECK((uint8_t)page[0x36] == (can >> 16 & 255) && page[0x36]);
 #endif
-    watched(); edges();
+    watched(); edges(); addresses();
     printf("share: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

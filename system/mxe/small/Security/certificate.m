@@ -33,4 +33,6 @@ static CFStringRef subject(CFTypeRef c, bool any) {
 OSStatus SecCertificateCopyCommonName(CFTypeRef c, CFStringRef *out) { if (!out) return -50; *out = subject(c, false); return *out ? 0 : -25257; }
 CFStringRef SecCertificateCopyLongDescription(CFAllocatorRef a, CFTypeRef c, CFErrorRef *e) { if (e) *e = NULL; return subject(c, true); }
 CFStringRef SecCertificateCopySubjectSummary(CFTypeRef c) { return subject(c, true); }
+// The certificates that anyOS trusts are not handed out here. Programs use those they bring.
+OSStatus SecTrustCopyAnchorCertificates(CFArrayRef *out) { if (out) *out = NULL; return -25291; }
 OSStatus SecTrustSetNetworkFetchAllowed(CFTypeRef t, Boolean y) { return 0; }

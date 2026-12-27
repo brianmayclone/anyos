@@ -2,9 +2,9 @@
 use super::errno;
 use std::ffi::{c_char, c_int, c_long, c_void, CStr};
 
-pub const RELEASE: &str = "23.0.0";
-pub const PRODUCT: &str = "14.0";
-pub const BUILD: &str = "23A344";
+pub const RELEASE: &str = "23.6.0";
+pub const PRODUCT: &str = "14.7";
+pub const BUILD: &str = "23H124";
 
 enum Value {
     Int(i32),

@@ -602,6 +602,12 @@ fn is_constant(name: &str) -> bool {
     }
     const WITHOUT_FUNCTIONS: [&str; 6] = ["VN", "CI", "CB", "UN", "MP", "CH"];
     let class = capital(0) && capital(1) && capital(2);
+    // Families of AppKit that hold nothing but names.
+    const FAMILIES: [&str; 7] = ["NSPasteboardType", "NSSharingServiceName", "NSDraggingImageComponent", "NSImageName", "NSAccessibility", "NSDevice", "NSFullScreenMode"];
+    const FUNCTIONS: [&str; 6] = ["NSAccessibilityPost", "NSAccessibilityAction", "NSAccessibilityRole", "NSAccessibilityUn", "NSAccessibilityFrame", "NSAccessibilityPoint"];
+    if FAMILIES.iter().any(|f| name.starts_with(f)) && (name.ends_with("Attribute") || !FUNCTIONS.iter().any(|f| name.starts_with(f))) {
+        return true;
+    }
     class && (WITHOUT_FUNCTIONS.iter().any(|p| name.starts_with(p)) || ["Key", "Notification", "Name", "Attribute"].iter().any(|e| name.ends_with(e)))
 }
 
@@ -965,10 +971,10 @@ mod tests {
     use super::is_constant;
     #[test]
     fn constants_are_told_from_functions() {
-        for name in ["_kSecAttrTokenID", "_kCATransactionDisableActions", "_VNBarcodeSymbologyQR", "_NSURLContentTypeKey", "_CIDetectorTypeFace"] {
+        for name in ["_kSecAttrTokenID", "_kCATransactionDisableActions", "_VNBarcodeSymbologyQR", "_NSURLContentTypeKey", "_CIDetectorTypeFace", "_NSPasteboardTypeSound", "_NSDeviceSize", "_NSAccessibilityLanguageTextAttribute"] {
             assert!(is_constant(name), "{name}");
         }
-        for name in ["_kill", "_kevent", "_CGDisplayBounds", "_NSStringFromClass", "_Ares_Key", "_notify_post", "_UTTypeCopyDescription", "_objc_msgSend"] {
+        for name in ["_kill", "_kevent", "_CGDisplayBounds", "_NSStringFromClass", "_Ares_Key", "_notify_post", "_UTTypeCopyDescription", "_objc_msgSend", "_NSAccessibilityPostNotification", "_NSAccessibilityRoleDescription"] {
             assert!(!is_constant(name), "{name}");
         }
     }

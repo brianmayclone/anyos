@@ -4,7 +4,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <mach/mach_time.h>
 #define NAME(k, v) NSString *const k = @v;
-NAME(kCAMediaTimingFunctionLinear, "linear") NAME(kCAMediaTimingFunctionEaseIn, "easeIn") NAME(kCAMediaTimingFunctionEaseOut, "easeOut") NAME(kCAMediaTimingFunctionEaseInEaseOut, "easeInEaseOut") NAME(kCAMediaTimingFunctionDefault, "default") NAME(kCAFillModeForwards, "forwards") NAME(kCAFillModeBackwards, "backwards") NAME(kCAFillModeBoth, "both") NAME(kCAFillModeRemoved, "removed") NAME(kCATransitionFade, "fade")
+NAME(kCAMediaTimingFunctionLinear, "linear") NAME(kCAMediaTimingFunctionEaseIn, "easeIn") NAME(kCAMediaTimingFunctionEaseOut, "easeOut") NAME(kCAMediaTimingFunctionEaseInEaseOut, "easeInEaseOut") NAME(kCAMediaTimingFunctionDefault, "default") NAME(kCAFillModeForwards, "forwards") NAME(kCAFillModeBackwards, "backwards") NAME(kCAFillModeBoth, "both") NAME(kCAFillModeRemoved, "removed") NAME(kCATransitionFade, "fade") NAME(kCATransitionMoveIn, "moveIn") NAME(kCATransitionPush, "push") NAME(kCATransitionReveal, "reveal") NAME(kCATransitionFromRight, "fromRight") NAME(kCATransitionFromLeft, "fromLeft") NAME(kCATransitionFromTop, "fromTop") NAME(kCATransitionFromBottom, "fromBottom")
 CFTimeInterval CACurrentMediaTime(void) { mach_timebase_info_data_t t; mach_timebase_info(&t); return (double)mach_absolute_time() * t.numer / t.denom / 1e9; }
 @interface CAMediaTimingFunction : NSObject { float _p[4]; }
 @end

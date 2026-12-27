@@ -101,6 +101,28 @@ pub unsafe extern "C" fn vsprintf_chk(out: *mut c_char, _flag: c_int, room: usiz
     check(n.max(0) as usize + 1, room);
     n
 }
+/// macOS has kept only a small place for programs that still ask for memory
+/// this way. They take it from elsewhere when it is used up.
+pub unsafe extern "C" fn sbrk(more: c_int) -> *mut c_void {
+    const ROOM: usize = 4 << 20;
+    static PLACE: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+    let mut place = PLACE.lock().unwrap_or_else(|e| e.into_inner());
+    if place.0 == 0 {
+        let at = mmap(std::ptr::null_mut(), ROOM, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | ANON, -1, 0);
+        if at as isize == -1 {
+            return at;
+        }
+        *place = (at as usize, 0);
+    }
+    let used = place.1 as i64 + more as i64;
+    if !(0..=ROOM as i64).contains(&used) {
+        errno::fail(libc::ENOMEM);
+        return -1isize as *mut c_void;
+    }
+    let old = place.0 + place.1;
+    place.1 = used as usize;
+    old as *mut c_void
+}
 /// What `if (@available(macOS 11, *))` asks: pairs of a platform and a version
 /// as 0xMMMMmmpp. All that name macOS have to be there.
 pub unsafe extern "C" fn availability(count: u32, versions: *const [u32; 2]) -> bool {

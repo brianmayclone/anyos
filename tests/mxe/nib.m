@@ -69,6 +69,8 @@ static NSData *keyed(void) {
 @property (assign) Panel *panel;
 @property int awake, pressed;
 @end
+@interface Loading : NSWindowController @property int times; @end
+@implementation Loading - (void)loadWindow { self.times++; } @end
 @implementation Controller
 - (void)awakeFromNib { self.awake++; CHECK(self.window && self.field); }
 - (void)press:(id)s { self.pressed++; }
@@ -120,6 +122,8 @@ static int look(NSData *f) { @autoreleasepool {
   Controller *o = [Controller new]; NSWindowController *w = [[NSWindowController alloc] initWithWindowNibName:n owner:o]; CHECK(!w.windowLoaded && !o.window); (void)w.window; CHECK(w.windowLoaded && o.window); [NSFileManager.defaultManager removeItemAtPath:path error:NULL]; CHECK(![[NSNib alloc] initWithNibNamed:n bundle:nil]);
 
   w = [[NSWindowController alloc] initWithWindow:c.window]; CHECK(c.window.windowController == w && w.window == c.window); w.window = nil; CHECK(!c.window.windowController);
+  // A window that the program gave stays the window, also with a file for another.
+  w = [[NSWindowController alloc] initWithWindowNibName:@"Nothing"]; NSWindow *own = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:0 backing:2 defer:YES]; Loading *l = [[Loading alloc] initWithWindowNibName:@"Nothing"]; w.window = own; l.window = own; CHECK(w.windowLoaded && w.window == own && l.window == own && !l.times);
   [d removeObjectForKey:@"MXENibCheck"]; return 0;
 } }
 int main(void) { @autoreleasepool {

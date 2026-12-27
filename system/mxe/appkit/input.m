@@ -76,7 +76,7 @@ NAMED(NSTouchBarItemIdentifierFlexibleSpace, "NSTouchBarItemIdentifierFlexibleSp
 // The keys of the user, which MacVim asks for by its private name.
 @interface NSKeyBindingManager : NSObject @end
 @implementation NSKeyBindingManager + (id)sharedKeyBindingManager { static id m; if (!m) m = [[self alloc] init]; return m; } - (id)dictionary { return [NSDictionary dictionary]; } - (void)setDictionary:(id)d {} @end
-const double NSAppKitVersionNumber = 2022;
+const double NSAppKitVersionNumber = 2487.7;
 NAMED(NSPasteboardNameFind, "Apple CFPasteboard find") NAMED(NSApplicationDidChangeScreenParametersNotification, "NSApplicationDidChangeScreenParametersNotification") NAMED(NSFontFixedAdvanceAttribute, "NSCTFontFixedAdvanceAttribute")
 @interface NSGraphicsContext (Transform) - (void)_transform:(CGAffineTransform)t; @end
 @interface NSAffineTransform (NSAppKitAdditions) - (void)concat; - (void)set; @end

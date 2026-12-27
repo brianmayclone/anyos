@@ -177,6 +177,75 @@ pub unsafe extern "C" fn ulock_wait2(operation: u32, address: *const c_void, val
     let time = nanoseconds.div_ceil(1000).min(u32::MAX as u64) as u32;
     ulock_wait(operation, address, value, time)
 }
+
+/// `os_sync_wait_on_address` and its kin, the public form of the above since
+/// macOS 14.4. Zero nanoseconds to wait for are none at all here.
+unsafe fn wait_on(address: *const c_void, value: u64, size: usize, flags: u32, end: Option<u64>) -> c_int {
+    if !matches!(size, 4 | 8) || flags > 1 || address.is_null() {
+        return super::errno::fail(libc::EINVAL);
+    }
+    // The kernel compares 32 bits. A change of the upper half between the
+    // check and the sleep is noticed after a short time.
+    const SLICE: u64 = 20_000_000;
+    loop {
+        let now = if size == 8 {
+            (*(address as *const std::sync::atomic::AtomicU64)).load(SeqCst)
+        } else {
+            (*(address as *const AtomicU32)).load(SeqCst) as u64
+        };
+        if now != if size == 8 { value } else { value as u32 as u64 } {
+            return 0;
+        }
+        let left = end.map(|e| e.saturating_sub(super::time::mach_absolute_time()));
+        if left == Some(0) {
+            return super::errno::fail(libc::ETIMEDOUT);
+        }
+        let part = if size == 8 { Some(left.unwrap_or(SLICE).min(SLICE)) } else { left };
+        let time = part.map(|n| after(n.min(i64::MAX as u64) as i64));
+        let time = time.as_ref().map_or(std::ptr::null(), |t| t as *const _);
+        let operation = if flags & 1 != 0 { libc::FUTEX_WAIT } else { libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG };
+        if libc::syscall(libc::SYS_futex, address, operation, value as u32, time) == 0 {
+            return 0;
+        }
+        match *libc::__errno_location() {
+            libc::ETIMEDOUT => {}
+            libc::EAGAIN => return 0,
+            e => return super::errno::fail(e),
+        }
+    }
+}
+pub unsafe extern "C" fn sync_wait(address: *const c_void, value: u64, size: usize, flags: u32) -> c_int {
+    wait_on(address, value, size, flags, None)
+}
+/// The clock is always that of `mach_absolute_time`.
+pub unsafe extern "C" fn sync_wait_until(address: *const c_void, value: u64, size: usize, flags: u32, clock: u32, end: u64) -> c_int {
+    const MACH_ABSOLUTE: u32 = 32;
+    if clock != MACH_ABSOLUTE || end == 0 {
+        return super::errno::fail(libc::EINVAL);
+    }
+    wait_on(address, value, size, flags, Some(end))
+}
+pub unsafe extern "C" fn sync_wait_for(address: *const c_void, value: u64, size: usize, flags: u32, clock: u32, nanoseconds: u64) -> c_int {
+    let end = if nanoseconds == 0 { 0 } else { super::time::mach_absolute_time().saturating_add(nanoseconds) };
+    sync_wait_until(address, value, size, flags, clock, end)
+}
+unsafe fn wake_on(address: *const c_void, size: usize, flags: u32, count: c_int) -> c_int {
+    if !matches!(size, 4 | 8) || flags > 1 || address.is_null() {
+        return super::errno::fail(libc::EINVAL);
+    }
+    let operation = if flags & 1 != 0 { libc::FUTEX_WAKE } else { libc::FUTEX_WAKE | libc::FUTEX_PRIVATE_FLAG };
+    match libc::syscall(libc::SYS_futex, address, operation, count) {
+        0 => super::errno::fail(libc::ENOENT),
+        n if n < 0 => super::errno::fail(*libc::__errno_location()),
+        _ => 0,
+    }
+}
+pub unsafe extern "C" fn sync_wake_any(address: *const c_void, size: usize, flags: u32) -> c_int {
+    wake_on(address, size, flags, 1)
+}
+pub unsafe extern "C" fn sync_wake_all(address: *const c_void, size: usize, flags: u32) -> c_int {
+    wake_on(address, size, flags, c_int::MAX)
+}
 pub unsafe extern "C" fn ulock_wake(operation: u32, address: *const c_void, _value: u64) -> c_int {
     const ALL: u32 = 0x100;
     futex_wake(&*(address as *const AtomicU32), if operation & ALL != 0 { c_int::MAX } else { 1 });

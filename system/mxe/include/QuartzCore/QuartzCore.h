@@ -48,4 +48,10 @@ typedef struct { float minimum, maximum, preferred; } CAFrameRateRange;
 - (void)addToRunLoop:(NSRunLoop *)r forMode:(NSRunLoopMode)m; - (void)removeFromRunLoop:(NSRunLoop *)r forMode:(NSRunLoopMode)m; - (void)invalidate;
 @property (readonly) CFTimeInterval timestamp, duration, targetTimestamp; @property (getter=isPaused) BOOL paused; @property NSInteger preferredFramesPerSecond; @property CAFrameRateRange preferredFrameRateRange;
 @end
+@interface CATransformLayer : CALayer
+@end
+FOUNDATION_EXPORT NSString *const kCAAlignmentNatural, *const kCAAlignmentLeft, *const kCAAlignmentRight, *const kCAAlignmentCenter, *const kCAAlignmentJustified, *const kCATruncationNone, *const kCATruncationStart, *const kCATruncationEnd, *const kCATruncationMiddle;
+@interface CATextLayer : CALayer
+@property (copy, nullable) id string; @property (nullable) CFTypeRef font; @property CGFloat fontSize; @property (nullable) CGColorRef foregroundColor; @property (getter=isWrapped) BOOL wrapped; @property (copy) NSString *truncationMode, *alignmentMode; @property BOOL allowsFontSubpixelQuantization;
+@end
 NS_ASSUME_NONNULL_END

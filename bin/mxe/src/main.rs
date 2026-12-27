@@ -64,6 +64,14 @@ fn environment() -> Vec<String> {
     if fs::stat(&home, &mut [0u32; 7]) != 0 {
         fs::mkdir(&home);
     }
+    // Every home folder of macOS has these. Many programs make only their own
+    // folder in them and give up when that fails.
+    for folder in ["Library", "Library/Application Support", "Library/Caches", "Library/Preferences", "Library/Logs"] {
+        let folder = format!("{}/{}", home, folder);
+        if fs::stat(&folder, &mut [0u32; 7]) != 0 {
+            fs::mkdir(&folder);
+        }
+    }
     let mut list = Vec::from([
         format!("HOME={}", home),
         format!("USER={}", user),

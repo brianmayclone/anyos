@@ -227,6 +227,8 @@ fn own(t: &mut Table) {
         "os_unfair_recursive_lock_lock" => sync::os_unfair_recursive_lock_lock, "os_unfair_recursive_lock_lock_with_options" => sync::os_unfair_recursive_lock_lock,
         "os_unfair_recursive_lock_trylock" => sync::os_unfair_recursive_lock_trylock, "os_unfair_recursive_lock_unlock" => sync::os_unfair_recursive_lock_unlock,
         "os_system_version_get_current_version" => sysctl::os_system_version,
+        "os_sync_wait_on_address" => sync::sync_wait, "os_sync_wait_on_address_with_timeout" => sync::sync_wait_for, "os_sync_wait_on_address_with_deadline" => sync::sync_wait_until,
+        "os_sync_wake_by_address_any" => sync::sync_wake_any, "os_sync_wake_by_address_all" => sync::sync_wake_all, "sbrk" => misc::sbrk,
         "__ulock_wait" => sync::ulock_wait, "__ulock_wait2" => sync::ulock_wait2, "__ulock_wake" => sync::ulock_wake,
         "OSSpinLockLock" => sync::os_unfair_lock_lock, "OSSpinLockUnlock" => sync::os_unfair_lock_unlock,
         "dispatch_time" => sync::dispatch_time, "dispatch_walltime" => sync::dispatch_walltime,

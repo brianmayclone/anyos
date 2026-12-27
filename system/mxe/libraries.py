@@ -94,7 +94,10 @@ UMBRELLAS = {
     "MetalKit": ["Metal"],
     "Quartz": ["QuickLookUI", "QuartzCore", "AppKit"],
 }
-QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer", "gl", "metal", "displaylink"]}
+# Where the identifier of a framework is not its name.
+IDENTIFIERS = {"OpenGL": "opengl", "Security": "security", "IOKit": "framework.IOKit", "CoreAudio": "audio.CoreAudio", "AudioToolbox": "audio.toolbox.AudioToolbox",
+               "AudioUnit": "audio.units.AudioUnit"}
+QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer", "gl", "metal", "displaylink", "kinds"]}
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
@@ -175,7 +178,7 @@ class Builder:
             *objects, *arguments, "-o", out)
         if ".framework/" in install_name:
             # Programs look for frameworks by these identifiers.
-            entries = {"CFBundleIdentifier": f"com.apple.{out.name}", "CFBundleName": out.name, "CFBundleExecutable": out.name,
+            entries = {"CFBundleIdentifier": f"com.apple.{IDENTIFIERS.get(out.name, out.name)}", "CFBundleName": out.name, "CFBundleExecutable": out.name,
                        "CFBundlePackageType": "FMWK", "CFBundleInfoDictionaryVersion": "6.0", "CFBundleVersion": "1"}
             (out.parent / "Resources").mkdir(exist_ok=True)
             (out.parent / "Resources/Info.plist").write_bytes(plistlib.dumps(entries))

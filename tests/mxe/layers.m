@@ -97,4 +97,16 @@ static void pictures(void) {
   NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 40, 40) styleMask:0 backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; NSWindowTabGroup *g = w.tabGroup; CHECK(g && g == w.tabGroup && g.windows.count == 1 && g.selectedWindow == w && !g.tabBarVisible && !w.tabbedWindows); [w close];
   NSMenuItem *i = [NSMenuItem new]; CHECK(i.allowsAutomaticKeyEquivalentLocalization); i.allowsAutomaticKeyEquivalentLocalization = NO; CHECK(!i.allowsAutomaticKeyEquivalentLocalization && i.allowsAutomaticKeyEquivalentMirroring);
 }
-int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); scaled(); pictures(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }
+static int ink(CALayer *l, int from, int to) { // columns with something in them
+  const int w = l.bounds.size.width, h = l.bounds.size.height; uint8_t *px = calloc(w * h, 4); CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(px, w, h, 8, w * 4, s, kCGImageAlphaPremultipliedLast); [l drawInContext:c]; int n = 0;
+  for (int x = from; x < to; x++) for (int y = 0; y < h; y++) if (px[(y * w + x) * 4 + 3]) { n++; break; } CGContextRelease(c); CGColorSpaceRelease(s); free(px); return n; }
+static void kinds(void) {
+  CATextLayer *t = [CATextLayer layer]; t.bounds = CGRectMake(0, 0, 200, 40); CHECK(t.fontSize == 36 && !t.wrapped && [t.alignmentMode isEqual:kCAAlignmentNatural]); CHECK(ink(t, 0, 200) == 0); t.string = @"HH"; t.fontSize = 20;
+  const int left = ink(t, 0, 60); CHECK(left > 10 && !ink(t, 100, 200)); t.alignmentMode = kCAAlignmentRight; CHECK(ink(t, 140, 200) > 10 && !ink(t, 0, 100)); t.string = @"HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH"; t.truncationMode = kCATruncationEnd; CHECK(ink(t, 0, 200) > 120);
+  CATransformLayer *place = [CATransformLayer layer]; place.contents = @"no"; CHECK(!place.contents);
+  NSTabViewController *c = [NSTabViewController new]; NSViewController *a = [NSViewController new], *b = [NSViewController new]; a.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]; b.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]; a.title = @"One"; b.title = @"Two";
+  [c addChildViewController:a]; [c addTabViewItem:[NSTabViewItem tabViewItemWithViewController:b]]; CHECK(c.tabViewItems.count == 2 && c.childViewControllers.count == 2 && c.selectedTabViewItemIndex == 0 && a.view.superview == c.view); c.selectedTabViewItemIndex = 1; CHECK(b.view.superview == c.view && !a.view.superview && [c.title isEqual:@"Two"] && [c.tabViewItems[0].label isEqual:@"One"]);
+  [c removeChildViewControllerAtIndex:0]; CHECK(c.tabViewItems.count == 1 && !a.parentViewController);
+  NSScrubber *s = [[NSScrubber alloc] initWithFrame:NSMakeRect(0, 0, 100, 30)]; [s registerClass:[NSScrubberTextItemView class] forItemIdentifier:@"t"]; NSScrubberTextItemView *v = [s makeItemWithIdentifier:@"t" owner:nil]; v.title = @"x"; CHECK([v.title isEqual:@"x"] && s.selectedIndex == -1 && s.scrubberLayout.scrubber == s);
+}
+int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); scaled(); pictures(); kinds(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }

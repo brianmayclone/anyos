@@ -34,5 +34,7 @@
 #import <AppKit/NSTextTables.h>
 #import <AppKit/NSComboBox.h>
 #import <AppKit/NSProtocols.h>
+#import <AppKit/NSScrubbers.h>
+#import <AppKit/NSTabViewControllers.h>
 #import <AppKit/NSWindowTabs.h>
 #import <AppKit/NSDisplayLinks.h>
