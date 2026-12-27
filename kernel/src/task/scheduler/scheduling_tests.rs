@@ -188,7 +188,6 @@ pub(crate) fn cooperative_group_retirement(ctx: &mut TestContext) {
     ctx.expect_true(pd_still_referenced(&sched, pd), "retiring threads keep the PD alive");
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_job_retirement(ctx: &mut TestContext) {
     let mut sched = Scheduler::new();
     let pd = crate::memory::address::PhysAddr::new(0x43000);
@@ -299,7 +298,6 @@ pub(crate) fn ended_process_is_freed(ctx: &mut TestContext) {
     );
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_worker_publication(ctx: &mut TestContext) {
     use crate::task::thread::WorkerStart;
     let mut sched = Scheduler::new();
@@ -396,7 +394,6 @@ pub(crate) fn windows_worker_publication(ctx: &mut TestContext) {
     );
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_times_reused_pd(ctx: &mut TestContext) {
     let mut sched = Scheduler::new();
     let pd = crate::memory::address::PhysAddr::new(0x45000);

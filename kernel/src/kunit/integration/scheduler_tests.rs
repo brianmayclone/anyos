@@ -145,7 +145,6 @@ pub static SUITE: TestSuite = TestSuite {
             name: "cooperative_group_retirement",
             run: scheduler::scheduling_tests::cooperative_group_retirement,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_job_retirement",
             run: scheduler::scheduling_tests::windows_job_retirement,
@@ -169,7 +168,6 @@ pub static SUITE: TestSuite = TestSuite {
             name: "linux_interval_timer",
             run: crate::syscall::linux::timer_periods,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_worker_publication",
             run: scheduler::scheduling_tests::windows_worker_publication,
@@ -178,7 +176,6 @@ pub static SUITE: TestSuite = TestSuite {
             name: "windows_numbers",
             run: crate::task::thread::windows_numbers,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_times_reused_pd",
             run: scheduler::scheduling_tests::windows_times_reused_pd,

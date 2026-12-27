@@ -40,7 +40,6 @@ pub static SUITE: TestSuite = TestSuite {
             name: "exfat_several_writers",
             run: crate::fs::vfs::extent_test::test,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_library_gaps",
             run: crate::task::loader::test_image_gaps,
@@ -78,12 +77,10 @@ pub static SUITE: TestSuite = TestSuite {
             name: "spawn_output_files",
             run: crate::task::scheduler::outputs_test::test,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_registry_files",
             run: crate::syscall::windows::hives::test::test,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_file_sharing",
             run: test_windows_sharing,
@@ -138,7 +135,6 @@ pub static SUITE: TestSuite = TestSuite {
             name: "mutex_reservation",
             run: test_mutex_reservation,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_waits_are_woken",
             run: test_windows_waits,
@@ -640,14 +636,12 @@ fn test_mutex_reservation(ctx: &mut TestContext) {
 }
 
 /// Which other opens of a file refuse a new one, and which it waits for.
-#[cfg(target_arch = "x86_64")]
 fn test_windows_sharing(ctx: &mut TestContext) {
     let result = crate::syscall::windows::sharing::check::run();
     ctx.expect_true(result.is_ok(), result.err().unwrap_or("sharing"));
 }
 
 /// A thread that waits for an object of WXE sleeps until it is woken.
-#[cfg(target_arch = "x86_64")]
 fn test_windows_waits(ctx: &mut TestContext) {
     let result = crate::syscall::windows::waits::check::run();
     ctx.expect_true(result.is_ok(), result.err().unwrap_or("waits"));
