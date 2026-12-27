@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT
-// Win64 XmlLite streams. Use the caller's COM stream, without opening files
+// XmlLite streams for PE32 and PE32+. Use the caller's COM stream, without opening files
 // or resolving external resources.
+#include "dispatcher.h"
 #include "xml_parser.h"
-extern void *malloc(size_t);
-extern void free(void *);
+void *__cdecl malloc(size_t);
+void *__cdecl realloc(void *, size_t);
+void __cdecl free(void *);
 int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 
-enum {
+enum : u32 {
     POINTER = 0x80004003, BAD_ARG = 0x80070057, NO_INTERFACE = 0x80004002,
     UNSUPPORTED = 0x80004001, NOMEM = 0x8007000e, WRITE_ERROR = 0x8003001d,
     BAD_STATE = 0xc00cef0b, BAD_ENCODING = 0xc00ce06e, BAD_DEPTH = 0xc00cee81
 };
-#define EXPORT __declspec(dllexport) u32
+#define EXPORT(name, bytes) u32 WIN(name, bytes)
 #define TRY(op) do { u32 status_ = (op); if (status_) return status_; } while (0)
 typedef struct Stream Stream;
 typedef struct {
@@ -83,7 +85,7 @@ static u32 output_query(Output *o, const void *iid, void **out) {
 }
 static void *const output_methods[] = {output_query, output_add, output_release};
 
-EXPORT CreateXmlWriterOutputWithEncodingCodePage(Stream *source, void *allocator, u32 cp, Output **out) {
+EXPORT(CreateXmlWriterOutputWithEncodingCodePage, 16) CreateXmlWriterOutputWithEncodingCodePage(Stream *source, void *allocator, u32 cp, Output **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (allocator) return UNSUPPORTED;
@@ -99,7 +101,7 @@ EXPORT CreateXmlWriterOutputWithEncodingCodePage(Stream *source, void *allocator
     *out = o;
     return 0;
 }
-EXPORT CreateXmlWriterOutputWithEncodingName(Stream *source, void *allocator, const u16 *name, Output **out) {
+EXPORT(CreateXmlWriterOutputWithEncodingName, 16) CreateXmlWriterOutputWithEncodingName(Stream *source, void *allocator, const u16 *name, Output **out) {
     return CreateXmlWriterOutputWithEncodingCodePage(source, allocator, code_page(name), out);
 }
 
@@ -329,14 +331,20 @@ static u32 element(Writer *w, const u16 *prefix, const u16 *name, const u16 *uri
     if (value) TRY(text(w, value));
     return end_element(w);
 }
-static u32 unsupported(void) { return UNSUPPORTED; }
-EXPORT CreateXmlWriter(const void *iid, Writer **out, void *allocator) {
+// A method removes its own arguments, so their number counts for PE32.
+static u32 unsupported1(Writer *w, uintptr_t a) { (void)w, (void)a; return UNSUPPORTED; }
+static u32 unsupported2(Writer *w, uintptr_t a, uintptr_t b) { (void)w, (void)a, (void)b; return UNSUPPORTED; }
+static u32 unsupported4(Writer *w, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
+    (void)w, (void)a, (void)b, (void)c, (void)d;
+    return UNSUPPORTED;
+}
+EXPORT(CreateXmlWriter, 12) CreateXmlWriter(const void *iid, Writer **out, void *allocator) {
     static void *const methods[] = {
         writer_query, writer_add, writer_release, set_output, writer_get, writer_set,
-        unsupported, attribute, unsupported, unsupported, chars, unsupported, unsupported,
-        element, end_document, end_element, unsupported, full_end, unsupported, unsupported,
-        unsupported, unsupported, unsupported, unsupported, raw, raw_chars, start_document,
-        start_element, text, unsupported, text, flush
+        unsupported2, attribute, unsupported1, unsupported1, chars, unsupported1, unsupported4,
+        element, end_document, end_element, unsupported1, full_end, unsupported1, unsupported1,
+        unsupported2, unsupported2, unsupported2, unsupported2, raw, raw_chars, start_document,
+        start_element, text, unsupported2, text, flush
     };
     if (!out || !iid) return POINTER;
     *out = NULL;

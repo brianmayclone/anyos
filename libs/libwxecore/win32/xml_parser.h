@@ -40,15 +40,16 @@ typedef struct {
 } XmlError;
 
 enum XmlOutput { XML_OUT_UTF8, XML_OUT_UTF16LE, XML_OUT_UTF16BE };
-enum XmlOutput xml_output_encoding(const XmlTree *tree);
-int xml_equal(XmlSlice a, XmlSlice b);
-int xml_name_start(u16 c);
-int xml_name_char(u16 c);
-void xml_release(XmlTree *tree);
-XmlTree *xml_splice(XmlTree *tree, u32 parent_index, u32 at, const XmlTree *from,
+// COM objects are built with __stdcall as the default for PE32.
+enum XmlOutput __cdecl xml_output_encoding(const XmlTree *tree);
+int __cdecl xml_equal(XmlSlice a, XmlSlice b);
+int __cdecl xml_name_start(u16 c);
+int __cdecl xml_name_char(u16 c);
+void __cdecl xml_release(XmlTree *tree);
+XmlTree *__cdecl xml_splice(XmlTree *tree, u32 parent_index, u32 at, const XmlTree *from,
                     u32 first, int exclusive, u32 *hr);
-XmlTree *xml_clone_subtree(const XmlTree *tree, u32 index, int deep);
-XmlTree *xml_parse(const u16 *s, u32 units, int preserve, XmlError *error);
+XmlTree *__cdecl xml_clone_subtree(const XmlTree *tree, u32 index, int deep);
+XmlTree *__cdecl xml_parse(const u16 *s, u32 units, int preserve, XmlError *error);
 // The encoding in the declaration is not checked against the text.
-XmlTree *xml_parse_converted(const u16 *s, u32 units, int preserve, XmlError *error);
-XmlTree *xml_parse_file(const u8 *bytes, u32 n, int preserve, XmlError *error);
+XmlTree *__cdecl xml_parse_converted(const u16 *s, u32 units, int preserve, XmlError *error);
+XmlTree *__cdecl xml_parse_file(const u8 *bytes, u32 n, int preserve, XmlError *error);

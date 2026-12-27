@@ -957,7 +957,7 @@ It exited with 60 before the fix and the expected 43 afterwards.
 ## Sign-in services
 
 Word reads its service configuration and calls SOAP services before it shows
-the sign-in window. These parts are available for PE32+, `webservices.dll` also
+the sign-in window. These parts are available for PE32+, `webservices.dll` and `xmllite.dll` also
 for PE32, because the 32-bit setup reads the service configuration, too:
 
 - `webservices.dll`: heaps, errors, the XML reader and writer, values by

@@ -1792,20 +1792,23 @@ static int task_allocator(void) {
     return 1;
 }
 
-#ifdef _WIN64
-IMPORT uintptr_t LoadLibraryA(const char *);
-IMPORT void *GetProcAddress(uintptr_t, const char *);
+IMPORT uintptr_t __stdcall LoadLibraryA(const char *);
+IMPORT void *__stdcall GetProcAddress(uintptr_t, const char *);
 
 static int xmllite(void) {
     uintptr_t dll = LoadLibraryA("xmllite.dll");
-    U (*writer)(const void *, Dom **, void *) = GetProcAddress(dll, "CreateXmlWriter");
-    U (*output)(Dom *, void *, const W *, Dom **) = GetProcAddress(dll, "CreateXmlWriterOutputWithEncodingName");
+    U (__stdcall *writer)(const void *, Dom **, void *) = GetProcAddress(dll, "CreateXmlWriter");
+    U (__stdcall *output)(Dom *, void *, const W *, Dom **) = GetProcAddress(dll, "CreateXmlWriterOutputWithEncodingName");
     static const U iid[] = {0x7279fc88, 0x4095709d, 0xfe693db6, 0x30900d4b};
     Dom *s, *w, *target;
     if (!writer || !output || CreateStreamOnHGlobal(NULL, 1, &s) || writer(iid, &w, NULL) ||
         output(s, NULL, L"UTF-8", &target) || SLOT(w, 3, Dom *)(w, target))
         return 0;
     release(target);
+    // A program finds its stack in order also behind the methods that do nothing.
+    if (SLOT(w, 8, W *)(w, L"a") != 0x80004001 || SLOT(w, 12, W *, W *, W *, W *)(w, L"a", NULL, NULL, NULL) != 0x80004001 ||
+        SLOT(w, 29, U, U)(w, 0xdc00, 0xd800) != 0x80004001 || SLOT(w, 20, Dom *, int)(w, NULL, 0) != 0x80004001)
+        return 0;
     if (SLOT(w, 5, U, uintptr_t)(w, 3, 1) || SLOT(w, 26, U)(w, 0) ||
         SLOT(w, 27, W *, W *, W *)(w, NULL, L"item", NULL) ||
         SLOT(w, 7, W *, W *, W *, W *)(w, L"p", L"id", L"urn:test", L"v") != 0x80004001 ||
@@ -1820,7 +1823,7 @@ static int xmllite(void) {
         return 0;
     for (U j = 0; j < n; ++j)
         if (data[j] != expected[j]) return 0;
-    U (*reader)(const void *, Dom **, void *) = GetProcAddress(dll, "CreateXmlReader");
+    U (__stdcall *reader)(const void *, Dom **, void *) = GetProcAddress(dll, "CreateXmlReader");
     static const U rid[] = {0x7279fc81, 0x4095709d, 0xfe693db6, 0x30900d4b};
     Dom *r;
     U type;
@@ -1874,14 +1877,13 @@ static int xmllite(void) {
         return 0;
     return !release(s);
 }
-#endif
 
 void mainCRTStartup(void) {
 #ifdef _WIN64
     double wide = 0;
     if (VarR8FromR4(-17.125f, &wide) || wide != -17.125 ||
         VarR8FromR4(0.0f, &wide) || wide != 0.0) ExitProcess(62);
-    if (!xmllite()) ExitProcess(61);
 #endif
+    if (!xmllite()) ExitProcess(61);
     ExitProcess(task_allocator() ? run() : 60);
 }

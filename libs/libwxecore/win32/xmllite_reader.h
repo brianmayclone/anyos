@@ -38,7 +38,7 @@ static u32 input_query(Input *o, const void *iid, void **out) {
 }
 static void *const input_methods[] = {input_query, input_add, input_release};
 
-EXPORT CreateXmlReaderInputWithEncodingCodePage(Stream *source, void *allocator, u32 cp,
+EXPORT(CreateXmlReaderInputWithEncodingCodePage, 24) CreateXmlReaderInputWithEncodingCodePage(Stream *source, void *allocator, u32 cp,
                                                int hint, const u16 *base, Input **out) {
     if (!out) return POINTER;
     *out = NULL;
@@ -65,7 +65,7 @@ EXPORT CreateXmlReaderInputWithEncodingCodePage(Stream *source, void *allocator,
     *out = o;
     return 0;
 }
-EXPORT CreateXmlReaderInputWithEncodingName(Stream *source, void *allocator, const u16 *name,
+EXPORT(CreateXmlReaderInputWithEncodingName, 24) CreateXmlReaderInputWithEncodingName(Stream *source, void *allocator, const u16 *name,
                                            int hint, const u16 *base, Input **out) {
     return CreateXmlReaderInputWithEncodingCodePage(source, allocator, code_page(name), hint, base, out);
 }
@@ -209,7 +209,6 @@ static u32 convert_input(Reader *r, const u8 *s, u32 n) {
     return hr;
 }
 static u32 load_tree(Reader *r) {
-    extern void *realloc(void *, size_t);
     Stream *stream = r->input->stream;
     u32 cap = 4096, n = 0, status = 0;
     u8 *bytes = malloc(cap + 2);
@@ -450,7 +449,7 @@ static u32 position(Reader *r, u32 *out, int column) {
 }
 static u32 line_number(Reader *r, u32 *out) { return position(r, out, 0); }
 static u32 line_position(Reader *r, u32 *out) { return position(r, out, 1); }
-EXPORT CreateXmlReader(const void *iid, Reader **out, void *allocator) {
+EXPORT(CreateXmlReader, 12) CreateXmlReader(const void *iid, Reader **out, void *allocator) {
     static void *const methods[] = {
         reader_query, reader_add, reader_release, set_input, reader_get, reader_set,
         read_node, node_type, first_attribute, next_attribute, by_name, move_element,

@@ -216,6 +216,7 @@ fn system(dll: &str) -> bool {
             | "winhttp.dll"
             | "iphlpapi.dll"
             | "webservices.dll"
+            | "xmllite.dll"
             | "urlmon.dll"
             | "wininet.dll"
             | "normaliz.dll"
