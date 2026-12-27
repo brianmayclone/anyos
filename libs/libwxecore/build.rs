@@ -566,6 +566,7 @@ fn build_graphics() {
         "nls",
         "ldr",
         "draw_state",
+        "hid",
         "find",
         "private_profile",
         "cabinet",
@@ -858,7 +859,7 @@ fn build_graphics() {
     ] {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
-            "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "event_log" | "sddl_text" | "nls" | "crt_checked" | "ldr" | "draw_state" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
+            "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "event_log" | "sddl_text" | "nls" | "crt_checked" | "ldr" | "draw_state" | "hid" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
             | "glyph_text" | "resource" | "actctx" | "program_manifest" | "icons" | "icon_bits" | "png" | "gdiplus" | "gdiplus_window" | "gdiplus_font" | "gdiplus_format" | "gdiplus_text" | "crypt_text" | "pipes" | "children" | "http" | "stream" | "adapter" | "address_pairs" | "tcp_table" | "netlist" | "url_zones" | "pipe_identity" | "shell_link" | "link_properties" | "propvariant" | "property_convert" | "file_info" | "shell_ansi64" | "tabbed_text64" | "recent_documents" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "msix_archive" | "msix_deploy" | "package_menu" | "xml_query" | "trust_store" | "format" | "autocomplete"
             | "private_profile" | "scroll_state" | "tree_view" | "header_control" | "combo_ex" | "rebar" | "print_window" | "folder_dialog" | "print_dialogs" | "network_places" | "console_line" | "image_list_stream" | "clipboard_chain" | "font_families64" | "drag_image" | "color_dialog" | "font_dialog" | "status_bar" | "static_box" | "std_images" | "tool_bar" | "list_view" | "pointer" | "input_method" | "message_beep64" | "caret64" | "departing" | "window_text" | "device_callback" | "text_services" | "decimal64"
             | "embedded_opentype" | "font_embedding" | "crypt" | "cert_usage" | "authenticode" | "wintrust" | "schannel" | "server_check" | "rstrtmgr" | "msdelta" | "bcrypt" | "bcrypt_ecdsa"
