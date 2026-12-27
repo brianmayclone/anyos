@@ -404,7 +404,7 @@ fn inspect_file(path: &str) -> Result<crate::pe::PeInfo, &'static str> {
     if fd == u32::MAX {
         return Err("cannot open PE file");
     }
-    let result = crate::pe::inspect_reader(|offset, mut buf| {
+    let result = crate::pe::preflight_reader(|offset, mut buf| {
         if fs::lseek64(fd, offset as i64, fs::SEEK_SET)? != offset {
             return None;
         }
@@ -808,7 +808,7 @@ fn windows_env(entry: &str) -> bool {
 
 /// The Windows build that programs see unless the caller selects another.
 const DEFAULT_BUILD: &str = "19041";
-
+#[cfg(not(target_arch = "aarch64"))]
 fn run(config: &WxeConfig, build: &str, args: &[&str]) -> bool {
     let Some(path) = args.first() else {
         log_error!("wxe run: missing PE path");
@@ -1642,4 +1642,12 @@ fn read_line(buf: &mut [u8]) -> usize {
         }
     }
     pos
+}
+
+/// Diagnose the image without preparing an Intel runtime or requesting a spawn.
+#[cfg(target_arch = "aarch64")]
+fn run(config: &WxeConfig, _build: &str, args: &[&str]) -> bool {
+    inspect(config, args);
+    log_error!("wxe run: Windows execution on ARM64 is not available");
+    false
 }
