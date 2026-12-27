@@ -72,6 +72,16 @@ static void lines(void) {
   CHECK(m.numberOfGlyphs == 0 && m.extraLineFragmentRect.size.height > 5 && [m glyphIndexForPoint:NSMakePoint(5, 5) inTextContainer:c] == 0);
 }
 
+@interface NSAffineTransform (Late) - (void)concat; - (void)set; @end
+// A new transformation takes the place of the ones before, an added one does not.
+static void transformations(void) {
+  NSBitmapImageRep *b = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:20 pixelsHigh:20 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+  NSGraphicsContext *g = [NSGraphicsContext graphicsContextWithBitmapImageRep:b]; [NSGraphicsContext saveGraphicsState]; NSGraphicsContext.currentContext = g;
+  NSAffineTransform *t = [NSAffineTransform transform]; [t translateXBy:3 yBy:20]; [t scaleXBy:1 yBy:-1];
+  [t concat]; [t concat]; CGAffineTransform m = CGContextGetCTM(g.CGContext); CHECK(m.d == 1 && m.tx == 6 && m.ty == 0);
+  [t set]; m = CGContextGetCTM(g.CGContext); CHECK(m.d == -1 && m.tx == 3 && m.ty == 20);
+  [NSGraphicsContext restoreGraphicsState]; m = CGContextGetCTM(g.CGContext); CHECK(m.d == -1 && m.ty == 20); // stays with the other context
+}
 static void pattern(void) {
   NSImage *i = [NSImage imageWithSize:NSMakeSize(10, 10) flipped:NO drawingHandler:^(NSRect r) {
     [NSColor.redColor setFill]; NSRectFill(NSMakeRect(0, 0, 5, 10));
@@ -103,6 +113,6 @@ static void client(void) {
 }
 int main(void) {
     client();
-  @autoreleasepool { lines(); pattern(); printf("glyphs: %d checks, %d failures\n", checks, failures); }
+  @autoreleasepool { lines(); transformations(); pattern(); printf("glyphs: %d checks, %d failures\n", checks, failures); }
   return failures != 0;
 }

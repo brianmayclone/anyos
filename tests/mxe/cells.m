@@ -29,6 +29,38 @@ static void combo(void) {
   b.stringValue = @"100 %"; CHECK([c.stringValue isEqual:@"100 %"]);
 }
 
+@interface NSButton (Late) @property (copy) NSAttributedString *attributedTitle; @end
+@interface NSButtonCell (Late) - (NSRect)drawTitle:(NSAttributedString *)s withFrame:(NSRect)r inView:(NSView *)v; @end
+@interface TitleCell : NSButtonCell @end
+static NSString *title_drawn;
+@implementation TitleCell
+- (NSRect)drawTitle:(NSAttributedString *)s withFrame:(NSRect)r inView:(NSView *)v { title_drawn = s.string; return [super drawTitle:s withFrame:r inView:v]; }
+@end
+static long red(NSBitmapImageRep *b) {
+  long n = 0;
+  for (NSInteger y = 0; y < b.pixelsHigh; y++) for (NSInteger x = 0; x < b.pixelsWide; x++) { NSColor *c = [b colorAtX:x y:y]; n += c.redComponent > .6 && c.greenComponent < .4 && c.blueComponent < .4; }
+  return n;
+}
+// Text with a look of its own, and the steps that programs replace. SWT does both.
+static void titles(void) {
+  NSButton *b = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 120, 28)]; b.title = @"Next";
+  CHECK([b.attributedTitle.string isEqual:@"Next"] && !red(drawn(b)));
+  b.attributedTitle = [[NSAttributedString alloc] initWithString:@"Finish" attributes:@{NSForegroundColorAttributeName: NSColor.redColor}];
+  CHECK([b.title isEqual:@"Finish"] && red(drawn(b)) > 10);
+  b.title = @"Back"; CHECK([b.attributedTitle.string isEqual:@"Back"] && !red(drawn(b)));
+  TitleCell *c = [[TitleCell alloc] init]; c.title = @"Own"; b.cell = c; b.title = @"Own"; drawn(b); CHECK([title_drawn isEqual:@"Own"]);
+  // Without a colour the text has the one of the control, also in the dark.
+  NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 120, 22)], *g = [[NSTextField alloc] initWithFrame:f.frame];
+  f.bordered = g.bordered = f.editable = g.editable = f.drawsBackground = g.drawsBackground = NO; f.textColor = g.textColor = NSColor.redColor;
+  f.stringValue = @"Language"; g.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Language" attributes:@{NSFontAttributeName: g.font}];
+  CHECK(red(drawn(f)) > 10 && !differ(f, g));
+  // The font is the control's too, and two lines that fit in it are both there.
+  f.font = g.font = [NSFont systemFontOfSize:9]; g.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Language"]; long small = red(drawn(g));
+  CHECK(!differ(f, g)); g.font = [NSFont boldSystemFontOfSize:15]; CHECK(red(drawn(g)) > small * 1.5);
+  NSMutableParagraphStyle *lines = [[NSMutableParagraphStyle alloc] init]; lines.lineBreakMode = NSLineBreakByWordWrapping; g.font = [NSFont systemFontOfSize:9]; [(NSCell *)g.cell setWraps:YES];
+  g.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Language\nLanguage" attributes:@{NSParagraphStyleAttributeName: lines}]; CHECK(red(drawn(g)) > small * 1.8);
+}
+
 // Very wide content, as programs use it for an endless scroll view. The desktop must go on with this program.
 static void wide(void) {
   NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(200, 200, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO;
@@ -40,7 +72,7 @@ static void wide(void) {
 
 int main(int argc, char **argv) {
   @autoreleasepool {
-    [NSApplication sharedApplication]; combo(); NSView *all = [[Flipped alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; CGFloat y = 10;
+    [NSApplication sharedApplication]; combo(); titles(); NSView *all = [[Flipped alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; CGFloat y = 10;
     NSButton *push = [NSButton buttonWithTitle:@"Push" target:nil action:NULL], *main = [NSButton buttonWithTitle:@"Default" target:nil action:NULL], *check = [NSButton checkboxWithTitle:@"Checked" target:nil action:NULL], *radio = [NSButton radioButtonWithTitle:@"Radio" target:nil action:NULL];
     main.keyEquivalent = @"\r"; check.state = NSControlStateValueOn; NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 160, 28) pullsDown:NO]; [list addItemsWithTitles:@[@"One", @"Two"]]; [list selectItemAtIndex:1];
     NSSlider *slide = [NSSlider sliderWithValue:30 minValue:0 maxValue:100 target:nil action:NULL]; NSProgressIndicator *bar = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 160, 12)]; bar.indeterminate = NO; bar.doubleValue = 60; NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 160, 28)]; field.stringValue = @"Text"; ((NSCell *)field.cell).bezeled = YES;

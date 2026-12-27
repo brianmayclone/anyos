@@ -78,10 +78,11 @@ NAMED(NSTouchBarItemIdentifierFlexibleSpace, "NSTouchBarItemIdentifierFlexibleSp
 @implementation NSKeyBindingManager + (id)sharedKeyBindingManager { static id m; if (!m) m = [[self alloc] init]; return m; } - (id)dictionary { return [NSDictionary dictionary]; } - (void)setDictionary:(id)d {} @end
 const double NSAppKitVersionNumber = 2022;
 NAMED(NSPasteboardNameFind, "Apple CFPasteboard find") NAMED(NSApplicationDidChangeScreenParametersNotification, "NSApplicationDidChangeScreenParametersNotification") NAMED(NSFontFixedAdvanceAttribute, "NSCTFontFixedAdvanceAttribute")
+@interface NSGraphicsContext (Transform) - (void)_transform:(CGAffineTransform)t; @end
 @interface NSAffineTransform (NSAppKitAdditions) - (void)concat; - (void)set; @end
 @implementation NSAffineTransform (NSAppKitAdditions)
 - (void)concat { NSAffineTransformStruct m = [self transformStruct]; CGContextConcatCTM([[NSGraphicsContext currentContext] CGContext], CGAffineTransformMake(m.m11, m.m12, m.m21, m.m22, m.tX, m.tY)); }
-- (void)set { [self concat]; }
+- (void)set { NSAffineTransformStruct m = [self transformStruct]; [[NSGraphicsContext currentContext] _transform:CGAffineTransformMake(m.m11, m.m12, m.m21, m.m22, m.tX, m.tY)]; }
 @end
 
 // ---- Smaller parts of classes that live elsewhere

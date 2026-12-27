@@ -81,11 +81,11 @@ uint32_t argb(NSColor *c) { CGFloat v[4]; values(c, v); return (uint32_t)lround(
 
 // ---- Context
 
-@implementation NSGraphicsContext { CGContextRef _c; BOOL _flipped, _antialias; NSCompositingOperation _operation; }
+@implementation NSGraphicsContext { CGContextRef _c; CGAffineTransform _start; BOOL _flipped, _antialias; NSCompositingOperation _operation; }
 static _Thread_local NSGraphicsContext *current; static _Thread_local NSMutableArray *kept;
 + (NSGraphicsContext *)currentContext { return current; }
 + (void)setCurrentContext:(NSGraphicsContext *)c { [c retain]; [current release]; current = c; }
-+ (NSGraphicsContext *)graphicsContextWithCGContext:(CGContextRef)c flipped:(BOOL)f { NSGraphicsContext *g = [[[self alloc] init] autorelease]; g->_c = CGContextRetain(c); g->_flipped = f; g->_antialias = YES; g->_operation = NSCompositingOperationSourceOver; return g; }
++ (NSGraphicsContext *)graphicsContextWithCGContext:(CGContextRef)c flipped:(BOOL)f { NSGraphicsContext *g = [[[self alloc] init] autorelease]; g->_c = CGContextRetain(c); g->_start = CGContextGetCTM(c); g->_flipped = f; g->_antialias = YES; g->_operation = NSCompositingOperationSourceOver; return g; }
 + (NSGraphicsContext *)graphicsContextWithGraphicsPort:(void *)c flipped:(BOOL)f { return [self graphicsContextWithCGContext:c flipped:f]; }
 - (void)dealloc { CGContextRelease(_c); [super dealloc]; }
 // The saved state includes which context is the current one.
@@ -95,6 +95,8 @@ static _Thread_local NSGraphicsContext *current; static _Thread_local NSMutableA
 - (void)restoreGraphicsState { CGContextRestoreGState(_c); }
 - (void)flushGraphics { }
 - (CGContextRef)CGContext { return _c; }
+// Instead of all transformations since the context was made.
+- (void)_transform:(CGAffineTransform)t { CGContextConcatCTM(_c, CGAffineTransformInvert(CGContextGetCTM(_c))); CGContextConcatCTM(_c, _start); CGContextConcatCTM(_c, t); }
 - (void *)graphicsPort { return _c; }
 - (BOOL)isFlipped { return _flipped; }
 - (BOOL)shouldAntialias { return _antialias; }

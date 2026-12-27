@@ -28,7 +28,8 @@ VALUE(id, target, setTarget, _target) VALUE(SEL, action, setAction, _action) VAL
 - (NSInteger)sendActionOn:(NSUInteger)m { return 0; }
 - (void)sizeToFit { NSSize s = [self intrinsicContentSize]; [self setFrameSize:NSMakeSize(s.width < 0 ? _frame.size.width : s.width, s.height < 0 ? _frame.size.height : s.height)]; }
 // libanyui has the system font in several cuts, and one for code.
-- (void)_type { if (!_font) return; CTFontSymbolicTraits t = CTFontGetSymbolicTraits((CTFontRef)_font); control_set(self, SET_FONT, t & kCTFontTraitMonoSpace ? 4 : t & kCTFontTraitBold ? 1 : t & kCTFontTraitItalic ? 3 : 0); control_set(self, SET_FONT_SIZE, lround([_font pointSize])); }
+- (void)_type { if (!_font) { if ([self _kind] == KIND_LABEL) control_set(self, SET_FONT_SIZE, 13); return; } // as it is measured
+  CTFontSymbolicTraits t = CTFontGetSymbolicTraits((CTFontRef)_font); control_set(self, SET_FONT, t & kCTFontTraitMonoSpace ? 4 : t & kCTFontTraitBold ? 1 : t & kCTFontTraitItalic ? 3 : 0); control_set(self, SET_FONT_SIZE, lround([_font pointSize])); }
 - (int)_part { return KIND_VIEW; } - (void)_show { }
 - (int)_kind { return [self _draws] ? KIND_VIEW : [self _part]; }
 - (BOOL)_draws { return own(self, @selector(drawRect:), [NSControl class]); } - (void)drawRect:(NSRect)r { [[self cell] drawWithFrame:_bounds inView:self]; }
@@ -64,10 +65,10 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_pad:(BOOL)y { _padded = y; } - (NSRect)_seen { return _padded && _translates ? NSInsetRect(_frame, 5, 1) : _frame; }
 - (BOOL)_stays { return _type == NSButtonTypePushOnPushOff || _type == NSButtonTypeToggle || _type == NSButtonTypeOnOff; }
 - (void)_show {
-  int k = [self _part]; if (k != KIND_BUTTON && k != KIND_ICON_BUTTON) { control_set(self, SET_STATE, _state != 0); return; } BOOL on = _state && [self _stays], lit = (on && !_second) || [_key isEqual:@"\r"]; if (lit || [self _stays]) control_set(self, SET_COLOR, lit ? argb([NSColor controlAccentColor]) : 0); if (k != KIND_ICON_BUTTON || !_number) return;
+  int k = [self _part]; if (k != KIND_BUTTON && k != KIND_ICON_BUTTON) { control_set(self, SET_STATE, _state != 0); return; } BOOL on = _state && [self _stays], lit = (on && !_second && !(_plain && [self _pictured])) || [_key isEqual:@"\r"]; if (lit || [self _stays]) control_set(self, SET_COLOR, lit ? argb([NSColor controlAccentColor]) : 0); if (k != KIND_ICON_BUTTON || !_number) return;
   control_set(self, SET_FLAT, _plain || [self _low]); NSColor *c = lit ? [NSColor whiteColor] : _tint; NSSize s = NSMakeSize(_frame.size.width - (_plain ? 0 : 4), _frame.size.height - (_plain ? 0 : 4)); control_picture(self, 0, 0, NO, picture_data(on && _second ? _second : _image, s, c));
 }
-- (void)_describe { _made = [self _part]; [super _describe]; }
+- (void)_describe { _made = [self _part]; [super _describe]; NSColor *c = colour_of([self _ownTitle]); if (c) control_set(self, SET_TEXT_COLOR, argb(c)); }
 // Radio buttons with the same action in the same view belong together.
 - (void)_chosen { if (_type != NSButtonTypeRadio || !_state) return; for (NSView *v in [_superview subviews]) if (v != self && [v isKindOfClass:[NSButton class]] && ((NSButton *)v)->_type == NSButtonTypeRadio && ((NSButton *)v)->_action == _action && ((NSButton *)v)->_state) [(NSButton *)v setState:NSControlStateValueOff]; }
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CLICK && e->v[0] != ACTION_CHANGE) return; if (_type == NSButtonTypeSwitch || _type == NSButtonTypeRadio) { _state = e->v[1] != 0; [self _chosen]; } else if (_type == NSButtonTypePushOnPushOff || _type == NSButtonTypeToggle || _type == NSButtonTypeOnOff) [self setState:!_state]; [self sendAction:_action to:_target]; }
@@ -83,18 +84,19 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] == ACTION_CHANGE) { _state = e->v[1] != 0; [self sendAction:_action to:_target]; } }
 @end
 
-@interface NSTextField () { @public NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
+@interface NSTextField () { @public NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled, _toned; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
 @end
 @implementation NSTextField
 - (void)dealloc { [_hint release]; [_colour release]; [_back release]; [super dealloc]; }
 + (id)labelWithString:(NSString *)s { NSTextField *f = [[[self alloc] initWithFrame:NSZeroRect] autorelease]; f->_fixed = f->_unselectable = f->_bare = f->_clear = YES; [f setStringValue:s]; [f sizeToFit]; return f; } + (id)labelWithAttributedString:(NSAttributedString *)s { NSTextField *f = [self labelWithString:[s string]]; [f setAttributedStringValue:s]; [f sizeToFit]; return f; } + (id)wrappingLabelWithString:(NSString *)s { NSTextField *f = [self labelWithString:s]; f->_wraps = YES; f->_unselectable = NO; return f; } + (id)textFieldWithString:(NSString *)s { NSTextField *f = [[[self alloc] initWithFrame:NSZeroRect] autorelease]; [f setStringValue:s]; [f sizeToFit]; return f; }
-- (NSString *)placeholderString { return _hint; } - (void)setPlaceholderString:(NSString *)s { [_hint autorelease]; _hint = [s copy]; control_text(self, TEXT_PLACEHOLDER, s); } - (NSColor *)textColor { return _colour ? _colour : [NSColor controlTextColor]; } - (void)setTextColor:(NSColor *)c { [_colour autorelease]; _colour = [c copy]; if (c) control_set(self, SET_TEXT_COLOR, argb(c)); } - (NSColor *)backgroundColor { return _back ? _back : [NSColor textBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_back autorelease]; _back = [c copy]; }
+- (NSString *)placeholderString { return _hint; } - (void)setPlaceholderString:(NSString *)s { [_hint autorelease]; _hint = [s copy]; control_text(self, TEXT_PLACEHOLDER, s); } - (NSColor *)textColor { return _colour ? _colour : [NSColor controlTextColor]; } - (void)setTextColor:(NSColor *)c { [_colour autorelease]; _colour = [c copy]; [self _tone]; } - (NSColor *)backgroundColor { return _back ? _back : [NSColor textBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_back autorelease]; _back = [c copy]; }
 - (BOOL)isEditable { return !_fixed; } - (void)setEditable:(BOOL)y { [self _change:^{ _fixed = !y; }]; } - (BOOL)isSelectable { return !_unselectable; } - (void)setSelectable:(BOOL)y { _unselectable = !y; } - (BOOL)isBordered { return !_bare; } - (void)setBordered:(BOOL)y { [self _change:^{ _bare = !y; }]; } - (BOOL)isBezeled { return !_bare; } - (void)setBezeled:(BOOL)y { [self setBordered:y]; } - (BOOL)drawsBackground { return !_clear; } - (void)setDrawsBackground:(BOOL)y { _clear = !y; } VALUE(id, delegate, setDelegate, _delegate) VALUE(BOOL, allowsEditingTextAttributes, setAllowsEditingTextAttributes, _styled)
 // A label and a field are different controls.
 - (void)_change:(void (^)(void))b { int k = [self _kind]; b(); if (_number && k != [self _kind]) { [self _forget]; [self _realize]; } else control_set(self, SET_READ_ONLY, _fixed); }
 - (BOOL)acceptsFirstResponder { return !_fixed && !_disabled && !_refuses; }
 - (int)_part { return _fixed && _bare ? KIND_LABEL : KIND_TEXTFIELD; } - (NSString *)_startText { return [self _shown:_shownFor = _frame.size.width]; }
-- (void)_show { [self invalidateIntrinsicContentSize]; if (!_editing) control_text(self, TEXT_TEXT, [self _startText]); }
+- (void)_show { [self invalidateIntrinsicContentSize]; if (!_editing) control_text(self, TEXT_TEXT, [self _startText]); [self _tone]; }
+- (void)_tone { NSColor *c = colour_of(_value); if (!c) c = _colour; if (c || _toned) control_set(self, SET_TEXT_COLOR, c ? argb(c) : 0); _toned = c != nil; }
 - (void)_nib:(NSCoder *)c { [super _nib:c]; _single = [c decodeBoolForKey:@"NSControlUsesSingleLineMode"]; _break = (NSLineBreakMode)[c decodeIntegerForKey:@"NSControlLineBreakMode"]; _wraps = [c containsValueForKey:@"NSControlLineBreakMode"] && _break <= NSLineBreakByCharWrapping && !_single; }
 // The label of the desktop begins a new line only where the text does.
 - (NSString *)_shown:(CGFloat)w {
@@ -106,7 +108,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)setFrameSize:(NSSize)s { [super setFrameSize:s]; if (_wraps && !_editing && _frame.size.width != _shownFor && [self _part] == KIND_LABEL) control_text(self, TEXT_TEXT, [self _startText]); }
 - (NSLineBreakMode)lineBreakMode { return _break; } - (void)setLineBreakMode:(NSLineBreakMode)m { _break = m; if (m > NSLineBreakByCharWrapping) _wraps = NO; [self _show]; } - (BOOL)usesSingleLineMode { return _single; } - (void)setUsesSingleLineMode:(BOOL)y { _single = y; if (y) _wraps = NO; [self _show]; } - (NSInteger)maximumNumberOfLines { return _lines; } - (void)setMaximumNumberOfLines:(NSInteger)n { _lines = n; if (n == 1) _wraps = NO; [self _show]; }
 - (CGFloat)preferredMaxLayoutWidth { return _most; } - (void)setPreferredMaxLayoutWidth:(CGFloat)w { _most = w; [self invalidateIntrinsicContentSize]; }
-- (void)_describe { [super _describe]; if (_hint) control_text(self, TEXT_PLACEHOLDER, _hint); if (_colour) control_set(self, SET_TEXT_COLOR, argb(_colour)); if (_fixed) control_set(self, SET_READ_ONLY, 1); [self setAlignment:_alignment]; }
+- (void)_describe { [super _describe]; if (_hint) control_text(self, TEXT_PLACEHOLDER, _hint); [self _tone]; if (_fixed) control_set(self, SET_READ_ONLY, 1); [self setAlignment:_alignment]; }
 - (NSSize)intrinsicContentSize { NSSize s = [[self stringValue] sizeWithAttributes:[NSDictionary dictionaryWithObject:[self font] forKey:NSFontAttributeName]]; if (_wraps && _most > 0 && s.width + 4 > _most && [self _part] == KIND_LABEL) return NSMakeSize(_most, [self _heightFor:_most]); return [self _part] == KIND_LABEL ? NSMakeSize(ceil(s.width) + 4, ceil(s.height)) : NSMakeSize(-1, [self _tall]); }
 - (void)selectText:(id)s { [_window makeFirstResponder:self]; control_set(self, SET_SELECTION, (int64_t)MIN([[self stringValue] length], 65535) << 16); }
 - (void)_note:(NSString *)n call:(SEL)s { NSNotification *o = [NSNotification notificationWithName:n object:self]; if ([_delegate respondsToSelector:s]) [_delegate performSelector:s withObject:o]; [[NSNotificationCenter defaultCenter] postNotification:o]; }
