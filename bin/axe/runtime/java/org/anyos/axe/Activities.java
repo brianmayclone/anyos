@@ -138,6 +138,7 @@ final class Activities {
     static synchronized void settle() {
         if (Closing.begun()) return;
         Record top = top();
+        if (foremost != top) foremost(null);
         for (Record r : new ArrayList<>(stack)) {
             if (r == top) continue;
             if (r.finishing) {
@@ -169,6 +170,7 @@ final class Activities {
             top.state = State.RESUMED;
             run(top, ResumeActivityItem.obtain(true, false), items);
         }
+        if (focused) foremost(top);
         main.removeCallbacks(stopHidden);
         main.postDelayed(stopHidden, 400);
         Windows.refresh();
@@ -249,7 +251,7 @@ final class Activities {
                 if (!process.equals(r.process)) continue;
                 any = true;
                 if (r.finishing) stack.remove(r);
-                else if (r.launches < 3) r.state = State.LAUNCHING;
+                else if (r.launches < 3) { r.state = State.LAUNCHING; if (r == foremost) foremost = null; }
                 else giveUp(r);
             }
             if (!any) return;
@@ -355,10 +357,22 @@ final class Activities {
     static void focus(boolean on) {
         main.post(() -> {
             synchronized (Activities.class) {
+                focused = on;
                 Record top = top();
-                if (top != null && top.state == State.RESUMED) run(top, null, TopResumedActivityChangeItem.obtain(on));
+                foremost(on && top != null && top.state == State.RESUMED ? top : null);
             }
         });
+    }
+
+    /** The window has the focus. A new one gets it. */
+    private static boolean focused = true;
+    /** The activity that was told it is the one the user works with. Some show nothing before. */
+    private static Record foremost;
+    private static void foremost(Record r) {
+        if (r == foremost) return;
+        if (foremost != null && foremost.state != State.DESTROYED) run(foremost, null, TopResumedActivityChangeItem.obtain(false));
+        foremost = r;
+        if (r != null) run(r, null, TopResumedActivityChangeItem.obtain(true));
     }
 
     static void resized() {

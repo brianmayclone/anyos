@@ -622,3 +622,9 @@ has 3145735 bytes, and refusing the first of two files must not show a second di
 with `PixelCopy` and draws into a surface with the graphics driver. The log must end with
 `LAYER_TEST_OK`. Without `Layers.java`, `screens.cpp` and `copies.cpp` the app ends at its first
 picture.
+
+## The page in front
+
+`front/` opens a second page and closes it again. `onTopResumedActivityChanged` has to arrive in the
+order of Android, also right after the start. The log must end with `FRONT_TEST_OK`. Some apps stay
+empty until this message comes.
