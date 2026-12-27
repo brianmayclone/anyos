@@ -10,7 +10,7 @@ build() {
         [kernel32]="ExitProcess@4 GetLastError@0 GetComputerNameW@8 GetCurrentProcessId@0 ProcessIdToSessionId@8 WTSGetActiveConsoleSessionId@0 CloseHandle@4 SetEnvironmentVariableW@8 QueueUserWorkItem@12 Sleep@4 OpenProcess@12 GetProcessId@4 GetExitCodeProcess@8 WaitForSingleObject@8 GetModuleFileNameW@12 GetCommandLineW@0 CreateProcessW@40"
         [advapi32]="OpenThreadToken@16 GetTokenInformation@20 GetUserNameW@8 DuplicateTokenEx@24 ImpersonateLoggedOnUser@4 SetThreadToken@8 RevertToSelf@0 OpenProcessToken@12 InitializeSecurityDescriptor@8 SetSecurityDescriptorOwner@12 MakeSelfRelativeSD@12 MakeAbsoluteSD@44 MapGenericMask@8"
         [userenv]="LoadUserProfileW@8 UnloadUserProfile@8 CreateEnvironmentBlock@12 DestroyEnvironmentBlock@4"
-        [wtsapi32]="WTSEnumerateSessionsW@20 WTSQuerySessionInformationW@20 WTSQueryUserToken@8 WTSFreeMemory@4"
+        [wtsapi32]="WTSEnumerateSessionsW@20 WTSQuerySessionInformationW@20 WTSQueryUserToken@8 WTSFreeMemory@4 WTSEnumerateProcessesW@20 WTSEnumerateProcessesA@20"
     )
     for dll in "${!names[@]}"; do
         local list=(${names[$dll]})

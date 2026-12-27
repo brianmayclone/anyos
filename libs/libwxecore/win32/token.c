@@ -1892,6 +1892,7 @@ int WIN(IsUserAnAdmin, 0) IsUserAnAdmin(void) {
 }
 
 #include "session.h"
+#include "session_processes.h"
 #include "absolute_sd.h"
 #include "user_environment.h"
 

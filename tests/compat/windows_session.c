@@ -29,6 +29,9 @@ API(const u16 *) GetCommandLineW(void);
 API(int) CreateProcessW(const u16 *, u16 *, void *, void *, int, u32, void *, const u16 *, void *, void *);
 API(void) Sleep(u32);
 typedef struct { u32 id; const u16 *station; u32 state; } Session;
+typedef struct { u32 session, pid; void *name; const unsigned char *user; } Listed;
+API(int) WTSEnumerateProcessesW(H, u32, u32, Listed **, u32 *);
+API(int) WTSEnumerateProcessesA(H, u32, u32, Listed **, u32 *);
 API(int) WTSEnumerateSessionsW(H, u32, u32, Session **, u32 *);
 API(int) WTSQuerySessionInformationW(H, u32, u32, void *, u32 *);
 API(int) WTSQueryUserToken(u32, H *);
@@ -105,6 +108,28 @@ static void profile(H user) {
     CHECK(done == 7);
 }
 #endif
+
+// The own process is listed once, with its name, session and user.
+static void processes(u32 mine) {
+    for (int wide = 0; wide < 2; ++wide) {
+        Listed *list = 0;
+        u32 n = 0, own = 0;
+        CHECK(!(wide ? WTSEnumerateProcessesW : WTSEnumerateProcessesA)(0, 1, 1, &list, &n) && GetLastError() == 87);
+        CHECK((wide ? WTSEnumerateProcessesW : WTSEnumerateProcessesA)(0, 0, 1, &list, &n) && n && list);
+        for (u32 i = 0; i < n; ++i) {
+            if (list[i].pid != GetCurrentProcessId()) continue;
+            ++own;
+            CHECK(list[i].session == mine && list[i].user && list[i].user[0] == 1);
+            u32 length = 0;
+            while (wide ? ((const u16 *)list[i].name)[length] : ((const char *)list[i].name)[length]) ++length;
+            CHECK(length > 4);
+            u32 dot = wide ? ((const u16 *)list[i].name)[length - 4] : (u32)((const char *)list[i].name)[length - 4];
+            CHECK(dot == '.');
+        }
+        CHECK(own == 1);
+        WTSFreeMemory(list);
+    }
+}
 
 // Another process of the same user: open it by number, take its token and
 // wait for its end, all without the handle from CreateProcess.
@@ -196,6 +221,7 @@ void start(void) {
     CHECK(CloseHandle(seen) && RevertToSelf());
     CHECK(!OpenThreadToken(thread, 8, 1, &seen) && GetLastError() == 1008);
     descriptors();
+    processes(mine);
     other_process(mine);
 #ifdef _WIN64
     profile(user);
