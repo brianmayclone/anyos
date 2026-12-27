@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // anyOS composites native host windows. There is no DWM redirection
 // surface, timing queue, or independent DWM cloaking state in WXE.
+DISPATCH_IMPORT u32 __stdcall GetSysColor(int);
 u32 WIN(DwmIsCompositionEnabled, 4) DwmIsCompositionEnabled(int *enabled) {
     if (!enabled) return 0x80070057;
     *enabled = 0;
@@ -13,6 +14,14 @@ u32 WIN(DwmFlush, 0) DwmFlush(void) {
 u32 WIN(DwmGetCompositionTimingInfo, 8) DwmGetCompositionTimingInfo(uintptr_t h, void *info) {
     (void)h;
     return info ? 0x80263001 : 0x80070057;
+}
+// The color for frames is that of selected entries, without any glass.
+u32 WIN(DwmGetColorizationColor, 8) DwmGetColorizationColor(u32 *color, int *opaque) {
+    if (!color || !opaque) return 0x80070057;
+    const u32 rgb = GetSysColor(13);
+    *color = 0xff000000u | (rgb & 255) << 16 | (rgb & 0xff00) | (rgb >> 16 & 255);
+    *opaque = 1;
+    return 0;
 }
 u32 WIN(DwmInvalidateIconicBitmaps, 4) DwmInvalidateIconicBitmaps(uintptr_t h) {
     (void)h;
