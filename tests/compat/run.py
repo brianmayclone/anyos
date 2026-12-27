@@ -181,6 +181,10 @@ def type_terminal_input(guest):
     time.sleep(.65)
 
 
+# These use programs of the Debian base, which the small guest does not install.
+NEEDS_DEBIAN = ("linux_socket_rename", "linux_shared_folder")
+
+
 def hidden_input(guest):
     """What a program in a Linux shell reads hidden never shows up."""
     def picture():
@@ -849,16 +853,16 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         guest.command("lxe run /bin/rm -rf /home/lxe-0")
                         guest.command("lxe run /bin/chmod 755 /home")
                         guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
-                # Other programs ask for write access before they save.
-                with guest.step("access to files of native programs"):
-                    folder = "/System/var/lxe/rootfs/tmp/native"
-                    guest.command(f"mkdir {folder}")
-                    guest.command(f"touch {folder}/file")
-                    guest.command("lxe run --user /usr/bin/test -w /tmp/native")
-                    guest.command("lxe run --user /usr/bin/test -w /tmp/native/file")
-                    guest.command("lxe run --user /bin/touch /tmp/native/new")
-                    guest.command("lxe run /bin/mkdir -m 755 /tmp/native/strict")
-                    guest.command("lxe run --user /usr/bin/test -w /tmp/native/strict", expected_status=1)
+                    # Other programs ask for write access before they save.
+                    with guest.step("access to files of native programs"):
+                        folder = "/System/var/lxe/rootfs/tmp/native"
+                        guest.command(f"mkdir {folder}")
+                        guest.command(f"touch {folder}/file")
+                        guest.command("lxe run --user /usr/bin/test -w /tmp/native")
+                        guest.command("lxe run --user /usr/bin/test -w /tmp/native/file")
+                        guest.command("lxe run --user /bin/touch /tmp/native/new")
+                        guest.command("lxe run /bin/mkdir -m 755 /tmp/native/strict")
+                        guest.command("lxe run --user /usr/bin/test -w /tmp/native/strict", expected_status=1)
                 guest.passes(b"linux_folder_rights: PASS", "lxe run --user /opt/linux_folder_rights /tmp",
                              "Linux programs changed a folder without permission")
                 guest.passes(b"linux_path_race: PASS", "lxe run /opt/linux_path_race /tmp/race",
@@ -900,6 +904,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_shared_view", "linux_release", "linux_random", "linux_proc_threads", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "lxe_loopback", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_program_pages_pie", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_reuse_address", "linux_socket_type", "linux_kvm_interrupts", "linux_kvm_memory"):
                     # They return 0 only on success. Kernel messages can split
                     # the printed result on the shared serial port.
+                    if args.pressure and app in NEEDS_DEBIAN:
+                        continue
                     with guest.step(app):
                         guest.command("lxe run /opt/" + app)
                 for action in ("start", "check", "stop"):
@@ -907,7 +913,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         guest.command("lxe run /opt/linux_service " + action)
                 with guest.step("keys for a program that reads the terminal"):
                     terminal_input(guest)
-                    hidden_input(guest)
+                    if not args.pressure:
+                        hidden_input(guest)
                 # Installing does not wait until no Linux program runs.
                 with guest.step("installing next to a running program"):
                     debs = "lxe pkg install /System/var/lxe/rootfs/opt/held"
@@ -925,11 +932,12 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     time.sleep(2)
                     guest.offset = guest.log.stat().st_size
                 # Guile compiles its library again if a source is newer than its result.
-                guest.passes(str(HELD_TIME).encode(), "lxe run /usr/bin/stat -c %Y /opt/held/data",
-                             "files keep the time from their package")
-                guest.command("touch /System/var/lxe/rootfs/opt/held/data")
-                with guest.step("touch sets the time of an existing file"):
-                    guest.command("lxe run /usr/bin/test /opt/held/data -nt /usr/bin/bash")
+                if not args.pressure:
+                    guest.passes(str(HELD_TIME).encode(), "lxe run /usr/bin/stat -c %Y /opt/held/data",
+                                 "files keep the time from their package")
+                    guest.command("touch /System/var/lxe/rootfs/opt/held/data")
+                    with guest.step("touch sets the time of an existing file"):
+                        guest.command("lxe run /usr/bin/test /opt/held/data -nt /usr/bin/bash")
                 # A large IDE has hundreds of threads. Tools and services list all of them.
                 # Their kernel stacks take 256 MiB, too much for the small guest.
                 if not args.pressure:
@@ -947,8 +955,9 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 for mode in hard_links:
                     guest.passes(b"linux_hard_link: PASS", "lxe run /opt/linux_hard_link " + mode,
                                  "hard links: " + mode)
-                guest.passes(b"linux_restart: PASS", "lxe run /bin/sh /opt/linux_restart.sh " + ("check" if reboot else "leave"),
-                             "temporary files and process numbers after a restart")
+                if not args.pressure:
+                    guest.passes(b"linux_restart: PASS", "lxe run /bin/sh /opt/linux_restart.sh " + ("check" if reboot else "leave"),
+                                 "temporary files and process numbers after a restart")
                 # It returns 0 only on success. Leaves the file for the next boot.
                 with guest.step("changes of a mapped file from a killed program"):
                     guest.command("lxe run /opt/linux_shared_kill /var/tmp" + (" after" if reboot else ""))

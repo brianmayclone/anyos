@@ -96,6 +96,7 @@ static void find_stack(unsigned long *start, unsigned long *end)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2001) return 62;
     if (argc == 3 && !strcmp(argv[1], "long")) return strlen(argv[2]) == 100 * KB ? 60 : 61;
 
     unsigned long start, end;
@@ -163,13 +164,13 @@ int main(int argc, char **argv)
     errno = 0;
     CHECK(execl("/proc/self/exe", argv[0], "long", more, (char *)NULL) == -1 && errno == E2BIG);
     text[900] = 0;
-    many[0] = "/bin/true";
+    many[0] = argv[0];
     for (int i = 1; i <= 2000; i++) many[i] = text;
     many[2001] = NULL;
     pid = fork();
     CHECK(pid >= 0);
-    if (!pid) { execv(many[0], many); _exit(63); }
-    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    if (!pid) { execv("/proc/self/exe", many); _exit(63); }
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 62);
 
     puts("PASS linux main stack");
     return 0;
