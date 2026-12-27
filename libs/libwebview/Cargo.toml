@@ -20,7 +20,7 @@ p384 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"
 
 [features]
 debug_surf = []
-host = ["anyos_std/host", "libanyui_client/host", "libfont_client/host", "libjs/host", "libdns/host", "libtls/host"]
+host = ["anyos_std/host", "libanyui_client/host", "libfont_client/host", "libjs/host", "libwasm/host", "libdns/host", "libtls/host"]
 
 [lib]
 name = "libwebview"

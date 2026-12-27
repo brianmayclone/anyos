@@ -16,6 +16,8 @@ extern crate alloc;
 mod code;
 mod float;
 mod module;
+#[cfg(target_arch = "x86_64")]
+mod native;
 mod numeric;
 mod reader;
 mod run;

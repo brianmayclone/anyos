@@ -2567,6 +2567,9 @@ dependencies = [
 [[package]]
 name = "libwasm"
 version = "0.1.0"
+dependencies = [
+ "libmachine",
+]
 
 [[package]]
 name = "libwebview"

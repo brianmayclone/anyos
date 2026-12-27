@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What running modules consist of, and how a module becomes an instance.
 
+use crate::code::Ins;
 use crate::module::{Constant, ExternType, Mode};
 use crate::run::{invoke, Host};
 use crate::{ExternKind, FuncType, GlobalType, Limits, Module, TableType, Trap, ValType, MAX_TABLE, NULL, PAGE};
@@ -44,6 +45,17 @@ pub(crate) struct Function {
     pub target: Target,
 }
 
+impl Function {
+    /// The number of its instance. Functions of the embedder have none.
+    #[cfg(target_arch = "x86_64")]
+    pub fn instance(&self) -> u32 {
+        match &self.target {
+            Target::Code { instance, .. } => instance.number,
+            Target::Host(_) => crate::native::NOBODY,
+        }
+    }
+}
+
 pub(crate) struct Table {
     pub kind: TableType,
     pub items: Vec<u64>,
@@ -62,6 +74,9 @@ pub(crate) struct Global {
 }
 
 pub struct Instance {
+    /// Its number in the store.
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) number: u32,
     pub(crate) module: Rc<Module>,
     pub(crate) functions: Vec<u32>,
     pub(crate) tables: Vec<u32>,
@@ -112,8 +127,13 @@ pub struct Store {
     types: Vec<Rc<FuncType>>,
     /// How many calls from outside are not finished.
     pub(crate) depth: usize,
-    /// Slots of the last run, to use again.
-    pub(crate) spare: Vec<u64>,
+    /// Slots of finished runs, to use again.
+    pub(crate) spare: Vec<Vec<u64>>,
+    instances: u32,
+    /// How far runs may go down on the stack, while there are any.
+    pub(crate) stack_limit: usize,
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) machine: crate::native::Machine,
 }
 
 impl Store {
@@ -215,6 +235,40 @@ impl Store {
 
     pub fn set_global(&mut self, global: u32, value: u64) {
         self.globals[global as usize].value = value;
+    }
+
+    /// Leaves everything to the interpreter.
+    pub fn without_machine_code(&mut self) {
+        #[cfg(target_arch = "x86_64")]
+        self.machine.turn_off();
+    }
+
+    /// Uses machine code from this call of a function on, for tests.
+    pub fn machine_code_after(&mut self, _calls: u32) {
+        #[cfg(target_arch = "x86_64")]
+        self.machine.compile_after(_calls);
+    }
+
+    /// How many functions have machine code.
+    pub fn machine_code_count(&self) -> usize {
+        #[cfg(target_arch = "x86_64")]
+        return self.machine.compiled();
+        #[cfg(not(target_arch = "x86_64"))]
+        0
+    }
+
+    /// The function that an indirect call means.
+    pub(crate) fn choose(&self, instance: &Instance, ins: Ins, place: u32) -> Result<u32, Trap> {
+        let table = &self.tables[instance.tables[ins.c as usize] as usize].items;
+        match table.get(place as usize) {
+            None => Err(Trap::UndefinedElement),
+            Some(0) => Err(Trap::UninitializedElement),
+            Some(function) => {
+                let function = *function as u32 - 1;
+                let fits = self.functions[function as usize].type_id == instance.types[ins.imm as usize];
+                if fits { Ok(function) } else { Err(Trap::SignatureMismatch) }
+            }
+        }
     }
 
     /// Whether code of the store is running, so more values than those of
@@ -320,8 +374,9 @@ fn link(store: &mut Store, module: &Rc<Module>, imports: &[Extern]) -> Result<Rc
     };
     let element_places: Vec<_> = module.elements.iter().map(|part| offsets(store, part.mode)).collect();
     let data_places: Vec<_> = module.data.iter().map(|part| offsets(store, part.mode)).collect();
+    store.instances += 1;
     let instance = Rc::new(Instance {
-        module: module.clone(), functions, tables, memories, globals, types,
+        number: store.instances, module: module.clone(), functions, tables, memories, globals, types,
         elements: RefCell::new(elements),
         dropped: RefCell::new(module.data.iter().map(|_| false).collect()),
     });

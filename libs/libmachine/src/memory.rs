@@ -174,7 +174,7 @@ impl Arena {
 
 #[cfg(all(test, target_arch = "x86_64"))]
 mod tests {
-use super::*;
+    use super::*;
 
     #[test]
     fn code_waits_and_becomes_executable_together() {

@@ -14,8 +14,14 @@ const MOST_SLOTS: usize = 1 << 20;
 const MOST_FRAMES: usize = 40_000;
 /// Calls to the embedder that call back use the stack of the embedder.
 const MOST_RUNS: usize = 100;
+const MOST_SPARE: usize = 4;
+/// The slots of a run with machine code, which cannot get more.
+#[cfg(target_arch = "x86_64")]
+const FIXED_SLOTS: usize = 1 << 18;
 /// Backward jumps and calls between two ticks.
-const TICK: u32 = 1 << 16;
+pub(crate) const TICK: u32 = 1 << 16;
+/// After so many of them a function that runs gets machine code.
+const LOOK: u32 = 1 << 9;
 
 /// What the embedder does for running code.
 pub trait Host {
@@ -49,15 +55,27 @@ pub fn invoke(
     }
     guard.depth += 1;
     let mut run = Run {
-        store, host, slots: take(&mut guard.spare), frames: Vec::new(), memory: Vec::new(), memory_at: None,
+        store, host, slots: guard.spare.pop().unwrap_or_default(), frames: Vec::new(), memory: Vec::new(),
+        memory_at: None, guard: None, instance: None, fuel: TICK, entered: 0,
+        stack_limit: (guard.depth > 1 && guard.stack_limit != 0).then_some(guard.stack_limit),
     };
     let count = code.results;
-    let done = run.start(guard, code, instance, args);
-    let mut guard = store.borrow_mut();
+    if run.slots.len() < args.len() {
+        run.slots.resize(args.len(), 0);
+    }
+    run.slots[..args.len()].copy_from_slice(args);
+    run.guard = Some(guard);
+    let done = run.start(function, code, instance, 0);
+    let mut guard = run.guard.take().unwrap_or_else(|| store.borrow_mut());
     run.give_memory_back(&mut guard);
     guard.depth -= 1;
+    if guard.depth == 0 {
+        guard.stack_limit = 0;
+    }
     let results = done.map(|()| run.slots[..count].to_vec());
-    guard.spare = run.slots;
+    if guard.spare.len() < MOST_SPARE {
+        guard.spare.push(run.slots);
+    }
     results
 }
 
@@ -72,6 +90,7 @@ fn code_of(instance: &Instance, body: usize) -> Rc<Code> {
 
 /// A function that waits for another one.
 struct Frame {
+    function: u32,
     code: Rc<Code>,
     instance: Rc<Instance>,
     base: usize,
@@ -83,15 +102,26 @@ enum Next {
     /// Call the function with this number, the arguments are at a slot.
     Call(u32, usize),
     Return,
+    /// The function is in a loop for a while.
+    Busy,
 }
 
-struct Run<'a> {
+pub(crate) struct Run<'a> {
     store: &'a RefCell<Store>,
-    host: &'a mut dyn Host,
-    slots: Vec<u64>,
+    pub host: &'a mut dyn Host,
+    /// The store, unless the embedder has it.
+    pub guard: Option<RefMut<'a, Store>>,
+    pub slots: Vec<u64>,
+    /// The instance whose machine code runs.
+    pub instance: Option<Rc<Instance>>,
+    /// Backward jumps and calls until the next tick.
+    pub fuel: u32,
+    /// How often machine code was entered and not left.
+    pub entered: u32,
+    pub stack_limit: Option<usize>,
     frames: Vec<Frame>,
     /// The bytes of the memory in use. They are only here while code runs.
-    memory: Vec<u8>,
+    pub memory: Vec<u8>,
     memory_at: Option<u32>,
 }
 
@@ -139,56 +169,159 @@ impl<'a> Run<'a> {
             return Err(Trap::StackExhausted);
         }
         if end > self.slots.len() {
+            if self.entered > 0 {
+                return Err(Trap::StackExhausted);
+            }
             self.slots.resize((end * 2).min(MOST_SLOTS), 0);
         }
         self.slots[base + code.params..base + code.locals].fill(0);
         Ok(())
     }
 
-    fn start(
-        &mut self, mut store: RefMut<'a, Store>, mut code: Rc<Code>, mut instance: Rc<Instance>, args: &[u64],
-    ) -> Result<(), Trap> {
-        if self.slots.len() < args.len() {
-            self.slots.resize(args.len(), 0);
+    /// Calls a function for machine code. The arguments are at slot `base`,
+    /// and so are the results.
+    #[cfg(target_arch = "x86_64")]
+    pub fn nested(&mut self, function: u32, base: usize) -> Result<(), Trap> {
+        // Rust needs some of the stack, too.
+        let here = &function as *const u32 as usize;
+        if self.stack_limit.is_some_and(|limit| here < limit) {
+            return Err(Trap::StackExhausted);
         }
-        self.slots[..args.len()].copy_from_slice(args);
-        self.open_frame(&code, 0)?;
+        let mut store = self.guard.take().unwrap();
+        let (code, instance) = match &store.functions[function as usize].target {
+            Target::Code { instance, body } => (code_of(instance, *body), instance.clone()),
+            Target::Host(id) => {
+                let id = *id;
+                store = self.call_host(store, function, id, base)?;
+                let own = self.instance.clone().unwrap();
+                self.take_memory(&mut store, &own);
+                self.guard = Some(store);
+                return Ok(());
+            }
+        };
+        self.guard = Some(store);
+        self.start(function, code, instance, base)?;
+        let mut store = self.guard.take().unwrap();
+        let own = self.instance.clone().unwrap();
+        self.take_memory(&mut store, &own);
+        self.guard = Some(store);
+        Ok(())
+    }
+
+    /// One instruction for machine code that is not a jump and not a call.
+    #[cfg(target_arch = "x86_64")]
+    pub fn single(&mut self, ins: Ins, instance: &Instance, base: usize) -> Result<(), Trap> {
+        let mut store = self.guard.take().unwrap();
+        let regs = &mut self.slots[base..];
+        let result = match ins.op {
+            MEMORY_GROW => {
+                grow_memory(ins, regs, &mut store, instance, &mut self.memory);
+                Ok(())
+            }
+            TABLE_GET..=TABLE_INIT | ELEMENTS_DROP | MEMORY_FILL..=DATA_DROP =>
+                bulk(ins, regs, &mut store, instance, &mut self.memory),
+            op => {
+                let second = if op & WITH_CONST != 0 { ins.imm } else { regs[ins.c as usize] };
+                number(op & !WITH_CONST, regs[ins.b as usize], second).map(|value| regs[ins.a as usize] = value)
+            }
+        };
+        self.guard = Some(store);
+        result
+    }
+
+    /// Calls a function of the embedder. The memory has to be taken again.
+    fn call_host(&mut self, mut store: RefMut<'a, Store>, function: u32, id: u32, first: usize) -> Result<RefMut<'a, Store>, Trap> {
+        let kind = &store.functions[function as usize].kind;
+        let (params, count) = (kind.params.len(), kind.results.len());
+        self.give_memory_back(&mut store);
+        drop(store);
+        let mut results = Vec::new();
+        if first + params.max(count) > self.slots.len() {
+            return Err(Trap::StackExhausted);
+        }
+        self.host.call(id, &self.slots[first..first + params], &mut results)?;
+        results.resize(count, 0);
+        self.slots[first..first + count].copy_from_slice(&results);
+        Ok(self.store.borrow_mut())
+    }
+
+    /// Runs a function as machine code if it has any.
+    #[cfg(target_arch = "x86_64")]
+    fn enter(
+        &mut self, store: RefMut<'a, Store>, function: u32, code: &Rc<Code>, instance: &Rc<Instance>, base: usize,
+        at: Option<usize>,
+    ) -> Result<(RefMut<'a, Store>, bool), Trap> {
+        let mut store = store;
+        let Some(start) = crate::native::code_for(&mut store, function, code, instance, at) else {
+            return Ok((store, false));
+        };
+        if self.slots.len() < FIXED_SLOTS {
+            if self.entered > 0 {
+                return Ok((store, false));
+            }
+            self.slots.resize(FIXED_SLOTS, 0);
+        }
+        self.guard = Some(store);
+        crate::native::enter(self, start, instance, base)?;
+        Ok((self.guard.take().unwrap(), true))
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    fn enter(
+        &mut self, store: RefMut<'a, Store>, _: u32, _: &Rc<Code>, _: &Rc<Instance>, _: usize, _: Option<usize>,
+    ) -> Result<(RefMut<'a, Store>, bool), Trap> {
+        Ok((store, false))
+    }
+
+    /// Runs a function whose arguments are at slot `base`. The results are
+    /// there afterwards.
+    fn start(
+        &mut self, mut function: u32, mut code: Rc<Code>, mut instance: Rc<Instance>, mut base: usize,
+    ) -> Result<(), Trap> {
+        let mut store = self.guard.take().unwrap();
+        let floor = self.frames.len();
+        self.open_frame(&code, base)?;
         self.take_memory(&mut store, &instance);
-        let (mut base, mut at, mut fuel) = (0, 0, TICK);
+        let mut at = 0;
+        let mut left;
+        (store, left) = self.enter(store, function, &code, &instance, base, None)?;
         loop {
-            match self.steps(&mut store, &code, &instance, base, &mut at, &mut fuel)? {
+            let next = if core::mem::take(&mut left) {
+                Next::Return
+            } else {
+                self.steps(&mut store, &code, &instance, base, &mut at)?
+            };
+            match next {
                 Next::Return => {
-                    let Some(frame) = self.frames.pop() else { return Ok(()) };
+                    if self.frames.len() == floor {
+                        self.guard = Some(store);
+                        return Ok(());
+                    }
+                    let frame = self.frames.pop().unwrap();
                     if !Rc::ptr_eq(&instance, &frame.instance) {
                         self.take_memory(&mut store, &frame.instance);
                     }
-                    Frame { code, instance, base, at } = frame;
+                    Frame { function, code, instance, base, at } = frame;
                 }
-                Next::Call(function, first) => {
-                    let function = &store.functions[function as usize];
-                    let (next, own) = match &function.target {
+                Next::Busy => (store, left) = self.enter(store, function, &code, &instance, base, Some(at))?,
+                Next::Call(callee, first) => {
+                    let first = base + first;
+                    let (next, own) = match &store.functions[callee as usize].target {
                         Target::Code { instance, body } => (code_of(instance, *body), instance.clone()),
                         Target::Host(id) => {
-                            let (id, params, count) = (*id, function.kind.params.len(), function.kind.results.len());
-                            self.give_memory_back(&mut store);
-                            drop(store);
-                            let mut results = Vec::new();
-                            let first = base + first;
-                            self.host.call(id, &self.slots[first..first + params], &mut results)?;
-                            store = self.store.borrow_mut();
-                            results.resize(count, 0);
-                            self.slots[first..first + count].copy_from_slice(&results);
+                            let id = *id;
+                            store = self.call_host(store, callee, id, first)?;
                             self.take_memory(&mut store, &instance);
                             continue;
                         }
                     };
-                    let first = base + first;
                     self.open_frame(&next, first)?;
                     if !Rc::ptr_eq(&instance, &own) {
                         self.take_memory(&mut store, &own);
                     }
-                    self.frames.push(Frame { code, instance, base, at });
-                    (code, instance, base, at) = (next, own, first, 0);
+                    self.frames.push(Frame { function, code, instance, base, at });
+                    (function, code, instance, base, at) = (callee, next, own, first, 0);
+                    (store, left) = self.enter(store, function, &code, &instance, base, None)?;
                 }
             }
         }
@@ -196,7 +329,7 @@ impl<'a> Run<'a> {
 
     /// Runs the instructions of a function until it calls or ends.
     fn steps(
-        &mut self, store: &mut Store, code: &Code, instance: &Instance, base: usize, at: &mut usize, fuel: &mut u32,
+        &mut self, store: &mut Store, code: &Code, instance: &Instance, base: usize, at: &mut usize,
     ) -> Result<Next, Trap> {
         let regs = &mut self.slots[base..base + code.frame];
         let list = &code.ins[..];
@@ -205,14 +338,19 @@ impl<'a> Run<'a> {
         macro_rules! jump {
             ($to:expr) => {{
                 let to = $to as u32 as usize;
-                if to <= next {
-                    *fuel -= 1;
-                    if *fuel == 0 {
-                        *fuel = TICK;
-                        self.host.tick()?;
+                let back = to < next;
+                next = to;
+                if back {
+                    self.fuel -= 1;
+                    if self.fuel % LOOK == 0 {
+                        if self.fuel == 0 {
+                            self.fuel = TICK;
+                            self.host.tick()?;
+                        }
+                        *at = next;
+                        return Ok(Next::Busy);
                     }
                 }
-                next = to;
             }};
         }
         loop {
@@ -281,22 +419,11 @@ impl<'a> Run<'a> {
                     let function = if ins.op == CALL {
                         instance.functions[ins.imm as usize]
                     } else {
-                        let table = &store.tables[instance.tables[ins.c as usize] as usize].items;
-                        match table.get(regs[ins.b as usize] as u32 as usize) {
-                            None => return Err(Trap::UndefinedElement),
-                            Some(0) => return Err(Trap::UninitializedElement),
-                            Some(function) => {
-                                let function = *function as u32 - 1;
-                                if store.functions[function as usize].type_id != instance.types[ins.imm as usize] {
-                                    return Err(Trap::SignatureMismatch);
-                                }
-                                function
-                            }
-                        }
+                        store.choose(instance, ins, regs[ins.b as usize] as u32)?
                     };
-                    *fuel -= 1;
-                    if *fuel == 0 {
-                        *fuel = TICK;
+                    self.fuel -= 1;
+                    if self.fuel == 0 {
+                        self.fuel = TICK;
                         self.host.tick()?;
                     }
                     *at = next;
@@ -322,15 +449,7 @@ impl<'a> Run<'a> {
                 0x3a | 0x3c => store!(self, regs, ins, 1, u8),
                 0x3b | 0x3d => store!(self, regs, ins, 2, u16),
                 MEMORY_SIZE => regs[ins.a as usize] = (self.memory.len() / PAGE) as u64,
-                MEMORY_GROW => {
-                    let at = instance.memories[0] as usize;
-                    let old = grow(&mut self.memory, regs[ins.b as usize] as u32, store.memories[at].max);
-                    if old.is_some() {
-                        // Whoever still has the old bytes sees none.
-                        store.memories[at].bytes = Rc::default();
-                    }
-                    regs[ins.a as usize] = old.unwrap_or(u32::MAX) as u64;
-                }
+                MEMORY_GROW => grow_memory(ins, regs, store, instance, &mut self.memory),
                 UNREACHABLE => return Err(Trap::Unreachable),
                 REF_FUNC => regs[ins.a as usize] = instance.functions[ins.imm as usize] as u64 + 1,
                 REF_IS_NULL => regs[ins.a as usize] = (regs[ins.b as usize] == 0) as u64,
@@ -343,6 +462,16 @@ impl<'a> Run<'a> {
             }
         }
     }
+}
+
+fn grow_memory(ins: Ins, regs: &mut [u64], store: &mut Store, instance: &Instance, memory: &mut Vec<u8>) {
+    let at = instance.memories[0] as usize;
+    let old = grow(memory, regs[ins.b as usize] as u32, store.memories[at].max);
+    if old.is_some() {
+        // Whoever still has the old bytes sees none.
+        store.memories[at].bytes = Rc::default();
+    }
+    regs[ins.a as usize] = old.unwrap_or(u32::MAX) as u64;
 }
 
 /// The operations on numbers that are rare.
