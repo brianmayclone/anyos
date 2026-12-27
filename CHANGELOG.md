@@ -13,6 +13,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **anyOS Studio, call stack:** calls in libraries without source code are one line, *External Code*, instead of a list of addresses.
 - **Programs start a little faster:** a program no longer waits 32 ms each time it sets its menu or copies something.
 - **The pointer keeps moving** while the disk is busy. After signing in, or when a program or another wallpaper was loading, the whole desktop could stand still for half a second and longer on a slow disk.
+- **Quick search right after signing in:** what you type now reaches it. Before, the Dock could take the keyboard while it started, and the search closed.
 - **Windows programs start with less reading.** Before each start, anyOS read about 30 MB of its own system files to check them. It now does so when the system starts, and afterwards only looks for changes. Its settings now come with one request instead of about thirty, and two graphics libraries that wanted the same place in memory no longer have to be read twice.
 - **Frosted glass** behind menus, the menu bar and the Dock takes about a fifth of the processor time.
 - **Moving a large window** takes less processor time, because its shadow is drawn faster: about 1.1 instead of 2 ms for each picture in our test without a graphics card.

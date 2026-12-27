@@ -481,7 +481,9 @@ fn main() {
         anyui::WIN_FLAG_BORDERLESS
             | anyui::WIN_FLAG_NOT_RESIZABLE
             | anyui::WIN_FLAG_ALWAYS_ON_TOP
-            | anyui::WIN_FLAG_NO_CLOSE;
+            | anyui::WIN_FLAG_NO_CLOSE
+            // Whoever types while the Dock starts goes on typing.
+            | anyui::WIN_FLAG_NO_ACTIVATE;
     let dock_flags = flags | anyui::WIN_FLAG_ALPHA_HIT_TEST;
 
     let win = anyui::Window::new_with_flags("Dock", wx, wy, ww, wh, dock_flags);

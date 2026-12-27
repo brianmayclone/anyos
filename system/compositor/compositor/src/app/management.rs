@@ -465,6 +465,11 @@ pub(crate) fn management_loop(
         }
         disk::catch_up();
         service_tids.extend(disk::started());
+        if let Some(tid) = disk::search() {
+            acquire_lock();
+            unsafe { desktop_ref() }.quick_search_started(tid);
+            release_lock();
+        }
         if !*init_pending && !*login_pending && !login_due && signed_in.is_none() && !session_due && !*dock_spawned && !login_failed
             && setup.finished(service_tids)
         {

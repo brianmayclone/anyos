@@ -34,6 +34,10 @@ struct Wishes {
     login: Option<Vec<Program>>,
     /// The login screen that has started, `u32::MAX` if that failed
     login_tid: Option<u32>,
+    /// The quick search is to open.
+    search: bool,
+    /// The quick search that has started, `u32::MAX` if that failed
+    search_tid: Option<u32>,
     /// Programs that the user asked for. They do not wait for the session.
     asked: VecDeque<Program>,
     /// Those of them that have started and may still run
@@ -67,6 +71,8 @@ static SHARED: Shared = Shared {
         starting: false,
         login: None,
         login_tid: None,
+        search: false,
+        search_tid: None,
         asked: VecDeque::new(),
         asked_tids: Vec::new(),
         programs: VecDeque::new(),
@@ -140,6 +146,7 @@ fn serve() {
 
 enum Job {
     Login(Vec<Program>),
+    Search,
     Ask(Program),
     Open(Program),
     New(String),
@@ -151,6 +158,8 @@ impl Wishes {
     fn next(&mut self) -> Option<Job> {
         let job = if let Some(programs) = self.login.take() {
             Job::Login(programs)
+        } else if core::mem::take(&mut self.search) {
+            Job::Search
         } else if let Some(program) = self.asked.pop_front() {
             Job::Ask(program)
         } else if let Some(path) = self.saved_wallpaper.take() {
@@ -162,7 +171,7 @@ impl Wishes {
         } else {
             Job::Open(self.programs.pop_front()?)
         };
-        self.starting = matches!(job, Job::Login(_) | Job::Ask(_) | Job::Open(_));
+        self.starting = matches!(job, Job::Login(_) | Job::Search | Job::Ask(_) | Job::Open(_));
         Some(job)
     }
 }
@@ -177,6 +186,19 @@ fn fulfil() -> bool {
                 w.login_tid = Some(tid);
                 w.starting = false;
             });
+        }
+        Job::Search => {
+            let tid = process::spawn("/System/Runner.app", "");
+            let tid = (tid != 0 && tid != u32::MAX).then_some(tid);
+            finish_start(tid, session, |w, tid| {
+                // Nobody waits for the search. Allow the reaper to reclaim its
+                // kernel stack after exit even while the desktop stays alive.
+                process::detach(tid);
+                w.search_tid = Some(tid);
+            });
+            if tid.is_none() {
+                with(|w| w.search_tid = Some(u32::MAX));
+            }
         }
         Job::Ask(program) => {
             let known = children(&with(|w| w.asked_tids.clone()));
@@ -258,6 +280,16 @@ fn wish(work: impl FnOnce(&mut Wishes)) {
     wake();
 }
 
+/// Open the quick search. `search` tells when it has started.
+pub(crate) fn open_search() {
+    wish(|w| w.search = true);
+}
+
+/// The quick search, once after it has started. `u32::MAX` if that failed.
+pub(crate) fn search() -> Option<u32> {
+    with(|w| w.search_tid.take())
+}
+
 /// Start a program that the user asked for.
 pub(crate) fn ask(path: &str, args: &'static str) {
     let program = Program::new(path, args);
@@ -315,6 +347,8 @@ pub(super) fn close() -> bool {
             w.closed = true;
             w.session = w.session.wrapping_add(1);
         }
+        w.search = false;
+        w.search_tid = None;
         w.asked.clear();
         w.programs.clear();
         w.new_wallpaper = None;
