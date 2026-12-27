@@ -3,6 +3,19 @@ use super::{errno, exception, get, put};
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
 
+#[cfg(target_arch = "aarch64")]
+mod native;
+#[cfg(target_arch = "aarch64")]
+use native::{fault, raise_native};
+#[cfg(target_arch = "aarch64")]
+pub use native::answer_looks;
+#[cfg(target_arch = "x86_64")]
+mod translated;
+#[cfg(target_arch = "x86_64")]
+pub use translated::{begin_handler, deliver_waiting, end_by_fault, end_handler, waiting, Fault};
+#[cfg(target_arch = "x86_64")]
+use translated::{look, run_translated, FAULT, STACK, WAITING};
+
 /// macOS number by Linux number, 0 when there is no counterpart.
 const MAC: [u8; 32] = [
     0, 1, 2, 3, 4, 5, 6, 10, 8, 9, 30, 11, 31, 13, 14, 15, 0, 20, 19, 17, 18, 21, 22, 16, 24, 25,
@@ -73,6 +86,7 @@ const FLAGS: &[(u32, u32)] = &[
 ];
 const SIGINFO: u32 = 0x40;
 
+#[cfg(target_arch = "x86_64")]
 /// Register order of the macOS thread state and its Linux counterpart.
 const REGISTERS: [(usize, c_int); 18] = [
     (0, libc::REG_RAX), (1, libc::REG_RBX), (2, libc::REG_RCX), (3, libc::REG_RDX),
@@ -87,6 +101,7 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
     let action = &ACTIONS[signal as usize & 31];
     let handler = action.handler.load(Acquire);
     let own_fault = FAULTS.contains(&linux) && (*info).si_code > 0;
+    #[cfg(target_arch = "x86_64")]
     if own_fault && crate::arm64::active() && crate::arm64::tags::handled(linux, &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs) {
         return;
     }
@@ -100,10 +115,12 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
         }
         return;
     }
+    #[cfg(target_arch = "x86_64")]
     if own_fault && crate::arm64::active() && crate::debug() {
         let registers = (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs;
         crate::arm64::report_host(linux, (*info).si_addr() as usize, registers[libc::REG_RIP as usize] as usize, registers[libc::REG_RSP as usize] as usize);
     }
+    #[cfg(target_arch = "x86_64")]
     if crate::arm64::active() && crate::arm64::interrupt() {
         if own_fault {
             let registers = &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs;
@@ -155,46 +172,52 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
     if crate::arm64::active() {
         run_translated(signal, handler, i, set_to_mac(&context.uc_sigmask));
         *libc::__errno_location() = saved;
         return;
     }
 
-    // Exception state (16 bytes), thread state, floating-point state.
-    let mut machine = [0u64; 2 + 21 + 66];
-    let m = machine.as_mut_ptr() as *mut u8;
-    let registers = &mut context.uc_mcontext.gregs;
-    put(m, 0, registers[libc::REG_TRAPNO as usize] as u16);
-    put(m, 4, registers[libc::REG_ERR as usize] as u32);
-    put(m, 8, registers[libc::REG_CR2 as usize]);
-    for (slot, register) in REGISTERS {
-        machine[2 + slot] = registers[register as usize] as u64;
-    }
-    machine[2 + 18] = 0x2b;
-    let mut user = [0u64; 8];
-    let u = user.as_mut_ptr() as *mut u8;
-    let mask = set_to_mac(&context.uc_sigmask);
-    put(u, 4, mask);
-    put(u, 8, context.uc_stack.ss_sp as usize);
-    put(u, 16, context.uc_stack.ss_size);
-    put(u, 40, std::mem::size_of_val(&machine));
-    put(u, 48, m as usize);
-
-    if action.flags.load(Relaxed) & SIGINFO != 0 {
-        let f: unsafe extern "C" fn(c_int, *mut u8, *mut u8) = std::mem::transmute(handler);
-        f(signal, i, u);
-        // The handler may continue somewhere else.
+    #[cfg(target_arch = "aarch64")]
+    native::invoke(signal, handler, action.flags.load(Relaxed) & SIGINFO != 0, i, context);
+    #[cfg(target_arch = "x86_64")]
+    {
+        // Exception state (16 bytes), thread state, floating-point state.
+        let mut machine = [0u64; 2 + 21 + 66];
+        let m = machine.as_mut_ptr() as *mut u8;
+        let registers = &mut context.uc_mcontext.gregs;
+        put(m, 0, registers[libc::REG_TRAPNO as usize] as u16);
+        put(m, 4, registers[libc::REG_ERR as usize] as u32);
+        put(m, 8, registers[libc::REG_CR2 as usize]);
         for (slot, register) in REGISTERS {
-            registers[register as usize] = std::ptr::read_volatile(&machine[2 + slot]) as i64;
+            machine[2 + slot] = registers[register as usize] as u64;
         }
-        let new_mask: u32 = std::ptr::read_volatile(u.add(4) as *const u32);
-        if new_mask != mask {
-            context.uc_sigmask = set_to_linux(new_mask);
+        machine[2 + 18] = 0x2b;
+        let mut user = [0u64; 8];
+        let u = user.as_mut_ptr() as *mut u8;
+        let mask = set_to_mac(&context.uc_sigmask);
+        put(u, 4, mask);
+        put(u, 8, context.uc_stack.ss_sp as usize);
+        put(u, 16, context.uc_stack.ss_size);
+        put(u, 40, std::mem::size_of_val(&machine));
+        put(u, 48, m as usize);
+
+        if action.flags.load(Relaxed) & SIGINFO != 0 {
+            let f: unsafe extern "C" fn(c_int, *mut u8, *mut u8) = std::mem::transmute(handler);
+            f(signal, i, u);
+            // The handler may continue somewhere else.
+            for (slot, register) in REGISTERS {
+                registers[register as usize] = std::ptr::read_volatile(&machine[2 + slot]) as i64;
+            }
+            let new_mask: u32 = std::ptr::read_volatile(u.add(4) as *const u32);
+            if new_mask != mask {
+                context.uc_sigmask = set_to_linux(new_mask);
+            }
+        } else {
+            let f: unsafe extern "C" fn(c_int) = std::mem::transmute(handler);
+            f(signal);
         }
-    } else {
-        let f: unsafe extern "C" fn(c_int) = std::mem::transmute(handler);
-        f(signal);
     }
     *libc::__errno_location() = saved;
 }
@@ -207,19 +230,6 @@ unsafe fn end_by(linux: c_int) {
         eprintln!("mxe: nobody took care of signal {linux}");
     }
     libc::signal(linux, libc::SIG_DFL);
-}
-/// Ends the process like a fault that nobody takes care of.
-pub unsafe fn end_by_fault(f: Fault) -> ! {
-    let linux = to_linux(f.signal).unwrap_or(libc::SIGABRT);
-    eprintln!("mxe: the program was stopped by signal {linux} at address {:#x}", f.address);
-    crate::arm64::report();
-    end_by(linux);
-    let mut only = std::mem::zeroed();
-    libc::sigemptyset(&mut only);
-    libc::sigaddset(&mut only, linux);
-    libc::pthread_sigmask(libc::SIG_UNBLOCK, &only, std::ptr::null_mut());
-    libc::raise(linux);
-    libc::abort()
 }
 /// Catches the faults of a program that has no handlers for them.
 pub fn catch_faults() {
@@ -234,6 +244,7 @@ pub fn catch_faults() {
         }
     }
 }
+#[cfg(target_arch = "x86_64")]
 /// A fault of Intel code as a message to the port of the thread.
 unsafe fn raise_native(signal: c_int, info: *const libc::siginfo_t, context: &mut libc::ucontext_t) -> bool {
     const THREAD_STATE: c_int = 4;
@@ -268,125 +279,6 @@ unsafe fn raise_native(signal: c_int, info: *const libc::siginfo_t, context: &mu
     true
 }
 
-/// An instruction of a translated program that failed.
-#[derive(Clone, Copy)]
-pub struct Fault {
-    pub signal: c_int,
-    pub code: c_int,
-    pub address: usize,
-    pub write: bool,
-}
-thread_local!(static FAULT: std::cell::Cell<Option<Fault>> = const { std::cell::Cell::new(None) });
-impl Fault {
-    pub fn of(memory: bool, breakpoint: bool, pc: u64) -> Option<Fault> {
-        if memory {
-            return FAULT.take();
-        }
-        Some(Fault { signal: if breakpoint { 5 } else { 4 }, code: 1, address: pc as usize, write: false })
-    }
-}
-/// The handler of a translated program for its own fault, the end of the stack
-/// for it, and the signals that were blocked so far.
-pub unsafe fn begin_handler(signal: c_int, sp: usize) -> Option<(usize, usize, u32)> {
-    let action = &ACTIONS[signal as usize];
-    let handler = action.handler.load(Acquire);
-    if handler <= 1 {
-        return None;
-    }
-    // A few only: Java, for one, uses faults as part of its normal work.
-    static TOLD: AtomicU32 = AtomicU32::new(0);
-    if crate::debug() && TOLD.fetch_add(1, Relaxed) < 4 {
-        eprintln!("mxe: the program takes care of signal {signal} itself");
-        crate::arm64::report();
-    }
-    let flags = action.flags.load(Relaxed);
-    let own = if flags & 0x10 != 0 { 0 } else { 1 << (signal - 1) };
-    let mut old = std::mem::zeroed();
-    libc::pthread_sigmask(libc::SIG_BLOCK, &set_to_linux(action.mask.load(Relaxed) | own), &mut old);
-    let (start, size) = STACK.get();
-    let other = flags & 1 != 0 && size != 0 && !(start..start + size).contains(&sp);
-    Some((handler, if other { start + size } else { sp }, set_to_mac(&old)))
-}
-pub unsafe fn end_handler(mask: u32) {
-    libc::pthread_sigmask(libc::SIG_SETMASK, &set_to_linux(mask), std::ptr::null_mut());
-}
-
-// The stack for handlers of a translated program. The host has its own.
-thread_local!(static STACK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) });
-
-thread_local!(static WAITING: AtomicU32 = const { AtomicU32::new(0) });
-
-pub fn waiting() -> bool {
-    WAITING.with(|w| w.load(Relaxed) != 0)
-}
-/// Signals that arrived within translated code. Their handlers run between
-/// two pieces of it, when the registers belong to the program.
-pub unsafe fn deliver_waiting() {
-    let mut all = std::mem::zeroed();
-    libc::sigfillset(&mut all);
-    let mut old = std::mem::zeroed();
-    libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut old);
-    let blocked = set_to_mac(&old);
-    let waiting = WAITING.with(|w| w.swap(0, Relaxed));
-    if waiting & 1 != 0 {
-        crate::arm64::report();
-    }
-    for signal in (1..32).filter(|n| waiting >> n & 1 != 0) {
-        let action = &ACTIONS[signal as usize];
-        let handler = action.handler.load(Acquire);
-        if blocked >> (signal - 1) & 1 != 0 {
-            // Blocked since it arrived, by its own handler above all: the kernel keeps it.
-            if let Some(linux) = to_linux(signal) {
-                libc::pthread_kill(libc::pthread_self(), linux);
-            }
-        } else if handler > 1 {
-            // As the kernel does, without the signal and those of the action.
-            let block = blocked | action.mask.load(Relaxed) | 1 << (signal - 1);
-            libc::pthread_sigmask(libc::SIG_SETMASK, &set_to_linux(block), std::ptr::null_mut());
-            let mut info = [0u64; 13];
-            put(info.as_mut_ptr() as *mut u8, 0, signal);
-            put(info.as_mut_ptr() as *mut u8, 8, 0x10001);
-            run_translated(signal, handler, info.as_mut_ptr() as *mut u8, blocked);
-            libc::pthread_sigmask(libc::SIG_SETMASK, &all, std::ptr::null_mut());
-        }
-    }
-    libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
-}
-
-unsafe fn run_translated(signal: c_int, handler: usize, info: *mut u8, mask: u32) {
-    if ACTIONS[signal as usize].flags.load(Relaxed) & SIGINFO == 0 {
-        crate::arm64::call(handler, &[signal as usize]);
-        return;
-    }
-    // Exception state (16 bytes), thread state (272), vectors.
-    let mut machine = [0u64; 2 + 34 + 66];
-    machine[2..35].copy_from_slice(&crate::arm64::registers());
-    let mut user = [0u64; 8];
-    let u = user.as_mut_ptr() as *mut u8;
-    put(u, 4, mask);
-    put(u, 40, std::mem::size_of_val(&machine));
-    put(u, 48, machine.as_mut_ptr() as usize);
-    crate::arm64::call(handler, &[signal as usize, info as usize, u as usize]);
-}
-
-/// With MXE_DEBUG, SIGPWR shows where all threads of a translated program are,
-/// which goes on after it.
-unsafe extern "C" fn look(signal: c_int, info: *mut libc::siginfo_t) {
-    let own = libc::gettid();
-    if (*info).si_code != libc::SI_TKILL {
-        for task in std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten() {
-            if let Some(tid) = task.file_name().to_str().and_then(|t| t.parse::<c_int>().ok()).filter(|t| *t != own) {
-                libc::syscall(libc::SYS_tgkill, libc::getpid(), tid, signal);
-            }
-        }
-    }
-    if crate::arm64::waits_outside() {
-        crate::arm64::report();
-    } else if crate::arm64::active() && crate::arm64::interrupt() {
-        WAITING.with(|w| w.fetch_or(1, Relaxed));
-    }
-}
-
 /// A program that has no handler of its own tells where it failed.
 pub fn report_faults() {
     unsafe {
@@ -398,6 +290,7 @@ pub fn report_faults() {
         }
     }
 }
+#[cfg(target_arch = "x86_64")]
 /// An access of an ARM64 program through a marked address ends with a single step.
 pub fn catch_steps() {
     unsafe {
@@ -407,6 +300,7 @@ pub fn catch_steps() {
         libc::sigaction(libc::SIGTRAP, &action, std::ptr::null_mut());
     }
 }
+#[cfg(target_arch = "x86_64")]
 /// With MXE_DEBUG, SIGPWR asks a thread what it is doing.
 pub fn answer_looks() {
     unsafe {
@@ -416,6 +310,7 @@ pub fn answer_looks() {
         libc::sigaction(libc::SIGPWR, &action, std::ptr::null_mut());
     }
 }
+#[cfg(target_arch = "x86_64")]
 unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
     if (*info).si_code > 0 && crate::arm64::active() && crate::arm64::tags::handled(linux, &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs) {
         return;
@@ -560,6 +455,7 @@ pub unsafe extern "C" fn sigismember(set: *const u32, signal: c_int) -> c_int {
 /// `stack_t` is pointer, size, flags on macOS and pointer, flags, size here.
 pub unsafe extern "C" fn sigaltstack(new: *const u8, old: *mut u8) -> c_int {
     const DISABLE: i32 = 4;
+    #[cfg(target_arch = "x86_64")]
     if crate::arm64::active() {
         let (start, size) = STACK.get();
         if !new.is_null() {

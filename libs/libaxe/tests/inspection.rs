@@ -80,6 +80,13 @@ fn orbit_package() {
     let apk = std::fs::read(root.join("Orbit.apk")).unwrap();
     let library = std::fs::read(root.join("liborbit.so")).unwrap();
     std::fs::remove_dir_all(root).unwrap();
+    // The local build script specifically produces an x86_64 APK.
+    if cfg!(target_arch = "aarch64") {
+        assert!(x86_64_shared_header(&library));
+        assert!(Sample::Orbit.range(apk.clone()).is_none());
+        assert!(inspect(apk).unwrap().contains("x86_64 listed, no arm64-v8a listed"));
+        return;
+    }
     let (offset, length) = Sample::Orbit.range(apk.clone()).unwrap();
     assert_eq!(&apk[offset as usize..(offset + length) as usize], library);
     let report = inspect(apk.clone()).unwrap();

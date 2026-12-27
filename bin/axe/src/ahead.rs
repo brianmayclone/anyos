@@ -15,7 +15,9 @@ const LIMIT_MS: u32 = 600_000;
 /// compiled against.
 fn state(digest: &str) -> String {
     let mut text = format!("{KIND} {digest}");
-    for part in ["x86_64/boot.oat", "x86_64/boot-framework.oat", "axe.jar"] {
+    #[cfg(target_arch = "aarch64")]
+    text.push_str(" arm64");
+    for part in crate::abi::BOOT {
         let mut info = [0; 7];
         fs::stat(&format!("{ROOTFS}{BASE}/tree/system/framework/{part}"), &mut info);
         text.push_str(&format!(" {}.{}", info[1], info[6]));

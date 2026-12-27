@@ -563,6 +563,9 @@ fn chrome(config: &LxeConfig, args: &[&str]) {
 
 fn status(config: &LxeConfig) {
     println!("lxe status");
+    #[cfg(target_arch = "aarch64")]
+    println!("  abi: linux-aarch64");
+    #[cfg(not(target_arch = "aarch64"))]
     println!("  abi: linux-x86_64 tier-0");
     println!("  root: {}", config.root);
     println!("  linux-base: {}", config.rootfs);
@@ -713,7 +716,7 @@ fn init(config: &mut LxeConfig, configure_password: bool, verbose: bool) -> bool
     let bootstrapped = bootstrap_rootfs(config, &config.rootfs, verbose);
     fs::sync();
     if bootstrapped {
-        crate::rootfs::repair_tool_links(&config.rootfs);
+        crate::rootfs::repair_tool_links(config);
         // Generate /etc/ld.so.cache so every later Linux process starts fast
         // (one cache lookup per library instead of ~10 failed path probes).
         run_ldconfig(config);
@@ -737,7 +740,7 @@ fn repair(config: &mut LxeConfig) {
         }
     };
     ensure_rootfs_layout(config);
-    repair_rootfs_runtime(&config.rootfs);
+    repair_rootfs_runtime(config);
     if !crate::desktop::sync(config, true) {
         log_warn!("lxe repair: could not refresh all applications");
     }
@@ -949,7 +952,7 @@ fn apt_install(
 // LXE extracts archives without running Debian maintainer scripts. Do the
 // toolkit setup once under the same write lease, regardless of the frontend.
 fn finish_install(config: &LxeConfig, changed: bool) -> bool {
-    crate::rootfs::repair_tool_links(&config.rootfs);
+    crate::rootfs::repair_tool_links(config);
     let installed =
         |name| crate::rootfs::file_size(&linux_path_in_rootfs(&config.rootfs, name)) != 0;
     if (changed || !installed("/etc/ld.so.cache"))

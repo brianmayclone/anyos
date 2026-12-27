@@ -2,6 +2,11 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
+    let arm = env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "aarch64";
+    let target = if arm { "aarch64-linux-gnu" } else { "x86_64-linux-gnu" };
+    if arm && env::var("CARGO_CFG_TARGET_ENV").unwrap() == "gnu" {
+        println!("cargo:rustc-link-lib=crypt");
+    }
     // See place.rs.
     println!("cargo:rustc-link-arg-bins=-Wl,-e,mxe_first");
     // Kept code of the translator belongs to exactly this host.
@@ -12,25 +17,30 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // The headers of the build machine only provide types and constants that
     // glibc and musl share. C11 keeps glibc from renaming functions.
-    let done = Command::new(env::var("MXE_CLANG").unwrap_or_else(|_| "clang".into()))
-        .args(["-target", "x86_64-linux-gnu", "-c", "-O2", "-std=c11", "-DNDEBUG", "-DMI_LIBC_MUSL=1", "-DMI_NO_PRCTL", "-fPIC"])
+    let mut allocator = Command::new(env::var("MXE_CLANG").unwrap_or_else(|_| "clang".into()));
+    if arm { allocator.arg("-mno-outline-atomics"); }
+    let done = allocator
+        .args(["-target", target, "-c", "-O2", "-std=c11", "-DNDEBUG", "-DMI_LIBC_MUSL=1", "-DMI_NO_PRCTL", "-fPIC"])
         .args(["-ftls-model=initial-exec", "-fvisibility=hidden", "-fno-stack-protector", "-U_FORTIFY_SOURCE", "-I"])
         .arg(source.join("include")).arg(source.join("src/static.c")).arg("-o").arg(&object)
         .status().expect("clang is needed to build the allocator");
     assert!(done.success(), "the allocator does not compile");
     println!("cargo:rustc-link-arg-bins={}", object.display());
 
-    // Faster than those of musl. The linker leads every use in the host there, also in the parts below.
-    let source = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../libs/libfasttext/strings.c");
-    let object = PathBuf::from(env::var("OUT_DIR").unwrap()).join("strings.o");
-    println!("cargo:rerun-if-changed={}", source.display());
-    let done = Command::new(env::var("MXE_CLANG").unwrap_or_else(|_| "clang".into()))
-        .args(["-target", "x86_64-linux-gnu", "-c", "-O2", "-ffreestanding", "-fno-builtin", "-fPIC", "-fno-stack-protector", "-Wall", "-Werror", "-DFAST_TEXT(name)=__wrap_##name"])
-        .arg(&source).arg("-o").arg(&object).status().expect("clang is needed to build the functions for text");
-    assert!(done.success(), "the functions for text do not compile");
-    println!("cargo:rustc-link-arg-bins={}", object.display());
-    for name in ["strlen", "strnlen", "memchr", "strchr", "strchrnul", "strcmp", "strncmp", "memcmp"] {
-        println!("cargo:rustc-link-arg-bins=-Wl,--wrap={name}");
+    // The string wrappers require SSE2. Native ARM uses libc.
+    if !arm {
+        // Faster than those of musl. The linker leads every use in the host there, also in the parts below.
+        let source = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../libs/libfasttext/strings.c");
+        let object = PathBuf::from(env::var("OUT_DIR").unwrap()).join("strings.o");
+        println!("cargo:rerun-if-changed={}", source.display());
+        let done = Command::new(env::var("MXE_CLANG").unwrap_or_else(|_| "clang".into()))
+            .args(["-target", target, "-c", "-O2", "-ffreestanding", "-fno-builtin", "-fPIC", "-fno-stack-protector", "-Wall", "-Werror", "-DFAST_TEXT(name)=__wrap_##name"])
+            .arg(&source).arg("-o").arg(&object).status().expect("clang is needed to build the functions for text");
+        assert!(done.success(), "the functions for text do not compile");
+        println!("cargo:rustc-link-arg-bins={}", object.display());
+        for name in ["strlen", "strnlen", "memchr", "strchr", "strchrnul", "strcmp", "strncmp", "memcmp"] {
+            println!("cargo:rustc-link-arg-bins=-Wl,--wrap={name}");
+        }
     }
 
     // Coverage of shapes, for CoreGraphics on both processors.
@@ -38,7 +48,7 @@ fn main() {
     let object = PathBuf::from(env::var("OUT_DIR").unwrap()).join("raster.o");
     println!("cargo:rerun-if-changed={}", source.parent().unwrap().display());
     let done = Command::new(env::var("MXE_CLANG").unwrap_or_else(|_| "clang".into()))
-        .args(["-target", "x86_64-linux-gnu", "-c", "-O2", "-std=c11", "-fPIC", "-fvisibility=hidden", "-fno-math-errno", "-fno-stack-protector", "-U_FORTIFY_SOURCE", "-Wall", "-Werror", "-DRASTER_NAME(name)=mxe_raster_##name"])
+        .args(["-target", target, "-c", "-O2", "-std=c11", "-fPIC", "-fvisibility=hidden", "-fno-math-errno", "-fno-stack-protector", "-U_FORTIFY_SOURCE", "-Wall", "-Werror", "-DRASTER_NAME(name)=mxe_raster_##name"])
         .arg(&source).arg("-o").arg(&object).status().expect("clang is needed to build the functions for shapes");
     assert!(done.success(), "the functions for shapes do not compile");
     println!("cargo:rustc-link-arg-bins={}", object.display());
@@ -46,7 +56,7 @@ fn main() {
     // The folder with liba64.a, the translator for ARM64 programs.
     println!("cargo:rustc-check-cfg=cfg(mxe_arm64)");
     println!("cargo:rerun-if-env-changed=MXE_A64");
-    if let Some(folder) = env::var_os("MXE_A64").filter(|f| !f.is_empty()) {
+    if let Some(folder) = env::var_os("MXE_A64").filter(|f| !arm && !f.is_empty()) {
         println!("cargo:rustc-cfg=mxe_arm64");
         println!("cargo:rustc-link-search=native={}", folder.to_string_lossy());
         println!("cargo:rustc-link-lib=static=a64");

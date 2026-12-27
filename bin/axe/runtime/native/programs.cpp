@@ -1,3 +1,5 @@
+// Native ARM64 uses Bionic's own exec and spawn functions.
+#if defined(__x86_64__)
 // Programs that an app brings along may be for ARM64. Whoever starts one gets
 // the program that translates it, with the same arguments.
 #include <alloca.h>
@@ -106,3 +108,4 @@ EXPORT int posix_spawnp(pid_t *pid, const char *name, const posix_spawn_file_act
                         char *const *args, char *const *env) {
   return spawn(next_spawnp, true, pid, name, actions, attributes, args, env);
 }
+#endif

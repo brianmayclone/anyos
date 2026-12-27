@@ -72,6 +72,16 @@ pub unsafe extern "C" fn mprotect(at: *mut c_void, len: usize, prot: c_int) -> c
     libc::mprotect(at, len, protection(prot))
 }
 pub extern "C" fn code_is_new(at: usize, len: usize) {
+    #[cfg(target_arch = "aarch64")]
+    if let Some(end) = at.checked_add(len).filter(|&end| end > at) {
+        // The native processor must see the new instructions after writes.
+        // The compiler runtime knows the required cache line sizes and barriers.
+        extern "C" {
+            fn __clear_cache(start: *mut u8, end: *mut u8);
+        }
+        unsafe { __clear_cache(at as *mut u8, end as *mut u8) }
+    }
+    #[cfg(target_arch = "x86_64")]
     if crate::arm64::active() {
         crate::arm64::discard(at, len);
     }

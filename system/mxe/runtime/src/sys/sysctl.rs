@@ -39,6 +39,7 @@ fn swap() -> Vec<u8> {
     [all.to_le_bytes(), free.to_le_bytes(), (all - free).to_le_bytes(), 4096u64.to_le_bytes()].concat()
 }
 /// Vendor and brand come from the processor itself.
+#[cfg(target_arch = "x86_64")]
 fn cpuid(leaves: std::ops::RangeInclusive<u32>) -> String {
     use std::arch::x86_64::__cpuid;
     let mut text = Vec::new();
@@ -51,7 +52,19 @@ fn cpuid(leaves: std::ops::RangeInclusive<u32>) -> String {
 }
 
 fn by_name(name: &str) -> Option<Value> {
+    #[cfg(target_arch = "x86_64")]
     use std::arch::is_x86_feature_detected as has;
+    #[cfg(target_arch = "aarch64")]
+    match name {
+        "hw.machine" => return Some(Text("arm64".into())),
+        "hw.cputype" => return Some(Int(libmacho::CPU_ARM64 as i32)),
+        "hw.cpusubtype" => return Some(Int(0)),
+        "hw.optional.arm64" | "hw.optional.floatingpoint" | "hw.optional.neon"
+        | "hw.optional.AdvSIMD" => return Some(Int(1)),
+        _ if name.starts_with("hw.optional.") => return None,
+        _ => {}
+    }
+    #[cfg(target_arch = "x86_64")]
     let feature = |yes: bool| Some(Int(yes as i32));
     if crate::arm64::active() {
         // What a program for Apple processors asks before it uses something.
@@ -105,12 +118,19 @@ fn by_name(name: &str) -> Option<Value> {
         "hw.l1dcachesize" | "hw.l1icachesize" => Long(32 << 10),
         "hw.l2cachesize" => Long(1 << 20),
         "hw.l3cachesize" => Long(16 << 20),
+        #[cfg(target_arch = "x86_64")]
         "hw.optional.sse2" | "hw.optional.x86_64" => Int(1),
+        #[cfg(target_arch = "x86_64")]
         "hw.optional.sse4_2" => return feature(has!("sse4.2")),
+        #[cfg(target_arch = "x86_64")]
         "hw.optional.avx1_0" => return feature(has!("avx")),
+        #[cfg(target_arch = "x86_64")]
         "hw.optional.avx2_0" => return feature(has!("avx2")),
+        #[cfg(target_arch = "x86_64")]
         "hw.optional.fma" => return feature(has!("fma")),
+        #[cfg(target_arch = "x86_64")]
         "machdep.cpu.vendor" => Text(cpuid(0..=0)),
+        #[cfg(target_arch = "x86_64")]
         "machdep.cpu.brand_string" => Text(cpuid(0x8000_0002..=0x8000_0004)),
         // Not translated.
         "sysctl.proc_translated" => Int(0),
@@ -248,7 +268,7 @@ pub unsafe extern "C" fn sysconf(name: c_int) -> c_long {
 pub unsafe extern "C" fn uname(out: *mut u8) -> c_int {
     std::ptr::write_bytes(out, 0, 5 * 256);
     let version = format!("Darwin Kernel Version {RELEASE} (MXE on anyOS)");
-    for (i, text) in ["Darwin", &hostname(), RELEASE, &version, if crate::arm64::active() { "arm64" } else { "x86_64" }].iter().enumerate() {
+    for (i, text) in ["Darwin", &hostname(), RELEASE, &version, if cfg!(target_arch = "aarch64") || crate::arm64::active() { "arm64" } else { "x86_64" }].iter().enumerate() {
         std::ptr::copy_nonoverlapping(text.as_ptr(), out.add(i * 256), text.len().min(255));
     }
     0

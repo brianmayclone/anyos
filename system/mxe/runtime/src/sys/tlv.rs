@@ -1,8 +1,8 @@
 //! Thread-local variables of Mach-O images.
 //!
 //! The compiler calls the function pointer in a descriptor with the
-//! descriptor in RDI. The function returns the address in RAX and must
-//! preserve every other register.
+//! descriptor in RDI (x86-64) or X0 (ARM64). The function returns the
+//! address in RAX or X0 respectively, preserving the remaining registers.
 use super::pthread;
 use crate::dyld::Loaded;
 use libmacho::Section;
@@ -19,6 +19,7 @@ static TEMPLATES: Mutex<Vec<Template>> = Mutex::new(Vec::new());
 const FIRST_SLOT: usize = 96;
 const SLOTS: usize = 160;
 
+#[cfg(target_arch = "x86_64")]
 global_asm!(
     ".globl mxe_tlv_get",
     "mxe_tlv_get:",
@@ -57,6 +58,61 @@ global_asm!(
     "ret",
     allocate = sym allocate,
 );
+// Darwin's TLV calling convention preserves even the argument registers.
+// The Linux helper can clobber X1-X18 and the high halves of V8-V15.
+#[cfg(target_arch = "aarch64")]
+global_asm!(
+    ".text",
+    ".p2align 2",
+    ".globl mxe_tlv_get",
+    "mxe_tlv_get:",
+    "stp x29, x30, [sp, #-16]!",
+    "mov x29, sp",
+    "sub sp, sp, #656",
+    "stp x1, x2, [sp]", "stp x3, x4, [sp, #16]",
+    "stp x5, x6, [sp, #32]", "stp x7, x8, [sp, #48]",
+    "stp x9, x10, [sp, #64]", "stp x11, x12, [sp, #80]",
+    "stp x13, x14, [sp, #96]", "stp x15, x16, [sp, #112]",
+    "stp x17, x18, [sp, #128]",
+    "stp q0, q1, [sp, #144]", "stp q2, q3, [sp, #176]",
+    "stp q4, q5, [sp, #208]", "stp q6, q7, [sp, #240]",
+    "stp q8, q9, [sp, #272]", "stp q10, q11, [sp, #304]",
+    "stp q12, q13, [sp, #336]", "stp q14, q15, [sp, #368]",
+    "stp q16, q17, [sp, #400]", "stp q18, q19, [sp, #432]",
+    "stp q20, q21, [sp, #464]", "stp q22, q23, [sp, #496]",
+    "stp q24, q25, [sp, #528]", "stp q26, q27, [sp, #560]",
+    "stp q28, q29, [sp, #592]", "stp q30, q31, [sp, #624]",
+    "bl {resolve}",
+    "ldp q0, q1, [sp, #144]", "ldp q2, q3, [sp, #176]",
+    "ldp q4, q5, [sp, #208]", "ldp q6, q7, [sp, #240]",
+    "ldp q8, q9, [sp, #272]", "ldp q10, q11, [sp, #304]",
+    "ldp q12, q13, [sp, #336]", "ldp q14, q15, [sp, #368]",
+    "ldp q16, q17, [sp, #400]", "ldp q18, q19, [sp, #432]",
+    "ldp q20, q21, [sp, #464]", "ldp q22, q23, [sp, #496]",
+    "ldp q24, q25, [sp, #528]", "ldp q26, q27, [sp, #560]",
+    "ldp q28, q29, [sp, #592]", "ldp q30, q31, [sp, #624]",
+    "ldp x1, x2, [sp]", "ldp x3, x4, [sp, #16]",
+    "ldp x5, x6, [sp, #32]", "ldp x7, x8, [sp, #48]",
+    "ldp x9, x10, [sp, #64]", "ldp x11, x12, [sp, #80]",
+    "ldp x13, x14, [sp, #96]", "ldp x15, x16, [sp, #112]",
+    "ldp x17, x18, [sp, #128]",
+    "mov sp, x29",
+    "ldp x29, x30, [sp], #16",
+    "ret",
+    resolve = sym resolve,
+);
+
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" fn resolve(descriptor: *const usize) -> usize {
+    let slot = *descriptor.add(1);
+    let offset = *descriptor.add(2);
+    let block = match pthread::slot(slot) {
+        0 => allocate(slot),
+        block => block,
+    };
+    block.wrapping_add(offset)
+}
+
 extern "C" {
     pub fn mxe_tlv_get();
 }

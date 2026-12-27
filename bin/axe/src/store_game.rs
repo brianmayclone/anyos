@@ -21,6 +21,11 @@ pub(crate) struct Game {
 const GDX: &str = "lib/x86_64/libgdx.so";
 const FONT: &str = "lib/x86_64/libgdx-freetype.so";
 const GDX_DIGEST: &str = "6b8527a3c338cbf9515462ca5fd3ba1a14ef1f92ad94161e1442eb94270653ca";
+// These exact sizes and digests cover Intel binaries only. ARM apps use
+// the general installer until matching signed profiles are available.
+#[cfg(target_arch = "aarch64")]
+const GAMES: &[Game] = &[];
+#[cfg(not(target_arch = "aarch64"))]
 const GAMES: &[Game] = &[
     Game {
         id: "com.unciv.app",

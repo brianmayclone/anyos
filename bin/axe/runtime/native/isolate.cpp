@@ -118,8 +118,15 @@ bool keep_to_itself(pid_t pid) {
 #define ONLY_ME(number) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, number, 0, 4), LOAD(args[0]), \
     BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, static_cast<unsigned>(pid), 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW), \
     BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM)
+#if defined(__aarch64__)
+  constexpr unsigned audit_arch = AUDIT_ARCH_AARCH64;
+#elif defined(__x86_64__)
+  constexpr unsigned audit_arch = AUDIT_ARCH_X86_64;
+#else
+#error "AXE needs a seccomp architecture for this target"
+#endif
   sock_filter code[] = {
-      LOAD(arch), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+      LOAD(arch), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, audit_arch, 1, 0), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
       LOAD(nr), BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
       REFUSE(__NR_ptrace), REFUSE(__NR_process_vm_readv), REFUSE(__NR_process_vm_writev), REFUSE(__NR_process_madvise),
       REFUSE(__NR_pidfd_open), REFUSE(__NR_pidfd_getfd), REFUSE(__NR_pidfd_send_signal), REFUSE(__NR_kcmp), REFUSE(__NR_tkill),

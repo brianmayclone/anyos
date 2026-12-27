@@ -182,8 +182,10 @@ def cmake_toolchain(ndk, work):
     return file
 
 
-def host_library(ndk, root, out):
-    run(ndk / "x86_64-linux-android34-clang++", "-std=c++20", "-O2", "-msse4.2", "-fPIC", "-shared",
+def host_library(ndk, root, out, *, arm64=False):
+    arch = "aarch64" if arm64 else "x86_64"
+    flags = [] if arm64 else ["-msse4.2"]
+    run(ndk / f"{arch}-linux-android34-clang++", "-std=c++20", "-O2", *flags, "-fPIC", "-shared",
         "-static-libstdc++", "-fvisibility=hidden", "-Wall", "-Wno-unused-function",
         "-Wno-reserved-user-defined-literal", "-Wl,--exclude-libs,ALL", "-Wl,-soname,libaxe.so", "-s", "-o", out,
         *sorted((RUNTIME / "native").glob("*.cpp")), "-Wl,--allow-shlib-undefined", root / "system/lib64/libgui.so",
@@ -206,7 +208,10 @@ def translator(ndk, out):
 def host_classes(cache, root, work, out):
     with tarfile.open(acquire(cache, JDK)) as archive:
         archive.extractall(work, filter="data")
-    java = work / "jdk-21.0.2/bin"
+    compile_classes(work / "jdk-21.0.2/bin", acquire(cache, D8), root, work, out)
+
+
+def compile_classes(java, d8, root, work, out):
     path = next(line.split("=", 1)[1] for line in (RUNTIME / "environment").read_text().splitlines()
                 if line.startswith("BOOTCLASSPATH="))
     stubs, classes = work / "stubs.jar", work / "classes"
@@ -215,7 +220,7 @@ def host_classes(cache, root, work, out):
     classes.mkdir()
     run(java / "javac", "-nowarn", "-source", "8", "-target", "8", "-Xlint:none", "-bootclasspath", stubs, "-d",
         classes, *sorted((RUNTIME / "java").rglob("*.java")))
-    run(java / "java", "-cp", acquire(cache, D8), "com.android.tools.r8.D8", "--release", "--min-api", "34", "--lib",
+    run(java / "java", "-cp", d8, "com.android.tools.r8.D8", "--release", "--min-api", "34", "--lib",
         stubs, "--output", out, *sorted(classes.rglob("*.class")))
 
 
@@ -284,13 +289,53 @@ def tidy(tree):
             path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
 
 
+def require_arm64(file):
+    with file.open("rb") as stream:
+        header = stream.read(64)
+    if (len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01"
+            or struct.unpack_from("<HH", header, 16) not in ((2, 183), (3, 183))):
+        raise SystemExit(f"AXE: expected an AArch64 ELF at {file}")
+
+
+def arm64_host(dest, root, ndk, java, d8):
+    """Build only the native host overlay against an existing local ARM64 tree."""
+    for name in ("apex/com.android.runtime/bin/linker64", "apex/com.android.art/lib64/libart.so",
+                 "system/bin/app_process64", "system/lib64/libgui.so"):
+        require_arm64(root / name)
+    if dest.exists():
+        raise SystemExit(f"AXE: choose a new overlay directory, {dest} already exists")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        work = Path(tmp)
+        stage = work / "overlay"
+        tree = stage / "tree"
+        for folder in ("system/lib64", "system/framework", "linkerconfig", "vendor/etc"):
+            (tree / folder).mkdir(parents=True)
+        run(os.getenv("CC", "cc"), "-static", "-O2", "-s", "-Wall",
+            *sorted((RUNTIME / "launcher").glob("*.c")), "-o", stage / "enter")
+        require_arm64(stage / "enter")
+        host_library(ndk, root, tree / "system/lib64/libaxe.so", arm64=True)
+        require_arm64(tree / "system/lib64/libaxe.so")
+        compile_classes(java, d8, root, work, tree / "system/framework/axe.jar")
+        (tree / "linkerconfig/apex.libraries.config.txt").touch()
+        for name in ("audio_policy_configuration.xml", "media_profiles_V1_0.xml"):
+            shutil.copyfile(RUNTIME / name, tree / "vendor/etc" / name)
+        for name in ("ld.config.txt", "environment"):
+            shutil.copyfile(RUNTIME / name, tree / "linkerconfig" / name)
+        stage.rename(dest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--cache", type=Path,
                         default=os.getenv("ANYOS_AXE_CACHE", Path.home() / ".cache/anyos/axe"))
     parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--arm64-host", type=Path, nargs=4, metavar=("TREE", "NDK_BIN", "JDK_BIN", "D8_JAR"),
+                        help="build an ARM64 host overlay from local inputs only, without downloads")
     args = parser.parse_args()
+    if args.arm64_host:
+        return arm64_host(args.destination.resolve(), *args.arm64_host)
     os.umask(0o022)  # The same rights in every checkout.
     import build_a64  # which needs this module
     import build_axe_lavapipe as lavapipe
@@ -353,7 +398,7 @@ def main():
         shared = keep(cache, services.name(), lambda work, out: services.build(cache, out))
         base = keep(cache, "android-" + key(SDK[2], PARTITIONS, *map(inspect.getsource, (partitions, extract, copy, assemble, tidy))), android)
         sources = sorted(p for p in RUNTIME.rglob("*") if p.is_file())
-        layer = keep(cache, "host-" + key(inspect.getsource(host_library), inspect.getsource(host_classes), inspect.getsource(bridge_library), build_a64.name(), base.name, NDK[2], D8[2], JDK[2], *sources), host)
+        layer = keep(cache, "host-" + key(inspect.getsource(host_library), inspect.getsource(host_classes), inspect.getsource(compile_classes), inspect.getsource(bridge_library), build_a64.name(), base.name, NDK[2], D8[2], JDK[2], *sources), host)
         for old in [*cache.glob("android-*"), *cache.glob("host-*")]:
             if old.is_dir() and time.time() - old.stat().st_mtime > 30 * 86400:
                 shutil.rmtree(old, ignore_errors=True)

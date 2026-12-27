@@ -15,6 +15,8 @@ pub struct PackageInfo {
 
 pub struct ElfDiag {
     pub i386: bool,
+    #[cfg(target_arch = "aarch64")]
+    pub aarch64: bool,
     pub entry: u64,
     pub is_dyn: bool,
     pub interp_path: Option<String>,

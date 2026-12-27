@@ -1522,7 +1522,7 @@ fn finish_package(
     manifest: &str,
 ) -> bool {
     if let Some(info) = info {
-        if !validate_installed_package(rootfs, info) {
+        if !validate_installed_package(rootfs, info, &config.apt_arch) {
             progress.finish();
             return false;
         }
@@ -1722,12 +1722,12 @@ fn find_tar_entry(reader: &TarReader, wanted: &str) -> Option<u32> {
         .map(|index| index as u32)
 }
 
-fn validate_installed_package(rootfs: &str, info: &PackageInfo) -> bool {
+fn validate_installed_package(rootfs: &str, info: &PackageInfo, arch: &str) -> bool {
     match info.package.as_str() {
         "coreutils" => validate_coreutils_runtime(rootfs),
         "debian-archive-keyring" => validate_debian_archive_keyring_runtime(rootfs),
-        "libc6" => validate_libc6_runtime(rootfs),
-        "libpam0g" => validate_libpam_runtime(rootfs),
+        "libc6" => validate_libc6_runtime(rootfs, crate::config::linux::paths(arch)),
+        "libpam0g" => validate_libpam_runtime(rootfs, crate::config::linux::paths(arch)),
         _ => true,
     }
 }
@@ -1739,32 +1739,32 @@ fn validate_coreutils_runtime(rootfs: &str) -> bool {
     tee_ok && ls_ok && cat_ok
 }
 
-fn validate_libc6_runtime(rootfs: &str) -> bool {
+fn validate_libc6_runtime(rootfs: &str, layout: &crate::config::linux::LinuxPaths) -> bool {
     ensure_runtime_alias(
         rootfs,
-        "/lib64/ld-linux-x86-64.so.2",
-        "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+        layout.interp,
+        layout.loader,
         "dynamic loader",
     );
 
-    let loader_ok = validate_runtime_elf(rootfs, "/lib64/ld-linux-x86-64.so.2", "dynamic loader");
+    let loader_ok = validate_runtime_elf(rootfs, layout.interp, "dynamic loader");
     let loader_alias_ok = validate_runtime_elf(
         rootfs,
-        "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+        layout.loader,
         "dynamic loader alias",
     );
-    let libc_ok = validate_runtime_elf(rootfs, "/lib/x86_64-linux-gnu/libc.so.6", "libc");
+    let libc_ok = validate_runtime_elf(rootfs, layout.libc, "libc");
     loader_ok && loader_alias_ok && libc_ok
 }
 
-fn validate_libpam_runtime(rootfs: &str) -> bool {
-    let pam_ok = validate_runtime_elf(rootfs, "/lib/x86_64-linux-gnu/libpam.so.0", "libpam");
+fn validate_libpam_runtime(rootfs: &str, layout: &crate::config::linux::LinuxPaths) -> bool {
+    let pam_ok = validate_runtime_elf(rootfs, layout.pam, "libpam");
     let misc_ok = validate_runtime_elf(
         rootfs,
-        "/lib/x86_64-linux-gnu/libpam_misc.so.0",
+        layout.pam_misc,
         "libpam_misc",
     );
-    let pamc_ok = validate_runtime_elf(rootfs, "/lib/x86_64-linux-gnu/libpamc.so.0", "libpamc");
+    let pamc_ok = validate_runtime_elf(rootfs, layout.pamc, "libpamc");
     pam_ok && misc_ok && pamc_ok
 }
 

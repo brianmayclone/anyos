@@ -118,9 +118,13 @@ fn step(since: Instant, before: &mut HashMap<libc::c_long, u64>) -> String {
 }
 
 unsafe extern "C" fn sample(_: libc::c_int, _: *mut libc::siginfo_t, context: *mut libc::c_void) {
+    #[cfg(target_arch = "aarch64")]
+    let ip = (*(context as *const libc::ucontext_t)).uc_mcontext.pc as usize;
+    #[cfg(target_arch = "x86_64")]
+    let ip = (*(context as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize;
     let me = libc::syscall(libc::SYS_gettid) as u64;
     if ASKED.compare_exchange(me, 0, AcqRel, Relaxed).is_ok() {
-        CALLS[0].store((*(context as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize, Relaxed);
+        CALLS[0].store(ip, Relaxed);
         let mut n = 1;
         if crate::arm64::caller().is_some() {
             crate::arm64::each_call(|call| {
@@ -132,7 +136,7 @@ unsafe extern "C" fn sample(_: libc::c_int, _: *mut libc::siginfo_t, context: *m
         ANSWER.store(n, Release);
         return;
     }
-    let at = (*(context as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize;
+    let at = ip;
     // Translated code has no address that means anything. The function that it
     // returns to does, and it is in the registers of the program at any time.
     let (kind, place) = if (HOST[0].load(Relaxed)..HOST[1].load(Relaxed)).contains(&at) {

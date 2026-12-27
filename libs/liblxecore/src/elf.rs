@@ -12,6 +12,8 @@ const ELFCLASS32: u8 = 1;
 const ELFCLASS64: u8 = 2;
 const EI_DATA: usize = 5;
 const ELFDATA2LSB: u8 = 1;
+#[cfg(target_arch = "aarch64")]
+const EM_AARCH64: u16 = 183;
 const ET_DYN: u16 = 3;
 const PT_INTERP: u32 = 3;
 const ELF64_E_TYPE: usize = 16;
@@ -35,6 +37,12 @@ pub(crate) fn diagnose_linux_binary(config: &LxeConfig, label: &str, path: &str)
         }
     };
     let Some(info) = inspect_elf(&file) else {
+        #[cfg(target_arch = "aarch64")]
+        println!(
+            "[ERROR]\t{}: '{}' is not a supported little-endian AArch64 or x86 ELF binary",
+            label, path
+        );
+        #[cfg(not(target_arch = "aarch64"))]
         println!(
             "[ERROR]\t{}: '{}' is not a supported little-endian x86 ELF binary",
             label, path
@@ -56,17 +64,18 @@ pub(crate) fn diagnose_linux_binary(config: &LxeConfig, label: &str, path: &str)
             println!("[ERROR]\t{}: missing PT_INTERP {}", label, interp);
             println!("[ERROR]\t{}: expected interpreter at {}", label, resolved);
             print_path_probe(label, &resolved);
-            print_path_probe(
-                label,
-                &linux_path_in_rootfs(
-                    &rootfs,
-                    if info.i386 {
-                        "/lib/i386-linux-gnu/ld-linux.so.2"
-                    } else {
-                        "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
-                    },
-                ),
-            );
+            let probe = if info.i386 {
+                "/lib/i386-linux-gnu/ld-linux.so.2"
+            } else {
+                "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+            };
+            #[cfg(target_arch = "aarch64")]
+            let probe = if info.aarch64 {
+                "/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
+            } else {
+                probe
+            };
+            print_path_probe(label, &linux_path_in_rootfs(&rootfs, probe));
         }
     }
 }
@@ -95,9 +104,12 @@ fn inspect_elf(file: &fs::File) -> Option<ElfDiag> {
     if data.len() < 52 || &data[..4] != b"\x7FELF" || data[EI_DATA] != ELFDATA2LSB {
         return None;
     }
-    let i386 = match (data[EI_CLASS], read_u16(data, 18)?) {
+    let machine = read_u16(data, 18)?;
+    let i386 = match (data[EI_CLASS], machine) {
         (ELFCLASS32, 3) => true,
         (ELFCLASS64, 62) if data.len() >= 64 => false,
+        #[cfg(target_arch = "aarch64")]
+        (ELFCLASS64, EM_AARCH64) if data.len() >= 64 => false,
         _ => return None,
     };
     let width = |data: &[u8], off| {
@@ -143,6 +155,8 @@ fn inspect_elf(file: &fs::File) -> Option<ElfDiag> {
 
     Some(ElfDiag {
         i386,
+        #[cfg(target_arch = "aarch64")]
+        aarch64: machine == EM_AARCH64,
         entry: width(data, ELF64_E_ENTRY)?,
         is_dyn: read_u16(data, ELF64_E_TYPE)? == ET_DYN,
         interp_path,

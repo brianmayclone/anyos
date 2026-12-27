@@ -1,6 +1,7 @@
 //! C level of `libSystem`. Functions with the same meaning and layout on
 //! both systems come from musl directly, see `symbols.rs`. These modules
 //! hold the ones where constants or structures differ.
+#[cfg(target_arch = "x86_64")]
 pub mod commpage;
 pub mod confine;
 pub mod catalog;
