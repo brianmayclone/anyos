@@ -41,3 +41,14 @@ OSStatus SecTrustSetOptions(CFTypeRef t, UInt32 o) { return 0; }
 OSStatus SecIdentityCopyCertificate(CFTypeRef i, CFTypeRef *out) { if (out) *out = NULL; return i ? -25300 : -50; }
 OSStatus SSLGetBufferedReadSize(CFTypeRef c, size_t *n) { if (n) *n = 0; return -909; } OSStatus SSLSetPeerID(CFTypeRef c, const void *id, size_t n) { return -909; }
 CFTypeRef SecIdentityCreate(CFAllocatorRef a, CFTypeRef c, CFTypeRef key) { return NULL; }
+// Older programs look for a policy. There is the common one for certificates.
+OSStatus SecPolicySearchCreate(int kind, const void *oid, const void *value, CFTypeRef *out) {
+  if (!out) return -50;
+  CFTypeRef one = SecPolicyCreateBasicX509(); CFMutableArrayRef all = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+  CFArrayAppendValue(all, one); CFRelease(one); *out = all; return 0;
+}
+OSStatus SecPolicySearchCopyNext(CFTypeRef search, CFTypeRef *out) {
+  if (!search || !out) return -50;
+  CFMutableArrayRef all = (CFMutableArrayRef)search; *out = NULL; if (!CFArrayGetCount(all)) return -25241; // no more policies
+  *out = CFRetain(CFArrayGetValueAtIndex(all, 0)); CFArrayRemoveValueAtIndex(all, 0); return 0;
+}
