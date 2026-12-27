@@ -390,7 +390,15 @@ class Guest:
         self.done = rb"lxe exit: tid=\d+ parent=" + tid + rb" code=0 "
         time.sleep(1)
 
-    def command(self, command, timeout=90, *, expected_status=0):
+    def finish_windows(self, expected, timeout=90):
+        """Wait for the end of a Windows program. The shell gets its result."""
+        out = self.wait(self.done.replace(b"code=0 ", rb"code=\d+ "), timeout)
+        check(re.search(rb"wxe run: process \d+ exited with %d\b" % expected, out)
+              and re.search(self.done.replace(b"code=0 ", b"code=%d " % expected), out),
+              f"the program or wxe run did not end with {expected}, see {self.log}")
+        return out
+
+    def command(self, command, timeout=90, *, expected_status=None):
         print(command, flush=True)
         self.enter(command)
         finished = self.done.replace(b"code=0 ", rb"code=(\d+) ")
@@ -398,6 +406,7 @@ class Guest:
         # repeats it. Then there is no such command, or another path than the
         # wanted one is missing.
         name = command.split()[0]
+        windows = command.startswith("wxe run ")
         repeated = rf"sys_spawn: FAILED path='/System/bin/(?!{re.escape(name)}')".encode() \
             + b"".join(re.escape(char).encode() + b"+" for char in name) + b"'"
         out = self.wait(finished + b"|" + repeated, timeout)
@@ -420,7 +429,7 @@ class Guest:
         sizes = [int(size) for size in re.findall(rb"/\.anysh_history size=(\d+) ", out)]
         before = sizes[-2] if len(sizes) > 1 else self.history
         extra = sizes[-1] - before - len(command) - 1 if sizes and before else 0
-        if status != expected_status and extra > 0:
+        if status != (expected_status or 0) and extra > 0 and not (windows and b"exited with" in out):
             print(f"typed again ({extra} keys too many):", command, flush=True)
             time.sleep(1)
             self.enter(command)
@@ -428,9 +437,14 @@ class Guest:
             status = int(re.search(finished, out)[1])
             sizes = [int(size) for size in re.findall(rb"/\.anysh_history size=(\d+) ", out)] or sizes
         self.history = sizes[-1] if sizes else 0
+        # A Windows program names its result, and the shell has to get the
+        # same one. The caller checks whether it is the right result.
+        ended = re.findall(rb"wxe run: process \d+ exited with (\d+)", out) \
+            if windows and expected_status is None else []
+        expected_status = int(ended[-1]) if ended else expected_status or 0
         check(status == expected_status,
               f"{command} returned {status}, expected {expected_status}, see {self.log}")
-        if status == 0:
+        if status == 0 or ended:
             check(b"[FATAL]" not in out and b"[ERROR]" not in out, f"{command} failed, see {self.log}")
         time.sleep(.65)
         return out
@@ -503,10 +517,11 @@ class Guest:
         for bits in (32, 64):
             # The detailed log goes through the serial port, and the picture of
             # the machine stops that for up to a tenth of a second. The test
-            # measures waits, so it runs without the log.
+            # measures waits, so it runs without the log. In a file there is only
+            # what the program says, and `&&` stands for its result.
             locks = self.command(f"sh /System/etc/quiet-locks{bits}")
             check(b"cannot start" not in locks, "the detailed log could not be turned off and on")
-            check(re.search(rb"\nlate 0\r?\nwxe run: process \d+ exited with 0\r?\nlocks passed\r?\n", locks), f"PE{bits} locks and waits failed")
+            check(re.search(rb"\nlate 0\r?\nlocks passed\r?\n", locks), f"PE{bits} locks and waits failed")
             pipes = self.command(f"wxe run /system/bin/pipes{bits}.exe")
             check(re.search(rb"wxe run: process \d+ exited with 0\b", pipes), f"PE{bits} pipes failed")
         released = self.command("wxe run /System/var/wxe/drive_c/released.exe")
@@ -607,8 +622,7 @@ class Guest:
             self.screenshot("windows-" + key)
             self.check_windows_dock(custom=False)
             self.key(key)
-        check(re.search(rb"wxe run: process \d+ exited with 42", self.wait(self.done)),
-              "incorrect Windows button IDs")
+        self.finish_windows(42)  # both button numbers
         time.sleep(.75)
         print("WXE i386 MessageBoxW", flush=True)
         self.enter("wxe run /system/bin/i386.exe dialog")
@@ -616,8 +630,7 @@ class Guest:
         self.screenshot("windows-i386")
         self.check_windows_dock(custom=False)
         self.key("esc")
-        check(re.search(rb"wxe run: process \d+ exited with 33", self.wait(self.done)),
-              "incorrect PE32 dialog result")
+        self.finish_windows(33)
         time.sleep(.75)
         print("WXE i386 dialog resources and controls", flush=True)
         self.enter("wxe run /system/bin/i386.exe template")
@@ -625,9 +638,8 @@ class Guest:
         self.screenshot("windows-i386-template")
         self.check_windows_dock(custom=True)
         self.key("esc")
-        out = self.wait(self.done)
-        check(re.search(rb"first_present tid=\d+ win=\d+ size=360x124", out)
-              and re.search(rb"wxe run: process \d+ exited with 34", out),
+        out = self.finish_windows(34)
+        check(re.search(rb"first_present tid=\d+ win=\d+ size=360x124", out),
               "incorrect standard or extended PE32 dialog result")
 
     def gui(self, lxe_only=False):
