@@ -1375,9 +1375,10 @@ impl Vm {
             | "__import_meta__" | "__import_wait__" | "__reexport__" | "__exports__")
     }
 
-    fn browser_window_global_set(&mut self, name: &str, value: &JsValue) {
+    /// Whether a setter took the value, so that nothing else may keep it.
+    fn browser_window_global_set(&mut self, name: &str, value: &JsValue) -> bool {
         if matches!(name, "window" | "self" | "globalThis") {
-            return;
+            return false;
         }
         let window = self.browser_global();
         if let JsValue::Object(window_obj) = &window {
@@ -1386,12 +1387,13 @@ impl Vm {
                 let outer = core::mem::replace(&mut self.current_property_name, String::from(name).into());
                 self.call_value(&setter, &[value.clone()], window.clone());
                 self.current_property_name = outer;
-                return;
+                return true;
             }
             window_obj
                 .borrow_mut()
                 .set(String::from(name), value.clone());
         }
+        false
     }
 
     /// `this` of a frame, see `CallFrame::global_this`.
@@ -2115,9 +2117,11 @@ impl Vm {
                             return JsValue::Undefined;
                         }
                     } else {
-                        self.browser_window_global_set(&name, &val);
+                        let taken = self.browser_window_global_set(&name, &val);
                         self.window_may_change(&name);
-                        self.globals.borrow_mut().set(name.into(), val);
+                        if !taken {
+                            self.globals.borrow_mut().set(name.into(), val);
+                        }
                     }
                 }
                 Op::StoreGlobalDirect(name_idx) => {
@@ -2147,9 +2151,11 @@ impl Vm {
                             return JsValue::Undefined;
                         }
                     } else {
-                        self.browser_window_global_set(&name, &val);
+                        let taken = self.browser_window_global_set(&name, &val);
                         self.window_may_change(&name);
-                        self.globals.borrow_mut().set(name.into(), val);
+                        if !taken {
+                            self.globals.borrow_mut().set(name.into(), val);
+                        }
                     }
                 }
                 Op::StoreName(name_idx, hint) => {
@@ -2263,9 +2269,11 @@ impl Vm {
                             return JsValue::Undefined;
                         }
                     } else {
-                        self.browser_window_global_set(&name, &val);
+                        let taken = self.browser_window_global_set(&name, &val);
                         self.window_may_change(&name);
-                        self.globals.borrow_mut().set(name.into(), val);
+                        if !taken {
+                            self.globals.borrow_mut().set(name.into(), val);
+                        }
                     }
                 }
                 Op::EnterWith => {
