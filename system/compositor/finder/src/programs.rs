@@ -9,12 +9,13 @@ pub fn is_program(path: &str) -> bool {
     if fd == u32::MAX {
         return false;
     }
-    let mut head = [0u8; 4];
+    let mut head = [0u8; 512];
     let read = fs::read(fd, &mut head);
     fs::close(fd);
-    // Flat programs begin with `_start`: push rax, then a call or its argument.
-    // The kernel has the same rule.
-    read == 4 && (head == *b"\x7fELF" || matches!(head, [0x50, 0xE8 | 0xBA, ..]))
+    // read() reports an error as u32::MAX
+    let head = head.get(..read as usize).unwrap_or(&[]);
+    // The rule of the kernel for flat programs, see task/loader/flat.rs
+    head.starts_with(b"\x7fELF") || (matches!(head, [0x50, 0x48 | 0x80.., ..]) && head.contains(&0))
 }
 
 /// Starts a program file. The user is asked first, unless it is part of anyOS
