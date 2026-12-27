@@ -40,6 +40,15 @@ pub enum Error {
 pub type Result<T> = core::result::Result<T, Error>;
 
 impl Error {
+    /// What to tell a user whose file could not be saved, for `i18n::t`.
+    pub fn save_message(self) -> &'static str {
+        match self {
+            Error::NoSpace => "Could not save the file: the disk is full",
+            Error::PermissionDenied => "Could not save the file: you may not change it",
+            _ => "Could not save the file",
+        }
+    }
+
     /// Convert a kernel errno value to an `Error`.
     pub fn from_errno(errno: u32) -> Error {
         match errno {
@@ -115,7 +124,7 @@ impl fmt::Display for Error {
             Error::NotADirectory => f.write_str("not a directory"),
             Error::IsADirectory => f.write_str("is a directory"),
             Error::InvalidInput => f.write_str("invalid input"),
-            Error::NoSpace => f.write_str("no space left"),
+            Error::NoSpace => f.write_str("the disk is full"),
             Error::BrokenPipe => f.write_str("broken pipe"),
             Error::TimedOut => f.write_str("timed out"),
             Error::ConnectionRefused => f.write_str("connection refused"),

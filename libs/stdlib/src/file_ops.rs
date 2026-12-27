@@ -190,28 +190,46 @@ fn copy_file(source: &str, before: &Stat, target: &str) -> Result {
         return Err(format!("cannot write '{}'", target));
     }
     fs::close(output);
-    // The old content stays until the new one is complete.
-    let Some(part) = (0..100)
+    replace(target, &old, |part| write_file(source, part)).unwrap_or_else(|| overwrite(source, target))
+}
+
+/// Writes a file with `write`, which gets the path to write to. The old content
+/// stays until the new one is complete, for example when the disk is full.
+pub fn save<E>(path: &str, write: impl Fn(&str) -> core::result::Result<(), E>) -> core::result::Result<(), E> {
+    match stat(path) {
+        None => write(path).inspect_err(|_| {
+            fs::unlink(path);
+        }),
+        Some(old) if old[0] == 0 && old[1] > 0 && kind_of(&old) == Kind::File => {
+            let output = fs::open(path, fs::O_WRITE);
+            fs::close(output);
+            let done = if output == u32::MAX { None } else { replace(path, &old, &write) };
+            done.unwrap_or_else(|| write(path))
+        }
+        Some(_) => write(path),
+    }
+}
+
+/// Puts a new file in the place of `target`. `None` if that is not possible
+/// here, then nothing has changed.
+fn replace<E>(target: &str, old: &Stat, write: impl Fn(&str) -> core::result::Result<(), E>) -> Option<core::result::Result<(), E>> {
+    let part = (0..100)
         .map(|n| join(parent(target), &format!(".copy-{}-{}", process::getpid(), n)))
         .find(|part| part.len() <= PATH_MAX && kind(part).is_none())
         .filter(|part| {
             let created = fs::open(part, fs::O_WRITE | fs::O_CREATE);
             fs::close(created);
             created != u32::MAX
-        })
-    else {
-        return overwrite(source, target);
-    };
-    let written = write_file(source, &part);
-    if written.is_ok() && same_owner(&part, &old) {
+        })?;
+    let written = write(&part);
+    if written.is_ok() && same_owner(&part, old) {
         fs::chmod(&part, old[5] as u16);
         if fs::rename(&part, target) == 0 {
-            return Ok(());
+            return Some(Ok(()));
         }
     }
     fs::unlink(&part);
-    written?;
-    overwrite(source, target)
+    written.err().map(Err)
 }
 
 /// Gives a new file the owner of the one that it replaces.

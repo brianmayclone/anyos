@@ -14,11 +14,12 @@ const NEW_COPY: &str = "/System/sysdb/config.db.good.new";
 const DAMAGED: &str = "/System/sysdb/config.db.damaged";
 const JOURNAL: &str = "/System/sysdb/config.db-journal";
 /// Tells notifyd what to show after each sign-in until the next start.
-const NOTICE: &str = "/tmp/.settings-restored";
+const NOTICE: &str = "/System/sysdb/restored";
 /// The first page of a database. A shorter file holds no settings.
 const SMALLEST: u32 = 4096;
 
 pub fn open() -> Result<(Database, Vec<RegistryEntry>), String> {
+    fs::unlink(NOTICE);
     let emptied = size(DB_PATH).is_some_and(|n| n < SMALLEST) && size(COPY).is_some();
     let mut reason = String::from("the file is empty");
     if !emptied {

@@ -6497,5 +6497,7 @@
   "External Code": "Externe Code",
   "The settings were damaged": "D Iistellige sind beschädigt gsi",
   "anyOS uses a copy from an earlier start.": "anyOS bruucht e Kopie vomene früenere Start.",
-  "anyOS uses the default settings.": "anyOS bruucht d Standardiistellige."
+  "anyOS uses the default settings.": "anyOS bruucht d Standardiistellige.",
+  "Could not save the file: the disk is full": "D Datei het nöd chönne gspeicheret werde: D Platte isch voll",
+  "Could not save the file: you may not change it": "D Datei het nöd chönne gspeicheret werde: Du dörfsch si nöd ändere"
 }

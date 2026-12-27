@@ -429,7 +429,9 @@ pub(crate) fn open_source(full: &FullMessage) {
     let data = full.raw.clone();
     save.on_click(move |_| {
         if let Some(path) = anyui::FileDialog::save_file(anyos_std::i18n::t("message.eml")) {
-            let _ = anyos_std::fs::write_bytes(&path, &data);
+            if let Err(error) = anyos_std::fs::write_bytes(&path, &data) {
+                anyui::MessageBox::show(anyui::MessageBoxType::Alert, t(error.save_message()), None);
+            }
         }
     });
     let close = pill(t("Close"));

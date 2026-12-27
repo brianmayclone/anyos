@@ -15,6 +15,8 @@ pub struct Redirect {
     pub both: bool,
     /// The open file after the first output.
     pub(crate) file: Option<alloc::rc::Rc<crate::fs::File>>,
+    /// Some output could not be written.
+    pub(crate) lost: Option<crate::error::Error>,
 }
 
 /// Input redirect descriptor.
@@ -91,6 +93,7 @@ pub(crate) fn parse_redirects(line: &str, cwd: &str, expand: &dyn Fn(&str) -> St
                     errors: pattern.starts_with('2'),
                     both: false,
                     file: None,
+                    lost: None,
                 }),
             );
         }

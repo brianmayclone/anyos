@@ -8,7 +8,7 @@ mod terminal;
 use anyos_std::{args, eprintln, format, fs, ipc, print, println, process, shell, String, Vec};
 use libshellcommon::{
     interpreter::{self, ShellAction, ShellOutput, ShellState},
-    LogicalOp, ScriptControl, ScriptExecResult, ScriptExecutor,
+    LogicalOp, ScriptControl, ScriptError, ScriptExecResult, ScriptExecutor, ShellStmt,
 };
 
 anyos_std::entry!(main);
@@ -69,8 +69,15 @@ fn relay(
         let count = if to_file { 0 } else { ipc::pipe_read(pipe, &mut buf) };
         if count == 0 || count == u32::MAX {
             if let Some(code) = exit {
+                let saved = output.take().map_or(Ok(()), shell::FileOutput::finish);
                 ipc::pipe_close(pipe);
-                return code;
+                return match saved {
+                    Ok(()) => code,
+                    Err(message) => {
+                        eprintln!("sh: {}", message);
+                        code.max(1)
+                    }
+                };
             }
             process::sleep(5);
             continue;
@@ -225,16 +232,23 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
     status
 }
 
+/// Runs one command. The next one finds the result in `$?`.
+fn step(state: &mut ShellState, line: &str) -> u32 {
+    let status = command(state, line);
+    anyos_std::env::set("?", &format!("{}", status));
+    status
+}
+
 fn run(state: &mut ShellState, line: &str) -> u32 {
     let Some(chain) = libshellcommon::split_logical_operators(line) else {
-        return command(state, line.trim());
+        return step(state, line.trim());
     };
     let mut status = 0;
     for (op, cmd) in chain {
         if (op == LogicalOp::And && status != 0) || (op == LogicalOp::Or && status == 0) {
             continue;
         }
-        status = command(state, cmd.trim());
+        status = step(state, cmd.trim());
     }
     status
 }
@@ -263,11 +277,21 @@ fn run_file(state: &mut ShellState, path: &str, args: &[String]) -> u32 {
         libshellcommon::set_script_args(&script.path, args);
         libshellcommon::parse_shell_program(&script.commands)
     });
+    run_program(state, program, 127)
+}
+
+/// `-c` takes the same as a file: several lines, loops and conditions.
+fn run_text(state: &mut ShellState, text: &str) -> u32 {
+    let commands = libshellcommon::parse_shell_script(text);
+    run_program(state, libshellcommon::parse_shell_program(&commands), 2)
+}
+
+fn run_program(state: &mut ShellState, program: Result<Vec<ShellStmt>, ScriptError>, wrong: u32) -> u32 {
     match program {
         Ok(program) => libshellcommon::run_shell_program(&program, &mut Script(state)).status,
         Err(error) => {
             eprintln!("{}", error.message());
-            127
+            wrong
         }
     }
 }
@@ -301,7 +325,7 @@ fn main() -> u32 {
     state.cwd = cwd();
     state.pipe_counter = process::getpid().wrapping_mul(65536);
     if let Some(line) = raw.strip_prefix("-c ").or_else(|| raw.strip_prefix("-lc ")) {
-        return run(&mut state, &script(line.trim()));
+        return run_text(&mut state, &script(line.trim()));
     }
     if let Some(size) = raw.strip_prefix("-t") {
         return terminal::run(&mut state, size);

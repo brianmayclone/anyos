@@ -700,10 +700,12 @@ fn save_file() {
     // Encode to BMP
     let bmp_size = 54 + total * 4;
     let mut bmp_buf = vec![0u8; bmp_size];
-    match libimage_client::encode_bmp(&pixels, CANVAS_W, CANVAS_H, &mut bmp_buf) {
-        Ok(written) => {
-            let _ = anyos_std::fs::write_bytes(&path, &bmp_buf[..written]);
-        }
-        Err(_) => {}
-    }
+    let message = match libimage_client::encode_bmp(&pixels, CANVAS_W, CANVAS_H, &mut bmp_buf) {
+        Ok(written) => match anyos_std::fs::write_bytes(&path, &bmp_buf[..written]) {
+            Ok(()) => return,
+            Err(error) => error.save_message(),
+        },
+        Err(_) => "Could not save the file",
+    };
+    ui::MessageBox::show(ui::MessageBoxType::Alert, anyos_std::i18n::t(message), None);
 }

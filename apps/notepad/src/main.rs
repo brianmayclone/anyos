@@ -326,9 +326,9 @@ fn save_as() {
 
 fn save_to(path: String) {
     let s = app();
-    let saved = s.editor.text_bytes().is_some_and(|data| anyos_std::fs::write_bytes(&path, &data).is_ok());
-    if !saved {
-        return complain("Could not save the file");
+    let Some(data) = s.editor.text_bytes() else { return complain("Could not save the file") };
+    if let Err(error) = anyos_std::fs::write_bytes(&path, &data) {
+        return complain(error.save_message());
     }
     s.file_path = path;
     s.modified = false;

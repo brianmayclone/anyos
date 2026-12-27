@@ -8401,5 +8401,7 @@
   "External Code": "Codice esterno",
   "The settings were damaged": "Le impostazioni erano danneggiate",
   "anyOS uses a copy from an earlier start.": "anyOS usa una copia di un avvio precedente.",
-  "anyOS uses the default settings.": "anyOS usa le impostazioni predefinite."
+  "anyOS uses the default settings.": "anyOS usa le impostazioni predefinite.",
+  "Could not save the file: the disk is full": "Impossibile salvare il file: il disco è pieno",
+  "Could not save the file: you may not change it": "Impossibile salvare il file: non hai il permesso di modificarlo"
 }

@@ -4,12 +4,7 @@ use crate::{env, format, fs, icons, String};
 
 /// Search PATH env var for `cmd`. Returns the full path or None.
 pub fn resolve_from_path(cmd: &str) -> Option<String> {
-    let mut path_buf = [0u8; 256];
-    let len = env::get("PATH", &mut path_buf);
-    if len == u32::MAX {
-        return None;
-    }
-    let path_str = core::str::from_utf8(&path_buf[..len as usize]).ok()?;
+    let path_str = env::value("PATH")?;
     let mut stat_buf = [0u32; 7];
     for dir in path_str.split(':') {
         let dir = dir.trim();

@@ -368,6 +368,7 @@ fn run(o: &Opts) -> i32 {
 
     let start_ms = sys::uptime_ms();
     let mut last_progress = start_ms;
+    let mut failed = false;
 
     loop {
         if let Some(c) = o.count {
@@ -379,6 +380,7 @@ fn run(o: &Opts) -> i32 {
         let n = fs::read(in_fd, &mut buf[..]);
         if n == u32::MAX {
             anyos_std::println!("dd: read error");
+            failed = true;
             break;
         }
         if n == 0 {
@@ -404,6 +406,7 @@ fn run(o: &Opts) -> i32 {
 
         if !write_all(out_fd, &buf[..out_len]) {
             anyos_std::println!("dd: write error");
+            failed = true;
             break;
         }
 
@@ -427,14 +430,17 @@ fn run(o: &Opts) -> i32 {
 
     let end_ms = sys::uptime_ms();
 
-    if o.conv.fsync {
-        fs::fsync(out_fd as i32);
+    // Some file systems only know now that the disk is full.
+    if o.conv.fsync && !fs::fsync(out_fd as i32) {
+        anyos_std::println!("dd: write error");
+        failed = true;
     }
     if in_fd != 0 {
         fs::close(in_fd);
     }
-    if out_fd != 1 {
-        fs::close(out_fd);
+    if out_fd != 1 && fs::close(out_fd) != 0 {
+        anyos_std::println!("dd: write error");
+        failed = true;
     }
 
     print_summary(
@@ -446,26 +452,25 @@ fn run(o: &Opts) -> i32 {
         end_ms.wrapping_sub(start_ms),
         &o.status,
     );
-    0
+    failed as i32
 }
 
-fn main() {
+fn main() -> u32 {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     let raw = raw.trim();
 
     if raw == "--help" || raw == "-h" {
         anyos_std::print!("{}", HELP);
-        return;
+        return 0;
     }
 
     match parse_args(raw) {
-        Ok(o) => {
-            run(&o);
-        }
+        Ok(o) => run(&o) as u32,
         Err(e) => {
             anyos_std::println!("{}", e);
             anyos_std::println!("Try 'dd --help' for usage.");
+            1
         }
     }
 }

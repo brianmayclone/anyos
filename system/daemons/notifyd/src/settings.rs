@@ -2,8 +2,8 @@
 use alloc::string::String;
 use anyos_std::{fs, i18n::t};
 
-/// confd leaves here what it used instead. The file is gone after a restart.
-const NOTICE: &str = "/tmp/.settings-restored";
+/// confd leaves here what it used instead. Its next start removes the file.
+const NOTICE: &str = "/System/sysdb/restored";
 
 /// Title and text of the message
 pub fn restored() -> Option<(&'static str, String)> {

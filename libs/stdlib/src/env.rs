@@ -35,8 +35,26 @@ pub fn unset(key: &str) -> u32 {
     syscall2(SYS_SETENV, key_buf.as_ptr() as u64, 0)
 }
 
+/// Get an environment variable of any length.
+pub fn value(key: &str) -> Option<crate::String> {
+    let mut buf = crate::vec![0u8; 512];
+    loop {
+        let len = get(key, &mut buf);
+        if len == u32::MAX {
+            return None;
+        }
+        let len = len as usize;
+        if len <= buf.len() {
+            buf.truncate(len);
+            return Some(crate::String::from_utf8_lossy(&buf).into_owned());
+        }
+        buf.resize(len, 0);
+    }
+}
+
 /// Get an environment variable. Returns the value length, or u32::MAX if not found.
-/// The value is written to `buf` (null-terminated if space permits).
+/// The value is written to `buf` (null-terminated if space permits). The length
+/// can be larger than `buf`, see [`value`].
 pub fn get(key: &str, buf: &mut [u8]) -> u32 {
     let mut key_buf = [0u8; 65];
     let klen = key.len().min(64);

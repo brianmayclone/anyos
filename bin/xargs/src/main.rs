@@ -15,20 +15,16 @@ fn resolve_command(cmd: &str) -> String {
     if cmd.starts_with('/') || cmd.starts_with("./") {
         return String::from(cmd);
     }
-    let mut path_buf = [0u8; 256];
-    let len = anyos_std::env::get("PATH", &mut path_buf);
-    if len != u32::MAX {
-        if let Ok(path_str) = core::str::from_utf8(&path_buf[..len as usize]) {
-            let mut stat_buf = [0u32; 7];
-            for dir in path_str.split(':') {
-                let dir = dir.trim();
-                if dir.is_empty() {
-                    continue;
-                }
-                let candidate = format!("{}/{}", dir, cmd);
-                if fs::stat(&candidate, &mut stat_buf) == 0 && stat_buf[0] == 0 {
-                    return candidate;
-                }
+    if let Some(path_str) = anyos_std::env::value("PATH") {
+        let mut stat_buf = [0u32; 7];
+        for dir in path_str.split(':') {
+            let dir = dir.trim();
+            if dir.is_empty() {
+                continue;
+            }
+            let candidate = format!("{}/{}", dir, cmd);
+            if fs::stat(&candidate, &mut stat_buf) == 0 && stat_buf[0] == 0 {
+                return candidate;
             }
         }
     }

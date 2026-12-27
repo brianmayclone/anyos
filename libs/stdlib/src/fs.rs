@@ -658,9 +658,14 @@ impl File {
     /// Close the file. Tells if written data has not arrived, which some file
     /// systems only know now. Dropping the file does not.
     pub fn finish(self) -> error::Result<()> {
-        let closed = close(self.fd);
+        let closed = syscall1(SYS_CLOSE, self.fd as u64);
         core::mem::forget(self);
-        if closed == u32::MAX { Err(error::Error::Other(5)) } else { Ok(()) }
+        error::Error::from_syscall(closed).map(|_| ())
+    }
+
+    pub(crate) fn put(&self, buf: &[u8]) -> error::Result<usize> {
+        let written = syscall3(SYS_WRITE, self.fd as u64, buf.as_ptr() as u64, buf.len() as u64);
+        error::Error::from_syscall(written).map(|n| n as usize)
     }
 
     /// Get file metadata via fstat.
@@ -687,13 +692,7 @@ impl Read for File {
 
 impl Write for File {
     fn write(&mut self, buf: &[u8]) -> error::Result<usize> {
-        let raw = syscall3(
-            SYS_WRITE,
-            self.fd as u64,
-            buf.as_ptr() as u64,
-            buf.len() as u64,
-        ) as u32;
-        error::Error::from_syscall(raw).map(|n| n as usize)
+        self.put(buf)
     }
 }
 
@@ -736,11 +735,14 @@ pub fn read_to_vec(path: &str) -> error::Result<Vec<u8>> {
     Ok(v)
 }
 
-/// Write bytes to a file (creates or truncates).
+/// Write bytes to a file, which may exist. If this fails, for example because
+/// the disk is full, the file is as it was before.
 pub fn write_bytes(path: &str, data: &[u8]) -> error::Result<()> {
-    let mut file = File::create(path)?;
-    file.write_all(data)?;
-    file.finish()
+    crate::file_ops::save(path, |path| {
+        let mut file = File::create(path)?;
+        file.write_all(data)?;
+        file.finish()
+    })
 }
 
 // =========================================================================

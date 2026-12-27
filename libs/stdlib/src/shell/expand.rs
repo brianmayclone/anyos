@@ -17,14 +17,11 @@ pub fn expand_tilde(token: &str) -> String {
     if !token.starts_with('~') {
         return String::from(token);
     }
-    let mut home_buf = [0u8; 128];
-    let hlen = env::get("HOME", &mut home_buf);
-    if hlen == u32::MAX || hlen == 0 {
+    let Some(home) = env::value("HOME").filter(|home| !home.is_empty()) else {
         return String::from(token);
-    }
-    let home = core::str::from_utf8(&home_buf[..hlen as usize]).unwrap_or("");
+    };
     if token.len() == 1 {
-        String::from(home)
+        home
     } else if token.as_bytes()[1] == b'/' {
         format!("{}{}", home, &token[1..])
     } else {
@@ -124,62 +121,22 @@ fn expand_inserted(token: &str, fields: bool) -> String {
                     i = start;
                 }
             } else if bytes[i + 1] == b'?' {
-                let mut val_buf = [0u8; 32];
-                let vlen = env::get("?", &mut val_buf);
-                if vlen != u32::MAX {
-                    if let Ok(v) = core::str::from_utf8(&val_buf[..vlen as usize]) {
-                        result.push_str(v);
-                    }
-                } else {
-                    result.push('0');
-                }
+                result.push_str(&env::value("?").unwrap_or_else(|| String::from("0")));
                 i += 2;
             } else if bytes[i + 1] == b'@' {
-                let mut val_buf = [0u8; 512];
-                let vlen = env::get("@", &mut val_buf);
-                if vlen != u32::MAX {
-                    if let Ok(v) = core::str::from_utf8(&val_buf[..vlen as usize]) {
-                        result.push_str(v);
-                    }
-                }
+                result.push_str(&env::value("@").unwrap_or_default());
                 i += 2;
             } else if bytes[i + 1] == b'*' {
-                let mut val_buf = [0u8; 512];
-                let vlen = env::get("@", &mut val_buf);
-                if vlen != u32::MAX {
-                    if let Ok(v) = core::str::from_utf8(&val_buf[..vlen as usize]) {
-                        result.push_str(v);
-                    }
-                }
+                result.push_str(&env::value("@").unwrap_or_default());
                 i += 2;
             } else if bytes[i + 1] == b'#' {
-                let mut val_buf = [0u8; 32];
-                let vlen = env::get("#", &mut val_buf);
-                if vlen != u32::MAX {
-                    if let Ok(v) = core::str::from_utf8(&val_buf[..vlen as usize]) {
-                        result.push_str(v);
-                    }
-                } else {
-                    result.push('0');
-                }
+                result.push_str(&env::value("#").unwrap_or_else(|| String::from("0")));
                 i += 2;
             } else if bytes[i + 1] == b'!' {
-                let mut val_buf = [0u8; 32];
-                let vlen = env::get("!", &mut val_buf);
-                if vlen != u32::MAX {
-                    if let Ok(v) = core::str::from_utf8(&val_buf[..vlen as usize]) {
-                        result.push_str(v);
-                    }
-                }
+                result.push_str(&env::value("!").unwrap_or_default());
                 i += 2;
             } else if bytes[i + 1] == b'-' {
-                let mut val_buf = [0u8; 32];
-                let vlen = env::get("-", &mut val_buf);
-                if vlen != u32::MAX {
-                    if let Ok(v) = core::str::from_utf8(&val_buf[..vlen as usize]) {
-                        result.push_str(v);
-                    }
-                }
+                result.push_str(&env::value("-").unwrap_or_default());
                 i += 2;
             } else if bytes[i + 1] == b'$' {
                 result.push_str(&format!("{}", process::getpid()));
@@ -192,13 +149,7 @@ fn expand_inserted(token: &str, fields: bool) -> String {
                 }
                 if end > start {
                     let var_name = &token[start..end];
-                    let mut val_buf = [0u8; 512];
-                    let vlen = env::get(var_name, &mut val_buf);
-                    if vlen != u32::MAX {
-                        if let Ok(v) = core::str::from_utf8(&val_buf[..vlen as usize]) {
-                            result.push_str(v);
-                        }
-                    }
+                    result.push_str(&env::value(var_name).unwrap_or_default());
                     i = end;
                 } else {
                     result.push('$');
@@ -237,14 +188,14 @@ fn expand_inserted(token: &str, fields: bool) -> String {
 
 fn expand_braced_param(expr: &str) -> String {
     if let Some(name) = expr.strip_prefix('#') {
-        return format!("{}", read_env(name).unwrap_or_default().len());
+        return format!("{}", env::value(name).unwrap_or_default().len());
     }
 
     for op in [":-", ":=", ":?", ":+", "-", "=", "?", "+"] {
         if let Some(pos) = expr.find(op) {
             let name = expr[..pos].trim();
             let word = &expr[pos + op.len()..];
-            let value = read_env(name);
+            let value = env::value(name);
             let is_set = value.is_some();
             let is_nonempty = value.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
             let colon = op.starts_with(':');
@@ -285,18 +236,7 @@ fn expand_braced_param(expr: &str) -> String {
         }
     }
 
-    read_env(expr).unwrap_or_default()
-}
-
-pub(super) fn read_env(name: &str) -> Option<String> {
-    let mut val_buf = [0u8; 512];
-    let vlen = env::get(name, &mut val_buf);
-    if vlen == u32::MAX {
-        return None;
-    }
-    core::str::from_utf8(&val_buf[..vlen as usize])
-        .ok()
-        .map(String::from)
+    env::value(expr).unwrap_or_default()
 }
 
 fn expand_vars_vec(tokens: Vec<String>) -> Vec<String> {
@@ -304,7 +244,7 @@ fn expand_vars_vec(tokens: Vec<String>) -> Vec<String> {
     for token in tokens {
         if matches!(token.trim_start_matches(QUOTED), "$@" | "$*") {
             // The arguments of a script, each one a word as it was given.
-            let args = read_env("@").unwrap_or_default();
+            let args = env::value("@").unwrap_or_default();
             words.extend(tokenize(&args).iter().map(|arg| literal(arg)));
             continue;
         }

@@ -20,13 +20,7 @@ fn main() {
     }
 
     // Read PATH from environment (fallback to defaults)
-    let mut path_buf = [0u8; 256];
-    let len = anyos_std::env::get("PATH", &mut path_buf);
-    let path_str = if len != u32::MAX {
-        core::str::from_utf8(&path_buf[..len as usize]).unwrap_or("/System/bin:/System")
-    } else {
-        "/System/bin:/System"
-    };
+    let path_str = anyos_std::env::value("PATH").unwrap_or_else(|| "/System/bin:/System".into());
 
     let mut stat_buf = [0u32; 7];
 

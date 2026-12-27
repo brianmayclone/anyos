@@ -2390,8 +2390,10 @@ impl BackgroundJob {
     fn finish(&mut self, status: u32) {
         self.finished = true;
         self.exit_code = status;
-        if let Some(mut output) = self.output.take() {
-            output.save(true);
+        if let Some(output) = self.output.take() {
+            if output.finish().is_err() {
+                self.exit_code = status.max(1);
+            }
         }
         for pipe in [self.pipe_id, self.stdin_pipe].into_iter().chain(self.extra_pipes.drain(..)) {
             if pipe != 0 {
@@ -2986,6 +2988,11 @@ impl Shell {
         if let Some(captured) = buf.capture.take() {
             if let Some(ref mut redir) = redirect {
                 write_redirect(redir, &captured);
+                if let Err(message) = anyos_std::shell::finish_redirect(redir) {
+                    buf.write_str(&message);
+                    buf.write_str("\n");
+                    self.chain_last_success = false;
+                }
             }
         }
 
@@ -4978,7 +4985,8 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
         let pipe_id = fp.pipe_id;
         let stdin_pipe_id = fp.stdin_pipe;
         let extra_pipes: Vec<u32> = fp.extra_pipes.clone();
-        let exit_code = status;
+        let saved = fp.output.take().map_or(Ok(()), FileOutput::finish);
+        let exit_code = if saved.is_ok() { status } else { status.max(1) };
         sess.fg_proc = None;
         if pipe_id != 0 {
             ipc::pipe_close(pipe_id);
@@ -4991,6 +4999,10 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
             ipc::pipe_close(p);
         }
 
+        if let Err(message) = saved {
+            sess.buf.write_str(&message);
+            sess.buf.write_str("\n");
+        }
         if exit_code != 0 && exit_code != u32::MAX {
             sess.buf.current_fg = COLOR_DIM;
             let msg = anyos_std::i18n::tf("Process exited with code {}\n", &[&(exit_code)]);

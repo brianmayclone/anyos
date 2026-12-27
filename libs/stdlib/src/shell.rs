@@ -35,7 +35,7 @@ pub use glob::{glob_match, has_glob_chars};
 pub use pipeline::{
     create_job_pipe, has_pipe, run_pipeline, run_pipeline_err, spawn_job, InputFeed, PipelineResult,
 };
-pub use redirect::{open_redirect, parse_input_redirect, parse_redirects, write_redirect, FileOutput};
+pub use redirect::{finish_redirect, open_redirect, parse_input_redirect, parse_redirects, write_redirect, FileOutput};
 pub use resolve::{is_app, resolve_cmd_path, resolve_from_applications, resolve_from_path};
 pub use substitution::capture_command_output;
 

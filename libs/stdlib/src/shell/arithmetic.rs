@@ -1,7 +1,6 @@
 //! `$((expression))`.
 
-use crate::String;
-use super::expand::read_env;
+use crate::{env, String};
 
 pub(super) fn eval_arithmetic(expr: &str) -> i64 {
     let mut parser = ArithParser {
@@ -64,7 +63,7 @@ impl<'a> ArithParser<'a> {
         }
         if self.peek_is_name_start() {
             let name = self.parse_name();
-            return read_env(&name)
+            return env::value(&name)
                 .and_then(|s| s.parse::<i64>().ok())
                 .unwrap_or(0);
         }

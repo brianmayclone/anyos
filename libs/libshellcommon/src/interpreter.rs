@@ -361,7 +361,7 @@ impl ShellState {
 
         // Try app-specific builtins first
         if app.handle(cmd, args, self, out) {
-            self.flush_capture(capture_buf, redirect);
+            self.flush_capture(capture_buf, redirect, out);
             return actions_one(ShellAction::Done);
         }
 
@@ -415,12 +415,12 @@ impl ShellState {
                     self.line.cursor = saved_cursor;
                     return result;
                 }
-                self.flush_capture(capture_buf, redirect);
+                self.flush_capture(capture_buf, redirect, out);
                 return actions_one(ShellAction::Done);
             }
             "source" | "." => self.cmd_source(args, out, app),
             "su" => {
-                self.flush_capture(capture_buf, redirect);
+                self.flush_capture(capture_buf, redirect, out);
                 let parts_vec: Vec<&str> = args.split_whitespace().collect();
                 let username = if parts_vec.is_empty() {
                     "root"
@@ -439,7 +439,7 @@ impl ShellState {
             }
             "jobs" => self.cmd_jobs(out),
             "fg" => {
-                self.flush_capture(capture_buf, redirect);
+                self.flush_capture(capture_buf, redirect, out);
                 return self.cmd_fg(out);
             }
             "bg" => self.cmd_bg(out),
@@ -460,15 +460,16 @@ impl ShellState {
             }
         }
 
-        self.flush_capture(capture_buf, redirect);
+        self.flush_capture(capture_buf, redirect, out);
         actions_one(ShellAction::Done)
     }
 
-    fn flush_capture(&self, capture_buf: Option<String>, redirect: Option<shell::Redirect>) {
-        if let Some(captured) = capture_buf {
-            if let Some(mut redir) = redirect {
-                shell::write_redirect(&mut redir, &captured);
-            }
+    fn flush_capture(&mut self, captured: Option<String>, redirect: Option<shell::Redirect>, out: &mut dyn ShellOutput) {
+        let (Some(captured), Some(mut redirect)) = (captured, redirect) else { return };
+        shell::write_redirect(&mut redirect, &captured);
+        if let Err(message) = shell::finish_redirect(&mut redirect) {
+            out.write_line(&message);
+            self.chain_last_success = false;
         }
     }
 
@@ -627,13 +628,10 @@ impl ShellState {
             }
             env::set(key, value);
         } else {
-            let mut val_buf = [0u8; 256];
-            let len = env::get(args, &mut val_buf);
-            if len != u32::MAX {
-                let val = core::str::from_utf8(&val_buf[..len as usize]).unwrap_or("");
+            if let Some(val) = env::value(args) {
                 out.write_str(args);
                 out.write_char('=');
-                out.write_line(val);
+                out.write_line(&val);
             } else {
                 out.write_str("set: '");
                 out.write_str(args);
@@ -672,9 +670,7 @@ impl ShellState {
                 env::set(key, value);
             }
         } else {
-            let mut val_buf = [0u8; 256];
-            let len = env::get(args, &mut val_buf);
-            if len == u32::MAX {
+            if env::get(args, &mut []) == u32::MAX {
                 env::set(args, "");
             }
         }

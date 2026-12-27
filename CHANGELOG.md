@@ -7,6 +7,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 Focus: Stabilize ([what that means](docs/releases.md)).
 
 - **Settings survive a power failure.** If the power goes while anyOS saves, the last change is there completely or not at all. Before, the file with all settings could be damaged, and services no longer started. If the file is damaged for another reason, anyOS starts with a copy of an earlier start and tells you.
+- **A full disk no longer costs you a file.** If a program cannot save, the old file stays as it was. Notepad, Paint and anyMail say that the disk is full, and commands such as `ls > file` and `dd` report the error instead of success.
+- **Scripts and `sh -c`:** a command that failed is recognized as failed (`$?`), `sh -c` takes several lines and loops, quoted text can go over several lines, and long variables no longer end the shell.
 - **Surf remembers what you chose on a website**, also after you close it: sign-ins and answers to cookie notices stay until they expire. Before, some pages asked again on each visit. *Delete Website Data* in the settings removes all of it. The notices of Commerzbank, Vodafone, Aldi Nord, DKB and the Bundesagentur für Arbeit, which were missing, appear.
 - **Surf, web pages:** pages that choose their look with *true* and *false* now get both. The switches of MediaMarkt and Saturn were bare circles before. Pages that load many small program parts, such as those of ING and Aldi Nord, are complete.
 - **Surf, tabs:** closing a tab while it loads no longer stops the pages in the other tabs. They stayed visible, but menus, buttons and notices did nothing until another tab was opened. More than 16 tabs also work now.

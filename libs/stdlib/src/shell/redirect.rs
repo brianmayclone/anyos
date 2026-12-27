@@ -2,7 +2,7 @@
 
 use super::expand::expand_word;
 use crate::shell_line::{self, InputRedirect, Redirect};
-use crate::{fs, ipc, process, String};
+use crate::{format, fs, ipc, process, String};
 
 /// Takes `>`, `>>`, `2>` and the like out of a line. The name of the file can
 /// have quotes and variables.
@@ -40,10 +40,25 @@ pub fn write_redirect(redirect: &mut Redirect, data: impl AsRef<[u8]>) {
     let Some(file) = &redirect.file else { return };
     let mut data = data.as_ref();
     while !data.is_empty() {
-        match fs::write(file.fd(), data) {
-            0 | u32::MAX => return,
-            n => data = &data[(n as usize).min(data.len())..],
+        match file.put(data) {
+            Ok(0) => return,
+            Ok(n) => data = &data[n.min(data.len())..],
+            Err(error) => {
+                redirect.lost.get_or_insert(error);
+                return;
+            }
         }
+    }
+}
+
+/// Closes the file after the last output. The error is a message for the user
+/// if something did not arrive. The command has failed then.
+pub fn finish_redirect(redirect: &mut Redirect) -> Result<(), String> {
+    // Some file systems only know now that the disk is full.
+    let closed = redirect.file.take().and_then(alloc::rc::Rc::into_inner).map_or(Ok(()), fs::File::finish);
+    match redirect.lost.take().map_or(closed, Err) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(format!("cannot write '{}': {}", redirect.target, error)),
     }
 }
 
@@ -65,6 +80,12 @@ impl FileOutput {
     /// Nothing is left for the terminal.
     pub fn is_all(&self) -> bool {
         !self.own_pipe
+    }
+
+    /// Writes all that is left, see [`finish_redirect`].
+    pub fn finish(mut self) -> Result<(), String> {
+        self.save(true);
+        finish_redirect(&mut self.redirect)
     }
 
     /// Writes what is there. A program that prints a lot gets a part of each

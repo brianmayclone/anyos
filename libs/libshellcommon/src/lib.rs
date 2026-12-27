@@ -170,14 +170,7 @@ pub trait ScriptExecutor {
         anyos_std::env::unset(name);
     }
     fn get_var(&mut self, name: &str) -> Option<String> {
-        let mut buf = [0u8; 512];
-        let len = anyos_std::env::get(name, &mut buf);
-        if len == u32::MAX {
-            return None;
-        }
-        core::str::from_utf8(&buf[..len as usize])
-            .ok()
-            .map(String::from)
+        anyos_std::env::value(name)
     }
     fn expand_words(&mut self, words: &str) -> Vec<String>;
     fn error(&mut self, message: &str);
@@ -265,9 +258,15 @@ pub fn parse_shell_script(text: &str) -> Vec<String> {
     let mut commands = Vec::new();
     let mut pending = String::new();
 
-    for (idx, raw) in text.split('\n').enumerate() {
+    let mut rest = Some(text);
+    let mut idx = 0;
+    while let Some(text) = rest {
+        let raw = &text[..logical_line(text)];
+        rest = text.get(raw.len() + 1..);
         let line = raw.trim_end_matches('\r');
-        if idx == 0 && line.starts_with("#!") {
+        let first = idx == 0;
+        idx += 1;
+        if first && line.starts_with("#!") {
             continue;
         }
 
@@ -1145,14 +1144,7 @@ fn get_env_usize(name: &str) -> Option<usize> {
 }
 
 fn get_env_string(name: &str) -> Option<String> {
-    let mut buf = [0u8; 512];
-    let len = anyos_std::env::get(name, &mut buf);
-    if len == u32::MAX {
-        return None;
-    }
-    core::str::from_utf8(&buf[..len as usize])
-        .ok()
-        .map(String::from)
+    anyos_std::env::value(name)
 }
 
 fn read_file_to_vec(path: &str) -> Option<Vec<u8>> {
@@ -1179,7 +1171,26 @@ fn read_file_to_vec(path: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Length of the next line. A quote that is still open at its end goes on in
+/// the following lines. One that is never closed does not.
+fn logical_line(text: &str) -> usize {
+    let first = text.find('\n').unwrap_or(text.len());
+    let mut end = first;
+    while scan_line(&text[..end]).1 {
+        if end == text.len() {
+            return first;
+        }
+        end = text[end + 1..].find('\n').map_or(text.len(), |n| end + 1 + n);
+    }
+    end
+}
+
 fn strip_inline_comment(line: &str) -> &str {
+    scan_line(line).0
+}
+
+/// The text before a comment, and whether a quote is still open after it.
+fn scan_line(line: &str) -> (&str, bool) {
     let bytes = line.as_bytes();
     let mut i = 0;
     let mut in_single = false;
@@ -1199,14 +1210,14 @@ fn strip_inline_comment(line: &str) -> &str {
             }
             b'#' if !in_single && !in_double => {
                 if i == 0 || bytes[i - 1] == b' ' || bytes[i - 1] == b'\t' {
-                    return &line[..i];
+                    return (&line[..i], false);
                 }
                 i += 1;
             }
             _ => i += 1,
         }
     }
-    line
+    (line, in_single || in_double)
 }
 
 fn line_has_continuation(line: &str) -> bool {
@@ -1743,12 +1754,7 @@ impl History {
 
     /// Return the path to the history file: `$HOME/.anysh_history`.
     fn history_path() -> Option<String> {
-        let mut buf = [0u8; 128];
-        let len = anyos_std::env::get("HOME", &mut buf);
-        if len == u32::MAX {
-            return None;
-        }
-        let home = core::str::from_utf8(&buf[..len as usize]).ok()?;
+        let home = anyos_std::env::value("HOME")?;
         Some(format!("{}/{}", home, HISTORY_FILENAME))
     }
 

@@ -200,7 +200,7 @@ mod fs {
     }
 }
 
-use file_ops::{copy, is_system_folder, make_folder, remove, rename};
+use file_ops::{copy, is_system_folder, make_folder, remove, rename, save};
 use std::fs as host;
 
 /// Longer than one block
@@ -319,6 +319,33 @@ fn a_full_disk_costs_nothing() {
     assert!(rename("/real/a", "/usb/a").is_err());
     assert!(has("/usb/a", 3) && has("/real/a", 1) && has("/real/b", 2));
     assert_eq!((names("/real"), names("/usb")), (vec!["a".into(), "b".into()], vec!["a".into()]));
+    end();
+}
+
+#[test]
+fn a_program_that_can_not_save_keeps_the_old_file() {
+    start("save");
+    let write = |seed: u8| {
+        move |path: &str| {
+            let file = fs::open(path, fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC);
+            let data = text(seed);
+            let done = file != u32::MAX && fs::write(file, &data) as usize == data.len();
+            fs::close(file);
+            if done { Ok(()) } else { Err(()) }
+        }
+    };
+    fs::with(|disk| disk.room = Some(300_000));
+    assert!(save("/real/a", write(5)).is_err() && save("/real/new", write(5)).is_err());
+    assert!(has("/real/a", 1));
+    fs::with(|disk| disk.room = None);
+    save("/real/a", write(5)).unwrap();
+    save("/real/new", write(6)).unwrap();
+    assert!(has("/real/a", 5) && has("/real/new", 6));
+    // Where no second file can be made, it is written directly.
+    fs::with(|disk| disk.closed = "/real".into());
+    save("/real/b", write(7)).unwrap();
+    assert!(has("/real/b", 7));
+    assert_eq!(names("/real"), ["a", "b", "new"]);
     end();
 }
 

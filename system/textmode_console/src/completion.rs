@@ -84,19 +84,15 @@ pub fn complete_command(prefix: &str) -> Vec<String> {
         }
     }
 
-    let mut path_buf = [0u8; 256];
-    let plen = env::get("PATH", &mut path_buf);
-    if plen != u32::MAX && plen > 0 {
-        if let Ok(path_str) = core::str::from_utf8(&path_buf[..plen as usize]) {
-            for dir in path_str.split(':') {
-                let dir = dir.trim();
-                if dir.is_empty() {
-                    continue;
-                }
-                for (name, _) in list_dir_entries(dir) {
-                    if name.starts_with(prefix) && !matches.iter().any(|m| *m == name) {
-                        matches.push(name);
-                    }
+    if let Some(path_str) = env::value("PATH") {
+        for dir in path_str.split(':') {
+            let dir = dir.trim();
+            if dir.is_empty() {
+                continue;
+            }
+            for (name, _) in list_dir_entries(dir) {
+                if name.starts_with(prefix) && !matches.iter().any(|m| *m == name) {
+                    matches.push(name);
                 }
             }
         }
