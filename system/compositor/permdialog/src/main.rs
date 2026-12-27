@@ -90,8 +90,9 @@ fn main() {
     let title = anyos_std::i18n::tf("Allow access for {}?", &[&t(app_name)]);
     // A long name continues on a second line and moves the rest down.
     let extra = if ui::measure_text(&title, 1, 17).0 > CARD_W { 22 } else { 0 };
-    let origin = origin(bundle, anyos_std::user_dirs::home().as_deref());
-    let origin_h = if origin.is_some() { 24 } else { 0 };
+    let wide = |text: &str| ui::measure_text(text, 0, 12).0;
+    let origin = origin(bundle, anyos_std::user_dirs::home().as_deref(), CARD_W - 8, wide);
+    let origin_h = origin.as_ref().map_or(0, |text| if text.contains('\n') { 40 } else { 24 });
     let header_h = HEADER_H + extra + origin_h;
     let content_h = header_h + list_h;
     // On a small screen the list scrolls and the buttons stay in sight.
@@ -162,7 +163,7 @@ fn main() {
     if let Some(origin) = &origin {
         let label = ui::Label::new(origin);
         label.set_position(PAD, 154 + extra as i32);
-        label.set_size(CARD_W, 20);
+        label.set_size(CARD_W, origin_h - 4);
         label.set_font_size(12);
         label.set_text_color(tc.text);
         label.set_text_align(ui::TEXT_ALIGN_CENTER);

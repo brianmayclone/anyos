@@ -37,15 +37,38 @@ pub fn foreign_folder(bundle: &str) -> Option<&str> {
     }
 }
 
+/// The folder in one line of at most `width`. A long one loses its middle: the
+/// beginning tells the drive and the user, the end the folder itself.
+pub fn shorten(folder: &str, width: u32, measure: impl Fn(&str) -> u32) -> String {
+    let all: alloc::vec::Vec<char> = folder.chars().collect();
+    let mut keep = all.len();
+    let mut line: String = folder.into();
+    while keep > 2 && measure(&line) > width {
+        keep -= 1;
+        let end = keep / 2;
+        line = all[..keep - end].iter().copied().chain(['…']).chain(all[all.len() - end..].iter().copied()).collect();
+    }
+    line
+}
+
 /// Where an app comes from, if not from the folder that only administrators change.
 /// `own` is the home folder of the user, whose apps lie in Applications there.
-pub fn origin(bundle: &str, own: Option<&str>) -> Option<String> {
+/// One line, or two if both parts do not fit into `width`.
+pub fn origin(bundle: &str, own: Option<&str>, width: u32, measure: impl Fn(&str) -> u32) -> Option<String> {
     let folder = foreign_folder(bundle)?;
-    let installed = own.is_some_and(|home| home.len() > 1 && folder.strip_prefix(home) == Some("/Applications"));
-    Some(if installed {
-        anyos_std::i18n::t("Installed only for your account").into()
+    // Every program of the user may write there, so it is no proof of an installation.
+    let mine = own.is_some_and(|home| home.len() > 1 && folder.strip_prefix(home) == Some("/Applications"));
+    let folder = shorten(folder, width, &measure);
+    let text = if mine {
+        anyos_std::i18n::tf("Only for your account, in {}", &[&folder])
     } else {
         anyos_std::i18n::tf("Not installed, started from {}", &[&folder])
+    };
+    // Too long for one line: the folder gets its own and is not torn apart.
+    Some(if measure(&text) > width {
+        text.replacen(&alloc::format!(" {folder}"), &alloc::format!("\n{folder}"), 1)
+    } else {
+        text
     })
 }
 

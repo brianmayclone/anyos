@@ -22,7 +22,11 @@ pub mod i18n {
 }
 #[path = "../system/compositor/permdialog/src/render.rs"]
 mod render;
-use render::origin;
+use render::shorten;
+
+fn origin(bundle: &str, own: Option<&str>) -> Option<String> {
+    render::origin(bundle, own, 1000, |text| text.chars().count() as u32)
+}
 
 const HOME: Option<&str> = Some("/Users/anna");
 
@@ -33,9 +37,9 @@ fn apps_of_everybody_need_no_note() {
 }
 
 #[test]
-fn apps_of_the_user_are_installed() {
+fn apps_of_the_user_name_their_folder() {
     let note = origin("/Users/anna/Applications/Librera FD.app", HOME).unwrap();
-    assert_eq!(note, "Installed only for your account");
+    assert_eq!(note, "Only for your account, in /Users/anna/Applications");
 }
 
 #[test]
@@ -49,7 +53,25 @@ fn everything_else_is_named() {
     ] {
         assert_eq!(origin(bundle, HOME).unwrap(), format!("Not installed, started from {folder}"));
     }
-    // Without a home folder nothing counts as installed for the user.
+    // Without a home folder nothing belongs to the account.
     assert!(origin("/Applications2/Paint.app", None).unwrap().starts_with("Not installed"));
     assert!(origin("/Applications2/Paint.app", Some("")).unwrap().starts_with("Not installed"));
+}
+
+#[test]
+fn a_long_note_gives_the_folder_its_own_line() {
+    let measure = |text: &str| text.chars().count() as u32;
+    let note = |bundle: &str| render::origin(bundle, HOME, 40, measure).unwrap();
+    assert_eq!(note("/Users/anna/My Apps/Paint.app"), "Not installed, started from\n/Users/anna/My Apps");
+    let long = note("/Users/anna/A folder with a really long name/Paint.app");
+    assert!(long.lines().count() == 2 && long.contains('…') && long.lines().all(|line| measure(line) <= 40), "{long}");
+}
+
+#[test]
+fn long_folders_keep_both_ends() {
+    let measure = |text: &str| text.chars().count() as u32;
+    assert_eq!(shorten("/Users/anna/Downloads", 21, measure), "/Users/anna/Downloads");
+    assert_eq!(shorten("/Users/anna/Downloads", 11, measure), "/User…loads");
+    assert_eq!(shorten("/Users/jürgen-ärger-übermut/Applications", 19, measure).chars().count(), 19);
+    assert!(shorten("/Users/anna", 0, measure).chars().count() <= 3);
 }

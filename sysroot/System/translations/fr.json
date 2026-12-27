@@ -6270,7 +6270,7 @@
   "All four primary MBR slots are in use.": "Les quatre emplacements MBR principaux sont utilisés.",
   "Device not found.": "Appareil introuvable.",
   "Cannot open {}": "Impossible d’ouvrir {}",
-  "Installed only for your account": "Installée uniquement pour votre compte",
+  "Only for your account, in {}": "Uniquement pour votre compte, dans {}",
   "Not installed, started from {}": "Non installée, lancée depuis {}",
   "The quick brown fox jumps over the lazy dog": "Portez ce vieux whisky au juge blond qui fume là-bas, même l’été",
   "Add a site to publish a folder.": "Ajoutez un site pour publier un dossier.",
