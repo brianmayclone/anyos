@@ -1,6 +1,7 @@
 //! ARM64 (AArch64) architecture-specific modules for QEMU virt machine.
 
 mod acpi;
+pub(crate) mod uefi;
 pub mod boot;
 pub mod context;
 pub mod cpu_features;

@@ -1,6 +1,6 @@
 //! QEMU virt firmware discovery. Only memory sizing runs before the heap.
 //! Drivers receive the same validated resources on either entry path.
-use super::acpi;
+use super::{acpi, uefi};
 use crate::drivers::pci::dt;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -33,8 +33,8 @@ fn dtb(addr: u64) -> Option<&'static [u8]> {
 }
 
 pub fn detect_memory(addr: u64) -> Option<(u64,u64)> {
-    if addr == acpi::HANDOFF {
-        return Some((RAM_START, acpi::ram_end()?.checked_sub(RAM_START)?));
+    if addr == uefi::HANDOFF {
+        return Some((RAM_START, uefi::read()?.ram_end.checked_sub(RAM_START)?));
     }
     let blob = dtb(addr)?;
     let (base, size) = parse_dtb_memory(blob)?;
@@ -42,7 +42,7 @@ pub fn detect_memory(addr: u64) -> Option<(u64,u64)> {
 }
 
 pub(crate) fn discover(addr: u64) -> Option<Hardware> {
-    let hw = if addr == acpi::HANDOFF {
+    let hw = if addr == uefi::HANDOFF {
         let f = acpi::discover()?;
         // MCFG contains no BAR windows. Until AML _CRS is available,
         // support only the QEMU virt PCI host's known apertures.

@@ -7,6 +7,7 @@
 //! After initialization, registers the framebuffer via `drivers::framebuffer::update()`.
 
 use core::ptr;
+use crate::arch::arm64::uefi::RamFb;
 
 use crate::memory::physical;
 use crate::memory::FRAME_SIZE;
@@ -667,16 +668,37 @@ fn flush_region(gpu: &mut VirtioGpu, dev: &VirtioMmioDevice, x: u32, y: u32, w: 
 // Public API
 // ---------------------------------------------------------------------------
 
+// AAVMF's RAM framebuffer is already a live scanout. Keep it outside the
+// allocator and use the permanent TTBR1 mapping after dropping the boot map.
+static GOP: Spinlock<Option<RamFb>> = Spinlock::new(None);
+
+pub(crate) fn init_gop(fb: RamFb) {
+    *GOP.lock() = Some(fb);
+    crate::drivers::framebuffer::update(
+        phys_to_virt(fb.phys) as u64, fb.pitch, fb.width, fb.height, 32,
+    );
+    crate::serial_println!("[ARM64] GOP ramfb {}x{} at {:#x}, pitch={}",
+        fb.width, fb.height, fb.phys, fb.pitch);
+}
+
 /// Flush a rectangular region of the framebuffer to the display.
 pub fn flush(x: u32, y: u32, w: u32, h: u32) {
-    let mut guard = GPU_DEVICE.lock();
-    let gpu = match guard.as_mut() {
-        Some(g) => g,
-        None => return,
-    };
     if w == 0 || h == 0 {
         return;
     }
+    let mut guard = GPU_DEVICE.lock();
+    let Some(gpu) = guard.as_mut() else {
+        let Some(fb) = *GOP.lock() else { return };
+        if x >= fb.width || y >= fb.height {
+            return;
+        }
+        let rows = h.min(fb.height - y) as usize;
+        let row_bytes = w.min(fb.width - x) as usize * 4;
+        let pitch = fb.pitch as usize;
+        let start = phys_to_virt(fb.phys) + y as usize * pitch + x as usize * 4;
+        clean_dcache_range(start, (rows - 1) * pitch + row_bytes);
+        return;
+    };
     let rid = gpu.resource_id;
 
     let pitch = gpu.width as usize * 4;
@@ -730,8 +752,7 @@ pub fn flush(x: u32, y: u32, w: u32, h: u32) {
 
 /// Get the framebuffer virtual address and dimensions.
 pub fn framebuffer_info() -> Option<(usize, u32, u32)> {
-    let guard = GPU_DEVICE.lock();
-    guard.as_ref().map(|g| (g.fb_virt, g.width, g.height))
+    framebuffer_mapping_info().map(|(_, addr, width, height, _)| (addr, width, height))
 }
 
 /// Get the framebuffer mapping details needed by userspace.
@@ -740,6 +761,9 @@ pub fn framebuffer_mapping_info() -> Option<(u64, usize, u32, u32, u32)> {
     guard
         .as_ref()
         .map(|g| (g.fb_phys, g.fb_virt, g.width, g.height, g.width * 4))
+        .or_else(|| GOP.lock().map(|fb| {
+            (fb.phys, phys_to_virt(fb.phys), fb.width, fb.height, fb.pitch)
+        }))
 }
 
 /// Check if VirtIO GPU is available.

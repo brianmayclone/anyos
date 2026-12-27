@@ -5,7 +5,7 @@ use crate::arch::arm64::{gic, pte};
 use crate::memory::{address::{PhysAddr, VirtAddr}, virtual_mem};
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, vec::Vec};
-use core::sync::atomic::{AtomicPtr, AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicU8, Ordering};
 
 static HOST: AtomicPtr<dt::Host> = AtomicPtr::new(core::ptr::null_mut());
 static BUSES: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
@@ -125,7 +125,13 @@ pub(super) fn configure(devices: &mut [PciDevice]) {
         p.interrupt_line = h.irq(p.bus,p.device,p.function,p.interrupt_pin)
             .and_then(|id| id.try_into().ok()).unwrap_or(0xff);
     }
-    if !dma_coherent() { return; }
+    // AAVMF can leave the boot NVMe controller bus mastering. Only the
+    // initial scan after ExitBootServices may take ownership from firmware.
+    // Later rescans must not stop queues owned by a running driver.
+    static TAKEN: AtomicBool = AtomicBool::new(false);
+    if h.take_storage && TAKEN.swap(true, Ordering::AcqRel) { return; }
+    let direct = dma_coherent();
+    if !h.take_storage && !direct { return; }
     // Allocate on an unassigned root bus only. Reserve every successful
     // endpoint across probes, including the MSI-X table BARs.
     let free = devices.iter().all(|p| p.header_type & 0x7f == 0 && p.bars.iter().all(|b| b & !15 == 0));
@@ -134,7 +140,21 @@ pub(super) fn configure(devices: &mut [PciDevice]) {
         if p.bus != h.first || !(nvme(p) ||
             (p.class_code,p.subclass,p.prog_if,p.header_type & 0x7f) == (12,3,48,0)) { continue; }
         let Some(command) = config(p,4,2,None) else { continue };
-        if command & 4 != 0 || config(p,4,2,Some(command & !7)).is_none() { continue; }
+        let firmware_disk = h.take_storage && nvme(p);
+        if firmware_disk {
+            // Access PCI_COMMAND at its own width, leaving PCI_STATUS alone.
+            // Keep DMA, INTx and decoding disabled until the driver attaches.
+            let disabled = (command & !7) | 0x400;
+            if command == 0xffff || config(p,4,2,Some(disabled)).is_none()
+                || config(p,4,2,None) != Some(disabled)
+            {
+                crate::serial_println!("[PCI] Cannot quiesce firmware NVMe RID {:#x}", rid(p));
+                continue;
+            }
+            if !direct { continue; }
+        } else if !direct || command & 4 != 0 || config(p,4,2,Some(command & !7)).is_none() {
+            continue;
+        }
         let original = p.bars;
         let start = windows.len();
         if assign(h,p,free,&mut windows).is_none() {
@@ -145,7 +165,9 @@ pub(super) fn configure(devices: &mut [PciDevice]) {
             p.bars = original;
             crate::serial_println!("[PCI] No safe BAR layout for RID {:#x}",rid(p));
         }
-        config(p,4,2,Some(command));
+        if !firmware_disk {
+            config(p,4,2,Some(command));
+        }
     }
     *WINDOWS.lock() = windows;
 }

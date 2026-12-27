@@ -1,18 +1,18 @@
 //! anyOS UEFI Bootloader
 //!
-//! Loads `/System/kernel.bin` from the EFI System Partition, sets up page tables,
-//! fills the BootInfo struct (BIOS-compatible with UEFI extensions), and jumps
-//! to the kernel entry point.
+//! Firmware loads the application from the EFI System Partition.
+//! Both targets share the boot menu, GOP selection, file I/O, ACPI
+//! discovery, BootInfo layout and EFI to E820 memory conversion.
 //!
-//! Boot flow:
-//!   1. UEFI firmware loads this EFI application from ESP
-//!   2. Query/set GOP framebuffer
-//!   3. Find data partition, read kernel.bin (fallback: kernel.bak)
-//!   4. Copy flat binary to a low physical address compatible with the kernel LMA
-//!   5. Convert UEFI memory map -> E820 format
-//!   6. Fill BootInfo at 0x9000
-//!   7. Build 4-level page tables (identity + higher-half)
-//!   8. ExitBootServices, load CR3, jump to kernel
+//! The selected ESP supplies /System/kernel.bin or its backup. x86-64
+//! uses a flat binary and builds identity and higher-half page tables.
+//! ARM64 validates and loads the physical ELF segments. Its kernel entry
+//! sets up translation after the loader cleans the data cache.
+//!
+//! All firmware protocol access must finish before ExitBootServices.
+//! Only the final memory map conversion, serial output and the machine
+//! transition remain after it. Keep the existing x86 source locations
+//! stable because panic locations are part of the release image.
 
 #![no_std]
 #![no_main]
@@ -44,8 +44,8 @@ use uefi::proto::media::file::{File, FileAttribute, FileInfo, FileMode};
 use uefi::proto::loaded_image::LoadedImage;
 use uefi::system;
 
-// -- Constants (must match kernel expectations) --------------------------------
-
+#[cfg(target_arch = "aarch64")] mod arm64;
+#[cfg(target_arch = "aarch64")] use arm64::*;
 /// Preferred physical address where the kernel flat binary is loaded.
 const KERNEL_LOAD_ADDR: u64 = 0x0010_0000;
 
@@ -53,14 +53,14 @@ const KERNEL_LOAD_ADDR: u64 = 0x0010_0000;
 const KERNEL_LINK_PHYS_BASE: u64 = 0x0010_0000;
 
 /// Physical address for the BootInfo struct.
-const BOOT_INFO_ADDR: u64 = 0x9000;
+#[cfg(target_arch = "x86_64")] const BOOT_INFO_ADDR: u64 = 0x9000;
 
 /// Physical address for the E820 memory map entries.
 ///
 /// Keep this away from page-table pages (0x3000..0xAFFF), the trampoline
 /// (0x8000), and BootInfo (0x9000). The first 2 MiB are reserved by the kernel
 /// physical allocator, so this remains stable after handoff.
-const MEMORY_MAP_ADDR: u64 = 0x1_0000;
+#[cfg(target_arch = "x86_64")] const MEMORY_MAP_ADDR: u64 = 0x1_0000;
 
 /// Maximum number of E820 entries we can store (fits in 0x1000..0x9000 = 32 KiB).
 const MAX_E820_ENTRIES: usize = 1024;
@@ -285,7 +285,7 @@ enum BootDecision {
 }
 
 // -- Serial debug output ------------------------------------------------------
-
+#[cfg(target_arch = "x86_64")]
 fn serial_init() {
     unsafe {
         outb(COM1 + 1, 0x00);
@@ -297,7 +297,7 @@ fn serial_init() {
         outb(COM1 + 4, 0x0B);
     }
 }
-
+#[cfg(target_arch = "x86_64")]
 fn serial_write_byte(b: u8) {
     unsafe {
         loop {
@@ -334,11 +334,11 @@ fn serial_print_hex(val: u64) {
         }
     }
 }
-
+#[cfg(target_arch = "x86_64")]
 unsafe fn outb(port: u16, val: u8) {
     asm!("out dx, al", in("dx") port, in("al") val, options(nomem, nostack));
 }
-
+#[cfg(target_arch = "x86_64")]
 unsafe fn inb(port: u16) -> u8 {
     let val: u8;
     asm!("in al, dx", out("al") val, in("dx") port, options(nomem, nostack));
@@ -363,12 +363,12 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
         screen.failure("anyOS could not start", "Turn the computer off and on again");
     }
     loop {
-        unsafe {
-            asm!("cli; hlt");
-        }
+        #[cfg(target_arch = "aarch64")]
+        unsafe { asm!("wfe"); }
+        #[cfg(target_arch = "x86_64")]
+        unsafe { asm!("cli; hlt"); }
     }
 }
-
 // -- UEFI Entry Point ---------------------------------------------------------
 
 #[entry]
@@ -428,8 +428,8 @@ fn main() -> Status {
     serial_print(" addr=");
     serial_print_hex(kernel.phys_start);
     serial_print("\n");
-
-    // -- Step 2b: Find ACPI RSDP (must be before ExitBootServices) ------------
+    #[cfg(target_arch = "aarch64")]
+    let Some((kernel, entry)) = arm64::prepare(kernel, screen) else { return Status::LOAD_ERROR };
     let rsdp_addr = find_rsdp();
     if rsdp_addr != 0 {
         serial_print("[UEFI] RSDP found at ");
@@ -438,8 +438,8 @@ fn main() -> Status {
     } else {
         serial_print("[UEFI] RSDP not found\n");
     }
-
-    // -- Step 3: Fill BootInfo (before ExitBootServices) ----------------------
+    #[cfg(target_arch = "aarch64")]
+    if rsdp_addr == 0 { serial_print("anyOS EFI: missing ACPI\n"); return Status::UNSUPPORTED; }
     let (installed_memory_kib, smbios_location) = find_smbios();
     let mut pci_inventory = None;
     if BOOT_ENTRIES[selected_entry].params.split(u8::is_ascii_whitespace)
@@ -550,8 +550,8 @@ fn main() -> Status {
     // -- Step 4: ExitBootServices ---------------------------------------------
     serial_print("[UEFI] Calling ExitBootServices...\n");
     let memory_map = unsafe { boot::exit_boot_services(Some(MemoryType::LOADER_DATA)) };
-
-    // Now we have no more UEFI boot services. Only serial port for debug.
+    #[cfg(target_arch = "aarch64")]
+    let memory_map = arm64::sorted(memory_map);
 
     // -- Step 5: Convert memory map to E820 -----------------------------------
     let e820_entries = unsafe {
@@ -561,9 +561,9 @@ fn main() -> Status {
     let mut e820_count: u32 = 0;
     for desc in memory_map.entries() {
         if e820_count as usize >= MAX_E820_ENTRIES {
-            break;
+            #[cfg(target_arch = "aarch64")] arm64::halt("EFI memory map too large");
+            #[cfg(target_arch = "x86_64")] break;
         }
-
         let e820_type = if desc.ty == MemoryType::CONVENTIONAL
             || desc.ty == MemoryType::BOOT_SERVICES_CODE
             || desc.ty == MemoryType::BOOT_SERVICES_DATA
@@ -576,10 +576,10 @@ fn main() -> Status {
         } else {
             E820_RESERVED
         };
-
+        #[cfg(target_arch = "aarch64")]
+        let e820_type = arm64::memory_type(desc, e820_type);
         let base = desc.phys_start;
         let length = desc.page_count * 4096;
-
         if length == 0 {
             continue;
         }
@@ -630,16 +630,16 @@ fn main() -> Status {
     serial_print("[UEFI] E820 entries: ");
     serial_print_hex(e820_count as u64);
     serial_print("\n");
-
-    // -- Step 6: Build page tables --------------------------------------------
-    serial_print("[UEFI] Building page tables...\n");
-    build_page_tables(fb_addr, fb_pitch, fb_height, kernel.phys_start);
-
-    // -- Step 7: Enable FPU/SSE, load CR3, jump to kernel ---------------------
-    serial_print("[UEFI] Jumping to kernel...\n");
-    unsafe {
-        jump_to_kernel(kernel.phys_start);
+    #[cfg(target_arch = "x86_64")]
+    {
+        serial_print("[UEFI] Building page tables...\n");
+        build_page_tables(fb_addr, fb_pitch, fb_height, kernel.phys_start);
     }
+    serial_print("[UEFI] Jumping to kernel...\n");
+    #[cfg(target_arch = "x86_64")]
+    unsafe { jump_to_kernel(kernel.phys_start); }
+    #[cfg(target_arch = "aarch64")]
+    unsafe { arm64::jump(entry, kernel); }
 }
 
 // -- GOP setup ----------------------------------------------------------------
@@ -1308,7 +1308,7 @@ fn read_kernel(screen: screen::Screen) -> KernelImage {
         screen.leave();
     }
 }
-
+#[cfg(target_arch = "x86_64")]
 fn allocate_kernel_region(file_size: usize) -> Option<u64> {
     let pages_needed = (file_size + 4095) / 4096;
 
@@ -1330,7 +1330,7 @@ fn allocate_kernel_region(file_size: usize) -> Option<u64> {
 
     allocate_relocatable_kernel_region(file_size, pages_needed)
 }
-
+#[cfg(target_arch = "x86_64")]
 fn allocate_relocatable_kernel_region(file_size: usize, pages_needed: usize) -> Option<u64> {
     let slack_pages = (0x20_0000 / 4096) + 1;
     let raw_pages = pages_needed.checked_add(slack_pages)?;
@@ -1355,7 +1355,7 @@ fn allocate_relocatable_kernel_region(file_size: usize, pages_needed: usize) -> 
 
     None
 }
-
+#[cfg(target_arch = "x86_64")]
 fn kernel_load_addr_is_valid(addr: u64, file_size: usize) -> bool {
     let end = match addr.checked_add(file_size as u64) {
         Some(end) => end,
@@ -1366,7 +1366,7 @@ fn kernel_load_addr_is_valid(addr: u64, file_size: usize) -> bool {
         && end <= LOW_IDENTITY_MAP_SIZE
         && ((addr - KERNEL_LINK_PHYS_BASE) & 0x1F_FFFF) == 0
 }
-
+#[cfg(target_arch = "x86_64")]
 fn align_kernel_load_addr(addr: u64) -> u64 {
     let base = addr & !0x1F_FFFF;
     let candidate = base + KERNEL_LINK_PHYS_BASE;
@@ -1378,97 +1378,97 @@ fn align_kernel_load_addr(addr: u64) -> u64 {
 }
 
 // -- Page table construction --------------------------------------------------
-
+#[cfg(target_arch = "x86_64")]
 fn build_page_tables(fb_addr: u64, fb_pitch: u32, fb_height: u32, kernel_phys_start: u64) {
     let kernel_high_phys_base = kernel_phys_start - KERNEL_LINK_PHYS_BASE;
     if (kernel_high_phys_base & 0x1F_FFFF) != 0 {
         panic!("Kernel physical load address is not compatible with 2 MiB higher-half mapping");
     }
 
-    // Clear page table pages. Keep this explicit because the low boot layout is
-    // intentionally sparse around the trampoline and BootInfo pages.
-    zero_page(PD_FB_ADDR);
-    zero_page(PML4_ADDR);
-    zero_page(PDPT_LOW_ADDR);
-    zero_page(PD_LOW_ADDR);
-    zero_page(PDPT_HIGH_ADDR);
-    zero_page(PD_HIGH_ADDR);
-
-    let write64 = |addr: u64, val: u64| unsafe {
-        core::ptr::write_volatile(addr as *mut u64, val);
-    };
-
-    // PML4[0] -> PDPT_LOW (identity map)
-    write64(PML4_ADDR + 0 * 8, PDPT_LOW_ADDR | PT_BASE_FLAGS);
-    // PML4[511] -> PDPT_HIGH (higher-half kernel)
-    write64(PML4_ADDR + 511 * 8, PDPT_HIGH_ADDR | PT_BASE_FLAGS);
-
-    // PDPT_LOW[0] -> PD_LOW (first 1 GiB)
-    write64(PDPT_LOW_ADDR + 0 * 8, PD_LOW_ADDR | PT_BASE_FLAGS);
-
-    // PD_LOW: identity map first 128 MiB with 2 MiB pages. This matches the
-    // BIOS Stage 2 window and leaves room for the current kernel plus BSS/stack.
-    for i in 0u64..(LOW_IDENTITY_MAP_SIZE / 0x20_0000) {
-        write64(PD_LOW_ADDR + i * 8, (i * 0x20_0000) | PT_PAGE_FLAGS);
-    }
-
-    // PDPT_HIGH[510] -> dedicated kernel high-half PD.
-    write64(PDPT_HIGH_ADDR + 510 * 8, PD_HIGH_ADDR | PT_BASE_FLAGS);
-
-    // Higher-half kernel mapping. The kernel is linked as if its physical LMA
-    // starts at 1 MiB, but UEFI may reserve that exact address. Map the linked
-    // virtual window onto the actual selected physical load region.
-    for i in 0u64..(KERNEL_HIGH_MAP_SIZE / 0x20_0000) {
-        write64(
-            PD_HIGH_ADDR + i * 8,
-            (kernel_high_phys_base + i * 0x20_0000) | PT_PAGE_FLAGS,
-        );
-    }
-
-    // Framebuffer mapping: dynamically determine the correct PDPT entry and
-    // map enough 2 MiB pages for the active GOP mode. The old fixed 16 MiB
-    // window was too small for larger modes and also truncated UEFI framebuffers
-    // that firmware placed above 4 GiB.
-    if fb_addr != 0 {
-        let pdpt_index = fb_addr >> 30; // which 1 GiB block
-        if pdpt_index >= 512 {
-            return;
-        }
-
-        // Link PD_FB to the correct PDPT entry (skip if PDPT[0] — PD_LOW is there)
-        if pdpt_index > 0 {
-            write64(PDPT_LOW_ADDR + pdpt_index * 8, PD_FB_ADDR | PT_BASE_FLAGS);
-        }
-
-        let fb_aligned = fb_addr & !0x1F_FFFF; // 2 MiB align down
-        let pd_index = (fb_addr & 0x3FFF_FFFF) >> 21;
-        let fb_bytes = (fb_pitch as u64).saturating_mul(fb_height as u64);
-        let fb_offset = fb_addr.saturating_sub(fb_aligned);
-        let pages_2m =
-            ((fb_offset.saturating_add(fb_bytes).saturating_add(0x1F_FFFF)) / 0x20_0000).max(1);
-
-        // Use PD_FB for non-zero PDPT entries, PD_LOW for PDPT[0]
-        let target_pd = if pdpt_index == 0 {
-            PD_LOW_ADDR
-        } else {
-            PD_FB_ADDR
-        };
-
-        for i in 0u64..pages_2m {
-            let idx = pd_index + i;
-            if idx < 512 {
-                write64(
-                    target_pd + idx * 8,
-                    (fb_aligned + i * 0x20_0000) | PT_PAGE_FLAGS,
-                );
-            }
-        }
-    }
+    map_kernel(fb_addr, fb_pitch, fb_height, kernel_high_phys_base);
 }
 
-fn zero_page(addr: u64) {
-    unsafe {
-        core::ptr::write_bytes(addr as *mut u8, 0, 4096);
+/// Validate all physical ELF segments before touching the destination.
+/// The firmware still owns the file buffer and the allocator at this point.
+/// Callers specify the machine and address window accepted by their entry code.
+#[cfg(target_arch = "aarch64")]
+mod elf {
+    use alloc::vec::Vec;
+
+    pub struct Segment<'a> {
+        pub address: u64,
+        pub bytes: &'a [u8],
+    }
+
+    pub struct Image<'a> {
+        pub entry: u64,
+        pub end: u64,
+        pub segments: Vec<Segment<'a>>,
+    }
+
+    fn word<const N: usize>(data: &[u8], offset: usize) -> Option<[u8; N]> {
+        data.get(offset..)?.get(..N)?.try_into().ok()
+    }
+
+    pub fn parse(file: &[u8], machine: u16, base: u64, limit: u64) -> Option<Image<'_>> {
+        const PT_LOAD: u32 = 1;
+        const PF_X: u32 = 1;
+        const HEADER: usize = 64;
+        const STRIDE: usize = 56;
+        if !file.starts_with(b"\x7fELF\x02\x01\x01")
+            || u16::from_le_bytes(word(file, 16)?) != 2
+            || u16::from_le_bytes(word(file, 18)?) != machine
+            || u32::from_le_bytes(word(file, 20)?) != 1
+            || u16::from_le_bytes(word(file, 52)?) as usize != HEADER
+            || u16::from_le_bytes(word(file, 54)?) as usize != STRIDE
+        {
+            return None;
+        }
+
+        let entry = u64::from_le_bytes(word(file, 24)?);
+        let offset = u64::from_le_bytes(word(file, 32)?) as usize;
+        let count = u16::from_le_bytes(word(file, 56)?) as usize;
+        if offset < HEADER || count > 128 || entry % 4 != 0 {
+            return None;
+        }
+
+        let table = file.get(offset..)?.get(..count * STRIDE)?;
+        let mut segments = Vec::new();
+        let mut end = base;
+        let mut executable = false;
+        for ph in table.chunks_exact(STRIDE) {
+            if u32::from_le_bytes(word(ph, 0)?) != PT_LOAD {
+                continue;
+            }
+            let flags = u32::from_le_bytes(word(ph, 4)?);
+            let start = u64::from_le_bytes(word(ph, 8)?) as usize;
+            let virt = u64::from_le_bytes(word(ph, 16)?);
+            let address = u64::from_le_bytes(word(ph, 24)?);
+            let size = u64::from_le_bytes(word(ph, 32)?) as usize;
+            let mem = u64::from_le_bytes(word(ph, 40)?);
+            let align = u64::from_le_bytes(word(ph, 48)?);
+            if address < end || size as u64 > mem || flags & !7 != 0
+                || align > 1 && (!align.is_power_of_two() || virt % align != start as u64 % align)
+            {
+                return None;
+            }
+            // The on-disk order is the physical order in anyOS linker
+            // scripts. Reject overlap even in the zero-filled tail.
+            end = address.checked_add(mem)?;
+
+            if end > limit {
+                return None;
+            }
+
+            // The first instruction must be file-backed and reachable
+            // before the kernel installs its higher-half translations.
+            let bytes = file.get(start..)?.get(..size)?;
+            executable |= flags & PF_X != 0 && virt == address && address == base
+                && address <= entry && entry.checked_add(4)? <= address + size as u64;
+            segments.push(Segment { address, bytes });
+        }
+
+        executable.then_some(Image { entry, end, segments })
     }
 }
 
@@ -1545,85 +1545,15 @@ fn find_rsdp() -> u32 {
     for i in 0..count {
         let entry = unsafe { &*entries.add(i) };
         if entry.vendor_guid == ACPI2_GUID {
-            return entry.vendor_table as u32;
+            #[cfg(target_arch = "aarch64")] return u32::try_from(entry.vendor_table as usize).unwrap_or(0);
+            #[cfg(target_arch = "x86_64")] return entry.vendor_table as u32;
         }
-        if entry.vendor_guid == ACPI_GUID {
+        if cfg!(target_arch = "x86_64") && entry.vendor_guid == ACPI_GUID {
             rsdp1 = entry.vendor_table as u32;
         }
     }
-
     rsdp1
 }
 
-// -- Jump to kernel -----------------------------------------------------------
-
-unsafe fn jump_to_kernel(kernel_entry_phys: u64) -> ! {
-    asm!("cli", options(nomem, nostack, preserves_flags));
-
-    // Build a small trampoline at TRAMPOLINE_ADDR (0x8000), which is within
-    // the identity-mapped first 128 MiB. We MUST switch CR3 from code that is
-    // mapped in BOTH the old (UEFI) and new (our) page tables. The UEFI
-    // bootloader's code is at a UEFI-allocated address (likely above 128 MiB)
-    // which is NOT in our identity map — switching CR3 here would triple-fault.
-    //
-    // Trampoline expects:
-    //   RDI = PML4 physical address (for CR3)
-    //   RSI = new stack pointer
-    //   RDX = boot_info address (passed to kernel in RDI)
-    //   RCX = kernel entry address
-    //
-    // Trampoline code:
-    //   cli               ; FA           — firmware must not leak IF=1 to kernel
-    //   mov cr3, rdi      ; 0F 22 DF     — switch to our page tables
-    //   mov rsp, rsi      ; 48 89 F4     — set up kernel stack
-    //   mov rdi, rdx      ; 48 89 D7     — RDI = boot_info for kernel
-    //   jmp rcx           ; FF E1        — jump to kernel entry
-    let trampoline: [u8; 12] = [
-        0xFA, // cli
-        0x0F, 0x22, 0xDF, // mov cr3, rdi
-        0x48, 0x89, 0xF4, // mov rsp, rsi
-        0x48, 0x89, 0xD7, // mov rdi, rdx
-        0xFF, 0xE1, // jmp rcx
-    ];
-
-    core::ptr::copy_nonoverlapping(
-        trampoline.as_ptr(),
-        TRAMPOLINE_ADDR as *mut u8,
-        trampoline.len(),
-    );
-
-    // CR0: clear EM (bit 2) and TS (bit 3), set MP (bit 1) and NE (bit 5)
-    asm!(
-        "mov rax, cr0",
-        "and eax, ~0x0C",
-        "or eax, 0x22",
-        "mov cr0, rax",
-        out("rax") _,
-        options(nomem, nostack),
-    );
-
-    // CR4: set OSFXSR (bit 9) and OSXMMEXCPT (bit 10)
-    asm!(
-        "mov rax, cr4",
-        "or eax, 0x600",
-        "mov cr4, rax",
-        out("rax") _,
-        options(nomem, nostack),
-    );
-
-    // Initialize FPU
-    asm!("fninit", options(nomem, nostack));
-
-    // Jump to trampoline — it will switch CR3 and jump to the kernel.
-    // Use explicit register constraints so the compiler knows exactly which
-    // registers are in use and won't allocate conflicting operands.
-    asm!(
-        "jmp {trampoline}",
-        in("rdi") PML4_ADDR,
-        in("rsi") 0x200000u64,
-        in("rdx") BOOT_INFO_ADDR,
-        in("rcx") kernel_entry_phys,
-        trampoline = in(reg) TRAMPOLINE_ADDR,
-        options(noreturn),
-    );
-}
+#[cfg(target_arch = "x86_64")]
+include!("x86_64.rs");

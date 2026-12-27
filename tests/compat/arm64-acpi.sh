@@ -20,7 +20,7 @@ done
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-bash "$repo/scripts/arm64/build-uefi.sh" "$kernel" "$work/BOOTAA64.EFI"
+bash "$repo/scripts/arm64/build-uefi.sh" "$kernel" "$work/esp/EFI/BOOT/BOOTAA64.EFI"
 
 fail() {
     echo "FAIL $mode: $1" >&2
@@ -45,15 +45,14 @@ for mode in direct smmuv3 no-acpi; do
     esac
     log="$work/$mode.serial"
     trace="$work/$mode.trace"
-    # The temporary FAT tree contains only BOOTAA64.EFI. The kernel's root
-    # filesystem must come from NVMe. Each boot starts with fresh EFI variables.
-    mkdir -p "$work/$mode/EFI/BOOT"
-    cp "$work/BOOTAA64.EFI" "$work/$mode/EFI/BOOT/"
+    # Keep both the EFI loader and /System/kernel.bin on the temporary ESP.
+    # The root filesystem must come from the separate NVMe snapshot.
+    cp -R "$work/esp" "$work/$mode"
     rc=0
     timeout -k 2s 16s qemu-system-aarch64 \
         -machine "virt,gic-version=3,its=on,$extra" -smp 2 -cpu cortex-a72 -m 512M \
         -display none -nic none -monitor none -no-reboot -serial "file:$log" \
-        -bios "$firmware/AAVMF_CODE.fd" \
+        -bios "$firmware/AAVMF_CODE.fd" -device ramfb \
         -drive "if=none,id=esp,format=raw,file=fat:rw:$work/$mode" \
         -device virtio-blk-pci,drive=esp,bootindex=1,addr=1 \
         -drive "if=none,id=disk,format=raw,snapshot=on,file=$image" \
@@ -67,7 +66,8 @@ for mode in direct smmuv3 no-acpi; do
         echo "PASS AAVMF refused boot without ACPI"
         continue
     fi
-    require 'anyOS EFI: RSDP=0x0*[1-9a-fA-F]'
+    require '\[UEFI\] Jumping to kernel\.\.\.'
+    require '\[ARM64\] UEFI BootInfo: E820='
     require '\[ARM64\] ACPI XSDT validated'
     require '\[OK\] SMP: 2 CPUs online'
     require 'PCI 00:02\.0 .*class=01:08'
@@ -80,7 +80,7 @@ for mode in direct smmuv3 no-acpi; do
     else
         require '\[PCI\] ECAM .*direct=true'
         require '\[PCI\] MSI-X via ITS device=16 vector='
-        require 'NVMe: disk 0: .*MSI-X interrupt'
+        require 'NVMe: disk 0: [0-9]+ queues, (one MSI-X interrupt|an interrupt each)'
         require "Mounted exFAT at '/' .*device 0\)"
         grep -aEq '^gicv3_icc_iar1_read .*value 0x2000$' "$trace" || fail 'missing LPI 8192'
         echo "PASS AAVMF ACPI, SMP2, PCI NVMe MSI-X LPI 8192 and exFAT root"

@@ -1543,6 +1543,33 @@
     "firmware": ""
   },
   {
+    "id": "gpu.arm64-ramfb",
+    "name": "ARM64 UEFI framebuffer",
+    "category": "graphics",
+    "bus": "firmware",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "QEMU ramfb"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "QEMU virt with AAVMF. The ARM64 kernel retains the page-aligned BGRX GOP buffer when a native VirtIO GPU is absent. Tested through graphical login at 1024 × 768. No hardware testing.",
+    "source": "kernel/src/drivers/arm/gpu.rs",
+    "evidence": [
+      "tests/compat/arm64-acpi.sh",
+      "tests/compat/arm64-uefi.sh",
+      "docs/arm64/acpi.md"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "gpu.virtio",
     "name": "VirtIO GPU",
     "category": "graphics",
@@ -4048,11 +4075,12 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Namespace 1 with 512-byte sectors. On x86-64 up to four drives and repeated VM suspend cycles. On ARM64 one root-bus NVMe boot drive with coherent direct DMA when no VirtIO MMIO disk is present. QEMU virt tested with GICv3 ITS MSI-X and INTx, exFAT root and Flush including an injected error. Physical ARM64 hardware unverified. ARM64 also tested with VirtIO MMIO as disk 0, NVMe as disk 1 and a separate USB disk. QEMU virt UEFI via AAVMF with ACPI MCFG and IORT reaches the NVMe exFAT root. PCI DMA remains disabled with SMMUv3.",
+    "scope": "Namespace 1 with 512-byte sectors. On x86-64 up to four drives and repeated VM suspend cycles. On ARM64 one root-bus NVMe boot drive with coherent direct DMA when no VirtIO MMIO disk is present. QEMU virt tested with GICv3 ITS MSI-X and INTx, exFAT root and Flush including an injected error. Physical ARM64 hardware unverified. ARM64 also tested with VirtIO MMIO as disk 0, NVMe as disk 1 and a separate USB disk. QEMU virt UEFI via AAVMF with ACPI MCFG and IORT reaches the NVMe exFAT root. PCI DMA remains disabled with SMMUv3. Tested firmware handoff of the NVMe boot controller with a GPT disk containing both ESP and exFAT, four CPUs and graphical login.",
     "source": "kernel/src/drivers/storage/nvme.rs",
     "evidence": [
       "tests/compat/arm64-pci.sh",
       "tests/compat/arm64-acpi.sh",
+      "tests/compat/arm64-uefi.sh",
       "kernel/src/drivers/pci/dt/tests.rs",
       "tests/power/README.md",
       "tests/compat/arm64-usb.py"
