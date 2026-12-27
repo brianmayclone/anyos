@@ -2,9 +2,9 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**570 app and platform combinations** · 216 Linux · 56 Windows · 265 Android · 33 macOS
+**578 app and platform combinations** · 216 Linux · 56 Windows · 273 Android · 33 macOS
 
-Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
+Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
@@ -471,7 +471,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Water Sort 1.0.27](axe/apps.md) | Android · AXE | ? | ✓ | Poured a first color into the empty glass. |
 | [Aegis Authenticator 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ✓ | Set up a vault with a password and added an entry with test data, its code is shown. |
 | [AndStatus 62.03](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add an account. No account was added. |
-| [AnkiDroid: Flashcards 2.25.3](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a front and a back, the deck shows it as due. |
+| [AnkiDroid: Flashcards 2.25.3](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a front and a back and learned it. |
 | [Catima — Loyalty Card Wallet 2.46.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
 | [F-Droid 2.1.0-alpha1](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet and went through the first start. No app was installed. |
 | [FairEmail 1.2344](axe/apps.md) | Android · AXE | ? | ? | Opened the welcome page. No account was added. |
@@ -591,6 +591,14 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Simple Text Editor 1.31.5](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a text and saved it through the file dialog of anyOS. |
 | [XFiles 1.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Created a folder, searched for a file and went through the storage. |
 | [Z2Term 1.2.144](axe/apps.md) | Android · AXE | ? | ✓ | Ran commands and pipes in the shell of Android, wrote a file and read it again. Its download of a Linux system was not tried. |
+| [Agora 2.4.1](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction to the chat. Asking a question needs a key of an AI service, which was not tried. |
+| [ArrowLoop 3.4.0](axe/apps.md) | Android · AXE | ? | ✗ | Remains at reading its settings. It brings a server as a separate static ARM64 program, which AXE cannot translate yet. |
+| [BeatBridge 1.0.89](axe/apps.md) | Android · AXE | ? | ✗ | Closes itself at once with a message, because AXE offers no Bluetooth to apps. |
+| [Cofi 1.22.3](axe/apps.md) | Android · AXE | ? | ✓ | Started the timer of a coffee recipe, it went on to the next step by itself. |
+| [Cryptomator 3.2.0](axe/apps.md) | Android · AXE | ? | ? | Went through the welcome pages. Creating a vault needs a license or the trial, which was not started. |
+| [KnightLoader 3.2.2](axe/apps.md) | Android · AXE | ? | ? | Opened its start page. It needs a server of its own for downloads. |
+| [Suntimes Calendars 0.7.1](axe/apps.md) | Android · AXE | ? | ? | Opened. It is an addition to the app Suntimes, which was not installed. |
+| [Thenfold 0.0.16-alpha.2](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a diary entry, it was still there after the second start. |
 
 ## macOS apps
 

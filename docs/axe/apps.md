@@ -6,15 +6,15 @@ Current releases from F-Droid and IzzyOnDroid, tested from 23 to 28 December 202
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
-189 packages were tried, 73 of them games. The selection holds well-known apps
+197 packages were tried, 73 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 189 | 189 |
+| All | 197 | 196 |
 | Games | 73 | 73 |
-| Apps | 116 | 116 |
-| Only with ARM64 code, translated | 37 | 37 |
+| Apps | 124 | 123 |
+| Only with ARM64 code, translated | 40 | 40 |
 
 ## What the columns mean
 
@@ -146,16 +146,19 @@ tried. **✗** means that it did not get that far.
 |---|---|---|---|---|
 | 40C3 Schedule | 2.0.1 | x86-64 | ✓ | **✓** Loaded the timetable of the congress and opened a talk. |
 | Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **✓** Set up a vault with a password and added an entry with test data, its code is shown. |
+| Agora | 2.4.1 | ARM64 | ✓ | **?** Went through the introduction to the chat. Asking a question needs a key of an AI service, which was not tried. |
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **✓** Created a folder in the shared storage of the app. |
 | AndBible: Bible Study | 6.0.1295 | x86-64 | ✓ | **✓** Loaded the catalog from the internet, installed the Luther Bible of 1912 and scrolled in it. |
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
-| AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✓** Added a card with a front and a back, the deck shows it as due. |
+| AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✓** Added a card with a front and a back and learned it. |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **✓** Searched for a podcast and played an episode from the internet with sound. A folder of the user can be added as a podcast, it was not played. |
 | App Manager | 4.1.1 | x86-64 | ✓ | **?** Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
+| ArrowLoop | 3.4.0 | ARM64 | ✓ | **✗** Remains at reading its settings. It brings a server as a separate static ARM64 program, which AXE cannot translate yet. |
 | Audio Recorder | 2.6.0 | x86-64 | ✓ | **✓** Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
 | Audio Spectrum Analyzer | 3.2 | none | ✓ | **✓** Showed a test tone of 1 kHz at 999.9 Hz. |
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | Baby Dots | 1.10.0 | none | ✓ | **✓** The moving shapes appear, which is all the app is for. |
+| BeatBridge | 1.0.89 | none | ✗ | **✗** Closes itself at once with a message, because AXE offers no Bluetooth to apps. |
 | Binary Eye | 1.77.1 | x86-64 | ✓ | **✓** Read a QR code from the camera after anyOS had asked, and showed its text. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **✓** Searched for a place and showed its weather and the forecast, also after a restart. |
 | Briar | 1.5.24 | x86-64 | ✓ | **?** Created an account that exists only on the computer and opened the contacts. No message was sent. |
@@ -163,6 +166,8 @@ tried. **✗** means that it did not get that far.
 | Calendula | 3.0.0 | x86-64 | ✓ | **✗** Opened, but it shows the calendar of Android, which AXE does not have. It stops at the question for access. |
 | Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✓** Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
+| Cofi | 1.22.3 | x86-64 | ✓ | **✓** Started the timer of a coffee recipe, it went on to the next step by itself. |
+| Cryptomator | 3.2.0 | x86-64 | ✓ | **?** Went through the welcome pages. Creating a vault needs a license or the trial, which was not started. |
 | Daylight | 1.9.0 | ARM64 | ✓ | **✓** Rated the day, the entry was still there after the second start. |
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
 | Dispensa | 0.1.25-fdroid | x86-64 | ✓ | **✓** Changed the number of a product in the pantry and saved it. |
@@ -198,6 +203,7 @@ tried. **✗** means that it did not get that far.
 | KDE Connect | 1.37.6 | x86-64 | ✓ | **?** Opened its menu. No device was paired. |
 | KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **✓** Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
 | Key Mapper | 4.7.2-foss | x86-64 | ✓ | **?** Opened the list of key maps. The access it needs is not available. |
+| KnightLoader | 3.2.2 | ARM64 | ✓ | **?** Opened its start page. It needs a server of its own for downloads. |
 | Koler | 1.7.0 | x86-64 | ✓ | **?** Opened. It makes phone calls and shows contacts, AXE has neither. The app gets no access and says so. |
 | KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. |
 | LibreCrate | 0.7.0 | ARM64 | ✓ | **?** Set a password and opened the empty vault. No document was added yet. |
@@ -240,8 +246,10 @@ tried. **✗** means that it did not get that far.
 | Shader Editor | 2.37.0 | x86-64 | ✓ | **✓** Showed the source and the moving picture of the example at 60 frames per second. |
 | Simple Text Editor | 1.31.5 | none | ✓ | **✓** Wrote a text and saved it through the file dialog of anyOS. |
 | SimpleX Chat | 7.1.9 | ARM64 | ✓ | **?** Opened the page to create a profile. No profile was created. |
+| Suntimes Calendars | 0.7.1 | none | ✓ | **?** Opened. It is an addition to the app Suntimes, which was not installed. |
 | Tasks.org: Open-source To-Do Lists & Reminders | 15.14.2 | x86-64 | ✓ | **✓** Added a task, the list shows it. |
 | Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |
+| Thenfold | 0.0.16-alpha.2 | none | ✓ | **✓** Wrote a diary entry, it was still there after the second start. |
 | Thunderbird: Free Your Inbox | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to the page for a new account. |
 | Time Tracking | 1.7.0 | ARM64 | ✓ | **✓** Checked in for work, the day shows the time. |
 | Tomato | 2.0.1 | x86-64 | ✓ | **✓** Started a timer, which counted down. |
