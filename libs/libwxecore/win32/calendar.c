@@ -159,19 +159,20 @@ __declspec(dllexport) CrtTime *_localtime64(const int64_t *seconds) {
 }
 
 // WXE local time follows UTC, without daylight saving transitions.
-static long zone_offset;
-static int zone_daylight;
+// Programs of msvcrt.dll read these variables themselves.
+__declspec(dllexport) long _timezone, _dstbias;
+__declspec(dllexport) int _daylight;
 static char standard_name[] = "UTC", daylight_name[] = "UTC";
-static char *zone_names[] = {standard_name, daylight_name};
+__declspec(dllexport) char *_tzname[] = {standard_name, daylight_name};
 
-__declspec(dllexport) long *__timezone(void) { return &zone_offset; }
-__declspec(dllexport) int *__daylight(void) { return &zone_daylight; }
-__declspec(dllexport) char **__tzname(void) { return zone_names; }
+__declspec(dllexport) long *__timezone(void) { return &_timezone; }
+__declspec(dllexport) int *__daylight(void) { return &_daylight; }
+__declspec(dllexport) char **__tzname(void) { return _tzname; }
 __declspec(dllexport) void _tzset(void) {
-    zone_offset = 0;
-    zone_daylight = 0;
-    zone_names[0] = standard_name;
-    zone_names[1] = daylight_name;
+    _timezone = 0;
+    _daylight = 0;
+    _tzname[0] = standard_name;
+    _tzname[1] = daylight_name;
 }
 
 __declspec(dllexport) double _difftime64(int64_t end, int64_t start) {
