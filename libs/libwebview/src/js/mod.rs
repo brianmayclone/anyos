@@ -1794,6 +1794,8 @@ pub struct JsRuntime {
     owns_realm: bool,
     native_api_initialized: bool,
     native_api_url: String,
+    /// The document's own scripts by number, as `collect_script_entries` saw them.
+    script_slots: Vec<(usize, ScriptMode)>,
     /// Has to be dropped after everything that belongs to the engine.
     shelf: libjs::library::Shelf,
 }
@@ -2312,6 +2314,7 @@ impl JsRuntime {
             owns_realm: false,
             native_api_initialized: false,
             native_api_url: String::new(),
+            script_slots: Vec::new(),
             shelf: Default::default(),
         };
         // Tests drop hundreds of these; the embedder decides otherwise.
@@ -2714,6 +2717,7 @@ impl JsRuntime {
             js_trace!("[js] setup native api begin");
             self.setup_native_api(dom, url, &self.cookies.clone());
             self.native_api_initialized = true;
+            self.script_slots = Self::script_nodes(dom).into_iter().map(|(id, mode, _)| (id, mode)).collect();
             self.native_api_url = String::from(url);
             js_trace!(
                 "[js] setup native api done: console_msgs={} engine_logs={}",
@@ -2741,7 +2745,9 @@ impl JsRuntime {
         self.shelf.open(self.engine.vm(), &extract_origin(url));
 
         // Execute each script (with limits to keep UI responsive).
-        let nodes = Self::script_nodes(dom);
+        // The numbers of the host count the scripts of the parsed document.
+        // Scripts may have changed, moved or removed some of them since.
+        let nodes = core::mem::take(&mut self.script_slots);
         let script_count = scripts.len().min(limits.max_scripts);
         for (idx, script) in scripts.iter().take(script_count).enumerate() {
             #[cfg(feature = "host")]
@@ -2802,16 +2808,16 @@ impl JsRuntime {
             let slot = slots.get(idx).copied().unwrap_or(Some(idx));
             let doc = self.engine.vm().get_global("document");
             let current = match slot.and_then(|slot| nodes.get(slot)) {
-                Some((id, mode, _)) if !matches!(mode, ScriptMode::Module) => {
+                Some((id, mode)) if !matches!(mode, ScriptMode::Module) && dom.tag(*id) == Some(Tag::Script) => {
                     element::make_element(self.engine.vm(), *id as i64)
                 }
                 _ => JsValue::Null,
             };
-            if let Some((_, mode, _)) = slot.and_then(|slot| nodes.get(slot)) {
+            if let Some((_, mode)) = slot.and_then(|slot| nodes.get(slot)) {
                 ready::before_script(self.engine.vm(), mode);
             }
             // Only a script the parser waits for can add to the source text.
-            let blocking = matches!(slot.and_then(|slot| nodes.get(slot)), Some((_, ScriptMode::Blocking, _)));
+            let blocking = matches!(slot.and_then(|slot| nodes.get(slot)), Some((_, ScriptMode::Blocking)));
             doc.set_hidden_property("__parserScript".into(), if blocking { current.clone() } else { JsValue::Null });
             let address = element::script_address(self.engine.vm(), &current);
             doc.set_property(String::from("currentScript"), current);
@@ -2917,6 +2923,7 @@ impl JsRuntime {
                 );
             }
         }
+        self.script_slots = nodes;
         if scripts.len() > script_count {
             anyos_std::println!(
                 "[js] skipped {} script(s) (limit={})",
@@ -8339,6 +8346,22 @@ mod tests {
         for key in ["present", "removed", "detected", "added"] {
             assert!(window.get_property(key).to_boolean(), "{key}");
         }
+    }
+
+    #[test]
+    fn scripts_keep_their_elements_when_the_page_changes() {
+        let mut page = crate::WebView::new(400, 300);
+        page.set_url("https://example.test/");
+        page.set_html_no_js("<head><script src=a.js></script></head><body><script defer src=b.js></script><script defer src=c.js></script></body>");
+        let run = |page: &mut crate::WebView, slot, text: &str| {
+            let mut state = page.take_js_execution_state().unwrap();
+            state.execute_script_at(Some(slot), String::from(text));
+            page.finish_js_execution_state(state);
+        };
+        run(&mut page, 0, "window.seen = []; var x = document.createElement('script'); x.text = 'void 0'; document.head.insertBefore(x, document.head.firstChild); document.currentScript.remove();");
+        run(&mut page, 1, "seen.push(document.currentScript.getAttribute('src'))");
+        run(&mut page, 2, "seen.push(document.currentScript.getAttribute('src'))");
+        assert_eq!(page.js_runtime().eval("seen.join()").to_js_string(), "b.js,c.js");
     }
 
     #[test]
