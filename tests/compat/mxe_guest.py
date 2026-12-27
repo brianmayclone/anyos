@@ -114,13 +114,13 @@ def main():
         files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
         # Linux programs do not see the fonts of anyOS.
         files += [(font, f"{GUEST}/fonts/{font.name}") for font in sorted((Path(__file__).resolve().parents[2] / "sysroot/System/fonts").glob("[ij]*.ttf"))]
-        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", "broken-test.dylib", *TESTS)]
+        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", "broken-test.dylib", "first-test.dylib", "later-test.dylib", "twice-test.dylib", "plugin/twice-test.dylib", "plugin-test.dylib", *TESTS)]
         if args.metal_library:
             files += [((args.tests / "metal").resolve(strict=True), f"{GUEST}/metal"), *(((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("exchange", "pipelines")), (args.metal_library.resolve(strict=True), f"{GUEST}/test.metallib")]
     if args.command:
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
-            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", "broken-test.dylib", *TESTS)]
+            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", "broken-test.dylib", "first-test.dylib", "later-test.dylib", "twice-test.dylib", "plugin/twice-test.dylib", "plugin-test.dylib", *TESTS)]
             files += [(Path(__file__).resolve().parents[1] / "mxe" / name, f"{NATIVE}/{name}") for name in ("shell.sh", "tools.sh", "reports.sh")]
             files += [((args.tests / "objc").resolve(strict=True), BROKEN)]
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
@@ -133,7 +133,7 @@ def main():
         files.append((shared, f"{GUEST}/shared.sh"))
     checks = [(f"mac {name} | grep -i -e checks -e fail", "149 checks, 0 failures") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
     if libraries:
-        checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 61 checks, 0 failures"),
+        checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 66 checks, 0 failures"),
                    ("mac cxx throw 2>&1 | grep -o 'std::runtime_error: nobody.*'", "std::runtime_error: nobody catches this"),
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),

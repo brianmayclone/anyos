@@ -205,6 +205,9 @@ static void loading() {
 }
 // A plugin that cannot be loaded leaves nothing behind: the next one comes without its constructors.
 static void refused() {
+  { void *l = dlopen("@rpath/plugin-test.dylib", RTLD_NOW); CHECK(l); auto which = l ? reinterpret_cast<int (*)()>(dlsym(l, "which")) : nullptr; CHECK(which && which() == 1); }
+  void *l = dlopen("@rpath/later-test.dylib", RTLD_NOW); CHECK(l); // needs the first one, which looks for names in all of them
+  if (l) { auto both = reinterpret_cast<int (*)()>(dlsym(l, "both")); auto at = reinterpret_cast<int *(*)()>(dlsym(l, "first_at")); CHECK(both && both() == 42); CHECK(at && at() == dlsym(l, "later_value")); }
   for (int i = 0; i < 2; i++) { CHECK(!dlopen("@rpath/broken-test.dylib", RTLD_NOW)); const char *why = dlerror(); CHECK(why && std::strstr(why, "gone-test")); }
   CHECK(!dlopen("@rpath/broken-test.dylib", RTLD_NOW | RTLD_NOLOAD)); for (uint32_t i = 0; i < _dyld_image_count(); i++) if (std::strstr(_dyld_get_image_name(i), "broken-test")) CHECK(!"still listed");
 }

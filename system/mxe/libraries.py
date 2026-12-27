@@ -422,6 +422,15 @@ class Builder:
             "-o", out / "libcxx-test.dylib")
         run("ld64.lld", *common, "-rpath", "@executable_path", program, out / "libcxx-test.dylib", cxx, system,
             "-o", out / "cxx")
+        first, later = self.objects("test", [source / "first-library.cpp", source / "later-library.cpp"], flags)
+        run("ld64.lld", "-dylib", *common, "-undefined", "dynamic_lookup", "-install_name", "@rpath/first-test.dylib", first, "-o", out / "first-test.dylib")
+        run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/later-test.dylib", out / "first-test.dylib", later, self.libsystem([later], [cxx, abi]), "-o", out / "later-test.dylib")
+        for n, folder in enumerate(("", "plugin/")):
+            (out / folder).mkdir(exist_ok=True)
+            part = self.objects("test", [source / "twice-library.cpp"], [*flags, f"-DCOPY={n}"])
+            run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/twice-test.dylib", *part, self.libsystem(part, [cxx, abi]), "-o", out / f"{folder}twice-test.dylib")
+        part = self.objects("test", [source / "plugin-library.cpp"], flags)
+        run("ld64.lld", "-dylib", *common, "-rpath", "@loader_path/plugin", "-rpath", "@loader_path", *part, out / "plugin/twice-test.dylib", self.libsystem(part, [cxx, abi]), "-o", out / "plugin-test.dylib")
         slow = self.objects("test", [source / "slow-library.cpp"], flags)
         run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/slow-test.dylib", *slow, cxx, self.libsystem(slow, [cxx, abi]), "-o", out / "slow-test.dylib")
         gone, broken = self.objects("test", [source / "gone-library.cpp", source / "broken-library.cpp"], flags)

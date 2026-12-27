@@ -51,11 +51,16 @@ impl Loaded {
 pub struct Dyld {
     pub images: Vec<&'static mut Loaded>,
     by_path: HashMap<String, usize>,
+    /// Loaded images whose addresses are not filled in yet.
+    unlinked: Vec<usize>,
     /// The parts of the system by the names that images use. Each symbol asks for its
     /// part, so the file system answers only once.
     system: HashMap<String, usize>,
     main_dir: String,
+    /// The run paths of all images, in the order they came.
     rpaths: Vec<String>,
+    /// Those of the images that are being loaded right now, each because of the one before.
+    chain: Vec<Vec<String>>,
     traps: HashMap<String, usize>,
     trap_page: (usize, usize),
     /// Functions of the program that want to know about new images.
@@ -154,6 +159,7 @@ pub fn start(path: &str) -> Result<Start, Fail> {
     let mut dyld = lock();
     dyld.main_dir = dirname(path).to_string();
     let main = dyld.load(path)?;
+    dyld.finish()?;
     if let Some(class) = &dyld.missing_class {
         return Err(format!("this program needs a class that is not available yet: {class}"));
     }
@@ -231,14 +237,20 @@ impl Dyld {
         self.by_path.insert(path.to_string(), index);
 
         let dir = dirname(path).to_string();
-        let own_rpaths = self.images[index].image.rpaths.clone();
-        for rpath in own_rpaths {
-            let rpath = self.expand(rpath, &dir);
-            self.rpaths.push(rpath);
-        }
+        let own_rpaths: Vec<_> = self.images[index].image.rpaths.clone().into_iter().map(|p| self.expand(p, &dir)).collect();
+        self.rpaths.extend(own_rpaths.iter().cloned());
+        self.chain.push(own_rpaths);
+        let result = self.load_libraries(index, &dir);
+        self.chain.pop();
+        result?;
+        self.unlinked.push(index);
+        Ok(index)
+    }
+
+    fn load_libraries(&mut self, index: usize, dir: &str) -> Result<(), Fail> {
         let dylibs = self.images[index].image.dylibs.clone();
         for lib in dylibs {
-            let provider = self.library(lib.path, &dir)?;
+            let provider = self.library(lib.path, dir)?;
             if provider == Provider::Missing {
                 if lib.kind != DylibKind::Weak && !lib.path.starts_with("/usr/lib/") && !lib.path.starts_with("/System/") {
                     return Err(format!("library {} was not found", lib.path));
@@ -247,8 +259,37 @@ impl Dyld {
             }
             self.images[index].libraries.push(provider);
         }
-        self.link(index)?;
-        Ok(index)
+        Ok(())
+    }
+
+    /// Where `@rpath` may be: the image that asks comes first with its paths in
+    /// their order, then whoever has loaded it, up to the program. Who asks is
+    /// not known for `dlopen`, so the paths of all others follow.
+    fn run_paths(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self.chain.iter().rev().flatten().cloned().collect();
+        if let Some(main) = self.images.first() {
+            paths.extend(main.image.rpaths.iter().map(|p| self.expand(p, &self.main_dir)));
+        }
+        paths.extend(self.rpaths.iter().rev().cloned());
+        let mut seen = std::collections::HashSet::new();
+        paths.retain(|p| seen.insert(p.clone()));
+        paths
+    }
+
+    /// Fills in the addresses of all new images, libraries first. Only now, as
+    /// an image may use a name from any other one without saying from which.
+    fn finish(&mut self) -> Result<(), Fail> {
+        while !self.unlinked.is_empty() {
+            let index = self.unlinked.remove(0);
+            self.link(index)?;
+        }
+        Ok(())
+    }
+
+    /// `library` for the program: all of it or nothing.
+    fn open(&mut self, name: &str, dir: &str) -> Result<Provider, Fail> {
+        let (images, rpaths) = (self.images.len(), self.rpaths.len());
+        self.library(name, dir).and_then(|p| self.finish().map(|()| p)).inspect_err(|_| self.forget(images, rpaths))
     }
 
     fn expand(&self, path: &str, dir: &str) -> String {
@@ -269,14 +310,14 @@ impl Dyld {
         }
         let mut candidates = Vec::new();
         if let Some(rest) = name.strip_prefix("@rpath") {
-            candidates.extend(self.rpaths.iter().rev().map(|r| format!("{r}{rest}")));
+            candidates.extend(self.run_paths().iter().map(|r| format!("{r}{rest}")));
         } else if let Some(path) = system_library(name) {
             candidates.push(path);
         } else {
             candidates.push(self.expand(name, dir));
             // A relative path also counts from each folder of the run path.
             if !name.starts_with(['/', '@']) {
-                candidates.extend(self.rpaths.iter().rev().map(|r| format!("{r}/{name}")));
+                candidates.extend(self.run_paths().iter().map(|r| format!("{r}/{name}")));
             }
         }
         for path in candidates {
@@ -297,6 +338,7 @@ impl Dyld {
     fn forget(&mut self, images: usize, rpaths: usize) {
         self.images.truncate(images);
         self.rpaths.truncate(rpaths);
+        self.unlinked.retain(|&i| i < images);
         self.by_path.retain(|_, i| *i < images);
         self.system.retain(|_, i| *i < images);
     }
@@ -789,7 +831,7 @@ pub mod api {
         let mut dyld = lock();
         let dir = dyld.main_dir.clone();
         let known = dyld.images.len();
-        let result = dyld.library(&name, &dir);
+        let result = dyld.open(&name, &dir);
         drop(dyld);
         match result {
             Ok(Provider::Host) => HOST,
@@ -820,7 +862,7 @@ pub mod api {
         let name = format!("_{}", CStr::from_ptr(name).to_string_lossy());
         let mut dyld = lock();
         if symbols::is_quick(&name) {
-            let _ = dyld.part_or_load(&name);
+            let _ = dyld.part_or_load(&name).and_then(|_| dyld.finish());
         }
         let found = match handle {
             HOST => dyld.provided(Provider::Host, &name, 0),
