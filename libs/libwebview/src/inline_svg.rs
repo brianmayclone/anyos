@@ -610,8 +610,20 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
                 continue;
             }
             // Presentation attributes rank below every rule of the page.
-            let present = dom.attr(id, attr).is_some();
-            if local.is_some() || (present && paints[index].is_none()) {
+            let written = dom.attr(id, attr);
+            let present = written.is_some();
+            let asks_page = id == start && written.is_some_and(|value| value.trim().eq_ignore_ascii_case("inherit"));
+            if let (true, Some(CssValue::Inherit)) = (id == start, local.map(|d| &d.value)) {
+                let (slot, end) = slots[0];
+                let color = inherited[index].as_ref().and_then(color_text);
+                if let (Some(color), Some((_, to))) = (color, attribute_value(&svg[slot..end], "style")) {
+                    let Some(left) = remaining.checked_sub(attr.len() + color.len() + 4) else { return svg };
+                    remaining = left;
+                    edits.push((slot + to, slot + to, alloc::format!(";{attr}:{color}")));
+                }
+                continue;
+            }
+            if local.is_some() || (present && !asks_page && paints[index].is_none()) {
                 continue;
             }
             let paint = match paints[index] {
@@ -1037,6 +1049,14 @@ mod tests {
             prepare(r#"<div style="fill:currentColor">"#, svg),
             svg.replacen("<svg", r#"<svg fill="currentColor""#, 1)
         );
+        let styled = r#"<svg viewBox="0 0 9 9" style="fill:inherit"/>"#;
+        assert_eq!(
+            prepare(r#"<div style="fill:currentColor">"#, styled),
+            styled.replacen("fill:inherit", "fill:inherit;fill:currentColor", 1)
+        );
+        // An icon may ask for the colour of the text around it.
+        let asks = r#"<svg viewBox="0 0 9 9" fill="inherit"><path fill="inherit"/></svg>"#;
+        assert_eq!(prepare(outer, asks), r##"<svg stroke="#0000ff" viewBox="0 0 9 9" fill="currentColor"><path fill="inherit"/></svg>"##);
     }
 
     #[test]
