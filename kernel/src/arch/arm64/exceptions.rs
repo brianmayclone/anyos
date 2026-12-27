@@ -70,6 +70,11 @@ static IRQ_DIAG_COUNT: AtomicU64 = AtomicU64::new(0);
 
 #[no_mangle]
 pub extern "C" fn arm64_irq_handler() {
+    dispatch_irq(false);
+}
+
+fn dispatch_irq(from_user: bool) {
+    crate::task::scheduler::record_timer_origin(from_user);
     let intid = super::gic::acknowledge();
     let count = IRQ_DIAG_COUNT.fetch_add(1, Ordering::Relaxed);
     if count < 3 {
@@ -105,42 +110,20 @@ pub extern "C" fn arm64_user_exception_enter() {
     crate::task::scheduler::save_live_user_fpu_on_exception_entry();
 }
 
+/// Last step of every way back to a program. The kernel holds nothing for the
+/// thread any more, so it can move to another processor or end here.
 #[no_mangle]
 pub extern "C" fn arm64_user_exception_exit() {
+    crate::task::scheduler::affinity::user_boundary();
+    crate::task::scheduler::stop_retired_user_thread();
     crate::task::scheduler::prepare_user_fpu_return();
 }
 
-/// IRQ dispatch for interrupts taken while a user thread was running in EL0.
-///
-/// The timer IRQ can preempt the current thread, so we pass the saved
-/// exception frame to the scheduler instead of trying to reuse the generic
-/// EL1 context-switch path.
+/// Interrupt of a program. Its registers are in the frame on the stack of its
+/// thread, so the thread can be switched like one inside the kernel.
 #[no_mangle]
-pub extern "C" fn arm64_user_irq_handler(frame: *mut ExceptionFrame) {
-    let intid = super::gic::acknowledge();
-    let count = IRQ_DIAG_COUNT.fetch_add(1, Ordering::Relaxed);
-    if count < 3 {
-        crate::serial_verbose_println!("  [IRQ] intid={} count={}", intid, count);
-    }
-    if intid < 1020 {
-        if intid == 30 {
-            // Re-arm the generic timer before EOI so EL0 does not get trapped
-            // in an immediate re-pend loop right after `eret`.
-            super::generic_timer::irq_handler();
-            super::gic::eoi(intid);
-            crate::task::scheduler::schedule_tick_from_user_irq(frame);
-        } else {
-            super::gic::eoi(intid);
-            let handler = unsafe { IRQ_HANDLERS[intid as usize] };
-            if let Some(h) = handler {
-                h();
-            } else if count < 3 {
-                crate::serial_verbose_println!("  [IRQ] no handler for intid={}", intid);
-            }
-        }
-    } else if count < 3 {
-        crate::serial_verbose_println!("  [IRQ] spurious intid={}", intid);
-    }
+pub extern "C" fn arm64_user_irq_handler() {
+    dispatch_irq(true);
 }
 
 /// Synchronous exception dispatch — called from exceptions.S.

@@ -303,7 +303,6 @@ pub fn exit_process_group(code: u32) {
     let (tid, pd, _) = super::current_exit_info();
     if let Some(pd) = pd {
         if !terminate_linux_siblings(tid, pd, Some(code)) {
-            #[cfg(target_arch = "x86_64")]
             super::stop_retired_user_thread();
         }
     }
@@ -612,7 +611,6 @@ fn terminate_linux_siblings(current_tid: u32, old_pd: PhysAddr, group_code: Opti
         else {
             return false;
         };
-        #[cfg(target_arch = "x86_64")]
         if running != 0 {
             super::RETIRE_USER_CPUS.fetch_or(running, Ordering::Release);
         }

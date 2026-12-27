@@ -399,13 +399,11 @@ pub struct ForkChildRegs {
 pub extern "C" fn fork_child_trampoline() {
     use crate::task::scheduler;
 
-    #[cfg(target_arch = "x86_64")]
     scheduler::stop_retired_user_thread();
 
     let Some((tid, regs)) = scheduler::take_current_fork() else {
         // A remote exit can win before this CPU reaches the trampoline.
         // Leave cleanup to its owner if the child has already been killed.
-        #[cfg(target_arch = "x86_64")]
         scheduler::stop_retired_user_thread();
         let tid = scheduler::current_tid();
         if scheduler::thread_exists(tid) {

@@ -146,21 +146,16 @@ _exception_vector_table:
     add     sp, sp, #(36 * 8)
 .endm
 
-.global arm64_resume_from_exception
-.type arm64_resume_from_exception, %function
-arm64_resume_from_exception:
-    bl      arm64_user_exception_exit
-    RESTORE_REGS
-    eret
-.size arm64_resume_from_exception, . - arm64_resume_from_exception
-
 .global arm64_fork_return_to_user
 .type arm64_fork_return_to_user, %function
 arm64_fork_return_to_user:
     /* x0 = ForkChildRegs* */
     mov     x29, x0
 
-    /* Restore exception return state first. */
+    /* This can switch threads, which changes the registers below. */
+    bl      arm64_user_exception_exit
+
+    /* Restore exception return state. */
     ldr     x9,  [x29, #(31 * 8)]     /* sp_el0 */
     ldr     x10, [x29, #(32 * 8)]     /* elr_el1 */
     ldr     x11, [x29, #(33 * 8)]     /* spsr_el1 */
@@ -170,8 +165,6 @@ arm64_fork_return_to_user:
     msr     spsr_el1, x11
     msr     tpidr_el0, x12
     isb
-
-    bl      arm64_user_exception_exit
 
     /* Restore X1-X30 from the saved child frame. X0 becomes fork()'s 0 return. */
     ldp     x1,  x2,  [x29, #(1  * 8)]
@@ -269,7 +262,6 @@ _user_sync_handler:
 _user_irq_handler:
     SAVE_REGS
     bl      arm64_user_exception_enter
-    mov     x0, sp
     bl      arm64_user_irq_handler
     bl      arm64_user_exception_exit
     RESTORE_REGS
