@@ -2557,6 +2557,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libwasm"
+version = "0.1.0"
+
+[[package]]
 name = "libwebview"
 version = "0.1.0"
 dependencies = [
@@ -2570,6 +2574,7 @@ dependencies = [
  "libpublicsuffix",
  "libstd",
  "libtls",
+ "libwasm",
  "libzip",
  "p256",
  "p384",

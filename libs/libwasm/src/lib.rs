@@ -9,7 +9,7 @@
 //! Supported is WebAssembly 2.0 except for the vector instructions. Modules
 //! that need more are refused.
 #![no_std]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 extern crate alloc;
 
@@ -24,7 +24,7 @@ mod translate;
 
 pub use module::{Export, ExternKind, ExternType, Import, Module};
 pub use run::{invoke, Host};
-pub use store::{Extern, Instance, LinkError, Memory, Store};
+pub use store::{instantiate, Extern, Instance, LinkError, Memory, Store, MOST_PAGES};
 
 use alloc::string::String;
 use alloc::vec::Vec;

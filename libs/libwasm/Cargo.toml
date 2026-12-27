@@ -5,3 +5,5 @@ edition = "2021"
 
 [lib]
 name = "libwasm"
+crate-type = ["rlib"]
+
