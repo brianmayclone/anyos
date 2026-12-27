@@ -7,6 +7,8 @@ pub mod restriction_tests;
 pub mod open_file_tests;
 pub mod windows_setup_tests;
 pub mod driver_visit_tests;
+#[cfg(feature = "visit-drivers")]
+pub mod visit_driver_tests;
 pub mod awake_tests;
 pub mod job_tests;
 pub mod crypto_tests;

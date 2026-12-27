@@ -345,6 +345,11 @@ impl fmt::Write for RsodWriter {
 
 /// Display an RSOD for a kernel panic (called from panic handler).
 pub fn show_panic(message: &fmt::Arguments) {
+    draw_panic(message);
+    #[cfg(target_arch = "x86_64")]
+    crate::drivers::module::visit::crashed();
+}
+fn draw_panic(message: &fmt::Arguments) {
     // Prevent recursive RSOD (if rendering itself faults)
     if RSOD_ACTIVE.swap(true, Ordering::SeqCst) {
         return;
@@ -381,6 +386,11 @@ pub fn show_panic(message: &fmt::Arguments) {
 
 /// Display an RSOD for a fatal CPU exception (called from ISR handler).
 pub fn show_exception(frame: &InterruptFrame, exception_name: &str) {
+    draw_exception(frame, exception_name);
+    #[cfg(target_arch = "x86_64")]
+    crate::drivers::module::visit::crashed();
+}
+fn draw_exception(frame: &InterruptFrame, exception_name: &str) {
     // Prevent recursive RSOD (if rendering itself faults)
     if RSOD_ACTIVE.swap(true, Ordering::SeqCst) {
         return;

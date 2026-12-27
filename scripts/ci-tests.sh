@@ -12,7 +12,7 @@ for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.r
             drivers/storage/ide/prd.rs tests/drivers/{ps2,ps2_led,aml_pci,lpss,xhci_legacy,notebook,intel_wlan,quz_mac,pci_missing,amd_pad}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
             tests/graphics/{service,lxe_venus,venus_aperture,venus_queue,virgl_commands,routing,gpu_contexts,gpu_shaders,gpu_subimages,gpu_surface}.rs \
             tests/graphics/{gl_framebuffer,gl_targets,gl_shadow_size,shader_execution,shader_jit,spirv_shaders,nvidia_encode,nvidia_gp108,video_clock,motion,glassy_native,png_gray}.rs \
-            tests/drivers/{atheros,displayport,elf_module,hda_route,i219,i2c_sleep,intel_aux,intel_cavs,intel_pmt,iwl_reconnect,mouse_queue,platform,realtek}.rs \
+            tests/drivers/{atheros,displayport,elf_module,hda_route,i219,i2c_sleep,intel_aux,intel_cavs,intel_pmt,iwl_reconnect,mouse_queue,permit,platform,realtek}.rs \
             tests/drivers/{rts522a,smsc95xx,synaptics,synaptics_xhci,trial,uas,usb4_dp,usb4_nhi,usb_classes,visit}.rs \
             tests/power/ec.rs tests/fat_volume.rs tests/permdialog.rs tests/windows_{program_check,file_types}.rs tests/security/protected_paths.rs \
             system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs tests/avm_profile.rs kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs \
@@ -32,6 +32,8 @@ if grep -rnE 'asm!\("([^"]*popfq?|sti|cli|hlt|out d|in [ae])[^;]*nomem' --includ
     echo 'Interrupts and ports must not say nomem' >&2
     exit 1
 fi
+rustc --edition 2021 -Awarnings --test -O --cfg 'feature="ps2-synaptics"' tests/drivers/ps2.rs -o build/ci-tests/ps2_synaptics
+build/ci-tests/ps2_synaptics
 iasl -p build/ci-tests/touchpad tests/drivers/touchpad.asl
 rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid
 TOUCHPAD_AML=build/ci-tests/touchpad.aml build/ci-tests/i2c_hid
@@ -76,6 +78,7 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host 
 cargo test --locked --target x86_64-unknown-linux-gnu -p libwxeui --lib
 python3 tests/anycode_git_sign_in.py
 python3 tests/prebuilt.py
+python3 tests/assist/closed.py
 python3 tests/place_dll.py
 python3 tests/build_wiki.py
 # Remote Driver Assistance: protocol, and both sides over a relay on this computer.

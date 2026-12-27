@@ -1179,7 +1179,7 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     #[cfg(target_arch = "x86_64")]
     {
         if is_reboot {
-            x86_reboot_sequence();
+            reboot_now();
         } else {
             crate::serial_println!("kernel: powering off via ACPI PM...");
             crate::arch::x86::acpi_pm::shutdown();
@@ -1213,7 +1213,7 @@ pub fn sys_shutdown(mode: u32) -> u32 {
 ///   4. Fast A20/system reset via port 0x92
 ///   5. Triple fault (load empty IDT, trigger #UD → CPU reset)
 #[cfg(target_arch = "x86_64")]
-fn x86_reboot_sequence() -> ! {
+pub(crate) fn reboot_now() -> ! {
     // Spin helper: brief delay to let the hardware react
     fn spin_brief() {
         for _ in 0..1_000_000u32 {

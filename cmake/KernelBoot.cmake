@@ -89,6 +89,21 @@ option(ANYOS_DRIVER_ASSISTANCE "Include Remote Driver Assistance" OFF)
 if(ANYOS_DRIVER_ASSISTANCE)
   list(APPEND CARGO_FEATURES_LIST "driver-visit")
 endif()
+# Brings the key of the developer into the kernel. Not for published versions
+# until the user has decided that.
+option(ANYOS_VISIT_DRIVERS "Visits of Remote Driver Assistance may load signed drivers" OFF)
+if(ANYOS_VISIT_DRIVERS)
+  if(NOT ANYOS_DRIVER_ASSISTANCE)
+    message(FATAL_ERROR "ANYOS_VISIT_DRIVERS needs ANYOS_DRIVER_ASSISTANCE")
+  endif()
+  list(APPEND CARGO_FEATURES_LIST "visit-drivers")
+endif()
+# Asks every PS/2 mouse at the start. Not tested on a real notebook yet, so it
+# is only for Testing versions. Without it the start is as it was before.
+option(ANYOS_PS2_SYNAPTICS "Read the fingers of Synaptics touchpads on PS/2" OFF)
+if(ANYOS_PS2_SYNAPTICS)
+  list(APPEND CARGO_FEATURES_LIST "ps2-synaptics")
+endif()
 set(CARGO_FEATURES_ARG "")
 if(CARGO_FEATURES_LIST)
   string(JOIN "," CARGO_FEATURES_STR ${CARGO_FEATURES_LIST})
@@ -155,6 +170,7 @@ if(PYTHON_EXECUTABLE)
   )
 endif()
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # ── x86_64 kernel build ──────────────────────────────────────────────
 add_custom_command(
   OUTPUT ${CMAKE_BINARY_DIR}/kernel/x86_64-anyos/release/anyos_kernel.elf
@@ -169,6 +185,8 @@ add_custom_command(
     --target-dir ${CMAKE_BINARY_DIR}/kernel
     ${ANYOS_BUILD_STD_ARGS}
     ${CARGO_FEATURES_ARG}
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/assist/closed.py
+    ${CMAKE_BINARY_DIR}/kernel/x86_64-anyos/release/anyos_kernel.elf $<$<BOOL:${ANYOS_VISIT_DRIVERS}>:--open>
   DEPENDS
     ${KERNEL_ASM_OBJECTS}
     ${AP_TRAMPOLINE_BIN}
