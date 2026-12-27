@@ -1,7 +1,9 @@
 # Remote Driver Assistance
 
-**Status: design.** Nothing described here is built yet, and nothing has been
-set up at a cloud provider.
+**Status: being built.** The protocol library `libs/libassist` exists and passes
+its tests on the host (`tests/assist/protocol.sh`). The relay, the app, the
+desk, the signer and the changes to the kernel do not exist yet, and nothing
+has been set up at a cloud provider.
 
 Somebody runs a Testing version of anyOS on a computer whose hardware is not
 fully supported. They get a ticket number, type it into an app and watch. On
@@ -46,8 +48,8 @@ secret and never leave either computer.
 - **Agreement:** CPace (`CPACE-RISTR255-SHA512`, draft-irtf-cfrg-cpace), checked against the
   test vectors of the draft. A short number is safe with it, because nobody
   can try numbers offline: every guess needs an answer from the desk.
-- **Guesses:** the desk counts an attempt when it *sends its answer*, not when
-  somebody reports a failure. After five answers without success the ticket is
+- **Guesses:** the tester's side has to show first that it knows the number,
+  so the desk sees every wrong guess and counts it. After five the ticket is
   dead. That leaves a chance of 5 in 100 million.
 - **Connection:** `libs/libnoise` (Noise XX, already used by Forger). The
   result of CPace goes into its opening, so it fails unless both know the
@@ -100,14 +102,19 @@ The kernel gets a **visit**:
 
 - It opens only with a new approval, which only this app can ask for. The
   prompt says that drivers from outside will be tried.
-- It has a random number from the kernel, an end after at most eight hours,
-  and exists only in memory. A restart closes it. The app then asks to open a
-  new one, and the tester confirms again.
+- It has a random number from the kernel and an end after at most eight hours.
+- It exists only in Testing versions, by a switch of the build that is off by
+  default. A stable version contains neither the key nor the calls.
 - Only one driver at a time. It is handed over from memory and **never written
   to the disk**, so it cannot start again after a crash.
+- Before each attempt everything is written to the disk, because a faulty
+  driver can overwrite any memory. The log goes to the desk first as well.
+- If something of a driver is left after unloading, the kernel loads no other
+  one until the next start.
 
 A driver is loaded only with a signed manifest that names
 
+- the purpose, in a fixed first line, so the signature counts for nothing else,
 - the random number of this visit, so it is useless on any other computer and
   after the visit,
 - the running kernel,
@@ -123,16 +130,29 @@ This protects against mistakes. It cannot confine a hostile driver, because a
 driver in the kernel can do everything. What protects the tester is that only
 the signer's key can approve one.
 
-**Open for review by anyOS Drivers**
+### Decided in the review by anyOS Drivers
 
-1. `window::prepare` must run before the first process. Always prepare it
-   (two page frames), or ask for one restart when a visit starts?
-2. Signature: RSA-3072 as in `bin/sysupdate/src/release.rs`, which the kernel
-   already contains, with a key of its own. No new cryptography in the kernel.
-3. Is there a safe place for the crash text across a restart? Without one the
-   app only knows *that* a driver crashed the computer, not where.
-4. A driver that hangs with interrupts off needs the power button. Is there a
-   usable watchdog (TCO, NMI)?
+- `window::prepare` always runs at the start. Loading stays closed until a
+  visit opens it.
+- RSA-3072 as in `bin/sysupdate/src/release.rs`, with a key of its own. Tests
+  use a throwaway key that never enters the repository.
+- If a driver of anyOS holds the device, the answer names it. This will be
+  common, because drivers that do not work well hold their device, too.
+- The place of a crash: 64 KiB of memory that the boot loader reserves, with a
+  mark, a length and a checksum. It often survives a warm restart. If not, the
+  place is unknown. Nothing is written to the disk or to UEFI variables after
+  a crash.
+- A driver that hangs with interrupts off needs the power button. The consent
+  says so. A watchdog comes later.
+- During a visit the crash screen restarts the computer after about a minute.
+
+### Open: consent after a restart
+
+The user decides this. Either the tester confirms with the password after
+every restart, or one consent holds for the whole visit: at most eight hours,
+a limited number of restarts, written only by the kernel, deleted by **End**,
+with a new random number each time. Signing in to the desktop automatically is
+not planned in either case.
 
 ## The signer
 
