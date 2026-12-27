@@ -167,9 +167,11 @@ pub(in crate::js) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
 
 /// Create detached nodes for parsed markup. Returns those without a parent;
 /// with `parent`, the first level goes there. Names in XML keep their case.
+/// `content` hands over what a node is.
 pub(super) fn build(
     vm: &mut Vm,
     dom: &crate::dom::Dom,
+    content: &mut dyn FnMut(usize) -> NodeType,
     start: Vec<usize>,
     parent: Option<i64>,
     comments: &mut alloc::collections::BTreeMap<usize, String>,
@@ -181,19 +183,16 @@ pub(super) fn build(
     let mut pending: Vec<_> = start.into_iter().rev().map(|n| (n, parent, None::<usize>)).collect();
     let mut roots = Vec::new();
     let mut templates: Vec<(i64, Vec<i64>)> = Vec::new();
-    while let Some((index, parent, content)) = pending.pop() {
+    while let Some((index, parent, slot)) = pending.pop() {
         let id = bridge.alloc_virtual_id();
         let node = dom.get(index);
         let mut attrs = Vec::new();
         let mut text_content = String::new();
-        let tag = match &node.node_type {
+        let tag = match content(index) {
             NodeType::Element { tag, attrs: values } => {
-                let name = dom.raw_tag_name(index).unwrap_or(tag.tag_name());
+                let name = values.iter().find(|a| a.name == "\x00").map_or(tag.tag_name(), |a| &a.value);
                 let name = if xml { String::from(name) } else { name.to_ascii_uppercase() };
-                attrs = values
-                    .iter()
-                    .map(|a| (a.name.clone(), a.value.clone()))
-                    .collect();
+                attrs = values.into_iter().map(|a| (a.name, a.value)).collect();
                 bridge.mutations.push(DomMutation::CreateElement {
                     virtual_id: id,
                     tag: name.clone(),
@@ -205,7 +204,7 @@ pub(super) fn build(
                     virtual_id: id,
                     text: text.clone(),
                 });
-                text_content = text.clone();
+                text_content = text;
                 String::from("#comment")
             }
             NodeType::Text(text) => {
@@ -221,7 +220,7 @@ pub(super) fn build(
                         virtual_id: id,
                         text: text.clone(),
                     });
-                    text_content = text.clone();
+                    text_content = text;
                     String::from("#text")
                 }
             }
@@ -243,7 +242,7 @@ pub(super) fn build(
                 parent_id,
                 child_id: id,
             });
-        } else if let Some(slot) = content {
+        } else if let Some(slot) = slot {
             templates[slot].1.push(id);
         } else {
             roots.push(id);
@@ -275,8 +274,11 @@ pub(in crate::js) fn parse_within(vm: &mut Vm, source: &str, context: crate::dom
 /// before any script sees them.
 pub(super) fn parse_nodes(vm: &mut Vm, source: &str, context: crate::dom::Tag) -> Vec<JsValue> {
     let mut comments = alloc::collections::BTreeMap::new();
-    let dom = crate::html::parse_template_fragment(source, context, &mut comments);
-    let roots = build(vm, &dom, dom.nodes[0].children.clone(), None, &mut comments, false);
+    let mut dom = crate::html::parse_template_fragment(source, context, &mut comments);
+    let mut kinds: Vec<NodeType> = (0..dom.nodes.len())
+        .map(|id| core::mem::replace(&mut dom.nodes[id].node_type, NodeType::Comment(String::new()))).collect();
+    let mut take = |id: usize| core::mem::replace(&mut kinds[id], NodeType::Comment(String::new()));
+    let roots = build(vm, &dom, &mut take, dom.nodes[0].children.clone(), None, &mut comments, false);
     roots.into_iter().map(|id| make_element(vm, id)).collect()
 }
 

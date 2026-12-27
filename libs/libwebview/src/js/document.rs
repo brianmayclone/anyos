@@ -904,6 +904,39 @@ pub(super) fn doc_create_element_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     el
 }
 
+/// The object of a new text or comment node. Lists create many of them, so
+/// all but the first are copies.
+fn character_data(vm: &mut Vm, id: i64, name: &str, class: &str, kind: f64, text: String) -> JsValue {
+    let known = get_bridge(vm).and_then(|bridge| bridge.element_wrappers.template(name));
+    let mut obj = known.unwrap_or_else(|| {
+        let mut obj = JsObject::new();
+        obj.set("__nodeId".into(), JsValue::Null);
+        obj.set("nodeType".into(), JsValue::Number(kind));
+        obj.set("nodeName".into(), JsValue::String(String::from(name).into()));
+        for name in ["length", "__dom_prop_textContent", "ownerDocument", "parentNode", "nextSibling", "previousSibling"] {
+            obj.set(name.into(), JsValue::Null);
+        }
+        if let Some(bridge) = get_bridge(vm) {
+            bridge.element_wrappers.add_template(name.into(), obj.clone());
+        }
+        obj
+    });
+    if let JsValue::Function(func) = vm.get_global(class) {
+        obj.prototype = func.borrow().prototype.clone();
+    }
+    element::put(&mut obj, "__nodeId", JsValue::Number(id as f64));
+    element::put(&mut obj, "length", JsValue::Number(text.encode_utf16().count() as f64));
+    element::put(&mut obj, "__dom_prop_textContent", JsValue::String(text.into()));
+    element::put(&mut obj, "ownerDocument", vm.get_global("document"));
+    obj.set_hook = Some(dom_property_hook);
+    obj.set_hook_data = id as usize as *mut u8;
+    let wrapper = JsValue::Object(Rc::new(RefCell::new(obj)));
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.element_wrappers.insert(id, wrapper.clone());
+    }
+    wrapper
+}
+
 pub(super) fn doc_create_text_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let text = arg_string(vm, args, 0);
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
@@ -924,29 +957,7 @@ pub(super) fn doc_create_text_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         -9999
     };
-    let mut obj = JsObject::new();
-    if let JsValue::Function(func) = vm.get_global("Text") {
-        obj.prototype = func.borrow().prototype.clone();
-    }
-    obj.set(String::from("__nodeId"), JsValue::Number(virtual_id as f64));
-    obj.set(String::from("nodeType"), JsValue::Number(3.0));
-    obj.set(
-        String::from("nodeName"),
-        JsValue::String(String::from("#text").into()),
-    );
-    obj.set("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
-    obj.set("__dom_prop_textContent".into(), JsValue::String(text.into()));
-    obj.set(String::from("ownerDocument"), vm.get_global("document"));
-    obj.set(String::from("parentNode"), JsValue::Null);
-    obj.set(String::from("nextSibling"), JsValue::Null);
-    obj.set(String::from("previousSibling"), JsValue::Null);
-    obj.set_hook = Some(dom_property_hook);
-    obj.set_hook_data = virtual_id as usize as *mut u8;
-    let wrapper = JsValue::Object(Rc::new(RefCell::new(obj)));
-    if let Some(bridge) = get_bridge(vm) {
-        bridge.element_wrappers.insert(virtual_id, wrapper.clone());
-    }
-    wrapper
+    character_data(vm, virtual_id, "#text", "Text", 3.0, text)
 }
 
 pub(super) fn doc_create_document_fragment(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -1047,29 +1058,7 @@ pub(super) fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         -9999
     };
-    let mut obj = JsObject::new();
-    if let JsValue::Function(func) = vm.get_global("Comment") {
-        obj.prototype = func.borrow().prototype.clone();
-    }
-    obj.set(String::from("__nodeId"), JsValue::Number(virtual_id as f64));
-    obj.set(String::from("nodeType"), JsValue::Number(8.0));
-    obj.set(
-        String::from("nodeName"),
-        JsValue::String(String::from("#comment").into()),
-    );
-    obj.set("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
-    obj.set("__dom_prop_textContent".into(), JsValue::String(text.into()));
-    obj.set(String::from("ownerDocument"), vm.get_global("document"));
-    obj.set(String::from("parentNode"), JsValue::Null);
-    obj.set(String::from("nextSibling"), JsValue::Null);
-    obj.set(String::from("previousSibling"), JsValue::Null);
-    obj.set_hook = Some(dom_property_hook);
-    obj.set_hook_data = virtual_id as usize as *mut u8;
-    let wrapper = JsValue::Object(Rc::new(RefCell::new(obj)));
-    if let Some(bridge) = get_bridge(vm) {
-        bridge.element_wrappers.insert(virtual_id, wrapper.clone());
-    }
-    wrapper
+    character_data(vm, virtual_id, "#comment", "Comment", 8.0, text)
 }
 
 fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {

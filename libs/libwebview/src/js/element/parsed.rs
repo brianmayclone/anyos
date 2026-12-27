@@ -127,7 +127,7 @@ fn create(vm: &mut Vm, dom: &Dom, mut comments: BTreeMap<usize, String>, kind: &
     bridge.has_documents = true;
     let owner = make_element(vm, id);
     if !dom.nodes.is_empty() {
-        components::build(vm, dom, alloc::vec![0], Some(id), &mut comments, kind != "text/html");
+        components::build(vm, dom, &mut |id| dom.nodes[id].node_type.clone(), alloc::vec![0], Some(id), &mut comments, kind != "text/html");
     }
     let JsValue::Object(object) = &owner else { return owner };
     let prototype = match vm.get_global(if kind == "text/html" { "HTMLDocument" } else { "XMLDocument" }) {

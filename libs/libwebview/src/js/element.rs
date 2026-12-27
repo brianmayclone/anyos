@@ -475,8 +475,7 @@ pub(super) fn ensure_children(vm: &mut Vm, parent: &JsValue) {
     let ids = read_all_child_node_ids(vm, extract_node_id(parent));
     let nodes: Vec<_> = ids.into_iter().map(|id| make_element(vm, id)).collect();
     let elements: Vec<_> = nodes.iter().filter(|v| is_element(v)).cloned().collect();
-    let mut obj = obj.borrow_mut();
-    for (name, value) in [
+    let links = [
         ("childElementCount", JsValue::Number(elements.len() as f64)),
         ("firstChild", nodes.first().cloned().unwrap_or(JsValue::Null)),
         ("lastChild", nodes.last().cloned().unwrap_or(JsValue::Null)),
@@ -484,8 +483,16 @@ pub(super) fn ensure_children(vm: &mut Vm, parent: &JsValue) {
         ("lastElementChild", elements.last().cloned().unwrap_or(JsValue::Null)),
         ("children", super::lists::make(vm, List::Collection, elements)),
         ("childNodes", super::lists::make(vm, List::Nodes, nodes)),
-    ] {
-        obj.properties.insert(name.into(), Property::hidden(value));
+    ];
+    let mut obj = obj.borrow_mut();
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.element_wrappers.add_links(&mut obj, &links.each_ref().map(|(name, _)| *name));
+    }
+    for (name, value) in links {
+        match obj.properties.get_mut(name) {
+            Some(link) => *link = Property::hidden(value),
+            None => { obj.properties.insert(name.into(), Property::hidden(value)); }
+        }
     }
     obj.invalidate_shape();
 }
@@ -526,6 +533,23 @@ fn el_tree_link(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let assigned = vm.current_this.get_property(&name);
     if !assigned.is_undefined() {
         return assigned;
+    }
+    if let Some(key) = match name.as_str() {
+        "previousElementSibling" => Some("previousSibling"),
+        "nextElementSibling" => Some("nextSibling"),
+        _ => None,
+    } {
+        // What scripts have moved around only knows its direct neighbours.
+        let mut beside = vm.current_this.get_property(key);
+        while beside.is_object() {
+            if is_element(&beside) {
+                return beside;
+            }
+            beside = vm.get_property_invoking_getter(&beside, key);
+        }
+        if beside.is_null() {
+            return JsValue::Null;
+        }
     }
     let id = this_node_id(vm);
     if id == 0 && get_bridge(vm).is_some_and(|b| b.dom().tag(0) == Some(crate::dom::Tag::Html)) {
@@ -1049,7 +1073,7 @@ fn has_template(tag_name: &str) -> bool {
 }
 
 /// Set a property that usually exists already.
-fn put(obj: &mut JsObject, name: &str, value: JsValue) {
+pub(super) fn put(obj: &mut JsObject, name: &str, value: JsValue) {
     match obj.properties.get_mut(name) {
         Some(property) => property.value = value,
         None => obj.set(name.into(), value),
@@ -1699,7 +1723,7 @@ fn make_template_content(vm: &mut Vm, template: i64) -> JsValue {
         // SAFETY: the committed document outlives this call into the bridge,
         // and building detached nodes only queues changes to it.
         let dom = unsafe { &*dom };
-        for child in components::build(vm, dom, children, None, &mut Default::default(), false) {
+        for child in components::build(vm, dom, &mut |id| dom.nodes[id].node_type.clone(), children, None, &mut Default::default(), false) {
             let handle = make_element(vm, child);
             js_append_child(vm, &fragment, handle);
         }
@@ -5204,24 +5228,31 @@ pub(super) fn refresh_element_children_metadata(parent: &JsValue) {
             } else {
                 JsValue::Null
             };
+            let element = is_element(child);
             let mut c = cobj.borrow_mut();
             set_js_parent(&mut c, parent);
             set_link(&mut c, "previousSibling", prev.clone());
             set_link(&mut c, "nextSibling", next.clone());
-            set_link(&mut c, "previousElementSibling", prev);
-            set_link(&mut c, "nextElementSibling", next);
+            if element {
+                set_link(&mut c, "previousElementSibling", prev);
+                set_link(&mut c, "nextElementSibling", next);
+            }
         }
     }
 }
 
 pub(super) fn clear_js_parent_links(child: &JsValue) {
     if let JsValue::Object(cobj) = child {
+        let element = is_element(child);
         let mut c = cobj.borrow_mut();
         set_js_parent(&mut c, &JsValue::Null);
         set_link(&mut c, "previousSibling", JsValue::Null);
         set_link(&mut c, "nextSibling", JsValue::Null);
-        set_link(&mut c, "previousElementSibling", JsValue::Null);
-        set_link(&mut c, "nextElementSibling", JsValue::Null);
+        // Text works these out when asked, see `el_tree_link`.
+        if element {
+            set_link(&mut c, "previousElementSibling", JsValue::Null);
+            set_link(&mut c, "nextElementSibling", JsValue::Null);
+        }
     }
 }
 
@@ -5385,7 +5416,7 @@ fn js_detach_from_old_parent(vm: &mut Vm, child: &JsValue) {
     } else {
         extract_node_id(&link)
     };
-    if link.is_undefined() && id == -9999 {
+    if (link.is_undefined() || link.is_null()) && id == -9999 {
         // A fresh node has neither a parent nor links to clear.
         return;
     }
@@ -5434,10 +5465,18 @@ pub(super) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, re
         child_index(&nodes, ref_id, Some(ref_child))
     }
     .unwrap_or_else(|| arr.borrow().length);
+    let child_is_element = is_element(&child);
     if let JsValue::Object(obj) = &child {
-        set_js_parent(&mut obj.borrow_mut(), parent);
+        let mut obj = obj.borrow_mut();
+        // All of them get their values below.
+        if let Some(bridge) = get_bridge(vm).filter(|_| !obj.properties.contains_key("parentElement")) {
+            let names = ["parentNode", "parentElement", "previousSibling", "nextSibling", "previousElementSibling", "nextElementSibling"];
+            let count = if child_is_element && matches!(elements, JsValue::Array(_)) { 6 } else { 4 };
+            bridge.element_wrappers.add_links(&mut obj, &names[..count]);
+        }
+        set_js_parent(&mut obj, parent);
     }
-    if is_element(&child) {
+    if child_is_element {
         if let JsValue::Array(elems) = &elements {
             let count = elems.borrow().length;
             // It goes before the next element.
