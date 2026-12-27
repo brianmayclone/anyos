@@ -142,6 +142,6 @@ pub(crate) fn revoke(area: *const Area) {
         }
     }
     if removed {
-        crate::arch::x86::smp::flush_every_address_space();
+        crate::arch::hal::flush_every_address_space();
     }
 }

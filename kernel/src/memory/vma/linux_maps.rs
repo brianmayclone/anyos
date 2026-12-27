@@ -32,7 +32,6 @@ pub(crate) struct Maps {
     pub argv: Option<(u64, usize)>,
     /// Anonymous executable inode for procfs. This belongs to the address
     /// space, independent of CLOEXEC descriptors and thread credentials.
-    #[cfg(target_arch = "x86_64")]
     pub executable: Option<crate::fs::vfs::shm::Executable>,
 }
 

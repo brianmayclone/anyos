@@ -11,7 +11,6 @@ pub mod numa;
 #[cfg(target_arch = "x86_64")]
 pub mod ops;
 pub mod physical;
-#[cfg(target_arch = "x86_64")]
 pub mod pager;
 pub mod physmap;
 pub mod slab;
@@ -22,7 +21,6 @@ pub mod virtual_mem;
 #[path = "virtual_mem_arm64/mod.rs"]
 pub mod virtual_mem;
 pub mod user_vmap;
-#[cfg(target_arch = "x86_64")]
 pub mod user_copy;
 pub mod vma;
 

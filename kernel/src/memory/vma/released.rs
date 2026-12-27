@@ -113,7 +113,7 @@ pub(super) fn postpone(pd: PhysAddr, base: u64, end: u64, committed: &[(u64, u64
 
 fn finish(pd: PhysAddr, batch: &Arc<Batch>) {
     if foreign::is_foreign(pd) {
-        crate::arch::x86::smp::flush_every_address_space();
+        crate::arch::hal::flush_every_address_space();
     } else {
         for part in batch.ranges.chunks(RANGES) {
             virtual_mem::finish_release(part);

@@ -4,7 +4,6 @@
 //! swap eligibility. Adjacent reservations can be coalesced, even when their
 //! PTEs differ. Partial unmaps may later split them at any page boundary.
 
-#[cfg(target_arch = "x86_64")]
 use super::pager::SwapMap;
 use crate::memory::address::PhysAddr;
 use crate::memory::user_vmap::{MMAP64_BASE, MMAP_BASE, MMAP_LIMIT, PE32_BASE, PE32_LOW};
@@ -12,13 +11,10 @@ use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 pub(crate) mod reservation;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod released;
 pub(crate) mod shared_files;
 pub(crate) mod linux_maps;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod devices;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod lazy_files;
 
 /// Work on this address space's diagnostic intervals only. Do not query
@@ -31,7 +27,6 @@ pub(crate) fn edit_maps(pd: PhysAddr, edit: impl FnOnce(&mut linux_maps::Maps)) 
 
 /// Like `edit_maps`, for a program whose own allocations have no entry in the
 /// Linux table. `reserved` tells whether the page belongs to one of them.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn with_area(pd: PhysAddr, addr: u64, f: impl FnOnce(&linux_maps::Maps, bool)) {
     let registry = VMA_REGISTRY.lock();
     if let Some(proc) = registry.iter().find(|p| p.pd == pd && !p.is_leaving(addr, addr + 1)) {
@@ -41,7 +36,6 @@ pub(crate) fn with_area(pd: PhysAddr, addr: u64, f: impl FnOnce(&linux_maps::Map
 
 /// Whether a virtual machine can use all of this memory as its RAM: writable,
 /// and shared with others or the program's own, see `pin_guest_page`.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn is_guest_memory(pd: PhysAddr, start: u64, size: u64) -> bool {
     let (mut at, end) = (start, start + size);
     edit_maps(pd, |maps| {
@@ -58,7 +52,6 @@ pub(crate) fn is_guest_memory(pd: PhysAddr, start: u64, size: u64) -> bool {
 
 /// Best-effort crash annotation. Never wait for a lock, allocate, follow
 /// user pointers, or log a full file path from a fault handler.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn fault_location(addr: u64, buf: &mut [u8]) -> Option<(&str, u64)> {
     let pd = PhysAddr::new(crate::memory::virtual_mem::current_cr3() & !4095);
     let registry = VMA_REGISTRY.try_lock()?;
@@ -190,19 +183,14 @@ struct ProcessVmas {
     vmas: Ranges,
     /// Ranges whose pages are being removed. They still occupy their
     /// addresses, but no fault may add a page to them.
-    #[cfg(target_arch = "x86_64")]
     leaving: Vec<(u64, u64)>,
     reservations: Vec<reservation::Region>,
-    #[cfg(target_arch = "x86_64")]
     released: released::Released,
     usage: reservation::Usage,
     maps: linux_maps::Maps,
     files: Vec<shared_files::Mapping>,
-    #[cfg(target_arch = "x86_64")]
     tmpfs: Vec<TmpfsMapping>,
-    #[cfg(target_arch = "x86_64")]
     devices: Vec<devices::Mapping>,
-    #[cfg(target_arch = "x86_64")]
     lazy: lazy_files::Table,
     /// Bounds of the low mapping window.
     low: (u64, u64),
@@ -210,21 +198,18 @@ struct ProcessVmas {
     mmap_hint: u64,
     /// Hint for native 64-bit high mmap allocations.
     mmap64_hint: u64,
-    #[cfg(target_arch = "x86_64")]
     swap: SwapMap,
 }
 
 /// A PTE pins its frame, but the file's quota and mount writer also need
 /// to survive close, unlink, fork, and partial unmaps. Keep a single file
 /// reference for all remaining fragments of the original shared map.
-#[cfg(target_arch = "x86_64")]
 #[derive(Clone)]
 struct TmpfsMapping {
     ranges: Ranges,
     _file: alloc::sync::Arc<crate::fs::vfs::tmpfs::Handle>,
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn pin_tmpfs(
     pd: PhysAddr, start: u64, end: u64, file: alloc::sync::Arc<crate::fs::vfs::tmpfs::Handle>,
 ) -> bool {
@@ -241,7 +226,6 @@ pub(crate) fn pin_tmpfs(
     true
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn overlaps_tmpfs(pd: PhysAddr, start: u64, end: u64) -> bool {
     let reg = VMA_REGISTRY.lock();
     reg.iter().find(|p| p.pd == pd).is_some_and(|p| p.tmpfs.iter().any(|m| {
@@ -282,24 +266,18 @@ pub(crate) fn init_process_in(pd: PhysAddr, mmap_hint: u64, low: (u64, u64)) {
     reg.push(ProcessVmas {
         pd,
         vmas: Ranges::default(),
-        #[cfg(target_arch = "x86_64")]
         leaving: Vec::new(),
         reservations: Vec::new(),
-        #[cfg(target_arch = "x86_64")]
         released: Default::default(),
         usage: reservation::Usage::default(),
         maps: linux_maps::Maps::default(),
         files: Vec::new(),
-        #[cfg(target_arch = "x86_64")]
         tmpfs: Vec::new(),
-        #[cfg(target_arch = "x86_64")]
         devices: Vec::new(),
-        #[cfg(target_arch = "x86_64")]
         lazy: Default::default(),
         low,
         mmap_hint: mmap_hint.max(low.0),
         mmap64_hint: MMAP64_BASE,
-        #[cfg(target_arch = "x86_64")]
         swap: SwapMap::default(),
     });
 }
@@ -328,7 +306,6 @@ pub fn alloc_fixed_region64(pd: PhysAddr, addr: u64, size: u64) -> bool {
         Some(end) => end,
         None => return false,
     };
-    #[cfg(target_arch = "x86_64")]
     released::settle(pd, addr, end);
     let mut reg = VMA_REGISTRY.lock();
     let proc = match reg.iter_mut().find(|p| p.pd == pd) {
@@ -354,7 +331,6 @@ pub fn alloc_low_2g(pd: PhysAddr, size: u64) -> Option<u64> {
 }
 
 /// Lowest free 64 KiB aligned range for an image, without reserving it.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn image_gap(pd: PhysAddr, from: u64, size: u64, limit: u64) -> Option<u64> {
     const ALIGN: u64 = 0x1_0000;
     let reg = VMA_REGISTRY.lock();
@@ -413,7 +389,6 @@ fn alloc_region_in(pd: PhysAddr, size: u64, high: bool) -> Option<u64> {
     Some(addr)
 }
 
-#[cfg(target_arch = "x86_64")]
 impl ProcessVmas {
     fn is_leaving(&self, start: u64, end: u64) -> bool {
         self.leaving.iter().any(|&(lo, hi)| lo < end && start < hi)
@@ -423,7 +398,6 @@ impl ProcessVmas {
 /// Close a range for faults before its pages are removed. Otherwise a sibling
 /// thread could add a page behind the removal, and that page would outlive the
 /// mapping. `finish_unmap` gives the addresses back. False without memory.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn begin_unmap(pd: PhysAddr, start: u64, end: u64) -> bool {
     let mut reg = VMA_REGISTRY.lock();
     let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else { return true };
@@ -434,7 +408,6 @@ pub(crate) fn begin_unmap(pd: PhysAddr, start: u64, end: u64) -> bool {
     true
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn finish_unmap(pd: PhysAddr, start: u64, end: u64) {
     free_range(pd, start, end - start, true);
 }
@@ -457,9 +430,7 @@ fn free_range(pd: PhysAddr, addr: u64, size: u64, _leaving: bool) {
         return;
     }
     // Drop the last file reference only after releasing VMA_REGISTRY.
-    #[cfg(target_arch = "x86_64")]
     let mut retired = Vec::new();
-    #[cfg(target_arch = "x86_64")]
     let _areas;
     let mut reg = VMA_REGISTRY.lock();
     let proc = match reg.iter_mut().find(|p| p.pd == pd) {
@@ -470,7 +441,6 @@ fn free_range(pd: PhysAddr, addr: u64, size: u64, _leaving: bool) {
     let Some(free_end) = addr.checked_add(size) else {
         return;
     };
-    #[cfg(target_arch = "x86_64")]
     if _leaving {
         // Another thread may be removing the same range. It keeps its entry.
         if let Some(i) = proc.leaving.iter().position(|&range| range == (addr, free_end)) {
@@ -487,7 +457,6 @@ fn free_range(pd: PhysAddr, addr: u64, size: u64, _leaving: bool) {
     proc.vmas.remove(addr, free_end);
     proc.maps.remove(addr, free_end);
     shared_files::remove(&mut proc.files, addr, free_end);
-    #[cfg(target_arch = "x86_64")]
     for i in (0..proc.tmpfs.len()).rev() {
         let ranges = &mut proc.tmpfs[i].ranges;
         ranges.remove(addr, free_end);
@@ -495,7 +464,6 @@ fn free_range(pd: PhysAddr, addr: u64, size: u64, _leaving: bool) {
             retired.push(proc.tmpfs.swap_remove(i));
         }
     }
-    #[cfg(target_arch = "x86_64")]
     {
         _areas = devices::remove(&mut proc.devices, addr, free_end);
         proc.swap.discard(addr, free_end);
@@ -525,13 +493,11 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
         pd: dst_pd,
         low: reg.iter().find(|p| p.pd == src_pd).map_or((MMAP_BASE, MMAP_LIMIT), |p| p.low),
         vmas: cloned_vmas,
-        #[cfg(target_arch = "x86_64")]
         leaving: Vec::new(),
         usage: reg.iter().find(|p| p.pd == src_pd)
             .map(|p| p.usage.fork()).unwrap_or_default(),
         reservations: reg.iter().find(|p| p.pd == src_pd)
             .map(|p| p.reservations.clone()).unwrap_or_default(),
-        #[cfg(target_arch = "x86_64")]
         released: Default::default(),
         maps: reg
             .iter()
@@ -539,15 +505,11 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
             .map(|p| p.maps.clone())
             .unwrap_or_default(),
         files,
-        #[cfg(target_arch = "x86_64")]
         tmpfs: reg.iter().find(|p| p.pd == src_pd).map(|p| p.tmpfs.clone()).unwrap_or_default(),
-        #[cfg(target_arch = "x86_64")]
         devices: reg.iter().find(|p| p.pd == src_pd).map(|p| p.devices.clone()).unwrap_or_default(),
-        #[cfg(target_arch = "x86_64")]
         lazy: reg.iter().find(|p| p.pd == src_pd).map(|p| p.lazy.clone()).unwrap_or_default(),
         mmap_hint: hint,
         mmap64_hint: hint64,
-        #[cfg(target_arch = "x86_64")]
         swap: reg
             .iter_mut()
             .find(|p| p.pd == src_pd)
@@ -556,7 +518,6 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
     };
     #[allow(unused_mut)]
     let mut absent = child.maps.parent_only();
-    #[cfg(target_arch = "x86_64")]
     if let Some(parent) = reg.iter().find(|p| p.pd == src_pd) {
         // One of them may have got a new use already.
         absent.extend(parent.released.ranges().into_iter().filter(|range| {
@@ -578,14 +539,12 @@ pub fn destroy_process(pd: PhysAddr) {
     if let Some(i) = reg.iter().position(|p| p.pd == pd) {
         let retired = reg.swap_remove(i);
         drop(reg);
-        #[cfg(target_arch = "x86_64")]
         retired.released.give_back();
         drop(retired);
     }
 }
 
 /// Keep the address space alive while `f` works on its page tables.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn with_space<R>(pd: PhysAddr, f: impl FnOnce() -> R) -> Option<R> {
     let reg = VMA_REGISTRY.lock();
     reg.iter().any(|p| p.pd == pd).then(f)
@@ -593,14 +552,12 @@ pub(crate) fn with_space<R>(pd: PhysAddr, f: impl FnOnce() -> R) -> Option<R> {
 
 /// Keep swap metadata in the same lifetime and critical section as VMAs.
 /// The callback can inspect metadata only, never issue I/O.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn with_swap<R>(pd: PhysAddr, f: impl FnOnce(&mut SwapMap) -> R) -> Option<R> {
     let mut reg = VMA_REGISTRY.lock();
     Some(f(&mut reg.iter_mut().find(|p| p.pd == pd)?.swap))
 }
 
 /// The same to bring a page back, unless its range is being removed.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn with_live_swap<R>(pd: PhysAddr, page: u64, f: impl FnOnce(&mut SwapMap) -> R) -> Option<R> {
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
@@ -636,7 +593,6 @@ pub fn set_mmap_hint(pd: PhysAddr, hint: u32) {
 /// Keep the VMA live from the final check through demand-page installation.
 /// Match the swap pager's lock order (registry, then page tables). No disk
 /// or scheduler operations are allowed inside the callback.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn with_live_mmap<T>(
     pd: PhysAddr,
     addr: u64,
@@ -650,7 +606,6 @@ pub(super) fn with_live_mmap<T>(
 /// the kernel was about to use it. With `patient` the faulting code holds no
 /// spinlock. Otherwise it might hold one that the owner of the registry waits
 /// for, or the registry itself, so this gives up after a while.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn with_returned_page<T>(
     pd: PhysAddr,
     addr: u64,
@@ -664,7 +619,7 @@ pub(super) fn with_returned_page<T>(
         (0..1 << 20).take_while(|_| !VMA_REGISTRY.is_held_by_cpu(cpu)).find_map(|_| {
             let guard = VMA_REGISTRY.try_lock();
             if guard.is_none() {
-                crate::arch::x86::smp::poll_tlb_shootdown();
+                crate::arch::hal::answer_flush();
                 core::hint::spin_loop();
             }
             guard
@@ -680,7 +635,6 @@ pub(super) fn with_returned_page<T>(
     live_mmap(&mut reg, pd, addr, f)
 }
 
-#[cfg(target_arch = "x86_64")]
 fn live_mmap<T>(
     reg: &mut Vec<ProcessVmas>,
     pd: PhysAddr,
@@ -714,7 +668,6 @@ fn live_mmap<T>(
 
 /// The same for the 2 MiB from `base`: private anonymous memory that the
 /// program may write everywhere, without any page that is swapped out.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn with_block<T>(pd: PhysAddr, base: u64, f: impl FnOnce(u8) -> Option<T>) -> Option<T> {
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
@@ -723,7 +676,6 @@ pub(super) fn with_block<T>(pd: PhysAddr, base: u64, f: impl FnOnce(u8) -> Optio
 
 /// The same for all of a small reservation around `addr`. The callback gets
 /// its first and last address besides.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn with_small<T>(pd: PhysAddr, addr: u64, f: impl FnOnce(u64, u64, u8) -> Option<T>) -> Option<T> {
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
@@ -737,10 +689,8 @@ pub(super) fn with_small<T>(pd: PhysAddr, addr: u64, f: impl FnOnce(u64, u64, u8
 
 /// The smallest reservation of Windows. Programs that take one use all of it
 /// as a rule.
-#[cfg(target_arch = "x86_64")]
 const SMALL: u64 = 1 << 16;
 
-#[cfg(target_arch = "x86_64")]
 fn writable<T>(proc: &mut ProcessVmas, base: u64, end: u64, f: impl FnOnce(u8) -> Option<T>) -> Option<T> {
     if !proc.vmas.next(base).is_some_and(|(lo, hi)| lo <= base && end <= hi)
         || proc.is_leaving(base, end)
@@ -786,7 +736,6 @@ pub fn contains_addr(pd: PhysAddr, addr: u64) -> bool {
 
 /// End of the unallocated interval at this address. Account for lazy VMAs
 /// even when no page-table entries have been installed yet.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn gap_end(pd: PhysAddr, page: u64, limit: u64) -> Option<u64> {
     let reg = VMA_REGISTRY.lock();
     let ranges = &reg.iter().find(|p| p.pd == pd)?.vmas;

@@ -164,7 +164,7 @@ fn evict(pd: PhysAddr, addr: u64) -> Result<bool, swap::SwapError> {
 fn invalidate_inactive_cpus() {
     let pcid = vm::current_pcid();
     if pcid != 0 {
-        crate::arch::x86::smp::pcid_mark_flush_pending_all_cpus(pcid);
+        crate::arch::hal::forget_program_elsewhere(pcid);
     }
 }
 

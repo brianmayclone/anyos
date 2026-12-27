@@ -2,43 +2,10 @@
 //! unmap at any time. A page fault that nothing else resolves ends the copy
 //! instead of the program.
 
-core::arch::global_asm!(
-    // user_copy(to: rdi, from: rsi, n: rdx) -> 0 when done
-    // Uses no stack: a fault at any instruction continues at user_copy_failed.
-    ".global user_copy, user_copy_end",
-    "user_copy:",
-    "cmp rdx, 256",
-    "ja 5f",
-    "2: cmp rdx, 8",
-    "jb 3f",
-    "mov rax, [rsi]",
-    "mov [rdi], rax",
-    "add rsi, 8",
-    "add rdi, 8",
-    "sub rdx, 8",
-    "jmp 2b",
-    "3: test rdx, rdx",
-    "jz 4f",
-    "mov al, [rsi]",
-    "mov [rdi], al",
-    "inc rsi",
-    "inc rdi",
-    "dec rdx",
-    "jmp 3b",
-    "4: xor eax, eax",
-    "ret",
-    "5: mov rcx, rdx",
-    "shr rcx, 3",
-    "rep movsq",
-    "mov ecx, edx",
-    "and ecx, 7",
-    "rep movsb",
-    "xor eax, eax",
-    "ret",
-    "user_copy_end:",
-    "mov eax, 1",
-    "ret",
-);
+#[cfg(target_arch = "aarch64")]
+include!("user_copy/arm64.rs");
+#[cfg(target_arch = "x86_64")]
+include!("user_copy/x86.rs");
 
 extern "C" {
     fn user_copy(to: *mut u8, from: *const u8, n: usize) -> u32;

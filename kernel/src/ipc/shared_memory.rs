@@ -16,7 +16,6 @@ use crate::sync::spinlock::Spinlock;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod guess;
 pub(crate) mod sysv;
 
@@ -42,7 +41,6 @@ pub struct SharedRegion {
     pub owner_tid: u32,
     close_offset: Option<usize>,
     owner_pd: Option<PhysAddr>,
-    #[cfg(target_arch = "x86_64")]
     sysv: Option<sysv::Segment>,
     /// Active per-process mappings.
     mappings: Vec<ShmMapping>,
@@ -189,7 +187,6 @@ fn create_region(size: usize, owner_tid: u32, close_offset: Option<usize>) -> Op
         owner_tid,
         close_offset,
         owner_pd: Some(owner_pd),
-        #[cfg(target_arch = "x86_64")]
         sysv: None,
         mappings: Vec::new(),
     };
@@ -236,7 +233,6 @@ pub fn create_kernel(size: usize) -> Option<u32> {
         owner_tid: 0,
         close_offset: None,
         owner_pd: None,
-        #[cfg(target_arch = "x86_64")]
         sysv: None,
         mappings: Vec::new(),
     });
@@ -289,7 +285,6 @@ fn map_region(region_id: u32, transfer: Option<(u32, usize)>, linux: Option<(u32
         None => return 0,
     };
 
-    #[cfg(target_arch = "x86_64")]
     match (regions[idx].sysv.as_ref(), linux) {
         (None, None) => {}
         (Some(seg), Some((ns, uid, read_only))) if seg.can_map(ns, uid, read_only) => {}
@@ -318,15 +313,12 @@ fn map_region(region_id: u32, transfer: Option<(u32, usize)>, linux: Option<(u32
         return 0;
     };
     let pages = regions[idx].physical_frames.0.len();
-    #[cfg(target_arch = "x86_64")]
     let flags = (if matches!(linux, Some((_, _, true))) {
         0x05
     } else {
         0x07
     }) | virtual_mem::PTE_BORROWED
         | virtual_mem::PTE_SHARED;
-    #[cfg(not(target_arch = "x86_64"))]
-    let flags = 0x07;
 
     // Map each page into the current process's address space
     for i in 0..pages {
@@ -391,7 +383,6 @@ fn unmap(region_id: u32, range: Option<(u64, u64)>) -> bool {
         }
         (mapping.vaddr, (region.physical_frames.0.len() * FRAME_SIZE) as u64)
     };
-    #[cfg(target_arch = "x86_64")]
     virtual_mem::flush_user_translations();
     release_window(pd, vaddr, size);
     let mut regions = SHARED_REGIONS.lock();
@@ -515,7 +506,6 @@ pub fn region_size(region_id: u32) -> usize {
 /// address space, before its root frame can be reused. A worker's exit must
 /// never tear down mappings that are still in use by its siblings.
 pub(crate) fn cleanup_address_space(pd: PhysAddr) {
-    #[cfg(target_arch = "x86_64")]
     crate::syscall::linux::undo_semaphores(pd);
     let mut dead = Vec::new();
     let mut regions = SHARED_REGIONS.lock();
@@ -553,14 +543,12 @@ impl Drop for RegionPages {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) struct ForkMappings {
     ranges: Vec<(u64, Arc<RegionPages>)>,
     range: usize,
     offset: usize,
 }
 
-#[cfg(target_arch = "x86_64")]
 impl ForkMappings {
     /// Pin exactly the parent's mappings, without transferring ownership.
     /// The child is not runnable yet. Normal PD cleanup also rolls back
@@ -616,43 +604,11 @@ impl ForkMappings {
 }
 
 fn take_unused(regions: &mut Vec<SharedRegion>, idx: usize) -> Option<SharedRegion> {
-    #[cfg(target_arch = "x86_64")]
     if regions[idx].sysv.as_ref().is_some_and(|seg| !seg.removed) {
         return None;
     }
     (regions[idx].mappings.is_empty() && regions[idx].owner_pd.is_none())
         .then(|| regions.swap_remove(idx))
-}
-
-/// Collect and sort all physical frames currently owned by active SHM regions.
-///
-/// Called once by [`destroy_user_page_directory`] **before** it disables
-/// interrupts, so that the subsequent page walk can check SHM membership with
-/// `binary_search` (no lock, no interrupt issues) instead of acquiring
-/// `SHARED_REGIONS` on every page.
-///
-#[cfg(not(target_arch = "x86_64"))]
-pub fn collect_sorted_shm_frames() -> Vec<PhysAddr> {
-    let regions = SHARED_REGIONS.lock();
-    let mut frames: Vec<PhysAddr> = regions
-        .iter()
-        .flat_map(|r| r.physical_frames.0.iter().copied())
-        .collect();
-    drop(regions);
-    // Sort by raw address for O(log n) binary search during page walk.
-    frames.sort_unstable_by_key(|f| f.as_u64());
-    frames
-}
-
-/// Lock-free membership test used during the page walk in
-/// [`destroy_user_page_directory`].  The slice must be sorted (see
-/// [`collect_sorted_shm_frames`]).
-#[inline]
-#[cfg(not(target_arch = "x86_64"))]
-pub fn is_shm_frame_sorted(sorted_frames: &[PhysAddr], frame: PhysAddr) -> bool {
-    sorted_frames
-        .binary_search_by_key(&frame.as_u64(), |f| f.as_u64())
-        .is_ok()
 }
 
 /// Lock-free check if the shared memory lock is currently held.
@@ -677,7 +633,6 @@ fn find_free_shm_addr(pd: PhysAddr, regions: &[SharedRegion], size: u64) -> Opti
     let limit = vma::low_window(pd).0;
     // An i386 Windows process has one window for images, heaps and SHM. Every
     // user of it is on record there, so the mapping is reserved as well.
-    #[cfg(target_arch = "x86_64")]
     if limit == user_vmap::PE32_LOW {
         let start = vma::image_gap(pd, SHM_BASE, size, user_vmap::PE32_LIMIT)?;
         return vma::alloc_fixed_region64(pd, start, size).then_some(start);

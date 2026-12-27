@@ -19,7 +19,7 @@ mod smb;
 mod extent;
 #[cfg(feature = "kunit")]
 pub(crate) mod extent_test;
-#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+#[cfg(feature = "kunit")]
 pub(crate) mod mapped_test;
 #[cfg(feature = "kunit")]
 pub(crate) mod readable_test;
@@ -36,13 +36,9 @@ pub(crate) use links::shown_owner;
 #[cfg(feature = "kunit")]
 pub(crate) mod follow_test;
 pub(crate) mod ofd;
-#[cfg(target_arch = "x86_64")]
 pub use esp::mount_uefi_boot;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod shm;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod file_pages;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod mapped;
 pub(crate) mod path;
 pub(crate) use mounts::folds_case;
@@ -346,12 +342,9 @@ fn sync_exfat_commit(slot_id: FileDescriptor, times: bool) -> Result<(), FsError
     if !crate::fs::blockcache::writeback_flush_checked(disk).1 {
         return Err(FsError::IoError);
     }
-    #[cfg(target_arch = "x86_64")]
     if !crate::drivers::storage::flush_disk_checked(disk) {
         return Err(FsError::IoError);
     }
-    #[cfg(target_arch = "aarch64")]
-    crate::drivers::storage::flush();
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     mark_detached_exfat_commit_clean(state, slot_id as usize, &commit);
@@ -616,7 +609,6 @@ fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
 }
 
 fn retarget_open_exfat_paths_after_rename(old_path: &str, new_path: &str) {
-    #[cfg(target_arch = "x86_64")]
     file_pages::renamed(old_path, new_path);
     let mut vfs = vfs_lock();
     let Some(state) = vfs.as_mut() else {
@@ -1381,7 +1373,6 @@ fn execute_detached_open(
                         };
                         let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
                         exfat.truncate_file(pc, filename)?;
-                        #[cfg(target_arch = "x86_64")]
                         file_pages::truncated(&plan.path, 0);
                         (0u32, file_type, 0u64, pc, FileTimes::default(), stored_mode)
                     } else {
@@ -1484,7 +1475,6 @@ fn insert_detached_open(mut result: DetachedOpenResult) -> Result<FileDescriptor
         lock_cookie: 0,
         ofd_locks: Vec::new(),
         listing: None,
-        #[cfg(target_arch = "x86_64")]
         shm: None,
         tmpfs: None,
         readahead: ReadAheadState::new(position),
@@ -2268,7 +2258,6 @@ pub fn mount(path: &str, fs_type: FsType, device_id: u32) {
 }
 
 /// Mount a raw installer ISO as root and report its whole-disk device to userspace.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn mount_installer_disk(dev: &crate::drivers::storage::blockdev::BlockDevice) -> Result<(), FsError> {
     let iso = Iso9660Fs::new_on_disk(dev.id)?;
     if iso.volume_id != "ANYOS_LIVE" {
@@ -2351,7 +2340,6 @@ pub fn mount_devfs() {
 }
 
 /// Synchronize HAL-backed /dev entries without renumbering surviving nodes.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn refresh_devfs() {
     let mut vfs = vfs_lock();
     if let Some(devfs) = vfs.as_mut().and_then(|state| state.devfs.as_mut()) {
@@ -2388,12 +2376,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 
 /// Open a file with keys of Windows programs. Only the thread that writes them
 /// may do so, see `hives`.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn open_registry(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
     open_backing(path, flags, None, 0)
 }
 /// Changes its size, on behalf of any program that changes a key.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn resize_registry(path: &str, size: u64) -> Result<(), FsError> {
     let _internal = enter::Internal::begin();
     truncate_backing(path, size)
@@ -2476,7 +2462,6 @@ fn open_routed(
 fn open_backing(
     path: &str, flags: FileFlags, mode: Option<u16>, required: u16,
 ) -> Result<FileDescriptor, FsError> {
-    #[cfg(target_arch = "x86_64")]
     if flags.write || flags.truncate { mapped::finish(path); }
     if let Some((drive, rest)) = fat_drive::volume(path) {
         return fat_drive::open(&drive, path, rest, flags);
@@ -2542,7 +2527,6 @@ fn open_backing(
             lock_cookie: 0,
             ofd_locks: Vec::new(),
             listing: None,
-            #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
             readahead: ReadAheadState::new(0),
@@ -2588,7 +2572,6 @@ fn open_backing(
                         lock_cookie: 0,
                         ofd_locks: Vec::new(),
                         listing: None,
-                        #[cfg(target_arch = "x86_64")]
                         shm: None,
                         tmpfs: None,
                         readahead: ReadAheadState::new(0),
@@ -2635,7 +2618,6 @@ fn open_backing(
                         lock_cookie: 0,
                         ofd_locks: Vec::new(),
                         listing: None,
-                        #[cfg(target_arch = "x86_64")]
                         shm: None,
                         tmpfs: None,
                         readahead: ReadAheadState::new(0),
@@ -2721,7 +2703,6 @@ fn open_backing(
                     lock_cookie: 0,
                     ofd_locks: Vec::new(),
                     listing: None,
-                    #[cfg(target_arch = "x86_64")]
                     shm: None,
                     tmpfs: None,
                     readahead: ReadAheadState::new(position),
@@ -2813,7 +2794,6 @@ fn open_backing(
             lock_cookie: 0,
             ofd_locks: Vec::new(),
             listing: None,
-            #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
             readahead: ReadAheadState::new(position),
@@ -2891,7 +2871,6 @@ fn open_backing(
             lock_cookie: 0,
             ofd_locks: Vec::new(),
             listing: None,
-            #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
             readahead: ReadAheadState::new(position),
@@ -2938,7 +2917,6 @@ fn open_backing(
             lock_cookie: 0,
             ofd_locks: Vec::new(),
             listing: None,
-            #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
             readahead: ReadAheadState::new(0),
@@ -3000,7 +2978,6 @@ fn open_backing(
             lock_cookie: 0,
             ofd_locks: Vec::new(),
             listing: None,
-            #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
             readahead: ReadAheadState::new(position),
@@ -3044,7 +3021,6 @@ fn open_backing(
             lock_cookie: 0,
             ofd_locks: Vec::new(),
             listing: None,
-            #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
             readahead: ReadAheadState::new(0),
@@ -3440,7 +3416,6 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
 /// Complete a short read directly from the block cache when both the
 /// source and destination are resident. No I/O, allocation, or page faults
 /// are allowed under the cache guard. On any miss use normal buffered I/O.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn try_read_user(
     slot: FileDescriptor, offset: Option<u64>, ptr: u64, len: usize,
 ) -> Option<usize> {
@@ -3859,7 +3834,6 @@ impl DetachedWrite {
 /// in memory if a Linux program removed it. This needs the VFS, but no gate and
 /// no slot, so it is safe to wait for that here.
 fn write_removed(slot: FileDescriptor, buf: &[u8], offset: Option<u64>) -> Result<usize, FsError> {
-    #[cfg(target_arch = "x86_64")]
     {
         shm::leaving(slot);
         if let Some(result) = shm::io(slot, offset, buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
@@ -4352,7 +4326,6 @@ fn maybe_flush_exfat_metadata_periodic() {
 /// Returns the number of bytes read (0 at EOF).
 pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
     let n = read_disk(slot_id, buf)?;
-    #[cfg(target_arch = "x86_64")]
     file_pages::read(slot_id, None, &mut buf[..n]);
     Ok(n)
 }
@@ -4369,31 +4342,26 @@ fn read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> 
 
 /// `Busy`: the file was replaced or changed meanwhile, start again.
 fn try_read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
-    #[cfg(target_arch = "x86_64")]
     let before = shm::leaving(slot_id);
     if let Some(file) = tmpfs::get(slot_id) { return file.read(None, buf); }
-    #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_mut_ptr(), buf.len(), false) { return result; }
     if let Some(result) = smb::read(slot_id, None, buf) { return result; }
     #[cfg(feature = "kunit")]
     extent_test::reads(slot_id);
     let prepared = prepare_detached_read(slot_id, buf.len());
     // `retire` marks the description before its content is in memory.
-    #[cfg(target_arch = "x86_64")]
     if prepared.is_err() && shm::leaving(slot_id) != before { return Err(FsError::Busy); }
     match prepared? {
         DetachedReadPrep::Eof => return Ok(0),
         DetachedReadPrep::Changed => return Err(FsError::Busy),
         DetachedReadPrep::Ready(plan) => {
             let result = execute_detached_read(&plan, buf);
-            #[cfg(target_arch = "x86_64")]
             if shm::leaving(slot_id) != before {
                 rollback_detached_read(slot_id, &plan, plan.reserved);
                 return Err(FsError::Busy);
             }
             return finish_detached_read(slot_id, &plan, result);
         }
-        #[cfg(target_arch = "x86_64")]
         DetachedReadPrep::Unsupported if shm::leaving(slot_id) != before => return Err(FsError::Busy),
         DetachedReadPrep::Unsupported => {}
     }
@@ -4560,7 +4528,6 @@ fn try_read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsErr
 /// Read bytes from an open file at a fixed offset without changing its seek position.
 pub fn read_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
     let n = read_disk_at(slot_id, offset, buf)?;
-    #[cfg(target_arch = "x86_64")]
     file_pages::read(slot_id, Some(offset), &mut buf[..n]);
     Ok(n)
 }
@@ -4568,13 +4535,9 @@ pub fn read_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<u
 fn read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
     let mut attempts = 0;
     loop {
-        #[cfg(target_arch = "x86_64")]
         let before = shm::leaving(slot_id);
         let result = try_read_disk_at(slot_id, offset, buf);
-        #[cfg(target_arch = "x86_64")]
         let same = shm::leaving(slot_id) == before;
-        #[cfg(not(target_arch = "x86_64"))]
-        let same = true;
         if same && !matches!(result, Err(FsError::Busy)) {
             return result;
         }
@@ -4584,7 +4547,6 @@ fn read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<
 
 fn try_read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.read(Some(offset), buf); }
-    #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, Some(offset), buf.as_mut_ptr(), buf.len(), false) { return result; }
     if buf.is_empty() {
         return Ok(0);
@@ -4617,7 +4579,6 @@ fn try_read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Res
     // A small positional read on the root exFAT volume needs no cursor
     // reservation or rollback. Use a self-contained plan, without copying
     // a path or taking a driver reference for every single page.
-    #[cfg(target_arch = "x86_64")]
     if buf.len() <= 4096 {
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
         let file = state.open_files[slot_id as usize].as_ref().ok_or(FsError::BadFd)?;
@@ -4638,13 +4599,10 @@ fn try_read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Res
     match prepare_detached_read_at(vfs, slot_id, offset, buf.len())? {
         DetachedReadPrep::Eof => Ok(0),
         DetachedReadPrep::Ready(plan) => {
-            #[cfg(target_arch = "x86_64")]
             let n = match &plan.exfat_plan {
                 Some(exfat) => exfat.read_at(plan.position, &mut buf[..plan.reserved])?,
                 None => execute_detached_read(&plan, buf)?,
             };
-            #[cfg(not(target_arch = "x86_64"))]
-            let n = execute_detached_read(&plan, buf)?;
             if n == plan.reserved {
                 if let Some(hint) = plan.exfat_read_hint {
                     update_detached_read_hint(slot_id, &plan, hint);
@@ -4701,7 +4659,6 @@ fn seek_append_handle_to_eof(slot_id: FileDescriptor) -> Result<Option<FileDescr
 }
 
 /// Persist an existing mapped range without seeking the open file.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn write_mapped(slot: FileDescriptor, offset: u64, buf: &[u8]) -> Result<usize, FsError> {
     let writer = slot_writer(slot)?;
     protected::descriptor(slot)?;
@@ -4717,10 +4674,8 @@ pub(crate) fn write_mapped(slot: FileDescriptor, offset: u64, buf: &[u8]) -> Res
 }
 
 pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
-    #[cfg(target_arch = "x86_64")]
     let start = mapped::position(slot_id);
     let n = write_back(slot_id, buf)?;
-    #[cfg(target_arch = "x86_64")]
     {
         // If the position moved in another way, nobody knows the place.
         let start = start.filter(|&start| mapped::position(slot_id) == Some(start + n as u64));
@@ -4733,7 +4688,6 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
 /// Write without telling shared mappings of the file, for what comes from one.
 pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.write(None, buf); }
-    #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
     if let Some(result) = smb::write(slot_id, None, buf) { return result; }
     let mut writer = slot_writer(slot_id)?;
@@ -4807,7 +4761,6 @@ pub(crate) fn write_at(slot_id: FileDescriptor, offset: u64, buf: &[u8]) -> Resu
         return written;
     }
     let n = write_back_at(slot_id, offset, buf)?;
-    #[cfg(target_arch = "x86_64")]
     {
         mapped::written(slot_id, Some(offset), n);
         file_pages::written(slot_id, Some(offset), &buf[..n]);
@@ -4818,7 +4771,6 @@ pub(crate) fn write_at(slot_id: FileDescriptor, offset: u64, buf: &[u8]) -> Resu
 /// `write_at` for data that comes from a shared mapping of the file.
 pub(crate) fn write_back_at(slot_id: FileDescriptor, offset: u64, buf: &[u8]) -> Result<usize, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.write(Some(offset), buf); }
-    #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, Some(offset), buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
     if let Some(result) = smb::write(slot_id, Some(offset), buf) { return result; }
     #[cfg(feature = "kunit")]
@@ -5514,11 +5466,9 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     if let Some(plan) = prepare_detached_delete(path)? {
         let exfat = matches!(&plan.backend, DetachedDeleteBackend::ExFat(_));
         let _gate = extent::gate(path);
-        #[cfg(target_arch = "x86_64")]
         let _leaving = shm::content_leaves(path);
         execute_detached_delete(plan)?;
         if exfat {
-            #[cfg(target_arch = "x86_64")]
             file_pages::removed(path);
             if let Some(state) = vfs_lock().as_mut() {
                 for file in state.open_files.iter_mut().flatten() {
@@ -5624,7 +5574,6 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     sync_open_exfat_path(new_path, false)?;
     if let Some(plan) = prepare_detached_rename(old_path, new_path)? {
         let _gate = extent::gates(old_path, new_path);
-        #[cfg(target_arch = "x86_64")]
         let _leaving = (!old_path.eq_ignore_ascii_case(new_path)).then(|| shm::content_leaves(new_path));
         execute_detached_rename(plan)?;
         retarget_open_exfat_paths_after_rename(old_path, new_path);
@@ -6373,10 +6322,8 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
 }
 
 fn truncate_backing(path: &str, new_size: u64) -> Result<(), FsError> {
-    #[cfg(target_arch = "x86_64")]
     mapped::finish(path);
     resize_backing(path, new_size)?;
-    #[cfg(target_arch = "x86_64")]
     file_pages::truncated(path, new_size);
     Ok(())
 }
@@ -6470,7 +6417,6 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
 /// Resize an open file description.
 pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.truncate(new_size); }
-    #[cfg(target_arch = "x86_64")]
     if let Some((obj, flags)) = shm::get(slot_id) {
         if !flags.write { return Err(FsError::PermissionDenied); }
         return obj.truncate(new_size);
@@ -6582,7 +6528,6 @@ pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), F
 }
 
 /// Mount the disc in a drive for everybody.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn mount_disc(path: &str, drive: crate::drivers::storage::optical::Drive, blocks: u32) -> Result<(), FsError> {
     tmpfs::iso::mount_disc(path, drive, blocks, true)?;
     MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
@@ -6599,7 +6544,6 @@ pub(crate) fn mount_found(mount_path: &str, device: &str, fs_type_id: u32) -> Re
 
 fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
     if on_volume(mount_path, esp::UPDATE) {
-        #[cfg(target_arch = "x86_64")]
         if mount_path == esp::UPDATE && fs_type_id == 0 {
             return esp::mount_update(device);
         }
@@ -6619,7 +6563,6 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
         return tmpfs::iso::mount(mount_path, device);
     }
     // A system that runs from its disc has it open already.
-    #[cfg(target_arch = "x86_64")]
     if fs_type_id == 1 && vfs_lock().as_ref().is_some_and(|state| state.iso9660_fs.is_none()) {
         let (drive, blocks) = crate::drivers::storage::optical::inserted().ok_or(FsError::NotFound)?;
         return tmpfs::iso::mount_disc(mount_path, drive, blocks, false);
@@ -6631,7 +6574,6 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
         let device = resolve_mount_device(device)?;
         let mut boot = [0u8; 512];
         if device.read_sector(0, &mut boot) && &boot[3..11] != b"EXFAT   " {
-            #[cfg(target_arch = "x86_64")]
             let _guard = crate::drivers::storage::blockdev::try_change(device.disk_id)
                 .ok_or(FsError::PermissionDenied)?;
             return fat_drive::mount(mount_path, device);
@@ -6651,7 +6593,6 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
         0 | 7 => {
             // exFAT/FAT mount by device ID ("3") or device path ("/dev/sda1")
             let bdev = resolve_mount_device(device)?;
-            #[cfg(target_arch = "x86_64")]
             let _guard = crate::drivers::storage::blockdev::try_change(bdev.disk_id)
                 .ok_or(FsError::PermissionDenied)?;
             let dev_id = bdev.id;
@@ -6773,7 +6714,6 @@ pub fn fdatasync(slot_id: FileDescriptor) -> Result<(), FsError> {
 
 fn sync_file(slot_id: FileDescriptor, times: bool) -> Result<(), FsError> {
     if tmpfs::get(slot_id).is_some() { return Ok(()); }
-    #[cfg(target_arch = "x86_64")]
     if shm::get(slot_id).is_some() { return Ok(()); }
     if let Some(result) = smb::flush(slot_id) { return result; }
     let writer = slot_writer(slot_id)?;
@@ -6886,9 +6826,7 @@ fn sync_all_inner(flush_hardware: bool) {
 
 /// Flush all dirty filesystem metadata and storage write caches.
 pub fn sync_all() {
-    #[cfg(target_arch = "x86_64")]
     crate::syscall::windows::hives::settle();
-    #[cfg(target_arch = "x86_64")]
     file_pages::settle(true);
     sync_all_inner(true);
 }
@@ -6916,10 +6854,8 @@ pub extern "C" fn writeback_daemon() {
         let flush_hardware = cycle % HARDWARE_FLUSH_EVERY == 0;
         WRITEBACK_BUSY.store(true, Ordering::SeqCst);
         if !WRITEBACK_OVER.load(Ordering::SeqCst) {
-            #[cfg(target_arch = "x86_64")]
             file_pages::settle(false);
             sync_all_inner(flush_hardware);
-            #[cfg(target_arch = "x86_64")]
             mapped::age();
         }
         WRITEBACK_BUSY.store(false, Ordering::SeqCst);
@@ -6960,7 +6896,6 @@ fn on_volume(path: &str, mount: &str) -> bool {
 /// Never issue device I/O while holding the global VFS lock. For safe
 /// eject we require clean metadata and no open file, both before and after
 /// the flush. Physical unplug only revokes the existing mounts.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>> {
     let belongs = |mp: &MountPoint| {
         matches!(mp.fs_type, FsType::ExFat | FsType::Fat)
@@ -7045,12 +6980,10 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
 }
 
 /// The optical drive whose disc is mounted.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn disc() -> Option<crate::drivers::storage::optical::Drive> {
     tmpfs::iso::drive().or_else(|| vfs_lock().as_ref()?.iso9660_fs.as_ref()?.drive())
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn disc_mounts() -> Vec<String> {
     let mut paths = tmpfs::iso::disc_mounts();
     if let Some(state) = vfs_lock().as_ref() {
@@ -7060,7 +6993,6 @@ pub(crate) fn disc_mounts() -> Vec<String> {
 }
 
 /// The disc is no longer in its drive: its files are gone, also open ones.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn release_disc(drive: crate::drivers::storage::optical::Drive) -> bool {
     if tmpfs::iso::release(drive) {
         MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
@@ -7099,7 +7031,6 @@ pub(crate) fn release_disc(drive: crate::drivers::storage::optical::Drive) -> bo
 pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
     protected::mount(mount_path)?;
     mounts::may_unmount(mount_path)?;
-    #[cfg(target_arch = "x86_64")]
     mapped::forget_volume(mount_path);
     umount_fs_inner(mount_path)?;
     MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
@@ -7876,7 +7807,6 @@ pub fn statfs(path: &str) -> Option<StatFs> {
 /// at boot with a placeholder device_id, so we substitute the resolved root
 /// blockdev ID (recorded via `set_root_blockdev_id()`) when available.
 /// Is one of these volumes mounted?
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn mounted(ids: &[u32]) -> bool {
     vfs_lock().as_ref().is_some_and(|s| s.mount_points.iter().any(|m| {
         matches!(m.fs_type, FsType::ExFat | FsType::Fat | FsType::Ntfs | FsType::Iso9660)
@@ -8080,7 +8010,6 @@ fn fuse_open_entry(
         lock_cookie: 0,
         ofd_locks: Vec::new(),
         listing: None,
-        #[cfg(target_arch = "x86_64")]
         shm: None,
         tmpfs: None,
         readahead: ReadAheadState::new(position),

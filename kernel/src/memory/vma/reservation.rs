@@ -90,7 +90,6 @@ enum Page {
     Committed,
     Resident(PhysAddr),
 }
-#[cfg(target_arch = "x86_64")]
 impl Drop for Page {
     fn drop(&mut self) {
         if let Page::Resident(frame) = self {
@@ -140,7 +139,6 @@ fn access(protection: u32) -> u8 {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 fn protect_pages(pd: PhysAddr, start: u64, end: u64, prot: u64) -> bool {
     use crate::memory::virtual_mem::{foreign, protect_user_pages};
     if foreign::is_foreign(pd) {
@@ -152,7 +150,6 @@ fn protect_pages(pd: PhysAddr, start: u64, end: u64, prot: u64) -> bool {
 
 /// Unmap a range that is closed for faults.
 fn discard_pages(pd: PhysAddr, start: u64, end: u64) {
-    #[cfg(target_arch = "x86_64")]
     if crate::memory::virtual_mem::foreign::is_foreign(pd) {
         let freed = super::with_space(pd, || crate::memory::virtual_mem::foreign::discard(pd, start, end));
         crate::task::scheduler::adjust_space_user_pages(pd, -freed.unwrap_or(0));
@@ -179,7 +176,6 @@ impl Region {
         }
         // Keep the registry lock across the PTE update so demand faults
         // cannot install a page with stale permissions in the meantime.
-        #[cfg(target_arch = "x86_64")]
         if self.committed.next(start).is_some_and(|(lo, _)| lo < end)
             && !protect_pages(pd, start, end, access(value) as u64)
         {
@@ -200,7 +196,6 @@ impl Region {
     }
 
     /// Access to a range that is private, committed and protected alike.
-    #[cfg(target_arch = "x86_64")]
     pub(super) fn whole(&self, start: u64, end: u64) -> Option<u8> {
         let (protection, limit) = self.protection(start);
         (!self.releasing && self.shared.is_none() && self.base <= start && limit >= end
@@ -209,7 +204,6 @@ impl Region {
             .then_some(access(protection))
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub(super) fn fault(&self, addr: u64) -> Option<(u8, Option<PhysAddr>)> {
         if self.releasing {
             return None;
@@ -294,7 +288,6 @@ fn reserve_region(
     if size == 0 || size & 4095 != 0 {
         return None;
     }
-    #[cfg(target_arch = "x86_64")]
     if let Some(base) = preferred {
         super::released::settle(pd, base, base.checked_add(size)?);
     }
@@ -318,7 +311,6 @@ fn reserve_region(
         }
         // Never replace an existing mapping. The VMA insertion below
         // also rejects a reservation with no physical pages yet.
-        #[cfg(target_arch = "x86_64")]
         {
             use crate::memory::virtual_mem::{first_occupied_user_page, foreign};
             let occupied = if foreign::is_foreign(pd) {
@@ -337,7 +329,6 @@ fn reserve_region(
             let start = proc.vmas.gap_down(low, size, high, 0x10000)?;
             // Pages outside the VMA list, such as loader mappings, end the
             // candidate. Each round searches strictly below the page found.
-            #[cfg(target_arch = "x86_64")]
             {
                 use crate::memory::virtual_mem::{first_occupied_user_page, foreign};
                 let occupied = if foreign::is_foreign(pd) {
@@ -451,7 +442,6 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> boo
     true
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn protect(pd: PhysAddr, start: u64, end: u64, protection: u32) -> Option<u32> {
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
@@ -584,7 +574,6 @@ fn release_inner(pd: PhysAddr, base: u64, shared: bool) -> bool {
     if shared {
         discard_pages(pd, base, end);
     }
-    #[cfg(target_arch = "x86_64")]
     if !shared && !crate::memory::virtual_mem::foreign::is_foreign(pd)
         && super::released::small(end - base, ranges.0.iter().map(|range| range.1 - range.0).sum())
         && super::released::postpone(pd, base, end, &ranges.0)
