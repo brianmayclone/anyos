@@ -843,7 +843,11 @@ impl PreparedStylesheets {
                 .filter(|(name, value)| own_custom_property(other, name) != Some(value.as_str()))
                 .fold(0, |bits, (name, _)| bits | variable_bit(name.trim_start_matches(OWN_ONLY)))
         };
-        let mut bits = missing(old, new) | missing(new, old);
+        let mut bits = if old.len().min(new.len()) >= SORTED_CUSTOM_PROPERTIES {
+            differing_names(old, new, |name| variable_bit(name.trim_start_matches(OWN_ONLY)))
+        } else {
+            missing(old, new) | missing(new, old)
+        };
         loop {
             let before = bits;
             for &(name, used) in &self.definitions {

@@ -1884,6 +1884,25 @@ fn unit_suffix(unit: Unit) -> &'static str {
 // Small local lists stay linear to avoid sorting overhead.
 const SORTED_CUSTOM_PROPERTIES: usize = 32;
 
+/// The bits of all names that two sorted lists do not agree on.
+fn differing_names(old: &[(String, String)], new: &[(String, String)], bit: impl Fn(&str) -> u64) -> u64 {
+    use core::cmp::Ordering::{Greater, Less};
+    let (mut a, mut b, mut bits) = (0, 0, 0);
+    while a < old.len() || b < new.len() {
+        let order = match (old.get(a), new.get(b)) {
+            // Mostly the same names, only the values are compared.
+            (Some(old), Some(new)) => old.0.cmp(&new.0),
+            (old, _) => if old.is_some() { Less } else { Greater },
+        };
+        if order.is_ne() || old[a].1 != new[b].1 {
+            bits |= bit(if order == Greater { &new[b].0 } else { &old[a].0 });
+        }
+        a += usize::from(order != Greater);
+        b += usize::from(order != Less);
+    }
+    bits
+}
+
 /// Look up a custom property in a list made by `store_custom_prop`.
 fn own_custom_property<'a>(list: &'a [(String, String)], name: &str) -> Option<&'a str> {
     let found = if list.len() >= SORTED_CUSTOM_PROPERTIES {
