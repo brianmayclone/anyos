@@ -45,6 +45,15 @@ int wxe_elsewhere(uintptr_t h) {
 }
 
 int API(SetWindowTextW, 8)(uintptr_t h, const void *text) {
+    if (ours(h) && text && !IsWindowUnicode(h)) {
+        // The procedure of this window expects narrow text.
+        const int n = WideCharToMultiByte(0, 0, text, -1, NULL, 0, NULL, NULL);
+        char *narrow = n > 0 ? malloc((size_t)n) : NULL;
+        const int ok = narrow && WideCharToMultiByte(0, 0, text, -1, narrow, n, NULL, NULL) == n &&
+                       SendMessageA(h, 0x0c, 0, (uintptr_t)narrow) != 0;
+        if (narrow) free(narrow);
+        return ok;
+    }
     if (ours(h)) return SendMessageW(h, 0x0c, 0, (uintptr_t)text) != 0;
     return native_set_w(h, text);
 }
@@ -58,9 +67,30 @@ int API(SetWindowTextA, 8)(uintptr_t h, const void *text) {
     if (wide) free(wide);
     return ok;
 }
+// The narrow text of a window as wide text of at most `cap` units.
+static int widened(uintptr_t h, u16 *out, int cap) {
+    enum { BYTES = 4, LONGEST = 1 << 20 }; // of one character in any code page
+    const int room = cap < LONGEST ? cap * BYTES : LONGEST * BYTES;
+    char *narrow = malloc((size_t)room);
+    if (!narrow) return 0;
+    *narrow = 0;
+    int bytes = (int)SendMessageA(h, 0x0d, (uintptr_t)room, (uintptr_t)narrow);
+    if (bytes < 0 || bytes >= room) bytes = 0;
+    int n = bytes ? MultiByteToWideChar(0, 0, narrow, bytes, NULL, 0) : 0;
+    u16 *wide = n > 0 ? malloc((size_t)n * 2) : NULL;
+    n = wide ? MultiByteToWideChar(0, 0, narrow, bytes, wide, n) : 0;
+    if (n >= cap) n = cap - 1;
+    if (n && (wide[n - 1] & 0xfc00) == 0xd800) --n; // half of a character
+    for (int i = 0; i < n; ++i) out[i] = wide[i];
+    out[n] = 0;
+    if (wide) free(wide);
+    free(narrow);
+    return n;
+}
 int API(GetWindowTextW, 12)(uintptr_t h, void *out, int cap) {
     if (out && cap > 0 && ours(h)) {
         *(uint16_t *)out = 0;
+        if (!IsWindowUnicode(h)) return widened(h, out, cap);
         return (int)SendMessageW(h, 0x0d, (uintptr_t)cap, (uintptr_t)out);
     }
     return native_get_w(h, out, cap);
