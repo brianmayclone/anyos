@@ -16,11 +16,30 @@ const EBADF: u64 = -9i64 as u64;
 const ENOSYS: u64 = -38i64 as u64;
 const NO_FILE: u64 = 99;
 
+/// Where the filter lies: length, address of the instructions, instructions.
+const FILTER: u64 = DATA + 0xc00;
+const fn instruction(op: u64, yes: u64, no: u64, k: u64) -> u64 {
+    op | yes << 16 | no << 24 | k << 32
+}
+/// Other results for getpid and a reserved number, the end for a program that
+/// is not from ARM64.
+const FILTER_CODE: [u64; 9] = [
+    instruction(0x20, 0, 0, 4),
+    instruction(0x15, 0, 6, 0xc000_00b7),
+    instruction(0x20, 0, 0, 0),
+    instruction(0x15, 2, 0, 172),
+    instruction(0x15, 2, 0, 250),
+    instruction(0x06, 0, 0, 0x7fff_0000),
+    instruction(0x06, 0, 0, 0x5_0000 | 77),
+    instruction(0x06, 0, 0, 0x5_0000 | 78),
+    instruction(0x06, 0, 0, 0x8000_0000),
+];
+
 /// Name, number, arguments and a check of the result, which also gets the
 /// number of the process.
 type Call = (&'static str, u64, [u64; 6], fn(u64, u64) -> bool);
 
-const CALLS: [Call; 7] = [
+const CALLS: [Call; 12] = [
     ("getpid", 172, [0; 6], |r, pid| r == pid),
     ("gettid", 178, [0; 6], |r, pid| r != pid && r < 1 << 31),
     // fork for programs of anyOS
@@ -30,6 +49,12 @@ const CALLS: [Call; 7] = [
     ("umount2", 39, [0; 6], |r, _| (r as i64) < 0),
     ("reserved", 250, [0; 6], |r, _| r == ENOSYS),
     ("mmap", 222, [0, 8192, 3, 0x22, u64::MAX, 0], |r, _| r as i64 > 0 && r % 4096 == 0),
+    ("no_new_privs", 167, [38, 1, 0, 0, 0, 0], |r, _| r == 0),
+    ("seccomp", 277, [1, 0, FILTER, 0, 0, 0], |r, _| r == 0),
+    ("filtered getpid", 172, [0; 6], |r, _| r == -77i64 as u64),
+    // getpid on x86-64
+    ("umount2 with filter", 39, [0; 6], |r, _| (r as i64) < 0 && r != -77i64 as u64),
+    ("filtered reserved", 250, [0; 6], |r, _| r == -78i64 as u64),
 ];
 
 static WORKER: AtomicU32 = AtomicU32::new(0);
@@ -59,6 +84,10 @@ pub(super) fn run() -> Result<(), &'static str> {
             }
         }
         words.add(CALLS.len() * 8).write_volatile(u64::MAX);
+        let filter = words.add((FILTER - DATA) as usize / 8);
+        filter.write_volatile(FILTER_CODE.len() as u64);
+        filter.add(1).write_volatile(FILTER + 16);
+        filter.add(2).cast::<[u64; 9]>().write_volatile(FILTER_CODE);
     }
     WORKER.store(0, Ordering::Release);
     let first = program.start(leader, AbiPersonality::LinuxX86_64)?;

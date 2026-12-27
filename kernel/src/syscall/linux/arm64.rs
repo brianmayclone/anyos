@@ -1,7 +1,7 @@
 //! System calls of Linux programs on ARM64. They have their own numbers and
 //! registers. Behind this file both computers use the numbers of x86-64.
 
-use super::{layout::flags, linux_err, numbers_arm64, SyscallRegs, ENOSYS, ERESTARTNOINTR, ERESTARTSYS};
+use super::{layout::flags, linux_err, numbers_arm64, seccomp, SyscallRegs, ENOSYS, ERESTARTNOINTR, ERESTARTSYS};
 use crate::arch::arm64::exceptions::ExceptionFrame;
 use crate::task::abi::AbiPersonality;
 
@@ -16,8 +16,14 @@ const F_SETFL: u64 = 4;
 
 /// Number in X8, arguments in X0 to X5.
 pub(crate) fn dispatch(abi: AbiPersonality, frame: &ExceptionFrame) -> u64 {
+    let guest = frame.x[8] as u32;
+    let arguments = core::array::from_fn(|i| frame.x[i]);
+    // Filters know the numbers of the program and also see unknown ones.
+    if let Some(result) = seccomp::check(guest, frame.elr_el1, arguments, None) {
+        return result;
+    }
     // An unknown number must not be taken for one of x86-64.
-    let Some(number) = numbers_arm64::to_x86_64(frame.x[8]) else {
+    let Some(number) = numbers_arm64::to_x86_64(guest as u64) else {
         return linux_err(ENOSYS);
     };
     let mut regs = registers(number, frame);

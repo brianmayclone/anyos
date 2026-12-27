@@ -505,7 +505,10 @@ pub(super) use mac::dispatch_mac;
 pub(super) use android::dispatch as dispatch_android;
 
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
+    // On ARM64 the filters have already seen the call as the program made it.
+    #[cfg(target_arch = "x86_64")]
     let args = [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9];
+    #[cfg(target_arch = "x86_64")]
     if let Some(result) = seccomp::check(regs.rax as u32, regs.rip, args, Some(regs)) {
         return result;
     }
