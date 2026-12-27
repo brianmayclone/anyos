@@ -13,7 +13,10 @@ flags="-C force-frame-pointers=yes -Awarnings"
 case $kind in
     arm64) target=aarch64-anyos; flags=-Awarnings; set -- --features debug_verbose "$@" ;;
     x86) target=x86_64-anyos ;;
-    x86-compare) target=x86_64-anyos; flags="$flags -Zlocation-detail=none" ;;
+    x86-compare) target=x86_64-anyos; flags="$flags -Zlocation-detail=none"
+        # In several parts, a small change moves the borders between them and
+        # with them what is inlined in thousands of other functions.
+        export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 ;;
     *) sed -n '2,5s/^# //p' "$0"; exit 2 ;;
 esac
 mkdir -p "$out" "$TMPDIR" || exit 1
