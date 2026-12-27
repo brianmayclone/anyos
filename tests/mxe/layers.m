@@ -84,4 +84,17 @@ static void scaled(void) {
   NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 40, 40) styleMask:0 backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; [w.contentView addSubview:over]; CHECK(v->told == 1 && v.layer.contentsScale == w.backingScaleFactor);
   [over removeFromSuperview]; CHECK(v->told == 1); [w close];
 }
-int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); scaled(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }
+// Programs such as Zed draw when the screen shows the next picture.
+@interface Pictures : NSObject { @public int seen; CADisplayLink *last; }
+@end
+@implementation Pictures
+- (void)next:(CADisplayLink *)l { seen++; last = l; }
+@end
+static void pictures(void) {
+  Pictures *p = [Pictures new]; NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]; CADisplayLink *l = [v displayLinkWithTarget:p selector:@selector(next:)]; void (^turn)(double) = ^(double s) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; };
+  [l addToRunLoop:NSRunLoop.currentRunLoop forMode:NSDefaultRunLoopMode]; turn(.5); CHECK(p->seen >= 10 && p->seen <= 32 && p->last == l); CHECK(l.timestamp > 0 && l.targetTimestamp > l.timestamp && fabs(l.duration - 1.0 / 60) < 1e-6);
+  l.paused = YES; int n = p->seen; turn(.1); CHECK(p->seen == n); l.paused = NO; turn(.2); CHECK(p->seen > n); [l invalidate]; n = p->seen; turn(.1); CHECK(p->seen == n);
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 40, 40) styleMask:0 backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; NSWindowTabGroup *g = w.tabGroup; CHECK(g && g == w.tabGroup && g.windows.count == 1 && g.selectedWindow == w && !g.tabBarVisible && !w.tabbedWindows); [w close];
+  NSMenuItem *i = [NSMenuItem new]; CHECK(i.allowsAutomaticKeyEquivalentLocalization); i.allowsAutomaticKeyEquivalentLocalization = NO; CHECK(!i.allowsAutomaticKeyEquivalentLocalization && i.allowsAutomaticKeyEquivalentMirroring);
+}
+int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); scaled(); pictures(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }

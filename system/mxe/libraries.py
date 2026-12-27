@@ -94,7 +94,7 @@ UMBRELLAS = {
     "MetalKit": ["Metal"],
     "Quartz": ["QuickLookUI", "QuartzCore", "AppKit"],
 }
-QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer", "gl", "metal"]}
+QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer", "gl", "metal", "displaylink"]}
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
@@ -191,6 +191,16 @@ class Builder:
         write(source, f'.section __TEXT,__const\n.globl _icudt76_dat\n.balign 16\n_icudt76_dat:\n.incbin "{data}"\n')
         return source
 
+    def protocols(self, framework):
+        """Programs look protocols up by name. The compiler keeps only those in a library that it uses itself."""
+        text = "".join(p.read_text() for p in sorted((HERE / "include" / framework).glob("*.h")))
+        names = sorted(set(re.findall(r"^@protocol +(\w+)\b(?!\s*[;,])", text, re.M)))
+        path = self.work / f"protocols-{framework}.m"
+        new = f"#import <{framework}/{framework}.h>\n__attribute__((used)) static void all(void) {{ static Protocol *volatile p; " + " ".join(f"p = @protocol({n});" for n in names) + " }\n"
+        if not path.exists() or path.read_text() != new:
+            path.write_text(new)
+        return path
+
     def symbols(self):
         """An assembler file with pictures of anyOS under the names of macOS:
         a count, names of 64 bytes, then the alpha values of 32 x 32 pixels."""
@@ -259,6 +269,8 @@ class Builder:
         text = self.objects("text", sorted(s for e in ("c", "m") for s in (HERE / "text").glob(f"*.{e}")), plain)
         appkit = self.objects("appkit", sorted(s for e in ("c", "m") for s in (HERE / "appkit").glob(f"*.{e}")), plain)
         appkit += self.objects("appkit", [self.symbols()], [])
+        kit += self.objects("foundation", [self.protocols("Foundation")], flags)
+        appkit += self.objects("appkit", [self.protocols("AppKit")], plain)
         party = HERE.parent.parent / "third_party"
         zlib = self.objects("zlib", sorted((party / "zlib").glob("*.c")), ["-DHAVE_UNISTD_H", "-DHAVE_STDARG_H", *self.system])
         flags = ["-w", "-D_FILE_OFFSET_BITS=64", *self.system]
@@ -286,6 +298,7 @@ class Builder:
         small = {f.stem: self.objects("small", [f, *sorted((HERE / "small" / f.stem).glob("*.m"))], plain) for f in sorted((HERE / "small").glob("*.m"))}
         small["Accelerate"] += self.matrices()
         quartz = {n: self.objects("quartz", [HERE / f"quartz/{f}.m" for f in files], plain) for n, files in QUARTZ.items()}
+        quartz["QuartzCore"] += self.objects("quartz", [self.protocols("QuartzCore")], plain)
         if ARCH == "arm64":
             jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
             self.link("/usr/lib/system/libmxe_jump.dylib", jump, self.libsystem(jump))

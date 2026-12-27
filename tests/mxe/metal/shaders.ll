@@ -43,11 +43,15 @@ define <4 x float> @plain(<4 x float> %c) {
 }
 declare <4 x i1> @air.convert.u.v4i1.f.v4f32(<4 x float>)
 declare { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1), ptr addrspace(2), <2 x float>, i1, <2 x i32>, i1, float, float, i32)
+; The rest of a division brings back what was added before.
+declare <4 x float> @air.fast_fmod.v4f32(<4 x float>, <4 x float>)
 define <4 x float> @pictured(<2 x float> %t, <4 x float> %c, ptr addrspace(1) %p, ptr addrspace(2) %s) {
   %1 = call { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1) %p, ptr addrspace(2) %s, <2 x float> %t, i1 true, <2 x i32> zeroinitializer, i1 false, float 0.0, float 0.0, i32 0)
   %2 = extractvalue { <4 x float>, i8 } %1, 0
   %3 = fmul <4 x float> %2, %c
-  ret <4 x float> %3
+  %more = fadd <4 x float> %3, <float 4.0, float 4.0, float 4.0, float 4.0>
+  %back = call <4 x float> @air.fast_fmod.v4f32(<4 x float> %more, <4 x float> <float 2.0, float 2.0, float 2.0, float 2.0>)
+  ret <4 x float> %back
 }
 ; Sums the numbers of the threads of each group through memory of the group.
 @sum = internal addrspace(3) global i32 undef, align 4

@@ -14,6 +14,11 @@
 @implementation NSMenuItem (NSUserKeys)
 static BOOL uses_user_keys = YES;
 + (BOOL)usesUserKeyEquivalents { return uses_user_keys; }
+// Shortcuts stay as programs give them. The wish is kept, for programs that ask again.
+- (BOOL)allowsAutomaticKeyEquivalentLocalization { return !objc_getAssociatedObject(self, @selector(allowsAutomaticKeyEquivalentLocalization)); }
+- (void)setAllowsAutomaticKeyEquivalentLocalization:(BOOL)y { objc_setAssociatedObject(self, @selector(allowsAutomaticKeyEquivalentLocalization), y ? nil : @NO, OBJC_ASSOCIATION_RETAIN); }
+- (BOOL)allowsAutomaticKeyEquivalentMirroring { return !objc_getAssociatedObject(self, @selector(allowsAutomaticKeyEquivalentMirroring)); }
+- (void)setAllowsAutomaticKeyEquivalentMirroring:(BOOL)y { objc_setAssociatedObject(self, @selector(allowsAutomaticKeyEquivalentMirroring), y ? nil : @NO, OBJC_ASSOCIATION_RETAIN); }
 + (void)setUsesUserKeyEquivalents:(BOOL)on { uses_user_keys = on; }
 - (NSString *)userKeyEquivalent { return @""; }
 - (NSEventModifierFlags)userKeyEquivalentModifierMask { return 0; }

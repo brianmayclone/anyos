@@ -1,5 +1,6 @@
 // AppKit. Without arguments: checks that need no desktop. With "window": a
 // small application, used by tests/compat/mxe_appkit.py.
+#import <objc/runtime.h>
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
 #include <stdio.h>
@@ -128,7 +129,12 @@ static void keyboard(void) {
   CHECK(translate(l, 0, 0, 0, 40, 0, NULL, 0, &count, NULL) != 0); CHECK(translate(NULL, 0, 0, 0, 40, 0, NULL, 4, &count, out) != 0); CFRelease(s);
 }
 
+// Rust programs ask for protocols by name, so none may be missing because AppKit has no use of its own for it.
+static void protocols(void) {
+  for (NSString *n in @[@"NSDraggingSource", @"NSDraggingDestination", @"NSWindowDelegate", @"NSApplicationDelegate", @"NSTableViewDataSource", @"NSCopying", @"NSLocking", @"CALayerDelegate"]) { Protocol *p = NSProtocolFromString(n); CHECK(p && [NSStringFromProtocol(p) isEqual:n]); if (!p) SAY("%s", n.UTF8String); }
+  Protocol *p = NSProtocolFromString(@"NSTextInputClient"); CHECK(p && protocol_getMethodDescription(p, @selector(insertText:replacementRange:), YES, YES).name != NULL);
+}
 int main(int argc, const char **argv) { @autoreleasepool {
   if (argc > 1 && !strcmp(argv[1], "window")) { static Demo *d; d = [Demo new]; [NSApplication sharedApplication].delegate = d; [NSApp run]; return 0; }
-  [NSApplication sharedApplication]; geometry(); drawing(); rest(); keyboard(); commands(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
+  [NSApplication sharedApplication]; geometry(); drawing(); rest(); keyboard(); commands(); protocols(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
 } }

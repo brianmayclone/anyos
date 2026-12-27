@@ -155,6 +155,16 @@ int main(void) {
     CHECK(caught == SIGSEGV && !seen);
     sigaction(SIGSEGV, &old, NULL);
     CHECK(ends(0, 0) == SIGSEGV);
+    { /* Programs that report crashes set the ports of the process, some stop if they cannot. */
+        extern kern_return_t task_swap_exception_ports(mach_port_t, uint32_t, mach_port_t, int, int, uint32_t *, uint32_t *, mach_port_t *, int *, int *), task_set_exception_ports(mach_port_t, uint32_t, mach_port_t, int, int);
+        extern kern_return_t task_get_exception_ports(mach_port_t, uint32_t, uint32_t *, uint32_t *, mach_port_t *, int *, int *);
+        uint32_t m[14] = {0}, k = 14; mach_port_t p[14] = {0}, own; int b[14] = {0}, f[14] = {0}; const uint32_t mask = EXC_MASK_BAD_ACCESS | EXC_MASK_BREAKPOINT, how = EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES;
+        CHECK(!mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &own) && !mach_port_insert_right(mach_task_self(), own, own, MACH_MSG_TYPE_MAKE_SEND));
+        CHECK(!task_swap_exception_ports(mach_task_self(), mask, own, (int)how, THREAD_STATE_NONE, m, &k, p, b, f) && k == 0);
+        k = 14; CHECK(!task_get_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS, m, &k, p, b, f) && k == 1 && m[0] == EXC_MASK_BAD_ACCESS && p[0] == own && b[0] == (int)how);
+        k = 14; CHECK(!task_swap_exception_ports(mach_task_self(), mask, MACH_PORT_NULL, 0, 0, m, &k, p, b, f) && k == 2); k = 14; CHECK(!task_get_exception_ports(mach_task_self(), mask, m, &k, p, b, f) && k == 0);
+        CHECK(ends(0, 0) == SIGSEGV);
+    }
     printf("exceptions: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

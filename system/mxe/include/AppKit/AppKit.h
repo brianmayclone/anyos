@@ -33,3 +33,6 @@
 #import <AppKit/NSTrees.h>
 #import <AppKit/NSTextTables.h>
 #import <AppKit/NSComboBox.h>
+#import <AppKit/NSProtocols.h>
+#import <AppKit/NSWindowTabs.h>
+#import <AppKit/NSDisplayLinks.h>
