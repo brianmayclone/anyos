@@ -12,8 +12,9 @@ from linux_gui import boot, check, parser
 from mxe_guest import output, result
 from overlay_files import inject_esp_kernel
 
-TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound signals faults exceptions more arrays matrices video film encode service xpc watch events ports zones quick surfaces places arrange shapes pieces undo libs".split()
+TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound signals faults exceptions more arrays matrices video film encode service xpc watch events ports zones quick surfaces places arrange shapes pieces undo libs confined".split()
 PLACE = "/Users/Shared/mxe-arm64"
+WORDS = {"confined": " /Users/Shared/confined"}  # more on the command line
 
 
 def main():
@@ -39,10 +40,11 @@ def main():
         inject_esp_kernel(base / DISK, disk, flat)
     args.audio_capture = args.output / "sound.wav"
     names, errors = args.only or TESTS, {}
+    args.persistent_overlay = True  # The results are read from the disk afterwards.
     with boot(args, disk, fresh=True) as guest:
         for name in names:
             # The kernel logs every signal, which takes long.
-            errors[name] = output(guest, f"mxe run {PLACE}/{name}", f"{PLACE}/{name}.txt", 180)
+            errors[name] = output(guest, f"mxe run {PLACE}/{name}{WORDS.get(name, '')}", f"{PLACE}/{name}.txt", 180)
         guest.command("sync", 60)
     texts, failed = guest_files.read(disk, [f"{PLACE}/{name}.txt" for name in names]), []
     for name in names:

@@ -111,4 +111,6 @@ def read(disk, paths):
                 found[path] = target.read_bytes()
     finally:
         overlay.close()
+    if paths and not found:
+        raise ValueError("none of the files is on the disk; was the guest started with args.persistent_overlay?")
     return found

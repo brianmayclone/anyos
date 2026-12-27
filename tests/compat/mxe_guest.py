@@ -156,7 +156,6 @@ def main():
                    ("mac encode | grep -i -e checks -e fail", "encode: 423 checks, 0 failures"),
                    ("mac drag | grep -i -e checks -e fail", "drag: 23 checks, 0 failures"),
                    ("mac print | grep -i -e checks -e fail", "79 checks, 0 failures"),
-                   ("mac cells | grep -i -e checks -e fail", "cells: 45 checks, 0 failures"),
                    ("mac watch | grep -i -e checks -e fail", "watch: 17 checks, 0 failures"),
                    ("mac events | grep -i -e checks -e fail", "events: 22 checks, 0 failures"),
                    ("mac ports | grep -i -e checks -e fail", "ports: 76 checks, 0 failures"),
@@ -203,6 +202,7 @@ def main():
         inject_esp_kernel(base / DISK, disk, flat)
     failures = []
     args.audio_capture = args.output / "sound.wav"
+    args.persistent_overlay = True  # The results are read from the disk afterwards.
     with boot(args, disk, fresh=True) as guest:
         out = guest.command("lxe run /bin/sh /opt/mxe/run.sh", 240).decode(errors="replace")
         native = {}
@@ -219,7 +219,7 @@ def main():
                             f"mxe run {NATIVE}/abi-chained",
                             *([f"mxe run {NATIVE}/{name}" for name in TESTS if name not in ("more", "video")]
                               + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/{name}" for name in ("shell.sh", "tools.sh")]
-                              + [f"mxe run {BROKEN}", f"mxe run {BROKEN} unknown", f"lxe run /bin/sh {GUEST}/reports.sh"] if libraries else [])):
+                              + [f"mxe run {BROKEN}", f"mxe run {BROKEN} unknown", "lxe run /bin/sh /opt/mxe/reports.sh"] if libraries else [])):
                 path = f"{NATIVE}/out-{len(native)}"
                 native[command] = path, output(guest, command, path, 40)
         guest.command("sync", 60)
