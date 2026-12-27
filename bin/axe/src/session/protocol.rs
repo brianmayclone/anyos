@@ -45,6 +45,8 @@ pub(crate) mod message {
     pub const SHARED: u32 = 19;
     pub const CAMERA: u32 = 20;
     pub const WAKE: u32 = 21;
+    /// What the app keeps awake, 1 display and 2 computer.
+    pub const AWAKE: u32 = 22;
 }
 
 pub(crate) fn word(data: &[u8], index: usize) -> Option<u32> {

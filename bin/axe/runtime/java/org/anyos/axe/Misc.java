@@ -255,7 +255,12 @@ final class Misc {
     static final class Power {
         boolean isInteractive() { return true; }
         boolean isDisplayInteractive(int d) { return true; }
-        boolean isWakeLockLevelSupported(int l) { return l == PowerManager.PARTIAL_WAKE_LOCK; }
+        boolean isWakeLockLevelSupported(int l) { return Awake.kinds(l) != 0; }
+        void acquireWakeLock(android.os.IBinder l, int flags, String tag, String pkg, WorkSource w, String history, int display,
+                android.os.IWakeLockCallback c) { Awake.acquire(l, flags); }
+        void acquireWakeLockAsync(android.os.IBinder l, int flags, String tag, String pkg, WorkSource w, String history) { Awake.acquire(l, flags); }
+        void releaseWakeLock(android.os.IBinder l, int flags) { Awake.release(l); }
+        void releaseWakeLockAsync(android.os.IBinder l, int flags) { Awake.release(l); }
         boolean isIgnoringBatteryOptimizations(String p) { return true; }
         PowerSaveState getPowerSaveState(int s) { return new PowerSaveState.Builder().build(); }
         float getBrightnessConstraint(int c) { return c == PowerManager.BRIGHTNESS_CONSTRAINT_TYPE_MINIMUM ? 0f : 1f; }

@@ -91,6 +91,18 @@ public class Main extends Activity {
             new RingtoneManager(this).getCursor();
             RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_RINGTONE);
         });
+        on("keep screen on", () -> getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+        android.os.SystemClock.sleep(500);
+        on("let screen rest", () -> getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+        android.os.SystemClock.sleep(500);
+        on("wake lock", () -> {
+            android.os.PowerManager m = getSystemService(android.os.PowerManager.class);
+            android.os.PowerManager.WakeLock l = m.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "test:uses");
+            l.acquire();
+            check(l.isHeld(), "not held");
+            l.release();
+            check(!l.isHeld(), "still held");
+        });
         on("shortcuts", () -> {
             android.content.pm.ShortcutManager m = getSystemService(android.content.pm.ShortcutManager.class);
             check(m.getMaxShortcutCountPerActivity() >= 4 && m.getIconMaxWidth() > 0, "no room for shortcuts");
@@ -177,13 +189,6 @@ public class Main extends Activity {
             ClipboardManager c = getSystemService(ClipboardManager.class);
             c.setPrimaryClip(ClipData.newPlainText("l", "text"));
             check("text".contentEquals(c.getPrimaryClip().getItemAt(0).getText()), "other text");
-        });
-        on("shortcuts", () -> {
-            android.content.pm.ShortcutManager s = getSystemService(android.content.pm.ShortcutManager.class);
-            s.setDynamicShortcuts(Arrays.asList(new android.content.pm.ShortcutInfo.Builder(this, "id").setShortLabel("l").setIntent(new Intent("x")).build()));
-            s.getDynamicShortcuts().size();
-            s.isRequestPinShortcutSupported();
-            s.getMaxShortcutCountPerActivity();
         });
         on("app widgets", () -> {
             android.appwidget.AppWidgetManager m = android.appwidget.AppWidgetManager.getInstance(this);

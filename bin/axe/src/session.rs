@@ -81,6 +81,8 @@ struct State {
     shown: bool,
     pressed: bool,
     typing: bool,
+    /// What the app keeps awake.
+    awake: u32,
     closing: bool,
     gone: bool,
     wishes: Vec<Wish>,
@@ -164,6 +166,10 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
                 a.picture.set_pixels(&pixels, 128, 128);
             }
         }
+        message::AWAKE => {
+            a.awake = core::str::from_utf8(data).ok()?.parse().ok()?;
+            keep_awake();
+        }
         message::SHAPE => reshape(data == b"wide"),
         message::PICK if a.wishes.len() < 4 => {
             let flags = word(data, 1)?;
@@ -200,6 +206,14 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
         _ => {}
     }
     Some(())
+}
+
+/// anyOS counts this as activity once, so it ends with the app.
+fn keep_awake() {
+    let kinds = app().awake;
+    if kinds != 0 {
+        anyos_std::sys::stay_awake(kinds & 1 != 0, kinds & 2 != 0);
+    }
 }
 
 /// The language of the system as Android names it. The time zone tells the country.
@@ -406,6 +420,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             shown: false,
             pressed: false,
             typing: false,
+            awake: 0,
             closing: false,
             gone: false,
             wishes: Vec::new(),
@@ -413,6 +428,8 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         });
     }
     connect_window();
+    // Often enough for the shortest time after which anyOS rests, one minute.
+    ui::set_timer(20_000, keep_awake);
     // A timer, so that an open dialog does not hold up a second start.
     ui::set_timer(250, || {
         let a = app();

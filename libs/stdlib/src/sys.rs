@@ -1071,6 +1071,12 @@ pub fn keep_awake() -> KeepAwake {
     KeepAwake { display: kinds & 1 != 0, system: kinds & 2 != 0 }
 }
 
+/// Count as activity now. Repeat it at least once per minute as long as the
+/// display or the computer has to stay awake. Nothing happens on older kernels.
+pub fn stay_awake(display: bool, system: bool) {
+    syscall3(SYS_SYSINFO, 24, display as u64 | (system as u64) << 1, 0);
+}
+
 /// Default USB interfaces, including unsupported ones. A class name describes
 /// the descriptor and does not imply an operational driver.
 #[derive(Clone, Debug, Eq, PartialEq)]

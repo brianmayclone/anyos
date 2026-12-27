@@ -90,6 +90,7 @@ final class Windows {
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
             int z = 10;
             Win top = null;
+            boolean awake = false;
             if (Partner.inside()) {
                 if (backdrop == null) backdrop = new SurfaceControl.Builder(session).setName("backdrop").setColorLayer()
                         .setParent(root).setCallsite("AXE").build();
@@ -107,6 +108,7 @@ final class Windows {
                 Rect shadow = w.attrs.surfaceInsets;
                 t.setLayer(w.surface, z).setPosition(w.surface, w.frame.left - shadow.left, w.frame.top - shadow.top)
                         .setAlpha(w.surface, w.attrs.alpha).setVisibility(w.surface, visible);
+                awake |= visible && (w.attrs.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0;
                 boolean dim = visible && (w.attrs.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0;
                 if (dim && w.dim == null) w.dim = new SurfaceControl.Builder(session).setName("dim").setColorLayer()
                         .setParent(root).setCallsite("AXE").build();
@@ -117,6 +119,7 @@ final class Windows {
                         && w.attrs.type != WindowManager.LayoutParams.TYPE_TOAST) top = w;
             }
             t.apply();
+            Awake.window(awake);
             if (top != focused) {
                 Win old = focused;
                 focused = top;
