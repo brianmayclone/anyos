@@ -1,11 +1,13 @@
 //! Compiles JavaScript AST into bytecode.
 
 mod chain;
+mod direct_eval;
 #[cfg(all(test, feature = "host"))]
 mod lazy_tests;
 mod literals;
 mod supers;
 pub(crate) mod modules;
+pub(crate) use direct_eval::CALL as DIRECT_EVAL;
 
 use alloc::collections::BTreeMap;
 use alloc::boxed::Box;
@@ -303,6 +305,8 @@ pub struct Compiler {
     /// What a function compiled on its own takes from its surroundings.
     /// Its first scope then stands for all of them.
     outer: Option<Vec<UpvalueDesc>>,
+    /// The variables around the text of a direct eval, until it is compiled.
+    around: Option<Vec<UpvalueDesc>>,
     /// Compile every function at once.
     pub(crate) eager: bool,
 }
@@ -327,6 +331,7 @@ impl Compiler {
             pending_source: SourceText::default(),
             names: Table::new(),
             outer: None,
+            around: None,
             eager: false,
         }
     }
@@ -402,8 +407,7 @@ impl Compiler {
     /// is popped from the stack afterwards.
     fn bind_ident(&mut self, name: &str) {
         if self.binding_is_global {
-            let ci = self.add_const(Constant::String(name.to_string().into()));
-            self.emit(Op::StoreGlobal(ci));
+            self.emit_store_declared(name);
             self.emit(Op::Pop);
         } else {
             let slot = self.scope_mut().add_local(name.into());
@@ -418,8 +422,7 @@ impl Compiler {
     /// for block scoping and TDZ).
     fn bind_ident_var(&mut self, name: &str) {
         if self.binding_is_global {
-            let ci = self.add_const(Constant::String(name.to_string().into()));
-            self.emit(Op::StoreGlobal(ci));
+            self.emit_store_declared(name);
             self.emit(Op::Pop);
         } else {
             if self.with_depth > 0 && !self.declared_inside_with(name) {
@@ -464,6 +467,9 @@ impl Compiler {
 
     fn compile_program(&mut self, program: &Program, is_eval: bool) -> Chunk {
         self.scopes.push(Scope::new());
+        if let Some(around) = &mut self.around {
+            self.scopes[0].upvalues = core::mem::take(around);
+        }
 
         // Detect "use strict" directive at the beginning of the program
         if let Some(Stmt::Expr(Expr::String(ref s))) = program.body.first() {
@@ -519,6 +525,9 @@ impl Compiler {
             Self::collect_var_names(&program.body, &mut var_names, !self.is_strict, true);
             for name in var_names.keys() {
                 if self.top_level_bindings_global {
+                    if self.around_eval(name.as_str()).is_some() {
+                        continue;
+                    }
                     let ci = self.add_const(Constant::String(name.clone()));
                     self.emit(Op::DeclareGlobal(ci));
                 } else if self.scope().resolve_local(name).is_none() {
@@ -529,6 +538,8 @@ impl Compiler {
 
         if !self.top_level_bindings_global {
             self.predeclare_module_top_level_locals(&program.body);
+        } else if self.around.is_some() {
+            self.predeclare_eval_locals(&program.body);
         }
 
         // ES modules instantiate static imports before evaluating the rest of
@@ -1123,7 +1134,7 @@ impl Compiler {
 
     fn resolve_upvalue_in_scope(&mut self, scope_idx: usize, name: &str) -> Option<u16> {
         if scope_idx == 0 {
-            return None; // nothing above global scope
+            return self.around_eval(name); // nothing above global scope
         }
         if scope_idx == 1 && self.outer.is_some() {
             return self.scopes[1].upvalues.iter().position(|uv| uv.name == name).map(|at| at as u16);
@@ -1198,7 +1209,7 @@ impl Compiler {
             return NameLookup::Local(slot);
         }
         let current = self.scopes.len() - 1;
-        if current >= 1 {
+        if current >= 1 || self.around.is_some() {
             if let Some(uv_idx) = self.resolve_upvalue_in_scope(current, name) {
                 return NameLookup::Upvalue(uv_idx);
             }
@@ -1462,6 +1473,7 @@ impl Compiler {
                     self.top_level_bindings_global
                         && self.is_global_scope()
                         && self.scope().scope_depth == 0
+                        && self.around.is_none()
                 };
                 for decl in decls {
                     self.compile_var_decl(decl, is_global, is_var, *kind == VarKind::Const);
@@ -1655,9 +1667,8 @@ impl Compiler {
                     // also updates its outer var when the declaration is reached.
                     if !self.is_strict && !*is_async && !*is_generator {
                         if self.is_global_scope() && self.top_level_bindings_global {
-                            let ci = self.add_const(Constant::String(name.clone().into()));
                             self.emit(Op::LoadLocal(slot));
-                            self.emit(Op::StoreGlobal(ci));
+                            self.emit_store_declared(name);
                             self.emit(Op::Pop);
                         } else if let Some(outer) = self.scope().locals.iter().position(|binding| {
                             binding.depth == 0 && !binding.starts_tdz && binding.name == *name
@@ -1671,8 +1682,7 @@ impl Compiler {
                     // At the global scope function declarations are global bindings.
                     self.pending_source = source.clone();
                     self.compile_function_gen(Some(name), params, body, *is_async, *is_generator);
-                    let ci = self.add_const(Constant::String(name.clone().into()));
-                    self.emit(Op::StoreGlobal(ci));
+                    self.emit_store_declared(name);
                     self.emit(Op::Pop);
                 } else if self.is_global_scope() {
                     self.pending_source = source.clone();
@@ -1698,7 +1708,7 @@ impl Compiler {
             } => {
                 self.pending_source = source.clone();
                 self.compile_class(Some(name), super_class.as_deref(), body, true);
-                if self.is_global_scope() && self.top_level_bindings_global && self.scope().scope_depth == 0 {
+                if self.is_global_scope() && self.top_level_bindings_global && self.scope().scope_depth == 0 && self.around.is_none() {
                     let ci = self.add_const(Constant::String(name.clone().into()));
                     self.emit(Op::StoreGlobal(ci));
                     self.emit(Op::Pop);
@@ -2983,13 +2993,7 @@ impl Compiler {
         compiler.is_strict = pending.is_strict;
         compiler.super_base = pending.super_base;
         compiler.scopes.push(Scope::new());
-        compiler.outer = Some((0..chunk.upvalues.len()).map(|at| UpvalueDesc {
-            name: chunk.upvalue_names[at].clone(),
-            is_local: chunk.upvalues[at].is_local,
-            index: chunk.upvalues[at].index,
-            mutable: chunk.upvalue_mutable[at],
-            starts_tdz: chunk.upvalue_starts_tdz[at],
-        }).collect());
+        compiler.outer = Some(Self::captured_names(chunk));
         let name = chunk.name.as_ref().map(|name| String::from(name.as_str()));
         compiler.compile_function_impl(
             name.as_ref(), &params, &body, chunk.is_async, pending.named_expr, chunk.is_generator, chunk.is_arrow,
@@ -3003,6 +3007,17 @@ impl Compiler {
             chunk_mut.source = chunk.source.clone();
         }
         function
+    }
+
+    /// What `describe_upvalues` wrote.
+    fn captured_names(chunk: &Chunk) -> Vec<UpvalueDesc> {
+        (0..chunk.upvalues.len()).map(|at| UpvalueDesc {
+            name: chunk.upvalue_names[at].clone(),
+            is_local: chunk.upvalues[at].is_local,
+            index: chunk.upvalues[at].index,
+            mutable: chunk.upvalue_mutable[at],
+            starts_tdz: chunk.upvalue_starts_tdz[at],
+        }).collect()
     }
 
     fn describe_upvalues(chunk: &mut Chunk, upvalues: &[UpvalueDesc]) {
@@ -3023,7 +3038,7 @@ impl Compiler {
         is_arrow: bool,
     ) {
         let source = core::mem::take(&mut self.pending_source);
-        let postponed = source.outline().is_some() && self.with_depth == 0 && !self.eager;
+        let postponed = source.outline().is_some() && self.with_depth == 0 && !self.eager && !Self::mentions_eval(&source);
         // Detect strict mode early (before param validation) — check if body
         // starts with "use strict" directive (ES2023 §10.2.1 step 4).
         let fn_strict = self.is_strict
@@ -4237,6 +4252,11 @@ impl Compiler {
                             }
                             self.emit(Op::CallMethod(arguments.len() as u8));
                         }
+                    }
+                    Expr::Ident(name)
+                        if self.is_direct_eval(name) && !Self::args_have_spread(arguments) && arguments.len() < 250 =>
+                    {
+                        self.emit_direct_eval(callee, arguments);
                     }
                     _ => {
                         self.compile_expr(callee);

@@ -709,6 +709,7 @@ impl Vm {
             native_fn("decodeURI", native_globals::global_decode_uri),
         );
         self.set_global("eval", native_fn("eval", global_eval));
+        self.set_global(crate::compiler::DIRECT_EVAL, native_fn("eval", eval_in_scope));
 
         // ── Constructors ──
         self.set_global(
@@ -1879,6 +1880,55 @@ fn global_eval(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     vm.names.adopt(&mut chunk);
 
     let result = run_global_chunk(vm, alloc::rc::Rc::new(chunk), "eval");
+    if let Some(error) = vm.last_exception.take() {
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    result
+}
+
+/// `eval(source)` with a view of the variables around the call, which the
+/// function in the second argument has captured.
+fn eval_in_scope(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let [callee, JsValue::Function(around), arguments @ ..] = args else {
+        return JsValue::Undefined;
+    };
+    let original = matches!(callee, JsValue::Function(function)
+        if matches!(function.borrow().kind, crate::value::FnKind::Native(run) if run as usize == global_eval as usize));
+    if !original {
+        // The page has an eval of its own.
+        return vm.call_value(callee, arguments, JsValue::Undefined);
+    }
+    let Some(JsValue::String(source)) = arguments.first() else {
+        return arguments.first().cloned().unwrap_or(JsValue::Undefined);
+    };
+    let mut parser = crate::parser::Parser::from_source(source);
+    let program = parser.parse_program();
+    if !parser.errors.is_empty() {
+        let err = vm.make_syntax_error(&parser.errors[0]);
+        vm.throw_native(err);
+        return JsValue::Undefined;
+    }
+    let (captured, this) = {
+        let around = around.borrow();
+        let crate::value::FnKind::Bytecode(chunk) = &around.kind else { return JsValue::Undefined };
+        let mut chunk = crate::compiler::Compiler::new().compile_eval_within(&program, chunk);
+        vm.names.adopt(&mut chunk);
+        let code = crate::value::JsFunction {
+            name: Some(String::from("eval").into()),
+            kind: crate::value::FnKind::Bytecode(alloc::rc::Rc::new(chunk)),
+            object_proto: None,
+            this_binding: around.this_binding.clone(),
+            upvalues: around.upvalues.clone(),
+            prototype: None,
+            own_props: Default::default(),
+            arity: None,
+            extras: Default::default(),
+        };
+        (code, around.this_binding.clone())
+    };
+    let code = JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(captured)));
+    let result = vm.call_value(&code, &[], this.unwrap_or(JsValue::Undefined));
     if let Some(error) = vm.last_exception.take() {
         vm.throw_native(error);
         return JsValue::Undefined;
