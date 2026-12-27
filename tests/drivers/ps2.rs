@@ -1,4 +1,5 @@
-//! Run from the repository root with rustc --edition 2021 --test.
+//! Run from the repository root with rustc --edition 2021 --test, also with
+//! --cfg 'feature="ps2-synaptics"'.
 #[path = "../../kernel/src/drivers/input/ps2.rs"]
 mod ps2;
 
@@ -51,6 +52,22 @@ struct Controller {
     reject_setting_parameter: bool,
     fail_enable_reporting_once: bool,
     lose_deactivate_ack: bool,
+    touchpad: Option<Touchpad>,
+    knocks: Vec<u8>,
+    next_resolution: bool,
+    mouse_id: u8,
+    /// The mouse says nothing any more after so many commands.
+    mouse_commands: Option<usize>,
+    refuses_questions: bool,
+}
+
+#[derive(Default)]
+struct Touchpad {
+    answers: std::collections::HashMap<u8, [u8; 3]>,
+    silent_after: Option<u8>,
+    mode: u8,
+    stick: bool,
+    reporting: bool,
 }
 
 impl Controller {
@@ -98,7 +115,19 @@ impl Controller {
             reject_setting_parameter: false,
             fail_enable_reporting_once: false,
             lose_deactivate_ack: false,
+            touchpad: None,
+            knocks: Vec::new(),
+            next_resolution: false,
+            mouse_id: 3,
+            mouse_commands: None,
+            refuses_questions: false,
         }
+    }
+
+    /// Four arguments of "set resolution" in a row
+    fn knock(&mut self) -> Option<u8> {
+        let all = std::mem::take(&mut self.knocks);
+        (all.len() == 4).then(|| all.iter().fold(0, |v, b| v << 2 | b))
     }
 
     fn probe(&mut self) -> Option<ps2::Devices> {
@@ -207,6 +236,16 @@ impl ps2::Io for Controller {
             if !self.mouse_present {
                 return;
             }
+            if let Some(left) = &mut self.mouse_commands {
+                if *left == 0 {
+                    return;
+                }
+                *left -= 1;
+            }
+            if self.refuses_questions && matches!(byte, 0xe6 | 0xe8 | 0xe9) {
+                self.output.push_back((true, 0xfc));
+                return;
+            }
             if self.basic_only && byte == 0xf3 {
                 self.output.push_back((true, 0xfc));
                 return;
@@ -214,12 +253,42 @@ impl ps2::Io for Controller {
             self.output.push_back((true, 0xfa));
             if self.next_sample_rate {
                 self.next_sample_rate = false;
-                assert!(matches!(byte, 200 | 100 | 80));
+                let knock = self.knock();
+                match (&mut self.touchpad, knock, byte) {
+                    (Some(pad), Some(mode), 0x14) => pad.mode = mode,
+                    (Some(pad), Some(0xf4), 0x28) => pad.stick = true,
+                    _ => assert!(matches!(byte, 200 | 100 | 80)),
+                }
                 return;
             }
+            if self.next_resolution {
+                self.next_resolution = false;
+                assert!(byte < 4);
+                self.knocks.push(byte);
+                return;
+            }
+            assert!(cfg!(feature = "ps2-synaptics") || !matches!(byte, 0xe6 | 0xe8 | 0xe9), "a question that nobody asked before");
             match byte {
+                0xe6 => self.knocks.clear(),
+                0xe8 => self.next_resolution = true,
+                0xe9 => {
+                    let knock = self.knock();
+                    let mut answer = [0, 2, 100];
+                    if let (Some(pad), Some(what)) = (&self.touchpad, knock) {
+                        if pad.silent_after == Some(what) {
+                            return;
+                        }
+                        answer = pad.answers.get(&what).copied().unwrap_or([0; 3]);
+                    }
+                    self.output.extend(answer.map(|b| (true, b)));
+                }
+                0xf6 if self.touchpad.is_some() => {
+                    let pad = self.touchpad.as_mut().unwrap();
+                    (pad.mode, pad.reporting) = (0, false);
+                }
+                0xf4 if self.touchpad.is_some() => self.touchpad.as_mut().unwrap().reporting = true,
                 0xf3 => self.next_sample_rate = true,
-                0xf2 => self.output.push_back((true, if self.basic_only { 0 } else { 3 })),
+                0xf2 => self.output.push_back((true, if self.basic_only { 0 } else { self.mouse_id })),
                 0xf6 | 0xf4 => (),
                 _ => panic!("unexpected AUX command {byte:#x}"),
             }
@@ -765,4 +834,233 @@ fn space_probe_handles_absent_controller_without_reading_data() {
     let mut io = SpaceProbeIo::new(&[]);
     io.idle_status = 0xff;
     assert!(!ps2::space_probe(&mut io));
+}
+
+/// A clickpad of a notebook with a pointing stick and its three buttons
+fn touchpad() -> Touchpad {
+    let answers = [
+        (0x00, [1, 0x47, 8]),
+        (0x02, [0xf0, 0, 0x82]),
+        (0x09, [0, 0x30, 0]),
+        (0x0c, [0x12, 0x20, 0]),
+        (0x0d, [5600 >> 5, 0, 4600 >> 5].map(|v: u16| v as u8)),
+        (0x0f, [1300 >> 5, 0, 1200 >> 5].map(|v: u16| v as u8)),
+    ];
+    Touchpad { answers: answers.into(), ..Default::default() }
+}
+
+#[cfg(feature = "ps2-synaptics")]
+#[test]
+fn touchpad_leaves_the_simple_mode_only_if_all_is_understood() {
+    let mut io = Controller::new();
+    io.touchpad = Some(touchpad());
+    let found = io.probe().unwrap();
+    assert!(found.keyboard && found.mouse == Some(0));
+    assert_eq!(found.pad.map(|p| (p.version, p.stick)), Some(((8, 1), true)));
+    let pad = io.touchpad.as_ref().unwrap();
+    assert_eq!((pad.mode, pad.stick, pad.reporting), (0xc1, true, true));
+
+    // One finger only: it stays a mouse and says what it is.
+    let mut io = Controller::new();
+    io.touchpad = Some(touchpad());
+    io.touchpad.as_mut().unwrap().answers.insert(2, [0xf0, 0, 0x80]);
+    let found = io.probe().unwrap();
+    assert!(found.pad.is_none() && found.mouse == Some(3) && found.answers[0] == Some([1, 0x47, 8]));
+    let pad = io.touchpad.as_ref().unwrap();
+    assert_eq!((pad.mode, pad.reporting), (0, true));
+
+    // It stops answering in the middle.
+    for what in [0x00, 0x02, 0x09, 0x0c] {
+        let mut io = Controller::new();
+        io.touchpad = Some(touchpad());
+        io.touchpad.as_mut().unwrap().silent_after = Some(what);
+        let found = io.probe().unwrap();
+        assert!(found.keyboard && found.pad.is_none() && found.mouse == Some(3), "{what:#x}");
+        assert_eq!(io.touchpad.as_ref().unwrap().mode, 0);
+    }
+}
+
+#[cfg(feature = "ps2-synaptics")]
+mod fingers {
+    use super::*;
+    use ps2::synaptics::{Event, Fingers, Stream};
+
+    const SCREEN: (u32, u32) = (1920, 1080);
+    struct Bench {
+        fingers: Fingers,
+        now: u32,
+        events: Vec<Event>,
+    }
+    impl Bench {
+        fn new() -> Self {
+            let mut io = Controller::new();
+            io.touchpad = Some(touchpad());
+            Self { fingers: Fingers::new(io.probe().unwrap().pad.unwrap()), now: 0, events: Vec::new() }
+        }
+        fn send(&mut self, packet: [u8; 6]) {
+            self.now += 12;
+            let events = &mut self.events;
+            self.fingers.packet(packet, self.now, SCREEN, |e| events.push(e));
+        }
+        /// width 4 is one finger, 0 two, 1 three
+        fn touch(&mut self, x: i32, y: i32, width: u8, press: bool) {
+            self.send(packet(x, y, 60, width, press));
+        }
+        fn lift(&mut self) {
+            self.send(packet(0, 0, 0, 0, false));
+        }
+        fn taken(&mut self) -> (i32, i32, i32, Vec<u8>) {
+            let all = std::mem::take(&mut self.events);
+            let mut buttons: Vec<u8> = all.iter().map(|e| e.3).collect();
+            buttons.dedup();
+            (all.iter().map(|e| e.0).sum(), all.iter().map(|e| e.1).sum(), all.iter().map(|e| e.2).sum(), buttons)
+        }
+    }
+    fn packet(x: i32, y: i32, z: u8, w: u8, press: bool) -> [u8; 6] {
+        [
+            0x80 | (w & 12) << 2 | (w & 2) << 1,
+            ((y >> 8 & 15) << 4 | x >> 8 & 15) as u8,
+            z,
+            0xc0 | (y >> 12 & 1) as u8 * 0x20 | (x >> 12 & 1) as u8 * 0x10 | (w & 1) << 2 | press as u8,
+            x as u8,
+            y as u8,
+        ]
+    }
+
+    #[test]
+    fn one_finger_moves() {
+        let mut b = Bench::new();
+        for i in 0..50 {
+            b.touch(2000 + i * 40, 3000 - i * 20, 4, false);
+        }
+        b.lift();
+        let (right, down, wheel, buttons) = b.taken();
+        assert!((800..900).contains(&right) && (290..330).contains(&down), "{right} {down}");
+        assert_eq!((wheel, buttons), (0, vec![0]));
+        // Lifting and touching elsewhere does not jump.
+        b.touch(5000, 4000, 4, false);
+        b.touch(5000, 4000, 4, false);
+        b.lift();
+        let (right, down, ..) = b.taken();
+        assert_eq!((right, down), (0, 0));
+    }
+
+    #[test]
+    fn a_resting_finger_is_still() {
+        let mut b = Bench::new();
+        for i in 0..100 {
+            b.touch(3000 + i % 2 * 9, 3000 - i % 3 * 4, 4, false);
+        }
+        // It may settle once, but does not walk.
+        let (right, down, ..) = b.taken();
+        assert!(right.abs() <= 1 && down.abs() <= 1, "{right} {down}");
+    }
+
+    #[test]
+    fn taps_and_presses() {
+        for (width, button) in [(4, 1), (0, 2), (1, 4)] {
+            let mut b = Bench::new();
+            (0..5).for_each(|_| b.touch(3000, 3000, width, false));
+            b.lift();
+            assert_eq!(b.taken().3, [0, button, 0]);
+            // Too long for a tap
+            (0..40).for_each(|_| b.touch(3000, 3000, width, false));
+            b.lift();
+            assert_eq!(b.taken().3, [0]);
+        }
+        let mut b = Bench::new();
+        for (x, y, width, button) in [(2000, 1300, 4, 1), (5000, 1300, 4, 2), (5000, 4000, 4, 1), (3000, 3000, 0, 2)] {
+            b.touch(x, y, width, false);
+            (0..5).for_each(|_| b.touch(x, y, width, true));
+            (0..5).for_each(|_| b.touch(x, y, width, false));
+            b.lift();
+            assert_eq!(b.taken().3, [0, button, 0], "{x} {y} {width}");
+        }
+    }
+
+    #[test]
+    fn two_fingers_scroll_and_a_palm_does_nothing() {
+        let mut b = Bench::new();
+        (0..60).for_each(|i| b.touch(3000, 4000 - i * 30, 0, false));
+        b.lift();
+        let (right, down, wheel, buttons) = b.taken();
+        assert_eq!((right, down, buttons), (0, 0, vec![0]));
+        assert!(wheel.abs() >= 10, "{wheel}");
+        (0..60).for_each(|i| b.touch(2000 + i * 30, 3000, 14, false));
+        assert_eq!(b.taken().0, 0);
+    }
+
+    #[test]
+    fn stick_and_its_buttons() {
+        let mut b = Bench::new();
+        // 5 to the right and 3 up, as a mouse says it
+        b.send([0x84, 0x08, 0, 0xc4, 5, 3]);
+        b.send([0x84, 0x38, 0, 0xc4, 0xfb, 0xfd]);
+        assert_eq!(b.events, [(5, -3, 0, 0), (-5, 3, 0, 0)]);
+        b.events.clear();
+        for (low, button) in [((1, 0), 1), ((0, 1), 2), ((2, 0), 4)] {
+            b.send([0x80, 0, 0, 0xc2, low.0, low.1]);
+            b.send([0x84, 0x08, 0, 0xc4, 2, 0]);
+            b.lift();
+            assert_eq!(b.taken(), (2, 0, 0, vec![button, 0]));
+        }
+    }
+
+    #[test]
+    fn finds_the_packets_again_or_gives_up() {
+        let good = packet(3000, 3000, 60, 4, false);
+        let mut s = Stream::default();
+        for skip in 1..6 {
+            let mut found = 0;
+            for b in good[skip..].iter().chain((0..5).flat_map(|_| &good)) {
+                found += s.push(*b).is_some_and(|p| p == good) as u8;
+            }
+            assert!(found >= 4, "{skip}");
+            assert!(!s.lost());
+            s = Stream::default();
+        }
+        // Packets of a simple mouse
+        (0..200).for_each(|i| drop(s.push([0x08, 1, 0][i % 3])));
+        assert!(s.lost());
+    }
+}
+
+/// QEMU, VirtualBox and VMware show a mouse with a wheel (3) or with five
+/// buttons (4). The questions must not change what they are.
+#[test]
+fn ordinary_mice_stay_what_they_are() {
+    for id in [0, 3, 4] {
+        for refuses in [false, true] {
+            let mut io = Controller::new();
+            io.mouse_id = id;
+            io.refuses_questions = refuses;
+            let found = io.probe().unwrap();
+            assert_eq!((found.keyboard, found.mouse, found.pad.is_none()), (true, Some(id), true), "{id} {refuses}");
+            assert!(io.output.is_empty());
+            // Nothing had to be waited for.
+            assert!(io.polls < 2_000, "{}", io.polls);
+        }
+    }
+}
+
+/// It must not cost the keyboard, nor hold the start up for long.
+#[test]
+fn a_mouse_that_falls_silent() {
+    for commands in 0..60 {
+        let mut io = Controller::new();
+        io.mouse_commands = Some(commands);
+        assert!(io.probe().unwrap().keyboard, "{commands}");
+        // Each unanswered command waits for 100 000 looks at the port.
+        assert!(io.polls < 600_000, "{commands}: {}", io.polls);
+    }
+}
+
+#[cfg(not(feature = "ps2-synaptics"))]
+#[test]
+fn without_the_switch_a_touchpad_is_a_mouse() {
+    let mut io = Controller::new();
+    io.touchpad = Some(touchpad());
+    let found = io.probe().unwrap();
+    assert!(found.mouse == Some(3) && found.pad.is_none() && found.answers == [None; 2]);
+    assert_eq!(io.touchpad.as_ref().map(|p| (p.mode, p.reporting)), Some((0, true)));
 }

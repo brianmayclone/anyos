@@ -3,6 +3,7 @@
 //! Processes IRQ12 byte streams into [`MouseEvent`]s with button state tracking.
 //! Supports 3-byte standard packets and 4-byte IntelliMouse packets (scroll wheel).
 
+use super::ps2::synaptics::{Fingers, Pad, Stream};
 use crate::sync::spinlock::Spinlock;
 #[path = "mouse_queue.rs"]
 mod queue;
@@ -59,6 +60,8 @@ static MOUSE_STATE: Spinlock<MouseState> = Spinlock::new(MouseState {
     },
     device_id: 0,
     pending_release: None,
+    pad: None,
+    pad_buttons: 0,
 });
 
 struct MouseState {
@@ -80,6 +83,9 @@ struct MouseState {
     /// ButtonUp, ends the drag, and the window stops following the
     /// cursor even though the physical button is still held.
     pending_release: Option<MouseButtons>,
+    /// A touchpad that tells where the fingers are, instead of packets of a mouse
+    pad: Option<(Stream, Fingers)>,
+    pad_buttons: u8,
 }
 
 /// The PS/2 port has moved the pointer. A controller alone proves nothing, as
@@ -97,15 +103,45 @@ pub(crate) fn set_device_id(id: u8) {
     crate::serial_verbose_println!("[OK] PS/2 mouse initialized (ID {})", id);
 }
 
+/// What the port has found, also after sleep.
+pub(crate) fn set_pad(pad: Option<Pad>) {
+    MOUSE_STATE.lock().pad = pad.map(|p| (Stream::default(), Fingers::new(p)));
+    if let Some(p) = pad {
+        crate::serial_println!("[OK] Synaptics touchpad {}.{}: {:?}", p.version.0, p.version.1, p);
+    }
+}
+
 /// The next byte starts a new packet.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn drop_partial_packet() {
-    MOUSE_STATE.lock().cycle = 0;
+    let mut state = MOUSE_STATE.lock();
+    state.cycle = 0;
+    if let Some((stream, _)) = &mut state.pad {
+        stream.drop_partial();
+    }
+}
+
+fn pad_byte(state: &mut MouseState, byte: u8) {
+    let Some((stream, fingers)) = &mut state.pad else { return };
+    if let Some(packet) = stream.push(byte) {
+        PS2_USED.store(true, core::sync::atomic::Ordering::Relaxed);
+        let (now, screen) = (crate::arch::x86::pit::get_ticks(), super::vmmouse::get_screen_size_pub());
+        let buttons = &mut state.pad_buttons;
+        fingers.packet(packet, now, screen, |(dx, dy, wheel, b)| inject_relative(dx, dy, wheel, b, buttons));
+    } else if stream.lost() {
+        crate::serial_println!("Synaptics touchpad: left its mode, goes on as a mouse");
+        inject_relative(0, 0, 0, 0, &mut state.pad_buttons);
+        state.pad = None;
+        state.cycle = 0;
+    }
 }
 
 /// Called from IRQ12 handler
 pub fn handle_byte(byte: u8) {
     let mut state = MOUSE_STATE.lock();
+    if state.pad.is_some() {
+        return pad_byte(&mut state, byte);
+    }
     let packet_size: u8 = if matches!(state.device_id, 3 | 4) {
         4
     } else {

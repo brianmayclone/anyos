@@ -1,5 +1,8 @@
 //! Bounded i8042 boot probe for the shared PS/2 controller.
 
+#[path = "../../../../drivers/input/synaptics.rs"]
+pub(crate) mod synaptics;
+
 const POLL_LIMIT: usize = 100_000;
 const RESET_TIMEOUT_MS: u64 = 1000;
 // Keep the reset bounded even if the boot clock has stopped.
@@ -24,6 +27,34 @@ pub(crate) trait Io {
 pub(crate) struct Devices {
     pub keyboard: bool,
     pub mouse: Option<u8>,
+    /// The mouse is a touchpad that tells where the fingers are.
+    pub pad: Option<synaptics::Pad>,
+    /// What the mouse says to the questions of touchpads
+    pub answers: [Option<[u8; 3]>; 2],
+}
+
+#[derive(Default)]
+struct Pointer {
+    id: u8,
+    pad: Option<synaptics::Pad>,
+    answers: [Option<[u8; 3]>; 2],
+}
+impl Devices {
+    fn new(keyboard: bool, pointer: Option<Pointer>) -> Self {
+        let mouse = pointer.as_ref().map(|p| p.id);
+        let Pointer { pad, answers, .. } = pointer.unwrap_or_default();
+        Self { keyboard, mouse, pad, answers }
+    }
+}
+
+struct Aux<'c, 'a, T>(&'c mut Controller<'a, T>);
+impl<T: Io> synaptics::Port for Aux<'_, '_, T> {
+    fn send(&mut self, byte: u8) -> Option<()> {
+        self.0.device_command(true, byte)
+    }
+    fn reply(&mut self) -> Option<u8> {
+        self.0.receive(true, |_| true)
+    }
 }
 
 struct Controller<'a, T> {
@@ -241,7 +272,7 @@ impl<T: Io> Controller<'_, T> {
         self.command(0xae)
     }
 
-    fn probe_mouse(&mut self, stage: &mut impl FnMut(&'static &'static str)) -> Option<u8> {
+    fn probe_mouse(&mut self, stage: &mut impl FnMut(&'static &'static str)) -> Option<Pointer> {
         stage(&"PS/2 auxiliary port");
         self.command(0xa8)?;
         if self.read_config()? & CLOCK_MOUSE_DISABLED != 0 {
@@ -252,7 +283,21 @@ impl<T: Io> Controller<'_, T> {
         // Never require IntelliMouse negotiation to enable a pointing stick.
         if self.device_command(true, 0xf6).is_none() {
             self.device_command(true, 0xf4)?;
-            return Some(0);
+            return Some(Pointer::default());
+        }
+        let mut answers = [None; 2];
+        if cfg!(feature = "ps2-synaptics") {
+            stage(&"PS/2 touchpad");
+            answers = synaptics::ask(&mut Aux(self));
+            if let Some(version) = answers[0].and_then(synaptics::version) {
+                let pad = synaptics::begin(&mut Aux(self), version);
+                if pad.is_some() && self.device_command(true, 0xf4).is_some() {
+                    return Some(Pointer { id: 0, pad, answers });
+                }
+            }
+            // The questions have changed the resolution, at least. A mouse that
+            // refuses this still moves.
+            let _ = self.device_command(true, 0xf6);
         }
         let id = match self.identify_mouse(stage) {
             Some(id) => id,
@@ -264,7 +309,7 @@ impl<T: Io> Controller<'_, T> {
         };
         stage(&"PS/2 mouse reporting");
         self.device_command(true, 0xf4)?;
-        Some(id)
+        Some(Pointer { id, pad: None, answers })
     }
 
     fn identify_mouse(&mut self, stage: &mut impl FnMut(&'static &'static str)) -> Option<u8> {
@@ -343,7 +388,7 @@ pub(crate) fn probe(
     if mouse.is_some() {
         controller.command(0xa8)?;
     }
-    Some(Devices { keyboard, mouse })
+    Some(Devices::new(keyboard, mouse))
 }
 
 /// Reset a firmware-enumerated AT keyboard. A successful BAT restores the
@@ -361,7 +406,7 @@ pub(crate) fn probe_firmware_keyboard(
     controller.reset_keyboard(&mut stage)?;
     stage(&"PS/2 firmware keyboard reporting");
     controller.device_command(false, 0xf4)?;
-    Some(Devices { keyboard: true, mouse: None })
+    Some(Devices::new(true, None))
 }
 
 /// Translated firmware AT keyboard initialization using the Linux laptop
@@ -404,7 +449,7 @@ pub(crate) fn probe_translated_keyboard(
     if mouse.is_some() {
         controller.command(0xa8)?;
     }
-    Some(Devices { keyboard, mouse })
+    Some(Devices::new(keyboard, mouse))
 }
 
 impl<T: Io> Controller<'_, T> {
