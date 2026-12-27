@@ -85,7 +85,6 @@ impl BlockDevice {
                 // A new SD card may reuse the physical slot. Public device
                 // IDs are retired on detach, so a saved clone must never
                 // return bytes from a replacement card.
-                #[cfg(target_arch = "x86_64")]
                 if super::sdhci::owns(did) || super::read_only(did) {
                     if get_device(self.id).is_none() {
                         return false;
@@ -145,12 +144,9 @@ impl BlockDevice {
                 let f = handler.write_fn;
                 let did = self.disk_id;
                 drop(overrides);
-                #[cfg(target_arch = "x86_64")]
                 return super::ordered_direct_write(did, abs_lba, count, || {
                     f(did, abs_lba, count, buf)
                 });
-                #[cfg(not(target_arch = "x86_64"))]
-                return f(did, abs_lba, count, buf);
             }
         }
         if self.disk_id != 0 {
@@ -523,7 +519,6 @@ pub fn detach(disk: u8, gone: bool) -> bool {
     let Some(unmounted) = crate::fs::vfs::detach_disk(disk, &ids, gone) else {
         return false;
     };
-    #[cfg(target_arch = "x86_64")]
     if !gone {
         super::ahci::hotplug::ejected(disk);
     }

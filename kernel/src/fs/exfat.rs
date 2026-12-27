@@ -42,33 +42,17 @@ use core::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 /// Disk-aware storage read: routes through BlockDevice I/O overrides for the
 /// correct physical disk, falling back to the default storage backend for disk 0.
-#[cfg(target_arch = "x86_64")]
 fn disk_read_sectors(disk_id: u32, abs_lba: u32, count: u32, buf: &mut [u8]) -> bool {
     crate::drivers::storage::read_sectors_on_disk(disk_id as u8, abs_lba, count, buf)
 }
 
-#[cfg(target_arch = "x86_64")]
 fn disk_prefetch_sectors(disk_id: u32, abs_lba: u32, count: u32) {
     crate::drivers::storage::prefetch_sectors_on_disk(disk_id as u8, abs_lba, count);
 }
 
-#[cfg(target_arch = "aarch64")]
-fn disk_read_sectors(_disk_id: u32, abs_lba: u32, count: u32, buf: &mut [u8]) -> bool {
-    crate::drivers::arm::storage::read_sectors(abs_lba, count, buf)
-}
-
-#[cfg(target_arch = "aarch64")]
-fn disk_prefetch_sectors(_disk_id: u32, _abs_lba: u32, _count: u32) {}
-
 /// Disk-aware storage write.
-#[cfg(target_arch = "x86_64")]
 fn disk_write_sectors(disk_id: u32, abs_lba: u32, count: u32, buf: &[u8]) -> bool {
     crate::drivers::storage::write_sectors_on_disk(disk_id as u8, abs_lba, count, buf)
-}
-
-#[cfg(target_arch = "aarch64")]
-fn disk_write_sectors(_disk_id: u32, abs_lba: u32, count: u32, buf: &[u8]) -> bool {
-    crate::drivers::arm::storage::write_sectors(abs_lba, count, buf)
 }
 
 // =============================================================================
@@ -600,7 +584,6 @@ impl ExFatReadPlan {
     /// Repeated large positional reads use the physical extent as their
     /// identity, even after reopening a file or mapping a different segment.
     /// Never interpret an uninitialised, zero-filled extent as file data.
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
         if !self.zero_filled && self.runs.len() == 1 && offset >= self.base_offset
             && offset % 512 == 0 && buf.len() >= 64 * 1024
@@ -681,7 +664,6 @@ impl ExFatReadPlan {
                 continue;
             }
 
-            #[cfg(target_arch = "x86_64")]
             if copy_len <= 4096 && crate::drivers::storage::try_cached_bytes(
                 self.disk_id as u8,
                 abs_lba + first_sector,
@@ -2424,7 +2406,6 @@ impl ExFatFs {
     }
 
     pub(crate) fn lookup_with_metadata(&self, path: &str) -> Result<ResolvedEntry, FsError> {
-        #[cfg(target_arch = "x86_64")]
         if crate::syscall::windows::hives::hidden_on(self, path) {
             return Err(FsError::NotFound);
         }
@@ -4091,7 +4072,6 @@ impl ExFatFsDriver {
     /// Map a resident span using only arithmetic or one in-memory FAT link.
     /// No chain walk, allocation or blocking driver lock under VFS. The
     /// caller clamps to EOF and keeps file metadata stable until the copy.
-    #[cfg(target_arch = "x86_64")]
     #[inline]
     pub(super) fn try_resident_read(
         &self, inode: u32, pos: u64, len: usize, hint: (u64, u32),

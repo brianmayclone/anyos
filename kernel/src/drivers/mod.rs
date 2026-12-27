@@ -62,10 +62,6 @@ pub(crate) mod suspend;
 pub mod shutdown_screen;
 #[cfg(target_arch = "x86_64")]
 pub mod smbus;
-#[cfg(target_arch = "x86_64")]
-pub mod storage;
-#[cfg(target_arch = "aarch64")]
-#[path = "storage_arm64.rs"]
 pub mod storage;
 #[cfg(target_arch = "x86_64")]
 pub mod textcon;

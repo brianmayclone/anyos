@@ -7,17 +7,22 @@
 //! Legacy backends without private serialization use the yielding IO_LOCK.
 //! Reads are accelerated by the global block cache (`fs::blockcache`).
 
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/storage/ahci/mod.rs"]
 pub mod ahci;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/storage/vmd.rs"]
 pub(crate) mod vmd;
 pub mod async_io;
+#[cfg(target_arch = "x86_64")]
 pub mod ata;
+#[cfg(target_arch = "x86_64")]
 pub mod atapi;
 pub mod blockdev;
 #[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/storage/scsi/mod.rs"]
 pub(crate) mod scsi;
+#[cfg(target_arch = "x86_64")]
 pub mod nvme;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod optical;
@@ -26,8 +31,15 @@ pub mod network_iscsi;
 pub mod network_spec;
 pub mod network_block;
 mod recent_writes;
+#[cfg(target_arch = "x86_64")]
 mod sd_csd;
+#[cfg(target_arch = "x86_64")]
 pub mod sdhci;
+// The controllers behind PCI answer "no" for every disk.
+#[cfg(target_arch = "aarch64")]
+mod without_pci;
+#[cfg(target_arch = "aarch64")]
+pub(crate) use without_pci::{ahci, ata, mmio, nvme, optical, scsi, sdhci};
 
 pub(crate) use recent_writes::{changed_since, disk_write_generation, note_disk_write};
 #[cfg(feature = "kunit")]
@@ -135,7 +147,6 @@ fn add_disk(
 /// one. Runs once, after all controllers.
 pub(crate) fn add_disks_beside_first() {
     add_sata_beside_nvme();
-    #[cfg(target_arch = "x86_64")]
     scsi::add_remaining();
 }
 
@@ -186,11 +197,16 @@ enum StorageBackend {
     Ata,
     Ahci,
     Nvme,
-    #[cfg(target_arch = "x86_64")]
     Scsi,
+    /// The first VirtIO disk without PCI.
+    #[cfg(target_arch = "aarch64")]
+    Mmio,
 }
 
+#[cfg(target_arch = "x86_64")]
 static mut BACKEND: StorageBackend = StorageBackend::Ata;
+#[cfg(target_arch = "aarch64")]
+static mut BACKEND: StorageBackend = StorageBackend::Mmio;
 
 /// Yielding lock for serializing disk I/O.  Does NOT disable interrupts.
 /// When contended, yields the CPU time slice instead of busy-spinning,
@@ -458,12 +474,10 @@ fn check_backend_io_bounds(disk_id: u8, lba: u32, count: u32, op: &str) -> bool 
 }
 
 /// Keep every command away from the disk while the computer sleeps.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn hold() {
     io_lock_acquire(IoLockOp::new(IO_OP_UNKNOWN, 0, 0, 0));
     nvme::pause_requests(None);
 }
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn let_go() {
     nvme::resume_requests();
     io_lock_release();
@@ -652,7 +666,6 @@ pub(crate) fn try_quiet() -> Option<DiskQuiet> {
 fn primary_serialized() -> bool {
     match unsafe { BACKEND } {
         StorageBackend::Ahci => !ahci::supports_parallel_io(),
-        #[cfg(target_arch = "x86_64")]
         StorageBackend::Scsi => true,
         _ => io_lock_required(0, IO_OP_READ),
     }
@@ -666,7 +679,6 @@ fn io_lock_required(disk_id: u8, op_kind: u32) -> bool {
         return false;
     }
     // These adapters have their own lock.
-    #[cfg(target_arch = "x86_64")]
     if scsi::owns(disk_id) {
         return false;
     }
@@ -862,7 +874,6 @@ pub fn set_backend_nvme() {
 
 /// A SCSI disk comes first in a computer without a disk of another kind.
 /// Runs once, after all controllers.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn primary_scsi() -> Option<(u64, [u8; 40])> {
     if unsafe { BACKEND } == StorageBackend::Nvme || ahci::disk_total_sectors() > 0 || ata::disk_total_sectors() > 0 {
         return None;
@@ -1182,8 +1193,9 @@ fn read_sectors_raw_for_disk(attachment: Attachment, lba: u32, count: u32, buf: 
         }
         StorageBackend::Ahci => ahci::read_sectors(lba, count, buf),
         StorageBackend::Nvme => nvme::read_sectors(lba, count, buf),
-        #[cfg(target_arch = "x86_64")]
         StorageBackend::Scsi => scsi::read_sectors(0, lba, count, buf),
+        #[cfg(target_arch = "aarch64")]
+        StorageBackend::Mmio => mmio::read_sectors(lba, count, buf),
     }
 }
 
@@ -1205,7 +1217,6 @@ pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
 
 /// Write `count` sectors to a specific physical disk from `buf`.
 pub fn write_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
-    #[cfg(target_arch = "x86_64")]
     if read_only(disk_id) {
         return false;
     }
@@ -1267,7 +1278,6 @@ fn write_sectors_raw(lba: u32, count: u32, buf: &[u8]) -> bool {
 
 fn write_sectors_raw_for_disk(attachment: Attachment, lba: u32, count: u32, buf: &[u8]) -> bool {
     let disk_id = attachment.disk;
-    #[cfg(target_arch = "x86_64")]
     if read_only(disk_id) {
         return false;
     }
@@ -1308,8 +1318,9 @@ fn write_sectors_raw_for_disk(attachment: Attachment, lba: u32, count: u32, buf:
         }
         StorageBackend::Ahci => ahci::write_sectors(lba, count, buf),
         StorageBackend::Nvme => nvme::write_sectors(lba, count, buf),
-        #[cfg(target_arch = "x86_64")]
         StorageBackend::Scsi => scsi::write_sectors(0, lba, count, buf),
+        #[cfg(target_arch = "aarch64")]
+        StorageBackend::Mmio => mmio::write_sectors(lba, count, buf),
     }
 }
 
@@ -1336,7 +1347,6 @@ pub fn write_sectors_direct_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8
 }
 
 fn issue_direct_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
-    #[cfg(target_arch = "x86_64")]
     if read_only(disk_id) {
         return false;
     }
@@ -1385,17 +1395,17 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
         if ahci::hotplug::owns(disk_id) {
             return ahci::flush_disk(disk_id);
         }
+        #[cfg(target_arch = "x86_64")]
         return crate::drivers::usb::storage::flush(disk_id)
             .unwrap_or_else(|| has_io_override(disk_id));
+        #[cfg(target_arch = "aarch64")]
+        return has_io_override(disk_id);
     }
     if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Ata) {
         return ata::flush();
     }
     let nvme = nvme::owns(disk_id);
-    #[cfg(target_arch = "x86_64")]
     let scsi = scsi::owns(disk_id);
-    #[cfg(not(target_arch = "x86_64"))]
-    let scsi = false;
     if !nvme && !scsi && !matches!(unsafe { BACKEND }, StorageBackend::Ahci) && !ahci::owns(disk_id) {
         return true;
     }
@@ -1411,7 +1421,6 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
     }
     let ok = match (nvme, scsi) {
         (true, _) => nvme::flush(disk_id),
-        #[cfg(target_arch = "x86_64")]
         (_, true) => scsi::flush(disk_id),
         _ => ahci::flush_disk(disk_id),
     };
@@ -1487,6 +1496,7 @@ pub(crate) fn create_hal_driver(name: &'static str) -> Option<Box<dyn Driver>> {
 }
 
 /// Probe for IDE controller (uses default ATA PIO backend).
+#[cfg(target_arch = "x86_64")]
 pub fn ide_probe(_pci: &crate::drivers::pci::PciDevice) -> Option<Box<dyn Driver>> {
     create_hal_driver("IDE Controller")
 }
@@ -1495,7 +1505,6 @@ pub fn ide_probe(_pci: &crate::drivers::pci::PciDevice) -> Option<Box<dyn Driver
 /// can authorize this path. Never widen the general write-back range.
 pub(crate) fn write_esp_sectors(esp: &crate::fs::fat::esp::Esp, lba: u32, data: &[u8]) -> bool {
     let disk = esp.reader().device_id as u8;
-    #[cfg(target_arch = "x86_64")]
     if read_only(disk) {
         return false;
     }
