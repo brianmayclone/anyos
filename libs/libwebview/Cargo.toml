@@ -9,10 +9,15 @@ libdns = { path = "../libdns" }
 libanyui_client = { path = "../libanyui_client" }
 libfont_client = { path = "../libfont_client" }
 libjs = { path = "../libjs" }
+# The calculations of `crypto.subtle`.
+libtls = { path = "../libtls" }
+libmailcrypt = { path = "../libmailcrypt" }
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"] }
 
 [features]
 debug_surf = []
-host = ["anyos_std/host", "libanyui_client/host", "libfont_client/host", "libjs/host", "libdns/host"]
+host = ["anyos_std/host", "libanyui_client/host", "libfont_client/host", "libjs/host", "libdns/host", "libtls/host"]
 
 [lib]
 name = "libwebview"

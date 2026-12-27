@@ -2381,7 +2381,11 @@ dependencies = [
  "libfont_client",
  "libgpu",
  "libjs",
+ "libmailcrypt",
  "libstd",
+ "libtls",
+ "p256",
+ "p384",
 ]
 
 [[package]]

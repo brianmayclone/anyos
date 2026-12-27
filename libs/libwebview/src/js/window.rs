@@ -1015,7 +1015,7 @@ pub fn make_window(
     win.set_hidden_property("__workers".into(), native_fn("workers", super::workers::native));
     win.set_hidden_property("__popover".into(), native_fn("popover", super::element::popover::mark));
     win.set_hidden_property("__fonts".into(), native_fn("fonts", super::fonts::native));
-    win.set_hidden_property("__digest".into(), native_fn("digest", super::webapi::native_digest));
+    win.set_hidden_property("__crypto".into(), native_fn("crypto", super::webapi::native_crypto));
     super::webapi::install(vm, &win);
     if let JsValue::Object(win_obj) = &win {
         let mut win_obj = win_obj.borrow_mut();
@@ -2703,7 +2703,7 @@ fn extract_query_string(url: &str) -> &str {
 }
 
 #[cfg(feature = "host")]
-fn fill_random(bytes: &mut [u8]) -> bool {
+pub(super) fn fill_random(bytes: &mut [u8]) -> bool {
     use std::io::Read;
     std::fs::File::open("/dev/urandom")
         .and_then(|mut source| source.read_exact(bytes))
@@ -2711,7 +2711,7 @@ fn fill_random(bytes: &mut [u8]) -> bool {
 }
 
 #[cfg(not(feature = "host"))]
-fn fill_random(bytes: &mut [u8]) -> bool {
+pub(super) fn fill_random(bytes: &mut [u8]) -> bool {
     // SYS_RANDOM accepts a maximum of 256 bytes per call.
     bytes
         .chunks_mut(256)

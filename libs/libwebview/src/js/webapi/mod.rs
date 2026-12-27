@@ -16,11 +16,10 @@ use super::element::{el_get_attribute, el_remove_attribute, el_set_attribute};
 use super::native_fn;
 use libjs::vm::accessor_fn;
 
-mod digest;
-pub(in crate::js) use digest::sha1;
-pub(super) use digest::integrity_matches;
+mod crypto;
+pub(in crate::js) use crypto::{integrity_matches, native as native_crypto, sha1};
 #[cfg(test)]
-pub(super) use digest::sha256_of;
+pub(super) use crypto::sha256_of;
 pub(in crate::js) mod modules;
 #[cfg(all(test, feature = "host"))]
 mod tests;
@@ -158,7 +157,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
     ]),
     (include_str!("broadcast.js"), &[("", "BroadcastChannel")]),
     (include_str!("worker.js"), &[("", "Worker __workerCodec")]),
-    (include_str!("crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
+    (include_str!("crypto/crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
 ];
 
 const FIELD: &str = "labels validity validationMessage willValidate checkValidity reportValidity setCustomValidity \
@@ -546,21 +545,5 @@ fn set_flag(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         el_set_attribute(vm, &[name, JsValue::String(String::new().into())])
     } else {
         el_remove_attribute(vm, &[name])
-    }
-}
-
-/// `__digest(name, bytes)` for the crypto module.
-pub(super) fn native_digest(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    let bytes: Vec<u8> = match args.get(1) {
-        Some(JsValue::Array(list)) => list.borrow().to_dense_vec().iter().map(|v| v.to_number() as u8).collect(),
-        _ => Vec::new(),
-    };
-    match digest::digest(&name, &bytes) {
-        Some(out) => super::make_array(out.into_iter().map(|b| JsValue::Number(b as f64)).collect()),
-        None => {
-            vm.throw_native(vm.make_type_error("Unrecognized algorithm name"));
-            JsValue::Undefined
-        }
     }
 }
