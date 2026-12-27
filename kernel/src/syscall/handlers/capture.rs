@@ -8,6 +8,7 @@
 use super::{helpers::copy_to_user_bytes, is_compositor, sys_desktop_session, sys_uptime_ms};
 use crate::drivers::usb::{guest, xhci::microphone};
 use crate::task::{abi::AbiPersonality, scheduler};
+use alloc::vec::Vec;
 use crate::{drivers::audio::{hda::input, mixer}, sync::spinlock::Spinlock};
 
 #[cfg(not(anyos_test_uvc))]
@@ -58,12 +59,13 @@ const SOUND_ASK: u32 = 29;
 const SOUND_READ: u32 = 30;
 const SOUND_END: u32 = 31;
 
-// Drop fields in declaration order. Retire the USB stream after releasing
-// the grant lock, including during logout, revocation and process exit.
+// Drop fields in declaration order. Retire the USB stream and the buffer of
+// the system sound after releasing the grant lock, including during logout, revocation and process exit.
 struct Locked {
     guard: crate::sync::spinlock::SpinlockGuard<'static, Capture>,
     retired: Option<microphone::Stream>,
     camera: Option<camera::Camera>,
+    sound: Vec<u8>,
 }
 
 impl core::ops::Deref for Locked {
@@ -84,6 +86,7 @@ fn lock() -> Locked {
         guard: STATE.lock(),
         retired: None,
         camera: None,
+        sound: Vec::new(),
     }
 }
 
@@ -94,7 +97,7 @@ impl Locked {
                 input::stop();
             }
             if place == SOUND && r.visible {
-                mixer::listen(false);
+                self.sound = mixer::listen(Vec::new());
             }
             if r.recording.is_some() {
                 self.retired = r.recording;
@@ -166,6 +169,11 @@ pub(crate) fn watched() -> Option<u32> {
     (state.session == session && state.broker.is_some()).then_some(session)
 }
 
+/// Whether this request is about to record the sound of the system.
+fn sound_starts(id: u64) -> bool {
+    lock().requests[SOUND].as_ref().is_some_and(|r| r.id as u64 == id && r.active && !r.visible)
+}
+
 fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
     let session = sys_desktop_session(0);
     let own = session != 0 && session as u16 == scheduler::current_thread_uid();
@@ -212,6 +220,8 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
     } else {
         None
     };
+    // Allocated before the locks and, declared before them, freed after them.
+    let mut sound = if cmd == 17 && sound_starts(arg) { mixer::recording_buffer() } else { Vec::new() };
     let mut state = lock();
     // Sample after locking. A preempted monitor poll must not mistake a
     // newer reader timestamp for an entire wrap of idle time.
@@ -395,7 +405,10 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         // sound of the system is kept.
         17 if caller == broker && r.active => {
             if place == SOUND && !r.visible {
-                mixer::listen(true);
+                if sound.is_empty() {
+                    return None;
+                }
+                sound = mixer::listen(sound);
             }
             r.visible = true;
             Some(0)

@@ -57,7 +57,7 @@ impl Stream {
 /// What the device has played, for a recording that the user has allowed.
 /// The newest sound replaces the oldest when nobody reads.
 struct Tap {
-    on: bool,
+    // Empty while nobody records.
     pcm: Vec<u8>,
     head: usize,
     len: usize,
@@ -100,7 +100,7 @@ impl Streams {
             samples: [0; PERIOD * 2],
             output: [0; PERIOD * FRAME],
             sleeping: 0,
-            tap: Tap { on: false, pcm: Vec::new(), head: 0, len: 0 },
+            tap: Tap { pcm: Vec::new(), head: 0, len: 0 },
         }
     }
 
@@ -167,14 +167,17 @@ impl Streams {
             .map_or(0, Stream::queued)
     }
 
-    /// Start or end the recording of the mix. Sound from before is not in it.
-    pub(super) fn listen(&mut self, on: bool) {
-        self.tap = Tap {
-            on,
-            pcm: if on { vec![0; Tap::FRAMES * FRAME] } else { Vec::new() },
-            head: 0,
-            len: 0,
-        };
+    pub(super) fn recording_buffer() -> Vec<u8> {
+        vec![0; Tap::FRAMES * FRAME]
+    }
+
+    /// Start the recording of the mix with a `recording_buffer`, or end it
+    /// with an empty one. Sound from before is not in it. The caller frees the
+    /// old buffer, after its locks.
+    #[must_use]
+    pub(super) fn listen(&mut self, buffer: Vec<u8>) -> Vec<u8> {
+        debug_assert!(buffer.is_empty() || buffer.len() == Tap::FRAMES * FRAME);
+        core::mem::replace(&mut self.tap, Tap { pcm: buffer, head: 0, len: 0 }).pcm
     }
 
     /// Whole frames that have left the device since the last call. What the
@@ -263,7 +266,7 @@ impl Streams {
             pair.copy_from_slice(&(sample.clamp(-32768, 32767) as i16).to_le_bytes());
         }
         let accepted = submit(pcm).min(pcm.len()) / FRAME;
-        if self.tap.on {
+        if !self.tap.pcm.is_empty() {
             self.tap.push(&pcm[..accepted * FRAME]);
         }
         for s in &mut self.slots {

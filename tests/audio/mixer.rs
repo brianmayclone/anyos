@@ -160,7 +160,7 @@ fn a_recording_hears_what_was_played() {
     m.pump(0, |pcm| pcm.len());
     assert_eq!(m.heard(&mut out), 0, "nobody records yet");
     m.pump(0, |_| 0);
-    m.listen(true);
+    assert!(m.listen(Streams::recording_buffer()).is_empty());
     let data: Vec<_> = (0..2000).flat_map(|i| sample(i, -i)).collect();
     m.write(3, 3, &data);
     m.write(4, 3, &sample(5, 5));
@@ -186,7 +186,7 @@ fn a_recording_hears_what_was_played() {
         }
     }
     assert_eq!((total, last), (16384, 39));
-    m.listen(false);
+    assert_eq!(m.listen(Vec::new()).len(), Streams::recording_buffer().len(), "the buffer goes back");
     m.write(3, 3, &data);
     m.pump(0, |pcm| pcm.len());
     m.pump(0, |_| 0);
