@@ -189,14 +189,23 @@ pub(super) fn final_path(handle: u64, out: u64, capacity: u32, flags: u32) -> Re
     Ok(units as u64)
 }
 
+/// Whether a standard stream without a terminal of its own leads elsewhere: the
+/// program has a terminal for the others, or it was started between plain pipes.
+pub(super) fn redirected(slot: u32) -> bool {
+    use crate::task::scheduler;
+    let pipe = || if slot == 0 { scheduler::current_thread_stdin_pipe() } else { scheduler::current_thread_stdout_pipe() };
+    scheduler::current_thread_pty_id() != 0 || pipe() != 0
+}
+
 pub(super) fn file_type(handle: u64) -> Option<u64> {
     use crate::fs::fd_table::FdKind;
-    Some(match crate::task::scheduler::current_fd_get(map_fd_handle(handle)?)?.kind {
+    let slot = map_fd_handle(handle)?;
+    Some(match crate::task::scheduler::current_fd_get(slot)?.kind {
         FdKind::File { global_id } => match crate::fs::vfs::fstat(global_id) {
             Ok((crate::fs::file::FileType::Device, ..)) => 2, // the null device
             _ => 1,
         },
-        FdKind::Tty if crate::task::scheduler::current_thread_pty_id() != 0 => 3, // redirected
+        FdKind::Tty if redirected(slot) => 3,
         FdKind::Tty | FdKind::PtySlave { .. } => 2,
         FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } => 3,
         _ => 0,

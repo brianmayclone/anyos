@@ -1374,21 +1374,17 @@ pub fn sys_wxe_spawn(path_ptr: u64, args_ptr: u64, service: u32) -> u32 {
         .next()
         .unwrap_or("windows");
 
-    // A service neither reads nor writes where its starter does.
+    // A service neither reads nor writes where its starter does. Everything
+    // else keeps the streams of the caller: its terminal, or plain pipes
+    // without one, whose bytes must arrive unchanged.
     let (own, _held) = crate::task::loader::SpawnStdio::of_caller();
-    let (stdio, created_pty) = if account.is_some() {
-        (crate::task::loader::SpawnStdio::NONE, false)
-    } else {
-        let (stdio, created) = create_spawn_stdio(own.stdout_pipe, own.stdin_pipe, true);
-        (crate::task::loader::SpawnStdio { files: own.files, ..stdio }, created)
-    };
+    let stdio = if account.is_some() { crate::task::loader::SpawnStdio::NONE } else { own };
 
     match crate::task::loader::load_and_run_windows_with_args_stdio(path, name, args, stdio, account) {
         Ok(tid) => {
             tid
         }
         Err(e) => {
-            destroy_created_spawn_stdio(stdio, created_pty);
             crate::serial_verbose_println!("sys_wxe_spawn: FAILED path='{}': {}", path, e);
             u32::MAX
         }

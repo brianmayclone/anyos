@@ -237,7 +237,7 @@ fn console_stream(handle: u64) -> Option<(usize, Option<u32>)> {
         _ => return opened_console(handle),
     };
     let pty = match crate::task::scheduler::current_fd_get(slot)?.kind {
-        FdKind::Tty if crate::task::scheduler::current_thread_pty_id() != 0 => return None, // redirected
+        FdKind::Tty if super::files::redirected(slot) => return None,
         FdKind::Tty => None,
         FdKind::PtySlave { pty_id } => Some(pty_id),
         _ => return None,

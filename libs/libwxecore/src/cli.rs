@@ -880,7 +880,6 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> bool {
 
 fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
     let result = inspect_file(native_path);
-    print!("{}", crate::pe::describe(result));
     let Ok(pe) = result else {
         log_error!("wxe run: invalid or unsupported PE header");
         return None;
