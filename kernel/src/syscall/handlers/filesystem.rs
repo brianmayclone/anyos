@@ -3,7 +3,7 @@
 //! Covers path-based operations: readdir, stat, lstat, symlink, readlink,
 //! getcwd, chdir, mkdir, unlink, truncate, rename, mount, umount.
 
-use super::helpers::{copy_to_user_bytes, fs_err, read_user_str, read_user_str_safe, resolve_path};
+use super::helpers::{copy_to_user_bytes, fs_err, read_user_str, read_user_str_safe, resolve_name, resolve_path, resolve_target};
 use crate::fs::permissions::{needed_to_delete, PERM_CREATE};
 use alloc::string::String;
 
@@ -245,7 +245,10 @@ pub fn sys_file_size(target: u64, how: u32, out: u64) -> u32 {
 pub fn sys_symlink(target_ptr: u64, link_path_ptr: u64) -> u32 {
     let target = unsafe { read_user_str(target_ptr) };
     let raw_link = unsafe { read_user_str(link_path_ptr) };
-    let link_path = resolve_path(raw_link);
+    let link_path = match resolve_name(raw_link) {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
 
     if !folder_allows(&link_path, |_| PERM_CREATE) {
         return u32::MAX;
@@ -357,7 +360,10 @@ pub fn sys_mkdir(path_ptr: u64) -> u32 {
     if path_ptr == 0 {
         return u32::MAX;
     }
-    let path = resolve_path(unsafe { read_user_str(path_ptr) });
+    let path = match resolve_name(unsafe { read_user_str(path_ptr) }) {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
 
     if !folder_allows(&path, |_| PERM_CREATE) {
         return u32::MAX;
@@ -376,7 +382,10 @@ pub fn sys_unlink(path_ptr: u64) -> u32 {
     if path_ptr == 0 {
         return u32::MAX;
     }
-    let path = resolve_path(unsafe { read_user_str(path_ptr) });
+    let path = match resolve_name(unsafe { read_user_str(path_ptr) }) {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
 
     if !folder_allows(&path, needed_to_delete) {
         return u32::MAX;
@@ -400,7 +409,10 @@ pub fn sys_truncate(path_ptr: u64) -> u32 {
     if path_ptr == 0 {
         return u32::MAX;
     }
-    let path = resolve_path(unsafe { read_user_str(path_ptr) });
+    let path = match resolve_target(unsafe { read_user_str(path_ptr) }) {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
 
     // Permission check: need PERM_MODIFY on the file
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(&path) {
@@ -424,8 +436,13 @@ pub fn sys_rename(old_ptr: u64, new_ptr: u64) -> u32 {
     if old_ptr == 0 || new_ptr == 0 {
         return u32::MAX;
     }
-    let old_path = resolve_path(unsafe { read_user_str(old_ptr) });
-    let new_path = resolve_path(unsafe { read_user_str(new_ptr) });
+    let (old_path, new_path) = match (
+        resolve_name(unsafe { read_user_str(old_ptr) }),
+        resolve_name(unsafe { read_user_str(new_ptr) }),
+    ) {
+        (Ok(old), Ok(new)) => (old, new),
+        (Err(e), _) | (_, Err(e)) => return e,
+    };
     // Replacing a file also deletes it.
     let replaces = crate::fs::vfs::lstat(&new_path).is_ok();
     if !folder_allows(&old_path, needed_to_delete)

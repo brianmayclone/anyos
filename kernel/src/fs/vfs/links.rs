@@ -27,7 +27,7 @@ impl OpenFile {
 }
 
 /// Mount path of the exFAT volume that serves this path. Empty for the root.
-fn volume(state: &VfsState, path: &str) -> Option<(String, Arc<ExFatFsDriver>)> {
+pub(super) fn volume(state: &VfsState, path: &str) -> Option<(String, Arc<ExFatFsDriver>)> {
     match find_submount(path, &state.mount_points) {
         Some((mount, _, FsType::ExFat)) => state.mounted_exfat.iter()
             .find(|(p, _)| p == mount)

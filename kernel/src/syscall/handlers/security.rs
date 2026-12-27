@@ -4,7 +4,7 @@
 //! capability queries, and application permission management.
 
 use super::helpers::{
-    copy_to_user_bytes, copy_user_bytes, fs_err, read_user_str_safe, resolve_path,
+    copy_to_user_bytes, copy_user_bytes, fs_err, read_user_str_safe, resolve_name,
 };
 
 /// SYS_GET_CAPABILITIES: Return the calling thread's capability bitmask.
@@ -72,7 +72,10 @@ pub fn sys_chmod(path_ptr: u64, mode: u32) -> u32 {
         Some(s) => s,
         None => return u32::MAX,
     };
-    let resolved = resolve_path(path);
+    let resolved = match resolve_name(path) {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
     let mode = mode as u16;
 
     // Check ownership: must be owner or root
@@ -96,7 +99,10 @@ pub fn sys_chmod(path_ptr: u64, mode: u32) -> u32 {
 /// A symbolic link at the end of the path is not followed.
 pub fn sys_set_file_time(path_ptr: u64, seconds: u32) -> u32 {
     let Some(path) = read_user_str_safe(path_ptr) else { return u32::MAX };
-    let resolved = resolve_path(path);
+    let resolved = match resolve_name(path) {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
     let stat = match crate::fs::vfs::lstat(&resolved) {
         Ok(stat) => stat,
         Err(e) => return fs_err(e),
@@ -125,7 +131,10 @@ pub fn sys_chown(path_ptr: u64, uid: u32, gid: u32) -> u32 {
         Some(s) => s,
         None => return u32::MAX,
     };
-    let resolved = resolve_path(path);
+    let resolved = match resolve_name(path) {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
     if !crate::task::scheduler::current_thread_is_root() && !crate::fs::vfs::maintains_entry(&resolved) {
         return u32::MAX;
     }

@@ -25,6 +25,18 @@ pub(crate) fn resolve_path(path: &str) -> String {
     crate::fs::path::normalize(&abs)
 }
 
+/// The same for a file whose content a program changes. Links are
+/// followed here, so that the checks see the file behind them.
+pub(crate) fn resolve_target(path: &str) -> Result<String, u32> {
+    crate::fs::vfs::follow::target(&resolve_path(path)).map_err(fs_err)
+}
+
+/// The same for a name that a program creates, renames or removes, or gives
+/// other rights. A link at the end is such a name itself.
+pub(crate) fn resolve_name(path: &str) -> Result<String, u32> {
+    crate::fs::vfs::follow::name(&resolve_path(path)).map_err(fs_err)
+}
+
 /// Convert an FsError into a negated-errno return value.
 /// Convention: success = 0, error = (-errno) as u32.
 /// The libc side checks `(int)ret < 0` and does `errno = -(int)ret`.

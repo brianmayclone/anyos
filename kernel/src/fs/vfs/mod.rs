@@ -31,6 +31,9 @@ pub(crate) mod enter_test;
 pub(crate) mod maintain_test;
 pub(crate) mod file_bind;
 pub(crate) mod links;
+pub(crate) mod follow;
+#[cfg(feature = "kunit")]
+pub(crate) mod follow_test;
 pub(crate) mod ofd;
 #[cfg(target_arch = "x86_64")]
 pub use esp::mount_uefi_boot;
@@ -1350,6 +1353,7 @@ fn execute_detached_open(
             let dos_attrs = lookup_result.as_ref().map_or(0x20, |entry| entry.dos_attrs);
             let (inode, file_type, size, parent_cluster, times, stored_mode) = match lookup_result {
                 Ok(r) => {
+                    follow::not_a_link(r.is_symlink)?;
                     // Reading asks only after a refusal, whether LXE maintains it.
                     r.check_open_access(required).or_else(|e| match path::write_parent(&exfat, q, "") {
                         Ok(entry) if entry.maintained => Ok(()),
@@ -6392,6 +6396,7 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
                 return Err(FsError::NotADirectory);
             }
             let pc = crate::fs::exfat::decode_inode(parent.inode).0;
+            follow::not_a_link(exfat.lookup_in_dir(pc, filename)?.3)?;
             exfat.truncate_file_to(pc, filename, new_size)?;
             let (inode, _, _, _, _, _, _, times, _) = exfat.lookup_in_dir(pc, filename)?;
             (inode, times)

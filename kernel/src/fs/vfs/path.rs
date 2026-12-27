@@ -205,6 +205,9 @@ fn resolve_exfat_inner(
                 return Err(FsError::NotFound);
             }
             if let Some(leaf) = write_leaf {
+                if !leaf.is_empty() {
+                    super::follow::not_a_link(true)?;
+                }
                 super::protected::alias(path, &next_path, leaf)?;
             }
             return resolve_exfat_inner(exfat, &next_path, follow_last, depth + 1, write_leaf);

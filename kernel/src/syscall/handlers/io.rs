@@ -5,7 +5,7 @@
 
 use super::helpers::{
     copy_to_user_bytes, copy_user_bytes, fs_err, is_user_range_accessible, is_valid_user_ptr,
-    read_user_str_safe, resolve_path,
+    read_user_str_safe, resolve_path, resolve_target,
 };
 use crate::fs::permissions::{check_permission, PERM_CREATE};
 
@@ -483,7 +483,12 @@ pub fn sys_open(path_ptr: u64, flags: u32, _arg3: u32) -> u32 {
         truncate: (flags & 8) != 0,
         sync: (flags & 0x20) != 0, // O_SYNC
     };
-    let resolved = resolve_path(path);
+    let changes = file_flags.write || file_flags.append || file_flags.create || file_flags.truncate;
+    let resolved = if changes { resolve_target(path) } else { Ok(resolve_path(path)) };
+    let resolved = match resolved {
+        Ok(path) => path,
+        Err(e) => return e,
+    };
 
     // VFS permission check
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(&resolved) {
