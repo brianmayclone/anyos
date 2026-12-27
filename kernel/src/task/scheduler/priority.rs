@@ -623,6 +623,8 @@ pub(crate) fn linux_signal_allowed(tid: u32) -> Option<bool> {
     let task = &sched.threads[sched.current_idx(get_cpu_id())?];
     let peer = &sched.threads[sched.find_idx(tid)?];
     if !peer.abi.is_linux() { return Some(false); }
+    // Its parent has collected it. Only the memory goes a little later.
+    if peer.state == ThreadState::Terminated && peer.exit_code.is_none() { return None; }
     let uid_match = [peer.linux_real_uid, peer.linux_saved_uid]
         .iter().any(|uid| *uid == task.uid || *uid == task.linux_real_uid);
     let id = &task.linux_identity;

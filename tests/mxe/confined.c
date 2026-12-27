@@ -19,6 +19,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <ifaddrs.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -105,7 +106,7 @@ static void others(int parent, uint16_t port) {
   int pair[2]; char c = 0;
   struct sockaddr_in far = {.sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = htonl(0x0a000202)}; struct iovec one = {"x", 1}; struct msghdr message = {.msg_name = &far, .msg_namelen = sizeof far, .msg_iov = &one, .msg_iovlen = 1};
   REFUSED(sendmsg(datagrams, &message, 0)); REFUSED(sendto(datagrams, "x", 1, 0, (void *)&far, sizeof far));
-  REFUSED(socket(AF_INET, SOCK_STREAM, 0)); REFUSED(socket(AF_INET, SOCK_DGRAM, 0)); REFUSED(socket(AF_INET6, SOCK_STREAM, 0)); REFUSED(socket(AF_UNIX, SOCK_STREAM, 0));
+  REFUSED(socket(AF_INET, SOCK_STREAM, 0)); REFUSED(socket(AF_INET, SOCK_DGRAM, 0)); REFUSED(socket(AF_INET6, SOCK_STREAM, 0)); REFUSED(socket(AF_UNIX, SOCK_STREAM, 0)); struct ifaddrs *list = NULL; CHECK(getifaddrs(&list) == -1);
   CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0 && write(pair[0], "x", 1) == 1 && read(pair[1], &c, 1) == 1 && c == 'x');
   struct sockaddr_in home = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
   CHECK(connect(pair[0], (void *)&home, sizeof home) == -1 && sendto(pair[0], "x", 1, 0, (void *)&home, sizeof home) == -1);
@@ -193,6 +194,8 @@ static int servers(int parent, uint16_t port) {
   REFUSED(unlink(in("pipe"))); REFUSED(unlink(in("socket"))); REFUSED(rename(in("socket"), in("net/socket"))); REFUSED(chmod(in("app/data"), 0777)); REFUSED(truncate(in("app/data"), 0));
   /* Nobody is served, and other programs stay out of reach. */
   CHECK(listen(listening, 1) == -1); REFUSED(socket(AF_UNIX, SOCK_STREAM, 0)); REFUSED(socket(AF_INET, SOCK_RAW, 1)); REFUSED(fork());
+  // The addresses of this computer may be read: an IPv4 one besides that of the loopback.
+  struct ifaddrs *list = NULL; int found = 0; CHECK(!getifaddrs(&list)); for (struct ifaddrs *i = list; i; i = i->ifa_next) found |= i->ifa_addr && i->ifa_addr->sa_family == AF_INET && ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr != htonl(INADDR_LOOPBACK); CHECK(found); freeifaddrs(list);
   int pair[2]; struct sockaddr_un name = {.sun_family = AF_UNIX}; strcpy(name.sun_path, in("socket")); CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair)); REFUSED(connect(pair[0], (void *)&name, sizeof name)); strcpy(name.sun_path, in("net/own")); REFUSED(bind(pair[1], (void *)&name, sizeof name));
   mach_port_t task = 0; CHECK(kill(parent, 0) == -1 && task_for_pid(mach_task_self(), parent, &task) != 0); CHECK(open("/dev/tty", O_RDWR) == -1 && open("/System/users/passwd", O_RDONLY) == -1);
   printf("servers: %d checks, %d failures\n", checks, failures); fflush(stdout); return failures != 0;

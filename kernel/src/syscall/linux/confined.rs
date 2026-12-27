@@ -35,7 +35,10 @@ pub(super) fn allows(nr: u64, a: [u64; 6]) -> bool {
         // Connected sockets only, no address and no new connection. Sockets
         // with a name in the file system refuse both themselves.
         44 => a[4] == 0 || internet(),
-        41 => matches!(a[0], 2 | 10) && matches!(a[1] & 0xf, 1 | 2) && matches!(a[2], 0 | 6 | 17) && internet(),
+        // Besides connections, the list of the network's own addresses (netlink
+        // for routes), which programs choose the kind of a connection by.
+        41 => (matches!(a[0], 2 | 10) && matches!(a[1] & 0xf, 1 | 2) && matches!(a[2], 0 | 6 | 17)
+            || a[0] == 16 && matches!(a[1] & 0xf, 2 | 3) && a[2] == 0) && internet(),
         42 | 49 => internet(),
         45..=48 | 51 | 52 | 54 | 55 => true,
         // Files. The rules decide about their content, attributes are visible.
