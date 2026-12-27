@@ -64,6 +64,12 @@ Transport is named-pipe request/reply with a per-client reply pipe:
 
 `confd` persists into `/System/sysdb/config.db` via `libdb`.
 
+After a power failure, the last change is there completely or not at all, see
+the journal of `libdb`. If the file is damaged nevertheless, `confd` puts it
+aside as `config.db.damaged` and starts with `config.db.good`, a copy that it
+makes 30 seconds after each start. Without a usable copy it starts with the
+default settings. `notifyd` tells the user which of the two happened.
+
 Current tables:
 
 - `registry`

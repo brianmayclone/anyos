@@ -566,6 +566,12 @@ Each value is encoded with a tag byte followed by data:
 | `0x01` | INTEGER | Tag + i64 LE (9 bytes total) |
 | `0x02` | TEXT | Tag + length (u16 LE) + UTF-8 bytes (3 + N bytes total) |
 
+### Journal
+
+A flush first writes all changed pages to `<database>-journal`, together with a checksum, and waits until they are on the disk. Only then it changes the database itself. The next `libdb_open` finishes a complete journal and ignores an incomplete one. So after a power failure, the database has all changes of a flush or none. Changed pages stay in memory until the flush. A `COMMIT` flushes, and so does a statement outside a transaction once more than 1024 pages have changed.
+
+Whoever replaces a database file must delete its journal, too. `tests/libdb_power.rs` stops the machine at every single write.
+
 ### Free Page List
 
 Freed pages (from DROP TABLE or future compaction) form a singly-linked list. Each free page stores the next-free page number in its first 4 bytes (u32 LE). The head of the list is stored in the page 0 header at offset 16. When allocating a new page, free pages are reused first; otherwise a new page is appended at the end of the file.

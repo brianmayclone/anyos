@@ -68,13 +68,11 @@ pub fn init_tables(db: &Database) {
     }
 }
 
-pub fn load_entries(db: &Database) -> Vec<RegistryEntry> {
+pub fn load_entries(db: &Database) -> Result<Vec<RegistryEntry>, String> {
     let mut entries = Vec::new();
     let start_ms = anyos_std::sys::uptime_ms();
     let sql = "SELECT canonical_path, logical_path, scope, owner_uid, kind, value_type, value_text, value_int, value_bool, version, updated_at, writer_uid, writer_name FROM registry ORDER BY canonical_path";
-    let Ok(result) = db.query(sql) else {
-        return entries;
-    };
+    let result = db.query(sql)?;
     let query_ms = anyos_std::sys::uptime_ms();
 
     for row in 0..result.row_count() {
@@ -132,7 +130,7 @@ pub fn load_entries(db: &Database) -> Vec<RegistryEntry> {
         );
     }
 
-    entries
+    Ok(entries)
 }
 
 pub fn load_next_audit_seq(db: &Database) -> u64 {

@@ -8575,5 +8575,8 @@
   "The change is no longer staged": "Die Änderung ist nicht mehr vorgemerkt",
   "Only whole files can be staged here": "Hier lassen sich nur ganze Dateien vormerken",
   "Stage or Unstage Change at Cursor": "Änderung am Cursor vormerken oder nicht",
-  "External Code": "Externer Code"
+  "External Code": "Externer Code",
+  "The settings were damaged": "Die Einstellungen waren beschädigt",
+  "anyOS uses a copy from an earlier start.": "anyOS verwendet eine Kopie von einem früheren Start.",
+  "anyOS uses the default settings.": "anyOS verwendet die Standardeinstellungen."
 }

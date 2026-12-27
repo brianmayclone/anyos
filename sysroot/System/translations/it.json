@@ -8374,5 +8374,8 @@
   "The change is no longer staged": "La modifica non è più nello stage",
   "Only whole files can be staged here": "Qui si possono aggiungere solo file interi",
   "Stage or Unstage Change at Cursor": "Aggiungi o togli dallo stage la modifica al cursore",
-  "External Code": "Codice esterno"
+  "External Code": "Codice esterno",
+  "The settings were damaged": "Le impostazioni erano danneggiate",
+  "anyOS uses a copy from an earlier start.": "anyOS usa una copia di un avvio precedente.",
+  "anyOS uses the default settings.": "anyOS usa le impostazioni predefinite."
 }

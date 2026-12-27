@@ -6,6 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 Focus: Stabilize ([what that means](docs/releases.md)).
 
+- **Settings survive a power failure.** If the power goes while anyOS saves, the last change is there completely or not at all. Before, the file with all settings could be damaged, and services no longer started. If the file is damaged for another reason, anyOS starts with a copy of an earlier start and tells you.
 - **Surf remembers what you chose on a website**, also after you close it: sign-ins and answers to cookie notices stay until they expire. Before, some pages asked again on each visit. *Delete Website Data* in the settings removes all of it. The notices of Commerzbank, Vodafone, Aldi Nord, DKB and the Bundesagentur für Arbeit, which were missing, appear.
 - **Surf, web pages:** pages that choose their look with *true* and *false* now get both. The switches of MediaMarkt and Saturn were bare circles before. Pages that load many small program parts, such as those of ING and Aldi Nord, are complete.
 - **Copying and moving files in the Terminal** can no longer destroy a file. `cp` and `mv` notice when both paths lead to the same file, also through a link. An existing file stays as it was until the new one is complete, for example when the disk is full. When a folder moves to another disk, only what has arrived there is removed. Programs stay programs after copying, and all four file commands work inside linked folders.

@@ -20,6 +20,8 @@ extern crate alloc;
 mod types;
 mod parser;
 mod schema;
+mod cache;
+mod journal;
 mod engine;
 mod index;
 mod optimizer;
@@ -245,7 +247,7 @@ pub extern "C" fn libdb_exec(handle: u32, sql_ptr: *const u8, sql_len: u32) -> u
         }
     };
 
-    match executor::exec(db, stmt) {
+    match executor::exec(db, stmt).and_then(|count| db.statement_done().map(|_| count)) {
         Ok(count) => count,
         Err(e) => {
             db.last_error = e.message();

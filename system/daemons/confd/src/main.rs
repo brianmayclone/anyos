@@ -10,6 +10,7 @@
 
 mod identity;
 mod ipc;
+mod rescue;
 mod schema;
 
 use alloc::string::String;
@@ -20,6 +21,7 @@ anyos_std::entry!(main);
 
 pub(crate) const DB_DIR: &str = "/System/sysdb";
 pub(crate) const PRUNE_INTERVAL_MS: u32 = 5_000;
+const COPY_AFTER_MS: u32 = 30_000;
 const DB_PATH: &str = "/System/sysdb/config.db";
 pub(crate) const PIPE_NAME: &str = "confd";
 
@@ -388,22 +390,16 @@ fn main() {
     }
 
     anyos_std::fs::mkdir(DB_DIR);
-    ensure_db_file();
-
-    let db = match libdb_client::Database::open(DB_PATH) {
-        Some(db) => db,
-        None => {
-            anyos_std::println!("[confd] failed to open database at {}", DB_PATH);
+    let (db, entries) = match rescue::open() {
+        Ok(opened) => opened,
+        Err(reason) => {
+            anyos_std::println!("[confd] failed to open database at {}: {}", DB_PATH, reason);
             notify_failed(&mut lifecycle, "database_open_failed");
             return;
         }
     };
 
     let db_open_ms = anyos_std::sys::uptime_ms();
-    schema::init_tables(&db);
-    let schema_ms = anyos_std::sys::uptime_ms();
-    let entries = schema::load_entries(&db);
-    let entries_ms = anyos_std::sys::uptime_ms();
     let next_audit_seq = schema::load_next_audit_seq(&db);
     let audit_ms = anyos_std::sys::uptime_ms();
     let mut state = ConfState::new(entries, next_audit_seq);
@@ -422,11 +418,9 @@ fn main() {
     let pipe_ms = anyos_std::sys::uptime_ms();
 
     anyos_std::println!(
-        "[confd] startup: db={}ms schema={}ms entries={}ms audit={}ms pipe={}ms total={}ms entries={}",
+        "[confd] startup: db={}ms audit={}ms pipe={}ms total={}ms entries={}",
         db_open_ms.saturating_sub(start_ms),
-        schema_ms.saturating_sub(db_open_ms),
-        entries_ms.saturating_sub(schema_ms),
-        audit_ms.saturating_sub(entries_ms),
+        audit_ms.saturating_sub(db_open_ms),
         pipe_ms.saturating_sub(audit_ms),
         pipe_ms.saturating_sub(start_ms),
         state.entries.len()
@@ -446,12 +440,18 @@ fn main() {
     let mut pipe_buf = [0u8; 4096];
     let mut retry_counter: u32 = 0;
     let mut pruned_ms = anyos_std::sys::uptime_ms();
+    let mut copied = false;
     loop {
         let active = ipc::handle_requests(&db, &mut state, pipe_id, &mut pipe_buf);
         let now = anyos_std::sys::uptime_ms();
         if now.wrapping_sub(pruned_ms) >= PRUNE_INTERVAL_MS {
             pruned_ms = now;
             state.prune_dead_clients();
+        }
+        // The services have registered by now and nobody waits.
+        if !copied && now.wrapping_sub(start_ms) >= COPY_AFTER_MS {
+            copied = true;
+            rescue::keep_copy(&db);
         }
 
         if !ready_notified {
@@ -489,25 +489,6 @@ fn main() {
             anyos_std::process::sleep(100);
         }
     }
-}
-
-fn ensure_db_file() -> bool {
-    let probe = anyos_std::fs::open(DB_PATH, 0);
-    if probe != u32::MAX {
-        anyos_std::fs::close(probe);
-        return true;
-    }
-
-    let fd = anyos_std::fs::open(
-        DB_PATH,
-        anyos_std::fs::O_WRITE | anyos_std::fs::O_CREATE | anyos_std::fs::O_TRUNC,
-    );
-    if fd == u32::MAX {
-        anyos_std::println!("[confd] failed to create database file at {}", DB_PATH);
-        return false;
-    }
-    anyos_std::fs::close(fd);
-    false
 }
 
 fn notify_failed(lifecycle: &mut Option<ServiceLifecycle>, reason: &str) {

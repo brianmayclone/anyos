@@ -16,6 +16,7 @@ const WIN_W: u32 = 720;
 const WIN_H: u32 = 388;
 
 const CONF_DB_PATH: &str = "/System/sysdb/config.db";
+const CONF_JOURNAL_PATH: &str = "/System/sysdb/config.db-journal";
 const RESTORE_TMP_PATH: &str = "/System/sysdb/config.restore.tmp";
 const PRE_RESTORE_PATH: &str = "/System/sysdb/config.db.pre-restore";
 const RESTORE_STAGE_DIR: &str = "/System/sysdb/backuprestore-stage";
@@ -448,6 +449,8 @@ fn restore_archive(archive_path: &str) -> Result<String, String> {
             ));
         }
         config_replaced = true;
+        // An unfinished change of the former file must not go into this one.
+        let _ = fs::unlink(CONF_JOURNAL_PATH);
 
         for entry in &refs {
             apply_external_restore(entry, &mut applied)?;

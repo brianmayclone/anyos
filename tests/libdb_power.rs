@@ -1,0 +1,366 @@
+//! The machine stops at every single moment of many changes to a database.
+//! Each time, the next open must find the state before or after a change.
+#![allow(dead_code, static_mut_refs)]
+extern crate alloc;
+
+#[path = "../libs/libdb/src/cache.rs"]
+mod cache;
+#[path = "../libs/libdb/src/engine.rs"]
+mod engine;
+#[path = "../libs/libdb/src/executor.rs"]
+mod executor;
+#[path = "../libs/libdb/src/index.rs"]
+mod index;
+#[path = "../libs/libdb/src/journal.rs"]
+mod journal;
+#[path = "../libs/libdb/src/optimizer.rs"]
+mod optimizer;
+#[path = "../libs/libdb/src/parser.rs"]
+mod parser;
+#[path = "../libs/libdb/src/schema.rs"]
+mod schema;
+#[path = "../libs/libdb/src/types.rs"]
+mod types;
+
+/// Files in memory that remember what has not reached the disk for sure.
+mod syscall {
+    use std::{cell::RefCell, collections::BTreeMap};
+
+    pub const O_WRITE: u32 = 1;
+    pub const O_CREATE: u32 = 4;
+    pub const O_TRUNC: u32 = 8;
+    pub const SEEK_SET: u32 = 0;
+    const SECTOR: usize = 512;
+
+    #[derive(Clone, Default)]
+    pub struct File {
+        pub now: Vec<u8>,
+        pub safe: Vec<u8>,
+        /// Written since the last fsync: sector and its content
+        pub loose: Vec<(usize, Vec<u8>)>,
+    }
+    #[derive(Default)]
+    pub struct Disk {
+        pub files: BTreeMap<String, File>,
+        open: Vec<Option<(String, usize, bool)>>,
+        /// Calls that change something, and at which of them the power fails
+        pub calls: usize,
+        pub stop_at: usize,
+        /// Bytes that all files together may have
+        pub room: usize,
+        /// This write call fails.
+        pub fail_at: usize,
+    }
+    thread_local!(pub static DISK: RefCell<Disk> = RefCell::new(Disk::new()));
+
+    fn with<T>(f: impl FnOnce(&mut Disk) -> T) -> T {
+        DISK.with(|d| f(&mut d.borrow_mut()))
+    }
+    impl Disk {
+        pub fn new() -> Self {
+            Disk { stop_at: usize::MAX, room: usize::MAX, fail_at: usize::MAX, ..Default::default() }
+        }
+        fn step(&mut self) -> bool {
+            self.calls += 1;
+            self.calls <= self.stop_at
+        }
+        pub fn on(&self) -> bool {
+            self.calls < self.stop_at
+        }
+        /// After a power failure each loose sector is there or not.
+        pub fn restart(&mut self, mut dice: u64) {
+            for file in self.files.values_mut() {
+                for (sector, data) in std::mem::take(&mut file.loose) {
+                    dice = dice.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    if dice >> 63 == 1 {
+                        let at = sector * SECTOR;
+                        if file.safe.len() < at + data.len() {
+                            file.safe.resize(at + data.len(), 0xEE);
+                        }
+                        file.safe[at..at + data.len()].copy_from_slice(&data);
+                    }
+                }
+                file.now = file.safe.clone();
+            }
+            self.open.clear();
+            self.calls = 0;
+            self.stop_at = usize::MAX;
+        }
+    }
+    pub fn open(path: &str, flags: u32) -> u32 {
+        with(|d| {
+            if !d.files.contains_key(path) {
+                if flags & O_CREATE == 0 {
+                    return u32::MAX;
+                }
+                d.files.insert(path.into(), File::default());
+            }
+            if flags & O_TRUNC != 0 {
+                *d.files.get_mut(path).unwrap() = File::default();
+            }
+            d.open.push(Some((path.into(), 0, flags & O_WRITE != 0)));
+            d.open.len() as u32 + 2
+        })
+    }
+    pub fn close(fd: u32) {
+        with(|d| if let Some(slot) = d.open.get_mut(fd as usize - 3) { *slot = None });
+    }
+    pub fn lseek(fd: u32, offset: i32, _: u32) -> u32 {
+        with(|d| match d.open.get_mut(fd as usize - 3) {
+            Some(Some(o)) if offset >= 0 => { o.1 = offset as usize; offset as u32 }
+            _ => u32::MAX,
+        })
+    }
+    pub fn file_size(fd: u32) -> u32 {
+        with(|d| match d.open.get(fd as usize - 3) {
+            Some(Some(o)) => d.files[&o.0].now.len() as u32,
+            _ => 0,
+        })
+    }
+    pub fn read(fd: u32, buf: &mut [u8]) -> u32 {
+        with(|d| {
+            let Some(Some((path, at, _))) = d.open.get_mut(fd as usize - 3) else { return u32::MAX };
+            let file = &d.files[path].now;
+            let n = buf.len().min(file.len().saturating_sub(*at));
+            buf[..n].copy_from_slice(&file[*at..*at + n]);
+            *at += n;
+            n as u32
+        })
+    }
+    pub fn write(fd: u32, buf: &[u8]) -> u32 {
+        with(|d| {
+            if !d.step() {
+                return buf.len() as u32;
+            }
+            if d.calls == d.fail_at {
+                return u32::MAX;
+            }
+            let used: usize = d.files.values().map(|f| f.now.len()).sum();
+            let Some(Some((path, at, true))) = d.open.get_mut(fd as usize - 3) else { return u32::MAX };
+            let file = d.files.get_mut(path).unwrap();
+            let end = *at + buf.len();
+            if end > file.now.len() {
+                if used + end - file.now.len() > d.room {
+                    return u32::MAX;
+                }
+                file.now.resize(end, 0);
+            }
+            file.now[*at..end].copy_from_slice(buf);
+            for sector in *at / SECTOR..end.div_ceil(SECTOR) {
+                let from = sector * SECTOR;
+                file.loose.push((sector, file.now[from..file.now.len().min(from + SECTOR)].to_vec()));
+            }
+            *at = end;
+            buf.len() as u32
+        })
+    }
+    pub fn fsync(fd: u32) -> u32 {
+        with(|d| {
+            if !d.step() {
+                return 0;
+            }
+            if let Some(Some(o)) = d.open.get(fd as usize - 3) {
+                let file = d.files.get_mut(&o.0).unwrap();
+                file.safe = file.now.clone();
+                file.loose.clear();
+            }
+            0
+        })
+    }
+    pub fn sleep(_: u32) {}
+    pub fn log(_: &[u8]) {}
+}
+
+use engine::Database;
+use syscall::DISK;
+use types::Value;
+
+const FILE: &str = "/config.db";
+
+fn run(db: &mut Database, sql: &str) -> bool {
+    executor::exec(db, parser::parse_sql(sql).unwrap()).and_then(|_| db.statement_done()).is_ok()
+}
+
+fn content(db: &mut Database) -> Vec<(i64, String)> {
+    let found = executor::query(db, parser::parse_sql("SELECT id, body FROM t").unwrap()).unwrap();
+    let mut rows: Vec<_> = found.rows.iter().map(|r| match (&r.values[0], &r.values[1]) {
+        (Value::Integer(n), Value::Text(s)) => (*n, s.clone()),
+        _ => panic!("damaged row"),
+    }).collect();
+    rows.sort();
+    rows
+}
+
+fn text(n: usize) -> String {
+    let long = [3, 40, 700, 9000][n % 4];
+    format!("{n}-").repeat(long / 3 + 1)
+}
+
+/// One change that has to be there completely or not at all.
+fn change(db: &mut Database, n: usize) -> bool {
+    let group = n % 3 == 0;
+    let mut good = !group || run(db, "BEGIN");
+    for k in 0..if group { 12 } else { 1 } {
+        let id = n * 20 + k;
+        good &= run(db, &format!("INSERT INTO t (id, body) VALUES ({id}, '{}')", text(id)));
+        if id % 5 == 4 {
+            good &= run(db, &format!("DELETE FROM t WHERE id = {}", id - 20));
+        }
+        if id % 7 == 3 {
+            good &= run(db, &format!("UPDATE t SET body = '{}' WHERE id = {}", text(id + 1), id));
+        }
+    }
+    if n % 6 == 5 {
+        good &= run(db, &format!("ALTER TABLE t ADD COLUMN c{n} INTEGER"));
+    }
+    good & if group { run(db, "COMMIT") } else { db.flush().is_ok() }
+}
+
+fn fresh() -> Database {
+    let mut db = Database::open(FILE).ok().unwrap();
+    assert!(run(&mut db, "CREATE TABLE t (id INTEGER, body TEXT)"));
+    db.flush().ok().unwrap();
+    db
+}
+
+fn calls() -> usize {
+    DISK.with(|d| d.borrow().calls)
+}
+
+fn set(f: impl FnOnce(&mut syscall::Disk)) {
+    DISK.with(|d| f(&mut d.borrow_mut()));
+}
+
+const CHANGES: usize = 14;
+
+#[test]
+fn every_moment_of_a_power_failure() {
+    // Without a failure: the state after each change and the calls it took
+    let mut db = fresh();
+    let mut states = vec![(calls(), content(&mut db))];
+    for n in 0..CHANGES {
+        assert!(change(&mut db, n));
+        states.push((calls(), content(&mut db)));
+    }
+    let total = calls();
+    for stop in states[0].0..total {
+        for dice in 0..6 {
+            set(|d| *d = syscall::Disk::new());
+            let mut db = fresh();
+            set(|d| d.stop_at = stop);
+            for n in 0..CHANGES {
+                change(&mut db, n);
+                if !DISK.with(|d| d.borrow().on()) {
+                    break;
+                }
+            }
+            core::mem::forget(db);
+            set(|d| d.restart(stop as u64 * 97 + dice));
+            let mut db = Database::open(FILE).unwrap_or_else(|_| panic!("damaged after call {stop}"));
+            let after = states.iter().position(|s| s.0 > stop).unwrap();
+            let now = content(&mut db);
+            assert!(now == states[after - 1].1 || now == states[after].1, "mixed state after call {stop}");
+            // It must be usable, too.
+            assert!(change(&mut db, 50));
+            let then = content(&mut db);
+            db.close();
+            assert_eq!(content(&mut Database::open(FILE).ok().unwrap()), then);
+        }
+    }
+}
+
+#[test]
+fn a_failure_while_finishing_is_finished_later() {
+    let mut db = fresh();
+    let before = calls();
+    assert!(change(&mut db, 3));
+    let (after, wanted) = (calls(), content(&mut db));
+    // Stop in the middle of writing into the database, then again and again.
+    for stop in before..after {
+        set(|d| *d = syscall::Disk::new());
+        let mut db = fresh();
+        let old = content(&mut db);
+        set(|d| d.stop_at = stop);
+        change(&mut db, 3);
+        core::mem::forget(db);
+        for again in 1..12 {
+            set(|d| { d.restart(stop as u64 + again); d.stop_at = again as usize; });
+            if let Ok(db) = Database::open(FILE) { core::mem::forget(db) }
+        }
+        set(|d| d.restart(1));
+        let now = content(&mut Database::open(FILE).ok().unwrap());
+        assert!(now == old || now == wanted);
+    }
+}
+
+#[test]
+fn a_full_disk_leaves_the_database_as_it_was() {
+    let mut db = fresh();
+    for n in 0..4 {
+        assert!(change(&mut db, n));
+    }
+    let old = content(&mut db);
+    db.close();
+    let used = DISK.with(|d| d.borrow().files.values().map(|f| f.now.len()).sum::<usize>());
+    for room in (used..used + 90_000).step_by(1500) {
+        let saved = DISK.with(|d| d.borrow().files.clone());
+        set(|d| d.room = room);
+        let mut db = Database::open(FILE).ok().unwrap();
+        let good = change(&mut db, 6);
+        let new = content(&mut db);
+        core::mem::forget(db);
+        set(|d| { d.room = usize::MAX; d.restart(room as u64) });
+        let now = content(&mut Database::open(FILE).ok().unwrap());
+        assert!(now == if good { new } else { old.clone() }, "room {room} {good}");
+        set(|d| d.files = saved);
+    }
+}
+
+#[test]
+fn a_write_error_never_mixes_two_changes() {
+    for fail in 1..60 {
+        set(|d| *d = syscall::Disk::new());
+        let mut db = fresh();
+        assert!(change(&mut db, 0));
+        let old = content(&mut db);
+        set(|d| d.fail_at = d.calls + fail);
+        let good = run(&mut db, "BEGIN") && run(&mut db, "DELETE FROM t WHERE id = 3")
+            && run(&mut db, &format!("INSERT INTO t (id, body) VALUES (900, '{}')", text(3))) && run(&mut db, "COMMIT");
+        if !good {
+            run(&mut db, "ROLLBACK");
+        }
+        let now = content(&mut db);
+        assert!(good || now == old || (now.len() == old.len() && now.last().unwrap().0 == 900));
+        assert!(change(&mut db, 9) || change(&mut db, 10));
+        let then = content(&mut db);
+        db.close();
+        assert!(content(&mut Database::open(FILE).ok().unwrap()) == then);
+    }
+}
+
+#[test]
+fn a_database_in_memory_keeps_everything_and_rolls_back() {
+    let mut db = Database::open(":memory:").ok().unwrap();
+    assert!(run(&mut db, "CREATE TABLE t (id INTEGER, body TEXT)"));
+    for n in 0..300 {
+        assert!(run(&mut db, &format!("INSERT INTO t (id, body) VALUES ({n}, '{}')", text(3))));
+    }
+    let all = content(&mut db);
+    assert_eq!(all.len(), 300);
+    assert!(run(&mut db, "BEGIN") && run(&mut db, "DELETE FROM t WHERE id < 200") && run(&mut db, "ROLLBACK"));
+    assert!(content(&mut db) == all);
+}
+
+#[test]
+fn a_new_database_does_not_take_over_an_old_journal() {
+    let mut db = fresh();
+    assert!(change(&mut db, 0));
+    let last = calls();
+    set(|d| d.stop_at = last + 8);
+    change(&mut db, 3);
+    core::mem::forget(db);
+    set(|d| { d.restart(3); d.files.remove(FILE); });
+    let mut db = Database::open(FILE).ok().unwrap();
+    assert!(db.tables.is_empty());
+    assert!(run(&mut db, "CREATE TABLE t (id INTEGER, body TEXT)"));
+}

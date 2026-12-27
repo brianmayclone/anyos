@@ -6470,5 +6470,8 @@
   "The change is no longer staged": "D Änderig isch nüme vorgmerkt",
   "Only whole files can be staged here": "Da cha me nur ganzi Dateie vormerke",
   "Stage or Unstage Change at Cursor": "Änderig bim Cursor vormerke oder nöd",
-  "External Code": "Externe Code"
+  "External Code": "Externe Code",
+  "The settings were damaged": "D Iistellige sind beschädigt gsi",
+  "anyOS uses a copy from an earlier start.": "anyOS bruucht e Kopie vomene früenere Start.",
+  "anyOS uses the default settings.": "anyOS bruucht d Standardiistellige."
 }

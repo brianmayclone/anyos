@@ -10,144 +10,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use crate::types::*;
 use crate::schema;
+use crate::cache::PageCache;
+use crate::journal::Journal;
 use crate::syscall;
 use crate::index::{encode_index_key, RowLocation, TableIndexState};
 
-// ── Page cache ──────────────────────────────────────────────────────────────
-
-/// Maximum number of pages held in the cache.
-const CACHE_CAPACITY: usize = 64;
-
-/// A single cached page.
-struct CachedPage {
-    page_num: u32,
-    data: [u8; PAGE_SIZE],
-    dirty: bool,
-}
-
-impl Clone for CachedPage {
-    fn clone(&self) -> Self {
-        Self {
-            page_num: self.page_num,
-            data: self.data,
-            dirty: self.dirty,
-        }
-    }
-}
-
-/// Simple page cache with LRU eviction.
-/// Pages are heap-allocated (Box) so Vec operations only move 8-byte pointers,
-/// not 4 KiB page buffers — prevents stack overflow during cache reshuffling.
-struct PageCache {
-    pages: Vec<alloc::boxed::Box<CachedPage>>,
-    fd: u32,
-    in_memory: bool,
-}
-
-impl PageCache {
-    fn new(fd: u32, in_memory: bool) -> Self {
-        PageCache { pages: Vec::with_capacity(CACHE_CAPACITY), fd, in_memory }
-    }
-
-    /// Look up a page in the cache. Returns a reference to the data if found.
-    /// Moves the page to the front (MRU position).
-    fn get(&mut self, page_num: u32) -> Option<&[u8; PAGE_SIZE]> {
-        let pos = self.pages.iter().position(|p| p.page_num == page_num)?;
-        if pos > 0 {
-            let entry = self.pages.remove(pos); // moves Box (8 bytes), not 4 KiB
-            self.pages.insert(0, entry);
-        }
-        Some(&self.pages[0].data)
-    }
-
-    /// Allocate a CachedPage on the heap without going through the stack.
-    /// Uses alloc + ptr::write to avoid placing 4 KiB on the stack.
-    fn alloc_page_box(page_num: u32, data: &[u8; PAGE_SIZE], dirty: bool) -> alloc::boxed::Box<CachedPage> {
-        use alloc::alloc::{alloc, Layout};
-        use core::ptr;
-        unsafe {
-            let layout = Layout::new::<CachedPage>();
-            let raw = alloc(layout) as *mut CachedPage;
-            if raw.is_null() {
-                // OOM — shouldn't happen with reasonable cache sizes
-                panic!("PageCache: alloc failed");
-            }
-            // Write fields directly into heap memory (no stack copy)
-            ptr::write(&mut (*raw).page_num, page_num);
-            ptr::write(&mut (*raw).dirty, dirty);
-            ptr::copy_nonoverlapping(data.as_ptr(), (*raw).data.as_mut_ptr(), PAGE_SIZE);
-            alloc::boxed::Box::from_raw(raw)
-        }
-    }
-
-    /// Insert or update a page in the cache.
-    /// If the cache is full, the LRU entry is evicted (dirty pages are written to disk).
-    fn put(&mut self, page_num: u32, data: &[u8; PAGE_SIZE], dirty: bool) {
-        // Check if already cached — update in place (copy into existing heap allocation)
-        if let Some(pos) = self.pages.iter().position(|p| p.page_num == page_num) {
-            // Copy directly into heap — no stack temp
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    data.as_ptr(),
-                    self.pages[pos].data.as_mut_ptr(),
-                    PAGE_SIZE,
-                );
-            }
-            self.pages[pos].dirty = dirty || self.pages[pos].dirty;
-            if pos > 0 {
-                let entry = self.pages.remove(pos);
-                self.pages.insert(0, entry);
-            }
-            return;
-        }
-
-        // Evict LRU if full
-        if self.pages.len() >= CACHE_CAPACITY {
-            let victim = self.pages.pop().unwrap();
-            if victim.dirty && !self.in_memory {
-                Self::write_to_disk(self.fd, victim.page_num, &victim.data);
-            }
-        }
-
-        // Allocate on heap directly — never touches the stack with 4 KiB
-        let boxed = Self::alloc_page_box(page_num, data, dirty);
-        self.pages.insert(0, boxed);
-    }
-
-    /// Flush all dirty pages to disk.
-    fn flush(&mut self) {
-        if self.in_memory {
-            for entry in &mut self.pages {
-                entry.dirty = false;
-            }
-            return;
-        }
-        for entry in &mut self.pages {
-            if entry.dirty {
-                Self::write_to_disk(self.fd, entry.page_num, &entry.data);
-                entry.dirty = false;
-            }
-        }
-    }
-
-    /// Invalidate a specific page (e.g. after free_page).
-    fn invalidate(&mut self, page_num: u32) {
-        if let Some(pos) = self.pages.iter().position(|p| p.page_num == page_num) {
-            self.pages.remove(pos);
-        }
-    }
-
-    fn clear(&mut self) {
-        self.pages.clear();
-    }
-
-    /// Write a single page to disk (used internally for eviction and flush).
-    fn write_to_disk(fd: u32, page_num: u32, data: &[u8; PAGE_SIZE]) {
-        let offset = page_num as i32 * PAGE_SIZE as i32;
-        syscall::lseek(fd, offset, syscall::SEEK_SET);
-        syscall::write(fd, data);
-    }
-}
+/// Changed pages after which a statement outside a transaction writes them.
+const WRITE_AFTER: usize = 1024;
 
 #[derive(Clone)]
 struct TxSnapshot {
@@ -158,6 +27,7 @@ struct TxSnapshot {
     first_free_page: u32,
     first_table_dir_page: u32,
     total_pages: u32,
+    /// Only for databases without a file. The others are read again.
     pages: Vec<[u8; PAGE_SIZE]>,
 }
 
@@ -186,8 +56,9 @@ pub struct Database {
     total_pages: u32,
     /// Last error message.
     pub last_error: String,
-    /// Page cache — avoids repeated disk reads.
+    /// Pages in memory, among them all that are not on the disk yet.
     cache: PageCache,
+    journal: Journal,
     /// Optional transaction snapshot.
     tx_snapshot: Option<TxSnapshot>,
 }
@@ -224,10 +95,14 @@ impl Database {
                 first_table_dir_page: 0,
                 total_pages: 0,
                 last_error: String::new(),
-                cache: PageCache::new(fd, false),
+                cache: PageCache::new(false),
+                journal: Journal::new(path),
                 tx_snapshot: None,
             };
-            db.load_page0()?;
+            if let Err(e) = db.journal.recover(fd).and_then(|_| db.load_page0()) {
+                db.release();
+                return Err(e);
+            }
             Ok(db)
         } else {
             // File does not exist or is empty — create/initialize new database
@@ -252,14 +127,17 @@ impl Database {
                 first_table_dir_page: 0,
                 total_pages: 1,
                 last_error: String::new(),
-                cache: PageCache::new(fd, false),
+                cache: PageCache::new(false),
+                journal: Journal::new(path),
                 tx_snapshot: None,
             };
             schema::init_header(&mut db.page0);
-            // Write page 0 directly to disk so the file has content
-            db.write_page_raw(0, &db.page0)?;
-            // Also put in cache for subsequent reads
-            db.cache.put(0, &db.page0, false);
+            // The file has content from the start.
+            db.cache.put(0, &db.page0, true);
+            if let Err(e) = db.journal.discard().and_then(|_| db.flush()) {
+                db.release();
+                return Err(e);
+            }
             Ok(db)
         }
     }
@@ -278,7 +156,8 @@ impl Database {
             first_table_dir_page: 0,
             total_pages: 1,
             last_error: String::new(),
-            cache: PageCache::new(fd, true),
+            cache: PageCache::new(true),
+            journal: Journal::new(""),
             tx_snapshot: None,
         };
         schema::init_header(&mut db.page0);
@@ -290,9 +169,15 @@ impl Database {
     pub fn close(&mut self) {
         if self.fd != u32::MAX {
             let _ = self.flush();
-            syscall::close(self.fd);
-            self.fd = u32::MAX;
+            self.release();
         }
+    }
+
+    /// Give the files back without writing.
+    fn release(&mut self) {
+        self.journal.close();
+        syscall::close(self.fd);
+        self.fd = u32::MAX;
     }
 
     // ── Page I/O ─────────────────────────────────────────────────────────
@@ -323,7 +208,6 @@ impl Database {
             buf[n as usize..].fill(0);
         }
 
-        // Store in cache (eviction writes to disk automatically)
         self.cache.put(page_num, buf, false);
         Ok(())
     }
@@ -332,11 +216,16 @@ impl Database {
         if self.tx_snapshot.is_some() {
             return Err(DbError::Parse(String::from("Transaction already active")));
         }
-        let mut pages = Vec::with_capacity(self.total_pages as usize);
-        for page_num in 0..self.total_pages {
-            let mut page = [0u8; PAGE_SIZE];
-            self.read_page(page_num, &mut page)?;
-            pages.push(page);
+        let mut pages = Vec::new();
+        if self.in_memory {
+            for page_num in 0..self.total_pages {
+                let mut page = [0u8; PAGE_SIZE];
+                self.read_page(page_num, &mut page)?;
+                pages.push(page);
+            }
+        } else {
+            // From here on, the file is what a rollback returns to.
+            self.flush()?;
         }
         self.tx_snapshot = Some(TxSnapshot {
             page0: self.page0,
@@ -363,6 +252,13 @@ impl Database {
     pub fn rollback_transaction(&mut self) -> DbResult<()> {
         let snapshot = self.tx_snapshot.take()
             .ok_or_else(|| DbError::Parse(String::from("No active transaction")))?;
+        if self.journal.unfinished() {
+            self.cache.clear();
+            self.index_states.clear();
+            self.journal.recover(self.fd)?;
+            self.load_page0()?;
+            return Err(DbError::Io(String::from("The transaction was already on the disk")));
+        }
         self.page0 = snapshot.page0;
         self.format = snapshot.format;
         self.tables = snapshot.tables;
@@ -373,12 +269,8 @@ impl Database {
         self.index_states.clear();
         self.cache.clear();
         for (page_num, page) in snapshot.pages.iter().enumerate() {
-            self.cache.put(page_num as u32, page, true);
-            if !self.in_memory {
-                self.write_page_raw(page_num as u32, page)?;
-            }
+            self.cache.put(page_num as u32, page, false);
         }
-        self.flush()?;
         self.rebuild_all_indexes()?;
         Ok(())
     }
@@ -389,33 +281,20 @@ impl Database {
         Ok(())
     }
 
-    /// Write a page directly to disk (bypasses cache).
-    fn write_page_raw(&self, page_num: u32, buf: &[u8; PAGE_SIZE]) -> DbResult<()> {
-        if self.in_memory {
-            return Ok(());
+    /// Bring all changes to the disk, either all of them or none.
+    pub fn flush(&mut self) -> DbResult<()> {
+        if !self.in_memory && self.cache.dirty() > 0 {
+            self.journal.commit(self.fd, &self.cache.changes(), self.total_pages)?;
         }
-        let offset = page_num as i32 * PAGE_SIZE as i32;
-        if syscall::lseek(self.fd, offset, syscall::SEEK_SET) == u32::MAX {
-            return Err(DbError::Io(String::from("Seek failed")));
-        }
-        let n = syscall::write(self.fd, buf);
-        if n == u32::MAX || n as usize != PAGE_SIZE {
-            return Err(DbError::Io(String::from("Write failed")));
-        }
-        if syscall::fsync(self.fd) == u32::MAX {
-            return Err(DbError::Io(String::from("fsync failed after raw write")));
-        }
+        self.cache.written();
         Ok(())
     }
 
-    /// Flush all dirty cached pages to disk.
-    pub fn flush(&mut self) -> DbResult<()> {
-        self.cache.flush();
-        if self.in_memory {
-            return Ok(());
-        }
-        if syscall::fsync(self.fd) == u32::MAX {
-            return Err(DbError::Io(String::from("fsync failed")));
+    /// Call after each statement. Programs that never flush must not collect
+    /// changes without end.
+    pub fn statement_done(&mut self) -> DbResult<()> {
+        if self.tx_snapshot.is_none() && !self.in_memory && self.cache.dirty() > WRITE_AFTER {
+            self.flush()?;
         }
         Ok(())
     }
@@ -483,19 +362,17 @@ impl Database {
             self.write_page(page_num, &page)?;
             Ok(page_num)
         } else {
-            // Allocate at end of file — must write to disk to extend the file
+            // Allocate at the end; the file grows with the next flush.
             let page_num = self.total_pages;
             self.total_pages += 1;
             let page = [0u8; PAGE_SIZE];
-            self.write_page_raw(page_num, &page)?;
-            self.cache.put(page_num, &page, false);
+            self.write_page(page_num, &page)?;
             Ok(page_num)
         }
     }
 
     /// Free a data page (add to free list).
     fn free_page(&mut self, page_num: u32) -> DbResult<()> {
-        self.cache.invalidate(page_num);
         let mut page = [0u8; PAGE_SIZE];
         // Write next-free pointer as first 4 bytes
         page[0..4].copy_from_slice(&self.first_free_page.to_le_bytes());
