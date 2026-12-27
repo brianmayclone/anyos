@@ -1299,7 +1299,7 @@ pub fn object_get_own_property_names(_vm: &mut Vm, args: &[JsValue]) -> JsValue 
                 .collect();
             // Also include non-numeric property names
             for key in a.properties.keys() {
-                let internal = matches!(key.as_str(), "length" | "__proto__" | "__non_extensible__");
+                let internal = matches!(key.as_str(), "length" | "__proto__") || is_mark(key);
                 if key.parse::<usize>().is_err() && !internal && !key.starts_with("__symbol_") {
                     keys.push(JsValue::String(key.clone()));
                 }
@@ -1524,7 +1524,7 @@ pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsV
                     result.set_property(String::from("length"), prop_to_descriptor(&prop));
                 }
             }
-            for (key, prop) in &o.properties {
+            for (key, prop) in o.properties.iter().filter(|(key, _)| !is_mark(key)) {
                 let desc = prop_to_descriptor(prop);
                 result.set_property(key.clone().into(), desc);
             }
@@ -1535,7 +1535,7 @@ pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsV
                 let desc = prop_to_descriptor(&Property::data(value.clone()));
                 result.set_property(format_usize(*idx), desc);
             }
-            for (key, prop) in &a.properties {
+            for (key, prop) in a.properties.iter().filter(|(key, _)| !is_mark(key)) {
                 let desc = prop_to_descriptor(prop);
                 result.set_property(key.clone().into(), desc);
             }

@@ -55,3 +55,27 @@ fn class_names_can_not_be_overwritten() {
     "#).to_js_string();
     assert_eq!(out, "ArrayBuffer,false,false,true | Array Iterator,false,false,true | Intl.NumberFormat,false,false,true | Iterator | Mine | 0 | TypeError | [object Iterator]");
 }
+
+#[test]
+fn copies_of_frozen_objects_can_be_extended() {
+    let mut engine = libjs::JsEngine::new();
+    let out = engine.eval(r#"
+        const out = [], make = [() => ({ a: 1 }), () => ({ __proto__: null, a: 1 }), () => Object.assign(() => 1, { a: 1 }), () => [1]];
+        for (const source of make) for (const close of [Object.freeze, Object.seal, Object.preventExtensions]) {
+            const from = close(source()), copy = {};
+            for (const name of Object.getOwnPropertyNames(from))
+                Object.defineProperty(copy, name, { get: () => from[name], enumerable: true });
+            Object.defineProperty(copy, '__esModule', { value: true });
+            const second = Object.defineProperties({}, Object.getOwnPropertyDescriptors(from));
+            second.more = 1;
+            const third = {};
+            for (const name of Reflect.ownKeys(from)) Object.defineProperty(third, name, Object.getOwnPropertyDescriptor(from, name));
+            third.more = 1;
+            out.push([copy, second, third].map(o => Object.isExtensible(o) && Object.getPrototypeOf(o) === Object.prototype).join(),
+                Reflect.ownKeys(from).join('+'));
+        }
+        out.join(' ');
+    "#).to_js_string();
+    let one = |names: &str| [0; 3].map(|_| format!("true,true,true {names}")).join(" ");
+    assert_eq!(out, [one("a"), one("a"), one("length+name+a"), one("0+length")].join(" "));
+}

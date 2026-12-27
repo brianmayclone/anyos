@@ -1116,13 +1116,21 @@ impl JsObject {
     pub fn own_property_names(&self) -> Vec<JsStr> {
         let mut names = self.ordered_keys(false, false);
         // The slots of the host, see `set_hidden_property`.
-        names.retain(|name| !name.starts_with('\0') || self.properties.get(name.as_str()).is_some_and(|slot| slot.enumerable));
+        names.retain(|name| {
+            !is_mark(name) && (!name.starts_with('\0') || self.properties.get(name.as_str()).is_some_and(|slot| slot.enumerable))
+        });
         names
     }
 
     pub fn own_symbol_keys(&self) -> Vec<JsStr> {
         self.ordered_keys(false, true)
     }
+}
+
+/// Whether the engine keeps a state of the object under this name. A script
+/// that copies all properties of a frozen object must not copy that.
+pub(crate) fn is_mark(name: &str) -> bool {
+    matches!(name, "__non_extensible__" | "__null_proto__")
 }
 
 pub(crate) mod elements;
