@@ -126,6 +126,8 @@ IMPORTS = {
         "kernel32.dll": {"ExitProcess"},
         "ntdll.dll": {"RtlCaptureContext", "RtlRestoreContext", "__C_specific_handler"},
     },
+    "wxe-calls.exe": {"ntdll.dll": {"NtCreateFile", "NtWriteFile", "NtClose", "NtQuerySystemTime", "NtContinue",
+                                    "NtRaiseException", "NtTerminateProcess"}},
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
         "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},
