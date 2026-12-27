@@ -138,7 +138,7 @@ def main():
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
                    ("mac dispatch | grep -i -e checks -e fail", "dispatch: 76 checks, 0 failures"),
-                   ("mac foundation | grep -i -e checks -e fail", "foundation: 689 checks, 0 failures"),
+                   ("mac foundation | grep -i -e checks -e fail", "foundation: 707 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "107 checks, 0 failures"),
@@ -165,7 +165,7 @@ def main():
                    ("mac places | grep -i -e checks -e fail", "places: 71 checks, 0 failures"),
                    ("mac arrays | grep -i -e checks -e fail", "arrays: 68 checks, 0 failures"),
                    ("mac matrices | grep -i -e checks -e fail", "matrices: 47 checks, 0 failures"),
-                   ("mac layers | grep -i -e checks -e fail", "layers: 83 checks, 0 failures"),
+                   ("mac layers | grep -i -e checks -e fail", "layers: 99 checks, 0 failures"),
                    ("mac network | grep -i -e checks -e fail", "network: 20 checks, 0 failures"),
                    ("mac remote | grep -i -e checks -e fail", "remote: 30 checks, 0 failures"),
                    ("mac curl | grep -i -e checks -e fail", "12 checks, 0 failures"),
@@ -185,7 +185,7 @@ def main():
                    # Two more where files have extended attributes, which anyOS lacks.
                    ("mac more | grep -i -e checks -e fail", "more: 154 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
-                   ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
+                   ("mac video | grep -i -e checks -e fail", "video: 18 checks, 0 failures")]
         if args.metal_library:
             checks.append(("MXE_METAL=1 mac metal /opt/mxe/test.metallib | grep -i -e checks -e fail", "156 checks, 0 failures"))
             checks.append(("mac exchange 6 | grep -i -e checks -e fail -e free", "exchange: 17 checks, 0 failures"))

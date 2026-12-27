@@ -1,5 +1,6 @@
 // Pictures of a video in memory: their parts, pools and notes.
 #import <Foundation/Foundation.h>
+#include <IOSurface/IOSurface.h>
 extern const CFStringRef kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelBufferHeightKey, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2;
 extern int32_t CVPixelBufferCreate(CFAllocatorRef, size_t, size_t, uint32_t, CFDictionaryRef, CFTypeRef *), CVPixelBufferPoolCreate(CFAllocatorRef, CFDictionaryRef, CFDictionaryRef, CFTypeRef *), CVPixelBufferPoolCreatePixelBuffer(CFAllocatorRef, CFTypeRef, CFTypeRef *), CVPixelBufferLockBaseAddress(CFTypeRef, uint64_t);
 extern int32_t CVPixelBufferCreateWithBytes(CFAllocatorRef, size_t, size_t, uint32_t, void *, size_t, void (*)(void *, const void *), void *, CFDictionaryRef, CFTypeRef *);
@@ -17,5 +18,13 @@ int main(void) { @autoreleasepool {
   CVPixelBufferRelease(b); CHECK(given == 1); CVPixelBufferRelease(a);
   NSDictionary *d = @{(__bridge id)kCVPixelBufferPixelFormatTypeKey: @((uint32_t)'BGRA'), (__bridge id)kCVPixelBufferWidthKey: @64, (__bridge id)kCVPixelBufferHeightKey: @32}; CHECK(CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)d, &p) == 0);
   CHECK(CVPixelBufferPoolCreatePixelBuffer(NULL, p, &a) == 0 && CVPixelBufferPoolCreatePixelBuffer(NULL, p, &b) == 0); void *m = CVPixelBufferGetBaseAddress(a); CHECK(m != CVPixelBufferGetBaseAddress(b)); CVPixelBufferRelease(a); CHECK(CVPixelBufferPoolCreatePixelBuffer(NULL, p, &a) == 0 && CVPixelBufferGetBaseAddress(a) == m); CFRelease(p); CVPixelBufferRelease(a); CVPixelBufferRelease(b);
+  // Films in memory that other processes can have too. A used one is not given out again.
+  extern const CFStringRef kCVPixelBufferIOSurfacePropertiesKey; extern IOSurfaceRef CVPixelBufferGetIOSurface(CFTypeRef); extern int32_t CVPixelBufferCreateWithIOSurface(CFAllocatorRef, IOSurfaceRef, CFDictionaryRef, CFTypeRef *);
+  CFTypeRef films = NULL, one = NULL, two = NULL, view = NULL; NSDictionary *how = @{(__bridge id)kCVPixelBufferPixelFormatTypeKey: @((uint32_t)'420v'), (__bridge id)kCVPixelBufferWidthKey: @64, (__bridge id)kCVPixelBufferHeightKey: @32, (__bridge id)kCVPixelBufferIOSurfacePropertiesKey: @{}};
+  CHECK(!CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)how, &films) && !CVPixelBufferPoolCreatePixelBuffer(NULL, films, &one)); IOSurfaceRef s = CVPixelBufferGetIOSurface(one);
+  CHECK(s && IOSurfaceGetPlaneCount(s) == 2 && IOSurfaceGetPixelFormat(s) == '420v' && IOSurfaceGetWidthOfPlane(s, 1) == 32 && IOSurfaceGetBaseAddressOfPlane(s, 1) == CVPixelBufferGetBaseAddressOfPlane(one, 1) && CVPixelBufferGetPlaneCount(one) == 2);
+  CHECK(!CVPixelBufferCreateWithIOSurface(NULL, s, NULL, &view) && CVPixelBufferGetPlaneCount(view) == 2 && CVPixelBufferGetHeightOfPlane(view, 1) == 16 && CVPixelBufferGetBaseAddressOfPlane(view, 1) == CVPixelBufferGetBaseAddressOfPlane(one, 1)); CVPixelBufferRelease(view);
+  uint32_t number = IOSurfaceGetID(s); CVPixelBufferRelease(one); CHECK(!CVPixelBufferPoolCreatePixelBuffer(NULL, films, &one) && IOSurfaceGetID(CVPixelBufferGetIOSurface(one)) == number);
+  s = CVPixelBufferGetIOSurface(one); CFRetain(s); IOSurfaceIncrementUseCount(s); CVPixelBufferRelease(one); CHECK(!CVPixelBufferPoolCreatePixelBuffer(NULL, films, &two) && CVPixelBufferGetIOSurface(two) != s); IOSurfaceDecrementUseCount(s); CFRelease(s); CVPixelBufferRelease(two); CFRelease(films);
   printf("video: %d checks, %d failures\n", checks, failures); return failures != 0;
 } }

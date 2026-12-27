@@ -97,7 +97,7 @@ UMBRELLAS = {
 # Where the identifier of a framework is not its name.
 IDENTIFIERS = {"OpenGL": "opengl", "Security": "security", "IOKit": "framework.IOKit", "CoreAudio": "audio.CoreAudio", "AudioToolbox": "audio.toolbox.AudioToolbox",
                "AudioUnit": "audio.units.AudioUnit"}
-QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer", "gl", "metal", "displaylink", "kinds"]}
+QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "film", "layer", "gl", "metal", "displaylink", "kinds"]}
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
@@ -503,7 +503,8 @@ class Builder:
         run("ld64.lld", *common, *parts, appkit, *sound, *films, core, objc, self.libsystem(parts, [cxx, abi, objc, core, appkit, *sound, *films]), "-o", out / "record")
         video = self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")
         parts = self.objects("test", [source / "video.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
-        run("ld64.lld", *common, *parts, video, core, objc, self.libsystem(parts, [cxx, abi, objc, core, video]), "-o", out / "video")
+        shared = self.root / f"{FRAMEWORKS}/IOSurface.framework/IOSurface".lstrip("/")
+        run("ld64.lld", *common, *parts, video, shared, core, objc, self.libsystem(parts, [cxx, abi, objc, core, video, shared]), "-o", out / "video")
         film = [video, *(self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreMedia", "VideoToolbox"))]
         parts = self.objects("test", [source / "film.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
         run("ld64.lld", *common, *parts, *film, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *film]), "-o", out / "film")

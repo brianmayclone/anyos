@@ -25,7 +25,7 @@ extern Boolean CMFormatDescriptionEqual(CFTypeRef, CFTypeRef);
   }
   NSLog(@"MXE: the program wants pictures of a film in a format that is not available yet: %@", want); return NULL;
 }
-- (CFTypeRef)fill:(uint32_t)k { CFTypeRef b = NULL; if (CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &b) || !b) return NULL; MXEVideoTarget t = MXEVideoPlaces(b); if (_mxe_video(MXE_VIDEO_COPY, coder, (uint64_t)&t, 0, 0)) return b; CFRelease(b); return NULL; }
+- (CFTypeRef)fill:(uint32_t)k { CFTypeRef b = NULL; if (CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &b) || !b) return NULL; CVPixelBufferLockBaseAddress(b, 0); MXEVideoTarget t = MXEVideoPlaces(b); bool good = _mxe_video(MXE_VIDEO_COPY, coder, (uint64_t)&t, 0, 0); CVPixelBufferUnlockBaseAddress(b, 0); if (good) return b; CFRelease(b); return NULL; }
 - (void)note:(CFTypeRef)b from:(const MXEVideoPicture *)p {
   NSString *m = p->matrix == 1 ? @"ITU_R_709_2" : p->matrix == 5 || p->matrix == 6 ? @"ITU_R_601_4" : p->matrix == 7 ? @"SMPTE_240M_1995" : p->matrix == 9 ? @"ITU_R_2020" : nil; NSString *c = p->primaries == 1 ? @"ITU_R_709_2" : p->primaries == 5 ? @"EBU_3213" : p->primaries == 6 ? @"SMPTE_C" : p->primaries == 9 ? @"ITU_R_2020" : p->primaries == 11 ? @"DCI_P3" : p->primaries == 12 ? @"P3_D65" : nil;
   NSString *f = p->transfer == 1 || p->transfer == 6 ? @"ITU_R_709_2" : p->transfer == 7 ? @"SMPTE_240M_1995" : p->transfer == 13 ? @"IEC_sRGB" : p->transfer == 14 || p->transfer == 15 ? @"ITU_R_2020" : p->transfer == 16 ? @"SMPTE_ST_2084_PQ" : p->transfer == 18 ? @"ITU_R_2100_HLG" : nil;

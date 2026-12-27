@@ -1,6 +1,7 @@
 // Layers: pictures, colours and shapes in a tree. AppKit draws them into the
 // canvas of the view that has them.
 #import "layer.h"
+#include "film.h"
 #include <os/lock.h>
 #include <pthread.h>
 #include <IOSurface/IOSurface.h>
@@ -127,7 +128,7 @@ static CGAffineTransform between(CALayer *a, CALayer *b) { return a == b ? CGAff
 static BOOL surface(id c) { return [c isKindOfClass:NSClassFromString(@"IOSurface")]; }
 static BOOL has_alpha(uint32_t format) { return format == 'BGRA' || format == 'RGBA'; }
 static CGImageRef picture(id c, CGFloat scale) CF_RETURNS_RETAINED {
-  if (!c) return NULL; if (surface(c)) { IOSurfaceRef s = (IOSurfaceRef)c; uint32_t f = IOSurfaceGetPixelFormat(s); if (IOSurfaceGetBytesPerElement(s) != 4) return NULL; MXESurfaceWait(s); BOOL red = f == 'RGBA'; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGDataProviderRef p = CGDataProviderCreateWithData(NULL, IOSurfaceGetBaseAddress(s), IOSurfaceGetBytesPerRow(s) * IOSurfaceGetHeight(s), NULL);
+  if (!c) return NULL; if (surface(c)) { IOSurfaceRef s = (IOSurfaceRef)c; uint32_t f = IOSurfaceGetPixelFormat(s); if (IOSurfaceGetPlaneCount(s) > 1) { MXESurfaceWait(s); return MXEFilmPicture(s); } if (IOSurfaceGetBytesPerElement(s) != 4) return NULL; MXESurfaceWait(s); BOOL red = f == 'RGBA'; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGDataProviderRef p = CGDataProviderCreateWithData(NULL, IOSurfaceGetBaseAddress(s), IOSurfaceGetBytesPerRow(s) * IOSurfaceGetHeight(s), NULL);
     CGImageRef i = CGImageCreate(IOSurfaceGetWidth(s), IOSurfaceGetHeight(s), 8, 32, IOSurfaceGetBytesPerRow(s), rgb, red ? kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big : (has_alpha(f) ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst) | kCGBitmapByteOrder32Little, p, NULL, true, kCGRenderingIntentDefault); CGDataProviderRelease(p); CGColorSpaceRelease(rgb); return i; }
   if (CFGetTypeID((CFTypeRef)c) == CGImageGetTypeID()) return CGImageRetain((CGImageRef)c); SEL s = @selector(CGImageForProposedRect:context:hints:); if ([c respondsToSelector:s]) return CGImageRetain(((CGImageRef (*)(id, SEL, CGRect *, id, id))[c methodForSelector:s])(c, s, NULL, nil, nil)); return NULL;
 }

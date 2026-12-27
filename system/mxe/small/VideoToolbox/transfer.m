@@ -5,7 +5,8 @@ extern int32_t CVPixelBufferCreate(CFAllocatorRef, size_t, size_t, uint32_t, CFD
 @interface MXEVideoTransfer : MXEVideoSession @end
 @implementation MXEVideoTransfer @end
 static bool move(CFTypeRef from, CFTypeRef to) {
-  MXEVideoTarget a = MXEVideoPlaces(from), b = MXEVideoPlaces(to); int m = MXEVideoMatrix(from); if (m == 2) m = a.height > 576 ? 1 : 6; int n = MXEVideoMatrix(to); if (n == 2) n = m; return _mxe_video(MXE_VIDEO_CONVERT, (uint64_t)&a, (uint64_t)&b, (uint64_t)m, (uint64_t)n);
+  MXEVideoTarget a = MXEVideoPlaces(from), b = MXEVideoPlaces(to); int m = MXEVideoMatrix(from); if (m == 2) m = a.height > 576 ? 1 : 6; int n = MXEVideoMatrix(to); if (n == 2) n = m;
+  CVPixelBufferLockBaseAddress(from, 1); CVPixelBufferLockBaseAddress(to, 0); bool good = _mxe_video(MXE_VIDEO_CONVERT, (uint64_t)&a, (uint64_t)&b, (uint64_t)m, (uint64_t)n); CVPixelBufferUnlockBaseAddress(to, 0); CVPixelBufferUnlockBaseAddress(from, 1); return good;
 }
 OSStatus VTPixelTransferSessionCreate(CFAllocatorRef a, CFTypeRef *out) { if (!out) return BAD_ARGUMENT; *out = (CFTypeRef)[[MXEVideoTransfer alloc] init]; return 0; }
 void VTPixelTransferSessionInvalidate(CFTypeRef s) { if (s) ((MXEVideoSession *)s)->ended = true; }
