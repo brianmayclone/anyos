@@ -9,15 +9,21 @@ mkdir -p "$work"
 shift 5
 [ $# -gt 0 ] || set -- "${CXX:-c++}" -fPIE -pie
 "$@" -std=c++20 -O2 "-I$lib" "$here/run.cpp" "$lib/liba64.a" -pthread -o "$work/run"
-for name in atomics convert signed threads; do
-    clang --target=aarch64-linux-gnu -march=armv8.1-a+rcpc -O2 -ffreestanding -fno-builtin -nostdlib -static -fuse-ld=lld -fno-pic "$here/$name.c" -o "$work/$name"
-done
+build() {
+    name=$1 output=$2
+    shift 2
+    clang --target=aarch64-linux-gnu -march=armv8.1-a+rcpc -O2 -ffreestanding -fno-builtin -nostdlib -static -fuse-ld=lld -fno-pic "$@" "$here/$name.c" -o "$work/$output"
+}
+for program in atomics convert signed threads; do build $program $program; done
+build signed signed-qemu '-DPHYSICAL="cntvct_el0"'
 "$work/run" self
-for name in atomics convert signed; do
+for name in atomics convert signed-qemu; do
     "$qemu" -cpu max "$work/$name" > "$work/expected"
     "$work/run" "$work/$name" | cmp - "$work/expected"
     echo "$name ok"
 done
+[ "$("$work/run" "$work/signed")" = good ]
+echo "signed ok"
 n=0
 while [ $n -lt 10 ]; do
     [ "$("$work/run" "$work/threads" 4 | tr '\n' ' ')" = "4000000 4000000 4000000 2000000 2000000 4000000 4000000 " ]

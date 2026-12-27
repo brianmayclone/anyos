@@ -847,12 +847,6 @@ bool processor_register(Thread& t, u32 instruction) {
     return true;
   }
   if ((instruction & 0xffffffe0) == 0xd51b42a0 || (instruction & 0xfffff0ff) == 0xd503405f) return true;
-  if ((instruction & 0xffffffe0) == 0xd53be040) {  // CNTVCT_EL0, the same as CNTPCT_EL0
-    timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    if (const int target = instruction & 31; target != 31) t.x(target, u64(now.tv_sec) * 1000000000 + now.tv_nsec);
-    return true;
-  }
   if ((instruction & 0xfffff000) != 0xd5380000) return false;  // mrs, of the group with the features
   u64 value = 0;
   switch (instruction >> 5 & 127) {
