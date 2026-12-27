@@ -738,11 +738,7 @@ pub(crate) fn spawn_android(
     {
         return Err("AXE: invalid system image");
     }
-    #[cfg(target_arch = "x86_64")]
-    return load_and_run_with_args_x86_64(path, name, args, stdio, true, package, files, None);
-    // The checks of the package still expect the libraries for x86-64.
-    #[cfg(not(target_arch = "x86_64"))]
-    Err("AXE: x86-64 required")
+    load_and_run_with_args_x86_64(path, name, args, stdio, true, package, files, None)
 }
 
 pub(crate) const MXE_HOST: &str = "/System/mxe/bin/mxe-host";
