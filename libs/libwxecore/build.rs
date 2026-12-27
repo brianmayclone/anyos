@@ -157,6 +157,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=WXE_GRAPHICS_STATS");
     println!("cargo:rerun-if-changed=graphics_stats.h");
     println!("cargo:rerun-if-changed=gdi_text.h");
+    println!("cargo:rerun-if-changed=text_fallback.h");
     println!("cargo:rerun-if-changed=gdi_large_text.h");
     println!("cargo:rerun-if-changed=layer_pixels.h");
     println!("cargo:rerun-if-changed=gdi_draw_ex.h");
@@ -204,9 +205,29 @@ fn main() {
     assert!(status.success(), "failed to assemble WXE CRT");
     keyboard_tables::generate();
     build_lzx();
+    write_bitmap_font();
     build_graphics();
     win32::build();
     describe_files();
+}
+
+/// font.h for gdi.c of both widths, which draw with it without a font host.
+fn write_bitmap_font() {
+    let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let font = "../../kernel/src/graphics/font_8x16.bin";
+    println!("cargo:rerun-if-changed={font}");
+    let glyphs = std::fs::read(font).expect("reading the anyOS bitmap font");
+    assert_eq!(glyphs.len(), 95 * 16);
+    let bytes = glyphs
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    std::fs::write(
+        dir.join("font.h"),
+        format!("static const unsigned char glyphs[] = {{{bytes}}};"),
+    )
+    .unwrap();
 }
 
 /// Tells builds of WXE apart by the files that they put on drive C.
@@ -312,8 +333,6 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/server_check.h");
     println!("cargo:rerun-if-changed=win32/tls_revocation.h");
     println!("cargo:rerun-if-changed=win32/cert_store.h");
-    let font = "../../kernel/src/graphics/font_8x16.bin";
-    println!("cargo:rerun-if-changed={font}");
     let nls = Command::new("python3")
         .arg("win32/nls.py")
         .arg(dir.join("nls.inc"))
@@ -329,18 +348,6 @@ fn build_graphics() {
         .status()
         .expect("generating code pages");
     assert!(pages.success(), "WXE code page generator failed");
-    let glyphs = std::fs::read(font).expect("reading the anyOS bitmap font");
-    assert_eq!(glyphs.len(), 95 * 16);
-    let bytes = glyphs
-        .iter()
-        .map(u8::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    std::fs::write(
-        dir.join("font.h"),
-        format!("static const unsigned char glyphs[] = {{{bytes}}};"),
-    )
-    .unwrap();
     // Ordinal comparisons map one UTF-16 code unit at a time. Never expand
     // a character into multiple units or consult the build host's locale.
     let mut uppercase = String::new();

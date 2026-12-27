@@ -1407,19 +1407,12 @@ static int request_text(u32 surface, const u16 *s, int n, void *request) {
     return wxe_text_cached(surface, s, n, request, &hit);
 }
 #include "../gdi_text.h"
-// The size of a text while the thread has no window yet, from the metrics.
-static int estimate_text(const u16 *s, int n, Rect *r, u32 flags, const TextMetrics *m) {
-    int lines = 1, units = 0, widest = 0;
-    if (!s || !r || n < -1 || n > 4096) return 0;
-    for (int i = 0; n == -1 ? i < 4096 && s[i] : i < n; ++i) {
-        if (s[i] == '\n' && !(flags & 0x20)) ++lines, units = 0;
-        else if (s[i] != '\r' && (s[i] != '&' || flags & 0x800)) ++units;
-        widest = max_i(widest, units);
-    }
-    r->right = r->left + widest * m->average;
-    r->bottom = r->top + lines * m->height;
-    return lines * m->height;
+static int no_text_host(void) {
+    u32 surface = wxe_call(0x118, 0, 0, 0, 0);
+    return !surface || surface == UINT32_MAX;
 }
+#include "font.h"
+#include "../text_fallback.h"
 
 int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, int n, int *out) {
     if (!s || !out || n < 0 || n > 65535) {
@@ -1484,7 +1477,10 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
     int result = draw_wide(d->surface, s, n, r, flags, m.height, pixels, width, height, width,
                            opaque_color(d, d->text), opaque_color(d, d->background), d->opaque == 2,
                            dc_bounds(d, width, height));
-    if (!result && flags & 0x400 && n) result = estimate_text(s, n, r, flags, &m);
+    if (!result && flags & 0x400 && n) result = estimate_text(s, n, r, flags, m.average, m.height);
+    if (!result && pixels && (!d->surface || d->surface >= 0x40000000) && no_text_host() && s && r && n >= -1 && n <= 4096)
+        result = draw_plain(s, n, r, flags, m.average, m.height, pixels, width, opaque_color(d, d->text),
+                            opaque_color(d, d->background), d->opaque == 2, dc_bounds(d, width, height));
     if (pixels && result)
         wxe_dc_dirty(dc);
     return result;

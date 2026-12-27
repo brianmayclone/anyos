@@ -2900,6 +2900,9 @@ IMPORT void free(void *);
 #ifndef WXE_HOST_TEST
 #include "gdi_record_text.h"
 #endif
+#ifndef WXE_HOST_TEST
+#include "text_fallback.h"
+#endif
 EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
                      unsigned flags) {
     GFX_COUNT(GS_GDI_TEXT);
@@ -2929,6 +2932,17 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
                            dc_bounds(d, (Rect){0, 0, width, height}));
     if (bits && result)
       changed(d);
+    return result;
+  }
+  if (d && flags & 0x400) return estimate_text(s, n, r, flags, m.average, m.height);
+  if (d && s && r && n >= -1 && n <= 65535) {
+    int width = 0, height = 0, pitch = 0;
+    Color *bits = wxe_dc_pixels(id, &width, &height, &pitch);
+    Rect mapped = *r;
+    if (!bits || !map_bounds(d, &mapped, 0)) return 0;
+    int result = draw_plain(s, n, &mapped, flags, m.average, m.height, bits, pitch, d->text, d->background,
+                            d->bk_mode == 2, dc_bounds(d, (Rect){0, 0, width, height}));
+    if (result) changed(d);
     return result;
   }
 #endif

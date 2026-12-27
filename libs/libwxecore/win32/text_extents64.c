@@ -21,6 +21,7 @@ DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int)
 int GetTextExtentPoint32W(uintptr_t, const u16 *, int, Point *);
 int GetTextExtentExPointW(uintptr_t, const u16 *, int, int, int *, int *, Point *);
 u32 GetGlyphIndicesW(uintptr_t, const u16 *, int, u16 *, u32);
+int GetCharWidth32W(uintptr_t, u32, u32, int *);
 int GetCharABCWidthsW(uintptr_t, u32, u32, Abc *);
 
 static int fail(u32 error) {
@@ -31,8 +32,13 @@ int WIN(GetCharABCWidthsFloatW, 16) GetCharABCWidthsFloatW(uintptr_t dc, u32 fir
     if (!out || first > last || last > 0xffff) return fail(87);
     for (u32 c = first; c <= last; ++c) {
         Abc one;
-        if (!GetCharABCWidthsW(dc, c, c, &one)) return 0;
-        out[c - first] = (AbcFloat){(float)one.left, (float)(int)one.width, (float)one.right};
+        int advance;
+        if (!GetCharWidth32W(dc, c, c, &advance) || !GetCharABCWidthsW(dc, c, c, &one)) return 0;
+        // The three make up the advance of the selected font. The outline
+        // comes from the installed face, which may be wider.
+        int ink = advance - one.left - one.right;
+        if (ink < 1) one.left = one.right = 0, ink = advance;
+        out[c - first] = (AbcFloat){(float)one.left, (float)ink, (float)one.right};
     }
     return 1;
 }
