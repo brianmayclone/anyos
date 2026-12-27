@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds seven DLLs and twelve freestanding PE32+ tests.
+The first command builds 13 DLLs and 17 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -18,10 +18,18 @@ the host. None of these commands boots the guest.
 Use a private guest disk with the ARM64 WXE loader and services enabled.
 Place the DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
-Run each EXE as a separate process. Success is **42** for all twelve.
+Run each EXE as a separate process. Expect **42** except for the
+deliberate DLL initialization failure below. For the window probe start
+the compositor and install a matching ARM64 /System/bin/wxeui and
+/Libraries/libanyui.so in the guest. The login screen suffices.
 
 | Image | Checks |
 | --- | --- |
+| wxe-gdi.exe | Memory DCs, top-down and bottom-up DIBs, BitBlt and pixel checks |
+| wxe-window.exe | Class registration, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
+| wxe-libraries.exe | Process and thread callbacks, TLS and dynamic loading |
+| wxe-refused.exe | Expect STATUS_DLL_INIT_FAILED before entry |
+| wxe-traps.exe | ARM64 breakpoint and division exception dispatch |
 | wxe-ntdll.exe | Native termination |
 | wxe-threads.exe | Thread return, TEB and handle lifetime |
 | wxe-x18.exe | Per-thread ARM64 TEB pointer under scheduling pressure |
@@ -52,3 +60,10 @@ Its result depends on a cleanup funclet, a typed catch copy and indexed
 continuation. The fixture tests this encoding independently of MSVC.
 The local static uses the compiler's TLS epoch check. WXE keeps the
 thread epoch conservative so the guard always takes the acquire path.
+
+
+The ARM64 GUI probes target Unicode windows and same-process messaging.
+ANSI message aliases pass scalar values without translating strings.
+Window filters match the specified HWND directly. Common controls cover
+initialization and subclassing. The shared GDI text path uses the UI host
+for masks and lacks the DirectWrite outline fallback above 256 px/em.

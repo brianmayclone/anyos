@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: MIT
+// Native ARM64 USER32. Use the same class store, subclass chain and paint
+// policy as PE32+. All callbacks run in EL0 on the window's owning thread.
+#include "../win32/dispatcher.h"
+typedef uintptr_t H;
+typedef H (*WindowProc64)(H, u32, H, H);
+#define API __declspec(dllexport)
+#define IMPORT __declspec(dllimport)
+IMPORT u32 GetCurrentThreadId(void);
+IMPORT u32 GetCurrentProcessId(void);
+IMPORT void AcquireSRWLockExclusive(H *);
+IMPORT void ReleaseSRWLockExclusive(H *);
+IMPORT void *malloc(size_t);
+IMPORT void free(void *);
+IMPORT H WxeCreateWindowExW(u32,H,H,u32,int,int,int,int,H,H,H,H);
+IMPORT H WxeCreateWindowExA(u32,H,H,u32,int,int,int,int,H,H,H,H);
+IMPORT H WxeCreateProc(H, H *);
+IMPORT H WxeDestroyWindow(H);
+IMPORT H WxeWindowProc(H);
+IMPORT u32 WxeWindowOwner(H);
+IMPORT H WxeSendW(H,u32,H,H);
+IMPORT H WxeSendA(H,u32,H,H);
+IMPORT int WxeGetClientRect(H, void *);
+IMPORT int WxeShowWindow(H,int);
+IMPORT int WxeValidateRect(H,const void *);
+IMPORT H WxeUpdateRegion(H,void *,H);
+IMPORT void wxe_gdi_destroy(H);
+IMPORT void wxe_gdi_hooks(H (*)(H), void (*)(H,int), int (*)(H));
+H GetDC(H);
+int ReleaseDC(H,H);
+H wxe_class_info(H, u32 *, H *);
+int wxe_queue_init(void);
+void wxe_queue_destroy(H);
+void wxe_queue_validate(H);
+int wxe_queue_paint(H);
+H SendMessageW(H,u32,H,H);
+
+typedef struct {
+    H h, proc, front, user, instance, parent, id;
+    u32 serial, tid, style, ex, bytes;
+    int erased, destroying, wide;
+    unsigned char *extra;
+    struct Subclass64 *subclasses;
+    H subclass_order, subclass_cursor;
+} Window64;
+enum { WINDOWS = 256 };
+static Window64 windows[WINDOWS];
+static H guard;
+static u32 generation;
+static void enter(void) { AcquireSRWLockExclusive(&guard); }
+static void leave(void) { ReleaseSRWLockExclusive(&guard); }
+static u32 me(void) { return GetCurrentThreadId(); }
+static Window64 *binding(H h) {
+    for (u32 i = 0; i < WINDOWS; ++i)
+        if (windows[i].h == h) return windows + i;
+    return NULL;
+}
+static int fail(u32 error) { SetLastError(error); return 0; }
+
+API int GetClientRect(H h, void *rect) { return WxeGetClientRect(h, rect); }
+#include "../win32/subclass64.h"
+API H BeginPaint(H, void *);
+API int EndPaint(H, const void *);
+#include "../win32/erase64.h"
+
+u32 wxe_owner(H h) { return h ? WxeWindowOwner(h) : 0; }
+API u32 GetWindowThreadProcessId(H h, u32 *pid) {
+    u32 tid = wxe_owner(h);
+    if (pid) *pid = tid ? GetCurrentProcessId() : 0;
+    return tid;
+}
+API int IsWindow(H h) { return h == 1 || wxe_owner(h) != 0; }
+API int IsWindowUnicode(H h) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    int wide = b && b->wide;
+    leave();
+    return wide;
+}
+API H CallWindowProcW(WindowProc64 p, H h, u32 msg, H w, H l) {
+    return p ? p(h, msg, w, l) : 0;
+}
+API H CallWindowProcA(WindowProc64 p, H h, u32 msg, H w, H l) {
+    return CallWindowProcW(p,h,msg,w,l);
+}
+
+static H window_long(H h, int index, H value, int set, int pointer) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    if (!b) { leave(); return fail(1400); }
+    H previous = 0;
+    size_t size = pointer ? sizeof(H) : 4;
+    if (index >= 0 && (size_t)index + size <= b->bytes) {
+        __builtin_memcpy(&previous, b->extra + index, size);
+        if (set) __builtin_memcpy(b->extra + index, &value, size);
+    } else if (index == -16 || index == -20) {
+        u32 *slot = index == -16 ? &b->style : &b->ex;
+        previous = *slot;
+        if (set) *slot = (u32)value;
+    } else {
+        H *slot = index == -21 ? &b->user : index == -4 ? &b->proc :
+                  index == -6 ? &b->instance : index == -8 ? &b->parent : index == -12 ? &b->id : NULL;
+        if (!slot || (!pointer && (index == -4 || index == -6 || index == -8)) ||
+            (index == -4 && set && !value)) { leave(); return fail(1413); }
+        previous = *slot;
+        if (set) *slot = value;
+    }
+    leave();
+    return previous;
+}
+#define LONG_API(suffix) \
+API H GetWindowLongPtr##suffix(H h,int i) { return window_long(h,i,0,0,1); } \
+API H SetWindowLongPtr##suffix(H h,int i,H p) { return window_long(h,i,p,1,1); } \
+API int GetWindowLong##suffix(H h,int i) { return (int)window_long(h,i,0,0,0); } \
+API int SetWindowLong##suffix(H h,int i,int p) { return (int)window_long(h,i,p,1,0); }
+LONG_API(A)
+LONG_API(W)
+
+static int attach(H h, const H *cs, int wide) {
+    u32 bytes;
+    H icon;
+    H proc = wxe_class_info(h, &bytes, &icon);
+    if (!proc || bytes > 65535) return fail(1400);
+    unsigned char *extra = bytes ? malloc(bytes) : NULL;
+    if (bytes && !extra) return fail(8);
+    if (extra) __builtin_memset(extra, 0, bytes);
+    enter();
+    Window64 *b = binding(0);
+    if (!b) { leave(); free(extra); return fail(1158); }
+    if (!++generation) ++generation;
+    *b = (Window64){.h=h, .proc=proc, .serial=generation, .tid=me(), .wide=wide,
+        .extra=extra, .bytes=bytes, .instance=cs[1], .id=cs[2], .parent=cs[3],
+        .style=(u32)cs[6], .ex=(u32)cs[9]};
+    leave();
+    return 1;
+}
+static void detach(H h) {
+    wxe_queue_destroy(h);
+    wxe_gdi_destroy(h);
+    enter();
+    Window64 *b = binding(h);
+    if (b) {
+        while (b->subclasses) unlink_subclass(&b->subclasses);
+        free(b->extra);
+        *b = (Window64){0};
+    }
+    leave();
+}
+
+H wxe_class_proc(H h, u32 m, H w, H l) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 serial = b && b->tid == me() ? b->serial : 0;
+    leave();
+    return serial ? dispatch_subclass(h, serial, m, w, l) : 0;
+}
+H wxe_dispatch(H h, u32 msg, H w, H l) {
+    if (!h || wxe_owner(h) != me()) return 0;
+    WindowProc64 proc = (WindowProc64)WxeWindowProc(h);
+    return proc ? proc(h, msg, w, l) : WxeSendW(h, msg, w, l);
+}
+
+static H create(int wide, u32 ex, H cls, H title, u32 style, int x, int y,
+                int width, int height, H parent, H menu, H instance, H param) {
+    if (!wxe_queue_init()) return 0;
+    wxe_gdi_hooks(wxe_class_background, wxe_window_erased, IsWindow);
+    H h = (wide ? WxeCreateWindowExW : WxeCreateWindowExA)
+        (ex, cls, title, style, x, y, width, height, parent, menu, instance, param);
+    if (!h) return 0;
+    H cs[10];
+    WindowProc64 proc = (WindowProc64)WxeCreateProc(h, cs);
+    if (!proc) return h; // anyUI built-in control
+    if (!attach(h, cs, wide)) { WxeDestroyWindow(h); return 0; }
+    int accepted = !!proc(h, 0x81, 0, (H)cs); // WM_NCCREATE
+    if (!accepted || (u32)proc(h, 1, 0, (H)cs) == UINT32_MAX) {
+        if (WxeDestroyWindow(h)) {
+            if (accepted) proc(h, 2, 0, 0);
+            proc(h, 0x82, 0, 0);
+            detach(h);
+        }
+        return 0;
+    }
+    if (!wxe_owner(h)) return 0;
+    if (style & 0x10000000) InvalidateRect(h, 0, 1);
+    return h;
+}
+#define CREATE_API(suffix, wide) \
+API H CreateWindowEx##suffix(u32 ex,H cls,H title,u32 style,int x,int y,int cx,int cy,H parent,H menu,H instance,H param) { \
+    return create(wide,ex,cls,title,style,x,y,cx,cy,parent,menu,instance,param); }
+CREATE_API(W,1)
+CREATE_API(A,0)
+
+API int DestroyWindow(H h) {
+    if (!h || wxe_owner(h) != me()) return fail(1400);
+    enter();
+    Window64 *b = binding(h);
+    if (b && b->destroying) { leave(); return 1; }
+    if (b) b->destroying = 1;
+    leave();
+    H proc = WxeDestroyWindow(h);
+    if (!proc) {
+        enter();
+        if (b && b->h == h) b->destroying = 0;
+        leave();
+        return 0;
+    }
+    if (proc > 1) {
+        ((WindowProc64)proc)(h, 2, 0, 0);
+        ((WindowProc64)proc)(h, 0x82, 0, 0);
+    }
+    detach(h);
+    return 1;
+}
+API int ShowWindow(H h, int cmd) {
+    int was = WxeShowWindow(h, cmd);
+    if (wxe_owner(h) == me()) {
+        wxe_dispatch(h, 0x18, !!cmd, 0);
+        if (cmd) InvalidateRect(h, NULL, 1);
+    }
+    return was;
+}
+API H DefWindowProcW(H h, u32 msg, H w, H l) {
+    switch (msg) {
+    case 0x81: return 1;
+    case 0x84: return 1; // HTCLIENT
+    case 0x10: DestroyWindow(h); break;
+    case 0x0f: default_paint(h); break;
+    case 0x14: return default_erase(h, w);
+    case 0x0c: case 0x0d: case 0x0e: return WxeSendW(h,msg,w,l);
+    }
+    return 0;
+}
+API H DefWindowProcA(H h, u32 msg, H w, H l) {
+    if (msg >= 0x0c && msg <= 0x0e) return WxeSendA(h,msg,w,l);
+    return DefWindowProcW(h,msg,w,l);
+}
+
+typedef struct { int left, top, right, bottom; } Rect;
+typedef struct { H dc; int erase; Rect rect; u32 restore, update; unsigned char reserved[32]; } Paint;
+_Static_assert(sizeof(Paint) == 72, "PAINTSTRUCT");
+API int GetUpdateRect(H h, Rect *out, int erase) {
+    Rect box = {0}, rects[32];
+    H n = WxeUpdateRegion(h,rects,32);
+    if (n > 33) GetClientRect(h,&box);
+    else if (n > 1) {
+        box = rects[0];
+        for (H i=1; i<n-1; ++i) {
+            if (rects[i].left < box.left) box.left = rects[i].left;
+            if (rects[i].top < box.top) box.top = rects[i].top;
+            if (rects[i].right > box.right) box.right = rects[i].right;
+            if (rects[i].bottom > box.bottom) box.bottom = rects[i].bottom;
+        }
+    }
+    if (out) *out = box;
+    if (n > 1 && erase && wxe_take_erase(h)) {
+        H dc = GetDC(h);
+        if (dc) {
+            if (!SendMessageW(h,0x14,dc,0)) set_erased(h,0);
+            ReleaseDC(h,dc);
+        }
+    }
+    return n > 1;
+}
+API int ValidateRect(H h, const void *rect) {
+    int status = WxeValidateRect(h, rect);
+    if (status == 1) wxe_queue_validate(h);
+    return status != 0;
+}
+API H BeginPaint(H h, void *data) {
+    Paint *ps = data;
+    if (!ps || wxe_owner(h) != me()) return fail(87);
+    *ps = (Paint){.dc = GetDC(h)};
+    if (!ps->dc) return 0;
+    if (!GetUpdateRect(h,&ps->rect,0)) GetClientRect(h,&ps->rect);
+    ValidateRect(h,NULL);
+    if (wxe_take_erase(h)) ps->erase = !wxe_dispatch(h,0x14,ps->dc,0);
+    return ps->dc;
+}
+API int EndPaint(H h, const void *data) {
+    const Paint *ps = data;
+    if (!ps || !ps->dc) return fail(87);
+    return ReleaseDC(h,ps->dc);
+}
+API int UpdateWindow(H h) {
+    if (!wxe_owner(h)) return fail(1400);
+    if (GetUpdateRect(h,NULL,0)) SendMessageW(h,15,0,0);
+    return 1;
+}

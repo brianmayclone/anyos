@@ -126,6 +126,58 @@ IMPORTS = {
         "kernel32.dll": {"ExitProcess"},
         "ntdll.dll": {"RtlCaptureContext", "RtlRestoreContext", "__C_specific_handler"},
     },
+    "gdi32.dll": {
+        "kernel32.dll": set("""
+            GetCurrentThreadId GetProcessHeap HeapAlloc HeapFree MultiByteToWideChar
+            SetLastError Sleep WideCharToMultiByte""".split()),
+        "ntdll.dll": set("""
+            WxeControlPixels WxeDrawTextMask WxeGetClientRect WxeGetDisplayCaps WxeGetSurface
+            WxeGetSysColor WxeMapViewOfFile WxeSetDIBitsToDevice WxeUnmapViewOfFile memcmp
+            memcpy memmove memset""".split()),
+    },
+    "user32.dll": {
+        "gdi32.dll": set("""
+            DrawTextA DrawTextExW DrawTextW FillRect FrameRect GetDC GetSysColorBrush
+            GetWindowDC InvertRect ReleaseDC wxe_gdi_destroy wxe_gdi_hooks""".split()),
+        "kernel32.dll": set("""
+            AcquireSRWLockExclusive FlsAlloc FlsSetValue GetCurrentProcessId
+            GetCurrentThreadId GetProcessHeap GetTickCount HeapAlloc HeapFree
+            MultiByteToWideChar ReleaseSRWLockExclusive SetLastError Sleep""".split()),
+        "ntdll.dll": set("""
+            WxeClientToScreen WxeCreateProc WxeCreateWindowExA WxeCreateWindowExW
+            WxeDestroyWindow WxeGetClientRect WxeGetCursorPos WxeGetDlgItem WxeGetDpiForSystem
+            WxeGetDpiForWindow WxeGetFocus WxeGetParent WxeGetSysColor WxeGetSystemMetrics
+            WxeGetWindowRect WxeGetWindowTextA WxeGetWindowTextLengthA WxeGetWindowTextLengthW
+            WxeGetWindowTextW WxeInvalidateRect WxeIsWindowVisible WxePostQuit
+            WxeRegisterClassA WxeRegisterClassW WxeScreenToClient WxeSendA WxeSendW
+            WxeSetFocus WxeSetWindowTextA WxeSetWindowTextW WxeShowWindow WxeTell
+            WxeTranslateMessage WxeTryMessage WxeUnregisterClassA WxeUnregisterClassW
+            WxeUpdateRegion WxeValidateRect WxeWaitNews WxeWindowClassAtom WxeWindowOwner
+            WxeWindowProc memcpy memset""".split()),
+        "ucrtbase.dll": {"free", "malloc"},
+    },
+    "comctl32.dll": {
+        "user32.dll": set("""
+            DefSubclassProc GetWindowSubclass RemoveWindowSubclass SetWindowSubclass""".split()),
+        "kernel32.dll": {"SetLastError"},
+    },
+    "wxe-window.exe": {
+        "user32.dll": set("""
+            BeginPaint CreateWindowExW DefSubclassProc DefWindowProcW DestroyWindow
+            DispatchMessageW EndPaint FillRect GetMessageW GetWindowSubclass KillTimer
+            PostMessageW PostQuitMessage RegisterClassExW RemoveWindowSubclass SendMessageW
+            SetTimer SetWindowSubclass ShowWindow TranslateMessage UpdateWindow""".split()),
+        "kernel32.dll": set("""
+            CloseHandle CreateThread ExitProcess GetCurrentThreadId GetExitCodeThread
+            GetModuleHandleW WaitForSingleObject""".split()),
+        "gdi32.dll": {"CreateSolidBrush", "DeleteObject", "TextOutW"},
+        "comctl32.dll": {"InitCommonControlsEx"},
+    },
+    "wxe-gdi.exe": {
+        "gdi32.dll": set("""
+            BitBlt CreateCompatibleDC CreateDIBSection DeleteDC DeleteObject SelectObject""".split()),
+        "kernel32.dll": {"ExitProcess"},
+    },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
         "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},
@@ -196,6 +248,10 @@ def check_services(path):
     services.update(WxeCreateFileW=0x106, WxeWriteConsoleW=0x210, WxeGetEnvironmentVariableW=0x221,
                     WxeSetEvent=0x271, WxeTlsAlloc=0x275, WxeWaitCondition=0x281, WxeReadFile=0x2b9,
                     WxeWriteFile=0x2ba, WxeEnvironmentBlock=0x2d9, WxeWaitWord=0x331, WxeWakeWord=0x332)
+    services.update(WxeRegisterClassW=0x11b, WxeCreateWindowExW=0x112, WxeCreateProc=0x11c,
+                    WxeWindowProc=0x12d, WxeGetSurface=0x118, WxeSetDIBitsToDevice=0x115,
+                    WxeDrawTextMask=0x152, WxeWaitNews=0x333, WxeTell=0x334,
+                    WxeTryMessage=0x14c, WxeWindowOwner=0x14d, WxeUpdateRegion=0x16e)
     for name, number in (SERVICE_MAP | services).items():
         expect(name, 0x52800008 | (number << 5), svc, ret)  # mov w8, #number
     # Forward W0 to W1 and load the full-width -1 / -2 pseudohandle in X0.
