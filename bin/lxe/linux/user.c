@@ -189,8 +189,10 @@ __attribute__((noreturn)) void launch(long *stack) {
         !call(SYS_access, (long)"/usr/bin/dbus-daemon", 0, 0) &&
         !call(SYS_access, (long)"/usr/share/dbus-1/session.conf", 0, 0)) {
         static char tray[] = "/usr/local/bin/lxe-tray-session";
-        if (!call(SYS_access, (long)tray, 1, 0) &&
-            !call(SYS_access, (long)"/usr/local/bin/lxe-tray", 1, 0) &&
+        // The installer copies these files without the permission to execute
+        // them, and they start without it. So ask only whether they exist.
+        if (!call(SYS_access, (long)tray, 0, 0) &&
+            !call(SYS_access, (long)"/usr/local/bin/lxe-tray", 0, 0) &&
             !call(SYS_access, (long)"/usr/lib/x86_64-linux-gnu/libxcb.so.1", 0, 0)) {
             char *with_tray[argc + 2];
             with_tray[0] = runner;

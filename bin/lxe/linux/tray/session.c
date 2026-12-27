@@ -34,9 +34,10 @@ int main(int argc, char **argv) {
     ready[0].fd = start_helper("/usr/local/bin/lxe-tray", "lxe-tray", NULL, NULL);
 
     // Each start of a program has its own sound server, see bin/lxe/linux/sound.
+    // It may lack the permission to execute it, see user.c.
     const char *runtime = getenv("XDG_RUNTIME_DIR");
     char folder[96], server[112];
-    if (runtime && !getenv("PULSE_SERVER") && access(SOUND, X_OK) == 0 &&
+    if (runtime && !getenv("PULSE_SERVER") && access(SOUND, F_OK) == 0 &&
         snprintf(folder, sizeof folder, "%s/pulse.%d", runtime, (int)getpid()) < (int)sizeof folder) {
         const char *slash = strrchr(argv[1], '/');
         ready[1].fd = start_helper(SOUND, "lxe-sound", folder, slash + 1);

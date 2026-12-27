@@ -1389,8 +1389,8 @@ pub(crate) fn install_deb(
     let package_name = info
         .map(|i| i.package.as_str())
         .unwrap_or(deb_basename(path));
-    // Links are handled separately below, including Debian's common
-    // case-only symlink aliases.
+    // Links and the files of other packages are handled separately below,
+    // including Debian's common case-only symlink aliases.
     let variants = mount_list().map(|mounts| {
         crate::model::case_variants(&mounts, rootfs, reader.entry_count() as u32, |i| {
             let entry = &reader.entries[i as usize];
@@ -1402,6 +1402,12 @@ pub(crate) fn install_deb(
     }).unwrap_or_default();
     let mut names = crate::case_names::CaseNames::load(rootfs);
     let on_disk = |rel: &str| path_exists_no_follow(&alloc::format!("{rootfs}/{rel}"));
+    let folder_names = |folder: &str| -> Vec<String> {
+        fs::read_dir(&alloc::format!("{rootfs}/{folder}"))
+            .map(|entries| entries.map(|entry| entry.name).collect())
+            .unwrap_or_default()
+    };
+    let mut occupied = crate::case_names::Occupied::default();
     let package_version = info.map(|i| i.version.as_str()).unwrap_or("");
     progress.package_start(package_name, package_version, reader.entry_count() as u32);
 
@@ -1414,15 +1420,23 @@ pub(crate) fn install_deb(
         let Some(rel) = sanitize_tar_path(&entry.name) else {
             continue;
         };
-        let stored = names.place(&rel, variants.contains(&i), on_disk);
+        let typeflag = entry.typeflag;
+        let directory = entry.is_dir || typeflag == b'5';
+        let link = matches!(typeflag, b'1' | b'2');
+        let mut stored = names.place(&rel, variants.contains(&i), on_disk);
+        if !directory && !link && on_disk(&stored) && occupied.other(&stored, folder_names).is_some() {
+            stored = names.place(&rel, true, on_disk);
+        }
         if !names.save(rootfs) {
             progress.finish();
             println!("lxe pkg: cannot record the name of {}", rel);
             return false;
         }
+        if !directory && !link {
+            occupied.add(&stored);
+        }
         let dest = alloc::format!("{}/{}", rootfs, stored);
-        let typeflag = entry.typeflag;
-        if entry.is_dir || typeflag == b'5' {
+        if directory {
             ensure_dir_recursive(&dest);
             apply_tar_metadata(&reader, i, &dest);
             progress.package_file(i + 1, files);
@@ -1464,7 +1478,27 @@ pub(crate) fn install_deb(
             }
         }
     }
-    for link in &links {
+    for link in &mut links {
+        // All files are in place now. A link must not replace one with the
+        // same name in other letters, as HEAD of libwww-perl did with head.
+        let stored = names.place(&link.rel, false, on_disk);
+        let other = match on_disk(&stored) {
+            true => occupied.other(&stored, folder_names),
+            false => None,
+        };
+        // A link to exactly this file is only its second name.
+        if other.is_some_and(|name| !link.symlink || link.target != name) {
+            let stored = names.place(&link.rel, true, on_disk);
+            if !names.save(rootfs) {
+                progress.finish();
+                println!("lxe pkg: cannot record the name of {}", link.rel);
+                return false;
+            }
+            link.dest = alloc::format!("{rootfs}/{stored}");
+            occupied.add(&stored);
+        } else if other.is_none() {
+            occupied.add(&stored);
+        }
         if install_package_link(rootfs, &reader, link, progress.verbose()) {
             files += 1;
             append_manifest_path(&mut manifest, &link.rel);
@@ -1805,7 +1839,11 @@ fn validate_coreutils_runtime(rootfs: &str) -> bool {
     let tee_ok = validate_runtime_elf(rootfs, "/usr/bin/tee", "coreutils tee");
     let ls_ok = validate_runtime_elf(rootfs, "/bin/ls", "coreutils ls");
     let cat_ok = validate_runtime_elf(rootfs, "/bin/cat", "coreutils cat");
-    tee_ok && ls_ok && cat_ok
+    // Older versions replaced this file with the link HEAD of libwww-perl.
+    let head = crate::case_names::CaseNames::load(rootfs)
+        .place("usr/bin/head", false, |rel| path_exists_no_follow(&alloc::format!("{rootfs}/{rel}")));
+    let head_ok = validate_runtime_elf(rootfs, &alloc::format!("/{head}"), "coreutils head");
+    tee_ok && ls_ok && cat_ok && head_ok
 }
 
 fn validate_libc6_runtime(rootfs: &str) -> bool {
