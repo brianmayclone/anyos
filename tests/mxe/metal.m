@@ -356,6 +356,17 @@ static void passes(id<Metal> d, id<Metal> queue) {
   check(right, "a kernel changes what was drawn"); if (!right) printf("at %d: %g %g %g, %g\n", bad, a[bad * 4], a[bad * 4 + 1], a[bad * 4 + 2], b[bad]); check(*(uint32_t *)[count contents] == 4 * 2 * 1024, "threads of all tiles");
 }
 @protocol Card - (uint64_t)registryID; @end
+// Programs of eight threads are compiled at the same time and give the numbers that they give alone.
+static void many_at_once(id<Metal> d) {
+  enum { ALL = 32 }; static int wrong; NSDate *from = [NSDate date];
+  dispatch_apply(ALL, dispatch_get_global_queue(0, 0), ^(size_t i) { @autoreleasepool {
+    NSError *e = nil; NSString *text = [NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\nconstant uint more = %d;\nstruct S%d { uint a; float b; };\nkernel void own%d(device uint *o [[buffer(0)]], uint i [[thread_position_in_grid]]) { S%d s = {i * more, sqrt(float(i * i))}; o[i] = s.a + uint(s.b + 0.5); }", (int)i + 3, (int)i, (int)i, (int)i];
+    id<Metal> l = [d newLibraryWithSource:text options:nil error:&e], k = l ? [d newComputePipelineStateWithFunction:[l newFunctionWithName:[NSString stringWithFormat:@"own%d", (int)i]] error:&e] : nil, out = [d newBufferWithLength:64 options:0]; bool good = k != nil;
+    if (good) { id<Metal> c = [[d newCommandQueue] commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; const uint32_t *n = [out contents]; for (uint32_t j = 0; j < 16; j++) good &= n[j] == j * (i + 4); }
+    if (!good) { __sync_fetch_and_add(&wrong, 1); printf("own%d: %s\n", (int)i, e ? [[e description] UTF8String] : "wrong numbers"); }
+  } });
+  check(!wrong, "many programs at the same time"); printf("%d texts compiled in %d ms\n", ALL, (int)(-[from timeIntervalSinceNow] * 1000));
+}
 int main(int argc, char **argv) {
   @autoreleasepool {
     id<Metal, NSObject> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]); 
@@ -390,6 +401,7 @@ int main(int argc, char **argv) {
     MTLRenderPipelineDescriptor *v = [MTLRenderPipelineDescriptor new]; v.vertexFunction = [w newFunctionWithName:@"corner"]; v.fragmentFunction = [w newFunctionWithName:@"tinted"]; ((MTLRenderPipelineColorAttachmentDescriptor *)v.colorAttachments[0]).pixelFormat = 80; id painted = [d newRenderPipelineStateWithDescriptor:v error:&e]; check(painted != nil, "pipeline from text"); if (!painted) printf("%s\n", [[e description] UTF8String]);
     float u[20] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1}; c = [queue commandBuffer]; x = [c renderCommandEncoderWithDescriptor:r]; [x setRenderPipelineState:painted]; id tint = [d newBufferWithBytes:u length:sizeof u options:0]; [x setVertexBuffer:tint offset:0 atIndex:0]; [x setFragmentBuffer:tint offset:0 atIndex:0]; [x drawPrimitives:4 vertexStart:0 vertexCount:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; [tex getBytes:px bytesPerRow:256 fromRegion:(Box){0, 0, 0, {64, 48, 1}} mipmapLevel:0];
     check(px[64 * 20 + 5] == 0xffff0000, "tint"); check((px[64 * 20 + 60] & 0xffffff) == 0x00ffff, "other half"); if (bad) printf("%08x %08x\n", px[64 * 20 + 5], px[64 * 20 + 60]);
+    many_at_once(d);
     // Function constants
     f = [w newFunctionWithName:@"chosen"]; id plus = [[f functionConstantsDictionary] objectForKey:@"plus"]; check([[f functionConstantsDictionary] count] == 2 && [plus index] == 4 && [(id<Metal>)plus type] == 34, "constants listed");
     for (int mode = 0; mode < 3; mode++) {

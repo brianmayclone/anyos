@@ -15,7 +15,6 @@
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/VirtualFileSystem.h"
-#include <mutex>
 using namespace clang;
 
 static const char stdlib[] = {
@@ -86,8 +85,9 @@ bool run(FrontendAction &action, const std::string &text, const MXESource &s, st
 char *copy(const std::string &t) { return t.empty() ? nullptr : strdup(t.c_str()); }
 }  // namespace
 
+/// Each call has its own compiler, so several threads can compile at the same time.
 extern "C" void mxe_msl_compile(const MXESource *s, MXECompiled *out) {
-  static std::mutex one; std::lock_guard<std::mutex> hold(one); memset(out, 0, sizeof *out); Program seen; std::string messages, left, functions, text = valued(s->text, *s) + "\n";
+  memset(out, 0, sizeof *out); Program seen; std::string messages, left, functions, text = valued(s->text, *s) + "\n";
   // A function that needs something unknown is left out, the others can be used.
   Look look(seen, left); if (!run(look, text, *s, messages) || (seen.functions.empty() && !left.empty())) { messages = left + messages; out->messages = copy(messages.empty() ? "error: the program was not understood" : messages); return; }
   for (const Seen &x : seen.functions) { text += x.text; functions += x.entry.stage + " " + x.entry.name + "\n"; }
