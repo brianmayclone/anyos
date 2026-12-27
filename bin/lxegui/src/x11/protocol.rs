@@ -308,6 +308,11 @@ impl Selections {
         }
     }
 
+    /// Connection and window that own a selection, and since when.
+    pub fn owner(&self, atom: u32) -> Option<(u32, u32, u32)> {
+        self.0.get(&atom).filter(|s| s.window != 0).map(|s| (s.client, s.window, s.changed))
+    }
+
     /// Losing a window or client clears ownership but not the timestamp.
     pub fn retire(&mut self, kind: u8, gone: impl Fn(u32, u32) -> bool) -> Vec<SelectionEvent> {
         let mut out = Vec::new();
@@ -1111,7 +1116,7 @@ impl State {
         Some(self.add_atom(name))
     }
 
-    fn intern(&mut self, name: &[u8]) -> u32 {
+    pub(super) fn intern(&mut self, name: &[u8]) -> u32 {
         self.atom(name).unwrap_or_else(|| self.add_atom(name))
     }
 
@@ -1305,6 +1310,21 @@ impl State {
         self.properties.get(&(xid, atom)).filter(|p| p.format == 32).map(|p| p.bytes.as_slice())
     }
 
+    /// Take a property away, with its type.
+    pub(super) fn take(&mut self, xid: u32, atom: u32) -> Option<(u32, Vec<u8>)> {
+        self.properties.remove(&(xid, atom)).map(|p| (p.kind, p.bytes))
+    }
+
+    /// Set a property for a program. False if it has too many already.
+    pub(super) fn put(&mut self, xid: u32, atom: u32, kind: u32, format: u8, bytes: Vec<u8>) -> bool {
+        let total: usize = self.properties.values().map(|p| p.bytes.len()).sum();
+        let fits = self.properties.len() < 512 && total + bytes.len() <= 2 * 1024 * 1024;
+        if fits {
+            self.properties.insert((xid, atom), Property { kind, format, bytes });
+        }
+        fits
+    }
+
     pub(super) fn publish_state(&mut self, xid: u32, atom: u32, bytes: Vec<u8>) {
         self.properties.insert((xid, atom), Property { kind: 4, format: 32, bytes });
     }
@@ -1320,7 +1340,7 @@ impl State {
             .find_map(|(i, n)| (n == name).then_some(i as u32))
     }
 
-    fn name(&self, atom: u32) -> Option<Vec<u8>> {
+    pub(super) fn name(&self, atom: u32) -> Option<Vec<u8>> {
         PREDEFINED
             .get(atom as usize)
             .map(|name| name.to_vec())
@@ -1468,7 +1488,7 @@ impl State {
         self.properties.retain(|&(window, _), _| valid(window));
     }
 
-    fn change(&mut self, b: &[u8]) -> core::result::Result<(), (u8, u32)> {
+    pub(super) fn change(&mut self, b: &[u8]) -> core::result::Result<(), (u8, u32)> {
         let key = (id(b, 4), id(b, 8));
         let kind = id(b, 12);
         let format = b[16];

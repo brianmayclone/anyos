@@ -98,3 +98,20 @@ fn secret_stays_marked() {
         Next::Done(Some(Content { secret: true, .. }))
     ));
 }
+
+#[test]
+fn only_the_used_program_may_copy() {
+    let mut a = Attention::default();
+    assert!(!a.trusted(0));
+    a.input(100);
+    assert!(a.trusted(3000) && !a.trusted(3100));
+    // A click in a menu closes it, and the main window gets the focus back.
+    a.input(5000);
+    a.focus(false, 5010);
+    assert!(a.trusted(5100));
+    a.focus(true, 5020);
+    assert!(a.trusted(6000));
+    // The user went to another program.
+    a.focus(false, 6000);
+    assert!(!a.trusted(6500));
+}

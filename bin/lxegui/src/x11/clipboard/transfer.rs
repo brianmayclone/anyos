@@ -146,3 +146,32 @@ impl Transfer {
         Next::Done(Some(core::mem::take(&mut self.content)))
     }
 }
+
+/// A copy belongs to a click or key press this short before it.
+const CAUSED_MS: u32 = 3000;
+/// Closing a menu moves the focus for a moment.
+const FOCUS_MOVES_MS: u32 = 500;
+
+/// Whether the user works with the program right now. Only then may it
+/// replace what the user has copied elsewhere.
+#[derive(Default)]
+pub struct Attention {
+    input: Option<u32>,
+    left: Option<u32>,
+}
+
+impl Attention {
+    pub fn input(&mut self, now: u32) {
+        self.input = Some(now);
+        self.left = None;
+    }
+
+    pub fn focus(&mut self, gained: bool, now: u32) {
+        self.left = (!gained).then_some(now);
+    }
+
+    pub fn trusted(&self, now: u32) -> bool {
+        self.input.is_some_and(|at| now.wrapping_sub(at) < CAUSED_MS)
+            && self.left.is_none_or(|at| now.wrapping_sub(at) < FOCUS_MOVES_MS)
+    }
+}
