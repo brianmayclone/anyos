@@ -282,3 +282,19 @@ fn an_absolute_box_after_a_wrapped_element_follows_its_last_line() {
     let (x, y) = find(view.layout_root_ref().unwrap(), 0, 0).unwrap();
     assert_eq!((x, y >= 20), (60, true), "{y}");
 }
+
+/// `align` on a block moves a table, `text-align` also moves the text in it.
+#[test]
+fn tables_keep_their_text_when_an_attribute_moves_them() {
+    for (around, left, text) in [("<div align=center>", 150, false), ("<center>", 150, false), ("<div style='text-align:center'>", 0, true),
+        ("<div align=center><div style='text-align:right'>", 150, true)] {
+        let mut view = WebView::new_headless(400, 300);
+        view.set_html_no_js(&alloc::format!("<!DOCTYPE html><style>body{{margin:0}}</style>{around}<table id=t width=100><tr><td>x</table>"));
+        view.relayout();
+        let id = node_by_id(&view, "t");
+        assert_eq!(view.resolved_style_ref(id).unwrap().text_align_set, text, "{around}");
+        if !around.contains("right") {
+            assert_eq!(view.node_bounds(id).unwrap().0, left, "{around}");
+        }
+    }
+}

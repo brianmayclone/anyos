@@ -401,6 +401,10 @@ fn resolve_styles_prepared_impl(
             if set_flags & SET_TEXT_ALIGN == 0 {
                 style.text_align = parent.text_align;
                 style.text_align_set = parent.text_align_set;
+                if dom.tag(id) == Some(Tag::Table) && parent.text_align_set && moved_by_attribute(dom, id, &styles) {
+                    (style.text_align, style.text_align_set) = (TextAlignVal::Left, false);
+                    set_flags |= SET_TEXT_ALIGN;
+                }
                 if dom.tag(id) == Some(Tag::Th) && !parent.text_align_set {
                     style.text_align = TextAlignVal::Center;
                     set_flags |= SET_TEXT_ALIGN;
@@ -1350,6 +1354,24 @@ fn apply_embedded_attributes(style: &mut ComputedStyle, dom: &Dom, id: NodeId, t
         (style.border_top, style.border_right) = (side, side);
         (style.border_bottom, style.border_left) = (side, side);
     }
+}
+
+/// Whether `<center>` or the `align` attribute gives this place its alignment.
+/// They move a table as a whole and leave its text alone,
+/// https://html.spec.whatwg.org/#align-descendants
+fn moved_by_attribute(dom: &Dom, id: NodeId, styles: &[ComputedStyle]) -> bool {
+    let mut above = dom.nodes[id].parent;
+    while let Some(id) = above {
+        if dom.tag(id) == Some(Tag::Center) || dom.attr(id, "align").is_some() {
+            return true;
+        }
+        above = dom.nodes[id].parent;
+        // The one that sets it in a stylesheet is where the search ends.
+        if !above.is_some_and(|parent| styles[parent].text_align == styles[id].text_align && styles[parent].text_align_set) {
+            return false;
+        }
+    }
+    false
 }
 
 /// Presentational hints of table elements,
