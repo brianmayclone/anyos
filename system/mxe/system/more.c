@@ -491,6 +491,7 @@ int proc_get_wakemon_params(pid_t p, int *rate, int *flags) { *rate = 0; *flags 
 // ---- Small functions of the C library
 ldiv_t ldiv(long a, long b) { return (ldiv_t){a / b, a % b}; }
 char *rindex(const char *s, int c) { return strrchr(s, c); }
+char *index(const char *s, int c) { return strchr(s, c); }
 int __isnanf(float x) { return x != x; }
 // The format of a program's translation if it asks for the same values as the original, else the original.
 const char *fmtcheck(const char *given, const char *known) {

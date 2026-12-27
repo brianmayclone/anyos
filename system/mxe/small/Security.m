@@ -9,7 +9,6 @@ CFStringRef SecCopyErrorMessageString(OSStatus s, void *x) { return CFStringCrea
 OSStatus AuthorizationCreate(const void *r, const void *e, UInt32 f, void **out) { if (out) *out = NULL; return -60005; }
 OSStatus AuthorizationCopyRights(void *a, const void *r, const void *e, UInt32 f, void **out) { return -60005; }
 OSStatus AuthorizationFree(void *a, UInt32 f) { return 0; }
-OSStatus SecCodeCopySelf(UInt32 f, CFTypeRef *out) { if (out) *out = NULL; return -67062; }
 OSStatus SecStaticCodeCreateWithPath(CFURLRef u, UInt32 f, CFTypeRef *out) { if (out) *out = NULL; return -67062; }
 
 // Certificates stay the bytes they are: programs with their own TLS read them themselves.
@@ -41,4 +40,4 @@ CFDictionaryRef SecTrustCopyResult(CFTypeRef t) { return NULL; }
 OSStatus SecTrustSetOptions(CFTypeRef t, UInt32 o) { return 0; }
 OSStatus SecIdentityCopyCertificate(CFTypeRef i, CFTypeRef *out) { if (out) *out = NULL; return i ? -25300 : -50; }
 OSStatus SSLGetBufferedReadSize(CFTypeRef c, size_t *n) { if (n) *n = 0; return -909; } OSStatus SSLSetPeerID(CFTypeRef c, const void *id, size_t n) { return -909; }
-const CFStringRef kSecCodeInfoEntitlementsDict = CFSTR("entitlements-dict"); CFTypeRef SecIdentityCreate(CFAllocatorRef a, CFTypeRef c, CFTypeRef key) { return NULL; }
+CFTypeRef SecIdentityCreate(CFAllocatorRef a, CFTypeRef c, CFTypeRef key) { return NULL; }

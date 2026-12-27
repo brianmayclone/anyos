@@ -1,5 +1,7 @@
 // Small parts that toolkits ask for: web views that report a failure, attachments, themed bars, text for numbers.
 #import <AppKit/AppKit.h>
+#include <objc/runtime.h>
+#include <strings.h>
 #include <xlocale.h>
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
@@ -53,6 +55,12 @@ int main(void) {
         const CFStringRef board = CFSTR("com.apple.nspboard-type"); CFStringRef own = UTTypeCreatePreferredIdentifierForTag(board, CFSTR("MozillaTestType"), NULL), back = own ? UTTypeCopyPreferredTagWithClass(own, board) : NULL;
         CHECK(own && CFStringHasPrefix(own, CFSTR("dyn."))); CHECK(back && CFEqual(back, CFSTR("MozillaTestType")));
         CFStringRef plain = UTTypeCreatePreferredIdentifierForTag(board, CFSTR("NSStringPboardType"), NULL); CHECK(plain && CFEqual(plain, CFSTR("public.utf8-plain-text")));
+        // The rights in the own signature can be read. The program does not count as signed for that.
+        extern int SecCodeCopySelf(unsigned, CFTypeRef *), SecCodeCopySigningInformation(CFTypeRef, unsigned, CFDictionaryRef *), SecCodeCheckValidity(CFTypeRef, unsigned, CFTypeRef); extern const CFStringRef kSecCodeInfoEntitlementsDict;
+        CFTypeRef code = NULL; CFDictionaryRef says = NULL; CHECK(!SecCodeCopySelf(0, &code) && !SecCodeCopySigningInformation(code, 4, &says)); CHECK(says && CFDictionaryGetValue(says, kSecCodeInfoEntitlementsDict)); CHECK(SecCodeCheckValidity(code, 0, NULL) != 0);
+        CHECK(index("a-b", '-') && !index("ab", '-')); CHECK(![NSURL URLByResolvingAliasFileAtURL:[NSURL fileURLWithPath:@"/not/there"] options:0 error:NULL]);
+        // A method keeps its function if it is given none.
+        Method describe = class_getInstanceMethod([NSURL class], @selector(path)); CHECK(!method_setImplementation(describe, NULL) && [[[NSURL fileURLWithPath:@"/a"] path] isEqual:@"/a"]);
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

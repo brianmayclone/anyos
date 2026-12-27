@@ -547,7 +547,8 @@ BOOL class_addMethod(Class c, SEL s, IMP i, const char *t) {
   add_method(k, s, t ? strdup(t) : "", i); flush(raw(c)); return YES;
 }
 IMP method_setImplementation(Method m, IMP i) {
-  if (!m) return nullptr;
+  // Qt puts back methods that it never replaced, and has no function for them.
+  if (!m || !i) return nullptr;
   Guard g(lock); IMP old = std::exchange(m->imp, i);
   // The method does not know its class, so every cache that has it goes.
   for (auto &c : tables().classes) if (c.second->state.load() && !c.second->superclass) { flush(c.second); flush(class_of(c.second)); }

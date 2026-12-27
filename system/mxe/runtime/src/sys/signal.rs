@@ -470,6 +470,34 @@ pub fn answer_looks() {
         libc::sigaction(libc::SIGPWR, &action, std::ptr::null_mut());
     }
 }
+/// Two words of the own memory, if they can be read.
+unsafe fn two_words(at: usize) -> Option<[usize; 2]> {
+    let mut words = [0usize; 2];
+    let here = libc::iovec { iov_base: words.as_mut_ptr().cast(), iov_len: 16 };
+    let there = libc::iovec { iov_base: at as *mut c_void, iov_len: 16 };
+    (libc::process_vm_readv(libc::getpid(), &here, 1, &there, 1, 0) == 16).then_some(words)
+}
+/// What the functions of Intel code return to, the last one first. The stack may be damaged.
+unsafe fn native_calls(registers: &[i64]) -> String {
+    let show = |back: usize| format!("mxe:   called from {}\n", crate::arm64::place(back));
+    let mut text = String::new();
+    // A function that has no frame yet, such as a leaf, returns to what lies on top.
+    if let Some([top, _]) = two_words(registers[libc::REG_RSP as usize] as usize) {
+        if crate::dyld::describe(top).is_some() {
+            text += &show(top);
+        }
+    }
+    let mut frame = registers[libc::REG_RBP as usize] as usize;
+    for _ in 0..40 {
+        let Some([next, back]) = two_words(frame).filter(|words| words[1] != 0) else { break };
+        text += &show(back);
+        if next <= frame {
+            break;
+        }
+        frame = next;
+    }
+    text
+}
 unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
     if (*info).si_code > 0 && crate::arm64::active() && crate::arm64::tags::handled(linux, &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs) {
         return;
@@ -485,7 +513,11 @@ unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t, context: *m
         return;
     }
     eprintln!("mxe: the program was stopped by signal {linux} at address {address:#x} in {}", crate::arm64::place(ip as usize));
-    crate::arm64::report();
+    if crate::arm64::active() {
+        crate::arm64::report();
+    } else {
+        eprint!("{}", native_calls(registers));
+    }
     // The instruction runs again and ends the process.
     libc::signal(linux, libc::SIG_DFL);
 }

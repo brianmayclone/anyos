@@ -36,7 +36,7 @@ def main():
     cli.add_argument("--name", required=True, help="name of the application")
     cli.add_argument("--first", type=float, default=30, help="seconds until the first picture of the application")
     cli.add_argument("--answer", type=int, nargs=2, metavar=("X", "Y"), help="where to click if the program asks a question before it ends")
-    cli.add_argument("--escape", action="store_true", help="press Esc before the program is told to quit, for those that start with a dialog")
+    cli.add_argument("--escape", action="store_true", help="press Esc each time before the program is told to quit, for those that start with a dialog")
     cli.add_argument("--cpus", type=int, default=4)
     cli.add_argument("--online", action="store_true")
     args = cli.parse_args()
@@ -97,11 +97,11 @@ def main():
                 """Whether the program has ended."""
                 if process is None:
                     return False
-                if args.escape:
-                    guest.key("esc")
-                    time.sleep(2)
                 # The first one may only close a question or an assistant, as on a Mac.
                 for times in range(1, 4):
+                    if args.escape:
+                        guest.key("esc")
+                        time.sleep(2)
                     guest.key("ctrl-q")
                     if args.answer:
                         time.sleep(4)
