@@ -64,6 +64,10 @@ pub const SYSTEM_FONT_ITALIC: u16 = 3;
 pub const SYSTEM_FONT_MONO: u16 = 4;
 /// System emoji font (NotoColorEmoji), loaded as font ID 5.
 pub const SYSTEM_FONT_EMOJI: u16 = 5;
+/// Symbols, phonetic letters and further scripts that the others lack.
+pub const SYSTEM_FONT_SYMBOLS: u16 = 6;
+/// Where characters without a glyph are looked up, in this order.
+const TEXT_FALLBACKS: [u16; 3] = [SYSTEM_FONT_ID, SYSTEM_FONT_SYMBOLS, SYSTEM_FONT_MONO];
 
 /// Fast exact division by 255 (same as compositor's div255).
 #[inline(always)]
@@ -285,8 +289,7 @@ impl FontManager {
         }
     }
 
-    // Keep measurement and painting on the same face and outline. Prefer
-    // real glyphs, then use a text square for an unavailable empty checkbox.
+    // Keep measurement and painting on the same face and outline.
     fn missing_glyph(&mut self, primary: u16, ch: char) -> (u16, u16) {
         // The other files of the same typeface come first.
         for at in 0..self.joined.len() {
@@ -298,7 +301,7 @@ impl FontManager {
         }
         // Symbols such as arrows and hearts are text unless asked otherwise.
         if !is_emoji_by_default(ch) {
-            for id in [SYSTEM_FONT_ID, SYSTEM_FONT_MONO] {
+            for id in TEXT_FALLBACKS {
                 if id == primary { continue; }
                 if let Some(font) = self.get_font_mut(id) {
                     let gid = font.char_to_glyph_cached(ch as u32);
@@ -312,16 +315,7 @@ impl FontManager {
                 if gid != 0 { return (gid, SYSTEM_FONT_EMOJI); }
             }
         }
-        if ch == '☐' {
-            for id in [primary, SYSTEM_FONT_ID] {
-                if let Some(font) = self.get_font_mut(id) {
-                    let gid = font.char_to_glyph_cached('□' as u32);
-                    if gid != 0 { return (gid, id); }
-                }
-            }
-        }
-        // Consoles know box drawing, the interface face knows more symbols.
-        for id in [SYSTEM_FONT_ID, SYSTEM_FONT_MONO] {
+        for id in TEXT_FALLBACKS {
             if id == primary { continue; }
             if let Some(font) = self.get_font_mut(id) {
                 let gid = font.char_to_glyph_cached(ch as u32);
@@ -720,14 +714,15 @@ impl Drop for ManagerLock {
 
 // ─── Public API (called from extern "C" exports) ────────────────────────
 
-/// System font filenames (indexed by font ID 0-5).
-const FONT_FILENAMES: [&[u8]; 6] = [
+/// System font filenames (indexed by font ID 0-6).
+const FONT_FILENAMES: [&[u8]; 7] = [
     b"inter-regular.ttf",           // ID 0 — primary UI font
     b"inter-bold.ttf",      // ID 1
     b"inter-light.ttf",      // ID 2
     b"inter-italic.ttf",    // ID 3
     b"jetbrains-mono.ttf",     // ID 4 — monospace
     b"NotoColorEmoji.ttf",  // ID 5 — emoji
+    b"dejavu-sans.ttf",     // ID 6 — symbols and further scripts
 ];
 
 /// Initialize the font manager.
@@ -744,7 +739,7 @@ pub fn init() {
 fn create_manager() -> Box<FontManager> {
     let mut mgr = Box::new(FontManager::new());
 
-    // Register all 6 system fonts. IDs 0 and 4 are loaded immediately,
+    // Register all system fonts. IDs 0 and 4 are loaded immediately,
     // the rest are lazy (loaded on first access).
     for (id, filename) in FONT_FILENAMES.iter().enumerate() {
         let eager = id == 0 || id == 4; // interface + mono
@@ -1405,27 +1400,18 @@ mod rendering_tests {
     }
 
     #[test]
-    fn missing_ballot_box_uses_hollow_square_metrics_and_ink() {
-        for bytes in [
-            &include_bytes!("../../../sysroot/System/fonts/inter-regular.ttf")[..],
-            &include_bytes!("../../../sysroot/System/fonts/jetbrains-mono.ttf")[..],
-        ] {
-            let face = load_font_data(bytes.to_vec());
-            assert_ne!(face, u32::MAX);
-            let id = face as u16;
-            for size in [12, 17, 26] {
-                let paint = |text| {
-                    let mut pixels = vec![0; 128 * 48];
-                    draw_string_buf(pixels.as_mut_ptr(), 128, 48, 0, 0, u32::MAX, id, size, text);
-                    pixels
-                };
-                assert_eq!(measure_string("A☐B", id, size), measure_string("A□B", id, size));
-                let ink = paint("☐");
-                assert!(ink.iter().any(|&pixel| pixel != 0));
-                assert!(ink == paint("□"), "wrong outline at {size}px");
-                assert!(paint("A☐B") == paint("A□B"), "wrong pen advance at {size}px");
+    fn common_symbols_and_letters_have_a_glyph() {
+        let mut lock = ManagerLock::acquire();
+        let fonts = lock.manager();
+        for face in [SYSTEM_FONT_ID, SYSTEM_FONT_BOLD, SYSTEM_FONT_MONO] {
+            for ch in "☰☐☑✔✖✉☎❮❯⋮⋯⚙✎─│█ʃŋʁҚאبԱ".chars() {
+                let (glyph, id) = fonts.resolve(face, ch, false);
+                assert!(glyph != 0 && id != SYSTEM_FONT_EMOJI, "{ch} in face {face}");
             }
-            unload_font(id);
+            // The own glyph wins, and emoji stay in colour.
+            assert_eq!(fonts.resolve(face, 'a', false).1, face);
+            assert_eq!(fonts.resolve(face, '😀', false).1, SYSTEM_FONT_EMOJI);
+            assert_eq!(fonts.resolve(face, '✔', true).1, SYSTEM_FONT_EMOJI);
         }
     }
 

@@ -57,7 +57,8 @@ in `/System/Drivers/firmware/amdgpu`.
 ## Fonts
 
 The fonts in `sysroot/System/fonts` are unmodified release files under the
-SIL Open Font License 1.1. Their licence texts lie in the same directory and
+SIL Open Font License 1.1, DejaVu Sans under the free licences of Bitstream
+Vera and Arev. Their licence texts lie in the same directory and
 are part of the image.
 
 | File | Upstream file |
@@ -65,6 +66,7 @@ are part of the image.
 | `inter-*.ttf` | `extras/ttf/Inter-*.ttf` of [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) |
 | `jetbrains-mono.ttf` | `fonts/ttf/JetBrainsMonoNL-Regular.ttf` of [JetBrains Mono 2.304](https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304) |
 | `NotoColorEmoji.ttf` | [Noto Emoji](https://github.com/googlefonts/noto-emoji) |
+| `dejavu-sans.ttf` | `ttf/DejaVuSans.ttf` of [DejaVu 2.37](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37) |
 
 ## Intel wireless firmware
 

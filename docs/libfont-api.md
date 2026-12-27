@@ -269,6 +269,7 @@ Override the auto-detected subpixel rendering setting.
 | 3 | Inter Italic | inter-italic.ttf | 0.4 MB | Lazy |
 | 4 | JetBrains Mono | jetbrains-mono.ttf | 0.2 MB | Immediate (via fontd SHM) |
 | 5 | Noto Color Emoji | NotoColorEmoji.ttf | 11 MB | Lazy |
+| 6 | DejaVu Sans | dejavu-sans.ttf | 0.7 MB | Lazy |
 
 **Immediate fonts** (Inter + mono) are loaded at startup so text rendering works without delay.
 **Lazy fonts** are loaded on first access — bold when bold text is first rendered, emoji when an emoji glyph is first encountered.
@@ -276,7 +277,10 @@ Override the auto-detected subpixel rendering setting.
 All fonts are served from fontd via shared memory. Each font file is read from disk exactly once, regardless of how many processes use it.
 
 Inter and Noto Color Emoji are used unchanged. JetBrains Mono is the variant
-without ligatures. All three are under the SIL Open Font License 1.1. The
+without ligatures. All three are under the SIL Open Font License 1.1.
+DejaVu Sans is unchanged too and under the free licences of Bitstream Vera and
+Arev. It only shows characters that a text's own font and Inter lack: symbols
+such as `☰` and `✔`, phonetic letters and further scripts. The
 licence texts lie next to the fonts, the sources are listed in
 `third_party/ORIGINS.md`. Only add fonts that may be redistributed.
 
