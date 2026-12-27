@@ -7,6 +7,7 @@ The code variant also needs Microsoft's download service and a 6 GiB disk.
 The claude-code variant needs Anthropic's, and checks a program in the Terminal
 that starts with the private home folder of an account without one.
 The calc, xboard, gimp and godot variants require a preloaded LXE base with Pillow on the host.
+The offline variant loses the network while LXE is set up.
 The claude-progress variant verifies the LXE setup UI and Dock, stopping
 before app installation. The XZoom check covers opening a window. It does not check magnification.
 """
@@ -108,7 +109,7 @@ def wait_for_reply(guest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", *SEARCHED), default="xzoom",
+    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", "offline", *SEARCHED), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
@@ -134,13 +135,14 @@ def main():
                         # The page of the app may open late on a busy host.
                         click(329, 489)
                         try:
-                            guest.wait(rb"spawn: '/System/bin/lxe' -> T", 20 if last else 8)
+                            started = guest.wait(rb"spawn: '/System/bin/lxe' -> T(\d+) ", 20 if last else 8)
                             break
                         except TimeoutError:
                             if last:
                                 guest.screenshot("no-install")
                                 raise
                     time.sleep(1)
+                    return re.search(rb"-> T(\d+) $", started)[1]
 
                 check(b"lxemanager: ui ready" not in guest.log.read_bytes(), "automatic prompt")
                 guest.key("alt-r")
@@ -247,16 +249,37 @@ def main():
                         guest.key(key)
                     time.sleep(.7)
                     install()
+                    time.sleep(3)
                     guest.key("esc")
                     guest.wait(rb"\[ERROR\] Administrator approval")
                     time.sleep(1)
                     guest.screenshot("denied")
+                    check(b"linux base ready" not in guest.log.read_bytes(), "LXE set up without approval")
                     guest.key("ret")
                     time.sleep(.8)
-                install()
+                installer = install()
                 guest.screenshot("runtime-approval")
                 click(620, 505)
                 guest.wait(rb"LXE-PROGRESS fetch ", 180)
+                if args.package == "offline":
+                    guest.send("set_link n0 off")
+                    # LXE keeps trying until the approval ends after ten minutes.
+                    guest.wait(rb"cannot create a folder for downloads", 900)
+                    guest.send("set_link n0 on")
+                    guest.wait(rb"lxe exit: tid=" + installer + rb" parent=\d+ code=1 ", 300)
+                    time.sleep(2)
+                    guest.screenshot("offline")
+                    log = guest.log.read_bytes()
+                    check(b"PROGRESS next" not in log and b"Setting up xzoom" not in log, "went on without LXE")
+                    guest.key("ret")
+                    time.sleep(8)
+                    install()
+                    guest.screenshot("asks-again")
+                    click(620, 505)
+                    guest.wait(rb"LXE-PROGRESS next 0 0", 900)
+                    guest.wait(rb"Setting up xzoom ", 300)
+                    print("PASS setting up fails without a network, the next attempt asks and works")
+                    return
                 if args.package == "claude-progress":
                     check_bootstrap(guest, click)
                     return
@@ -267,11 +290,10 @@ def main():
                     guest.screenshot(name)
                     click(766, 593)
                 guest.wait(rb"LXE-PROGRESS finish 0 0", 900)
-                launched = guest.wait(rb"spawn: '/System/bin/lxe' -> T(\d+) ", 180)
-                installer = re.search(rb"-> T(\d+) $", launched)[1]
-                time.sleep(1)
-                guest.screenshot("package-approval")
-                click(620, 505)
+                # Nobody answers a second question from here on.
+                guest.wait(rb"LXE-PROGRESS next 0 0", 180)
+                time.sleep(3)
+                guest.screenshot("one-approval")
                 if args.package in ("code", "claude-code"):
                     package = args.package.encode()
                     guest.wait(rb"lxe: verified SHA-256 for " + package, 900)
@@ -310,6 +332,31 @@ def main():
                 guest.wait(rb"execve: .*linux='/usr/bin/xzoom'")
                 guest.wait(rb"first_present tid=.*size=320x240")
                 guest.screenshot("launched")
+                print("PASS one approval for LXE and the program", flush=True)
+                # Setting up needs the environment for itself.
+                program = re.findall(rb"execve: tid=(\d+) linux='/usr/bin/xzoom'", guest.log.read_bytes())[-1]
+                guest.open_terminal()
+                guest.command("kill " + program.decode())
+                time.sleep(3)
+
+                def refused(name):
+                    guest.enter("lxe --progress apt install -y sl")
+                    time.sleep(3)
+                    guest.screenshot(name)
+                    guest.key("esc")
+                    guest.wait(rb"\[ERROR\] Administrator approval", 10)
+                    guest.wait(rb"lxe exit: tid=\d+ parent=\d+ code=77 ", 10)
+                    print("PASS", name, flush=True)
+
+                refused("the next package asks again")
+                guest.enter("lxe --progress setup")
+                time.sleep(3)
+                guest.screenshot("setup-alone")
+                click(620, 505)
+                guest.wait(rb"linux base ready", 30)
+                guest.wait(rb"lxe exit: tid=\d+ parent=\d+ code=0 ", 600)
+                time.sleep(2)
+                refused("setting up alone does not cover packages")
 
 
 if __name__ == "__main__":

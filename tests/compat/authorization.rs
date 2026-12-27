@@ -3,6 +3,8 @@
 #![no_std]
 #![no_main]
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use anyos_std::{
     authorization::{Action::*, Prompt},
     fs, println, process,
@@ -16,6 +18,9 @@ const ERROR: u32 = u32::MAX;
 
 fn main() {
     let uid = process::getuid();
+    if process::args(&mut [0; 64]) == "child" {
+        process::exit(if LinuxSetup.allowed() { 1 } else { 42 });
+    }
     if uid == 0 {
         assert!(LinuxRuntime.allowed() && WindowsRuntime.allowed());
         let _right = LinuxRuntime.request().unwrap();
@@ -73,6 +78,35 @@ fn main() {
     assert_eq!(fs::unlink(FILE), ERROR);
     assert_eq!(fs::read_to_vec(FILE).unwrap(), b"abc");
     println!("APPROVAL_SCOPED_OK");
+    setup_and_program();
+    println!("APPROVAL_SETUP_OK");
+}
+
+/// One answer for LXE and a program. It counts for this thread alone and is
+/// no answer to any other question.
+fn setup_and_program() {
+    println!("APPROVAL_SETUP_READY");
+    let approval = LinuxSetup.request().unwrap();
+    assert!(LinuxSetup.allowed());
+    assert!(!LinuxRuntime.allowed() && !LinuxPackages.allowed() && !WindowsRuntime.allowed());
+    let fd = fs::open(FILE, WRITE);
+    assert_ne!(fd, ERROR);
+    fs::close(fd);
+    let child = process::spawn("/System/bin/authtest", "authtest child");
+    assert_eq!(process::waitpid(child), 42);
+    process::Thread::spawn(other_thread, "other").unwrap().join();
+    assert_eq!(OTHER_THREAD.load(Ordering::Acquire), 1);
+    drop(approval);
+    assert!(!LinuxSetup.allowed());
+    assert_eq!(fs::open(FILE, WRITE), ERROR);
+}
+
+/// 1: refused, 2: allowed.
+static OTHER_THREAD: AtomicU32 = AtomicU32::new(0);
+
+fn other_thread() {
+    let open = fs::open(FILE, WRITE) != ERROR;
+    OTHER_THREAD.store(if open || LinuxSetup.allowed() { 2 } else { 1 }, Ordering::Release);
 }
 
 /// Everybody starts what is in `/Applications`, and `/` holds the system.

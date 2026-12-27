@@ -66,6 +66,17 @@ pub fn acquire_gui(config: &mut LxeConfig, mut waiting: impl FnMut() -> bool) ->
     acquire(config, LeaseKind::Run, "BEGIN_RUN gui", Some(&mut waiting))
 }
 
+/// Asks an administrator. The approval holds for this thread.
+pub(crate) fn approve(action: Action) -> Result<Approval, String> {
+    action.request().map_err(|error| {
+        if crate::package::REPORT_PROGRESS.load(core::sync::atomic::Ordering::Relaxed) {
+            anyos_std::println!("[ERROR] {}", error);
+            process::exit(APPROVAL_FAILED);
+        }
+        String::from(error)
+    })
+}
+
 /// Only setting up, repairing and deleting the environment wait until no Linux
 /// program runs. Package changes merely wait for each other.
 pub fn acquire_write(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease, String> {
@@ -78,15 +89,11 @@ pub fn acquire_write(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease
             "manager-delete" => Action::LinuxRemoval,
             _ => Action::LinuxPackages,
         };
-        match action.request() {
-            Ok(approval) => Some(approval),
-            Err(error) => {
-                if crate::package::REPORT_PROGRESS.load(core::sync::atomic::Ordering::Relaxed) {
-                    anyos_std::println!("[ERROR] {}", error);
-                    process::exit(APPROVAL_FAILED);
-                }
-                return Err(String::from(error));
-            }
+        // `--with-setup` asked for both at once. No other approval counts here.
+        if matches!(action, Action::LinuxRuntime | Action::LinuxPackages) && Action::LinuxSetup.allowed() {
+            None
+        } else {
+            Some(approve(action)?)
         }
     };
     let (kind, verb) = match label {

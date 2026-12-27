@@ -182,7 +182,7 @@
   "Less": "Moins",
   "Installation details": "Détails de l’installation",
   "Administrator approval was not granted.": "L’autorisation de l’administrateur manque.",
-  "Administrator approval was not granted. Installation stopped.": "L’autorisation de l’administrateur manque. L’installation a été arrêtée.",
+  "Administrator approval was not granted. Choose Get to try again.": "L’autorisation de l’administrateur manque. Choisissez « Obtenir » pour réessayer.",
   "Animations": "Animations",
   "Automatic": "Automatique",
   "Off": "Désactivé",

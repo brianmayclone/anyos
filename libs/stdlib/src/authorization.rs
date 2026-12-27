@@ -21,6 +21,8 @@ pub enum Action {
     /// Try drivers from outside in a session of its own. Only Remote Driver
     /// Assistance may ask, see `driver_visit`.
     DriverVisit = 10,
+    /// Set up LXE and install the program that needs it.
+    LinuxSetup = 11,
 }
 
 const WAIT: u32 = 1;
@@ -102,6 +104,7 @@ impl Prompt {
             8 => Action::RemoveDriver,
             9 => Action::Applications,
             10 => Action::DriverVisit,
+            11 => Action::LinuxSetup,
             _ => return None,
         };
         let mut subject = [0u8; 64];

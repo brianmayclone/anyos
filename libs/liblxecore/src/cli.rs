@@ -1,6 +1,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::{fs, print, println, process};
+use anyos_std::{authorization::Action, fs, print, println, process};
 
 use crate::config::LxeConfig;
 use crate::daemon;
@@ -60,11 +60,13 @@ pub fn run_cli(raw: &str) {
     let mut verbose = false;
     // Only consume LXE options before the command. In particular,
     // `lxe run /usr/bin/gcc -v` must pass -v to the Linux process.
+    let mut with_setup = false;
     let mut args = raw.split_ascii_whitespace().peekable();
     while let Some(&option) = args.peek() {
         match option {
             "--verbose" | "-v" => verbose = true,
             "--progress" => crate::package::REPORT_PROGRESS.store(true, core::sync::atomic::Ordering::Relaxed),
+            "--with-setup" => with_setup = true,
             _ => break,
         }
         args.next();
@@ -74,6 +76,24 @@ pub fn run_cli(raw: &str) {
         Some("run" | "gui" | "desktop-run" | "chrome") => LxeConfig::launch_paths(),
         _ => LxeConfig::load(),
     };
+
+    // Setting up and the command share one approval. The kernel binds it to
+    // this thread, so both have to happen in this process. It ends with it.
+    let _approval = with_setup.then(|| {
+        let approval = daemon::approve(Action::LinuxSetup).unwrap_or_else(|error| {
+            log_fatal!("lxe setup: {}", error);
+            process::exit(1);
+        });
+        if !init(&mut config, false, verbose) {
+            drop(approval);
+            process::exit(1);
+        }
+        config = LxeConfig::load();
+        if crate::package::REPORT_PROGRESS.load(core::sync::atomic::Ordering::Relaxed) {
+            println!("LXE-PROGRESS next 0 0");
+        }
+        approval
+    });
 
     match argv.first().copied() {
         None | Some("help") | Some("--help") | Some("-h") => usage(),
