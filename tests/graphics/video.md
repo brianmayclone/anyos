@@ -69,4 +69,10 @@ seeking and scaling, run the following commands.
 ```sh
 rustc --edition 2021 --test tests/graphics/video_clock.rs -o build/video-clock
 build/video-clock
+rustc --edition 2021 --test tests/media/sound.rs -o build/media-sound
+build/media-sound
 ```
+
+The second test plays ten minutes of picture and sound with a sound device whose
+clock is off by up to 1 percent. Both stay less than 50 ms apart. In the guest,
+`--bench` prints the largest distance as `max_skew_ms`.

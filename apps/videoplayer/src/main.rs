@@ -6,10 +6,11 @@
 #![no_main]
 
 mod clock;
-use anyos_std::{format, fs, sys::uptime_ms, Vec};
+use anyos_std::{audio, format, fs, sys::uptime_ms, Vec};
 use anyui::Widget;
 use clock::{frame_ms, Playback, Update};
 use libanyui_client as anyui;
+use libvideo::{sound::SoundTrack, AudioDecoder};
 
 anyos_std::entry!(main);
 
@@ -19,6 +20,8 @@ const CONTROLS_H: u32 = 46;
 /// Small videos get a window in which the controls have room.
 const MIN_W: u32 = 480;
 const MIN_H: u32 = 270;
+/// Sound waiting in the system, against pictures that take long to decode.
+const SOUND_AHEAD: u64 = 120;
 
 enum Source {
     Video(libvideo::Decoder),
@@ -140,8 +143,25 @@ impl Clip {
     }
 }
 
+/// The sound of the video, if it has any and the computer can play it.
+fn open_sound(clip: &Clip, path: &str) -> Option<SoundTrack<AudioDecoder>> {
+    if !matches!(clip.source, Source::Video(_)) || !audio::audio_is_available() {
+        return None;
+    }
+    let mut decoder = AudioDecoder::open(fs::File::open(path).ok()?)?;
+    // A file without sound only shows here.
+    let mut probe = buffer(8192)?;
+    (decoder.next_pcm(&mut probe).ok()?.is_some() && decoder.seek_ms(0)).then(|| SoundTrack::new(decoder))
+}
+
 struct AppState {
     clip: Clip,
+    sound: Option<SoundTrack<AudioDecoder>>,
+    volume: u32,
+    muted: bool,
+    max_skew: u64,
+    btn_volume: anyui::IconButton,
+    sld_volume: anyui::Slider,
     clock: Playback,
     pixels: [Vec<u32>; 2],
     canvas: anyui::Canvas,
@@ -204,6 +224,7 @@ fn main() {
     let Some(clip) = Clip::open(file) else {
         return error(bench, "unsupported or corrupt video");
     };
+    let sound = open_sound(&clip, path);
     let Some(len) = clip.width.checked_mul(clip.height).filter(|n| *n != 0) else {
         return error(bench, "invalid dimensions");
     };
@@ -248,6 +269,19 @@ fn main() {
     let btn_play = tool(anyui::DOCK_LEFT, "Play/Pause", || app().toggle());
     let btn_loop = tool(anyui::DOCK_RIGHT, "Loop", || app().set_loop(!app().looping));
 
+    let sld_volume = anyui::Slider::new(100);
+    sld_volume.set_dock(anyui::DOCK_RIGHT);
+    sld_volume.set_size(76, 30);
+    sld_volume.set_margin(2, 0, 8, 0);
+    sld_volume.set_tooltip(anyos_std::i18n::t("Volume"));
+    sld_volume.on_value_changed(|e| app().set_volume(e.value.min(100), false));
+    controls.add(&sld_volume);
+    let btn_volume = tool(anyui::DOCK_RIGHT, "Mute", || app().set_volume(app().volume, !app().muted));
+    if sound.is_none() {
+        sld_volume.set_visible(false);
+        btn_volume.set_visible(false);
+    }
+
     let lbl_time = anyui::Label::new("0:00 / 0:00");
     lbl_time.set_dock(anyui::DOCK_RIGHT);
     lbl_time.set_size(104, 30);
@@ -277,6 +311,12 @@ fn main() {
         APP = Some(AppState {
             clock: Playback::new(clip.fps_milli, clip.duration),
             clip,
+            sound,
+            volume: 100,
+            muted: false,
+            max_skew: 0,
+            btn_volume,
+            sld_volume,
             pixels: [front, back],
             canvas,
             canvas_size: (0, 0),
@@ -298,6 +338,7 @@ fn main() {
     }
     app().show_playing(true);
     app().set_loop(!bench);
+    app().set_volume(100, false);
     let mut mb = anyui::MenuBarBuilder::new()
         .menu(anyos_std::i18n::t("File"))
         .item(1, anyos_std::i18n::t("Quit"), 0)
@@ -326,6 +367,8 @@ fn main() {
             anyui::KEY_HOME => a.seek(0, a.clock.playing),
             anyui::KEY_LEFT => a.seek(pos.saturating_sub(1000), a.clock.playing),
             anyui::KEY_RIGHT => a.seek(pos.saturating_add(1000), a.clock.playing),
+            anyui::KEY_UP => a.set_volume((a.volume + 5).min(100), false),
+            anyui::KEY_DOWN => a.set_volume(a.volume.saturating_sub(5), a.muted),
             _ => {}
         }
     });
@@ -334,6 +377,7 @@ fn main() {
         let a = app();
         a.show_playing(a.clock.playing);
         a.set_loop(a.looping);
+        a.set_volume(a.volume, a.muted);
     });
     win.on_close(|_| anyui::quit());
     anyui::set_timer(4, || {
@@ -344,6 +388,7 @@ fn main() {
         }
     });
     anyui::run();
+    audio::audio_stop();
     // Global state does not run Drop at process exit.
     unsafe {
         APP = None;
@@ -354,6 +399,60 @@ impl AppState {
     fn playing(&mut self, playing: bool) {
         self.clock.set_playing(uptime_ms(), playing);
         self.show_playing(playing);
+        if !playing {
+            self.restart_sound();
+        }
+    }
+
+    /// Nothing that waits in the system is heard any more. The sound goes on
+    /// where the picture is.
+    fn restart_sound(&mut self) {
+        let Some(sound) = &mut self.sound else { return };
+        audio::audio_stop();
+        if !sound.seek(self.clock.position + self.clock.origin()) {
+            self.sound = None;
+        }
+    }
+
+    fn play_sound(&mut self) {
+        let Some(sound) = &mut self.sound else { return };
+        if !self.clock.playing || !self.clock.visible() {
+            return;
+        }
+        let now = self.clock.position + self.clock.origin();
+        let write = |pcm: &[i16]| {
+            // The output format is little-endian i16, the layout of the slice.
+            let bytes = unsafe { core::slice::from_raw_parts(pcm.as_ptr().cast(), core::mem::size_of_val(pcm)) };
+            audio::audio_write(bytes) as usize / 4
+        };
+        if sound.pump(now, now + SOUND_AHEAD, write).is_err() {
+            anyos_std::println!("videoplayer: the sound cannot be decoded");
+            self.sound = None;
+            return;
+        }
+        if let Some(heard) = sound.heard(audio::audio_pending_frames() as usize) {
+            let heard = heard.saturating_sub(self.clock.origin());
+            if self.clock.position > 1000 {
+                self.max_skew = self.max_skew.max(self.clock.position.abs_diff(heard));
+            }
+            self.clock.follow(heard);
+        }
+    }
+
+    fn set_volume(&mut self, volume: u32, muted: bool) {
+        self.volume = volume;
+        self.muted = muted;
+        let shown = if muted { 0 } else { volume };
+        if let Some(sound) = &mut self.sound {
+            sound.gain = shown as f32 / 100.;
+        }
+        self.sld_volume.set_state(shown);
+        let glyph = match shown {
+            0 => "volume-off",
+            1..=50 => "volume-2",
+            _ => "volume",
+        };
+        self.btn_volume.set_system_icon(glyph, anyui::IconType::Outline, anyui::theme::colors().text, 19);
     }
 
     fn show_playing(&self, playing: bool) {
@@ -391,6 +490,9 @@ impl AppState {
         }
         self.clock.seek(target);
         self.playing(play);
+        if play {
+            self.restart_sound();
+        }
     }
 
     fn tick(&mut self) -> Result<(), &'static str> {
@@ -408,6 +510,7 @@ impl AppState {
                 result
             })
             .map_err(|_| "decode failed or empty stream")?;
+        self.play_sound();
 
         if action == Update::Present || (self.resize && self.clock.visible()) {
             let time = uptime_ms();
@@ -419,10 +522,11 @@ impl AppState {
             self.update_controls();
             if self.bench {
                 anyos_std::println!(
-                    "VIDEO_OK frames={} dropped={} elapsed_ms={} decoded={} width={} height={} fps_milli={} duration_ms={} last_pts_ms={} decode_ms={} blit_ms={}",
+                    "VIDEO_OK frames={} dropped={} elapsed_ms={} decoded={} width={} height={} fps_milli={} duration_ms={} last_pts_ms={} decode_ms={} blit_ms={} sound={} max_skew_ms={}",
                     self.clock.displayed, self.clock.dropped, uptime_ms().wrapping_sub(start), self.decoded,
                     self.clip.width, self.clip.height, self.clip.fps_milli, self.clip.duration,
-                    self.clock.pts.unwrap_or(0), self.decode_ms, self.blit_ms
+                    self.clock.pts.unwrap_or(0), self.decode_ms, self.blit_ms,
+                    self.sound.is_some() as u32, self.max_skew
                 );
                 anyui::quit();
             } else if self.looping {
