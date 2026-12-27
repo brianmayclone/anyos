@@ -1,7 +1,7 @@
 //! How long the services of WXE take, for the verbose log. Counts alone do
 //! not tell what makes a program slow. The time runs from entry to return and
 //! contains waiting, page faults and other threads on the same processor.
-use crate::arch::x86::pit;
+use crate::arch::hal::cycles;
 use alloc::{string::String, vec::Vec};
 use core::fmt::Write;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -25,19 +25,19 @@ fn largest(rows: impl Iterator<Item = (usize, u64, u32)>) -> Vec<(usize, u64, u3
 /// Run a service and add its time. Every ten seconds one line names the
 /// services that took most since the start of the system.
 pub(super) fn measured(nr: u32, serve: impl FnOnce() -> u64) -> u64 {
-    let begun = pit::rdtsc();
+    let begun = cycles::now();
     let result = serve();
     let index = nr as usize;
     if index >= SERVICES {
         return result;
     }
     // Processors may differ by a few cycles.
-    CYCLES[index].fetch_add(pit::rdtsc().saturating_sub(begun), Relaxed);
+    CYCLES[index].fetch_add(cycles::now().saturating_sub(begun), Relaxed);
     CALLS[index].fetch_add(1, Relaxed);
     let now = crate::syscall::handlers::sys_uptime_ms();
     let last = REPORTED.load(Relaxed);
     if crate::drivers::serial::is_verbose() && now.wrapping_sub(last) >= REPORT_MS && REPORTED.compare_exchange(last, now, Relaxed, Relaxed).is_ok() {
-        let per_ms = (pit::tsc_hz() / 1000).max(1);
+        let per_ms = (cycles::per_second() / 1000).max(1);
         let mut line = String::new();
         for (service, cycles, calls) in largest((0..SERVICES).map(|i| (i, CYCLES[i].load(Relaxed), CALLS[i].load(Relaxed)))) {
             let _ = write!(line, " {service:#06x}={}ms/{calls}", cycles / per_ms);

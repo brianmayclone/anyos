@@ -4,6 +4,7 @@
 //! All cross-platform kernel code should use `arch::hal::*` instead of
 //! directly referencing `arch::x86::*` or `arch::arm64::*`.
 
+pub(crate) mod cycles;
 pub(crate) mod device;
 mod tlb;
 pub(crate) use tlb::{answer_flush, flush_every_address_space, forget_program_elsewhere};

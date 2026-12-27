@@ -2,16 +2,7 @@
 
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Access {
-    Done,
-    /// Nothing is mapped there right now.
-    Absent,
-    /// Device memory, or a page that other processes share.
-    Denied,
-    /// Another processor changes page tables. Release all locks and retry.
-    Busy,
-}
+pub(crate) use super::access::Access;
 
 /// Read or write within one page of the address space `cr3`. Page protection
 /// is ignored, so that breakpoints can go into program code. A page that is

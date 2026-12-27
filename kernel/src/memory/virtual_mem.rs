@@ -1832,6 +1832,7 @@ mod forking;
 include!("virtual_mem/frames.rs");
 pub use forking::{ForkGate, LayoutChange};
 pub(crate) use forking::is_forking;
+mod access;
 pub(crate) mod debug_access;
 pub(crate) mod foreign;
 pub(crate) mod blocks;

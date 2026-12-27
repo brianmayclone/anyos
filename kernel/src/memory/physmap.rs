@@ -85,7 +85,6 @@ static JOIN_PDPT: AtomicU64 = AtomicU64::new(0);
 static JOIN_NEXT: crate::sync::spinlock::Spinlock<u64> = crate::sync::spinlock::Spinlock::new(0);
 
 /// Frames in each block passed to join().
-#[cfg(target_arch = "x86_64")]
 pub const JOIN_FRAMES: usize = (HUGE_PAGE_SIZE / 4096) as usize;
 
 /// Map naturally aligned 2 MiB blocks one after the other, for data larger
@@ -131,6 +130,12 @@ pub fn join(blocks: &[PhysAddr]) -> Option<*mut u8> {
     }
     *next = end;
     Some((JOIN_BASE + start) as *mut u8)
+}
+
+/// ARM64 has no such window yet. Large images need one run of frames.
+#[cfg(target_arch = "aarch64")]
+pub fn join(_blocks: &[PhysAddr]) -> Option<*mut u8> {
+    None
 }
 
 /// Page-table entry flags. Defined locally so this module is
