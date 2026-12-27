@@ -115,7 +115,7 @@ tried. **✗** means that it did not get that far.
 | Pocket Foundry | 0.9.7 | ARM64 | ✓ | **?** Opened, but calls the package from the store a modified copy. It was not continued. |
 | PPSSPP | v2.0 | x86-64 | ✓ | **✓** Installed a free game from the built-in store and started it. |
 | Puzzle Games | 2.0.9 | x86-64 | ✓ | **✓** Flutter. Scored in a math game. In the puzzle Slitherlink no line appeared after a click or a drag. |
-| PySolFC | 3.7.0 | ARM64 | ✓ | **✗** Python 3.14. Still unpacking its help files after more than 35 seconds. No game was reached. |
+| PySolFC | 3.7.0 | ARM64 | ✓ | **✓** Python 3.14. Opened a game of Klondike and turned cards of the stock. The first start unpacks the game and takes about 50 seconds, later ones about 15 seconds. |
 | Queens | 1.0.12 | x86-64 | ✓ | **✓** Solved the first level. |
 | Quiet Grid: Logic Puzzles | 1.17.0 | x86-64 | ✓ | **✓** Played some moves of 2048 with swipes. |
 | RetroArch | 1.22.2 | x86-64 | ✓ | **✓** Loaded a core from the internet, the free game 2048, and played it with the keyboard. |

@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**498 app and platform combinations** · 215 Linux · 44 Windows · 215 Android · 24 macOS
+**499 app and platform combinations** · 215 Linux · 44 Windows · 216 Android · 24 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -337,7 +337,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [GoDroid 1.6.1](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Played moves against GNU Go, which runs as an ARM64 program of its own. |
 | [Armbat 0.2.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its empty start page. No app was added. |
 | [OsmAnd~ 5.5.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Skipped the first download and opened the overview map with its towns. No detailed map was loaded. |
-| [Fennec F-Droid 162.0.0](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
+| [Fennec F-Droid 162.0.0](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | [Aurora Store 4.8.6](axe/apps.md) | Android · AXE | ? | ? | Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | [Wikipedia r/50625-r-2026-12-14](axe/apps.md) | Android · AXE | ✓ | ✓ | Searched, opened the article of the day with its pictures and scrolled in it. |
 | [SuperTuxKart 1.4](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Clicked through the menus and drove in the tutorial race with music. |
@@ -352,7 +352,8 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Baby Dots 1.10.0](axe/apps.md) | Android · AXE | ? | ✓ | The moving shapes appear, which is all the app is for. |
 | [Lichess 0.32.4](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
 | [Matewave: Offline Chess & AI 2.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a move against the computer, which answered. |
-| [PySolFC 3.7.0](axe/apps.md) | Android · AXE | ? | ✗ | ARM64. Python 3.14. Still unpacking its help files after more than 35 seconds. No game was reached. |
+| [Counted 3.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ? | ARM64. Opened the first introduction page and closed. No expense was entered. |
+| [PySolFC 3.7.0](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Python 3.14. Opened a game of Klondike and turned cards of the stock. The first start unpacks the game and takes about 50 seconds, later ones about 15 seconds. |
 | [Termux 0.119.0-beta.3](axe/apps.md) | Android · AXE | ? | ✗ | The setup stops because two of its files differ only in letter case. |
 | [Thunderbird: Free Your Inbox 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to the page for a new account. |
 | [Element X - Secure Chat & Call 26.12.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
@@ -416,9 +417,9 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [mpv-android 2026-09-17-release](axe/apps.md) | Android · AXE | ? | ✓ | Played a film with sound that was opened from Finder. |
 | [2048 (Privacy Friendly) 1.4.2](axe/apps.md) | Android · AXE | ? | ✓ | Played some moves with swipes and scored. |
 | [21Life 9.3.2](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page with sign-in and quick game. Nothing was played. |
-| [99Managers Futsal Edition v1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Godot. Created a manager, took over a team and reached the season overview. The first start takes more than 20 seconds. |
+| [99Managers Futsal Edition v1.0.0](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Godot. Created a manager, took over a team and reached the season overview. The first start takes more than 20 seconds. |
 | [Arrow Escape: Infinite Puzzle 1.0.16](axe/apps.md) | Android · AXE | ? | ✓ | Sent the first arrows off the board in the first level. |
-| [Bati: Fitness RPG 3.1.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Named a village and went on to the questions about training. No training was entered. |
+| [Bati: Fitness RPG 3.1.0](axe/apps.md) | Android · AXE | ✓ | ? | ARM64. Named a village and went on to the questions about training. No training was entered. |
 | [Block Blast 1.0.7](axe/apps.md) | Android · AXE | ? | ✓ | Placed a block in the first level and got points for it. |
 | [Block Sort - Reassemble Grid 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Turned a piece and placed it in the first level. |
 | [Cards With Cats 1.6.1](axe/apps.md) | Android · AXE | ? | ✓ | Passed cards to another player in a game of Hearts. |

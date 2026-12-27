@@ -47,6 +47,10 @@ def unpack_headers(package, target, folder="boost"):
     raise RuntimeError(f"no data in {package.name}")
 
 
+# Threads may still run ARM64 code while the process ends, and need all tables.
+ENDLESS = "-fno-c++-static-destructors"
+
+
 def musl_flags(cache, work):
     """Compiler flags for static programs with musl, for C and in addition for C++."""
     sys.path.insert(0, str(ROOT / "system/mxe"))
@@ -66,7 +70,7 @@ def musl_flags(cache, work):
         (kernel / name).symlink_to(place)
     # Threads may still translate while the process ends. So nothing is destroyed then.
     c = ["--target=x86_64-linux-musl", "-nostdlibinc", "-isystem", f"{headers}/usr/include/x86_64-linux-musl", "-isystem", kernel]
-    cxx = ["-fno-c++-static-destructors", "-nostdinc++", "-isystem", config, "-isystem", LLVM / "libcxx/include",
+    cxx = [ENDLESS, "-nostdinc++", "-isystem", config, "-isystem", LLVM / "libcxx/include",
            "-isystem", LLVM / "libcxxabi/include"]
     sources = [LLVM / f"libcxx/src/{s}.cpp" for s in libraries.CXX] + [LLVM / f"libcxxabi/src/{s}.cpp" for s in libraries.ABI]
     return c, cxx, sources
@@ -112,9 +116,9 @@ def library(cache, ndk, musl, jobs, work, out):
         toolchain.write_text("\n".join((
             "set(CMAKE_SYSTEM_NAME Android)", "set(CMAKE_SYSTEM_VERSION 1)", "set(CMAKE_SYSTEM_PROCESSOR x86_64)",
             f'set(CMAKE_C_COMPILER "{ndk}/x86_64-linux-android34-clang")', f'set(CMAKE_CXX_COMPILER "{cxx}")',
-            f'set(CMAKE_AR "{ar}")', f'set(CMAKE_RANLIB "{ndk}/llvm-ranlib")')) + "\n")
+            f'set(CMAKE_CXX_FLAGS_INIT "{ENDLESS}")', f'set(CMAKE_AR "{ar}")', f'set(CMAKE_RANLIB "{ndk}/llvm-ranlib")')) + "\n")
         options.append(f"-DCMAKE_TOOLCHAIN_FILE={toolchain}")
-    flags, objects = [], []
+    flags, objects = [ENDLESS] if ndk else [], []
     if musl:
         cxx = os.getenv("MXE_CLANG", "clang")
         c, extra, sources = musl_flags(cache, work)
