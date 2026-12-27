@@ -11,6 +11,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **App Store without the Android system files:** Android apps are no longer offered there. Before, a few could be installed in a limited mode that lost their data, among them the authenticator Aegis. What is installed already still opens.
 - **Scripts:** `cd` accepts variables, also with blanks in the name (`cd "$folder"`).
 - The first Linux program from the App Store asks for the administrator once. The answer covers setting up LXE and installing that program.
+- **The second update in a row no longer fails for lack of room.** anyOS keeps the kernel from before an update on the small boot volume. There was no room for a third one, so the next update could stop after the whole download. anyOS now removes the older copy first, and checks the room before the download.
+- **The screen after a crash is visible in every virtual machine.** With the graphics of QEMU and VirtualBox, it could be drawn into the hidden half of the memory of the card.
 
 ## 0.5.6893 (2026-12-27)
 

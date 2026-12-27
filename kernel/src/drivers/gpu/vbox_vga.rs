@@ -671,6 +671,7 @@ impl GpuDriver for VBoxVgaGpu {
         }
         self.front_page ^= 1;
         let y_offset = self.front_page * self.height;
+        super::bochs_vga::MOVED.store(y_offset != 0, core::sync::atomic::Ordering::Release);
         dispi_write(VBE_DISPI_INDEX_Y_OFFSET, y_offset as u16);
     }
 

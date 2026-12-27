@@ -50,6 +50,7 @@ fn install(src: &Source, size: u32, changes: &[Change], buf: &mut [u8]) -> Resul
     if !stat(&path)?.is_some_and(|s| s[0] == 0 && s[1] == size) {
         return Err("signature");
     }
+    make_room(changes)?;
     let input = File::open(&path).map_err(|_| "storage")?;
     let mut progress = 65;
     for (i, c) in changes.iter().enumerate() {
@@ -62,12 +63,26 @@ fn install(src: &Source, size: u32, changes: &[Change], buf: &mut [u8]) -> Resul
     }
     drop(input);
     fs::sync();
+    publish(HERE, changes)
+}
+
+/// The boot volume holds two kernels, not three. The one from before the last
+/// update goes before the new one is written. The running one stays.
+fn make_room(changes: &[Change]) -> Result<()> {
     for c in changes {
         if c.target == EFI && stat(&c.backup)?.is_some() && fs::unlink(&c.backup) != 0 {
             return Err("storage");
         }
     }
-    publish(HERE, changes)
+    Ok(())
+}
+
+/// Whether the new kernel fits on the boot volume, asked before the download.
+fn fits(changes: &[Change]) -> Result<bool> {
+    let Some(kernel) = changes.iter().find(|c| c.target == EFI) else { return Ok(true) };
+    let old = stat(&kernel.backup)?.map_or(0, |s| s[1] as u64);
+    let free = fs::statfs("/boot").ok_or("storage")?.free_bytes;
+    Ok(free + old >= kernel.file.size as u64 + 64 * 1024)
 }
 
 pub fn execute(src: &Source, plan: &Manifest, apply: bool) -> Result<()> {
@@ -142,7 +157,7 @@ fn exchange(src: &Source, plan: &Manifest, apply: bool) -> Result<()> {
         + if src.online { plan.size as u64 } else { 0 }
         + changes.len() as u64 * 8192
         + 8 * 1024 * 1024;
-    if fs::statfs("/").ok_or("storage")?.free_bytes < needed {
+    if fs::statfs("/").ok_or("storage")?.free_bytes < needed || !fits(&changes)? {
         return Err("storage");
     }
     let result = install(src, plan.size, &changes, &mut buf);
