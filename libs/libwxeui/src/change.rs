@@ -107,6 +107,8 @@ pub unsafe fn copy_changed(
 
 #[test]
 fn only_the_difference_is_copied() {
+    extern crate std;
+    use std::{vec, vec::Vec};
     let (w, h) = (67, 41);
     let old: Vec<u32> = (0..w * h).map(|i| i as u32 * 7).collect();
     let run = |dest: &mut Vec<u32>, new: &[u32], known| unsafe {
