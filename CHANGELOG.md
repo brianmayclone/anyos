@@ -27,9 +27,11 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Finder:** a file stays selected when it gets a new name or when a copy in the background ends. Before, the file in the same row was selected, and Delete took that one.
 - **Icon Browser:** shows all symbols while scrolling, not only the first 60, and uses the whole width of the window. They appear at once.
 - **Service Manager:** the helper for virtual machines (`vdagent`) is no longer listed as failed on computers that do not need it.
-- **Event Viewer:** messages use the width of the window. **Disk Usage** no longer offers the device folder.
+- **Disk Usage** no longer offers the device folder.
 - **Finder:** asks only once before it deletes something on a USB stick or a memory card.
 - **Power button of the computer:** while anyOS starts, pressing it no longer puts the computer to sleep. On the sign-in screen it opens a menu with *Sleep*, *Restart* and *Shut Down*. The button at the top right of that screen opens the same menu, it switched the computer off at once before.
+- **Tables:** in Event Viewer, Notifications, Clipboard, AMI Console, Config Explorer and the FTP settings, the column with the text takes the free width of the window. **FTP settings** say *Read and write* instead of `rw`.
+- Calculator, Minesweeper, Mouse Test and the windows that install a program can no longer be maximized. Their contents stayed small in a corner.
 - **AMI Console:** the selected row is readable in the light design.
 - **Numbers:** About anyOS, anyBench and anySonar write decimals the way the chosen language does.
 - **App Store:** at half the width of a small screen the apps stand in one column instead of being cut off.

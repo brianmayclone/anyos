@@ -984,6 +984,8 @@ fn on_submit(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)  // Enter o
 
 ```rust
 ColumnDef::new(header: &str) -> Self
+// The column takes the room that the others leave, at least its width
+fn fill(self) -> Self
 fn width(self, w: u32) -> Self           // Default: 100
 fn align(self, a: u8) -> Self            // ALIGN_LEFT/CENTER/RIGHT
 fn numeric(self) -> Self                 // Enable numeric sort

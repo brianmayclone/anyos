@@ -221,10 +221,10 @@ anyos_std::global_app_state!(AppState);
 
 fn perm_str(can_read: bool, can_write: bool) -> &'static str {
     match (can_read, can_write) {
-        (true, true) => "rw",
-        (true, false) => "r",
-        (false, true) => "w",
-        _ => "-",
+        (true, true) => i18n::t("Read and write"),
+        (true, false) => i18n::t("Only read"),
+        (false, true) => i18n::t("Write only"),
+        _ => i18n::t("No access"),
     }
 }
 
@@ -532,8 +532,8 @@ fn main() {
     shares_grid.set_margin(8, 8, 8, 0);
     shares_grid.set_columns(&[
         ColumnDef::new(i18n::t("User")).width(120),
-        ColumnDef::new(i18n::t("Path")).width(WIN_W - 300),
-        ColumnDef::new(i18n::t("Access")).width(90),
+        ColumnDef::new(i18n::t("Path")).width(WIN_W - 350).fill(),
+        ColumnDef::new(i18n::t("Access")).width(140),
     ]);
     shares_grid.set_row_height(28);
     shares_grid.set_selection_mode(ui::SELECTION_SINGLE);

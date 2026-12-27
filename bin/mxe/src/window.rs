@@ -222,7 +222,7 @@ pub fn stopped(bundle: &str, name: &str) {
 }
 
 fn open(title: &str) -> (ui::Window, ui::View) {
-    let win = ui::Window::new_with_flags(title, -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
+    let win = ui::Window::new_with_flags(title, -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE);
     let v = ui::View::new();
     v.set_dock(ui::DOCK_FILL);
     v.set_color(ui::theme::colors().window_bg);

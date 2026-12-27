@@ -98,7 +98,7 @@ pub fn stopped(id: &str, reason: &str) {
         return;
     }
     let title = apps::find(id).map_or_else(|| String::from(t("Android App")), |app| app.title);
-    let win = ui::Window::new_with_flags(&title, -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
+    let win = ui::Window::new_with_flags(&title, -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE);
     let _dock = crate::dock_icon::publish(128, 128, &crate::play::icon_pixels(true));
     let v = ui::View::new();
     v.set_dock(ui::DOCK_FILL);
@@ -191,7 +191,7 @@ pub fn show(path: &str) {
     if !ui::init() {
         return;
     }
-    let win = ui::Window::new_with_flags(t("Install Android App"), -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
+    let win = ui::Window::new_with_flags(t("Install Android App"), -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE);
     let _dock = ui::Icon::load_scaled("/System/media/icons/apps/anypkg.ico", 128).and_then(|icon| {
         let bytes: anyos_std::Vec<u8> = icon.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
         crate::dock_icon::publish(icon.width, icon.height, &bytes)

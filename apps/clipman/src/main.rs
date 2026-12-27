@@ -927,7 +927,7 @@ fn main() {
         anyui::ColumnDef::new("#")
             .width(40)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new(i18n::t("Content")).width(400),
+        anyui::ColumnDef::new(i18n::t("Content")).width(400).fill(),
         anyui::ColumnDef::new(i18n::t("Time")).width(140),
     ]);
 

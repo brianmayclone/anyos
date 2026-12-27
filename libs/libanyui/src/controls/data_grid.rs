@@ -109,6 +109,8 @@ pub struct Column {
     pub min_width: u32,
     pub align: CellAlign,
     pub sort_type: SortType,
+    /// Takes the room that the other columns leave, but at least this much
+    pub fill: Option<u32>,
 }
 
 /// Row selection mode.
@@ -276,7 +278,7 @@ impl DataGrid {
     pub fn set_columns_from_data(&mut self, data: &[u8]) {
         self.columns.clear();
         self.display_order.clear();
-        // Format: header\x1Fwidth\x1Falign[\x1Fsort_type]\x1E...
+        // Format: header\x1Fwidth\x1Falign[\x1Fsort_type[\x1Ffill]]\x1E...
         for (i, col_data) in data.split(|&b| b == 0x1E).enumerate() {
             let parts: Vec<&[u8]> = col_data.split(|&b| b == 0x1F).collect();
             let header = parts.first().copied().unwrap_or(&[]);
@@ -295,9 +297,11 @@ impl DataGrid {
                 min_width: 30,
                 align,
                 sort_type,
+                fill: parts.get(4).filter(|f| **f == b"1").map(|_| width),
             });
             self.display_order.push(i);
         }
+        self.fit_fill();
         self.base.mark_dirty();
     }
 
@@ -753,6 +757,15 @@ impl DataGrid {
 
     // ── Scrollbar helpers ─────────────────────────────────────────
 
+    /// Fit the column that takes the remaining room to the width of the grid.
+    /// The place of the scroll bar stays free, so nothing moves when it appears.
+    fn fit_fill(&mut self) {
+        let Some(at) = self.columns.iter().position(|c| c.fill.is_some()) else { return };
+        let others = self.total_content_width() - self.columns[at].width;
+        let room = self.base.w.saturating_sub(others + SCROLLBAR_EXTENT);
+        self.columns[at].width = room.max(self.columns[at].fill.unwrap_or(0));
+    }
+
     fn total_content_width(&self) -> u32 {
         self.display_order
             .iter()
@@ -1153,6 +1166,20 @@ impl Control for DataGrid {
     }
     fn kind(&self) -> ControlKind {
         ControlKind::DataGrid
+    }
+
+    fn set_size(&mut self, w: u32, h: u32) {
+        if (w, h) == (self.base.w, self.base.h) {
+            return;
+        }
+        if !self.base.dirty {
+            self.base.prev_w = self.base.w;
+            self.base.prev_h = self.base.h;
+        }
+        self.base.w = w;
+        self.base.h = h;
+        self.fit_fill();
+        self.base.mark_dirty();
     }
 
     fn set_font_size(&mut self, size: u16) {
@@ -1962,6 +1989,8 @@ impl Control for DataGrid {
                 let min_w = self.columns[logical_col].min_width.max(30);
                 let new_width = (original_width as i32 + delta).max(min_w as i32) as u32;
                 self.columns[logical_col].width = new_width;
+                // From now on the user decides.
+                self.columns[logical_col].fill = None;
                 self.base.mark_dirty();
                 EventResponse::CHANGED
             }

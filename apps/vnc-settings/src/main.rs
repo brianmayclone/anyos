@@ -364,7 +364,7 @@ fn main() {
     let user_grid = ui::DataGrid::new(400, 170);
     user_grid.set_dock(ui::DOCK_TOP);
     user_grid.set_margin(8, 8, 8, 0);
-    user_grid.set_columns(&[ColumnDef::new(i18n::t("Username")).width(WIN_W - 80)]);
+    user_grid.set_columns(&[ColumnDef::new(i18n::t("Username")).width(WIN_W - 80).fill()]);
     user_grid.set_row_height(28);
     user_grid.set_selection_mode(ui::SELECTION_SINGLE);
     users.add(&user_grid);

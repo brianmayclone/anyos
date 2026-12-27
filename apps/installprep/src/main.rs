@@ -193,7 +193,7 @@ fn main() {
         return;
     }
     i18n::init();
-    let win = ui::Window::new_with_flags("Install-Preparation", -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
+    let win = ui::Window::new_with_flags("Install-Preparation", -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE);
     let body = ui::View::new();
     body.set_dock(ui::DOCK_FILL);
     body.set_color(ui::theme::colors().window_bg);

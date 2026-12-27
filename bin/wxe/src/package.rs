@@ -237,7 +237,7 @@ pub fn show(path: &str) {
         return;
     }
     i18n::init();
-    let win = ui::Window::new_with_flags(t("Install Windows App"), -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
+    let win = ui::Window::new_with_flags(t("Install Windows App"), -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE);
     let v = ui::View::new();
     v.set_dock(ui::DOCK_FILL);
     v.set_color(ui::theme::colors().window_bg);

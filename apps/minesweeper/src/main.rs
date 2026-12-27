@@ -167,7 +167,7 @@ fn main() {
         -1,
         win_w,
         win_h,
-        ui::WIN_FLAG_NOT_RESIZABLE,
+        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
 
     // ── Header bar (DOCK_TOP) ─────────────────────────────────────────

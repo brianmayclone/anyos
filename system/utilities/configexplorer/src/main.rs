@@ -200,7 +200,7 @@ fn main() {
     let cols = alloc::vec![
         ui::ColumnDef::new(anyos_std::i18n::t("Entry")).width(240),
         ui::ColumnDef::new(anyos_std::i18n::t("Kind")).width(80),
-        ui::ColumnDef::new(anyos_std::i18n::t("Value")).width(360),
+        ui::ColumnDef::new(anyos_std::i18n::t("Value")).width(360).fill(),
         ui::ColumnDef::new(anyos_std::i18n::t("Version"))
             .width(72)
             .align(ui::ALIGN_RIGHT)

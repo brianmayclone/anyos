@@ -190,7 +190,7 @@ fn main() {
     grid.set_font_size(12);
     let cols = alloc::vec![
         ui::ColumnDef::new(anyos_std::i18n::t("Key")).width(318),
-        ui::ColumnDef::new(anyos_std::i18n::t("Value")).width(300),
+        ui::ColumnDef::new(anyos_std::i18n::t("Value")).width(300).fill(),
         ui::ColumnDef::new(anyos_std::i18n::t("Type")).width(70),
         ui::ColumnDef::new(anyos_std::i18n::t("Version"))
             .width(72)

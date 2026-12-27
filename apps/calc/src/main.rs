@@ -261,7 +261,7 @@ fn main() {
         -1,
         WIN_W,
         WIN_H,
-        ui::WIN_FLAG_NOT_RESIZABLE,
+        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
 
     // Menu

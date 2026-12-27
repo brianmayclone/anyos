@@ -354,7 +354,7 @@ fn main() {
     grid.set_header_height(24);
     grid.set_columns(&[
         anyui::ColumnDef::new(i18n::t("Title")).width(180),
-        anyui::ColumnDef::new(i18n::t("Message")).width(340),
+        anyui::ColumnDef::new(i18n::t("Message")).width(340).fill(),
         anyui::ColumnDef::new(i18n::t("Time")).width(160),
     ]);
 

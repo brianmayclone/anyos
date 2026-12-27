@@ -28,6 +28,7 @@ pub struct ColumnDef {
     width: u32,
     align: u8,
     sort_type: u8,
+    fill: bool,
 }
 
 impl ColumnDef {
@@ -37,11 +38,19 @@ impl ColumnDef {
             width: 100,
             align: ALIGN_LEFT,
             sort_type: SORT_STRING,
+            fill: false,
         }
     }
 
     pub fn width(mut self, w: u32) -> Self {
         self.width = w;
+        self
+    }
+
+    /// The column takes the room that the others leave, at least its width.
+    /// For one column of a grid, until the user changes its width.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
         self
     }
 
@@ -89,6 +98,9 @@ impl DataGrid {
             buf.push(b'0' + col.align);
             buf.push(0x1F);
             buf.push(b'0' + col.sort_type);
+            if col.fill {
+                buf.extend_from_slice(b"\x1F1");
+            }
         }
         (lib().datagrid_set_columns)(self.ctrl.id, buf.as_ptr(), buf.len() as u32);
     }

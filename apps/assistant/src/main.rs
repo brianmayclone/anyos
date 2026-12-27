@@ -200,7 +200,7 @@ fn notice(profile: Profile, device: Device) {
         52,
         448,
         if cloud { 248 } else { 206 },
-        ui::WIN_FLAG_NOT_RESIZABLE,
+        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
     label(&w, anyos_std::i18n::t("Device without a matching driver"), 20, 14, 410, 19);
     label(&w, &device.description(), 20, 48, 414, 13);
@@ -285,7 +285,7 @@ impl Form {
     }
 }
 fn assistant(p: Profile, devices: alloc::vec::Vec<Device>) {
-    let win = ui::Window::new_with_flags(anyos_std::i18n::t("Assistant"), -1, -1, 658, 590, ui::WIN_FLAG_NOT_RESIZABLE);
+    let win = ui::Window::new_with_flags(anyos_std::i18n::t("Assistant"), -1, -1, 658, 590, ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE);
     label(&win, anyos_std::i18n::t("Model"), 22, 13, 300, 19);
     let kind = ui::ComboBox::new();
     kind.set_items(anyos_std::i18n::t("GGUF on this device|Local service|OpenAI|Claude"));
