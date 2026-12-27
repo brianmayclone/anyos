@@ -484,17 +484,17 @@ CRT int _wchdir(const u16 *path) {
     if (!path) return failed(22);
     return SetCurrentDirectoryW(path) ? 0 : path_error();
 }
-// Only the write permission exists. It is the DOS read-only flag.
+// Only the write permission exists. It is the DOS read-only flag. Unix
+// programs pass more bits, which mean nothing here.
 CRT int _wchmod(const u16 *path, int mode) {
-    if (!path || mode & ~0x180) return failed(22);
+    if (!path) return failed(22);
     u32 now = GetFileAttributesW(path);
     if (now == UINT32_MAX) return path_error();
     return SetFileAttributesW(path, mode & 0x80 ? now & ~1u : now | 1u) ? 0 : path_error();
 }
 static int creation_mask;
 CRT int _umask(int mask) {
-    if (mask & ~0x180) return failed(22);
-    return __atomic_exchange_n(&creation_mask, mask, __ATOMIC_ACQ_REL);
+    return __atomic_exchange_n(&creation_mask, mask & 0x180, __ATOMIC_ACQ_REL);
 }
 
 typedef struct {

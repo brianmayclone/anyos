@@ -415,7 +415,7 @@ fn build_graphics() {
         ("ole32", "CoCreateGuid CoTaskMemAlloc CoTaskMemFree"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps WxeDrawTextMask"),
         ("api-ms-win-crt-locale-l1-1-0", "___mb_cur_max_func WxeDecimalPoint"),
-        ("ucrtbase", "_errno memcpy memset memcmp memmove malloc realloc free calloc __acrt_iob_func _wfindfirst64 _wfindnext64"),
+        ("ucrtbase", "__p__fmode _errno memcpy memset memcmp memmove malloc realloc free calloc __acrt_iob_func _wfindfirst64 _wfindnext64"),
     ] {
         let def = format!("{dll}.def");
         let lib = format!("{dll}.lib");
@@ -461,6 +461,7 @@ fn build_graphics() {
         .status().expect("linking schtasks").success());
     println!("cargo:rerun-if-changed=win32/stdio_files.h");
     println!("cargo:rerun-if-changed=win32/lowio.h");
+    println!("cargo:rerun-if-changed=win32/descriptor_mode.h");
     println!("cargo:rerun-if-changed=win32/stdio_more64.h");
     println!("cargo:rerun-if-changed=win32/shell_files.h");
     println!("cargo:rerun-if-changed=win32/directory_watch.h");

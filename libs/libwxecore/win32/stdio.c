@@ -92,6 +92,7 @@ CRT void _unlock_file(Stream *s) {
         __atomic_store_n(&s->owner, 0, __ATOMIC_RELEASE);
 }
 
+#include "descriptor_mode.h"
 #include "stdio_files.h"
 
 CRT int _wfopen_s(Stream **out, const u16 *path, const u16 *mode) {
@@ -257,16 +258,17 @@ CRT Stream *_fdopen(int fd, const char *mode) {
     if (fd < 0 || !mode || (*mode != 'r' && *mode != 'w' && *mode != 'a')) return open_failed(fd < 0 ? 9 : 22);
     Stream *s = new_stream();
     if (!s) return open_failed(12);
-    int update = 0, binary = 0;
+    int update = 0, binary = 0, plain = 1;
     for (const char *p = mode + 1; *p; ++p) {
         update |= *p == '+';
         binary |= *p == 'b';
+        plain &= *p != 't';
     }
     s->fd = fd < 3 ? GetStdHandle(-10 - fd) : (uintptr_t)fd;
     s->readable = *mode == 'r' || update;
     s->writable = *mode != 'r' || update;
     s->append = *mode == 'a';
-    s->text = !binary;
+    s->text = !binary && !(plain && default_binary());
     return s;
 }
 CRT int64_t _telli64(int fd) { return _lseeki64(fd, 0, 1); }
@@ -306,7 +308,7 @@ CRT int _sopen(const char *path, int flags, int sharing, ...) {
         mode = __builtin_va_arg(args, int);
         __builtin_va_end(args);
     }
-    return _wsopen_s(&fd, name, flags, sharing, mode) ? -1 : fd;
+    return _wsopen_s(&fd, name, flags, sharing, mode & 0x180) ? -1 : fd;
 }
 CRT int _wsopen(const u16 *path, int flags, int sharing, ...) {
     int fd, mode = 0;
@@ -316,7 +318,7 @@ CRT int _wsopen(const u16 *path, int flags, int sharing, ...) {
         mode = __builtin_va_arg(args, int);
         __builtin_va_end(args);
     }
-    return _wsopen_s(&fd, path, flags, sharing, mode) ? -1 : fd;
+    return _wsopen_s(&fd, path, flags, sharing, mode & 0x180) ? -1 : fd;
 }
 
 IMPORT int API DuplicateHandle(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
@@ -328,6 +330,8 @@ CRT int _dup(int fd) {
         crt_errno = fd >= 0 && GetLastError() == 4 ? 24 : 9;
         return -1;
     }
+    const DescriptorMode *m = mode_of(fd);
+    set_mode_of((int)copy, m ? m->flags & (FD_TEXT | FD_APPEND) : 0);
     return (int)copy;
 }
 

@@ -102,6 +102,16 @@ static uintptr_t __stdcall field(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     if (m == 0x203) EndDialog(dialog, IDOK);
     return 0;
 }
+// What the numbers say now. The hook of a program may have changed them right
+// before it presses a button, and their EN_CHANGE is still on its way.
+static void typed(uintptr_t h, ColorDialog *d) {
+    u32 color = 0;
+    for (int i = 0; i < 3; ++i) {
+        const u32 part = GetDlgItemInt(h, ID_RED + i, NULL, 0);
+        color |= (part > 255 ? 255 : part) << 8 * i;
+    }
+    d->color = color;
+}
 static uintptr_t __stdcall color_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     if (m == WM_INITDIALOG) {
         ColorDialog *d = (ColorDialog *)l;
@@ -122,10 +132,12 @@ static uintptr_t __stdcall color_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t
         d->color = (d->color & ~(255u << shift)) | (part > 255 ? 255 : part) << shift;
         show(h, d, part > 255);
     } else if (id == ID_ADD && !what) {
+        typed(h, d);
         d->custom[d->slot] = d->color;
         d->slot = (d->slot + 1) % CUSTOM;
         show(h, d, 0);
     } else if ((id == IDOK || id == IDCANCEL) && !what) {
+        if (id == IDOK) typed(h, d);
         EndDialog(h, id);
     } else return 0;
     return 1;

@@ -169,6 +169,13 @@ static uintptr_t __stdcall font_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t 
     if (m != WM_COMMAND || d->setting) return 0;
     const int id = (int)(w & 0xffff), what = (int)(w >> 16 & 0xffff);
     const int at = id >= ID_FACE && id <= ID_SIZES && id != ID_SIZE ? (int)SendDlgItemMessageW(h, id, LB_GETCURSEL, 0, 0) : -1;
+    if (id == IDOK && !what && !(d->info->flags & CF_NOSIZE)) {
+        // The hook of a program may have changed the size right before it
+        // presses the button, and its EN_CHANGE is still on its way.
+        const u32 typed = GetDlgItemInt(h, ID_SIZE, NULL, 0);
+        d->points = typed <= LONGEST ? (int)typed : LONGEST + 1;
+        apply(h, d);
+    }
     if (at >= 0 && what == 2) { // LBN_DBLCLK
         if (accept(h, d)) EndDialog(h, IDOK);
         return 1;

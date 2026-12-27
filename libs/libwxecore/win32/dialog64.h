@@ -211,23 +211,33 @@ short WIN(GetKeyState, 4) GetKeyState(int vk) {
         int down = queue_button(vk);
         return down < 0 ? WxeGetKeyState(vk) : (short)(down << 15);
     }
-    if (vk == 0x14 || vk == 0x90)
-        return WxeGetKeyState(vk);
+    short lock = vk == 0x14 || vk == 0x90 ? WxeGetKeyState(vk) : 0;
     enter();
     unsigned slot = queue_slot(me());
+    if (vk == 0x14 || vk == 0x90) {
+        if (slot < THREADS) lock ^= queue_flips[slot][vk == 0x90];
+        leave();
+        return lock;
+    }
     unsigned state = slot < THREADS ? queue_keys[slot][vk] : 0;
     leave();
     return (short)((state & 0x80) << 8 | (state & 1));
 }
 
-// Replaces the key state of the calling thread's queue. Mouse buttons and
-// Caps Lock and Num Lock stay with the native host.
+// Replaces the key state of the calling thread's queue. Mouse buttons stay
+// with the native host. Caps Lock and Num Lock do too, but this queue sees
+// them turned over if the program asked for the other state.
 int WIN(SetKeyboardState, 4) SetKeyboardState(const unsigned char *state) {
     if (!state) return fail(87);
     if (!ensure_queue()) return 0;
+    const short caps = WxeGetKeyState(0x14), num = WxeGetKeyState(0x90);
     enter();
     unsigned slot = queue_slot(me());
-    if (slot < THREADS) __builtin_memcpy(queue_keys[slot], state, 256);
+    if (slot < THREADS) {
+        __builtin_memcpy(queue_keys[slot], state, 256);
+        queue_flips[slot][0] = (caps ^ state[0x14]) & 1;
+        queue_flips[slot][1] = (num ^ state[0x90]) & 1;
+    }
     leave();
     return slot < THREADS ? 1 : fail(8);
 }

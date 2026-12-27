@@ -1178,7 +1178,10 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             0
         }),
         0x0293 => return crt::path_name(a1, a2 as u32, a3, a4, false).unwrap_or(0),
-        0x0294 => return crt::path_name(a1, a3 as u32, a2, 0, true).unwrap_or(0),
+        0x0294 => return crt::path_name(a1, a3 as u32, a2, 0, true).unwrap_or_else(|| {
+            write_user_u32(last_error_address(), 2); // ERROR_FILE_NOT_FOUND
+            0
+        }),
         WXE_PRIV_GET_FILE_ATTRIBUTES_A => return wxe_get_file_attributes(a1, false),
         WXE_PRIV_GET_FILE_ATTRIBUTES_W => return wxe_get_file_attributes(a1, true),
         WXE_PRIV_GET_FILE_SIZE_EX => return files::file_size(a1, a2, true).unwrap_or(0),
@@ -2520,6 +2523,12 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     };
     match opened {
         Ok((handle, info)) => {
+            // Read-only, hidden and system belong to a new file from the start.
+            // This handle keeps the access it was opened with.
+            let marks = stack_arg(regs, 6).unwrap_or(0) as u32 & 0x27;
+            if info == FILE_CREATED && marks & 7 != 0 {
+                let _ = files::set_attributes(name_ptr, marks, wide);
+            }
             if temporary {
                 sharing::delete_on_close(handle);
             }

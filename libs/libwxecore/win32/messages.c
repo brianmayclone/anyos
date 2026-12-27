@@ -41,6 +41,7 @@ static u32 queue_buttons[THREADS];
 static int queue_button(int vk);
 #ifdef _M_X64
 static unsigned char queue_keys[THREADS][256];
+static unsigned char queue_flips[THREADS][2]; // Caps Lock and Num Lock, see SetKeyboardState
 #endif
 // The input association is symmetric. Keep the edges, not just the
 // current groups, so detaching a link can split a group again.
@@ -171,6 +172,7 @@ static int ensure_queue(void) {
         queue_buttons[free_slot] = 0;
 #ifdef _M_X64
         __builtin_memset(queue_keys[free_slot], 0, 256);
+        __builtin_memset(queue_flips[free_slot], 0, 2);
 #endif
     }
     leave();
@@ -1165,7 +1167,7 @@ int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
     // Reset both input groups before the link is changed.
     for (unsigned i = 0; i < THREADS; ++i)
         if (threads[i] && (shared_input(a, threads[i]) || shared_input(b, threads[i])))
-            __builtin_memset(queue_keys[i], 0, 256);
+            __builtin_memset(queue_keys[i], 0, 256), __builtin_memset(queue_flips[i], 0, 2);
 #endif
     attached[x][y] = attached[y][x] = !!attach;
     leave();

@@ -61,7 +61,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs get Windows paths** from the dialogs for opening and saving, such as `C:\Notes\a.txt`.
 - **Windows programs notice changes in folders** that they show.
 - **Setup programs mark the path field.** 32-bit programs learn when their own `SetFocus` moves the keyboard focus.
-- **Git for Windows gets further.** Functions of the C runtime that `git.exe` needs at its start are there.
+- **Git for Windows works.** The original `git.exe` creates repositories, commits, compares and shows the history. Other programs from the Unix world gain from this too, because Windows programs now write text files, append to files and set permissions as they expect.
 - **Older Windows programs talk to each other.** 32-bit programs reach the windows of other programs. The uninstallers of many programs reported an error at the end although everything was removed.
 - **More Windows programs written in Delphi start.** Pictures that belong to their windows are loaded, as in the window of Inno Setup itself. Its installers also set the name for the taskbar in a shortcut without an error.
 - **PuTTY works as a terminal.** The window stayed black before. Windows programs now also draw fonts such as Courier New and Consolas with characters of the same width, so columns line up.

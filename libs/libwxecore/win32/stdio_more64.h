@@ -7,12 +7,9 @@ IMPORT uintptr_t GetCurrentProcess(void);
 IMPORT int GetFileSizeEx(uintptr_t, int64_t *);
 IMPORT int SetEndOfFile(uintptr_t);
 IMPORT int FlushFileBuffers(uintptr_t);
-IMPORT u32 GetFileType(uintptr_t);
 int mbtowc(u16 *, const char *, size_t);
 
-static uintptr_t descriptor_handle(int fd) {
-    return fd < 0 ? UINTPTR_MAX : fd < 3 ? GetStdHandle(-10 - fd) : (uintptr_t)fd;
-}
+#define descriptor_handle handle_of
 CRT int fopen_s(Stream **out, const char *path, const char *mode) {
     if (!out) return crt_errno = 22;
     *out = _fsopen(path, mode, 0x80); // _SH_SECURE
@@ -110,8 +107,7 @@ CRT int _commit(int fd) {
     crt_errno = 9;
     return -1;
 }
-// Descriptors transfer bytes unchanged. Text mode exists for the three
-// standard streams only.
+// The three standard streams share the mode with their descriptors.
 CRT int _setmode(int fd, int mode) {
     if (mode != 0x4000 && mode != 0x8000) {
         crt_errno = 22;
@@ -121,11 +117,14 @@ CRT int _setmode(int fd, int mode) {
         crt_errno = 9;
         return -1;
     }
-    if (fd >= 3) return 0x8000;
-    Stream *s = standard + fd;
-    int old = s->text ? 0x4000 : 0x8000;
-    s->text = mode == 0x4000;
-    return old;
+    const DescriptorMode *m = mode_of(fd);
+    const u32 flags = m ? m->flags : 0;
+    if (!set_mode_of(fd, (flags & FD_APPEND) | (mode == 0x4000 ? FD_TEXT : 0))) {
+        crt_errno = 24;
+        return -1;
+    }
+    if (fd < 3) standard[fd].text = mode == 0x4000;
+    return flags & FD_TEXT ? 0x4000 : 0x8000;
 }
 CRT int _sopen_s(int *out, const char *path, int flags, int sharing, int permissions) {
     u16 name[1024];
@@ -150,9 +149,21 @@ CRT int _dup2(int from, int to) {
         crt_errno = 24;
         return -1;
     }
+    const DescriptorMode *m = mode_of(from);
+    set_mode_of(to, m ? m->flags & (FD_TEXT | FD_APPEND) : 0);
     return SetStdHandle(-10 - to, copy) ? 0 : -1;
 }
 
+CRT int _set_fmode(int mode) {
+    if (mode != 0x4000 && mode != 0x8000 && mode != 0x10000) return crt_errno = 22;
+    *__p__fmode() = mode;
+    return 0;
+}
+CRT int _get_fmode(int *mode) {
+    if (!mode) return crt_errno = 22;
+    *mode = *__p__fmode() ? *__p__fmode() : 0x4000;
+    return 0;
+}
 CRT u16 *fgetws(u16 *buf, int capacity, Stream *s) {
     if (!buf || !s || capacity < 1) {
         crt_errno = 22;

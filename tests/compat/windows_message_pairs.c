@@ -128,7 +128,10 @@ static void run(const W *path) {
     CHECK(SendMessageW(h, 0x0c, 0, (L)L"Größe") && SendMessageW(h, 0x0e, 0, 0) == 5);
     CHECK(SendMessageW(h, 0x0d, 32, (L)text) == 5 && same(text, L"Größe"));
     CHECK(SendMessageW(h, 0x0d, 3, (L)text) == 2 && same(text, L"Gr"));
-    CHECK(SendMessageA(h, 0x0c, 0, (L)"plain") && SendMessageA(h, 0x0d, 32, (L)narrow) == 5 && narrow[4] == 'n' && !narrow[5]);
+    CHECK(SendMessageA(h, 0x0c, 0, (L)"plain"));
+    const L length = SendMessageA(h, 0x0d, 32, (L)narrow);
+    CHECK(length == 5);
+    CHECK(narrow[0] == 'p' && narrow[4] == 'n' && !narrow[5]);
     // A receiver that does not answer: SMTO_ABORTIFHUNG with a limit.
     H result = 1;
     U begin = GetTickCount();

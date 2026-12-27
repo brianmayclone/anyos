@@ -192,6 +192,27 @@ static u32 *peer_depth(void) {
     return NULL;
 }
 
+// Text for a Unicode window from a program that sent it with SendMessageA, and
+// the way back. Both return a new buffer, or NULL without memory.
+int __stdcall IsWindowUnicode(uintptr_t);
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+static void *peer_widen(const char *text) {
+    const int n = MultiByteToWideChar(0, 0, text, -1, NULL, 0);
+    u16 *wide = n > 0 ? malloc((size_t)n * 2) : NULL;
+    if (wide) MultiByteToWideChar(0, 0, text, -1, wide, n);
+    return wide;
+}
+// ROOM counts the bytes the sender has, with the end of the text.
+static void *peer_narrow(const u16 *text, int units, int room, uint64_t *bytes) {
+    char *out = room > 0 ? calloc((size_t)room, 1) : NULL;
+    *bytes = 0;
+    if (!out) return NULL;
+    while (units && WideCharToMultiByte(0, 0, text, units, NULL, 0, NULL, NULL) >= room) --units;
+    if (units) *bytes = (uint64_t)WideCharToMultiByte(0, 0, text, units, out, room - 1, NULL, NULL);
+    return out;
+}
+
 // Accept one message from another process.
 static int peer_dispatch(void) {
     PeerMail mail;
@@ -214,6 +235,7 @@ static int peer_dispatch(void) {
     CopyData copy;
     void *reply = NULL;
     uintptr_t l = (uintptr_t)mail.l;
+    const int convert = !mail.wide && (mail.msg == 0x0c || mail.msg == 0x0d) && IsWindowUnicode((uintptr_t)mail.h);
 #ifdef _M_IX86
     u32 place[7];
 #endif
@@ -234,6 +256,11 @@ static int peer_dispatch(void) {
 #endif
     } else if (mail.msg == 0x0c && data) {
         ((char *)data)[mail.size] = ((char *)data)[mail.size + 1] = 0;
+        if (convert) {
+            void *wide = peer_widen(data);
+            free(data);
+            data = wide;
+        }
         l = (uintptr_t)data;
     } else if (mail.msg == 0x0d) {
         if (mail.w > PEER_DATA_LIMIT / 2) mail.w = PEER_DATA_LIMIT / 2;
@@ -245,8 +272,14 @@ static int peer_dispatch(void) {
     // The other requests to an owner point into the memory of this program.
     int own = mail.msg >= REDRAW_WINDOW && mail.msg <= ENABLE_CONTROL;
     if (own_window((uintptr_t)mail.h) && !own && (mail.msg != 0x0d || reply))
-        mail.result = (uint64_t)(intptr_t)control_message((uintptr_t)mail.h, mail.msg, (uintptr_t)mail.w, l, (int)mail.wide);
+        mail.result = (uint64_t)(intptr_t)control_message((uintptr_t)mail.h, mail.msg, (uintptr_t)mail.w, l, convert || mail.wide);
     if (depth) --*depth;
+    if (convert && reply) {
+        const int units = mail.result < mail.w ? (int)mail.result : 0;
+        void *text = peer_narrow(reply, units, (int)mail.w, &mail.result);
+        free(reply);
+        reply = text;
+    }
     if (!(mail.flags & PEER_NOTIFY)) {
         mail.size = reply && mail.result < mail.w ? (u32)((mail.result + 1) * (mail.wide ? 2 : 1)) : 0;
         peer_answer(&mail, reply);

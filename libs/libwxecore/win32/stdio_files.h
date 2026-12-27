@@ -82,7 +82,7 @@ CRT Stream *_wfsopen(const u16 *path, const u16 *mode, int sharing) {
     }
     s->readable = read;
     s->writable = write;
-    s->text = format != 'b';
+    s->text = format ? format == 't' : !default_binary();
     s->append = action == 'a';
     return s;
 }

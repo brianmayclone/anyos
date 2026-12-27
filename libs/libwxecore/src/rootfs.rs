@@ -81,6 +81,8 @@ imm32.dll
 winspool.drv
 ws2_32.dll
 wldap32.dll
+mpr.dll
+sensapi.dll
 winmm.dll
 msi.dll
 normaliz.dll
@@ -905,8 +907,8 @@ msvcrt.dll!strstr=crt:leaf
 msvcrt.dll!_stricmp=crt:leaf
 msvcrt.dll!_strnicmp=forward:wxegdi.dll!_strnicmp
 msvcrt.dll!_get_osfhandle=win32:osf-handle
-msvcrt.dll!_open_osfhandle=crt:open-handle
-msvcrt.dll!_close=crt:close
+msvcrt.dll!_open_osfhandle=forward:wxegdi.dll!_open_osfhandle
+msvcrt.dll!_close=forward:wxegdi.dll!_close
 msvcrt.dll!_fstat64=crt:fstat64
 msvcrt.dll!_open=forward:wxegdi.dll!_open
 msvcrt.dll!_wopen=forward:wxegdi.dll!_wopen
@@ -2325,7 +2327,8 @@ ucrtbase.dll!_get_narrow_winmain_command_line=forward:wxegdi.dll!_get_narrow_win
 ucrtbase.dll!__p___argc=ucrt:argc-ptr
 ucrtbase.dll!__p__commode=ucrt:commode
 ucrtbase.dll!__p__fmode=ucrt:fmode
-ucrtbase.dll!_set_fmode=crt:leaf
+ucrtbase.dll!_set_fmode=forward:wxegdi.dll!_set_fmode
+ucrtbase.dll!_get_fmode=forward:wxegdi.dll!_get_fmode
 ucrtbase.dll!_set_app_type=crt:leaf
 ucrtbase.dll!_query_app_type=crt:leaf
 ucrtbase.dll!__acrt_iob_func=crt:leaf
@@ -2370,8 +2373,8 @@ ucrtbase.dll!fputc=forward:wxegdi.dll!fputc
 ucrtbase.dll!fputs=forward:wxegdi.dll!fputs
 ucrtbase.dll!fwrite=forward:wxegdi.dll!fwrite
 ucrtbase.dll!_get_osfhandle=win32:osf-handle
-ucrtbase.dll!_open_osfhandle=crt:open-handle
-ucrtbase.dll!_close=crt:close
+ucrtbase.dll!_open_osfhandle=forward:wxegdi.dll!_open_osfhandle
+ucrtbase.dll!_close=forward:wxegdi.dll!_close
 ucrtbase.dll!_fstat64=crt:fstat64
 ucrtbase.dll!_open=forward:wxegdi.dll!_open
 ucrtbase.dll!_wopen=forward:wxegdi.dll!_wopen
@@ -6834,6 +6837,8 @@ const BASE_DLLS: &[&str] = &[
     "winspool.drv",
     "ws2_32.dll",
     "wldap32.dll",
+    "mpr.dll",
+    "sensapi.dll",
     "winmm.dll",
     "msi.dll",
     "normaliz.dll",

@@ -2977,7 +2977,9 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
     int width = 0, height = 0, pitch = 0;
     Color *bits = wxe_dc_pixels(id, &width, &height, &pitch);
     Rect mapped = *r;
-    if (!bits || !map_bounds(d, &mapped, 0)) return 0;
+    // A memory DC without a bitmap of its own shows nothing, the text still has its height.
+    if (!bits) return estimate_text(s, n, &mapped, flags, m.average, m.height);
+    if (!map_bounds(d, &mapped, 0)) return 0;
     int result = draw_plain(s, n, &mapped, flags, m.average, m.height, bits, pitch, d->text, d->background,
                             d->bk_mode == 2, dc_bounds(d, (Rect){0, 0, width, height}));
     if (result) changed(d);
