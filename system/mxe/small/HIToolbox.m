@@ -62,6 +62,7 @@ OSStatus HIThemeDrawMenuItem(const CGRect *menu, const CGRect *r, const ItemInfo
 OSStatus HIThemeDrawTextBox(CFTypeRef s, const CGRect *r, void *i, CGContextRef c, UInt32 o) { return -50; }
 // Splitters, the ring around what has the keyboard, and bars that show how far something is.
 typedef struct { UInt32 version; UInt16 kind; CGRect bounds; SInt32 least, most, value; UInt32 reserved; UInt16 attributes; UInt8 enabled, filler; } TrackInfo;
+OSStatus HIThemeDrawBackground(const CGRect *r, const void *i, CGContextRef c, UInt32 o) { if (!r || !i || !c) return -50; paint(c, *r, [NSColor windowBackgroundColor]); return 0; }
 OSStatus HIThemeDrawPaneSplitter(const CGRect *r, const void *i, CGContextRef c, UInt32 o) { if (!r || !i || !c) return -50; paint(c, *r, [NSColor separatorColor]); return 0; }
 OSStatus HIThemeDrawFocusRect(const CGRect *r, Boolean y, CGContextRef c, UInt32 o) { if (!r || !c) return -50; if (!y) return 0; CGContextSaveGState(c); CGContextSetStrokeColorWithColor(c, [[NSColor keyboardFocusIndicatorColor] CGColor]); CGContextStrokeRectWithWidth(c, CGRectInset(*r, -1.5, -1.5), 3); CGContextRestoreGState(c); return 0; }
 OSStatus HIThemeBrushCreateCGColor(SInt16 brush, CGColorRef *out) { if (!out) return -50; *out = CGColorRetain([(brush < 0 ? [NSColor selectedContentBackgroundColor] : [NSColor windowBackgroundColor]) CGColor]); return 0; }

@@ -112,13 +112,16 @@ pub unsafe extern "C" fn querylocale(mask: c_int, _locale: *mut libc::c_void) ->
 
 type Locale = *mut libc::c_void;
 
+/// `_c_locale`: programs only use the address, for the C locale.
+pub static C_LOCALE: usize = 0;
+
 /// Selects a locale for one call. No locale stands for the C locale.
 struct Using(libc::locale_t);
 impl Using {
     unsafe fn new(locale: Locale) -> Using {
         static C: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         let locale = match locale as usize {
-            0 => *C.get_or_init(|| libc::newlocale(0x3f, c"C".as_ptr(), std::ptr::null_mut()) as usize),
+            l if l == 0 || l == &raw const C_LOCALE as usize => *C.get_or_init(|| libc::newlocale(0x3f, c"C".as_ptr(), std::ptr::null_mut()) as usize),
             l => l,
         };
         Using(libc::uselocale(locale as libc::locale_t))

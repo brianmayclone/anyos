@@ -148,7 +148,7 @@ def main():
                    ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
                    ("mac arrange | grep -i -e checks -e fail", "arrange: 49 checks, 0 failures"),
                    ("mac shapes | grep -i -e checks -e fail", "shapes: 9 checks, 0 failures"),
-                   ("mac pieces | grep -i -e checks -e fail", "pieces: 15 checks, 0 failures"),
+                   ("mac pieces | grep -i -e checks -e fail", "pieces: 16 checks, 0 failures"),
                    ("mac layers | grep -i -e checks -e fail", "layers: 72 checks, 0 failures"),
                    ("mac network | grep -i -e checks -e fail", "network: 20 checks, 0 failures"),
                    ("mac remote | grep -i -e checks -e fail", "remote: 30 checks, 0 failures"),

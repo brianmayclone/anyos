@@ -419,7 +419,7 @@ fn own(t: &mut Table) {
         "__stdinp" => misc::STDIN, "__stdoutp" => misc::STDOUT, "__stderrp" => misc::STDERR,
         "__mb_cur_max" => locale::MB_CUR_MAX,
         "__stack_chk_guard" => misc::STACK_GUARD,
-        "_DefaultRuneLocale" => locale::DEFAULT, "_CurrentRuneLocale" => locale::CURRENT,
+        "_c_locale" => locale::C_LOCALE, "_DefaultRuneLocale" => locale::DEFAULT, "_CurrentRuneLocale" => locale::CURRENT,
         "sys_errlist" => errno::TEXTS, "sys_nerr" => errno::COUNT,
         "in6addr_any" => net::ANY6,
         "bootstrap_port" => port::BOOTSTRAP,

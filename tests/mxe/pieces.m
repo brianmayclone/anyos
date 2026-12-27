@@ -12,6 +12,7 @@ static int checks, failures;
 @interface NSAttributedString (Attachment) + (NSAttributedString *)attributedStringWithAttachment:(NSTextAttachment *)a; @end
 typedef struct { UInt32 version; UInt16 kind; CGRect bounds; SInt32 least, most, value; UInt32 reserved; UInt16 attributes; UInt8 enabled, filler; } Track;
 extern OSStatus HIThemeDrawTrack(const Track *, const CGRect *, CGContextRef, UInt32), HIThemeBrushCreateCGColor(SInt16, CGColorRef *);
+extern const int _c_locale;
 extern const char *GetMacOSStatusErrorString(OSStatus);
 extern int sprintf_l(char *, locale_t, const char *, ...), vsprintf_l(char *, locale_t, const char *, va_list);
 typedef struct { unsigned blocks; size_t in_use, most, allocated; } Statistics; extern void malloc_zone_statistics(void *, Statistics *);
@@ -40,7 +41,7 @@ int main(void) {
         Track bar = {.bounds = {{0, 0}, {100, 4}}, .most = 200, .value = 50, .attributes = 1, .enabled = 1}; CHECK(!HIThemeDrawTrack(&bar, NULL, g, 0)); CHECK(pixels[5] == pixels[20] && pixels[30] == pixels[95] && pixels[20] != pixels[30]); bar.value = 999; HIThemeDrawTrack(&bar, NULL, g, 0); CHECK(pixels[95] == pixels[5]);
         CGColorRef k = NULL; CHECK(!HIThemeBrushCreateCGColor(1, &k) && k); CGColorRelease(k); CHECK(!strcmp(GetMacOSStatusErrorString(-43), "fnfErr") && !*GetMacOSStatusErrorString(-99999));
 
-        char s[64]; CHECK(sprintf_l(s, NULL, "%d %.2f %s", 7, 1.5, "x") == 8 && !strcmp(s, "7 1.50 x") && listed(s, "%s-%lld", "a", 1ll << 40) == 15 && !strcmp(s, "a-1099511627776"));
+        char s[64]; CHECK(sprintf_l(s, (locale_t)&_c_locale, "%.1f", 2.5) == 3 && !strcmp(s, "2.5")); CHECK(sprintf_l(s, NULL, "%d %.2f %s", 7, 1.5, "x") == 8 && !strcmp(s, "7 1.50 x") && listed(s, "%s-%lld", "a", 1ll << 40) == 15 && !strcmp(s, "a-1099511627776"));
         Statistics m = {0}; malloc_zone_statistics(NULL, &m); CHECK(m.in_use > 100000 && m.most >= m.in_use);
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
