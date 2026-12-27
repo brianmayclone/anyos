@@ -222,6 +222,7 @@ impl SourceText {
             within: outline.within,
             module_url: outline.module_url.clone(),
             free: outline.free.clone(),
+            privates: outline.privates.clone(),
         }))
     }
 }

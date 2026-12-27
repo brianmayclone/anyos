@@ -1132,7 +1132,7 @@ impl Vm {
                 let desc = if context.is_empty() {
                     alloc::format!("{} is not a function", callee.type_of())
                 } else {
-                    alloc::format!("{} is not a function", context.trim())
+                    alloc::format!("{} is not a function", crate::parser::privates::without_numbers(context.trim()))
                 };
                 #[cfg(feature = "host")]
                 if crate::debug_flag!("LIBJS_DEBUG_NONCALLABLE") {

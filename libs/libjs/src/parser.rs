@@ -12,6 +12,8 @@ use alloc::vec::Vec;
 use crate::ast::*;
 use crate::token::{Template, Token, TokenKind};
 
+pub(crate) mod privates;
+
 pub struct Parser {
     pub(crate) debug_script: Option<u32>,
     tokens: Vec<Token>,
@@ -34,6 +36,8 @@ pub struct Parser {
     module_url: Option<String>,
     exports: Vec<ExportSpecifier>,
     references: References,
+    /// Private names of the classes around this place.
+    privates: privates::Scope,
 }
 
 /// Functions with fewer tokens are compiled together with their surroundings.
@@ -171,6 +175,7 @@ impl Parser {
             module_url: None,
             exports: Vec::new(),
             references: References::default(),
+            privates: privates::Scope::default(),
         }
     }
 
@@ -203,6 +208,7 @@ impl Parser {
         parser.module_url = outline.module_url.clone();
         parser.allow_super = outline.allow_super;
         parser.within = outline.within;
+        parser.privates = outline.privates.clone();
         if outline.is_arrow {
             return match parser.parse_arrow_function(outline.within.is_async) {
                 Expr::Arrow { params, body: ArrowBody::Block(body), .. } => (params, body),
@@ -254,6 +260,7 @@ impl Parser {
             within,
             module_url: self.module_url.clone(),
             free: free.collect(),
+            privates: self.privates.clone(),
         }))
     }
 
@@ -456,7 +463,7 @@ impl Parser {
             }
             TokenKind::PrivateIdent(s) => {
                 self.pos += 1;
-                s
+                self.privates.resolve(&s)
             }
             // Keywords are valid property names after `.` in member expressions.
             TokenKind::Delete => {
@@ -1712,6 +1719,7 @@ impl Parser {
     }
 
     fn parse_class_body(&mut self) -> Vec<ClassMember> {
+        let around = self.enter_class();
         self.expect(&TokenKind::LBrace);
         let outer_super = self.saw_super;
         self.allow_super += 1;
@@ -1757,7 +1765,7 @@ impl Parser {
                 false
             };
             if let TokenKind::PrivateIdent(ref name) = self.peek().clone() {
-                let priv_name = name.clone(); // e.g. "#count"
+                let priv_name = self.privates.resolve(name);
                 self.pos += 1;
                 if matches!(self.peek(), TokenKind::LParen) {
                     // Private method: #method() { } or * #method() { }
@@ -1903,6 +1911,7 @@ impl Parser {
         self.expect(&TokenKind::RBrace);
         self.allow_super = self.allow_super.saturating_sub(1);
         self.saw_super = outer_super;
+        self.privates = around;
         members
     }
 
@@ -1914,7 +1923,7 @@ impl Parser {
             }
             TokenKind::PrivateIdent(s) => {
                 self.pos += 1;
-                PropKey::Ident(s)
+                PropKey::Ident(self.privates.resolve(&s))
             }
             TokenKind::String(s) => {
                 self.pos += 1;
@@ -2356,7 +2365,7 @@ impl Parser {
     fn parse_relational(&mut self) -> Expr {
         // `#name in object` asks whether the class made the object.
         let private = match self.peek() {
-            TokenKind::PrivateIdent(name) if matches!(self.peek2(), TokenKind::In) => Some(name.clone()),
+            TokenKind::PrivateIdent(name) if matches!(self.peek2(), TokenKind::In) => Some(self.privates.resolve(name)),
             _ => None,
         };
         let mut left = match private {
@@ -2581,7 +2590,7 @@ impl Parser {
                     self.pos += 1;
                     // Handle private field access: obj.#field
                     let prop = if let TokenKind::PrivateIdent(ref name) = self.peek().clone() {
-                        let n = name.clone();
+                        let n = self.privates.resolve(name);
                         self.pos += 1;
                         n
                     } else {
@@ -2615,7 +2624,7 @@ impl Parser {
                         // Optional property access: expr?.prop, expr?.#field
                         let prop = if let TokenKind::PrivateIdent(name) = self.peek().clone() {
                             self.pos += 1;
-                            name
+                            self.privates.resolve(&name)
                         } else {
                             self.property_name()
                         };
@@ -2683,7 +2692,7 @@ impl Parser {
                 TokenKind::Dot => {
                     self.pos += 1;
                     let prop = if let TokenKind::PrivateIdent(ref name) = self.peek().clone() {
-                        let n = name.clone();
+                        let n = self.privates.resolve(name);
                         self.pos += 1;
                         n
                     } else {

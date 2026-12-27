@@ -3635,6 +3635,11 @@ impl Compiler {
             // For named keys, we push key after value via SetPropNamed(idx).
             let is_computed = matches!(member.key, PropKey::Computed(_));
             let fn_name = key_name.clone().unwrap_or_else(|| String::new());
+            // What `name` says.
+            let shown_name: String = match &member.key {
+                PropKey::Ident(s) if s.starts_with('#') => crate::parser::privates::written(s).into(),
+                _ => fn_name.clone(),
+            };
             if member.is_static {
                 // Static methods/properties/accessors: set directly on Constructor.
                 match &member.kind {
@@ -3652,7 +3657,7 @@ impl Compiler {
                             self.compile_expr(&Expr::Ident(slot_name));
                         }
                         self.compile_function_gen(
-                            Some(&fn_name),
+                            Some(&shown_name),
                             params,
                             body,
                             *is_async,
@@ -3700,7 +3705,7 @@ impl Compiler {
                                 .expect("computed class key missing");
                             self.compile_expr(&Expr::Ident(slot_name));
                         }
-                        let getter_name = alloc::format!("get {}", fn_name);
+                        let getter_name = alloc::format!("get {}", shown_name);
                         self.compile_function(Some(&getter_name.into()), &[], body, false);
                         if is_computed {
                             self.emit(Op::DefineGetterComputed);
@@ -3718,7 +3723,7 @@ impl Compiler {
                                 .expect("computed class key missing");
                             self.compile_expr(&Expr::Ident(slot_name));
                         }
-                        let setter_name = alloc::format!("set {}", fn_name);
+                        let setter_name = alloc::format!("set {}", shown_name);
                         self.compile_function(Some(&setter_name.into()), params, body, false);
                         if is_computed {
                             self.emit(Op::DefineSetterComputed);
@@ -3750,7 +3755,7 @@ impl Compiler {
                             self.compile_expr(&Expr::Ident(slot_name));
                         }
                         self.compile_function_gen(
-                            Some(&fn_name),
+                            Some(&shown_name),
                             params,
                             body,
                             *is_async,
@@ -3774,7 +3779,7 @@ impl Compiler {
                                 .expect("computed class key missing");
                             self.compile_expr(&Expr::Ident(slot_name));
                         }
-                        let getter_name = alloc::format!("get {}", fn_name);
+                        let getter_name = alloc::format!("get {}", shown_name);
                         self.compile_function(Some(&getter_name.into()), &[], body, false);
                         if is_computed {
                             self.emit(Op::DefineGetterComputed);
@@ -3794,7 +3799,7 @@ impl Compiler {
                                 .expect("computed class key missing");
                             self.compile_expr(&Expr::Ident(slot_name));
                         }
-                        let setter_name = alloc::format!("set {}", fn_name);
+                        let setter_name = alloc::format!("set {}", shown_name);
                         self.compile_function(Some(&setter_name.into()), params, body, false);
                         if is_computed {
                             self.emit(Op::DefineSetterComputed);

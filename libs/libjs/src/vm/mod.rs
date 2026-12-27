@@ -3268,7 +3268,7 @@ impl Vm {
                             } else {
                                 let msg = alloc::format!(
                                     "Cannot read private member {} from an object whose class did not declare it",
-                                    name
+                                    crate::parser::privates::written(&name)
                                 );
                                 let exc = self.make_type_error(&msg);
                                 if !self.handle_exception(exc) {
@@ -3407,7 +3407,7 @@ impl Vm {
                             };
                             if is_method {
                                 let msg =
-                                    alloc::format!("Private method '{}' is not writable", name);
+                                    alloc::format!("Private method '{}' is not writable", crate::parser::privates::written(&name));
                                 let exc = self.make_type_error(&msg);
                                 val.push_to(&mut self.stack);
                                 if !self.handle_exception(exc) {
@@ -3438,7 +3438,7 @@ impl Vm {
                             if matches!(proto_val, JsValue::Function(_)) {
                                 // Trying to write to a private method — TypeError
                                 let msg =
-                                    alloc::format!("Private method '{}' is not writable", name);
+                                    alloc::format!("Private method '{}' is not writable", crate::parser::privates::written(&name));
                                 let exc = self.make_type_error(&msg);
                                 val.push_to(&mut self.stack);
                                 if !self.handle_exception(exc) {
@@ -3463,7 +3463,7 @@ impl Vm {
                             } else {
                                 let msg = alloc::format!(
                                     "Cannot write private member {} to an object whose class did not declare it",
-                                    name
+                                    crate::parser::privates::written(&name)
                                 );
                                 let exc = self.make_type_error(&msg);
                                 val.push_to(&mut self.stack);

@@ -473,6 +473,7 @@ pub(crate) struct Outline {
     pub module_url: Option<String>,
     /// Names the function may take from the code around it.
     pub free: Vec<String>,
+    pub privates: crate::parser::privates::Scope,
 }
 
 impl SourceText {
