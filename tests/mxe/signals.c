@@ -127,6 +127,8 @@ static int results(void) {
     } while (now.tv_sec - from.tv_sec < 2);
     return bad;
 }
+static char *volatile where; static volatile int told;
+static void on_other(int s) { char here; stack_t now; sigaltstack(NULL, &now); told = now.ss_flags; where = &here; }
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
 #if defined(__x86_64__)
@@ -175,6 +177,24 @@ int main(void) {
     alarm(1);
     while (!stop) PAUSE();
     CHECK(stop);
+
+    /* A handler that asks for it runs on the other stack, in a loop and in a call. */
+    static char other[65536] __attribute__((aligned(16)));
+    stack_t stack = {other, sizeof other, 0}, none = {0, 0, SS_DISABLE};
+    CHECK(!sigaltstack(&stack, NULL));
+    struct sigaction there = {0};
+    there.sa_handler = on_other; there.sa_flags = SA_ONSTACK;
+    sigaction(SIGALRM, &there, NULL);
+    for (int i = 0; i < 2; i++) {
+        where = 0;
+        if (i) raise(SIGALRM); else { alarm(1); while (!where) PAUSE(); }
+        CHECK(where > other && where < other + sizeof other);
+        CHECK(told & SS_ONSTACK);
+    }
+    there.sa_flags = 0; where = 0;
+    sigaction(SIGALRM, &there, NULL); raise(SIGALRM);
+    CHECK(where && !(where > other && where < other + sizeof other));
+    CHECK(!sigaltstack(&none, NULL));
 
     /* The default action ends a program that computes. */
     pid_t p = fork();

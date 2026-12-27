@@ -635,6 +635,15 @@ pub unsafe fn call(function: usize, arguments: &[usize]) -> usize {
     f(a(0), a(1), a(2), a(3))
 }
 
+/// The same on the stack that `choose` gives for the one in use.
+pub unsafe fn call_on(choose: impl Fn(usize) -> usize, function: usize, arguments: &[usize]) {
+    let t = current();
+    let sp = t.x(SP);
+    t.set(SP, choose(sp as usize) as u64);
+    call(function, arguments);
+    t.set(SP, sp);
+}
+
 // ---- functions of the program that the host calls
 
 const ARENA_SIZE: usize = 64 << 20;

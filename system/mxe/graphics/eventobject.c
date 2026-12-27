@@ -93,4 +93,7 @@ CGEventRef CGEventCreateScrollWheelEvent(CGEventSourceRef source, uint32_t unit,
 }
 uint32_t CGEventSourceCounterForEventType(int32_t state, CGEventType type) { return 0; }
 // All events have the same source.
+// Made events never hold back those of the user here.
+void CGEventSourceSetLocalEventsSuppressionInterval(CGEventSourceRef s, double seconds) { }
+double CGEventSourceGetLocalEventsSuppressionInterval(CGEventSourceRef s) { return 0; }
 CGEventSourceRef CGEventSourceCreate(int32_t state) { return (CGEventSourceRef)CFDataCreate(NULL, (const UInt8 *)&state, sizeof state); }

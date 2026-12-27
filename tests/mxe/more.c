@@ -274,7 +274,18 @@ static void ports(void) {
   close(fd);
 }
 
+// Programs for Apple processors read the time without a call.
+static void counters(void) {
+#ifdef __aarch64__
+  uint64_t rate, a, b, c;
+  __asm__("mrs %0, cntfrq_el0\n isb\n mrs %1, cntvct_el0" : "=r"(rate), "=r"(a));
+  usleep(20000);
+  __asm__("mrs %0, cntvct_el0\n mrs %1, S3_3_C14_C0_6" : "=r"(b), "=r"(c));
+  CHECK(b > a && c >= b && (b - a) * 1000 / rate >= 20 && (b - a) * 1000 / rate < 5000);
+#endif
+}
 int main(void) {
+  counters();
   CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large(); renaming(); wide(); ports();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);

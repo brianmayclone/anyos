@@ -361,9 +361,7 @@ pub unsafe fn begin_handler(signal: c_int, sp: usize) -> Option<(usize, usize, u
     let own = if flags & 0x10 != 0 { 0 } else { 1 << (signal - 1) };
     let mut old = std::mem::zeroed();
     libc::pthread_sigmask(libc::SIG_BLOCK, &set_to_linux(action.mask.load(Relaxed) | own), &mut old);
-    let (start, size) = STACK.get();
-    let other = flags & 1 != 0 && size != 0 && !(start..start + size).contains(&sp);
-    Some((handler, if other { start + size } else { sp }, set_to_mac(&old)))
+    Some((handler, stack_for(flags, sp), set_to_mac(&old)))
 }
 pub unsafe fn end_handler(mask: u32) {
     libc::pthread_sigmask(libc::SIG_SETMASK, &set_to_linux(mask), std::ptr::null_mut());
@@ -371,6 +369,12 @@ pub unsafe fn end_handler(mask: u32) {
 
 // The stack for handlers of a translated program. The host has its own.
 thread_local!(static STACK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) });
+
+/// Where the stack of a handler with these flags ends, when the program uses `sp`.
+fn stack_for(flags: u32, sp: usize) -> usize {
+    let (start, size) = STACK.get();
+    if flags & 1 != 0 && size != 0 && !(start..start + size).contains(&sp) { start + size } else { sp }
+}
 
 /// The other stack for handlers of a translated program: start and size.
 pub fn other_stack() -> (usize, usize) {
@@ -417,8 +421,10 @@ pub unsafe fn deliver_waiting() {
 }
 
 unsafe fn run_translated(signal: c_int, handler: usize, info: *mut u8, mask: u32) {
-    if ACTIONS[signal as usize].flags.load(Relaxed) & SIGINFO == 0 {
-        crate::arm64::call(handler, &[signal as usize]);
+    let flags = ACTIONS[signal as usize].flags.load(Relaxed);
+    let on = |sp| stack_for(flags, sp);
+    if flags & SIGINFO == 0 {
+        crate::arm64::call_on(on, handler, &[signal as usize]);
         return;
     }
     // Exception state (16 bytes), thread state (272), vectors.
@@ -429,7 +435,7 @@ unsafe fn run_translated(signal: c_int, handler: usize, info: *mut u8, mask: u32
     put(u, 4, mask);
     put(u, 40, std::mem::size_of_val(&machine));
     put(u, 48, machine.as_mut_ptr() as usize);
-    crate::arm64::call(handler, &[signal as usize, info as usize, u as usize]);
+    crate::arm64::call_on(on, handler, &[signal as usize, info as usize, u as usize]);
 }
 
 /// With MXE_DEBUG, SIGPWR shows where all threads of a translated program are,
@@ -674,7 +680,9 @@ pub unsafe extern "C" fn sigaltstack(new: *const u8, old: *mut u8) -> c_int {
         if !old.is_null() {
             put(old, 0, start);
             put(old, 8, size);
-            put(old, 16, if size == 0 { DISABLE } else { 0 });
+            // 1: a handler runs on it right now.
+            let used = (start..start + size).contains(&(crate::arm64::registers()[31] as usize));
+            put(old, 16, if size == 0 { DISABLE } else { used as i32 });
         }
         return 0;
     }

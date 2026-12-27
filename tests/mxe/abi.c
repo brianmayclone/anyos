@@ -256,6 +256,9 @@ int main(int argc, char **argv, char **envp, char **apple) {
   CHECK(constructed);
   if (argc > 1 && !strcmp(argv[1], "child")) { atexit(at_exit); printf("%s %s", argv[0], getenv("MXE_TEST")); exit(3); }
   CHECK(apple[0] && !memcmp(apple[0], "executable_path=", 16));
+  // The three lists lie behind each other.
+  int n = 0; while (envp[n]) n++;
+  CHECK(!argv[argc] && envp == argv + argc + 1 && apple == envp + n + 1 && getenv("PATH"));
   files(); memory(); text(); threads(); signals(); events(); network(); processes(argv[0]);
   printf("%d checks, %d failures\n", checks, failures);
   return failures != 0;

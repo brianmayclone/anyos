@@ -26,30 +26,35 @@ pub unsafe fn run(program: dyld::Start, path: &str, args: Vec<CString>) -> ! {
         &*v.leak()
     };
     let argc = args.len();
-    let argv = leak(args);
     // The kernel passes the executable path to the program this way.
     let apple = leak(vec![CString::new(format!("executable_path={path}")).unwrap_or_default()]);
+    // Arguments, environment and the rest lie behind each other, each list with a
+    // null at its end. Go looks for the later ones behind the arguments.
+    let mut block = leak(args).to_vec();
+    let mut env = environ;
+    while !(*env).is_null() {
+        block.push(*env);
+        env = env.add(1);
+    }
+    block.push(std::ptr::null());
+    let after = block.len();
+    block.extend_from_slice(apple);
+    let block: &'static [*const c_char] = block.leak();
+    let (argv, envp, apple) = (&block[..], &block[argc + 1..], &block[after..]);
     *vectors() = Vectors { argc: argc as c_int, argv: argv.as_ptr(), apple: apple.as_ptr() };
 
     crate::sys::misc::PROGNAME = crate::sys::misc::getprogname();
     dyld::run_initializers();
     match program {
         dyld::Start::Main(main) => {
-            let r = crate::arm64::call(main, &[argc, argv.as_ptr() as usize, environ as usize, apple.as_ptr() as usize]);
+            let r = crate::arm64::call(main, &[argc, argv.as_ptr() as usize, envp.as_ptr() as usize, apple.as_ptr() as usize]);
             libc::exit(r as c_int)
         }
         dyld::Start::Raw(_) if crate::arm64::active() => crate::fail(format_args!("this kind of program is not supported")),
         dyld::Start::Raw(start) => {
             // argc, argv, NULL, envp, NULL, apple, NULL
             let mut stack = vec![argc as usize];
-            stack.extend(argv.iter().map(|p| *p as usize));
-            let mut env = environ;
-            while !(*env).is_null() {
-                stack.push(*env as usize);
-                env = env.add(1);
-            }
-            stack.push(0);
-            stack.extend(apple.iter().map(|p| *p as usize));
+            stack.extend(block.iter().map(|p| *p as usize));
             // Keep the vector at the top of the real stack, 16-byte aligned.
             std::arch::asm!(
                 "lea rax, [rcx * 8 + 15]", "and rax, -16", "sub rsp, rax", "and rsp, -16",
