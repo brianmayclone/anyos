@@ -676,10 +676,10 @@ builds the test, exit code 0.
 use a count per thread in the scheduler (`kernel/src/task/scheduler/frost.rs`). A
 suspended thread stops at its next return to user mode. A system call in progress
 finishes first, because it may hold a kernel lock. Exiting threads run on, so a
-suspended process can be terminated. `CREATE_SUSPENDED` counts once. PE32 has no
-`SuspendThread` yet. Test: `tests/compat/windows_suspend.c`.
+suspended process can be terminated. `CREATE_SUSPENDED` counts once. In PE32,
+`SuspendThread` accepts the first thread of a child process only. Test: `tests/compat/windows_suspend.c`.
 
-`CreateProcessW` accepts `CREATE_SUSPENDED` in PE32+ programs. The process is
+`CreateProcessW` accepts `CREATE_SUSPENDED`. The process is
 complete, but its first thread waits for `ResumeThread`.
 
 `CreateProcess` accepts one of the classes IDLE, BELOW_NORMAL, NORMAL and

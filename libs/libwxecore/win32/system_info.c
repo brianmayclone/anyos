@@ -7,7 +7,25 @@ static u32 fail(u32 error) {
     return 0;
 }
 
-u32 WIN(SuspendThread, 4) SuspendThread(u32 thread) { return wxe_call(0x318, thread, 0, 0, 0); }
+u32 wxe_child_thread(u32);
+u32 __stdcall GetLastError(void);
+u32 __stdcall OpenProcess(u32, int, u32);
+int __stdcall CloseHandle(u32);
+// The kernel counts how often a thread was suspended. The first thread of a
+// child is reached through its process.
+enum { RESUME = 0x27b, SUSPEND = 0x318, SUSPEND_FIRST = 3, RESUME_FIRST = 4 };
+static u32 count_thread(u32 thread, int on) {
+    const u32 child = wxe_child_thread(thread);
+    if (!child) return wxe_call(on ? SUSPEND : RESUME, thread, 0, 0, 0);
+    const u32 own = child == UINT32_MAX ? 0 : OpenProcess(0x800, 0, child); // PROCESS_SUSPEND_RESUME
+    if (!own) return UINT32_MAX;
+    const u32 count = wxe_call(SUSPEND, own, on ? SUSPEND_FIRST : RESUME_FIRST, 0, 0), error = GetLastError();
+    CloseHandle(own);
+    if (count == UINT32_MAX) SetLastError(error);
+    return count;
+}
+u32 WIN(SuspendThread, 4) SuspendThread(u32 thread) { return count_thread(thread, 1); }
+u32 WIN(ResumeThread, 4) ResumeThread(u32 thread) { return count_thread(thread, 0); }
 // No kernel service reads or changes the registers of another thread.
 int WIN(GetThreadContext, 8) GetThreadContext(u32 thread, void *context) {
     (void)thread;
@@ -26,6 +44,8 @@ int WIN(TerminateThread, 8) TerminateThread(u32 thread, u32 code) {
 }
 u32 __stdcall GetCurrentThreadId(void);
 u32 WIN(GetThreadId, 4) GetThreadId(u32 thread) {
+    const u32 child = wxe_child_thread(thread);
+    if (child) return child == UINT32_MAX ? 0 : child;
     return thread == UINT32_MAX - 1 ? GetCurrentThreadId() : wxe_call(0x311, thread, 0, 0, 0);
 }
 u32 WIN(GetProcessIdOfThread, 4) GetProcessIdOfThread(u32 thread) { return wxe_call(0x311, thread, 1, 0, 0); }

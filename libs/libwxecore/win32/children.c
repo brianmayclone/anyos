@@ -84,10 +84,10 @@ static Child *lookup(uintptr_t h) {
     return NULL;
 }
 
+static int is_child(uintptr_t h) { return (h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD; }
 #ifdef _WIN64
 DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
 DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
-static int is_child(uintptr_t h) { return (h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD; }
 DISPATCH_IMPORT u32 WxeNativeProcessId(uintptr_t);
 DISPATCH_IMPORT int WxeNativeExitCode(uintptr_t, u32 *);
 int wxe_is_child(uintptr_t h) { return is_child(h); }
@@ -509,6 +509,12 @@ static void *batch_line(const void *app, const void *tail, int wide) {
 #undef PUT
     return out;
 }
+int WIN(GetHandleInformation, 8) GetHandleInformation(uintptr_t, u32 *);
+// Whether a child that inherits handles gets this one.
+static int inheritable(uintptr_t handle) {
+    u32 flags;
+    return GetHandleInformation(handle, &flags) && (flags & 1);
+}
 static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
                  const void *env, const void *cwd, const Startup *startup, Result *out, int wide,
                  const uint64_t *limits) {
@@ -520,12 +526,12 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     const u32 use_show = 0x1, no_feedback = 0x80, use_std = 0x100;
     const u32 unicode_environment = 0x400;
     const u32 detached = 8, new_console = 16; // DETACHED_PROCESS, CREATE_NEW_CONSOLE
-    u32 allowed = 0x08000000u | PRIORITY_CLASSES | unicode_environment | detached | new_console;
+    const u32 suspended = 4;
+    u32 allowed = 0x08000000u | PRIORITY_CLASSES | unicode_environment | detached | new_console | suspended;
     const StartupAttributes *attributes = NULL;
 #ifdef _WIN64
-    const u32 suspended = 4;
     const u32 protected = 0x40000; // CREATE_PROTECTED_PROCESS
-    allowed |= 0x80000 | suspended | protected; // EXTENDED_STARTUPINFO_PRESENT
+    allowed |= 0x80000 | protected; // EXTENDED_STARTUPINFO_PRESENT
     // DEBUG_ONLY_THIS_PROCESS. Children of a debugged process are not followed.
     if (flags & 2) allowed |= 3;
     if (flags & 0x80000) {
@@ -593,7 +599,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     static const struct { u32 length; const void *descriptor; int inherit; } inherited = {sizeof inherited, NULL, 1};
     uintptr_t null = 0;
     StartupAttributes only = {0};
-    if ((startup->flags & use_std) || (flags & detached)) {
+    if ((startup->flags & use_std) || (flags & detached) || inherit) {
         for (u32 i = 0; i < 3; ++i) {
             uintptr_t value = startup->flags & use_std ? startup->standard[i] : (uintptr_t)-10 - i;
             // GetStartupInfoW uses slots 0..2 on PE32 and console pseudo-
@@ -622,6 +628,12 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
                 SetLastError(6);
                 HeapFree(GetProcessHeap(), 0, batch);
                 return 0;
+            }
+            // A program without a console may have closed its own streams.
+            if (inherit && (!null || value != null) && !(attributes && attributes->handles) && !inheritable(value)) {
+                if (!null) null = CreateFileW(u"NUL", 0xc0000000u, 3, &inherited, 3, 0, 0);
+                if (null == UINTPTR_MAX) return HeapFree(GetProcessHeap(), 0, batch), 0;
+                value = null;
             }
             streams[i] = (u32)value;
         }
@@ -728,10 +740,11 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
 #ifdef _WIN64
     uintptr_t job = attributes ? attributes->job : 0;
     int prepare = job || (attributes && attributes->childless) || (flags & (2 | 0x40000));
-    if ((flags & 4) || prepare) mode |= 128;
+    if (prepare) mode |= 128;
     if (limits) mode |= 256;
     mode |= 64; // the result also carries a kernel handle
 #endif
+    if (flags & 4) mode |= 128; // CREATE_SUSPENDED
 #ifdef _M_IX86
     u16 system[512];
     app = redirect_system(app, wide, system, 512);
@@ -819,6 +832,17 @@ u32 WIN(WinExec, 8) WinExec(const char *line, u32 show) {
     CloseHandle(result.thread);
     CloseHandle(result.process);
     return 33;
+}
+// The number of the first thread of a child. Zero is a handle of another kind,
+// UINT32_MAX one that is not valid.
+u32 wxe_child_thread(u32 h) {
+    if (!is_child(h)) return 0;
+    enter();
+    Child *child = h & 1 ? lookup(h) : NULL;
+    u32 tid = child ? child->tid : UINT32_MAX;
+    leave();
+    if (!child) SetLastError(6);
+    return tid;
 }
 #endif
 

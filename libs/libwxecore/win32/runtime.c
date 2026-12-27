@@ -604,9 +604,6 @@ u32 WIN(CreateThread, 24)
 u32 WIN(OpenThread, 12) OpenThread(u32 access, int inherit, u32 tid) {
     return wxe_call(0x2c5, access, inherit, tid, 0);
 }
-u32 WIN(ResumeThread, 4) ResumeThread(u32 h) {
-    return wxe_call(0x27b, h, 0, 0, 0);
-}
 int WIN(GetThreadInformation, 16) GetThreadInformation(u32 h, u32 kind, void *data, u32 size) {
     return (int)wxe_call(0x307, h, kind, U(data), size);
 }
