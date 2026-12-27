@@ -688,7 +688,7 @@ fn content_width_fine(
     let mixed = matches!(st.display, Display::Block | Display::InlineBlock | Display::FlowRoot | Display::TableCell);
     if !is_flex && has_inline_run(dom, styles, children, mixed) {
         let mut widest = 0i32;
-        let generated = |ps: &ComputedStyle| fine(super::inline::generated_text_width(ps, viewport_w, images, viewport_w));
+        let generated = |ps: &ComputedStyle| fine(super::inline::generated_text_width(&super::block::without_shares(ps), viewport_w, images, viewport_w));
         let made = |made: &'_ [Option<alloc::sync::Arc<ComputedStyle>>]| made.get(node_id).and_then(|made| made.clone());
         let (before, after) = (made(&pseudo.before), made(&pseudo.after));
         let width_if = |made: &Option<alloc::sync::Arc<ComputedStyle>>, floats: bool| made.as_deref()
@@ -776,7 +776,7 @@ fn content_width_fine(
     // Boxes of generated content that stand beside or above the children.
     let generated = [&pseudo.before, &pseudo.after].map(|made| {
         let ps = made.get(node_id)?.as_deref().filter(|ps| super::block::generates_box(ps))?;
-        Some(super::block::generated_outer_width(ps, viewport_w, images, viewport_w) + ps.margin_left + ps.margin_right)
+        Some(super::block::generated_outer_width(&super::block::without_shares(ps), viewport_w, images, viewport_w) + ps.margin_left + ps.margin_right)
     });
 
     // Flex container → sum of children's max-content widths + gaps.

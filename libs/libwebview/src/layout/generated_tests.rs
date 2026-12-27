@@ -94,3 +94,20 @@ fn an_empty_inline_block_makes_a_line() {
     };
     assert_eq!(["a", "b", "c", "d"].map(height), [20, 0, 20, 0]);
 }
+
+#[test]
+fn a_share_of_the_width_does_not_widen_the_box_that_shrinks() {
+    let width = |css: &str| {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(&alloc::format!("<style>div{{display:flex}}a{{{css}}}</style><div><a>zz</a></div>"));
+        page.execute_js(&["console.log(document.querySelector('a').offsetWidth)".into()]);
+        page.js_console().join("")
+    };
+    let text = width("");
+    for parent in ["display:flex;flex-direction:column", "display:flex", "display:block"] {
+        for share in ["width:100%", "width:calc(100% - 4px)", "min-width:100%", "max-width:50%"] {
+            let made = alloc::format!("{parent}}}a::after{{content:'';display:inline-block;height:3px;{share}");
+            assert_eq!(width(&made), text, "{made}");
+        }
+    }
+}

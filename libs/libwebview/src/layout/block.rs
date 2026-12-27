@@ -1338,6 +1338,34 @@ pub(super) fn generated_min_width(ps: &ComputedStyle, images: &crate::ImageCache
     width + left + right
 }
 
+/// The style for asking which width the content wants. A share of the width
+/// that depends on the answer counts as no width at all (CSS Sizing 3, 5.2.1).
+pub(super) fn without_shares(ps: &ComputedStyle) -> alloc::borrow::Cow<'_, ComputedStyle> {
+    let share = |calc: Option<(i32, i32)>| calc.is_some_and(|(_, pct)| pct != 0);
+    let (width, max, min) = (
+        ps.width_pct.is_some() || share(ps.mixed.width_calc),
+        ps.max_width.is_some_and(|raw| raw < 0) || share(ps.mixed.max_width_calc),
+        ps.min_width < 0 || share(ps.mixed.min_width_calc),
+    );
+    if !(width || max || min) {
+        return alloc::borrow::Cow::Borrowed(ps);
+    }
+    let mut ps = ps.clone();
+    if width {
+        ps.width_pct = None;
+        ps.mixed.width_calc = None;
+    }
+    if max {
+        ps.max_width = None;
+        ps.mixed.max_width_calc = None;
+    }
+    if min {
+        ps.min_width = 0;
+        ps.mixed.min_width_calc = None;
+    }
+    alloc::borrow::Cow::Owned(ps)
+}
+
 /// Shrink-to-fit width of a generated border box.
 pub(super) fn generated_outer_width(
     ps: &ComputedStyle,
