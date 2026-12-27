@@ -217,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.releases.place(data, send)
                     else:
                         self.server.releases.withdraw(data.get("kind"), send)
-            elif self.path in ("/api/remote/ticket", "/api/remote/end") and hasattr(self.server, "desk"):
+            elif self.path in ("/api/remote/ticket", "/api/remote/end", "/api/remote/drivers") and hasattr(self.server, "desk"):
                 self.need_pin()
                 self.server.desk.change(self.path.rpartition("/")[2], data)
             else:

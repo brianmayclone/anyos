@@ -34,6 +34,8 @@ class Desk:
     def change(self, what, data):
         if what == "ticket":
             body = dict(note=str(data.get("note", ""))[:200], hours=int(data.get("hours", 0)))
+        elif what == "drivers":
+            body = dict(id=str(data.get("id", ""))[:40], allowed=data.get("allowed") is True)
         else:
             body = dict(id=str(data.get("id", ""))[:40])
         try:
