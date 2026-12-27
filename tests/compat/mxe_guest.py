@@ -114,13 +114,13 @@ def main():
         files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
         # Linux programs do not see the fonts of anyOS.
         files += [(font, f"{GUEST}/fonts/{font.name}") for font in sorted((Path(__file__).resolve().parents[2] / "sysroot/System/fonts").glob("[ij]*.ttf"))]
-        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", *TESTS)]
+        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", "broken-test.dylib", *TESTS)]
         if args.metal_library:
             files += [((args.tests / "metal").resolve(strict=True), f"{GUEST}/metal"), *(((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("exchange", "pipelines")), (args.metal_library.resolve(strict=True), f"{GUEST}/test.metallib")]
     if args.command:
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
-            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", *TESTS)]
+            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", "broken-test.dylib", *TESTS)]
             files += [(Path(__file__).resolve().parents[1] / "mxe" / name, f"{NATIVE}/{name}") for name in ("shell.sh", "tools.sh", "reports.sh")]
             files += [((args.tests / "objc").resolve(strict=True), BROKEN)]
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
@@ -133,12 +133,12 @@ def main():
         files.append((shared, f"{GUEST}/shared.sh"))
     checks = [(f"mac {name} | grep -i -e checks -e fail", "149 checks, 0 failures") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
     if libraries:
-        checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 56 checks, 0 failures"),
+        checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 61 checks, 0 failures"),
                    ("mac cxx throw 2>&1 | grep -o 'std::runtime_error: nobody.*'", "std::runtime_error: nobody catches this"),
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
                    ("mac dispatch | grep -i -e checks -e fail", "dispatch: 76 checks, 0 failures"),
-                   ("mac foundation | grep -i -e checks -e fail", "foundation: 692 checks, 0 failures"),
+                   ("mac foundation | grep -i -e checks -e fail", "foundation: 689 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "98 checks, 0 failures"),
@@ -181,7 +181,7 @@ def main():
                    ("mac faults | grep -i -e checks -e fail", "faults: 30 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 146 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 154 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
         if args.metal_library:

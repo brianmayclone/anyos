@@ -424,6 +424,10 @@ class Builder:
             "-o", out / "cxx")
         slow = self.objects("test", [source / "slow-library.cpp"], flags)
         run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/slow-test.dylib", *slow, cxx, self.libsystem(slow, [cxx, abi]), "-o", out / "slow-test.dylib")
+        gone, broken = self.objects("test", [source / "gone-library.cpp", source / "broken-library.cpp"], flags)
+        absent = self.work / "gone-test.dylib"
+        run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/gone-test.dylib", gone, self.libsystem([gone], [cxx, abi]), "-o", absent)
+        run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/broken-test.dylib", broken, absent, self.libsystem([broken], [cxx, abi]), "-o", out / "broken-test.dylib")
         parts = self.objects("test", [source / "objc-library.mm", source / "objc.mm"], [*flags, *arc])
         system = self.libsystem(parts, [cxx, abi, objc])
         run("ld64.lld", *common, "-ObjC", *parts, objc, cxx, system, "-o", out / "objc")

@@ -281,7 +281,8 @@ impl Dyld {
         }
         for path in candidates {
             if let Ok(path) = std::fs::canonicalize(&path) {
-                let index = self.load(&path.to_string_lossy())?;
+                let (images, rpaths) = (self.images.len(), self.rpaths.len());
+                let index = self.load(&path.to_string_lossy()).inspect_err(|_| self.forget(images, rpaths))?;
                 if system_library(name).is_some() {
                     self.system.insert(name.to_string(), index);
                 }
@@ -289,6 +290,15 @@ impl Dyld {
             }
         }
         Ok(Provider::Missing)
+    }
+
+    /// Takes back what a load has added that failed halfway, as if nobody had
+    /// asked for it. Its memory stays: thread-local variables may point there.
+    fn forget(&mut self, images: usize, rpaths: usize) {
+        self.images.truncate(images);
+        self.rpaths.truncate(rpaths);
+        self.by_path.retain(|_, i| *i < images);
+        self.system.retain(|_, i| *i < images);
     }
 
     fn link(&mut self, index: usize) -> Result<(), Fail> {

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -202,13 +203,18 @@ static void loading() {
   for (auto &t : all) t.join();
   CHECK(right == 4);
 }
+// A plugin that cannot be loaded leaves nothing behind: the next one comes without its constructors.
+static void refused() {
+  for (int i = 0; i < 2; i++) { CHECK(!dlopen("@rpath/broken-test.dylib", RTLD_NOW)); const char *why = dlerror(); CHECK(why && std::strstr(why, "gone-test")); }
+  CHECK(!dlopen("@rpath/broken-test.dylib", RTLD_NOW | RTLD_NOLOAD)); for (uint32_t i = 0; i < _dyld_image_count(); i++) if (std::strstr(_dyld_get_image_name(i), "broken-test")) CHECK(!"still listed");
+}
 
 struct Global { std::string s = "set before main"; ~Global() { std::cout << "global destroyed\n"; } } global;
 
 int main(int argc, char **argv) {
   if (argc > 1 && !std::strcmp(argv[1], "throw")) throw std::runtime_error("nobody catches this");
   CHECK(global.s.size() == 15);
-  exceptions(); text(); threads(); files(); containers(); loading();
+  exceptions(); text(); threads(); files(); containers(); refused(); loading();
   std::cout << "cxx: " << checks << " checks, " << failures << " failures" << std::endl;
   return failures != 0;
 }
