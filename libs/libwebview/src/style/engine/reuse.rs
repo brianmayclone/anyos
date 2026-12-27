@@ -964,7 +964,7 @@ mod reuse_tests {
     use super::*;
     use alloc::sync::Arc;
 
-    const SHEETS: [&str; 20] = [
+    const SHEETS: [&str; 21] = [
         ".a { color: red } .b .c { width: 7px } li:last-child { height: 3px } \
          li:nth-last-child(2) { height: 4px } .a ~ .b { margin-left: 5px } \
          .c + li { padding-left: 2px } ul:empty { height: 9px } \
@@ -996,6 +996,9 @@ mod reuse_tests {
      li:has(input:checked) { height: 42px } :has(> :first-child:empty) > .a { height: 43px } .a .b:not(:has(> .c)) { left: 41px }",
     ":where(:has(~ .c:last-of-type)) { bottom: 41px } .c ~ :has([data-on=y]) { bottom: 42px } ul > :has(> li + .b) { top: 41px } \
      :has(:not([class])):not(:has(.a))::before { content: 'h' } #r:has(:nth-last-child(2)) { top: 42px }",
+    ":is(.a .b, li.c) { width: 61px } :where(.a, #r):not(.b) { height: 61px } :is(ul, :where(.b > .c)):first-child { width: 62px } \
+     .a > :is(:is(.b .c), [data-on]) { left: 61px } :root { --x: 6px } :root > :is(body, .a) > ul { left: 62px } .c > :last-child { top: 61px } \
+     :is(.a, *) > .b { top: 62px } .b :is(:first-child, .a) { right: 61px } :is(:root, .c) { z-index: 6 } .a + :not(.c) { z-index: 7 }",
     ".a:has(.c) li { width: 51px } ul:has(> .b) + ul .c { width: 52px } :is(.b :has(.a), .c:has(+ .b)) > li { height: 53px } \
      .c:not(:has(.a)) ~ .b { height: 54px } li:has(~ .a) * { top: 55px } .a:where(:has(.c):not(:has(.b))) li { left: 56px } \
      :not(.b:has(> li:nth-child(2)) *) > .a { right: 57px } ul:has(.a, + .c) > li:has(.b)::before { content: 'g' }",
@@ -1093,6 +1096,7 @@ mod reuse_tests {
                 }
                 _ => {}
             }
+            check_candidates(&dom, &prepared);
             let (styles, _) = resolve_styles_reusing(
                 &dom, &prepared, 800, 600, &mut inline, &SelectorState::default(), &mut reuse,
             );
@@ -1109,9 +1113,10 @@ mod reuse_tests {
             "section.b::part(p) { width: 14px } .b p { font-size: 2em } p:last-child { height: 15px } i { width: 16px }",
             "section:nth-child(3n) { --x: 8px } section:has(.c) { height: 17px } .a + p { width: 18px } li { height: 99px }",
         ];
-        const INSIDE: [&str; 5] = [
+        const INSIDE: [&str; 6] = [
             ":host { width: 21px } :host(.a) .b { height: 22px } .a { width: var(--x) } ::slotted(.a) { height: 23px }",
             "p { color: blue } .b > li, li.b { width: 24px } li:last-child { height: 25px } ::slotted(p) { width: 26px }",
+            ":is(:host .a, .b) { height: 28px } :where(:host(.a)) p { left: 1px } :root { top: 9px } ul > :is(li, .c) { left: 2px }",
             "ul:has(.c) { height: 27px } p + ul { width: 28px } .a::before { content: 'x'; width: 29px } * { --y: 1px }",
             ":host(.b) { color: green } :host(:not(.a)) p { height: 31px } slot { color: red } ul.a .c { width: 32px }",
             "p { height: 33px; font-size: 3em } li { width: 1em }",
@@ -1131,7 +1136,7 @@ mod reuse_tests {
             let owners: Vec<_> = roots.iter().map(|&root| owner(&dom, root)).collect();
             let outside = OUTSIDE.map(crate::css::parse_stylesheet);
             let inside = INSIDE.map(crate::css::parse_stylesheet);
-            let mut uses: Vec<Vec<usize>> = owners.iter().map(|_| vec![random(5), random(5)]).collect();
+            let mut uses: Vec<Vec<usize>> = owners.iter().map(|_| vec![random(6), random(6)]).collect();
             let mut known = SheetCache::default();
             let mut prepare = |uses: &[Vec<usize>]| {
                 let own: Vec<_> = owners.iter().zip(uses).flat_map(|(&owner, uses)| uses.iter().map(move |&at| (owner, at)))
@@ -1157,7 +1162,7 @@ mod reuse_tests {
                         5 => dom.set_attr(id, "part", ["p", "q"][random(2)]),
                         6 => {
                             let at = random(uses.len());
-                            uses[at] = (0..random(4)).map(|_| random(5)).collect();
+                            uses[at] = (0..random(4)).map(|_| random(6)).collect();
                             prepared = prepare(&uses);
                         }
                         7 => dom.set_attr(id, "style", ["", "--x: 5px", "width: 3em"][random(3)]),
@@ -1168,10 +1173,27 @@ mod reuse_tests {
                         }
                     }
                 }
+                check_candidates(&dom, &prepared);
                 let (styles, _) = resolve_styles_reusing(
                     &dom, &prepared, 800, 600, &mut inline, &SelectorState::default(), &mut reuse,
                 );
                 reuse.keep(&Arc::new(styles));
+            }
+        }
+    }
+
+    /// The index leaves out no rule that applies.
+    fn check_candidates(dom: &Dom, prepared: &PreparedStylesheets) {
+        let scopes = prepared.rule_scopes(dom, Some);
+        let state = SelectorState::default();
+        let context = SelectorContext::new(dom, &state, &prepared.attr_features, false);
+        let mut found = Vec::new();
+        for id in (0..dom.nodes.len()).filter(|&id| dom.tag(id).is_some()) {
+            context.candidates(dom, id, &prepared.rule_index, &scopes, true, &mut found);
+            for (key, item) in prepared.rule_index.selectors.iter().enumerate() {
+                let selector = &prepared.rules[item.rule].0.selectors[item.branch];
+                assert!(found.contains(&key) || !context.matches_scoped(selector, dom, id, scopes[item.rule], false),
+                    "rule {} of node {id} is missing", item.rule);
             }
         }
     }

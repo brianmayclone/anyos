@@ -240,12 +240,27 @@ impl<'a> SelectorContext<'a> {
             RuleScope::Shadow(root) => home == Some(root) || others.contains(&root),
             RuleScope::Inactive => false,
         });
-        if found.iter().any(|&key| index.selectors[key].needs.above[0] != 0) {
-            let mut above = self.above.borrow_mut();
-            let none = Names([0; 64]);
-            let names = Self::names_above(&mut above, dom, node).unwrap_or(&none);
-            found.retain(|&key| names.may_have(&index.selectors[key].needs.above));
-        }
+        // Most rules apply to other places of the page.
+        let inside = dom.nodes[node].parent.is_some();
+        let mut known = None;
+        let mut keep_possible = |found: &mut Vec<usize>, first: usize| {
+            let mut kept = first;
+            for at in first..found.len() {
+                let item = &index.selectors[found[at]];
+                let possible = !(item.root && inside) && (item.needs.above[0] == 0 || {
+                    let names = known.get_or_insert_with(|| {
+                        Self::names_above(&mut self.above.borrow_mut(), dom, node).cloned().unwrap_or(Names([0; 64]))
+                    });
+                    names.may_have(&item.needs.above)
+                });
+                if possible {
+                    found[kept] = found[at];
+                    kept += 1;
+                }
+            }
+            found.truncate(kept);
+        };
+        keep_possible(found, 0);
         if index.wildcard.is_empty() && index.outside.is_empty() && index.parts.is_empty() {
             return;
         }
@@ -258,8 +273,12 @@ impl<'a> SelectorContext<'a> {
             if at >= 2 && (tree == home || others[..at - 2].contains(&others[at - 2])) {
                 continue;
             }
-            for keys in trees.get(&tree).into_iter().flat_map(|rules| &rules.general[..kinds]) {
+            for (kind, keys) in trees.get(&tree).into_iter().flat_map(|rules| rules.general[..kinds].iter().enumerate()) {
+                let first = found.len();
                 found.extend_from_slice(keys);
+                if kind == 0 {
+                    keep_possible(found, first);
+                }
             }
         }
         if !index.parts.is_empty() {

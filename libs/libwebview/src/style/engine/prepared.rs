@@ -31,6 +31,8 @@ struct IndexedSelector {
     phases: u8,
     /// What the element and those around it must have, see `Needs`.
     needs: Needs,
+    /// Asks for `:root`.
+    root: bool,
 }
 
 /// Names without which a selector cannot match. Most candidates fail here,
@@ -1009,13 +1011,15 @@ impl RuleIndex {
                 sets_content: sets_content || selector.pseudo_element().is_some_and(parts::needs_no_content),
                 phases,
                 needs: Needs::of(selector),
+                root: leaf_simple(selector).is_some_and(|leaf| leaf.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Root))),
             });
             // The parts next to `::slotted()` belong to the slot.
             let slotted = |leaf: &&SimpleSelector| {
                 leaf.pseudo_classes.iter().any(describes_other)
             };
-            if let Some(hash) = leaf_simple(selector).filter(|leaf| !slotted(leaf)).and_then(required_key) {
-                self.keyed.push((hash, key as u32));
+            let hashes = leaf_simple(selector).filter(|leaf| !slotted(leaf)).and_then(required_keys);
+            if let Some(hashes) = hashes {
+                self.keyed.extend(hashes.into_iter().map(|hash| (hash, key as u32)));
                 continue;
             }
             let outside = leaf_simple(selector).is_some_and(|leaf| {
@@ -1121,6 +1125,33 @@ fn required_key(leaf: &SimpleSelector) -> Option<u64> {
         return Some(mix_folded(BY_ATTRIBUTE, &attr.name));
     }
     leaf.tag.map(|tag| mix(BY_TAG, tag as u64))
+}
+
+/// Keys of which an element has at least one if it matches. Nested rules
+/// become `:is()`, which often holds the only names. None if there are none.
+fn required_keys(leaf: &SimpleSelector) -> Option<Vec<u64>> {
+    if let Some(key) = required_key(leaf) {
+        return Some(vec![key]);
+    }
+    let of_list = |list: &Vec<Selector>| {
+        let mut keys = Vec::new();
+        for selector in list {
+            let inner = leaf_simple(selector)?;
+            let elsewhere = |class: &PseudoClass| describes_other(class)
+                || matches!(class, PseudoClass::Host | PseudoClass::HostMatches(_));
+            if inner.pseudo_classes.iter().any(elsewhere) {
+                return None;
+            }
+            keys.extend(required_keys(inner)?);
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        Some(keys)
+    };
+    leaf.pseudo_classes.iter().find_map(|class| match class {
+        PseudoClass::Is(list) | PseudoClass::Where(list) => of_list(list),
+        _ => None,
+    })
 }
 
 /// Keep the strongest matching selector per rule. Slots are reused across
