@@ -6,14 +6,14 @@ Current releases from F-Droid and IzzyOnDroid, tested from 23 to 28 December 202
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
-197 packages were tried, 73 of them games. The selection holds well-known apps
+205 packages were tried, 73 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 197 | 196 |
+| All | 205 | 204 |
 | Games | 73 | 73 |
-| Apps | 124 | 123 |
+| Apps | 132 | 131 |
 | Only with ARM64 code, translated | 40 | 40 |
 
 ## What the columns mean
@@ -169,6 +169,7 @@ tried. **✗** means that it did not get that far.
 | Cofi | 1.22.3 | x86-64 | ✓ | **✓** Started the timer of a coffee recipe, it went on to the next step by itself. |
 | Cryptomator | 3.2.0 | x86-64 | ✓ | **?** Went through the welcome pages. Creating a vault needs a license or the trial, which was not started. |
 | Daylight | 1.9.0 | ARM64 | ✓ | **✓** Rated the day, the entry was still there after the second start. |
+| Denaro | 2.13.1 | x86-64 | ✓ | **✓** Added an account with a balance. |
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
 | Dispensa | 0.1.25-fdroid | x86-64 | ✓ | **✓** Changed the number of a product in the pantry and saved it. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
@@ -206,16 +207,18 @@ tried. **✗** means that it did not get that far.
 | KnightLoader | 3.2.2 | ARM64 | ✓ | **?** Opened its start page. It needs a server of its own for downloads. |
 | Koler | 1.7.0 | x86-64 | ✓ | **?** Opened. It makes phone calls and shows contacts, AXE has neither. The app gets no access and says so. |
 | KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. |
-| LibreCrate | 0.7.0 | ARM64 | ✓ | **?** Set a password and opened the empty vault. No document was added yet. |
+| LibreCrate | 0.7.0 | ARM64 | ✓ | **✓** Set a password, added a PDF to the encrypted vault and showed it. |
 | LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **✓** Showed a text document that was opened from Finder. |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. A double click on an FB2 book in the Finder opens it in the app. |
 | LibreTorrent | 4.1.1 | x86-64 | ✓ | **?** Opened the empty list. Nothing was loaded. |
 | LibreTube | 32.1 | none | ✓ | **✓** Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
 | Linux Command Library | 4.9.3 | x86-64 | ✓ | **✓** Searched for a command and got the list of matches. |
 | LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Took over files that were shared from Finder. Nothing was sent. |
+| Léon - The URL Cleaner | 76 | x86-64 | ✓ | **✓** Removed the tracking part of an address. |
 | Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
 | Material Files | 1.7.5 | x86-64 | ✓ | **✓** Created a file, the list shows it. |
+| MeteoCompare | 1.28.0 | x86-64 | ✓ | **✓** Searched a town and compared the forecasts of nine weather models. |
 | Money Manager Ex | 5.6.3-release | x86-64 | ✓ | **✓** Created a database and an account and booked an expense, the balance was right after the second start. |
 | mpv-android | 2026-09-17-release | x86-64 | ✓ | **✓** Played a film with sound that was opened from Finder. |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ | **?** Opened the sign-in page and the settings. No connection was made. |
@@ -233,19 +236,24 @@ tried. **✗** means that it did not get that far.
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
 | Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. |
-| OsmAnd~ | 5.5.4 | ARM64 | ✓ | **?** Skipped the first download and opened the overview map with its towns. No detailed map was loaded. |
-| OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **?** Opened the start page and its import menu. No document was read. |
+| OsmAnd~ | 5.5.4 | ARM64 | ✓ | **✓** Loaded the detailed map of Liechtenstein and showed a place in Vaduz. |
+| OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **✓** Found the sheet in a photo, straightened and cut it out. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
 | PaperCraft | 0.14.4 | ARM64 | ✓ | **✓** Created a notebook, opened it after a new start and drew a line with the mouse. |
 | PeerTube | 3.1.0 | x86-64 | ✓ | **✓** Flutter. Listed platforms and played a video with picture and sound. The picture needs AXE from 28 December 2026. |
 | PennyWise | 2.29.0 | ARM64 | ✓ | **✓** Booked an expense by hand, it was still there after the second start. It cannot read bank messages, AXE has no SMS. |
 | Photok | 3.12.0 | x86-64 | ✓ | **✓** Created a safe with a test password, unlocked it after the second start, imported a picture and showed it. |
+| PilcrowMD | 1.1.7 | x86-64 | ✓ | **✓** Wrote a Markdown file, showed it formatted and saved it to the folder of the user. |
+| Plees Tracker | 26.8.3 | none | ✓ | **✓** Started and stopped a sleep, it appears in the list. |
 | Proton VPN (non-reproducible builds) | 5.22.38.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in and no connection. |
 | qBitController | 2.3.1 | x86-64 | ✓ | **?** Opened the page to add a server. No server was added. |
 | RapidSplit | 4.2.4 | none | ✓ | **✓** Web page. Loaded the example tour, looked at its stages, the cost of each car and who pays whom. |
+| ScoreHub | 1.22.0 | none | ✓ | **?** Listed its games and opened one. No game was scored. |
+| Scottish Tides | 0.1.10 | x86-64 | ✓ | **✓** Showed the tides of a harbour for the day. |
 | Shader Editor | 2.37.0 | x86-64 | ✓ | **✓** Showed the source and the moving picture of the example at 60 frames per second. |
 | Simple Text Editor | 1.31.5 | none | ✓ | **✓** Wrote a text and saved it through the file dialog of anyOS. |
 | SimpleX Chat | 7.1.9 | ARM64 | ✓ | **?** Opened the page to create a profile. No profile was created. |
+| Sleep Noise | 1.2.0 | x86-64 | ✓ | **✓** Played a noise, it was in the recorded sound. Stopped it. |
 | Suntimes Calendars | 0.7.1 | none | ✓ | **?** Opened. It is an addition to the app Suntimes, which was not installed. |
 | Tasks.org: Open-source To-Do Lists & Reminders | 15.14.2 | x86-64 | ✓ | **✓** Added a task, the list shows it. |
 | Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |

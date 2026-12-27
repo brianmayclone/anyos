@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**580 app and platform combinations** · 216 Linux · 57 Windows · 273 Android · 34 macOS
+**588 app and platform combinations** · 216 Linux · 57 Windows · 281 Android · 34 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -355,7 +355,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [NotallyX - Quick Notes/Tasks 7.11.4](axe/apps.md) | Android · AXE | ✓ | ✓ | Wrote a note, saved a backup to the desktop and imported it again. |
 | [GoDroid 1.6.1](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Played moves against GNU Go, which runs as an ARM64 program of its own. |
 | [Armbat 0.2.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its empty start page. No app was added. |
-| [OsmAnd~ 5.5.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Skipped the first download and opened the overview map with its towns. No detailed map was loaded. |
+| [OsmAnd~ 5.5.4](axe/apps.md) | Android · AXE | ? | ✓ | Loaded the detailed map of Liechtenstein and showed a place in Vaduz. |
 | [Fennec F-Droid 162.0.0](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | [Aurora Store 4.8.6](axe/apps.md) | Android · AXE | ? | ? | Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | [Wikipedia r/50625-r-2026-12-14](axe/apps.md) | Android · AXE | ✓ | ✓ | Searched, opened the article of the day with its pictures and scrolled in it. |
@@ -412,7 +412,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Open Sudoku 5.0.6](axe/apps.md) | Android · AXE | ? | ✓ | Solved a whole puzzle. |
 | [Dungeon Crawl Stone Soup 0.35.0-2-g68a83ab4c3](axe/apps.md) | Android · AXE | ? | ✓ | Created a character, explored the first floor by keyboard and met two monsters. |
 | [Obtainium 1.7.4](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Flutter. Added an app by its GitHub address; the current version and its packages were shown. Installing with it was not completed. |
-| [OSS Document Scanner 2.00.3.169](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page and its import menu. No document was read. |
+| [OSS Document Scanner 2.00.3.169](axe/apps.md) | Android · AXE | ? | ✓ | Found the sheet in a photo, straightened and cut it out. |
 | [LibreTorrent 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the empty list. Nothing was loaded. |
 | [Ruffle 0.261214](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No file was opened. |
 | [J2ME Loader 1.9.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page with a question for its folder. No game was loaded. |
@@ -582,7 +582,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [40C3 Schedule 2.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Loaded the timetable of the congress and opened a talk. |
 | [GrooveForge 4.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Played notes on the keyboard with the mouse, they were in the recorded sound. |
 | [King Pong 2.0.1](axe/apps.md) | Android · AXE | ? | ✗ | The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
-| [LibreCrate 0.7.0](axe/apps.md) | Android · AXE | ? | ? | Set a password and opened the empty vault. No document was added yet. |
+| [LibreCrate 0.7.0](axe/apps.md) | Android · AXE | ? | ✓ | Set a password, added a PDF to the encrypted vault and showed it. |
 | [Linux Command Library 4.9.3](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a command and got the list of matches. |
 | [Minimal Primitives 0.5.24](axe/apps.md) | Android · AXE | ? | ✓ | 3D in a web page. Solved a level of Towers, uncovered fields of the minesweeper on a sphere and turned it with the mouse. |
 | [Offline Currency Converter 0.8.4](axe/apps.md) | Android · AXE | ? | ✓ | Loaded current rates and converted 25 dollars into euros. |
@@ -600,6 +600,14 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [KnightLoader 3.2.2](axe/apps.md) | Android · AXE | ? | ? | Opened its start page. It needs a server of its own for downloads. |
 | [Suntimes Calendars 0.7.1](axe/apps.md) | Android · AXE | ? | ? | Opened. It is an addition to the app Suntimes, which was not installed. |
 | [Thenfold 0.0.16-alpha.2](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a diary entry, it was still there after the second start. |
+| [Denaro 2.13.1](axe/apps.md) | Android · AXE | ? | ✓ | Added an account with a balance. |
+| [Léon - The URL Cleaner 76](axe/apps.md) | Android · AXE | ? | ✓ | Removed the tracking part of an address. |
+| [MeteoCompare 1.28.0](axe/apps.md) | Android · AXE | ? | ✓ | Searched a town and compared the forecasts of nine weather models. |
+| [PilcrowMD 1.1.7](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a Markdown file, showed it formatted and saved it to the folder of the user. |
+| [Plees Tracker 26.8.3](axe/apps.md) | Android · AXE | ? | ✓ | Started and stopped a sleep, it appears in the list. |
+| [ScoreHub 1.22.0](axe/apps.md) | Android · AXE | ? | ? | Listed its games and opened one. No game was scored. |
+| [Scottish Tides 0.1.10](axe/apps.md) | Android · AXE | ? | ✓ | Showed the tides of a harbour for the day. |
+| [Sleep Noise 1.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a noise, it was in the recorded sound. Stopped it. |
 
 ## macOS apps
 
