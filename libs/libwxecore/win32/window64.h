@@ -709,6 +709,7 @@ static uintptr_t ending_child(unsigned slot, uintptr_t parent, u32 *serial, u32 
     leave();
     return h;
 }
+static void end_children_elsewhere(uintptr_t h);
 static void tell_children(uintptr_t parent) {
     for (unsigned i = 0; i < WINDOWS; ++i) {
         u32 serial, stage;
@@ -793,6 +794,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         leave();
         if (ended) return result; // by a DestroyWindow in WM_DESTROY
         tell_children(h);
+        end_children_elsewhere(h); // parent_gone() refuses new ones since wxe_end_tree()
         finish_window(h, serial);
     }
     return result;

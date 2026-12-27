@@ -820,9 +820,13 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
 // Preserve the final placement until WM_NCDESTROY releases this binding.
 int wxe_departing(uintptr_t);
 // Children that other threads created go with the window as well. Their threads
-// end them, and nobody waits here: such a thread may be waiting for this one.
+// end them, after the window itself has heard WM_DESTROY. DestroyWindow returns
+// when they are done. A thread that waits for this one instead of its messages
+// gets the request later, so nobody waits forever.
+enum { END_PATIENCE_MS = 1000 };
 static int child_locked(uintptr_t, uintptr_t);
 int WIN(SendNotifyMessageW, 16) SendNotifyMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+uintptr_t WIN(SendMessageTimeoutW, 28) SendMessageTimeoutW(uintptr_t, u32, uintptr_t, uintptr_t, u32, u32, uintptr_t *);
 __attribute__((noinline)) static void end_children_elsewhere(uintptr_t h) {
     uintptr_t found[WINDOWS];
     u32 serials[WINDOWS];
@@ -837,7 +841,9 @@ __attribute__((noinline)) static void end_children_elsewhere(uintptr_t h) {
         found[count++] = b->h;
     }
     leave();
-    for (unsigned i = 0; i < count; ++i) SendNotifyMessageW(found[i], END_WINDOW, serials[i], 0);
+    for (unsigned i = 0; i < count; ++i)
+        if (!SendMessageTimeoutW(found[i], END_WINDOW, serials[i], 0, 0, END_PATIENCE_MS, NULL))
+            SendNotifyMessageW(found[i], END_WINDOW, serials[i], 0);
 }
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     if (wxe_departing(h)) return wxe_end_early(h); // from a WM_DESTROY of this tree
@@ -854,7 +860,6 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     }
     uintptr_t tree[WINDOWS];
     unsigned windows = serial ? wxe_end_tree(h, tree) : 0;
-    if (serial) end_children_elsewhere(h); // from here on parent_gone() refuses new ones
     if (!serial) end_front(h);
     int ok = WxeDestroyWindow(h);
     wxe_end_done(tree, windows);
