@@ -63,7 +63,7 @@ tested	minetest	Minetest	games	Explore and build in a world of blocks. Played wi
 tested	mousepad	Mousepad	utils	Simple text editor of the Xfce desktop.	org.xfce.mousepad
 limited	mpv	mpv	media	Video player. A film was played with a few dropped pictures. Sound is untested.	io.mpv.mpv
 tested	mupdf	MuPDF	office	Fast viewer for PDF files.	mupdf
-limited	obs-studio	OBS Studio	media	Record scenes, the screen and the microphone. Single windows, cameras and sound of other programs do not work yet. Streaming is untested.	obs,com.obsproject.Studio
+limited	obs-studio	OBS Studio	media	Record scenes, the screen, the microphone and the sound of the computer. Single windows and cameras do not work yet. Streaming is untested.	obs,com.obsproject.Studio
 tested	pcmanfm	PCManFM	system	Lightweight file manager.	pcmanfm
 tested	pluma	Pluma	utils	Text editor of the MATE desktop.	pluma
 limited	putty	PuTTY	network	SSH client. Saving profiles tested. Connections to a server are untested.	putty
