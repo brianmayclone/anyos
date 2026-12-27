@@ -21,6 +21,8 @@ mod credits;
 mod fire;
 mod frost;
 mod files;
+#[cfg(any(target_os = "none", feature = "native"))]
+mod saver;
 mod game;
 mod hearth;
 mod gait;
@@ -135,9 +137,32 @@ pub(crate) fn place_targeted_block(s: &mut GameState) {
 }
 
 pub(crate) fn save_if_needed(s: &GameState) {
+    // Never two at the same file, and the newest last.
+    #[cfg(any(target_os = "none", feature = "native"))]
+    saver::settle();
     if let Some(snapshot) = state::snapshot(s) {
         save::save_world_snapshot(&snapshot);
     }
+}
+
+/// Save now and then while the game goes on. False if the last time has not
+/// ended yet.
+pub(crate) fn save_beside(s: &mut GameState) -> bool {
+    #[cfg(any(target_os = "none", feature = "native"))]
+    {
+        if saver::busy() {
+            return false;
+        }
+        if saver::outcome() == Some(false) {
+            session::say(s, "", anyos_std::i18n::t("The world could not be saved. Is the disk full?"));
+        }
+        if let Some(snapshot) = state::snapshot(s) {
+            saver::begin(snapshot);
+        }
+    }
+    #[cfg(not(any(target_os = "none", feature = "native")))]
+    save_if_needed(s);
+    true
 }
 
 /// Keys while a line is written or an order chosen. False if the key is for
@@ -232,7 +257,9 @@ fn main() {
         // --after=60 --tell=stop: an order for later.
         let after = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--after=")).and_then(|v| v.parse::<u32>().ok());
         anyos_std::process::sleep(after.unwrap_or(0).min(86_400) * 1000);
-        net::alone::tell(order.trim());
+        if !net::alone::tell(order.trim()) {
+            anyos_std::process::exit(1);
+        }
         return;
     }
     // --outage: a server that falls over; --outage-watch runs beside the game.

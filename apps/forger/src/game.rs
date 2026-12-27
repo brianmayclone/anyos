@@ -582,8 +582,9 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     if now.wrapping_sub(s.autosave_at_ms) >= 1 << 31 || s.current_world_id.is_empty() {
         return;
     }
-    crate::save_if_needed(s);
-    s.autosave_at_ms = now.wrapping_add(15_000);
+    if crate::save_beside(s) {
+        s.autosave_at_ms = now.wrapping_add(15_000);
+    }
 }
 
 /// Hand the weather of the world to the picture.

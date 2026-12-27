@@ -107,8 +107,13 @@ fn other_versions_and_other_programs_are_told_apart() {
     let mut h = house("");
     let mut a = Caller::new(RUNA, [7; 32], 36, "Runa", "", None);
     let mut k = Keeper::new(IP, SERVER, [8; 32], 35);
-    // The server greets at once, so the guest sees it too.
-    assert_eq!(a.receive(&std::mem::take(k.out())), Err(Failed::Stranger));
+    // The server greets at once, so the guest sees who has to update.
+    let greeting = std::mem::take(k.out());
+    assert_eq!(a.receive(&greeting), Err(Failed::Version { older: true }));
+    let mut old = Caller::new(RUNA, [7; 32], 34, "Runa", "", None);
+    assert_eq!(old.receive(&greeting), Err(Failed::Version { older: false }));
+    let mut web = Caller::new(RUNA, [7; 32], 35, "Runa", "", None);
+    assert_eq!(web.receive(b"HTTP/1.1 400"), Err(Failed::Stranger));
     assert_eq!(k.receive(b"GET / HTTP/1.1\r\n\r\n", "", None, &mut h.access, 0, 0), Passed::Out("another version or no game"));
 }
 

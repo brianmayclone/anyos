@@ -16,7 +16,7 @@ use crate::math::floor;
 use crate::sim::Sim;
 use crate::survival::{Clock, STEP};
 use crate::world::World;
-use crate::{render, save};
+use crate::{render, save, saver};
 
 /// True if the server was ended on purpose, false if it could not start.
 pub fn run(options: &str) -> bool {
@@ -81,6 +81,7 @@ pub fn run(options: &str) -> bool {
     // Orders to an earlier server are none of ours.
     keys::keep(ORDERS, "");
     let mut ending = false;
+    let mut wanted = false;
     loop {
         let now = anyos_std::sys::uptime_ms();
         let hour = render::hour(now);
@@ -104,23 +105,29 @@ pub fn run(options: &str) -> bool {
                 Notice::Said(_) => "wrote",
             });
         }
-        let mut save_now = now.wrapping_sub(saved) > rules.save * 1000;
+        let due = now.wrapping_sub(saved) > rules.save * 1000;
         if now.wrapping_sub(asked) > 1000 {
             asked = now;
             for order in orders() {
                 match order {
                     Order::Stop => ending = true,
-                    Order::Save => save_now = true,
+                    Order::Save => wanted = true,
                     other => obey(other, &mut door, &mut server),
                 }
             }
         }
+        let save_now = due || wanted;
         ending |= stop();
         if ending {
             server.guests.iter_mut().for_each(|g| g.gone = Some("The server is closing."));
         }
-        if save_now || ending {
+        if saver::outcome() == Some(false) {
+            anyos_std::println!("{}", UNSAVED);
+        }
+        // A slow disk is not asked for more than it can do; the end waits.
+        if (save_now && !saver::busy()) || ending {
             saved = now;
+            wanted = false;
             snapshot.modifications = sim.moored();
             snapshot.guests = everybody(&server);
             snapshot.trains = sim.rails.trains.clone();
@@ -128,9 +135,10 @@ pub fn run(options: &str) -> bool {
             snapshot.markets = sim.life.village.markets.clone();
             snapshot.lore = sim.life.lore.clone();
             snapshot.weather = Some(save::WeatherSnapshot::of(&sim.weather));
-            let done = save::save_world_snapshot(&snapshot);
-            if ending || !done {
-                anyos_std::println!("forger: {}", if done { "saved" } else { "THE WORLD COULD NOT BE SAVED" });
+            saver::begin(snapshot.clone());
+            if ending {
+                let done = saver::settle() == Some(true);
+                anyos_std::println!("{}", if done { "forger: saved" } else { UNSAVED });
             }
         }
         if ending {
@@ -145,28 +153,30 @@ pub fn run(options: &str) -> bool {
 }
 
 const ORDERS: &str = "server.do";
+const UNSAVED: &str = "forger: THE WORLD COULD NOT BE SAVED";
 
 /// Forger --tell=ORDER: hand an order to the server on this machine. Only
-/// who may write its files can do that.
-pub fn tell(order: &str) {
+/// who may write its files can do that. True if a server took it.
+pub fn tell(order: &str) -> bool {
     if super::orders::read(order).is_none() {
         anyos_std::println!("forger: orders are: stop, save, who, say TEXT, kick NAME, ban NAME, pardon NAME, forget NAME");
-        return;
+        return false;
     }
     if !keys::keep(ORDERS, &alloc::format!("{}\n", order)) {
         anyos_std::println!("forger: the order could not be written");
-        return;
+        return false;
     }
     // The server takes orders once a second and empties the file.
     for _ in 0..50 {
         anyos_std::process::sleep(100);
         if keys::read(ORDERS).is_some_and(|text| text.trim().is_empty()) {
             anyos_std::println!("forger: the server has the order");
-            return;
+            return true;
         }
     }
     keys::keep(ORDERS, "");
     anyos_std::println!("forger: no server answers");
+    false
 }
 
 fn orders() -> Vec<Order> {

@@ -224,8 +224,10 @@ fn log(no: No) -> &'static str {
 /// Why somebody did not get in, for the picture.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Failed {
-    /// Something else answers there, or another version of the game.
+    /// Something else answers there.
     Stranger,
+    /// The game runs there in another version, an older one or a newer one.
+    Version { older: bool },
     Broken,
     /// Not the server it was the last time, or not the invited one.
     Changed,
@@ -246,6 +248,9 @@ pub struct Caller {
     knocked: bool,
     pub inside: bool,
     pub sign: Option<Sign>,
+    version: u16,
+    /// The first bytes of the server: who it is and in which version.
+    heard: Vec<u8>,
 }
 
 impl Caller {
@@ -261,6 +266,16 @@ impl Caller {
             knocked: false,
             inside: false,
             sign: None,
+            version,
+            heard: Vec::new(),
+        }
+    }
+
+    /// Who speaks there, if it is not the same game as here.
+    fn stranger(&self) -> Failed {
+        match self.heard.strip_prefix(GREETING) {
+            Some(&[low, high]) => Failed::Version { older: u16::from_le_bytes([low, high]) < self.version },
+            _ => Failed::Stranger,
         }
     }
 
@@ -285,7 +300,9 @@ impl Caller {
 
     /// Bytes from the network, those of the game come out.
     pub fn receive(&mut self, bytes: &[u8]) -> Result<Vec<u8>, Failed> {
-        let plain = self.stream.receive(bytes).map_err(|w| if w == Wrong::Stranger { Failed::Stranger } else { Failed::Broken })?;
+        let more = (GREETING.len() + 2 - self.heard.len()).min(bytes.len());
+        self.heard.extend(&bytes[..more]);
+        let plain = self.stream.receive(bytes).map_err(|w| if w == Wrong::Stranger { self.stranger() } else { Failed::Broken })?;
         if self.inside {
             return Ok(plain);
         }

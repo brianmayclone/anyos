@@ -60,6 +60,7 @@ pub struct PlayerSnapshot {
     pub flying: bool,
 }
 
+#[derive(Clone)]
 pub struct WorldSnapshot {
     pub summary: WorldSummary,
     pub player: PlayerSnapshot,
