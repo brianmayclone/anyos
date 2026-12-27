@@ -1,12 +1,13 @@
 //! Which files the kernel starts as flat programs.
 
 use crate::kunit::{TestCase, TestContext, TestSuite};
-use crate::task::loader::is_flat_program;
+use crate::task::loader::{is_flat_program, Parts};
 
 pub static SUITE: TestSuite = TestSuite {
     name: "task::programs",
     cases: &[
         TestCase { name: "only_programs_start", run: test_only_programs },
+        TestCase { name: "code_is_protected", run: test_parts },
     ],
 };
 
@@ -29,5 +30,26 @@ fn test_only_programs(ctx: &mut TestContext) {
         (&[0; 64], "zeros"),
     ] {
         ctx.expect_false(is_flat_program(file), what);
+    }
+}
+
+fn test_parts(ctx: &mut TestContext) {
+    let file = |constants: u32, data: u32| {
+        let mut end = [7u8; 40];
+        end[24..28].copy_from_slice(&constants.to_le_bytes());
+        end[28..32].copy_from_slice(&data.to_le_bytes());
+        end[32..].copy_from_slice(b"anyPARTS");
+        end
+    };
+    let parts = Parts::read(&file(3, 5), 9);
+    for (page, write, run) in [(0, false, true), (2, false, true), (3, false, false), (4, false, false), (5, true, false), (8, true, false)] {
+        ctx.expect_true(parts.rights(page) == (write, run), "code, constants and data");
+    }
+    ctx.expect_true(Parts::read(&file(4, 9), 9) != Parts::NONE, "a program without data");
+    for (end, what) in [(file(0, 5), "no code"), (file(6, 5), "data before the constants"), (file(3, 10), "data behind the end")] {
+        ctx.expect_true(Parts::read(&end, 9) == Parts::NONE, what);
+    }
+    for end in [&[0u8; 40][..], b"anyPARTS", b""] {
+        ctx.expect_true(Parts::read(end, 9).rights(4) == (true, true), "an earlier program runs as before");
     }
 }

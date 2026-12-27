@@ -18,7 +18,7 @@ mod anyos;
 mod elf;
 mod flat;
 #[cfg(feature = "kunit")]
-pub(crate) use flat::is_program as is_flat_program;
+pub(crate) use flat::{is_program as is_flat_program, Parts};
 mod image;
 mod linux;
 pub(crate) use linux::{spawn_android, spawn_mac, MXE_HOST};
@@ -1281,7 +1281,7 @@ fn load_and_run_with_args_abi_stdio(
     } else if is_elf(&data) {
         return Err("Unknown ELF class (only ELF64 is supported)");
     } else {
-        // ---- Flat binary path (no ELF headers → map code RWX for compat) ----
+        // ---- Flat binary path (no ELF headers, rights of the pages: `flat::Parts`) ----
         #[cfg(target_arch = "x86_64")]
         let (code_pages, code_mapped) = match kept {
             Some(program) => (program.pages(), program.map(pd_phys, PROGRAM_LOAD_ADDR)?),

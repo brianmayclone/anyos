@@ -392,6 +392,15 @@ impl Program {
         self.0.len() as u64
     }
 
+    /// Take rights away before the pages are mapped. (written, run) for a page
+    pub fn protect(&mut self, rights: impl Fn(u64) -> (bool, bool)) {
+        for (page, (_, flags)) in (0..).zip(&mut self.0) {
+            let (write, run) = rights(page);
+            if !write { *flags |= PTE_COW_READONLY; }
+            if !run { *flags |= page_nx_flag(); }
+        }
+    }
+
     pub fn map(mut self, pd: PhysAddr, va: u64) -> Result<u32, &'static str> {
         let count = self.0.len();
         for start in (0..count).step_by(64) {

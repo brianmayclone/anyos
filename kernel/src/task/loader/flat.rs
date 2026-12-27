@@ -20,18 +20,64 @@ pub(crate) fn is_program(data: &[u8]) -> bool {
     matches!(head, [0x50, 0x48 | 0x80.., ..]) && head.contains(&0)
 }
 
+/// Pages of a program: code up to `constants`, from there on constants, from
+/// `data` on what it may write. `anyelf` writes both numbers behind it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Parts {
+    pub constants: u64,
+    pub data: u64,
+}
+
+impl Parts {
+    pub const SIZE: usize = 16;
+    /// Programs of earlier tools do not say it: everything can be written and run.
+    pub const NONE: Self = Self { constants: u64::MAX, data: 0 };
+
+    /// `end`: the last bytes of the file
+    pub fn read(end: &[u8], pages: u64) -> Self {
+        let Some((numbers, b"anyPARTS")) = end.last_chunk::<{ Self::SIZE }>().and_then(|e| e.split_at_checked(8)) else {
+            return Self::NONE;
+        };
+        let number = |at: usize| u32::from_le_bytes([numbers[at], numbers[at + 1], numbers[at + 2], numbers[at + 3]]) as u64;
+        let parts = Self { constants: number(0), data: number(4) };
+        if parts.constants > 0 && parts.constants <= parts.data && parts.data <= pages { parts } else { Self::NONE }
+    }
+
+    /// Whether a page can be (written, run)
+    pub fn rights(self, page: u64) -> (bool, bool) {
+        (page >= self.data, page < self.constants)
+    }
+}
+
 pub(super) fn pages(size: u64) -> u64 {
     size.div_ceil(PAGE_SIZE)
 }
 
 /// Copy a program into its own writable pages.
 pub(super) fn copy(data: &[u8], pd: PhysAddr) -> Result<u32, &'static str> {
+    let count = pages(data.len() as u64);
     let mapped = virtual_mem::map_pages_range_in_pd(
-        pd, VirtAddr::new(PROGRAM_LOAD_ADDR), pages(data.len() as u64), PAGE_WRITABLE | PAGE_USER, true,
+        pd, VirtAddr::new(PROGRAM_LOAD_ADDR), count, PAGE_WRITABLE | PAGE_USER, true,
     )?;
     for (i, bytes) in data.chunks(CHUNK).enumerate() {
         // SAFETY: the pages were just mapped writable, and nothing runs there.
         unsafe { copy_elf_chunk(pd, PROGRAM_LOAD_ADDR + (i * CHUNK) as u64, bytes, PF_X) };
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let parts = Parts::read(data, count);
+        if parts != Parts::NONE {
+            for (from, to) in [(0, parts.constants), (parts.constants, parts.data), (parts.data, count)] {
+                let (write, run) = parts.rights(from);
+                let flags = PAGE_USER
+                    | if write { PAGE_WRITABLE } else { 0 }
+                    | if run { 0 } else { virtual_mem::page_nx_flag() };
+                let at = VirtAddr::new(PROGRAM_LOAD_ADDR + from * PAGE_SIZE);
+                if from < to && !virtual_mem::set_range_flags_in_pd(pd, at, to - from, flags) {
+                    return Err("Failed to protect the pages of a program");
+                }
+            }
+        }
     }
     Ok(mapped)
 }
@@ -54,5 +100,15 @@ pub(super) fn open(path: &str) -> Option<virtual_mem::file_cow::Program> {
     if !is_program(&head[..length]) {
         return None;
     }
-    file_cow::Program::load(&file)
+    let mut end = [0u8; Parts::SIZE];
+    let size = file.size();
+    if file.read(size.checked_sub(Parts::SIZE as u64)?, size - 1, &mut end)? != Parts::SIZE {
+        return None;
+    }
+    let mut program = file_cow::Program::load(&file)?;
+    let parts = Parts::read(&end, program.pages());
+    if parts != Parts::NONE {
+        program.protect(|page| parts.rights(page));
+    }
+    Some(program)
 }

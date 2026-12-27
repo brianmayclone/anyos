@@ -1952,7 +1952,51 @@ fn push_u32(s: &mut String, val: u32) {
 // MAIN
 // ════════════════════════════════════════════════════════════════════════════
 
+/// Ways in which a damaged program would run foreign code or change its own
+const MISUSES: [&str; 4] = ["write-code", "write-constant", "run-data", "run-stack"];
+static CONSTANT: [u8; 16] = [0xc3; 16];
+static DATA: AtomicU32 = AtomicU32::new(0xc3c3_c3c3);
+
+/// Returns only if nothing stops it. 0xc3 is the instruction `ret`.
+fn misuse(how: &str) {
+    let stack = core::hint::black_box([0xc3u8; 16]);
+    let run = |at: usize| unsafe { core::mem::transmute::<usize, extern "C" fn()>(at)() };
+    let write = |at: usize| unsafe {
+        let byte = core::ptr::read_volatile(at as *const u8);
+        core::ptr::write_volatile(at as *mut u8, byte);
+    };
+    match how {
+        "write-code" => write(misuse as *const () as usize),
+        "write-constant" => write(core::hint::black_box(&CONSTANT).as_ptr() as usize),
+        "run-data" => run(core::hint::black_box(&DATA).as_ptr() as usize),
+        "run-stack" => run(stack.as_ptr() as usize),
+        _ => {}
+    }
+}
+
+fn protection() -> bool {
+    let mut good = true;
+    for how in MISUSES.into_iter().chain(["nothing"]) {
+        let tid = process::spawn_here("/System/bin/kstress", &anyos_std::format!("kstress --misuse {}", how));
+        let code = process::waitpid(tid);
+        // 77: it came to its end
+        let right = tid != u32::MAX && (code == 77) == (how == "nothing");
+        println!("kstress protection {}: {} (code {:#x})", how, if right { "PASS" } else { "FAIL" }, code);
+        good &= right;
+    }
+    good
+}
+
 fn main() {
+    let mut buf = [0u8; process::ARGS_MAX];
+    let raw = process::args(&mut buf);
+    if let Some((_, how)) = raw.split_once("--misuse ") {
+        misuse(how.trim());
+        process::exit(77);
+    }
+    if raw.contains("--protection") {
+        process::exit(!protection() as u32);
+    }
     let cfg = match parse_config() {
         Some(cfg) => cfg,
         None => return,

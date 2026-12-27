@@ -10,10 +10,13 @@ SECTIONS {
         *(.text .text.*)
     }
 
-    .rodata : {
+    /* Code, constants and data lie on pages of their own, so that each has its
+       own rights: `anyelf` writes down where they begin. */
+    .rodata : ALIGN(4096) {
         *(.rodata .rodata.*)
     }
 
+    . = ALIGN(4096);
     .data : {
         *(.data .data.*)
     }

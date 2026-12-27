@@ -14,6 +14,30 @@ static int is_program(const uint8_t *flat, size_t size) {
         && memchr(flat, 0, size < 512 ? size : 512) != NULL;
 }
 
+/* Pages at which constants and writable data begin, written behind a program.
+ * The kernel then protects its code, see Parts in kernel/src/task/loader/flat.rs.
+ * Returns 0 if two parts share a page: the program runs without protection. */
+static int find_parts(const Segment *segs, int nsegs, uint64_t base, uint64_t end, uint32_t parts[2]) {
+    uint64_t code = 0, data = end;
+    for (int i = 0; i < nsegs; i++) {
+        uint64_t from = segs[i].vaddr - base, to = from + segs[i].memsz;
+        if (segs[i].memsz == 0) continue;
+        if ((segs[i].flags & PF_X) && (segs[i].flags & PF_W)) return 0;
+        if ((segs[i].flags & PF_X) && to > code) code = to;
+        if ((segs[i].flags & PF_W) && from < data) data = from;
+    }
+    code = (code + 4095) / 4096;
+    for (int i = 0; i < nsegs; i++) {
+        uint64_t from = segs[i].vaddr - base, to = from + segs[i].memsz;
+        if (segs[i].memsz == 0) continue;
+        if (!(segs[i].flags & PF_X) && from < code * 4096) return 0;
+        if (!(segs[i].flags & PF_W) && to > data / 4096 * 4096) return 0;
+    }
+    parts[0] = (uint32_t)code;
+    parts[1] = (uint32_t)(data / 4096);
+    return code > 0 && parts[0] <= parts[1];
+}
+
 int do_bin(const char *input, const char *output) {
     size_t size;
     uint8_t *data = read_file(input, &size);
@@ -55,9 +79,16 @@ int do_bin(const char *input, const char *output) {
         return 1;
     }
 
+    uint32_t parts[2];
+    int divided = base == PROGRAM_BASE && find_parts(segs, nsegs, base, (end - base + 4095) / 4096 * 4096, parts);
+
     FILE *fp = fopen(output, "wb");
     if (!fp) fatal("cannot create '%s'", output);
     fwrite(flat, 1, flat_size, fp);
+    if (divided) {
+        fwrite(parts, sizeof(parts), 1, fp);
+        fwrite("anyPARTS", 8, 1, fp);
+    }
     fclose(fp);
 
     printf("  %s -> %s (%zu bytes, base=0x%08llx)\n",

@@ -41,6 +41,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Hardware, slots for changing devices while the computer runs:** a device in such a slot is no longer switched off right after the start when the slot does not report it.
 - **Virtual machines, VirtIO keyboard and mouse:** they work even when no other device shares their interrupt. Before, input could stay away completely.
 - **Only programs start as programs:** anyOS now refuses text, pictures and other files instead of running their content.
+- **Programs of anyOS are better protected.** They can no longer change their own code while they run, and their data can no longer run as code.
 - **Surf, web pages:** pages that choose their look with *true* and *false* now get both. The switches of MediaMarkt and Saturn were bare circles before.
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
 - **Test drivers for AMD and Intel graphics** (start menu, *AMD 3D driver test* and *Intel 3D driver test*): the resolution can be changed in the settings while the desktop runs. Before, only the one from the start was offered. Another monitor can be connected as well and gets its own resolution. Checked with modelled cards, not yet on real ones.
