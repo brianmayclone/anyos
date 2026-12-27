@@ -200,6 +200,7 @@ fn own(t: &mut Table) {
         "pthread_mutexattr_destroy" => pthread::pthread_mutexattr_destroy,
         "pthread_mutexattr_settype" => pthread::pthread_mutexattr_settype,
         "pthread_mutexattr_gettype" => pthread::pthread_mutexattr_gettype,
+        "pthread_mutexattr_setprotocol" => pthread::pthread_mutexattr_setprotocol,
         "pthread_mutexattr_setpshared" => pthread::pthread_mutexattr_setpshared,
         "pthread_mutex_init" => pthread::pthread_mutex_init, "pthread_mutex_destroy" => pthread::pthread_mutex_destroy,
         "pthread_mutex_lock" => pthread::pthread_mutex_lock, "pthread_mutex_trylock" => pthread::pthread_mutex_trylock,

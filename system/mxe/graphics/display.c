@@ -57,3 +57,9 @@ bool CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID d) { return false; }
 // Levels of windows by their number in CGWindowLevel.h, as AppKit has them.
 int32_t CGWindowLevelForKey(int32_t k) { static const int32_t level[] = {-2147483648, -2147483643, -2147483623, 0, 0, 3, 3, 20, 24, 25, 8, 1000, 101, 200, 500, 0, 0, 2147483631, -2147483603, 102, 1500}; return k >= 0 && k < (int32_t)(sizeof level / sizeof *level) ? level[k] : 0; }
 CGError CGDisplayMoveCursorToPoint(uint32_t d, CGPoint p) { return WRONG; }
+
+// Programs can prepare a change of the displays. anyOS keeps the size that the user chose.
+enum { NO_ARGUMENT = 1001 };
+CGError CGBeginDisplayConfiguration(void **c) { static int one; if (!c) return NO_ARGUMENT; *c = &one; return 0; }
+CGError CGConfigureDisplayWithDisplayMode(void *c, CGDirectDisplayID d, CGDisplayModeRef m, CFDictionaryRef o) { return c ? CGDisplaySetDisplayMode(d, m, o) : NO_ARGUMENT; }
+CGError CGCompleteDisplayConfiguration(void *c, uint32_t how) { return c ? 0 : NO_ARGUMENT; }

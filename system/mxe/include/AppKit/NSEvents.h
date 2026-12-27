@@ -127,6 +127,7 @@ enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValu
 @end
 
 @interface NSScreen : NSObject
+@property (readonly, copy) NSDictionary<NSString *, id> *deviceDescription;
 @property (class, readonly, copy) NSArray<NSScreen *> *screens;
 @property (class, readonly, nullable) NSScreen *mainScreen;
 @property (readonly) NSRect frame, visibleFrame;

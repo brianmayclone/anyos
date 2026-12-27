@@ -83,12 +83,18 @@ def main():
                             break
                     time.sleep(seconds)
                     guest.screenshot(what)
+                    text = guest.log.read_bytes()[before:]
                     # The message about a program that failed is a window as well.
-                    if re.search(FAILED, guest.log.read_bytes()[before:]):
+                    if re.search(FAILED, text):
                         report(False, f"{what}: it stopped with an error")
                         return None
+                    # The overview of the programs may have opened its window in between.
+                    process = int([w for w in re.findall(WINDOW, text) if int(w[1]) >= 200 and int(w[2]) >= 120][-1][0])
+                    if re.search(rb"exit: tid=%d " % process, text):
+                        report(False, f"{what}: it ended by itself")
+                        return None
                     report(True, what)
-                    return int(found[0])
+                    return process
                 except TimeoutError:
                     guest.screenshot(what)
                     report(False, f"{what}: no window")

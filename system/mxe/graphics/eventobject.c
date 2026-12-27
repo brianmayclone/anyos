@@ -67,6 +67,11 @@ void CGEventKeyboardGetUnicodeString(CGEventRef e, unsigned long room, unsigned 
 }
 void CGEventPost(CGEventTapLocation place, CGEventRef e) {}
 void CGEventPostToPid(pid_t pid, CGEventRef e) {}
+void CGEventPostToPSN(void *program, CGEventRef e) {}
+// Made events never reach the desktop, so there is nothing to combine or to hold back.
+int32_t CGEnableEventStateCombining(boolean_t y) { return 0; }
+int32_t CGSetLocalEventsSuppressionInterval(CFTimeInterval seconds) { return 0; }
+int32_t CGSetLocalEventsFilterDuringSuppressionState(uint32_t which, uint32_t when) { return 0; }
 
 CGEventRef CGEventCreateScrollWheelEvent2(CGEventSourceRef source, uint32_t unit, uint32_t count, int32_t a, int32_t b, int32_t c) {
     CGEventRef e = CGEventCreate(source);

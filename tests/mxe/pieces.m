@@ -61,6 +61,11 @@ int main(void) {
         CHECK(index("a-b", '-') && !index("ab", '-')); CHECK(![NSURL URLByResolvingAliasFileAtURL:[NSURL fileURLWithPath:@"/not/there"] options:0 error:NULL]);
         // A method keeps its function if it is given none.
         Method describe = class_getInstanceMethod([NSURL class], @selector(path)); CHECK(!method_setImplementation(describe, NULL) && [[[NSURL fileURLWithPath:@"/a"] path] isEqual:@"/a"]);
+        // SWT, the interface of Eclipse and DBeaver, asks the screen for its resolution under this name.
+        extern NSString *const NSDeviceResolution; CHECK([[[[NSScreen mainScreen] deviceDescription] objectForKey:NSDeviceResolution] sizeValue].width >= 72);
+        [box setTitle:@"Colours"]; CHECK([[[box titleCell] stringValue] isEqual:@"Colours"]); [[box titleCell] setFont:[NSFont systemFontOfSize:20]]; CHECK([[box titleFont] pointSize] == 20);
+        // Java asks whether there is a desktop.
+        extern int SessionGetInfo(unsigned, unsigned *, unsigned *); unsigned session = 0, what = 0; CHECK(!SessionGetInfo(~0u, &session, &what) && session && what & 0x10);
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

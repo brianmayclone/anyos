@@ -89,3 +89,11 @@ OSStatus SecCodeCopyGuestWithAttributes(CFTypeRef host, CFDictionaryRef d, UInt3
 }
 OSStatus SecCodeCheckValidity(CFTypeRef c, UInt32 f, CFTypeRef r) { return UNSIGNED; }
 OSStatus SecStaticCodeCheckValidity(CFTypeRef c, UInt32 f, CFTypeRef r) { return UNSIGNED; }
+
+// The session in which the program runs. It has the desktop, as programs of the Mac start from there.
+enum { WHOLE_SESSION = 0x186a5, HAS_DESKTOP = 0x10 };
+OSStatus SessionGetInfo(UInt32 session, UInt32 *number, UInt32 *what) {
+    if (number) *number = WHOLE_SESSION;
+    if (what) *what = HAS_DESKTOP;
+    return 0;
+}

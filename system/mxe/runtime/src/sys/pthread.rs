@@ -404,6 +404,10 @@ pub unsafe extern "C" fn pthread_mutexattr_gettype(attr: *const u64, kind: *mut 
     *kind = (*attr.add(1) & 0xff) as c_int;
     0
 }
+/// Priority inheritance is a wish: the locks work without it.
+pub unsafe extern "C" fn pthread_mutexattr_setprotocol(_attr: *mut u64, protocol: c_int) -> c_int {
+    if (0..=2).contains(&protocol) { 0 } else { 22 }
+}
 pub unsafe extern "C" fn pthread_mutexattr_setpshared(attr: *mut u64, shared: c_int) -> c_int {
     *attr.add(1) = *attr.add(1) & 0xff | if shared == 1 { 0x100 } else { 0 };
     0

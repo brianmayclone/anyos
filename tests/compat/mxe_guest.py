@@ -148,7 +148,7 @@ def main():
                    ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
                    ("mac arrange | grep -i -e checks -e fail", "arrange: 49 checks, 0 failures"),
                    ("mac shapes | grep -i -e checks -e fail", "shapes: 9 checks, 0 failures"),
-                   ("mac pieces | grep -i -e checks -e fail", "pieces: 30 checks, 0 failures"),
+                   ("mac pieces | grep -i -e checks -e fail", "pieces: 34 checks, 0 failures"),
                    ("mac layers | grep -i -e checks -e fail", "layers: 72 checks, 0 failures"),
                    ("mac network | grep -i -e checks -e fail", "network: 20 checks, 0 failures"),
                    ("mac remote | grep -i -e checks -e fail", "remote: 30 checks, 0 failures"),
@@ -165,7 +165,7 @@ def main():
                    ("mac faults | grep -i -e checks -e fail", "faults: 30 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 146 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 147 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
         if args.metal_library:
