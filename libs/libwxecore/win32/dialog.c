@@ -197,6 +197,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     const u16 *own_name = NULL;
     u16 key[256];
     if (cls == LISTBOX_ATOM) cls = wide ? U(L"ListBox") : U("ListBox");
+    if (!(style & 0x40000000) && builtin_index(cls, wide) == 2) cls = wide ? U(L"WxeStatic") : U("WxeStatic");
     int text = cls >= 65536 && copy_name(key, cls, wide);
     if (text) wxe_classic_class(key);
     u32 derived = builtin_index(cls, wide) < 0 ? WxeLookupClassW(text ? key : PTR(cls), instance) - 0xc000u : UINT32_MAX;

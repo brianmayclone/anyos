@@ -6,6 +6,7 @@
 #include "combo_ex.h"
 #include "rebar.h"
 #include "status_bar.h"
+#include "static_box.h"
 #include "tool_bar.h"
 #include "tree_view.h"
 #ifdef _M_X64
@@ -206,7 +207,7 @@ LEGACY_PROC(ANIMATE_CTL)
 #endif
 #undef LEGACY_PROC
 
-enum { LIST_GROUP = 1 << 16, BARS = 1 << 17 }; // apart from the documented ICC_ bits
+enum { LIST_GROUP = 1 << 16, BARS = 1 << 17, STATIC_GROUP = 1 << 18 }; // apart from the documented ICC_ bits
 #ifdef _M_X64
 int BitBlt(uintptr_t, int, int, int, int, uintptr_t, int, int, u32);
 int FrameRect(uintptr_t, const int *, uintptr_t);
@@ -236,11 +237,12 @@ static int legacy_register(u32 groups) {
         {16, L"msctls_updown32", proc_SPIN_CTL},
         {64, L"msctls_hotkey32", proc_HOTKEY_CTL},
         {LIST_GROUP, L"ListBox", list_proc_w},
+        {STATIC_GROUP, L"WxeStatic", wxe_static_proc},
 #ifdef _M_X64
         {128, L"SysAnimate32", proc_ANIMATE_CTL},
 #endif
     };
-    enum { DOUBLE_GROUPS = 1 | 2 | 0x400 | LIST_GROUP | BARS,  DOUBLE_CLICKS = 8 };
+    enum { DOUBLE_GROUPS = 1 | 2 | 0x400 | LIST_GROUP | BARS | STATIC_GROUP,  DOUBLE_CLICKS = 8 };
     static u32 guard, registered;
     while (__atomic_exchange_n(&guard, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
     int ok = 1;
@@ -268,7 +270,7 @@ static void register_named(uintptr_t name, int wide) {
     static const struct { const char *name; u32 group; } known[] = {
         {"sysheader32", 1}, {"syslistview32", 1}, {"systreeview32", 2}, {"msctls_trackbar32", 4}, {"msctls_updown32", 16},
         {"toolbarwindow32", 4}, {"msctls_statusbar32", 4}, {"comboboxex32", 0x200}, {"rebarwindow32", 0x400},
-        {"msctls_hotkey32", 64}, {"listbox", LIST_GROUP}};
+        {"msctls_hotkey32", 64}, {"listbox", LIST_GROUP}, {"wxestatic", STATIC_GROUP}};
     for (unsigned i = 0; name > 65535 && i < sizeof known / sizeof *known; ++i)
         for (unsigned j = 0;; ++j) {
             u32 c = wide ? ((const u16 *)name)[j] : ((const uint8_t *)name)[j];

@@ -235,6 +235,10 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
         if (cls == 0x83) cls = (uintptr_t)wxe_control_name(3, #S[0] == 'W'); \
         register_named(cls, #S[0] == 'W'); /* drawn in the process, unlike the other controls */ \
+        if (!(style & 0x40000000) && control_index(cls, #S[0] == 'W') == 2) { \
+            register_named((uintptr_t)L"WxeStatic", 1); \
+            cls = #S[0] == 'W' ? (uintptr_t)L"WxeStatic" : (uintptr_t)"WxeStatic"; \
+        } \
         if (ex & 0x40) \
             return mdi_create(parent, ex, cls, title, style, x, y, w, height, module, parameter, #S[0] == 'W'); \
         uintptr_t carrier = make_carrier(parent, style), asked = cls; \
