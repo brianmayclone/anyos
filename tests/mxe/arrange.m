@@ -182,6 +182,8 @@ static void controllers(void) {
 
 int main(void) { @autoreleasepool {
     [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); ordering(); groups(); offers(); controllers();
+    // This program is not linked with Metal.
+    CHECK(getenv("MXE_METAL") || !strcmp(getenv("QT_QUICK_BACKEND") ?: "", "software"));
     printf("arrange: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 } }

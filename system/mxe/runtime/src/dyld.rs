@@ -723,6 +723,11 @@ pub fn can_load(name: &str) -> bool {
         || read_file(&path).ok().and_then(|(_, data)| libmacho::slices(data).ok()).is_some_and(|s| s.iter().any(|s| s.cpu == processor()))
 }
 
+/// Whether the program itself, not one of its libraries, names a library below `folder`.
+pub fn program_uses(folder: &str) -> bool {
+    lock().images.first().is_some_and(|l| l.image.dylibs.iter().any(|d| d.path.starts_with(folder)))
+}
+
 /// Runs constructors of all new images, dependencies first.
 pub fn run_initializers() {
     fn visit(dyld: &mut Dyld, index: usize, order: &mut Vec<usize>) {

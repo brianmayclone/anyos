@@ -26,6 +26,12 @@ pub unsafe fn run(program: dyld::Start, path: &str, args: Vec<CString>) -> ! {
         &*v.leak()
     };
     let argc = args.len();
+    // Without a graphics card Qt Quick is faster without the detour over Metal. A
+    // program that uses Metal itself expects that Qt does so as well.
+    let chosen = ["MXE_METAL", "QT_QUICK_BACKEND"].iter().any(|n| std::env::var_os(n).is_some());
+    if !chosen && !dyld::program_uses("/System/Library/Frameworks/Metal.framework/") {
+        std::env::set_var("QT_QUICK_BACKEND", "software");
+    }
     // The kernel passes the executable path to the program this way.
     let apple = leak(vec![CString::new(format!("executable_path={path}")).unwrap_or_default()]);
     // Arguments, environment and the rest lie behind each other, each list with a

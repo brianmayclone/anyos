@@ -110,7 +110,8 @@ coverage. CoreGraphics gets them in blocks and only adds the colour.
 ## Metal
 
 In progress. With `MXE_METAL=0` programs see no Metal device.
-Qt Quick draws without Metal, except with `MXE_METAL=1`.
+Qt Quick draws without Metal, except with `MXE_METAL=1` or if the program itself
+is linked with Metal, like Shotcut for its preview.
 Metal is mapped to Vulkan, so the graphics driver of anyOS does the work. MXE never
 runs shaders as processor code by itself.
 
