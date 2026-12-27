@@ -309,6 +309,74 @@ index e4f6df3..a1fe423 100644
      int   *vs_const_i;
      BOOL  *vs_const_b;
      float *vs_lconstf_temp;
+diff --git a/src/gallium/frontends/nine/surface9.c b/src/gallium/frontends/nine/surface9.c
+--- a/src/gallium/frontends/nine/surface9.c
++++ b/src/gallium/frontends/nine/surface9.c
+@@ -25,6 +25,7 @@
+ #include "util/u_math.h"
+ #include "util/u_inlines.h"
+ #include "util/u_surface.h"
++#include "wxe_surface_dc.h"
+ 
+ #define DBG_CHANNEL DBG_SURFACE
+ 
+@@ -198,6 +199,9 @@
+     bool is_worker = nine_context_is_worker(This->base.base.device);
+     DBG("This=%p\n", This);
+ 
++    if (This->gdi)
++        wxe_surface_dc_close(This->gdi, false);
++
+     if (This->transfer) {
+         struct pipe_context *pipe = nine_context_get_pipe_multithread(This->base.base.device);
+         pipe->texture_unmap(pipe, This->transfer);
+@@ -594,14 +598,32 @@
+ NineSurface9_GetDC( struct NineSurface9 *This,
+                     HDC *phdc )
+ {
+-    STUB(D3DERR_INVALIDCALL);
++    D3DLOCKED_RECT pixels;
++    HRESULT hr;
++
++    user_assert(phdc, D3DERR_INVALIDCALL);
++    user_assert(!This->gdi && wxe_surface_dc_format(This->desc.Format), D3DERR_INVALIDCALL);
++
++    hr = NineSurface9_LockRect(This, &pixels, NULL, 0);
++    if (FAILED(hr))
++        return hr;
++    This->gdi = wxe_surface_dc_open(&pixels, &This->desc);
++    if (!This->gdi) {
++        NineSurface9_UnlockRect(This);
++        return D3DERR_INVALIDCALL;
++    }
++    *phdc = wxe_surface_dc_handle(This->gdi);
++    return D3D_OK;
+ }
+ 
+ HRESULT NINE_WINAPI
+ NineSurface9_ReleaseDC( struct NineSurface9 *This,
+                         HDC hdc )
+ {
+-    STUB(D3DERR_INVALIDCALL);
++    user_assert(This->gdi && wxe_surface_dc_handle(This->gdi) == hdc, D3DERR_INVALIDCALL);
++    wxe_surface_dc_close(This->gdi, true);
++    This->gdi = NULL;
++    return NineSurface9_UnlockRect(This);
+ }
+ 
+ IDirect3DSurface9Vtbl NineSurface9_vtable = {
+diff --git a/src/gallium/frontends/nine/surface9.h b/src/gallium/frontends/nine/surface9.h
+--- a/src/gallium/frontends/nine/surface9.h
++++ b/src/gallium/frontends/nine/surface9.h
+@@ -37,6 +37,8 @@
+     unsigned stride_internal;
+ 
+     unsigned pending_uploads_counter; /* pending uploads */
++
++    struct wxe_surface_dc *gdi; /* between GetDC and ReleaseDC */
+ };
+ static inline struct NineSurface9 *
+ NineSurface9( void *data )
 diff --git a/src/gallium/frontends/nine/swapchain9.c b/src/gallium/frontends/nine/swapchain9.c
 index de505c1..2999354 100644
 --- a/src/gallium/frontends/nine/swapchain9.c
@@ -412,7 +480,7 @@ index 0000000..31903d1
 +# SPDX-License-Identifier: MIT
 +shared_library(
 +  'd3d9',
-+  files('wxe_d3d9.c', '../d3dadapter9/description.c'),
++  files('wxe_d3d9.c', 'wxe_surface_dc.c', '../d3dadapter9/description.c'),
 +  vs_module_defs : 'd3d9.def',
 +  include_directories : [
 +    inc_include, inc_src, inc_mapi, inc_mesa, inc_util, inc_gallium, inc_gallium_aux,

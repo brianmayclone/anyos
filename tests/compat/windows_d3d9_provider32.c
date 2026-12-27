@@ -18,6 +18,10 @@ API U __stdcall DispatchMessageW(const void *);
 API U __stdcall GetDC(U);
 API int __stdcall ReleaseDC(U, U);
 API U __stdcall GetPixel(U, int, int);
+API U __stdcall SetPixel(U, int, int, U);
+API int __stdcall TextOutW(U, int, int, const W *, int);
+API U __stdcall SetTextColor(U, U);
+API int __stdcall SetBkMode(U, int);
 typedef struct Object {
     void **vt;
 } Object;
@@ -59,6 +63,39 @@ static void pump(void) {
 }
 static char identifier[1100];
 
+// GDI draws on an offscreen surface: IDirect3DSurface9::GetDC and ReleaseDC.
+static void gdi_surface(Object *device, U format, U expected) {
+    Object *surface = 0;
+    Lock lock;
+    U dc = 0, other = 0, text = 0, size = format == 23 ? 2 : 4;
+    CHECK(!CALL(device, 36, U, U, U, U, Object **, U)(device, 200, 60, format, 2, &surface, 0));
+    CHECK(!CALL(surface, 13, Lock *, void *, U)(surface, &lock, 0, 0));
+    for (U y = 0; y < 60; ++y) memset(lock.bits + (int)y * lock.pitch, 0, 200 * size);
+    if (size == 4) lock.bits[3] = 0x80;
+    CHECK(CALL(surface, 15, U *)(surface, &dc)); // locked
+    CHECK(!CALL(surface, 14)(surface));
+    CHECK(!CALL(surface, 15, U *)(surface, &dc) && dc);
+    CHECK(CALL(surface, 15, U *)(surface, &other));
+    CHECK(CALL(surface, 13, Lock *, void *, U)(surface, &lock, 0, 0));
+    CHECK(GetPixel(dc, 5, 5) == 0);
+    SetPixel(dc, 3, 2, 0x0000ff); // red
+    SetTextColor(dc, 0xffffff);
+    SetBkMode(dc, 1);
+    CHECK(TextOutW(dc, 20, 20, L"Surface", 7));
+    CHECK(CALL(surface, 16, U)(surface, dc + 4));
+    CHECK(!CALL(surface, 16, U)(surface, dc));
+    CHECK(CALL(surface, 16, U)(surface, dc));
+    CHECK(!CALL(surface, 13, Lock *, void *, U)(surface, &lock, 0, 0x10));
+    const unsigned char *red = lock.bits + 2 * lock.pitch + 3 * size;
+    CHECK((size == 2 ? (U) * (const W *)red : *(const U *)red) == expected);
+    if (size == 4) CHECK(*(U *)lock.bits == 0x80000000); // untouched pixels keep their alpha
+    for (U y = 15; y < 50; ++y)
+        for (U x = 0; x < 150 * size; ++x) text += lock.bits[(int)y * lock.pitch + x] != 0;
+    CHECK(text > 40);
+    CHECK(!CALL(surface, 14)(surface));
+    CALL(surface, 2)(surface);
+}
+
 void mainCRTStartup(void) {
     U instance = GetModuleHandleW(0);
     U class[12] = {48, 0, (U)DefWindowProcW, 0, 0, instance, 0, 0, 0, 0, (U)L"d3d9provider", 0};
@@ -88,6 +125,11 @@ void mainCRTStartup(void) {
     CHECK(!CALL(device, 57, U, U)(device, 22, 1));  // no culling
     CHECK(!CALL(device, 57, U, U)(device, 137, 0)); // no lighting
     CHECK(!CALL(device, 89, U)(device, 0x44));      // XYZRHW | DIFFUSE
+
+    gdi_surface(device, 22, 0xff0000);
+    gdi_surface(device, 21, 0xff0000);
+    gdi_surface(device, 23, 0xf800);
+    OutputDebugStringA("GDI\n");
 
     U start = 0, frames = 0, elapsed = 0;
     for (U i = 0; elapsed < 5000; ++i) {

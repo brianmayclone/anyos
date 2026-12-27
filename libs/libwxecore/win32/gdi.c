@@ -65,7 +65,7 @@ typedef struct {
     Rect clip; // in device pixels
     int clipped, rop, fill_mode;
     u32 *local_pixels;
-    u32 bitmap, stock_pixel;
+    u32 bitmap, stock_pixel, lent;
     u32 width, height;
     unsigned depth;
     SavedDC saved[32];
@@ -696,6 +696,42 @@ u32 WIN(GetPaletteEntries, 16) GetPaletteEntries(u32 h, u32 start, u32 count, vo
     return n;
 }
 
+u32 WIN(SetPaletteEntries, 16) SetPaletteEntries(u32 h, u32 start, u32 count, const u32 *entries) {
+    enter_dc();
+    Palette *p = h == STOCK + 15 ? NULL : lookup_palette(h);
+    u32 n = 0;
+    if (p && entries && start < p->count) {
+        n = count < p->count - start ? count : p->count - start;
+        __builtin_memcpy(p->colors + start, entries, n * 4);
+    }
+    leave_dc();
+    return n;
+}
+int WIN(ResizePalette, 8) ResizePalette(u32 h, u32 count) {
+    enter_dc();
+    Palette *p = h == STOCK + 15 ? NULL : lookup_palette(h);
+    int ok = p && count && count <= 256;
+    if (ok) {
+        for (u32 i = p->count; i < count; ++i) p->colors[i] = 0;
+        p->count = count;
+    }
+    leave_dc();
+    if (!ok) SetLastError(87);
+    return ok;
+}
+u32 WIN(GetNearestPaletteIndex, 8) GetNearestPaletteIndex(u32 h, u32 color) {
+    u32 entries[256], n = GetPaletteEntries(h, 0, 256, entries), best = UINT32_MAX, index = UINT32_MAX;
+    for (u32 i = 0; i < n && best; ++i) {
+        u32 sum = 0;
+        for (int shift = 0; shift < 24; shift += 8) {
+            int d = (int)(entries[i] >> shift & 255) - (int)(color >> shift & 255);
+            sum += (u32)(d * d);
+        }
+        if (sum < best) best = sum, index = i;
+    }
+    return index; // CLR_INVALID without a palette
+}
+
 u32 WIN(SelectPalette, 12) SelectPalette(u32 dc, u32 h, int background) {
     (void)background;
     Context *d = context(dc);
@@ -853,7 +889,9 @@ void wxe_dc_resized(u32 window) {
 u32 wxe_class_background(u32 window);
 enum { BLACKNESS = 0x42, WHITENESS = 0xff0062, DSTINVERT = 0x550009,
        PATCOPY = 0xf00021, PATINVERT = 0x5a0049 };
-static u32 opaque_color(u32 value) { return 0xff000000 | swap_rb(value); }
+// GDI writes 0 into the alpha of memory that a program lends (dc_memory.c).
+// Its own bitmaps and windows are opaque.
+static u32 opaque_color(const Context *d, u32 value) { return (d->lent ? 0 : 0xff000000) | swap_rb(value); }
 
 // Reduce the signed origin before subtraction, including INT_MIN.
 static int tile_start(int pos, int origin, int extent) {
@@ -867,12 +905,12 @@ static int brush_rect(Context *d, Image *im, Rect area, u32 handle, u32 op) {
     u32 color = op == BLACKNESS ? 0xff000000 : 0xffffffff;
     if (op == PATCOPY || op == PATINVERT) {
         if (handle && handle <= 31) {
-            color = opaque_color(GetSysColor(handle - 1));
+            color = opaque_color(d, GetSysColor(handle - 1));
         } else if (stock_brush(handle)) {
             u32 value[3];
             if (!get_brush(handle, sizeof value, (u8 *)value)) return 0;
             if (value[0] == 1) return 1; // NULL_BRUSH
-            color = opaque_color(handle == STOCK + 18 ? d->dc_brush : value[1]);
+            color = opaque_color(d, handle == STOCK + 18 ? d->dc_brush : value[1]);
         } else {
             // FillRect can use an unselected brush. Pin the tile across
             // rendering without holding the DC lock in a pixel loop.
@@ -887,7 +925,7 @@ static int brush_rect(Context *d, Image *im, Rect area, u32 handle, u32 op) {
                 ++slot->readers;
                 pattern = slot;
             } else {
-                color = opaque_color(slot->color);
+                color = opaque_color(d, slot->color);
             }
             leave_dc();
         }
@@ -899,7 +937,7 @@ static int brush_rect(Context *d, Image *im, Rect area, u32 handle, u32 op) {
     }
     int start = pattern ? tile_start(l, d->brush_origin.x, pattern->tile.w) : 0;
     int v = pattern ? tile_start(t, d->brush_origin.y, pattern->tile.h) : 0;
-    u32 text = opaque_color(d->text), background = opaque_color(d->background);
+    u32 text = opaque_color(d, d->text), background = opaque_color(d, d->background);
     for (int y = t; y < b; ++y) {
         u32 *dst = row(im, y);
         const u32 *src = pattern ? row(&pattern->tile, v) : NULL;
@@ -954,7 +992,7 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
         u32 background = wxe_class_background(d->surface);
         if (!background || background == STOCK + 5 ||
             !brush_rect(d, &im, image_bounds(&im), background, PATCOPY))
-            fill(&im, 0, 0, w, h, opaque_color(d->background));
+            fill(&im, 0, 0, w, h, opaque_color(d, d->background));
         c->dirty = 0;
         c->check = 0;
         if (old) {
@@ -1248,7 +1286,7 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
     if (!pixels)
         return 0;
     Image im = {pixels, w, h, 0};
-    u32 outline = opaque_color(d->pen == STOCK + 19 ? d->dc_pen : p->color);
+    u32 outline = opaque_color(d, d->pen == STOCK + 19 ? d->dc_pen : p->color);
     int width = max_i(p->width, 1);
     if (p->style == 5) {
         --r;
@@ -1266,7 +1304,7 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
         fill_clipped(&im, clip, max_i(r - width, l), t + width, r, b - width, outline);
     } else if (p->style != 5) {
         if (p->style && d->opaque == 2)
-            raster_rectangle(&im, clip, l, t, r, b, 0, 0, 0, 1, opaque_color(d->background), 13);
+            raster_rectangle(&im, clip, l, t, r, b, 0, 0, 0, 1, opaque_color(d, d->background), 13);
         raster_rectangle(&im, clip, l, t, r, b, 0, 0, p->style, width, outline, d->rop);
     }
     if (!d->local_pixels) wxe_dc_dirty(dc);
@@ -1287,7 +1325,7 @@ int WIN(LineTo, 12) LineTo(u32 dc, int x, int y) {
     Image im = {pixels, w, h, 0};
     // A one pixel line of an inside frame pen is an ordinary solid line.
     raster_stroke(&im, dc_bounds(d, w, h), start, end, p->style == 6 ? 0 : p->style, max_i(p->width, 1),
-                  opaque_color(d->pen == STOCK + 19 ? d->dc_pen : p->color), d->rop);
+                  opaque_color(d, d->pen == STOCK + 19 ? d->dc_pen : p->color), d->rop);
     d->position = (Point){x, y};
     if (!d->local_pixels) wxe_dc_dirty(dc);
     return 1;
@@ -1315,9 +1353,14 @@ int WIN(DrawFocusRect, 8) DrawFocusRect(u32 dc, const Rect *r) {
 
 // The font host belongs to a thread's top-level window. A child window and a
 // metric DC have none and use the one of the calling thread.
-static int request_text(u32 surface, const u16 *s, int n, void *request) {
-    if (surface >= 0x40000000) surface = wxe_call(0x118, 0, 0, 0, 0);
+extern int wxe_text_cached(uintptr_t surface, const u16 *, int, void *, int *hit);
+int wxe_text_host(uintptr_t surface, const u16 *s, int n, void *request) {
     return wxe_call(0x152, surface, U(s), n, U(request));
+}
+static int request_text(u32 surface, const u16 *s, int n, void *request) {
+    int hit;
+    if (surface >= 0x40000000) surface = wxe_call(0x118, 0, 0, 0, 0);
+    return wxe_text_cached(surface, s, n, request, &hit);
 }
 #include "../gdi_text.h"
 
@@ -1382,7 +1425,7 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
         r = &mapped;
     }
     int result = draw_wide(d->surface, s, n, r, flags, m.height, pixels, width, height, width,
-                           opaque_color(d->text), opaque_color(d->background), d->opaque == 2,
+                           opaque_color(d, d->text), opaque_color(d, d->background), d->opaque == 2,
                            dc_bounds(d, width, height));
     if (pixels && result && !d->local_pixels)
         wxe_dc_dirty(dc);

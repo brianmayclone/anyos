@@ -28,8 +28,8 @@ sha256sum --check "$source_dir/.wxe-patch" || {
     echo 'Start in a fresh build directory after changing a patch.' >&2
     exit 1
 }
-cp "$here/wxe_d3d9.c" "$source_dir/src/gallium/targets/wxe-d3d9/"
-cp "$here/wxe_present.h" "$source_dir/src/gallium/frontends/nine/"
+cp "$here"/{wxe_d3d9,wxe_surface_dc}.c "$source_dir/src/gallium/targets/wxe-d3d9/"
+cp "$here"/{wxe_present,wxe_surface_dc}.h "$source_dir/src/gallium/frontends/nine/"
 cp "$here/wxe_pipe.h" "$source_dir/src/gallium/winsys/virgl/vtest/"
 if [[ ! -f out/build.ninja ]]; then
     meson setup out "$source_dir" --buildtype=release --cross-file="$here/mingw32.ini" \

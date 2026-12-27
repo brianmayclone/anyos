@@ -9,7 +9,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/mingw-names.sh"
 id=$(cd "$here" && sha256sum build-nine.sh mingw32.ini virpipe.patch nine.patch wxe_d3d9.c \
-    wxe_present.h wxe_pipe.h | sha256sum | cut -c1-32)
+    wxe_present.h wxe_pipe.h wxe_surface_dc.c wxe_surface_dc.h | sha256sum | cut -c1-32)
 store=${ANYOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/anyos}/wxe-d3d9/$id
 
 intact() {

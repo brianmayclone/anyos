@@ -16,6 +16,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **The pointer keeps moving** while the disk is busy. After signing in, or when a program or another wallpaper was loading, the whole desktop could stand still for half a second and longer on a slow disk.
 - **Quick search right after signing in:** what you type now reaches it. Before, the Dock could take the keyboard while it started, and the search closed.
 - **Windows programs, file names:** a name with characters that Windows forbids, such as `<`, `|` or an invisible control character, is now refused like in Windows. Such a file could make other programs close, as Visual Studio did once while debugging.
+- **Older Windows games:** games with Direct3D 9 can write text on their pictures. In Age of Empires II HD, all texts were missing, and it did not start at first. For now, only the game itself runs, its launcher from Steam does not.
+- **Windows programs for 32 bit** keep the texts that they drew last. A game that writes the same words in each picture no longer has to wait for them.
+- **Windows programs, Visual C++:** a 32-bit program uses the runtime that its setup installed, as 64-bit programs already do.
 - **Windows programs on .NET 5 and later are faster** when they create many objects, because they now learn how large the caches of the processor are. A small test program needed about 80 instead of 810 ms.
 - **Windows programs start with less reading.** Before each start, anyOS read about 30 MB of its own system files to check them. It now does so when the system starts, and afterwards only looks for changes. Its settings now come with one request instead of about thirty, and two graphics libraries that wanted the same place in memory no longer have to be read twice.
 - **Frosted glass** behind menus, the menu bar and the Dock takes about a fifth of the processor time.

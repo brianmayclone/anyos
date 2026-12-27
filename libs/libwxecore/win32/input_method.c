@@ -61,6 +61,12 @@ int WIN(ImmGetOpenStatus, 4) ImmGetOpenStatus(u32 h) {
     return 0;
 }
 
+// Without an input method there is nothing to open.
+int WIN(ImmSetOpenStatus, 8) ImmSetOpenStatus(u32 h, int open) {
+    if (h != thread_imc(GetCurrentThreadId())) return fail(6);
+    return !open;
+}
+
 int WIN(ImmGetConversionStatus, 12) ImmGetConversionStatus(u32 h, u32 *conversion, u32 *sentence) {
     if (h != thread_imc(GetCurrentThreadId())) return fail(6);
     if (conversion) *conversion = 0;

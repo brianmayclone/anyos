@@ -137,7 +137,7 @@ static int fill_points(Canvas32 *c, const Point *p, const int *counts, int n) {
 static void stroke_points(Canvas32 *c, const Point *p, int n, int closed) {
     const Pen *pen = pen_object(c->d->pen);
     if (!pen || pen->style == 5) return;
-    u32 color = opaque_color(c->d->pen == STOCK + 19 ? c->d->dc_pen : pen->color);
+    u32 color = opaque_color(c->d, c->d->pen == STOCK + 19 ? c->d->dc_pen : pen->color);
     for (int i = 0; i + !closed < n; ++i)
         raster_stroke(&c->im, c->clip, p[i], p[(i + 1) % n], pen->style == 6 ? 0 : pen->style, max_i(pen->width, 1), color,
                       c->d->rop);

@@ -435,6 +435,11 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
         } else if (CUR == 'z' || CUR == 't') {
             bytes = sizeof(void *);
             pos++;
+        } else if (CUR == 'T' && !user32) { // characters of the function's width
+            pos++;
+            text = wide;
+        } else if (CUR == 'L' && !user32) { // long double is a double
+            pos++;
         }
         ch = CUR;
         pos++;
@@ -1052,6 +1057,9 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
         } else if (FMT == 'z' || FMT == 't' || FMT == 'j') {
             bytes = FMT == 'j' ? 8 : sizeof(void *);
             ++at;
+        } else if (FMT == 'T') {
+            ++at;
+            text = wide;
         }
         c = FMT;
         ++at;

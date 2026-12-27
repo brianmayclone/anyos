@@ -59,6 +59,10 @@ Queries return the results of the host: occlusion, events and timestamps. The
 guest answers whether timestamps are continuous, because the host has no such
 query. The transport accepts all uncompressed formats and BC1 to BC7.
 
+`IDirect3DSurface9::GetDC` lets GDI draw in the memory of a surface, through
+`D3DKMTCreateDCFromMemory` as in Windows. Like there, GDI writes 0 into the
+alpha channel. Formats with 16 or 24 bits per pixel take a copy instead.
+
 Games often need `d3dx9_NN.dll` from the DirectX runtime of June 2010. It is
 not part of anyOS. The setup program of the game or Microsoft's own package
 installs it.

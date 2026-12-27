@@ -1,6 +1,7 @@
 //! Static PE32 DLLs beside the executable. Never search the caller's current
 //! directory. The process runtime owns system imports, even on a name clash.
 //! Only an explicit provider selection maps an application's own d3d9.dll.
+//! The Visual C++ runtime is no part of Windows, so an installed one is used.
 use super::*;
 
 /// System directory of 32-bit programs.
@@ -84,7 +85,7 @@ pub(super) fn dependencies(data: &[u8], info: &PeImageInfo, provider: bool) -> R
             return Ok(names);
         }
         let name = read_cstr_rva(data, info, rva, 256)?.to_ascii_lowercase();
-        if (!system(&name) || (provider && name == "d3d9.dll"))
+        if (!system(&name) || installable(&name) || (provider && name == "d3d9.dll"))
             && !name.starts_with("api-ms-")
             && !name.starts_with("ext-ms-")
             && name.ends_with(".dll")

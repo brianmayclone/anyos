@@ -5,6 +5,7 @@
 #include <string.h>
 #define WXE_HOST_TEST
 #include "../../libs/libwxecore/gdi.c"
+#include "../../libs/libwxecore/win32/text_cache.c"
 
 uint64_t wxe_display_luid(void) { return 1; }
 static unsigned insets = 0x48009900; // top 25 and bottom 72 logical pixels

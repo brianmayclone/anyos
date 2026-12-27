@@ -226,6 +226,12 @@ fn system(dll: &str) -> bool {
         || dll.starts_with("api-ms-win-crt-")
 }
 
+/// Libraries a setup program installs or a program brings along. Their file
+/// wins, the runtime only stands in where there is none.
+fn installable(dll: &str) -> bool {
+    dll == "vcruntime140.dll"
+}
+
 fn link(
     pd: PhysAddr,
     data: &[u8],
@@ -252,7 +258,9 @@ fn link(
         let dll = read_cstr_rva(data, info, name, 256)?.to_ascii_lowercase();
         let local = modules.iter().find(|m| m.name == dll);
         // An application module of a system name was selected explicitly.
-        let core = local.is_none() && system(&dll);
+        let core = local.is_none()
+            && system(&dll)
+            && !(installable(&dll) && loaded.iter().any(|(name, _)| *name == dll));
         let mapped = if core || local.is_some() {
             None
         } else {

@@ -15,6 +15,7 @@ static int saved_bitmap(Context *d, u32 h) {
     return 0;
 }
 
+extern int wxe_bitmap_lent(u32);
 static u32 select_bitmap_locked(Context *d, u32 bitmap) {
     u32 old = d->bitmap;
     if (!old) {
@@ -30,6 +31,7 @@ static u32 select_bitmap_locked(Context *d, u32 bitmap) {
         d->width = d->height = 1;
     }
     d->bitmap = bitmap;
+    d->lent = bitmap != DEFAULT_BITMAP && wxe_bitmap_lent(bitmap);
     return old;
 }
 
@@ -259,7 +261,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
             if (op == 0x8800c6) v &= out[k]; // SRCAND
             if (op == 0xee0086) v |= out[k]; // SRCPAINT
             if (op == 0x660046) v ^= out[k]; // SRCINVERT
-            out[k] = v | 0xff000000;
+            out[k] = d->lent ? v & 0xffffff : v | 0xff000000;
         }
     }
     if (foreign) leave_dc();

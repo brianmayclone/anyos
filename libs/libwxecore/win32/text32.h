@@ -172,7 +172,7 @@ static int text_at(Context *d, const TextMetrics *tm, int x, int y, const u16 *s
     Rect line = {x, y, x, y};
     clip = overlap(clip, dc_bounds(d, width, height));
     return draw_wide(d->surface, s, n, &line, 0x920, tm->height, pixels, width, height, width,
-                     opaque_color(d->text), opaque_color(d->background), opaque, clip);
+                     opaque_color(d, d->text), opaque_color(d, d->background), opaque, clip);
 }
 int WIN(ExtTextOutW, 32) ExtTextOutW(u32 dc, int x, int y, u32 options, const Rect *rect, const u16 *s, u32 n,
                                     const int *dx) {
@@ -208,7 +208,7 @@ int WIN(ExtTextOutW, 32) ExtTextOutW(u32 dc, int x, int y, u32 options, const Re
             Image im = {pixels, w, h, 0};
             Rect r = overlap(area, dc_bounds(d, w, h));
             if (r.left < r.right && r.top < r.bottom)
-                fill(&im, r.left, r.top, r.right, r.bottom, opaque_color(d->background));
+                fill(&im, r.left, r.top, r.right, r.bottom, opaque_color(d, d->background));
         }
         if (options & CLIPPED) clip = area;
     }
@@ -293,7 +293,7 @@ u32 WIN(SetPixel, 16) SetPixel(u32 dc, int x, int y, u32 color) {
     if (!pixels) return UINT32_MAX;
     Rect box = dc_bounds(d, w, h);
     if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return UINT32_MAX;
-    pixels[y * w + x] = opaque_color(color);
+    pixels[y * w + x] = opaque_color(d, color);
     if (!d->local_pixels) wxe_dc_dirty(dc);
     return color & 0xffffff;
 }

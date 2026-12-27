@@ -242,3 +242,16 @@ u32 WIN(GetActiveObject, 12) GetActiveObject(const void *clsid, void *reserved, 
     *out = NULL;
     return 0x800401e3; // MK_E_UNAVAILABLE
 }
+extern int __stdcall AddFontResourceExW(const u16 *, u32, void *), RemoveFontResourceExW(const u16 *, u32, void *);
+int WIN(AddFontResourceExA, 12) AddFontResourceExA(const char *file, u32 flags, void *reserved) {
+    u16 path[1024];
+    int ok = 1;
+    const u16 *w = wide(file, path, 1024, &ok);
+    return ok ? AddFontResourceExW(w, flags, reserved) : fail(87);
+}
+int WIN(RemoveFontResourceExA, 12) RemoveFontResourceExA(const char *file, u32 flags, void *reserved) {
+    u16 path[1024];
+    int ok = 1;
+    const u16 *w = wide(file, path, 1024, &ok);
+    return ok ? RemoveFontResourceExW(w, flags, reserved) : fail(87);
+}

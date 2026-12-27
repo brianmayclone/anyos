@@ -9,7 +9,11 @@ DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
 static Slot bitmaps[128];
 // Drawing treats device bitmaps as opaque. A 32-bit bitmap created with bits
 // keeps the caller's alpha in a second plane until a DC can change it.
-enum { ALPHA_PLANE = 0x100 };
+// A borrowed bitmap draws into memory of the caller, see dc_memory.c.
+enum { ALPHA_PLANE = 0x100, BORROWED = 0x200 };
+static u32 *pixels_of(Icon *image) {
+    return image->bitmap_depth & BORROWED ? *(u32 **)(void *)image->pixels : image->pixels;
+}
 
 static Icon *bitmap_ref(u32 h, int remove) {
     lock();
@@ -44,7 +48,7 @@ u32 *wxe_bitmap_snapshot(u32 h, int *width, int *height, int *mono) {
     size_t bytes = image->width * image->height * sizeof(u32);
     u32 *copy = malloc(bytes);
     if (copy) {
-        __builtin_memcpy(copy, image->pixels, bytes);
+        __builtin_memcpy(copy, pixels_of(image), bytes);
         *width = image->width;
         *height = image->height;
         *mono = image->bitmap_depth == 1;
@@ -141,17 +145,32 @@ u32 WIN(CreateBitmap, 20) CreateBitmap(u32 w, u32 h, u32 planes, u32 depth, cons
     return publish_bitmap(image);
 }
 
+u32 wxe_borrow_bitmap(u32 *pixels, u32 w, u32 h) {
+    Icon *image = malloc(sizeof(Icon) + sizeof pixels);
+    if (!image) return 0;
+    *image = (Icon){w, h, 1, {.bitmap_depth = 32 | BORROWED}};
+    *(u32 **)(void *)image->pixels = pixels;
+    return publish_bitmap(image);
+}
+
 const u32 *wxe_bitmap_pixels(uintptr_t h, int *width, int *height, int *stride) {
     Icon *image = bitmap_ref(h, 0);
     if (!image) return NULL;
     *width = *stride = image->width;
     *height = image->height;
-    const u32 *pixels = image->pixels;
+    const u32 *pixels = pixels_of(image);
     if (image->bitmap_depth & ALPHA_PLANE) pixels += image->width * image->height;
     release(image); // The caller must not delete the bitmap during this call.
     return pixels;
 }
 
+int wxe_bitmap_lent(u32 h) {
+    lock();
+    const Slot *slot = &bitmaps[h & 127];
+    int lent = h && slot->handle == h && slot->image->bitmap_depth & BORROWED;
+    unlock();
+    return lent;
+}
 const u32 *wxe_pixels_of(u32 h, int *width, int *height) {
     int stride;
     return wxe_bitmap_pixels(h, width, height, &stride);
@@ -226,7 +245,7 @@ int wxe_bind_bitmap(u32 dc, u32 old, u32 next, u32 **pixels, u32 *width, u32 *he
     if (next) {
         to->group = dc;
         to->image->bitmap_depth &= ~ALPHA_PLANE;
-        *pixels = to->image->pixels;
+        *pixels = pixels_of(to->image);
         *width = to->image->width;
         *height = to->image->height;
     }

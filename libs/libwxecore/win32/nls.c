@@ -387,11 +387,11 @@ int WIN(SetThreadLocale, 4) SetThreadLocale(u32 id) {
     return 1;
 }
 
-#ifdef _WIN64
 // Store up to five preference indices in a thread's FLS value. Index 0
 // is the invariant locale, never a UI language, and terminates the list.
 static u32 mui_slot = UINT32_MAX;
-_Static_assert(sizeof locales / sizeof locales[0] <= 256, "MUI index width");
+enum { MUI_BITS = sizeof(uintptr_t) == 4 ? 6 : 8, MUI_MASK = (1 << MUI_BITS) - 1 };
+_Static_assert(sizeof locales / sizeof locales[0] <= MUI_MASK + 1, "MUI index width");
 
 static u32 mui_index(u32 id) {
     for (u32 i = 1; i < sizeof locales / sizeof locales[0]; ++i)
@@ -419,8 +419,8 @@ SetThreadPreferredUILanguages(u32 flags, const u16 *names, u32 *count) {
         u32 index = mui_index(flags == 4 ? mui_hex(names) : LocaleNameToLCID(names, 0));
         if (index) {
             unsigned i = 0;
-            while (i < n && ((packed >> (8 * i)) & 255) != index) ++i;
-            if (i == n) packed |= (uintptr_t)index << (8 * n++);
+            while (i < n && ((packed >> (MUI_BITS * i)) & MUI_MASK) != index) ++i;
+            if (i == n) packed |= (uintptr_t)index << (MUI_BITS * n++);
         }
         while (*names++) {}
     }
@@ -450,8 +450,8 @@ GetThreadPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
     u32 slot = __atomic_load_n(&mui_slot, __ATOMIC_ACQUIRE);
     uintptr_t packed = slot == UINT32_MAX ? 0 : (uintptr_t)FlsGetValue(slot);
     u32 indices[7], n = 0;
-    for (; packed && n < 5; packed >>= 8) {
-        u32 index = packed & 255;
+    for (; packed && n < 5; packed >>= MUI_BITS) {
+        u32 index = packed & MUI_MASK;
         if (index && index < sizeof locales / sizeof locales[0]) indices[n++] = index;
     }
     if (filter != 0x40) {
@@ -501,7 +501,6 @@ GetThreadPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
     out[total ? 0 : 1] = 0;
     return 1;
 }
-#endif
 
 int WIN(GetSystemPreferredUILanguages, 16)
     GetSystemPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {

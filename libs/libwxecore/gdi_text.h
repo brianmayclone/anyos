@@ -13,7 +13,7 @@ static u32 blend_text(u32 dst, u32 src, u32 coverage) {
         return dst;
     if (coverage == 255)
         return src;
-    u32 color = 0xff000000;
+    u32 color = src & 0xff000000;
     for (unsigned shift = 0; shift <= 16; shift += 8) {
         u32 value = ((src >> shift) & 255) * coverage + ((dst >> shift) & 255) * (255 - coverage);
         color |= ((value + 127) / 255) << shift;
