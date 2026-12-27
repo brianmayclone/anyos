@@ -38,6 +38,8 @@ pub struct Mind {
     shuns: Vec<Cell>,
     /// Where others stand in its way.
     pub(super) taken: Vec<Cell>,
+    /// Cells below vehicles, found when it did not go on.
+    pub(super) barred: Vec<Cell>,
     /// How a night walker attacks, whether it does so by now, and how often
     /// it has hit a player.
     pub tactic: Tactic,
@@ -134,8 +136,9 @@ pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f3
         let tall = floor(c.size().1) + 1;
         c.mind.way = path::find_with(world, here, to, close, tall, &|at| {
             let taken = c.mind.taken.iter().any(|t| (t[0], t[2]) == (at[0], at[2]) && (t[1] - at[1]).abs() < 2);
+            let barred = c.mind.barred.iter().any(|b| (b[0], b[2]) == (at[0], at[2]) && (b[1] - at[1]).abs() < 2);
             let dread = c.species == Species::Husk && c.mind.dread.shuns(world, at);
-            places::price(&c.mind.shuns, at) + if taken { 80 } else { 0 } + if dread { 2000 } else { 0 }
+            places::price(&c.mind.shuns, at) + if taken { 80 } else { 0 } + if barred { 2000 } else { 0 } + if dread { 2000 } else { 0 }
         }, super::latch::has_hands(c.species));
         c.mind.way.reverse();
         c.mind.goal = to;

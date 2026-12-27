@@ -317,3 +317,27 @@ fn a_prop_that_slips_no_longer_holds() {
     run(&mut s, 8.0);
     assert_eq!(at(&s, 0, 33, 0), AIR);
 }
+
+#[test]
+fn a_helper_walks_around_a_train_and_not_through_it() {
+    let mut s = table();
+    let mut lay = |x: i32, id: block::Id| {
+        let [a, b, c] = middle([x, Y, 0]);
+        s.put([x, Y, 0], id, [a - 2.0, b, c])
+    };
+    assert!((-14..=14).all(|x| lay(x, RAIL)));
+    assert!([0, 3, -3].into_iter().all(|x| lay(x, COACH)));
+    run(&mut s, 0.1);
+    assert_eq!(s.rails.seen.len(), 3);
+    let id = s.life.add(life::Species::Helper, [0.5, Y as f32, -3.5]).id;
+    s.life.creatures.iter_mut().find(|c| c.id == id).unwrap().master = 1;
+    let who = life::Person { id: 1, pos: [0.5, Y as f32, 7.0], ahead: [0.0, 0.0, -1.0], hand: AIR, mortal: false };
+    let pos = |s: &Sim| s.life.creatures.iter().find(|c| c.id == id).unwrap().pos;
+    for _ in 0..(25.0 / DT) as usize {
+        s.step(&[who], false, DT);
+        let p = pos(&s);
+        let inside = s.rails.seen.iter().any(|c| (p[0] - c.pos[0]).abs() < 1.1 && (p[2] - c.pos[2]).abs() < 0.6);
+        assert!(!inside, "{p:?}");
+    }
+    assert!(pos(&s)[2] > 2.0, "{:?}", pos(&s));
+}

@@ -2,8 +2,11 @@
 //! walk through it, a moving one pushes them aside, and its roof or load is
 //! a floor that takes them along.
 
+use alloc::vec::Vec;
+
 use super::craft::footing;
 use super::train::{size, Seen, LOAD};
+use super::Cell;
 use crate::block::{COACH, HOPPER, LAYER, LOCO};
 use crate::math::*;
 use crate::world::World;
@@ -74,6 +77,24 @@ pub fn meet(cars: &[Seen], feet: V3, dt: f32) -> Contact {
         let far = length(way).max(0.0001);
         let push = scale(way, (far / dt).min(PUSH) / far);
         out.shove = add(out.shove, [push[0], 0.0, push[2]]);
+    }
+    out
+}
+
+/// Cells people cannot walk through because of vehicles near a place.
+pub fn cells(cars: &[Seen], at: V3) -> Vec<Cell> {
+    const NEAR: f32 = 24.0;
+    let mut out = Vec::new();
+    for car in cars.iter().filter(|c| length(sub(c.pos, at)) < NEAR) {
+        let (half, over) = size(car.kind);
+        let long = half + over + BODY;
+        let steps = (long * 4.0) as i32;
+        for (i, x) in (-steps..=steps).flat_map(|i| [-0.4, 0.0, 0.4].map(|x| (i, x))) {
+            let c = cell(car.point([x, 0.3, i as f32 * 0.25]));
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
     }
     out
 }

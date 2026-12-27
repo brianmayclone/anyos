@@ -524,6 +524,7 @@ impl Sim {
         self.life.winter = self.weather.season >= 3.0;
         self.life.village.indoors = self.weather.kind == crate::weather::Kind::Storm && self.weather.front > 0.3;
         self.life.litter = self.bodies.lying().collect();
+        self.life.cars.clone_from(&self.rails.seen);
         out.append(&mut self.words);
         for deed in self.life.step(&self.world, people, dark, dt) {
             self.carry_out(deed, &mut out);
