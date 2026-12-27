@@ -195,6 +195,10 @@ fn main() {
     // The Finder passes one whole path after argv[0], spaces included.
     let raw = process::args(&mut buf);
     if raw.starts_with('/') {
+        // A bundle that MXE has installed starts, everything else is looked at.
+        if install::program(raw).is_ok() {
+            process::exit(start(raw, &[]).unwrap_or(1))
+        }
         return window::show(raw);
     }
     if let Some((app, file)) = opened(raw) {

@@ -376,7 +376,11 @@ fn install_app(volume: &Volume, app: &App, progress: &Progress) -> Result<String
     } else if replace && !remove(&old) {
         println!("mxe: could not remove all files of the previous version in {}", old);
     }
-    result.map(|()| path)
+    result.map(|()| {
+        // The documents that it opens. Without this they count from the next start on.
+        libopen::registry::refresh(&path);
+        path
+    })
 }
 
 /// Mode 0755 as the kernel stores POSIX modes: marker, three execute bits and
@@ -495,6 +499,7 @@ pub fn uninstall(app: &str) -> Result<()> {
     if fs::rename(&path, &stage) != 0 {
         return Err(format!("no permission to remove {}", path));
     }
+    libopen::registry::refresh(&path);
     if !remove(&stage) {
         return Err(format!("some files could not be removed from {}", stage));
     }
