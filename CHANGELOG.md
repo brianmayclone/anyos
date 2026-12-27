@@ -4,6 +4,17 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+## 0.5.6915 (2026-12-27)
+
+Corrections for 0.5.6893. This version stands outside of the cycle of releases ([why](docs/releases.md)).
+
+**If this computer was updated before,** the update to this version is still installed by the
+old one and can stop near the end with "storage". Your system then stays as it was. Open the
+Terminal as administrator, enter `rm /boot/System/kernel.bak` and start the update again. Later
+updates no longer need this.
+
+**Android apps still cannot be installed**, except for the game Orbit. See 0.5.6893.
+
 - **Windows games with Direct3D 9:** black spots no longer flicker on figures. They were visible in Back to the Future: The Game.
 - **Surf:** pages built with Lit and similar libraries show their contents again. In 0.5.6893 parts of them stayed empty, because private members of a class were not found inside of template strings.
 - **Surf:** in the list of downloads the whole line opens the file, not only its name. Saved web pages find their pictures and links when file names contain spaces or signs such as `#`.
