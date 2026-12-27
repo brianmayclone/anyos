@@ -29,3 +29,60 @@ limited	podman	Podman	dev	Debian container CLI. Runs containers with volumes. Th
 limited	docker.io	Docker Engine	dev	Debian Docker CLI. The daemon requires a newer Linux ABI. Local pulls and runs fail.	docker,dockerd
 limited	slack-desktop	Slack	office	Team chat and channels. Official Linux package. Sign-in page verified. Account access untested.	slack,Slack Desktop
 limited	teams-web	Microsoft Teams (Web)	office	Team chat and meetings. Firefox ESR shortcut. Start page with sign-in verified. Account access and calls untested. Reduced browser protection.	teams,microsoft-teams,Microsoft Teams
+tested	0ad	0 A.D.	games	Strategy game set in antiquity. A map was played with a virtual graphics card.	zeroad,com.play0ad.zeroad
+tested	atril	Atril	office	Document viewer for PDF files.	atril-document-viewer
+tested	caja	Caja	system	File manager of the MATE desktop.	caja-browser
+tested	diffuse	Diffuse	dev	Compare text files side by side.	io.github.mightycreak.Diffuse
+tested	engrampa	Engrampa	utils	Open and extract archives.	engrampa
+tested	eog	Eye of GNOME	graphics	Image viewer of the GNOME desktop.	org.gnome.eog
+tested	epiphany-browser	GNOME Web	web	Simple web browser. The first start can take a minute.	epiphany,org.gnome.Epiphany
+tested	evince	Evince	office	Document viewer for PDF files.	org.gnome.Evince
+tested	featherpad	FeatherPad	utils	Lightweight text editor.	com.github.FeatherPad
+tested	file-roller	File Roller	utils	Open and extract archives.	org.gnome.FileRoller
+limited	filezilla	FileZilla	network	FTP and SFTP client. Saving profiles tested. Connections to a server are untested.	org.filezilla-project.FileZilla
+tested	galculator	galculator	utils	Scientific calculator.	galculator
+tested	geany	Geany	dev	Small and fast code editor.	geany
+tested	gedit	gedit	utils	Text editor with search and tabs.	org.gnome.gedit
+tested	geeqie	Geeqie	graphics	Browse and view pictures.	geeqie
+tested	ghex	GHex	dev	Hex editor for binary files.	org.gnome.GHex
+tested	gnome-2048	GNOME 2048	games	Slide and combine numbers to reach 2048.	org.gnome.TwentyFortyEight
+tested	gnome-mines	GNOME Mines	games	Find all mines without setting one off.	org.gnome.Mines
+tested	gnome-sudoku	GNOME Sudoku	games	Sudoku in several levels of difficulty.	org.gnome.Sudoku
+limited	godot3	Godot 3	dev	Game engine and editor. A 3D project was opened and run. Sound and debugger have problems.	godot
+tested	gpicview	GPicView	graphics	Fast and simple image viewer.	gpicview
+tested	gthumb	gThumb	graphics	View and organize pictures.	org.gnome.gThumb
+tested	gucharmap	GNOME Character Map	utils	Find and copy special characters.	gucharmap
+limited	kcalc	KCalc	utils	Scientific calculator. The multiply key of the number pad does not work.	org.kde.kcalc
+tested	krita	Krita	graphics	Digital painting with layers and brushes.	org.kde.krita
+tested	lximage-qt	LXImage-Qt	graphics	Image viewer of the LXQt desktop.	io.github.lxqt.lximage-qt
+tested	lxterminal	LXTerminal	system	Lightweight Linux terminal.	lxterminal
+tested	mate-calc	MATE Calculator	utils	Calculator of the MATE desktop.	mate-calc
+tested	mate-terminal	MATE Terminal	system	Linux terminal of the MATE desktop.	mate-terminal
+tested	meld	Meld	dev	Compare and merge files.	org.gnome.Meld
+tested	minetest	Minetest	games	Explore and build in a world of blocks. Played with a virtual graphics card.	net.minetest.minetest
+tested	mousepad	Mousepad	utils	Simple text editor of the Xfce desktop.	org.xfce.mousepad
+limited	mpv	mpv	media	Video player. A film was played with a few dropped pictures. Sound is untested.	io.mpv.mpv
+tested	mupdf	MuPDF	office	Fast viewer for PDF files.	mupdf
+limited	obs-studio	OBS Studio	media	Record scenes, the screen and the microphone. Single windows, cameras and sound of other programs do not work yet. Streaming is untested.	obs,com.obsproject.Studio
+tested	pcmanfm	PCManFM	system	Lightweight file manager.	pcmanfm
+tested	pluma	Pluma	utils	Text editor of the MATE desktop.	pluma
+limited	putty	PuTTY	network	SSH client. Saving profiles tested. Connections to a server are untested.	putty
+tested	qalculate-gtk	Qalculate!	utils	Calculator with units and formulas.	qalculate
+tested	qpdfview	qpdfview	office	PDF viewer with tabs.	qpdfview
+tested	qterminal	QTerminal	system	Linux terminal of the LXQt desktop.	io.github.lxqt.qterminal
+tested	ristretto	Ristretto	graphics	Image viewer of the Xfce desktop.	org.xfce.ristretto
+tested	rxvt-unicode	rxvt-unicode	system	Small Linux terminal.	urxvt
+tested	sakura	Sakura	system	Simple Linux terminal with tabs.	sakura
+tested	scite	SciTE	dev	Text editor for source code.	scite
+tested	speedcrunch	SpeedCrunch	utils	Calculator that is operated with the keyboard.	speedcrunch
+limited	supertuxkart	SuperTuxKart	games	Kart racing game. Menu and a demo race tested. Driving and sound are untested.	supertuxkart
+tested	sxiv	sxiv	graphics	Simple image viewer for the keyboard.	sxiv
+tested	thunar	Thunar	system	File manager of the Xfce desktop.	thunar
+tested	viewnior	Viewnior	graphics	Fast and simple image viewer.	viewnior
+tested	warzone2100	Warzone 2100	games	Real-time strategy game in 3D.	net.wz2100.warzone2100
+tested	xarchiver	Xarchiver	utils	Open and extract archives.	xarchiver
+tested	xfce4-terminal	Xfce Terminal	system	Linux terminal of the Xfce desktop.	xfce4-terminal
+tested	xpdf	Xpdf	office	Viewer for PDF files.	xpdf
+tested	xterm	XTerm	system	Classic Linux terminal.	xterm
+tested	zathura	Zathura	office	PDF viewer that is operated with the keyboard.	org.pwmt.zathura
+tested	qiv	qiv	graphics	Simple image viewer for the keyboard.	qiv

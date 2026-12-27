@@ -54,6 +54,31 @@ impl Stream {
     }
 }
 
+/// What the device has played, for a recording that the user has allowed.
+/// The newest sound replaces the oldest when nobody reads.
+struct Tap {
+    // Empty while nobody records.
+    pcm: Vec<u8>,
+    head: usize,
+    len: usize,
+}
+
+impl Tap {
+    const FRAMES: usize = 16384; // 341 ms
+
+    fn push(&mut self, data: &[u8]) {
+        for frame in data.chunks_exact(FRAME) {
+            let at = (self.head + self.len) % Self::FRAMES * FRAME;
+            self.pcm[at..at + FRAME].copy_from_slice(frame);
+            if self.len == Self::FRAMES {
+                self.head = (self.head + 1) % Self::FRAMES;
+            } else {
+                self.len += 1;
+            }
+        }
+    }
+}
+
 pub(super) struct Streams {
     slots: [Stream; CHANNELS],
     queued: usize,
@@ -63,6 +88,7 @@ pub(super) struct Streams {
     samples: [i32; PERIOD * 2],
     output: [u8; PERIOD * FRAME],
     pub(super) sleeping: u32,
+    tap: Tap,
 }
 
 impl Streams {
@@ -74,6 +100,7 @@ impl Streams {
             samples: [0; PERIOD * 2],
             output: [0; PERIOD * FRAME],
             sleeping: 0,
+            tap: Tap { pcm: Vec::new(), head: 0, len: 0 },
         }
     }
 
@@ -140,8 +167,41 @@ impl Streams {
             .map_or(0, Stream::queued)
     }
 
-    pub(super) fn discard(&mut self) {
+    pub(super) fn recording_buffer() -> Vec<u8> {
+        vec![0; Tap::FRAMES * FRAME]
+    }
+
+    /// Start the recording of the mix with a `recording_buffer`, or end it
+    /// with an empty one. Sound from before is not in it. The caller frees the
+    /// old buffer, after its locks.
+    #[must_use]
+    pub(super) fn listen(&mut self, buffer: Vec<u8>) -> Vec<u8> {
+        debug_assert!(buffer.is_empty() || buffer.len() == Tap::FRAMES * FRAME);
+        core::mem::replace(&mut self.tap, Tap { pcm: buffer, head: 0, len: 0 }).pcm
+    }
+
+    /// Whole frames that have left the device since the last call. What the
+    /// device still holds comes later, so the sound fits the picture.
+    pub(super) fn heard(&mut self, out: &mut [u8]) -> usize {
+        let tap = &mut self.tap;
+        let n = (out.len() / FRAME).min(tap.len.saturating_sub(self.queued));
+        for frame in out[..n * FRAME].chunks_exact_mut(FRAME) {
+            let at = tap.head * FRAME;
+            frame.copy_from_slice(&tap.pcm[at..at + FRAME]);
+            tap.head = (tap.head + 1) % Tap::FRAMES;
+        }
+        tap.len -= n;
+        n * FRAME
+    }
+
+    /// The device has dropped what it held, so nobody has heard it.
+    fn dropped(&mut self) {
+        self.tap.len = self.tap.len.saturating_sub(self.queued);
         self.queued = 0;
+    }
+
+    pub(super) fn discard(&mut self) {
+        self.dropped();
         for s in &mut self.slots {
             s.head = 0;
             s.len = 0;
@@ -167,7 +227,7 @@ impl Streams {
         s.len = 0;
         s.dma_end = 0;
         if had_data && !self.busy() {
-            self.queued = 0;
+            self.dropped();
             true
         } else {
             false
@@ -206,6 +266,9 @@ impl Streams {
             pair.copy_from_slice(&(sample.clamp(-32768, 32767) as i16).to_le_bytes());
         }
         let accepted = submit(pcm).min(pcm.len()) / FRAME;
+        if !self.tap.pcm.is_empty() {
+            self.tap.push(&pcm[..accepted * FRAME]);
+        }
         for s in &mut self.slots {
             let n = accepted.min(s.len);
             if n > 0 {

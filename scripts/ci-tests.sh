@@ -6,7 +6,7 @@ set -euo pipefail
 version=$(python3 scripts/version.py)
 mkdir -p build/ci-tests
 failed=()
-for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.rs tests/installer_upgrade.rs tests/storage/update_esp.rs tests/{compositor_pixels,window_stacking,title_actions,anyui_controls,anyui_menu,anyui_modal,anyui_damage,anyui_transition,popup_layout,scroll_glide,conf_text,menu_layout,boot_screen,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update,update_power,shell_words,init_retire_asl}.rs \
+for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.rs tests/installer_upgrade.rs tests/storage/update_esp.rs tests/{compositor_pixels,window_stacking,title_actions,anyui_controls,anyui_menu,anyui_modal,anyui_damage,anyui_transition,popup_layout,scroll_glide,conf_text,menu_layout,boot_screen,graphics/render_alpha,media/sound,audio/mixer,avm_manager,desktop_components,desktop_files,system_update,update_power,shell_words,init_retire_asl}.rs \
             tests/{file_ops,stdlib_mem,translations,libdb_power,run_queue,cascade_exit,thread_cleanup,event_bus,named_pipes,anyui_queue,compositor_damage,display_transfer,sysinfo,network/ethernet_dma}.rs tests/network/tcp_stream.rs tests/browser/{page_numbers,mailboxes,places}.rs \
             tests/compat/{exfat_timestamps,linux_maps,store,xz_stream,virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations,windows_api_set}.rs \
             drivers/storage/ide/prd.rs tests/drivers/{ps2,ps2_led,aml_pci,lpss,xhci_legacy,notebook,intel_wlan,quz_mac,pci_missing,amd_pad}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
@@ -14,7 +14,7 @@ for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.r
             tests/graphics/{gl_framebuffer,gl_targets,shader_execution,shader_jit,spirv_shaders,nvidia_encode,nvidia_gp108,video_clock,motion,glassy_native,png_gray}.rs \
             tests/drivers/{atheros,displayport,elf_module,hda_route,i219,i2c_sleep,intel_aux,intel_cavs,intel_pmt,iwl_reconnect,mouse_queue,platform,realtek}.rs \
             tests/drivers/{rts522a,smsc95xx,synaptics,synaptics_xhci,trial,uas,usb4_dp,usb4_nhi,usb_classes,visit}.rs \
-            tests/power/ec.rs tests/fat_volume.rs tests/security/protected_paths.rs \
+            tests/power/ec.rs tests/fat_volume.rs tests/permdialog.rs tests/security/protected_paths.rs \
             system/utilities/taskmanager/tests/metrics.rs tests/avm_profile.rs kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs \
             libs/libgpu_abi/src/lib.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"
@@ -52,6 +52,8 @@ build/ci-tests/backlight
 rustc --edition 2021 -Awarnings --crate-type rlib -O libs/libregex/src/lib.rs -o build/ci-tests/liblibregex.rlib
 rustc --edition 2021 -Awarnings --test -O --extern libregex=build/ci-tests/liblibregex.rlib tests/grep_pattern.rs -o build/ci-tests/grep_pattern
 build/ci-tests/grep_pattern
+rustc --edition 2021 -Awarnings --test -O tests/logd_kernel_messages.rs -o build/ci-tests/logd_kernel_messages
+build/ci-tests/logd_kernel_messages
 cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features host --lib
 nasm -f elf64 libs/libwxecore/msvcrt.asm -o build/ci-tests/msvcrt.o
 cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o build/ci-tests/windows_crt
@@ -62,6 +64,9 @@ cc -O2 -Wall -Wextra tests/compat/layer_pixels_host.c -o build/ci-tests/layer_pi
 build/ci-tests/layer_pixels
 # With the PulseAudio library, if the computer has it.
 python3 tests/audio/lxe_sound.py
+cc -O2 -Wall -Wextra tests/audio/wasapi_capture_host.c -o build/ci-tests/wasapi_capture
+build/ci-tests/wasapi_capture
+python3 tests/compat/serial_log_test.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored
 cargo test --locked --target x86_64-unknown-linux-gnu -p libterminal --features host --lib

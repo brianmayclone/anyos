@@ -112,6 +112,35 @@ impl Seen {
     }
 }
 
+/// The shadow roots of a document.
+#[derive(Default)]
+pub(crate) struct ShadowRoots {
+    marks: Vec<u64>,
+    known: alloc::collections::BTreeSet<usize>,
+}
+
+impl ShadowRoots {
+    pub fn update(&mut self, dom: &crate::dom::Dom) -> Vec<usize> {
+        let marks = dom.nodes.marks();
+        if self.marks != marks {
+            self.known.split_off(&marks.len());
+            for (id, mark) in marks.iter().enumerate() {
+                if self.marks.get(id) == Some(mark) {
+                    continue;
+                }
+                if dom.is_shadow_root(id) {
+                    self.known.insert(id);
+                } else if !self.known.is_empty() {
+                    self.known.remove(&id);
+                }
+            }
+            self.marks.clear();
+            self.marks.extend_from_slice(marks);
+        }
+        self.known.iter().copied().collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Seen;
@@ -133,6 +162,24 @@ mod tests {
         assert_eq!(seen.update(&dom), Some(vec![second, third]));
         dom.modal_dialogs.push(first);
         assert_eq!(seen.update(&dom), None);
+    }
+
+    #[test]
+    fn shadow_roots_follow_the_document() {
+        let mut dom = Dom::new();
+        let element = |attrs| NodeType::Element { tag: crate::dom::Tag::Div, attrs };
+        let shadow = || vec![crate::dom::Attr { name: "\0shadow".into(), value: "open".into() }];
+        let host = dom.add_node(element(vec![]), None);
+        assert_eq!(dom.shadow_roots(), []);
+        let root = dom.add_node(element(shadow()), Some(host));
+        let last = dom.add_node(element(shadow()), Some(root));
+        assert_eq!(dom.shadow_roots(), [root, last]);
+        dom.nodes[root].node_type = element(vec![]);
+        assert_eq!(dom.shadow_roots(), [last]);
+        dom.nodes.truncate(last);
+        assert_eq!(dom.shadow_roots(), []);
+        dom.nodes[host].node_type = element(shadow());
+        assert_eq!(dom.shadow_roots(), [host]);
     }
 
     #[test]

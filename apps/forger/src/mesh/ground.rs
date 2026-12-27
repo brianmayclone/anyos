@@ -26,6 +26,41 @@ pub struct Ground {
     slopes: Vec<Option<Slope>>,
     /// Tiles of the columns from above, zero if somebody changed them.
     tiles: Vec<block::Id>,
+    /// Cells of old paving level with the land, see `paving`.
+    paved: Vec<Option<i32>>,
+}
+
+/// The cell of old paving in a column that lies as high as all land around it.
+/// Snow, grass and earth creep over its rim. What players lay keeps its edges.
+fn paving(world: &World, [x, z]: [i32; 2]) -> Option<i32> {
+    let lands = || (0..9).filter(|&i| i != 4).map(|i| [x + i % 3 - 1, z + i / 3 - 1]);
+    let laid = |y: i32| {
+        let open = matches!(world.get_block(x, y + 1, z), block::AIR | block::TORCH);
+        open && world.get_block(x, y, z) == block::COBBLESTONE && !world.modifications.contains_key(&(x, y, z))
+    };
+    let near = world.height(x, z);
+    let y = (near - 2..=near + 2).find(|&y| laid(y))?;
+    let mut touches = false;
+    for [x, z] in lands() {
+        match Column::of(world, x, z).cell() {
+            Some(cell) if cell != y => return None,
+            Some(_) => touches = true,
+            None => {}
+        }
+    }
+    touches.then_some(y)
+}
+
+/// Gravel and paving look alike from afar. Where they meet snow, grass or
+/// earth they count as one, so that a third material leaves no straight edge.
+fn stony(tile: block::Id) -> bool {
+    matches!(tile, block::GRAVEL | block::COBBLESTONE)
+}
+
+/// Whether a tile beside a column takes part in its border with `other`.
+fn joins(own: block::Id, other: block::Id, tile: block::Id) -> bool {
+    // The number of sand lies between those of the two, its noise would turn.
+    tile == other || !stony(own) && own != block::SAND && stony(other) && stony(tile)
 }
 
 /// The other material that a column of the chunk touches most.
@@ -33,7 +68,7 @@ fn beside(tiles: &[block::Id], x: usize, z: usize) -> Option<block::Id> {
     let own = tiles[(z + 1) * WIDE + x + 1];
     let around = [0, 1, 2, WIDE, WIDE + 2, 2 * WIDE, 2 * WIDE + 1, 2 * WIDE + 2].map(|k| tiles[z * WIDE + x + k]);
     let times = |t: block::Id| around.iter().filter(|&&other| other == t).count();
-    around.into_iter().filter(|&t| own != 0 && t != 0 && t != own).max_by_key(|&t| (times(t), t))
+    around.into_iter().filter(|&t| own != 0 && t != 0 && t != own).max_by_key(|&t| (stony(own) && !stony(t), times(t), t))
 }
 
 /// Ends of the edge of a side, from left to right as seen from outside.
@@ -67,10 +102,13 @@ impl Ground {
                 (height, normal)
             })
             .collect();
+        let paved: Vec<_> = (0..WIDE * WIDE)
+            .map(|i| if columns[i] == Column::Cut { paving(world, [from[0] + (i % WIDE) as i32 - 1, from[1] + (i / WIDE) as i32 - 1]) } else { None })
+            .collect();
         let tiles: Vec<block::Id> = (0..WIDE * WIDE)
             .map(|i| {
                 let (x, z) = (from[0] + (i % WIDE) as i32 - 1, from[1] + (i / WIDE) as i32 - 1);
-                columns[i].cell().map_or(0, |y| textures::face_block_id(world.get_block(x, y, z), textures::Face::Top))
+                columns[i].cell().or(paved[i]).map_or(0, |y| textures::face_block_id(world.get_block(x, y, z), textures::Face::Top))
             })
             .collect();
         let slopes = (0..256)
@@ -82,7 +120,17 @@ impl Ground {
                 Slope::new(own, ends).or_else(|| beside(&tiles, x, z).map(|_| level()))
             })
             .collect();
-        Self { from, columns, corners, slopes, tiles }
+        Self { from, columns, corners, slopes, tiles, paved }
+    }
+
+    /// From afar paving is a block like any other.
+    pub fn plain(mut self) -> Self {
+        for (tile, paved) in self.tiles.iter_mut().zip(&mut self.paved) {
+            if paved.take().is_some() {
+                *tile = 0;
+            }
+        }
+        self
     }
 
     /// The ground below trunks, whose foot does not cover it.
@@ -165,7 +213,13 @@ impl Ground {
 
     /// Take over a face if it belongs to a slope.
     pub fn take(&self, out: &mut Vec<f32>, [x, y, z]: [i32; 3], cell: MaskCell) -> bool {
-        let Some(slope) = self.slope(x, z) else { return false };
+        let Some(slope) = self.slope(x, z) else {
+            let rim = cell.face == 0 && self.paved[((z - self.from[1] + 1) as usize) * WIDE + (x - self.from[0] + 1) as usize] == Some(y);
+            if rim {
+                self.top(out, x, z, &Slope { cell: y, corners: [y as f32 + 1.0; 4], shared: [false; 4] }, cell);
+            }
+            return rim;
+        };
         match cell.face {
             0 if y == slope.cell => self.top(out, x, z, slope, cell),
             // Floor or ceiling of a cave that would look out of the slope.
@@ -185,7 +239,7 @@ impl Ground {
         let other = beside(&self.tiles, column, row).unwrap_or(cell.tex_id);
         let shares = [0, 1, 2, 3].map(|k| {
             let at = (row + k / 2) * WIDE + column + k % 2;
-            [0, 1, WIDE, WIDE + 1].iter().filter(|&&d| other != cell.tex_id && self.tiles[at + d] == other).count() as f32 * 0.25
+            [0, 1, WIDE, WIDE + 1].iter().filter(|&&d| other != cell.tex_id && joins(cell.tex_id, other, self.tiles[at + d])).count() as f32 * 0.25
         });
         let order = if slope.split() { [0, 3, 1, 0, 2, 3] } else { [0, 2, 1, 1, 2, 3] };
         for k in order {

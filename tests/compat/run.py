@@ -18,6 +18,11 @@ import tempfile
 import time
 import threading
 
+try:
+    from .serial_log import serial_log
+except ImportError:  # not imported as a part of the package
+    from serial_log import serial_log
+
 HERE = Path(__file__).resolve().parent
 HELD_TIME = 1700000000  # Last change of the file in the test packages.
 
@@ -688,7 +693,7 @@ class Guest:
 def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
     name = "selfhost-boot" if built_image else ("reboot" if reboot else "install")
     log = disk.parent / (name + ".log")
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, serial_log(log) as serial:
         path = str(Path(tmp) / "monitor")
         cpu = (["-cpu", "qemu64,+sse3,+ssse3,+sse4.1,+sse4.2,+popcnt"] if args.tcg
                else ["-enable-kvm", "-cpu", "host"])
@@ -711,7 +716,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                *(["-device", "nvme,drive=disk0,serial=anyos"] if args.nvme else
                  ["-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0"]),
                "-netdev", "user,id=n0" + (",restrict=on" if reboot or args.pressure or built_image else ""),
-               "-device", "virtio-net-pci,netdev=n0", "-no-reboot", "-serial", f"file:{log}",
+               "-device", "virtio-net-pci,netdev=n0", "-no-reboot", "-serial", serial,
                "-monitor", f"unix:{path},server=on,wait=off"]
         if built_image:
             cmd.append("-snapshot")

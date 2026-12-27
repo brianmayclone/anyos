@@ -1,4 +1,5 @@
 # id, size, SHA-256, official address of the vendor
+caja	28025	6a8aa3164b7d9f8aa9b695f41099a8a07d4f56aac649c9238f59d54957509cb1	https://raw.githubusercontent.com/mate-desktop/mate-icon-theme/15df93ae1d5fbea067eb3d9d5d2a8b3b4a5cbec4/mate/256x256/apps/system-file-manager.png
 cargo	58168	b049b899f6e55fbbd9a80a31a44c7689068b1ac7050ec5a1a6d425e50cfde69f	https://raw.githubusercontent.com/rust-lang/cargo/64e6e5bc50d9a2a6f93436bba4e16e6e9bc8ed80/doc/book/src/images/Cargo-Logo-Small.png
 chatgpt	66354	f266fe1bb69926170724e017148cf13649e3313a1431dab77dc9ec3545e81867	https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/79/d5/73/79d57389-3bdc-2667-60a5-bdbfe128f6a5/AppIcon-0-0-1x_U007epad-0-0-0-1-0-0-85-220.png/256x256bb.png
 claude-code	32280	e8dba9ae740e482533638ba1f4a45f6dc79cf0695428977f085d210781ae094b	https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.358/1798084797136/Microsoft.VisualStudio.Services.Icons.Default
@@ -14,10 +15,13 @@ gh	8380	cecdde8b3c5531184151acf756694e6602258083640e8c6142e53a7cfdba3065	https:/
 google-chrome-stable	8149	ddd74786c9d8419374338c44583208485835266d93d1fa70c02e046cb64e9896	https://www.gstatic.com/images/branding/product/2x/chrome_96dp.png
 libreoffice	26487	7bf55efe2c5bf0ea65a83e2c2951123a4e246552c37e7aa988b6c2bba7aff9d5	https://dashboard.snapcraft.io/site_media/appmedia/2023/03/main.svg.png
 minecraft-launcher	12154	1707eba44da8e23d0ccafce69ee00949fb5a2eb25cdf4c369a0a9facb08c6660	https://store-images.s-microsoft.com/image/apps.1815.14247769038588514.a7fa20d7-bc1c-464b-bf78-16dfcd742fe5.20b70e8c-ab2e-45b9-b8c3-2390ebb38f59
+mupdf	7940	d860781d360dfc9b5d424cf01ace0677aef468f84eb889df6059955de27a1e46	https://raw.githubusercontent.com/ArtifexSoftware/mupdf/1b9ef91b24967728757241d0b4ff613c13baafc2/docs/logo/mupdf-icon-256.png
 nodejs	12844	0eaa156f288ed2a61dbd9f8ac315f8be12266979baf1c29b9d6ffdf8b13761d3	https://dashboard.snapcraft.io/site_media/appmedia/2018/05/Artboard_4.png
 podman	15406	3d28aa58d425c2ae79e9a523af5b657dcc6385bc5627a636af56fbf3c9bac728	https://raw.githubusercontent.com/containers/podman.io/e2f4dd9bda0d1b3515f131165c1377fe53c681d6/static/favicon.ico
+qiv	22960	ac50ab2fc59f53ac95cc96ee300095687526c035db0f9140fd6f246fcbee2783	https://codeberg.org/ciberandy/qiv/raw/commit/d8917ba18abc5761f177eda6a8ba2b9a152aa81d/qiv.png
 rustc	85848	38c08733444d8673b66e1e9e67420b462dd0e5567bea18d84da7b11d1c8cf118	https://raw.githubusercontent.com/rust-lang/www.rust-lang.org/4625b4c7d072e3a00b28c74370f3b1022565ca00/static/logos/rust-logo-512x512.png
 slack-desktop	9784	e6b25595ba6f6b69d14c375bf39154ea64f900d5b5717923790a7a683844a871	https://dashboard.snapcraft.io/site_media/appmedia/2019/01/Snapcraft_256x256.png
+sxiv	542	617088a8f463bce12c0db601cac5d564763547d678daf6abcb161f25c7b7aa4c	https://raw.githubusercontent.com/xyb3rt/sxiv/b1e742e36572621655f65c7f90533fa3f357fdda/icon/128x128.png
 teams-web	24185	93a5bf31c423dd7b41e13780738e167b7f9221436f110e9c3875d3954100cfb1	https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/66/3d/0b/663d0b8b-cb2c-927a-79c4-2881b6c06717/AppIcon-0-0-1x_U007epad-0-1-0-0-85-220.png/256x256bb.png
 mac/audacity	40668	8d7fc6b6875682dbf8f8bc8995522abf980ccebe9e79fac8386ff9b01f62dd05	https://raw.githubusercontent.com/audacity/audacity/f29cf3d9220dcf8fd053c54064fdd70976bc57d9/share/icons/AppIcon/AU4_AppIcon_512x512.png
 mac/cyberduck	124317	744c0b3b4cda0e96a5e597ef57264c73148dc4b6116d386d58bd7f46620764a1	https://raw.githubusercontent.com/iterate-ch/cyberduck/b4ea1df2ffecdcb09b6a259b1ff446c558d386f0/cyberduck-application.png

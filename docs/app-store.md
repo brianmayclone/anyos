@@ -273,6 +273,10 @@ list of aliases. End the file with a newline. Package IDs are restricted to
 Debian name characters. Rows contain no installer commands, URLs or options.
 Keep the file within 512 entries and 128 KiB.
 
+Every description is also in the translations for German, French and Italian. A
+test names the missing ones. The list shows the first sentence, so say there what
+the program is. What does not work follows after it.
+
 The headerless `debian.tsv` has one tab-separated package ID, display name
 and category per line. End it with a newline and keep it within 4,096
 unique entries and 128 KiB. The desktop search index and application artwork come from

@@ -92,6 +92,24 @@ impl Playback {
         self.ended = false;
     }
 
+    /// Where the time of the file starts on this clock
+    pub fn origin(&self) -> u64 {
+        self.origin.unwrap_or(0)
+    }
+
+    /// Let the picture follow the sound that is heard now. The clock of the
+    /// sound device runs a little differently, and an interrupted sound cannot
+    /// be hurried. Small steps, so that no picture visibly jumps.
+    pub fn follow(&mut self, heard: u64) {
+        if !self.playing || self.priming || self.ended {
+            return;
+        }
+        let ahead = self.position as i64 - heard as i64;
+        if ahead.abs() >= 12 {
+            self.position = self.position.saturating_add_signed((-ahead / 8).clamp(-8, 8));
+        }
+    }
+
     pub fn visible(&self) -> bool {
         !self.priming && self.pts.is_some()
     }

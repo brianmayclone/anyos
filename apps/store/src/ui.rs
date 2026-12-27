@@ -347,7 +347,8 @@ fn fit(value: &str, width: u32, size: u16) -> String {
 fn summary(pkg: &apkg::PackageInfo) -> &str {
     let description = pkg.description.trim();
     if !description.is_empty() && !description.starts_with("Debian · ") {
-        return description.split_once(". ").map_or(description, |(first, _)| first);
+        let first = description.split_once(". ").map_or(description, |(first, _)| first);
+        return first.strip_suffix('.').unwrap_or(first);
     }
     category_name(pkg)
 }

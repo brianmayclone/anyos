@@ -3,6 +3,7 @@
 //! Native and guest clients share the same bounded queues and DMA worker.
 use crate::sync::spinlock::Spinlock;
 use crate::task::scheduler;
+use alloc::{boxed::Box, vec::Vec};
 mod streams;
 use streams::Streams;
 
@@ -53,6 +54,26 @@ pub fn stop() {
     }
 }
 
+/// Record what all programs play, before the volume of the device. Only for
+/// `capture`, which has asked the user. An empty buffer ends it. The buffer
+/// comes from outside and the old one goes back there: with the lock held the
+/// heap must neither grow nor free.
+#[must_use]
+pub(crate) fn listen(buffer: Vec<u8>) -> Vec<u8> {
+    MIXER.lock().listen(buffer)
+}
+
+pub(crate) fn recording_buffer() -> Vec<u8> {
+    Streams::recording_buffer()
+}
+
+/// `None`: nobody plays. With 0 bytes the device still owes some sound.
+pub(crate) fn heard(out: &mut [u8]) -> Option<usize> {
+    let mut mixer = MIXER.lock();
+    let n = mixer.heard(out);
+    (n > 0 || mixer.busy()).then_some(n)
+}
+
 pub fn has_pending_data() -> bool {
     MIXER.lock().busy()
 }
@@ -97,7 +118,6 @@ pub(crate) fn detach_usb(port: u8) {
 
 // Switching to a user-selected headset preserves the previous device.
 // Match the worker's lock order. Drop pending samples on both transitions.
-use alloc::boxed::Box;
 static PREVIOUS: Spinlock<Option<Box<dyn super::AudioDriver>>> = Spinlock::new(None);
 
 pub(crate) fn bluetooth_route(output: Option<Box<dyn super::AudioDriver>>) {

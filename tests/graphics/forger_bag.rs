@@ -5,6 +5,9 @@ use table::{back, roll, Table};
 
 const TABS: i32 = 408;
 
+/// There is one place where the rows stand, so the tests take turns.
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Cells somebody can reach by rolling through the whole page.
 fn reached(w: i32, h: i32, recipes: bool, supplies: usize, count: usize) -> Vec<bool> {
     let mut seen = vec![false; count];
@@ -28,6 +31,7 @@ fn reached(w: i32, h: i32, recipes: bool, supplies: usize, count: usize) -> Vec<
 
 #[test]
 fn everything_is_reached_and_nothing_covers_the_slots() {
+    let _turn = TURN.lock();
     for (w, h) in [(640, 480), (1000, 700), (1022, 640), (1280, 720), (1600, 900), (3840, 2160)] {
         for supplies in [122, 160, 300] {
             let t = Table::new(w, h, false, supplies, TABS);
@@ -40,6 +44,7 @@ fn everything_is_reached_and_nothing_covers_the_slots() {
 
 #[test]
 fn a_bar_tells_if_there_is_more() {
+    let _turn = TURN.lock();
     back();
     let small = Table::new(640, 480, false, 122, TABS);
     let (_, top, long) = small.bar(122).unwrap();

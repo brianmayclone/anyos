@@ -3,11 +3,13 @@
 //! request, never consent.
 //! The compositor binds its own trusted audiomon child for the current
 //! desktop. A request can only be approved by that exact thread and PD.
-//! Microphone, camera and screen have a place each, with their own consent and
+//! Microphone, camera, screen and the sound of the system have a place each, with their own consent and
 //! indicator. A video with sound therefore asks twice.
 use super::{helpers::copy_to_user_bytes, is_compositor, sys_desktop_session, sys_uptime_ms};
 use crate::drivers::usb::{guest, xhci::microphone};
-use crate::{drivers::audio::hda::input, sync::spinlock::Spinlock, task::scheduler};
+use crate::task::{abi::AbiPersonality, scheduler};
+use alloc::vec::Vec;
+use crate::{drivers::audio::{hda::input, mixer}, sync::spinlock::Spinlock};
 
 #[cfg(not(anyos_test_uvc))]
 use crate::drivers::usb::xhci::camera;
@@ -43,19 +45,41 @@ struct Capture {
     session: u32,
     broker: Option<Identity>,
     next_id: u32,
-    requests: [Option<Request>; 3],
+    requests: [Option<Request>; 4],
 }
 
 const MICROPHONE: usize = 0;
 const CAMERA: usize = 1;
 const SCREEN: usize = 2;
+/// What all programs play together
+const SOUND: usize = 3;
+const PLACES: [usize; 4] = [MICROPHONE, CAMERA, SCREEN, SOUND];
 
-// Drop fields in declaration order. Retire the USB stream after releasing
-// the grant lock, including during logout, revocation and process exit.
+const SOUND_ASK: u32 = 29;
+const SOUND_READ: u32 = 30;
+const SOUND_END: u32 = 31;
+/// Instead of a number of bytes: nobody plays, so this is a pause and not late.
+const PAUSE: usize = 1;
+
+/// Sound on its way to a program. It never stays behind on the stack of the
+/// kernel, least of all when the grant ends while the device is read.
+struct Sound([u8; 4096]);
+
+impl Drop for Sound {
+    fn drop(&mut self) {
+        // SAFETY: a valid array of bytes. A plain write to memory that is
+        // about to go away could be left out.
+        unsafe { core::ptr::write_volatile(&mut self.0, [0; 4096]) };
+    }
+}
+
+// Drop fields in declaration order. Retire the USB stream and the buffer of
+// the system sound after releasing the grant lock, including during logout, revocation and process exit.
 struct Locked {
     guard: crate::sync::spinlock::SpinlockGuard<'static, Capture>,
     retired: Option<microphone::Stream>,
     camera: Option<camera::Camera>,
+    sound: Vec<u8>,
 }
 
 impl core::ops::Deref for Locked {
@@ -76,6 +100,7 @@ fn lock() -> Locked {
         guard: STATE.lock(),
         retired: None,
         camera: None,
+        sound: Vec::new(),
     }
 }
 
@@ -84,6 +109,9 @@ impl Locked {
         if let Some(r) = self.requests[place].take() {
             if place == MICROPHONE && r.active && r.microphone.is_none() {
                 input::stop();
+            }
+            if place == SOUND && r.visible {
+                self.sound = mixer::listen(Vec::new());
             }
             if r.recording.is_some() {
                 self.retired = r.recording;
@@ -94,9 +122,7 @@ impl Locked {
         }
     }
     fn reset(&mut self) {
-        self.revoke(MICROPHONE);
-        self.revoke(CAMERA);
-        self.revoke(SCREEN);
+        PLACES.into_iter().for_each(|place| self.revoke(place));
         self.broker = None;
         self.session = 0;
     }
@@ -117,7 +143,7 @@ static STATE: Spinlock<Capture> = Spinlock::new(Capture {
     session: 0,
     broker: None,
     next_id: 0,
-    requests: [None, None, None],
+    requests: [None, None, None, None],
 });
 
 pub(crate) fn logout() {
@@ -130,7 +156,7 @@ pub(crate) fn exit(tid: u32) {
         state.reset();
         return;
     }
-    for place in [MICROPHONE, CAMERA, SCREEN] {
+    for place in PLACES {
         if state.requests[place].as_ref().is_some_and(|r| r.owner.tid == tid) {
             state.revoke(place);
         }
@@ -139,6 +165,11 @@ pub(crate) fn exit(tid: u32) {
 
 pub(crate) fn control(cmd: u32, arg: u64, value: u32) -> u32 {
     run(cmd, arg, value).unwrap_or(u32::MAX)
+}
+
+/// Whether a recording could be asked for. Nothing is opened or asked.
+pub(crate) fn microphone_present() -> bool {
+    input::available() || microphone::select().is_some()
 }
 
 /// The session of the caller, if someone is there to answer its questions. Also
@@ -150,6 +181,11 @@ pub(crate) fn watched() -> Option<u32> {
     }
     let state = lock();
     (state.session == session && state.broker.is_some()).then_some(session)
+}
+
+/// Whether this request is about to record the sound of the system.
+fn sound_starts(id: u64) -> bool {
+    lock().requests[SOUND].as_ref().is_some_and(|r| r.id as u64 == id && r.active && !r.visible)
 }
 
 fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
@@ -180,8 +216,11 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         tid: scheduler::current_tid(),
         pd: scheduler::current_thread_page_directory()?.as_u64(),
     };
-    let name = if matches!(cmd, 11 | 18 | screen::ASK) {
-        scheduler::current_thread_name()
+    let name = if matches!(cmd, 11 | 18 | screen::ASK | SOUND_ASK) {
+        match scheduler::current_thread_abi() {
+            AbiPersonality::WindowsX86_64 | AbiPersonality::WindowsI386 => scheduler::process_leader_name(),
+            _ => scheduler::current_thread_name(),
+        }
     } else {
         [0; 32]
     };
@@ -195,6 +234,8 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
     } else {
         None
     };
+    // Allocated before the locks and, declared before them, freed after them.
+    let mut sound = if cmd == 17 && sound_starts(arg) { mixer::recording_buffer() } else { Vec::new() };
     let mut state = lock();
     // Sample after locking. A preempted monitor poll must not mistake a
     // newer reader timestamp for an entire wrap of idle time.
@@ -203,7 +244,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         return None;
     }
     let broker = state.broker?;
-    for place in [MICROPHONE, CAMERA, SCREEN] {
+    for place in PLACES {
         if state.requests[place]
             .as_ref()
             .is_some_and(|r| now.wrapping_sub(r.updated) > if r.active { 5000 } else { 30000 })
@@ -232,18 +273,20 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         11..=13 => MICROPHONE,
         18..=21 => CAMERA,
         screen::ASK..=screen::END => SCREEN,
+        SOUND_ASK..=SOUND_END => SOUND,
         // The monitor asks for each place, and names a request by its number.
         14 => match value {
             40 => MICROPHONE,
             41 => CAMERA,
             42 => SCREEN,
+            43 => SOUND,
             _ => return None,
         },
         15 | 17 => (state.requests.iter())
             .position(|r| r.as_ref().is_some_and(|r| r.id as u64 == arg))?,
         _ => return None,
     };
-    if matches!(cmd, 11 | 18 | screen::ASK) {
+    if matches!(cmd, 11 | 18 | screen::ASK | SOUND_ASK) {
         if state.requests[place].is_some() || caller == broker {
             return None;
         }
@@ -269,11 +312,13 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             if !r.active {
                 return Some(0);
             }
-            let mut buf = [0u8; 4096];
+            if !r.visible {
+                return Some(0);
+            }
+            let most = (value as usize).min(4096);
             if let Some(device) = r.microphone {
-                if !r.visible {
-                    return Some(0);
-                }
+                let mut sound = Sound([0; 4096]);
+                let buf = &mut sound.0;
                 let id = r.id;
                 let existing = r.recording.take();
                 drop(state);
@@ -292,7 +337,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                 if !current(id, caller) {
                     return None;
                 }
-                let Some(n) = stream.read(&mut buf[..(value as usize).min(4096)], now) else {
+                let Some(n) = stream.read(&mut buf[..most], now) else {
                     revoke_if_current(id);
                     return None;
                 };
@@ -310,19 +355,9 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                 }
                 return Some(n as u32);
             }
-            let n = match input::read(&mut buf[..(value as usize).min(4096)], now) {
-                Some(n) => n,
-                None => {
-                    state.revoke(place);
-                    return None;
-                }
-            };
+            let id = r.id;
             r.updated = now;
-            drop(state);
-            if n > 0 && !copy_to_user_bytes(arg, &buf[..n], 4096) {
-                return None;
-            }
-            Some(n as u32)
+            read_unlocked(state, id, caller, arg, |buf| input::read(&mut buf[..most], now))
         }
         // The caller reads the picture itself, right after this.
         screen::CHECK if caller == r.owner => {
@@ -332,7 +367,18 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             }
             Some(allowed as u32)
         }
-        13 | 21 | screen::END if caller == r.owner => {
+        SOUND_READ if caller == r.owner && value >= 4 => {
+            if !r.active || !r.visible {
+                return Some(0);
+            }
+            r.updated = now;
+            let id = r.id;
+            let most = (value as usize).min(4096);
+            read_unlocked(state, id, caller, arg, |buf| {
+                Some(mixer::heard(&mut buf[..most]).unwrap_or(PAUSE))
+            })
+        }
+        13 | 21 | screen::END | SOUND_END if caller == r.owner => {
             state.revoke(place);
             Some(0)
         }
@@ -362,8 +408,15 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             Some(0)
         }
         // The trusted monitor must confirm that the capture indicator
-        // has been published before the first USB transfer.
+        // has been published before the first USB transfer and before any
+        // sound of the system is kept.
         17 if caller == broker && r.active => {
+            if place == SOUND && !r.visible {
+                if sound.is_empty() {
+                    return None;
+                }
+                sound = mixer::listen(sound);
+            }
             r.visible = true;
             Some(0)
         }
@@ -437,10 +490,63 @@ fn current(id: u32, owner: Identity) -> bool {
         .any(|r| r.id == id && r.owner == owner && r.visible && r.active)
 }
 
+/// Read sound without the grant lock: the driver asks the device, and in a
+/// virtual machine its answer can take hundreds of milliseconds. The sound
+/// goes only to a grant that is still there. `None` from `read` ends the grant.
+/// Its buffer must not add up with those of `run` on the stack of the kernel.
+#[inline(never)]
+fn read_unlocked(
+    state: Locked, id: u32, owner: Identity, to: u64, read: impl FnOnce(&mut [u8; 4096]) -> Option<usize>,
+) -> Option<u32> {
+    drop(state);
+    let mut sound = Sound([0; 4096]);
+    let buf = &mut sound.0;
+    let Some(n) = read(buf) else {
+        revoke_if_current(id);
+        return None;
+    };
+    (n <= PAUSE || current(id, owner) && copy_to_user_bytes(to, &buf[..n], 4096)).then_some(n as u32)
+}
+
 fn revoke_if_current(id: u32) {
     let mut state = lock();
     let place = (state.requests.iter()).position(|r| r.as_ref().is_some_and(|r| r.id == id));
     if let Some(place) = place {
         state.revoke(place);
     }
+}
+
+/// Nobody can answer a question here, so the test enters the grant itself.
+#[cfg(feature = "kunit")]
+pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
+    const ID: u32 = u32::MAX;
+    let owner = Identity { tid: scheduler::current_tid(), pd: 1 };
+    let grant = || {
+        let mut state = lock();
+        state.requests[SCREEN] = Some(Request {
+            owner, id: ID, name: [0; 32], active: true, updated: 0, camera: None, visible: true,
+            stream: None, microphone: None, recording: None,
+        });
+        state
+    };
+    let mut held = true;
+    let n = read_unlocked(grant(), ID, owner, 0, |_| {
+        held = STATE.is_held_by_cpu(crate::arch::hal::cpu_id() as u32);
+        Some(0)
+    });
+    ctx.expect_true(!held, "the device is asked without the grant lock");
+    ctx.expect_true(n == Some(0) && current(ID, owner), "silence keeps the grant");
+    let n = read_unlocked(grant(), ID, owner, 0, |_| {
+        revoke_if_current(ID);
+        Some(4)
+    });
+    ctx.expect_true(n.is_none(), "no sound after the grant has gone meanwhile");
+    let mut sound = core::mem::ManuallyDrop::new(Sound([0x55; 4096]));
+    // SAFETY: dropped once, and its bytes stay in this frame.
+    unsafe { core::mem::ManuallyDrop::drop(&mut sound) };
+    // SAFETY: as above, the memory is initialized.
+    let left = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(sound).cast::<[u8; 4096]>()) };
+    ctx.expect_true(left.iter().all(|&b| b == 0), "and what was read is overwritten");
+    let n = read_unlocked(grant(), ID, owner, 0, |_| None);
+    ctx.expect_true(n.is_none() && !current(ID, owner), "a device that fails ends the grant");
 }

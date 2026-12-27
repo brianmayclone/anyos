@@ -9,6 +9,9 @@ use libconf_schema::{
 };
 use libsvc::ServiceLifecycle;
 
+mod kernel_messages;
+mod log_files;
+
 anyos_std::entry!(main);
 
 // ─── Configuration ──────────────────────────────────────────────────────────
@@ -157,11 +160,12 @@ struct LogWriter {
 
 impl LogWriter {
     fn new(cfg: &Config) -> Self {
-        // Ensure log directory exists
-        anyos_std::fs::mkdir(&cfg.log_dir);
+        if !log_files::prepare(&cfg.log_dir, cfg.max_files) {
+            anyos_std::println!("logd: could not set the rights of everything in {}", cfg.log_dir);
+        }
 
         // Check current log file size
-        let log_path = format!("{}/system.log", cfg.log_dir);
+        let log_path = log_files::name(&cfg.log_dir, 0);
         let current_size = file_size(&log_path);
 
         LogWriter {
@@ -194,7 +198,8 @@ impl LogWriter {
             self.rotate();
         }
 
-        let log_path = format!("{}/system.log", self.log_dir);
+        log_files::ensure_current(&self.log_dir);
+        let log_path = log_files::name(&self.log_dir, 0);
         // Append to log file (flags: 1=write, 2=append, 4=create)
         let fd = anyos_std::fs::open(&log_path, 1 | 2 | 4); // write + append + create
         if fd != u32::MAX {
@@ -210,27 +215,27 @@ impl LogWriter {
     fn rotate(&mut self) {
         // Delete the oldest file
         if self.max_files > 1 {
-            let oldest = format!("{}/system.log.{}", self.log_dir, self.max_files - 1);
+            let oldest = log_files::name(&self.log_dir, self.max_files - 1);
             anyos_std::fs::unlink(&oldest);
         }
 
         // Shift existing rotated files
         let mut i = self.max_files.saturating_sub(1);
         while i >= 2 {
-            let from = format!("{}/system.log.{}", self.log_dir, i - 1);
-            let to = format!("{}/system.log.{}", self.log_dir, i);
+            let from = log_files::name(&self.log_dir, i - 1);
+            let to = log_files::name(&self.log_dir, i);
             anyos_std::fs::rename(&from, &to);
             i -= 1;
         }
 
         // Rename current to .1
         if self.max_files > 1 {
-            let current = format!("{}/system.log", self.log_dir);
-            let rotated = format!("{}/system.log.1", self.log_dir);
+            let current = log_files::name(&self.log_dir, 0);
+            let rotated = log_files::name(&self.log_dir, 1);
             anyos_std::fs::rename(&current, &rotated);
         } else {
             // Only 1 file allowed — truncate
-            let current = format!("{}/system.log", self.log_dir);
+            let current = log_files::name(&self.log_dir, 0);
             anyos_std::fs::truncate(&current);
         }
 
@@ -248,42 +253,26 @@ fn file_size(path: &str) -> u32 {
     }
 }
 
-// ─── Dmesg Tracker ──────────────────────────────────────────────────────────
+// ─── Kernel messages ────────────────────────────────────────────────────────
 
-/// Tracks how much of the kernel dmesg buffer we've already consumed.
-/// Uses a 32 KiB buffer matching the kernel's LOG_BUF_SIZE to avoid truncation.
-struct DmesgTracker {
-    last_offset: usize,
+struct KernelMessages {
+    reader: kernel_messages::Reader,
     buf: Vec<u8>,
 }
 
-impl DmesgTracker {
+impl KernelMessages {
+    /// What the kernel printed before is not logged again.
     fn new() -> Self {
-        // Allocate buffer matching kernel ring buffer size (32 KiB)
+        // As large as the buffer of the kernel.
         let mut buf = alloc::vec![0u8; 32 * 1024];
-        // Read current dmesg to establish baseline — don't re-log boot messages
         let n = anyos_std::sys::dmesg(&mut buf) as usize;
-        DmesgTracker {
-            last_offset: n,
-            buf,
-        }
+        KernelMessages { reader: kernel_messages::Reader::new(&buf[..n.min(buf.len())]), buf }
     }
 
-    /// Poll for new kernel messages since last call.
-    /// Returns a slice of new bytes, or empty if nothing new.
     fn poll_new(&mut self) -> &[u8] {
         let n = anyos_std::sys::dmesg(&mut self.buf) as usize;
-        if n > self.last_offset {
-            let new = &self.buf[self.last_offset..n];
-            self.last_offset = n;
-            new
-        } else if n < self.last_offset {
-            // Ring buffer wrapped — read everything as new
-            self.last_offset = n;
-            &self.buf[..n]
-        } else {
-            &[]
-        }
+        let n = n.min(self.buf.len());
+        self.reader.fresh(&self.buf[..n])
     }
 }
 
@@ -387,7 +376,7 @@ fn main() {
 
     let mut writer = LogWriter::new(&cfg);
     let mut dmesg = if cfg.kernel {
-        Some(DmesgTracker::new())
+        Some(KernelMessages::new())
     } else {
         None
     };
@@ -438,15 +427,17 @@ fn main() {
         }
 
         // Poll kernel dmesg for new messages
-        if let Some(ref mut dmesg_tracker) = dmesg {
-            let new_data = dmesg_tracker.poll_new();
+        if let Some(ref mut messages) = dmesg {
+            let new_data = messages.poll_new();
             if !new_data.is_empty() {
                 got_data = true;
                 // Process kernel messages line by line
                 let mut line_start = 0;
                 for i in 0..new_data.len() {
                     if new_data[i] == b'\n' {
-                        if i > line_start {
+                        // Saving the log must not be a reason to save it again.
+                        let own = kernel_messages::saves_in(&new_data[line_start..i], writer.log_dir.as_bytes());
+                        if i > line_start && !own {
                             let line = &new_data[line_start..i];
                             let mut formatted = Vec::new();
                             format_kernel_line(line, &mut formatted);
@@ -454,12 +445,6 @@ fn main() {
                         }
                         line_start = i + 1;
                     }
-                }
-                if line_start < new_data.len() {
-                    let line = &new_data[line_start..];
-                    let mut formatted = Vec::new();
-                    format_kernel_line(line, &mut formatted);
-                    writer.append(&formatted);
                 }
             }
         }

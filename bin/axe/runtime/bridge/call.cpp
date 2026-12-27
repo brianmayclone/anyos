@@ -167,15 +167,19 @@ int guest_calls(void* user, a64_cpu*, uint64_t pc) {
   if (pc == guest_return || pc == signal_return) return 0;
   set_running(t, false);
   deliver_pending(t);
-  const u64 back = t.x(30);
+  // A signal can send the thread elsewhere, as Go does. Up to here it comes back
+  // to call the function, from here on the function returns there. One
+  // instruction, because the signal can come at any time.
+  if (u64 expected = pc; !__atomic_compare_exchange_n(&t.registers[A64_PC], &expected, t.x(30), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+    set_running(t, true);
+    return 1;
+  }
   if (const Special special = known_special(t, pc)) {
-    t.x(A64_PC, back);
     t.called = pc;
     special(t);
   } else {
-    if (pc < 4096) die("jump to %#llx from %#llx", (long long)pc, (long long)back);
+    if (pc < 4096) die("jump to %#llx from %#llx", (long long)pc, (long long)t.x(30));
     call_native(t, reinterpret_cast<void*>(pc));
-    t.x(A64_PC, back);
   }
   set_running(t, true);
   return 1;

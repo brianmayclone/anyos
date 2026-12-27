@@ -64,8 +64,8 @@ fn glyph(s: &mut Surface, x: i32, y: i32, input: bool, level: u8, color: u32) {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Levels {
-    /// Microphone, camera and screen
-    captures: [Option<audio::CaptureRequest>; 3],
+    /// Microphone, camera, screen and the sound of the system
+    captures: [Option<audio::CaptureRequest>; 4],
     usb: Option<audio::UsbRequest>,
     has_audio: bool,
     output: u8,
@@ -102,9 +102,12 @@ impl Levels {
     fn rows(self) -> usize {
         usize::from(self.has_audio) + usize::from(self.input.is_some())
     }
-    /// From top to bottom, the screen first
+    /// From top to bottom, the sound of the system first
     fn captures(self) -> impl Iterator<Item = audio::CaptureRequest> {
         self.captures.into_iter().rev().flatten()
+    }
+    fn asks(self) -> bool {
+        self.usb.is_some() || self.captures().any(|r| !r.active)
     }
     fn height(self) -> u32 {
         let usb = if self.usb.is_some() { USB } else { 0 };
@@ -145,6 +148,8 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
         let title = match (r.source, r.active, levels.input) {
             (CaptureSource::Screen, true, _) => t("Screen is being recorded"),
             (CaptureSource::Screen, false, _) => t("Allow screen recording?"),
+            (CaptureSource::Sound, true, _) => t("System sound is being recorded"),
+            (CaptureSource::Sound, false, _) => t("Allow system sound recording?"),
             (CaptureSource::Camera, true, _) => t("Camera in use"),
             (CaptureSource::Camera, false, _) => t("Allow camera access?"),
             (_, true, _) => t("Recording"),
@@ -271,9 +276,9 @@ fn main() {
             let next = Levels::read();
             let theme = anyos_std::ui::window::get_theme() != 0;
             if next != levels || light != theme {
-                let old = levels.map_or([None; 3], |v| v.captures);
+                let old = levels.map_or([None; 4], |v| v.captures);
                 let asked = levels.and_then(|v| v.usb);
-                let changed = next.map_or([None; 3], |v| v.captures) != old
+                let changed = next.map_or([None; 4], |v| v.captures) != old
                     || next.and_then(|v| v.usb) != asked;
                 if changed
                     || next.map(|v| v.has_audio) != levels.map(|v| v.has_audio)
@@ -296,14 +301,18 @@ fn main() {
                     } else {
                         glyph(&mut icon, 8, 8, !v.has_audio, v.value(0), ink);
                     }
-                    if changed && (v.usb.is_some() || v.captures().any(|r| !r.active)) {
+                    if changed && v.asks() {
                         popup = Popup::open(&client, WIDTH, v.height());
                         prompt_time = anyos_std::sys::uptime_ms();
                     }
                     // One dot each, so that a camera does not hide a recording
-                    let (step, size, dot) = if v.captures().count() > 2 { (5, 2, 32) } else { (10, 3, 45) };
+                    let (first, step, size, dot) = match v.captures().count() {
+                        0..=2 => (3, 10, 3, 45),
+                        3 => (3, 5, 2, 32),
+                        _ => (2, 4, 2, 27),
+                    };
                     for (i, r) in v.captures().enumerate() {
-                        icon.shape(13, 3 + step * i as i32, size, indicator(r), |x, y| x * x + y * y <= dot * dot);
+                        icon.shape(13, first + step * i as i32, size, indicator(r), |x, y| x * x + y * y <= dot * dot);
                     }
                     if v.captures().any(|r| r.active) {
                         let shown = client.try_set_icon(ICON, &px);
@@ -426,6 +435,9 @@ fn main() {
                 }
                 EVT_MOUSE_UP => drag = None,
                 EVT_KEY_DOWN if e.arg1 != 0x103 => {}
+                // A program often asks while it brings up its own window. The
+                // question stays until it is answered or runs out.
+                EVT_FOCUS_LOST if v.asks() => {}
                 EVT_FOCUS_LOST | EVT_WINDOW_CLOSE | EVT_KEY_DOWN => {
                     client.destroy_window(win);
                     popup = None;

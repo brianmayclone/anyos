@@ -233,6 +233,68 @@ static void flood() {
   for (int i = 0; i < 3; i++) sigaction(kinds[i], &before[i], nullptr);
 }
 
+// Go interrupts a thread like this: the handler lets it run other code first,
+// which returns to the interrupted place. Here only where a native function is
+// called or returns, because the way back needs a free register.
+static std::atomic<int> detours, asked;
+extern "C" void detour();
+extern "C" __attribute__((visibility("hidden"))) char __ehdr_start[], _end[];
+extern "C" __attribute__((used)) void count_detour() { detours++; }
+asm(R"(
+detour:
+  sub sp, sp, #96
+  stp x0, x1, [sp]
+  stp x2, x3, [sp, #16]
+  stp x4, x5, [sp, #32]
+  stp x6, x7, [sp, #48]
+  stp x8, x30, [sp, #64]
+  bl count_detour
+  ldp x0, x1, [sp]
+  ldp x2, x3, [sp, #16]
+  ldp x4, x5, [sp, #32]
+  ldp x6, x7, [sp, #48]
+  ldp x8, x17, [sp, #64]
+  add sp, sp, #96
+  ldr x30, [sp], #16
+  br x17
+)");
+
+static void on_interrupt(int, siginfo_t*, void* context) {
+  auto& c = static_cast<ucontext_t*>(context)->uc_mcontext;
+  const bool returned = c.pc == c.regs[30] && c.pc >= reinterpret_cast<uintptr_t>(__ehdr_start) && c.pc < reinterpret_cast<uintptr_t>(_end);
+  if (c.pc != reinterpret_cast<uintptr_t>(&getppid) && !returned) return;
+  asked++;
+  c.sp -= 16;
+  *reinterpret_cast<uint64_t*>(c.sp) = c.regs[30];
+  c.regs[30] = c.pc;
+  c.pc = reinterpret_cast<uintptr_t>(&detour);
+}
+
+static void interrupted() {
+  struct sigaction a{}, before;
+  a.sa_sigaction = on_interrupt;
+  a.sa_flags = SA_ONSTACK | SA_RESTART | SA_SIGINFO;
+  CHECK(!sigaction(SIGURG, &a, &before));
+  std::atomic<bool> done{false};
+  int wrong = 0;
+  const int parent = getppid();
+  std::thread busy([&] {
+    waiting = pthread_self();
+    sem_post(&ready);
+    while (!done) wrong += getppid() != parent;
+  });
+  sem_wait(&ready);
+  for (int i = 0; i < 100000 && detours < 3000; i++) {
+    pthread_kill(waiting, SIGURG);
+    if (i % 8 == 0) usleep(1);
+  }
+  done = true;
+  busy.join();
+  printf("detours %d of %d\n", detours.load(), asked.load());
+  CHECK(asked > 0 && detours == asked && !wrong);
+  sigaction(SIGURG, &before, nullptr);
+}
+
 static void signals() {
   struct sigaction a{};
   a.sa_handler = on_signal;
@@ -264,6 +326,7 @@ static void signals() {
   blocked.join();
   CHECK(blocked_handled == 1);
   flood();
+  interrupted();
 }
 
 static void libraries() {

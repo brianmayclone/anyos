@@ -3768,7 +3768,7 @@ impl JsRuntime {
                 {
                     let mut obj = element.borrow_mut();
                     obj.set_hook_data = real_id as *mut u8;
-                    obj.set(String::from("__nodeId"), JsValue::Number(real_id as f64));
+                    element::put(&mut obj, "__nodeId", JsValue::Number(real_id as f64));
                 }
                 self.element_wrappers.insert(real_id as i64, JsValue::Object(element));
             }
@@ -5559,9 +5559,16 @@ fn dispatch_resize(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+/// Set a property of an event that a copied one has already.
+fn fill(event: &JsValue, name: &str, value: JsValue) {
+    if let JsValue::Object(event) = event {
+        element::put(&mut event.borrow_mut(), name, value);
+    }
+}
+
 fn set_related_target(vm: &mut Vm, event: &JsValue, related: Option<usize>) {
     let related = related.map_or(JsValue::Null, |id| element::make_element(vm, id as i64));
-    event.set_property("relatedTarget".into(), related);
+    fill(event, "relatedTarget", related);
 }
 
 /// Build a fully-populated W3C event object for `dispatch_event`.
@@ -5594,35 +5601,42 @@ pub(super) fn build_event_object(
             _ => "Event",
         },
     };
-    let evt = window::event_instance(vm, class);
+    // Events of a kind have the same properties. The later ones are copies.
+    let kind = alloc::format!("\0{class}{}", matches!(data, EventData::None | EventData::MoveFocus { .. }));
+    let known = get_bridge(vm).and_then(|bridge| bridge.element_wrappers.template(&kind));
+    let first = known.is_none();
+    let evt = match known {
+        Some(event) => JsValue::Object(Rc::new(RefCell::new(event))),
+        None => window::event_instance(vm, class),
+    };
 
     // ── W3C Event interface (common to all events) ───────────────────────
-    evt.set_property(
-        String::from("type"),
+    fill(&evt,
+        "type",
         JsValue::String(String::from(event_name).into()),
     );
-    evt.set_property(String::from("target"), target.clone());
-    evt.set_property(String::from("currentTarget"), target);
-    evt.set_property(String::from("bubbles"), JsValue::Bool(bubbles));
-    evt.set_property(String::from("cancelable"), JsValue::Bool(cancelable));
-    evt.set_property(String::from("defaultPrevented"), JsValue::Bool(false));
-    evt.set_property(String::from("composed"), JsValue::Bool(true));
-    evt.set_property(String::from("isTrusted"), JsValue::Bool(true));
-    evt.set_property(String::from("timeStamp"), JsValue::Number(0.0));
+    fill(&evt, "target", target.clone());
+    fill(&evt, "currentTarget", target);
+    fill(&evt, "bubbles", JsValue::Bool(bubbles));
+    fill(&evt, "cancelable", JsValue::Bool(cancelable));
+    fill(&evt, "defaultPrevented", JsValue::Bool(false));
+    fill(&evt, "composed", JsValue::Bool(true));
+    fill(&evt, "isTrusted", JsValue::Bool(true));
+    fill(&evt, "timeStamp", JsValue::Number(0.0));
     // eventPhase: 0=NONE before dispatch; updated per phase inside dispatch_event.
-    evt.set_property(String::from("eventPhase"), JsValue::Number(0.0));
+    fill(&evt, "eventPhase", JsValue::Number(0.0));
     // ── Type-specific properties ─────────────────────────────────────────
     match data {
         EventData::None | EventData::MoveFocus { .. } => {}
         EventData::Style { transition, name, elapsed_ms } => {
             let key = if *transition { "propertyName" } else { "animationName" };
-            evt.set_property(key.into(), JsValue::String(name.clone().into()));
-            evt.set_property("elapsedTime".into(), JsValue::Number(*elapsed_ms as f64 / 1000.0));
-            evt.set_property("pseudoElement".into(), JsValue::String("".into()));
+            fill(&evt, key, JsValue::String(name.clone().into()));
+            fill(&evt, "elapsedTime", JsValue::Number(*elapsed_ms as f64 / 1000.0));
+            fill(&evt, "pseudoElement", JsValue::String("".into()));
         }
         EventData::DialogSubmit { submitter } | EventData::Submit { submitter } => {
             let button = submitter.map(|id| element::make_element(vm, id)).unwrap_or(JsValue::Null);
-            evt.set_property("submitter".into(), button);
+            fill(&evt, "submitter", button);
         }
 
         EventData::Mouse {
@@ -5643,25 +5657,25 @@ pub(super) fn build_event_object(
             meta_key,
             detail,
         } => {
-            evt.set_property("detail".into(), JsValue::Number(*detail as f64));
-            evt.set_property(String::from("clientX"), JsValue::Number(*client_x));
-            evt.set_property(String::from("clientY"), JsValue::Number(*client_y));
-            evt.set_property(String::from("pageX"), JsValue::Number(*page_x));
-            evt.set_property(String::from("pageY"), JsValue::Number(*page_y));
-            evt.set_property(String::from("screenX"), JsValue::Number(*screen_x));
-            evt.set_property(String::from("screenY"), JsValue::Number(*screen_y));
-            evt.set_property(String::from("offsetX"), JsValue::Number(*offset_x));
-            evt.set_property(String::from("offsetY"), JsValue::Number(*offset_y));
-            evt.set_property(String::from("x"), JsValue::Number(*client_x));
-            evt.set_property(String::from("y"), JsValue::Number(*client_y));
-            evt.set_property(String::from("button"), JsValue::Number(*button as f64));
-            evt.set_property(String::from("buttons"), JsValue::Number(*buttons as f64));
-            evt.set_property(String::from("ctrlKey"), JsValue::Bool(*ctrl_key));
-            evt.set_property(String::from("shiftKey"), JsValue::Bool(*shift_key));
-            evt.set_property(String::from("altKey"), JsValue::Bool(*alt_key));
-            evt.set_property(String::from("metaKey"), JsValue::Bool(*meta_key));
-            evt.set_property(String::from("movementX"), JsValue::Number(0.0));
-            evt.set_property(String::from("movementY"), JsValue::Number(0.0));
+            fill(&evt, "detail", JsValue::Number(*detail as f64));
+            fill(&evt, "clientX", JsValue::Number(*client_x));
+            fill(&evt, "clientY", JsValue::Number(*client_y));
+            fill(&evt, "pageX", JsValue::Number(*page_x));
+            fill(&evt, "pageY", JsValue::Number(*page_y));
+            fill(&evt, "screenX", JsValue::Number(*screen_x));
+            fill(&evt, "screenY", JsValue::Number(*screen_y));
+            fill(&evt, "offsetX", JsValue::Number(*offset_x));
+            fill(&evt, "offsetY", JsValue::Number(*offset_y));
+            fill(&evt, "x", JsValue::Number(*client_x));
+            fill(&evt, "y", JsValue::Number(*client_y));
+            fill(&evt, "button", JsValue::Number(*button as f64));
+            fill(&evt, "buttons", JsValue::Number(*buttons as f64));
+            fill(&evt, "ctrlKey", JsValue::Bool(*ctrl_key));
+            fill(&evt, "shiftKey", JsValue::Bool(*shift_key));
+            fill(&evt, "altKey", JsValue::Bool(*alt_key));
+            fill(&evt, "metaKey", JsValue::Bool(*meta_key));
+            fill(&evt, "movementX", JsValue::Number(0.0));
+            fill(&evt, "movementY", JsValue::Number(0.0));
             set_related_target(vm, &evt, *related);
         }
 
@@ -5678,31 +5692,31 @@ pub(super) fn build_event_object(
             repeat,
             is_composing,
         } => {
-            evt.set_property(String::from("key"), JsValue::String(key.clone().into()));
-            evt.set_property(String::from("code"), JsValue::String(code.clone().into()));
-            evt.set_property(String::from("keyCode"), JsValue::Number(*key_code as f64));
-            evt.set_property(String::from("which"), JsValue::Number(*which as f64));
-            evt.set_property(String::from("charCode"), JsValue::Number(*char_code as f64));
-            evt.set_property(String::from("ctrlKey"), JsValue::Bool(*ctrl_key));
-            evt.set_property(String::from("shiftKey"), JsValue::Bool(*shift_key));
-            evt.set_property(String::from("altKey"), JsValue::Bool(*alt_key));
-            evt.set_property(String::from("metaKey"), JsValue::Bool(*meta_key));
-            evt.set_property(String::from("repeat"), JsValue::Bool(*repeat));
-            evt.set_property(String::from("isComposing"), JsValue::Bool(*is_composing));
-            evt.set_property(String::from("location"), JsValue::Number(0.0));
-            evt.set_property(
-                String::from("DOM_KEY_LOCATION_STANDARD"),
+            fill(&evt, "key", JsValue::String(key.clone().into()));
+            fill(&evt, "code", JsValue::String(code.clone().into()));
+            fill(&evt, "keyCode", JsValue::Number(*key_code as f64));
+            fill(&evt, "which", JsValue::Number(*which as f64));
+            fill(&evt, "charCode", JsValue::Number(*char_code as f64));
+            fill(&evt, "ctrlKey", JsValue::Bool(*ctrl_key));
+            fill(&evt, "shiftKey", JsValue::Bool(*shift_key));
+            fill(&evt, "altKey", JsValue::Bool(*alt_key));
+            fill(&evt, "metaKey", JsValue::Bool(*meta_key));
+            fill(&evt, "repeat", JsValue::Bool(*repeat));
+            fill(&evt, "isComposing", JsValue::Bool(*is_composing));
+            fill(&evt, "location", JsValue::Number(0.0));
+            fill(&evt,
+                "DOM_KEY_LOCATION_STANDARD",
                 JsValue::Number(0.0),
             );
-            evt.set_property(String::from("DOM_KEY_LOCATION_LEFT"), JsValue::Number(1.0));
-            evt.set_property(String::from("DOM_KEY_LOCATION_RIGHT"), JsValue::Number(2.0));
-            evt.set_property(
-                String::from("DOM_KEY_LOCATION_NUMPAD"),
+            fill(&evt, "DOM_KEY_LOCATION_LEFT", JsValue::Number(1.0));
+            fill(&evt, "DOM_KEY_LOCATION_RIGHT", JsValue::Number(2.0));
+            fill(&evt,
+                "DOM_KEY_LOCATION_NUMPAD",
                 JsValue::Number(3.0),
             );
             // getModifierState stub.
-            evt.set_property(
-                String::from("getModifierState"),
+            fill(&evt,
+                "getModifierState",
                 native_fn("getModifierState", |_, _| JsValue::Bool(false)),
             );
         }
@@ -5712,25 +5726,25 @@ pub(super) fn build_event_object(
             input_type,
             is_composing,
         } => {
-            evt.set_property(
-                String::from("data"),
+            fill(&evt,
+                "data",
                 match input_data {
                     Some(s) => JsValue::String(s.clone().into()),
                     None => JsValue::Null,
                 },
             );
-            evt.set_property(
-                String::from("inputType"),
+            fill(&evt,
+                "inputType",
                 JsValue::String(input_type.clone().into()),
             );
-            evt.set_property(String::from("isComposing"), JsValue::Bool(*is_composing));
+            fill(&evt, "isComposing", JsValue::Bool(*is_composing));
             // dataTransfer is null for plain text input.
-            evt.set_property(String::from("dataTransfer"), JsValue::Null);
+            fill(&evt, "dataTransfer", JsValue::Null);
         }
 
         EventData::Focus { related_target_id } => {
             // relatedTarget is the element losing focus (focusin) or gaining it (focusout).
-            evt.set_property(String::from("relatedTarget"), JsValue::Null);
+            fill(&evt, "relatedTarget", JsValue::Null);
             let _ = related_target_id; // exposed as Null for now; caller may set via DOM
         }
 
@@ -5746,25 +5760,25 @@ pub(super) fn build_event_object(
             alt_key,
             meta_key,
         } => {
-            evt.set_property(String::from("deltaX"), JsValue::Number(*delta_x));
-            evt.set_property(String::from("deltaY"), JsValue::Number(*delta_y));
-            evt.set_property(String::from("deltaZ"), JsValue::Number(*delta_z));
-            evt.set_property(
-                String::from("deltaMode"),
+            fill(&evt, "deltaX", JsValue::Number(*delta_x));
+            fill(&evt, "deltaY", JsValue::Number(*delta_y));
+            fill(&evt, "deltaZ", JsValue::Number(*delta_z));
+            fill(&evt,
+                "deltaMode",
                 JsValue::Number(*delta_mode as f64),
             );
-            evt.set_property(String::from("DOM_DELTA_PIXEL"), JsValue::Number(0.0));
-            evt.set_property(String::from("DOM_DELTA_LINE"), JsValue::Number(1.0));
-            evt.set_property(String::from("DOM_DELTA_PAGE"), JsValue::Number(2.0));
+            fill(&evt, "DOM_DELTA_PIXEL", JsValue::Number(0.0));
+            fill(&evt, "DOM_DELTA_LINE", JsValue::Number(1.0));
+            fill(&evt, "DOM_DELTA_PAGE", JsValue::Number(2.0));
             // WheelEvent extends MouseEvent.
-            evt.set_property(String::from("clientX"), JsValue::Number(*client_x));
-            evt.set_property(String::from("clientY"), JsValue::Number(*client_y));
-            evt.set_property(String::from("ctrlKey"), JsValue::Bool(*ctrl_key));
-            evt.set_property(String::from("shiftKey"), JsValue::Bool(*shift_key));
-            evt.set_property(String::from("altKey"), JsValue::Bool(*alt_key));
-            evt.set_property(String::from("metaKey"), JsValue::Bool(*meta_key));
-            evt.set_property(String::from("button"), JsValue::Number(0.0));
-            evt.set_property(String::from("buttons"), JsValue::Number(0.0));
+            fill(&evt, "clientX", JsValue::Number(*client_x));
+            fill(&evt, "clientY", JsValue::Number(*client_y));
+            fill(&evt, "ctrlKey", JsValue::Bool(*ctrl_key));
+            fill(&evt, "shiftKey", JsValue::Bool(*shift_key));
+            fill(&evt, "altKey", JsValue::Bool(*alt_key));
+            fill(&evt, "metaKey", JsValue::Bool(*meta_key));
+            fill(&evt, "button", JsValue::Number(0.0));
+            fill(&evt, "buttons", JsValue::Number(0.0));
         }
 
         EventData::Pointer {
@@ -5789,47 +5803,59 @@ pub(super) fn build_event_object(
             meta_key,
         } => {
             // PointerEvent extends MouseEvent.
-            evt.set_property(String::from("clientX"), JsValue::Number(*client_x));
-            evt.set_property(String::from("clientY"), JsValue::Number(*client_y));
-            evt.set_property(String::from("pageX"), JsValue::Number(*page_x));
-            evt.set_property(String::from("pageY"), JsValue::Number(*page_y));
-            evt.set_property(String::from("screenX"), JsValue::Number(*screen_x));
-            evt.set_property(String::from("screenY"), JsValue::Number(*screen_y));
-            evt.set_property(String::from("button"), JsValue::Number(*button as f64));
-            evt.set_property(String::from("buttons"), JsValue::Number(*buttons as f64));
-            evt.set_property(String::from("ctrlKey"), JsValue::Bool(*ctrl_key));
-            evt.set_property(String::from("shiftKey"), JsValue::Bool(*shift_key));
-            evt.set_property(String::from("altKey"), JsValue::Bool(*alt_key));
-            evt.set_property(String::from("metaKey"), JsValue::Bool(*meta_key));
+            fill(&evt, "clientX", JsValue::Number(*client_x));
+            fill(&evt, "clientY", JsValue::Number(*client_y));
+            fill(&evt, "pageX", JsValue::Number(*page_x));
+            fill(&evt, "pageY", JsValue::Number(*page_y));
+            fill(&evt, "screenX", JsValue::Number(*screen_x));
+            fill(&evt, "screenY", JsValue::Number(*screen_y));
+            fill(&evt, "button", JsValue::Number(*button as f64));
+            fill(&evt, "buttons", JsValue::Number(*buttons as f64));
+            fill(&evt, "ctrlKey", JsValue::Bool(*ctrl_key));
+            fill(&evt, "shiftKey", JsValue::Bool(*shift_key));
+            fill(&evt, "altKey", JsValue::Bool(*alt_key));
+            fill(&evt, "metaKey", JsValue::Bool(*meta_key));
             // PointerEvent-specific.
-            evt.set_property(
-                String::from("pointerId"),
+            fill(&evt,
+                "pointerId",
                 JsValue::Number(*pointer_id as f64),
             );
-            evt.set_property(
-                String::from("pointerType"),
+            fill(&evt,
+                "pointerType",
                 JsValue::String(pointer_type.clone().into()),
             );
-            evt.set_property(String::from("pressure"), JsValue::Number(*pressure));
-            evt.set_property(String::from("tangentialPressure"), JsValue::Number(0.0));
-            evt.set_property(String::from("tiltX"), JsValue::Number(*tilt_x));
-            evt.set_property(String::from("tiltY"), JsValue::Number(*tilt_y));
-            evt.set_property(String::from("twist"), JsValue::Number(0.0));
-            evt.set_property(String::from("isPrimary"), JsValue::Bool(*is_primary));
-            evt.set_property(String::from("width"), JsValue::Number(1.0));
-            evt.set_property(String::from("height"), JsValue::Number(1.0));
+            fill(&evt, "pressure", JsValue::Number(*pressure));
+            fill(&evt, "tangentialPressure", JsValue::Number(0.0));
+            fill(&evt, "tiltX", JsValue::Number(*tilt_x));
+            fill(&evt, "tiltY", JsValue::Number(*tilt_y));
+            fill(&evt, "twist", JsValue::Number(0.0));
+            fill(&evt, "isPrimary", JsValue::Bool(*is_primary));
+            fill(&evt, "width", JsValue::Number(1.0));
+            fill(&evt, "height", JsValue::Number(1.0));
             set_related_target(vm, &evt, *related);
-            evt.set_property(
-                String::from("getCoalescedEvents"),
+            fill(&evt,
+                "getCoalescedEvents",
                 native_fn("getCoalescedEvents", |_, _| make_array(Vec::new())),
             );
-            evt.set_property(
-                String::from("getPredictedEvents"),
+            fill(&evt,
+                "getPredictedEvents",
                 native_fn("getPredictedEvents", |_, _| make_array(Vec::new())),
             );
         }
     }
 
+    if let (true, JsValue::Object(event)) = (first, &evt) {
+        let mut copy = event.borrow().clone();
+        for value in copy.properties.values_mut() {
+            // Do not keep elements of the page.
+            if matches!(value.value, JsValue::Object(_)) {
+                value.value = JsValue::Null;
+            }
+        }
+        if let Some(bridge) = get_bridge(vm) {
+            bridge.element_wrappers.add_template(kind, copy);
+        }
+    }
     evt
 }
 

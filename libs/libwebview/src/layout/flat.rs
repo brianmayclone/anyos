@@ -18,12 +18,15 @@ pub(crate) struct Slots {
     roots: BTreeMap<NodeId, NodeId>,
     slots: BTreeMap<NodeId, Vec<NodeId>>,
     assigned: BTreeMap<NodeId, NodeId>,
+    /// Whether the document has shadow roots at all.
+    shadows: bool,
 }
 
 impl Slots {
     pub fn new(dom: &Dom) -> Self {
-        let mut found = Self::default();
-        for root in (0..dom.nodes.len()).filter(|&id| dom.is_shadow_root(id)) {
+        let shadows = dom.shadow_roots();
+        let mut found = Self { shadows: !shadows.is_empty(), ..Self::default() };
+        for root in shadows {
             let Some(host) = dom.nodes[root].parent.filter(|&host| dom.nodes[host].children.contains(&root)) else {
                 continue;
             };
@@ -66,6 +69,9 @@ impl Slots {
     /// The node that styles are inherited from. Shadow roots have no style, so
     /// it is the host for what stands directly in one.
     pub fn style_parent(&self, dom: &Dom, id: NodeId) -> Option<NodeId> {
+        if !self.shadows {
+            return dom.nodes.get(id)?.parent;
+        }
         let parent = self.parent(dom, id)?;
         if dom.is_shadow_root(parent) { dom.nodes[parent].parent } else { Some(parent) }
     }

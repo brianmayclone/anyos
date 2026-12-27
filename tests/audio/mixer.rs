@@ -151,3 +151,44 @@ fn late_worker_deepens_the_device_queue() {
     for _ in 0..9 { fill(&mut m, 0); }
     assert_eq!(fill(&mut m, 0), 6144);
 }
+
+#[test]
+fn a_recording_hears_what_was_played() {
+    let mut m = Streams::new();
+    let mut out = [0; 4096 * 4];
+    m.write(3, 3, &sample(1, 1));
+    m.pump(0, |pcm| pcm.len());
+    assert_eq!(m.heard(&mut out), 0, "nobody records yet");
+    m.pump(0, |_| 0);
+    assert!(m.listen(Streams::recording_buffer()).is_empty());
+    let data: Vec<_> = (0..2000).flat_map(|i| sample(i, -i)).collect();
+    m.write(3, 3, &data);
+    m.write(4, 3, &sample(5, 5));
+    m.pump(0, |pcm| pcm.len());
+    assert_eq!(m.heard(&mut out), 0, "all of it is still in the device");
+    m.pump(300, |_| 0);
+    assert_eq!(m.heard(&mut out), 724 * 4);
+    assert_eq!(out[..8], [sample(5, 5), sample(1, -1)].concat());
+    // A device that ends early has not played the rest.
+    m.discard();
+    assert_eq!(m.heard(&mut out), 0);
+    // Without a reader, the newest sound stays.
+    for block in 0..40 {
+        m.write(3, 3, &sample(block, 0).repeat(1000));
+        m.pump(0, |pcm| pcm.len());
+    }
+    m.pump(0, |_| 0);
+    let (mut total, mut last) = (0, 0);
+    loop {
+        match m.heard(&mut out) {
+            0 => break,
+            n => (total, last) = (total + n / 4, out[n - 4]),
+        }
+    }
+    assert_eq!((total, last), (16384, 39));
+    assert_eq!(m.listen(Vec::new()).len(), Streams::recording_buffer().len(), "the buffer goes back");
+    m.write(3, 3, &data);
+    m.pump(0, |pcm| pcm.len());
+    m.pump(0, |_| 0);
+    assert_eq!(m.heard(&mut out), 0, "no longer allowed");
+}

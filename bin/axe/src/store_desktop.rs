@@ -187,6 +187,7 @@ pub(crate) fn complete(store: &str) {
         }
         let types: Vec<String> = list.split(',').map(|e| if e == "*" { e.into() } else { format!(".{e}") }).collect();
         if fs::write_bytes(&path, format!("{info}opens={}\n", types.join(" ")).as_bytes()).is_ok() {
+            registered(&entry);
             println!("AXE_ENTRY_TYPES {}", item.name);
         }
     }
@@ -196,6 +197,7 @@ pub(crate) fn complete(store: &str) {
 pub(crate) fn accept(store: &str, id: &str, files: &Accepted) {
     if let Some(entry) = entry_of(store, id) {
         accepts(&entry, files);
+        registered(&entry);
         println!("AXE_ENTRY_FILES {}", id);
     }
 }
@@ -233,6 +235,7 @@ pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>,
         && accepts(&stage, files)
         && fs::rename(&stage, &path) == 0
     {
+        registered(&path);
         println!("AXE_FINDER_PUBLISHED {}", app.id);
         return Ok(());
     }
@@ -250,6 +253,14 @@ fn clear(path: &str) {
         let _ = fs::unlink(&format!("{path}/{name}"));
     }
     let _ = fs::unlink(path);
+    registered(path);
+}
+
+/// The list of programs that open files, see docs/file-types.md, reads this entry again.
+fn registered(entry: &str) {
+    if entry.ends_with(".app") && !libopen::registry::refresh(entry) {
+        println!("AXE_ENTRY_UNLISTED {}", entry);
+    }
 }
 
 pub(super) fn remove(store: &str, id: &str) {

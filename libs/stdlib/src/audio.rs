@@ -309,14 +309,16 @@ pub enum CaptureSource {
     Microphone,
     Camera,
     Screen,
+    /// What all programs play
+    Sound,
 }
 
-pub fn capture_requests() -> [Option<CaptureRequest>; 3] {
+pub fn capture_requests() -> [Option<CaptureRequest>; 4] {
     use CaptureSource::*;
-    [(40, Microphone), (41, Camera), (42, Screen)].map(|(place, source)| {
+    [(40, Microphone), (41, Camera), (42, Screen), (43, Sound)].map(|(place, source)| {
         let mut b = [0u8; 40];
         let status = syscall3(SYS_AUDIO_CTL, 14, b.as_mut_ptr() as u64, place);
-        if !(1..=6).contains(&status) {
+        if !(1..=8).contains(&status) {
             return None;
         }
         Some(CaptureRequest {

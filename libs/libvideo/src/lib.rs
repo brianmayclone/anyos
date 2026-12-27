@@ -2,6 +2,7 @@
 //! this library. See codec.h for the stable provider ABI.
 #![no_std]
 extern crate alloc;
+pub mod sound;
 use alloc::sync::Arc;
 use alloc::{boxed::Box, format, vec::Vec};
 use anyos_std::fs;
@@ -170,6 +171,15 @@ impl AudioDecoder {
             n if n > 0 && n <= capacity => Ok(Some((n as usize, pts))),
             _ => Err(()),
         }
+    }
+}
+
+impl sound::PcmSource for AudioDecoder {
+    fn next_pcm(&mut self, pcm: &mut [i16]) -> Result<Option<(usize, u64)>, ()> {
+        AudioDecoder::next_pcm(self, pcm)
+    }
+    fn seek_ms(&mut self, time: u64) -> bool {
+        AudioDecoder::seek_ms(self, time)
     }
 }
 

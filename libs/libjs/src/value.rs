@@ -868,7 +868,12 @@ impl JsObject {
     }
 
     pub fn get(&self, key: &str) -> JsValue {
-        if let Some(prop) = self.properties.get(key) {
+        self.get_hashed(key, crate::table::hash(key))
+    }
+
+    /// `get` with the hash of the name, which is the same for all prototypes.
+    fn get_hashed(&self, key: &str, hash: u32) -> JsValue {
+        if let Some(prop) = self.properties.get_hashed(key, hash) {
             // Accessor descriptors: getter must be invoked by the VM (not here)
             // because calling a JsFunction requires the VM. We return a sentinel.
             // The VM's get_property_with_proto handles getter invocation.
@@ -881,7 +886,7 @@ impl JsObject {
             return prop.value.clone();
         }
         if let Some(ref proto) = self.prototype {
-            return proto.borrow().get(key);
+            return proto.borrow().get_hashed(key, hash);
         }
         JsValue::Undefined
     }
@@ -989,13 +994,11 @@ impl JsObject {
     }
 
     pub fn has(&self, key: &str) -> bool {
-        if self.properties.contains_key(key) {
-            return true;
+        fn search(object: &JsObject, key: &str, hash: u32) -> bool {
+            object.properties.get_hashed(key, hash).is_some()
+                || object.prototype.as_ref().is_some_and(|proto| search(&proto.borrow(), key, hash))
         }
-        if let Some(ref proto) = self.prototype {
-            return proto.borrow().has(key);
-        }
-        false
+        search(self, key, crate::table::hash(key))
     }
 
     pub fn has_own(&self, key: &str) -> bool {
@@ -1759,7 +1762,8 @@ impl JsValue {
         match self {
             JsValue::Object(obj) => {
                 let o = obj.borrow();
-                if let Some(prop) = o.properties.get(key) {
+                let hash = crate::table::hash(key);
+                if let Some(prop) = o.properties.get_hashed(key, hash) {
                     return prop.value.clone();
                 }
                 if let Some(prim) = &o.primitive_value {
@@ -1775,7 +1779,7 @@ impl JsValue {
                     }
                 }
                 if let Some(ref proto) = o.prototype {
-                    return proto.borrow().get(key);
+                    return proto.borrow().get_hashed(key, hash);
                 }
                 JsValue::Undefined
             }

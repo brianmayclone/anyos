@@ -1,0 +1,94 @@
+"""The serial line of a test machine, written to a file without holding it up.
+
+With "-serial file:LOG" the virtual processor itself writes to the file. When
+other programs keep the disk of the host busy, one such write can take hundreds
+of milliseconds. The guest stands still for that long, often with the lock of
+its serial output or of the scheduler held, and looks as if it had hung.
+
+Here QEMU writes into a pipe. One thread empties it into memory, another one
+writes the file, so only that thread waits for the disk.
+"""
+import contextlib
+import fcntl
+import os
+import queue
+import select
+import signal
+import tempfile
+import threading
+from pathlib import Path
+
+PIPE_BYTES = 1 << 20
+
+
+def _receive(pipe, blocks, stop):
+    while True:
+        ended = stop.is_set()
+        if select.select([pipe], [], [], 0 if ended else .1)[0]:
+            blocks.put(os.read(pipe, PIPE_BYTES))
+        elif ended:
+            blocks.put(None)
+            return
+
+
+def _store(blocks, file, errors):
+    more = True
+    while more:
+        waiting = [blocks.get()]
+        while not blocks.empty():
+            waiting.append(blocks.get())
+        if waiting[-1] is None:
+            more = waiting.pop()
+        if errors:
+            continue  # keep emptying the pipe, the error is raised at the end
+        try:
+            file.write(b"".join(waiting))
+            file.flush()
+        except OSError as error:
+            errors.append(error)
+
+
+def _terminated(number, _frame):
+    raise SystemExit(128 + number)
+
+
+@contextlib.contextmanager
+def _complete_on_sigterm():
+    """A test that is ended from outside still stores the last lines."""
+    if threading.current_thread() is not threading.main_thread() or \
+            signal.getsignal(signal.SIGTERM) != signal.SIG_DFL:
+        yield
+        return
+    signal.signal(signal.SIGTERM, _terminated)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
+@contextlib.contextmanager
+def serial_log(log):
+    """Yields the value for "-serial". Leave it only after QEMU has ended."""
+    with _complete_on_sigterm(), tempfile.TemporaryDirectory(prefix="anyos-serial-") as folder, \
+            open(log, "wb") as file:
+        path = Path(folder) / "line"
+        os.mkfifo(path, 0o600)
+        # Open for both directions: QEMU may come and go, without an end of file.
+        pipe = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+        blocks, stop, errors = queue.SimpleQueue(), threading.Event(), []
+        threads = [threading.Thread(target=_receive, args=(pipe, blocks, stop), daemon=True),
+                   threading.Thread(target=_store, args=(blocks, file, errors), daemon=True)]
+        try:
+            with contextlib.suppress(OSError):  # above the limit of the host
+                fcntl.fcntl(pipe, fcntl.F_SETPIPE_SZ, PIPE_BYTES)
+            for thread in threads:
+                thread.start()
+            yield f"file:{path}"
+        finally:
+            stop.set()
+            for thread in threads:
+                if thread.ident:
+                    thread.join()
+            os.close(pipe)
+        if errors:
+            raise errors[0]
