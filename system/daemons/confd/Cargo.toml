@@ -6,6 +6,7 @@ build = "build.rs"
 
 [dependencies]
 anyos_std = { path = "../../../libs/stdlib" }
+libopen = { path = "../../../libs/libopen" }
 libdb_client = { path = "../../../libs/libdb_client" }
 libsvc = { path = "../../../libs/libsvc" }
 

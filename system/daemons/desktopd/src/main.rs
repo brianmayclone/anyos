@@ -7,9 +7,10 @@ use alloc::{format, string::String, vec::Vec};
 use anyos_std::{
     fs,
     i18n::{self, t},
-    icons, ipc, process,
+    icons, ipc, process, user_dirs,
 };
 use libanyui_client as ui;
+use libopen::{registry, Opened};
 use ui::Widget;
 
 anyos_std::entry!(main);
@@ -22,8 +23,6 @@ mod jobs;
 mod paint;
 #[path = "../../../compositor/finder/src/transfers.rs"]
 mod transfers;
-#[path = "../../../compositor/finder/src/disc_image.rs"]
-mod disc_image;
 #[path = "../../../compositor/finder/src/volumes.rs"]
 mod volumes;
 use grid::{Grid, Positions, Slot, HEIGHT, WIDTH};
@@ -320,21 +319,13 @@ impl Desktop {
         let Some(item) = self.items.get(idx) else {
             return;
         };
-        if item.directory {
-            if item.ext() == "app" && !item.drive() {
-                process::launch_app(&item.path, "");
-            } else {
-                finder(&item.path);
-            }
-        } else if let Some(app) = self.mime.app_for_ext(item.ext()) {
-            process::launch_app(app, &format!("\"{}\" {}", app, item.path));
-        } else if disc_image::is_image(&item.name) {
-            match disc_image::open(&item.path) {
-                Ok(folder) => finder(&folder),
-                Err(reason) => message(reason),
-            }
-        } else {
-            message("No application for this file.");
+        if item.drive() {
+            return finder(&item.path);
+        }
+        match libopen::ui::open(&item.path) {
+            Opened::Folder(folder) => finder(&folder),
+            Opened::Choose => finder(&format!("--choose {}", item.path)),
+            _ => {}
         }
     }
     fn action(&mut self, action: u32) {
@@ -485,12 +476,19 @@ fn main() {
     }
     desktop().refresh(true);
     let mut ticks = 0;
+    user_dirs::ensure();
+    let mut programs_read = false;
     // The notification service starts together with the desktop.
     let mut wait = 10;
     ui::set_timer(300, move || {
         wait -= 1;
         if wait == 0 {
             graphics::check();
+            // They come back if the user deleted them.
+            user_dirs::ensure();
+            if !programs_read {
+                programs_read = registry::refresh_own();
+            }
             wait = 60;
         }
         desktop().poll();

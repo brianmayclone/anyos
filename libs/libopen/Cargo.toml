@@ -1,0 +1,13 @@
+[package]
+name = "libopen"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+# Dialogs for programs with windows
+ui = ["dep:libanyui_client"]
+
+[target.'cfg(target_os = "none")'.dependencies]
+anyos_std = { path = "../stdlib" }
+libconf = { path = "../libconf" }
+libanyui_client = { path = "../libanyui_client", optional = true }

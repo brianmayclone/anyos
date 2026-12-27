@@ -58,7 +58,7 @@ build/ci-tests/layer_pixels
 # With the PulseAudio library, if the computer has it.
 python3 tests/audio/lxe_sound.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
-cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
+cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored
 cargo test --locked --target x86_64-unknown-linux-gnu -p libterminal --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libshellcommon --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p anyos_std --features host --lib

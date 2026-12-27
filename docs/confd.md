@@ -54,6 +54,7 @@ The daemon currently supports:
 - `LIST`
 - `WATCH`
 - `UNWATCH`
+- `REFRESH`: read the [file types](file-types.md) of an application again
 
 Transport is named-pipe request/reply with a per-client reply pipe:
 

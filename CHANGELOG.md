@@ -6,6 +6,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 Focus: Stabilize ([what that means](docs/releases.md)).
 
+- **A double click opens downloads with the right part of anyOS.** Windows programs, macOS disk images and packages, and Android apps start with their layer, from the Finder, the desktop, the search and the downloads in Surf. If something cannot be opened, anyOS says why. Files that anyOS does not know ask for a program, and "Always use for this file type" is remembered for each user.
+- **Every user has the folders Documents and Downloads.** They are created when you sign in and come back if they were deleted. Only you can read them.
 - A file that is removed while a program still has it open never shows the content of another file.
 - **Settings survive a power failure.** If the power goes while anyOS saves, the last change is there completely or not at all. Before, the file with all settings could be damaged, and services no longer started. If the file is damaged for another reason, anyOS starts with a copy of an earlier start and tells you.
 - **A power failure during an update does no harm any more.** An interrupted download is cleaned up, and an update that had begun to replace files is finished at the next start. Before, every later update said "Another update is already running".

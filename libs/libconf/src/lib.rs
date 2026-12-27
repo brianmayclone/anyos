@@ -439,6 +439,20 @@ impl ConfClient {
         }
     }
 
+    /// Lets confd read the file types of a bundle or of an `Applications`
+    /// folder again, see `docs/file-types.md`.
+    pub fn refresh_programs(&mut self, path: &str) -> Result<(), ConfError> {
+        if !path.starts_with('/') || path.contains(['\n', '\r']) {
+            return Err(ConfError::InvalidArgument("invalid path"));
+        }
+        let line = self.request_single_line(&format!("REFRESH {path}"))?;
+        if line.starts_with("OK refresh") {
+            Ok(())
+        } else {
+            Err(ConfError::Protocol(line))
+        }
+    }
+
     pub fn ping(&mut self) -> Result<(), ConfError> {
         let line = self.request_single_line("PING")?;
         if line == "PONG" {
@@ -712,7 +726,7 @@ fn validate_path(path: &str) -> Result<(), ConfError> {
         !segment.is_empty()
             && segment
                 .bytes()
-                .all(|b| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
+                .all(|b| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'+'))
     }) {
         return Err(ConfError::InvalidArgument("invalid path"));
     }

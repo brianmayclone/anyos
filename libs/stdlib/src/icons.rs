@@ -87,6 +87,9 @@ exe|/System/bin/wxe|/System/media/icons/program.ico\n\
 msi|/System/bin/wxe|/System/media/icons/package.ico\n\
 msix|/System/bin/wxe|/System/media/icons/package.ico\n\
 appx|/System/bin/wxe|/System/media/icons/package.ico\n\
+deb|/System/bin/lxe|/System/media/icons/package.ico\n\
+rpm|/System/bin/lxe|/System/media/icons/package.ico\n\
+appimage|/System/bin/lxe|/System/media/icons/program.ico\n\
 lnk|/System/bin/wxe|/System/media/icons/program.ico\n\
 eml|/Applications/anyMail.app|/System/media/icons/text.ico\n\
 crt|/Applications/Settings.app|/System/media/icons/certificate.ico\n\
@@ -108,15 +111,13 @@ tar||/System/media/icons/archive.ico\n\
 gz||/System/media/icons/archive.ico\n\
 7z||/System/media/icons/archive.ico\n";
 
-/// Path for user mimetype overrides (JSON).
-const USER_MIMETYPES_PATH: &str = "/System/user_mimetypes.json";
-
 /// Check if a path refers to a .app bundle (directory ending in `.app`).
 pub fn is_app_bundle(path: &str) -> bool {
     path.ends_with(".app")
 }
 
-fn collect_app_bundles_from_dir(dir: &str, out: &mut Vec<String>) {
+/// The bundles below a folder.
+pub fn collect_app_bundles_from_dir(dir: &str, out: &mut Vec<String>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -186,18 +187,8 @@ fn app_bundle_info_value(bundle_path: &str, key: &str) -> Option<String> {
     let mut conf_path = String::from(bundle_path);
     conf_path.push_str("/Info.conf");
 
-    let fd = fs::open(&conf_path, 0);
-    if fd == u32::MAX {
-        return None;
-    }
-    let mut buf = [0u8; 1024];
-    let n = fs::read(fd, &mut buf);
-    fs::close(fd);
-    if n == 0 || n == u32::MAX {
-        return None;
-    }
-
-    let text = core::str::from_utf8(&buf[..n as usize]).ok()?;
+    // The list of file types can take several KiB.
+    let text = fs::read_to_string(&conf_path).ok()?;
     for line in text.split('\n') {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -336,26 +327,16 @@ pub struct MimeEntry {
     pub icon_path: String,
 }
 
-/// A user override: extension -> preferred application path.
-#[derive(Clone)]
-pub struct MimeOverride {
-    pub ext: String,
-    pub app: String,
-}
-
-/// A collection of mimetype associations loaded from mimetypes.conf,
-/// with optional user overrides from user_mimetypes.json.
+/// The file types anyOS knows, with their icons and the program that opens
+/// them on a fresh system. What counts for the user is in confd, see `libopen`.
 #[derive(Clone)]
 pub struct MimeDb {
     entries: Vec<MimeEntry>,
-    overrides: Vec<MimeOverride>,
 }
 
 static mut MIME_DB_CACHE: Option<MimeDb> = None;
 
 impl MimeDb {
-    /// Load the mimetype database from /System/mimetypes.conf
-    /// and user overrides from /System/user_mimetypes.json.
     pub fn load() -> Self {
         unsafe {
             if let Some(cache) = MIME_DB_CACHE.as_ref() {
@@ -365,7 +346,6 @@ impl MimeDb {
 
         let db = Self {
             entries: load_mimetypes_inner(),
-            overrides: load_user_overrides(),
         };
 
         unsafe {
@@ -389,36 +369,13 @@ impl MimeDb {
         }
     }
 
-    /// Look up the application path for a file extension.
-    /// User overrides take priority over system defaults.
+    /// The program for an ending on a fresh system.
     pub fn app_for_ext(&self, ext: &str) -> Option<&str> {
-        // Check user overrides first
-        if let Some(ovr) = self.overrides.iter().find(|o| o.ext.eq_ignore_ascii_case(ext)) {
-            if !ovr.app.is_empty() {
-                return Some(&ovr.app);
-            }
-        }
-        // Fall back to system default
-        match self.lookup(ext) {
-            Some(entry) if !entry.app.is_empty() => Some(&entry.app),
-            _ => None,
-        }
+        self.lookup(ext).map(|entry| entry.app.as_str()).filter(|app| !app.is_empty())
     }
 
-    /// Set a user override for an extension. Persists to disk.
-    pub fn set_user_default(&mut self, ext: &str, app_path: &str) {
-        if let Some(ovr) = self.overrides.iter_mut().find(|o| o.ext.eq_ignore_ascii_case(ext)) {
-            ovr.app = String::from(app_path);
-        } else {
-            self.overrides.push(MimeOverride {
-                ext: String::from(ext),
-                app: String::from(app_path),
-            });
-        }
-        save_user_overrides(&self.overrides);
-        unsafe {
-            MIME_DB_CACHE = Some(self.clone());
-        }
+    pub fn entries(&self) -> &[MimeEntry] {
+        &self.entries
     }
 }
 
@@ -449,70 +406,4 @@ fn load_mimetypes_inner() -> Vec<MimeEntry> {
         }
     }
     entries
-}
-
-/// Where a program is now that a user chose under its former name.
-fn current_path(app: &str) -> &str {
-    match app {
-        "/Applications/anyOS Code.app" => "/Applications/anyOS Studio.app",
-        _ => app,
-    }
-}
-
-fn load_user_overrides() -> Vec<MimeOverride> {
-    let fd = fs::open(USER_MIMETYPES_PATH, 0);
-    if fd == u32::MAX {
-        return Vec::new();
-    }
-    let mut data = Vec::new();
-    let mut buf = [0u8; 512];
-    loop {
-        let n = fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        data.extend_from_slice(&buf[..n as usize]);
-    }
-    fs::close(fd);
-
-    let text = match core::str::from_utf8(&data) {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
-    };
-    let json = match crate::json::Value::parse(text) {
-        Ok(v) => v,
-        Err(_) => return Vec::new(),
-    };
-
-    let mut overrides = Vec::new();
-    if let Some(arr) = json["overrides"].as_array() {
-        for item in arr {
-            let ext = item["ext"].as_str().unwrap_or("");
-            let app = item["app"].as_str().unwrap_or("");
-            if !ext.is_empty() {
-                overrides.push(MimeOverride {
-                    ext: String::from(ext),
-                    app: String::from(current_path(app)),
-                });
-            }
-        }
-    }
-    overrides
-}
-
-fn save_user_overrides(overrides: &[MimeOverride]) {
-    use crate::json::Value;
-
-    let mut root = Value::new_object();
-    let mut arr = Value::new_array();
-    for ovr in overrides {
-        let mut obj = Value::new_object();
-        obj.set("ext", Value::from(ovr.ext.as_str()));
-        obj.set("app", Value::from(ovr.app.as_str()));
-        arr.push(obj);
-    }
-    root.set("overrides", arr);
-
-    let json_str = root.to_json_string_pretty();
-    let _ = fs::write_bytes(USER_MIMETYPES_PATH, json_str.as_bytes());
 }

@@ -8,6 +8,7 @@
 #![no_std]
 #![no_main]
 
+mod files;
 mod identity;
 mod ipc;
 mod rescue;
@@ -22,6 +23,8 @@ anyos_std::entry!(main);
 pub(crate) const DB_DIR: &str = "/System/sysdb";
 pub(crate) const PRUNE_INTERVAL_MS: u32 = 5_000;
 const COPY_AFTER_MS: u32 = 30_000;
+/// After the services and the desktop have read their settings
+const FILE_TYPES_AFTER_MS: u32 = 8_000;
 const DB_PATH: &str = "/System/sysdb/config.db";
 pub(crate) const PIPE_NAME: &str = "confd";
 
@@ -105,6 +108,8 @@ pub(crate) struct ConfState {
     pub next_watch_id: u32,
     pub next_audit_seq: u64,
     pub pending_request: Vec<u8>,
+    /// Users and when they last had a whole folder of programs read
+    pub folder_reads: Vec<(u16, u64)>,
 }
 
 impl ConfState {
@@ -118,6 +123,7 @@ impl ConfState {
             next_watch_id: 1,
             next_audit_seq,
             pending_request: Vec::new(),
+            folder_reads: Vec::new(),
         }
     }
 
@@ -441,12 +447,21 @@ fn main() {
     let mut retry_counter: u32 = 0;
     let mut pruned_ms = anyos_std::sys::uptime_ms();
     let mut copied = false;
+    let mut file_types = 0u32;
     loop {
         let active = ipc::handle_requests(&db, &mut state, pipe_id, &mut pipe_buf);
         let now = anyos_std::sys::uptime_ms();
         if now.wrapping_sub(pruned_ms) >= PRUNE_INTERVAL_MS {
             pruned_ms = now;
             state.prune_dead_clients();
+        }
+        // In two steps, so that requests in between do not wait for both.
+        if file_types < 2 && now.wrapping_sub(start_ms) >= FILE_TYPES_AFTER_MS + file_types * 1_000 {
+            match file_types {
+                0 => files::prepare(&db, &mut state),
+                _ => files::read_system(&db, &mut state),
+            }
+            file_types += 1;
         }
         // The services have registered by now and nobody waits.
         if !copied && now.wrapping_sub(start_ms) >= COPY_AFTER_MS {

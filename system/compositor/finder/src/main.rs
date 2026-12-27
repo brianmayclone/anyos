@@ -5,9 +5,11 @@ use anyos_std::fs;
 use anyos_std::i18n;
 use anyos_std::icons;
 use anyos_std::process;
+use anyos_std::user_dirs;
 use anyos_std::String;
 use anyos_std::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use libopen::{registry::{self, Program}, types, Opened};
 use libconf_schema::{default_string, manifest, RegistryScope, ServiceSchema};
 
 use libanyui_client as ui;
@@ -102,9 +104,7 @@ struct Location {
 
 mod columns;
 mod selection;
-mod programs;
 mod copying;
-mod disc_image;
 mod volumes;
 #[path = "../../../daemons/desktopd/src/label.rs"]
 #[allow(dead_code)]
@@ -768,36 +768,16 @@ fn open_entry(idx: usize) {
     if entry_type == TYPE_DIR {
         if is_app {
             let full_path = build_full_path(&s.cwd, &name);
-            process::launch_app(&full_path, "");
+            libopen::ui::open(&full_path);
             return;
         }
         let new_path = build_full_path(&s.cwd, &name);
         navigate(&new_path);
     } else {
-        let full_path = build_full_path(&s.cwd, &name);
-        let ext = match name.rfind('.') {
-            Some(pos) => &name[pos + 1..],
-            None => "",
-        };
-        if !ext.is_empty() {
-            if let Some(app_path) = s.mimetypes.app_for_ext(ext) {
-                // spawn_piped has a 256-byte argument buffer. Never silently
-                // launch a different file through a truncated path.
-                if let Some(args) = open_arguments(app_path, &full_path) {
-                    process::launch_app(app_path, &args);
-                }
-                return;
-            }
-        }
-        if disc_image::is_image(&name) {
-            match disc_image::open(&full_path) {
-                Ok(folder) => navigate(&folder),
-                Err(reason) => ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(reason), None),
-            }
-        } else if programs::is_program(&full_path) {
-            programs::start(&full_path);
-        } else {
-            show_open_with(idx);
+        match libopen::ui::open(&build_full_path(&s.cwd, &name)) {
+            Opened::Folder(folder) => navigate(&folder),
+            Opened::Choose => show_open_with(idx, ""),
+            _ => {}
         }
     }
 }
@@ -1619,7 +1599,7 @@ fn handle_context_action(index: u32) {
         // Open|Open With...|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties
         match index {
             0 => open_entry(idx),
-            1 => show_open_with(idx),
+            1 => show_open_with(idx, ""),
             3 => cut_selected(),
             4 => copy_selected(),
             7 => start_rename(idx),
@@ -1812,35 +1792,34 @@ fn show_share_with() {
     choose_app(&title, i18n::t("Share"), apps, String::new(), list);
 }
 
-/// Arguments that open a file with an app. None if the path does not fit.
-fn open_arguments(app_path: &str, file: &str) -> Option<String> {
-    let args = anyos_std::format!("\"{}\" {}", app_path, file);
-    if args.len() < process::ARGS_MAX {
-        return Some(args);
+/// All applications, the ones that can open this kind of file first.
+fn enumerate_applications(ending: &str, fitting: Vec<Program>) -> Vec<AppInfo> {
+    let mut apps: Vec<AppInfo> = Vec::new();
+    let mut add = |bundle_path: String, fits: bool| {
+        if !apps.iter().any(|app| app.bundle_path == bundle_path) {
+            let display_name = String::from(i18n::t(&icons::app_bundle_name(&bundle_path)));
+            apps.push(AppInfo { display_name, bundle_path, fits });
+        }
+    };
+    for path in personal_apps_for(ending) {
+        add(path, true);
     }
-    ui::MessageBox::show(ui::MessageBoxType::Alert,
-        i18n::t("The file path is too long. Move the file to a shorter path."), None);
-    None
-}
-
-fn enumerate_applications(ext: &str) -> Vec<AppInfo> {
-    let mut apps = Vec::new();
-    let system = icons::collect_app_bundles().into_iter().map(|path| (path, false));
-    for (bundle_path, fits) in system.chain(personal_apps_for(ext).into_iter().map(|path| (path, true))) {
-        let display_name = String::from(i18n::t(&icons::app_bundle_name(&bundle_path)));
-        apps.push(AppInfo {
-            display_name,
-            bundle_path,
-            fits,
-        });
+    for program in fitting {
+        add(program.app, program.fits);
     }
-
-    apps.sort_by(|a, b| b.fits.cmp(&a.fits).then_with(|| a.display_name.as_str().cmp(b.display_name.as_str())));
+    let suggested = apps.len();
+    for path in icons::collect_app_bundles() {
+        if !apps.iter().any(|app| app.bundle_path == path) {
+            let display_name = String::from(i18n::t(&icons::app_bundle_name(&path)));
+            apps.push(AppInfo { display_name, bundle_path: path, fits: false });
+        }
+    }
+    apps[suggested..].sort_by(|a, b| a.display_name.as_str().cmp(b.display_name.as_str()));
     apps
 }
 
 /// Another program could not open `file`, as no application is set for it.
-fn choose_for(file: &str) {
+fn choose_for(file: &str, mime: &str) {
     let folder = parent_path(file);
     if app().cwd != folder {
         return; // the user was faster
@@ -1848,7 +1827,9 @@ fn choose_for(file: &str) {
     let found = app().entries.iter().position(|e| build_full_path(folder, e.name_str()) == file);
     if let Some(idx) = found {
         select_entry(idx);
-        open_entry(idx);
+        if let Opened::Choose = libopen::ui::open_as(file, mime) {
+            show_open_with(idx, mime);
+        }
     }
 }
 
@@ -1863,7 +1844,7 @@ fn select_entry(idx: usize) {
     update_selection_status(idx);
 }
 
-fn show_open_with(idx: usize) {
+fn show_open_with(idx: usize, mime: &str) {
     let s = app();
     if idx >= s.entries.len() {
         return;
@@ -1871,24 +1852,23 @@ fn show_open_with(idx: usize) {
 
     let name = String::from(s.entries[idx].name_str());
     let full_path = build_full_path(&s.cwd, &name);
-    let ext = match get_extension(&name) {
-        Some(e) => String::from(e),
-        None => String::new(),
+    let (kind, mime) = registry::kind(&full_path, mime);
+    let (fitting, current_default) = if s.entries[idx].entry_type == TYPE_DIR {
+        let (programs, clear) = registry::programs_for_folder(&kind);
+        let usual = programs.first().filter(|_| clear).map(|program| program.app.clone());
+        (programs, usual)
+    } else {
+        (registry::programs_for(&kind, &mime), registry::default_for(&kind, &mime))
     };
-
-
-    // Find current default for this extension
-    let current_default = s
-        .mimetypes
-        .app_for_ext(&ext)
-        .map(String::from)
-        .unwrap_or_default();
+    let current_default = current_default.unwrap_or_default();
 
     // The usual app comes first, then those that fit.
-    let mut apps = enumerate_applications(&ext);
+    let mut apps = enumerate_applications(&kind, fitting);
     if apps.is_empty() {
         return;
     }
+    // What the ending of the name says can be remembered.
+    let ext = get_extension(&name).filter(|ext| !types::is_fixed(ext)).map_or(String::new(), String::from);
     if let Some(at) = apps.iter().position(|a| a.bundle_path == current_default) {
         apps[..=at].rotate_right(1);
         apps[0].fits = true;
@@ -1988,40 +1968,18 @@ fn choose_app(title: &str, action: &str, apps: Vec<AppInfo>, ext: String, full_p
         win.destroy();
     });
 
-    // OK: open with selected app, optionally set as default
-    let apps_ok = apps.clone();
-    let full_path_ok = full_path.clone();
-    let ext_ok = ext.clone();
-    ok_btn.on_click(move |_| {
-        let sel = grid.selected_row();
-        if sel != u32::MAX && (sel as usize) < apps_ok.len() {
-            let app_path = apps_ok[sel as usize].bundle_path.as_str();
-
-            // Set as default if checkbox is checked
-            if chk_default.get_state() != 0 && !ext_ok.is_empty() {
-                app().mimetypes.set_user_default(&ext_ok, app_path);
+    let start = move |row: u32| {
+        if let Some(app) = apps.get(row as usize) {
+            if chk_default.get_state() != 0 && !ext.is_empty() {
+                registry::set_default(&ext, &app.bundle_path);
             }
-
-            // Launch the app
-            if let Some(args) = open_arguments(app_path, &full_path_ok) {
-                process::launch_app(app_path, &args);
-            }
+            libopen::ui::open_with(&app.bundle_path, &full_path);
         }
         win.destroy();
-    });
-
-    // Double-click on grid row: open immediately
-    let apps_dbl = apps.clone();
-    let full_path_dbl = full_path.clone();
-    grid.on_submit(move |e| {
-        if e.index != u32::MAX && (e.index as usize) < apps_dbl.len() {
-            let app_path = apps_dbl[e.index as usize].bundle_path.as_str();
-            if let Some(args) = open_arguments(app_path, &full_path_dbl) {
-                process::launch_app(app_path, &args);
-            }
-        }
-        win.destroy();
-    });
+    };
+    let start_selected = start.clone();
+    ok_btn.on_click(move |_| start_selected(grid.selected_row()));
+    grid.on_submit(move |e| start(e.index));
 
     // Escape closes
     win.on_key_down(move |ke| {
@@ -3114,6 +3072,7 @@ fn main() {
     });
 
     // ── Initial load ─────────────────────────────────────────────────────
+    user_dirs::ensure();
     rebuild_sidebar();
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw_args = process::args(&mut args_buf);
@@ -3125,14 +3084,15 @@ fn main() {
     let saved_view = finder_schema().read_i64("config/view_mode").unwrap_or(0);
     set_view_mode(if (0..=2).contains(&saved_view) { saved_view as u32 } else { VIEW_LIST });
     match raw_args.strip_prefix("--choose ") {
-        Some(file) => {
+        Some(rest) => {
             // The list needs its size first to scroll to the file.
-            let file = String::from(file.trim());
+            let (mime, file) = rest.strip_prefix("--type ").and_then(|rest| rest.split_once(' ')).unwrap_or(("", rest));
+            let (mime, file) = (String::from(mime), String::from(file.trim()));
             navigate(parent_path(&file));
             static TIMER: AtomicU32 = AtomicU32::new(0);
             let timer = ui::set_timer(100, move || {
                 ui::kill_timer(TIMER.load(Ordering::Relaxed));
-                choose_for(&file);
+                choose_for(&file, &mime);
             });
             TIMER.store(timer, Ordering::Relaxed);
         }

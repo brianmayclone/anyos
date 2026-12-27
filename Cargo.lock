@@ -844,6 +844,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libdb_client",
+ "libopen",
  "libsvc",
 ]
 
@@ -1503,6 +1504,7 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libconf_schema",
+ "libopen",
  "zeroize",
 ]
 
@@ -2306,6 +2308,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "libopen"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libconf",
+]
+
+[[package]]
 name = "libpdfwrite"
 version = "0.1.0"
 dependencies = [
@@ -2959,6 +2970,7 @@ name = "open"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libopen",
 ]
 
 [[package]]

@@ -1109,35 +1109,17 @@ Discover app bundle paths and metadata for `.app` directories.
 
 ### MimeDb
 
-Database of file extension to application and icon mappings.
-
-```rust
-pub struct MimeDb { /* ... */ }
-pub struct MimeEntry {
-    pub ext: String,
-    pub app: String,
-    pub icon_path: String,
-}
-```
+File types with their icons and the program that opens them on a fresh system.
+What counts for a user is stored in confd, see [File types](file-types.md). Use
+`libopen` to open files.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `load` | `fn load() -> Self` | Load MIME database from disk (system + user overrides). |
+| `load` | `fn load() -> Self` | The table, kept in memory after the first call. |
 | `lookup` | `fn lookup(&self, ext: &str) -> Option<&MimeEntry>` | Lookup by file extension. |
 | `icon_for_ext` | `fn icon_for_ext(&self, ext: &str) -> &str` | Get icon path for extension. |
-| `app_for_ext` | `fn app_for_ext(&self, ext: &str) -> Option<&str>` | Get default app for extension. |
-| `set_user_default` | `fn set_user_default(&mut self, ext: &str, app_path: &str)` | Set a per-user default app for an extension. Persists to `$HOME/.mime_overrides.json`. |
-
-#### MimeOverride
-
-Per-user MIME association override.
-
-```rust
-pub struct MimeOverride {
-    pub ext: String,
-    pub app: String,
-}
-```
+| `app_for_ext` | `fn app_for_ext(&self, ext: &str) -> Option<&str>` | The program for an extension on a fresh system. |
+| `entries` | `fn entries(&self) -> &[MimeEntry]` | All types. |
 
 ### Utility Functions
 
@@ -1146,6 +1128,15 @@ pub struct MimeOverride {
 | `is_app_bundle` | `fn is_app_bundle(path: &str) -> bool` | Check if path is a `.app` bundle. |
 | `app_bundle_name` | `fn app_bundle_name(bundle_path: &str) -> String` | Extract display name from bundle path. |
 | `app_icon_path` | `fn app_icon_path(bin_path: &str) -> String` | Find icon for an application binary. |
+
+---
+
+## `user_dirs` -- Folders of a User
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `home` | `fn home() -> Option<String>` | The folder of the current user, `None` for system accounts. |
+| `ensure` | `fn ensure()` | Creates `Documents` and `Downloads` if they are missing. Only the user can read them. |
 
 ---
 

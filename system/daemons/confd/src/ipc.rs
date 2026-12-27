@@ -7,7 +7,7 @@ use libdb_client::Database;
 mod text;
 use text::{escape_value, unescape_value};
 
-use crate::{identity, schema, ConfState, ConfValue, NodeKind, Registration, RegistryEntry, Scope};
+use crate::{files, identity, schema, ConfState, ConfValue, NodeKind, Registration, RegistryEntry, Scope};
 
 const MAX_PENDING_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_REQUEST_LINE_BYTES: usize = 192 * 1024;
@@ -80,6 +80,9 @@ fn dispatch(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &st
         "REGISTER" | "register" => {
             cmd_register(db, state, tid, reply_pipe_name, rest);
         }
+        "REFRESH" | "refresh" => {
+            cmd_refresh(db, state, tid, reply_pipe_name, rest);
+        }
         "MKDIR" | "mkdir" => {
             cmd_mkdir(db, state, tid, reply_pipe_name, rest);
         }
@@ -147,7 +150,7 @@ fn cmd_mkdir(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &s
         return;
     };
 
-    if !can_write(scope, actor_uid, owner_uid) {
+    if !can_write(scope, actor_uid, owner_uid) || libopen::types::is_guarded(&logical_path) {
         send_line(reply_pipe_name, tid, "ERR forbidden");
         audit(
             state,
@@ -285,7 +288,7 @@ fn cmd_register(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name:
     };
     let actor_name = String::from(state.client_name(tid, reply_pipe_name));
     let owner_uid = owner_uid_for_scope(scope, actor_uid, requested_owner_uid);
-    if !can_write(scope, actor_uid, owner_uid) {
+    if !can_write(scope, actor_uid, owner_uid) || libopen::types::is_guarded_namespace(namespace) {
         send_line(reply_pipe_name, tid, "ERR forbidden");
         audit(
             state,
@@ -752,6 +755,24 @@ fn cmd_register(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name:
     );
 }
 
+/// Reads the file types of bundles again. Everybody may ask for that: what is
+/// stored comes from the bundles and never from the request.
+fn cmd_refresh(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &str, path: &str) {
+    let Some(actor_uid) = registered_uid(state, tid, reply_pipe_name) else {
+        return;
+    };
+    let changes = match files::refresh(db, state, actor_uid, path) {
+        Ok(changes) => changes,
+        Err(reason) => {
+            send_line(reply_pipe_name, tid, &format!("ERR {reason}"));
+            return;
+        }
+    };
+    let mut resp = String::from("OK refresh ");
+    push_u32(&mut resp, changes);
+    send_line(reply_pipe_name, tid, &resp);
+}
+
 fn send_registered(tid: u32, reply_pipe_name: &str, registration: &Registration, applied_version: u32) {
     let resp = alloc::format!(
         "OK register {} {} {} {}",
@@ -785,7 +806,7 @@ fn cmd_set(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &str
     else {
         return;
     };
-    if !can_write(scope, actor_uid, owner_uid) {
+    if !can_write(scope, actor_uid, owner_uid) || libopen::types::is_guarded(&logical_path) {
         send_line(reply_pipe_name, tid, "ERR forbidden");
         audit(
             state,
@@ -941,7 +962,7 @@ fn cmd_set_all(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: 
     };
     let actor_name = String::from(state.client_name(tid, reply_pipe_name));
     let owner_uid = owner_uid_for_scope(scope, actor_uid, requested_owner_uid);
-    if !can_write(scope, actor_uid, owner_uid) {
+    if !can_write(scope, actor_uid, owner_uid) || values.iter().any(|(path, _)| libopen::types::is_guarded(path)) {
         send_line(reply_pipe_name, tid, "ERR forbidden");
         audit(
             state, db, actor_uid, owner_uid, &actor_name, tid, "set", scope, values[0].0,
@@ -1025,7 +1046,7 @@ fn cmd_del(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &str
     else {
         return;
     };
-    if !can_write(scope, actor_uid, owner_uid) {
+    if !can_write(scope, actor_uid, owner_uid) || libopen::types::is_guarded(&logical_path) {
         send_line(reply_pipe_name, tid, "ERR forbidden");
         audit(
             state,
@@ -1289,7 +1310,7 @@ fn parse_scope_and_path(
     ))
 }
 
-fn ensure_parent_dirs(
+pub(crate) fn ensure_parent_dirs(
     db: &Database,
     state: &mut ConfState,
     scope: Scope,
@@ -1329,7 +1350,7 @@ fn ensure_parent_dirs(
     true
 }
 
-fn delete_registry_subtree(
+pub(crate) fn delete_registry_subtree(
     db: &Database,
     state: &mut ConfState,
     scope: Scope,
@@ -1497,7 +1518,7 @@ fn remap_entry(
     entry
 }
 
-fn emit_change_events(state: &mut ConfState, entry: &RegistryEntry, action: &str) {
+pub(crate) fn emit_change_events(state: &mut ConfState, entry: &RegistryEntry, action: &str) {
     let watchers = state.matching_watch_ids(entry.scope, &entry.canonical_path);
     if watchers.is_empty() {
         return;
@@ -1691,7 +1712,7 @@ fn owner_uid_for_scope(scope: Scope, actor_uid: u16, requested_owner_uid: Option
     }
 }
 
-fn canonical_path(scope: Scope, uid: u16, logical_path: &str) -> String {
+pub(crate) fn canonical_path(scope: Scope, uid: u16, logical_path: &str) -> String {
     let mut out = String::new();
     match scope {
         Scope::System => out.push_str("system"),
@@ -1831,7 +1852,7 @@ fn registered_uid(state: &ConfState, tid: u32, name: &str) -> Option<u16> {
     None
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     anyos_std::sys::uptime_ms() as u64
 }
 
@@ -1853,7 +1874,7 @@ fn is_valid_logical_path(path: &str) -> bool {
         !segment.is_empty()
             && segment
                 .bytes()
-                .all(|b| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
+                .all(|b| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'+'))
     })
 }
 
