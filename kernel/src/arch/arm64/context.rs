@@ -141,3 +141,10 @@ extern "C" {
     /// Saves current context to `old`, loads context from `new`.
     pub fn context_switch(old: *mut CpuContext, new: *const CpuContext);
 }
+
+/// The second thread pointer, which programs can only read. macOS programs
+/// find the values of their thread there. The caller has interrupts off.
+pub(crate) fn set_read_only_thread_pointer(value: u64) {
+    // SAFETY: the kernel itself does not use the register.
+    unsafe { core::arch::asm!("msr tpidrro_el0, {}", in(reg) value, options(nomem, nostack, preserves_flags)) };
+}

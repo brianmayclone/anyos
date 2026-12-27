@@ -57,10 +57,14 @@ const CALLS: [Call; 12] = [
     ("filtered reserved", 250, [0; 6], |r, _| r == -78i64 as u64),
 ];
 
+/// What the program finds in TPIDRRO_EL0 after it has waited for its child.
+const READ_ONLY_POINTER: u64 = 0x9abc;
+
 static WORKER: AtomicU32 = AtomicU32::new(0);
 
 extern "C" fn leader() {
     let new = scheduler::create_thread_in_current_process(CODE, DATA, 0, "kunit/linux", 100);
+    scheduler::set_thread_user_gs_base(new, READ_ONLY_POINTER);
     WORKER.store(new, Ordering::Release);
     loop {
         scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(10));
@@ -113,7 +117,7 @@ pub(super) fn run() -> Result<(), &'static str> {
         }
     }
     // SAFETY: as above.
-    let [child, waited, status, pointer, numbers, _, signals, restored] =
+    let [child, waited, status, pointer, numbers, second, signals, restored] =
         core::array::from_fn(|i| unsafe { words.add(CALLS.len() * 8 + 8 + i).read_volatile() });
     if child as i64 <= 0 || waited != child || status as u32 != 7 << 8 {
         crate::serial_println!("[kunit] Linux child {:#x} waited {:#x} status {:#x}", child, waited, status);
@@ -121,6 +125,10 @@ pub(super) fn run() -> Result<(), &'static str> {
     }
     if pointer != 0x5678 || numbers as u32 == 0 || numbers as u32 != (numbers >> 32) as u32 {
         crate::serial_println!("[kunit] Linux thread with pointer {:#x}, numbers {:#x}", pointer, numbers);
+        right = false;
+    }
+    if second >> 32 != READ_ONLY_POINTER {
+        crate::serial_println!("[kunit] Linux thread with second pointer {:#x}", second >> 32);
         right = false;
     }
     if signals != 10 + 11 || restored != 8192 + 0x1234 {

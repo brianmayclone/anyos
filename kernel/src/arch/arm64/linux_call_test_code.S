@@ -67,6 +67,8 @@ linux_call_test_code:
 6:  ldar    w1, [x4]
     cbnz    w1, 6b
 7:
+    mrs     x0, tpidrro_el0
+    str     w0, [x20, #44]
     /* Two signals, on the memory of the call to mmap. One comes from the
      * program itself, one from a load that the handler skips. Everything is
      * as before afterwards. */

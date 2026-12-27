@@ -267,7 +267,8 @@ pub fn current_thread_linux_fs_base() -> u64 {
 pub use current_thread_user_gs_base as current_thread_windows_gs_base;
 pub use set_thread_user_gs_base as set_thread_windows_gs_base;
 
-/// The user GS base holds a Windows TEB or an i386 Linux TLS block.
+/// The user GS base holds a Windows TEB or an i386 Linux TLS block. On ARM64
+/// this is TPIDRRO_EL0, for macOS programs.
 pub fn set_thread_user_gs_base(tid: u32, gs_base: u64) {
     let mut guard = SCHEDULER.lock();
     let sched = match guard.as_mut() {

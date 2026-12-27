@@ -9,7 +9,8 @@ pub fn each_call(_: impl FnMut(usize) -> bool) {}
 pub fn discard(_: usize, _: usize) {}
 
 pub const JUMP: &str = "/usr/lib/system/libmxe_jump.dylib";
-// TLS goes through the native host trampoline, not TPIDRRO_EL0.
+// On anyOS, TPIDRRO_EL0 points to the thread block. On Linux it does not, so
+// variables of threads go through the trampoline of the host.
 pub const JUMP_NAMES: [&str; 8] = ["_setjmp", "__setjmp", "_sigsetjmp", "_longjmp",
     "__longjmp", "_siglongjmp", "____chkstk_darwin", "___chkstk_darwin"];
 

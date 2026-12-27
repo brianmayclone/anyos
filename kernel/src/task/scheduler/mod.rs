@@ -3451,6 +3451,13 @@ fn schedule_inner(source: ScheduleSource) -> bool {
         (0, 0, false, false, 0)
     };
 
+    // Every thread gets its own value, so none reads the one of another program.
+    #[cfg(target_arch = "aarch64")]
+    if switch_info.is_some() {
+        let incoming = guard.as_ref().and_then(|s| s.current_idx(cpu_id).map(|idx| s.threads[idx].user_gs_base));
+        crate::arch::arm64::context::set_read_only_thread_pointer(incoming.unwrap_or(0));
+    }
+
     // Release lock WITHOUT restoring IF — keeps interrupts disabled through context_switch
     guard.release_no_irq_restore();
 

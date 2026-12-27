@@ -322,7 +322,7 @@ pub(super) fn linux_clone(
             crate::task::scheduler::current_thread_user_gs_base()
         };
         #[cfg(target_arch = "aarch64")]
-        let (gs_base, child_regs) = (0, crate::task::loader::ForkChildRegs::resume(
+        let (gs_base, child_regs) = (crate::task::scheduler::current_thread_user_gs_base(), crate::task::loader::ForkChildRegs::resume(
             regs, child_stack, (flags & CLONE_SETTLS != 0).then_some(tls), child_set_tidptr,
         ));
         #[cfg(target_arch = "x86_64")]

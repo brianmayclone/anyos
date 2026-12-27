@@ -47,8 +47,8 @@ fn new_thread() -> *mut Thread {
     }
 }
 
-// TPIDR_EL0 belongs to libc, and TPIDRRO_EL0 is not writable by userspace.
-// Keep the Darwin thread block separately for both the main and child threads.
+// TPIDR_EL0 belongs to libc. Only the kernel can write TPIDRRO_EL0, where the
+// code of programs looks for the thread block. The host keeps it here as well.
 #[cfg(target_arch = "aarch64")]
 thread_local! {
     static DARWIN_THREAD: std::cell::Cell<*mut Thread> = const { std::cell::Cell::new(std::ptr::null_mut()) };
@@ -56,7 +56,15 @@ thread_local! {
 
 unsafe fn enter(t: *mut Thread) {
     #[cfg(target_arch = "aarch64")]
-    DARWIN_THREAD.set(t);
+    {
+        // "MXTP", a call of anyOS for macOS programs. Linux, where the tests
+        // of the host run, does not have it.
+        const SET_THREAD_POINTER: libc::c_long = 0x4d58_5450;
+        DARWIN_THREAD.set(t);
+        if libc::syscall(SET_THREAD_POINTER, t) != 0 && *libc::__errno_location() != libc::ENOSYS {
+            crate::fail(format_args!("the kernel refused the thread pointer"));
+        }
+    }
     #[cfg(target_arch = "x86_64")]
     {
         const ARCH_SET_GS: c_int = 0x1001;

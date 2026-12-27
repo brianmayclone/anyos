@@ -1705,6 +1705,7 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64) -> ! {
         "mov x28, #0",
         "mov x29, #0",
         "msr tpidr_el0, xzr",
+        "msr tpidrro_el0, xzr",
         "eret",
         entry = in(reg) entry,
         sp = in(reg) user_stack,
