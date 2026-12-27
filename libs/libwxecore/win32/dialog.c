@@ -7,7 +7,7 @@ typedef int(__stdcall *DialogProc)(u32, u32, u32, u32);
 #include "dialog_template.h"
 typedef struct Session {
     struct Session *below; // the dialog that was open before this one
-    u32 hwnd, done, closing;
+    u32 hwnd, done, closing, taken, opening;
     int result;
     DialogProc proc;
     u32 default_id, focus, parent, owner;
@@ -27,16 +27,23 @@ int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 size_t wxe_heap_size(const void *);
 int __stdcall ShowWindow(u32, int);
 static Session *active; // the newest open dialog, without the pages
-static Session modeless;
-// A modal wizard can own several modeless pages. Each child has its own
-// dialog procedure, keyboard state and resource metrics.
-static Session pages[16];
+// Dialogs that outlive the call that opened them: windows of their own and
+// pages on another dialog. Each has its own procedure, keyboard state and
+// resource metrics.
+enum { KEPT = 128 };
+static Session kept[KEPT];
+static int is_kept(const Session *s) { return s >= kept && s < kept + KEPT; }
+static Session *keep_session(void) {
+    for (unsigned i = 0; i < KEPT; ++i)
+        if (!__atomic_exchange_n(&kept[i].taken, 1, __ATOMIC_ACQUIRE)) return &kept[i];
+    return NULL;
+}
 static Session *dialog_for(u32 hwnd) {
     if (!hwnd) return NULL;
     for (Session *s = active; s; s = s->below)
         if (s->hwnd == hwnd) return s;
-    for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i)
-        if (pages[i].hwnd == hwnd) return &pages[i];
+    for (unsigned i = 0; i < KEPT; ++i)
+        if (kept[i].hwnd == hwnd) return &kept[i];
     return NULL;
 }
 
@@ -491,7 +498,12 @@ int WIN(SetForegroundWindow, 4) SetForegroundWindow(u32 hwnd) {
     }
     return BringWindowToTop(hwnd);
 }
-u32 WIN(GetWindow, 8) GetWindow(u32 hwnd, u32 cmd) { return wxe_call(0x162, hwnd, cmd, 0, 0); }
+u32 __stdcall GetParent(u32);
+u32 WIN(GetWindow, 8) GetWindow(u32 hwnd, u32 cmd) {
+    if (cmd == 4 && hwnd && window_proc(hwnd)) // GW_OWNER, a child has none
+        return GetWindowLongW(hwnd, -16) & 0x40000000 ? 0 : GetParent(hwnd);
+    return wxe_call(0x162, hwnd, cmd, 0, 0);
+}
 short WIN(GetAsyncKeyState, 4) GetAsyncKeyState(int vk) { return (short)wxe_call(0x164, vk, 0, 0, 0); }
 u32 WIN(GetForegroundWindow, 0) GetForegroundWindow(void) { return wxe_call(0x163, 0, 0, 0, 0); }
 u32 WIN(FindWindowExW, 16) FindWindowExW(u32 parent, u32 after, u32 cls, u32 title) {
@@ -687,7 +699,7 @@ int WIN(EndDialog, 8) EndDialog(u32 hwnd, int result) {
     // EndDialog can run during a synchronous send inside GetMessage.
     // Wake the modal loop even if no posted messages are pending.
     extern int __stdcall PostMessageW(u32, u32, u32, u32);
-    if (s != &modeless)
+    if (!is_kept(s))
         PostMessageW(hwnd, 0, 0, 0);
     return 1;
 }
@@ -883,7 +895,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     }
     if (tell(window, 0x110, focus, param) && focus && !s->done)
         SetFocus(focus);
-    if (s == &modeless || s->parent) {
+    if (is_kept(s)) {
         first_shown(s, window, x, y);
         return s->hwnd == window ? (int)window : -1;
     }
@@ -942,14 +954,19 @@ void wxe_end_done(const uintptr_t *, unsigned);
 void wxe_end_messages(const uintptr_t *, unsigned, unsigned);
 int wxe_end_early(uintptr_t);
 
+static void close_session(Session *s);
+// The dialogs that belong to a window end with it.
+static void close_owned(u32 window) {
+    for (unsigned i = 0; i < KEPT; ++i)
+        if (kept[i].hwnd && !kept[i].closing && (kept[i].parent == window || kept[i].owner == window))
+            close_session(&kept[i]);
+}
 static void close_session(Session *s) {
     uintptr_t tree[256];
     unsigned windows = 0;
     if (s->hwnd && dialog_for(s->hwnd) == s) {
         s->done = s->closing = 1;
-        for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i)
-            if (pages[i].parent == s->hwnd && !pages[i].done)
-                close_session(&pages[i]);
+        close_owned(s->hwnd);
         windows = wxe_end_tree(s->hwnd, tree);
         tell(s->hwnd, 2, 0, 0);
         wxe_end_messages(tree, windows, 1);
@@ -962,6 +979,8 @@ static void close_session(Session *s) {
         wxe_end_done(tree, windows);
         s->hwnd = 0;
     }
+    // open_template still looks at a dialog that ends while it opens.
+    if (!s->opening) __atomic_store_n(&s->taken, 0, __ATOMIC_RELEASE);
 }
 
 int __stdcall IsWindow(u32);
@@ -979,10 +998,6 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
         return -1;
     }
     if (blocking && parent) parent = GetAncestor(parent, 2); // GA_ROOT owns it
-    if (!blocking && !parent && modeless.hwnd) {
-        SetLastError(50);
-        return -1;
-    }
     u32 len = 0;
     u32 ptr = U(key);
     if (indirect) {
@@ -1017,37 +1032,30 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
         SetLastError(13);
         return -1;
     }
-    Session local, *session = blocking ? &local : &modeless;
     // Owned popups have their own surface. Only WS_CHILD pages live on
     // the parent dialog's surface and use coordinates relative to it.
     u32 owner = 0;
-    if (blocking) {
-        t->frame.style &= ~0x40000000u; // never a page
+    if (blocking) t->frame.style &= ~0x40000000u; // never a page
+    if (parent && !(t->frame.style & 0x40000000)) {
         owner = parent;
         parent = 0;
-    } else if (parent && !(t->frame.style & 0x40000000)) {
-        if (modeless.hwnd || !(t->frame.style & 0x80000000)) {
-            free(t);
-            SetLastError(50);
-            return -1;
-        }
-        owner = parent;
-        parent = 0;
-    } else if (parent) {
-        session = NULL;
-        if (dialog_for(parent))
-            for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i)
-                if (!pages[i].hwnd) { session = &pages[i]; break; }
-        if (!session) {
-            free(t);
-            SetLastError(50);
-            return -1;
-        }
     }
-    *session = (Session){.result = -1, .proc = proc, .parent = parent, .owner = owner};
+    if (parent && !dialog_for(parent)) {
+        free(t);
+        SetLastError(50);
+        return -1;
+    }
+    Session local, *session = blocking ? &local : keep_session();
+    if (!session) {
+        free(t);
+        SetLastError(8);
+        return -1;
+    }
+    *session = (Session){.taken = 1, .opening = 1, .result = -1, .proc = proc, .parent = parent, .owner = owner};
     int locked = blocking && owner && IsWindowEnabled(owner);
     if (locked) EnableWindow(owner, 0);
     int result = modal(t, session, instance, param);
+    session->opening = 0;
     // Before the dialog goes, or the desktop activates another program.
     if (locked && IsWindow(owner)) EnableWindow(owner, 1);
     if (blocking || result == -1 || session->done)
@@ -1125,15 +1133,14 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     if (!hwnd) { SetLastError(1400); return 0; }
     if (wxe_departing(hwnd)) return wxe_end_early(hwnd); // from a WM_DESTROY of this tree
     Session *s = dialog_for(hwnd);
-    if (s && (s == &modeless || s->parent)) {
+    if (s && is_kept(s)) {
         if (s->closing || wxe_destruction_refused(hwnd)) return 0;
         close_session(s); // also after EndDialog
         return 1;
     }
     if (s) return 0; // DialogBox destroys its own window
-    if (modeless.hwnd && modeless.owner == hwnd && !modeless.done)
-        close_session(&modeless);
     if (wxe_destruction_refused(hwnd)) return 0;
+    close_owned(hwnd);
     uintptr_t tree[256];
     unsigned windows = wxe_end_tree(hwnd, tree);
     u32 result = wxe_call(0x119, hwnd, 0, 0, 0);

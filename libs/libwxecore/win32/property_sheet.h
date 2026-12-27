@@ -99,16 +99,13 @@ static int page_create(Wizard *sheet, SheetPage *page) {
         t->frame.style = 0x40000400; // WS_CHILD | DS_CONTROL
         t->frame.x = t->frame.y = 0;
         ok = 0;
-        for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i) {
-            if (pages[i].hwnd) continue;
-            pages[i] = (Session){.result = -1, .proc = PTR(desc[6]), .parent = sheet->hwnd};
-            if (modal(t, &pages[i], desc[2], U(desc)) == -1)
-                close_session(&pages[i]);
-            else {
-                page->hwnd = pages[i].hwnd;
-                ok = 1;
-            }
-            break;
+        Session *own = keep_session();
+        if (own) {
+            *own = (Session){.taken = 1, .opening = 1, .result = -1, .proc = PTR(desc[6]), .parent = sheet->hwnd};
+            ok = modal(t, own, desc[2], U(desc)) != -1;
+            own->opening = 0;
+            if (ok) page->hwnd = own->hwnd;
+            else close_session(own);
         }
     }
     free(t);
