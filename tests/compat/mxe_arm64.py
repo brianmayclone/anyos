@@ -12,7 +12,7 @@ from linux_gui import boot, check, parser
 from mxe_guest import output, result
 from overlay_files import inject_esp_kernel
 
-TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound signals faults exceptions more arrays matrices video film encode service xpc watch events ports zones quick surfaces places arrange shapes undo libs".split()
+TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound signals faults exceptions more arrays matrices video film encode service xpc watch events ports zones quick surfaces places arrange shapes pieces undo libs".split()
 PLACE = "/Users/Shared/mxe-arm64"
 
 

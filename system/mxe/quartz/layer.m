@@ -21,7 +21,7 @@ static void leave(pthread_mutex_t **m) { pthread_mutex_unlock(*m); }
 #define NAME(k, v) NSString *const k = @v;
 NAME(kCAGravityCenter, "center") NAME(kCAGravityTop, "top") NAME(kCAGravityBottom, "bottom") NAME(kCAGravityLeft, "left") NAME(kCAGravityRight, "right") NAME(kCAGravityTopLeft, "topLeft") NAME(kCAGravityTopRight, "topRight") NAME(kCAGravityBottomLeft, "bottomLeft") NAME(kCAGravityBottomRight, "bottomRight") NAME(kCAGravityResize, "resize") NAME(kCAGravityResizeAspect, "resizeAspect") NAME(kCAGravityResizeAspectFill, "resizeAspectFill")
 NAME(kCAFillRuleNonZero, "non-zero") NAME(kCAFillRuleEvenOdd, "even-odd") NAME(kCAFilterLinear, "linear") NAME(kCAFilterNearest, "nearest") NAME(kCAFilterTrilinear, "trilinear") NAME(kCALineCapButt, "butt") NAME(kCALineCapRound, "round") NAME(kCALineCapSquare, "square") NAME(kCALineJoinMiter, "miter") NAME(kCALineJoinRound, "round") NAME(kCALineJoinBevel, "bevel") NAME(kCAGradientLayerAxial, "axial")
-NAME(kCAContentsFormatRGBA8Uint, "RGBA8") NAME(kCAContentsFormatRGBA16Float, "RGBAh")
+NAME(CADynamicRangeAutomatic, "automatic") NAME(CADynamicRangeStandard, "standard") NAME(CADynamicRangeConstrainedHigh, "constrainedHigh") NAME(CADynamicRangeHigh, "high") NAME(kCAContentsFormatRGBA8Uint, "RGBA8") NAME(kCAContentsFormatRGBA16Float, "RGBAh")
 
 // ---- Transforms
 const CATransform3D CATransform3DIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};

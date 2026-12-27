@@ -1,0 +1,48 @@
+// Small parts that toolkits ask for: web views that report a failure, attachments, themed bars, text for numbers.
+#import <AppKit/AppKit.h>
+#include <xlocale.h>
+static int checks, failures;
+#define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+@interface WKUserContentController : NSObject - (void)addUserScript:(id)s; - (NSArray *)userScripts; @end
+@interface WKUserScript : NSObject - (id)initWithSource:(NSString *)s injectionTime:(NSInteger)t forMainFrameOnly:(BOOL)y; - (NSString *)source; @end
+@interface WKWebViewConfiguration : NSObject - (WKUserContentController *)userContentController; @end
+@interface WKWebView : NSView - (id)initWithFrame:(NSRect)r configuration:(WKWebViewConfiguration *)c; - (void)setNavigationDelegate:(id)d; - (id)loadRequest:(NSURLRequest *)r; - (NSURL *)URL; - (void)evaluateJavaScript:(NSString *)s completionHandler:(void (^)(id, NSError *))f; - (WKWebViewConfiguration *)configuration; @end
+@interface NSTextAttachment : NSObject - (void)setImage:(NSImage *)i; - (id)attachmentCell; @end
+@interface NSURLCredential : NSObject + (NSURLCredential *)credentialWithUser:(NSString *)u password:(NSString *)p persistence:(NSUInteger)k; - (NSString *)user; - (NSString *)password; - (BOOL)hasPassword; @end
+@interface NSAttributedString (Attachment) + (NSAttributedString *)attributedStringWithAttachment:(NSTextAttachment *)a; @end
+typedef struct { UInt32 version; UInt16 kind; CGRect bounds; SInt32 least, most, value; UInt32 reserved; UInt16 attributes; UInt8 enabled, filler; } Track;
+extern OSStatus HIThemeDrawTrack(const Track *, const CGRect *, CGContextRef, UInt32), HIThemeBrushCreateCGColor(SInt16, CGColorRef *);
+extern const char *GetMacOSStatusErrorString(OSStatus);
+extern int sprintf_l(char *, locale_t, const char *, ...), vsprintf_l(char *, locale_t, const char *, va_list);
+typedef struct { unsigned blocks; size_t in_use, most, allocated; } Statistics; extern void malloc_zone_statistics(void *, Statistics *);
+
+static int listed(char *out, const char *f, ...) { va_list a; va_start(a, f); int n = vsprintf_l(out, NULL, f, a); va_end(a); return n; }
+@interface Watcher : NSObject { @public int started; NSError *error; id begun; BOOL same; } @end
+@implementation Watcher
+- (void)webView:(id)v didStartProvisionalNavigation:(id)n { started++; begun = n; }
+- (void)webView:(id)v didFailProvisionalNavigation:(id)n withError:(NSError *)e { same = begun == n; error = e; }
+@end
+int main(void) {
+    @autoreleasepool {
+        WKWebViewConfiguration *set = [[WKWebViewConfiguration alloc] init]; [[set userContentController] addUserScript:[[WKUserScript alloc] initWithSource:@"1" injectionTime:0 forMainFrameOnly:YES]];
+        WKWebView *web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 100, 80) configuration:set]; Watcher *w = [[Watcher alloc] init]; [web setNavigationDelegate:w];
+        CHECK([[[[[web configuration] userContentController] userScripts] firstObject] isKindOfClass:[WKUserScript class]]);
+        id n = [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://example.org/"]]]; __block int answered = 0; [web evaluateJavaScript:@"1" completionHandler:^(id r, NSError *e) { answered = !r && e; }];
+        CHECK(n && !w->started && [[[web URL] host] isEqual:@"example.org"]);
+        for (int i = 0; i < 100 && !(w->error && answered); i++) [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+        CHECK(w->started == 1 && w->same); CHECK([[w->error domain] isEqual:NSURLErrorDomain] && [[w->error localizedDescription] length]); CHECK(answered == 1);
+
+        NSImage *picture = [[NSImage alloc] initWithSize:NSMakeSize(12, 7)]; NSTextAttachment *a = [[NSTextAttachment alloc] init]; [a setImage:picture];
+        NSAttributedString *t = [NSAttributedString attributedStringWithAttachment:a]; CHECK([t length] == 1 && [[t string] characterAtIndex:0] == 0xfffc && [t attribute:@"NSAttachment" atIndex:0 effectiveRange:NULL] == a); CHECK([[a attachmentCell] cellSize].width == 12);
+        NSURLCredential *c = [NSURLCredential credentialWithUser:@"u" password:@"p" persistence:1]; CHECK([[c user] isEqual:@"u"] && [c hasPassword] && [[c password] isEqual:@"p"]);
+
+        uint32_t pixels[100 * 4] = {0}; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGContextRef g = CGBitmapContextCreate(pixels, 100, 4, 8, 400, rgb, kCGImageAlphaPremultipliedLast);
+        Track bar = {.bounds = {{0, 0}, {100, 4}}, .most = 200, .value = 50, .attributes = 1, .enabled = 1}; CHECK(!HIThemeDrawTrack(&bar, NULL, g, 0)); CHECK(pixels[5] == pixels[20] && pixels[30] == pixels[95] && pixels[20] != pixels[30]); bar.value = 999; HIThemeDrawTrack(&bar, NULL, g, 0); CHECK(pixels[95] == pixels[5]);
+        CGColorRef k = NULL; CHECK(!HIThemeBrushCreateCGColor(1, &k) && k); CGColorRelease(k); CHECK(!strcmp(GetMacOSStatusErrorString(-43), "fnfErr") && !*GetMacOSStatusErrorString(-99999));
+
+        char s[64]; CHECK(sprintf_l(s, NULL, "%d %.2f %s", 7, 1.5, "x") == 8 && !strcmp(s, "7 1.50 x") && listed(s, "%s-%lld", "a", 1ll << 40) == 15 && !strcmp(s, "a-1099511627776"));
+        Statistics m = {0}; malloc_zone_statistics(NULL, &m); CHECK(m.in_use > 100000 && m.most >= m.in_use);
+        printf("pieces: %d checks, %d failures\n", checks, failures);
+    }
+    return failures != 0;
+}

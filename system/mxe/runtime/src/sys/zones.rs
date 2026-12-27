@@ -300,3 +300,21 @@ pub unsafe extern "C" fn malloc_zone_memalign(zone: usize, align: usize, size: u
     }
     call(field(zone, MEMALIGN), &[zone, align, size]) as *mut c_void
 }
+
+#[repr(C)]
+pub struct Statistics {
+    blocks: u32,
+    in_use: usize,
+    most_in_use: usize,
+    allocated: usize,
+}
+/// `malloc_zone_statistics`: the memory of the whole program, as zones share
+/// it. Blocks are not counted.
+pub unsafe extern "C" fn malloc_zone_statistics(_zone: usize, out: *mut Statistics) {
+    let mut use_of: libc::rusage = std::mem::zeroed();
+    libc::getrusage(libc::RUSAGE_SELF, &mut use_of);
+    let most = use_of.ru_maxrss as usize * 1024;
+    let pages = std::fs::read_to_string("/proc/self/statm").ok();
+    let now = pages.and_then(|t| t.split(' ').nth(1)?.parse::<usize>().ok()).map_or(most, |n| n * 4096);
+    *out = Statistics { blocks: 0, in_use: now, most_in_use: most.max(now), allocated: now };
+}

@@ -126,3 +126,23 @@ OSStatus SecKeychainItemFreeContent(Attributes *wanted, void *secret) {
     free(secret);
     return 0;
 }
+
+// The same with a list of wanted attributes, which belongs to the caller afterwards.
+typedef struct { uint32_t count; uint32_t *tag, *format; } Wanted;
+OSStatus SecKeychainItemFreeAttributesAndData(Attributes *all, void *secret) {
+    SecKeychainItemFreeContent(all, secret);
+    if (all) { free(all->all); free(all); }
+    return 0;
+}
+OSStatus SecKeychainItemCopyAttributesAndData(CFTypeRef item, Wanted *info, uint32_t *class, Attributes **out, uint32_t *n, void **secret) {
+    if (!item) return WRONG;
+    Attributes *all = NULL;
+    if (out) {
+        all = calloc(1, sizeof *all);
+        all->count = info ? info->count : 0;
+        all->all = calloc(all->count + 1, sizeof *all->all);
+        for (uint32_t i = 0; i < all->count; i++) all->all[i].tag = info->tag[i];
+        *out = all;
+    }
+    return SecKeychainItemCopyContent(item, class, all, n, secret);
+}

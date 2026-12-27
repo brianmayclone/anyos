@@ -248,6 +248,7 @@ mod raw {
         pub fn vasprintf(out: *mut *mut c_char, format: *const c_char, args: List) -> c_int;
         pub fn vsscanf(text: *const c_char, format: *const c_char, args: List) -> c_int;
         pub fn vfprintf(file: List, format: *const c_char, args: List) -> c_int;
+        pub fn vprintf(format: *const c_char, args: List) -> c_int;
     }
 }
 /// The same functions for the list of a variadic function in Rust.
@@ -259,6 +260,7 @@ mod list {
         pub fn vasprintf(out: *mut *mut c_char, format: *const c_char, args: VaList) -> c_int;
         pub fn vsscanf(text: *const c_char, format: *const c_char, args: VaList) -> c_int;
         pub fn vfprintf(file: List, format: *const c_char, args: VaList) -> c_int;
+        pub fn vprintf(format: *const c_char, args: VaList) -> c_int;
     }
 }
 pub unsafe extern "C" fn vsnprintf_l(out: *mut c_char, len: usize, locale: Locale, format: *const c_char, args: List) -> c_int {
@@ -282,6 +284,22 @@ pub unsafe extern "C" fn vsscanf_l(text: *const c_char, locale: Locale, format: 
 pub unsafe extern "C" fn vfprintf_l(file: List, locale: Locale, format: *const c_char, args: List) -> c_int {
     let _using = Using::new(locale);
     raw::vfprintf(file, format, args)
+}
+/// `vsprintf_l`: the program vouches for the room.
+pub unsafe extern "C" fn vsprintf_l(out: *mut c_char, locale: Locale, format: *const c_char, args: List) -> c_int {
+    vsnprintf_l(out, i32::MAX as usize, locale, format, args)
+}
+pub unsafe extern "C" fn sprintf_l(out: *mut c_char, locale: Locale, format: *const c_char, args: ...) -> c_int {
+    let _using = Using::new(locale);
+    list::vsnprintf(out, i32::MAX as usize, format, args)
+}
+pub unsafe extern "C" fn vprintf_l(locale: Locale, format: *const c_char, args: List) -> c_int {
+    let _using = Using::new(locale);
+    raw::vprintf(format, args)
+}
+pub unsafe extern "C" fn printf_l(locale: Locale, format: *const c_char, args: ...) -> c_int {
+    let _using = Using::new(locale);
+    list::vprintf(format, args)
 }
 pub unsafe extern "C" fn snprintf_l(out: *mut c_char, len: usize, locale: Locale, format: *const c_char, args: ...) -> c_int {
     let _using = Using::new(locale);

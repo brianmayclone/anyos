@@ -86,3 +86,11 @@ CFArrayRef LSCopyApplicationURLsForURL(CFURLRef u, UInt32 roles) { return NULL; 
 OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef s, CFStringRef id) { return -10822; }
 OSType UTGetOSTypeFromString(CFStringRef s) { uint8_t c[4] = {0}; CFIndex n = 0; if (!s || CFStringGetLength(s) != 4 || CFStringGetBytes(s, CFRangeMake(0, 4), kCFStringEncodingMacRoman, 0, false, c, 4, &n) != 4) return 0; return (OSType)c[0] << 24 | (OSType)c[1] << 16 | (OSType)c[2] << 8 | c[3]; }
 CFStringRef UTCreateStringForOSType(OSType t) { const uint8_t c[4] = {(uint8_t)(t >> 24), (uint8_t)(t >> 16), (uint8_t)(t >> 8), (uint8_t)t}; return CFStringCreateWithBytes(NULL, c, 4, kCFStringEncodingMacRoman, false); }
+// Text for a number of the system, as the lists of errors of the documentation name them.
+const char *GetMacOSStatusErrorString(OSStatus e) {
+  static const struct { OSStatus number; const char *name; } known[] = {{0, "noErr"}, {-34, "dskFulErr"}, {-35, "nsvErr"}, {-36, "ioErr"}, {-37, "bdNamErr"}, {-38, "fnOpnErr"}, {-39, "eofErr"}, {-43, "fnfErr"}, {-47, "fBsyErr"}, {-48, "dupFNErr"},
+    {-50, "paramErr"}, {-54, "permErr"}, {-61, "wrPermErr"}, {-108, "memFullErr"}, {-120, "dirNFErr"}, {-128, "userCanceledErr"}, {-600, "procNotFound"}, {-1701, "errAEDescNotFound"}, {-1708, "errAEEventNotHandled"}, {-9870, "eventParameterNotFoundErr"}, {-9874, "eventNotHandledErr"}};
+  for (size_t i = 0; i < sizeof known / sizeof *known; i++) if (known[i].number == e) return known[i].name;
+  return "";
+}
+const char *GetMacOSStatusCommentString(OSStatus e) { return ""; }

@@ -20,6 +20,10 @@ const CFStringRef kSecDigestTypeAttribute = CFSTR("kSecDigestTypeAttribute");
 const CFStringRef kSecDigestLengthAttribute = CFSTR("kSecDigestLengthAttribute");
 const CFStringRef kSecDigestSHA2 = CFSTR("SHA2");
 
+OSStatus SecIdentityCreateWithCertificate(CFTypeRef chains, CFTypeRef c, CFTypeRef *out) { if (out) *out = NULL; return c && out ? NO_ITEM : -50; }
+CFTypeRef SecTrustCopyPublicKey(CFTypeRef t) { return NULL; }
+// Keys and certificates of files cannot be taken into the keychain yet.
+OSStatus SecItemImport(CFDataRef d, CFStringRef name, uint32_t *format, uint32_t *type, uint32_t flags, const void *how, CFTypeRef chain, CFArrayRef *out) { if (out) *out = NULL; return d ? -4 : -50; }
 OSStatus SecIdentityCopyPrivateKey(CFTypeRef i, CFTypeRef *out) { if (out) *out = NULL; return NO_ITEM; }
 CFTypeRef SecIdentityCopyPreferred(CFStringRef n, CFArrayRef use, CFArrayRef issuers) { return NULL; }
 CFDictionaryRef SecKeyCopyAttributes(CFTypeRef k) { return NULL; }

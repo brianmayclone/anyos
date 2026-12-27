@@ -805,7 +805,7 @@ const LISTS: &[(&str, &str, usize)] = &[
     ("printf", "vprintf", 1), ("fprintf", "vfprintf", 2), ("sprintf", "vsprintf", 2), ("snprintf", "vsnprintf", 3),
     ("asprintf", "vasprintf", 2), ("dprintf", "vdprintf", 2), ("scanf", "vscanf", 1), ("fscanf", "vfscanf", 2),
     ("sscanf", "vsscanf", 2), ("snprintf_l", "vsnprintf_l", 4), ("asprintf_l", "vasprintf_l", 3),
-    ("fprintf_l", "vfprintf_l", 3), ("sscanf_l", "vsscanf_l", 3), ("__snprintf_chk", "__vsnprintf_chk", 5),
+    ("fprintf_l", "vfprintf_l", 3), ("printf_l", "vprintf_l", 2), ("sprintf_l", "vsprintf_l", 3), ("sscanf_l", "vsscanf_l", 3), ("__snprintf_chk", "__vsnprintf_chk", 5),
     ("__sprintf_chk", "__vsprintf_chk", 4), ("warn", "vwarn", 1), ("warnx", "vwarnx", 1), ("err", "verr", 2),
     ("errx", "verrx", 2), ("syslog", "vsyslog", 2),
     ("wprintf", "vwprintf", 1), ("fwprintf", "vfwprintf", 2), ("swprintf", "vswprintf", 3),

@@ -106,6 +106,7 @@ OSStatus PMSetPageRange(void *s, UInt32 least, UInt32 most) { NEED(s); return 0;
 static OSStatus page(void *s, NSString *k, UInt32 n) { NEED(s && n > 0); put(s, NSPrintAllPages, [NSNumber numberWithBool:NO]); return put(s, k, [NSNumber numberWithInt:n > INT_MAX ? INT_MAX : (int)n]); }
 OSStatus PMSetFirstPage(void *s, UInt32 n, Boolean lock) { return page(s, NSPrintFirstPage, n); }
 OSStatus PMSetLastPage(void *s, UInt32 n, Boolean lock) { return page(s, NSPrintLastPage, n); }
+OSStatus PMGetPageRange(void *s, UInt32 *least, UInt32 *most) { NEED(s && least && most); *least = 1; *most = INT32_MAX; return 0; }
 OSStatus PMGetFirstPage(void *s, UInt32 *out) { NEED(s && out); *out = [number(s, NSPrintAllPages) boolValue] ? 1 : [number(s, NSPrintFirstPage) unsignedIntValue]; return 0; }
 OSStatus PMGetLastPage(void *s, UInt32 *out) { NEED(s && out); *out = [number(s, NSPrintAllPages) boolValue] ? INT_MAX : [number(s, NSPrintLastPage) unsignedIntValue]; return 0; }
 OSStatus PMPrintSettingsSetJobName(void *s, CFStringRef n) { return put(s, title, [[(id)n copy] autorelease]); }

@@ -342,3 +342,12 @@ pub extern "C" fn none() -> *const c_void {
 pub extern "C" fn fd_set_fits(fd: c_int, _set: *const c_void, unlimited: c_int) -> c_int {
     (fd >= 0 && (fd < 1024 || unlimited != 0)) as c_int
 }
+
+/// How urgent reading and writing are. All of it is equal here, which is what
+/// a program is told: `IOPOL_DEFAULT`.
+pub extern "C" fn getiopolicy_np(_kind: c_int, _scope: c_int) -> c_int {
+    0
+}
+pub extern "C" fn setiopolicy_np(_kind: c_int, _scope: c_int, _policy: c_int) -> c_int {
+    0
+}

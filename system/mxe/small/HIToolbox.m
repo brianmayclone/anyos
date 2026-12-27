@@ -60,3 +60,15 @@ OSStatus HIThemeDrawFrame(const CGRect *r, const FrameInfo *i, CGContextRef c, U
 OSStatus HIThemeDrawMenuBackground(const CGRect *r, const void *i, CGContextRef c, UInt32 o) { if (!r || !c) return -50; paint(c, *r, [NSColor windowBackgroundColor]); return 0; }
 OSStatus HIThemeDrawMenuItem(const CGRect *menu, const CGRect *r, const ItemInfo *i, CGContextRef c, UInt32 o, CGRect *label) { if (!r || !i || !c) return -50; if (i->state == 1) paint(c, *r, [NSColor selectedContentBackgroundColor]); if (label) *label = CGRectInset(*r, 4, 0); return 0; }
 OSStatus HIThemeDrawTextBox(CFTypeRef s, const CGRect *r, void *i, CGContextRef c, UInt32 o) { return -50; }
+// Splitters, the ring around what has the keyboard, and bars that show how far something is.
+typedef struct { UInt32 version; UInt16 kind; CGRect bounds; SInt32 least, most, value; UInt32 reserved; UInt16 attributes; UInt8 enabled, filler; } TrackInfo;
+OSStatus HIThemeDrawPaneSplitter(const CGRect *r, const void *i, CGContextRef c, UInt32 o) { if (!r || !i || !c) return -50; paint(c, *r, [NSColor separatorColor]); return 0; }
+OSStatus HIThemeDrawFocusRect(const CGRect *r, Boolean y, CGContextRef c, UInt32 o) { if (!r || !c) return -50; if (!y) return 0; CGContextSaveGState(c); CGContextSetStrokeColorWithColor(c, [[NSColor keyboardFocusIndicatorColor] CGColor]); CGContextStrokeRectWithWidth(c, CGRectInset(*r, -1.5, -1.5), 3); CGContextRestoreGState(c); return 0; }
+OSStatus HIThemeBrushCreateCGColor(SInt16 brush, CGColorRef *out) { if (!out) return -50; *out = CGColorRetain([(brush < 0 ? [NSColor selectedContentBackgroundColor] : [NSColor windowBackgroundColor]) CGColor]); return 0; }
+OSStatus HIThemeDrawTrack(const TrackInfo *i, const CGRect *ghost, CGContextRef c, UInt32 o) {
+  if (!i || !c) return -50;
+  CGRect r = i->bounds, part = r; const BOOL lying = i->attributes & 1; const double all = (double)i->most - i->least, share = all > 0 ? MIN(1, MAX(0, (i->value - (double)i->least) / all)) : 0;
+  if (lying) part.size.width *= share; else { part.size.height *= share; if (!o) part.origin.y += r.size.height - part.size.height; }
+  paint(c, r, [NSColor separatorColor]); paint(c, part, i->enabled == 1 ? [NSColor controlAccentColor] : [NSColor tertiaryLabelColor]); return 0;
+}
+double GetCurrentEventTime(void) { return [[NSProcessInfo processInfo] systemUptime]; } double GetEventTime(void *e) { return GetCurrentEventTime(); }

@@ -43,6 +43,11 @@ NSInteger NSBitsPerPixelFromDepth(int d) { return 24; } NSInteger NSBitsPerSampl
 // Glass: the desktop has no part of a window that shows through, so it is a plain area.
 @interface NSVisualEffectView : NSView @property NSInteger material, blendingMode, state, interiorBackgroundStyle; @property (getter=isEmphasized) BOOL emphasized; @property (retain) NSImage *maskImage; @end
 @implementation NSVisualEffectView - (void)dealloc { [_maskImage release]; [super dealloc]; } @end
+@interface NSGlassEffectView : NSView @property (nonatomic, retain) NSView *contentView; @property (nonatomic) CGFloat cornerRadius; @property (nonatomic, copy) NSColor *tintColor; @property (nonatomic) NSInteger style; @end
+@implementation NSGlassEffectView
+- (void)dealloc { [_contentView release]; [_tintColor release]; [super dealloc]; }
+- (void)setContentView:(NSView *)v { if (v == _contentView) return; [_contentView removeFromSuperview]; [_contentView release]; _contentView = [v retain]; if (!v) return; [v setFrame:[self bounds]]; [v setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [self addSubview:v]; }
+@end
 
 @class NSStatusBar, NSStatusBarButton;
 // anyOS has no place for symbols of programs in its bar yet. A program gets an item that nobody sees.

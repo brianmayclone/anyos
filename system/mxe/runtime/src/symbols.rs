@@ -322,6 +322,7 @@ fn own(t: &mut Table) {
         "vasprintf_l" => locale::vasprintf_l,
         "vsscanf_l" => locale::vsscanf_l,
         "vfprintf_l" => locale::vfprintf_l,
+        "printf_l" => locale::printf_l, "vprintf_l" => locale::vprintf_l, "sprintf_l" => locale::sprintf_l, "vsprintf_l" => locale::vsprintf_l,
 
         "exit" => misc::exit, "_exit" => libc::_exit, "_Exit" => libc::_exit,
         "__stack_chk_fail" => misc::stack_chk_fail, "__assert_rtn" => misc::assert_rtn,
@@ -333,6 +334,8 @@ fn own(t: &mut Table) {
         "malloc_size" => zones::malloc_size, "malloc_good_size" => misc::good_size,
         "malloc_default_zone" => zones::malloc_default_zone, "malloc_zone_malloc" => zones::malloc_zone_malloc,
         "malloc_zone_calloc" => zones::malloc_zone_calloc, "malloc_zone_realloc" => zones::malloc_zone_realloc, "malloc_zone_valloc" => zones::malloc_zone_valloc,
+        "malloc_zone_statistics" => zones::malloc_zone_statistics,
+        "getiopolicy_np" => misc::getiopolicy_np, "setiopolicy_np" => misc::setiopolicy_np,
         "malloc_zone_free" => zones::malloc_zone_free, "malloc_zone_memalign" => zones::malloc_zone_memalign,
         "malloc_zone_register" => zones::malloc_zone_register, "malloc_zone_unregister" => zones::malloc_zone_unregister, "malloc_get_all_zones" => zones::malloc_get_all_zones,
         "malloc_default_purgeable_zone" => zones::malloc_default_purgeable_zone, "malloc_zone_from_ptr" => zones::malloc_zone_from_ptr,

@@ -31,5 +31,6 @@ static CFStringRef subject(CFTypeRef c, bool any) {
   return last;
 }
 OSStatus SecCertificateCopyCommonName(CFTypeRef c, CFStringRef *out) { if (!out) return -50; *out = subject(c, false); return *out ? 0 : -25257; }
+CFStringRef SecCertificateCopyLongDescription(CFAllocatorRef a, CFTypeRef c, CFErrorRef *e) { if (e) *e = NULL; return subject(c, true); }
 CFStringRef SecCertificateCopySubjectSummary(CFTypeRef c) { return subject(c, true); }
 OSStatus SecTrustSetNetworkFetchAllowed(CFTypeRef t, Boolean y) { return 0; }
