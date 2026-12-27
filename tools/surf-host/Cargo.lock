@@ -1928,6 +1928,7 @@ dependencies = [
  "libpublicsuffix",
  "libstd",
  "libtls",
+ "libzip",
  "p256",
  "p384",
 ]
@@ -1935,6 +1936,14 @@ dependencies = [
 [[package]]
 name = "libwifi"
 version = "0.1.0"
+
+[[package]]
+name = "libzip"
+version = "0.1.0"
+dependencies = [
+ "libheap",
+ "libsyscall",
+]
 
 [[package]]
 name = "linux-raw-sys"
