@@ -15,6 +15,7 @@ use crate::task::capabilities::{
 pub static SUITE: TestSuite = TestSuite {
     name: "syscall::safety",
     cases: &[
+        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "debugger_cannot_leave_user_mode",
             run: test_debugger_registers,
@@ -23,10 +24,12 @@ pub static SUITE: TestSuite = TestSuite {
             name: "only_system_libraries_are_shared",
             run: test_shared_libraries,
         },
+        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "debugger_loses_released_memory",
             run: test_debugger_space,
         },
+        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "debugger_watches_only_program_memory",
             run: test_debugger_watch,
@@ -311,11 +314,13 @@ fn test_zero_always_passes(ctx: &mut TestContext) {
 /// A debugger sets registers of another process. Neither segments, nor
 /// system flags, nor addresses of the kernel may get through.
 /// The next process may get the same page directory.
+#[cfg(target_arch = "x86_64")]
 fn test_debugger_space(ctx: &mut TestContext) {
     let space = crate::memory::address::PhysAddr::new(0xFFFF_F000);
     ctx.expect_true(!crate::task::debug::kunit_space_survives(space), "the session gives up the address space");
 }
 
+#[cfg(target_arch = "x86_64")]
 fn test_debugger_registers(ctx: &mut TestContext) {
     use crate::task::debug::{kunit_edit, Regs};
     let start = Regs { cs: 0x2b, ss: 0x23, rflags: 0x202, rip: 0x1000, rsp: 0x2000, ..Default::default() };
@@ -336,6 +341,7 @@ fn test_debugger_registers(ctx: &mut TestContext) {
 }
 
 /// What the debug registers of the processor get.
+#[cfg(target_arch = "x86_64")]
 fn test_debugger_watch(ctx: &mut TestContext) {
     for (what, right) in crate::task::debug::watch::kunit_places() {
         ctx.expect_true(right, what);

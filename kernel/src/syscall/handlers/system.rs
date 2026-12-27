@@ -1473,7 +1473,7 @@ pub fn sys_con_poll_key() -> u32 {
 
 #[cfg(not(target_arch = "x86_64"))]
 pub fn sys_con_poll_key() -> u32 {
-    0
+    u32::MAX
 }
 
 /// SYS_CON_GET_SIZE (293): Return console dimensions as cols<<16 | rows.

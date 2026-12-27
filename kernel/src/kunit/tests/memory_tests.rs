@@ -25,6 +25,7 @@ pub static SUITE: TestSuite = TestSuite {
             name: "swap_pins_active_readers_and_writers",
             run: crate::memory::swap::test_slot_lifetime,
         },
+        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "graphics_memory_of_one_program_is_limited",
             run: crate::drivers::gpu::service::test_plain_limit,
@@ -42,22 +43,18 @@ pub static SUITE: TestSuite = TestSuite {
             name: "user_2mib_pages",
             run: crate::memory::virtual_mem::blocks::test_blocks,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "cow_fork_and_fault",
             run: test_cow_fork_and_fault,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "private_file_cow_lifetime",
             run: crate::memory::virtual_mem::file_cow::test_index,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "private_file_cow_reaper",
             run: crate::memory::virtual_mem::file_cow::test_reaper,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "program_pages_shared",
             run: crate::memory::virtual_mem::file_cow::test_image,
@@ -108,8 +105,8 @@ pub static SUITE: TestSuite = TestSuite {
             name: "slab_cache_reuses_object_slot",
             run: test_slab_cache_reuses_object_slot,
         },
-        TestCase { name: "memory_copies_of_all_lengths", run: test_memory_copies },
         #[cfg(target_arch = "x86_64")]
+        TestCase { name: "memory_copies_of_all_lengths", run: test_memory_copies },
         TestCase {
             name: "copies_with_a_program_survive_missing_pages",
             run: |ctx| {
@@ -133,17 +130,13 @@ pub static SUITE: TestSuite = TestSuite {
     ],
 };
 
+#[cfg(target_arch = "x86_64")]
 fn test_memory_copies(ctx: &mut TestContext) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let wrong = crate::memory::ops::kunit_check();
-        if let Some(n) = wrong {
-            crate::serial_println!("  wrong at {} bytes", n);
-        }
-        ctx.expect_true(wrong.is_none(), "copies and fills touch exactly their bytes, overlapping too");
+    let wrong = crate::memory::ops::kunit_check();
+    if let Some(n) = wrong {
+        crate::serial_println!("  wrong at {} bytes", n);
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = ctx;
+    ctx.expect_true(wrong.is_none(), "copies and fills touch exactly their bytes, overlapping too");
 }
 
 // ── Heap ─────────────────────────────────────────────────────────────────────
@@ -353,7 +346,6 @@ fn test_cow_refcount_roundtrip(ctx: &mut TestContext) {
     );
 }
 
-#[cfg(target_arch = "x86_64")]
 fn test_cow_fork_and_fault(ctx: &mut TestContext) {
     ctx.expect_true(
         crate::memory::virtual_mem::kunit_cow_fork_and_fault(),

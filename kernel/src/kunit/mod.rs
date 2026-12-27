@@ -266,6 +266,9 @@ pub fn report_and_exit(integration_failed: u32) {
         let value: u32 = if total_failed == 0 { 0x10 } else { 0x11 };
         crate::arch::x86::port::outl(0xF4, value);
     }
+    // There is no such device. The line above has the result.
+    #[cfg(target_arch = "aarch64")]
+    crate::arch::arm64::power::shutdown();
 }
 
 /// Run a slice of test suites, calling `before_case` before each case (the

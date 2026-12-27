@@ -22,6 +22,7 @@ pub static SUITE: TestSuite = TestSuite {
             name: "power_button_without_a_desktop",
             run: test_power_button_without_a_desktop,
         },
+        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "scsi_answers",
             run: |ctx| {

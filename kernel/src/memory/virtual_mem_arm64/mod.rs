@@ -71,6 +71,11 @@ pub(crate) use user_pages::*;
 pub(crate) use written::*;
 
 // The same code as on x86-64.
+#[cfg(feature = "kunit")]
+#[path = "../virtual_mem/cow_test.rs"]
+mod cow_test;
+#[cfg(feature = "kunit")]
+pub(crate) use cow_test::*;
 #[path = "../virtual_mem/file_cow.rs"]
 pub(crate) mod file_cow;
 #[path = "../virtual_mem/foreign.rs"]

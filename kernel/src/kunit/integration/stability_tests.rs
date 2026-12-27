@@ -35,7 +35,6 @@ pub static SUITE: TestSuite = TestSuite {
             name: "windows_library_gaps",
             run: crate::task::loader::test_image_gaps,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "files_kept_after_last_program",
             run: crate::fs::vfs::mapped_test::test,
@@ -60,10 +59,12 @@ pub static SUITE: TestSuite = TestSuite {
             name: "spawn_output_files",
             run: crate::task::scheduler::outputs_test::test,
         },
+        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_registry_files",
             run: crate::syscall::windows::hives::test::test,
         },
+        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_file_sharing",
             run: test_windows_sharing,
@@ -113,6 +114,7 @@ pub static SUITE: TestSuite = TestSuite {
             name: "mutex_reservation",
             run: test_mutex_reservation,
         },
+        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_waits_are_woken",
             run: test_windows_waits,
@@ -170,6 +172,7 @@ pub static SUITE: TestSuite = TestSuite {
 fn test_console_keys(ctx: &mut TestContext) {
     use crate::drivers::input::keyboard;
     use crate::syscall::handlers::{sys_con_poll_key, sys_con_read};
+    #[cfg(target_arch = "x86_64")]
     ctx.expect_true(!crate::drivers::textcon::is_ready(), "the tests run without the text console");
     keyboard::handle_scancode(0x1e);
     keyboard::handle_scancode(0x9e);
@@ -203,8 +206,8 @@ fn test_tss_rsp0(ctx: &mut TestContext) {
     // the heap or stack of whatever happens to be at that address.
     let rsp0 = hal::get_kernel_stack_for_cpu(0);
     ctx.expect_true(
-        rsp0 >= 0xFFFF_FFFF_8000_0000,
-        "TSS.RSP0 must be in kernel higher-half (>= 0xFFFFFFFF80000000)",
+        rsp0 >= scheduler::KERNEL_ADDR_MIN,
+        "the kernel stack must be in the kernel half",
     );
     ctx.expect_true(
         rsp0 & 0xF == 0,
@@ -464,7 +467,7 @@ extern "C" fn use_lock_always() {
             now();
             core::hint::spin_loop();
         }
-        FREED.store(crate::arch::x86::pit::rdtsc(), core::sync::atomic::Ordering::Relaxed);
+        FREED.store(hal::timer_elapsed_ns(), core::sync::atomic::Ordering::Relaxed);
     }
     scheduler::exit_current(0);
 }
@@ -482,7 +485,7 @@ extern "C" fn use_lock_sometimes() {
         let start = now();
         let mine = BUSY_LOCK.lock();
         let freed = FREED.swap(0, Ordering::Relaxed);
-        let took = crate::arch::x86::pit::rdtsc().saturating_sub(freed);
+        let took = hal::timer_elapsed_ns().saturating_sub(freed);
         drop(mine);
         TURNS[1].fetch_max(now().wrapping_sub(start), Ordering::Relaxed);
         // On a busy host the processor of the other thread can stand still for
@@ -525,8 +528,7 @@ fn test_mutex_reservation(ctx: &mut TestContext) {
     ctx.expect_true(longest < 100, "without a long wait");
     let mut handed = core::mem::take(&mut *HANDED.lock());
     handed.sort_unstable();
-    let hz = crate::arch::x86::pit::tsc_hz();
-    let took: Vec<u64> = handed.iter().map(|took| took * 1000 / (hz / 1000).max(1)).collect();
+    let took: Vec<u64> = handed.iter().map(|took| took / 1000).collect();
     crate::serial_println!("[kunit] mutex handed over after {:?} us", took);
     // It is given free half a tick before the next one, so without the wake no
     // turn is this short. A busy host can delay all but a few of them.
@@ -534,12 +536,14 @@ fn test_mutex_reservation(ctx: &mut TestContext) {
 }
 
 /// Which other opens of a file refuse a new one, and which it waits for.
+#[cfg(target_arch = "x86_64")]
 fn test_windows_sharing(ctx: &mut TestContext) {
     let result = crate::syscall::windows::sharing::check::run();
     ctx.expect_true(result.is_ok(), result.err().unwrap_or("sharing"));
 }
 
 /// A thread that waits for an object of WXE sleeps until it is woken.
+#[cfg(target_arch = "x86_64")]
 fn test_windows_waits(ctx: &mut TestContext) {
     let result = crate::syscall::windows::waits::check::run();
     ctx.expect_true(result.is_ok(), result.err().unwrap_or("waits"));

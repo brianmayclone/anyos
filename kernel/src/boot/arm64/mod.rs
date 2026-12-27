@@ -23,18 +23,20 @@ pub(super) fn kernel_main(dtb_addr: u64) -> ! {
 
     init_cpu();
     init_memory();
+    run_unit_tests();
     init_platform();
     init_devices();
     init_scheduler();
     enable_interrupts();
+    run_integration_tests();
     init_storage();
     init_userspace();
 }
 
 fn init_cpu() {
+    arch::arm64::exceptions::init();
     arch::arm64::cpu_features::detect();
     arch::arm64::power::init();
-    arch::arm64::exceptions::init();
 }
 
 fn init_memory() {
@@ -44,7 +46,16 @@ fn init_memory() {
     memory::physical::late_init_arm64(ram_base, ram_size);
     memory::heap::init();
     serial_println!("[OK] Heap allocator initialized");
-    graphics::cc_font::init();
+}
+
+fn run_unit_tests() {
+    #[cfg(feature = "kunit")]
+    crate::kunit::runner::run_unit_tests();
+}
+
+fn run_integration_tests() {
+    #[cfg(feature = "kunit")]
+    crate::kunit::runner::run_integration_tests();
 }
 
 fn init_platform() {

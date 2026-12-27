@@ -159,6 +159,8 @@ pub static SUITE: TestSuite = TestSuite {
             name: "ended_process_is_freed",
             run: scheduler::scheduling_tests::ended_process_is_freed,
         },
+        // Only x86-64 runs Linux programs so far.
+        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "linux_services_go_on",
             run: scheduler::scheduling_tests::linux_services_go_on,

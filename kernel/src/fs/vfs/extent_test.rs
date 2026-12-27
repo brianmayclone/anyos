@@ -477,7 +477,6 @@ fn rest_is_whole() -> Result<(), String> {
 }
 
 /// Write through a description whose file is being removed.
-#[cfg(target_arch = "x86_64")]
 fn write_while_removed() -> Result<(), String> {
     let fail = |e: FsError| format!("{e:?}");
     let path = format!("{MOUNT}/gone");
@@ -654,7 +653,6 @@ extern "C" fn steady_reader() {
 }
 
 /// Reads once from the position of the file, beside its removal.
-#[cfg(target_arch = "x86_64")]
 extern "C" fn keeping_reader() {
     let fd = JOB.lock().next as FileDescriptor;
     let mut data = vec![0; 8192];
@@ -669,7 +667,6 @@ extern "C" fn keeping_reader() {
 }
 
 /// Programs that have a file open keep its content, also while it goes away.
-#[cfg(target_arch = "x86_64")]
 fn read_what_is_kept(remove: impl Fn(&str) -> Result<(), FsError>) -> Result<(), String> {
     let fail = |e: FsError| format!("{e:?}");
     let path = format!("{MOUNT}/unread");
@@ -692,12 +689,10 @@ fn read_what_is_kept(remove: impl Fn(&str) -> Result<(), FsError>) -> Result<(),
     failed.map_or(Ok(()), Err)
 }
 
-#[cfg(target_arch = "x86_64")]
 fn read_beside_unlink() -> Result<(), String> {
     read_what_is_kept(|path| shm::unlink(path))
 }
 
-#[cfg(target_arch = "x86_64")]
 fn read_beside_replacement() -> Result<(), String> {
     read_what_is_kept(|path| {
         let other = format!("{MOUNT}/other");
@@ -749,17 +744,13 @@ fn overwriting(seed: u64) -> usize {
         close(open(other, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY })?)?;
         rename(other, path)
     }, None));
-    #[cfg(target_arch = "x86_64")]
     look(beside("removed", seed * 10 + 8, |path, _| shm::unlink(path), None));
     for (case, name) in [
-        #[cfg(target_arch = "x86_64")]
         (write_while_removed as fn() -> Result<(), String>, "gone"),
         (write_after_removal, "again"),
         (write_after_other_spelling, "again"),
         (write_after_replacement, "again"),
-        #[cfg(target_arch = "x86_64")]
         (read_beside_unlink, "unread"),
-        #[cfg(target_arch = "x86_64")]
         (read_beside_replacement, "unread"),
         (read_after_removal, "unread"),
         (read_after_replacement, "unread"),
