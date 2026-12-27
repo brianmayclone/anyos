@@ -4,8 +4,9 @@
     python3 tests/drivers/graphics_stopped.py --card intel|amd|nvidia --module FILE --sysroot DIR \\
         --bootloader FILE --output DIR
 
-The card is there, but all its registers read as ones. The third last entry of
---bootloader has to ask for its driver, with "verbose" instead of "bootlog".
+The card is there, but all its registers read as ones. The start
+entry "Intel 3D driver test" of --bootloader (for AMD "AMD 3D driver test") has to
+ask for its driver ("verbose gpu=i915", "gpu=amdgpu" or "gpu=nvidia-open").
 Look at first.png and desktop.png.
 
 --later: the first start does not ask for the driver, the next two do. Only the
