@@ -9,6 +9,8 @@ DISPATCH_IMPORT Handle __stdcall GetProcessHeap(void);
 DISPATCH_IMPORT void *__stdcall HeapAlloc(Handle, u32, size_t);
 DISPATCH_IMPORT void *__stdcall HeapReAlloc(Handle, u32, void *, size_t);
 DISPATCH_IMPORT int __stdcall HeapFree(Handle, u32, void *);
+int __stdcall IsBadReadPtr(const void *, size_t);
+size_t __stdcall HeapSize(Handle, u32, const void *);
 
 static void *allocate(size_t n) { return HeapAlloc(GetProcessHeap(), 8, n); }
 static void drop(void *p) {
@@ -42,7 +44,7 @@ static void unlock(Block *b) { __atomic_clear(&b->busy, __ATOMIC_RELEASE); }
 static Handle key(Block *b) { return __atomic_load_n(&b->handle, __ATOMIC_ACQUIRE); }
 static void publish(Block *b, Handle value) { __atomic_store_n(&b->handle, value, __ATOMIC_RELEASE); }
 
-static Block *lookup(Handle h) {
+static Block *find(Handle h) {
     if (h) {
         size_t first = (h & MOVEABLE) ? ((h >> 2) & (BLOCKS - 1)) : 0;
         size_t end = (h & MOVEABLE) ? first + 1 : __atomic_load_n(&blocks_seen, __ATOMIC_ACQUIRE);
@@ -56,8 +58,20 @@ static Block *lookup(Handle h) {
             unlock(b);
         }
     }
-    SetLastError(6);
     return NULL;
+}
+static Block *lookup(Handle h) {
+    Block *b = find(h);
+    if (!b) SetLastError(6);
+    return b;
+}
+// Fixed memory needs no handle. As on Windows, the functions for global memory
+// also take a pointer from HeapAlloc and the like, which locks to itself.
+static int is_pointer(const void *p) { return !((Handle)p & 3) && (Handle)p > 65535 && !IsBadReadPtr(p, 1); }
+static size_t heap_block(const void *p) { return is_pointer(p) ? HeapSize(GetProcessHeap(), 0, p) : SIZE_MAX; }
+static int refuse(void) {
+    SetLastError(6);
+    return 0;
 }
 static void destroy(Block *b) {
     Byte *bytes = b->bytes;
@@ -165,9 +179,13 @@ WIN(GlobalAlloc, 8) void *GlobalAlloc(u32 flags, size_t n) {
 WIN(GlobalFree, 4) void *GlobalFree(void *h) {
     if (!h)
         return NULL;
-    Block *b = lookup((Handle)h);
-    if (!b)
+    Block *b = find((Handle)h);
+    if (!b && heap_block(h) != SIZE_MAX)
+        return HeapFree(GetProcessHeap(), 0, h) ? NULL : h;
+    if (!b) {
+        refuse();
         return h;
+    }
     if (b->streams) {
         unlock(b);
         SetLastError(212); // ERROR_LOCKED
@@ -177,9 +195,9 @@ WIN(GlobalFree, 4) void *GlobalFree(void *h) {
     return NULL;
 }
 WIN(GlobalLock, 4) void *GlobalLock(void *h) {
-    Block *b = lookup((Handle)h);
+    Block *b = find((Handle)h);
     if (!b)
-        return NULL;
+        return is_pointer(h) || refuse() ? h : NULL;
     void *p = b->bytes;
     if (!p)
         SetLastError(157); // ERROR_DISCARDED
@@ -194,9 +212,9 @@ WIN(GlobalLock, 4) void *GlobalLock(void *h) {
     return p;
 }
 int WIN(GlobalUnlock, 4) GlobalUnlock(void *h) {
-    Block *b = lookup((Handle)h);
+    Block *b = find((Handle)h);
     if (!b)
-        return 0;
+        return is_pointer(h) || refuse();
     int result = 1;
     if ((Handle)h & MOVEABLE) {
         if (!b->pins) {
@@ -211,17 +229,19 @@ int WIN(GlobalUnlock, 4) GlobalUnlock(void *h) {
     return result;
 }
 size_t WIN(GlobalSize, 4) GlobalSize(void *h) {
-    Block *b = lookup((Handle)h);
-    if (!b)
-        return 0;
+    Block *b = find((Handle)h);
+    if (!b) {
+        const size_t bytes = heap_block(h);
+        return bytes != SIZE_MAX ? bytes : (size_t)refuse();
+    }
     size_t size = b->size;
     unlock(b);
     return size;
 }
 u32 WIN(GlobalFlags, 4) GlobalFlags(void *h) {
-    Block *b = lookup((Handle)h);
+    Block *b = find((Handle)h);
     if (!b)
-        return 0x8000;
+        return is_pointer(h) || refuse() ? 0 : 0x8000;
     u32 flags = b->pins | (b->bytes ? 0 : 0x4000);
     unlock(b);
     return flags;
