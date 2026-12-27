@@ -13,6 +13,7 @@ use alloc::{boxed::Box, collections::BTreeMap, string::String};
 use libjs::{library::detached, vm::native_fn, JsValue, Vm};
 
 pub(in crate::js) mod messages;
+pub(crate) mod nested;
 mod ports;
 
 pub(crate) struct LiveFrame {
@@ -39,6 +40,8 @@ pub(crate) struct LiveFrame {
     dense: Dense,
     /// Window properties seen when exposing them last.
     exported: usize,
+    /// Nodes and layouts when somebody last looked for frames in it.
+    searched: (usize, u64),
 }
 
 // Keep native methods in the parent realm, shared only by proxies of this
@@ -347,12 +350,15 @@ impl WebView {
         };
         let mut child = child;
         child.js_runtime.own_document_realm();
+        if child.js_runtime.parent_messages.is_some() {
+            messages::reach(&target);
+        }
         let unfinished = child.deferred_full_layout_pending;
         let mut frame = LiveFrame {
             page: child,
             isolated: false,
             scroll_y: 0,
-            owner_origin: String::new(),
+            owner_origin: crate::js::extract_origin(&self.current_url),
             document: document.clone(),
             target: target.clone(),
             nodes: BTreeMap::new(),
@@ -367,6 +373,7 @@ impl WebView {
             projection: None,
             dense: Dense::default(),
             exported: 0,
+            searched: (0, 0),
         };
         document.set_hidden_property("__frameId".into(), JsValue::Number(id as f64));
         document.set_property(
@@ -426,13 +433,14 @@ impl WebView {
         for (&id, frame) in &mut self.js_runtime.live_frames {
             // Inline execution and edits newer than a staged image still
             // take the same rendering path exactly once.
-            if frame.isolated {
+            if frame.isolated || frame.projection.is_none() {
                 if let Some(Some([_, _, w, h])) = self.js_runtime.geometry.get(id) {
                     if *w > 0 && *h > 0 && *w <= 1920 && *h <= 1200
                         && (frame.page.viewport_width != *w || frame.page.viewport_height != *h as u32)
                     {
                         frame.page.resize(*w as u32, *h as u32);
                         frame.dirty = true;
+                        frame.layout_pending |= !frame.isolated;
                     }
                 }
             }

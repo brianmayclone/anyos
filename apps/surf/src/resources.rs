@@ -1203,12 +1203,16 @@ pub(crate) fn queue_background_images(
     count
 }
 
+/// Advertising nests frames without end, and each one is a page.
+const MAX_NESTED_FRAMES: usize = 8;
+
 enum IframeSnapshotSource {
     Url(crate::http::Url),
     SrcDoc(String),
 }
 
 struct IframeSnapshotCandidate {
+    within: Vec<usize>,
     node_id: usize,
     src: String,
     request_key: String,
@@ -1227,11 +1231,22 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
         if tab_index >= st.tabs.len() {
             return 0;
         }
+        // Embedded pages can hold frames of their own.
+        let mut places = st.tabs[tab_index].webview.changed_embedded_pages();
+        places.insert(0, Vec::new());
         let tab = &st.tabs[tab_index];
-        let Some(dom) = tab.webview.dom() else {
-            return 0;
+        for within in places {
+        let Some(page) = tab.webview.embedded_page(&within) else { continue };
+        let Some(dom) = page.dom() else { continue };
+        let own_url = if within.is_empty() { None } else {
+            let nested = tab.requested_iframe_snapshots.iter().filter(|key| key.starts_with('/')).count();
+            if nested >= MAX_NESTED_FRAMES { break; }
+            match crate::http::parse_url(page.current_url()) {
+                Ok(url) => Some(url),
+                Err(_) => continue,
+            }
         };
-        let document_base = crate::http::document_base(base_url, dom);
+        let document_base = crate::http::document_base(own_url.as_ref().unwrap_or(base_url), dom);
         for node_id in 0..dom.nodes.len() {
             if !matches!(dom.tag(node_id), Some(libwebview::dom::Tag::Iframe)) {
                 continue;
@@ -1273,7 +1288,14 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                     formatted,
                 )
             };
-            let request_key = alloc::format!("{}:{}", node_id, request_key_suffix);
+            let request_key = if within.is_empty() {
+                alloc::format!("{}:{}", node_id, request_key_suffix)
+            } else {
+                if !srcdoc.is_empty() {
+                    continue;
+                }
+                alloc::format!("/{:?}{}:{}:{}", within, page.current_url(), node_id, request_key_suffix)
+            };
             if tab
                 .requested_iframe_snapshots
                 .iter()
@@ -1285,8 +1307,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                 continue;
             }
 
-            let (mut w, mut h) = tab
-                .webview
+            let (mut w, mut h) = page
                 .node_bounds(node_id)
                 .map(|(_, _, w, h)| (w, h))
                 .unwrap_or((300, 150));
@@ -1315,6 +1336,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
             }
 
             candidates.push(IframeSnapshotCandidate {
+                within: within.clone(),
                 node_id,
                 src: src_label,
                 request_key,
@@ -1323,6 +1345,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                 height: h.max(1).min(1200) as u32,
                 runs_scripts: libwebview::sandbox::runs_scripts(dom, node_id),
             });
+        }
         }
     }
 
@@ -1349,6 +1372,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
             IframeSnapshotSource::Url(url) => {
                 crate::net_worker::submit(crate::net_worker::FetchRequest::IframeSnapshot {
                     tab_index,
+                    within: candidate.within,
                     node_id: candidate.node_id,
                     src: candidate.src,
                     url,

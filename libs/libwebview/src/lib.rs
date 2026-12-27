@@ -736,6 +736,7 @@ pub struct WebView {
     referrer_policy: js::ReferrerPolicy,
     title_dirty: bool,
     waiting_frames: Vec<(usize, String, String, alloc::boxed::Box<WebView>)>,
+    waiting_embedded: Vec<js::WaitingFrame>,
     /// All @keyframes blocks from the last parsed stylesheets (for animation tick).
     keyframes: Vec<css::KeyframeSet>,
     /// Cached layout tree for scroll re-renders (avoids full relayout on scroll).
@@ -943,6 +944,7 @@ impl WebView {
             referrer_policy: Default::default(),
             title_dirty: false,
             waiting_frames: Vec::new(),
+            waiting_embedded: Vec::new(),
             keyframes: Vec::new(),
             layout_root: None,
             last_render_scroll_y: 0,
@@ -1056,6 +1058,11 @@ impl WebView {
                 self.color_page(color);
             }
         }
+    }
+
+    /// Address of the document.
+    pub fn current_url(&self) -> &str {
+        &self.current_url
     }
 
     /// Set the current page URL.  Must be called before `set_html()` so that
@@ -1257,6 +1264,7 @@ impl WebView {
         self.scroll_offsets.clear();
         self.smooth_scrolls.clear();
         self.waiting_frames.clear();
+        self.waiting_embedded.clear();
         self.clear_late();
         self.frame_svg = None;
         self.selection_drag = None;
@@ -1981,6 +1989,7 @@ impl WebView {
         self.pending_tiles = false;
         self.clear_deferred_layout_state();
         self.waiting_frames.clear();
+        self.waiting_embedded.clear();
         if !self.headless {
             self.content_view.set_size(self.viewport_width.max(1) as u32, 1);
         }
@@ -2186,6 +2195,7 @@ impl WebView {
         for (id, src, requested, frame) in core::mem::take(&mut self.waiting_frames) {
             self.complete_frame_navigation(id, &src, &requested, frame);
         }
+        self.take_in_embedded();
         changed |= self.apply_late();
         self.update_child_pixels() || changed
     }
@@ -3012,6 +3022,7 @@ impl WebView {
     pub fn clear(&mut self) {
         self.renderer.clear_all();
         self.waiting_frames.clear();
+        self.waiting_embedded.clear();
         self.clear_late();
         self.frame_svg = None;
         self.images.clear();

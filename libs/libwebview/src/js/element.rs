@@ -2029,6 +2029,7 @@ mod position;
 mod frame_dom;
 mod inner_text;
 pub(super) mod live_frame;
+pub(crate) use live_frame::nested::Waiting as WaitingFrame;
 pub(super) mod parsed;
 
 fn install_iframe_shim(vm: &mut Vm, obj: &mut JsObject, src: &str, srcdoc: &str) {

@@ -105,6 +105,8 @@ pub(crate) enum FetchRequest {
     /// libwebview's iframe replacement image.
     IframeSnapshot {
         tab_index: usize,
+        /// Frame elements that lead to the page with the frame.
+        within: Vec<usize>,
         node_id: usize,
         src: String,
         url: Url,
@@ -213,6 +215,7 @@ pub(crate) enum FetchResult {
     /// Iframe document fetch completed.
     IframeSnapshotDone {
         tab_index: usize,
+        within: Vec<usize>,
         node_id: usize,
         src: String,
         url: Url,
@@ -669,8 +672,13 @@ fn request_referrer(req: &FetchRequest) -> libwebview::js::Referrer {
         FetchRequest::Css { tab_index, href, .. } => (tab_index, Some(href)),
         FetchRequest::Image { tab_index, src, .. }
         | FetchRequest::Video { tab_index, src, .. }
-        | FetchRequest::IframeSnapshot { tab_index, src, .. }
         | FetchRequest::Script { tab_index, src, .. } => (tab_index, Some(src)),
+        FetchRequest::IframeSnapshot { tab_index, src, within, .. } => {
+            return crate::state().tabs.get(*tab_index)
+                .and_then(|tab| tab.webview.embedded_page(within))
+                .map(|page| page.referrer(Some(src.as_str())))
+                .unwrap_or_default();
+        }
         FetchRequest::Font { tab_index, .. } | FetchRequest::ModuleScript { tab_index, .. } => (tab_index, None),
     };
     crate::state().tabs.get(*tab_index)
@@ -2223,6 +2231,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
         }
         FetchRequest::IframeSnapshot {
             tab_index,
+            within,
             node_id,
             src,
             url,
@@ -2261,6 +2270,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                 );
                 enqueue_result(FetchResult::IframeSnapshotDone {
                     tab_index,
+                    within,
                     node_id,
                     src,
                     url,
@@ -2322,6 +2332,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     );
                     enqueue_result(FetchResult::IframeSnapshotDone {
                         tab_index,
+                        within,
                         node_id,
                         src,
                         url,
@@ -2351,6 +2362,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     );
                     enqueue_result(FetchResult::IframeSnapshotDone {
                         tab_index,
+                        within,
                         node_id,
                         src,
                         url,
@@ -2378,6 +2390,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     );
                     enqueue_result(FetchResult::IframeSnapshotDone {
                         tab_index,
+                        within,
                         node_id,
                         src,
                         url,

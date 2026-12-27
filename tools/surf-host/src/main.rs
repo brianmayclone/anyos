@@ -982,9 +982,35 @@ fn load_iframe_snapshots(
     load_web_fonts: bool,
     cookies: &mut HostCookieJar,
 ) -> bool {
-    let document_base = document_base(wv, base_url);
+    let mut places = wv.changed_embedded_pages();
+    places.insert(0, Vec::new());
+    let mut changed = false;
+    for within in places {
+        let Some(base) = (if within.is_empty() {
+            Some(base_url.to_owned())
+        } else {
+            wv.embedded_page(&within).map(|page| page.current_url().to_owned())
+        }) else {
+            continue;
+        };
+        changed |= load_frames_within(wv, &within, &base, js_enabled, image_backend, load_web_fonts, cookies);
+    }
+    changed
+}
+
+fn load_frames_within(
+    wv: &mut libwebview::WebView,
+    within: &[usize],
+    base_url: &str,
+    js_enabled: bool,
+    image_backend: ImageBackend,
+    load_web_fonts: bool,
+    cookies: &mut HostCookieJar,
+) -> bool {
     let frames = {
-        let Some(dom) = wv.dom() else {
+        let Some(page) = wv.embedded_page(within) else { return false };
+        let document_base = document_base(page, base_url);
+        let Some(dom) = page.dom() else {
             return false;
         };
         let mut frames = Vec::new();
@@ -1013,7 +1039,7 @@ fn load_iframe_snapshots(
                 continue;
             }
             let url = resolve_url(&document_base, src);
-            let (mut w, mut h) = wv
+            let (mut w, mut h) = page
                 .node_bounds(node_id)
                 .map(|(_, _, w, h)| (w, h))
                 .unwrap_or((300, 150));
@@ -1054,7 +1080,8 @@ fn load_iframe_snapshots(
 
     let mut changed = false;
     for (node_id, src, url, width, height, runs_scripts) in frames {
-        let key = (std::ptr::from_ref(&*wv) as usize, node_id, url.clone());
+        let Some(page) = wv.embedded_page(within) else { break };
+        let key = (std::ptr::from_ref(page) as usize, node_id, url.clone());
         if !LOADED_FRAMES.with_borrow_mut(|loaded| loaded.insert(key)) {
             continue;
         }
@@ -1072,6 +1099,10 @@ fn load_iframe_snapshots(
             load_web_fonts,
             cookies,
         ) {
+            if !within.is_empty() {
+                changed |= wv.complete_embedded_frame(within, node_id, src.trim(), &url, pixels, (w, h), Some(frame));
+                continue;
+            }
             wv.add_image(&image_key, pixels, w, h);
             if wv.complete_frame_navigation(node_id, src.trim(), &url, frame) {
                 eprintln!("[surf-host] attached live frame {node_id}");
@@ -1190,11 +1221,6 @@ fn render_iframe_snapshot(
         ImageBackend::Anyos => |source: &str| decode_image_scaled(&decode_data_uri(source)?, None, None, ImageBackend::Anyos),
     };
     frame.set_frame_image_renderers(frame_svg_markup, decode, Some(embedded));
-    if live::enabled() {
-        frame.js_runtime().set_xhr_worker(|job| {
-            std::thread::spawn(move || job.run());
-        });
-    }
     let picture = match image_backend {
         ImageBackend::Host => |data: &[u8]| decode_image_scaled(data, None, None, ImageBackend::Host),
         ImageBackend::Anyos => |data: &[u8]| decode_image_scaled(data, None, None, ImageBackend::Anyos),

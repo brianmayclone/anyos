@@ -9,6 +9,9 @@ fn panel() -> (WebView, usize) {
 fn panel_with_rows(width: u32, height: u32, rows: usize) -> (WebView, usize) {
     let url = "https://site.test/a/input.html";
     let (mut page, id) = parent();
+    // Embedders lay a page out in the size of its frame.
+    page.eval_js_for_devtools(&alloc::format!("f.style.width = '{width}px'; f.style.height = '{height}px'; f.style.border = '0'"));
+    page.relayout();
     let mut frame = WebView::new_headless(width, height);
     frame.set_url(url);
     frame.add_stylesheet(

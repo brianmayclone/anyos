@@ -2203,6 +2203,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
         }
         net_worker::FetchResult::IframeSnapshotDone {
             tab_index,
+            within,
             node_id,
             src,
             url,
@@ -2233,6 +2234,17 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
                 render_ms,
                 generation
             );
+            if !within.is_empty() {
+                let requested = ui::format_url(&url);
+                if !pixels.is_empty() && state().tabs[tab_index].webview.complete_embedded_frame(
+                    &within, node_id, &src, &requested, pixels, (render_width, render_height), child_frame,
+                ) {
+                    crate::surf_log!("[surf] completed embedded frame tab={} within={:?} node={}", tab_index, within, node_id);
+                    schedule_js_runtime_timer();
+                    request_image_refresh(tab_index);
+                }
+                return;
+            }
             let start_ms = anyos_std::sys::uptime_ms();
             let changed = resources::add_iframe_snapshot_pixels(
                 tab_index,

@@ -1,5 +1,5 @@
-//! Cross-origin frames exchange serialized data only. No child object or
-//! function is installed in its parent's VM (or vice versa).
+//! Frames exchange messages as serialized data. No child object or function of
+//! another origin is installed in its parent's VM (or vice versa).
 use super::*;
 use crate::js::{self, JsRuntime};
 use alloc::{rc::Rc, vec::Vec};
@@ -65,12 +65,17 @@ fn post_parent(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn post_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let receiver = vm.current_this.clone();
     let frame = get_bridge(vm).and_then(|b| b.live_frames.iter().find_map(|(&id, frame)| {
-        (frame.isolated && frame.target.get_property("contentWindow").strict_eq(&receiver)).then_some(id)
+        (frame.target.get_property("contentWindow").strict_eq(&receiver)).then_some(id)
     }));
     if frame.is_some() {
         post_window(vm, args, frame);
     }
     JsValue::Undefined
+}
+
+/// Let scripts of the page send messages to the page in the frame.
+pub(super) fn reach(frame: &JsValue) {
+    frame.get_property("contentWindow").set_property("postMessage".into(), native_fn("postMessage", post_child));
 }
 
 /// Send to an embedded page, or without one to the page around this one.
@@ -88,7 +93,7 @@ pub(super) fn send(vm: &mut Vm, frame: Option<usize>, post: Post) {
         return;
     };
     let open = b.live_frames.get(&id).is_some_and(|frame| {
-        frame.isolated
+        frame.page.js_runtime.parent_messages.is_some()
             && frame.is_current()
             && frame.attached(b.dom(), id)
             && !matches!(&post.to, To::Window(target) if target != "*" && !same_origin(target, &frame.page.current_url))
@@ -140,8 +145,7 @@ fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some(id) = node {
         if !get_bridge(vm).is_some_and(|b| {
             b.live_frames.get(&id).is_some_and(|f| {
-                f.isolated
-                    && f.attached(b.dom(), id)
+                f.attached(b.dom(), id)
                     && f.target.get_property("contentWindow").strict_eq(&source)
             })
         }) {
@@ -167,7 +171,7 @@ impl JsRuntime {
     pub(in crate::js) fn drain_frame_messages(&mut self, dom: &Dom) {
         let mut batch = Vec::new();
         for (&id, frame) in &self.live_frames {
-            if !frame.isolated || !frame.attached(dom, id) {
+            if !frame.attached(dom, id) {
                 continue;
             }
             let Some(queue) = &frame.page.js_runtime.parent_messages else {
@@ -192,13 +196,7 @@ impl JsRuntime {
 
 impl LiveFrame {
     pub(super) fn has_outgoing_messages(&self) -> bool {
-        self.isolated
-            && self
-                .page
-                .js_runtime
-                .parent_messages
-                .as_ref()
-                .is_some_and(|q| !q.borrow().is_empty())
+        self.page.js_runtime.parent_messages.as_ref().is_some_and(|q| !q.borrow().is_empty())
     }
 }
 
@@ -209,7 +207,7 @@ impl WebView {
         }
         let (left, top, w, h) = self.node_bounds(id)?;
         let frame = self.js_runtime.live_frames.get_mut(&id)?;
-        if !frame.isolated
+        if frame.projection.is_some()
             || !self
                 .dom_val
                 .as_ref()
@@ -245,6 +243,8 @@ impl WebView {
         let Some((frame, x, y)) = self.frame_at(id, x, y) else { return false };
         frame.page.dispatch_click_at_viewport(x, y, frame.scroll_y);
         frame.dirty = true;
+        // Its objects are shared, so its layout is brought up to date with them.
+        frame.layout_pending |= !frame.isolated;
         self.update_child_pixels();
         true
     }
@@ -272,8 +272,7 @@ impl WebView {
         mut child: Box<WebView>,
     ) {
         child.js_runtime.own_document_realm();
-        let proxy = target.get_property("contentWindow");
-        proxy.set_property("postMessage".into(), native_fn("postMessage", post_child));
+        reach(&target);
         let frame = LiveFrame {
             page: child,
             isolated: true,
@@ -292,9 +291,39 @@ impl WebView {
             projection: None,
             dense: Default::default(),
             exported: 0,
+            searched: (0, 0),
         };
         self.js_runtime.live_frames.insert(id, frame);
     }
+}
+
+#[test]
+fn a_frame_of_the_same_site_exchanges_messages_and_takes_clicks() {
+    let (mut owner, id) = super::tests::parent();
+    owner.eval_js_for_devtools("f.onload = null; addEventListener('message', e => { heard = [e.data, e.origin, e.source === f.contentWindow].join(); \
+        if (e.data === 'ready') f.contentWindow.postMessage('welcome', '*'); })");
+    let mut child = WebView::new_headless(300, 150);
+    child.set_url("https://site.test/a/input.html");
+    child.set_html_dom_only("<body style='margin:0'><button style='display:block;width:200px;height:80px'>OK</button></body>");
+    child.enable_frame_messaging();
+    child.enable_html_clicks("");
+    child.execute_js(&[String::from("addEventListener('message', e => { document.title = e.data; }); parent.postMessage('ready', '*');
+        document.querySelector('button').onclick = () => { document.body.style.background = '#ff0000'; parent.postMessage(document.title, 'https://site.test'); }")]);
+    assert!(owner.complete_frame_navigation(id, "input.html", "https://site.test/a/input.html", Box::new(child)));
+    let mut heard = |owner: &mut WebView| {
+        for _ in 0..6 {
+            owner.run_timers_with_budget(16, 32);
+        }
+        owner.eval_js_for_devtools("heard");
+        owner.js_console().last().cloned().unwrap()
+    };
+    assert_eq!(heard(&mut owner), "< ready,https://site.test,true");
+    owner.relayout();
+    let (x, y, ..) = owner.node_bounds(id).unwrap();
+    assert!(owner.dispatch_frame_click(id, x + 20, y + 20));
+    assert_eq!(heard(&mut owner), "< welcome,https://site.test,true");
+    let picture = owner.images.peek(&crate::iframe_snapshot_key(id)).unwrap();
+    assert_eq!(picture.pixels[120 * 300 + 250], 0xFFFF0000);
 }
 
 #[test]

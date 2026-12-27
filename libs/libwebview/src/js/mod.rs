@@ -15,6 +15,7 @@ mod document;
 mod node_iterator;
 mod tree_walker;
 mod element;
+pub(crate) use element::WaitingFrame;
 mod computed;
 pub(crate) mod forced;
 pub(crate) mod form_data;
