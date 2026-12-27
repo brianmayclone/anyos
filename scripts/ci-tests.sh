@@ -11,7 +11,7 @@ for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.r
             tests/compat/{exfat_timestamps,linux_maps,store,xz_stream,virpipe,x11_protocol,x11_clipboard,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations,windows_api_set}.rs \
             drivers/storage/ide/prd.rs tests/drivers/{ps2,ps2_led,aml_pci,lpss,xhci_legacy,notebook,intel_wlan,quz_mac,pci_missing,amd_pad}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
             tests/graphics/{service,lxe_venus,venus_aperture,venus_queue,virgl_commands,routing,gpu_contexts,gpu_shaders,gpu_subimages,gpu_surface}.rs \
-            tests/graphics/{gl_framebuffer,gl_targets,shader_execution,shader_jit,spirv_shaders,nvidia_encode,nvidia_gp108,video_clock,motion,glassy_native,png_gray}.rs \
+            tests/graphics/{gl_framebuffer,gl_targets,gl_shadow_size,shader_execution,shader_jit,spirv_shaders,nvidia_encode,nvidia_gp108,video_clock,motion,glassy_native,png_gray}.rs \
             tests/drivers/{atheros,displayport,elf_module,hda_route,i219,i2c_sleep,intel_aux,intel_cavs,intel_pmt,iwl_reconnect,mouse_queue,platform,realtek}.rs \
             tests/drivers/{rts522a,smsc95xx,synaptics,synaptics_xhci,trial,uas,usb4_dp,usb4_nhi,usb_classes,visit}.rs \
             tests/power/ec.rs tests/fat_volume.rs tests/permdialog.rs tests/security/protected_paths.rs \

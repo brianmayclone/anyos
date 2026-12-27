@@ -145,7 +145,7 @@ pub struct GlContext {
     /// Shadow depth texture id (0 = not created yet).
     pub shadow_depth_tex_id: u32,
     /// Shadow map resolution.
-    pub shadow_map_size: u32,
+    pub shadow_map_size: crate::shadow_size::MapSize,
     /// Latest fitted light view matrix.
     pub shadow_light_view: [f32; 16],
     /// Latest fitted light projection matrix.
@@ -250,7 +250,7 @@ impl GlContext {
             shadow_pass_active: false,
             shadow_fbo_id: 0,
             shadow_depth_tex_id: 0,
-            shadow_map_size: 1024,
+            shadow_map_size: crate::shadow_size::MapSize::new(),
             shadow_light_view: [0.0; 16],
             shadow_light_proj: [0.0; 16],
             shadow_light_mvp: [0.0; 16],

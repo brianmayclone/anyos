@@ -155,7 +155,8 @@ pub fn ensure_resources() {
         return;
     }
 
-    let size = c.shadow_map_size;
+    // Drivers have a map of their own, this one is for the rasterizer.
+    let size = crate::shadow_size::PLAIN;
 
     let mut tex = [0u32; 1];
     crate::glGenTextures(1, tex.as_mut_ptr());
@@ -223,7 +224,11 @@ pub fn begin_pass(
             d.drv_shadow_bind?;
             d.drv_shadow_begin
         }) else { return 0; };
-        if begin(c.shadow_map_size, c.shadow_map_size) == 0 {
+        let made = |c: &crate::state::GlContext| {
+            let size = c.shadow_map_size.now(true);
+            begin(size, size) != 0
+        };
+        if !made(c) && !(c.shadow_map_size.refused() && made(c)) {
             c.shadow_map_ready = false;
             return 0;
         }
@@ -238,7 +243,8 @@ pub fn begin_pass(
 
     c.shadow_prev_viewport = [c.viewport_x, c.viewport_y, c.viewport_w, c.viewport_h];
     crate::glBindFramebuffer(GL_FRAMEBUFFER, c.shadow_fbo_id);
-    crate::glViewport(0, 0, c.shadow_map_size as i32, c.shadow_map_size as i32);
+    let size = c.shadow_map_size.now(unsafe { crate::USE_HW_BACKEND }) as i32;
+    crate::glViewport(0, 0, size, size);
 
     if !unsafe { crate::USE_HW_BACKEND } {
         crate::glClear(GL_DEPTH_BUFFER_BIT);

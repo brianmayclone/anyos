@@ -553,6 +553,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--night") {
                 s.demo = Some(demo::night::night(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--shadows") {
+                s.demo = Some(demo::shadows::shadows(s, opts.contains("--shadow-map=")));
+            }
             if opts.split_whitespace().any(|arg| arg == "--siege") {
                 s.demo = Some(demo::siege::siege(s));
             }
@@ -798,6 +801,10 @@ fn main() {
         }
         if let Some(n) = number("--snow=") {
             s.sim.weather.snow = n as f32 / 100.0;
+        }
+        // --shadow-map=2048: pixels to each side.
+        if let Some(n) = number("--shadow-map=") {
+            s.renderer.shadow_map = n as u32;
         }
         // --sight=500: blocks up to there.
         if let Some(n) = number("--sight=") {

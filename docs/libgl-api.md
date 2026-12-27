@@ -631,6 +631,8 @@ pub fn shadow_get_light_mvp() -> *const f32;
 /// Whether a shadow map is available this frame.
 pub fn shadow_available() -> bool;
 
+/// Ask for a map of 1024, 2048 or 4096 pixels from the next pass on. Returns the size in use.
+pub fn shadow_set_map_size(size: u32) -> u32;
 /// Texture unit where shadow map is bound (always 7).
 pub fn shadow_get_unit() -> u32;
 ```
@@ -911,6 +913,7 @@ Shadow mapping is hardware-only (no-op on SW rasterizer). The shadow pass render
 | `gl_shadow_pass_end` | `()` | End shadow pass; shadow map bound to sampler unit 7 |
 | `gl_shadow_get_light_mvp` | `() -> *const f32` | Get light MVP matrix (16 floats, column-major); null if no shadow |
 | `gl_shadow_available` | `() -> u32` | Whether a shadow map is available this frame (1/0) |
+| `gl_shadow_set_map_size` | `(size: u32) -> u32` | Ask for 1024, 2048 or 4096 pixels from the next pass on. A processor and a driver that cannot make a larger map stay at 1024. Returns the size in use |
 | `gl_shadow_get_unit` | `() -> u32` | Texture unit where shadow map is bound (always 7) |
 
 **Usage pattern:**

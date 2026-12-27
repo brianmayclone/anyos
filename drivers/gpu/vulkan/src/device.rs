@@ -19,6 +19,8 @@ pub struct Card {
     pub limits: vk::PhysicalDeviceLimits,
     /// Smooth levels of surfaces seen at a flat angle.
     pub anisotropy: bool,
+    /// The processor does the work of the card.
+    pub processor: bool,
     pub compressed: bool,
     /// Depth textures can be blended between their points.
     pub smooth_depth: bool,
@@ -82,6 +84,7 @@ impl Card {
             limits: about.limits,
             // Up to eight samples for one cost a processor most of its time.
             anisotropy: has.sampler_anisotropy != 0 && about.device_type != vk::PhysicalDeviceType::CPU,
+            processor: about.device_type == vk::PhysicalDeviceType::CPU,
             compressed: has.texture_compression_bc != 0,
             smooth_depth: depth.optimal_tiling_features.contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR),
             instance: instance.clone(), physical, device, family,

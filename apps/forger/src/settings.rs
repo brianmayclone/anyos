@@ -364,6 +364,15 @@ impl GameSettings {
         }
     }
 
+    /// Pixels of the shadow map, where a card draws it.
+    pub fn shadow_map(&self) -> u32 {
+        match self.shadow_quality {
+            ShadowQuality::Soft => 1024,
+            ShadowQuality::Balanced => 2048,
+            ShadowQuality::Crisp => 4096,
+        }
+    }
+
     pub fn set_graphics_quality_from_index(&mut self, index: u32) {
         self.graphics_quality = match index {
             0 => GraphicsQuality::Fast,

@@ -3,6 +3,16 @@
 
 type Mat4 = [f32; 16];
 
+/// Blocks to every side that a map of this size covers. Twice the size goes
+/// into both, distance and finer edges.
+pub fn reach(map: u32) -> f32 {
+    match map {
+        0..=1024 => 42.0,
+        1025..=2048 => 76.0,
+        _ => 110.0,
+    }
+}
+
 /// The map as it was drawn last.
 #[derive(Clone, Copy)]
 struct Drawn {

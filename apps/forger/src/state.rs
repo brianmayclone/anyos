@@ -186,6 +186,7 @@ pub fn apply_settings(s: &mut GameState) {
     s.renderer.set_shadow_quality(
         set.shadow_strength(),
         set.shadow_softness_scale(),
+        set.shadow_map(),
     );
     libgl_client::gl_resize(s.fb_w, s.fb_h);
     libgl_client::viewport(0, 0, s.fb_w as i32, s.fb_h as i32);
