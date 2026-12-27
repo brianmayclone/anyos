@@ -222,3 +222,4 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
  #order[data-on=no] .label{display:none}
  #order[data-on=no]{width:36px;padding:0;justify-content:center}
 }
+@media(max-width:350px){#newticket form:not(.reply){grid-template-columns:1fr}}
