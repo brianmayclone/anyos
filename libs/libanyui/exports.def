@@ -271,6 +271,8 @@ anyui_marshal_set_text
     anyui_clipboard_get
     anyui_clipboard_set_html
     anyui_clipboard_get_html
+    anyui_clipboard_set_secret
+    anyui_clipboard_get_marked
     anyui_get_size
     anyui_get_position
     anyui_get_abs_position

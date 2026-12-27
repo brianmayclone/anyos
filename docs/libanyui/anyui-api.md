@@ -1799,6 +1799,8 @@ System clipboard access for copy/paste between applications.
 fn clipboard_set(text: &str)                // Copy text to clipboard
 fn clipboard_set_bytes(data: &[u8])         // Copy raw bytes to clipboard
 fn clipboard_get(buf: &mut [u8]) -> u32     // Read clipboard; returns bytes read (0 if empty)
+fn clipboard_set_secret(text: &[u8])        // Copy a password: clipboard histories leave it out
+fn clipboard_get_marked(buf: &mut [u8]) -> (u32, bool) // Like clipboard_get, and whether the text must not be kept
 ```
 
 Example:

@@ -5386,11 +5386,29 @@ pub extern "C" fn anyui_clipboard_set(data: *const u8, len: u32) {
     }
 }
 
+/// Copy a text that clipboard histories must leave out, such as a password.
+#[no_mangle]
+pub extern "C" fn anyui_clipboard_set_secret(data: *const u8, len: u32) {
+    if !data.is_null() && len > 0 {
+        let slice = unsafe { core::slice::from_raw_parts(data, len as usize) };
+        compositor::clipboard_set_secret(slice);
+    }
+}
+
 /// Get text from the system clipboard. Returns number of bytes written.
 /// Returns 0 if clipboard is empty.
 #[no_mangle]
 pub extern "C" fn anyui_clipboard_get(out: *mut u8, capacity: u32) -> u32 {
-    if let Some(data) = compositor::clipboard_get() {
+    anyui_clipboard_get_marked(out, capacity, core::ptr::null_mut())
+}
+
+/// Like `anyui_clipboard_get`. `secret` becomes 1 if the text must not be kept.
+#[no_mangle]
+pub extern "C" fn anyui_clipboard_get_marked(out: *mut u8, capacity: u32, secret: *mut u32) -> u32 {
+    if let Some((data, marked)) = compositor::clipboard_get_marked() {
+        if !secret.is_null() {
+            unsafe { *secret = marked as u32 };
+        }
         let copy_len = data.len().min(capacity as usize);
         if !out.is_null() && copy_len > 0 {
             unsafe {

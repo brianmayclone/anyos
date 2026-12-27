@@ -13,6 +13,8 @@ pub(super) const BASE: u32 = 255 << 21;
 const WINDOW: u32 = BASE | 1;
 /// Asking the desktop for its clipboard at each key press would be too much.
 const LOOK_MS: u32 = 500;
+/// Password managers offer this format along with a password.
+const SECRET: &[u8] = b"x-kde-passwordManagerHint";
 const STRING: u32 = 31;
 const SELECTION_REQUEST: u8 = 30;
 const SELECTION_NOTIFY: u8 = 31;
@@ -222,16 +224,15 @@ impl Bridge {
     }
 
     fn hand_over(&mut self, content: Content) {
-        // anyOS keeps a history of what was copied. A password must not get
-        // into it, and there is no way yet to say so.
-        if content.secret {
-            return;
-        }
         let text = utf8(content.text);
         if text.is_empty() || text.len() > TEXT_BYTES {
             return;
         }
-        ui::clipboard_set_bytes(&text);
+        if content.secret {
+            ui::clipboard_set_secret(&text);
+        } else {
+            ui::clipboard_set_bytes(&text);
+        }
         if let Ok(html) = core::str::from_utf8(&content.html) {
             if !html.is_empty() {
                 ui::clipboard_set_html(html);
@@ -280,6 +281,9 @@ impl Bridge {
                 if html().is_some() {
                     names.push(b"text/html");
                 }
+                if marked_text().1 {
+                    names.push(SECRET);
+                }
                 let list = names.into_iter().flat_map(|name| state.intern(name).to_le_bytes()).collect();
                 Some((4, 32, list))
             }
@@ -292,6 +296,7 @@ impl Bridge {
                 let bytes = text.chars().map(|c| u8::try_from(c as u32).ok()).collect::<Option<Vec<u8>>>()?;
                 Some((STRING, 8, bytes))
             }
+            SECRET => marked_text().1.then(|| (wanted, 8, b"secret".to_vec())),
             b"text/html" => Some((wanted, 8, html()?.into_bytes())),
             _ => None,
         }
@@ -322,7 +327,7 @@ fn offered(state: &State, list: &[u8]) -> Offer {
         match state.name(id(atom, 0)).as_deref() {
             Some(b"UTF8_STRING") => offer.text = true,
             Some(b"text/html") => offer.html = true,
-            Some(b"x-kde-passwordManagerHint") => offer.secret = true,
+            Some(SECRET) => offer.secret = true,
             _ => {}
         }
     }
@@ -330,10 +335,15 @@ fn offered(state: &State, list: &[u8]) -> Offer {
 }
 
 fn desktop_text() -> Vec<u8> {
+    marked_text().0
+}
+
+/// The text, and whether it must not be kept.
+fn marked_text() -> (Vec<u8>, bool) {
     let mut text = alloc::vec![0; TEXT_BYTES];
-    let n = ui::clipboard_get(&mut text) as usize;
-    text.truncate(n);
-    text
+    let (n, secret) = ui::clipboard_get_marked(&mut text);
+    text.truncate(n as usize);
+    (text, secret)
 }
 
 /// Some programs send the final zero of a C string too.

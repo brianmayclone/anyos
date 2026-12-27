@@ -509,7 +509,8 @@ impl TrayClient {
         let mut format = 0;
         let n = (raw::exports().get_clipboard)(
             self.channel_id, self.sub_id, buf.as_mut_ptr(), buf.len() as u32, &mut format);
-        if format == 0 { (n as usize).min(buf.len()) } else { 0 }
+        // 3: a text that nobody may keep, such as a password
+        if matches!(format, 0 | 3) { (n as usize).min(buf.len()) } else { 0 }
     }
 
     /// Replace the clipboard with this text, up to 64 KiB.

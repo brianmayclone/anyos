@@ -493,6 +493,8 @@ struct AnyuiLib {
     clipboard_get: extern "C" fn(*mut u8, u32) -> u32,
     clipboard_set_html: extern "C" fn(*const u8, u32),
     clipboard_get_html: extern "C" fn(*mut u8, u32) -> u32,
+    clipboard_set_secret: extern "C" fn(*const u8, u32),
+    clipboard_get_marked: extern "C" fn(*mut u8, u32, *mut u32) -> u32,
     // Size/Position query
     get_size: extern "C" fn(u32, *mut u32, *mut u32),
     get_position: extern "C" fn(u32, *mut i32, *mut i32),
@@ -955,6 +957,8 @@ pub fn init() -> bool {
             clipboard_get: resolve(&handle, "anyui_clipboard_get"),
             clipboard_set_html: resolve(&handle, "anyui_clipboard_set_html"),
             clipboard_get_html: resolve(&handle, "anyui_clipboard_get_html"),
+            clipboard_set_secret: resolve(&handle, "anyui_clipboard_set_secret"),
+            clipboard_get_marked: resolve(&handle, "anyui_clipboard_get_marked"),
             // Size/Position query
             get_size: resolve(&handle, "anyui_get_size"),
             get_position: resolve(&handle, "anyui_get_position"),
@@ -2397,6 +2401,18 @@ pub fn clipboard_get_html() -> Option<alloc::string::String> {
 /// Returns the number of bytes written, or 0 if clipboard is empty.
 pub fn clipboard_get(buf: &mut [u8]) -> u32 {
     (lib().clipboard_get)(buf.as_mut_ptr(), buf.len() as u32)
+}
+
+/// Copy a text that clipboard histories must leave out, such as a password.
+pub fn clipboard_set_secret(text: &[u8]) {
+    (lib().clipboard_set_secret)(text.as_ptr(), text.len() as u32);
+}
+
+/// Like [`clipboard_get`], and whether the text must not be kept.
+pub fn clipboard_get_marked(buf: &mut [u8]) -> (u32, bool) {
+    let mut secret = 0;
+    let len = (lib().clipboard_get_marked)(buf.as_mut_ptr(), buf.len() as u32, &mut secret);
+    (len, secret != 0)
 }
 
 // ══════════════════════════════════════════════════════════════════════
