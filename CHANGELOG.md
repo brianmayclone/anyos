@@ -28,6 +28,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** rules that a page writes for one other browser only, such as the Internet Explorer, no longer apply. They made boxes too large.
 - **Surf:** the small arrow behind a link stands at its end when the link goes on in the next line, as on the pages of MDN.
 - **Surf:** the download page of Node.js works. Scripts with private fields in classes failed when a class called its parent in a certain way.
+- **Surf:** pages that send you on with `window.location = …` now do so. Until now you stayed on the empty page in between, for example at the download of Godot.
 - **Surf:** pictures and texts that a page centres by half the height of a flexible column sit in their place, and pages that use the old name `-webkit-flex` show their menus. Seen on the download page of Opera.
 - **Surf:** pages with very large scripts no longer close the tab or mix up names. The download page of Discord did.
 - **Surf:** an error in an `async` function of a page no longer stops the code that called it. The download page of TeamViewer showed an error message because of this.
