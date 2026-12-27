@@ -110,6 +110,8 @@ void cell_follows(NSControl *o, id v) {
 }
 @implementation NSControl (NSCells)
 + (Class)cellClass { return [NSActionCell class]; }
+// Holds for this class and those below it that have none of their own.
++ (void)setCellClass:(Class)c { class_replaceMethod(object_getClass(self), @selector(cellClass), imp_implementationWithBlock(^Class(id me) { return c; }), "#@:"); }
 - (NSCell *)cell { NSCell *c = objc_getAssociatedObject(self, &cell_key); if (!c) { c = [[[[self class] cellClass] alloc] init]; c->_value = [[self objectValue] retain]; [self setCell:c]; [c release]; } return c; }
 - (void)setCell:(NSCell *)c { [c setControlView:self]; objc_setAssociatedObject(self, &cell_key, c, OBJC_ASSOCIATION_RETAIN); }
 - (void)_adopt:(NSCell *)c { if (c->_font) [self setFont:c->_font]; [self setAlignment:c->_alignment]; if (c->_disabled) [self setEnabled:NO]; if (c->_action) [self setAction:c->_action]; if (c->_target) [self setTarget:c->_target]; if (c->_value && ![self isKindOfClass:[NSButton class]]) [self setObjectValue:c->_value]; }

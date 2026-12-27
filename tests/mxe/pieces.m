@@ -25,6 +25,11 @@ static int listed(char *out, const char *f, ...) { va_list a; va_start(a, f); in
 - (void)webView:(id)v didStartProvisionalNavigation:(id)n { started++; begun = n; }
 - (void)webView:(id)v didFailProvisionalNavigation:(id)n withError:(NSError *)e { same = begun == n; error = e; }
 @end
+@interface NSString (Patterns) - (BOOL)isLike:(NSString *)p; - (BOOL)isCaseInsensitiveLike:(NSString *)p; @end
+@interface OwnCell : NSTextFieldCell @end
+@implementation OwnCell @end
+@interface OwnSearch : NSSearchField @end
+@implementation OwnSearch @end
 int main(void) {
     @autoreleasepool {
         WKWebViewConfiguration *set = [[WKWebViewConfiguration alloc] init]; [[set userContentController] addUserScript:[[WKUserScript alloc] initWithSource:@"1" injectionTime:0 forMainFrameOnly:YES]];
@@ -66,6 +71,9 @@ int main(void) {
         [box setTitle:@"Colours"]; CHECK([[[box titleCell] stringValue] isEqual:@"Colours"]); [[box titleCell] setFont:[NSFont systemFontOfSize:20]]; CHECK([[box titleFont] pointSize] == 20);
         // Java asks whether there is a desktop.
         extern int SessionGetInfo(unsigned, unsigned *, unsigned *); unsigned session = 0, what = 0; CHECK(!SessionGetInfo(~0u, &session, &what) && session && what & 0x10);
+        CHECK([@"Mac OS X" isCaseInsensitiveLike:@"mac*"] && ![@"Mac OS X" isLike:@"mac*"] && [@"Mac" isLike:@"M?c"]);
+        // Toolkits put cells of their own into the controls.
+        CHECK([OwnSearch cellClass] != [OwnCell class]); [OwnSearch setCellClass:[OwnCell class]]; CHECK([OwnSearch cellClass] == [OwnCell class] && [NSSearchField cellClass] != [OwnCell class] && [[[[OwnSearch alloc] initWithFrame:NSMakeRect(0, 0, 90, 20)] cell] isKindOfClass:[OwnCell class]]);
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

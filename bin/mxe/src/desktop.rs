@@ -1082,6 +1082,8 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
         println!("mxe: no display");
         return false;
     }
+    // The program drops what a window may not have while another one is modal.
+    ui::Window::block_owners_only(true);
     i18n::init();
     let scale = ui::theme::get_scale_factor();
     let (mut w, mut h) = (0, 0);

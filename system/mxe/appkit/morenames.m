@@ -9,3 +9,10 @@ NAME(NSFontWidthTrait, "NSCTFontProportionTrait")
 NAME(NSPICTPboardType, "Apple PICT pasteboard type")
 NAME(NSPrintSavePath, "NSSavePath")
 NAME(NSWorkspaceSessionDidBecomeActiveNotification, "NSWorkspaceSessionDidBecomeActiveNotification")
+
+// Input methods belong to the desktop, there is no manager to talk to.
+@interface NSInputManager : NSObject
+@end
+@implementation NSInputManager
++ (NSInputManager *)currentInputManager { return nil; }
+@end

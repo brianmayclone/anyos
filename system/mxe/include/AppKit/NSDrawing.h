@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 typedef NSString *NSColorSpaceName;
 APPKIT_EXTERN NSColorSpaceName const NSCalibratedRGBColorSpace, NSDeviceRGBColorSpace, NSCalibratedWhiteColorSpace, NSDeviceWhiteColorSpace, NSPatternColorSpace, NSNamedColorSpace;
 
+@class NSImage;
 @interface NSColor : NSObject <NSCopying, NSSecureCoding>
 @property (readonly) NSInteger type;
 + (NSColor *)colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
@@ -26,6 +27,8 @@ APPKIT_EXTERN NSColorSpaceName const NSCalibratedRGBColorSpace, NSDeviceRGBColor
 - (nullable NSColor *)blendedColorWithFraction:(CGFloat)f ofColor:(NSColor *)c;
 - (nullable NSColor *)colorUsingColorSpaceName:(nullable NSColorSpaceName)n;
 @property (readonly) NSColorSpaceName colorSpaceName;
++ (NSColor *)colorWithPatternImage:(NSImage *)i;
+@property (readonly, strong, nullable) NSImage *patternImage;
 - (void)getRed:(nullable CGFloat *)r green:(nullable CGFloat *)g blue:(nullable CGFloat *)b alpha:(nullable CGFloat *)a;
 - (void)getHue:(nullable CGFloat *)h saturation:(nullable CGFloat *)s brightness:(nullable CGFloat *)b alpha:(nullable CGFloat *)a;
 - (void)set;

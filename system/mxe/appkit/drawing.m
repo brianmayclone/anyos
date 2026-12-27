@@ -1,4 +1,6 @@
 // Colours, paths, gradients and text on top of CoreGraphics and CoreText.
+#import "textlines.h"
+#import "color.h"
 #import "kit.h"
 #include <stdarg.h>
 
@@ -6,8 +8,6 @@ NAMED(NSCalibratedRGBColorSpace, "NSCalibratedRGBColorSpace") NAMED(NSDeviceRGBC
 
 // ---- Colours
 
-@interface NSColor () { CGFloat _v[4]; int _system; CGColorRef _made; int _madeFor; }
-@end
 // Colours of the system: their value in the light and in the dark look (ARGB).
 static const struct { const char *name; uint32_t light, dark; } table[] = {{"", 0, 0},
 #define LOOKS(X) X(unemphasizedSelectedTextBackgroundColor, 0xffdcdcde, 0xff46464a) X(unemphasizedSelectedTextColor, 0xff1d1d1f, 0xffe6e6e6) X(secondarySelectedControlColor, 0xffdcdcde, 0xff46464a) X(alternateSelectedControlColor, 0xff0a64d8, 0xff0a5fcc) X(highlightColor, 0xffffffff, 0xffb4b4b4) X(shadowColor, 0xff000000, 0xff000000) X(controlHighlightColor, 0xffe6e6e8, 0xff505054) X(controlLightHighlightColor, 0xffffffff, 0xff6c6c70) X(controlShadowColor, 0xffa0a0a5, 0xff2c2c2e) X(controlDarkShadowColor, 0xff6e6e73, 0xff1c1c1e) X(findHighlightColor, 0xffffff00, 0xffffff00) X(labelColor, 0xff1d1d1f, 0xffe6e6e6) X(secondaryLabelColor, 0xff6e6e73, 0xff969696) X(tertiaryLabelColor, 0xffa0a0a5, 0xff6c6c70) X(quaternaryLabelColor, 0xffc7c7cc, 0xff48484a) X(linkColor, 0xff0a64d8, 0xff4da3ff) X(placeholderTextColor, 0xffa0a0a5, 0xff6c6c70) X(windowFrameTextColor, 0xff1d1d1f, 0xffe6e6e6) X(selectedMenuItemTextColor, 0xffffffff, 0xffffffff) X(alternateSelectedControlTextColor, 0xffffffff, 0xffffffff) X(headerTextColor, 0xff1d1d1f, 0xffe6e6e6) X(separatorColor, 0xffd1d1d6, 0xff3d3d3d) X(gridColor, 0xffe5e5ea, 0xff333333) X(headerColor, 0xfff5f5f7, 0xff2a2a2c) X(knobColor, 0xffc2c2c6, 0xff5a5a5e) X(selectedKnobColor, 0xffa0a0a5, 0xff7a7a7e) X(scrollBarColor, 0xfff5f5f7, 0xff1e1e1e) X(windowFrameColor, 0xffd1d1d6, 0xff3d3d3d) X(windowBackgroundColor, 0xfff5f5f7, 0xff1e1e1e) X(underPageBackgroundColor, 0xffe5e5ea, 0xff141414) X(controlBackgroundColor, 0xffffffff, 0xff252526) X(selectedContentBackgroundColor, 0xff007aff, 0xff007aff) X(unemphasizedSelectedContentBackgroundColor, 0xffdcdce0, 0xff464646) X(textColor, 0xff1d1d1f, 0xffe6e6e6) X(textBackgroundColor, 0xffffffff, 0xff1e1e1e) X(selectedTextColor, 0xff1d1d1f, 0xffffffff) X(selectedTextBackgroundColor, 0xffb3d7ff, 0xff264f78) X(controlColor, 0xffffffff, 0xff3c3c3c) X(controlTextColor, 0xff1d1d1f, 0xffe6e6e6) X(selectedControlColor, 0xffb3d7ff, 0xff264f78) X(selectedControlTextColor, 0xff1d1d1f, 0xffffffff) X(disabledControlTextColor, 0xffa0a0a5, 0xff5a5a5a) X(keyboardFocusIndicatorColor, 0xff007aff, 0xff007aff) X(controlAccentColor, 0xff007aff, 0xff007aff) \
@@ -237,8 +237,7 @@ EACH(X)
 
 NAMED(NSBackgroundColorAttributeName, "NSBackgroundColor") NAMED(NSForegroundColorAttributeName, "NSColor") NAMED(NSFontAttributeName, "NSFont") NAMED(NSParagraphStyleAttributeName, "NSParagraphStyle") NAMED(NSLigatureAttributeName, "NSLigature") NAMED(NSKernAttributeName, "NSKern") NAMED(NSStrikethroughStyleAttributeName, "NSStrikethrough") NAMED(NSUnderlineStyleAttributeName, "NSUnderline") NAMED(NSStrokeColorAttributeName, "NSStrokeColor") NAMED(NSStrokeWidthAttributeName, "NSStrokeWidth") NAMED(NSShadowAttributeName, "NSShadow") NAMED(NSAttachmentAttributeName, "NSAttachment") NAMED(NSLinkAttributeName, "NSLink") NAMED(NSBaselineOffsetAttributeName, "NSBaselineOffset") NAMED(NSUnderlineColorAttributeName, "NSUnderlineColor") NAMED(NSStrikethroughColorAttributeName, "NSStrikethroughColor") NAMED(NSToolTipAttributeName, "NSToolTip") NAMED(NSCursorAttributeName, "NSCursor")
 
-// CoreText has names of its own for colours.
-static NSAttributedString *for_core_text(NSAttributedString *s) {
+NSAttributedString *for_core_text(NSAttributedString *s) {
   NSMutableAttributedString *m = [[[NSMutableAttributedString alloc] initWithAttributedString:s] autorelease]; NSUInteger n = [m length]; struct { NSString *from; CFStringRef to; } names[] = {{NSForegroundColorAttributeName, kCTForegroundColorAttributeName}, {NSBackgroundColorAttributeName, kCTBackgroundColorAttributeName}, {NSUnderlineColorAttributeName, kCTUnderlineColorAttributeName}, {NSStrokeColorAttributeName, kCTStrokeColorAttributeName}};
   for (NSUInteger i = 0; i < n;) { NSRange r; NSDictionary *a = [s attributesAtIndex:i effectiveRange:&r]; if (![a objectForKey:NSFontAttributeName]) [m addAttribute:NSFontAttributeName value:[NSFont fontWithName:@"Helvetica" size:12] range:r]; for (int k = 0; k < 4; k++) { id c = [a objectForKey:names[k].from]; if ([c isKindOfClass:[NSColor class]]) [m addAttribute:(id)names[k].to value:(id)[c CGColor] range:r]; } i = NSMaxRange(r); } return m;
 }
@@ -246,12 +245,21 @@ static CTFrameRef laid_out(NSAttributedString *s, NSSize size, CGSize *used) {
   CTFramesetterRef f = CTFramesetterCreateWithAttributedString((CFAttributedStringRef)for_core_text(s)); CGSize most = CGSizeMake(size.width > 0 ? size.width : CGFLOAT_MAX, size.height > 0 ? size.height : CGFLOAT_MAX); CGSize u = CTFramesetterSuggestFrameSizeWithConstraints(f, CFRangeMake(0, 0), NULL, most, NULL); if (used) *used = CGSizeMake(ceil(u.width), ceil(u.height));
   CGPathRef p = CGPathCreateWithRect(CGRectMake(0, 0, size.width > 0 && size.width < 1e6 ? size.width : ceil(u.width) + 1, ceil(u.height) + 1), NULL); CTFrameRef r = CTFramesetterCreateFrame(f, CFRangeMake(0, 0), p, NULL); CGPathRelease(p); CFRelease(f); return (CTFrameRef)CFAutorelease(r);
 }
+static void strike(CTRunRef r, CGPoint at, CGContextRef c) {
+  NSDictionary *a = (NSDictionary *)CTRunGetAttributes(r); if (![[a objectForKey:NSStrikethroughStyleAttributeName] intValue] || !CTRunGetGlyphCount(r)) return;
+  NSFont *f = [a objectForKey:NSFontAttributeName]; NSColor *k = [a objectForKey:NSStrikethroughColorAttributeName]; if (!k) k = [a objectForKey:NSForegroundColorAttributeName];
+  CGContextSetFillColorWithColor(c, [k ? k : [NSColor blackColor] CGColor]); CGContextFillRect(c, CGRectMake(at.x + CTRunGetPositionsPtr(r)[0].x, at.y + [f xHeight] / 2, CTRunGetTypographicBounds(r, CFRangeMake(0, 0), NULL, NULL, NULL), fmax(1, [f underlineThickness])));
+}
+void draw_line(CTLineRef l, CGPoint at, CGContextRef c) {
+  for (id r in (NSArray *)CTLineGetGlyphRuns(l)) {
+    NSShadow *s = [(NSDictionary *)CTRunGetAttributes((CTRunRef)r) objectForKey:NSShadowAttributeName]; CGContextSaveGState(c); if ([s isKindOfClass:[NSShadow class]]) CGContextSetShadowWithColor(c, s.shadowOffset, s.shadowBlurRadius, [s.shadowColor CGColor]);
+    CGContextSetTextPosition(c, at.x, at.y); CTRunDraw((CTRunRef)r, c, CFRangeMake(0, 0)); strike((CTRunRef)r, at, c); CGContextRestoreGState(c);
+  }
+}
 // Lines run downwards from the upper edge, in both kinds of views.
 static void show(CTFrameRef f, CGContextRef c, CGFloat x, CGFloat top, BOOL flipped) {
   NSArray *lines = (NSArray *)CTFrameGetLines(f); NSUInteger n = [lines count], i = 0; if (!n) return; CGPoint *o = malloc(n * sizeof *o); CTFrameGetLineOrigins(f, CFRangeMake(0, 0), o); CGFloat h = CGPathGetBoundingBox(CTFrameGetPath(f)).size.height; CGContextSaveGState(c); CGContextTranslateCTM(c, x, top); if (flipped) CGContextScaleCTM(c, 1, -1); CGContextSetTextMatrix(c, CGAffineTransformIdentity);
-  for (id l in lines) { CGPoint at = CGPointMake(o[i].x, o[i].y - h); i++; for (id r in (NSArray *)CTLineGetGlyphRuns((CTLineRef)l)) { NSDictionary *a = (NSDictionary *)CTRunGetAttributes((CTRunRef)r); NSShadow *s = [a objectForKey:NSShadowAttributeName]; CGContextSaveGState(c); [s isKindOfClass:[NSShadow class]] ? CGContextSetShadowWithColor(c, s.shadowOffset, s.shadowBlurRadius, [s.shadowColor CGColor]) : (void)0; CGContextSetTextPosition(c, at.x, at.y); CTRunDraw((CTRunRef)r, c, CFRangeMake(0, 0));
-      if ([[a objectForKey:NSStrikethroughStyleAttributeName] intValue]) { NSFont *g = [a objectForKey:NSFontAttributeName]; NSColor *k = [a objectForKey:NSStrikethroughColorAttributeName]; if (!k) k = [a objectForKey:NSForegroundColorAttributeName]; CGContextSetFillColorWithColor(c, [k ? k : [NSColor blackColor] CGColor]); if (CTRunGetGlyphCount((CTRunRef)r)) CGContextFillRect(c, CGRectMake(at.x + CTRunGetPositionsPtr((CTRunRef)r)[0].x, at.y + [g xHeight] / 2, CTRunGetTypographicBounds((CTRunRef)r, CFRangeMake(0, 0), NULL, NULL, NULL), fmax(1, [g underlineThickness]))); }
-      CGContextRestoreGState(c); } }
+  for (id l in lines) { draw_line((CTLineRef)l, CGPointMake(o[i].x, o[i].y - h), c); i++; }
   CGContextRestoreGState(c); free(o);
 }
 @implementation NSAttributedString (NSStringDrawing)

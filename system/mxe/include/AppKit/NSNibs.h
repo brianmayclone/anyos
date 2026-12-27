@@ -117,7 +117,7 @@ typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitConten
 @interface NSControl (NSCells)
 @property (strong, nullable) NSFormatter *formatter;
 @property (strong, nullable) NSCell *cell;
-+ (nullable Class)cellClass;
++ (nullable Class)cellClass; + (void)setCellClass:(nullable Class)c;
 @end
 
 @interface NSStepper : NSControl

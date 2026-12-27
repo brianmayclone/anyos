@@ -520,6 +520,7 @@ struct AnyuiLib {
     set_modal: extern "C" fn(u32, u32),
     clear_modal: extern "C" fn(u32),
     keep_above: Option<extern "C" fn(u32, u32)>,
+    block_owners_only: Option<extern "C" fn(u32)>,
     set_maximized: Option<extern "C" fn(u32, u32)>,
     // Tray icon
     add_status_icon_fn: extern "C" fn(u32, *const u32),
@@ -980,6 +981,7 @@ pub fn init() -> bool {
             set_modal: resolve(&handle, "anyui_set_modal"),
             clear_modal: resolve(&handle, "anyui_clear_modal"),
             keep_above: resolve_optional(&handle, "anyui_keep_above"),
+            block_owners_only: resolve_optional(&handle, "anyui_block_owners_only"),
             set_maximized: resolve_optional(&handle, "anyui_set_maximized"),
             // Tray icon
             add_status_icon_fn: resolve(&handle, "anyui_add_status_icon"),

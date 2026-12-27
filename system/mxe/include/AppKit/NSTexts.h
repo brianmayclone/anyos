@@ -36,6 +36,39 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 - (NSRect)usedRectForTextContainer:(NSTextContainer *)c;
 - (CGFloat)defaultLineHeightForFont:(NSFont *)f;
 @end
+// Every UTF-16 unit counts as one glyph.
+@interface NSLayoutManager (NSGlyphs)
+@property (readonly) NSUInteger numberOfGlyphs, firstUnlaidCharacterIndex, firstUnlaidGlyphIndex;
+@property (readonly) NSRect extraLineFragmentRect, extraLineFragmentUsedRect;
+@property (readonly, nullable) NSTextContainer *extraLineFragmentTextContainer;
+@property BOOL backgroundLayoutEnabled;
+- (BOOL)isValidGlyphIndex:(NSUInteger)i;
+- (uint32_t)glyphAtIndex:(NSUInteger)i;
+- (NSUInteger)getGlyphs:(uint32_t *)out range:(NSRange)r;
+- (NSUInteger)characterIndexForGlyphAtIndex:(NSUInteger)i;
+- (NSUInteger)glyphIndexForCharacterAtIndex:(NSUInteger)i;
+- (NSRange)glyphRangeForCharacterRange:(NSRange)r actualCharacterRange:(nullable NSRange *)a;
+- (NSRange)characterRangeForGlyphRange:(NSRange)r actualGlyphRange:(nullable NSRange *)a;
+- (NSRange)glyphRangeForTextContainer:(NSTextContainer *)c;
+- (nullable NSTextContainer *)textContainerForGlyphAtIndex:(NSUInteger)i effectiveRange:(nullable NSRange *)r;
+- (NSRect)lineFragmentRectForGlyphAtIndex:(NSUInteger)i effectiveRange:(nullable NSRange *)r;
+- (NSRect)lineFragmentUsedRectForGlyphAtIndex:(NSUInteger)i effectiveRange:(nullable NSRange *)r;
+- (NSPoint)locationForGlyphAtIndex:(NSUInteger)i;
+- (nullable NSRect *)rectArrayForGlyphRange:(NSRange)r withinSelectedGlyphRange:(NSRange)s inTextContainer:(NSTextContainer *)c rectCount:(NSUInteger *)n;
+- (nullable NSRect *)rectArrayForCharacterRange:(NSRange)r withinSelectedCharacterRange:(NSRange)s inTextContainer:(NSTextContainer *)c rectCount:(NSUInteger *)n;
+- (NSRect)boundingRectForGlyphRange:(NSRange)r inTextContainer:(NSTextContainer *)c;
+- (NSUInteger)glyphIndexForPoint:(NSPoint)p inTextContainer:(NSTextContainer *)c;
+- (NSUInteger)glyphIndexForPoint:(NSPoint)p inTextContainer:(NSTextContainer *)c fractionOfDistanceThroughGlyph:(nullable CGFloat *)part;
+- (NSUInteger)characterIndexForPoint:(NSPoint)p inTextContainer:(NSTextContainer *)c fractionOfDistanceBetweenInsertionPoints:(nullable CGFloat *)part;
+- (void)drawBackgroundForGlyphRange:(NSRange)r atPoint:(NSPoint)p;
+- (void)drawGlyphsForGlyphRange:(NSRange)r atPoint:(NSPoint)p;
+- (void)addTemporaryAttributes:(NSDictionary<NSString *, id> *)a forCharacterRange:(NSRange)r;
+- (void)addTemporaryAttribute:(NSString *)k value:(id)v forCharacterRange:(NSRange)r;
+- (void)removeTemporaryAttribute:(NSString *)k forCharacterRange:(NSRange)r;
+- (void)setTemporaryAttributes:(nullable NSDictionary<NSString *, id> *)a forCharacterRange:(NSRange)r;
+- (NSDictionary<NSString *, id> *)temporaryAttributesAtCharacterIndex:(NSUInteger)i effectiveRange:(nullable NSRange *)r;
+- (CGFloat)defaultBaselineOffsetForFont:(NSFont *)f;
+@end
 @interface NSTextContainer : NSObject <NSCoding>
 - (instancetype)initWithSize:(NSSize)s; - (instancetype)initWithContainerSize:(NSSize)s;
 @property NSSize size, containerSize;

@@ -78,6 +78,7 @@ pub mod font_bitmap;
 pub mod icons;
 mod layout;
 mod marshal;
+mod modal;
 mod caret;
 mod motion;
 mod sort_key;
@@ -397,20 +398,6 @@ pub(crate) struct DragSession {
     pub accept_modifiers: u32,
 }
 
-// ── Modal dialog tracking ─────────────────────────────────────────────
-
-/// An active modal context. Tracks the relationship between a modal dialog
-/// and its blocked owner window.
-pub(crate) struct ModalEntry {
-    /// ControlId of the modal window (for separate-window modals like VMManager Settings).
-    /// 0 for in-window overlays (MessageBox, FileDialog).
-    pub modal_win_id: ControlId,
-    /// ControlId of the blocked owner window.
-    pub owner_win_id: ControlId,
-    /// ControlId of the overlay control (for in-window modals). 0 for separate-window modals.
-    pub overlay_id: ControlId,
-}
-
 // ── Global state (per-process, lives in .data/.bss of the .so) ───────
 
 pub(crate) struct AnyuiState {
@@ -526,7 +513,9 @@ pub(crate) struct AnyuiState {
     // ── Modal dialog stack ──────────────────────────────────────────
     /// Stack of active modal contexts. Last entry = topmost modal.
     /// When non-empty, only the topmost modal's window receives input events.
-    pub modal_stack: Vec<ModalEntry>,
+    pub modal_stack: Vec<modal::ModalEntry>,
+    /// A modal window blocks its owner only, see `anyui_block_owners_only`.
+    pub owners_only: bool,
 
     // ── Tray icon callbacks ─────────────────────────────────────────
     /// Registered tray icon click callbacks: (icon_id, callback, userdata).
@@ -697,6 +686,7 @@ pub extern "C" fn anyui_init() -> u32 {
             on_window_list: None,
             window_list_buffer: Vec::new(),
             modal_stack: Vec::new(),
+            owners_only: false,
             tray_callbacks: Vec::new(),
             tray: Default::default(),
             menu_callbacks: Vec::new(),
@@ -5033,12 +5023,19 @@ pub extern "C" fn anyui_set_modal(modal_id: ControlId, owner_id: ControlId) {
         st.tracked_modifiers = 0;
         // A dialog can move to another owner, it still counts once.
         st.modal_stack.retain(|e| e.modal_win_id != modal_id);
-        st.modal_stack.push(ModalEntry {
+        st.modal_stack.push(modal::ModalEntry {
             modal_win_id: modal_id,
             owner_win_id: owner_id,
             overlay_id: 0, // separate-window modal, no in-window overlay
         });
     }
+}
+
+/// Let modal windows block their owner only, not every window of the program.
+/// For programs that decide themselves which windows take input.
+#[no_mangle]
+pub extern "C" fn anyui_block_owners_only(on: u32) {
+    state().owners_only = on != 0;
 }
 
 /// Fill the work area as with the green button, or return to the size before.

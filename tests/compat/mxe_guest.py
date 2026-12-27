@@ -19,7 +19,7 @@ GUEST = "/System/var/lxe/rootfs/opt/mxe"
 NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
-         "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
+         "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
          "share", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
 

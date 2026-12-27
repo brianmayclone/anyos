@@ -2,6 +2,8 @@
 // cannot have.
 #include <CoreGraphics/CoreGraphics.h>
 int CGSMainConnectionID(void) { return 0; }
+// The desktop takes the name of a program from its bundle.
+int CPSSetProcessName(const void *process, const char *name) { return 0; }
 int CGAcquireDisplayFadeReservation(float seconds, uint32_t *token) { if (token) *token = 0; return 1000; }
 int CGReleaseDisplayFadeReservation(uint32_t token) { return 0; }
 int CGDisplayFade(uint32_t token, float seconds, float from, float to, float r, float g, float b, int wait) { return 1000; }

@@ -3,6 +3,11 @@
 #[path = "../libs/libanyui/src/dialogs/layout.rs"]
 mod dialog_layout;
 
+extern crate alloc;
+#[path = "../libs/libanyui/src/modal.rs"]
+mod modal;
+use modal::{blocks, ModalEntry};
+
 pub type Callback = extern "C" fn(u32, u32, u64);
 #[path = "../libs/libanyui_client/src/events/registry.rs"]
 mod registry;
@@ -27,4 +32,22 @@ fn nested_timers_skip_only_the_running_callback() {
     tick(1, 2, tick_id);
     tick(1, 2, tick_id);
     assert_eq!(count.get(), 2);
+}
+
+#[test]
+fn a_window_that_opens_beside_a_dialog_can_be_answered() {
+    // 1 has the file dialog 2, then 3 appears, as the question for updates of HandBrake.
+    let dialog = |window, owner| ModalEntry { modal_win_id: window, owner_win_id: owner, overlay_id: 0 };
+    let mut stack = vec![dialog(2, 1)];
+    let blocked = |stack: &Vec<ModalEntry>, only| [1, 2, 3].map(|w| blocks(stack, only, w));
+    assert_eq!(blocked(&stack, false), [true, false, true]);
+    assert_eq!(blocked(&stack, true), [true, false, false]);
+    // A dialog of the dialog.
+    stack.push(dialog(3, 2));
+    assert_eq!(blocked(&stack, false), [true, true, false]);
+    assert_eq!(blocked(&stack, true), [true, true, false]);
+    stack.clear();
+    assert_eq!(blocked(&stack, false), [false; 3]);
+    stack.push(ModalEntry { modal_win_id: 0, owner_win_id: 1, overlay_id: 9 });
+    assert_eq!(blocked(&stack, false), [false, true, true]);
 }
