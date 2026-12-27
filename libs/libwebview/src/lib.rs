@@ -780,6 +780,8 @@ pub struct WebView {
     style_reuse: Arc<style::StyleReuse>,
     /// Complete layouts so far, for tests and measurements.
     layout_passes: u64,
+    /// Layouts carried out, also those that scripts caused.
+    layouts: u64,
     animated_styles: animated_styles::AnimatedStyles,
     /// Lent out like `style_reuse`.
     layout_reuse: Option<Arc<layout::LayoutReuse>>,
@@ -967,6 +969,7 @@ impl WebView {
             measured: None,
             style_reuse: Default::default(),
             layout_passes: 0,
+            layouts: 0,
             animated_styles: Default::default(),
             layout_reuse: None,
             resolved_styles_cache: Arc::default(),
@@ -2626,12 +2629,12 @@ impl WebView {
         if let Some(mut d) = self.dom_val.take() {
             // Apply any pending JS mutations before re-rendering.
             if !self.js_runtime.mutations.is_empty() {
-                match self.flush_pending_mutations(&mut d) {
-                    MutationImpact::LayoutReuseStyles | MutationImpact::LayoutRestyle => {}
-                    MutationImpact::Paint | MutationImpact::None => {
-                        self.dom_val = Some(d);
-                        return;
-                    }
+                let before = self.layouts;
+                self.flush_pending_mutations(&mut d);
+                // They may only have painted. The caller has a reason of its
+                // own, for example a font that arrived.
+                if self.layouts == before {
+                    self.do_layout_and_render(&d, None);
                 }
             } else if self.can_reuse_cached_styles_for_full_relayout(&d) {
                 self.do_layout_and_render_with_cached_styles(&d, None);
@@ -6467,6 +6470,7 @@ impl WebView {
         d: &dom::Dom,
         incremental_mutations: Option<&[js::DomMutation]>,
     ) {
+        self.layouts += 1;
         let anchors = self.note_anchors(d);
         self.lay_out_again(d, incremental_mutations);
         self.hold_anchors(d, anchors);
@@ -6988,6 +6992,7 @@ impl WebView {
         incremental_mutations: Option<&[js::DomMutation]>,
         paint: bool,
     ) {
+        self.layouts += 1;
         let anchors = self.note_anchors(d);
         self.lay_out_rounds(d, incremental_mutations, paint);
         self.hold_anchors(d, anchors);

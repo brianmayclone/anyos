@@ -90,3 +90,22 @@ fn a_box_without_width_hides_its_content() {
         assert_eq!(pixels[20 * 200 + 20] == 0xFFFF0000, shown, "{style}");
     }
 }
+
+#[test]
+fn a_layout_happens_although_scripts_only_changed_colors() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_html_no_js("<style>b{display:block;height:10px}b:hover{height:50px}</style><b>x</b><i>y</i>");
+    let node = |page: &WebView, tag| (0..page.dom().unwrap().nodes.len()).find(|&n| page.dom().unwrap().tag(n) == Some(tag)).unwrap();
+    let (bold, italic) = (node(&page, crate::dom::Tag::B), node(&page, crate::dom::Tag::I));
+    for change in ["style.color='red'", "style.opacity=.5"] {
+        page.set_hovered_node(None);
+        // A script that ran on the worker leaves its changes behind.
+        let real = italic as i64;
+        let (name, value) = change[6..].split_once('=').unwrap();
+        page.js_runtime.mutations.push(crate::js::DomMutation::SetStyleProperty {
+            node_id: real, property: name.into(), value: value.trim_matches('\'').into(),
+        });
+        page.set_hovered_node(Some(bold));
+        assert_eq!(page.node_bounds(bold).unwrap().3, 50, "{change}");
+    }
+}
