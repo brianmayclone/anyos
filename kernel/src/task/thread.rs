@@ -773,7 +773,7 @@ impl Thread {
             user_pages: 0,
             mmap_next: 0x7000_0000,
             cwd: {
-                let mut c = [0u8; 512];
+                let mut c = [0u8; CWD_ROOM];
                 c[0] = b'/';
                 c
             },
