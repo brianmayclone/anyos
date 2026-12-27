@@ -9,10 +9,12 @@ from pathlib import Path
 import re
 import sys
 import time
+from urllib.parse import parse_qs
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "tests" / "compat"))
 from vm_preview import runtime
+import chat
 
 ROOT = runtime()
 ID = r"[0-9a-f]{20}"
@@ -77,9 +79,22 @@ class Handler(BaseHTTPRequestHandler):
                    and self.headers.get("Sec-Fetch-Dest") == "document")
         if self.headers.get("Sec-Fetch-Site") == "cross-site" and not landing:
             return self.send_error(403)
+        cache = "no-store"
         try:
             if path == "/":
                 payload, kind = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
+            elif path in ("/chat.js", "/icons.js", "/chat.css"):
+                payload = (HERE / path[1:]).read_bytes()
+                kind = ("text/javascript" if path.endswith("js") else "text/css") + "; charset=utf-8"
+            elif path == "/api/chat":
+                payload, kind = json.dumps(self.chat_page()).encode(), "application/json"
+            elif match := re.fullmatch(r"/chat/picture/(" + ID + r")(/small)?", path):
+                talk = getattr(self.server, "chat", None)
+                found = talk and talk.picture(match[1], bool(match[2]))
+                if not found:
+                    return self.send_error(404)
+                payload, kind = found
+                cache = "private, max-age=86400, immutable"  # never changes
             elif path == "/api/vms":
                 (ROOT / "watching").touch()
                 payload, kind = json.dumps({"vms": cards()}).encode(), "application/json"
@@ -114,16 +129,24 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(payload)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except FileNotFoundError:
             self.send_error(404)
+
+    def chat_page(self):
+        talk = getattr(self.server, "chat", None)
+        if not talk:
+            return dict(available=False, link=getattr(self.server, "chat_link", None))
+        query = {name: values[0] for name, values in parse_qs(self.path.partition("?")[2]).items()}
+        number = lambda name: int(query[name]) if query.get(name, "").isdecimal() else None
+        return dict(talk.page(number("after"), number("before"), query.get("agent")), available=True)
 
 
 def main():
@@ -132,6 +155,10 @@ def main():
     parser.add_argument("--port", type=int, default=8792)
     parser.add_argument("--allow", default="127.0.0.0/8")
     parser.add_argument("--proxy-authority", help="Exact HTTPS host[:port] accepted on loopback")
+    parser.add_argument("--chat", action="store_true", help="Show what the Claude Code sessions of this project say")
+    parser.add_argument("--chat-link", help="HTTPS address of the listener that shows the chat")
+    parser.add_argument("--private", action="append", default=[],
+                        help="KEY=VALUE file whose values never appear in the chat")
     args = parser.parse_args()
     network = ipaddress.IPv4Network(args.allow)
     host = ipaddress.IPv4Address(args.bind)
@@ -144,6 +171,11 @@ def main():
     ):
         parser.error("Proxy mode requires a loopback listener and an explicit authority")
 
+    if args.chat and not host.is_loopback:
+        parser.error("The chat needs a loopback listener, behind a proxy that knows its visitors")
+    if args.chat_link and not args.chat_link.startswith("https://"):
+        parser.error("The link to the chat has to use HTTPS")
+
     class Server(ThreadingHTTPServer):
         def verify_request(self, sock, client):
             sock.settimeout(5)
@@ -153,6 +185,10 @@ def main():
         server.authorities = {str(host), f"{host}:{server.server_port}"}
         if args.proxy_authority:
             server.authorities.add(args.proxy_authority.lower())
+        server.chat_link = args.chat_link
+        if args.chat:
+            server.chat = chat.Chat(lambda: chat.transcripts(HERE.parents[1]), args.private)
+            server.chat.start()
         ROOT.mkdir(mode=0o700, exist_ok=True)
         # Multiple listeners may serve the same preview producers.
         with (ROOT / "listeners.lock").open("a") as lock:

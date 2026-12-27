@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101116">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 34'%3E%3Crect width='40' height='34' rx='8' fill='%231b1d24'/%3E%3Ctext x='1' y='27' font-family='sans-serif' font-size='32' font-weight='900' fill='white'%3E.a%3C/text%3E%3C/svg%3E">
 <title>Virtual machines · anyOS</title>
@@ -76,15 +76,21 @@ body:has(dialog[open]){overflow:hidden}
 }
 @media(max-width:640px){.hint,.expand{display:none}.intro{gap:4px;align-items:start;flex-direction:column}.caption{padding:13px;gap:8px}.name{font-size:15px}.meta,.tag{font-size:12px}dialog{border:none;border-radius:0;width:100vw;height:100dvh}.toolbar{gap:8px}.tools{margin:auto}}
 </style>
+<link rel="stylesheet" href="chat.css">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true">
  <symbol id="display" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4M8 21h8"/></symbol>
+ <symbol id="talk" viewBox="0 0 24 24"><path d="M5 4h14a2.5 2.5 0 0 1 2.5 2.5v8A2.5 2.5 0 0 1 19 17h-7l-5 4v-4H5a2.5 2.5 0 0 1-2.5-2.5v-8A2.5 2.5 0 0 1 5 4Z"/><path d="M7.5 9h9M7.5 12.5h5.5"/></symbol>
  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
 </svg>
 <header><div class="wrap row">
  <svg class="logo" viewBox="0 0 40 34" aria-hidden="true"><circle cx="5" cy="27" r="4"/><path fill-rule="evenodd" d="M12 11Q16 5 25 5Q37 5 37 16V31H30V28Q27 32 20 32Q11 32 11 24Q11 15 24 15H29Q29 11 24 11Q20 11 17 14ZM29 20H24Q19 20 19 23Q19 26 23 26Q29 26 29 20Z"/></svg>
  <span class="brand">anyOS</span>
+ <div class="tabs" role="tablist">
+  <button type="button" role="tab" data-view="machines" aria-selected="true"><svg aria-hidden="true"><use href="#display"/></svg>Machines</button>
+  <button type="button" role="tab" data-view="chat" aria-selected="false"><svg aria-hidden="true"><use href="#talk"/></svg>Agents</button>
+ </div>
  <span class="row status" id="status" role="status">Connecting</span>
 </div></header>
 <main class="wrap">
@@ -94,6 +100,15 @@ body:has(dialog[open]){overflow:hidden}
  <div id="grid"></div>
  <footer><span>View only · Updates every second</span><span class="hint">Enter to enlarge · + / − to zoom · Esc to close</span></footer>
 </main>
+<section id="chat" aria-label="Agents">
+ <div id="agents" role="group" aria-label="Show one agent"></div>
+ <div id="log" tabindex="0">
+  <button id="older" type="button" hidden>Show earlier messages</button>
+  <p id="chatnote" hidden></p>
+  <div id="lines"></div>
+ </div>
+ <button id="newest" type="button" hidden>New messages ↓</button>
+</section>
 <template id="tile">
  <button class="card" type="button" aria-haspopup="dialog">
   <span class="screen"><span class="placeholder"><svg aria-hidden="true"><use href="#display"/></svg><span></span></span></span>
@@ -116,11 +131,23 @@ body:has(dialog[open]){overflow:hidden}
  </div>
  <div id="viewport" tabindex="0" aria-label="Desktop preview"><div id="zoomed"></div></div>
 </dialog>
+<dialog id="photo" aria-label="Picture">
+ <div class="toolbar row">
+  <div class="info"><h2 class="name"></h2><p class="meta"></p></div>
+  <div class="tools row">
+   <button id="before" title="Previous picture (←)" aria-label="Previous picture"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+   <button id="after" title="Next picture (→)" aria-label="Next picture"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+   <button id="shut" class="shut" title="Close (Esc)" aria-label="Close" autofocus><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+  </div>
+ </div>
+ <div id="canvas"><img alt=""></div>
+</dialog>
 <script>
 'use strict';
 const $ = selector => document.querySelector(selector);
 const dialog = $('dialog'), grid = $('#grid'), viewport = $('#viewport'), zoomed = $('#zoomed');
 const machines = new Map();
+let view = 'machines';  // or 'chat', see chat.js
 let selected = null, connected = false, zoom = 1, lastUpdate = 0;
 const seconds = n => Math.max(0, Math.floor(n));
 function duration(n) {
@@ -440,7 +467,7 @@ const pollInterval = 500;
 let pollTimer;
 let polling = false;
 async function poll() {
-  if (document.hidden || polling) return;
+  if (document.hidden || polling || view !== 'machines') return;
   polling = true;
   const start = performance.now();
   const controller = new AbortController();
@@ -465,11 +492,14 @@ async function poll() {
     }
   } finally {
     clearTimeout(timer);
-    $('#status').textContent = connected ? 'Connected' : 'Reconnecting';
-    $('#status').dataset.ok = connected ? 'yes' : 'no';
+    if (view === 'machines') {
+      $('#status').textContent = connected ? 'Connected' : 'Reconnecting';
+      $('#status').dataset.ok = connected ? 'yes' : 'no';
+    }
     refresh();
     polling = false;
     const elapsed = performance.now() - start;
+    clearTimeout(pollTimer);
     if (!document.hidden)
       pollTimer = setTimeout(poll, elapsed < pollInterval ? pollInterval - elapsed : pollInterval);
   }
@@ -481,5 +511,7 @@ document.addEventListener('visibilitychange', () => {
 });
 poll();
 </script>
+<script src="icons.js"></script>
+<script src="chat.js"></script>
 </body>
 </html>

@@ -1,0 +1,108 @@
+"""Reading made-up transcripts. Needs only Pillow."""
+import base64
+import io
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+
+from PIL import Image
+
+import chat
+import server
+
+
+def entry(role, content, second, **more):
+    return json.dumps(dict(parentUuid=None, isSidechain=False, message=dict(role=role, content=content), type=role,
+                           uuid=f"u{second}", timestamp=f"2026-12-27T08:00:{second:02}.000Z", **more),
+                      separators=(",", ":")) + "\n"
+
+
+def picture(second):
+    out = io.BytesIO()
+    Image.new("RGB", (1200, 600), "navy").save(out, "PNG")
+    source = dict(type="base64", media_type="image/png", data=base64.b64encode(out.getvalue()).decode())
+    return entry("user", [dict(type="tool_result", tool_use_id="t1", content=[dict(type="image", source=source)])], second)
+
+
+class Reading(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        for name in ("one", "two"):
+            (self.root / name).mkdir()
+        secret = self.root / "wifi.conf"
+        secret.write_text("# note=nothing\nssid=Home Net\npassword='pa55 word'\n")
+        self.one, self.two = self.root / "one" / "a.jsonl", self.root / "two" / "b.jsonl"
+        self.one.write_text(
+            json.dumps(dict(type="custom-title", customTitle="anyOS One"), separators=(",", ":")) + "\n"
+            + entry("user", "typed by the user", 1)
+            + entry("assistant", [dict(type="text", text="The pa55 word of Home Net and ghp_" + "a" * 36)], 2)
+            + entry("assistant", [dict(type="tool_use", id="t1", input=dict(command="secret command", description="Look"))], 4)
+            + picture(5)
+            + entry("assistant", [dict(type="text", text="No response requested.")], 6)
+            + entry("assistant", [dict(type="text", text="by a helper")], 7).replace('"isSidechain":false', '"isSidechain":true'))
+        self.two.write_text(entry("assistant", [dict(type="text", text="between")], 3))
+        self.chat = chat.Chat(lambda: [self.root / "one", self.root / "two"], [secret])
+        self.chat.update()
+
+    def test_order_names_and_secrets(self):
+        page = self.chat.page()
+        said = [m.get("text") for m in page["messages"]]
+        self.assertEqual(said, ["The ••• of ••• and •••", "between", None])
+        self.assertEqual([a["name"] for a in page["agents"]], ["anyOS One", "two"])
+        shot = page["messages"][2]
+        self.assertEqual((shot["title"], shot["width"], shot["height"]), ("Look", 1200, 600))
+        self.assertNotIn("command", json.dumps(page).replace("Look", ""))
+
+    def test_goes_on_after_whole_lines(self):
+        last = self.chat.page()["latest"]
+        line = entry("assistant", [dict(type="text", text="later")], 9)
+        with self.two.open("a") as file:
+            file.write(line[:40])
+            file.flush()
+            self.chat.update()
+            self.assertEqual(self.chat.page(after=last)["messages"], [])
+            file.write(line[40:])
+        self.chat.update()
+        self.assertEqual([m["text"] for m in self.chat.page(after=last)["messages"]], ["later"])
+        self.one.unlink()
+        self.chat.update()
+        self.assertEqual([a["name"] for a in self.chat.page()["agents"]], ["two"])
+
+    def test_earlier_pages_and_one_agent(self):
+        page = self.chat.page(limit=1)
+        self.assertTrue(page["more"])
+        page = self.chat.page(before=page["messages"][0]["n"], limit=5)
+        self.assertEqual((len(page["messages"]), page["more"]), (2, False))
+        two = next(a["id"] for a in page["agents"] if a["name"] == "two")
+        self.assertEqual([m["text"] for m in self.chat.page(agent=two)["messages"]], ["between"])
+
+    def test_server(self):
+        with ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as http:
+            http.authorities = {f"127.0.0.1:{http.server_port}"}
+            threading.Thread(target=http.serve_forever, daemon=True).start()
+            get = lambda path, **headers: urlopen(Request(f"http://127.0.0.1:{http.server_port}{path}", headers=headers))
+            self.assertEqual(json.load(get("/api/chat")), dict(available=False, link=None))
+            key = self.chat.page()["messages"][2]["picture"]
+            with self.assertRaises(HTTPError):
+                get(f"/chat/picture/{key}")
+            http.chat = self.chat
+            self.assertEqual(len(json.load(get("/api/chat?after=1&before=x"))["messages"]), 2)
+            self.assertEqual(Image.open(get(f"/chat/picture/{key}")).size, (1200, 600))
+            self.assertEqual(Image.open(get(f"/chat/picture/{key}/small")).size, (900, 450))
+            for path in ("/chat/picture/" + "0" * 20, "/chat.py", "/chat/picture/../../x"):
+                with self.assertRaises(HTTPError):
+                    get(path)
+            with self.assertRaises(HTTPError):
+                get("/api/chat", **{"Sec-Fetch-Site": "cross-site"})
+            http.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

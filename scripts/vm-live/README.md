@@ -74,6 +74,27 @@ labels suppress publication. `ANYOS_VM_PREVIEW=0` always takes precedence.
 Never export a label across unrelated tests. A running agent appears only
 while it has a published guest. Compiles and offline tests have no desktop.
 
+## What the agents say
+
+The second tab shows what the Claude Code sessions of this checkout and of its
+worktrees say, in one chat, with the pictures they look at. Choose an agent to
+see only that one. Tap a picture to enlarge it.
+
+```sh
+python3 scripts/vm-live/server.py --port 18792 --proxy-authority host.example.ts.net:8446 \
+    --chat --private ~/.config/anyos-test/wifi.conf
+```
+
+`chat.py` reads the end of the transcripts below `~/.claude/projects` and
+follows them. It never writes to them, and nobody can talk to a session through
+the page. Commands, their output and the messages of the user are left out.
+Known forms of keys and the values of the files named with `--private` are
+replaced. Pictures cannot be checked like that, and an agent can mention
+anything, so treat the chat as confidential: `--chat` works only on a loopback
+listener behind a proxy that knows its visitors, such as Tailscale Serve. A
+listener for the local network has no sign-in. Give it the address of the
+other one with `--chat-link`, then its second tab leads there.
+
 ## Private HTTPS with Tailscale Serve
 
 Run a second listener under the same OS user as the preview producers.

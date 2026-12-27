@@ -1,0 +1,247 @@
+"""What the Claude Code sessions of this project say and which pictures they look at.
+
+Reads the transcripts that Claude Code writes, never changes them, and sends
+nothing to a session. Commands, their output and what the user types are left out.
+"""
+import base64
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import threading
+import time
+
+FIRST = 64 << 20  # bytes at the end of a transcript to begin with
+KEEP = 6000  # messages in memory
+RECENT = 4 * 86400  # seconds after which a session no longer appears
+WORKING = 90  # seconds without a new line after which a session counts as idle
+# Said by the program, not by the agent
+EMPTY = {"", "No response requested."}
+SECRETS = re.compile(
+    r"\b(?:gh[pousr]_\w{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}"
+    r"|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{5,}|tskey-[\w-]{10,})"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
+
+
+def private_words(files):
+    """Values of the KEY=VALUE files with credentials for tests."""
+    words = set()
+    for path in files:
+        try:
+            lines = Path(path).expanduser().read_text().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            value = line.partition("=")[2].strip().strip("'\"")
+            if len(value) >= 4 and not line.lstrip().startswith("#"):
+                words.add(value)
+    return sorted(words, key=len, reverse=True)
+
+
+class Session:
+    def __init__(self, path, name):
+        self.path, self.name = path, name
+        self.id = hashlib.sha256(path.name.encode()).hexdigest()[:10]
+        self.offset = max(0, path.stat().st_size - FIRST)
+        self.cut = self.offset > 0  # the first line is not complete
+        self.last = 0
+        self.said = ""  # beginning of the latest text
+        self.titles = {}
+
+
+class Chat:
+    def __init__(self, folders, credentials=()):
+        """`folders`: function that returns the transcript folders."""
+        self.folders = folders
+        self.words = private_words(credentials)
+        self.run = hashlib.sha256(str(time.time_ns()).encode()).hexdigest()[:8]
+        self.lock = threading.Lock()
+        self.sessions = {}
+        self.messages = []
+        self.pictures = {}
+        self.next = 1
+        self.small = {}
+        self.ready = False
+
+    def start(self):
+        threading.Thread(target=self._follow, daemon=True).start()
+
+    def _follow(self):
+        turn = 0
+        while True:
+            try:
+                self.update(look=turn % 10 == 0)
+            except OSError as error:
+                print("chat:", error, flush=True)
+            turn += 1
+            time.sleep(1)
+
+    def update(self, look=True):
+        if look:
+            for folder in self.folders():
+                for path in folder.glob("*.jsonl"):
+                    if path not in self.sessions and not path.is_symlink() and time.time() - path.stat().st_mtime < RECENT:
+                        self.sessions[path] = Session(path, folder.name)
+        new = []
+        for path, session in list(self.sessions.items()):
+            try:
+                new += self._read(session)
+            except FileNotFoundError:
+                del self.sessions[path]
+        new.sort(key=lambda message: message["time"])
+        with self.lock:
+            for message in new:
+                message["n"] = self.next
+                self.next += 1
+                self.messages.append(message)
+            for old in self.messages[:-KEEP]:
+                self.pictures.pop(old.get("picture"), None)
+            del self.messages[:-KEEP]
+            self.ready = True
+
+    def _read(self, session):
+        found = []
+        size = session.path.stat().st_size
+        if size < session.offset:
+            session.offset = 0  # written anew
+        if size == session.offset:
+            return found
+        with session.path.open("rb") as file:
+            file.seek(session.offset)
+            if session.cut:
+                file.readline()
+                session.cut = False
+            while True:
+                at = file.tell()
+                line = file.readline()
+                if not line.endswith(b"\n"):
+                    session.offset = at  # not written to its end yet
+                    return found
+                head = line[:4000]
+                # Most lines are large and hold nothing for the chat.
+                if b'"role":"assistant"' in head and b'"type":"api-request' not in head[:200] or \
+                        b'"custom-title"' in head or b'"role":"user"' in head and b'"type":"image"' in line:
+                    try:
+                        found += self._entry(session, at, json.loads(line))
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        continue
+
+    def _entry(self, session, at, entry):
+        kind = entry.get("type")
+        if kind == "custom-title":
+            session.name = entry.get("customTitle") or session.name
+        if kind not in ("assistant", "user") or entry.get("isSidechain") or entry.get("isMeta"):
+            return
+        when = time_of(entry["timestamp"])
+        blocks = entry["message"]["content"]
+        if isinstance(blocks, str):
+            return
+        for block in blocks:
+            base = dict(agent=session.id, time=when)
+            if kind == "assistant" and block["type"] == "text":
+                text = block["text"].strip()
+                if text not in EMPTY:
+                    session.last = when
+                    text = self.clean(text)
+                    session.said = re.sub(r"[*`#|>]+|\s+", " ", text[:300]).strip()[:120]
+                    yield dict(base, text=text)
+            elif kind == "assistant" and block["type"] == "tool_use":
+                if len(session.titles) > 200:
+                    session.titles.clear()
+                session.titles[block["id"]] = str(block["input"].get("description") or "")
+            elif kind == "user" and block["type"] == "tool_result" and isinstance(block.get("content"), list):
+                for number, part in enumerate(block["content"]):
+                    if part.get("type") != "image" or part["source"].get("type") != "base64":
+                        continue
+                    key = hashlib.sha256(f"{entry['uuid']}/{block['tool_use_id']}/{number}".encode()).hexdigest()[:20]
+                    size = size_of(part["source"]["data"])
+                    if not size:
+                        continue
+                    with self.lock:
+                        self.pictures[key] = (session.path, at, block["tool_use_id"], number)
+                    session.last = when
+                    title = self.clean(session.titles.get(block["tool_use_id"], ""))
+                    yield dict(base, picture=key, width=size[0], height=size[1], title=title)
+
+    def clean(self, text):
+        for word in self.words:
+            text = text.replace(word, "•••")
+        return SECRETS.sub("•••", text)
+
+    def page(self, after=None, before=None, agent=None, limit=60):
+        now = time.time()
+        with self.lock:
+            chosen = [m for m in self.messages if not agent or m["agent"] == agent]
+            if after is not None:
+                part = [m for m in chosen if m["n"] > after]
+                more = False
+            else:
+                chosen = [m for m in chosen if before is None or m["n"] < before]
+                part, more = chosen[-limit:], len(chosen) > limit
+            latest = self.next - 1
+        agents = []
+        for session in list(self.sessions.values()):
+            if session.last:
+                try:
+                    changed = session.path.stat().st_mtime
+                except OSError:
+                    continue
+                agents.append(dict(id=session.id, name=self.clean(session.name), last=session.last, said=session.said,
+                                   working=now - changed < WORKING))
+        agents.sort(key=lambda a: a["name"].lower())
+        return dict(run=self.run, ready=self.ready, latest=latest, more=more, agents=agents, messages=part)
+
+    def picture(self, key, small=False):
+        """(bytes, content type) or None"""
+        with self.lock:
+            place = self.pictures.get(key)
+            if small and key in self.small:
+                return self.small[key], "image/jpeg"
+        if not place:
+            return None
+        path, at, tool, number = place
+        try:
+            with path.open("rb") as file:
+                file.seek(at)
+                entry = json.loads(file.readline())
+            block = next(b for b in entry["message"]["content"] if b.get("tool_use_id") == tool)
+            source = block["content"][number]["source"]
+            data = base64.b64decode(source["data"])
+        except (OSError, ValueError, KeyError, IndexError, StopIteration):
+            return None
+        kind = source.get("media_type")
+        if kind not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+            return None
+        if small:
+            from PIL import Image
+            image = Image.open(io.BytesIO(data)).convert("RGB")
+            image.thumbnail((900, 900))
+            out = io.BytesIO()
+            image.save(out, "JPEG", quality=80)
+            data, kind = out.getvalue(), "image/jpeg"
+            with self.lock:
+                if len(self.small) >= 200:
+                    del self.small[next(iter(self.small))]
+                self.small[key] = data
+        return data, kind
+
+
+def time_of(stamp):
+    from datetime import datetime
+    return round(datetime.fromisoformat(stamp).timestamp(), 3)
+
+
+def size_of(data):
+    from PIL import Image
+    try:
+        return Image.open(io.BytesIO(base64.b64decode(data))).size
+    except (OSError, ValueError):
+        return None
+
+
+def transcripts(project):
+    """The folders of a checkout and of its worktrees beside it."""
+    name = re.sub(r"[^A-Za-z0-9]", "-", str(project))
+    root = Path.home() / ".claude" / "projects"
+    return [folder for folder in (root / name, *root.glob(name + "-*")) if folder.is_dir()]
