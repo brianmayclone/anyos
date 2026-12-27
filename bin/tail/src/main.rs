@@ -76,17 +76,17 @@ fn parse_num(s: &str) -> u32 {
     n
 }
 
-fn main() {
+fn main() -> u32 {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     let args = anyos_std::args::parse(raw, b"nc");
 
     if raw.contains("--help") {
-        anyos_std::println!("tail - Print last lines of files\n\nUsage: tail [FILE]\n\nOptions:\n  -n NUM         Number of lines (default: 10)\n  -c NUM         Number of bytes\n  -f             Follow file growth");
-        return;
+        anyos_std::println!("tail - Print last lines of files\n\nUsage: tail [FILE]\n\nOptions:\n  -n NUM, -NUM   Number of lines (default: 10)\n  -c NUM         Number of bytes\n  -f             Follow file growth");
+        return 0;
     }
 
-    let max_lines = args.opt_u32(b'n', 10);
+    let max_lines = args.opt_u32(b'n', args.number().unwrap_or(10));
     let byte_mode = args.opt(b'c');
     let follow = args.has(b'f');
 
@@ -101,7 +101,7 @@ fn main() {
         let f = fs::open(path_str, 0);
         if f == u32::MAX {
             anyos_std::eprintln!("tail: cannot open '{}'", path_str);
-            return;
+            return 1;
         }
         f
     } else {
@@ -184,7 +184,7 @@ fn main() {
         if fd != 0 {
             fs::close(fd);
         }
-        return;
+        return 0;
     }
 
     // -f mode: close and reopen the file each poll cycle so we always

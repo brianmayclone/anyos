@@ -79,6 +79,14 @@ impl<'a> ParsedArgs<'a> {
     }
 }
 
+impl ParsedArgs<'_> {
+    /// The number of `head -5`, the short form of `-n 5`
+    pub fn number(&self) -> Option<u32> {
+        let digits = self.flags[..self.flag_count].iter().filter(|flag| flag.is_ascii_digit());
+        digits.fold(None, |number, digit| Some(number.unwrap_or(0u32).saturating_mul(10).saturating_add((digit - b'0') as u32)))
+    }
+}
+
 /// Parse a decimal string to u32.
 fn parse_u32_str(s: &str) -> Option<u32> {
     let mut n: u32 = 0;
@@ -94,66 +102,22 @@ fn parse_u32_str(s: &str) -> Option<u32> {
     Some(n)
 }
 
-/// Tokenize a raw argument string respecting POSIX shell quoting.
-///
-/// - Single quotes `'...'`: literal content, no escaping.
-/// - Double quotes `"..."`: content between quotes returned as-is (backslash
-///   escapes are preserved since we return slices into the original string).
-/// - Unquoted tokens: split on ASCII whitespace.
-///
-/// Returns slices referencing the original `raw` string (zero-copy for the
-/// common case of no backslash escapes inside double quotes).
+/// The words of `raw` as `tokenize` makes them, as slices of `raw`. A word with
+/// an escaped character is not in there. It is kept for the life of the
+/// program, which reads its arguments once.
 fn tokenize_quoted(raw: &str) -> Vec<&str> {
-    let bytes = raw.as_bytes();
-    let len = bytes.len();
-    let mut out = Vec::new();
-    let mut i = 0;
-
-    while i < len {
-        // Skip whitespace
-        if bytes[i] == b' ' || bytes[i] == b'\t' {
-            i += 1;
-            continue;
-        }
-
-        if bytes[i] == b'"' {
-            // Double-quoted token: return content between quotes
-            i += 1; // skip opening quote
-            let start = i;
-            while i < len && bytes[i] != b'"' {
-                if bytes[i] == b'\\' && i + 1 < len {
-                    i += 1; // skip escaped char
-                }
-                i += 1;
+    let mut rest = raw;
+    let mut words = Vec::new();
+    for word in tokenize(raw) {
+        match rest.find(word.as_str()) {
+            Some(at) => {
+                words.push(&rest[at..at + word.len()]);
+                rest = &rest[at + word.len()..];
             }
-            let end = i;
-            if i < len {
-                i += 1;
-            } // skip closing quote
-            out.push(&raw[start..end]);
-        } else if bytes[i] == b'\'' {
-            // Single-quoted token: literal content
-            i += 1; // skip opening quote
-            let start = i;
-            while i < len && bytes[i] != b'\'' {
-                i += 1;
-            }
-            let end = i;
-            if i < len {
-                i += 1;
-            } // skip closing quote
-            out.push(&raw[start..end]);
-        } else {
-            // Unquoted token
-            let start = i;
-            while i < len && bytes[i] != b' ' && bytes[i] != b'\t' {
-                i += 1;
-            }
-            out.push(&raw[start..i]);
+            None => words.push(word.leak()),
         }
     }
-
-    out
+    words
 }
 
 /// Tokenize a raw argument string respecting POSIX shell quoting.
@@ -350,6 +314,22 @@ mod tests {
         assert!(args.has(b'v'));
         assert_eq!(parse("-n 5 a", b"n").opt(b'n'), Some("5"));
         assert_eq!(parse("", b"").positional[3], "");
+    }
+
+    #[test]
+    fn words_come_as_the_shell_sent_them() {
+        let names = ["a b", "it's", "say \"hi\"", "back\\slash", "\\", "", "a", "\"", "ü \"ß\"", "a b"].map(String::from);
+        let raw = crate::shell::join(&names);
+        let args = parse(&raw, b"");
+        assert_eq!(args.positional[..args.pos_count], names.each_ref().map(String::as_str), "{raw}");
+        assert_eq!(parse("-n \"a\\\"b\" 'c d'e", b"n").opt(b'n'), Some("a\"b"));
+        assert_eq!(parse("'c d'e", b"").pos(0), Some("c de"));
+    }
+
+    #[test]
+    fn numbers_can_be_flags() {
+        assert_eq!((parse("-5 a", b"nc").number(), parse("-f -120", b"nc").number()), (Some(5), Some(120)));
+        assert_eq!((parse("-n 5", b"nc").number(), parse("a5", b"nc").number()), (None, None));
     }
 
     #[test]

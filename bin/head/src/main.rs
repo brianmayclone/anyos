@@ -50,17 +50,17 @@ fn head_bytes(fd: u32, bytes: u32) {
     });
 }
 
-fn main() {
+fn main() -> u32 {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     let args = anyos_std::args::parse(raw, b"nc");
 
     if raw.contains("--help") {
-        anyos_std::println!("head - Print first lines of files\n\nUsage: head [FILE]\n\nOptions:\n  -n NUM         Number of lines (default: 10)\n  -c NUM         Number of bytes");
-        return;
+        anyos_std::println!("head - Print first lines of files\n\nUsage: head [FILE]\n\nOptions:\n  -n NUM, -NUM   Number of lines (default: 10)\n  -c NUM         Number of bytes");
+        return 0;
     }
 
-    let max_lines = args.opt_u32(b'n', 10);
+    let max_lines = args.opt_u32(b'n', args.number().unwrap_or(10));
     let byte_mode = args.opt(b'c');
 
     let fd = if args.pos_count > 0 {
@@ -68,7 +68,7 @@ fn main() {
         let f = anyos_std::fs::open(path, 0);
         if f == u32::MAX {
             anyos_std::eprintln!("head: cannot open '{}'", path);
-            return;
+            return 1;
         }
         f
     } else {
@@ -85,4 +85,5 @@ fn main() {
     if fd != 0 {
         anyos_std::fs::close(fd);
     }
+    0
 }
