@@ -52,7 +52,22 @@ static void older(void) {
   NSTimeZone *z = [NSTimeZone timeZoneForSecondsFromGMT:3600]; NSCalendarDate *d = [NSClassFromString(@"NSCalendarDate") dateWithYear:2026 month:12 day:27 hour:9 minute:5 second:7 timeZone:z];
   CHECK(d.dayOfMonth == 27 && d.hourOfDay == 9 && d.dayOfWeek == 0 && d.yearOfCommonEra == 2026 && [d.description isEqual:@"2026-12-27 09:05:07 +0100"]); CHECK([[[NSDate dateWithTimeIntervalSinceReferenceDate:0] dateWithCalendarFormat:@"%d.%m.%Y" timeZone:z].description isEqual:@"01.01.2001"]);
 }
-int main(void) {
+// The signs of messages by the four letters of Carbon. With a name on the command line they are written there.
+#include <dlfcn.h>
+extern OSStatus PlotIconRefInContext(CGContextRef, const CGRect *, SInt16, SInt16, const void *, UInt32, void *);
+static void signs(const char *out) {
+    void *l = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_NOW); OSStatus (*get)(SInt16, UInt32, UInt32, void **) = dlsym(l, "GetIconRef"), (*drop)(void *) = dlsym(l, "ReleaseIconRef"); CHECK(get && drop); if (!get || !drop) return;
+    enum { S = 64 }; const UInt32 letters[] = {'caut', 'stop', 'note', 'ques', 'fldr', 'APPL', 'docu'}, colors[] = {0xF5A623, 0xE0443E, 0x3B82F6, 0x3B82F6};
+    uint32_t *all = calloc(S * S * 7, 4); CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(all, S * 7, S, 8, S * 7 * 4, rgb, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    for (int i = 0; i < 7; i++) {
+        void *icon = NULL; CHECK(!get(-32768, 'macs', letters[i], &icon) && icon); CGRect r = CGRectMake(i * S, 0, S, S); CHECK(!PlotIconRefInContext(c, &r, 0, 0, NULL, 0, icon)); drop(icon);
+        int right = 0, seen = 0; for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) { uint32_t p = all[y * S * 7 + i * S + x]; seen += p >> 24 != 0; if (i < 4) right += (p & 0xffffff) == colors[i]; } CHECK(seen > S * S / 5 && seen < S * S); if (i < 4) CHECK(right > S * S / 5);
+    }
+    void *none = &none; CHECK(get(-32768, 'macs', 'nono', &none) == -2580 && !none); CHECK([NSImage imageNamed:NSImageNameCaution] != nil); CHECK([NSWorkspace.sharedWorkspace iconForFileType:@"'caut'"].size.width == 32);
+    if (out) { CGImageRef i = CGBitmapContextCreateImage(c); NSBitmapImageRep *b = [[NSBitmapImageRep alloc] initWithCGImage:i]; [[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@(out) atomically:NO]; }
+}
+
+int main(int argc, char **argv) {
     @autoreleasepool {
     int right = 0;
     for (int i = 0; i < 200; i++) {
@@ -73,6 +88,7 @@ int main(void) {
     uint32_t pixels[16 * 16] = {0}; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(pixels, 16, 16, 8, 64, rgb, kCGImageAlphaPremultipliedLast);
     CGContextSetRGBFillColor(c, 1, 1, 1, 1); CHECK(!HIShapeReplacePathInCGContext(one, c)); CGContextFillPath(c); int white = 0; for (int i = 0; i < 256; i++) white += pixels[i] == 0xffffffff; CHECK(white == 40);
     older();
+    signs(argc > 1 ? argv[1] : NULL);
     printf("shapes: %d checks, %d failures\n", checks, failures); }
     return failures != 0;
 }

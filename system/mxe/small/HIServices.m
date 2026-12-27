@@ -29,7 +29,7 @@ OSStatus PasteboardGetItemIdentifier(CFTypeRef p, long i, void **out) { if (!p |
 OSStatus PasteboardCopyItemFlavors(CFTypeRef p, void *id, CFArrayRef *out) { if (!p || !out) return WRONG; NSPasteboardItem *i = item(B(p), id); if (!i) return NO_ITEM; *out = (CFArrayRef)[[i types] retain]; return 0; }
 OSStatus PasteboardGetItemFlavorFlags(CFTypeRef p, void *id, CFStringRef f, UInt32 *out) { if (!p || !out) return WRONG; NSPasteboardItem *i = item(B(p), id); if (!i) return NO_ITEM; *out = [i _isPromised:(NSString *)f] ? 0x200 : 0; return [[i types] containsObject:(NSString *)f] ? 0 : NOTHING; }
 OSStatus PasteboardCopyItemFlavorData(CFTypeRef p, void *id, CFStringRef f, CFDataRef *out) { if (!p || !out) return WRONG; *out = NULL; NSData *d = [item(B(p), id) dataForType:(NSString *)f]; if (!d) return NOTHING; *out = (CFDataRef)[d copy]; return 0; }
-OSStatus PlotIconRefInContext(CGContextRef c, const CGRect *r, SInt16 a, SInt16 t, const void *l, UInt32 f, void *i) { return -50; }
+
 // Programs that start without a bundle ask for a place in the Dock this way,
 // often before they make their own kind of NSApplication.
 extern void _MXESetActivationPolicy(NSApplicationActivationPolicy);

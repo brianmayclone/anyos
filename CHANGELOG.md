@@ -97,6 +97,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Mac apps for Apple processors:** apps that ask which parts of their memory are loaded no longer damage their own data. Apps made of several processes no longer wait forever after they sent very many messages at once.
 - **Mac apps:** a request that the desktop cannot fulfil no longer closes the app, and a question beside an open file dialog can be answered.
 - **Mac apps for Apple processors:** text and buttons that belong in the middle or at the right edge are there. The two were swapped before.
+- **Mac apps:** messages show their warning, stop, information or question sign. In many apps the place was black.
 - **Mac apps:** a file that an app wants to show opens its folder in the Finder. If an app asks to open a program, the Finder asks you first.
 - **Mac apps with a protected part, such as browsers:** that part can reach the internet if the app allows it, but neither this computer's own services nor its network settings.
 

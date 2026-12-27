@@ -2,6 +2,7 @@
 // the Dock, colours, sounds. Also animations, which end at once.
 #import "view.h"
 #include <unistd.h>
+#import "signs.h"
 #define VALUE(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 #define HELD(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { if (v != field) { [field autorelease]; field = [v retain]; } }
 #define COPY(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { if (v != field) { [field autorelease]; field = [v copy]; } }
@@ -80,7 +81,7 @@ static BOOL open_there(uint32_t how, NSString *s) { if (!display.online || ![s l
     [NSGraphicsContext restoreGraphicsState]; return YES; }]; return ready[kind] = [i retain];
 }
 - (NSImage *)iconForFile:(NSString *)p { BOOL folder = NO; [[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&folder]; return [[p pathExtension] isEqual:@"app"] ? [self _icon:1] : [self _icon:folder ? 0 : 2]; } - (NSImage *)iconForFiles:(NSArray *)a { return [a count] == 1 ? [self iconForFile:[a firstObject]] : [self _icon:2]; }
-- (NSImage *)iconForFileType:(NSString *)t { return [self _icon:[t isEqual:@"app"] || [t isEqual:@"com.apple.application-bundle"] ? 1 : [t isEqual:@"public.folder"] || [t isEqual:@"public.directory"] || [t isEqual:@"'fldr'"] || [t isEqual:NSFileTypeDirectory] ? 0 : 2]; }
+- (NSImage *)iconForFileType:(NSString *)t { if ([t length] == 6 && [t hasPrefix:@"'"] && [t hasSuffix:@"'"]) { uint32_t four = 0; for (NSUInteger k = 1; k < 5; k++) four = four << 8 | (uint8_t)[t characterAtIndex:k]; NSImage *i = MXESign(four); if (i) return i; } return [self _icon:[t isEqual:@"app"] || [t isEqual:@"com.apple.application-bundle"] ? 1 : [t isEqual:@"public.folder"] || [t isEqual:@"public.directory"] || [t isEqual:@"'fldr'"] || [t isEqual:NSFileTypeDirectory] ? 0 : 2]; }
 - (NSImage *)iconForContentType:(id)t { return [self iconForFileType:[t respondsToSelector:@selector(identifier)] ? [t identifier] : @""]; } - (BOOL)setIcon:(NSImage *)i forFile:(NSString *)p options:(NSUInteger)o { return NO; }
 - (NSURL *)URLForApplicationToOpenURL:(NSURL *)u { return nil; } - (NSURL *)URLForApplicationToOpenContentType:(id)t { return nil; } - (NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)i { return [i isEqual:[[NSBundle mainBundle] bundleIdentifier]] ? [[NSBundle mainBundle] bundleURL] : nil; }
 // A program cannot take over file types or addresses by itself.
