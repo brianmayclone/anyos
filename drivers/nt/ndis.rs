@@ -988,7 +988,7 @@ unsafe extern "win64" fn routine_address(name: *const u8) -> u64 {
     if found.is_none() {
         crate::serial_verbose_println!("NT driver: optional function {} absent", ascii);
     }
-    found.unwrap_or(0)
+    found.map_or(0, |f| super::calls::follow_found(&ascii, f))
 }
 unsafe extern "win64" fn instance_name(out: *mut u8, _: u64) -> u32 {
     init_string(out, b"Network adapter\0".as_ptr());
@@ -1103,6 +1103,71 @@ unsafe extern "win64" fn allocate_buffer(pool: u64, mdl: *const u8, offset: u32,
     }
     b
 }
+/// A buffer of a pool that was created with a data size: list entry,
+/// description and data in one block, which `free_block` returns
+unsafe extern "win64" fn allocate_filled(pool: u64) -> *mut u8 {
+    let bytes = field::<u32>(pool as *const u8, 8);
+    // Even unaligned data covers one more page only.
+    let start = (0x100 + 0x30 + (bytes as usize / 4096 + 2) * 8).next_multiple_of(64);
+    let b = memory::allocate(start + bytes as usize);
+    if !b.is_null() {
+        let mdl = b.add(0x100);
+        describe(mdl, b as u64 + start as u64, bytes);
+        set(b, 0x40, pool);
+        fill_buffer(b, mdl, 0, bytes.into());
+    }
+    b
+}
+/// In how many pieces the data can lie in memory at most: one per page
+unsafe extern "win64" fn piece_count(b: *const u8) -> u32 {
+    let mut mdl = field::<*const u8>(b, 0x08);
+    let mut inside = field::<u32>(b, 0x10);
+    let mut left = field::<u64>(b, 0x18);
+    let mut count = 0;
+    while !mdl.is_null() && left > 0 {
+        let n = u64::from(field::<u32>(mdl, 0x28).saturating_sub(inside)).min(left);
+        if n > 0 {
+            let first = field::<u64>(mdl, 0x18) + u64::from(inside);
+            count += (((first & 4095) + n).div_ceil(4096)) as u32;
+        }
+        (left, inside) = (left - n, 0);
+        mdl = field(mdl, 0);
+    }
+    count
+}
+/// The one processor that drivers see, with one core and one thread
+unsafe extern "win64" fn processor_info(p: *mut u8) -> u32 {
+    const NEED: usize = 0x30 + 64 * 16;
+    if usize::from(field::<u16>(p, 2)) < NEED {
+        return 0xc001_0016; // NDIS_STATUS_BUFFER_TOO_SHORT
+    }
+    let list = field::<*mut u8>(p, 0x28);
+    p.add(4).write_bytes(0, NEED - 4);
+    for at in [0x0c, 0x10, 0x14, 0x18, 0x20] {
+        set(p, at, 1u32);
+    }
+    set(p, 0x28, list);
+    if !list.is_null() {
+        list.write(0);
+    }
+    0
+}
+extern "win64" fn processor_number(_index: u32) -> u32 {
+    0
+}
+/// Point an entry of the message table to one of the messages, or mask it.
+unsafe extern "win64" fn configure_message(handle: u64, p: *const u8) -> u32 {
+    let nic = Nic::of(handle);
+    let (entry, message) = (field::<u32>(p, 8), field::<u32>(p, 12));
+    let message = nic.state().messages.get(message as usize);
+    let done = match field::<u32>(p, 4) {
+        0 => message.is_some_and(|m| interrupt::route(&nic.device, entry, Some(m), None)),
+        1 => interrupt::route(&nic.device, entry, None, Some(true)),
+        2 => interrupt::route(&nic.device, entry, None, Some(false)),
+        _ => false,
+    };
+    if done { 0 } else { FAILURE }
+}
 unsafe extern "win64" fn uptime(out: *mut u64) {
     out.write(now_ms());
 }
@@ -1148,11 +1213,13 @@ unsafe extern "win64" fn processor_table(_: u64, out: *mut u8, size: *mut u64) -
 }
 unsafe extern "win64" fn receive_processors(_: u64, out: *mut u8, size: *mut u64) -> u32 {
     table(out, size, 0x28 + 8, |p| {
-        set(p, 0x00, 0x0028_0180u32);
+        set(p, 0x00, 0x0028_02b1u32);
         set(p, 0x0c, 1u32);
         set(p, 0x14, 0x28u32);
         set(p, 0x18, 1u32);
         set(p, 0x1c, 8u32);
+        // The nearest processors come first.
+        set(p, 0x24, 1u32);
     })
 }
 /// Wi-Fi drivers need the version of the reported Windows build. Others work
@@ -1210,6 +1277,13 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "NdisCopyFromNetBufferToNetBuffer" => copy_buffer as *const () as usize,
         "NdisAllocateNetBufferPool" => allocate_pool as *const () as usize,
         "NdisAllocateNetBuffer" => allocate_buffer as *const () as usize,
+        "NdisAllocateNetBufferMdlAndData" => allocate_filled as *const () as usize,
+        "NdisQueryNetBufferPhysicalCount" => piece_count as *const () as usize,
+        "NdisMConfigMSIXTableEntry" => configure_message as *const () as usize,
+        "NdisSystemActiveProcessorCount" => kernel::processors as *const () as usize,
+        "NdisCurrentProcessorIndex" | "NdisProcessorIndexToNumber" => processor_number as *const () as usize,
+        "NdisGetProcessorInformation" => processor_info as *const () as usize,
+        "NdisSystemProcessorCount" => kernel::processors as *const () as usize,
         "NdisFreeNetBufferPool" | "NdisFreeNetBuffer" => free_block as *const () as usize,
         "NdisWriteConfiguration" => write_value as *const () as usize,
         "NdisGetSystemUpTimeEx" => uptime as *const () as usize,
@@ -1452,7 +1526,7 @@ unsafe fn filter_resources(nic: &'static Nic, offered: usize) -> Result<usize, S
     set(irp.0.ptr, 0x38, list as u64);
     let status = run(s.add_context, irp.0.ptr as u64);
     if status != 0 {
-        return Err(alloc::format!("driver refused its resources with {:#x}", status));
+        return Err(alloc::format!("driver refused the choice of resources with {:#x}", status));
     }
     let list: *mut u8 = field(irp.0.ptr, 0x38);
     let mut messages = 0;

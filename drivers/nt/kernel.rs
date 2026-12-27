@@ -499,7 +499,7 @@ unsafe extern "win64" fn routine_address(name: *const u8) -> u64 {
     if found.is_none() {
         crate::serial_verbose_println!("NT driver: optional function {} absent", name);
     }
-    found.unwrap_or(0)
+    found.map_or(0, |f| super::calls::follow_found(name, f))
 }
 extern "win64" fn pure_call() -> ! {
     context::abandon("driver called a missing method")

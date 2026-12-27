@@ -436,10 +436,17 @@ unsafe extern "win64" fn device_base(
     Adapter::of(x).worker().maps.push(map);
     at
 }
-unsafe extern "win64" fn physical(_x: *mut u8, _srb: u64, p: u64, length: *mut u32) -> u64 {
+unsafe extern "win64" fn physical(x: *mut u8, _srb: u64, p: u64, length: *mut u32) -> u64 {
     let found = memory::physical(p);
     if !length.is_null() {
-        *length = if found.is_some() { 4096 - (p & 4095) as u32 } else { 0 };
+        // Uncached memory is one piece, and drivers check that.
+        let run = Adapter::of(x).worker().uncached.iter().map(|r| (r.ptr as u64, r.ptr as u64 + r.bytes as u64))
+            .find(|(start, end)| (*start..*end).contains(&p));
+        *length = match run {
+            _ if found.is_none() => 0,
+            Some((_, end)) => (end - p) as u32,
+            None => 4096 - (p & 4095) as u32,
+        };
     }
     found.unwrap_or(0)
 }

@@ -18,6 +18,7 @@ pub(crate) mod spb;
 mod storport;
 mod support;
 mod system;
+mod calls;
 mod trace;
 pub(crate) mod usb;
 mod wdf;
@@ -646,25 +647,29 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     let mut seed = [0; 8];
     crate::crypto::random::fill_from_rng(&mut seed);
     let wifi = core::cell::Cell::new(false);
-    let image = image::load(&file, base, u64::from_le_bytes(seed), |module, name| match module {
-        "ntoskrnl.exe" | "hal.dll" if package.class == "wdm" => {
-            wdm::find(name).or_else(|| kernel::find(name))
-        }
-        "ntoskrnl.exe" | "hal.dll" => kernel::find(name),
-        "usbd.sys" => wdm::find_usb(name),
-        "hidparse.sys" => wdm::find_reports(name),
-        "storport.sys" => storport::find(name),
-        "ndis.sys" => {
-            wifi.set(wifi.get() || name == "NdisMRegisterWdiMiniportDriver");
-            ndis::find(name).or_else(|| objects::find_file(name))
-        }
-        "wdfldr.sys" => wdf::find(name),
-        "cng.sys" => cng::find(name),
-        "netio.sys" => system::find_network(name),
-        // Crash reports, an optional part of Windows
-        "ext-ms-win-ntos-werkernel-l1-1-1.dll" => kernel::find(name),
-        "wpprecorder.sys" => kernel::recorder(name),
-        _ => None,
+    let image = image::load(&file, base, u64::from_le_bytes(seed), |module, name| {
+        let target = match module {
+            "ntoskrnl.exe" | "hal.dll" if package.class == "wdm" => {
+                wdm::find(name).or_else(|| kernel::find(name))
+            }
+            "ntoskrnl.exe" if name == "IoGetCurrentProcess" => wdm::find(name),
+            "ntoskrnl.exe" | "hal.dll" => kernel::find(name),
+            "usbd.sys" => wdm::find_usb(name),
+            "hidparse.sys" => wdm::find_reports(name),
+            "storport.sys" => storport::find(name),
+            "ndis.sys" => {
+                wifi.set(wifi.get() || name == "NdisMRegisterWdiMiniportDriver");
+                ndis::find(name).or_else(|| objects::find_file(name))
+            }
+            "wdfldr.sys" => wdf::find(name),
+            "cng.sys" => cng::find(name),
+            "netio.sys" => system::find_network(name),
+            // Crash reports, an optional part of Windows
+            "ext-ms-win-ntos-werkernel-l1-1-1.dll" => kernel::find(name),
+            "wpprecorder.sys" => kernel::recorder(name),
+            _ => None,
+        }?;
+        Some(if package.trace > 5 { calls::follow(name, target) } else { target })
     })?;
     drop(file);
     memory::install(&image, base)?;

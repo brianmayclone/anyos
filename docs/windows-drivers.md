@@ -126,7 +126,7 @@ loader can load a package itself.
   update servers of Microsoft, checks its digest, unpacks it with `libs/libcab`
   and keeps it only if its signature is valid and its INF fits. The computer of
   the user gets the driver from Microsoft, anyOS does not hand it on. Verified
-  with the RTL8922AE and an emulated 82574L.
+  with the RTL8922AE and an emulated 82574L, 82576, vmxnet3 and PVSCSI.
 - The properties of a device show whether an anyOS driver or a Windows driver
   runs, and what became of the Windows package.
 - Matching follows Windows: exact board IDs before general ones, sections for
@@ -261,6 +261,7 @@ on the physical card, passed through to a VM:
 | Firmware checks | `cng.rs` | SHA-1, SHA-2, AES |
 | Registry keys, queues, properties | `wdfio.rs` | Settings of the package under every key |
 | Trace | `trace.rs` | `trace=1` to `trace=5` in `driver.conf` shows what a driver reports to its developers |
+| Calls | `calls.rs` | `trace=6` also writes every Windows function a driver calls to the serial log, with its arguments. This finds out why a driver does not start |
 
 The driver associates and encrypts. anyOS runs the key handshake with
 `wpa_core` and hands the keys to the driver. The driver reads files only from

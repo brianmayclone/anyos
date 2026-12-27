@@ -51,6 +51,32 @@ pub(super) fn available(p: &pci::PciDevice) -> usize {
     }
 }
 
+/// Change one entry of the message table of a running device.
+pub(super) fn route(p: &pci::PciDevice, entry: u32, to: Option<&Message>, masked: Option<bool>) -> bool {
+    let Some(cap) = pci_msi::find_msix_cap(p).filter(|cap| entry < u32::from(cap.table_size)) else { return false };
+    let Some(bar) = pci::bar(p, cap.table_bir.into()).filter(|bar| !bar.io) else { return false };
+    let at = cap.table_offset as usize + entry as usize * 16;
+    if at + 16 > bar.bytes {
+        return false;
+    }
+    let Some(map) = DeviceMapping::new(bar.base + (at & !4095) as u64, 4096) else { return false };
+    let entry = (map.base() + (at & 4095) as u64) as *mut u32;
+    unsafe {
+        if let Some(m) = to {
+            let mask = entry.add(3).read_volatile();
+            entry.add(3).write_volatile(1);
+            entry.write_volatile(m.address);
+            entry.add(1).write_volatile(0);
+            entry.add(2).write_volatile(m.vector.into());
+            entry.add(3).write_volatile(mask);
+        }
+        if let Some(masked) = masked {
+            entry.add(3).write_volatile(masked.into());
+        }
+    }
+    true
+}
+
 /// Devices without a message table send one message.
 fn enable_single(p: &pci::PciDevice, line: &'static Line) -> Option<Vec<Message>> {
     let vector = pci_msi::enable_msi(p)?;
