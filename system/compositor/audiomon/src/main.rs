@@ -106,6 +106,9 @@ impl Levels {
     fn captures(self) -> impl Iterator<Item = audio::CaptureRequest> {
         self.captures.into_iter().rev().flatten()
     }
+    fn asks(self) -> bool {
+        self.usb.is_some() || self.captures().any(|r| !r.active)
+    }
     fn height(self) -> u32 {
         let usb = if self.usb.is_some() { USB } else { 0 };
         (self.usb_top() + usb + 6) as u32
@@ -296,7 +299,7 @@ fn main() {
                     } else {
                         glyph(&mut icon, 8, 8, !v.has_audio, v.value(0), ink);
                     }
-                    if changed && (v.usb.is_some() || v.captures().any(|r| !r.active)) {
+                    if changed && v.asks() {
                         popup = Popup::open(&client, WIDTH, v.height());
                         prompt_time = anyos_std::sys::uptime_ms();
                     }
@@ -426,6 +429,9 @@ fn main() {
                 }
                 EVT_MOUSE_UP => drag = None,
                 EVT_KEY_DOWN if e.arg1 != 0x103 => {}
+                // A program often asks while it brings up its own window. The
+                // question stays until it is answered or runs out.
+                EVT_FOCUS_LOST if v.asks() => {}
                 EVT_FOCUS_LOST | EVT_WINDOW_CLOSE | EVT_KEY_DOWN => {
                     client.destroy_window(win);
                     popup = None;
