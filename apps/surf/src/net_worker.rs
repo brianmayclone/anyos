@@ -603,9 +603,9 @@ pub(crate) fn submit(req: FetchRequest) {
     acquire(lock);
     unsafe {
         if let Some(q) = request_queue_mut(class) {
-            if from_xhr && q.len() >= 512 {
+            if from_xhr && q.len() >= 4096 {
                 q.retain(|entry| !matches!(&entry.req, FetchRequest::Xhr { job, .. } if !job.is_live()));
-                if q.len() >= 512 {
+                if q.len() >= 4096 {
                     release(lock);
                     return;
                 }

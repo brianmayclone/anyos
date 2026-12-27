@@ -17,7 +17,7 @@ use core::{
 };
 use libjs::{JsValue, Vm};
 
-const MAX_PENDING: usize = 256;
+const MAX_PENDING: usize = 4096;
 
 /// Single producer, single consumer. A null result on completion is a
 /// transport failure. Aborting drops the receiver, even during a fetch.
