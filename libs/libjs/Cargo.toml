@@ -8,10 +8,11 @@ edition = "2021"
 dispatch-profile = []
 # Count where machine code hands over to the interpreter (host only).
 exit-profile = ["host"]
-host = ["anyos_std/host"]
+host = ["anyos_std/host", "libmachine/host"]
 
 [dependencies]
 anyos_std = { path = "../stdlib" }
+libmachine = { path = "../libmachine" }
 
 [lib]
 name = "libjs"

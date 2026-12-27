@@ -1,0 +1,14 @@
+[package]
+name = "libmachine"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+host = []
+
+[target.'cfg(target_os = "none")'.dependencies]
+anyos_std = { path = "../stdlib" }
+
+[lib]
+name = "libmachine"
+crate-type = ["rlib"]

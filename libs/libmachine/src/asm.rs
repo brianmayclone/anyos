@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The few x86-64 instructions the compiler uses.
+//! The few x86-64 instructions the compilers use.
 
 use alloc::vec::Vec;
 
@@ -50,7 +50,7 @@ impl Cond {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Label(u32);
+pub struct Label(pub(crate) u32);
 
 /// Arithmetic opcodes in the form `op reg, r/m`.
 pub const ADD: u8 = 0x03;
@@ -96,7 +96,7 @@ impl Asm {
         self.code
     }
 
-    fn bytes(&mut self, bytes: &[u8]) {
+    pub fn bytes(&mut self, bytes: &[u8]) {
         self.code.extend_from_slice(bytes);
     }
 
@@ -111,7 +111,7 @@ impl Asm {
     }
 
     /// `op reg, [base + disp]` or the reverse, depending on the opcode.
-    fn memory(&mut self, prefix: u8, wide: bool, op: &[u8], reg: Reg, base: Reg, disp: i32) {
+    pub fn memory(&mut self, prefix: u8, wide: bool, op: &[u8], reg: Reg, base: Reg, disp: i32) {
         self.prefix(prefix, wide, reg, base, false);
         self.bytes(op);
         let short = i8::try_from(disp).ok();
@@ -125,7 +125,7 @@ impl Asm {
         }
     }
 
-    fn registers(&mut self, prefix: u8, wide: bool, op: &[u8], reg: Reg, rm: Reg) {
+    pub fn registers(&mut self, prefix: u8, wide: bool, op: &[u8], reg: Reg, rm: Reg) {
         self.prefix(prefix, wide, reg, rm, false);
         self.bytes(op);
         self.code.push(0xc0 | (reg & 7) << 3 | rm & 7);
@@ -193,7 +193,7 @@ impl Asm {
         self.registers(0, false, &[op], to, from);
     }
     /// `kind` is the opcode extension: 0 add, 4 and, 5 sub, 6 xor, 7 cmp.
-    fn immediate(&mut self, wide: bool, kind: u8, reg: Reg, value: i32) {
+    pub fn immediate(&mut self, wide: bool, kind: u8, reg: Reg, value: i32) {
         match i8::try_from(value) {
             Ok(value) => {
                 self.registers(0, wide, &[0x83], kind, reg);
@@ -280,7 +280,7 @@ impl Asm {
         self.bytes(&[0x4c, 0x8d, 0x05]);
         self.reference(label);
     }
-    fn reference(&mut self, label: Label) {
+    pub fn reference(&mut self, label: Label) {
         self.fixups.push((self.code.len(), label));
         self.bytes(&[0; 4]);
     }
