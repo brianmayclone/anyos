@@ -133,7 +133,7 @@ def main():
         shared = args.output / "shared.sh"
         shared.write_text(SHARED)
         files.append((shared, f"{GUEST}/shared.sh"))
-    checks = [(f"mac {name} | grep -i -e checks -e fail", "149 checks, 0 failures") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
+    checks = [(f"mac {name} | grep -i -e checks -e fail", "152 checks, 0 failures") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
     if libraries:
         checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 66 checks, 0 failures"),
                    ("mac cxx throw 2>&1 | grep -o 'std::runtime_error: nobody.*'", "std::runtime_error: nobody catches this"),
