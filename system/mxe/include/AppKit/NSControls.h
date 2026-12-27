@@ -96,6 +96,7 @@ typedef NS_ENUM(NSUInteger, NSCellImagePosition) { NSNoImage, NSImageOnly, NSIma
 - (void)selectItemAtIndex:(NSInteger)i; - (void)selectItemWithTitle:(NSString *)t; - (BOOL)selectItemWithTag:(NSInteger)t; - (void)selectItem:(nullable NSMenuItem *)i;
 @end
 @interface NSBox : NSView
+- (void)sizeToFit;
 @property (copy) NSString *title;
 @property (strong, nullable) NSView *contentView;
 @property NSUInteger boxType, titlePosition, borderType;

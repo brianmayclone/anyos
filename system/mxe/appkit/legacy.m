@@ -41,7 +41,6 @@ SHEET(NSBeginAlertSheet, NSAlertStyleWarning) SHEET(NSBeginInformationalAlertShe
 - (NSInteger)userInterfaceLayoutDirection { return 0; } - (void)setUserInterfaceLayoutDirection:(NSInteger)d { }
 @end
 @implementation NSButtonCell (NSOldButtons)
-- (void)setButtonType:(NSButtonType)t { [[self _button] setButtonType:t]; } - (void)setBezelStyle:(NSUInteger)b { [[self _button] setBezelStyle:b]; }
 - (BOOL)showsBorderOnlyWhileMouseInside { return NO; } - (void)setShowsBorderOnlyWhileMouseInside:(BOOL)y { }
 @end
 @implementation NSApplication (NSPresentation)
@@ -91,4 +90,11 @@ static char wish;
 @end
 @implementation NSView (NSOldDrawing)
 - (BOOL)lockFocusIfCanDraw { if (![self window] || [self isHiddenOrHasHiddenAncestor]) return NO; [self lockFocus]; return YES; } - (void)getRectsBeingDrawn:(const NSRect **)r count:(NSInteger *)n { static NSRect all; all = [self visibleRect]; if (r) *r = &all; if (n) *n = 1; }
+@end
+
+// Colours of the system panel without their opacity.
+@implementation NSColor (NSOldPanel)
+static BOOL ignores_alpha = YES;
++ (BOOL)ignoresAlpha { return ignores_alpha; }
++ (void)setIgnoresAlpha:(BOOL)y { ignores_alpha = y; }
 @end

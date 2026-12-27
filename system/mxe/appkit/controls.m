@@ -7,14 +7,17 @@ NAMED(NSControlTextDidBeginEditingNotification, "NSControlTextDidBeginEditingNot
 
 @implementation NSControl
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _tag = 0; _alignment = NSTextAlignmentNatural; } return self; }
-- (void)dealloc { [_value release]; [_font release]; [super dealloc]; }
+- (void)dealloc { [_value release]; [_font release]; [_formatter release]; [super dealloc]; }
 VALUE(id, target, setTarget, _target) VALUE(SEL, action, setAction, _action) VALUE(BOOL, isContinuous, setContinuous, _continuous)
 - (BOOL)isEnabled { return !_disabled; } - (void)setEnabled:(BOOL)y { _disabled = !y; control_set(self, SET_ENABLED, y); [self setNeedsDisplay:YES]; } - (BOOL)acceptsFirstResponder { return !_disabled && !_refuses; }
 - (BOOL)refusesFirstResponder { return _refuses; } - (void)setRefusesFirstResponder:(BOOL)y { _refuses = y; }
 - (NSFont *)font { return _font ? _font : [NSFont systemFontOfSize:13]; } - (void)setFont:(NSFont *)f { [_font autorelease]; _font = [f copy]; [self _type]; [self setNeedsDisplay:YES]; }
 - (NSTextAlignment)alignment { return _alignment; } - (void)setAlignment:(NSTextAlignment)a { _alignment = a; control_set(self, SET_ALIGNMENT, a == NSTextAlignmentCenter ? 1 : a == NSTextAlignmentRight ? 2 : 0); }
-- (id)objectValue { return _value; } - (void)setObjectValue:(id)v { if (v != _value) { [_value autorelease]; _value = [v copy]; } cell_follows(self, _value); [self _show]; [self setNeedsDisplay:YES]; }
-- (NSString *)stringValue { return !_value ? @"" : [_value isKindOfClass:[NSString class]] ? _value : [_value isKindOfClass:[NSAttributedString class]] ? [_value string] : [_value description]; } - (void)setStringValue:(NSString *)s { [self setObjectValue:s ? s : @""]; }
+- (NSFormatter *)formatter { return _formatter; } - (void)setFormatter:(NSFormatter *)f { if (f == _formatter) return; [_formatter autorelease]; _formatter = [f retain]; [self _show]; [self setNeedsDisplay:YES]; }
+// What was typed is text. A formatter says what it stands for.
+- (id)objectValue { id o = nil; return _formatter && [_value isKindOfClass:[NSString class]] && [_formatter getObjectValue:&o forString:_value errorDescription:NULL] ? o : _value; }
+- (void)setObjectValue:(id)v { if (v != _value) { [_value autorelease]; _value = [v copy]; } cell_follows(self, _value); [self _show]; [self setNeedsDisplay:YES]; }
+- (NSString *)stringValue { NSString *t = _formatter && _value && ![_value isKindOfClass:[NSString class]] ? [_formatter stringForObjectValue:_value] : nil; if (t) return t; return !_value ? @"" : [_value isKindOfClass:[NSString class]] ? _value : [_value isKindOfClass:[NSAttributedString class]] ? [_value string] : [_value description]; } - (void)setStringValue:(NSString *)s { [self setObjectValue:s ? s : @""]; }
 - (NSAttributedString *)attributedStringValue { return [_value isKindOfClass:[NSAttributedString class]] ? _value : [[[NSAttributedString alloc] initWithString:[self stringValue]] autorelease]; } - (void)setAttributedStringValue:(NSAttributedString *)s { [self setObjectValue:s]; }
 - (double)doubleValue { return [_value respondsToSelector:@selector(doubleValue)] ? [_value doubleValue] : [[self stringValue] doubleValue]; } - (void)setDoubleValue:(double)d { [self setObjectValue:[NSNumber numberWithDouble:d]]; }
 - (float)floatValue { return (float)[self doubleValue]; } - (void)setFloatValue:(float)f { [self setDoubleValue:f]; } - (NSInteger)integerValue { return (NSInteger)[self doubleValue]; } - (void)setIntegerValue:(NSInteger)n { [self setObjectValue:[NSNumber numberWithInteger:n]]; } - (int)intValue { return (int)[self integerValue]; } - (void)setIntValue:(int)n { [self setIntegerValue:n]; }
@@ -157,6 +160,11 @@ VALUE(CGFloat, cornerRadius, setCornerRadius, _radius) VALUE(CGFloat, borderWidt
 - (NSString *)title { return _title; } - (void)setTitle:(NSString *)t { [_title autorelease]; _title = [t copy]; control_text(self, TEXT_TEXT, _place ? t : @""); }  - (NSUInteger)titlePosition { return _place; } - (void)setTitlePosition:(NSUInteger)p { _place = p; }
 - (NSView *)contentView { return _inner; } - (void)setContentView:(NSView *)v { if (v == _inner) return; [_inner removeFromSuperview]; [_inner release]; _inner = [v retain]; if (!v) return; [v setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [v setFrame:_type == 4 ? NSMakeRect(0, 0, _frame.size.width, _frame.size.height) : NSInsetRect(NSMakeRect(0, 0, _frame.size.width, fmax(0, _frame.size.height - 16)), 8, 6)]; [self addSubview:v]; }
 - (int)_kind { return _type == 2 ? KIND_DIVIDER : _type == 4 ? KIND_VIEW : KIND_GROUP; } - (NSString *)_startText { return _title; }
+// As large as what lies in it, with the edge that it has now.
+- (void)sizeToFit {
+  NSRect all = NSZeroRect; for (NSView *v in [_inner subviews]) all = NSUnionRect(all, [v frame]); if (NSIsEmptyRect(all)) return;
+  const NSSize in = [_inner frame].size; [self setFrameSize:NSMakeSize(NSMaxX(all) + _frame.size.width - in.width, NSMaxY(all) + _frame.size.height - in.height)];
+}
 @end
 
 // ---- Messages

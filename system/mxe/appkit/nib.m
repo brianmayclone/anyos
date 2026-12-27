@@ -174,6 +174,7 @@ static int64_t whole(Value *v) { return !v || v->kind == VALUE_BYTES || v->kind 
 @implementation NSObject (NSNibAwaking)
 - (void)awakeFromNib { }
 @end
+int nibs_loading;
 @implementation NSNib { NSData *_data; NSBundle *_bundle; NSString *_name; }
 - (id)initWithNibData:(NSData *)d bundle:(NSBundle *)b { if ((self = [super init])) { _data = [d retain]; _bundle = [b ? b : [NSBundle mainBundle] retain]; } return self; }
 - (id)initWithNibNamed:(NSString *)n bundle:(NSBundle *)b {
@@ -182,7 +183,8 @@ static int64_t whole(Value *v) { return !v || v->kind == VALUE_BYTES || v->kind 
 }
 - (id)initWithCoder:(NSCoder *)c { return [self initWithNibData:[c decodeObjectForKey:@"NSNibFileData"] bundle:nil]; } - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_data forKey:@"NSNibFileData"]; }
 - (void)dealloc { [_data release]; [_bundle release]; [_name release]; [super dealloc]; }
-- (BOOL)instantiateWithOwner:(id)o topLevelObjects:(NSArray **)t { @autoreleasepool { MXENib *n = [[[MXENib alloc] initWithData:_data] autorelease]; if (!n) { NSLog(@"The interface file %@ has a format that MXE cannot read.", _name); return NO; } n->_owner = o; n->_bundle = [_bundle retain]; n->_table = [_name copy]; NSArray *top = nil; BOOL r = [n _build:t ? &top : NULL]; [top retain]; if (t) *t = top; } if (t) [*t autorelease]; return YES; }
+- (BOOL)instantiateWithOwner:(id)o topLevelObjects:(NSArray **)t { nibs_loading++; @try { return [self _instantiate:o objects:t]; } @finally { if (!--nibs_loading) menu_changed(); } }
+- (BOOL)_instantiate:(id)o objects:(NSArray **)t { @autoreleasepool { MXENib *n = [[[MXENib alloc] initWithData:_data] autorelease]; if (!n) { NSLog(@"The interface file %@ has a format that MXE cannot read.", _name); return NO; } n->_owner = o; n->_bundle = [_bundle retain]; n->_table = [_name copy]; NSArray *top = nil; BOOL r = [n _build:t ? &top : NULL]; [top retain]; if (t) *t = top; } if (t) [*t autorelease]; return YES; }
 - (BOOL)instantiateNibWithOwner:(id)o topLevelObjects:(NSArray **)t { return [self instantiateWithOwner:o topLevelObjects:t]; }
 @end
 @implementation NSBundle (NSNibLoading)

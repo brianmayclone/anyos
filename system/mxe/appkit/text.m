@@ -21,7 +21,7 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 @interface NSTextView ()
 - (void)_storageChanged:(NSRange)r by:(NSInteger)d;
 @end
-@interface NSLayoutManager () { @public NSTextStorage *_storage; NSMutableArray *_containers; __weak id _delegate; }
+@interface NSLayoutManager () { @public NSTextStorage *_storage; NSMutableArray *_containers; __weak id _delegate; NSInteger _behavior; BOOL _screenFonts; }
 @end
 @interface NSTextContainer () { @public NSLayoutManager *_manager; NSTextView *_view; NSSize _size; CGFloat _padding; BOOL _wide, _high; }
 @end
@@ -52,6 +52,8 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
   CTFramesetterRef m = CTFramesetterCreateWithAttributedString((CFAttributedStringRef)s); if (!m) return NSZeroRect; CGFloat w = c->_size.width > 0 && c->_size.width < 1e6 ? c->_size.width - 2 * c->_padding : CGFLOAT_MAX; CGSize z = CTFramesetterSuggestFrameSizeWithConstraints(m, CFRangeMake(0, 0), NULL, CGSizeMake(w, CGFLOAT_MAX), NULL); CFRelease(m); return NSMakeRect(0, 0, ceil(z.width) + 2 * c->_padding, ceil(z.height));
 }
 - (CGFloat)defaultLineHeightForFont:(NSFont *)f { return ceil([f ascender] - [f descender] + [f leading]); }
+// There is one way to set text. The choices of old versions are kept, nothing more.
+VALUE(NSInteger, typesetterBehavior, setTypesetterBehavior, _behavior) VALUE(BOOL, usesScreenFonts, setUsesScreenFonts, _screenFonts)
 @end
 
 @implementation NSTextContainer

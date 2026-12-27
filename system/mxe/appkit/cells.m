@@ -56,6 +56,11 @@ static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _key = [[c decodeObjectForKey:@"NSKeyEquivalent"] copy]; _kind = [c decodeIntForKey:@"NSAuxButtonType"]; _bezel = (NSUInteger)[c decodeIntegerForKey:@"NSBezelStyle"]; uint32_t f = (uint32_t)[c decodeIntForKey:@"NSButtonFlags"]; _bordered = f >> 23 & 1; _image = [image_in(c, @"NSNormalImage") retain]; _second = [image_in(c, @"NSAlternateImage") retain];
   BOOL start = f >> 20 & 1; _position = !(f >> 19 & 1) ? _image ? NSImageOnly : NSNoImage : f >> 22 & 1 ? NSImageOverlaps : f >> 21 & 1 ? start ? NSImageLeft : NSImageRight : start ? NSImageBelow : NSImageAbove; } return self; } - (void)dealloc { [_key release]; [_image release]; [_second release]; [super dealloc]; } KEEP(NSString *, keyEquivalent, setKeyEquivalent, _key) - (void)setHighlightsBy:(NSUInteger)m { } - (void)setShowsStateBy:(NSUInteger)m { }
 - (NSImage *)image { return _image; } - (void)setImage:(NSImage *)i { [_image autorelease]; _image = [i retain]; }
+- (NSImage *)alternateImage { return _second; } - (void)setAlternateImage:(NSImage *)i { [_second autorelease]; _second = [i retain]; }
+// A cell may belong to a button or draw in a table without one.
+- (void)setButtonType:(NSButtonType)t { _kind = (int)t; [[self _button] setButtonType:t]; }
+- (NSUInteger)bezelStyle { return _bezel; } - (void)setBezelStyle:(NSUInteger)b { _bezel = b; [[self _button] setBezelStyle:b]; }
+- (NSCellImagePosition)imagePosition { return _position; } - (void)setImagePosition:(NSCellImagePosition)p { _position = p; [[self _button] setImagePosition:p]; }
 @end
 @interface NSPopUpButton (Shown)
 - (void)_showItem:(NSMenuItem *)i;

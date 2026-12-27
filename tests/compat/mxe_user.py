@@ -21,6 +21,7 @@ FOLDER = "/check"
 FIRST_ICON, INSTALL, APPROVE, OPEN, ALLOW = (383, 224), (690, 554), (620, 505), (690, 554), (640, 610)
 OVERVIEW = (332, 725)
 PERMISSION = rb"first_present tid=\d+ win=\d+ size=400x494"
+FAILED = rb"MXE_LAUNCH_FAILED"
 WINDOW = rb"first_present tid=(\d+) win=\d+ size=(\d+)x(\d+)"
 
 
@@ -72,6 +73,7 @@ def main():
 
             def runs(what, seconds):
                 """Waits for a window of the program. Returns its process."""
+                before = guest.log.stat().st_size
                 try:
                     end = time.monotonic() + 150
                     while time.monotonic() < end:
@@ -81,6 +83,10 @@ def main():
                             break
                     time.sleep(seconds)
                     guest.screenshot(what)
+                    # The message about a program that failed is a window as well.
+                    if re.search(FAILED, guest.log.read_bytes()[before:]):
+                        report(False, f"{what}: it stopped with an error")
+                        return None
                     report(True, what)
                     return int(found[0])
                 except TimeoutError:
@@ -94,19 +100,21 @@ def main():
                 if args.escape:
                     guest.key("esc")
                     time.sleep(2)
-                guest.key("ctrl-q")
-                if args.answer:
-                    time.sleep(4)
-                    guest.screenshot(f"{what} question")
-                    click(tuple(args.answer))
-                try:
-                    guest.wait(rb"exit: tid=%d " % process, 30)
-                    report(True, what)
-                    return True
-                except TimeoutError:
-                    guest.screenshot(what)
-                    report(False, f"{what}: still there after 30 seconds")
-                    return False
+                # The first one may only close a question or an assistant, as on a Mac.
+                for times in range(1, 4):
+                    guest.key("ctrl-q")
+                    if args.answer:
+                        time.sleep(4)
+                        guest.screenshot(f"{what} question")
+                        click(tuple(args.answer))
+                    try:
+                        guest.wait(rb"exit: tid=%d " % process, 12)
+                        report(True, what if times == 1 else f"{what}, told {times} times")
+                        return True
+                    except TimeoutError:
+                        guest.screenshot(f"{what} {times}")
+                report(False, f"{what}: still there")
+                return False
 
             click(FIRST_ICON, 2)
             guest.wait(rb"MXE_IMAGE_CONFIRM", 240)

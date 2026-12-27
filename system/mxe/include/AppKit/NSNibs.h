@@ -84,6 +84,10 @@ typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitConten
 @property BOOL drawsBackground;
 @end
 @interface NSButtonCell : NSActionCell
+@property NSCellImagePosition imagePosition;
+@property NSUInteger bezelStyle;
+@property (nullable, strong) NSImage *alternateImage;
+- (void)setButtonType:(NSButtonType)t;
 @property (copy, nullable) NSString *keyEquivalent;
 @end
 @interface NSPopUpButtonCell : NSButtonCell
@@ -111,6 +115,7 @@ typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitConten
 - (void)drawBezelWithFrame:(NSRect)r inView:(nullable NSView *)v;
 @end
 @interface NSControl (NSCells)
+@property (strong, nullable) NSFormatter *formatter;
 @property (strong, nullable) NSCell *cell;
 + (nullable Class)cellClass;
 @end

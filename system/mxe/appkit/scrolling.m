@@ -40,6 +40,9 @@ static CGFloat needed(CGFloat from, CGFloat length, CGFloat at, CGFloat room) {
   - (type)get { NSNumber *n = objc_getAssociatedObject(self, @selector(get)); return n ? (type)[n from] : normal; } \
   - (void)set:(type)v { objc_setAssociatedObject(self, @selector(get), [NSNumber to:v], OBJC_ASSOCIATION_RETAIN); }
 @implementation NSClipView (NSScrolling)
+// The scroll view paints what lies behind the document.
+- (BOOL)drawsBackground { return [[self enclosingScrollView] drawsBackground]; }
+- (void)setDrawsBackground:(BOOL)y { [[self enclosingScrollView] setDrawsBackground:y]; }
 - (NSRect)constrainBoundsRect:(NSRect)r {
   NSRect d = [[self documentView] frame];
   r.origin.x = fmax(d.origin.x, fmin(r.origin.x, NSMaxX(d) - r.size.width));

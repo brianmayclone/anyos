@@ -88,6 +88,7 @@ PRIVATE void control_paint(NSRect r, int kind, int value, int look, uint32_t col
 @end
 PRIVATE BOOL own(NSView *v, SEL s, Class base); // whether a subclass has its own method
 PRIVATE void menu_changed(void);
+PRIVATE extern int nibs_loading;  // interface files that are being read
 PRIVATE void popups_follow(void); // after changes of their menus
 PRIVATE NSEventModifierFlags modifiers(int m);
 PRIVATE void control_set(NSView *v, int what, int64_t value);
@@ -100,7 +101,7 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
 @interface NSMenu (Nib)
 - (BOOL)_isMain;
 @end
-@interface NSControl () { @public __weak id _target; id _value; SEL _action; BOOL _disabled, _continuous, _refuses; NSFont *_font; NSTextAlignment _alignment; NSUInteger _size; }
+@interface NSControl () { @public __weak id _target; id _value; SEL _action; BOOL _disabled, _continuous, _refuses; NSFont *_font; NSFormatter *_formatter; NSTextAlignment _alignment; NSUInteger _size; }
 - (CGFloat)_tall; // the height for the size of the control
 - (int)_part; // the control, unless the subclass draws by itself
 - (void)_type;

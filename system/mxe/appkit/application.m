@@ -60,9 +60,12 @@ void menu_changed(void) { if (asking) return; menus = YES; redraw_later(); }
 // already then, so the items are asked again shortly after the program did something,
 // and after input the menus are told that they open.
 static BOOL check_due, opening;
-static void check_menu(CFRunLoopTimerRef t, void *i) { check_due = NO; @autoreleasepool { send_menu(NO); } }
+// Asks the program for its menus. What goes wrong there ends the question, not the work that waits for it.
+static BOOL telling;
+static void ask_menu(BOOL always) { @try { send_menu(always); } @catch (NSException *e) { asking = telling = NO; NSLog(@"A menu could not be read: %@", [e reason]); } }
+static void check_menu(CFRunLoopTimerRef t, void *i) { check_due = NO; @autoreleasepool { ask_menu(NO); } }
 static void check_later(void) { if (check_due || asking) return; check_due = YES; CFRunLoopTimerRef t = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + .3, 0, 0, 0, check_menu, NULL); CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes); CFRelease(t); }
-static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { [NSApp _modalFirst]; if (!redraw) return; redraw = NO; pulse_drawn(); if (menus) { menus = NO; popups_follow(); send_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
+static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { [NSApp _modalFirst]; if (!redraw) return; redraw = NO; pulse_drawn(); if (menus) { menus = NO; popups_follow(); ask_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
 // The connection cannot be read again from inside of its own callback, but an
 // action may well open a message that waits. So all of them take their turn
 // in the queue.
@@ -249,6 +252,8 @@ void popup_menu(NSMenu *m, int skip, NSWindow *w, int x, int y) {
 void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p) { popup_menu(m, skip, w, (int)fmax(0, p.x), (int)fmax(0, [[w contentView] frame].size.height + w->_top - p.y)); }
 static void popup_used(int n) { NSMenu *m = [[popped retain] autorelease]; NSMenuItem *i = n > 0 && (NSUInteger)n <= [offered count] ? [[[offered objectAtIndex:(NSUInteger)n - 1] retain] autorelease] : nil; if ([m.delegate respondsToSelector:@selector(menuDidClose:)]) [m.delegate performSelector:@selector(menuDidClose:) withObject:m]; if (i.submenu) { popup_menu(i.submenu, 0, [NSApp windowWithWindowNumber:opened.window], opened.x, opened.y); return; } if (i && !i.separatorItem && i.enabled) { [NSApp sendAction:i.action to:i.target from:i]; menu_changed(); } }
 static void send_menu(BOOL always) {
+  // While its interface is loaded, a program may show a question. Its menus are not ready then.
+  if (nibs_loading) return;
   static NSData *last;
   NSMenu *m = [NSApp mainMenu]; if (!m) return; NSMutableData *d = [NSMutableData data]; NSMutableArray *shown = [NSMutableArray array]; asking = YES; telling = !always && opening; if (!always) opening = NO; number(d, 0x4D454E55); number(d, 0); uint32_t n = 0; for (NSMenuItem *i in [m itemArray]) { if (!i.submenu || i.hidden) continue; NSString *t = [i.submenu.title length] ? i.submenu.title : i.title; if (!n) { NSString *own = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"]; t = [own isKindOfClass:[NSString class]] && [own length] ? own : [t length] ? t : [[NSProcessInfo processInfo] processName]; } label(d, t); NSUInteger at = [d length]; number(d, 0); in_menu = 0; uint32_t k = items(d, i.submenu, shown, 0); [d replaceBytesInRange:NSMakeRange(at, 4) withBytes:&k]; n++; } [d replaceBytesInRange:NSMakeRange(4, 4) withBytes:&n]; asking = telling = NO;
   NSApplication *a = NSApp; [a->_shown release]; a->_shown = [shown retain]; if (!always && [d isEqualToData:last]) return; [last release]; last = [d copy]; for (NSWindow *w in open_windows()) if (w->_exists && [w canBecomeKeyWindow]) display_send(MESSAGE_MENU, (uint32_t)[w windowNumber], [d bytes], [d length]);

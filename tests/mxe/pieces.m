@@ -43,6 +43,11 @@ int main(void) {
 
         char s[64]; CHECK(sprintf_l(s, (locale_t)&_c_locale, "%.1f", 2.5) == 3 && !strcmp(s, "2.5")); CHECK(sprintf_l(s, NULL, "%d %.2f %s", 7, 1.5, "x") == 8 && !strcmp(s, "7 1.50 x") && listed(s, "%s-%lld", "a", 1ll << 40) == 15 && !strcmp(s, "a-1099511627776"));
         Statistics m = {0}; malloc_zone_statistics(NULL, &m); CHECK(m.in_use > 100000 && m.most >= m.in_use);
+        // What wxWidgets asks of cells, views and tables.
+        NSButtonCell *lone = [[NSButtonCell alloc] init]; [lone setButtonType:NSButtonTypeSwitch]; [lone setImagePosition:NSImageOnly]; CHECK([lone imagePosition] == NSImageOnly);
+        NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 20)]; [field setFormatter:[[NSNumberFormatter alloc] init]]; [field setObjectValue:@12]; CHECK([[field stringValue] isEqual:@"12"]); [field setStringValue:@"34"]; CHECK([[field objectValue] isEqual:@34]);
+        NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 300, 300)]; [[box contentView] addSubview:field]; [box sizeToFit]; CHECK([box frame].size.width < 200 && [box frame].size.width >= 80);
+        NSTableView *grid = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)]; for (NSString *n in @[@"a", @"b"]) { NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:n]; [c setWidth:50]; [grid addTableColumn:c]; } CHECK([grid rectOfColumn:1].origin.x == 50 && [grid rectOfColumn:1].size.width == 50 && NSIsEmptyRect([grid rectOfColumn:2]));
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;
