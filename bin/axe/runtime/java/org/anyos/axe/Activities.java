@@ -507,7 +507,22 @@ final class Activities {
         if (to == null || request < 0) return;
         if (to.results == null) to.results = new ArrayList<>();
         to.results.add(new ResultInfo(who, request, code, data));
-        main.post(Activities::settle);
+        main.postDelayed(Activities::settle, breath());
+    }
+
+    private static final int QUICK = 8;
+    private static final long[] answered = new long[QUICK];
+    private static int answers;
+
+    /**
+     * Some apps ask again whenever they are refused. On a phone a page of
+     * Android is in between, here the answer comes at once. Nobody chooses
+     * eight times in two seconds, so such an app has to wait a little.
+     */
+    private static long breath() {
+        long now = android.os.SystemClock.uptimeMillis(), before = answered[answers % QUICK];
+        answered[answers++ % QUICK] = now;
+        return before != 0 && now - before < 2000 ? 1000 : 0;
     }
 
     static final class Client {
