@@ -722,7 +722,7 @@ I/O is routed to the active backend, auto-detected at boot:
 | **NVMe** | Up to four PCIe NVMe drives with several queues each. The first one is disk 0, SATA disks follow |
 | **Intel VMD** | NVMe drives behind Intel Rapid Storage (`drivers/storage/vmd.rs`); no RAID volumes |
 | **ATAPI** | CD-ROM / ISO 9660 access |
-| **LSI SCSI** | LSI MegaRAID SCSI controller |
+| **SCSI** | Disks behind LSI Logic (parallel, SAS), VirtIO and VMware adapters (`drivers/storage/scsi/`). Numbered after NVMe and SATA disks |
 | **SDHCI** | SD Host Controller (PCI class 08:05, SD/SDHC/SDXC cards, inserted and pulled out while running, DMA with PIO fallback, Realtek/O2 Micro/Genesys Logic) |
 
 The NVMe driver gives every CPU a queue, up to eight on the first drive and two

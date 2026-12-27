@@ -55,6 +55,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **USB sticks and memory cards with FAT:** anyOS can now write on them: create, copy, rename and delete files and folders on FAT12, FAT16 and FAT32, with long names. Before, it could only read them.
 - **Memory cards** can be inserted, changed and pulled out while anyOS runs. Before, a card reader found only the card that was in it at the start. The write lock on a card is respected. Tested in a virtual machine, not on a real reader yet.
 - **Card reader Realtek RTS525A**, found in many notebooks from 2016 on: anyOS reads SDHC and SDXC cards in it. Checked against a model of the chip only, not on a real computer yet.
+- **VirtualBox and VMware, disks:** anyOS starts from disks behind the SCSI, SAS and VirtIO controllers of a virtual machine, and shows all further disks there. In VirtualBox the start hung with SCSI and stopped with an error for SAS and VirtIO. We tested this in VirtualBox and QEMU, not yet in VMware itself.
 - **VirtualBox:** the mouse works without being captured. Before, every click landed in the top left corner.
 - **Installing from a USB stick:** if a USB 3 port gets stuck at the start, anyOS now resets it and finds the stick. If the stick is still missing, anyOS no longer stops with an error. It says what you can do, waits, and goes on by itself as soon as the stick is there.
 - **Drives in the terminal:** `ls /Volumes` shows the connected drives instead of an error.

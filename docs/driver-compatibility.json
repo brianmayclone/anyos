@@ -4087,20 +4087,81 @@
   },
   {
     "id": "storage.lsi",
-    "name": "LSI Logic Fusion-MPT 53C1030",
+    "name": "LSI Logic Fusion-MPT SCSI and SAS",
     "category": "storage",
     "bus": "pci",
     "devices": [
-      "1000:0030"
+      "1000:0030",
+      "1000:0050",
+      "1000:0054",
+      "1000:0058"
+    ],
+    "classes": [],
+    "models": [
+      "53C1030",
+      "SAS1064",
+      "SAS1068",
+      "SAS1064E, SAS1068E"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Disks with sectors of 512 bytes at LUN 0 of the first 16 targets, also as the system disk. One command at a time. No RAID configuration, no optical drives. Files written and compared by digest in QEMU (SAS1068). Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "source": "drivers/storage/scsi/mpt.rs",
+    "evidence": [
+      "drivers/storage/scsi/mod.rs"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
+    "id": "storage.virtio-scsi",
+    "name": "VirtIO SCSI",
+    "category": "storage",
+    "bus": "pci",
+    "devices": [
+      "1AF4:1004",
+      "1AF4:1048"
     ],
     "classes": [],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "Fusion-MPT request and reply queues for SCSI disks. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
-    "source": "kernel/src/drivers/storage/lsi_scsi.rs",
-    "evidence": [],
+    "scope": "Disks with sectors of 512 bytes at LUN 0 of the first 32 targets, also as the system disk. One command at a time. No optical drives. Needs a host that offers VirtIO 1.0. Start from this disk and files compared by digest in QEMU. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "source": "drivers/storage/scsi/virtio.rs",
+    "evidence": [
+      "drivers/storage/scsi/mod.rs"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
+    "id": "storage.pvscsi",
+    "name": "VMware Paravirtual SCSI",
+    "category": "storage",
+    "bus": "pci",
+    "devices": [
+      "15AD:07C0"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Disks with sectors of 512 bytes at LUN 0 of the first 16 targets. One command at a time. No optical drives. Files written and compared by digest in QEMU. Not tried in VMware itself. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "source": "drivers/storage/scsi/pvscsi.rs",
+    "evidence": [
+      "drivers/storage/scsi/mod.rs"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -8500,29 +8561,6 @@
     "firmware": ""
   },
   {
-    "id": "free.pvscsi",
-    "name": "VMware paravirtual SCSI",
-    "category": "storage",
-    "bus": "pci",
-    "devices": [
-      "15AD:07C0"
-    ],
-    "classes": [],
-    "models": [],
-    "present": false,
-    "tested": "unknown",
-    "stable": null,
-    "scope": "Virtual disks. Free source that may be ported. Not part of anyOS yet.",
-    "source": "",
-    "evidence": [],
-    "basis": "anyos",
-    "shipped": false,
-    "license": "BSD-2-Clause",
-    "redistributable": true,
-    "origin": "https://github.com/freebsd/freebsd-src/tree/eda7715f4ff00735ca7371708a17d95d54c406dd/sys/dev/vmware/pvscsi",
-    "firmware": ""
-  },
-  {
     "id": "free.dwiic",
     "name": "DesignWare I2C controllers (Intel, PCI)",
     "category": "input",
@@ -11223,7 +11261,7 @@
     "models": [
       "vioscsi.sys"
     ],
-    "scope": "Signed binary from virtio-win 0.1.302, unchanged. Reads and writes in a VM. Starts by itself. The system disk needs a native driver. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Signed binary from virtio-win 0.1.302, unchanged. Reads and writes in a VM. anyOS has a driver of its own, which comes first. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "third_party/virtio-win/SHA256SUMS",
     "classes": [],
     "present": true,
@@ -11251,7 +11289,7 @@
     "models": [
       "pvscsi.sys"
     ],
-    "scope": "VMware's driver 1.3.29 from Windows Update, unchanged. Files read, copied and written in a QEMU machine and compared by digest. Not tried in VMware itself. The system disk needs a native driver.",
+    "scope": "VMware's driver 1.3.29 from Windows Update, unchanged. Files read, copied and written in a QEMU machine and compared by digest. Not tried in VMware itself. anyOS has a driver of its own, which comes first.",
     "source": "drivers/nt/storport.rs",
     "classes": [],
     "present": true,
