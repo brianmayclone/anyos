@@ -571,14 +571,7 @@ pub fn switch_page_table(addr: u64) {
 #[cfg(target_arch = "aarch64")]
 #[inline]
 pub fn switch_page_table(addr: u64) {
-    unsafe {
-        core::arch::asm!(
-            "msr ttbr0_el1, {}",
-            "isb",
-            in(reg) addr,
-            options(nostack),
-        );
-    }
+    crate::arch::arm64::mmu::write_ttbr0(addr);
 }
 
 /// Flush TLB for a single virtual address.
@@ -619,9 +612,7 @@ pub fn flush_tlb_all() {
 #[cfg(target_arch = "aarch64")]
 #[inline]
 pub fn flush_tlb_all() {
-    unsafe {
-        core::arch::asm!("tlbi vmalle1is", "dsb ish", "isb", options(nostack),);
-    }
+    crate::arch::arm64::mmu::flush_tlb_all();
 }
 
 // =============================================================================

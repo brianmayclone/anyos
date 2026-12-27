@@ -84,12 +84,16 @@ pub fn read_ttbr0() -> u64 {
     val
 }
 
-/// Write TTBR0_EL1 (user page table base) with barrier.
+/// Switch to the address space of another program. All of them share one
+/// ASID, so this processor has to forget the pages of the previous one.
 #[inline]
 pub fn write_ttbr0(val: u64) {
     unsafe {
         core::arch::asm!(
             "msr ttbr0_el1, {}",
+            "isb",
+            "tlbi vmalle1",
+            "dsb nsh",
             "isb",
             in(reg) val,
             options(nostack),
@@ -120,11 +124,12 @@ pub fn write_ttbr1(val: u64) {
     }
 }
 
-/// Invalidate the entire TLB on this core (all ASIDs).
+/// Invalidate the entire TLB of all processors, after all earlier changes of
+/// page tables can be seen.
 #[inline]
 pub fn flush_tlb_all() {
     unsafe {
-        core::arch::asm!("tlbi vmalle1is", "dsb ish", "isb", options(nostack),);
+        core::arch::asm!("dsb ishst", "tlbi vmalle1is", "dsb ish", "isb", options(nostack),);
     }
 }
 

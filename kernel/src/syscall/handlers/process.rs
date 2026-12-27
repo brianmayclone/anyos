@@ -94,16 +94,7 @@ pub fn sys_exit(status: u32) -> u32 {
             core::arch::asm!("mov cr3, {}", in(reg) kernel_cr3);
         }
         #[cfg(target_arch = "aarch64")]
-        unsafe {
-            // ARM64: switch TTBR0_EL1 to kernel page table before destroying user PD
-            let kernel_ttbr = crate::memory::virtual_mem::kernel_cr3();
-            core::arch::asm!(
-                "msr ttbr0_el1, {}",
-                "isb",
-                in(reg) kernel_ttbr,
-                options(nostack),
-            );
-        }
+        crate::arch::hal::switch_page_table(crate::memory::virtual_mem::kernel_cr3());
     }
 
     crate::task::scheduler::exit_current(status);

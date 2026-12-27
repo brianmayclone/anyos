@@ -928,8 +928,7 @@ unsafe fn copy_elf_chunk(
         core::arch::asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
         #[cfg(target_arch = "aarch64")]
         {
-            core::arch::asm!("msr ttbr0_el1, {}", in(reg) pd_phys.as_u64(), options(nostack));
-            core::arch::asm!("isb", options(nostack));
+            crate::arch::hal::switch_page_table(pd_phys.as_u64());
         }
 
         core::ptr::copy_nonoverlapping(bytes.as_ptr(), vaddr as *mut u8, bytes.len());
@@ -945,8 +944,7 @@ unsafe fn copy_elf_chunk(
         }
         #[cfg(target_arch = "aarch64")]
         {
-            core::arch::asm!("msr ttbr0_el1, {}", in(reg) old_pt, options(nostack));
-            core::arch::asm!("isb", options(nostack));
+            crate::arch::hal::switch_page_table(old_pt);
             core::arch::asm!("msr daif, {}", in(reg) saved_daif, options(nostack));
         }
     }
