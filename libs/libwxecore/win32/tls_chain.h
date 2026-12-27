@@ -34,6 +34,7 @@ typedef struct TlsChain {
     u32 count, refs, days, seconds, anchor, validation;
     int central; // Judged by the common check
     int expired; // A date is wrong, whatever else VALIDATION says
+    int proven; // Every signature up to a Microsoft root is right
     u32 root_kind; // Of a code signing chain: 1 or 2 for a Microsoft root
     struct TlsChain *next;
 } TlsChain;
@@ -422,7 +423,7 @@ void WIN(CertFreeCertificateChain, 4) CertFreeCertificateChain(const Chain *chai
 
 // The base, Authenticode and Microsoft root policies for a built chain.
 static int chain_policy(TlsChain *v, u32 policy, u32 flags, PolicyResult *out) {
-    u32 status = chain_verdict(v->validation, v->root_kind, policy, flags);
+    u32 status = chain_verdict(v, v->validation, policy, flags);
     *out = (PolicyResult){out->size, status, status ? 0 : UINT32_MAX, status ? 0 : UINT32_MAX, NULL};
     tls_drop(v);
     return 1;

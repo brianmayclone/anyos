@@ -84,8 +84,9 @@ static void leave(uptr state) {
     WinVerifyTrust(0, generic, &data);
 }
 // The chain of this certificate: the error of a policy, and those of the chain
+static const char *purpose; // The one that the chain is asked for
 static u32 policy(const Cert *cert, const u32 *at, uptr store, uptr which, u32 *errors) {
-    Want want = {sizeof want, {0, {0, 0}}};
+    Want want = {sizeof want, {0, {!!purpose, &purpose}}};
     const Chain *chain;
     if (!CertGetCertificateChain(0, cert, at, store, &want, 0, 0, &chain)) return 1;
     *errors = chain->errors;
@@ -159,6 +160,12 @@ static u32 chains(void) {
     if (base != EXPIRED || !(errors & 1)) return 63;
     errors = 0;
     if (policy(leaf->cert, at, store, 7, &errors) || !(errors & 1)) return 64;
+    // Setup of Office asks for a purpose that not every signer of Microsoft has.
+    // The chain says so, but it ends at the same root.
+    purpose = "1.3.6.1.5.5.7.3.4";
+    if (policy(leaf->cert, 0, store, 7, &errors) || !(errors & 0x10)) return 69;
+    if (policy(leaf->cert, at, store, 7, &errors) || !(errors & 0x10) || !(errors & 1)) return 70;
+    if (!policy(leaf->cert, at, store, 1, &errors)) return 71;
     leave(state);
     CertCloseStore(store, 0);
     if (!CryptQueryObject(1, beside("foreign.exe"), 1 << 10, 2, 0, 0, 0, 0, &store, 0, 0)) return 65;
@@ -169,7 +176,10 @@ static u32 chains(void) {
         errors = 0;
         u32 root = policy(c, 0, store, 7, &errors);
         if (!root || !errors) return 66;
+        purpose = 0;
+        if (!policy(c, 0, store, 7, &errors) || !errors) return 72;
         if (!policy(c, 0, store, 1, &errors) || !policy(c, at, store, 7, &errors)) return 67;
+        purpose = "1.3.6.1.5.5.7.3.4";
     }
     CertCloseStore(store, 0);
     return count == 3 ? 0 : 68;

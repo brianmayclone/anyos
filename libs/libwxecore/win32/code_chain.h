@@ -93,15 +93,16 @@ static u32 chain_dated(const TlsChain *v, u32 status) {
 
 // What the base, Authenticode and Microsoft root policies say about a chain
 // with this error. The flags let only the failure pass that they name.
-static u32 chain_verdict(u32 status, u32 root_kind, u32 policy, u32 flags) {
+static u32 chain_verdict(const TlsChain *v, u32 status, u32 policy, u32 flags) {
     // CERT_CHAIN_POLICY_MICROSOFT_ROOT asks only where the chain ends. The
-    // errors of the chain itself say that it is expired, or that lists are
-    // missing. Both are found after all signatures up to the root were right.
-    if (policy == 7 && (status == 0x800b0101u || status == (u32)AUTH_OFFLINE)) status = 0;
+    // errors of the chain itself say that it is expired, that it serves another
+    // purpose or that lists are missing. They count nothing here once all
+    // signatures up to the root are right. Revoked stays revoked.
+    if (policy == 7 && v->proven && status != (u32)AUTH_REVOKED) status = 0;
     if (status == (u32)AUTH_OFFLINE && (flags & 0xf00) == 0xf00) status = 0;
     if (status == 0x800b0101u && (flags & 1)) status = 0;
     if (status == 0x800b0109u && (flags & 0x10) && policy != 7) status = 0;
-    if (!status && policy == 7 && root_kind != (flags & 0x20000u ? 2 : 1)) status = AUTH_UNTRUSTED_ROOT;
+    if (!status && policy == 7 && v->root_kind != (flags & 0x20000u ? 2 : 1)) status = AUTH_UNTRUSTED_ROOT;
     return status;
 }
 
@@ -114,6 +115,7 @@ static u32 code_chain(TlsChain *v, const WxeFileTime *at, uintptr_t store, u32 f
     if (!(flags & 0x2004) && !(flags & REVOCATION_CACHE_ONLY)) wxe_refresh_trust();
     wxe_load_trust(&local);
     v->root_kind = 0;
+    v->proven = 0;
     for (;;) {
         u32 i = v->count - 1;
         Bytes last = {v->certs[i]->encoded, v->certs[i]->size};
@@ -166,6 +168,7 @@ static u32 code_chain(TlsChain *v, const WxeFileTime *at, uintptr_t store, u32 f
         }
     }
     status = 0;
+    v->proven = 1;
     for (u32 i = 0; i <= last; ++i) {
         const AuthCertificate *c = &path[i];
         if (when.date < c->start.date || (when.date == c->start.date && when.clock < c->start.clock) ||

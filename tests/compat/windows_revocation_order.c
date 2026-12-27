@@ -117,7 +117,7 @@ u32 test_code_chain(const Bytes parts[5], const AuthTime *at, const AuthTime *to
     v = (TlsChain){.count = 1};
     v.certs[0] = CertCreateCertificateContext(1, parts[0].p, parts[0].n);
     u32 status = code_chain(&v, &when, 1, flags, 15000, 0);
-    *verdict = chain_verdict(status, v.root_kind, policy, policy_flags);
+    *verdict = chain_verdict(&v, status, policy, policy_flags);
     drop(&v);
     return status;
 }
