@@ -446,7 +446,9 @@ fn follow(request: &mut ScriptRequest, response: &ScriptResponse, source: &mut S
     }
     if !same_origin(&request.url, &url) {
         request.headers.retain(|(name, _)| name != "authorization");
-        request.first_party = None;
+        if !include {
+            request.first_party = None;
+        }
         // After a second foreign server the origin is no longer disclosed.
         if request.cross_origin {
             *source = "null".into();
