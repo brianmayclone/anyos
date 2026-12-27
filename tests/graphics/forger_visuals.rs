@@ -1246,3 +1246,58 @@ fn light_does_not_jump_between_the_faces_of_a_slope() {
     println!("{shared} points, {torn} torn");
     assert!(shared > 10_000 && torn * 500 < shared, "{torn} of {shared}");
 }
+
+/// Across an edge of a cell both sides show the same materials with the same
+/// shares, also where three or more of them meet.
+#[test]
+fn no_border_is_torn_where_three_materials_meet() {
+    use std::collections::BTreeMap;
+    for (land, seed) in [(3, 42), (4, 7)] {
+        let mut scene = world::World::with_land(seed, land);
+        let (x, z) = scene.start;
+        scene.ensure_chunks_around(x, z, 7);
+        // Share of every tile at both ends of the edges between two cells.
+        let mut edges: BTreeMap<[[i32; 3]; 2], Vec<[BTreeMap<i32, i32>; 2]>> = BTreeMap::new();
+        for (i, k) in (-5..=5).flat_map(|i| (-5..=5).map(move |k| (i, k))) {
+            let out = mesh::build_chunk_mesh(&scene, x.div_euclid(16) + i, z.div_euclid(16) + k);
+            for face in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX * 3) {
+                let p: Vec<&[f32]> = face.chunks_exact(mesh::FLOATS_PER_VERTEX).collect();
+                if p.iter().any(|v| v[3] >= 0.0 || v[7] <= 0.0 || !(0.0100001..0.085).contains(&v[9])) {
+                    continue;
+                }
+                let own = {
+                    let mid = [3, 4].map(|c| (p[0][c] + p[1][c] + p[2][c]) / 3.0);
+                    (-mid[0] * textures::ATLAS_COLS as f32).floor() as i32 + (mid[1] * textures::ATLAS_ROWS as f32).floor() as i32 * textures::ATLAS_COLS as i32
+                };
+                let seen = |v: &[f32]| {
+                    let code = (v[9] - 0.01) / 0.0007;
+                    let other = (code + 0.02).floor();
+                    let share = ((code - other) / 0.9 * 100.0).round() as i32;
+                    let mut shares = BTreeMap::new();
+                    *shares.entry(own).or_insert(0) += 100 - share;
+                    *shares.entry(other as i32).or_insert(0) += share;
+                    shares.retain(|_, s| *s > 2);
+                    shares
+                };
+                for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                    let whole = |v: &[f32]| v[0].fract() == 0.0 && v[2].fract() == 0.0;
+                    let straight = (p[a][0] - p[b][0]).abs() + (p[a][2] - p[b][2]).abs() == 1.0;
+                    if !whole(p[a]) || !whole(p[b]) || !straight {
+                        continue;
+                    }
+                    let mut ends = [a, b].map(|n| ([0, 1, 2].map(|c| (p[n][c] * 64.0).round() as i32), seen(p[n])));
+                    ends.sort();
+                    let [(from, one), (to, two)] = ends;
+                    edges.entry([from, to]).or_default().push([one, two]);
+                }
+            }
+        }
+        let shared = edges.values().filter(|e| e.len() == 2).count();
+        let torn = edges.values().filter(|e| e.len() == 2 && (0..2).any(|n| {
+            let (a, b) = (&e[0][n], &e[1][n]);
+            a.keys().chain(b.keys()).any(|t| (a.get(t).unwrap_or(&0) - b.get(t).unwrap_or(&0)).abs() > 4)
+        })).count();
+        assert!(shared > 10_000);
+        assert_eq!(torn, 0, "land {land}, {shared} edges");
+    }
+}
