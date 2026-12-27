@@ -980,6 +980,17 @@ EXPORT unsigned GetPaletteEntries(Handle id, unsigned start, unsigned count, Col
   __builtin_memcpy(out, o->entries + start, count * sizeof(Color));
   return count;
 }
+EXPORT unsigned SetPaletteEntries(Handle id, unsigned start, unsigned count, const Color *in) {
+  Object *o = object(id);
+  if (!o || o->kind != PALETTE || !in || start >= o->entry_count)
+    return 0;
+  if (count > o->entry_count - start)
+    count = o->entry_count - start;
+  __builtin_memcpy(o->entries + start, in, count * sizeof(Color));
+  return count;
+}
+// Pixels hold their color here and no index that a palette could change.
+EXPORT int UpdateColors(Handle id) { return context(id) != 0; }
 EXPORT Handle SelectPalette(Handle id, Handle palette, int background) {
   (void)background; // No foreground/background distinction on a true-color DC.
   Context *d = context(id);
