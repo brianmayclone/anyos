@@ -262,7 +262,6 @@ pub(super) fn valid_frame_target(dom: &Dom, id: usize, src: &str) -> bool {
         && dom.tag(id) == Some(Tag::Iframe)
         && dom.attr(id, "src").map(str::trim) == Some(src)
         && dom.attr(id, "srcdoc").is_none()
-        && dom.attr(id, "sandbox").is_none()
 }
 
 impl WebView {
@@ -275,6 +274,14 @@ impl WebView {
         requested_url: &str,
         child: Box<WebView>,
     ) -> bool {
+        // A page without scripts is a picture. Its element is told all the same.
+        if self.dom().is_some_and(|dom| valid_frame_target(dom, id, src) && !crate::sandbox::runs_scripts(dom, id)) {
+            let Some(target) = self.frame_element(id) else { return false };
+            self.js_runtime.live_frames.remove(&id);
+            let document = target.get_property("contentDocument");
+            self.queue_frame_load(target, document, src);
+            return true;
+        }
         if same_origin(&self.current_url, requested_url)
             && same_origin(&self.current_url, &child.current_url)
         {
@@ -322,7 +329,7 @@ impl WebView {
                 .push((id, src.into(), requested_url.into(), child));
             return true;
         };
-        if !valid_frame_target(dom, id, src) {
+        if !valid_frame_target(dom, id, src) || !crate::sandbox::runs_scripts(dom, id) {
             return false;
         }
         let Some(target) = self.frame_element(id) else { return false };
@@ -487,7 +494,7 @@ impl LiveFrame {
             && dom.tag(id) == Some(Tag::Iframe)
             && dom.attr(id, "src").map(str::trim) == Some(self.source.as_str())
             && dom.attr(id, "srcdoc").is_none()
-            && dom.attr(id, "sandbox").is_none()
+            && crate::sandbox::runs_scripts(dom, id)
             && self.is_current()
     }
 
@@ -1364,5 +1371,24 @@ mod tests {
         page.dom_val.as_mut().unwrap().set_attr(id, "sandbox", "");
         assert!(!page.attach_child_frame(id, "input.html", url, child(url)));
         assert!(page.js_runtime.live_frames.is_empty());
+    }
+
+    #[test]
+    fn a_sandbox_decides_whether_the_page_comes_alive() {
+        for (flags, alive) in [("allow-scripts allow-same-origin", true), ("allow-scripts", false), ("", false)] {
+            for url in ["https://site.test/a/input.html", "https://other.test/input.html"] {
+                let (mut page, id) = parent();
+                page.eval_js_for_devtools("f.onload = () => { globalThis.loaded = true }");
+                page.dom_val.as_mut().unwrap().set_attr(id, "sandbox", flags);
+                let mut child = child(url);
+                child.enable_frame_messaging();
+                assert!(page.complete_frame_navigation(id, "input.html", url, child));
+                assert_eq!(page.js_runtime.live_frames.contains_key(&id), alive, "{flags} {url}");
+                for _ in 0..4 {
+                    page.run_timers_with_budget(16, 8);
+                }
+                assert!(page.js_runtime.engine.vm().get_global("loaded").to_boolean(), "{flags} {url}");
+            }
+        }
     }
 }

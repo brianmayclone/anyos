@@ -1215,6 +1215,7 @@ struct IframeSnapshotCandidate {
     source: IframeSnapshotSource,
     width: u32,
     height: u32,
+    runs_scripts: bool,
 }
 
 pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usize) -> usize {
@@ -1320,6 +1321,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                 source,
                 width: w.max(1).min(1920) as u32,
                 height: h.max(1).min(1200) as u32,
+                runs_scripts: libwebview::sandbox::runs_scripts(dom, node_id),
             });
         }
     }
@@ -1352,6 +1354,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                     url,
                     width: candidate.width,
                     height: candidate.height,
+                    runs_scripts: candidate.runs_scripts,
                     generation,
                 });
                 submitted += 1;
@@ -1367,6 +1370,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                     Vec::new(),
                     candidate.width,
                     candidate.height,
+                    candidate.runs_scripts,
                     generation,
                 ) {
                     rendered_inline += 1;
@@ -1404,6 +1408,7 @@ pub(crate) fn add_iframe_snapshot_from_html(
     scripts: Vec<String>,
     width: u32,
     height: u32,
+    runs_scripts: bool,
     generation: u32,
 ) -> bool {
     {
@@ -1416,7 +1421,7 @@ pub(crate) fn add_iframe_snapshot_from_html(
     }
     let Some((pixels, w, h, _frame)) =
         render_iframe_snapshot_pixels(url, body, headers, stylesheets,
-            crate::net_worker::FrameScripts {entries:scripts,modules:Vec::new()}, width, height)
+            crate::net_worker::FrameScripts {entries:scripts,modules:Vec::new()}, width, height, runs_scripts)
     else {
         return false;
     };
@@ -1461,6 +1466,7 @@ pub(crate) fn render_iframe_snapshot_pixels(
     scripts: crate::net_worker::FrameScripts,
     width: u32,
     height: u32,
+    runs_scripts: bool,
 ) -> Option<(Vec<u32>, u32, u32, alloc::boxed::Box<libwebview::WebView>)> {
     let width = width.max(1);
     let height = height.max(1);
@@ -1477,7 +1483,9 @@ pub(crate) fn render_iframe_snapshot_pixels(
     let document_url = crate::ui::format_url(url);
     frame.set_url(&document_url);
     frame.set_html_dom_only(&html);
-    frame.enable_html_clicks(headers);
+    if runs_scripts {
+        frame.enable_html_clicks(headers);
+    }
     frame.enable_frame_messaging();
     frame.js_runtime().set_same_origin_get(&document_url, crate::http::script_get);
     frame.js_runtime().set_cacheable_same_origin_get(crate::http::cached_script_get);

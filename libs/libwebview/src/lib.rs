@@ -72,6 +72,7 @@ mod animation;
 mod rare;
 pub mod css;
 mod nodes;
+pub mod sandbox;
 mod scroll_anchor;
 mod sheet_nodes;
 pub mod dom;

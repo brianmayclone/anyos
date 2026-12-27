@@ -110,6 +110,8 @@ pub(crate) enum FetchRequest {
         url: Url,
         width: u32,
         height: u32,
+        /// What the `sandbox` of the element permits.
+        runs_scripts: bool,
         generation: u32,
     },
     /// Web font fetch (@font-face src).
@@ -1674,6 +1676,7 @@ fn collect_iframe_subresources(
     document_url: &http::Url,
     body: &[u8],
     headers: &str,
+    runs_scripts: bool,
     pool: &mut ConnPool,
 ) -> (Vec<libwebview::css::Stylesheet>, FrameScripts) {
     let html = crate::resources::decode_http_body(body, headers);
@@ -1717,6 +1720,10 @@ fn collect_iframe_subresources(
             let css_text = crate::resources::resolve_css_resource_urls(&css_text, &css_url);
             stylesheets.push(libwebview::css::parse_stylesheet(&css_text));
         }
+    }
+
+    if !runs_scripts {
+        return (stylesheets, FrameScripts::default());
     }
 
     use libwebview::js::{ScriptEntry, ScriptMode};
@@ -1784,9 +1791,10 @@ fn render_iframe_snapshot_offthread(
     headers: &str,
     width: u32,
     height: u32,
+    runs_scripts: bool,
     pool: &mut ConnPool,
 ) -> (Vec<u32>, u32, u32, usize, usize, u32, Option<alloc::boxed::Box<libwebview::WebView>>) {
-    let (stylesheets, scripts) = collect_iframe_subresources(url, body, headers, pool);
+    let (stylesheets, scripts) = collect_iframe_subresources(url, body, headers, runs_scripts, pool);
     let stylesheet_count = stylesheets.len();
     let script_count = scripts.entries.len();
     let start_ms = anyos_std::sys::uptime_ms();
@@ -1798,6 +1806,7 @@ fn render_iframe_snapshot_offthread(
         scripts,
         width,
         height,
+        runs_scripts,
     );
     let render_ms = anyos_std::sys::uptime_ms().wrapping_sub(start_ms);
     match rendered {
@@ -2219,6 +2228,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             url,
             width,
             height,
+            runs_scripts,
             generation,
         } => {
             if !PAGES.is_valid(generation) {
@@ -2239,7 +2249,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     script_count,
                     render_ms,
                     child_frame,
-                ) = render_iframe_snapshot_offthread(&url, &body, &headers, width, height, pool);
+                ) = render_iframe_snapshot_offthread(&url, &body, &headers, width, height, runs_scripts, pool);
                 surf_net_log!(
                     "iframe rendered: node={} css={} scripts={} pixels={} render_ms={} src={}",
                     node_id,
@@ -2298,6 +2308,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                         &resp.headers,
                         width,
                         height,
+                        runs_scripts,
                         pool,
                     );
                     surf_net_log!(

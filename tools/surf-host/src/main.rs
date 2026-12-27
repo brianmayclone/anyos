@@ -1046,13 +1046,14 @@ fn load_iframe_snapshots(
                 url,
                 w.max(1).min(1920) as u32,
                 h.max(1).min(1200) as u32,
+                libwebview::sandbox::runs_scripts(dom, node_id),
             ));
         }
         frames
     };
 
     let mut changed = false;
-    for (node_id, src, url, width, height) in frames {
+    for (node_id, src, url, width, height, runs_scripts) in frames {
         let key = (std::ptr::from_ref(&*wv) as usize, node_id, url.clone());
         if !LOADED_FRAMES.with_borrow_mut(|loaded| loaded.insert(key)) {
             continue;
@@ -1066,7 +1067,7 @@ fn load_iframe_snapshots(
             &url,
             width,
             height,
-            js_enabled,
+            js_enabled && runs_scripts,
             image_backend,
             load_web_fonts,
             cookies,
