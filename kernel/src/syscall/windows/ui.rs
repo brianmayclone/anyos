@@ -79,6 +79,8 @@ pub(super) struct Desktop {
     pointer_watched: bool,
     session_watched: bool,
     clipboard_watched: bool,
+    /// The first window of the old chain, which gets WM_DRAWCLIPBOARD.
+    clipboard_viewer: u32,
     last_input: bool,
     pub(super) input_idle: bool,
     foreground_grant: bool,

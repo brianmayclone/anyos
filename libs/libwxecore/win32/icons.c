@@ -106,8 +106,13 @@ typedef struct {
 // bitmaps. Normalize bottom-up DIBs and retain a private ARGB copy.
 uintptr_t WIN(CreateIconIndirect, 4) CreateIconIndirect(const IconInfo *info) {
     int w, h, stride, mw, mh, mask_stride;
-    const u32 *color = info ? wxe_bitmap_pixels(info->color, &w, &h, &stride) : NULL;
     const u32 *mask = info ? wxe_bitmap_pixels(info->mask, &mw, &mh, &mask_stride) : NULL;
+    const u32 *color = info ? wxe_bitmap_pixels(info->color, &w, &h, &stride) : NULL;
+    // Without a color bitmap the mask has the picture below the mask.
+    if (mask && !info->color && !(mh & 1)) {
+        w = mw, h = mh /= 2, stride = mask_stride;
+        color = mask + (size_t)h * stride;
+    }
     if (!color || !mask || w != mw || h != mh || w < 1 || h < 1 ||
         w > 256 || h > 256 || (!info->icon &&
         (w > 128 || h > 128 || info->x >= (u32)w || info->y >= (u32)h))) {
@@ -132,9 +137,13 @@ uintptr_t WIN(CreateIconIndirect, 4) CreateIconIndirect(const IconInfo *info) {
         }
     if (!alpha)
         for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-                if (!(mask[y * mask_stride + x] & 0xffffff))
+            for (int x = 0; x < w; ++x) {
+                // A picture of two colors can also invert what is below. It shows as black.
+                if (!info->color && mask[y * mask_stride + x] & i->pixels[y * w + x] & 0xffffff)
+                    i->pixels[y * w + x] = 0xff000000;
+                else if (!(mask[y * mask_stride + x] & 0xffffff))
                     i->pixels[y * w + x] |= 0xff000000;
+            }
     return publish(i, 0);
 }
 
@@ -149,6 +158,20 @@ uintptr_t WIN(CreateIcon, 28) CreateIcon(uintptr_t instance, int w, int h, u8 pl
     if (mask) DeleteObject(mask);
     if (color) DeleteObject(color);
     return icon;
+}
+
+// Both planes have one bit for each pixel.
+uintptr_t WIN(CreateCursor, 28) CreateCursor(uintptr_t instance, int x, int y, int w, int h, const u8 *and, const u8 *xor) {
+    (void)instance;
+    if (w < 1 || h < 1 || !and || !xor || x < 0 || y < 0) {
+        SetLastError(87);
+        return 0;
+    }
+    uintptr_t mask = CreateBitmap(w, h, 1, 1, and), color = CreateBitmap(w, h, 1, 1, xor), cursor = 0;
+    if (mask && color) cursor = CreateIconIndirect(&(IconInfo){0, (u32)x, (u32)y, mask, color});
+    if (mask) DeleteObject(mask);
+    if (color) DeleteObject(color);
+    return cursor;
 }
 
 // CreateBitmap copies both planes. The caller owns the returned bitmaps

@@ -78,6 +78,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
 // window, so destroying the HWND automatically cancels the subscription.
 pub(super) fn listener(pd: u64, nr: u32, hwnd: u64) -> Result<u64, u32> {
     let active = crate::syscall::handlers::sys_desktop_session(0);
+    // SetClipboardViewer marks its window, whose handles never have this bit.
+    let viewer = nr == CLIPBOARD_LISTEN && hwnd >> 31 == 1;
+    let hwnd = if viewer { hwnd & 0x7fff_ffff } else { hwnd };
     let mut table = WXE_PROCESSES.lock();
     let p = table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?;
     let sequence = if p.ui.session == active {
@@ -105,8 +108,11 @@ pub(super) fn listener(pd: u64, nr: u32, hwnd: u64) -> Result<u64, u32> {
         if watch.is_some() { return Err(87); }
         *watch = Some(sequence);
         p.ui.clipboard_watched = true;
+        if viewer { p.ui.clipboard_viewer = hwnd as u32; }
     } else if watch.take().is_none() {
         return Err(87);
+    } else if p.ui.clipboard_viewer as u64 == hwnd {
+        p.ui.clipboard_viewer = 0;
     }
     Ok(1)
 }
@@ -135,6 +141,8 @@ pub(super) fn poll(pd: u64, session: u32, ptr: u64) -> Option<u64> {
         *last = current;
         Some(hwnd)
     })?;
+    // WM_DRAWCLIPBOARD or WM_CLIPBOARDUPDATE
+    let message = if hwnd == p.ui.clipboard_viewer { 0x0308 } else { 0x031d };
     drop(table);
-    Some(copy_message(ptr, hwnd, 0x031d, 0, 0)) // WM_CLIPBOARDUPDATE
+    Some(copy_message(ptr, hwnd, message, 0, 0))
 }
