@@ -182,7 +182,7 @@ fn create(vm: &mut Vm, dom: &Dom, mut comments: BTreeMap<usize, String>, kind: &
         doc.set("isConnected".into(), JsValue::Bool(true));
         doc.set("readyState".into(), JsValue::String("complete".into()));
         doc.set("contentType".into(), JsValue::String(kind.into()));
-        doc.set("compatMode".into(), JsValue::String(if kind == "text/html" && !dom.has_doctype { "BackCompat" } else { "CSS1Compat" }.into()));
+        doc.set("compatMode".into(), JsValue::String(if kind == "text/html" && dom.quirks() { "BackCompat" } else { "CSS1Compat" }.into()));
         for name in ["characterSet", "charset", "inputEncoding"] {
             doc.set(name.into(), JsValue::String("UTF-8".into()));
         }

@@ -22,6 +22,8 @@ pub struct Dom {
     pub nodes: crate::nodes::Nodes,
     /// The HTML doctype precedes the root and has no layout box.
     pub has_doctype: bool,
+    /// The doctype asks for the rules of old browsers.
+    pub(crate) legacy_doctype: bool,
     /// Host permission belongs to this document, never to the next navigation.
     pub(crate) html_clicks: bool,
     /// Dialogs promoted by showModal() and open popovers, in opening order.
@@ -694,7 +696,12 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: crate::nodes::Nodes::new(), has_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), gutter: 0, ids: Default::default(), shadows: Default::default() }
+        Dom { nodes: crate::nodes::Nodes::new(), has_doctype: false, legacy_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), gutter: 0, ids: Default::default(), shadows: Default::default() }
+    }
+
+    /// Quirks mode, https://quirks.spec.whatwg.org/
+    pub fn quirks(&self) -> bool {
+        !self.has_doctype || self.legacy_doctype
     }
 
     /// Append a node to the arena, wiring up the parent/child link.

@@ -90,7 +90,21 @@ pub fn shell_loop(username: &str) {
     }
 }
 
+/// Runs a line. The next one finds the result in `$?`.
 fn execute_command_line(
+    line: &str,
+    cwd: &mut String,
+    pipe_counter: &mut u32,
+    script_depth: u32,
+) -> ExecResult {
+    let result = execute_line(line, cwd, pipe_counter, script_depth);
+    if let (ExecResult::Continue(status), false) = (&result, line.is_empty()) {
+        env::set("?", &format!("{}", status));
+    }
+    result
+}
+
+fn execute_line(
     line_trimmed: &str,
     cwd: &mut String,
     pipe_counter: &mut u32,
@@ -271,7 +285,7 @@ fn execute_command_line(
             } else {
                 format!("{} {}", cmd, args_str)
             };
-            let prog_path = shell::resolve_cmd_path(cmd, cwd);
+            let (prog_path, full_args) = shell::program(shell::resolve_cmd_path(cmd, cwd), full_args);
 
             if background {
                 let tid = process::spawn(&prog_path, &full_args);

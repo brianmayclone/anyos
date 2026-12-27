@@ -199,6 +199,7 @@ fn synchronize(copy: &mut Dom, dom: &Dom) {
         copy.nodes.set_mark(id, mark);
     }
     copy.has_doctype = dom.has_doctype;
+    copy.legacy_doctype = dom.legacy_doctype;
     copy.modal_dialogs.clone_from(&dom.modal_dialogs);
 }
 

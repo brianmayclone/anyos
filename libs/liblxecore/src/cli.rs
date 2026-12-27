@@ -72,6 +72,7 @@ pub fn run_cli(raw: &str) {
         args.next();
     }
     let argv: Vec<&str> = args.collect();
+    daemon::set_subject(crate::subject::of(&argv));
     let mut config = match argv.first().copied() {
         Some("run" | "gui" | "desktop-run" | "chrome") => LxeConfig::launch_paths(),
         _ => LxeConfig::load(),
@@ -195,7 +196,20 @@ pub fn run_cli(raw: &str) {
         }
         Some("chrome") => chrome(&config, &argv[1..]),
         Some("shell") => shell(&mut config, &argv[1..]),
-        Some("pkg") => pkg(&mut config, &argv[1..], verbose),
+        Some("pkg") => {
+            // One whole path, spaces included
+            let path = raw.split_once(" install ").map(|(_, path)| path.trim().trim_matches('"'));
+            pkg(&mut config, argv.get(1).copied(), path.filter(|path| !path.is_empty()), verbose)
+        }
+        Some(path) if path.starts_with('/') => {
+            // A file that the user opens. The path is everything that is left.
+            let child = process::spawn("/System/bin/lxeopen", &alloc::format!("lxeopen {}", raw.trim_start()));
+            if child == u32::MAX {
+                log_error!("lxe: cannot open the file");
+                process::exit(1);
+            }
+            process::exit(process::waitpid(child));
+        }
         Some("snap") => {
             if let Err(message) = inspect_snap(&argv[1..]) {
                 log_error!("lxe snap: {}", message);
@@ -597,7 +611,7 @@ fn run(config: &mut LxeConfig, args: &[&str]) -> Option<u32> {
     }
 
     let (program, params) = if args[0] == "--user" {
-        if !args.get(1).is_some_and(|path| path.starts_with('/')) {
+        if !args.get(1).is_some_and(|path| path.trim_start_matches('"').starts_with('/')) {
             log_error!("lxe run --user: expected an absolute Linux executable path");
             return None;
         }
@@ -762,10 +776,10 @@ fn resolve_run_path(rootfs: &str, path: &str) -> String {
     }
 }
 
-fn pkg(config: &mut LxeConfig, args: &[&str], verbose: bool) {
-    match args.first().copied() {
+fn pkg(config: &mut LxeConfig, command: Option<&str>, path: Option<&str>, verbose: bool) {
+    match command {
         Some("install") => {
-            if let Some(path) = args.get(1) {
+            if let Some(path) = path {
                 let lease = match daemon::acquire_write(config, "pkg") {
                     Ok(lease) => lease,
                     Err(err) => {
@@ -774,30 +788,51 @@ fn pkg(config: &mut LxeConfig, args: &[&str], verbose: bool) {
                     }
                 };
                 ensure_rootfs_layout(config);
-                let mut progress = InstallProgress::new(verbose, 1, "package");
-                progress.set_overall(0, 1);
-                let data = crate::package::read_file(path, usize::MAX);
-                if data.is_none() {
-                    progress.finish();
-                    println!("lxe pkg: cannot read '{}'", path);
-                }
-                if data.is_some_and(|data| install_deb(config, data, path, &config.rootfs, None, &mut progress)) {
-                    if !finish_install(config, true) {
-                        log_warn!("lxe pkg: application setup incomplete");
-                    }
-                    progress.set_overall(1, 1);
-                    progress.finish();
-                    log_ok!("lxe pkg: installed '{}'", path);
-                } else {
-                    progress.finish();
-                }
+                let result = install_file(config, path, verbose);
                 lease.release();
+                match result {
+                    Ok(name) => log_ok!("lxe pkg: installed '{}'", name),
+                    Err(reason) => {
+                        log_error!("lxe pkg: {}", reason);
+                        process::exit(1);
+                    }
+                }
             } else {
                 log_error!("lxe pkg install: missing .deb path");
             }
         }
         _ => log_error!("lxe pkg: expected install <file.deb>"),
     }
+}
+
+/// Installs a package file with everything that it needs. The caller holds the
+/// lease.
+fn install_file(config: &mut LxeConfig, path: &str, verbose: bool) -> Result<String, &'static str> {
+    let data = crate::package::read_file(path, usize::MAX).ok_or("cannot read the file")?;
+    let info = crate::package::file_info(config, &data, path)?;
+    let mut progress = InstallProgress::new(verbose, 1, "package");
+    let Some(plan) = crate::package::resolve_file_plan(config, &info, &config.rootfs, &mut progress) else {
+        progress.finish();
+        return Err("something that the program needs is not available, check the network");
+    };
+    progress.finish();
+    if !plan.is_empty() && !install_plan(config, &plan, &[], true, verbose) {
+        return Err("something that the program needs could not be installed");
+    }
+    let mut progress = InstallProgress::new(verbose, 1, "package");
+    progress.set_overall(0, 1);
+    if !install_deb(config, data, path, &config.rootfs, Some(&info), &mut progress) {
+        progress.finish();
+        return Err("the package could not be installed");
+    }
+    // The user asked for this one, so it stays when others go.
+    package_remove::note_install(config, &[], core::slice::from_ref(&info.package));
+    if !finish_install(config, true) {
+        log_warn!("lxe pkg: application setup incomplete");
+    }
+    progress.set_overall(1, 1);
+    progress.finish();
+    Ok(info.package)
 }
 
 fn apt(config: &mut LxeConfig, args: &[&str], verbose: bool) {
@@ -898,6 +933,18 @@ fn apt_install(
         return false;
     };
 
+    install_plan(config, &plan, packages, assume_yes, verbose)
+}
+
+/// Without `packages` the plan is what a package from a file needs.
+fn install_plan(
+    config: &mut LxeConfig,
+    plan: &[PackageInfo],
+    packages: &[String],
+    assume_yes: bool,
+    verbose: bool,
+) -> bool {
+    let mut progress = InstallProgress::new(verbose, plan.len() as u32, "packages");
     let new_packages: Vec<&PackageInfo> = plan
         .iter()
         .filter(|info| !package_installed(config, &info.package, &config.rootfs))
@@ -940,7 +987,7 @@ fn apt_install(
         }
         log_warn!("apt: parallel prefetch incomplete; falling back to on-demand downloads");
     }
-    if !install_resolved_plan(config, &plan, &config.rootfs, &mut progress) {
+    if !install_resolved_plan(config, plan, &config.rootfs, &mut progress) {
         println!("E: Sub-process returned an error code.");
         return false;
     }
@@ -1030,12 +1077,15 @@ fn print_install_list(packages: &[&PackageInfo]) {
 }
 
 /// Prompt "Do you want to continue? [Y/n]" and read one line from stdin.
-/// Returns true for yes/empty (apt's default), false for an explicit no.
+/// Returns true for yes/empty (apt's default), false for no and Ctrl+D.
 fn confirm_continue() -> bool {
     print!("Do you want to continue? [Y/n] ");
     let mut buf = [0u8; 8];
     let n = fs::read(0, &mut buf);
     println!();
+    if n == 0 && anyos_std::ipc::has_terminal() {
+        return false; // Ctrl+D
+    }
     if n == 0 || n == u32::MAX {
         return true; // non-interactive / no input → apt default is Yes
     }

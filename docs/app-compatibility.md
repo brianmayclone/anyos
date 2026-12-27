@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**529 app and platform combinations** · 216 Linux · 54 Windows · 235 Android · 24 macOS
+**546 app and platform combinations** · 216 Linux · 54 Windows · 252 Android · 24 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -132,7 +132,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [MyPaint 2.0.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [NEdit 1:5.7-3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Edited text, saved and verified the reopened document. |
 | [Neverball 1.6.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [OBS Studio 29.0.2](https://github.com/brianmayclone/anyos/issues/2365) | Linux · LXE | ✓ | ✓ | Installed from the App Store. Recorded scenes with a color, text, a picture, a video file and the screen to MKV and MP4, also with a change of the scene while recording. The microphone and the whole screen work after a question of anyOS. In a busy virtual machine without a graphics card 1 to 15 percent of the pictures came late with the screen in the scene, in an earlier test up to half of them. Recording a single window, cameras and the sound of other programs do not work yet. |
+| [OBS Studio 29.0.2](https://github.com/brianmayclone/anyos/issues/2365) | Linux · LXE | ✓ | ✓ | Installed from the App Store. Recorded scenes with a color, text, a picture, a video file and the screen to MKV and MP4, also with a change of the scene while recording. The microphone, the whole screen and the sound of other programs work, each after a question of anyOS. In 100 seconds of desktop audio one gap of 0.03 seconds was found, in 35 seconds three of up to 0.14 seconds; in another recording 0.7 seconds [were silent](https://github.com/brianmayclone/anyos/issues/2424). In a busy virtual machine without a graphics card 1 to 21 percent of the pictures came late with the screen in the scene, in an earlier test up to half of them. Recording a single window and cameras do not work yet. |
 | [Okular 22.12.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened a PDF that Xournal++ had made and showed its page and thumbnail. Printing is untested. |
 | [OpenSCAD 2021.01](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Rendered a part from a script, saved it and exported it as STL. |
 | [OpenShot 2.6.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
@@ -294,7 +294,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | Notepad++ 8.9.9.1 (setup, 32-bit installer) | Windows · WXE | ✓ | ? | The unmodified setup installed the program silently (`/S`) with its plugins, languages and uninstaller. The installed program was not started. |
 | [Inno Setup 6.7.4 and 7.1.1](https://github.com/brianmayclone/anyos/issues/2391) | Windows · WXE | ✓ | ? | The original setups of 6.7.4 and 7.1.1, the latter in 32 and 64 bits, install without questions (`/VERYSILENT`). Setups made with both versions also install from the Finder with all their pages, and the installed test program starts. The compiler itself has not been used. The uninstaller removes the program but reports [an error](https://github.com/brianmayclone/anyos/issues/2403). |
 | [Git for Windows 2.56.1.2](https://github.com/brianmayclone/anyos/issues/2391) (setup, x64) | Windows · WXE | ✓ | ✗ | The setup completes without questions (`/VERYSILENT`), but its scripts after the installation do not run. `git.exe` ends with an error right after the start, because functions of the C library are missing. |
-| [OBS Studio 33.0.3](https://github.com/brianmayclone/anyos/issues/2365) | Windows · WXE | ✓ | ✓ | Installed by an administrator with the official installer, started from the desktop icon. Recorded a color for 33 seconds to MP4, and Video Player plays the file. In a virtual machine without a graphics card on a busy computer, up to 9 percent of the pictures came late. For other users the program does not start yet, because the Visual C++ runtime [cannot be installed for them](https://github.com/brianmayclone/anyos/issues/2352). It records the microphone and the sound of other programs after anyOS has asked for each: 31 seconds of desktop audio had no gap. There is no camera. The window has a [white edge](https://github.com/brianmayclone/anyos/issues/2382). Other sources are not tested. |
+| [OBS Studio 33.0.3](https://github.com/brianmayclone/anyos/issues/2365) | Windows · WXE | ✓ | ✓ | Installed by an administrator with the official installer, started from the desktop icon. Recorded a color for 33 seconds to MP4, and Video Player plays the file. A color with a text was recorded, too, and the scene is still there after a restart. In a virtual machine without a graphics card on a busy computer, up to 9 percent of the pictures came late, and 49 percent while the computer was overloaded. For other users the program does not start yet, because the Visual C++ runtime [cannot be installed for them](https://github.com/brianmayclone/anyos/issues/2352). It records the microphone and the sound of other programs after anyOS has asked for each: 31 seconds of desktop audio had no gap. There is no camera. Text appears in a coarse pixel font. Other sources are not tested. |
 | [OpenTTD 16.0](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Generated a 256×256 map and built track with OpenGFX using both default and sprite fonts. |
 | [PowerShell 7.6.11](wxe/microsoft-payloads.md#powershell) | Windows · WXE | ✓ | ✓ | `wxe install-powershell` downloaded, checked and unpacked the original archive. Ran the script of a setup package and returned its exit code. An interactive session is untested. |
 | [PuTTY 0.85](https://github.com/brianmayclone/anyos/issues/1955) | Windows · WXE | ? | ✓ | The portable program connected to a Telnet test server. Colors, frames and underlines were right, typed text arrived, and long output scrolled. A saved session appeared in the list. With SSH it reached a server and showed its key. The login with SSH and serial ports were not tested. |
@@ -559,6 +559,23 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Money Manager Ex 5.6.3-release](axe/apps.md) | Android · AXE | ? | ✓ | Created a database and an account and booked an expense, the balance was right after the second start. |
 | [Myne 5.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded a book from its catalog and opened it in the built-in reader. |
 | [Photok 3.12.0](axe/apps.md) | Android · AXE | ? | ✓ | Created a safe with a test password, unlocked it after the second start, imported a picture and showed it. |
+| [Album Jigsaw Puzzle 0.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Opened a folder with a picture, made a puzzle of it and moved pieces to the board with the mouse. |
+| [Braincup 3.9.1](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first task of the daily challenge. |
+| [Brixy 1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Slid the first two blocks out of the board. |
+| [Bubble Shooter 1.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Aimed with the mouse and popped a whole row. |
+| [Calculator M3 1.9.0](axe/apps.md) | Android · AXE | ? | ✓ | Multiplied two numbers. In the small window of a low screen the keys leave no room for the result, a larger window shows it. |
+| [Calendula 3.0.0](axe/apps.md) | Android · AXE | ? | ✗ | Opened, but it shows the calendar of Android, which AXE does not have. It stops at the question for access. |
+| [Daylight 1.9.0](axe/apps.md) | Android · AXE | ? | ✓ | Rated the day, the entry was still there after the second start. |
+| [Dispensa 0.1.25-fdroid](axe/apps.md) | Android · AXE | ? | ✓ | Changed the number of a product in the pantry and saved it. |
+| [Flex 2.2.54](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Added a training set, it was still there after the second start. |
+| [Fractal Forge 1.2.2](axe/apps.md) | Android · AXE | ? | ✓ | Opened the Mandelbrot set and zoomed into it with the mouse wheel. |
+| [Grit 6.5.6](axe/apps.md) | Android · AXE | ? | ✓ | Added a task, it was still there after the second start. |
+| [PaperCraft 0.14.4](axe/apps.md) | Android · AXE | ? | ✓ | Created a notebook, opened it after a new start and drew a line with the mouse. |
+| [PennyWise 2.29.0](axe/apps.md) | Android · AXE | ? | ✓ | Booked an expense by hand, it was still there after the second start. It cannot read bank messages, AXE has no SMS. |
+| [Principia 2026.12.18](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Loaded a community level from the internet and moved the robot in the rain. |
+| [TacticMaster 1.0.46](axe/apps.md) | Android · AXE | ? | ✓ | Played the right first move of a chess puzzle, the computer answered. |
+| [Time Tracking 1.7.0](axe/apps.md) | Android · AXE | ? | ✓ | Checked in for work, the day shows the time. |
+| [Word Hunter Pocket 1.2.7](axe/apps.md) | Android · AXE | ? | ✓ | Opened a German book and looked at a word in it. The first page takes about ten seconds. |
 
 ## macOS apps
 

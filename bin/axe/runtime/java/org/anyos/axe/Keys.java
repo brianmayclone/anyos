@@ -29,7 +29,7 @@ final class Keys {
             for (String line : Files.readAllLines(Paths.get("/system/usr/keychars/Virtual.kcm"))) {
                 line = line.trim();
                 if (line.startsWith("key ") && line.endsWith("{")) {
-                    key = new int[] {KeyEvent.keyCodeFromString(line.substring(4, line.length() - 1).trim()), 0, 0};
+                    key = new int[] {code(line.substring(4, line.length() - 1)), 0, 0};
                     keys.add(key);
                     behaviors.add(list = new ArrayList<>());
                 } else if (line.equals("}")) {
@@ -45,9 +45,9 @@ final class Keys {
                             // meta state, character, fallback key, replacement key
                             int[] b = {meta(name), character(value), 0, 0};
                             int word = value.indexOf("fallback ");
-                            if (word >= 0) b[2] = KeyEvent.keyCodeFromString(value.substring(word + 9).trim());
+                            if (word >= 0) b[2] = code(value.substring(word + 9));
                             word = value.indexOf("replace ");
-                            if (word >= 0) b[3] = KeyEvent.keyCodeFromString(value.substring(word + 8).trim());
+                            if (word >= 0) b[3] = code(value.substring(word + 8));
                             list.add(0, b);
                         }
                     }
@@ -82,6 +82,8 @@ final class Keys {
             p.recycle();
         }
     }
+    /** With the prefix, as Android would take the key 3 for the key with the number 3. */
+    private static int code(String name) { return KeyEvent.keyCodeFromString("KEYCODE_" + name.trim()); }
     private static int digit(List<int[]> behaviors) {
         for (int[] b : behaviors) if (b[1] >= '0' && b[1] <= '9') return b[1];
         return 0;

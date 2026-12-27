@@ -52,12 +52,13 @@ impl PropCache {
 /// No local variable stands behind a name looked up at run time.
 pub const NO_LOCAL: u16 = u16::MAX;
 
-/// A single bytecode instruction.
+/// A single bytecode instruction. Constants have 32 bits: pages put tables
+/// with more than 65536 values into one script.
 #[derive(Debug, Clone, Copy)]
 pub enum Op {
     // ── Stack Operations ──
     /// Push a constant from the constant pool.
-    LoadConst(u16),
+    LoadConst(u32),
     /// Push internal empty-completion sentinel.
     LoadEmpty,
     /// Push undefined.
@@ -84,32 +85,32 @@ pub enum Op {
     /// Initialize a pre-allocated local binding, bypassing TDZ write checks.
     InitLocal(u16),
     /// Bind a local to an export (constant index) of the module on the stack.
-    BindImport(u16, u16),
+    BindImport(u16, u32),
     /// Pop a getter and define it as an export of the object below.
-    DefineExport(u16),
+    DefineExport(u32),
     /// Store top of stack into a local variable slot.
     StoreLocal(u16),
     /// Load a global variable by name (constant pool index).
     /// Throws ReferenceError if the variable is not defined.
-    LoadGlobal(u16),
+    LoadGlobal(u32),
     /// Dynamically load a name (with/local/upvalue/global resolution).
     /// Throws ReferenceError if the binding is not defined.
-    LoadName(u16, u16), // name, slot of the local behind the object or NO_LOCAL
+    LoadName(u32, u16), // name, slot of the local behind the object or NO_LOCAL
     /// Load a global variable by name, returning undefined if not defined.
     /// Used by `typeof` to avoid ReferenceError on undeclared variables.
-    LoadGlobalSafe(u16),
+    LoadGlobalSafe(u32),
     /// Dynamically load a name for `typeof` / similar contexts, returning
     /// undefined if no binding exists.
-    LoadNameSafe(u16, u16),
+    LoadNameSafe(u32, u16),
     /// Push the object of the `with` scope that holds the name, or undefined.
-    LoadNameThis(u16, u16),
+    LoadNameThis(u32, u16),
     /// Store top of stack into a global variable.
-    StoreGlobal(u16),
+    StoreGlobal(u32),
     /// Store top of stack into a declared global binding without consulting
     /// dynamic `with` environments.
-    StoreGlobalDirect(u16),
+    StoreGlobalDirect(u32),
     /// Dynamically store into a name (with/local/upvalue/global resolution).
-    StoreName(u16, u16),
+    StoreName(u32, u16),
     /// Load from closure (upvalue) — (upvalue_index).
     LoadUpvalue(u16),
     /// Store into closure (upvalue).
@@ -167,7 +168,7 @@ pub enum Op {
     /// Return from function. Return value is on top of stack.
     Return,
     /// Create a closure from a function prototype (constant pool index).
-    Closure(u16),
+    Closure(u32),
 
     // ── Objects and Properties ──
     /// Get property: stack = [..., object, key] → [..., value]
@@ -181,16 +182,16 @@ pub enum Op {
     /// Set property: stack = [..., object, key, value] → [..., value]
     SetProp,
     /// Get property by name (constant pool index): stack = [..., object] → [..., value]
-    GetPropNamed(u16),
+    GetPropNamed(u32),
     /// Set property by name: stack = [..., object, value] → [..., value]
-    SetPropNamed(u16),
+    SetPropNamed(u32),
     /// Create new empty object.
     NewObject,
     /// New object with the names at this constant: stack = [..., value1..valueN]
     /// → [..., object]
-    NewLiteral(u16),
+    NewLiteral(u32),
     /// Create new array with N elements from stack.
-    NewArray(u16),
+    NewArray(u32),
 
     // ── Constructors ──
     /// new Constructor(args): New(arg_count). Constructor is below args.
@@ -312,10 +313,10 @@ pub enum Op {
     LeaveWith,
     /// Delete a named binding from with-scope or global scope.
     /// Used for `delete ident` inside `with` blocks.
-    DeleteName(u16),
+    DeleteName(u32),
     /// Declare a global variable (set to undefined) only if it doesn't already exist.
     /// Used for var hoisting to avoid overwriting existing globals.
-    DeclareGlobal(u16),
+    DeclareGlobal(u32),
 
     // ── No-op ──
     Nop,
@@ -329,12 +330,12 @@ pub enum Op {
     /// Create a RegExp object from pattern (const index) and flags (const index).
     /// Stack before: [...]
     /// Stack after:  [..., regexp_object]
-    NewRegExp(u16, u16),
+    NewRegExp(u32, u32),
 
     /// Define a getter on an object.
     /// Stack before: [..., object, getter_fn]
     /// Stack after:  [..., object]
-    DefineGetter(u16), // name constant index
+    DefineGetter(u32), // name constant index
 
     /// Define a getter on an object with a computed key.
     /// Stack before: [..., object, key, getter_fn]
@@ -344,7 +345,7 @@ pub enum Op {
     /// Define a setter on an object.
     /// Stack before: [..., object, setter_fn]
     /// Stack after:  [..., object]
-    DefineSetter(u16), // name constant index
+    DefineSetter(u32), // name constant index
 
     /// Define a setter on an object with a computed key.
     /// Stack before: [..., object, key, setter_fn]
@@ -355,7 +356,7 @@ pub enum Op {
     /// Like SetPropNamed but creates a non-enumerable property (ES2023 §14.5.14).
     /// Stack before: [..., object, method_fn]
     /// Stack after:  [..., method_fn]
-    DefineMethod(u16), // name constant index
+    DefineMethod(u32), // name constant index
 
     /// Define a class field: CreateDataPropertyOrThrow.
     /// Stack before: [..., object, key, value]
@@ -395,9 +396,9 @@ pub enum Op {
     RequireObjectCoercible,
     /// ReferenceError if the value on top is that of a binding, named by the
     /// constant, before its declaration ran.
-    CheckInitialized(u16),
+    CheckInitialized(u32),
     /// TypeError for an assignment to the constant with this name.
-    ThrowConstant(u16),
+    ThrowConstant(u32),
 }
 
 /// The parts of `for await`; the code awaits after Call and Close.
@@ -632,8 +633,8 @@ impl Chunk {
     }
 
     /// Append a constant and return its index. The compiler shares equal ones.
-    pub fn add_const(&mut self, c: Constant) -> u16 {
-        let idx = self.constants.len() as u16;
+    pub fn add_const(&mut self, c: Constant) -> u32 {
+        let idx = self.constants.len() as u32;
         self.constants.push(c);
         idx
     }

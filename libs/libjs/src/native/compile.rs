@@ -132,7 +132,7 @@ fn is_transfer(op: Op) -> bool {
 /// Whether the instruction is translated. All others end a block.
 pub(super) fn is_supported(chunk: &Chunk, op: Op) -> bool {
     use Op::*;
-    let text = |index: u16| match chunk.constants.get(index as usize) {
+    let text = |index: u32| match chunk.constants.get(index as usize) {
         Some(Constant::String(text)) => Some(text),
         _ => None,
     };
@@ -1236,7 +1236,7 @@ impl Compiler<'_> {
 
     // ── Properties ──
 
-    fn site(&mut self, constant: u16) -> Option<u64> {
+    fn site(&mut self, constant: u32) -> Option<u64> {
         let Constant::String(key) = self.chunk.constants.get(constant as usize)? else { return None };
         debug_assert!(self.sites.len() < self.sites.capacity());
         self.sites.push(Site::new(key.clone()));
@@ -1250,7 +1250,7 @@ impl Compiler<'_> {
         self.asm.jump_if(Cond::Equal, exit);
     }
 
-    fn get_named(&mut self, key: u16) -> Option<Flow> {
+    fn get_named(&mut self, key: u32) -> Option<Flow> {
         let site = self.site(key)?;
         let variable = match self.operands.last() {
             Some(&(Operand::Local(_) | Operand::SharedLocal(_) | Operand::Captured(_) | Operand::This)) => true,
@@ -1448,7 +1448,7 @@ impl Compiler<'_> {
         Flow::Next(1)
     }
 
-    fn set_named(&mut self, key: u16) -> Option<Flow> {
+    fn set_named(&mut self, key: u32) -> Option<Flow> {
         let site = self.site(key)?;
         let discard = self.pops_next();
         self.spill();

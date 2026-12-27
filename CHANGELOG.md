@@ -5,8 +5,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ## Next version
 
 - **Windows programs can record from the microphone.** anyOS asks first and names the program. Until you allow it, and after you refuse, the program only gets silence. OBS Studio for Windows recorded a test tone this way.
-- **Windows programs can record what the computer plays**, such as the desktop audio in OBS Studio. anyOS asks for this separately.
+- **Windows and Linux programs can record what the computer plays**, such as the desktop audio in OBS Studio. anyOS asks for this separately.
 - **Video Player plays the sound of videos.** The picture follows the sound, and the controls have a button and a slider for the volume. The up and down arrow keys change it, too.
+- **Windows programs made with Qt**, such as OBS Studio: dialogs open in the middle of their window, and the white edge at the right and at the bottom is gone.
 - **Questions about the microphone, the camera or the screen stay open** when the program that asks brings up its own window. Before, the question closed at once and only a small dot remained.
 - **Question for rights:** an app that you installed only for yourself is no longer called “not installed”. The question names its folder.
 - **Forger:** snow, grass and earth creep over the edge of the old paths in the villages. Before, they ended there in straight lines. What you pave yourself keeps its edges.
@@ -19,6 +20,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Forger:** a hint that is given again replaces the same one still on the screen, so the keys no longer stand there twice after boarding a raft.
 - **OpenGL programs** can ask for a larger shadow map with `gl_shadow_set_map_size` (1024, 2048 or 4096). A processor stays at 1024.
 - **More files open at once:** Linux programs that ask for it can have 8192 files open instead of 1024. Programs with very many files leave some to the others.
+- **Installing Linux programs:** the question for an administrator names the packages.
+- **Question for an administrator:** its window grows with the scale of the display. Before, it stayed tiny at 200 %.
+- **A double click opens Linux downloads.** A `.deb` package is installed with everything it needs, an AppImage or another Linux program starts, after a window has asked you. For `.rpm` packages and programs for other processors the window says why they cannot be used. Documents from your own folders cannot be opened with Linux programs this way yet.
+- **Linux programs offer your Linux home folder for saving.** Kate and other programs with options in their start command began in the folder `/`, where nothing can be saved.
+- **More Linux programs appear in the launcher**, such as Stellarium. Before, they were installed but had no icon there.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
 - **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
 - **Surf: pages where programs are downloaded.** We tried about 70 of them, such as those of Firefox, Steam, VLC and LibreOffice, and corrected what was broken: columns that were too narrow, headers that fell apart, pictures that did not change.
@@ -28,6 +34,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** rules that a page writes for one other browser only, such as the Internet Explorer, no longer apply. They made boxes too large.
 - **Surf:** the small arrow behind a link stands at its end when the link goes on in the next line, as on the pages of MDN.
 - **Surf:** the download page of Node.js works. Scripts with private fields in classes failed when a class called its parent in a certain way.
+- **Surf:** parts of pages that load later find each other again. Scripts did not see elements that another script had added a moment before, so advertisements came twice or menus were cut off, for example at Notepad++.
+- **Surf:** texts in tables of very old pages have their proper size, for example at 7-Zip, and progress bars cut with `clip-path: rect(…)` show how far they are.
+- **Surf:** pages that send you on with `window.location = …` now do so. Until now you stayed on the empty page in between, for example at the download of Godot.
+- **Surf:** pictures and texts that a page centres by half the height of a flexible column sit in their place, and pages that use the old name `-webkit-flex` show their menus. Seen on the download page of Opera.
+- **Surf:** pages with very large scripts no longer close the tab or mix up names. The download page of Discord did.
 - **Surf:** an error in an `async` function of a page no longer stops the code that called it. The download page of TeamViewer showed an error message because of this.
 - **Surf:** text that a page has made transparent is no longer visible, and half-transparent text is paler. This removes stray marks beside headings.
 - **Surf:** style rules for one language apply, and tables that a page has centred keep their text on the left.
@@ -44,7 +55,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows services stay in the background.** A window of a service no longer appears on the desktop, where it could take what you type.
 - **The setup of Microsoft Office shows its progress** and says when it is finished. Started by an administrator from the Terminal of another user, it stayed invisible before.
 - **Word no longer closes by itself** after a click on "OK" in the dialog about its new look, which every new user sees at the first start.
-- **Files survive a power failure.** If the power goes while anyOS writes, a file has its old or its new content. Before, files could show parts of deleted ones or lose their end, and folders could be damaged. What a program wrote in the last seconds without saving it for good can still be missing. In rare cases a little space stays marked as used although no file needs it.
+- **Files survive a power failure.** If the power goes while anyOS writes, a file has its old or its new content. Before, files could show parts of deleted ones or lose their end, and folders could be damaged. What a program wrote in the last seconds without saving it for good can still be missing. In rare cases a little space stays marked as used although no file needs it. Not covered yet: a power failure at the very moment a file is renamed, and files with several names (hard links) if a name is longer than 210 characters or another system wrote it.
 - **Used USB sticks** no longer look full although there is room on them. When a program closes a file on a stick, anyOS begins within about a second to bring it there completely. Please still eject the stick before you pull it out.
 - **7-Zip works as a file manager.** It shows its menus, folders and files with icons, sizes and dates, sorts by a click on a column, and closes without an error. Other Windows programs with such lists gain from this as well.
 - **Windows programs with C++ errors inside of each other** no longer end at the first one.
@@ -69,6 +80,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Older Windows programs talk to each other.** 32-bit programs reach the windows of other programs. The uninstallers of many programs reported an error at the end although everything was removed.
 - **More Windows programs written in Delphi start.** Pictures that belong to their windows are loaded, as in the window of Inno Setup itself. Its installers also set the name for the taskbar in a shortcut without an error.
 - **PuTTY works as a terminal.** The window stayed black before. Windows programs now also draw fonts such as Courier New and Consolas with characters of the same width, so columns line up.
+- **Terminal:** a command that failed stops a chain with `&&`. Before, `cd folder && rm *` went on in the wrong folder when the folder was missing. `$?` holds the real result, also after `ls` for a missing file.
+- **Terminal and scripts:** Ctrl+D ends the input of every program, for example of `cat > note.txt`. When `lxe apt` or `apkg` asks whether to go on, it means no. A program whose output goes to a file can still ask for input. A Windows program starts by its path alone, such as `./tool.exe`.
+- **anyOS Studio, debugger:** if a program crashes while it is being debugged, Studio says why in words.
 
 ## 0.5.6915 (2026-12-27)
 

@@ -3,6 +3,8 @@
 
 anyos_std::entry!(main);
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 struct Entry {
     name: anyos_std::String,
     size: u64,
@@ -128,7 +130,7 @@ fn list_directory(
     let dir_entries = match anyos_std::fs::read_dir(path) {
         Ok(entries) => entries,
         Err(_) => {
-            anyos_std::eprintln!("ls: cannot access '{}': No such file or directory", path);
+            missing(path);
             return;
         }
     };
@@ -385,7 +387,7 @@ fn list_paths(paths: &[&str], link: bool, long: bool, one_per_line: bool, human:
     for path in paths {
         match entry(path, path, link) {
             Some(entry) => entries.push(entry),
-            None => anyos_std::eprintln!("ls: cannot access '{}': No such file or directory", path),
+            None => missing(path),
         }
     }
     if sort_size {
@@ -405,7 +407,20 @@ const ANSI_CYAN: &str = "\x1B[1;36m"; // symlinks
 const ANSI_GREEN: &str = "\x1B[1;32m"; // executables
 const ANSI_RESET: &str = "\x1B[0m";
 
-fn main() {
+static FAILED: AtomicBool = AtomicBool::new(false);
+
+fn missing(path: &str) {
+    anyos_std::eprintln!("ls: cannot access '{}': No such file or directory", path);
+    FAILED.store(true, Ordering::Relaxed);
+}
+
+fn main() -> u32 {
+    list();
+    // As everywhere: 2 when a given name does not exist.
+    if FAILED.load(Ordering::Relaxed) { 2 } else { 0 }
+}
+
+fn list() {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
 

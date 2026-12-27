@@ -41,6 +41,10 @@ fn linux(head: &[u8]) -> bool {
         let bytes = head.get(at..at.checked_add(size)?)?;
         Some(bytes.iter().rev().fold(0usize, |n, &b| n << 8 | b as usize))
     };
+    // anyOS programs are for x86 only. LXE explains what others are.
+    if number(18, 2).is_some_and(|machine| !matches!(machine, 0 | 3 | 62)) {
+        return true;
+    }
     let table = || match head.get(4)? {
         1 => Some((number(28, 4)?, number(42, 2)?, number(44, 2)?)),
         2 => Some((number(32, 8)?, number(54, 2)?, number(56, 2)?)),
@@ -79,6 +83,11 @@ mod tests {
         let mut image = elf(&[1]);
         image[8..11].copy_from_slice(b"AI\x02");
         assert_eq!(of(&image), Content::LinuxProgram);
+        for (machine, content) in [(3, Content::Program), (62, Content::Program), (183, Content::LinuxProgram)] {
+            let mut other = elf(&[1]);
+            other[18] = machine;
+            assert_eq!(of(&other), content);
+        }
         assert_eq!(of(&[0x50, 0xE8, 0, 0]), Content::Program);
         assert_eq!(of(&[0xCF, 0xFA, 0xED, 0xFE, 7]), Content::MacProgram);
         assert_eq!(of(&[0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]), Content::MacProgram);

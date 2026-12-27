@@ -143,7 +143,7 @@ fn resolve_styles_prepared_impl(
     container_sizes: &BTreeMap<NodeId, (i32, i32)>,
 ) -> (Vec<ComputedStyle>, PseudoStyles) {
     set_viewport_size(viewport_width, viewport_height);
-    super::bare_lengths::set_quirks(!dom.has_doctype);
+    super::bare_lengths::set_quirks(dom.quirks());
 
     let count = dom.nodes.len();
     let resolved_count = node_budget.unwrap_or(count).min(count);
@@ -363,6 +363,12 @@ fn resolve_styles_prepared_impl(
                 (s, 0u32)
             }
         };
+
+        if dom.tag(id) == Some(Tag::Table) && dom.quirks() {
+            // Text settings end at a table (HTML, 15.3.8).
+            set_flags |= SET_FONT_SIZE | SET_FONT_WEIGHT | SET_FONT_STYLE | SET_FONT_VARIANT | SET_LINE_HEIGHT
+                | SET_WHITE_SPACE | SET_TEXT_ALIGN;
+        }
 
         // Seed inheritable runtime-critical values early so relative units and
         // currentColor-dependent properties see the same baseline that later

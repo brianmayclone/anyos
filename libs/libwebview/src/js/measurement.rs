@@ -212,6 +212,7 @@ impl DomBridge {
         let css = self.measurement.css.as_ref()?;
         let mut dom = Dom::new();
         dom.has_doctype = self.dom().has_doctype;
+        dom.legacy_doctype = self.dom().legacy_doctype;
         let mut map = BTreeMap::new();
         // Keep the ancestry for selectors, inheritance and containing blocks.
         let mut parents = Vec::new();

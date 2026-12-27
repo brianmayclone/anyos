@@ -14,6 +14,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use libanyui_client::{self as ui, dpi};
 
 mod awake;
+mod characters;
 mod describe;
 mod devices;
 mod files;

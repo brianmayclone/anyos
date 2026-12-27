@@ -524,6 +524,7 @@ impl ShellState {
         } else {
             format!("{} {}", name, bg_args_quoted)
         };
+        let (path, full_args) = shell::program(path, full_args);
 
         if background {
             return actions_one(ShellAction::RunBackground {
@@ -814,6 +815,7 @@ impl ShellState {
                     } else {
                         format!("{} {}", cmd, cmd_args)
                     };
+                    let (resolved, full_args) = shell::program(resolved, full_args);
                     let tid = process::spawn(&resolved, &full_args);
                     if tid != u32::MAX {
                         process::waitpid(tid);

@@ -23,6 +23,7 @@ int wxe_elsewhere(uintptr_t); // window_text.c
 #include "focus32.h"
 int __stdcall SendMessageW(u32, u32, u32, u32);
 int __stdcall MulDiv(int, int, int);
+int __stdcall AdjustWindowRectEx(int *, u32, int, u32);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
 size_t wxe_heap_size(const void *);
@@ -900,6 +901,14 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     u32 x = s->parent ? MulDiv(f->x, ux, 8) : 0x80000000u;
     u32 y = s->parent ? MulDiv(f->y, uy, 8) : 0x80000000u;
     u32 parent = s->parent ? s->parent : s->owner;
+    // The template describes the client area, a window is created by its outer size.
+    if ((f->style & 0x40c00000u) == 0x00c00000u) {
+        int r[4] = {0, 0, width, height};
+        if (AdjustWindowRectEx(r, f->style, 0, f->extended)) {
+            width = r[2] - r[0];
+            height = r[3] - r[1];
+        }
+    }
     u32 window = wxe_call12(0x112, f->extended, class_atom, U(f->title), f->style, x, y,
                             width, height, parent, 0, instance, 0);
     if (!window)

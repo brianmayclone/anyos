@@ -580,8 +580,7 @@ static u32 child_serial(uintptr_t h) {
     return serial;
 }
 
-// A top-level window hears of its position as well. Its WM_MOVE comes from
-// the desktop.
+// A top-level window hears of its position as well, and gets WM_MOVE and WM_SIZE from it.
 static u32 root_serial(uintptr_t h) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -592,13 +591,20 @@ static u32 root_serial(uintptr_t h) {
 
 // DefWindowProc derives WM_SIZE and WM_MOVE from WM_WINDOWPOSCHANGED.
 // A subclass consuming the latter must be able to suppress both.
-static void child_placed(uintptr_t h, uintptr_t data) {
+static void window_placed(uintptr_t h, uintptr_t data) {
     u32 serial = child_serial(h);
     if (!data) return;
     if (!serial) {
+        // Also while the window is hidden: Qt keeps the position from this
+        // message and puts the window back there with its next size.
         const WindowPos64 *root = (const WindowPos64 *)data;
+        if (root->hwnd != h) return;
+        const u32 changes = root->flags; // the program may end the window meanwhile
+        int origin[2] = {0, 0};
+        if (!(changes & 2) && (serial = root_serial(h)) && ClientToScreen(h, origin))
+            call_bound(h, serial, 3, 0, (u16)origin[0] | (u32)(u16)origin[1] << 16);
         u32 state, size;
-        if (root->hwnd == h && !(root->flags & 1) && (serial = root_serial(h)) && size_changed(h, &state, &size))
+        if (!(changes & 1) && (serial = root_serial(h)) && size_changed(h, &state, &size))
             call_bound(h, serial, 5, state, size);
         return;
     }

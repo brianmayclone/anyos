@@ -145,7 +145,7 @@ pub fn make_window(
 
     // location — share from document.
     let loc = document.get_property("location");
-    obj.set(String::from("location"), loc);
+    obj.properties.insert("location".into(), super::document::location_property(&loc));
 
     // navigator. Compatibility constants follow the HTML standard, everything
     // else names this browser. The HTTP requests send the same identity.
@@ -1151,6 +1151,27 @@ fn set_location_data(location: &JsValue, key: &str, value: JsValue) {
 }
 
 #[cfg(all(test, feature = "host"))]
+#[test]
+fn assigning_to_location_goes_to_the_address() {
+    for (code, wanted) in [
+        ("window.location = '/a'", "/a"), ("location = '/a'", "/a"), ("document.location = '/a'", "/a"),
+        ("self.location = '/a'", "/a"), ("var location = '/a'", "/a"), ("(() => { 'use strict'; location = '/a' })()", "/a"),
+        ("1 ? window.location = '/a' : 0", "/a"), ("window['location'] = new URL('https://b.test/c')", "https://b.test/c"),
+        ("function go() { window.location = '/a' } for (let i = 0; i < 3000; i++) if (i == 2999) go()", "/a"),
+        ("location = '#part'", ""), ("window.location = location.href.split('#')[0] + '#part'", ""),
+    ] {
+        let mut page = crate::WebView::new_headless(400, 300);
+        page.set_url("https://a.test/start");
+        page.set_html("<p>x</p>");
+        page.execute_js(&[String::from(code)]);
+        let asked = page.take_pending_navigation_requests();
+        assert_eq!(asked.iter().map(|asked| asked.url.as_str()).collect::<alloc::vec::Vec<_>>().join(","), wanted, "{code}");
+        page.eval_js_for_devtools("[typeof location, location === window.location, location === document.location, location.pathname, location.hash].join()");
+        let hash = if wanted.is_empty() { "#part" } else { "" };
+        assert_eq!(page.js_console().last().unwrap(), &alloc::format!("< object,true,true,/start,{hash}"), "{code}");
+    }
+}
+
 #[test]
 fn same_document_history_keeps_the_runtime_and_rejects_origin_changes() {
     let mut page = crate::WebView::new(300, 200);

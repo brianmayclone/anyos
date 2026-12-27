@@ -709,7 +709,8 @@ pub fn spawn_redirected(path: &str, args: &str, terminal: u32, stdin_pipe: u32, 
 
 /// Like spawn_piped_full, or like spawn_streams with `streams`, but output or
 /// errors go to files that this program has open for writing. The child writes
-/// into them itself and gets no other descriptor.
+/// into them itself and gets no other descriptor. With u32::MAX as output pipe
+/// and 0 as input, the rest is as with spawn_here.
 pub fn spawn_files(
     path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32,
     output: Option<u32>, errors: Option<u32>, streams: bool,

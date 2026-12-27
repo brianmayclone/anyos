@@ -191,8 +191,8 @@ fn sound_starts(id: u64) -> bool {
 fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
     let session = sys_desktop_session(0);
     let own = session != 0 && session as u16 == scheduler::current_thread_uid();
-    // Microphone and camera also for the Linux programs of root.
-    if !own && !(matches!(cmd, 11..=13 | 18..=22) && linux::may_ask(session)) {
+    // Microphone, camera and sound also for the Linux programs of root.
+    if !own && !(linux::for_root(cmd) && linux::may_ask(session)) {
         return None;
     }
     // Which camera a request would offer. Nothing is opened or asked for.

@@ -325,3 +325,23 @@ fn inline_elements_hand_their_opacity_to_their_parts() {
         assert_eq!(of(&found, text), 255, "{text}");
     }
 }
+
+/// A stretched item has a definite height (Flexbox, section 9.8).
+#[test]
+fn offsets_in_stretched_items_may_be_a_share_of_their_height() {
+    let mut view = WebView::new_headless(400, 900);
+    view.set_html_no_js(
+        "<style>body{margin:0}.r{display:flex}.g{display:grid;grid-template-columns:100px 200px}.a{height:200px;width:100px}
+         .c{position:relative;top:50%;height:40px}</style>
+         <div class=r><div class=a></div><div><div class=c id=flex></div></div></div>
+         <div class=g><div class=a></div><div><div class=c id=grid style='top:auto;bottom:50%'></div></div></div>
+         <div class=r style='height:200px'><div><div class=c id=fixed></div></div></div>
+         <div class=r><div class=a></div><div style='align-self:flex-start'><div class=c id=top></div></div></div>
+         <div class=r><div><div class=c id=only style='height:80px'></div></div></div>
+         <div class=g><div><div class=c id=cell style='height:80px'></div></div></div>
+         <div style='display:-webkit-flex'><i id=old style='width:30px;height:9px'></i></div>",
+    );
+    let place = |id: &str| view.node_bounds(node_by_id(&view, id)).unwrap();
+    assert_eq!(["flex", "grid", "fixed", "top", "only", "cell"].map(|id| place(id).1), [100, 100, 500, 600, 840, 920]);
+    assert_eq!((place("old").2, place("old").3), (30, 9), "-webkit-flex is flex");
+}

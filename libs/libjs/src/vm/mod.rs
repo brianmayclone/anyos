@@ -1341,7 +1341,7 @@ impl Vm {
     /// Plain data on the browser's global object, without a `with` scope.
     /// Everything else takes the complete lookup.
     #[inline]
-    fn window_global(&self, frame_idx: usize, name_idx: u16) -> Option<JsValue> {
+    fn window_global(&self, frame_idx: usize, name_idx: u32) -> Option<JsValue> {
         let frame = &self.frames[frame_idx];
         if !frame.with_scopes.is_empty() {
             return None;
@@ -1375,9 +1375,10 @@ impl Vm {
             | "__import_meta__" | "__import_wait__" | "__reexport__" | "__exports__")
     }
 
-    fn browser_window_global_set(&mut self, name: &str, value: &JsValue) {
+    /// Whether a setter took the value, so that nothing else may keep it.
+    fn browser_window_global_set(&mut self, name: &str, value: &JsValue) -> bool {
         if matches!(name, "window" | "self" | "globalThis") {
-            return;
+            return false;
         }
         let window = self.browser_global();
         if let JsValue::Object(window_obj) = &window {
@@ -1386,12 +1387,13 @@ impl Vm {
                 let outer = core::mem::replace(&mut self.current_property_name, String::from(name).into());
                 self.call_value(&setter, &[value.clone()], window.clone());
                 self.current_property_name = outer;
-                return;
+                return true;
             }
             window_obj
                 .borrow_mut()
                 .set(String::from(name), value.clone());
         }
+        false
     }
 
     /// `this` of a frame, see `CallFrame::global_this`.
@@ -2115,9 +2117,11 @@ impl Vm {
                             return JsValue::Undefined;
                         }
                     } else {
-                        self.browser_window_global_set(&name, &val);
+                        let taken = self.browser_window_global_set(&name, &val);
                         self.window_may_change(&name);
-                        self.globals.borrow_mut().set(name.into(), val);
+                        if !taken {
+                            self.globals.borrow_mut().set(name.into(), val);
+                        }
                     }
                 }
                 Op::StoreGlobalDirect(name_idx) => {
@@ -2147,9 +2151,11 @@ impl Vm {
                             return JsValue::Undefined;
                         }
                     } else {
-                        self.browser_window_global_set(&name, &val);
+                        let taken = self.browser_window_global_set(&name, &val);
                         self.window_may_change(&name);
-                        self.globals.borrow_mut().set(name.into(), val);
+                        if !taken {
+                            self.globals.borrow_mut().set(name.into(), val);
+                        }
                     }
                 }
                 Op::StoreName(name_idx, hint) => {
@@ -2263,9 +2269,11 @@ impl Vm {
                             return JsValue::Undefined;
                         }
                     } else {
-                        self.browser_window_global_set(&name, &val);
+                        let taken = self.browser_window_global_set(&name, &val);
                         self.window_may_change(&name);
-                        self.globals.borrow_mut().set(name.into(), val);
+                        if !taken {
+                            self.globals.borrow_mut().set(name.into(), val);
+                        }
                     }
                 }
                 Op::EnterWith => {
@@ -4585,7 +4593,7 @@ impl Vm {
 
     #[cfg(feature = "host")]
     fn describe_op(&self, chunk: &Chunk, op: Op) -> String {
-        let const_str = |idx: u16| -> Option<&str> {
+        let const_str = |idx: u32| -> Option<&str> {
             match chunk.constants.get(idx as usize) {
                 Some(Constant::String(s)) => Some(s.as_str()),
                 _ => None,
@@ -4681,7 +4689,7 @@ impl Vm {
 
     // ── Helpers ──
 
-    pub fn load_constant(&self, frame_idx: usize, idx: u16) -> JsValue {
+    pub fn load_constant(&self, frame_idx: usize, idx: u32) -> JsValue {
         match &self.frames[frame_idx].chunk.constants[idx as usize] {
             Constant::Number(n) => JsValue::Number(*n),
             Constant::Template(texts) => self.templates.object(texts),
@@ -4708,7 +4716,7 @@ impl Vm {
         }
     }
 
-    pub fn get_const_string(&self, frame_idx: usize, idx: u16) -> JsStr {
+    pub fn get_const_string(&self, frame_idx: usize, idx: u32) -> JsStr {
         match &self.frames[frame_idx].chunk.constants[idx as usize] {
             Constant::String(s) => s.clone(),
             Constant::Number(n) => format_number(*n).into(),

@@ -817,8 +817,9 @@ pub(super) fn layout_grid(
                 let current = if stretches { room } else { bx.height };
                 super::constrained_outer_size(own, false, area.1, edges, current)
             });
-            if target != bx.height {
-                if depends_on_height(&cx, &item.source) {
+            let moves = matches!(item.source, Source::Element(id) if super::flex::moves_children(dom, cx.styles, cx.pseudo, id));
+            if target != bx.height || moves {
+                if moves || depends_on_height(&cx, &item.source) {
                     if let Some(again) = lay_out_item(&cx, item, style, area.0, Some(area.1), Some(target)) {
                         bx = again;
                     }
@@ -885,8 +886,7 @@ fn depends_on_height(cx: &Context, source: &Source) -> bool {
         || cx.pseudo.children(cx.dom, id).iter().any(|&child| {
             let style = &cx.styles[child];
             style.display != Display::None
-                && (style.height_pct.is_some() || style.mixed.height_calc.is_some()
-                    || matches!(style.position, Position::Absolute))
+                && (style.uses_parent_height() || matches!(style.position, Position::Absolute))
         })
 }
 

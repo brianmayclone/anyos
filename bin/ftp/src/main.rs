@@ -888,6 +888,9 @@ fn read_line_with_tab(buf: &mut [u8], ftp: &mut FtpClient) -> usize {
             return usize::MAX;
         }
         if n == 0 {
+            if anyos_std::ipc::has_terminal() {
+                return usize::MAX; // Ctrl+D
+            }
             anyos_std::process::sleep(10);
             continue;
         }

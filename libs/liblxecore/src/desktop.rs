@@ -225,6 +225,13 @@ fn existing(dir: &str, depth: usize, found: &mut Vec<(String, String)>) {
     }
 }
 
+/// The bundle of a desktop entry, wherever it was moved to.
+pub(crate) fn bundle(id: &str) -> Option<String> {
+    let mut present = Vec::new();
+    existing(APPLICATIONS, 0, &mut present);
+    present.into_iter().find(|(name, _)| name == id).map(|(_, path)| path)
+}
+
 /// Removes the application of a desktop entry, wherever it was moved to.
 pub(crate) fn unpublish(config: &LxeConfig, id: &str) -> bool {
     let mut present = Vec::new();

@@ -34,9 +34,9 @@ const WRITABLE: &[(&str, &str)] = &[
 
 /// Attributes of the window. Its data stays data, reading `document` has to
 /// be fast.
-const WINDOW: &str = "closed crypto customElements document frameElement history localStorage location navigator \
+const WINDOW: &str = "closed crypto customElements document frameElement history localStorage navigator \
     sessionStorage top visualViewport window";
-const WINDOW_WRITABLE: &str = "devicePixelRatio frames innerHeight innerWidth length name opener origin outerHeight \
+const WINDOW_WRITABLE: &str = "devicePixelRatio frames innerHeight innerWidth length location name opener origin outerHeight \
     outerWidth pageXOffset pageYOffset parent performance screen scrollX scrollY self status";
 
 fn announce_window_attributes(window: &JsValue) {

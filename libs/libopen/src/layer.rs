@@ -9,9 +9,6 @@ pub enum Layer {
     Android,
 }
 
-/// Whether `lxe /PATH` opens packages and programs.
-const LINUX_FILES: bool = false;
-
 impl Layer {
     /// Each takes the whole path of a file as its only argument.
     pub const fn program(self) -> &'static str {
@@ -45,14 +42,7 @@ impl Layer {
             Layer::Android => "This is an Android app. The part of anyOS that runs Android apps is missing on this computer.",
         }
     }
-
-    pub const fn opens_files(self) -> bool {
-        !matches!(self, Layer::Linux) || LINUX_FILES
-    }
 }
-
-pub const NO_LINUX_FILES: &str =
-    "anyOS cannot open Linux programs and packages from a file yet. Many Linux programs are in the App Store.";
 
 /// Why files of this type cannot be opened, for types that people download
 /// to install a program.

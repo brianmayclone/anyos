@@ -2262,6 +2262,7 @@ dependencies = [
  "libhttp_client",
  "libimage_client",
  "libmailcrypt",
+ "libopen",
  "libsvg_client",
  "libsyscall",
  "libtls",
@@ -2698,6 +2699,15 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+ "libanyui_client",
+ "liblxecore",
+]
+
+[[package]]
+name = "lxeopen"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
  "libanyui_client",
  "liblxecore",
 ]

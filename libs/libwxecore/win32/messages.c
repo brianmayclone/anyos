@@ -1526,6 +1526,7 @@ static int root_zoom(uintptr_t h, int zoomed) {
         return 0;
     }
     int changed = b->zoomed != zoomed, resized = 0;
+    int still = known && b->told[0] == r[0] && b->told[1] == r[1] ? 2 : 0; // SWP_NOMOVE
     for (int i = 0; known && i < 4; ++i) {
         resized |= b->told[i] != r[i];
         b->told[i] = r[i];
@@ -1538,7 +1539,7 @@ static int root_zoom(uintptr_t h, int zoomed) {
     leave();
     if (known && (changed || resized)) {
         // SWP_NOZORDER | SWP_NOACTIVATE, SWP_FRAMECHANGED | SWP_STATECHANGED
-        WindowPos64 p = {h, 0, r[0], r[1], r[2] - r[0], r[3] - r[1], changed ? 0x8034 : 0x14};
+        WindowPos64 p = {h, 0, r[0], r[1], r[2] - r[0], r[3] - r[1], (changed ? 0x8034u : 0x14u) | still};
         call_bound(h, serial, 0x47, 0, (uintptr_t)&p);
     }
     return changed;

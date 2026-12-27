@@ -71,3 +71,24 @@ pub fn resolve_cmd_path(cmd: &str, cwd: &str) -> String {
         format!("/System/bin/{}", cmd)
     }
 }
+
+/// What to start for the file `path` of a command and its arguments, which
+/// begin with the name. Windows programs run in WXE.
+pub fn program(path: String, args: String) -> (String, String) {
+    let fd = fs::open(&path, 0);
+    if fd == u32::MAX {
+        return (path, args);
+    }
+    let mut start = [0; 2];
+    let n = fs::read(fd, &mut start);
+    fs::close(fd);
+    if n == 2 && start == *b"MZ" {
+        if path.contains(" -- ") {
+            // wxe takes this for the end of the path.
+            crate::eprintln!("{}: Windows programs cannot start from a path with \" -- \" in it", path);
+            return (path, args);
+        }
+        return (String::from("/System/bin/wxe"), crate::shell_line::windows_args(&path, &args));
+    }
+    (path, args)
+}

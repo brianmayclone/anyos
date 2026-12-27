@@ -84,11 +84,7 @@ pub fn write_all(fd: u32, mut data: &[u8]) -> bool {
     true
 }
 
-pub fn has_terminal() -> bool {
-    let has = ipc::terminal_keys(true).is_some();
-    ipc::terminal_keys(false);
-    has
-}
+pub use ipc::has_terminal;
 
 /// Asks for a line that may be seen.
 pub fn ask(prompt: &str) -> Option<String> {

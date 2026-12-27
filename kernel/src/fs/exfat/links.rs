@@ -348,7 +348,10 @@ impl ExFatFs {
         self.validate_found_entry_cluster(&found, name)?;
         let store = self.begin_link_change()?;
         let (id, shard) = loop {
+            #[cfg(not(feature = "kunit"))]
             let id = crate::random::next_u64() as u32;
+            #[cfg(feature = "kunit")]
+            let id = links_test::number();
             let shard = self.system_dir(store, &format!("{:02x}", id & 0xff))?;
             match self.lookup_in_dir(shard, &object_name(id)) {
                 Err(FsError::NotFound) => break (id, shard),

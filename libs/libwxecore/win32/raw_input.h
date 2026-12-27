@@ -322,7 +322,7 @@ static void raw_release_thread(u32 tid) {
 void wxe_gdi_destroy(uintptr_t);
 DISPATCH_IMPORT int WxeDestroyWindow(uintptr_t);
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
-static void child_placed(uintptr_t, uintptr_t);
+static void window_placed(uintptr_t, uintptr_t);
 DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
 DISPATCH_IMPORT int GetClientRect(uintptr_t, void *);
 DISPATCH_IMPORT int ClientToScreen(uintptr_t, void *);
@@ -363,7 +363,7 @@ uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t
     if (msg == 0x14) return default_erase(h, w);
     if (msg == 0x317) return wxe_print_window(h, w, (u32)l), 0;
     if (msg == 0x47)
-        child_placed(h, l);
+        window_placed(h, l);
     if (msg == 6)
         focus_activation(h, w);
     if ((msg == 0xa1 || msg == 0xa3) && w == 2) {
