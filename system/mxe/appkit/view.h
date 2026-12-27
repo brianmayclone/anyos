@@ -148,6 +148,7 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
 @end
 void popup_menu(NSMenu *m, int skip, NSWindow *w, int x, int y); // from the upper left corner of the window without its title, negative: at the pointer
 void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p); // in coordinates of the window
+void popup_wait(NSMenu *m, NSWindow *w, NSPoint p); // the same, and returns when the menu is gone
 @interface NSTableView (Rows)
 - (void)_decide; // grid or views
 - (void)_fill;

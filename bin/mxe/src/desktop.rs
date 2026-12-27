@@ -10,6 +10,8 @@
 //! line programs need no display.
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{audio, format, fs, i18n, Box, println, process, sys, vec, String, Vec};
+use alloc::rc::Rc;
+use core::cell::Cell;
 use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, dpi, Widget};
 
@@ -948,7 +950,18 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         message::POPUP if data.len() <= 65536 => {
             let (x, y) = (word(data, 0)? as i32, word(data, 1)? as i32);
             let menu = ui::ContextMenu::new(core::str::from_utf8(data.get(8..)?).ok()?);
-            menu.on_item_click(move |e| send(event::MENU, id, [e.index as i32 + 1, 1, 0, 0, 0, 0]));
+            // Item 0: closed without a choice.
+            let chosen = Rc::new(Cell::new(false));
+            let choice = chosen.clone();
+            menu.on_item_click(move |e| {
+                choice.set(true);
+                send(event::MENU, id, [e.index as i32 + 1, 1, 0, 0, 0, 0]);
+            });
+            menu.on_close(move || {
+                if !chosen.get() {
+                    send(event::MENU, id, [0, 1, 0, 0, 0, 0]);
+                }
+            });
             let owner = ui::Control::from_id(p.window.id());
             owner.set_context_menu(&menu);
             owner.open_popup_at(x, y);

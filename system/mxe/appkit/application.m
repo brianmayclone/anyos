@@ -262,7 +262,19 @@ void popup_menu(NSMenu *m, int skip, NSWindow *w, int x, int y) {
   NSMutableData *b = [NSMutableData data]; number(b, (uint32_t)x); number(b, (uint32_t)y); const char *t = [s UTF8String]; [b appendBytes:t length:strlen(t)]; display_send(22, (uint32_t)[w windowNumber], [b bytes], [b length]);
 }
 void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p) { popup_menu(m, skip, w, (int)fmax(0, p.x), (int)fmax(0, [[w contentView] frame].size.height + w->_top - p.y)); }
-static void popup_used(int n) { NSMenu *m = [[popped retain] autorelease]; NSMenuItem *i = n > 0 && (NSUInteger)n <= [offered count] ? [[[offered objectAtIndex:(NSUInteger)n - 1] retain] autorelease] : nil; if ([m.delegate respondsToSelector:@selector(menuDidClose:)]) [m.delegate performSelector:@selector(menuDidClose:) withObject:m]; if (i.submenu) { popup_menu(i.submenu, 0, [NSApp windowWithWindowNumber:opened.window], opened.x, opened.y); return; } if (i && !i.separatorItem && i.enabled) { [NSApp sendAction:i.action to:i.target from:i]; menu_changed(); } }
+static void popup_used(int n) { if (!n && ![offered count]) return; NSMenu *m = [[popped retain] autorelease]; NSMenuItem *i = n > 0 && (NSUInteger)n <= [offered count] ? [[[offered objectAtIndex:(NSUInteger)n - 1] retain] autorelease] : nil; if ([m.delegate respondsToSelector:@selector(menuDidClose:)]) [m.delegate performSelector:@selector(menuDidClose:) withObject:m]; if (i.submenu) { popup_menu(i.submenu, 0, [NSApp windowWithWindowNumber:opened.window], opened.x, opened.y); return; } [offered release]; offered = nil; if (i && !i.separatorItem && i.enabled) { [NSApp sendAction:i.action to:i.target from:i]; menu_changed(); } }
+// As on macOS the program waits until the menu is gone. Clicks and keys belong to the menu.
+void popup_wait(NSMenu *m, NSWindow *w, NSPoint p) {
+  popup_below(m, 0, w, p);
+  while ([offered count] && [w isVisible]) @autoreleasepool {
+    NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+    if (!e) continue;
+    const NSEventType t = [e type];
+    // The window gets no click while the menu is there, so it is gone.
+    if (t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown) { popup_used(0); [NSApp postEvent:e atStart:YES]; }
+    else if (t != NSEventTypeKeyDown && t != NSEventTypeKeyUp && !((1ull << t) & (NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp | NSEventMaskLeftMouseDragged | NSEventMaskMouseMoved | NSEventMaskScrollWheel))) [NSApp sendEvent:e];
+  }
+}
 static void send_menu(BOOL always) {
   // While its interface is loaded, a program may show a question. Its menus are not ready then.
   if (nibs_loading) return;

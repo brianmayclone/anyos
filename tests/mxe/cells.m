@@ -21,6 +21,20 @@ static BOOL differ(NSView *a, NSView *b) { NSBitmapImageRep *x = drawn(a), *y = 
 - (BOOL)isFlipped { return YES; }
 @end
 
+// A list of its own, as Chromium opens it. Without a window it stays closed.
+static void list(void) {
+  NSPopUpButtonCell *c = [[NSPopUpButtonCell alloc] initTextCell:@"" pullsDown:NO]; NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
+  for (NSString *t in @[@"one", @"two", @"three"]) [m addItemWithTitle:t action:NULL keyEquivalent:@""].tag = (NSInteger)t.length;
+  c.menu = m; CHECK(c.numberOfItems == 3 && c.indexOfSelectedItem == -1 && !c.selectedItem);
+  [c selectItemAtIndex:1]; CHECK(c.indexOfSelectedItem == 1 && [c.titleOfSelectedItem isEqual:@"two"] && c.selectedItem == [m itemAtIndex:1]);
+  [c selectItemWithTag:5]; CHECK([c.titleOfSelectedItem isEqual:@"three"] && [c.itemTitles isEqual:(@[@"one", @"two", @"three"])]);
+  NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 80, 20)]; [c attachPopUpWithFrame:v.bounds inView:v]; [c performClickWithFrame:v.bounds inView:v];
+  CHECK([m itemAtIndex:2].state == NSControlStateValueOff);
+  [c removeItemAtIndex:2]; CHECK(c.numberOfItems == 2 && c.indexOfSelectedItem == -1); [c addItemWithTitle:@"four"]; CHECK([c.lastItem.title isEqual:@"four"]);
+  NSPopUpButton *b = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 80, 20) pullsDown:NO]; [b addItemsWithTitles:@[@"a", @"b"]]; c = b.cell;
+  CHECK(c.numberOfItems == 2); [c selectItemAtIndex:1]; CHECK(b.indexOfSelectedItem == 1 && [c.titleOfSelectedItem isEqual:@"b"]);
+}
+
 static void combo(void) {
   NSComboBox *b = [[NSComboBox alloc] initWithFrame:NSMakeRect(0, 0, 120, 26)]; NSCell *c = b.cell;
   CHECK([c isKindOfClass:NSClassFromString(@"NSComboBoxCell")] && c.controlView == b);
@@ -94,7 +108,7 @@ static void wide(void) {
 
 int main(int argc, char **argv) {
   @autoreleasepool {
-    [NSApplication sharedApplication]; combo(); sides(); titles(); NSView *all = [[Flipped alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; CGFloat y = 10;
+    [NSApplication sharedApplication]; list(); combo(); sides(); titles(); NSView *all = [[Flipped alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; CGFloat y = 10;
     NSButton *push = [NSButton buttonWithTitle:@"Push" target:nil action:NULL], *main = [NSButton buttonWithTitle:@"Default" target:nil action:NULL], *check = [NSButton checkboxWithTitle:@"Checked" target:nil action:NULL], *radio = [NSButton radioButtonWithTitle:@"Radio" target:nil action:NULL];
     main.keyEquivalent = @"\r"; check.state = NSControlStateValueOn; NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 160, 28) pullsDown:NO]; [list addItemsWithTitles:@[@"One", @"Two"]]; [list selectItemAtIndex:1];
     NSSlider *slide = [NSSlider sliderWithValue:30 minValue:0 maxValue:100 target:nil action:NULL]; NSProgressIndicator *bar = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 160, 12)]; bar.indeterminate = NO; bar.doubleValue = 60; NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 160, 28)]; field.stringValue = @"Text"; ((NSCell *)field.cell).bezeled = YES;

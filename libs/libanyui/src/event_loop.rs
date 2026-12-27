@@ -2051,6 +2051,16 @@ pub fn run_once() -> u32 {
         }
     }
 
+    // A context menu tells that it is gone, after its choice if there was one.
+    {
+        let st = crate::state();
+        let open = st.popup.as_ref().map_or(0, |p| p.menu_id);
+        let before = core::mem::replace(&mut st.popup_seen, open);
+        if before != open {
+            fire_event_callback(&st.controls, before, control::EVENT_CLOSE, &mut pending_cbs);
+        }
+    }
+
     // ── Phase 3: Invoke callbacks (no borrows held) ────────────────
     for pcb in pending_cbs {
         // A batch can include down, several deltas and up. Restore the

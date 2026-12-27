@@ -454,6 +454,8 @@ pub(crate) struct AnyuiState {
     // ── Context menu popup ──────────────────────────────────────────
     /// Active popup window for context menus (at most one at a time).
     pub popup: Option<PopupInfo>,
+    /// The menu that was open at the end of the last round, or 0.
+    pub popup_seen: ControlId,
     /// Active drag-and-drop session, if a drag gesture is in progress.
     pub drag: Option<DragSession>,
     /// Set when the drag has ended (mouse-up) but the DROP / DRAG_END
@@ -667,6 +669,7 @@ pub extern "C" fn anyui_init() -> u32 {
             tooltip_pending_id: None,
             tooltip_hover_start: 0,
             popup: None,
+            popup_seen: 0,
             drag: None,
             drag_release_pending: false,
             incoming_drag: None,

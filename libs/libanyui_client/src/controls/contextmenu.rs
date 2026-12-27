@@ -28,4 +28,10 @@ impl ContextMenu {
         });
         (lib().on_click_fn)(self.container.ctrl.id, thunk, ud);
     }
+
+    /// Called when the menu is gone, after `on_item_click` if an item was chosen.
+    pub fn on_close(&self, mut f: impl FnMut() + 'static) {
+        let (thunk, ud) = events::register(move |_, _| f());
+        (lib().on_event_fn)(self.container.ctrl.id, crate::EVENT_CLOSE, thunk, ud);
+    }
 }

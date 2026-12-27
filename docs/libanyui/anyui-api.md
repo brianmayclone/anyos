@@ -1343,6 +1343,7 @@ Right-click popup menu.
 ```rust
 ContextMenu::new(items: &str) -> Self       // Pipe-separated: "Cut|Copy|Paste"
 fn on_item_click(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
+fn on_close(&self, f: impl FnMut() + 'static)   // The menu is gone, with or without a choice
 ```
 
 Attach to a control with `control.set_context_menu(&menu)`. A standalone

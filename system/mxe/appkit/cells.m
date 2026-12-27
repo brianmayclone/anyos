@@ -81,6 +81,7 @@ static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey
 - (id)initTextCell:(NSString *)t pullsDown:(BOOL)y { if ((self = [super initTextCell:t])) _down = y; return self; }
 - (id)initTextCell:(NSString *)t { return [self initTextCell:t pullsDown:NO]; }
 - (BOOL)pullsDown { return _down; } - (void)setPullsDown:(BOOL)y { _down = y; }
+- (NSMenuItem *)_pick { return _chosen; } - (void)_setPick:(NSMenuItem *)i { _chosen = i; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) _chosen = [c decodeObjectForKey:@"NSMenuItem"], _down = [c decodeBoolForKey:@"NSPullDown"]; return self; }
 @end
 @interface NSImageCell : NSCell { @public NSInteger _scale, _place, _look; }
