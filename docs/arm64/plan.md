@@ -119,6 +119,15 @@ The selection happens while building. There are no function pointers and no trai
 A change that only moves code or replaces a condition must give the **same machine code for x86-64**. We compare function by function, with a build that leaves out source locations. Otherwise every moved line changes the panic messages and hides real differences.
 Where it differs, the commit says why, and speed is measured in alternating pairs. The test suites of `main` run on the branch as well.
 
+```bash
+scripts/arm64/build-kernel.sh x86-compare      # before the change
+cp build/x86-compare/kernel.elf build/before.elf
+scripts/arm64/build-kernel.sh x86-compare      # after it
+scripts/arm64/compare-kernel.py build/before.elf build/x86-compare/kernel.elf
+```
+
+The comparison covers instructions, not the contents of constants and variables. `build-kernel.sh arm64` builds the ARM64 kernel.
+
 ## 3. What could tear us apart
 
 | Risk | Why | How we notice | How we prevent it |
