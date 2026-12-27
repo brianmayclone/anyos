@@ -177,14 +177,14 @@ impl Disk {
         {
             let store = &mut self.state.lock().hive.store;
             store.set_number(LETTERS, LETTERS_NOW);
-            store.set_number(COMPLETE, crate::syscall::windows::filetime_now().max(1));
+            store.set_number(COMPLETE, super::super::filetime_now().max(1));
         }
         self.commit()
     }
     pub(super) fn completed(&self) -> u64 { self.state.lock().hive.store.number(COMPLETE) }
     /// Later changes of old files count from now on.
     pub(super) fn reported(&self) {
-        self.state.lock().hive.store.set_number(COMPLETE, crate::syscall::windows::filetime_now().max(1));
+        self.state.lock().hive.store.set_number(COMPLETE, super::super::filetime_now().max(1));
         self.waiting.store(true, Ordering::Release);
     }
     pub(super) fn waits(&self) -> bool { self.waiting.load(Ordering::Acquire) }

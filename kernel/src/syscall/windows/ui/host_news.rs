@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::ipc::event_bus;
-use crate::syscall::windows::waits::{self, News};
+use super::super::waits::{self, News};
 
 const NUMBER: u32 = 0;
 const WAIT: u32 = 1;
