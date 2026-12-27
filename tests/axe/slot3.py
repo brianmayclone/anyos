@@ -13,7 +13,7 @@ import zipfile
 
 APK_SHA256 = "fa1b429b5ac3c9698e32c3ab284670aab6ad5ded01e52d047a7fe05ebe1ba71f"
 LIB_SHA256 = "6b8527a3c338cbf9515462ca5fd3ba1a14ef1f92ad94161e1442eb94270653ca"
-KERNEL = Path(__file__).resolve().parents[2] / "kernel/src/syscall/linux/android"
+KERNEL = Path(__file__).resolve().parents[2] / "kernel/src/syscall/linux/android/package/x86_64"
 
 
 def check(apk, update=False):

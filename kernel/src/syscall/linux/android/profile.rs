@@ -165,7 +165,6 @@ pub(super) fn dispatch(r: &SyscallRegs) -> Option<u64> {
     }
     // SQLite WAL and AndroidX DataStore share pages between worker threads.
     // Grant no fixed mappings or execution, including later mprotect calls.
-    #[cfg(target_arch = "x86_64")]
     if r.rax == LINUX_SYS_MMAP && r.r10 & !0x8000 == LINUX_MAP_SHARED && file(r.r8) {
         let map = || -> Result<u64> {
             if r.rsi == 0 || r.rsi > 8 << 20 || r.rdx & !(LINUX_PROT_READ | LINUX_PROT_WRITE) != 0 {

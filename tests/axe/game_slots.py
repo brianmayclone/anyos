@@ -12,7 +12,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-KERNEL = ROOT / "kernel/src/syscall/linux/android"
+KERNEL = ROOT / "kernel/src/syscall/linux/android/package/x86_64"
 PACKAGES = {
     "de.sesu8642.feudaltactics": (4, "29936ee82d344022fb11d2317aba54e8b9ea1a88987c45c882165664abcb9d9e"),
     "com.shatteredpixel.shatteredpixeldungeon": (5, "15b20936887ecd3f3a1895cc890da9e73180ffd6c1dc726d7f9f8aef658f5cbd"),
