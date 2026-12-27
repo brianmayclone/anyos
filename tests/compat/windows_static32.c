@@ -26,6 +26,11 @@ API U CreateSolidBrush(U);
 API int FillRect(U, const int *, U);
 API int DeleteObject(U);
 
+API U GetDC(U);
+API int ReleaseDC(U, U);
+API U SetPixel(U, int, int, U);
+API U GetPixel(U, int, int);
+
 static U parent, painted;
 static int __stdcall dialog(U h, U msg, U w, U l) {
     if (msg == 0x110) { // WM_INITDIALOG
@@ -46,6 +51,10 @@ static int __stdcall dialog(U h, U msg, U w, U l) {
     static const U colors[] = {0x479548, 0x929292, 0xd98927};
     U brush = CreateSolidBrush(colors[w - 41]);
     if (!brush || !FillRect(d->dc, d->rect, brush) || !DeleteObject(brush)) ExitProcess(26);
+    // Drawing on the control itself belongs to the same picture.
+    U own = GetDC(d->window);
+    if (!own || SetPixel(own, 2, 3, 0x563412) != 0x563412 || GetPixel(d->dc, 2, 3) != 0x563412 ||
+        !ReleaseDC(d->window, own)) ExitProcess(27);
     painted |= 1u << (w - 41);
     return 1;
 }

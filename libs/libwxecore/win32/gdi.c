@@ -131,7 +131,11 @@ u32 WIN(GetDC, 4) GetDC(u32 owner) {
         return 0;
     }
     check_canvas(surface);
-    return allocate_dc(owner, surface);
+    u32 dc = allocate_dc(owner, surface);
+    // A control that its parent draws now has only the picture in progress.
+    Context *d = dc ? context(dc) : NULL;
+    if (d) wxe_drawn_control(owner, &d->local_pixels, &d->width, &d->height);
+    return dc;
 }
 static void discard_canvas(u32 window);
 static int flush_window(u32 window);
@@ -209,6 +213,14 @@ u32 wxe_button_dc(u32 parent, u32 *pixels, u32 width, u32 height) {
     d->width = width;
     d->height = height;
     return dc;
+}
+// The picture of a control ends. A DC that the program keeps draws on the
+// window from now on.
+void wxe_end_button(const u32 *pixels) {
+    enter_dc();
+    for (unsigned i = 0; i < 32; ++i)
+        if (contexts[i].handle && contexts[i].local_pixels == pixels) contexts[i].local_pixels = NULL;
+    leave_dc();
 }
 int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
     Context *d = context(handle);

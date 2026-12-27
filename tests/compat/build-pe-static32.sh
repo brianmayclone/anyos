@@ -12,8 +12,9 @@ def() {
 }
 def kernel32 ExitProcess@4 GetModuleHandleW@4 Sleep@4
 def user32 CreateDialogParamW@20 DestroyWindow@4 GetDlgItem@8 GetClientRect@8 \
-    InvalidateRect@12 UpdateWindow@4 PeekMessageW@20 DispatchMessageW@4 FillRect@12
-def gdi32 CreateSolidBrush@4 DeleteObject@4
+    InvalidateRect@12 UpdateWindow@4 PeekMessageW@20 DispatchMessageW@4 FillRect@12 \
+    GetDC@4 ReleaseDC@8
+def gdi32 CreateSolidBrush@4 DeleteObject@4 SetPixel@16 GetPixel@12
 cat >"$work/dialog.rc" <<'RC'
 #define SS_OWNERDRAW 13
 #define SS_NOPREFIX 0x80

@@ -35,6 +35,9 @@ int bind_window(u32 h, WindowInfo info);
 void wxe_owner_draw(u32 h, u32 type);
 void wxe_draw_controls(u32 parent, u32 only);
 u32 wxe_button_dc(u32 parent, u32 *pixels, u32 width, u32 height);
+void wxe_end_button(const u32 *pixels);
+// The picture of a control whose parent handles WM_DRAWITEM right now
+int wxe_drawn_control(u32 h, u32 **pixels, u32 *width, u32 *height);
 void unbind_window(u32 h);
 void wxe_finish_input(u32 h, u32 token);
 u32 wxe_button_dialog_code(u32 hwnd);

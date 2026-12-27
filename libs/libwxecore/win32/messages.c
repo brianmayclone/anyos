@@ -53,6 +53,7 @@ typedef struct {
     u32 h, tid, root, user, dialog_user, dialog_result, system_menu;
     WindowInfo info;
     int draw_type, drawing;
+    u32 *picture, picture_size[2]; // during WM_DRAWITEM
     u32 layer[2]; // see wxe_layer_attributes
     u8 *extra;
     u32 serial;
@@ -1714,6 +1715,15 @@ int wxe_layer_attributes(u32 h, int set, u32 *value) {
     return o != NULL;
 }
 
+int wxe_drawn_control(u32 h, u32 **pixels, u32 *width, u32 *height) {
+    enter();
+    Owner *o = h ? find_window(h) : NULL;
+    int found = o && o->picture && o->tid == me();
+    if (found) *pixels = o->picture, *width = o->picture_size[0], *height = o->picture_size[1];
+    leave();
+    return found;
+}
+
 // Never hold the queue lock over a host command or application callback.
 // A callback may repaint the parent or destroy and replace a child HWND.
 void wxe_draw_controls(u32 parent, u32 only) {
@@ -1744,17 +1754,24 @@ void wxe_draw_controls(u32 parent, u32 only) {
                     if (state & 8) item.state |= 16;   // ODS_FOCUS
                 }
                 if (!wxe_call(0x148, item.hwnd, 0, 0, 0)) item.state |= 4;
+                enter();
+                if (child->serial == serial)
+                    child->picture = pixels, child->picture_size[0] = w, child->picture_size[1] = h;
+                leave();
                 int handled = proc(parent, 0x2b, item.id, U(&item));
                 ReleaseDC(parent, item.dc);
                 enter();
                 int alive = child->serial == serial;
+                if (alive) child->picture = NULL;
                 leave();
                 if (alive && handled)
                     wxe_call(0x160, item.hwnd, w, h, U(pixels));
             }
         }
-        if (pixels)
+        if (pixels) {
+            wxe_end_button(pixels);
             free(pixels);
+        }
         enter();
         if (child->serial == serial)
             child->drawing = 0;
