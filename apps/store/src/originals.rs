@@ -82,7 +82,7 @@ fn shortcuts() -> BTreeMap<String, String> {
         if !item.is_dir() || item.is_symlink || !item.name.ends_with(".app") || path.len() > 230 {
             continue;
         }
-        let info = crate::feed::read(&format!("{path}/Info.conf"), 1024).unwrap_or_default();
+        let info = crate::feed::read(&format!("{path}/Info.conf"), 16 << 10).unwrap_or_default();
         if let Some(id) = info.lines().find_map(|line| line.strip_prefix("axe_package=")) {
             found.insert(id.into(), format!("{path}/Icon.ico"));
         }

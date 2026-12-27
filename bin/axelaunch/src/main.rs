@@ -8,7 +8,7 @@ anyos_std::entry!(main);
 
 fn main() {
     let mut stat = [0; 7];
-    if fs::lstat("Info.conf", &mut stat) != 0 || stat[0] != 0 || stat[2] & 1 != 0 || stat[1] > 1024
+    if fs::lstat("Info.conf", &mut stat) != 0 || stat[0] != 0 || stat[2] & 1 != 0 || stat[1] > 16 << 10
     {
         process::exit(1)
     }

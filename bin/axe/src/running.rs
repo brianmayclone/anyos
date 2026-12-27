@@ -27,6 +27,20 @@ impl Running {
         fs::File::open_with(&path, fs::O_EXLOCK).ok()
     }
 
+    /// Keep a second installer window from working at the same time. None if
+    /// there is one.
+    pub fn installer() -> Option<Option<fs::File>> {
+        let Some(store) = libaxe::store_dir() else { return Some(None) };
+        fs::mkdir(&store);
+        // No package has a name without a dot.
+        match Self::closed("installer") {
+            Some(lock) => Some(Some(lock)),
+            // Without the file nothing is locked. Installing says what is wrong.
+            None if fs::stat(&format!("{store}/running/installer"), &mut [0; 7]) != 0 => Some(None),
+            None => None,
+        }
+    }
+
     /// Become the running app. None if another process is and took `file`,
     /// which is a path, `--share ` and paths, or nothing to show the window.
     pub fn enter(package: &str, file: &str) -> Result<Option<Self>, String> {

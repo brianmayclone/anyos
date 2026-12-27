@@ -174,19 +174,34 @@ final class Documents extends ContentProvider {
 
     /** Extensions of the files that this app takes with an action, "*" for any. */
     static String takes(String action) {
+        java.util.TreeMap<String, String> types = types(action);
+        return types == null ? "*" : String.join(",", types.keySet());
+    }
+
+    /** The same with the kind of each file: ".pdf=application/pdf .txt=text/plain". */
+    static String viewableTypes() {
+        java.util.TreeMap<String, String> types = types(Intent.ACTION_VIEW);
+        if (types == null) return "*";
+        StringBuilder all = new StringBuilder();
+        for (Map.Entry<String, String> e : types.entrySet()) all.append(all.length() == 0 ? "." : " .").append(e.getKey()).append('=').append(e.getValue());
+        return all.toString();
+    }
+
+    /** Every known extension with its type that this app takes. Null for any file. */
+    private static java.util.TreeMap<String, String> types(String action) {
         libcore.content.type.MimeMap map = libcore.content.type.MimeMap.getDefault();
         Map<String, Boolean> known = new HashMap<>();
-        if (takes(action, "bin", "application/octet-stream")) return "*";
-        TreeSet<String> found = new TreeSet<>();
+        if (takes(action, "bin", "application/octet-stream")) return null;
+        java.util.TreeMap<String, String> found = new java.util.TreeMap<>();
         for (String e : map.extensions()) {
             String type = map.guessMimeTypeFromExtension(e);
             // Filters can also look at the end of the name.
             if (type != null && (Boolean.TRUE.equals(known.get(type)) || takes(action, e, type))) {
                 known.put(type, true);
-                found.add(e);
+                found.put(e, type);
             }
         }
-        return String.join(",", found);
+        return found;
     }
     private static boolean takes(String action, String extension, String type) {
         Uri uri = new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("document").appendPath("1:file." + extension).build();

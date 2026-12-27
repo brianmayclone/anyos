@@ -36,7 +36,7 @@ pub fn run(package: &str) -> Result<(), String> {
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {
         fs::unlink(&endpoint);
-        return Err("The Android runtime is not installed.".into());
+        return Err(crate::apps::NO_RUNTIME.into());
     }
     let mut stream = None::<LxeStream>;
     let mut input = Vec::new();

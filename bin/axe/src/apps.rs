@@ -51,10 +51,12 @@ const ABIS: [(&str, &str); 5] = [
     ("x86", "x86"),
 ];
 const DAMAGED: &str = "This package is damaged or incomplete.";
+const FOREIGN: &str = "This file is not an Android package.";
+pub const NO_RUNTIME: &str = "The support for Android apps is missing on this computer.";
 
 impl Piece {
     fn read(zip: ZipReader) -> Result<Self> {
-        let xml = repo::member(&zip, "AndroidManifest.xml", 4 << 20).ok_or("This file is not an Android package.")?;
+        let xml = repo::member(&zip, "AndroidManifest.xml", 4 << 20).ok_or(FOREIGN)?;
         let manifest = libaxe::manifest_info(&xml).ok_or("The description of this app is damaged.")?;
         if !repo::valid_id(&manifest.package) {
             return Err("The name of this package is invalid.".into());
@@ -101,13 +103,16 @@ fn bundle(zip: &ZipReader) -> Result<Vec<Piece>> {
 
 impl Checked {
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
-        let zip = ZipReader::parse(bytes).ok_or("This file is not an Android package.")?;
+        // The list of contents is at the end: a download that broke off has none.
+        let begun = bytes.starts_with(b"PK\x03\x04");
+        let zip = ZipReader::parse(bytes)
+            .ok_or(if begun { "This file is damaged or was not downloaded completely. Download it again." } else { FOREIGN })?;
         let single = zip.entries.iter().any(|e| e.name == "AndroidManifest.xml");
         let mut pieces = if single { alloc::vec![Piece::read(zip)?] } else { bundle(&zip)? };
         if single && pieces[0].manifest.split {
             return Err("This file is only one part of an app. Choose the complete package.".into());
         }
-        let main = pieces.iter().position(|p| p.manifest.part.is_none()).ok_or("This file is not an Android package.")?;
+        let main = pieces.iter().position(|p| p.manifest.part.is_none()).ok_or(FOREIGN)?;
         let main = pieces.swap_remove(main);
         for (i, p) in pieces.iter().enumerate() {
             let name = p.manifest.part.as_ref().ok_or("This file contains more than one app.")?;
@@ -121,7 +126,7 @@ impl Checked {
             }
         }
         if main.manifest.min > SDK {
-            return Err("This app needs a newer version of Android.".into());
+            return Err("This app needs a newer version of Android than anyOS offers (Android 14).".into());
         }
         // ARM64 code is translated while it runs.
         let has = |abi: &str| main.abis.contains(&abi) || pieces.iter().any(|p| p.abis.contains(&abi) || p.made_for() == Some(abi));
@@ -284,9 +289,7 @@ fn publish(path: &str, bytes: &[u8], mode: u16) -> Result<()> {
 /// A checked package in the account's store, ready to replace its predecessor.
 pub struct Prepared {
     record: Record,
-    /// Extensions of the files it can show.
-    opens: String,
-    shares: [String; 2],
+    files: session::Accepted,
     pub icon: Option<Vec<u8>>,
     /// Version that is installed now.
     pub previous: Option<String>,
@@ -317,7 +320,7 @@ impl Drop for Prepared {
 /// Stage a package and ask the runtime for its name and icon.
 pub fn prepare(app: Checked) -> Result<Prepared> {
     if !ready() {
-        return Err("The Android runtime is not installed.".into());
+        return Err(NO_RUNTIME.into());
     }
     let id = app.manifest.package.clone();
     if id.len() > 150 {
@@ -356,8 +359,7 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
             id,
         },
         icon: None,
-        opens: String::new(),
-        shares: Default::default(),
+        files: Default::default(),
         previous: old.map(|o| o.version),
         staged,
         done: false,
@@ -367,13 +369,12 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
     for (i, part) in app.parts.iter().enumerate() {
         publish(&part_file(&prepared.staged, i + 1), part, READABLE)?;
     }
-    let session::Description { title, icon, opens, shares } = session::describe(prepared.id(), "staged")?;
+    let session::Description { title, icon, files } = session::describe(prepared.id(), "staged")?;
     if !title.is_empty() {
         prepared.record.title = title;
     }
     prepared.icon = icon;
-    prepared.opens = opens;
-    prepared.shares = shares;
+    prepared.files = files;
     Ok(prepared)
 }
 
@@ -414,7 +415,7 @@ pub fn finish(mut app: Prepared) -> Result<()> {
     }
     publish(&record_file(&record.id)?, record.write().as_bytes(), PRIVATE)?;
     crate::ahead::start();
-    crate::store::desktop::add(&store, record, app.icon.as_deref(), &app.opens, &app.shares)
+    crate::store::desktop::add(&store, record, app.icon.as_deref(), &app.files)
 }
 
 pub fn install(app: Checked) -> Result<()> {

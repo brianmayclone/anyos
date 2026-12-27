@@ -1,9 +1,11 @@
 //! Window that installs an APK opened in the Finder.
 extern crate alloc;
-use crate::apps::{self, Checked, Prepared};
+use crate::apps::{self, Prepared};
+use crate::running::Running;
+use crate::worker::{self, News, Order, Stage};
 use alloc::rc::Rc;
 use anyos_std::i18n::{t, tf};
-use anyos_std::{format, fs, process, String};
+use anyos_std::{format, process, String};
 use libanyui_client as ui;
 use core::cell::RefCell;
 use ui::Widget;
@@ -150,41 +152,69 @@ fn confirm(v: &ui::View, app: Prepared, staged: Staged) {
         anyos_std::println!("AXE_LOCAL_CANCEL");
         ui::quit();
     });
-    let id = String::from(app.id());
     *staged.borrow_mut() = Some(app);
     let view = v.id();
     button(v, if update { "Update" } else { "Install" }, 0, true, move |_| {
         let Some(app) = staged.borrow_mut().take() else { return };
         let v = ui::View::from_id(view);
-        if let Err(reason) = apps::finish(app) {
-            return failure(&v, &reason);
+        if !worker::start(Order::Finish(app)) {
+            return failure(&v, NO_MEMORY);
         }
-        anyos_std::println!("AXE_LOCAL_SAVED {}", id);
-        let art = icon.as_deref().map_or(Art::Symbol("circle-check", ui::theme::colors().success), Art::App);
-        page(&v, art, &title, "Installed. You find it in Applications.");
-        button(&v, "Done", 1, false, |_| ui::quit());
-        let command = format!("axe open {id}");
-        button(&v, "Open", 0, true, move |_| {
-            let tid = process::spawn("/System/bin/axe", &command);
-            if tid == 0 || tid == u32::MAX {
-                return failure(&ui::View::from_id(view), "The app is installed, but it could not be opened.");
-            }
-            process::detach(tid);
-            ui::quit();
-        });
+        let art = icon.as_deref().map_or(Art::Symbol("package", ui::theme::colors().accent), Art::App);
+        page(&v, art, &title, if update { "The app is being updated." } else { "The app is being installed." });
+        busy(&v);
     });
 }
 
-fn check(path: &str) -> Result<Prepared, String> {
-    let mut info = [0; 7];
-    if fs::stat(path, &mut info) != 0 || info[0] != 0 {
-        return Err("The file could not be read.".into());
+const NO_MEMORY: &str = "There is not enough memory for this app.";
+
+/// The ring that shows that work goes on.
+fn busy(v: &ui::View) -> ui::Spinner {
+    let ring = ui::Spinner::new();
+    ring.set_size(36, 36);
+    ring.set_position((WIDTH as i32 - 36) / 2, 150);
+    ring.set_progress(None);
+    v.add(&ring);
+    ring
+}
+
+/// The first page: what is done with the file before the question.
+struct Checking {
+    ring: ui::Spinner,
+    line: ui::Label,
+    shown: Option<Stage>,
+}
+impl Checking {
+    fn new(v: &ui::View) -> Self {
+        page(v, Art::Symbol("shield-check", ui::theme::colors().accent), t("Checking the app"), "This takes a moment.");
+        let ring = busy(v);
+        let line = label(v, "", 24, 200, WIDTH - 48, 13, ui::theme::colors().text_secondary);
+        line.set_text_align(ui::TEXT_ALIGN_CENTER);
+        Self { ring, line, shown: None }
     }
-    if info[1] as usize > apps::LIMIT {
-        return Err("This file is too large.".into());
+    fn update(&mut self, stage: Stage) {
+        if self.shown == Some(stage) {
+            return;
+        }
+        let text = match stage {
+            Stage::Reading(_) => "Reading the file",
+            Stage::Checking => "Checking the signature",
+            Stage::Preparing | Stage::Installing => "Preparing the app",
+        };
+        self.line.set_text(t(text));
+        self.ring.set_progress(if let Stage::Reading(part) = stage { Some(part) } else { None });
+        self.shown = Some(stage);
     }
-    let bytes = fs::read_to_vec(path).map_err(|_| "The file could not be read.")?;
-    apps::prepare(Checked::from_bytes(bytes)?)
+}
+
+/// Start an installed app in its own process and leave.
+fn start_app(v: &ui::View, id: &str) {
+    let tid = process::spawn("/System/bin/axe", &format!("axe open {id}"));
+    if tid == 0 || tid == u32::MAX {
+        return failure(v, "The app is installed, but it could not be opened.");
+    }
+    process::detach(tid);
+    ui::quit();
 }
 
 pub fn show(path: &str) {
@@ -200,17 +230,38 @@ pub fn show(path: &str) {
     v.set_dock(ui::DOCK_FILL);
     v.set_color(ui::theme::colors().window_bg);
     win.add(&v);
-    page(&v, Art::Symbol("shield-check", ui::theme::colors().accent), t("Checking the app"), "This takes a moment.");
     let staged = Staged::default();
     let keep = staged.clone();
-    let mut input = Some(String::from(path));
-    // Draw the window before the check takes its time.
-    let timer = ui::set_timer(100, move || {
-        if let Some(path) = input.take() {
-            match check(&path) {
-                Ok(app) => confirm(&v, app, keep.clone()),
-                Err(message) => failure(&v, &message),
+    // Two installers would write to the same place.
+    let lock = Running::installer();
+    let mut checking = match &lock {
+        Some(_) if worker::start(Order::Check(path.into())) => Some(Checking::new(&v)),
+        Some(_) => {
+            failure(&v, NO_MEMORY);
+            None
+        }
+        None => {
+            failure(&v, "Another app is being installed. Finish that first.");
+            None
+        }
+    };
+    let timer = ui::set_timer(60, move || {
+        if let (Some(page), Some(stage)) = (checking.as_mut(), worker::stage()) {
+            page.update(stage);
+        }
+        let Some(news) = worker::news() else { return };
+        checking = None;
+        match news {
+            News::New(app) => confirm(&v, app, keep.clone()),
+            News::Same(id) => {
+                anyos_std::println!("AXE_LOCAL_SAME {}", id);
+                start_app(&v, &id);
             }
+            News::Installed(id) => {
+                anyos_std::println!("AXE_LOCAL_SAVED {}", id);
+                start_app(&v, &id);
+            }
+            News::Failed(message) => failure(&v, &message),
         }
     });
     win.on_close(|_| ui::quit());
@@ -218,4 +269,5 @@ pub fn show(path: &str) {
     ui::run();
     ui::kill_timer(timer);
     staged.borrow_mut().take();
+    worker::close();
 }

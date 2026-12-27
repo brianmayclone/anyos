@@ -20,6 +20,7 @@ mod session;
 mod signature;
 mod store;
 mod wake;
+mod worker;
 use anyos_std::{println, process};
 use core::sync::atomic::Ordering;
 

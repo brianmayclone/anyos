@@ -80,7 +80,8 @@ final class Host {
         accepted();
     }
     static void accepted() {
-        send(OPENS, Documents.viewable() + "\n" + Documents.takes(android.content.Intent.ACTION_SEND) + "\n" + Documents.takes(android.content.Intent.ACTION_SEND_MULTIPLE));
+        send(OPENS, Documents.viewable() + "\n" + Documents.takes(android.content.Intent.ACTION_SEND) + "\n" + Documents.takes(android.content.Intent.ACTION_SEND_MULTIPLE)
+                + "\n" + Documents.viewableTypes());
     }
     static void describe() {
         if (described) return;

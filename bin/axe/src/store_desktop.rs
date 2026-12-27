@@ -1,10 +1,14 @@
 //! Only supported launch profiles have Finder entries. Keep the executable
 //! and metadata independent of both catalog strings and APK contents.
+use crate::session::Accepted;
 use super::{directory, info, read, Result, AEGIS, TWO_FAS};
 use anyos_std::{format, fs, println, process, String, Vec};
 
 const LAUNCHER: &str = "/System/bin/axelaunch";
 const BUNDLE_FILES: [&str; 5] = ["Launch", "Info.conf", "Icon.ico", "Opens", "Shares"];
+
+/// Largest `Info.conf`. The list of file types can be long.
+const INFO: usize = 16 << 10;
 
 fn applications(store: &str) -> Option<String> {
     if process::getuid() == 0 {
@@ -82,7 +86,7 @@ fn opens(path: &str) -> Option<String> {
     if !folder(path) {
         return None;
     }
-    let text = String::from_utf8(read(&format!("{path}/Info.conf"), 1024).ok()?).ok()?;
+    let text = String::from_utf8(read(&format!("{path}/Info.conf"), INFO).ok()?).ok()?;
     let id = text.lines().find_map(|l| l.strip_prefix("axe_package="))?;
     text.starts_with("id=org.anyos.axe.").then(|| id.into())
 }
@@ -130,7 +134,7 @@ pub(crate) fn icon_of(store: &str, id: &str) -> Option<String> {
 pub(crate) fn renew(store: &str, id: &str) -> Option<String> {
     let entry = entry_of(store, id)?;
     let path = format!("{entry}/Info.conf");
-    let text = String::from_utf8(read(&path, 1024).ok()?).ok()?;
+    let text = String::from_utf8(read(&path, INFO).ok()?).ok()?;
     if text.lines().any(|line| line == RIGHTS) {
         return None;
     }
@@ -144,28 +148,61 @@ pub(crate) fn renew(store: &str, id: &str) -> Option<String> {
     Some(entry)
 }
 
-/// Note which files an app takes, for the Finder.
-fn accepts(entry: &str, opens: &str, shares: &[String; 2]) -> bool {
+/// Note which files an app takes, for the Finder. The line `opens=` of the
+/// `Info.conf` is for all programs, see docs/file-types.md.
+fn accepts(entry: &str, files: &Accepted) -> bool {
+    let shares = &files.shares;
     let shares = if shares.iter().all(String::is_empty) { String::new() } else { format!("{}\n{}", shares[0], shares[1]) };
     let note = |name: &str, list: &str| {
         let path = format!("{entry}/{name}");
         let old = read(&path, 32 * 1024).unwrap_or_default();
         old == list.as_bytes() || if list.is_empty() { fs::unlink(&path) == 0 } else { fs::write_bytes(&path, list.as_bytes()).is_ok() }
     };
-    note("Opens", opens) && note("Shares", &shares)
+    let path = format!("{entry}/Info.conf");
+    let Some(old) = read(&path, INFO).ok().and_then(|bytes| String::from_utf8(bytes).ok()) else { return false };
+    let mut new = String::new();
+    for line in old.lines().filter(|line| !line.starts_with("opens=")) {
+        new.push_str(line);
+        new.push('\n');
+    }
+    if !files.types.is_empty() {
+        new.push_str(&format!("opens={}\n", files.types));
+    }
+    (new == old || fs::write_bytes(&path, new.as_bytes()).is_ok()) && note("Opens", &files.opens) && note("Shares", &shares)
+}
+
+/// Apps installed by earlier versions only have the list for the Finder.
+pub(crate) fn complete(store: &str) {
+    let Some(dir) = applications(store).filter(|d| folder(d)) else { return };
+    for item in fs::read_dir(&dir).into_iter().flatten().filter(|item| item.name.ends_with(".app")) {
+        let entry = format!("{dir}/{}", item.name);
+        if opens(&entry).is_none() {
+            continue;
+        }
+        let path = format!("{entry}/Info.conf");
+        let text = |path: &str| read(path, 32 << 10).ok().and_then(|bytes| String::from_utf8(bytes).ok());
+        let (Some(info), Some(list)) = (text(&path), text(&format!("{entry}/Opens"))) else { continue };
+        if list.is_empty() || info.lines().any(|line| line.starts_with("opens=")) {
+            continue;
+        }
+        let types: Vec<String> = list.split(',').map(|e| if e == "*" { e.into() } else { format!(".{e}") }).collect();
+        if fs::write_bytes(&path, format!("{info}opens={}\n", types.join(" ")).as_bytes()).is_ok() {
+            println!("AXE_ENTRY_TYPES {}", item.name);
+        }
+    }
 }
 
 /// An app takes other files than before, for example since it is set up.
-pub(crate) fn accept(store: &str, id: &str, opens: &str, shares: &[String; 2]) {
+pub(crate) fn accept(store: &str, id: &str, files: &Accepted) {
     if let Some(entry) = entry_of(store, id) {
-        accepts(&entry, opens, shares);
+        accepts(&entry, files);
         println!("AXE_ENTRY_FILES {}", id);
     }
 }
 
 /// Create the shortcut of an installed app under its own name and icon. The
-/// Finder offers it for files with the extensions in `opens` and `shares`.
-pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>, opens: &str, shares: &[String; 2]) -> core::result::Result<(), String> {
+/// Finder offers it for files with the types in `files`.
+pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>, files: &Accepted) -> core::result::Result<(), String> {
     const FAILED: &str = "The app is installed, but its entry in Applications could not be created.";
     let dir = applications(store).ok_or(FAILED)?;
     directory(&dir)?;
@@ -193,7 +230,7 @@ pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>,
         && fs::chmod(&entry, 0xF11) == 0
         && fs::write_bytes(&format!("{stage}/Info.conf"), meta.as_bytes()).is_ok()
         && fs::write_bytes(&format!("{stage}/Icon.ico"), &icon).is_ok()
-        && accepts(&stage, opens, shares)
+        && accepts(&stage, files)
         && fs::rename(&stage, &path) == 0
     {
         println!("AXE_FINDER_PUBLISHED {}", app.id);
@@ -205,7 +242,7 @@ pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>,
 
 fn owned(path: &str, meta: &str) -> bool {
     info(path).is_some_and(|s| s[0] == 1 && s[2] & 1 == 0)
-        && read(&format!("{path}/Info.conf"), 1024).is_ok_and(|bytes| bytes == meta.as_bytes())
+        && read(&format!("{path}/Info.conf"), INFO).is_ok_and(|bytes| bytes == meta.as_bytes())
 }
 
 fn clear(path: &str) {

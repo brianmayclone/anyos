@@ -56,6 +56,9 @@ pub fn start() {
 /// process does this already, it takes over what is new.
 pub fn run() {
     let Ok(Some(only)) = Running::enter("compiler", "") else { return };
+    if let Some(store) = libaxe::store_dir() {
+        crate::store::desktop::complete(&store);
+    }
     loop {
         for (id, record) in apps::installed() {
             let state = state(&record.digest);

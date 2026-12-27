@@ -22,7 +22,7 @@ mod notice;
 mod picture;
 mod protocol;
 
-pub use describe::{describe, Description};
+pub use describe::{describe, Accepted, Description};
 pub use files::SHARE;
 
 use describe::accepted;
@@ -146,8 +146,7 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
         message::OPENS if a.changes < 20 => {
             a.changes += 1;
             if let Some(store) = libaxe::store_dir() {
-                let (opens, shares) = accepted(data);
-                crate::store::desktop::accept(&store, &a.package, &opens, &shares);
+                crate::store::desktop::accept(&store, &a.package, &accepted(data));
             }
         }
         message::NEARBY => a.nearby.search(),
@@ -372,7 +371,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     );
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {
-        return Err("The Android runtime is not installed.".into());
+        return Err(crate::apps::NO_RUNTIME.into());
     }
     unsafe {
         APP = Some(State {
