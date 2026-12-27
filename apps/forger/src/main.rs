@@ -139,7 +139,12 @@ pub(crate) fn place_targeted_block(s: &mut GameState) {
 pub(crate) fn save_if_needed(s: &GameState) {
     // Never two at the same file, and the newest last.
     #[cfg(any(target_os = "none", feature = "native"))]
-    saver::settle();
+    {
+        saver::settle();
+        if let session::Session::Host { door, .. } = &s.session {
+            door.flush();
+        }
+    }
     if let Some(snapshot) = state::snapshot(s) {
         save::save_world_snapshot(&snapshot);
     }
@@ -270,6 +275,18 @@ fn main() {
     if opts.split_whitespace().any(|arg| arg == "--outage") {
         anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --outage-watch");
         anyos_std::process::sleep(2500);
+    }
+    // --crowd=12 --join=127.0.0.1 --password=...: a server full of guests.
+    #[cfg(any(target_os = "none", feature = "native"))]
+    {
+        let of = |name: &str| opts.split_whitespace().find_map(|arg| arg.strip_prefix(name));
+        if let Some(count) = of("--crowd-watch=") {
+            demo::crowd::run(count.parse().unwrap_or(12));
+            return;
+        }
+        if let Some(count) = of("--crowd=") {
+            demo::crowd::begin(count);
+        }
     }
     // --company: a server and a second guest come along, for pictures. With
     // --join=127.0.0.1 this window is the guest.

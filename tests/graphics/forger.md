@@ -578,3 +578,8 @@ server with a password and joins it; any other password is turned away.
 `forger_retry` checks when a guest calls again after a broken connection. In
 anyOS: `--outage --join=127.0.0.1` kills the server after 26 seconds and starts
 it again five seconds later; the guest has to come back without help.
+
+`--crowd=14 --join=127.0.0.1 --password=Eikdal1903` starts a server and
+fourteen guests over real connections. They walk, write, break off in the
+middle and come back. Every ten seconds the log tells how many came, broke off
+and stayed away, and the longest turn of the server.

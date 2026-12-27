@@ -65,6 +65,23 @@ fn a_slow_disk_does_not_stop_the_game() {
     // A failure is told.
     saver::begin(WorldSnapshot(13));
     assert_eq!(saver::settle(), Some(false));
+    // Small files wait for their turn and do not hide how a world went.
+    fn text(name: &str, text: &str) -> bool {
+        assert_eq!((name, text), ("names.txt", "Runa"));
+        std::thread::sleep(Duration::from_millis(300));
+        LAST.store(77, SeqCst);
+        false
+    }
+    saver::begin(WorldSnapshot(13));
+    assert!(!saver::begin_text(text, "names.txt", "Runa".into()));
+    while saver::busy() {}
+    assert!(!saver::begin_text(text, "names.txt", "Runa".into()));
+    assert_eq!(saver::outcome(), Some(false));
+    let start = Instant::now();
+    assert!(saver::begin_text(text, "names.txt", "Runa".into()));
+    assert!(start.elapsed() < Duration::from_millis(150), "the game waited");
+    assert_eq!(saver::settle(), Some(true));
+    assert_eq!(LAST.load(SeqCst), 77);
     // Without a thread it takes longer, but nothing is lost.
     NO_THREADS.store(true, SeqCst);
     saver::begin(WorldSnapshot(4));

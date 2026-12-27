@@ -14,6 +14,7 @@ use super::keys;
 use super::protocol::{clip, MAGIC, PORT, VERSION};
 use super::rules::{members, write_members, Rules};
 use super::server::Server;
+use crate::saver;
 use crate::sim::{Effect, Sim};
 use crate::survival::STEP;
 
@@ -41,6 +42,8 @@ pub struct Door {
     access: Access,
     /// File with the names of this world.
     names: String,
+    /// The names changed and are not on the disk yet.
+    unsaved: bool,
     links: Vec<(Link, Keeper)>,
     /// Steps since the door opened. The clock of the system starts over
     /// after some weeks, and servers run longer.
@@ -62,7 +65,7 @@ impl Door {
         }
         let mut access = Access::new(rules.limits.clone(), members(&keys::read(names).unwrap_or_default()));
         access.reserved = host.map(tidy);
-        Some(Door { listener, asks, rules, own, access, names: String::from(names), links: Vec::new(), steps: 0 })
+        Some(Door { listener, asks, rules, own, access, names: String::from(names), unsaved: false, links: Vec::new(), steps: 0 })
     }
 
     /// What others need to know this server by.
@@ -72,7 +75,16 @@ impl Door {
 
     /// Keep somebody out, let them in again, or free a name.
     pub fn members(&mut self, change: impl FnOnce(&mut Access) -> bool) -> bool {
-        change(&mut self.access) && keys::keep(&self.names, &write_members(&self.access.members))
+        let changed = change(&mut self.access);
+        self.unsaved |= changed;
+        changed
+    }
+
+    /// Write the names now, before the game ends.
+    pub fn flush(&self) {
+        if self.unsaved {
+            keys::keep(&self.names, &write_members(&self.access.members));
+        }
     }
 
     fn accept(&mut self, now: u64) {
@@ -102,7 +114,12 @@ impl Door {
         self.accept(now);
         self.answer(server);
         let mut replaced = Vec::new();
-        let Door { links, access, rules, names, .. } = self;
+        if self.unsaved {
+            // The disk may be slow, the game does not wait for it.
+            self.unsaved = !saver::begin_text(keys::keep, &self.names, write_members(&self.access.members));
+        }
+        let known = self.access.members.len();
+        let Door { links, access, rules, .. } = self;
         links.retain_mut(|(link, keeper)| {
             let number = link.number();
             let bytes = link.read();
@@ -113,7 +130,6 @@ impl Door {
                     Passed::Bytes(bytes) => plain = bytes,
                     Passed::In { name, rest, .. } => {
                         replaced.extend(server.enter(number, &name));
-                        keys::keep(names, &write_members(&access.members));
                         plain = rest;
                     }
                     Passed::Out(why) => {
@@ -150,6 +166,7 @@ impl Door {
             true
         });
         links.retain(|(link, _)| !replaced.contains(&link.number()));
+        self.unsaved |= self.access.members.len() != known;
         effects
     }
 

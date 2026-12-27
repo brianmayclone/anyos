@@ -7,6 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::gate::{hash, invite};
+use super::inbox::{self, Inbox};
 use super::keys;
 use super::lan::Door;
 use super::orders::Order;
@@ -75,15 +76,20 @@ pub fn run(options: &str) -> bool {
         if rules.secret.is_some() { "with a password" } else { "without a password" });
     anyos_std::println!("forger: invitation: {}", invite(&alloc::format!("ADDRESS:{}", rules.port), &door.key()));
     render::set_day(rules.day, 8.0);
+    let Some(inbox) = Inbox::open() else {
+        anyos_std::println!("forger: no thread for the orders");
+        return false;
+    };
     let mut clock = Clock::default();
     let mut saved = anyos_std::sys::uptime_ms();
-    let mut asked = saved;
-    // Orders to an earlier server are none of ours.
-    keys::keep(ORDERS, "");
     let mut ending = false;
     let mut wanted = false;
+    let mut last = anyos_std::sys::uptime_ms();
+    let mut pause = 0;
     loop {
         let now = anyos_std::sys::uptime_ms();
+        pause = pause.max(now.wrapping_sub(last));
+        last = now;
         let hour = render::hour(now);
         for _ in 0..clock.steps(now) {
             let mut effects = door.step(&mut server, &mut sim, hour);
@@ -99,21 +105,24 @@ pub fn run(options: &str) -> bool {
             server.step(&mut sim, &effects, None, hour, STEP);
         }
         for (who, what) in server.news.drain(..) {
-            anyos_std::println!("forger: {} {}", who, match what {
-                Notice::Joined => "joined",
-                Notice::Left => "left",
-                Notice::Said(_) => "wrote",
-            });
+            match what {
+                Notice::Joined => anyos_std::println!("forger: {} joined", who),
+                Notice::Left => anyos_std::println!("forger: {} left", who),
+                // Talk is private, and it could fill the log.
+                Notice::Said(_) => {}
+            }
         }
         let due = now.wrapping_sub(saved) > rules.save * 1000;
-        if now.wrapping_sub(asked) > 1000 {
-            asked = now;
-            for order in orders() {
-                match order {
-                    Order::Stop => ending = true,
-                    Order::Save => wanted = true,
-                    other => obey(other, &mut door, &mut server),
+        for order in inbox.orders() {
+            match order {
+                Order::Stop => ending = true,
+                Order::Save => wanted = true,
+                Order::Who => {
+                    obey(Order::Who, &mut door, &mut server);
+                    // How long guests had to wait at most since the last time.
+                    anyos_std::println!("forger: longest turn {} ms", core::mem::take(&mut pause));
                 }
+                other => obey(other, &mut door, &mut server),
             }
         }
         let save_now = due || wanted;
@@ -138,6 +147,7 @@ pub fn run(options: &str) -> bool {
             saver::begin(snapshot.clone());
             if ending {
                 let done = saver::settle() == Some(true);
+                door.flush();
                 anyos_std::println!("{}", if done { "forger: saved" } else { UNSAVED });
             }
         }
@@ -152,7 +162,6 @@ pub fn run(options: &str) -> bool {
     }
 }
 
-const ORDERS: &str = "server.do";
 const UNSAVED: &str = "forger: THE WORLD COULD NOT BE SAVED";
 
 /// Forger --tell=ORDER: hand an order to the server on this machine. Only
@@ -162,29 +171,13 @@ pub fn tell(order: &str) -> bool {
         anyos_std::println!("forger: orders are: stop, save, who, say TEXT, kick NAME, ban NAME, pardon NAME, forget NAME");
         return false;
     }
-    if !keys::keep(ORDERS, &alloc::format!("{}\n", order)) {
-        anyos_std::println!("forger: the order could not be written");
-        return false;
-    }
-    // The server takes orders once a second and empties the file.
-    for _ in 0..50 {
-        anyos_std::process::sleep(100);
-        if keys::read(ORDERS).is_some_and(|text| text.trim().is_empty()) {
-            anyos_std::println!("forger: the server has the order");
-            return true;
-        }
-    }
-    keys::keep(ORDERS, "");
-    anyos_std::println!("forger: no server answers");
-    false
-}
-
-fn orders() -> Vec<Order> {
-    let text = keys::read(ORDERS).unwrap_or_default();
-    if text.trim().is_empty() || !keys::keep(ORDERS, "") {
-        return Vec::new();
-    }
-    text.lines().filter_map(super::orders::read).collect()
+    let answer = inbox::post(order);
+    anyos_std::println!("forger: {}", match answer {
+        Ok(true) => "the server has the order",
+        Ok(false) => "no server answers",
+        Err(()) => "the order could not be written",
+    });
+    answer == Ok(true)
 }
 
 fn obey(order: Order, door: &mut Door, server: &mut Server) {

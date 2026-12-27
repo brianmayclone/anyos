@@ -18,7 +18,8 @@ pub fn replace(path: &str, data: &[u8], private: bool) -> bool {
         return false;
     }
     let written = fs::write_bytes(&new, data).is_ok();
-    if written {
+    // An emptied file may come back after a power cut, that does no harm.
+    if written && !data.is_empty() {
         let file = fs::open(&new, 0);
         if file != u32::MAX {
             fs::fsync(file as i32);

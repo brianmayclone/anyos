@@ -27,6 +27,9 @@ pub mod alone;
 #[path = "net/gate.rs"]
 pub mod gate;
 #[cfg(any(target_os = "none", feature = "native"))]
+#[path = "net/inbox.rs"]
+pub mod inbox;
+#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "net/keys.rs"]
 pub mod keys;
 #[cfg(any(target_os = "none", feature = "native"))]

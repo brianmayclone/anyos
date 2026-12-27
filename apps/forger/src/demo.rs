@@ -5,6 +5,9 @@ use crate::state::GameState;
 
 pub mod lastrail;
 pub mod light;
+#[cfg(any(target_os = "none", feature = "native"))]
+#[path = "demo/crowd.rs"]
+pub mod crowd;
 #[path = "demo/fog.rs"]
 pub mod fog;
 #[path = "demo/bedside.rs"]
