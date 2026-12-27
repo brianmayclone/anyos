@@ -21,6 +21,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **More files open at once:** Linux programs that ask for it can have 8192 files open instead of 1024. Programs with very many files leave some to the others.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
 - **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
+- **Surf: pages where programs are downloaded.** We tried about 40 of them, such as those of Firefox, Steam, VLC and LibreOffice, and corrected what was broken: columns that were too narrow, headers that fell apart, pictures that did not change.
+- **Surf:** downloads that a page starts through a hidden frame are saved, as on the page of HandBrake.
+- **Surf:** scripts without semicolons work when a line ends with `return`, `break` or `continue`. Surf read the next line as part of it. Some scripts did not start because of this, others gave wrong results.
+- **Surf:** questions about cookies made with Cookiebot stand in the right place and have the right height.
 - **The system log is complete.** Messages of the kernel no longer stop shortly after the start.
 - **One clipboard for Linux programs and anyOS.** What you copy in a Linux program can be pasted in anyOS, in other Linux programs and the other way round, with its formatting where the program offers it. It stays after the Linux program was closed. Linux programs see what you copied elsewhere only when you turn to them, not in the background. Passwords that a password manager marks as such stay out of the clipboard history. Pictures go between windows of the same Linux program only, and texts over 64 KB stay in Linux.
 - **Asking for the time no longer holds up the other processors.** anyOS read the slow hardware clock each time a program asked. It now uses its own clock, which it sets when it starts, when it wakes up and through the network.
