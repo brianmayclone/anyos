@@ -18,6 +18,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
 - **The system log is complete.** Messages of the kernel no longer stop shortly after the start.
 - **One clipboard for Linux programs and anyOS.** What you copy in a Linux program can be pasted in anyOS, in other Linux programs and the other way round, with its formatting where the program offers it. It stays after the Linux program was closed. Linux programs see what you copied elsewhere only when you turn to them, not in the background. Passwords that a password manager marks as such stay out of the clipboard history. Pictures go between windows of the same Linux program only, and texts over 64 KB stay in Linux.
+- **USB sticks and other USB 2 devices are found on more computers.** The driver for USB 3
+  controllers asked a device its first question without the pause it needs after it got its
+  address. It now waits, asks again, and then asks in the way Windows does.
 
 ## 0.5.6915 (2026-12-27)
 
