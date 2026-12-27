@@ -32,7 +32,7 @@ static VkDevice device;
 static VkPipelineLayout layout;
 static VkShaderModule module;
 static pthread_barrier_t together;
-static int built, refused, killed;
+static int built, refused, killed, finished;
 
 static VkResult build(void) {
   VkPipeline pipeline = 0;
@@ -58,6 +58,8 @@ static void *work(void *unused) {
 
 static void *watch(void *unused) {
   sleep(20);
+  /* An app that contains this test lives on. */
+  if (__atomic_load_n(&finished, __ATOMIC_SEQ_CST)) return unused;
   printf("MANY THREADS %d built, %d refused\n", built, refused);
   fail("some threads still wait", 0);
   return unused;
@@ -113,6 +115,7 @@ int main(int argc, char **argv) {
   DO(build());
   vkDestroyDevice(device, 0);
   vkDestroyInstance(instance, 0);
+  __atomic_store_n(&finished, 1, __ATOMIC_SEQ_CST);
   printf("MANY THREADS PASS\n");
   return 0;
 }
