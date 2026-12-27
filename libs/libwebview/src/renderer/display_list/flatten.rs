@@ -1119,7 +1119,7 @@ impl DisplayList {
         // Recurse into children, with optional clip rect for overflow:hidden.
         // Note: draw_h == 0 is intentionally allowed here (height: 0; overflow: hidden
         // must clip ALL child content — a zero-height clip rect achieves this).
-        let pushed_clip = (bx.overflow_hidden || bx.clips_across) && draw_w > 0;
+        let pushed_clip = bx.overflow_hidden || bx.clips_across;
         if pushed_clip && bx.clips_across {
             // Far above and below, content stays visible.
             const FAR: i32 = 1 << 22;

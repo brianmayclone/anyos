@@ -807,6 +807,8 @@ pub fn layout_inline_content_with_pseudo(
     let balanced = child_ids.first().and_then(|&id| pseudo.flat.slots.box_parent(dom, styles, id)).and_then(|id| styles.get(id))
         .filter(|style| style.balances_lines && beside.as_ref().is_none_or(|beside| beside.is_free()))
         .and_then(|_| balanced_width(&fragments, &can_break, text_indent, available_width));
+    // Lines that end with a forced break.
+    let mut closing: Vec<usize> = Vec::new();
     for (frag_index, frag) in fragments.drain(..).enumerate() {
         let (mut fw, mut fh) = (frag.width, frag.height);
         let mut frag = frag;
@@ -997,6 +999,7 @@ pub fn layout_inline_content_with_pseudo(
             // overflow:hidden block).  Applying line_height.max(16) here would
             // give phantom height to every collapsed dropdown in the page.
             finish_line(&mut line, &mut advances, line_h, &strut, styles);
+            closing.push(lines.len());
             lines.push(line);
             origins.push(core::mem::take(&mut origin));
             starts.clear();
@@ -1059,7 +1062,10 @@ pub fn layout_inline_content_with_pseudo(
     }
 
     // 3. Apply text-align: shift children within each line box.
-    let line_count = lines.len();
+    if text_align == TextAlignVal::Justify {
+        // Text also ends before a block.
+        closing.extend((0..lines.len()).filter(|&at| lines.get(at + 1).is_none_or(|next| !matches!(next.box_type, BoxType::LineBox))));
+    }
     if text_align != TextAlignVal::Left {
         for (line_idx, ln) in lines.iter_mut().enumerate() {
             if !matches!(ln.box_type, BoxType::LineBox) {
@@ -1072,8 +1078,9 @@ pub fn layout_inline_content_with_pseudo(
                 match text_align {
                     TextAlignVal::Justify => {
                         // Justify: distribute extra space between words.
-                        // Don't justify the last line.
-                        if line_idx < line_count - 1 && ln.children.len() > 1 {
+                        // The last line of a paragraph and one before a
+                        // forced break stay as they are (CSS Text 6.3).
+                        if !closing.contains(&line_idx) && ln.children.len() > 1 {
                             let gaps = (ln.children.len() - 1) as i32;
                             if gaps > 0 {
                                 let extra_per_gap = free / gaps;

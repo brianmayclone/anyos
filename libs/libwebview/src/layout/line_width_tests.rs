@@ -68,3 +68,25 @@ fn a_share_of_an_unknown_height_does_not_move_text() {
     assert_eq!(eval("<style>div{width:300px}i{position:relative}</style>
         <div>z<i id='a' style='top:50%'>a</i><i id='b' style='bottom:10%'>b</i><i id='c' style='top:7px'>c</i></div>", script), "0,0,7");
 }
+
+#[test]
+fn a_line_before_a_forced_break_is_not_justified() {
+    // The offsets of the last word of each line that a paragraph ends with.
+    let script = "[...document.querySelectorAll('b')].map(b => b.offsetLeft - b.parentNode.offsetLeft).join()";
+    let plain = eval("<div style='width:200px'>aaaa bbbb cccc dddd eeee <b>f</b><br>gg</div><div style='width:200px'>aaaa bbbb cccc dddd eeee <b>f</b><p>gg</p></div>", script);
+    let justified = eval("<div style='width:200px;text-align:justify'>aaaa bbbb cccc dddd eeee <b>f</b><br>gg</div>
+        <div style='width:200px;text-align:justify'>aaaa bbbb cccc dddd eeee <b>f</b><p>gg</p></div>", script);
+    assert_eq!(justified, plain);
+}
+
+#[test]
+fn a_box_without_width_hides_its_content() {
+    for (style, shown) in [("width:0;overflow:hidden", false), ("width:0", true), ("height:0;overflow:hidden", false)] {
+        let mut page = WebView::new_headless(200, 100);
+        page.set_html_no_js(&alloc::format!("<body style='margin:0;background:white'><div style='{style}'><i style='display:block;width:50px;height:50px;background:red'></i></div>"));
+        let mut pixels = alloc::vec![0u32; 200 * 100];
+        page.render_viewport_at(0);
+        page.snapshot_viewport_pixels(&mut pixels, 200, 100, 0);
+        assert_eq!(pixels[20 * 200 + 20] == 0xFFFF0000, shown, "{style}");
+    }
+}
