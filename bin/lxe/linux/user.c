@@ -40,6 +40,20 @@ static int starts_with(const char *s, const char *prefix) {
     return 1;
 }
 
+// Whether an argument, also one like --file=NAME, means an existing file in
+// the working directory.
+static int names_relative_file(char **args) {
+    for (; *args; ++args) {
+        const char *name = *args;
+        if (*name == '-') {
+            while (*name && *name != '=') ++name;
+            if (*name) ++name;
+        }
+        if (*name && *name != '/' && !call(SYS_access, (long)name, 0, 0)) return 1;
+    }
+    return 0;
+}
+
 // Each suffix has space for a 16-bit LXE identity and a terminator.
 static void append_id(char *s, unsigned id) {
     while (*s) ++s;
@@ -157,12 +171,13 @@ __attribute__((noreturn)) void launch(long *stack) {
     child_env[used++] = login;
     child_env[used++] = runtime;
     child_env[used] = 0;
-    // A bare desktop launch should offer a writable directory in file
-    // dialogs. Preserve explicit working directories and the interpretation
-    // of relative arguments. Allow room to distinguish "/" from "/x".
+    // A launch from the desktop starts in "/", where the user cannot save.
+    // Offer the home directory in file dialogs instead, also when the desktop
+    // entry has options. Preserve explicit working directories and arguments
+    // that name a file in "/". Allow room to distinguish "/" from "/x".
     char cwd[3];
-    if (graphical && argc == 2 && call(SYS_getcwd, (long)cwd, sizeof cwd, 0) == 2 &&
-        cwd[0] == '/' && call(SYS_chdir, (long)(home + 5), 0, 0))
+    if (graphical && call(SYS_getcwd, (long)cwd, sizeof cwd, 0) == 2 && cwd[0] == '/' &&
+        !names_relative_file(argv + 1) && call(SYS_chdir, (long)(home + 5), 0, 0))
         die("lxe --user: cannot enter the home directory\n");
 
     // LXE gives each GUI launch its own display. Start its bus after the
