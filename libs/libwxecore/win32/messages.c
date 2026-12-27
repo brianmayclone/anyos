@@ -1680,14 +1680,12 @@ static int poll_native(uintptr_t painting) {
         }
     }
     u32 start = count;
-#ifdef _M_X64
     // The frame changes before the window does. Programs that paint their
     // own caption take its colors from this message.
     if (msg == 6 && queue_room(2))
         queue[count++] = (Message){.tid = me(), .category = 0x108,
                                    .data = {.h = event[0], .msg = 0x86, .w = (u16)event[2] != 0,
                                             .ticks = GetTickCount()}};
-#endif
     raw_event(event[0], msg, event[2], event[3], relative ? motion : NULL);
     u32 category = msg == 15                      ? 32
                    : msg == 0x113                 ? 16

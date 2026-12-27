@@ -366,8 +366,8 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     case 0xf120: ShowWindow(h, 9); break;
     case 0xf060: SendMessageW(h, 0x10, 0, 0); break;
     }
-    if (msg == 0x81 || msg == 0x84)
-        return 1; // WM_NCCREATE, HTCLIENT
+    if (msg == 0x81 || msg == 0x84 || msg == 0x86)
+        return 1; // WM_NCCREATE, HTCLIENT, WM_NCACTIVATE
     return 0;
 }
 static int native_text_a(u32 h, char *out, int cap) {
