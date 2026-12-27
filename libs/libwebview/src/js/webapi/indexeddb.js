@@ -1,5 +1,5 @@
 // https://w3c.github.io/IndexedDB/
-// The databases live as long as the page, like localStorage.
+// The databases live as long as the page. Unlike localStorage, they are not saved yet.
 (function (w) {
   'use strict';
   var clone = w.structuredClone, HANDLERS = Symbol('handlers'), SECRET = {};

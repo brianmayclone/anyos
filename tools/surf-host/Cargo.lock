@@ -1829,6 +1829,7 @@ name = "libjs"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libmachine",
 ]
 
 [[package]]
@@ -1856,6 +1857,13 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "libmachine"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
 
 [[package]]
 name = "libmailcrypt"
@@ -1917,6 +1925,9 @@ dependencies = [
 [[package]]
 name = "libwasm"
 version = "0.1.0"
+dependencies = [
+ "libmachine",
+]
 
 [[package]]
 name = "libwebview"
