@@ -65,6 +65,8 @@ mpeg|/Applications/Video Player.app|/System/media/icons/video.ico\n\
 mp4|/Applications/Video Player.app|/System/media/icons/video.ico\n\
 m4v|/Applications/Video Player.app|/System/media/icons/video.ico\n\
 mov|/Applications/Video Player.app|/System/media/icons/video.ico\n\
+mkv|/Applications/Video Player.app|/System/media/icons/video.ico\n\
+webm|/Applications/Video Player.app|/System/media/icons/video.ico\n\
 h264|/Applications/Video Player.app|/System/media/icons/video.ico\n\
 h265|/Applications/Video Player.app|/System/media/icons/video.ico\n\
 hevc|/Applications/Video Player.app|/System/media/icons/video.ico\n\
