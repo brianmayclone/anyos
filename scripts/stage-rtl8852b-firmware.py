@@ -6,6 +6,7 @@ import base64
 import hashlib
 import os
 from pathlib import Path
+import time
 import urllib.request
 
 BASE = (
@@ -15,6 +16,10 @@ BASE = (
 URL = BASE + "rtw89/rtw8852b_fw-1.bin?format=TEXT"
 SHA256 = (Path(__file__).resolve().parents[1] /
           "kernel/src/drivers/network/rtw89/firmware.sha256").read_text().strip()
+
+# Verified files by their digest, for all build folders of this computer.
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "anyos/firmware"
+TRIES = 4
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -56,11 +61,32 @@ def stage(output: Path, root: Path = Path(__file__).resolve().parents[1]) -> Non
 def fetch(output: Path, url: str, expected: str) -> None:
     if output.is_file() and digest(output.read_bytes()) == expected:
         return
-    with urllib.request.urlopen(url, timeout=45) as response:
-        firmware = base64.b64decode(response.read(), validate=True)
+    kept = CACHE / expected
+    if kept.is_file() and digest(data := kept.read_bytes()) == expected:
+        publish(output, data)
+        return
+    firmware = download(url)
     if digest(firmware) != expected:
         raise ValueError(f"{output.name} digest does not match the pinned release")
     publish(output, firmware)
+    try:
+        publish(kept, firmware)
+    except OSError:
+        pass  # Only the next build is slower.
+
+
+def download(url: str) -> bytes:
+    """The server is sometimes out of reach for a moment."""
+    for left in reversed(range(TRIES)):
+        try:
+            with urllib.request.urlopen(url, timeout=45) as response:
+                return base64.b64decode(response.read(), validate=True)
+        except (OSError, ValueError) as error:
+            if not left:
+                raise
+            print(f"{url}: {error}, trying again", flush=True)
+            time.sleep(5 * (TRIES - left))
+    raise AssertionError
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
