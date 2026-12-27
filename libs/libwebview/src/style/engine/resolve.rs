@@ -526,6 +526,10 @@ fn resolve_styles_prepared_impl(
                     | Tag::Search
                     | Tag::Td
                     | Tag::Th
+                    | Tag::Tr
+                    | Tag::Tbody
+                    | Tag::Thead
+                    | Tag::Tfoot
             );
             if supports_align {
                 for a in attrs {
