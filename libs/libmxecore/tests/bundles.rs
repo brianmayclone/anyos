@@ -158,6 +158,41 @@ fn changes_are_noticed() {
     assert!(matches!(judge(&volume, None), Signature::Developer { .. }));
 }
 
+/// Nested code without a developer, for two architectures: the seal lists the
+/// hashes of both. Needs an image with such an application as `DMG_LISTED=FILE`.
+#[test]
+fn both_architectures_of_unsigned_libraries_are_known() {
+    let Some(file) = std::env::var_os("DMG_LISTED") else { return };
+    let volume = libdmg::open(Box::new(File(std::fs::File::open(&file).unwrap()))).unwrap();
+    let app = apps(&volume)[0];
+    let judge = |flip: Option<(usize, u64)>| signature::check(&volume, app, &|n, at, buf| {
+        volume.read(n, at, buf)?;
+        if let Some((_, place)) = flip.filter(|f| f.0 == n && f.1 >= at && f.1 < at + buf.len() as u64) {
+            buf[(place - at) as usize] ^= 1;
+        }
+        Ok(())
+    }).unwrap();
+    assert_eq!(judge(None), Signature::Anonymous);
+    let (mut inside, mut at, mut checked) = (vec![app], 0, 0);
+    while at < inside.len() {
+        inside.extend(volume.nodes[inside[at]].children.clone());
+        at += 1;
+    }
+    for n in inside.into_iter().filter(|&n| volume.nodes[n].kind == Kind::File && volume.nodes[n].size > 0) {
+        let mut head = vec![0; volume.nodes[n].size.min(4096) as usize];
+        volume.read(n, 0, &mut head).unwrap();
+        let Ok(slices) = libmacho::slices_in(&head, volume.nodes[n].size) else { continue };
+        if slices.len() == 2 && checked < 12 {
+            for s in &slices {
+                let found = judge(Some((n, s.offset + s.size / 2)));
+                assert!(matches!(found, Signature::Damaged(_)), "{}: {found:?}", volume.nodes[n].name);
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 4);
+}
+
 /// The same for signed files that are no programs. Their signature is in
 /// attributes. Needs an image with such files as `DMG_BESIDE=FILE`.
 #[test]

@@ -126,9 +126,29 @@ struct Check<'a> {
     read: Read<'a>,
 }
 
+/// The hashes of a requirement that is nothing but a list of them, as nested
+/// code without a developer has it: `cdhash H"…" or cdhash H"…"`.
+fn listed(requirement: &str) -> Vec<[u8; 20]> {
+    let one = |part: &str| {
+        let digits = part.strip_prefix("cdhash H\"")?.strip_suffix('"')?.as_bytes();
+        let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        let mut hash = [0; 20];
+        if digits.len() != 40 {
+            return None;
+        }
+        for (byte, pair) in hash.iter_mut().zip(digits.chunks(2)) {
+            *byte = digit(pair[0])? << 4 | digit(pair[1])?;
+        }
+        Some(hash)
+    };
+    requirement.split(" or ").map(one).collect::<Option<_>>().unwrap_or_default()
+}
+
 /// What a nested item must match.
 struct Expected<'a> {
     hash: &'a [u8],
+    /// The hashes of all architectures, where the seal lists them.
+    listed: Vec<[u8; 20]>,
     signer: &'a Signature,
 }
 
@@ -227,10 +247,11 @@ impl Check<'_> {
             let Some((hash, found)) = part else {
                 return Err(Error::Damaged("a part of the program is not signed"));
             };
-            // The seal names one architecture. The others need the same signer.
+            // The seal names one architecture. The others are in its list or
+            // need the same signer.
             if let Some(e) = &expected {
                 let same = matches!((&found, e.signer), (Signature::Developer { team: a, .. }, Signature::Developer { team: b, .. }) if a == b);
-                if hash != e.hash && !same {
+                if hash != e.hash && !e.listed.contains(&hash) && !same {
                     return Err(Error::Damaged("nested code was replaced"));
                 }
             }
@@ -428,7 +449,8 @@ impl Check<'_> {
                     return Err(FILE);
                 }
             } else if let Some(hash) = entry.get("cdhash").and_then(Value::data) {
-                self.code(node, Some(Expected { hash, signer }), depth + 1)?;
+                let listed = entry.get("requirement").and_then(Value::text).map_or(Vec::new(), listed);
+                self.code(node, Some(Expected { hash, listed, signer }), depth + 1)?;
             } else if let Some(hash) = entry.get("hash2").and_then(Value::data) {
                 if kind != Kind::File || self.file_hash(node)? != hash {
                     return Err(FILE);
@@ -612,4 +634,29 @@ fn developer(leaf: &Certificate, certs: &[Certificate], purpose: &[u8]) -> Optio
     }
     // Organisation and organisational unit.
     Some(Signature::Developer { name: leaf.field(10)?, team: leaf.field(11)? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::listed;
+    use alloc::{format, string::String};
+
+    #[test]
+    fn only_a_plain_list_of_hashes_counts() {
+        let (a, b) = ("48aeb6476766f03ff3694e1aa914f3dfc0788e0b", "4F5489eefa3b899d967d916ef6d323c463dc3730");
+        let two = listed(&format!("cdhash H\"{a}\" or cdhash H\"{b}\""));
+        assert_eq!((two.len(), two[0][0], two[1][0], two[1][19]), (2, 0x48, 0x4f, 0x30));
+        assert_eq!(listed(&format!("cdhash H\"{a}\"")).len(), 1);
+        for other in [
+            String::new(),
+            format!("cdhash H\"{a}\" and cdhash H\"{b}\""),
+            format!("! cdhash H\"{a}\""),
+            format!("cdhash H\"{a}\" or anchor apple"),
+            format!("identifier x and (cdhash H\"{a}\" or cdhash H\"{b}\")"),
+            format!("cdhash H\"{}\"", &a[2..]),
+            format!("cdhash H\"{}zz\"", &a[2..]),
+        ] {
+            assert!(listed(&other).is_empty(), "{other}");
+        }
+    }
 }
