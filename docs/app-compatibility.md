@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**515 app and platform combinations** · 215 Linux · 51 Windows · 225 Android · 24 macOS
+**516 app and platform combinations** · 216 Linux · 51 Windows · 225 Android · 24 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -188,6 +188,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Xournal++ 1.1.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Xpdf 3.04+git20220601-1+b2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Changed PDF pages with Page Down and Page Up, then exited cleanly. |
 | [xterm 379-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Displayed the output of `echo 42`. The Dock icon was a placeholder. |
+| [XZoom 0.3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ? | Installed from the App Store, opened and removed again. Its window stays black until screen recording is allowed. Magnifying was not checked. |
 | [Zathura 0.5.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Navigated a two-page PDF with Shift+G and gg. |
 | [Zim 0.75.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 
