@@ -762,9 +762,9 @@ uint32_t wxe_audio_factory(const void *iid, void **out);
 #ifdef _WIN64
 int wxe_mlang_class(const void *id);
 uint32_t wxe_mlang_factory(const void *iid, void **out);
+#endif
 int wxe_browser_class(const void *id);
 uint32_t wxe_browser_factory(const void *iid, void **out);
-#endif
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
     if (!out)
@@ -854,6 +854,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         uint32_t sax = wxe_sax_factory(id->bytes, iid, out);
         if (sax != (uint32_t)CLASS_NOT_REG) return sax;
     }
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_browser_class(id))
+        return wxe_browser_factory(iid, out);
 #ifndef _M_IX86
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &file_open_class))
         return file_dialog_factory(iid, out, 0);
@@ -863,8 +865,6 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return gt_factory_query((void *)&gt_factory, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_mlang_class(id))
         return wxe_mlang_factory(iid, out);
-    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_browser_class(id))
-        return wxe_browser_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_wbem_class(id))
         return wxe_wbem_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_ribbon_class(id))

@@ -3,6 +3,11 @@
 // them in a child window of the control; its events become those of the control.
 // Without a runtime the control keeps to blank pages.
 #pragma once
+#ifdef _M_IX86
+#define WEB_CPU L"x86"
+#else
+#define WEB_CPU L"x64"
+#endif
 DISPATCH_IMPORT uintptr_t LoadLibraryExW(const u16 *, uintptr_t, u32);
 DISPATCH_IMPORT void *GetProcAddress(uintptr_t, const char *);
 DISPATCH_IMPORT u32 ExpandEnvironmentStringsW(const u16 *, u16 *, u32);
@@ -49,7 +54,7 @@ typedef u32 (*CreateEnvironment)(int, int, const u16 *, void *, void *);
 static CreateEnvironment runtime_entry(int *kind) {
     static const u16 policy[] = L"Software\\Policies\\Microsoft\\Edge\\WebView2\\BrowserExecutableFolder",
                      client[] = L"Software\\Microsoft\\EdgeUpdate\\ClientState\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
-                     tail[] = L"\\EBWebView\\x64\\EmbeddedBrowserWebView.dll";
+                     tail[] = L"\\EBWebView\\" WEB_CPU L"\\EmbeddedBrowserWebView.dll";
     static CreateEnvironment entry;
     static int found;
     CreateEnvironment known = __atomic_load_n(&entry, __ATOMIC_ACQUIRE);
@@ -116,7 +121,7 @@ static void web_layout(Browser *b) {
     WebView *v = b->web;
     if (!v || !v->controller) return;
     Rect area = {0, 0, b->area.right - b->area.left, b->area.bottom - b->area.top};
-    if (b->window) METHOD(v->controller, 6, const Rect *)(v->controller, &area);
+    if (b->window) METHOD(v->controller, 6, Rect)(v->controller, area);
     METHOD(v->controller, 4, int)(v->controller, b->window && b->on_web);
 }
 // The page moves between the control's window and its helper window, so that it

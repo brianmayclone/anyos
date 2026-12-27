@@ -884,6 +884,15 @@ programs are missing. Tests: `build-pe-typelib-walk.sh`, `build-pe-records.sh`.
 (`win32/sax*.c`). The reader checks the whole document before the first event. DTDs are
 refused. The interfaces for scripts are missing. Test: `build-pe-sax.sh`.
 
+## The WebBrowser control
+
+The class `Shell.Explorer.2` (`IWebBrowser2`) exists for 32-bit and 64-bit programs
+(`win32/webbrowser.c`). Without a browser runtime it shows blank pages and the text of pages
+that the program writes itself. It shows web pages through the WebView2 runtime, if that is
+installed for the width of the program. In a 32-bit program every COM method removes its own
+arguments from the stack. Methods without a function therefore come from `win32/com_stubs.h`,
+where the number of arguments is part of the name. Test: `build-pe-webbrowser.sh OUTPUT [32]`.
+
 ## Security information of files
 
 `GetFileSecurity` and `GetNamedSecurityInfo` build the owner, the group and the access list

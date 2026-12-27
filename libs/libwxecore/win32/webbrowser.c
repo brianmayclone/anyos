@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: MIT
-// The WebBrowser control (Shell.Explorer.2) for PE32+: an OLE control with the
+// The WebBrowser control (Shell.Explorer.2): an OLE control with the
 // interfaces, the states and the events programs rely on. It shows blank pages
 // and the text of a document that the program writes itself, and pages of the
 // web through the WebView2 runtime. Other addresses, and every page without that
 // runtime, end in NavigateError and a short notice.
 #include "dispatcher.h"
 #include "automation.h"
+#include "com_stubs.h"
 typedef uint8_t u8;
 typedef uintptr_t Hwnd;
 typedef struct { int left, top, right, bottom; } Rect;
 typedef struct { Variant *args; int32_t *ids; u32 count, named; } Params;
-extern void *malloc(size_t);
-extern void free(void *);
+#ifdef _M_IX86
+#define CDECL __cdecl // the unit is built for methods, which are __stdcall
+#else
+#define CDECL
+#endif
+extern void *CDECL malloc(size_t);
+extern void CDECL free(void *);
 u16 RegisterClassExW(const void *);
 Hwnd CreateWindowExW(u32, uintptr_t, const u16 *, u32, int, int, int, int, Hwnd, uintptr_t, uintptr_t, void *);
 uintptr_t DefWindowProcW(Hwnd, u32, uintptr_t, uintptr_t);
@@ -21,6 +27,10 @@ int SetWindowPos(Hwnd, Hwnd, int, int, int, int, u32);
 int ShowWindow(Hwnd, int);
 int GetClientRect(Hwnd, Rect *);
 int InvalidateRect(Hwnd, const Rect *, int);
+#ifdef _M_IX86
+#define SetWindowLongPtrW SetWindowLongW
+#define GetWindowLongPtrW GetWindowLongW
+#endif
 uintptr_t SetWindowLongPtrW(Hwnd, int, uintptr_t);
 uintptr_t GetWindowLongPtrW(Hwnd, int);
 Hwnd SetFocus(Hwnd);
@@ -41,6 +51,10 @@ enum { NOT_IMPL = 0x80004001, NO_INTERFACE = 0x80004002, POINTER = 0x80004003, A
        ADVISE_LIMIT = 0x80040201, NO_MEMBER = 0x80020003, NO_NAME = 0x80020006, NOT_SUPPORTED_COMMAND = 0x80040100,
        UNKNOWN_GROUP = 0x80040104, BAD_VERB = 0x80040180, BAD_ASPECT = 0x8004006b,
        UNKNOWN_PROTOCOL = 0x800c000d };
+COM_STUBS(refuse, NOT_IMPL)
+COM_STUBS(accept, 0)
+COM_STUBS(not_mine, 1)
+COM_STUBS(no_member, NO_MEMBER)
 #define SHARED(first) {first, 0, 0xc0, 0x46000000}
 static const u32 id_unknown[4] = SHARED(0), id_factory[4] = SHARED(1), id_ole_object[4] = SHARED(0x112),
                  id_inplace[4] = SHARED(0x113), id_window[4] = SHARED(0x114), id_active[4] = SHARED(0x117),
@@ -473,10 +487,12 @@ static u32 browser_release(Browser *b) {
     free(b);
     return 0;
 }
-#define UNKNOWN(as)                                                                                     \
-    static u32 query_##as(void *s, const void *id, void **out) { return browser_query(OWNER(s, as), id, out); } \
+#define COUNTED(as)                                                                                  \
     static u32 add_##as(void *s) { return (u32)__atomic_add_fetch(&OWNER(s, as)->references, 1, __ATOMIC_RELAXED); } \
     static u32 release_##as(void *s) { return browser_release(OWNER(s, as)); }
+#define UNKNOWN(as)                                                                                             \
+    static u32 query_##as(void *s, const void *id, void **out) { return browser_query(OWNER(s, as), id, out); } \
+    COUNTED(as)
 UNKNOWN(AS_BROWSER)
 UNKNOWN(AS_OBJECT)
 UNKNOWN(AS_INPLACE)
@@ -489,12 +505,10 @@ UNKNOWN(AS_POINTS)
 UNKNOWN(AS_CLASS)
 UNKNOWN(AS_SAFETY)
 UNKNOWN(AS_PROVIDER)
-UNKNOWN(AS_EVENTS)
-UNKNOWN(AS_EVENTS2)
-UNKNOWN(AS_PROPERTY)
+COUNTED(AS_EVENTS)
+COUNTED(AS_EVENTS2)
+COUNTED(AS_PROPERTY)
 #define BASE(as) query_##as, add_##as, release_##as
-static u32 refuse(void) { return NOT_IMPL; }
-static u32 accept(void) { return 0; }
 
 // ---- IWebBrowser2 ----
 #define B Browser *b = (Browser *)s
@@ -779,7 +793,6 @@ static u32 place_move(void *s, const Rect *area, const Rect *clip) {
     return 0;
 }
 static u32 active_window(void *s, Hwnd *out) { return give_window(OWNER(s, AS_ACTIVE), out); }
-static u32 not_mine(void) { return 1; }
 
 // ---- IOleCommandTarget ----
 #define C Browser *b = OWNER(s, AS_COMMAND)
@@ -799,8 +812,8 @@ static u32 command_run(void *s, const void *group, u32 id, u32 option, const Var
 
 // ---- IViewObject2 ----
 static u32 draw(void *s, u32 aspect, int index, void *extra, const void *device, uintptr_t target, uintptr_t dc,
-                const Rect *bounds) {
-    (void)s, (void)index, (void)extra, (void)device, (void)target;
+                const Rect *bounds, const void *window_bounds, void *going_on, uintptr_t value) {
+    (void)s, (void)index, (void)extra, (void)device, (void)target, (void)window_bounds, (void)going_on, (void)value;
     if (aspect != 1) return BAD_ASPECT;
     if (!bounds || !dc) return BAD_ARG;
     FillRect(dc, bounds, GetSysColorBrush(5));
@@ -910,27 +923,32 @@ static u32 max_size(void *s, uint64_t *out) { return (void)s, out ? (*out = 0, 0
 static u32 control_info(void *s, void *out) { return (void)s, (void)out, (u32)NOT_IMPL; }
 
 static const void *const browser_table[] = {
-    BASE(AS_BROWSER), type_count, type_info, names_to_ids, invoke,
-    go_back, go_forward, go_home, go_home, go_to, refresh, refresh2, stop_loading, get_self, get_parent, get_container,
-    get_document, get_true, get_type_name, get_left, put_left, get_top, put_top, get_width, put_width, get_height,
-    put_height, get_title, get_url, get_busy,
-    refuse, client_to_window, put_property, get_property, get_name, get_window_handle, no_object, no_object, get_visible,
-    put_visible, get_status_bar, put_status_bar, get_status, put_status, get_tool_bar, put_tool_bar, get_menu_bar,
-    put_menu_bar, get_full_screen, put_full_screen,
-    navigate2, query_status, execute, refuse, get_ready, get_offline, put_offline, get_silent, put_silent, get_as_browser,
-    put_as_browser, get_drop_target, put_drop_target, get_theater, put_theater, get_address_bar, put_address_bar,
-    get_resizable, put_resizable};
+    BASE(AS_BROWSER), type_count, type_info, names_to_ids, invoke, go_back, go_forward, go_home, go_home, go_to,
+    refresh, refresh2, stop_loading, get_self, get_parent, get_container, get_document, get_true, get_type_name,
+    get_left, put_left, get_top, put_top, get_width, put_width, get_height, put_height, get_title, get_url, get_busy,
+    refuse1, client_to_window, put_property, get_property, get_name, get_window_handle, no_object, no_object,
+    get_visible, put_visible, get_status_bar, put_status_bar, get_status, put_status, get_tool_bar, put_tool_bar,
+    get_menu_bar, put_menu_bar, get_full_screen, put_full_screen, navigate2, query_status, execute, refuse4,
+    get_ready, get_offline, put_offline, get_silent, put_silent, get_as_browser, put_as_browser, get_drop_target,
+    put_drop_target, get_theater, put_theater, get_address_bar, put_address_bar, get_resizable, put_resizable};
 _Static_assert(sizeof browser_table == 71 * sizeof(void *), "IWebBrowser2");
-static const void *const object_table[] = {BASE(AS_OBJECT), set_site, get_site, accept, close_object, accept, refuse, refuse,
-                                           refuse, do_verb, refuse, accept, accept, object_class, user_type, set_extent,
-                                           get_extent, refuse, accept, refuse, misc_status, refuse};
+static const void *const object_table[] = {
+    BASE(AS_OBJECT), set_site, get_site, accept3, close_object, accept3, refuse4, refuse4, refuse3, do_verb, refuse2,
+    accept1, accept1, object_class, user_type, set_extent, get_extent, refuse3, accept2, refuse2, misc_status,
+    refuse2};
 _Static_assert(sizeof object_table == 24 * sizeof(void *), "IOleObject");
-static const void *const inplace_table[] = {BASE(AS_INPLACE), place_window, refuse, place_end, place_end_ui, place_move, refuse};
-static const void *const active_table[] = {BASE(AS_ACTIVE), active_window, refuse, not_mine, accept, accept, accept, accept};
-static const void *const control_table[] = {BASE(AS_CONTROL), control_info, accept, accept, accept};
-static const void *const command_table[] = {BASE(AS_COMMAND), command_status, command_run};
-static const void *const stream_table[] = {BASE(AS_STREAM), object_class, not_mine, accept, accept, max_size, accept};
-static const void *const view_table[] = {BASE(AS_VIEW), draw, refuse, refuse, refuse, accept, get_advise, view_extent};
+static const void *const inplace_table[] = {
+    BASE(AS_INPLACE), place_window, refuse2, place_end, place_end_ui, place_move, refuse1};
+static const void *const active_table[] = {
+    BASE(AS_ACTIVE), active_window, refuse2, not_mine2, accept2, accept2, accept4, accept2};
+static const void *const control_table[] = {
+    BASE(AS_CONTROL), control_info, accept2, accept2, accept2};
+static const void *const command_table[] = {
+    BASE(AS_COMMAND), command_status, command_run};
+static const void *const stream_table[] = {
+    BASE(AS_STREAM), object_class, not_mine1, accept2, accept3, max_size, accept1};
+static const void *const view_table[] = {
+    BASE(AS_VIEW), draw, refuse7, refuse5, refuse2, accept4, get_advise, view_extent};
 static const void *const points_table[] = {BASE(AS_POINTS), no_object, find_point};
 static const void *const class_table[] = {BASE(AS_CLASS), no_object, class_guid};
 static const void *const safety_table[] = {BASE(AS_SAFETY), get_safety, set_safety};
@@ -965,10 +983,9 @@ static u32 factory_query(void *s, const void *id, void **out) {
     *out = known ? s : NULL;
     return known ? 0 : (u32)NO_INTERFACE;
 }
-static u32 one(void) { return 1; }
-int wxe_browser_class(const void *id) { return same(id, class_id); }
-u32 wxe_browser_factory(const void *id, void **out) {
-    static const void *const table[] = {factory_query, one, one, create, accept};
+int CDECL wxe_browser_class(const void *id) { return same(id, class_id); }
+u32 CDECL wxe_browser_factory(const void *id, void **out) {
+    static const void *const table[] = {factory_query, not_mine1, not_mine1, create, accept2};
     static const void *const *const object = table;
     return factory_query((void *)&object, id, out);
 }

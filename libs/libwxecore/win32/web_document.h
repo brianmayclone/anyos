@@ -150,8 +150,6 @@ static void document_finish(Document *d) {
 static u32 doc_query(void *s, const void *id, void **out) { return document_query(DOC(s, DOC_MAIN), id, out); }
 static u32 doc_add(void *s) { return (u32)__atomic_add_fetch(&DOC(s, DOC_MAIN)->references, 1, __ATOMIC_RELAXED); }
 static u32 doc_release(void *s) { return document_release(DOC(s, DOC_MAIN)); }
-static u32 doc_refuse(void) { return NOT_IMPL; }
-static u32 doc_accept(void) { return 0; }
 static u32 doc_count(void *s, u32 *n) { return (void)s, n ? (*n = 0, 0) : (u32)POINTER; }
 static u32 doc_names(void *s, const void *id, const u16 *const *names, u32 count, u32 locale, int *out) {
     (void)s, (void)id, (void)names, (void)locale;
@@ -159,7 +157,6 @@ static u32 doc_names(void *s, const void *id, const u16 *const *names, u32 count
     for (u32 i = 0; i < count; ++i) out[i] = -1;
     return NO_NAME;
 }
-static u32 doc_invoke(void) { return NO_MEMBER; }
 static u32 doc_nothing(void *s, void **out) { return (void)s, out ? (*out = NULL, 0) : (u32)POINTER; }
 static u32 doc_text(u16 **out, const u16 *text) {
     if (!out) return POINTER;
@@ -217,7 +214,6 @@ static u32 load_class(void *s, void *out) {
     __builtin_memcpy(out, id_html_class, 16);
     return 0;
 }
-static u32 load_clean(void) { return 1; }
 static u32 load_new(void *s) {
     L_;
     document_clear(d);
@@ -270,24 +266,21 @@ static u32 load_stream(void *s, void *stream) {
 }
 static u32 load_size(void *s, uint64_t *out) { return (void)s, out ? (*out = 0, 0) : (u32)POINTER; }
 
-#define NO5 doc_refuse, doc_refuse, doc_refuse, doc_refuse, doc_refuse
-#define NO10 NO5, NO5
 static const void *const document_table[] = {
-    doc_query, doc_add, doc_release, doc_count, doc_refuse, doc_names, doc_invoke,
-    // Collections of elements, body and active element: nothing to give.
-    doc_nothing, doc_nothing, doc_nothing, doc_nothing, doc_nothing, doc_nothing, doc_nothing, doc_nothing, doc_nothing,
-    doc_put_title, doc_get_title, doc_nothing, doc_accept, doc_refuse, doc_nothing, doc_ready, doc_nothing, doc_nothing,
-    doc_nothing,
-    /* 26, colours */ NO10, /* 36 */ doc_empty, doc_nothing, doc_empty, doc_refuse, doc_url, doc_refuse, doc_empty,
-    /* 43, cookie */ doc_accept, doc_empty, doc_accept, doc_refuse, doc_accept, doc_charset, doc_accept, doc_charset,
-    /* 51 */ doc_empty, doc_empty, doc_empty, doc_empty, doc_empty, doc_empty, doc_empty, doc_empty,
-    /* 59 */ doc_write, doc_write_line, doc_open, doc_close, doc_accept,
-    /* 64, commands */ NO5, doc_refuse, doc_refuse, doc_refuse, doc_refuse,
-    /* 73, event handlers */ NO10, NO10, NO10, doc_refuse, doc_refuse, doc_refuse, doc_refuse,
-    /* 107 */ doc_refuse, doc_nothing, doc_nothing, doc_refuse, doc_refuse, doc_refuse, doc_refuse, doc_string, doc_refuse};
+    doc_query, doc_add, doc_release, doc_count, refuse4, doc_names, no_member9, doc_nothing, doc_nothing, doc_nothing,
+    doc_nothing, doc_nothing, doc_nothing, doc_nothing, doc_nothing, doc_nothing, doc_put_title, doc_get_title,
+    doc_nothing, accept2, refuse2, doc_nothing, doc_ready, doc_nothing, doc_nothing, doc_nothing, refuse5, refuse2,
+    refuse5, refuse2, refuse5, refuse2, refuse5, refuse2, refuse5, refuse2, doc_empty, doc_nothing, doc_empty,
+    refuse2, doc_url, refuse2, doc_empty, accept2, doc_empty, accept2, refuse2, accept2, doc_charset, accept2,
+    doc_charset, doc_empty, doc_empty, doc_empty, doc_empty, doc_empty, doc_empty, doc_empty, doc_empty, doc_write,
+    doc_write_line, doc_open, doc_close, accept1, refuse3, refuse3, refuse3, refuse3, refuse3, refuse3, refuse8,
+    refuse3, refuse3, refuse5, refuse2, refuse5, refuse2, refuse5, refuse2, refuse5, refuse2, refuse5, refuse2,
+    refuse5, refuse2, refuse5, refuse2, refuse5, refuse2, refuse5, refuse2, refuse5, refuse2, refuse5, refuse2,
+    refuse5, refuse2, refuse5, refuse2, refuse5, refuse2, refuse5, refuse2, refuse5, refuse2, refuse5, refuse2,
+    refuse4, doc_nothing, doc_nothing, refuse5, refuse2, refuse5, refuse2, doc_string, refuse4};
 _Static_assert(sizeof document_table == 116 * sizeof(void *), "IHTMLDocument2");
-static const void *const load_table[] = {load_query, load_add, load_release, load_class, load_clean, load_stream, doc_refuse,
-                                         load_size, load_new};
+static const void *const load_table[] = {
+    load_query, load_add, load_release, load_class, not_mine1, load_stream, refuse3, load_size, load_new};
 static Document *document_create(struct Browser *owner) {
     Document *d = malloc(sizeof *d);
     if (!d) return NULL;

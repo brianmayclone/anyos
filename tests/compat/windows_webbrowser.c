@@ -5,7 +5,14 @@
 typedef uint32_t U;
 typedef uint16_t W;
 typedef uintptr_t H;
+#ifdef _M_IX86
+#define CDECL __cdecl // the test is built with -mrtd, as COM methods are __stdcall
+typedef struct { W type, a, b, c; union { int64_t n; void *p; }; } Variant;
+_Static_assert(sizeof(Variant) == 16, "VARIANT");
+#else
+#define CDECL
 typedef struct { W type, a, b, c; union { int64_t n; void *p; }; H more; } Variant;
+#endif
 typedef struct { Variant *args; int *ids; U count, named; } Params;
 typedef struct { H window; U message; H w, l; U time; int x, y; } Message;
 #define API __declspec(dllimport)
@@ -40,14 +47,18 @@ static U sink_query(void *o, const U *id, void **out) {
 }
 static U sink_retain(void *o) { return (void)o, ++references; }
 static U sink_release(void *o) { return (void)o, --references; }
-static U sink_none(void) { return 0x80004001; }
+static U sink_count(void *o, U *n) { return (void)o, (void)n, 0x80004001; }
+static U sink_type(void *o, U n, U locale, void **out) { return (void)o, (void)n, (void)locale, (void)out, 0x80004001; }
+static U sink_names(void *o, const void *id, W **names, U n, U locale, int *ids) {
+    return (void)o, (void)id, (void)names, (void)n, (void)locale, (void)ids, 0x80004001;
+}
 static U sink_invoke(void *o, int id, const void *none, U locale, W flags, Params *p, Variant *result, void *error, U *arg) {
     (void)o, (void)none, (void)locale, (void)flags, (void)p, (void)result, (void)error, (void)arg;
     // The main events of a navigation, not status texts and button states.
     if ((id == 250 || id == 252 || id == 259 || id == 271) && count < 64) seen[count++] = id;
     return 0;
 }
-static void *const table[] = {sink_query, sink_retain, sink_release, sink_none, sink_none, sink_none, sink_invoke};
+static void *const table[] = {sink_query, sink_retain, sink_release, sink_count, sink_type, sink_names, sink_invoke};
 static void *const *sink = table;
 
 static int wait_for(int id) {
@@ -60,7 +71,7 @@ static int wait_for(int id) {
     return 0;
 }
 
-void mainCRTStartup(void) {
+void CDECL mainCRTStartup(void) {
     static const U class[4] = {0x8856f961, 0x11d0340a, 0xc0006ba9, 0xa205d74f}, none[4],
                    browser2[4] = {0xd30c1661, 0x11d0cdaf, 0xc0003e8a, 0x6ee2c94f},
                    points[4] = {0xb196b284, 0x101abab4, 0xaa009cb6, 0x071d3400};
