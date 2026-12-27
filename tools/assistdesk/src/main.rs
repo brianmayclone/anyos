@@ -11,12 +11,13 @@ mod web;
 
 use std::{net::TcpListener, path::PathBuf};
 
-const USAGE: &str = "assistdesk --relay firebase --secret FILE --folder FOLDER [--port PORT] [--claude FILE]
+const USAGE: &str = "assistdesk --relay firebase --secret FILE --folder FOLDER [--port PORT] [--claude FILE] [--sessions FOLDER]
 
   --relay    where messages pass through: firebase, or http://127.0.0.1:PORT for tests
   --secret   file with the secret of the desk at the relay
-  --folder   where tickets and the folders of the sessions are kept
-  --claude   program for the sessions, without it none are started";
+  --folder   where tickets are kept
+  --claude   program for the sessions, without it none are started
+  --sessions folder inside the project for them, otherwise in FOLDER";
 
 fn start() -> Result<(), String> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -33,8 +34,9 @@ fn start() -> Result<(), String> {
     let port = option("--port").map_or(Ok(8793), |p| p.parse().map_err(|_| USAGE.to_string()))?;
     let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("Port {port}: {e}"))?;
     let address = format!("http://{}", listener.local_addr().map_err(|e| e.to_string())?);
+    let inside = option("--sessions").map_or(Ok(folder.join("sessions")), std::path::absolute).map_err(|e| e.to_string())?;
     let sessions = option("--claude").map(|claude| session::Sessions {
-        folder: folder.join("sessions"),
+        folder: inside,
         claude: PathBuf::from(claude),
         desk: address.clone(),
     });
