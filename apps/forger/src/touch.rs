@@ -76,20 +76,10 @@ fn row_at(x: i32, y: i32) -> Option<u32> {
     ROWS.iter().position(inside).map(|i| i as u32)
 }
 
-/// The first row in view of supplies that are longer than the picture.
-static FIRST: AtomicI32 = AtomicI32::new(0);
-
-/// `rows` in all, `room` of them at once.
-pub fn first(rows: i32, room: i32) -> i32 {
-    let at = FIRST.load(Relaxed).clamp(0, (rows - room).max(0));
-    FIRST.store(at, Relaxed);
-    at
-}
-
 /// A finger moved the supplies by so many rows.
 #[no_mangle]
 pub extern "C" fn forger_scroll(rows: i32) {
-    FIRST.fetch_add(rows, Relaxed);
+    ui::table::roll(rows);
 }
 
 /// What a phone gets that has to be spared, from little to everything.

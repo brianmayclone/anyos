@@ -3,6 +3,7 @@ extern crate alloc;
 #[path = "../../apps/forger/src/net"]
 mod net {
     pub mod access;
+    pub mod hosting;
     pub mod rules;
 }
 use net::access::Member;
@@ -51,4 +52,39 @@ fn names_and_keys_are_kept() {
     let all = vec![Member { name: "Runa vom Berg".into(), key: [1; 32], banned: false }, Member { name: "Levin".into(), key: [0xF0; 32], banned: true }];
     assert_eq!(members(&write_members(&all)), all);
     assert_eq!(members("nonsense\n12 - x\n\n"), []);
+}
+
+#[test]
+fn a_game_from_the_menu_opens_only_as_it_was_set() {
+    use net::hosting::{Plan, SIZES};
+    let hash = |password: &str| Some(Secret { salt: [1; 16], rounds: 1, kept: [password.len() as u8; 32] });
+    let fresh = Rules::default();
+    let first = Plan::of(&fresh);
+    assert_eq!((first.locked, first.internet, SIZES[first.size as usize]), (false, false, 8));
+    // Only at home and without a password: that is allowed.
+    let home = first.rules(&fresh, "Eikdal", hash).unwrap();
+    assert_eq!((home.internet, home.secret.is_none(), home.unsafe_because()), (false, true, None));
+    // On the internet never without one.
+    let mut plan = Plan { internet: true, ..first };
+    assert!(plan.rules(&fresh, "Eikdal", hash).is_err());
+    plan.locked = true;
+    assert!(plan.rules(&fresh, "Eikdal", hash).is_err());
+    plan.password = "Eikdal1903".into();
+    // If it cannot be hashed, the game stays closed.
+    assert!(plan.rules(&fresh, "Eikdal", |_| None).is_err());
+    plan.size = 4;
+    let open = plan.rules(&fresh, "  A very long name of a world that never ends\n here  ", hash).unwrap();
+    assert_eq!((open.internet, open.open, open.limits.players, open.password.is_none(), open.unsafe_because()), (true, false, 32, true, None));
+    // It comes back from the disk, and the password itself is not on it.
+    let text = open.write();
+    assert!(!text.contains("Eikdal1903"));
+    let kept = Rules::read(&text).unwrap();
+    assert_eq!(kept, open);
+    // The next time nothing has to be typed.
+    let again = Plan::of(&kept);
+    assert_eq!((again.locked, again.internet, again.size), (true, true, 4));
+    assert_eq!(again.rules(&kept, "Eikdal", |_| None).unwrap().secret, open.secret);
+    // Without a lock the old password is gone, too.
+    let bare = Plan { locked: false, internet: false, ..again }.rules(&kept, "", hash).unwrap();
+    assert_eq!((bare.secret, bare.title.as_str()), (None, "Forger"));
 }

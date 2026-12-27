@@ -20,6 +20,8 @@ pub enum AppMode {
     Settings,
     /// Looking for the games of others.
     Together,
+    /// The own world for others.
+    Hosting,
     /// The list of all keys.
     Keys,
     /// Who made the game.

@@ -66,6 +66,8 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Forger, the campaign together:** guests see the tasks, talk to the people of the story, bring them things and give answers. All work on the same story, wherever they are, and an answer counts for everybody. A server without a window plays it, too: `story = yes` in `server.conf` or `Forger --server --story` begins a new world with the campaign. Everybody needs the same version of the game.
 - **Forger, own servers:** a server keeps research, animals that belong to somebody, flasks, reactors, boilers, lifts and young trees when it ends. Before, they were gone after a restart. `Forger --tell=stop` ends the program in anyOS; before, it stayed after saving, and a new server could not start.
 - **Forger, your name:** new players appear to others as *Player* with a number instead of the name they sign in to the computer with. You can change it when you join a game. Whoever has been on a server keeps their name.
+- **Forger, open your world to others:** *Play together* in the pause now asks how many players may join, whether they need a password, and whether the game may be reached over the internet, which always needs a password. It shows an invitation to copy and who is there, and you can send players away. For the internet, your router has to forward the port.
+- **Forger, supplies:** the bag always fits into the window. In a small one it gets wider, and what has no room is reached with the mouse wheel. Before, a low window cut it off.
 - **Forger, figures:** people, animals and helpers were drawn inside out and showed their far side. Now one sees the near one.
 
 ## 0.5.6640 (2026-12-27)

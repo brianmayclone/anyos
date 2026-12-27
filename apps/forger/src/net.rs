@@ -16,6 +16,8 @@ pub mod client;
 pub mod retry;
 #[path = "net/rules.rs"]
 pub mod rules;
+#[path = "net/hosting.rs"]
+pub mod hosting;
 #[path = "net/orders.rs"]
 pub mod orders;
 #[path = "net/protocol.rs"]

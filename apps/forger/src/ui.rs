@@ -4,8 +4,11 @@ use alloc::format;
 use crate::block;
 use crate::paint::{Painter, ACCENT};
 use crate::icons::{self, Icons};
+use table::{Table, CELL, RECIPE};
 use crate::inventory::{on_page, Inventory, HOTBAR_SLOTS, MATERIALS, RECIPES};
 
+#[path = "ui/table.rs"]
+pub mod table;
 #[path = "ui/finale.rs"]
 pub mod finale;
 #[path = "ui/chosen.rs"]
@@ -114,69 +117,14 @@ fn bar(c: &libanyui_client::Canvas, x: i32, y: i32, name: &str, part: f32, color
     p.fill(x, y + 2, ((BAR_W as f32 * part.clamp(0.0, 1.0)) as i32).max(6), 6, 3, color);
 }
 
-const COLUMNS: i32 = 12;
-const CELL_W: i32 = 62;
-const CELL_H: i32 = 50;
-const BAG_W: i32 = COLUMNS * CELL_W + 32;
-const ROWS: i32 = (MATERIALS.len() as i32 + COLUMNS - 1) / COLUMNS;
-/// First row of either page, below the tabs.
-const PAGE_Y: i32 = 78;
-const RECIPE_COLUMNS: i32 = 4;
-const RECIPE_W: i32 = COLUMNS * CELL_W / RECIPE_COLUMNS;
-const RECIPE_H: i32 = 38;
-const RECIPE_ROWS: i32 = 12;
-const PAGE_H: i32 = if ROWS * CELL_H > RECIPE_ROWS * RECIPE_H { ROWS * CELL_H } else { RECIPE_ROWS * RECIPE_H };
-const BAG_H: i32 = PAGE_Y + PAGE_H + 12;
+/// Size of the pages with a fixed picture: laboratory and control panels.
+const BAG_W: i32 = 776;
+const BAG_H: i32 = 640;
 const TAB_W: i32 = 124;
 const TAB_H: i32 = 28;
 
-/// Supplies and recipes, as many as fit where fingers need them large.
-struct Table {
-    x: i32,
-    y: i32,
-    wide: i32,
-    high: i32,
-    /// Cells next to each other and rows in view.
-    columns: i32,
-    room: i32,
-    /// Size of a cell.
-    cell: (i32, i32),
-}
-
-impl Table {
-    fn new(w: u32, h: u32, page: u8) -> Self {
-        let cell = if page == 0 { (CELL_W, CELL_H) } else { (RECIPE_W, RECIPE_H) };
-        if !crate::touch::on() {
-            let (x, y) = bag_origin(w, h);
-            let (columns, room) = if page == 0 { (COLUMNS, ROWS) } else { (RECIPE_COLUMNS, i32::MAX) };
-            return Self { x, y, wide: BAG_W, high: BAG_H, columns, room, cell };
-        }
-        let (w, h) = (w as i32, h as i32);
-        let wide = BAG_W.min((w - 40) / CELL_W * CELL_W + 32).max(TAB_W * 3 + 36);
-        // The bar with the slots stays in view.
-        let high = BAG_H.min(h - 72);
-        let columns = (wide - 32) / cell.0;
-        Self { x: (w - wide) / 2, y: (h - 64 - high) / 2, wide, high, columns, room: (high - PAGE_Y - 8) / cell.1, cell }
-    }
-
-    /// The first row in view of a page with so many cells.
-    fn first(&self, count: usize) -> i32 {
-        crate::touch::first((count as i32 + self.columns - 1) / self.columns, self.room)
-    }
-
-    /// Where a cell is, if it is in view.
-    fn place(&self, i: usize, first: i32) -> Option<(i32, i32)> {
-        let row = i as i32 / self.columns - first;
-        (0..self.room).contains(&row).then(|| (self.x + 18 + i as i32 % self.columns * self.cell.0, self.y + PAGE_Y + row * self.cell.1))
-    }
-
-    /// Which cell lies at `x`, `y`, counted from the first one.
-    fn cell_at(&self, x: i32, y: i32, count: usize) -> Option<usize> {
-        let first = self.first(count);
-        let y = y - PAGE_Y;
-        let i = hit(x, y, self.cell.0, self.cell.1, self.columns, count.saturating_sub((first * self.columns) as usize))?;
-        (y / self.cell.1 < self.room).then_some(i + (first * self.columns) as usize)
-    }
+fn table(w: u32, h: u32, page: u8) -> Table {
+    Table::new(w as i32, h as i32, page > 0, MATERIALS.len(), TAB_W * 3 + 36)
 }
 
 fn bag_origin(w: u32, h: u32) -> (i32, i32) {
@@ -191,27 +139,28 @@ fn hit(x: i32, y: i32, cw: i32, ch: i32, columns: i32, count: usize) -> Option<u
 }
 
 pub fn inventory_click(inventory: &mut Inventory, page: &mut u8, bench: bool, known: u32, w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
-    let table = Table::new(w, h, *page);
-    let (x, y) = (x - table.x - 18, y - table.y);
-    if (12..12 + TAB_H).contains(&y) && (0..TAB_W * 3).contains(&x) {
-        *page = (x / TAB_W) as u8;
+    let table = table(w, h, *page);
+    let left = x - table.x - 18;
+    if (12..12 + TAB_H).contains(&(y - table.y)) && (0..TAB_W * 3).contains(&left) {
+        *page = (left / TAB_W) as u8;
+        table::back();
         return None;
     }
     if *page == 0 {
-        if let Some(i) = table.cell_at(x, y, MATERIALS.len()) {
+        if let Some(i) = table.at(x, y, MATERIALS.len()) {
             if MATERIALS[i] != block::PICKAXE {
                 inventory.bind(MATERIALS[i]);
             }
         }
         return None;
     }
-    let recipe = table.cell_at(x, y, on_page(*page == 2).count())?;
+    let recipe = table.at(x, y, on_page(*page == 2).count())?;
     let recipe = on_page(*page == 2).nth(recipe)?;
     inventory.craft(recipe, bench, known).then_some(recipe)
 }
 
 fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Inventory, icons: &Icons, bench: bool, known: u32, page: u8) {
-    let table = Table::new(w, h, page);
+    let table = table(w, h, page);
     let (ox, oy) = (table.x, table.y);
     let p = Painter::new(c);
     p.panel(ox, oy, table.wide, table.high, 14, 0xE8242B32, 0xF0171C21);
@@ -236,6 +185,10 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
         _ => t("The quiet ones need a workbench close by"),
     };
     c.draw_text(ox + 18, oy + 52, 0xFFA8B0B8, 1, 12, note);
+    let count = if page == 0 { MATERIALS.len() } else { on_page(page == 2).count() };
+    if let Some((x, y, long)) = table.bar(count) {
+        p.fill(x, y, 4, long, 2, 0x70FFFFFF);
+    }
     if page > 0 {
         draw_recipes(c, &p, &table, inventory, icons, bench, known, page == 2);
         return;
@@ -244,7 +197,7 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
     for (i, &id) in MATERIALS.iter().enumerate() {
         let Some((x, y)) = table.place(i, first) else { continue };
         let n = inventory.count(id);
-        let (w, h) = (CELL_W - 4, CELL_H - 3);
+        let (w, h) = (CELL.0 - 4, CELL.1 - 3);
         p.fill(x, y, w, h, 7, if n > 0 { 0x20FFFFFF } else { 0x0CFFFFFF });
         if inventory.selected_block() == Some(id) {
             p.frame(x, y, w, h, 7, 2.0, ACCENT);
@@ -263,8 +216,8 @@ fn draw_recipes(c: &libanyui_client::Canvas, p: &Painter, table: &Table, invento
     for (i, r) in on_page(technology).map(|i| &RECIPES[i]).enumerate() {
         let Some((x, y)) = table.place(i, first) else { continue };
         let ready = inventory.can_craft(r, bench, known);
-        p.fill(x, y, RECIPE_W - 4, RECIPE_H - 2, 6, if ready { 0x34FFFFFF } else { 0x0CFFFFFF });
-        p.image(x + 3, y + (RECIPE_H - 2 - icons::SIZE as i32) / 2, icons::SIZE, icons.get(r.product), !ready);
+        p.fill(x, y, RECIPE.0 - 4, RECIPE.1 - 2, 6, if ready { 0x34FFFFFF } else { 0x0CFFFFFF });
+        p.image(x + 3, y + (RECIPE.1 - 2 - icons::SIZE as i32) / 2, icons::SIZE, icons.get(r.product), !ready);
         let (bright, soft) = if ready { (0xFFFFFFFF, 0xFFD0D6DA) } else { (0xFF8C969E, 0xFF7C868E) };
         c.draw_text(x + 43, y + 5, bright, 1, 11, &format!("{} {}", r.yield_count, t(block::name(r.product))));
         let mut needs = alloc::string::String::new();
@@ -275,7 +228,7 @@ fn draw_recipes(c: &libanyui_client::Canvas, p: &Painter, table: &Table, invento
         if let Some(topic) = r.topic.filter(|_| !r.is_known(known)) {
             needs = tf("Research first: {}", &[&t(crate::research::STUDIES[topic as usize].name)]).into();
         }
-        let (size, needs) = fitted(&needs, RECIPE_W - 52);
+        let (size, needs) = fitted(&needs, RECIPE.0 - 52);
         c.draw_text(x + 43, y + 21, soft, 1, size, &needs);
     }
 }

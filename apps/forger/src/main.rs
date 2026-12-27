@@ -59,6 +59,7 @@ mod rest;
 mod slumber;
 mod plants;
 mod paint;
+mod pasteboard;
 mod player;
 mod render;
 mod save;
@@ -295,6 +296,10 @@ fn main() {
         }
         if let Some(count) = of("--crowd=") {
             demo::crowd::begin(count);
+        }
+        // --visitors: three guests who keep trying to come in.
+        if opts.split_whitespace().any(|arg| arg == "--visitors") {
+            anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --crowd-watch=3");
         }
         if opts.split_whitespace().any(|arg| arg == "--together") {
             demo::together::begin();
@@ -768,7 +773,7 @@ fn main() {
         menu::refresh_menu_state(s);
         // --host opens the showcase to others, --join=ADDRESS visits a game.
         if opts.split_whitespace().any(|arg| arg == "--host") {
-            session::open(s);
+            session::open(s, net::rules::Rules { title: s.current_world_name.clone(), ..Default::default() });
         }
         // --passenger: a second Forger comes and steps on the craft.
         if opts.split_whitespace().any(|arg| arg == "--passenger") {
@@ -833,6 +838,8 @@ fn main() {
                 menu::back(s);
             } else if ke.keycode == keys::F1 {
                 menu::show_keys(s);
+            } else if ke.ctrl() && !ke.altgr() && matches!(ke.char_code, 0x16 | 0x56 | 0x76) {
+                s.menu.paste(pasteboard::paste());
             } else {
                 s.menu.key(ke.keycode, ke.char_code);
             }
@@ -1010,6 +1017,8 @@ fn main() {
         let s = unsafe { STATE.as_mut().unwrap() };
         if s.app_mode != AppMode::InGame {
             s.menu.wheel(-dz.signum());
+        } else if s.backpack && s.lab.is_none() {
+            ui::table::roll(-dz.signum());
         } else if s.diary.is_some() {
             ui::diary::step(s, -dz.signum());
         } else if s.mouse_captured && dz != 0 {

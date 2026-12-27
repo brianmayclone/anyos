@@ -53,7 +53,7 @@ def main():
     cli.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
     cli.add_argument("--keys", nargs=2, action="append", default=[], metavar=("NAME", "KEYS"),
                      help="press keys, comma separated with an optional time in ms, then take a picture; "
-                          "click and rclick are the buttons of the mouse, click:X:Y elsewhere, hold MS digs")
+                          "click and rclick are the buttons of the mouse, click:X:Y elsewhere, hold MS digs, wait MS waits")
     cli.add_argument("--flat-kernel", type=Path, help="flat kernel for this guest only, if the image has an older one")
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     cli.add_argument("--vulkan", action="store_true", help="offer Vulkan to the guest (Venus), needs --host-gpu")
@@ -112,6 +112,10 @@ def main():
             def press():
                 for name, keys in args.keys:
                     for key in keys.split(","):
+                        if key.startswith("wait"):
+                            # A key held for N ms keeps the next one back for 2 N.
+                            time.sleep(int(key.split()[1]) / 1000)
+                            continue
                         if key.startswith("hold"):
                             # hold MS keeps the left button down, to dig.
                             with pointer(guest, qmp) as mouse:

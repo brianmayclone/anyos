@@ -16,10 +16,6 @@ pub const fn messages(_wide: i32) -> (i32, i32) {
 
 pub fn row(_number: usize, _place: [i32; 4]) {}
 
-pub const fn first(_rows: i32, _room: i32) -> i32 {
-    0
-}
-
 pub fn spared(chosen: &GameSettings) -> GameSettings {
     chosen.clone()
 }

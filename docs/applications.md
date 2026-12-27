@@ -407,6 +407,10 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Games over the network: one hosts, others join. The connection is encrypted
   (`libs/libnoise`), and a name belongs to the key of the player who used it
   first
+- A game opened from the pause has the same protection: number of players, a
+  password, reachable over the internet only with one. The settings stay with
+  the world (`worlds/ID/host.conf`), the password only as a hash. The invitation
+  can be copied and pasted (Ctrl+V)
 - Servers without a window: `Forger --server`. Settings are in
   `~/.forger/server.conf`, written at the first start: title, world, port,
   internet yes or no, password, players at once, connections from one address,

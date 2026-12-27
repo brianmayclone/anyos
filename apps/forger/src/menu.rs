@@ -8,6 +8,8 @@ use libanyui_client as ui;
 
 use crate::block;
 use crate::logo;
+use crate::net::hosting::Plan;
+use crate::net::rules::Rules;
 use crate::paint::*;
 use crate::session::Session;
 use crate::settings::{DayLength, GameSettings};
@@ -17,6 +19,8 @@ use crate::state::{AppMode, GameState};
 mod about;
 #[path = "menu/campaign.rs"]
 mod campaign;
+#[path = "menu/hosting.rs"]
+mod hosting;
 #[path = "menu/keys.rs"]
 mod keys;
 #[path = "menu/settings.rs"]
@@ -50,6 +54,10 @@ pub struct Menu {
     status: String,
     logo: Vec<u32>,
     own_address: String,
+    /// What is set to open the world to others, and how it was the last time.
+    pub plan: Plan,
+    house: Rules,
+    pasted: String,
     /// The part of the settings in view: the picture or the game.
     part: u8,
     /// Where the page with the keys was opened.
@@ -71,6 +79,10 @@ enum Action {
     World(String),
     Join(String),
     Open(bool),
+    /// Copy the invitation.
+    Invite(String),
+    /// Send a player away.
+    Away(String),
     Settings(GameSettings),
     Fly(bool),
     /// The introduction once more.
@@ -86,6 +98,10 @@ impl Menu {
         if self.keys.len() < 64 {
             self.keys.push((key, ch));
         }
+    }
+
+    pub fn paste(&mut self, text: String) {
+        self.pasted = text;
     }
 
     pub fn click(&mut self) {
@@ -105,6 +121,7 @@ impl Menu {
             clicked: core::mem::take(&mut self.clicked),
             held: held != 0,
             wheel: core::mem::take(&mut self.wheel),
+            pasted: core::mem::take(&mut self.pasted),
             ..Input::default()
         };
         self.mouse = (x, y);
@@ -150,10 +167,11 @@ fn pages(m: &mut Menu, s: &GameState) -> Option<Action> {
     let mut v = View { p, icons: &s.icons, input, focus: m.focus, count: 0, writing: false, blink };
     let action = match s.app_mode {
         AppMode::MainMenu => start(m, &mut v),
-        AppMode::Paused => pause_page(m, &mut v, s),
+        AppMode::Paused => pause_page(&mut v, s),
         AppMode::WorldSelect => worlds(m, &mut v, s),
         AppMode::Campaign => campaign::draw(m, &mut v, s),
         AppMode::Together => together(m, &mut v, s),
+        AppMode::Hosting => hosting::draw(m, &mut v, s),
         AppMode::Settings => settings::draw(m, &mut v, s),
         AppMode::Keys => keys::draw(&mut v),
         AppMode::About => about::draw(&mut v),
@@ -210,12 +228,12 @@ fn start(m: &Menu, v: &mut View) -> Option<Action> {
     out
 }
 
-fn pause_page(m: &Menu, v: &mut View, s: &GameState) -> Option<Action> {
+fn pause_page(v: &mut View, s: &GameState) -> Option<Action> {
     v.p.curtain((v.p.w * 9 / 10).max(420), 0.9);
     let host = matches!(s.session, Session::Host { .. });
     let guest = matches!(s.session, Session::Guest { .. });
     let own = crate::net::POSSIBLE && !guest && !s.current_world_id.is_empty();
-    let mut y = ((v.p.h - 456) / 2).max(12);
+    let mut y = ((v.p.h - 92 - 58 * (4 + own as i32)) / 2).max(12);
     let name = if s.current_world_name.is_empty() { "Forger" } else { &s.current_world_name };
     v.p.text(LEFT + 12, y, 14, QUIET, name);
     v.p.text(LEFT + 12, y + 20, 30, TEXT, t("Paused"));
@@ -230,27 +248,26 @@ fn pause_page(m: &Menu, v: &mut View, s: &GameState) -> Option<Action> {
         (block::GRASS, "Resume", Action::Resume),
         (block::LAMP, "Keys and mouse", Action::Go(AppMode::Keys)),
         (block::IRON_ORE, "Settings", Action::Go(AppMode::Settings)),
+        (block::DOOR, "Play together", Action::Go(AppMode::Hosting)),
         (block::WOOD_LOG, "Main menu", Action::Leave),
     ] {
-        if v.entry(LEFT, y, 340, icon, t(crate::touch::say(title)), "") {
+        let together = matches!(action, Action::Go(AppMode::Hosting));
+        if together && !own {
+            continue;
+        }
+        let note = match (together, host) {
+            (false, _) => "",
+            (_, true) => t("Your world is open to others"),
+            _ => t("Open this world to others"),
+        };
+        if v.entry(LEFT, y, 340, icon, t(crate::touch::say(title)), note) {
             out = Some(action);
         }
         y += 58;
     }
-    y += 14;
-    if own {
-        let mut on = host;
-        if v.switch(LEFT, y, 340, t("Open to the local network"), &mut on) {
-            out = Some(Action::Open(on));
-        }
-        y += ROW;
+    if guest {
+        v.p.text(LEFT + 12, y + 18, 12, QUIET, t("You are a guest in this world"));
     }
-    let note = match host {
-        true => tf("Others join with {}", &[&m.own_address]),
-        false if guest => String::from(t("You are a guest in this world")),
-        false => String::new(),
-    };
-    v.p.text(LEFT + 12, y + 4, 12, QUIET, &note);
     out
 }
 
@@ -375,6 +392,7 @@ fn perform(s: &mut GameState, action: Action) {
     }
     match action {
         Action::Go(AppMode::Keys) => show_keys(s),
+        Action::Go(AppMode::Hosting) => show_house(s),
         Action::Go(mode) => {
             s.app_mode = mode;
             refresh_menu_state(s);
@@ -404,13 +422,34 @@ fn perform(s: &mut GameState, action: Action) {
         Action::World(id) => open_world(s, &id),
         Action::Join(address) => join(s, &address),
         Action::Open(true) => {
-            if !crate::session::open(s) {
+            let title = s.current_world_name.clone();
+            let lock = |password: &str| Some(crate::net::gate::hash(password, crate::net::keys::fresh()?));
+            let rules = match s.menu.plan.rules(&s.menu.house, &title, lock) {
+                Ok(rules) => rules,
+                Err(why) => return s.menu.status = String::from(t(why)),
+            };
+            if crate::session::open(s, rules.clone()) {
+                crate::session::keep_house(s, &rules);
+                s.menu.house = rules;
+                s.menu.plan.password.clear();
+                s.menu.status.clear();
+                s.menu.focus = 0;
+            } else {
                 s.menu.status = String::from(t("The game could not be opened to others."));
             }
         }
         Action::Open(false) => {
             if matches!(s.session, Session::Host { .. }) {
                 crate::session::close(s);
+            }
+        }
+        Action::Invite(text) => {
+            crate::pasteboard::copy(&text);
+            s.menu.status = String::from(t("The invitation is copied. Send it to those who may join."));
+        }
+        Action::Away(name) => {
+            if let Session::Host { server, .. } = &mut s.session {
+                server.dismiss(&name, "You were sent away.");
             }
         }
         Action::Settings(new) => change(s, new),
@@ -451,6 +490,16 @@ pub fn show_keys(s: &mut GameState) {
     s.menu.keys_from = Some(from);
 }
 
+/// The page to open the world to others, set as it was the last time.
+pub fn show_house(s: &mut GameState) {
+    s.app_mode = AppMode::Hosting;
+    refresh_menu_state(s);
+    if !matches!(s.session, Session::Host { .. }) {
+        s.menu.house = crate::session::house(s);
+        s.menu.plan = Plan::of(&s.menu.house);
+    }
+}
+
 fn resume(s: &mut GameState) {
     s.app_mode = AppMode::InGame;
     refresh_menu_state(s);
@@ -465,6 +514,7 @@ pub fn back(s: &mut GameState) {
             Some(AppMode::InGame) => return resume(s),
             from => s.app_mode = from.unwrap_or(AppMode::MainMenu),
         },
+        AppMode::Hosting => s.app_mode = AppMode::Paused,
         AppMode::Settings if s.in_world => s.app_mode = AppMode::Paused,
         AppMode::Together => {
             crate::session::close(s);

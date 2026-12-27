@@ -587,6 +587,23 @@ and stayed away, and the longest turn of the server.
 `--night --host --hour=22 --day=2400` opens a room with two beds. A guest comes
 over a real connection, lies down, gets up, and later both sleep until morning.
 
+## Opening a world from the pause
+
+`forger_rules` checks what the page may set: the internet only with a password,
+the password never in the file, nothing opened if it could not be hashed.
+`forger_bag` checks the supplies in windows from 640x480 to 3840x2160: every cell
+can be reached and clicked where it is drawn, and the slots below stay free.
+
+In anyOS (VirGL, 27 December 2026), played by keyboard: a campaign was opened for
+16 players with a password and the internet switched on; three programs without a
+window joined with that password, and one was sent away. An invitation
+was copied, and pasted on the page for joining. Not tried: a real connection over
+the internet, two separate computers.
+
+`--visitors` starts three guests who keep trying to join this computer. In
+`forger_guest.py`, `wait MS` waits between keys; a key held for N ms keeps the
+next one back for twice as long.
+
 ## Campaign with several players
 
 `forger_crew.rs` checks the rules: everybody gets the letter, two guests bring

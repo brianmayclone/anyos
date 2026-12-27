@@ -21,6 +21,8 @@ pub struct Input {
     pub adjust: i32,
     pub text: Option<char>,
     pub erase: bool,
+    /// Text from another program.
+    pub pasted: String,
 }
 
 pub struct View<'a> {
@@ -177,6 +179,11 @@ impl View<'_> {
             }
             if let Some(c) = self.input.text.filter(|c| text.len() + c.len_utf8() <= most) {
                 text.push(c);
+            }
+            for c in core::mem::take(&mut self.input.pasted).chars() {
+                if text.len() + c.len_utf8() <= most {
+                    text.push(c);
+                }
             }
         }
         self.p.fill(x, y, w, 34, 8, 0x70000000);

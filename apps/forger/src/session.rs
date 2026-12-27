@@ -96,16 +96,33 @@ pub fn own(s: &GameState) -> u32 {
     }
 }
 
-/// Open the present world to the local network.
-pub fn open(s: &mut GameState) -> bool {
+fn house_file(s: &GameState) -> String {
+    alloc::format!("worlds/{}/host.conf", s.current_world_id)
+}
+
+/// How this world was open the last time.
+pub fn house(s: &GameState) -> Rules {
+    crate::net::keys::read(&house_file(s)).and_then(|text| Rules::read(&text).ok()).unwrap_or_default()
+}
+
+/// Remember it for the next time. The password is only in it as a hash.
+pub fn keep_house(s: &GameState, rules: &Rules) {
+    if !s.current_world_id.is_empty() {
+        crate::net::keys::keep(&house_file(s), &rules.write());
+    }
+}
+
+/// Open the present world to others.
+pub fn open(s: &mut GameState, rules: Rules) -> bool {
     if s.session.online() {
         return false;
     }
-    let rules = Rules { title: s.current_world_name.clone(), ..Rules::default() };
+    let players = rules.limits.players;
     let names = alloc::format!("worlds/{}/names.txt", s.current_world_id);
     let Some(door) = Door::open(rules, &names, Some(&s.settings.name())) else { return false };
     let mut server = Server::new(s.vitals.survival, s.settings.day_seconds(), Some(s.settings.name()));
     server.absent = s.absent.clone();
+    server.room = players;
     s.sim.world.journal.clear();
     s.sim.world.hosting = true;
     s.sim.bodies.bursts.clear();
