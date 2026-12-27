@@ -169,12 +169,9 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
         process::exit(foreground(&path, &shell::join(&tokens), None, None));
     }
     if line == "cd" || line.starts_with("cd ") {
-        let args = shell::tokenize(line);
-        let dir = args
-            .get(1)
-            .map(|s| shell::expand_tilde(s))
-            .unwrap_or_else(shell::home_folder);
-        if args.len() > 2 || fs::chdir(&dir) != 0 {
+        let args = shell::expand_args(&line[2..], &state.cwd);
+        let dir = args.first().cloned().unwrap_or_else(shell::home_folder);
+        if args.len() > 1 || fs::chdir(&dir) != 0 {
             println!("sh: cannot change directory to {}", dir);
             return 1;
         }
