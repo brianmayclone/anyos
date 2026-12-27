@@ -424,7 +424,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Pachli for Mastodon 3.11.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
 | [Tasks.org: Open-source To-Do Lists & Reminders 15.14.2](axe/apps.md) | Android · AXE | ? | ✓ | Added a task, the list shows it. |
 | [CBG -- Clavierhaus BackGammon 1.0.6](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Played a turn against GNU Backgammon, it answered. Opens in a wide window. |
-| [Librera Reader 10.3.0-fdroid](axe/apps.md) | Android · AXE | ? | ✓ | Opened the included book Alice in Wonderland and showed its first page. |
+| [Librera Reader 10.3.0-fdroid](axe/apps.md) | Android · AXE | ? | ✓ | Opened the included book Alice in Wonderland and showed its first page. A double click on an FB2 book in the Finder opens it in the app. |
 | [Brogue CE Android 1.16.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Started a game and walked through the first room. |
 | [Mullvad VPN: privacy is a universal right 2026.14](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and the settings. No connection was made. |
 | [Proton VPN (non-reproducible builds) 5.22.38.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in and no connection. |
