@@ -6898,17 +6898,17 @@ pub fn expected_dlls() -> &'static [&'static str] {
     BASE_DLLS
 }
 
-const MSI_SERVICE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxeinst.exe"));
-const SERVICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/services.exe"));
-const NATIVE_IMAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nativeimages.exe"));
-const MANAGED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxemanaged.exe"));
+static MSI_SERVICE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxeinst.exe"));
+static SERVICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/services.exe"));
+static NATIVE_IMAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nativeimages.exe"));
+static MANAGED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxemanaged.exe"));
 /// The part of .NET Framework that Windows itself provides.
-const MSCOREE: [(&str, &[u8]); 2] = [
+static MSCOREE: [(&str, &[u8]); 2] = [
     ("Windows/System32/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree64.dll"))),
     ("Windows/SysWOW64/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree32.dll"))),
 ];
 /// System programs for each width.
-const PROGRAMS: [(&str, &[u8]); 9] = [
+static PROGRAMS: [(&str, &[u8]); 9] = [
     ("Windows/explorer.exe", include_bytes!(concat!(env!("OUT_DIR"), "/explorer64.exe"))),
     ("Windows/SysWOW64/explorer.exe", include_bytes!(concat!(env!("OUT_DIR"), "/explorer32.exe"))),
     ("Windows/System32/appxdeploy.exe", include_bytes!(concat!(env!("OUT_DIR"), "/appxdeploy.exe"))),
@@ -6920,21 +6920,32 @@ const PROGRAMS: [(&str, &[u8]); 9] = [
     ("Windows/System32/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec64.exe"))),
     ("Windows/SysWOW64/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec32.exe"))),
 ];
+/// The command processor. A copy of the Windows one that the user has placed
+/// there stays.
+static COMMAND: [(&str, &[u8]); 2] = [
+    ("Windows/System32/cmd.exe", include_bytes!(concat!(env!("OUT_DIR"), "/cmd64.exe"))),
+    ("Windows/SysWOW64/cmd.exe", include_bytes!(concat!(env!("OUT_DIR"), "/cmd32.exe"))),
+];
+/// Whether a cmd.exe comes from WXE. It names itself in its answer to "ver".
+pub(crate) fn own_command(image: &[u8]) -> bool {
+    let mark: alloc::vec::Vec<u8> = "WXE command processor".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    image.windows(mark.len()).any(|part| part == mark)
+}
 /// Type descriptions of the Windows Runtime classes that WXE has.
-const METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/Windows.Networking.winmd"));
+static METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/Windows.Networking.winmd"));
 const METADATA_PATHS: [&str; 2] = [
     "Windows/System32/WinMetadata/Windows.Networking.winmd",
     "Windows/SysWOW64/WinMetadata/Windows.Networking.winmd",
 ];
-const DISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dism.exe"));
+static DISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dism.exe"));
 /// 32-bit setups find the same program through their own system directory.
 const DISM_PATHS: [&str; 2] = ["Windows/System32/dism.exe", "Windows/SysWOW64/dism.exe"];
-const SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
-const LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
-const ATL_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/atl.dll"));
-const MSI_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/msi.dll"));
-const WXEGDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll"));
-const WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
+static SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
+static LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
+static ATL_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/atl.dll"));
+static MSI_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/msi.dll"));
+static WXEGDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll"));
+static WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
 // PE32 resolves kernel32, DirectX exports to the shared runtime. File-based version
 // queries through GetSystemDirectoryW must see that same image.
 const PE32_RUNTIME_PATHS: [&str; 7] = [
@@ -6980,6 +6991,12 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
     for (path, image) in MSCOREE.into_iter().chain(PROGRAMS) {
         ok &= fs::write_bytes(&join(&config.drive_c, path), image).is_ok();
+    }
+    for (path, image) in COMMAND {
+        let target = join(&config.drive_c, path);
+        if fs::read_to_vec(&target).map_or(true, |old| own_command(&old)) {
+            ok &= fs::write_bytes(&target, image).is_ok();
+        }
     }
     for path in METADATA_PATHS {
         ok &= fs::write_bytes(&join(&config.drive_c, path), METADATA).is_ok();

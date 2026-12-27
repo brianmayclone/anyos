@@ -260,17 +260,38 @@ current directory to `SYS_WXE_SPAWN`.
 ## WXE Shell
 
 The target shell process is WXE's own command processor exposed through the
-Windows `COMSPEC` convention. WXE must not ship Microsoft's `cmd.exe`. Until a
-native WXE-owned `cmd.exe` payload is added, `/System/bin/wxe shell` provides
-the command processor behavior directly.
+Windows `COMSPEC` convention. WXE must not ship Microsoft's `cmd.exe`.
+
+WXE has its own `cmd.exe` for both widths, see [batch files](#batch-files).
+`/System/bin/wxe shell` is the shell to type in. It is part of `wxe` itself.
 
 `command.com` is intentionally out of scope for the x86_64 WXE layer. It is
 the DOS/Windows 9x command interpreter and, on old 32-bit NT systems, belonged
 to NTVDM-style DOS compatibility. WXE's first ABI target is the NT x86_64
 console world, so `cmd.exe` is the right command processor.
 
-The built-in shell and the later `cmd.exe` payload must share command semantics,
-drive-letter state and executable lookup rules.
+The built-in shell and `cmd.exe` must share command semantics, drive-letter
+state and executable lookup rules.
+
+### Batch files
+
+`CreateProcess`, `wxe run` and `cmd.exe /c` run files that end with `.cmd` or
+`.bat`. Setup programs use them, and so does Steam for the Visual C++ packages.
+The source is [`cmd.c`](../../libs/libwxecore/win32/cmd.c).
+
+- Commands: `call`, `cd`, `copy`, `del`, `echo`, `endlocal`, `exit`, `for`
+  (lists, `/d`, `/l`), `goto`, `if`, `md`, `move`, `path`, `pause`, `popd`,
+  `pushd`, `rd`, `rem`, `ren`, `set` (with `/a` and `/p`), `setlocal`, `shift`,
+  `start`, `type`, `ver`.
+- `&`, `&&`, `||`, blocks in parentheses, `^`, redirection with `<`, `>`, `>>`,
+  `2>` and `2>&1`, `%name:~1,2%`, `%name:a=b%`, `%~dpnx1`, `!name!`.
+- Not available: pipes, `for /f`, `for /r`, `del /s`, `dir`. They end the batch
+  file or set `ERRORLEVEL`, and say so. They are never skipped without a word.
+
+A `cmd.exe` of Windows that you place in `System32` or `SysWOW64` stays there
+and is used instead.
+[`windows_batch.cmd`](../../tests/compat/windows_batch.cmd) checks all this and
+ends with 42.
 
 Required built-ins:
 

@@ -1025,6 +1025,10 @@ fn build_programs(dir: &std::path::Path) {
         ("user32", "RegisterClassExW CreateWindowExW DefWindowProcW GetMessageW DispatchMessageW PostMessageW DestroyWindow MessageBoxW GetSystemMetrics BeginPaint EndPaint FillRect DrawTextW InvalidateRect SetTimer"),
         ("gdi32", "CreateSolidBrush SetBkMode SetTextColor"),
     ]);
+    build_program(dir, "cmd", &[
+        ("kernel32", "GetCommandLineW ExitProcess CreateFileW ReadFile WriteFile CloseHandle GetFileSizeEx SetFilePointer CreateProcessW WaitForSingleObject GetExitCodeProcess GetEnvironmentVariableW SetEnvironmentVariableW GetEnvironmentStringsW FreeEnvironmentStringsW GetCurrentDirectoryW SetCurrentDirectoryW GetFullPathNameW GetFileAttributesW GetLastError GetProcessHeap HeapAlloc HeapFree GetStdHandle MultiByteToWideChar WideCharToMultiByte FindFirstFileW FindNextFileW FindClose DeleteFileW CreateDirectoryW RemoveDirectoryW CopyFileW MoveFileExW GetLocalTime GetTickCount"),
+        ("shell32", "ShellExecuteW"),
+    ]);
     build_program(dir, "explorer", &[
         ("kernel32", "GetCommandLineW ExitProcess"),
         ("shell32", "ShellExecuteW"),
@@ -1062,8 +1066,8 @@ fn build_program(dir: &std::path::Path, name: &str, imports: &[(&str, &str)]) {
             .arg(dir.join(&object))
             .status().expect("compiling system program").success());
         assert!(Command::new(&linker).current_dir(dir)
-            .args([machine, "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:windows", "/safeseh:no",
-                   "/timestamp:0", &format!("/out:{name}{bits}.exe")])
+            .args([machine, "/nodefaultlib", "/entry:mainCRTStartup", if name == "cmd" { "/subsystem:console" } else { "/subsystem:windows" },
+                   "/safeseh:no", "/timestamp:0", &format!("/out:{name}{bits}.exe")])
             .args(&args)
             .status().expect("linking system program").success());
     }

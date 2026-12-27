@@ -32,8 +32,8 @@ The WXE command processor target is:
 C:\Windows\System32\cmd.exe
 ```
 
-This follows the Windows `COMSPEC` convention. WXE should provide its own
-compatible `cmd.exe` eventually, because importing Microsoft's `cmd.exe` from a
+This follows the Windows `COMSPEC` convention. WXE has its own `cmd.exe`, see
+[batch files](cli.md#batch-files), because importing Microsoft's `cmd.exe` from a
 licensed Windows installation is user-specific and cannot be assumed.
 
 `command.com` is intentionally out of scope for the x86_64 WXE layer. It is a
@@ -73,7 +73,7 @@ Not every Windows command is a standalone executable:
 - Tools such as modern `edit` may be separate Microsoft packages or Windows
   components depending on Windows version and channel.
 
-This means WXE's first reliable path is a WXE-owned `cmd.exe` with built-ins,
+This is why WXE has its own `cmd.exe` with built-ins,
 plus optional import of standalone Microsoft tools only after license consent.
 
 ## Bootstrap CLI
@@ -100,8 +100,7 @@ WXE `C:` tree:
 
 Windows OS components such as `cmd.exe` are not standalone downloads in this
 bootstrap. WXE uses its built-in command shell and records that shell as the
-current command processor provider until a native WXE-owned `cmd.exe` payload is
-added.
+command processor to type in. Batch files run in WXE's own `cmd.exe`.
 
 All archive extraction must reject absolute paths, drive-qualified paths and
 `..` segments before writing into the WXE root.

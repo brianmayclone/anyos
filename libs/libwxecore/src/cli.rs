@@ -816,13 +816,27 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> bool {
         return false;
     }
     let native_path = program_path(config, path);
+    // cmd.exe runs batch files, as it does for programs that start them.
+    let kind = native_path.len().checked_sub(4).and_then(|at| native_path.get(at..)).unwrap_or("");
+    let (native_path, batch) = if kind.eq_ignore_ascii_case(".cmd") || kind.eq_ignore_ascii_case(".bat") {
+        let Some(inside) = native_path.strip_prefix(config.drive_c.trim_end_matches('/')) else {
+            log_error!("wxe run: a batch file must be on drive C:");
+            return false;
+        };
+        let file = inside.replace('/', "\\");
+        (join_native(&config.system32(), "cmd.exe"), Some(alloc::format!("/c \"\"C:{}\" {}\"", file, join_args(&args[1..]))))
+    } else {
+        (native_path, None)
+    };
+    let line = batch.as_deref().map(|line| [line]);
+    let arguments = line.as_ref().map_or(&args[1..], |line| &line[..]);
     // Report launcher failures to the shell. A started PE reports its own
     // exit code separately, including for nonzero application-specific results.
     // The launcher is short-lived. Keep this selector out of the Windows
     // arguments, the persistent configuration and the shared DLL directory.
     ensure_runtime(config)
         && anyos_std::env::set("WXE_COMPAT_BUILD", build) == 0
-        && launch(&native_path, &args[1..]).is_some()
+        && launch(&native_path, arguments).is_some()
 }
 
 fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
@@ -969,7 +983,8 @@ fn start_comspec(config: &WxeConfig) -> bool {
     let Some(native_path) = resolve_windows_path(config, "C:", "\\", &config.comspec) else {
         return false;
     };
-    if fs::read_to_vec(&native_path).is_err() {
+    // The shell of WXE itself shows more than its cmd.exe for batch files.
+    if fs::read_to_vec(&native_path).map_or(true, |image| crate::rootfs::own_command(&image)) {
         return false;
     }
 

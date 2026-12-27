@@ -480,6 +480,35 @@ static int protectable(const void *app, int wide) {
     return MultiByteToWideChar(0, 0, app, -1, name, 512) && wxe_protected_file(name);
 }
 #endif
+DISPATCH_IMPORT uintptr_t __stdcall GetProcessHeap(void);
+DISPATCH_IMPORT void *__stdcall HeapAlloc(uintptr_t, u32, size_t);
+DISPATCH_IMPORT int __stdcall HeapFree(uintptr_t, u32, void *);
+// Windows starts cmd.exe for a batch file: /c ""file" arguments". The path
+// keeps its quotes, so nothing in it can become a command.
+static int batch_file(const void *app, int wide) {
+    u32 n = 0;
+    while (n < 512 && unit(app, n, wide)) ++n;
+    if (n < 5 || n == 512 || unit(app, n - 4, wide) != '.') return 0;
+    u32 kind = (unit(app, n - 3, wide) | 32) << 16 | (unit(app, n - 2, wide) | 32) << 8 | (unit(app, n - 1, wide) | 32);
+    return kind == ('b' << 16 | 'a' << 8 | 't') || kind == ('c' << 16 | 'm' << 8 | 'd');
+}
+static void *batch_line(const void *app, const void *tail, int wide) {
+    u32 a = 0, t = 0, n = 0;
+    while (unit(app, a, wide)) ++a;
+    while (tail && unit(tail, t, wide)) ++t;
+    uint8_t *out = HeapAlloc(GetProcessHeap(), 0, (a + t + 9) * 2);
+    if (!out) return NULL;
+#define PUT(c) (wide ? (void)(((u16 *)out)[n++] = (u16)(c)) : (void)(out[n++] = (uint8_t)(c)))
+    for (const char *p = "/c \"\""; *p; ++p) PUT(*p);
+    for (u32 i = 0; i < a; ++i) PUT(unit(app, i, wide));
+    PUT('"');
+    if (t) PUT(' ');
+    for (u32 i = 0; i < t; ++i) PUT(unit(tail, i, wide));
+    PUT('"');
+    PUT(0);
+#undef PUT
+    return out;
+}
 static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
                  const void *env, const void *cwd, const Startup *startup, Result *out, int wide,
                  const uint64_t *limits) {
@@ -548,6 +577,15 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         return 0;
     }
 #endif
+    void *batch = NULL;
+    if (batch_file(app, wide)) {
+        if (!(batch = batch_line(app, tail, wide))) {
+            SetLastError(8);
+            return 0;
+        }
+        app = wide ? (const void *)u"C:\\Windows\\System32\\cmd.exe" : (const void *)"C:\\Windows\\System32\\cmd.exe";
+        tail = batch;
+    }
     u32 streams[3] = {0, 1, 2};
     // A stream that the child cannot use, because it is invalid or not
     // inherited, becomes the null device. Its slot must not stay free for a
@@ -573,7 +611,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             // A detached process has no console to use.
             if (value == UINTPTR_MAX || (console && (flags & detached)) || (sizeof value == 8 && !value) || (!inherit && value != standard)) {
                 if (!null) null = CreateFileW(u"NUL", 0xc0000000u, 3, &inherited, 3, 0, 0);
-                if (null == UINTPTR_MAX) return 0;
+                if (null == UINTPTR_MAX) return HeapFree(GetProcessHeap(), 0, batch), 0;
                 value = null;
             }
             // Win64 GetStdHandle returns sign-extended console constants.
@@ -582,6 +620,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             if (value > UINT32_MAX) {
                 if (null) CloseHandle(null);
                 SetLastError(6);
+                HeapFree(GetProcessHeap(), 0, batch);
                 return 0;
             }
             streams[i] = (u32)value;
@@ -596,6 +635,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             if (only.count >= 64) {
                 CloseHandle(null);
                 SetLastError(8);
+                HeapFree(GetProcessHeap(), 0, batch);
                 return 0;
             }
             for (; count < only.count; ++count) handles[count] = only.handles[count];
@@ -609,6 +649,11 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     u32 console = flags & new_console ? startup->flags & use_std ? 0xc000 : 0x4000 : 0;
     int started = launch(app, tail, cwd, inherit || null ? streams : NULL, env, out, wide, flags, attributes, limits,
                          console | (startup->flags & use_show ? 512 | (startup->show & 15u) << 10 : 0));
+    if (batch) {
+        u32 error = GetLastError();
+        HeapFree(GetProcessHeap(), 0, batch);
+        SetLastError(error);
+    }
     if (null) {
         u32 error = started ? 0 : GetLastError();
         CloseHandle(null);
