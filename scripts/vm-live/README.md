@@ -102,6 +102,29 @@ somebody looks at the chat. That costs nothing and starts no conversation.
 On phones and tablets the sun button keeps the screen on. It is off until
 somebody taps it, works only over HTTPS, and ends when the page is hidden.
 
+## Answering questions of the agents
+
+A session that ends its turn with a question appears above the chat, with *Yes*,
+*No* and room for another answer. The question has to be the last paragraph of
+the message and end with a question mark. It stays until the owner answers it
+here or in the session, or removes it with the cross.
+
+    --answers ~/.config/anyos-sessions/answers.json \\
+    --terminals ~/.config/anyos-sessions/sessions.tsv
+
+The answer is typed into the tmux session of that agent, together with the
+question it belongs to. Nothing is typed if the session shows a dialog, for
+example for a permission, or if somebody has begun to write there.
+
+The agents run on the same computer and must not approve their own requests.
+Answers therefore need a PIN that the owner chooses at the first answer. Only a
+salted hash is kept, five wrong attempts lock it for 15 minutes, and a browser
+stays signed in for 30 days. Requests must come through Tailscale Serve, from
+the page itself, and from the visitor who chose the PIN. This keeps an agent
+from answering by calling the server. It is no wall against a program that runs
+as the same user and wants to cheat, because such a program can reach tmux too.
+Delete the file to choose a new PIN.
+
 ## Private HTTPS with Tailscale Serve
 
 Run a second listener under the same OS user as the preview producers.

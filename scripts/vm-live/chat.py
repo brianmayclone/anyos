@@ -1,7 +1,7 @@
 """What the Claude Code sessions of this project say and which pictures they look at.
 
-Reads the transcripts that Claude Code writes, never changes them, and sends
-nothing to a session. Commands, their output and what the user types are left out.
+Reads the transcripts that Claude Code writes and never changes them. Commands,
+their output and what the user types are left out.
 """
 import base64
 import hashlib
@@ -48,6 +48,21 @@ class Session:
         self.last = 0
         self.said = ""  # beginning of the latest text
         self.titles = {}
+        self.question = None  # the last one that the user has not answered
+
+
+def question_in(text):
+    """The question at the end of a turn, which has a paragraph of its own."""
+    last = re.split(r"\n\s*\n", text.strip())[-1].strip()
+    return last if re.search(r"\?[*_)\"“”»]*$", last) and len(last) < 1500 else None
+
+
+def typed(entry):
+    """Whether the user wrote this, not the program or another session."""
+    blocks = entry["message"]["content"]
+    text = isinstance(blocks, str) or any(b.get("type") == "text" for b in blocks)
+    kind = (entry.get("origin") or {}).get("kind")
+    return text and entry.get("promptSource") != "system" and kind not in ("task-notification", "peer")
 
 
 class Chat:
@@ -121,7 +136,8 @@ class Chat:
                 head = line[:4000]
                 # Most lines are large and hold nothing for the chat.
                 if b'"role":"assistant"' in head and b'"type":"api-request' not in head[:200] or \
-                        b'"custom-title"' in head or b'"role":"user"' in head and b'"type":"image"' in line:
+                        b'"custom-title"' in head or b'"role":"user"' in head and (
+                            b'"type":"image"' in line or b'"tool_use_id"' not in head):
                     try:
                         found += self._entry(session, at, json.loads(line))
                     except (ValueError, KeyError, TypeError, AttributeError):
@@ -135,6 +151,8 @@ class Chat:
             return
         when = time_of(entry["timestamp"])
         blocks = entry["message"]["content"]
+        if kind == "user" and typed(entry):
+            session.question = None
         if isinstance(blocks, str):
             return
         for block in blocks:
@@ -145,6 +163,9 @@ class Chat:
                     session.last = when
                     text = self.clean(text)
                     session.said = re.sub(r"[*`#|>]+|\s+", " ", text[:300]).strip()[:120]
+                    if entry["message"].get("stop_reason") == "end_turn" and (asked := question_in(text)):
+                        key = hashlib.sha256(f"{session.id}/{entry['uuid']}".encode()).hexdigest()[:20]
+                        session.question = dict(id=key, agent=session.id, time=when, text=asked)
                     yield dict(base, text=text)
             elif kind == "assistant" and block["type"] == "tool_use":
                 if len(session.titles) > 200:
@@ -191,6 +212,17 @@ class Chat:
                                    working=now - changed < WORKING))
         agents.sort(key=lambda a: a["name"].lower())
         return dict(run=self.run, ready=self.ready, latest=latest, more=more, agents=agents, messages=part)
+
+    def questions(self):
+        found = [s.question for s in list(self.sessions.values()) if s.question]
+        return sorted(found, key=lambda q: q["time"])
+
+    def asked(self, key):
+        """(session, question) that is still open, or None"""
+        for session in list(self.sessions.values()):
+            question = session.question
+            if question and question["id"] == key:
+                return session, question
 
     def picture(self, key, small=False):
         """(bytes, content type) or None"""

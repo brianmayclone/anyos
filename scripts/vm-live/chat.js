@@ -232,6 +232,7 @@ async function pollChat() {
     drawUsage(data.usage);
     chat.agents = new Map(data.agents.map(a => [a.id,a]));
     drawAgents();
+    drawAsks(data.questions || [],data.answers);
     if (!chat.run && data.ready) {
       chat.run = data.run;
       chat.first = data.messages[0]?.n ?? null;

@@ -89,7 +89,7 @@ body:has(dialog[open]){overflow:hidden}
  <span class="brand">anyOS</span>
  <div class="tabs" role="tablist">
   <button type="button" role="tab" data-view="machines" aria-selected="true"><svg aria-hidden="true"><use href="#display"/></svg>Machines</button>
-  <button type="button" role="tab" data-view="chat" aria-selected="false"><svg aria-hidden="true"><use href="#talk"/></svg>Agents</button>
+  <button type="button" role="tab" data-view="chat" aria-selected="false"><svg aria-hidden="true"><use href="#talk"/></svg>Agents<span id="asked" hidden></span></button>
  </div>
  <button id="awake" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.500v2.500M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300 7 7M17 17l1.700 1.700M18.700 5.300 17 7M7 17l-1.700 1.700"/></svg></button>
  <button id="usage" type="button" popovertarget="limits" hidden><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.500"/><circle class="used" cx="18" cy="18" r="15.500" pathLength="100"/></svg><b></b></button>
@@ -104,6 +104,7 @@ body:has(dialog[open]){overflow:hidden}
 </main>
 <section id="chat" aria-label="Agents">
  <div id="agents" role="group" aria-label="Show one agent"></div>
+ <section id="asks" aria-label="Questions" hidden></section>
  <div id="log" tabindex="0">
   <button id="older" type="button" hidden>Show earlier messages</button>
   <p id="chatnote" hidden></p>
@@ -515,6 +516,7 @@ document.addEventListener('visibilitychange', () => {
 poll();
 </script>
 <script src="icons.js"></script>
+<script src="asks.js"></script>
 <script src="chat.js"></script>
 <script src="awake.js"></script>
 </body>

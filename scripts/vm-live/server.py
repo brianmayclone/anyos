@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Read-only local viewer. Never connects to a VM monitor or executes commands."""
+"""Local viewer. Never connects to a VM monitor. The machines are only shown; with
+--answers the owner can answer questions of the Claude Code sessions (answers.py)."""
 import argparse
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import fcntl
 import ipaddress
@@ -8,12 +10,14 @@ import json
 from pathlib import Path
 import re
 import sys
+import threading
 import time
 from urllib.parse import parse_qs
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "tests" / "compat"))
 from vm_preview import runtime
+import answers
 import chat
 import usage
 
@@ -84,7 +88,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 payload, kind = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
-            elif path in ("/chat.js", "/icons.js", "/awake.js", "/chat.css"):
+            elif path in ("/chat.js", "/icons.js", "/awake.js", "/asks.js", "/chat.css"):
                 payload = (HERE / path[1:]).read_bytes()
                 kind = ("text/javascript" if path.endswith("js") else "text/css") + "; charset=utf-8"
             elif path == "/api/chat":
@@ -148,7 +152,84 @@ class Handler(BaseHTTPRequestHandler):
         query = {name: values[0] for name, values in parse_qs(self.path.partition("?")[2]).items()}
         number = lambda name: int(query[name]) if query.get(name, "").isdecimal() else None
         return dict(talk.page(number("after"), number("before"), query.get("agent")), available=True,
-                    usage=self.server.usage.now() if hasattr(self.server, "usage") else None)
+                    usage=self.server.usage.now() if hasattr(self.server, "usage") else None,
+                    questions=self.open_questions(), answers=self.may_answer())
+
+    # ---- answers ----
+
+    def open_questions(self):
+        lock = getattr(self.server, "lock", None)
+        gone = lock.gone() if lock else []
+        return [q for q in self.server.chat.questions() if q["id"] not in gone]
+
+    def may_answer(self):
+        lock = getattr(self.server, "lock", None)
+        if not lock:
+            return None
+        who = self.visitor()
+        return dict(chosen=lock.chosen(), signed=bool(who) and lock.signed_in(self.token(), who))
+
+    def visitor(self):
+        """Tailscale sets this for its own visitors and removes it from requests of others."""
+        return self.headers.get("Tailscale-User-Login", "")[:200]
+
+    def token(self):
+        try:
+            found = SimpleCookie(self.headers.get("Cookie", "")).get("__Host-answers")
+        except CookieError:
+            return None
+        return found and found.value
+
+    def do_POST(self):
+        lock = getattr(self.server, "lock", None)
+        hosts = self.headers.get_all("Host", [])
+        size = self.headers.get("Content-Length", "")
+        proxy = self.server.proxy
+        if not lock or not proxy or [h.lower() for h in hosts] != [proxy] or not self.visitor() \
+                or self.headers.get("Origin", "").lower() != "https://" + proxy \
+                or self.headers.get("Content-Type") != "application/json" or not size.isdecimal() or int(size) > 8192:
+            return self.send_error(403)
+        cookie = None
+        try:
+            data = json.loads(self.rfile.read(int(size)))
+            if self.path == "/api/sign-in":
+                token = lock.sign_in(data.get("pin"), self.visitor())
+                cookie = f"__Host-answers={token}; Max-Age={answers.DAYS * 86400}; Path=/; Secure; HttpOnly; SameSite=Strict"
+            elif self.path in ("/api/answer", "/api/dismiss"):
+                if not lock.signed_in(self.token(), self.visitor()):
+                    raise answers.Refused("Please enter the PIN again.")
+                self.answer(data, dismiss=self.path == "/api/dismiss")
+            else:
+                return self.send_error(404)
+            status, result = 200, dict(ok=True)
+        except answers.Refused as why:
+            status, result = 409, dict(ok=False, why=str(why))
+        except (ValueError, AttributeError, TypeError):
+            return self.send_error(400)
+        payload = json.dumps(result).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def answer(self, data, dismiss):
+        with self.server.answering:
+            found = self.server.chat.asked(data.get("question"))
+            if not found:
+                raise answers.Refused("This question is no longer open.")
+            session, question = found
+            if dismiss:
+                self.server.lock.dismiss(question["id"])
+            else:
+                name = answers.terminals(self.server.terminals).get(session.path.stem)
+                if not name:
+                    raise answers.Refused("This session does not run in a terminal here. Please answer in the Claude app.")
+                answers.deliver(name, answers.reply(data.get("answer"), str(data.get("text", "")), question["text"]))
+            session.question = None
 
 
 def main():
@@ -161,6 +242,8 @@ def main():
     parser.add_argument("--chat-link", help="HTTPS address of the listener that shows the chat")
     parser.add_argument("--private", action="append", default=[],
                         help="KEY=VALUE file whose values never appear in the chat")
+    parser.add_argument("--answers", metavar="FILE", help="Let the owner answer questions. Keeps the hash of the PIN in FILE")
+    parser.add_argument("--terminals", metavar="FILE", help="List of the tmux sessions, for --answers")
     args = parser.parse_args()
     network = ipaddress.IPv4Network(args.allow)
     host = ipaddress.IPv4Address(args.bind)
@@ -175,6 +258,8 @@ def main():
 
     if args.chat and not host.is_loopback:
         parser.error("The chat needs a loopback listener, behind a proxy that knows its visitors")
+    if args.answers and not (args.chat and args.proxy_authority and args.terminals):
+        parser.error("Answers need --chat, --terminals and a proxy that knows its visitors")
     if args.chat_link and not args.chat_link.startswith("https://"):
         parser.error("The link to the chat has to use HTTPS")
 
@@ -188,6 +273,11 @@ def main():
         if args.proxy_authority:
             server.authorities.add(args.proxy_authority.lower())
         server.chat_link = args.chat_link
+        server.proxy = (args.proxy_authority or "").lower()
+        if args.answers:
+            server.lock = answers.Lock(args.answers)
+            server.terminals = args.terminals
+            server.answering = threading.Lock()
         if args.chat:
             server.chat = chat.Chat(lambda: chat.transcripts(HERE.parents[1]), args.private)
             server.chat.start()
