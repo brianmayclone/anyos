@@ -153,6 +153,8 @@ class Chat:
         blocks = entry["message"]["content"]
         if kind == "user" and typed(entry):
             session.question = None
+        # A new session is listed before it has said anything.
+        session.last = session.last or when
         if isinstance(blocks, str):
             return
         for block in blocks:

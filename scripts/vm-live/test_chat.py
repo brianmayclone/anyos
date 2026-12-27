@@ -64,6 +64,15 @@ class Reading(unittest.TestCase):
         self.chat = chat.Chat(lambda: [self.root / "one", self.root / "two"], [secret])
         self.chat.update()
 
+    def test_new_session_is_listed_before_it_speaks(self):
+        (self.root / "two" / "c.jsonl").write_text(
+            json.dumps(dict(type="custom-title", customTitle="anyOS New"), separators=(",", ":")) + "\n"
+            + entry("user", "begin", 8) + entry("assistant", [dict(type="tool_use", id="t2", input={})], 9))
+        self.chat.update()
+        page = self.chat.page()
+        self.assertIn("anyOS New", [a["name"] for a in page["agents"]])
+        self.assertEqual(len(page["messages"]), 3)
+
     def test_order_names_and_secrets(self):
         page = self.chat.page()
         said = [m.get("text") for m in page["messages"]]
