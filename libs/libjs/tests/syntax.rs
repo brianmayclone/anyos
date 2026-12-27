@@ -55,3 +55,19 @@ fn marks_of_html_are_comments_of_one_line() {
         assert_eq!(libjs::JsEngine::new().eval(code).to_js_string(), expected, "{code}");
     }
 }
+
+#[test]
+fn return_break_and_continue_end_with_their_line() {
+    for (code, expected) in [
+        ("var n = 0; function f(a) { if (!a) return\n n++ } f(0); f(1); n", "1"),
+        ("function g() { return\n 5 } '' + g()", "undefined"),
+        ("function h(a) { if (a) return\n const b = 2; return b } h(0) + ',' + h(1)", "2,undefined"),
+        ("function k() { return /* two\nlines */ 5 } '' + k()", "undefined"),
+        ("function l() { return ( \n 5 ) } l()", "5"),
+        ("function m() { return `a\nb` } m().length", "3"),
+        ("var i = 0, r = 0; while (i < 3) { i++; if (i == 1) continue\n r += i; if (i == 2) break\n r += 10 } r", "2"),
+        ("var a = 1, b = 1; a\n++b; a + ',' + b", "1,2"),
+    ] {
+        assert_eq!(run(code), expected, "{code}");
+    }
+}

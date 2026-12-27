@@ -1372,7 +1372,7 @@ impl Parser {
         let value = if matches!(
             self.peek(),
             TokenKind::Semicolon | TokenKind::RBrace | TokenKind::Eof
-        ) {
+        ) || self.on_new_line() {
             None
         } else {
             Some(self.parse_expression())
@@ -1383,7 +1383,8 @@ impl Parser {
 
     fn parse_break(&mut self) -> Stmt {
         self.expect(&TokenKind::Break);
-        let label = if let TokenKind::Ident(s) = self.peek().clone() {
+        // A label has to stand in the same line (ECMAScript, 12.10.1).
+        let label = if let (TokenKind::Ident(s), false) = (self.peek().clone(), self.on_new_line()) {
             self.pos += 1;
             Some(s)
         } else {
@@ -1395,7 +1396,8 @@ impl Parser {
 
     fn parse_continue(&mut self) -> Stmt {
         self.expect(&TokenKind::Continue);
-        let label = if let TokenKind::Ident(s) = self.peek().clone() {
+        // A label has to stand in the same line (ECMAScript, 12.10.1).
+        let label = if let (TokenKind::Ident(s), false) = (self.peek().clone(), self.on_new_line()) {
             self.pos += 1;
             Some(s)
         } else {
@@ -2551,7 +2553,10 @@ impl Parser {
 
     fn parse_postfix(&mut self) -> Expr {
         let mut expr = self.parse_call_expr();
-        // Postfix ++ / --
+        // After a line end, `++` belongs to what follows.
+        if self.on_new_line() {
+            return expr;
+        }
         match self.peek() {
             TokenKind::PlusPlus => {
                 self.pos += 1;
