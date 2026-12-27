@@ -68,7 +68,8 @@ pub(crate) fn current_fd_set_limits(limit: usize, hard: usize) -> bool {
 
 /// This process has room for more descriptors than programs usually get. It
 /// must not take the last places of tables that all programs share, or a few
-/// of these could keep the desktop from opening anything.
+/// of these could keep the desktop from opening anything. A table does not
+/// shrink, so this stays true once it was.
 pub(crate) fn current_fd_many() -> bool {
     current_fd_end() > crate::fs::fd_table::MAX_FDS
 }

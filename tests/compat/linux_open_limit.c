@@ -71,6 +71,7 @@ static int limits(const char *self) {
     CHECK(!set(100, l.rlim_max));
     CHECK(read(HIGH, &c, 1) == 1 && c == 'a');
     CHECK(open(self, O_RDONLY) == -1 && errno == EMFILE);
+    CHECK(dup2(HIGH, 200) == -1 && errno == EBADF && dup2(HIGH, 50) == 50);
     CHECK(!syscall(SYS_close_range, 3, ~0u, 0));
     CHECK(read(HIGH, &c, 1) == -1 && errno == EBADF);
     CHECK((fd = open(self, O_RDONLY)) == 3 && !close(fd));
@@ -127,7 +128,11 @@ static int crowd(const char *self, int pipes) {
     return 0;
 }
 int main(int argc, char **argv) {
-    if (argc == 3) return now().rlim_cur != strtoul(argv[1], 0, 10) || now().rlim_max != strtoul(argv[2], 0, 10);
+    if (argc == 3) {
+        rlim_t cur = strtoul(argv[1], 0, 10), max = strtoul(argv[2], 0, 10);
+        if (now().rlim_cur != cur || now().rlim_max != max) return 1;
+        return geteuid() && (set(cur, max + 1) != -1 || errno != EPERM);
+    }
     // In a child, as an upper limit does not go up again
     pid_t child = fork();
     if (!child) exit(limits(argv[0]));
