@@ -10,7 +10,6 @@ typedef unsigned int DWORD;
 typedef unsigned long long SIZE_T;
 typedef void *HANDLE;
 typedef DWORD (*ThreadProc)(void *);
-typedef void (*ExitThunk)(DWORD);
 
 #define IMPORT __declspec(dllimport)
 #define EXPORT __declspec(dllexport)
@@ -21,7 +20,7 @@ IMPORT int NtTerminateProcess(HANDLE process, DWORD code);
 IMPORT int NtTerminateThread(HANDLE thread, DWORD code);
 IMPORT int NtClose(HANDLE handle);
 IMPORT void WxeThreadExit(DWORD code);
-IMPORT HANDLE WxeCreateThread(ExitThunk on_return, SIZE_T stack, ThreadProc entry,
+IMPORT HANDLE WxeCreateThread(void (*start)(void), SIZE_T stack, ThreadProc entry,
                               void *arg, DWORD flags, DWORD *tid);
 IMPORT DWORD WxeWaitForSingleObject(HANDLE handle, DWORD milliseconds);
 IMPORT int WxeGetExitCodeThread(HANDLE handle, DWORD *code);
@@ -40,12 +39,27 @@ EXPORT void SetLastError(DWORD error) {
     *(volatile DWORD *)(current_teb() + 0x68) = error;
 }
 
+#include "start.h"
+IMPORT U64 WxeNextDetach(U64 *out);
 void WxeFlsCleanup(void);
-static __declspec(noreturn) void worker_return(DWORD code) {
+
+// The kernel names each library that was started for this thread once.
+static void leave_libraries(void) {
+    U64 next[2];
+    while (WxeNextDetach(next)) ((Initializer)next[1])(next[0], THREAD_DETACH, 0);
+}
+
+// `calls` holds pairs of a library and its function.
+__declspec(noreturn) void wxe_thread_start(ThreadProc entry, void *arg, const U64 *calls, U64 count) {
+    for (U64 i = 0; i < count; i++)
+        ((Initializer)calls[2 * i + 1])(calls[2 * i], THREAD_ATTACH, 0);
+    DWORD code = entry(arg);
     WxeFlsCleanup();
+    leave_libraries();
     WxeThreadExit(code);
     __builtin_trap();
 }
+extern void WxeThreadStart(void); // start.S
 
 EXPORT HANDLE CreateThread(const void *security, SIZE_T stack, ThreadProc entry,
                            void *arg, DWORD flags, DWORD *tid) {
@@ -59,9 +73,9 @@ EXPORT HANDLE CreateThread(const void *security, SIZE_T stack, ThreadProc entry,
         return 0;
     }
     // WXE 0x027a takes these six arguments in X0-X5. The kernel starts
-    // PC=entry with X0=arg, X18=worker TEB and LR=on_return. A normal
-    // return therefore delivers the worker's W0 to ntdll!WxeThreadExit.
-    return WxeCreateThread(worker_return, stack, entry, arg, flags, tid);
+    // WxeThreadStart with X18=worker TEB, and with entry, arg and the
+    // initializers of the libraries at SP.
+    return WxeCreateThread(WxeThreadStart, stack, entry, arg, flags, tid);
 }
 
 EXPORT DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds) {
@@ -87,6 +101,7 @@ EXPORT int CloseHandle(HANDLE handle) {
 
 EXPORT __declspec(noreturn) void ExitThread(DWORD code) {
     WxeFlsCleanup();
+    leave_libraries();
     NtTerminateThread(CURRENT_THREAD, code);
     __builtin_trap();
 }

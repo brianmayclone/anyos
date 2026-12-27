@@ -577,7 +577,7 @@ fn load_pe_image_into_pd(
         .max(PROGRAM_LOAD_ADDR);
 
     #[cfg(target_arch = "aarch64")]
-    let stack_top = initial_stack(pd_phys, aslr_stack_top, &mut imports)?;
+    let (entry, stack_top) = first_thread(pd_phys, aslr_stack_top, entry, &mut imports)?;
     // Windows x64 callees expect a 32-byte home area. Entering via iretq is
     // jump-like, so place RSP in a call-compatible state (`RSP % 16 == 8`).
     #[cfg(target_arch = "x86_64")]

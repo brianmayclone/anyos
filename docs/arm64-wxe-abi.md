@@ -122,31 +122,39 @@ Stackgröße 0 für den Standardstack und Flags 0.
 
 ## Prozess- und Threadeintritt
 
-| Zustand beim ersten Aufruf des Programmcodes | Hauptthread | Weiterer Thread |
-|---|---|---|
-| PC | Geladene Bildbasis plus AddressOfEntryPoint | X2 des Erzeugungsaufrufs |
-| X0 | Adresse des PEB als private Startkonvention | X3 des Erzeugungsaufrufs |
-| X18 | TEB des Hauptthreads | Eigener TEB |
-| X30 / LR | `ntdll!WxeProcessExit` | `ntdll!WxeThreadExit` |
-| SP | Oberes Ende des nutzbaren Stacks, auf 16 Byte abgerundet | Entsprechend auf dem eigenen Stack |
+Prozess und Thread beginnen in der Laufzeit, nicht im Programm. Der Kernel
+legt vier Werte an SP ab und setzt X18 auf den TEB des Threads:
 
-Die Rückkehrfunktionen übernehmen W0 als Endstatus, kopieren ihn nach
-W1, setzen X0 auf das jeweilige Pseudohandle und rufen Dienst 1 oder 2.
-Sie dürfen nicht zurückkehren. Die Adressen der Einstiege und
-Rückkehrfunktionen müssen aus ausführbaren ARM64-Seiten stammen. Bei einem
-importfreien Test mit explizitem Prozessende kann der Lader die gleiche
-Rückkehrfunktion als eigenen ARM64-Stub bereitstellen. Die AMD64-Startdaten
-`entry, arg, calls, count` auf dem Stack entfallen.
+| Zustand | Hauptthread | Weiterer Thread |
+|---|---|---|
+| PC | `ntdll!WxeProcessStart` | X0 des Dienstes `0x027a` (`WxeThreadStart`) |
+| `[SP]` | Adresse des PEB | Einstieg des Threads |
+| `[SP+8]` | `ntdll!WxeProcessExit` | Argument des Threads |
+| `[SP+16]` | Liste der Aufrufe | Paare aus Modulbasis und Funktion |
+| `[SP+24]` | null | Anzahl der Paare |
+
+Die Liste des Hauptthreads besteht aus Einträgen zu je drei 64-Bit-Werten:
+Modulbasis, Funktion und Art. Art 1 ist ein TLS-Rückruf, Art 2 DllMain. Art 0
+beendet die Liste und nennt den Einstieg des Programms. Gibt DllMain null
+zurück, endet der Prozess mit `0xc0000142`. Ein neuer Thread ruft seine Paare
+mit THREAD_ATTACH auf. An seinem Ende fragt er Dienst `0x0339`, bis dieser null
+liefert, und ruft jede genannte Funktion mit THREAD_DETACH auf.
+
+LoadLibrary (`0x0103`, `0x0104`) übergibt in X3 die Adresse eines 64-Bit-Felds.
+Der Kernel schreibt dorthin eine solche Liste oder null. Danach meldet Dienst
+`0x0279` (X0 = Modulbasis, X1 = Erfolg) das Ergebnis. Der Rückgabewert 1
+verlangt einen weiteren Aufruf, weil zuerst eine Abhängigkeit gestartet ist.
+DllMain mit PROCESS_DETACH ruft WXE bei Prozessende noch nicht auf.
+
+Dienste ab `0x1000` führt die Laufzeit selbst aus. Der Kernel springt mit
+unveränderten Registern nach `ntdll!WxeLibraryCall`, X8 enthält die Nummer.
 
 Der Kernel richtet den Thread zunächst blockiert ein. Vor dem ersten
 Lauf müssen Prozesszugehörigkeit, Kennung, Benutzerregister, Schutzseite,
 TLS, Handle, Endstatus und die optionale TID-Ausgabe gültig sein.
 Scheitert die Einrichtung, werden alle Teilressourcen freigegeben.
-Bei THREAD_ATTACH und PROCESS_ATTACH laufen TLS-Rückrufe und DLL-Initialisierung
-vor dem Nutzereinstieg. Sie erhalten X0 = Modulbasis, W1 = Grund und
-X2 = reservierter Parameter. Das Startstück stellt anschließend den
-vereinbarten Eintrittszustand her. Bilder mit noch nicht unterstützten
-Initialisierern müssen bis dahin abgewiesen werden.
+TLS-Rückrufe und DllMain erhalten X0 = Modulbasis, W1 = Grund und X2 =
+reservierter Parameter, hier immer null.
 
 ### TEB und PEB
 
@@ -182,6 +190,8 @@ Der zweite enthält die Fehleradresse, sofern FAR gültig ist. Weitere Fälle
 sind BRK (`0x80000003`), Einzelschritt (`0x80000004`), ungültige
 Instruktion (`0xc000001d`) und Stacküberlauf (`0xc00000fd`).
 Bei BRK bleibt die Adresse der auslösenden ARM64-Instruktion erhalten.
+`brk #0xf001` ist eine verletzte Annahme (`0xc0000420`), `brk #0xf004` eine
+Division durch null (`0xc0000094`), die der Compiler selbst prüft.
 
 Für WXE erhält `KiUserExceptionDispatcher` in X0 einen Zeiger auf
 `EXCEPTION_RECORD64` und in X1 einen Zeiger auf den ARM64-Kontext. Beide

@@ -5,6 +5,9 @@ use super::*;
 use crate::arch::arm64::exceptions::ExceptionFrame;
 use crate::task::scheduler;
 
+/// PROCESSOR_ARCHITECTURE_ARM64. The old processor type is zero.
+pub(super) const PROCESSOR: (u8, u32) = (12, 0);
+
 /// NtContinue and NtRaiseException. On x86-64 the runtime does both itself.
 const CONTINUE: u32 = 0x0013;
 const RAISE_EXCEPTION: u32 = 0x0014;
@@ -16,6 +19,14 @@ pub(crate) fn call(frame: &mut ExceptionFrame) -> u64 {
     match frame.x[8] as u32 {
         CONTINUE => return faults::resume(frame, first),
         RAISE_EXCEPTION => return faults::raise(frame, first, second, third as u32 != 0),
+        // The runtime takes over with all registers of the call.
+        library::FIRST..=library::LAST => {
+            let Some(entry) = library::entry().filter(|entry| entry % 4 == 0) else {
+                return library::STATUS_INVALID_SYSTEM_SERVICE;
+            };
+            frame.elr_el1 = entry;
+            return first;
+        }
         _ => {}
     }
     let mut regs = crate::syscall::linux::arm64::registers(frame.x[8] as u32 as u64, frame);

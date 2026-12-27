@@ -8,8 +8,14 @@ const SINGLE_STEP: u32 = 0x80000004;
 const ILLEGAL_INSTRUCTION: u32 = 0xc000001d;
 const FLOAT_INVALID_OPERATION: u32 = 0xc0000090;
 const FAIL_FAST: u32 = 0xc0000409;
-/// `brk` with this number asks for the end of the process without handlers.
+const ASSERTION_FAILURE: u32 = 0xc0000420;
+const INTEGER_DIVIDE_BY_ZERO: u32 = 0xc0000094;
+/// Numbers of `brk` with a meaning of their own
+const BRK_ASSERTION: u64 = 0xf001;
+/// Asks for the end of the process without handlers.
 const BRK_FAIL_FAST: u64 = 0xf003;
+/// Compilers test the divisor, the processor itself returns zero.
+const BRK_DIVIDE_BY_ZERO: u64 = 0xf004;
 
 const MOST_PARAMETERS: usize = 15;
 const RECORD_SIZE: usize = 0x98;
@@ -64,6 +70,8 @@ pub(crate) fn deliver(frame: &mut ExceptionFrame, syndrome: u64, address: u64) -
         0x00 | 0x0e | 0x18 => (ILLEGAL_INSTRUCTION, [0; 2], 0),
         0x2c => (FLOAT_INVALID_OPERATION, [0; 2], 0),
         0x3c if syndrome & 0xffff == BRK_FAIL_FAST => (FAIL_FAST, [frame.x[0], 0], 1),
+        0x3c if syndrome & 0xffff == BRK_ASSERTION => (ASSERTION_FAILURE, [0; 2], 0),
+        0x3c if syndrome & 0xffff == BRK_DIVIDE_BY_ZERO => (INTEGER_DIVIDE_BY_ZERO, [0; 2], 0),
         0x3c => (BREAKPOINT, [0; 2], 1),
         0x32 => (SINGLE_STEP, [0; 2], 0),
         _ => return false,

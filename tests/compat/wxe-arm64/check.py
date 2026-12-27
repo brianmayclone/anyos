@@ -17,7 +17,7 @@ fn main() {
         let data = std::fs::read(&name).unwrap();
         let image = pe::inspect_arm64(&data).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(image.is_dll, name.ends_with(".dll"), "{name}");
-        assert_eq!(image.entry_rva == 0, image.is_dll, "{name}");
+        assert!(image.is_dll || image.entry_rva != 0, "{name}");
     }
 }
 '''
@@ -113,6 +113,19 @@ IMPORTS = {
             ReleaseSRWLockExclusive SleepConditionVariableSRW TlsAlloc TlsFree TlsGetValue
             TlsSetValue WaitForSingleObject WakeAllConditionVariable WriteFile""".split()),
     },
+    **{f"wxe-{name}.dll": {"kernel32.dll": {"RaiseException"}, "ntdll.dll": {"__C_specific_handler"}}
+       for name in ("attach", "plugin", "refuse")},
+    "wxe-libraries.exe": {
+        "kernel32.dll": set("""
+            CloseHandle CreateThread ExitProcess ExitThread GetExitCodeThread GetLastError
+            GetProcAddress LoadLibraryW Sleep WaitForSingleObject""".split()),
+        "wxe-attach.dll": {"wxe_state", "wxe_value"},
+    },
+    "wxe-refused.exe": {"kernel32.dll": {"ExitProcess"}, "wxe-refuse.dll": {"wxe_state"}},
+    "wxe-traps.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "ntdll.dll": {"RtlCaptureContext", "RtlRestoreContext", "__C_specific_handler"},
+    },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
         "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},
@@ -148,7 +161,7 @@ def check_imports(folder):
         if missing:
             raise SystemExit(f"{dll} lacks {sorted(missing)}")
     required = {"KiUserExceptionDispatcher", "RtlVirtualUnwind", "RtlUnwindEx",
-                "RtlRestoreContext", "RtlAddFunctionTable", "RtlDeleteFunctionTable"}
+                "RtlRestoreContext", "WxeProcessStart", "RtlAddFunctionTable", "RtlDeleteFunctionTable"}
     missing = required - exports["ntdll.dll"]
     if missing:
         raise SystemExit(f"ntdll.dll lacks {sorted(missing)}")

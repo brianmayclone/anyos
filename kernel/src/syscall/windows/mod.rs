@@ -1371,13 +1371,13 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
 fn system_info(out: u64) -> u64 {
     let count = (crate::arch::hal::cpu_count() as u32).clamp(1, 64);
     let mut info = [0u8; 48];
-    info[0] = 9; // PROCESSOR_ARCHITECTURE_AMD64
+    info[0] = PROCESSOR.0;
     info[4..8].copy_from_slice(&(PAGE_SIZE as u32).to_le_bytes());
     info[8..16].copy_from_slice(&0x10000u64.to_le_bytes());
     info[16..24].copy_from_slice(&0x7fff_fffe_ffffu64.to_le_bytes());
     info[24..32].copy_from_slice(&(u64::MAX >> (64 - count)).to_le_bytes());
     info[32..36].copy_from_slice(&count.to_le_bytes());
-    info[36..40].copy_from_slice(&8664u32.to_le_bytes());
+    info[36..40].copy_from_slice(&PROCESSOR.1.to_le_bytes());
     info[40..44].copy_from_slice(&65536u32.to_le_bytes());
     crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, info.len()) as u64
 }
@@ -3677,7 +3677,10 @@ fn stack_arg(regs: &SyscallRegs, one_based_arg: u32) -> Option<u64> {
     read_user_u64(regs.rsp.checked_add(offset)?)
 }
 #[cfg(target_arch = "aarch64")]
-use arm64::argument as stack_arg;
+use arm64::{argument as stack_arg, PROCESSOR};
+#[cfg(target_arch = "x86_64")]
+/// PROCESSOR_ARCHITECTURE_AMD64 and PROCESSOR_AMD_X8664
+const PROCESSOR: (u8, u32) = (9, 8664);
 
 fn read_user_u16(ptr: u64) -> Option<u16> {
     let bytes = crate::syscall::handlers::helpers::copy_user_bytes(ptr, 2, 2)?;

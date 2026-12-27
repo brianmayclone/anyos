@@ -9,7 +9,7 @@ use super::{current_process_pd, lookup_current_module_base, resolve_user_export_
 pub(super) const FIRST: u32 = 0x1000;
 pub(super) const LAST: u32 = 0x1FFF;
 
-const STATUS_INVALID_SYSTEM_SERVICE: u64 = 0xC000_001C;
+pub(super) const STATUS_INVALID_SYSTEM_SERVICE: u64 = 0xC000_001C;
 
 /// Leaves everything but the instruction pointer unchanged.
 pub(super) fn call(regs: &mut SyscallRegs) -> u64 {
@@ -18,7 +18,7 @@ pub(super) fn call(regs: &mut SyscallRegs) -> u64 {
     regs.rax & 0xFFFF_FFFF
 }
 
-fn entry() -> Option<u64> {
+pub(super) fn entry() -> Option<u64> {
     let pd = current_process_pd()?;
     let known = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)?.library_entry;
     if known != 0 {

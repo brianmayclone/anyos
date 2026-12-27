@@ -6,6 +6,7 @@
 
 pub(crate) mod cycles;
 pub(crate) mod device;
+pub(crate) mod order;
 mod tlb;
 pub(crate) use tlb::{answer_flush, flush_every_address_space, forget_program_elsewhere};
 

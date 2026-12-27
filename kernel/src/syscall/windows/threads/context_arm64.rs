@@ -5,8 +5,7 @@ fn context(_handle: u64, _set: bool, _buffer: u64) -> u64 {
     fail(50, 0) // ERROR_NOT_SUPPORTED
 }
 
-/// First instruction of a new thread, and X0 and X30, which it takes from
-/// the top of its stack.
+/// First instruction of a new thread, and what its start code finds at SP.
 fn start_values(regs: &SyscallRegs) -> (u64, u64, u64) {
-    (regs.r8, regs.r9, regs.r10)
+    (regs.r10, regs.r8, regs.r9)
 }
