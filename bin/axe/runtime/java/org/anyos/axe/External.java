@@ -31,7 +31,11 @@ final class External {
         Log.i("AXE", "AXE_NO_ACTIVITY " + action);
         // The page of Android that asks whether the app may record the screen. An
         // app in its window has nothing to record, so the answer is no.
-        if (i.getComponent() != null && i.getComponent().getClassName().endsWith(".MediaProjectionPermissionActivity")) {
+        // The same goes for the page that asks whether it may carry all traffic of the device.
+        android.content.ComponentName page = i.getComponent();
+        boolean vpn = page != null && page.getPackageName().equals("com.android.vpndialogs");
+        if (vpn) Permissions.explainVpn();
+        if (vpn || page != null && (page.getPackageName().equals("com.android.settings") || page.getClassName().endsWith(".MediaProjectionPermissionActivity"))) {
             Activities.deliver(source, who, request, android.app.Activity.RESULT_CANCELED, null);
             return ActivityManager.START_SUCCESS;
         }

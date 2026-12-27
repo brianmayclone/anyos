@@ -29,6 +29,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **ARM64 apps written in Go are more stable:** several signals at once no longer end them.
 - **Android apps that insist on a permission no longer slow down the computer:** an app that asks again after every refusal has to wait a little.
 - **Closed is closed:** an Android app that fails only while it cleans up after its last page no longer shows an error.
+- **VPN and firewall apps for Android no longer crash:** a VPN is still not possible in Android apps. The app now gets a no instead of an error, and a message tells you why.
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
 - **Test drivers for AMD and Intel graphics** (start menu, *AMD 3D driver test* and *Intel 3D driver test*): the resolution can be changed in the settings while the desktop runs. Before, only the one from the start was offered. Another monitor can be connected as well and gets its own resolution. Checked with modelled cards, not yet on real ones.
 - **Full resolution with AMD and NVIDIA cards:** anyOS starts in the resolution of the screen, also without a driver for the card. Before, only Intel graphics did, all others always started with 1024x768. Notebook screens up to 3840x2400 are possible. In virtual machines the start stays at 1024x768.

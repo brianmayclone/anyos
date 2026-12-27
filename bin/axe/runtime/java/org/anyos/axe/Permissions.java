@@ -80,6 +80,10 @@ final class Permissions {
                 + ". Android apps cannot use " + (things.size() == 1 ? "it" : "them") + " yet.");
     }
 
+    static synchronized void explainVpn() {
+        if (explained.add("vpn")) Host.send(Host.TOAST, "This app wants to set up a VPN. Android apps cannot do that yet.");
+    }
+
     PermissionInfo getPermissionInfo(String name, String caller, int flags) {
         if (!name.startsWith("android.permission.")) return null;
         PermissionInfo p = new PermissionInfo();
