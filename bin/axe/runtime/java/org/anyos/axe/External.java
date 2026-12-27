@@ -15,7 +15,9 @@ final class External {
             Intent.ACTION_DELETE, Intent.ACTION_UNINSTALL_PACKAGE, Intent.ACTION_INSTALL_PACKAGE,
             Intent.ACTION_CREATE_SHORTCUT, "android.intent.action.RINGTONE_PICKER", "android.app.action.ADD_DEVICE_ADMIN",
             "android.speech.action.RECOGNIZE_SPEECH", "android.speech.tts.engine.CHECK_TTS_DATA",
-            "android.speech.tts.engine.INSTALL_TTS_DATA", "android.intent.action.MAIN"));
+            "android.speech.tts.engine.INSTALL_TTS_DATA", "android.intent.action.SET_ALARM", "android.intent.action.SET_TIMER",
+            "android.intent.action.SHOW_ALARMS", "android.media.action.STILL_IMAGE_CAMERA", "android.media.action.VIDEO_CAMERA",
+            "android.bluetooth.adapter.action.REQUEST_ENABLE", "android.bluetooth.adapter.action.REQUEST_DISCOVERABLE", "android.intent.action.MAIN"));
     static int start(Activities.Record source, String who, int request, Intent i, String type) {
         String scheme = i.getScheme(), action = i.getAction();
         if (Intent.ACTION_CHOOSER.equals(action)) {

@@ -31,7 +31,7 @@ final class Services {
     /** Services an app must see as absent, as on a device without them. */
     private static final Set<String> absent = new HashSet<>(java.util.Arrays.asList(
             "nfc", "telecom", "phone", "isms", "iphonesubinfo", "simphonebook", "bluetooth_manager",
-            "fingerprint", "face", "biometric", "auth", "vibrator", "content_capture", "translation",
+            "fingerprint", "face", "vibrator", "content_capture", "translation",
             "autofill", "credential", "SurfaceFlinger", "gpu", "cacheinfo", "package_native",
             "android.security.identity", "media.camera", "consumer_ir", "contexthub", "pinner",
             "uwb", "companiondevice", "print", "midi", "serial", "lowpan", "euicc"));

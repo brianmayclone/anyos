@@ -138,6 +138,11 @@ final class Wireless {
             return Packages.granted.contains("android.permission.ACCESS_FINE_LOCATION")
                     || Packages.granted.contains("android.permission.ACCESS_COARSE_LOCATION");
         }
+        // Nobody here knows addresses. Without an answer an app waits for a minute.
+        void getFromLocation(double x, double y, int most, android.location.GeocoderParams p, android.location.IGeocodeListener to)
+                throws RemoteException { to.onResults("Service not Available", new java.util.ArrayList<>()); }
+        void getFromLocationName(String name, double a, double b, double c, double d, int most, android.location.GeocoderParams p,
+                android.location.IGeocodeListener to) throws RemoteException { to.onResults("Service not Available", new java.util.ArrayList<>()); }
         android.os.ICancellationSignal getCurrentLocation(String provider, android.location.LocationRequest request,
                 android.location.ILocationCallback done, String who, String tag, String listener) throws RemoteException {
             done.onLocation(null);

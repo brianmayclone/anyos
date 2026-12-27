@@ -12,6 +12,8 @@ import android.os.*;
 import android.os.storage.StorageVolume;
 import android.view.inputmethod.EditorInfo;
 import com.android.internal.inputmethod.*;
+import android.net.connectivity.android.net.nsd.INsdManagerCallback;
+import android.net.connectivity.android.net.nsd.INsdServiceConnector;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -43,6 +45,8 @@ final class Misc {
         Services.add("android.app.admin.IDevicePolicyManager", new Policy());
         Services.add("com.android.internal.app.IBatteryStats", new Usage());
         Services.add("android.net.ITetheringConnector", new Hotspot());
+        Services.add("android.hardware.biometrics.IAuthService", new Fingers());
+        Services.add("android.net.nsd.INsdManager", new Neighbours());
         Services.add("android.app.ILocaleManager", new Locales());
         Services.add("android.webkit.IWebViewUpdateService", new WebViews());
         Services.add("android.os.IDeviceIdentifiersPolicyService", new Identifiers());
@@ -69,6 +73,37 @@ final class Misc {
             for (int i = 0; i < r.length; i++) r[i] = none();
             return r;
         }
+    }
+
+    /** Finding devices in the network by name. AXE cannot do that yet, and says so instead of leaving the app waiting. */
+    static final class Neighbours {
+        INsdServiceConnector connect(INsdManagerCallback to, boolean newWay) {
+            return Services.bind(INsdServiceConnector.class, new Finder(to));
+        }
+        private static final class Finder {
+            private static final int NO = android.net.nsd.NsdManager.FAILURE_INTERNAL_ERROR;
+            private final INsdManagerCallback to;
+            Finder(INsdManagerCallback to) { this.to = to; }
+            void discoverServices(int key, android.net.nsd.NsdServiceInfo i) throws android.os.RemoteException { to.onDiscoverServicesFailed(key, NO); }
+            void registerService(int key, android.net.nsd.NsdServiceInfo i) throws android.os.RemoteException { to.onRegisterServiceFailed(key, NO); }
+            void resolveService(int key, android.net.nsd.NsdServiceInfo i) throws android.os.RemoteException { to.onResolveServiceFailed(key, NO); }
+            void registerServiceInfoCallback(int key, android.net.nsd.NsdServiceInfo i) throws android.os.RemoteException {
+                to.onServiceInfoCallbackRegistrationFailed(key, NO);
+            }
+        }
+    }
+
+    /** No sensor for fingers or faces, and apps hear that at once. */
+    static final class Fingers {
+        private static final int NONE = android.hardware.biometrics.BiometricConstants.BIOMETRIC_ERROR_HW_NOT_PRESENT;
+        int canAuthenticate(String pkg, int user, int kinds) { return NONE; }
+        long authenticate(IBinder token, long operation, int user, android.hardware.biometrics.IBiometricServiceReceiver to,
+                String pkg, android.hardware.biometrics.PromptInfo p) throws android.os.RemoteException {
+            to.onError(0, NONE, 0);
+            return 0;
+        }
+        List<Object> getSensorProperties(String pkg) { return new ArrayList<>(); }
+        long[] getAuthenticatorIds(int user) { return new long[0]; }
     }
 
     /** Sharing the connection is a matter of anyOS. Without an answer apps wait for seconds. */

@@ -845,7 +845,9 @@ final class Activities {
             ProviderInfo p = Packages.authority(name);
             if (p == null) {
                 ProviderInfo partner = Partner.authority(name);
-                return partner != null ? Partner.provider(partner) : External.provider(name);
+                if (partner != null) return Partner.provider(partner);
+                ContentProviderHolder phone = Phone.holder(name);
+                return phone != null ? phone : External.provider(name);
             }
             if (!p.processName.equals(Processes.name()) && !p.multiprocess) return Processes.provider(p);
             ContentProviderHolder h = new ContentProviderHolder(p);

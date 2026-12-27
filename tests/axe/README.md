@@ -667,6 +667,10 @@ A service may refuse or know nothing, but no question may end in an exception th
 of more than three seconds or in the end of the process. Expected: `ASKS_TEST_OK`. `SYSTEM` in `Main.java`
 lists what only programs of the system ask.
 
+`uses/` does more than 50 things that many apps do, such as asking for contacts, encrypting with a key of the system,
+drawing a PDF or opening a page of the settings. Expected: `USES_TEST_OK`. A step fails with an exception or
+if it takes longer than six seconds.
+
 ## Downloads and certificates
 
 `loads/` has a small web server and loads from it with `DownloadManager`: a file, a file that has moved,
