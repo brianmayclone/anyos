@@ -230,6 +230,10 @@ impl Sheets {
             let loaded = sheets.is_some();
             for (order, text) in sheets.into_iter().flatten() {
                 let mut sheet = libwebview::css::parse_stylesheet(&text);
+                let whole = super::resolve_url(&super::document_base(wv, page), &href);
+                if order == [link, usize::MAX] && wv.sheet_is_readable(link, &whole, Some("*")) {
+                    sheet.text = Some(text.as_str().into());
+                }
                 sheet.source_order = order;
                 wv.add_parsed_stylesheet(sheet);
                 changed = true;
