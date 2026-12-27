@@ -52,6 +52,8 @@ pub struct Mind {
     pub home: Option<super::village::Home>,
     /// What somebody of the story has come for.
     pub errand: Option<super::errand::Errand>,
+    /// A door or gate a helper has to shut again.
+    pub(super) opened: Option<Cell>,
     /// What a night walker shies away from.
     pub(super) dread: super::dread::Dread,
 }
@@ -130,11 +132,11 @@ pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f3
     c.mind.last = c.pos;
     if c.mind.wait <= 0.0 && (moved || c.mind.way.is_empty() || c.mind.stuck > 1.0) {
         let tall = floor(c.size().1) + 1;
-        c.mind.way = path::find_around(world, here, to, close, tall, &|at| {
+        c.mind.way = path::find_with(world, here, to, close, tall, &|at| {
             let taken = c.mind.taken.iter().any(|t| (t[0], t[2]) == (at[0], at[2]) && (t[1] - at[1]).abs() < 2);
             let dread = c.species == Species::Husk && c.mind.dread.shuns(world, at);
             places::price(&c.mind.shuns, at) + if taken { 80 } else { 0 } + if dread { 2000 } else { 0 }
-        });
+        }, super::latch::has_hands(c.species));
         c.mind.way.reverse();
         c.mind.goal = to;
         c.mind.stuck = 0.0;

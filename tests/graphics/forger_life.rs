@@ -643,3 +643,47 @@ fn the_first_nights_are_quiet() {
     assert!(most[0] <= 1 && most[1] <= 2 && most[8] > 3 && life.lore.nights == 9);
     assert!(life::dread::blow(0) < life::dread::blow(9));
 }
+
+/// A helper in a pasture whose only way out is a gate, or a door in a wall.
+#[test]
+fn a_helper_opens_the_gate_and_shuts_it_behind_its_back() {
+    for item in [block::PADDOCK, block::DOOR] {
+        let mut w = field();
+        let part = |second, open| block::set_cell(block::Set { item, direction: 1, second, open });
+        for i in -5..=5 {
+            for (x, z) in [(i, -5), (i, 5), (-5, i), (5, i)] {
+                (151..=if item == block::DOOR { 153 } else { 151 }).for_each(|y| w.set_block(x, y, z, if item == block::DOOR { block::STONE } else { block::FENCE }));
+            }
+        }
+        w.set_block(5, 151, 0, part(false, false));
+        if item == block::DOOR {
+            w.set_block(5, 152, 0, part(true, false));
+        }
+        // Without hands there is no way out.
+        assert_ne!(path::find(&w, [0, 151, 0], [12, 151, 0], 0, 2).last(), Some(&[12, 151, 0]));
+        assert!(path::find_with(&w, [0, 151, 0], [12, 151, 0], 0, 2, &|_| 0, true).contains(&[5, 151, 0]));
+        let mut life = Life::new(3);
+        let id = life.add(Species::Helper, [0.5, 151.0, 0.5]).id;
+        let sheep = life.add(Species::Woolly, [-3.5, 151.0, -3.5]).id;
+        let c = life.creatures.iter_mut().find(|c| c.id == id).unwrap();
+        c.master = 1;
+        c.order(Order::Follow);
+        let (mut opened, mut shut) = (0, 0);
+        for _ in 0..(20.0 / DT) as usize {
+            for deed in life.step(&w, &[person(12.5, 0.5)], false, DT) {
+                if let Deed::Latch([x, y, z], open) = deed {
+                    *(if open { &mut opened } else { &mut shut }) += 1;
+                    w.set_block(x, y, z, part(false, open));
+                    if item == block::DOOR {
+                        w.set_block(x, y + 1, z, part(true, open));
+                    }
+                }
+            }
+        }
+        let at = |id: u32| life.creatures.iter().find(|c| c.id == id).unwrap().pos;
+        assert!(at(id)[0] > 7.0, "{:?}", at(id));
+        assert!(at(sheep)[0] < 5.5, "{:?}", at(sheep));
+        assert_eq!((opened, shut), (1, 1));
+        assert!(life::latch::shut(&w, [5, 151, 0]));
+    }
+}

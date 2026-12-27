@@ -12,6 +12,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs made with Qt**, such as OBS Studio: dialogs open in the middle of their window, and the white edge at the right and at the bottom is gone.
 - **Questions about the microphone, the camera or the screen stay open** when the program that asks brings up its own window. Before, the question closed at once and only a small dot remained.
 - **Question for rights:** an app that you installed only for yourself is no longer called “not installed”. The question names its folder.
+- **Forger:** pasture gates can be opened. Until now they stayed shut, whatever you did. Your helper opens doors and gates on its way and shuts them again behind its back, so that no animal runs away. Doors sound from where they are, whoever moves them.
 - **Forger:** snow, grass and earth creep over the edge of the old paths in the villages. Before, they ended there in straight lines. What you pave yourself keeps its edges.
 - **App Store:** 78 more Linux programs that were tried in anyOS are marked as tested, with a description and what does not work. Among them are Krita, OBS Studio, FileZilla, Geany, Meld, Warzone 2100 and Minetest. 108 Linux programs are marked now.
 - **Forger:** very steep rock faces no longer show dark jagged stripes. In rain and snow they get wet and white like the land around them.

@@ -4,6 +4,7 @@ use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
+use super::latch;
 use crate::block;
 use crate::physics::Cell;
 use crate::world::World;
@@ -12,12 +13,14 @@ use crate::world::World;
 const EFFORT: usize = 900;
 
 /// Whether somebody of `tall` cells can stand here.
-pub fn stands(world: &World, [x, y, z]: Cell, tall: i32) -> bool {
-    if block::is_barrier(world.get_block(x, y - 1, z)) {
-        return false;
-    }
-    let floor = world.is_solid(x, y - 1, z) || world.get_block(x, y - 1, z) == block::WATER;
-    floor && (0..tall).all(|h| !world.is_solid(x, y + h, z))
+pub fn stands(world: &World, at: Cell, tall: i32) -> bool {
+    let [x, y, z] = at;
+    on_floor(world, at) && (0..tall).all(|h| !world.is_solid(x, y + h, z))
+}
+
+fn on_floor(world: &World, [x, y, z]: Cell) -> bool {
+    let below = world.get_block(x, y - 1, z);
+    !block::is_barrier(below) && (world.is_solid(x, y - 1, z) || below == block::WATER)
 }
 
 fn guess(a: Cell, b: Cell) -> u32 {
@@ -33,6 +36,13 @@ pub fn find(world: &World, from: Cell, to: Cell, close: i32, tall: i32) -> Vec<C
 
 /// The same where some cells have a price besides the effort.
 pub fn find_around(world: &World, from: Cell, to: Cell, close: i32, tall: i32, extra: &dyn Fn(Cell) -> u32) -> Vec<Cell> {
+    find_with(world, from, to, close, tall, extra, false)
+}
+
+/// The same for somebody with `hands`, who opens doors and gates.
+pub fn find_with(world: &World, from: Cell, to: Cell, close: i32, tall: i32, extra: &dyn Fn(Cell) -> u32, hands: bool) -> Vec<Cell> {
+    let opens = |at: Cell| hands && latch::shut(world, at);
+    let solid = |x: i32, y: i32, z: i32| world.is_solid(x, y, z) && !opens([x, y, z]);
     let mut open = BinaryHeap::from([Reverse((guess(from, to), from))]);
     let mut came: BTreeMap<Cell, (u32, Cell)> = BTreeMap::from([(from, (0, from))]);
     let mut best = (guess(from, to), from);
@@ -63,18 +73,20 @@ pub fn find_around(world: &World, from: Cell, to: Cell, close: i32, tall: i32, e
                     break;
                 }
                 let next = [at[0] + dx, at[1] + dy, at[2] + dz];
-                if !stands(world, next, tall) {
+                // Through a door they go straight and on its own level.
+                let door = !slant && dy == 0 && opens(next) && on_floor(world, next) && (0..tall).all(|h| !solid(next[0], next[1] + h, next[2]));
+                if !door && !stands(world, next, tall) {
                     continue;
                 }
                 let room = match dy {
-                    1 => !world.is_solid(at[0], at[1] + tall, at[2]),
-                    _ => (dy..tall).all(|h| !world.is_solid(next[0], at[1] + h, next[2])),
+                    1 => !solid(at[0], at[1] + tall, at[2]),
+                    _ => (dy..tall).all(|h| !solid(next[0], at[1] + h, next[2])),
                 };
                 if !room {
                     break;
                 }
                 let wet = world.get_block(next[0], next[1] - 1, next[2]) == block::WATER;
-                let price = cost + if slant { 14 } else { 10 } + dy.unsigned_abs() * 4 + if wet { 30 } else { 0 } + extra(next);
+                let price = cost + if slant { 14 } else { 10 } + dy.unsigned_abs() * 4 + if wet { 30 } else { 0 } + if door { latch::PRICE } else { 0 } + extra(next);
                 if came.get(&next).is_none_or(|&(old, _)| price < old) {
                     came.insert(next, (price, at));
                     open.push(Reverse((price + guess(next, to), next)));

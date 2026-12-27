@@ -335,6 +335,9 @@ about two seconds first, and a prop put up in that time holds it.
 ones, and one that is tied to the fence. With `--reload-at=6` the herd is saved
 and loaded, the log compares food, wool, age and ropes before and after.
 
+`--showcase --gate` calls a helper out of that pasture through its shut gate and
+prints every second where it is and whether the gate is open.
+
 `forger_farm` checks the rules: a fence holds everybody and an open gate lets
 them out, a rope pulls and holds over an edge, hungry animals walk to a bale and
 eat a quarter of it, only who eats gives wool, milk and eggs, a fed pair

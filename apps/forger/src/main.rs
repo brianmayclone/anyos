@@ -569,6 +569,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--farm") {
                 s.demo = Some(demo::farm::farm(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--gate") {
+                s.demo = Some(demo::farm::gate(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--blaze" || arg == "--camp") {
                 s.demo = Some(demo::blaze::blaze(s, opts.split_whitespace().any(|arg| arg == "--camp")));
             }

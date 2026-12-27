@@ -34,6 +34,8 @@ pub struct Sound {
     fell: f32,
     swims: bool,
     tap: f32,
+    /// Doors and lids that move at the moment.
+    doors: Vec<([i32; 3], crate::block::Id)>,
     struck: f32,
     flash: f32,
     thunder: Option<(u32, f32)>,
@@ -85,6 +87,7 @@ impl Sound {
             fell: 0.0,
             swims: false,
             tap: 0.0,
+            doors: Vec::new(),
             struck: 0.0,
             flash: 0.0,
             thunder: None,
@@ -198,6 +201,7 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
         creatures(a, s, dt);
         crafts(a, s, begins, dt);
         dig(a, s, dt);
+        doors(a, s);
         for (id, pos, amount) in core::mem::take(&mut s.sim.bodies.heard) {
             a.at(sounds::material(id).smash, pos, (amount as f32 / 14.0).clamp(0.35, 1.0), 9.0);
         }
@@ -444,6 +448,18 @@ fn trains(a: &mut Sound, s: &GameState, roll: &mut (f32, f32), dt: f32) -> (f32,
         a.cars.push(known);
     }
     hiss
+}
+
+/// Doors and gates sound where they are, whoever moves them.
+fn doors(a: &mut Sound, s: &GameState) {
+    let now: Vec<_> = s.sim.world.swinging.iter().map(|d| (d.0, d.1)).collect();
+    let before = core::mem::take(&mut a.doors);
+    for &(at, id) in now.iter().filter(|d| !before.contains(d)) {
+        if block::set(id).is_some_and(|d| matches!(d.item, block::DOOR | block::PADDOCK) && !d.second) {
+            a.at(sounds::material(id).touch, crate::sim::middle(at), 0.75, 8.0);
+        }
+    }
+    a.doors = now;
 }
 
 /// Blows on the block being mined.

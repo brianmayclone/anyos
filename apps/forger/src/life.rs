@@ -3,6 +3,8 @@
 
 #[path = "life/errand.rs"]
 pub mod errand;
+#[path = "life/latch.rs"]
+pub mod latch;
 #[path = "life/path.rs"]
 pub mod path;
 #[path = "life/mind.rs"]
@@ -210,6 +212,8 @@ pub enum Deed {
     Say(u32, learn::Word),
     /// An animal eats from a bale.
     Nibble(Cell),
+    /// A helper opens or shuts a door or a gate.
+    Latch(Cell, bool),
     /// Something falls to the ground.
     Drop(block::Id, V3),
     Give { person: u32, id: block::Id, count: u16 },
@@ -302,6 +306,7 @@ impl Life {
                 }
                 None => mind::think(c, world, people, &others, &mut self.village, &mut self.lore, &self.litter, dark, &mut self.random, &mut deeds, &mut fights, dt),
             };
+            latch::tend(c, world, people, &others, &mut deeds);
             c.walk(world, wish, if c.species == Species::Husk { &crowd[..creatures] } else { &crowd }, dt);
             c.tug(world, people, &mut deeds, dt);
             c.pose(dt);
@@ -504,7 +509,10 @@ impl Creature {
     /// Give a helper something else to do.
     pub fn order(&mut self, order: Order) {
         self.order = order;
+        // What it has opened it still has to shut.
+        let opened = self.mind.opened;
         self.mind = mind::Mind::default();
+        self.mind.opened = opened;
     }
 
     pub fn is_down(&self) -> bool {
