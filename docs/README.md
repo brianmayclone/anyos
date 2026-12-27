@@ -6,7 +6,7 @@
 
 | I want to… | Start here |
 |---|---|
-| Set up a desktop | [Dock](dock.md) · [Account pictures](profile-art.md) · [Applications](applications.md) · [System updates](system-updates.md) |
+| Set up a desktop | [Dock](dock.md) · [Account pictures](profile-art.md) · [Applications](applications.md) · [System updates](system-updates.md) · [Releases](releases.md) |
 | Check app compatibility | [Installation and usability](app-compatibility.md) · [Linux](app-compatibility.md#linux-apps) · [Windows](app-compatibility.md#windows-apps) · [Android](app-compatibility.md#android-apps) · [macOS](app-compatibility.md#macos-apps) |
 | Configure a managed desktop | [Join Active Directory](directory-login.md#join-active-directory) · [Automatic console policy](directory-login.md#automatic-computer-policy) · [LDAP](directory-login.md#advanced-ldap-and-manual-profiles) · [Network folders](smb.md) |
 | Prepare an installer with drivers | [Install-Preparation for Windows, macOS and Linux](install-preparation.md) |
