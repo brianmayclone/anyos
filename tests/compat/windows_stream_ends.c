@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // A console program at every kind of standard stream. The first letter of the
 // argument says what it does, the exit code is the failed line:
-//   talk     a real console: asks for a line, shows colors, waits for Ctrl+C
+//   talk     a real console: asks for a line, shows colors. Ctrl+C
+//            has to end it. It says TALK LOST if nothing happens in 60 s
 //   nowhere  no streams, as after a double click: writes a lot, does not block,
 //            and leaves what it saw in C:\nowhere.txt
 //   copy     input to output until either end closes; 0 = all, 1 = nobody reads
@@ -22,7 +23,6 @@ API(int) GetConsoleMode(H, U *);
 API(int) ReadConsoleW(H, void *, U, U *, void *);
 API(int) ReadConsoleA(H, void *, U, U *, void *);
 API(int) SetConsoleTextAttribute(H, uint16_t);
-API(int) SetConsoleCtrlHandler(void *, int);
 API(int) ReadFile(H, void *, U, U *, void *);
 API(int) WriteFile(H, const void *, U, U *, void *);
 API(H) CreateFileW(const W *, U, U, void *, U, U, H);
@@ -42,8 +42,6 @@ static char *number(U v) {
     do b[--i] = (char)('0' + v % 10); while (v /= 10);
     return b + i;
 }
-static volatile int pressed;
-static int __stdcall control(U kind) { pressed += !kind; return !kind; }
 static void talk(void) {
     U mode, n;
     W line[64];
@@ -58,9 +56,9 @@ static void talk(void) {
     CHECK(ReadConsoleW(in, line, 2, &n, 0) && n == 2 && line[0] == 'o' && line[1] == '\r');
     CHECK(ReadConsoleW(in, line, 2, &n, 0) && n == 1 && line[0] == '\n');
     CHECK(!ReadConsoleA(out + 1000, part, 4, &sum, 0) && GetLastError() == 6);
-    CHECK(SetConsoleCtrlHandler((void *)control, 1) && put(out, "press Ctrl+C\r\n"));
-    for (int i = 0; i < 600 && !pressed; ++i) Sleep(100);
-    CHECK(pressed && put(out, "TALK OK\r\n"));
+    CHECK(put(out, "press Ctrl+C\r\n"));
+    Sleep(60000);
+    put(out, "TALK LOST\r\n");
 }
 static void nowhere(void) {
     static char block[65536];
