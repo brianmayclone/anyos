@@ -331,11 +331,12 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
 /// Select the raw installer by its MBR signature, ISO identifier and, when
 /// supplied by UEFI, the exact ESP offset of the booted medium.
 fn find_raw_installer(esp: Option<u64>) -> drivers::storage::blockdev::BlockDevice {
-    use crate::arch::x86::pit::{delay_ms, get_ticks, TICK_HZ};
+    use crate::arch::x86::pit::delay_ms;
     use drivers::storage::blockdev::{self, Transport};
 
-    let start = get_ticks();
-    for attempt in 0..=50 {
+    // Without the stick nothing can go on, so this waits for as long as it
+    // takes. A stick that is unplugged and plugged in again is found, too.
+    for attempt in 0u32.. {
         if attempt != 0 {
             // usb_poll is spawned only after mounting root. A newly connected
             // xHCI port needs separate discovery and debounce passes.
@@ -394,16 +395,35 @@ fn find_raw_installer(esp: Option<u64>) -> drivers::storage::blockdev::BlockDevi
             return disk;
         }
         if attempt == 0 {
-            serial_println!("  Waiting for installer USB disk (up to 10 seconds)");
+            serial_println!("  Waiting for installer USB disk");
         }
-        if attempt == 50 || get_ticks().wrapping_sub(start) >= 10 * TICK_HZ {
-            let devices = drivers::usb::devices();
-            let storage = devices.iter().filter(|d| d.interfaces.iter().any(|i| i.class == 8)).count();
-            panic!("Installer missing: {}. USB devices={}, storage={}, disks={}. Try another USB port.",
-                reason, devices.len(), storage, usb_disks);
+        if attempt >= 25 && attempt % 5 == 0 {
+            let details = installer_details(reason, usb_disks);
+            if attempt % 50 == 0 {
+                serial_println!("  Installer missing: {}", details);
+            }
+            drivers::rsod::waiting(
+                "Looking for the anyOS USB stick",
+                "Unplug the stick and plug it in again, or use another USB port. anyOS then continues by itself.",
+                &details,
+            );
         }
     }
     unreachable!()
+}
+
+/// What a photo of the boot screen has to show if the stick does not work.
+fn installer_details(reason: &str, disks: usize) -> alloc::string::String {
+    use core::fmt::Write;
+    let devices = drivers::usb::devices();
+    let mut text = alloc::string::String::new();
+    let _ = write!(text, "anyOS {}: {}, {} USB disks. Devices:", option_env!("ANYOS_VERSION").unwrap_or("dev"), reason, disks);
+    for device in &devices {
+        let _ = write!(text, " {:04x}:{:04x}", device.vendor_id, device.product_id);
+    }
+    let _ = writeln!(text);
+    let _ = drivers::usb::xhci::troubled(&mut text);
+    text
 }
 
 fn maybe_mount_cdrom_root() {

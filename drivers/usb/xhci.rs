@@ -13,6 +13,7 @@ pub(crate) mod lent;
 pub(crate) mod microphone;
 mod poll;
 mod legacy;
+mod link;
 pub(super) mod renew;
 mod topology;
 use topology::{Path, RootPort};
@@ -348,6 +349,10 @@ struct XhciController {
     data: Page,
     slots: Vec<Slot>,
     ports: [RootPort; 32],
+    /// Warm resets of a stuck port since a device last worked there
+    revived: [u8; 32],
+    /// Why the last attempt on a port failed
+    trouble: [Option<&'static str>; 32],
     halted: bool,
     asleep: bool,
     streams: bool,
@@ -403,6 +408,8 @@ impl XhciController {
             data: Page::new()?,
             slots: Vec::new(),
             ports: [RootPort::Empty; 32],
+            revived: [0; 32],
+            trouble: [None; 32],
             halted: false,
             asleep: false,
             streams,
@@ -1451,6 +1458,8 @@ fn reset(op_base: u64) -> bool {
     }
     // ── HC reset ──────────────────────────────────────────────────
     wr32(op_base, OP_USBCMD, CMD_HCRST);
+    // Intel controllers must not be read for 1 ms after this.
+    delay_ms(2);
     for _ in 0..200 {
         if rd32(op_base, OP_USBCMD) & CMD_HCRST == 0 && rd32(op_base, OP_USBSTS) & STS_CNR == 0 {
             break;
@@ -1699,6 +1708,49 @@ pub fn poll_ports() {
     }
 }
 
+/// Returns the port's state afterwards. The reset itself may drop and renew
+/// the connection, which is no new device.
+fn reset_port(op: u64, off: u32, warm: bool) -> u32 {
+    wr32(op, off, PORTSC_PP | if warm { link::WARM_RESET } else { PORTSC_PR });
+    for _ in 0..200 {
+        delay_ms(1);
+        let status = rd32(op, off);
+        // A warm reset takes at least 80 ms and keeps PR set until it ends.
+        if status & PORTSC_PR == 0 && status & PORTSC_PED != 0 && (!warm || status & PORTSC_WRC != 0) {
+            break;
+        }
+    }
+    delay_ms(10);
+    let status = rd32(op, off);
+    let done = status & (PORTSC_CSC | PORTSC_WRC | PORTSC_PRC | PORTSC_PEC);
+    if done != 0 {
+        wr32(op, off, PORTSC_PP | done);
+    }
+    status
+}
+
+/// Ports where a device does not work, for the message on the boot screen.
+pub(crate) fn troubled(out: &mut dyn core::fmt::Write) -> core::fmt::Result {
+    let guard = XHCI_CTRL.lock();
+    for host in &guard.hosts {
+        if host.halted {
+            writeln!(out, "USB controller stopped")?;
+        }
+        for port in 0..host.n_ports {
+            let status = rd32(host.op_base, portsc_off(port));
+            let reason = host.trouble[port as usize];
+            let speed = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
+            let empty = status & PORTSC_CCS == 0 && matches!(link::state(status), 0 | 4 | 5);
+            if reason.is_none() && (empty || matches!(host.ports[port as usize], RootPort::Bound)) {
+                continue;
+            }
+            writeln!(out, "USB port {}: status {:08x}, speed {}, {}", host.port_base + port + 1,
+                status, speed, reason.unwrap_or("no device found"))?;
+        }
+    }
+    Ok(())
+}
+
 fn poll_controller(index: usize, boot: bool) {
     let (op, ports, base) = {
         let mut guard = XHCI_CTRL.lock();
@@ -1717,7 +1769,21 @@ fn poll_controller(index: usize, boot: bool) {
     };
     for port in 0..ports {
         let off = portsc_off(port);
-        let state = rd32(op, off);
+        let mut state = rd32(op, off);
+        if link::stuck(state) {
+            let again = {
+                let mut guard = XHCI_CTRL.lock();
+                let host = &mut guard.hosts[index];
+                let count = &mut host.revived[port as usize];
+                let again = *count < 5 && !matches!(host.ports[port as usize], RootPort::Bound);
+                *count += again as u8;
+                again
+            };
+            if again {
+                crate::serial_println!("  xHCI: port {} link {} is stuck, warm reset", base + port + 1, link::state(state));
+                state = reset_port(op, off, true);
+            }
+        }
         let connected = state & PORTSC_CCS != 0;
         // PED is write-one-to-disable. Do not copy it back when clearing
         // change bits, particularly on already enabled SuperSpeed ports.
@@ -1725,11 +1791,17 @@ fn poll_controller(index: usize, boot: bool) {
         if changes != 0 {
             wr32(op, off, PORTSC_PP | changes);
         }
-        let (unplug, enumerate) = {
+        let (unplug, enumerate, attempts) = {
             let mut guard = XHCI_CTRL.lock();
-            guard.hosts[index].ports[port as usize].scan(
+            let host = &mut guard.hosts[index];
+            if !connected {
+                host.trouble[port as usize] = None;
+            }
+            let entry = &mut host.ports[port as usize];
+            let (unplug, enumerate) = entry.scan(
                 boot, connected, changes & PORTSC_CSC != 0, state & PORTSC_PED != 0,
-            )
+            );
+            (unplug, enumerate, entry.attempts())
         };
         let number = base + port + 1;
         if unplug {
@@ -1751,22 +1823,14 @@ fn poll_controller(index: usize, boot: bool) {
         if status & PORTSC_CCS == 0 {
             continue;
         }
-        if status & PORTSC_PED == 0
-            || (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT < PSI_SUPER
-        {
-            wr32(op, off, PORTSC_PP | PORTSC_PR);
-            for _ in 0..200 {
-                delay_ms(1);
-                status = rd32(op, off);
-                if status & PORTSC_PR == 0 && status & PORTSC_PED != 0 {
-                    break;
-                }
-            }
-            delay_ms(10);
-            status = rd32(op, off);
+        let speed = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
+        match link::reset(status, status & PORTSC_PED != 0, speed >= PSI_SUPER, attempts) {
+            link::Reset::None => {}
+            kind => status = reset_port(op, off, kind == link::Reset::Warm),
         }
         if status & (PORTSC_PR | PORTSC_PED | PORTSC_CCS) != (PORTSC_PED | PORTSC_CCS) {
-            crate::serial_verbose_println!("  xHCI: port {} reset failed", number);
+            crate::serial_println!("  xHCI: port {} reset failed, status {:08x}", number, status);
+            XHCI_CTRL.lock().hosts[index].trouble[port as usize] = Some("no connection after the reset");
             continue;
         }
         let psi = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
@@ -1775,7 +1839,10 @@ fn poll_controller(index: usize, boot: bool) {
             guard.new_address().and_then(|addr| {
                 let path = Path { root: port, ..Path::default() };
                 let dev = guard.hosts[index].attach(path, psi, addr)?;
-                guard.hosts[index].ports[port as usize] = RootPort::Bound;
+                let host = &mut guard.hosts[index];
+                host.ports[port as usize] = RootPort::Bound;
+                host.revived[port as usize] = 0;
+                host.trouble[port as usize] = None;
                 guard.ports[addr as usize] = dev.port;
                 Ok(dev)
             })
@@ -1785,6 +1852,7 @@ fn poll_controller(index: usize, boot: bool) {
         match result {
             Ok(dev) => super::register_device(dev),
             Err(err) => {
+                XHCI_CTRL.lock().hosts[index].trouble[port as usize] = Some(err);
                 crate::serial_println!("  xHCI: port {} enumeration failed: {}", number, err)
             }
         }

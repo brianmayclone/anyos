@@ -141,8 +141,7 @@ static LAST_RAW_Y: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32
 /// I/O port base (BAR0) for request submission.
 static mut IO_PORT: u16 = 0;
 
-/// Physical address of the DMA request page (identity-mapped).
-/// Must be < 4 GiB for VMMDev compatibility.
+/// Physical address of the page for requests
 static mut REQ_PAGE_PHYS: u64 = 0;
 
 /// Virtual address of the DMA request page (through the physical map).
@@ -266,17 +265,14 @@ pub fn init_and_register(pci: &PciDevice) {
         0x03, // Present + Writable
     );
 
-    // Allocate a DMA page for requests (must be < 4 GiB, identity-mapped)
-    let req_phys = match crate::memory::physical::alloc_frame() {
+    // The port takes 32 bits, so the page for requests has to be below 4 GiB.
+    let req_phys = match crate::memory::physical::alloc_frame_low() {
         Some(p) => p.as_u64(),
         None => {
             crate::serial_verbose_println!("  VMMDev: failed to allocate DMA page");
             return;
         }
     };
-    // Identity-map the request page (virt = phys) for DMA
-    crate::memory::virtual_mem::map_page(VirtAddr::new(req_phys), PhysAddr::new(req_phys), 0x03);
-
     unsafe {
         IO_PORT = io_base;
         REQ_PAGE_PHYS = req_phys;
@@ -430,6 +426,9 @@ unsafe fn submit_request<T: Copy>(req: &T) -> T {
     let size = core::mem::size_of::<T>();
     debug_assert!(size <= 4096);
 
+    // One page serves all requests, so they go one after the other.
+    static BUSY: crate::sync::spinlock::Spinlock<()> = crate::sync::spinlock::Spinlock::new(());
+    let _one = BUSY.lock();
     let virt = REQ_PAGE_VIRT as *mut u8;
     let phys = REQ_PAGE_PHYS;
     let port = IO_PORT;

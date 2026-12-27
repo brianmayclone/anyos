@@ -101,6 +101,23 @@ pub fn probe(name: &'static &'static str, vendor: u16, device: u16) {
     }
 }
 
+/// Say on the boot screen what the start is waiting for. `title` and `advice`
+/// are for the user, `details` for a photo.
+pub fn waiting(title: &str, advice: &str, details: &str) {
+    let Some(mut w) = RsodWriter::new() else {
+        return;
+    };
+    let top = w.fb_height.saturating_sub(108 + 20 * details.lines().count().clamp(1, 8) as u32);
+    w.fill_rect(0, top, w.fb_width, w.fb_height - top, HEADER_BG);
+    w.draw_string_2x(MARGIN_X, top + 16, title, TEXT_COLOR);
+    w.cursor_y = top + 60;
+    w.cursor_x = MARGIN_X;
+    let _ = writeln!(w, "{}", advice);
+    w.set_color(DIM_COLOR);
+    let _ = write!(w, "{}", details);
+    flush_display(&w);
+}
+
 fn describe_stage(w: &mut RsodWriter) {
     let pci = PCI_ID.load(Ordering::Acquire);
     let ptr = STAGE.load(Ordering::Acquire);

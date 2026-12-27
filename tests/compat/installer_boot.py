@@ -110,7 +110,11 @@ def boot(iso, out, firmware, raw, keys, expected):
                     if not removed and b"Boot params:" in data:
                         monitor.sendall(b"device_del bootstick\n")
                         removed = True
-                    if removed and not reattached and b"Waiting for installer USB disk" in data:
+                    if removed and not reattached and b"Installer missing:" in data:
+                        # The user reads what to do while the start waits.
+                        time.sleep(1)
+                        monitor.sendall(b"screendump hint.ppm\n")
+                        time.sleep(1)
                         monitor.sendall(b"device_add usb-storage,drive=late\n")
                         reattached = True
                 # A successful spawn alone misses faults on the first con_write.
@@ -126,6 +130,9 @@ def boot(iso, out, firmware, raw, keys, expected):
             assert match, serial
             if expected == "late":
                 assert reattached and re.search(rb"Installer found after [1-9]\d* USB rescans", data), serial
+                hint = subprocess.check_output(["tesseract", str(out / "hint.ppm"), "stdout", "--psm", "11"],
+                                               stderr=subprocess.DEVNULL, text=True)
+                assert "plug it in again" in " ".join(hint.split()), hint
             flags = match[1].split()
             assert b"setup" in flags and (b"iso_disk" if raw else b"iso_cd") in flags
             assert not raw or re.search(rb'\besp=\d+\b', match[1])
@@ -202,6 +209,7 @@ if __name__ == "__main__":
     parser.add_argument("iso", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--firmware", type=Path, default=Path("/usr/share/OVMF"))
+    parser.add_argument("--only", help="Comma-separated names of the starts to run")
     args = parser.parse_args()
     for name, usb, sequence, mode in [
         ("usb-ax201", True, ["esc"] + ["down"] * 11 + ["ret"], "ax201"),
@@ -217,5 +225,7 @@ if __name__ == "__main__":
         ("usb-late", True, ["v"], "late"),
         ("usb-text", True, ["n"], "text"),
     ]:
+        if args.only and name not in args.only.split(","):
+            continue
         boot(args.iso.resolve(), args.output.resolve() / name, args.firmware.resolve(),
              usb, sequence, mode)

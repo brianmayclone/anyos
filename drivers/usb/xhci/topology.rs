@@ -93,12 +93,16 @@ impl RootPort {
             }
         }
         if let Self::Pending(attempts) = self {
-            if *attempts < 3 {
-                *attempts += 1;
-                return (bound, true);
-            }
+            // Some devices need seconds after power on. Later attempts are
+            // rare, because each may wait for a timeout.
+            *attempts = attempts.saturating_add(1);
+            return (bound, matches!(*attempts, 1..=3 | 10 | 20 | 40));
         }
         (bound, false)
+    }
+
+    pub fn attempts(self) -> u8 {
+        if let Self::Pending(attempts) = self { attempts } else { 0 }
     }
 }
 
@@ -108,6 +112,10 @@ fn debounce_retry_and_replacement() {
     assert_eq!(p.scan(false, true, true, false), (false, false));
     for _ in 0..3 {
         assert_eq!(p.scan(false, true, false, false), (false, true));
+    }
+    for attempt in 4..=255 {
+        let again = matches!(attempt, 10 | 20 | 40);
+        assert_eq!(p.scan(false, true, false, false), (false, again));
     }
     assert_eq!(p.scan(false, true, false, false), (false, false));
     assert_eq!(p.scan(false, false, true, false), (false, false));

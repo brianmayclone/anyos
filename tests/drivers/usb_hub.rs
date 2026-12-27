@@ -12,3 +12,5 @@ enum UsbSpeed {
 mod protocol;
 #[path = "../../drivers/usb/xhci/topology.rs"]
 mod topology;
+#[path = "../../drivers/usb/xhci/link.rs"]
+mod link;
