@@ -303,6 +303,8 @@ struct WxeProcessState {
     console_modes: [u32; 2],
     /// Descriptors opened as CONIN$, see crt::open_console.
     console_inputs: Vec<u32>,
+    /// The LF of a line whose CR filled the buffer of ReadConsole.
+    console_line_feed: bool,
     created_filetime: u64,
     pd: u64,
     peb_base: u64,
@@ -398,6 +400,7 @@ pub fn register_process(init: WxeProcessInit) {
         rules: 0,
         console_modes: [0x1f7, 3],
         console_inputs: Vec::new(),
+        console_line_feed: false,
         created_filetime,
         pd: init.pd,
         peb_base: init.peb_base,
@@ -2513,7 +2516,10 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     }
     // The attributes that belong to a new file from the start.
     let marks = stack_arg(regs, 6).unwrap_or(0) as u32 & 0x27;
-    if creation == CREATE_ALWAYS && files::would_unhide(name_ptr, marks, wide) {
+    // Nobody could remove a new read-only file that is to go with its handle.
+    let stuck = temporary && marks & 1 != 0 && creation != OPEN_EXISTING && creation != TRUNCATE_EXISTING
+        && files::file_attributes(name_ptr, wide).is_err();
+    if stuck || creation == CREATE_ALWAYS && files::would_unhide(name_ptr, marks, wide) {
         trace::answered("open", &name, 5);
         write_user_u32(last_error_address(), 5); // ERROR_ACCESS_DENIED
         return INVALID_HANDLE_VALUE;
@@ -2532,7 +2538,9 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
         Ok((handle, info)) => {
             // Only for a new file. This handle keeps the access it was opened with.
             if info == FILE_CREATED && marks & 7 != 0 {
-                let _ = files::set_attributes(name_ptr, marks, wide);
+                if let Err(error) = files::set_attributes(name_ptr, marks, wide) {
+                    trace::answered("attributes of the new", &name, error);
+                }
             }
             if temporary {
                 sharing::delete_on_close(handle);

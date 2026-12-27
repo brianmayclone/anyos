@@ -44,12 +44,6 @@ u32 WIN(SendInput, 12) SendInput(u32 count, const void *events, int size) {
 }
 void WIN(mouse_event, 20) mouse_event(u32 flags, u32 x, u32 y, u32 data, uintptr_t extra) { (void)flags, (void)x, (void)y, (void)data, (void)extra; }
 
-int WIN(ReadConsoleA, 20) ReadConsoleA(u32 console, char *out, u32 count, u32 *done, const void *control) {
-    (void)console, (void)out, (void)count, (void)control;
-    if (done) *done = 0;
-    return fail(6);
-}
-
 // What a title bar shows. Without a caption its parts are not there.
 typedef struct {
     u32 size;

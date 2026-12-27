@@ -162,24 +162,26 @@ pub(super) fn wxe_console_write_a(handle: u64, buffer: u64, count_bytes: u64, wr
     1
 }
 
-/// ReadConsoleW: read one line of UTF-8 input and convert it to UTF-16.
+/// ReadConsoleW: one line of UTF-8 input as UTF-16. The terminal ends it with
+/// LF, the program gets CR LF. What does not fit comes with the next call.
 pub(super) fn wxe_console_read_w(handle: u64, buffer: u64, count_chars: u64, read_ptr: u64) -> u64 {
     // Lines have an echo again after the program has read single keys.
     super::console::keys(false);
     let Some(fd) = map_fd_handle(handle) else {
         return 0;
     };
-    let count = count_chars as usize;
-    if count == 0 {
-        if read_ptr != 0 {
-            let _ = write_user_u32(read_ptr, 0);
-        }
-        return 1;
-    }
-    let max_bytes = count.saturating_mul(4) + 8;
-    let mut line: Vec<u8> = Vec::new();
+    let count = count_chars as u32 as usize;
+    let mut units = 0usize;
+    let mut put = |unit: u16| {
+        let stored = units < count && write_user_u16(buffer + units as u64 * 2, unit);
+        units += usize::from(stored);
+        stored
+    };
+    let mut ended = count == 0 || line_feed_due(false) && put(10);
+    let mut character: Vec<u8> = Vec::new();
     let mut one = [0u8; 1];
-    loop {
+    let mut room = count;
+    while !ended {
         let n = crate::syscall::handlers::read_fd_kernel(fd, &mut one, true);
         if n == 0 {
             if crate::task::scheduler::user_retirement_requested() {
@@ -193,30 +195,41 @@ pub(super) fn wxe_console_read_w(handle: u64, buffer: u64, count_chars: u64, rea
         if n != 1 {
             break;
         }
-        let c = one[0];
-        if c == b'\r' {
-            continue;
+        match one[0] {
+            b'\r' => continue,
+            b'\n' => {
+                put(13);
+                if !put(10) {
+                    line_feed_due(true);
+                }
+                break;
+            }
+            byte => character.push(byte),
         }
-        line.push(c);
-        if c == b'\n' || line.len() >= max_bytes {
-            break;
+        let text = match core::str::from_utf8(&character) {
+            Ok(text) => text.chars().next(),
+            Err(error) if error.error_len().is_none() && character.len() < 4 => continue,
+            Err(_) => None,
+        };
+        let mut pair = [0u16; 2];
+        for unit in text.unwrap_or('\u{fffd}').encode_utf16(&mut pair) {
+            ended |= !put(*unit);
+            room = room.saturating_sub(1);
         }
-    }
-    let text = String::from_utf8_lossy(&line).into_owned();
-    let mut units = 0usize;
-    for u in text.encode_utf16() {
-        if units >= count {
-            break;
-        }
-        if !write_user_u16(buffer + (units as u64) * 2, u) {
-            break;
-        }
-        units += 1;
+        character.clear();
+        ended |= room == 0;
     }
     if read_ptr != 0 {
         let _ = write_user_u32(read_ptr, units as u32);
     }
     1
+}
+
+/// Whether the last line still owes its LF. Stores the new state.
+fn line_feed_due(now: bool) -> bool {
+    let Some(pd) = current_process_pd() else { return false };
+    let mut processes = WXE_PROCESSES.lock();
+    processes.iter_mut().find(|p| p.pd == pd).is_some_and(|p| core::mem::replace(&mut p.console_line_feed, now))
 }
 
 fn console_error(code: u32) -> u64 {

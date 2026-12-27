@@ -154,6 +154,11 @@ pub fn run_cli(raw: &str) {
             let mut skip = 1;
             let mut build = DEFAULT_BUILD;
             loop {
+                if argv.get(skip) == Some(&"--status") {
+                    SHOW_STATUS.store(true, core::sync::atomic::Ordering::Relaxed);
+                    skip += 1;
+                    continue;
+                }
                 match (argv.get(skip).copied(), argv.get(skip + 1).copied()) {
                     (Some("--env"), Some(entry)) if windows_env(entry) => {}
                     (Some("--env"), _) => {
@@ -170,13 +175,13 @@ pub fn run_cli(raw: &str) {
                 skip += 2;
             }
             let argv = &argv[skip - 1..];
-            let started = if argv.get(1) == Some(&"--") {
+            let code = if argv.get(1) == Some(&"--") {
                 let text = raw.split_once(" -- ").map_or("", |(_, rest)| rest.trim_start());
                 let (path, tail) = text.split_once(" -- ").unwrap_or((text, ""));
                 let path = path.trim().trim_matches('"');
                 if path.is_empty() {
                     log_error!("wxe run: missing PE path");
-                    false
+                    None
                 } else {
                     run(&config, build, &[path, tail])
                 }
@@ -185,9 +190,7 @@ pub fn run_cli(raw: &str) {
             } else {
                 run(&config, build, &argv[1..])
             };
-            if !started {
-                process::exit(1);
-            }
+            process::exit(code.map_or(1, reported));
         }
         Some("apps") => {
             if !crate::start_menu::sync(&config, true) {
@@ -270,6 +273,7 @@ fn usage() {
     println!("  wxe run [--compat-build 17763|19041] <windows-pe> [args...]");
     println!("  wxe run -- <path with spaces> [-- args...]");
     println!("  wxe run --env NAME=VALUE ...    (repeatable, before the other options)");
+    println!("  wxe run --status ...    (print the exit code of the program into a pipe or file, too)");
     println!("  wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]    (installed x64 Geekbench 7)");
     println!("  wxe gimp [--version]    (installed x64 GIMP)");
     println!("  wxe shell");
@@ -844,15 +848,26 @@ fn windows_env(entry: &str) -> bool {
 /// The Windows build that programs see unless the caller selects another.
 const DEFAULT_BUILD: &str = "19041";
 
-fn run(config: &WxeConfig, build: &str, args: &[&str]) -> bool {
+/// `wxe run --status`: the line with the exit code is wanted in any case.
+static SHOW_STATUS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The exit code of a Windows program as that of `wxe run`. The last three
+/// numbers mean something else to whoever waits, so -1, -2 and -3 become 255,
+/// 254 and 253, as in other shells.
+fn reported(code: u32) -> u32 {
+    if code >= u32::MAX - 2 { code & 0xff } else { code }
+}
+
+/// Runs a program to its end. `None` if it did not start.
+fn run(config: &WxeConfig, build: &str, args: &[&str]) -> Option<u32> {
     let Some(path) = args.first() else {
         log_error!("wxe run: missing PE path");
-        return false;
+        return None;
     };
     wait_for_registry();
     if let Some(message) = crate::registry_store::trouble() {
         log_error!("wxe run: {}", message);
-        return false;
+        return None;
     }
     let native_path = program_path(config, path);
     // cmd.exe runs batch files, as it does for programs that start them.
@@ -860,7 +875,7 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> bool {
     let (native_path, batch) = if kind.eq_ignore_ascii_case(".cmd") || kind.eq_ignore_ascii_case(".bat") {
         let Some(inside) = native_path.strip_prefix(config.drive_c.trim_end_matches('/')) else {
             log_error!("wxe run: a batch file must be on drive C:");
-            return false;
+            return None;
         };
         let file = inside.replace('/', "\\");
         (join_native(&config.system32(), "cmd.exe"), Some(alloc::format!("/c \"\"C:{}\" {}\"", file, join_args(&args[1..]))))
@@ -869,13 +884,12 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> bool {
     };
     let line = batch.as_deref().map(|line| [line]);
     let arguments = line.as_ref().map_or(&args[1..], |line| &line[..]);
-    // Report launcher failures to the shell. A started PE reports its own
-    // exit code separately, including for nonzero application-specific results.
     // The launcher is short-lived. Keep this selector out of the Windows
     // arguments, the persistent configuration and the shared DLL directory.
-    ensure_runtime(config)
-        && anyos_std::env::set("WXE_COMPAT_BUILD", build) == 0
-        && launch(&native_path, arguments).is_some()
+    if !ensure_runtime(config) || anyos_std::env::set("WXE_COMPAT_BUILD", build) != 0 {
+        return None;
+    }
+    launch(&native_path, arguments)
 }
 
 fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
@@ -903,9 +917,12 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
         return None;
     }
     let code = process::waitpid(tid);
-    // Keep the entire status in one write when the kernel is logging exits.
-    let status = alloc::format!("wxe run: process {} exited with {}\n", tid, code);
-    anyos_std::io::_print_str(&status);
+    // It is not part of what the program says, so it stays out of its file.
+    if fs::isatty(1) == 1 || SHOW_STATUS.load(core::sync::atomic::Ordering::Relaxed) {
+        // Keep the entire status in one write when the kernel is logging exits.
+        let status = alloc::format!("wxe run: process {} exited with {}\n", tid, code);
+        anyos_std::io::_print_str(&status);
+    }
     // It may have been a setup program.
     crate::start_menu::sync(&config, false);
     Some(code)

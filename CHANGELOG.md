@@ -52,7 +52,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows installers from a download:** a `.msi` package asks before it installs and says when it is done, and that of PuTTY no longer counts as damaged. If a Windows program cannot start because the download is incomplete, the file is damaged or it is made for another processor, a message says so.
 - **Files open with installed Windows programs.** The file types that a program registers appear in *Open With* and in the Finder, and go away when the program is removed. Your own choice for a file type stays.
 - **Notepad++ and 7-Zip look complete.** Tool bars with their pictures, status bars and address fields of Windows programs are shown as on Windows, and the entries of tool bars explain themselves under the pointer.
-- **Windows programs in scripts:** `wxe run tool.exe < in > out` no longer writes the input into the output, and the output starts with what the program says.
+- **Windows programs in scripts:** `wxe run tool.exe < in > out` no longer writes the input into the output, and the output is exactly what the program writes. `wxe run` ends with the exit code of the program.
+- **Windows console programs read lines** as on Windows. 32-bit programs could not ask for input before.
 - **Windows programs ask for folders.** Buttons such as *Browse...* in installers and in 7-Zip open the dialog of anyOS for a folder. The dialogs for files begin where the program wants, show the file types it can read and take several files at once.
 - **Windows programs let you choose fonts and colors.** The buttons for a font or a color, as in PuTTY and Notepad++, open a dialog with a sample. Texts that are too long for their place end with dots.
 - **Double clicks reach Windows programs.** Many of them, such as 7-Zip, only selected an entry before instead of opening it.

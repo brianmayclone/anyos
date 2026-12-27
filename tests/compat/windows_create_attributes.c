@@ -43,6 +43,12 @@ void mainCRTStartup(void) {
     CHECK((h = make(EXISTING, READ_ONLY | HIDDEN)) != NONE && CloseHandle(h) && !marks());
     CHECK((h = make(OPEN_OR_NEW, READ_ONLY | HIDDEN)) != NONE && GetLastError() == 183 && CloseHandle(h) && !marks() && size(3));
     clean();
+    // A new read-only file cannot go with its handle, and none stays behind.
+    const U gone = 0x04000000;
+    CHECK(make(NEW, READ_ONLY | gone) == NONE && GetLastError() == 5 && GetFileAttributesW(FILE_W) == UINT32_MAX);
+    CHECK(make(ALWAYS, READ_ONLY | gone) == NONE && GetLastError() == 5 && make(OPEN_OR_NEW, READ_ONLY | gone) == NONE);
+    CHECK(GetFileAttributesW(FILE_W) == UINT32_MAX);
+    CHECK((h = make(NEW, HIDDEN | gone)) != NONE && marks() == HIDDEN && CloseHandle(h) && GetFileAttributesW(FILE_W) == UINT32_MAX);
     // Hidden and system.
     CHECK((h = CreateFileA("C:\\wxe-marks.txt", 0x40000000, 3, 0, OPEN_OR_NEW, HIDDEN | SYSTEM, 0)) != NONE && !GetLastError());
     CHECK(WriteFile(h, "abc", 3, &n, 0) && CloseHandle(h) && marks() == (HIDDEN | SYSTEM));
