@@ -123,8 +123,8 @@ Rules from the review by anyOS Drivers:
     are no visits on it.
 
 Remote access during a visit: the remote desktop (`rdpd`) needs somebody who is
-signed in, so it is closed. **Still open:** VNC (`vncd`), if the owner switched
-it on, also shows this session, as it shows the sign-in. anyOS installs no
+signed in, so it is closed. VNC (`vncd`) ends its connections when a visit
+begins and closes new ones at once (`tests/assist/vnc.py`). anyOS installs no
 update by itself, only `cron` renews the list of trusted authorities.
 
 The kernel part is `kernel/src/drivers/module/visit.rs` with the rules in

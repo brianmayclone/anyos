@@ -12,6 +12,7 @@ and the file with the secret of the desk everything goes over the real relay,
 and the image has to be built with ASSIST_RELAY=firebase. The pictures are for
 looking at them.
 """
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -183,6 +184,34 @@ def exercise(guest, socket, desk, folder, crash):
     print("PASS see the pictures")
 
 
+@contextmanager
+def developer(folder, firebase=None):
+    """The desk and a relay for it. Returns the address of the desk."""
+    folder.mkdir()
+    secret, address = firebase or folder / "secret", "firebase"
+    if not firebase:
+        secret.write_text("desk")
+        address = "http://127.0.0.1:8894"
+    claude = folder / "claude"  # only so that there is a key for its tools
+    claude.write_text("#!/bin/sh\nexec sleep 600\n")
+    claude.chmod(0o700)
+    started = []
+    try:
+        if not firebase:
+            relay, _ = program("python3", SOURCE / "tests/assist/relay.py", "--port", 8894, "--secret", "desk", "--wait", 5)
+            started.append(relay)
+        desk, address = program(DESK, "--port", 0, "--relay", address, "--secret", secret,
+                                "--folder", folder, "--claude", claude)
+        started.append(desk)
+        yield address
+    finally:
+        for process in reversed(started):
+            process.kill()
+            process.wait()
+        for session in (folder / "sessions").glob("*"):
+            subprocess.run(["tmux", "kill-session", "-t", f"=assist-{session.name}"], capture_output=True)
+
+
 def main():
     cli = parser()
     cli.add_argument("--crash", action="store_true")
@@ -193,37 +222,14 @@ def main():
     subprocess.run(["iasl", "-p", out / "battery", SOURCE / "tests/assist/battery.asl"], check=True, capture_output=True)
     args.adjust_qemu = lambda cmd: [*(c for c in cmd if c != "-no-reboot"), "-acpitable", f"file={out / 'battery.aml'}",
                                     "-chardev", "null,id=plug", "-device", "isa-serial,chardev=plug,iobase=0x2e8,irq=5,index=3"]
-    folder = out / "desk"
-    folder.mkdir()
-    secret, address = args.firebase or folder / "secret", "firebase"
-    if not args.firebase:
-        secret.write_text("desk")
-        address = "http://127.0.0.1:8894"
-    claude = folder / "claude"  # only so that there is a key for its tools
-    claude.write_text("#!/bin/sh\nexec sleep 600\n")
-    claude.chmod(0o700)
-    started = []
-    try:
-        if not args.firebase:
-            relay, _ = program("python3", SOURCE / "tests/assist/relay.py", "--port", 8894, "--secret", "desk", "--wait", 5)
-            started.append(relay)
-        desk, address = program(DESK, "--port", 0, "--relay", address, "--secret", secret,
-                                "--folder", folder, "--claude", claude)
-        started.append(desk)
-        socket = str(out / "qmp")
-        with boot(args, args.image, qmp=socket, online=True, standard_user=True, fresh=True) as guest:
-            try:
-                exercise(guest, socket, address, folder, args.crash)
-            except Exception:
-                guest.screenshot("failed")
-                raise
-    finally:
-        for process in reversed(started):
-            process.kill()
-            process.wait()
-        for session in (folder / "sessions").glob("*"):
-            subprocess.run(["tmux", "kill-session", "-t", f"=assist-{session.name}"], capture_output=True)
-        shutil.rmtree(folder / "sessions", ignore_errors=True)
+    socket = str(out / "qmp")
+    with developer(out / "desk", args.firebase) as address, \
+            boot(args, args.image, qmp=socket, online=True, standard_user=True, fresh=True) as guest:
+        try:
+            exercise(guest, socket, address, out / "desk", args.crash)
+        except Exception:
+            guest.screenshot("failed")
+            raise
 
 
 if __name__ == "__main__":

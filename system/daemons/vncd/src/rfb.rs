@@ -1226,6 +1226,11 @@ pub fn run_session(sock: u32, cfg: &VncConfig, comp_chan: u32) {
     loop {
         // ── Phase A: drain ALL queued client messages (non-blocking) ────────
         loop {
+            // Nobody else watches or types during a visit for drivers.
+            if anyos_std::driver_visit::restarts().is_some() {
+                net::tcp_close(sock);
+                return;
+            }
             // Check if data is available before calling the blocking tcp_recv.
             // tcp_recv blocks for up to 3 s in the kernel; polling first
             // avoids burning CPU in the kernel's poll_yield loop.

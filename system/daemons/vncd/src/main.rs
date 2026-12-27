@@ -204,8 +204,8 @@ fn main() {
             continue;
         }
 
-        if !cfg.enabled {
-            // Accepted a connection while disabled — close immediately.
+        if !cfg.enabled || anyos_std::driver_visit::restarts().is_some() {
+            // Disabled meanwhile, or a visit for drivers — close immediately.
             net::tcp_close(sock);
             continue;
         }
