@@ -189,7 +189,7 @@ fn damaged(kind: usize) -> Result<bool, FsError> {
     match kind {
         0 => fs.write_fat_entry(dir, dir)?,
         1 => fs.write_fat_entry(dir, 400)?,
-        2 => fs.mark_cluster_free(dir - 2),
+        2 => { fs.clear_cluster(dir - 2); }
         _ => {
             let mut data = vec![0u8; CLUSTER];
             fs.read_cluster(parent, &mut data)?;
@@ -211,6 +211,7 @@ fn damaged(kind: usize) -> Result<bool, FsError> {
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
+    super::order::ACROSS_SECTORS.store(true, core::sync::atomic::Ordering::Relaxed);
     crate::drivers::storage::blockdev::mark_removable(DISK);
     crate::drivers::storage::register_device_io(DISK, read, write);
     for clusters in 1..4 {
@@ -236,4 +237,5 @@ pub(crate) fn test(ctx: &mut TestContext) {
     }
     crate::drivers::storage::unregister_device_io(DISK);
     *MEDIUM.lock() = Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 };
+    super::order::ACROSS_SECTORS.store(false, core::sync::atomic::Ordering::Relaxed);
 }

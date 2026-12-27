@@ -79,6 +79,11 @@ impl ExFatFs {
             return Ok(());
         }
         let mut source = self.place(old_parent, old_name)?;
+        if source.found.attributes & ATTR_DIRECTORY != 0 && self.is_growing(source.found.first_cluster) {
+            // Its size is about to change.
+            self.link_barrier()?;
+            source = self.place(old_parent, old_name)?;
+        }
         let found = source.found;
         if found.unwritten || self.pinned_swap.contains(&found.first_cluster) {
             return Err(FsError::PermissionDenied);
@@ -108,7 +113,14 @@ impl ExFatFs {
         }
 
         let (set, entry) = self.renamed_set(&source, &utf16)?;
-        if let Some(target) = target {
+        if found.contiguous {
+            // This can have changed the folder.
+            source = self.place(old_parent, old_name)?;
+        }
+        if let Some(mut target) = target {
+            if found.contiguous {
+                target = self.place(new_parent, new_name)?;
+            }
             return self.replace(source, old_parent, old_name, target, new_parent, new_name, &set, entry);
         }
         let fits = old_parent == new_parent && set.len() <= source.range().len();

@@ -680,6 +680,12 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             }
             crate::drivers::awake::take()
         }
+        // Count as activity once: 1 display, 2 system. For everybody, as
+        // Windows programs may do this too. It ends by itself.
+        24 => {
+            crate::drivers::awake::touch(buf_ptr as u32);
+            0
+        }
         _ => u32::MAX,
     }
 }

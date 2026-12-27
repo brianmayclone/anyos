@@ -72,6 +72,9 @@ pub(crate) mod nvme {
     pub fn flush(_disk: u8) -> bool {
         false
     }
+    pub fn write_runs(_disk: u8, _runs: &[(u32, &[u8])]) -> bool {
+        false
+    }
     pub fn owns(_disk: u8) -> bool {
         false
     }

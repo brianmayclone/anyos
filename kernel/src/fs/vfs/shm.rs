@@ -604,8 +604,12 @@ pub(super) fn reopen(file: Arc<Anonymous>, flags: FileFlags, mode: u16) -> Resul
 
 fn description(file: Arc<Anonymous>, flags: FileFlags, mode: u16) -> Result<u32, FsError> {
     let size = file.data.lock().object.size;
+    let many = crate::task::scheduler::current_fd_many();
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    if !state.has_slot(many) {
+        return Err(FsError::TooManyOpenFiles);
+    }
     let fd = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     state.open_files[fd as usize] = Some(OpenFile {
         dos_attrs: 0,

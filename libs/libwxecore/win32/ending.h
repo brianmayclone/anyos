@@ -3,7 +3,14 @@
 // surface goes first, in one step for the whole tree. Until WM_NCDESTROY each
 // window still exists for its program: it keeps its thread, parent, class and
 // last place. WM_DESTROY goes from the parent down, WM_NCDESTROY back up.
-enum { ENDING_WAITS = 1, ENDING_TOLD = 2, ENDING_LAST = 3 };
+//
+// A program can call DestroyWindow for a window that is hearing WM_DESTROY.
+// Like on Windows it hears WM_DESTROY again and then WM_NCDESTROY, and the
+// window is gone when the inner call returns: the program frees its data then.
+// Only one such second round takes place. The number of a window can belong to
+// a new one right after that, so every window is released together with its
+// last message and the outer call leaves the number alone.
+enum { ENDING_WAITS = 1, ENDING_TOLD = 2, ENDING_AGAIN = 3, ENDING_LAST = 4 };
 void wxe_depart(uintptr_t);
 void wxe_departed(uintptr_t);
 
@@ -80,16 +87,20 @@ void wxe_end_messages(const uintptr_t *list, unsigned n, unsigned first) {
         u32 proc;
         if (!ending_step(list[i], ENDING_LAST)) continue;
         if ((proc = wxe_own_proc(list[i]))) ((EndingProc)proc)(list[i], 0x82, 0, 0);
-        if (i) unbind_window(list[i]);
+        unbind_window(list[i]);
+        wxe_departed(list[i]);
     }
 }
-// DestroyWindow for a window whose parent is going already.
+// DestroyWindow for a window that is going already, or whose parent is.
 int wxe_end_early(uintptr_t h) {
     uintptr_t list[WINDOWS];
     unsigned n = 0;
+    int again = 0;
     enter();
     Owner *w = h ? find_window(h) : NULL;
-    if (w && w->tid == me() && w->ending == ENDING_WAITS) {
+    if (w && w->tid == me() && w->ending && w->ending < ENDING_AGAIN) {
+        again = w->ending == ENDING_TOLD;
+        if (again) w->ending = ENDING_AGAIN;
         list[n++] = h;
         for (unsigned k = 0; k < n; ++k)
             for (unsigned i = 0; i < WINDOWS && n < WINDOWS; ++i)
@@ -97,17 +108,34 @@ int wxe_end_early(uintptr_t h) {
                     list[n++] = owners[i].h;
     }
     leave();
+    u32 proc = again ? wxe_own_proc(h) : 0;
+    if (proc) ((EndingProc)proc)(h, 2, 0, 0);
     wxe_end_messages(list, n, 0);
-    if (n) unbind_window(h);
     return 1;
 }
 #else
 uintptr_t wxe_class_proc(uintptr_t, u32, uintptr_t, uintptr_t);
+// Whether the number of an ended window belongs to a new one by now.
+static int number_reused(uintptr_t h, u32 serial) {
+    enter();
+    Window64 *b = serial ? binding(h) : NULL;
+    int reused = b && b->serial != serial;
+    leave();
+    return reused;
+}
 int wxe_end_early(uintptr_t h) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
-    int waits = b && b->proc && b->tid == me() && b->ending == ENDING_WAITS && ending_parent(b);
+    int own = b && b->proc && b->tid == me();
+    int waits = own && b->ending == ENDING_WAITS && ending_parent(b);
+    int again = own && b->ending == ENDING_TOLD;
+    u32 serial = own ? b->serial : 0;
+    if (again) b->ending = ENDING_AGAIN;
     leave();
+    if (again) {
+        wxe_class_proc(h, 2, 0, 0);
+        if (!number_reused(h, serial)) wxe_gdi_destroy(h);
+    }
     if (waits) {
         // A child that moved between windows can have a surface of its own.
         // Its native end calls the class procedure as well.

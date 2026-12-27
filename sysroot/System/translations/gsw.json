@@ -4593,7 +4593,7 @@
   "Geekbench package verification failed.": "D Prüefig vom Geekbench-Paket isch fehlgschlage.",
   "3D modeling and rendering with Cycles.": "3D-Modellierig und Rendering mit Cycles.",
   "Image editor with layers, brushes and filters.": "Bildbearbeitig mit Ebene, Pinsle und Filter.",
-  "Writer, Calc, Draw and Impress.": "Writer, Calc, Draw und Impress.",
+  "Writer, Calc, Draw and Impress. Starting a slide show in Impress crashes it.": "Writer, Calc, Draw und Impress. Impress stürzt ab, wenn me e Präsentation startet.",
   "Multitrack audio editor. WAV import, editing and playback tested. Recording is unavailable.": "Mehrspur-Audioeditor. WAV-Import, Bearbeitig und Wiedergab gtestet. Ufnahme sind no nöd möglich.",
   "A plug-in helper can close unexpectedly on exit.": "Bim Beände cha en Hilfsprozäss für Plug-ins abstürze.",
   "LXE downloads the official Linux package and verifies it before installation.": "LXE ladt s offiziell Linux-Paket ab und prüeft's vor dr Installation.",

@@ -237,6 +237,7 @@ struct LibGl {
     shadow_get_unit: extern "C" fn() -> u32,
     shadow_get_texture: extern "C" fn() -> u32,
     shadow_get_map_size: extern "C" fn() -> u32,
+    shadow_set_map_size: Option<extern "C" fn(u32) -> u32>,
     // Math
     math_sin: extern "C" fn(f32) -> f32,
     math_cos: extern "C" fn(f32) -> f32,
@@ -398,6 +399,7 @@ pub fn init() -> bool {
             shadow_get_unit: resolve(&handle, "gl_shadow_get_unit"),
             shadow_get_texture: resolve(&handle, "gl_shadow_get_texture"),
             shadow_get_map_size: resolve(&handle, "gl_shadow_get_map_size"),
+            shadow_set_map_size: dl_sym(&handle, "gl_shadow_set_map_size").map(|p| core::mem::transmute(p)),
             math_sin: resolve(&handle, "gl_math_sin"),
             math_cos: resolve(&handle, "gl_math_cos"),
             math_tan: resolve(&handle, "gl_math_tan"),
@@ -998,6 +1000,12 @@ pub fn shadow_get_texture() -> u32 {
 /// Resolution of the internally managed shadow map.
 pub fn shadow_get_map_size() -> u32 {
     (lib().shadow_get_map_size)()
+}
+
+/// Wish for a shadow map of 1024, 2048 or 4096 pixels. Returns the size that
+/// is used, 1024 where the processor draws it.
+pub fn shadow_set_map_size(size: u32) -> u32 {
+    lib().shadow_set_map_size.map_or_else(shadow_get_map_size, |set| set(size))
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

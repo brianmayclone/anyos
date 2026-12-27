@@ -528,6 +528,20 @@ and run new code at places in memory that change hands. It ends with `all ok`.
 of ETC2, EAC and ASTC and compares every texel with Mesa's own decoders. It needs the patched
 source of Mesa and its build folder, runs on the processor and ends with `PASS`.
 
+## Display that stays on
+
+`awake` keeps the display on like a player of films, a tap pauses it. Start QEMU with the
+table [panel.asl](../power/panel.asl) and `-device isa-debugcon,iobase=0x402`, which writes `d`
+when the display goes dark. Choose one minute in **Settings**, **Power**. While the app plays
+in front, the display stays on. It goes dark a minute after pausing, minimizing, locking the
+computer, closing the app and `killall axe`.
+
+The key W holds a wake lock that is never given back, like a download that hangs. For this
+part also load [battery.asl](../power/battery.asl), choose one minute for the display and for
+sleep on battery, and build `axe` with a shorter `LONGEST_MS` in `src/session/awake.rs`, for
+example three minutes. Pause, then press W: the display goes dark after a minute, the computer
+sleeps one minute after the limit and not before. Without the app it sleeps after one minute.
+
 ## Windows of the shared services
 
 `partner` is a small app that opens windows of microG and shows what comes back.

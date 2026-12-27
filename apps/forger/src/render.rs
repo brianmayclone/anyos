@@ -273,6 +273,8 @@ pub struct Renderer {
     sight: Option<f32>,
     pub shadow_strength: f32,
     pub shadow_softness_scale: f32,
+    /// Size of the shadow map to ask for.
+    pub shadow_map: u32,
     shade: shade::Shade,
     skies: skies::Skies,
     /// Share of the light of the sky around the eye.
@@ -773,6 +775,7 @@ impl Renderer {
             sight: None,
             shadow_strength: 0.72,
             shadow_softness_scale: 1.5,
+            shadow_map: 1024,
             shade: shade::Shade::default(),
             skies: skies::Skies::default(),
             bright: 1.0,
@@ -920,10 +923,11 @@ impl Renderer {
         self.bright += (self.skies.at([cam_x, cam_y, cam_z]) - self.bright) * 0.12;
         let fog_start = (fog_start / self.bright.max(0.04)).min(fog_end * 0.95).max(fog_start);
         let (fog_start, fog_end) = if self.under { (0.5, DIM) } else { (fog_start, fog_end) };
-        let shadow_radius = (self.fog_distance * 0.9).max(18.0).min(42.0);
+        let shadow_map = gl::shadow_set_map_size(self.shadow_map).max(1);
+        let shadow_radius = (self.fog_distance * 0.9).max(18.0).min(shade::reach(shadow_map));
         // Anchor the shadow volume to the player. Keep its origin stable
         // between texel boundaries instead of shifting it on every step.
-        let texel = (2.0 * shadow_radius) / gl::shadow_get_map_size().max(1) as f32;
+        let texel = (2.0 * shadow_radius) / shadow_map as f32;
         let shadow_target = [cam_x, cam_y, cam_z].map(|p| gl::floor(p / texel + 0.5) * texel);
         let shadow_distance = shadow_radius + 18.0;
         let shadow_light_x = shadow_target[0] + sun.dir[0] * shadow_distance;
@@ -1497,6 +1501,7 @@ impl Renderer {
         self.sight = old.sight;
         self.shadow_strength = old.shadow_strength;
         self.shadow_softness_scale = old.shadow_softness_scale;
+        self.shadow_map = old.shadow_map;
         self.set_reflections(old.raytrace_enabled);
         self.set_rays(old.traced.on);
         self.smoothing = old.smoothing;
@@ -1691,7 +1696,8 @@ impl Renderer {
         self.target_fog_distance = distance;
     }
 
-    pub fn set_shadow_quality(&mut self, strength: f32, softness_scale: f32) {
+    pub fn set_shadow_quality(&mut self, strength: f32, softness_scale: f32, map: u32) {
+        self.shadow_map = map;
         self.shadow_strength = strength;
         self.shadow_softness_scale = softness_scale;
     }

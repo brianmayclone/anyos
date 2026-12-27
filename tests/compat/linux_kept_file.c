@@ -92,7 +92,8 @@ int main(int argc, char **argv) {
     long long before = space();
     CHECK(!unlink(name) && open(name, O_RDONLY) < 0);
     double from = now();
-    while (space() - before < SIZE * 9LL / 10) { CHECK(now() - from < 5000); usleep(20000); }
+    // Others write meanwhile, such as a download, and use up some of it again.
+    while (space() - before < SIZE / 2) { CHECK(now() - from < 5000); usleep(20000); }
     printf("linux_kept_file: space free after %.0f ms\n", now() - from);
     fill(name, 6, O_TRUNC);
     look(6, SIZE);

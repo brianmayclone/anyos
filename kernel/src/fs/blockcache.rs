@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 pub(crate) mod large_reads;
+pub(crate) mod order;
 
 /// Physical pages held by the reclaimable block buffers. The fixed sector
 /// cache below is kernel heap storage and cannot be returned to the VM.
@@ -23,6 +24,13 @@ pub(crate) fn buffer_frames() -> usize {
 
 /// Number of cached sectors. 16384 × 512 = 8 MiB cache.
 const CACHE_SECTORS: usize = 16384;
+
+/// Sectors compared under one lock after they were written.
+const FLUSH_PART: usize = 64;
+
+/// What a flush gives to the drive at once.
+const FLUSH_RUNS: usize = 32;
+const FLUSH_SECTORS: usize = 1024;
 
 /// Flush dirty data before write-back pressure gets close to eviction.
 const DIRTY_FLUSH_HIGH_WATERMARK: u32 = (CACHE_SECTORS as u32 * 3) / 4;
@@ -115,6 +123,8 @@ struct CacheEntry {
     tick: u32,
     /// Dirty flag — if true, must be flushed before eviction.
     dirty: bool,
+    /// Refers to other things on the disk, see `order`.
+    late: bool,
 }
 
 /// Global block cache with hash-accelerated LRU.
@@ -157,6 +167,7 @@ impl BlockCache {
                 key_check: 0,
                 tick: 0,
                 dirty: false,
+                late: false,
             });
         }
         self.hash_table = vec![EMPTY; HASH_SIZE];
@@ -390,6 +401,7 @@ impl BlockCache {
                 let n = data.len().min(512);
                 self.data[index][..n].copy_from_slice(&data[..n]);
                 slot.dirty = dirty;
+                slot.late = false;
             }
             self.tick = self.tick.wrapping_add(1);
             slot.tick = self.tick;
@@ -429,6 +441,7 @@ impl BlockCache {
         }
         self.set_slot_key(victim, key);
         self.slots[victim].dirty = dirty;
+        self.slots[victim].late = false;
         self.tick = self.tick.wrapping_add(1);
         self.slots[victim].tick = self.tick;
 
@@ -460,7 +473,7 @@ impl BlockCache {
                     break;
                 }
             }
-            if dirty && self.slots[i].tick < min_dirty_tick {
+            if dirty && !self.slots[i].late && self.slots[i].tick < min_dirty_tick {
                 min_dirty_tick = self.slots[i].tick;
                 dirty_victim = Some(i);
             }
@@ -482,17 +495,16 @@ impl BlockCache {
                 self.next_free_hint = (i + 1) % len;
                 return Some(i);
             }
-            if self.slots[i].tick < min_dirty_tick {
+            if !self.slots[i].late && self.slots[i].tick < min_dirty_tick {
                 min_dirty_tick = self.slots[i].tick;
                 dirty_victim = Some(i);
             }
         }
 
-        if let Some(i) = dirty_victim {
-            self.next_free_hint = (i + 1) % len;
-            return Some(i);
-        }
-        None
+        // Writers flush long before every place holds an entry of a folder.
+        let i = dirty_victim.unwrap_or(self.next_free_hint);
+        self.next_free_hint = (i + 1) % len;
+        Some(i)
     }
 
     /// Insert multiple consecutive sectors from a buffer.
@@ -906,6 +918,10 @@ pub fn invalidate_disk(disk_id: u8) {
 /// Insert sectors as dirty (write-back caching). The data is cached in RAM
 /// and will be written to disk later during writeback.
 pub fn write_back(disk_id: u8, lba: u32, count: u32, data: &[u8]) {
+    write_back_as(disk_id, lba, count, data, order::When::First)
+}
+
+pub(crate) fn write_back_as(disk_id: u8, lba: u32, count: u32, data: &[u8], when: order::When) {
     if !CACHE_READY.load(Ordering::Acquire) {
         return;
     }
@@ -926,12 +942,19 @@ pub fn write_back(disk_id: u8, lba: u32, count: u32, data: &[u8]) {
     let mut accepted = 0u32;
     {
         let mut cache = BLOCK_CACHE.lock();
+        let late = order::is_late(disk_id, when);
         for i in 0..count {
             let offset = i as usize * 512;
             if offset + 512 <= data.len() {
                 if let Some(ev) = cache.insert_dirty(disk_id, lba + i, &data[offset..offset + 512])
                 {
                     evicted.push(ev);
+                }
+                if late {
+                    if let Some(idx) = cache.find_hash_index(BlockCache::make_key(disk_id, lba + i)) {
+                        let slot = cache.hash_table[idx] as usize;
+                        cache.slots[slot].late = true;
+                    }
                 }
                 accepted += 1;
             }
@@ -974,6 +997,85 @@ pub fn should_flush_before_write_back(disk_id: u8, incoming_count: u32) -> bool 
     dirty.saturating_add(incoming_count) >= DIRTY_FLUSH_HIGH_WATERMARK
 }
 
+/// A changed sector as it was when the flush began.
+struct DirtyCopy {
+    key: u64,
+    lba: u32,
+    slot: usize,
+    late: bool,
+    data: [u8; 512],
+}
+
+/// Tests of what happens without memory for the copies
+#[cfg(feature = "kunit")]
+pub(crate) static NO_ROOM: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Write runs of consecutive sectors and mark them as clean. Returns how many
+/// sectors reached the disk.
+fn flush_runs(disk_id: u8, snapshot: &[DirtyCopy], runs: &[core::ops::Range<usize>]) -> u32 {
+    // No cache lock while the disk works: the copies are ours.
+    let sectors: usize = runs.iter().map(|r| r.len()).sum();
+    let mut buf = Vec::new();
+    let room = buf.try_reserve_exact(sectors * 512).is_ok();
+    #[cfg(feature = "kunit")]
+    let room = room && !NO_ROOM.load(Ordering::Acquire);
+    // The memory can only get free if the cache does. Halves need less, and a
+    // single sector needs none.
+    if !room && sectors > 1 {
+        if let [run] = runs {
+            let middle = run.start + run.len() / 2;
+            return flush_runs(disk_id, snapshot, &[run.start..middle])
+                + flush_runs(disk_id, snapshot, &[middle..run.end]);
+        }
+        let (some, others) = runs.split_at(runs.len() / 2);
+        return flush_runs(disk_id, snapshot, some) + flush_runs(disk_id, snapshot, others);
+    }
+    if !room {
+        let snap = &snapshot[runs[0].start];
+        let ok = crate::drivers::storage::write_sectors_direct_on_disk(disk_id, snap.lba, 1, &snap.data);
+        return clean_runs(snapshot, runs, &[ok]);
+    }
+    for snap in runs.iter().flat_map(|r| &snapshot[r.clone()]) {
+        buf.extend_from_slice(&snap.data);
+    }
+    let mut rest = &buf[..];
+    let writes: Vec<(u32, &[u8])> = runs.iter().map(|r| {
+        let (data, after) = rest.split_at(r.len() * 512);
+        rest = after;
+        (snapshot[r.start].lba, data)
+    }).collect();
+    clean_runs(snapshot, runs, &crate::drivers::storage::write_back_runs(disk_id, &writes))
+}
+
+/// Returns how many sectors are written.
+fn clean_runs(snapshot: &[DirtyCopy], runs: &[core::ops::Range<usize>], written: &[bool]) -> u32 {
+    // Reconcile dirty flags under the lock, checking key identity per slot:
+    //   * write succeeded + slot still holds our key      → clear dirty
+    //   * write failed  + slot still holds our key        → leave dirty
+    //   * slot was evicted/repopulated (key differs)      → don't touch;
+    //     whatever is there now has its own dirty flag lifecycle
+    let mut flushed = 0;
+    for (run, &ok) in runs.iter().zip(written) {
+        if !ok {
+            continue;
+        }
+        flushed += run.len() as u32;
+        for part in snapshot[run.clone()].chunks(FLUSH_PART) {
+            let mut cache = BLOCK_CACHE.lock();
+            for snap in part {
+                if snap.slot < cache.slots.len()
+                    && cache.slots[snap.slot].key == snap.key
+                    && cache.slots[snap.slot].key_check == BlockCache::make_key_check(snap.key, snap.slot)
+                    && cache.data[snap.slot] == snap.data
+                {
+                    cache.slots[snap.slot].dirty = false;
+                }
+            }
+        }
+    }
+    flushed
+}
+
 /// Flush all dirty sectors to disk. Uses the provided write function to
 /// perform the actual I/O. Coalesces consecutive dirty sectors into single
 /// multi-sector writes for efficiency.
@@ -985,6 +1087,23 @@ pub fn writeback_flush(disk_id: u8) -> u32 {
 /// A zero count can also mean that every write failed. Structural updates
 /// must distinguish that from an empty dirty list before publishing links.
 pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
+    flush_pass(disk_id, false)
+}
+
+/// Make place for a writer, who has no use for a slow flush of the drive. The
+/// entries of folders stay for the next pass, unless they take the place.
+pub(crate) fn writeback_relieve(disk_id: u8) {
+    writeback_early(disk_id);
+}
+
+/// Write everything but entries of folders. The drive can still hold it.
+pub(crate) fn writeback_early(disk_id: u8) -> bool {
+    flush_pass(disk_id, true).1 || flush_pass(disk_id, false).1
+}
+
+/// `early` writes only what does not have to wait for anything, and is not a
+/// pass in the sense of `order`. It fails if that is too little.
+fn flush_pass(disk_id: u8, early: bool) -> (u32, bool) {
     if !CACHE_READY.load(Ordering::Acquire) {
         return (0, true);
     }
@@ -1008,16 +1127,12 @@ pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
     // verify the slot still holds the same entry before clearing the dirty
     // flag. If it was evicted and repopulated we leave dirty=true on the new
     // occupant so a subsequent writeback cycle flushes whatever belongs there.
-    struct DirtyCopy {
-        key: u64,
-        lba: u32,
-        slot: usize,
-        data: [u8; 512],
-    }
 
     // Reserve outside the IRQ-disabled cache lock. If the estimate was
     // low, retry the complete snapshot instead of growing under the lock.
     let mut snapshot: alloc::vec::Vec<DirtyCopy> = alloc::vec::Vec::new();
+    let mut number = 0;
+    let mut left = 0;
     let mut needed =
         (DIRTY_ESTIMATE[disk_id as usize].load(Ordering::Relaxed) as usize).min(CACHE_SECTORS);
     loop {
@@ -1027,10 +1142,15 @@ pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
         }
         let mut cache = BLOCK_CACHE.lock();
         needed = 0;
+        left = 0;
         for i in 0..cache.slots.len() {
             cache.quarantine_slot(i, "writeback-snapshot");
             let entry = &cache.slots[i];
             if entry.dirty && cache.slot_key_valid(i) && (entry.key >> 32) == disk_id as u64 {
+                if early && entry.late {
+                    left += 1;
+                    continue;
+                }
                 needed += 1;
                 if needed > snapshot.capacity() {
                     continue;
@@ -1040,32 +1160,54 @@ pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
                     key: entry.key,
                     lba,
                     slot: i,
+                    late: entry.late,
                     data: cache.data[i],
                 });
             }
         }
         if snapshot.len() == needed {
+            if !early {
+                number = order::begin(disk_id);
+            }
             break;
         }
     }
 
     if snapshot.is_empty() {
         if (disk_id as usize) < MAX_DISKS {
-            DIRTY_ESTIMATE[disk_id as usize].store(0, Ordering::Relaxed);
+            DIRTY_ESTIMATE[disk_id as usize].store(left, Ordering::Relaxed);
         }
-        return (0, true);
+        if !early {
+            order::written(disk_id, number);
+        }
+        return (0, left < DIRTY_FLUSH_HIGH_WATERMARK / 2);
     }
 
-    // Sort by LBA so coalescing works regardless of slot-order.
-    snapshot.sort_unstable_by_key(|c| c.lba);
+    // What entries of folders refer to comes first, see `order`. Within both
+    // parts, sort by LBA so coalescing works regardless of slot-order.
+    snapshot.sort_unstable_by_key(|c| (c.late, c.lba));
+    let first_late = snapshot.partition_point(|c| !c.late);
 
     let mut flushed = 0u32;
+    let mut dropped = 0;
+    let mut runs: Vec<core::ops::Range<usize>> = Vec::with_capacity(FLUSH_RUNS);
     let mut i = 0;
     while i < snapshot.len() {
+        if i == first_late {
+            if !runs.is_empty() {
+                flushed += flush_runs(disk_id, &snapshot, &runs);
+                runs.clear();
+            }
+            // The next pass tries again what did not work. The drive can also
+            // still hold something of the last pass.
+            if flushed as usize + dropped != first_late || !order::barrier(disk_id) {
+                break;
+            }
+        }
         // Find run of consecutive LBAs.
         let run_start_lba = snapshot[i].lba;
         let mut run_len = 1usize;
-        while i + run_len < snapshot.len()
+        while i + run_len < if i < first_late { first_late } else { snapshot.len() }
             && snapshot[i + run_len].lba == run_start_lba + run_len as u32
         {
             run_len += 1;
@@ -1094,6 +1236,7 @@ pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
                 }
             }
             i += run_len;
+            dropped += run_len;
             continue;
         }
 
@@ -1121,56 +1264,26 @@ pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
                 }
             }
             i += run_len;
+            dropped += run_len;
             continue;
         }
 
-        // Assemble the write buffer from the in-band snapshot — no cache lock
-        // needed here, so the disk write path cannot contend with concurrent
-        // cache readers/writers.
-        let mut buf = alloc::vec![0u8; run_len * 512];
-        for j in 0..run_len {
-            buf[j * 512..(j + 1) * 512].copy_from_slice(&snapshot[i + j].data);
-        }
-
-        // Write coalesced run to disk (bypasses cache, goes direct to hardware).
-        let ok = crate::drivers::storage::write_sectors_direct_on_disk(
-            disk_id,
-            run_start_lba,
-            run_len as u32,
-            &buf,
-        );
-        if ok {
-            flushed += run_len as u32;
-        }
-
-        // Reconcile dirty flags under the lock, checking key identity per slot:
-        //   * write succeeded + slot still holds our key      → clear dirty
-        //   * write failed  + slot still holds our key        → leave dirty
-        //   * slot was evicted/repopulated (key differs)      → don't touch;
-        //     whatever is there now has its own dirty flag lifecycle
-        {
-            let mut cache = BLOCK_CACHE.lock();
-            for j in 0..run_len {
-                let snap = &snapshot[i + j];
-                if snap.slot >= cache.slots.len() {
-                    continue;
-                }
-                if cache.slots[snap.slot].key != snap.key
-                    || cache.slots[snap.slot].key_check
-                        != BlockCache::make_key_check(snap.key, snap.slot)
-                {
-                    continue;
-                }
-                if ok && cache.data[snap.slot] == snap.data {
-                    cache.slots[snap.slot].dirty = false;
-                }
-            }
-        }
-
+        // Many runs are short, a file and its entry each. The drive gets them
+        // together instead of one after the other.
+        runs.push(i..i + run_len);
         i += run_len;
+        let sectors = i - runs[0].start;
+        if i < snapshot.len() && sectors < FLUSH_SECTORS && runs.len() < FLUSH_RUNS {
+            continue;
+        }
+        flushed += flush_runs(disk_id, &snapshot, &runs);
+        runs.clear();
         if i < snapshot.len() && crate::task::scheduler::current_tid() > 0 {
             crate::task::scheduler::schedule();
         }
+    }
+    if !runs.is_empty() {
+        flushed += flush_runs(disk_id, &snapshot, &runs);
     }
 
     if (disk_id as usize) < MAX_DISKS && flushed > 0 {
@@ -1178,7 +1291,10 @@ pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
         DIRTY_ESTIMATE[disk_id as usize].store(estimate.saturating_sub(flushed), Ordering::Relaxed);
     }
 
-    (flushed, flushed as usize == snapshot.len())
+    if !early && flushed as usize + dropped == snapshot.len() {
+        order::written(disk_id, number);
+    }
+    (flushed, flushed as usize == snapshot.len() && left < DIRTY_FLUSH_HIGH_WATERMARK / 2)
 }
 
 /// Return the number of dirty sectors in the cache.

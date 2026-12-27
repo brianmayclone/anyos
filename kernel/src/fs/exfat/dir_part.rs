@@ -42,7 +42,7 @@ impl ExFatFs {
     pub(super) fn write_dir_part(&mut self, part: &DirPart) -> Result<(), FsError> {
         let size = self.cluster_size() as usize;
         for (data, &cluster) in part.data.chunks(size).zip(&part.clusters) {
-            self.write_cluster(cluster, data)?;
+            self.write_entries(cluster, data)?;
         }
         Ok(())
     }

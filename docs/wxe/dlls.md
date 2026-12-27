@@ -732,6 +732,8 @@ stricter default list.
 Every token holds `SeChangeNotifyPrivilege` and no other privilege. `AdjustTokenPrivileges`
 and `CreateRestrictedToken` can remove it from a token. A new process has it again.
 
+Services of the machine and the programs that they start have no desktop, as in session 0 of Windows. `CreateWindow` succeeds and messages work, but the window is neither on the screen nor in the dock and never gets the keyboard. `MessageBox` fails with error 1459 and the kernel writes its text to the log. File dialogs and tray symbols fail, too. An approved installation has the same account as a service and still shows its windows. Test: `tests/compat/windows_accounts.c`. `ProcessIdToSessionId` and `TokenSessionId` report 0 for them. Every other program of the signed-in user or of root has the session of the desktop, which `WTSGetActiveConsoleSessionId` names.
+
 Not implemented: `WRITE_RESTRICTED`, and limits for messages and the clipboard without a job. `SetSecurityInfo` changes the access list of services
 only, for PE32 and PE32+. For other objects it reports `ERROR_NOT_SUPPORTED`, as does
 `AddConditionalAce`. `MiniDumpWriteDump` writes no dump. PE32

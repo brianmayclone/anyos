@@ -10,10 +10,15 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Questions about the microphone, the camera or the screen stay open** when the program that asks brings up its own window. Before, the question closed at once and only a small dot remained.
 - **Question for rights:** an app that you installed only for yourself is no longer called “not installed”. The question names its folder.
 - **Forger:** snow, grass and earth creep over the edge of the old paths in the villages. Before, they ended there in straight lines. What you pave yourself keeps its edges.
-- **App Store:** 57 more Linux programs that were tried in anyOS are marked as tested, with a description and what does not work. Among them are Krita, OBS Studio, FileZilla, Geany, Meld, Warzone 2100 and Minetest. 87 Linux programs are marked now.
+- **App Store:** 78 more Linux programs that were tried in anyOS are marked as tested, with a description and what does not work. Among them are Krita, OBS Studio, FileZilla, Geany, Meld, Warzone 2100 and Minetest. 108 Linux programs are marked now.
 - **Forger:** very steep rock faces no longer show dark jagged stripes. In rain and snow they get wet and white like the land around them.
 - **Forger:** the walkers of the night keep away from light and fall to dust in it. A torch in the hand drives them off as well. They no longer enter houses, not even through an open door, do not strike through walls, notice you from less far away and lose interest after a while. The first nights of a world bring only a few of them, and they strike less hard. Who was struck down is left alone for half a minute.
 - **Forger:** food on the spit and the wood that is left in a campfire are saved with the world. In narrow tunnels the outside view changes to the seat instead of ending up inside the car. During the campaign, the line with the keys also names J for the diary.
+- **Forger:** with a graphics card, shadows reach 76 blocks instead of 42, and 110 with the shadow quality "Sharp". "Soft" and pictures from the processor stay as they were.
+- **Forger:** gravel and sand on steep slopes and walls, above all under water, are no longer drawn out into long streaks. The net of sunlight on the bed of a lake fades on upright walls instead of running down them in white lines.
+- **Forger:** a hint that is given again replaces the same one still on the screen, so the keys no longer stand there twice after boarding a raft.
+- **OpenGL programs** can ask for a larger shadow map with `gl_shadow_set_map_size` (1024, 2048 or 4096). A processor stays at 1024.
+- **More files open at once:** Linux programs that ask for it can have 8192 files open instead of 1024. Programs with very many files leave some to the others.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
 - **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
 - **The system log is complete.** Messages of the kernel no longer stop shortly after the start.
@@ -25,6 +30,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
   thread's kernel stack is free again as soon as the thread has ended. Before, the kernel kept it
   until the next start, and new programs could fail although hardly anything was running
   ([#2390](https://github.com/brianmayclone/anyos/issues/2390)).
+- **Windows services stay in the background.** A window of a service no longer appears on the desktop, where it could take what you type.
+- **The setup of Microsoft Office shows its progress** and says when it is finished. Started by an administrator from the Terminal of another user, it stayed invisible before.
+- **Word no longer closes by itself** after a click on "OK" in the dialog about its new look, which every new user sees at the first start.
+- **Files survive a power failure.** If the power goes while anyOS writes, a file has its old or its new content. Before, files could show parts of deleted ones or lose their end, and folders could be damaged. What a program wrote in the last seconds without saving it for good can still be missing. In rare cases a little space stays marked as used although no file needs it.
+- **Used USB sticks** no longer look full although there is room on them. When a program closes a file on a stick, anyOS begins within about a second to bring it there completely. Please still eject the stick before you pull it out.
 
 ## 0.5.6915 (2026-12-27)
 

@@ -28,6 +28,9 @@ fn patterns(mut addr: u64) -> Option<Vec<String>> {
 }
 
 pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Result<bool, u32> {
+    if super::super::background::refuses_question() {
+        return Err(INIT);
+    }
     let save = op == SAVE_FILE_W;
     // Snapshot the shared prefix once, before entering the native event loop.
     let bytes = helpers::copy_user_bytes(ptr, 112, 112).ok_or(INIT)?;

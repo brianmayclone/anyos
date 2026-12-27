@@ -112,6 +112,7 @@ impl ExFatFs {
     // Prefer a NoFatChain extent. For fragmented volumes use the regular
     // FAT allocator and validate all links before publishing the entry.
     fn alloc_swap_clusters(&mut self, n: u32) -> Result<(u32, bool), FsError> {
+        self.make_room();
         if let Some(base) = self.find_free_run_idx(n) {
             if (base..base + n).all(|idx| self.fat_entry_is_free_idx(idx)) {
                 // find_free_run_idx verified every bit under this mutex.
@@ -196,6 +197,9 @@ impl ExFatFs {
     }
 
     fn sync_swap_metadata(&mut self) -> Result<(), FsError> {
+        if self.has_growth() {
+            self.link_barrier()?;
+        }
         if self.metadata_dirty {
             self.flush_metadata()?;
         }
@@ -286,7 +290,7 @@ impl ExFatFs {
             let sum = Self::entry_set_checksum(&buf[off..], 1 + found.secondary_count as usize);
             buf[off + 2..off + 4].copy_from_slice(&sum.to_le_bytes());
             self.swap_barrier_pending = true;
-            let written = self.write_cluster(cur, &buf);
+            let written = self.write_entries(cur, &buf);
             self.changed(&[parent], written)?;
             self.dir_cache_insert(
                 parent,

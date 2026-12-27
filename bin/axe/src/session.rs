@@ -13,6 +13,7 @@ use anyos_std::{format, fs, println, process, sys, String, Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
 use libanyui_client::{self as ui, dpi};
 
+mod awake;
 mod describe;
 mod devices;
 mod files;
@@ -81,6 +82,7 @@ struct State {
     shown: bool,
     pressed: bool,
     typing: bool,
+    awake: awake::Awake,
     closing: bool,
     gone: bool,
     wishes: Vec<Wish>,
@@ -163,6 +165,10 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
                 let pixels: Vec<u32> = data.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
                 a.picture.set_pixels(&pixels, 128, 128);
             }
+        }
+        message::AWAKE => {
+            a.awake.want(core::str::from_utf8(data).ok()?.parse().ok()?);
+            awake::tick();
         }
         message::SHAPE => reshape(data == b"wide"),
         message::PICK if a.wishes.len() < 4 => {
@@ -406,6 +412,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             shown: false,
             pressed: false,
             typing: false,
+            awake: awake::Awake::new(),
             closing: false,
             gone: false,
             wishes: Vec::new(),
@@ -413,6 +420,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         });
     }
     connect_window();
+    ui::set_timer(awake::EVERY_MS, awake::tick);
     // A timer, so that an open dialog does not hold up a second start.
     ui::set_timer(250, || {
         let a = app();

@@ -479,6 +479,9 @@ pub struct Surface {
     pub layer_mode: AtomicU32,
     /// The transparent color as 0xRRGGBB.
     pub layer_key: AtomicU32,
+    /// The window of a service: it is there for its program, but never on the
+    /// desktop of the user.
+    pub background: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;

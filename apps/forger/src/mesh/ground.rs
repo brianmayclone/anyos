@@ -1,7 +1,7 @@
 //! Sloping ground, see `relief`.
 
 use super::{block, push_vertex, textures, MaskCell, Vec, World, FACE_DIRS, FACE_LIGHT, FACE_NORMALS};
-use crate::math::normalize;
+use crate::math::{cross, length, normalize, scale, sub};
 use crate::relief::{meet, Column, Corner, Slope};
 
 /// Tells the shader to lay the tile over the land, not over the face. The
@@ -11,6 +11,23 @@ const MARK: f32 = 0.01;
 const TILE: f32 = 0.0007;
 
 /// What the shader reads: share of the tile that begins beside this one.
+/// A steep face takes its tile from the side, or the pattern would be drawn
+/// out into streaks. The length of the normals tells the shader from which:
+/// the shape of the face counts, not the direction its light comes from.
+const FROM_X: f32 = 4.0;
+const FROM_Z: f32 = 8.0;
+
+pub(super) fn leaning(corners: [[f32; 3]; 3], normal: [f32; 3]) -> [f32; 3] {
+    let [a, b, c] = corners;
+    let across = cross(sub(b, a), sub(c, a));
+    if across[1].abs() >= 0.5 * length(across) { normal } else { scale(normal, if across[0].abs() > across[2].abs() { FROM_X } else { FROM_Z }) }
+}
+
+/// The same for an upright side of a cell.
+fn upright(face: usize) -> [f32; 3] {
+    scale(FACE_NORMALS[face], if face < 4 { FROM_X } else { FROM_Z })
+}
+
 pub(super) fn mark(tile: block::Id, share: f32) -> f32 {
     MARK + (textures::slot(tile) as f32 + share * 0.9) * TILE
 }
@@ -174,7 +191,7 @@ impl Ground {
                 };
                 for (k, u, up) in [(left, u0, false), (right, u1, true), (left, u0, true), (left, u0, false), (right, u1, false), (right, u1, true)] {
                     let (at, v) = point(k, up);
-                    push_vertex(out, at, (-u, v), FACE_LIGHT[face], FACE_NORMALS[face], mark(tile, 0.0));
+                    push_vertex(out, at, (-u, v), FACE_LIGHT[face], upright(face), mark(tile, 0.0));
                 }
             }
         }
@@ -242,12 +259,14 @@ impl Ground {
             [0, 1, WIDE, WIDE + 1].iter().filter(|&&d| other != cell.tex_id && joins(cell.tex_id, other, self.tiles[at + d])).count() as f32 * 0.25
         });
         let order = if slope.split() { [0, 3, 1, 0, 2, 3] } else { [0, 2, 1, 1, 2, 3] };
-        for k in order {
+        let place = |k: usize| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32];
+        for (i, k) in order.into_iter().enumerate() {
             let (dx, dz) = (k % 2, k / 2);
-            let at = [(x + dx as i32) as f32, slope.corners[k], (z + dz as i32) as f32];
+            let face = [0, 1, 2].map(|n| place(order[i / 3 * 3 + n]));
+            let at = place(k);
             // Negative values carry their own place on the tile.
             let uv = (-[u0, u1][dx], [v0, v1][dz]);
-            push_vertex(out, at, uv, light, self.corners[first + dx + dz * 17].1, mark(other, shares[k]));
+            push_vertex(out, at, uv, light, leaning(face, self.corners[first + dx + dz * 17].1), mark(other, shares[k]));
         }
     }
 
@@ -255,10 +274,11 @@ impl Ground {
     fn cut(&self, out: &mut Vec<f32>, [x, y, z]: [i32; 3], slope: &Slope, cell: MaskCell) {
         let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let light = FACE_LIGHT[cell.face] * 0.5;
-        for k in if cell.face == 0 { [0, 2, 1, 1, 2, 3] } else { [0, 1, 2, 1, 3, 2] } {
-            let (dx, dz) = (k % 2, k / 2);
-            let at = [(x + dx as i32) as f32, (y as f32).min(slope.corners[k] - 0.03), (z + dz as i32) as f32];
-            push_vertex(out, at, (-[u0, u1][dx], [v0, v1][dz]), light, FACE_NORMALS[cell.face], mark(cell.tex_id, 0.0));
+        let place = |k: usize| [(x + k as i32 % 2) as f32, (y as f32).min(slope.corners[k] - 0.03), (z + k as i32 / 2) as f32];
+        let order = if cell.face == 0 { [0, 2, 1, 1, 2, 3] } else { [0, 1, 2, 1, 3, 2] };
+        for (i, k) in order.into_iter().enumerate() {
+            let face = [0, 1, 2].map(|n| place(order[i / 3 * 3 + n]));
+            push_vertex(out, place(k), (-[u0, u1][k % 2], [v0, v1][k / 2]), light, leaning(face, FACE_NORMALS[cell.face]), mark(cell.tex_id, 0.0));
         }
     }
 
@@ -286,7 +306,7 @@ impl Ground {
         };
         for (k, u, up) in [(left, u0, false), (right, u1, true), (left, u0, true), (left, u0, false), (right, u1, false), (right, u1, true)] {
             let (at, tall) = point(k, up);
-            push_vertex(out, at, (-u, v1 + (v0 - v1) * tall), light, FACE_NORMALS[cell.face], mark(cell.tex_id, 0.0));
+            push_vertex(out, at, (-u, v1 + (v0 - v1) * tall), light, upright(cell.face), mark(cell.tex_id, 0.0));
         }
         true
     }

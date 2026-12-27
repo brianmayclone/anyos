@@ -1027,3 +1027,40 @@ fn strangers_do_not_learn_the_sign_in_name() {
     assert_eq!(first(true, " ", "Player", 9000), "Player 1000");
     assert!(first(false, "", "Giocatore", u32::MAX).len() <= net::protocol::NAME);
 }
+
+#[test]
+fn a_guest_who_was_struck_down_is_left_alone_for_a_while() {
+    let mut g = game(true);
+    let a = g.join("Ada");
+    let [x, y, z] = g.guests[a].pos.map(floor);
+    for (i, k) in (-9..=9).flat_map(|i| (-9..=9).map(move |k| (i, k))) {
+        g.sim.world.set_block(x + i, y - 1, z + k, block::STONE);
+        (0..12).for_each(|h| g.sim.world.set_block(x + i, y + h, z + k, block::AIR));
+    }
+    let hits = |g: &mut Game, seconds: f32| {
+        g.sim.life.creatures.retain(|c| c.species != Species::Husk);
+        g.sim.life.add(Species::Husk, [x as f32 + 4.5, y as f32, z as f32 + 0.5]);
+        g.guests[a].news.clear();
+        for _ in 0..(seconds / DT) as usize {
+            let people: Vec<_> = g.server.people().collect();
+            let effects = g.sim.step(&people, true, DT);
+            g.server.step(&mut g.sim, &effects, None, 23.0, DT);
+            let guest = &mut g.guests[a];
+            guest.client.step(&mut guest.sim, guest.pos, 0.3, guest.pitch, DT);
+            let bytes = std::mem::take(&mut guest.client.out);
+            g.server.receive(guest.link, &bytes, &mut g.sim, 23.0);
+            let out = std::mem::take(&mut g.server.guests[0].out);
+            guest.news.extend(guest.client.receive(&out, &mut guest.sim));
+            if let Some(News::Teleport(to)) = guest.news.iter().rev().find(|n| matches!(n, News::Teleport(_))) {
+                guest.pos = *to;
+            }
+        }
+        g.guests[a].news.iter().filter(|n| matches!(n, News::Strike { .. })).count()
+    };
+    assert!(hits(&mut g, 6.0) > 0, "nothing to be spared from");
+    g.guests[a].client.send(ToServer::Rescue);
+    assert_eq!(hits(&mut g, 12.0), 0);
+    assert_eq!(hits(&mut g, 12.0), 0);
+    hits(&mut g, 8.0);
+    assert!(hits(&mut g, 8.0) > 0, "not for ever");
+}

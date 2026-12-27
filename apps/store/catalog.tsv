@@ -5,7 +5,7 @@ tested	inkscape	Inkscape	graphics	Edit SVG illustrations and export PNG images.	
 limited	kdenlive	Kdenlive	media	Video editing and effects. Import video, edit the timeline and render MP4 with H.264 video and AAC audio.	org.kde.kdenlive,kdenlive-data
 limited	kicad	KiCad	education	Circuit and PCB design. Create projects, edit and save PCB layouts, and inspect boards in 3D.	org.kicad.KiCad
 tested	sqlitebrowser	DB Browser for SQLite	dev	SQLite database editor. Create databases, run SQL queries and import CSV files.	DB Browser for SQLite
-tested	libreoffice	LibreOffice	office	Writer, Calc, Draw and Impress.	libreoffice-writer,libreoffice-calc,libreoffice-impress,libreoffice-draw,libreoffice-core,libreoffice-common,soffice,swriter,scalc,sdraw,simpress,LibreOffice Suite,org.libreoffice.LibreOffice
+limited	libreoffice	LibreOffice	office	Writer, Calc, Draw and Impress. Starting a slide show in Impress crashes it.	libreoffice-writer,libreoffice-calc,libreoffice-impress,libreoffice-draw,libreoffice-core,libreoffice-common,soffice,swriter,scalc,sdraw,simpress,LibreOffice Suite,org.libreoffice.LibreOffice
 limited	audacity	Audacity	audio	Multitrack audio editor. WAV import, editing and playback tested. Recording is unavailable.	audacity-data,org.audacityteam.Audacity
 limited	google-chrome-stable	Google Chrome	web	Web browser by Google. Choose the original amd64 .deb. Tested on local pages.	google-chrome,chrome,com.google.Chrome
 limited	firefox-esr	Firefox ESR	web	Mozilla web browser. Local pages and keyboard input tested. Firefox reports reduced protection.	firefox,mozilla-firefox,org.mozilla.firefox,org.mozilla.firefox-esr
@@ -86,3 +86,24 @@ tested	xpdf	Xpdf	office	Viewer for PDF files.	xpdf
 tested	xterm	XTerm	system	Classic Linux terminal.	xterm
 tested	zathura	Zathura	office	PDF viewer that is operated with the keyboard.	org.pwmt.zathura
 tested	qiv	qiv	graphics	Simple image viewer for the keyboard.	qiv
+tested	cherrytree	CherryTree	office	Notes with formatting, arranged as a tree.	net.giuspen.cherrytree
+tested	gnome-calculator	GNOME Calculator	utils	Calculator that reads whole formulas.	org.gnome.Calculator
+tested	gnome-chess	GNOME Chess	games	Play chess against the computer.	org.gnome.Chess
+tested	gnome-text-editor	GNOME Text Editor	utils	Simple text editor of the GNOME desktop.	org.gnome.TextEditor
+tested	gwenview	Gwenview	graphics	View and rotate pictures.	org.kde.gwenview
+tested	homebank	HomeBank	office	Personal accounts, budget and charts.	homebank
+tested	kate	Kate	dev	Text editor for source code with tabs and projects.	org.kde.kate
+tested	keepassxc	KeePassXC	utils	Password manager with an encrypted file. The browser connection is untested.	org.keepassxc.KeePassXC
+tested	kolourpaint	KolourPaint	graphics	Simple painting program.	org.kde.kolourpaint
+tested	okular	Okular	office	Document viewer for PDF files and other formats.	org.kde.okular
+tested	xournalpp	Xournal++	office	Handwritten notes, with export to PDF.	com.github.xournalpp.xournalpp
+tested	zim	Zim	office	Notes that link to each other like a wiki.	org.zim_wiki.Zim
+tested	darktable	darktable	graphics	Develop and organize photos. Raw files of cameras are untested.	org.darktable.darktable
+tested	dia	Dia	office	Draw diagrams and flowcharts.	dia
+tested	freecad	FreeCAD	graphics	Design parts in 3D. Works without a graphics card, but slower.	org.freecadweb.FreeCAD
+tested	gnucash	GnuCash	office	Double-entry accounts for home and small business.	org.gnucash.GnuCash
+tested	openscad	OpenSCAD	graphics	Describe 3D parts as a program and export them for printing.	org.openscad.OpenSCAD
+tested	openttd	OpenTTD	games	Build railways, roads and airports. Sound is untested.	org.openttd.openttd
+tested	rawtherapee	RawTherapee	graphics	Edit photos without changing the original. Raw files of cameras are untested.	com.rawtherapee.RawTherapee
+tested	scribus	Scribus	office	Page layout for flyers and magazines.	net.scribus.Scribus
+tested	stellarium	Stellarium	education	Planetarium that shows the sky above any place.	org.stellarium.Stellarium

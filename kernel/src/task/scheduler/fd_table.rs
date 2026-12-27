@@ -51,9 +51,32 @@ pub(crate) fn current_fd_alloc_windows(kind: FdKind) -> Option<u32> {
 /// The final allocation still checks the limit under the table lock.
 pub(crate) fn current_fd_table_full() -> bool {
     with_current_fd_table(|table| {
-        table.entries.len() == table.limit
-            && table.entries.iter().all(|e| e.kind != FdKind::None)
+        table.entries.len() >= table.limit
+            && table.entries[..table.limit].iter().all(|e| e.kind != FdKind::None)
     }).unwrap_or(true)
+}
+
+/// How many descriptors this process can have, and up to where it can raise that
+pub(crate) fn current_fd_limits() -> (usize, usize) {
+    with_current_fd_table(|t| (t.limit, t.hard_limit)).unwrap_or((0, 0))
+}
+
+/// False if the process may not have these limits
+pub(crate) fn current_fd_set_limits(limit: usize, hard: usize) -> bool {
+    with_current_fd_table(|t| t.set_limits(limit, hard)).unwrap_or(false)
+}
+
+/// This process has room for more descriptors than programs usually get. It
+/// must not take the last places of tables that all programs share, or a few
+/// of these could keep the desktop from opening anything. A table does not
+/// shrink, so this stays true once it was.
+pub(crate) fn current_fd_many() -> bool {
+    current_fd_end() > crate::fs::fd_table::MAX_FDS
+}
+
+/// One more than the highest descriptor that can be open
+pub(crate) fn current_fd_end() -> usize {
+    with_current_fd_table(|t| t.entries.len()).unwrap_or(0)
 }
 
 /// Publish both endpoints and their initial flags together. A fork must
@@ -310,7 +333,7 @@ pub(crate) fn current_fd_duplicate(
         if src == fd {
             return current_fd_get(src).map(|_| fd).ok_or(BadFd);
         }
-        if fd as usize >= crate::fs::fd_table::MAX_FDS {
+        if fd as usize >= current_fd_limits().0 {
             return Err(BadFd);
         }
     }

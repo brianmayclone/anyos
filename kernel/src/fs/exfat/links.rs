@@ -176,15 +176,16 @@ impl ExFatFs {
     pub(super) fn link_barrier(&mut self) -> Result<(), FsError> {
         self.flush_metadata()?;
         let disk = self.device_id as u8;
-        if !crate::fs::blockcache::writeback_flush_checked(disk).1 {
+        if !crate::fs::blockcache::writeback_flush_checked(disk).1
+            || !crate::fs::blockcache::order::barrier(disk)
+        {
             return Err(FsError::IoError);
         }
-        #[cfg(target_arch = "x86_64")]
-        if !crate::drivers::storage::flush_disk_checked(disk) {
-            return Err(FsError::IoError);
+        // Now the medium has the content of all new clusters of folders, and
+        // the entries in them count once it knows the clusters.
+        if self.has_growth() {
+            return self.link_barrier();
         }
-        #[cfg(target_arch = "aarch64")]
-        crate::drivers::storage::flush();
         self.fresh_names.clear();
         Ok(())
     }
@@ -531,7 +532,7 @@ impl ExFatFs {
         let end = (at + (1 + buf[at + 1] as usize) * 32).min(size);
         buf[at..end].iter_mut().step_by(32).for_each(|kind| *kind &= 0x7f);
         self.dir_cache_clear_dir(dir);
-        self.write_cluster(cluster, &buf)?;
+        self.write_entries(cluster, &buf)?;
         self.metadata_dirty = true;
         Ok(())
     }

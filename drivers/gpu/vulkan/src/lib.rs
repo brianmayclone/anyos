@@ -558,6 +558,10 @@ pub extern "C" fn drv_bind_sampler_v2(slot: u32, resource: u32, min: u32, mag: u
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_shadow_begin(width: u32, height: u32) -> u32 {
     let Some(gl) = gl().filter(|gl| width != 0 && height != 0 && !gl.in_shadow) else { return 0 };
+    // Large maps take a processor too long, libgl then asks for a plain one.
+    if gl.card.processor && width.max(height) > 1024 {
+        return 0;
+    }
     let done = (|| {
         let same = gl.shadow.filter(|i| gl.image(*i).is_some_and(|i| i.size == (width, height)));
         let map = match same {

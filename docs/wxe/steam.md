@@ -168,6 +168,9 @@ installation of a game work.
 - Steam shows the start dialog of a game a second time only after it learned
   that the first one is gone. During `WM_DESTROY` a window must still name its
   thread, and child windows must get the message too.
+  A window that calls `DestroyWindow` for itself in `WM_DESTROY` hears
+  `WM_DESTROY` once more and `WM_NCDESTROY`, and is gone when that call returns.
+  Word depends on this.
   `bash tests/compat/build-pe-destroy-tree.sh` builds the probe for that.
 - A game that ends while it draws must not stop the desktop. The kernel waits
   until nobody holds the graphics card before it ends threads.

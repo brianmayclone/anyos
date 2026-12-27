@@ -36,6 +36,7 @@ pub mod svga3d;
 pub mod drv_loader;
 pub mod physics;
 pub mod shadow;
+pub mod shadow_size;
 pub mod targets;
 mod syscall;
 
@@ -1699,7 +1700,18 @@ pub extern "C" fn gl_shadow_get_texture() -> u32 {
 /// Get the configured shadow map size in pixels.
 #[no_mangle]
 pub extern "C" fn gl_shadow_get_map_size() -> u32 {
-    ctx().shadow_map_size
+    ctx().shadow_map_size.now(unsafe { USE_HW_BACKEND })
+}
+
+/// Wish for a shadow map of 1024, 2048 or 4096 pixels from the next pass on.
+/// The rasterizer stays at 1024, and so does a driver that cannot make a
+/// larger one. Returns the size that is used now.
+#[no_mangle]
+pub extern "C" fn gl_shadow_set_map_size(size: u32) -> u32 {
+    if !ctx().shadow_pass_active {
+        ctx().shadow_map_size.wish(size);
+    }
+    gl_shadow_get_map_size()
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

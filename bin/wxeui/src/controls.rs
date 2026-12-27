@@ -661,7 +661,7 @@ impl Controls {
             // put it on the screen. In Windows it stays hidden.
             let shown = surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0;
             if shown || surface.lent.load(Ordering::Acquire) != 0 {
-                ui::focus_by_tid(anyos_std::process::getpid());
+                if surface.background.load(Ordering::Acquire) == 0 { ui::focus_by_tid(anyos_std::process::getpid()); }
             }
             return Some(1);
         }

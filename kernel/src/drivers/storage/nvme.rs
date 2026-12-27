@@ -903,6 +903,35 @@ fn write_disk(disk: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
     })
 }
 
+/// Write several runs, none of which overlap, with as many commands at once as
+/// one request may have. True if all of them are written.
+///
+/// This holds the ranges of all runs at once. Two callers cannot wait for each
+/// other only because every caller claims them from the lowest sector up.
+pub(super) fn write_runs(disk: u8, runs: &[(u32, &[u8])]) -> bool {
+    let Some(drive) = drive(disk) else { return false };
+    debug_assert!(runs.windows(2).all(|pair| {
+        u64::from(pair[0].0) + (pair[0].1.len() / 512) as u64 <= u64::from(pair[1].0)
+    }));
+    if !runs.iter().all(|(_, data)| mappable(data.as_ptr(), (data.len() / 512) as u32)) {
+        return runs.iter().all(|(lba, data)| write_disk(disk, *lba, (data.len() / 512) as u32, data));
+    }
+    let _active = drive.enter();
+    let _ranges: Vec<_> = runs.iter()
+        .map(|(lba, data)| drive.ranges.claim(u64::from(*lba), (data.len() / 512) as u32, true)).collect();
+    let step = COMMAND_SECTORS.min(drive.max_sectors) as usize * 512;
+    drive.with_retry(|| {
+        let mut parts = runs.iter().flat_map(|(lba, data)| {
+            data.chunks(step).enumerate().map(move |(n, part)| (u64::from(*lba) + (n * step / 512) as u64, part))
+        });
+        drive.run(|list| {
+            let (lba, part) = parts.next()?;
+            let mut command = Command::transfer(NVM_CMD_WRITE, lba, (part.len() / 512) as u32);
+            Some(unsafe { set_pages(&mut command, part.as_ptr(), part.len(), list) }.then_some(command))
+        })
+    })
+}
+
 // ── Sleep ───────────────────────────────────────────
 
 /// Keep requests away from all drives and wait for those under way. Gives up

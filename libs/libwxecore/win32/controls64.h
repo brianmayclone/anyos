@@ -796,10 +796,11 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     if (!serial) end_front(h);
     int ok = WxeDestroyWindow(h);
     wxe_end_done(tree, windows);
-    if (ok) wxe_gdi_destroy(h);
+    int gone = ok && !number_reused(h, serial);
+    if (gone) wxe_gdi_destroy(h);
     enter();
     if (serial && b->serial == serial) b->destroying.length = 0;
-    if (ok) {
+    if (gone) {
         raw_destroy(h);
         release_children(h);
     }

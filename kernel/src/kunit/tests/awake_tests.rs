@@ -20,4 +20,6 @@ fn requests(ctx: &mut TestContext) {
     ctx.expect_true(request.clear(SYSTEM) && request.kinds() == SYSTEM, "system twice");
     drop(request);
     ctx.expect_true(crate::drivers::awake::take() & !others == 0, "released");
+    let sysinfo = crate::syscall::handlers::sys_sysinfo;
+    ctx.expect_true(sysinfo(24, DISPLAY as u64, 0) == 0, "activity of a program");
 }

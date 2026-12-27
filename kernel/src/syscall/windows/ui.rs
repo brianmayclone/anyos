@@ -1766,6 +1766,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     }
     surface.window_ex_style.store(regs.r10 as u32, Ordering::Relaxed);
     surface.embedded.store((embedded != 0) as u32, Ordering::Relaxed);
+    surface.background.store(super::background::current() as u32, Ordering::Relaxed);
     surface.window_owned.store((creation[3] != 0) as u32, Ordering::Relaxed);
     if embedded == 0 {
         surface.owner_host.store(ownership::host(creation[3]), Ordering::Relaxed);

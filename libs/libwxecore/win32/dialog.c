@@ -1183,8 +1183,9 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     u32 result = wxe_call(0x119, hwnd, 0, 0, 0);
     if (result) {
         // A native control without a procedure of the program hears nothing.
-        wxe_end_messages(tree, windows, result > 65535 || control ? 0 : 1);
-        unbind_window(hwnd);
+        unsigned first = result > 65535 || control ? 0 : 1;
+        wxe_end_messages(tree, windows, first);
+        if (first || !windows) unbind_window(hwnd); // else released with its last message
     }
     wxe_end_done(tree, windows);
     return result != 0;

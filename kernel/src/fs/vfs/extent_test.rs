@@ -66,7 +66,8 @@ fn unmount() -> Result<(), FsError> {
     state.mount_points.retain(|mount| mount.path != MOUNT);
     if let Some(at) = state.mounted_exfat.iter().position(|(path, _)| path == MOUNT) {
         let (_, driver) = state.mounted_exfat.remove(at);
-        driver.lock_inner().flush_metadata()?;
+        // As the real unmount: deleted files give their clusters back first.
+        driver.lock_inner().finish()?;
     }
     drop(vfs);
     crate::fs::blockcache::writeback_flush(DISK);
@@ -281,7 +282,7 @@ const KEPT: u32 = 12;
 const FREED: u32 = 13;
 
 /// The thread that runs the tests cannot sleep, so look at the clock.
-fn until(limit: u32, done: impl Fn() -> bool) -> bool {
+pub(super) fn until(limit: u32, done: impl Fn() -> bool) -> bool {
     let now = crate::arch::hal::timer_current_ticks;
     let start = now();
     while !done() {

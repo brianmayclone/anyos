@@ -129,8 +129,6 @@ fn verify(fs: &ExFatFs, dirs: [u32; 2], emptied: &[bool; FILES]) -> Result<[u32;
             let mut data = vec![0; size as usize];
             let n = fs.read_file(inode, 0, &mut data).map_err(|e| format!("{e:?}"))?;
             data.truncate(n);
-            // The entry of a deleted plain file can outlive its clusters.
-            if id.is_none() && emptied[file] { continue; }
             if data != content(file) || entry.size != size {
                 let (first, contiguous) = decode_inode(inode);
                 return Err(format!(
@@ -345,6 +343,8 @@ pub(crate) fn test_change_case(ctx: &mut TestContext) {
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
+    super::order::ACROSS_SECTORS.store(true, core::sync::atomic::Ordering::Relaxed);
+    if !crate::fs::blockcache::is_ready() { crate::fs::blockcache::init(); }
     crate::drivers::storage::blockdev::mark_removable(DISK);
     crate::drivers::storage::register_device_io(DISK, read, write);
     let before = TORN.load(AtomicOrdering::Relaxed);
@@ -364,6 +364,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
     *MEDIUM.lock() = Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 };
     ctx.expect_eq(failed, 0, "files survive interrupted writes");
     ctx.expect_true(torn > 0, "the test covers names across two sectors");
+    super::order::ACROSS_SECTORS.store(false, core::sync::atomic::Ordering::Relaxed);
 }
 
 /// Another system lets an entry set continue in the next cluster (#2286).
@@ -455,6 +456,7 @@ fn across_clusters() -> Result<(), FsError> {
 }
 
 pub(crate) fn crossing(ctx: &mut TestContext) {
+    super::order::ACROSS_SECTORS.store(true, core::sync::atomic::Ordering::Relaxed);
     crate::drivers::storage::blockdev::mark_removable(DISK);
     crate::drivers::storage::register_device_io(DISK, read, write);
     let result = across_clusters();
@@ -462,4 +464,5 @@ pub(crate) fn crossing(ctx: &mut TestContext) {
     crate::drivers::storage::unregister_device_io(DISK);
     *MEDIUM.lock() = Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 };
     ctx.expect_true(result.is_ok(), "change, rename, link and delete such a file");
+    super::order::ACROSS_SECTORS.store(false, core::sync::atomic::Ordering::Relaxed);
 }
