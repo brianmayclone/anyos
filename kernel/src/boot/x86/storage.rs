@@ -110,6 +110,7 @@ pub(super) fn init_storage_and_userspace(
     #[cfg(not(test))]
     if !SETUP_MODE.load(Ordering::Relaxed) {
         drivers::gpu::intel_fb::native::start(params);
+        drivers::gpu::spare::rest(params);
     }
 
     if !NOGUI.load(Ordering::Relaxed) {

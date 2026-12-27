@@ -396,7 +396,7 @@ mod geforce;
 #[test]
 fn geforce_pci_boot_and_register_geometry_must_agree() {
     let count = (0..=u16::MAX).filter_map(geforce::family).count();
-    assert_eq!(count, 215);
+    assert_eq!(count, 216);
     for (device, chip, reg, raw, mib) in [
         (0x1b06, 0x132, 0x100ce0, 11 << 4 | 10, Some(11264)),
         (0x1c20, 0x136, 0x100ce0, 6 << 4 | 10, Some(6144)),
@@ -542,6 +542,16 @@ fn maxwell_counts_only_active_memory_controllers() {
         .unwrap();
         assert!(size.is_none());
     }
+    // Quadro M2200 with 4 GiB
+    let (_, size) = geforce::inspect(0x1436, |reg| Some(match reg {
+        0 => 0x126000a1,
+        0x22438 => 1,
+        0x22458 => 2,
+        0x21c14 | 0x21d38 => 0,
+        _ => 2048,
+    }))
+    .unwrap();
+    assert_eq!(size, Some(4 << 30));
     assert!(geforce::inspect(0x139b, |reg| Some(match reg {
         0 => 0x117000a1,
         0x22438 => 2,

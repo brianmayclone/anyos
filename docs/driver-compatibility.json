@@ -20,7 +20,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -53,7 +53,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -90,7 +90,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Ring probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -129,7 +129,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -174,9 +174,12 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. Never run on real hardware. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
+      "tests/drivers/intel_gpu.py",
+      "tests/drivers/desktop_copy.py",
+      "tests/drivers/two_cards.py",
       "tests/graphics/intel_blt.rs",
       "tests/graphics/intel_execlists.rs"
     ],
@@ -218,7 +221,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -264,7 +267,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -306,7 +309,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Where the firmware caches all graphics memory, as on a ThinkPad P15s, it starts only with the entry \"Intel 2D acceleration test\". The mouse pointer of the display engine is a separate start menu entry too. Models only: on that ThinkPad the driver has read the registers and stayed off so far. Off after two failed starts in a row. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Intel's open i915 driver is a separate module and not part of the image. On a model of Comet Lake (8086:9B41) in a VM it shows the desktop and copies memory. The model does not draw 3D. Never run on real hardware.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. The mouse pointer of the display engine is a separate start menu entry. Models only: on that ThinkPad the driver has read the registers and stayed off so far. Off after two failed starts in a row. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Intel's open i915 driver is a separate module and not part of the image. On a model of Comet Lake (8086:9B41) in a VM it shows the desktop and copies memory. The model does not draw 3D. Never run on real hardware.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -345,7 +348,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Enhanced submission queue probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Enhanced submission queue probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -970,6 +973,7 @@
       "10DE:13DA",
       "10DE:1401",
       "10DE:1402",
+      "10DE:1436",
       "10DE:1617",
       "10DE:1618",
       "10DE:161A",
@@ -981,15 +985,17 @@
       "GM200",
       "GM204",
       "GM206",
-      "GTX 900"
+      "GTX 900",
+      "Quadro M2200"
     ],
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display only when the adapter owns the active framebuffer. The usual start does not touch a second graphics chip. The start menu entry \"Second graphics chip asleep\" puts it into its PCI sleep state to save power, checked with a modelled Quadro M2200 beside an Intel chip. The entry \"NVIDIA GPU initialization test\" reads chipset and memory size. No acceleration: it needs signed NVIDIA firmware, which is not included. Never run on real hardware. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
-      "tests/graphics/gpu_boot.rs"
+      "tests/graphics/gpu_boot.rs",
+      "tests/drivers/two_cards.py"
     ],
     "basis": "anyos",
     "shipped": true,

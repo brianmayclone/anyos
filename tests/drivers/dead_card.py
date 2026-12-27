@@ -19,12 +19,13 @@ from i2c_pad import CONFIG, INFO, IRQ, READ, REGION, VERSION, WRITE, answer
 
 MIB = 1 << 20
 RANGES = {0x1002: {0: (256 * MIB, 0xC), 2: (2 * MIB, 0xC), 5: (MIB, 0)},
+          0x8086: {0: (16 * MIB, 4), 2: (256 * MIB, 0xC), 4: (64, 1)},
           0x10DE: {0: (16 * MIB, 0), 1: (256 * MIB, 0xC), 3: (32 * MIB, 0xC)}}
 
 
 class Card:
     def __init__(self, vendor, device, value):
-        self.ranges, self.value, self.reads = RANGES[vendor], value, 0
+        self.ranges, self.value, self.reads, self.writes = RANGES[vendor], value, 0, 0
         c = bytearray(4096)
         struct.pack_into("<HHHHI", c, 0, vendor, device, 0, 0x10, 0x030000 << 8 | 0xA1)
         struct.pack_into("<HH", c, 0x2C, vendor, device)
@@ -65,6 +66,8 @@ class Card:
             if command == WRITE:
                 if region == CONFIG:
                     self.config_write(at, body[16:16 + size])
+                else:
+                    self.writes += 1
                 return body[:16]
             if region == CONFIG:
                 return body[:16] + bytes(self.config[at:at + size]).ljust(size, b"\0")
@@ -92,7 +95,7 @@ def main():
             pass
     except (EOFError, ConnectionError):
         pass
-    print(f"{card.reads} reads of registers")
+    print(f"registers: {card.reads} reads, {card.writes} writes, sleep state D{card.config[0x54] & 3}")
 
 
 if __name__ == "__main__":

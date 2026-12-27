@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Register model of an Intel Gen9.5 graphics device for driver tests.
+"""Register model of an Intel Gen9 or Gen9.5 graphics device for driver tests.
 
     intel_gpu.py --socket /tmp/gpu.sock [--id 9b41] [--trace FILE] [--picture FILE.png] [--panel]
     qemu ... -device '{"driver":"vfio-user-pci","addr":"2.0",
@@ -153,13 +153,17 @@ class Registers:
                         0x7027C: 891 << 16, 0x70240: 1 << 31 | 60}  # the plane has the whole display buffer
         self.started[PIPES[0]], self.frames[PIPES[0]] = time.monotonic(), 0
 
-    def light(self, values):
+    def light(self, values, joined):
         """The screen is on, as a firmware leaves it: what the driver itself had
         set up in an earlier run, without its pointer and interrupts."""
         self.values |= {at: v for at, v in values.items()
                         if (0x40000 <= at < 0x90000 or 0xC4000 <= at < 0xD0000) and not 0x44000 <= at < 0x44800
                         and at & ~0xFFF not in self.engines}
-        self.values[0xC8258] = self.values.get(0xC8254, 0) * 2 // 5  # brightness: 40%
+        most, _ = brightness(self.values, joined)  # brightness: 40%
+        if joined:
+            self.values[0xC8254] = most << 16 | most * 2 // 5
+        else:
+            self.values[0xC8258] = most * 2 // 5
         for pipe in PIPES:
             self.values[pipe + 0x80] = 0
             if self.values.get(pipe + 0x180, 0) >> 31:
@@ -290,6 +294,13 @@ class Registers:
         v[at] = value & 0xFFFFF | 1 << 30 | len(reply) << 20
 
 
+def brightness(values, joined):
+    """Maximum and level of the built-in display. The chipset of Skylake and
+    Kaby Lake keeps both in one register, that of Comet Lake in two."""
+    first = values.get(0xC8254, 0)
+    return (first >> 16, first & 0xFFFF) if joined else (first, values.get(0xC8258, 0))
+
+
 class Graphics:
     """The PCI function"""
     def __init__(self, ident, trace, panel, firmware=None, fault=None, reserved=False, lit=None):
@@ -297,6 +308,8 @@ class Graphics:
         self.firmware, self.fault, self.stolen = firmware, fault, None
         self.trace, self.panel, self.resets = trace, panel, 0
         self.registers = Registers(panel)
+        skylake = ident >> 8 == 0x19
+        self.joined = skylake or ident >> 8 == 0x59
         self.shared, self.through, self.lost = {}, 0, 0
         for bar, bytes_ in ((0, BARS[0]), (2, BARS[2])):
             fd = os.memfd_create(f"bar{bar}")
@@ -308,7 +321,7 @@ class Graphics:
         self.as_found = {}  # registers that the firmware left otherwise
         self.registers.engines = {base: Engine(self, base) for base in ENGINES}
         c = bytearray(4096)
-        struct.pack_into("<HHHHI", c, 0, 0x8086, ident, 0, 0x10, 0x030000 << 8 | 2)
+        struct.pack_into("<HHHHI", c, 0, 0x8086, ident, 0, 0x10, 0x030000 << 8 | (6 if skylake else 2))
         self.masks = {0x10: BARS[0], 0x18: BARS[2], 0x20: BARS[4]}
         self.fixed = {0x10: 4, 0x18: 0xC, 0x20: 1}
         for at, flags in self.fixed.items():
@@ -332,7 +345,7 @@ class Graphics:
             self.registers.values[0x1082C0] = RESERVED + RESERVED_BYTES - 4 * MIB | 2 << 7 | 1
         self.registers.fault = self.fault
         if self.lit:
-            self.registers.light(self.lit)
+            self.registers.light(self.lit, self.joined)
             for page in range(16 * MIB // 4096):
                 struct.pack_into("<Q", self.table, REGISTERS + 8 * page, RESERVED + 4096 * page | 1)
         if self.firmware is None:
@@ -629,8 +642,9 @@ def main():
     if device.resets:
         print(f"lost its state {device.resets} times")
     v = device.registers.values
-    if v.get(0xC8250, 0) >> 31 and v.get(0xC8254):
-        print(f"backlight: {100 * v.get(0xC8258, 0) / v[0xC8254]:.0f}%")
+    most, level = brightness(v, device.joined)
+    if v.get(0xC8250, 0) >> 31 and most:
+        print(f"backlight: {100 * level / most:.0f}%")
     elif args.panel:
         print("backlight: off")
     for engine in device.registers.engines.values():

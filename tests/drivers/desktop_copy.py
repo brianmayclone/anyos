@@ -104,6 +104,7 @@ def main():
     cli.add_argument("--no-copy", action="store_true", help="start AMD's driver without the copy engine")
     cli.add_argument("--fault", help="passed to the model")
     cli.add_argument("--load", action="store_true", help="AMD: a program uses and hangs the same engine meanwhile")
+    cli.add_argument("--id", help="Intel: device ID of the model, like 191b for a HD Graphics 530")
     cli.add_argument("--panel", action="store_true", help="Intel: the built-in display of a notebook")
     cli.add_argument("--replug", action="store_true", help="AMD: connect another monitor and then the first one again")
     cli.add_argument("--sizes", action="store_true", help="change the resolution while the desktop runs")
@@ -118,7 +119,8 @@ def main():
     with told.open("w") as log:
         model = subprocess.Popen(
             [sys.executable, "-u", ROOT / "tests/drivers" / CARDS[args.card][0], "--socket", socket,
-             "--picture", args.output / "screen.png", *(["--fault", args.fault] if args.fault else []), *(["--panel"] if args.panel else [])],
+             "--picture", args.output / "screen.png", *(["--fault", args.fault] if args.fault else []), *(["--panel"] if args.panel else []),
+             *(["--id", args.id] if args.id else [])],
             stdout=log, stderr=log)
 
     def adjust(command):

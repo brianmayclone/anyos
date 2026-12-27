@@ -81,18 +81,19 @@ Kontext mit separaten Seitentabellen an die Blitter-Engine. Ice Lake
 verwendet eine eigene Warteschlange und zwölf Statuseinträge. Der Treiber
 prüft die Medienblöcke und lehnt bereits belegte Einträge ab.
 
-Der Compositor
+Im normalen Start fasst anyOS die Karte nicht an und behält das Bild der Firmware. Der
+Blitter startet nur über den Startmenüpunkt „Intel 2D acceleration test“ (`gpu=intel2d`),
+weil er noch auf keiner echten Karte lief. Der Compositor
 kann nach dem Selbsttest große einfarbige Bereiche füllen und identische
 Bildhälften kopieren. Dafür prüft er sämtliche betroffenen Pixel. Bei
 belegter GPU oder einem Fehler schreibt die CPU den vollständigen Bereich.
 Bei dauerhaftem Ausfall schaltet der Compositor diesen Pfad ab.
 
-Ab Gen8 startet die Beschleunigung erst, wenn die Datenträger eingebunden sind.
+Die Beschleunigung startet erst, wenn die Datenträger eingebunden sind.
 Vorher legt der Treiber `/System/etc/gpu-start` an und löscht die Datei, wenn das
 System danach 20 Sekunden läuft. Endet der Start zweimal hintereinander
 vorzeitig, bleibt es beim Zeichnen mit dem Prozessor, bis jemand die Datei löscht.
-Der Startmenüpunkt „No graphics acceleration“ (`gpu=off`) schaltet den Blitter für
-einen Start ab. Bei der Installation bleibt er immer aus.
+Bei der Installation bleibt sie immer aus.
 
 Der Treiber übernimmt das Bild der Firmware auch mit Skalierung, Gammatabelle,
 anderer Farbreihenfolge oder um 180 Grad gedreht, denn er schreibt dieselben Bytes
@@ -105,13 +106,12 @@ ebenfalls weg, denn beide könnten ein älteres Bild weiter zeigen.
 
 Manche Firmware lässt die Karte allen Speicher über den Cache lesen und schreiben, so
 auf einem ThinkPad P15s. Dann fehlt ein Speichertyp für Pixel am Cache vorbei. Der
-Startmenüpunkt „Intel 2D acceleration test“ (`gpu=intel2d`) erlaubt dem Treiber, dafür
+Startmenüpunkt erlaubt dem Treiber, dafür
 den unbenutzten Eintrag 3 der Tabelle (PAT) zu ändern, wie es auch i915 tut. Er prüft
 den Eintrag vor jedem Auftrag und stellt ihn zurück, wenn er aufgibt, außer die Karte
 hängt noch an einem Auftrag. Danach kopiert die Karte 16 Bildpunkte in der ersten
 Zeile, und der Prozessor liest sie aus dem Bildspeicher nach. Stimmen sie nicht, bleibt
-die Beschleunigung aus. Im normalen Start ändert der Treiber die Tabelle nie und nennt
-den Menüpunkt im Protokoll. Der tiefe Ruhezustand betrifft den Eintrag nicht: anyOS
+die Beschleunigung aus. Im normalen Start nennt das Protokoll den Menüpunkt. Der tiefe Ruhezustand betrifft den Eintrag nicht: anyOS
 lehnt ihn ab, solange nur dieser Treiber die Anzeige hat.
 
 Von Skylake bis Comet Lake kann die Anzeige den Mauszeiger selbst einblenden. Beim
@@ -130,6 +130,20 @@ eine Karte, die nie antwortet oder später ausfällt, und Abstürze beim Start. 
 erfolgreicher Test auf echter Intel-Hardware steht aus. Viel schneller wird der
 Desktop dadurch nicht: Bis zum Anmeldebild nutzte er den Blitter im Test nie.
 Diese Tests treffen keine Aussage über 3D oder Videokodierung.
+
+Nennt die Firmware den Besitzer des Bildes nicht, sucht anyOS die Karte, in deren
+Speicherbereich das Bild liegt. Findet es keine, zeigt ein neutraler Treiber das Bild in
+seiner einen Größe, ohne eine Karte anzufassen. Den zweiten Grafikchip eines Notebooks
+legt der Startmenüpunkt „Second graphics chip asleep“ (`gpu=rest`) in den PCI-Zustand D3.
+Ganz stromlos wird er dadurch nicht, denn dafür müsste ACPI die Leitung abschalten.
+[`two_cards.py`](../tests/drivers/two_cards.py) prüft beides mit nachgebildeten Chips eines
+Dell Precision 7520.
+
+Beschleunigung auf Maxwell-Karten wie der Quadro M2200 (GM206) braucht signierte Firmware
+von NVIDIA. Deren [Lizenz](https://gitlab.com/kernel-firmware/linux-firmware/-/blob/main/LICENCE.nvidia)
+erlaubt die Weitergabe unverändert und mit Lizenztext für Betriebssysteme unter einer von
+der OSI anerkannten Lizenz. anyOS enthält sie nicht. NVIDIAs offener Kerneltreiber beginnt
+erst mit Turing.
 
 Mit `gpuinfo --adapters` lassen sich Anzeige und Renderer getrennt prüfen.
 `gpuinfo --gpu 1 --test` verwendet den Adapter mit Index 1 für den Testprozess.
@@ -339,6 +353,7 @@ Register und Sprünge betreffen
 ([`tests/drivers/intel_commands.py`](../tests/drivers/intel_commands.py)).
 Vor dem Testbild füllt und kopiert das Modul 4 MiB mit dem Kopierwerk und
 vergleicht jedes Wort (`copy engine: result 0, 0 of 1048576 words wrong`).
+Mit `--id 191b` steht dort eine HD Graphics 530 (Skylake) wie im Dell Precision 7520.
 Zeichenbefehle überspringt die Nachbildung, über 3D sagt sie also nichts aus.
 
 Mit `--panel` ist statt des Monitors das eingebaute Display eines Notebooks

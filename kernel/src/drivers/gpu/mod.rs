@@ -13,6 +13,8 @@ mod contexts;
 pub mod displayport;
 pub(crate) mod fill;
 pub(crate) mod firmware;
+#[cfg(all(target_arch = "x86_64", not(test)))]
+pub(crate) mod spare;
 pub(crate) mod native;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod service;

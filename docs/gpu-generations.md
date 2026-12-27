@@ -64,6 +64,7 @@ identify integrated models and their compiler targets.
 ## Intel
 
 [The BLT allowlist](../drivers/gpu/intel/blt.rs) is authoritative.
+It only starts from the entry "Intel 2D acceleration test" of the start menu.
 The [submission models](../tests/graphics/intel_blt.md) exercise
 ownership and completion. Physical readback is still pending.
 [Gen11](https://www.intel.com/content/dam/develop/external/us/en/documents/the-architecture-of-intel-processor-graphics-gen11-r1new.pdf)
@@ -80,7 +81,12 @@ shows the anyOS desktop, fills and copies memory with the copy engine, also for 
 work and present their buffers in windows on the desktop, but the model does not
 draw, so no 3D picture has been checked. The desktop lets the card
 [copy its finished frame](gpu-initialisierung.md#kopieren-für-den-desktop) to the screen, on Gen8 to
-Gen12.0 with a shared cache. Nothing of this has run on Intel hardware. Other generations were not started at all.
+Gen12.0 with a shared cache. The model also takes the ID of a Skylake HD Graphics 530 (8086:191b):
+the notebook panel, its brightness, other resolutions and suspend were checked there as well.
+Nothing of this has run on Intel hardware. Other generations were not started at all.
+
+The usual start keeps the picture of the firmware on every Intel chip. The kernel's own blitter
+and hardware pointer start only from their entries in the start menu.
 
 AMD's open amdgpu driver is built the same way. The image contains it with AMD's firmware for
 Radeon cards and Ryzen graphics since 2016. The normal start does not use it, only the start
