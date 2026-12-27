@@ -18,6 +18,36 @@ pub(crate) enum Node {
     Max(u16, u16),
     Sum(u16, u16),
     Scale(u16, f64),
+    /// `round()`, `mod()` or `rem()` of a value and a step.
+    Step(u16, u16, Stepping),
+}
+
+/// https://www.w3.org/TR/css-values-4/#round-func
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Stepping {
+    Nearest,
+    Up,
+    Down,
+    ToZero,
+    Mod,
+    Rem,
+}
+
+impl Stepping {
+    /// `step` is not zero.
+    pub(crate) fn apply(self, value: f64, step: f64) -> f64 {
+        let ratio = value / step;
+        let zero = ratio as i64 as f64;
+        let down = if zero > ratio { zero - 1.0 } else { zero };
+        match self {
+            Self::Mod => value - down * step,
+            Self::Rem => value - zero * step,
+            Self::Down => down * step,
+            Self::Up => (if down < ratio { down + 1.0 } else { down }) * step,
+            Self::ToZero => zero * step,
+            Self::Nearest => (if ratio - down >= 0.5 { down + 1.0 } else { down }) * step,
+        }
+    }
 }
 
 const SLOTS: usize = 4096;
@@ -35,6 +65,7 @@ pub(crate) fn intern(nodes: &[Node]) -> Option<i32> {
             Node::Max(a, b) => (3, a as u64, b as u64),
             Node::Sum(a, b) => (4, a as u64, b as u64),
             Node::Scale(a, factor) => (5, a as u64, factor.to_bits()),
+            Node::Step(a, b, how) => (6 + how as u64, a as u64, b as u64),
         };
         for part in [kind, a, b] {
             hash = (hash ^ part).wrapping_mul(0x100_0000_01b3);
@@ -96,6 +127,10 @@ fn evaluate(nodes: &[Node], index: usize, basis: f64) -> f64 {
         Some(&Node::Max(a, b)) => value(a).max(value(b)),
         Some(&Node::Sum(a, b)) => value(a) + value(b),
         Some(&Node::Scale(a, factor)) => value(a) * factor,
+        Some(&Node::Step(a, b, how)) => match value(b) {
+            0.0 => 0.0,
+            step => how.apply(value(a), step),
+        },
         None => 0.0,
     }
 }

@@ -336,7 +336,7 @@ impl MathParser<'_> {
         // as if the containing block had the width of the window.
         let mixed = args.iter().any(|arg| arg.percent != 0.0);
         let whole = self.basis.map_or(1000.0, |basis| basis.viewport.0 as f64);
-        if mixed && args.len() > 1 {
+        if (mixed && args.len() > 1) || (mixed && name == "round") {
             self.relative = true;
         }
         let size = |value: &MathValue| value.px + value.percent * whole / 100.0;
@@ -361,23 +361,28 @@ impl MathParser<'_> {
                 let power = (0..count).fold(1.0, |power, _| power * base.px);
                 number(if exponent.px < 0.0 { 1.0 / power } else { power })
             }
-            ("round" | "mod" | "rem", values) if !mixed && values.len() <= 2 => {
-                let step = values.get(1).map_or(1.0, |v| v.px);
-                if step == 0.0 {
+            ("round" | "mod" | "rem", &[_] | &[_, _]) => {
+                use deferred::Stepping::*;
+                let how = match (name, strategy) {
+                    ("mod", _) => Mod,
+                    ("rem", _) => Rem,
+                    (_, "up") => Up,
+                    (_, "down") => Down,
+                    (_, "to-zero") => ToZero,
+                    _ => Nearest,
+                };
+                let step = args.get(1).copied().unwrap_or(MathValue::number(1.0));
+                if size(&step) == 0.0 {
                     return None;
                 }
-                let ratio = first.px / step;
-                let zero = ratio as i64 as f64;
-                let down = if zero > ratio { zero - 1.0 } else { zero };
-                let px = match (name, strategy) {
-                    ("mod", _) => first.px - down * step,
-                    ("rem", _) => first.px - zero * step,
-                    (_, "down") => down * step,
-                    (_, "up") => (if down < ratio { down + 1.0 } else { down }) * step,
-                    (_, "to-zero") => zero * step,
-                    _ => (if ratio - down >= 0.5 { down + 1.0 } else { down }) * step,
-                };
-                Some(MathValue { px, ..first })
+                let px = how.apply(size(&first), size(&step));
+                let result = MathValue { px, percent: 0.0, number: first.number, node: None };
+                if !mixed && first.node.is_none() && step.node.is_none() {
+                    return Some(result);
+                }
+                let node = self.node(first).zip(self.node(step))
+                    .and_then(|(value, step)| self.keep(deferred::Node::Step(value, step, how)));
+                Some(MathValue { node, ..result })
             }
             _ => None,
         }

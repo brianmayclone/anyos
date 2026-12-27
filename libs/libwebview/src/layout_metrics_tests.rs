@@ -3790,3 +3790,14 @@ fn scripts_ask_for_what_lies_on_top() {
         document.title=n(5,5)+' '+n(5,55)+' '+n(5,70)+' '+document.elementsFromPoint(-1,5).length".into()]);
     assert_eq!(view.get_title().as_deref(), Some("high,in,low,flow,BODY,under,HTML cut,box,BODY,HTML HTML 0"));
 }
+
+#[test]
+fn rounded_lengths_take_percentages() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        "<style>body{margin:0}#o{display:flex;width:500px;--w:calc((100% - 7*16px)/8.5)}#o>*{flex:0 0 auto}</style><div id=o>\
+        <p id=a style='flex-basis:round(nearest,var(--w),1px)'></p><p id=b style='width:round(up,var(--w),10px)'></p>\
+        <p id=c style='width:calc(round(down,33%,50px) + 1px)'></p><p id=d style='width:mod(33%,50px)'></p></div>",
+    );
+    assert_eq!(["a", "b", "c", "d"].map(|id| rect(&view, id).2), [46, 50, 151, 15]);
+}
