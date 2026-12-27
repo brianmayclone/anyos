@@ -513,7 +513,6 @@ impl super::Scheduler {
 
     /// Keep a PE leader schedulable through in-flight syscalls and descriptor
     /// cleanup. Its final close can yield with a disk writeback guard held.
-    #[cfg(target_arch = "x86_64")]
     pub(super) fn request_windows_exit(&mut self, idx: usize, code: u32) -> Option<(u64, u64)> {
         let target = &self.threads[idx];
         if target.is_idle || self.is_idle_tid(target.tid) {
@@ -534,7 +533,6 @@ impl super::Scheduler {
     /// kernel. Dropping a task inside a system call would leave its locks
     /// held forever, for example the one of the root filesystem.
     /// `gone` is exiting itself and cannot finish the process.
-    #[cfg(target_arch = "x86_64")]
     fn request_linux_kill(&mut self, idx: usize, gone: Option<usize>, code: u32, kicks: &mut u64) -> bool {
         let task = &self.threads[idx];
         if !task.abi.is_linux() || task.state == ThreadState::Terminated {
@@ -561,11 +559,6 @@ impl super::Scheduler {
         }
         *kicks |= running | wake;
         true
-    }
-
-    #[cfg(not(target_arch = "x86_64"))]
-    fn request_linux_kill(&mut self, _: usize, _: Option<usize>, _: u32, _: &mut u64) -> bool {
-        false
     }
 
     /// Cascade from `root` to a live Linux task. Nobody collects its status.

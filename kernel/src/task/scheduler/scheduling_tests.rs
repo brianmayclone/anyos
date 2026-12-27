@@ -230,7 +230,6 @@ pub(crate) fn windows_job_retirement(ctx: &mut TestContext) {
     );
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn linux_cascade_unwinds(ctx: &mut TestContext) {
     let mut sched = Scheduler::new();
     let mut add = |state, linux: bool, pd, parent| {

@@ -150,7 +150,6 @@ pub static SUITE: TestSuite = TestSuite {
             name: "windows_job_retirement",
             run: scheduler::scheduling_tests::windows_job_retirement,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "linux_cascade_unwinds",
             run: scheduler::scheduling_tests::linux_cascade_unwinds,
