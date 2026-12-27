@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // PE32 GDI objects and per-thread window surfaces.
 #include "runtime.h"
+#include "dib_mirror.h"
 #include "../gdi_raster.h"
 
 void *malloc(size_t);
@@ -65,6 +66,7 @@ typedef struct {
     Rect clip; // in device pixels
     int clipped, rop, fill_mode;
     u32 *local_pixels;
+    DibMirror *mirror; // of the selected bitmap section
     u32 bitmap, stock_pixel, lent;
     u32 width, height;
     unsigned depth;
@@ -976,6 +978,7 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
     if (!d || (!d->local_pixels && d->surface == UINT32_MAX))
         return NULL;
     if (d->local_pixels) {
+        wxe_dib_load(d->mirror);
         *width = d->width;
         *height = d->height;
         return d->local_pixels;
@@ -1034,6 +1037,7 @@ const u32 *wxe_source_pixels(u32 handle, int *width, int *height) {
     const u32 *pixels = NULL;
     enter_dc();
     if (handle && d->handle == handle && d->local_pixels) {
+        wxe_dib_load(d->mirror);
         *width = d->width;
         *height = d->height;
         pixels = d->local_pixels;
@@ -1051,8 +1055,21 @@ int wxe_dc_valid(u32 handle, const u32 *bits, u32 width, u32 height) {
 }
 void wxe_dc_dirty(u32 dc) {
     Context *d = context(dc);
+    if (d && d->local_pixels) wxe_dib_store(d->mirror);
     Canvas *c = d && !d->local_pixels ? find_canvas(d->surface) : NULL;
     if (c) c->dirty = 1;
+}
+// GDI+ draws on the pixels later, until wxe_dc_end or the next GDI call.
+void wxe_dc_begin(u32 dc) {
+    int w, h;
+    if (!wxe_dc_pixels(dc, &w, &h)) return;
+    wxe_dc_dirty(dc);
+    DibMirror *mirror = contexts[dc & 31].mirror;
+    if (mirror) mirror->drawing = 1;
+}
+void wxe_dc_end(u32 dc) {
+    Context *d = context(dc);
+    if (d && d->mirror && d->mirror->drawing) wxe_dib_store(d->mirror);
 }
 static int send_frame(u32 window, u32 w, u32 h, const u32 *pixels) {
     u32 info[10] = {40, w, 0u - h, 0x00200001};
@@ -1264,7 +1281,7 @@ static int paint_rect(Context *d, Rect area, u32 handle, u32 op) {
     if (!pixels) return 0;
     Image im = {pixels, w, h, 0};
     if (!brush_rect(d, &im, overlap(area, dc_bounds(d, w, h)), handle, op)) return 0;
-    if (!d->local_pixels) wxe_dc_dirty(d->handle);
+    wxe_dc_dirty(d->handle);
     return 1;
 }
 int WIN(FillRect, 12) FillRect(u32 dc, const Rect *rect, u32 handle) {
@@ -1319,7 +1336,7 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
             raster_rectangle(&im, clip, l, t, r, b, 0, 0, 0, 1, opaque_color(d, d->background), 13);
         raster_rectangle(&im, clip, l, t, r, b, 0, 0, p->style, width, outline, d->rop);
     }
-    if (!d->local_pixels) wxe_dc_dirty(dc);
+    wxe_dc_dirty(dc);
     return 1;
 }
 
@@ -1339,7 +1356,7 @@ int WIN(LineTo, 12) LineTo(u32 dc, int x, int y) {
     raster_stroke(&im, dc_bounds(d, w, h), start, end, p->style == 6 ? 0 : p->style, max_i(p->width, 1),
                   opaque_color(d, d->pen == STOCK + 19 ? d->dc_pen : p->color), d->rop);
     d->position = (Point){x, y};
-    if (!d->local_pixels) wxe_dc_dirty(dc);
+    wxe_dc_dirty(dc);
     return 1;
 }
 // Alternate pixels are inverted, so a second call removes the rectangle.
@@ -1359,7 +1376,7 @@ int WIN(DrawFocusRect, 8) DrawFocusRect(u32 dc, const Rect *r) {
         for (int x = clip.left; x < clip.right; ++x)
             if ((edge || x == box.left || x == box.right - 1) && !((x + y) & 1)) line[x] ^= 0xffffff;
     }
-    if (!d->local_pixels) wxe_dc_dirty(dc);
+    wxe_dc_dirty(dc);
     return 1;
 }
 
@@ -1439,7 +1456,7 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
     int result = draw_wide(d->surface, s, n, r, flags, m.height, pixels, width, height, width,
                            opaque_color(d, d->text), opaque_color(d, d->background), d->opaque == 2,
                            dc_bounds(d, width, height));
-    if (pixels && result && !d->local_pixels)
+    if (pixels && result)
         wxe_dc_dirty(dc);
     return result;
 }

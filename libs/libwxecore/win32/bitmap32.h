@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "dib_mirror.h"
 // PE32 device bitmaps. Retain the pixels during a control transfer even
 // when another thread deletes the application's handle.
 DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
@@ -10,7 +11,12 @@ static Slot bitmaps[128];
 // Drawing treats device bitmaps as opaque. A 32-bit bitmap created with bits
 // keeps the caller's alpha in a second plane until a DC can change it.
 // A borrowed bitmap draws into memory of the caller, see dc_memory.c.
-enum { ALPHA_PLANE = 0x100, BORROWED = 0x200 };
+// A section shows its memory to the program. With MIRRORED that is a copy in
+// the layout of the program, and a DibMirror follows the pixels.
+enum { ALPHA_PLANE = 0x100, BORROWED = 0x200, SECTION = 0x400, MIRRORED = 0x800 };
+static DibMirror *mirror_of(Icon *image) {
+    return image->bitmap_depth & MIRRORED ? (DibMirror *)(void *)(image->pixels + image->width * image->height) : NULL;
+}
 static u32 *pixels_of(Icon *image) {
     return image->bitmap_depth & BORROWED ? *(u32 **)(void *)image->pixels : image->pixels;
 }
@@ -48,6 +54,7 @@ u32 *wxe_bitmap_snapshot(u32 h, int *width, int *height, int *mono) {
     size_t bytes = image->width * image->height * sizeof(u32);
     u32 *copy = malloc(bytes);
     if (copy) {
+        wxe_dib_load(mirror_of(image));
         __builtin_memcpy(copy, pixels_of(image), bytes);
         *width = image->width;
         *height = image->height;
@@ -64,16 +71,27 @@ int wxe_bitmap_info(u32 h, int size, u8 *out) {
     if (!image)
         return 0;
     u32 depth = image->bitmap_depth ? image->bitmap_depth & 255 : 32;
-    u32 stride = ((image->width * depth + 15) / 16) * 2;
-    u32 info[6] = {0, image->width, image->height, stride, (depth << 16) | 1, 0};
+    // BITMAP, and for a section also the rest of DIBSECTION.
+    enum { BITMAP_BYTES = 24 };
+    u32 stride = ((image->width * depth + 15) / 16) * 2, info[21] = {0, image->width, image->height};
+    int section = image->bitmap_depth & SECTION;
+    if (section) {
+        const DibMirror *m = mirror_of(image);
+        stride = wxe_dib_stride(image->width, depth);
+        info[5] = m ? U(m->rows) : U(image->pixels);
+        info[6] = 40, info[7] = image->width, info[8] = image->height;
+        info[9] = (depth << 16) | 1, info[11] = stride * image->height;
+    }
+    info[3] = stride, info[4] = (depth << 16) | 1;
     release(image);
-    if (out && size < (int)sizeof(info)) {
+    if (out && size < BITMAP_BYTES) {
         SetLastError(122);
         return 0;
     }
+    int bytes = section && size >= (int)sizeof info ? (int)sizeof info : BITMAP_BYTES;
     if (out)
-        __builtin_memcpy(out, info, sizeof(info));
-    return sizeof(info);
+        __builtin_memcpy(out, info, bytes);
+    return out ? bytes : BITMAP_BYTES;
 }
 
 static Icon *bitmap_dib(const u8 *p, u32 n, u32 offset, u32 w, u32 h) {
@@ -159,6 +177,7 @@ const u32 *wxe_bitmap_pixels(uintptr_t h, int *width, int *height, int *stride) 
     *width = *stride = image->width;
     *height = image->height;
     const u32 *pixels = pixels_of(image);
+    wxe_dib_load(mirror_of(image));
     if (image->bitmap_depth & ALPHA_PLANE) pixels += image->width * image->height;
     release(image); // The caller must not delete the bitmap during this call.
     return pixels;
@@ -171,12 +190,40 @@ int wxe_bitmap_lent(u32 h) {
     unlock();
     return lent;
 }
+// The mirror of a bitmap stays valid while the bitmap is selected into a DC.
+DibMirror *wxe_bitmap_mirror(u32 h) {
+    lock();
+    const Slot *slot = &bitmaps[h & 127];
+    DibMirror *mirror = h && slot->handle == h ? mirror_of(slot->image) : NULL;
+    unlock();
+    return mirror;
+}
 const u32 *wxe_pixels_of(u32 h, int *width, int *height) {
     int stride;
     return wxe_bitmap_pixels(h, width, height, &stride);
 }
 
-// The section's memory is the bitmap itself: top-down 32-bit BGRX rows.
+// With 32 bits and the first row on top, the memory of the section is the
+// bitmap itself. Any other layout gets a mirror.
+static u32 mirrored_section(u32 w, u32 h, u32 depth, int bottom_up, void **out) {
+    if (!w || !h || w > 8192 || h > 8192 || w * h > 16777216) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 stride = wxe_dib_stride(w, depth), head = sizeof(Icon) + 4 * w * h + sizeof(DibMirror);
+    Icon *image = malloc(head + stride * h);
+    if (!image) {
+        SetLastError(8);
+        return 0;
+    }
+    __builtin_memset(image, 0, head + stride * h);
+    *image = (Icon){w, h, 1, {.bitmap_depth = depth | SECTION | MIRRORED}};
+    DibMirror *m = mirror_of(image);
+    u8 *rows = (u8 *)image + head;
+    *m = (DibMirror){rows, image->pixels, w, h, stride, depth, bottom_up, 0xff000000, 0};
+    *out = rows;
+    return publish_bitmap(image);
+}
 u32 WIN(CreateDIBSection, 24) CreateDIBSection(u32 dc, const u8 *info, u32 usage, void **out, u32 mapping, u32 offset) {
     (void)dc;
     (void)offset;
@@ -187,14 +234,18 @@ u32 WIN(CreateDIBSection, 24) CreateDIBSection(u32 dc, const u8 *info, u32 usage
     }
     u32 compression = dword(info + 16);
     int height = (int)dword(info + 8);
-    if (mapping || height >= 0 || word(info + 14) != 32 || (compression && compression != 3) ||
+    u32 depth = word(info + 14);
+    if (mapping || !height || (depth != 24 && depth != 32) || (compression && (compression != 3 || depth != 32)) ||
         (compression && (dword(info + 40) != 0xff0000 || dword(info + 44) != 0xff00 || dword(info + 48) != 0xff))) {
         SetLastError(50);
         return 0;
     }
+    if (height > 0 || depth == 24)
+        return mirrored_section(dword(info + 4), height < 0 ? 0u - (u32)height : (u32)height, depth, height > 0, out);
     u32 h = CreateBitmap(dword(info + 4), 0u - (u32)height, 1, 32, NULL);
     Icon *image = h ? bitmap_ref(h, 0) : NULL;
     if (!image) return 0;
+    image->bitmap_depth |= SECTION;
     *out = image->pixels;
     release(image);
     return h;
@@ -317,6 +368,7 @@ int wxe_present_bitmap(u32 hwnd, u32 h) {
     Icon *image = bitmap_ref(h, 0);
     if (!image)
         return 0;
+    wxe_dib_load(mirror_of(image));
     int ok = wxe_call(0x160, hwnd, image->width, image->height, U(image->pixels));
     release(image);
     return ok;

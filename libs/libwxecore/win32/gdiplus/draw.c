@@ -359,8 +359,11 @@ int WIN(GdipGraphicsClear, 8) GdipGraphicsClear(Graphics *g, u32 color) {
     gp_path_free(&all);
     return status;
 }
-// Drawing happens at once, there is nothing to wait for.
+// Drawing happens at once. Only the memory of a bitmap section can wait.
+extern void wxe_dc_end(uintptr_t);
 int WIN(GdipFlush, 8) GdipFlush(Graphics *g, int intention) {
     (void)intention;
-    return g ? GP_OK : GP_INVALID;
+    if (!g) return GP_INVALID;
+    if (g->dc) wxe_dc_end(g->dc);
+    return GP_OK;
 }

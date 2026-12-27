@@ -171,8 +171,10 @@ static int text_at(Context *d, const TextMetrics *tm, int x, int y, const u16 *s
     if (!pixels) return 0;
     Rect line = {x, y, x, y};
     clip = overlap(clip, dc_bounds(d, width, height));
-    return draw_wide(d->surface, s, n, &line, 0x920, tm->height, pixels, width, height, width,
-                     opaque_color(d, d->text), opaque_color(d, d->background), opaque, clip);
+    int ok = draw_wide(d->surface, s, n, &line, 0x920, tm->height, pixels, width, height, width,
+                       opaque_color(d, d->text), opaque_color(d, d->background), opaque, clip);
+    wxe_dc_dirty(d->handle);
+    return ok;
 }
 int WIN(ExtTextOutW, 32) ExtTextOutW(u32 dc, int x, int y, u32 options, const Rect *rect, const u16 *s, u32 n,
                                     const int *dx) {
@@ -209,6 +211,7 @@ int WIN(ExtTextOutW, 32) ExtTextOutW(u32 dc, int x, int y, u32 options, const Re
             Rect r = overlap(area, dc_bounds(d, w, h));
             if (r.left < r.right && r.top < r.bottom)
                 fill(&im, r.left, r.top, r.right, r.bottom, opaque_color(d, d->background));
+            wxe_dc_dirty(dc); // The text below reads the pixels again.
         }
         if (options & CLIPPED) clip = area;
     }
@@ -220,7 +223,7 @@ int WIN(ExtTextOutW, 32) ExtTextOutW(u32 dc, int x, int y, u32 options, const Re
         for (u32 i = 0; i < n; x += dx[i++])
             if (s[i] > ' ') text_at(d, &tm, x, y, s + i, 1, opaque, clip);
     }
-    if (!d->local_pixels) wxe_dc_dirty(dc);
+    wxe_dc_dirty(dc);
     return ok;
 }
 int WIN(ExtTextOutA, 32) ExtTextOutA(u32 dc, int x, int y, u32 options, const Rect *rect, const char *s, u32 n,
@@ -294,7 +297,7 @@ u32 WIN(SetPixel, 16) SetPixel(u32 dc, int x, int y, u32 color) {
     Rect box = dc_bounds(d, w, h);
     if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return UINT32_MAX;
     pixels[y * w + x] = opaque_color(d, color);
-    if (!d->local_pixels) wxe_dc_dirty(dc);
+    wxe_dc_dirty(dc);
     return color & 0xffffff;
 }
 

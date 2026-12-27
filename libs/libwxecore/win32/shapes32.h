@@ -123,7 +123,7 @@ static int open_canvas(Canvas32 *c, u32 dc) {
     return c->ok = 1;
 }
 static void close_canvas(Canvas32 *c) {
-    if (!c->d->local_pixels) wxe_dc_dirty(c->d->handle);
+    wxe_dc_dirty(c->d->handle);
 }
 static void fill_span(void *to, int l, int r, int y) {
     Canvas32 *c = to;
@@ -285,6 +285,7 @@ int WIN(ExtFloodFill, 20) ExtFloodFill(u32 dc, int x, int y, u32 color, u32 type
 int WIN(FloodFill, 16) FloodFill(u32 dc, int x, int y, u32 color) { return ExtFloodFill(dc, x, y, color, 0); }
 
 const u32 *wxe_pixels_of(u32 bitmap, int *w, int *h);
+DibMirror *wxe_bitmap_mirror(u32);
 int WIN(GetBitmapBits, 12) GetBitmapBits(u32 bitmap, int count, void *out) {
     int w, h;
     const u32 *pixels = wxe_pixels_of(bitmap, &w, &h);
@@ -303,6 +304,7 @@ int WIN(SetBitmapBits, 12) SetBitmapBits(u32 bitmap, u32 count, const void *bits
     u32 bytes = (u32)w * (u32)h * 4;
     if (bytes > count) bytes = count;
     __builtin_memcpy(pixels, bits, bytes);
+    wxe_dib_store(wxe_bitmap_mirror(bitmap));
     return (int)bytes;
 }
 

@@ -2,6 +2,7 @@
 // Software GDI for WXE windows. Runs entirely inside
 // the PE, including access to caller buffers. Only a completed window image
 // is handed to the native host through the existing checked DIB service.
+#include "win32/dib_mirror.h"
 #include "graphics_stats.h"
 #include "font.h"
 #include <stddef.h>
@@ -90,6 +91,7 @@ typedef struct {
   Color *entries;
   uint16_t entry_count;
   Image image;
+  DibMirror mirror; // a section whose layout differs from the image
 } Object;
 typedef struct { float xx, xy, yx, yy, dx, dy; } World;
 typedef struct {
@@ -374,11 +376,12 @@ static Context *context(Handle id) {
   }
   return NULL;
 }
-static Image *image(Context *d) {
+// The pixels as they are, also in the middle of a drawing.
+static Image *raw_image(Context *d) {
   if (!d)
     return NULL;
   if (d->screen)
-    return image(context(WxeGetSurface(d->target)));
+    return raw_image(context(WxeGetSurface(d->target)));
   Image *im = &d->selected[BITMAP]->image;
   if (!im->bits && d->window) {
     // Allocate on the first draw after SetWindowPos gives the client area
@@ -389,6 +392,12 @@ static Image *image(Context *d) {
     fill(im, 0, 0, r.right, r.bottom, canvas_background(d->id, d));
   }
   return im->bits ? im : NULL;
+}
+static Image *image(Context *d) {
+  Image *im = raw_image(d);
+  if (im && !d->screen)
+    wxe_dib_load(&d->selected[BITMAP]->mirror);
+  return im;
 }
 static Rect restrict_bounds(Rect box, Rect clip) {
   box.left = max_i(box.left, clip.left);
@@ -411,6 +420,8 @@ static void changed(Context *d) {
     d = context(WxeGetSurface(d->target));
   if (d && d->window)
     d->dirty = 1;
+  if (d)
+    wxe_dib_store(&d->selected[BITMAP]->mirror);
 }
 // GDI+ uses the same pixels as GDI. A positive DIB height stores rows
 // bottom-up, so pass the logical top row and a signed stride.
@@ -428,16 +439,31 @@ const Color *wxe_bitmap_pixels(Handle id, int *width, int *height, int *pitch) {
   if (!o || o->kind != BITMAP || !o->image.bits)
     return NULL;
   Image *im = &o->image;
+  wxe_dib_load(&o->mirror);
   *width = im->w;
   *height = im->h;
   *pitch = im->bottom_up ? -im->w : im->w;
   return row(im, 0);
 }
 int wxe_dc_valid(Handle id, const Color *bits, unsigned w, unsigned h) {
-  Image *im = image(context(id));
+  Image *im = raw_image(context(id));
   return im && row(im, 0) == bits && im->w == (int)w && im->h == (int)h;
 }
 void wxe_dc_dirty(Handle id) { changed(context(id)); }
+// GDI+ draws on the pixels later, until wxe_dc_end or the next GDI call.
+void wxe_dc_begin(Handle id) {
+  Context *d = context(id);
+  if (!image(d))
+    return;
+  changed(d);
+  if (!d->screen)
+    d->selected[BITMAP]->mirror.drawing = 1;
+}
+void wxe_dc_end(Handle id) {
+  Context *d = context(id);
+  if (d && !d->screen && d->selected[BITMAP]->mirror.drawing)
+    wxe_dib_store(&d->selected[BITMAP]->mirror);
+}
 
 #if defined(WXE_GRAPHICS_STATS) && !defined(WXE_HOST_TEST)
 unsigned wxe_graphics_totals[GS_COUNT];
@@ -839,12 +865,19 @@ EXPORT int DeleteObject(Handle id) {
   if (o->view) {
     if (!UnmapViewOfFile(o->view))
       return 0;
-    __atomic_sub_fetch(&pixels, o->image.w * o->image.h, __ATOMIC_RELAXED);
     o->view = NULL;
-    o->image = (Image){0};
+    if (o->mirror.rows) {
+      release(&o->image);
+    } else {
+      __atomic_sub_fetch(&pixels, o->image.w * o->image.h, __ATOMIC_RELAXED);
+      o->image = (Image){0};
+    }
   } else {
+    if (o->mirror.rows)
+      HeapFree(GetProcessHeap(), 0, o->mirror.rows);
     release(&o->image);
   }
+  o->mirror = (DibMirror){0};
   if (o->entries)
     HeapFree(GetProcessHeap(), 0, o->entries);
   if (o->parts)
@@ -1043,10 +1076,12 @@ static int valid_dib(const Header *h) {
 // matching the native pixel representation, without reinterpreting colors.
 static const unsigned dib_rgb_masks[3] = {0xff0000, 0x00ff00, 0x0000ff};
 static int valid_section(const Header *h) {
-  if (!h || h->depth != 32)
+  if (!h)
     return 0;
   if (h->compression != 3) // BI_BITFIELDS
     return valid_dib(h);
+  if (h->depth != 32)
+    return 0;
   if (h->size != 40 && h->size != 52 && h->size != 56 && h->size != 108 && h->size != 124)
     return 0;
   Header check = *h;
@@ -1067,6 +1102,7 @@ EXPORT Handle CreateDIBSection(Handle id, const Header *h, unsigned usage,
       (mapping && (offset & 3)))
     return 0;
   int height = h->height < 0 ? -h->height : h->height;
+  int stride = wxe_dib_stride(h->width, h->depth), mirrored = h->depth != 32;
   Handle result;
   if (mapping) {
     // A DIB offset is DWORD-aligned, while section views must start at
@@ -1074,33 +1110,52 @@ EXPORT Handle CreateDIBSection(Handle id, const Header *h, unsigned usage,
     Object *o = make(BITMAP);
     if (!o)
       return 0;
-    if (!reserve_pixels(h->width, height)) {
+    if (mirrored ? !allocate(&o->image, h->width, height, 0)
+                 : !reserve_pixels(h->width, height)) {
       o->kind = NONE;
       return 0;
     }
     unsigned delta = offset & 0xffff;
-    size_t bytes = (size_t)h->width * height * 4;
+    size_t bytes = (size_t)stride * height;
     o->view = MapViewOfFile(mapping, 2, 0, offset - delta, bytes + delta);
     if (!o->view) {
-      __atomic_sub_fetch(&pixels, h->width * height, __ATOMIC_RELAXED);
+      if (mirrored)
+        release(&o->image);
+      else
+        __atomic_sub_fetch(&pixels, h->width * height, __ATOMIC_RELAXED);
       o->kind = NONE;
       return 0;
     }
     o->section = mapping;
     o->offset = offset;
-    o->image = (Image){(Color *)((uint8_t *)o->view + delta), h->width, height, h->height > 0};
+    if (mirrored)
+      o->mirror.rows = (uint8_t *)o->view + delta;
+    else
+      o->image = (Image){(Color *)((uint8_t *)o->view + delta), h->width, height, h->height > 0};
     result = o->id;
   } else {
-    result = bitmap(h->width, height, h->height > 0);
+    result = bitmap(h->width, height, !mirrored && h->height > 0);
+    if (result && mirrored) {
+      uint8_t *rows = HeapAlloc(GetProcessHeap(), 8, (size_t)stride * height);
+      if (!rows) {
+        DeleteObject(result);
+        return 0;
+      }
+      object(result)->mirror.rows = rows;
+    }
   }
   if (result) {
     Object *o = object(result);
     o->dib = *h;
     o->dib.size = sizeof(Header);
     o->dib.height = o->image.h;
-    o->dib.bytes = o->image.w * o->image.h * 4;
+    o->dib.bytes = stride * height;
+    if (mirrored) {
+      uint8_t *rows = o->mirror.rows;
+      o->mirror = (DibMirror){rows, o->image.bits, h->width, height, stride, h->depth, h->height > 0, 0, 0};
+    }
     if (out)
-      *out = o->image.bits;
+      *out = mirrored ? (void *)o->mirror.rows : (void *)o->image.bits;
   }
   return result;
 }
@@ -1186,13 +1241,15 @@ static int transfer(Handle bm, unsigned start, unsigned count, void *data,
   if (!o || o->kind != BITMAP || !o->image.bits || !h || h->size < 40 || usage)
     return 0;
   Image *im = &o->image;
+  wxe_dib_load(&o->mirror);
   if (!write && !data) {
+    int depth = o->mirror.rows ? o->mirror.depth : 32;
     *h = (Header){.size = 40,
                   .width = im->w,
                   .height = im->h,
                   .planes = 1,
-                  .depth = 32,
-                  .bytes = (uint32_t)(im->w * im->h * 4)};
+                  .depth = (uint16_t)depth,
+                  .bytes = (uint32_t)(wxe_dib_stride(im->w, depth) * im->h)};
     return im->h;
   }
   if (!data || !valid_dib(h) || h->width != im->w ||
@@ -1220,6 +1277,8 @@ static int transfer(Handle bm, unsigned start, unsigned count, void *data,
       for (int j = im->w * n; j < stride; j++)
         *p++ = 0;
   }
+  if (write)
+    wxe_dib_store(&o->mirror);
   return (int)count;
 }
 EXPORT int GetDIBits(Handle dc, Handle bm, unsigned start, unsigned count,
@@ -1415,6 +1474,7 @@ EXPORT Handle CreatePatternBrush(Handle bitmap_id) {
   Object *brush = make(BRUSH);
   if (!brush)
     return 0;
+  wxe_dib_load(&bm->mirror);
   Image *tile = &brush->image;
   if (!allocate(tile, bm->image.w, bm->image.h, bm->image.bottom_up)) {
     brush->kind = NONE;
@@ -2492,6 +2552,18 @@ EXPORT int GetBitmapBits(Handle id, int count, void *out) {
   Object *o = object(id);
   if (!o || o->kind != BITMAP || !o->image.bits || count < 0) return 0;
   Image *im = &o->image;
+  if (o->mirror.rows) { // rows of its own format, the first one is on top
+    const DibMirror *m = &o->mirror;
+    int row_bytes = ((m->width * m->depth + 15) / 16) * 2, all = row_bytes * m->height;
+    if (!out) return all;
+    if (count > all) count = all;
+    for (int at = 0; at < count; at += row_bytes) {
+      int y = at / row_bytes;
+      __builtin_memcpy((uint8_t *)out + at, m->rows + (size_t)m->stride * (m->bottom_up ? m->height - 1 - y : y),
+                       min_i(row_bytes, count - at));
+    }
+    return count;
+  }
   int stride = o->monochrome ? ((im->w + 15) / 16) * 2 : im->w * 4;
   int length = stride * im->h;
   if (!out) return length;
@@ -2650,11 +2722,11 @@ static int get_object(Handle id, int size, void *out, int wide) {
     b->width = mono ? 1 : o->image.w;
     b->height = mono ? 1 : o->image.h;
     b->planes = 1;
-    b->depth = mono || o->monochrome ? 1 : 32;
-    b->stride = b->depth == 1 ? ((b->width + 15) / 16) * 2 : b->width * 4;
+    b->depth = mono || o->monochrome ? 1 : o->mirror.rows ? o->mirror.depth : 32;
+    b->stride = b->depth == 1 ? ((b->width + 15) / 16) * 2 : wxe_dib_stride(b->width, b->depth);
     bytes = sizeof(*b);
     if (o->dib.size) {
-      b->bits = o->image.bits;
+      b->bits = o->mirror.rows ? (void *)o->mirror.rows : (void *)o->image.bits;
       if (out && size >= (int)sizeof(DibInfo)) {
         result.dib.info = o->dib;
         if (o->dib.compression == 3)

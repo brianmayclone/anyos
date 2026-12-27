@@ -16,6 +16,7 @@ static int saved_bitmap(Context *d, u32 h) {
 }
 
 extern int wxe_bitmap_lent(u32);
+extern DibMirror *wxe_bitmap_mirror(u32);
 static u32 select_bitmap_locked(Context *d, u32 bitmap) {
     u32 old = d->bitmap;
     if (!old) {
@@ -31,6 +32,7 @@ static u32 select_bitmap_locked(Context *d, u32 bitmap) {
         d->width = d->height = 1;
     }
     d->bitmap = bitmap;
+    d->mirror = bitmap != DEFAULT_BITMAP ? wxe_bitmap_mirror(bitmap) : NULL;
     d->lent = bitmap != DEFAULT_BITMAP && wxe_bitmap_lent(bitmap);
     return old;
 }
@@ -175,8 +177,8 @@ static int presents(const Context *d) {
     return owner && owner != current_tid();
 }
 static int finish_blit(Context *d) {
-    if (d->local_pixels) return 1;
     wxe_dc_dirty(d->handle);
+    if (d->local_pixels) return 1;
     return presents(d) ? flush_window(d->surface) : 1;
 }
 
@@ -199,6 +201,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
         Context *s = contexts + (src & 31);
         int whole = src && s->handle == src && s->local_pixels && s->width == (u32)w && s->height == (u32)h;
         const u32 *frame = s->local_pixels;
+        if (whole) wxe_dib_load(s->mirror);
         leave_dc();
         if (whole && send_frame(d->surface, w, h, frame)) return 1;
     }
@@ -223,6 +226,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
             SetLastError(6);
             return 0;
         }
+        wxe_dib_load(source->mirror);
         from = source->local_pixels;
         sw = source->width;
         sh = source->height;

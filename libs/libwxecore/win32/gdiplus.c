@@ -10,9 +10,10 @@ int wxe_read_image(void *, u8 **, u32 *);
 int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
 u32 *wxe_dc_pixels(uintptr_t, int *, int *, int *);
 int wxe_dc_valid(uintptr_t, const u32 *, u32, u32);
-void wxe_dc_dirty(uintptr_t);
 int GdiFlush(void);
 #endif
+void wxe_dc_begin(uintptr_t);
+void wxe_dc_end(uintptr_t);
 
 // The WXE renderer executes synchronously on the calling thread. In
 // suppressed-thread mode the application owns notification lifetimes
@@ -430,6 +431,7 @@ int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {
     if (g->target->meta) status = gp_meta_finish(g);
 #endif
     if (g->dc) {
+        wxe_dc_end(g->dc);
         if (wxe_dc_valid(g->dc, g->target->pixels, g->target->width, g->target->height) && !GdiFlush())
             status = FAILURE;
         GdipDisposeImage(g->target);
@@ -536,6 +538,6 @@ int gp_begin_draw(Graphics *g) {
     GFX_COUNT(GS_GDIP_DRAW);
     if (!g->dc) return 1;
     if (!wxe_dc_valid(g->dc, g->target->pixels, g->target->width, g->target->height)) return 0;
-    wxe_dc_dirty(g->dc);
+    wxe_dc_begin(g->dc);
     return 1;
 }
