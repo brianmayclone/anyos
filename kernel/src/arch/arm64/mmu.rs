@@ -3,19 +3,20 @@
 //! Configures TCR_EL1, MAIR_EL1, and provides helpers for TTBR0/TTBR1 management.
 //! The actual page table manipulation (map/unmap/walk) lives in `memory::paging::arm64`.
 
-/// MAIR_EL1 attribute indices.
+/// MAIR_EL1 attribute indices. The first two must match `boot.S`, whose page
+/// tables stay in use.
 pub const MAIR_DEVICE_NGNRNE: u8 = 0; // Device-nGnRnE (strongly-ordered MMIO)
-pub const MAIR_NORMAL_NC: u8 = 1; // Normal Non-Cacheable
-pub const MAIR_NORMAL_WB: u8 = 2; // Normal Write-Back Cacheable
+pub const MAIR_NORMAL_WB: u8 = 1; // Normal Write-Back Cacheable
+pub const MAIR_NORMAL_NC: u8 = 2; // Normal Non-Cacheable
 
 /// MAIR_EL1 value — encodes memory attribute types at indices 0-2.
 ///
 /// - Attr0 (0x00): Device-nGnRnE
-/// - Attr1 (0x44): Normal Non-Cacheable
-/// - Attr2 (0xFF): Normal Write-Back, Read-Allocate, Write-Allocate
+/// - Attr1 (0xFF): Normal Write-Back, Read-Allocate, Write-Allocate
+/// - Attr2 (0x44): Normal Non-Cacheable
 const MAIR_VALUE: u64 = (0x00u64) |          // Attr0: Device-nGnRnE
-    (0x44u64 << 8) |     // Attr1: Normal NC (Inner NC, Outer NC)
-    (0xFFu64 << 16); // Attr2: Normal WB (Inner WB-RW-Alloc, Outer WB-RW-Alloc)
+    (0xFFu64 << 8) |     // Attr1: Normal WB (Inner WB-RW-Alloc, Outer WB-RW-Alloc)
+    (0x44u64 << 16); // Attr2: Normal NC (Inner NC, Outer NC)
 
 /// TCR_EL1 configuration for 48-bit VA, 4 KiB granule.
 ///
