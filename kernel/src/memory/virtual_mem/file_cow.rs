@@ -302,11 +302,11 @@ impl Drop for Kept {
 fn place(pd: PhysAddr, va: u64, ready: &[(PhysAddr, u64)]) -> usize {
     let mut done = 0;
     let saved = crate::arch::hal::save_and_disable_interrupts();
-    // SAFETY: both address spaces share the kernel half and this
-    // CPU cannot be preempted before the old one is restored.
-    unsafe {
+    // Both address spaces share the kernel half and this CPU cannot be
+    // preempted before the old one is restored.
+    {
         let old = current_cr3();
-        asm!("mov cr3, {}", in(reg) pd.as_u64());
+        crate::arch::hal::switch_page_table(pd.as_u64());
         for &(frame, flags) in ready {
             let virt = VirtAddr::new(va + (done * FRAME_SIZE) as u64);
             if read_pte(virt) != 0 || !map_page(virt, frame, flags) {
@@ -314,7 +314,7 @@ fn place(pd: PhysAddr, va: u64, ready: &[(PhysAddr, u64)]) -> usize {
             }
             done += 1;
         }
-        asm!("mov cr3, {}", in(reg) old);
+        crate::arch::hal::switch_page_table(old);
     }
     crate::arch::hal::restore_interrupt_state(saved);
     done

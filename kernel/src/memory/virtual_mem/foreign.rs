@@ -36,7 +36,7 @@ pub(crate) fn first_occupied(pd: PhysAddr, start: u64, end: u64) -> u64 {
 pub(crate) fn protect(pd: PhysAddr, start: u64, end: u64, prot: u64) -> bool {
     let (changed, allowed) = attached(pd, || change_user_protection(start, end, prot, false));
     if changed {
-        crate::arch::x86::smp::flush_every_address_space();
+        flush_every_address_space();
     }
     allowed
 }
@@ -67,7 +67,7 @@ pub(crate) fn discard(pd: PhysAddr, start: u64, end: u64) -> i32 {
         });
         if count != 0 {
             // Nobody may still reach a frame when it gets a new owner.
-            crate::arch::x86::smp::flush_every_address_space();
+            flush_every_address_space();
             release_user_frames(&taken[..count]);
             freed += count as i32;
         }

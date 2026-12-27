@@ -185,7 +185,7 @@ pub(super) fn separate_child(virt: VirtAddr, frame: u64) -> Option<bool> {
     let fork = FORKS.iter().find(|f| f.0.load(Ordering::Relaxed) == parent)?;
     let child = fork.1.load(Ordering::Relaxed);
     let slot = (child != 0).then(|| leaf(child, virt))??;
-    let pte = unsafe { slot.read_volatile() };
+    let pte = unsafe { load_leaf(slot) };
     if pte & (PAGE_PRESENT | PTE_COW | PTE_COW_READONLY) != PAGE_PRESENT | PTE_COW
         || pte & ADDR_MASK != frame
         || cow_slot(frame)?.load(Ordering::Acquire) != 2
@@ -194,7 +194,7 @@ pub(super) fn separate_child(virt: VirtAddr, frame: u64) -> Option<bool> {
     }
     let Some(copy) = copy_private_frame(frame) else { return Some(false) };
     let flags = pte & !(ADDR_MASK | PTE_COW | PTE_FILE_COW | PTE_COW_SETTLING) | PAGE_WRITABLE;
-    unsafe { slot.write_volatile(copy.as_u64() | flags) };
+    unsafe { store_leaf(slot, copy.as_u64() | flags) };
     cow_refcount_release(frame);
     Some(true)
 }
