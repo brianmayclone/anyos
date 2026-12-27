@@ -40,6 +40,8 @@ mod kvm;
 mod module_dev;
 mod mqueue;
 mod memory;
+#[cfg(target_arch = "aarch64")]
+mod membarrier_arm64;
 mod mounts;
 pub(crate) mod loopdev;
 pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
@@ -630,6 +632,9 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_MREMAP => linux_mremap(a1, a2, a3, a4, a5),
         LINUX_SYS_PROCESS_VM_READV | LINUX_SYS_PROCESS_VM_WRITEV if !compat32() =>
             memory::process_vm(a1 as u32, [a2, a3], [a4, a5], a6, nr == LINUX_SYS_PROCESS_VM_WRITEV),
+        #[cfg(target_arch = "aarch64")]
+        LINUX_SYS_MEMBARRIER => membarrier_arm64::call(a1 as u32, a2 as u32),
+        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MEMBARRIER => memory::membarrier(a1 as i32, a2 as u32),
         LINUX_SYS_SHMGET => linux_shmget(a1, a2, a3),
         LINUX_SYS_SHMAT => linux_shmat(a1, a2, a3),

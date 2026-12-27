@@ -25,6 +25,8 @@ const AT_HWCAP: u64 = 16;
 const AT_CLKTCK: u64 = 17;
 const AT_SECURE: u64 = 23;
 const AT_RANDOM: u64 = 25;
+#[cfg(target_arch = "aarch64")]
+const AT_HWCAP2: u64 = 26;
 const AT_EXECFN: u64 = 31;
 
 const LXE_ROOTFS: &str = "/System/var/lxe/rootfs";
@@ -420,7 +422,11 @@ fn write_linux_initial_stack_vectors(
     auxv.push((AT_SECURE, u64::from(uid != euid || gid != egid)));
     auxv.push((AT_PLATFORM, platform_ptr));
     #[cfg(target_arch = "aarch64")]
-    auxv.push((AT_HWCAP, crate::arch::arm64::hwcap::linux()));
+    {
+        let (hwcap, hwcap2) = crate::arch::arm64::hwcap::linux();
+        auxv.push((AT_HWCAP, hwcap));
+        auxv.push((AT_HWCAP2, hwcap2));
+    }
     // Bionic uses this for sysconf(_SC_CLK_TCK). Match /proc/self/stat USER_HZ.
     auxv.push((AT_CLKTCK, 100));
     auxv.push((AT_RANDOM, random_ptr));

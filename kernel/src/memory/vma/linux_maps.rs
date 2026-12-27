@@ -25,6 +25,9 @@ impl Mapping {
 #[derive(Default, Clone)]
 pub(crate) struct Maps {
     pub regions: Vec<Mapping>,
+    /// Shared by threads, copied at fork and cleared by a new image.
+    #[cfg(target_arch = "aarch64")]
+    pub membarrier: u32,
     /// Original ELF auxiliary vector in the process ABI. Share immutable
     /// bytes across fork, replace with the rest of the address space on exec.
     pub auxv: Option<Arc<[u8]>>,
