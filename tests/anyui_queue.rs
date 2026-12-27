@@ -1,4 +1,6 @@
 //! Exercise the actual AnyUI command queue without a display server.
+extern crate alloc;
+
 #[path = "../libs/libanyui/src/marshal/queue.rs"]
 mod queue;
 use queue::Queue;
@@ -61,4 +63,24 @@ fn producers_racing_wait_never_leave_work_asleep() {
             }
         }
     });
+}
+
+#[test]
+fn a_burst_beyond_the_ring_keeps_every_item_in_order() {
+    let queue = Queue::<u32, 4>::new();
+    assert!(queue.prepare_wait((1, 2)));
+    assert_eq!(queue.push_always(0), Some((1, 2)));
+    for n in 1..100 {
+        assert_eq!(queue.push_always(n), None);
+        if n % 10 == 0 {
+            assert_eq!(queue.pop(), Some(n / 10 - 1));
+        }
+    }
+    assert_eq!(queue.len(), 91);
+    for n in 9..100 {
+        assert_eq!(queue.pop(), Some(n));
+    }
+    assert_eq!((queue.len(), queue.pop()), (0, None));
+    assert_eq!(queue.push(7), Ok(None));
+    assert_eq!(queue.pop(), Some(7));
 }

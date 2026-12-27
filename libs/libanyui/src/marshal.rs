@@ -14,7 +14,7 @@
 
 use crate::control::ControlId;
 
-/// Maximum number of pending commands in the marshal queue.
+/// Commands the marshal queue holds without allocating.
 const QUEUE_SIZE: usize = 256;
 
 /// A buffered UI command from a worker thread.
@@ -50,7 +50,7 @@ mod queue;
 static QUEUE: queue::Queue<UiCommand, QUEUE_SIZE> = queue::Queue::new();
 
 fn marshal_push(cmd: UiCommand) {
-    if let Ok(Some((channel, sub))) = QUEUE.push(cmd) {
+    if let Some((channel, sub)) = QUEUE.push_always(cmd) {
         // A zero event has no window target. It only interrupts the wait.
         // If it races the wait syscall the event bus retains it in the inbox.
         libsyscall::evt_chan_emit_to(channel, sub, &[0; 5]);

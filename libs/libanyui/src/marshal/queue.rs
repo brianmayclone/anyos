@@ -1,5 +1,6 @@
 //! Single UI consumer, multiple producers. Register the wait destination
 //! under the same lock as the empty check so a producer cannot miss a wake.
+use alloc::collections::VecDeque;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -9,6 +10,8 @@ struct State<T, const N: usize> {
     buf: [Option<T>; N],
     head: usize,
     tail: usize,
+    /// Items beyond the ring, newer than all of it.
+    spill: VecDeque<T>,
     waiting: Option<Destination>,
 }
 
@@ -29,6 +32,7 @@ impl<T: Copy, const N: usize> Queue<T, N> {
                 buf: [None; N],
                 head: 0,
                 tail: 0,
+                spill: VecDeque::new(),
                 waiting: None,
             }),
         }
@@ -60,8 +64,23 @@ impl<T: Copy, const N: usize> Queue<T, N> {
         })
     }
 
+    /// Like [`Self::push`], but a full ring grows instead of refusing the
+    /// item. A lost callback would leave its sender waiting for good.
+    pub(super) fn push_always(&self, item: T) -> Option<Destination> {
+        self.with_lock(|s| {
+            let next = (s.head + 1) % N;
+            if next == s.tail || !s.spill.is_empty() {
+                s.spill.push_back(item);
+            } else {
+                s.buf[s.head] = Some(item);
+                s.head = next;
+            }
+            s.waiting.take()
+        })
+    }
+
     pub(super) fn len(&self) -> usize {
-        self.with_lock(|s| (s.head + N - s.tail) % N)
+        self.with_lock(|s| (s.head + N - s.tail) % N + s.spill.len())
     }
 
     pub(super) fn pop(&self) -> Option<T> {
@@ -71,6 +90,10 @@ impl<T: Copy, const N: usize> Queue<T, N> {
             }
             let item = s.buf[s.tail].take();
             s.tail = (s.tail + 1) % N;
+            if let Some(next) = s.spill.pop_front() {
+                s.buf[s.head] = Some(next);
+                s.head = (s.head + 1) % N;
+            }
             item
         })
     }
