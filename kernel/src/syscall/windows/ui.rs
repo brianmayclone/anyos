@@ -79,6 +79,8 @@ pub(super) struct Desktop {
     pointer_watched: bool,
     session_watched: bool,
     clipboard_watched: bool,
+    /// The first window of the old chain, which gets WM_DRAWCLIPBOARD.
+    clipboard_viewer: u32,
     last_input: bool,
     pub(super) input_idle: bool,
     foreground_grant: bool,
@@ -504,17 +506,14 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
         // over the simple control of the desktop.
         "richedit20a" | "richedit20w" | "richedit50w"
             if class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, ClassUse::Create).is_err() => RICHEDIT,
-        "rebarwindow32" => REBAR,
-        "combobox" | "comboboxex32" => COMBO,
+        "combobox" => COMBO,
         // Animations of setup programs stay an empty area. Refusing the control
         // would fail the whole dialog.
         "static" | "sysanimate32" => STATIC,
         "button" => BUTTON,
-        "msctls_statusbar32" => STATUS,
         "msctls_progress32" => PROGRESS,
         "syslink" => SYSLINK,
         "systabcontrol32" => TAB_CONTROL,
-        "syslistview32" => LIST_VIEW,
         _ if parent == s.shm || (parent.wrapping_sub(s.control_base) < CONTROL_LIMIT
             && desktop(pd, |d| d.children.iter().any(|c| {
                 c.owner == s.owner && c.hwnd == parent
@@ -1013,48 +1012,6 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 }
                 send(SEND_W, &[message, owner, id as u32, (id >> 32) as u32, flags], &text)
             }
-            LVM_GETNEXTITEM | LVM_GETITEMSTATE | LVM_GETSELECTEDCOUNT
-                if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
-                send(SEND_W, &[a as u32, b as u32, c as u32], "")
-                    .map(|v| v as i32 as i64 as u64)
-            }
-            LVM_SETITEMSTATE if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
-                let state = read_user_u32(c.checked_add(12)?)?;
-                let mask = read_user_u32(c.checked_add(16)?)?;
-                send(SEND_W, &[LVM_SETITEMSTATE, b as u32, state, mask], "")
-            }
-            LVM_GETITEMCOUNT | LVM_DELETEITEM | LVM_DELETEALLITEMS | LVM_ENSUREVISIBLE
-                if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
-                send(SEND_W, &[a as u32, b as u32], "")
-            }
-            LVM_INSERTITEMA | LVM_INSERTITEMW | LVM_SETITEMTEXTA | LVM_SETITEMTEXTW
-            | LVM_GETITEMTEXTA | LVM_GETITEMTEXTW if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
-                let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
-                let msg = a as u32;
-                let wide = matches!(msg, LVM_INSERTITEMW | LVM_SETITEMTEXTW | LVM_GETITEMTEXTW);
-                let insert = matches!(msg, LVM_INSERTITEMA | LVM_INSERTITEMW);
-                // LVITEM has the same first five fields on both architectures.
-                // Only marshal a primary text item. Never forward a PE pointer.
-                if read_user_u32(c.checked_add(8)?)? != 0 {
-                    return Some(if insert { u64::MAX } else { 0 });
-                }
-                let index = if insert { read_user_u32(c.checked_add(4)?)? } else { b as u32 };
-                let ptr = || if compat {
-                    read_user_u32(c.checked_add(20)?).map(u64::from)
-                } else {
-                    read_user_u64(c.checked_add(24)?)
-                };
-                if matches!(msg, LVM_GETITEMTEXTA | LVM_GETITEMTEXTW) {
-                    if send(SEND_W, &[LVM_GETITEMTEXTW, index], "")? == 0 { return Some(0); }
-                    let cap = read_user_u32(c.checked_add(if compat { 24 } else { 32 })?)?;
-                    return command_text(surface, wide, Some((ptr()?, cap)));
-                }
-                let text = if !insert || read_user_u32(c)? & 1 != 0 {
-                    read_control_text(ptr()?, wide)?
-                } else { String::new() };
-                let op = if insert { LVM_INSERTITEMW } else { LVM_SETITEMTEXTW };
-                send(SEND_W, &[op, index], &text).map(|v| v as i32 as i64 as u64)
-            }
             TCM_GETITEMRECT if send(CONTROL_KIND, &[], "")? == TAB_CONTROL as u64 => {
                 if c == 0 || send(SEND_W, &[TCM_GETITEMRECT, b as u32], "")? == 0 {
                     return Some(0);
@@ -1197,73 +1154,10 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 // PBM_SETSTEP and PBM_STEPIT take only scalar arguments.
                 send(SEND_W, &[a as u32, b as u32, 0], "")
             }
-            0x404 => {
-                // RB_SETBARINFO, no image list
-                if read_user_u32(c)? != 16 || read_user_u32(c.checked_add(4)?)? != 0 {
-                    return None;
-                }
-                send(REBAR_CONFIG, &[], "")
-            }
-            0x40a if send(CONTROL_KIND, &[], "")? == REBAR as u64 => {
-                // RB_INSERTBANDW, x64 REBARBANDINFOW with child and ID
-                let field = |off| read_user_u32(c.checked_add(off)?);
-                if b as u32 != u32::MAX || field(0)? < 76 || field(4)? & 0x110 != 0x110 {
-                    return None;
-                }
-                let hwnd = u32::try_from(read_user_u64(c.checked_add(40)?)?).ok()?;
-                send(
-                    REBAR_INSERT,
-                    &[hwnd, field(72)?, field(8)?, field(56)?, field(52)?],
-                    "",
-                )
-            }
-            0x40b => match send(CONTROL_KIND, &[], "")? as u32 {
-                STATUS => {
-                    // SB_SETTEXTW
-                    let text = if c == 0 {
-                        String::new()
-                    } else {
-                        read_wxe_string(c, true)?
-                    };
-                    send(SET_TEXT_W, &[], &text)
-                }
-                COMBO => {
-                    // CBEM_INSERTITEMW
-                    let mask = read_user_u32(c)?;
-                    if mask & 1 == 0 {
-                        return None;
-                    }
-                    let index = read_user_u64(c.checked_add(8)?)? as u32;
-                    let text = read_wxe_string(read_user_u64(c.checked_add(16)?)?, true)?;
-                    let param = if mask & 0x20 != 0 {
-                        read_user_u64(c.checked_add(48)?)?
-                    } else {
-                        0
-                    };
-                    send(
-                        COMBO_INSERT,
-                        &[index, param as u32, (param >> 32) as u32],
-                        &text,
-                    )
-                }
-                _ => None,
-            },
             msg @ (CB_ADDSTRING | CB_DELETESTRING | CB_GETCOUNT | CB_GETCURSEL | CB_GETLBTEXT
             | CB_GETLBTEXTLEN | CB_INSERTSTRING | CB_RESETCONTENT | CB_FINDSTRING | CB_SELECTSTRING
             | CB_SETCURSEL | CB_GETITEMDATA | CB_SETITEMDATA | CB_FINDSTRINGEXACT) => {
                 combo::message(surface, target, msg, b, c, nr == SEND_W)
-            }
-            0x40d if send(CONTROL_KIND, &[], "")? == COMBO as u64 => {
-                // CBEM_GETITEMW
-                if read_user_u32(c)? != 0x20 {
-                    return None;
-                }
-                let index = read_user_u64(c.checked_add(8)?)? as u32;
-                if send(COMBO_PARAM, &[index], "")? == 0 {
-                    return None;
-                }
-                let [lo, hi, ..] = surface.command.args();
-                Some(write_user_u64(c.checked_add(48)?, lo as u64 | ((hi as u64) << 32)) as u64)
             }
             0x43a if send(CONTROL_KIND, &[], "")? == RICHEDIT as u64 => {
                 // EM_GETCHARFORMAT. The plain editor exposes one family/size.
@@ -1691,7 +1585,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         write_user_u32(last_error_address(), 1158); // ERROR_NO_MORE_USER_HANDLES
         return None;
     }
-    // Only a child of another process's window gets here with WS_CHILD.
+    // Only a child of a window of another process or thread gets here with WS_CHILD.
     let embedded = if regs.r9 & 0x4000_0000 != 0 { creation[3] } else { 0 };
     if embedded != 0 {
         // Children often start empty and get their size later.
@@ -2383,6 +2277,15 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == MAP_VIRTUAL_KEY {
         return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
     }
+    // A message loop of a 32-bit program learns here that another program calls.
+    // 64-bit programs leave anything in this register and ask themselves.
+    if nr == TRY_MESSAGE
+        && regs.rdx == 1
+        && scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386
+        && peers::waiting()
+    {
+        return 4; // POLL_MAIL in messages.c
+    }
     // Keep legacy callers on the original per-process context. New clients
     // use an independently owned context for each simultaneous VkInstance.
     let (nr, instance) = if nr == VENUS_INSTANCE {
@@ -2650,7 +2553,6 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     }
     let target = match nr {
         CREATE_A | CREATE_W => stack_arg(regs, 9).unwrap_or(0),
-        CREATE_STATUS_W => regs.r8,
         PROCEDURE | TRANSLATE => read_user_u64(regs.r10).unwrap_or(0),
         // The first argument points to OPENFILENAMEW, not the owner HWND.
         // choose() independently validates that its snapshot still names
@@ -3116,10 +3018,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, CREATE_A | CREATE_W) {
         let tooltip = regs.rdx > 0xffff && read_wxe_string(regs.rdx, nr == CREATE_W)
             .is_some_and(|name| name.eq_ignore_ascii_case("tooltips_class32"));
-        // A child of another process's window needs a native host of its own.
+        // A child of a window of another process or thread needs a native
+        // host of its own, because only one thread can use a host.
         let foreign = regs.r9 & 0x4000_0000 != 0
             && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386
-            && stack_arg(regs, 9).is_some_and(|parent| peers::is_foreign(pd, parent));
+            && stack_arg(regs, 9).is_some_and(|parent| {
+                let owner = window_owner(pd, parent);
+                (parent < HELPER_BASE && owner != 0 && owner != scheduler::current_tid()) || peers::is_foreign(pd, parent)
+            });
         if (regs.r9 & 0x40000000 == 0 && !tooltip) || foreign {
             let previous = read_user_u32(last_error_address()).unwrap_or(0);
             write_user_u32(last_error_address(), 8);
@@ -3275,6 +3181,15 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         KEY_STATE if arg == 0x90 => crate::drivers::input::keyboard::modifiers().num_lock as u64,
         KEY_STATE if arg == 0x14 => crate::drivers::input::keyboard::modifiers().caps_lock as u64,
+        // The keyboard itself. Another window may have seen the last keys.
+        KEY_STATE if matches!(arg, 0x110..=0x112) => {
+            let now = crate::drivers::input::keyboard::modifiers();
+            (match arg {
+                0x110 => now.shift,
+                0x111 => now.ctrl || now.altgr,
+                _ => now.alt || now.altgr,
+            } as u64) << 15
+        }
         KEY_STATE => {
             let down = match arg {
                 0x10 => s.modifiers & 4 != 0,
@@ -3306,25 +3221,6 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 write_user_u32(last_error_address(), 1407);
                 0
             }),
-        CREATE_STATUS_W if regs.r8 == s.shm as u64
-            || regs.r8.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64 => {
-            let text = if regs.rdx == 0 {
-                String::new()
-            } else {
-                let Some(t) = read_wxe_string(regs.rdx, true) else {
-                    return 0;
-                };
-                t
-            };
-            request(
-                surface,
-                regs.r8 as u32,
-                CREATE_CONTROL,
-                &[STATUS, regs.r9 as u32, 0, 0, 0, 0],
-                &text,
-            )
-            .unwrap_or(0) as u64
-        }
         CREATE_PROC if arg == s.shm as u64 => {
             if copy_creation(s.creation, regs.rdx) {
                 s.procedure

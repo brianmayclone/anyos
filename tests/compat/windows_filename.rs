@@ -7,6 +7,7 @@ use filename::*;
 fn offsets_count_utf16_not_bytes_or_unicode_scalars() {
     assert_eq!(offsets("/📂/Ö.📄.txt"), (4, 9));
     assert_eq!(offsets("/a.b/noext"), (5, 0));
+    assert_eq!(offsets(r"C:\a.b\new 1.txt"), (7, 13));
     assert_eq!(wide_bytes("Ä📂"), [0xc4, 0, 0x3d, 0xd8, 0xc2, 0xdc, 0, 0]);
 }
 

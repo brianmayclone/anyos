@@ -106,8 +106,13 @@ typedef struct {
 // bitmaps. Normalize bottom-up DIBs and retain a private ARGB copy.
 uintptr_t WIN(CreateIconIndirect, 4) CreateIconIndirect(const IconInfo *info) {
     int w, h, stride, mw, mh, mask_stride;
-    const u32 *color = info ? wxe_bitmap_pixels(info->color, &w, &h, &stride) : NULL;
     const u32 *mask = info ? wxe_bitmap_pixels(info->mask, &mw, &mh, &mask_stride) : NULL;
+    const u32 *color = info ? wxe_bitmap_pixels(info->color, &w, &h, &stride) : NULL;
+    // Without a color bitmap the mask has the picture below the mask.
+    if (mask && !info->color && !(mh & 1)) {
+        w = mw, h = mh /= 2, stride = mask_stride;
+        color = mask + (size_t)h * stride;
+    }
     if (!color || !mask || w != mw || h != mh || w < 1 || h < 1 ||
         w > 256 || h > 256 || (!info->icon &&
         (w > 128 || h > 128 || info->x >= (u32)w || info->y >= (u32)h))) {
@@ -132,9 +137,13 @@ uintptr_t WIN(CreateIconIndirect, 4) CreateIconIndirect(const IconInfo *info) {
         }
     if (!alpha)
         for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-                if (!(mask[y * mask_stride + x] & 0xffffff))
+            for (int x = 0; x < w; ++x) {
+                // A picture of two colors can also invert what is below. It shows as black.
+                if (!info->color && mask[y * mask_stride + x] & i->pixels[y * w + x] & 0xffffff)
+                    i->pixels[y * w + x] = 0xff000000;
+                else if (!(mask[y * mask_stride + x] & 0xffffff))
                     i->pixels[y * w + x] |= 0xff000000;
+            }
     return publish(i, 0);
 }
 
@@ -149,6 +158,20 @@ uintptr_t WIN(CreateIcon, 28) CreateIcon(uintptr_t instance, int w, int h, u8 pl
     if (mask) DeleteObject(mask);
     if (color) DeleteObject(color);
     return icon;
+}
+
+// Both planes have one bit for each pixel.
+uintptr_t WIN(CreateCursor, 28) CreateCursor(uintptr_t instance, int x, int y, int w, int h, const u8 *and, const u8 *xor) {
+    (void)instance;
+    if (w < 1 || h < 1 || !and || !xor || x < 0 || y < 0) {
+        SetLastError(87);
+        return 0;
+    }
+    uintptr_t mask = CreateBitmap(w, h, 1, 1, and), color = CreateBitmap(w, h, 1, 1, xor), cursor = 0;
+    if (mask && color) cursor = CreateIconIndirect(&(IconInfo){0, (u32)x, (u32)y, mask, color});
+    if (mask) DeleteObject(mask);
+    if (color) DeleteObject(color);
+    return cursor;
 }
 
 // CreateBitmap copies both planes. The caller owns the returned bitmaps
@@ -795,8 +818,8 @@ uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 
     if (kind == 0)
         return load_bitmap(module, name, w, h, flags);
 #else
-    // Embedded bitmap with optional LR_CREATEDIBSECTION and LR_LOADTRANSPARENT.
-    if (kind == 0 && !(flags & ~0x2020u)) {
+    // Embedded bitmap with optional LR_CREATEDIBSECTION, LR_LOADTRANSPARENT and LR_LOADMAP3DCOLORS.
+    if (kind == 0 && !(flags & ~0x3020u)) {
         extern uintptr_t wxe_resource_bitmap(const u8 *, size_t, int, int, unsigned);
         Resource *r = FindResourceW(module, name, (const u16 *)2);
         if (!r)
@@ -1120,39 +1143,28 @@ uintptr_t WIN(SetCursor, 4) SetCursor(uintptr_t handle) {
 
 #include "notify.h"
 
-#ifdef _M_X64
-// Composite an image-list entry into the toolbar's private ARGB frame.
-// Holding an image reference keeps removal from invalidating the pixels.
-void wxe_toolbar_icon(uintptr_t h, int index, u32 *pixels, int width, int height,
-                      int left, int top, int right, int bottom, int enabled) {
+// Draws an image of a list grey and half transparent, for a disabled button.
+int __stdcall wxe_draw_faded(uintptr_t list_handle, int index, uintptr_t dc, int x, int y) {
     lock();
-    ImageList *list = lookup_list(h);
-    Icon *i = list && index >= 0 && index < list->count ? (*entry_at(list, index))->image : NULL;
-    if (i)
-        __atomic_add_fetch(&i->refs, 1, __ATOMIC_RELAXED);
+    ImageList *list = lookup_list(list_handle);
+    Icon *from = list && index >= 0 && index < list->count ? (*entry_at(list, index))->image : NULL;
+    if (from) __atomic_add_fetch(&from->refs, 1, __ATOMIC_RELAXED);
     unlock();
-    if (!i)
-        return;
-    int x0 = (left + right - (int)i->width) / 2;
-    int y0 = (top + bottom - (int)i->height) / 2;
-    for (int y = top; y < bottom && y < height; ++y) {
-        if ((u32)(y - y0) >= i->height)
-            continue;
-        for (int x = left; x < right && x < width; ++x) {
-            if ((u32)(x - x0) >= i->width)
-                continue;
-            u32 src = i->pixels[(y - y0) * i->width + x - x0];
-            u32 *dst = pixels + y * width + x;
-            unsigned a = (src >> 24) / (enabled ? 1 : 2);
-            u32 out = 0xff000000;
-            for (int shift = 0; shift < 24; shift += 8)
-                out |= ((((src >> shift) & 255) * a + ((*dst >> shift) & 255) * (255-a) + 127) / 255) << shift;
-            *dst = out;
+    if (!from) return 0;
+    const u32 w = from->width, h = from->height;
+    u32 *pixels = malloc((size_t)w * h * 4);
+    int ok = 0;
+    if (pixels) {
+        for (u32 i = 0; i < w * h; ++i) {
+            const u32 p = from->pixels[i], grey = ((p >> 16 & 255) * 77 + (p >> 8 & 255) * 151 + (p & 255) * 28) >> 8;
+            pixels[i] = (p >> 24) * 2 / 5 << 24 | grey * 0x10101;
         }
+        ok = wxe_draw_icon(dc, x, y, (int)w, (int)h, 0, 3, pixels, w, h);
+        free(pixels);
     }
-    release(i);
+    release(from);
+    return ok;
 }
-#endif
 
 #ifdef _M_X64
 u32 wxe_icon_count(void) {

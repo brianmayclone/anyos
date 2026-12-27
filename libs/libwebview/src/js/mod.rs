@@ -7097,7 +7097,7 @@ mod tests {
                 el.className = 'before';
                 document.getElementById('root').appendChild(el);
                 setTimeout(() => {
-                    el.setAttribute('className', 'after');
+                    el.setAttribute('class', 'after');
                     el.textContent = 'updated';
                 }, 1);
                 "#,
@@ -8618,7 +8618,8 @@ mod tests {
         assert_eq!(window.get_property("__iframe_loaded").to_number() as i32, 1);
         assert_eq!(
             window.get_property("__iframe_listener_loaded").to_number() as i32,
-            1
+            // Once for the empty frame, once for its address.
+            2
         );
         assert!(matches!(
             window.get_property("__iframe_event_ok"),

@@ -46,3 +46,20 @@ u32 WIN(NtSetInformationThread, 16) NtSetInformationThread(uintptr_t thread, u32
     if (!info) return NT_FAULT;
     return SetThreadToken(thread == OWN_THREAD ? NULL : &thread, *(const uintptr_t *)info) ? 0 : token_status();
 }
+
+#ifdef _M_X64
+// Files here have no extended attributes. Windows answers the same for a FAT
+// or exFAT volume.
+u32 WIN(NtSetEaFile, 16) NtSetEaFile(uintptr_t file, void *status, const void *attributes, u32 length) {
+    (void)file, (void)status, (void)attributes, (void)length;
+    return 0xc000004fu; // STATUS_EAS_NOT_SUPPORTED
+}
+// CreateNamedPipeW is the way to a pipe.
+u32 WIN(NtCreateNamedPipeFile, 56)
+NtCreateNamedPipeFile(uintptr_t *out, u32 access, const void *object, void *status, u32 share, u32 disposition, u32 options, u32 type,
+                      u32 mode, u32 completion, u32 instances, u32 in, u32 room, const int64_t *timeout) {
+    (void)out, (void)access, (void)object, (void)status, (void)share, (void)disposition, (void)options, (void)type;
+    (void)mode, (void)completion, (void)instances, (void)in, (void)room, (void)timeout;
+    return 0xc00000bbu; // STATUS_NOT_SUPPORTED
+}
+#endif

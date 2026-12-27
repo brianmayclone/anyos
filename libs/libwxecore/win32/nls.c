@@ -609,7 +609,7 @@ int WIN(ResolveLocaleName, 12) ResolveLocaleName(const u16 *name, u16 *out, int 
 
 typedef int(__stdcall *LocaleCallback)(u16 *);
 typedef int(__stdcall *LocaleCallbackEx)(u16 *, u32, intptr_t);
-int WIN(EnumSystemLocalesW, 8) EnumSystemLocalesW(LocaleCallback callback, u32 flags) {
+static int enumerate_locales(LocaleCallback callback, u32 flags, int ansi) {
     if (!callback || (flags & ~7u) || (flags & 3) == 3) {
         SetLastError(callback ? 1004 : 87);
         return 0;
@@ -620,11 +620,19 @@ int WIN(EnumSystemLocalesW, 8) EnumSystemLocalesW(LocaleCallback callback, u32 f
         u16 text[9] = {0};
         for (unsigned j = 0; j < 8; j++)
             text[7 - j] = "0123456789abcdef"[(locales[i].id >> (4 * j)) & 15];
+        if (ansi) {
+            char *const narrow = (char *)text; // hexadecimal digits only
+            for (unsigned j = 0; j < 9; j++) narrow[j] = (char)text[j];
+        }
         if (!callback(text))
             break;
     }
     return 1;
 }
+int WIN(EnumSystemLocalesW, 8) EnumSystemLocalesW(LocaleCallback callback, u32 flags) { return enumerate_locales(callback, flags, 0); }
+#ifndef _M_IX86 // see legacy_kernel.c
+int WIN(EnumSystemLocalesA, 8) EnumSystemLocalesA(LocaleCallback callback, u32 flags) { return enumerate_locales(callback, flags, 1); }
+#endif
 int WIN(EnumSystemLocalesEx, 16)
     EnumSystemLocalesEx(LocaleCallbackEx callback, u32 flags, intptr_t param, void *reserved) {
     if (!callback || reserved || (flags & ~63u)) {
@@ -970,6 +978,7 @@ u32 WIN(VerLanguageNameW, 12) VerLanguageNameW(u32 language, u16 *out, u32 room)
     return n < room ? n : n + 1;
 }
 #include "number_format.h"
+#include "currency_format.h"
 #ifdef _M_X64
 #include "date_text.h"
 #endif

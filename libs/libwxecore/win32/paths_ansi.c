@@ -40,6 +40,18 @@ static u32 length(const char *text) {
     return n;
 }
 
+DISPATCH_IMPORT u32 API GetLongPathNameW(const u16 *, u16 *, u32);
+u32 WIN(GetLongPathNameA, 12) GetLongPathNameA(const char *path, char *out, u32 room) {
+    u16 from[CAP], to[CAP];
+    if (!widen(path, from)) return SetLastError(87), 0;
+    const u32 n = GetLongPathNameW(from, to, CAP);
+    if (!n || n >= CAP) return n ? SetLastError(206), 0 : 0; // ERROR_FILENAME_EXCED_RANGE
+    const int bytes = WideCharToMultiByte(0, 0, to, -1, NULL, 0, NULL, NULL);
+    if (bytes < 1) return 0;
+    if (!out || room < (u32)bytes) return (u32)bytes;
+    WideCharToMultiByte(0, 0, to, -1, out, (int)room, NULL, NULL);
+    return (u32)bytes - 1;
+}
 int WIN(PathRemoveFileSpecA, 4) PathRemoveFileSpecA(char *path) {
     u16 wide[CAP];
     return widen(path, wide) && PathRemoveFileSpecW(wide) && narrow(wide, path);

@@ -276,9 +276,6 @@ impl TypeNames {
 /// Where a worker keeps its global object. No script can write this name.
 const HIDDEN_WINDOW: &str = "\0window";
 
-/// Private members lie under this name in the object.
-const PRIVATE_SLOT: &str = "__private_slot_";
-
 /// The JavaScript virtual machine.
 pub struct Vm {
     /// Set to Some(Default::default()) to begin a per-VM dispatch trace.
@@ -4941,6 +4938,7 @@ impl Vm {
                             .is_undefined()
                 }
             }
+            JsValue::Function(_) if key.starts_with(PRIVATE_SLOT) => self.has_private_member(obj, key),
             JsValue::Function(f) => {
                 // A static accessor exists even when its getter returns
                 // undefined. Inspect descriptors without running user code.
@@ -5253,6 +5251,10 @@ impl Vm {
                 f.own_props.contains_key(key)
                     || f.own_props.contains_key(&alloc::format!("__get_{}", key))
                     || f.own_props.contains_key(&alloc::format!("__set_{}", key))
+            }
+            JsValue::Array(array) => {
+                let array = array.borrow();
+                array.properties.get(key).is_some() || array.prototype.as_ref().is_some_and(|proto| proto.borrow().has(key))
             }
             _ => false,
         }
@@ -5921,8 +5923,13 @@ impl Vm {
         // The saved depth is the caller's frame count. A handler at exactly
         // that depth must wait until the native bridge returns and propagates
         // the exception, or its catch value gets overwritten by the result.
+        // An async function turns what leaves it into a rejected promise. The
+        // caller never sees it, whatever handlers it has.
+        let boundary = self.frames.iter().skip(self.run_target_depth)
+            .rposition(|frame| frame.chunk.is_async && !frame.chunk.is_generator)
+            .map(|at| at + self.run_target_depth);
         if let Some(handler) = self.try_handlers.last() {
-            if handler.frame_depth > self.run_target_depth {
+            if handler.frame_depth > boundary.unwrap_or(self.run_target_depth) {
                 #[cfg(feature = "host")]
                 {
                     if std::env::var_os("LIBJS_DEBUG_CAUGHT").is_some() {
@@ -5953,22 +5960,13 @@ impl Vm {
             }
         }
 
-        if self.frames.last().is_some_and(|frame| frame.chunk.is_async && !frame.chunk.is_generator) {
-            let frame_depth = self.frames.len();
-            let stack_base = self
-                .frames
-                .last()
-                .map(|frame| frame.stack_base)
-                .unwrap_or(0);
+        if let Some(at) = boundary {
+            let stack_base = self.frames[at].stack_base;
             self.close_iterators_in_stack_range(stack_base);
-            while let Some(handler) = self.try_handlers.last() {
-                if handler.frame_depth >= frame_depth {
-                    self.try_handlers.pop();
-                } else {
-                    break;
-                }
+            while self.try_handlers.last().is_some_and(|handler| handler.frame_depth > at) {
+                self.try_handlers.pop();
             }
-            self.frames.pop();
+            self.frames.truncate(at);
             self.last_exception = None;
             self.stack.truncate(stack_base);
             self.stack.push(native_promise::make_rejected_promise(self, val));

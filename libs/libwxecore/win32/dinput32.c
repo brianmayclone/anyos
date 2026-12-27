@@ -6,7 +6,7 @@
 void *malloc(size_t);
 void *calloc(size_t, size_t);
 void free(void *);
-int __stdcall IsWindow(u32);
+int wxe_own_window(u32);
 int __stdcall SetEvent(u32);
 int __stdcall ShowCursor(int);
 int wxe_exclusive_pointer(int);
@@ -138,7 +138,7 @@ static void record(Device *d, u32 object, u32 value, u32 time) {
     }
     if (d->notify) SetEvent(d->notify);
 }
-static int focused(const Device *d) { return !(d->level & FOREGROUND) || IsWindow(GetForegroundWindow()); }
+static int focused(const Device *d) { return !(d->level & FOREGROUND) || wxe_own_window(GetForegroundWindow()); }
 // Caller holds the lock.
 static void own_pointer(void) {
     int wanted = 0;
@@ -469,7 +469,7 @@ static u32 CALL set_notification(Device *d, u32 event) {
 static u32 CALL cooperative(Device *d, u32 window, u32 level) {
     u32 access = level & 3, focus = level & 12;
     if (level & ~31u || (access != 1 && access != 2) || (focus != 4 && focus != 8)) return BAD;
-    if (window ? !IsWindow(window) : access == EXCLUSIVE || focus == FOREGROUND) return 0x80070006;
+    if (window ? !wxe_own_window(window) : access == EXCLUSIVE || focus == FOREGROUND) return 0x80070006;
     // Exclusive background access would hide the pointer from other programs.
     if (access == EXCLUSIVE && focus != FOREGROUND) return UNSUPPORTED;
     if (d->acquired) return ACQUIRED;

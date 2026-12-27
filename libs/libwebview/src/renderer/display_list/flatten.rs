@@ -91,8 +91,14 @@ impl DisplayList {
         self.tile_cmds.truncate(used);
     }
 
+    /// The background shows through the letters as far as their own colour
+    /// lets it (CSS Backgrounds 4, 2.7).
+    fn shows_through_text(bx: &LayoutBox) -> bool {
+        matches!(bx.background.clip, BackgroundClipVal::Text) && bx.color >> 24 != 0xff
+    }
+
     fn text_clip_color(&self, bx: &LayoutBox) -> Option<u32> {
-        if !matches!(bx.background.clip, BackgroundClipVal::Text) {
+        if !Self::shows_through_text(bx) {
             return None;
         }
         match &bx.background.image {
@@ -104,6 +110,7 @@ impl DisplayList {
                     color
                 })
             }
+            _ if bx.bg_color != 0 => Some(bx.bg_color),
             // Tailwind-style `bg-clip-text text-transparent` often expresses
             // its gradient through CSS custom properties. Until the full var()
             // gradient chain is resolved, keep clipped text visible instead of
@@ -113,7 +120,7 @@ impl DisplayList {
     }
 
     fn text_clip_gradient_color_at(&self, bx: &LayoutBox, t: i32) -> Option<u32> {
-        if !matches!(bx.background.clip, BackgroundClipVal::Text) {
+        if !Self::shows_through_text(bx) {
             return None;
         }
         match &bx.background.image {
@@ -507,9 +514,11 @@ impl DisplayList {
         let (bg_x, bg_y, bg_w, bg_h) = self.background_paint_rect(abs_x, abs_y, bx);
         let bg_radii = self.background_clip_radii(bx, bx.background.color_clip, bg_w, bg_h);
         let has_bg_radius = bg_radii.iter().any(|&r| r > 0);
+        // Clipped to the text it is the colour of the letters.
+        let has_bg = bx.bg_color != 0 && bx.background.color_clip != BackgroundClipVal::Text
+            && !(bx.text.is_some() && bx.background.clip == BackgroundClipVal::Text);
         let blurred_bg = bx.effects.filter.blur_px > 0
-            && bx.bg_color != 0
-            && bx.bg_color != 0x00000000
+            && has_bg
             && bg_w > 0
             && bg_h > 0;
 
@@ -537,7 +546,7 @@ impl DisplayList {
         }
 
         // Background.
-        if !blurred_bg && bx.bg_color != 0 && bx.bg_color != 0x00000000 && bg_w > 0 && bg_h > 0 {
+        if !blurred_bg && has_bg && bg_w > 0 && bg_h > 0 {
             if has_bg_radius {
                 self.push(
                     bg_x,

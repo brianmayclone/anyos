@@ -21,8 +21,19 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **More files open at once:** Linux programs that ask for it can have 8192 files open instead of 1024. Programs with very many files leave some to the others.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
 - **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
+- **Surf: pages where programs are downloaded.** We tried about 70 of them, such as those of Firefox, Steam, VLC and LibreOffice, and corrected what was broken: columns that were too narrow, headers that fell apart, pictures that did not change.
+- **Surf:** downloads that a page starts through a hidden frame are saved, as on the page of HandBrake.
+- **Surf:** scripts without semicolons work when a line ends with `return`, `break` or `continue`. Surf read the next line as part of it. Some scripts did not start because of this, others gave wrong results.
+- **Surf:** questions about cookies made with Cookiebot stand in the right place and have the right height.
+- **Surf:** rules that a page writes for one other browser only, such as the Internet Explorer, no longer apply. They made boxes too large.
+- **Surf:** the small arrow behind a link stands at its end when the link goes on in the next line, as on the pages of MDN.
+- **Surf:** the download page of Node.js works. Scripts with private fields in classes failed when a class called its parent in a certain way.
+- **Surf:** an error in an `async` function of a page no longer stops the code that called it. The download page of TeamViewer showed an error message because of this.
+- **Surf:** text that a page has made transparent is no longer visible, and half-transparent text is paler. This removes stray marks beside headings.
+- **Surf:** style rules for one language apply, and tables that a page has centred keep their text on the left.
 - **The system log is complete.** Messages of the kernel no longer stop shortly after the start.
 - **One clipboard for Linux programs and anyOS.** What you copy in a Linux program can be pasted in anyOS, in other Linux programs and the other way round, with its formatting where the program offers it. It stays after the Linux program was closed. Linux programs see what you copied elsewhere only when you turn to them, not in the background. Passwords that a password manager marks as such stay out of the clipboard history. Pictures go between windows of the same Linux program only, and texts over 64 KB stay in Linux.
+- **Asking for the time no longer holds up the other processors.** anyOS read the slow hardware clock each time a program asked. It now uses its own clock, which it sets when it starts, when it wakes up and through the network.
 - **USB sticks and other USB 2 devices are found on more computers.** The driver for USB 3
   controllers asked a device its first question without the pause it needs after it got its
   address. It now waits, asks again, and then asks in the way Windows does.
@@ -35,6 +46,29 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Word no longer closes by itself** after a click on "OK" in the dialog about its new look, which every new user sees at the first start.
 - **Files survive a power failure.** If the power goes while anyOS writes, a file has its old or its new content. Before, files could show parts of deleted ones or lose their end, and folders could be damaged. What a program wrote in the last seconds without saving it for good can still be missing. In rare cases a little space stays marked as used although no file needs it.
 - **Used USB sticks** no longer look full although there is room on them. When a program closes a file on a stick, anyOS begins within about a second to bring it there completely. Please still eject the stick before you pull it out.
+- **7-Zip works as a file manager.** It shows its menus, folders and files with icons, sizes and dates, sorts by a click on a column, and closes without an error. Other Windows programs with such lists gain from this as well.
+- **Windows programs with C++ errors inside of each other** no longer end at the first one.
+- **Windows of Windows programs:** a window that moves while it opens no longer looks one title bar higher than it is. Clicks went wrong until then. Programs that restore the place of their window have their menu in the menu bar.
+- **Windows installers from a download:** a `.msi` package asks before it installs and says when it is done, and that of PuTTY no longer counts as damaged. If a Windows program cannot start because the download is incomplete, the file is damaged or it is made for another processor, a message says so.
+- **Files open with installed Windows programs.** The file types that a program registers appear in *Open With* and in the Finder, and go away when the program is removed. Your own choice for a file type stays.
+- **Notepad++ and 7-Zip look complete.** Tool bars with their pictures, status bars and address fields of Windows programs are shown as on Windows, and the entries of tool bars explain themselves under the pointer.
+- **More 64-bit Windows programs start.** Programs built with MinGW find about 230 more functions of the old C library (`msvcrt.dll`), and they can write files through it.
+- **VLC for Windows plays videos.** The portable 64-bit player shows the picture in a window and in full screen, and plays the sound without gaps.
+- **Full screen and keys in Windows programs.** A picture or web page that a program keeps in a window of its own stays visible in full screen. Ctrl, Shift and Alt no longer hang after a file dialog.
+- **Windows programs in scripts:** `wxe run tool.exe < in > out` no longer writes the input into the output, and the output is exactly what the program writes. `wxe run` ends with the exit code of the program.
+- **Windows console programs read lines** as on Windows. 32-bit programs could not ask for input before.
+- **Windows programs ask for folders.** Buttons such as *Browse...* in installers and in 7-Zip open the dialog of anyOS for a folder. The dialogs for files begin where the program wants, show the file types it can read and take several files at once.
+- **Windows programs let you choose fonts and colors.** The buttons for a font or a color, as in PuTTY and Notepad++, open a dialog with a sample. Texts that are too long for their place end with dots.
+- **Double clicks reach Windows programs.** Many of them, such as 7-Zip, only selected an entry before instead of opening it.
+- **Windows programs open documents and folders.** A text file opens in the program that is set for it, a folder in the Finder. Programs that registered their own file types are started for them.
+- **Enter and Escape work in the text fields of Windows programs.** Enter presses the default button of a dialog, and in the address field of 7-Zip it opens the folder. Escape brings back the old text there or closes the dialog. After a click into a field, Tab goes on from this field.
+- **Windows programs get Windows paths** from the dialogs for opening and saving, such as `C:\Notes\a.txt`.
+- **Windows programs notice changes in folders** that they show.
+- **Setup programs mark the path field.** 32-bit programs learn when their own `SetFocus` moves the keyboard focus.
+- **Git for Windows works.** The original `git.exe` creates repositories, commits, compares and shows the history. Other programs from the Unix world gain from this too, because Windows programs now write text files, append to files and set permissions as they expect.
+- **Older Windows programs talk to each other.** 32-bit programs reach the windows of other programs. The uninstallers of many programs reported an error at the end although everything was removed.
+- **More Windows programs written in Delphi start.** Pictures that belong to their windows are loaded, as in the window of Inno Setup itself. Its installers also set the name for the taskbar in a shortcut without an error.
+- **PuTTY works as a terminal.** The window stayed black before. Windows programs now also draw fonts such as Courier New and Consolas with characters of the same width, so columns line up.
 
 ## 0.5.6915 (2026-12-27)
 

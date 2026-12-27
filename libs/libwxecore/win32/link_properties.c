@@ -8,7 +8,7 @@ void *__stdcall CoTaskMemAlloc(size_t);
 enum { POINTER = (int)0x80004003u, INVALID = (int)0x80070057u, OOM = (int)0x8007000eu,
        BAD_TYPE = (int)0x80020008u, TOO_LARGE = (int)0x800700dfu };
 enum { VERSION = 0x53505331, BLOCK_HEAD = 8, STORAGE_HEAD = 24, VALUE_HEAD = 13, END = 4 };
-enum { VT_LPSTR = 30, VT_LPWSTR = 31, VT_CLSID = 72 };
+enum { VT_BSTR = 8, VT_LPSTR = 30, VT_LPWSTR = 31, VT_CLSID = 72 };
 struct LinkProperty {
     LinkProperty *next;
     LinkKey key;
@@ -97,6 +97,11 @@ uint32_t link_properties_set(LinkProperties *list, const LinkKey *key, const Lin
     if (!key || !value) return POINTER;
     uint16_t type = value->type;
     if (!type) return put(list, key, 0, 0, NULL);
+    // The property system keeps every text as VT_LPWSTR, so a BSTR becomes one.
+    // Setup programs give the AppUserModelID that way. No BSTR is an empty text.
+    static const uint16_t none[1];
+    const LinkVariant text_value = {.type = VT_LPWSTR, .pointer = value->pointer ? value->pointer : (void *)none};
+    if (type == VT_BSTR) value = &text_value, type = VT_LPWSTR;
     const void *from = &value->number;
     uint32_t bytes = 0, units = 0;
     int fixed = fixed_size(type), text = type == VT_LPSTR || type == VT_LPWSTR;

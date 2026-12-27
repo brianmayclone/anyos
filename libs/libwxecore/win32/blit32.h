@@ -63,7 +63,7 @@ int WIN(SaveDC, 4) SaveDC(u32 dc) {
     d->saved[d->depth++] = (SavedDC){d->font, d->brush, d->pen, d->bitmap, d->text,
                                     d->background, d->dc_brush, d->dc_pen, d->opaque, d->stretch, d->brush_origin, d->palette,
                                     d->window_org, d->viewport_org, d->position, d->align,
-                                    d->clip, d->clipped, d->rop, d->fill_mode};
+                                    d->clip, d->clipped, d->rop, d->fill_mode, d->hole};
     leave_dc();
     return d->depth;
 }
@@ -98,6 +98,7 @@ int WIN(RestoreDC, 8) RestoreDC(u32 dc, int level) {
     d->position = s.position;
     d->align = s.align;
     d->clip = s.clip;
+    d->hole = s.hole;
     d->clipped = s.clipped;
     d->rop = s.rop;
     d->fill_mode = s.fill_mode;

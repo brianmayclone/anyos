@@ -114,6 +114,7 @@ pub(crate) enum FetchRequest {
         height: u32,
         /// What the `sandbox` of the element permits.
         runs_scripts: bool,
+        saves_files: bool,
         generation: u32,
     },
     /// Web font fetch (@font-face src).
@@ -165,6 +166,12 @@ pub(crate) enum FetchResult {
         src: String,
         url: Url,
         response: Option<http::Response>,
+        generation: u32,
+    },
+    /// The address of an embedded page leads to a file to keep.
+    FrameFile {
+        tab_index: usize,
+        response: http::Response,
         generation: u32,
     },
     /// Navigation completed successfully.
@@ -280,6 +287,7 @@ impl FetchResult {
             | FetchResult::NavError { tab_index, .. }
             | FetchResult::CssDone { tab_index, .. }
             | FetchResult::ImageDone { tab_index, .. }
+            | FetchResult::FrameFile { tab_index, .. }
             | FetchResult::VideoDone { tab_index, .. }
             | FetchResult::IframeSnapshotDone { tab_index, .. }
             | FetchResult::FontDone { tab_index, .. }
@@ -295,6 +303,7 @@ impl FetchResult {
             | FetchResult::NavError { generation, .. }
             | FetchResult::CssDone { generation, .. }
             | FetchResult::ImageDone { generation, .. }
+            | FetchResult::FrameFile { generation, .. }
             | FetchResult::VideoDone { generation, .. }
             | FetchResult::IframeSnapshotDone { generation, .. }
             | FetchResult::FontDone { generation, .. }
@@ -310,6 +319,7 @@ impl FetchResult {
             | FetchResult::NavError { tab_index, .. }
             | FetchResult::CssDone { tab_index, .. }
             | FetchResult::ImageDone { tab_index, .. }
+            | FetchResult::FrameFile { tab_index, .. }
             | FetchResult::VideoDone { tab_index, .. }
             | FetchResult::IframeSnapshotDone { tab_index, .. }
             | FetchResult::FontDone { tab_index, .. }
@@ -2238,6 +2248,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             width,
             height,
             runs_scripts,
+            saves_files,
             generation,
         } => {
             if !PAGES.is_valid(generation) {
@@ -2292,13 +2303,17 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             }
 
             surf_net_log!("fetching iframe: node={} {}", node_id, src);
-            match http::fetch_with_destination(
+            // Only the document itself, not what it needs.
+            pool.files = http::Files::HandOver;
+            let loaded = http::fetch_with_destination(
                 &url,
                 &mut CookieJar::new(),
                 pool,
                 http::FetchDestination::Document,
-            ) {
-                Ok(mut resp) if resp.status >= 200 && resp.status < 400 => {
+            );
+            pool.files = http::Files::Read;
+            match loaded {
+                Ok(mut resp) if resp.status >= 200 && resp.status < 400 && resp.transfer.is_none() => {
                     stamp_worker_timing(&mut resp.timing, request_id, submitted_ms, dequeued_ms);
                     if resp.timing.redirects == 0 && resp.final_url.is_some() {
                         cache_put(key, resp.body.clone(), resp.headers.clone());
@@ -2354,7 +2369,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                 Ok(mut resp) => {
                     stamp_worker_timing(&mut resp.timing, request_id, submitted_ms, dequeued_ms);
                     surf_net_log!(
-                        "iframe fetch HTTP failure: node={} status={} bytes={} src={}",
+                        "iframe without a document: node={} status={} bytes={} src={}",
                         node_id,
                         resp.status,
                         resp.body.len(),
@@ -2380,6 +2395,9 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                         from_cache: false,
                         generation,
                     });
+                    if saves_files && resp.transfer.is_some() && http::download::kept_from_frame(&resp.headers) {
+                        enqueue_result(FetchResult::FrameFile { tab_index, response: resp, generation });
+                    }
                 }
                 Err(e) => {
                     surf_net_log!(

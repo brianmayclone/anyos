@@ -31,9 +31,6 @@ typedef struct {
     uintptr_t caption_point;
     int owner_button, drawing, reparented, edit;
     u32 ending; // see ending.h
-    void *list_rows;
-    u32 list_count, list_capacity, list_version;
-    int list_view, list_busy, list_paused, list_dirty;
     int modal_state, dialog_unit, text_kind; // TEXT_ANSI, TEXT_WIDE
     uintptr_t modal_result;
     unsigned char *extra;
@@ -63,12 +60,6 @@ typedef struct {
 } Window64;
 static Window64 bindings[WINDOWS];
 #define MESSAGE_ONLY (UINTPTR_MAX - 2) // HWND_MESSAGE as parent
-static u32 pending_lists;
-static void list_dirty(Window64 *b, int dirty) {
-    if (b->list_dirty == dirty) return;
-    b->list_dirty = dirty;
-    __atomic_fetch_add(&pending_lists, dirty ? 1u : -1u, __ATOMIC_RELAXED);
-}
 static u32 next_serial;
 
 static Window64 *binding(uintptr_t h) {
@@ -221,8 +212,6 @@ static void release_binding(Window64 *b) {
     free_properties(b->properties);
     if (b->shell_store) wxe_release_window_store(b->shell_store);
     wxe_acc_destroy(b->annotations);
-    list_dirty(b, 0);
-    if (b->list_rows) free(b->list_rows);
     if (b->extra)
         free(b->extra);
     *b = (Window64){0};
@@ -418,8 +407,10 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
 
 // ANSI programs get the ANSI procedure of a native control.
 static uintptr_t control_w(uintptr_t, u32, uintptr_t, uintptr_t), control_a(uintptr_t, u32, uintptr_t, uintptr_t);
+extern uintptr_t wxe_list_procedure(int wide);
 static uintptr_t own_kind(uintptr_t proc, int index, int kind) {
-    return index == -4 && kind == TEXT_ANSI && proc == (uintptr_t)control_w ? (uintptr_t)control_a : proc;
+    if (index != -4 || kind != TEXT_ANSI) return proc;
+    return proc == (uintptr_t)control_w ? (uintptr_t)control_a : proc == wxe_list_procedure(1) ? wxe_list_procedure(0) : proc;
 }
 static uintptr_t set_window_data(uintptr_t h, int index, uintptr_t value, int kind) {
     uintptr_t old = own_kind(window_data(h, index, 8, 1, value), index, kind);
@@ -545,6 +536,17 @@ int WIN(AreDpiAwarenessContextsEqual, 8) AreDpiAwarenessContextsEqual(intptr_t a
 
 // CREATE_PROC passes a stack-local CREATESTRUCT. Establish the binding
 // before WM_NCCREATE so the app may set GWLP_USERDATA or subclass there.
+// Whether a window of another thread, or one above it, ends right now.
+// Called with the queue lock held.
+static int parent_gone(uintptr_t parent) {
+    const Window64 *up = parent ? binding(parent) : NULL;
+    if (!up || up->tid == me()) return 0;
+    for (unsigned depth = 0; up && depth < WINDOWS; ++depth) {
+        if (up->ending) return 1;
+        up = child_parent(up) ? binding(child_parent(up)) : NULL;
+    }
+    return 0;
+}
 static u32 create_binding(uintptr_t h, uintptr_t *create, uintptr_t *icon) {
     u32 size = 0;
     uintptr_t proc = wxe_class_info(h, &size, icon);
@@ -563,13 +565,14 @@ static u32 create_binding(uintptr_t h, uintptr_t *create, uintptr_t *icon) {
             break;
         }
     Window64 *b = binding(0);
-    if (!b) {
+    u32 style = create[6];
+    int late = style & 0x40000000 && parent_gone(create[3]);
+    if (!b || late) {
         leave();
         if (extra)
             free(extra);
-        return fail(8);
+        return fail(late ? 1400 : 8);
     }
-    u32 style = create[6];
     if (!++next_serial)
         ++next_serial;
     u32 serial = next_serial;

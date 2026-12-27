@@ -96,5 +96,6 @@ int WIN(GetKeyNameTextA, 12) GetKeyNameTextA(int l, char *out, int cap) { return
 short __stdcall GetAsyncKeyState(int);
 short WIN(GetKeyState, 4) GetKeyState(int vk) {
     int down = vk > 0 && vk != 3 && vk < 7 ? queue_button(vk) : -1;
-    return down < 0 ? (short)(GetAsyncKeyState(vk) & 0x8000) : (short)(down << 15);
+    if (down < 0) down = GetAsyncKeyState(vk) < 0;
+    return down ? -128 : 0; // Windows sets all upper bits, Qt looks at 0x80.
 }

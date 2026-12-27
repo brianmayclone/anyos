@@ -27,6 +27,7 @@ API U GetDlgItem(U, int);
 API int PostMessageW(U, U, U, U);
 API int GetWindowPlacement(U, int *);
 API int GetWindowRect(U, int *);
+API int SystemParametersInfoW(U, U, int *, U);
 API int EnumChildWindows(U, int(__stdcall *)(U, U), U);
 API int GetWindowTextLengthW(U);
 API int SetWindowTextW(U, const uint16_t *);
@@ -152,13 +153,14 @@ static int __stdcall visit(U h, U mode) {
 static void placement(U hwnd, int visible) {
     int p[11], r[4];
     p[0] = 0;
-    if (GetWindowPlacement(hwnd, p)) ExitProcess(25);
+    int work[4]; // where a placement starts to count
+    if (!SystemParametersInfoW(0x30, 0, work, 0) || GetWindowPlacement(hwnd, p)) ExitProcess(25);
     p[0] = sizeof p;
     if (GetWindowPlacement(0, p) || !GetWindowPlacement(hwnd, p) || p[0] != sizeof p ||
         p[1] || p[2] != visible || !GetWindowRect(hwnd, r))
         ExitProcess(26);
     for (U i = 0; i < 4; ++i)
-        if (p[3 + i] != -1 || p[7 + i] != r[i]) ExitProcess(27);
+        if (p[3 + i] != -1 || p[7 + i] != r[i] - work[i & 1]) ExitProcess(27);
 }
 
 static int __stdcall callback(U dialog, U msg, U w, U l) {

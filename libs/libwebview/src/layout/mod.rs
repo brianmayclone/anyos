@@ -169,6 +169,8 @@ pub struct LayoutBox {
     /// What this box stands for if an inline element made it.
     pub inline_role: InlineRole,
     /// Hypothetical in-flow static-position rectangle for abs/fixed alignment.
+    /// For the anchor of an inline element on several lines: the upper right
+    /// corner of its last part.
     pub static_position_x: Option<i32>,
     pub static_position_y: Option<i32>,
     pub static_position_width: Option<i32>,
@@ -653,11 +655,16 @@ pub(super) fn apply_transform_translation(bx: &mut LayoutBox, style: &ComputedSt
 }
 
 fn transform_shift(bx: &LayoutBox, style: &ComputedStyle) -> [i32; 2] {
-    let part = |size: i32, percent: i32| percent_of(size, percent);
-    [
-        style.effects.transform_tx + part(bx.width, style.effects.transform_tx_pct),
-        style.effects.transform_ty + part(bx.height, style.effects.transform_ty_pct),
-    ]
+    let effects = &style.effects;
+    let shift = [
+        effects.transform_tx + percent_of(bx.width, effects.transform_tx_pct),
+        effects.transform_ty + percent_of(bx.height, effects.transform_ty_pct),
+    ];
+    if !style.scales_its_transform() {
+        return shift;
+    }
+    let scaled = |length: i32, scale: i32| (length as i64 * scale as i64 / 1000) as i32;
+    [scaled(shift[0], effects.transform_sx), scaled(shift[1], effects.transform_sy)]
 }
 
 impl LayoutBox {
@@ -1878,11 +1885,13 @@ fn insert_positioned_pseudo<'a>(
     generated.creates_stacking_context |= fixed;
     let follows = !before && bx.inline_role == InlineRole::Anchor;
     generated.static_position_x = Some(if follows {
-        bx.width - bx.border_right_width - bx.padding.right
+        bx.static_position_x.unwrap_or(bx.width) - bx.border_right_width - bx.padding.right
     } else {
         bx.border_left_width + bx.padding.left
     });
-    generated.static_position_y = Some(if before || follows {
+    generated.static_position_y = Some(if follows {
+        bx.static_position_y.unwrap_or(0) + bx.border_top_width + bx.padding.top
+    } else if before {
         bx.border_top_width + bx.padding.top
     } else {
         bx.height - bx.border_bottom_width - bx.padding.bottom

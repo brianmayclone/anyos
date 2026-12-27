@@ -1057,7 +1057,7 @@ impl Desktop {
 
     fn leave_fullscreen_on_switch(&mut self, target: u32) {
         if let Some(active) = self.fullscreen_window {
-            if active != target && self.windows.iter().any(|w| w.id == target) {
+            if !self.in_fullscreen(target) && self.windows.iter().any(|w| w.id == target) {
                 self.push_event(active, [EVENT_FULLSCREEN_EXIT, 0, 0, 0, 0]);
                 self.exit_fullscreen();
             }

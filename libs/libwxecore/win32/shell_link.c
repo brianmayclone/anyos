@@ -15,6 +15,7 @@ DISPATCH_IMPORT int API CloseHandle(uintptr_t);
 DISPATCH_IMPORT uint32_t API GetLastError(void);
 DISPATCH_IMPORT int API MultiByteToWideChar(uint32_t, uint32_t, const char *, int, uint16_t *, int);
 DISPATCH_IMPORT int API WideCharToMultiByte(uint32_t, uint32_t, const uint16_t *, int, char *, int, const char *, int *);
+DISPATCH_IMPORT uint32_t API ExpandEnvironmentStringsW(const uint16_t *, uint16_t *, uint32_t);
 void *API CoTaskMemAlloc(size_t);
 
 enum { INVALID_ARG = (int)0x80070057u, BAD_PTR = (int)0x80004003u, NOT_IMPL = (int)0x80004001u };
@@ -369,3 +370,41 @@ static const void *const *link_factory = link_factory_vt; // resident, not count
 
 int wxe_link_class(const void *id) { return equal_id(id, &link_class); }
 uint32_t wxe_link_factory(const void *iid, void **out) { return link_factory_query(&link_factory, iid, out); }
+
+static int link_text(uint16_t *out, uint32_t room, const void *s, int wide) {
+    uint32_t n = 0;
+    if (!wide) return MultiByteToWideChar(0, 0, s, -1, out, (int)room) > 0;
+    for (const uint16_t *from = s; n < room; ++n)
+        if (!(out[n] = from[n])) return 1;
+    return 0;
+}
+ShortcutStart *wxe_shortcut_start(const void *name, const void *arguments, int wide) {
+    void *file = NULL;
+    uint32_t error = link_create(NULL, NULL, &link_file, &file) ? 8 : 0, n;
+    ShortcutStart *start = error ? NULL : malloc(sizeof *start);
+    if (!start) error = 8; // ERROR_NOT_ENOUGH_MEMORY
+    if (!error && !link_text(start->arguments, 2048, name, wide)) error = 206; // ERROR_FILENAME_EXCED_RANGE
+    if (!error) {
+        uint32_t hr = link_load(file, start->arguments, 0);
+        if (hr) error = hr >> 16 == 0x8007 ? hr & 0xffff : 1155; // ERROR_NO_ASSOCIATION
+    }
+    if (!error) {
+        const ShellLink *l = link_of(file);
+        start->show = l->show;
+        link_text(start->program, 1024, l->text[LINK_PATH], 1);
+        n = ExpandEnvironmentStringsW(l->text[LINK_FOLDER], start->folder, 1024);
+        if (!n || n > 1024) start->folder[0] = 0;
+        link_text(start->arguments, 2048, l->text[LINK_ARGUMENTS], 1);
+        n = link_units(start->arguments);
+        if (arguments) {
+            if (n) start->arguments[n++] = ' ';
+            if (!link_text(start->arguments + n, 2048 - n, arguments, wide)) error = 206;
+        }
+        if (!start->program[0]) error = 1155; // to a printer or a folder of the shell
+    }
+    if (file) link_release(file);
+    if (!error) return start;
+    if (start) free(start);
+    SetLastError(error);
+    return NULL;
+}

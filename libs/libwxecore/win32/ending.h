@@ -19,6 +19,13 @@ typedef Owner Ending;
 #define ending_at(i) (owners + (i))
 #define ending_find(h) find_window(h)
 static uintptr_t ending_parent(const Owner *o) { return o->info.style & 0x40000000 ? o->info.parent : 0; }
+// SetParent moved the window. It ends with its new parent.
+void wxe_parent_changed(uintptr_t h, uintptr_t parent) {
+    enter();
+    Owner *o = find_window(h);
+    if (o) o->info.parent = parent;
+    leave();
+}
 #else
 typedef Window64 Ending;
 #define ending_at(i) (bindings + (i))

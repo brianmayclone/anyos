@@ -26,9 +26,32 @@ pub fn unix_secs() -> u64 {
     (shown() - AHEAD.load(Ordering::Relaxed) as i64).max(0) as u64
 }
 
-/// The current time in UTC: year, month, day, hour, minute, second
+/// Time from the hardware clock
+#[derive(Debug, Clone, Copy)]
+pub struct RtcTime {
+    pub seconds: u8,
+    pub minutes: u8,
+    pub hours: u8,
+    pub day: u8,
+    pub month: u8,
+    pub year: u16,
+}
+
+/// What the hardware clock says, in UTC
+pub fn read_time() -> RtcTime {
+    let (year, month, day, hours, minutes, seconds) = civil::from_unix(unix_secs() as i64);
+    RtcTime { seconds, minutes, hours, day, month, year }
+}
+
+/// The current time in UTC without the hardware clock: year, month, day, hour,
+/// minute, second. The kernel's own clock began with it.
 pub fn read_datetime() -> civil::Date {
-    civil::from_unix(unix_secs() as i64)
+    civil::from_unix(crate::time::wall_clock_unix_secs() as i64)
+}
+
+/// The hardware clock went on alone, as while the computer sleeps for days.
+pub fn follow() {
+    crate::time::clock_was_set(unix_secs());
 }
 
 /// Quarters of an hour that the hardware clock is ahead of UTC.
@@ -47,4 +70,5 @@ pub fn set_utc(unix: i64, quarters: i8) {
         unsafe { LOAD.write_volatile(target as u32) };
     }
     AHEAD.store(ahead, Ordering::Relaxed);
+    crate::time::clock_was_set(unix as u64);
 }

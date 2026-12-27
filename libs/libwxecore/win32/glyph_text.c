@@ -47,6 +47,25 @@ EXPORT int ScriptSubstituteSingleGlyph(Handle dc, void **cache, const void *anal
     return 0;
 }
 
+// Analysis of a whole string. VLC asks for it in a metafile to learn which font
+// has a character. Fonts are not linked here, so there is no such answer.
+EXPORT int ScriptStringAnalyse(Handle dc, const void *text, int count, int glyphs, int charset, u32 flags, int width, void *control,
+                               void *state, const int *steps, void *tabs, const u8 *classes, void **out) {
+    (void)dc, (void)glyphs, (void)charset, (void)flags, (void)width, (void)control, (void)state, (void)steps, (void)tabs, (void)classes;
+    if (!text || count < 1 || !out) return BAD_ARGUMENT;
+    *out = 0;
+    return (int)0x80004001u; // E_NOTIMPL
+}
+EXPORT int ScriptStringOut(void *analysis, int x, int y, u32 options, const int *box, int first, int last, int disabled) {
+    (void)analysis, (void)x, (void)y, (void)options, (void)box, (void)first, (void)last, (void)disabled;
+    return BAD_ARGUMENT;
+}
+EXPORT int ScriptStringFree(void **analysis) {
+    if (!analysis) return BAD_ARGUMENT;
+    *analysis = 0;
+    return 0;
+}
+
 // Text is set without kerning, so there are no pairs to tell of.
 EXPORT u32 GetKerningPairsW(Handle dc, u32 count, void *out) {
     (void)count, (void)out;

@@ -6,6 +6,10 @@ typedef H (*Proc)(H, U, H, H);
 #define API __declspec(dllimport)
 API H GetProcessHeap(void);
 API uint16_t RegisterClassExW(const void *);
+API uint16_t RegisterClassExA(const void *);
+API int SetWindowTextA(H, const char *);
+API int GetWindowTextA(H, char *, int);
+API int GetWindowTextW(H, uint16_t *, int);
 API H DefDlgProcA(H, U, H, H);
 static int custom_seen;
 static H custom_frame(H h, U msg, H w, H l) {
@@ -274,5 +278,16 @@ void mainCRTStartup(void) {
     if (!RegisterClassExW(wc)) ExitProcess(39);
     H custom = CreateDialogParamA(module, 78, 0, custom_dialog, 42);
     if (!custom || custom_seen != 2 || !DestroyWindow(custom)) ExitProcess(40);
+    // The dialog class of a narrow program: its title stays readable.
+    wc[8] = (H)"NarrowDialog";
+    if (!RegisterClassExA(wc)) ExitProcess(50);
+    custom_seen = 0;
+    H narrow = CreateDialogParamA(module, 79, 0, custom_dialog, 42);
+    char title[20] = "";
+    if (!narrow || !SetWindowTextA(narrow, "Settings") || GetWindowTextA(narrow, title, 20) != 8) ExitProcess(51);
+    for (int i = 0; i < 9; ++i)
+        if (title[i] != "Settings"[i]) ExitProcess(52);
+    uint16_t wide[20];
+    if (GetWindowTextW(narrow, wide, 20) != 8 || wide[0] != 'S' || wide[7] != 's' || !DestroyWindow(narrow)) ExitProcess(53);
     ExitProcess(0);
 }

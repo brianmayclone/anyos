@@ -584,7 +584,8 @@ impl DisplayList {
         shadow: &crate::style::BoxShadowVal,
         radii: [i32; 4],
     ) {
-        if w <= 0 || h <= 0 || shadow.color >> 24 == 0 {
+        // A box without a width casts the shadow of its spread.
+        if w < 0 || h < 0 || shadow.color >> 24 == 0 {
             return;
         }
         let blur = shadow.blur.clamp(0, 2000);

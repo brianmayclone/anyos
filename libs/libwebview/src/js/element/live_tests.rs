@@ -272,3 +272,46 @@ fn moves_among_text_and_elements_keep_both_child_lists() {
     assert_eq!(page.js_console().join("|"),
         "abucid bui|abciud biu|aibcud ibu|aeibcud ibu|aeiucd iu|eucdb ub|classy,titlet,idz 1");
 }
+
+/// https://html.spec.whatwg.org/multipage/iframe-embed-object.html#process-the-iframe-attributes
+#[test]
+fn an_empty_frame_has_a_complete_document_at_once() {
+    let mut page = crate::WebView::new_headless(300, 200);
+    page.set_html_no_js("<p></p>");
+    page.execute_js(&[String::from(r#"
+        const log = [], frame = document.createElement("iframe");
+        frame.onload = () => log.push("load");
+        document.body.append(frame);
+        const inner = frame.contentDocument;
+        log.push(inner.readyState, inner.head === inner.getElementsByTagName("head")[0], inner.querySelectorAll("body").length);
+        inner.head.appendChild(inner.createElement("style"));
+        log.push(inner.querySelectorAll("head > style").length);
+        const written = document.createElement("iframe");
+        written.srcdoc = "<title>x</title><p>y</p>";
+        document.body.append(written);
+        log.push(written.contentDocument.querySelectorAll("head > title").length + written.contentDocument.querySelectorAll("body > p").length);
+        const apart = document.createElement("iframe");
+        apart.onload = () => log.push("apart");
+        document.createElement("div").append(apart);
+        setTimeout(() => console.log(log.join("|")), 20);
+    "#)]);
+    page.run_timers_with_budget(16, 8);
+    page.run_timers_with_budget(16, 8);
+    assert_eq!(page.js_console().join(" "), "load|complete|true|1|1|2");
+}
+
+/// Consent dialogs prepare their markup this way before they show it.
+#[test]
+fn nodes_leave_detached_trees_at_any_depth() {
+    let result = run("", r#"
+        const at2 = [0, 1, 2, 6].map(depth => {
+            const root = document.createElement("div");
+            root.innerHTML = "<div>".repeat(depth) + "<p class=x></p><i></i>" + "</div>".repeat(depth);
+            root.querySelector(".x").remove();
+            const moved = document.createElement("div");
+            moved.append(root.querySelector("i"));
+            return root.innerHTML.length / 11 + "" + root.querySelectorAll("p, i").length + moved.childNodes.length;
+        });
+        console.log(at2.join());"#);
+    assert_eq!(result, "001,101,201,601");
+}

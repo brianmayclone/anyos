@@ -1084,6 +1084,9 @@ pub fn apply_declaration(
                     style.align_self = v;
                     style.align_self_is_normal = kw.trim() == "normal";
                 }
+            } else if matches!(decl.value, CssValue::Auto) {
+                style.align_self = None;
+                style.align_self_is_normal = false;
             }
         }
         Property::JustifySelf => {
@@ -1093,6 +1096,10 @@ pub fn apply_declaration(
                     style.justify_self_is_normal = kw.trim() == "normal";
                     style.justify_self_inline = parse_inline_axis_alignment_kw(kw);
                 }
+            } else if matches!(decl.value, CssValue::Auto) {
+                style.justify_self = None;
+                style.justify_self_is_normal = false;
+                style.justify_self_inline = None;
             }
         }
         Property::PlaceItems => {
@@ -1114,6 +1121,11 @@ pub fn apply_declaration(
                     || (kw.split_whitespace().nth(1).is_none()
                         && kw.split_whitespace().next() == Some("normal"));
                 style.justify_self_inline = parse_place_self_inline_value(kw).1;
+            } else if matches!(decl.value, CssValue::Auto) {
+                (style.align_self, style.justify_self) = (None, None);
+                style.align_self_is_normal = false;
+                style.justify_self_is_normal = false;
+                style.justify_self_inline = None;
             }
         }
         Property::PlaceContent => {
@@ -1239,9 +1251,13 @@ pub fn apply_declaration(
         }
         Property::Float => {
             if let CssValue::Keyword(ref kw) = decl.value {
+                // Sides of the containing block (CSS Logical Properties, 2.2).
+                let rtl = parent_style.is_some_and(|parent| parent.direction == Direction::Rtl);
                 style.float = match kw.as_str() {
                     "left" => FloatVal::Left,
                     "right" => FloatVal::Right,
+                    "inline-start" => if rtl { FloatVal::Right } else { FloatVal::Left },
+                    "inline-end" => if rtl { FloatVal::Left } else { FloatVal::Right },
                     "none" => FloatVal::None,
                     _ => style.float,
                 };
@@ -1252,9 +1268,12 @@ pub fn apply_declaration(
         }
         Property::Clear => {
             if let CssValue::Keyword(ref kw) = decl.value {
+                let rtl = parent_style.is_some_and(|parent| parent.direction == Direction::Rtl);
                 style.clear = match kw.as_str() {
                     "left" => ClearVal::Left,
                     "right" => ClearVal::Right,
+                    "inline-start" => if rtl { ClearVal::Right } else { ClearVal::Left },
+                    "inline-end" => if rtl { ClearVal::Left } else { ClearVal::Right },
                     "both" => ClearVal::Both,
                     "none" => ClearVal::None,
                     _ => style.clear,

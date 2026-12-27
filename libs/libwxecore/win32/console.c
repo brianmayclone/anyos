@@ -190,6 +190,11 @@ int WIN(FillConsoleOutputCharacterW, 20) FillConsoleOutputCharacterW(uintptr_t c
     if (written) *written = count;
     return send(console, "\x1b" "8", 2);
 }
+int WIN(FillConsoleOutputCharacterA, 20) FillConsoleOutputCharacterA(uintptr_t console, char c, u32 count, Coord from, u32 *written) {
+    u16 wide = (uint8_t)c;
+    if (wide > 127) MultiByteToWideChar(1, 0, &c, 1, &wide, 1); // CP_OEMCP
+    return FillConsoleOutputCharacterW(console, wide, count, from, written);
+}
 // Cells cannot be recoloured without their text. Cells filled with the
 // current attributes, as every program does to clear the screen, have them.
 int WIN(FillConsoleOutputAttribute, 20) FillConsoleOutputAttribute(uintptr_t console, u16 value, u32 count, Coord from, u32 *written) {

@@ -606,8 +606,9 @@ fn content_width_fine(
     if let Some(w) = st.width.filter(|_| super::takes_width(dom, styles, pseudo, node_id)) {
         if w >= 0 && st.table_part != TablePart::Cell {
             let pad_border = super::inline_edges(st);
+            // Padding and borders remain even if the box is meant to be smaller.
             let outer_w = if matches!(st.box_sizing, BoxSizing::BorderBox) {
-                w
+                w.max(pad_border)
             } else {
                 w + pad_border
             };

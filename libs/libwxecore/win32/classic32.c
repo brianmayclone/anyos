@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// List box, header, tree, track bar, up-down and hot key controls for PE32. A class is
+// List box, header, list view, tree, track bar, up-down and hot key controls for PE32. A class is
 // registered when a program first asks for it by name.
 #include "runtime.h"
 extern void *malloc(size_t);
@@ -40,17 +40,4 @@ int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const
 
 // Programs that use the A functions get a procedure that takes such strings.
 u32 wxe_ansi_proc(u32 proc) { return proc == (u32)list_proc_w ? (u32)list_proc_a : proc; }
-void wxe_classic_class(const u16 *name) {
-    static const char *const names[] = {"sysheader32", "systreeview32", "msctls_trackbar32", NULL, "msctls_updown32", NULL,
-                                        "msctls_hotkey32", [16] = "listbox"};
-    for (unsigned i = 0; i < sizeof names / sizeof *names; ++i)
-        for (unsigned j = 0; names[i]; ++j) {
-            u32 c = name[j];
-            if (c >= 'A' && c <= 'Z') c += 32;
-            if (c != (u8)names[i][j]) break;
-            if (!c) {
-                legacy_register(1u << i);
-                return;
-            }
-        }
-}
+void wxe_classic_class(const u16 *name) { register_named((u32)name, 1); }

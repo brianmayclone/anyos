@@ -4,6 +4,7 @@
 #![no_main]
 
 mod draw_text;
+mod focus;
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
 mod clipboard;

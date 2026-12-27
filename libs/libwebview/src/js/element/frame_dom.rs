@@ -21,11 +21,15 @@ fn element(vm: &mut Vm, document: &JsValue, tag: &str) -> JsValue {
 /// as an empty browsing context. Scripts are inert in these local documents.
 pub(super) fn populate(vm: &mut Vm, document: &JsValue, source: &str) {
     let html = element(vm, document, "html");
+    let head = element(vm, document, "head");
     let body = element(vm, document, "body");
     document.set_property("documentElement".into(), html.clone());
+    document.set_property("head".into(), head.clone());
     document.set_property("body".into(), body.clone());
+    document.set_property("readyState".into(), JsValue::String("complete".into()));
     document.set_property("children".into(), make_array(alloc::vec![html.clone()]));
     refresh_element_children_metadata(document);
+    iframe_append_child_ref(&html, head.clone());
     iframe_append_child_ref(&html, body.clone());
     if source.is_empty() {
         return;
@@ -37,6 +41,7 @@ pub(super) fn populate(vm: &mut Vm, document: &JsValue, source: &str) {
             NodeType::Element { tag, attrs } => {
                 let el = match tag {
                     Tag::Html => html.clone(),
+                    Tag::Head => head.clone(),
                     Tag::Body => body.clone(),
                     _ => element(vm, document, dom.raw_tag_name(id).unwrap_or(tag.tag_name())),
                 };
@@ -58,7 +63,7 @@ pub(super) fn populate(vm: &mut Vm, document: &JsValue, source: &str) {
                 el
             }
         };
-        if !target.strict_eq(&html) && !target.strict_eq(&body) {
+        if ![&html, &head, &body].iter().any(|known| target.strict_eq(known)) {
             let parent = node.parent.and_then(|pid| nodes.get(pid)).unwrap_or(&body);
             if let JsValue::Array(children) = parent.get_property("children") {
                 children.borrow_mut().push(target.clone());

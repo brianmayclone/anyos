@@ -25,6 +25,8 @@ EXPORT u32 SendInput(u32 count, const void *events, int size) {
     return !count || !events || size != 40 ? fail(87) : fail(5);
 }
 
+EXPORT void mouse_event(u32 flags, u32 x, u32 y, u32 data, uintptr_t extra) { (void)flags, (void)x, (void)y, (void)data, (void)extra; }
+
 typedef struct { u32 flags; int enable; uintptr_t region; int maximized; } BlurBehind;
 EXPORT u32 DwmEnableBlurBehindWindow(uintptr_t window, const BlurBehind *blur) {
     return !blur ? 0x80070057u : !IsWindow(window) ? 0x80070006u : 0;

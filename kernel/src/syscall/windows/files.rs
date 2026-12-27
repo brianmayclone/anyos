@@ -189,14 +189,23 @@ pub(super) fn final_path(handle: u64, out: u64, capacity: u32, flags: u32) -> Re
     Ok(units as u64)
 }
 
+/// Whether a standard stream without a terminal of its own leads elsewhere: the
+/// program has a terminal for the others, or it was started between plain pipes.
+pub(super) fn redirected(slot: u32) -> bool {
+    use crate::task::scheduler;
+    let pipe = || if slot == 0 { scheduler::current_thread_stdin_pipe() } else { scheduler::current_thread_stdout_pipe() };
+    scheduler::current_thread_pty_id() != 0 || pipe() != 0
+}
+
 pub(super) fn file_type(handle: u64) -> Option<u64> {
     use crate::fs::fd_table::FdKind;
-    Some(match crate::task::scheduler::current_fd_get(map_fd_handle(handle)?)?.kind {
+    let slot = map_fd_handle(handle)?;
+    Some(match crate::task::scheduler::current_fd_get(slot)?.kind {
         FdKind::File { global_id } => match crate::fs::vfs::fstat(global_id) {
             Ok((crate::fs::file::FileType::Device, ..)) => 2, // the null device
             _ => 1,
         },
-        FdKind::Tty if crate::task::scheduler::current_thread_pty_id() != 0 => 3, // redirected
+        FdKind::Tty if redirected(slot) => 3,
         FdKind::Tty | FdKind::PtySlave { .. } => 2,
         FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } => 3,
         _ => 0,
@@ -246,7 +255,7 @@ fn named_path(name: &str) -> Result<String, u32> {
     dos_path_to_native(name).ok_or(3)
 }
 
-fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
+pub(super) fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
     use crate::fs::vfs::{self, FsError};
     if matches!(vfs::confined::read(path), Err(FsError::PermissionDenied)) { return Err(5); }
     match vfs::lstat(path) {
@@ -300,6 +309,15 @@ pub(super) fn attributes_ex(ptr: u64, level: u32, out: u64) -> Result<u64, u32> 
         return Err(87);
     }
     Ok(1)
+}
+
+/// CREATE_ALWAYS replaces a hidden or a system file only if the program
+/// names the same attribute. Otherwise it would lose it without a word.
+pub(super) fn would_unhide(ptr: u64, marks: u32, wide: bool) -> bool {
+    const HIDDEN_OR_SYSTEM: u32 = 6;
+    query_path(ptr, wide)
+        .and_then(|path| query_stat(&path))
+        .is_ok_and(|stat| u32::from(stat.dos_attrs) & HIDDEN_OR_SYSTEM & !marks != 0)
 }
 
 pub(super) fn set_attributes(ptr: u64, attrs: u32, wide: bool) -> Result<u64, u32> {

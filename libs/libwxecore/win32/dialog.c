@@ -20,6 +20,7 @@ u32 __stdcall GetDpiForSystem(void);
 int __stdcall SetWindowTextW(u32, const u16 *);
 int wxe_elsewhere(uintptr_t); // window_text.c
 #include "owner_requests.h"
+#include "focus32.h"
 int __stdcall SendMessageW(u32, u32, u32, u32);
 int __stdcall MulDiv(int, int, int);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
@@ -196,6 +197,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     const u16 *own_name = NULL;
     u16 key[256];
     if (cls == LISTBOX_ATOM) cls = wide ? U(L"ListBox") : U("ListBox");
+    if (!(style & 0x40000000) && builtin_index(cls, wide) == 2) cls = wide ? U(L"WxeStatic") : U("WxeStatic");
     int text = cls >= 65536 && copy_name(key, cls, wide);
     if (text) wxe_classic_class(key);
     u32 derived = builtin_index(cls, wide) < 0 ? WxeLookupClassW(text ? key : PTR(cls), instance) - 0xc000u : UINT32_MAX;
@@ -340,11 +342,12 @@ static int placed(u32 h, const WindowPos *place) {
     if (!(p.flags & 2) && (proc = wxe_own_proc(h))) proc(h, 3, 0, (u16)p.x | (u32)(u16)p.y << 16);
     return 0;
 }
+#include "print_window.h"
 u32 __stdcall BeginPaint(u32, void *);
 int __stdcall EndPaint(u32, const void *);
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x47) return placed(h, PTR(l));
-    if (msg == 0x0c) return SetWindowTextW(h, PTR(l));
+    if (msg == 0x0c) return wxe_call(0x120, h, l, 0, 0); // SetWindowText would send it again
     if (msg == 0x0d) return (int)w > 0 ? (int)wxe_call(0x122, h, l, w, 0) : 0;
     if (msg == 0x0e) // WM_GETTEXTLENGTH
         return wxe_call(0x124, h, 0, 0, 0);
@@ -354,6 +357,7 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
         return 0;
     }
     if (msg == 0x14) return wxe_default_erase(h, w);
+    if (msg == 0x317) return wxe_print_window(h, w, l), 0;
     if (msg == 0x7f || msg == 0x80)
         return icon_message(h, msg, w, l);
     if (msg == 0xff)
@@ -479,14 +483,24 @@ int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
 u32 WIN(GetFocus, 0) GetFocus(void) { return wxe_call(0x156, 0, 0, 0, 0); }
 uintptr_t __stdcall GetFocus(void);
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
-    if (wxe_focus_refused(hwnd, GetFocus())) return 0;
+    const u32 before = GetFocus();
+    if (wxe_focus_refused(hwnd, before)) return 0;
+    // The thread of a window tells it. Here only the focus moves.
+    const int step = hwnd && wxe_elsewhere(hwnd) ? FOCUS_KNOWN : wxe_focus_leave(hwnd, before);
+    if (step == FOCUS_TAKEN) return before;
     u32 old = wxe_call(0x126, hwnd, 0, 0, 0);
     for (Session *s = active; s; s = s->below)
         if (wxe_dialog_target(s->hwnd, hwnd)) {
             s->focus = hwnd;
             break;
         }
+    if (step == FOCUS_MOVES) wxe_focus_arrive(hwnd, before);
     return old;
+}
+// The user chose a control of the desktop. The program may have moved the focus
+// since then, and that counts.
+void wxe_focus_follow(uintptr_t h) {
+    if (h && GetFocus() == h) SetFocus((u32)h);
 }
 int WIN(GetPointerDevices, 8) GetPointerDevices(u32 *count, void *entries) {
     return wxe_call(0x171, U(count), U(entries), 0, 0);
@@ -625,6 +639,7 @@ typedef struct {
 } Placement32;
 _Static_assert(sizeof(Placement32) == 44, "WINDOWPLACEMENT");
 
+#include "placement.h"
 int WIN(GetWindowPlacement, 8) GetWindowPlacement(u32 hwnd, Placement32 *placement) {
     if (!placement || placement->length != sizeof(*placement)) {
         SetLastError(87);
@@ -635,6 +650,7 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(u32 hwnd, Placement32 *placeme
         SetLastError(1400);
         return 0;
     }
+    placement_from_screen(hwnd, r);
     *placement = (Placement32){sizeof(*placement), 0, IsWindowVisible(hwnd) ? 1 : 0,
                                -1, -1, -1, -1, r[0], r[1], r[2], r[3]};
     return 1;
@@ -649,7 +665,9 @@ int WIN(SetWindowPlacement, 8) SetWindowPlacement(u32 hwnd, const Placement32 *p
     const u32 *raw = (const u32 *)placement;
     const int *r = (const int *)raw + 7; // rcNormalPosition
     // The caller names the restored rectangle, it applies unless maximized.
-    if (raw[2] != 3 && !SetWindowPos(hwnd, 0, r[0], r[1], r[2] - r[0], r[3] - r[1], 0x14)) return 0;
+    int at[2] = {r[0], r[1]};
+    placement_to_screen(hwnd, at);
+    if (raw[2] != 3 && !SetWindowPos(hwnd, 0, at[0], at[1], r[2] - r[0], r[3] - r[1], 0x14)) return 0;
     ShowWindow(hwnd, (int)raw[2]);
     return 1;
 }
@@ -1019,7 +1037,7 @@ static void close_session(Session *s) {
     if (!s->opening) __atomic_store_n(&s->taken, 0, __ATOMIC_RELEASE);
 }
 
-int __stdcall IsWindow(u32);
+int wxe_own_window(u32);
 u32 __stdcall VirtualQuery(const void *, u32 *, u32);
 
 static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc proc,
@@ -1029,7 +1047,7 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
         return -1;
     }
     if (parent == GetDesktopWindow()) parent = 0;
-    if (parent && !IsWindow(parent)) {
+    if (parent && !wxe_own_window(parent)) {
         SetLastError(1400);
         return -1;
     }
@@ -1093,10 +1111,10 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
     int result = modal(t, session, instance, param);
     session->opening = 0;
     // Before the dialog goes, or the desktop activates another program.
-    if (locked && IsWindow(owner)) EnableWindow(owner, 1);
+    if (locked && wxe_own_window(owner)) EnableWindow(owner, 1);
     if (blocking || result == -1 || session->done)
         close_session(session);
-    if (locked && IsWindow(owner)) SetForegroundWindow(owner);
+    if (locked && wxe_own_window(owner)) SetForegroundWindow(owner);
     free(t);
     return result;
 }
@@ -1227,7 +1245,7 @@ int WIN(InitCommonControlsEx, 4) InitCommonControlsEx(const u32 *request) {
         SetLastError(87);
         return 0;
     }
-    if (request[1] & ~(4u | 32u | 512u | 1024u | 16384u)) {
+    if (request[1] & ~(255u | 512u | 1024u | 16384u)) { // The other classes are registered once their name appears.
         SetLastError(50);
         return 0;
     }

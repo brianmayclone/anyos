@@ -98,7 +98,7 @@ static void release_children(uintptr_t h) {
 }
 
 static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
-                                  uintptr_t module, u32 style, u32 extended, int owner_button, int edit, int list_view,
+                                  uintptr_t module, u32 style, u32 extended, int owner_button, int edit,
                                   const u16 *class_name) {
     if (!h || !(style & 0x40000000))
         return h;
@@ -114,7 +114,7 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
             ++next_serial;
         *b = (Window64){.h = h, .parent = parent, .id = id, .instance = module,
                         .style = style, .extended = extended, .tid = me(), .serial = next_serial,
-                        .owner_button = owner_button, .edit = edit, .list_view = list_view, .class_name = class_name};
+                        .owner_button = owner_button, .edit = edit, .class_name = class_name};
     }
     leave();
     if (b) {
@@ -139,9 +139,6 @@ static int edit_class(uintptr_t cls, int wide) {
     return 0;
 }
 
-// Applications may use the common-controls classes before their first
-// explicit InitCommonControls call. Register the toolbar on demand.
-static int register_toolbar(void);
 static int class_equals(uintptr_t cls, int wide, const char *name) {
     if (cls <= 65535) return 0;
     for (unsigned i = 0; ; ++i) {
@@ -153,12 +150,12 @@ static int class_equals(uintptr_t cls, int wide, const char *name) {
 
 // The desktop draws these controls, so no class of the process names them.
 // Programs still tell controls apart by class, e.g. to lay out a dialog.
-enum { CONTROL_NAMES = 18 };
+enum { CONTROL_NAMES = 14 };
 #define CONTROL_LIST(X) \
     X("Button") X("Edit") X("Static") X("ListBox") X("ScrollBar") X("ComboBox") /* atoms from 0x80 */ \
-    X("ComboBoxEx32") X("RichEdit20A") X("RichEdit20W") X("RICHEDIT50W") X("msctls_statusbar32") \
-    X("msctls_progress32") X("SysLink") X("SysTabControl32") X("SysListView32") X("SysAnimate32") \
-    X("ReBarWindow32") X("tooltips_class32")
+    X("RichEdit20A") X("RichEdit20W") X("RICHEDIT50W") \
+    X("msctls_progress32") X("SysLink") X("SysTabControl32") X("SysAnimate32") \
+    X("tooltips_class32")
 #define NAME_W(s) L##s,
 #define NAME_A(s) s,
 static const u16 *const control_names[] = {CONTROL_LIST(NAME_W)};
@@ -225,9 +222,26 @@ static uintptr_t announce_control(uintptr_t h, const CreateData *data) {
 }
 
 #include "derived64.h"
-void wxe_register_list(void);
+static void register_named(uintptr_t name, int wide);
 static uintptr_t make_carrier(uintptr_t parent, u32 style);
 static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier);
+
+// The window that has this number now, 0 for none of this program.
+static u32 window_serial(uintptr_t h) {
+    enter();
+    const Window64 *b = h ? binding(h) : NULL;
+    u32 serial = b ? b->serial : 0;
+    leave();
+    return serial;
+}
+int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
+// Another thread can end the parent while a child is created, and a new window
+// gets the number at once. The child does not belong to that one.
+static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
+    if (!h || !serial || window_serial(parent) == serial) return h;
+    DestroyWindow(h);
+    return fail(1400);
+}
 
 #define CREATE_CONTROL(S) \
     DISPATCH_IMPORT uintptr_t WxeCreateWindowEx##S(u32, uintptr_t, const void *, u32, int, int, \
@@ -235,14 +249,16 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
     __declspec(dllexport) uintptr_t CreateWindowEx##S(u32 ex, uintptr_t cls, const void *title, \
             u32 style, int x, int y, int w, int height, uintptr_t parent, uintptr_t id, \
             uintptr_t module, void *parameter) { \
-        if ((style & 0x40000000) && class_equals(cls, #S[0] == 'W', "toolbarwindow32")) register_toolbar(); \
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
-        if (cls == 0x83 || class_equals(cls, #S[0] == 'W', "listbox")) { \
-            wxe_register_list(); /* drawn in the process, unlike the other controls */ \
-            if (cls == 0x83) cls = (uintptr_t)wxe_control_name(3, #S[0] == 'W'); \
+        if (cls == 0x83) cls = (uintptr_t)wxe_control_name(3, #S[0] == 'W'); \
+        register_named(cls, #S[0] == 'W'); /* drawn in the process, unlike the other controls */ \
+        if (!(style & 0x40000000) && control_index(cls, #S[0] == 'W') == 2) { \
+            register_named((uintptr_t)L"WxeStatic", 1); \
+            cls = #S[0] == 'W' ? (uintptr_t)L"WxeStatic" : (uintptr_t)"WxeStatic"; \
         } \
         if (ex & 0x40) \
             return mdi_create(parent, ex, cls, title, style, x, y, w, height, module, parameter, #S[0] == 'W'); \
+        u32 above = style & 0x40000000 ? window_serial(parent) : 0; \
         uintptr_t carrier = make_carrier(parent, style), asked = cls; \
         Derived own = derived_class(cls, #S[0] == 'W', module, style); \
         if (own.base >= 0) cls = (uintptr_t)wxe_control_name(own.base, #S[0] == 'W'); \
@@ -251,9 +267,9 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
         h = remember_control(h, parent, id, module, style, ex, \
             h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W'), \
             h && (style & 0x40000000) && edit_class(cls, #S[0] == 'W'), \
-            h && (style & 0x40000000) && class_equals(cls, #S[0] == 'W', "syslistview32"), \
             h ? control_class(cls, #S[0] == 'W') : NULL); \
         if (carrier) h = settle_carrier(h, parent, carrier); \
+        h = keep_parent(h, parent, above); \
         if (!h) return h; \
         const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, asked, ex}; \
         if (own.base < 0 && derived_class(asked, #S[0] == 'W', module, style).base >= 0) { \
@@ -299,7 +315,6 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
 
 DISPATCH_IMPORT uintptr_t WxeSendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT uintptr_t WxeSendMessageA(uintptr_t, u32, uintptr_t, uintptr_t);
-#include "listview64.h"
 DISPATCH_IMPORT int WxeControlFont(uintptr_t, int);
 int wxe_font_height(uintptr_t);
 
@@ -359,6 +374,7 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t, uintptr_t, int, int, int, int,
 int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
 int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t, const int *, uintptr_t, u32);
 int WIN(EnableWindow, 8) EnableWindow(uintptr_t, int);
+int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
 static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
     if (h) {
         enter();
@@ -367,6 +383,11 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
             u32 serial = b->serial;
             leave();
             return send_to_owner((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, serial);
+        }
+        if (b && m == END_WINDOW) {
+            int same = b->serial == (u32)w; // the number can belong to a new window already
+            leave();
+            return same && DestroyWindow(h);
         }
         if (b && m >= PLACE_WINDOW && m <= ENABLE_CONTROL) {
             leave();
@@ -405,11 +426,6 @@ static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, in
     if (h) {
         enter();
         Window64 *b = binding(h);
-        if (b && b->list_view && (m == 0xb || m == 0x104b || m == 0x104d ||
-                                m == 0x1008 || m == 0x1009 || m == 0x1074)) {
-            leave();
-            return list_message(b, m, w, l);
-        }
         if (b && !b->proc && b->edit && (m == 0x317 || m == 0x318)) {
             uintptr_t font = b->font;
             u32 style = b->style;
@@ -441,6 +457,13 @@ static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, in
             if (style != (kind == 0 ? 14u : 3u) || kind > 2) return 0;
             if (m & 1) return image;
             return set_static_image(h, m == 0x170 ? w : l, 0) ? image : 0;
+        }
+        if (b && b->proc && b->ending && b->tid == me()) {
+            // The native surface is gone already. The window answers until
+            // WM_NCDESTROY, so its parent can still ask while it ends.
+            u32 serial = b->serial;
+            leave();
+            return call_bound(h, serial, m, w, l);
         }
         int local = b || raw_owner(h), edit = b && !b->proc && b->edit;
         leave();
@@ -518,7 +541,10 @@ uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t h, u32 m, uintptr_t w, ui
     if (power_message(h, m, w)) return power_deliver((u32)w, 1);
     return control_message(h, m, w, l, 1);
 }
+#include "list_ansi64.h"
 uintptr_t WIN(SendMessageA, 16) SendMessageA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    uintptr_t result;
+    if (list_ansi_message(h, m, w, l, &result)) return result;
     if (power_message(h, m, w)) return power_deliver((u32)w, 0);
     return control_message(h, m, w, l, 0);
 }
@@ -606,13 +632,17 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
     int popup = window && (window->style & 0xc0c00000u) == 0x80000000u;
     u32 root = window && !child_parent(window) && window->tid == me() ? window->serial : 0;
     u32 style = root ? window->style : 0;
+    // Coming back from a popup without a frame, which may cover the monitor,
+    // the frame can only be measured in its new place.
+    int measure_later = root && (window->framed & 0xc00000u) != 0xc00000u;
     leave();
     if (root && (p.flags & 0x20)) { // SWP_FRAMECHANGED
         apply_style(h);
-        client_frame(h, root, style);
+        if (!measure_later) client_frame(h, root, style);
     }
     u32 layout = (p.flags & 0x7fffffffu) | (popup ? 0x80000000u : 0);
     int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
+    if (result && measure_later && (p.flags & 0x20)) client_frame(h, root, style);
     if (result && serial) {
         if (measured && GetWindowRect(h, after_rect)) {
             if (before[0] == after_rect[0] && before[1] == after_rect[1])
@@ -752,6 +782,7 @@ u32 WIN(GetScaleFactorForMonitor, 8) GetScaleFactorForMonitor(uintptr_t monitor,
     if (!hr) *percent = (int)((x * 100 + 48) / 96);
     return hr;
 }
+#include "placement.h"
 int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *placement) {
     if (!placement || placement->length != sizeof(*placement))
         return fail(87);
@@ -771,6 +802,7 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
         if (b && b->popup_restore[2] > b->popup_restore[0]) __builtin_memcpy(r, b->popup_restore, sizeof r);
         leave();
     }
+    placement_from_screen(h, r);
     *placement = (Placement64){sizeof(*placement), 0, zoomed ? 3 : IsWindowVisible(h) ? 1 : 0,
                                -1, -1, -1, -1, r[0], r[1], r[2], r[3]};
     return 1;
@@ -778,6 +810,26 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
 // The native thunk detaches the surface before dispatching WM_DESTROY.
 // Preserve the final placement until WM_NCDESTROY releases this binding.
 int wxe_departing(uintptr_t);
+// Children that other threads created go with the window as well. Their threads
+// end them, and nobody waits here: such a thread may be waiting for this one.
+static int child_locked(uintptr_t, uintptr_t);
+int WIN(SendNotifyMessageW, 16) SendNotifyMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+__attribute__((noinline)) static void end_children_elsewhere(uintptr_t h) {
+    uintptr_t found[WINDOWS];
+    u32 serials[WINDOWS];
+    unsigned count = 0;
+    enter();
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        const Window64 *b = &bindings[i];
+        if (!b->h || !b->proc || b->tid == me() || !child_locked(h, b->h)) continue;
+        const Window64 *up = binding(child_parent(b));
+        if (!up || up->tid == b->tid) continue; // only the uppermost one of its thread
+        serials[count] = b->serial;
+        found[count++] = b->h;
+    }
+    leave();
+    for (unsigned i = 0; i < count; ++i) SendNotifyMessageW(found[i], END_WINDOW, serials[i], 0);
+}
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     if (wxe_departing(h)) return wxe_end_early(h); // from a WM_DESTROY of this tree
     enter();
@@ -793,6 +845,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     }
     uintptr_t tree[WINDOWS];
     unsigned windows = serial ? wxe_end_tree(h, tree) : 0;
+    if (serial) end_children_elsewhere(h); // from here on parent_gone() refuses new ones
     if (!serial) end_front(h);
     int ok = WxeDestroyWindow(h);
     wxe_end_done(tree, windows);
@@ -814,9 +867,11 @@ int WIN(SetWindowPlacement, 8) SetWindowPlacement(uintptr_t h, const Placement64
     int64_t width = (int64_t)p->right - p->left, height = (int64_t)p->bottom - p->top;
     if (width <= 0 || height <= 0 || width > INT32_MAX || height > INT32_MAX)
         return fail(87);
+    int at[2] = {p->left, p->top};
+    placement_to_screen(h, at);
     if (p->show == 3) {
         // A window that is maximized already keeps its size.
-        if (!IsZoomed(h) && !SetWindowPos(h, 0, p->left, p->top, (int)width, (int)height, 0x14)) return 0;
+        if (!IsZoomed(h) && !SetWindowPos(h, 0, at[0], at[1], (int)width, (int)height, 0x14)) return 0;
         if (!IsWindow(h)) return fail(1400);
         ShowWindow(h, 3);
         return 1;
@@ -826,8 +881,9 @@ int WIN(SetWindowPlacement, 8) SetWindowPlacement(uintptr_t h, const Placement64
     if (p->flags || (p->show != 0 && p->show != 1 && p->show != 4 && p->show != 5 &&
                      p->show != 8 && p->show != 9 && p->show != 10))
         return fail(50);
-    u32 flags = 4 | (p->show ? 0x40 : 0x80);
-    if (!p->show || p->show == 4 || p->show == 8)
-        flags |= 0x10;
-    return SetWindowPos(h, 0, p->left, p->top, (int)width, (int)height, flags);
+    if (!SetWindowPos(h, 0, at[0], at[1], (int)width, (int)height, 0x14)) return 0;
+    if (!IsWindow(h)) return fail(1400);
+    // Showing it this way for the first time tells the program as usual.
+    ShowWindow(h, (int)p->show);
+    return 1;
 }

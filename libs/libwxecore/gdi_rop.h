@@ -94,5 +94,9 @@ static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
 EXPORT int PatBlt(Handle id, int x, int y, int w, int h, unsigned op) {
   unsigned table = (op >> 16) & 255;
   if (((table >> 2) & 0x33) != (table & 0x33)) return 0; // needs a source
-  return raster(id, x, y, w, h, 0, 0, 0, 0, 0, op);
+  Context *d = context(id);
+  ClipWalk walk = {0};
+  int ok = 0;
+  while (d && clip_next(&d->hole, &d->app_clip, &d->clipped, &walk)) ok |= raster(id, x, y, w, h, 0, 0, 0, 0, 0, op);
+  return ok;
 }

@@ -305,6 +305,10 @@ GetNamedPipeHandleStateW(uintptr_t h, u32 *state, u32 *count, u32 *collect, u32 
     if (count) *count = info[5];
     return 1;
 }
+int WIN(GetNamedPipeHandleStateA, 28)
+GetNamedPipeHandleStateA(uintptr_t h, u32 *state, u32 *count, u32 *collect, u32 *timeout, char *user, u32 chars) {
+    return GetNamedPipeHandleStateW(h, state, count, collect, timeout, (u16 *)user, chars); // a name is refused
+}
 // One request and its reply on a pipe that reads messages.
 int WIN(TransactNamedPipe, 28)
 TransactNamedPipe(uintptr_t h, const void *in, u32 in_bytes, void *out, u32 out_bytes, u32 *read, void *overlap) {

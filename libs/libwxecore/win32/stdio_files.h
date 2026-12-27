@@ -4,13 +4,16 @@
 // MinGW locks opened MSVCRT streams through a critical section after FILE.
 static Stream *new_stream(void) {
 #ifdef _M_IX86
+    enum { SECTION = 24 };
     void __stdcall InitializeCriticalSection(void *);
-    Stream *s = calloc(1, sizeof *s + 24);
+#else
+    enum { SECTION = 40 };
+    IMPORT int InitializeCriticalSectionEx(void *, u32, u32);
+#define InitializeCriticalSection(section) InitializeCriticalSectionEx(section, 0, 0)
+#endif
+    Stream *s = calloc(1, sizeof *s + SECTION);
     if (s) InitializeCriticalSection(s + 1);
     return s;
-#else
-    return calloc(1, sizeof(Stream));
-#endif
 }
 
 static Stream *open_failed(int code) {
@@ -82,7 +85,7 @@ CRT Stream *_wfsopen(const u16 *path, const u16 *mode, int sharing) {
     }
     s->readable = read;
     s->writable = write;
-    s->text = format != 'b';
+    s->text = format ? format == 't' : !default_binary();
     s->append = action == 'a';
     return s;
 }

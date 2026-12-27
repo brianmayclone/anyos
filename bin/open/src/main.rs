@@ -27,6 +27,12 @@ fn main() {
             break;
         }
     }
+    // The caller has seen a folder there. It only gets shown, whatever is
+    // behind the name by now.
+    if let Some(folder) = raw.strip_prefix("--folder ") {
+        finder(&absolute(folder.trim_start()));
+        return;
+    }
     // For installers that are not written in Rust
     if let Some(app) = raw.strip_prefix("--refresh ") {
         if !libopen::registry::refresh(&absolute(app.trim())) {

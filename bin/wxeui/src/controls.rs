@@ -12,14 +12,6 @@ use crate::combo::Combo;
 #[path = "sprites.rs"]
 mod sprites;
 
-struct Band {
-    hwnd: u32,
-    id: u32,
-    break_line: bool,
-    width: u32,
-    height: u32,
-}
-
 struct Tool {
     tip: u32,
     owner: u32,
@@ -37,11 +29,9 @@ struct Child {
     z_order: i64, // highest first. A new child starts below the others.
     kind: u32,
     parent: u32,
-    bands: Vec<Band>,
     combo: Option<Combo>,
     links: Option<crate::syslink::Links>,
     items: Vec<(String, u32, u32)>,
-    list_focus: Option<Rc<Cell<u32>>>,
     hwnd: u32,
     id: u32,
     ctrl: ui::Control,
@@ -205,7 +195,7 @@ pub struct Controls {
     control_base: u32,
     next_child: u32,
     radio_click: Rc<Cell<u32>>,
-    focus: u32,
+    focus: Rc<Cell<u32>>,
     buf: Vec<u8>,
     control_pixels: Vec<u32>,
     /// The composition tree between the window's own picture and its children.
@@ -220,21 +210,10 @@ pub struct Controls {
 }
 
 impl Controls {
-    fn refresh_list(child: &Child) {
-        let grid = ui::DataGrid::from_id(child.ctrl.id());
-        let mut data = Vec::new();
-        for (i, (text, ..)) in child.items.iter().enumerate() {
-            if i != 0 { data.push(0x1e); }
-            data.extend(text.bytes().map(|b| if matches!(b, 0x1e | 0x1f) { b' ' } else { b }));
-        }
-        grid.set_row_count(child.items.len() as u32);
-        grid.set_data_raw(&data);
-    }
-
     // Native edit widgets handle their own input. Registered child HWNDs
     // receive key messages through the PE message queue.
     pub fn focused_window(&self) -> u32 {
-        self.children.iter().find(|c| c.hwnd == self.focus && c.kind == CUSTOM_CHILD)
+        self.children.iter().find(|c| c.hwnd == self.focus.get() && c.kind == CUSTOM_CHILD)
             .map_or(0, |c| c.hwnd)
     }
 
@@ -252,7 +231,7 @@ impl Controls {
             control_base,
             next_child: 0,
             radio_click: Rc::new(Cell::new(0)),
-            focus: 0,
+            focus: Rc::new(Cell::new(0)),
             buf: vec![0; TEXT_CAP],
             control_pixels: Vec::new(),
             svg_ready: false,
@@ -394,7 +373,7 @@ impl Controls {
     pub fn access_key(&mut self, surface: &Surface, key: char) -> bool {
         let eligible = |ch: &Child| ch.parent == self.parent && ch.visible && ch.enabled;
         let count = self.children.len();
-        let start = self.children.iter().position(|c| c.hwnd == self.focus)
+        let start = self.children.iter().position(|c| c.hwnd == self.focus.get())
             .map_or(0, |i| i + 1);
         let Some(index) = (0..count).map(|i| (start + i) % count).find(|&i| {
             let child = &self.children[i];
@@ -414,7 +393,7 @@ impl Controls {
         };
         let child = &self.children[target];
         child.ctrl.focus();
-        self.focus = child.hwnd;
+        self.focus.set(child.hwnd);
         if label {
             return true;
         }
@@ -447,25 +426,43 @@ impl Controls {
             surface.begin_control_command(op);
         }
         if matches!(op, OPEN_FILE_W | SAVE_FILE_W) {
-            let default = cmd.read_text(&mut self.buf).map(String::from);
-            if cmd.target.load(Ordering::Relaxed) != self.parent || default.is_none() {
+            let wishes = cmd.read_text(&mut self.buf).map(String::from);
+            let (true, Some(wishes)) = (cmd.target.load(Ordering::Relaxed) == self.parent, wishes) else {
                 cmd.result.store(0, Ordering::Relaxed);
                 cmd.op.store(0, Ordering::Release);
                 news::tell_owner();
                 return;
-            }
-            let mut title_buf = [0; 1024];
-            let title = cmd.dialog_title(&mut title_buf).unwrap_or("");
+            };
             // Acknowledge before the nested event loop. The guest waits on
             // dialog_result without a command timeout while the user chooses.
             cmd.result.store(1, Ordering::Relaxed);
             cmd.op.store(0, Ordering::Release);
             news::tell_owner();
-            let path = ui::FileDialog::file_with_title(
-                title,
-                if op == SAVE_FILE_W { default.as_deref() } else { None },
-            );
-            let ok = path.is_some_and(|p| !p.is_empty() && cmd.set_text(&p));
+            let mut fields = wishes.split(DIALOG_FIELD);
+            let flags = fields.next().and_then(|f| f.parse().ok()).unwrap_or(DIALOG_FILES);
+            let mut next = || fields.next().unwrap_or("");
+            let paths = ui::FilePanel {
+                files: flags & DIALOG_FILES != 0,
+                folders: flags & DIALOG_FOLDERS != 0,
+                many: flags & DIALOG_MANY != 0,
+                hidden: flags & DIALOG_HIDDEN != 0,
+                save: op == SAVE_FILE_W,
+                folder: next(),
+                name: next(),
+                title: next(),
+                action: next(),
+                kinds: next(),
+                ..Default::default()
+            }
+            .run();
+            let mut answer = String::new();
+            for path in &paths {
+                if !answer.is_empty() {
+                    answer.push(DIALOG_NEXT);
+                }
+                answer.push_str(path);
+            }
+            let ok = !answer.is_empty() && cmd.set_text(&answer);
             cmd.set_args(&[self.children.iter().any(|ch| ch.kind == RICHEDIT) as u32]);
             surface.dialog_result.store(ok as u32, Ordering::Release);
             return;
@@ -557,32 +554,6 @@ impl Controls {
             let (y, h) = dpi::span(y, h, self.scale);
             surface.publish_child_rect(child.hwnd, x, y, w, h);
         }
-    }
-
-    fn layout_bands(&self, idx: usize, surface: &Surface) {
-        let bar = &self.children[idx];
-        let width = bar.ctrl.get_size().0;
-        let (mut x, mut y, mut height) = (0u32, 0u32, 0u32);
-        for band in &bar.bands {
-            let Some(ch) = self
-                .children
-                .iter()
-                .find(|ch| ch.hwnd == band.hwnd && ch.visible)
-            else {
-                continue;
-            };
-            if band.break_line || x + band.width > width {
-                x = 0;
-                y += height;
-                height = 0;
-            }
-            ch.ctrl.set_position(x as i32, y as i32);
-            ch.ctrl.set_size(band.width.min(width), band.height);
-            x += band.width;
-            height = height.max(band.height);
-        }
-        bar.ctrl.set_size(width, (y + height).min(4096));
-        self.publish_geometry(surface, bar.hwnd);
     }
 
     fn execute(&mut self, win: &ui::Window, surface: &'static Surface, op: u32) -> Option<u32> {
@@ -708,7 +679,7 @@ impl Controls {
             return Some(1);
         }
         if op == GET_FOCUS && target == self.parent {
-            return Some(self.focus);
+            return Some(self.focus.get());
         }
         if op == NEXT_DLG_TAB {
             let count = self.children.len();
@@ -761,11 +732,8 @@ impl Controls {
                 let parent = self
                     .children
                     .iter_mut()
-                    .find(|ch| ch.hwnd == target && matches!(ch.kind, REBAR | CUSTOM_CHILD))?;
-                if kind == REBAR && parent.kind != CUSTOM_CHILD { return None; }
-                if parent.kind == CUSTOM_CHILD {
-                    parent.backing_view();
-                }
+                    .find(|ch| ch.hwnd == target && ch.kind == CUSTOM_CHILD)?;
+                parent.backing_view();
                 Some(ui::View::from_id(parent.ctrl.id()))
             };
             let mut combo = None;
@@ -778,7 +746,6 @@ impl Controls {
                 .find(|h| self.children.iter().all(|child| child.hwnd != *h))?;
             self.next_child = (hwnd - self.control_base + 1) % CONTROL_LIMIT;
             let mut edit = None;
-            let mut list_focus = None;
             let modified = Rc::new(Cell::new(false));
             let read_only = matches!(kind, EDIT | RICHEDIT) && (a >> 16) & 0x800 != 0;
             // ES_MULTILINE with ES_CENTER or ES_RIGHT, without ES_AUTOHSCROLL.
@@ -795,17 +762,7 @@ impl Controls {
                 .map(|s| caption(s, caption_style.literal)).unwrap_or_default();
             let text = if source.is_some() { display.as_str() } else { text };
             let ctrl = match kind {
-                REBAR | SYSLINK | CUSTOM_CHILD | TOOLTIP => **ui::View::new(),
-                LIST_VIEW => {
-                    let grid = ui::DataGrid::new(size(e), size(f));
-                    grid.set_columns(&[ui::ColumnDef::new("").width(size(e).saturating_sub(16))]);
-                    grid.set_header_height(0);
-                    grid.set_row_height(20);
-                    let focus = Rc::new(Cell::new(u32::MAX));
-                    list_focus = Some(focus.clone());
-                    grid.on_selection_changed(move |event| focus.set(event.index));
-                    *grid
-                }
+                SYSLINK | CUSTOM_CHILD | TOOLTIP => **ui::View::new(),
                 TAB_CONTROL => {
                     let tabs = ui::TabBar::new("");
                     tabs.show_plus(false);
@@ -852,10 +809,10 @@ impl Controls {
                 // Keep the original text available through GET_TEXT_W. An
                 // owner-drawn static paints only the pixels from WM_DRAWITEM.
                 STATIC if button_type == 13 => **ui::View::new(),
-                STATIC | STATUS => {
+                STATIC => {
                     let label = ui::Label::new(text);
                     let style = (a >> 16) & 0x1f;
-                    if kind == STATIC && style <= 2 {
+                    if style <= 2 {
                         label.set_text_align(style);
                     }
                     *label
@@ -909,27 +866,22 @@ impl Controls {
             if ctrl.id() == 0 {
                 return None;
             }
+            // Labels, group boxes and progress bars never get the keys.
+            if matches!(kind, EDIT | RICHEDIT | COMBO | TAB_CONTROL) || (kind == BUTTON && button_type != 7) {
+                crate::focus::follow(&ctrl, &self.focus, surface, hwnd);
+            }
             // anyOS currently has no global keyboard-cue preference. Keep
             // the accelerator visible for keyboard and mouse users alike.
             if cue != 0 {
                 ctrl.set_style(ui::STYLE_MNEMONIC, cue);
             }
-            if kind == REBAR {
-                ctrl.set_position(0, 0);
-                ctrl.set_size(parent_view.as_ref().map_or_else(|| win.get_size(), |v| v.get_size()).0, 0);
-            } else if kind == STATUS {
-                let (width, height) = parent_view.as_ref().map_or_else(|| win.get_size(), |v| v.get_size());
-                ctrl.set_position(10, height.saturating_sub(25) as i32);
-                ctrl.set_size(width.saturating_sub(20), 25);
-            } else {
-                ctrl.set_position(pos(c), pos(d));
-                let height = match kind {
-                    COMBO => COMBO_HEIGHT,
-                    TAB_CONTROL => size(f).min(TAB_ROW_HEIGHT),
-                    _ => size(f),
-                };
-                ctrl.set_size(size(e), height);
-            }
+            ctrl.set_position(pos(c), pos(d));
+            let height = match kind {
+                COMBO => COMBO_HEIGHT,
+                TAB_CONTROL => size(f).min(TAB_ROW_HEIGHT),
+                _ => size(f),
+            };
+            ctrl.set_size(size(e), height);
             if let Some(view) = parent_view {
                 view.add(&ctrl);
             } else {
@@ -976,9 +928,7 @@ impl Controls {
                 parent: target,
                 kind,
                 combo,
-                bands: Vec::new(),
                 items: Vec::new(),
-                list_focus,
                 tab_height: size(f),
                 page: None,
                 hwnd,
@@ -1118,51 +1068,6 @@ impl Controls {
             }
             return Some(1);
         }
-        if op == REBAR_INSERT {
-            if self.children[idx].kind != REBAR
-                || self.children[idx].bands.iter().any(|band| band.id == b)
-                || self.children[idx].bands.iter().any(|band| band.hwnd == a)
-            {
-                return None;
-            }
-            let ctrl = self
-                .children
-                .iter()
-                .find(|ch| ch.hwnd == a && ch.parent == target)?
-                .ctrl;
-            let (w, h) = ctrl.get_size();
-            self.children[idx].bands.push(Band {
-                hwnd: a,
-                id: b,
-                break_line: c & 1 != 0,
-                width: size(d).max(w),
-                height: size(e).max(h),
-            });
-            self.layout_bands(idx, surface);
-            return Some(1);
-        }
-        if op == SEND_W && self.children[idx].kind == REBAR {
-            let bands = &self.children[idx].bands;
-            return match a {
-                0x410 => Some(
-                    bands
-                        .iter()
-                        .position(|band| band.id == b)
-                        .map_or(u32::MAX, |i| i as u32),
-                ),
-                0x41b => Some(dpi::scale_size(self.children[idx].ctrl.get_size().1, scale)),
-                0x423 => {
-                    let hwnd = bands.get(b as usize)?.hwnd;
-                    let child = self.children.iter_mut().find(|ch| ch.hwnd == hwnd)?;
-                    child.visible = c != 0;
-                    child.ctrl.set_visible(child.visible);
-                    surface.publish_visibility(hwnd, Some(child.visible));
-                    self.layout_bands(idx, surface);
-                    Some(1)
-                }
-                _ => None,
-            };
-        }
         let child = &mut self.children[idx];
         let ctrl = child.ctrl;
         match op {
@@ -1268,69 +1173,6 @@ impl Controls {
                     links.render(ctrl, target, surface);
                 }
             }
-            SEND_W if child.kind == LIST_VIEW => {
-                let grid = ui::DataGrid::from_id(ctrl.id());
-                let index = b as usize;
-                let items = &mut child.items;
-                match a {
-                    LVM_GETITEMCOUNT => return Some(items.len() as u32),
-                    LVM_GETSELECTEDCOUNT => return Some((grid.selected_row() < items.len() as u32) as u32),
-                    LVM_GETNEXTITEM => {
-                        let selected = grid.selected_row();
-                        let focus = child.list_focus.as_ref()?.get();
-                        let next = if c & !3 != 0 { u32::MAX }
-                            else if c & 2 != 0 { selected }
-                            else if c & 1 != 0 { focus } else { b.wrapping_add(1) };
-                        let valid = next < items.len() as u32 && (b == u32::MAX || next > b)
-                            && (c & 1 == 0 || next == focus);
-                        return Some(if valid { next } else { u32::MAX });
-                    }
-                    LVM_GETITEMSTATE if index < items.len() => {
-                        let selected = grid.selected_row() == b;
-                        let focus = child.list_focus.as_ref()?.get() == b;
-                        return Some((u32::from(focus) | (u32::from(selected) << 1)) & c);
-                    }
-                    LVM_SETITEMSTATE if d & !3 == 0 => {
-                        let focus = child.list_focus.as_ref()?;
-                        if index >= items.len() && (b != u32::MAX || c & d != 0) { return Some(0); }
-                        if d & 2 != 0 {
-                            if c & 2 != 0 { grid.set_selected_row(b); }
-                            else if b == u32::MAX || grid.selected_row() == b { grid.set_selected_row(u32::MAX); }
-                        }
-                        if d & 1 != 0 {
-                            if c & 1 != 0 { focus.set(b); }
-                            else if b == u32::MAX || focus.get() == b { focus.set(u32::MAX); }
-                        }
-                        return Some(1);
-                    }
-                    LVM_GETITEMTEXTW => return Some(cmd.set_text(&items.get(index)?.0) as u32),
-                    LVM_DELETEALLITEMS => {
-                        child.list_focus.as_ref()?.set(u32::MAX);
-                        grid.set_selected_row(u32::MAX);
-                        items.clear();
-                    }
-                    LVM_DELETEITEM if index < items.len() => { items.remove(index); }
-                    LVM_ENSUREVISIBLE if index < items.len() => {
-                        grid.set_scroll_offset(b);
-                        return Some(1);
-                    }
-                    LVM_INSERTITEMW | LVM_SETITEMTEXTW => {
-                        let text = cmd.read_text(&mut self.buf)?;
-                        if a == LVM_INSERTITEMW {
-                            if items.len() >= 65536 { return Some(u32::MAX); }
-                            let at = index.min(items.len());
-                            items.insert(at, (String::from(text), 0, 0));
-                        } else {
-                            items.get_mut(index)?.0 = String::from(text);
-                        }
-                    }
-                    _ => return None,
-                }
-                if child.visible {
-                    Self::refresh_list(child);
-                }
-                return Some(if a == LVM_INSERTITEMW { b.min(child.items.len() as u32 - 1) } else { 1 });
-            }
             SEND_W if child.kind == TAB_CONTROL => {
                 let items = &mut child.items;
                 let mut selected = ctrl.get_state();
@@ -1424,7 +1266,7 @@ impl Controls {
                 0xf0 => return Some(child.checked()),
                 0xf2 => {
                     let state = child.checked();
-                    return Some(state | ((child.pushed as u32) << 2) | (((self.focus == target) as u32) << 3));
+                    return Some(state | ((child.pushed as u32) << 2) | (((self.focus.get() == target) as u32) << 3));
                 }
                 0xf3 if matches!(child.button_type, 0 | 1) => {
                     child.pushed = b != 0;
@@ -1480,11 +1322,6 @@ impl Controls {
                 surface.publish_progress_pos(target, *pos);
                 return Some(old);
             }
-            REBAR_CONFIG if child.kind == REBAR => self.layout_bands(idx, surface),
-            COMBO_INSERT => {
-                let combo = child.combo.as_mut()?;
-                return Some(combo.insert(a, cmd.read_text(&mut self.buf)?, [b, c]));
-            }
             COMBO_PARAM => cmd.set_args(&child.combo.as_ref()?.data(a)?),
             SEND_W if child.combo.is_some() => {
                 return match a {
@@ -1506,7 +1343,7 @@ impl Controls {
             }
             SET_FOCUS => {
                 ctrl.focus();
-                return Some(core::mem::replace(&mut self.focus, target));
+                return Some(self.focus.replace(target));
             }
             SET_POS => {
                 self.labels_changed = true;
@@ -1545,14 +1382,11 @@ impl Controls {
                     page.set_position(x, y);
                     page.set_size(ctrl.get_size().0, child.tab_height);
                     self.publish_geometry(surface, target);
-                } else if child.kind == REBAR && e & 1 == 0 && !child.bands.is_empty() {
-                    self.layout_bands(idx, surface);
                 } else if e & 3 != 3 {
                     self.publish_geometry(surface, target);
                 }
             }
             SHOW => {
-                if a != 0 && child.kind == LIST_VIEW { Self::refresh_list(child); }
                 ctrl.set_visible(a != 0);
                 if let Some(page) = &child.page { page.set_visible(a != 0); }
                 surface.publish_visibility(target, Some(a != 0));
@@ -1580,11 +1414,10 @@ impl Controls {
                     }
                     true
                 });
-                if gone(self.focus) {
-                    self.focus = 0;
+                if gone(self.focus.get()) {
+                    self.focus.set(0);
                 }
                 for ch in &mut self.children {
-                    ch.bands.retain(|band| !gone(band.hwnd));
                 }
                 self.update_title(win, surface);
             }

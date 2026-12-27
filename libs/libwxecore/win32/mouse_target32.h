@@ -50,7 +50,7 @@ static void target_mouse(uint64_t *event) {
         return;
     }
     int point[] = {(int16_t)event[3], (int16_t)(event[3] >> 16)};
-    if (!MapWindowPoints(root, 0, (u32 *)point, 1) && !IsWindow(root)) return;
+    if (!MapWindowPoints(root, 0, (u32 *)point, 1) && !wxe_own_window(root)) return;
     if (!target) {
         target = root;
         for (unsigned depth = 0; depth < WINDOWS; ++depth) {

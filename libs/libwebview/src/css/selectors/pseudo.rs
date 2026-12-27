@@ -46,6 +46,12 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
             let argument = core::str::from_utf8(&p.input[start..end]).unwrap_or("");
             Some(Nth::parse(lower, argument).map_or(PseudoClass::Unsupported, PseudoClass::Nth))
         }
+        "lang" if p.peek() == b'(' => {
+            let input = core::str::from_utf8(p.input).ok()?;
+            let start = p.pos + 1;
+            skip_balanced_parens(input, &mut p.pos);
+            Some(PseudoClass::Lang(language_ranges(input.get(start..p.pos.saturating_sub(1)).unwrap_or(""))))
+        }
         "not" | "is" | "matches" | "-webkit-any" | "-moz-any" | "where" => {
             let input = core::str::from_utf8(p.input).ok()?;
             let Some(args) = parse_pseudo_selector_list_arg(input, &mut p.pos) else {
@@ -97,3 +103,17 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
     }
 }
 
+/// The argument of `:lang()`: names or strings with commas between them.
+pub(crate) fn language_ranges(text: &str) -> Vec<String> {
+    text.split(',').map(|range| String::from(range.trim().trim_matches(['"', '\'']))).collect()
+}
+
+/// Whether the content language of an element is in one of the ranges
+/// (Selectors 4, section 7.2). `own` gives the `lang` attributes, from the
+/// element upwards.
+pub(crate) fn language_matches<'a>(ranges: &[String], mut own: impl Iterator<Item = &'a str>) -> bool {
+    let Some(lang) = own.next() else { return false };
+    ranges.iter().any(|range| range == "*" && !lang.is_empty()
+        || !range.is_empty() && lang.get(..range.len()).is_some_and(|start| start.eq_ignore_ascii_case(range))
+            && matches!(lang.as_bytes().get(range.len()), None | Some(b'-')))
+}

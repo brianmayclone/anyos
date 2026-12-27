@@ -11,7 +11,7 @@ imports() {
 }
 imports kernel32 GetModuleHandleA ExitProcess Sleep
 imports user32 RegisterClassW CreateWindowExW DefWindowProcW SendMessageW PeekMessageW DispatchMessageW \
-    ShowWindow IsZoomed IsWindow GetWindowRect GetClientRect GetWindowPlacement SetWindowPlacement GetSystemMetrics
+    ShowWindow IsZoomed IsWindow GetWindowRect GetClientRect GetWindowPlacement SetWindowPlacement GetSystemMetrics SystemParametersInfoW
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_caption.c" -o "$work/test.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" "$work/test.obj" "$work"/*.lib

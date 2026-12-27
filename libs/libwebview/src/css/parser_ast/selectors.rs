@@ -449,6 +449,11 @@ fn parse_pseudo_class_ast_from_name(
             Some(Nth::parse(lower, argument)
                 .map_or(CssPseudoClassAst::Unsupported, CssPseudoClassAst::Nth))
         }
+        "lang" if input.as_bytes().get(*i) == Some(&b'(') => {
+            let start = *i + 1;
+            skip_balanced_parens(input, i);
+            Some(CssPseudoClassAst::Lang(language_ranges(input.get(start..i.saturating_sub(1)).unwrap_or(""))))
+        }
         "not" => Some(
             parse_pseudo_selector_list_arg(input, i)
                 .map(CssPseudoClassAst::Not)

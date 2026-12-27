@@ -523,57 +523,19 @@ mod layout_regression_tests {
     }
 
     #[test]
-    fn moz_focusring_does_not_match_unfocused_buttons() {
-        let dom = crate::html::parse(r#"<button id="icon" type="button">Search</button>"#);
-        let stylesheet = crate::css::parse_stylesheet(
-            r#"
-            button:-moz-focusring,
-            [type=button]:-moz-focusring {
-                outline: 1px dotted ButtonText;
-            }
-            "#,
-        );
-        let prepared = PreparedStylesheets::prepare(&[&stylesheet], 800, 600);
-        let icon = dom
-            .nodes
-            .iter()
-            .position(|node| {
-                matches!(
-                    &node.node_type,
-                    NodeType::Element { attrs, .. }
-                        if attrs.iter().any(|a| a.name == "id" && a.value == "icon")
-                )
-            })
-            .expect("icon button");
-
-        let mut inline_style_cache = Vec::new();
-        let (styles, _) = resolve_styles_prepared_with_state(
-            &dom,
-            &prepared,
-            800,
-            600,
-            &mut inline_style_cache,
-            &SelectorState::default(),
-        );
-        assert_eq!(styles[icon].effects.outline_width, 0);
-
-        let mut focused = SelectorState::default();
-        focused.focused_node = Some(icon);
-        focused.focus_visible_node = Some(icon);
-        inline_style_cache.clear();
-        let (focused_styles, _) = resolve_styles_prepared_with_state(
-            &dom,
-            &prepared,
-            800,
-            600,
-            &mut inline_style_cache,
-            &focused,
-        );
-        assert_eq!(focused_styles[icon].effects.outline_width, 1);
-        assert!(matches!(
-            focused_styles[icon].effects.outline_style,
-            crate::style::BorderStyleVal::Dotted
-        ));
+    fn rules_for_other_browsers_do_not_apply() {
+        let dom = crate::html::parse(r#"<button type="button">Search</button>"#);
+        let widths = |css: &str| {
+            let stylesheet = crate::css::parse_stylesheet(css);
+            let (styles, _) = resolve_styles(&dom, &[&stylesheet], 800, 600, &mut Vec::new());
+            styles[dom.nodes_with_tag("button")[0]].width
+        };
+        assert_eq!(widths("button, button:focus-visible { width: 1px }"), Some(1));
+        assert_eq!(widths("button, button:-moz-focusring { width: 1px }"), None);
+        assert_eq!(widths(":root button, _:-ms-fullscreen { width: 1px }"), None);
+        assert_eq!(widths("button /* a:-ms-b */ { width: 1px }"), Some(1));
+        assert_eq!(widths("body { button { width: 1px } &:-ms-a, button { width: 3px } }"), Some(1));
+        assert_eq!(widths("@supports selector(:-moz-focusring) { button { width: 1px } }"), None);
     }
 
     #[test]

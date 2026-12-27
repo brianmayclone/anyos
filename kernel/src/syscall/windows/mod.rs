@@ -39,6 +39,7 @@ mod handles;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use handles::inherit_handles;
 mod net;
+pub(crate) mod open_file;
 mod overlapped;
 #[cfg(target_arch = "x86_64")]
 mod sections;
@@ -306,6 +307,9 @@ struct WxeProcessState {
     console_modes: [u32; 2],
     /// Descriptors opened as CONIN$, see crt::open_console.
     console_inputs: Vec<u32>,
+    /// The next unit of the line where the buffer of ReadConsole was full, or
+    /// 0: the LF after a CR, or the second half of a surrogate pair.
+    console_rest: u16,
     created_filetime: u64,
     pd: u64,
     peb_base: u64,
@@ -401,6 +405,7 @@ pub fn register_process(init: WxeProcessInit) {
         rules: 0,
         console_modes: [0x1f7, 3],
         console_inputs: Vec::new(),
+        console_rest: 0,
         created_filetime,
         pd: init.pd,
         peb_base: init.peb_base,
@@ -647,7 +652,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         0x030b => return if crate::fs::vfs::stat(WXE_DRIVE_C_ROOT).is_ok() { 1 << 2 } else { 0 },
         0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
-        0x0320 => return net::open_page(a1),
+        0x0320 => return if a2 == 1 { open_file::open(a1) } else { net::open_page(a1) },
         small_heap::NEXT => return small_heap::next(a1),
         object_security::SERVICE => return object_security::command(a1, a2, a3, a4).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
@@ -1184,7 +1189,10 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             0
         }),
         0x0293 => return crt::path_name(a1, a2 as u32, a3, a4, false).unwrap_or(0),
-        0x0294 => return crt::path_name(a1, a3 as u32, a2, 0, true).unwrap_or(0),
+        0x0294 => return crt::path_name(a1, a3 as u32, a2, 0, true).unwrap_or_else(|| {
+            write_user_u32(last_error_address(), 2); // ERROR_FILE_NOT_FOUND
+            0
+        }),
         WXE_PRIV_GET_FILE_ATTRIBUTES_A => return wxe_get_file_attributes(a1, false),
         WXE_PRIV_GET_FILE_ATTRIBUTES_W => return wxe_get_file_attributes(a1, true),
         WXE_PRIV_GET_FILE_SIZE_EX => return files::file_size(a1, a2, true).unwrap_or(0),
@@ -2514,6 +2522,16 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
             INVALID_HANDLE_VALUE
         });
     }
+    // The attributes that belong to a new file from the start.
+    let marks = stack_arg(regs, 6).unwrap_or(0) as u32 & 0x27;
+    // Nobody could remove a new read-only file that is to go with its handle.
+    let stuck = temporary && marks & 1 != 0 && creation != OPEN_EXISTING && creation != TRUNCATE_EXISTING
+        && files::file_attributes(name_ptr, wide).is_err();
+    if stuck || creation == CREATE_ALWAYS && files::would_unhide(name_ptr, marks, wide) {
+        trace::answered("open", &name, 5);
+        write_user_u32(last_error_address(), 5); // ERROR_ACCESS_DENIED
+        return INVALID_HANDLE_VALUE;
+    }
     // FILE_FLAG_OPEN_REPARSE_POINT addresses a link instead of its target.
     let link = if creation == OPEN_EXISTING && stack_arg(regs, 6).unwrap_or(0) & 0x0020_0000 != 0 {
         files::open_reparse_point(&name, desired_access, regs.r8 as u32)
@@ -2526,6 +2544,12 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     };
     match opened {
         Ok((handle, info)) => {
+            // Only for a new file. This handle keeps the access it was opened with.
+            if info == FILE_CREATED && marks & 7 != 0 {
+                if let Err(error) = files::set_attributes(name_ptr, marks, wide) {
+                    trace::answered("attributes of the new", &name, error);
+                }
+            }
             if temporary {
                 sharing::delete_on_close(handle);
             }
@@ -3096,7 +3120,8 @@ const MAX_BOX_ARGUMENTS: usize = 4095;
 
 fn show_message_box(owner: u64, text: &str, caption: &str, flags: u32) -> u64 {
     if background::refuses_question() {
-        crate::serial_println!("wxe: a service has a message: {}: {}", caption, text);
+        // logd takes this over to the system log.
+        crate::serial_println!("wxe: a service has a message: {}: {}", background::Line(caption, 60), background::Line(text, 300));
         return 0;
     }
     if owner != 0 {

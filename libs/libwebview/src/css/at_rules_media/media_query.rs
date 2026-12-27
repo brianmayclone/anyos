@@ -44,17 +44,47 @@ impl MediaExpr {
         }
     }
 
+    /// Whether the answer needs the size of a container.
+    pub(crate) fn asks_size(&self) -> bool {
+        match self {
+            Self::Not(inner) => inner.asks_size(),
+            Self::All(list) | Self::Any(list) => list.iter().any(Self::asks_size),
+            Self::Size(..) => true,
+            _ => false,
+        }
+    }
+
+    /// Calls `found` with each custom property the answer depends on.
+    pub(crate) fn each_custom_property(&self, found: &mut dyn FnMut(&str)) {
+        match self {
+            Self::Not(inner) => inner.each_custom_property(found),
+            Self::All(list) | Self::Any(list) => list.iter().for_each(|item| item.each_custom_property(found)),
+            Self::Style { name, .. } => found(name),
+            _ => {}
+        }
+    }
+
     /// None stands for a condition this engine does not know. It stays
     /// unknown when negated and never makes a query match.
     pub(crate) fn evaluate(&self, width: f32, height: f32) -> Option<bool> {
+        self.evaluate_with(width, height, &|_, _| None)
+    }
+
+    /// `style` answers whether a custom property has a value, or this one.
+    pub(crate) fn evaluate_with(
+        &self,
+        width: f32,
+        height: f32,
+        style: &dyn Fn(&str, Option<&str>) -> Option<bool>,
+    ) -> Option<bool> {
         match self {
             Self::Known(value) => Some(*value),
             Self::Unknown => None,
-            Self::Not(inner) => inner.evaluate(width, height).map(|value| !value),
+            Self::Not(inner) => inner.evaluate_with(width, height, style).map(|value| !value),
             Self::All(list) => {
                 let mut result = Some(true);
                 for item in list {
-                    match item.evaluate(width, height) {
+                    match item.evaluate_with(width, height, style) {
                         Some(false) => return Some(false),
                         None => result = None,
                         Some(true) => {}
@@ -65,7 +95,7 @@ impl MediaExpr {
             Self::Any(list) => {
                 let mut result = Some(false);
                 for item in list {
-                    match item.evaluate(width, height) {
+                    match item.evaluate_with(width, height, style) {
                         Some(true) => return Some(true),
                         None => result = None,
                         Some(false) => {}
@@ -73,6 +103,7 @@ impl MediaExpr {
                 }
                 result
             }
+            Self::Style { name, value } => style(name, value.as_deref()),
             Self::Scheme { dark } => Some(*dark == crate::prefers_dark_color_scheme()),
             Self::Size(feature, compare, value) => {
                 let actual = match feature {
@@ -110,7 +141,7 @@ impl MediaCompare {
 
 /// The text after a keyword that ends there.
 fn after_media_keyword<'a>(text: &'a str, keyword: &str) -> Option<&'a str> {
-    let rest = text.strip_prefix(keyword)?;
+    let rest = text.get(..keyword.len()).filter(|start| start.eq_ignore_ascii_case(keyword)).map(|_| &text[keyword.len()..])?;
     (rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '(')).then(|| rest.trim_start())
 }
 
@@ -149,7 +180,8 @@ fn parse_single_media_query(text: &str) -> MediaExpr {
     }
 }
 
-/// `not (…)`, or groups joined by `and` or `or`. The text is lower case.
+/// `not (…)`, or groups joined by `and` or `or`. Names of custom properties
+/// depend on upper and lower case, all else does not.
 fn parse_media_condition(text: &str) -> Option<MediaExpr> {
     let mut rest = text.trim();
     let mut terms = Vec::new();
@@ -173,13 +205,15 @@ fn parse_media_condition(text: &str) -> Option<MediaExpr> {
             (depth == 0).then_some(at)
         })?;
         let inner = rest[open + 1..close].trim();
-        let term = if open > 0 {
-            // style(…) and other functions.
+        let term = if rest[..open].eq_ignore_ascii_case("style") {
+            parse_style_feature(inner)
+        } else if open > 0 {
+            // Other functions.
             MediaExpr::Unknown
         } else if inner.starts_with('(') || after_media_keyword(inner, "not").is_some() {
             parse_media_condition(inner)?
         } else {
-            parse_media_feature(inner)
+            parse_media_feature(&inner.to_ascii_lowercase())
         };
         terms.push(if negated { MediaExpr::Not(Box::new(term)) } else { term });
         rest = rest[close + 1..].trim_start();
@@ -198,6 +232,19 @@ fn parse_media_condition(text: &str) -> Option<MediaExpr> {
         _ if any => MediaExpr::Any(terms),
         _ => MediaExpr::All(terms),
     })
+}
+
+/// The inside of `style(…)` (CSS Containment 3, section 3.2). Other browsers
+/// ask for custom properties only, too.
+fn parse_style_feature(text: &str) -> MediaExpr {
+    let (name, value) = match text.split_once(':') {
+        Some((name, value)) => (name.trim(), Some(value.trim())),
+        None => (text, None),
+    };
+    if !name.starts_with("--") || name.contains(char::is_whitespace) || value.is_some_and(|value| value.contains("var(")) {
+        return MediaExpr::Unknown;
+    }
+    MediaExpr::Style { name: String::from(name), value: value.map(String::from) }
 }
 
 fn parse_media_feature(text: &str) -> MediaExpr {

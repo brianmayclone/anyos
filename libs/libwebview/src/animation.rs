@@ -207,6 +207,9 @@ impl WebView {
         {
             return false;
         }
+        if updates.iter().any(|(&id, paint)| paint.opacity.is_some() && self.shares_its_line(dom, id)) {
+            return false;
+        }
         let wanted_scroll = self.scroll_state_y();
         let Some(root) = self.layout_root.as_mut() else {
             return false;

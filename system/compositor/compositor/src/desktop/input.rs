@@ -140,7 +140,7 @@ impl Desktop {
         F: Fn(&WindowInfo) -> bool,
     {
         for win in self.windows.iter().rev() {
-            if win.minimized_at.is_some() || self.fullscreen_window.is_some_and(|id| id != win.id) {
+            if win.minimized_at.is_some() || !self.in_fullscreen(win.id) {
                 continue;
             }
             if (ipc_only && win.owner_tid == 0) || !self.window_allowed(win.owner_tid) {

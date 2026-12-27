@@ -796,6 +796,8 @@ fn plan_with<T: Content>(
                     // Notes of the authoring tool without an effect at run time.
                     | "!ISCustomActionReference" | "!ISDFLInfo" | "!FileSaid"
                     | "!InitializationSequence" | "!SxsMsmGenComponents"
+                    // Hints for the taskbar of Windows. The shortcut works without them.
+                    | "!MsiShortcutProperty"
                     // Dependencies of merged modules and hints for file protection.
                     | "!ModuleDependency" | "!MsiSFCBypass"
                     // Read by the dependency check of a removal only.

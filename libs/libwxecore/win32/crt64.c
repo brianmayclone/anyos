@@ -382,6 +382,7 @@ static void *entries_lock;
 DISPATCH_IMPORT void AcquireSRWLockExclusive(void *);
 DISPATCH_IMPORT void ReleaseSRWLockExclusive(void *);
 static u16 upper(u16 c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+#include "narrow_environ.h"
 CRT u16 *_wgetenv(const u16 *name) {
     if (!name || !*name) return 0;
     u32 length = 0;
@@ -422,8 +423,11 @@ CRT int _wputenv_s(const u16 *name, const u16 *value) {
     if (!name || !*name || !value) return crt_errno = 22;
     for (const u16 *p = name; *p; ++p)
         if (*p == '=') return crt_errno = 22;
-    if (SetEnvironmentVariableW(name, *value ? value : 0) || (!*value && GetLastError() == 203)) return 0;
-    return crt_errno = 22;
+    if (!SetEnvironmentVariableW(name, *value ? value : 0) && (*value || GetLastError() != 203)) return crt_errno = 22;
+    AcquireSRWLockExclusive(&entries_lock);
+    const int noted = note_variable(name, value);
+    ReleaseSRWLockExclusive(&entries_lock);
+    return noted ? 0 : (crt_errno = 12);
 }
 CRT int _putenv_s(const char *name, const char *value) {
     if (!name || !value) return crt_errno = 22;
@@ -486,17 +490,17 @@ CRT int _wchdir(const u16 *path) {
     if (!path) return failed(22);
     return SetCurrentDirectoryW(path) ? 0 : path_error();
 }
-// Only the write permission exists. It is the DOS read-only flag.
+// Only the write permission exists. It is the DOS read-only flag. Unix
+// programs pass more bits, which mean nothing here.
 CRT int _wchmod(const u16 *path, int mode) {
-    if (!path || mode & ~0x180) return failed(22);
+    if (!path) return failed(22);
     u32 now = GetFileAttributesW(path);
     if (now == UINT32_MAX) return path_error();
     return SetFileAttributesW(path, mode & 0x80 ? now & ~1u : now | 1u) ? 0 : path_error();
 }
 static int creation_mask;
 CRT int _umask(int mask) {
-    if (mask & ~0x180) return failed(22);
-    return __atomic_exchange_n(&creation_mask, mask, __ATOMIC_ACQ_REL);
+    return __atomic_exchange_n(&creation_mask, mask & 0x180, __ATOMIC_ACQ_REL);
 }
 
 typedef struct {

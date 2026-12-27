@@ -44,9 +44,7 @@ impl Filter {
                         BUTTON => "button",
                         EDIT => "edit",
                         STATIC => "static",
-                        STATUS => "msctls_statusbar32",
-                        REBAR => "rebarwindow32",
-                        COMBO => "comboboxex32",
+                        COMBO => "combobox",
                         RICHEDIT => {
                             return ["richedit20a", "richedit20w", "richedit50w"]
                                 .iter()
@@ -55,7 +53,6 @@ impl Filter {
                         PROGRESS => "msctls_progress32",
                         SYSLINK => "syslink",
                         TAB_CONTROL => "systabcontrol32",
-                        LIST_VIEW => "syslistview32",
                         TOOLTIP => "tooltips_class32",
                         _ => return false,
                     };

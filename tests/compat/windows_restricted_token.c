@@ -138,6 +138,7 @@ static void locked(P event, u32 parent) {
     CHECK(refused(reading()));
     CHECK(refused(writing()));
     CHECK(!OpenProcess(0x1000, 0, parent) && GetLastError() == 5);
+    CHECK(!OpenProcess(0x2000000, 0, parent) && GetLastError() == 5); // MAXIMUM_ALLOWED
     CHECK(!OpenEventW(0x100000, 0, name) && GetLastError() == 5);
     CHECK(!start(0, 0, '-', 0, 0, &child));
     thread = CreateThread(0, 0, in_thread, 0, 0, 0);
@@ -165,11 +166,24 @@ static void locked(P event, u32 parent) {
 }
 
 // Reads like its user and writes nothing.
-static void lowered(void) {
-    u32 step = 200;
+static void lowered(u32 parent) {
+    u32 step = 200, single = 0;
     P token, file = reading();
     CHECK(file != ~0ull && CloseHandle(file));
     CHECK(refused(writing()));
+    // MAXIMUM_ALLOWED never opens what no single right does, for the parent
+    // as for the process itself.
+    for (u32 pid = parent; pid; pid = pid == parent ? GetCurrentProcessId() : 0) {
+        single = 0;
+        for (u32 i = 0; i < 21; ++i) {
+            P one = OpenProcess(1u << i, 0, pid);
+            if (one) single |= 1u << i, CloseHandle(one);
+        }
+        P most = OpenProcess(0x2000000, 0, pid);
+        CHECK(!most == !single);
+        CHECK(pid != parent || !(single & 0xfb));
+        if (most) CloseHandle(most);
+    }
     P event = OpenEventW(0x100000, 0, name);
     privileges();
     CHECK(event && CloseHandle(event));
@@ -202,7 +216,7 @@ void mainCRTStartup(void) {
         P v = 0;
         for (u32 i = n - 16; i < n; ++i) v = v << 4 | (args[i] - 'a');
         if (args[n - 17] == 'L') locked(v >> 32, (u32)v);
-        if (args[n - 17] == 'l') lowered();
+        if (args[n - 17] == 'l') lowered((u32)v);
         ExitProcess(99);
     }
     struct { u32 length; void *descriptor; int inherit; } share = {24, 0, 1};
@@ -278,7 +292,7 @@ void mainCRTStartup(void) {
 
     CHECK(CreateRestrictedToken(own, 0, 0, 0, 0, 0, 0, 0, &token));
     CHECK(SetTokenInformation(token, 25, &(Entry){&low, 0x20}, sizeof(Entry)));
-    CHECK(start(token, 0, 'l', 0, 0, &child));
+    CHECK(start(token, 0, 'l', 0, GetCurrentProcessId(), &child));
     code = finish(child.process);
     if (code != 43) ExitProcess(code);
 

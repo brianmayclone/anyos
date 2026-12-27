@@ -27,6 +27,7 @@ pub(super) fn filter(style: &mut JsObject, key: &str, value: &JsValue) -> Option
     if !text.is_empty() && !longhands::accepts(&name, &text) {
         return None;
     }
+    let text = longhands::with_leading_zeros(&name, &text).map_or(text, JsStr::from);
     emit(style, &name, &text, false);
     Some(JsValue::String(text))
 }
@@ -109,8 +110,9 @@ pub(super) fn style_set_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !priority.is_empty() && !important || !value.is_empty() && !longhands::accepts(&name, value) {
         return JsValue::Undefined;
     }
+    let full = longhands::with_leading_zeros(&name, value);
     if let JsValue::Object(style) = &vm.current_this {
-        store(&mut style.borrow_mut(), &name, value, important);
+        store(&mut style.borrow_mut(), &name, full.as_deref().unwrap_or(value), important);
     }
     JsValue::Undefined
 }
@@ -217,4 +219,42 @@ fn shorthands_and_wrong_values() {
         "|2px|1px|1px 2px 1px 9px|margin-top: 1px; margin-right: 2px; margin-bottom: 1px;|true||color: red;|\
          color: blue !important;|important|blue|blue|||string"
     );
+}
+
+/// The questions of jQuery 1.x. A wrong answer sends it down the paths for old
+/// versions of Internet Explorer, where `attr()` found nothing.
+#[test]
+fn old_libraries_recognise_a_current_browser() {
+    let mut page = crate::WebView::new_headless(300, 200);
+    page.set_html_no_js("<p></p>");
+    page.execute_js(&[String::from(r#"
+        const div = document.createElement("div"), log = [];
+        div.setAttribute("className", "t"); log.push(div.className === "", div.getAttribute("classname"));
+        div.setAttribute("title", ""); const attr = div.getAttributeNode("title");
+        log.push(attr.specified, attr.value === "", new Attr().specified !== false);
+        div.innerHTML = "<input type=checkbox><input type=radio value=''><input type=checkbox value=7><input>";
+        log.push([...div.children].map(i => i.value).join());
+        const box = document.createElement("input"); box.type = "radio"; log.push(box.value);
+        box.value = "x"; log.push(box.value, box.getAttribute("value"));
+        console.log(log.join("|"));
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true|t|true|true|true|on,,7,|on|x|x");
+}
+
+#[test]
+fn numbers_have_a_digit_in_front_of_the_point() {
+    let mut page = crate::WebView::new_headless(300, 200);
+    page.set_html_no_js("<p id=x style='opacity:.5'></p>");
+    // jQuery decides by such an answer whether a browser knows opacity.
+    page.execute_js(&[String::from(r#"
+        const style = document.getElementById("x").style, log = [style.opacity, style.cssText];
+        style.cssText = "top:1px;float:left;opacity:.55"; log.push(style.opacity);
+        style.opacity = ".25"; log.push(style.opacity);
+        style.setProperty("margin-left", "-.5em"); log.push(style.marginLeft);
+        style.transform = "scale(.5,1.5)"; log.push(style.transform);
+        style.setProperty("--a", ".5"); log.push(style.getPropertyValue("--a"));
+        style.fontFamily = "'a .5'"; log.push(style.fontFamily.includes(" .5"));
+        console.log(log.join("|"));
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "0.5|opacity: 0.5;|0.55|0.25|-0.5em|scale(0.5,1.5)|.5|true");
 }
