@@ -279,7 +279,20 @@ fn main() -> u32 {
     ui::set_timer(1000, move || update_clock(&date, &time, &mut shown));
 
     let power = icon(&win, "power", sw as i32 - 60, 18, 21);
-    power.on_click(|_| process::shutdown());
+    let choices = [i18n::t("Sleep"), i18n::t("Restart"), i18n::t("Shut Down")].join("|");
+    let menu = ui::ContextMenu::new(&choices);
+    menu.on_item_click(|e| match e.index {
+        0 => {
+            anyos_std::power::sleep();
+        }
+        1 => process::reboot(),
+        2 => process::shutdown(),
+        _ => {}
+    });
+    win.add(&menu);
+    power.set_context_menu(&menu);
+    power.set_tooltip(i18n::t("Power"));
+    power.on_click(move |_| power.open_popup());
     power.set_visible(!lock());
 
     let mut accounts = Vec::new();
@@ -391,7 +404,13 @@ fn main() -> u32 {
         set_login_error("");
     });
     back.on_click(|_| screen().close());
-    win.on_key_down(|key| screen().key(key));
+    win.on_key_down(move |key| {
+        if key.keycode != ui::KEY_POWER {
+            screen().key(key);
+        } else if !lock() {
+            power.open_popup();
+        }
+    });
     // Typing always goes to the password. A click on the background leaves
     // the text cursor there, too.
     win.on_click(|_| {

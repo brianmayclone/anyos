@@ -1,5 +1,6 @@
 //! Power button, lid, special keys and rest after a while without input.
 use super::volume_hud::Symbol;
+use super::window::EVENT_KEY_DOWN;
 use super::Desktop;
 use anyos_std::{audio, power, power::event, process, sys};
 
@@ -46,6 +47,8 @@ impl Desktop {
             // These open a window of the session.
             event::WIRELESS | event::BLUETOOTH | event::DISPLAY | event::SETTINGS if self.locked() => {}
             event::LOCK => self.lock_session(false),
+            // While anyOS starts, there is nobody to ask and nothing to wake up to.
+            event::POWER_BUTTON | event::SLEEP_BUTTON if self.starting() => {}
             event::POWER_BUTTON => self.power_action(power::Policy::current().button),
             event::SLEEP_BUTTON => self.power_action(power::Action::Sleep),
             // With another display attached the computer stays in use.
@@ -104,6 +107,11 @@ impl Desktop {
         }
     }
 
+    /// Neither a session nor the sign-in screen or the installer is there yet.
+    fn starting(&self) -> bool {
+        !self.session && self.windows.is_empty()
+    }
+
     fn rest(&mut self) {
         if power::Policy::current().lock {
             self.lock_session(true);
@@ -121,6 +129,12 @@ impl Desktop {
                 self.menu_bar.open_system_menu(&mut self.compositor);
                 self.draw_menubar();
                 self.compositor.damage_all();
+            }
+            // The sign-in screen has a menu of its own.
+            power::Action::Ask if !self.session => {
+                if let Some(id) = self.focused_window {
+                    self.push_event(id, [EVENT_KEY_DOWN, crate::keys::KEY_POWER, 0, 0, 0]);
+                }
             }
             power::Action::Ask | power::Action::Sleep => self.rest(),
             power::Action::ShutDown => self.shutdown_mode = 1,

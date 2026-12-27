@@ -2300,6 +2300,8 @@ pub const KEY_F11: u32 = 0x14A;
 pub const KEY_F12: u32 = 0x14B;
 /// The Dock alone receives this, for a tap without another key.
 pub const KEY_LEFT_SUPER: u32 = 0x170;
+/// The sign-in screen alone receives this, for the power button of the computer.
+pub const KEY_POWER: u32 = 0x172;
 
 // Modifier flags
 pub const MOD_SHIFT: u32 = 1;

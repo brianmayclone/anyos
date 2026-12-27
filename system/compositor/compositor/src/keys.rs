@@ -40,6 +40,8 @@ pub const KEY_VOLUME_MUTE: u32 = 0x162;
 
 pub const KEY_LEFT_SUPER: u32 = 0x170;
 pub const KEY_RIGHT_SUPER: u32 = 0x171;
+/// Power button of the computer, for the sign-in screen
+pub const KEY_POWER: u32 = 0x172;
 
 // ── Scancode Translation ─────────────────────────────────────────────────────
 
