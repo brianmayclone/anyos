@@ -39,11 +39,11 @@ def stage_image(output, builder, *args):
     return final
 
 
-def make_disk(build, work, pressure=False, self_host=None, xml_probe=False):
-    return stage_image(work, _build_disk, build, pressure, self_host, xml_probe)
+def make_disk(build, work, pressure=False, self_host=None, xml_probe=False, tools=False):
+    return stage_image(work, _build_disk, build, pressure, self_host, xml_probe, tools)
 
 
-def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
+def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=False):
     work = disk.parent
     shutil.copytree(build / "sysroot", root, symlinks=True)
     subprocess.run([HERE / "build-pe.sh", root / "System/bin/hello.exe"], check=True)
@@ -137,7 +137,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
         subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
                         build / "bootx64.efi", "--kernel",
                         build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
-                        "--output", disk, "--image-size", "12288" if self_host else "4096",
+                        "--output", disk, "--image-size", "12288" if self_host else "8192" if tools else "4096",
                         "--sysroot", root],
                        stdout=log, check=True)
 
@@ -1053,7 +1053,7 @@ if __name__ == "__main__":
     args.build = args.build.resolve()
     work = Path(tempfile.mkdtemp(dir=args.build, prefix="compat-"))
     print(work, flush=True)
-    disk = make_disk(args.build, work, args.pressure, args.self_host, args.xml_probe)
+    disk = make_disk(args.build, work, args.pressure, args.self_host, args.xml_probe, args.tools)
     try:
         errors = boot(args, disk, False)
         if args.swap_recovery:
