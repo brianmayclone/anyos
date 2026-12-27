@@ -238,7 +238,7 @@ fn resolve_styles_prepared_impl(
     let mut active_containers: Vec<ActiveContainer> = Vec::new();
     let mut containers = reuse.as_mut().map(|old| core::mem::take(&mut old.containers))
         .unwrap_or_else(|| Containers { measured: container_sizes.clone(), ..Containers::default() });
-    containers.used.clear();
+    let were_containers = core::mem::take(&mut containers.used);
     let stale = core::mem::take(&mut containers.stale);
     let mut around = (0, 0);
     // A pass without `reuse` serves as the reference for the others.
@@ -295,7 +295,12 @@ fn resolve_styles_prepared_impl(
                     root_font_size = styles[id].font_size;
                     super::lengths::set_font_basis(super::lengths::FontBasis { root_line: styles[id].line_height, ..Default::default() });
                 }
-                push_container(&mut active_containers, depths[id], &styles[id], viewport_width, viewport_height, id, &mut containers);
+                // Do not load the styles of every node just to ask.
+                debug_assert_eq!(were_containers.contains_key(&id),
+                    matches!(styles[id].container_type, ContainerTypeVal::InlineSize | ContainerTypeVal::Size));
+                if were_containers.contains_key(&id) {
+                    push_container(&mut active_containers, depths[id], &styles[id], viewport_width, viewport_height, id, &mut containers);
+                }
                 continue;
             }
         }
@@ -990,8 +995,14 @@ fn tree_order(dom: &Dom, slots: &crate::layout::flat::Slots, count: usize) -> (V
                     order.push(id);
                 }
                 depths[id] = depth;
+                let children = dom.nodes[id].children.iter().rev().copied();
+                if slots.is_empty() {
+                    stack.extend(children.filter(|&child| dom.nodes.get(child).is_some_and(|node| node.parent == Some(id)))
+                        .map(|child| (child, depth + 1)));
+                    continue;
+                }
                 stack.extend(slots.nodes(id).iter().rev().map(|&node| (node, depth + 1)));
-                stack.extend(dom.nodes[id].children.iter().rev().copied().filter(|&child| {
+                stack.extend(children.filter(|&child| {
                     dom.nodes.get(child).is_some() && slots.parent(dom, child) == Some(id)
                 }).map(|child| (child, depth + 1)));
             }

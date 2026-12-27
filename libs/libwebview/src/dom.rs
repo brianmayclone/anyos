@@ -35,6 +35,7 @@ pub struct Dom {
     /// Width a scrollbar of the page would take.
     pub(crate) gutter: i32,
     ids: core::cell::RefCell<Ids>,
+    shadows: core::cell::RefCell<crate::nodes::ShadowRoots>,
 }
 
 /// Nodes by the hash of their ID, their name and each of their classes, sorted.
@@ -693,7 +694,7 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: crate::nodes::Nodes::new(), has_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), gutter: 0, ids: Default::default() }
+        Dom { nodes: crate::nodes::Nodes::new(), has_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), gutter: 0, ids: Default::default(), shadows: Default::default() }
     }
 
     /// Append a node to the arena, wiring up the parent/child link.
@@ -1349,6 +1350,12 @@ impl Dom {
     pub(crate) fn is_shadow_root(&self, id: NodeId) -> bool {
         // No markup can write this name, so it needs no folding of case.
         matches!(&self.nodes[id].node_type, NodeType::Element { attrs, .. } if attrs.iter().any(|a| a.name == "\0shadow"))
+    }
+
+    /// All shadow roots, in the order of their numbers. Every layout asks
+    /// several times, and only what changed is looked at.
+    pub(crate) fn shadow_roots(&self) -> Vec<NodeId> {
+        self.shadows.borrow_mut().update(self)
     }
 
     fn collect_text(&self, id: NodeId, out: &mut String) {

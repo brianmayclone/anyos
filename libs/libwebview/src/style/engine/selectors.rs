@@ -16,7 +16,7 @@ fn shadow_root(dom: &Dom, mut node: NodeId) -> Option<NodeId> {
 
 /// Compute scope from parent links once. Node IDs need not follow tree order.
 fn tree_scopes(dom: &Dom) -> Vec<Option<NodeId>> {
-    if !(0..dom.nodes.len()).any(|id| dom.attr(id, "\0shadow").is_some()) {
+    if dom.shadow_roots().is_empty() {
         return Vec::new();
     }
     let mut scopes = vec![None; dom.nodes.len()];
@@ -50,7 +50,8 @@ fn tree_scopes(dom: &Dom) -> Vec<Option<NodeId>> {
 // state. No entry survives a mutation, a focus change or a new stylesheet.
 struct SelectorContext<'a> {
     state: &'a SelectorState,
-    positions: Vec<ElementPosition>,
+    /// Worked out for all children of an element when one is asked for.
+    positions: Vec<core::cell::Cell<ElementPosition>>,
     scopes: Vec<Option<NodeId>>,
     scope: core::cell::Cell<RuleScope>,
     slots: crate::layout::flat::Slots,
@@ -84,6 +85,10 @@ struct ElementPosition {
     total: u32,
 }
 
+impl ElementPosition {
+    const UNKNOWN: Self = Self { previous: usize::MAX, index: 0, total: u32::MAX };
+}
+
 impl<'a> SelectorContext<'a> {
     fn new(
         dom: &Dom,
@@ -95,30 +100,7 @@ impl<'a> SelectorContext<'a> {
         // Keep initial, budgeted layout proportional to the resolved prefix.
         // Never number only part of a sibling list for :nth-last-child.
         if flags.needs_positions && !budgeted && dom.nodes.len() >= 32 {
-            let empty = ElementPosition {
-                previous: usize::MAX,
-                index: 0,
-                total: 0,
-            };
-            positions.resize(dom.nodes.len(), empty);
-            for (parent, node) in dom.nodes.iter().enumerate() {
-                let mut previous = usize::MAX;
-                let mut index = 0;
-                for &child in &node.children {
-                    if dom.nodes[child].parent == Some(parent) && dom.counts_as_child(child) {
-                        index += 1;
-                        positions[child] = ElementPosition {
-                            previous,
-                            index,
-                            total: 0,
-                        };
-                        previous = child;
-                    }
-                }
-                for &child in &node.children {
-                    positions[child].total = index;
-                }
-            }
+            positions.resize(dom.nodes.len(), core::cell::Cell::new(ElementPosition::UNKNOWN));
         }
         let chains = if flags.needs_chain && dom.nodes.len() >= 32 {
             let count = dom.nodes.len().min(1024).next_power_of_two();
@@ -414,8 +396,30 @@ impl<'a> SelectorContext<'a> {
         }
     }
 
+    /// Where an element stands among its siblings, if this pass keeps that.
+    fn position(&self, dom: &Dom, node: NodeId) -> Option<ElementPosition> {
+        let known = self.positions.get(node)?.get();
+        if known.total != u32::MAX {
+            return Some(known);
+        }
+        let none = ElementPosition { total: 0, ..ElementPosition::UNKNOWN };
+        self.positions[node].set(none);
+        if let Some(parent) = dom.nodes[node].parent {
+            let children = &dom.nodes[parent].children;
+            let counts = |&child: &NodeId| dom.nodes[child].parent == Some(parent) && dom.counts_as_child(child);
+            let total = children.iter().copied().filter(counts).count() as u32;
+            let mut last = ElementPosition { total, ..none };
+            for child in children.iter().copied().filter(counts) {
+                last.index += 1;
+                self.positions[child].set(last);
+                last.previous = child;
+            }
+        }
+        Some(self.positions[node].get())
+    }
+
     fn previous(&self, dom: &Dom, node: NodeId) -> Option<NodeId> {
-        if let Some(pos) = self.positions.get(node) {
+        if let Some(pos) = self.position(dom, node) {
             (pos.previous != usize::MAX).then_some(pos.previous)
         } else {
             preceding_element_sibling(dom, node)
@@ -736,7 +740,7 @@ fn pseudo_class_matches(
             }
         }
         PseudoClass::Nth(nth) => {
-            if let (Some(pos), false) = (selector_state.positions.get(node_id), nth.of_type) {
+            if let (Some(pos), false) = (selector_state.position(dom, node_id), nth.of_type) {
                 let place = if nth.from_end { pos.total + 1 - pos.index } else { pos.index };
                 return pos.index != 0 && nth.matches(place);
             }
