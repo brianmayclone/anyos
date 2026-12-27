@@ -252,7 +252,7 @@ impl Space {
             THREAD => self.add_thing(Thing::Thread(id as c_int, value as c_int)),
             MEMORY => first.map_or(0, |f| {
                 super::memory_is_elsewhere(&f);
-                self.add_thing(Thing::Memory(super::Memory { file: Arc::new(f), offset: id, size: value }))
+                self.add_thing(Thing::Memory(super::Memory { file: Arc::new(above(f)), offset: id, size: value }))
             }),
             FILE => first.map_or(0, |f| self.add_thing(Thing::File(Arc::new(f)))),
             SEMAPHORE => first.map_or(0, |f| self.add_semaphore(f, value as usize)),
@@ -386,7 +386,13 @@ pub unsafe fn new_memory(bytes: &[u8]) -> Option<usize> {
 }
 pub fn memory_file(name: &std::ffi::CStr) -> Option<OwnedFd> {
     let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
-    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+    (fd >= 0).then(|| above(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+/// On macOS shared memory takes no descriptor. Here it gets one beyond those
+/// that programs expect for their own files, as `select` knows only 1024.
+pub fn above(file: OwnedFd) -> OwnedFd {
+    let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 1024) };
+    if fd >= 0 { unsafe { OwnedFd::from_raw_fd(fd) } } else { file }
 }
 
 pub enum Sent {
