@@ -7,6 +7,12 @@
 #include "swap_buffers.h"
 #include "swap_present.h"
 
+__declspec(dllimport) uintptr_t GetCurrentProcess(void);
+__declspec(dllimport) int DuplicateHandle(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, unsigned, int, unsigned);
+__declspec(dllimport) int CloseHandle(uintptr_t);
+__declspec(dllimport) unsigned WaitForSingleObject(uintptr_t, unsigned);
+__declspec(dllimport) int ReleaseSemaphore(uintptr_t, int, int *);
+
 static const Guid swap_id = {0x310d36a0,0xd2e7,0x4c0a,{0xaa,4,0x6a,0x9d,0x23,0xb8,0x88,0x6a}};
 static const Guid swap2_id = {0xa8be2ac4,0x199f,0x4946,{0xb3,0x31,0x79,0x59,0x9f,0xb9,0x8d,0xe7}};
 static const Guid swap3_id = {0x94d99bdb,0xf1f8,0x4ab0,{0xb2,0x36,0x7d,0xa0,0x17,0x0e,0xda,0xb1}};
@@ -33,6 +39,7 @@ static unsigned swap_release(Swap *s) {
         real_release(s->real);
         queue_buffers_drop(s->drawn);
         real_release(s->queue);
+        if (s->waitable) CloseHandle(s->waitable);
         ((unsigned (*)(Object *))s->factory->methods[2])(s->factory);
         HeapFree(GetProcessHeap(),0,s);
     }
@@ -113,8 +120,8 @@ static Hr swap_rotation(Swap *s, unsigned *out) {
     *out = 1;
     return 0;
 }
-// IDXGISwapChain2. The whole buffer is the source, there is no waitable object
-// (its flag is refused at creation) and no transform beside the visual's own.
+// IDXGISwapChain2. The whole buffer is the source, and there is no transform
+// beside the visual's own.
 static Hr swap_set_source(Swap *s, unsigned w, unsigned h) {
     if (!w || !h || w > s->desc.width || h > s->desc.height) return INVALID_CALL;
     return w == s->desc.width && h == s->desc.height ? 0 : UNSUPPORTED;
@@ -125,9 +132,28 @@ static Hr swap_source(Swap *s, unsigned *w, unsigned *h) {
     *h = s->desc.height;
     return 0;
 }
-static Hr swap_set_latency(Swap *s, unsigned frames) { (void)s; (void)frames; return INVALID_CALL; }
-static Hr swap_latency(Swap *s, unsigned *out) { (void)s; (void)out; return INVALID_CALL; }
-static uintptr_t swap_waitable(Swap *s) { (void)s; return 0; }
+// The number of frames that may be on their way at a time. The semaphore holds
+// what is left of them.
+static Hr swap_set_latency(Swap *s, unsigned frames) {
+    if (!s->waitable || !frames || frames > SWAP_LATENCY) return INVALID_CALL;
+    if (__atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
+    if (frames > s->latency) ReleaseSemaphore(s->waitable,(int)(frames - s->latency),NULL);
+    for (unsigned i = frames; i < s->latency; ++i) WaitForSingleObject(s->waitable,0);
+    s->latency = frames;
+    __atomic_clear(&s->busy,__ATOMIC_RELEASE);
+    return 0;
+}
+static Hr swap_latency(Swap *s, unsigned *out) {
+    if (!s->waitable || !out) return INVALID_CALL;
+    *out = s->latency;
+    return 0;
+}
+// The caller closes the handle it gets.
+static uintptr_t swap_waitable(Swap *s) {
+    uintptr_t copy = 0;
+    if (!s->waitable || !DuplicateHandle(GetCurrentProcess(),s->waitable,GetCurrentProcess(),&copy,0,0,2)) return 0;
+    return copy;
+}
 static const float swap_identity[6] = {1,0,0,1,0,0};
 static Hr swap_set_matrix(Swap *s, const float *m) {
     if (!m || s->desc.window) return INVALID_CALL;

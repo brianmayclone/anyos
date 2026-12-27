@@ -1419,7 +1419,12 @@ static int taskbar_activation(void) {
     static const U taskbar[4] = {0x56fdf344, 0x11d0fd6d, 0x60008a95, 0x90a0c997};
     static const U list[4] = {0x56fdf342, 0x11d0fd6d, 0x60008a95, 0x90a0c997};
     static const U list3[4] = {0xea1afb91, 0x4b869e28, 0x9f9ee990, 0xafef5e8a};
+    static const U list4[4] = {0xc43dc798, 0x4bea95d1, 0x99bb3090, 0x1a3a98e2};
     Dom *m = NULL, *base = NULL;
+    if (CoCreateInstance(taskbar, NULL, 1, list4, (void **)&m) || !m ||
+        SLOT(m, 21, uintptr_t, U)(m, 0, 0) != 0x80004001 || release(m))
+        return 0;
+    m = NULL;
     if (CoCreateInstance(taskbar, NULL, 1, list3, (void **)&m) || !m ||
         SLOT(m, 3)(m) || SLOT(m, 0, const U *, Dom **)(m, list, &base) ||
         base != m || release(base) != 1)

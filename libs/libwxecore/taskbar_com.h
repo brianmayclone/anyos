@@ -6,7 +6,8 @@ static const Guid taskbar_class = {{0x44,0xf3,0xfd,0x56,0x6d,0xfd,0xd0,0x11,0x95
 static const Guid taskbar_list = {{0x42,0xf3,0xfd,0x56,0x6d,0xfd,0xd0,0x11,0x95,0x8a,0,0x60,0x97,0xc9,0xa0,0x90}};
 static const Guid taskbar_list2 = {{0x95,0x49,0x2d,0x60,0x3a,0xb1,0x9b,0x42,0xa6,0x6e,0x19,0x35,0xe4,0x4f,0x43,0x17}};
 static const Guid taskbar_list3 = {{0x91,0xfb,0x1a,0xea,0x28,0x9e,0x86,0x4b,0x90,0xe9,0x9e,0x9f,0x8a,0x5e,0xef,0xaf}};
-static const void *const task_factory[5], *const task_methods[21];
+static const Guid taskbar_list4 = {{0x98,0xc7,0x3d,0xc4,0xd1,0x95,0xea,0x4b,0x90,0x30,0xbb,0x99,0xe2,0x98,0x3a,0x1a}};
+static const void *const task_factory[5], *const task_methods[22];
 typedef struct {
     const void *const *vt;
     uint32_t refs;
@@ -27,7 +28,8 @@ static uint32_t API task_query(Taskbar *self, const Guid *iid, void **out) {
     *out = NULL;
     if (!iid) return INVALID_ARG;
     int match = self->vt == task_factory ? equal_id(iid, &factory)
-        : equal_id(iid, &taskbar_list) || equal_id(iid, &taskbar_list2) || equal_id(iid, &taskbar_list3);
+        : equal_id(iid, &taskbar_list) || equal_id(iid, &taskbar_list2) || equal_id(iid, &taskbar_list3) ||
+          equal_id(iid, &taskbar_list4);
     if (!match && !equal_id(iid, &unknown)) return 0x80004002u;
     task_add(self);
     *out = self;
@@ -85,9 +87,10 @@ static uint32_t API task_three(Taskbar *self, uintptr_t h, uintptr_t arg, uintpt
 static const void *const task_factory[5] = {
     task_query, task_add, task_release, task_create, task_lock,
 };
-static const void *const task_methods[21] = {
+static const void *const task_methods[22] = {
     task_query, task_add, task_release, task_init,
     task_one, task_one, task_one, task_one, task_two,
     task_value, task_state, task_two, task_one, task_two,
     task_three, task_three, task_three, task_two, task_three, task_two, task_two,
+    task_two, // SetTabProperties
 };

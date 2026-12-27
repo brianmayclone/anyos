@@ -27,7 +27,7 @@ typedef struct {
     const int *scroll, *offset;
 } PresentInfo;
 _Static_assert(sizeof(PresentInfo) == 32, "DXGI present parameters");
-enum { SWAP_BUFFERS = 16, ALPHA_PREMULTIPLIED = 1, ALPHA_STRAIGHT = 2, ALPHA_IGNORE = 3 };
+enum { SWAP_BUFFERS = 16, SWAP_WAITABLE = 0x40, SWAP_LATENCY = 16, ALPHA_PREMULTIPLIED = 1, ALPHA_STRAIGHT = 2, ALPHA_IGNORE = 3 };
 typedef struct {
     Object base;
     SwapDesc desc;
@@ -48,6 +48,10 @@ typedef struct {
     CpuSurface *ring[SWAP_BUFFERS], *front;
     D3DTexture *older[SWAP_BUFFERS]; // made on request, index 0 is unused
     uint64_t shown;
+    // DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT: a semaphore that
+    // gets one more count with each finished frame.
+    uintptr_t waitable;
+    unsigned latency;
     // A device of another library draws into textures of its own (provider.h).
     // Its frames are read back into the stores above, on a private device.
     Object *real, *context, *target, *staging;

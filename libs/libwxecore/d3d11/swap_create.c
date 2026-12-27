@@ -8,6 +8,9 @@
 #include "swap_buffers.h"
 #include "window_pixels.h"
 
+__declspec(dllimport) uintptr_t CreateSemaphoreW(void *, int, int, const uint16_t *);
+__declspec(dllimport) int CloseHandle(uintptr_t);
+
 // DEVICE is one of this library, REAL is one of another or QUEUE is a
 // Direct3D 12 command queue.
 static Hr swap_create(Object *f, Object *device, Object *real, Object *queue, const SwapDesc *d, unsigned stretch,
@@ -39,12 +42,18 @@ static Hr swap_create(Object *f, Object *device, Object *real, Object *queue, co
         }
     }
     s->device = device;
+    if (!hr && (d->flags & SWAP_WAITABLE)) {
+        s->latency = 1;
+        s->waitable = CreateSemaphoreW(NULL,1,SWAP_LATENCY,NULL);
+        if (!s->waitable) hr = NO_MEMORY;
+    }
     if (!hr) hr = swap_allocate(s,d->buffers,d->width,d->height,d->format);
     if (own) com_release(own); // the texture keeps it
     if (hr) {
         real_release(s->context);
         real_release(s->real);
         real_release(s->queue);
+        if (s->waitable) CloseHandle(s->waitable);
         HeapFree(GetProcessHeap(),0,s);
         return hr;
     }
@@ -66,8 +75,10 @@ Hr factory_swapchain(Object *f, void *raw, void *desc, void **out) {
     SwapDesc *d = desc;
     if (!device || !d || !d->window) return INVALID_CALL;
     Object *real = NULL;
-    if (device->methods != d3d_device_methods && !is_ten(device) && !(real = real_device(device))) {
-        // Direct3D 12 uses the same flip models through either entry point.
+    if (d->effect == 3 || d->effect == 4 ||
+        (device->methods != d3d_device_methods && !is_ten(device) && !(real = real_device(device)))) {
+        // The flip models are the same through either entry point, and
+        // Direct3D 12 knows no other.
         SwapDesc1 one = {d->width,d->height,d->format,0,d->samples,d->quality,d->usage,d->buffers,0,d->effect,0,d->flags};
         FullscreenDesc full = {d->numerator,d->denominator,d->scan,d->scaling,d->windowed};
         return swap_create1(f,device,d->window,&one,&full,NULL,out);
@@ -103,7 +114,7 @@ static Hr swap_create1(Object *f, void *raw, uintptr_t window, const SwapDesc1 *
                : !flips || d->scaling || d->alpha == ALPHA_STRAIGHT) return INVALID_CALL;
     if (d->stereo || d->quality || d->samples != 1 || output || (full && !full->windowed) ||
         !dx_color_format(d->format) || d->format != dx_linear_format(d->format) ||
-        (d->flags & ~2u) || (d->usage & ~0x30u) || (!flips && d->buffers != 1)) return UNSUPPORTED;
+        (d->flags & ~(flips ? 2u | SWAP_WAITABLE : 2u)) || (d->usage & ~0x30u) || (!flips && d->buffers != 1)) return UNSUPPORTED;
     SwapDesc old = {d->width,d->height,0,0,d->format,0,0,1,0,d->usage,d->buffers,window,1,d->effect,d->flags};
     if (full) {
         old.numerator = full->numerator;

@@ -148,8 +148,9 @@ Hr swap_allocate(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt
 }
 Hr swap_resize(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt, unsigned flags) {
     int flips = swap_flips(s);
-    if ((!flips && buffers > 1) || (fmt && !dx_color_format(fmt)) || (flags & ~(flips ? 2u : 0u)))
+    if ((!flips && buffers > 1) || (fmt && !dx_color_format(fmt)) || (flags & ~(flips ? 2u | SWAP_WAITABLE : 0u)))
         return UNSUPPORTED;
+    if ((flags ^ s->desc.flags) & SWAP_WAITABLE) return INVALID_CALL; // decided at creation
     if (flips && (buffers == 1 || buffers > SWAP_BUFFERS)) return INVALID_CALL;
     if (__atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
     // A composition chain keeps its previous size for a zero extent.

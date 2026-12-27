@@ -10,6 +10,7 @@
 
 __declspec(dllimport) uint64_t GetTickCount64(void);
 __declspec(dllimport) void Sleep(unsigned);
+__declspec(dllimport) int ReleaseSemaphore(uintptr_t, int, int *);
 
 // Pixels outside the dirty rectangles keep the previous frame. The buffer
 // itself still holds an older one, so complete it from the front buffer.
@@ -124,6 +125,8 @@ static Hr swap_show(Swap *s, unsigned sync, unsigned flags, const PresentInfo *i
                 if (old) com_release(&old->base);
             }
             __atomic_add_fetch(&s->frames,1,__ATOMIC_RELEASE);
+            // The frame is on the screen already, the next one may begin.
+            if (s->waitable) ReleaseSemaphore(s->waitable,1,NULL);
         }
     }
     __atomic_clear(&s->busy,__ATOMIC_RELEASE);

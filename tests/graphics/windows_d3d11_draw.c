@@ -7,7 +7,7 @@
 #include <windows.h>
 #include <initguid.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include "windows_d3d11_draw.h"
 
 enum { SIDE = 64 };
@@ -227,7 +227,33 @@ void mainCRTStartup(void) {
     for (unsigned i = 0; i < 800 * 600; i++) shot[i] = ((unsigned *)bits)[i];
     check((unsigned char *)shot, 3200, 800, 600, 1, 60);
     put("D3D11DRAW window ok ", 1);
+    need(!IDXGISwapChain2_GetFrameLatencyWaitableObject((IDXGISwapChain2 *)chain), 70);
     IDXGISwapChain1_Release(chain);
     ID3D11DeviceContext_ClearState(ctx);
+    ID3D11DeviceContext_Flush(ctx);
+
+    // A chain the program waits for, made by the older entry point.
+    DXGI_SWAP_CHAIN_DESC od = {.BufferDesc = {800, 600, {0, 0}, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 0}, .SampleDesc = {1, 0},
+                               .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, .BufferCount = 3, .OutputWindow = window,
+                               .Windowed = TRUE, .SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                               .Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT};
+    IDXGISwapChain *old = NULL;
+    IDXGISwapChain2 *second = NULL;
+    need(!IDXGIFactory2_CreateSwapChain(factory, (IUnknown *)dev, &od, &old), 71);
+    need(!IDXGISwapChain_QueryInterface(old, &IID_IDXGISwapChain2, (void **)&second), 72);
+    HANDLE ready = IDXGISwapChain2_GetFrameLatencyWaitableObject(second);
+    need(ready != NULL, 73);
+    UINT latency = 0;
+    need(!IDXGISwapChain2_GetMaximumFrameLatency(second, &latency) && latency == 1, 74);
+    need(!WaitForSingleObject(ready, 0) && WaitForSingleObject(ready, 0) == WAIT_TIMEOUT, 75);
+    need(!IDXGISwapChain2_Present(second, 0, 0) && !WaitForSingleObject(ready, 1000), 76);
+    need(!IDXGISwapChain2_SetMaximumFrameLatency(second, 2) && !WaitForSingleObject(ready, 0), 77);
+    need(IDXGISwapChain2_SetMaximumFrameLatency(second, 0) != 0, 78);
+    need(IDXGISwapChain2_ResizeBuffers(second, 0, 400, 300, DXGI_FORMAT_UNKNOWN, 0) != 0, 79);
+    need(!IDXGISwapChain2_ResizeBuffers(second, 0, 400, 300, DXGI_FORMAT_UNKNOWN, od.Flags), 80);
+    CloseHandle(ready);
+    IDXGISwapChain2_Release(second);
+    IDXGISwapChain_Release(old);
+    put("D3D11DRAW waitable ok ", 1);
     ExitProcess(0);
 }
