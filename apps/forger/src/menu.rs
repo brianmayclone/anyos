@@ -43,6 +43,9 @@ pub struct Menu {
     world_name: String,
     player_name: String,
     address: String,
+    password: String,
+    /// The server had another key than before; joining again accepts it.
+    pub doubt: bool,
     creative: bool,
     status: String,
     logo: Vec<u32>,
@@ -171,7 +174,7 @@ fn start(m: &Menu, v: &mut View) -> Option<Action> {
     let entries = [
         (block::GRASS, "Play", "Your worlds, or a new one", Action::Go(AppMode::WorldSelect)),
         (block::RAIL, "Campaign", "The last rail: a story you decide", Action::Go(AppMode::Campaign)),
-        (block::LAMP, "Play together", "Join a game in the local network", Action::Go(AppMode::Together)),
+        (block::LAMP, "Play together", "Join a game nearby or on the internet", Action::Go(AppMode::Together)),
         (block::IRON_ORE, "Settings", "Picture, sound and controls", Action::Go(AppMode::Settings)),
         (block::WOOD_LOG, "Quit game", "", Action::Quit),
     ];
@@ -335,13 +338,16 @@ fn together(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
     v.field(x + 180, y, w - 180, "", &mut name, crate::net::protocol::NAME);
     m.player_name = name;
     let mut address = core::mem::take(&mut m.address);
-    let enter = v.field(x, y + 46, w - 132, t("Address of another game"), &mut address, 60);
-    if v.button(x + w - 120, y + 46, 120, t("Join"), true) || enter {
+    let enter = v.field(x, y + 46, w, t("Address or invitation"), &mut address, 160);
+    let mut password = core::mem::take(&mut m.password);
+    let enter = v.secret(x, y + 88, w - 132, t("Password, if there is one"), &mut password, 128) || enter;
+    if v.button(x + w - 120, y + 88, 120, t("Join"), true) || enter {
         out = Some(Action::Join(address.clone()));
     }
     m.address = address;
-    v.p.text(x + 12, y + 100, 13, QUIET, t("Games in the local network"));
-    y += 126;
+    m.password = password;
+    v.p.text(x + 12, y + 142, 13, QUIET, t("Games in the local network"));
+    y += 168;
     let found = s.search.as_ref().map_or(&[][..], |search| &search.found);
     let room = ((foot - 12 - y) / LINE).max(1) as usize;
     let at = scrolled(m, v, 3, found.len(), room);
@@ -479,7 +485,9 @@ fn join(s: &mut GameState, address: &str) {
         new.player_name = name;
         change(s, new);
     }
-    let called = crate::session::join(s, address);
+    let trust = core::mem::take(&mut s.menu.doubt);
+    let password = s.menu.password.clone();
+    let called = crate::session::join(s, address, &password, trust);
     s.menu.status = String::from(t(if called { "Connecting…" } else { "There is no game at this address." }));
 }
 

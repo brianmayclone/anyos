@@ -19,8 +19,11 @@ use crate::life::{Order, Person, Species};
 use crate::math::*;
 use crate::net::client::{Client, News};
 use crate::net::lan::Door;
-use crate::net::link::{Link, State};
+use crate::net::gate::Failed;
+use crate::net::link::State;
+use crate::net::visit::Visit;
 use crate::net::protocol::{Look, ToServer};
+use crate::net::rules::Rules;
 use crate::net::server::{turned, Notice, Server, HOST};
 use crate::physics::Cell;
 use crate::sim::{Effect, Sim};
@@ -34,7 +37,7 @@ const TALK: u32 = 9000;
 pub enum Session {
     Alone,
     Host { door: Door, server: Server },
-    Guest { link: Link, client: Client },
+    Guest { visit: Visit, client: Client },
 }
 
 /// Somebody else in the same world, for the picture.
@@ -97,7 +100,9 @@ pub fn open(s: &mut GameState) -> bool {
     if s.session.online() {
         return false;
     }
-    let Some(door) = Door::open(&s.current_world_name) else { return false };
+    let rules = Rules { title: s.current_world_name.clone(), ..Rules::default() };
+    let names = alloc::format!("worlds/{}/names.txt", s.current_world_id);
+    let Some(door) = Door::open(rules, &names, Some(&s.settings.name())) else { return false };
     let mut server = Server::new(s.vitals.survival, s.settings.day_seconds(), Some(s.settings.name()));
     server.absent = s.absent.clone();
     s.sim.world.journal.clear();
@@ -117,10 +122,22 @@ pub fn close(s: &mut GameState) {
     s.session = Session::Alone;
 }
 
-pub fn join(s: &mut GameState, address: &str) -> bool {
-    let Some(link) = Link::call(address) else { return false };
-    s.session = Session::Guest { link, client: Client::new(&s.settings.name()) };
+pub fn join(s: &mut GameState, address: &str, password: &str, trust: bool) -> bool {
+    let name = s.settings.name();
+    let Some(visit) = Visit::begin(address, &name, password, trust) else { return false };
+    s.session = Session::Guest { visit, client: Client::new(&name) };
     true
+}
+
+/// Why the gate stayed closed.
+fn stopped(why: Failed) -> String {
+    String::from(t(match why {
+        Failed::Stranger => "Another version of the game runs there, or no game at all.",
+        Failed::Broken => "The connection was disturbed. Try it again.",
+        Failed::Changed => "This is not the server you know from this address. Somebody may pretend to be it. Join again only if you know why.",
+        Failed::Password => "This game asks for a password.",
+        Failed::Refused(why) => return String::from(t(&why)),
+    }))
 }
 
 /// Take in what the server sent. Called for every picture.
@@ -128,8 +145,13 @@ pub fn read(s: &mut GameState) {
     s.sim.rough = s.settings.weather;
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut lost = None;
-    if let Session::Guest { link, client } = &mut session {
-        for news in client.receive(&link.read(), &mut s.sim) {
+    if let Session::Guest { visit, client } = &mut session {
+        let bytes = visit.read().unwrap_or_else(|why| {
+            s.menu.doubt = why == Failed::Changed && !visit.invited;
+            lost = Some(stopped(why));
+            Vec::new()
+        });
+        for news in client.receive(&bytes, &mut s.sim) {
             match news {
                 News::Begin { survival, spawn, day_seconds, hour } => {
                     render::set_day(day_seconds, hour);
@@ -157,9 +179,9 @@ pub fn read(s: &mut GameState) {
                 News::Lost(why) => lost = lost.or(Some(String::from(t(&why)))),
             }
         }
-        link.write(&mut client.out);
-        if lost.is_none() && link.state() == State::Lost {
-            let why = if client.begun { "The connection to the game was lost." } else { "There is no game at this address." };
+        visit.write(&mut client.out);
+        if lost.is_none() && visit.state() == State::Lost {
+            let why = if visit.inside() { "The connection to the game was lost." } else { "There is no game at this address." };
             lost = Some(String::from(t(why)));
         }
     }
@@ -826,10 +848,10 @@ pub fn step(s: &mut GameState) {
     s.sim.shielded.clear();
     s.sim.shielded.extend(s.vitals.suit.then_some(HOST));
     match &mut session {
-        Session::Guest { link, client } => {
+        Session::Guest { visit, client } => {
             client.hold(s.inventory.selected_block().unwrap_or(block::AIR));
             client.step(&mut s.sim, pos, yaw, pitch, STEP);
-            link.write(&mut client.out);
+            visit.write(&mut client.out);
             s.session = session;
             return;
         }

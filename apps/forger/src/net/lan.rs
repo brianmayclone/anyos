@@ -1,5 +1,6 @@
-//! The open door of a hosted game, and looking for such doors. Both stay in
-//! the local network: calls and questions from outside get no answer.
+//! The open door of a hosted game, and looking for such doors. Questions are
+//! only answered in the local network, and so are calls, unless the rules of
+//! the server open it to the internet.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -7,15 +8,20 @@ use alloc::vec::Vec;
 use anyos_std::net;
 
 use super::link::{Link, State};
+use super::access::{Access, Ip, Key};
+use super::gate::{tidy, Keeper, Passed};
+use super::keys;
 use super::protocol::{clip, MAGIC, PORT, VERSION};
+use super::rules::{members, write_members, Rules};
 use super::server::Server;
 use crate::sim::{Effect, Sim};
+use crate::survival::STEP;
 
 /// Port that asks for games.
 const ASKING: u16 = PORT + 1;
 const NAME: usize = 40;
 
-fn local([a, b, ..]: [u8; 4]) -> bool {
+pub fn local([a, b, ..]: [u8; 4]) -> bool {
     matches!((a, b), (10 | 127, _) | (172, 16..=31) | (192, 168) | (169, 254))
 }
 
@@ -25,62 +31,112 @@ fn head() -> Vec<u8> {
     out
 }
 
-/// A hosted game: listens, answers questions and moves the bytes.
+/// A hosted game: listens, lets people in through the gate, answers questions
+/// and moves the bytes.
 pub struct Door {
     listener: u32,
     asks: bool,
-    title: String,
-    links: Vec<Link>,
+    rules: Rules,
+    own: Key,
+    access: Access,
+    /// File with the names of this world.
+    names: String,
+    links: Vec<(Link, Keeper)>,
+    /// Steps since the door opened. The clock of the system starts over
+    /// after some weeks, and servers run longer.
+    steps: u64,
 }
 
 impl Door {
-    pub fn open(title: &str) -> Option<Door> {
-        let listener = net::tcp_listen(PORT, 8);
+    /// `names` is the file that tells whose name is whose.
+    pub fn open(rules: Rules, names: &str, host: Option<&str>) -> Option<Door> {
+        let own = keys::own(keys::SERVER)?;
+        let listener = net::tcp_listen(rules.port, 16);
         if listener == u32::MAX {
             return None;
         }
-        let asks = net::udp_bind(PORT) == 0;
+        // Questions always go to the usual port.
+        let asks = rules.shown && rules.port == PORT && net::udp_bind(PORT) == 0;
         if asks {
             net::udp_set_opt(PORT, 2, 0);
         }
-        Some(Door { listener, asks, title: String::from(clip(title, NAME)), links: Vec::new() })
+        let mut access = Access::new(rules.limits.clone(), members(&keys::read(names).unwrap_or_default()));
+        access.reserved = host.map(tidy);
+        Some(Door { listener, asks, rules, own, access, names: String::from(names), links: Vec::new(), steps: 0 })
     }
 
-    /// Take new guests and pass on bytes in both directions.
-    pub fn step(&mut self, server: &mut Server, sim: &mut Sim, hour: f32) -> Vec<Effect> {
-        let mut effects = Vec::new();
-        loop {
+    /// What others need to know this server by.
+    pub fn key(&self) -> Key {
+        libnoise::public(&self.own)
+    }
+
+    fn accept(&mut self, now: u64) {
+        // No more than a few at once, the game goes on in between.
+        for _ in 0..8 {
             let (socket, ip, _) = net::tcp_accept_nowait(self.listener);
             if socket == u32::MAX {
                 break;
             }
-            let link = if local(ip) && server.guests.len() < super::server::GUESTS { Link::take(socket) } else { None };
-            match link {
-                Some(link) => {
-                    server.open(link.number());
-                    self.links.push(link);
-                }
+            let open: Vec<Ip> = self.links.iter().map(|(_, k)| k.ip).collect();
+            let welcome = (self.rules.internet || local(ip)) && self.access.call(ip, &open, now).is_ok();
+            let once = if welcome { keys::fresh() } else { None };
+            match once.and_then(|once| Some((Link::take(socket)?, once))) {
+                Some((link, once)) => self.links.push((link, Keeper::new(ip, self.own, once, VERSION))),
                 None => {
                     net::tcp_close(socket);
                 }
             }
         }
+    }
+
+    /// Take new guests and pass on bytes in both directions.
+    pub fn step(&mut self, server: &mut Server, sim: &mut Sim, hour: f32) -> Vec<Effect> {
+        self.steps += 1;
+        let now = self.steps / 60;
+        let mut effects = Vec::new();
+        self.accept(now);
         self.answer(server);
-        self.links.retain(|link| {
+        let mut replaced = Vec::new();
+        let Door { links, access, rules, names, .. } = self;
+        links.retain_mut(|(link, keeper)| {
             let number = link.number();
             let bytes = link.read();
+            let playing = server.guests.len() + server.host.is_some() as usize;
+            let mut plain = Vec::new();
             if !bytes.is_empty() {
-                effects.extend(server.receive(number, &bytes, sim, hour));
+                match keeper.receive(&bytes, &rules.title, rules.secret.as_ref(), access, playing, now) {
+                    Passed::Bytes(bytes) => plain = bytes,
+                    Passed::In { name, rest, .. } => {
+                        replaced.extend(server.enter(number, &name));
+                        keys::keep(names, &write_members(&access.members));
+                        plain = rest;
+                    }
+                    Passed::Out(why) => {
+                        let [a, b, c, d] = keeper.ip;
+                        anyos_std::println!("forger: {}.{}.{}.{} turned away: {}", a, b, c, d, why);
+                        link.write(keeper.out());
+                        server.close(number);
+                        return false;
+                    }
+                }
+            }
+            if keeper.name().is_none() {
+                link.write(keeper.out());
+                return link.state() != State::Lost && !keeper.wait(STEP);
+            }
+            if !plain.is_empty() {
+                effects.extend(server.receive(number, &plain, sim, hour));
             }
             let Some(guest) = server.guests.iter_mut().find(|g| g.link == number) else { return false };
             if let Some(why) = guest.gone {
                 anyos_std::println!("forger: guest {} dropped: {}", guest.id, why);
-                let mut last = super::protocol::ToGuest::Refused(String::from(why)).encode();
-                link.write(&mut last);
+                keeper.send(&mut super::protocol::ToGuest::Refused(String::from(why)).encode());
+                link.write(keeper.out());
                 server.close(number);
                 return false;
             }
-            link.write(&mut guest.out);
+            keeper.send(&mut guest.out);
+            link.write(keeper.out());
             guest.waiting = link.waiting();
             if link.state() == State::Lost {
                 server.close(number);
@@ -88,6 +144,7 @@ impl Door {
             }
             true
         });
+        links.retain(|(link, _)| !replaced.contains(&link.number()));
         effects
     }
 
@@ -106,7 +163,7 @@ impl Door {
             if local(ip) && port == ASKING && buf[8..].starts_with(&head()) {
                 let mut out = head();
                 out.push((server.guests.len() + server.host.is_some() as usize) as u8);
-                out.extend(self.title.bytes());
+                out.extend(clip(&self.rules.title, NAME).bytes());
                 net::udp_sendto(&ip, port, PORT, &out, 0);
             }
         }

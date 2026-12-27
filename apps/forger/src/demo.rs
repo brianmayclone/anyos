@@ -627,11 +627,18 @@ pub fn zoo(s: &mut GameState) {
 }
 
 /// A server and another guest on this machine, to play with both.
-pub fn company() {
+pub fn company(alone: bool) {
     const FORGER: &str = "/Applications/Forger.app/Forger";
-    anyos_std::process::spawn_here(FORGER, "Forger --server --world=Test --creative");
-    anyos_std::process::sleep(1500);
-    anyos_std::process::spawn_here(FORGER, "Forger --join=127.0.0.1");
+    crate::net::keys::keep("server.conf", "title = Runas Welt\nworld = Test\nsurvival = no\npassword = Eikdal1903\ninternet = yes\ngreeting = Willkommen in Eikdal!\nwait = 5\ntries = 2\n");
+    anyos_std::process::spawn_here(FORGER, "Forger --server");
+    anyos_std::process::sleep(2500);
+    if alone {
+        return;
+    }
+    // Somebody who does not know the password stays outside.
+    anyos_std::process::spawn_here(FORGER, "Forger --join=127.0.0.1 --password=falsch");
+    anyos_std::process::sleep(9000);
+    anyos_std::process::spawn_here(FORGER, "Forger --join=127.0.0.1 --password=Eikdal1903");
     anyos_std::process::sleep(5000);
 }
 

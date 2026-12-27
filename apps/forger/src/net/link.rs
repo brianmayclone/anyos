@@ -11,7 +11,8 @@ use anyos_std::process::Thread;
 
 use super::protocol::PORT;
 
-const SLOTS: usize = 10;
+/// Enough for the largest server and those at its gate.
+const SLOTS: usize = super::rules::PLAYERS + 8;
 const FREE: u8 = 0;
 /// Waits for its thread to look up an address, or to take over a socket.
 const CALLING: u8 = 1;

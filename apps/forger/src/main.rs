@@ -224,9 +224,10 @@ fn main() {
         net::alone::run(opts);
         return;
     }
-    // --company: a server and a second guest come along, for pictures.
+    // --company: a server and a second guest come along, for pictures. With
+    // --join=127.0.0.1 this window is the guest.
     if opts.split_whitespace().any(|arg| arg == "--company") {
-        demo::company();
+        demo::company(opts.contains("--join="));
     }
     if !libanyui_client::init() {
         anyos_std::println!("forger: FATAL - failed to load libanyui.so");
@@ -719,7 +720,8 @@ fn main() {
             demo::zoo(s);
         }
         if let Some(address) = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--join=")) {
-            session::join(s, address);
+            let password = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--password=")).unwrap_or("");
+            session::join(s, address, password, false);
             if opts.split_whitespace().any(|arg| arg == "--aboard") {
                 s.demo = Some(demo::Demo::passenger());
             }

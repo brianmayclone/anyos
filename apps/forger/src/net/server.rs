@@ -17,6 +17,7 @@ use crate::sim::{middle, Effect, Sim};
 use crate::survival;
 use crate::world::World;
 
+/// Guests in a game, unless the server has other rules.
 pub const GUESTS: usize = 8;
 const HEIGHT: f32 = 1.8;
 const EYE: f32 = 1.62;
@@ -49,6 +50,8 @@ pub struct Guest {
     /// The material in the hand.
     hand: block::Id,
     pub gear: crate::survival::Outfit,
+    /// The name proven at the gate, if there is one.
+    called: Option<String>,
     frames: Frames,
     pub out: Vec<u8>,
     /// Bytes the connection has not sent yet.
@@ -88,6 +91,11 @@ pub struct Server {
     pub absent: Vec<Absent>,
     pub survival: bool,
     pub day_seconds: u32,
+    /// Most guests, whether they may write to each other, and a line for
+    /// everybody who comes.
+    pub room: usize,
+    pub chat: bool,
+    pub greeting: String,
     /// Name of the player at the hosting machine, None for a server alone.
     pub host: Option<String>,
     /// Name and what happened, for the host.
@@ -120,6 +128,9 @@ impl Server {
             ice: 0,
             survival,
             day_seconds,
+            room: GUESTS,
+            chat: true,
+            greeting: String::new(),
             host,
             news: Vec::new(),
             next: HOST + 1,
@@ -130,7 +141,7 @@ impl Server {
 
     /// A connection opened. False if there is no room.
     pub fn open(&mut self, link: usize) -> bool {
-        if self.guests.len() >= GUESTS {
+        if self.guests.len() >= self.room {
             return false;
         }
         let id = self.next;
@@ -147,6 +158,7 @@ impl Server {
             inventory: Inventory::new(),
             hand: block::AIR,
             gear: Default::default(),
+            called: None,
             frames: Frames::default(),
             out: Vec::new(),
             waiting: 0,
@@ -162,6 +174,21 @@ impl Server {
             research: None,
         });
         true
+    }
+
+    /// Somebody came through the gate under this name. An older connection
+    /// of the same one makes room; its number comes out.
+    pub fn enter(&mut self, link: usize, name: &str) -> Option<usize> {
+        let old = self.guests.iter().find(|g| g.name.as_deref() == Some(name)).map(|g| g.link);
+        if let Some(old) = old {
+            self.close(old);
+        }
+        if self.open(link) {
+            if let Some(g) = self.guests.last_mut() {
+                g.called = Some(String::from(name));
+            }
+        }
+        old
     }
 
     /// The connection is over.
@@ -505,7 +532,7 @@ impl Server {
             }
             ToServer::Chat(text) => {
                 let text = String::from(text.trim());
-                if !text.is_empty() {
+                if self.chat && !text.is_empty() {
                     let name = guest.name.clone().unwrap_or_default();
                     self.say(&name, &text);
                     self.news.push((name, Notice::Said(text)));
@@ -533,6 +560,9 @@ impl Server {
     }
 
     fn greet(&mut self, at: usize, wanted: &str, sim: &mut Sim, hour: f32) {
+        // Whatever the guest says, its name was proven before.
+        let called = self.guests[at].called.clone();
+        let wanted = called.as_deref().unwrap_or(wanted);
         let mut name: String = wanted.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')).collect();
         name = String::from(name.trim());
         if name.is_empty() {
@@ -590,6 +620,9 @@ impl Server {
         }
         out.extend(weather(sim).encode());
         out.extend(ice(sim).encode());
+        if !self.greeting.is_empty() {
+            out.extend(ToGuest::Chat { from: String::new(), text: self.greeting.clone() }.encode());
+        }
         self.guests[at].out.extend(out);
         self.tell(&ToGuest::Joined { id, name: name.clone() }, id);
         self.news.push((name, Notice::Joined));

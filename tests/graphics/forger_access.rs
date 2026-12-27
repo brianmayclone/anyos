@@ -106,3 +106,11 @@ fn closed_doors_and_bans() {
     assert_eq!(a.enter(HOME, [1; 32], "Runa", true, 0, 0), Ok(()));
     assert!(!a.ban("Nobody", true));
 }
+
+#[test]
+fn nobody_comes_as_the_host() {
+    let mut a = server(Limits::default());
+    a.reserved = Some("Runa".into());
+    assert_eq!(a.enter(AWAY, [2; 32], "runa", true, 1, 0), Err(No::Taken));
+    assert!(a.members.is_empty());
+}

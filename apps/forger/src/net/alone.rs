@@ -1,8 +1,13 @@
-//! A server without a window: Forger --server [--world=NAME] [--creative].
+//! A server without a window: Forger --server [--world=NAME] [--creative]
+//! [--port=NUMBER]. Everything else stands in `server.conf` beside the worlds;
+//! the file is written at the first start.
 
 use alloc::string::String;
 
+use super::gate::{hash, invite};
+use super::keys;
 use super::lan::Door;
+use super::rules::Rules;
 use super::server::{Absent, Notice, Server};
 use crate::math::floor;
 use crate::sim::Sim;
@@ -12,8 +17,17 @@ use crate::{render, save};
 
 pub fn run(options: &str) {
     let option = |name: &str| options.split_whitespace().find_map(|arg| arg.strip_prefix(name));
-    let name = option("--world=").unwrap_or("Server");
-    let survival = !options.split_whitespace().any(|arg| arg == "--creative");
+    let Some(mut rules) = settings() else { return };
+    if let Some(world) = option("--world=") {
+        rules.world = String::from(world);
+    }
+    if let Some(port) = option("--port=").and_then(|p| p.parse().ok()) {
+        rules.port = port;
+    }
+    if options.split_whitespace().any(|arg| arg == "--creative") {
+        rules.survival = false;
+    }
+    let (name, survival) = (rules.world.as_str(), rules.survival);
     let known = save::load_world_summaries().into_iter().find(|w| w.name == name || w.id == name);
     let seed = anyos_std::sys::uptime_ms().wrapping_mul(1664525).wrapping_add(1013904223);
     let Some(summary) = known.or_else(|| save::create_world(name, seed, survival)) else {
@@ -37,14 +51,21 @@ pub fn run(options: &str) {
     sim.life.village.markets = core::mem::take(&mut snapshot.markets);
     sim.life.lore = core::mem::take(&mut snapshot.lore);
     sim.rails.trains = core::mem::take(&mut snapshot.trains);
-    let Some(mut door) = Door::open(&summary.name) else {
-        anyos_std::println!("forger: port {} is taken", super::protocol::PORT);
+    let names = alloc::format!("worlds/{}/names.txt", summary.id);
+    let Some(mut door) = Door::open(rules.clone(), &names, None) else {
+        anyos_std::println!("forger: port {} is taken, or there is no key for this server", rules.port);
         return;
     };
-    let mut server = Server::new(survival, 600, None);
+    let mut server = Server::new(survival, rules.day, None);
+    server.room = rules.limits.players;
+    server.chat = rules.chat;
+    server.greeting = rules.greeting.clone();
     server.absent = core::mem::take(&mut snapshot.guests);
-    anyos_std::println!("forger: serving \"{}\" on port {}", summary.name, super::protocol::PORT);
-    render::set_day(600, 8.0);
+    anyos_std::println!("forger: serving \"{}\" on port {}, {} players, {}, {}", summary.name, rules.port, rules.limits.players,
+        if rules.internet { "open to the internet" } else { "local network only" },
+        if rules.secret.is_some() { "with a password" } else { "without a password" });
+    anyos_std::println!("forger: invitation: {}", invite(&alloc::format!("ADDRESS:{}", rules.port), &door.key()));
+    render::set_day(rules.day, 8.0);
     let mut clock = Clock::default();
     let mut saved = anyos_std::sys::uptime_ms();
     loop {
@@ -70,7 +91,7 @@ pub fn run(options: &str) {
                 Notice::Said(_) => "wrote",
             });
         }
-        if now.wrapping_sub(saved) > 30_000 {
+        if now.wrapping_sub(saved) > rules.save * 1000 {
             saved = now;
             snapshot.modifications = sim.moored();
             snapshot.guests = everybody(&server);
@@ -83,6 +104,41 @@ pub fn run(options: &str) {
         }
         anyos_std::process::sleep(4);
     }
+}
+
+/// The settings of the server. What is wrong in them is told, and then
+/// nothing starts.
+fn settings() -> Option<Rules> {
+    const FILE: &str = "server.conf";
+    let mut rules = match keys::read(FILE) {
+        None => {
+            let rules = Rules::default();
+            keys::keep(FILE, &rules.write());
+            anyos_std::println!("forger: wrote settings to {}/{}", save::data_root(), FILE);
+            rules
+        }
+        Some(text) => match Rules::read(&text) {
+            Ok(rules) => rules,
+            Err(faults) => {
+                for f in faults {
+                    anyos_std::println!("forger: {} line {}: {}", FILE, f.line, f.what);
+                }
+                return None;
+            }
+        },
+    };
+    // The password itself stays on the disk no longer than it has to.
+    if let Some(password) = rules.password.take() {
+        rules.secret = Some(hash(&password, keys::fresh()?));
+        if !keys::keep(FILE, &rules.write()) {
+            anyos_std::println!("forger: {} cannot be written, so the password stays readable in it", FILE);
+        }
+    }
+    if let Some(why) = rules.unsafe_because() {
+        anyos_std::println!("forger: {}", why);
+        return None;
+    }
+    Some(rules)
 }
 
 /// Things of all guests, there or not.

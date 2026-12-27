@@ -6,8 +6,12 @@
 /// offer it there.
 pub const POSSIBLE: bool = !cfg!(target_family = "wasm");
 
+#[path = "net/access.rs"]
+pub mod access;
 #[path = "net/client.rs"]
 pub mod client;
+#[path = "net/rules.rs"]
+pub mod rules;
 #[path = "net/protocol.rs"]
 pub mod protocol;
 #[path = "net/server.rs"]
@@ -16,8 +20,17 @@ pub mod server;
 #[path = "net/alone.rs"]
 pub mod alone;
 #[cfg(any(target_os = "none", feature = "native"))]
+#[path = "net/gate.rs"]
+pub mod gate;
+#[cfg(any(target_os = "none", feature = "native"))]
+#[path = "net/keys.rs"]
+pub mod keys;
+#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "net/lan.rs"]
 pub mod lan;
 #[cfg(any(target_os = "none", feature = "native"))]
 #[path = "net/link.rs"]
 pub mod link;
+#[cfg(any(target_os = "none", feature = "native"))]
+#[path = "net/visit.rs"]
+pub mod visit;

@@ -861,3 +861,37 @@ fn a_guest_throws_away_only_what_there_is() {
     let far = g.sim.bodies.cubes.iter().find(|c| c.id == block::MEAT).map(|c| math::length(math::sub(c.pos, from)));
     assert!(far.is_none_or(|far| far > 2.0), "{far:?}");
 }
+
+#[test]
+fn a_name_proven_at_the_gate_counts_more_than_words() {
+    let mut s = Server::new(true, 600, Some("Host".into()));
+    s.greeting = "Welcome!".into();
+    let mut sim = Sim::new(World::new(7));
+    assert_eq!(s.enter(1, "Runa"), None);
+    s.receive(1, &ToServer::Hello { name: "Host".into() }.encode(), &mut sim, 1.0);
+    assert_eq!(s.guests[0].name.as_deref(), Some("Runa"));
+    let greeting = ToGuest::Chat { from: "".into(), text: "Welcome!".into() }.encode();
+    assert!(s.guests[0].out.windows(greeting.len()).any(|w| w == greeting));
+    // The same player from a new connection takes the place of the old one,
+    // with everything it had.
+    s.guests[0].pos = [5.0, 70.0, 5.0];
+    assert_eq!(s.enter(2, "Runa"), Some(1));
+    s.receive(2, &ToServer::Hello { name: "Runa".into() }.encode(), &mut sim, 1.0);
+    assert_eq!(s.guests.len(), 1);
+    assert_eq!((s.guests[0].link, s.guests[0].pos), (2, [5.0, 70.0, 5.0]));
+}
+
+#[test]
+fn a_server_may_be_small_and_silent() {
+    let mut s = Server::new(true, 600, None);
+    s.room = 2;
+    s.chat = false;
+    let mut sim = Sim::new(World::new(7));
+    assert!(s.open(1) && s.open(2) && !s.open(3));
+    for link in [1, 2] {
+        s.receive(link, &ToServer::Hello { name: "x".into() }.encode(), &mut sim, 1.0);
+        s.guests[link - 1].out.clear();
+    }
+    s.receive(1, &ToServer::Chat("hello".into()).encode(), &mut sim, 1.0);
+    assert!(s.guests[1].out.is_empty());
+}

@@ -565,3 +565,13 @@ pages of panel and desk. Measured in anyOS over VirGL on an RTX card at
 `--reload-at=34` the running core and the research were the same after saving
 and loading. `--showcase --grid --land=3 --seed=42 --hour=22` shows a village
 with electric lanterns. `--open=ID` goes on with a saved world.
+
+## Servers
+
+`forger_access` checks who may come in (players at once, connections and calls
+from one address, waiting after wrong passwords, names that belong to a key,
+bans), `forger_rules` the settings file. `noise_host.sh` runs the tests of
+`libs/libnoise`, also against the independent implementation `snow`, and
+`forger_gate`: right and wrong passwords, a false server, other versions,
+garbage. In anyOS: `--company --join=127.0.0.1 --password=Eikdal1903` starts a
+server with a password and joins it; any other password is turned away.

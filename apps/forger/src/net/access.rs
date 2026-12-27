@@ -83,6 +83,8 @@ pub struct Member {
 pub struct Access {
     pub limits: Limits,
     pub members: Vec<Member>,
+    /// Name of the player at the hosting machine.
+    pub reserved: Option<String>,
     visitors: Vec<Visitor>,
 }
 
@@ -93,7 +95,7 @@ fn same(a: &str, b: &str) -> bool {
 
 impl Access {
     pub fn new(limits: Limits, members: Vec<Member>) -> Self {
-        Self { limits, members, visitors: Vec::new() }
+        Self { limits, members, reserved: None, visitors: Vec::new() }
     }
 
     fn visitor(&mut self, ip: Ip, now: u64) -> &mut Visitor {
@@ -159,6 +161,9 @@ impl Access {
         }
         if playing >= self.limits.players {
             return Err(No::Full);
+        }
+        if self.reserved.as_ref().is_some_and(|r| same(r, name)) {
+            return Err(No::Taken);
         }
         match self.members.iter().find(|m| same(&m.name, name)) {
             Some(m) if m.key == key => Ok(()),
