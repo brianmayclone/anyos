@@ -385,7 +385,13 @@ impl QueryStyle {
             sizing: style.box_sizing,
             float: style.float,
             clear: style.clear,
-            overflow: [style.overflow_x, style.overflow_y],
+            // One axis cannot scroll next to one that shows everything
+            // (CSS Overflow 3, section 3.1).
+            overflow: [style.overflow_x, style.overflow_y].map(|value| match value {
+                OverflowVal::Visible if style.scrolls() => OverflowVal::Auto,
+                OverflowVal::Clip if style.scrolls() => OverflowVal::Hidden,
+                value => value,
+            }),
             smooth_scroll: style.scroll_behavior == crate::style::ScrollBehaviorVal::Smooth,
             z_index: (!style.z_index_auto).then_some(style.z_index),
             margin: [style.margin_top, style.margin_right, style.margin_bottom, style.margin_left],

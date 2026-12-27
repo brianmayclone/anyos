@@ -1482,6 +1482,12 @@ pub fn layout_with_budget(
         0
     };
     root.height = (height + top + root.padding.bottom + root.border_bottom_width).max(body_definite_h);
+    // Flex and grid layout leave out what is positioned, such as notices.
+    if matches!(style.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid) {
+        block::append_out_of_flow_children(
+            dom, styles, pseudo, body_id, content_width, &mut root, images, viewport_width,
+        );
+    }
     let beside = beside_body(dom, styles, pseudo, images, &root, body_id, (html_x, html_width), (viewport_width, viewport_height));
     root.margin.bottom += html_bottom;
 

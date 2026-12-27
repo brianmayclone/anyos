@@ -3748,3 +3748,17 @@ fn sizes_set_during_an_animation_reach_scripts() {
         assert_eq!(rect(&view, "b").2, width);
     }
 }
+
+#[test]
+fn notices_show_in_a_body_that_is_a_flex_or_grid_container() {
+    for display in ["flex", "grid"] {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js(&format!(
+            "<style>body{{margin:0;display:{display}}}.w{{top:0;left:0;width:100%;height:100%}}</style>\
+            <main style='height:900px'></main><div id=f class=w style='position:fixed'></div>\
+            <div id=a class=w style='position:absolute;height:50px'></div>"
+        ));
+        assert_eq!(rect(&view, "f"), (0, 0, 640, 480), "{display}");
+        assert_eq!(rect(&view, "a"), (0, 0, 640, 50), "{display}");
+    }
+}
