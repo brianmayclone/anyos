@@ -239,9 +239,13 @@ fn justify_offset_before_item(
 fn fills_height(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_id: NodeId) -> bool {
     dom.tag(node_id).is_some()
         && (matches!(styles[node_id].display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
-            || pseudo.children(dom, node_id).iter().any(|&child| {
-                styles[child].height_pct.is_some() || styles[child].mixed.height_calc.is_some()
-            }))
+            || pseudo.children(dom, node_id).iter().any(|&child| styles[child].uses_parent_height()))
+}
+
+/// Whether a child is moved by a share of the height. The tallest item needs
+/// that as well, although stretching leaves its height alone.
+pub(super) fn moves_children(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_id: NodeId) -> bool {
+    dom.tag(node_id).is_some() && pseudo.children(dom, node_id).iter().any(|&child| styles[child].moves_by_parent_height())
 }
 
 /// How an item lies across the line. Automatic margins take all free space
@@ -1427,9 +1431,7 @@ pub fn layout_flex(
                         || (matches!(st.display, Display::Flex | Display::InlineFlex)
                             && matches!(st.flex_direction, FlexDirection::Row | FlexDirection::RowReverse)
                             && matches!(st.align_items, AlignItems::Center | AlignItems::FlexEnd))
-                        || pseudo.children(dom, items[i].node_id).iter().any(|&child| {
-                            styles[child].height_pct.is_some() || styles[child].mixed.height_calc.is_some()
-                        }))
+                        || pseudo.children(dom, items[i].node_id).iter().any(|&child| styles[child].uses_parent_height()))
             });
             let mut child_box = if let Some(ps) = items[i].generated {
                 let width = forced_child_outer_width
@@ -1767,9 +1769,9 @@ pub fn layout_flex(
                                     stretched_h,
                                 );
                                 *child_box = relaid;
-                            } else if stretched_h > child_box.height
-                                && !is_generated
-                                && fills_height(dom, styles, pseudo, item_node)
+                            } else if !is_generated
+                                && (stretched_h > child_box.height && fills_height(dom, styles, pseudo, item_node)
+                                    || moves_children(dom, styles, pseudo, item_node))
                             {
                                 // Its children line up within the final height.
                                 let (x, width, margin) = (child_box.x, child_box.width, child_box.margin);
