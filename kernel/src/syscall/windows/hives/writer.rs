@@ -9,7 +9,7 @@ use crate::task::scheduler;
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-pub(super) const FOLDER: &str = "/System/var/wxe/registry";
+use crate::syscall::REGISTRY_FOLDER as FOLDER;
 pub(super) const FORMER: &str = "/System/var/wxe/drive_c/Windows/WXERegistry";
 /// Changes wait half of this on average, and this at most.
 const PERIOD_MS: u64 = 500;

@@ -4,17 +4,12 @@
 //! GPU (Bochs VGA, VMware SVGA II), networking (E1000), PCI bus, RTC, and the HAL registry.
 
 // x86-only hardware drivers
-#[cfg(target_arch = "x86_64")]
-pub mod audio;
-#[cfg(target_arch = "aarch64")]
-#[path = "audio_arm64.rs"]
 pub mod audio;
 #[cfg(target_arch = "x86_64")]
 pub mod bluetooth;
 pub mod awake;
 pub mod boot_console;
 pub mod framebuffer;
-#[cfg(target_arch = "x86_64")]
 pub mod gpu;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod firmware;
@@ -39,12 +34,7 @@ pub(crate) mod nt;
 pub(crate) mod pci_hotplug;
 #[cfg(target_arch = "x86_64")]
 pub mod monitor;
-#[cfg(target_arch = "x86_64")]
 pub mod network;
-#[cfg(target_arch = "aarch64")]
-#[path = "network_arm64.rs"]
-pub mod network;
-#[cfg(target_arch = "x86_64")]
 pub mod pci;
 #[cfg(target_arch = "x86_64")]
 pub mod pci_drivers;

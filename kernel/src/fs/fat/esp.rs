@@ -4,7 +4,6 @@
 //! This avoids delete-then-create and leaves the block-cache guard intact.
 
 use super::{FatFs, FatType};
-#[cfg(target_arch = "x86_64")]
 use crate::drivers::storage;
 use crate::fs::file::{FileFlags, FileType};
 use crate::fs::vfs::{FsError, StatFs};
@@ -47,7 +46,6 @@ impl Esp {
         Err(FsError::PermissionDenied)
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn for_upgrade(mut self, id: u8) -> Result<Self, FsError> {
         // Do not repair a damaged installation or work on divergent FATs.
         if !self.writable
@@ -62,7 +60,6 @@ impl Esp {
         Ok(self)
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn probe(disk: u8, start: u32, sectors: u32) -> Result<Self, FsError> {
         let mut b = [0u8; 512];
         if !storage::read_sectors_on_disk(disk, start, 1, &mut b) {
@@ -234,7 +231,6 @@ impl Esp {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn permits(&self, lba: u32, count: u32) -> bool {
         let start = self.fs.partition_start_lba;
         self.writable
@@ -253,7 +249,6 @@ impl Esp {
 
     // Only this module owns a validated ESP. Stop all further writes on an
     // I/O error because the cached FAT might differ from persistent media.
-    #[cfg(target_arch = "x86_64")]
     fn put(&mut self, rel: u32, buf: &[u8]) -> Result<(), FsError> {
         let lba = self
             .fs
@@ -267,13 +262,7 @@ impl Esp {
         Ok(())
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
-    fn put(&mut self, _rel: u32, _buf: &[u8]) -> Result<(), FsError> {
-        Err(FsError::NotSupported)
-    }
-
     pub(crate) fn flush(&mut self) -> Result<(), FsError> {
-        #[cfg(target_arch = "x86_64")]
         if storage::flush_disk_checked(self.fs.device_id as u8) {
             return Ok(());
         }

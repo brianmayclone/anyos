@@ -22,6 +22,10 @@ pub(crate) use flat::{is_program as is_flat_program, Parts};
 mod image;
 mod linux;
 pub(crate) use linux::{spawn_android, spawn_mac, MXE_HOST};
+#[cfg(target_arch = "x86_64")]
+mod windows;
+#[cfg(target_arch = "aarch64")]
+#[path = "loader/without_windows.rs"]
 mod windows;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::{
@@ -34,14 +38,16 @@ pub(crate) use windows::load_and_run_with_args_x86_64 as load_windows_child;
 #[cfg(target_arch = "x86_64")]
 /// A new process would exceed the process limit of a job.
 pub(crate) const JOB_FULL: &str = "wxe: job is full";
-#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::shared::{forget as forget_image, reclaim as reclaim_images};
 #[cfg(feature = "kunit")]
 pub(crate) use windows::gaps::test as test_image_gaps;
+#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::temp as windows_temp;
+#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::profile_environment as windows_profile_environment;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::service_environment;
+#[cfg(target_arch = "x86_64")]
 pub(crate) use windows::split_command_line as split_windows_command_line;
 
 pub use anyos::exec_current_process;

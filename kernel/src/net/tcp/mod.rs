@@ -37,7 +37,6 @@ pub use tcb::TcpState;
 pub(crate) use send::send_probe_syn;
 #[allow(unused_imports)]
 pub use util::{cleanup_for_thread, list_connections, TcpConnInfo};
-#[cfg(target_arch = "x86_64")]
 pub(crate) use {recv::wait_readable, util::loopback_peer};
 
 // ── Connection hash index for O(1) lookup ──────────────────────────

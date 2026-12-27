@@ -11,19 +11,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod large_reads;
 
 /// Physical pages held by the reclaimable block buffers. The fixed sector
 /// cache below is kernel heap storage and cannot be returned to the VM.
 pub(crate) fn buffer_frames() -> usize {
-    #[cfg(target_arch = "x86_64")]
     {
         large_reads::resident_frames()
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        0
     }
 }
 
@@ -763,7 +757,6 @@ pub(crate) fn cached_bytes(disk: u8, lba: u32, skip: usize, out: &mut [u8]) -> b
 
 /// Expose a single validated span only for the lifetime of the cache guard.
 /// A partial hit must not change the destination, even if a later read fails.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn try_cached_span(
     disk: u8, lba: u32, skip: usize, len: usize, copy: impl FnOnce(&[u8]) -> bool,
 ) -> bool {
@@ -821,7 +814,6 @@ pub fn range_cached(disk_id: u8, lba: u32, count: u32) -> bool {
 
 /// Recheck after locking for every batch. A concurrent bulk write can
 /// invalidate cache entries while the reader yields between batches.
-#[cfg(target_arch = "x86_64")]
 pub fn populate(disk_id: u8, lba: u32, count: u32, data: &[u8], generation: u64) -> bool {
     if !CACHE_READY.load(Ordering::Acquire) {
         return false;
@@ -840,11 +832,9 @@ pub fn invalidate(disk_id: u8, lba: u32, count: u32) {
         return;
     }
     BLOCK_CACHE.lock().invalidate_range(disk_id, lba, count);
-    #[cfg(target_arch = "x86_64")]
     large_reads::invalidate(disk_id, lba, count as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn finish_direct_write(disk_id: u8, lba: u32, count: u32, ok: bool) {
     if !CACHE_READY.load(Ordering::Acquire) {
         crate::drivers::storage::note_disk_write(disk_id, lba, count as u64);
@@ -860,7 +850,7 @@ pub(crate) fn finish_direct_write(disk_id: u8, lba: u32, count: u32, ok: bool) {
     large_reads::invalidate(disk_id, lba, count as u64);
 }
 
-#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+#[cfg(feature = "kunit")]
 pub(crate) fn test_direct_write_order(ctx: &mut crate::kunit::TestContext) {
     use crate::drivers::storage::{disk_write_generation, ordered_direct_write};
     // No disk access. Verify the foreground path participates in the same
@@ -899,7 +889,6 @@ pub fn invalidate_disk(disk_id: u8) {
         return;
     }
     let mut cache = BLOCK_CACHE.lock();
-    #[cfg(target_arch = "x86_64")]
     crate::drivers::storage::note_disk_write(disk_id, 0, 1 << 32);
     for i in 0..cache.slots.len() {
         cache.quarantine_slot(i, "invalidate-disk");
@@ -911,7 +900,6 @@ pub fn invalidate_disk(disk_id: u8) {
         }
     }
     drop(cache);
-    #[cfg(target_arch = "x86_64")]
     large_reads::invalidate(disk_id, 0, 1 << 32);
 }
 
@@ -949,7 +937,6 @@ pub fn write_back(disk_id: u8, lba: u32, count: u32, data: &[u8]) {
             }
         }
     }
-    #[cfg(target_arch = "x86_64")]
     large_reads::invalidate(disk_id, lba, count as u64);
     for (ev_disk, ev_lba, ev_data) in &evicted {
         crate::drivers::storage::write_sectors_direct_on_disk(*ev_disk, *ev_lba, 1, ev_data);

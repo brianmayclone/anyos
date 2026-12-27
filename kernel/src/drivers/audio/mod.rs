@@ -7,7 +7,9 @@
 //! Drivers register dynamically via PCI detection in the HAL.
 //! Userspace accesses audio through SYS_AUDIO_WRITE / SYS_AUDIO_CTL syscalls.
 
+#[cfg(target_arch = "x86_64")]
 pub mod ac97;
+#[cfg(target_arch = "x86_64")]
 pub mod hda;
 pub mod mixer;
 

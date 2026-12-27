@@ -85,7 +85,7 @@ impl Owner {
 /// Programs find nothing at this folder and in it, whoever asks.
 pub(crate) fn hidden(path: &str) -> bool {
     let mut parts = path.split('/').filter(|part| !part.is_empty());
-    let mut folder = writer::FOLDER.split('/').skip(1);
+    let mut folder = crate::syscall::REGISTRY_FOLDER.split('/').skip(1);
     folder.all(|name| parts.next().is_some_and(|part| part.eq_ignore_ascii_case(name)))
         && !writer::may_enter(scheduler::current_tid())
 }
@@ -96,8 +96,8 @@ pub(crate) fn hidden_on(fs: &crate::fs::exfat::ExFatFs, path: &str) -> bool {
 /// None of the folders around it gets another name, or goes.
 pub(crate) fn fixed(path: &str) -> bool {
     let path = path.trim_end_matches('/');
-    let around = writer::FOLDER.get(..path.len()).is_some_and(|p| p.eq_ignore_ascii_case(path))
-        && writer::FOLDER[path.len()..].bytes().next().is_none_or(|b| b == b'/');
+    let around = crate::syscall::REGISTRY_FOLDER.get(..path.len()).is_some_and(|p| p.eq_ignore_ascii_case(path))
+        && crate::syscall::REGISTRY_FOLDER[path.len()..].bytes().next().is_none_or(|b| b == b'/');
     around && !path.is_empty() && !writer::is_writer(scheduler::current_tid())
 }
 

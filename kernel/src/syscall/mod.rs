@@ -15,6 +15,12 @@ pub mod table;
 #[cfg(target_arch = "x86_64")]
 mod vulkan;
 mod word;
+/// Where the registry of Windows programs lies. Only the kernel gets there.
+pub(crate) const REGISTRY_FOLDER: &str = "/System/var/wxe/registry";
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod windows;
+#[cfg(target_arch = "aarch64")]
+#[path = "without_windows.rs"]
 pub(crate) mod windows;
 pub use defs::*;
 

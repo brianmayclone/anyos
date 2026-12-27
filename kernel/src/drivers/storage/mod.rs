@@ -914,7 +914,6 @@ pub(crate) fn try_cached_bytes(disk: u8, lba: u32, skip: usize, out: &mut [u8]) 
 /// Read a resident page without waiting under a filesystem metadata lock.
 /// Only directly addressed, fixed disks with a known capacity qualify.
 /// Removable media and legacy aliases need the full backend checks.
-#[cfg(target_arch = "x86_64")]
 #[inline]
 pub(crate) fn try_resident_bytes(
     disk: u8, lba: u32, skip: usize, len: usize, copy: impl FnOnce(&[u8]) -> bool,

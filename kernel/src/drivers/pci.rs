@@ -3,7 +3,13 @@
 //! Scans all 256 PCI buses to discover devices, reads their BARs and capabilities,
 //! and provides lookup functions by class/subclass or vendor/device ID.
 
+#[cfg(target_arch = "x86_64")]
 use crate::arch::x86::port::{inb, inl, inw, outb, outl, outw};
+#[cfg(target_arch = "aarch64")]
+use without_ports::{inb, inl, inw, outb, outl, outw};
+#[cfg(target_arch = "aarch64")]
+#[path = "pci/without_ports.rs"]
+mod without_ports;
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 

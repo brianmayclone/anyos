@@ -3,7 +3,6 @@
 //! the file or the drive when it is needed. An image is only visible to the
 //! user who opened it, because the file can be private. Everybody reads discs.
 use super::*;
-#[cfg(target_arch = "x86_64")]
 use crate::drivers::storage::optical::Drive;
 use core::sync::atomic::AtomicBool;
 use libiso::{Kind, Part};
@@ -19,24 +18,19 @@ pub(super) static INODES: AtomicUsize = AtomicUsize::new(0);
 enum Place {
     /// The open ISO file
     File(FileDescriptor),
-    #[cfg(target_arch = "x86_64")]
     Disc(Drive, Mutex<Ahead>),
 }
 
 /// The piece of the disc that was read last. Seeking is slow, and folders and
 /// small reads are mostly next to each other.
-#[cfg(target_arch = "x86_64")]
 struct Ahead {
     at: u64,
     bytes: Vec<u8>,
 }
 
-#[cfg(target_arch = "x86_64")]
 const AHEAD: usize = 64 << 10;
-#[cfg(target_arch = "x86_64")]
 const BLOCK: usize = 2048;
 /// The most that is asked of a drive at once
-#[cfg(target_arch = "x86_64")]
 const MOST_OF_DRIVE: usize = 512 << 10;
 
 struct Source {
@@ -48,20 +42,17 @@ impl Drop for Source {
     fn drop(&mut self) {
         match self.place {
             Place::File(fd) => { let _ = close(fd); }
-            #[cfg(target_arch = "x86_64")]
             Place::Disc(..) => {}
         }
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 fn blocks(drive: Drive, at: u64, buf: &mut [u8]) -> bool {
     let Ok(first) = u32::try_from(at / BLOCK as u64) else { return false };
     // After a change the drive may already hold another disc.
     drive.read(first, (buf.len() / BLOCK) as u32, buf) && !drive.changed()
 }
 
-#[cfg(target_arch = "x86_64")]
 fn fill_from_disc(drive: Drive, ahead: &Mutex<Ahead>, size: u64, mut at: u64, mut buf: &mut [u8]) -> bool {
     if at.checked_add(buf.len() as u64).is_none_or(|end| end > size) {
         return false;
@@ -96,13 +87,11 @@ fn fill_from_disc(drive: Drive, ahead: &Mutex<Ahead>, size: u64, mut at: u64, mu
 }
 
 impl Source {
-    #[cfg(target_arch = "x86_64")]
     fn disc(drive: Drive, blocks: u32) -> Self {
         let ahead = Mutex::new(Ahead { at: 0, bytes: Vec::new() });
         Source { place: Place::Disc(drive, ahead), size: u64::from(blocks) * BLOCK as u64 }
     }
 
-    #[cfg(target_arch = "x86_64")]
     fn drive(&self) -> Option<Drive> {
         match self.place {
             Place::Disc(drive, _) => Some(drive),
@@ -128,7 +117,6 @@ impl Source {
     fn fill(&self, at: u64, buf: &mut [u8]) -> bool {
         let fd = match &self.place {
             Place::File(fd) => *fd,
-            #[cfg(target_arch = "x86_64")]
             Place::Disc(drive, ahead) => return fill_from_disc(*drive, ahead, self.size, at, buf),
         };
         let mut done = 0;
@@ -261,7 +249,6 @@ pub(crate) fn mount(target: &str, path: &str) -> Result<(), FsError> {
 }
 
 /// The disc in a drive with this many blocks. It can have several places.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn mount_disc(target: &str, drive: Drive, blocks: u32, found: bool) -> Result<(), FsError> {
     if !target.starts_with("/mnt/") && !target.starts_with("/Volumes/") {
         return Err(FsError::InvalidPath);
@@ -282,7 +269,6 @@ pub(crate) fn mount_disc(target: &str, drive: Drive, blocks: u32, found: bool) -
 }
 
 /// The drive whose disc is mounted
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn drive() -> Option<Drive> {
     MOUNTED.lock().iter().find_map(|image| image.source.drive())
 }
@@ -292,7 +278,6 @@ pub(crate) fn disc_mounts() -> Vec<String> {
 }
 
 /// The disc is out of its drive. Its open files give errors from now on.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn release(drive: Drive) -> bool {
     let mut mounted = MOUNTED.lock();
     let (gone, kept): (Vec<_>, Vec<_>) = mounted.drain(..).partition(|image| image.source.drive() == Some(drive));

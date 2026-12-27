@@ -165,7 +165,6 @@ static PER_CPU_CURRENT_TID: [AtomicU32; MAX_CPUS] = {
 #[cfg(target_arch = "x86_64")]
 static RETIRE_USER_CPUS: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(target_arch = "x86_64")]
 #[inline]
 pub(crate) fn stop_retired_user_thread() {
     // All callers are at a safe user boundary, outside any syscall locks.

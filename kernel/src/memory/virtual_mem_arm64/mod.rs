@@ -46,6 +46,9 @@ pub const PHYS_TO_VIRT_OFFSET: u64 = 0xFFFF_0000_4000_0000;
 const KERNEL_RAM: core::ops::Range<u64> = 0xFFFF_0000_8000_0000..0xFFFF_0000_C000_0000;
 
 mod faults;
+pub(crate) mod blocks;
+mod demand;
+mod device_pages;
 mod fork;
 mod mapping;
 mod reclaim;
@@ -56,6 +59,8 @@ mod user_pages;
 mod written;
 
 pub(crate) use faults::*;
+pub(crate) use demand::*;
+pub(crate) use device_pages::*;
 pub(crate) use fork::*;
 pub(crate) use mapping::*;
 pub(crate) use reclaim::*;

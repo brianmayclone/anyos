@@ -7,39 +7,57 @@
 //! Drivers register dynamically via PCI detection in the HAL.
 //! Ethernet IRQs and syscall polling share the primary driver’s ordered RX path.
 
+#[cfg(target_arch = "x86_64")]
 pub mod ath_wifi;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/atheros/mod.rs"]
 pub mod atheros;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/bus.rs"]
 mod bus;
+#[cfg(target_arch = "x86_64")]
 mod dma;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/dma_domain.rs"]
 pub(crate) mod dma_domain;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/e1000/mod.rs"]
 pub mod e1000;
 #[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/i219/mod.rs"]
 pub mod i219;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/igc.rs"]
 pub mod igc;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/iwl_wifi/mod.rs"]
 pub mod iwl_wifi;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/pcie.rs"]
 mod pcie;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/pcnet/mod.rs"]
 pub mod pcnet;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/realtek/mod.rs"]
 pub mod realtek;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/rtl8139cp/mod.rs"]
 pub mod rtl8139cp;
+#[cfg(target_arch = "x86_64")]
 pub mod rtl8188eu;
+#[cfg(target_arch = "x86_64")]
 #[path = "../../../../drivers/network/rtl_ring.rs"]
 mod rtl_ring;
+#[cfg(target_arch = "x86_64")]
 pub mod rtw89;
+#[cfg(target_arch = "x86_64")]
 pub mod virtio_net;
 #[cfg(all(target_arch = "x86_64", not(test)))]
 #[path = "../../../../drivers/network/wlan/mod.rs"]
 pub mod wlan;
+#[cfg(target_arch = "aarch64")]
+pub(crate) mod virtio_mmio;
 
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;

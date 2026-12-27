@@ -4,7 +4,6 @@
 //! ISO 9660 uses 2048-byte logical blocks. The Primary Volume Descriptor
 //! is at LBA 16 and contains the root directory record.
 
-#[cfg(target_arch = "x86_64")]
 use crate::drivers::storage::optical::Drive;
 use crate::fs::file::{DirEntry, FileType};
 use crate::fs::vfs::FsError;
@@ -33,7 +32,6 @@ const MAX_DIRECTORY: u32 = 8 << 20;
 enum Source {
     /// A disk with 512-byte sectors, by its block device
     Disk(u8),
-    #[cfg(target_arch = "x86_64")]
     Disc(Drive),
 }
 
@@ -62,7 +60,6 @@ struct DirRecord {
 impl Iso9660Fs {
     /// Mount the disc of the first optical drive that has one with files.
     pub fn new() -> Result<Self, FsError> {
-        #[cfg(target_arch = "x86_64")]
         for drive in crate::drivers::storage::optical::drives() {
             if let Ok(fs) = Self::on_disc(drive) {
                 return Ok(fs);
@@ -71,7 +68,6 @@ impl Iso9660Fs {
         Err(FsError::NotFound)
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn on_disc(drive: Drive) -> Result<Self, FsError> {
         Self::new_on(Source::Disc(drive))
     }
@@ -87,7 +83,6 @@ impl Iso9660Fs {
     }
 
     /// The optical drive that holds this disc.
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn drive(&self) -> Option<Drive> {
         match self.source {
             Source::Disc(drive) => Some(drive),
@@ -425,7 +420,6 @@ fn iso_name_to_string(bytes: &[u8]) -> String {
 fn read_iso_blocks(source: Source, lba: u32, count: u32, buf: &mut [u8]) -> bool {
     let id = match source {
         Source::Disk(id) => id,
-        #[cfg(target_arch = "x86_64")]
         Source::Disc(drive) => return drive.read(lba, count, buf),
     };
     let Some(dev) = crate::drivers::storage::blockdev::get_device(id) else {

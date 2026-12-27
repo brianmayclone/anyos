@@ -113,13 +113,11 @@ enum Storage {
     Squash(Arc<squashfs::Snapshot>, u64),
     Disc(iso::File),
     Bytes(Vec<Vec<u8>>),
-    #[cfg(target_arch = "x86_64")]
     Shared(shm::Object),
 }
 
 impl Storage {
     fn new(_mappable: bool) -> Self {
-        #[cfg(target_arch = "x86_64")]
         if _mappable {
             return Self::Shared(shm::Object::empty());
         }
@@ -130,7 +128,6 @@ impl Storage {
         let pages = match self {
             Self::Squash(..) | Self::Disc(_) => return Err(FsError::ReadOnly),
             Self::Bytes(pages) => pages,
-            #[cfg(target_arch = "x86_64")]
             Self::Shared(object) => return object.resize(len as u64),
         };
         let old = pages.len();
@@ -227,7 +224,6 @@ impl Data {
             // Read without the lock, see `Node::disc`.
             Storage::Disc(_) => return Err(FsError::IoError),
             Storage::Bytes(pages) => pages,
-            #[cfg(target_arch = "x86_64")]
             Storage::Shared(object) => {
                 // SAFETY: the slice owns the writable buffer throughout the copy.
                 return unsafe { object.transfer(start, buf.as_mut_ptr(), buf.len(), false) };
@@ -618,7 +614,6 @@ impl Volume {
 
     /// The shared-memory filesystem is owned by root even when the first
     /// process to access it is unprivileged. Its sticky bit protects peers.
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn dev_shm() -> Result<Arc<Self>, FsError> {
         let pages = (crate::memory::physical::total_frames() / 8).min(SHM_MAX_PAGES);
         Self::allocate(encode_mode(0o1777, true), pages * PAGE, MAX_NODES, false, Backing::SharedMemory)
@@ -831,7 +826,6 @@ impl Volume {
                 flags,
                 position: Mutex::new(position),
             })),
-            #[cfg(target_arch = "x86_64")]
             shm: None,
             seek_cache_offset: 0,
             seek_cache_cluster: 0,
@@ -1070,7 +1064,6 @@ pub(crate) struct Handle {
 }
 
 impl Handle {
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn shared_pages(&self, offset: u64, len: u64, write: bool)
         -> Option<Result<(shm::Object, bool), FsError>>
     {
@@ -1153,7 +1146,6 @@ impl Handle {
                     done += len;
                 }
             }
-            #[cfg(target_arch = "x86_64")]
             Storage::Shared(object) => {
                 // SAFETY: writes only read the source slice. The inode lock
                 // pins the destination frames throughout the copy.

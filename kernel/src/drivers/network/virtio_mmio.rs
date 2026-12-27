@@ -1,12 +1,8 @@
-//! ARM64 network subsystem with VirtIO-MMIO support.
-//!
-//! This mirrors the common `crate::drivers::network::*` facade that the rest of
-//! the kernel already uses on x86, but backs it with an ARM64-native VirtIO Net
-//! implementation for QEMU `virt`.
+//! VirtIO network adapter without PCI, for the `virt` machine of QEMU.
 
+use super::{register, NetworkDriver};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
-use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr;
 
@@ -28,81 +24,7 @@ const VIRTIO_NET_F_MAC: u32 = 1 << 5;
 
 #[inline]
 fn phys_to_virt(phys: u64) -> usize {
-    (phys + 0xFFFF_0000_4000_0000) as usize
-}
-
-pub trait NetworkDriver: Send {
-    fn name(&self) -> &str;
-    fn transmit(&mut self, data: &[u8]) -> bool;
-    fn get_mac(&self) -> [u8; 6];
-    fn link_up(&self) -> bool;
-    fn set_enabled(&mut self, _enabled: bool) {}
-    fn is_enabled(&self) -> bool {
-        true
-    }
-    fn driver_name(&self) -> &str {
-        self.name()
-    }
-}
-
-static NET: Spinlock<Option<Box<dyn NetworkDriver>>> = Spinlock::new(None);
-
-pub fn register(driver: Box<dyn NetworkDriver>) {
-    crate::serial_verbose_println!("  Network: registered '{}'", driver.name());
-    let mut net = NET.lock();
-    crate::net::changes::observe(driver.as_ref());
-    *net = Some(driver);
-}
-
-pub fn with_net<F, R>(f: F) -> Option<R>
-where
-    F: FnOnce(&mut dyn NetworkDriver) -> R,
-{
-    let mut net = NET.lock();
-    let driver = net.as_mut()?;
-    Some(f(driver.as_mut()))
-}
-
-pub fn transmit(data: &[u8]) -> bool {
-    with_net(|d| d.transmit(data)).unwrap_or(false)
-}
-
-pub fn get_mac() -> Option<[u8; 6]> {
-    with_net(|d| d.get_mac())
-}
-
-pub fn is_available() -> bool {
-    NET.lock().is_some()
-}
-
-pub fn link_up() -> bool {
-    with_net(|d| d.link_up()).unwrap_or(false)
-}
-
-pub fn set_enabled(enabled: bool) {
-    let _ = with_net(|d| {
-        d.set_enabled(enabled);
-        crate::net::changes::observe(d);
-    });
-}
-
-pub fn is_enabled() -> bool {
-    with_net(|d| d.is_enabled()).unwrap_or(false)
-}
-
-pub fn driver_name() -> Option<String> {
-    with_net(|d| String::from(d.driver_name()))
-}
-
-pub fn with_wifi<F, R>(_f: F) -> Option<R>
-where
-    F: FnOnce(&mut dyn NetworkDriver) -> R,
-{
-    None
-}
-
-pub fn wifi_available() -> bool {
-    false
+    (phys + crate::memory::virtual_mem::PHYS_TO_VIRT_OFFSET) as usize
 }
 
 struct VirtioNet {
@@ -225,7 +147,7 @@ impl VirtioNet {
             let now = crate::arch::hal::timer_current_ticks();
             if now.wrapping_sub(start_tick) >= max_wait_ticks {
                 crate::serial_verbose_println!(
-                    "  virtio-net(arm64): TX timeout len={}",
+                    "  virtio-net: TX timeout len={}",
                     data.len()
                 );
                 return false;
@@ -248,6 +170,13 @@ impl NetworkDriver for VirtioNetDriver {
         match state.as_mut() {
             Some(net) => net.transmit(data),
             None => false,
+        }
+    }
+
+    fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
+        if let Some(net) = STATE.lock().as_mut() {
+            net.poll_rx();
+            out.extend(net.rx_queue.drain(..));
         }
     }
 
@@ -284,7 +213,7 @@ impl NetworkDriver for VirtioNetDriver {
 
 pub fn init_mmio(dev: &VirtioMmioDevice) {
     if dev.init_device(VIRTIO_NET_F_MAC).is_none() {
-        crate::serial_verbose_println!("  virtio-net(arm64): feature negotiation failed");
+        crate::serial_verbose_println!("  virtio-net: feature negotiation failed");
         return;
     }
 
@@ -296,27 +225,27 @@ pub fn init_mmio(dev: &VirtioMmioDevice) {
     let receiveq = match VirtQueue::new(0, DEFAULT_QUEUE_SIZE) {
         Some(q) => q,
         None => {
-            crate::serial_verbose_println!("  virtio-net(arm64): failed to allocate RX queue");
+            crate::serial_verbose_println!("  virtio-net: failed to allocate RX queue");
             return;
         }
     };
     let transmitq = match VirtQueue::new(1, DEFAULT_QUEUE_SIZE) {
         Some(q) => q,
         None => {
-            crate::serial_verbose_println!("  virtio-net(arm64): failed to allocate TX queue");
+            crate::serial_verbose_println!("  virtio-net: failed to allocate TX queue");
             return;
         }
     };
 
     let (rx_desc, rx_avail, rx_used) = receiveq.phys_addrs();
     if !dev.setup_queue_raw(0, DEFAULT_QUEUE_SIZE, rx_desc, rx_avail, rx_used) {
-        crate::serial_verbose_println!("  virtio-net(arm64): failed to setup RX queue");
+        crate::serial_verbose_println!("  virtio-net: failed to setup RX queue");
         return;
     }
 
     let (tx_desc, tx_avail, tx_used) = transmitq.phys_addrs();
     if !dev.setup_queue_raw(1, DEFAULT_QUEUE_SIZE, tx_desc, tx_avail, tx_used) {
-        crate::serial_verbose_println!("  virtio-net(arm64): failed to setup TX queue");
+        crate::serial_verbose_println!("  virtio-net: failed to setup TX queue");
         return;
     }
 
@@ -325,7 +254,7 @@ pub fn init_mmio(dev: &VirtioMmioDevice) {
         let frame = match physical::alloc_frame() {
             Some(frame) => frame,
             None => {
-                crate::serial_verbose_println!("  virtio-net(arm64): out of memory for RX buffers");
+                crate::serial_verbose_println!("  virtio-net: out of memory for RX buffers");
                 return;
             }
         };
@@ -338,7 +267,7 @@ pub fn init_mmio(dev: &VirtioMmioDevice) {
     let tx_frame = match physical::alloc_frame() {
         Some(frame) => frame,
         None => {
-            crate::serial_verbose_println!("  virtio-net(arm64): out of memory for TX buffer");
+            crate::serial_verbose_println!("  virtio-net: out of memory for TX buffer");
             return;
         }
     };
@@ -359,7 +288,7 @@ pub fn init_mmio(dev: &VirtioMmioDevice) {
     };
 
     if !net.post_rx_buffers() {
-        crate::serial_verbose_println!("  virtio-net(arm64): failed to post RX buffers");
+        crate::serial_verbose_println!("  virtio-net: failed to post RX buffers");
         return;
     }
 
@@ -371,7 +300,7 @@ pub fn init_mmio(dev: &VirtioMmioDevice) {
     register(Box::new(VirtioNetDriver));
 
     crate::serial_println!(
-        "  virtio-net(arm64): MAC={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, IRQ {}",
+        "  virtio-net: MAC={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, IRQ {}",
         mac[0],
         mac[1],
         mac[2],
@@ -380,19 +309,6 @@ pub fn init_mmio(dev: &VirtioMmioDevice) {
         mac[5],
         dev.irq()
     );
-}
-
-pub fn poll_rx() {
-    let mut state = STATE.lock();
-    if let Some(net) = state.as_mut() {
-        net.poll_rx();
-    }
-}
-
-pub fn recv_packet() -> Option<Vec<u8>> {
-    let mut state = STATE.lock();
-    let net = state.as_mut()?;
-    net.rx_queue.pop_front()
 }
 
 fn virtio_net_irq_handler() {
