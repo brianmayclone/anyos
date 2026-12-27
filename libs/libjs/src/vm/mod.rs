@@ -118,6 +118,7 @@ pub(crate) mod quick;
 mod raw_json;
 mod dense;
 mod legacy_accessors;
+mod legacy_proto;
 mod literals;
 pub(crate) mod operands;
 mod templates;
@@ -2956,54 +2957,12 @@ impl Vm {
                     }
                     // `__proto__` assignment updates the actual prototype chain.
                     if key_str == "__proto__" {
-                        if let JsValue::Object(obj_rc) = &obj {
-                            // Per ES B.2.2.1: route Proxy receivers through the
-                            // setPrototypeOf trap so handler exceptions propagate.
-                            let is_proxy = obj_rc.borrow().internal_tag.as_deref()
-                                == Some(native_proxy::PROXY_TAG);
-                            if is_proxy && matches!(val, JsValue::Object(_) | JsValue::Null) {
-                                let _ = native_proxy::proxy_set_prototype_of(self, &obj, &val);
-                                if let Some(exc) = self.pending_exception.take() {
-                                    val.push_to(&mut self.stack);
-                                    if !self.handle_exception(exc) {
-                                        return JsValue::Undefined;
-                                    }
-                                    continue;
-                                }
-                            } else {
-                                match &val {
-                                    JsValue::Object(proto_rc) => {
-                                        if !native_object::set_prototype_of_internal(
-                                            self,
-                                            obj_rc,
-                                            Some(proto_rc.clone()),
-                                        ) {
-                                            let exc = self.make_type_error("Cannot set prototype");
-                                            val.push_to(&mut self.stack);
-                                            if !self.handle_exception(exc) {
-                                                return JsValue::Undefined;
-                                            }
-                                            continue;
-                                        }
-                                    }
-                                    JsValue::Null => {
-                                        if !native_object::set_prototype_of_internal(
-                                            self, obj_rc, None,
-                                        ) {
-                                            let exc = self.make_type_error("Cannot set prototype");
-                                            val.push_to(&mut self.stack);
-                                            if !self.handle_exception(exc) {
-                                                return JsValue::Undefined;
-                                            }
-                                            continue;
-                                        }
-                                    }
-                                    JsValue::Array(_) | JsValue::Function(_) => {
-                                        native_object::object_set_prototype_of(self, &[obj.clone(), val.clone()]);
-                                    }
-                                    _ => {}
-                                }
+                        if let Err(exc) = self.assign_prototype(&obj, &val) {
+                            val.push_to(&mut self.stack);
+                            if !self.handle_exception(exc) {
+                                return JsValue::Undefined;
                             }
+                            continue;
                         }
                     } else if let Some(proxy) = native_proxy::is_proxy(&obj)
                         .then(|| obj.clone())
@@ -3478,54 +3437,12 @@ impl Vm {
                     }
                     // `__proto__` assignment updates the actual prototype chain.
                     if name == "__proto__" {
-                        if let JsValue::Object(obj_rc) = &obj {
-                            // Per ES B.2.2.1: route Proxy receivers through the
-                            // setPrototypeOf trap so handler exceptions propagate.
-                            let is_proxy = obj_rc.borrow().internal_tag.as_deref()
-                                == Some(native_proxy::PROXY_TAG);
-                            if is_proxy && matches!(val, JsValue::Object(_) | JsValue::Null) {
-                                let _ = native_proxy::proxy_set_prototype_of(self, &obj, &val);
-                                if let Some(exc) = self.pending_exception.take() {
-                                    val.push_to(&mut self.stack);
-                                    if !self.handle_exception(exc) {
-                                        return JsValue::Undefined;
-                                    }
-                                    continue;
-                                }
-                            } else {
-                                match &val {
-                                    JsValue::Object(proto_rc) => {
-                                        if !native_object::set_prototype_of_internal(
-                                            self,
-                                            obj_rc,
-                                            Some(proto_rc.clone()),
-                                        ) {
-                                            let exc = self.make_type_error("Cannot set prototype");
-                                            val.push_to(&mut self.stack);
-                                            if !self.handle_exception(exc) {
-                                                return JsValue::Undefined;
-                                            }
-                                            continue;
-                                        }
-                                    }
-                                    JsValue::Null => {
-                                        if !native_object::set_prototype_of_internal(
-                                            self, obj_rc, None,
-                                        ) {
-                                            let exc = self.make_type_error("Cannot set prototype");
-                                            val.push_to(&mut self.stack);
-                                            if !self.handle_exception(exc) {
-                                                return JsValue::Undefined;
-                                            }
-                                            continue;
-                                        }
-                                    }
-                                    JsValue::Array(_) | JsValue::Function(_) => {
-                                        native_object::object_set_prototype_of(self, &[obj.clone(), val.clone()]);
-                                    }
-                                    _ => {}
-                                }
+                        if let Err(exc) = self.assign_prototype(&obj, &val) {
+                            val.push_to(&mut self.stack);
+                            if !self.handle_exception(exc) {
+                                return JsValue::Undefined;
                             }
+                            continue;
                         }
                     } else if let Some(proxy) = native_proxy::is_proxy(&obj)
                         .then(|| obj.clone())
