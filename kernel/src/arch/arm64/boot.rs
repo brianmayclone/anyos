@@ -9,8 +9,10 @@ use core::sync::atomic::{AtomicU64, Ordering};
 /// Physical address of the DTB, saved at boot entry.
 static DTB_ADDR: AtomicU64 = AtomicU64::new(0);
 
-/// Save the DTB address from X0 (called from boot.S entry).
+/// Save the DTB address from X0 (called from boot.S entry). QEMU passes none
+/// to an ELF kernel, but puts the DTB at the start of RAM.
 pub fn save_dtb_addr(addr: u64) {
+    let addr = if addr == 0 && be32(RAM_START as *const u8) == FDT_MAGIC { RAM_START } else { addr };
     DTB_ADDR.store(addr, Ordering::Relaxed);
 }
 
@@ -59,6 +61,8 @@ struct FdtHeader {
     _size_dt_strings: u32,
     _size_dt_struct: u32,
 }
+
+const RAM_START: u64 = 0x4000_0000;
 
 /// RAM that `boot.S` maps, from the start of RAM.
 const MAPPED_RAM: u64 = 1 << 30;
@@ -202,7 +206,7 @@ pub fn detect_memory() -> (u64, u64) {
     }
 
     // Fallback: QEMU virt default — 512 MiB at 1 GiB
-    let base: u64 = 0x4000_0000;
+    let base: u64 = RAM_START;
     let size: u64 = 512 * 1024 * 1024;
     crate::serial_println!(
         "  Memory (fallback): {:#010x} - {:#010x} ({} MiB)",

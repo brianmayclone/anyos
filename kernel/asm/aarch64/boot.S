@@ -27,6 +27,8 @@
  * so the ELF entry point is a physical address usable with MMU off.
  */
 
+#include "processor_start.h"
+
 .section .text.boot, "ax"
 .global _boot_start
 .type _boot_start, %function
@@ -35,73 +37,8 @@ _boot_start:
     /* Save DTB address from x0 (callee-saved register) */
     mov     x19, x0
 
-    /* Check current exception level */
-    mrs     x1, CurrentEL
-    and     x1, x1, #0xC       /* Extract EL bits [3:2] */
-    cmp     x1, #0x8           /* EL2? */
-    b.ne    .at_el1
-
-    /* --- EL2 → EL1 transition --- */
-    mov     x0, #(1 << 31)     /* HCR_EL2.RW = 1 (AArch64 at EL1) */
-    msr     hcr_el2, x0
-
-    /* GICv3: Enable system register interface at EL2 and allow EL1 access.
-     * Without this, ICC_* system register writes at EL1 may be ignored. */
-    mrs     x0, icc_sre_el2
-    orr     x0, x0, #0x1       /* SRE (bit 0) */
-    orr     x0, x0, #0x8       /* Enable (bit 3) */
-    msr     icc_sre_el2, x0
-    isb
-
-    /* Timer: Allow EL1 access to physical counter and timer.
-     * EL1PCTEN (bit 0) + EL1PCEN (bit 1) */
-    mov     x0, #0x3
-    msr     cnthctl_el2, x0
-
-    mov     x0, #0x3C5         /* SPSR: EL1h, DAIF masked */
-    msr     spsr_el2, x0
-
-    adr     x0, .at_el1
-    msr     elr_el2, x0
-
-    eret
-
-.at_el1:
-    /* --- Now running at EL1, MMU off --- */
-
-    /* Disable MMU and caches while setting up page tables */
-    mrs     x0, sctlr_el1
-    bic     x0, x0, #(1 << 0)  /* M: MMU disable */
-    bic     x0, x0, #(1 << 2)  /* C: Data cache disable */
-    bic     x0, x0, #(1 << 12) /* I: Instruction cache disable */
-    msr     sctlr_el1, x0
-    isb
-
-    /* ---- MAIR_EL1 ----
-     * Attr[0] = 0x00 : Device-nGnRnE (MMIO: UART, GIC)
-     * Attr[1] = 0xFF : Normal, Inner/Outer Write-Back, Read-Allocate, Write-Allocate
-     * Attr[2] = 0x44 : Normal, not cached (picture memory)
-     * The same numbers as in arch/arm64/mmu.rs and pte.rs.
-     */
-    ldr     x0, =0x44FF00
-    msr     mair_el1, x0
-
-    /* ---- TCR_EL1 ----
-     * T0SZ  = 16  (48-bit VA for TTBR0)   bits[5:0]   = 0x10
-     * T1SZ  = 16  (48-bit VA for TTBR1)   bits[21:16] = 0x10
-     * TG0   = 0b00  (4 KiB for TTBR0)     bits[15:14] = 0b00
-     * TG1   = 0b10  (4 KiB for TTBR1)     bits[31:30] = 0b10
-     * SH0   = 0b11  (Inner Shareable)      bits[13:12] = 0b11
-     * SH1   = 0b11  (Inner Shareable)      bits[29:28] = 0b11
-     * ORGN0 = 0b01  (WB RA WA)            bits[11:10] = 0b01
-     * IRGN0 = 0b01  (WB RA WA)            bits[9:8]   = 0b01
-     * ORGN1 = 0b01                         bits[27:26] = 0b01
-     * IRGN1 = 0b01                         bits[25:24] = 0b01
-     * IPS   = 0b101  (48-bit PA)           bits[34:32] = 0b101
-     */
-    ldr     x0, =0x00000005B5103510
-    msr     tcr_el1, x0
-    isb
+    enter_el1
+    translation_registers
 
     /* ---- Get PHYSICAL address of boot page tables ----
      * adrp+add gives PC-relative address (physical, since MMU is off).
@@ -200,22 +137,7 @@ _boot_start:
     /* Set TTBR1_EL1 */
     msr     ttbr1_el1, x11
 
-    /* Ensure page table writes are visible */
-    dsb     ish
-    isb
-
-    /* Invalidate all TLB entries */
-    tlbi    vmalle1
-    dsb     ish
-    isb
-
-    /* ---- Enable MMU ---- */
-    mrs     x0, sctlr_el1
-    orr     x0, x0, #(1 << 0)      /* M: MMU enable */
-    orr     x0, x0, #(1 << 2)      /* C: Data cache enable */
-    orr     x0, x0, #(1 << 12)     /* I: Instruction cache enable */
-    msr     sctlr_el1, x0
-    isb
+    mmu_on
 
     /* ---- Jump to higher-half virtual address ----
      * We're executing at physical address (identity-mapped via TTBR0).

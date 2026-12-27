@@ -3,13 +3,42 @@
  *
  * Called by PSCI CPU_ON with:
  *   - x0 = context_id (CPU number, passed as x3 to PSCI)
- *   - MMU may or may not be enabled (depends on firmware)
+ *   - MMU off, at EL1 or EL2, at a physical address
  *
  * This code:
- *   1. Sets up the exception vector table
- *   2. Sets up a temporary stack
- *   3. Calls the Rust AP init function
+ *   1. Turns on the MMU with the page tables of the first processor
+ *   2. Sets up the exception vector table
+ *   3. Sets up a temporary stack
+ *   4. Calls the Rust AP init function
  */
+
+#include "processor_start.h"
+
+/* Linked at its physical address, as _boot_start is. */
+.section .text.boot, "ax"
+.global _ap_start
+.type _ap_start, %function
+
+_ap_start:
+    mov     x19, x0             /* Save CPU ID */
+
+    enter_el1
+    translation_registers
+
+    /* boot.S: +0 is the identity map, +0x2000 the map of the kernel */
+    adrp    x8, _boot_page_tables
+    add     x8, x8, :lo12:_boot_page_tables
+    msr     ttbr0_el1, x8
+    add     x8, x8, #0x2000
+    msr     ttbr1_el1, x8
+
+    mmu_on
+
+    mov     x0, x19
+    ldr     x1, =_ap_entry
+    br      x1
+
+.size _ap_start, . - _ap_start
 
 .section .text
 .global _ap_entry
@@ -46,12 +75,7 @@ _ap_entry:
 
     /* Call Rust AP init with cpu_id in x0 */
     mov     x0, x19
-    bl      arm64_ap_init
-
-    /* Enter idle loop */
-.ap_idle:
-    wfi
-    b       .ap_idle
+    bl      arm64_ap_init      /* does not return */
 
 .size _ap_entry, . - _ap_entry
 

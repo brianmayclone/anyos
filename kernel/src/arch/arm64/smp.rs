@@ -2,7 +2,6 @@
 //!
 //! Uses PSCI CPU_ON to start secondary processors on QEMU virt.
 
-use crate::memory::address::VirtAddr;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Maximum number of CPUs supported.
@@ -63,15 +62,13 @@ pub fn init_bsp() {
 /// Start Application Processors using PSCI CPU_ON.
 ///
 /// `num_cpus` is the total number of CPUs to bring up (including BSP).
-/// The entry point for APs is `_ap_entry` defined in `asm_arm64/ap_startup.S`.
+/// They begin at `_ap_start` in `ap_startup.S`, whose address is physical.
 pub fn start_aps(num_cpus: usize) {
     extern "C" {
-        fn _ap_entry();
+        fn _ap_start();
     }
 
-    let entry_virt = _ap_entry as *const () as u64;
-    let entry_addr =
-        crate::memory::virtual_mem::virt_to_phys(VirtAddr::new(entry_virt)).unwrap_or(entry_virt);
+    let entry_addr = _ap_start as *const () as u64;
     let bsp_id = current_cpu_id();
 
     let bsp_mpidr: u64;
@@ -123,17 +120,22 @@ pub fn start_aps(num_cpus: usize) {
             }
         }
 
-        if result == 0 {
-            ONLINE_CPUS.fetch_add(1, Ordering::Relaxed);
-            crate::serial_verbose_println!(
-                "  CPU {} started successfully (mpidr={:#x}, conduit={})",
-                cpu,
-                used_target,
-                if used_hvc { "hvc" } else { "smc" },
-            );
-        } else {
-            crate::serial_verbose_println!("  CPU {} failed to start: PSCI error {}", cpu, result);
+        if result != 0 {
+            crate::serial_println!("  CPU {} failed to start: PSCI error {}", cpu, result);
+            break;
         }
+        // The firmware only says that it lets the processor go. The numbers of
+        // the processors must have no gap, so stop at the first that is lost.
+        if !arrives(cpu + 1) {
+            crate::serial_println!("  CPU {} was started but does not answer", cpu);
+            break;
+        }
+        crate::serial_verbose_println!(
+            "  CPU {} online (mpidr={:#x}, conduit={})",
+            cpu,
+            used_target,
+            if used_hvc { "hvc" } else { "smc" },
+        );
     }
 
     crate::serial_verbose_println!(
@@ -142,34 +144,49 @@ pub fn start_aps(num_cpus: usize) {
     );
 }
 
-/// Full AP initialization — called from ap_startup.S as `arm64_ap_init(cpu_id)`.
-///
-/// Performs the same per-CPU setup that `kernel_main` does for the BSP:
-/// - Installs exception vectors (VBAR_EL1)
-/// - Initializes the GIC CPU interface
-/// - Enables the generic timer
-/// - Registers the AP in the scheduler run-queue
-/// - Enables interrupts and enters the scheduler idle loop
+/// Wait up to one second until `count` processors are online.
+fn arrives(count: usize) -> bool {
+    let start = crate::arch::hal::timer_elapsed_100ns();
+    while ONLINE_CPUS.load(Ordering::Acquire) < count {
+        if crate::arch::hal::timer_elapsed_100ns().wrapping_sub(start) > 10_000_000 {
+            return false;
+        }
+        core::hint::spin_loop();
+    }
+    true
+}
+
+/// Set up this processor as `kernel_main` does for the first one. Called by
+/// ap_startup.S on a temporary stack.
 #[no_mangle]
-pub extern "C" fn arm64_ap_init(cpu_id: usize) {
-    // 1. Exception vectors
+pub extern "C" fn arm64_ap_init(cpu_id: usize) -> ! {
     super::exceptions::init();
-
-    // 2. GIC CPU interface
     super::gic::init_cpu(cpu_id);
-
-    // 3. Generic timer (enables PPI 30 on this CPU)
     super::generic_timer::init();
-
-    // 4. Register IRQ handler for the timer
-    super::exceptions::register_irq(30, super::generic_timer::irq_handler_with_schedule);
-
-    // 5. Syscall support for this AP
     super::syscall::init_cpu(cpu_id);
 
-    crate::serial_verbose_println!("[OK] AP CPU {} online", cpu_id);
+    crate::task::scheduler::register_ap_idle(cpu_id);
+    let stack = crate::task::scheduler::idle_stack_top(cpu_id);
+    assert!(stack != 0, "missing AP idle stack");
+    // SAFETY: the stack belongs to the idle thread of this processor, and
+    // nothing on the temporary stack is needed any more.
+    unsafe {
+        core::arch::asm!(
+            "mov sp, {stack}",
+            "mov x29, xzr",
+            "mov x30, xzr",
+            "b {idle}",
+            stack = in(reg) stack,
+            idle = sym idle,
+            options(noreturn),
+        )
+    }
+}
 
-    // 6. Enable interrupts and enter scheduler
+/// From now on the scheduler may give threads to this processor.
+extern "C" fn idle() -> ! {
+    ONLINE_CPUS.fetch_add(1, Ordering::Release);
     crate::arch::hal::enable_interrupts();
-    crate::task::scheduler::run();
+    crate::task::scheduler::idle_thread_entry();
+    unreachable!()
 }

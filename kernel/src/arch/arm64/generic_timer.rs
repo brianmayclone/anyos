@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 /// Timer frequency in Hz (read from CNTFRQ_EL0 at init time).
 static TIMER_FREQ: AtomicU32 = AtomicU32::new(0);
 
-/// Tick counter incremented by each timer IRQ.
+/// Tick counter incremented by each timer IRQ of the first processor.
 static TICK_COUNT: AtomicU32 = AtomicU32::new(0);
 
 /// Target timer frequency for scheduling ticks (Hz).
@@ -42,22 +42,22 @@ pub fn init() {
     );
 }
 
-/// Timer IRQ handler — reprogram timer and increment tick count.
+/// Timer IRQ handler: reprogram the timer of this processor. Only the first
+/// processor counts the ticks.
 pub fn irq_handler() {
-    // Increment tick counter
-    let tick = TICK_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-
-    crate::drivers::boot_console::tick_spinner();
-
-    // Reprogram timer for next tick
     let freq = TIMER_FREQ.load(Ordering::Relaxed) as u64;
     let tval = freq / TICK_HZ as u64;
     unsafe {
         core::arch::asm!("msr cntp_tval_el0, {}", in(reg) tval, options(nostack));
     }
 
-    // Diagnostic: confirm timer ticks are firing (first few + every second)
-    if tick == 1 || tick == 10 || tick == 100 || tick % 1000 == 0 {
+    if super::smp::current_cpu_id() != 0 {
+        return;
+    }
+    let tick = TICK_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    crate::drivers::boot_console::tick_spinner();
+    // Diagnostic: confirm timer ticks are firing
+    if tick == 1 || tick == 10 || tick == 100 {
         crate::serial_verbose_println!("  [TIMER] tick={}", tick);
     }
 }
