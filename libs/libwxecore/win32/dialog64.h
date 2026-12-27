@@ -119,8 +119,7 @@ DISPATCH_IMPORT int WxeIsWindowEnabled(uintptr_t);
 DISPATCH_IMPORT int WxeEnableWindow(uintptr_t, int);
 uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT int TranslateMessage(const WinMessage *);
-DISPATCH_IMPORT uintptr_t DispatchMessageW(const WinMessage *);
-DISPATCH_IMPORT uintptr_t DispatchMessageA(const WinMessage *);
+#include "dispatch64.h"
 
 int WIN(ChangeWindowMessageFilterEx, 16)
 ChangeWindowMessageFilterEx(uintptr_t h, u32 message, u32 action, u32 *filter) {

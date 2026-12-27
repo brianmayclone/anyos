@@ -73,6 +73,12 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
     return old;
 }
 
+// The user chose a control of the desktop. The program may have moved the
+// focus since then, and that counts.
+void wxe_focus_follow(uintptr_t h) {
+    if (h && WxeGetFocus(h) == h) SetFocus(h);
+}
+
 // DefWindowProc for WM_ACTIVATE. A window gets the focus on activation, and
 // the focus window is told when its top-level window goes to the background.
 static void focus_activation(uintptr_t h, uintptr_t w) {

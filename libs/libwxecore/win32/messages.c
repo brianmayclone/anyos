@@ -1524,6 +1524,7 @@ static int root_zoom(uintptr_t h, int zoomed) {
 enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT, POLL_MAIL = 4 };
 #include "close_button.h"
 #include "double_click.h"
+void wxe_focus_follow(uintptr_t); // focus64.h, dialog.c
 #include "key_target.h"
 #ifdef _M_IX86
 #include "mouse_target32.h"
@@ -1628,6 +1629,13 @@ static int poll_native(uintptr_t painting, int mail) {
     }
 #endif
     if (status == 1) close_command(event);
+    if (status == 1 && event[1] == 7) {
+        enter();
+        --reserved;
+        leave();
+        wxe_focus_follow((uintptr_t)event[3]);
+        return POLL_STAGED;
+    }
     if (status == 1 && event[1] == 0x4e) {
         extern void wxe_link_click(uintptr_t, uintptr_t, u32);
         enter();

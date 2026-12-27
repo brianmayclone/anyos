@@ -264,6 +264,8 @@ pub const TCM_GETITEMW: u32 = 0x133c;
 pub const TCM_SETITEMW: u32 = 0x133d;
 pub const TCM_INSERTITEMW: u32 = 0x133e;
 pub const WM_NOTIFY: u32 = 0x4e;
+/// The user gave the keys to the native control in lParam.
+pub const WM_SETFOCUS: u32 = 7;
 pub const LM_GETIDEALHEIGHT: u32 = 0x701;
 pub const LM_SETITEM: u32 = 0x702;
 pub const LM_GETITEM: u32 = 0x703;

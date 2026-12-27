@@ -195,7 +195,7 @@ pub struct Controls {
     control_base: u32,
     next_child: u32,
     radio_click: Rc<Cell<u32>>,
-    focus: u32,
+    focus: Rc<Cell<u32>>,
     buf: Vec<u8>,
     control_pixels: Vec<u32>,
     /// The composition tree between the window's own picture and its children.
@@ -213,7 +213,7 @@ impl Controls {
     // Native edit widgets handle their own input. Registered child HWNDs
     // receive key messages through the PE message queue.
     pub fn focused_window(&self) -> u32 {
-        self.children.iter().find(|c| c.hwnd == self.focus && c.kind == CUSTOM_CHILD)
+        self.children.iter().find(|c| c.hwnd == self.focus.get() && c.kind == CUSTOM_CHILD)
             .map_or(0, |c| c.hwnd)
     }
 
@@ -231,7 +231,7 @@ impl Controls {
             control_base,
             next_child: 0,
             radio_click: Rc::new(Cell::new(0)),
-            focus: 0,
+            focus: Rc::new(Cell::new(0)),
             buf: vec![0; TEXT_CAP],
             control_pixels: Vec::new(),
             svg_ready: false,
@@ -373,7 +373,7 @@ impl Controls {
     pub fn access_key(&mut self, surface: &Surface, key: char) -> bool {
         let eligible = |ch: &Child| ch.parent == self.parent && ch.visible && ch.enabled;
         let count = self.children.len();
-        let start = self.children.iter().position(|c| c.hwnd == self.focus)
+        let start = self.children.iter().position(|c| c.hwnd == self.focus.get())
             .map_or(0, |i| i + 1);
         let Some(index) = (0..count).map(|i| (start + i) % count).find(|&i| {
             let child = &self.children[i];
@@ -393,7 +393,7 @@ impl Controls {
         };
         let child = &self.children[target];
         child.ctrl.focus();
-        self.focus = child.hwnd;
+        self.focus.set(child.hwnd);
         if label {
             return true;
         }
@@ -679,7 +679,7 @@ impl Controls {
             return Some(1);
         }
         if op == GET_FOCUS && target == self.parent {
-            return Some(self.focus);
+            return Some(self.focus.get());
         }
         if op == NEXT_DLG_TAB {
             let count = self.children.len();
@@ -865,6 +865,10 @@ impl Controls {
             };
             if ctrl.id() == 0 {
                 return None;
+            }
+            // Labels, group boxes and progress bars never get the keys.
+            if matches!(kind, EDIT | RICHEDIT | COMBO | TAB_CONTROL) || (kind == BUTTON && button_type != 7) {
+                crate::focus::follow(&ctrl, &self.focus, surface, hwnd);
             }
             // anyOS currently has no global keyboard-cue preference. Keep
             // the accelerator visible for keyboard and mouse users alike.
@@ -1262,7 +1266,7 @@ impl Controls {
                 0xf0 => return Some(child.checked()),
                 0xf2 => {
                     let state = child.checked();
-                    return Some(state | ((child.pushed as u32) << 2) | (((self.focus == target) as u32) << 3));
+                    return Some(state | ((child.pushed as u32) << 2) | (((self.focus.get() == target) as u32) << 3));
                 }
                 0xf3 if matches!(child.button_type, 0 | 1) => {
                     child.pushed = b != 0;
@@ -1339,7 +1343,7 @@ impl Controls {
             }
             SET_FOCUS => {
                 ctrl.focus();
-                return Some(core::mem::replace(&mut self.focus, target));
+                return Some(self.focus.replace(target));
             }
             SET_POS => {
                 self.labels_changed = true;
@@ -1410,8 +1414,8 @@ impl Controls {
                     }
                     true
                 });
-                if gone(self.focus) {
-                    self.focus = 0;
+                if gone(self.focus.get()) {
+                    self.focus.set(0);
                 }
                 for ch in &mut self.children {
                 }

@@ -496,6 +496,11 @@ u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
     if (step == FOCUS_MOVES) wxe_focus_arrive(hwnd, before);
     return old;
 }
+// The user chose a control of the desktop. The program may have moved the focus
+// since then, and that counts.
+void wxe_focus_follow(uintptr_t h) {
+    if (h && GetFocus() == h) SetFocus((u32)h);
+}
 int WIN(GetPointerDevices, 8) GetPointerDevices(u32 *count, void *entries) {
     return wxe_call(0x171, U(count), U(entries), 0, 0);
 }

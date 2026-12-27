@@ -58,7 +58,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs let you choose fonts and colors.** The buttons for a font or a color, as in PuTTY and Notepad++, open a dialog with a sample. Texts that are too long for their place end with dots.
 - **Double clicks reach Windows programs.** Many of them, such as 7-Zip, only selected an entry before instead of opening it.
 - **Windows programs open documents and folders.** A text file opens in the program that is set for it, a folder in the Finder. Programs that registered their own file types are started for them.
-- **Enter and Escape work in search fields with a list.** They press the default button or close the window when no list is open.
+- **Enter and Escape work in the text fields of Windows programs.** Enter presses the default button of a dialog, and in the address field of 7-Zip it opens the folder. Escape brings back the old text there or closes the dialog. After a click into a field, Tab goes on from this field.
 - **Windows programs get Windows paths** from the dialogs for opening and saving, such as `C:\Notes\a.txt`.
 - **Windows programs notice changes in folders** that they show.
 - **Setup programs mark the path field.** 32-bit programs learn when their own `SetFocus` moves the keyboard focus.
