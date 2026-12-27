@@ -95,6 +95,11 @@ fn push_made(
     out.push(InlineFragment { width: 0, height: 0, drift: 0, layout_box: float, breaks_after: false });
 }
 
+/// `baseline_shift` of generated boxes that stand at an edge of their line.
+/// They have no node that would tell.
+const LINE_TOP: i32 = i32::MIN;
+const LINE_BOTTOM: i32 = i32::MAX;
+
 fn push_generated_fragment(
     ps: &ComputedStyle,
     available: i32,
@@ -119,6 +124,8 @@ fn push_generated_fragment(
         let height = (icon.height + icon.margin.top + icon.margin.bottom).max(0);
         icon.baseline_shift = match ps.vertical_align {
             VerticalAlign::Middle => font_size_px(ps) / 4 - height / 2,
+            VerticalAlign::Top => LINE_TOP,
+            VerticalAlign::Bottom => LINE_BOTTOM,
             _ => inline_shift(ps, Some(ps)),
         };
         let width = icon.width + icon.margin.left + icon.margin.right;
@@ -562,7 +569,11 @@ fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut
     let mut edges = 0;
     for (child, &advance) in line.children.iter().zip(advances.iter()) {
         let atomic = child.text.is_none() || child.form_field.is_some();
-        let align = child.node_id.filter(|_| atomic).and_then(|id| styles.get(id)).map(|style| style.vertical_align);
+        let align = match child.baseline_shift {
+            LINE_TOP => Some(VerticalAlign::Top),
+            LINE_BOTTOM => Some(VerticalAlign::Bottom),
+            _ => child.node_id.filter(|_| atomic).and_then(|id| styles.get(id)).map(|style| style.vertical_align),
+        };
         let up = if !atomic {
             let (height, ascent) =
                 super::font_metrics(child.font_size, child.custom_font_id, child.bold, child.italic);
@@ -619,7 +630,7 @@ fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut
         }
         child.y += match place {
             Some(up) => above - up,
-            None if child.node_id.and_then(|id| styles.get(id))
+            None if child.baseline_shift == LINE_BOTTOM || child.node_id.and_then(|id| styles.get(id))
                 .is_some_and(|style| matches!(style.vertical_align, VerticalAlign::Bottom)) => height - advance,
             None => 0,
         };
@@ -2154,7 +2165,10 @@ fn collect_inline_fragments(
             let shift = inline_shift(style, pseudo.flat.slots.style_parent(dom, node_id).and_then(|id| styles.get(id)));
             if shift != 0 {
                 for frag in out.iter_mut().skip(fragment_start) {
-                    frag.layout_box.baseline_shift += shift;
+                    let own = &mut frag.layout_box.baseline_shift;
+                    if !matches!(*own, LINE_TOP | LINE_BOTTOM) {
+                        *own += shift;
+                    }
                 }
             }
 

@@ -1084,6 +1084,9 @@ pub fn apply_declaration(
                     style.align_self = v;
                     style.align_self_is_normal = kw.trim() == "normal";
                 }
+            } else if matches!(decl.value, CssValue::Auto) {
+                style.align_self = None;
+                style.align_self_is_normal = false;
             }
         }
         Property::JustifySelf => {
@@ -1093,6 +1096,10 @@ pub fn apply_declaration(
                     style.justify_self_is_normal = kw.trim() == "normal";
                     style.justify_self_inline = parse_inline_axis_alignment_kw(kw);
                 }
+            } else if matches!(decl.value, CssValue::Auto) {
+                style.justify_self = None;
+                style.justify_self_is_normal = false;
+                style.justify_self_inline = None;
             }
         }
         Property::PlaceItems => {
@@ -1114,6 +1121,11 @@ pub fn apply_declaration(
                     || (kw.split_whitespace().nth(1).is_none()
                         && kw.split_whitespace().next() == Some("normal"));
                 style.justify_self_inline = parse_place_self_inline_value(kw).1;
+            } else if matches!(decl.value, CssValue::Auto) {
+                (style.align_self, style.justify_self) = (None, None);
+                style.align_self_is_normal = false;
+                style.justify_self_is_normal = false;
+                style.justify_self_inline = None;
             }
         }
         Property::PlaceContent => {

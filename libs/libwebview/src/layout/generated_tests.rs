@@ -111,3 +111,35 @@ fn a_share_of_the_width_does_not_widen_the_box_that_shrinks() {
         }
     }
 }
+
+#[test]
+fn the_arrow_of_a_menu_stays_beside_its_text() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_html_no_js("<style>a{float:left;font-size:20px}i{display:inline-block;box-sizing:border-box;width:0;height:0;margin-left:2px;\
+        border:4px solid transparent;border-top-color:red}</style><a>zz <i></i></a>");
+    page.execute_js(&["const [a,i]=['a','i'].map(n=>document.querySelector(n).getBoundingClientRect());\
+        console.log(a.right===i.right,i.left>20,a.height<40)".into()]);
+    assert_eq!(page.js_console().join(""), "true true true");
+}
+
+#[test]
+fn auto_takes_back_the_alignment_of_an_item() {
+    assert_eq!(super::columns::tests::places("<style>p{margin:0;height:9px;justify-self:center;align-self:end}</style>\
+        <div style='display:grid;height:20px'><p id=a style='justify-self:auto;align-self:auto'></p></div>\
+        <div style='display:grid;height:20px'><p id=b style='place-self:auto'></p></div>"), "0,0,620,9 0,20,620,9");
+}
+
+#[test]
+fn a_box_without_a_width_underlines_with_its_shadow() {
+    // The trick of libreoffice.org, as Chrome paints it.
+    let mut page = WebView::new_headless(300, 100);
+    page.set_html_no_js("<style>body{margin:0}p{margin:0;font-size:20px;overflow:hidden}p::after{content:'';display:inline-block;\
+        vertical-align:bottom;height:3px;box-shadow:-300px 300px 0 300px #00ff00}</style><p>zz</p>");
+    let height = page.layout_root_ref().unwrap().children[0].height;
+    page.render_viewport_at(0);
+    let mut pixels = alloc::vec![0u32; 300 * 100];
+    page.snapshot_viewport_pixels(&mut pixels, 300, 100, 0);
+    let green = |x: i32, y: i32| pixels[(y * 300 + x) as usize] & 0xFFFFFF == 0x00FF00;
+    assert_eq!([height - 4, height - 3, height - 1].map(|y| green(2, y)), [false, true, true]);
+    assert!(!green(200, height - 1));
+}
