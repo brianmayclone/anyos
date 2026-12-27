@@ -700,6 +700,7 @@ pub(super) fn load(
     path: &str,
     args: &str,
     environment: Option<Vec<String>>,
+    place: crate::syscall::windows::background::Place,
 ) -> Result<super::super::LoadResult, &'static str> {
     let mut runtime = crate::fs::vfs::read_file_to_vec(RUNTIME_PATH)
         .map_err(|_| "wxe: missing SysWOW64 runtime")?;
@@ -837,7 +838,7 @@ pub(super) fn load(
         (0x10a4, 10),
         (0x10ac, nt_build as u64),
         (0x10b0, 2),
-        (0x11d4, desktop_session_id() as u64),
+        (0x11d4, place.session as u64),
         (0x2018, 0),
         (0x201c, 1),
         (0x2020, 2),
@@ -865,7 +866,7 @@ pub(super) fn load(
         protect_pe_image(pd, &dll.data, &dll.info)?;
     }
     register_process(WxeProcessInit {
-        session: desktop_session_id(),
+        place,
         nt_build,
         language: crate::syscall::windows::child_language(),
         local_d3d11: false,

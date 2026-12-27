@@ -10,14 +10,32 @@ use crate::task::users::windows_setup;
 /// ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION
 const NO_DESKTOP: u32 = 1459;
 
-/// Called by the creator of a process before it runs. `service`: started as
-/// one, and not by a program for itself.
-pub(crate) fn inherit(pd: u64, uid: u16, service: bool) {
-    let parent = current_process_pd();
-    let mut table = WXE_PROCESSES.lock();
-    let inherited = uid == windows_setup::UID && table.iter().any(|p| Some(p.pd) == parent && p.background);
-    if let Some(process) = table.iter_mut().find(|p| p.pd == pd) {
-        process.background = service || inherited;
+/// Where a new process belongs. Its creator asks once, before it loads the
+/// program, so that the PEB, the token and the table of the kernel agree.
+#[derive(Clone, Copy)]
+pub(crate) struct Place {
+    /// The number of the session, 0 without a desktop.
+    pub session: u32,
+    pub background: bool,
+}
+
+impl Place {
+    /// `service`: started as one, and not by a program for itself. What a program
+    /// without a desktop starts has none either, however deep. Nothing ends that:
+    /// a child always runs as the account of its creator, and `CreateProcessAsUser`
+    /// refuses the token of another user. If a service may one day start a program
+    /// for the user at the desktop, that program gets the place of this user here.
+    ///
+    /// Everything else is in the session of the desktop if it runs as the user who
+    /// signed in there or as an administrator of Windows. The number is the one of
+    /// the sign-in, so a process that outlives it does not belong to the next.
+    pub(crate) fn of_child(service: bool) -> Self {
+        let background = service || current();
+        let desktop = crate::syscall::handlers::sys_desktop_session(0);
+        // A thread that acts for a caller starts programs of its own process.
+        let uid = crate::task::scheduler::current_process_identity().0;
+        let shown = desktop != 0 && !background && (desktop as u16 == uid || windows_setup::installer(uid));
+        Self { session: if shown { desktop >> 16 } else { 0 }, background }
     }
 }
 

@@ -26,6 +26,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
   until the next start, and new programs could fail although hardly anything was running
   ([#2390](https://github.com/brianmayclone/anyos/issues/2390)).
 - **Windows services stay in the background.** A window of a service no longer appears on the desktop, where it could take what you type. Windows of an installation that you approved are shown as before.
+- **Windows services stay in the background.** A window of a service no longer appears on the desktop, where it could take what you type.
+- **The setup of Microsoft Office shows its progress** and says when it is finished. Started by an administrator from the Terminal of another user, it stayed invisible before.
 
 ## 0.5.6915 (2026-12-27)
 

@@ -276,10 +276,11 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let mmap_start = low.0 + mmap_rand as u64 * PAGE_SIZE;
     crate::memory::vma::init_process_in(pd_phys, mmap_start, low);
     let environment = environment.map(|vars| wow64_environment(vars, info.i386));
+    let place = crate::syscall::windows::background::Place::of_child(account.is_some());
     let loaded = if info.i386 {
-        pe32::load(data, pd_phys, info, path, args, environment)
+        pe32::load(data, pd_phys, info, path, args, environment, place)
     } else {
-        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args, environment, managed)
+        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args, environment, managed, place)
     };
     // Transfer only explicitly inheritable Windows objects, before the
     // child is published. An ordinary launch never receives these slots.
@@ -403,7 +404,6 @@ pub(crate) fn load_and_run_with_args_x86_64(
         crate::memory::vma::reservation::inherit_limit(parent, pd_phys);
     }
     crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, boost);
-    crate::syscall::windows::background::inherit(pd_phys.as_u64(), uid, account.is_some());
     crate::syscall::windows::set_startup_show(pd_phys.as_u64(), show);
     // As on Windows, the request means nothing to a program with windows.
     if let Some(streams) = new_console.filter(|_| info.console) {
@@ -449,6 +449,7 @@ fn load_pe_image_into_pd(
     args: &str,
     environment: Option<Vec<String>>,
     managed: bool,
+    place: crate::syscall::windows::background::Place,
 ) -> Result<super::LoadResult, &'static str> {
     let image_start = align_down(info.image_base, PAGE_SIZE);
     let image_delta = info.image_base - image_start;
@@ -546,6 +547,7 @@ fn load_pe_image_into_pd(
         environment,
         aslr_stack_top,
         stack_bottom,
+        place,
     )?;
     crate::serial_verbose_println!(
         "wxe loader: process block peb={:#x} teb={:#x} cmdA={:#x} cmdW={:#x} envA={:#x} envW={:#x}",
@@ -608,6 +610,7 @@ fn install_wxe_process_block(
     environment: Option<Vec<String>>,
     stack_top: u64,
     stack_bottom: u64,
+    place: crate::syscall::windows::background::Place,
 ) -> Result<WxeRuntimePointers, &'static str> {
     let pages = virtual_mem::map_pages_range_in_pd(
         pd_phys,
@@ -664,7 +667,7 @@ fn install_wxe_process_block(
 
     write_teb(&mut block, stack_top, stack_bottom);
     let nt_build = crate::syscall::windows::child_nt_build();
-    write_peb(&mut block, info.image_base, nt_build);
+    write_peb(&mut block, info.image_base, nt_build, place.session);
     write_process_parameters(&mut block, arguments.line_w, 2 * command_line.encode_utf16().count(), &image_path, variables.wide)?;
 
     put_block_u64(&mut block, WXE_CMDLINE_PTRS, arguments.line_a);
@@ -695,7 +698,7 @@ fn install_wxe_process_block(
     }
 
     crate::syscall::windows::register_process(crate::syscall::windows::WxeProcessInit {
-        session: desktop_session_id(),
+        place,
         nt_build,
         language: crate::syscall::windows::child_language(),
         local_d3d11: imports.local_d3d11,
@@ -746,25 +749,14 @@ fn write_teb(block: &mut [u8], stack_top: u64, stack_bottom: u64) {
     put_block_u64(block, WXE_TEB_BASE + 0x60, WXE_PEB_BASE); // ProcessEnvironmentBlock
 }
 
-// Snapshot the compositor's login generation at process creation. A process
-// outside the active user's desktop belongs to the noninteractive session.
-fn desktop_session_id() -> u32 {
-    let session = crate::syscall::handlers::sys_desktop_session(0);
-    if session as u16 == crate::task::scheduler::current_thread_uid() {
-        session >> 16
-    } else {
-        0
-    }
-}
-
-fn write_peb(block: &mut [u8], image_base: u64, nt_build: u32) {
+fn write_peb(block: &mut [u8], image_base: u64, nt_build: u32, session: u32) {
     put_block_u8(block, WXE_PEB_BASE + 0x02, 0);
     put_block_u64(block, WXE_PEB_BASE + 0x10, image_base);
     put_block_u64(block, WXE_PEB_BASE + 0x20, WXE_PROCESS_PARAMS_BASE);
     put_block_u32(block, WXE_PEB_BASE + 0x118, 10);
     put_block_u32(block, WXE_PEB_BASE + 0x11C, 0);
     put_block_u32(block, WXE_PEB_BASE + 0x120, nt_build);
-    put_block_u32(block, WXE_PEB_BASE + 0x2c0, desktop_session_id());
+    put_block_u32(block, WXE_PEB_BASE + 0x2c0, session);
 }
 
 fn write_process_parameters(
