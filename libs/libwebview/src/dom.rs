@@ -908,8 +908,9 @@ impl Dom {
         }) && !self.is_details_summary(id)
     }
 
+    /// None for texts, comments and nodes that are not in this document.
     pub fn tag(&self, id: NodeId) -> Option<Tag> {
-        match &self.nodes[id].node_type {
+        match &self.nodes.get(id)?.node_type {
             NodeType::Element { tag, .. } => Some(*tag),
             NodeType::Text(_) | NodeType::Comment(_) => None,
         }

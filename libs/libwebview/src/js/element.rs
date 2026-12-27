@@ -2188,8 +2188,8 @@ fn iframe_queue_load_event(vm: &mut Vm, frame: JsValue) {
             PendingTimer {
                 id,
                 callback: native_fn("__iframe_load_event", iframe_load_event_timer),
+                args: alloc::vec![frame.get_property("contentDocument")],
                 this_arg: frame,
-                args: Vec::new(),
                 delay_ms: 0,
                 repeat: false,
                 elapsed_ms: 0,
@@ -5431,7 +5431,8 @@ fn js_detach_from_old_parent(vm: &mut Vm, child: &JsValue) {
     }
     let parent = get_bridge(vm)
         .and_then(|b| b.element_wrappers.get(&id).cloned())
-        .unwrap_or_else(|| if id >= 0 { make_element(vm, id) } else { link });
+        // A detached parent that no script has seen yet has no wrapper.
+        .unwrap_or_else(|| if id >= 0 || link.is_undefined() { make_element(vm, id) } else { link });
     if !parent.is_null() && !parent.is_undefined() {
         ensure_children(vm, &parent);
         js_remove_child(vm, &parent, child_id, child, true);
@@ -5503,6 +5504,14 @@ pub(super) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, re
         if obj.borrow().properties.contains_key("__freshScript") {
             prepare_script(vm, parent, &child);
             return;
+        }
+        // An empty frame has loaded its document at once (HTML, 4.8.5).
+        let empty = |name: &str| obj.borrow().properties.get(name).is_some_and(|property| {
+            matches!(&property.value, JsValue::String(text) if text.is_empty())
+        });
+        if empty("_src") && empty("_srcdoc") && vm.get_property_invoking_getter(&child, "isConnected").to_boolean() {
+            let frame = child.clone();
+            iframe_fire_load_event(vm, frame);
         }
     }
     prepare_filled_script(vm, parent);
