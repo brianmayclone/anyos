@@ -6,6 +6,8 @@ edition = "2021"
 [features]
 # For the versions outside anyOS, https://github.com/brianmayclone/forger
 native = []
+# Their libanyui_client has clipboard_get and clipboard_set.
+clipboard = []
 
 [dependencies]
 anyos_std = { path = "../../libs/stdlib" }
