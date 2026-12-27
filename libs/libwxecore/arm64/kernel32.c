@@ -96,3 +96,34 @@ EXPORT DWORD GetCurrentProcessId(void) {
 EXPORT DWORD GetCurrentThreadId(void) {
     return *(volatile DWORD *)(current_teb() + 0x48);
 }
+
+#include "seh.h"
+IMPORT void RtlRaiseException(Record *);
+IMPORT void *RtlAddVectoredExceptionHandler(U32, void *);
+IMPORT void *RtlAddVectoredContinueHandler(U32, void *);
+IMPORT U32 RtlRemoveVectoredExceptionHandler(void *);
+IMPORT U32 RtlRemoveVectoredContinueHandler(void *);
+IMPORT U64 WxeVirtualQuery(U64, void *, U64);
+EXPORT U64 VirtualQuery(const void *p, void *out, U64 size) {
+    return WxeVirtualQuery((U64)p, out, size);
+}
+EXPORT void *AddVectoredExceptionHandler(U32 first, void *fn) {
+    return RtlAddVectoredExceptionHandler(first, fn);
+}
+EXPORT void *AddVectoredContinueHandler(U32 first, void *fn) {
+    return RtlAddVectoredContinueHandler(first, fn);
+}
+EXPORT U32 RemoveVectoredExceptionHandler(void *p) { return RtlRemoveVectoredExceptionHandler(p); }
+EXPORT U32 RemoveVectoredContinueHandler(void *p) { return RtlRemoveVectoredContinueHandler(p); }
+
+EXPORT void RaiseException(U32 code, U32 flags, U32 count, const U64 *args) {
+    Record r;
+    r.code = code;
+    r.flags = flags & 1;
+    r.next = r.address = 0;
+    r.count = !args ? 0 : count > 15 ? 15 : count;
+    r.pad = 0;
+    for (U32 i = 0; i < 15; i++) r.info[i] = i < r.count ? args[i] : 0;
+    RtlRaiseException(&r);
+    __asm__ volatile("nop");
+}

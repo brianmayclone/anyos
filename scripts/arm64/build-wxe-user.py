@@ -31,7 +31,8 @@ nt = memory + ''' RtlInitUnicodeString RtlCopyUnicodeString RtlIntegerToUnicodeS
 RtlCompareUnicodeString RtlEqualUnicodeString RtlPrefixUnicodeString RtlUpcaseUnicodeChar'''
 services = {name: int(route[3:], 16) for dll, name, route in manifest
             if dll == 'ntdll' and route.startswith('nt:0x')}
-services.update(NtClose=3, NtQueryInformationProcess=12, NtCreateFile=14,
+services.update(NtContinue=0x13, NtRaiseException=0x14, WxeVirtualQuery=0x228,
+                NtClose=3, NtQueryInformationProcess=12, NtCreateFile=14,
                 NtQuerySystemInformation=17, WxeRawAlloc=0x200, WxeRawFree=0x201,
                 WxeRawRealloc=0x202, WxeRawSize=0x203, WxeWaitForSingleObject=0x274,
                 WxeCreateThread=0x27a, WxeGetExitCodeThread=0x27c)
@@ -94,7 +95,8 @@ def portable(work):
 def build(work, out):
     stubs(work)
     portable(work)
-    for name in ('win32/nt_avl', 'win32/decimal64', 'arm64/kernel32'):
+    run('clang', '-target', target, '-c', arm / 'context.s', '-o', work / 'context.obj')
+    for name in ('arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32'):
         run(*cc, src / (name + '.c'), '-o', work / (Path(name).name + '.obj'))
     images = {}
 
@@ -107,18 +109,21 @@ def build(work, out):
             *('/export:' + e for e in exports.split()))
         images[name] = pe
 
-    dll('ntdll', 'ntdll rtl nt_avl', nt + ' RtlGetCurrentPeb WxeThreadExit WxeProcessExit ' + ' '.join(sorted(services)))
+    dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context',
+        nt + ' RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit ' + ' '.join(sorted(services)))
     for name in ('kernel32', 'kernelbase'):
         dll(name, 'kernel32 compare', 'CompareStringOrdinal', ['ntdll'])
     for name in ('ucrtbase', 'msvcrt'):
         dll(name, 'ucrt', crt, ['ntdll'])
     dll('vcruntime140', 'vcrt', memory)
     dll('oleaut32', 'decimal64')
-    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32')]:
+    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('seh', 'ntdll')]:
         obj = work / (test + '-test.obj')
-        run(*cc, repo / 'tests/compat/wxe-arm64' / (test + '.c'), '-o', obj)
+        flags = ['-fms-extensions', '-fexceptions'] if test == 'seh' else []
+        run(*cc, *flags, repo / 'tests/compat/wxe-arm64' / (test + '.c'), '-o', obj)
         exe = work / ('wxe-' + test + '.exe')
-        run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, work / (lib + '.lib'))
+        run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, work / (lib + '.lib'),
+            *([work / 'kernel32.lib'] if test == 'seh' else []))
         images[exe.stem] = exe
 
     out.mkdir(parents=True, exist_ok=True)
