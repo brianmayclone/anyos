@@ -1,7 +1,7 @@
 //! Who takes the light: a mast falls far away, and somebody comes in the
 //! nights after it until they are caught.
 
-use super::stage::{line, place, say, Cue, Stage, Tone};
+use super::stage::{line, nearby, place, tell, Cue, Stage, Tone};
 use alloc::vec::Vec;
 
 use super::{course::{near_stop, tale}, floor3, Speaker};
@@ -81,7 +81,7 @@ pub fn breaks(s: &mut Stage) {
         c.night.hold = NOTICE;
     }
     let near = near_stop(s, head);
-    say(s, line("The light has gone out along the line. It must be broken near {}.").name(near));
+    tell(s, line("The light has gone out along the line. It must be broken near {}.").name(near));
 }
 
 fn levin<'a>(s: &'a mut Stage) -> Option<&'a mut crate::life::Creature> {
@@ -147,9 +147,9 @@ pub fn tick(s: &mut Stage, dt: f32) {
         }
         Some((Some(Errand::Fells(_, done)), pos)) if done > 0.0 => {
             if !told {
-                say(s, line("Somebody is sawing at a mast close by."));
+                nearby(s, line("Somebody is sawing at a mast close by."));
             }
-            s.cues.push(Cue::At(Tone::Saw, pos, 1.0, 40.0));
+            s.all(Cue::At(Tone::Saw, pos, 1.0, 40.0));
             if let Some(c) = &mut s.campaign {
                 c.night.told = true;
             }

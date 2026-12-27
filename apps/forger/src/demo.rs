@@ -9,6 +9,9 @@ pub mod light;
 #[path = "demo/night.rs"]
 pub mod night;
 #[cfg(any(target_os = "none", feature = "native"))]
+#[path = "demo/together.rs"]
+pub mod together;
+#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "demo/crowd.rs"]
 pub mod crowd;
 #[path = "demo/fog.rs"]
@@ -194,6 +197,7 @@ enum Scene {
     /// The bed of the host.
     #[cfg(any(target_os = "none", feature = "native"))]
     Night([i32; 3]),
+    Together,
     /// Bottom of a pit.
     Burrow([i32; 3]),
     /// Distant mountains in changing light.
@@ -544,6 +548,11 @@ impl Demo {
             }
             Scene::Glasshouse => {
                 return self.each(second, |second, new| glasshouse::work(s, second, new));
+            }
+            #[cfg(any(target_os = "none", feature = "native"))]
+            Scene::Together => {
+                together::work(s, second, second != self.stage);
+                self.stage = second;
             }
             #[cfg(any(target_os = "none", feature = "native"))]
             Scene::Night(bed) => {

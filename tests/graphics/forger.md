@@ -586,3 +586,16 @@ and stayed away, and the longest turn of the server.
 
 `--night --host --hour=22 --day=2400` opens a room with two beds. A guest comes
 over a real connection, lies down, gets up, and later both sleep until morning.
+
+## Campaign with several players
+
+`forger_crew.rs` checks the rules: everybody gets the letter, two guests bring
+parts of the same task, one answer counts for all, leaving takes only the own
+part, and damaged messages are refused. `forger_saves.rs` writes a world with
+animals, research, flasks, a reactor, a boiler, a tokamak and a lift, reads it
+as a server does and writes it again: both files have to be the same.
+
+In anyOS, `--together --join=127.0.0.1` starts a server with the campaign and
+joins it as a guest. The guest walks to Jorin and brings ore and coal, the task
+is done and the next one begins. Then the server gets the order to stop, and a
+second one has to open the same port and know the tasks that are done.

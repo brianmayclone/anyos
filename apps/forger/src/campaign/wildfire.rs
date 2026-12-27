@@ -1,7 +1,7 @@
 //! A forest beside water catches fire while the task for it is open. Whoever
 //! is there with buckets can stop it, and cut trees out of its way.
 
-use super::stage::{line, place, say, Stage};
+use super::stage::{line, nearby, place, Stage};
 use alloc::vec::Vec;
 
 use super::floor3;
@@ -86,7 +86,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
     }
     if c.wildfire.at.take().is_some() {
         c.wildfire.wait = RESTS;
-        say(s, line("The fire is out."));
+        nearby(s, line("The fire is out."));
         return;
     }
     c.wildfire.wait -= dt;
@@ -104,6 +104,6 @@ pub fn tick(s: &mut Stage, dt: f32) {
         let [x, y, z] = crowns[0];
         c.wildfire.at = Some([x, z]);
         anyos_std::println!("forger: forest burns at {:?}", [x, y, z]);
-        say(s, line("Smoke! The forest is burning. Fetch water."));
+        nearby(s, line("Smoke! The forest is burning. Fetch water."));
     }
 }

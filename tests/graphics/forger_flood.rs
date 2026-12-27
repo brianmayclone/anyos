@@ -89,7 +89,7 @@ fn three_villages_have_houses_the_river_reaches() {
             println!("{seed} stop {} at {:?} water {water} reached {reached}", yard.stop, yard.middle());
             assert!(water >= 16 && reached == 3, "{seed} {i}: {water} {reached}");
             assert!(way(&w, &yard).is_some());
-            let (rooms, lacks) = homes::around(&w, yard.middle(), 44, None);
+            let (rooms, lacks) = homes::around(&w, yard.middle(), 44, &[]);
             assert_eq!((rooms.len(), lacks.len()), (3, 0), "{lacks:?}");
         }
     }
@@ -145,7 +145,7 @@ fn two_villages_have_room_to_grow() {
                 w.lay(&h.cells(*deep));
                 assert!(h.ring().all(|[x, z]| w.lines.bed(x, z).is_none()), "on the rails");
             }
-            let (rooms, lacks) = homes::around(&w, [x, h_of(&houses), z], 140, None);
+            let (rooms, lacks) = homes::around(&w, [x, h_of(&houses), z], 140, &[]);
             assert_eq!((rooms.len(), lacks.len()), (town::HOUSES, 0), "{seed} {stop} {lacks:?}");
         }
     }

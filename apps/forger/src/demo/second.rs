@@ -31,7 +31,7 @@ pub(super) fn work(s: &mut GameState, second: u32, new: bool) {
         return;
     }
     let seen = s.sim.rails.seen.iter().filter(|e| e.kind == LOCO && e.id != 1).map(|e| (e.id, e.pos, e.speed)).last();
-    let race = s.campaign.as_ref().and_then(|c| c.second.race);
+    let race = s.campaign.as_ref().and_then(|c| c.second.race.time);
     let done: alloc::vec::Vec<u8> = (114..=117).filter(|n| is_done(s, *n)).collect();
     anyos_std::println!("forger: second {}s engine {:?} race {:?} done {:?} seat {}", second, seen, race, done, s.player.seat.is_some());
     let side = |a: f32, b: f32, up: f32| add(yard, [out[0] * a, up, b]);

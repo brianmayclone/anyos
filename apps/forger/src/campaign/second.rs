@@ -2,7 +2,11 @@
 //! mended, comes home over its own rails, and then races against a record.
 
 
-use super::stage::{engine, line, place, say, Stage};
+use alloc::vec::Vec;
+
+use super::Campaign;
+use super::stage::{engine, line, place, say, tell, Stage};
+use crate::land::Lines;
 use crate::block;
 use crate::land::shed::{self, Shed};
 use crate::math::*;
@@ -23,12 +27,19 @@ pub struct Second {
     pub free: bool,
     pub home: bool,
     pub won: bool,
-    /// Seconds of the race, and how long nobody is aboard.
-    pub race: Option<f32>,
+    pub race: Race,
+    wait: u8,
+}
+
+/// The race of one driver.
+#[derive(Default)]
+pub struct Race {
+    /// Seconds since the start, while it runs.
+    pub time: Option<f32>,
+    /// How long nobody is aboard.
     off: f32,
     /// At the start, and told so.
     ready: bool,
-    wait: u8,
 }
 
 /// Whether an engine is the one in the shed that nobody has mended yet.
@@ -38,15 +49,18 @@ pub fn cold(s: &Stage, car: u32) -> bool {
     s.sim.rails.seen.iter().any(|e| e.id == car && shed.holds(e.pos))
 }
 
-pub fn tick(s: &mut Stage, dt: f32) {
+/// Where players are looked for.
+pub fn places(c: &Campaign, _: &Lines) -> Vec<[i32; 2]> {
+    c.second.shed.flatten().map(|d| d.yard()).map(|p| [p[0], p[2]]).into_iter().collect()
+}
+
+pub fn tick(s: &mut Stage) {
     let at = place(s);
-    let aboard = engine(s).map(|e| (e.pos, e.speed));
     let Some(c) = &mut s.campaign else { return };
     let open = |n: fn(&Need) -> bool| c.story.open().flat_map(|t| t.needs).any(n);
-    let (digs, homes, races) = (open(|n| *n == Need::Shed), open(|n| *n == Need::Second), open(|n| matches!(n, Need::Record(_))));
+    let (digs, homes) = (open(|n| *n == Need::Shed), open(|n| *n == Need::Second));
     // It stays where it is, but has to be known until it is mended.
-    if !(digs || homes || races) && c.story.is_done(SECOND) {
-        c.second.race = None;
+    if !(digs || homes) && c.story.is_done(SECOND) {
         return;
     }
     if !digs && c.second.shed.is_none() && !c.story.open().any(|t| t.number == SECOND) {
@@ -84,10 +98,26 @@ pub fn tick(s: &mut Stage, dt: f32) {
         // Any engine but the one the world began with.
         w.home |= sim.rails.seen.iter().any(|e| e.kind == block::LOCO && e.id != 1 && !shed.holds(e.pos) && world.lines.at_platform(e.pos.map(floor)) == Some(0));
     }
-    if races {
+    if let Some(words) = words {
+        tell(s, words);
+    }
+}
+
+/// How the race of one driver goes.
+pub fn race(s: &mut Stage, dt: f32) {
+    let aboard = engine(s).map(|e| (e.pos, e.speed));
+    let Some(c) = &mut *s.campaign else { return };
+    if !c.story.open().flat_map(|t| t.needs).any(|n| matches!(n, Need::Record(_))) {
+        c.second.race = Race::default();
+        return;
+    }
+    let world = &s.sim.world;
+    let (won, w) = (&mut c.second.won, &mut c.second.race);
+    let mut words = None;
+    {
         let stop = |p: V3| world.lines.at_stop(p.map(floor));
         w.off = if aboard.is_some() { 0.0 } else { w.off + dt };
-        match (&mut w.race, aboard) {
+        match (&mut w.time, aboard) {
             (None, Some((pos, _))) if stop(pos) == Some(START) => {
                 if !core::mem::replace(&mut w.ready, true) {
                     words = Some(line("The clock starts as soon as you leave the stop to the west."));
@@ -98,7 +128,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
                 // Only the way home counts.
                 let west = world.lines.village(START).is_some_and(|v| pos[0] < v[0] as f32);
                 if west {
-                    w.race = Some(0.0);
+                    w.time = Some(0.0);
                     words = Some(line("The clock runs. Eikdal in {} minutes!").number(limit(c.story.open().flat_map(|t| t.needs)) / 60));
                 }
             }
@@ -107,14 +137,14 @@ pub fn tick(s: &mut Stage, dt: f32) {
                 let (time, all) = (*time as u32, limit(c.story.open().flat_map(|t| t.needs)));
                 let there = aboard.is_some_and(|(pos, _)| stop(pos) == Some(0));
                 if there && time <= all {
-                    w.won = true;
-                    w.race = None;
+                    *won = true;
+                    w.time = None;
                     words = Some(line("{} minutes and {} seconds. The record is yours.").number(time / 60).number(time % 60));
                 } else if there {
-                    w.race = None;
+                    w.time = None;
                     words = Some(line("{} minutes and {} seconds. Henrik was faster.").number(time / 60).number(time % 60));
                 } else if w.off > OFF {
-                    w.race = None;
+                    w.time = None;
                     words = Some(line("The race is over, nobody is in the cab."));
                 }
             }

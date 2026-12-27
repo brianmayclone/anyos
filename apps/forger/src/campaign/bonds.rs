@@ -30,7 +30,7 @@ pub fn visit(s: &mut Stage, who: Who) -> bool {
     let Some(c) = &mut s.campaign else { return false };
     let trust = c.story.trust(who);
     if trust <= bonds::HURT {
-        s.cues.push(Cue::Say(who.name(), line(bonds::cold(who))));
+        s.cues.push((Some(s.who), Cue::Say(who.name().into(), line(bonds::cold(who)))));
         return true;
     }
     let rest = &mut c.bonds.rest[who as usize];
@@ -38,6 +38,6 @@ pub fn visit(s: &mut Stage, who: Who) -> bool {
     *rest = AGAIN;
     (0..count).for_each(|_| drop(s.inventory.add_block(id)));
     s.near(Tone::PickUp, 0.9);
-    s.cues.push(Cue::Say(who.name(), line(bonds::words(who))));
+    s.cues.push((Some(s.who), Cue::Say(who.name().into(), line(bonds::words(who)))));
     true
 }

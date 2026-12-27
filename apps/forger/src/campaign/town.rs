@@ -2,7 +2,7 @@
 //! put up new houses, and somebody moves in.
 
 
-use super::stage::{line, place, say, Stage};
+use super::stage::{line, place, tell, Stage};
 use super::floor3;
 use crate::land::cabin::Cabin;
 use crate::land::town;
@@ -39,6 +39,7 @@ fn paid(s: &Stage, stop: i32) -> usize {
 
 pub fn tick(s: &mut Stage) {
     let at = floor3(place(s));
+    let beds = s.beds();
     let Some(which) = STOPS.iter().position(|k| s.sim.world.lines.village(*k).is_some_and(|v| (v[0] - at[0]).abs().max((v[2] - at[2]).abs()) < REACH)) else { return };
     let ready = paid(s, STOPS[which]);
     let Some(c) = &mut s.campaign else { return };
@@ -59,11 +60,11 @@ pub fn tick(s: &mut Stage) {
         world.lay(&house.clear());
         world.lay(&house.cells(*deep));
         let name = world.lines.called([site[0], site[2]]).unwrap_or_default();
-        say(s, line("A new house stands in {}.").name(name));
+        tell(s, line("A new house stands in {}.").name(name));
         return;
     }
     if c.town.wait % (REST * 4) == 0 && world.is_loaded(site[0], site[2]) {
-        let rooms = homes::around(world, site, REACH, s.home).0;
+        let rooms = homes::around(world, site, REACH, &beds).0;
         s.sim.life.settle(site, &rooms);
     }
 }

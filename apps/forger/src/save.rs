@@ -21,6 +21,8 @@ use crate::net::server::Absent;
 use core::fmt::Write;
 use crate::inventory::{Inventory, HOTBAR_SLOTS};
 
+#[path = "save/keep.rs"]
+mod keep;
 #[path = "save/machines.rs"]
 mod machines;
 #[path = "save/charts.rs"]

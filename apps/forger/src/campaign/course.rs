@@ -1,10 +1,12 @@
 //! How the story goes on: who is spoken to, what changes hands, and what the
 //! tasks look at. It runs on a stage, with or without a window.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::stage::{engine, line, place, say, Cue, Stage, Tone, View};
+use super::stage::{line, nearby, place, say, tell, Cue, Stage, Tone, View};
 use super::*;
+use crate::land::Lines;
 use crate::life::village::NAMES;
 
 pub fn tale(s: &mut Stage, who: Speaker, task: Option<&'static Task>) {
@@ -13,6 +15,9 @@ pub fn tale(s: &mut Stage, who: Speaker, task: Option<&'static Task>) {
         c.tale = Some(Tale { who, task, since: anyos_std::sys::uptime_ms(), from });
     }
 }
+
+/// Looks at the tasks until somebody else has the turn.
+const TURN: u32 = 7;
 
 /// Somebody was spoken to. False if they have no part in what is open; then
 /// they trade like everybody else.
@@ -69,9 +74,15 @@ pub fn choose(s: &mut Stage, way: u8) -> bool {
     }
     c.tale = None;
     let chosen = &crate::story::choices::CHOICES[choice as usize].ways[way as usize];
-    say(s, line("You have decided: {}").text(chosen.name));
+    tell(s, line("You have decided: {}").text(chosen.name));
     look(s);
     true
+}
+
+/// Engines nobody can use yet.
+pub fn broken(s: &Stage) -> Vec<u32> {
+    let boiler = s.campaign.as_ref().is_some_and(|c| !c.story.is_done(crate::story::tasks::BOILER));
+    s.sim.rails.seen.iter().filter(|e| e.kind == block::LOCO && (boiler || second::cold(s, e.id))).map(|e| e.id).collect()
 }
 
 /// The engine stands cold until its boiler is mended.
@@ -89,11 +100,10 @@ pub fn cold(s: &mut Stage, car: u32) -> bool {
 
 /// Twice a second: a talk ends, rails are looked at, tasks may be over.
 pub fn tick(s: &mut Stage) {
-    let pos = place(s);
+    let crew: Vec<u32> = s.crew().into_iter().map(|(who, _)| who).collect();
+    let first = s.who;
     let Some(c) = &mut *s.campaign else { return };
-    if c.tale.as_ref().is_some_and(|t| anyos_std::sys::uptime_ms().wrapping_sub(t.since) > LASTS || length(sub(t.from, pos)) > NEAR) {
-        c.tale = None;
-    }
+    c.keep(&crew);
     if c.story.open().any(|t| t.needs.iter().any(|n| matches!(n, Need::Join(_)))) {
         if let Some(far) = c.inspector.go(&s.sim.world, 400) {
             c.joined = far;
@@ -101,29 +111,56 @@ pub fn tick(s: &mut Stage) {
     }
     let now = anyos_std::sys::uptime_ms();
     let dt = now.wrapping_sub(core::mem::replace(&mut c.then, now)).min(2000) as f32 / 1000.0;
+    // What looks around a player looks around one after the other.
+    c.round = c.round.wrapping_add(1);
+    let turn = (c.round / TURN) as usize % crew.len().max(1);
+    s.turn_to(crew[turn]);
+    world(s, dt);
+    for who in &crew {
+        s.turn_to(*who);
+        own(s, dt);
+        look(s);
+    }
+    s.turn_to(first);
+}
+
+/// What happens in the world, once for all.
+fn world(s: &mut Stage, dt: f32) {
     storm(s, dt);
     homes(s);
     night::tick(s, dt);
-    survey::tick(s);
     stations::tick(s);
     ruin::tick(s);
-    stone::tick(s, dt);
-    flood::tick(s, dt);
     town::tick(s);
     sun::tick(s);
-    errands::tick(s);
     wildfire::tick(s, dt);
-    rescue::tick(s, dt);
-    debts::tick(s, dt);
-    wolves::tick(s, dt);
-    second::tick(s, dt);
-    express::tick(s, dt);
     ambition::tick(s);
-    branch::tick(s);
     bonds::tick(s, dt);
+    // Those have their place, and look at whoever is closest to it.
+    for (places, tick) in [(stone::places as Places, stone::tick as Tick), (flood::places, flood::tick), (rescue::places, rescue::tick), (debts::places, debts::tick), (wolves::places, wolves::tick), (second::places, |s, _| second::tick(s))] {
+        let at = s.campaign.as_ref().map(|c| places(c, &s.sim.world.lines)).unwrap_or_default();
+        s.closest(at);
+        tick(s, dt);
+    }
+}
+
+type Places = fn(&Campaign, &Lines) -> Vec<[i32; 2]>;
+type Tick = fn(&mut Stage, f32);
+
+/// What each player does for themselves.
+fn own(s: &mut Stage, dt: f32) {
+    let pos = place(s);
+    let Some(c) = &mut *s.campaign else { return };
+    if c.tale.as_ref().is_some_and(|t| anyos_std::sys::uptime_ms().wrapping_sub(t.since) > LASTS || length(sub(t.from, pos)) > NEAR) {
+        c.tale = None;
+    }
+    survey::tick(s);
+    errands::tick(s);
+    second::race(s, dt);
+    express::tick(s, dt);
+    branch::tick(s);
     post::tick(s, dt);
     coast::tick(s, dt);
-    look(s);
 }
 
 /// An announced storm: it is told of, it comes, and it passes.
@@ -145,17 +182,17 @@ fn storm(s: &mut Stage, dt: f32) {
         s.sim.weather.brew(Kind::Storm, APPROACH + BLOWS + 30.0);
     }
     if passes(CALM) {
-        return say(s, line("The storm is here."));
+        return tell(s, line("The storm is here."));
     }
     if passes(CALM + BLOWS) {
         c.storm.over = true;
         s.sim.weather.brew(Kind::Cloudy, 120.0);
-        return say(s, line("The storm has passed."));
+        return tell(s, line("The storm has passed."));
     }
     if passes(0.0) || WARNINGS.iter().any(|w| passes(CALM - w)) {
         let left = if passes(0.0) { CALM } else { CALM - now };
         let news = if left < 60.0 { line("The storm breaks any moment.") } else { line("The storm is {} minutes away.").number((left / 60.0 + 0.5) as u32) };
-        say(s, news);
+        tell(s, news);
     }
 }
 
@@ -163,6 +200,7 @@ fn storm(s: &mut Stage, dt: f32) {
 fn homes(s: &mut Stage) {
     use crate::life::homes::{around, Lack};
     let at = floor3(place(s));
+    let beds = s.beds();
     let Some(c) = &mut *s.campaign else { return };
     let wanted = c.story.open().any(|t| t.number == crate::story::tasks::HOUSES);
     if !wanted && !c.story.is_done(crate::story::tasks::HOUSES) || s.sim.world.lines.at_stop(at) != Some(0) {
@@ -173,7 +211,7 @@ fn homes(s: &mut Stage) {
         return;
     }
     let Some(site) = s.sim.world.village(at[0], at[2]).map(|v| v.pos) else { return };
-    let (rooms, lacks) = around(&s.sim.world, site, VILLAGE, s.home);
+    let (rooms, lacks) = around(&s.sim.world, site, VILLAGE, &beds);
     s.sim.life.settle(site, &rooms);
     let more = rooms.len() as u16 > c.homes.count && wanted;
     c.homes.count = rooms.len() as u16;
@@ -188,10 +226,10 @@ fn homes(s: &mut Stage) {
             Lack::Door => "This house needs a door with free ground in front of it.",
             Lack::Light => "This house needs light.",
         };
-        return say(s, line(words));
+        return nearby(s, line(words));
     }
     if more {
-        say(s, line("The house is ready. Somebody is moving in."));
+        tell(s, line("The house is ready. Somebody is moving in."));
     }
 }
 
@@ -304,7 +342,7 @@ pub fn look(s: &mut Stage) {
     let now = c.story.chapter();
     *s.campaign = Some(c);
     for task in &over {
-        say(s, line("Task done: {}").text(task.name));
+        tell(s, line("Task done: {}").text(task.name));
         if let Some((id, n)) = task.gift {
             (0..n).for_each(|_| {
                 s.inventory.add_block(id);
@@ -315,9 +353,9 @@ pub fn look(s: &mut Stage) {
     }
     if now > chapter {
         let name = crate::story::tasks::CHAPTERS[now as usize - 1];
-        say(s, line("Chapter {}: {}").number(now as u32).text(name));
+        tell(s, line("Chapter {}: {}").number(now as u32).text(name));
     }
     if !over.is_empty() {
-        s.near(Tone::PickUp, 1.0);
+        s.all(Cue::Near(Tone::PickUp, 1.0));
     }
 }

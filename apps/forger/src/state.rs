@@ -189,17 +189,14 @@ pub fn apply_settings(s: &mut GameState) {
     libgl_client::viewport(0, 0, s.fb_w as i32, s.fb_h as i32);
 }
 
-pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
+pub fn load_runtime_world(s: &mut GameState, mut snapshot: WorldSnapshot) {
     let mut world = World::with_land(snapshot.summary.seed, snapshot.summary.land);
-    world.modifications = snapshot.modifications;
+    world.modifications = core::mem::take(&mut snapshot.modifications);
     let (spawn_x, spawn_z) = if snapshot.player.new_spawn { world.start } else { (snapshot.player.x as i32, snapshot.player.z as i32) };
     world.ensure_chunks_around(spawn_x, spawn_z, 2);
 
     s.sim = Sim::new(world);
-    if let Some(weather) = snapshot.weather {
-        weather.restore(&mut s.sim.weather);
-    }
-    s.sim.rails.trains = snapshot.trains;
+    snapshot.wake(&mut s.sim);
     s.home = snapshot.home;
     crate::slumber::reset(s);
     s.absent = snapshot.guests;
@@ -209,26 +206,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
         helper.order = old.order;
         helper.load = old.load;
     }
-    for old in snapshot.animals {
-        let c = s.sim.life.add(old.species, old.pos);
-        c.health = old.health;
-        c.farm = old.farm;
-    }
-    s.sim.life.village.done = snapshot.favours;
-    s.sim.life.village.markets = snapshot.markets;
-    s.sim.machines.lifts.told = snapshot.lifts;
     s.sim.charts = [(crate::net::server::HOST, snapshot.charts)].into_iter().collect();
-    s.sim.life.lore = snapshot.lore;
-    s.sim.labs.vessels = snapshot.labs;
-    s.sim.science = snapshot.science;
-    s.sim.reactors.units = snapshot.cores.into_iter().map(|(at, core)| (at, crate::sim::plant::Unit::new(core))).collect();
-    s.sim.boilers.units = snapshot.boilers.into_iter().map(|(at, fire)| (at, crate::sim::steam::Unit::new(fire))).collect();
-    s.sim.rings.units = snapshot.rings.into_iter().map(|(at, (ring, wish))| (at, crate::sim::ring::Unit::new(ring, wish))).collect();
-    if !snapshot.player.vitals.survival {
-        // Whoever only builds has nothing to find out first.
-        s.sim.science.research.known = crate::research::ALL;
-    }
-    s.sim.plants.trees.shoots = snapshot.shoots;
     s.goals = snapshot.goals;
     s.campaign = snapshot.story.map(crate::campaign::Campaign::new);
     show_land(s);
@@ -323,7 +301,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
     let helper = s.sim.life.creatures.iter().find(|c| {
         c.species == crate::life::Species::Helper && c.master == crate::net::server::HOST
     });
-    Some(WorldSnapshot {
+    let mut all = WorldSnapshot {
         summary: WorldSummary {
             id: s.current_world_id.clone(),
             name: s.current_world_name.clone(),
@@ -334,30 +312,32 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         inventory_counts: s.inventory.counts_snapshot(),
         inventory_hotbar: s.inventory.hotbar_snapshot(),
         inventory_selected_slot: s.inventory.selected_slot(),
-        modifications: s.sim.moored(),
-        trains: s.sim.rails.trains.clone(),
         home: s.home,
         guests: match &s.session {
             Session::Host { server, .. } => crate::net::alone::everybody(server),
             _ => s.absent.clone(),
         },
-        weather: Some(crate::save::WeatherSnapshot::of(&s.sim.weather)),
         goals: s.goals,
         story: s.campaign.as_ref().map(|c| c.story.clone()),
-        favours: s.sim.life.village.done.clone(),
-        lore: s.sim.life.lore.clone(),
-        markets: s.sim.life.village.markets.clone(),
-        lifts: s.sim.machines.lifts.heights().into_iter().collect(),
         charts: s.sim.charts.get(&crate::net::server::HOST).cloned().unwrap_or_default(),
-        labs: s.sim.labs.vessels.clone(),
-        science: s.sim.science.clone(),
-        cores: s.sim.reactors.units.iter().map(|(at, u)| (*at, u.core)).collect(),
-        boilers: s.sim.boilers.units.iter().map(|(at, u)| (*at, u.fire)).collect(),
-        rings: s.sim.rings.units.iter().map(|(at, u)| (*at, (u.ring, u.wish))).collect(),
-        shoots: s.sim.plants.trees.shoots.clone(),
-        animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_down()).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),
+        modifications: Default::default(),
+        trains: Vec::new(),
+        weather: None,
+        favours: Default::default(),
+        lore: Default::default(),
+        markets: Default::default(),
+        lifts: Default::default(),
+        labs: Default::default(),
+        science: Default::default(),
+        cores: Default::default(),
+        boilers: Default::default(),
+        rings: Default::default(),
+        shoots: Vec::new(),
+        animals: Vec::new(),
         helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),
-    })
+    };
+    all.keep(&s.sim);
+    Some(all)
 }
 
 pub fn current_player_snapshot(s: &GameState) -> Option<PlayerSnapshot> {

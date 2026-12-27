@@ -1,6 +1,7 @@
 //! The map: the land around drawn on paper, with the places somebody has
 //! heard of, and a pointer to the next one while walking.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::i18n::t;
@@ -230,7 +231,7 @@ pub fn draw(s: &GameState) {
         let ([x, y], _) = on(goal.at[0] as f32, goal.at[1] as f32);
         stroke(&p, [x - 6.0, y - 6.0], [x + 6.0, y + 6.0], 3, 0xFFA8281E);
         stroke(&p, [x + 6.0, y - 6.0], [x - 6.0, y + 6.0], 3, 0xFFA8281E);
-        label(x as i32, y as i32 + 9, t(goal.name));
+        label(x as i32, y as i32 + 9, t(&goal.name));
     }
     for chart in charts(s).iter().filter(|_| ways.is_empty() && goals.is_empty()) {
         let ([x, y], beyond) = on(chart.at[0] as f32, chart.at[2] as f32);
@@ -264,10 +265,10 @@ fn pointer(s: &GameState) {
     let way = |x: i32, z: i32| [x as f32 - px, 0.0, z as f32 - pz];
     // Marks of the survey come before old places.
     let (ways, goals) = (campaign::ways(s), targets(s));
-    let flags = ways.iter().flat_map(|(r, left)| r.marks.iter().enumerate().filter(move |(i, _)| left >> i & 1 == 1)).map(|(_, m)| (way(m[0], m[1]), "Next mark"));
-    let nearest = |a: &(V3, &'static str), b: &(V3, &'static str)| length(a.0).total_cmp(&length(b.0));
-    let old = charts(s).iter().filter(|c| !c.seen).map(|c| (way(c.at[0], c.at[2]), name(c.kind)));
-    let Some((to, title)) = flags.min_by(nearest).or_else(|| goals.iter().map(|g| (way(g.at[0], g.at[1]), g.name)).min_by(nearest)).or_else(|| old.min_by(nearest)) else { return };
+    let flags = ways.iter().flat_map(|(r, left)| r.marks.iter().enumerate().filter(move |(i, _)| left >> i & 1 == 1)).map(|(_, m)| (way(m[0], m[1]), "Next mark".into()));
+    let nearest = |a: &(V3, Cow<'static, str>), b: &(V3, Cow<'static, str>)| length(a.0).total_cmp(&length(b.0));
+    let old = charts(s).iter().filter(|c| !c.seen).map(|c| (way(c.at[0], c.at[2]), name(c.kind).into()));
+    let Some((to, title)) = flags.min_by(nearest).or_else(|| goals.iter().map(|g| (way(g.at[0], g.at[1]), g.name.clone())).min_by(nearest)).or_else(|| old.min_by(nearest)) else { return };
     // Those who drive or fight a fish have other things to read there.
     if s.backpack || s.orders || crate::session::engine(s).is_some() || s.sim.angling.line(crate::session::own(s)).is_some() {
         return;
@@ -284,7 +285,7 @@ fn pointer(s: &GameState) {
     p.fill(x + WIDE / 2, y + 25, 1, 8, 0, 0x80FFFFFF);
     let at = (turn / 1.4).clamp(-1.0, 1.0) * (WIDE / 2 - 14) as f32;
     p.fill(x + WIDE / 2 + at as i32 - 4, y + 25, 9, 9, 4, super::ACCENT);
-    let text = alloc::format!("{}   {}", t(title), length_of(length(to)));
+    let text = alloc::format!("{}   {}", t(&title), length_of(length(to)));
     let w = libanyui_client::measure_text(&text, 1, 12).0 as i32;
     c.draw_text(x + (WIDE - w) / 2, y + 6, 0xFFFFFFFF, 1, 12, &text);
 }

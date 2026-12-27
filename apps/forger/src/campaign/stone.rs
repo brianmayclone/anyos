@@ -1,9 +1,11 @@
 //! The glowing stone in the story: the old core that is shut in, slag that
 //! leaks from the plant, a reactor that runs well, and the fog that lifts.
 
-use super::stage::{line, place, say, Stage};
+use super::Campaign;
+use super::stage::{line, place, tell, Stage};
 use alloc::vec::Vec;
 
+use crate::land::Lines;
 use crate::block;
 use crate::land::leak::{self, POCKETS};
 use crate::math::*;
@@ -40,15 +42,24 @@ impl Stone {
     pub fn fog(&self) -> f32 {
         1.0 - self.lifted.unwrap_or(0.0)
     }
+
+    /// The fog goes, once the core is shut in.
+    pub fn lift(&mut self, clear: bool, dt: f32) {
+        let lifted = self.lifted.unwrap_or(clear as u8 as f32);
+        self.lifted = Some(if clear { (lifted + dt / LIFTS).min(1.0) } else { 0.0 });
+    }
+}
+
+/// Where players are looked for.
+pub fn places(c: &Campaign, _: &Lines) -> Vec<[i32; 2]> {
+    c.site.ruin.map(|r| r.core()).map(|p| [p[0], p[2]]).into_iter().collect()
 }
 
 pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
     let Some(c) = &mut s.campaign else { return };
     let Some(ruin) = c.site.ruin else { return };
-    let clear = c.story.is_done(SEALED);
-    let lifted = c.stone.lifted.unwrap_or(clear as u8 as f32);
-    c.stone.lifted = Some(if clear { (lifted + dt / LIFTS).min(1.0) } else { 0.0 });
+    c.stone.lift(c.story.is_done(SEALED), dt);
     let wants = |n: fn(&Need) -> bool| c.story.open().any(|t| t.needs.iter().any(n));
     let (seal, leaks, chain) = (wants(|n| matches!(n, Need::Seal(_))), wants(|n| matches!(n, Need::Leaks)), wants(|n| matches!(n, Need::Chain(_))));
     let world = &mut s.sim.world;
@@ -84,13 +95,13 @@ pub fn tick(s: &mut Stage, dt: f32) {
         c.stone.sealed = (shell::closed(world, core) * 100.0) as u16;
     }
     if let Some(news) = news {
-        say(s, news);
+        tell(s, news);
     }
 }
 
 /// Whether a finished task lets the fog lift.
 pub fn after(s: &mut Stage, task: u8) {
     if task == SEALED {
-        say(s, line("The counter falls silent. Slowly the fog begins to lift."));
+        tell(s, line("The counter falls silent. Slowly the fog begins to lift."));
     }
 }

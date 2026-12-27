@@ -8,6 +8,8 @@ pub const POSSIBLE: bool = !cfg!(target_family = "wasm");
 
 #[path = "net/access.rs"]
 pub mod access;
+#[path = "net/naming.rs"]
+pub mod naming;
 #[path = "net/client.rs"]
 pub mod client;
 #[path = "net/retry.rs"]
@@ -18,6 +20,8 @@ pub mod rules;
 pub mod orders;
 #[path = "net/protocol.rs"]
 pub mod protocol;
+#[path = "net/telling.rs"]
+pub mod telling;
 #[path = "net/server.rs"]
 pub mod server;
 #[cfg(any(target_os = "none", feature = "native"))]

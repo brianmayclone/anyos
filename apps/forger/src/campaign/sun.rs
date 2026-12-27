@@ -1,7 +1,7 @@
 //! The last chapter in the world: the parts of the ring, the gas that burns,
 //! two towns that want a lot of power, and the feast at the end.
 
-use super::stage::{line, say, Cue, Stage};
+use super::stage::{line, tell, Cue, Stage};
 use alloc::vec::Vec;
 
 use super::{town, Campaign};
@@ -9,7 +9,7 @@ use crate::research::{Deed, Topic};
 use crate::sim::ring::Unit;
 use crate::story::choices::{End, CORE, LIGHT};
 use crate::story::tasks::{Need, Part, FEAST, TOWN};
-use crate::story::{curtain, epilogue};
+use crate::story::{curtain, epilogue, Story};
 
 /// Kilowatts a town wants on top of its old houses.
 const CITY: f32 = 1200.0;
@@ -35,6 +35,10 @@ pub struct Finale {
 }
 
 impl Finale {
+    pub fn new(story: &Story, end: End) -> Self {
+        Self { end, lines: epilogue::lines(story, end), since: anyos_std::sys::uptime_ms() }
+    }
+
     pub fn part(&self) -> Option<(curtain::Part, f32)> {
         curtain::part(self.age(), self.lines.len())
     }
@@ -80,16 +84,15 @@ pub fn after(s: &mut Stage, task: u8) {
         let book = &mut s.sim.science.research;
         book.known |= 1 << Topic::Fuel as u32 | 1 << Topic::Fission as u32 | 1 << Topic::Safety as u32;
         book.reach(Deed::QuietMinutes, BOOKS);
-        return say(s, line("Runa has saved the books of the old plant. What it knew about the chain, you know now."));
+        return tell(s, line("Runa has saved the books of the old plant. What it knew about the chain, you know now."));
     }
     if task != FEAST {
         return;
     }
     if let Some(end) = c.story.end() {
-        let lines = epilogue::lines(&c.story, end);
-        c.sun.finale = Some(Finale { end, lines, since: anyos_std::sys::uptime_ms() });
+        c.sun.finale = Some(Finale::new(&c.story, end));
         c.tale = None;
-        s.cues.push(Cue::Hour(EVENING));
+        s.all(Cue::Hour(EVENING));
     }
 }
 

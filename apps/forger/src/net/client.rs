@@ -35,6 +35,8 @@ pub struct Other {
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
     Speech(crate::life::village::Speech),
+    Story(super::telling::Board),
+    Cue(super::telling::Cue),
     Cannot(crate::physics::craft::Refusal),
     Angled(crate::angling::News),
     Word(crate::life::learn::Word),
@@ -280,6 +282,8 @@ impl Client {
             ToGuest::Found(found) => news.push(News::Found(found)),
             ToGuest::Word(word) => news.push(News::Word(word)),
             ToGuest::Cannot(why) => news.push(News::Cannot(why)),
+            ToGuest::Story(board) => news.push(News::Story(board)),
+            ToGuest::Cue(cue) => news.push(News::Cue(cue)),
             ToGuest::Speech(speech) => news.push(News::Speech(speech)),
             ToGuest::Hour(hour) => news.push(News::Hour(hour)),
             ToGuest::Night { lies, night } => news.push(News::Night { lies, night }),

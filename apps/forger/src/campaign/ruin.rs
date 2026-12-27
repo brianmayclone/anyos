@@ -8,6 +8,7 @@ use crate::land::ruin::{Ruin, WIDE};
 use crate::math::*;
 use crate::physics::Cell;
 use crate::story::tasks::STAKES;
+use crate::story::Story;
 use crate::world::World;
 
 /// The fog is thick up to here, and ends there.
@@ -25,15 +26,15 @@ pub struct Site {
 }
 
 /// The plant is somewhere from the moment both ways to the north are marked.
-fn exists(s: &Stage) -> bool {
-    s.campaign.as_ref().is_some_and(|c| c.story.is_done(STAKES))
+pub fn exists(story: &Story) -> bool {
+    story.is_done(STAKES)
 }
 
 pub fn tick(s: &mut Stage) {
-    if !exists(s) {
+    let Some(c) = &mut s.campaign else { return };
+    if !exists(&c.story) {
         return;
     }
-    let Some(c) = &mut s.campaign else { return };
     let world = &mut s.sim.world;
     if c.site.ruin.is_none() {
         c.site.ruin = Ruin::of(&world.lines);

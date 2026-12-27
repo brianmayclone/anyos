@@ -1,9 +1,11 @@
 //! Salt without a stamp: at night it goes to a back door in a village that
 //! is guarded. Whoever is seen by a guard loses the load.
 
-use super::stage::{line, place, say, Stage};
+use super::Campaign;
+use super::stage::{line, place, nearby, Stage};
 use alloc::vec::Vec;
 
+use crate::land::Lines;
 use crate::block;
 use crate::life::errand::Errand;
 use crate::life::{ground, path, Species};
@@ -68,6 +70,11 @@ impl Debts {
     pub fn shut(&self) -> bool {
         self.rest > 0.0
     }
+}
+
+/// Where players are looked for.
+pub fn places(c: &Campaign, lines: &Lines) -> Vec<[i32; 2]> {
+    c.debts.door.or_else(|| lines.village(STOP)).map(|p| [p[0], p[2]]).into_iter().collect()
 }
 
 pub fn tick(s: &mut Stage, dt: f32) {
@@ -136,6 +143,6 @@ pub fn tick(s: &mut Stage, dt: f32) {
         }
     }
     if let Some(words) = words {
-        say(s, words);
+        nearby(s, words);
     }
 }

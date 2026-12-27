@@ -289,8 +289,15 @@ fn main() {
             demo::night::guest();
             return;
         }
+        if opts.split_whitespace().any(|arg| arg == "--together-again") {
+            demo::together::again();
+            return;
+        }
         if let Some(count) = of("--crowd=") {
             demo::crowd::begin(count);
+        }
+        if opts.split_whitespace().any(|arg| arg == "--together") {
+            demo::together::begin();
         }
     }
     // --company: a server and a second guest come along, for pictures. With
@@ -799,6 +806,10 @@ fn main() {
             session::join(s, address, password, false);
             if opts.split_whitespace().any(|arg| arg == "--aboard") {
                 s.demo = Some(demo::Demo::passenger());
+            }
+            #[cfg(any(target_os = "none", feature = "native"))]
+            if opts.split_whitespace().any(|arg| arg == "--together") {
+                s.demo = Some(demo::together::scene());
             }
         }
     }

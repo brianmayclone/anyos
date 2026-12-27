@@ -134,7 +134,8 @@ fn rows(story: &Story, task: &Task, of: Option<Taker>) -> Vec<usize> {
 fn needs(p: &Painter, x: i32, mut y: i32, w: i32, s: &GameState, story: &Story, task: &Task, rows: &[usize], f: &Facts) -> i32 {
     for &i in rows {
         let n = &task.needs[i];
-        let (has, all) = story.progress(task, i, f);
+        let told = s.campaign.as_ref().and_then(|c| crate::campaign::board::told(c, task.number, i));
+        let (has, all) = told.unwrap_or_else(|| story.progress(task, i, f));
         let (mut what, mut count) = need(n, (has, all));
         // Who takes it, where the list holds more than one village.
         if let (Need::Supply(stop, id, _), true) = (n, rows.len() > 2) {
@@ -147,18 +148,19 @@ fn needs(p: &Painter, x: i32, mut y: i32, w: i32, s: &GameState, story: &Story, 
             what = place(s, *stop);
         }
         // The clock of the race.
-        let clock = s.campaign.as_ref().and_then(|c| match n {
-            Need::Record(all) => c.second.race.map(|time| (all, time)),
-            Need::Dash(all) => c.express.ride.time.map(|time| (all, time)),
+        let clocks = s.campaign.as_ref().map(crate::campaign::board::clocks).unwrap_or_default();
+        let clock = match n {
+            Need::Record(all) => clocks.record.map(|time| (all, time)),
+            Need::Dash(all) => clocks.dash.map(|time| (all, time)),
             _ => None,
-        });
+        };
         if let Some((all, time)) = clock {
             let left = (*all as i32 - time as i32).max(0);
             (what, count) = (String::from(t("Time left")), format!("{}:{:02}", left / 60, left % 60));
         }
-        if let (Need::Post(_), Some(r)) = (n, s.campaign.as_ref().and_then(|c| c.post.round)) {
-            let left = r.due().max(0.0) as i32;
-            (what, count) = (tf("Due in {}", &[&place(s, r.next())]), format!("{}:{:02}", left / 60, left % 60));
+        if let (Need::Post(_), Some((stop, due))) = (n, clocks.mail) {
+            let left = due.max(0) as i32;
+            (what, count) = (tf("Due in {}", &[&place(s, stop as i32)]), format!("{}:{:02}", left / 60, left % 60));
         }
         p.fill(x, y + 5, 6, 6, 3, if has >= all { ACCENT } else { 0x50FFFFFF });
         p.text(x + 14, y, 12, if has >= all { QUIET } else { 0xFFFFFFFF }, &what);

@@ -92,10 +92,10 @@ fn every_door_counts_once_and_the_own_bed_not() {
     // A second bed in the same room is no second home.
     put(&mut w, BED, [9, Y, 0], 0, false);
     put(&mut w, BED, [9, Y, -1], 0, true);
-    let (homes, lacks) = around(&w, [0, Y, 0], 30, None);
+    let (homes, lacks) = around(&w, [0, Y, 0], 30, &[]);
     assert_eq!((homes.len(), lacks.len()), (2, 0));
-    assert_eq!(around(&w, [0, Y, 0], 30, Some([-10, Y, 0])).0.len(), 1);
-    assert_eq!(around(&w, [60, Y, 0], 30, None).0.len(), 0);
+    assert_eq!(around(&w, [0, Y, 0], 30, &[[-10, Y, 0]]).0.len(), 1);
+    assert_eq!(around(&w, [60, Y, 0], 30, &[]).0.len(), 0);
 }
 
 /// A hall of 9 by 9 with a door and light.

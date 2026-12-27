@@ -1017,3 +1017,13 @@ fn guests_sleep_through_the_night_together() {
         assert_eq!(hours, 1);
     }
 }
+
+#[test]
+fn strangers_do_not_learn_the_sign_in_name() {
+    use net::naming::first;
+    assert_eq!(first(false, "vorname.nachname", "Player", 3821), "Player 4821");
+    // Whoever is known on servers by it keeps it, with what they own there.
+    assert_eq!(first(true, "vorname.nachname", "Player", 3821), "vorname.nachname");
+    assert_eq!(first(true, " ", "Player", 9000), "Player 1000");
+    assert!(first(false, "", "Giocatore", u32::MAX).len() <= net::protocol::NAME);
+}

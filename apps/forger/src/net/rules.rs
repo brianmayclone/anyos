@@ -36,6 +36,8 @@ pub struct Rules {
     pub secret: Option<Secret>,
     pub limits: Limits,
     pub survival: bool,
+    /// Whether a new world gets the campaign.
+    pub story: bool,
     /// Seconds of a day in the game, and between two saves.
     pub day: u32,
     pub save: u32,
@@ -58,6 +60,7 @@ impl Default for Rules {
             secret: None,
             limits: Limits::default(),
             survival: true,
+            story: false,
             day: 600,
             save: 60,
             sleepers: 100,
@@ -171,6 +174,7 @@ impl Rules {
             "calls-per-minute" => put(&mut self.limits.calls, within(v, 1, 1000)),
             "new-players" => put(&mut self.limits.newcomers, yes(v)),
             "survival" => put(&mut self.survival, yes(v)),
+            "story" => put(&mut self.story, yes(v)),
             "day" => put(&mut self.day, within(v, 60, 86_400)),
             "save" => put(&mut self.save, within(v, 10, 3600)),
             "sleepers" => put(&mut self.sleepers, within(v, 1, 100)),
@@ -211,6 +215,7 @@ impl Rules {
         put("New connections from one address per minute.", "calls-per-minute", &format!("{}", l.calls));
         put("Whether players who were never here may come.", "new-players", on(l.newcomers));
         put("Survival, or building without limits. Counts for a new world.", "survival", on(self.survival));
+        put("Play the campaign together. Counts for a new world, which is one of survival then.", "story", on(self.story));
         put("Seconds of a day in the game.", "day", &format!("{}", self.day));
         put("Seconds between two saves.", "save", &format!("{}", self.save));
         put("Percent of the players who have to lie in bed for the night to pass.", "sleepers", &format!("{}", self.sleepers));

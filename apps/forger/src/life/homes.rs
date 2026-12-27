@@ -94,14 +94,14 @@ pub fn room(world: &World, bed: Cell) -> Result<Room, Lack> {
 }
 
 /// All homes people have built around a place, each door once, without the
-/// one whose bed is `own`. Beds that lack something come second.
-pub fn around(world: &World, [x, y, z]: Cell, reach: i32, own: Option<Cell>) -> (Vec<Room>, Vec<(Cell, Lack)>) {
+/// ones with a bed in `own`. Beds that lack something come second.
+pub fn around(world: &World, [x, y, z]: Cell, reach: i32, own: &[Cell]) -> (Vec<Room>, Vec<(Cell, Lack)>) {
     let beds = world.modifications.range((x - reach, 0, i32::MIN)..=(x + reach, i32::MAX, i32::MAX));
     let beds = beds.filter(|(c, id)| (c.2 - z).abs() <= reach && (c.1 - y).abs() <= 24 && block::set(**id).is_some_and(|s| s.item == BED && !s.second));
     let (mut homes, mut lacks) = (Vec::<Room>::new(), Vec::new());
     for (&(bx, by, bz), _) in beds {
         let bed = [bx, by, bz];
-        if own.is_some_and(|o| (0..3).all(|i| (o[i] - bed[i]).abs() <= 1)) {
+        if own.iter().any(|o| (0..3).all(|i| (o[i] - bed[i]).abs() <= 1)) {
             continue;
         }
         match room(world, bed) {

@@ -1,7 +1,7 @@
 //! A helper that wants more: it builds what it was shown, gets better at it,
 //! puts up a street, and may go its own way in the end.
 
-use super::stage::{line, place, say, Stage};
+use super::stage::{line, place, tell, Stage};
 use alloc::vec::Vec;
 
 use super::floor3;
@@ -84,6 +84,6 @@ pub fn tick(s: &mut Stage) {
         _ => {}
     }
     if let Some(words) = words {
-        say(s, words);
+        tell(s, words);
     }
 }

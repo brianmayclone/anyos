@@ -1,9 +1,11 @@
 //! People in a mine that came down. They wait at its end, and walk out by
 //! themselves as soon as somebody has dug through to them.
 
-use super::stage::{line, place, say, Stage};
+use super::Campaign;
+use super::stage::{line, place, nearby, Stage};
 use alloc::vec::Vec;
 
+use crate::land::Lines;
 use crate::land::mine::{self, Mine};
 use crate::life::errand::Errand;
 use crate::life::Species;
@@ -29,6 +31,11 @@ pub struct Rescue {
 
 /// So long nobody gets on before the player hears of it.
 const STUCK: f32 = 20.0;
+
+/// Where players are looked for.
+pub fn places(c: &Campaign, _: &Lines) -> Vec<[i32; 2]> {
+    c.rescue.mine.flatten().map(|m| m.waits()[0]).map(|p| [p[0], p[2]]).into_iter().collect()
+}
 
 pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
@@ -90,12 +97,12 @@ pub fn tick(s: &mut Stage, dt: f32) {
     let knocks = !c.rescue.knocked && !below.is_empty() && length(sub(crate::sim::middle(waits[0]), at)) < HEARD;
     c.rescue.knocked |= knocks;
     if stuck {
-        say(s, line("The people from the mine cannot get past the rubble."));
+        nearby(s, line("The people from the mine cannot get past the rubble."));
     }
     if knocks {
-        say(s, line("Somebody knocks behind the rubble."));
+        nearby(s, line("Somebody knocks behind the rubble."));
     }
     if out > 0 {
-        say(s, line("Somebody is out of the mine."));
+        nearby(s, line("Somebody is out of the mine."));
     }
 }

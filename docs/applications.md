@@ -410,11 +410,14 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Servers without a window: `Forger --server`. Settings are in
   `~/.forger/server.conf`, written at the first start: title, world, port,
   internet yes or no, password, players at once, connections from one address,
-  waiting after wrong passwords, day length, how many
+  waiting after wrong passwords, whether a new world gets the campaign
+  (`story = yes`, or `--story` at the start), day length, how many
   percent of the players have to sleep for the night to pass, chat, greeting. A server that is
   open to the internet does not start without a password unless `open = yes`.
   `Forger --tell=ORDER` gives the running server an order: `stop`, `save`,
   `who`, `say TEXT`, `kick`, `ban`, `pardon` and `forget` with a name
+- The campaign with several players: one story for all, told by the host or a
+  server. Everybody has talks and races of their own, answers count for all
 - Worlds are saved with everything that stands and moves in them
 
 Grown ground has slopes, not steps: hills, dunes and shores are smooth, rock

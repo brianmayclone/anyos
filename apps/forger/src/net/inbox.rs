@@ -38,13 +38,17 @@ fn watch() {
 }
 
 /// The open box. Its thread ends with the program.
-pub struct Inbox(#[allow(dead_code)] Thread);
+pub struct Inbox(());
 
 impl Inbox {
     pub fn open() -> Option<Self> {
         // Orders to an earlier server are none of ours.
         keys::keep(FILE, "");
-        Thread::spawn_with_stack(watch, 128 * 1024, "forger-orders").ok().map(Self)
+        let thread = Thread::spawn_with_stack(watch, 128 * 1024, "forger-orders").ok()?;
+        // Dropping the handle would wait for a thread that never ends, and
+        // the server would stay with its port.
+        core::mem::forget(thread);
+        Some(Self(()))
     }
 
     pub fn orders(&self) -> Vec<Order> {

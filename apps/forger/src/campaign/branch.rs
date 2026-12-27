@@ -20,7 +20,7 @@ pub struct Branch {
     pub done: bool,
     pub cargo: u16,
     /// Rolling since a stop of the line.
-    rolls: bool,
+    pub rolls: bool,
 }
 
 fn flat(p: V3, [x, z]: [i32; 2]) -> f32 {

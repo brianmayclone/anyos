@@ -5,6 +5,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::telling::{Board, Cue};
 use crate::rest::Night;
 use crate::survival::Outfit;
 use crate::angling::{fish, News as Bite, State};
@@ -33,7 +34,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 36;
+pub const VERSION: u16 = 37;
 /// TCP for the game, UDP to find it in the local network.
 pub use super::rules::PORT;
 /// Longest frame a guest may send.
@@ -70,6 +71,10 @@ pub enum ToServer {
     Steer([i8; 2]),
     /// Speak to somebody of a village.
     Talk(u32),
+    /// Answer a question of the story, end a talk, open a diary.
+    Choose(u8),
+    Hush,
+    Read(Cell),
     /// Use a vehicle on rails with something in the hand, or take it apart.
     Handle { car: u32, with: block::Id },
     Unrail(u32),
@@ -177,6 +182,9 @@ pub enum ToGuest {
     Ice { holes: Vec<Hole>, strains: Vec<Strain>, breaks: u32 },
     /// Somebody of a village answers.
     Speech(Speech),
+    /// The story as it stands, and something it tells.
+    Story(Board),
+    Cue(Cue),
     /// What was in a chest, or a place somebody told of.
     Found(Found),
     /// Body and seat of the craft this guest is on, body 0 is none.
@@ -226,31 +234,31 @@ pub struct Car {
 }
 
 /// Writes one frame.
-struct Out(Vec<u8>);
+pub(super) struct Out(Vec<u8>);
 
 impl Out {
     fn new(kind: u8) -> Self {
         Out(alloc::vec![0, 0, kind])
     }
-    fn u8(&mut self, v: u8) -> &mut Self {
+    pub(super) fn u8(&mut self, v: u8) -> &mut Self {
         self.0.push(v);
         self
     }
-    fn u16(&mut self, v: u16) -> &mut Self {
+    pub(super) fn u16(&mut self, v: u16) -> &mut Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
     fn id(&mut self, v: block::Id) -> &mut Self {
         self.u16(v)
     }
-    fn u32(&mut self, v: u32) -> &mut Self {
+    pub(super) fn u32(&mut self, v: u32) -> &mut Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
-    fn f32(&mut self, v: f32) -> &mut Self {
+    pub(super) fn f32(&mut self, v: f32) -> &mut Self {
         self.u32(v.to_bits())
     }
-    fn v3(&mut self, v: V3) -> &mut Self {
+    pub(super) fn v3(&mut self, v: V3) -> &mut Self {
         self.f32(v[0]).f32(v[1]).f32(v[2])
     }
     fn cell(&mut self, c: Cell) -> &mut Self {
@@ -260,7 +268,7 @@ impl Out {
         self.0.extend(t.map(|v| v as u8));
         self
     }
-    fn text(&mut self, s: &str, limit: usize) -> &mut Self {
+    pub(super) fn text(&mut self, s: &str, limit: usize) -> &mut Self {
         let s = clip(s, limit);
         self.u8(s.len() as u8);
         self.0.extend_from_slice(s.as_bytes());
@@ -284,7 +292,7 @@ pub fn clip(s: &str, limit: usize) -> &str {
 }
 
 /// Reads one frame. Every step fails at the end of the data.
-struct In<'a>(&'a [u8]);
+pub(super) struct In<'a>(&'a [u8]);
 
 impl In<'_> {
     fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
@@ -292,20 +300,20 @@ impl In<'_> {
         self.0 = rest;
         Some(*head)
     }
-    fn u8(&mut self) -> Option<u8> {
+    pub(super) fn u8(&mut self) -> Option<u8> {
         self.take::<1>().map(|b| b[0])
     }
-    fn u16(&mut self) -> Option<u16> {
+    pub(super) fn u16(&mut self) -> Option<u16> {
         self.take().map(u16::from_le_bytes)
     }
-    fn u32(&mut self) -> Option<u32> {
+    pub(super) fn u32(&mut self) -> Option<u32> {
         self.take().map(u32::from_le_bytes)
     }
-    fn f32(&mut self) -> Option<f32> {
+    pub(super) fn f32(&mut self) -> Option<f32> {
         self.u32().map(f32::from_bits).filter(|v| v.is_finite())
     }
     /// A place in the world.
-    fn place(&mut self) -> Option<V3> {
+    pub(super) fn place(&mut self) -> Option<V3> {
         let v = [self.f32()?, self.f32()?, self.f32()?];
         v.iter().all(|c| c.abs() < BORDER).then_some(v)
     }
@@ -357,7 +365,7 @@ impl In<'_> {
     fn turn(&mut self) -> Option<[i8; 6]> {
         self.take::<6>().map(|t| t.map(|v| v as i8))
     }
-    fn text(&mut self, limit: usize) -> Option<String> {
+    pub(super) fn text(&mut self, limit: usize) -> Option<String> {
         let len = self.u8()? as usize;
         if len > limit || len > self.0.len() {
             return None;
@@ -410,6 +418,9 @@ impl ToServer {
             Self::Toss(id, look) => Out::new(33).id(*id).v3(*look).done(),
             Self::Bed(c) => Out::new(36).cell(*c).done(),
             Self::Rise => Out::new(37).done(),
+            Self::Choose(way) => Out::new(38).u8(*way).done(),
+            Self::Hush => Out::new(39).done(),
+            Self::Read(c) => Out::new(40).cell(*c).done(),
             Self::Study(c, topic) => Out::new(30).cell(*c).u8(*topic).done(),
             Self::Rods(c, wish) => Out::new(31).cell(*c).u8(*wish).done(),
             Self::Ring(c, [field, gas, heating]) => Out::new(32).cell(*c).u8(*field).u8(*gas).u8(*heating).done(),
@@ -470,6 +481,9 @@ impl ToServer {
             29 => Self::Gear(Outfit::from_u8(r.u8()?)?),
             36 => Self::Bed(r.cell()?),
             37 => Self::Rise,
+            38 => Self::Choose(r.u8()?),
+            39 => Self::Hush,
+            40 => Self::Read(r.cell()?),
             30 => Self::Study(r.cell()?, r.u8().filter(|t| (*t as usize) < crate::research::STUDIES.len())?),
             32 => {
                 let c = r.cell()?;
@@ -593,6 +607,16 @@ impl ToGuest {
                 o.done()
             }
             Self::Hour(hour) => Out::new(16).f32(*hour).done(),
+            Self::Story(board) => {
+                let mut o = Out::new(37);
+                board.write(&mut o);
+                o.done()
+            }
+            Self::Cue(cue) => {
+                let mut o = Out::new(38);
+                cue.write(&mut o);
+                o.done()
+            }
             Self::Night { lies, night } => Out::new(36).u8(*lies as u8).u8(night.abed).u8(night.needed).u8(night.shut as u8).done(),
             Self::Weather { season, kind, wet, snow, stage } => Out::new(17).u8(*kind as u8).f32(*season).f32(*wet).f32(*snow).f32(*stage).done(),
             Self::Ride { body, seat } => Out::new(19).u32(*body).v3(*seat).done(),
@@ -816,6 +840,8 @@ impl ToGuest {
             13 => Self::Strike { damage: r.f32()?.clamp(0.0, 100.0), from: r.place()? },
             14 => Self::Teleport(r.place()?),
             15 => Self::Chat { from: r.text(NAME)?, text: r.text(CHAT)? },
+            37 => Self::Story(Board::read(&mut r)?),
+            38 => Self::Cue(Cue::read(&mut r)?),
             36 => Self::Night { lies: r.u8()? == 1, night: Night { abed: r.u8()?, needed: r.u8()?, shut: r.u8()? == 1 } },
             34 => {
                 fn point(r: &mut In) -> Option<[f32; 2]> {

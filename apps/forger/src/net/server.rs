@@ -4,6 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::telling::{Board, Cue};
 use super::protocol::*;
 use crate::block;
 use crate::inventory::Inventory;
@@ -72,8 +73,23 @@ pub struct Guest {
     /// Body and seat of a craft, as the guest knows it.
     ride: Option<(u32, V3)>,
     supplies: Option<[u16; block::KINDS]>,
+    /// The story as the guest knows it.
+    board: Option<Board>,
     /// The research as the guest knows it.
     research: Option<crate::research::Research>,
+}
+
+/// What guests want from the story. The server only looks whether they may.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Wish {
+    /// Speak to somebody, who trades if the story has no use for them.
+    Speak(u32),
+    Choose(u8),
+    Hush,
+    Read(Cell),
+    /// They want to use an engine whose fire box is cold.
+    Stoke(u32),
+    Angled(crate::angling::News),
 }
 
 /// What the host reads about guests.
@@ -112,8 +128,22 @@ pub struct Server {
     /// Who lies in bed. `morning` is set when the night has passed.
     pub vigil: Vigil,
     pub morning: bool,
+    /// Set while a story is played: what guests want from it, engines that
+    /// are still broken, and whether the track wagon has been drawn.
+    pub story: bool,
+    pub wishes: Vec<(u32, Wish)>,
+    pub cold: Vec<u32>,
+    pub plan: bool,
     /// Changes of the ice the guests know of.
     ice: u32,
+}
+
+/// Somebody with their things, as the story sees them.
+pub struct Member<'a> {
+    pub who: u32,
+    pub at: V3,
+    pub inventory: &'a mut Inventory,
+    pub home: Option<Cell>,
 }
 
 /// Number of the player at the hosting machine.
@@ -135,6 +165,10 @@ impl Server {
             guests: Vec::new(),
             absent: Vec::new(),
             ice: 0,
+            story: false,
+            wishes: Vec::new(),
+            cold: Vec::new(),
+            plan: true,
             survival,
             day_seconds,
             room: GUESTS,
@@ -184,6 +218,7 @@ impl Server {
             bodies: Vec::new(),
             ride: None,
             supplies: None,
+            board: None,
             research: None,
         });
         true
@@ -220,6 +255,47 @@ impl Server {
         self.absent.push(Absent { name: name.clone(), pos: guest.pos, counts: guest.inventory.counts_snapshot(), home: guest.home });
         self.tell(&ToGuest::Left(guest.id), 0);
         self.news.push((name, Notice::Left));
+    }
+
+    /// Everybody who plays the story as a guest.
+    pub fn crew(&mut self) -> impl Iterator<Item = Member<'_>> {
+        self.guests.iter_mut().filter(|g| g.name.is_some()).map(|g| Member { who: g.id, at: g.pos, inventory: &mut g.inventory, home: g.home })
+    }
+
+    /// Somebody of a village and a guest trade.
+    pub fn trade(&mut self, who: u32, with: u32, sim: &mut Sim) {
+        let Some(guest) = self.guests.iter_mut().find(|g| g.id == who) else { return };
+        let inventory = &mut guest.inventory;
+        let Some(speech) = sim.life.talk(with, who, |id| inventory.count(id)) else { return };
+        if speech.thanks {
+            inventory.trade(speech.favour.want, speech.favour.give);
+        }
+        guest.out.extend(ToGuest::Speech(speech).encode());
+        if let Some(chart) = sim.told_way(who, &speech, crate::math::cell(guest.pos)) {
+            guest.out.extend(ToGuest::Found(crate::land::hoard::Found { goods: Vec::new(), chart: Some(chart) }).encode());
+        }
+    }
+
+    /// Something of the story for one player, or for everybody.
+    pub fn cue(&mut self, to: Option<u32>, cue: &Cue) {
+        let bytes = ToGuest::Cue(cue.clone()).encode();
+        for g in self.guests.iter_mut().filter(|g| g.name.is_some() && to.is_none_or(|to| to == g.id)) {
+            g.out.extend_from_slice(&bytes);
+        }
+    }
+
+    /// Guests who have not seen anything of the story yet.
+    pub fn fresh(&self, who: u32) -> bool {
+        self.guests.iter().any(|g| g.id == who && g.board.is_none())
+    }
+
+    /// Show a guest how the story stands, if that has changed.
+    pub fn show(&mut self, who: u32, board: Board) {
+        let Some(g) = self.guests.iter_mut().find(|g| g.id == who) else { return };
+        if g.board.as_ref() != Some(&board) {
+            g.out.extend(ToGuest::Story(board.clone()).encode());
+            g.board = Some(board);
+        }
     }
 
     /// Guests in protective suits.
@@ -449,6 +525,10 @@ impl Server {
                 if !sim.rails.seen.iter().any(|s| s.id == car && length(sub(s.pos, eye)) < REACH + 1.5) {
                     return;
                 }
+                if self.cold.contains(&car) {
+                    self.wishes.push((guest.id, Wish::Stoke(car)));
+                    return;
+                }
                 match sim.rails.handle(guest.id, car, with, guest.inventory.count(with)) {
                     Use::Taken(id, n) => (0..n).for_each(|_| {
                         guest.inventory.spend(id);
@@ -544,8 +624,12 @@ impl Server {
             ToServer::Reel(on) => {
                 if let Some(news) = sim.angling.reel(guest.id, on) {
                     guest.out.extend(ToGuest::Angled(news).encode());
+                    if self.story {
+                        self.wishes.push((guest.id, Wish::Angled(news)));
+                    }
                 }
             }
+            ToServer::Unrail(car) if self.cold.contains(&car) => self.wishes.push((guest.id, Wish::Stoke(car))),
             ToServer::Unrail(car) => {
                 if sim.rails.seen.iter().any(|s| s.id == car && length(sub(s.pos, eye)) < REACH + 1.5) {
                     for (id, n) in sim.rails.take(car).unwrap_or_default() {
@@ -557,20 +641,22 @@ impl Server {
             }
             ToServer::Talk(id) => {
                 let near = sim.life.creatures.iter().any(|c| c.id == id && length(sub(c.pos, guest.pos)) < REACH);
-                let inventory = &mut guest.inventory;
-                if let Some(speech) = near.then(|| sim.life.talk(id, guest.id, |id| inventory.count(id))).flatten() {
-                    if speech.thanks {
-                        inventory.trade(speech.favour.want, speech.favour.give);
-                    }
-                    guest.out.extend(ToGuest::Speech(speech).encode());
-                    if let Some(chart) = sim.told_way(guest.id, &speech, crate::math::cell(guest.pos)) {
-                        guest.out.extend(ToGuest::Found(crate::land::hoard::Found { goods: Vec::new(), chart: Some(chart) }).encode());
-                    }
+                let who = guest.id;
+                match near {
+                    true if self.story => self.wishes.push((who, Wish::Speak(id))),
+                    true => self.trade(who, id, sim),
+                    false => {}
                 }
+            }
+            ToServer::Choose(way) => self.wishes.extend(self.story.then_some((guest.id, Wish::Choose(way)))),
+            ToServer::Hush => self.wishes.extend(self.story.then_some((guest.id, Wish::Hush))),
+            ToServer::Read(c) => {
+                let may = self.story && near(c) && sim.world.get_block(c[0], c[1], c[2]) == block::JOURNAL;
+                self.wishes.extend(may.then_some((guest.id, Wish::Read(c))));
             }
             ToServer::Craft(n) => {
                 let bench = crate::inventory::bench_near(&sim.world, guest.pos);
-                guest.inventory.craft(n as usize, bench, sim.science.research.known | crate::inventory::PLAN);
+                guest.inventory.craft(n as usize, bench, sim.science.research.known | if self.plan { crate::inventory::PLAN } else { 0 });
                 guest.supplies = None;
             }
             ToServer::Chat(text) => {
@@ -740,6 +826,9 @@ impl Server {
                         guest.out.extend(ToGuest::Word(word).encode());
                     }
                     Effect::Angled { person, news } if person == guest.id => {
+                        if self.story {
+                            self.wishes.push((person, Wish::Angled(news)));
+                        }
                         guest.out.extend(ToGuest::Angled(news).encode());
                     }
                     Effect::Impact(hit) if hit.speed > 5.0 && length(sub(hit.pos, add(guest.pos, [0.0, 0.9, 0.0]))) < 1.4 => {

@@ -197,6 +197,8 @@ pub fn read(s: &mut GameState) {
                 News::Night { lies, night } => crate::slumber::hear(s, lies, night),
                 News::Said { from, text } => say(s, &from, &text),
                 News::Speech(speech) => answer(s, speech),
+                News::Story(board) => crate::campaign::hang(s, board),
+                News::Cue(cue) => crate::campaign::perform(s, cue),
                 News::Cannot(why) => refuse(s, why),
                 News::Angled(what) => angled(s, what),
                 News::Word(word) => told(s, word),
@@ -901,6 +903,7 @@ pub fn step(s: &mut GameState) {
         if core::mem::take(&mut server.morning) {
             render::set_day(server.day_seconds, crate::rest::MORNING);
         }
+        crate::campaign::serve(s, server);
         let (lies, night) = server.night(HOST);
         crate::slumber::hear(s, lies, night);
         for (name, notice) in core::mem::take(&mut server.news) {

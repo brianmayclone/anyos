@@ -1,9 +1,11 @@
 //! The wolves of the north: a trail of prints from the last village to their
 //! den. Then they are hunted, kept from the sheep, or led away with meat.
 
-use super::stage::{line, place, say, Stage};
+use super::Campaign;
+use super::stage::{line, place, nearby, Stage};
 use alloc::vec::Vec;
 
+use crate::land::Lines;
 use crate::life::errand::Errand;
 use crate::life::trail::{heading, steps, way, TRAIL};
 use crate::life::{ground, Species};
@@ -59,6 +61,20 @@ fn pasture(world: &World, [wx, wy, wz]: Cell) -> Option<Cell> {
 
 fn flat(at: [i32; 2], p: V3) -> f32 {
     length([at[0] as f32 + 0.5 - p[0], 0.0, at[1] as f32 + 0.5 - p[2]])
+}
+
+/// Where players are looked for: at the next place of the task that is open.
+pub fn places(c: &Campaign, lines: &Lines) -> Vec<[i32; 2]> {
+    let need = c.story.open().flat_map(|t| t.needs).find(|n| matches!(n, Need::Trail(_) | Need::Cull(_) | Need::Raids(_) | Need::Lead(_)));
+    let count = need.map_or(0, |n| c.story.counted(*n) as usize);
+    let at = |i: usize| c.wolves.way.get(i).copied();
+    let place = match need {
+        Some(Need::Trail(_)) => at(count),
+        Some(Need::Cull(_)) => at(TRAIL - 1),
+        Some(Need::Lead(_)) => at(TRAIL + count),
+        _ => c.wolves.pasture.map(|p| [p[0], p[2]]),
+    };
+    place.or_else(|| Some(lines.north()?.village?.pos).map(|p| [p[0], p[2]])).into_iter().collect()
 }
 
 pub fn tick(s: &mut Stage, dt: f32) {
@@ -191,6 +207,6 @@ pub fn tick(s: &mut Stage, dt: f32) {
         _ => {}
     }
     if let Some(words) = words {
-        say(s, words);
+        nearby(s, words);
     }
 }

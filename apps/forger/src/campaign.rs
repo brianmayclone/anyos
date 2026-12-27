@@ -1,7 +1,16 @@
 //! The story in the world: what it keeps while it is played, and how the game
 //! at this machine takes part. The rules stand in `story`, `course` runs them.
 
+#[path = "campaign/board.rs"]
+pub mod board;
+#[path = "campaign/shared.rs"]
+pub mod shared;
+#[cfg(not(test))]
+#[path = "campaign/window.rs"]
+mod window;
+#[path = "campaign/course.rs"]
 pub mod course;
+#[path = "campaign/stage.rs"]
 pub mod stage;
 #[path = "campaign/debts.rs"]
 pub mod debts;
@@ -9,13 +18,21 @@ pub mod debts;
 pub mod rescue;
 #[path = "campaign/wildfire.rs"]
 pub mod wildfire;
+#[path = "campaign/coast.rs"]
 pub mod coast;
+#[path = "campaign/wolves.rs"]
 pub mod wolves;
+#[path = "campaign/ambition.rs"]
 pub mod ambition;
+#[path = "campaign/bonds.rs"]
 pub mod bonds;
+#[path = "campaign/post.rs"]
 pub mod post;
+#[path = "campaign/branch.rs"]
 pub mod branch;
+#[path = "campaign/express.rs"]
 pub mod express;
+#[path = "campaign/second.rs"]
 pub mod second;
 #[path = "campaign/errands.rs"]
 pub mod errands;
@@ -40,20 +57,15 @@ pub mod survey;
 #[path = "campaign/town.rs"]
 pub mod town;
 
-use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::i18n::{t, tf};
 
 use crate::block;
 use crate::math::*;
 use crate::physics::rail::Inspector;
-use crate::session::{place, Session};
-use crate::state::GameState;
 use crate::story::tasks::{Need, Task};
 use crate::story::{Facts, Story, Taker, Who};
 use crate::weather::{Kind, APPROACH};
 
-use stage::{Cue, Line, Part, Stage, Tone, View};
 
 /// Milliseconds a talk stays on the picture, and blocks somebody may go away.
 const LASTS: u32 = 45_000;
@@ -128,10 +140,30 @@ pub struct Campaign {
     pub bonds: bonds::Bonds,
     pub post: post::Post,
     pub coast: coast::Coast,
+    /// Whose part of the story is in place, and those of all others.
+    whose: u32,
+    apart: Vec<(u32, Own)>,
+    /// Looks at the tasks so far.
+    round: u32,
+    /// What a server has told, if this is only the picture a guest has.
+    pub board: Option<crate::net::telling::Board>,
     /// The task somebody keeps on the picture.
     pub pinned: Option<u8>,
     /// When it was last looked at.
     then: u32,
+}
+
+/// What each player has of their own in the story: a talk, and ways and races
+/// that are theirs alone.
+#[derive(Default)]
+struct Own {
+    tale: Option<Tale>,
+    errands: errands::Errands,
+    express: express::Express,
+    post: post::Post,
+    coast: coast::Coast,
+    race: second::Race,
+    rolls: bool,
 }
 
 /// Houses that were built in the first village.
@@ -206,7 +238,35 @@ struct Seen {
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), express: Default::default(), ambition: Default::default(), branch: Default::default(), bonds: Default::default(), post: Default::default(), coast: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), express: Default::default(), ambition: Default::default(), branch: Default::default(), bonds: Default::default(), post: Default::default(), coast: Default::default(), whose: 0, apart: Vec::new(), round: 0, board: None, pinned: None, then: anyos_std::sys::uptime_ms() }
+    }
+
+    /// Put the part of this player in place.
+    fn turn_to(&mut self, who: u32) {
+        if self.whose == who {
+            return;
+        }
+        if self.whose != 0 {
+            let at = self.apart.iter().position(|a| a.0 == who).unwrap_or_else(|| {
+                self.apart.push((who, Own::default()));
+                self.apart.len() - 1
+            });
+            let (id, own) = &mut self.apart[at];
+            *id = self.whose;
+            core::mem::swap(&mut own.tale, &mut self.tale);
+            core::mem::swap(&mut own.errands, &mut self.errands);
+            core::mem::swap(&mut own.express, &mut self.express);
+            core::mem::swap(&mut own.post, &mut self.post);
+            core::mem::swap(&mut own.coast, &mut self.coast);
+            core::mem::swap(&mut own.race, &mut self.second.race);
+            core::mem::swap(&mut own.rolls, &mut self.branch.rolls);
+        }
+        self.whose = who;
+    }
+
+    /// Forget the parts of everybody who has left.
+    fn keep(&mut self, here: &[u32]) {
+        self.apart.retain(|(who, _)| here.contains(who));
     }
 
     fn seen(&self) -> Seen {
@@ -214,149 +274,8 @@ impl Campaign {
     }
 }
 
-/// Play a scene of the story with the player at this machine.
-fn play<R>(s: &mut GameState, scene: impl FnOnce(&mut Stage) -> R) -> R {
-    let (at, who) = (place(s), crate::session::own(s));
-    let mut stage = Stage { sim: &mut s.sim, campaign: &mut s.campaign, beacons: &s.beacons, who, at, inventory: &mut s.inventory, home: s.home, cues: Vec::new() };
-    let out = scene(&mut stage);
-    let cues = stage.cues;
-    cues.into_iter().for_each(|cue| perform(s, cue));
-    out
-}
-
-/// A line in the language of this player.
-fn wording(line: &Line) -> String {
-    let parts: Vec<String> = line.parts.iter().map(|p| match p {
-        Part::Text(text) => String::from(t(text)),
-        Part::Number(n) => alloc::format!("{}", n),
-        Part::Name(name) => name.clone(),
-    }).collect();
-    let shown: Vec<&dyn core::fmt::Display> = parts.iter().map(|p| p as _).collect();
-    tf(line.text, &shown)
-}
-
-fn sound(tone: Tone) -> &'static [libsynth::Layer] {
-    use crate::audio::sounds;
-    match tone {
-        Tone::PickUp => sounds::PICK_UP,
-        Tone::Voice => sounds::VILLAGER,
-        Tone::Saw => sounds::SAW,
-        Tone::Splash => sounds::SPLASH,
-    }
-}
-
-/// Show or play what the story tells.
-fn perform(s: &mut GameState, cue: Cue) {
-    match cue {
-        Cue::Say(who, line) => crate::session::say(s, t(who), &wording(&line)),
-        Cue::Near(tone, volume) => _ = s.sound.as_mut().map(|a| a.near(sound(tone), volume)),
-        Cue::At(tone, pos, volume, reach) => _ = s.sound.as_mut().map(|a| a.at(sound(tone), pos, volume, reach)),
-        Cue::Hour(hour) => crate::render::set_day(s.settings.day_seconds(), hour),
-    }
-}
-
-/// The letter a story begins with.
-pub fn greet(s: &mut GameState) {
-    if s.campaign.as_ref().is_some_and(|c| c.story == Story::default()) {
-        play(s, |s| course::tale(s, Speaker::Letter, None));
-    }
-}
-
-/// Somebody still reads the letter; nothing hunts them until then.
-pub fn reads(s: &GameState) -> bool {
-    s.campaign.as_ref().and_then(|c| c.tale.as_ref()).is_some_and(|t| t.who == Speaker::Letter)
-}
-
-/// Somebody was spoken to. False if they have no part in what is open; then
-/// they trade like everybody else.
-pub fn speak(s: &mut GameState, id: u32) -> bool {
-    !matches!(s.session, Session::Guest { .. }) && play(s, |s| course::speak(s, id))
-}
-
-/// Whether numbers choose an answer now.
-pub fn asks(s: &GameState) -> Option<u8> {
-    s.campaign.as_ref().and_then(course::asks)
-}
-
-/// Answer the question on the picture.
-pub fn choose(s: &mut GameState, way: u8) -> bool {
-    play(s, |s| course::choose(s, way))
-}
-
-/// Close the talk. False if there is none.
-pub fn close(s: &mut GameState) -> bool {
-    s.campaign.as_mut().is_some_and(sun::skip) || s.campaign.as_mut().is_some_and(|c| c.tale.take().is_some())
-}
-
-/// The engine stands cold until its boiler is mended.
-pub fn cold(s: &mut GameState, car: u32) -> bool {
-    play(s, |s| course::cold(s, car))
-}
-
-/// What can be made: topics that were found out, and the plan of the track
-/// wagon, which Jorin has to draw first.
-pub fn known(s: &GameState) -> u32 {
-    let drawn = s.campaign.as_ref().is_none_or(|c| c.story.is_done(crate::story::tasks::WAGON));
-    s.sim.science.research.known | if drawn { crate::inventory::PLAN } else { 0 }
-}
-
-/// Twice a second.
-pub fn tick(s: &mut GameState) {
-    play(s, course::tick);
-}
-
-/// Open the diary in a cell.
-pub fn read(s: &mut GameState, at: crate::physics::Cell) {
-    play(s, |s| ruin::read(s, at));
-}
-
-/// Somebody has a fish on the line.
-pub fn angled(s: &mut GameState, news: &crate::angling::News) {
-    play(s, |s| coast::angled(s, news));
-}
-
-/// Somebody has come to an old place.
-pub fn arrived(s: &mut GameState, kind: crate::land::Kind) {
-    play(s, |s| errands::arrived(s, kind));
-}
-
-/// How thick the fog of the plant is at a place, 0 to 1.
-pub fn mist(s: &GameState, at: V3) -> f32 {
-    s.campaign.as_ref().map_or(0.0, |c| ruin::mist(c, at))
-}
-
-/// What a finished task sets going, for scenes that begin after it.
-pub fn after(s: &mut GameState, task: u8) {
-    play(s, |s| course::after(s, task));
-}
-
-/// The ways to the north that are on the map now, with marks left to do.
-pub fn ways(s: &GameState) -> Vec<(&survey::Route, u16)> {
-    s.campaign.as_ref().map_or_else(Vec::new, survey::shown)
-}
-
-/// Places the open tasks lead to.
-pub fn targets(s: &GameState) -> Vec<targets::Target> {
-    s.campaign.as_ref().map_or_else(Vec::new, |c| targets::of(c, &s.sim))
-}
-
-/// Run `f` with what the tasks look at.
-pub fn with_facts<R>(s: &GameState, f: impl FnOnce(&Facts) -> R) -> R {
-    let seen = s.campaign.as_ref().map_or(Seen::default(), Campaign::seen);
-    let view = View { sim: &s.sim, who: crate::session::own(s), at: place(s), inventory: &s.inventory, cab: crate::session::engine(s) };
-    course::facts(view, seen, f)
-}
-
-/// A new world with a story in it. The train is there, but cold and empty.
-pub fn create(seed: u32) -> Option<crate::save::WorldSummary> {
-    let of = crate::land::for_story(seed);
-    let mut trains = crate::physics::train::Rails::at_the_station(&crate::world::World::with_land(of.seed, of.land));
-    for car in trains.iter_mut().flat_map(|t| &mut t.cars) {
-        (car.coal, car.water, car.load) = (0, 0.0, (block::AIR, 0));
-    }
-    let name = String::from(t("The last rail"));
-    crate::save::create(&name, of, true, trains, Some(Story::default()))
-}
+#[cfg(not(test))]
+pub use window::*;
 
 fn floor3(p: V3) -> [i32; 3] {
     p.map(floor)

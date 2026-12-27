@@ -1,7 +1,7 @@
 //! The line to the north before it is built: where the stakes of both ways
 //! belong, which of them stand, and how far the rails follow a way.
 
-use super::stage::{line, place, say, Stage};
+use super::stage::{line, place, tell, Stage};
 use alloc::vec::Vec;
 
 use super::Campaign;
@@ -110,6 +110,6 @@ pub fn tick(s: &mut Stage) {
         }
     }
     for (n, name) in news {
-        say(s, line("{}: stake {} of {} stands.").text(name).number(n).number(MARKS as u32));
+        tell(s, line("{}: stake {} of {} stands.").text(name).number(n).number(MARKS as u32));
     }
 }

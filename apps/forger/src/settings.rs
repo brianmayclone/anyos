@@ -156,6 +156,23 @@ fn schema() -> ServiceSchema<'static> {
     ServiceSchema::new("forger", &FORGER_SETTINGS_MANIFEST)
 }
 
+/// A name for somebody who has not chosen one yet. It is kept, so that the
+/// next server knows them by the same.
+fn first_name() -> String {
+    #[cfg(any(target_os = "none", feature = "native"))]
+    let been = crate::net::keys::read(crate::net::keys::PLAYER).is_some();
+    #[cfg(not(any(target_os = "none", feature = "native")))]
+    let been = false;
+    let mut buf = [0u8; 64];
+    let len = anyos_std::env::get("USER", &mut buf) as usize;
+    let login = buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
+    let mut dice = [0; 4];
+    anyos_std::sys::random(&mut dice);
+    let name = crate::net::naming::first(been, login, anyos_std::i18n::t("Player"), u32::from_le_bytes(dice));
+    let _ = schema().write_string("config/player_name", &name);
+    name
+}
+
 impl GameSettings {
     /// `gpu` decides what stays on where the player has not chosen.
     pub fn load(gpu: bool) -> Self {
@@ -206,7 +223,7 @@ impl GameSettings {
             updates: schema().read_bool("config/updates").unwrap_or(true),
             lessons: schema().read_i64("config/lessons").unwrap_or(0) as u8,
             weather: schema().read_bool("config/weather").unwrap_or(true),
-            player_name: text("config/player_name"),
+            player_name: Some(text("config/player_name")).filter(|n| !n.is_empty()).unwrap_or_else(first_name),
         }
     }
 
@@ -279,15 +296,10 @@ impl GameSettings {
 
     /// Name others see.
     pub fn name(&self) -> String {
-        if !self.player_name.is_empty() {
-            return self.player_name.clone();
+        if self.player_name.is_empty() {
+            return String::from(anyos_std::i18n::t("Player"));
         }
-        let mut buf = [0u8; 64];
-        let len = anyos_std::env::get("USER", &mut buf) as usize;
-        match buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()) {
-            Some(name) if !name.is_empty() => String::from(name),
-            _ => String::from(anyos_std::i18n::t("Player")),
-        }
+        self.player_name.clone()
     }
 
     pub fn day_seconds(&self) -> u32 {

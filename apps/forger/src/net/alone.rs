@@ -1,5 +1,5 @@
 //! A server without a window: Forger --server [--world=NAME] [--creative]
-//! [--port=NUMBER]. Everything else stands in `server.conf` beside the worlds;
+//! [--story] [--port=NUMBER]. Everything else stands in `server.conf` beside the worlds;
 //! the file is written at the first start. Forger --tell=stop gives an order to
 //! the running server, see `orders`.
 
@@ -13,11 +13,18 @@ use super::lan::Door;
 use super::orders::Order;
 use super::rules::Rules;
 use super::server::{Absent, Notice, Server};
+use super::telling::Cue;
+use crate::beacon::Beacons;
+use crate::campaign::{course, shared, Campaign};
 use crate::math::floor;
+use crate::story::tasks;
 use crate::sim::Sim;
 use crate::survival::{Clock, STEP};
 use crate::world::World;
 use crate::{render, save, saver};
+
+/// Steps between two looks at the tasks of the story.
+const LOOK: u32 = 30;
 
 /// True if the server was ended on purpose, false if it could not start.
 pub fn run(options: &str) -> bool {
@@ -37,10 +44,11 @@ pub fn run(options: &str) -> bool {
     if options.split_whitespace().any(|arg| arg == "--creative") {
         rules.survival = false;
     }
+    rules.story |= options.split_whitespace().any(|arg| arg == "--story");
     let (name, survival) = (rules.world.as_str(), rules.survival);
     let known = save::load_world_summaries().into_iter().find(|w| w.name == name || w.id == name);
     let seed = anyos_std::sys::uptime_ms().wrapping_mul(1664525).wrapping_add(1013904223);
-    let Some(summary) = known.or_else(|| save::create_world(name, seed, survival)) else {
+    let Some(summary) = known.or_else(|| if rules.story { crate::campaign::create(name, seed) } else { save::create_world(name, seed, survival) }) else {
         anyos_std::println!("forger: the world could not be created");
         return false;
     };
@@ -54,13 +62,14 @@ pub fn run(options: &str) -> bool {
     world.load_start();
     world.hosting = true;
     let mut sim = Sim::new(world);
-    if let Some(weather) = snapshot.weather {
-        weather.restore(&mut sim.weather);
+    snapshot.wake(&mut sim);
+    let mut campaign = snapshot.story.take().map(Campaign::new);
+    if let Some(c) = &campaign {
+        let done = tasks::all().filter(|t| c.story.is_done(t.number)).count();
+        anyos_std::println!("forger: the campaign stands in chapter {}, {} tasks are done", c.story.chapter(), done);
     }
-    sim.life.village.done = core::mem::take(&mut snapshot.favours);
-    sim.life.village.markets = core::mem::take(&mut snapshot.markets);
-    sim.life.lore = core::mem::take(&mut snapshot.lore);
-    sim.rails.trains = core::mem::take(&mut snapshot.trains);
+    let mut beacons = Beacons::default();
+    let mut look = 0;
     let names = alloc::format!("worlds/{}/names.txt", summary.id);
     let Some(mut door) = Door::open(rules.clone(), &names, None) else {
         anyos_std::println!("forger: port {} is taken, or there is no key for this server", rules.port);
@@ -104,6 +113,20 @@ pub fn run(options: &str) -> bool {
             sim.world.stream_around(&around, 2, |_, _| {});
             effects.extend(sim.step(&people, render::dark(hour), STEP));
             server.step(&mut sim, &effects, None, hour, STEP);
+            // The story goes on with whoever is there.
+            let mut cues = shared::serve(&mut sim, &mut campaign, &beacons, None, &mut server);
+            look += 1;
+            if look >= LOOK {
+                look = 0;
+                beacons.look(&sim.world, now);
+                cues.extend(shared::act(&mut sim, &mut campaign, &beacons, None, Some(&mut server), course::tick).1);
+                shared::show(&mut sim, &mut campaign, &beacons, &mut server);
+            }
+            for cue in cues {
+                if let Cue::Hour(hour) = cue {
+                    render::set_day(rules.day, hour);
+                }
+            }
         }
         if core::mem::take(&mut server.morning) {
             render::set_day(rules.day, crate::rest::MORNING);
@@ -141,13 +164,9 @@ pub fn run(options: &str) -> bool {
         if (save_now && !saver::busy()) || ending {
             saved = now;
             wanted = false;
-            snapshot.modifications = sim.moored();
+            snapshot.keep(&sim);
+            snapshot.story = campaign.as_ref().map(|c| c.story.clone());
             snapshot.guests = everybody(&server);
-            snapshot.trains = sim.rails.trains.clone();
-            snapshot.favours = sim.life.village.done.clone();
-            snapshot.markets = sim.life.village.markets.clone();
-            snapshot.lore = sim.life.lore.clone();
-            snapshot.weather = Some(save::WeatherSnapshot::of(&sim.weather));
             saver::begin(snapshot.clone());
             if ending {
                 let done = saver::settle() == Some(true);

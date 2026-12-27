@@ -1,10 +1,12 @@
 //! The seventh chapter in the world: the lower houses at the water, whether
 //! their dams would hold, and the night in which the river comes.
 
-use super::stage::{line, place, say, Cue, Line, Stage, Tone};
+use super::Campaign;
+use super::stage::{line, place, tell, Cue, Line, Stage, Tone};
 use alloc::vec::Vec;
 
 use super::{course::near_stop, night};
+use crate::land::Lines;
 use crate::block;
 use crate::land::shore::{self, Yard, DEEP, LONG};
 use crate::life::homes;
@@ -89,6 +91,11 @@ fn ruin(world: &mut World, yard: &Yard) {
     world.sweep(&gone);
 }
 
+/// Where players are looked for.
+pub fn places(c: &Campaign, _: &Lines) -> Vec<[i32; 2]> {
+    c.flood.yards.iter().map(|y| y.middle()).map(|p| [p[0], p[2]]).collect()
+}
+
 pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
     let Some(c) = &mut s.campaign else { return };
@@ -111,13 +118,15 @@ pub fn tick(s: &mut Stage, dt: f32) {
     }
     let news = if flood { night(s, dt) } else { None };
     if let Some(news) = news {
-        say(s, news);
+        tell(s, news);
     }
     let Some(c) = &mut s.campaign else { return };
     c.flood.wait = c.flood.wait.wrapping_add(1);
     if c.flood.wait % REST != 0 {
         return;
     }
+    let beds = s.beds();
+    let Some(c) = &mut *s.campaign else { return };
     let world = &s.sim.world;
     let close = |y: &Yard| length(sub(y.middle().map(|v| v as f32), at)) < NEAR && loaded(world, y);
     let mut news = None;
@@ -132,11 +141,11 @@ pub fn tick(s: &mut Stage, dt: f32) {
         let get = |c: [i32; 3]| world.get_block(c[0], c[1], c[2]);
         c.flood.weak = found.and_then(|w| dam::gap(&get, &w)).filter(|_| dams || flood);
         if lower && i == 0 {
-            c.flood.lower = homes::around(world, yard.middle(), VILLAGE, s.home).0.len() as u16;
+            c.flood.lower = homes::around(world, yard.middle(), VILLAGE, &beds).0.len() as u16;
         }
     }
     if let Some(news) = news {
-        say(s, line(news));
+        tell(s, line(news));
     }
 }
 
@@ -194,7 +203,7 @@ fn takes(s: &mut Stage, held: Option<u8>) -> Option<Line> {
             let through = leaks.unwrap_or_else(|| (0..DEEP).map(|b| yard.at(LONG / 2, b, 0)).map(|c| [c[0], c[2]]).collect());
             burst(world, &through);
             ruin(world, yard);
-            s.cues.push(Cue::At(Tone::Splash, yard.middle().map(|v| v as f32), 1.5, 90.0));
+            s.all(Cue::At(Tone::Splash, yard.middle().map(|v| v as f32), 1.5, 90.0));
         }
     }
     if held == Some(1) {

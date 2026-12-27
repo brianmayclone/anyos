@@ -2,7 +2,7 @@
 //! them stands.
 
 
-use super::stage::{line, place, say, Stage};
+use super::stage::{line, place, tell, Stage};
 use super::{floor3, survey, Campaign};
 use crate::land::Lines;
 use crate::life::depot;
@@ -55,7 +55,7 @@ pub fn tick(s: &mut Stage) {
         c.stations.built[which as usize] = stands;
         for (bit, part) in [(depot::HALL, "The waiting room is ready."), (depot::STORE, "The store is ready."), (depot::SHED, "The engine shed is ready.")] {
             if new & bit != 0 {
-                say(s, line("{}: {}").text(name(which)).text(part));
+                tell(s, line("{}: {}").text(name(which)).text(part));
             }
         }
     }

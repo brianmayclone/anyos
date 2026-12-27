@@ -30,7 +30,7 @@ pub fn last_rail(s: &mut GameState) -> Demo {
 /// The first chapter: the letter, everybody of the story is spoken to, gets
 /// what they wait for, and the first question is answered.
 pub fn first_chapter(s: &mut GameState) -> Demo {
-    if let Some(world) = crate::campaign::create(42) {
+    if let Some(world) = crate::campaign::create("The last rail", 42) {
         crate::menu::open_world(s, &world.id);
     }
     Demo::of(Scene::Chapter)
