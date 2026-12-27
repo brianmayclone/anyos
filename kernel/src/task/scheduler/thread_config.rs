@@ -88,6 +88,18 @@ pub fn set_thread_abi(tid: u32, abi: AbiPersonality) {
             sched.threads[idx].linux_job = job;
         }
         let thread = &mut sched.threads[idx];
+        // Shared memory of Mac programs takes a descriptor for each piece. What
+        // such a program starts besides others of its kind has the usual limit.
+        let mac = abi == AbiPersonality::MacX86_64;
+        if mac || thread.abi == AbiPersonality::MacX86_64 {
+            let mut table = thread.fd_table.lock();
+            // What a program chose itself stays.
+            if !mac {
+                table.limit = table.hard_limit.min(crate::fs::fd_table::MAX_FDS);
+            } else if table.limit == crate::fs::fd_table::MAX_FDS {
+                table.limit = table.hard_limit;
+            }
+        }
         thread.abi = abi;
         if abi.is_linux() {
             thread.linux_identity.init_fs();

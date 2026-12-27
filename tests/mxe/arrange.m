@@ -82,8 +82,14 @@ static void shortcuts(void) {
   for (int i = 0; i < 2; i++) [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:i ? NSEventModifierFlagCommand : 0 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0]];
   CHECK(w->asked == 1 && p->asked == 1 && p->pressed == 1); [w close];
 }
+// The window of an alert is asked for before the alert has its text and its buttons.
+static NSUInteger texts(NSView *v, NSString *t) { NSUInteger n = 0; for (NSView *x in v.subviews) n += [x isKindOfClass:[NSTextField class]] && [((NSTextField *)x).stringValue isEqual:t]; return n; }
+static void alerts(void) {
+  NSAlert *a = [NSAlert new]; a.window.title = @"Title"; NSView *v = a.window.contentView; a.messageText = @"Save it?"; a.informativeText = @"It is new."; [a addButtonWithTitle:@"Save"]; [a addButtonWithTitle:@"Discard"];
+  for (int i = 0; i < 2; i++) { [a layout]; CHECK(a.window.contentView == v && a.buttons.count == 2 && [a.buttons[1] superview] == v && texts(v, @"Save it?") == 1 && texts(v, @"It is new.") == 1 && !texts(v, @"Alert") && v.subviews.count == 4); }
+}
 static void ordering(void) {
-  shortcuts();
+  shortcuts(); alerts();
   Ordered *w = [[Ordered alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO;
   CHECK(w.occlusionState == 0x2000);
   [w makeKeyAndOrderFront:nil]; CHECK(w->shown == 1 && w.visible && w.occlusionState == (0x2000 | NSWindowOcclusionStateVisible));

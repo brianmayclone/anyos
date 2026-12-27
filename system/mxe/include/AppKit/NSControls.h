@@ -118,5 +118,6 @@ enum { NSAlertFirstButtonReturn = 1000, NSAlertSecondButtonReturn, NSAlertThirdB
 @property (readonly, strong, nullable) NSButton *suppressionButton;
 - (NSButton *)addButtonWithTitle:(NSString *)t; - (NSModalResponse)runModal;
 - (void)beginSheetModalForWindow:(NSWindow *)w completionHandler:(void (^_Nullable)(NSModalResponse r))h;
+- (void)layout;
 @end
 NS_ASSUME_NONNULL_END
