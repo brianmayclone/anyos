@@ -499,3 +499,14 @@ u32 wxe_menu_count(void) {
 }
 #endif
 #include "menu_info64.h"
+
+// The desktop draws menus in its own colors and scrolls long ones itself.
+// Other settings would change what a program is told, so they are refused.
+typedef struct { u32 size, mask, style, max_height; void *background; u32 help; uintptr_t data; } MenuInfo;
+int WIN(SetMenuInfo, 8) SetMenuInfo(uintptr_t h, const MenuInfo *info) {
+    enum { MAX_HEIGHT = 1, BACKGROUND = 2, HELP = 4, SUBMENUS = 0x80000000u };
+    if (!IsMenu(h)) return SetLastError(1401), 0;
+    if (!info || info->size != sizeof *info) return SetLastError(87), 0;
+    if (info->mask & ~(MAX_HEIGHT | BACKGROUND | HELP | SUBMENUS)) return SetLastError(50), 0;
+    return 1;
+}

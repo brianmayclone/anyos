@@ -141,3 +141,9 @@ int WIN(AnimateWindow, 12) AnimateWindow(u32 h, u32 time, u32 flags) {
     ShowWindow(h, flags & 0x10000 ? 0 : flags & 0x20000 ? 5 : 8);
     return 1;
 }
+// The desktop draws menu bars, their places are not known here. Programs that
+// paint the bar themselves leave it alone after this answer.
+int WIN(GetMenuBarInfo, 16) GetMenuBarInfo(u32 h, int object, int item, const u32 *info) {
+    (void)object, (void)item;
+    return fail(!IsWindow(h) ? 1400 : !info || info[0] != 48 ? 87 : 50);
+}
