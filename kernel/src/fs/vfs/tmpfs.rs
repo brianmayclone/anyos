@@ -801,8 +801,12 @@ impl Volume {
         };
         let st = node.stat();
         let position = if flags.append { st.size } else { 0 };
+        let many = crate::task::scheduler::current_fd_many();
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
+        if !state.has_slot(many) {
+            return Err(FsError::TooManyOpenFiles);
+        }
         let fd = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         state.open_files[fd as usize] = Some(OpenFile {
             dos_attrs: 0,

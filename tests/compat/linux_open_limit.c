@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 #define CHECK(x) do { if (!(x)) { printf("linux_open_limit: FAIL line %d: %s (%s)\n", __LINE__, #x, strerror(errno)); return 1; } } while (0)
-#define HIGH 2500
+#define HIGH 5000
 
 static int set(rlim_t cur, rlim_t max) {
     struct rlimit l = {cur, max};
@@ -46,15 +46,25 @@ static int limits(const char *self) {
     CHECK(pipe2(end, 0) == -1 && errno == EMFILE);
     CHECK(!syscall(SYS_close_range, 3, ~0u, 0));
 
-    CHECK(!set(3000, l.rlim_max) && now().rlim_cur == 3000);
+    CHECK(!set(6000, l.rlim_max) && now().rlim_cur == 6000);
     CHECK(!pipe(end) && dup2(end[0], HIGH) == HIGH && write(end[1], "ab", 2) == 2);
-    CHECK(fill(self) == 2999 && errno == EMFILE);
-    CHECK(dup2(end[0], 3000) == -1 && errno == EBADF);
-    CHECK(fcntl(end[0], F_DUPFD, 3000) == -1 && errno == EINVAL);
+    CHECK(fill(self) == 5999 && errno == EMFILE);
+    CHECK(dup2(end[0], 6000) == -1 && errno == EBADF);
+    CHECK(fcntl(end[0], F_DUPFD, 6000) == -1 && errno == EINVAL);
+    // With all these files open: the limit and the files go on to a child and a new program.
+    int status;
+    char most[24];
+    snprintf(most, sizeof most, "%lu", (unsigned long)l.rlim_max);
+    pid_t child = fork();
+    if (!child) {
+        execl(self, self, "6000", most, "high", NULL);
+        _exit(9);
+    }
+    CHECK(waitpid(child, &status, 0) == child && status == 0);
     // Waiting for many files at once
-    static struct pollfd many[2900];
-    for (int i = 0; i < 2900; i++) many[i] = (struct pollfd){i == 2899 ? HIGH : -1, POLLIN, 0};
-    CHECK(poll(many, 2900, 1000) == 1 && many[2899].revents == POLLIN);
+    static struct pollfd many[5900];
+    for (int i = 0; i < 5900; i++) many[i] = (struct pollfd){i == 5899 ? HIGH : -1, POLLIN, 0};
+    CHECK(poll(many, 5900, 1000) == 1 && many[5899].revents == POLLIN);
     static unsigned long bits[8192 / (8 * sizeof(long))];
     const int word = 8 * sizeof(long);
     bits[HIGH / word] = 1ul << HIGH % word;
@@ -91,8 +101,7 @@ static int limits(const char *self) {
     CHECK(!pthread_create(&thread, NULL, ask, NULL) && !pthread_join(thread, &result) && !result);
     CHECK(prlimit(4194000, RLIMIT_NOFILE, NULL, &old) == -1 && errno == ESRCH);
     CHECK(syscall(SYS_setrlimit, 16, &want) == -1 && errno == EINVAL);
-    int status;
-    pid_t child = fork();
+    child = fork();
     if (!child) {
         execl(self, self, "400", "5000", NULL);
         _exit(9);
@@ -128,7 +137,8 @@ static int crowd(const char *self, int pipes) {
     return 0;
 }
 int main(int argc, char **argv) {
-    if (argc == 3) {
+    if (argc >= 3) {
+        if (argc == 4 && fcntl(HIGH, F_GETFD) == -1) return 2;
         rlim_t cur = strtoul(argv[1], 0, 10), max = strtoul(argv[2], 0, 10);
         if (now().rlim_cur != cur || now().rlim_max != max) return 1;
         return geteuid() && (set(cur, max + 1) != -1 || errno != EPERM);

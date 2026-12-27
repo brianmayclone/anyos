@@ -1286,10 +1286,11 @@ fn prepare_detached_open(path: &str, flags: FileFlags) -> Result<Option<Detached
         return Ok(None);
     }
 
+    let many = crate::task::scheduler::current_fd_many();
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
-    if !state.has_slot() {
+    if !state.has_slot(many) {
         return Err(FsError::TooManyOpenFiles);
     }
 
@@ -1975,18 +1976,16 @@ impl VfsState {
             .map(|(_, d)| Arc::clone(d))
     }
 
-    /// Can the current process take another place?
-    fn has_slot(&self) -> bool {
+    /// Can a process take another place? `many` is its `current_fd_many()`, asked
+    /// before the VFS lock, as that takes the lock of its descriptor table.
+    fn has_slot(&self, many: bool) -> bool {
         let left = MAX_OPEN_FILES - self.open_files.len() + self.free_slots.len();
-        left > KEPT_FREE || left > 0 && !crate::task::scheduler::current_fd_many()
+        left > if many { KEPT_FREE } else { 0 }
     }
 
     /// Allocate a free slot in the global open_files table. O(1) via free stack.
     /// Returns the slot index (global_id), or None if the table is full.
     fn alloc_slot(&mut self) -> Option<u32> {
-        if !self.has_slot() {
-            return None;
-        }
         // Fast path: pop from free stack (O(1))
         if let Some(idx) = self.free_slots.pop() {
             return Some(idx);
@@ -2508,10 +2507,11 @@ fn open_backing(
         return insert_detached_open(result);
     }
 
+    let many = crate::task::scheduler::current_fd_many();
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
-    if !state.has_slot() {
+    if !state.has_slot(many) {
         return Err(FsError::TooManyOpenFiles);
     }
 
