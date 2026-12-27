@@ -12,10 +12,12 @@ mod crash;
 mod desktop;
 mod dock;
 mod get;
+mod handover;
 mod install;
 mod keys;
 mod microphone;
 mod shared;
+mod unpacked;
 mod window;
 
 anyos_std::entry!(main);
@@ -106,8 +108,8 @@ fn run(words: &[&str]) -> u32 {
     if let Some(name) = name {
         env.push(format!("MXE_DISPLAY={}", name));
     }
-    let home = env.iter().find_map(|e| e.strip_prefix("HOME=")).unwrap_or("/");
-    let report = crash::Report::of(words[0], home);
+    let home: String = env.iter().find_map(|e| e.strip_prefix("HOME=")).unwrap_or("/").into();
+    let report = crash::Report::of(words[0], &home);
     if let Some(report) = &report {
         env.push(format!("MXE_REPORT={}", report.path()));
     }
@@ -117,7 +119,7 @@ fn run(words: &[&str]) -> u32 {
         println!("mxe: cannot start {}", words[0]);
         return 126;
     }
-    let status = desktop::serve(tid, words[0], listener);
+    let status = desktop::serve(tid, words[0], listener, &home);
     if let Some(report) = report {
         report.show(status);
     }
@@ -144,16 +146,34 @@ fn launched(line: &str) -> Option<(String, String)> {
     (rest.is_empty() || rest.starts_with(' ')).then(|| (dir.into(), rest.trim().into()))
 }
 
+/// `launch "BUNDLE" /FILE`: the path is the rest of the line as it is, with its
+/// spaces and quotation marks.
+fn opened(line: &str) -> Option<(&str, &str)> {
+    let (app, file) = line.strip_prefix("launch \"")?.split_once("\" ")?;
+    let file = file.trim_start();
+    file.starts_with('/').then_some((app, file))
+}
+
 /// Hands over to the installed `mxe`, so that copies need no update.
 fn launch(dir: &str, files: &str) -> ! {
     let tid = process::spawn_here("/System/bin/mxe", &format!("mxe launch \"{}\" {}", dir, files));
     process::exit(if tid == 0 || tid == u32::MAX { 126 } else { process::waitpid(tid) })
 }
 
+/// The folder of the user.
+fn home() -> String {
+    environment().iter().find_map(|e| e.strip_prefix("HOME=")).unwrap_or("/").into()
+}
+
 /// Starts an installed application from the desktop, where nobody can read
-/// what it prints.
+/// what it prints. A document goes to the application that runs already.
 fn start(app: &str, files: &[&str]) -> Result<u32, String> {
     let program = install::program(app)?;
+    if let [file] = files {
+        if file.starts_with('/') && handover::offer(&home(), program.split("/Contents/").next().unwrap_or(app), file) {
+            return Ok(0);
+        }
+    }
     let mut args = Vec::from([program.as_str()]);
     args.extend_from_slice(files);
     let status = run(&args);
@@ -176,6 +196,13 @@ fn main() {
     let raw = process::args(&mut buf);
     if raw.starts_with('/') {
         return window::show(raw);
+    }
+    if let Some((app, file)) = opened(raw) {
+        match start(app, &[file]) {
+            Ok(status) => process::exit(status),
+            Err(message) => println!("mxe: {}", message),
+        }
+        process::exit(1)
     }
     // The tokenizer returns one char for each byte of the command line.
     let words: Vec<String> = anyos_std::args::tokenize(raw)

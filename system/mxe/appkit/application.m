@@ -81,6 +81,7 @@ static void received(const Event *event, const char *text) { opening = YES; chec
   if (e->kind == EVENT_PRINTED) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ NSWindow *w = [NSApp windowWithWindowNumber:copy.window]; if ([w isKindOfClass:[MXEPrintDialog class]]) [(MXEPrintDialog *)w _printed:t event:&copy]; }); return; }
   if (e->kind == EVENT_PICKED) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ NSWindow *w = [NSApp windowWithWindowNumber:copy.window]; if ([w isKindOfClass:[NSSavePanel class]]) [(NSSavePanel *)w _picked:t]; }); return; }
   for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if ([w windowNumber] == (NSInteger)e->window) { [[w retain] autorelease]; if (e->kind == EVENT_KEY) [queue addObject:key_event(e, w)]; else later(^{ [w _event:&copy]; }); return; }
+  if (e->kind == EVENT_OPEN) { NSString *t = [NSString stringWithUTF8String:text]; if (t) later(^{ [(id)NSApp _openFiles:[NSArray arrayWithObject:t]]; }); return; }
   if (e->kind == EVENT_CLOSE && !e->window) { [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0]; return; }
   NSView *v = [parts() objectForKey:[NSNumber numberWithUnsignedInt:e->window]]; if (!v) return; [[v retain] autorelease]; if (e->kind == EVENT_MOUSE || e->kind == EVENT_SCROLL) { NSEvent *n = mouse_event(e, v), *l = [queue lastObject]; if (l && ![l isKindOfClass:[Turn class]] && l->_type == n->_type && l->_view == v && (n->_type == NSEventTypeMouseMoved || n->_type == NSEventTypeLeftMouseDragged)) { n->_dx += l->_dx; n->_dy += l->_dy; [queue removeLastObject]; } [queue addObject:n]; } else if (e->kind == EVENT_CONTROL) { NSString *s = [NSString stringWithUTF8String:text]; later(^{ if (!v->_number) return; NSWindow *m = [NSApp modalWindow]; if (m && v->_window != m) [v _describe]; else [v _used:&copy text:s]; }); }
 } }
@@ -93,6 +94,7 @@ static void arrived(void) { if (!display_read()) { CFRunLoopStop(CFRunLoopGetMai
 @interface NSApplication () { @public __weak id _delegate; NSMenu *_menu, *_windowsMenu, *_services, *_help, *_dock; NSWindow *_modal; NSEvent *_current; BOOL _running, _ready, _active, _ending; NSModalResponse _code; NSApplicationActivationPolicy _policy; NSMutableArray *_shown; }
 - (void)_modalFirst;
 @end
+@interface NSAppleEventManager (MXEDocuments) - (BOOL)_openFiles:(NSArray *)files; @end
 @interface NSView (MXEKeys) - (BOOL)_wantsKeyDownForEvent:(NSEvent *)e; @end
 // A shortcut that no menu takes becomes one with Control, as terminals expect
 // it. Browsers look at the Command key themselves and say so, programs with Qt
@@ -131,10 +133,18 @@ KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMe
   if (_ready) return; _ready = YES; [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillFinishLaunchingNotification object:self];
   later(^{ [self _launched]; }); later(^{ [self _activate]; });
 }
+// The documents of the start, and those that the user opens later. An own handler
+// of the program comes first, then the newest of the methods that it has.
+- (void)_openFiles:(NSArray *)files {
+  if ([[NSAppleEventManager sharedAppleEventManager] _openFiles:files]) return;
+  if ([_delegate respondsToSelector:@selector(application:openURLs:)]) { NSMutableArray *a = [NSMutableArray array]; for (NSString *f in files) [a addObject:[NSURL fileURLWithPath:f]]; [_delegate application:self openURLs:a]; }
+  else if ([_delegate respondsToSelector:@selector(application:openFiles:)]) [_delegate application:self openFiles:files];
+  else if ([_delegate respondsToSelector:@selector(application:openFile:)]) for (NSString *f in files) [_delegate application:self openFile:f];
+}
 - (void)_launched {
   NSMutableArray *files = [NSMutableArray array]; NSArray *a = [[NSProcessInfo processInfo] arguments]; NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
   if (![d objectForKey:@"NSTreatUnknownArgumentsAsOpen"] || [d boolForKey:@"NSTreatUnknownArgumentsAsOpen"]) for (NSUInteger i = 1; i < [a count]; i++) if ([[a objectAtIndex:i] hasPrefix:@"/"]) [files addObject:[a objectAtIndex:i]];
-  if ([files count]) { if ([_delegate respondsToSelector:@selector(application:openFiles:)]) [_delegate application:self openFiles:files]; else if ([_delegate respondsToSelector:@selector(application:openFile:)]) for (NSString *f in files) [_delegate application:self openFile:f]; }
+  if ([files count]) [self _openFiles:files];
   else if (![_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)] || [_delegate applicationShouldOpenUntitledFile:self]) { if ([_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)]) [_delegate applicationOpenUntitledFile:self]; }
   [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidFinishLaunchingNotification object:self];
 }

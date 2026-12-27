@@ -7,7 +7,7 @@
 //! `Contents` it gets the three files that anyOS expects of an application:
 //! `Info.conf`, `Icon.ico` and `Launch`. It is prepared in a hidden folder
 //! and appears under its name only when it is complete.
-use crate::shared;
+use crate::{shared, unpacked};
 use anyos_std::{authorization::Action, format, fs, println, process, Box, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use libdmg::{archive, pkg::{self, Inside, Scratch}, udif, xar::Archive, Error, Kind, Source, Volume};
@@ -197,6 +197,11 @@ fn package(source: Box<dyn Source>, progress: &Progress) -> Result<Contents> {
 
 /// Finds the applications of an image or package.
 fn contents(path: &str, progress: &Progress) -> Result<Contents> {
+    if unpacked::is(path) {
+        let volume = unpacked::open(path, progress)?;
+        let apps = libmxecore::apps(&volume);
+        return Ok((volume, apps, Vec::new(), Rest::default()));
+    }
     let file = Image::open(path)?;
     if Archive::is(&*file) {
         return package(file, progress);
@@ -408,11 +413,12 @@ fn fill(volume: &Volume, app: &App, plan: &[Entry], stage: &str, progress: &Prog
             }
         }
     }
+    let opens = if app.opens.is_empty() { String::new() } else { format!("opens={}\n", app.opens) };
     let info = format!(
         "id={}\nname={}\nexec=Launch\nversion={}\ncategory=macOS\n\
          capabilities=filesystem,network,audio,display,dll,event,thread,pipe,shm,process\n\
-         mxe_id={}\n{}{}\n",
-        app.id, app.name, app.version, app.id, MARK, app.executable
+         {}mxe_id={}\n{}{}\n",
+        app.id, app.name, app.version, opens, app.id, MARK, app.executable
     );
     let launch = fs::read_to_vec("/System/bin/mxe").map_err(|_| String::from("cannot read /System/bin/mxe"))?;
     let mut files = Vec::from([("Info.conf", info.as_bytes()), ("Launch", &launch)]);

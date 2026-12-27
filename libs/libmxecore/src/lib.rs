@@ -5,6 +5,7 @@
 extern crate alloc;
 
 pub mod catalog;
+pub mod documents;
 pub mod icon;
 pub mod shared;
 pub mod signature;
@@ -36,6 +37,8 @@ pub struct App {
     pub files: usize,
     /// Windows icon file with one picture.
     pub icon: Option<Vec<u8>>,
+    /// The documents that it opens, see [`documents`].
+    pub opens: String,
 }
 
 pub enum Entry {
@@ -148,6 +151,7 @@ pub fn inspect(volume: &Volume, node: usize) -> Result<App> {
         size,
         files,
         icon,
+        opens: documents::opens(&info),
     })
 }
 

@@ -13,6 +13,7 @@ use anyos_std::{audio, format, fs, i18n, Box, println, process, sys, vec, String
 use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, dpi, Widget};
 
+use crate::handover::Inbox;
 use crate::microphone::{self, Microphone};
 
 const MAX_EDGE: u32 = 8192;
@@ -54,6 +55,8 @@ mod event {
     /// The answer of the print dialog: 0 cancelled, 1 printer or 2 a file, copies,
     /// first and last page, landscape. The text has width and height of the paper.
     pub const PRINTED: i32 = 16;
+    /// The user opens a document, its path is the text.
+    pub const OPEN: i32 = 17;
 }
 /// What `SET` and `TEXT` change.
 mod property {
@@ -1144,7 +1147,7 @@ pub fn listen() -> Option<(LxeStream, String)> {
 }
 
 /// Serve the program until it ends. Returns its status.
-pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>) -> u32 {
+pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>, home: &str) -> u32 {
     if listener.is_none() {
         return process::waitpid(tid);
     }
@@ -1167,7 +1170,7 @@ pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>) -> u32 {
         if !connect(stream, helpers) {
             return process::waitpid(tid);
         }
-        if let Some(status) = show(program, Some(tid)) {
+        if let Some(status) = show(program, Some(tid), Inbox::open(home, program)) {
             return status;
         }
         helpers = core::mem::take(&mut app().helpers);
@@ -1189,19 +1192,19 @@ pub fn help(name: &str, program: &str) {
     };
     let helpers = Helpers { listener: None, program: String::new(), running: Vec::new(), count: 0 };
     if connect(stream, helpers) {
-        show(program, None);
+        show(program, None, None);
     }
 }
 
 /// Until the program ends or closes the connection. Returns its status when it
 /// is known. Without a `tid`, the end of the connection is all there is.
-fn show(program: &str, tid: Option<u32>) -> Option<u32> {
+fn show(program: &str, tid: Option<u32>, inbox: Option<Inbox>) -> Option<u32> {
     let file = match program.find(".app/Contents/") {
         Some(end) => &program[..end],
         None => program,
     };
     app().microphone.name = text(file.rsplit('/').next().unwrap_or(file).as_bytes(), 31);
-    let status = attend(program, tid);
+    let status = attend(program, tid, inbox);
     app().microphone.end();
     // A program may end right after it has printed.
     while libprint::tend() {
@@ -1210,7 +1213,7 @@ fn show(program: &str, tid: Option<u32>) -> Option<u32> {
     }
     status
 }
-fn attend(program: &str, tid: Option<u32>) -> Option<u32> {
+fn attend(program: &str, tid: Option<u32>, inbox: Option<Inbox>) -> Option<u32> {
     let _shown = crate::dock::announce(program);
     let mut last = sys::uptime_ms();
     loop {
@@ -1223,6 +1226,11 @@ fn attend(program: &str, tid: Option<u32>) -> Option<u32> {
             }
         }
         app().helpers.welcome();
+        for file in inbox.as_ref().map(Inbox::take).into_iter().flatten() {
+            send(event::OPEN, 0, [0, 0, 0, 0, 0, file.len() as i32]);
+            app().output.extend_from_slice(file.as_bytes());
+            ui::focus_by_tid(process::getpid());
+        }
         // Without windows the toolkit reports the end, but the program can open one later.
         let ended = !app().panes.is_empty() && !ui::run_once();
         let now = sys::uptime_ms();
