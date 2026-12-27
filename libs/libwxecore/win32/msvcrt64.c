@@ -68,6 +68,24 @@ CRT int iswctype(u16 c, u16 mask) {
 
 typedef void (*Handler)(void);
 CRT Handler _onexit(Handler f) { return _crt_atexit(f) ? NULL : f; }
+// A library keeps its own table between two cursors and calls it at its end.
+void *realloc(void *, size_t);
+CRT Handler __dllonexit(Handler f, Handler **first, Handler **last) {
+    static u32 guard;
+    if (!f || !first || !last || *last < *first) return NULL;
+    while (__atomic_exchange_n(&guard, 1, __ATOMIC_ACQUIRE)) Sleep(0);
+    const size_t used = (size_t)(*last - *first);
+    Handler *table = realloc(*first, (used + 1) * sizeof *table);
+    if (table) {
+        table[used] = f;
+        *first = table, *last = table + used + 1;
+    }
+    __atomic_store_n(&guard, 0, __ATOMIC_RELEASE);
+    return table ? f : NULL;
+}
+// The name of a type_info belongs to the module that defines the type.
+CRT void type_info_end(void *self) __asm__("??1type_info@@UEAA@XZ");
+void type_info_end(void *self) { (void)self; }
 
 CRT void _fpreset(void) {
     const u32 vector = 0x1f80;
