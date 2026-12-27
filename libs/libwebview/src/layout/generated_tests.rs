@@ -298,3 +298,30 @@ fn tables_keep_their_text_when_an_attribute_moves_them() {
         }
     }
 }
+
+#[test]
+fn inline_elements_hand_their_opacity_to_their_parts() {
+    fn parts(bx: &crate::LayoutBox, under: i32, out: &mut Vec<(String, i32)>) {
+        let own = bx.opacity * under / 255;
+        out.extend(bx.text.clone().map(|text| (text, own)));
+        if bx.bg_color != 0 {
+            out.push((String::from("box"), own));
+        }
+        bx.children.iter().for_each(|child| parts(child, own, out));
+    }
+    let mut view = crate::WebView::new_headless(620, 300);
+    view.set_html("<body>One<span id=o style='opacity:0'>two<a href=x>three</a><code style='background:red'>four</code></span> <span style='opacity:.5'>five<b style='opacity:.5'>six</b></span>");
+    let mut found = Vec::new();
+    parts(view.layout_root_ref().unwrap(), 255, &mut found);
+    let of = |found: &[(String, i32)], text: &str| found.iter().find(|(part, _)| part == text).unwrap().1;
+    for (text, opacity) in [("One", 255), ("two", 0), ("three", 0), ("four", 0), ("box", 0), ("five", 127), ("six", 63)] {
+        assert_eq!(of(&found, text), opacity, "{text}");
+    }
+    view.eval_js_for_devtools("document.getElementById('o').style.opacity='1'");
+    view.tick_visual_only(16);
+    let mut found = Vec::new();
+    parts(view.layout_root_ref().unwrap(), 255, &mut found);
+    for text in ["two", "three", "four", "box"] {
+        assert_eq!(of(&found, text), 255, "{text}");
+    }
+}

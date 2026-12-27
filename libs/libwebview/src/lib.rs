@@ -5096,6 +5096,13 @@ impl WebView {
         changed
     }
 
+    /// The content of an inline element has no box around it that could carry
+    /// its opacity. The layout hands it to each part.
+    fn shares_its_line(&self, dom: &dom::Dom, id: usize) -> bool {
+        self.resolved_styles_cache.get(id).is_some_and(|style| style.display == style::Display::Inline)
+            && dom.nodes.get(id).is_some_and(|node| !node.children.is_empty())
+    }
+
     fn classify_pending_mutations(&self, dom: &dom::Dom) -> MutationImpact {
         let mut impact = MutationImpact::None;
         for m in &self.js_runtime.mutations {
@@ -5122,6 +5129,9 @@ impl WebView {
                     }
                     // Removal may expose an inherited or stylesheet value.
                     if value.trim().is_empty() {
+                        return MutationImpact::LayoutRestyle;
+                    }
+                    if property == "opacity" && self.js_runtime.resolve_style_node(*node_id).is_some_and(|id| self.shares_its_line(dom, id)) {
                         return MutationImpact::LayoutRestyle;
                     }
                     if Self::style_property_is_paint_only(property) {

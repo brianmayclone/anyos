@@ -257,6 +257,8 @@ pub(super) struct InlineBox {
     pub(super) end: usize,
     /// Nothing in it takes room. Scripts still ask where it is.
     empty: bool,
+    /// Of the inline elements around it, as its box does not lie in theirs.
+    opacity: i32,
 }
 
 pub(super) struct TextMeasureCache {
@@ -1362,6 +1364,7 @@ fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBo
             }
         }
         bx.text_shadows.clear();
+        bx.opacity = (bx.opacity.clamp(0, 255) * inline_box.opacity + 127) / 255;
         bx.inline_role = super::InlineRole::Part;
         if style.position != Position::Static {
             (bx.z_index, bx.z_index_auto) = (style.z_index, style.z_index_auto);
@@ -2037,7 +2040,7 @@ fn collect_inline_fragments(
             let (at, begin) = (text_measure_cache.boxes.len(), out.len());
             if own_box.is_some() {
                 let start = out.len();
-                text_measure_cache.boxes.push(InlineBox { node_id, start, end: start, empty: false });
+                text_measure_cache.boxes.push(InlineBox { node_id, start, end: start, empty: false, opacity: 255 });
             }
             edge(style.border_left.width.max(0) + pl, true, out, text_measure_cache);
 
@@ -2166,9 +2169,19 @@ fn collect_inline_fragments(
                         breaks_after: false,
                     });
                 }
-                text_measure_cache.boxes.insert(at, InlineBox { node_id, start: begin, end: out.len(), empty: true });
+                text_measure_cache.boxes.insert(at, InlineBox { node_id, start: begin, end: out.len(), empty: true, opacity: 255 });
             }
             edge(mr, false, out, text_measure_cache);
+
+            if style.opacity < 255 {
+                let under = |own: i32| (own.clamp(0, 255) * style.opacity.max(0) + 127) / 255;
+                for frag in &mut out[begin..] {
+                    frag.layout_box.opacity = under(frag.layout_box.opacity);
+                }
+                for inner in text_measure_cache.boxes[at..].iter_mut().filter(|inner| inner.node_id != node_id) {
+                    inner.opacity = under(inner.opacity);
+                }
+            }
 
             let shift = inline_shift(style, pseudo.flat.slots.style_parent(dom, node_id).and_then(|id| styles.get(id)));
             if shift != 0 {
