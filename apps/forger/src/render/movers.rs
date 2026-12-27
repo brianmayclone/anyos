@@ -126,6 +126,10 @@ impl Movers {
             if self.gaze.misses(p.pos) {
                 continue;
             }
+            if let Some(berth) = p.bed.and_then(|bed| crate::sim::beds::berth(world, bed)) {
+                self.sleeper(p, berth, now);
+                continue;
+            }
             let pull = archery.pull(p.id);
             self.person(p, pull, crate::angling::dives(world, p.pos), now);
         }

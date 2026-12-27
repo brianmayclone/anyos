@@ -503,7 +503,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         for (n, value) in counts.iter_mut().zip(item["counts"].as_array().into_iter().flatten()) {
             *n = value.as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
         }
-        guests.push(Absent { name: String::from(item["name"].as_str().unwrap_or("")), pos: place(item), counts });
+        guests.push(Absent { name: String::from(item["name"].as_str().unwrap_or("")), pos: place(item), counts, home: read_home(&item["home"]) });
     }
     let helper = &root["helper"];
     let helper = helper["order"].as_u64().and_then(|n| Order::from_u8(n as u8)).map(|order| HelperSnapshot {
@@ -565,7 +565,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
             .min((HOTBAR_SLOTS - 1) as u64) as usize,
         modifications,
         trains: read_trains(&root["trains"]),
-        home: root["home"].as_object().map(|_| ["x", "y", "z"].map(|k| root["home"][k].as_i64().unwrap_or(0) as i32)),
+        home: read_home(&root["home"]),
     })
 }
 
@@ -626,12 +626,8 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
 
     root.set("blocks", pack(&snapshot.modifications).into());
 
-    if let Some(bed) = snapshot.home {
-        let mut place = Value::new_object();
-        for (k, v) in ["x", "y", "z"].into_iter().zip(bed) {
-            place.set(k, (v as i64).into());
-        }
-        root.set("home", place);
+    if let Some(home) = snapshot.home {
+        root.set("home", write_home(home));
     }
     root.set("trains", write_trains(&snapshot.trains));
 
@@ -645,6 +641,9 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
             counts.push((count as u32).into());
         }
         item.set("counts", counts);
+        if let Some(home) = guest.home {
+            item.set("home", write_home(home));
+        }
         guests.push(item);
     }
     root.set("guests", guests);
@@ -696,6 +695,19 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     }
 
     crate::files::replace(&world_file_path(&snapshot.summary.id), root.to_json_string_pretty().as_bytes(), false)
+}
+
+/// The bed somebody comes back to.
+fn write_home(home: [i32; 3]) -> Value {
+    let mut place = Value::new_object();
+    for (k, v) in ["x", "y", "z"].iter().zip(home) {
+        place.set(k, (v as i64).into());
+    }
+    place
+}
+
+fn read_home(value: &Value) -> Option<[i32; 3]> {
+    value.as_object().map(|_| ["x", "y", "z"].map(|k| value[k].as_i64().unwrap_or(0) as i32))
 }
 
 fn write_trains(trains: &[Train]) -> Value {

@@ -26,6 +26,7 @@ pub struct Other {
     pub pitch: f32,
     pub stride: f32,
     pub gear: crate::survival::Outfit,
+    pub bed: Option<[i32; 3]>,
     goal: V3,
     seen: bool,
 }
@@ -44,6 +45,7 @@ pub enum News {
     Strike { damage: f32, from: V3 },
     Teleport(V3),
     Hour(f32),
+    Night { lies: bool, night: crate::rest::Night },
     /// An explosion here.
     Blast(V3),
     Said { from: String, text: String },
@@ -136,7 +138,7 @@ impl Client {
             }
             ToGuest::Joined { id, name } => {
                 self.others.retain(|o| o.id != id);
-                self.others.push(Other { id, name, pos: [0.0; 3], yaw: 0.0, pitch: 0.0, stride: 0.0, gear: Default::default(), goal: [0.0; 3], seen: false });
+                self.others.push(Other { id, name, pos: [0.0; 3], yaw: 0.0, pitch: 0.0, stride: 0.0, gear: Default::default(), bed: None, goal: [0.0; 3], seen: false });
             }
             ToGuest::Left(id) => self.others.retain(|o| o.id != id),
             ToGuest::People(list) => {
@@ -150,7 +152,7 @@ impl Client {
                         o.pos = look.pos;
                     }
                     o.seen = true;
-                    (o.yaw, o.pitch, o.gear) = (look.yaw, look.pitch, look.gear);
+                    (o.yaw, o.pitch, o.gear, o.bed) = (look.yaw, look.pitch, look.gear, look.bed);
                 }
             }
             ToGuest::Beasts(list) => {
@@ -280,6 +282,7 @@ impl Client {
             ToGuest::Cannot(why) => news.push(News::Cannot(why)),
             ToGuest::Speech(speech) => news.push(News::Speech(speech)),
             ToGuest::Hour(hour) => news.push(News::Hour(hour)),
+            ToGuest::Night { lies, night } => news.push(News::Night { lies, night }),
             ToGuest::Weather { season, kind, wet, snow, stage } => {
                 sim.weather.set(season, kind, wet, snow);
                 sim.weather.stage = stage;

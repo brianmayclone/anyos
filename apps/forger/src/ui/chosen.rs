@@ -23,6 +23,14 @@ pub fn name(p: &Painter, cx: i32, low: i32, id: Id, k: f32) {
     p.canvas.draw_text(cx - w / 2, low - 21, faded(0xFFFFFFFF, k), 1, 14, text);
 }
 
+/// A line in the lower half of the picture.
+pub fn line(p: &Painter, text: &str) {
+    let w = libanyui_client::measure_text(text, 1, 16).0 as i32;
+    let (x, y) = (p.w / 2 - w / 2, p.h * 2 / 3);
+    p.fill(x - 18, y - 9, w + 36, 36, 10, 0xB0161A1E);
+    p.canvas.draw_text(x, y, 0xFFFFFFFF, 1, 16, text);
+}
+
 /// Two dark lids that meet in the middle, `k` from open to shut.
 pub fn lids(p: &Painter, k: f32) {
     if k <= 0.0 {

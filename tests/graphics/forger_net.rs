@@ -32,6 +32,8 @@ mod math;
 mod net;
 #[path = "../../apps/forger/src/noise.rs"]
 mod noise;
+#[path = "../../apps/forger/src/rest.rs"]
+mod rest;
 #[path = "../../apps/forger/src/plants.rs"]
 mod plants;
 #[path = "../../apps/forger/src/physics.rs"]
@@ -77,13 +79,14 @@ struct Game {
     server: Server,
     sim: Sim,
     guests: Vec<Guest>,
+    hour: f32,
 }
 
 fn game(survival: bool) -> Game {
     let mut world = World::new(164);
     world.ensure_chunks_around(0, 0, 3);
     world.hosting = true;
-    Game { server: Server::new(survival, 600, Some("Host".into())), sim: Sim::new(world), guests: Vec::new() }
+    Game { server: Server::new(survival, 600, Some("Host".into())), sim: Sim::new(world), guests: Vec::new(), hour: 9.0 }
 }
 
 impl Game {
@@ -104,11 +107,11 @@ impl Game {
             for g in &mut self.guests {
                 g.client.step(&mut g.sim, g.pos, 0.3, g.pitch, DT);
                 let bytes = std::mem::take(&mut g.client.out);
-                self.server.receive(g.link, &bytes, &mut self.sim, 9.0);
+                self.server.receive(g.link, &bytes, &mut self.sim, self.hour);
             }
             let people: Vec<_> = self.server.people().collect();
             let effects = self.sim.step(&people, false, DT);
-            self.server.step(&mut self.sim, &effects, None, 9.0, DT);
+            self.server.step(&mut self.sim, &effects, None, self.hour, DT);
             for g in &mut self.guests {
                 let Some(s) = self.server.guests.iter_mut().find(|s| s.link == g.link) else { continue };
                 // In odd pieces, like a real connection.
@@ -334,7 +337,8 @@ fn every_message_survives_the_way() {
     let all = [
         ToGuest::Refused("full".into()),
         ToGuest::Joined { id: 3, name: "Zoë".into() },
-        ToGuest::People(vec![Look { id: 1, pos: [1.0, 2.0, 3.0], yaw: 0.5, pitch: 0.1, gear: survival::Outfit::Suit }]),
+        ToGuest::People(vec![Look { id: 1, pos: [1.0, 2.0, 3.0], yaw: 0.5, pitch: 0.1, gear: survival::Outfit::Suit, bed: Some([4, 70, -9]) }]),
+        ToGuest::Night { lies: true, night: rest::Night { abed: 2, needed: 3, shut: true } },
         ToGuest::Beasts(vec![Beast { id: 1, species: Species::Husk, pos: [1.0; 3], ahead: [1.0, 0.0, 0.0], stride: 2.0, health: 9, hurt: true, master: 1, order: Order::Guard, farm: Farm::default() }]),
         ToGuest::Beasts(vec![Beast { id: 2, species: Species::Shaggy, pos: [1.0; 3], ahead: [1.0, 0.0, 0.0], stride: 2.0, health: 9, hurt: false, master: 0, order: Order::Follow, farm: Farm { kept: true, wares: 1.0, young: life::farm::YOUNG, lying: true, genes: life::family::Genes { female: false, coat: [2, 1] }, tie: Tie::Post([-4, 90, 7]), ..Farm::default() } }]),
         ToGuest::Things(vec![Thing { key: 8, item: true, id: 3, pos: [-5.0; 3], turn: [1, -2, 3, -4, 5, -6] }]),
@@ -945,4 +949,71 @@ fn the_owner_can_end_a_visit() {
     assert!(!s.dismiss("Levin", "x"));
     assert!(s.dismiss("runa", "You were sent away."));
     assert_eq!(s.guests[0].gone, Some("You were sent away."));
+}
+
+#[test]
+fn guests_sleep_through_the_night_together() {
+    use sim::beds;
+    let mut g = game(true);
+    let (a, b) = (g.join("Ada"), g.join("Bo"));
+    let [x, y, z] = below(&g, a);
+    let mut beds = Vec::new();
+    for dz in [0, 2] {
+        // A bed is two cells long.
+        for dx in -1..=2 {
+            for up in 1..=2 {
+                g.sim.world.set_block(x + dx, y + up, z + dz, block::AIR);
+            }
+            g.sim.world.set_block(x + dx, y, z + dz, block::STONE);
+        }
+        let foot = [x, y + 1, z + dz];
+        for second in [false, true] {
+            let id = block::set_cell(block::Set { item: block::BED, direction: 1, second, open: false });
+            g.sim.world.set_block(x + second as i32, y + 1, z + dz, id);
+        }
+        let berth = beds::berth(&g.sim.world, foot).expect("a whole bed");
+        assert_eq!(berth.up, [1.0, 0.0, 0.0]);
+        let (eye, yaw) = berth.eye();
+        assert!(eye[0] > x as f32 + 1.0 && net::server::turned(yaw)[0] < -0.9, "on the pillow, with a view of the feet");
+        assert_eq!(beds::of(&g.sim.world, [x + 1, y + 1, z + dz]), beds::of(&g.sim.world, foot));
+        beds.push(beds::of(&g.sim.world, foot).unwrap());
+    }
+    let night = |g: &Game, who: usize| g.guests[who].news.iter().rev().find_map(|n| if let News::Night { lies, night } = n { Some((*lies, *night)) } else { None });
+    g.run(20);
+    // By day a bed is only where somebody comes back to.
+    g.guests[a].client.send(ToServer::Bed(beds[0]));
+    g.run(20);
+    assert_eq!(night(&g, a), None);
+    g.guests[a].client.send(ToServer::Rescue);
+    g.run(5);
+    let back = g.guests[a].news.iter().rev().find_map(|n| if let News::Teleport(p) = n { Some(*p) } else { None }).unwrap();
+    assert_eq!([floor(back[0]), floor(back[1]), floor(back[2])], beds[0]);
+    g.hour = 23.0;
+    // No bed, no sleep.
+    g.guests[b].client.send(ToServer::Bed([x, y, z]));
+    g.guests[a].client.send(ToServer::Bed(beds[0]));
+    g.run(20);
+    let one = rest::Night { abed: 1, needed: 2, shut: false };
+    assert_eq!((night(&g, a), night(&g, b)), (Some((true, one)), Some((false, one))));
+    // Everybody sees who lies where, and one bed is for one.
+    assert_eq!(g.guests[b].client.seen().next().unwrap().bed, Some(beds[0]));
+    g.guests[b].client.send(ToServer::Bed(beds[0]));
+    g.run(20);
+    assert_eq!(night(&g, b), Some((false, one)));
+    g.guests[a].client.send(ToServer::Rise);
+    g.run(20);
+    assert_eq!(night(&g, a), Some((false, rest::Night::default())));
+    for (who, bed) in [(a, beds[0]), (b, beds[1])] {
+        g.guests[who].client.send(ToServer::Bed(bed));
+    }
+    g.run(20);
+    assert!(night(&g, a).unwrap().1.shut && night(&g, b).unwrap().0);
+    assert!(!g.server.morning);
+    g.run(120);
+    assert!(g.server.morning);
+    assert_eq!(night(&g, b), Some((false, rest::Night::default())));
+    for who in [a, b] {
+        let hours = g.guests[who].news.iter().filter(|n| matches!(n, News::Hour(h) if *h == rest::MORNING)).count();
+        assert_eq!(hours, 1);
+    }
 }

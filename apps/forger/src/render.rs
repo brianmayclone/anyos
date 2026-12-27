@@ -50,9 +50,7 @@ pub fn hour(now_ms: u32) -> f32 {
     (day_phase(now_ms) * 24.0 + 6.0) % 24.0
 }
 /// Night walkers are about.
-pub fn dark(hour: f32) -> bool {
-    !(5.5..18.5).contains(&hour)
-}
+pub use crate::rest::dark;
 const SUN_VISIBLE_SIZE: f32 = 0.9985;
 const SUN_HIDDEN_SIZE: f32 = 2.0;
 
@@ -89,6 +87,8 @@ mod overall;
 pub mod movers;
 #[path = "render/faces.rs"]
 mod faces;
+#[path = "render/sleepers.rs"]
+pub mod sleepers;
 #[path = "render/figures.rs"]
 pub mod figures;
 #[path = "render/detail.rs"]

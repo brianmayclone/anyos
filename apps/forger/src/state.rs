@@ -86,6 +86,9 @@ pub struct GameState {
     pub held: crate::held::Held,
     /// Asleep in a bed.
     pub rest: crate::rest::Rest,
+    /// The bed the player lies in, and how far the shared night is.
+    pub abed: Option<[i32; 3]>,
+    pub night: crate::rest::Night,
     /// Last look at the rockets of a feast.
     pub feast: u32,
     /// Fades from one after a blow.
@@ -198,6 +201,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     }
     s.sim.rails.trains = snapshot.trains;
     s.home = snapshot.home;
+    crate::slumber::reset(s);
     s.absent = snapshot.guests;
     if let Some(old) = snapshot.helper {
         let helper = s.sim.life.add(crate::life::Species::Helper, old.pos);

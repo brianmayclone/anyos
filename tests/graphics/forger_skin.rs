@@ -71,3 +71,20 @@ fn what_is_kept_changes_nothing() {
         }
     }
 }
+
+/// Graphics cards leave out triangles that face away. The visible side is the
+/// outer one, whichever way a tube goes.
+#[test]
+fn the_outside_is_what_one_sees() {
+    let ways = [[0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [-1.0, 0.2, 0.0], [0.0, -0.8, -0.6]];
+    for way in ways {
+        let rings: Vec<Ring> = (0..4).map(|i| (scale(way, i as f32 * 0.3), 0.2, 0.15)).collect();
+        let mut out = vec![];
+        Skin::default().tube(&mut out, &stand(12), &rings, TILE, 0.0);
+        for t in out.chunks_exact(3 * CORNER) {
+            let p = |k: usize| [t[k * CORNER], t[k * CORNER + 1], t[k * CORNER + 2]];
+            let faces = cross(sub(p(1), p(0)), sub(p(2), p(0)));
+            assert!(dot(faces, [t[6], t[7], t[8]]) > 0.0, "inside out along {way:?}");
+        }
+    }
+}

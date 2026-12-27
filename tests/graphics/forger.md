@@ -583,3 +583,6 @@ it again five seconds later; the guest has to come back without help.
 fourteen guests over real connections. They walk, write, break off in the
 middle and come back. Every ten seconds the log tells how many came, broke off
 and stayed away, and the longest turn of the server.
+
+`--night --host --hour=22 --day=2400` opens a room with two beds. A guest comes
+over a real connection, lies down, gets up, and later both sleep until morning.

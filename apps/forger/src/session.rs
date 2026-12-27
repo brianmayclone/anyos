@@ -48,6 +48,8 @@ pub struct Shown {
     pub pitch: f32,
     pub stride: f32,
     pub gear: crate::survival::Outfit,
+    /// The bed somebody lies in.
+    pub bed: Option<Cell>,
 }
 
 impl Session {
@@ -70,12 +72,12 @@ impl Session {
                 .iter()
                 .filter_map(|g| {
                     let name = g.name.clone()?;
-                    Some(Shown { id: g.id, name, pos: g.shown, yaw: g.yaw, pitch: g.pitch, stride: g.stride, gear: g.gear })
+                    Some(Shown { id: g.id, name, pos: g.shown, yaw: g.yaw, pitch: g.pitch, stride: g.stride, gear: g.gear, bed: server.vigil.bed(g.id) })
                 })
                 .collect(),
             Self::Guest { client, .. } => client
                 .seen()
-                .map(|o| Shown { id: o.id, name: o.name.clone(), pos: o.pos, yaw: o.yaw, pitch: o.pitch, stride: o.stride, gear: o.gear })
+                .map(|o| Shown { id: o.id, name: o.name.clone(), pos: o.pos, yaw: o.yaw, pitch: o.pitch, stride: o.stride, gear: o.gear, bed: o.bed })
                 .collect(),
         }
     }
@@ -176,6 +178,7 @@ pub fn read(s: &mut GameState) {
         for news in client.receive(&bytes, &mut s.sim) {
             match news {
                 News::Begin { survival, spawn, day_seconds, hour } => {
+                    crate::slumber::reset(s);
                     render::set_day(day_seconds, hour);
                     s.day_seconds = day_seconds;
                     crate::state::enter_as_guest(s, survival, spawn);
@@ -191,6 +194,7 @@ pub fn read(s: &mut GameState) {
                 News::Teleport([x, y, z]) => s.player.move_to(x, y, z),
                 News::Blast(pos) => shake(s, pos),
                 News::Hour(hour) => render::set_day(s.day_seconds, hour),
+                News::Night { lies, night } => crate::slumber::hear(s, lies, night),
                 News::Said { from, text } => say(s, &from, &text),
                 News::Speech(speech) => answer(s, speech),
                 News::Cannot(why) => refuse(s, why),
@@ -554,7 +558,7 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         return true;
     }
     if block::item(id) == block::BED {
-        sleep(s, at);
+        crate::slumber::lie_down(s, at);
         return true;
     }
     if block::item(id) == block::GENERATOR || block::item(id) == block::BOILER && hand == block::COAL_ORE {
@@ -790,27 +794,7 @@ fn stoke(s: &mut GameState, at: Cell) -> bool {
 
 /// Lie down: the place to come back to, and the night passes.
 /// While the eyes are shut the night passes.
-pub fn dream(s: &mut GameState) {
-    if s.rest.morning(anyos_std::sys::uptime_ms()) {
-        render::set_day(s.settings.day_seconds(), 6.6);
-        s.vitals.rest();
-        say(s, "", t("Good morning! You have slept well."));
-    }
-}
 
-fn sleep(s: &mut GameState, at: Cell) {
-    if !matches!(s.session, Session::Alone) {
-        say(s, "", t("There is no rest while others are awake."));
-        return;
-    }
-    s.home = Some(at);
-    if !render::dark(render::hour(anyos_std::sys::uptime_ms())) {
-        say(s, "", t("You will come back to this bed. You can sleep in it at night."));
-        return;
-    }
-    s.player.clear_keys();
-    s.rest.begin(anyos_std::sys::uptime_ms());
-}
 
 /// Where the player comes back to life: the own bed, else the first place.
 pub fn home(s: &mut GameState) -> (f32, f32, f32) {
@@ -912,8 +896,13 @@ pub fn step(s: &mut GameState) {
         }
     }
     if let Session::Host { server, .. } = &mut session {
-        let me = Look { id: HOST, pos, yaw, pitch, gear: s.vitals.outfit() };
+        let me = Look { id: HOST, pos, yaw, pitch, gear: s.vitals.outfit(), bed: server.vigil.bed(HOST) };
         server.step(&mut s.sim, &effects, Some(me), hour, STEP);
+        if core::mem::take(&mut server.morning) {
+            render::set_day(server.day_seconds, crate::rest::MORNING);
+        }
+        let (lies, night) = server.night(HOST);
+        crate::slumber::hear(s, lies, night);
         for (name, notice) in core::mem::take(&mut server.news) {
             match notice {
                 Notice::Joined => say(s, "", &tf("{} joined", &[&name])),

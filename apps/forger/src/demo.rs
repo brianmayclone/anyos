@@ -6,6 +6,9 @@ use crate::state::GameState;
 pub mod lastrail;
 pub mod light;
 #[cfg(any(target_os = "none", feature = "native"))]
+#[path = "demo/night.rs"]
+pub mod night;
+#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "demo/crowd.rs"]
 pub mod crowd;
 #[path = "demo/fog.rs"]
@@ -188,6 +191,9 @@ enum Scene {
     Portraits([i32; 3]),
     /// The people of the campaign in a row.
     Cast([i32; 3]),
+    /// The bed of the host.
+    #[cfg(any(target_os = "none", feature = "native"))]
+    Night([i32; 3]),
     /// Bottom of a pit.
     Burrow([i32; 3]),
     /// Distant mountains in changing light.
@@ -538,6 +544,11 @@ impl Demo {
             }
             Scene::Glasshouse => {
                 return self.each(second, |second, new| glasshouse::work(s, second, new));
+            }
+            #[cfg(any(target_os = "none", feature = "native"))]
+            Scene::Night(bed) => {
+                night::work(s, second, second != self.stage, bed);
+                self.stage = second;
             }
             Scene::Ice => {
                 return self.each(second, |second, new| ice::work(s, second, new));

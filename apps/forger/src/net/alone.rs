@@ -69,6 +69,7 @@ pub fn run(options: &str) -> bool {
     let mut server = Server::new(survival, rules.day, None);
     server.room = rules.limits.players;
     server.chat = rules.chat;
+    server.vigil.share = rules.sleepers;
     server.greeting = rules.greeting.clone();
     server.absent = core::mem::take(&mut snapshot.guests);
     anyos_std::println!("forger: serving \"{}\" on port {}, {} players, {}, {}", summary.name, rules.port, rules.limits.players,
@@ -103,6 +104,9 @@ pub fn run(options: &str) -> bool {
             sim.world.stream_around(&around, 2, |_, _| {});
             effects.extend(sim.step(&people, render::dark(hour), STEP));
             server.step(&mut sim, &effects, None, hour, STEP);
+        }
+        if core::mem::take(&mut server.morning) {
+            render::set_day(rules.day, crate::rest::MORNING);
         }
         for (who, what) in server.news.drain(..) {
             match what {
@@ -246,7 +250,7 @@ pub fn everybody(server: &Server) -> alloc::vec::Vec<Absent> {
     for g in &server.guests {
         if let Some(name) = &g.name {
             all.retain(|a| a.name != *name);
-            all.push(Absent { name: String::from(name.as_str()), pos: g.pos, counts: g.inventory.counts_snapshot() });
+            all.push(Absent { name: String::from(name.as_str()), pos: g.pos, counts: g.inventory.counts_snapshot(), home: g.home });
         }
     }
     all

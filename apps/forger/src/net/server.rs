@@ -13,6 +13,7 @@ use crate::physics::bodies::Kind;
 use crate::physics::craft::Refusal;
 use crate::physics::train::Use;
 use crate::physics::Cell;
+use crate::rest::{self, Night, Vigil};
 use crate::sim::{middle, Effect, Sim};
 use crate::survival;
 use crate::world::World;
@@ -50,6 +51,10 @@ pub struct Guest {
     /// The material in the hand.
     hand: block::Id,
     pub gear: crate::survival::Outfit,
+    /// The bed to come back to after an accident.
+    pub home: Option<Cell>,
+    /// The shared night as the guest knows it.
+    night: (bool, Night),
     /// The name proven at the gate, if there is one.
     called: Option<String>,
     frames: Frames,
@@ -84,6 +89,7 @@ pub struct Absent {
     pub name: String,
     pub pos: V3,
     pub counts: [u16; block::KINDS],
+    pub home: Option<Cell>,
 }
 
 pub struct Server {
@@ -103,6 +109,9 @@ pub struct Server {
     next: u32,
     beat: f32,
     hour_in: f32,
+    /// Who lies in bed. `morning` is set when the night has passed.
+    pub vigil: Vigil,
+    pub morning: bool,
     /// Changes of the ice the guests know of.
     ice: u32,
 }
@@ -136,6 +145,8 @@ impl Server {
             next: HOST + 1,
             beat: 0.0,
             hour_in: 0.0,
+            vigil: Vigil::default(),
+            morning: false,
         }
     }
 
@@ -158,6 +169,8 @@ impl Server {
             inventory: Inventory::new(),
             hand: block::AIR,
             gear: Default::default(),
+            home: None,
+            night: Default::default(),
             called: None,
             frames: Frames::default(),
             out: Vec::new(),
@@ -204,7 +217,7 @@ impl Server {
         let guest = self.guests.swap_remove(at);
         let Some(name) = guest.name else { return };
         self.absent.retain(|a| a.name != name);
-        self.absent.push(Absent { name: name.clone(), pos: guest.pos, counts: guest.inventory.counts_snapshot() });
+        self.absent.push(Absent { name: name.clone(), pos: guest.pos, counts: guest.inventory.counts_snapshot(), home: guest.home });
         self.tell(&ToGuest::Left(guest.id), 0);
         self.news.push((name, Notice::Left));
     }
@@ -215,6 +228,12 @@ impl Server {
     }
 
     /// Everybody who plays as a guest.
+    /// Whether somebody lies in bed, and how the night goes.
+    pub fn night(&self, who: u32) -> (bool, Night) {
+        let present = self.host.is_some() as usize + self.guests.iter().filter(|g| g.name.is_some()).count();
+        (self.vigil.bed(who).is_some(), self.vigil.night(present))
+    }
+
     pub fn people(&self) -> impl Iterator<Item = Person> + '_ {
         self.guests.iter().filter(|g| g.name.is_some()).map(|g| Person {
             id: g.id,
@@ -363,12 +382,29 @@ impl Server {
                 sim.life.call_helper(id, pos);
             }
             ToServer::Rescue => {
-                sim.world.load_start();
-                let (x, y, z) = sim.world.spawn();
-                guest.pos = [x, y, z];
+                guest.pos = match guest.home.filter(|_| guest.home.is_some_and(|[x, y, z]| {
+                    sim.world.ensure_chunks_around(x, z, 2);
+                    block::item(sim.world.get_block(x, y, z)) == block::BED
+                })) {
+                    Some([x, y, z]) => [x as f32 + 0.5, y as f32 + 0.1, z as f32 + 0.5],
+                    None => {
+                        guest.home = None;
+                        sim.world.load_start();
+                        sim.world.spawn().into()
+                    }
+                };
                 guest.shown = guest.pos;
                 guest.out.extend(ToGuest::Teleport(guest.pos).encode());
             }
+            ToServer::Bed(c) => {
+                if let Some(bed) = near(c).then(|| crate::sim::beds::of(&sim.world, c)).flatten() {
+                    guest.home = Some(bed);
+                    if rest::dark(hour) {
+                        self.vigil.lie(guest.id, bed);
+                    }
+                }
+            }
+            ToServer::Rise => self.vigil.up(guest.id),
             ToServer::Touch(_) if sim.ride_lift(guest.pos, guest.pitch).is_some() => {}
             ToServer::Touch(c) => {
                 let hand = guest.hand;
@@ -588,6 +624,7 @@ impl Server {
         match self.absent.iter().find(|a| a.name == name) {
             Some(old) => {
                 pos = old.pos;
+                guest.home = old.home;
                 guest.inventory.receive(&old.counts);
             }
             None if !self.survival => {
@@ -717,6 +754,27 @@ impl Server {
                 guest.out.extend(ToGuest::Supplies(counts).encode());
             }
         }
+        // Whoever is hurt wakes up.
+        for effect in effects {
+            if let Effect::Strike { person, .. } = *effect {
+                self.vigil.up(person);
+            }
+        }
+        let present: Vec<u32> = host.iter().map(|h| h.id).chain(self.guests.iter().filter(|g| g.name.is_some()).map(|g| g.id)).collect();
+        let stands = |[x, y, z]: Cell| !sim.world.is_loaded(x, z) || block::item(sim.world.get_block(x, y, z)) == block::BED;
+        if self.vigil.step(&present, rest::dark(hour), stands, dt) {
+            self.morning = true;
+            self.hour_in = 5.0;
+            self.tell(&ToGuest::Hour(rest::MORNING), 0);
+        }
+        let night = self.vigil.night(present.len());
+        for guest in self.guests.iter_mut().filter(|g| g.name.is_some()) {
+            let now = (self.vigil.bed(guest.id).is_some(), night);
+            if guest.night != now {
+                guest.night = now;
+                guest.out.extend(ToGuest::Night { lies: now.0, night }.encode());
+            }
+        }
         self.hour_in -= dt;
         if self.hour_in <= 0.0 {
             self.hour_in = 5.0;
@@ -730,7 +788,7 @@ impl Server {
         self.beat = BEAT;
         let everybody: Vec<Look> = host
             .into_iter()
-            .chain(self.guests.iter().filter(|g| g.name.is_some()).map(|g| Look { id: g.id, pos: g.pos, yaw: g.yaw, pitch: g.pitch, gear: g.gear }))
+            .chain(self.guests.iter().filter(|g| g.name.is_some()).map(|g| Look { id: g.id, pos: g.pos, yaw: g.yaw, pitch: g.pitch, gear: g.gear, bed: self.vigil.bed(g.id) }))
             .collect();
         for guest in &mut self.guests {
             if guest.name.is_some() && guest.out.len() + guest.waiting < SLOW {

@@ -106,7 +106,8 @@ impl Skin {
         for i in 0..count - 1 {
             let (this, next) = (&self.corners[i * row..][..row], &self.corners[(i + 1) * row..][..row]);
             for k in 0..sides {
-                for c in [&this[k], &this[k + 1], &next[k + 1], &this[k], &next[k + 1], &next[k]] {
+                // Counterclockwise from outside, the other side is not drawn.
+                for c in [&this[k], &next[k + 1], &this[k + 1], &this[k], &next[k], &next[k + 1]] {
                     out.extend_from_slice(c);
                 }
             }
@@ -116,7 +117,7 @@ impl Skin {
             let middle = add(on.pos, on.turn.apply(scale(rings[end].0, on.size)));
             let edge = &self.corners[end * row..][..row];
             for k in 0..sides {
-                let (a, b) = if end == 0 { (&edge[k + 1], &edge[k]) } else { (&edge[k], &edge[k + 1]) };
+                let (a, b) = if end == 0 { (&edge[k], &edge[k + 1]) } else { (&edge[k + 1], &edge[k]) };
                 for (p, c) in [(middle, a), ([a[0], a[1], a[2]], a), ([b[0], b[1], b[2]], b)] {
                     out.extend_from_slice(&corner(p, [c[3], c[4]], normal));
                 }

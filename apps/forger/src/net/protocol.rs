@@ -5,6 +5,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::rest::Night;
 use crate::survival::Outfit;
 use crate::angling::{fish, News as Bite, State};
 use crate::archery::{Arrow, Held};
@@ -32,7 +33,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 35;
+pub const VERSION: u16 = 36;
 /// TCP for the game, UDP to find it in the local network.
 pub use super::rules::PORT;
 /// Longest frame a guest may send.
@@ -101,6 +102,9 @@ pub enum ToServer {
     Rods(Cell, u8),
     /// Field, gas and heating of a Tokamak in hundredths, at its panel.
     Ring(Cell, [u8; 3]),
+    /// Make a bed the own one, and lie down in it at night. Get up.
+    Bed(Cell),
+    Rise,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,6 +114,8 @@ pub struct Look {
     pub yaw: f32,
     pub pitch: f32,
     pub gear: Outfit,
+    /// The bed somebody lies in.
+    pub bed: Option<Cell>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +170,8 @@ pub enum ToGuest {
     Chat { from: String, text: String },
     /// Time of the day, sent now and then.
     Hour(f32),
+    /// Whether this guest lies in bed, and how the shared night goes.
+    Night { lies: bool, night: Night },
     Weather { season: f32, kind: Kind, wet: f32, snow: f32, stage: f32 },
     /// Holes in the ice, cracks below people, and how many holes there were.
     Ice { holes: Vec<Hole>, strains: Vec<Strain>, breaks: u32 },
@@ -400,6 +408,8 @@ impl ToServer {
             Self::Reel(on) => Out::new(25).u8(*on as u8).done(),
             Self::Draw => Out::new(26).done(),
             Self::Toss(id, look) => Out::new(33).id(*id).v3(*look).done(),
+            Self::Bed(c) => Out::new(36).cell(*c).done(),
+            Self::Rise => Out::new(37).done(),
             Self::Study(c, topic) => Out::new(30).cell(*c).u8(*topic).done(),
             Self::Rods(c, wish) => Out::new(31).cell(*c).u8(*wish).done(),
             Self::Ring(c, [field, gas, heating]) => Out::new(32).cell(*c).u8(*field).u8(*gas).u8(*heating).done(),
@@ -458,6 +468,8 @@ impl ToServer {
             26 => Self::Draw,
             33 => Self::Toss(r.held()?, r.place().filter(|v| (0.5..1.5).contains(&length(*v)))?),
             29 => Self::Gear(Outfit::from_u8(r.u8()?)?),
+            36 => Self::Bed(r.cell()?),
+            37 => Self::Rise,
             30 => Self::Study(r.cell()?, r.u8().filter(|t| (*t as usize) < crate::research::STUDIES.len())?),
             32 => {
                 let c = r.cell()?;
@@ -507,7 +519,10 @@ impl ToGuest {
                 let mut o = Out::new(6);
                 o.u16(list.len() as u16);
                 for p in list {
-                    o.u32(p.id).v3(p.pos).f32(p.yaw).f32(p.pitch).u8(p.gear as u8);
+                    o.u32(p.id).v3(p.pos).f32(p.yaw).f32(p.pitch).u8(p.gear as u8).u8(p.bed.is_some() as u8);
+                    if let Some(bed) = p.bed {
+                        o.cell(bed);
+                    }
                 }
                 o.done()
             }
@@ -578,6 +593,7 @@ impl ToGuest {
                 o.done()
             }
             Self::Hour(hour) => Out::new(16).f32(*hour).done(),
+            Self::Night { lies, night } => Out::new(36).u8(*lies as u8).u8(night.abed).u8(night.needed).u8(night.shut as u8).done(),
             Self::Weather { season, kind, wet, snow, stage } => Out::new(17).u8(*kind as u8).f32(*season).f32(*wet).f32(*snow).f32(*stage).done(),
             Self::Ride { body, seat } => Out::new(19).u32(*body).v3(*seat).done(),
             Self::Cannot(why) => Out::new(20).u8(*why as u8).done(),
@@ -764,7 +780,7 @@ impl ToGuest {
             4 => Self::Joined { id: r.u32()?, name: r.text(NAME)? },
             5 => Self::Left(r.u32()?),
             6 => Self::People(r.list(25, |r| {
-                Some(Look { id: r.u32()?, pos: r.place()?, yaw: r.f32()?, pitch: r.f32()?, gear: Outfit::from_u8(r.u8()?)? })
+                Some(Look { id: r.u32()?, pos: r.place()?, yaw: r.f32()?, pitch: r.f32()?, gear: Outfit::from_u8(r.u8()?)?, bed: if r.u8()? == 1 { Some(r.cell()?) } else { None } })
             })?),
             7 => Self::Beasts(r.list(39, |r| {
                 Some(Beast {
@@ -800,6 +816,7 @@ impl ToGuest {
             13 => Self::Strike { damage: r.f32()?.clamp(0.0, 100.0), from: r.place()? },
             14 => Self::Teleport(r.place()?),
             15 => Self::Chat { from: r.text(NAME)?, text: r.text(CHAT)? },
+            36 => Self::Night { lies: r.u8()? == 1, night: Night { abed: r.u8()?, needed: r.u8()?, shut: r.u8()? == 1 } },
             34 => {
                 fn point(r: &mut In) -> Option<[f32; 2]> {
                     let at = [r.f32()?, r.f32()?];

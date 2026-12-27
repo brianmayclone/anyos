@@ -141,7 +141,10 @@ fn run_paused_tick(s: &mut crate::state::GameState) {
         stream(s);
         show_movers(s, now);
     }
-    let (x, y, z) = s.player.eye_position();
+    let (mut x, mut y, mut z) = s.player.eye_position();
+    if let Some(berth) = s.abed.and_then(|bed| crate::sim::beds::berth(&s.sim.world, bed)) {
+        [x, y, z] = berth.eye().0;
+    }
     show_weather(s, [x, y, z], now);
     s.renderer.yaw = s.player.yaw;
     s.renderer.pitch = s.player.pitch;
@@ -156,10 +159,7 @@ fn run_paused_tick(s: &mut crate::state::GameState) {
 fn simulate(s: &mut crate::state::GameState) {
     s.sim.world.swing(STEP);
     crate::session::ride(s);
-    crate::session::dream(s);
-    if s.rest.sleeps() {
-        s.player.clear_keys();
-    }
+    crate::slumber::step(s);
     let rides = s.player.seat.is_some();
     let (x, y, z) = s.player.position();
     let wet = s
@@ -343,7 +343,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let far = crate::math::length(crate::math::sub(s.renderer.movers.eye, [x, y + player::EYE_HEIGHT, z]));
     if s.outside && far > 1.6 {
         let (id, name) = (crate::session::own(s), alloc::string::String::new());
-        others.push(crate::session::Shown { id, name, pos: [x, y, z], yaw: s.player.yaw, pitch: 0.0, stride: 0.0, gear: s.vitals.outfit() });
+        others.push(crate::session::Shown { id, name, pos: [x, y, z], yaw: s.player.yaw, pitch: 0.0, stride: 0.0, gear: s.vitals.outfit(), bed: s.abed });
     }
     let me = (crate::session::own(s), [x, y, z], crate::net::server::turned(s.player.yaw));
     // Rods of everybody who fishes, and the own one as soon as it is in the hand.
@@ -718,6 +718,9 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
         }
         if let Some(rays) = s.sound.as_ref().map(|a| a.rays).filter(|_| s.inventory.count(block::COUNTER) > 0 && !s.backpack) {
             crate::ui::panel::draw_counter(&s.canvas, s.canvas_w, s.canvas_h, rays);
+        }
+        if let Some(text) = crate::slumber::waiting(s) {
+            crate::ui::chosen::line(&p, &text);
         }
         crate::ui::chosen::lids(&p, s.rest.lids(now));
     } else {

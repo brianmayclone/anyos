@@ -28,6 +28,8 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Forger, playing together:** the connection is encrypted and can be protected with a password. A name belongs to the player who used it first on a server. An invitation contains the key of the server, so you know that it is the right one. If the connection breaks, the game connects again by itself for about a minute.
 - **Forger, own servers:** `Forger --server` runs a world without a window, in the local network or on the internet, for up to 32 players. The file `server.conf` holds password, limits, rules and greeting, and `Forger --tell=stop` saves and ends it. Other orders send players away or keep them out. For the internet, your router has to forward the port. All players need the new version.
 - **Forger, saving:** a crash or a power cut while a world is being saved no longer damages it. The last saved state stays. The game goes on while the disk writes, and it tells you if a world could not be saved.
+- **Forger, sleeping together:** players can sleep through the night together. Whoever lies in bed is seen there, and the night passes when enough players sleep. A server may set how many that are. Guests come back to their own bed after an accident, not to the first place of the world.
+- **Forger, figures:** people, animals and helpers were drawn inside out and showed their far side. Now one sees the near one.
 
 ## 0.5.6640 (2026-12-27)
 

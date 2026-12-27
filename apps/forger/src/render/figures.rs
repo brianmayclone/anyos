@@ -3,6 +3,7 @@
 use super::faces::Look;
 use super::flesh::Stand;
 use super::movers::Movers;
+use crate::sim::beds::Berth;
 use crate::survival::Outfit;
 use crate::block;
 use crate::life::{Creature, Species};
@@ -18,6 +19,7 @@ enum Pose {
     Aims(f32, f32),
     /// The beat of the legs, with fins on them or not.
     Swims(f32, bool),
+    Sleeps(Berth),
 }
 
 /// How far a swimmer leans forward, in radians.
@@ -55,12 +57,20 @@ impl Movers {
         }
     }
 
+    /// Somebody in bed, without the gear.
+    pub fn sleeper(&mut self, p: &Shown, berth: Berth, now: u32) {
+        self.human(berth.feet, crate::net::server::turned(p.yaw), 0.0, 0.0, SHIRT + (p.id % 5) as block::Id, None, Look::default(), false, Pose::Sleeps(berth));
+        let on = Stand { pos: berth.feet, turn: Turn::facing([0.0, 0.0, -1.0]), size: 1.0, hurt: false, sides: 14 };
+        self.blanket(&super::sleepers::on_the_back(on, &berth), now, p.id);
+    }
+
     /// With an apron of this material, somebody of a village.
     #[allow(clippy::too_many_arguments)]
     fn human(&mut self, pos: V3, ahead: V3, stride: f32, nod: f32, shirt: block::Id, apron: Option<block::Id>, look: Look, hurt: bool, pose: Pose) {
         let far = length(sub(pos, self.eye));
         let on = Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt, sides: super::detail::sides(far) };
         let (on, nod, stride) = if let Pose::Swims(beat, _) = pose { (lying(on), nod + LEAN * 0.8, beat) } else { (on, nod, stride) };
+        let on = if let Pose::Sleeps(berth) = pose { super::sleepers::on_the_back(on, &berth) } else { on };
         // Whoever wears diving gear is in black rubber from head to foot.
         let (look, arms, trousers) = if shirt == DARK { (Look { hair: DARK, ..Look::default() }, DARK, DARK) } else if look.covered { (look, DARK, SHIRT + 2) } else { (look, SKIN, TROUSERS) };
         let swims = matches!(pose, Pose::Swims(..));

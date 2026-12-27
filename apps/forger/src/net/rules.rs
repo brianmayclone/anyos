@@ -39,6 +39,8 @@ pub struct Rules {
     /// Seconds of a day in the game, and between two saves.
     pub day: u32,
     pub save: u32,
+    /// Percent of the players who have to sleep for the night to pass.
+    pub sleepers: u32,
     pub chat: bool,
     pub greeting: String,
 }
@@ -58,6 +60,7 @@ impl Default for Rules {
             survival: true,
             day: 600,
             save: 60,
+            sleepers: 100,
             chat: true,
             greeting: String::new(),
         }
@@ -170,6 +173,7 @@ impl Rules {
             "survival" => put(&mut self.survival, yes(v)),
             "day" => put(&mut self.day, within(v, 60, 86_400)),
             "save" => put(&mut self.save, within(v, 10, 3600)),
+            "sleepers" => put(&mut self.sleepers, within(v, 1, 100)),
             "chat" => put(&mut self.chat, yes(v)),
             "greeting" => put(&mut self.greeting, words(v, 120)),
             _ => return None,
@@ -209,6 +213,7 @@ impl Rules {
         put("Survival, or building without limits. Counts for a new world.", "survival", on(self.survival));
         put("Seconds of a day in the game.", "day", &format!("{}", self.day));
         put("Seconds between two saves.", "save", &format!("{}", self.save));
+        put("Percent of the players who have to lie in bed for the night to pass.", "sleepers", &format!("{}", self.sleepers));
         put("Whether players may write to each other.", "chat", on(self.chat));
         put("A line everybody reads who comes in.", "greeting", &self.greeting);
         out.replace("\n# \n", "\n")

@@ -56,6 +56,7 @@ mod noise;
 mod physics;
 mod relief;
 mod rest;
+mod slumber;
 mod plants;
 mod paint;
 mod player;
@@ -284,6 +285,10 @@ fn main() {
             demo::crowd::run(count.parse().unwrap_or(12));
             return;
         }
+        if opts.split_whitespace().any(|arg| arg == "--night-guest") {
+            demo::night::guest();
+            return;
+        }
         if let Some(count) = of("--crowd=") {
             demo::crowd::begin(count);
         }
@@ -414,6 +419,8 @@ fn main() {
             orders: false,
             held: Default::default(),
             rest: Default::default(),
+            abed: None,
+            night: Default::default(),
             feast: 0,
             struck: 0.0,
             rattle: 0.0,
@@ -529,6 +536,10 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--grid") {
                 s.demo = Some(demo::grid(s));
+            }
+            #[cfg(any(target_os = "none", feature = "native"))]
+            if opts.split_whitespace().any(|arg| arg == "--night") {
+                s.demo = Some(demo::night::night(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--bedside") {
                 demo::bedside::bedside(s);

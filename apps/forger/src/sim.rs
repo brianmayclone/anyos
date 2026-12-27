@@ -4,6 +4,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+#[path = "sim/beds.rs"]
+pub mod beds;
 #[path = "sim/works.rs"]
 mod works;
 #[path = "sim/finds.rs"]

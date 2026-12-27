@@ -410,7 +410,8 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Servers without a window: `Forger --server`. Settings are in
   `~/.forger/server.conf`, written at the first start: title, world, port,
   internet yes or no, password, players at once, connections from one address,
-  waiting after wrong passwords, day length, chat, greeting. A server that is
+  waiting after wrong passwords, day length, how many
+  percent of the players have to sleep for the night to pass, chat, greeting. A server that is
   open to the internet does not start without a password unless `open = yes`.
   `Forger --tell=ORDER` gives the running server an order: `stop`, `save`,
   `who`, `say TEXT`, `kick`, `ban`, `pardon` and `forget` with a name
