@@ -4,6 +4,8 @@ use super::window::EVENT_KEY_DOWN;
 use super::Desktop;
 use anyos_std::{audio, power, power::event, process, sys};
 
+/// Anything that takes longer than this is no normal start.
+const START_MS: u32 = 60_000;
 const SETTINGS: &str = "/Applications/Settings.app";
 
 pub(crate) struct State {
@@ -12,12 +14,14 @@ pub(crate) struct State {
     last_need: u32,
     last_check: u32,
     dark: bool,
+    /// Since when there is neither a session nor a sign-in screen
+    starting: Option<u32>,
     /// Level of the microphone before it was muted
     microphone: u8,
 }
 impl State {
     pub(crate) fn new() -> Self {
-        Self { last_input: sys::uptime_ms(), last_need: sys::uptime_ms(), last_check: 0, dark: false, microphone: 80 }
+        Self { last_input: sys::uptime_ms(), last_need: sys::uptime_ms(), last_check: 0, dark: false, starting: Some(sys::uptime_ms()), microphone: 80 }
     }
 }
 
@@ -48,7 +52,13 @@ impl Desktop {
             event::WIRELESS | event::BLUETOOTH | event::DISPLAY | event::SETTINGS if self.locked() => {}
             event::LOCK => self.lock_session(false),
             // While anyOS starts, there is nobody to ask and nothing to wake up to.
-            event::POWER_BUTTON | event::SLEEP_BUTTON if self.starting() => {}
+            event::POWER_BUTTON | event::SLEEP_BUTTON if self.starting() => {
+                // A start that got stuck can still be ended in order.
+                let since = self.power.starting.unwrap_or_else(sys::uptime_ms);
+                if kind == event::POWER_BUTTON && sys::uptime_ms().wrapping_sub(since) >= START_MS {
+                    self.shutdown_mode = 1;
+                }
+            }
             event::POWER_BUTTON => self.power_action(power::Policy::current().button),
             event::SLEEP_BUTTON => self.power_action(power::Action::Sleep),
             // With another display attached the computer stays in use.
@@ -154,6 +164,7 @@ impl Desktop {
             return;
         }
         self.power.last_check = now;
+        self.power.starting = self.starting().then(|| self.power.starting.unwrap_or(now));
         let sources = sys::power_sources();
         let battery = sources.is_some_and(|s| s.slots > 0 && s.plugged_in == Some(false));
         // Better shut down in order than lose power in a minute.

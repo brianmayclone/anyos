@@ -45,18 +45,13 @@ fn track_init_process(init_tid: u32) {
     INIT_DONE.store(false, Ordering::Release);
 }
 
-fn register_with_ami(width: u32, height: u32, setup_mode: bool) {
+fn register_with_ami(setup_mode: bool) {
     for _ in 0..100 {
         match AmiClient::connect("compositor") {
             Ok(mut ami) => {
                 let _ = ami.set(
                     "compositor.status",
                     AmiValue::String(String::from("starting")),
-                );
-                let _ = ami.set("compositor.framebuffer.width", AmiValue::Int(width as i64));
-                let _ = ami.set(
-                    "compositor.framebuffer.height",
-                    AmiValue::Int(height as i64),
                 );
                 let _ = ami.set("compositor.setup_mode", AmiValue::Bool(setup_mode));
                 let _ = ami.set("compositor.status", AmiValue::String(String::from("ready")));
@@ -172,7 +167,7 @@ pub(super) fn run(start: super::supervisor::Start) {
     let height = fb_info.height;
     let fb_ptr = fb_info.fb_addr as *mut u32;
 
-    register_with_ami(width, height, setup_mode);
+    register_with_ami(setup_mode);
 
     // Start fontd (font server) — must be running before libfont_client::init()
     // so that font data is served from shared memory instead of each process

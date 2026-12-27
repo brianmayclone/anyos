@@ -140,9 +140,10 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<MediaWatch>) -> u32 {
                 let monitor = if gt == DEV_MONITOR { sys::monitor_info(i as u32) } else { None };
                 let (name, description) = match &monitor {
                     Some(info) => monitor_description(info, i as u32),
-                    None => device_description(device, i),
+                    None => device_description(&group, i),
                 };
-                device_row(&card, type_icon(gt), &name, &description);
+                let icon = if device_title(device) == "Mouse" { "mouse" } else { type_icon(gt) };
+                device_row(&card, icon, &name, &description);
                 let path = ui::Label::new(&format!("{}    ·    {}", device.path, device.driver));
                 path.set_dock(ui::DOCK_TOP);
                 path.set_size(420, 20);
@@ -224,8 +225,8 @@ fn device_row(card: &ui::Card, symbol: &'static str, title: &str, subtitle: &str
     card.add(&row);
 }
 
-fn device_description(device: &DeviceInfo, index: usize) -> (String, String) {
-    let title = match device.dev_type {
+fn device_title(device: &DeviceInfo) -> &'static str {
+    match device.dev_type {
         DEV_BLOCK => "Drive",
         DEV_NETWORK => "Network adapter",
         DEV_DISPLAY => "Graphics adapter",
@@ -235,13 +236,25 @@ fn device_description(device: &DeviceInfo, index: usize) -> (String, String) {
         DEV_AUDIO => "Audio device",
         DEV_BUS => "Controller",
         _ => type_name(device.dev_type),
+    }
+}
+
+/// Name and driver. Only devices with the same name are counted.
+fn device_description(group: &[&DeviceInfo], index: usize) -> (String, String) {
+    let device = group[index];
+    let title = device_title(device);
+    let same = |devices: &[&DeviceInfo]| devices.iter().filter(|d| device_title(d) == title).count();
+    let name = if same(group) > 1 {
+        format!("{} {}", i18n::t(title), same(&group[..=index]))
+    } else {
+        String::from(i18n::t(title))
     };
     let driver = if device.driver.is_empty() || device.driver.eq_ignore_ascii_case("unknown") {
         String::from(i18n::t("No driver information"))
     } else {
         device.driver.clone()
     };
-    (format!("{} {}", i18n::t(title), index + 1), driver)
+    (name, driver)
 }
 
 fn monitor_description(info: &sys::MonitorInfoFlat, index: u32) -> (String, String) {
@@ -254,8 +267,13 @@ fn monitor_description(info: &sys::MonitorInfoFlat, index: u32) -> (String, Stri
     } else {
         format!("{} {}", manufacturer, i18n::t("Monitor"))
     };
-    let (w, h) = (info.native_width, info.native_height);
-    let refresh = info.native_refresh_100;
+    let native = (info.native_width, info.native_height);
+    // What the display is set to now. It names its own best size at the start.
+    let (w, h) = anyos_std::display::list(16)
+        .iter()
+        .find(|d| d.id == info.gpu_output && d.is_connected() && d.current_w != 0)
+        .map_or(native, |d| (d.current_w, d.current_h));
+    let refresh = if (w, h) == native { info.native_refresh_100 } else { 0 };
     let summary = if w == 0 || h == 0 {
         String::from(i18n::t("Connected"))
     } else if refresh != 0 {
@@ -267,6 +285,13 @@ fn monitor_description(info: &sys::MonitorInfoFlat, index: u32) -> (String, Stri
 }
 
 fn build_monitor_details(card: &ui::Card, info: &sys::MonitorInfoFlat) {
+    let (w, h) = (info.native_width, info.native_height);
+    if w != 0 && h != 0 {
+        let size = format!("{} × {}", w, h);
+        layout::build_info_row(card, i18n::t("Best resolution"), &size, false);
+        layout::build_separator(card);
+    }
+
     // Physical size
     let wmm = unsafe { core::ptr::addr_of!(info.width_mm).read_unaligned() };
     let hmm = unsafe { core::ptr::addr_of!(info.height_mm).read_unaligned() };
