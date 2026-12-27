@@ -39,7 +39,7 @@ jobs:
           mkdir -p "$ANYOS_PARTS_OUT"
           cmake -S . -B build -G Ninja
           wxe=sysroot/System/share/wxe
-          ninja -C build $wxe/d3d9.dll $wxe/d3d11.dll $wxe/d3d12.dll $wxe/opengl32.dll \
+          ninja -C build $wxe/d3d9.dll $wxe/d3d11.dll $wxe/d3d11_32.dll $wxe/d3d12.dll $wxe/opengl32.dll \
             $wxe/d3dcompiler_47.dll \
             mxe-mesa/libmesa.a sysroot/System/bin/graphics-service \
             sysroot/System/share/lxe/vulkan/libvulkan_anyos.so sysroot/Libraries/libvulkan.so axe-tree.stamp

@@ -68,6 +68,8 @@ use io::*;
 use ipc::*;
 pub(crate) use ipc::{cancel_semaphore_wait, exec_semaphores, undo_semaphores};
 use memory::*;
+#[cfg(feature = "kunit")]
+pub(crate) use memory::region_for;
 pub(crate) use path::{invalidate_native_paths, link_leads_out};
 use path::*;
 use process::*;

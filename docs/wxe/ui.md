@@ -408,8 +408,8 @@ Vulkan commands in shared ring storage run in the context's separate
 renderer process. This transport requires the Venus render server and
 does not install a guest ICD or provide a swapchain by itself.
 
-For a control, build `bash tests/compat/build-pe-venus.sh negative.exe` and
-run that PE after `wxe setup` with a standard virtio-vga-gl device. For the
+For a control in an image without the graphics service, build
+`bash tests/compat/build-pe-venus.sh negative.exe` and run that PE after `wxe setup` with a standard virtio-vga-gl device. For the
 positive case append `,blob=on,hostmem=512M,venus=on` to the device on a
 Venus-capable host with a matching virglrenderer render server. Set
 `RENDER_SERVER_EXEC_PATH` for QEMU if that server is in a private location.
@@ -418,7 +418,8 @@ Build `bash tests/compat/build-pe-venus.sh positive.exe
 presence of protocol data and four repeated context requests. Success is exit
 code zero. Run the positive test twice and check for two distinct context IDs,
 each followed by a successful destroy in the verbose serial log. For a third
-control without the render server but with Venus enabled use
+control without the render server but with Venus enabled, or for an image with
+the graphics service on a computer without such a card, use
 `-DEXPECT_VENUS=1 -DEXPECT_RENDERER=0`.
 
 ### Optional Win64 Vulkan provider

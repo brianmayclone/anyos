@@ -1,0 +1,262 @@
+--- a/src/d3d11/d3d11_buffer.h
++++ b/src/d3d11/d3d11_buffer.h
+@@ -125,6 +125,10 @@
+     
+     Rc<DxvkResourceAllocation> DiscardSlice(DxvkLocalAllocationCache* cache) {
+       auto allocation = m_buffer->allocateStorage(cache);
++
++      if (unlikely(!allocation))
++        throw DxvkMemoryError("No memory for a buffer");
++
+       m_mapPtr = allocation->mapPtr();
+       return allocation;
+     }
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -306,13 +306,22 @@
+     D3D11_RESOURCE_DIMENSION resourceDim = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+     pResource->GetType(&resourceDim);
+ 
+-    if (likely(resourceDim == D3D11_RESOURCE_DIMENSION_BUFFER)) {
+-      return MapBuffer(
+-        static_cast<D3D11Buffer*>(pResource),
+-        MapType, MapFlags, pMappedResource);
+-    } else {
+-      return MapImage(GetCommonTexture(pResource),
+-        Subresource, MapType, MapFlags, pMappedResource);
++    try {
++      if (likely(resourceDim == D3D11_RESOURCE_DIMENSION_BUFFER)) {
++        return MapBuffer(
++          static_cast<D3D11Buffer*>(pResource),
++          MapType, MapFlags, pMappedResource);
++      } else {
++        return MapImage(GetCommonTexture(pResource),
++          Subresource, MapType, MapFlags, pMappedResource);
++      }
++    } catch (const DxvkMemoryError& e) {
++      Logger::err(e.message());
++
++      if (pMappedResource)
++        pMappedResource->pData = nullptr;
++
++      return E_OUTOFMEMORY;
+     }
+   }
+   
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -107,6 +107,9 @@
+ 
+       *ppBuffer = buffer.ref();
+       return S_OK;
++    } catch (const DxvkMemoryError& e) {
++      Logger::err(e.message());
++      return E_OUTOFMEMORY;
+     } catch (const DxvkError& e) {
+       Logger::err(e.message());
+       return E_INVALIDARG;
+@@ -153,6 +156,9 @@
+       m_initializer->InitTexture(texture->GetCommonTexture(), pInitialData);
+       *ppTexture1D = texture.ref();
+       return S_OK;
++    } catch (const DxvkMemoryError& e) {
++      Logger::err(e.message());
++      return E_OUTOFMEMORY;
+     } catch (const DxvkError& e) {
+       Logger::err(e.message());
+       return E_INVALIDARG;
+@@ -241,6 +247,9 @@
+       m_initializer->InitTexture(texture->GetCommonTexture(), pInitialData);
+       *ppTexture2D = texture.ref();
+       return S_OK;
++    } catch (const DxvkMemoryError& e) {
++      Logger::err(e.message());
++      return E_OUTOFMEMORY;
+     } catch (const DxvkError& e) {
+       Logger::err(e.message());
+       return E_INVALIDARG;
+@@ -328,6 +337,9 @@
+       m_initializer->InitTexture(texture->GetCommonTexture(), pInitialData);
+       *ppTexture3D = texture.ref();
+       return S_OK;
++    } catch (const DxvkMemoryError& e) {
++      Logger::err(e.message());
++      return E_OUTOFMEMORY;
+     } catch (const DxvkError& e) {
+       Logger::err(e.message());
+       return E_INVALIDARG;
+--- a/src/d3d11/d3d11_texture.h
++++ b/src/d3d11/d3d11_texture.h
+@@ -271,6 +271,10 @@
+     Rc<DxvkResourceAllocation> DiscardSlice(UINT Subresource) {
+       if (Subresource < m_buffers.size()) {
+         Rc<DxvkResourceAllocation> slice = m_buffers[Subresource].buffer->allocateStorage();
++
++        if (unlikely(!slice))
++          throw DxvkMemoryError("No memory for a texture");
++
+         m_buffers[Subresource].slice = slice;
+         return slice;
+       } else {
+@@ -358,6 +362,10 @@
+      */
+     Rc<DxvkResourceAllocation> DiscardStorage() {
+       auto storage = m_image->allocateStorage();
++
++      if (unlikely(!storage))
++        throw DxvkMemoryError("No memory for a texture");
++
+       m_mapPtr = storage->mapPtr();
+       return storage;
+     }
+--- a/src/dxvk/dxvk_buffer.cpp
++++ b/src/dxvk/dxvk_buffer.cpp
+@@ -31,7 +31,14 @@
+     m_info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+ 
+     // Create and assign actual buffer resource
+-    assignStorage(allocateStorage());
++    auto storage = allocateStorage();
++
++    if (!storage) {
++      m_allocator->unregisterResource(this);
++      throw DxvkMemoryError("No memory for a buffer");
++    }
++
++    assignStorage(std::move(storage));
+   }
+ 
+ 
+--- a/src/dxvk/dxvk_image.cpp
++++ b/src/dxvk/dxvk_image.cpp
+@@ -39,7 +39,14 @@
+     if (m_info.sharing.mode != DxvkSharedHandleMode::Import)
+       m_uninitializedSubresourceCount = m_info.numLayers * m_info.mipLevels;
+ 
+-    assignStorage(allocateStorage());
++    auto storage = allocateStorage();
++
++    if (!storage) {
++      m_allocator->unregisterResource(this);
++      throw DxvkMemoryError("No memory for an image");
++    }
++
++    assignStorage(std::move(storage));
+   }
+ 
+ 
+--- a/src/dxvk/dxvk_memory.cpp
++++ b/src/dxvk/dxvk_memory.cpp
+@@ -751,7 +751,11 @@
+         if (!memory.memory)
+           continue;
+ 
+-        mapDeviceMemory(memory, allocationInfo.properties);
++        if (!mapDeviceMemory(memory, allocationInfo.properties)) {
++          freeDeviceMemory(type, memory);
++          continue;
++        }
++
+         return createAllocation(type, memory, allocationInfo);
+       }
+ 
+@@ -785,7 +789,11 @@
+       memory = allocateDeviceMemory(type, requirements.size, next);
+ 
+       if (likely(memory.memory != VK_NULL_HANDLE)) {
+-        mapDeviceMemory(memory, allocationInfo.properties);
++        if (!mapDeviceMemory(memory, allocationInfo.properties)) {
++          freeDeviceMemory(type, memory);
++          continue;
++        }
++
+         return createAllocation(type, memory, allocationInfo);
+       }
+     }
+@@ -1374,7 +1382,10 @@
+     if (!chunk.memory)
+       return false;
+ 
+-    mapDeviceMemory(chunk, properties);
++    if (!mapDeviceMemory(chunk, properties)) {
++      freeDeviceMemory(type, chunk);
++      return false;
++    }
+ 
+     // If we expect the application to require more memory in the
+     // future, increase the chunk size for subsequent allocations.
+@@ -1682,12 +1693,12 @@
+   }
+ 
+ 
+-  void DxvkMemoryAllocator::mapDeviceMemory(
++  bool DxvkMemoryAllocator::mapDeviceMemory(
+           DxvkDeviceMemory&     memory,
+           VkMemoryPropertyFlags properties) {
+     if (properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
+       if (memory.mapPtr)
+-        return;
++        return true;
+ 
+       auto vk = m_device->vkd();
+ 
+@@ -1695,8 +1706,12 @@
+         memory.memory, 0, memory.size, 0, &memory.mapPtr);
+ 
+       if (vr != VK_SUCCESS) {
+-        throw DxvkError(str::format("Failed to map Vulkan memory: ", vr,
++        // anyOS: a 32-bit program may run out of addresses. The caller gives
++        // the memory back, and the program learns that there is none left.
++        Logger::err(str::format("Failed to map Vulkan memory: ", vr,
+           "\n  size: ", memory.size, " bytes"));
++        memory.mapPtr = nullptr;
++        return false;
+       }
+ 
+       if (m_device->config().zeroMappedMemory)
+@@ -1707,7 +1722,7 @@
+         reinterpret_cast<uintptr_t>(memory.mapPtr) + memory.size - 1u));
+     } else {
+       if (!memory.mapPtr)
+-        return;
++        return true;
+ 
+       auto vk = m_device->vkd();
+       vk->vkUnmapMemory(vk->device(), memory.memory);
+@@ -1718,6 +1733,8 @@
+ 
+       memory.mapPtr = nullptr;
+     }
++
++    return true;
+   }
+ 
+ 
+--- a/src/dxvk/dxvk_memory.h
++++ b/src/dxvk/dxvk_memory.h
+@@ -1418,7 +1418,7 @@
+             VkDeviceSize          minSize,
+             VkDeviceSize          maxSize) const;
+ 
+-    void mapDeviceMemory(
++    bool mapDeviceMemory(
+             DxvkDeviceMemory&     memory,
+             VkMemoryPropertyFlags properties);
+ 
+--- a/src/util/util_error.h
++++ b/src/util/util_error.h
+@@ -27,5 +27,13 @@
+     std::string m_message;
+     
+   };
++
++  /**
++   * \brief anyOS: no memory or no addresses left
++   */
++  class DxvkMemoryError : public DxvkError {
++  public:
++    using DxvkError::DxvkError;
++  };
+   
+ }
+\ Kein Zeilenumbruch am Dateiende.
