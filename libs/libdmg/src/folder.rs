@@ -3,7 +3,7 @@
 use crate::read::{Error, Result, Source};
 use crate::tree::{parts, Tree};
 use crate::volume::{Data, Extent, Kind, Volume};
-use alloc::{boxed::Box, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, string::String, vec};
 
 pub struct Item {
     /// Below the folder, with slashes.

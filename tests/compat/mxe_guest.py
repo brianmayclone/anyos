@@ -121,8 +121,8 @@ def main():
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
             files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", *TESTS)]
-            files += [(Path(__file__).resolve().parents[1] / "mxe" / name, f"{NATIVE}/{name}") for name in ("shell.sh", "tools.sh")]
-            files += [((args.tests / "objc").resolve(strict=True), BROKEN), (Path(__file__).resolve().parents[1] / "mxe/reports.sh", f"{GUEST}/reports.sh")]
+            files += [(Path(__file__).resolve().parents[1] / "mxe" / name, f"{NATIVE}/{name}") for name in ("shell.sh", "tools.sh", "reports.sh")]
+            files += [((args.tests / "objc").resolve(strict=True), BROKEN)]
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
                   (args.command.resolve(strict=True), "/System/bin/mxe")]
         if args.anyui:
@@ -137,7 +137,7 @@ def main():
                    ("mac cxx throw 2>&1 | grep -o 'std::runtime_error: nobody.*'", "std::runtime_error: nobody catches this"),
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
-                   ("mac dispatch | grep -i -e checks -e fail", "dispatch: 44 checks, 0 failures"),
+                   ("mac dispatch | grep -i -e checks -e fail", "dispatch: 76 checks, 0 failures"),
                    ("mac foundation | grep -i -e checks -e fail", "foundation: 692 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
@@ -158,10 +158,10 @@ def main():
                    ("mac print | grep -i -e checks -e fail", "79 checks, 0 failures"),
                    ("mac watch | grep -i -e checks -e fail", "watch: 17 checks, 0 failures"),
                    ("mac events | grep -i -e checks -e fail", "events: 22 checks, 0 failures"),
-                   ("mac ports | grep -i -e checks -e fail", "ports: 76 checks, 0 failures"),
-                   ("mac zones | grep -i -e checks -e fail", "zones: 38 checks, 0 failures"),
+                   ("mac ports | grep -i -e checks -e fail", "ports: 108 checks, 0 failures"),
+                   ("mac zones | grep -i -e checks -e fail", "zones: 50 checks, 0 failures"),
                    ("mac quick | grep -i -e checks -e fail", "6625 checks, 0 failures"),
-                   ("mac surfaces | grep -i -e checks -e fail", "surfaces: 17 checks, 0 failures"),
+                   ("mac surfaces | grep -i -e checks -e fail", "surfaces: 21 checks, 0 failures"),
                    ("mac places | grep -i -e checks -e fail", "places: 71 checks, 0 failures"),
                    ("mac arrays | grep -i -e checks -e fail", "arrays: 68 checks, 0 failures"),
                    ("mac matrices | grep -i -e checks -e fail", "matrices: 47 checks, 0 failures"),
@@ -181,7 +181,7 @@ def main():
                    ("mac faults | grep -i -e checks -e fail", "faults: 30 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 147 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 146 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
         if args.metal_library:
@@ -219,7 +219,7 @@ def main():
                             f"mxe run {NATIVE}/abi-chained",
                             *([f"mxe run {NATIVE}/{name}" for name in TESTS if name not in ("more", "video")]
                               + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/{name}" for name in ("shell.sh", "tools.sh")]
-                              + [f"mxe run {BROKEN}", f"mxe run {BROKEN} unknown", "lxe run /bin/sh /opt/mxe/reports.sh"] if libraries else [])):
+                              + [f"mxe run {BROKEN}", f"mxe run {BROKEN} unknown", f"mxe run /System/mxe/root/bin/sh {NATIVE}/reports.sh"] if libraries else [])):
                 path = f"{NATIVE}/out-{len(native)}"
                 native[command] = path, output(guest, command, path, 40)
         guest.command("sync", 60)
