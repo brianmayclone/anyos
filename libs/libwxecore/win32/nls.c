@@ -415,7 +415,7 @@ static int mui_prefer(uintptr_t packed) {
     return slot == UINT32_MAX || FlsSetValue(slot, (void *)packed);
 }
 u16 WIN(GetThreadUILanguage, 0) GetThreadUILanguage(void) {
-    u32 saved = GetLastError(), index = mui_preferences() & 255;
+    u32 saved = GetLastError(), index = mui_preferences() & MUI_MASK;
     SetLastError(saved);
     return index && index < sizeof locales / sizeof locales[0] ? locales[index].id : user_language(1);
 }
@@ -432,7 +432,6 @@ u16 WIN(SetThreadUILanguage, 4) SetThreadUILanguage(u32 id) {
     return (u16)id;
 }
 
-#ifdef _WIN64
 static u32 mui_hex(const u16 *s) {
     u32 id = 0;
     for (unsigned i = 0; i < 4; ++i) {
