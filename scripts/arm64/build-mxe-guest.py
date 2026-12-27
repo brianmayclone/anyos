@@ -70,7 +70,7 @@ panic = "abort"
 ''')
     shutil.copyfile(repo / "scripts/arm64/mxe-check.rs", runner / "runner.rs")
     target = "aarch64-anyos-user"
-    env = dict(os.environ, ANYOS_VERSION=Path("VERSION").read_text().strip(), RUSTFLAGS="-Awarnings")
+    env = dict(os.environ, ANYOS_VERSION=Path("VERSION").read_text().strip(), RUSTFLAGS=f"-Awarnings -Clink-arg=-T{repo}/libs/stdlib/link.ld")
     run("cargo", "build", "--release", "--offline", "--target", target + ".json",
         "-Zbuild-std=core,alloc", "-Zbuild-std-features=compiler-builtins-mem",
         "--manifest-path", runner / "Cargo.toml", "-j", jobs, "--target-dir", work / "user", env=env)
