@@ -269,8 +269,8 @@ fn shade<'d>(
         Paint::Color(color) => Shade::Solid(*color),
         Paint::Url(id) => match (defs.get(id.as_str()), own_lines(polys, xform)) {
             (Some(def), Some(own)) => Shade::new(def, xform, poly_bounds(&own)),
-            (Some(_), None) => Shade::Solid(0),
-            (None, _) => Shade::Solid(0xFF808080),
+            // A paint that is missing or not known paints nothing.
+            _ => Shade::Solid(0),
         },
     }
 }
@@ -362,6 +362,14 @@ mod tests {
     fn alpha_blend_keeps_transparent_destination_transparent() {
         assert_eq!(alpha_blend(0x00000000, 0x80FFFFFF), 0x80FFFFFF);
         assert_eq!(alpha_blend(0x00000000, 0x40000000), 0x40000000);
+    }
+
+    #[test]
+    fn missing_paints_leave_the_picture_empty() {
+        let doc = parser::parse(br##"<svg viewBox="0 0 4 4"><rect width="4" height="4" fill="url(#nowhere)" stroke="url(#nowhere)"/></svg>"##).unwrap();
+        let mut pixels = vec![0u32; 16];
+        render(&doc, &mut pixels, 4, 4, 0);
+        assert_eq!(pixels, [0; 16]);
     }
 
     #[test]
