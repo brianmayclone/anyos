@@ -23,6 +23,7 @@ EXPORTS
     anyui_quit
     anyui_remove
     anyui_bring_to_front
+    anyui_move_behind
     anyui_destroy_window
     anyui_set_padding
     anyui_set_margin

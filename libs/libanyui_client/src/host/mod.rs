@@ -223,6 +223,7 @@ impl Control {
     pub fn focus(&self) {}
     pub fn has_focus(&self) -> bool { false }
     pub fn bring_to_front(&self) {}
+    pub fn move_behind(&self, _front: &Control) {}
     pub fn remove(&self) {}
     pub fn on_event_raw(&self, _event_type: u32, _cb: Callback, _userdata: u64) {}
     pub fn on_click_raw(&self, _cb: Callback, _userdata: u64) {}

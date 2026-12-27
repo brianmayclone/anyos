@@ -4720,6 +4720,21 @@ pub extern "C" fn anyui_bring_to_front(id: ControlId) {
     }
 }
 
+/// Move a control directly behind another control of the same parent.
+#[no_mangle]
+pub extern "C" fn anyui_move_behind(id: ControlId, front: ControlId) {
+    let st = state();
+    let parent_of = |id| st.controls.iter().find(|c| c.id() == id).map(|c| c.parent_id());
+    let Some(parent) = parent_of(id).filter(|p| id != front && parent_of(front) == Some(*p)) else { return };
+    if let Some(p) = st.controls.iter_mut().find(|c| c.id() == parent) {
+        let base = p.base_mut();
+        base.children.retain(|&c| c != id);
+        let at = base.children.iter().position(|&c| c == front).unwrap_or(0);
+        base.children.insert(at, id);
+        base.mark_dirty();
+    }
+}
+
 // ── Control removal ──────────────────────────────────────────────────
 
 // Once detached, the child no longer participates in damage collection.
