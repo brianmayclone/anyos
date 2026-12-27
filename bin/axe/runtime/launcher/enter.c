@@ -86,9 +86,9 @@ static void processors(const char* root) {
 
 static uint32_t word(const unsigned char* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
-// Adds up how much native code the APK has for ARM64 and for this processor. The
+// Adds up how much native code the APK has for ARM64 and Intel. The
 // runtime needs to know before it reads the package itself.
-static void code_for(const char* apk, uint64_t* arm, uint64_t* own) {
+static void code_for(const char* apk, uint64_t* arm, uint64_t* intel) {
   int fd = open(apk, O_RDONLY | O_CLOEXEC);
   struct stat s;
   if (fd < 0 || fstat(fd, &s) || s.st_size < 22) die(apk);
@@ -102,8 +102,20 @@ static void code_for(const char* apk, uint64_t* arm, uint64_t* own) {
     if (n < 46 || memcmp(entry, "PK\1\2", 4)) break;
     const char* name = (const char*)entry + 46;
     unsigned size = entry[28] | entry[29] << 8;
+#if defined(__aarch64__)
+    // Match abi::belongs even for names longer than our header buffer.
+    if (size >= 14 && n >= 46 + 14 && !memcmp(name, "lib/", 4)) {
+      char suffix[3];
+      if (at + 46 + size > stop || pread(fd, suffix, 3, at + 46 + size - 3) != 3) die(apk);
+      if (!memcmp(suffix, ".so", 3)) {
+        if (size >= 17 && !memcmp(name, "lib/arm64-v8a/", 14)) *arm += word(entry + 24) + 1ull;
+        if (!memcmp(name, "lib/x86_64/", 11)) *intel += word(entry + 24) + 1ull;
+      }
+    }
+#else
     if (size > 14 && n >= 46 + 14 && !memcmp(name, "lib/arm64-v8a/", 14)) *arm += word(entry + 24) + 1ull;
-    if (size > 11 && n >= 46 + 11 && !memcmp(name, "lib/x86_64/", 11)) *own += word(entry + 24) + 1ull;
+    if (size > 11 && n >= 46 + 11 && !memcmp(name, "lib/x86_64/", 11)) *intel += word(entry + 24) + 1ull;
+#endif
     at += 46 + size + (entry[30] | entry[31] << 8) + (entry[32] | entry[33] << 8);
   }
   close(fd);
@@ -355,21 +367,30 @@ int main(int argc, char** argv) {
     env[n] = NULL;
     ahead_run(compile, env);
   }
-  uint64_t arm_code = 0, own_code = 0;
+  uint64_t arm_code = 0, intel_code = 0;
   int a = 0;
-  code_for("/app/base.apk", &arm_code, &own_code);
+  code_for("/app/base.apk", &arm_code, &intel_code);
   for (int i = 1; i <= parts; i++) {
     snprintf(path, sizeof path, "/app/part%d.apk", i);
-    code_for(path, &arm_code, &own_code);
+    code_for(path, &arm_code, &intel_code);
   }
+#if defined(__aarch64__)
+  // A Java-only APK needs no bridge, either. A previously installed Intel
+  // package may still be present after switching systems.
+  if (intel_code && !arm_code) {
+    fprintf(stderr, "axe: this package has Intel libraries but no arm64-v8a version\n");
+    _exit(70);
+  }
+#else
   // An app made for both processors runs its ARM64 code if that was asked for.
   // Some bring only a helper for this processor and forgot the program itself.
   // Checked::from_bytes in apps.rs decides the same way.
-  int arm = arm_code / 4 > own_code, asked = -1;
+  int arm = arm_code / 4 > intel_code, asked = -1;
   for (int i = 0; i < n; i++) if (!strncmp(env[i], "AXE_ARM64=", 10)) asked = i;
   if (asked >= 0 && env[asked][10] == '1' && arm_code) arm = 1;
   if (asked < 0) asked = n++;
   env[asked] = arm ? "AXE_ARM64=1" : "AXE_ARM64=0";
+#endif
   char* args[16];
   args[a++] = "/apex/com.android.runtime/bin/linker64";
   args[a++] = "/system/bin/app_process64";
@@ -377,11 +398,13 @@ int main(int argc, char** argv) {
   args[a++] = "-Ximage:/system/framework/boot.art";
   // It is for developers only, and its thread waits in every process.
   args[a++] = "-XX:PerfettoHprof=false";
+#if !defined(__aarch64__)
   if (arm) {
     // The second option turns the first one on outside of a zygote.
     args[a++] = "-XX:NativeBridge=libaxebridge.so";
     args[a++] = "-Xforce-nb-testing";
   }
+#endif
   args[a++] = "-Djava.class.path=";
   args[a++] = "/system/bin";
   args[a++] = "org.anyos.axe.Main";

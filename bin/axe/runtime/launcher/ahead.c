@@ -10,6 +10,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if defined(__aarch64__)
+#define AXE_ISA "arm64"
+#define AXE_VARIANT "generic"
+#else
+#define AXE_ISA "x86_64"
+#define AXE_VARIANT "x86_64"
+#endif
+
 static char made[600], done[600];
 
 static void names(const char* root, const char* apk) {
@@ -44,7 +52,7 @@ const char* ahead_begin(const char* apk, unsigned owner) {
   char inner[700];
   names("", apk);
   drop(made, 2);
-  snprintf(inner, sizeof inner, "%s/x86_64", made);
+  snprintf(inner, sizeof inner, "%s/" AXE_ISA, made);
   if (mkdir(made, 0700) || mkdir(inner, 0700)) return NULL;
   if (owner != getuid() && (chown(made, owner, owner) || chown(inner, owner, owner))) return NULL;
   return made;
@@ -68,8 +76,8 @@ void ahead_run(const char* kind, char** env) {
   char* args[] = {
       "/apex/com.android.runtime/bin/linker64", "/apex/com.android.art/bin/dex2oat64",
       "--dex-file=/app/base.apk", "--dex-location=/app/base.apk",
-      "--oat-file=/app/oat/x86_64/base.odex", "--output-vdex=/app/oat/x86_64/base.vdex",
-      "--instruction-set=x86_64", "--instruction-set-variant=x86_64", (char*)kind,
+      "--oat-file=/app/oat/" AXE_ISA "/base.odex", "--output-vdex=/app/oat/" AXE_ISA "/base.vdex",
+      "--instruction-set=" AXE_ISA, "--instruction-set-variant=" AXE_VARIANT, (char*)kind,
       "--boot-image=/system/framework/boot.art", "--class-loader-context=PCL[]", "--android-root=/system", "-j2",
       "--runtime-arg", "-Xms64m", "--runtime-arg", "-Xmx512m", "--runtime-arg", "-Xnorelocate", NULL};
   pid_t child = fork();

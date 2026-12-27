@@ -59,10 +59,17 @@ static void init_props() {
       {"ro.hardware", "axe"}, {"ro.board.platform", "axe"}, {"ro.build.characteristics", "default"},
       {"ro.build.fingerprint", "anyOS/axe/axe:14/UE1A.230829.036.A1/1:user/release-keys"},
       {"ro.build.type", "user"}, {"ro.build.tags", "release-keys"}, {"ro.debuggable", "0"}, {"ro.secure", "1"},
+#if defined(__aarch64__)
+      {"ro.product.cpu.abi", "arm64-v8a"}, {"ro.product.cpu.abilist", "arm64-v8a"},
+      {"ro.product.cpu.abilist64", "arm64-v8a"}, {"ro.product.cpu.abilist32", ""},
+      {"ro.zygote", "zygote64"}, {"ro.bionic.arch", "arm64"}, {"ro.dalvik.vm.isa.arm64", "arm64"},
+      {"dalvik.vm.isa.arm64.variant", "generic"}, {"dalvik.vm.usejit", "true"},
+#else
       {"ro.product.cpu.abi", "x86_64"}, {"ro.product.cpu.abilist", "x86_64,arm64-v8a"},
       {"ro.product.cpu.abilist64", "x86_64,arm64-v8a"}, {"ro.product.cpu.abilist32", ""},
       {"ro.zygote", "zygote64"}, {"ro.bionic.arch", "x86_64"}, {"ro.dalvik.vm.isa.arm64", "x86_64"},
       {"dalvik.vm.isa.x86_64.variant", "x86_64"}, {"dalvik.vm.usejit", "true"},
+#endif
       {"dalvik.vm.heapsize", "512m"}, {"dalvik.vm.heapgrowthlimit", "384m"},
       {"dalvik.vm.heapstartsize", "16m"}, {"dalvik.vm.heapminfree", "2m"}, {"dalvik.vm.heapmaxfree", "16m"},
       {"dalvik.vm.heaptargetutilization", "0.75"}, {"dalvik.vm.dex2oat-Xms", "64m"}, {"dalvik.vm.dex2oat-Xmx", "512m"},

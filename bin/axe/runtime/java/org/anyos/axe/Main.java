@@ -30,7 +30,7 @@ public final class Main {
             Display.install();
             Cameras.install(); // Decides what an app may ask for.
             Packages.install(new File(args[0]));
-            if ("arm64-v8a".equals(Packages.info.applicationInfo.primaryCpuAbi)) describeArm64();
+            if (!Packages.NATIVE_ARM64 && "arm64-v8a".equals(Packages.info.applicationInfo.primaryCpuAbi)) describeArm64();
             Settings.install();
             Activities.install();
             Windows.install();
