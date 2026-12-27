@@ -524,3 +524,31 @@ fn ids_follow_the_changes_of_a_script() {
     page.execute_js(&[String::from("console.log(at('a'), at('b'), at('c'))")]);
     assert_eq!(page.js_console().join(" "), "1 2 null null 4 2 1 null 3 null new new 3 null 3 null 1");
 }
+
+/// Each callback sees what the ones before it changed, although the page
+/// only takes over the changes after the whole round.
+#[test]
+fn callbacks_of_one_round_see_earlier_changes() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html(r#"<p id=old class=a>x</p><div id=box></div><script>
+        const log = [], find = id => !!document.getElementById(id);
+        setTimeout(() => {
+            const made = document.createElement('i');
+            made.id = 'made'; made.textContent = 'new';
+            box.append(made); old.className = 'b'; old.id = 'other';
+            Promise.resolve().then(() => log.push('reaction'));
+        });
+        setTimeout(() => {
+            log.push(find('made'), find('old'), find('other'), document.querySelector('.b') !== null, box.innerHTML,
+                box.childNodes.length, document.querySelectorAll('i').length);
+            made.remove();
+        });
+        setTimeout(() => log.push(find('made'), box.childNodes.length));
+    </script>"#);
+    for _ in 0..4 {
+        page.run_timers_with_budget(16, 8);
+    }
+    page.eval_js_for_devtools("log.join() + ' ' + find('made') + box.childNodes.length");
+    assert_eq!(page.js_console().last().unwrap(),
+        "< reaction,true,false,true,true,<i id=\"made\">new</i>,1,1,false,0 false0");
+}
