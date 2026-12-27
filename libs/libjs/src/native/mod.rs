@@ -773,7 +773,7 @@ unsafe extern "sysv64" fn new_object(context: *mut Context, out: *mut JsValue) {
 unsafe extern "sysv64" fn new_closure(context: *mut Context, out: *mut JsValue, index: usize) {
     let vm = &mut *(*context).vm;
     let frame = vm.frames.len() - 1;
-    out.write(vm.new_closure(frame, index as u16));
+    out.write(vm.new_closure(frame, index as u32));
 }
 
 /// The running function, for code with a frame of its own.

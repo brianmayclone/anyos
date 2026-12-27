@@ -1341,7 +1341,7 @@ impl Vm {
     /// Plain data on the browser's global object, without a `with` scope.
     /// Everything else takes the complete lookup.
     #[inline]
-    fn window_global(&self, frame_idx: usize, name_idx: u16) -> Option<JsValue> {
+    fn window_global(&self, frame_idx: usize, name_idx: u32) -> Option<JsValue> {
         let frame = &self.frames[frame_idx];
         if !frame.with_scopes.is_empty() {
             return None;
@@ -4585,7 +4585,7 @@ impl Vm {
 
     #[cfg(feature = "host")]
     fn describe_op(&self, chunk: &Chunk, op: Op) -> String {
-        let const_str = |idx: u16| -> Option<&str> {
+        let const_str = |idx: u32| -> Option<&str> {
             match chunk.constants.get(idx as usize) {
                 Some(Constant::String(s)) => Some(s.as_str()),
                 _ => None,
@@ -4681,7 +4681,7 @@ impl Vm {
 
     // ── Helpers ──
 
-    pub fn load_constant(&self, frame_idx: usize, idx: u16) -> JsValue {
+    pub fn load_constant(&self, frame_idx: usize, idx: u32) -> JsValue {
         match &self.frames[frame_idx].chunk.constants[idx as usize] {
             Constant::Number(n) => JsValue::Number(*n),
             Constant::Template(texts) => self.templates.object(texts),
@@ -4708,7 +4708,7 @@ impl Vm {
         }
     }
 
-    pub fn get_const_string(&self, frame_idx: usize, idx: u16) -> JsStr {
+    pub fn get_const_string(&self, frame_idx: usize, idx: u32) -> JsStr {
         match &self.frames[frame_idx].chunk.constants[idx as usize] {
             Constant::String(s) => s.clone(),
             Constant::Number(n) => format_number(*n).into(),

@@ -120,7 +120,7 @@ struct Scope {
     chunk: Chunk,
     /// Hash of each pooled constant to its first index, so that a bundle's
     /// outer function does not scan tens of thousands of names per use.
-    constants: BTreeMap<u64, u16>,
+    constants: BTreeMap<u64, u32>,
     locals: Vec<Local>,
     /// Hash of a name to its newest slot. Only kept for large functions,
     /// see INDEXED_LOCALS. Older slots follow through `Local::older`.
@@ -968,7 +968,7 @@ impl Compiler {
         name
     }
 
-    fn add_const(&mut self, mut c: Constant) -> u16 {
+    fn add_const(&mut self, mut c: Constant) -> u32 {
         let Some(hash) = c.pool_hash() else {
             return self.scope_mut().chunk.add_const(c);
         };
@@ -3932,7 +3932,7 @@ impl Compiler {
                             self.emit(Op::LoadEmpty);
                         }
                     }
-                    self.emit(Op::NewArray(elements.len() as u16));
+                    self.emit(Op::NewArray(elements.len() as u32));
                 }
             }
             Expr::Object(props) => {
