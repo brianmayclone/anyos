@@ -82,4 +82,14 @@ static void connections(int port) {
   __block NSData *got = nil; [NSURLConnection sendAsynchronousRequest:at(@"/hello") queue:NSOperationQueue.mainQueue completionHandler:^(NSURLResponse *a, NSData *x, NSError *y) { got = x; }]; CHECK(until(^{ return (BOOL)(got != nil); }) && got.length == 5);
 }
 
-int main(int argc, char **argv) { @autoreleasepool { services(); if (argc > 1) { sessions(atoi(argv[1])); connections(atoi(argv[1])); } printf("network: %d checks, %d failures\n", checks, failures); return failures != 0; } }
+// A system call returns two registers. Chromium wants the second one to be empty after `send`.
+#include <sys/socket.h>
+static void registers(void) {
+  typedef struct { long first, second; } Pair; int s[2]; char text[8] = "abcdefg", got[8]; struct iovec v = {text, 8}; struct msghdr m = {.msg_iov = &v, .msg_iovlen = 1}; CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, s));
+  Pair p = ((Pair (*)(int, const void *, size_t, int))send)(s[0], text, 8, 0); CHECK(p.first == 8 && p.second == 0);
+  p = ((Pair (*)(int, void *, size_t, int))recv)(s[1], got, 8, 0); CHECK(p.first == 8 && p.second == 0 && !memcmp(text, got, 8));
+  p = ((Pair (*)(int, const struct msghdr *, int))sendmsg)(s[0], &m, 0); CHECK(p.first == 8 && p.second == 0); v.iov_base = got; p = ((Pair (*)(int, struct msghdr *, int))recvmsg)(s[1], &m, 0); CHECK(p.first == 8 && p.second == 0);
+  close(s[0]); close(s[1]);
+}
+
+int main(int argc, char **argv) { @autoreleasepool { services(); registers(); if (argc > 1) { sessions(atoi(argv[1])); connections(atoi(argv[1])); } printf("network: %d checks, %d failures\n", checks, failures); return failures != 0; } }

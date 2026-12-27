@@ -1,6 +1,6 @@
 //! Sockets. Addresses start with a length byte and a shorter family.
 use super::{errno, get, put};
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_char, c_int, c_void, CStr};
 
 const INET6: u8 = 30;
 
@@ -172,26 +172,37 @@ fn message_flags(mac: c_int) -> c_int {
         (0x80, libc::MSG_DONTWAIT as u32), (0x80000, libc::MSG_NOSIGNAL as u32),
     ]) as c_int
 }
-pub unsafe extern "C" fn send(fd: c_int, p: *const c_void, len: usize, flags: c_int) -> isize {
-    libc::send(fd, p, len, message_flags(flags))
+/// What a system call of macOS returns: two registers, of which these calls
+/// leave the second empty. Chromium looks at it after `send`, for the sake of
+/// a macOS that did not, and gives the connection up when something is there.
+#[repr(C)]
+pub struct Answer(isize, usize);
+impl From<isize> for Answer {
+    fn from(r: isize) -> Self {
+        Self(r, 0)
+    }
 }
-pub unsafe extern "C" fn recv(fd: c_int, p: *mut c_void, len: usize, flags: c_int) -> isize {
-    libc::recv(fd, p, len, message_flags(flags))
+
+pub unsafe extern "C" fn send(fd: c_int, p: *const c_void, len: usize, flags: c_int) -> Answer {
+    libc::send(fd, p, len, message_flags(flags)).into()
 }
-pub unsafe extern "C" fn sendto(fd: c_int, p: *const c_void, len: usize, flags: c_int, to: *const u8, to_len: u32) -> isize {
+pub unsafe extern "C" fn recv(fd: c_int, p: *mut c_void, len: usize, flags: c_int) -> Answer {
+    libc::recv(fd, p, len, message_flags(flags)).into()
+}
+pub unsafe extern "C" fn sendto(fd: c_int, p: *const c_void, len: usize, flags: c_int, to: *const u8, to_len: u32) -> Answer {
     if to.is_null() {
         return send(fd, p, len, flags);
     }
     let mut a = Address::from_mac(to, to_len);
-    libc::sendto(fd, p, len, message_flags(flags), a.ptr(), a.len)
+    libc::sendto(fd, p, len, message_flags(flags), a.ptr(), a.len).into()
 }
-pub unsafe extern "C" fn recvfrom(fd: c_int, p: *mut c_void, len: usize, flags: c_int, from: *mut u8, from_len: *mut u32) -> isize {
+pub unsafe extern "C" fn recvfrom(fd: c_int, p: *mut c_void, len: usize, flags: c_int, from: *mut u8, from_len: *mut u32) -> Answer {
     let mut a = Address::empty();
     let r = libc::recvfrom(fd, p, len, message_flags(flags), a.ptr(), &mut a.len);
     if r >= 0 {
         a.to_mac(from, from_len);
     }
-    r
+    r.into()
 }
 
 // Control messages have a 12-byte header and 4-byte alignment on macOS, a
@@ -232,7 +243,7 @@ unsafe fn control_to_mac(native: &[u8], p: *mut u8, room: usize) -> usize {
     to
 }
 
-pub unsafe extern "C" fn sendmsg(fd: c_int, m: *const u8, flags: c_int) -> isize {
+pub unsafe extern "C" fn sendmsg(fd: c_int, m: *const u8, flags: c_int) -> Answer {
     let name: *const u8 = get(m, 0);
     let mut address = Address::from_mac(name, get(m, 8));
     let mut control = control_to_linux(get(m, 32), get::<u32>(m, 40) as usize);
@@ -247,9 +258,9 @@ pub unsafe extern "C" fn sendmsg(fd: c_int, m: *const u8, flags: c_int) -> isize
         native.msg_control = control.as_mut_ptr() as *mut c_void;
         native.msg_controllen = (control.len() * 8) as _;
     }
-    libc::sendmsg(fd, &native, message_flags(flags))
+    libc::sendmsg(fd, &native, message_flags(flags)).into()
 }
-pub unsafe extern "C" fn recvmsg(fd: c_int, m: *mut u8, flags: c_int) -> isize {
+pub unsafe extern "C" fn recvmsg(fd: c_int, m: *mut u8, flags: c_int) -> Answer {
     let mut address = Address::empty();
     let room = get::<u32>(m, 40) as usize;
     let mut control = vec![0u64; if room == 0 { 0 } else { room / 8 + 4 }];
@@ -262,7 +273,7 @@ pub unsafe extern "C" fn recvmsg(fd: c_int, m: *mut u8, flags: c_int) -> isize {
     native.msg_controllen = (control.len() * 8) as _;
     let r = libc::recvmsg(fd, &mut native, message_flags(flags));
     if r < 0 {
-        return r;
+        return r.into();
     }
     address.len = native.msg_namelen;
     address.to_mac(get(m, 0), m.add(8) as *mut u32);
@@ -273,7 +284,7 @@ pub unsafe extern "C" fn recvmsg(fd: c_int, m: *mut u8, flags: c_int) -> isize {
         (libc::MSG_OOB as u32, 1), (libc::MSG_EOR as u32, 8), (libc::MSG_TRUNC as u32, 0x10), (libc::MSG_CTRUNC as u32, 0x20),
     ]);
     put(m, 44, flags);
-    r
+    r.into()
 }
 
 /// Returns `None` for options that have no effect here.
@@ -391,6 +402,37 @@ fn eai(linux: c_int) -> c_int {
 pub unsafe extern "C" fn gai_strerror(mac: c_int) -> *const c_char {
     libc::gai_strerror(EAI.iter().find(|(_, m)| *m == mac).map_or(mac, |(l, _)| *l))
 }
+/// The one kind of address that reaches other computers, or `AF_UNSPEC` with
+/// both or none. IPv6 addresses only for the own link or site do not count.
+unsafe fn only_family() -> c_int {
+    let (mut list, mut four, mut six) = (std::ptr::null_mut(), false, false);
+    if libc::getifaddrs(&mut list) != 0 {
+        return libc::AF_UNSPEC;
+    }
+    let mut at = list;
+    while !at.is_null() {
+        let i = &*at;
+        at = i.ifa_next;
+        if i.ifa_addr.is_null() || i.ifa_flags & libc::IFF_LOOPBACK as u32 != 0 || i.ifa_flags & libc::IFF_UP as u32 == 0 {
+            continue;
+        }
+        match (*i.ifa_addr).sa_family as c_int {
+            libc::AF_INET => four = true,
+            libc::AF_INET6 => {
+                let a = (*(i.ifa_addr as *const libc::sockaddr_in6)).sin6_addr.s6_addr;
+                six |= !(a[0] == 0xfe && a[1] & 0x80 != 0);
+            }
+            _ => {}
+        }
+    }
+    libc::freeifaddrs(list);
+    match (four, six) {
+        (true, false) => libc::AF_INET,
+        (false, true) => libc::AF_INET6,
+        _ => libc::AF_UNSPEC,
+    }
+}
+
 pub unsafe extern "C" fn getaddrinfo(host: *const c_char, service: *const c_char, hints: *const AddrInfo, out: *mut *mut AddrInfo) -> c_int {
     let mut native: libc::addrinfo = std::mem::zeroed();
     if !hints.is_null() {
@@ -398,6 +440,14 @@ pub unsafe extern "C" fn getaddrinfo(host: *const c_char, service: *const c_char
         native.ai_family = family_to_linux((*hints).family);
         native.ai_socktype = (*hints).kind;
         native.ai_protocol = (*hints).protocol;
+    }
+    // musl looks for the kinds of the network with a connection to this
+    // computer, which programs that lock themselves in may not make.
+    if native.ai_flags & libc::AI_ADDRCONFIG != 0 {
+        native.ai_flags &= !libc::AI_ADDRCONFIG;
+        if native.ai_family == libc::AF_UNSPEC && !host.is_null() && CStr::from_ptr(host).to_str().map_or(true, |h| h.parse::<std::net::IpAddr>().is_err()) {
+            native.ai_family = only_family();
+        }
     }
     let mut list = std::ptr::null_mut();
     let r = libc::getaddrinfo(host, service, &native, &mut list);

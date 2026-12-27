@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <netdb.h>
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <netinet/in.h>
@@ -211,6 +212,11 @@ static int servers(int parent, uint16_t port) {
     t = socket(AF_INET6, SOCK_STREAM, 0); CHECK(t == -1 || (connect(t, (void *)&six, sizeof six) == -1 && errno != ECONNREFUSED)); close(t); t = socket(AF_INET6, SOCK_DGRAM, 0); CHECK(t == -1 || sendto(t, "x", 1, 0, (void *)&six, sizeof six) == -1); close(t);
   }
   close(s);
+  /* Names of other computers: the server for names is asked, if the network has one. The check for the kinds of
+     addresses must not need a connection to this computer. */
+  { int r = open("/etc/resolv.conf", O_RDONLY); char text[300] = ""; CHECK(r >= 0 && read(r, text, sizeof text - 1) >= 0); close(r);
+    struct addrinfo want = {.ai_socktype = SOCK_STREAM, .ai_flags = AI_ADDRCONFIG}, *names = NULL; int e = getaddrinfo("example.com", "443", &want, &names);
+    CHECK(e == 0 || e == EAI_AGAIN || e == EAI_NONAME); printf("example.com: %s\n", e ? gai_strerror(e) : "found"); if (names) freeaddrinfo(names); }
   /* Out of its folder: over names, steps back, links that were there before. */
   REFUSED(open(in("free-too"), O_WRONLY | O_CREAT, 0600)); REFUSED(open(in("app/data"), O_RDWR)); REFUSED(open(in("home/Documents/page.html"), O_RDONLY)); REFUSED(open(in("netX"), O_WRONLY | O_CREAT, 0600));
   REFUSED(open(in("net/out/page.html"), O_RDONLY)); REFUSED(open(in("net/out/page.html"), O_RDWR)); REFUSED(open(in("net/out/made"), O_WRONLY | O_CREAT, 0600)); REFUSED(open(in("net/file"), O_RDWR)); REFUSED(open(in("net/../home/.ssh/key"), O_RDONLY));
