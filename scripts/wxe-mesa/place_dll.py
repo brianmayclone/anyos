@@ -15,7 +15,8 @@ import sys
 FIRST = 0x2000_0000_0000
 RANGE = 0x1000_0000
 # Keep the order. Add new libraries at the end.
-LIBRARIES = ["d3d11.dll", "vulkan.dll", "d3d12.dll", "d3d12core.dll", "opengl32.dll", "wxe_gallium_wgl.dll"]
+LIBRARIES = ["d3d11.dll", "vulkan.dll", "d3d12.dll", "d3d12core.dll", "opengl32.dll", "wxe_gallium_wgl.dll",
+             "d3dcompiler_47.dll"]
 DYNAMIC_BASE = 0x40
 DIR64 = 10
 

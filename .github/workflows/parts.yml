@@ -40,10 +40,11 @@ jobs:
           cmake -S . -B build -G Ninja
           wxe=sysroot/System/share/wxe
           ninja -C build $wxe/d3d9.dll $wxe/d3d11.dll $wxe/d3d12.dll $wxe/opengl32.dll \
+            $wxe/d3dcompiler_47.dll \
             mxe-mesa/libmesa.a sysroot/System/bin/graphics-service \
             sysroot/System/share/lxe/vulkan/libvulkan_anyos.so sysroot/Libraries/libvulkan.so axe-tree.stamp
-          # The license of vkd3d-proton asks for its sources in the same place.
-          for file in ~/.cache/anyos/wxe-d3d12/*.tar.gz; do
+          # The licenses of vkd3d-proton and vkd3d ask for their sources in the same place.
+          for file in ~/.cache/anyos/wxe-d3d12/*.tar.gz ~/.cache/anyos/wxe-d3dcompiler/*.tar.*; do
             if [[ -e $file ]]; then cp "$file" "$ANYOS_PARTS_OUT/source-$(basename "$file")"; fi
           done
           echo "$GITHUB_SHA" >"$ANYOS_PARTS_OUT/commit.txt"
@@ -78,7 +79,7 @@ jobs:
           if ! gh release view build-parts >/dev/null 2>&1; then
             # A prerelease never becomes the latest release, which updates read.
             gh release create build-parts --target "$GITHUB_SHA" --prerelease --title "Graphics parts for building anyOS" --notes \
-              "Not a release of anyOS. scripts/build.sh downloads these parts instead of compiling them: LLVM, Mesa, DXVK and vkd3d-proton, built by the workflow \"Graphics parts\". The build scripts and patches are in scripts/ and drivers/gpu/service, where the addresses and checksums of all sources are listed. Each archive contains the licenses of its parts, and the sources of vkd3d-proton are attached."
+              "Not a release of anyOS. scripts/build.sh downloads these parts instead of compiling them: LLVM, Mesa, DXVK, vkd3d-proton and vkd3d, built by the workflow \"Graphics parts\". The build scripts and patches are in scripts/ and drivers/gpu/service, where the addresses and checksums of all sources are listed. Each archive contains the licenses of its parts, and the sources of vkd3d-proton and vkd3d are attached."
           fi
           have=$(gh release view build-parts --json assets --jq '.assets[].name')
           for file in parts/*.tar.xz parts/*.tar.gz; do

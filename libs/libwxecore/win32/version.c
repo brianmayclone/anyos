@@ -197,7 +197,6 @@ static int load(const u16 *path, u8 *dest, u32 cap, u32 *needed) {
         return fail(INVALID);
     Image img;
     img.handle = CreateFileW(path, 0x80000000u, 7, NULL, 3, 0, 0);
-#ifndef _M_IX86
     if (img.handle == UINTPTR_MAX && (GetLastError() == 2 || GetLastError() == 3)) {
         // Only a bare filename can fall back to the system directory.
         u16 system[260] = L"C:\\Windows\\System32\\";
@@ -211,7 +210,6 @@ static int load(const u16 *path, u8 *dest, u32 cap, u32 *needed) {
         system[n] = 0;
         img.handle = CreateFileW(system, 0x80000000u, 7, NULL, 3, 0, 0);
     }
-#endif
     if (img.handle == UINTPTR_MAX)
         return 0;
     int err = headers(&img);

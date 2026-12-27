@@ -12,10 +12,10 @@ including its connection to WXE. A native building block can exist independently
 | D3D10 / 10.1 | Missing | D3D10CreateDevice1 subset, 9_1 profile | Shared D3D11 storage, recursive device lock | Base D3D10 entry point, general draw pipeline and higher levels | windows_d3d10.h |
 | D3D11 | Missing | Levels 9_1 to 11_1 with shaders, on DXVK and lavapipe. Without the provider a small device for textures, clear, update, copy and staging map | [Direct3D 11 provider](#direct3d-11-for-pe32) on the processor | PE32, video devices, shared handles, a Vulkan driver for the real GPU | windows_d3d11.h, windows_d3d11_draw.c |
 | D3D12 | Missing | Devices, queues, shaders and swap chains in a window, on vkd3d-proton and lavapipe | [Direct3D 12 provider](#direct3d-12-for-pe32) on the processor | PE32, a Vulkan driver for the real GPU | windows_d3d12.c |
-| DXGI | Missing | Factory 1 to 5, adapters, surfaces, windowed blit and flip swap chains, chains for composition | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, tearing and display synchronization | windows_dxgi_surface.h, windows_swap.h, windows_dcomp.c |
+| DXGI | Missing | Factory 1 to 5, adapters, surfaces, windowed blit and flip swap chains, waitable objects for the frame latency, chains for composition | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, tearing and display synchronization | windows_dxgi_surface.h, windows_swap.h, windows_dcomp.c |
 | DirectComposition | Missing | Devices of both generations, visuals, clips, transforms, surfaces and swap chains as content | Composed on the processor, drawn by the window host with per-pixel opacity | Animations, effects, 3D transforms, surfaces from handles or windows | windows_dcomp.c, windows_dcomp2.c, windows_backdrop.c |
 | Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets, gradient and image brushes, command lists, cubic scaling and further effects. Present: bitmap brushes, layers, stroke styles, blend modes, blur, shadow, atlas, scale and 2D transforms, and application effects that pass or blend their inputs; effects with their own shaders are missing | windows_d2d.h, windows_d2d_paint.c |
-| Shader compilation and execution | Missing | DXBC through DXVK (SPIR-V) and LLVM | lavapipe | No HLSL compiler and no DXIL | windows_d3d11_draw.c |
+| Shader compilation and execution | Missing | DXBC through DXVK (SPIR-V) and LLVM | lavapipe | HLSL through D3DCompiler_47, see [below](#shader-compiler). No Direct3D 9 effects | windows_d3d11_draw.c, windows_d3dcompiler.c |
 | DirectInput and XInput | DirectInput 8 keyboard and mouse | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_dinput32.c, windows_dinput32.py |
 | DirectSound and XAudio2 | DirectSound 8 playback | Missing | Kernel mixer queue, also used by Win64 WinMM waveOut | Win64 DirectSound, capture, effects and XAudio2 voices | windows_dsound32.c |
 | WASAPI | Missing | Playback in shared mode with events, clock and volume, stereo or mono, PCM16 or float | waveOut and the kernel mixer queue | Recording, loopback, exclusive mode and more than two channels | windows_wasapi.c |
@@ -123,6 +123,21 @@ The build needs the tools of the Direct3D 11 provider and `mingw-w64-tools` for 
 interface compiler `widl`. Results are kept in `~/.cache/anyos/wxe-d3d12`. Without
 the tools CMake prints a warning and builds the image without the provider. Set
 `-DANYOS_WXE_D3D12=OFF` to leave it out deliberately.
+
+## Shader compiler
+
+`D3DCompiler_47.dll` translates HLSL to the byte code of Direct3D, for programs that
+compile their shaders on the computer of the user, such as OBS Studio. It is the
+compiler of [vkd3d 2.2](https://dl.winehq.org/vkd3d/source/) (LGPL 2.1), a file of its
+own in both widths. `D3DCompile`, `D3DPreprocess`, `D3DDisassemble`, `D3DReflect` and
+the functions for blobs work. A program that brings its own `D3DCompiler_47.dll`
+gets its own.
+
+`scripts/wxe-mesa/build-d3dcompiler.sh` names the version and the checksums of the
+sources. The build needs `gcc-mingw-w64-x86-64-posix`, `gcc-mingw-w64-i686-posix`,
+`bison` and `flex`, and keeps its result in `~/.cache/anyos/wxe-d3dcompiler`. Set
+`-DANYOS_WXE_D3DCOMPILER=OFF` to leave it out deliberately.
+`bash tests/graphics/build-d3dcompiler.sh` builds the probes.
 
 ## Direct3D 11 for PE32+
 

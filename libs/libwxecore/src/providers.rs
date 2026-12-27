@@ -13,7 +13,7 @@ struct Provider {
     id: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
-const PROVIDERS: [Provider; 5] = [
+const PROVIDERS: [Provider; 6] = [
     Provider {
         name: "Direct3D 9",
         id: "/System/share/wxe/d3d9.id",
@@ -44,6 +44,15 @@ const PROVIDERS: [Provider; 5] = [
         files: &[
             ("/System/share/wxe/d3d12.dll", "Windows/System32/d3d12.dll"),
             ("/System/share/wxe/d3d12core.dll", "Windows/System32/d3d12core.dll"),
+        ],
+    },
+    // The same compiler for both kinds of programs.
+    Provider {
+        name: "The shader compiler",
+        id: "/System/share/wxe/d3dcompiler.id",
+        files: &[
+            ("/System/share/wxe/d3dcompiler_47.dll", "Windows/System32/d3dcompiler_47.dll"),
+            ("/System/share/wxe/d3dcompiler_47_32.dll", "Windows/SysWOW64/d3dcompiler_47.dll"),
         ],
     },
     Provider {

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Put the shader compiler of Direct3D into a system root, building it when needed.
+#   stage-d3dcompiler.sh --check          can this machine provide it?
+#   stage-d3dcompiler.sh SYSROOT WORKDIR  build or reuse it, then copy
+# Finished builds live in ANYOS_CACHE (default ~/.cache/anyos), named after
+# the sources, patches and flags they were made from.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/mingw-names.sh"
+id=$(cd "$here" && sha256sum build-d3dcompiler.sh d3dcompiler.c d3dcompiler.def d3dcompiler.rc | sha256sum | cut -c1-32)
+store=${ANYOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/anyos}/wxe-d3dcompiler/$id
+files=(d3dcompiler_47.dll d3dcompiler_47_32.dll vkd3d.txt)
+
+intact() {
+    [[ -f $store/SHA256SUMS ]] && (cd "$store" && sha256sum --check --status SHA256SUMS)
+}
+export PYTHONDONTWRITEBYTECODE=1
+if [[ $1 == --check ]]; then
+    intact && exit
+    python3 "$here/../prebuilt.py" has "wxe-d3dcompiler-$id" && exit
+    missing=()
+    for tool in {x86_64,i686}-w64-mingw32-{gcc-posix,windres} bison flex perl curl; do
+        case $tool in
+            *-posix) posix_compiler "$tool" ;;
+            *) command -v "$tool" ;;
+        esac >/dev/null || missing+=("$tool")
+    done
+    ((${#missing[@]} == 0)) && exit
+    echo "missing ${missing[*]}. On Debian and Ubuntu install gcc-mingw-w64-x86-64-posix" \
+        "gcc-mingw-w64-i686-posix bison flex." >&2
+    exit 1
+fi
+
+sysroot=$1
+intact || python3 "$here/../prebuilt.py" fetch "wxe-d3dcompiler-$id" "$store" || true
+if ! intact; then
+    ANYOS_PREBUILT=0 bash "$0" --check  # it names missing tools
+    mkdir -p "$2"
+    link_posix_names "$2/names" {x86_64,i686}-w64-mingw32-gcc-posix
+    work=$(cd "$2" && pwd)/$id
+    bash "$here/build-d3dcompiler.sh" "$work"
+    mkdir -p "$(dirname "$store")"
+    # Publish the complete directory at once. Another build may do the same.
+    part=$(mktemp -d "$store.XXXXXXXX")
+    trap 'rm -rf "$part"' EXIT
+    cp "${files[@]/#/$work/provider/}" "$part/"
+    (cd "$part" && sha256sum "${files[@]}" >SHA256SUMS)
+    [[ ! -e $store ]] || intact || rm -rf "$store"
+    mv -T "$part" "$store" 2>/dev/null || intact
+    python3 "$here/../prebuilt.py" offer "wxe-d3dcompiler-$id" "$store"
+fi
+licenses=$sysroot/System/share/licenses
+install -D -m 644 "$store/vkd3d.txt" "$licenses/vkd3d/LICENSE"
+python3 "$here/place_dll.py" "$store/d3dcompiler_47.dll" "$sysroot/System/share/wxe/d3dcompiler_47.dll"
+install -D -m 644 "$store/d3dcompiler_47_32.dll" "$sysroot/System/share/wxe/d3dcompiler_47_32.dll"
+echo "$id" >"$sysroot/System/share/wxe/d3dcompiler.id"
