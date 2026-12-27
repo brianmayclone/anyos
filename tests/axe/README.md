@@ -536,6 +536,12 @@ when the display goes dark. Choose one minute in **Settings**, **Power**. While 
 in front, the display stays on. It goes dark a minute after pausing, minimizing, locking the
 computer, closing the app and `killall axe`.
 
+The key W holds a wake lock that is never given back, like a download that hangs. For this
+part also load [battery.asl](../power/battery.asl), choose one minute for the display and for
+sleep on battery, and build `axe` with a shorter `LONGEST_MS` in `src/session/awake.rs`, for
+example three minutes. Pause, then press W: the display goes dark after a minute, the computer
+sleeps one minute after the limit and not before. Without the app it sleeps after one minute.
+
 ## Windows of the shared services
 
 `partner` is a small app that opens windows of microG and shows what comes back.
