@@ -16,7 +16,10 @@ Download: [releases that start with `preptool-`](https://github.com/brianmayclon
 ## Steps
 
 1. **Welcome**
-2. **Version**: the newest release is selected. Older ones are behind a link.
+2. **Version**: the newest Stable release is selected. Older ones and
+   [Testing versions](releases.md#stable-and-testing) are behind a link. A Testing
+   version is never selected by itself, and says that it is only for a computer
+   without important data.
 3. **Rights**: the user confirms to have the rights for the drivers. This does
    not settle legal questions, and the program does not claim that it does.
 4. **Drivers** by class: Wi-Fi, Bluetooth, wired network, touchpad, storage.

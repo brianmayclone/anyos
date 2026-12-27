@@ -20,6 +20,7 @@ pub struct Release {
     pub version: String,
     /// Year, month, day
     pub date: String,
+    /// A Testing version, see docs/releases.md
     pub preview: bool,
     pub bytes: u64,
     pub image: String,
@@ -63,7 +64,9 @@ pub fn latest<N: Net>(net: &N) -> Result<Release, N::Error> {
     let date = day(&changed).filter(|_| bytes > 0).ok_or_else(odd)?;
     Ok(Release { version: version(&tag), date, preview: false, bytes, image, sums, tag })
 }
-/// Releases with an installer and its checksum, the newest first
+/// Releases with an installer and its checksum, the newest first. Empty if
+/// only Testing versions are among them: one of those is never the choice of
+/// the program, so the caller has to look for the `latest` one.
 pub fn parse(text: &str) -> Vec<Release> {
     let all: Value = serde_json::from_str(text).unwrap_or_default();
     let read = |r: &Value| {
@@ -84,10 +87,13 @@ pub fn parse(text: &str) -> Vec<Release> {
         })
     };
     let mut found: Vec<_> = all.as_array().into_iter().flatten().filter_map(read).collect();
+    if found.iter().all(|r| r.preview) {
+        found.clear();
+    }
     sort(&mut found);
     found
 }
-/// The newest finished one, or the newest at all
+/// The newest Stable one
 pub fn newest(all: &[Release]) -> usize {
     all.iter().position(|r| !r.preview).unwrap_or(0)
 }
@@ -125,6 +131,9 @@ mod tests {
         let tags: Vec<_> = found.iter().map(|r| r.tag.as_str()).collect();
         assert_eq!(tags, ["v0.4.3-media", "v0.4.2", "v0.4.1"]);
         assert_eq!((newest(&found), found[0].version.as_str()), (1, "0.4.3"));
+        // Only Testing versions: nothing that could be selected
+        let all = serde_json::json!([entry("v0.4.3", "2026-12-03T00:00:00Z", true, &both)]);
+        assert!(parse(&all.to_string()).is_empty());
     }
     #[test]
     fn compares_versions_by_number() {

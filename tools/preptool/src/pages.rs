@@ -703,7 +703,9 @@ impl Pages {
     }
     fn version(&mut self, c: &mut Canvas) {
         let new = !self.known.is_empty() && self.releases.get(release::newest(&self.releases)).is_some_and(|r| release::newer(&r.tag, &self.known));
+        let testing = self.releases.get(self.release).is_some_and(|r| r.preview);
         let note = match self.list {
+            _ if testing => t("Testing: only for a computer without important data.", "Testing: nur auf einem Rechner ohne wichtige Daten."),
             List::Ready { current: false } => t("No connection. These versions were known last time.", "Keine Verbindung. Diese Versionen waren zuletzt bekannt."),
             _ if new => t("A new version has been released since last time.", "Seit dem letzten Mal ist eine neue Version erschienen."),
             _ => t("The newest one is already selected.", "Die neueste ist bereits ausgewählt."),
@@ -730,7 +732,11 @@ impl Pages {
                 let more = self.releases.len() > 1;
                 let end = if !more { FOOT } else if self.older { FOOT - 34.0 } else { BODY + 56.0 };
                 if more {
-                    let text = if self.older { t("Only the newest version", "Nur die neueste Version") } else { t("Older versions", "Ältere Versionen") };
+                    let text = if self.older { t("Only the newest version", "Nur die neueste Version") } else if self.releases.iter().any(|r| r.preview) {
+                        t("Older and Testing versions", "Ältere und Testing-Versionen")
+                    } else {
+                        t("Older versions", "Ältere Versionen")
+                    };
                     self.link(c, text, W / 2.0, end + 20.0, Center, Action::Older);
                 }
                 self.rows(c, BODY - 10.0, end, order.len(), 60.0, &mut |s, c, n, a| {
@@ -742,7 +748,7 @@ impl Pages {
                     let title = format!("anyOS {}", r.version);
                     c.text(&title, a.x + 54.0, y - 10.0, Bold, 15.0, Left, col.text);
                     let mut x = a.x + 54.0 + c.width(&title, Bold, 15.0) + 10.0;
-                    for (show, text) in [(i == newest, t("Newest", "Neueste")), (r.preview, t("Preview", "Vorabversion"))] {
+                    for (show, text) in [(i == newest, t("Newest", "Neueste")), (r.preview, "Testing")] {
                         if show {
                             let w = c.width(text, Bold, 11.0) + 14.0;
                             c.fill(area(x, y - 19.0, w, 18.0), 9.0, if i == newest { col.accent } else { col.border });
@@ -752,7 +758,9 @@ impl Pages {
                     }
                     let kept = s.kept.get(i) == Some(&true);
                     let begun = if kept { 0 } else { r.begun(&s.cache) * 100 / r.bytes.max(1) };
-                    let more = if kept { t("already downloaded", "bereits geladen").into() } else if begun > 0 { format!("{begun} % {}", t("downloaded", "geladen")) } else { String::new() };
+                    let more = if r.preview {
+                        t("only for a computer without important data", "nur auf einem Rechner ohne wichtige Daten").into()
+                    } else if kept { t("already downloaded", "bereits geladen").into() } else if begun > 0 { format!("{begun} % {}", t("downloaded", "geladen")) } else { String::new() };
                     let line = [day(&r.date), size(r.bytes), more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
                     c.text(&line, a.x + 54.0, y + 12.0, Regular, 13.0, Left, col.soft);
                     if kept || begun > 0 {

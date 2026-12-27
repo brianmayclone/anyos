@@ -153,11 +153,12 @@ fn version(app: &mut App, card: &ui::Card) {
         }
         List::Ready { .. } => {
             let line = |r: &release::Release| {
-                let preview = if r.preview { format!("  \u{b7}  {}", t("Preview version")) } else { String::new() };
+                let preview = if r.preview { String::from("  \u{b7}  Testing") } else { String::new() };
                 format!("anyOS {}  \u{b7}  {}  \u{b7}  {}{preview}", r.version, day(&r.date), size(r.bytes))
             };
             let have = app.loaded();
-            let row = form::line(card, "", true);
+            let testing = app.releases[app.release].preview;
+            let row = form::line(card, "", !testing);
             let remove = || {
                 side(&row, t("Delete Download"), 144, |_| {
                     let app = crate::app();
@@ -193,6 +194,9 @@ fn version(app: &mut App, card: &ui::Card) {
                 if have > 0 {
                     remove();
                 }
+            }
+            if testing {
+                text(&form::line(card, "", true), 0, 480, t("Testing: only for a computer without important data."), false);
             }
         }
     }
