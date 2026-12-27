@@ -58,6 +58,7 @@ mod downloads;
 mod plain_document;
 mod callbacks;
 mod image_priority;
+mod image_size;
 mod keyboard;
 mod local_address;
 mod config;
