@@ -48,6 +48,8 @@ mod fs {
     }
 }
 mod memory {
+    /// 16 GiB
+    pub mod physical { pub fn total_frames() -> usize { 4 << 20 } }
     pub mod physmap {
         pub fn phys_to_virt(frame: usize) -> Option<*mut u8> { Some(frame as *mut u8) }
     }
@@ -55,8 +57,9 @@ mod memory {
 mod ipc {
     pub mod event_bus {
         pub const EVT_GPU_PROGRESS: u32 = 0x0104;
+        pub const KERNEL: u32 = 0;
         pub struct EventData { pub words: [u32; 5] }
-        pub fn channel_emit(channel: u32, event: EventData) {
+        pub fn channel_emit(channel: u32, _: u32, event: EventData) {
             crate::EVENTS.lock().unwrap().push((channel, event.words));
         }
     }
@@ -281,7 +284,11 @@ fn memory_goes_back_at_once() {
     let new = |bytes| as_process(100, || service::memory(a, bytes, 0, None)).map(|(_, id)| id);
     let pieces: Vec<u32> = (0..4096).map(|_| new(8192).unwrap()).collect();
     assert!(new(4096).is_none(), "the limit");
-    let free = |space, instance, id| as_process(space, || service::free(instance, id));
+    let free = |space, instance, id| as_process(space, || service::free(instance, id, id as u64 * 4096));
+    for &id in &pieces {
+        as_process(100, || service::placed(a, id, id as u64 * 4096));
+    }
+    assert_eq!(as_process(100, || service::free(a, pieces[0], 4096)), None, "at another address");
     assert_eq!(free(101, a, pieces[0]), None, "of another program");
     assert_eq!(free(100, a ^ 1, pieces[0]), None, "of another instance");
     assert_eq!(free(100, a, pieces[0]), Some(8192));
@@ -318,7 +325,7 @@ fn a_program_can_choose_numbers() {
     }
     let more: Vec<u32> = (0..40).map(|_| new(100, a, 0).unwrap()).collect();
     assert!(more.iter().all(|n| !own.contains(n)) && more.iter().any(|&n| n > next + 40));
-    assert_eq!(as_process(100, || service::free(a, 7)), Some(4096));
+    assert_eq!(as_process(100, || service::free(a, 7, 0)), Some(4096));
     assert_eq!(new(100, a, 7), Some(7), "free again");
     assert!(as_process(100, || service::close(a)));
     assert!(as_process(101, || service::close(b)));
@@ -327,7 +334,7 @@ fn a_program_can_choose_numbers() {
 }
 
 /// Opens an instance for 100 whose worker 10 the test plays itself, with a board.
-fn watched(channel: u32) -> (u32, &'static [u64]) {
+fn watched(channel: u32) -> (u32, impl Fn(usize) -> u64) {
     assert!(as_process(10, service::join));
     let opened = process(100, service::open);
     let job = as_process(10, service::next).unwrap();
@@ -336,7 +343,8 @@ fn watched(channel: u32) -> (u32, &'static [u64]) {
     let board = service_fences::Board::new().unwrap();
     let page = board.pages().frames()[0] as *const u64;
     assert!(as_process(100, || service::watch(instance, channel, board)));
-    (instance, unsafe { std::slice::from_raw_parts(page, 512) })
+    // The kernel writes it behind the compiler's back.
+    (instance, move |word| { assert!(word < 512); unsafe { page.add(word).read_volatile() } })
 }
 fn event(instance: u32, timeline: u32, number: u64) -> [u32; 5] {
     [0x0104, instance, timeline, number as u32, (number >> 32) as u32]
@@ -365,16 +373,16 @@ fn fences_and_commands_stay_in_order() {
     // Only the worker reports, and only what somebody has asked for.
     let reached = |space, line, n| as_process(space, || service::reached(line, n));
     assert!(!reached(100, 3, 5) && !reached(11, 3, 5) && !reached(10, 3, big + 1) && !reached(10, 9, 1) && !reached(10, 64, 1));
-    assert!(EVENTS.lock().unwrap().is_empty() && page.iter().all(|&w| w == 0));
+    assert!(EVENTS.lock().unwrap().is_empty() && (0..512).all(|w| page(w) == 0));
     assert!(reached(10, 0, 1) && reached(10, 3, big) && !reached(10, 3, 5), "a later one stands for the earlier ones");
     assert_eq!(*EVENTS.lock().unwrap(), [(5, event(a, 0, 1)), (5, event(a, 3, big))]);
-    assert_eq!((page[0], page[3], page[64]), (1, big, 0));
+    assert_eq!((page(0), page(3), page(64)), (1, big, 0));
 
     // After closing, the page stays and nothing comes any more.
     assert!(as_process(100, || service::close(a)));
     assert!(!reached(10, 3, big) && !fence(100, 3, big + 5) && !commands(100, 8));
     service::release(10);
-    assert_eq!((page[3], page[64], EVENTS.lock().unwrap().len()), (big, 0, 2));
+    assert_eq!((page(3), page(64), EVENTS.lock().unwrap().len()), (big, 0, 2));
     service::release(100);
 }
 
@@ -385,16 +393,16 @@ fn a_lost_worker_is_reported_once() {
     let fence = |n| as_process(100, || service::fence(a, 1, n));
     assert!(fence(1));
     service::release(10);
-    assert_eq!((page[1], page[64]), (0, 1));
+    assert_eq!((page(1), page(64)), (0, 1));
     assert_eq!(*EVENTS.lock().unwrap(), [(5, event(a, u32::MAX, 0))]);
     assert!(!fence(2) && !as_process(100, || service::commands(a, vec![0; 8])));
     // The next instance has another number, and its board starts anew.
     assert!(as_process(100, || service::close(a)));
     let (b, page) = watched(5);
-    assert!(b != a && page[64] == 0);
+    assert!(b != a && page(64) == 0);
     // Whoever watches after the loss hears of it too.
     service::release(BOSS);
-    assert_eq!(page[64], 1);
+    assert_eq!(page(64), 1);
     assert_eq!(EVENTS.lock().unwrap()[1..], [(5, event(b, u32::MAX, 0))]);
     service::release(10);
     service::release(100);
@@ -424,7 +432,7 @@ fn a_program_far_ahead_waits_for_its_worker() {
     }
     assert!(!as_process(100, || service::commands(a, vec![1; 4])));
     assert_eq!(*KILLED.lock().unwrap(), [10]);
-    assert_eq!(page[64], 1);
+    assert_eq!(page(64), 1);
     service::release(10);
     service::release(100);
 }

@@ -85,6 +85,12 @@ mod memory {
         pub fn current_cr3() -> u64 {
             0x1005
         }
+        pub mod device_pages {
+            pub fn exchange_window(at: u64, memory: u64, phys: u64, bytes: u64, of_file: bool) -> bool {
+                assert_eq!((at, memory, phys, bytes), (4096, 4096, 0xe000_0000, 4));
+                !of_file
+            }
+        }
     }
 }
 mod drivers {
@@ -122,8 +128,9 @@ mod drivers {
                 assert!(matches!((bytes, object), (4096, 0 | 9)));
                 (instance == MARK | 5).then_some(("pages", wanted.map_or(0x1234, |n| n.get())))
             }
-            pub fn free(instance: u32, resource: u32) -> Option<u64> {
-                ((instance, resource) == (MARK | 5, 0x1234)).then_some(4096)
+            pub fn placed(instance: u32, _: u32, at: u64) { assert_eq!((instance, at), (MARK | 5, 0x2_0000_0000)); }
+            pub fn free(instance: u32, resource: u32, at: u64) -> Option<u64> {
+                ((instance, resource, at) == (MARK | 5, 0x1234, 0x2_0000_0000)).then_some(4096)
             }
             pub const COMMANDS: usize = 64 << 10;
             pub fn watch(instance: u32, channel: u32, _: super::service_fences::Board) -> bool {
@@ -165,6 +172,7 @@ mod drivers {
             pub fn venus_leave(&mut self, slot: u32, id: u32, at: u64) -> Option<(u64, u64)> {
                 ((slot, id, at) == (42, 0x1234, 4096)).then_some((0xe000_0000, 8192))
             }
+            pub fn venus_place(&mut self, at: u64) -> Option<(u64, u64)> { (at == 4096).then_some((0xe000_0000, 8192)) }
             pub fn venus_drop(&mut self, id: u32, gone: bool) -> bool {
                 crate::DROPPED.set(Some((id, gone)));
                 gone
@@ -217,6 +225,8 @@ fn allowed_api() {
     );
     assert_eq!(dispatch([189, 16, 0, 42, 3, 0]), 1);
     assert_eq!(dispatch([0, 0, 0, 42, 1, 0]), 1);
+    ABI.set(task::abi::AbiPersonality::LinuxI386);
+    assert_eq!(dispatch([0; 6]), 42);
 }
 
 #[test]
@@ -225,7 +235,7 @@ fn deny_before_renderer_access() {
     assert_eq!(dispatch([0; 6]), 0);
     GRANT.set(true);
     for abi in [
-        task::abi::AbiPersonality::LinuxI386,
+        task::abi::AbiPersonality::AnyOs,
         task::abi::AbiPersonality::AndroidX86_64,
         task::abi::AbiPersonality::MacX86_64,
     ] {
@@ -296,6 +306,18 @@ fn memory_of_a_card_goes_back_in_two_halves() {
 }
 
 #[test]
+fn exchange_stays_inside_the_memory_of_the_card() {
+    const EXCHANGE: u64 = 13;
+    assert_eq!(dispatch([4096, 4096, 4, 0, EXCHANGE, 0]), 1);
+    // The answer of the page tables counts.
+    assert_eq!(dispatch([4096, 4096, 4 | 1, 0, EXCHANGE, 0]), 0);
+    // More than the card gave, memory of others, nothing at all, an instance
+    for bad in [[4096, 4096, 8194, 0], [8192, 4096, 4, 0], [4096, 8192, 4, 0], [4096, 4096, 0, 0], [4096, 4096, 4, 42]] {
+        assert_eq!(dispatch([bad[0], bad[1], bad[2], bad[3], EXCHANGE, 0]), 0, "{bad:?}");
+    }
+}
+
+#[test]
 fn renderer_decision_is_final() {
     assert_eq!(dispatch([189, 16, 0, 43, 3, 0]), 0);
     assert_eq!(dispatch([188, 140, 0, 42, 3, 0]), 0);
@@ -317,7 +339,7 @@ fn service_instead_of_a_card() {
     // The caller's own number: nothing is written back.
     assert_eq!(dispatch([4096, 77, 0, OURS, 9, 0]), 2 << 32);
     assert_eq!(dispatch([4096, 77, 9, OURS, 9, 0]), 2 << 32);
-    for bad in [[0, 77, 0], [4096, 0, 0], [4096, 1 << 32 | 77, 0], [(4 << 20) + 1, 77, 0], [(256 << 20) + 1, 77, 9]] {
+    for bad in [[0, 77, 0], [4096, 0, 0], [4096, 1 << 32 | 77, 0], [(64 << 20) + 1, 77, 0], [(256 << 20) + 1, 77, 9]] {
         assert_eq!(dispatch([bad[0], bad[1], bad[2], OURS, 9, 0]), 0, "{bad:?}");
     }
     assert_eq!(dispatch([189, 16, 0, OURS, 3, 0]), 1);

@@ -3,6 +3,7 @@
 
 //! PNG decoder for all colour types and depths, also interlaced.
 
+#[path = "png/filter.rs"] // also for tests/graphics/png_gray.rs
 mod filter;
 
 use crate::types::*;

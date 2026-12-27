@@ -10,6 +10,10 @@ for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.r
             tests/{file_ops,stdlib_mem,translations,libdb_power,run_queue,cascade_exit,thread_cleanup,event_bus,named_pipes,anyui_queue,compositor_damage,display_transfer,sysinfo,network/ethernet_dma}.rs tests/network/tcp_stream.rs tests/browser/{page_numbers,mailboxes}.rs \
             tests/compat/{exfat_timestamps,linux_maps,store,xz_stream,virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations,windows_api_set}.rs \
             drivers/storage/ide/prd.rs tests/drivers/{ps2,ps2_led,aml_pci,lpss,xhci_legacy,notebook,intel_wlan,quz_mac,pci_missing,amd_pad}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
+            tests/graphics/{service,lxe_venus,venus_aperture,venus_queue,virgl_commands,routing,gpu_contexts,gpu_shaders,gpu_subimages,gpu_surface}.rs \
+            tests/graphics/{gl_framebuffer,gl_targets,shader_execution,shader_jit,spirv_shaders,nvidia_encode,nvidia_gp108,video_clock,motion,glassy_native,png_gray}.rs \
+            tests/drivers/{atheros,displayport,elf_module,hda_route,i219,i2c_sleep,intel_aux,intel_cavs,intel_pmt,iwl_reconnect,mouse_queue,platform,realtek}.rs \
+            tests/drivers/{rts522a,smsc95xx,synaptics,synaptics_xhci,trial,uas,usb4_dp,usb4_nhi,usb_classes}.rs \
             tests/power/ec.rs \
             system/utilities/taskmanager/tests/metrics.rs tests/avm_profile.rs kernel/src/fs/exfat/overwrite.rs \
             libs/libgpu_abi/src/lib.rs; do
