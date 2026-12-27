@@ -639,6 +639,7 @@ typedef struct {
 } Placement32;
 _Static_assert(sizeof(Placement32) == 44, "WINDOWPLACEMENT");
 
+#include "placement.h"
 int WIN(GetWindowPlacement, 8) GetWindowPlacement(u32 hwnd, Placement32 *placement) {
     if (!placement || placement->length != sizeof(*placement)) {
         SetLastError(87);
@@ -649,6 +650,7 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(u32 hwnd, Placement32 *placeme
         SetLastError(1400);
         return 0;
     }
+    placement_from_screen(hwnd, r);
     *placement = (Placement32){sizeof(*placement), 0, IsWindowVisible(hwnd) ? 1 : 0,
                                -1, -1, -1, -1, r[0], r[1], r[2], r[3]};
     return 1;
@@ -663,7 +665,9 @@ int WIN(SetWindowPlacement, 8) SetWindowPlacement(u32 hwnd, const Placement32 *p
     const u32 *raw = (const u32 *)placement;
     const int *r = (const int *)raw + 7; // rcNormalPosition
     // The caller names the restored rectangle, it applies unless maximized.
-    if (raw[2] != 3 && !SetWindowPos(hwnd, 0, r[0], r[1], r[2] - r[0], r[3] - r[1], 0x14)) return 0;
+    int at[2] = {r[0], r[1]};
+    placement_to_screen(hwnd, at);
+    if (raw[2] != 3 && !SetWindowPos(hwnd, 0, at[0], at[1], r[2] - r[0], r[3] - r[1], 0x14)) return 0;
     ShowWindow(hwnd, (int)raw[2]);
     return 1;
 }

@@ -202,13 +202,16 @@ static int disabled_target(uintptr_t h) {
     return 0;
 }
 
+// Windows sets all upper bits of a key that is down. Qt looks at 0x80.
+enum { KEY_DOWN = -128 };
 short WIN(GetKeyState, 4) GetKeyState(int vk) {
     if ((unsigned)vk >= 256) return 0;
     // Shift, Ctrl and Alt are queue input too. Querying the latest host
     // window loses modifiers when an app creates hidden helper windows.
     if (vk && vk != 3 && vk < 7) {
         int down = queue_button(vk);
-        return down < 0 ? WxeGetKeyState(vk) : (short)(down << 15);
+        if (down < 0) down = WxeGetKeyState(vk) < 0;
+        return down ? KEY_DOWN : 0;
     }
     short lock = vk == 0x14 || vk == 0x90 ? WxeGetKeyState(vk) : 0;
     enter();
@@ -220,7 +223,7 @@ short WIN(GetKeyState, 4) GetKeyState(int vk) {
     }
     unsigned state = slot < THREADS ? queue_keys[slot][vk] : 0;
     leave();
-    return (short)((state & 0x80) << 8 | (state & 1));
+    return (short)((state & 0x80 ? KEY_DOWN : 0) | (state & 1));
 }
 
 // Replaces the key state of the calling thread's queue. Mouse buttons stay
