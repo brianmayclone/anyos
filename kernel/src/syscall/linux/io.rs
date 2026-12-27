@@ -97,7 +97,7 @@ pub(super) fn linux_close(fd: u64) -> u64 {
 }
 
 pub(super) fn linux_close_range(first: u32, last: u32, flags: u32) -> u64 {
-    use crate::{fs::fd_table::MAX_FDS, task::scheduler};
+    use crate::task::scheduler;
     const UNSHARE: u32 = 1 << 1;
     const CLOEXEC: u32 = 1 << 2;
     if first > last || flags & !(UNSHARE | CLOEXEC) != 0 {
@@ -108,7 +108,7 @@ pub(super) fn linux_close_range(first: u32, last: u32, flags: u32) -> u64 {
     if flags & UNSHARE != 0 && !scheduler::current_fd_table_is_private() {
         return linux_err(EOPNOTSUPP);
     }
-    let last = last.min(MAX_FDS as u32 - 1);
+    let last = last.min((scheduler::current_fd_end() as u32).saturating_sub(1));
     if first > last {
         return 0;
     }
@@ -196,7 +196,7 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
     match cmd {
         0 | 1030 => { // F_DUPFD, F_DUPFD_CLOEXEC
             if crate::task::scheduler::current_fd_get(fd).is_none() { return linux_err(EBADF); }
-            if arg as u32 >= crate::fs::fd_table::MAX_FDS as u32 { return linux_err(EINVAL); }
+            if arg as u32 as usize >= crate::task::scheduler::current_fd_limits().0 { return linux_err(EINVAL); }
             duplicate(fd, DupTarget::AtLeast(arg as u32), cmd == 1030)
         }
         F_GETFL => linux_fcntl_getfl(fd),
@@ -1336,9 +1336,11 @@ fn select_wait(
     exceptfds: u64,
     timeout: Result<Option<u32>, i32>,
 ) -> u64 {
-    if nfds > 1024 {
+    // Programs may pass their limit. Numbers that nothing here has are left out.
+    let Ok(nfds) = u32::try_from(nfds as i32) else {
         return linux_err(EINVAL);
-    }
+    };
+    let nfds = u64::from(nfds.min(crate::task::scheduler::current_fd_end().max(1024) as u32));
     let limit = match timeout {
         Ok(limit) => limit,
         Err(errno) => return linux_err(errno),
@@ -1346,7 +1348,20 @@ fn select_wait(
     let word = if compat32() { 4 } else { 8 };
     let bytes = (nfds.div_ceil(word * 8) * word) as usize;
     let sets = [readfds, writefds, exceptfds];
-    let mut input = [[0u8; 128]; 3];
+    // Nearly all programs stay below 1024 descriptors.
+    let mut small = [0u8; 6 * 128];
+    let mut large = Vec::new();
+    let size = bytes.max(128);
+    let buffer = if size == 128 {
+        &mut small[..]
+    } else {
+        if large.try_reserve_exact(6 * size).is_err() {
+            return linux_err(ENOMEM);
+        }
+        large.resize(6 * size, 0);
+        large.as_mut_slice()
+    };
+    let (input, output) = buffer.split_at_mut(3 * size);
     for (i, &ptr) in sets.iter().enumerate() {
         if ptr == 0 || bytes == 0 {
             continue;
@@ -1356,8 +1371,7 @@ fn select_wait(
         {
             return linux_err(EFAULT);
         }
-        // nfds <= 1024 bounds every copy to the 128-byte local fd_set.
-        unsafe { core::ptr::copy_nonoverlapping(ptr as *const u8, input[i].as_mut_ptr(), bytes) };
+        unsafe { core::ptr::copy_nonoverlapping(ptr as *const u8, input[i * size..][..bytes].as_mut_ptr(), bytes) };
     }
 
     // Do not touch the user's sets on EINTR. CMake's SIGCHLD handler writes
@@ -1367,14 +1381,14 @@ fn select_wait(
     let mut data = None;
     loop {
         crate::net::poll();
-        let mut output = [[0u8; 128]; 3];
+        output.fill(0);
         let mut ready = 0u64;
         for fd in 0..nfds {
             let byte = (fd / 8) as usize;
             let bit = 1u8 << (fd % 8);
             let mut requested = 0;
             for (i, mask) in [1, 4, 2].iter().enumerate() {
-                if input[i][byte] & bit != 0 {
+                if input[i * size + byte] & bit != 0 {
                     requested |= *mask;
                 }
             }
@@ -1387,9 +1401,9 @@ fn select_wait(
             }
             // Read includes EOF/hangup. Both directions report errors.
             for (i, mask) in [0x19, 0x0c, 2].iter().enumerate() {
-                if input[i][byte] & bit != 0 && revents & *mask != 0 {
+                if input[i * size + byte] & bit != 0 && revents & *mask != 0 {
                     ready += 1;
-                    output[i][byte] |= bit;
+                    output[i * size + byte] |= bit;
                 }
             }
         }
@@ -1398,7 +1412,7 @@ fn select_wait(
         }) {
             for (i, &ptr) in sets.iter().enumerate() {
                 if ptr != 0 && bytes > 0 &&
-                    !handlers::helpers::copy_to_user_bytes(ptr, &output[i][..bytes], 128) {
+                    !handlers::helpers::copy_to_user_bytes(ptr, &output[i * size..][..bytes], size) {
                     return linux_err(EFAULT);
                 }
             }
@@ -1411,7 +1425,7 @@ fn select_wait(
             let mut wait = data_wait::DataWait::default();
             wait.begin();
             for fd in 0..nfds as usize {
-                let wanted = |set: usize| input[set][fd / 8] & 1 << (fd % 8) != 0;
+                let wanted = |set: usize| input[set * size + fd / 8] & 1 << (fd % 8) != 0;
                 let events = i16::from(wanted(0)) | i16::from(wanted(1)) << 2 | i16::from(wanted(2)) << 1;
                 if events != 0 {
                     if let Some(entry) = crate::task::scheduler::current_fd_get(fd as u32) {
@@ -1454,7 +1468,7 @@ struct PollFd {
 }
 
 fn poll_with_deadline(fds_ptr: u64, nfds: u32, timeout_ticks: Option<u32>) -> u64 {
-    if nfds > 1024 {
+    if nfds as usize > crate::task::scheduler::current_fd_limits().0.max(1024) {
         return linux_err(EINVAL);
     }
     let bytes = u64::from(nfds) * core::mem::size_of::<PollFd>() as u64;

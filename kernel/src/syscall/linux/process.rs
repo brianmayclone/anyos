@@ -2131,26 +2131,70 @@ pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
     }
 }
 
+/// One more than the highest descriptor that a process can get
+const RLIMIT_NOFILE: u64 = 7;
+/// Kinds of limits that Linux has
+const RLIM_NLIMITS: u64 = 16;
+
 pub(super) fn resource_limits(resource: u64) -> (u64, u64) {
     match resource {
         3 => (8 * 1024 * 1024, 8 * 1024 * 1024), // RLIMIT_STACK
-        7 => { // RLIMIT_NOFILE is one greater than the highest assignable fd.
-            let capacity = crate::fs::fd_table::MAX_FDS as u64;
-            (capacity, capacity)
+        RLIMIT_NOFILE => {
+            let (limit, hard) = crate::task::scheduler::current_fd_limits();
+            (limit as u64, hard as u64)
         }
         8 => (8 * 1024 * 1024, 8 * 1024 * 1024), // RLIMIT_MEMLOCK, not for the administrator
         _ => (u64::MAX, u64::MAX),
     }
 }
 
-pub(super) fn linux_prlimit64(_pid: i32, resource: u64, _new_limit: u64, old_limit: u64) -> u64 {
+/// Only the limit of open files counts. The others are accepted without effect.
+pub(super) fn set_resource_limit(resource: u64, cur: u64, max: u64) -> u64 {
+    if cur > max || resource >= RLIM_NLIMITS {
+        return linux_err(EINVAL);
+    }
+    if resource != RLIMIT_NOFILE {
+        return 0;
+    }
+    let size = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+    // The administrator may ask for more than there is and gets what there is.
+    let most = if crate::task::scheduler::current_thread_uid() == 0 {
+        crate::task::scheduler::current_fd_limits().1
+    } else {
+        usize::MAX
+    };
+    if crate::task::scheduler::current_fd_set_limits(size(cur).min(most), size(max).min(most)) { 0 } else { linux_err(EPERM) }
+}
+
+pub(super) fn linux_prlimit64(pid: i32, resource: u64, new_limit: u64, old_limit: u64) -> u64 {
+    if new_limit != 0 && !handlers::helpers::is_user_range_accessible(new_limit, 16)
+        || old_limit != 0 && !handlers::helpers::is_user_range_writable(old_limit, 16) {
+        return linux_err(EFAULT);
+    }
+    // Both can be the same memory.
+    let wanted = (new_limit != 0).then(|| unsafe { (read_u64(new_limit, 0), read_u64(new_limit, 8)) });
+    let (cur, max) = resource_limits(resource);
+    // Any thread of this process stands for it. Others cannot be asked yet.
+    if pid != 0 {
+        let Some(tid) = job_pid(pid).filter(|&tid| crate::task::scheduler::thread_exists(tid)) else {
+            return linux_err(ESRCH);
+        };
+        if !crate::task::scheduler::linux_owns_fds(tid) {
+            return linux_err(EPERM);
+        }
+    }
+    if resource >= RLIM_NLIMITS {
+        return linux_err(EINVAL);
+    }
+    if let Some((cur, max)) = wanted {
+        let result = set_resource_limit(resource, cur, max);
+        if result != 0 {
+            return result;
+        }
+    }
     if old_limit == 0 {
         return 0;
     }
-    if !handlers::helpers::is_user_range_writable(old_limit, 16) {
-        return linux_err(EFAULT);
-    }
-    let (cur, max) = resource_limits(resource);
     unsafe {
         write_u64(old_limit, 0, cur);
         write_u64(old_limit, 8, max);
@@ -2162,8 +2206,8 @@ pub(super) fn linux_setrlimit(resource: u64, limit_ptr: u64) -> u64 {
     if limit_ptr == 0 || !handlers::helpers::is_user_range_accessible(limit_ptr, 16) {
         return linux_err(EFAULT);
     }
-    crate::serial_verbose_println!("lxe linux setrlimit: resource={} -> ok", resource);
-    0
+    let (cur, max) = unsafe { (read_u64(limit_ptr, 0), read_u64(limit_ptr, 8)) };
+    set_resource_limit(resource, cur, max)
 }
 
 fn futex_read_u32(uaddr: u64) -> Result<u32, i32> {
