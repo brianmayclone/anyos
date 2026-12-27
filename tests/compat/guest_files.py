@@ -1,0 +1,114 @@
+"""Reads files from the disk of a stopped test guest, without changing it.
+
+The serial port is shared with the kernel, so the output of a program is only
+certain in a file of the guest: redirect it there, run `sync`, stop the guest
+and read the file with `read()`.
+"""
+
+import struct
+import tempfile
+import types
+from pathlib import Path
+
+from selfhost.extract import extract
+
+
+class Overlay:
+    """A qcow2 file over a raw disk, as `overlay()` makes them."""
+
+    def __init__(self, path):
+        self.file = open(path, "rb")
+        magic, _, name, length, self.bits, self.size, crypt, entries, table = struct.unpack(">4sIQIIQIIQ", self.file.read(48))
+        if magic != b"QFI\xfb" or crypt or not name:
+            raise ValueError(f"{path} is not an overlay")
+        self.file.seek(name)
+        backing = Path(path).parent / self.file.read(length).decode()
+        self.base = open(backing, "rb")
+        if self.base.read(4) == b"QFI\xfb":
+            raise ValueError(f"{backing} is not a raw disk")
+        self.file.seek(table)
+        self.first = struct.unpack(f">{entries}Q", self.file.read(8 * entries))
+        self.second = {}
+        self.position = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def close(self):
+        self.file.close()
+        self.base.close()
+
+    def seek(self, position, *_):
+        self.position = position
+
+    def cluster(self, number):
+        """The place of a cluster in the overlay, 0 for zeros, None if the base has it."""
+        place = 0x00FF_FFFF_FFFF_FE00
+        count = (1 << self.bits) // 8
+        table, index = divmod(number, count)
+        start = self.first[table] & place
+        if not start:
+            return None
+        if table not in self.second:
+            self.file.seek(start)
+            self.second[table] = struct.unpack(f">{count}Q", self.file.read(8 * count))
+        entry = self.second[table][index]
+        if entry >> 62 & 1:
+            raise ValueError("compressed clusters are not supported")
+        return 0 if entry & 1 else entry & place or None
+
+    def read(self, size):
+        size = min(size, max(0, self.size - self.position))
+        out = []
+        while size:
+            number, offset = divmod(self.position, 1 << self.bits)
+            part = min(size, (1 << self.bits) - offset)
+            place = self.cluster(number)
+            if place == 0:
+                data = bytes(part)
+            else:
+                source, at = (self.base, self.position) if place is None else (self.file, place + offset)
+                source.seek(at)
+                data = source.read(part).ljust(part, b"\0")
+            out.append(data)
+            self.position += part
+            size -= part
+        return b"".join(out)
+
+
+class Image:
+    """What `extract()` expects of a path."""
+
+    def __init__(self, disk):
+        self.disk = disk
+
+    def open(self, *_):
+        return self.disk
+
+    def stat(self):
+        return types.SimpleNamespace(st_size=self.disk.size)
+
+
+def read(disk, paths):
+    """The contents of the files that exist, by their path in the guest."""
+    overlay, found = Overlay(disk), {}
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "file"
+            for path in paths:
+                target.unlink(missing_ok=True)
+                try:
+                    extract(Image(overlay), path, target)
+                except FileNotFoundError:
+                    continue
+                except ValueError as error:
+                    if "empty" not in str(error):
+                        raise
+                    target.write_bytes(b"")
+                found[path] = target.read_bytes()
+    finally:
+        overlay.close()
+    return found

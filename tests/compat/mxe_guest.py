@@ -10,6 +10,7 @@ import re
 import subprocess
 
 from common_base import DISK, ROOT, overlay
+import guest_files
 from linux_gui import boot, parser
 from overlay_files import inject_esp_kernel
 from run import check
@@ -18,7 +19,7 @@ GUEST = "/System/var/lxe/rootfs/opt/mxe"
 NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
-         "values", "editor", "panel", "layout", "arrange", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
+         "values", "editor", "panel", "layout", "arrange", "shapes", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
          "share", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
 
@@ -40,6 +41,7 @@ put) printf new > /opt/mxe/$2;; has) [ "$(cat /opt/mxe/$2)" = new ];; lacks) [ !
 esac && echo "$1: 1 checks, 0 failures" || echo "$1: 1 checks, 1 failures"
 """
 HEADER = """cd /opt/mxe
+mkdir -p out
 export MXE_FONTS=/opt/mxe/fonts
 mac() { name=$1; shift; timeout 25 bin/mxe-host --argv0 "$name" "/opt/mxe/$name" "$@"; }
 """
@@ -56,9 +58,22 @@ def heard(path):
     print("PASS sound recorded by the sound card", counts, flush=True)
 
 
-def whole(text):
-    """Messages of the kernel and the compositor can cut a line of the program in two."""
-    return re.sub(r"(?<=[^\n\r])((\[\d{4,}\]|compositor:) [^\n]*\n)+", "", text)
+def output(guest, command, path, timeout):
+    """Runs a command whose output goes to a file of the guest. Kernel messages
+    share the serial port and can cut a line of the program in two."""
+    try:
+        guest.command(f"{command} > {path} 2>&1", timeout)
+    except (RuntimeError, AssertionError, TimeoutError, SystemExit) as error:
+        return str(error)
+    return ""
+
+
+def result(files, path, error):
+    """What a program wrote, and whether it says that all its checks passed."""
+    lines = [line.strip() for line in files.get(path, b"").decode(errors="replace").splitlines()]
+    good = not error and any(re.search(r"\d checks, 0 failures$", line) for line in lines)
+    shown = [line for line in lines if re.search(r"\d+ failures$", line) or line.startswith(("FAIL", "mxe:"))]
+    return good, shown if good else [*(shown or lines[-6:]), *([error] if error else [])]
 
 
 def fits(line, wanted):
@@ -132,6 +147,7 @@ def main():
                    ("mac panel | grep -i -e checks -e fail", "panel: 25 checks, 0 failures"),
                    ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
                    ("mac arrange | grep -i -e checks -e fail", "arrange: 49 checks, 0 failures"),
+                   ("mac shapes | grep -i -e checks -e fail", "shapes: 9 checks, 0 failures"),
                    ("mac layers | grep -i -e checks -e fail", "layers: 72 checks, 0 failures"),
                    ("mac network | grep -i -e checks -e fail", "network: 20 checks, 0 failures"),
                    ("mac remote | grep -i -e checks -e fail", "remote: 30 checks, 0 failures"),
@@ -159,7 +175,7 @@ def main():
     # One script in the guest: typed commands are slow and lose quotes.
     script = args.output / "run.sh"
     script.write_text(HEADER + "".join(
-        f"echo MXE-BEGIN {n}; {{ {command}; }} 2>&1; echo MXE-END {n}\n" for n, (command, _) in enumerate(checks))
+        f"{{ {command}; }} > out/{n} 2>&1; echo MXE-END {n}\n" for n, (command, _) in enumerate(checks))
         + "echo MXE-DONE\n")
     files.append((script, f"{GUEST}/run.sh"))
     overlay(base, disk, files)
@@ -185,28 +201,23 @@ def main():
                             f"mxe run {NATIVE}/abi-chained",
                             *([f"mxe run {NATIVE}/{name}" for name in TESTS if name not in ("more", "video")]
                               + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/{name}" for name in ("shell.sh", "tools.sh")] if libraries else [])):
-                start = guest.log.stat().st_size
-                try:
-                    native[command] = guest.command(command, 40).decode(errors="replace")
-                except (RuntimeError, AssertionError, TimeoutError, SystemExit) as error:
-                    native[command] = f"{guest.log.read_bytes()[start:].decode(errors='replace')}\n{error}"
+                path = f"{NATIVE}/out-{len(native)}"
+                native[command] = path, output(guest, command, path, 40)
+        guest.command("sync", 60)
+    texts = guest_files.read(disk, [f"{GUEST}/out/{n}" for n in range(len(checks))] + [path for path, _ in native.values()])
     check("MXE-DONE" in out, f"the guest script did not finish, see {guest.log}")
     if libraries:
         heard(args.audio_capture)
     for n, (command, wanted) in enumerate(checks):
-        text = out.partition(f"MXE-BEGIN {n}\n")[2].partition(f"MXE-END {n}\n")[0]
-        # Kernel messages share the serial port and start with a time stamp.
-        # While a thread ends, the kernel writes marks without starting a new line.
-        text = re.sub(r"\[tx:.\]", "", whole(text))
-        lines = [line.strip() for line in text.splitlines() if not re.match(r"\s*(\[(\d+\] |cursor-hb)|GPU-|MGMT-)", line)]
+        text = texts.get(f"{GUEST}/out/{n}", b"").decode(errors="replace")
+        lines = [line.strip() for line in text.splitlines()]
         good = any(fits(line, wanted) for line in lines)
         print("PASS" if good else "FAIL", command, "" if good else lines[-6:], flush=True)
         if not good:
             failures.append(command)
-    for command, text in native.items():
-        lines = [line.strip() for line in whole(text).splitlines()]
-        found = [line for line in lines if re.search(r"\d+ failures$", line) or line.startswith(("FAIL", "mxe:"))]
-        good = command.startswith("chmod") or any(re.search(r"\d checks, 0 failures$", line) for line in lines)
+    for command, (path, error) in native.items():
+        good, found = result(texts, path, error)
+        good = good or command.startswith("chmod") and not error
         print("PASS" if good else "FAIL", command, found, flush=True)
         if not good:
             failures.append(command)

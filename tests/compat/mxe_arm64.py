@@ -3,16 +3,16 @@
 code and that of the frameworks goes through the translator."""
 import os
 from pathlib import Path
-import re
 import subprocess
 
 os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "MXE/arm64")
 from common_base import DISK, ROOT, overlay
+import guest_files
 from linux_gui import boot, check, parser
-from mxe_guest import whole
+from mxe_guest import output, result
 from overlay_files import inject_esp_kernel
 
-TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound signals faults exceptions more arrays matrices video film encode service xpc watch events ports zones quick surfaces places arrange undo libs".split()
+TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound signals faults exceptions more arrays matrices video film encode service xpc watch events ports zones quick surfaces places arrange shapes undo libs".split()
 PLACE = "/Users/Shared/mxe-arm64"
 
 
@@ -38,20 +38,18 @@ def main():
         subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
         inject_esp_kernel(base / DISK, disk, flat)
     args.audio_capture = args.output / "sound.wav"
-    failed = []
+    names, errors = args.only or TESTS, {}
     with boot(args, disk, fresh=True) as guest:
-        for name in args.only or TESTS:
-            start = guest.log.stat().st_size
-            try:
-                text = guest.command(f"mxe run {PLACE}/{name}", 180).decode(errors="replace")  # the kernel logs every signal
-            except (RuntimeError, AssertionError, TimeoutError, SystemExit) as error:
-                text = f"{guest.log.read_bytes()[start:].decode(errors='replace')}\n{error}"
-            lines = [line.strip() for line in whole(text).splitlines()]
-            good = any(re.search(r"\d checks, 0 failures$", line) for line in lines)
-            shown = [line for line in lines if re.search(r"\d+ failures$", line) or line.startswith(("FAIL", "mxe:"))]
-            print("PASS" if good else "FAIL", name, shown if good else shown or lines[-6:], flush=True)
-            if not good:
-                failed.append(name)
+        for name in names:
+            # The kernel logs every signal, which takes long.
+            errors[name] = output(guest, f"mxe run {PLACE}/{name}", f"{PLACE}/{name}.txt", 180)
+        guest.command("sync", 60)
+    texts, failed = guest_files.read(disk, [f"{PLACE}/{name}.txt" for name in names]), []
+    for name in names:
+        good, shown = result(texts, f"{PLACE}/{name}.txt", errors[name])
+        print("PASS" if good else "FAIL", name, shown, flush=True)
+        if not good:
+            failed.append(name)
     check(not failed, f"failed: {', '.join(failed)}")
 
 
