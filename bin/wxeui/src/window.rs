@@ -117,7 +117,8 @@ pub fn run(args: &str) {
     if embedded {
         flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_ACTIVATE;
     }
-    let task_for = move |style| surface.embedded.load(Ordering::Acquire) == 0 && task_visible(
+    let background = surface.background.load(Ordering::Acquire) != 0;
+    let task_for = move |style| !background && surface.embedded.load(Ordering::Acquire) == 0 && task_visible(
         style,
         surface.window_ex_style.load(Ordering::Acquire),
         surface.window_owned.load(Ordering::Acquire) != 0,
@@ -129,7 +130,8 @@ pub fn run(args: &str) {
     }
     // Hidden Win32 helpers must not take keyboard focus during creation.
     let nothing = (width, height) == (1, 1) && style & WS_CAPTION == WS_CAPTION;
-    let mut visible = style & WS_VISIBLE != 0 && !nothing;
+    let mut visible = style & WS_VISIBLE != 0 && !nothing && !background;
+    let mut told = style & WS_VISIBLE != 0;
     if !visible || ex_style & WS_EX_NOACTIVATE != 0 {
         flags |= ui::WIN_FLAG_NO_ACTIVATE;
     }
@@ -522,7 +524,7 @@ pub fn run(args: &str) {
         // A main window without a size, as Delphi programs have one, is
         // visible for the program only.
         let nothing = dimensions == (1, 1) && style & WS_CAPTION == WS_CAPTION && !fullscreen;
-        let show = if lent != 0 { loan.is_some() } else { style & WS_VISIBLE != 0 && !nothing };
+        let show = !background && if lent != 0 { loan.is_some() } else { style & WS_VISIBLE != 0 && !nothing };
         let size = loan.map(|[x, y, w, h]| {
             let end = |at: u32, size: u32, own: u32| (at as i32 + size as i32).max(own as i32).max(1) as u32;
             (end(x, w, dimensions.0), end(y, h, dimensions.1))
@@ -568,6 +570,11 @@ pub fn run(args: &str) {
         if task != listed {
             ui::set_task_visibility(anyos_std::process::getpid(), task);
             listed = task;
+        }
+        if background && told != (style & WS_VISIBLE != 0) {
+            told = !told;
+            surface.push(WM_SHOWWINDOW, told as u32, 0);
+            if told { surface.push(WM_PAINT, 0, 0); }
         }
         if visible != show {
             if show {

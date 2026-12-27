@@ -403,6 +403,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         crate::memory::vma::reservation::inherit_limit(parent, pd_phys);
     }
     crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, boost);
+    crate::syscall::windows::background::inherit(pd_phys.as_u64(), uid, account.is_some());
     crate::syscall::windows::set_startup_show(pd_phys.as_u64(), show);
     // As on Windows, the request means nothing to a program with windows.
     if let Some(streams) = new_console.filter(|_| info.console) {

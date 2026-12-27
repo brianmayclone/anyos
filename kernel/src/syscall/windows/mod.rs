@@ -18,6 +18,7 @@ mod access32;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod faults;
 mod atoms;
+pub(crate) mod background;
 mod codepage;
 pub(crate) mod console;
 mod trace;
@@ -294,6 +295,8 @@ struct WxeProcessState {
     pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
     session: u32,
+    /// Without a desktop, see `background`
+    background: bool,
     /// `RULE_` bits, see `restrict`
     rules: u32,
     console_modes: [u32; 2],
@@ -390,6 +393,7 @@ pub fn register_process(init: WxeProcessInit) {
         pe32_imports: init.pe32_imports,
         identity: None,
         session: init.session,
+        background: false,
         rules: 0,
         console_modes: [0x1f7, 3],
         console_inputs: Vec::new(),
@@ -3084,6 +3088,10 @@ fn message_box(owner: u64, text: u64, caption: u64, flags: u32, wide: bool) -> u
 const MAX_BOX_ARGUMENTS: usize = 4095;
 
 fn show_message_box(owner: u64, text: &str, caption: &str, flags: u32) -> u64 {
+    if background::refuses_question() {
+        crate::serial_println!("wxe: a service has a message: {}: {}", caption, text);
+        return 0;
+    }
     if owner != 0 {
         match ui::dialog_owner(owner) {
             None => return 0,

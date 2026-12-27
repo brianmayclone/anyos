@@ -25,6 +25,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
   thread's kernel stack is free again as soon as the thread has ended. Before, the kernel kept it
   until the next start, and new programs could fail although hardly anything was running
   ([#2390](https://github.com/brianmayclone/anyos/issues/2390)).
+- **Windows services stay in the background.** A window of a service no longer appears on the desktop, where it could take what you type. Windows of an installation that you approved are shown as before.
 
 ## 0.5.6915 (2026-12-27)
 
