@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**506 app and platform combinations** · 215 Linux · 51 Windows · 216 Android · 24 macOS
+**515 app and platform combinations** · 215 Linux · 51 Windows · 225 Android · 24 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -531,6 +531,15 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [whatIwatch 0.1.4](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 | [WriteOn: Simple Notepad 1.8](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
 | [YooFree 1.1.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [SyncUp 1.1.20](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | ARM64. Added a folder that Syncthing then managed, and it was still there after a second start. Exchanging files with another device was not tried. |
+| [NFC Radio 1.5.1-fdroid](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Created a folder for music. No sound was played, and there are no NFC tags in anyOS. |
+| [croc-app 6.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Started and opened its pages. No file was sent. |
+| [PillMate 2.1.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | Logged a dose, which was still counted after a second start. Reminders and the camera were not tried. |
+| [Leftovers 1.11.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | Entered an expense with a category. The total was still right after a second start. |
+| [Traffic Light 4.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✗ | Starts, but needs access to the usage statistics of all apps, which anyOS does not give. |
+| [Miroir 3.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✗ | Starts, but cannot share the screen: an Android app may not record it in anyOS. |
+| [Open Recorder 1.0.5](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✗ | Starts, but cannot record: an Android app may not record the screen in anyOS. |
+| [HFUT-Schedule 4.22.1.2](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | Started and showed its terms. Its main use needs an account of a university. |
 
 ## macOS apps
 
