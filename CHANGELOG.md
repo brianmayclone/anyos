@@ -16,6 +16,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Forger:** food on the spit and the wood that is left in a campfire are saved with the world. In narrow tunnels the outside view changes to the seat instead of ending up inside the car. During the campaign, the line with the keys also names J for the diary.
 - **Forger:** with a graphics card, shadows reach 76 blocks instead of 42, and 110 with the shadow quality "Sharp". "Soft" and pictures from the processor stay as they were.
 - **OpenGL programs** can ask for a larger shadow map with `gl_shadow_set_map_size` (1024, 2048 or 4096). A processor stays at 1024.
+- **More files open at once:** Linux programs that ask for it can have 8192 files open instead of 1024. Programs with very many files leave some to the others.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
 - **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
 - **The system log is complete.** Messages of the kernel no longer stop shortly after the start.
