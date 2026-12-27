@@ -65,6 +65,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::syscall::windows::hives::test::test,
         },
         TestCase {
+            name: "windows_file_sharing",
+            run: test_windows_sharing,
+        },
+        TestCase {
             name: "vfs_linux_environment",
             run: crate::fs::vfs::maintain_test::test,
         },
@@ -527,6 +531,12 @@ fn test_mutex_reservation(ctx: &mut TestContext) {
     // It is given free half a tick before the next one, so without the wake no
     // turn is this short. A busy host can delay all but a few of them.
     ctx.expect_true(took.first().map_or(false, |took| *took < 400), "the waiting thread gets it at once");
+}
+
+/// Which other opens of a file refuse a new one, and which it waits for.
+fn test_windows_sharing(ctx: &mut TestContext) {
+    let result = crate::syscall::windows::sharing::check::run();
+    ctx.expect_true(result.is_ok(), result.err().unwrap_or("sharing"));
 }
 
 /// A thread that waits for an object of WXE sleeps until it is woken.

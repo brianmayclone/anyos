@@ -1506,7 +1506,7 @@ pub(super) fn move_file(src: u64, dst: u64, flags: u32) -> Result<u64, u32> {
         Err(e) => return Err(file_error(e)),
     }
     let _source = sharing::Reservation::deletion(&old)?;
-    let _target = sharing::Reservation::deletion(&new)?;
+    let _target = sharing::Reservation::further_deletion(&new)?;
     if flags & 8 != 0 {
         sync_path(&old)?;
     }
@@ -1551,8 +1551,8 @@ pub(super) fn replace_file(dst: u64, src: u64, backup: u64, flags: u32) -> Resul
         Some(name)
     };
     let _target = sharing::Reservation::deletion(&old)?;
-    let _source = sharing::Reservation::deletion(&new)?;
-    let _backup = backup.as_deref().map(sharing::Reservation::deletion).transpose()?;
+    let _source = sharing::Reservation::further_deletion(&new)?;
+    let _backup = backup.as_deref().map(sharing::Reservation::further_deletion).transpose()?;
     // REPLACEFILE_WRITE_THROUGH requests durable replacement data.
     if flags & 1 != 0 {
         sync_path(&new)?;

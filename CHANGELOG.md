@@ -83,6 +83,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Forger, open your world to others:** *Play together* in the pause now asks how many players may join, whether they need a password, and whether the game may be reached over the internet, which always needs a password. It shows an invitation to copy and who is there, and you can send players away. For the internet, your router has to forward the port.
 - **Forger, supplies:** the bag always fits into the window. In a small one it gets wider, and what has no room is reached with the mouse wheel. Before, a low window cut it off.
 - **Forger, figures:** people, animals and helpers were drawn inside out and showed their far side. Now one sees the near one.
+- **Windows programs, files:** creating a file no longer fails now and then with "used by another program" while another program is only looking for that file.
 
 ## 0.5.6640 (2026-12-27)
 

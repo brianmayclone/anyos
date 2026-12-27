@@ -77,7 +77,7 @@ mod security;
 mod secrets;
 #[cfg(target_arch = "x86_64")]
 mod services;
-mod sharing;
+pub(crate) mod sharing;
 mod small_heap;
 mod ui;
 

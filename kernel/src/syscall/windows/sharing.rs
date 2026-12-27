@@ -160,8 +160,62 @@ pub(super) struct Reservation {
     slot: usize,
 }
 
+/// How a request meets the other entries of the same file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Meeting {
+    Free,
+    /// Only entries that have no handle yet, or no longer, are in the way.
+    Undecided,
+    Refused,
+}
+
+/// Whether two sharing modes exclude each other. A handle for attributes only
+/// takes no part in sharing.
+fn excludes(access: u32, share: u32, other_access: u32, other_share: u32) -> bool {
+    access != 0 && other_access != 0 && (other_access & !share != 0 || access & !other_share != 0)
+}
+
+fn meeting(access: u32, share: u32, others: impl Iterator<Item = (u32, u32, bool)>) -> Meeting {
+    let mut result = Meeting::Free;
+    for (other_access, other_share, open) in others {
+        if excludes(access, share, other_access, other_share) {
+            if open {
+                return Meeting::Refused;
+            }
+            result = Meeting::Undecided;
+        }
+    }
+    result
+}
+
+/// How long a request waits for one that is not decided yet. A caller that
+/// already holds a reservation could meet another one that waits for it, so
+/// it gives up early.
+const PATIENCE_MS: u32 = 5000;
+const PATIENCE_HOLDING_MS: u32 = 200;
+
 impl Reservation {
+    /// An open that fails has never existed for others. So a request that
+    /// meets one without a handle waits until that one is decided.
     pub(super) fn acquire(path: &str, desired: u64, share: u32) -> Result<Self, u32> {
+        Self::acquire_within(path, desired, share, PATIENCE_MS)
+    }
+
+    fn acquire_within(path: &str, desired: u64, share: u32, patience: u32) -> Result<Self, u32> {
+        let start = crate::syscall::handlers::sys_uptime_ms();
+        loop {
+            match Self::try_acquire(path, desired, share)? {
+                Some(reservation) => return Ok(reservation),
+                // A program that is being ended does not wait for the rest.
+                None if crate::syscall::handlers::sys_uptime_ms().wrapping_sub(start) >= patience
+                    || crate::task::scheduler::user_retirement_requested() => return Err(VIOLATION),
+                None => drop(crate::syscall::handlers::sys_sleep(1)),
+            }
+        }
+    }
+
+    /// None if only undecided requests are in the way.
+    fn try_acquire(path: &str, desired: u64, share: u32) -> Result<Option<Self>, u32> {
         if share & !ALL != 0 {
             return Err(STATUS_INVALID_PARAMETER);
         }
@@ -201,13 +255,14 @@ impl Reservation {
                 continue;
             }
             entry.range_count = other.range_count.clone();
-            // A handle for attributes only takes no part in sharing.
-            if access == 0 || other.access == 0 {
-                continue;
-            }
-            if other.access & !share != 0 || access & !other.share != 0 {
-                return Err(VIOLATION);
-            }
+        }
+        let same = table.iter().flat_map(|p| p.open_files.iter().flatten())
+            .filter(|other| other.path.eq_ignore_ascii_case(path))
+            .map(|other| (other.access, other.share, other.fd.is_some()));
+        match meeting(access, share, same) {
+            Meeting::Free => {}
+            Meeting::Undecided => return Ok(None),
+            Meeting::Refused => return Err(VIOLATION),
         }
         let files = &mut table
             .iter_mut()
@@ -223,11 +278,17 @@ impl Reservation {
             files.push(None);
         }
         files[slot] = Some(entry);
-        Ok(Self { pd, slot })
+        Ok(Some(Self { pd, slot }))
     }
 
     pub(super) fn deletion(path: &str) -> Result<Self, u32> {
         Self::acquire(path, 0x10000, ALL).map_err(|e| if e == VIOLATION { 32 } else { 8 })
+    }
+
+    /// The same for a caller that holds the reservation of another name.
+    pub(super) fn further_deletion(path: &str) -> Result<Self, u32> {
+        Self::acquire_within(path, 0x10000, ALL, PATIENCE_HOLDING_MS)
+            .map_err(|e| if e == VIOLATION { 32 } else { 8 })
     }
 
     pub(super) fn attach(mut self, fd: u32, overlapped: bool) -> Result<u64, u32> {
@@ -633,4 +694,21 @@ pub(super) fn restart_list(count: u64, paths: u64, out: u64, sizes: u64) -> Resu
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) mod check {
+    use super::*;
+
+    pub(crate) fn run() -> Result<(), &'static str> {
+        let meets = |access, share, others: &[(u32, u32, bool)]| meeting(access, share, others.iter().copied());
+        let reader = |open| (READ, READ, open);
+        let expect = |right: bool, what| if right { Ok(()) } else { Err(what) };
+        expect(meets(WRITE, 0, &[]) == Meeting::Free, "nobody has the file open")?;
+        expect(meets(READ, READ, &[reader(true), reader(false)]) == Meeting::Free, "readers share")?;
+        expect(meets(WRITE, 0, &[reader(true)]) == Meeting::Refused, "an open file refuses a writer")?;
+        expect(meets(WRITE, 0, &[reader(false)]) == Meeting::Undecided, "an open without a handle is waited for")?;
+        expect(meets(WRITE, 0, &[reader(false), reader(true)]) == Meeting::Refused, "an open file decides at once")?;
+        expect(meets(0, 0, &[reader(true)]) == Meeting::Free, "attributes take no part")
+    }
 }
