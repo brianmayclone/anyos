@@ -117,7 +117,7 @@ fn confirm(v: &ui::View, offer: Offer) {
             }
             println!("LXEOPEN_CONFIRM {}", name);
             button(v, t("Cancel"), 1, false, |_| ui::quit());
-            button(v, t(action), 0, true, move |_| {
+            main_button(v, t(action), move |_| {
                 begin(&ui::View::from_id(view), &name, t("Installing. You can keep working."));
             });
         }
@@ -127,7 +127,7 @@ fn confirm(v: &ui::View, offer: Offer) {
             paragraph(v, t("Only start it if you trust where it comes from."), 124, c.text_secondary);
             println!("LXEOPEN_CONFIRM start");
             button(v, t("Cancel"), 1, false, |_| ui::quit());
-            button(v, t("Start"), 0, true, move |_| {
+            main_button(v, t("Start"), move |_| {
                 page(&ui::View::from_id(view), picture("app-window"), t("Starting the program"), t("This can take a moment."));
                 STATE.store(BUSY, Release);
             });
@@ -148,10 +148,10 @@ fn installed(v: &ui::View, app: Option<String>) {
     };
     page(v, symbol("circle-check", ui::theme::colors().text), t("Installed"), t(detail));
     let Some(app) = app else {
-        return button(v, t("Done"), 0, true, |_| ui::quit());
+        return main_button(v, t("Done"), |_| ui::quit());
     };
     button(v, t("Done"), 1, false, |_| ui::quit());
-    button(v, t("Open"), 0, true, move |_| {
+    main_button(v, t("Open"), move |_| {
         // The usual way, with its question for permissions
         match process::launch_app_async(&app, "") {
             Some(launch) => {
@@ -170,7 +170,7 @@ fn failure(v: &ui::View, title: &str, reason: &str) {
     println!("LXEOPEN_STOP {}", reason);
     page(v, symbol("alert-triangle", ui::theme::colors().text), t(title), "");
     paragraph(v, t(reason), 112, ui::theme::colors().text);
-    button(v, t("Close"), 0, true, |_| ui::quit());
+    main_button(v, t("Close"), |_| ui::quit());
 }
 
 pub fn show(path: &str) {

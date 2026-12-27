@@ -23,6 +23,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Installing Linux programs:** the question for an administrator names the packages.
 - **Question for an administrator:** its window grows with the scale of the display. Before, it stayed tiny at 200 %.
 - **A double click opens Linux downloads.** A `.deb` package is installed with everything it needs, an AppImage or another Linux program starts, after a window has asked you. For `.rpm` packages and programs for other processors the window says why they cannot be used. Documents from your own folders cannot be opened with Linux programs this way yet.
+- **Linux programs offer your Linux home folder for saving.** Kate and other programs with options in their start command began in the folder `/`, where nothing can be saved.
+- **More Linux programs appear in the launcher**, such as Stellarium. Before, they were installed but had no icon there.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
 - **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
 - **Surf: pages where programs are downloaded.** We tried about 70 of them, such as those of Firefox, Steam, VLC and LibreOffice, and corrected what was broken: columns that were too narrow, headers that fell apart, pictures that did not change.
