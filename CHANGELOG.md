@@ -25,6 +25,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** downloads that a page starts through a hidden frame are saved, as on the page of HandBrake.
 - **Surf:** scripts without semicolons work when a line ends with `return`, `break` or `continue`. Surf read the next line as part of it. Some scripts did not start because of this, others gave wrong results.
 - **Surf:** questions about cookies made with Cookiebot stand in the right place and have the right height.
+- **Surf:** rules that a page writes for one other browser only, such as the Internet Explorer, no longer apply. They made boxes too large.
+- **Surf:** the small arrow behind a link stands at its end when the link goes on in the next line, as on the pages of MDN.
 - **The system log is complete.** Messages of the kernel no longer stop shortly after the start.
 - **One clipboard for Linux programs and anyOS.** What you copy in a Linux program can be pasted in anyOS, in other Linux programs and the other way round, with its formatting where the program offers it. It stays after the Linux program was closed. Linux programs see what you copied elsewhere only when you turn to them, not in the background. Passwords that a password manager marks as such stay out of the clipboard history. Pictures go between windows of the same Linux program only, and texts over 64 KB stay in Linux.
 - **Asking for the time no longer holds up the other processors.** anyOS read the slow hardware clock each time a program asked. It now uses its own clock, which it sets when it starts, when it wakes up and through the network.
