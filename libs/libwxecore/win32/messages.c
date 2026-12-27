@@ -1506,6 +1506,7 @@ static int root_zoom(uintptr_t h, int zoomed) {
 
 enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT };
 #include "close_button.h"
+#include "double_click.h"
 #ifdef _M_IX86
 #include "mouse_target32.h"
 #endif
@@ -1622,6 +1623,7 @@ static int poll_native(uintptr_t painting) {
         if (event[1] != 0x20a && event[1] != 0x20e)
             mouse = ClientToScreen(event[0], point);
     }
+    const int twice = mouse && second_click((uintptr_t)event[0], (u32)event[1], point);
 #ifdef _M_X64
     int zoom_changed = status == 1 && event[1] == 5 && root_zoom((uintptr_t)event[0], event[2] == 2);
 #endif
@@ -1694,7 +1696,7 @@ static int poll_native(uintptr_t painting) {
                    : msg > 0x200 && msg <= 0x20e  ? 4
                                                   : 0x108;
     queue[count++] = (Message){.tid = me(), .category = category,
-                               .data = {.h = event[0], .msg = msg, .w = event[2], .l = event[3],
+                               .data = {.h = event[0], .msg = msg + 2 * twice, .w = event[2], .l = event[3],
                                         .ticks = GetTickCount()}};
 #ifdef _M_X64
     if (category < 8) last_input_ticks = queue[count - 1].data.ticks;
