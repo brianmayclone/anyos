@@ -1,8 +1,8 @@
 //! ARM64 access to the common PCI enumerator. Only a direct, coherent DMA
 //! domain may bus-master. The initial storage path supports one root endpoint.
 use super::{capability, config_access, dt, ecam, PciDevice};
-use crate::arch::arm64::{boot, gic, pte};
-use crate::memory::{address::{PhysAddr, VirtAddr}, physmap, virtual_mem};
+use crate::arch::arm64::{gic, pte};
+use crate::memory::{address::{PhysAddr, VirtAddr}, virtual_mem};
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, vec::Vec};
 use core::sync::atomic::{AtomicPtr, AtomicU64, AtomicU8, Ordering};
@@ -16,15 +16,8 @@ fn host() -> Option<&'static dt::Host> {
     unsafe { HOST.load(Ordering::Acquire).as_ref() }
 }
 
-pub(crate) fn init() {
-    let addr = boot::dtb_addr();
-    if addr < 0x4000_0000 || addr.checked_add(40).is_none_or(|n| n > physmap::limit()) { return; }
-    let Some(base) = physmap::phys_to_virt(PhysAddr::new(addr)) else { return };
-    // Read through the kernel mapping even if the boot identity map goes away.
-    let bytes = unsafe { u32::from_be(base.add(4).cast::<u32>().read_unaligned()) } as usize;
-    if !(40..=0x40_0000).contains(&bytes) || addr + bytes as u64 > physmap::limit() { return; }
-    let blob = unsafe { core::slice::from_raw_parts(base, bytes) };
-    let Some(root) = dt::parse(blob) else {
+pub(crate) fn init(root: Option<dt::Host>) {
+    let Some(root) = root else {
         crate::serial_println!("[PCI] No usable generic ECAM host");
         return;
     };

@@ -131,8 +131,8 @@ pub fn init_cpu(cpu: usize) {
         // Set all SGIs/PPIs to Group 1 NS (required for IRQ delivery at EL1)
         gicr_write(cpu, GICR_SGI_IGROUPR0, 0xFFFF_FFFF);
 
-        // Enable all SGIs (0-15) and timer PPI 30 (physical timer)
-        gicr_write(cpu, GICR_SGI_ISENABLER0, 0x0000_FFFF | (1 << 30));
+        // Enable all SGIs (0-15) and the discovered timer PPI (physical timer)
+        gicr_write(cpu, GICR_SGI_ISENABLER0, 0x0000_FFFF | (1 << super::boot::timer_irq()));
 
         // Set SGI/PPI priorities
         for i in 0..8 {

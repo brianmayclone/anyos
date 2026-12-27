@@ -12,23 +12,24 @@ use crate::serial_println;
 use crate::task;
 use core::sync::atomic::Ordering;
 
-pub(super) fn kernel_main(dtb_addr: u64) -> ! {
+pub(super) fn kernel_main(firmware: u64) -> ! {
     crate::drivers::serial::init();
     crate::drivers::serial::set_verbose(true);
-    arch::arm64::boot::save_dtb_addr(dtb_addr);
+
     boot::set_boot_mode(0);
 
     serial_println!("  .anyOS Kernel (arm64) v{}", env!("CARGO_PKG_VERSION"));
-    serial_println!("  DTB @ {:#018x}", dtb_addr);
 
     init_cpu();
-    init_memory();
+    init_memory(firmware);
+    let hw = arch::arm64::boot::discover(firmware).expect("Invalid ARM64 firmware description");
+    arch::arm64::power::init();
     run_unit_tests();
     init_platform();
-    init_devices();
+    init_devices(hw.pci);
     init_scheduler();
     enable_interrupts();
-    start_processors();
+    start_processors(hw.cpus.len());
     init_storage();
     for dev in drivers::pci::devices() {
         if (dev.class_code, dev.subclass, dev.prog_if) == (0x0c, 3, 0x30)
@@ -44,11 +45,10 @@ pub(super) fn kernel_main(dtb_addr: u64) -> ! {
 fn init_cpu() {
     arch::arm64::exceptions::init();
     arch::arm64::cpu_features::detect();
-    arch::arm64::power::init();
 }
 
-fn init_memory() {
-    let (ram_base, ram_size) = arch::arm64::boot::detect_memory();
+fn init_memory(addr: u64) {
+    let (ram_base, ram_size) = arch::arm64::boot::detect_memory(addr).expect("Invalid ARM64 memory map");
     memory::physical::init_arm64(ram_base, ram_size);
     memory::physmap::init_arm64(ram_base, ram_size);
     memory::physical::late_init_arm64(ram_base, ram_size);
@@ -62,8 +62,8 @@ fn run_unit_tests() {
 }
 
 /// The tests also use all of them.
-fn start_processors() {
-    let count = arch::arm64::boot::detect_cpu_count().min(arch::hal::MAX_CPUS);
+fn start_processors(count: usize) {
+    let count = count.min(arch::hal::MAX_CPUS);
     if count > 1 {
         arch::arm64::smp::start_aps(count);
     }
@@ -83,7 +83,7 @@ fn init_platform() {
     arch::arm64::exceptions::register_irq(1, resched_ipi_handler);
     arch::arm64::membarrier::init();
     arch::arm64::exceptions::register_irq(
-        30,
+        arch::arm64::boot::timer_irq(),
         arch::arm64::generic_timer::irq_handler_with_schedule,
     );
     arch::arm64::generic_timer::init();
@@ -91,7 +91,7 @@ fn init_platform() {
     serial_println!("[OK] ARM64 platform initialized");
 }
 
-fn init_devices() {
+fn init_devices(pci: Option<drivers::pci::dt::Host>) {
     drivers::hal::init();
     drivers::hal::register_legacy_devices();
 
@@ -105,7 +105,7 @@ fn init_devices() {
         }
     }
 
-    drivers::pci::arm::init();
+    drivers::pci::arm::init(pci);
     drivers::boot_console::init();
 }
 

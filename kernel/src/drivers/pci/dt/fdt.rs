@@ -7,13 +7,13 @@ const MAX_NODES: usize = 4096;
 const MAX_DEPTH: usize = 32;
 const MAX_PROPERTIES: usize = 16384;
 
-pub(super) fn take<'a>(buf: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
+pub(crate) fn take<'a>(buf: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
     let (value, rest) = buf.split_at_checked(len)?;
     *buf = rest;
     Some(value)
 }
 
-pub(super) fn cell(buf: &mut &[u8]) -> Option<u32> {
+pub(crate) fn cell(buf: &mut &[u8]) -> Option<u32> {
     Some(u32::from_be_bytes(take(buf, 4)?.try_into().ok()?))
 }
 
@@ -25,7 +25,7 @@ pub(super) fn number(buf: &mut &[u8], count: u32) -> Option<u64> {
     }
 }
 
-fn string(buf: &[u8]) -> Option<&[u8]> {
+pub(crate) fn string(buf: &[u8]) -> Option<&[u8]> {
     let len = buf.iter().take(256).position(|&b| b == 0)?;
     Some(&buf[..len])
 }
@@ -102,26 +102,7 @@ impl<'a> Tree<'a> {
     }
 
     pub fn read(blob: &'a [u8]) -> Option<Self> {
-        let mut header = blob;
-        if cell(&mut header)? != 0xd00d_feed { return None; }
-        let total = cell(&mut header)? as usize;
-        let begin = cell(&mut header)? as usize;
-        let names = cell(&mut header)? as usize;
-        let reserve = cell(&mut header)? as usize;
-        let version = cell(&mut header)?;
-        let compatible = cell(&mut header)?;
-        let _boot_cpu = cell(&mut header)?;
-        let strings_len = cell(&mut header)? as usize;
-        let len = cell(&mut header)? as usize;
-        if total > 4 << 20 || version < 17 || compatible > 17
-            || reserve < 40 || reserve % 8 != 0 || reserve.checked_add(16)? > begin
-            || begin % 4 != 0 || begin.checked_add(len)? > names
-        {
-            return None;
-        }
-        let blob = blob.get(..total)?;
-        let strings = blob.get(names..names.checked_add(strings_len)?)?;
-        let mut data = blob.get(begin..begin + len)?;
+        let (mut data, strings) = sections(blob)?;
         let mut nodes: Vec<Node> = Vec::new();
         let mut stack = Vec::<usize>::new();
         let mut props = 0;
@@ -178,4 +159,29 @@ impl<'a> Tree<'a> {
             }
         }
     }
+}
+
+/// Also used by the allocation-free RAM probe before the heap exists.
+pub(crate) fn sections(blob: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut header = blob;
+    if cell(&mut header)? != 0xd00d_feed { return None; }
+    let total = cell(&mut header)? as usize;
+    let begin = cell(&mut header)? as usize;
+    let names = cell(&mut header)? as usize;
+    let reserve = cell(&mut header)? as usize;
+    let version = cell(&mut header)?;
+    let compatible = cell(&mut header)?;
+    let _boot_cpu = cell(&mut header)?;
+    let strings_len = cell(&mut header)? as usize;
+    let len = cell(&mut header)? as usize;
+    if total > 4 << 20 || version < 17 || compatible > 17
+        || reserve < 40 || reserve % 8 != 0 || reserve.checked_add(16)? > begin
+        || begin % 4 != 0 || begin.checked_add(len)? > names
+    {
+        return None;
+    }
+    let blob = blob.get(..total)?;
+    let strings = blob.get(names..names.checked_add(strings_len)?)?;
+    let data = blob.get(begin..begin + len)?;
+    Some((data, strings))
 }
