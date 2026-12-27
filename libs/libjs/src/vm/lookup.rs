@@ -71,7 +71,7 @@ fn walk(object: &RefCell<JsObject>, name: &str, hash: u32, plain: bool, depth: u
     match &object.prototype {
         Some(parent) if depth > 1 => walk(parent, name, hash, plain, depth - 1),
         // An array or a function may continue the chain.
-        None if plain => match object.properties.get("__proto__") {
+        None if plain => match object.properties.get_known(&crate::table::PROTO) {
             Some(next) if !matches!(next.value, JsValue::Undefined | JsValue::Null) => Found::Unknown,
             _ => Found::Value(JsValue::Undefined),
         },

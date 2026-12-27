@@ -212,7 +212,7 @@ impl<V> Table<V> {
     fn find_hashed(&self, key: &str, hash: u32) -> Option<usize> {
         // Names of one script share their text, so the address often decides.
         let same_name = |entry: &Entry<V>| {
-            core::ptr::eq(entry.key.as_str(), key) || entry.hash == hash && same_text(&entry.key, key)
+            entry.hash == hash && (core::ptr::eq(entry.key.as_str(), key) || same_text(&entry.key, key))
         };
         if self.index.is_empty() {
             // Compare all tags at once: a zero byte marks an equal tag. A
@@ -237,7 +237,7 @@ impl<V> Table<V> {
         loop {
             let at = (self.index[slot] as usize).checked_sub(1)?;
             let entry = &self.entries[at];
-            if entry.hash == hash && same_name(entry) {
+            if same_name(entry) {
                 return Some(at);
             }
             slot = (slot + 1) & mask;
@@ -373,6 +373,12 @@ impl<V> Table<V> {
     #[inline]
     pub(crate) fn has(&self, name: &KnownName) -> bool {
         self.get_hashed(name.text, name.hash).is_some()
+    }
+
+    /// `get` for such a name.
+    #[inline]
+    pub(crate) fn get_known(&self, name: &KnownName) -> Option<&V> {
+        self.get_hashed(name.text, name.hash)
     }
 
     pub fn contains_key(&self, key: &str) -> bool {

@@ -5402,23 +5402,24 @@ impl Vm {
 
     pub fn find_setter(&self, val: &JsValue, key: &str) -> Option<JsValue> {
         if let JsValue::Object(obj) = val {
-            let o = obj.borrow();
-            if let Some(prop) = o.properties.get(key) {
-                if prop.is_accessor() {
-                    return prop.setter().cloned();
-                }
-                return None;
-            }
-            if let Some(ref proto) = o.prototype {
-                let proto_val = JsValue::Object(proto.clone());
-                drop(o);
-                return self.find_setter(&proto_val, key);
-            }
-            // Natives create plain objects without a link; data properties
-            // fall back to Object.prototype and accessors have to as well.
-            if !Rc::ptr_eq(obj, &self.object_proto) && !o.properties.has(&crate::table::NULL_PROTO) {
-                drop(o);
-                return self.find_setter(&JsValue::Object(self.object_proto.clone()), key);
+            let hash = crate::table::hash(key);
+            let mut current = obj.clone();
+            loop {
+                let next = {
+                    let o = current.borrow();
+                    if let Some(prop) = o.properties.get_hashed(key, hash) {
+                        return prop.setter().cloned();
+                    }
+                    match &o.prototype {
+                        Some(proto) => proto.clone(),
+                        // Natives create plain objects without a link; data properties
+                        // fall back to Object.prototype and accessors have to as well.
+                        None if !Rc::ptr_eq(&current, &self.object_proto) && !o.properties.has(&crate::table::NULL_PROTO) =>
+                            self.object_proto.clone(),
+                        None => return None,
+                    }
+                };
+                current = next;
             }
         }
         if let JsValue::Array(arr) = val {
