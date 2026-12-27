@@ -50,7 +50,10 @@ CGError CGDisplayCapture(CGDirectDisplayID d) { return WRONG; } CGError CGDispla
 CGError CGGetDisplayTransferByTable(CGDirectDisplayID d, uint32_t room, float *r, float *g, float *b, uint32_t *n) {
   const uint32_t k = room < 256 ? room : 256; if (!r || !g || !b || !n) return 1001; for (uint32_t i = 0; i < k; i++) r[i] = g[i] = b[i] = k > 1 ? (float)i / (float)(k - 1) : 1; *n = k; return 0; }
 CGError CGSetDisplayTransferByTable(CGDirectDisplayID d, uint32_t n, const float *r, const float *g, const float *b) { return WRONG; }
-bool CGPreflightScreenCaptureAccess(void) { return false; } bool CGRequestScreenCaptureAccess(void) { return false; } CFArrayRef CGWindowListCreate(uint32_t o, uint32_t w) { return CFArrayCreate(NULL, NULL, 0, NULL); }
+bool CGPreflightScreenCaptureAccess(void) { return false; } bool CGRequestScreenCaptureAccess(void) { return false; }
+// Keys that go to other programs: nobody may watch them.
+bool CGPreflightListenEventAccess(void) { return false; } bool CGRequestListenEventAccess(void) { return false; }
+ CFArrayRef CGWindowListCreate(uint32_t o, uint32_t w) { return CFArrayCreate(NULL, NULL, 0, NULL); }
 CGError CGSGetCursorScale(int connection, float *scale) { if (scale) *scale = 1; return 0; }
 void CGRestorePermanentDisplayConfiguration(void) { } CGError CGWarpMouseCursorPosition(CGPoint p) { return WRONG; } CGError CGAssociateMouseAndMouseCursorPosition(uint32_t y) { return 0; }
 bool CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID d) { return false; }

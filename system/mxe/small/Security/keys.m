@@ -31,6 +31,10 @@ CFTypeRef SecCertificateCopyPublicKey(CFTypeRef c) { return NULL; }
 static CFTypeRef refuse(CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, NO_ITEM, NULL); return NULL; }
 CFDataRef SecKeyCopyExternalRepresentation(CFTypeRef k, CFErrorRef *e) { return refuse(e); }
 CFDataRef SecKeyCreateSignature(CFTypeRef k, CFStringRef how, CFDataRef d, CFErrorRef *e) { return refuse(e); }
+// There are no keys yet, so no signature is ever taken for right.
+const CFStringRef kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256 = CFSTR("algid:sign:RSA:message-PKCS1v15:SHA256");
+const CFStringRef kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA512 = CFSTR("algid:sign:RSA:message-PKCS1v15:SHA512");
+Boolean SecKeyVerifySignature(CFTypeRef k, CFStringRef how, CFDataRef data, CFDataRef signature, CFErrorRef *e) { refuse(e); return false; }
 // Keys that the system makes and keeps, such as in the chip of a Mac.
 CFTypeRef SecKeyCreateRandomKey(CFDictionaryRef d, CFErrorRef *e) { return refuse(e); }
 CFTypeRef SecKeyCopyPublicKey(CFTypeRef k) { return NULL; }
