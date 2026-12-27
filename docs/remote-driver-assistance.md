@@ -4,7 +4,8 @@
 tested by `tests/assist/protocol.sh`), the desk (`tools/assistdesk`), the app
 (`apps/driverassist`), which so far only reads, and the session of its own
 that goes on after a restart. `tests/assist/window.py` runs all of it with a
-virtual machine and a relay for tests (`tests/assist/relay.py`). Choosing a
+virtual machine and a relay for tests (`tests/assist/relay.py`). `tests/assist/offline.py`
+checks that nothing changes without a network and without a ticket. Choosing a
 wireless network, the list of finished devices, the signer and loading drivers
 do not exist yet. App and session are only in an image with the build switch
 `ANYOS_DRIVER_ASSISTANCE`, which is off. The first release with it only reads,
