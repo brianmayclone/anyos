@@ -18,9 +18,15 @@ use crate::survival::{Clock, STEP};
 use crate::world::World;
 use crate::{render, save};
 
-pub fn run(options: &str) {
+/// True if the server was ended on purpose, false if it could not start.
+pub fn run(options: &str) -> bool {
+    // From the first question on, the system can ask to stop.
+    let stop = anyos_std::process::stop_requested;
+    if stop() {
+        return true;
+    }
     let option = |name: &str| options.split_whitespace().find_map(|arg| arg.strip_prefix(name));
-    let Some(mut rules) = settings() else { return };
+    let Some(mut rules) = settings() else { return false };
     if let Some(world) = option("--world=") {
         rules.world = String::from(world);
     }
@@ -35,11 +41,11 @@ pub fn run(options: &str) {
     let seed = anyos_std::sys::uptime_ms().wrapping_mul(1664525).wrapping_add(1013904223);
     let Some(summary) = known.or_else(|| save::create_world(name, seed, survival)) else {
         anyos_std::println!("forger: the world could not be created");
-        return;
+        return false;
     };
     let Some(mut snapshot) = save::load_world(&summary.id) else {
         anyos_std::println!("forger: the world could not be loaded");
-        return;
+        return false;
     };
     let survival = snapshot.player.vitals.survival;
     let mut world = World::with_land(snapshot.summary.seed, snapshot.summary.land);
@@ -57,7 +63,7 @@ pub fn run(options: &str) {
     let names = alloc::format!("worlds/{}/names.txt", summary.id);
     let Some(mut door) = Door::open(rules.clone(), &names, None) else {
         anyos_std::println!("forger: port {} is taken, or there is no key for this server", rules.port);
-        return;
+        return false;
     };
     let mut server = Server::new(survival, rules.day, None);
     server.room = rules.limits.players;
@@ -109,6 +115,7 @@ pub fn run(options: &str) {
                 }
             }
         }
+        ending |= stop();
         if ending {
             server.guests.iter_mut().for_each(|g| g.gone = Some("The server is closing."));
         }
@@ -131,7 +138,7 @@ pub fn run(options: &str) {
             door.step(&mut server, &mut sim, hour);
             anyos_std::process::sleep(300);
             anyos_std::println!("forger: server ended");
-            return;
+            return true;
         }
         anyos_std::process::sleep(4);
     }
@@ -142,13 +149,24 @@ const ORDERS: &str = "server.do";
 /// Forger --tell=ORDER: hand an order to the server on this machine. Only
 /// who may write its files can do that.
 pub fn tell(order: &str) {
-    let known = super::orders::read(order).is_some();
-    let done = known && keys::keep(ORDERS, &alloc::format!("{}\n", order));
-    anyos_std::println!("forger: {}", match (known, done) {
-        (false, _) => "orders are: stop, save, who, say TEXT, kick NAME, ban NAME, pardon NAME, forget NAME",
-        (_, false) => "the order could not be written",
-        _ => "order given",
-    });
+    if super::orders::read(order).is_none() {
+        anyos_std::println!("forger: orders are: stop, save, who, say TEXT, kick NAME, ban NAME, pardon NAME, forget NAME");
+        return;
+    }
+    if !keys::keep(ORDERS, &alloc::format!("{}\n", order)) {
+        anyos_std::println!("forger: the order could not be written");
+        return;
+    }
+    // The server takes orders once a second and empties the file.
+    for _ in 0..50 {
+        anyos_std::process::sleep(100);
+        if keys::read(ORDERS).is_some_and(|text| text.trim().is_empty()) {
+            anyos_std::println!("forger: the server has the order");
+            return;
+        }
+    }
+    keys::keep(ORDERS, "");
+    anyos_std::println!("forger: no server answers");
 }
 
 fn orders() -> Vec<Order> {

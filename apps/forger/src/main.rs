@@ -222,7 +222,10 @@ fn main() {
     let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let opts = anyos_std::process::args(&mut args);
     if opts.split_whitespace().any(|arg| arg == "--server") {
-        net::alone::run(opts);
+        // Services look at the exit code.
+        if !net::alone::run(opts) {
+            anyos_std::process::exit(1);
+        }
         return;
     }
     if let Some((_, order)) = opts.split_once("--tell=") {

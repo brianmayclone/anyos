@@ -404,7 +404,16 @@ An endless land with villages, weather and seasons, drawn through libgl
   with the player's material, bring what the player digs for, get faster by
   practice and avoid places that hurt them
 - Night walkers try four ways to attack and keep to what works in this world
-- Games over the network: one hosts, others join
+- Games over the network: one hosts, others join. The connection is encrypted
+  (`libs/libnoise`), and a name belongs to the key of the player who used it
+  first
+- Servers without a window: `Forger --server`. Settings are in
+  `~/.forger/server.conf`, written at the first start: title, world, port,
+  internet yes or no, password, players at once, connections from one address,
+  waiting after wrong passwords, day length, chat, greeting. A server that is
+  open to the internet does not start without a password unless `open = yes`.
+  `Forger --tell=ORDER` gives the running server an order: `stop`, `save`,
+  `who`, `say TEXT`, `kick`, `ban`, `pardon` and `forget` with a name
 - Worlds are saved with everything that stands and moves in them
 
 Grown ground has slopes, not steps: hills, dunes and shores are smooth, rock

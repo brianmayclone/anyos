@@ -166,6 +166,12 @@ pub fn kill(tid: u32) -> u32 {
     syscall2(SYS_KILL, tid as u64, 9) // 9 = SIGKILL
 }
 
+/// Whether the system asked this program to end by itself. anyOS has no such
+/// request yet, so this is always false; layers for other systems tell it.
+pub fn stop_requested() -> bool {
+    false
+}
+
 /// Send a specific signal to a thread. Returns 0 on success, u32::MAX on failure.
 pub fn send_signal(tid: u32, sig: u32) -> u32 {
     syscall2(SYS_KILL, tid as u64, sig as u64)
