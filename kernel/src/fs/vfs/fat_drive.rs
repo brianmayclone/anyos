@@ -1,10 +1,11 @@
-//! USB sticks and memory cards with FAT, read-only.
+//! USB sticks and memory cards with FAT.
 //!
 //! The volumes have their own lock. Nothing here reads from the disk while
 //! the lock of the VFS is held.
 use super::*;
 use crate::drivers::storage::blockdev::BlockDevice;
-use crate::fs::fat::volume::{Medium, Node, Volume};
+use crate::fs::fat::volume::{same, Medium, Node, Volume};
+use crate::fs::permissions::{check_permission, PERM_CREATE, PERM_DELETE, PERM_MODIFY};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 pub(super) const ID: u32 = 12;
@@ -19,6 +20,9 @@ impl Medium for Disk {
         let count = (buf.len() / 512) as u32;
         // `mount` has checked that the whole volume has 32-bit sectors.
         crate::drivers::storage::read_sectors_on_disk(self.disk, self.start + sector, count, buf)
+    }
+    fn write(&self, sector: u32, buf: &[u8]) -> bool {
+        crate::drivers::storage::write_sectors_on_disk(self.disk, self.start + sector, (buf.len() / 512) as u32, buf)
     }
 }
 
@@ -39,8 +43,12 @@ pub(super) fn mount(path: &str, device: BlockDevice) -> Result<(), FsError> {
         .filter(|end| *end <= u32::MAX as u64)
         .ok_or(FsError::NotSupported)?;
     let disk = Disk { disk: device.disk_id, start: device.start_lba as u32 };
-    let volume = Volume::open(disk, device.size_sectors)?;
-    crate::serial_println!("vfs: {} has {:?}, read-only", path, volume.kind);
+    let mut volume = Volume::open(disk, device.size_sectors)?;
+    #[cfg(target_arch = "x86_64")]
+    if crate::drivers::rts522a::native::read_only(device.disk_id) {
+        volume.protect();
+    }
+    crate::serial_println!("vfs: {} has {:?}", path, volume.kind);
     let root = root_blockdev_id().map(u32::from);
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -83,16 +91,26 @@ pub(super) fn volume(path: &str) -> Option<(Drive, &str)> {
     Some((handle(state, path).ok()?, rest))
 }
 
-/// Every call that changes something asks here first.
+/// Every call that changes something asks here first. FAT knows no owners,
+/// but a program in a sandbox stays restricted.
 pub(super) fn change(path: &str) -> Result<(), FsError> {
-    if volume(path).is_some() { Err(FsError::ReadOnly) } else { Ok(()) }
+    if volume(path).is_some() && !check_permission(0, 0, MODE, PERM_MODIFY | PERM_CREATE | PERM_DELETE) {
+        return Err(FsError::PermissionDenied);
+    }
+    Ok(())
 }
 
-/// Everyone may read, in the native format of `fs::permissions`.
-const MODE: u16 = 0x111;
+/// Everything is allowed to everyone, as on other sticks. Files with the
+/// read-only attribute can only be read. Format of `fs::permissions`.
+const MODE: u16 = 0xfff;
+const READ_ONLY: u8 = 1;
 
 fn kind_of(node: &Node) -> (FileType, u16) {
-    (if node.directory { FileType::Directory } else { FileType::Regular }, MODE)
+    if node.directory {
+        (FileType::Directory, MODE)
+    } else {
+        (FileType::Regular, if node.attributes & READ_ONLY != 0 { 0x111 } else { MODE })
+    }
 }
 
 /// Read-only, hidden, system and archive, as Windows shows them
@@ -101,7 +119,23 @@ fn dos(node: &Node) -> u8 {
 }
 
 pub(super) fn open(drive: &Drive, path: &str, rest: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
-    let node = drive.lock().find(rest)?;
+    let node = {
+        let mut volume = drive.lock();
+        let node = match volume.find(rest) {
+            Err(FsError::NotFound) if flags.create => volume.create(rest, false)?,
+            found => found?,
+        };
+        if flags.write && node.directory {
+            return Err(FsError::IsADirectory);
+        }
+        if (flags.write || flags.truncate) && node.attributes & READ_ONLY != 0 {
+            return Err(FsError::PermissionDenied);
+        }
+        if flags.truncate && flags.write && node.size != 0 { volume.resize(rest, 0)? } else { node }
+    };
+    if flags.truncate {
+        publish(path, &node);
+    }
     let (file_type, mode) = kind_of(&node);
     insert_detached_open(DetachedOpenResult {
         dos_attrs: dos(&node),
@@ -166,6 +200,125 @@ pub(super) fn read_all(drive: &Drive, rest: &str) -> Result<Vec<u8>, FsError> {
         return Err(FsError::IsADirectory);
     }
     volume.content(&node)
+}
+
+/// Open files with this path, in any spelling
+fn opened<'a>(state: &'a mut VfsState, path: &'a str) -> impl Iterator<Item = &'a mut OpenFile> + 'a {
+    state.open_files.iter_mut().flatten().filter(move |file| file.fs_id == ID && same(&file.path, path))
+}
+
+/// All descriptions of a file learn where it is and how large.
+pub(super) fn publish(path: &str, node: &Node) {
+    if let Some(state) = vfs_lock().as_mut() {
+        for file in opened(state, path) {
+            file.inode = node.cluster;
+            file.size = node.size as u64;
+            file.times = node.modified.into();
+        }
+    }
+}
+
+pub(super) fn write(drive: &Drive, path: &str, offset: u64, data: &[u8]) -> Result<Node, FsError> {
+    // The path, because a stick that is gone has none. Files are not known
+    // by their first cluster: empty ones have none.
+    let (current, rest) = volume(path).ok_or(FsError::BadFd)?;
+    if !Arc::ptr_eq(&current, drive) {
+        return Err(FsError::BadFd);
+    }
+    let node = current.lock().write(rest, offset, data);
+    node
+}
+
+/// As in Windows, an open file cannot be removed.
+fn unused(path: &str) -> Result<(), FsError> {
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    if opened(state, path).next().is_some() { Err(FsError::Busy) } else { Ok(()) }
+}
+
+pub(super) fn delete(drive: &Drive, path: &str, rest: &str) -> Result<(), FsError> {
+    let mut volume = drive.lock();
+    unused(path)?;
+    volume.remove(rest)
+}
+
+pub(super) fn rename(old: &str, new: &str) -> Option<Result<(), FsError>> {
+    let ((drive, from), (other, to)) = match (volume(old), volume(new)) {
+        (None, None) => return None,
+        (Some(from), Some(to)) => (from, to),
+        // Programs copy instead.
+        _ => return Some(Err(FsError::NotSupported)),
+    };
+    if !Arc::ptr_eq(&drive, &other) {
+        return Some(Err(FsError::NotSupported));
+    }
+    let mut volume = drive.lock();
+    if !same(old, new) {
+        if let Err(e) = unused(new) {
+            return Some(Err(e));
+        }
+    }
+    let result = volume.rename(from, to);
+    if result.is_ok() {
+        if let Some(state) = vfs_lock().as_mut() {
+            for file in state.open_files.iter_mut().flatten().filter(|file| file.fs_id == ID) {
+                // The file itself, or one inside of the folder
+                let end = file.path.char_indices().map(|(i, _)| i).chain([file.path.len()])
+                    .find(|&i| matches!(file.path.as_bytes().get(i), None | Some(b'/')) && same(&file.path[..i], old));
+                if let Some(end) = end {
+                    file.path = alloc::format!("{new}{}", &file.path[end..]);
+                }
+            }
+        }
+    }
+    Some(result)
+}
+
+pub(super) fn set_times(drive: &Drive, path: &str, rest: &str, change: TimeUpdate) -> Result<FileTimes, FsError> {
+    // Of the last access the format keeps the day at most.
+    let node = {
+        let mut volume = drive.lock();
+        if let Some((seconds, _)) = change.mtime {
+            volume.set_modified(rest, seconds)?;
+        }
+        volume.find(rest)?
+    };
+    publish(path, &node);
+    Ok(node.modified.into())
+}
+
+/// Of all rights the format only knows whether a file may be changed. Asking
+/// for what holds anyway succeeds, programs do that after copying.
+pub(super) fn set_mode(drive: &Drive, rest: &str, mode: u16) -> Result<(), FsError> {
+    let mut volume = drive.lock();
+    let node = volume.find(rest)?;
+    if node.directory {
+        return Ok(());
+    }
+    let writable = match crate::fs::permissions::posix::decode(mode) {
+        Some(bits) => bits & 0o222 != 0,
+        None => mode & 0x222 != 0,
+    };
+    let attributes = if writable { node.attributes & !READ_ONLY } else { node.attributes | READ_ONLY };
+    if attributes == node.attributes { Ok(()) } else { volume.set_attributes(rest, attributes) }
+}
+
+/// Bring the volume to a state in which it can be pulled out, and return its
+/// disk. The caller stores the disk's cache afterwards.
+pub(super) fn put_away(drive: &Drive, clean: bool) -> u8 {
+    let mut volume = drive.lock();
+    if clean {
+        // A failure has made it read-only already.
+        let _ = volume.close();
+    }
+    volume.medium().disk
+}
+
+/// Everything written so far is on the medium.
+pub(super) fn settle(drive: &Drive) -> Result<(), FsError> {
+    let disk = put_away(drive, true);
+    flush_blockcache_for_disks(&[disk]);
+    if crate::drivers::storage::flush_disk_checked(disk) { Ok(()) } else { Err(FsError::IoError) }
 }
 
 pub(super) fn space(drive: &Drive) -> StatFs {

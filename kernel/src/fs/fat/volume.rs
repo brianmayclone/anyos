@@ -1,8 +1,9 @@
-//! Reads FAT12, FAT16 and FAT32 volumes of USB sticks and memory cards.
+//! FAT12, FAT16 and FAT32 volumes of USB sticks and memory cards.
 //!
 //! Nothing on such a volume is trusted: every number is checked before it is
 //! used, a chain of clusters that runs in a circle ends with an error, and no
-//! size from the disk decides how much memory is taken. It never writes.
+//! size from the disk decides how much memory is taken. `write` has everything
+//! that changes a volume.
 
 use super::datetime::dos_datetime_to_unix;
 use super::lfn::{lfn_checksum, lfn_extract_chars};
@@ -11,6 +12,8 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+
+mod write;
 
 const SECTOR: usize = 512;
 /// A multiple of three, so that no entry of FAT12 lies across two windows
@@ -29,6 +32,7 @@ const LONG_NAME: u8 = 0x0f;
 /// The sectors of the volume, counted from its first one
 pub(crate) trait Medium {
     fn read(&self, sector: u32, buf: &mut [u8]) -> bool;
+    fn write(&self, sector: u32, buf: &[u8]) -> bool;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,6 +59,10 @@ pub(crate) struct Entry {
     /// The name with eight and three characters
     short: String,
     pub node: Node,
+    /// Where it stands in its folder, and how many entries with parts of the
+    /// long name stand before it
+    at: u32,
+    pieces: u8,
 }
 
 pub(crate) struct Volume<M> {
@@ -65,12 +73,26 @@ pub(crate) struct Volume<M> {
     first_data: u32,
     fat: u32,
     fat_sectors: u32,
+    copies: u32,
+    /// Sector with the noted number of free clusters, 0 if there is none
+    info: u32,
     /// Fixed main folder of FAT12 and FAT16: first sector and length
     main_area: (u32, u32),
     main_cluster: u32,
     free: Option<u32>,
     window: Vec<u8>,
     window_at: Option<u32>,
+    window_changed: bool,
+    /// Nothing may be written, from the beginning or after a failure
+    fixed: bool,
+    /// The volume is marked as being in use.
+    changed: bool,
+    /// The free clusters were counted, not only read from a note.
+    counted: bool,
+    /// It came with that mark.
+    damaged: bool,
+    /// Where the search for a free cluster goes on
+    search: u32,
     /// First cluster of a file, number of a cluster in it, and that cluster
     places: [(u32, u32, u32); 8],
     next_place: usize,
@@ -143,17 +165,27 @@ impl<M: Medium> Volume<M> {
             first_data,
             fat: reserved,
             fat_sectors,
+            copies,
+            info: 0,
             main_area: (main_start, main_sectors),
             main_cluster,
             free: None,
             window: Vec::new(),
             window_at: None,
+            window_changed: false,
+            // Somebody uses only one of the tables, or a later format.
+            fixed: kind == Kind::Fat32 && (boot[40] & 0x80 != 0 || u16_at(&boot, 42) != 0),
+            changed: false,
+            counted: false,
+            damaged: false,
+            search: 2,
             places: [(0, 0, 0); 8],
             next_place: 0,
             folders: Vec::new(),
         };
         volume.free = if kind == Kind::Fat32 {
-            volume.noted_free(u16_at(&boot, 48))
+            volume.info = Some(u16_at(&boot, 48)).filter(|sector| (1..reserved).contains(sector)).unwrap_or(0);
+            volume.noted_free(volume.info)
         } else {
             Some(volume.count_free()?)
         };
@@ -178,6 +210,10 @@ impl<M: Medium> Volume<M> {
         Ok(free)
     }
 
+    pub(crate) fn medium(&self) -> &M {
+        &self.medium
+    }
+
     fn size(&self) -> u64 {
         self.clusters as u64 * self.cluster_bytes() as u64
     }
@@ -199,13 +235,28 @@ impl<M: Medium> Volume<M> {
         if !(2..self.clusters + 2).contains(&cluster) {
             return Err(FsError::IoError);
         }
-        let at = match self.kind {
+        self.table_entry(cluster)
+    }
+
+    /// Byte of an entry in the whole table
+    fn table_offset(&self, cluster: u32) -> usize {
+        match self.kind {
             Kind::Fat12 => cluster as usize * 3 / 2,
             Kind::Fat16 => cluster as usize * 2,
             Kind::Fat32 => cluster as usize * 4,
-        };
+        }
+    }
+
+    /// Byte of an entry in the part of the table that `table_entry` has loaded
+    fn window_offset(&self, cluster: u32) -> usize {
+        self.table_offset(cluster) % (WINDOW as usize * SECTOR)
+    }
+
+    fn table_entry(&mut self, cluster: u32) -> Result<u32, FsError> {
+        let at = self.table_offset(cluster);
         let first = (at / SECTOR) as u32 / WINDOW * WINDOW;
         if self.window_at != Some(first) {
+            self.store_window()?;
             let count = WINDOW.min(self.fat_sectors - first);
             self.window_at = None;
             self.window.resize(count as usize * SECTOR, 0);
@@ -214,7 +265,7 @@ impl<M: Medium> Volume<M> {
             }
             self.window_at = Some(first);
         }
-        let at = at - first as usize * SECTOR;
+        let at = self.window_offset(cluster);
         let last = at + if self.kind == Kind::Fat32 { 4 } else { 2 };
         if last > self.window.len() {
             return Err(FsError::IoError);
@@ -387,7 +438,7 @@ impl<M: Medium> Volume<M> {
     }
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a == b || a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
 }
 
@@ -437,6 +488,7 @@ struct LongName {
     units: Vec<u16>,
     next: u8,
     checksum: u8,
+    pieces: u8,
 }
 
 impl LongName {
@@ -445,6 +497,7 @@ impl LongName {
         if entry[0] & 0x40 != 0 && (1..=20).contains(&number) {
             self.units = vec![0; number as usize * 13];
             self.next = number;
+            self.pieces = number;
             self.checksum = entry[13];
         }
         if number == 0 || number != self.next || entry[13] != self.checksum {
@@ -457,13 +510,14 @@ impl LongName {
     }
 
     /// The name, if it is complete and belongs to this entry
-    fn take(&mut self, entry: &[u8]) -> Option<String> {
+    fn take(&mut self, entry: &[u8]) -> Option<(String, u8)> {
         let long = core::mem::take(self);
         if long.units.is_empty() || long.next != 0 || long.checksum != lfn_checksum(&entry[..11]) {
             return None;
         }
         let end = long.units.iter().position(|u| *u == 0).unwrap_or(long.units.len());
-        Some(char::decode_utf16(long.units[..end].iter().copied()).map(|c| c.unwrap_or('\u{fffd}')).collect())
+        let name = char::decode_utf16(long.units[..end].iter().copied()).map(|c| c.unwrap_or('\u{fffd}')).collect();
+        Some((name, long.pieces))
     }
 }
 
@@ -475,7 +529,7 @@ fn usable(name: &str) -> bool {
 fn parse(bytes: &[u8], kind: Kind) -> Vec<Entry> {
     let mut entries = Vec::new();
     let mut long = LongName::default();
-    for entry in bytes.chunks_exact(32) {
+    for (index, entry) in bytes.chunks_exact(32).enumerate() {
         let attributes = entry[11];
         match entry[0] {
             0 => break,
@@ -489,7 +543,7 @@ fn parse(bytes: &[u8], kind: Kind) -> Vec<Entry> {
             }
             _ => {}
         }
-        let name = long.take(entry);
+        let (name, pieces) = long.take(entry).unzip();
         let short = short_name(entry);
         if attributes & LABEL != 0 || !usable(&short) {
             continue;
@@ -505,6 +559,8 @@ fn parse(bytes: &[u8], kind: Kind) -> Vec<Entry> {
         entries.push(Entry {
             name: name.filter(|name| usable(name)).unwrap_or_else(|| short.clone()),
             short,
+            at: index as u32 * 32,
+            pieces: pieces.unwrap_or(0),
             node: Node {
                 cluster,
                 size: if directory { 0 } else { u32_at(entry, 28) },

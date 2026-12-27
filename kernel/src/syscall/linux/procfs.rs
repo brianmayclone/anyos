@@ -2437,7 +2437,8 @@ fn linux_blockdev_name(dev_id: u8) -> Option<String> {
 
 fn linux_fs_name(fs_name: &str) -> &str {
     match fs_name {
-        "exfat" | "fat16" | "ntfs" | "iso9660" => fs_name,
+        "exfat" | "ntfs" | "iso9660" => fs_name,
+        "fat16" => "vfat",
         "devfs" => "devtmpfs",
         "fuse" => "fuse",
         "smb" => "cifs",

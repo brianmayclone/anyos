@@ -105,6 +105,7 @@ full|inc:xcb/xcb.h|libxcb1-dev|libxcb-devel|libxcb|-
 tests|inc:xcb/xcb.h|libxcb1-dev|libxcb-devel|libxcb|-
 tests|lib:libpulse-simple.so.0|libpulse0|pulseaudio-libs|libpulse|-
 tests|iasl|acpica-tools|acpica-tools|acpica|acpica
+tests|mkfs.fat|dosfstools|dosfstools|dosfstools|dosfstools
 tests|xorriso|xorriso|xorriso|libisoburn|xorriso
 tests|zstd|zstd|zstd|zstd|zstd
 tests|mkfs.exfat|exfatprogs|exfatprogs|exfatprogs|-

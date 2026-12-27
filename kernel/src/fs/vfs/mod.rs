@@ -1069,6 +1069,7 @@ pub(crate) fn exfat_readahead_decision(
 
 enum DetachedWriteBackend {
     Esp(esp::Volume),
+    Fat(fat_drive::Drive),
     ExFat(Arc<ExFatFsDriver>),
 }
 
@@ -1107,6 +1108,7 @@ struct PendingExFatAppendFlush {
 
 enum DetachedWriteResult {
     Esp { inode: u32 },
+    Fat(crate::fs::fat::volume::Node),
     ExFat(DetachedExFatWriteResult),
 }
 
@@ -1539,8 +1541,17 @@ fn execute_detached_delete(plan: DetachedDelete) -> Result<(), FsError> {
     }
 }
 
+/// Folders that only consist of what is mounted in them, with the slash.
+fn mount_folder(path: &str) -> Option<&'static str> {
+    match path.trim_end_matches('/') {
+        "/mnt" => Some("/mnt/"),
+        "/Volumes" => Some("/Volumes/"),
+        _ => None,
+    }
+}
+
 fn prepare_detached_read_dir(path: &str) -> Result<Option<DetachedReadDir>, FsError> {
-    if path == "/dev" || path == "/dev/" || path == "/mnt" || path == "/mnt/" {
+    if path == "/dev" || path == "/dev/" || mount_folder(path).is_some() {
         return Ok(None);
     }
 
@@ -1776,10 +1787,9 @@ fn prepare_detached_stat(path: &str, follow_last: bool) -> Option<DetachedStat<'
 // Only the Arc is detached from the VFS state. The relative path borrows
 // the caller's normalized string and remains valid through the lookup.
 fn stat_plan<'a>(state: &VfsState, path: &'a str, follow_last: bool) -> Option<DetachedStat<'a>> {
-    if is_dev_path(path) {
+    if is_dev_path(path) || mount_folder(path).is_some() {
         return None;
     }
-
 
     if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
@@ -3773,6 +3783,7 @@ fn prepare_detached_write(
             DetachedWriteBackend::ExFat(driver)
         }
         id @ (esp::ID | esp::UPDATE_ID) => DetachedWriteBackend::Esp(esp::handle(state, id, &path)?),
+        fat_drive::ID => DetachedWriteBackend::Fat(fat_drive::handle(state, &path)?),
         _ => return Ok(DetachedWritePrep::Unsupported),
     };
 
@@ -3788,7 +3799,7 @@ fn prepare_detached_write(
     if offset.is_some() {
         // These never move the shared seek cursor. Mapped ones cannot extend
         // the file either.
-        if !matches!(fs_id, 3 | 6 | 8) {
+        if !matches!(fs_id, 3 | 6 | 8 | fat_drive::ID) {
             return Ok(DetachedWritePrep::Unsupported);
         }
         if !extend && position.saturating_add(len as u64) > size {
@@ -3896,6 +3907,9 @@ fn execute_detached_write(
             let inode = driver.lock().append(rel, plan.inode, plan.position, buf)?;
             Ok(DetachedWriteResult::Esp { inode })
         }
+        DetachedWriteBackend::Fat(drive) => {
+            fat_drive::write(drive, &plan.path, plan.position, buf).map(DetachedWriteResult::Fat)
+        }
         DetachedWriteBackend::ExFat(driver) => {
             if plan.overwrites() {
                 // Discover just the overwritten clusters outside the global VFS
@@ -3947,6 +3961,10 @@ fn finish_detached_write(
     };
 
     match result {
+        DetachedWriteResult::Fat(node) => {
+            fat_drive::publish(&plan.path, &node);
+            Ok(plan.reserved)
+        }
         DetachedWriteResult::Esp { inode } => {
             let mut vfs = vfs_lock();
             let file = vfs
@@ -4080,7 +4098,7 @@ fn execute_exfat_append_flush(
                 hint_cluster,
             })
         }
-        DetachedWriteBackend::Esp(_) => Err(FsError::IoError),
+        DetachedWriteBackend::Esp(_) | DetachedWriteBackend::Fat(_) => Err(FsError::IoError),
     }
 }
 
@@ -5077,12 +5095,11 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
         return Ok(devfs.list());
     }
 
-    // --- /mnt listing ---
-    if path == "/mnt" || path == "/mnt/" {
+    // --- /mnt and /Volumes listing ---
+    if let Some(folder) = mount_folder(path) {
         let mut entries = Vec::new();
         for mp in &state.mount_points {
-            if mp.path.starts_with("/mnt/") {
-                let name = &mp.path[5..]; // strip "/mnt/"
+            if let Some(name) = mp.path.strip_prefix(folder) {
                 if !name.contains('/') && !name.is_empty() {
                     entries.push(DirEntry {
                         mtime_nsec: 0,
@@ -5475,6 +5492,9 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     if let Some((driver, rel)) = esp::volume(path) {
         return driver.lock().delete(rel);
     }
+    if let Some((drive, rest)) = fat_drive::volume(path) {
+        return fat_drive::delete(&drive, path, rest);
+    }
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
@@ -5579,6 +5599,9 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     if esp::rename(old_path, new_path)?.is_some() {
         return Ok(());
     }
+    if let Some(result) = fat_drive::rename(old_path, new_path) {
+        return result;
+    }
     if is_dev_path(old_path) || is_dev_path(new_path) {
         return Err(FsError::PermissionDenied);
     }
@@ -5676,6 +5699,9 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
     foreign::create(path)?;
     if let Some((drive, rest)) = smb::volume(path) {
         return smb::mkdir(&drive, rest);
+    }
+    if let Some((drive, rest)) = fat_drive::volume(path) {
+        return drive.lock().create(rest, true).map(|_| ());
     }
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
@@ -5899,7 +5925,7 @@ fn stat_backing(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     if path == "/" {
         return Ok(default_stat(FileType::Directory, 0, false));
     }
-    if path == "/mnt" || path == "/mnt/" {
+    if mount_folder(path).is_some() {
         return Ok(default_stat(FileType::Directory, 0, false));
     }
     if path == "/dev" || path == "/dev/" {
@@ -6319,6 +6345,11 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
     foreign::modify(path)?;
     if let Some((drive, rest)) = smb::volume(path) {
         return smb::truncate(&drive, path, rest, new_size);
+    }
+    if let Some((drive, rest)) = fat_drive::volume(path) {
+        let node = drive.lock().resize(rest, new_size)?;
+        fat_drive::publish(path, &node);
+        return Ok(());
     }
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
@@ -6755,6 +6786,11 @@ fn sync_file(slot_id: FileDescriptor, times: bool) -> Result<(), FsError> {
                 let result = volume.lock().flush();
                 return result;
             }
+            fat_drive::ID => {
+                let drive = fat_drive::handle(state, &file.path)?;
+                drop(vfs);
+                return fat_drive::settle(&drive);
+            }
             _ => {} // Other filesystems flush synchronously already
         }
     }
@@ -6770,6 +6806,7 @@ fn sync_all_inner(flush_hardware: bool) {
     let mut disks_to_flush: Vec<u8> = Vec::new();
     let mut pending_slots = Vec::new();
     let mut exfat_drivers: Vec<Arc<ExFatFsDriver>> = Vec::new();
+    let mut sticks = Vec::new();
     {
         let mut vfs = vfs_lock();
         let Some(state) = vfs.as_mut() else {
@@ -6790,6 +6827,7 @@ fn sync_all_inner(flush_hardware: bool) {
         for (_path, exfat) in &state.mounted_exfat {
             exfat_drivers.push(Arc::clone(exfat));
         }
+        sticks.extend(state.fat_drives.iter().map(|(_, drive)| drive.clone()));
     }
 
     // A snapshot taken above could be stale by the time another CPU
@@ -6821,6 +6859,9 @@ fn sync_all_inner(flush_hardware: bool) {
         let mut exfat = driver.lock_inner();
         let _ = exfat.flush_metadata();
         queue_disk_flush(&mut disks_to_flush, exfat.device_id as u8);
+    }
+    for drive in sticks {
+        queue_disk_flush(&mut disks_to_flush, fat_drive::put_away(&drive, flush_hardware));
     }
     // Flush write-back block cache to disk (coalesced writes)
     flush_blockcache_for_disks(&disks_to_flush);
@@ -6915,7 +6956,7 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
     };
     mapped::sweep();
     if !gone { file_pages::settle(false); }
-    let (paths, exfat) = {
+    let (paths, exfat, sticks) = {
         let vfs = vfs_lock();
         let state = vfs.as_ref()?;
         let paths: Vec<_> = state
@@ -6928,17 +6969,24 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
         if !gone && state.open_files.iter().flatten().any(|f| within(&f.path)) {
             return None;
         }
+        let sticks: Vec<_> = state.fat_drives.iter()
+            .filter(|(path, _)| paths.iter().any(|(p, _)| p == path))
+            .map(|(_, drive)| drive.clone())
+            .collect();
         let exfat: Vec<_> = state
             .mounted_exfat
             .iter()
             .filter(|(p, _)| within(p))
             .map(|(_, driver)| Arc::clone(driver))
             .collect();
-        (paths, exfat)
+        (paths, exfat, sticks)
     };
     if !gone {
         for driver in &exfat {
             driver.lock_inner().flush_metadata().ok()?;
+        }
+        for drive in &sticks {
+            fat_drive::put_away(drive, true);
         }
         if !crate::fs::blockcache::writeback_flush_checked(disk).1
             || !crate::drivers::storage::flush_disk_checked(disk)
@@ -7056,6 +7104,9 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
     if esp::volume(mount_path).is_some() {
         return Err(FsError::PermissionDenied);
     }
+    if let Some((drive, "/" | "")) = fat_drive::volume(mount_path) {
+        fat_drive::settle(&drive)?;
+    }
     let uid = crate::task::scheduler::current_thread_uid();
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -7154,6 +7205,9 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
     foreign::create(link_path)?;
     if esp::volume(link_path).is_some() {
         return Err(FsError::PermissionDenied);
+    }
+    if fat_drive::volume(link_path).is_some() {
+        return Err(FsError::NotSupported);
     }
     if is_dev_path(link_path) {
         return Err(FsError::PermissionDenied);
@@ -7459,6 +7513,9 @@ pub(crate) fn set_times(
     if esp::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
+    if let Some((drive, rest)) = fat_drive::volume(path) {
+        return fat_drive::set_times(&drive, path, rest, change);
+    }
     with_attributes(path, |path| set_stored_times(path, change, checked_permissions))
 }
 
@@ -7538,6 +7595,9 @@ fn set_stored_mode(path: &str, mode: u16) -> Result<(), FsError> {
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
+    if let Some((drive, rest)) = fat_drive::volume(path) {
+        return fat_drive::set_mode(&drive, rest, mode);
+    }
     if let Some(plan) = prepare_detached_attrs(path, DetachedAttrsOp::Mode(mode))? {
         return execute_detached_attrs(plan);
     }
@@ -7586,6 +7646,9 @@ pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
     foreign::set_owner(path, uid, gid)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
+    }
+    if fat_drive::volume(path).is_some() {
+        return Err(FsError::NotSupported);
     }
     with_attributes(path, |path| set_stored_owner(path, uid, gid))?;
     mounts::rights_changed(path);

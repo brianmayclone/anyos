@@ -16,6 +16,9 @@ pub(crate) fn set_attributes(path: &str, attrs: u8, checked: (u16, u16, u16)) ->
     if esp::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
+    if let Some((drive, rest)) = fat_drive::volume(path) {
+        return drive.lock().set_attributes(rest, attrs);
+    }
     links::following(path, |path| set_stored_attributes(path, attrs, checked))
 }
 

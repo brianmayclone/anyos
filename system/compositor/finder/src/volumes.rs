@@ -117,7 +117,7 @@ fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
     list
 }
 
-/// FAT and optical media can be read, but not changed.
+/// Optical media and the boot partition can be read, but not changed.
 fn is_read_only(mounts: &str, path: &str) -> bool {
     mounts
         .split_terminator('\n')
@@ -127,7 +127,7 @@ fn is_read_only(mounts: &str, path: &str) -> bool {
             path.strip_prefix(mount).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         })
         .max_by_key(|(mount, _)| mount.len())
-        .is_some_and(|(_, rest)| matches!(rest.split('\t').next(), Some("fat16" | "iso9660")))
+        .is_some_and(|(mount, rest)| mount == "/boot" || rest.split('\t').next() == Some("iso9660"))
 }
 
 /// A folder keeps its place while a drive is mounted in it.
@@ -243,12 +243,12 @@ mod tests {
         assert!(list[2].network);
     }
     #[test]
-    fn fat_and_optical_media_are_read_only() {
-        let mounts = "/\texfat\t1\n/Volumes/disk2p1\tfat16\t7\n/Volumes/disk2p10\texfat\t8\n/mnt/cdrom0\tiso9660\t0\n";
-        for path in ["/Volumes/disk2p1", "/Volumes/disk2p1/a/b", "/mnt/cdrom0/x"] {
+    fn optical_media_and_boot_partition_are_read_only() {
+        let mounts = "/\texfat\t1\n/boot\tfat16\t2\n/Volumes/disk2p1\tfat16\t7\n/Volumes/disk2p10\texfat\t8\n/mnt/cdrom0\tiso9660\t0\n";
+        for path in ["/boot", "/boot/a", "/mnt/cdrom0/x"] {
             assert!(is_read_only(mounts, path), "{path}");
         }
-        for path in ["/", "/Users/me", "/Volumes/disk2p10/a", "/Volumes"] {
+        for path in ["/", "/Users/me", "/Volumes/disk2p1/a/b", "/Volumes/disk2p10/a", "/Volumes"] {
             assert!(!is_read_only(mounts, path), "{path}");
         }
     }
