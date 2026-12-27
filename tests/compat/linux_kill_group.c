@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -88,8 +89,41 @@ static void ends_itself(int how, int by_worker) {
     if (!gone) { kill(pid, SIGKILL); waitpid(pid, 0, 0); }
 }
 
+/* An ended child counts until its parent collects it, and not a moment longer.
+ * It is asked for all the time while it ends: by itself, by a signal, and
+ * as a process with several threads. */
+static void counts_until_collected(void) {
+    int early = 0, late = 0, odd = 0;
+    for (int i = 0; i < 1000; i++) {
+        pid_t pid = fork();
+        if (!pid) {
+            pthread_t t;
+            if (i % 4 == 1) for (;;) pause();
+            if (i % 4 == 2) pthread_create(&t, 0, idle, 0);
+            if (i % 4 == 3) { prctl(PR_SET_DUMPABLE, 0); *(volatile int *)8 = 1; }
+            _exit(7);
+        }
+        if (i % 4 == 1) kill(pid, SIGKILL);
+        siginfo_t info;
+        do {
+            if (kill(pid, 0)) early++;
+            info.si_pid = 0;
+            if (waitid(P_PID, pid, &info, WEXITED | WNOWAIT | WNOHANG)) { odd++; break; }
+        } while (!info.si_pid);
+        for (int k = 0; k < 5; k++) if (kill(pid, 0)) early++;
+        if (waitpid(pid, 0, 0) != pid) odd++;
+        errno = 0;
+        if (kill(pid, 0) != -1 || errno != ESRCH) late++;
+    }
+    if (early || late || odd) {
+        failures++;
+        printf("linux_kill_group: FAILED ended children: %d gone too early, %d too late, %d not collected\n", early, late, odd);
+    }
+}
+
 int main(void) {
-    alarm(40);
+    alarm(90);
+    counts_until_collected();
     int signals[] = {SIGHUP, SIGKILL, SIGTERM};
     for (int i = 0; i < 3; i++) {
         pid_t a = start(0), b = start(a), other = start(0);

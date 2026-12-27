@@ -157,6 +157,30 @@ static int local_files(void) {
   CHECK(open("/System/users/passwd", O_RDONLY) == -1 && open("/system/USERS/passwd", O_RDONLY) == -1 && open("/System/etc/network/interfaces", O_RDONLY) == -1);
   printf("local files: %d checks, %d failures\n", checks, failures); fflush(stdout); return failures != 0;
 }
+/* The list of the network's own addresses, asked for without libSystem: only the
+ * kernel stands in the way of changes. Numbers and calls are those of Linux. */
+#ifdef __x86_64__
+static long linux_call(long nr, long a, long b, long c, long d, long e, long f) {
+  register long r10 __asm__("r10") = d, r8 __asm__("r8") = e, r9 __asm__("r9") = f; long r;
+  __asm__ volatile("syscall" : "=a"(r) : "a"(nr), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory"); return r;
+}
+static void only_reads(void) {
+  enum { NETLINK = 16, RAW = 3, NOT_PERMITTED = -1 };
+  for (int protocol = 1; protocol < 23; protocol++) CHECK(linux_call(41, NETLINK, RAW, protocol, 0, 0, 0) < 0);
+  struct { uint32_t size; uint16_t kind, flags; uint32_t number, port; uint8_t body[24]; } m = {.size = 40}; struct { uint16_t family, pad; uint32_t port, groups; } name = {NETLINK, 0, 0, 0};
+  const uint16_t changes[] = {16, 17, 19, 20, 21, 24, 25, 28, 29, 32, 36, 40, 88}, flags[] = {1, 5, 0x105, 0x605}; // new, gone and set: links, addresses, routes, neighbours, rules, queues, namespaces
+  long s = linux_call(41, NETLINK, RAW, 0, 0, 0, 0); CHECK(s >= 0); struct iovec part = {&m, sizeof m}; struct { void *name; uint32_t size, pad; struct iovec *parts; size_t count; void *more; size_t length; int flags; } message = {&name, sizeof name, 0, &part, 1, 0, 0, 0};
+  for (size_t i = 0; i < sizeof changes / 2; i++) for (int f = 0; f < 4; f++) { m.kind = changes[i]; m.flags = flags[f]; m.body[4] = 1; m.body[8] = m.body[12] = 1;
+    CHECK(linux_call(44, s, (long)&m, sizeof m, 0, 0, 0) == NOT_PERMITTED); CHECK(linux_call(44, s, (long)&m, sizeof m, 0, (long)&name, sizeof name) == NOT_PERMITTED); CHECK(linux_call(46, s, (long)&message, 0, 0, 0, 0) == NOT_PERMITTED); CHECK(linux_call(1, s, (long)&m, sizeof m, 0, 0, 0) < 0); }
+  // Told of links and addresses at most: every other group is refused.
+  for (int g = 0; g < 32; g++) if (g != 0 && g != 1 && g != 4 && g != 8) { name.groups = 1u << g; CHECK(linux_call(49, s, (long)&name, sizeof name, 0, 0, 0) < 0); }
+  name.groups = 0x111; CHECK(linux_call(49, s, (long)&name, sizeof name, 0, 0, 0) == 0);
+  memset(&m, 0, sizeof m); m.size = 40; m.kind = 22; m.flags = 0x301; CHECK(linux_call(44, s, (long)&m, sizeof m, 0, 0, 0) == sizeof m); linux_call(3, s, 0, 0, 0, 0, 0); // the list itself
+}
+#else
+static void only_reads(void) {}
+#endif
+
 /* The process of a browser that talks to servers: it changes the files in one
  * folder and opens connections, and still gets nowhere else. */
 static int servers(int parent, uint16_t port) {
@@ -196,6 +220,7 @@ static int servers(int parent, uint16_t port) {
   CHECK(listen(listening, 1) == -1); REFUSED(socket(AF_UNIX, SOCK_STREAM, 0)); REFUSED(socket(AF_INET, SOCK_RAW, 1)); REFUSED(fork());
   // The addresses of this computer may be read: an IPv4 one besides that of the loopback.
   struct ifaddrs *list = NULL; int found = 0; CHECK(!getifaddrs(&list)); for (struct ifaddrs *i = list; i; i = i->ifa_next) found |= i->ifa_addr && i->ifa_addr->sa_family == AF_INET && ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr != htonl(INADDR_LOOPBACK); CHECK(found); freeifaddrs(list);
+  only_reads();
   int pair[2]; struct sockaddr_un name = {.sun_family = AF_UNIX}; strcpy(name.sun_path, in("socket")); CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair)); REFUSED(connect(pair[0], (void *)&name, sizeof name)); strcpy(name.sun_path, in("net/own")); REFUSED(bind(pair[1], (void *)&name, sizeof name));
   mach_port_t task = 0; CHECK(kill(parent, 0) == -1 && task_for_pid(mach_task_self(), parent, &task) != 0); CHECK(open("/dev/tty", O_RDWR) == -1 && open("/System/users/passwd", O_RDONLY) == -1);
   printf("servers: %d checks, %d failures\n", checks, failures); fflush(stdout); return failures != 0;
