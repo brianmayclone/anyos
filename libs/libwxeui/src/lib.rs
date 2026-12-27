@@ -473,6 +473,12 @@ pub struct Surface {
     /// Rows of the child picture that the buffer holds, first | number << 16.
     /// A child larger than the buffer sends its picture in several parts.
     pub frame_rows: AtomicU32,
+    /// What SetLayeredWindowAttributes asked for the whole window: 1 a
+    /// transparent color, 2 one opacity, which is in the second byte.
+    /// Zero shows the picture as it is.
+    pub layer_mode: AtomicU32,
+    /// The transparent color as 0xRRGGBB.
+    pub layer_key: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;

@@ -772,18 +772,21 @@ pub fn run(args: &str) {
             return;
         }
         let src = (addr + PIXELS) as *const u32;
-        let solid = if surface.layered.load(Ordering::Relaxed) != 0 {
+        let supplied = surface.layered.load(Ordering::Relaxed) != 0;
+        let mode = if supplied { 0 } else { surface.layer_mode.load(Ordering::Acquire) };
+        let key = surface.layer_key.load(Ordering::Relaxed);
+        let solid = if supplied || mode != 0 {
             if !clear {
                 clear = true;
                 win.set_color(0);
             }
-            0
+            if mode & 2 != 0 { mode >> 8 << 24 } else if mode != 0 { 0xff000000 } else { 0 }
         } else {
             0xff000000
         };
         // The whole picture is there. After one that this window did not take
         // the changed part alone would not be enough.
-        let taken = (dimensions, loaned, solid);
+        let taken = (dimensions, loaned, solid, mode, key);
         let area = surface.frame_area.load(Ordering::Relaxed);
         let area = change::unpack(if shown.replace(Some(taken)) == Some(taken) { area } else { 0 }, dimensions.0, dimensions.1)
             .unwrap_or([0, 0, dimensions.0, dimensions.1]);
@@ -797,7 +800,12 @@ pub fn run(args: &str) {
             }
             // This picture belongs to the host until frame_ready is zero.
             unsafe { core::ptr::copy_nonoverlapping(src.add(at), line.as_mut_ptr(), w); }
-            if solid != 0 {
+            if mode != 0 {
+                for p in line.iter_mut() {
+                    let color = *p & 0xffffff;
+                    *p = if mode & 1 != 0 && color == key { 0 } else { color | solid };
+                }
+            } else if solid != 0 {
                 line.iter_mut().for_each(|p| *p |= solid);
             }
         }

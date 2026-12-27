@@ -24,7 +24,8 @@ LLVM and runs both programs from the guest terminal.
   `WS_EX_LAYERED` window with an opacity for each pixel, as splash pictures use
   it. Color key, constant opacity, a new place and a new size work. Ordinary
   drawing no longer changes such a window. `SetLayeredWindowAttributes` works
-  for child windows only. Test: `tests/compat/build-pe-layered.sh`.
+  for child and for top-level windows. The host applies color and opacity to
+  the finished picture of a whole window (`Surface::layer_mode`). Test: `tests/compat/build-pe-layered.sh`.
 * `TaskDialog` and `TaskDialogIndirect` (PE32+) show icon, texts, custom and
   common buttons, command links, radio buttons, a check box and a progress
   bar. Links are shown as text.

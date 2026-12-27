@@ -271,8 +271,8 @@ void wxe_repaint_layer(uintptr_t);
 __declspec(dllexport) int SetLayeredWindowAttributes(uintptr_t hwnd, u32 key, unsigned char alpha, u32 flags) {
     enter();
     Window64 *b = hwnd ? binding(hwnd) : NULL;
-    if (!b || !(b->extended & 0x80000) || !flags || flags > 3 || !child_parent(b)) {
-        u32 error = !b ? 1400 : !(b->extended & 0x80000) || !flags || flags > 3 ? 87 : 50;
+    if (!b || !(b->extended & 0x80000) || !flags || flags > 3) {
+        u32 error = !b ? 1400 : 87;
         leave();
         return fail(error);
     }

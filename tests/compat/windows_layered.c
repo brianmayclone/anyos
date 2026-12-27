@@ -109,6 +109,14 @@ void start(void) {
     CHECK(15, !GetLayeredWindowAttributes(child, &key, &alpha, &flags) && GetLastError() == 87);
     CHECK(16, SetLayeredWindowAttributes(child, 0x123456, 90, 3));
     CHECK(17, GetLayeredWindowAttributes(child, &key, &alpha, &flags) && key == 0x123456 && alpha == 90 && flags == 3);
+    // The same for a whole window, with a color, an opacity and both.
+    H top = CreateWindowExW(0x80000, L"WxeLayered", L"", 0x80000000, 10, 10, 60, 60, 0, 0, self, 0);
+    CHECK(18, top && !SetLayeredWindowAttributes(top, 0, 100, 0) && GetLastError() == 87);
+    CHECK(19, SetLayeredWindowAttributes(top, 0xff00ff, 0, 1));
+    ShowWindow(top, 5);
+    CHECK(20, SetLayeredWindowAttributes(top, 0, 128, 2) && SetLayeredWindowAttributes(top, 0x123456, 90, 3));
+    CHECK(21, GetLayeredWindowAttributes(top, &key, &alpha, &flags) && key == 0x123456 && alpha == 90 && flags == 3);
+    CHECK(22, DestroyWindow(top));
     CHECK(11, DestroyWindow(h) && DestroyWindow(plain));
     DeleteDC(dc);
     DeleteObject(bitmap);

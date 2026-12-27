@@ -832,6 +832,14 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             let bytes = helpers::copy_user_bytes(b, a as usize * SPRITE_BYTES, TEXT_CAP)?;
             request_bytes(surface, target, nr, &[a as u32], &bytes).map(u64::from)
         }
+        CHILD_LAYER if target == s.shm && regs.r10 == u64::from(target) && (1..=3).contains(&a) && c <= 255 => {
+            // Full opacity without a color changes nothing.
+            let mode = if a == 2 && c == 255 { 0 } else { a as u32 | (c as u32) << 8 };
+            let (red, green, blue) = (b as u32 & 255, b as u32 >> 8 & 255, b as u32 >> 16 & 255);
+            surface.layer_key.store(red << 16 | green << 8 | blue, Ordering::Relaxed);
+            surface.layer_mode.store(mode, Ordering::Release);
+            Some(1)
+        }
         CHILD_LAYER if target.wrapping_sub(s.control_base) < CONTROL_LIMIT
             && regs.r10 == u64::from(target) && (1..=4).contains(&a) && c <= 255 => {
             send(nr, &[a as u32, b as u32, c as u32], "")

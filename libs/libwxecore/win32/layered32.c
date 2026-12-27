@@ -71,12 +71,12 @@ int WIN(UpdateLayeredWindowIndirect, 8) UpdateLayeredWindowIndirect(u32 window, 
     return update(window, u->place, u->extent, u->source, u->origin, u->key, u->blend, u->flags & ~8u, (u->flags & 8) != 0);
 }
 
-// One opacity or a transparent color for a child window
+// One opacity or a transparent color
 int WIN(SetLayeredWindowAttributes, 16) SetLayeredWindowAttributes(u32 window, u32 key, u32 alpha, u32 flags) {
     u32 value[2] = {key, (alpha & 255) | flags << 8}, old[2];
     if (!wxe_layer_attributes(window, 0, old)) return fail(1400);
     if (!layered(window) || !flags || flags > 3) return fail(87);
-    if (window < FIRST_CHILD || !wxe_call(CHILD_LAYER, window, flags, key, alpha & 255)) return fail(50);
+    if (!wxe_call(CHILD_LAYER, window, flags, key, alpha & 255)) return fail(50);
     if (!wxe_layer_attributes(window, 1, value)) return fail(1400);
     wxe_repaint_layer(window);
     return 1;

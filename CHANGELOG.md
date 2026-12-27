@@ -87,6 +87,12 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Windows programs, windows:** a large area inside a smaller window is now drawn completely when the program draws it in the background. Before, it stayed empty. A picture is also no longer dropped when the window answers late.
 - **Microsoft Office:** the setup no longer ends with an error right after the start when the computer is connected to the Internet. Windows functions were missing that it asks for, and signatures are now checked the way the setup asks for it.
 - **Microsoft Office:** the update program no longer ends with an error a few minutes after the start because a Windows function for network addresses was missing.
+- **Windows programs for 32 bit can show web pages** in their own windows, as 64-bit programs already could. The launcher of Age of Empires II HD, for example, now opens instead of ending at once.
+- **Age of Empires II HD starts through Steam.** 32-bit programs that Steam or a launcher starts could stay away without a message.
+- **Windows programs, windows without a frame:** a color that a program declares transparent is now see-through for a whole window, and a whole window can be partly transparent.
+- **Windows programs for 32 bit can open several dialog windows** at the same time. Before, a second one stayed away without a message, unless it belonged to a dialog that blocks its owner.
+- **Windows programs, buttons with their own look:** text that a 32-bit program writes on such a button stays visible. Before, anyOS painted over it.
+- **Windows programs, threads:** libraries now hear about the end of every thread, and a new thread calls a library only after that library has finished its start.
 
 ## 0.5.6640 (2026-12-27)
 
