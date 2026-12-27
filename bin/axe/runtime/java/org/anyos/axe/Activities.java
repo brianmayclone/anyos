@@ -102,7 +102,7 @@ final class Activities {
                 now, SystemClock.uptimeMillis());
     }
 
-    private static void run(Record r, ActivityLifecycleItem state, ClientTransactionItem... items) {
+    static void run(Record r, ActivityLifecycleItem state, ClientTransactionItem... items) {
         try {
             ClientTransaction t = ClientTransaction.obtain(thread, r.token);
             for (ClientTransactionItem i : items) t.addCallback(i);
@@ -136,6 +136,7 @@ final class Activities {
 
     /** Bring the top record to the foreground and stop the ones it covers. */
     static synchronized void settle() {
+        if (Closing.begun()) return;
         Record top = top();
         for (Record r : new ArrayList<>(stack)) {
             if (r == top) continue;
@@ -348,18 +349,7 @@ final class Activities {
     /** Give the app a chance to save before the window closes. */
     static void close() {
         if (Gate.here()) { main.post(() -> dismiss(null)); return; }
-        main.post(() -> {
-            synchronized (Activities.class) {
-                for (Record r : stack) {
-                    if (r.state == State.DESTROYED) continue;
-                    r.finishing = true;
-                    r.state = State.DESTROYED;
-                    run(r, DestroyActivityItem.obtain(true, 0));
-                }
-            }
-            main.postDelayed(() -> quit(0), 200);
-        });
-        new Thread(() -> { SystemClock.sleep(4000); Runtime.getRuntime().halt(0); }).start();
+        Closing.begin();
     }
 
     static void focus(boolean on) {
