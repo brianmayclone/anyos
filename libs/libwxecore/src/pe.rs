@@ -23,6 +23,8 @@ pub struct PeInfo {
     pub reloc_size: u32,
     pub tls_rva: u32,
     pub tls_size: u32,
+    #[cfg(any(target_arch = "aarch64", test))]
+    layout: arm64::Layout,
 }
 
 impl PeInfo {
@@ -133,6 +135,8 @@ pub fn inspect_reader(
         reloc_size,
         tls_rva,
         tls_size,
+        #[cfg(any(target_arch = "aarch64", test))]
+        layout: arm64::Layout::read(pe_offset, &nt, header, data_dirs, count)?,
     })
 }
 
@@ -220,3 +224,15 @@ fn read_u64(data: &[u8], off: usize) -> Result<u64, &'static str> {
         bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
     ]))
 }
+
+#[cfg(any(target_arch = "aarch64", test))]
+#[path = "pe_arm64.rs"]
+mod arm64;
+
+#[cfg(any(target_arch = "aarch64", test))]
+pub use arm64::{inspect_arm64, inspect_arm64_reader};
+
+#[cfg(target_arch = "aarch64")]
+pub use arm64::preflight_reader;
+#[cfg(not(target_arch = "aarch64"))]
+pub use inspect_reader as preflight_reader;
