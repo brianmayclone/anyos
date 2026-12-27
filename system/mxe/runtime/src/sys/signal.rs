@@ -100,9 +100,16 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
         }
         return;
     }
-    if own_fault && crate::arm64::active() && crate::debug() {
-        let registers = (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs;
-        crate::arm64::report_host(linux, (*info).si_addr() as usize, registers[libc::REG_RIP as usize] as usize, registers[libc::REG_RSP as usize] as usize);
+    if own_fault && crate::debug() {
+        let interrupted = &*(context as *mut libc::ucontext_t);
+        let registers = &interrupted.uc_mcontext.gregs;
+        let address = (*info).si_addr() as usize;
+        if crate::arm64::active() {
+            crate::arm64::report_host(linux, address, registers[libc::REG_RIP as usize] as usize, registers[libc::REG_RSP as usize] as usize);
+        } else {
+            eprintln!("mxe: signal {linux} at address {address:#x}");
+            super::extra::tell_calls_from("signal", &Link::native(interrupted).frame);
+        }
     }
     if crate::arm64::active() && crate::arm64::interrupt() {
         if own_fault {
@@ -164,6 +171,7 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
     // Exception state (16 bytes), thread state, floating-point state.
     let mut machine = [0u64; 2 + 21 + 66];
     let m = machine.as_mut_ptr() as *mut u8;
+    let link = Link::native(context);
     let registers = &mut context.uc_mcontext.gregs;
     put(m, 0, registers[libc::REG_TRAPNO as usize] as u16);
     put(m, 4, registers[libc::REG_ERR as usize] as u32);
@@ -182,8 +190,8 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
     put(u, 48, m as usize);
 
     if action.flags.load(Relaxed) & SIGINFO != 0 {
-        let f: unsafe extern "C" fn(c_int, *mut u8, *mut u8) = std::mem::transmute(handler);
-        f(signal, i, u);
+        let f: Handler = std::mem::transmute(handler);
+        mxe_run_handler(f, signal, i, u, &link);
         // The handler may continue somewhere else.
         for (slot, register) in REGISTERS {
             registers[register as usize] = std::ptr::read_volatile(&machine[2 + slot]) as i64;
@@ -193,11 +201,52 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
             context.uc_sigmask = set_to_linux(new_mask);
         }
     } else {
-        let f: unsafe extern "C" fn(c_int) = std::mem::transmute(handler);
-        f(signal);
+        let f: Handler = std::mem::transmute(handler);
+        mxe_run_handler(f, signal, i, u, &link);
     }
     *libc::__errno_location() = saved;
 }
+
+type Handler = unsafe extern "C" fn(c_int, *mut u8, *mut u8);
+/// Joins the calls of a handler with those that the signal interrupted, so that
+/// a program can tell where it failed. `frame` looks like the start of a function.
+#[repr(C)]
+pub struct Link {
+    mark: usize,
+    sp: usize,
+    pub frame: [usize; 2],
+}
+const MARK: usize = 0x4d58_4520_5349_474e;
+impl Link {
+    /// Stack pointer, frame and address of the interrupted code.
+    pub fn new(sp: usize, frame: usize, ip: usize) -> Link {
+        Link { mark: MARK, sp, frame: [frame, ip] }
+    }
+    fn native(context: &libc::ucontext_t) -> Link {
+        let at = |register: c_int| context.uc_mcontext.gregs[register as usize] as usize;
+        Link::new(at(libc::REG_RSP), at(libc::REG_RBP), at(libc::REG_RIP))
+    }
+}
+/// The stack pointer of the interrupted code, if `frame` belongs to a `Link`.
+pub unsafe fn interrupted(frame: *const usize) -> Option<usize> {
+    (*frame.sub(2) == MARK).then(|| *frame.sub(1))
+}
+extern "C" {
+    fn mxe_run_handler(f: Handler, signal: c_int, info: *mut u8, context: *mut u8, link: *const Link);
+}
+std::arch::global_asm!(
+    ".globl mxe_run_handler",
+    "mxe_run_handler:",
+    "push rbp",
+    "mov rax, rdi",
+    "mov edi, esi",
+    "mov rsi, rdx",
+    "mov rdx, rcx",
+    "lea rbp, [r8 + 16]",
+    "call rax",
+    "pop rbp",
+    "ret",
+);
 
 const FAULTS: [c_int; 5] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE, libc::SIGTRAP];
 
@@ -313,6 +362,11 @@ pub unsafe fn end_handler(mask: u32) {
 
 // The stack for handlers of a translated program. The host has its own.
 thread_local!(static STACK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) });
+
+/// The other stack for handlers of a translated program: start and size.
+pub fn other_stack() -> (usize, usize) {
+    STACK.get()
+}
 
 thread_local!(static WAITING: AtomicU32 = const { AtomicU32::new(0) });
 

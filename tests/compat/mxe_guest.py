@@ -145,7 +145,7 @@ def main():
                    ("mac xpc | grep -i -e checks -e fail", "xpc: 32 checks, 0 failures"),
                    ("mac sound | grep -i -e checks -e fail", "sound: 214 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
-                   ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
+                   ("mac faults | grep -i -e checks -e fail", "faults: 30 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
                    ("mac more | grep -i -e checks -e fail", "more: 144 checks, 0 failures"),

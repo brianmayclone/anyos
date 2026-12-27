@@ -1,6 +1,6 @@
 //! Attributes of files, call chains, numbers for names, and older functions
 //! that larger programs still use.
-use super::{errno, names, place, share::Pair32};
+use super::{errno, names, place, share::Pair32, signal};
 use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CStr, CString};
 use std::sync::atomic::{fence, AtomicU32, Ordering::SeqCst};
 
@@ -90,19 +90,27 @@ pub unsafe extern "C" fn backtrace(out: *mut usize, most: c_int) -> c_int {
         std::ptr::copy_nonoverlapping(calls.as_ptr(), out, calls.len());
         return calls.len() as c_int;
     }
-    let mut frame: *const usize;
+    let frame: *const usize;
     std::arch::asm!("mov {}, rbp", out(reg) frame, options(nomem, nostack, preserves_flags));
-    let (mut n, low) = (0, frame as usize);
+    walk(frame, out, most)
+}
+/// The same from the start of a certain function.
+unsafe fn walk(mut frame: *const usize, out: *mut usize, most: c_int) -> c_int {
+    let (mut n, mut low) = (0, frame as usize);
     // A chain only leads up the stack.
     while n < most && !frame.is_null() && frame as usize & 7 == 0 && (frame as usize).wrapping_sub(low) < 8 << 20 {
         let (next, back) = (*frame, *frame.add(1));
-        if back == 0 {
+        let interrupted = signal::interrupted(frame);
+        if back == 0 && interrupted.is_none() {
             break;
         }
         *out.add(n as usize) = back;
         n += 1;
-        if next <= frame as usize {
-            break;
+        match interrupted {
+            // What a signal interrupted may have another stack.
+            Some(sp) if next >= sp => low = sp,
+            None if next > frame as usize => {}
+            _ => break,
         }
         frame = next as *const usize;
     }
@@ -118,9 +126,18 @@ pub unsafe fn tell_calls(why: &str) {
     if !crate::debug() {
         return;
     }
-    let mut chain = [0; 40];
+    let mut chain = [0; 60];
     let count = backtrace(chain.as_mut_ptr(), chain.len() as c_int);
-    for (i, &address) in chain[..count as usize].iter().enumerate() {
+    tell(why, &chain[..count as usize]);
+}
+/// The same for what a signal interrupted.
+pub unsafe fn tell_calls_from(why: &str, frame: *const [usize; 2]) {
+    let mut chain = [0; 60];
+    let count = walk(frame as *const usize, chain.as_mut_ptr(), chain.len() as c_int);
+    tell(why, &chain[..count as usize]);
+}
+fn tell(why: &str, chain: &[usize]) {
+    for (i, &address) in chain.iter().enumerate() {
         eprintln!("mxe: {why}: {}", line(i, address));
     }
 }

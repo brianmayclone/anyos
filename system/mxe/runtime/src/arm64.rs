@@ -911,11 +911,16 @@ pub fn calls(most: usize) -> Vec<usize> {
 /// The same without memory of its own, for a signal. `more` says whether to go on.
 pub fn each_call(mut more: impl FnMut(usize) -> bool) {
     let t = current();
-    let (mut frame, low, high) = unsafe { (t.x(29) as usize, t.stack.0, t.stack.0 + t.stack.1 - 16) };
+    let mut frame = unsafe { t.x(29) as usize };
+    // Two words before the frame are read as well.
+    let within = |frame: usize| move |(start, size): (usize, usize)| (start + 16..(start + size).saturating_sub(15)).contains(&frame);
+    let stacks = [t.stack, crate::sys::signal::other_stack()];
     let mut go = more(unsafe { t.x(LINK) } as usize);
-    while go && frame % 8 == 0 && (low..high).contains(&frame) {
+    while go && frame % 8 == 0 && stacks.into_iter().any(within(frame)) {
         let [next, back] = unsafe { *(frame as *const [usize; 2]) };
-        go = more(back) && next > frame;
+        // What a signal interrupted may have another stack.
+        let low = unsafe { crate::sys::signal::interrupted(frame as *const usize) }.unwrap_or(frame + 1);
+        go = more(back) && next >= low;
         frame = next;
     }
 }
