@@ -9,10 +9,17 @@ use crate::dom::{Dom, NodeId};
 /// shares. We have no such origin yet, so scripts would reach the storage and
 /// the server of the real one. They stay off then.
 pub fn runs_scripts(dom: &Dom, frame: NodeId) -> bool {
-    dom.attr(frame, "sandbox").is_none_or(|flags| {
-        let allows = |wanted: &str| flags.split_ascii_whitespace().any(|flag| flag.eq_ignore_ascii_case(wanted));
-        allows("allow-scripts") && allows("allow-same-origin")
-    })
+    allows(dom, frame, "allow-scripts") && allows(dom, frame, "allow-same-origin")
+}
+
+/// Whether an address in this frame may lead to a file to keep.
+pub fn saves_files(dom: &Dom, frame: NodeId) -> bool {
+    allows(dom, frame, "allow-downloads")
+}
+
+fn allows(dom: &Dom, frame: NodeId, wanted: &str) -> bool {
+    dom.attr(frame, "sandbox")
+        .is_none_or(|flags| flags.split_ascii_whitespace().any(|flag| flag.eq_ignore_ascii_case(wanted)))
 }
 
 #[test]
@@ -28,5 +35,6 @@ fn scripts_need_both_permissions() {
         let dom = crate::html::parse(&alloc::format!("<iframe {attribute}></iframe>"));
         let frame = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(crate::dom::Tag::Iframe)).unwrap();
         assert_eq!(runs_scripts(&dom, frame), expected, "{attribute}");
+        assert_eq!(saves_files(&dom, frame), attribute.is_empty(), "{attribute}");
     }
 }

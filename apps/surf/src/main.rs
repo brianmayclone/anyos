@@ -1967,7 +1967,8 @@ fn process_fetched_results(results: Vec<net_worker::FetchResult>) {
                 nav_count += 1;
             }
             net_worker::FetchResult::CssDone { .. } => css_count += 1,
-            net_worker::FetchResult::VideoDone { .. }
+            net_worker::FetchResult::FrameFile { .. }
+            | net_worker::FetchResult::VideoDone { .. }
             | net_worker::FetchResult::ImageDone { .. } => image_count += 1,
             net_worker::FetchResult::IframeSnapshotDone { .. } => iframe_count += 1,
             net_worker::FetchResult::FontDone { .. } => font_count += 1,
@@ -2007,7 +2008,8 @@ fn process_fetched_results(results: Vec<net_worker::FetchResult>) {
                 net_worker::FetchResult::ScriptDone { .. }
                 | net_worker::FetchResult::ModuleScriptDone { .. } => script_results.push(result),
                 net_worker::FetchResult::FontDone { .. } => font_results.push(result),
-                net_worker::FetchResult::VideoDone { .. }
+                net_worker::FetchResult::FrameFile { .. }
+                | net_worker::FetchResult::VideoDone { .. }
                 | net_worker::FetchResult::ImageDone { .. }
                 | net_worker::FetchResult::IframeSnapshotDone { .. } => images.push(result),
             }
@@ -2196,6 +2198,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
                 request_image_refresh(tab_index);
             }
         }
+        net_worker::FetchResult::FrameFile { response, .. } => downloads::from_response(response, false),
         net_worker::FetchResult::VideoDone { tab_index, node_id, src, url, response, generation } => {
             let (status, size) = response.as_ref().map_or((0, 0), |r| (r.status as u32, r.body.len() as u64));
             devtools::record_request_done(tab_index, &url.host, &url.path, status, size);

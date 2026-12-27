@@ -73,6 +73,17 @@ pub(crate) fn verdict(status: u16, headers: &str) -> Verdict {
     }
 }
 
+/// Whether a file in a frame is one to keep. Documents and recordings are
+/// meant to be shown there; saving them would surprise everyone who reads the
+/// page around them.
+pub(crate) fn kept_from_frame(headers: &str) -> bool {
+    let mime = media_type(headers);
+    field(headers, "content-disposition").is_some_and(|v| {
+        let kind = v.split(';').next().unwrap_or("").trim();
+        !kind.is_empty() && !kind.eq_ignore_ascii_case("inline") && !kind.contains('=')
+    }) || !(mime == "application/pdf" || mime.starts_with("audio/") || mime.starts_with("video/"))
+}
+
 pub(crate) fn percent_decoded(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let digit = |i: usize| bytes.get(i).and_then(|b| (*b as char).to_digit(16));
@@ -363,6 +374,19 @@ mod tests {
         assert!(binary(b"PK\x03\x04"));
         assert!(!binary("Grüße\r\n\x1b[1m\t".as_bytes()));
         assert!(!binary(&[0xFF, 0xFE, b'a', 0]));
+    }
+
+    #[test]
+    fn frames_keep_programs_but_not_documents() {
+        for (headers, expected) in [
+            ("Content-Type: application/octet-stream", true),
+            ("Content-Type: application/pdf", false),
+            ("Content-Type: application/pdf\r\nContent-Disposition: inline; filename=a.pdf", false),
+            ("Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf", true),
+            ("Content-Type: audio/mpeg", false),
+        ] {
+            assert_eq!(kept_from_frame(headers), expected, "{headers}");
+        }
     }
 
     #[test]
