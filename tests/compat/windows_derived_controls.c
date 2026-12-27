@@ -1,0 +1,55 @@
+#include <stdint.h>
+typedef uint32_t U; typedef uint16_t W; typedef uintptr_t H;
+#define API __declspec(dllimport)
+#define C __stdcall
+typedef H(C*Proc)(H,U,H,H);
+typedef struct{U style;Proc proc;int cls,wnd;H inst,icon,cursor,brush;const void*menu,*name;}WC;
+typedef struct{U size,style;Proc proc;int cls,wnd;H inst,icon,cursor,brush;const void*menu,*name;H small;}WX;
+API void C ExitProcess(U); API H C GetModuleHandleW(const W*);
+API int C GetClassInfoW(H,const void*,WC*); API int C GetClassInfoA(H,const void*,WC*); API int C GetClassInfoExW(H,const void*,WX*); API W C RegisterClassW(const WC*); API W C RegisterClassA(const WC*);
+API H C CreateWindowExW(U,const void*,const void*,U,int,int,int,int,H,H,H,void*);
+API H C CreateWindowExA(U,const void*,const void*,U,int,int,int,int,H,H,H,void*);
+API H C SendMessageW(H,U,H,H); API H C SendMessageA(H,U,H,H); API H C CallWindowProcW(Proc,H,U,H,H); API H C CallWindowProcA(Proc,H,U,H,H); API H C DefWindowProcW(H,U,H,H);
+API int C GetClassNameW(H,W*,int); API int C DestroyWindow(H); API int C IsWindow(H); API int C SetWindowPos(H,H,int,int,int,int,U);
+#ifdef _WIN64
+API H C SetWindowLongPtrW(H,int,H); API H C GetWindowLongPtrW(H,int);
+#else
+#define SetWindowLongPtrW SetWindowLongW
+#define GetWindowLongPtrW GetWindowLongW
+API H C SetWindowLongW(H,int,H); API H C GetWindowLongW(H,int);
+#endif
+#define K(x) if(!(x))ExitProcess(__LINE__*10+(kind))
+static int kind; static Proc base[2]; static int create,nc,gone,ncgone,sized,placed,own; static H seen;
+static H C mine(H h,U m,H w,H l){if(m==0x81)nc++;if(m==1)create++;if(m==2)gone++;if(m==0x82)ncgone++;if(m==5)sized++;if(m==0x47)placed++;if(m==0x8001){own++;return w+l;}seen=h;return CallWindowProcW(base[0],h,m,w,l);}
+static H C minea(H h,U m,H w,H l){return CallWindowProcA(base[1],h,m,w,l);}
+static Proc before; static int front; static H C sub(H h,U m,H w,H l){front++;return CallWindowProcW(before,h,m,w,l);}
+void mainCRTStartup(void){
+ static const W*n[]={L"BUTTON",L"Edit",L"STATIC",L"ListBox",L"ComboBox"}; static const char*na[]={"BUTTON","Edit","STATIC","ListBox","ComboBox"};
+ static const W*own_n[]={L"TB",L"TE",L"TS",L"TL",L"TC"}; static const char*own_a[]={"AB","AE","AS","AL","AC"}; static const U st[]={2,0,0,1,3};
+ H me=GetModuleHandleW(0);WC p={0};p.proc=DefWindowProcW;p.inst=me;p.name=L"Par";RegisterClassW(&p);
+ for(kind=0;kind<5;kind++){
+  H par=CreateWindowExW(0,L"Par",L"",0x80000000,0,0,300,300,0,0,me,0);K(par);
+  WC c={0},a={0};WX x={sizeof(WX)};K(GetClassInfoW(me,n[kind],&c)&&c.proc&&c.wnd>=(int)sizeof(H));K(GetClassInfoExW(0,n[kind],&x)&&x.proc==c.proc&&x.wnd==c.wnd);
+  K(GetClassInfoA(0,na[kind],&a)&&a.proc);K(GetClassInfoW(0,n[kind],&c));base[0]=c.proc;c.proc=mine;c.inst=me;c.name=own_n[kind];c.wnd+=sizeof(H);c.style&=~0x4000u;K(RegisterClassW(&c));
+  create=nc=gone=ncgone=sized=placed=own=0;
+  H h=CreateWindowExW(0,own_n[kind],L"Hallo",0x40000000|st[kind],5,6,70,80,par,7,me,0);K(h);K(nc==1&&create==1);K(sized);
+  W t[40];K(GetClassNameW(h,t,40)==2&&t[0]=='T');K(GetWindowLongPtrW(h,-4)==(H)mine);K(GetWindowLongPtrW(h,-12)==7);
+  K(SendMessageW(h,0x8001,3,4)==7&&own==1);
+  SetWindowLongPtrW(h,c.wnd-sizeof(H),(H)0x1234567);K(GetWindowLongPtrW(h,c.wnd-sizeof(H))==0x1234567);
+  if(kind==0){SendMessageW(h,0xf1,1,0);K(SendMessageW(h,0xf0,0,0)==1);}
+  if(kind<3){K(SendMessageW(h,0xd,40,(H)t)==5&&t[4]=='o');}
+  if(kind==3){K((int)SendMessageW(h,0x180,0,(H)L"x")==0&&SendMessageW(h,0x18b,0,0)==1);}
+  if(kind==4){K((int)SendMessageW(h,0x143,0,(H)L"x")==0&&SendMessageW(h,0x146,0,0)==1);}
+  int s0=sized;K(SetWindowPos(h,0,9,9,50,60,0x14));K(placed&&sized==s0+1);
+  before=(Proc)SetWindowLongPtrW(h,-4,(H)sub);K(before==mine);front=0;K(SendMessageW(h,0x8001,1,1)==2&&front==1);K(SetWindowLongPtrW(h,-4,(H)before)==(H)sub);
+  K(DestroyWindow(h));K(gone==1&&ncgone==1&&!IsWindow(h));
+  h=CreateWindowExW(0,own_n[kind],L"",0x40000000|st[kind],5,6,70,80,par,7,me,0);K(h&&nc==2&&create==2);
+  H plain=CreateWindowExW(0,n[kind],L"Text",0x40000000|st[kind],5,6,70,80,par,8,me,0);K(plain);
+  {before=(Proc)SetWindowLongPtrW(plain,-4,(H)sub);K(before);front=0;if(kind<3)K(SendMessageW(plain,0xd,40,(H)t)==4&&front==1);SetWindowLongPtrW(plain,-4,(H)before);}
+  base[1]=a.proc;a.proc=minea;a.inst=me;a.name=own_a[kind];a.style&=~0x4000u;K(RegisterClassA(&a));
+  H ha=CreateWindowExA(0,own_a[kind],"Hallo",0x40000000|st[kind],5,6,70,80,par,9,me,0);K(ha);
+  if(kind<3){char q[20];K(SendMessageA(ha,0xd,20,(H)q)==5&&q[4]=='o');}
+  if(kind==3){char q[20];K((int)SendMessageA(ha,0x180,0,(H)"abc")==0&&SendMessageA(ha,0x189,0,(H)q)==3&&q[2]=='c');}
+  if(kind==4){char q[20];K((int)SendMessageA(ha,0x143,0,(H)"abc")==0&&SendMessageA(ha,0x148,0,(H)q)==3&&q[2]=='c');}
+  K(DestroyWindow(par));K(gone==2&&ncgone==2&&!IsWindow(h)&&!IsWindow(ha));}
+ ExitProcess(0);}

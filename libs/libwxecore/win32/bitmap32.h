@@ -81,6 +81,7 @@ int wxe_bitmap_info(u32 h, int size, u8 *out) {
         info[5] = m ? U(m->rows) : U(image->pixels);
         info[6] = 40, info[7] = image->width, info[8] = image->height;
         info[9] = (depth << 16) | 1, info[11] = stride * image->height;
+        if (depth <= 8) info[14] = 1u << depth;
     }
     info[3] = stride, info[4] = (depth << 16) | 1;
     release(image);
@@ -205,12 +206,14 @@ const u32 *wxe_pixels_of(u32 h, int *width, int *height) {
 
 // With 32 bits and the first row on top, the memory of the section is the
 // bitmap itself. Any other layout gets a mirror.
-static u32 mirrored_section(u32 w, u32 h, u32 depth, int bottom_up, void **out) {
+static u32 mirrored_section(u32 w, u32 h, u32 depth, int bottom_up, const u32 *colors, u32 count, void **out) {
     if (!w || !h || w > 8192 || h > 8192 || w * h > 16777216) {
         SetLastError(87);
         return 0;
     }
     u32 stride = wxe_dib_stride(w, depth), head = sizeof(Icon) + 4 * w * h + sizeof(DibMirror);
+    u32 table = head;
+    if (depth <= 8) head += 256 * 4;
     Icon *image = malloc(head + stride * h);
     if (!image) {
         SetLastError(8);
@@ -220,7 +223,9 @@ static u32 mirrored_section(u32 w, u32 h, u32 depth, int bottom_up, void **out) 
     *image = (Icon){w, h, 1, {.bitmap_depth = depth | SECTION | MIRRORED}};
     DibMirror *m = mirror_of(image);
     u8 *rows = (u8 *)image + head;
-    *m = (DibMirror){rows, image->pixels, w, h, stride, depth, bottom_up, 0xff000000, 0};
+    *m = (DibMirror){rows, image->pixels, w, h, stride, depth, bottom_up, 0xff000000, 0,
+                     depth <= 8 ? (u32 *)(void *)((u8 *)image + table) : NULL};
+    if (depth <= 8) wxe_dib_colors(m, 0, count, NULL, colors);
     *out = rows;
     return publish_bitmap(image);
 }
@@ -234,14 +239,17 @@ u32 WIN(CreateDIBSection, 24) CreateDIBSection(u32 dc, const u8 *info, u32 usage
     }
     u32 compression = dword(info + 16);
     int height = (int)dword(info + 8);
-    u32 depth = word(info + 14);
-    if (mapping || !height || (depth != 24 && depth != 32) || (compression && (compression != 3 || depth != 32)) ||
+    u32 depth = word(info + 14), used = dword(info + 32);
+    int indexed = depth == 1 || depth == 4 || depth == 8;
+    if (indexed && (!used || used > 1u << depth)) used = 1u << depth;
+    if (mapping || !height || (depth != 24 && depth != 32 && !indexed) || (compression && (compression != 3 || depth != 32)) ||
         (compression && (dword(info + 40) != 0xff0000 || dword(info + 44) != 0xff00 || dword(info + 48) != 0xff))) {
         SetLastError(50);
         return 0;
     }
-    if (height > 0 || depth == 24)
-        return mirrored_section(dword(info + 4), height < 0 ? 0u - (u32)height : (u32)height, depth, height > 0, out);
+    if (height > 0 || depth != 32)
+        return mirrored_section(dword(info + 4), height < 0 ? 0u - (u32)height : (u32)height, depth, height > 0,
+                                (const u32 *)(const void *)(info + dword(info)), used, out);
     u32 h = CreateBitmap(dword(info + 4), 0u - (u32)height, 1, 32, NULL);
     Icon *image = h ? bitmap_ref(h, 0) : NULL;
     if (!image) return 0;

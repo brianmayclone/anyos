@@ -13,6 +13,7 @@ DISPATCH_IMPORT u16 WxeLookupClassW(const u16 *, Handle);
 DISPATCH_IMPORT u32 WxeWindowClassAtom(Handle, int);
 extern Handle wxe_class_proc(Handle, u32, Handle, Handle);
 
+#include "builtin_class64.h"
 #include "class_fields.h"
 
 static u16 register_class(const void *p, int wide, int extended) {
@@ -33,7 +34,7 @@ static u16 register_class(const void *p, int wide, int extended) {
         SetLastError(87);
         return 0;
     }
-    Class item = {.wc = wc, .unicode = wide};
+    Class item = {.wc = wc, .unicode = wide, .control = queried_base(wc.window_extra)};
     if (wc.name < 65536 || !copy_name(item.name, wc.name, wide) ||
         (wc.menu >= 65536 && !copy_name(item.menu, wc.menu, wide))) {
         SetLastError(87);

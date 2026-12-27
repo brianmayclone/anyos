@@ -216,6 +216,13 @@ static int query_class(Handle instance, const void *key, void *out, int wide, in
     }
     if ((Handle)key == LISTBOX_ATOM) key = L"ListBox";
     if ((Handle)key >= 65536) wxe_classic_class(key);
+#else
+    Extended control;
+    if (query_control(instance, (Handle)key, wide, &control)) {
+        if (!extended) control.size = control.style, control.style = 0;
+        __builtin_memcpy(out, &control, extended ? sizeof control : 72);
+        return 1;
+    }
 #endif
     lock();
     u32 index = WxeLookupClassW(key, instance) - FIRST_ATOM;

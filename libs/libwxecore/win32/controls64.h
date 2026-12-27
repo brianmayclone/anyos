@@ -153,22 +153,37 @@ static int class_equals(uintptr_t cls, int wide, const char *name) {
 
 // The desktop draws these controls, so no class of the process names them.
 // Programs still tell controls apart by class, e.g. to lay out a dialog.
-static const u16 *control_class(uintptr_t cls, int wide) {
-    static const u16 *const names[] = {
-        L"Button", L"Edit", L"Static", L"ListBox", L"ScrollBar", L"ComboBox", // atoms from 0x80
-        L"ComboBoxEx32", L"RichEdit20A", L"RichEdit20W", L"RICHEDIT50W", L"msctls_statusbar32",
-        L"msctls_progress32", L"SysLink", L"SysTabControl32", L"SysListView32", L"SysAnimate32",
-        L"ReBarWindow32", L"tooltips_class32",
-    };
-    if (cls <= 65535) return cls >= 0x80 && cls <= 0x85 ? names[cls - 0x80] : NULL;
-    for (unsigned i = 0; i < sizeof names / sizeof *names; ++i) {
+enum { CONTROL_NAMES = 18 };
+#define CONTROL_LIST(X) \
+    X("Button") X("Edit") X("Static") X("ListBox") X("ScrollBar") X("ComboBox") /* atoms from 0x80 */ \
+    X("ComboBoxEx32") X("RichEdit20A") X("RichEdit20W") X("RICHEDIT50W") X("msctls_statusbar32") \
+    X("msctls_progress32") X("SysLink") X("SysTabControl32") X("SysListView32") X("SysAnimate32") \
+    X("ReBarWindow32") X("tooltips_class32")
+#define NAME_W(s) L##s,
+#define NAME_A(s) s,
+static const u16 *const control_names[] = {CONTROL_LIST(NAME_W)};
+static const char *const control_names_a[] = {CONTROL_LIST(NAME_A)};
+#undef NAME_W
+#undef NAME_A
+_Static_assert(sizeof control_names / sizeof *control_names == CONTROL_NAMES, "builtin_class64.h counts them too");
+static int control_index(uintptr_t cls, int wide) {
+    if (cls <= 65535) return cls >= 0x80 && cls <= 0x85 ? (int)cls - 0x80 : -1;
+    for (int i = 0; i < CONTROL_NAMES; ++i) {
         for (unsigned j = 0; ; ++j) {
-            unsigned c = wide ? ((const u16 *)cls)[j] : ((const uint8_t *)cls)[j], n = names[i][j];
+            unsigned c = wide ? ((const u16 *)cls)[j] : ((const uint8_t *)cls)[j], n = control_names[i][j];
             if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != (n >= 'A' && n <= 'Z' ? n + 32 : n)) break;
-            if (!c) return names[i];
+            if (!c) return i;
         }
     }
-    return NULL;
+    return -1;
+}
+static const u16 *control_class(uintptr_t cls, int wide) {
+    int i = control_index(cls, wide);
+    return i < 0 ? NULL : control_names[i];
+}
+int wxe_control_index(uintptr_t cls, int wide) { return control_index(cls, wide); }
+const void *wxe_control_name(int i, int wide) {
+    return wide ? (const void *)control_names[i] : (const void *)control_names_a[i];
 }
 const u16 *wxe_builtin_name(uintptr_t h) {
     enter();
@@ -209,6 +224,8 @@ static uintptr_t announce_control(uintptr_t h, const CreateData *data) {
     return 0;
 }
 
+#include "derived64.h"
+void wxe_register_list(void);
 static uintptr_t make_carrier(uintptr_t parent, u32 style);
 static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier);
 
@@ -220,9 +237,15 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
             uintptr_t module, void *parameter) { \
         if ((style & 0x40000000) && class_equals(cls, #S[0] == 'W', "toolbarwindow32")) register_toolbar(); \
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
+        if (cls == 0x83 || class_equals(cls, #S[0] == 'W', "listbox")) { \
+            wxe_register_list(); /* drawn in the process, unlike the other controls */ \
+            if (cls == 0x83) cls = (uintptr_t)wxe_control_name(3, #S[0] == 'W'); \
+        } \
         if (ex & 0x40) \
             return mdi_create(parent, ex, cls, title, style, x, y, w, height, module, parameter, #S[0] == 'W'); \
-        uintptr_t carrier = make_carrier(parent, style); \
+        uintptr_t carrier = make_carrier(parent, style), asked = cls; \
+        Derived own = derived_class(cls, #S[0] == 'W', module, style); \
+        if (own.base >= 0) cls = (uintptr_t)wxe_control_name(own.base, #S[0] == 'W'); \
         uintptr_t h = WxeCreateWindowEx##S(ex, cls, title, style, x, y, w, height, \
                                            carrier ? carrier : parent, id, module, parameter); \
         h = remember_control(h, parent, id, module, style, ex, \
@@ -231,9 +254,15 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
             h && (style & 0x40000000) && class_equals(cls, #S[0] == 'W', "syslistview32"), \
             h ? control_class(cls, #S[0] == 'W') : NULL); \
         if (carrier) h = settle_carrier(h, parent, carrier); \
-        if (!h || !__atomic_load_n(&hook_count, __ATOMIC_ACQUIRE)) return h; \
-        const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, cls, ex}; \
-        return announce_control(h, &data); \
+        if (!h) return h; \
+        const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, asked, ex}; \
+        if (own.base < 0 && derived_class(asked, #S[0] == 'W', module, style).base >= 0) { \
+            /* The first window of the class told us what it is. Replace it. */ \
+            DestroyWindow(h); \
+            return CreateWindowEx##S(ex, asked, title, style, x, y, w, height, parent, id, module, parameter); \
+        } \
+        if (__atomic_load_n(&hook_count, __ATOMIC_ACQUIRE)) h = announce_control(h, &data); \
+        return h && own.base >= 0 ? start_derived(h, &own, &data) : h; \
     }
 CREATE_CONTROL(A)
 CREATE_CONTROL(W)
@@ -362,6 +391,20 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
                 return 0;
             }
         }
+        if (b && !b->proc && b->front) {
+            u32 serial = b->serial;
+            leave();
+            return call_bound(h, serial, m, w, l);
+        }
+        leave();
+    }
+    return native_message(h, m, w, l, wide);
+}
+// The control itself, behind any procedure of the program.
+static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
+    if (h) {
+        enter();
+        Window64 *b = binding(h);
         if (b && b->list_view && (m == 0xb || m == 0x104b || m == 0x104d ||
                                 m == 0x1008 || m == 0x1009 || m == 0x1074)) {
             leave();
@@ -504,7 +547,7 @@ static int by_owner(uintptr_t h, u32 request, uintptr_t w, const WindowPos64 *pl
 static u32 child_serial(uintptr_t h) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
-    u32 serial = b && b->child_of && b->proc && b->tid == me() ? b->serial : 0;
+    u32 serial = b && b->tid == me() && (b->proc ? b->child_of != 0 : b->front != 0) ? b->serial : 0;
     leave();
     return serial;
 }
@@ -741,6 +784,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     }
     uintptr_t tree[WINDOWS];
     unsigned windows = serial ? wxe_end_tree(h, tree) : 0;
+    if (!serial) end_front(h);
     int ok = WxeDestroyWindow(h);
     wxe_end_done(tree, windows);
     if (ok) wxe_gdi_destroy(h);

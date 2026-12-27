@@ -272,7 +272,7 @@ static void list_key(uintptr_t h, ListBox *c, u32 key) {
     } else list_pick(h, c, to, 0, GetKeyState(16) < 0);
 }
 
-static intptr_t list_message(uintptr_t h, ListBox *c, u32 m, uintptr_t w, uintptr_t l) {
+static intptr_t box_message(uintptr_t h, ListBox *c, u32 m, uintptr_t w, uintptr_t l) {
     u32 style = list_style(h);
     int i = (int)w, valid = i >= 0 && i < c->count;
     ListItem *item = valid ? c->items + i : NULL;
@@ -321,7 +321,7 @@ static intptr_t list_message(uintptr_t h, ListBox *c, u32 m, uintptr_t w, uintpt
     case 0x18b: return c->count;
     case 0x18c: case 0x18f: case 0x1a2:
         i = list_find(h, c, i, l, m == 0x1a2);
-        return m == 0x18c && i >= 0 ? list_message(h, c, 0x186, i, 0) : i;
+        return m == 0x18c && i >= 0 ? box_message(h, c, 0x186, i, 0) : i;
     case 0x18e: return c->top;
     case 0x190: case 0x191: {
         if (!list_many(style)) return LIST_ERR;
@@ -383,7 +383,7 @@ static uintptr_t LEGACY_CALL list_proc_w(uintptr_t h, u32 m, uintptr_t w, uintpt
         return 1;
     }
     if (!c) return DefWindowProcW(h, m, w, l);
-    if (m >= 0x180 && m <= 0x1a9) return list_message(h, c, m, w, l);
+    if (m >= 0x180 && m <= 0x1a9) return box_message(h, c, m, w, l);
     switch (m) {
     case 1:
         if (list_style(h) & LBS_FIXED) c->line = list_measure(h, c, -1, 0);

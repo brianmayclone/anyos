@@ -77,7 +77,7 @@ static uintptr_t dispatch_subclass(uintptr_t h, u32 serial, u32 m, uintptr_t w, 
         while (next && next->order >= saved)
             next = next->next;
     if (!next) {
-        WindowProc64 proc = (WindowProc64)b->proc;
+        WindowProc64 proc = (WindowProc64)(b->proc ? b->proc : b->front);
         leave();
         return proc ? proc(h, m, w, l) : 0;
     }

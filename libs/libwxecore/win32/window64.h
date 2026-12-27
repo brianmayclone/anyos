@@ -57,6 +57,8 @@ typedef struct {
     // shows it elsewhere. `carrying` is the carrier of a child in creation.
     uintptr_t carrier, carrying;
     const u16 *class_name; // of a control drawn by the desktop
+    uintptr_t front;       // the program's procedure before such a control, see derived64.h
+    int front_ended;
 } Window64;
 static Window64 bindings[WINDOWS];
 #define MESSAGE_ONLY (UINTPTR_MAX - 2) // HWND_MESSAGE as parent
@@ -314,6 +316,8 @@ DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 static uintptr_t change_style(uintptr_t h, u32 serial, int index, u32 old, u32 value);
 // Tells the desktop about a new owner (0) or a lock (1) of a top-level window.
 DISPATCH_IMPORT int WxeWindowRelation(uintptr_t, int, uintptr_t);
+static uintptr_t exchange_front(Window64 *, int write, uintptr_t value, int wide);
+static void end_fronts_of(uintptr_t parent);
 static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintptr_t value) {
     if (h == DESKTOP_WINDOW) {
         if (write) return fail(5);
@@ -373,6 +377,11 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     case -8: field = &b->parent; break;
     case -6: field = &b->instance; break;
     case -4:
+        if (!b->proc && b->class_name && bytes == sizeof(uintptr_t) && (value || !write)) {
+            uintptr_t old = exchange_front(b, write, value, 1);
+            leave();
+            return old;
+        }
         if (b->proc && bytes == sizeof(uintptr_t))
             field = &b->proc;
         break;
@@ -405,8 +414,13 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     return old;
 }
 
+// ANSI programs get the ANSI procedure of a native control.
+static uintptr_t control_w(uintptr_t, u32, uintptr_t, uintptr_t), control_a(uintptr_t, u32, uintptr_t, uintptr_t);
+static uintptr_t own_kind(uintptr_t proc, int index, int kind) {
+    return index == -4 && kind == TEXT_ANSI && proc == (uintptr_t)control_w ? (uintptr_t)control_a : proc;
+}
 static uintptr_t set_window_data(uintptr_t h, int index, uintptr_t value, int kind) {
-    uintptr_t old = window_data(h, index, 8, 1, value);
+    uintptr_t old = own_kind(window_data(h, index, 8, 1, value), index, kind);
     if (index == -4 && old) {
         enter();
         Window64 *b = binding(h);
@@ -418,7 +432,7 @@ static uintptr_t set_window_data(uintptr_t h, int index, uintptr_t value, int ki
 
 #define WINDOW_ACCESSORS(S, KIND) \
     __declspec(dllexport) uintptr_t GetWindowLongPtr##S(uintptr_t h, int i) { \
-        return window_data(h, i, 8, 0, 0); \
+        return own_kind(window_data(h, i, 8, 0, 0), i, KIND); \
     } \
     __declspec(dllexport) uintptr_t SetWindowLongPtr##S(uintptr_t h, int i, uintptr_t v) { \
         return set_window_data(h, i, v, KIND); \
@@ -667,6 +681,15 @@ static void client_frame(uintptr_t h, u32 serial, u32 style) {
 
 static void first_show(uintptr_t h, int created);
 #include "ending.h"
+// A child hears of its first size and place right after WM_CREATE.
+static void child_started(uintptr_t h, u32 serial, const uintptr_t *create) {
+    int r[4];
+    if (!(create[6] & 0x40000000) || !GetClientRect(h, r)) return;
+    const int *place = (const int *)(create + 4); // height, width, y, x
+    u32 at = (u16)place[3] | (u32)(u16)place[2] << 16;
+    call_bound(h, serial, 5, 0, (u16)r[2] | (u32)(u16)r[3] << 16);
+    call_bound(h, serial, 3, 0, at);
+}
 uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -693,6 +716,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         draw_buttons(h, serial);
     int cancelled = creating && (u32)result == UINT32_MAX;
     if (creating && !cancelled) first_show(h, 1);
+    if (creating && !cancelled) child_started(h, serial, (const uintptr_t *)l);
     if (cancelled || (m == 2 && !WxeWindowOwner(h))) {
         if (cancelled && accepted)
             call_bound(h, serial, 2, 0, 0);
@@ -714,6 +738,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
                 DestroyWindow(hwnd);
             }
         }
+        end_fronts_of(h);
         call_bound(h, serial, 0x82, 0, 0);
         uintptr_t carrier = 0;
         enter();

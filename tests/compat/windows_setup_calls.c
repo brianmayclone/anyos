@@ -104,7 +104,7 @@ void mainCRTStartup(void) {
     CHECK(!ShutdownBlockReasonCreate(window, 0) && GetLastError() == 87);
     CHECK(!ShutdownBlockReasonCreate(0, L"busy") && GetLastError() == 5);
     DisableProcessWindowsGhosting();
-    H bars = CreateWindowExW(0, L"Static", L"bars", 0x80300000, 0, 0, 100, 100, 0, 0, 0, 0);
+    H bars = CreateWindowExW(0, L"Static", L"bars", 0x40300000, 0, 0, 100, 100, window, 0, 0, 0);
     CHECK(bars && !InitializeFlatSB(bars));
     FlatSB_SetScrollRange(bars, 1, 0, 50, 0);
     FlatSB_SetScrollPos(bars, 1, 7, 0);

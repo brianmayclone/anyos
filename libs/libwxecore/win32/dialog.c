@@ -1142,11 +1142,12 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     if (wxe_destruction_refused(hwnd)) return 0;
     close_owned(hwnd);
     uintptr_t tree[256];
+    int control = wxe_builtin_name(hwnd) != NULL; // the kernel tells only registered classes
     unsigned windows = wxe_end_tree(hwnd, tree);
     u32 result = wxe_call(0x119, hwnd, 0, 0, 0);
     if (result) {
         // A native control without a procedure of the program hears nothing.
-        wxe_end_messages(tree, windows, result > 65535 ? 0 : 1);
+        wxe_end_messages(tree, windows, result > 65535 || control ? 0 : 1);
         unbind_window(hwnd);
     }
     wxe_end_done(tree, windows);

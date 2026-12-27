@@ -690,11 +690,22 @@ u32 WIN(CreateHalftonePalette, 4) CreateHalftonePalette(u32 dc) {
     for (u32 i = 1; n < 257; ++i) spec[n++] = i * 12 * 0x010101;
     return CreatePalette((const u16 *)spec);
 }
-// Bitmaps hold 32 bits per pixel here. Only smaller formats have a table.
-u32 WIN(GetDIBColorTable, 16) GetDIBColorTable(u32 dc, u32 first, u32 count, void *out) {
-    (void)first, (void)count;
-    if (!context(dc) || !out) SetLastError(87);
-    return 0;
+// Only sections with up to 8 bits have a table.
+static u32 section_colors(u32 dc, u32 first, u32 count, u32 *out, const u32 *in) {
+    if (!context(dc) || (!out && !in)) {
+        SetLastError(87);
+        return 0;
+    }
+    enter_dc();
+    u32 n = wxe_dib_colors(contexts[dc & 31].mirror, first, count, out, in);
+    leave_dc();
+    return n;
+}
+u32 WIN(GetDIBColorTable, 16) GetDIBColorTable(u32 dc, u32 first, u32 count, u32 *out) {
+    return section_colors(dc, first, count, out, NULL);
+}
+u32 WIN(SetDIBColorTable, 16) SetDIBColorTable(u32 dc, u32 first, u32 count, const u32 *in) {
+    return section_colors(dc, first, count, NULL, in);
 }
 
 u32 WIN(GetPaletteEntries, 16) GetPaletteEntries(u32 h, u32 start, u32 count, void *entries) {

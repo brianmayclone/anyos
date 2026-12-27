@@ -6348,6 +6348,7 @@ gdi32.dll!CreateDIBitmap=forward:wxegdi.dll!CreateDIBitmap
 gdi32.dll!StretchDIBits=forward:wxegdi.dll!StretchDIBits
 gdi32.dll!GetDIBits=forward:wxegdi.dll!GetDIBits
 gdi32.dll!GetDIBColorTable=forward:wxegdi.dll!GetDIBColorTable
+gdi32.dll!SetDIBColorTable=forward:wxegdi.dll!SetDIBColorTable
 gdi32.dll!SetDIBits=forward:wxegdi.dll!SetDIBits
 gdi32.dll!LineTo=forward:wxegdi.dll!LineTo
 gdi32.dll!MoveToEx=forward:wxegdi.dll!MoveToEx

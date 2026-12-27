@@ -250,9 +250,17 @@ LEGACY_PROC(ANIMATE_CTL)
 #endif
 #undef LEGACY_PROC
 
-#ifdef _M_IX86
 enum { LIST_GROUP = 1 << 16 }; // apart from the documented ICC_ bits
+#ifdef _M_X64
+int BitBlt(uintptr_t, int, int, int, int, uintptr_t, int, int, u32);
+int FrameRect(uintptr_t, const int *, uintptr_t);
+#endif
 #include "list_box.h"
+static int legacy_register(u32 groups);
+#ifdef _M_X64
+void wxe_register_list(void) { legacy_register(LIST_GROUP); }
+uintptr_t wxe_list_proc_w(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { return list_proc_w(h, m, w, l); }
+uintptr_t wxe_list_proc_a(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { return list_proc_a(h, m, w, l); }
 #endif
 static int legacy_register(u32 groups) {
     static const struct {
@@ -265,9 +273,7 @@ static int legacy_register(u32 groups) {
         {4, L"msctls_trackbar32", proc_TRACK_CTL},
         {16, L"msctls_updown32", proc_SPIN_CTL},
         {64, L"msctls_hotkey32", proc_HOTKEY_CTL},
-#ifdef _M_IX86
         {LIST_GROUP, L"ListBox", list_proc_w},
-#endif
 #ifdef _M_X64
         {128, L"SysAnimate32", proc_ANIMATE_CTL},
 #endif
@@ -281,7 +287,7 @@ static int legacy_register(u32 groups) {
 #ifdef _M_IX86
         u32 wc[12] = {48, 0x4000 | (classes[i].group & (LIST_GROUP | TREE_GROUP) ? DOUBLE_CLICKS : 0), (u32)classes[i].proc, 0, 8, 0, 0, 0, 16, 0, (u32)classes[i].name, 0};
 #else
-        u32 style = 0x4000 | (classes[i].group == TREE_GROUP ? DOUBLE_CLICKS : 0);
+        u32 style = 0x4000 | (classes[i].group & (LIST_GROUP | TREE_GROUP) ? DOUBLE_CLICKS : 0);
         uintptr_t wc[10] = {80 | ((uintptr_t)style << 32), (uintptr_t)classes[i].proc, 8ull << 32, 0, 0, 0, 16, 0,
                             (uintptr_t)classes[i].name, 0};
 #endif
