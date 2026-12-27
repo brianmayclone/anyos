@@ -66,6 +66,7 @@ typedef struct {
     uintptr_t menu;
     u32 ending; // see ending.h
     u32 shown, first_size; // see first_size32.h
+    u32 size_known, size_state, size_sent; // the last WM_SIZE, see size_report.h
     u32 restyled;          // see window_style32.h
 } Owner;
 static u32 generation;
@@ -281,9 +282,11 @@ static void free_properties(struct WindowProperty *list);
 u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "message_hooks64.h"
 #include "peers64.h"
+#include "edit_lines.h"
 #include "window64.h"
 #include "dialog64.h"
 #include "erase64.h"
+#include "size_report.h"
 #include "controls64.h"
 #include "dwm.h"
 #include "uxtheme.h"
@@ -694,7 +697,8 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
         return request_style(h, index, value);
     }
     int subclass = (index == GWL_WNDPROC || index == DWL_DLGPROC) && value;
-    if (!field || (write && !subclass && index != GWL_USERDATA && index != DWL_MSGRESULT && index != DWL_USER)) {
+    if (!field || (write && !subclass && index != GWL_USERDATA && index != DWL_MSGRESULT && index != DWL_USER &&
+                              !(index == GWL_ID && info->style & 0x40000000u))) {
         leave();
         return fail(field ? 50 : 1413); // unsupported mutation or invalid index
     }
@@ -726,6 +730,19 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
             old |= 0x08000000;
     }
     return old;
+}
+// A control whose identifier the program has changed. The kernel knows the
+// one from the creation.
+u32 wxe_control_with_id(u32 parent, u32 id) {
+    u32 found = 0;
+    enter();
+    for (int i = 0; i < WINDOWS; ++i) {
+        const Owner *o = &owners[i];
+        if (o->h && o->info.parent == parent && o->info.style & 0x40000000u && o->info.id == id && (!found || o->h < found))
+            found = o->h;
+    }
+    leave();
+    return found;
 }
 u32 WIN(GetWindowLongW, 8) GetWindowLongW(u32 h, int index) { return window_long(h, index, 0, 0, 1); }
 u32 WIN(GetWindowLongA, 8) GetWindowLongA(u32 h, int index) { return window_long(h, index, 0, 0, 0); }
@@ -897,6 +914,15 @@ int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumChildProc callback
 #include "window_enable32.h"
 int __stdcall GetClientRect(u32, void *);
 #include "first_size32.h"
+#include "size_report.h"
+// WM_WINDOWPOSCHANGED of a top-level window with another size, for DefWindowProc
+int wxe_root_size_changed(u32 h, u32 *state, u32 *size) {
+    enter();
+    const Owner *o = find_window(h);
+    int own = o && o->tid == me() && o->info.proc;
+    leave();
+    return own && size_changed(h, state, size);
+}
 #include "clipboard64.h"
 #endif
 
@@ -1597,6 +1623,8 @@ static int poll_native(uintptr_t painting) {
 #ifdef _M_X64
     int zoom_changed = status == 1 && event[1] == 5 && root_zoom((uintptr_t)event[0], event[2] == 2);
 #endif
+    int known_size = status == 1 && event[1] == 5 && event[0] &&
+                     size_reported((uintptr_t)event[0], (u32)event[2], (u32)event[3]);
     enter();
     --reserved;
     if (status < 0 || status == 2) {
@@ -1604,6 +1632,10 @@ static int poll_native(uintptr_t painting) {
         return status < 0 ? POLL_ERROR : POLL_IDLE;
     }
     u32 msg = event[1];
+    if (known_size) {
+        leave();
+        return POLL_STAGED;
+    }
 #ifdef _M_X64
     if (msg == 5 && event[0]) {
         Window64 *window = binding(event[0]);
@@ -1900,6 +1932,7 @@ int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
             rect[0] >= bounds[2] || rect[1] >= bounds[3])
             return 1;
     }
+    if (erase) wxe_owe_erase(h, rect);
     return native_paint(h, 0) || wxe_call(0x13a, h, U(rect), erase, 0);
 }
 

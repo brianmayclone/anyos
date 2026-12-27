@@ -927,7 +927,7 @@ static int brush_rect(Context *d, Image *im, Rect area, u32 handle, u32 op) {
     int r = min_i(im->w, area.right), b = min_i(im->h, area.bottom);
     if (l >= r || t >= b) return 1;
     Brush *pattern = NULL;
-    u32 color = op == BLACKNESS ? 0xff000000 : 0xffffffff;
+    u32 color = opaque_color(d, op == BLACKNESS ? 0 : 0xffffff);
     if (op == PATCOPY || op == PATINVERT) {
         if (handle && handle <= 31) {
             color = opaque_color(d, GetSysColor(handle - 1));
@@ -1120,6 +1120,7 @@ typedef struct {
     u8 reserved[32];
 } Paint;
 _Static_assert(sizeof(Paint) == 64, "PE32 PAINTSTRUCT");
+#include "erase32.h"
 u32 WIN(BeginPaint, 8) BeginPaint(u32 window, Paint *ps) {
     if (!window || !ps) {
         SetLastError(87);
@@ -1130,6 +1131,7 @@ u32 WIN(BeginPaint, 8) BeginPaint(u32 window, Paint *ps) {
         return 0;
     context(p.dc)->painting = 1;
     *ps = p;
+    ps->erase = send_erase(window, p.dc, (Rect){p.rect[0], p.rect[1], p.rect[2], p.rect[3]});
     return p.dc;
 }
 int WIN(EndPaint, 8) EndPaint(u32 window, const Paint *ps) {
@@ -1144,6 +1146,7 @@ int WIN(EndPaint, 8) EndPaint(u32 window, const Paint *ps) {
 
 void wxe_release_window_dc(u32 hwnd) {
     discard_canvas(hwnd);
+    forget_erased(hwnd);
     enter_dc();
     for (unsigned i = 0; i < 128; i++)
         if (selected[i].hwnd == hwnd)
@@ -1399,10 +1402,24 @@ int wxe_text_host(uintptr_t surface, const u16 *s, int n, void *request) {
 }
 static int request_text(u32 surface, const u16 *s, int n, void *request) {
     int hit;
-    if (surface >= 0x40000000) surface = wxe_call(0x118, 0, 0, 0, 0);
+    if (!surface || surface >= 0x40000000) surface = wxe_call(0x118, 0, 0, 0, 0);
+    if (!surface || surface == UINT32_MAX) return 0;
     return wxe_text_cached(surface, s, n, request, &hit);
 }
 #include "../gdi_text.h"
+// The size of a text while the thread has no window yet, from the metrics.
+static int estimate_text(const u16 *s, int n, Rect *r, u32 flags, const TextMetrics *m) {
+    int lines = 1, units = 0, widest = 0;
+    if (!s || !r || n < -1 || n > 4096) return 0;
+    for (int i = 0; n == -1 ? i < 4096 && s[i] : i < n; ++i) {
+        if (s[i] == '\n' && !(flags & 0x20)) ++lines, units = 0;
+        else if (s[i] != '\r' && (s[i] != '&' || flags & 0x800)) ++units;
+        widest = max_i(widest, units);
+    }
+    r->right = r->left + widest * m->average;
+    r->bottom = r->top + lines * m->height;
+    return lines * m->height;
+}
 
 int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, int n, int *out) {
     if (!s || !out || n < 0 || n > 65535) {
@@ -1467,6 +1484,7 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
     int result = draw_wide(d->surface, s, n, r, flags, m.height, pixels, width, height, width,
                            opaque_color(d, d->text), opaque_color(d, d->background), d->opaque == 2,
                            dc_bounds(d, width, height));
+    if (!result && flags & 0x400 && n) result = estimate_text(s, n, r, flags, &m);
     if (pixels && result)
         wxe_dc_dirty(dc);
     return result;
@@ -1612,13 +1630,14 @@ int WIN(StretchBlt, 44) StretchBlt(u32 dst, int x, int y, int w, int h, u32 src,
         from = snapshot;
     }
     Rect bounds = dc_bounds(to_dc, dw, dh);
+    u32 kept = copied_bits(to_dc, from_dc);
     for (int j = max_i(0, bounds.top - y); j < min_i(h, bounds.bottom - y); ++j) {
         int row = sy + (int)((u32)j * sh / h);
         if ((u32)row >= (u32)ih) continue;
         for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
             int col = sx + (int)((u32)i * sw / w);
             if ((u32)col < (u32)iw)
-                to[(j + y) * dw + i + x] = from[row * iw + col];
+                to[(j + y) * dw + i + x] = from[row * iw + col] & kept;
         }
     }
     if (snapshot) free(snapshot);
@@ -1676,6 +1695,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
         !d->local_pixels && !d->bitmap && !d->clipped && d->owner && send_frame(d->surface, w, h, (const u32 *)bits)) {
         // The frame replaced everything this thread had drawn before.
         discard_canvas(d->surface);
+        wxe_window_drawn(d->owner);
         return sh;
     }
     int dw, dh;
@@ -1689,7 +1709,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
         u32 *out = to + (j + y) * dw + x;
         for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
             const u8 *p = line + (sx + (int)((u32)i * sw / w)) * size;
-            out[i] = p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | 0xff000000;
+            out[i] = p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (!d->lent ? 0xff000000 : size == 4 ? (u32)p[3] << 24 : 0);
         }
     }
     finish_blit(d);

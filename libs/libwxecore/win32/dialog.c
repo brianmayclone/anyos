@@ -323,21 +323,37 @@ typedef struct {
     u32 flags;
 } WindowPos;
 // DefWindowProc derives WM_SIZE and WM_MOVE of a child from
-// WM_WINDOWPOSCHANGED. Those of a top-level window come from the desktop.
+// WM_WINDOWPOSCHANGED, and WM_SIZE of a top-level window. Its WM_MOVE comes
+// from the desktop.
+int wxe_root_size_changed(u32 h, u32 *state, u32 *size); // size_report.h
 static int placed(u32 h, const WindowPos *place) {
-    DialogProc proc = h >= 0x40000000 ? wxe_own_proc(h) : NULL;
+    DialogProc proc = wxe_own_proc(h);
+    if (proc && h < 0x40000000) {
+        const WindowPos *root = place;
+        u32 state, size;
+        if (root && root->hwnd == h && !(root->flags & 1) && wxe_root_size_changed(h, &state, &size)) proc(h, 5, state, size);
+        return 0;
+    }
     if (!proc || !place || place->hwnd != h) return 0;
     WindowPos p = *place;
     if (!(p.flags & 1)) proc(h, 5, 0, (u16)p.w | (u32)(u16)p.h << 16);
     if (!(p.flags & 2) && (proc = wxe_own_proc(h))) proc(h, 3, 0, (u16)p.x | (u32)(u16)p.y << 16);
     return 0;
 }
+u32 __stdcall BeginPaint(u32, void *);
+int __stdcall EndPaint(u32, const void *);
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x47) return placed(h, PTR(l));
     if (msg == 0x0c) return SetWindowTextW(h, PTR(l));
     if (msg == 0x0d) return (int)w > 0 ? (int)wxe_call(0x122, h, l, w, 0) : 0;
     if (msg == 0x0e) // WM_GETTEXTLENGTH
         return wxe_call(0x124, h, 0, 0, 0);
+    if (msg == 0x0f) {
+        u32 paint[16]; // PAINTSTRUCT
+        if (BeginPaint(h, paint)) EndPaint(h, paint);
+        return 0;
+    }
+    if (msg == 0x14) return wxe_default_erase(h, w);
     if (msg == 0x7f || msg == 0x80)
         return icon_message(h, msg, w, l);
     if (msg == 0xff)
@@ -367,7 +383,17 @@ int WIN(DefWindowProcA, 16) DefWindowProcA(u32 h, u32 msg, u32 w, u32 l) {
     return DefWindowProcW(h, msg, w, l);
 }
 
-u32 WIN(GetDlgItem, 8) GetDlgItem(u32 hwnd, int id) { return wxe_call(0x127, hwnd, id, 0, 0); }
+u32 wxe_control_with_id(u32 parent, u32 id); // messages.c
+u32 __stdcall GetLastError(void);
+int __stdcall GetDlgCtrlID(uintptr_t);
+u32 WIN(GetDlgItem, 8) GetDlgItem(u32 hwnd, int id) {
+    u32 before = GetLastError(), found = wxe_call(0x127, hwnd, id, 0, 0);
+    if (found && GetDlgCtrlID(found) == id) return found;
+    u32 changed = hwnd ? wxe_control_with_id(hwnd, (u32)id) : 0;
+    if (changed) SetLastError(before);
+    else if (found) SetLastError(1421); // the control has another identifier by now
+    return changed;
+}
 int WIN(SetDlgItemTextW, 12) SetDlgItemTextW(u32 hwnd, int id, const u16 *s) {
     u32 child = GetDlgItem(hwnd, id);
     return child && SetWindowTextW(child, s);
@@ -629,6 +655,7 @@ int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
 // A subclass can forward to the original built-in procedure without
 // redispatching through the replacement GWL_WNDPROC.
 #include "edit_stream.h"
+#include "edit_lines.h"
 int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
     // The native control exists by now, so a subclass may go ahead.
     if (msg == 0x81 || msg == 1) return msg == 0x81;
@@ -642,6 +669,8 @@ int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
         return wxe_image_message(hwnd, msg, l, 0, w);
     if (msg == 0x30 || msg == 0x31)
         return wxe_font_message(hwnd, msg, w);
+    uintptr_t result;
+    if (wxe_edit_line_message(hwnd, msg, w, l, 1, &result)) return (int)result;
     return wxe_call(0x12a, hwnd, msg, w, l);
 }
 int __stdcall wxe_control_a(u32 hwnd, u32 msg, u32 w, u32 l) {
@@ -650,6 +679,8 @@ int __stdcall wxe_control_a(u32 hwnd, u32 msg, u32 w, u32 l) {
     int combo = msg == 0x143 || (msg >= 0x148 && msg <= 0x14d && msg != 0x14b) || msg == 0x158;
     if (msg == 0xc || msg == 0xe || msg == 0xc2 || combo)
         return wxe_call(0x12b, hwnd, msg, w, l);
+    uintptr_t result;
+    if (msg == 0xc4 && wxe_edit_line_message(hwnd, msg, w, l, 0, &result)) return (int)result;
     return wxe_control_w(hwnd, msg, w, l);
 }
 // A dialog procedure answers with TRUE and leaves the result in DWL_MSGRESULT,

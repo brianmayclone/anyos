@@ -49,6 +49,9 @@ int wxe_png(const u8 *p, u32 size, u32 max_side, u32 *width, u32 *height, u32 **
 
 u32 wxe_font_message(u32 hwnd, u32 msg, u32 font);
 void wxe_release_window_dc(u32 hwnd);
+void wxe_owe_erase(u32 window, const int *rect); // see erase32.h
+void wxe_window_drawn(u32 window);
+int wxe_default_erase(u32 window, u32 dc);
 
 u32 *wxe_dc_pixels(u32 handle, int *width, int *height);
 void wxe_dc_resized(u32 window);

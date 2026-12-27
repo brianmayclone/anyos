@@ -787,14 +787,14 @@ uintptr_t WIN(LoadCursorW, 8) LoadCursorW(uintptr_t, const u16 *);
 uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 kind, int w, int h, u32 flags) {
     if ((kind == 1 || kind == 2) && (flags & 0x10))
         return load_image_file(name, kind == 2, w, h, flags);
-#ifdef _M_IX86
-    if (kind == 0)
-        return load_bitmap(module, name, w, h, flags);
-#else
     if (!module && kind == 0 && (uintptr_t)name == 32759 && !w && !h && !flags) {
         extern uintptr_t wxe_checkbox_bitmap(void);
         return wxe_checkbox_bitmap();
     }
+#ifdef _M_IX86
+    if (kind == 0)
+        return load_bitmap(module, name, w, h, flags);
+#else
     // Embedded bitmap with optional LR_CREATEDIBSECTION and LR_LOADTRANSPARENT.
     if (kind == 0 && !(flags & ~0x2020u)) {
         extern uintptr_t wxe_resource_bitmap(const u8 *, size_t, int, int, unsigned);

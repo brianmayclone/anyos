@@ -182,6 +182,11 @@ static int finish_blit(Context *d) {
     return presents(d) ? flush_window(d->surface) : 1;
 }
 
+// A copy takes alpha only from one section to another. Every other surface
+// here is opaque, where Windows has 0 in the fourth byte.
+static u32 copied_bits(const Context *to, const Context *from) {
+    return to->lent && !from->lent ? 0xffffff : UINT32_MAX;
+}
 int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx, int sy, u32 op) {
     if (op != 0xcc0020 && op != 0x8800c6 && op != 0xee0086 && op != 0x660046) {
         SetLastError(50);
@@ -244,6 +249,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
         return 1;
     }
     extern int wxe_bitmap_mono(u32);
+    u32 kept = copied_bits(d, source);
     int sm = wxe_bitmap_mono(source->bitmap), dm = wxe_bitmap_mono(d->bitmap);
     // Overlapping copies read the original pixels even for self-blits.
     int reverse = to == from && y > sy;
@@ -251,7 +257,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
         int row_index = reverse ? b - 1 - i : t + i;
         u32 *out = to + (y + row_index) * dw + (x + l);
         const u32 *in = from + (sy + row_index) * sw + (sx + l);
-        if (sm == dm && op == 0xcc0020) {
+        if (sm == dm && op == 0xcc0020 && kept == UINT32_MAX) {
             __builtin_memmove(out, in, (r - l) * sizeof(*out));
             continue;
         }

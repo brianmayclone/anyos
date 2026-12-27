@@ -184,10 +184,16 @@ const u32 *wxe_bitmap_pixels(uintptr_t h, int *width, int *height, int *stride) 
     return pixels;
 }
 
+// The fourth byte of a section with 32 bits belongs to the program.
+static int program_alpha(Icon *image) {
+    const DibMirror *m = mirror_of(image);
+    return (image->bitmap_depth & SECTION) && (!m || m->depth == 32);
+}
+// GDI writes 0 into the fourth byte of pixels that belong to the program.
 int wxe_bitmap_lent(u32 h) {
     lock();
     const Slot *slot = &bitmaps[h & 127];
-    int lent = h && slot->handle == h && slot->image->bitmap_depth & BORROWED;
+    int lent = h && slot->handle == h && (slot->image->bitmap_depth & BORROWED || program_alpha(slot->image));
     unlock();
     return lent;
 }
@@ -202,6 +208,14 @@ DibMirror *wxe_bitmap_mirror(u32 h) {
 const u32 *wxe_pixels_of(u32 h, int *width, int *height) {
     int stride;
     return wxe_bitmap_pixels(h, width, height, &stride);
+}
+
+int wxe_has_alpha(u32 h) {
+    Icon *image = bitmap_ref(h, 0);
+    if (!image) return 0;
+    int has = image->bitmap_depth & ALPHA_PLANE || program_alpha(image);
+    release(image);
+    return has;
 }
 
 // With 32 bits and the first row on top, the memory of the section is the
@@ -254,6 +268,7 @@ u32 WIN(CreateDIBSection, 24) CreateDIBSection(u32 dc, const u8 *info, u32 usage
     Icon *image = h ? bitmap_ref(h, 0) : NULL;
     if (!image) return 0;
     image->bitmap_depth |= SECTION;
+    __builtin_memset(image->pixels, 0, 4 * image->width * image->height);
     *out = image->pixels;
     release(image);
     return h;
@@ -326,6 +341,20 @@ static void clear_backdrop(u8 *dib, u32 n, u32 offset) {
     if (key >= colors) return;
     u8 *entry = dib + 40 + 4 * key;
     entry[0] = window >> 16, entry[1] = window >> 8, entry[2] = window;
+}
+
+#include "check_boxes.h"
+u32 wxe_checkbox_bitmap(void) {
+    u32 pixels[CHECK_SHEET_W];
+    u32 h = CreateBitmap(CHECK_SHEET_W, CHECK_SHEET_H, 1, 32, NULL);
+    Icon *image = h ? bitmap_ref(h, 0) : NULL;
+    if (!image) return 0;
+    for (int j = 0; j < CHECK_SHEET_H; ++j) {
+        for (int i = 0; i < CHECK_SHEET_W; ++i) pixels[i] = 0xff000000 | check_sheet_pixel(i, j);
+        __builtin_memcpy(image->pixels + j * CHECK_SHEET_W, pixels, sizeof pixels);
+    }
+    release(image);
+    return h;
 }
 
 static u32 load_bitmap(u32 module, const u16 *name, int w, int h, u32 flags) {

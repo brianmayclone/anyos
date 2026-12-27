@@ -41,7 +41,7 @@ static u32 __stdcall query(Handle list, const u32 *id, Handle *out) {
     *out = 0;
     if (!id) return ARGUMENT;
     int unknown = id[0] == 0 && id[1] == 0 && id[2] == 0xc0 && id[3] == 0x46000000;
-    int images = id[0] == 0x46eb5926 && id[1] == 0x4017582e && id[2] == 0x98e8df9f && id[3] == 0x5009aa8d;
+    int images = id[0] == 0x46eb5926 && id[1] == 0x4017582e && id[2] == 0x99e8df9f && id[3] == 0x5009aa8d;
     if (!unknown && !images) return NO_INTERFACE;
     wxe_image_list_refer(list, 1);
     *out = list;

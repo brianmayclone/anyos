@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 # usage: build-pe-setup-calls-more.sh DIRECTORY
 # Programs for what setup programs need: dibcolors32/64.exe, derived32/64.exe,
-# sysnative32/64.exe, resources32/64.exe, lowlibrary64.exe. The last one wants its three libraries
-# low-moves.dll, low-fixed.dll and low-uneven.dll in C:\.
+# sysnative32/64.exe, resources32/64.exe, sizes32/64.exe, lines32/64.exe, measure32/64.exe, lowlibrary64.exe. The last one
+# wants its three libraries low-moves.dll, low-fixed.dll and low-uneven.dll in C:\.
 set -euo pipefail
 here=$(dirname "$0")
 tmp=$(mktemp -d)
@@ -13,12 +13,14 @@ declare -A names=(
         GetFileAttributesW@4 GetFullPathNameW@16 lstrcmpW@8 LoadLibraryW@4 FreeLibrary@4 GetProcAddress@8 SetLastError@4 GetLastError@0
         GetModuleFileNameW@12 CopyFileW@12 SetFilePointer@16 GetFileSize@8 BeginUpdateResourceW@8 UpdateResourceW@24
         UpdateResourceA@24 EndUpdateResourceW@8 LoadLibraryExW@12 FindResourceExW@16 SizeofResource@8 LoadResource@8
-        LockResource@4 CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8 GetCommandLineW@0'
+        LockResource@4 CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8 GetCommandLineW@0 Sleep@4'
     [user32]='GetDC@4 GetClassInfoW@12 GetClassInfoA@12 GetClassInfoExW@12 RegisterClassW@4 RegisterClassA@4 CreateWindowExW@48
         CreateWindowExA@48 SendMessageW@16 SendMessageA@16 CallWindowProcW@20 CallWindowProcA@20 DefWindowProcW@16
-        GetClassNameW@12 DestroyWindow@4 IsWindow@4 SetWindowPos@28'
+        GetClassNameW@12 DestroyWindow@4 IsWindow@4 SetWindowPos@28 LoadBitmapW@8 DispatchMessageW@4 PeekMessageW@20 ShowWindow@8 GetClientRect@8 SetWindowTextW@8 DrawTextW@20 GetDlgItem@8'
     [gdi32]='CreateCompatibleDC@4 CreateCompatibleBitmap@12 CreateDIBSection@24 SelectObject@8 DeleteObject@4 GetPixel@12
-        SetPixel@16 GdiFlush@0 GetDIBColorTable@16 SetDIBColorTable@16 SetDIBits@28'
+        SetPixel@16 GdiFlush@0 GetDIBColorTable@16 SetDIBColorTable@16 SetDIBits@28
+        PatBlt@24 BitBlt@36 StretchBlt@44 GetDIBits@28 DeleteDC@4'
+    [msimg32]='AlphaBlend@44'
 )
 flags=(-O1 -ffreestanding -fno-stack-protector -fno-builtin -fshort-wchar -mno-stack-arg-probe -Wall -Wextra -Wno-missing-field-initializers -Werror)
 for bits in 32 64; do
@@ -32,7 +34,7 @@ for bits in 32 64; do
         printf '%s\n' "LIBRARY $dll.dll" EXPORTS $list >"$tmp/$dll.def"
         llvm-dlltool -m $machine -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
     done
-    for test in dib_colors:dibcolors derived_controls:derived sysnative:sysnative low_library:lowlibrary resource_update:resources; do
+    for test in dib_colors:dibcolors derived_controls:derived sysnative:sysnative low_library:lowlibrary resource_update:resources size_at_once:sizes edit_lines:lines measure_text:measure; do
         if [[ $bits$test == 32low* ]]; then continue; fi
         clang --target=$target-pc-windows-msvc "${flags[@]}" -c "$here/windows_${test%:*}.c" -o "$tmp/main.obj"
         lld-link /machine:$link /safeseh:no /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1/${test#*:}$bits.exe" "$tmp/main.obj" "$tmp"/*.lib

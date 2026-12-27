@@ -52,6 +52,7 @@ typedef struct {
     u32 menu_hash; // of the menu that the desktop shows
     int erased;    // no WM_ERASEBKGND is due
     int told[4];   // outer bounds in the last WM_WINDOWPOSCHANGED
+    u32 size_known, size_state, size_sent; // the last WM_SIZE, see size_report.h
     // A window without pixels, such as a message-only one, cannot hold its
     // children itself. Each of them lives in a hidden carrier until SetParent
     // shows it elsewhere. `carrying` is the carrier of a child in creation.

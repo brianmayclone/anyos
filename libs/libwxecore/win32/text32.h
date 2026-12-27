@@ -302,6 +302,7 @@ u32 WIN(SetPixel, 16) SetPixel(u32 dc, int x, int y, u32 color) {
 }
 
 const u32 *wxe_pixels_of(u32 bitmap, int *w, int *h);
+int wxe_has_alpha(u32 bitmap);
 int WIN(GetDIBits, 28) GetDIBits(u32 dc, u32 bitmap, u32 start, u32 lines, u8 *bits, u8 *info, u32 usage) {
     int w, h;
     const u32 *pixels = context(dc) ? wxe_pixels_of(bitmap, &w, &h) : NULL;
@@ -332,13 +333,13 @@ int WIN(GetDIBits, 28) GetDIBits(u32 dc, u32 bitmap, u32 start, u32 lines, u8 *b
     }
     head[5] = stride * rows;
     if (!bits) return rows;
-    u32 done = 0;
+    u32 done = 0, kept = wxe_has_alpha(bitmap) ? UINT32_MAX : 0xffffff;
     for (; done < lines && start + done < rows && start + done < (u32)h; ++done) {
         // Scan zero is the bottom row unless the target is top-down.
         u32 y = down ? start + done : (u32)h - 1 - start - done;
         u8 *out = bits + stride * done;
         for (u32 x = 0; x < columns; ++x) {
-            u32 value = x < (u32)w ? pixels[y * w + x] & 0xffffff : 0;
+            u32 value = x < (u32)w ? pixels[y * w + x] & kept : 0;
             if (depth == 32) {
                 ((u32 *)out)[x] = value;
             } else {

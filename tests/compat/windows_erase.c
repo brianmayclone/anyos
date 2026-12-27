@@ -1,35 +1,36 @@
 // SPDX-License-Identifier: MIT
 // WM_ERASEBKGND: when BeginPaint sends it, what the default does and how a
 // dialog chooses its brush.
-typedef unsigned long long u64;
-typedef long long i64;
+#include <stdint.h>
+typedef uintptr_t H;
 typedef unsigned u32;
 typedef unsigned short u16;
 #define IMPORT __declspec(dllimport)
-typedef struct { u32 size, style; void *proc; int class_extra, window_extra; u64 instance, icon, cursor, background; const u16 *menu, *name; u64 small; } Class;
-typedef struct { u64 dc; int erase; int rect[4]; int rest[10]; } Paint;
-IMPORT void ExitProcess(u32);
-IMPORT u64 GetModuleHandleW(const u16 *);
-IMPORT u16 RegisterClassExW(const Class *);
-IMPORT u64 CreateWindowExW(u32, const u16 *, const u16 *, u32, int, int, int, int, u64, u64, u64, void *);
-IMPORT u64 CreateDialogIndirectParamW(u64, const void *, u64, void *, u64);
-IMPORT u64 DefWindowProcW(u64, u32, u64, u64);
-IMPORT u64 SendMessageW(u64, u32, u64, u64);
-IMPORT int UpdateWindow(u64);
-IMPORT int InvalidateRect(u64, const int *, int);
-IMPORT u64 BeginPaint(u64, Paint *);
-IMPORT int EndPaint(u64, const Paint *);
-IMPORT u64 GetDC(u64);
-IMPORT int ReleaseDC(u64, u64);
-IMPORT int DestroyWindow(u64);
-IMPORT int FillRect(u64, const int *, u64);
-IMPORT u32 GetPixel(u64, int, int);
-IMPORT u64 CreateSolidBrush(u32);
+#define C __stdcall
+typedef struct { u32 size, style; void *proc; int class_extra, window_extra; H instance, icon, cursor, background; const u16 *menu, *name; H small; } Class;
+typedef struct { H dc; int erase; int rect[4]; int rest[2]; unsigned char reserved[32]; } Paint;
+IMPORT void C ExitProcess(u32);
+IMPORT H C GetModuleHandleW(const u16 *);
+IMPORT u16 C RegisterClassExW(const Class *);
+IMPORT H C CreateWindowExW(u32, const u16 *, const u16 *, u32, int, int, int, int, H, H, H, void *);
+IMPORT H C CreateDialogIndirectParamW(H, const void *, H, void *, H);
+IMPORT H C DefWindowProcW(H, u32, H, H);
+IMPORT H C SendMessageW(H, u32, H, H);
+IMPORT int C UpdateWindow(H);
+IMPORT int C InvalidateRect(H, const int *, int);
+IMPORT H C BeginPaint(H, Paint *);
+IMPORT int C EndPaint(H, const Paint *);
+IMPORT H C GetDC(H);
+IMPORT int C ReleaseDC(H, H);
+IMPORT int C DestroyWindow(H);
+IMPORT int C FillRect(H, const int *, H);
+IMPORT u32 C GetPixel(H, int, int);
+IMPORT H C CreateSolidBrush(u32);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
 
-static u64 red, green, blue;
+static H red, green, blue;
 static int own, erased, painted, flag, dialog_asked;
-static u64 procedure(u64 h, u32 m, u64 w, u64 l) {
+static H C procedure(H h, u32 m, H w, H l) {
     if (m == 0x14) {
         ++erased;
         if (own == 1) return 0; // leaves the background to WM_PAINT
@@ -49,28 +50,28 @@ static u64 procedure(u64 h, u32 m, u64 w, u64 l) {
     }
     return DefWindowProcW(h, m, w, l);
 }
-static u64 dialog(u64 h, u32 m, u64 w, u64 l) {
+static H C dialog(H h, u32 m, H w, H l) {
     if (m == 0x136 && w && l == h) return ++dialog_asked, green;
     return 0;
 }
-static u32 pixel(u64 h, int x, int y) {
-    u64 dc = GetDC(h);
+static u32 pixel(H h, int x, int y) {
+    H dc = GetDC(h);
     u32 color = GetPixel(dc, x, y);
     ReleaseDC(h, dc);
     return color;
 }
-static void repaint(u64 h, const int *rect, int erase) {
+static void repaint(H h, const int *rect, int erase) {
     erased = painted = 0;
     InvalidateRect(h, rect, erase);
     UpdateWindow(h);
 }
 
 void mainCRTStartup(void) {
-    u64 instance = GetModuleHandleW(0);
+    H instance = GetModuleHandleW(0);
     red = CreateSolidBrush(0x0000ff), green = CreateSolidBrush(0x00ff00), blue = CreateSolidBrush(0xff0000);
     Class c = {.size = sizeof c, .proc = procedure, .instance = instance, .background = red, .name = L"WxeErase"};
-    CHECK(2, sizeof c == 80 && sizeof(Paint) == 72 && RegisterClassExW(&c));
-    u64 top = CreateWindowExW(0, c.name, L"Erase", 0x10cf0000, 50, 50, 300, 200, 0, 0, instance, 0);
+    CHECK(2, sizeof c == (sizeof(H) == 8 ? 80 : 48) && sizeof(Paint) == (sizeof(H) == 8 ? 72 : 64) && RegisterClassExW(&c));
+    H top = CreateWindowExW(0, c.name, L"Erase", 0x10cf0000, 50, 50, 300, 200, 0, 0, instance, 0);
     CHECK(3, top);
     // The first paint erases even if the program does not ask for it.
     repaint(top, 0, 0);
@@ -79,7 +80,7 @@ void mainCRTStartup(void) {
     CHECK(5, pixel(top, 20, 20) == 0x0000ff && !flag);
     // Content outside the erased area and without erase stays.
     static const int some[4] = {0, 0, 10, 10}, corner[4] = {0, 0, 5, 5};
-    u64 dc = GetDC(top);
+    H dc = GetDC(top);
     FillRect(dc, (const int[4]){0, 0, 100, 100}, green);
     ReleaseDC(top, dc);
     repaint(top, 0, 0);
@@ -97,10 +98,16 @@ void mainCRTStartup(void) {
     own = 3;
     repaint(top, 0, 1);
     CHECK(11, erased == 1 && pixel(top, 50, 50) == 0x0000ff);
+#ifdef _M_IX86
+    // The desktop still draws the background of 32-bit dialogs itself.
+    (void)dialog, (void)dialog_asked, (void)CreateDialogIndirectParamW;
+    DestroyWindow(top);
+    ExitProcess(0);
+#endif
     // An empty dialog as a child asks for its brush.
     static const u16 template[] = {0, 0x5000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
-    u64 child = CreateDialogIndirectParamW(instance, template, top, dialog, 0);
+    H child = CreateDialogIndirectParamW(instance, template, top, dialog, 0);
     CHECK(12, child);
     UpdateWindow(child);
     CHECK(13, dialog_asked);

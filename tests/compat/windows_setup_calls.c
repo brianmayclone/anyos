@@ -124,7 +124,7 @@ void mainCRTStartup(void) {
     CHECK(SHGetStockIconInfo(3, 0x100, &icon) == 0x80070057);
 
     // The lists of the shell are objects and handles at once.
-    static const U images[] = {0x46eb5926, 0x4017582e, 0x98e8df9f, 0x5009aa8d}, other[] = {1, 2, 3, 4};
+    static const U images[] = {0x46eb5926, 0x4017582e, 0x99e8df9f, 0x5009aa8d}, other[] = {1, 2, 3, 4};
     typedef struct {
         U(CALL *query)(H, const void *, H *);
         U(CALL *add)(H);

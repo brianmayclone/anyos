@@ -38,6 +38,9 @@ API H C SendMessageA(H, U, H, H);
 API H C CallWindowProcW(Proc, H, U, H, H);
 API H C CallWindowProcA(Proc, H, U, H, H);
 API H C DefWindowProcW(H, U, H, H);
+#ifdef _M_IX86
+API H C GetDlgItem(H, int);
+#endif
 API int C GetClassNameW(H, W *, int);
 API int C DestroyWindow(H);
 API int C IsWindow(H);
@@ -152,6 +155,11 @@ void mainCRTStartup(void) {
             if (kind < 3) K(SendMessageW(plain, 0xd, 40, (H)t) == 4 && front == 1);
             SetWindowLongPtrW(plain, -4, (H)before);
         }
+        // Delphi uses the handle as the identifier.
+        K(SetWindowLongPtrW(plain, -12, plain) == 8 && GetWindowLongPtrW(plain, -12) == plain);
+#ifdef _M_IX86
+        K(GetDlgItem(par, (int)plain) == plain && !GetDlgItem(par, 8) && GetDlgItem(par, 7) == h);
+#endif
         base[1] = a.proc;
         a.proc = minea;
         a.inst = me;

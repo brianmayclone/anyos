@@ -442,8 +442,10 @@ static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, in
             if (m & 1) return image;
             return set_static_image(h, m == 0x170 ? w : l, 0) ? image : 0;
         }
-        int local = b || raw_owner(h);
+        int local = b || raw_owner(h), edit = b && !b->proc && b->edit;
         leave();
+        uintptr_t result;
+        if (edit && wxe_edit_line_message(h, m, w, l, wide, &result)) return result;
         PeerInfo peer;
         if (!local && peer_info(h, &peer))
             return peer_send((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, 0, UINT32_MAX, NULL);
@@ -552,8 +554,8 @@ static u32 child_serial(uintptr_t h) {
     return serial;
 }
 
-// A top-level window hears of its position as well. Its WM_SIZE and WM_MOVE
-// come from the desktop.
+// A top-level window hears of its position as well. Its WM_MOVE comes from
+// the desktop.
 static u32 root_serial(uintptr_t h) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -566,7 +568,14 @@ static u32 root_serial(uintptr_t h) {
 // A subclass consuming the latter must be able to suppress both.
 static void child_placed(uintptr_t h, uintptr_t data) {
     u32 serial = child_serial(h);
-    if (!serial || !data) return;
+    if (!data) return;
+    if (!serial) {
+        const WindowPos64 *root = (const WindowPos64 *)data;
+        u32 state, size;
+        if (root->hwnd == h && !(root->flags & 1) && (serial = root_serial(h)) && size_changed(h, &state, &size))
+            call_bound(h, serial, 5, state, size);
+        return;
+    }
     WindowPos64 p = *(const WindowPos64 *)data;
     if (p.hwnd != h) return;
     if (!(p.flags & 1)) // SIZE_MAXIMIZED for a zoomed document window

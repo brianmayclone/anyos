@@ -541,6 +541,7 @@ static u32 CALL present(Device *d, const Rect *src, const Rect *dst, u32 window,
             }
         }
         wxe_dc_dirty(dc);
+        wxe_window_drawn(window);
     }
     return ReleaseDC(window, dc) && valid ? 0 : LOST;
 }

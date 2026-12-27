@@ -1038,29 +1038,14 @@ EXPORT Handle CreateBitmap(int w, int h, unsigned planes, unsigned depth, const 
 // OBM_CHECKBOXES is a 4 by 3 strip of 13-pixel cells, also used to
 // measure classic checkboxes. Keep the system bitmap separate from
 // application RT_BITMAP identifiers and return a fresh DDB per load.
+#include "win32/check_boxes.h"
 Handle wxe_checkbox_bitmap(void) {
-  Handle id = bitmap(52, 39, 0);
+  Handle id = bitmap(CHECK_SHEET_W, CHECK_SHEET_H, 0);
   if (!id)
     return 0;
-  Image *sheet = &object(id)->image;
-  for (int j = 0; j < 39; ++j) {
-    Color *line = row(sheet, j);
-    int y = j % 13, kind = j / 13;
-    for (int i = 0; i < 52; ++i) {
-      int x = i % 13, state = i / 13;
-      int dx = x - 6, dy = y - 6, r2 = dx * dx + dy * dy;
-      Color fill = (state & 2) ? 0xc0c0c0 : 0xffffff;
-      Color ink = kind == 2 ? 0x808080 : 0;
-      if (kind == 1) {
-        line[i] = r2 > 36 ? 0xc0c0c0 : r2 >= 25 ? 0x404040
-                  : ((state & 1) && r2 <= 6) ? ink : fill;
-      } else {
-        int stroke = x < 6 ? x + 3 : 13 - x;
-        int check = x >= 3 && x <= 9 && y >= stroke && y <= stroke + 1;
-        line[i] = !x || !y || x == 12 || y == 12 ? 0x404040
-                  : ((state & 1) && check) ? ink : fill;
-      }
-    }
+  for (int j = 0; j < CHECK_SHEET_H; ++j) {
+    Color *line = row(&object(id)->image, j);
+    for (int i = 0; i < CHECK_SHEET_W; ++i) line[i] = check_sheet_pixel(i, j);
   }
   return id;
 }
@@ -1437,7 +1422,7 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
 static Color blend(Color source, Color dest, unsigned alpha, unsigned premult) {
   unsigned coverage = premult ? ((source >> 24) * alpha + 127) / 255 : alpha;
   unsigned result = 0;
-  for (int bit = 0; bit < 24; bit += 8) {
+  for (int bit = 0; bit < 32; bit += 8) { // the alpha of the target as well
     unsigned a = (source >> bit) & 255, b = (dest >> bit) & 255;
     unsigned c = (a * alpha + b * (255 - coverage) + 127) / 255;
     result |= (c > 255 ? 255 : c) << bit;
@@ -1963,9 +1948,16 @@ static int textout(Handle id, int x, int y, const void *s, int wide, int count,
       count++;
   }
   if (measure) {
-    box->right = box->left + count * 8;
-    box->bottom = box->top + 16;
-    return 16;
+    int lines = 1, units = 0, widest = 0;
+    for (int i = 0; i < count; ++i) {
+      unsigned c = wide ? ws[i] : bs[i];
+      if (c == '\n' && !(flags & 0x20)) ++lines, units = 0;
+      else if (c != '\r') ++units;
+      widest = max_i(widest, units);
+    }
+    box->right = box->left + widest * 8;
+    box->bottom = box->top + lines * 16;
+    return lines * 16;
   }
   Rect clip = dc_bounds(d, image_bounds(im));
   if (box) {

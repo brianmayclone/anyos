@@ -128,7 +128,8 @@ pub fn run(args: &str) {
         flags |= ui::WIN_FLAG_SKIP_TASKBAR;
     }
     // Hidden Win32 helpers must not take keyboard focus during creation.
-    let mut visible = style & WS_VISIBLE != 0;
+    let nothing = (width, height) == (1, 1) && style & WS_CAPTION == WS_CAPTION;
+    let mut visible = style & WS_VISIBLE != 0 && !nothing;
     if !visible || ex_style & WS_EX_NOACTIVATE != 0 {
         flags |= ui::WIN_FLAG_NO_ACTIVATE;
     }
@@ -518,7 +519,10 @@ pub fn run(args: &str) {
         let lent = surface.lent.load(Ordering::Acquire);
         let loan = (lent != 0 && surface.child_visibility(lent) == Some(true))
             .then(|| surface.child_rect(lent)).flatten();
-        let show = if lent != 0 { loan.is_some() } else { style & WS_VISIBLE != 0 };
+        // A main window without a size, as Delphi programs have one, is
+        // visible for the program only.
+        let nothing = dimensions == (1, 1) && style & WS_CAPTION == WS_CAPTION && !fullscreen;
+        let show = if lent != 0 { loan.is_some() } else { style & WS_VISIBLE != 0 && !nothing };
         let size = loan.map(|[x, y, w, h]| {
             let end = |at: u32, size: u32, own: u32| (at as i32 + size as i32).max(own as i32).max(1) as u32;
             (end(x, w, dimensions.0), end(y, h, dimensions.1))
