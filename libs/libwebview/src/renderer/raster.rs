@@ -798,6 +798,11 @@ fn inside_corner(px: i32, py: i32, cx: i32, cy: i32, r: i32) -> bool {
 struct LayerSampler<'a> {
     layer: &'a MaskLayer,
     gradient: Option<PlacedGradient>,
+    /// The direction of a linear gradient, and the color found last.
+    axis: (f32, f32, f32),
+    last: core::cell::Cell<(i32, u32)>,
+    /// Its colors, for large areas.
+    colors: Vec<u32>,
     entry: Option<&'a super::ImageEntry>,
     /// First tile, and where the artwork lies within each tile.
     tile: (i32, i32, i32, i32),
@@ -812,7 +817,7 @@ impl<'a> LayerSampler<'a> {
             }),
             _ => None,
         };
-        let mut sampler = Self { layer, gradient: None, entry, tile: (0, 0, 0, 0), art: (0, 0, 0, 0) };
+        let mut sampler = Self { layer, gradient: None, axis: (0.0, 0.0, 1.0), last: core::cell::Cell::new((-1, 0)), colors: Vec::new(), entry, tile: (0, 0, 0, 0), art: (0, 0, 0, 0) };
         match (&layer.image, entry) {
             (BackgroundImageVal::None, _) | (BackgroundImageVal::Url(_), None) => return sampler,
             _ => {}
@@ -836,7 +841,11 @@ impl<'a> LayerSampler<'a> {
         let (_, _, w, h) = sampler.tile;
         sampler.art = (0, 0, w, h);
         if let BackgroundImageVal::Gradient(gradient) = &layer.image {
-            sampler.gradient = Some(gradient.place(w, h, layer.current));
+            let placed = gradient.place(w, h, layer.current);
+            if let PlacedShape::Linear { angle } = placed.shape {
+                sampler.axis = gradient_axis(angle, w, h);
+            }
+            sampler.gradient = Some(placed);
         }
         // The viewport of a vector takes the size, its artwork keeps the ratio.
         if let (BackgroundImageVal::Url(src), Some(entry)) = (&layer.image, entry.filter(|_| !free)) {
@@ -871,7 +880,7 @@ impl<'a> LayerSampler<'a> {
             BackgroundImageVal::Gradient(_) => {
                 let Some(gradient) = &self.gradient else { return 0 };
                 let at = match gradient.shape {
-                    PlacedShape::Linear { angle } => gradient_position(angle, tiled_x, tiled_y, w, h),
+                    PlacedShape::Linear { .. } => gradient_position(self.axis, tiled_x, tiled_y, w, h),
                     PlacedShape::Radial { center, radii } => ellipse_position(
                         ellipse_component_sq((tiled_x - center[0]) as i64, radii[0] as i64),
                         ellipse_component_sq((tiled_y - center[1]) as i64, radii[1] as i64),
@@ -879,7 +888,17 @@ impl<'a> LayerSampler<'a> {
                     PlacedShape::Conic { from, center } =>
                         conic_gradient_position(from, tiled_x - center[0], tiled_y - center[1]),
                 };
-                interpolate_gradient_color(&gradient.stops, at)
+                let at = at.clamp(0, 10000);
+                if let Some(&color) = self.colors.get(at as usize) {
+                    return color;
+                }
+                let (known, color) = self.last.get();
+                if at == known {
+                    return color;
+                }
+                let color = interpolate_gradient_color(&gradient.stops, at);
+                self.last.set((at, color));
+                color
             }
         }
     }
@@ -929,7 +948,7 @@ fn paint_layer(
     (draw_x, draw_y): (i32, i32),
     clip: (i32, i32, i32, i32),
 ) {
-    let sampler = LayerSampler::new(images, layer);
+    let mut sampler = LayerSampler::new(images, layer);
     let x0 = draw_x.max(clip.0).max(0);
     let y0 = draw_y.max(clip.1).max(0);
     let x1 = draw_x.saturating_add(cmd.src_w).min(clip.0.saturating_add(clip.2)).min(stride as i32);
@@ -948,6 +967,9 @@ fn paint_layer(
             }
         }
         return;
+    }
+    if let Some(gradient) = &sampler.gradient {
+        sampler.colors = Ramp::new(&gradient.stops, (x1 - x0).max(0) as i64 * (y1 - y0).max(0) as i64).colors;
     }
     for y in y0..y1 {
         for x in x0..x1 {
@@ -1066,8 +1088,7 @@ fn quarter_turn(angle: f32) -> Option<i32> {
     (whole as f32 == angle && whole % 90 == 0).then(|| whole.rem_euclid(360))
 }
 
-fn gradient_position(angle: f32, x: i32, y: i32, w: i32, h: i32) -> i32 {
-    let (dx, dy, length) = gradient_axis(angle, w, h);
+fn gradient_position((dx, dy, length): (f32, f32, f32), x: i32, y: i32, w: i32, h: i32) -> i32 {
     let dot = (x as f32 + 0.5 - w as f32 * 0.5) * dx
         + (y as f32 + 0.5 - h as f32 * 0.5) * dy;
     ((0.5 + dot / length) * 10000.0) as i32
@@ -1375,6 +1396,33 @@ fn fill_linear_gradient_buf(
     );
 }
 
+/// The colors of a gradient at positions from 0 to 10000. Large areas look
+/// them up, with the same result.
+struct Ramp<'a> {
+    stops: &'a [crate::style::GradientStop],
+    colors: Vec<u32>,
+}
+
+impl<'a> Ramp<'a> {
+    fn new(stops: &'a [crate::style::GradientStop], pixels: i64) -> Self {
+        let colors = if pixels >= 32768 {
+            (0..=10000).map(|at| interpolate_gradient_color(stops, at)).collect()
+        } else {
+            Vec::new()
+        };
+        Self { stops, colors }
+    }
+
+    #[inline]
+    fn color(&self, at: i32) -> u32 {
+        let at = at.clamp(0, 10000);
+        match self.colors.get(at as usize) {
+            Some(&color) => color,
+            None => interpolate_gradient_color(self.stops, at),
+        }
+    }
+}
+
 /// Measured from the middle of the pixel `delta` pixels after the center.
 fn ellipse_component_sq(delta: i64, radius: i64) -> i64 {
     let normalized = (2 * delta + 1).abs().min(2 * radius) * 5000 / radius;
@@ -1448,6 +1496,7 @@ fn fill_radial_gradient_buf(
     let radius = radii[0] as i64;
 
     let cpu = |dest: *mut u32, pitch: u32| unsafe {
+        let ramp = Ramp::new(stops, (x1 - x0) as i64 * (y1 - y0) as i64);
         for py in y0..y1 {
             let dy = 2 * (py - cy) as i64 + 1;
             let row = dest.add((py-y0) as usize * pitch as usize);
@@ -1456,7 +1505,7 @@ fn fill_radial_gradient_buf(
                 // In 512ths of a pixel, so that small circles stay round.
                 let dist = isqrt_i64((dx * dx + dy * dy).saturating_mul(1 << 16));
                 let t = (dist.saturating_mul(10000) / (radius << 9)).min(10000) as i32;
-                let color = interpolate_gradient_color(stops, t);
+                let color = ramp.color(t);
                 blend_pixel(row.add((px-x0) as usize), color);
             }
         }
@@ -1491,9 +1540,10 @@ fn fill_conic_gradient_buf(
     let x1 = x.saturating_add(w).min(clip_x.saturating_add(clip_w)).min(stride as i32);
     let y1 = y.saturating_add(h).min(clip_y.saturating_add(clip_h)).min(buf_h as i32);
     let (cx, cy) = (x + center[0], y + center[1]);
+    let ramp = Ramp::new(stops, (x1 - x0).max(0) as i64 * (y1 - y0).max(0) as i64);
     for py in y0..y1 {
         for px in x0..x1 {
-            let color = interpolate_gradient_color(stops, conic_gradient_position(from, px - cx, py - cy));
+            let color = ramp.color(conic_gradient_position(from, px - cx, py - cy));
             unsafe { blend_pixel(buf.add(py as usize * stride as usize + px as usize), color) };
         }
     }
