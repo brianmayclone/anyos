@@ -6,6 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - **Surf, web pages:** pages that choose their look with *true* and *false* now get both. The switches of MediaMarkt and Saturn were bare circles before.
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
+- **Back to the Future: The Game, episode 5** starts. A Windows function was missing for 32-bit programs, and Steam showed "Application load error".
 
 ## 0.5.6640 (2026-12-27)
 
