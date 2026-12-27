@@ -159,7 +159,7 @@ pub fn set_kernel_stack_for_cpu(cpu_id: usize, rsp0: u64) {
         // Guard: RSP0 must be in kernel higher-half and non-zero.
         // A corrupt RSP0 causes the CPU to load a garbage stack on Ring 3→0
         // transitions, leading to an unrecoverable ISR infinite loop with IF=0.
-        if rsp0 == 0 || rsp0 < 0xFFFF_FFFF_8000_0000 {
+        if !crate::memory::stacks::plausible(rsp0) {
             // Print via direct UART (lock-free) — this is a critical bug
             unsafe {
                 use crate::arch::x86::port::{inb, outb};

@@ -110,6 +110,15 @@ pub(crate) const KERNEL_ADDR_MIN: u64 = 0xFFFF_FFFF_8000_0000;
 #[cfg(target_arch = "aarch64")]
 pub(crate) const KERNEL_ADDR_MIN: u64 = 0xFFFF_0000_8000_0000;
 
+/// Whether a kernel stack may have this address.
+#[inline]
+pub(crate) fn is_stack_address(addr: u64) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return crate::memory::stacks::plausible(addr);
+    #[cfg(target_arch = "aarch64")]
+    return addr >= KERNEL_ADDR_MIN;
+}
+
 /// Valid kernel code PC range (architecture-specific).
 #[cfg(target_arch = "x86_64")]
 const KERNEL_PC_MIN: u64 = 0xFFFF_FFFF_8010_0000;
@@ -1094,7 +1103,7 @@ impl Scheduler {
         let t = &self.threads[idx];
         let pc = t.context.get_pc();
         let sp = t.context.get_sp();
-        if !(pc >= KERNEL_PC_MIN && pc < KERNEL_PC_MAX && sp >= KERNEL_ADDR_MIN) {
+        if !(pc >= KERNEL_PC_MIN && pc < KERNEL_PC_MAX && is_stack_address(sp)) {
             return false;
         }
         if t.is_user {
@@ -2085,14 +2094,14 @@ impl Scheduler {
             let idx = self.find_idx(tid)?;
             let t = &mut self.threads[idx];
             let ctx = &t.context;
-            let reason = if t.kernel_stack_top() < KERNEL_ADDR_MIN {
+            let reason = if !is_stack_address(t.kernel_stack_top()) {
                 "KSTACK_BAD"
             } else if ctx.canary != crate::task::context::CANARY_MAGIC {
                 "CANARY_DEAD"
             } else if ctx.checksum != ctx.compute_checksum() {
                 "CHECKSUM_FAIL"
             } else if !(KERNEL_PC_MIN..KERNEL_PC_MAX).contains(&ctx.get_pc())
-                || ctx.get_sp() < KERNEL_ADDR_MIN
+                || !is_stack_address(ctx.get_sp())
             {
                 "RANGE_BAD"
             } else {

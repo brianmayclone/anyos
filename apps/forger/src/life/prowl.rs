@@ -27,7 +27,7 @@ pub(super) fn approach(c: &mut Creature, world: &World, who: &Person, others: Ot
             let back = normalize([-who.ahead[0], 0.0, -who.ahead[2]]);
             let side = [-back[2], 0.0, back[0]];
             let hand = if dot(side, to) < 0.0 { 1.0 } else { -1.0 };
-            let goal = if looks > 0.0 { add(scale(side, hand * 10.0), scale(back, -1.0)) } else { scale(back, 6.0) };
+            let goal = if looks > 0.0 { add(scale(side, hand * 10.0), scale(back, 2.5)) } else { scale(back, 6.0) };
             let at = add(who.pos, goal);
             let (x, z) = (floor(at[0]), floor(at[2]));
             let y = super::ground(world, x, z)?;

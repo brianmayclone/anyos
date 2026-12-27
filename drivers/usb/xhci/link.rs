@@ -35,6 +35,11 @@ pub(super) fn reset(portsc: u32, enabled: bool, super_speed: bool, attempts: u8)
     }
 }
 
+/// Every second attempt first asks a USB 1 or 2 device in the way of Windows.
+pub(super) fn greets(super_speed: bool, attempts: u8) -> bool {
+    !super_speed && attempts != 0 && attempts % 2 == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,5 +53,13 @@ mod tests {
         assert_eq!(reset(1, false, true, 1), Reset::Port);
         assert_eq!(reset(1 | 6 << 5, false, true, 1), Reset::Warm);
         assert_eq!(reset(3, true, false, 5), Reset::Port);
+    }
+
+    #[test]
+    fn a_usb2_device_is_asked_in_both_ways() {
+        // The attempts of RootPort::scan
+        let ways = [1, 2, 3, 10, 20, 40].map(|n| greets(false, n));
+        assert_eq!(ways, [false, true, false, true, true, true]);
+        assert!(![1, 2, 3, 10].iter().any(|&n| greets(true, n)));
     }
 }

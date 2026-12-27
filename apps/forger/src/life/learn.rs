@@ -55,6 +55,8 @@ pub struct Lore {
     /// By master.
     pub helpers: BTreeMap<u32, Apprentice>,
     pub tactics: tactics::Tactics,
+    /// Nights this world has seen. The first ones are quiet.
+    pub nights: u16,
 }
 
 impl Lore {

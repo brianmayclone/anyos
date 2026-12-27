@@ -33,6 +33,14 @@ pub enum Sign {
     Catches(Cell),
 }
 
+/// A burning campfire as a saved world keeps it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Fire {
+    pub at: Cell,
+    pub left: f32,
+    pub food: Option<(block::Id, f32)>,
+}
+
 pub struct Hearths {
     left: BTreeMap<Cell, f32>,
     /// Food on the spits and how far it is, 0 to 1.
@@ -43,6 +51,18 @@ pub struct Hearths {
 impl Hearths {
     pub fn new(seed: u32) -> Self {
         Self { left: BTreeMap::new(), spits: BTreeMap::new(), random: Random(seed ^ 0xCA3F) }
+    }
+
+    pub fn kept(&self) -> Vec<Fire> {
+        let cold = self.spits.keys().filter(|c| !self.left.contains_key(*c)).map(|c| (*c, LOG));
+        self.left.iter().map(|(c, left)| (*c, *left)).chain(cold).map(|(at, left)| Fire { at, left, food: self.spits.get(&at).copied() }).collect()
+    }
+
+    pub fn restore(&mut self, fires: &[Fire]) {
+        for f in fires {
+            self.left.insert(f.at, f.left);
+            self.spits.extend(f.food.map(|food| (f.at, food)));
+        }
     }
 
     /// Use what is in a hand on a campfire. `None` if that does nothing, else

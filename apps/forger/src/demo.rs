@@ -5,6 +5,8 @@ use crate::state::GameState;
 
 pub mod lastrail;
 pub mod light;
+#[path = "demo/siege.rs"]
+pub mod siege;
 #[cfg(any(target_os = "none", feature = "native"))]
 #[path = "demo/night.rs"]
 pub mod night;
@@ -197,6 +199,7 @@ enum Scene {
     /// The bed of the host.
     #[cfg(any(target_os = "none", feature = "native"))]
     Night([i32; 3]),
+    Siege([i32; 3]),
     Together,
     /// Bottom of a pit.
     Burrow([i32; 3]),
@@ -557,6 +560,10 @@ impl Demo {
             #[cfg(any(target_os = "none", feature = "native"))]
             Scene::Night(bed) => {
                 night::work(s, second, second != self.stage, bed);
+                self.stage = second;
+            }
+            Scene::Siege(at) => {
+                siege::work(s, second, second != self.stage, at);
                 self.stage = second;
             }
             Scene::Ice => {

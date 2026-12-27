@@ -101,7 +101,7 @@ pub fn enable_pcid() {
 }
 
 /// Page table entry flag: page is present in physical memory.
-const PAGE_PRESENT: u64 = 1 << 0;
+pub(crate) const PAGE_PRESENT: u64 = 1 << 0;
 /// Page table entry flag: page is writable.
 const PAGE_WRITABLE: u64 = 1 << 1;
 /// Page table entry flag: page is accessible from Ring 3 (user mode).

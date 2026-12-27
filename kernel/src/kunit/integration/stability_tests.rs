@@ -39,6 +39,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "files_kept_after_last_program",
             run: crate::fs::vfs::mapped_test::test,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "kernel_stacks_return_memory",
+            run: test_kernel_stacks,
+        },
         TestCase {
             name: "large_anonymous_file",
             run: crate::fs::vfs::shm_test::test,
@@ -231,8 +236,8 @@ fn test_tss_rsp0(ctx: &mut TestContext) {
     // the heap or stack of whatever happens to be at that address.
     let rsp0 = hal::get_kernel_stack_for_cpu(0);
     ctx.expect_true(
-        rsp0 >= scheduler::KERNEL_ADDR_MIN,
-        "the kernel stack must be in the kernel half",
+        scheduler::is_stack_address(rsp0),
+        "TSS.RSP0 must be a kernel stack address",
     );
     ctx.expect_true(
         rsp0 & 0xF == 0,
@@ -252,7 +257,7 @@ fn test_syscall_msr_rsp(ctx: &mut TestContext) {
     let cached_rsp = crate::arch::x86::syscall_msr::get_kernel_rsp(0);
     if cached_rsp != 0 {
         ctx.expect_true(
-            cached_rsp >= 0xFFFF_FFFF_8000_0000,
+            scheduler::is_stack_address(cached_rsp),
             "if SYSCALL kernel RSP is set it must be in higher-half",
         );
     } else {
@@ -267,7 +272,7 @@ fn test_syscall_msr_rsp(ctx: &mut TestContext) {
     let msr_rsp = crate::arch::x86::syscall_msr::get_kernel_rsp_via_msr();
     if msr_rsp != 0 {
         ctx.expect_true(
-            msr_rsp >= 0xFFFF_FFFF_8000_0000,
+            scheduler::is_stack_address(msr_rsp),
             "live SYSCALL MSR kernel RSP must be in higher-half if non-zero",
         );
     } else {
@@ -278,6 +283,51 @@ fn test_syscall_msr_rsp(ctx: &mut TestContext) {
 #[cfg(not(target_arch = "x86_64"))]
 fn test_syscall_msr_rsp(ctx: &mut TestContext) {
     ctx.expect_true(true, "syscall MSR check skipped on non-x86_64");
+}
+
+/// The memory of many stacks is free after they are gone, and stacks at used
+/// addresses have memory of their own.
+#[cfg(target_arch = "x86_64")]
+fn test_kernel_stacks(ctx: &mut TestContext) {
+    use crate::memory::{address::VirtAddr, physical, stacks, virtual_mem};
+    const SIZE: usize = 512 * 1024;
+    const COUNT: usize = 100;
+    let round = |ctx: &mut TestContext, mark: u64| {
+        let stacks: Vec<_> = (0..COUNT).filter_map(|_| stacks::KernelStack::alloc(SIZE)).collect();
+        ctx.expect_true(stacks.len() == COUNT, "there is memory for all stacks");
+        let words = |stack: &stacks::KernelStack| {
+            let start = stack.as_ptr() as usize;
+            [(start + 4096) as *mut u64, (start + SIZE - 8) as *mut u64]
+        };
+        for (i, stack) in stacks.iter().enumerate() {
+            for word in words(stack) {
+                // SAFETY: both words belong to the stack, nobody else has it.
+                unsafe { word.write_volatile(mark + i as u64) };
+            }
+        }
+        let kept = stacks.iter().enumerate().all(|(i, stack)| {
+            words(stack).iter().all(|word| unsafe { word.read_volatile() } == mark + i as u64)
+        });
+        ctx.expect_true(kept, "no two stacks share memory");
+        let guarded = stacks.iter().all(|stack| {
+            let lowest = virtual_mem::read_pte(VirtAddr::new(stack.as_ptr() as u64));
+            lowest & virtual_mem::PAGE_PRESENT == 0 && lowest & virtual_mem::PTE_GUARD != 0
+        });
+        ctx.expect_true(guarded, "the lowest page of a stack is missing");
+    };
+    // Once before, for the tables of the addresses, which stay.
+    round(ctx, 1000);
+    stacks::release_warm();
+    let before = physical::free_frames();
+    for turn in 2..6 {
+        round(ctx, turn * 1000);
+    }
+    stacks::release_warm();
+    let lost = before.saturating_sub(physical::free_frames());
+    // Other threads may take a little meanwhile. One round needs 12700.
+    ctx.expect_true(lost < 1000, "the memory of the stacks is free again");
+    ctx.expect_true(stacks::KernelStack::alloc(SIZE + 1).is_none(), "whole pages only");
+    ctx.expect_true(stacks::KernelStack::alloc(4 << 20).is_none(), "not more than one table");
 }
 
 fn test_idle_stack(ctx: &mut TestContext) {

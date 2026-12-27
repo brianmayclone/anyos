@@ -230,7 +230,7 @@ Read the current clipboard contents. Returns the actual byte count written to `o
 |-----------|------|-------------|
 | out_ptr | `*mut u8` | Buffer to receive clipboard data |
 | out_cap | `u32` | Capacity of the output buffer in bytes |
-| out_format | `*mut u32` | Receives the clipboard format (0 = text/plain, 1 = text/uri-list) |
+| out_format | `*mut u32` | Receives the clipboard format (0 = text/plain, 1 = text/uri-list, 3 = text/plain that must not be kept, such as a password) |
 | **Returns** | `u32` | Actual byte count (0 if empty) |
 
 ### `get_window_position(channel_id, sub_id, window_id, out_x, out_y) -> u32`

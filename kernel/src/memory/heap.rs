@@ -710,6 +710,10 @@ unsafe fn grow_heap(min_bytes: usize) -> bool {
 
     // Check physical memory availability (keep 256 frames = 1 MiB reserve)
     let pages_needed = growth / FRAME_SIZE;
+    #[cfg(target_arch = "x86_64")]
+    if physical::free_frames() < pages_needed + 256 {
+        crate::memory::stacks::release_warm();
+    }
     if physical::free_frames() < pages_needed + 256 {
         // Try smaller growth
         let available = physical::free_frames().saturating_sub(256);

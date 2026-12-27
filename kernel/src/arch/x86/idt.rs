@@ -263,7 +263,7 @@ fn dump_iretq_frame(frame: &InterruptFrame) {
         saved_rsp
     );
     // Validate saved_rsp is in kernel higher-half and aligned
-    if saved_rsp < 0xFFFF_FFFF_8000_0000 || saved_rsp & 0x7 != 0 {
+    if !crate::memory::stacks::plausible(saved_rsp) || saved_rsp & 0x7 != 0 {
         crate::serial_println!("  >>> Invalid RSP for IRETQ frame (not kernel-aligned)");
         return;
     }
@@ -324,7 +324,7 @@ pub extern "C" fn bad_kernel_iret_recovery(frame_rsp: u64, source: u32) -> ! {
     uart_put_hex(frame_rsp);
     uart_puts(b"\n");
 
-    if frame_rsp >= 0xFFFF_FFFF_8000_0000 && frame_rsp & 7 == 0 {
+    if crate::memory::stacks::plausible(frame_rsp) && frame_rsp & 7 == 0 {
         let words = frame_rsp as *const u64;
         unsafe {
             let labels: [&[u8]; 5] = [b"RIP", b"CS ", b"RFL", b"RSP", b"SS "];
@@ -1105,7 +1105,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
     // ANY function call or serial_println! will loop forever with IF=0.
     // Check the frame pointer itself — it must be in kernel higher-half.
     let frame_addr = frame as *const InterruptFrame as u64;
-    if frame_addr < 0xFFFF_FFFF_8000_0000 || frame_addr > 0xFFFF_FFFF_F000_0000 {
+    if !crate::memory::stacks::plausible(frame_addr) || frame_addr > 0xFFFF_FFFF_F000_0000 {
         // Stack is garbage — print via lock-free direct UART and halt.
         // DO NOT call any Rust functions (they need a valid stack).
         unsafe {
@@ -1234,7 +1234,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             uart_puts(b"  >>> TSS.RSP0 is OUTSIDE kernel stack bounds!\n");
         }
         // Check stack canary for current thread
-        if stack_bottom != 0 && stack_bottom >= 0xFFFF_FFFF_8000_0000 {
+        if crate::memory::stacks::plausible(stack_bottom) {
             let canary = unsafe { *(stack_bottom as *const u64) };
             if canary != crate::task::thread::STACK_CANARY {
                 uart_puts(b"  >>> STACK CANARY DEAD! canary=");
@@ -1444,7 +1444,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 }
             }
             // Dump stack (only if RSP is aligned and in kernel range)
-            if frame.rsp >= 0xFFFF_FFFF_8000_0000
+            if crate::memory::stacks::plausible(frame.rsp)
                 && frame.rsp < 0xFFFF_FFFF_F000_0000
                 && frame.rsp & 7 == 0
             {
@@ -1459,7 +1459,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             crate::serial_println!("  RBP chain:");
             let mut bp = frame.rbp;
             for _ in 0..8 {
-                if bp < 0xFFFF_FFFF_8000_0000 || bp > 0xFFFF_FFFF_D100_0000 {
+                if !crate::memory::stacks::plausible(bp) || bp > 0xFFFF_FFFF_D100_0000 {
                     break;
                 }
                 if bp & 7 != 0 {
@@ -2281,7 +2281,7 @@ pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
                 let tss_rsp0 = crate::arch::x86::tss::get_kernel_stack_for_cpu(cpu_id);
                 let (stack_bottom, stack_top) = crate::task::scheduler::get_stack_bounds(cpu_id);
                 // Check 1: RSP0 must be in kernel higher-half
-                let rsp0_range_bad = tss_rsp0 == 0 || tss_rsp0 < 0xFFFF_FFFF_8000_0000;
+                let rsp0_range_bad = !crate::memory::stacks::plausible(tss_rsp0);
                 // Check 2: RSP0 must be within the current thread's stack bounds.
                 // If RSP0 points to a different thread's freed stack, the next
                 // ring 3→0 transition pushes the frame to wrong memory → garbled.
@@ -2306,7 +2306,7 @@ pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
                     uart_put_hex(stack_top);
                     uart_puts(b"]\n");
                     // Attempt repair: use the per-CPU stack bounds (set by scheduler)
-                    if stack_top >= 0xFFFF_FFFF_8000_0000 {
+                    if crate::memory::stacks::plausible(stack_top) {
                         crate::arch::x86::tss::set_kernel_stack_for_cpu(cpu_id, stack_top);
                         crate::arch::x86::syscall_msr::set_kernel_rsp(cpu_id, stack_top);
                         uart_puts(b"  REPAIRED RSP0=");
@@ -2322,7 +2322,7 @@ pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
             // This closes the blind spot where set_kernel_rsp had no validation.
             if crate::task::scheduler::cpu_has_active_thread(cpu_id) {
                 let percpu_rsp = crate::arch::x86::syscall_msr::get_kernel_rsp(cpu_id);
-                if percpu_rsp != 0 && percpu_rsp < 0xFFFF_FFFF_8000_0000 {
+                if percpu_rsp != 0 && !crate::memory::stacks::plausible(percpu_rsp) {
                     let tid = crate::task::scheduler::debug_current_tid();
                     uart_puts(b"\n!!!PERCPU.kernel_rsp CORRUPT cpu=");
                     uart_put_dec(cpu_id as u32);
@@ -2333,7 +2333,7 @@ pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
                     uart_putc(b'\n');
                     // Repair from per-CPU stack bounds
                     let (_, stack_top) = crate::task::scheduler::get_stack_bounds(cpu_id);
-                    if stack_top >= 0xFFFF_FFFF_8000_0000 {
+                    if crate::memory::stacks::plausible(stack_top) {
                         crate::arch::x86::syscall_msr::set_kernel_rsp(cpu_id, stack_top);
                         uart_puts(b"  REPAIRED PERCPU.kernel_rsp=");
                         uart_put_hex(stack_top);
@@ -2348,7 +2348,7 @@ pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
             // heap memory (which causes the garbled InterruptFrame crashes).
             if crate::task::scheduler::cpu_has_active_thread(cpu_id) {
                 let (stack_bottom, _) = crate::task::scheduler::get_stack_bounds(cpu_id);
-                if stack_bottom >= 0xFFFF_FFFF_8000_0000 {
+                if crate::memory::stacks::plausible(stack_bottom) {
                     let canary = unsafe { *(stack_bottom as *const u64) };
                     if canary != crate::task::thread::STACK_CANARY {
                         let tid = crate::task::scheduler::debug_current_tid();

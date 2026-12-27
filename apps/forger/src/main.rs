@@ -553,6 +553,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--night") {
                 s.demo = Some(demo::night::night(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--siege") {
+                s.demo = Some(demo::siege::siege(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--bedside") {
                 demo::bedside::bedside(s);
             }

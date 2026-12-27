@@ -15,6 +15,7 @@ static SEQUENCE: AtomicU16 = AtomicU16::new(0);
 mod dock_icon;
 mod background;
 mod buttons;
+mod clipboard;
 mod crossing;
 mod xi;
 mod drawable;
@@ -255,6 +256,8 @@ struct Display {
     crossings: crossing::Crossings,
     keyboard_grab: Option<(u32, bool)>,
     selection_events: protocol::SelectionEvents,
+    /// Events for the bridge to the clipboard, which has no socket.
+    notices: RefCell<Vec<[u8; 32]>>,
     gc: BTreeMap<u32, GraphicsContext>,
     pixels: Vec<u32>,
     reduced: Vec<u32>,
@@ -265,6 +268,13 @@ struct Display {
 }
 
 impl Display {
+    fn notice(&self, event: [u8; 32]) {
+        let mut notices = self.notices.borrow_mut();
+        if notices.len() < 256 {
+            notices.push(event);
+        }
+    }
+
     fn deliver_selection(&self, fd: u32, seq: u16, event: &protocol::SelectionEvent) -> Result<()> {
         match *event {
             protocol::SelectionEvent::Core(client, mut packet) if client == self.base => {
@@ -2514,8 +2524,12 @@ fn shared_memory(
 impl Connection {
     fn new(socket: Socket, base: u32) -> Self {
         let local = transport::is_local(socket.0);
+        Self::with(Some(socket), local, base)
+    }
+
+    fn with(socket: Option<Socket>, local: bool, base: u32) -> Self {
         Self {
-            socket: Some(socket),
+            socket,
             base,
             display: Display {
                 base,
@@ -2533,7 +2547,21 @@ impl Connection {
         }
     }
 
+    /// A participant inside of this server.
+    fn unseen(base: u32, window: u32) -> Self {
+        let mut connection = Self::with(None, false, base);
+        connection.ready = true;
+        connection.display.tree = Drawables::unlisted(window);
+        connection
+    }
+
     fn deliver_selection(&self, event: &protocol::SelectionEvent) {
+        if self.base == clipboard::BASE {
+            if let protocol::SelectionEvent::Core(clipboard::BASE, packet) = event {
+                self.display.notice(*packet);
+            }
+            return;
+        }
         if let Some(socket) = self.socket.as_ref().filter(|_| self.ready) {
             // A disappearing listener must not disconnect the requesting client.
             // Its socket is retired by the regular server poll.
@@ -2614,7 +2642,12 @@ impl Connection {
                         }
                     }
                 }
-                if matches!(request[0], 22..=24) {
+                if clipboard::is_for_bridge(request) && before.iter_mut().chain(after.iter_mut())
+                    .find(|c| c.base == clipboard::BASE)
+                    .is_some_and(|c| clipboard::request(&mut c.display, request))
+                {
+                    // Done.
+                } else if matches!(request[0], 22..=24) {
                     let valid = |win| {
                         let base = win & !protocol::RESOURCE_MASK;
                         let is_window = |d: &Display| {
@@ -2810,7 +2843,13 @@ pub(super) fn serve(
     let mut last_traffic = last_frame;
     let mut last_desktop = last_frame;
     let mut background = background::Background::default();
+    let mut clipboard = clipboard::Bridge::default();
     loop {
+        if clients.iter().all(|c| c.base == clipboard::BASE) && !clients.is_empty() {
+            clients.clear();
+            selections = protocol::Selections::default();
+            clipboard = clipboard::Bridge::default();
+        }
         // A console installer can run for minutes before XOpenDisplay.
         // Splash screens and toolkit probes may disconnect during updates.
         // Keep polling Mesa in both cases, even with no X11 connections.
@@ -2821,7 +2860,7 @@ pub(super) fn serve(
             next = 1;
         }
         if let Some(socket) = listener.accept_local() {
-            if clients.len() >= MAX_X11_CLIENTS {
+            if clients.iter().filter(|c| c.base != clipboard::BASE).count() >= MAX_X11_CLIENTS {
                 refuse_connection(socket.0);
             } else {
                 while clients.iter().any(|c| c.base == (next << 21)) {
@@ -2945,6 +2984,7 @@ pub(super) fn serve(
             }
             index += 1;
         }
+        clipboard.step(now, &mut clients, &mut selections);
         background.check(now, &clients, child, application);
         let visible = clients.iter().any(|c| c.display.visible());
         if visible && (!pending || now.wrapping_sub(last_frame) >= 16) {
@@ -2962,6 +3002,7 @@ pub(super) fn serve(
                 return Ok(());
             }
             background.observe(now, &clients);
+            clipboard.observe(now, &mut clients, &mut selections);
             for client in &mut clients {
                 let Some(socket) = client.socket.as_ref() else {
                     for view in client.display.views.values() {

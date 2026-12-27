@@ -1028,6 +1028,12 @@ pub fn handle_dll_demand_page(vaddr: u64) -> bool {
     for dll in dlls.iter() {
         let dll_end = dll.base_vaddr + (dll.total_pages as u64) * PAGE_SIZE;
         if page_base >= dll.base_vaddr && page_base < dll_end {
+            // Another thread of the program was faster while this one waited for
+            // the lock, and may have written there since. Whoever maps pages
+            // here holds the lock, so the entry cannot appear later.
+            if virtual_mem::read_pte(VirtAddr::new(page_base)) & virtual_mem::PAGE_PRESENT != 0 {
+                return true;
+            }
             let page_idx = ((page_base - dll.base_vaddr) / PAGE_SIZE) as usize;
             let ro_count = dll.ro_pages.len();
             let data_count = dll.data_page_count as usize;

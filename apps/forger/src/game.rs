@@ -205,6 +205,7 @@ fn simulate(s: &mut crate::state::GameState) {
         if let Some(client) = s.session.guest() {
             client.send(crate::net::protocol::ToServer::Rescue);
         }
+        s.sim.life.spare(crate::net::server::HOST);
         s.vitals.rescue();
         s.rescue_notice = 180;
         s.mining_active = false;
@@ -313,6 +314,7 @@ fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) 
 fn look_from_outside(s: &mut crate::state::GameState, now: u32) -> [f32; 3] {
     use crate::math::{scale, sin_cos};
     let (x, y, z) = s.player.eye_position();
+    let [ox, oy, oz] = [x, y, z];
     let world = &s.sim.world;
     if let Some((_, course)) = s.player.seat {
         s.player.yaw = s.chase.turn(|x, y, z| world.is_solid(x, y, z), [x, y, z], [s.player.yaw, s.player.pitch], course, now);
@@ -330,7 +332,9 @@ fn look_from_outside(s: &mut crate::state::GameState, now: u32) -> [f32; 3] {
     let [cx, cy, cz] = [x, y, z].map(player::floor);
     let air = (cy..cy + 40).find(|&up| world.get_block(cx, up, cz) == block::AIR);
     let roof = air.filter(|_| s.player.seat.is_none()).map_or(f32::MAX, |up| up as f32 - 0.4);
-    s.chase.follow(|x, y, z| world.is_solid(x, y, z), [x, y, z], back, most, roof, now)
+    let at = s.chase.follow(|x, y, z| world.is_solid(x, y, z), [x, y, z], back, most, roof, now);
+    // Between walls the camera would end up in the vehicle.
+    if s.chase.cramped() && s.player.seat.is_some() { [ox, oy, oz] } else { at }
 }
 
 fn show_movers(s: &mut crate::state::GameState, now: u32) {
@@ -686,6 +690,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             &s.vitals,
             s.renderer.under,
             s.mouse_captured || s.diary.is_some() || s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
+            s.campaign.is_some(),
             s.rescue_notice > 0 && s.campaign.as_ref().is_none_or(|c| c.tale.is_none()),
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,

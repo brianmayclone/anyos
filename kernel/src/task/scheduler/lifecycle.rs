@@ -167,7 +167,7 @@ where
         }
     } else {
         let idle_st = PER_CPU_IDLE_STACK_TOP[cpu_id].load(Ordering::Relaxed);
-        if idle_st >= super::KERNEL_ADDR_MIN {
+        if super::is_stack_address(idle_st) {
             crate::arch::hal::set_kernel_stack_for_cpu(cpu_id, idle_st);
             idle_stack_top = idle_st;
         }
@@ -203,7 +203,7 @@ fn enter_idle_recovery(
 
     #[cfg(target_arch = "x86_64")]
     crate::arch::x86::idt::finish_fault_recovery(cpu_id);
-    if idle_stack_top >= super::KERNEL_ADDR_MIN {
+    if super::is_stack_address(idle_stack_top) {
         unsafe {
             #[cfg(target_arch = "x86_64")]
             core::arch::asm!(

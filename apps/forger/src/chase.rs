@@ -13,6 +13,9 @@ const SOON: [f32; 8] = [0.0, 0.12, 0.25, 0.4, 0.6, 0.8, 1.0, 1.2];
 const CALM: f32 = 0.8;
 /// A view from nearer than this shows little but walls.
 const NARROW: f32 = 3.0;
+/// Nearer than this it is within the vehicle, from here on outside again.
+const CRAMPED: f32 = 1.6;
+const FREE: f32 = 2.8;
 /// Seconds without the mouse before the view may turn by itself.
 const QUIET: f32 = 1.2;
 
@@ -56,6 +59,7 @@ pub struct Chase {
     gaze: Option<[f32; 2]>,
     quiet: f32,
     turns: bool,
+    inside: bool,
 }
 
 /// The short way round.
@@ -101,6 +105,13 @@ fn way(solid: &impl Fn(i32, i32, i32) -> bool, from: V3, to: V3, most: f32) -> f
 }
 
 impl Chase {
+    /// Whether there is so little room that a view from the seat is better.
+    /// It takes clearly more room to go out again.
+    pub fn cramped(&mut self) -> bool {
+        self.inside = self.reach.is < if self.inside { FREE } else { CRAMPED };
+        self.inside
+    }
+
     pub fn forget(&mut self) {
         self.last = None;
         (self.gaze, self.quiet, self.turns) = (None, 0.0, false);

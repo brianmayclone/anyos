@@ -378,8 +378,22 @@ pub fn clipboard_set(text: &[u8]) {
     (exports().set_clipboard)(st.channel_id, text.as_ptr(), text.len() as u32, 0);
 }
 
+/// A text that nobody may keep, such as a password.
+const CLIP_FORMAT_SECRET: u32 = 3;
+
+/// Copy a text that clipboard histories must leave out.
+pub fn clipboard_set_secret(text: &[u8]) {
+    let st = crate::state();
+    (exports().set_clipboard)(st.channel_id, text.as_ptr(), text.len() as u32, CLIP_FORMAT_SECRET);
+}
+
 /// Get text from the system clipboard. Returns None if empty.
 pub fn clipboard_get() -> Option<alloc::vec::Vec<u8>> {
+    clipboard_get_marked().map(|(text, _)| text)
+}
+
+/// The text, and whether it must not be kept.
+pub fn clipboard_get_marked() -> Option<(alloc::vec::Vec<u8>, bool)> {
     let st = crate::state();
     let mut buf = alloc::vec![0u8; 65536];
     let mut format: u32 = 0;
@@ -394,7 +408,7 @@ pub fn clipboard_get() -> Option<alloc::vec::Vec<u8>> {
         return None;
     }
     buf.truncate((len as usize).min(buf.len()));
-    Some(buf)
+    Some((buf, format == CLIP_FORMAT_SECRET))
 }
 
 /// Attach an HTML version to the text just set with [`clipboard_set`].

@@ -194,6 +194,8 @@ pub const CMD_GET_CLIPBOARD: u32 = 0x1012;
 /// cmd[4] = 2 (the response then reports the full length even if it exceeds
 /// the requested capacity). Any text set clears it.
 pub const CLIPBOARD_FORMAT_HTML: u32 = 2;
+// Format 3 is a text like format 0 that nobody may keep, such as a password.
+// The desktop only passes it on. Clipboard histories leave it out.
 
 // ── App → Compositor: Notification Commands ──────────────────────────────
 

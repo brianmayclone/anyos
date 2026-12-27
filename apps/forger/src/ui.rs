@@ -47,6 +47,7 @@ pub fn draw_hud(
     vitals: &crate::survival::Vitals,
     submerged: bool,
     captured: bool,
+    story: bool,
     rescued: bool,
     fps: Option<u32>,
     icons: &Icons,
@@ -79,6 +80,8 @@ pub fn draw_hud(
         if rescued || !captured {
             let text = if rescued {
                 t("Rescued to the starting point")
+            } else if story {
+                t("Click   Look around     E   Inventory     M   Map     J   Diary     H   Helper     Esc   Pause")
             } else {
                 t("Click   Look around     E   Inventory     M   Map     H   Helper     Esc   Pause")
             };

@@ -314,7 +314,7 @@ pub fn set_kernel_rsp(cpu_id: usize, rsp: u64) {
     // set_kernel_stack_for_cpu() rejects it — leaving PERCPU.kernel_rsp corrupt
     // but TSS.RSP0 valid. The SYSCALL path loads RSP from [gs:0] (PERCPU),
     // so corrupt PERCPU.kernel_rsp → RSP=garbage → Double Fault.
-    if rsp == 0 || rsp < 0xFFFF_FFFF_8000_0000 {
+    if !crate::memory::stacks::plausible(rsp) {
         unsafe {
             use crate::arch::x86::port::{inb, outb};
             let msg = b"\r\n!!! BUG: set_kernel_rsp bad rsp cpu=";

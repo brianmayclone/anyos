@@ -52,6 +52,8 @@ pub struct Mind {
     pub home: Option<super::village::Home>,
     /// What somebody of the story has come for.
     pub errand: Option<super::errand::Errand>,
+    /// What a night walker shies away from.
+    pub(super) dread: super::dread::Dread,
 }
 
 impl Mind {
@@ -102,7 +104,10 @@ pub fn think(
         Species::Woolly | Species::Hopper | Species::Hen | Species::Shaggy => graze(c, world, people, others, dark, random, deeds, dt),
         Species::Deer | Species::Boar => graze(c, world, people, others, dark, random, deeds, dt),
         Species::Wolf => super::wolf::prowl(c, world, people, others, litter, dark, random, deeds, fights, dt),
-        Species::Husk => hunt(c, world, people, others, random, deeds, fights, dt),
+        Species::Husk => {
+            let wish = hunt(c, world, people, others, lore.nights, random, deeds, fights, dt);
+            super::dread::hold(c, world, wish)
+        }
         Species::Villager => super::village::dwell(c, world, people, others, village, dark, random, deeds, dt),
         Species::Helper => help(c, world, people, others, lore, litter, random, deeds, fights, dt),
     }
@@ -127,7 +132,8 @@ pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f3
         let tall = floor(c.size().1) + 1;
         c.mind.way = path::find_around(world, here, to, close, tall, &|at| {
             let taken = c.mind.taken.iter().any(|t| (t[0], t[2]) == (at[0], at[2]) && (t[1] - at[1]).abs() < 2);
-            places::price(&c.mind.shuns, at) + if taken { 80 } else { 0 }
+            let dread = c.species == Species::Husk && c.mind.dread.shuns(world, at);
+            places::price(&c.mind.shuns, at) + if taken { 80 } else { 0 } + if dread { 2000 } else { 0 }
         });
         c.mind.way.reverse();
         c.mind.goal = to;
@@ -259,8 +265,14 @@ pub(super) fn graze(c: &mut Creature, world: &World, people: &[Person], others: 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, random: &mut Random, deeds: &mut Vec<Deed>, fights: &mut Vec<(u32, f32, V3)>, dt: f32) -> Wish {
-    let prey = nearest(people, c.pos, |p| p.mortal).filter(|(_, far)| *far < 34.0);
+fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, nights: u16, random: &mut Random, deeds: &mut Vec<Deed>, fights: &mut Vec<(u32, f32, V3)>, dt: f32) -> Wish {
+    if let Some(wish) = super::dread::flee(c, world, people, dt) {
+        return wish;
+    }
+    if let Some(wish) = super::dread::leave(c, world, people, dt) {
+        return wish;
+    }
+    let prey = nearest(people, c.pos, |p| p.mortal).filter(|(who, far)| super::dread::notices(c, world, who, *far, dt));
     // A helper in the way is attacked as well.
     let helper = others
         .iter()
@@ -281,13 +293,16 @@ fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, rand
     };
     let to = sub(who.pos, c.pos);
     c.mind.met |= far < 16.0;
-    if far < 1.6 {
+    if far < 1.6 && super::dread::reaches(c, world, &who) {
         if c.mind.strike <= 0.0 {
-            c.mind.strike = 1.1;
+            c.mind.strike = 1.6;
             c.mind.hits += 1;
-            deeds.push(Deed::Strike { person: who.id, damage: 11.0, from: c.pos });
+            deeds.push(Deed::Strike { person: who.id, damage: super::dread::blow(nights), from: c.pos });
         }
         return Wish { look: Some(to), ..Wish::default() };
+    }
+    if let Some(wish) = super::dread::lurk(c, world, &who, far, dt) {
+        return wish;
     }
     if let Some(wish) = super::prowl::approach(c, world, &who, others, dt) {
         return wish;

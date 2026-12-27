@@ -329,8 +329,9 @@ fn poll_clipboard() {
     }
 
     let mut buf = [0u8; 4096];
-    let len = anyui::clipboard_get(&mut buf);
-    if len == 0 {
+    let (len, secret) = anyui::clipboard_get_marked(&mut buf);
+    // Passwords do not belong into a history.
+    if len == 0 || secret {
         return;
     }
 

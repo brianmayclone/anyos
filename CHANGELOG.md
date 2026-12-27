@@ -11,9 +11,20 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Question for rights:** an app that you installed only for yourself is no longer called “not installed”. The question names its folder.
 - **Forger:** snow, grass and earth creep over the edge of the old paths in the villages. Before, they ended there in straight lines. What you pave yourself keeps its edges.
 - **App Store:** 57 more Linux programs that were tried in anyOS are marked as tested, with a description and what does not work. Among them are Krita, OBS Studio, FileZilla, Geany, Meld, Warzone 2100 and Minetest. 87 Linux programs are marked now.
+- **Forger:** very steep rock faces no longer show dark jagged stripes. In rain and snow they get wet and white like the land around them.
+- **Forger:** the walkers of the night keep away from light and fall to dust in it. A torch in the hand drives them off as well. They no longer enter houses, not even through an open door, do not strike through walls, notice you from less far away and lose interest after a while. The first nights of a world bring only a few of them, and they strike less hard. Who was struck down is left alone for half a minute.
+- **Forger:** food on the spit and the wood that is left in a campfire are saved with the world. In narrow tunnels the outside view changes to the seat instead of ending up inside the car. During the campaign, the line with the keys also names J for the diary.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
 - **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
 - **The system log is complete.** Messages of the kernel no longer stop shortly after the start.
+- **One clipboard for Linux programs and anyOS.** What you copy in a Linux program can be pasted in anyOS, in other Linux programs and the other way round, with its formatting where the program offers it. It stays after the Linux program was closed. Linux programs see what you copied elsewhere only when you turn to them, not in the background. Passwords that a password manager marks as such stay out of the clipboard history. Pictures go between windows of the same Linux program only, and texts over 64 KB stay in Linux.
+- **USB sticks and other USB 2 devices are found on more computers.** The driver for USB 3
+  controllers asked a device its first question without the pause it needs after it got its
+  address. It now waits, asks again, and then asks in the way Windows does.
+- **Computers with little memory stay usable after programs with many threads.** The memory of a
+  thread's kernel stack is free again as soon as the thread has ended. Before, the kernel kept it
+  until the next start, and new programs could fail although hardly anything was running
+  ([#2390](https://github.com/brianmayclone/anyos/issues/2390)).
 
 ## 0.5.6915 (2026-12-27)
 

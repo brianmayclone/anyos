@@ -681,8 +681,13 @@ pub(super) struct Drawables {
 impl Drawables {
     /// A display whose window manager window exists, but stays unlisted.
     pub fn managed() -> Self {
+        Self::unlisted(super::protocol::WM_WINDOW)
+    }
+
+    /// One window that exists, but that nobody sees or finds in a list.
+    pub fn unlisted(xid: u32) -> Self {
         let mut tree = Self::default();
-        tree.surfaces.insert(super::protocol::WM_WINDOW, Surface {
+        tree.surfaces.insert(xid, Surface {
             children: Vec::new(),
             parent: 1,
             depth: 24,
