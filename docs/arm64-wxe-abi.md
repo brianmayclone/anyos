@@ -20,17 +20,19 @@ ausführen. Der Build benötigt weder ein Windows-SDK noch eine vorhandene DLL.
 ```sh
 python3 -B scripts/arm64/build-wxe-user.py
 python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
+python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
 Der getrennte Ausgabeordner `.work/wxe-user/` enthält sieben ARM64-DLLs
-und zwei EXE-Dateien. Die Prüfung umfasst die PE-Struktur, Importe, benötigte
-Exporte und die Instruktionen der wichtigsten Dienstaufrufe. Beide EXEs
+und drei EXE-Dateien. Die Prüfung umfasst die PE-Struktur, Importe, benötigte
+Exporte und die Instruktionen der wichtigsten Dienstaufrufe. Alle drei EXEs
 sind Konsolenprogramme ohne CRT. Sie signalisieren Erfolg mit Endstatus 42.
 
 | Programm | Im Gast benötigte DLLs | Prüfung |
 |---|---|---|
 | `wxe-ntdll.exe` | `ntdll.dll` | Prozessende über Dienst 1 |
 | `wxe-threads.exe` | `kernel32.dll` und `ntdll.dll` | Eigener TEB, Thread-Rückkehr, Warten, Status und CloseHandle |
+| `wxe-seh.exe` | `kernel32.dll` und `ntdll.dll` | Zugriffsfehler, RaiseException, verschachteltes finally, Fortsetzung mit geändertem PC, Speicherschutz und PEB-Modulliste |
 
 Für den zweiten Test bedeuten 51–58 der Reihe nach falscher Worker-TEB,
 fehlender Haupt-TEB, Fehler beim Anlegen, Warten oder Statuslesen, falscher
@@ -54,8 +56,9 @@ Threadstatus, Fehler beim Schließen und verändertes X18. Der Worker liefert
   Dynamisch erzeugte Exporte und reine Ordinalimporte sind nicht erfasst.
   Ein vorhandener Name garantiert keine vollständige API-Kompatibilität.
 - Die Intel-Trampoline für wxegdi, GUI, COM und SEH bleiben aus diesem
-  Build ausgeschlossen. Die Ausnahme- und Unwind-Abschnitte unten
-  beschreiben die noch zu implementierende Schnittstelle.
+  Build ausgeschlossen. Die native ARM64-Laufzeit implementiert SEH für C.
+  Da SDIV bei Division durch null keinen Fehler auslöst, erzeugt der
+  Gasttest STATUS_INTEGER_DIVIDE_BY_ZERO explizit mit RaiseException.
 
 ## Aufruf aus EL0
 
@@ -102,7 +105,10 @@ Die Schreibweise Wn kennzeichnet den unteren 32-Bit-Teil von Xn.
 | `0x0002` | `NtTerminateThread` | X0 = −2 für den eigenen Thread, W1 = Status | Bei Erfolg endet der Thread |
 | `0x0003` | `NtClose` bzw. `WxeNtClose` | X0 = Handle | NTSTATUS |
 | `0x0004`, `0x0005` | `NtReadFile`, `NtWriteFile` | X0 Handle, X1 Ereignis, X2 APC, X3 Kontext, X4 IO_STATUS_BLOCK, X5 Puffer, W6 Länge, X7 Offsetzeiger, [SP] Schlüsselzeiger | NTSTATUS |
+| `0x0013` | `NtContinue` | X0 = CONTEXT*, W1 = TestAlert | Bei Erfolg direkte Fortsetzung |
+| `0x0014` | `NtRaiseException` | X0 = EXCEPTION_RECORD64*, X1 = CONTEXT*, W2 = FirstChance | Zustellung oder Prozessende |
 | `0x0200` bis `0x0203` | `WxeRawAlloc`, `WxeRawFree`, `WxeRawRealloc`, `WxeRawSize` | X0 = Größe für Alloc, sonst Zeiger. X1 = neue Größe für Realloc | X0 = Zeiger, BOOL bei Free oder Größe bei Size. Nur für CRT nötig |
+| `0x0228` | `WxeVirtualQuery` | X0 = Adresse, X1 = Ausgabepuffer, X2 = Puffergröße | Geschriebene Bytes oder 0 |
 | `0x0274` | `WxeWaitForSingleObject` | X0 = Handle, W1 = Millisekunden, `0xffffffff` für unbegrenzt | W0 = 0 bei Erfolg, 258 bei Zeitablauf, `0xffffffff` bei Fehler |
 | `0x027a` | `WxeCreateThread` | X0 = Adresse von `WxeThreadExit`, X1 = Stackgröße, X2 = Startfunktion, X3 = Parameter, W4 = Flags, X5 = optionaler DWORD-Zeiger für die TID | X0 = Threadhandle oder 0 |
 | `0x027c` | `WxeGetExitCodeThread` | X0 = Threadhandle, X1 = beschreibbarer DWORD-Zeiger | W0 = BOOL. Ausgabe 259 während der Ausführung, danach der Endstatus |
@@ -204,9 +210,6 @@ der Kernel Flags, Benutzeradressen, 4-Byte-PC-Ausrichtung, SP-Ausrichtung,
 X18 und die zulässigen CPSR-Bits. Er erzwingt EL0 und stellt auch die
 gesicherten Vektorregister wieder her. Ein erfolgreicher Kontextwechsel
 darf X0 nicht durch den normalen SVC-Rückgabewert überschreiben.
-Für die Fortsetzung ist im bisherigen NT-Dienstsatz noch keine eigene
-ARM64-Nummer vereinbart. Sie muss vor der Aktivierung auf beiden Seiten
-festgelegt und getestet werden.
 
 ## Unwind in der Laufzeit
 
@@ -235,6 +238,11 @@ Behandlung dynamisch registrierter Tabellen. Sie prüft RVA- und
 Längenrechnungen, ausführbare Ziele und Stackgrenzen vor jedem Zugriff.
 Die [PE-Vorprüfung](../libs/libwxecore/src/pe_arm64.rs) ersetzt die
 Dekodierung dieser Datensätze nicht.
+
+Der Hosttest prüft von Clang erzeugte Prologe und Epiloge einschließlich
+großer Frames und Vektorregister. Für den nativen Benutzermodus gelten die
+[ARM64-Unwind-Codes von Microsoft](https://learn.microsoft.com/en-us/cpp/build/arm64-exception-handling?view=msvc-170).
+SVE/SME, ARM64EC und Kernel-Trapframes sind ausgenommen.
 
 ## Kernel-Checkliste für Claude
 

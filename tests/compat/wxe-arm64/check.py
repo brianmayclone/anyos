@@ -23,7 +23,9 @@ fn main() {
 '''
 
 KERNEL = {"NtClose", "NtTerminateProcess", "NtTerminateThread", "WxeCreateThread",
-          "WxeGetExitCodeThread", "WxeThreadExit", "WxeWaitForSingleObject"}
+          "WxeGetExitCodeThread", "WxeThreadExit", "WxeWaitForSingleObject",
+          "RtlRaiseException", "RtlAddVectoredExceptionHandler", "RtlAddVectoredContinueHandler",
+          "RtlRemoveVectoredExceptionHandler", "RtlRemoveVectoredContinueHandler", "WxeVirtualQuery"}
 CRT = {"NtTerminateProcess", "WxeRawAlloc", "WxeRawFree", "WxeRawRealloc", "WxeRawSize"}
 IMPORTS = {
     "ntdll.dll": {},
@@ -34,6 +36,11 @@ IMPORTS = {
     "msvcrt.dll": {"ntdll.dll": CRT},
     "ucrtbase.dll": {"ntdll.dll": CRT},
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
+    "wxe-seh.exe": {
+        "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},
+        "kernel32.dll": {"AddVectoredExceptionHandler", "RemoveVectoredExceptionHandler",
+                         "ExitProcess", "RaiseException", "VirtualQuery"},
+    },
     "wxe-threads.exe": {"kernel32.dll": {"CreateThread", "WaitForSingleObject",
                                          "GetExitCodeThread", "CloseHandle", "ExitProcess"}},
 }
@@ -51,6 +58,11 @@ def check_imports(folder):
         if imports != expected or "DelayImport {" in text:
             raise SystemExit(f"{image}: unexpected imports {imports}, expected {expected}")
         exports[image] = set(re.findall(r"^Export \{\n  Ordinal: \d+\n  Name: (\S+)", text, re.M))
+    required = {"KiUserExceptionDispatcher", "RtlVirtualUnwind", "RtlUnwindEx",
+                "RtlRestoreContext", "RtlAddFunctionTable", "RtlDeleteFunctionTable"}
+    missing = required - exports["ntdll.dll"]
+    if missing:
+        raise SystemExit(f"ntdll.dll lacks {sorted(missing)}")
     for image, deps in IMPORTS.items():
         for dll, names in deps.items():
             missing = names - exports[dll]
@@ -72,6 +84,7 @@ def check_services(path):
     svc, ret, brk = 0xd4000001, 0xd65f03c0, 0xd4200000
     services = {
         "NtTerminateProcess": 1, "NtTerminateThread": 2, "NtClose": 3,
+        "NtContinue": 0x13, "NtRaiseException": 0x14, "WxeVirtualQuery": 0x228,
         "NtReadFile": 4, "NtWriteFile": 5, "WxeRawAlloc": 0x200,
         "WxeRawFree": 0x201, "WxeRawRealloc": 0x202, "WxeRawSize": 0x203,
         "WxeWaitForSingleObject": 0x274, "WxeCreateThread": 0x27a,
