@@ -147,6 +147,7 @@ fn main() {
     println!("cargo:rerun-if-changed=wic_encode.h");
     println!("cargo:rerun-if-changed=d2d_state.h");
     println!("cargo:rerun-if-changed=dwrite.h");
+    println!("cargo:rerun-if-changed=dwrite_factory6.h");
     println!("cargo:rerun-if-changed=dwrite_layout.h");
     println!("cargo:rerun-if-changed=dwrite_inline.h");
     println!("cargo:rerun-if-changed=dwrite_services.h");

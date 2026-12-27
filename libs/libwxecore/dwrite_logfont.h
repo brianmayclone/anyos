@@ -49,7 +49,7 @@ static Hr dw_font_from_logfont1(Object *o, const DwLogFont *lf, Object *collecti
     if (!lf) return BAD_ARG;
     uint16_t name[33];
     dw_logfont_name(lf, name);
-    if (collection && collection != &dw_fonts) return dw_font_in(collection, name, lf, out);
+    if (collection && !dw_is_system(collection)) return dw_font_in(collection, name, lf, out);
     if (!dw_gdi_family(name)) return 0x88985002; // DWRITE_E_NOFONT
     return dw_return_object(&dw_regular, out);
 }

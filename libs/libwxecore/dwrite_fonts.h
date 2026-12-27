@@ -6,7 +6,7 @@ static const Guid dw_fonts_id = {0xa84cee02,0x3eea,0x4eee,{0xa8,0x27,0x87,0xc1,0
 static const Guid dw_list_id = {0x1a0d8438,0x1d97,0x4ec1,{0xae,0xf9,0xa2,0xfb,0x86,0xed,0x6a,0xcb}};
 static const Guid dw_family_id = {0xda20d8ef,0x812a,0x4c43,{0x98,0x02,0x62,0xec,0x4a,0xbd,0x7a,0xdd}};
 static const Guid dw_strings_id = {0x08256209,0x099a,0x4b34,{0xb8,0x6d,0xc2,0x2b,0x11,0x0e,0x77,0x71}};
-static const void *const dw_fonts_methods[9], *const dw_family_methods[12], *const dw_strings_methods[9];
+static const void *const dw_fonts_methods[13], *const dw_family_methods[14], *const dw_strings_methods[9];
 static const void *const dw_font_methods[24];
 static const Guid dw_font1_id = {0xacd16696,0x8c14,0x4f5d,{0x87,0x7e,0xfe,0x3f,0xc1,0xd3,0x27,0x38}};
 // IDWriteFont2 and IDWriteFont3 share one identifier in the Windows SDK.
@@ -14,6 +14,8 @@ static const Guid dw_font3_id = {0x29748ed6,0x8c9c,0x4a6a,{0xbe,0x0b,0xd9,0x12,0
 static const Guid dw_fonts1_id = {0x53585141,0xd9f8,0x4095,{0x83,0x21,0xd7,0x3c,0xf6,0xbd,0x11,0x6c}};
 static const Guid dw_set_id = {0x53585141,0xd9f8,0x4095,{0x83,0x21,0xd7,0x3c,0xf6,0xbd,0x11,0x6b}};
 static const Guid dw_family1_id = {0xda20d8ef,0x812a,0x4c43,{0x98,0x02,0x62,0xec,0x4a,0xbd,0x7a,0xdf}};
+static const Guid dw_fonts2_id = {0x514039c6,0x4617,0x4064,{0xbf,0x8b,0x92,0xea,0x83,0xe5,0x06,0xe0}};
+static const Guid dw_family2_id = {0x3ed49e77,0xa398,0x4261,{0xb9,0xcf,0xc1,0x26,0xc2,0x13,0x1e,0xf3}};
 static const Guid dw_fallback_id = {0xefa008f9,0xf7a1,0x48bf,{0xb0,0x5c,0xf2,0x24,0x71,0x3c,0xc0,0xff}};
 static const void *const dw_set_methods[13], *const dw_fallback_methods[4];
 static Object dw_set = {dw_set_methods, 1, NULL};
@@ -22,6 +24,10 @@ static Object dw_no_set = {dw_no_set_methods, 1, NULL}; // without fonts
 static Object dw_regular = {dw_font_methods, 1, NULL};
 static Object dw_styles = {dw_strings_methods, 1, NULL};
 static Object dw_fonts = {dw_fonts_methods, 1, NULL};
+// The same family for programs that ask for the typographic family model. With
+// one installed family both models have the same contents.
+static Object dw_typographic = {dw_fonts_methods, 1, NULL};
+static int dw_is_system(const Object *o) { return o == &dw_fonts || o == &dw_typographic; }
 static Object dw_primary = {dw_family_methods, 1, NULL};
 static Object dw_names = {dw_strings_methods, 1, NULL};
 static const void *const dw_eudc_methods[7];
@@ -37,11 +43,11 @@ static Hr dw_font_query(Object *obj, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return BAD_ARG;
-    if (same(iid, &unknown) || (obj == &dw_fonts && (same(iid, &dw_fonts_id) || same(iid, &dw_fonts1_id))) ||
+    if (same(iid, &unknown) || (dw_is_system(obj) && (same(iid, &dw_fonts_id) || same(iid, &dw_fonts1_id) || same(iid, &dw_fonts2_id))) ||
         (obj == &dw_eudc && same(iid, &dw_fonts_id)) ||
         ((obj == &dw_set || obj == &dw_no_set) && same(iid, &dw_set_id)) ||
         (obj->methods == dw_fallback_methods && same(iid, &dw_fallback_id)) ||
-        (obj == &dw_primary && same(iid, &dw_family1_id)) ||
+        (obj == &dw_primary && (same(iid, &dw_family1_id) || same(iid, &dw_family2_id))) ||
         (obj == &dw_primary && (same(iid, &dw_family_id) || same(iid, &dw_list_id))) ||
         (obj == &dw_regular && (same(iid, &dw_font_id) || same(iid, &dw_font1_id) || same(iid, &dw_font3_id))) ||
         (obj->methods == dw_strings_methods && same(iid, &dw_strings_id))) return dw_return_object(obj, out);
@@ -84,7 +90,7 @@ static Hr dw_find_name(Object *obj, const uint16_t *name, unsigned *index, int *
     };
     *index = UINT32_MAX;
     *exists = 0;
-    if (obj != &dw_fonts) {
+    if (!dw_is_system(obj)) {
         *exists = dw_name_is(name, u"en-us");
     } else {
         for (unsigned i = 0; i < sizeof families / sizeof *families && !*exists; i++)
@@ -136,6 +142,15 @@ static Hr dw_match_font(Object *obj, unsigned weight, unsigned stretch, unsigned
     if (!weight || weight > 999 || stretch > 9 || style > 2) return BAD_ARG;
     return dw_family_font(obj, 0, out);
 }
+// All installed fonts of the family, the closest one first. The family is a
+// list of its fonts, and it has one.
+static Hr dw_matching_fonts(Object *obj, unsigned weight, unsigned stretch, unsigned style, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!weight || weight > 999 || stretch > 9 || style > 2) return BAD_ARG;
+    return dw_return_object(obj, out);
+}
+static unsigned dw_family_model(Object *obj) { return obj != &dw_typographic; }
 static Hr dw_font_parent(Object *obj, void **out) {
     (void)obj;
     return dw_return_object(&dw_primary, out);
@@ -203,11 +218,15 @@ static const void *const dw_no_set_methods[] = {
 };
 static const void *const dw_fonts_methods[] = {
     dw_font_query, retain, release, dw_one, dw_font_family, dw_find_name, dw_font_from_face,
-    dw_get_set, dw_font_family
+    dw_get_set, dw_font_family,
+    // IDWriteFontCollection2
+    dw_font_family, DW_NO(5), dw_family_model, DW_NO(2)
 };
 static const void *const dw_family_methods[] = {
     dw_font_query, retain, release, dw_fonts_collection, dw_one, dw_family_font, dw_font_names,
-    dw_match_font, DW_NO(5), dw_locality, DW_NO(3), DW_NO(3)
+    dw_match_font, dw_matching_fonts, dw_locality, dw_family_font, DW_NO(3),
+    // IDWriteFontFamily2
+    DW_NO(4), DW_NO(2)
 };
 static const void *const dw_strings_methods[] = {
     dw_font_query, retain, release, dw_one, dw_find_name, dw_locale_size,

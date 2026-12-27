@@ -7,7 +7,7 @@
 static const Guid dw_factory_id = {0xb859ee5a,0xd838,0x4b5b,{0xa2,0xe8,0x1a,0xdc,0x7d,0x93,0xdb,0x48}};
 static const Guid dw_format_id = {0x9c906818,0x31d7,0x4fd3,{0xa1,0x51,0x7c,0x5e,0x22,0x5d,0xb5,0x5a}};
 static const Guid dw_layout_id = {0x53737037,0x6d14,0x410b,{0x9b,0xfe,0x0b,0x18,0x2b,0xb7,0x09,0x61}};
-static const void *const dw_factory[40], *const dw_format[28], *const dw_layout[67];
+static const void *const dw_factory[55], *const dw_format[28], *const dw_layout[67];
 typedef struct { float width, height, baseline; int sideways; } DwInlineMetrics;
 typedef struct { unsigned first, length; } DwRange;
 typedef struct { unsigned granularity, delimiter, count; } DwTrim;
@@ -37,7 +37,7 @@ static Hr dw_unsupported(void) { return 0x80004001; }
     __attribute__((naked, unused)) static void dw_absent_##n(void) { \
         __asm__("movl $0x80004001, %eax\n ret $4*" #n); \
     }
-DW_ABSENT(2) DW_ABSENT(3) DW_ABSENT(4) DW_ABSENT(5) DW_ABSENT(6) DW_ABSENT(8)
+DW_ABSENT(2) DW_ABSENT(3) DW_ABSENT(4) DW_ABSENT(5) DW_ABSENT(6) DW_ABSENT(7) DW_ABSENT(8)
 #undef DW_ABSENT
 #define DW_NO(n) dw_absent_##n
 #else
@@ -46,13 +46,17 @@ DW_ABSENT(2) DW_ABSENT(3) DW_ABSENT(4) DW_ABSENT(5) DW_ABSENT(6) DW_ABSENT(8)
 #include "dwrite_fonts.h"
 #include "dwrite_custom.h"
 static int dw_factory_interface(const Guid *iid) {
-    static const Guid versions[] = {
+    static const Guid versions[] = { // 1 to 6
         {0x30572f99,0xdac6,0x41db,{0xa1,0x6e,0x04,0x86,0x30,0x7e,0x60,0x6a}},
         {0x0439fc60,0xca44,0x4994,{0x8d,0xee,0x3a,0x9a,0xf7,0xb7,0x32,0xec}},
-        {0x9a1b41c3,0xd3bb,0x466a,{0x87,0xfc,0xfe,0x67,0x55,0x6a,0x3b,0x65}}
+        {0x9a1b41c3,0xd3bb,0x466a,{0x87,0xfc,0xfe,0x67,0x55,0x6a,0x3b,0x65}},
+        {0x4b0b5bd3,0x0797,0x4549,{0x8a,0xc5,0xfe,0x91,0x5c,0xc5,0x38,0x56}},
+        {0x958db99a,0xbe2a,0x4f09,{0xaf,0x7d,0x65,0x18,0x98,0x03,0xd1,0xd3}},
+        {0xf3744d80,0x21f7,0x42eb,{0xb3,0x5d,0x99,0x5b,0xc7,0x2f,0xc2,0x23}}
     };
-    return same(iid, &dw_factory_id) || same(iid, versions) ||
-        same(iid, versions + 1) || same(iid, versions + 2);
+    for (unsigned i = 0; i < sizeof versions / sizeof *versions; ++i)
+        if (same(iid, versions + i)) return 1;
+    return same(iid, &dw_factory_id);
 }
 static Hr dw_query(Object *o, const Guid *iid, void **out) {
     if (!out) return POINTER;
@@ -287,6 +291,7 @@ static int usp_space(uint16_t c) {
 #include "glyph_coverage.h"
 #include "gdi_large_text.h"
 #include "dwrite_color_runs.h"
+#include "dwrite_factory6.h"
 #define DW_U DW_NO(2)
 static const void *const dw_factory[] = {
     dw_query, retain, release, dw_system_fonts, dw_collection, dw_add_collection, dw_remove_collection,
@@ -297,7 +302,8 @@ static const void *const dw_factory[] = {
     // are in reverse order: the font face reference by file comes before the path.
     dw_eudc_fonts, dw_custom_params1,
     dw_system_fallback, dw_fallback_builder, dw_translate, dw_custom_params2, dw_glyph_analysis2,
-    dw_glyph_analysis2, dw_custom_params3, dw_factory_reference, dw_reference_by_path, dw_get_set, DW_U, dw_from_set, dw_system_fonts1, DW_U
+    dw_glyph_analysis2, dw_custom_params3, dw_factory_reference, dw_reference_by_path, dw_get_set, DW_U, dw_from_set, dw_system_fonts1, DW_U,
+    DW_FACTORY6
 };
 #undef DW_U
 DW_EXPORT Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {
