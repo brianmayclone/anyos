@@ -1,11 +1,6 @@
 // Exceptions of x86-64, a part of faults.rs.
 use crate::arch::x86::idt::InterruptFrame;
 
-const ACCESS_VIOLATION: u32 = 0xc0000005;
-/// A page of a mapped file could not be read.
-const IN_PAGE_ERROR: u32 = 0xc0000006;
-const STACK_OVERFLOW: u32 = 0xc00000fd;
-
 /// Exception code, distance from the reported to the saved instruction,
 /// number of parameters and the parameters.
 type Description = (u32, u64, u32, [u64; 2]);
@@ -46,24 +41,6 @@ pub(crate) fn deliver(frame: &mut InterruptFrame, vector: u64, address: u64) -> 
     crate::arch::hal::disable_interrupts();
     scheduler::stop_retired_user_thread();
     done
-}
-
-/// The verbose log says as much about an exception as the event log of Windows
-/// about a crash. Many programs handle such exceptions as part of their work.
-fn report(code: u32, ip: u64, args: [u64; 2]) {
-    if !crate::drivers::serial::is_verbose() {
-        return;
-    }
-    let Some(pd) = current_process_pd() else { return };
-    let (name, at) = {
-        let table = WXE_PROCESSES.lock();
-        let module = table.iter().find(|p| p.pd == pd).and_then(|p| {
-            p.modules.iter().find(|m| ip >= m.base && ip < m.base + u64::from(m.size))
-        });
-        module.map_or((alloc::string::String::from("no module"), ip), |m| (m.name.clone(), ip - m.base))
-    };
-    crate::serial_println!("wxe exception: T{} {code:#x} in {name} at {at:#x}, access {} of {:#x}",
-        scheduler::current_tid(), args[0], args[1]);
 }
 
 fn prepare(frame: &mut InterruptFrame, vector: u64, address: u64) -> Option<()> {

@@ -5,9 +5,19 @@ use super::*;
 use crate::arch::arm64::exceptions::ExceptionFrame;
 use crate::task::scheduler;
 
+/// NtContinue and NtRaiseException. On x86-64 the runtime does both itself.
+const CONTINUE: u32 = 0x0013;
+const RAISE_EXCEPTION: u32 = 0x0014;
+
 /// Service in X8, the first eight arguments in X0 to X7.
 pub(crate) fn call(frame: &mut ExceptionFrame) -> u64 {
     let [first, second, third, fourth, ..] = frame.x;
+    // These two replace all registers, X0 included.
+    match frame.x[8] as u32 {
+        CONTINUE => return faults::resume(frame, first),
+        RAISE_EXCEPTION => return faults::raise(frame, first, second, third as u32 != 0),
+        _ => {}
+    }
     let mut regs = crate::syscall::linux::arm64::registers(frame.x[8] as u32 as u64, frame);
     // The shared services expect the order of x86-64.
     (regs.r10, regs.rdx, regs.r8, regs.r9) = (first, second, third, fourth);

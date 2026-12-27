@@ -18,6 +18,9 @@ mod access32;
 pub(crate) mod faults;
 #[cfg(target_arch = "aarch64")]
 pub(crate) mod arm64;
+#[cfg(target_arch = "aarch64")]
+#[path = "registers_arm64.rs"]
+mod registers;
 mod atoms;
 pub(crate) mod background;
 mod codepage;
