@@ -126,8 +126,65 @@ static int look(NSData *f) { @autoreleasepool {
   w = [[NSWindowController alloc] initWithWindowNibName:@"Nothing"]; NSWindow *own = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:0 backing:2 defer:YES]; Loading *l = [[Loading alloc] initWithWindowNibName:@"Nothing"]; w.window = own; l.window = own; CHECK(w.windowLoaded && w.window == own && l.window == own && !l.times);
   [d removeObjectForKey:@"MXENibCheck"]; return 0;
 } }
+// ---- A storyboard: a window with its controller, and the view in a file of its own
+
+@interface Scene : NSViewController
+@property (assign) NSTextField *field;
+@property int loaded, pressed;
+@end
+@implementation Scene
+- (void)viewDidLoad { self.loaded++; CHECK(self.field); }
+- (void)press:(id)s { self.pressed++; }
+@end
+
+static Ref *connect(NSString *type, Ref *from, Ref *to, NSString *name) { return add(@[type, @"NSSource", from, @"NSDestination", to, @"NSLabel", text(name)]); }
+static Ref *outside(NSString *name) { return add(@[@"NSNibExternalObjectPlaceholder", @"NSExternalObjectPlaceholderIdentifier", text(name)]); }
+static Ref *start(NSString *owner, Ref **data) {
+  objects = [NSMutableArray array];
+  Ref *root = add(@[@"NSObject"]); *data = add(@[@"NSIBObjectData"]); set(root, @"IB.objectdata", *data);
+  Ref *o = add(@[@"NSCustomObject", @"NSClassName", text(owner)]); set(*data, @"NSRoot", o); return o;
+}
+static NSData *scene_file(BOOL window) {
+  Ref *data, *owner = start(@"NSObject", &data);
+  Ref *scene = add(@[@"NSClassSwapper", @"NSClassName", text(@"Scene"), @"NSOriginalClassName", text(@"NSViewController"), @"NSNibName", text(@"the-view"), @"NSTitle", text(@"Scene")]);
+  Ref *table = add(@[@"NSDictionary", @"UINibEncoderEmptyKey", text(@"Up-1"), @"UINibEncoderEmptyKey", scene]); set(scene, @"NSExternalObjectsTableForViewLoading", table);
+  NSMutableArray *links = [NSMutableArray arrayWithObject:connect(@"NSNibOutletConnector", scene, outside(@"NSStoryboardPlaceholder"), @"storyboard")]; Ref *controller = scene;
+  if (window) {
+    Ref *w = add(@[@"NSWindowTemplate", @"NSWindowClass", text(@"NSWindow"), @"NSWindowTitle", text(@"Board"), @"NSWindowStyleMask", @15, @"NSWindowRect", text(@"{{100, 100}, {400, 300}}"), @"NSWTFlags", @0x40000000]);
+    // The class is one that only files name.
+    controller = add(@[@"NSClassSwapper", @"NSClassName", text(@"NoSuchController"), @"NSOriginalClassName", text(@"IBNSWindowController"), @"IBWindowTemplate", w, @"IBWindowTemplateContentViewController", scene]);
+    [links addObject:connect(@"NSNibOutletConnector", controller, w, @"window")]; [links addObject:connect(@"NSNibOutletConnector", controller, outside(@"NSStoryboardPlaceholder"), @"storyboard")];
+  }
+  [links insertObject:connect(@"NSNibOutletConnector", owner, controller, @"sceneController") atIndex:0]; set(data, @"NSConnections", list(@"NSArray", links)); return archive();
+}
+static NSData *view_file(void) {
+  Ref *data, *owner = start(@"Scene", &data), *up = outside(@"Up-1");
+  Ref *field = view(@"NSTextField", @"{{20, 90}, {200, 24}}", add(@[@"NSTextFieldCell", @"NSContents", text(@"Inside")])), *button = view(@"NSButton", @"{{20, 20}, {90, 30}}", add(@[@"NSButtonCell", @"NSContents", text(@"Press")]));
+  Ref *content = view(@"NSView", @"{{0, 0}, {320, 200}}", nil); set(content, @"NSSubviews", list(@"NSArray", @[field, button]));
+  set(data, @"NSConnections", list(@"NSArray", @[connect(@"NSNibOutletConnector", owner, content, @"view"), connect(@"NSNibOutletConnector", up, field, @"field"), connect(@"NSNibControlConnector", button, up, @"press:")])); return archive();
+}
+static void boards(void) {
+  NSFileManager *m = NSFileManager.defaultManager; NSString *home = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"mxe-%d.bundle", getpid()]], *folder = [home stringByAppendingPathComponent:@"Board.storyboardc"];
+  CHECK([m createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]);
+  NSDictionary *info = @{@"NSStoryboardVersion": @1, @"NSStoryboardDesignatedEntryPointIdentifier": @"First", @"NSViewControllerIdentifiersToNibNames": @{@"First": @"first-file", @"Second": @"second-file"}};
+  [info writeToFile:[folder stringByAppendingPathComponent:@"Info.plist"] atomically:YES]; [scene_file(YES) writeToFile:[folder stringByAppendingPathComponent:@"first-file.nib"] atomically:YES];
+  [scene_file(NO) writeToFile:[folder stringByAppendingPathComponent:@"second-file.nib"] atomically:YES]; [view_file() writeToFile:[folder stringByAppendingPathComponent:@"the-view.nib"] atomically:YES];
+  __weak Scene *gone;
+  @autoreleasepool {
+    NSStoryboard *b = [NSStoryboard storyboardWithName:@"Board" bundle:[NSBundle bundleWithPath:home]];
+    NSWindowController *w = [b instantiateInitialController]; CHECK([w isMemberOfClass:[NSWindowController class]] && w.windowLoaded && w.storyboard == b); CHECK([w.window.title isEqual:@"Board"] && w.window.windowController == w);
+    Scene *s = (Scene *)w.contentViewController; CHECK([s isKindOfClass:[Scene class]] && s.storyboard == b && s.loaded == 1 && s.view.window == w.window); CHECK([s.field.stringValue isEqual:@"Inside"] && [s.title isEqual:@"Scene"]);
+    [(NSButton *)s.view.subviews[1] performClick:nil]; CHECK(s.pressed == 1);
+    Scene *t = [b instantiateControllerWithIdentifier:@"Second"]; CHECK([t isKindOfClass:[Scene class]] && t != s && !t.viewLoaded); (void)t.view; CHECK(t.loaded == 1 && t.view.frame.size.width == 320); gone = t; t = nil;
+    BOOL thrown = NO; @try { [b instantiateControllerWithIdentifier:@"Third"]; } @catch (NSException *x) { thrown = YES; } CHECK(thrown);
+    __block int went = 0; NSStoryboardSegue *g = [NSStoryboardSegue segueWithIdentifier:@"go" source:w destination:s performHandler:^{ went++; }]; [g perform]; CHECK(went == 1 && g.destinationController == s);
+  }
+  CHECK(!gone); // a controller does not keep itself
+  [m removeItemAtPath:home error:NULL];
+}
+
 int main(void) { @autoreleasepool {
-  [NSApplication sharedApplication]; NSData *plain = file(), *old = keyed(); if (look(plain) || look(old)) return 1;
+  [NSApplication sharedApplication]; NSData *plain = file(), *old = keyed(); if (look(plain) || look(old)) return 1; boards();
   // A file that was cut off is refused.
   int taken = 0; fclose(stderr); for (NSData *f in @[plain, old]) for (NSUInteger i = 0; i < f.length; i++) @autoreleasepool { taken += [[[NSNib alloc] initWithNibData:[f subdataWithRange:NSMakeRange(0, i)] bundle:nil] instantiateWithOwner:nil topLevelObjects:NULL]; } CHECK(!taken);
   printf("%d checks, %d failures\n", checks, failures); return failures != 0;

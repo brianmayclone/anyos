@@ -1,4 +1,5 @@
 // The application: its loop, events, menus and the clipboard.
+#import "storyboard.h"
 #import "pulse.h"
 #import "view.h"
 #import "pasteboard.h"
@@ -196,7 +197,8 @@ static void modal_said(const char *what, NSWindow *w, NSInteger code) { if (gete
 - (void)orderFrontStandardAboutPanel:(id)s { NSDictionary *i = [[NSBundle mainBundle] infoDictionary]; NSAlert *a = [[[NSAlert alloc] init] autorelease]; NSString *n = [i objectForKey:@"CFBundleName"], *v = [i objectForKey:@"CFBundleShortVersionString"], *c = [i objectForKey:@"NSHumanReadableCopyright"]; a.messageText = n ? n : [[NSProcessInfo processInfo] processName]; a.informativeText = [NSString stringWithFormat:@"%@%@%@", v ? [@"Version " stringByAppendingString:v] : @"", v && c ? @"\n" : @"", c ? c : @""]; [a runModal]; }
 - (void)_menu:(int)n { if (n < 1 || (NSUInteger)n > [_shown count]) return; NSMenuItem *i = [_shown objectAtIndex:(NSUInteger)n - 1]; [i _validate]; if (![i isEnabled]) return; [self sendAction:[i action] to:[i target] from:i]; menu_changed(); }
 @end
-int NSApplicationMain(int argc, const char *argv[]) { @autoreleasepool { NSString *n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSPrincipalClass"]; Class c = n ? NSClassFromString(n) : Nil; [c ? c : [NSApplication class] sharedApplication]; n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSMainNibFile"]; if ([n length] && ![[NSBundle mainBundle] loadNibNamed:n owner:NSApp topLevelObjects:NULL]) NSLog(@"The interface file %@ could not be loaded.", n); } [NSApp run]; return 0; }
+int NSApplicationMain(int argc, const char *argv[]) { @autoreleasepool { NSString *n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSPrincipalClass"]; Class c = n ? NSClassFromString(n) : Nil; [c ? c : [NSApplication class] sharedApplication]; n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSMainNibFile"]; if ([n length] && ![[NSBundle mainBundle] loadNibNamed:n owner:NSApp topLevelObjects:NULL]) NSLog(@"The interface file %@ could not be loaded.", n);
+  n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSMainStoryboardFile"]; if ([n length] && !storyboard_start()) NSLog(@"The storyboard %@ could not be loaded.", n); } [NSApp run]; return 0; }
 
 // ---- Menus
 @implementation NSMenuItem { @public NSString *_title, *_key; NSEventModifierFlags _mask; SEL _action; __weak id _target; id _object; NSMenu *_sub, *_menu; NSInteger _tag; NSControlStateValue _state; BOOL _disabled, _hidden, _line; }
