@@ -20,6 +20,7 @@ u32 __stdcall GetDpiForSystem(void);
 int __stdcall SetWindowTextW(u32, const u16 *);
 int wxe_elsewhere(uintptr_t); // window_text.c
 #include "owner_requests.h"
+#include "focus32.h"
 int __stdcall SendMessageW(u32, u32, u32, u32);
 int __stdcall MulDiv(int, int, int);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
@@ -481,13 +482,18 @@ int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
 u32 WIN(GetFocus, 0) GetFocus(void) { return wxe_call(0x156, 0, 0, 0, 0); }
 uintptr_t __stdcall GetFocus(void);
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
-    if (wxe_focus_refused(hwnd, GetFocus())) return 0;
+    const u32 before = GetFocus();
+    if (wxe_focus_refused(hwnd, before)) return 0;
+    // The thread of a window tells it. Here only the focus moves.
+    const int step = hwnd && wxe_elsewhere(hwnd) ? FOCUS_KNOWN : wxe_focus_leave(hwnd, before);
+    if (step == FOCUS_TAKEN) return before;
     u32 old = wxe_call(0x126, hwnd, 0, 0, 0);
     for (Session *s = active; s; s = s->below)
         if (wxe_dialog_target(s->hwnd, hwnd)) {
             s->focus = hwnd;
             break;
         }
+    if (step == FOCUS_MOVES) wxe_focus_arrive(hwnd, before);
     return old;
 }
 int WIN(GetPointerDevices, 8) GetPointerDevices(u32 *count, void *entries) {

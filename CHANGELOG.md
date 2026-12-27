@@ -60,6 +60,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Enter and Escape work in search fields with a list.** They press the default button or close the window when no list is open.
 - **Windows programs get Windows paths** from the dialogs for opening and saving, such as `C:\Notes\a.txt`.
 - **Windows programs notice changes in folders** that they show.
+- **Setup programs mark the path field.** 32-bit programs learn when their own `SetFocus` moves the keyboard focus.
 - **Git for Windows gets further.** Functions of the C runtime that `git.exe` needs at its start are there.
 - **Older Windows programs talk to each other.** 32-bit programs reach the windows of other programs. The uninstallers of many programs reported an error at the end although everything was removed.
 - **More Windows programs written in Delphi start.** Pictures that belong to their windows are loaded, as in the window of Inno Setup itself. Its installers also set the name for the taskbar in a shortcut without an error.
