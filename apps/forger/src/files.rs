@@ -1,0 +1,54 @@
+//! Writing files so that a crash or a power cut costs nothing: the old
+//! content stays until the new one is complete on the disk.
+
+use alloc::format;
+use alloc::string::String;
+
+/// Put `data` in the place of the file. `private` files are read by their
+/// owner only, from the first byte on.
+#[cfg(target_os = "none")]
+pub fn replace(path: &str, data: &[u8], private: bool) -> bool {
+    use anyos_std::fs;
+    let new = format!("{}.new", path);
+    // What an interrupted attempt left behind may have other rights.
+    fs::unlink(&new);
+    if private && (fs::write_bytes(&new, &[]).is_err() || fs::chmod_unix(&new, 0o600) != 0) {
+        anyos_std::println!("forger: {} could not be kept private", path);
+        fs::unlink(&new);
+        return false;
+    }
+    let written = fs::write_bytes(&new, data).is_ok();
+    if written {
+        let file = fs::open(&new, 0);
+        if file != u32::MAX {
+            fs::fsync(file as i32);
+            fs::close(file);
+        }
+    }
+    if !written || fs::rename(&new, path) != 0 {
+        anyos_std::println!("forger: could not write {}", path);
+        fs::unlink(&new);
+        return false;
+    }
+    true
+}
+
+/// The layers below other systems replace files as a whole by themselves.
+#[cfg(not(target_os = "none"))]
+pub fn replace(path: &str, data: &[u8], private: bool) -> bool {
+    #[cfg(feature = "native")]
+    if private {
+        let there = anyos_std::fs::read_to_vec(path).is_ok() || anyos_std::fs::write_bytes(path, &[]).is_ok();
+        if !there || anyos_std::fs::chmod_unix(path, 0o600) != 0 {
+            return false;
+        }
+        let done = anyos_std::fs::write_bytes(path, data).is_ok();
+        return anyos_std::fs::chmod_unix(path, 0o600) == 0 && done;
+    }
+    let _ = private;
+    anyos_std::fs::write_bytes(path, data).is_ok()
+}
+
+pub fn read(path: &str) -> Option<String> {
+    anyos_std::fs::read_to_string(path).ok()
+}

@@ -5,6 +5,7 @@ use alloc::string::String;
 
 use super::access::Key;
 use super::rules::unhex;
+use crate::files;
 use crate::save::{data_root, mkdir_p};
 
 /// The key of the player, and of games opened on this machine.
@@ -28,19 +29,11 @@ fn hex(key: &[u8]) -> String {
 pub fn keep(name: &str, text: &str) -> bool {
     let root = data_root();
     mkdir_p(&root);
-    let path = format!("{}/{}", root, name);
-    // Nobody else may read it, also not in the moment it is written.
-    if anyos_std::fs::read_to_string(&path).is_err() && anyos_std::fs::write_bytes(&path, &[]).is_err() {
-        return false;
-    }
-    if anyos_std::fs::chmod_unix(&path, 0o600) != 0 {
-        anyos_std::println!("forger: others may be able to read {}", path);
-    }
-    anyos_std::fs::write_bytes(&path, text.as_bytes()).is_ok()
+    files::replace(&format!("{}/{}", root, name), text.as_bytes(), true)
 }
 
 pub fn read(name: &str) -> Option<String> {
-    anyos_std::fs::read_to_string(&format!("{}/{}", data_root(), name)).ok()
+    files::read(&format!("{}/{}", data_root(), name))
 }
 
 /// A key of this machine; it is made at the first use. A file that cannot be

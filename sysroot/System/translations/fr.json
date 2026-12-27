@@ -2663,6 +2663,8 @@
   "Connected: {} | Server: {} | Local: {}": "Connecté : {} | Serveur : {} | Local : {}",
   "{} services": "{} services",
   "Breath": "Souffle",
+  "You were sent away.": "Tu as été renvoyé.",
+  "The server is closing.": "Le serveur ferme.",
   "Join a game nearby or on the internet": "Rejoindre une partie proche ou sur Internet",
   "Address or invitation": "Adresse ou invitation",
   "Password, if there is one": "Mot de passe, s’il y en a un",

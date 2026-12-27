@@ -12,6 +12,8 @@ pub mod access;
 pub mod client;
 #[path = "net/rules.rs"]
 pub mod rules;
+#[path = "net/orders.rs"]
+pub mod orders;
 #[path = "net/protocol.rs"]
 pub mod protocol;
 #[path = "net/server.rs"]

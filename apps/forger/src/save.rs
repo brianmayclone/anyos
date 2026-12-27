@@ -694,11 +694,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
         root.set("story", story::write(s));
     }
 
-    anyos_std::fs::write_bytes(
-        &world_file_path(&snapshot.summary.id),
-        root.to_json_string_pretty().as_bytes(),
-    )
-    .is_ok()
+    crate::files::replace(&world_file_path(&snapshot.summary.id), root.to_json_string_pretty().as_bytes(), false)
 }
 
 fn write_trains(trains: &[Train]) -> Value {
@@ -781,7 +777,7 @@ fn save_world_index(items: &[WorldSummary]) {
         worlds.push(item);
     }
     root.set("worlds", worlds);
-    let _ = anyos_std::fs::write_bytes(&index_path(), root.to_json_string_pretty().as_bytes());
+    crate::files::replace(&index_path(), root.to_json_string_pretty().as_bytes(), false);
 }
 
 fn worlds_root() -> String {

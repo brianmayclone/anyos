@@ -191,6 +191,13 @@ impl Server {
         old
     }
 
+    /// End the visit of somebody. False if nobody is there by that name.
+    pub fn dismiss(&mut self, name: &str, why: &'static str) -> bool {
+        let same = |a: &str| a.chars().flat_map(char::to_lowercase).eq(name.chars().flat_map(char::to_lowercase));
+        let guest = self.guests.iter_mut().find(|g| g.name.as_deref().is_some_and(same));
+        guest.map(|g| g.gone = Some(why)).is_some()
+    }
+
     /// The connection is over.
     pub fn close(&mut self, link: usize) {
         let Some(at) = self.guests.iter().position(|g| g.link == link) else { return };

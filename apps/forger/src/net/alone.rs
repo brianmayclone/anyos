@@ -1,12 +1,15 @@
 //! A server without a window: Forger --server [--world=NAME] [--creative]
 //! [--port=NUMBER]. Everything else stands in `server.conf` beside the worlds;
-//! the file is written at the first start.
+//! the file is written at the first start. Forger --tell=stop gives an order to
+//! the running server, see `orders`.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use super::gate::{hash, invite};
 use super::keys;
 use super::lan::Door;
+use super::orders::Order;
 use super::rules::Rules;
 use super::server::{Absent, Notice, Server};
 use crate::math::floor;
@@ -68,6 +71,10 @@ pub fn run(options: &str) {
     render::set_day(rules.day, 8.0);
     let mut clock = Clock::default();
     let mut saved = anyos_std::sys::uptime_ms();
+    let mut asked = saved;
+    // Orders to an earlier server are none of ours.
+    keys::keep(ORDERS, "");
+    let mut ending = false;
     loop {
         let now = anyos_std::sys::uptime_ms();
         let hour = render::hour(now);
@@ -91,7 +98,21 @@ pub fn run(options: &str) {
                 Notice::Said(_) => "wrote",
             });
         }
-        if now.wrapping_sub(saved) > rules.save * 1000 {
+        let mut save_now = now.wrapping_sub(saved) > rules.save * 1000;
+        if now.wrapping_sub(asked) > 1000 {
+            asked = now;
+            for order in orders() {
+                match order {
+                    Order::Stop => ending = true,
+                    Order::Save => save_now = true,
+                    other => obey(other, &mut door, &mut server),
+                }
+            }
+        }
+        if ending {
+            server.guests.iter_mut().for_each(|g| g.gone = Some("The server is closing."));
+        }
+        if save_now || ending {
             saved = now;
             snapshot.modifications = sim.moored();
             snapshot.guests = everybody(&server);
@@ -100,10 +121,67 @@ pub fn run(options: &str) {
             snapshot.markets = sim.life.village.markets.clone();
             snapshot.lore = sim.life.lore.clone();
             snapshot.weather = Some(save::WeatherSnapshot::of(&sim.weather));
-            save::save_world_snapshot(&snapshot);
+            let done = save::save_world_snapshot(&snapshot);
+            if ending || !done {
+                anyos_std::println!("forger: {}", if done { "saved" } else { "THE WORLD COULD NOT BE SAVED" });
+            }
+        }
+        if ending {
+            // The last words to the guests still have to leave.
+            door.step(&mut server, &mut sim, hour);
+            anyos_std::process::sleep(300);
+            anyos_std::println!("forger: server ended");
+            return;
         }
         anyos_std::process::sleep(4);
     }
+}
+
+const ORDERS: &str = "server.do";
+
+/// Forger --tell=ORDER: hand an order to the server on this machine. Only
+/// who may write its files can do that.
+pub fn tell(order: &str) {
+    let known = super::orders::read(order).is_some();
+    let done = known && keys::keep(ORDERS, &alloc::format!("{}\n", order));
+    anyos_std::println!("forger: {}", match (known, done) {
+        (false, _) => "orders are: stop, save, who, say TEXT, kick NAME, ban NAME, pardon NAME, forget NAME",
+        (_, false) => "the order could not be written",
+        _ => "order given",
+    });
+}
+
+fn orders() -> Vec<Order> {
+    let text = keys::read(ORDERS).unwrap_or_default();
+    if text.trim().is_empty() || !keys::keep(ORDERS, "") {
+        return Vec::new();
+    }
+    text.lines().filter_map(super::orders::read).collect()
+}
+
+fn obey(order: Order, door: &mut Door, server: &mut Server) {
+    let done = match &order {
+        Order::Say(text) => {
+            server.say("", text);
+            true
+        }
+        Order::Who => {
+            for g in &server.guests {
+                anyos_std::println!("forger: here: {}", g.name.as_deref().unwrap_or("(coming in)"));
+            }
+            anyos_std::println!("forger: {} of {} players", server.guests.len(), server.room);
+            true
+        }
+        Order::Kick(name) => server.dismiss(name, "You were sent away."),
+        Order::Ban(name) => {
+            server.dismiss(name, "You are banned from this server.");
+            door.members(|a| a.ban(name, true))
+        }
+        Order::Pardon(name) => door.members(|a| a.ban(name, false)),
+        Order::Forget(name) => door.members(|a| a.forget(name)),
+        Order::Stop | Order::Save => true,
+    };
+    anyos_std::println!("forger: {:?}: {}", order, if done { "done" } else { "nobody by that name" });
 }
 
 /// The settings of the server. What is wrong in them is told, and then

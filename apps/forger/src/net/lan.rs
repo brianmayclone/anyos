@@ -70,6 +70,11 @@ impl Door {
         libnoise::public(&self.own)
     }
 
+    /// Keep somebody out, let them in again, or free a name.
+    pub fn members(&mut self, change: impl FnOnce(&mut Access) -> bool) -> bool {
+        change(&mut self.access) && keys::keep(&self.names, &write_members(&self.access.members))
+    }
+
     fn accept(&mut self, now: u64) {
         // No more than a few at once, the game goes on in between.
         for _ in 0..8 {

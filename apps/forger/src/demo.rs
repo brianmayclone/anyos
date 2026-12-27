@@ -633,6 +633,9 @@ pub fn company(alone: bool) {
     anyos_std::process::spawn_here(FORGER, "Forger --server");
     anyos_std::process::sleep(2500);
     if alone {
+        for order in ["--after=22 --tell=who", "--after=24 --tell=say Gleich ist Schluss", "--after=34 --tell=stop"] {
+            anyos_std::process::spawn_here(FORGER, &alloc::format!("Forger {}", order));
+        }
         return;
     }
     // Somebody who does not know the password stays outside.

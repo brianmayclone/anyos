@@ -3704,6 +3704,8 @@
   "Quit game": "Spiel beenden",
   "Health": "Leben",
   "Breath": "Atem",
+  "You were sent away.": "Du wurdest weggeschickt.",
+  "The server is closing.": "Der Server wird beendet.",
   "Join a game nearby or on the internet": "Einem Spiel in der Nähe oder im Internet beitreten",
   "Address or invitation": "Adresse oder Einladung",
   "Password, if there is one": "Passwort, falls es eines gibt",

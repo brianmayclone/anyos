@@ -20,6 +20,7 @@ mod circuit;
 mod credits;
 mod fire;
 mod frost;
+mod files;
 mod game;
 mod hearth;
 mod gait;
@@ -222,6 +223,13 @@ fn main() {
     let opts = anyos_std::process::args(&mut args);
     if opts.split_whitespace().any(|arg| arg == "--server") {
         net::alone::run(opts);
+        return;
+    }
+    if let Some((_, order)) = opts.split_once("--tell=") {
+        // --after=60 --tell=stop: an order for later.
+        let after = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--after=")).and_then(|v| v.parse::<u32>().ok());
+        anyos_std::process::sleep(after.unwrap_or(0).min(86_400) * 1000);
+        net::alone::tell(order.trim());
         return;
     }
     // --company: a server and a second guest come along, for pictures. With

@@ -895,3 +895,54 @@ fn a_server_may_be_small_and_silent() {
     s.receive(1, &ToServer::Chat("hello".into()).encode(), &mut sim, 1.0);
     assert!(s.guests[1].out.is_empty());
 }
+
+#[test]
+fn many_guests_come_and_break_off_for_a_long_time() {
+    let mut s = Server::new(true, 600, None);
+    s.room = 6;
+    let mut sim = Sim::new(World::new(7));
+    let mut dice = 12345u32;
+    let mut roll = |n: u32| {
+        dice = dice.wrapping_mul(1664525).wrapping_add(1013904223);
+        (dice >> 8) % n
+    };
+    let (mut link, mut came) = (0, 0);
+    for step in 0..60 * 60 {
+        if roll(20) == 0 {
+            link += 1;
+            let name = ["Ana", "Ben", "Cem", "Dora", "Eli", "Finn", "Gita", "Hugo"][roll(8) as usize];
+            s.enter(link, name);
+            let hello = ToServer::Hello { name: name.into() }.encode();
+            // Some break off in the middle of their first words.
+            let part = if roll(4) == 0 { hello.len() / 2 } else { hello.len() };
+            s.receive(link, &hello[..part], &mut sim, 8.0);
+            came += 1;
+        }
+        if roll(25) == 0 && !s.guests.is_empty() {
+            let at = roll(s.guests.len() as u32) as usize;
+            s.close(s.guests[at].link);
+        }
+        s.step(&mut sim, &[], None, 8.0, 1.0 / 60.0);
+        s.guests.iter_mut().for_each(|g| g.out.clear());
+        assert!(s.guests.len() <= 6, "step {step}");
+        let mut names: Vec<_> = s.guests.iter().filter_map(|g| g.name.clone()).collect();
+        let all = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), all, "nobody is there twice");
+    }
+    assert!(came > 100);
+    // Everybody is remembered once.
+    assert!(s.absent.len() <= 8);
+}
+
+#[test]
+fn the_owner_can_end_a_visit() {
+    let mut s = Server::new(true, 600, None);
+    let mut sim = Sim::new(World::new(7));
+    s.enter(1, "Runa");
+    s.receive(1, &ToServer::Hello { name: "Runa".into() }.encode(), &mut sim, 1.0);
+    assert!(!s.dismiss("Levin", "x"));
+    assert!(s.dismiss("runa", "You were sent away."));
+    assert_eq!(s.guests[0].gone, Some("You were sent away."));
+}
