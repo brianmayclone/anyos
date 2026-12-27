@@ -60,3 +60,14 @@ fn quotes_in_patterns_stand_for_themselves() {
     let script = |word: &str| run(&format!("case \"{word}\" in\n 'a b'*) say one ;;\n x|\"y z\") say two ;;\n *) say rest ;;\nesac"));
     assert_eq!((script("a b c"), script("y z"), script("a")), (vec!["say one".into()], vec!["say two".into()], vec!["say rest".into()]));
 }
+
+#[test]
+fn case_fits_on_one_line() {
+    for (word, said) in [("my file 1", "say one"), ("b in c", "say two"), ("x", "say rest")] {
+        let line = format!("case \"{word}\" in 'my file'*) say one;; \"b in c\") say two ;; *) say rest;; esac; say after");
+        assert_eq!(run(&line), [said, "say after"], "{line}");
+        assert_eq!(run(&format!("if true; then {line}; fi"))[1..], [said, "say after"], "{line}");
+    }
+    assert_eq!(run("case x in\n(x) say x;;\nesac"), ["say x"]);
+    assert_eq!(run("f() { case $1 in a) say a;; *) say other;; esac; }\nf a\nf b"), ["say a", "say other"]);
+}

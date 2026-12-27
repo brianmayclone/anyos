@@ -999,6 +999,18 @@ fn push_control_aware_command(out: &mut Vec<String>, part: &str) {
             return;
         }
     }
+    // "case word in pattern) command"
+    if part.starts_with("case ") {
+        let plain = anyos_std::shell::unquoted(part);
+        if let Some((i, _)) = part.match_indices(" in ").find(|&(i, _)| plain[i]) {
+            let (header, rest) = part.split_at(i + 3);
+            if !rest.trim().is_empty() {
+                out.push(String::from(header));
+                push_control_aware_command(out, rest.trim());
+                return;
+            }
+        }
+    }
     for keyword in ["then", "do", "else", "in", "{"] {
         if part == keyword {
             out.push(String::from(keyword));

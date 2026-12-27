@@ -88,51 +88,64 @@ pub fn glob_match(name: &str, pattern: &str) -> bool {
     pi == pat.len()
 }
 
+/// Files that fit a pattern. Every part of the path can have wildcards.
 fn expand_glob_token(token: &str, cwd: &str) -> Vec<String> {
-    let (dir_to_read, pattern, user_prefix) = if let Some(pos) = token.rfind('/') {
-        let dir_part = unmark(&token[..=pos]);
-        let pat_part = &token[pos + 1..];
-        let full_dir = if dir_part.starts_with('/') {
-            dir_part.clone()
-        } else if cwd == "/" {
-            format!("/{}", dir_part)
-        } else {
-            format!("{}/{}", cwd, dir_part)
-        };
-        (full_dir, pat_part, dir_part)
-    } else {
-        (String::from(cwd), token, String::new())
-    };
-    if pattern.is_empty() {
-        return Vec::new();
-    }
+    let mut found = Vec::new();
+    collect(String::new(), token, cwd, &mut found);
+    found.sort_unstable();
+    found
+}
 
-    let mut matches: Vec<String> = Vec::new();
-    let dir = match fs::read_dir(&dir_to_read) {
-        Ok(dir) => dir,
-        Err(_) => return matches,
-    };
-    for entry in dir {
-        let name = entry.name.as_str();
-        if name.is_empty() || name == "." || name == ".." {
-            continue;
+/// `before` is a part of the path that exists, as the user wrote it.
+fn collect(mut before: String, token: &str, cwd: &str, found: &mut Vec<String>) {
+    let mut rest = token;
+    // Parts without wildcards need no look into their folder.
+    let (pattern, after) = loop {
+        let (part, after) = match rest.find('/') {
+            Some(at) => rest.split_at(at),
+            None => (rest, ""),
+        };
+        if has_glob_chars(part) {
+            break (part, after);
         }
-        if !pattern.starts_with('.') && name.starts_with('.') {
-            continue;
-        }
-        if glob_match(name, pattern) {
-            if user_prefix.is_empty() && name.starts_with('-') {
-                // A file must not become an option of the command.
-                matches.push(format!("./{}", name));
-            } else if user_prefix.is_empty() {
-                matches.push(String::from(name));
-            } else {
-                matches.push(format!("{}{}", user_prefix, name));
+        before.push_str(&unmark(part));
+        if after.is_empty() {
+            if fs::lstat(&absolute(&before, cwd), &mut [0; 7]) != u32::MAX {
+                found.push(before);
             }
+            return;
+        }
+        before.push('/');
+        rest = &after[1..];
+    };
+    let Ok(folder) = fs::read_dir(&absolute(&before, cwd)) else { return };
+    for entry in folder {
+        let name = entry.name.as_str();
+        if matches!(name, "" | "." | "..") || (name.starts_with('.') && !pattern.starts_with('.')) || !glob_match(name, pattern) {
+            continue;
+        }
+        // A file must not become an option of the command.
+        let option = before.is_empty() && name.starts_with('-');
+        let path = format!("{}{}{}", if option { "./" } else { "" }, before, name);
+        if after.is_empty() {
+            found.push(path);
+        } else if is_folder(&absolute(&path, cwd)) {
+            // The rest starts with the slash.
+            collect(path, after, cwd, found);
         }
     }
-    matches.sort_unstable();
-    matches
+}
+
+fn is_folder(path: &str) -> bool {
+    let mut data = [0; 7];
+    fs::stat(path, &mut data) != u32::MAX && data[0] == 1
+}
+
+fn absolute(path: &str, cwd: &str) -> String {
+    match path.starts_with('/') {
+        true => String::from(path),
+        false => format!("{}/{}", cwd.trim_end_matches('/'), path),
+    }
 }
 
 pub(super) fn expand_globs_vec(tokens: Vec<String>, cwd: &str) -> Vec<String> {
@@ -150,4 +163,39 @@ pub(super) fn expand_globs_vec(tokens: Vec<String>, cwd: &str) -> Vec<String> {
         }
     }
     result
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::super::expand_args;
+
+    #[test]
+    fn wildcards_in_every_part_of_a_path() {
+        let root = std::env::temp_dir().join(crate::format!("anyos-glob-{}", std::process::id()));
+        for folder in ["a/repo", "b/repo", "c", ".hidden/repo", "x y/repo"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in ["a/repo/1.txt", "b/repo/2.txt", "b/repo/3.md", "file", "-n"] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        let cwd = root.to_str().unwrap();
+        for (words, names) in [
+            ("*/repo", "a/repo|b/repo|x y/repo"),
+            ("*/repo/*.txt", "a/repo/1.txt|b/repo/2.txt"),
+            ("./?/repo/[23]*", "./b/repo/2.txt|./b/repo/3.md"),
+            (".h*/repo", ".hidden/repo"),
+            ("[ab]/", "a/|b/"),
+            ("f*", "file"),
+            ("f*/", "f*/"),
+            ("*n", "./-n"),
+            ("'x y'/r*", "x y/repo"),
+            ("*/none", "*/none"),
+            ("'*'/repo", "*/repo"),
+        ] {
+            assert_eq!(expand_args(words, cwd).join("|"), names, "{words}");
+        }
+        let full = crate::format!("{cwd}/*/repo/*.md");
+        assert_eq!(expand_args(&full, "/"), [crate::format!("{cwd}/b/repo/3.md")]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
