@@ -24,6 +24,20 @@ pub fn selected_path(path: &str, extension: &str) -> Option<String> {
     (result.len() < 256).then_some(result)
 }
 
+/// The extension for a name without one. A program that gives a default asks
+/// for one, but the chosen file type goes first: "Word 97-2003" means .doc.
+pub fn extension_of(filters: &[String], chosen: u32, default: &str) -> String {
+    if default.is_empty() {
+        return String::new();
+    }
+    (chosen as usize)
+        .checked_sub(1)
+        .and_then(|i| filters.get(i)?.split(';').next()?.trim().strip_prefix("*."))
+        .filter(|ext| !ext.is_empty() && !ext.contains(['*', '?', '/', '\\', ':', '.']))
+        .unwrap_or(default)
+        .into()
+}
+
 pub fn offsets(path: &str) -> (u16, u16) {
     let name = path.rsplit(['/', '\\']).next().unwrap_or("");
     let start = path[..path.len() - name.len()].encode_utf16().count() as u16;
@@ -114,6 +128,15 @@ mod tests {
         assert_eq!(extensions(&list(&["read*.txt"])), "");
         assert_eq!(extensions(&list(&["*.htm?"])), "");
         assert_eq!(extensions(&[]), "");
+    }
+
+    #[test]
+    fn extension_of_the_type() {
+        let word = list(&["*.docx", "*.doc;*.dot", "*.*", "*.tar.gz"]);
+        for (chosen, expected) in [(1, "docx"), (2, "doc"), (3, "docx"), (4, "docx"), (0, "docx"), (9, "docx")] {
+            assert_eq!(extension_of(&word, chosen, "docx"), expected);
+        }
+        assert_eq!(extension_of(&word, 2, ""), "");
     }
 
     #[test]

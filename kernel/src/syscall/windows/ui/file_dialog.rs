@@ -90,6 +90,7 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
         String::new()
     };
     let filters = patterns(addr(24)).ok_or(INIT)?;
+    let extension = filename::extension_of(&filters, word(44), &extension);
     surface
         .dialog_result
         .store(DIALOG_PENDING, Ordering::Relaxed);
