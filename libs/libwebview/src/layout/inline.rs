@@ -2160,13 +2160,10 @@ fn collect_inline_fragments(
                     left.unwrap_or_else(|| right.map(|v| -v).unwrap_or(0))
                 };
                 let dy = {
-                    let top = resolve_inset(style.top, style.mixed.top_calc, available_width, true);
-                    let bottom = resolve_inset(
-                        style.bottom_offset,
-                        style.mixed.bottom_calc,
-                        available_width,
-                        true,
-                    );
+                    // The lines decide the height of the block, so a share of
+                    // it counts as `auto` (CSS Positioned Layout, 3.4).
+                    let top = resolve_inset(style.top, style.mixed.top_calc, 0, false);
+                    let bottom = resolve_inset(style.bottom_offset, style.mixed.bottom_calc, 0, false);
                     top.unwrap_or_else(|| bottom.map(|v| -v).unwrap_or(0))
                 };
                 if dx != 0 || dy != 0 {

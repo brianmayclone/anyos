@@ -61,3 +61,10 @@ fn letters_have_the_fraction_of_their_size() {
         <section><b style='font-size:1.2em'>0123456789</b></section><b style='font-size:.8125rem'>0123456789</b>", script),
         "15.6px 78,15.6px 78,13px 65");
 }
+
+#[test]
+fn a_share_of_an_unknown_height_does_not_move_text() {
+    let script = "['a', 'b', 'c'].map(id => document.getElementById(id).getBoundingClientRect().top).join()";
+    assert_eq!(eval("<style>div{width:300px}i{position:relative}</style>
+        <div>z<i id='a' style='top:50%'>a</i><i id='b' style='bottom:10%'>b</i><i id='c' style='top:7px'>c</i></div>", script), "0,0,7");
+}
