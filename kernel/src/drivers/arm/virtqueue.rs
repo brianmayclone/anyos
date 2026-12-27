@@ -306,6 +306,8 @@ impl VirtQueue {
             return None;
         }
 
+        // Only now, the entry is older than the index that announces it.
+        fence(Ordering::Acquire);
         let elem = self.used_elem(self.last_used_idx);
         self.last_used_idx = self.last_used_idx.wrapping_add(1);
 

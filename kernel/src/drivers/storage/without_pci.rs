@@ -152,4 +152,7 @@ pub(crate) mod mmio {
     pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
         blk::write_sectors(lba as u64, count, buf)
     }
+    pub fn flush() -> bool {
+        blk::flush()
+    }
 }

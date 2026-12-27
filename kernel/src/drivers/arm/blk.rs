@@ -19,6 +19,14 @@ use super::VirtioMmioDevice;
 
 const VIRTIO_BLK_T_IN: u32 = 0; // Read
 const VIRTIO_BLK_T_OUT: u32 = 1; // Write
+const VIRTIO_BLK_T_FLUSH: u32 = 4; // Everything written goes to the medium
+
+/// The device may hold writes back and knows the flush request. Without this
+/// bit it must not hold back what it reports as written.
+const VIRTIO_BLK_F_FLUSH: u32 = 1 << 9;
+
+/// A flush can take seconds if the host has much to write.
+const TIMEOUT_SECONDS: u64 = 30;
 
 /// Status byte values returned by the device.
 const VIRTIO_BLK_S_OK: u8 = 0;
@@ -47,6 +55,9 @@ struct VirtioBlk {
     capacity: u64,
     /// Block size (typically 512).
     blk_size: u32,
+    /// The device can hold writes back, and has some since the last flush.
+    can_flush: bool,
+    unflushed: bool,
 }
 
 static BLK_DEVICE: Spinlock<Option<VirtioBlk>> = Spinlock::new(None);
@@ -57,11 +68,10 @@ static BLK_DEVICE: Spinlock<Option<VirtioBlk>> = Spinlock::new(None);
 
 /// Initialize the VirtIO block device.
 pub fn init(dev: &VirtioMmioDevice) {
-    // Feature negotiation — we don't need any special features
-    if dev.init_device(0).is_none() {
+    let Some(features) = dev.init_device(VIRTIO_BLK_F_FLUSH) else {
         crate::serial_verbose_println!("  virtio-blk: feature negotiation failed");
         return;
-    }
+    };
 
     // Read device config
     let capacity = dev.read_config_u64(0); // offset 0: capacity (u64)
@@ -113,6 +123,8 @@ pub fn init(dev: &VirtioMmioDevice) {
         queue,
         capacity,
         blk_size,
+        can_flush: features & VIRTIO_BLK_F_FLUSH != 0,
+        unflushed: false,
     };
 
     *BLK_DEVICE.lock() = Some(blk);
@@ -136,6 +148,17 @@ pub fn write_sectors(sector: u64, count: u32, buf: &[u8]) -> bool {
     // Safe: write_sectors only reads from buf, the cast is for the shared do_io path
     let buf_mut = unsafe { core::slice::from_raw_parts_mut(buf.as_ptr() as *mut u8, buf.len()) };
     do_io(VIRTIO_BLK_T_OUT, sector, count, buf_mut)
+}
+
+/// Everything written so far is on the medium when this returns true. The
+/// order in which the file system writes depends on it.
+pub fn flush() -> bool {
+    match BLK_DEVICE.lock().as_ref() {
+        Some(blk) if !blk.can_flush || !blk.unflushed => return true,
+        Some(_) => {}
+        None => return false,
+    }
+    request(VIRTIO_BLK_T_FLUSH, 0, &mut [])
 }
 
 /// Pages in one request.
@@ -223,13 +246,17 @@ fn request(req_type: u32, sector: u64, buf: &mut [u8]) -> bool {
     };
     chain[pages + 1] = (status_phys, 1, VRING_DESC_F_WRITE); // status (device-writable)
 
-    let _head = match blk.queue.push_chain(&chain[..pages + 2]) {
+    let head = match blk.queue.push_chain(&chain[..pages + 2]) {
         Some(h) => h,
         None => {
             physical::free_frame(hdr_frame);
             return false;
         }
     };
+
+    if req_type == VIRTIO_BLK_T_OUT {
+        blk.unflushed = true;
+    }
 
     // Notify device (DSB + MMIO write)
     let dev_base = blk.base;
@@ -242,23 +269,17 @@ fn request(req_type: u32, sector: u64, buf: &mut [u8]) -> bool {
     // A fixed spin count is too sensitive to QEMU/host speed and ARM64 timer
     // preemption, which can make healthy I/O look like a timeout.
     let start_tick = crate::arch::hal::timer_current_ticks();
-    let max_wait_ticks = (crate::arch::hal::timer_frequency_hz() / 2).max(1) as u32;
-    while !blk.queue.has_used() {
+    let max_wait_ticks = (crate::arch::hal::timer_frequency_hz() as u64 * TIMEOUT_SECONDS) as u32;
+    // An answer to a request that was given up before can come first.
+    while !matches!(blk.queue.pop_used(), Some((id, _)) if id as usize == head as usize) {
         core::hint::spin_loop();
         let now = crate::arch::hal::timer_current_ticks();
         if now.wrapping_sub(start_tick) >= max_wait_ticks {
-            crate::serial_verbose_println!(
-                "  virtio-blk: I/O timeout sector={} count={}",
-                sector,
-                count,
-            );
-            physical::free_frame(hdr_frame);
+            crate::serial_println!("  virtio-blk: request {} timed out, sector={} count={}", req_type, sector, count);
+            // The device can still write to the header page, so it stays used.
             return false;
         }
     }
-
-    // Pop the used descriptor
-    blk.queue.pop_used();
 
     // Check status byte
     let status = unsafe { ptr::read_volatile((hdr_virt + 16) as *const u8) };
@@ -266,6 +287,9 @@ fn request(req_type: u32, sector: u64, buf: &mut [u8]) -> bool {
     // Free header page
     physical::free_frame(hdr_frame);
 
+    if req_type == VIRTIO_BLK_T_FLUSH && status == VIRTIO_BLK_S_OK {
+        blk.unflushed = false;
+    }
     status == VIRTIO_BLK_S_OK
 }
 

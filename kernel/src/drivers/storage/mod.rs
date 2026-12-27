@@ -1425,7 +1425,7 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
     let written = order::before_flush(disk_id);
     let done = flush_disk_now(disk_id);
     if done {
-        #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+        #[cfg(feature = "kunit")]
         let _ = crate::fs::exfat::links_test::flushed(disk_id);
         order::after_flush(disk_id, written);
     }
@@ -1450,6 +1450,10 @@ fn flush_disk_now(disk_id: u8) -> bool {
     }
     if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Ata) {
         return ata::flush();
+    }
+    #[cfg(target_arch = "aarch64")]
+    if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Mmio) {
+        return mmio::flush();
     }
     let nvme = nvme::owns(disk_id);
     let scsi = scsi::owns(disk_id);
