@@ -722,6 +722,11 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     if (cancelled || (m == 2 && !WxeWindowOwner(h))) {
         if (cancelled && accepted)
             call_bound(h, serial, 2, 0, 0);
+        enter();
+        b = binding(h);
+        int ended = !b || b->serial != serial;
+        leave();
+        if (ended) return result; // by a DestroyWindow in WM_DESTROY
         // The native host removes all its widgets with the root. Deliver
         // destruction to registered children before the parent's NCDESTROY.
         // Do not hold the queue lock across application callbacks.
@@ -741,6 +746,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
             }
         }
         end_fronts_of(h);
+        ending_step(h, ENDING_LAST);
         call_bound(h, serial, 0x82, 0, 0);
         uintptr_t carrier = 0;
         enter();
@@ -753,6 +759,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
             release_binding(b);
         }
         leave();
+        wxe_departed(h);
         if (carrier) WxeDestroyWindow(carrier);
     }
     return result;

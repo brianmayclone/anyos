@@ -28,6 +28,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows services stay in the background.** A window of a service no longer appears on the desktop, where it could take what you type. Windows of an installation that you approved are shown as before.
 - **Windows services stay in the background.** A window of a service no longer appears on the desktop, where it could take what you type.
 - **The setup of Microsoft Office shows its progress** and says when it is finished. Started by an administrator from the Terminal of another user, it stayed invisible before.
+- **Word no longer closes by itself** after a click on "OK" in the dialog about its new look, which every new user sees at the first start.
 
 ## 0.5.6915 (2026-12-27)
 
