@@ -209,17 +209,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         }
         183 => LINUX_SYS_GETCWD,
         186 => LINUX_SYS_SIGALTSTACK,
-        75 => {
-            if !handlers::helpers::is_user_range_accessible(b, 8) {
-                return linux_err(EFAULT);
-            }
-            // The largest number stands for "no limit" there too.
-            let wide = |n: u32| if n == u32::MAX { u64::MAX } else { u64::from(n) };
-            let both = unsafe { read_u64(b, 0) };
-            let (cur, max) = (both as u32, (both >> 32) as u32);
-            return set_resource_limit(a, wide(cur), wide(max));
-        }
-        76 | 191 => return getrlimit(a, b),
+        191 => return getrlimit(a, b),
         192 => return linux_mmap(a, b, c, d, e as u32, f << 12),
         193 | 194 => {
             // i386 passes loff_t low word first, with no alignment hole.

@@ -55,7 +55,6 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **ARM64 apps written in Go are more stable:** several signals at once no longer end them.
 - **ARM64 apps that record or play sound:** some of them, for example the music player phiola, ended by chance as soon as a recording started. This no longer happens.
 - **Android apps get an answer to more questions:** asking for sensors that come and go, for accounts while the services do not run, or for a shared internet connection no longer ends an app or makes it wait. The same goes for contacts, the calendar, fingerprints, place names and devices in the network: apps now hear that there are none. Apps such as Tasks.org can also open Android's list of accounts.
-- **More files open at once:** Android apps and Linux programs that ask for it can have 8192 files open instead of 1024. Programs with very many files leave some to the others.
 - **Android apps that insist on a permission no longer slow down the computer:** an app that asks again after every refusal has to wait a little.
 - **Closed is closed:** an Android app that fails only while it cleans up after its last page no longer shows an error.
 - **Downloads in Android apps work:** about every fourth app hands its downloads to Android. Such apps failed before. An interrupted download goes on by itself, and a click on the message saves a copy in your own folders.

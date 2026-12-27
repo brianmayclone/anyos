@@ -6,13 +6,11 @@
 
 use alloc::vec::Vec;
 
-/// File descriptors of a process that did not ask for more.
+/// Maximum number of file descriptors per process.
 pub const MAX_FDS: usize = 1024;
-/// A Linux program can raise its limit up to here, see `set_limits`.
-pub const HARD_MAX_FDS: usize = 8192;
 /// The same for Windows programs. Windows has no limit in this range, and
 /// installers keep thousands of files open while they write them.
-pub const MAX_WINDOWS_FDS: usize = HARD_MAX_FDS;
+pub const MAX_WINDOWS_FDS: usize = 8192;
 const INITIAL_FDS: usize = 16;
 
 /// What kind of kernel resource a file descriptor points to.
@@ -98,8 +96,6 @@ pub struct FdTable {
     pub(crate) lock_owner: u64,
     /// Most entries that this table can have
     pub(crate) limit: usize,
-    /// The program can raise `limit` up to here
-    pub(crate) hard_limit: usize,
 }
 
 impl FdTable {
@@ -109,18 +105,7 @@ impl FdTable {
             non_file_epoch: 0,
             lock_owner: 0,
             limit: MAX_FDS,
-            hard_limit: HARD_MAX_FDS,
         }
-    }
-
-    /// Change both limits. The upper one can only go down. Descriptors above a
-    /// new limit stay open, as on Linux. False: not allowed.
-    pub(crate) fn set_limits(&mut self, limit: usize, hard: usize) -> bool {
-        if limit > hard || hard > self.hard_limit {
-            return false;
-        }
-        (self.limit, self.hard_limit) = (limit, hard);
-        true
     }
 
     /// The caller holds the table lock. A failed growth leaves the old

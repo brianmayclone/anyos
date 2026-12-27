@@ -94,7 +94,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                 "linux_sysv", "linux_shared_files", "linux_shared_view", "linux_shared_kill", "linux_release", "linux_random", "linux_proc_threads", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "lxe_loopback", "linux_service", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts", "linux_kvm_memory",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_swap", "linux_fork_order", "linux_fork_snapshot",
                 "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads", "linux_vector_state",
-                "linux_table_registers", "linux_fork_storm", "linux_dontfork", "linux_open_limit"):
+                "linux_table_registers", "linux_fork_storm", "linux_dontfork"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     # The memory layout of position-independent programs is another one.
     subprocess.run(["cc", "-static-pie", "-fPIE", "-O2", "-pthread", HERE / "linux_sysv.c",
@@ -105,8 +105,6 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                     "-fno-stack-protector", HERE / "linux_wait_signal32.c", "-o", opt / "linux_wait_signal32"], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
                     "-fno-stack-protector", HERE / "linux_record_lock32.c", "-o", opt / "linux_record_lock32"], check=True)
-    subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
-                    "-fno-stack-protector", HERE / "linux_open_limit32.c", "-o", opt / "linux_open_limit32"], check=True)
     repo = HERE.parents[1]
     for detailed, name in enumerate(("quiet", "loud")):
         subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie", "-mno-red-zone",
@@ -885,9 +883,6 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 for app in ("linux_record_lock", "linux_record_lock32"):
                     guest.passes(app.encode() + b": PASS", "lxe run /opt/" + app,
                                  "file locks between processes: " + app)
-                for app in ("linux_open_limit", "linux_open_limit32"):
-                    guest.passes(app.encode() + b": PASS", "lxe run /opt/" + app,
-                                 "limit of open files: " + app)
                 guest.passes(b"linux_job_control: PASS", "lxe run /opt/linux_job_control",
                              "stopping and continuing processes")
                 # The base has directories and headers that differ only in letter case.

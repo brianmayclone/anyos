@@ -12,15 +12,11 @@
 use super::watch::{notify, Source};
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, collections::VecDeque, sync::Arc, vec::Vec};
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Shared by native pipes, Linux pipes and Unix sockets. A connected socket
 /// pair needs two of them. Only live pipes own a buffer.
 const MAX_PIPES: usize = 8192;
-/// Pipes that programs with very many descriptors leave to the others
-const KEPT_FREE: usize = 2048;
-/// Changes only under the lock of `PIPES`
-static LIVE: AtomicUsize = AtomicUsize::new(0);
 /// Bound the ancillary graph walk independently of the pipe table.
 const MAX_RIGHTS_VISITS: usize = 64;
 
@@ -203,12 +199,7 @@ fn allocate(packet: bool, stream: bool, capacity: usize, endpoint: Option<Box<En
         blocked_writers: writers,
         blocked_writer_count: 0,
     });
-    let many = crate::task::scheduler::current_fd_many();
     let mut guard = PIPES.lock();
-    if many && LIVE.load(Ordering::Relaxed) >= MAX_PIPES - KEPT_FREE {
-        drop(guard);
-        return 0;
-    }
     // ID encodes the slot, but the complete ID must still match. A stale
     // descriptor never addresses a later occupant of the same slot.
     // PIPES serializes allocation. Only publish the next generation on
@@ -219,7 +210,6 @@ fn allocate(packet: bool, stream: bool, capacity: usize, endpoint: Option<Box<En
         if slot.is_none() {
             pipe.id = id;
             *slot = Some(pipe);
-            LIVE.fetch_add(1, Ordering::Relaxed);
             NEXT_PIPE_ID.store(successor(id), Ordering::Relaxed);
             return id;
         }
@@ -399,7 +389,6 @@ pub fn decref_read(pipe_id: u32) {
                 );
             }
             if pipe.read_refs == 0 && pipe.write_refs == 0 {
-                LIVE.fetch_sub(1, Ordering::Relaxed);
                 retired = slot.unwrap().take(); // SAFETY: slot is Some from the if-let
             }
         }
@@ -462,7 +451,6 @@ pub fn decref_write(pipe_id: u32) {
                 );
             }
             if pipe.read_refs == 0 && pipe.write_refs == 0 {
-                LIVE.fetch_sub(1, Ordering::Relaxed);
                 retired = slot.unwrap().take();
             }
         }
