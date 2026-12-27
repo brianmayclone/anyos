@@ -950,7 +950,7 @@ fn open(url_str: &str, replace: bool, revisit: bool) {
 ///
 /// Submits the fetch to the background network worker and returns
 /// immediately, just like `navigate()`.
-pub(crate) fn navigate_post(url_str: &str, body: &str) {
+pub(crate) fn navigate_post(url_str: &str, posted: crate::http::Posted) {
     crate::ui::accept_address();
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
@@ -994,7 +994,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     crate::net_worker::submit(crate::net_worker::FetchRequest::NavigatePost {
         tab_index: st.active_tab,
         url,
-        body: String::from(body),
+        posted,
         cookies,
         generation,
     });

@@ -38,14 +38,7 @@ fn form_entries(vm: &mut Vm, form: Option<&JsValue>, submitter: Option<&JsValue>
                 }
             }
         } else if pushed && kind == "file" {
-            let files = vm.get_property_invoking_getter(&control, "files");
-            let count = files.get_property("length").to_number() as usize;
-            for index in 0..count {
-                out.push((name.clone(), files.get_property(&alloc::format!("{index}"))));
-            }
-            if count == 0 {
-                out.extend(file(vm, Vec::new(), "application/octet-stream", "").map(|empty| (name, empty)));
-            }
+            out.extend(files_of(vm, &control).into_iter().map(|file| (name.clone(), file)));
         } else if pushed {
             let mut value = text(vm, "value");
             if value.is_empty() && matches!(kind.as_str(), "checkbox" | "radio") {
@@ -271,7 +264,41 @@ fn escaped(name: &str) -> String {
 
 /// Bytes and content type of a `FormData` object, `None` for everything else.
 pub(super) fn body(value: &JsValue) -> Option<(Vec<u8>, String)> {
-    let entries = read(value)?;
+    read(value).map(encode)
+}
+
+/// The files an `<input type="file">` holds, one without a name if it has none.
+pub(crate) fn files_of(vm: &mut Vm, field: &JsValue) -> Vec<JsValue> {
+    let files = vm.get_property_invoking_getter(field, "files");
+    let count = files.get_property("length").to_number() as usize;
+    if count == 0 {
+        return file(vm, Vec::new(), "application/octet-stream", "").into_iter().collect();
+    }
+    (0..count).map(|index| files.get_property(&alloc::format!("{index}"))).collect()
+}
+
+/// Give an `<input type="file">` the files the user chose, with their types.
+pub(crate) fn set_files(vm: &mut Vm, field: &JsValue, chosen: Vec<(&str, crate::file_input::ChosenFile)>) {
+    let window = vm.get_global("window");
+    let class = vm.get_property_invoking_getter(&window, "FileList");
+    let Some(list) = vm.construct_value(&class, &[], &class) else { return };
+    let mut count = 0;
+    for (mime, chosen) in chosen {
+        let blob = window::make_blob_object(vm, chosen.data, mime.into());
+        if let Some(modified) = chosen.modified {
+            blob.set_property("lastModified".into(), JsValue::Number(modified));
+        }
+        if let Some(file) = file_of(vm, &blob, &chosen.name) {
+            list.set_property(alloc::format!("{count}"), file);
+            count += 1;
+        }
+    }
+    vm.set_property_or_throw(&list, "length", JsValue::Number(count.into()));
+    vm.set_property_or_throw(field, "files", list);
+}
+
+/// `multipart/form-data` for these entries, and its content type.
+pub(crate) fn encode(entries: Vec<(String, JsValue)>) -> (Vec<u8>, String) {
     let mut random = [0u8; 12];
     window::fill_random(&mut random);
     let mut boundary = String::from("----SurfFormBoundary");
@@ -297,7 +324,7 @@ pub(super) fn body(value: &JsValue) -> Option<(Vec<u8>, String)> {
         bytes.extend_from_slice(b"\r\n");
     }
     bytes.extend_from_slice(alloc::format!("--{boundary}--\r\n").as_bytes());
-    Some((bytes, alloc::format!("multipart/form-data; boundary={boundary}")))
+    (bytes, alloc::format!("multipart/form-data; boundary={boundary}"))
 }
 
 fn find(bytes: &[u8], wanted: &[u8]) -> Option<usize> {

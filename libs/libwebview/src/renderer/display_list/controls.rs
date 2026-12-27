@@ -68,6 +68,28 @@ impl DisplayList {
         self.pop_clip();
     }
 
+    /// Draw the button of a file field and the name of its file.
+    fn emit_file(&mut self, x: i32, y: i32, bx: &LayoutBox) {
+        use crate::layout::controls::{FILE_BUTTON, FILE_BUTTON_PADDING, FILE_GAP, NO_FILE};
+        let (line, _) = crate::layout::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
+        let font_id = crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic);
+        let left = x + bx.border_left_width + bx.padding.left;
+        let width = (x + bx.width - bx.border_right_width - bx.padding.right - left).max(0);
+        let button = libfont_client::measure(font_id, bx.font_size.face(), FILE_BUTTON).0 as i32 + 2 * FILE_BUTTON_PADDING;
+        let height = line + 6;
+        let top = y + (bx.height - height) / 2;
+        let (ground, ink) = if bx.uses_dark_color_scheme { (0xFF3B3B3B, 0xFFF5F5F5) } else { (0xFFEFEFEF, 0xFF000000) };
+        let edge = if bx.uses_dark_color_scheme { 0xFF8A8A8A } else { 0xFF767676 };
+        let name = bx.form.value.as_deref().filter(|name| !name.is_empty()).unwrap_or(NO_FILE);
+        self.push_clip((left, y, width, bx.height), [0; 4]);
+        self.push(left, top, button, height, DrawKind::RoundedRect { color: ground, radii: [3; 4] });
+        self.push(left, top, button, height, DrawKind::RoundedBorder { color: edge, radii: [3; 4], widths: [1; 4] });
+        self.control_text(left + FILE_BUTTON_PADDING, top + 3, button, FILE_BUTTON, ink, bx);
+        let after = button + FILE_GAP;
+        self.control_text(left + after, top + 3, width - after, name, self.default_control_fg(bx), bx);
+        self.pop_clip();
+    }
+
     fn control_text(&mut self, x: i32, y: i32, width: i32, text: &str, color: u32, bx: &LayoutBox) {
         let (line, _) = crate::layout::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
         self.push(x, y, width.max(0), line, DrawKind::Text {

@@ -385,7 +385,7 @@ impl WebView {
     }
 
     /// The element object of frame `id`, which no script may have used yet.
-    fn frame_element(&mut self, id: usize) -> Option<JsValue> {
+    pub(crate) fn frame_element(&mut self, id: usize) -> Option<JsValue> {
         if let Some(element) = self.js_runtime.element_wrappers.get(&(id as i64)) {
             return Some(element.clone());
         }

@@ -46,7 +46,7 @@ mod generated_tests;
 #[cfg(test)]
 mod line_width_tests;
 mod columns;
-mod controls;
+pub(crate) mod controls;
 pub mod rare;
 mod runs;
 mod reuse;

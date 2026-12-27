@@ -8128,6 +8128,8 @@
   "Search or enter address": "Rechercher ou saisir une adresse",
   "Surf cannot show this file.": "Surf ne peut pas afficher ce fichier.",
   "Save Download": "Enregistrer le téléchargement",
+  "Choose File": "Choisir un fichier",
+  "These files are too large. Together they may have up to 256 MB.": "Ces fichiers sont trop volumineux. Ensemble, ils peuvent atteindre 256 Mo.",
   "Download finished": "Téléchargement terminé",
   "Download failed": "Échec du téléchargement",
   "Could not be written": "Écriture impossible",

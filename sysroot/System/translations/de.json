@@ -2291,6 +2291,8 @@
   "This is not a valid address.": "Das ist keine gültige Adresse.",
   "Surf cannot show this file.": "Surf kann diese Datei nicht anzeigen.",
   "Save Download": "Download sichern",
+  "Choose File": "Datei auswählen",
+  "These files are too large. Together they may have up to 256 MB.": "Diese Dateien sind zu groß. Zusammen dürfen sie bis zu 256 MB haben.",
   "Download finished": "Download abgeschlossen",
   "Download failed": "Download fehlgeschlagen",
   "Could not be written": "Konnte nicht geschrieben werden",

@@ -92,7 +92,7 @@
   method(input, 'stepUp', step(1)); method(input, 'stepDown', step(-1));
   property(input, 'list', function () { var id = this.getAttribute('list'); return id ? document.getElementById(id) : null; });
   var picked = new WeakMap();
-  property(input, 'files', function () { if (this.type !== 'file') return null; if (!picked.has(this)) picked.set(this, new FileList()); return picked.get(this); }, function (v) { picked.set(this, v); });
+  property(input, 'files', function () { if (this.type !== 'file') return null; if (!picked.has(this) || !this.value) picked.set(this, new FileList()); return picked.get(this); }, function (v) { if (this.type !== 'file' || !v) return; picked.set(this, v); this.value = v.length ? v[0].name : ''; });
   var mixed = new WeakMap();
   property(input, 'indeterminate', function () { return !!mixed.get(this); }, function (v) { mixed.set(this, !!v); });
   property(P('TextArea'), 'textLength', function () { return this.value.length; });

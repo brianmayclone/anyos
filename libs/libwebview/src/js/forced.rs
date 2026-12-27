@@ -210,6 +210,7 @@ fn affects_layout(change: &DomMutation) -> bool {
             | DomMutation::SetScrollLeft { .. }
             | DomMutation::FormSubmit { .. }
             | DomMutation::FormReset { .. }
+            | DomMutation::ChooseFiles { .. }
     )
 }
 

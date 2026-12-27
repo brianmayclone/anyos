@@ -77,7 +77,7 @@ pub(crate) enum FetchRequest {
     NavigatePost {
         tab_index: usize,
         url: Url,
-        body: String,
+        posted: http::Posted,
         cookies: CookieJar,
         generation: u32,
     },
@@ -1944,13 +1944,13 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
         FetchRequest::NavigatePost {
             tab_index,
             url,
-            body,
+            posted,
             mut cookies,
             generation,
         } => {
             surf_net_log!("navigate POST: {}://{}{}", url.scheme, url.host, url.path);
 
-            match http::fetch_post(&url, &body, &mut cookies, pool) {
+            match http::fetch_post(&url, &posted, &mut cookies, pool) {
                 Ok(mut response) => {
                     stamp_worker_timing(
                         &mut response.timing,
@@ -1970,7 +1970,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     enqueue_result(FetchResult::NavError {
                         tab_index,
                         unknown_host: matches!(e, FetchError::DnsFailure),
-                        not_opened: refusal(&e, &url, Some(&body)),
+                        not_opened: refusal(&e, &url, Some(&posted)),
                         error_msg: fetch_error_msg(e),
                         generation,
                     });
@@ -2689,7 +2689,7 @@ fn fetch_error_msg(e: FetchError) -> &'static str {
     }
 }
 
-fn refusal(error: &FetchError, url: &Url, body: Option<&str>) -> Box<Refusal> {
+fn refusal(error: &FetchError, url: &Url, posted: Option<&http::Posted>) -> Box<Refusal> {
     let (host, cause) = match error {
         FetchError::Untrusted { host, code } => (host.clone(), Cause::Certificate(*code)),
         _ => (url.host.clone(), Cause::Connection(match error {
@@ -2706,7 +2706,7 @@ fn refusal(error: &FetchError, url: &Url, body: Option<&str>) -> Box<Refusal> {
         asked: !matches!(cause, Cause::Certificate(code) if libtls::may_be_trusted(code)),
         cause,
         url: crate::ui::format_url(url),
-        body: body.map(String::from),
+        posted: posted.cloned(),
         replace: false,
         allowed: false,
     })

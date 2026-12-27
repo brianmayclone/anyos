@@ -76,6 +76,7 @@ pub mod sandbox;
 mod scroll_anchor;
 mod sheet_nodes;
 pub mod dom;
+pub mod file_input;
 mod fonts;
 mod platform_fonts;
 mod late;
@@ -3093,14 +3094,6 @@ impl WebView {
         self.canvas_reset_hit(control_id).is_some()
     }
 
-    /// Check if a canvas click hit a file input. Returns the DOM node_id.
-    pub fn canvas_file_input_hit(&self, control_id: u32) -> Option<usize> {
-        if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_file_input_at(mx, doc_y).filter(|&id| self.interactive_target(id));
-        }
-        None
-    }
-
     /// Check if a canvas click hit a color input. Returns the DOM node_id.
     pub fn canvas_color_input_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
@@ -3191,12 +3184,17 @@ impl WebView {
 
     /// The check box or radio button that a click on `node` reaches, directly
     /// or through its label.
-    fn choice_for(&self, mut node: usize) -> Option<usize> {
+    fn choice_for(&self, node: usize) -> Option<usize> {
+        self.control_for(node).filter(|&id| Self::is_choice(self.dom_val.as_ref().unwrap(), id))
+    }
+
+    /// The field a click here is for: it was hit itself or by its label.
+    fn control_for(&self, mut node: usize) -> Option<usize> {
         use dom::Tag;
         let dom = self.dom_val.as_ref()?;
         loop {
             match dom.tag(node) {
-                Some(Tag::Input) => return Self::is_choice(dom, node).then_some(node),
+                Some(Tag::Input) => return Some(node),
                 Some(Tag::A | Tag::Button | Tag::Select | Tag::Textarea) => return None,
                 Some(Tag::Label) => break,
                 _ => node = dom.get(node).parent?,
@@ -3216,7 +3214,7 @@ impl WebView {
                 }
             }
         };
-        Self::is_choice(dom, control).then_some(control)
+        Some(control)
     }
 
     /// Click a check box or radio button. It changes before the page hears
@@ -3372,35 +3370,6 @@ impl WebView {
         }
         self.set_color_input_value(node_id, &color_hex);
         true
-    }
-
-    /// Set the selected file path for a file input control.
-    /// Updates the DOM value attribute and the control's display text.
-    pub fn set_file_input_value(&mut self, node_id: usize, file_path: &str) {
-        // Extract just the filename from the path.
-        let filename = file_path.rsplit('/').next().unwrap_or(file_path);
-        // Update the DOM attribute.
-        if let Some(dom) = self.dom_val.as_mut() {
-            if let dom::NodeType::Element { ref mut attrs, .. } = dom.get_mut(node_id).node_type {
-                if let Some(attr) = attrs.iter_mut().find(|a| a.name == "value") {
-                    attr.value = String::from(filename);
-                } else {
-                    attrs.push(dom::Attr {
-                        name: String::from("value"),
-                        value: String::from(filename),
-                    });
-                }
-                // Store full path in data-filepath for form submission.
-                if let Some(attr) = attrs.iter_mut().find(|a| a.name == "data-filepath") {
-                    attr.value = String::from(file_path);
-                } else {
-                    attrs.push(dom::Attr {
-                        name: String::from("data-filepath"),
-                        value: String::from(file_path),
-                    });
-                }
-            }
-        }
     }
 
     /// Set the color value for a color input control.
@@ -3881,7 +3850,7 @@ impl WebView {
             self.activate_choice(choice, &data);
             return false;
         }
-        if allowed && self.toggle_details(id) {
+        if allowed && (self.toggle_details(id) || self.click_wants_files(id)) {
             return false;
         }
         // The click may have closed a modal. Default actions would then
@@ -4560,6 +4529,12 @@ impl WebView {
     /// Collect form data for a form containing the given DOM node_id.
     /// Used for canvas-based submit hit regions.
     pub fn collect_form_data_for_node(&self, node_id: usize) -> Vec<(String, String)> {
+        self.form_entries(node_id).into_iter().map(|(name, value, _)| (name, value)).collect()
+    }
+
+    /// The entries of the form this element belongs to. A file field has the
+    /// name of its file as value, and its own number.
+    fn form_entries(&self, node_id: usize) -> Vec<(String, String, Option<usize>)> {
         let dom = match self.dom_val.as_ref() {
             Some(d) => d,
             None => return Vec::new(),
@@ -4580,6 +4555,7 @@ impl WebView {
             .map(|fc| (fc.node_id, fc))
             .collect();
         let mut data = Vec::new();
+        let mut files = Vec::new();
         let mut stack = alloc::vec![0];
         while let Some(id) = stack.pop() {
             let tag = dom.tag(id);
@@ -4612,6 +4588,11 @@ impl WebView {
                 continue;
             }
             let kind = dom.attr(id, "type").unwrap_or("");
+            if file_input::is_file_input(dom, id) {
+                files.push((data.len(), id));
+                data.push((String::from(name), String::from(dom.attr(id, "value").unwrap_or(""))));
+                continue;
+            }
             let is_hidden = tag == Some(dom::Tag::Input) && kind.eq_ignore_ascii_case("hidden");
             let is_submitter = id == node_id
                 && (tag == Some(dom::Tag::Button)
@@ -4624,6 +4605,20 @@ impl WebView {
                 continue;
             }
             let Some(fc) = controls.get(&id) else {
+                // Not on the page, for example display:none. It counts all the same.
+                let value = match tag {
+                    Some(dom::Tag::Button) => None,
+                    Some(dom::Tag::Select) => {
+                        let options = Self::select_option_nodes(dom, id);
+                        options.iter().find(|&&option| dom.attr(option, "selected").is_some()).or(options.first())
+                            .map(|&option| dom.attr(option, "value").map_or_else(|| String::from(dom.text_content(option).trim()), String::from))
+                    }
+                    Some(dom::Tag::Textarea) => Some(dom.attr(id, "value").map_or_else(|| dom.text_content(id), String::from)),
+                    _ if Self::is_choice(dom, id) => dom.attr(id, "checked").map(|_| dom.attr(id, "value").unwrap_or("on").into()),
+                    _ if ["submit", "button", "reset", "image"].iter().any(|own| kind.eq_ignore_ascii_case(own)) => None,
+                    _ => Some(dom.attr(id, "value").unwrap_or("").into()),
+                };
+                data.extend(value.map(|value| (String::from(name), value)));
                 continue;
             };
 
@@ -4800,7 +4795,11 @@ impl WebView {
             }
         }
 
-        data
+        let mut entries: Vec<_> = data.into_iter().map(|(name, value)| (name, value, None)).collect();
+        for (at, id) in files {
+            entries[at].2 = Some(id);
+        }
+        entries
     }
 
     /// Look up the value of the nth `<option>` within a `<select>` node.
@@ -5089,6 +5088,7 @@ impl WebView {
             match m {
                 js::DomMutation::SetCookie { .. }
                 | js::DomMutation::FormSubmit { .. }
+                | js::DomMutation::ChooseFiles { .. }
                 | js::DomMutation::FormReset { .. } => {}
                 js::DomMutation::SetScrollTop { .. } | js::DomMutation::SetScrollLeft { .. } => {
                     if impact == MutationImpact::None {

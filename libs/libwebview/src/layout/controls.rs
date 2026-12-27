@@ -49,12 +49,18 @@ pub(super) fn kind(dom: &Dom, node_id: NodeId) -> Option<FormFieldKind> {
 
 fn label(dom: &Dom, node_id: NodeId, kind: FormFieldKind) -> &str {
     match kind {
-        FormFieldKind::File => "Choose File",
         FormFieldKind::Submit => dom.attr(node_id, "value").or(dom.attr(node_id, "alt")).unwrap_or("Submit"),
         FormFieldKind::Reset => dom.attr(node_id, "value").unwrap_or("Reset"),
         _ => dom.attr(node_id, "value").unwrap_or(""),
     }
 }
+
+/// A file field shows a button and the name of its file beside it.
+pub(crate) const FILE_BUTTON: &str = "Choose File";
+pub(crate) const NO_FILE: &str = "No file chosen";
+/// Left and right of the text in the button, and after the button.
+pub(crate) const FILE_BUTTON_PADDING: i32 = 8;
+pub(crate) const FILE_GAP: i32 = 6;
 
 fn number(dom: &Dom, node_id: NodeId, name: &str) -> Option<i32> {
     dom.attr(node_id, name).and_then(parse_attr_int).filter(|&n| n > 0)
@@ -82,7 +88,9 @@ pub(super) fn content_width(dom: &Dom, style: &ComputedStyle, node_id: NodeId) -
     Some(match kind {
         Hidden => 0,
         Checkbox | Radio => 13,
-        Submit | ButtonEl | Reset | File => measure(label(dom, node_id, kind)),
+        Submit | ButtonEl | Reset => measure(label(dom, node_id, kind)),
+        // Stays as it is when a file is chosen. A long name is cut off.
+        File => measure(FILE_BUTTON) + 2 * FILE_BUTTON_PADDING + FILE_GAP + measure(NO_FILE) * 3 / 2,
         Range => 129,
         Color => 44,
         Progress => size * 10,
@@ -122,6 +130,7 @@ pub(super) fn content_height(dom: &Dom, style: &ComputedStyle, node_id: NodeId, 
         Color => 23,
         Progress | Meter => size,
         Submit | ButtonEl | Reset => style.line_height.max(0),
+        File => line + 6,
         Textarea => line * number(dom, node_id, "rows").unwrap_or(2),
         Select => line * list_rows(dom, node_id).max(1),
         _ => line,
@@ -185,11 +194,11 @@ pub(super) fn describe(dom: &Dom, node_id: NodeId, kind: FormFieldKind, bx: &mut
     set_rare!(bx, form, value, text("value"));
     match kind {
         Checkbox | Radio => bx.form.checked = has("checked"),
-        Submit | ButtonEl | Reset | File => bx.text = Some(String::from(label(dom, node_id, kind))),
+        Submit | ButtonEl | Reset => bx.text = Some(String::from(label(dom, node_id, kind))),
         Range => bx.form.value = Some(progress(dom, node_id, true)),
         Progress | Meter => bx.form.value = Some(progress(dom, node_id, false)),
         Select => describe_select(dom, node_id, bx),
-        Hidden | Color => {}
+        Hidden | Color | File => {}
         _ => {
             bx.form.placeholder = match kind {
                 Date => Some(String::from("yyyy-mm-dd")),

@@ -8129,6 +8129,8 @@
   "Search or enter address": "Cerca o inserisci indirizzo",
   "Surf cannot show this file.": "Surf non può mostrare questo file.",
   "Save Download": "Salva download",
+  "Choose File": "Scegli file",
+  "These files are too large. Together they may have up to 256 MB.": "Questi file sono troppo grandi. Insieme possono avere fino a 256 MB.",
   "Download finished": "Download completato",
   "Download failed": "Download non riuscito",
   "Could not be written": "Scrittura non riuscita",

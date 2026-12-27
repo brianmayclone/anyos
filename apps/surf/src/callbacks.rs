@@ -251,25 +251,13 @@ fn handle_page_click(ctrl_id: u32, canvas: Option<((i32, i32, i32), usize)>) {
         if process_dom_event_side_effects(tab_index) {
             return;
         }
-        let tab = &st.tabs[tab_index];
-        if let Some((action, method, enctype)) = tab.webview.form_action_for_node(node_id) {
-            let data = tab.webview.collect_form_data_for_node(node_id);
-            submit_form_data(tab, action, method, enctype, data);
-        }
+        submit_form(&mut st.tabs[tab_index], node_id);
         return;
     }
 
     // Try reset button hit — resets all controls in the parent <form>.
     if tab.webview.is_reset_button(ctrl_id) {
         tab.webview.reset_form(ctrl_id);
-        return;
-    }
-
-    // Try file input hit — open a file dialog (HTML §4.10.5.1.18).
-    if let Some(node_id) = tab.webview.canvas_file_input_hit(ctrl_id) {
-        if let Some(path) = libanyui_client::FileDialog::open_file() {
-            tab.webview.set_file_input_value(node_id, &path);
-        }
         return;
     }
 
@@ -362,27 +350,17 @@ pub(crate) extern "C" fn on_form_submit(ctrl_id: u32, _event_type: u32, _userdat
         return;
     }
 
-    let tab = &st.tabs[tab_index];
-
     // Works for both submit-button clicks and Enter key in text fields.
-    let (action, method, enctype) = match tab.webview.form_action_for(ctrl_id) {
-        Some(ame) => ame,
-        None => return,
-    };
-
-    // Collect form data.
-    let data = tab.webview.collect_form_data(ctrl_id);
-
-    submit_form_data(tab, action, method, enctype, data);
+    let tab = &mut st.tabs[tab_index];
+    if let Some(node) = tab.webview.node_id_for_control(ctrl_id) {
+        submit_form(tab, node);
+    }
 }
 
-pub(crate) fn submit_form_data(
-    tab: &crate::tab::TabState,
-    action: String,
-    method: String,
-    enctype: String,
-    data: Vec<(String, String)>,
-) {
+/// Send the form this element belongs to.
+pub(crate) fn submit_form(tab: &mut crate::tab::TabState, submitter: usize) {
+    let Some((action, method, enctype)) = tab.webview.form_action_for_node(submitter) else { return };
+    let data = tab.webview.collect_form_data_for_node(submitter);
     // Resolve the action URL relative to the current page.
     let resolved_action = if action.trim().is_empty() {
         if let Some(base) = &tab.current_url {
@@ -399,23 +377,8 @@ pub(crate) fn submit_form_data(
 
     if method == "POST" {
         if enctype == "multipart/form-data" {
-            // Encode as multipart/form-data (RFC 7578).
-            let boundary = "----anyOSFormBoundary7MA4YWxkTrZu0gW";
-            let mut body = String::new();
-            for (name, value) in &data {
-                body.push_str("--");
-                body.push_str(boundary);
-                body.push_str("\r\n");
-                body.push_str("Content-Disposition: form-data; name=\"");
-                body.push_str(name);
-                body.push_str("\"\r\n\r\n");
-                body.push_str(value);
-                body.push_str("\r\n");
-            }
-            body.push_str("--");
-            body.push_str(boundary);
-            body.push_str("--\r\n");
-            crate::tab::navigate_post(&resolved_action, &body);
+            let (body, content_type) = tab.webview.multipart_form(submitter);
+            crate::tab::navigate_post(&resolved_action, crate::http::Posted { body, content_type });
         } else {
             // Default: application/x-www-form-urlencoded.
             let mut encoded = String::new();
@@ -427,7 +390,10 @@ pub(crate) fn submit_form_data(
                 encoded.push('=');
                 url_encode_into(&mut encoded, value);
             }
-            crate::tab::navigate_post(&resolved_action, &encoded);
+            crate::tab::navigate_post(&resolved_action, crate::http::Posted {
+                body: encoded.into_bytes(),
+                content_type: "application/x-www-form-urlencoded".into(),
+            });
         }
     } else {
         // GET: append form data as a query string.

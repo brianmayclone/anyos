@@ -17,7 +17,7 @@ mod tree_walker;
 mod element;
 mod computed;
 pub(crate) mod forced;
-mod form_data;
+pub(crate) mod form_data;
 mod measured;
 mod measurement;
 mod names;
@@ -923,6 +923,10 @@ pub enum DomMutation {
     /// JS `form.submit()` — programmatic form submission.
     FormSubmit {
         form_node_id: usize,
+    },
+    /// A click asks for the files of an `<input type="file">`.
+    ChooseFiles {
+        node_id: usize,
     },
     /// JS `form.reset()` — programmatic form reset.
     FormReset {
@@ -3706,6 +3710,7 @@ impl JsRuntime {
                     DomMutation::SetCookie { .. }
                         | DomMutation::FormSubmit { .. }
                         | DomMutation::FormReset { .. }
+                        | DomMutation::ChooseFiles { .. }
                 )
             })
             .cloned()
@@ -4007,7 +4012,7 @@ impl JsRuntime {
                     // They are consumed by WebView::apply_scroll_offsets()
                     // and applied to LayoutBox.scroll_top/scroll_left before rendering.
                 }
-                DomMutation::FormSubmit { .. } | DomMutation::FormReset { .. } => {
+                DomMutation::FormSubmit { .. } | DomMutation::FormReset { .. } | DomMutation::ChooseFiles { .. } => {
                     // Form actions do not modify the DOM tree.
                     // They are consumed by WebView::drain_form_submits/resets().
                 }

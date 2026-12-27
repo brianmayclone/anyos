@@ -1210,7 +1210,7 @@ fn fetch_once(
         timing.reused_connection = timing.reused_connection || from_pool;
 
         // 2. Build and send the request.
-        let body = script.filter(|_| !matches!(method, "GET" | "HEAD" | "OPTIONS")).map(|s| s.body.as_slice());
+        let body = script.filter(|_| !matches!(method, "GET" | "HEAD" | "OPTIONS")).map(|s| (s.body.as_slice(), None));
         let request = build_request_with_method(
             &current, method, body, cookies, destination, script, retry_body,
             script.map_or(&pool.referrer, |script| &script.referrer),
@@ -1451,10 +1451,17 @@ fn fetch_once(
     Err(FetchError::TooManyRedirects)
 }
 
-/// Fetch a URL using POST with a form-urlencoded body.
+/// What a form sends.
+#[derive(Clone)]
+pub struct Posted {
+    pub body: Vec<u8>,
+    pub content_type: String,
+}
+
+/// Send a form and fetch the page that answers it.
 pub fn fetch_post(
     url: &Url,
-    body: &str,
+    posted: &Posted,
     cookies: &mut CookieJar,
     pool: &mut ConnPool,
 ) -> Result<Response, FetchError> {
@@ -1492,7 +1499,7 @@ pub fn fetch_post(
 
         // Use POST on first request, but follow redirects as GET.
         let request = if redirect_n == 0 {
-            build_post_request(&current, body, cookies)
+            build_post_request(&current, posted, cookies)
         } else {
             build_request(&current, cookies, FetchDestination::Document)
         };
@@ -1967,11 +1974,11 @@ fn build_request(url: &Url, cookies: &CookieJar, destination: FetchDestination) 
     build_request_with_method(url, "GET", None, cookies, destination, None, false, &Default::default())
 }
 
-fn build_post_request(url: &Url, body: &str, cookies: &CookieJar) -> Vec<u8> {
+fn build_post_request(url: &Url, posted: &Posted, cookies: &CookieJar) -> Vec<u8> {
     build_request_with_method(
         url,
         "POST",
-        Some(body.as_bytes()),
+        Some((&posted.body, Some(&posted.content_type))),
         cookies,
         FetchDestination::Document,
         None,
@@ -1983,7 +1990,8 @@ fn build_post_request(url: &Url, body: &str, cookies: &CookieJar) -> Vec<u8> {
 fn build_request_with_method(
     url: &Url,
     method: &str,
-    body: Option<&[u8]>,
+    // With the type of a form. A script names its own among the headers.
+    body: Option<(&[u8], Option<&str>)>,
     cookies: &CookieJar,
     destination: FetchDestination,
     script: Option<&libwebview::js::ScriptRequest>,
@@ -2057,9 +2065,10 @@ fn build_request_with_method(
     }
     req.push_str("\r\nConnection: keep-alive");
 
-    if let Some(body) = body {
-        if script.is_none() {
-            req.push_str("\r\nContent-Type: application/x-www-form-urlencoded");
+    if let Some((body, content_type)) = body {
+        if let Some(content_type) = content_type {
+            req.push_str("\r\nContent-Type: ");
+            req.push_str(content_type);
         }
         req.push_str("\r\nContent-Length: ");
         push_u32(&mut req, body.len() as u32);
@@ -2084,7 +2093,7 @@ fn build_request_with_method(
     req.push_str("\r\n\r\n");
 
     let mut req = req.into_bytes();
-    if let Some(body) = body {
+    if let Some((body, _)) = body {
         req.extend_from_slice(body);
     }
 

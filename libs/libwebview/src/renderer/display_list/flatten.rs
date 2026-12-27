@@ -1030,7 +1030,7 @@ impl DisplayList {
                     self.emit_meter(abs_x, abs_y, bx);
                 }
                 FormFieldKind::File => {
-                    self.emit_submit(abs_x, abs_y, bx);
+                    self.emit_file(abs_x, abs_y, bx);
                 }
                 FormFieldKind::Color => {
                     self.emit_color_swatch(abs_x, abs_y, bx);

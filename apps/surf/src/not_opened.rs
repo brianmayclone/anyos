@@ -26,7 +26,7 @@ pub(crate) struct Refusal {
     pub(crate) cause: Cause,
     pub(crate) url: String,
     /// What a form sent, to send it again.
-    pub(crate) body: Option<String>,
+    pub(crate) posted: Option<crate::http::Posted>,
     pub(crate) replace: bool,
     /// The question of the system was answered; the warning may be shown.
     pub(crate) asked: bool,
@@ -125,7 +125,7 @@ fn build_unreachable(refusal: &Refusal, reason: &'static str) -> ui::View {
         (t(reason), PLAIN),
     ]);
     // Sending a form twice can order twice.
-    let again = if refusal.body.is_some() { t("Send again") } else { t("Try again") };
+    let again = if refusal.posted.is_some() { t("Send again") } else { t("Try again") };
     let bar = buttons(again, open_again);
     second(&bar, t("Back"), leave);
     page.add(&bar);
@@ -251,8 +251,8 @@ fn answered() {
 pub(crate) fn open_again() {
     let st = crate::state();
     let Some(refusal) = st.tabs[st.active_tab].not_opened.take() else { return };
-    match refusal.body {
-        Some(body) => crate::tab::navigate_post(&refusal.url, &body),
+    match refusal.posted {
+        Some(posted) => crate::tab::navigate_post(&refusal.url, posted),
         None => crate::tab::navigate_with_history(&refusal.url, refusal.replace),
     }
 }

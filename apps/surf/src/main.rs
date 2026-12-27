@@ -79,6 +79,7 @@ mod debugger;
 mod http;
 mod js_worker;
 mod event_source;
+mod file_input;
 mod net_worker;
 mod page_numbers;
 mod places;
@@ -742,6 +743,7 @@ fn resume_viewport_after_js(tab_index: usize) {
     callbacks::drain_pointer(tab_index);
     keyboard::drain(tab_index);
     callbacks::drain_submit(tab_index);
+    file_input::drain(tab_index);
     if state().active_tab != tab_index || scroll_interaction_hot() {
         return;
     }
@@ -768,17 +770,10 @@ fn apply_js_host_mutations(tab_index: usize) {
             // cookies, through the synchronous host accessor.
             libwebview::js::DomMutation::SetCookie { .. } => {}
             libwebview::js::DomMutation::FormSubmit { form_node_id } => {
-                if let Some((action, method, enctype)) = st.tabs[tab_index]
-                    .webview
-                    .form_action_for_node(form_node_id)
-                {
-                    let data = st.tabs[tab_index]
-                        .webview
-                        .collect_form_data_for_node(form_node_id);
-                    crate::callbacks::submit_form_data(&st.tabs[tab_index], action, method, enctype, data);
-                }
+                crate::callbacks::submit_form(&mut st.tabs[tab_index], form_node_id);
                 return;
             }
+            libwebview::js::DomMutation::ChooseFiles { node_id } => file_input::ask(tab_index, node_id),
             _ => {}
         }
     }

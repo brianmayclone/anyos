@@ -3594,6 +3594,12 @@ fn queue_click_default_action(vm: &mut Vm, node_id: usize) {
         JsValue::String(s) => s.to_ascii_lowercase(),
         _ => String::new(),
     };
+    if tag == "input" && ty == "file" {
+        if let Some(bridge) = get_bridge(vm) {
+            bridge.mutations.push(crate::js::DomMutation::ChooseFiles { node_id });
+        }
+        return;
+    }
     let is_submit = match tag.as_str() {
         "input" => ty.is_empty() || ty == "submit" || ty == "image",
         "button" => ty.is_empty() || ty == "submit",

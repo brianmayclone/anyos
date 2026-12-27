@@ -167,6 +167,9 @@ fn repeated_gets_and_cache_bypasses() {
             let mut payload = vec![0; size];
             reader.read_exact(&mut payload).unwrap();
             let path = request.split_ascii_whitespace().nth(1).unwrap();
+            if request.starts_with("POST") && payload == b"a=b" {
+                assert!(fields.iter().any(|line| line == "Content-Type: multipart/form-data; boundary=x"));
+            }
             if path == "/stop" {
                 break;
             }
@@ -358,7 +361,7 @@ fn repeated_gets_and_cache_bypasses() {
     let target = http::parse_url(&url).ok().unwrap();
     assert!(http::fetch_post(
         &target,
-        "a=b",
+        &http::Posted { body: b"a=b".to_vec(), content_type: "multipart/form-data; boundary=x".into() },
         &mut http::CookieJar::new(),
         &mut http::ConnPool::new()
     )
