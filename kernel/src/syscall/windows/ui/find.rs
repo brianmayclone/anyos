@@ -55,7 +55,6 @@ impl Filter {
                         PROGRESS => "msctls_progress32",
                         SYSLINK => "syslink",
                         TAB_CONTROL => "systabcontrol32",
-                        LIST_VIEW => "syslistview32",
                         TOOLTIP => "tooltips_class32",
                         _ => return false,
                     };

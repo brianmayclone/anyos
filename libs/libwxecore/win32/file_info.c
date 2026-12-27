@@ -235,7 +235,7 @@ static void type_name(const u16 *path, u32 attributes, u16 *out) {
 
 uintptr_t WIN(SHGetFileInfoW, 20) SHGetFileInfoW(const u16 *path, u32 attrs, FileInfo *info, u32 size, u32 flags) {
     u16 resolved[PATH];
-    if (!info || size < sizeof *info || !path || !*path || ((flags & PIDL) && (flags & USE_ATTRIBUTES))) {
+    if (!info || size < sizeof *info || !path || (!*path && !(flags & USE_ATTRIBUTES)) || ((flags & PIDL) && (flags & USE_ATTRIBUTES))) {
         SetLastError(87);
         return 0;
     }

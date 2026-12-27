@@ -1227,7 +1227,7 @@ int WIN(InitCommonControlsEx, 4) InitCommonControlsEx(const u32 *request) {
         SetLastError(87);
         return 0;
     }
-    if (request[1] & ~(4u | 32u | 512u | 1024u | 16384u)) {
+    if (request[1] & ~(255u | 512u | 1024u | 16384u)) { // The other classes are registered once their name appears.
         SetLastError(50);
         return 0;
     }

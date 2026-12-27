@@ -98,7 +98,7 @@ static void release_children(uintptr_t h) {
 }
 
 static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
-                                  uintptr_t module, u32 style, u32 extended, int owner_button, int edit, int list_view,
+                                  uintptr_t module, u32 style, u32 extended, int owner_button, int edit,
                                   const u16 *class_name) {
     if (!h || !(style & 0x40000000))
         return h;
@@ -114,7 +114,7 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
             ++next_serial;
         *b = (Window64){.h = h, .parent = parent, .id = id, .instance = module,
                         .style = style, .extended = extended, .tid = me(), .serial = next_serial,
-                        .owner_button = owner_button, .edit = edit, .list_view = list_view, .class_name = class_name};
+                        .owner_button = owner_button, .edit = edit, .class_name = class_name};
     }
     leave();
     if (b) {
@@ -153,11 +153,11 @@ static int class_equals(uintptr_t cls, int wide, const char *name) {
 
 // The desktop draws these controls, so no class of the process names them.
 // Programs still tell controls apart by class, e.g. to lay out a dialog.
-enum { CONTROL_NAMES = 18 };
+enum { CONTROL_NAMES = 17 };
 #define CONTROL_LIST(X) \
     X("Button") X("Edit") X("Static") X("ListBox") X("ScrollBar") X("ComboBox") /* atoms from 0x80 */ \
     X("ComboBoxEx32") X("RichEdit20A") X("RichEdit20W") X("RICHEDIT50W") X("msctls_statusbar32") \
-    X("msctls_progress32") X("SysLink") X("SysTabControl32") X("SysListView32") X("SysAnimate32") \
+    X("msctls_progress32") X("SysLink") X("SysTabControl32") X("SysAnimate32") \
     X("ReBarWindow32") X("tooltips_class32")
 #define NAME_W(s) L##s,
 #define NAME_A(s) s,
@@ -225,7 +225,7 @@ static uintptr_t announce_control(uintptr_t h, const CreateData *data) {
 }
 
 #include "derived64.h"
-void wxe_register_list(void);
+static void register_named(uintptr_t name, int wide);
 static uintptr_t make_carrier(uintptr_t parent, u32 style);
 static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier);
 
@@ -237,10 +237,8 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
             uintptr_t module, void *parameter) { \
         if ((style & 0x40000000) && class_equals(cls, #S[0] == 'W', "toolbarwindow32")) register_toolbar(); \
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
-        if (cls == 0x83 || class_equals(cls, #S[0] == 'W', "listbox")) { \
-            wxe_register_list(); /* drawn in the process, unlike the other controls */ \
-            if (cls == 0x83) cls = (uintptr_t)wxe_control_name(3, #S[0] == 'W'); \
-        } \
+        if (cls == 0x83) cls = (uintptr_t)wxe_control_name(3, #S[0] == 'W'); \
+        register_named(cls, #S[0] == 'W'); /* drawn in the process, unlike the other controls */ \
         if (ex & 0x40) \
             return mdi_create(parent, ex, cls, title, style, x, y, w, height, module, parameter, #S[0] == 'W'); \
         uintptr_t carrier = make_carrier(parent, style), asked = cls; \
@@ -251,7 +249,6 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
         h = remember_control(h, parent, id, module, style, ex, \
             h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W'), \
             h && (style & 0x40000000) && edit_class(cls, #S[0] == 'W'), \
-            h && (style & 0x40000000) && class_equals(cls, #S[0] == 'W', "syslistview32"), \
             h ? control_class(cls, #S[0] == 'W') : NULL); \
         if (carrier) h = settle_carrier(h, parent, carrier); \
         if (!h) return h; \
@@ -299,7 +296,6 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
 
 DISPATCH_IMPORT uintptr_t WxeSendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT uintptr_t WxeSendMessageA(uintptr_t, u32, uintptr_t, uintptr_t);
-#include "listview64.h"
 DISPATCH_IMPORT int WxeControlFont(uintptr_t, int);
 int wxe_font_height(uintptr_t);
 
@@ -405,11 +401,6 @@ static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, in
     if (h) {
         enter();
         Window64 *b = binding(h);
-        if (b && b->list_view && (m == 0xb || m == 0x104b || m == 0x104d ||
-                                m == 0x1008 || m == 0x1009 || m == 0x1074)) {
-            leave();
-            return list_message(b, m, w, l);
-        }
         if (b && !b->proc && b->edit && (m == 0x317 || m == 0x318)) {
             uintptr_t font = b->font;
             u32 style = b->style;
@@ -441,6 +432,13 @@ static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, in
             if (style != (kind == 0 ? 14u : 3u) || kind > 2) return 0;
             if (m & 1) return image;
             return set_static_image(h, m == 0x170 ? w : l, 0) ? image : 0;
+        }
+        if (b && b->proc && b->ending && b->tid == me()) {
+            // The native surface is gone already. The window answers until
+            // WM_NCDESTROY, so its parent can still ask while it ends.
+            u32 serial = b->serial;
+            leave();
+            return call_bound(h, serial, m, w, l);
         }
         int local = b || raw_owner(h), edit = b && !b->proc && b->edit;
         leave();

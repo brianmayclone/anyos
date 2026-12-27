@@ -223,6 +223,7 @@ static int query_class(Handle instance, const void *key, void *out, int wide, in
         __builtin_memcpy(out, &control, extended ? sizeof control : 72);
         return 1;
     }
+    if ((Handle)key >= 65536) wxe_classic_class(key);
 #endif
     lock();
     u32 index = WxeLookupClassW(key, instance) - FIRST_ATOM;

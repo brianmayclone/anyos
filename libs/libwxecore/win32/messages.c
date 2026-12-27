@@ -2274,9 +2274,6 @@ static int looks_for_call(uintptr_t h, u32 low, u32 high, u32 flags) {
 int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
     int call = looks_for_call(h, low, high, flags);
     if (call && (flags & 1)) wxe_pump_activation();
-#ifdef _M_X64
-    refresh_list_labels();
-#endif
     if (peek_filtered(out, h, low, high, flags, 0)) return 1;
     if (!out || !call || (flags & 1) || !wxe_calls_waiting()) return 0;
     *out = (WinMessage){.msg = 0x400, .ticks = GetTickCount()};

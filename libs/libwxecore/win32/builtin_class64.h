@@ -3,10 +3,11 @@
 // them. Each control has a procedure of its own, so a registered copy of its
 // class still says what it is. The native part is in derived64.h.
 #pragma once
-#define BASE_CLASSES(X) X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11) X(12) X(13) X(14) X(15) X(16) X(17)
-enum { LIST_CLASS = 3, BASE_COUNT = 18, CONTROL_EXTRA = 64 };
+#define BASE_CLASSES(X) X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11) X(12) X(13) X(14) X(15) X(16)
+enum { LIST_CLASS = 3, BASE_COUNT = 17, CONTROL_EXTRA = 64 };
 typedef uintptr_t (*BaseProc)(uintptr_t, u32, uintptr_t, uintptr_t);
 extern int wxe_control_index(uintptr_t cls, int wide);
+extern void wxe_classic_class(const u16 *name);
 extern const void *wxe_control_name(int index, int wide);
 extern uintptr_t wxe_control_proc(uintptr_t, u32, uintptr_t, uintptr_t, int wide);
 extern uintptr_t wxe_list_proc_w(uintptr_t, u32, uintptr_t, uintptr_t);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Legacy common controls. Register real child classes in the process. All labels and AVI frames stay here.
 #pragma once
+#include "header_control.h"
+#include "list_view.h"
 #include "tree_view.h"
 #ifdef _M_X64
 #include "resource.h"
@@ -8,11 +10,7 @@ uintptr_t WIN(SetTimer, 16) SetTimer(uintptr_t, uintptr_t, u32, uintptr_t);
 int WIN(KillTimer, 8) KillTimer(uintptr_t, uintptr_t);
 #endif
 
-enum LegacyClass { HEADER_CTL, TRACK_CTL, SPIN_CTL, HOTKEY_CTL, ANIMATE_CTL };
-typedef struct {
-    int width;
-    u16 label[128];
-} LegacyItem;
+enum LegacyClass { TRACK_CTL, SPIN_CTL, HOTKEY_CTL, ANIMATE_CTL };
 typedef struct {
     int width, height, pitch, bytes, bottom_up;
     u32 delay, count, current, first, last, repeat;
@@ -20,9 +18,8 @@ typedef struct {
     const unsigned char *frames[256];
 } LegacyClip;
 typedef struct {
-    int low, high, position, count;
+    int low, high, position;
     uintptr_t buddy;
-    LegacyItem *items;
     LegacyClip *clip;
 } LegacyControl;
 #ifdef _M_X64
@@ -75,16 +72,6 @@ static void legacy_paint(uintptr_t h, LegacyControl *c, enum LegacyClass kind) {
                     for (int j = 0; labels[i][j]; j++) text[n++] = labels[i][j];
             if (c->position & 255) text[n++] = c->position & 255;
             DrawTextW(dc, text, n, rect, 0x824);
-        } else if (kind == HEADER_CTL) {
-            int x = 0;
-            for (int i = 0; i < c->count; ++i) {
-                LegacyItem *item = c->items + i;
-                int right = x + item->width;
-                int bounds[] = {x + 3, 0, right, height};
-                DrawTextW(dc, item->label, -1, bounds, 0x824);
-                legacy_box(dc, right - 1, 0, 1, height, GetSysColor(16));
-                x = right;
-            }
         }
 #ifdef _M_IX86
         BitBlt(target, 0, 0, width, height, dc, 0, 0, 0xcc0020);
@@ -111,40 +98,7 @@ static void legacy_paint(uintptr_t h, LegacyControl *c, enum LegacyClass kind) {
 }
 #endif
 
-static void legacy_label(LegacyItem *item, const u16 *s) {
-    if (!s || (uintptr_t)s == UINTPTR_MAX) return;
-    int i = 0;
-    while (i < 127 && s[i]) { item->label[i] = s[i]; i++; }
-    item->label[i] = 0;
-}
-static int legacy_insert(LegacyControl *c, int index, LegacyItem *item) {
-    if (index < 0 || index > c->count || c->count == 256) return 0;
-    if (!c->items) c->items = malloc(256 * sizeof *item);
-    if (!c->items) return 0;
-    for (int i = c->count; i > index; --i) c->items[i] = c->items[i-1];
-    c->items[index] = *item;
-    c->count++;
-    return 1;
-}
-static void legacy_remove(LegacyControl *c, int index) {
-    for (int i = index; i+1 < c->count; ++i) c->items[i] = c->items[i+1];
-    --c->count;
-}
-
 static uintptr_t legacy_change(LegacyControl *c, enum LegacyClass k, u32 m, uintptr_t w, uintptr_t l) {
-    if (k == HEADER_CTL) {
-        if (m == 0x1200) return c->count;
-        if (m == 0x120a && l) { // HDM_INSERTITEMW
-            LegacyItem item = {.width = 64};
-            if (*(u32 *)l & 1) item.width = ((int *)l)[1];
-            if (*(u32 *)l & 2) legacy_label(&item, *(const u16 **)(l + 8));
-            if (item.width < 0 || item.width > 65535 || w > INT32_MAX) return UINTPTR_MAX;
-            int index = w > (uintptr_t)c->count ? c->count : (int)w;
-            return legacy_insert(c, index, &item) ? (uintptr_t)index : UINTPTR_MAX;
-        }
-        if (m == 0x1202 && w < (uintptr_t)c->count) { legacy_remove(c, w); return 1; }
-        return 0;
-    }
     if (k == HOTKEY_CTL) {
         if (m == 0x402) return c->position;
         if (m == 0x401) c->position = w & 0xffff;
@@ -202,7 +156,6 @@ static uintptr_t legacy_proc(enum LegacyClass kind, uintptr_t h, u32 m, uintptr_
     if (!c) return DefWindowProcW(h, m, w, l);
     if (m == 0x82) {
         SetWindowLongPtrW(h, 0, 0);
-        if (c->items) free(c->items);
 #ifdef _M_X64
         if (c->clip) legacy_clip_close(h, c);
 #endif
@@ -241,7 +194,6 @@ static uintptr_t legacy_proc(enum LegacyClass kind, uintptr_t h, u32 m, uintptr_
     static uintptr_t LEGACY_CALL proc_##kind(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { \
         return legacy_proc(kind, h, m, w, l); \
     }
-LEGACY_PROC(HEADER_CTL)
 LEGACY_PROC(TRACK_CTL)
 LEGACY_PROC(SPIN_CTL)
 LEGACY_PROC(HOTKEY_CTL)
@@ -258,7 +210,6 @@ int FrameRect(uintptr_t, const int *, uintptr_t);
 #include "list_box.h"
 static int legacy_register(u32 groups);
 #ifdef _M_X64
-void wxe_register_list(void) { legacy_register(LIST_GROUP); }
 uintptr_t wxe_list_proc_w(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { return list_proc_w(h, m, w, l); }
 uintptr_t wxe_list_proc_a(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { return list_proc_a(h, m, w, l); }
 uintptr_t wxe_list_procedure(int wide) { return wide ? (uintptr_t)list_proc_w : (uintptr_t)list_proc_a; }
@@ -270,7 +221,8 @@ static int legacy_register(u32 groups) {
         const u16 *name;
         uintptr_t(LEGACY_CALL *proc)(uintptr_t, u32, uintptr_t, uintptr_t);
     } classes[] = {
-        {1, L"SysHeader32", proc_HEADER_CTL},
+        {1, L"SysHeader32", wxe_header_proc},
+        {1, L"SysListView32", wxe_list_view_proc},
         {2, L"SysTreeView32", wxe_tree_proc},
         {4, L"msctls_trackbar32", proc_TRACK_CTL},
         {16, L"msctls_updown32", proc_SPIN_CTL},
@@ -280,22 +232,45 @@ static int legacy_register(u32 groups) {
         {128, L"SysAnimate32", proc_ANIMATE_CTL},
 #endif
     };
-    enum { TREE_GROUP = 2, DOUBLE_CLICKS = 8 };
+    enum { DOUBLE_GROUPS = 1 | 2 | LIST_GROUP, DOUBLE_CLICKS = 8 };
     static u32 guard, registered;
     while (__atomic_exchange_n(&guard, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
     int ok = 1;
+    u32 done = 0;
     for (unsigned i = 0; i < sizeof classes / sizeof classes[0]; i++) {
         if (!(classes[i].group & groups & ~registered)) continue;
 #ifdef _M_IX86
-        u32 wc[12] = {48, 0x4000 | (classes[i].group & (LIST_GROUP | TREE_GROUP) ? DOUBLE_CLICKS : 0), (u32)classes[i].proc, 0, 8, 0, 0, 0, 16, 0, (u32)classes[i].name, 0};
+        u32 wc[12] = {48, 0x4000 | (classes[i].group & DOUBLE_GROUPS ? DOUBLE_CLICKS : 0), (u32)classes[i].proc, 0, 8, 0, 0, 0, 16, 0, (u32)classes[i].name, 0};
 #else
-        u32 style = 0x4000 | (classes[i].group & (LIST_GROUP | TREE_GROUP) ? DOUBLE_CLICKS : 0);
+        u32 style = 0x4000 | (classes[i].group & DOUBLE_GROUPS ? DOUBLE_CLICKS : 0);
         uintptr_t wc[10] = {80 | ((uintptr_t)style << 32), (uintptr_t)classes[i].proc, 8ull << 32, 0, 0, 0, 16, 0,
                             (uintptr_t)classes[i].name, 0};
 #endif
         if (!RegisterClassExW(wc)) { ok = 0; break; }
-        registered |= classes[i].group;
+        done |= classes[i].group;
     }
+    if (ok) registered |= done;
     __atomic_store_n(&guard, 0, __ATOMIC_RELEASE);
     return ok;
 }
+
+// Programs may use these classes before they ask for them, so a class is
+// registered as soon as its name appears.
+static void register_named(uintptr_t name, int wide) {
+    static const struct { const char *name; u32 group; } known[] = {
+        {"sysheader32", 1}, {"syslistview32", 1}, {"systreeview32", 2}, {"msctls_trackbar32", 4}, {"msctls_updown32", 16},
+        {"msctls_hotkey32", 64}, {"listbox", LIST_GROUP}};
+    for (unsigned i = 0; name > 65535 && i < sizeof known / sizeof *known; ++i)
+        for (unsigned j = 0;; ++j) {
+            u32 c = wide ? ((const u16 *)name)[j] : ((const uint8_t *)name)[j];
+            if (c >= 'A' && c <= 'Z') c += 32;
+            if (c != (uint8_t)known[i].name[j]) break;
+            if (!c) {
+                legacy_register(known[i].group);
+                return;
+            }
+        }
+}
+#ifdef _M_X64
+void wxe_classic_class(const u16 *name) { register_named((uintptr_t)name, 1); }
+#endif
