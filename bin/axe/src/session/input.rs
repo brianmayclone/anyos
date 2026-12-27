@@ -131,10 +131,15 @@ pub(super) fn connect_window() {
     a.window.on_key_down(|event| key(event, 0));
     a.window.on_key_up(|event| key(event, 1));
     a.window.on_focus(|_| {
+        app().awake.front = true;
+        super::awake::tick();
         offer_clipboard();
         send(event::FOCUS, 1, 0, 0, 0);
     });
-    a.window.on_blur(|_| send(event::FOCUS, 0, 0, 0, 0));
+    a.window.on_blur(|_| {
+        app().awake.front = false;
+        send(event::FOCUS, 0, 0, 0, 0);
+    });
     a.window.on_resize(|_| resized());
     a.window.on_close_request(|_| app().closing = true);
 }

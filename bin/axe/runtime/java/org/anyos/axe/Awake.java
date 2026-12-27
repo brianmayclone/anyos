@@ -42,7 +42,7 @@ final class Awake {
     }
 
     static synchronized int now() {
-        int all = window ? DISPLAY | SYSTEM : 0;
+        int all = window ? DISPLAY : 0;
         for (int k : locks.values()) all |= k;
         return all;
     }

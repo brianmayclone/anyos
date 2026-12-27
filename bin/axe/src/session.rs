@@ -13,6 +13,7 @@ use anyos_std::{format, fs, println, process, sys, String, Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
 use libanyui_client::{self as ui, dpi};
 
+mod awake;
 mod describe;
 mod devices;
 mod files;
@@ -81,8 +82,7 @@ struct State {
     shown: bool,
     pressed: bool,
     typing: bool,
-    /// What the app keeps awake.
-    awake: u32,
+    awake: awake::Awake,
     closing: bool,
     gone: bool,
     wishes: Vec<Wish>,
@@ -167,8 +167,8 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
             }
         }
         message::AWAKE => {
-            a.awake = core::str::from_utf8(data).ok()?.parse().ok()?;
-            keep_awake();
+            a.awake.want(core::str::from_utf8(data).ok()?.parse().ok()?);
+            awake::tick();
         }
         message::SHAPE => reshape(data == b"wide"),
         message::PICK if a.wishes.len() < 4 => {
@@ -206,14 +206,6 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
         _ => {}
     }
     Some(())
-}
-
-/// anyOS counts this as activity once, so it ends with the app.
-fn keep_awake() {
-    let kinds = app().awake;
-    if kinds != 0 {
-        anyos_std::sys::stay_awake(kinds & 1 != 0, kinds & 2 != 0);
-    }
 }
 
 /// The language of the system as Android names it. The time zone tells the country.
@@ -420,7 +412,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             shown: false,
             pressed: false,
             typing: false,
-            awake: 0,
+            awake: awake::Awake::new(),
             closing: false,
             gone: false,
             wishes: Vec::new(),
@@ -428,8 +420,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         });
     }
     connect_window();
-    // Often enough for the shortest time after which anyOS rests, one minute.
-    ui::set_timer(20_000, keep_awake);
+    ui::set_timer(awake::EVERY_MS, awake::tick);
     // A timer, so that an open dialog does not hold up a second start.
     ui::set_timer(250, || {
         let a = app();
