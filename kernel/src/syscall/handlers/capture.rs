@@ -58,6 +58,20 @@ const PLACES: [usize; 4] = [MICROPHONE, CAMERA, SCREEN, SOUND];
 const SOUND_ASK: u32 = 29;
 const SOUND_READ: u32 = 30;
 const SOUND_END: u32 = 31;
+/// Instead of a number of bytes: nobody plays, so this is a pause and not late.
+const PAUSE: usize = 1;
+
+/// Sound on its way to a program. It never stays behind on the stack of the
+/// kernel, least of all when the grant ends while the device is read.
+struct Sound([u8; 4096]);
+
+impl Drop for Sound {
+    fn drop(&mut self) {
+        // SAFETY: a valid array of bytes. A plain write to memory that is
+        // about to go away could be left out.
+        unsafe { core::ptr::write_volatile(&mut self.0, [0; 4096]) };
+    }
+}
 
 // Drop fields in declaration order. Retire the USB stream and the buffer of
 // the system sound after releasing the grant lock, including during logout, revocation and process exit.
@@ -298,11 +312,13 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             if !r.active {
                 return Some(0);
             }
-            let mut buf = [0u8; 4096];
+            if !r.visible {
+                return Some(0);
+            }
+            let most = (value as usize).min(4096);
             if let Some(device) = r.microphone {
-                if !r.visible {
-                    return Some(0);
-                }
+                let mut sound = Sound([0; 4096]);
+                let buf = &mut sound.0;
                 let id = r.id;
                 let existing = r.recording.take();
                 drop(state);
@@ -321,7 +337,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                 if !current(id, caller) {
                     return None;
                 }
-                let Some(n) = stream.read(&mut buf[..(value as usize).min(4096)], now) else {
+                let Some(n) = stream.read(&mut buf[..most], now) else {
                     revoke_if_current(id);
                     return None;
                 };
@@ -339,19 +355,9 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                 }
                 return Some(n as u32);
             }
-            let n = match input::read(&mut buf[..(value as usize).min(4096)], now) {
-                Some(n) => n,
-                None => {
-                    state.revoke(place);
-                    return None;
-                }
-            };
+            let id = r.id;
             r.updated = now;
-            drop(state);
-            if n > 0 && !copy_to_user_bytes(arg, &buf[..n], 4096) {
-                return None;
-            }
-            Some(n as u32)
+            read_unlocked(state, id, caller, arg, |buf| input::read(&mut buf[..most], now))
         }
         // The caller reads the picture itself, right after this.
         screen::CHECK if caller == r.owner => {
@@ -366,10 +372,11 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                 return Some(0);
             }
             r.updated = now;
-            let mut buf = [0u8; 4096];
-            let n = mixer::heard(&mut buf[..(value as usize).min(4096)]);
-            drop(state);
-            (n == 0 || copy_to_user_bytes(arg, &buf[..n], 4096)).then_some(n as u32)
+            let id = r.id;
+            let most = (value as usize).min(4096);
+            read_unlocked(state, id, caller, arg, |buf| {
+                Some(mixer::heard(&mut buf[..most]).unwrap_or(PAUSE))
+            })
         }
         13 | 21 | screen::END | SOUND_END if caller == r.owner => {
             state.revoke(place);
@@ -483,10 +490,63 @@ fn current(id: u32, owner: Identity) -> bool {
         .any(|r| r.id == id && r.owner == owner && r.visible && r.active)
 }
 
+/// Read sound without the grant lock: the driver asks the device, and in a
+/// virtual machine its answer can take hundreds of milliseconds. The sound
+/// goes only to a grant that is still there. `None` from `read` ends the grant.
+/// Its buffer must not add up with those of `run` on the stack of the kernel.
+#[inline(never)]
+fn read_unlocked(
+    state: Locked, id: u32, owner: Identity, to: u64, read: impl FnOnce(&mut [u8; 4096]) -> Option<usize>,
+) -> Option<u32> {
+    drop(state);
+    let mut sound = Sound([0; 4096]);
+    let buf = &mut sound.0;
+    let Some(n) = read(buf) else {
+        revoke_if_current(id);
+        return None;
+    };
+    (n <= PAUSE || current(id, owner) && copy_to_user_bytes(to, &buf[..n], 4096)).then_some(n as u32)
+}
+
 fn revoke_if_current(id: u32) {
     let mut state = lock();
     let place = (state.requests.iter()).position(|r| r.as_ref().is_some_and(|r| r.id == id));
     if let Some(place) = place {
         state.revoke(place);
     }
+}
+
+/// Nobody can answer a question here, so the test enters the grant itself.
+#[cfg(feature = "kunit")]
+pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
+    const ID: u32 = u32::MAX;
+    let owner = Identity { tid: scheduler::current_tid(), pd: 1 };
+    let grant = || {
+        let mut state = lock();
+        state.requests[SCREEN] = Some(Request {
+            owner, id: ID, name: [0; 32], active: true, updated: 0, camera: None, visible: true,
+            stream: None, microphone: None, recording: None,
+        });
+        state
+    };
+    let mut held = true;
+    let n = read_unlocked(grant(), ID, owner, 0, |_| {
+        held = STATE.is_held_by_cpu(crate::arch::hal::cpu_id() as u32);
+        Some(0)
+    });
+    ctx.expect_true(!held, "the device is asked without the grant lock");
+    ctx.expect_true(n == Some(0) && current(ID, owner), "silence keeps the grant");
+    let n = read_unlocked(grant(), ID, owner, 0, |_| {
+        revoke_if_current(ID);
+        Some(4)
+    });
+    ctx.expect_true(n.is_none(), "no sound after the grant has gone meanwhile");
+    let mut sound = core::mem::ManuallyDrop::new(Sound([0x55; 4096]));
+    // SAFETY: dropped once, and its bytes stay in this frame.
+    unsafe { core::mem::ManuallyDrop::drop(&mut sound) };
+    // SAFETY: as above, the memory is initialized.
+    let left = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(sound).cast::<[u8; 4096]>()) };
+    ctx.expect_true(left.iter().all(|&b| b == 0), "and what was read is overwritten");
+    let n = read_unlocked(grant(), ID, owner, 0, |_| None);
+    ctx.expect_true(n.is_none() && !current(ID, owner), "a device that fails ends the grant");
 }

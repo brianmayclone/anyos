@@ -77,6 +77,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "questions_for_linux_programs_of_root",
             run: crate::syscall::handlers::capture::linux::test,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "recordings_wait_for_the_device_without_a_lock",
+            run: crate::syscall::handlers::capture::test,
+        },
         TestCase {
             name: "interrupts_enabled",
             run: test_interrupts_enabled,

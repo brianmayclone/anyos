@@ -67,8 +67,11 @@ pub(crate) fn recording_buffer() -> Vec<u8> {
     Streams::recording_buffer()
 }
 
-pub(crate) fn heard(out: &mut [u8]) -> usize {
-    MIXER.lock().heard(out)
+/// `None`: nobody plays. With 0 bytes the device still owes some sound.
+pub(crate) fn heard(out: &mut [u8]) -> Option<usize> {
+    let mut mixer = MIXER.lock();
+    let n = mixer.heard(out);
+    (n > 0 || mixer.busy()).then_some(n)
 }
 
 pub fn has_pending_data() -> bool {

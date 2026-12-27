@@ -318,7 +318,7 @@ eine der Freigaben beendet, laufen die anderen weiter.
 | 16 | TID | Nur Compositor. Audiomonitor der angemeldeten Sitzung registrieren |
 | 17 | Anfrage-ID | Nur Audiomonitor. Aktive Kameraanzeige bestätigen |
 | 29 | keine | Systemton anfragen, also was alle Programme zusammen abspielen |
-| 30 | Ausgabepuffer, Länge | Wie 12. Liefert nur Ton, den das Gerät schon abgespielt hat, vor der Gesamtlautstärke. 0, solange nichts spielt |
+| 30 | Ausgabepuffer, Länge | Wie 12. Liefert nur Ton, den das Gerät schon abgespielt hat, vor der Gesamtlautstärke. 1, wenn nichts spielt. 0 vor der Freigabe oder wenn das Gerät noch Ton schuldet, der dann verspätet kommt |
 | 31 | keine | Eigene Anfrage oder Aufnahme des Systemtons beenden |
 
 Fehler liefern `u32::MAX`. Die App erhält weder DMA-Adressen noch Zugriff
