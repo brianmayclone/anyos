@@ -38,6 +38,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** parts of pages that load later find each other again. Scripts did not see elements that another script had added a moment before, so advertisements came twice or menus were cut off, for example at Notepad++.
 - **Surf:** texts in tables of very old pages have their proper size, for example at 7-Zip, and progress bars cut with `clip-path: rect(…)` show how far they are.
 - **Surf:** pages that send you on with `window.location = …` now do so. Until now you stayed on the empty page in between, for example at the download of Godot.
+- **Surf:** questions about cookies made with TrustArc show their text and their buttons, as at Oracle and MySQL. They were empty.
+- **Surf:** pages that wait until a script of theirs has been loaded go on now. Surf reported this only for scripts that other scripts had added.
+- **Surf:** pages that use the icons of Font Awesome with React work, such as the one of the Heroic Games Launcher, and so do the pages of LMMS and Microsoft Learn.
 - **Surf:** pictures and texts that a page centres by half the height of a flexible column sit in their place, and pages that use the old name `-webkit-flex` show their menus. Seen on the download page of Opera.
 - **Surf:** pages with very large scripts no longer close the tab or mix up names. The download page of Discord did.
 - **Surf:** an error in an `async` function of a page no longer stops the code that called it. The download page of TeamViewer showed an error message because of this.
