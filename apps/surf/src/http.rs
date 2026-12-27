@@ -247,6 +247,8 @@ impl FetchDestination {
 
 #[path = "http/cookies.rs"]
 mod cookies;
+#[path = "http/cookie_date.rs"]
+mod cookie_date;
 pub use cookies::CookieJar;
 
 fn eq_ignore_case(a: &str, b: &str) -> bool {

@@ -2,7 +2,7 @@
 //! Session-only cookies. Domain cookies stay confined to their issuing host
 //! until a public suffix policy is available. Third-party scripts never get
 //! the transport handle for a cross-origin request.
-use super::{parse_url, script_cache::http_date, Url};
+use super::{cookie_date, parse_url, Url};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::{
     cell::UnsafeCell,
@@ -140,7 +140,7 @@ impl CookieJar {
                 }
                 "path" if v.starts_with('/') => explicit_path = Some(v),
                 "max-age" => max_age = v.parse::<i64>().ok(),
-                "expires" => expires = http_date(v),
+                "expires" => expires = cookie_date::parse(v),
                 "samesite" => {
                     same_site = if v.eq_ignore_ascii_case("none") {
                         SameSite::None

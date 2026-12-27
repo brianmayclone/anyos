@@ -55,6 +55,9 @@ mod process {
     pub fn sleep(ms: u32) {
         std::thread::sleep(std::time::Duration::from_millis(ms as u64))
     }
+    pub fn getpid() -> u32 {
+        1
+    }
 }
 mod net {
     use std::{

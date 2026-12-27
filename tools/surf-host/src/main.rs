@@ -32,6 +32,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[path = "../../../apps/surf/src/http/cookie_date.rs"]
+mod cookie_date;
 mod live;
 
 const SURF_HOST_USER_AGENT: &str = libwebview::USER_AGENT;
@@ -119,6 +121,8 @@ impl HostCookieJar {
         let mut path = default_cookie_path(request_path);
         let mut secure = false;
         let mut http_only = false;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
+        let (mut max_age, mut expires) = (None, None);
 
         for attr in parts {
             let attr = attr.trim();
@@ -137,8 +141,18 @@ impl HostCookieJar {
                     domain = val.trim_start_matches('.').to_ascii_lowercase();
                 } else if key.eq_ignore_ascii_case("path") && val.starts_with('/') {
                     path = val.to_string();
+                } else if key.eq_ignore_ascii_case("max-age") {
+                    max_age = val.parse::<i64>().ok();
+                } else if key.eq_ignore_ascii_case("expires") {
+                    expires = cookie_date::parse(val);
                 }
             }
+        }
+
+        let over = max_age.map_or(expires.is_some_and(|end| u64::from(end) <= now), |age| age <= 0);
+        if over {
+            self.cookies.retain(|c| c.name != name || c.domain != domain || c.path != path);
+            return;
         }
 
         if let Some(existing) = self
