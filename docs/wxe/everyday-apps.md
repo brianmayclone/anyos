@@ -18,6 +18,12 @@ The results below distinguish the two paths.
 | 14 | jq 1.8.2 | Portable EXE | Yes | Extracted the array `[12, 30, 50]` from a local JSON file with `.prices`. Exit 0. | Console only. A separate filter file is still under test. |
 | 25 | gVim 9.2.1563 | Portable ZIP | Yes | Declined OLE registration, typed two lines, saved with `:w`, edited, saved again, reloaded with `:e` and exited with `:q` (exit 0). An independent disk reader confirmed all 12 bytes including both CRLF pairs. | The text area and status line work. Menu and toolbar are incomplete. OLE type library registration remains unsupported. |
 | 47 | SQLite CLI 3.55.0 | Portable ZIP | Yes | Ran a local SQL script using `-init`. Inserted three rows and verified count 3 and sum 92. Exit 0. | Console only. Persistence after restart untested. |
+| 11 | WinMerge 2.16.60.2 | Portable ZIP | Yes | Compared two text files, copied one difference to the other side and saved. | Dark area behind the tabs, black current line. |
+| 42 | Media Player Classic Home Cinema 2.8.7 | Portable ZIP | Yes | Not possible: DirectShow is missing. | The window with its controls opens and closes. |
+| 44 | HandBrakeCLI 1.12.0 | Portable ZIP | Console | Converted a short video with sound to MKV with x264. | The graphical edition is untested. |
+| 46 | DB Browser for SQLite 3.13.1 | Portable ZIP | Yes | Created a database with one table through the save dialog. SQLite on the host read it. | Three warnings at the start, letters cut off at the bottom. |
+| – | Notepad3 7.26.602.1 | Portable ZIP | Yes | Opened, changed and saved a text file. | Black background behind some pictures of the tool bar, empty status bar. |
+| – | KeePassXC 2.8.0 | Portable ZIP | Yes | Not possible: the text appears as empty boxes. | The main window stays empty. |
 
 ## Additional applications and games
 
@@ -76,7 +82,6 @@ recorded above once the application has been exercised.
 | 8 | KeePass | Create and reopen a disposable database with fictitious entries. |
 | 9 | Greenshot | Capture a region and save it as PNG. |
 | 10 | IrfanView | Rotate a test image and export a copy. |
-| 11 | WinMerge | Compare two files and transfer a change. |
 | 12 | PeaZip | Create and extract an archive. |
 | 13 | Bandizip | Inspect and test a sample ZIP. |
 | 15 | Everything | Search an explicitly indexed test directory. |
@@ -105,11 +110,8 @@ recorded above once the application has been exercised.
 | 39 | Audacity | Generate a tone and export a WAV. |
 | 40 | foobar2000 | Play a local audio file and pause. |
 | 41 | AIMP | Open a playlist and seek in a track. |
-| 42 | Media Player Classic Home Cinema | Play a video and toggle fullscreen. |
 | 43 | mpv | Open a video and pause playback. |
-| 44 | HandBrake | Transcode a short video. |
 | 45 | Graphviz | Render a local graph to SVG. |
-| 46 | DB Browser for SQLite | Create a table and reopen the database. |
 | 48 | HxD | Edit one byte in a scratch file. |
 | 49 | ExifTool | Read the dimensions and metadata of a local image. |
 | 50 | WinDirStat | Scan a test folder and inspect its treemap. |
