@@ -86,7 +86,7 @@ fn evaluate_supports_depth(cond: &str, depth: u32) -> bool {
 
     let inner = cond.trim();
     if let Some(selector) = inner.strip_prefix("selector(").and_then(|rest| rest.strip_suffix(')')) {
-        return !lower_selector_list_ast(&parse_selector_list_ast(selector)).is_empty();
+        return crate::js::selector::is_valid(selector);
     }
     if let Some(colon) = inner.find(':') {
         return supports_declaration(&inner[..colon], &inner[colon + 1..]);
