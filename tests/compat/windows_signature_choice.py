@@ -19,6 +19,7 @@ from windows_authenticode import (BAD_CHAIN, BAD_DIGEST, BAD_MESSAGE, BAD_TIMEST
 NO_SIGNATURE = 0x800B0100
 TOKEN = bytes.fromhex("060a2b060104018237030301")  # RFC 3161 token
 COUNTER = bytes.fromhex("06092a864886f70d010906")  # PKCS#9 countersignature
+DIGEST = bytes.fromhex("06092a864886f70d010904")  # PKCS#9 message digest
 NESTED = bytes.fromhex("060a2b060104018237020401")
 TODAY = int(datetime.now(timezone.utc).strftime("%Y%m%d"))
 # No settings, only the count, the first one
@@ -93,6 +94,13 @@ def check(checker, path, legacy):
     for behind in (further + 1, further + 2, 0x7fffffff, 0xffffffff):
         for old in legacy:
             checker.expect(f"{name} signature {behind}", (NO_SIGNATURE,), original, (behind, 1), legacy=old)
+    if further:
+        # A damaged further signature changes nothing for the first one.
+        content = bytearray(original)
+        content[original.index(DIGEST, original.index(NESTED)) + len(DIGEST) + 8] ^= 1
+        for setting in SETTINGS:
+            checker.expect(f"{name} {setting} second damaged", (0,), content, setting, legacy=0)
+        checker.expect(f"{name} the damaged one", (BAD_DIGEST, BAD_MESSAGE, BAD_CHAIN), content, (1, 1), legacy=0)
     content = bytearray(original)
     content[0x400] ^= 1
     if original[:4] == b"MSCF":

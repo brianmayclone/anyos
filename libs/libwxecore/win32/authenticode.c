@@ -836,6 +836,7 @@ static uint32_t verify_chosen(Bytes signature, const uint8_t digest[32], const u
     uint32_t checked = 0;
     if (!choice)
         return verify_either(signature, digest, old, store, kind, &checked);
+    // Index 0 is the message itself. The number before it is that of no further one.
     Bytes one;
     choice->others = further_signatures(signature, choice->index - 1, &one);
     if (choice->others == UINT32_MAX) {

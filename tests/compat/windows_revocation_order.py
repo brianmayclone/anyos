@@ -178,10 +178,11 @@ def check_chains(lib, pki):
     other = Authority("Test root")
     for signer in (good, old):
         for policy in (1, 7):
-            status, verdict = run(signer, clean, lists["clean"], policy, 1 | OFFLINE_OK, top=other.der)
-            if not status or not verdict:
-                raise RuntimeError("a chain below a foreign root was accepted")
-            same.count += 1
+            for above, own in ((clean, "clean"), (None, "clean"), (clean, "missing"), (None, "missing")):
+                status, verdict = run(signer, above, lists[own], policy, 1 | OFFLINE_OK, top=other.der)
+                if not status or not verdict:
+                    raise RuntimeError("a chain below a foreign root was accepted")
+                same.count += 1
     print("code signing chains: a revocation wins over dates and missing lists")
 
 
