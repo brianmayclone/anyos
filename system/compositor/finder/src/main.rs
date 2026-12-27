@@ -101,6 +101,7 @@ struct Location {
 }
 
 mod columns;
+mod selection;
 mod programs;
 mod copying;
 mod disc_image;
@@ -364,7 +365,8 @@ struct AppState {
     rename_panel: ui::View,
     rename_field: ui::TextField,
     rename_active: bool,
-    rename_idx: usize,
+    /// Path of the file whose name is being edited
+    rename_from: String,
     // Clipboard for file copy/paste
     clip_files: Vec<String>,
     clip_is_cut: bool,
@@ -722,11 +724,20 @@ fn navigate_up() {
     navigate(&parent);
 }
 
+/// Reads the folder again. The same files stay selected, although others may
+/// stand in their rows now.
 fn refresh_current() {
+    let selected = selection::names();
+    refresh_with(&selected);
+}
+
+/// Reads the folder again and selects the files of these names.
+fn refresh_with(names: &[String]) {
     let s = app();
     let path = s.cwd.clone();
     s.entries = read_directory(&path);
     refresh_ui();
+    selection::select(names);
 }
 
 fn sync_sidebar(path: &str) {
@@ -1409,7 +1420,7 @@ fn start_rename(idx: usize) {
         return;
     }
     let name = s.entries[idx].name_str();
-    s.rename_idx = idx;
+    s.rename_from = build_full_path(&s.cwd, name);
     s.rename_active = true;
     s.rename_panel.set_visible(true);
     s.rename_field.set_text(name);
@@ -1424,12 +1435,6 @@ fn close_rename() {
 
 fn apply_rename() {
     let s = app();
-    let idx = s.rename_idx;
-    if idx >= s.entries.len() {
-        close_rename();
-        return;
-    }
-
     let mut buf = [0u8; 256];
     let len = s.rename_field.get_text(&mut buf);
     if len == 0 {
@@ -1448,14 +1453,14 @@ fn apply_rename() {
         return;
     }
 
-    let old_name = s.entries[idx].name_str();
-    if new_name == old_name {
+    // The folder may have changed since the name was opened.
+    let old_path = s.rename_from.clone();
+    let folder = String::from(parent_path(&old_path));
+    let new_path = build_full_path(&folder, new_name);
+    if new_path == old_path {
         close_rename();
         return;
     }
-
-    let old_path = build_full_path(&s.cwd, old_name);
-    let new_path = build_full_path(&s.cwd, new_name);
 
     if fs::rename(&old_path, &new_path) == u32::MAX {
         if !refuse_read_only(&old_path) {
@@ -1472,9 +1477,11 @@ fn apply_rename() {
         }
     }
 
-    s.sb_sel_label.set_text(i18n::t("Renamed"));
     close_rename();
-    refresh_current();
+    if folder == s.cwd {
+        refresh_with(&[String::from(new_name)]);
+    }
+    s.sb_sel_label.set_text(i18n::t("Renamed"));
 }
 
 /// Add an .app bundle to the user's dock config.
@@ -3085,7 +3092,7 @@ fn main() {
             rename_panel,
             rename_field,
             rename_active: false,
-            rename_idx: 0,
+            rename_from: String::new(),
             clip_files: Vec::new(),
             clip_is_cut: false,
             copying: None,

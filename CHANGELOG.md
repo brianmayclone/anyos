@@ -19,6 +19,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Finder:** a single program file that does not belong to an installed program asks before it starts.
 - **Windows keep a usable size.** They can no longer be made so small that only their buttons are left, and each program says how much room it needs. Windows of a fixed size, such as the Calculator, are no longer stretched when they are dragged to the edge of the screen or when all windows are arranged.
 - **Finder:** fits into half of a small screen. Name, kind and size stay visible, and commands without room are in a menu at the end of the bar.
+- **Finder:** a file stays selected when it gets a new name or when a copy in the background ends. Before, the file in the same row was selected, and Delete took that one.
 - **AMI Console:** the selected row is readable in the light design.
 - **Numbers:** About anyOS, anyBench and anySonar write decimals the way the chosen language does.
 - **App Store:** at half the width of a small screen the apps stand in one column instead of being cut off.
