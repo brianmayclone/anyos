@@ -702,6 +702,32 @@ card color of the theme.
 All other controls, also disabled ones, take the light or dark appearance
 that belongs to the background (`Control::set_appearance` of anyUI).
 
+## Classes derived from the native controls
+
+A program can register a class of its own with the procedure and the size of a native one, for example of `BUTTON` or `EDIT`. Delphi and Inno Setup do this for all controls. The window is then a native control, and messages that the program passes on with `CallWindowProc` reach it. For 64-bit programs see `win32/derived64.h`, the test is `windows_derived_controls.c`.
+
+- A list box without strings and without owner drawing is a plain list box.
+- The identifier of a child window can be changed with `GWL_ID`. In a 64-bit program, `GetDlgItem` does not find a native control by its new identifier yet.
+- 32-bit programs get no `WM_SETFOCUS` and `WM_KILLFOCUS` yet ([#2402](https://github.com/brianmayclone/anyos/issues/2402)).
+
+## Background of 32-bit windows
+
+`BeginPaint` sends `WM_ERASEBKGND`, and `DefWindowProc` fills the window with the brush of its class. A class without a brush keeps its pixels, and `fErase` then tells the program to do it. A picture from Direct3D 9 or a `StretchDIBits` over the whole window counts as drawn, so the background never covers it. See `win32/erase32.h`, the test for both widths is `windows_erase.c`.
+
+## Size of a window at once
+
+`SetWindowPos` returns after the window procedure got `WM_SIZE`, also while the window is hidden. Programs place their controls in this message and read the positions right after the call. The later report of the desktop with the same size is left out. See `win32/size_report.h`, the test is `windows_size_at_once.c`.
+
+A window with a caption and no client area, such as the hidden main window of a Delphi program, is not shown on the desktop.
+
+## Bitmap sections
+
+`CreateDIBSection` takes 1, 4, 8, 24 and 32 bits per pixel, with the first or the last row first. Sections of up to 8 bits have a color table. The fourth byte of 32-bit sections is kept: a copy from one section to another takes it along, a copy from any other surface writes 0, as in Windows. Tests: `windows_dib_layouts.c`, `windows_dib_colors.c`.
+
+## Resources of program files
+
+`BeginUpdateResource`, `UpdateResource` and `EndUpdateResource` write a new resource section into a program file. Data behind the last section stays. See `win32/resource_update.c`, the test is `windows_resource_update.c`.
+
 ## Icons and types of files
 
 `SHGetFileInfoW` (PE32 and PE32+, `win32/file_info.c`) looks for an icon in this
