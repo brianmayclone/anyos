@@ -110,13 +110,16 @@ pub(crate) fn any_mapped_in_pd(pd: PhysAddr, start: u64, count: u64) -> bool {
     let end = start.saturating_add(count.saturating_mul(FRAME_SIZE as u64));
     let mut addr = start;
     while addr < end {
-        addr = match slot(pd.as_u64(), addr) {
+        // None if there is a page.
+        let next = readers::reading(|| match slot(pd.as_u64(), addr) {
             // SAFETY: slot() found it in a live table.
-            Ok(slot) if unsafe { load_leaf(slot) } & PAGE_PRESENT != 0 => return true,
-            Ok(_) => behind(addr, 12),
-            Err((entry, _)) if entry & 1 != 0 => return true,
-            Err((_, shift)) => behind(addr, shift),
-        };
+            Ok(slot) if unsafe { load_leaf(slot) } & PAGE_PRESENT != 0 => None,
+            Ok(_) => Some(behind(addr, 12)),
+            Err((entry, _)) if entry & 1 != 0 => None,
+            Err((_, shift)) => Some(behind(addr, shift)),
+        });
+        let Some(next) = next else { return true };
+        addr = next;
     }
     false
 }

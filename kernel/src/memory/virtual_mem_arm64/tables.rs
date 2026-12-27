@@ -54,6 +54,7 @@ pub(super) fn root(addr: u64) -> u64 {
 }
 
 /// The entry of a page. Err with the entry and level where the tables end.
+/// The caller holds the lock or runs inside `readers::reading`.
 pub(super) fn slot(root: u64, addr: u64) -> Result<*mut u64, (u64, u32)> {
     let mut phys = root;
     for shift in [39, 30, 21] {
@@ -108,7 +109,13 @@ pub(super) fn descriptor(entry: u64) -> Option<u64> {
 /// An entry of the last level in the flags of this module. Whether the page
 /// was written is only told by `pte_is_dirty`.
 pub(super) unsafe fn load_leaf(slot: *mut u64) -> u64 {
-    pte::decode(slot.read_volatile()) & !pte::soft::DIRTY
+    loop {
+        // The lock holder writes the new entry at once, with interrupts off.
+        match slot.read_volatile() {
+            pte::CHANGING => core::hint::spin_loop(),
+            entry => return pte::decode(entry) & !pte::soft::DIRTY,
+        }
+    }
 }
 
 /// Write an entry that no processor uses yet.
@@ -133,7 +140,7 @@ pub(super) fn replace(slot: *mut u64, addr: u64, entry: u64) -> bool {
             }
         }
         if pte::needs_break(old, new) {
-            slot.write_volatile(0);
+            slot.write_volatile(pte::CHANGING);
             mmu::flush_tlb_va(addr);
         }
         slot.write_volatile(new);
@@ -147,7 +154,7 @@ pub(super) fn replace(slot: *mut u64, addr: u64, entry: u64) -> bool {
 }
 
 pub(super) fn read_in(root: u64, addr: u64) -> u64 {
-    match slot(root, addr) {
+    readers::reading(|| match slot(root, addr) {
         // SAFETY: slot() found it in a live table.
         Ok(slot) => unsafe { load_leaf(slot) },
         Err((entry, shift)) if entry & TABLE == 1 && shift < 39 => {
@@ -155,7 +162,7 @@ pub(super) fn read_in(root: u64, addr: u64) -> u64 {
             entry & ADDR_MASK & !inside | addr & inside & ADDR_MASK | PAGE_PRESENT | PAGE_WRITABLE | PAGE_HUGE
         }
         Err(_) => 0,
-    }
+    })
 }
 
 pub fn read_pte(virt: VirtAddr) -> u64 {

@@ -47,7 +47,11 @@ fn of_program(access: &Access, addr: u64) -> bool {
     scheduler::stop_retired_user_thread();
     // While another thread forks, wait and run the instruction again.
     let Some(change) = virtual_mem::LayoutChange::for_user_fault() else { return true };
-    let handled = if access.missing {
+    let handled = if access.missing && virtual_mem::user_page_present(addr, false) {
+        // Another processor just changed this page. If the access is still
+        // not allowed, the next fault says so.
+        true
+    } else if access.missing {
         // Pages from a disk need interrupts. The address is already saved.
         hal::enable_interrupts();
         pager::reclaim_if_low(addr);
@@ -68,7 +72,7 @@ fn of_kernel(access: &Access, frame: &mut ExceptionFrame, addr: u64) -> bool {
     const IRQ_MASKED: u64 = 1 << 7;
     let patient = frame.spsr_el1 & IRQ_MASKED == 0;
     if access.missing {
-        if virtual_mem::user_page_present(addr, access.write)
+        if virtual_mem::user_page_present(addr, false)
             || virtual_mem::handle_returned_page(addr, patient)
             || dll::handle_dll_demand_page(addr)
         {

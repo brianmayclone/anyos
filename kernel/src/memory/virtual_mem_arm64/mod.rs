@@ -51,6 +51,7 @@ mod demand;
 mod device_pages;
 mod fork;
 mod mapping;
+mod readers;
 mod reclaim;
 mod rights;
 mod spaces;
@@ -76,6 +77,10 @@ pub(crate) use written::*;
 mod cow_test;
 #[cfg(feature = "kunit")]
 pub(crate) use cow_test::*;
+#[cfg(feature = "kunit")]
+mod parallel_test;
+#[cfg(feature = "kunit")]
+pub(crate) use parallel_test::one_page_on_all_processors;
 #[path = "../virtual_mem/file_cow.rs"]
 pub(crate) mod file_cow;
 #[path = "../virtual_mem/foreign.rs"]

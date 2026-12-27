@@ -13,11 +13,18 @@ pub(crate) fn finish_release(ranges: &[(u64, u64)]) {
 }
 
 pub(crate) fn reclaim_empty_user_tables(start: VirtAddr, size: u64, _shared: bool) {
+    reclaim_in(root(start.as_u64()), start, size);
+}
+
+pub(super) fn reclaim_in(root: u64, start: VirtAddr, size: u64) {
     const SPAN: u64 = 1 << 21;
     let end = start.as_u64().saturating_add(size).min(USER_END);
     let mut addr = start.as_u64() & !(SPAN - 1);
     while addr < end {
-        let (empty, next) = locked(|| detach_empty_tables(root(addr), addr));
+        let (empty, next) = locked(|| detach_empty_tables(root, addr));
+        if empty[0] != 0 {
+            readers::wait_for_all();
+        }
         for phys in empty.into_iter().filter(|&phys| phys != 0) {
             physical::free_frame(PhysAddr::new(phys));
         }

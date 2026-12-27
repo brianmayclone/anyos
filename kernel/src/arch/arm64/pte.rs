@@ -202,6 +202,10 @@ pub fn decode(d: u64) -> u64 {
     entry
 }
 
+/// Stands in a table while an entry is replaced. The processor sees no page,
+/// readers wait for the new entry. `encode` never makes it.
+pub const CHANGING: u64 = 1 << 63;
+
 /// The processor uses this descriptor and may keep it in its TLB.
 pub fn is_valid(d: u64) -> bool {
     d & VALID != 0

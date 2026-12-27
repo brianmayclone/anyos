@@ -147,6 +147,15 @@ pub static SUITE: TestSuite = TestSuite {
             name: "no_zombie_accumulation",
             run: test_no_zombie_accumulation,
         },
+        #[cfg(target_arch = "aarch64")]
+        TestCase {
+            name: "one_page_on_all_processors",
+            run: |ctx| {
+                let looks = crate::memory::virtual_mem::one_page_on_all_processors();
+                ctx.expect_true(looks.is_some(), "every processor finds the page while it changes");
+                ctx.expect_true(looks.unwrap_or(0) >= 1000, "the others looked while it changed");
+            },
+        },
         TestCase {
             name: "heap_stress_validate",
             run: test_heap_stress,
