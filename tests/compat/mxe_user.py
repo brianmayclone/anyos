@@ -35,6 +35,7 @@ def main():
     cli.add_argument("--name", required=True, help="name of the application")
     cli.add_argument("--first", type=float, default=30, help="seconds until the first picture of the application")
     cli.add_argument("--answer", type=int, nargs=2, metavar=("X", "Y"), help="where to click if the program asks a question before it ends")
+    cli.add_argument("--escape", action="store_true", help="press Esc before the program is told to quit, for those that start with a dialog")
     cli.add_argument("--cpus", type=int, default=4)
     cli.add_argument("--online", action="store_true")
     args = cli.parse_args()
@@ -87,8 +88,12 @@ def main():
                     report(False, f"{what}: no window")
 
             def quits(process, what):
+                """Whether the program has ended."""
                 if process is None:
-                    return
+                    return False
+                if args.escape:
+                    guest.key("esc")
+                    time.sleep(2)
                 guest.key("ctrl-q")
                 if args.answer:
                     time.sleep(4)
@@ -97,9 +102,11 @@ def main():
                 try:
                     guest.wait(rb"exit: tid=%d " % process, 30)
                     report(True, what)
+                    return True
                 except TimeoutError:
                     guest.screenshot(what)
                     report(False, f"{what}: still there after 30 seconds")
+                    return False
 
             click(FIRST_ICON, 2)
             guest.wait(rb"MXE_IMAGE_CONFIRM", 240)
@@ -119,7 +126,9 @@ def main():
             time.sleep(2)
             guest.screenshot("permission")
             click(ALLOW)
-            quits(runs("first start", args.first), "first quit")
+            # Text and Return of the second start must not reach a program that is still open:
+            # they could answer its questions.
+            check(quits(runs("first start", args.first), "first quit"), "the program did not end, so it was not started again")
 
             click(OVERVIEW)
             time.sleep(3)

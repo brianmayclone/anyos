@@ -32,6 +32,13 @@ static void transforms(void) {
   // In place, with a plan for longer ones.
   Pair in[32], out[32]; for (int i = 0; i < 32; i++) in[i] = (Pair){noise(), noise()}; Split s = {re, im}; void *plan = vDSP_create_fftsetup(8, 0); vDSP_ctoz(in, 2, &s, 1, 32); vDSP_fft_zrip(plan, &s, 1, 6, 1); vDSP_fft_zrip(plan, &s, 1, 6, -1); vDSP_ztoc(&s, 1, out, 2, 32);
   float d = 0; for (int i = 0; i < 32; i++) d = fmaxf(d, fmaxf(fabsf(out[i].re / 128 - in[i].re), fabsf(out[i].im / 128 - in[i].im))); CHECK(d < 1e-5f); vDSP_destroy_fftsetup(plan);
+  { // In double precision, against the sum of the definition, and back.
+    typedef struct { double *re, *im; } Parts; extern void *vDSP_create_fftsetupD(N, int); extern void vDSP_destroy_fftsetupD(void *), vDSP_fft_zriptD(void *, const Parts *, S, const Parts *, N, int), vDSP_ctozD(const void *, S, const Parts *, S, N), vDSP_ztocD(const Parts *, S, void *, S, N), vDSP_zvmagsD(const Parts *, S, double *, S, N);
+    double x[64], back[64], r[32], m[32], power[32], off = 0; for (int i = 0; i < 64; i++) x[i] = noise(); Parts z = {r, m}; void *setup = vDSP_create_fftsetupD(6, 0); vDSP_ctozD(x, 2, &z, 1, 32); vDSP_fft_zriptD(setup, &z, 1, &z, 6, 1);
+    for (int k = 1; k < 32; k++) { double a = 0, b = 0; for (int i = 0; i < 64; i++) { a += x[i] * cos(2 * M_PI * k * i / 64); b -= x[i] * sin(2 * M_PI * k * i / 64); } off = fmax(off, fmax(fabs(r[k] - 2 * a), fabs(m[k] - 2 * b))); }
+    CHECK(off < 1e-12); vDSP_zvmagsD(&z, 1, power, 1, 32); CHECK(power[5] == r[5] * r[5] + m[5] * m[5]);
+    vDSP_fft_zriptD(setup, &z, 1, &z, 6, -1); vDSP_ztocD(&z, 1, back, 2, 32); off = 0; for (int i = 0; i < 64; i++) off = fmax(off, fabs(back[i] / 128 - x[i])); CHECK(off < 1e-14); vDSP_destroy_fftsetupD(setup);
+  }
 }
 
 static void filters(void) {
