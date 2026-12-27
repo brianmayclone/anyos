@@ -415,6 +415,21 @@ fn test_pty_keys(ctx: &mut TestContext) {
     ctx.expect_true(echo(b"e") == b"e", "echo is back");
     ctx.expect_false(pty::set_keys(0, tid, true), "no terminal");
 
+    // Ctrl+D: first the line so far, on an empty line the end of the input.
+    let mut line = [0u8; 8];
+    while pty::bytes_available(id) != 0 {
+        pty::read_slave(id, &mut line, false);
+    }
+    pipe::write(input, b"\x04");
+    let n = pty::read_slave(id, &mut line, false);
+    ctx.expect_true(n != 0 && n <= 8 && !line.contains(&4), "Ctrl+D hands over the line");
+    while pty::bytes_available(id) != 0 {
+        pty::read_slave(id, &mut line, false);
+    }
+    pipe::write(input, b"\x04");
+    ctx.expect_eq(pty::read_slave(id, &mut line, false), 0, "Ctrl+D ends the input");
+    ctx.expect_eq(pty::read_slave(id, &mut line, false), u32::MAX - 10, "only once");
+
     pty::destroy(id);
     pipe::close(input);
     pipe::close(output);

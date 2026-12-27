@@ -485,8 +485,7 @@ impl Pty {
 
         if self.lflag() & ICANON != 0 {
             match byte {
-                // Native programs get the key, as with Ctrl+C.
-                byte if self.signals && byte != 0 && byte == self.termios.cc[4] => {
+                byte if byte != 0 && byte == self.termios.cc[4] => {
                     if self.line_buf.is_empty() {
                         self.eof = true;
                     } else {
