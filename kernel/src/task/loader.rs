@@ -1406,7 +1406,10 @@ fn load_and_run_with_args_abi_stdio(
             // Bringing the child up to the same baseline matches what
             // .apps get and removes a class of "I forgot to declare
             // pipe in Info.conf" silent breakage.
-            parent_caps | crate::task::capabilities::CAP_AUTO_GRANTED
+            let caps = parent_caps | crate::task::capabilities::CAP_AUTO_GRANTED;
+            // The desktop also starts single programs, with all of its rights.
+            // One that is no part of the system gets what a bundle there may ask for.
+            if crate::task::permissions::system_bundle(actual_path) { caps } else { crate::task::capabilities::of_user(caps) }
         }
     };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
