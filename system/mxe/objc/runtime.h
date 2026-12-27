@@ -57,10 +57,16 @@ struct ClassObject {
 };
 struct Object { std::atomic<uintptr_t> isa; };
 
-// First word of an object: 14 bits count extra references, bit 49 says that
-// more are in a table, 48 that it is being deallocated, 47 that weak
-// references or associated objects exist. Below is the class.
-constexpr uintptr_t ONE = 1ull << 50, MORE = 1ull << 49, DEALLOCATING = 1ull << 48, ATTACHED = 1ull << 47, CLASS_MASK = ATTACHED - 1;
+// ARM64 Linux maps classes throughout the low 48 bits. Keep the class
+// mask in sync with messenger-arm64.S. Three flags precede the refcount.
+#if defined(__aarch64__)
+constexpr unsigned CLASS_BITS = 48;
+#else
+constexpr unsigned CLASS_BITS = 47;
+#endif
+constexpr uintptr_t ATTACHED = 1ull << CLASS_BITS, CLASS_MASK = ATTACHED - 1;
+constexpr uintptr_t DEALLOCATING = ATTACHED << 1, MORE = ATTACHED << 2, ONE = ATTACHED << 3;
+constexpr unsigned COUNT_SHIFT = CLASS_BITS + 3;
 
 inline Object *raw(id o) { return (Object *)(__bridge void *)o; }
 inline ClassObject *raw(Class c) { return (ClassObject *)(__bridge void *)c; }

@@ -265,7 +265,7 @@ unsafe fn create(out: *mut *mut Thread, attr: *const u64, start: Start, argument
         libc::pthread_attr_setstacksize(&mut own, 512 << 10);
         &own as *const _
     } else {
-        inner::<libc::pthread_attr_t>(attr as *mut u64) as *const _
+        attr_storage::<Attr>(attr as *mut u64) as *const _
     };
     // The program may read its handle before this call returns.
     *out = t;
@@ -365,21 +365,33 @@ pub extern "C" fn pthread_setspecific(key: usize, value: usize) -> c_int {
 }
 
 // Attributes.
+// AArch64 glibc uses all 64 bytes of Darwin's opaque pthread_attr_t.
+// Leaving room for the signature would overwrite the caller's stack.
+unsafe fn attr_storage<T>(object: *mut u64) -> *mut T {
+    if cfg!(all(target_arch = "aarch64", target_env = "gnu")) {
+        const { assert!(std::mem::size_of::<Attr>() <= 64); }
+        object.cast()
+    } else {
+        inner(object)
+    }
+}
 macro_rules! wrap {
-    ($($name:ident($t:ty $(, $a:ident: $at:ty)*);)*) => { $(
+    ($storage:ident; $($name:ident($t:ty $(, $a:ident: $at:ty)*);)*) => { $(
         pub unsafe extern "C" fn $name(object: *mut u64 $(, $a: $at)*) -> c_int {
-            errno::returned(libc::$name(inner::<$t>(object) $(, $a)*))
+            errno::returned(libc::$name($storage::<$t>(object) $(, $a)*))
         }
     )* };
 }
 type Attr = libc::pthread_attr_t;
 type Rw = libc::pthread_rwlock_t;
-wrap! {
+wrap! { attr_storage;
     pthread_attr_destroy(Attr);
     pthread_attr_getstacksize(Attr, size: *mut usize);
     pthread_attr_setstacksize(Attr, size: usize);
     pthread_attr_getguardsize(Attr, size: *mut usize);
     pthread_attr_setguardsize(Attr, size: usize);
+}
+wrap! { inner;
     pthread_rwlock_rdlock(Rw);
     pthread_rwlock_wrlock(Rw);
     pthread_rwlock_tryrdlock(Rw);
@@ -389,12 +401,12 @@ wrap! {
 }
 pub unsafe extern "C" fn pthread_attr_init(object: *mut u64) -> c_int {
     *object = 0x5448_4441;
-    libc::pthread_attr_init(inner(object));
-    libc::pthread_attr_setstacksize(inner(object), 512 << 10)
+    libc::pthread_attr_init(attr_storage(object));
+    libc::pthread_attr_setstacksize(attr_storage(object), 512 << 10)
 }
 pub unsafe extern "C" fn pthread_attr_setdetachstate(object: *mut u64, state: c_int) -> c_int {
     match state {
-        1 | 2 => libc::pthread_attr_setdetachstate(inner(object), state - 1),
+        1 | 2 => libc::pthread_attr_setdetachstate(attr_storage(object), state - 1),
         _ => 22,
     }
 }
@@ -403,7 +415,7 @@ extern "C" {
     fn own_getdetachstate(object: *const libc::pthread_attr_t, state: *mut c_int) -> c_int;
 }
 pub unsafe extern "C" fn pthread_attr_getdetachstate(object: *mut u64, state: *mut c_int) -> c_int {
-    let r = own_getdetachstate(inner(object), state);
+    let r = own_getdetachstate(attr_storage(object), state);
     *state += 1;
     r
 }
@@ -460,7 +472,8 @@ pub unsafe extern "C" fn pthread_mutex_init(object: *mut u64, attr: *const u64) 
 }
 
 /// A static initializer only carries the kind in its signature. musl keeps
-/// it in the first word, so storing it repeatedly is harmless.
+/// it in the first word. AArch64 glibc keeps __kind at byte 16 and
+/// uses the first word for the lock itself, so skip the musl fast path.
 #[inline]
 unsafe fn mutex(object: *mut u64) -> *mut libc::pthread_mutex_t {
     let kind = match *object {
@@ -468,10 +481,15 @@ unsafe fn mutex(object: *mut u64) -> *mut libc::pthread_mutex_t {
         ERRORCHECK => MUSL_ERRORCHECK,
         _ => return inner(object),
     };
-    (*inner::<AtomicI32>(object)).store(kind, Relaxed);
+    #[cfg(all(target_arch = "aarch64", target_env = "gnu"))]
+    let offset = 4;
+    #[cfg(not(all(target_arch = "aarch64", target_env = "gnu")))]
+    let offset = 0;
+    (*inner::<AtomicI32>(object).add(offset)).store(kind, Relaxed);
     inner(object)
 }
 /// Takes a free lock of the normal kind. The first words of musl: kind, state.
+#[cfg(not(all(target_arch = "aarch64", target_env = "gnu")))]
 #[inline]
 unsafe fn take(object: *mut u64) -> bool {
     let words = inner::<AtomicI32>(object);
@@ -483,6 +501,7 @@ pub unsafe extern "C" fn mxe_mutex_wake(object: *mut u64) {
     libc::syscall(libc::SYS_futex, inner::<AtomicI32>(object).add(1), libc::FUTEX_WAKE | libc::FUTEX_PRIVATE_FLAG, 1);
 }
 pub unsafe extern "C" fn pthread_mutex_lock(object: *mut u64) -> c_int {
+    #[cfg(not(all(target_arch = "aarch64", target_env = "gnu")))]
     if take(object) {
         return 0;
     }
@@ -503,6 +522,12 @@ pub unsafe extern "C" fn pthread_mutex_destroy(object: *mut u64) -> c_int {
 // takes that place, which selects the mode without a list of waiters.
 const COND: u64 = 0x3CB0_B1BB;
 unsafe fn cond(object: *mut u64) -> *mut libc::pthread_cond_t {
+    #[cfg(all(target_arch = "aarch64", target_env = "gnu"))]
+    {
+        // glibc uses the entire first word as a waiter sequence.
+        let _ = (*object.cast::<AtomicU64>()).compare_exchange(COND, 0, Relaxed, Relaxed);
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_env = "gnu")))]
     if *object == 0 {
         *object = COND;
     }

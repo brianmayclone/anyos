@@ -492,5 +492,7 @@ pub fn find(name: &str) -> Option<usize> {
     let name = name.strip_prefix('_')?;
     // Variants such as `stat$INODE64` select what is the only behaviour here.
     let plain = name.split_once('$').map_or(name, |(plain, _)| plain);
+    #[cfg(target_arch = "aarch64")]
+    if let Some(address) = crate::arm64::formatted(plain) { return Some(address); }
     table.get(if arm64 { crate::arm64::alias(plain) } else { plain }).copied().or_else(|| crate::gl::find(plain))
 }

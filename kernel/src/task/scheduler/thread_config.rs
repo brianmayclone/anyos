@@ -480,6 +480,20 @@ pub(crate) fn process_ids() -> alloc::vec::Vec<u32> {
         .collect()
 }
 
+/// Snapshot a process leader for pidfd polling without taking its exit
+/// status. A reaped child may still occupy a scheduler slot for a while.
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn linux_pidfd_status(tid: u32) -> Option<(u64, bool)> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let task = &sched.threads[sched.find_idx(tid)?];
+    let exited = task.state == ThreadState::Terminated;
+    if !task.is_user || task.pd_shared || (exited && task.exit_code.is_none()) {
+        return None;
+    }
+    Some((task.created_ticks, exited))
+}
+
 /// What /proc shows about the process of a task, with native IDs.
 pub(crate) struct ProcessOf {
     pub leader: u32,

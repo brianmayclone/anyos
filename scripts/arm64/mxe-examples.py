@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Build two SDK-free ARM64 Mach-O examples against a local MXE framework tree.
+
+Run either file with mxe-host and MXE_ROOT pointing to the same tree.
+Expected exit 0 with 'MXE Foundation ARM64 OK' or 'MXE AppKit ARM64 OK'.
+AppKit checks window state and closes automatically. Visible output needs
+the desktop connection provided by anyOS.
+"""
+import argparse
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+repo = Path(__file__).resolve().parents[2]
+os.environ["MXE_ARCH"] = "arm64"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(repo / "system/mxe"))
+import libraries
+
+
+def build(root, out, work):
+    builder = libraries.Builder(repo / "third_party/llvm-runtimes", work, root, jobs=1)
+    (work / "CoreFoundation").symlink_to(builder.cf / "include", target_is_directory=True)
+    flags = [*builder.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
+             "-fobjc-runtime=macosx-11", "-fobjc-arc", "-fblocks", "-fconstant-cfstrings"]
+    frameworks = root / "System/Library/Frameworks"
+    out.mkdir(parents=True, exist_ok=True)
+    with builder.pool:
+        for name, uses in [("foundation-arm64", ["Foundation"]),
+                           ("appkit-arm64", ["AppKit", "Foundation"])]:
+            source = repo / "tests/mxe" / f"{name}.m"
+            objects = builder.objects("examples", [source], flags)
+            libs = [frameworks / f"{lib}.framework" / lib for lib in uses]
+            libs.append(root / "usr/lib/libobjc.A.dylib")
+            for lib in libs:
+                if not lib.is_file():
+                    raise SystemExit(f"Missing MXE library: {lib}")
+            stub = builder.libsystem(objects, libs)
+            libraries.run("ld64.lld", "-arch", "arm64", "-platform_version", "macos",
+                          "11.0", "11.0", "-syslibroot", root, *objects, *libs, stub,
+                          "-o", out / name)
+            print(out / name)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--emit", required=True, type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as work:
+        build(args.root.resolve(), args.emit.resolve(), Path(work))
