@@ -99,7 +99,7 @@ extern "C" fn asl_log() -> i32 {
 fn own(t: &mut Table) {
     functions! { t:
         // The compiler knows the signatures of these and checks them.
-        "bcmp" => misc::bcmp, "close" => libc::close, "free" => libc::free, "malloc" => zones::malloc, "calloc" => zones::calloc, "malloc_type_malloc" => zones::malloc, "malloc_type_calloc" => zones::calloc, "malloc_type_realloc" => zones::realloc, "malloc_type_valloc" => zones::valloc, "malloc_type_posix_memalign" => zones::posix_memalign, "malloc_type_free" => libc::free, "valloc" => zones::valloc, "posix_memalign" => zones::posix_memalign,
+        "bcmp" => misc::bcmp, "close" => kqueue::close, "free" => libc::free, "malloc" => zones::malloc, "calloc" => zones::calloc, "malloc_type_malloc" => zones::malloc, "malloc_type_calloc" => zones::calloc, "malloc_type_realloc" => zones::realloc, "malloc_type_valloc" => zones::valloc, "malloc_type_posix_memalign" => zones::posix_memalign, "malloc_type_free" => libc::free, "valloc" => zones::valloc, "posix_memalign" => zones::posix_memalign,
         "memcmp" => libc::memcmp, "memcpy" => libc::memcpy, "memmove" => libc::memmove,
         "memset" => libc::memset, "read" => libc::read,
         // For quick-arm64.c, which has these names itself.

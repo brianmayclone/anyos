@@ -484,6 +484,9 @@ pub fn look_after(seconds: u64) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(seconds));
         unsafe { libc::kill(libc::getpid(), libc::SIGPWR) };
+        eprint!("{}{}", super::port::overview(), super::kqueue::overview());
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        eprint!("{}", super::kqueue::overview());
     });
 }
 /// Two words of the own memory, if they can be read.

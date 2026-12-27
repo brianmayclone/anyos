@@ -149,11 +149,22 @@ static void far_room(char *self) {
   CHECK(waitpid(child, &status, 0) == child && status == 0); CHECK(next(note, r, sizeof r, 5000) == DEAD_NAME);
 }
 
+// A queue made for one wait. What it watched goes with it.
+static void short_queues(void) {
+    mach_port_t p = receiver(); int first = dup(0), last; close(first);
+    for (int i = 0; i < 50; i++) {
+        int q = kqueue(); struct kevent e; EV_SET(&e, p, PORT_FILTER, EV_ADD, 0, 0, NULL);
+        if (kevent(q, &e, 1, NULL, 0, NULL) != 0 || close(q) != 0) CHECK(!"a queue for one wait");
+    }
+    last = dup(0); CHECK(last == first); close(last);
+    CHECK(close(-1) == -1);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 2) return reader(argv[2]);
     if (argc > 1) return other(argv[1]);
-    wakeups(); memory(); room(); far_room(argv[0]);
+    wakeups(); short_queues(); memory(); room(); far_room(argv[0]);
     char name[64]; snprintf(name, sizeof name, "org.anyos.test.ports.%d", getpid()); mach_port_t service = 0, none = 0;
     CHECK(bootstrap_look_up(bootstrap_port, name, &none) == 1102); CHECK(bootstrap_check_in(bootstrap_port, name, &service) == 0);
     pid_t child = 0; char *args[] = {argv[0], name, NULL}; CHECK(posix_spawn(&child, argv[0], NULL, NULL, args, *_NSGetEnviron()) == 0);
@@ -179,10 +190,13 @@ int main(int argc, char **argv) {
     CHECK(one(to, moved, MOVE_RECEIVE, 2) == 0); CHECK(small(moved, COPY_SEND, 0, 0, 4, -1) == 0);
     CHECK(next(service, room, sizeof room, 5000) == 5 && in->value == 5); usleep(50000); CHECK(mach_port_deallocate(mach_task_self(), moved) == 0);
     CHECK(one(to, to, COPY_SEND, 0) == 0); inside(task, to, service); CHECK(next(service, room, sizeof room, 5000) == 5); int result = in->value; checks += result / 100; failures += result % 100; CHECK(result >= 1700);
+    // Who asked before the receive right went to another process still hears of its end.
+    mach_port_t gone = receiver(), told = receiver(), before = 0; mach_port_insert_right(mach_task_self(), gone, gone, MAKE_SEND);
+    CHECK(mach_port_request_notification(mach_task_self(), gone, DEAD_NAME, 0, told, MAKE_ONCE, &before) == 0 && !before); CHECK(one(to, gone, MOVE_RECEIVE, 2) == 0); CHECK(next(told, room, sizeof room, 50) == -0x10004003);
     // The queue of a port that nobody reads is full at some time, but not at once.
     int sent = 0, r = 0; while (sent < 100000 && !(r = small(to, COPY_SEND, 0, 0, 9, 0))) sent++; CHECK(sent >= 5 && r == 0x10000004);
     mach_port_t note = receiver(), old = 0; CHECK(mach_port_request_notification(mach_task_self(), to, DEAD_NAME, 0, note, MAKE_ONCE, &old) == 0);
     CHECK(next(note, room, sizeof room, 50) == -0x10004003); kill(child, SIGKILL); int status = 0; waitpid(child, &status, 0);
-    CHECK(next(note, room, sizeof room, 5000) == DEAD_NAME); CHECK(small(to, COPY_SEND, 0, 0, 9, 0) == 0x10000003); mach_port_t none2 = 0; CHECK(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &none2) == 0x10000003);
+    CHECK(next(told, room, sizeof room, 5000) == DEAD_NAME); CHECK(next(note, room, sizeof room, 5000) == DEAD_NAME); CHECK(small(to, COPY_SEND, 0, 0, 9, 0) == 0x10000003); mach_port_t none2 = 0; CHECK(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &none2) == 0x10000003);
     printf("ports: %d checks, %d failures\n", checks, failures); return failures != 0;
 }

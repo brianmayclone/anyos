@@ -61,6 +61,8 @@ struct Watch {
 struct Queue {
     watches: HashMap<(u64, i16), Watch>,
     helpers: HashMap<c_int, (u64, i16)>,
+    /// How many events it gave.
+    given: u64,
 }
 
 /// Copies of a descriptor lead to the same queue.
@@ -93,6 +95,43 @@ fn release(old: Option<Arc<Mutex<Queue>>>) {
         }
         unsafe { libc::close(helper) };
     }
+}
+
+/// What the queues wait for, for a program that stands still.
+pub fn overview() -> String {
+    let mut text = String::new();
+    let all = QUEUES.lock().unwrap();
+    for (kq, queue) in all.iter().flatten() {
+        let Ok(queue) = queue.try_lock() else {
+            text += &format!("mxe: queue {kq} of process {} is in use\n", std::process::id());
+            continue;
+        };
+        for ((ident, filter), w) in &queue.watches {
+            let fd = if w.helper >= 0 { w.helper } else { *ident as c_int };
+            let mut p = libc::pollfd { fd, events: libc::POLLIN | libc::POLLOUT, revents: 0 };
+            let mut left: libc::itimerspec = unsafe { std::mem::zeroed() };
+            unsafe {
+                libc::poll(&mut p, 1, 0);
+                if *filter == TIMER {
+                    libc::timerfd_gettime(fd, &mut left);
+                }
+            }
+            text += &format!("mxe: queue {kq} of process {} gave {}: {ident:x} filter {filter}, enabled {}, flags {:x}/{:x}, data {}, ready {:x}, left {}.{:09}\n",
+                std::process::id(), queue.given, w.enabled, w.event.flags, w.event.fflags, w.event.data, p.revents, left.it_value.tv_sec, left.it_value.tv_nsec);
+        }
+    }
+    text
+}
+
+/// Chromium makes a queue for each wait of a thread. What it watched has to go
+/// with it, or the descriptors run out.
+pub unsafe extern "C" fn close(fd: c_int) -> c_int {
+    let old = QUEUES.lock().unwrap().as_mut().and_then(|all| all.remove(&fd));
+    let result = libc::close(fd);
+    let error = last_error();
+    release(old);
+    *libc::__errno_location() = error;
+    result
 }
 
 pub unsafe extern "C" fn kqueue() -> c_int {
@@ -501,6 +540,7 @@ unsafe fn events_of(kq: c_int, changes: &[Event64], room: usize, timeout: *const
         for e in &raw[..n as usize] {
             report(kq, queue, e, &mut out, room);
         }
+        queue.given += out.len() as u64;
         if !out.is_empty() || (n == 0 && deadline.is_some_and(|d| super::time::mach_absolute_time() >= d)) {
             return Ok(out);
         }

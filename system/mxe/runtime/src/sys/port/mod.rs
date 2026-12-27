@@ -25,7 +25,7 @@ use link::{Inward, Outward, Watched};
 use task::{ask, Act};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_int;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicU32, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -132,6 +132,25 @@ fn space() -> Lock {
     g.get_or_insert_with(Space::default);
     Lock(g)
 }
+/// The ports that have something to do, for a program that stands still.
+pub fn overview() -> String {
+    let bits = |fd: &OwnedFd| {
+        let mut p = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN | libc::POLLOUT, revents: 0 };
+        unsafe { libc::poll(&mut p, 1, 0) };
+        p.revents
+    };
+    let s = space();
+    let mut text = String::new();
+    for (name, p) in &s.ports {
+        let unread: Vec<_> = p.inward.iter().map(|i| (i.ready, bits(&i.fd))).filter(|i| i.0 || i.1 & libc::POLLIN != 0).collect();
+        let full = p.outward.as_ref().map(|o| bits(&o.fd)).filter(|b| b & libc::POLLOUT == 0 || b & libc::POLLHUP != 0);
+        if !p.messages.is_empty() || !unread.is_empty() || full.is_some() || p.moving || !p.sleepers.is_empty() || !p.watchers.is_empty() {
+            text += &format!("mxe: port {name:x} of process {}: {} messages, unread {unread:x?}, other side {full:x?}, moving {}, {} sleepers, {} queues, sets {:x?}, members {:x?}, notes {:?}, refused {}, armed {}, rights {}/{}/{}, id {:x}\n",
+                std::process::id(), p.messages.len(), p.moving, p.sleepers.len(), p.watchers.len(), p.sets, p.members, p.notify, p.refused, p.armed, p.receive, p.sends, p.once, p.id);
+        }
+    }
+    text
+}
 impl Space {
     /// Names are far above thread ids, which stand for threads elsewhere.
     fn name(&mut self) -> u32 {
@@ -218,6 +237,9 @@ impl Space {
         self.wake(name);
         if self.ports.get(&name).is_some_and(|p| p.sends == 0 && p.once == 0) {
             self.remove(name);
+        } else if self.ports.get(&name).is_some_and(|p| !p.notify.is_empty()) {
+            // Who asked while the receiver was here still wants to know.
+            self.observe(name);
         }
     }
     /// Counts the rights that a message brings to this process.
