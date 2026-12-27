@@ -3998,18 +3998,44 @@ index d6f447e..19a01fe 100644
  
  }  // namespace Dynarmic::A64
 diff --git a/src/dynarmic/frontend/A64/decoder/a64.inc b/src/dynarmic/frontend/A64/decoder/a64.inc
-index 23f8b71..2e51597 100644
+index 23f8b71..f98e51c 100644
 --- a/src/dynarmic/frontend/A64/decoder/a64.inc
 +++ b/src/dynarmic/frontend/A64/decoder/a64.inc
-@@ -63,7 +63,7 @@ INST(SEVL,                   "SEVL",                                      "11010
+@@ -63,15 +63,15 @@ INST(SEVL,                   "SEVL",                                      "11010
  //INST(DGH,                    "DGH",                                       "11010101000000110010000011011111") // v8.6
  //INST(WFET,                   "WFET",                                      "110101010000001100010000000ddddd") // v8.7
  //INST(WFIT,                   "WFIT",                                      "110101010000001100010000001ddddd") // v8.7
 -//INST(XPAC_1,                 "XPACD, XPACI, XPACLRI",                     "110110101100000101000D11111ddddd")
 +INST(XPAC_1,                 "XPACD, XPACI, XPACLRI",                     "110110101100000101000D11111ddddd")
  //INST(XPAC_2,                 "XPACD, XPACI, XPACLRI",                     "11010101000000110010000011111111")
- //INST(PACIA_1,                "PACIA, PACIA1716, PACIASP, PACIAZ, PACIZA", "110110101100000100Z000nnnnnddddd")
+-//INST(PACIA_1,                "PACIA, PACIA1716, PACIASP, PACIAZ, PACIZA", "110110101100000100Z000nnnnnddddd")
++INST(PACIA_1,                "PACIA, PACIA1716, PACIASP, PACIAZ, PACIZA", "110110101100000100Z000nnnnnddddd")
  //INST(PACIA_2,                "PACIA, PACIA1716, PACIASP, PACIAZ, PACIZA", "1101010100000011001000-100-11111")
+-//INST(PACIB_1,                "PACIB, PACIB1716, PACIBSP, PACIBZ, PACIZB", "110110101100000100Z001nnnnnddddd")
++INST(PACIB_1,                "PACIB, PACIB1716, PACIBSP, PACIBZ, PACIZB", "110110101100000100Z001nnnnnddddd")
+ //INST(PACIB_2,                "PACIB, PACIB1716, PACIBSP, PACIBZ, PACIZB", "1101010100000011001000-101-11111")
+-//INST(AUTIA_1,                "AUTIA, AUTIA1716, AUTIASP, AUTIAZ, AUTIZA", "110110101100000100Z100nnnnnddddd")
++INST(AUTIA_1,                "AUTIA, AUTIA1716, AUTIASP, AUTIAZ, AUTIZA", "110110101100000100Z100nnnnnddddd")
+ //INST(AUTIA_2,                "AUTIA, AUTIA1716, AUTIASP, AUTIAZ, AUTIZA", "1101010100000011001000-110-11111")
+-//INST(AUTIB_1,                "AUTIB, AUTIB1716, AUTIBSP, AUTIBZ, AUTIZB", "110110101100000100Z101nnnnnddddd")
++INST(AUTIB_1,                "AUTIB, AUTIB1716, AUTIBSP, AUTIBZ, AUTIZB", "110110101100000100Z101nnnnnddddd")
+ //INST(AUTIB_2,                "AUTIB, AUTIB1716, AUTIBSP, AUTIBZ, AUTIZB", "1101010100000011001000-111-11111")
+ //INST(BTI,                    "BTI",                                       "110101010000001100100100ii011111") // ARMv8.5
+ //INST(ESB,                    "ESB",                                       "11010101000000110010001000011111")
+@@ -122,10 +122,10 @@ INST(BR,                     "BR",                                        "11010
+ //INST(DRPS,                   "DRPS",                                      "11010110101111110000001111100000")
+ //INST(ERET,                   "ERET",                                      "11010110100111110000001111100000")
+ INST(RET,                    "RET",                                       "1101011001011111000000nnnnn00000")
+-//INST(BLRA,                   "BLRAA, BLRAAZ, BLRAB, BLRABZ",              "1101011Z0011111100001Mnnnnnmmmmm") // ARMv8.3
+-//INST(BRA,                    "BRAA, BRAAZ, BRAB, BRABZ",                  "1101011Z0001111100001Mnnnnnmmmmm") // ARMv8.3
++INST(BLRA,                   "BLRAA, BLRAAZ, BLRAB, BLRABZ",              "1101011Z0011111100001Mnnnnnmmmmm") // ARMv8.3
++INST(BRA,                    "BRAA, BRAAZ, BRAB, BRABZ",                  "1101011Z0001111100001Mnnnnnmmmmm") // ARMv8.3
+ //INST(ERETA,                  "ERETAA, ERETAB",                            "110101101001111100001M1111111111") // ARMv8.3
+-//INST(RETA,                   "RETAA, RETAB",                              "110101100101111100001M1111111111") // ARMv8.3
++INST(RETA,                   "RETAA, RETAB",                              "110101100101111100001M1111111111") // ARMv8.3
+ 
+ // Unconditional branch (immediate)
+ INST(B_uncond,               "B",                                         "000101iiiiiiiiiiiiiiiiiiiiiiiiii")
 @@ -182,10 +182,13 @@ INST(STLLR,                  "STLLRB, STLLRH, STLLR",                     "zz001
  INST(STLR,                   "STLRB, STLRH, STLR",                        "zz00100010011111111111nnnnnttttt")
  INST(LDLAR,                  "LDLARB, LDLARH, LDLAR",                     "zz00100011011111011111nnnnnttttt")
@@ -4095,6 +4121,39 @@ index 23f8b71..2e51597 100644
  //INST(LD64B,                  "LD64B",                                     "1111100000111111110100nnnnnttttt") // v8.7
  //INST(ST64B,                  "ST64B",                                     "1111100000111111100100nnnnnttttt") // v8.7
  //INST(ST64BV,                 "ST64BV",                                    "11111000001sssss101100nnnnnttttt") // v8.7
+@@ -298,7 +301,7 @@ INST(LDR_reg_fpsimd,         "LDR (register, SIMD&FP)",                   "zz111
+ //INST(LDGV,                   "LDGV",                                      "1101100111100000000000nnnnnttttt") // ARMv8.5
+ 
+ // Loads and stores - Load/Store register (pointer authentication)
+-//INST(LDRA,                   "LDRAA, LDRAB",                              "11111000MS1iiiiiiiiiW1nnnnnttttt")
++INST(LDRA,                   "LDRAA, LDRAB",                              "11111000MS1iiiiiiiiiW1nnnnnttttt")
+ 
+ // Data Processing - Register - 2 source
+ INST(UDIV,                   "UDIV",                                      "z0011010110mmmmm000010nnnnnddddd")
+@@ -309,7 +312,7 @@ INST(ASRV,                   "ASRV",                                      "z0011
+ INST(RORV,                   "RORV",                                      "z0011010110mmmmm001011nnnnnddddd")
+ INST(CRC32,                  "CRC32B, CRC32H, CRC32W, CRC32X",            "z0011010110mmmmm0100zznnnnnddddd")
+ INST(CRC32C,                 "CRC32CB, CRC32CH, CRC32CW, CRC32CX",        "z0011010110mmmmm0101zznnnnnddddd")
+-//INST(PACGA,                  "PACGA",                                     "10011010110mmmmm001100nnnnnddddd")
++INST(PACGA,                  "PACGA",                                     "10011010110mmmmm001100nnnnnddddd")
+ //INST(SUBP,                   "SUBP",                                      "10011010110mmmmm000000nnnnnddddd") // ARMv8.5
+ //INST(IRG,                    "IRG",                                       "10011010110mmmmm000100nnnnnddddd") // ARMv8.5
+ //INST(GMI,                    "GMI",                                       "10011010110mmmmm000101nnnnnddddd") // ARMv8.5
+@@ -322,10 +325,10 @@ INST(REV,                    "REV",                                       "z1011
+ INST(CLZ_int,                "CLZ",                                       "z101101011000000000100nnnnnddddd")
+ INST(CLS_int,                "CLS",                                       "z101101011000000000101nnnnnddddd")
+ INST(REV32_int,              "REV32",                                     "1101101011000000000010nnnnnddddd")
+-//INST(PACDA,                  "PACDA, PACDZA",                             "110110101100000100Z010nnnnnddddd")
+-//INST(PACDB,                  "PACDB, PACDZB",                             "110110101100000100Z011nnnnnddddd")
+-//INST(AUTDA,                  "AUTDA, AUTDZA",                             "110110101100000100Z110nnnnnddddd")
+-//INST(AUTDB,                  "AUTDB, AUTDZB",                             "110110101100000100Z111nnnnnddddd")
++INST(PACDA,                  "PACDA, PACDZA",                             "110110101100000100Z010nnnnnddddd")
++INST(PACDB,                  "PACDB, PACDZB",                             "110110101100000100Z011nnnnnddddd")
++INST(AUTDA,                  "AUTDA, AUTDZA",                             "110110101100000100Z110nnnnnddddd")
++INST(AUTDB,                  "AUTDB, AUTDZB",                             "110110101100000100Z111nnnnnddddd")
+ 
+ // Data Processing - Register - Logical (shifted register)
+ INST(AND_shift,              "AND (shifted register)",                    "z0001010ss0mmmmmiiiiiinnnnnddddd")
 @@ -968,7 +971,7 @@ INST(FCVTMS_float,           "FCVTMS (scalar)",                           "z0011
  INST(FCVTMU_float,           "FCVTMU (scalar)",                           "z0011110yy110001000000nnnnnddddd")
  INST(FCVTZS_float_int,       "FCVTZS (scalar, integer)",                  "z0011110yy111000000000nnnnnddddd")
@@ -4378,16 +4437,80 @@ index 2f62ac6..fedb511 100644
  };
  
  /**
+diff --git a/src/dynarmic/frontend/A64/translate/impl/a64_branch.cpp b/src/dynarmic/frontend/A64/translate/impl/a64_branch.cpp
+index 01cc139..d4f21e6 100644
+--- a/src/dynarmic/frontend/A64/translate/impl/a64_branch.cpp
++++ b/src/dynarmic/frontend/A64/translate/impl/a64_branch.cpp
+@@ -63,6 +63,19 @@ bool TranslatorVisitor::RET(Reg Rn) {
+     return false;
+ }
+ 
++// The same with a signed address. Nothing signs addresses here.
++bool TranslatorVisitor::BLRA(bool /*Z*/, bool /*M*/, Reg Rn, Reg /*Rm*/) {
++    return BLR(Rn);
++}
++
++bool TranslatorVisitor::BRA(bool /*Z*/, bool /*M*/, Reg Rn, Reg /*Rm*/) {
++    return BR(Rn);
++}
++
++bool TranslatorVisitor::RETA(bool /*M*/) {
++    return RET(Reg::R30);
++}
++
+ bool TranslatorVisitor::CBZ(bool sf, Imm<19> imm19, Reg Rt) {
+     const size_t datasize = sf ? 64 : 32;
+     const s64 offset = concatenate(imm19, Imm<2>{0}).SignExtend<s64>();
 diff --git a/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp b/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp
-index 3484a1e..f68d43a 100644
+index 3484a1e..af528da 100644
 --- a/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp
 +++ b/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp
-@@ -136,4 +136,9 @@ bool TranslatorVisitor::SDIV(bool sf, Reg Rm, Reg Rn, Reg Rd) {
+@@ -136,4 +136,49 @@ bool TranslatorVisitor::SDIV(bool sf, Reg Rm, Reg Rn, Reg Rd) {
      return true;
  }
  
 +bool TranslatorVisitor::XPAC_1(bool /*D*/, Reg /*Rd*/) {
-+    // Nothing signs pointers here, so there is nothing to remove.
++    // Nothing signs pointers here, as for programs of macOS that are not part of
++    // the system. So there is nothing to add, to check or to remove.
++    return true;
++}
++
++bool TranslatorVisitor::PACIA_1(bool /*Z*/, Reg /*Rn*/, Reg /*Rd*/) {
++    return true;
++}
++
++bool TranslatorVisitor::PACIB_1(bool /*Z*/, Reg /*Rn*/, Reg /*Rd*/) {
++    return true;
++}
++
++bool TranslatorVisitor::PACDA(bool /*Z*/, Reg /*Rn*/, Reg /*Rd*/) {
++    return true;
++}
++
++bool TranslatorVisitor::PACDB(bool /*Z*/, Reg /*Rn*/, Reg /*Rd*/) {
++    return true;
++}
++
++bool TranslatorVisitor::AUTIA_1(bool /*Z*/, Reg /*Rn*/, Reg /*Rd*/) {
++    return true;
++}
++
++bool TranslatorVisitor::AUTIB_1(bool /*Z*/, Reg /*Rn*/, Reg /*Rd*/) {
++    return true;
++}
++
++bool TranslatorVisitor::AUTDA(bool /*Z*/, Reg /*Rn*/, Reg /*Rd*/) {
++    return true;
++}
++
++bool TranslatorVisitor::AUTDB(bool /*Z*/, Reg /*Rn*/, Reg /*Rd*/) {
++    return true;
++}
++
++bool TranslatorVisitor::PACGA(Reg Rm, Reg Rn, Reg Rd) {
++    // A check value for data in the upper half. It only has to depend on both.
++    const IR::U64 mixed = ir.Mul(IR::U64{ir.Eor(X(64, Rn), ir.RotateRight(X(64, Rm), ir.Imm8(23)))}, ir.Imm64(0x9e3779b97f4a7c15));
++    X(64, Rd, ir.And(mixed, ir.Imm64(0xffffffff00000000)));
 +    return true;
 +}
 +
@@ -4704,6 +4827,20 @@ index 0e67e11..9d21f69 100644
 +        X(regsize, Rt, ZeroExtend(data, regsize));
 +    }
 +    return true;
++}
++
+ }  // namespace Dynarmic::A64
+diff --git a/src/dynarmic/frontend/A64/translate/impl/load_store_register_immediate.cpp b/src/dynarmic/frontend/A64/translate/impl/load_store_register_immediate.cpp
+index d939c45..e3abd9d 100644
+--- a/src/dynarmic/frontend/A64/translate/impl/load_store_register_immediate.cpp
++++ b/src/dynarmic/frontend/A64/translate/impl/load_store_register_immediate.cpp
+@@ -246,4 +246,9 @@ bool TranslatorVisitor::LDUR_fpsimd(Imm<2> size, Imm<1> opc_1, Imm<9> imm9, Reg
+     return LoadStoreSIMD(*this, wback, postindex, scale, offset, IR::MemOp::LOAD, Rn, Vt);
+ }
+ 
++bool TranslatorVisitor::LDRA(bool /*M*/, bool S, Imm<9> imm9, bool W, Reg Rn, Reg Rt) {
++    const u64 offset = concatenate(Imm<1>{S ? 1u : 0u}, imm9).SignExtend<u64>() << 3;
++    return LoadStoreRegisterImmediate(*this, W, false, 3, offset, Imm<2>{0b11}, Imm<2>{0b01}, Rn, Rt);
 +}
 +
  }  // namespace Dynarmic::A64

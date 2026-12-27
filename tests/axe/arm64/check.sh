@@ -9,11 +9,11 @@ mkdir -p "$work"
 shift 5
 [ $# -gt 0 ] || set -- "${CXX:-c++}" -fPIE -pie
 "$@" -std=c++20 -O2 "-I$lib" "$here/run.cpp" "$lib/liba64.a" -pthread -o "$work/run"
-for name in atomics convert threads; do
+for name in atomics convert signed threads; do
     clang --target=aarch64-linux-gnu -march=armv8.1-a+rcpc -O2 -ffreestanding -fno-builtin -nostdlib -static -fuse-ld=lld -fno-pic "$here/$name.c" -o "$work/$name"
 done
 "$work/run" self
-for name in atomics convert; do
+for name in atomics convert signed; do
     "$qemu" -cpu max "$work/$name" > "$work/expected"
     "$work/run" "$work/$name" | cmp - "$work/expected"
     echo "$name ok"
