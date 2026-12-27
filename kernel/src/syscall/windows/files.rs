@@ -351,8 +351,10 @@ fn attribute_flags(stat: &crate::fs::vfs::StatResult) -> u32 {
 /// must agree to the tick: programs compare them to detect a changed file.
 fn file_times(times: &crate::fs::timestamps::FileTimes) -> [u8; 24] {
     let mut data = [0u8; 24];
-    // VFS does not supply an independent creation time.
-    for (offset, seconds, nanos) in [(8, times.atime, 0), (16, times.mtime, times.mtime_nsec)] {
+    // VFS does not supply an independent creation time. Programs show an empty
+    // one as the year 1601, so the last change stands in for it.
+    let changed = (times.mtime, times.mtime_nsec);
+    for (offset, (seconds, nanos)) in [(0, changed), (8, (times.atime, 0)), (16, changed)] {
         if seconds != 0 || nanos != 0 {
             let ticks = (seconds as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ
                 + u64::from(nanos / 100);
