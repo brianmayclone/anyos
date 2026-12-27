@@ -1661,7 +1661,10 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
             height = height.min(h.saturating_sub(144 * display.scale / 100).max(1));
         }
     }
-    let creation = creation_data(regs, width, height)?;
+    let mut creation = creation_data(regs, width, height)?;
+    if regs.r9 & 0x4000_0000 == 0 {
+        creation[3] = ownership::owner(creation[3]);
+    }
     // HWND_MESSAGE crosses the PE32 gate as a zero-extended DWORD.
     let message_only = creation[3] == (-3i64) as u64
         || (creation[3] == (-3i32) as u32 as u64
@@ -1707,7 +1710,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         && extended & 0x80 == 0 && borderless_window(style, extended);
     // A hidden popup can carry a child that another process shows in a window
     // of any size, see peers.rs. Its frames pass through this buffer.
-    let lender = style & 0xd000_0000 == 0x8000_0000 && creation[3] <= 1; // none or the desktop
+    let lender = style & 0xd000_0000 == 0x8000_0000 && creation[3] == 0;
     // Programs also size windows without a resize frame after they created
     // them: main windows around their content, dialogs that unfold.
     let titled = style & WS_CAPTION == WS_CAPTION;

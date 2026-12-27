@@ -9,6 +9,12 @@ const WS_DISABLED: u32 = 0x0800_0000;
 /// Longest chain of owners that is followed.
 const DEPTH: usize = 16;
 
+/// The owner that a program names. The desktop owns nothing: a window that
+/// names it is as independent as one without an owner.
+pub(super) fn owner(named: u64) -> u64 {
+    if named == desktop_window::HANDLE { 0 } else { named }
+}
+
 /// Native host of the nearest visible owner. Programs put hidden windows
 /// between a dialog and the window that the user sees. Without a visible one
 /// it is the direct owner, which may appear later.
@@ -36,6 +42,7 @@ pub(super) fn change(pd: u64, target: &WindowState, surface: &Surface, what: u64
     if target.embedded != 0 || !matches!(what, OWNER | LOCKED) {
         return 0;
     }
+    let value = if what == OWNER { owner(value) } else { value };
     let stored = desktop(pd, |d| {
         let Some(window) = d.windows.iter_mut().find(|w| w.shm == target.shm) else { return false };
         if what == OWNER {
@@ -52,6 +59,7 @@ pub(super) fn change(pd: u64, target: &WindowState, surface: &Surface, what: u64
     }
     if what == OWNER {
         surface.owner_host.store(host(value), Ordering::Release);
+        surface.window_owned.store((value != 0) as u32, Ordering::Release);
     } else if value != 0 {
         surface.window_style.fetch_or(WS_DISABLED, Ordering::AcqRel);
     } else {

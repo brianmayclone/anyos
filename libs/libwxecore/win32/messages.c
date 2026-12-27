@@ -528,6 +528,7 @@ u32 WIN(GetNextDlgTabItem, 12) GetNextDlgTabItem(u32 dialog, u32 current, int ba
 }
 
 int bind_window(u32 h, WindowInfo info) {
+    if (info.parent == 1 && !(info.style & 0x40000000)) info.parent = 0; // the desktop owns nothing
     if (!ensure_queue())
         return 0;
     u8 *extra = info.extra_size ? calloc(info.extra_size, 1) : NULL;
@@ -682,6 +683,7 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
     if (write && index == GWL_HWNDPARENT && !(info->style & 0x40000000u) && info->parent != (u32)-3) {
         // A top-level window gets another owner, or none.
         leave();
+        if (value == 1) value = 0; // GetDesktopWindow, which owns nothing
         if (value && !IsWindow(value)) return fail(1400);
         enter();
         owner = find_window(h);

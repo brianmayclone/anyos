@@ -394,6 +394,7 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     if (write && index == -8 && !child_parent(b) && b->parent != MESSAGE_ONLY) {
         // A top-level window gets another owner, or none.
         leave();
+        if (value == 1) value = 0; // GetDesktopWindow, which owns nothing
         if (value && !IsWindow(value)) return fail(1400);
         enter();
         b = binding(h);
