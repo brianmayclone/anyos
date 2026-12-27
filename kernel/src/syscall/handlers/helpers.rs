@@ -3,7 +3,6 @@
 //! These are `pub(super)` so they're accessible within the `handlers` module
 //! but not exported outside it.
 
-use crate::memory::address::VirtAddr;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -105,10 +104,7 @@ fn is_user_page_accessible(addr: u64) -> bool {
 /// locked with PROT_NONE, and pages of the kernel in the lowest 64 MiB.
 #[inline]
 fn readable_now(addr: u64) -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return crate::memory::virtual_mem::user_page_present(addr, false);
-    #[cfg(not(target_arch = "x86_64"))]
-    crate::memory::virtual_mem::virt_to_phys(VirtAddr(addr)).is_some()
+    crate::memory::virtual_mem::user_page_present(addr, false)
 }
 
 /// Check that a user-space range is valid and currently mapped in the active
@@ -182,44 +178,33 @@ pub(crate) fn append_user_bytes(out: &mut Vec<u8>, ptr: u64, len: usize) -> bool
 /// False if another thread has taken a page away since.
 #[inline]
 unsafe fn copy_checked(to: *mut u8, from: *const u8, len: usize) -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return crate::memory::user_copy::copy(to, from, len);
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        core::ptr::copy_nonoverlapping(from, to, len);
-        true
-    }
+    crate::memory::user_copy::copy(to, from, len)
 }
 
 /// A user output buffer must allow stores, including after a potential
 /// CoW fault. A mapped but read-only page is not an output buffer.
 pub(crate) fn is_user_range_writable(ptr: u64, len: u64) -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        if len == 0 || !is_valid_user_ptr(ptr, len) {
-            return false;
-        }
-        // The permission check already walks the page tables and requires a
-        // present user mapping. Only a miss needs the demand-paging path.
-        for page in ((ptr & !4095)..(ptr + len)).step_by(4096) {
-            let mut writable = false;
-            for _ in 0..RETRIES {
-                writable = crate::memory::virtual_mem::user_page_writable(page);
-                if writable {
-                    break;
-                }
-                if !is_user_page_accessible(page.max(ptr)) {
-                    return false;
-                }
+    if len == 0 || !is_valid_user_ptr(ptr, len) {
+        return false;
+    }
+    // The permission check already walks the page tables and requires a
+    // present user mapping. Only a miss needs the demand-paging path.
+    for page in ((ptr & !4095)..(ptr + len)).step_by(4096) {
+        let mut writable = false;
+        for _ in 0..RETRIES {
+            writable = crate::memory::virtual_mem::user_page_writable(page);
+            if writable {
+                break;
             }
-            if !writable {
+            if !is_user_page_accessible(page.max(ptr)) {
                 return false;
             }
         }
-        true
+        if !writable {
+            return false;
+        }
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    is_user_range_accessible(ptr, len)
+    true
 }
 
 /// Copy a bounded kernel byte slice into user memory.
