@@ -866,15 +866,7 @@ impl<'a> LayerSampler<'a> {
                 if tiled_x < 0 || tiled_y < 0 || tiled_x >= aw || tiled_y >= ah {
                     return 0;
                 }
-                let span = |at: i32, source: u32, size: i32| {
-                    // Strong reductions need every source pixel.
-                    if source <= 2 * size as u32 {
-                        sampling::Span::linear(at as u32, source, size as u32)
-                    } else {
-                        sampling::Span::new(at as u32, source, size as u32)
-                    }
-                };
-                sampling::sample(&entry.pixels, entry.width, span(tiled_x, entry.width, aw), span(tiled_y, entry.height, ah))
+                sampling::sample(&entry.pixels, entry.width, image_span(tiled_x, entry.width, aw), image_span(tiled_y, entry.height, ah))
             }
             BackgroundImageVal::Gradient(_) => {
                 let Some(gradient) = &self.gradient else { return 0 };
@@ -890,6 +882,40 @@ impl<'a> LayerSampler<'a> {
                 interpolate_gradient_color(&gradient.stops, at)
             }
         }
+    }
+
+    /// Which part of the image belongs to each of the positions along one
+    /// axis, 0 for columns and 1 for rows. None where there is no image.
+    fn spans(&self, axis: usize, positions: core::ops::Range<i32>) -> Vec<Option<sampling::Span>> {
+        let Some(entry) = self.entry else { return Vec::new() };
+        let repeats = match self.layer.repeat {
+            BackgroundRepeatVal::Repeat => true,
+            BackgroundRepeatVal::RepeatX => axis == 0,
+            BackgroundRepeatVal::RepeatY => axis == 1,
+            _ => false,
+        };
+        let (start, length, art, size, source) = if axis == 0 {
+            (self.tile.0, self.tile.2, self.art.0, self.art.2, entry.width)
+        } else {
+            (self.tile.1, self.tile.3, self.art.1, self.art.3, entry.height)
+        };
+        positions.map(|at| {
+            let at = at - start;
+            if length <= 0 || !repeats && (at < 0 || at >= length) {
+                return None;
+            }
+            let at = wrap_repeat(at, length) - art;
+            (at >= 0 && at < size).then(|| image_span(at, source, size))
+        }).collect()
+    }
+}
+
+fn image_span(at: i32, source: u32, size: i32) -> sampling::Span {
+    // Strong reductions need every source pixel.
+    if source <= 2 * size as u32 {
+        sampling::Span::linear(at as u32, source, size as u32)
+    } else {
+        sampling::Span::new(at as u32, source, size as u32)
     }
 }
 
@@ -908,6 +934,21 @@ fn paint_layer(
     let y0 = draw_y.max(clip.1).max(0);
     let x1 = draw_x.saturating_add(cmd.src_w).min(clip.0.saturating_add(clip.2)).min(stride as i32);
     let y1 = draw_y.saturating_add(cmd.src_h).min(clip.1.saturating_add(clip.3)).min(buf_h as i32);
+    if let (BackgroundImageVal::Url(_), Some(entry)) = (&layer.image, sampler.entry) {
+        let (dx, dy) = (cmd.src_x - draw_x, cmd.src_y - draw_y);
+        let columns = sampler.spans(0, x0 + dx..x1 + dx);
+        for (row, y) in sampler.spans(1, y0 + dy..y1 + dy).into_iter().zip(y0..y1) {
+            let Some(row) = row else { continue };
+            for (column, x) in columns.iter().zip(x0..x1) {
+                let Some(column) = *column else { continue };
+                let color = sampling::sample(&entry.pixels, entry.width, column, row);
+                if color >> 24 != 0 {
+                    unsafe { blend_pixel(buf.add(y as usize * stride as usize + x as usize), color) };
+                }
+            }
+        }
+        return;
+    }
     for y in y0..y1 {
         for x in x0..x1 {
             let color = sampler.color(x - draw_x + cmd.src_x, y - draw_y + cmd.src_y);
