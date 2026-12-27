@@ -305,7 +305,7 @@ extern "C" fn ap_entry() -> ! {
     // Never publish an incompatible AP to the scheduler.
     if super::cpuid::HAS_XSAVE.load(Ordering::Acquire) && !super::cpuid::enable_xsave() {
         crate::serial_println!("SMP: AP#{} has an incompatible XSAVE layout", cpu_id);
-        loop { unsafe { core::arch::asm!("cli", "hlt", options(nomem, nostack)); } }
+        loop { unsafe { core::arch::asm!("cli", "hlt", options(nostack)); } }
     }
 
     // Program PAT MSR (must match BSP — all CPUs need identical PAT config)

@@ -108,7 +108,7 @@ pub(crate) unsafe fn wrmsr(msr: u32, value: u64) {
         in("ecx") msr,
         in("eax") lo,
         in("edx") hi,
-        options(nostack, nomem, preserves_flags),
+        options(nostack, preserves_flags),
     );
 }
 

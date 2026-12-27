@@ -12,6 +12,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Scripts:** `cd` accepts variables, also with blanks in the name (`cd "$folder"`).
 - The first Linux program from the App Store asks for the administrator once. The answer covers setting up LXE and installing that program.
 - **The second update in a row no longer fails for lack of room.** anyOS keeps the kernel from before an update on the small boot volume. There was no room for a third one, so the next update could stop after the whole download. anyOS now removes the older copy first, and checks the room before the download.
+- **A possible hang under load is gone.** The compiler was allowed to move memory accesses past the point where the kernel lets interrupts in again or gives a command to a device. In rare moments a processor could wait for itself, and in VirtualBox the position of the mouse could get lost.
 - **The screen after a crash is visible in every virtual machine.** With the graphics of QEMU and VirtualBox, it could be drawn into the hidden half of the memory of the card.
 
 ## 0.5.6893 (2026-12-27)

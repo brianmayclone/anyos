@@ -185,7 +185,7 @@ pub fn sys_set_resolution(width: u32, height: u32) -> u32 {
     unsafe {
         let rflags: u64;
         core::arch::asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
-        core::arch::asm!("cli", options(nomem, nostack));
+        core::arch::asm!("cli", options(nostack));
         let old_cr3 = crate::memory::virtual_mem::current_cr3();
         let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
         core::arch::asm!("mov cr3, {}", in(reg) kernel_cr3, options(nostack));
@@ -193,7 +193,7 @@ pub fn sys_set_resolution(width: u32, height: u32) -> u32 {
         result = crate::drivers::gpu::with_gpu(|g| g.set_mode(width, height, 32));
 
         core::arch::asm!("mov cr3, {}", in(reg) old_cr3, options(nostack));
-        core::arch::asm!("push {}; popfq", in(reg) rflags, options(nomem));
+        core::arch::asm!("push {}; popfq", in(reg) rflags);
     }
 
     match result {
@@ -248,12 +248,12 @@ fn cover_new_mode() {
     unsafe {
         let rflags: u64;
         core::arch::asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
-        core::arch::asm!("cli", options(nomem, nostack));
+        core::arch::asm!("cli", options(nostack));
         let old_cr3 = crate::memory::virtual_mem::current_cr3();
         core::arch::asm!("mov cr3, {}", in(reg) crate::memory::virtual_mem::kernel_cr3(), options(nostack));
         crate::drivers::framebuffer::resized(addr, pitch, width, height);
         core::arch::asm!("mov cr3, {}", in(reg) old_cr3, options(nostack));
-        core::arch::asm!("push {}; popfq", in(reg) rflags, options(nomem));
+        core::arch::asm!("push {}; popfq", in(reg) rflags);
     }
 }
 

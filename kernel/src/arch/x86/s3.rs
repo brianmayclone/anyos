@@ -274,7 +274,7 @@ pub(super) fn park() -> bool {
         unsafe { core::arch::asm!("wbinvd", options(nostack)) };
         PARKED.fetch_or(bit, Ordering::AcqRel);
         loop {
-            unsafe { core::arch::asm!("cli", "hlt", options(nomem, nostack)) };
+            unsafe { core::arch::asm!("cli", "hlt", options(nostack)) };
         }
     }
     let cpu = smp::current_cpu_id() as usize;

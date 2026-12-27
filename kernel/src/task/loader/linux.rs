@@ -255,7 +255,7 @@ fn copy_to_user_pd(pd_phys: crate::memory::address::PhysAddr, dst: u64, src: &[u
         #[cfg(target_arch = "x86_64")]
         {
             core::arch::asm!("pushfq; pop {}", out(reg) saved_flags, options(nomem));
-            core::arch::asm!("cli", options(nomem, nostack));
+            core::arch::asm!("cli", options(nostack));
         }
         #[cfg(target_arch = "aarch64")]
         let saved_daif: u64;
@@ -279,7 +279,7 @@ fn copy_to_user_pd(pd_phys: crate::memory::address::PhysAddr, dst: u64, src: &[u
         #[cfg(target_arch = "x86_64")]
         {
             core::arch::asm!("mov cr3, {}", in(reg) old_pt);
-            core::arch::asm!("push {}; popfq", in(reg) saved_flags, options(nomem));
+            core::arch::asm!("push {}; popfq", in(reg) saved_flags);
         }
         #[cfg(target_arch = "aarch64")]
         {

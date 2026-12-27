@@ -2444,14 +2444,14 @@ fn copy_to_user_pd(pd_phys: PhysAddr, dst: u64, src: &[u8]) {
     unsafe {
         let saved_flags: u64;
         core::arch::asm!("pushfq; pop {}", out(reg) saved_flags, options(nomem));
-        core::arch::asm!("cli", options(nomem, nostack));
+        core::arch::asm!("cli", options(nostack));
         let old_pt = virtual_mem::current_cr3();
         core::arch::asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
 
         core::ptr::copy_nonoverlapping(src.as_ptr(), dst as *mut u8, src.len());
 
         core::arch::asm!("mov cr3, {}", in(reg) old_pt);
-        core::arch::asm!("push {}; popfq", in(reg) saved_flags, options(nomem));
+        core::arch::asm!("push {}; popfq", in(reg) saved_flags);
     }
 }
 
