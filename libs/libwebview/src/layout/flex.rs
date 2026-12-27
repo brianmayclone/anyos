@@ -244,8 +244,15 @@ fn fills_height(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node
             }))
 }
 
-fn resolve_align(container_align: AlignItems, child_style: &ComputedStyle) -> AlignItems {
-    child_style.align_self.unwrap_or(container_align)
+/// How an item lies across the line. Automatic margins take all free space
+/// there, so nothing is left to stretch or align (Flexbox section 8.1).
+fn resolve_align(container: AlignItems, item: &ComputedStyle, is_row: bool) -> AlignItems {
+    let automatic = if is_row {
+        item.margin_top_auto || item.margin_bottom_auto
+    } else {
+        item.margin_left_auto || item.margin_right_auto
+    };
+    if automatic { AlignItems::FlexStart } else { item.align_self.unwrap_or(container) }
 }
 
 /// Lay out text directly inside a flex container as its anonymous block item.
@@ -1125,7 +1132,7 @@ pub fn layout_flex(
         // width for line layout too. Narrowing only the outer box after
         // layout leaves centered or right-aligned text offset twice.
         if !is_row && st.width.is_none() && st.width_pct.is_none()
-            && st.mixed.width_calc.is_none() && !matches!(resolve_align(align, st), AlignItems::Stretch)
+            && st.mixed.width_calc.is_none() && !matches!(resolve_align(align, st, is_row), AlignItems::Stretch)
         {
             let fit = match item.generated {
                 Some(ps) => super::block::generated_outer_width(ps, available_width, images, viewport_w),
@@ -1166,7 +1173,7 @@ pub fn layout_flex(
                     Some(ps) => super::block::generated_outer_width(ps, available_width, images, viewport_w),
                     None => {
                         let cross = definite_container_height
-                            .filter(|_| matches!(resolve_align(align, st), AlignItems::Stretch));
+                            .filter(|_| matches!(resolve_align(align, st, is_row), AlignItems::Stretch));
                         let limited = st.min_width != 0 || st.mixed.min_width_calc.is_some()
                             || st.max_width.is_some() || st.mixed.max_width_calc.is_some();
                         super::filling_width(dom, item.node_id, images, st, available_width, cross).unwrap_or_else(|| {
@@ -1412,7 +1419,7 @@ pub fn layout_flex(
             let stretch_height = definite_cross.filter(|_| {
                 is_row && single_line && st.height.is_none()
                     && st.height_pct.is_none() && st.mixed.height_calc.is_none() && !st.height_by_content
-                    && matches!(resolve_align(align, st), AlignItems::Stretch)
+                    && matches!(resolve_align(align, st, is_row), AlignItems::Stretch)
                     && (dom.tag(items[i].node_id) == Some(Tag::Button)
                         // A nested flex row needs the final cross size while
                         // positioning its children, even with fixed item sizes.
@@ -1630,7 +1637,7 @@ pub fn layout_flex(
                 let item_node = items[i].node_id;
                 let item_style = items[i].style(styles);
                 if !matches!(
-                    resolve_align(align, item_style),
+                    resolve_align(align, item_style, is_row),
                     AlignItems::Baseline
                 ) {
                     continue;
@@ -1674,7 +1681,7 @@ pub fn layout_flex(
         for (idx, i) in (line.start..line.end).enumerate() {
             let item_node = items[i].node_id;
             let item_style = items[i].style(styles);
-            let item_align = resolve_align(align, item_style);
+            let item_align = resolve_align(align, item_style, is_row);
             let no_explicit_h = !item_style.height_by_content && item_style.height.is_none();
             let no_explicit_w = super::has_auto_width(item_style);
             let item_main = main_sizes[idx];
@@ -1728,6 +1735,16 @@ pub fn layout_flex(
                 }
 
                 let item_h = child_box.height + child_box.margin.top + child_box.margin.bottom;
+                let free = (cross_max - item_h).max(0);
+                match (item_style.margin_top_auto, item_style.margin_bottom_auto) {
+                    (true, true) => {
+                        child_box.margin.top = free / 2;
+                        child_box.margin.bottom = free - free / 2;
+                    }
+                    (true, false) => child_box.margin.top = free,
+                    (false, true) => child_box.margin.bottom = free,
+                    (false, false) => {}
+                }
                 let cross_offset = match item_align {
                     AlignItems::FlexStart => 0,
                     AlignItems::FlexEnd => cross_max - item_h,
@@ -1897,4 +1914,31 @@ fn shrink_to_fit_includes_margins_and_gaps_of_empty_flex_items() {
     };
     assert_eq!(width("row"), 60);
     assert_eq!(width("icon"), 20);
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn automatic_margins_across_the_line_center_and_never_stretch() {
+    let mut page = crate::WebView::new_headless(900, 700);
+    page.set_html_no_js(r#"<style>body{margin:0} .r,.c{display:flex;width:200px;height:300px}
+      .c{flex-direction:column} i{display:block;width:50px;height:100px}
+    </style><div class=r><p id=a style="margin:auto"><i></i></div>
+    <div class=r><p id=b style="margin:auto 0 0"><i></i></p><p id=c style="margin:0 0 auto;align-self:flex-end"><i></i></div>
+    <div class=c><p id=d style="margin:0 auto"><i></i></p><p id=e style="margin:0 0 0 auto;max-width:180px"><i></i></div>
+    <div class=r style="height:auto"><p id=f style="margin:auto 0"><i></i></p><i style="height:160px"></i></div>
+    <div class=r style="height:60px"><p id=g style="margin:auto 0"><i></i></div>"#);
+    let dom = page.dom().unwrap();
+    let place = |id| page.node_bounds((0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap()).unwrap();
+    for (id, expected) in [
+        ("a", (75, 100, 50, 100)),
+        ("b", (0, 500, 50, 100)),
+        ("c", (50, 300, 50, 100)),
+        ("d", (75, 600, 50, 100)),
+        ("e", (150, 700, 50, 100)),
+        ("f", (0, 930, 50, 100)),
+        // Too high for its line: the top stays reachable.
+        ("g", (0, 1060, 50, 100)),
+    ] {
+        assert_eq!(place(id), expected, "{id}");
+    }
 }
