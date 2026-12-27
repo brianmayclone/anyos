@@ -1384,6 +1384,7 @@ fn start_js_worker_poll_timer() {
     }
     st.js_worker_poll_timer = ui_lib::set_timer(JS_WORKER_POLL_INTERVAL_MS, || {
         devtools::poll_debugger();
+        js_worker::watch();
         let had_results = process_js_worker_results();
         if had_results {
             schedule_js_runtime_timer();
@@ -1618,6 +1619,8 @@ fn pump_script_tick() {
     }
 
     if js_worker::has_pending_activity() {
+        // Its result starts the next script. Make sure someone fetches it.
+        start_js_worker_poll_timer();
         return;
     }
 

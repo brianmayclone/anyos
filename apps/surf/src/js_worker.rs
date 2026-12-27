@@ -76,7 +76,18 @@ static ACTIVE_WORKERS: AtomicU32 = AtomicU32::new(0);
 /// Identifies the worker that serves the queue. A worker replaced while it was
 /// stuck in the script of an abandoned page finds another number and exits.
 static WORKER_EPOCH: AtomicU32 = AtomicU32::new(0);
+/// The number the newest serving worker took. A thread that starts late can
+/// meet the number of its replacement, and only one of them may serve.
+static CLAIMED_EPOCH: AtomicU32 = AtomicU32::new(0);
 const JS_WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
+
+/// When the job at the head of the queue began to wait, or the running one
+/// was taken. Written under `REQUEST_LOCK`.
+static WAITING_SINCE: AtomicU32 = AtomicU32::new(0);
+/// A queued job is taken within milliseconds while no other one runs.
+const TAKEN_WITHIN_MS: u32 = 2000;
+/// Repeats the report about a long job.
+const LONG_JOB_MS: u32 = 5000;
 
 static mut REQUEST_QUEUE: Option<VecDeque<JsWorkerRequest>> = None;
 static mut RESULT_QUEUE: Option<Vec<JsWorkerResult>> = None;
@@ -129,6 +140,9 @@ pub(crate) fn submit(req: JsWorkerRequest) -> Result<(), JsWorkerRequest> {
     acquire(&REQUEST_LOCK);
     unsafe {
         if let Some(queue) = REQUEST_QUEUE.as_mut() {
+            if queue.is_empty() {
+                WAITING_SINCE.store(anyos_std::sys::uptime_ms(), Ordering::Relaxed);
+            }
             queue.push_back(req);
         }
     }
@@ -167,7 +181,9 @@ pub(crate) fn has_pending_activity() -> bool {
     // Work of an abandoned page never holds up the page that follows it.
     let running = unsafe { (*(&raw const RUNNING)).as_ref() }
         .is_some_and(|cancelled| !cancelled.load(Ordering::Relaxed));
-    let request_pending = unsafe { REQUEST_QUEUE.as_ref().is_some_and(|q| !q.is_empty()) };
+    let request_pending = unsafe {
+        REQUEST_QUEUE.as_ref().is_some_and(|q| q.iter().any(|req| !req.cancelled.load(Ordering::Relaxed)))
+    };
     release(&REQUEST_LOCK);
     if running || request_pending {
         return true;
@@ -192,12 +208,40 @@ fn release_abandoned_worker() {
     release(&REQUEST_LOCK);
 }
 
+/// Look after the worker while its jobs are awaited. One that leaves the
+/// queue alone is replaced, or no script of any page would ever run again.
+pub(crate) fn watch() {
+    RESULT_NOTIFY_PENDING.store(false, Ordering::Release);
+    let now = anyos_std::sys::uptime_ms();
+    acquire(&REQUEST_LOCK);
+    let waited = now.wrapping_sub(WAITING_SINCE.load(Ordering::Relaxed));
+    let running = unsafe { (*(&raw const RUNNING)).is_some() };
+    let queued = unsafe { REQUEST_QUEUE.as_ref().map_or(0, |q| q.len()) };
+    let ignored = !running && queued != 0 && waited >= TAKEN_WITHIN_MS;
+    let long = running && waited >= LONG_JOB_MS;
+    if ignored || long {
+        WAITING_SINCE.store(now, Ordering::Relaxed);
+    }
+    if ignored {
+        WORKER_EPOCH.fetch_add(1, Ordering::SeqCst);
+        ACTIVE_WORKERS.store(0, Ordering::SeqCst);
+    }
+    release(&REQUEST_LOCK);
+    if ignored {
+        crate::surf_log!("[surf] JS worker left {} job(s) waiting for {} ms, replacing it", queued, waited);
+        ensure_worker();
+    } else if long {
+        crate::surf_log!("[surf] JS worker is busy with one job for {} ms, {} waiting", waited, queued);
+    }
+}
+
 /// Whether this worker still serves the queue after its job.
 fn finish_job(epoch: u32) -> bool {
     acquire(&REQUEST_LOCK);
     let current = WORKER_EPOCH.load(Ordering::SeqCst) == epoch;
     if current {
         unsafe { RUNNING = None };
+        WAITING_SINCE.store(anyos_std::sys::uptime_ms(), Ordering::Relaxed);
     }
     release(&REQUEST_LOCK);
     current
@@ -211,6 +255,7 @@ fn ensure_worker() -> bool {
     {
         return true;
     }
+    WORKER_EPOCH.fetch_add(1, Ordering::SeqCst);
     match anyos_std::process::Thread::spawn_with_stack(
         worker_entry,
         JS_WORKER_STACK_BYTES,
@@ -236,8 +281,13 @@ fn ensure_worker() -> bool {
     }
 }
 
-fn take_request(sub: u32) -> Option<JsWorkerRequest> {
+/// The next job, or whether this worker was replaced meanwhile.
+fn take_request(sub: u32, epoch: u32) -> Result<Option<JsWorkerRequest>, ()> {
     acquire(&REQUEST_LOCK);
+    if WORKER_EPOCH.load(Ordering::SeqCst) != epoch {
+        release(&REQUEST_LOCK);
+        return Err(());
+    }
     let req = unsafe {
         REQUEST_QUEUE.as_mut().and_then(|queue| {
             if queue.is_empty() {
@@ -250,18 +300,25 @@ fn take_request(sub: u32) -> Option<JsWorkerRequest> {
     // Publish before unlocking to close the gap between checking the
     // queue and waiting. A pre-wait notification stays in the inbox.
     match &req {
-        Some(req) => unsafe { RUNNING = Some(req.cancelled.clone()) },
+        Some(req) => {
+            WAITING_SINCE.store(anyos_std::sys::uptime_ms(), Ordering::Relaxed);
+            unsafe { RUNNING = Some(req.cancelled.clone()) }
+        }
         None => WAITING_SUB.store(sub, Ordering::Release),
     }
     release(&REQUEST_LOCK);
-    req
+    Ok(req)
 }
 
 // A request submitted just before timeout keeps this worker alive. After
 // publishing retirement under the queue lock only the UI can start a new
 // worker, so handles always belong to the UI thread.
-fn retire_if_idle() -> bool {
+fn retire_if_idle(epoch: u32) -> bool {
     acquire(&REQUEST_LOCK);
+    if WORKER_EPOCH.load(Ordering::SeqCst) != epoch {
+        release(&REQUEST_LOCK);
+        return true;
+    }
     let idle = unsafe { REQUEST_QUEUE.as_ref().is_none_or(|q| q.is_empty()) };
     if idle {
         WAITING_SUB.store(0, Ordering::Release);
@@ -318,14 +375,18 @@ pub(crate) fn run_web_socket_job(
 
 fn worker_entry() {
     let epoch = WORKER_EPOCH.load(Ordering::SeqCst);
+    if CLAIMED_EPOCH.swap(epoch, Ordering::SeqCst) == epoch {
+        anyos_std::process::exit(0);
+    }
     let channel = WAKE_CHANNEL.load(Ordering::Acquire);
     let sub = ipc::evt_chan_subscribe(channel, 0);
     let mut last_active = anyos_std::sys::uptime_ms();
     loop {
-        let Some(mut req) = take_request(sub) else {
+        let Ok(next) = take_request(sub, epoch) else { break };
+        let Some(mut req) = next else {
             let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(last_active);
             if elapsed >= 500 {
-                if retire_if_idle() {
+                if retire_if_idle(epoch) {
                     break;
                 }
                 continue;
