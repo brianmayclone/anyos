@@ -41,5 +41,8 @@ static void sound(void) {
 int main(void) { @autoreleasepool {
   away(); int s = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}; socklen_t n = sizeof a; CHECK(!bind(s, (void *)&a, n) && !listen(s, 4) && !getsockname(s, (void *)&a, &n));
   last(ntohs(a.sin_port), 3); close(s); last(ntohs(a.sin_port), 1); sound();
+  // Electron adds this source to its loop without a look at it.
+  { void *io = dlopen(SYSTEM "IOKit.framework/IOKit", RTLD_NOW), *port = NULL; uint32_t notice = 0, (*wants)(void *, void **, void *, uint32_t *) = dlsym(io, "IORegisterForSystemPower"); CFRunLoopSourceRef (*source)(void *) = dlsym(io, "IONotificationPortGetRunLoopSource"); int (*no_more)(uint32_t *) = dlsym(io, "IODeregisterForSystemPower"); void (*destroy)(void *) = dlsym(io, "IONotificationPortDestroy");
+    CHECK(wants(NULL, &port, NULL, &notice) && port && notice); CFRunLoopSourceRef power = source(port); CHECK(power); if (power) { CFRunLoopAddSource(CFRunLoopGetCurrent(), power, kCFRunLoopCommonModes); CHECK(CFRunLoopContainsSource(CFRunLoopGetCurrent(), power, kCFRunLoopDefaultMode)); CFRunLoopRemoveSource(CFRunLoopGetCurrent(), power, kCFRunLoopCommonModes); } CHECK(no_more(&notice) == 0); if (port) destroy(port); }
   CHECK(dlopen(SYSTEM "ServiceManagement.framework/ServiceManagement", RTLD_NOW)); NSObject *m = [NSClassFromString(@"SMAppService") mainAppService]; NSError *e = nil; CHECK([m status] == 0 && ![m registerAndReturnError:&e] && e);
   printf("service: %d checks, %d failures\n", checks, failures); } return failures != 0; }

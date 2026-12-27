@@ -171,7 +171,7 @@ def main():
                    ("mac curl | grep -i -e checks -e fail", "12 checks, 0 failures"),
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
                    ("mac share | grep -i -e checks -e fail", "share: 57 checks, 0 failures"),
-                   ("mac service | grep -i -e checks -e fail", "service: 23 checks, 0 failures"),
+                   ("mac service | grep -i -e checks -e fail", "service: 26 checks, 0 failures"),
                    ("mac keychain | grep -i -e checks -e fail", "keychain: 17 checks, 0 failures"),
                    ("mac undo | grep -i -e checks -e fail", "undo: 138 checks, 0 failures"),
                    ("mac libs | grep -i -e checks -e fail", "libs: 51 checks, 0 failures"),
