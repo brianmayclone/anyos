@@ -200,12 +200,7 @@ fn show_folder(path: &str) {
     process::launch_app("/Applications/Finder.app", &format!("Finder {}", folder));
 }
 
-/// Files without a program are shown in their folder instead.
+/// Like a double click in the Finder, which also asks if no program fits.
 fn open(path: &str) {
-    let ending = path.rsplit('/').next().and_then(|name| name.rsplit_once('.')).map(|(_, e)| e);
-    if ending.is_some_and(|e| anyos_std::icons::MimeDb::load().app_for_ext(e).is_some()) {
-        process::spawn("/System/bin/open", &format!("open {}", path));
-    } else {
-        show_folder(path);
-    }
+    process::spawn("/System/bin/open", &format!("open --choose {}", path));
 }

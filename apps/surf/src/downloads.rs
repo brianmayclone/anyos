@@ -113,12 +113,23 @@ fn folder() -> String {
     let mut buf = [0u8; 257];
     let n = anyos_std::process::gethomedir(anyos_std::process::getuid(), &mut buf) as usize;
     let home = buf.get(..n).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
-    let folder = format!("{}/Downloads", home.trim_end_matches('/'));
-    let mut stat = [0u32; 7];
-    if fs::stat(&folder, &mut stat) != 0 {
-        fs::mkdir(&folder);
+    let home = home.trim_end_matches('/');
+    if home.is_empty() {
+        return "/tmp".into();
+    }
+    let folder = format!("{home}/Downloads");
+    if !exists(&folder) {
+        // The user may have deleted it.
+        if fs::mkdir(&folder) != 0 {
+            return home.into();
+        }
+        fs::chmod_unix(&folder, 0o700);
     }
     folder
+}
+
+fn exists(path: &str) -> bool {
+    fs::stat(path, &mut [0u32; 7]) == 0
 }
 
 /// A navigation that turned out to be a file.
@@ -220,6 +231,11 @@ fn ask() {
         all().asking = true;
         close_panel();
         let folder = folder();
+        // Others may still be on their way to the same name.
+        let name = download::free_name(&name, |name| {
+            let path = format!("{folder}/{name}");
+            exists(&path) || all().items.iter().any(|i| i.running() && i.path == path)
+        });
         let title = t("Save Download");
         let owner = ui::Widget::id(&crate::state().win);
         let chosen = ui::FilePanel { owner, files: true, save: true, folder: &folder, name: &name, title, action: t("Save"), ..Default::default() }.run();

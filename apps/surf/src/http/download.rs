@@ -148,6 +148,21 @@ pub(crate) fn clean(name: &str) -> String {
     alloc::format!("{}{}", &name[..cut], ending)
 }
 
+/// `name`, or with a number if something with this name is there already.
+pub(crate) fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(name) {
+        return name.into();
+    }
+    let dot = name.rfind('.').filter(|&at| at > 0).unwrap_or(name.len());
+    let (stem, ending) = name.split_at(dot);
+    // The number belongs in front of both endings of `a.tar.gz`.
+    let (stem, ending) = match stem.strip_suffix(".tar").filter(|s| !s.is_empty()) {
+        Some(short) => (short, &name[short.len()..]),
+        None => (stem, ending),
+    };
+    (2..1000).map(|n| alloc::format!("{stem} ({n}){ending}")).find(|name| !taken(name)).unwrap_or_else(|| name.into())
+}
+
 fn ending(mime: &str) -> &'static str {
     match mime {
         "application/pdf" => ".pdf",
@@ -354,6 +369,18 @@ mod tests {
         assert_eq!(clean("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
         let long = clean(&alloc::format!("{}.tar", "ä".repeat(200)));
         assert!(long.len() <= 120 && long.ends_with("ä.tar"));
+    }
+
+    #[test]
+    fn a_second_file_with_the_same_name_gets_a_number() {
+        let there = ["Über uns.pdf", "Über uns (2).pdf", "a.tar.gz", "Lies mich", ".tar.gz"];
+        let free = |name: &str| free_name(name, |n| there.contains(&n));
+        assert_eq!(free("neu.pdf"), "neu.pdf");
+        assert_eq!(free("Über uns.pdf"), "Über uns (3).pdf");
+        assert_eq!(free("a.tar.gz"), "a (2).tar.gz");
+        assert_eq!(free("Lies mich"), "Lies mich (2)");
+        assert_eq!(free(".tar.gz"), ".tar (2).gz");
+        assert_eq!(free_name("x.zip", |_| true), "x.zip");
     }
 
     fn take(headers: &str, data: &[u8], step: usize) -> Option<(Vec<u8>, bool, bool)> {
