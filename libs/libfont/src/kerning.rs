@@ -17,10 +17,10 @@ pub struct Kerning {
     ascii: Vec<i16>,
 }
 
-fn u16_at(d: &[u8], p: usize) -> Option<usize> {
+pub(crate) fn u16_at(d: &[u8], p: usize) -> Option<usize> {
     Some(u16::from_be_bytes(d.get(p..p + 2)?.try_into().ok()?) as usize)
 }
-fn u32_at(d: &[u8], p: usize) -> Option<usize> {
+pub(crate) fn u32_at(d: &[u8], p: usize) -> Option<usize> {
     Some(u32::from_be_bytes(d.get(p..p + 4)?.try_into().ok()?) as usize)
 }
 
@@ -135,7 +135,7 @@ fn range(d: &[u8], base: usize, count: usize, glyph: usize) -> Option<usize> {
     None
 }
 
-fn coverage(d: &[u8], table: usize, glyph: u16) -> Option<usize> {
+pub(crate) fn coverage(d: &[u8], table: usize, glyph: u16) -> Option<usize> {
     let glyph = glyph as usize;
     let count = u16_at(d, table + 2)?;
     if u16_at(d, table)? == 2 {

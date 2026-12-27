@@ -30,6 +30,7 @@ pub(crate) mod cff;
 mod ttf_rasterizer;
 mod grid_fit;
 mod kerning;
+mod ligatures;
 pub(crate) mod inflate;
 pub(crate) mod png_decode;
 mod emoji;

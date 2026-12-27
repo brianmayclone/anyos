@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 use crate::ttf::TtfFont;
 use crate::grid_fit::{FaceHeights, VerticalFit};
 use crate::kerning::Kerning;
+use crate::ligatures::Ligatures;
 use crate::ttf_rasterizer::{self, Placement};
 use crate::png_decode;
 use crate::syscall;
@@ -95,8 +96,12 @@ struct LoadedFont {
     fixed_pitch: bool,
     heights: Option<FaceHeights>,
     kerning: Option<Kerning>,
+    /// Icon fonts have them, and often one width for all glyphs.
+    ligatures: Option<Ligatures>,
 }
 
+/// Stands for the letters of a ligature where their kerning is looked up.
+const LIGATURE: char = '\0';
 /// Fixed point of pen positions and advances.
 const PEN_ONE: i32 = 256;
 /// Larger glyphs start at whole pixels. Their spacing hides the rounding.
@@ -114,6 +119,7 @@ impl LoadedFont {
             fixed_pitch,
             heights: FaceHeights::measure(&ttf),
             kerning: if fixed_pitch { None } else { Kerning::parse(&ttf.data) },
+            ligatures: Ligatures::parse(&ttf.data),
             ttf,
             ascii_glyph_cache: [0xFFFF; 128],
         }
@@ -139,6 +145,19 @@ impl LoadedFont {
             Some(kerning) => scale_units(kerning.pair(&self.ttf.data, left, right) as i64, scale),
             None => 0,
         }
+    }
+
+    /// A glyph for this letter together with some of those that follow, which
+    /// are taken from `rest`.
+    #[inline]
+    fn ligature(&self, first: u16, rest: &mut (impl Iterator<Item = (char, bool)> + Clone)) -> Option<u16> {
+        let ligatures = self.ligatures.as_ref()?;
+        let mut ahead = rest.clone();
+        let (glyph, letters) = ligatures.find(&self.ttf.data, first, || {
+            ahead.next().filter(|&(ch, emoji)| !emoji && ch != '\n' && ch != '\t').map(|(ch, _)| self.ttf.char_to_glyph(ch as u32))
+        })?;
+        rest.nth(letters - 1);
+        Some(glyph)
     }
 
     /// Get glyph ID for a codepoint, using ASCII cache for common characters.
@@ -958,7 +977,7 @@ pub fn caption_center(font_id: u16, size: u16) -> i32 {
 /// for the emoji. Controls for order, joining and hyphenation show nothing.
 /// Measuring and drawing both skip them before looking for a font.
 #[inline]
-fn drawable_chars(text: &str) -> impl Iterator<Item = (char, bool)> + '_ {
+fn drawable_chars(text: &str) -> impl Iterator<Item = (char, bool)> + Clone + '_ {
     let mut chars = text.chars().peekable();
     core::iter::from_fn(move || {
         let ch = chars.next()?;
@@ -992,7 +1011,8 @@ pub fn measure_pen(text: &str, font_id: u16, size: u16) -> (i32, u32) {
     let mut max_pen = 0i32;
     let mut lines = 1u32;
     let mut last = None;
-    for (ch, emoji) in drawable_chars(text) {
+    let mut chars = drawable_chars(text);
+    while let Some((mut ch, emoji)) = chars.next() {
         if ch == '\n' {
             max_pen = max_pen.max(pen);
             pen = 0;
@@ -1007,8 +1027,9 @@ pub fn measure_pen(text: &str, font_id: u16, size: u16) -> (i32, u32) {
         }
         // Nearly all text stays within one face.
         if let Some(FontSlot::Loaded(font)) = mgr.fonts.get_mut(actual_font_id as usize).filter(|_| !emoji) {
-            let gid = font.char_to_glyph_cached(ch as u32);
+            let mut gid = font.char_to_glyph_cached(ch as u32);
             if gid != 0 {
+                if let Some(joined) = font.ligature(gid, &mut chars) { (ch, gid) = (LIGATURE, joined); }
                 if let Some((left, left_gid, face)) = last {
                     if face == actual_font_id { pen += font.kern((left, left_gid), (ch, gid), scale); }
                 }
@@ -1085,7 +1106,8 @@ pub fn draw_string_buf_clipped(
     let col_g = ((color >> 8) & 0xFF) as u8;
     let col_b = (color & 0xFF) as u8;
 
-    for (ch, emoji) in drawable_chars(text) {
+    let mut chars = drawable_chars(text);
+    while let Some((mut ch, emoji)) = chars.next() {
         if ch == '\n' {
             pen = 0;
             last = None;
@@ -1099,7 +1121,12 @@ pub fn draw_string_buf_clipped(
             continue;
         }
 
-        let (gid, render_font_id) = mgr.resolve(actual_font_id, ch, emoji);
+        let (mut gid, render_font_id) = mgr.resolve(actual_font_id, ch, emoji);
+        if !emoji && render_font_id == actual_font_id && gid != 0 {
+            if let Some(joined) = mgr.get_font_mut(render_font_id).and_then(|font| font.ligature(gid, &mut chars)) {
+                (ch, gid) = (LIGATURE, joined);
+            }
+        }
         pen += mgr.kern(last, ch, gid, render_font_id, size);
         last = Some((ch, gid, render_font_id));
         // Nearest quarter pixel. Cells of fixed-pitch fonts are whole pixels.
@@ -1367,6 +1394,37 @@ mod rendering_tests {
         let ten = measure_string("nnnnnnnnnn", id, 2048).0;
         assert_eq!(measure_string("nnnnnnnnnn", id, 13).0, (ten * 13 + 1024) / 2048);
         unload_font(id);
+    }
+
+    #[test]
+    fn ligatures_replace_their_letters_in_width_and_ink() {
+        let id = load_font_data(include_bytes!("../../../sysroot/System/fonts/dejavu-sans.ttf").to_vec()) as u16;
+        let render = |text| {
+            let mut pixels = vec![0; 256 * 48];
+            draw_string_buf(pixels.as_mut_ptr(), 256, 48, 0, 0, u32::MAX, id, 24, text);
+            pixels
+        };
+        for (letters, joined) in [("fi", "\u{fb01}"), ("ffi", "\u{fb03}"), ("a fl", "a \u{fb02}"), ("fi\nffl", "\u{fb01}\n\u{fb04}")] {
+            assert_eq!(measure_string(letters, id, 2048), measure_string(joined, id, 2048), "{letters}");
+            assert!(render(letters) == render(joined), "{letters}");
+        }
+        assert!(render("f i") != render("\u{fb01}"));
+        unload_font(id);
+    }
+
+    #[test]
+    fn broken_ligature_tables_are_harmless() {
+        let font = include_bytes!("../../../sysroot/System/fonts/dejavu-sans.ttf");
+        let table = (0..64).map(|i| 12 + i * 16).find(|&at| &font[at..at + 4] == b"GSUB").unwrap();
+        let start = u32::from_be_bytes(font[table + 8..table + 12].try_into().unwrap()) as usize;
+        let length = u32::from_be_bytes(font[table + 12..table + 16].try_into().unwrap()) as usize;
+        for at in (start..start + length).step_by(37) {
+            let mut broken = font.to_vec();
+            broken[at] = 0xff;
+            if let Some(ligatures) = Ligatures::parse(&broken) {
+                for glyph in 0..200 { ligatures.find(&broken, glyph, || Some(76)); }
+            }
+        }
     }
 
     #[test]
