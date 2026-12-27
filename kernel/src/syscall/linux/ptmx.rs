@@ -243,7 +243,7 @@ fn stat_node(master: bool, id: u32, path: Option<Instance>, ptr: u64, extended: 
         );
         let device = (major as u64) << 8 | (minor as u64 & 255) | ((minor as u64 & !255) << 12);
         unsafe {
-            write_u64(ptr, if compat32() { 32 } else { 40 }, device);
+            write_u64(ptr, if short_stat() { 32 } else { 40 }, device);
         }
     }
     0

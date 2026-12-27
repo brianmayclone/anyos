@@ -95,7 +95,7 @@ pub(super) fn stat(file: u16, id: u32, ptr: u64, statx: bool) -> u64 {
     } else {
         write_linux_stat(ptr, 1, inode, kind, 0, 0, 0, mode, 0);
         let number = (u64::from(major) << 8) | u64::from(minor & 0xff) | (u64::from(minor >> 8) << 20);
-        unsafe { write_u64(ptr, if compat32() { 32 } else { 40 }, number) };
+        unsafe { write_u64(ptr, if short_stat() { 32 } else { 40 }, number) };
     }
     0
 }

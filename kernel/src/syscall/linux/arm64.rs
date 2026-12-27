@@ -1,11 +1,18 @@
 //! System calls of Linux programs on ARM64. They have their own numbers and
 //! registers. Behind this file both computers use the numbers of x86-64.
 
-use super::{linux_err, numbers_arm64, SyscallRegs, ENOSYS, ERESTARTNOINTR, ERESTARTSYS};
+use super::{layout::flags, linux_err, numbers_arm64, SyscallRegs, ENOSYS, ERESTARTNOINTR, ERESTARTSYS};
 use crate::arch::arm64::exceptions::ExceptionFrame;
 use crate::task::abi::AbiPersonality;
 
 const CLONE: u64 = 56;
+const FCNTL: u64 = 72;
+const MQ_OPEN: u64 = 240;
+const OPENAT: u64 = 257;
+const PIPE2: u64 = 293;
+const OPEN_BY_HANDLE_AT: u64 = 304;
+const F_GETFL: u64 = 3;
+const F_SETFL: u64 = 4;
 
 /// Number in X8, arguments in X0 to X5.
 pub(crate) fn dispatch(abi: AbiPersonality, frame: &ExceptionFrame) -> u64 {
@@ -14,6 +21,10 @@ pub(crate) fn dispatch(abi: AbiPersonality, frame: &ExceptionFrame) -> u64 {
         return linux_err(ENOSYS);
     };
     let mut regs = registers(number, frame);
+    let asks_flags = number == FCNTL && regs.rsi as u32 as u64 == F_GETFL;
+    if let Some(open_flags) = flags_of(&mut regs) {
+        *open_flags = flags::to_x86_64(*open_flags);
+    }
     let result = match abi {
         AbiPersonality::LinuxX86_64 => super::dispatch(&mut regs),
         AbiPersonality::AndroidX86_64 => super::dispatch_android(&mut regs),
@@ -24,7 +35,20 @@ pub(crate) fn dispatch(abi: AbiPersonality, frame: &ExceptionFrame) -> u64 {
     if [ERESTARTSYS, ERESTARTNOINTR].map(linux_err).contains(&result) {
         return linux_err(super::EINTR);
     }
+    if asks_flags && (result as i64) >= 0 {
+        return flags::from_x86_64(result);
+    }
     result
+}
+
+/// The argument with the flags of `open`, some of which have other values.
+fn flags_of(regs: &mut SyscallRegs) -> Option<&mut u64> {
+    match regs.rax {
+        OPENAT | OPEN_BY_HANDLE_AT => Some(&mut regs.rdx),
+        PIPE2 | MQ_OPEN => Some(&mut regs.rsi),
+        FCNTL if regs.rsi as u32 as u64 == F_SETFL => Some(&mut regs.rdx),
+        _ => None,
+    }
 }
 
 fn registers(number: u64, frame: &ExceptionFrame) -> SyscallRegs {

@@ -508,7 +508,7 @@ fn put_device_number(ptr: u64, extended: bool, path: &str) {
             write_u32(ptr, 128, major);
             write_u32(ptr, 132, minor);
         } else {
-            write_u64(ptr, if compat32() { 32 } else { 40 }, (major << 8 | minor) as u64);
+            write_u64(ptr, if short_stat() { 32 } else { 40 }, (major << 8 | minor) as u64);
         }
     }
 }
@@ -532,7 +532,7 @@ pub(super) fn tmpfs_stat(node: &crate::fs::vfs::tmpfs::Node, ptr: u64, extended:
             let links = node.links();
             if extended {
                 write_u32(ptr, 16, links);
-            } else if compat32() {
+            } else if short_stat() {
                 write_u32(ptr, 20, links);
             } else {
                 write_u64(ptr, 16, links as u64);
@@ -541,7 +541,7 @@ pub(super) fn tmpfs_stat(node: &crate::fs::vfs::tmpfs::Node, ptr: u64, extended:
             write_u32(ptr, 128, rdev >> 8);
             write_u32(ptr, 132, rdev & 255);
         } else {
-            write_u64(ptr, if compat32() { 32 } else { 40 }, rdev as u64);
+            write_u64(ptr, if short_stat() { 32 } else { 40 }, rdev as u64);
         }
     }
     true

@@ -12,7 +12,17 @@ pub(super) fn compat32() -> bool {
 }
 
 pub(super) fn stat_size() -> u64 {
+    #[cfg(target_arch = "aarch64")]
+    return layout::stat::SIZE as u64;
+    #[cfg(not(target_arch = "aarch64"))]
     if compat32() { 96 } else { 144 }
+}
+
+/// The records of i386 and ARM64 have the count of names as 32 bits at 20 and
+/// the device number at 32, that of x86-64 has 64 bits at 16 and it at 40.
+#[inline(always)]
+pub(super) fn short_stat() -> bool {
+    cfg!(target_arch = "aarch64") || compat32()
 }
 
 pub(super) fn write_linux_stat(
@@ -59,6 +69,11 @@ pub(super) fn write_linux_stat(
             write_u64(stat_ptr, 88, ino.max(1));
             return;
         }
+        #[cfg(target_arch = "aarch64")]
+        let (program, mut record) = (stat_ptr, [0u8; layout::stat::X86_64_SIZE]);
+        #[cfg(target_arch = "aarch64")]
+        let stat_ptr = record.as_mut_ptr() as u64;
+        #[cfg(not(target_arch = "aarch64"))]
         core::ptr::write_bytes(stat_ptr as *mut u8, 0, 144);
         write_u64(stat_ptr, 0, dev);
         write_u64(stat_ptr, 8, ino.max(1));
@@ -74,6 +89,11 @@ pub(super) fn write_linux_stat(
         write_u64(stat_ptr, 88, mtime as u64);
         write_u64(stat_ptr, 96, mtime_nsec as u64);
         write_u64(stat_ptr, 104, mtime as u64);
+        #[cfg(target_arch = "aarch64")]
+        if let Some(stat) = layout::stat::Stat::from_x86_64(&record) {
+            let bytes = stat.to_bytes();
+            core::ptr::copy_nonoverlapping(bytes.as_ptr(), program as *mut u8, bytes.len());
+        }
     }
 }
 
@@ -81,7 +101,7 @@ pub(super) fn write_linux_stat(
 pub(super) fn write_link_count(ptr: u64, names: u32, statx: bool) {
     // SAFETY: the caller has just written the complete buffer.
     unsafe {
-        match (statx, compat32()) {
+        match (statx, short_stat()) {
             (true, _) => write_u32(ptr, 16, names),
             (false, true) => write_u32(ptr, 20, names),
             (false, false) => write_u64(ptr, 16, names as u64),

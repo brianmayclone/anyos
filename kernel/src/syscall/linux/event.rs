@@ -20,7 +20,11 @@ const NONBLOCK: u32 = 0x800;
 const SEMAPHORE: u32 = 1;
 const ONESHOT: u32 = 1 << 30;
 const EDGE: u32 = 1 << 31;
+#[cfg(not(target_arch = "aarch64"))]
 const EVENT_SIZE: usize = 12; // packed on Linux x86_64
+#[cfg(target_arch = "aarch64")]
+const EVENT_SIZE: usize = super::layout::epoll::SIZE;
+const EVENT_DATA: usize = EVENT_SIZE - 8;
 const COUNTER_MAX: u64 = u64::MAX - 1;
 const EMFILE: i32 = 24;
 
@@ -407,7 +411,7 @@ pub(super) fn control(epfd: u32, op: u32, fd: u32, ptr: u64) -> u64 {
             return linux_err(EFAULT);
         };
         watch.mask = u32::from_le_bytes(b[0..4].try_into().unwrap()) | 0x18;
-        watch.data.copy_from_slice(&b[4..12]);
+        watch.data.copy_from_slice(&b[EVENT_DATA..]);
     }
     // Support one nested event loop. Serialize only graph additions,
     // from validation through insertion. Reject chains in either order,
@@ -532,7 +536,7 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
             drop(active);
             let mut b = [0u8; EVENT_SIZE];
             b[..4].copy_from_slice(&events.to_le_bytes());
-            b[4..].copy_from_slice(&w.data);
+            b[EVENT_DATA..].copy_from_slice(&w.data);
             if !copy_to_user_bytes(ptr + (count * EVENT_SIZE) as u64, &b, EVENT_SIZE) {
                 return if count > 0 {
                     count as u64
