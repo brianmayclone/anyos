@@ -4430,11 +4430,13 @@ fn load_resources(
     let document_base = document_base(wv, base_url);
     let links = wv.dom().map(stylesheet_links).unwrap_or_default();
     PAGE_LINKS.with_borrow_mut(|known| known.extend(links.iter().cloned()));
-    let css_links: Vec<_> = links.iter().map(|(link, href)| (resolve_url(&document_base, href), *link)).collect();
-
-    for (css_url, link) in &css_links {
+    for (link, href) in &links {
+        let css_url = &resolve_url(&document_base, href);
         eprintln!("[surf-host] fetching CSS: {}", css_url);
-        if let Some(css_body) = fetch_resource(css_url) {
+        let css_body = fetch_resource(css_url);
+        // Pages wait for it, often to turn on a sheet they load for `print`.
+        wv.queue_stylesheet_event(*link, href, css_body.is_some());
+        if let Some(css_body) = css_body {
             if let Ok(css_text) = String::from_utf8(css_body) {
                 let css_text = resolve_css_resource_urls(&css_text, css_url);
                 let mut sheet = libwebview::css::parse_stylesheet(&css_text);
