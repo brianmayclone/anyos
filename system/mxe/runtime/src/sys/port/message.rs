@@ -126,6 +126,7 @@ unsafe fn send_now(message: *const u8, size: usize, until: Option<u64>) -> c_int
                         p.messages.push_back(Message { bytes: std::mem::take(&mut copy), from });
                     }
                     s.wake(to);
+                    s.went(to, true);
                     s.spend(to, with);
                     drop(s);
                     free_memory(message);
@@ -135,6 +136,7 @@ unsafe fn send_now(message: *const u8, size: usize, until: Option<u64>) -> c_int
             _ => break SEND_INVALID_DEST,
         }
         if !sleep(s, to, until, None) {
+            space().went(to, false);
             break SEND_TIMED_OUT;
         }
     };
@@ -169,7 +171,9 @@ unsafe fn send_far(message: &[u8], to: u32, with: u32, until: Option<u64>) -> c_
             Some(u) => {
                 let now = mach_absolute_time();
                 if now >= u {
-                    space().keep(message);
+                    let mut s = space();
+                    s.keep(message);
+                    s.went(to, false);
                     return SEND_TIMED_OUT;
                 }
                 (u - now).div_ceil(1_000_000).min(i32::MAX as u64) as c_int
@@ -184,6 +188,7 @@ unsafe fn send_far(message: &[u8], to: u32, with: u32, until: Option<u64>) -> c_
         libc::poll(&mut p, 1, wait);
     }
     let mut s = space();
+    s.went(to, true);
     s.release(message);
     s.spend(to, with);
     drop(s);
@@ -263,6 +268,7 @@ unsafe fn receive(out: *mut u8, room: usize, name: u32, option: c_int, until: Op
                 std::ptr::copy_nonoverlapping(trailer.as_ptr().cast::<u8>(), out.add(size), trailer.len() * 4);
                 told("from", out, from, message.from, SUCCESS);
                 s.wake(from); // there is room again
+                s.may_have_room(from);
                 return SUCCESS;
             }
         };

@@ -117,10 +117,43 @@ static void memory(void) {
     // Given away, it leaves the sender.
     m = far(here, p, 1); CHECK(mach_msg(&m.head, MACH_SEND_MSG, sizeof m, 0, 0, 0, 0) == 0 && next(here, room, sizeof room, 1000) == 9 && in->block.free == 1 && ((char *)in->block.at)[0] == 5); mach_msg_destroy(&in->head); CHECK(!there(p) && !there(in->block.at));
 }
+// Who is told about room asks before the queue is full, or after a message was
+// refused. In both cases the answer comes when somebody has read, not before.
+static void room(void) {
+  char r[256]; mach_port_t to = receiver(), note = receiver(), old = 0; const mach_port_t me = mach_task_self(); mach_port_insert_right(me, to, to, MAKE_SEND);
+  for (int late = 0; late < 2; late++) {
+    if (!late) CHECK(mach_port_request_notification(me, to, SEND_POSSIBLE, 0, note, MAKE_ONCE, &old) == 0 && !old);
+    CHECK(next(note, r, sizeof r, 20) == -0x10004003);
+    int sent = 0, e = 0; while (sent < 100 && !(e = small(to, COPY_SEND, 0, 0, 9, 0))) sent++; CHECK(sent == 5 && e == 0x10000004);
+    if (late) CHECK(mach_port_request_notification(me, to, SEND_POSSIBLE, 0, note, MAKE_ONCE, &old) == 0 && !old);
+    CHECK(next(note, r, sizeof r, 20) == -0x10004003); CHECK(next(to, r, sizeof r, 100) == 5); CHECK(next(note, r, sizeof r, 1000) == SEND_POSSIBLE);
+    while (next(to, r, sizeof r, 0) == 5) {}
+  }
+  CHECK(mach_port_request_notification(me, to, SEND_POSSIBLE, 1, note, MAKE_ONCE, &old) == 0 && next(note, r, sizeof r, 1000) == SEND_POSSIBLE);
+}
+
+// The same between processes. The reader begins late.
+static int reader(const char *name) {
+  char r[256]; mach_port_t service = 0, mine = receiver(); if (bootstrap_look_up(bootstrap_port, name, &service) || one(service, mine, MAKE_SEND, 1)) return 1;
+  usleep(300000); while (next(mine, r, sizeof r, 1000) == 5) {} return 0;
+}
+static void far_room(char *self) {
+  char name[64], r[256]; snprintf(name, sizeof name, "org.anyos.room.%d", getpid()); mach_port_t service = 0, note = receiver(), old = 0; CHECK(bootstrap_check_in(bootstrap_port, name, &service) == 0);
+  char *words[] = {self, "reader", name, NULL}; int child = 0, status = 1; CHECK(posix_spawn(&child, self, NULL, NULL, words, *_NSGetEnviron()) == 0);
+  CHECK(next(service, r, sizeof r, 5000) == 6); const mach_port_t to = ((One *)r)->right.name;
+  CHECK(mach_port_request_notification(mach_task_self(), to, SEND_POSSIBLE, 0, note, MAKE_ONCE, &old) == 0 && !old); CHECK(next(note, r, sizeof r, 20) == -0x10004003);
+  int sent = 0, e = 0; while (sent < 100000 && !(e = small(to, COPY_SEND, 0, 0, 9, 0))) sent++; CHECK(sent >= 5 && e == 0x10000004);
+  // Another request must not take the first one away.
+  CHECK(mach_port_request_notification(mach_task_self(), to, DEAD_NAME, 0, note, MAKE_ONCE, &old) == 0 && !old);
+  CHECK(next(note, r, sizeof r, 5000) == SEND_POSSIBLE); CHECK(small(to, COPY_SEND, 0, 0, 9, 0) == 0);
+  CHECK(waitpid(child, &status, 0) == child && status == 0); CHECK(next(note, r, sizeof r, 5000) == DEAD_NAME);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (argc > 2) return reader(argv[2]);
     if (argc > 1) return other(argv[1]);
-    wakeups(); memory();
+    wakeups(); memory(); room(); far_room(argv[0]);
     char name[64]; snprintf(name, sizeof name, "org.anyos.test.ports.%d", getpid()); mach_port_t service = 0, none = 0;
     CHECK(bootstrap_look_up(bootstrap_port, name, &none) == 1102); CHECK(bootstrap_check_in(bootstrap_port, name, &service) == 0);
     pid_t child = 0; char *args[] = {argv[0], name, NULL}; CHECK(posix_spawn(&child, argv[0], NULL, NULL, args, *_NSGetEnviron()) == 0);

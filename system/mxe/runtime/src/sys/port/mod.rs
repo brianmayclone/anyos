@@ -97,6 +97,10 @@ struct Port {
     outward: Option<Outward>,
     /// Who wants to know what: event, port and disposition.
     notify: Vec<(c_int, u32, u32)>,
+    /// The last message did not go because the queue was full.
+    refused: bool,
+    /// Room in the queue is to be told as soon as there is some.
+    armed: bool,
     thing: Option<Thing>,
 }
 #[derive(Default)]
@@ -292,6 +296,7 @@ impl Space {
         let Some(p) = self.ports.get_mut(&name) else { return INVALID_NAME };
         p.limit = limit.max(1) as usize;
         self.wake(name);
+        self.may_have_room(name);
         SUCCESS
     }
     /// One bit for each kind of right.
@@ -534,8 +539,8 @@ pub unsafe extern "C" fn mach_port_set_attributes(task: u32, name: u32, flavor: 
     }
     if space().ports.contains_key(&name) { SUCCESS } else { INVALID_NAME }
 }
-pub unsafe extern "C" fn mach_port_request_notification(_task: u32, name: u32, event: c_int, _sync: u32, to: u32, kind: u32, previous: *mut u32) -> c_int {
-    match space().request(name, event, to, kind) {
+pub unsafe extern "C" fn mach_port_request_notification(_task: u32, name: u32, event: c_int, sync: u32, to: u32, kind: u32, previous: *mut u32) -> c_int {
+    match space().request(name, event, sync != 0, to, kind) {
         None => INVALID_NAME,
         Some(old) => {
             if !previous.is_null() {
