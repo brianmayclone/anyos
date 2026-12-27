@@ -51,6 +51,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Sound effects in Android apps:** equalizer, bass boost, reverb, louder playback and the moving bars of music players work.
 - **Buttons of Android apps answer the mouse:** they change visibly when pressed. Shortcuts with signs such as Ctrl and plus reach the app, and its window no longer turns black for a moment before it closes.
 - **ARM64 apps written in Go are more stable:** several signals at once no longer end them.
+- **ARM64 apps that record or play sound:** some of them, for example the music player phiola, ended by chance as soon as a recording started. This no longer happens.
 - **Android apps that insist on a permission no longer slow down the computer:** an app that asks again after every refusal has to wait a little.
 - **Closed is closed:** an Android app that fails only while it cleans up after its last page no longer shows an error.
 - **Downloads in Android apps work:** about every fourth app hands its downloads to Android. Such apps failed before. An interrupted download goes on by itself, and a click on the message saves a copy in your own folders.

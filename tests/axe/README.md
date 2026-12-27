@@ -511,7 +511,8 @@ The host program loads `libaxebridge.so` like ART does, then the guest
 library. Run it inside an unpacked Android tree:
 `host guest.so [GROUP]`. It checks variable arguments, files, callbacks,
 threads, `setjmp`, rounding modes, changed code, signals and `dlopen`, and
-measures both directions of a call.
+measures both directions of a call. Entries for native callers have to lie in a loaded
+library, or libraries of Android refuse to call them.
 
 Build `guest.cpp` a second time with `-DRUNTIME` and the same file name in another
 folder. It then counts as a library of Go and answers faults itself.

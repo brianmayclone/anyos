@@ -359,6 +359,11 @@ u64 call_guest(u64 function, const u64* args, int count) {
   return r.x[0];
 }
 
+// Before libraries of Android call back, they ask which library the target
+// belongs to (CFI), and end the process if there is none. So the entries for
+// native callers are a part of this library. Only used pages take memory.
+alignas(4096) unsigned char entries[4 << 20];
+
 void* callable(u64 function, const char* shorty, bool critical) {
   if (!function || !is_guest(function)) return reinterpret_cast<void*>(function);
   static std::mutex lock;
@@ -389,9 +394,15 @@ void* callable(u64 function, const char* shorty, bool critical) {
   }
   constexpr size_t size = 40;
   if (left < size) {
-    left = 1 << 16;
-    next = static_cast<unsigned char*>(mmap(nullptr, left, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
-    if (next == MAP_FAILED) die("no memory for callbacks");
+    constexpr int access = PROT_READ | PROT_WRITE | PROT_EXEC;
+    if (!next && !mprotect(entries, sizeof entries, access)) {
+      next = entries;
+      left = sizeof entries;
+    } else {  // More than an app ever has. These work for libraries that do not ask.
+      left = 1 << 16;
+      next = static_cast<unsigned char*>(mmap(nullptr, left, access, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+      if (next == MAP_FAILED) die("no memory for callbacks");
+    }
   }
   unsigned char* p = next;
   const u64 target = reinterpret_cast<u64>(&axe_enter_guest);
