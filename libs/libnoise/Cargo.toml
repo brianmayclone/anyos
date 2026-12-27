@@ -1,0 +1,23 @@
+[package]
+name = "libnoise"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = []
+# For tests and programs outside anyOS.
+host = ["libtls/host"]
+
+[dependencies]
+libtls = { path = "../libtls" }
+
+[dev-dependencies]
+# Another implementation of the same protocol, to compare with.
+snow = "0.9"
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"
