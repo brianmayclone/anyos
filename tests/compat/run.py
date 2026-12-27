@@ -853,9 +853,14 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                              "queued real-time signals")
                 guest.passes(b"linux_epoll_edge: PASS", "lxe run /opt/linux_epoll_edge",
                              "edge-triggered epoll after a drained buffer")
-                # The kernel stacks of 300 threads take 150 MiB. In the small guest
-                # the programs after this need that memory again (#2390).
-                guest.passes(b"linux_wakeups OK", "lxe run /opt/linux_wakeups",
+                if args.pressure:
+                    # The kernel stacks of 300 threads take 150 MiB, too much for
+                    # the small guest. That ends one program, and all after it
+                    # have the memory again (#2390).
+                    with guest.step("too many threads for the memory"):
+                        out = guest.command("lxe run /opt/linux_wakeups", expected_status=1)
+                        check(b"failed: pthread_create" in out, "ended for another reason")
+                guest.passes(b"linux_wakeups OK", "lxe run /opt/linux_wakeups" + (" few" if args.pressure else ""),
                              "waiting threads wake for every change")
                 guest.passes(b"linux_thread_name OK", "lxe run /opt/linux_thread_name", "names of threads")
                 # An environment from before the service made the private folders.
