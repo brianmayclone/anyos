@@ -39,7 +39,7 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 
 @implementation NSLayoutManager
 - (id)init { if ((self = [super init])) _containers = [[NSMutableArray alloc] init]; return self; } - (void)dealloc { [self _forget]; [_rects release]; for (NSTextContainer *c in _containers) c->_manager = nil; [_containers release]; [super dealloc]; }
-- (id)initWithCoder:(NSCoder *)c { if ((self = [self init])) { id s = [c decodeObjectForKey:@"NSTextStorage"]; if ([s isKindOfClass:[NSTextStorage class]]) _storage = s; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [self init])) { id s = [c decodeObjectForKey:@"NSTextStorage"]; if ([s isKindOfClass:[NSTextStorage class]]) [s addLayoutManager:self]; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
 - (NSTextStorage *)textStorage { return _storage; } - (void)setTextStorage:(NSTextStorage *)s { s ? [s addLayoutManager:self] : [_storage removeLayoutManager:self]; } - (NSArray *)textContainers { return [NSArray arrayWithArray:_containers]; } VALUE(id, delegate, setDelegate, _delegate)
 - (void)addTextContainer:(NSTextContainer *)c { if (!c || c->_manager == self) return; [_containers addObject:c]; if (c->_manager) [c->_manager->_containers removeObjectIdenticalTo:c]; c->_manager = self; } - (void)ensureLayoutForTextContainer:(NSTextContainer *)c { }
 - (NSRect)usedRectForTextContainer:(NSTextContainer *)c {
@@ -54,7 +54,7 @@ VALUE(NSInteger, typesetterBehavior, setTypesetterBehavior, _behavior) VALUE(BOO
 
 @implementation NSTextContainer
 - (id)initWithSize:(NSSize)s { if ((self = [super init])) { _size = s; _padding = 5; } return self; } - (id)initWithContainerSize:(NSSize)s { return [self initWithSize:s]; } - (id)init { return [self initWithSize:NSZeroSize]; }
-- (id)initWithCoder:(NSCoder *)c { if ((self = [self initWithSize:NSMakeSize([c decodeDoubleForKey:@"NSWidth"], 1e7)])) { id m = [c decodeObjectForKey:@"NSLayoutManager"]; if ([m isKindOfClass:[NSLayoutManager class]]) _manager = m; _wide = [c decodeIntegerForKey:@"NSTCFlags"] & 1; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [self initWithSize:NSMakeSize([c decodeDoubleForKey:@"NSWidth"], 1e7)])) { id m = [c decodeObjectForKey:@"NSLayoutManager"]; if ([m isKindOfClass:[NSLayoutManager class]]) [m addTextContainer:self]; _wide = [c decodeIntegerForKey:@"NSTCFlags"] & 1; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
 VALUE(NSSize, size, setSize, _size) VALUE(NSSize, containerSize, setContainerSize, _size) VALUE(CGFloat, lineFragmentPadding, setLineFragmentPadding, _padding) VALUE(BOOL, widthTracksTextView, setWidthTracksTextView, _wide) VALUE(BOOL, heightTracksTextView, setHeightTracksTextView, _high) VALUE(NSTextView *, textView, setTextView, _view)
 - (NSLayoutManager *)layoutManager { return _manager; } - (void)setLayoutManager:(NSLayoutManager *)m { if (m) [m addTextContainer:self]; else if (_manager) { NSLayoutManager *o = _manager; _manager = nil; [o->_containers removeObjectIdenticalTo:self]; } }
 @end
