@@ -43,8 +43,24 @@ pub fn active_pitch(
     u32::try_from(pitch).ok()
 }
 
+/// A real graphics card, by its PCI vendor: Intel, AMD or NVIDIA. Its firmware
+/// knows the screen. Virtual cards list any size and start with 1024x768.
+pub fn real_card(vendor: u16) -> bool {
+    matches!(vendor, 0x8086 | 0x1002 | 0x10de)
+}
+
+/// The size of the screen: what it says itself, or what the firmware has already
+/// set if that is more than the usual choice without knowledge of the screen.
+pub fn native(edid: Option<&[u8; 128]>, active: (usize, usize)) -> Option<(usize, usize)> {
+    edid.and_then(panel).or((active.0 > WIDTH || active.1 > HEIGHT).then_some(active))
+}
+
+/// The largest size without knowledge of the screen
+const WIDTH: usize = 1920;
+const HEIGHT: usize = 1200;
+
 pub fn rank(
-    intel: bool,
+    real: bool,
     native: Option<(usize, usize)>,
     (w, h): (usize, usize),
     stride: usize,
@@ -52,22 +68,21 @@ pub fn rank(
     if stride < w || stride.checked_mul(h)?.checked_mul(4)? > 64 << 20 {
         return None;
     }
-    if !intel {
+    if !real {
         return ((w, h) == (1024, 768)).then_some((false, 0));
     }
-    if !(1024..=4096).contains(&w) || !(720..=2160).contains(&h) {
+    if !(1024..=4096).contains(&w) || !(720..=2400).contains(&h) {
         return None;
     }
     let preferred = native == Some((w, h));
-    // With no matching timing keep the fallback within Full HD.
-    (preferred || (w <= 1920 && h <= 1080)).then_some((preferred, w * h))
+    (preferred || (w <= WIDTH && h <= HEIGHT)).then_some((preferred, w * h))
 }
 
 /// Keep one advertised native timing, one bounded alternative and the
 /// compatibility mode. Some firmware advertises modes it cannot set.
 /// Store actual GOP mode descriptors, never synthesize a mode number.
 pub fn candidates<M>(
-    intel: bool,
+    real: bool,
     native: Option<(usize, usize)>,
     modes: impl Iterator<Item = ((usize, usize), usize, M)>,
 ) -> [Option<M>; 3] {
@@ -76,7 +91,7 @@ pub fn candidates<M>(
     let mut compat = None;
     let mut best = 0;
     for (size, stride, mode) in modes {
-        let Some((exact, area)) = rank(intel, native, size, stride) else {
+        let Some((exact, area)) = rank(real, native, size, stride) else {
             continue;
         };
         if exact {
@@ -114,10 +129,10 @@ mod tests {
     }
     #[test]
     fn bounded_fallback_and_legacy_default() {
-        let pick = |intel| {
+        let pick = |real| {
             [(1024, 768), (1920, 1080), (3840, 2160)]
                 .into_iter()
-                .filter_map(|m| rank(intel, None, m, m.0).map(|r| (r, m)))
+                .filter_map(|m| rank(real, None, m, m.0).map(|r| (r, m)))
                 .max()
                 .unwrap()
                 .1
@@ -126,6 +141,35 @@ mod tests {
         assert_eq!(pick(false), (1024, 768));
         assert!(rank(true, None, (1920, 1080), usize::MAX).is_none());
         assert!(rank(true, None, (1920, 1080), 1024).is_none());
+    }
+
+    #[test]
+    fn notebook_panels_of_every_shape() {
+        // The panel, what the firmware offers besides 1024x768, and the choice
+        for (panel, offered, choice) in [
+            ((3840, 2400), (3840, 2400), (3840, 2400)),
+            ((2880, 1800), (2880, 1800), (2880, 1800)),
+            ((1920, 1200), (1920, 1200), (1920, 1200)),
+            ((2880, 1800), (1920, 1200), (1920, 1200)), // its own size is missing
+        ] {
+            let modes = [(1024, 768), (1920, 1080), offered].into_iter().map(|m| (m, m.0, m));
+            assert_eq!(candidates(true, Some(panel), modes)[..2].iter().flatten().next(), Some(&choice));
+        }
+    }
+    #[test]
+    fn screen_without_a_description() {
+        assert_eq!(native(None, (800, 600)), None);
+        assert_eq!(native(None, (1920, 1080)), None);
+        assert_eq!(native(None, (2560, 1600)), Some((2560, 1600))); // on the screen already
+        let mut edid = [0; 128];
+        (edid[24], edid[54], edid[56], edid[58], edid[59], edid[61]) = (2, 1, 0x56, 0x50, 0, 0x30);
+        assert_eq!(native(Some(&edid), (2560, 1600)), Some((1366, 768)));
+    }
+    #[test]
+    fn only_virtual_cards_start_small() {
+        assert!([0x8086, 0x1002, 0x10de].into_iter().all(real_card));
+        // QEMU, virtio, VMware, VirtualBox, QXL, Hyper-V
+        assert!(![0x1234, 0x1af4, 0x15ad, 0x80ee, 0x1b36, 0x1414].into_iter().any(real_card));
     }
 
     #[test]

@@ -363,8 +363,8 @@ fn main() -> Status {
     let Ok(gop_handle) = boot::get_handle_for_protocol::<GraphicsOutput>() else {
         return display_error();
     };
-    let (gop_handle, gop_pci, intel) = display_owner(gop_handle);
-    let Some((fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format)) = setup_gop(gop_handle, intel) else {
+    let (gop_handle, gop_pci, real) = display_owner(gop_handle);
+    let Some((fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format)) = setup_gop(gop_handle, real) else {
         return display_error();
     };
     serial_print("[UEFI] Framebuffer: ");
@@ -675,10 +675,10 @@ fn active_edid(handle: Handle) -> Option<[u8; 128]> {
 }
 
 // A virtual console GOP may lack a PCI device path. Only follow it to a
-// unique Intel GOP if both already display the very same linear buffer.
+// unique real card if both already display the very same linear buffer.
 fn display_owner(console: Handle) -> (Handle, [u8; 3], bool) {
-    if let Some((owner, intel)) = gop_location(console) {
-        return (console, owner, intel);
+    if let Some((owner, real)) = gop_location(console) {
+        return (console, owner, real);
     }
     let unknown = (console, [0; 3], false);
     let Some(base) = current_buffer(console) else { return unknown };
@@ -735,11 +735,9 @@ fn gop_location(gop: Handle) -> Option<([u8; 3], bool)> {
     let io = pci.get()?;
     let owner = pci_location(io)?;
     let mut id = 0;
-    let intel = owner == [0xb7, 0, 0x10]
-        && unsafe { (io.read)(io, 2, 0, 1, &mut id) } == Status::SUCCESS
-        && id as u16 == 0x8086;
-    if intel {
-        serial_print("[UEFI] Intel GOP PCI ID=");
+    let real = unsafe { (io.read)(io, 2, 0, 1, &mut id) } == Status::SUCCESS && mode::real_card(id as u16);
+    if real {
+        serial_print("[UEFI] GOP PCI ID=");
         serial_print_hex(id as u64);
         for (reg, label) in [(4, " command="), (0x18, " BAR2="), (0x1c, " BAR3=")] {
             let mut value = 0;
@@ -750,7 +748,7 @@ fn gop_location(gop: Handle) -> Option<([u8; 3], bool)> {
         }
         serial_print("\n");
     }
-    Some((owner, intel))
+    Some((owner, real))
 }
 
 fn pci_location(io: &PciIo) -> Option<[u8; 3]> {
@@ -798,15 +796,16 @@ fn active_framebuffer(gop: &mut GraphicsOutput) -> Option<Framebuffer> {
     Some((base, w as u32, h as u32, pitch, 32, format))
 }
 
-fn setup_gop(gop_handle: Handle, intel: bool) -> Option<Framebuffer> {
-    let native = if intel { active_edid(gop_handle).as_ref().and_then(mode::panel) } else { None };
+fn setup_gop(gop_handle: Handle, real: bool) -> Option<Framebuffer> {
+    let edid = active_edid(gop_handle);
     let mut gop = boot::open_protocol_exclusive::<GraphicsOutput>(gop_handle).ok()?;
+    let native = if real { mode::native(edid.as_ref(), gop.current_mode_info().resolution()) } else { None };
     let modes = gop.modes().filter_map(|m| {
         let info = m.info();
         pixel_layout(info)?;
         Some((info.resolution(), info.stride(), m))
     });
-    for candidate in mode::candidates(intel, native, modes).into_iter().flatten() {
+    for candidate in mode::candidates(real, native, modes).into_iter().flatten() {
         let current = gop.current_mode_info();
         let requested = candidate.info();
         if current.resolution() == requested.resolution()
