@@ -8,8 +8,6 @@
 //! This prevents deadlock when `reap_terminated()` frees a kernel stack from
 //! within the timer ISR while the preempted thread was holding the heap lock.
 
-use crate::memory::address::PhysAddr;
-#[cfg(target_arch = "x86_64")]
 use crate::memory::address::VirtAddr;
 use crate::memory::physical;
 use crate::memory::virtual_mem;
@@ -23,11 +21,11 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 /// code, data, BSS, and boot-time page tables without overlapping heap pages.
 ///
 /// x86_64: PML4[511]/PDPT[510] window at 0xFFFF_FFFF_8000_0000.
-/// ARM64:  1 GiB block mapping at 0xFFFF_0000_8000_0000 (boot.S TTBR1).
+/// ARM64:  above the blocks of boot.S, which end at 0xFFFF_0001_0000_0000.
 #[cfg(target_arch = "x86_64")]
 pub const HEAP_START: u64 = 0xFFFF_FFFF_8500_0000;
 #[cfg(target_arch = "aarch64")]
-pub const HEAP_START: u64 = 0xFFFF_0000_8200_0000;
+pub const HEAP_START: u64 = 0xFFFF_0001_0000_0000;
 /// Initial committed size (32 MiB).
 const HEAP_INITIAL_SIZE: usize = 32 * 1024 * 1024;
 /// Maximum heap size.
@@ -37,9 +35,6 @@ const HEAP_INITIAL_SIZE: usize = 32 * 1024 * 1024;
 /// mappings and future kernel-reserved VA.
 #[cfg(target_arch = "x86_64")]
 pub const HEAP_MAX_SIZE: usize = 656 * 1024 * 1024;
-/// ARM64: the early TTBR1 block gives this region a fixed 1 GiB physical
-/// backing relationship; keep the historical cap until the ARM64 heap is moved
-/// onto explicit page-table mappings like x86_64.
 #[cfg(target_arch = "aarch64")]
 pub const HEAP_MAX_SIZE: usize = 512 * 1024 * 1024;
 /// Minimum growth increment when expanding the heap (4 MiB).
@@ -693,10 +688,8 @@ unsafe fn alloc_inner(layout: Layout) -> *mut u8 {
 
 /// Grow the heap by adding a committed free-list block.
 ///
-/// x86_64 pre-maps the newly committed pages immediately so allocation failure
-/// is reported here instead of later from a page fault while holding heap data.
-/// ARM64's early 1 GiB block already maps the VA range, so growth only reserves
-/// the corresponding backing frames.
+/// The newly committed pages are mapped immediately so allocation failure is
+/// reported here instead of later from a page fault while holding heap data.
 /// Called with the growth lock held, outside the free-list lock.
 unsafe fn grow_heap(min_bytes: usize) -> bool {
     // Compute growth amount: at least min_bytes, rounded up to GROW_CHUNK
@@ -748,24 +741,10 @@ unsafe fn grow_heap_exact(growth: usize) -> bool {
     // actually backed.
     let effective_growth: usize;
 
-    // ARM64: the early 1 GiB block already maps this VA range; reserve the
-    // backing physical frames so the frame allocator doesn't hand them out.
-    #[cfg(target_arch = "aarch64")]
-    {
-        let phys_to_virt = virtual_mem::PHYS_TO_VIRT_OFFSET;
-        for offset in (0..growth).step_by(FRAME_SIZE) {
-            let va = HEAP_START + (old_committed + offset) as u64;
-            let pa = va - phys_to_virt;
-            physical::reserve_frame(PhysAddr::new(pa));
-        }
-        effective_growth = growth;
-    }
-
-    // x86_64: pre-map every new page. On OOM mid-way, stop and commit only the
+    // Map every new page. On OOM mid-way, stop and commit only the
     // prefix we successfully mapped -- the watermark and the published free block
     // both then reflect exactly what is backed (no rollback/unmap needed, and no
     // permanent unmapped hole inside the committed range).
-    #[cfg(target_arch = "x86_64")]
     {
         let mut frames = physical::UserFrames::new((growth / FRAME_SIZE) as u64);
         let mut mapped = 0usize;
@@ -1019,16 +998,12 @@ pub fn validate_heap() {
 
 /// Initialize the kernel heap.
 ///
-/// **x86_64**: Maps the full initial committed virtual range (32 MiB). Keeping
+/// Maps the full initial committed virtual range (32 MiB). Keeping
 /// committed heap pages backed from the start prevents them from aliasing broad
 /// boot-time kernel mappings or later buddy allocations.
 ///
-/// **ARM64**: The heap VA range is already mapped by the 1 GiB block in TTBR1.
-/// We just reserve the backing physical frames so the allocator won't reuse them.
-///
 /// Must be called after physical and virtual memory are initialized.
 pub fn init() {
-    #[cfg(target_arch = "x86_64")]
     {
         let mapped_pages = HEAP_INITIAL_SIZE / FRAME_SIZE;
         for i in 0..mapped_pages {
@@ -1036,19 +1011,6 @@ pub fn init() {
             let phys = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)
                 .expect("Failed to allocate heap frame");
             assert!(virtual_mem::map_page(virt, phys, 0x03), "Failed to map initial heap");
-        }
-    }
-
-    #[cfg(target_arch = "aarch64")]
-    {
-        // 1 GiB block already maps the entire heap VA range.
-        // Reserve the backing physical frames for the initial committed region.
-        let phys_to_virt = virtual_mem::PHYS_TO_VIRT_OFFSET;
-        let committed_pages = HEAP_INITIAL_SIZE / FRAME_SIZE;
-        for i in 0..committed_pages {
-            let va = HEAP_START + (i * FRAME_SIZE) as u64;
-            let pa = va - phys_to_virt;
-            physical::reserve_frame(PhysAddr::new(pa));
         }
     }
 

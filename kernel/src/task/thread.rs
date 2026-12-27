@@ -595,20 +595,14 @@ impl Thread {
         priority: u8,
         name: &str,
     ) -> Option<Self> {
-        let size = if cfg!(target_arch = "x86_64") {
-            512 * 1024
-        } else {
-            KERNEL_STACK_SIZE
-        };
-        Self::with_stack(entry, priority, name, size)
+        Self::with_stack(entry, priority, name, 512 * 1024)
     }
 
     /// The idle thread only enters the scheduler and interrupt handlers.
     /// Keep a dedicated guarded stack per CPU without committing 128 MiB
     /// just for the idle threads on a 64-way x86 machine.
     pub(super) fn new_idle(entry: extern "C" fn(), name: &str) -> Option<Self> {
-        let size = if cfg!(target_arch = "x86_64") { 256 * 1024 } else { KERNEL_STACK_SIZE };
-        Self::with_stack(entry, 0, name, size)
+        Self::with_stack(entry, 0, name, 256 * 1024)
     }
 
     fn with_stack(entry: extern "C" fn(), priority: u8, name: &str, size: usize) -> Option<Self> {

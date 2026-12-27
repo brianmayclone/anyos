@@ -141,6 +141,8 @@ fn init_storage() {
 
 fn init_userspace() -> ! {
     task::users::init();
+    // Frees the stacks of ended threads. Before every program, as on x86-64.
+    task::scheduler::spawn(task::scheduler::deferred_reaper_thread, 120, "deferred_reaper");
 
     if drivers::network::is_available() {
         net::init();
