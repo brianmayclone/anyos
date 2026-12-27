@@ -109,7 +109,7 @@ A session that ends its turn with a question appears above the chat, with *Yes*,
 the message and end with a question mark. It stays until the owner answers it
 here or in the session, or removes it with the cross.
 
-    --answers ~/.config/anyos-sessions/answers.json \\
+    --answers ~/.config/anyos-sessions/answers.json \
     --terminals ~/.config/anyos-sessions/sessions.tsv
 
 The answer is typed into the tmux session of that agent, together with the
