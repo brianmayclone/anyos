@@ -117,3 +117,12 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
  body[data-view=chat] #usage:not([hidden]){margin-left:0;padding:4px;gap:5px}
  body[data-view=chat] #usage:not([hidden])+#status{margin-left:0;width:12px}
 }
+@media(max-width:380px){
+ /* Safari's own controls take a strip of small folded screens. */
+ .logo{display:none}
+ header .row{gap:6px}
+}
+@media(max-width:325px){
+ .tabs button{padding-inline:9px;font-size:13px}
+ #awake{width:34px}
+}
