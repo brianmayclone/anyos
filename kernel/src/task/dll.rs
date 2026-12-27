@@ -23,10 +23,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 const PAGE_SIZE: u64 = 4096;
 const PAGE_USER: u64 = 0x04;
-#[cfg(target_arch = "x86_64")]
 const DLL_TEXT: u64 = PAGE_USER | virtual_mem::PTE_BORROWED;
-#[cfg(not(target_arch = "x86_64"))]
-const DLL_TEXT: u64 = PAGE_USER;
 const PAGE_WRITABLE: u64 = 0x02;
 
 /// Next available virtual address for dynamically loaded DLIBs.
