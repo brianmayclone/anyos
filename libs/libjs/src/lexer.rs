@@ -212,6 +212,27 @@ impl<'a> Lexer<'a> {
         ch
     }
 
+    /// Only white space and whole comments stand before this on the line.
+    fn starts_line(&self) -> bool {
+        let mut before = &self.src[..self.pos];
+        loop {
+            while let Some((b' ' | b'\t' | b'\r' | 0x0B | 0x0C, rest)) = before.split_last() {
+                before = rest;
+            }
+            if before.last().is_none_or(|&last| last == b'\n') {
+                return true;
+            }
+            if !before.ends_with(b"*/") {
+                return false;
+            }
+            let Some(open) = before.windows(2).rposition(|pair| pair == b"/*") else { return false };
+            if before[open..].contains(&b'\n') {
+                return true;
+            }
+            before = &before[..open];
+        }
+    }
+
     fn skip_whitespace_and_comments(&mut self) {
         loop {
             // Whitespace
@@ -247,6 +268,16 @@ impl<'a> Lexer<'a> {
                 && self.src[self.pos + 1] == b'/'
             {
                 self.pos += 2;
+                while self.pos < self.src.len() && self.src[self.pos] != b'\n' {
+                    self.pos += 1;
+                }
+                continue;
+            }
+
+            // Pages also use the marks of HTML for comments of one line
+            // (ECMAScript, B.1.1); `-->` only at the start of a line.
+            let rest = &self.src[self.pos..];
+            if rest.starts_with(b"<!--") || rest.starts_with(b"-->") && self.starts_line() {
                 while self.pos < self.src.len() && self.src[self.pos] != b'\n' {
                     self.pos += 1;
                 }

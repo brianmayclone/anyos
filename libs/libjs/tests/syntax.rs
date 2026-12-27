@@ -41,3 +41,17 @@ fn in_is_an_operator_within_functions_of_a_loop_head() {
 fn setters_of_classes_take_apart_their_value() {
     assert_eq!(run("class A { set p([a, b]) { this.s = a + b } static set q({ z }) { this.t = z } } var a = new A; a.p = [1, 2]; A.q = { z: 5 }; a.s + A.t"), "8");
 }
+
+#[test]
+fn marks_of_html_are_comments_of_one_line() {
+    for (code, expected) in [
+        ("var a = 1;\n<!-- not included -->\na + 1", "2"),
+        ("var a = 5; <!-- a = 6\n/* x */ --> a = 7\na", "5"),
+        ("--> first line\n3", "3"),
+        ("var a = 3, n = 0; while (a --> 0) n++; n", "3"),
+        ("var a = -1, b = 2; a <! --b", "true"),
+        ("var a = 4; /* two\nlines */ --> a = 7\na", "4"),
+    ] {
+        assert_eq!(libjs::JsEngine::new().eval(code).to_js_string(), expected, "{code}");
+    }
+}
