@@ -65,12 +65,18 @@ mod ipc {
     const SYS_PIPE_WRITE: u32 = 48;
     const SYS_PIPE_OPEN: u32 = 49;
 
+    /// The pipe, or 0 when there is none
     pub fn pipe_create(name: &str) -> u32 {
         let mut buf = [0u8; 65];
         let len = name.len().min(64);
         buf[..len].copy_from_slice(&name.as_bytes()[..len]);
         buf[len] = 0;
-        syscall1(SYS_PIPE_CREATE, buf.as_ptr() as u64) as u32
+        match syscall1(SYS_PIPE_CREATE, buf.as_ptr() as u64) as u32 {
+            // Refused, usually for a program without the right to use pipes.
+            // Asking again for every frame would only fill the system log.
+            0xFFFF_F000.. => 0,
+            id => id,
+        }
     }
 
     pub fn pipe_open(name: &str) -> u32 {
