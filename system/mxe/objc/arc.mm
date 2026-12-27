@@ -59,14 +59,14 @@ static Part &part(const void *o) { static Part *all = new Part[64]; return all[(
 
 // ---- counting
 
-constexpr uintptr_t LIMIT = 0x3fff, HALF = 0x2000;
+constexpr uintptr_t LIMIT = UINTPTR_MAX >> COUNT_SHIFT, HALF = (LIMIT + 1) / 2;
 static bool simple(const void *o, bool *meta) { State *s = state(class_of(o)); *meta = s->meta; return !s->custom_counting; }
 
 static void retain_plain(void *o) {
   auto &isa = ((Object *)o)->isa;
   uintptr_t old = isa.load(std::memory_order_relaxed);
   for (;;) {
-    if (old >> 50 == LIMIT) {
+    if (old >> COUNT_SHIFT == LIMIT) {
       auto &p = part(o); Guard g(p.lock);
       if (isa.compare_exchange_weak(old, (old - HALF * ONE + ONE) | MORE)) { p.counts[o] += HALF; return; }
     } else if (isa.compare_exchange_weak(old, old + ONE, std::memory_order_relaxed)) return;
@@ -77,12 +77,12 @@ static bool release_plain(void *o) {
   auto &isa = ((Object *)o)->isa;
   uintptr_t old = isa.load(std::memory_order_relaxed);
   for (;;) {
-    if (old >> 50) {
+    if (old >> COUNT_SHIFT) {
       if (isa.compare_exchange_weak(old, old - ONE, std::memory_order_release, std::memory_order_relaxed)) return false;
     } else if (old & MORE) {
       auto &p = part(o); Guard g(p.lock);
       old = isa.load();
-      if (old >> 50 || !(old & MORE)) continue;
+      if (old >> COUNT_SHIFT || !(old & MORE)) continue;
       auto f = p.counts.find(o); bool last = f->second == HALF;
       if (!isa.compare_exchange_strong(old, (last ? old & ~MORE : old) + (HALF - 1) * ONE)) continue;
       if (last) p.counts.erase(f); else f->second -= HALF;
@@ -98,7 +98,7 @@ bool mxe::try_retain(id x) {
   uintptr_t old = isa.load();
   for (;;) {
     if (old & DEALLOCATING) return false;
-    if (old >> 50 == LIMIT) { retain_plain(o); return true; }
+    if (old >> COUNT_SHIFT == LIMIT) { retain_plain(o); return true; }
     if (isa.compare_exchange_weak(old, old + ONE)) return true;
   }
 }
@@ -438,7 +438,7 @@ static void terminate() {
 - (NSUInteger)retainCount {
   void *o = (__bridge void *)self; auto &p = part(o); Guard g(p.lock);
   uintptr_t isa = raw(self)->isa; auto f = p.counts.find(o);
-  return isa & DEALLOCATING ? 0 : (isa >> 50) + 1 + (f == p.counts.end() ? 0 : f->second);
+  return isa & DEALLOCATING ? 0 : (isa >> COUNT_SHIFT) + 1 + (f == p.counts.end() ? 0 : f->second);
 }
 - (BOOL)allowsWeakReference { return !(raw(self)->isa & DEALLOCATING); }
 - (BOOL)retainWeakReference { return try_retain(self); }

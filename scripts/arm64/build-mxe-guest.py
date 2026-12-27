@@ -2,9 +2,10 @@
 """Stage a native ARM64 MXE smoke test. Run on aarch64 Linux, offline.
 
 Copy the contents of .work/mxe-guest into the image and run /System/bin/mxe-check.
-Use --runtime-ref fc90b9a38 on branches predating the MXTP host support.
-The static host needs no guest glibc tree. This small root is for console
-fixtures, not the separate desktop framework build.
+Use the matching runtime for --full. The examples require /System/fonts.
+The static host needs no guest glibc tree. Pass --full to build all frameworks
+and two Objective-C examples. Run /System/bin/mxe-check --full in the guest
+to include both examples (each exits 0).
 """
 import argparse
 import os
@@ -70,7 +71,7 @@ panic = "abort"
 ''')
     shutil.copyfile(repo / "scripts/arm64/mxe-check.rs", runner / "runner.rs")
     target = "aarch64-anyos-user"
-    env = dict(os.environ, ANYOS_VERSION=Path("VERSION").read_text().strip(), RUSTFLAGS="-Awarnings")
+    env = dict(os.environ, ANYOS_VERSION=Path("VERSION").read_text().strip(), RUSTFLAGS=f"-Awarnings -Clink-arg=-T{repo}/libs/stdlib/link.ld")
     run("cargo", "build", "--release", "--offline", "--target", target + ".json",
         "-Zbuild-std=core,alloc", "-Zbuild-std-features=compiler-builtins-mem",
         "--manifest-path", runner / "Cargo.toml", "-j", jobs, "--target-dir", work / "user", env=env)
@@ -101,8 +102,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-ref")
     parser.add_argument("--output", type=Path, default=repo / ".work/mxe-guest")
-    parser.add_argument("--jobs", type=int, choices=range(1, 9), default=4)
+    parser.add_argument("--jobs", type=int, choices=range(1, 7), default=4)
+    parser.add_argument("--full", action="store_true")
     args = parser.parse_args()
+    if args.full and args.runtime_ref:
+        parser.error("--full needs the matching runtime from this checkout")
+    os.environ["JOBS"] = str(args.jobs)  # FFmpeg's nested make
     output = args.output.resolve()
     work = repo / "build/arm64/mxe-guest"
     work.mkdir(parents=True, exist_ok=True)
@@ -113,7 +118,15 @@ def main():
         host = build_host(stage, work, dest, args.runtime_ref, str(args.jobs))
         build_runner(stage, work, system, str(args.jobs))
         root = dest / "root-arm64"
-        build_root(work, root, args.jobs)
+        if args.full:
+            builder = libraries.Builder(repo / "third_party/llvm-runtimes", work / "full",
+                                        root, jobs=args.jobs)
+            with builder.pool:
+                builder.build()
+            run(sys.executable, "-B", "scripts/arm64/mxe-examples.py",
+                "--emit", dest / "tests", "--root", root)
+        else:
+            build_root(work, root, args.jobs)
         run(sys.executable, "-B", "system/mxe/runtime/tests/arm64.py", "--emit", dest / "tests", "--root", root)
         for index, expected in enumerate([42, 126, 42, 42, 126, 42]):
             result = subprocess.run([host, dest / f"tests/case{index}.macho"], timeout=10,
@@ -121,8 +134,17 @@ def main():
             if result.returncode != expected:
                 raise SystemExit(f"case{index}: exit {result.returncode}, expected {expected}, {result.stderr!r}")
             print(f"PASS MXE case{index} exit={expected}")
+        if args.full:
+            probe = dest / "tests/mxe-proc-test"
+            run("cc", "-O2", "-static", "scripts/arm64/mxe-proc-test.c", "-o", probe)
+            if subprocess.run([probe], timeout=15).returncode != 42:
+                raise SystemExit("FIFO/pidfd Linux reference probe failed")
+            for name in ("foundation-arm64", "appkit-arm64"):
+                run(host, dest / "tests" / name, timeout=20,
+                    env=dict(os.environ, MXE_ROOT=str(root), MXE_FONTS=str(repo / "sysroot/System/fonts")))
+                print(f"PASS MXE {name} exit=0")
         shutil.copytree(system, output / "System", dirs_exist_ok=True)
-    print(f"Copy {output}/ into the guest root. Run /System/bin/mxe-check (success 42).")
+    print(f"Copy {output}/ into the guest root. Run /System/bin/mxe-check{' --full' if args.full else ''} (success 42).")
 
 
 if __name__ == "__main__":

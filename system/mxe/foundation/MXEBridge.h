@@ -212,7 +212,11 @@ typedef NSUInteger NSStringCompareOptions, NSCalendarUnit; typedef NSInteger NST
 @end
 
 // The class in the first word; the runtime keeps flags in the bits above it.
+#if defined(__aarch64__)
+#define MXE_CLASS_MASK ((1ul << 48) - 1)
+#else
 #define MXE_CLASS_MASK ((1ul << 47) - 1)
+#endif
 extern char __CFConstantStringClassReference[];
 static inline Boolean _MXEIsForeign(CFTypeID type, const void *object) {
     uintptr_t cls = *(const uintptr_t *)object & MXE_CLASS_MASK;

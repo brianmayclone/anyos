@@ -83,7 +83,7 @@ __objc_empty_cache:
 FUNCTION _objc_msgSend
     cbz x0, 9f
     ldr x16, [x0]
-    and x16, x16, #0x7fffffffffff
+    and x16, x16, #0xffffffffffff
     DISPATCH
     SLOW _mxe_objc_lookup
 9:  mov x1, #0

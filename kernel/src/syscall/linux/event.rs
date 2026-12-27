@@ -3,6 +3,8 @@
 //! event lock held. IDs are independent of descriptor numbers (dup/fork).
 use super::*;
 pub(super) mod inotify;
+#[cfg(target_arch = "aarch64")]
+pub(super) mod pidfd;
 pub(super) mod signalfd;
 pub(super) mod timerfd;
 use crate::{
@@ -36,6 +38,8 @@ struct Handle {
 
 enum Object {
     Inotify(inotify::Notify),
+    #[cfg(target_arch = "aarch64")]
+    Process(pidfd::Process),
     Signal(signalfd::SignalFd),
     Timer(timerfd::Timer),
     Counter {
@@ -106,6 +110,8 @@ pub(super) fn name(id: u32) -> &'static str {
     match lookup(id).as_deref() {
         Some(Object::Epoll(_)) => "anon_inode:[eventpoll]",
         Some(Object::Inotify(_)) => "anon_inode:inotify",
+        #[cfg(target_arch = "aarch64")]
+        Some(Object::Process(_)) => "anon_inode:[pidfd]",
         Some(Object::Signal(_)) => "anon_inode:[signalfd]",
         Some(Object::Timer(_)) => "anon_inode:[timerfd]",
         _ => "anon_inode:[eventfd]",
@@ -172,6 +178,8 @@ impl Object {
     // O_NONBLOCK belongs to the open file description, FD_CLOEXEC to the FD.
     fn nonblock(&self) -> Option<&core::sync::atomic::AtomicBool> {
         match self {
+            #[cfg(target_arch = "aarch64")]
+            Object::Process(process) => Some(&process.nonblock),
             Object::Signal(signal) => Some(&signal.nonblock),
             Object::Timer(timer) => Some(&timer.nonblock),
             _ => None,
@@ -311,6 +319,8 @@ fn object_ready(id: u32, events: i16, depth: u8) -> (i16, u64) {
         }
         Some(Object::Inotify(notify)) => notify.ready(events),
         Some(Object::Timer(timer)) => timer.ready(events),
+        #[cfg(target_arch = "aarch64")]
+        Some(Object::Process(process)) => process.ready(events),
         Some(Object::Signal(signal)) => signal.ready(events),
         Some(Object::Counter { state, .. }) => {
             let counter = state.lock();

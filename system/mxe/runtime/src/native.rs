@@ -9,7 +9,8 @@ pub fn each_call(_: impl FnMut(usize) -> bool) {}
 pub fn discard(_: usize, _: usize) {}
 
 pub const JUMP: &str = "/usr/lib/system/libmxe_jump.dylib";
-// TLS goes through the native host trampoline, not TPIDRRO_EL0.
+// On anyOS, TPIDRRO_EL0 points to the thread block. On Linux it does not, so
+// variables of threads go through the trampoline of the host.
 pub const JUMP_NAMES: [&str; 8] = ["_setjmp", "__setjmp", "_sigsetjmp", "_longjmp",
     "__longjmp", "_siglongjmp", "____chkstk_darwin", "___chkstk_darwin"];
 
@@ -35,4 +36,42 @@ pub fn alias(name: &str) -> &str {
         _ if LONG.contains(&name) => &name[..name.len() - 1],
         _ => name,
     }
+}
+
+// Darwin passes anonymous arguments on the stack, including the first one.
+// An AAPCS64 va_list with both register areas exhausted reads that same
+// stack. The host receives its 32-byte va_list by reference.
+pub fn formatted(name: &str) -> Option<usize> {
+    macro_rules! bridge {
+        ($target:literal, $arg:literal, $source:literal) => {{
+            #[unsafe(naked)]
+            unsafe extern "C" fn forward() {
+                core::arch::naked_asm!(
+                    concat!("mov x9, ", $source),
+                    "stp x29, x30, [sp, #-48]!",
+                    "mov x29, sp",
+                    "stp x9, xzr, [sp, #16]",
+                    "stp xzr, xzr, [sp, #32]",
+                    concat!("add ", $arg, ", sp, #16"),
+                    concat!("bl ", $target),
+                    "ldp x29, x30, [sp], #48",
+                    "ret",
+                );
+            }
+            forward as *const () as usize
+        }};
+    }
+    Some(match name {
+        "fprintf" => bridge!("vfprintf", "x2", "sp"),
+        "vfprintf" => bridge!("vfprintf", "x2", "x2"),
+        "printf" => bridge!("vprintf", "x1", "sp"),
+        "vprintf" => bridge!("vprintf", "x1", "x1"),
+        "sprintf" => bridge!("vsprintf", "x2", "sp"),
+        "vsprintf" => bridge!("vsprintf", "x2", "x2"),
+        "sscanf" => bridge!("vsscanf", "x2", "sp"),
+        "vsscanf" => bridge!("vsscanf", "x2", "x2"),
+        "snprintf" => bridge!("vsnprintf", "x3", "sp"),
+        "vsnprintf" => bridge!("vsnprintf", "x3", "x3"),
+        _ => return None,
+    })
 }

@@ -424,6 +424,8 @@ const LINUX_SYS_EXECVEAT: u64 = 322;
 const LINUX_SYS_COPY_FILE_RANGE: u64 = 326;
 const LINUX_SYS_STATX: u64 = 332;
 const LINUX_SYS_RSEQ: u64 = 334;
+#[cfg(target_arch = "aarch64")]
+const LINUX_SYS_PIDFD_OPEN: u64 = 434;
 const LINUX_SYS_CLONE3: u64 = 435;
 const LINUX_SYS_CLOSE_RANGE: u64 = 436;
 const LINUX_SYS_FACCESSAT2: u64 = 439;
@@ -599,6 +601,8 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_OPEN => linux_open(a1, a2, a3),
         LINUX_SYS_OPENAT => linux_openat(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_CLOSE => linux_close(a1),
+        #[cfg(target_arch = "aarch64")]
+        LINUX_SYS_PIDFD_OPEN => event::pidfd::open(a1 as i32, a2 as u32),
         LINUX_SYS_CLOSE_RANGE => linux_close_range(a1 as u32, a2 as u32, a3 as u32),
         LINUX_SYS_STAT => linux_stat(a1, a2, false),
         LINUX_SYS_LSTAT => linux_stat(a1, a2, true),
@@ -944,6 +948,8 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_WRITE => "write",
         LINUX_SYS_OPEN => "open",
         LINUX_SYS_CLOSE => "close",
+        #[cfg(target_arch = "aarch64")]
+        LINUX_SYS_PIDFD_OPEN => "pidfd_open",
         LINUX_SYS_CLOSE_RANGE => "close_range",
         LINUX_SYS_STAT => "stat",
         LINUX_SYS_FSTAT => "fstat",

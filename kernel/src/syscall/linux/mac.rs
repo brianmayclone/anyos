@@ -57,6 +57,10 @@ fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
         | 294 | 316 | 439 => {
             CAP_FILESYSTEM
         }
+        #[cfg(target_arch = "aarch64")]
+        LINUX_SYS_PIDFD_OPEN => CAP_PROCESS,
+        #[cfg(target_arch = "aarch64")]
+        LINUX_SYS_MKNODAT if a3 & 0o170000 == 0o010000 => CAP_FILESYSTEM,
         133 if a2 & 0o170000 == 0o010000 => CAP_FILESYSTEM, // named pipe
         319 => CAP_SHM, // memory without a name, for windows
         29..=31 | 64..=67 => CAP_SHM, // memory and semaphores by number, limited to the user
