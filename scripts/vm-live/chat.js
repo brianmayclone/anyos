@@ -178,9 +178,9 @@ function drawUsage(usage) {
   if (!week || button.dataset.at === String(usage.at)) return;
   button.dataset.at = usage.at;
   const percent = l => Math.round(l.used)+' %';
-  button.querySelector('b').textContent = percent(week);
+  button.querySelector('b').textContent = Math.round(week.used);
   button.querySelector('.used').style.strokeDasharray = week.used+' 100';
-  button.ariaLabel = percent(week)+' of the weekly limit used. Show details';
+  button.title = button.ariaLabel = percent(week)+' of the weekly limit used. Show details';
   $('#limits div').replaceChildren(...usage.limits.map(l => {
     const bar = make('i');
     bar.style.width = l.used+'%';

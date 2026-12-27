@@ -65,11 +65,12 @@ body[data-view=chat] #chat{display:flex;flex-direction:column;flex:1;min-height:
 #awake:not([hidden])~#status{margin-left:10px}
 body[data-view=chat] #awake:not([hidden])+#usage{margin-left:0}
 #usage{display:none}
-body[data-view=chat] #usage:not([hidden]){display:flex;align-items:center;gap:8px;margin-left:auto;padding:5px 12px 5px 6px;border-radius:20px;font-size:13px;color:var(--muted)}
+body[data-view=chat] #usage:not([hidden]){display:grid;place-items:center;flex:none;width:38px;height:38px;margin-left:auto;border-radius:50%}
+#usage>*{grid-area:1/1}
 body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
 #usage:hover{background:var(--panel)}
-#usage b{color:#f5f6fb;font-weight:620;font-variant-numeric:tabular-nums}
-#usage svg{width:26px;height:26px;transform:rotate(-90deg);fill:none;stroke:#343743;stroke-width:4.5}
+#usage b{font-size:12.5px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+#usage svg{width:36px;height:36px;transform:rotate(-90deg);fill:none;stroke:#343743;stroke-width:3.2}
 #usage .used{stroke:var(--accent);stroke-linecap:round;stroke-dasharray:0 100;transition:stroke-dasharray .4s}
 #limits{inset:62px max(16px,4vw) auto auto;width:min(330px,calc(100vw - 32px));margin:0;padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:#f5f6fb;box-shadow:0 14px 40px #000a}
 #limits h2{font-size:16px;margin:0 0 14px}
@@ -113,8 +114,7 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
  .tabs svg{display:none}
  #awake{margin-left:0}
  #awake:not([hidden])~#status{margin-left:0;width:12px}
- #usage span{display:none}
- body[data-view=chat] #usage:not([hidden]){margin-left:0;padding:4px;gap:5px}
+ body[data-view=chat] #usage:not([hidden]){margin-left:0}
  body[data-view=chat] #usage:not([hidden])+#status{margin-left:0;width:12px}
 }
 @media(max-width:380px){
