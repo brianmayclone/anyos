@@ -3551,8 +3551,11 @@ impl Compiler {
             let proto_idx = self.add_const(Constant::String(String::from("prototype").into()));
             self.emit(Op::GetPropNamed(proto_idx)); // [..., Constructor, Constructor.prototype]
             self.emit(Op::LoadLocal(super_slot)); // [..., Constructor, Constructor.prototype, SuperClass]
+            // `extends null` means a prototype without a prototype.
+            let none = self.emit(Op::JumpIfNullish(0));
             let proto_idx2 = self.add_const(Constant::String(String::from("prototype").into()));
             self.emit(Op::GetPropNamed(proto_idx2)); // [..., Constructor, Constructor.prototype, SuperClass.prototype]
+            self.patch_jump(none);
                                                      // Set Constructor.prototype.__proto__ = SuperClass.prototype
             let proto_key_idx = self.add_const(Constant::String(String::from("__proto__").into()));
             self.emit(Op::SetPropNamed(proto_key_idx)); // [..., Constructor, SuperClass.prototype]

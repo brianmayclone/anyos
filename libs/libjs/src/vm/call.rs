@@ -1574,6 +1574,10 @@ impl Vm {
                     self.throw_from_call(exc);
                 }
             }
+            JsValue::Null => {
+                let exc = self.make_type_error("Super constructor null is not a constructor");
+                self.throw_from_call(exc);
+            }
             _ => {
                 let mut stack_info = alloc::string::String::new();
                 for (fi, frame) in self.frames.iter().rev().take(6).enumerate() {
@@ -1585,7 +1589,6 @@ impl Vm {
                 }
                 let super_type = match &super_ctor {
                     JsValue::Undefined => "undefined",
-                    JsValue::Null => "null",
                     JsValue::Object(_) => "object",
                     JsValue::String(_) => "string",
                     JsValue::Number(_) => "number",

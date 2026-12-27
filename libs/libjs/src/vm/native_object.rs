@@ -1152,7 +1152,7 @@ pub(crate) fn set_prototype_of_internal(
     new_proto: Option<Rc<RefCell<JsObject>>>,
 ) -> bool {
     let current = obj.borrow().prototype.clone();
-    if prototype_slots_equal(&current, &new_proto) {
+    if new_proto.is_some() && prototype_slots_equal(&current, &new_proto) {
         return true;
     }
     if Rc::ptr_eq(obj, &vm.object_proto) {
@@ -1163,6 +1163,13 @@ pub(crate) fn set_prototype_of_internal(
     }
     {
         let mut o = obj.borrow_mut();
+        // An empty slot alone stands for the usual prototype.
+        if new_proto.is_none() {
+            o.properties.insert(String::from(HIDDEN_NULL_PROTO), Property::hidden(JsValue::Bool(true)));
+        } else {
+            o.properties.remove(HIDDEN_NULL_PROTO);
+            o.properties.remove(HIDDEN_PROTO_OVERRIDE);
+        }
         o.prototype = new_proto;
         // Prototype change reshapes the property-resolution chain — any
         // inline cache that observed the old prototype must be invalidated.

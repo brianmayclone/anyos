@@ -63,3 +63,27 @@ fn sorting_moves_undefined_and_holes_to_the_end() {
     check("const a = ['z', undefined, , 'b', 10, 9]; a.sort(); [a.join(), a.length, 4 in a, 5 in a].join('|')", "10,9,b,z,,|6|true|false");
     check("const a = [3, undefined, , 1]; a.sort((x, y) => x - y); [a.join(), 2 in a, 3 in a].join('|')", "1,3,,|true|false");
 }
+
+#[test]
+fn a_class_can_extend_null() {
+    check(r#"
+        const N = class E extends null {
+            static make() { return Object.create(E.prototype) } hi() { return 'hi' }
+            constructor(v) { const o = Object.create(new.target.prototype); o.v = v; return o }
+        };
+        const o = new N(3), bare = class extends null {};
+        let failed; try { new bare() } catch (e) { failed = e instanceof TypeError }
+        [Object.getPrototypeOf(N.prototype), Object.getPrototypeOf(N) === Function.prototype, o.v, o.hi(), N.make().hi(),
+            o instanceof N, 'toString' in o, failed].join()
+    "#, ",true,3,hi,hi,true,false,true");
+}
+
+#[test]
+fn an_object_can_lose_its_prototype() {
+    check(r#"
+        const a = {}, b = { x: 1 }; a.__proto__ = null; Object.setPrototypeOf(b, null);
+        const before = [a, b, { __proto__: null, y: 2 }].map(o => [Object.getPrototypeOf(o), 'toString' in o, Object.keys(o)].join('/')).join(' ');
+        Reflect.setPrototypeOf(a, { z: 3 }); Object.setPrototypeOf(b, Object.prototype);
+        before + ' ' + a.z + typeof b.toString + (Object.getPrototypeOf(b) === Object.prototype)
+    "#, "/false/ /false/x /false/y 3functiontrue");
+}
