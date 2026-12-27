@@ -337,7 +337,9 @@ fn render(dir: &str, Catalog { packages, moved, complete }: &Catalog) -> Result<
         };
         let general = general(dir, &p.id);
         let present = if general { apps.contains_key(&p.id) } else { installed(dir, p) };
-        let supported = general || launchable(p);
+        // The fixed profiles lose data or are for test accounts only. They open
+        // what is installed already, but nothing new is offered for them.
+        let supported = general || (present && launchable(p));
         // The same publisher offers a newer version.
         let update = general && apps.get(&p.id).is_some_and(|app| p.code > app.code && p.signer == app.signer);
         updates += usize::from(present && update);
@@ -632,6 +634,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     };
     let file = path(&dir, id);
     match action {
+        "install" if !crate::apps::ready() => return Err(crate::apps::NO_RUNTIME.into()),
         "install" if general(&dir, id) => install(&dir, Some(packages), p)?,
         "install" => {
             if !installed(&dir, p) {
