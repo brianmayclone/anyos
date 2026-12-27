@@ -56,7 +56,7 @@ static long raw(long n, long a, long b, long c, long d, long e, long f) {
 static int closed(long r) { return r == -1 || r == -13 || r == -38 || r == -3; }
 #endif
 
-static int folder, own_file, readable, mapped_fd, pipes[2]; /* opened before */
+static int folder, own_file, readable, mapped_fd, datagrams, pipes[2]; /* opened before */
 static char *mapped;
 
 static void files(void) {
@@ -103,6 +103,8 @@ static void files(void) {
 
 static void others(int parent, uint16_t port) {
   int pair[2]; char c = 0;
+  struct sockaddr_in far = {.sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = htonl(0x0a000202)}; struct iovec one = {"x", 1}; struct msghdr message = {.msg_name = &far, .msg_namelen = sizeof far, .msg_iov = &one, .msg_iovlen = 1};
+  REFUSED(sendmsg(datagrams, &message, 0)); REFUSED(sendto(datagrams, "x", 1, 0, (void *)&far, sizeof far));
   REFUSED(socket(AF_INET, SOCK_STREAM, 0)); REFUSED(socket(AF_INET, SOCK_DGRAM, 0)); REFUSED(socket(AF_INET6, SOCK_STREAM, 0)); REFUSED(socket(AF_UNIX, SOCK_STREAM, 0));
   CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0 && write(pair[0], "x", 1) == 1 && read(pair[1], &c, 1) == 1 && c == 'x');
   struct sockaddr_in home = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -166,12 +168,27 @@ static int servers(int parent, uint16_t port) {
   CHECK(!rename(in("net/new"), in("net/other")) && access(in("net/new"), F_OK) == -1 && !mkdir(in("net/sub"), 0700) && put(in("net/sub/one"), "one") && !rename(in("net/sub/one"), in("net/one")) && !unlink(in("net/one")) && !rmdir(in("net/sub")));
   int fd = open(in("net/other"), O_RDWR); CHECK(fd >= 0 && !ftruncate(fd, 1) && !fsync(fd)); close(fd);
   struct sockaddr_in home = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-  int s = socket(AF_INET, SOCK_STREAM, 0); CHECK(s >= 0 && !connect(s, (void *)&home, sizeof home)); close(s); s = socket(AF_INET, SOCK_DGRAM, 0); CHECK(s >= 0 && sendto(s, "x", 1, 0, (void *)&home, sizeof home) == 1); close(s);
+  /* Other computers, whether they answer or not. This one is closed, by each of its names and each way to send. */
+  struct sockaddr_in away = home; away.sin_addr.s_addr = htonl(0x0a000202); struct sockaddr_in6 six = {.sin6_family = AF_INET6, .sin6_port = home.sin_port};
+  int s = socket(AF_INET, SOCK_STREAM, 0); CHECK(s >= 0 && !fcntl(s, F_SETFL, O_NONBLOCK)); errno = 0; CHECK(!connect(s, (void *)&away, sizeof away) || errno == EINPROGRESS || errno == ECONNREFUSED); close(s);
+  s = socket(AF_INET, SOCK_DGRAM, 0); CHECK(s >= 0 && sendto(s, "x", 1, 0, (void *)&away, sizeof away) == 1); struct iovec one = {"x", 1}; struct msghdr message = {.msg_name = &away, .msg_namelen = sizeof away, .msg_iov = &one, .msg_iovlen = 1}; CHECK(sendmsg(s, &message, 0) == 1); message.msg_name = &home;
+  const uint32_t here[] = {INADDR_LOOPBACK, 0x7f010203, 0};
+  for (int i = 0; i < 3; i++) {
+    home.sin_addr.s_addr = htonl(here[i]); int t = socket(AF_INET, SOCK_STREAM, 0); CHECK(connect(t, (void *)&home, sizeof home) == -1 && errno == ENETUNREACH); close(t);
+    CHECK(connect(s, (void *)&home, sizeof home) == -1 && sendto(s, "x", 1, 0, (void *)&home, sizeof home) == -1 && sendmsg(s, &message, 0) == -1);
+    memset(&six.sin6_addr, 0, 16); if (i < 2) { memset(six.sin6_addr.s6_addr + 10, 255, 2); memcpy(six.sin6_addr.s6_addr + 12, &home.sin_addr, 4); } else six.sin6_addr.s6_addr[15] = 1;
+    t = socket(AF_INET6, SOCK_STREAM, 0); CHECK(t == -1 || (connect(t, (void *)&six, sizeof six) == -1 && errno != ECONNREFUSED)); close(t); t = socket(AF_INET6, SOCK_DGRAM, 0); CHECK(t == -1 || sendto(t, "x", 1, 0, (void *)&six, sizeof six) == -1); close(t);
+  }
+  close(s);
   /* Out of its folder: over names, steps back, links that were there before. */
   REFUSED(open(in("free-too"), O_WRONLY | O_CREAT, 0600)); REFUSED(open(in("app/data"), O_RDWR)); REFUSED(open(in("home/Documents/page.html"), O_RDONLY)); REFUSED(open(in("netX"), O_WRONLY | O_CREAT, 0600));
   REFUSED(open(in("net/out/page.html"), O_RDONLY)); REFUSED(open(in("net/out/page.html"), O_RDWR)); REFUSED(open(in("net/out/made"), O_WRONLY | O_CREAT, 0600)); REFUSED(open(in("net/file"), O_RDWR)); REFUSED(open(in("net/../home/.ssh/key"), O_RDONLY));
   REFUSED(unlink(in("net/out/page.html"))); REFUSED(unlink(in("app/data"))); REFUSED(unlink(in("net/../app/data"))); REFUSED(rmdir(in("empty"))); REFUSED(rmdir(in("net/out/empty"))); REFUSED(mkdir(in("net/out/made"), 0700)); REFUSED(mkdir(in("made"), 0700));
   REFUSED(rename(in("net/out/page.html"), in("net/taken"))); REFUSED(rename(in("home/.ssh/key"), in("net/taken"))); REFUSED(rename(in("net/other"), in("app/data"))); REFUSED(rename(in("net/other"), in("net/out/made")));
+  /* Links that lead out, to a file, to nothing and to a folder: what they name stays as it was, see the parent. */
+  CHECK(open(in("net/file"), O_WRONLY | O_CREAT | O_TRUNC, 0600) == -1 && open(in("net/nothing"), O_WRONLY | O_CREAT | O_TRUNC, 0600) == -1 && open(in("net/nothing"), O_WRONLY | O_CREAT | O_EXCL, 0600) == -1);
+  CHECK(mkdir(in("net/nothing"), 0700) == -1 && mkdir(in("net/out"), 0700) == -1 && mkdir(in("net/file"), 0700) == -1);
+  CHECK(put(in("net/a"), "a") && put(in("net/b"), "b") && put(in("net/c"), "c")); rename(in("net/a"), in("net/file2")); rename(in("net/b"), in("net/nothing2")); rename(in("net/c"), in("net/out2"));
   REFUSED(rename(in("net/out"), in("net/in"))); REFUSED(rename(in("net/folder"), in("net/moved"))); REFUSED(rename(in("net"), in("net2"))); REFUSED(symlink("../home", in("net/way"))); REFUSED(link(in("home/.ssh/key"), in("net/hard"))); REFUSED(link(in("net/other"), in("net/hard")));
   REFUSED(unlink(in("pipe"))); REFUSED(unlink(in("socket"))); REFUSED(rename(in("socket"), in("net/socket"))); REFUSED(chmod(in("app/data"), 0777)); REFUSED(truncate(in("app/data"), 0));
   /* Nobody is served, and other programs stay out of reach. */
@@ -190,6 +207,7 @@ static int inside(int parent, uint16_t port) {
   CHECK(own_file >= 0 && readable >= 0 && folder >= 0 && mapped != MAP_FAILED && pipe(pipes) == 0);
   /* The same calls work before, so the refusals mean something. */
   CHECK(holds(open(in("profile/secret"), O_RDONLY), "secret") && holds(open(in("app/link"), O_RDONLY), "secret") && holds(open(in("app/folder/secret"), O_RDONLY), "secret"));
+  datagrams = socket(AF_INET, SOCK_DGRAM, 0); CHECK(datagrams >= 0);
   int s = socket(AF_INET, SOCK_STREAM, 0); CHECK(s >= 0); close(s); mach_port_t found = 0; CHECK(bootstrap_look_up(bootstrap_port, "org.anyos.mxe.confined", &found) == 0); CHECK(kill(parent, 0) == 0);
   pthread_t old, new; pthread_mutex_lock(&gate); CHECK(pthread_create(&old, 0, earlier, 0) == 0);
   char *error = 0, app[600], profile[600]; strcpy(app, in("app")); strcpy(profile, in("profile"));
@@ -229,10 +247,12 @@ int main(int argc, char **argv) {
   CHECK(put(in("home/.gnupg/key"), "secret") && put(in("home/.config/key"), "secret") && put(in("home/Documents/page.html"), "page"));
   CHECK(!symlink("../.ssh/key", in("home/Documents/link")) && !symlink("../Library", in("home/Documents/folder")));
   fflush(stdout); child = fork(); if (!child) _exit(local_files()); CHECK(waitpid(child, &status, 0) == child && status == 0);
-  CHECK(!mkdir(in("net"), 0755) && !mkdir(in("net/folder"), 0755) && !mkdir(in("home/Documents/empty"), 0755) && !symlink("../home/Documents", in("net/out")) && !symlink("../app/data", in("net/file")));
+  CHECK(!mkdir(in("net"), 0755) && !mkdir(in("net/folder"), 0755) && !mkdir(in("home/Documents/empty"), 0755) && !symlink("../home/Documents", in("net/out")) && !symlink("../app/data", in("net/file")) && !symlink("../home/nothing", in("net/nothing")));
+  CHECK(!symlink("../app/data", in("net/file2")) && !symlink("../home/nothing", in("net/nothing2")) && !symlink("../home/Documents", in("net/out2")));
   int served = socket(AF_UNIX, SOCK_STREAM, 0); struct sockaddr_un name = {.sun_family = AF_UNIX}; strcpy(name.sun_path, in("socket")); CHECK(!bind(served, (void *)&name, sizeof name) && !listen(served, 1));
   fflush(stdout); child = fork(); if (!child) _exit(servers(parent, ntohs(a.sin_port))); CHECK(waitpid(child, &status, 0) == child && status == 0);
   CHECK(holds(open(in("app/data"), O_RDONLY), "data") && holds(open(in("home/Documents/page.html"), O_RDONLY), "page") && holds(open(in("home/.ssh/key"), O_RDONLY), "secret") && !access(in("empty"), F_OK) && !access(in("pipe"), F_OK) && access(in("net/taken"), F_OK) == -1);
+  CHECK(access(in("home/nothing"), F_OK) == -1 && access(in("home/Documents/c"), F_OK) == -1 && access(in("home/Documents/out2"), F_OK) == -1);
   CHECK(put(in("free"), "free")); /* only the child is confined */
   printf("outside: %d checks, %d failures\n", checks, failures); return failures != 0;
 }

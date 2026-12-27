@@ -462,6 +462,22 @@ impl NetConfig {
         }
     }
 
+    /// Whether a packet to this address stays on this computer. 0.0.0.0 is
+    /// taken for it by programs that connect.
+    pub fn stays_here(&self, target: Ipv4Addr) -> bool {
+        target.0[0] == 127 || target.0[0] == 0 || target == self.ip
+    }
+
+    /// The same for IPv6, also for an IPv4 address inside of one.
+    pub fn stays_here_v6(&self, target: Ipv6Addr) -> bool {
+        let a = &target.0;
+        target.is_loopback()
+            || target.is_unspecified()
+            || target == self.ipv6_addr
+            || target == self.ipv6_link_local
+            || (a[..10] == [0; 10] && matches!([a[10], a[11]], [0, 0] | [0xff, 0xff]) && self.stays_here(Ipv4Addr([a[12], a[13], a[14], a[15]])))
+    }
+
     /// Check if an IPv4 address is in the local subnet
     pub fn is_local(&self, target: Ipv4Addr) -> bool {
         let local_net = self.ip.to_u32() & self.mask.to_u32();

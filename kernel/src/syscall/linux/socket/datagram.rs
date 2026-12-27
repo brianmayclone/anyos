@@ -58,6 +58,9 @@ pub(super) fn destination_v6(entry: &LinuxSocketEntry, ptr: u64, len: u64) -> Re
 }
 
 pub(super) fn has_route_v6(ip: Ipv6Addr) -> bool {
+    if crate::task::confinement::current().is_some() && crate::net::namespace::current().config().stays_here_v6(ip) {
+        return false;
+    }
     if let Some(ip) = dual_stack::embedded(ip) {
         return udp_has_route(ip);
     }

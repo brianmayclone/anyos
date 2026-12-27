@@ -63,19 +63,29 @@ impl Confinement {
         Some(Arc::new(Self { rules, internet }))
     }
 
-    fn rule(&self, path: &str) -> Option<&(String, Access)> {
+    /// The folder that gives a right to this name, and the right. A rule gives
+    /// it only in its own spelling. One that takes it away again, for the same
+    /// folder or one further inside, holds for each spelling.
+    fn rule(&self, path: &str) -> Option<(&str, Access)> {
         if !plain(path) {
             return None;
         }
-        self.rules
+        let (folder, given) = self
+            .rules
             .iter()
-            .filter(|(folder, access)| if *access == Access::None { within_any_case(path, folder) } else { within(path, folder) })
-            // Of two rules for the same folder, the one that allows less.
-            .max_by_key(|(folder, access)| (folder.len(), core::cmp::Reverse(*access)))
+            .filter(|(folder, access)| *access != Access::None && within(path, folder))
+            .max_by_key(|(folder, access)| (depth(folder), core::cmp::Reverse(*access)))?;
+        let left = self
+            .rules
+            .iter()
+            .filter(|(inner, access)| access < given && depth(inner) >= depth(folder) && within_any_case(path, inner))
+            .map(|(_, access)| *access)
+            .min();
+        Some((folder, left.unwrap_or(*given)))
     }
 
     pub fn may_read(&self, path: &str) -> bool {
-        self.rule(path).is_some_and(|(_, access)| *access >= Access::Read)
+        self.rule(path).is_some_and(|(_, access)| access >= Access::Read)
     }
 
     /// What is inside of a folder with this right, not the folder itself.
@@ -83,8 +93,7 @@ impl Confinement {
     /// link the rules would be about another place than the change.
     pub fn may_change(&self, path: &str, is_link: impl Fn(&str) -> bool) -> bool {
         let Some((folder, Access::Change)) = self.rule(path) else { return false };
-        let inside = path[folder.len()..].trim_matches('/');
-        if inside.is_empty() {
+        if depth(&path[folder.len()..]) == 0 {
             return false;
         }
         let end = path.trim_end_matches('/').len();
@@ -102,19 +111,26 @@ impl Drop for Confinement {
     }
 }
 
+fn parts(path: &str) -> impl Iterator<Item = &str> {
+    path.split('/').filter(|part| !part.is_empty() && *part != ".")
+}
+
+fn depth(path: &str) -> usize {
+    parts(path).count()
+}
+
 fn within(path: &str, folder: &str) -> bool {
     path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// The volume finds a name in any case, so a rule that forbids has to hold for
-/// each spelling. One that allows only holds for its own.
+/// The volume finds a name in any case.
 fn within_any_case(path: &str, folder: &str) -> bool {
     let same = |a: &str, b: &str| {
         a.chars().flat_map(char::to_uppercase).eq(b.chars().flat_map(char::to_uppercase))
             || a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
     };
-    let mut parts = path.split('/').filter(|p| !p.is_empty() && *p != ".");
-    folder.split('/').filter(|p| !p.is_empty()).all(|wanted| parts.next().is_some_and(|part| same(part, wanted)))
+    let mut there = parts(path);
+    parts(folder).all(|wanted| there.next().is_some_and(|part| same(part, wanted)))
 }
 
 /// Absolute, without steps back.

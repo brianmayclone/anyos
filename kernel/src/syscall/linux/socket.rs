@@ -73,7 +73,13 @@ const EADDRINUSE: i32 = 98;
 /// an off-link datagram cannot be queued. Reporting EAGAIN after waiting
 /// for an ARP reply from 0.0.0.0 leaves nonblocking resolvers retrying
 /// indefinitely because the same socket polls writable.
+/// All ways to a destination ask this or `datagram::has_route_v6`. Confined
+/// programs get no way to this computer: services that trust their own
+/// computer, such as displays of Linux programs, listen there.
 fn udp_has_route(dst: Ipv4Addr) -> bool {
+    if crate::task::confinement::current().is_some() && (crate::net::namespace::current().config().stays_here(dst) || crate::net::links::own(dst)) {
+        return false;
+    }
     if dst.0[0] == 127 { return crate::net::namespace::current().loopback_up(); }
     if dst == Ipv4Addr::BROADCAST || dst.is_multicast() {
         return true;
@@ -974,6 +980,9 @@ pub(super) fn linux_sendmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
         Ok(v) => v,
         Err(errno) => return linux_err(errno),
     };
+    if msg.name != 0 && crate::task::confinement::current().is_some_and(|own| !own.has_internet()) {
+        return linux_err(EPERM);
+    }
     if let LinuxSocketState::UnixPair { tx, packet, .. } = entry.state {
         if packet || msg.capacity != 0 {
             return rights::send(fd, tx, &msg, flags, packet).unwrap_or_else(linux_err);
