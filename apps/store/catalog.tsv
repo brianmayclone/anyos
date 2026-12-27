@@ -129,3 +129,15 @@ tested	tuxpaint	Tux Paint	graphics	Painting program for children.	org.tuxpaint.T
 tested	vim-gui-common	GVim	utils	Vim in a window of its own.	gvim,vim-gtk3
 tested	wesnoth	Battle for Wesnoth	games	Turn-based strategy game with campaigns.	org.wesnoth.Wesnoth
 limited	wxmaxima	wxMaxima	education	Computer algebra. It opens, but does not calculate yet.	io.github.wxmaxima_developers.wxMaxima
+tested	ardour	Ardour	audio	Record, cut and mix music on several tracks.	ardour7
+limited	flightgear	FlightGear	games	Flight simulator. Far too slow without a graphics card.	org.flightgear.FlightGear
+tested	hedgewars	Hedgewars	games	Turn-based battles between teams of hedgehogs.	hedgewars
+tested	kstars	KStars	education	Star map that finds planets and stars.	org.kde.kstars
+tested	librecad	LibreCAD	graphics	Draw technical plans in 2D.	org.librecad.librecad
+limited	lyx	LyX	office	Write long documents. There is no PDF output without LaTeX.	org.lyx.LyX
+tested	meshlab	MeshLab	graphics	Edit and refine 3D models.	net.meshlab.MeshLab
+limited	mixxx	Mixxx	audio	DJ program. Start a track with the D key, a click on Play stops at once.	org.mixxx.Mixxx
+tested	prusa-slicer	PrusaSlicer	graphics	Prepare 3D models for a 3D printer.	prusaslicer,com.prusa3d.PrusaSlicer
+limited	rosegarden	Rosegarden	audio	Write and arrange music. It opens, but does not play yet.	com.rosegardenmusic.rosegarden
+tested	solvespace	SolveSpace	graphics	Design parts in 2D and 3D with exact measurements.	com.solvespace.SolveSpace
+tested	supertux	SuperTux	games	Jump and run with the penguin Tux.	org.supertuxproject.SuperTux
