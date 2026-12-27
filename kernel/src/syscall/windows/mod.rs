@@ -2511,6 +2511,13 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
             INVALID_HANDLE_VALUE
         });
     }
+    // The attributes that belong to a new file from the start.
+    let marks = stack_arg(regs, 6).unwrap_or(0) as u32 & 0x27;
+    if creation == CREATE_ALWAYS && files::would_unhide(name_ptr, marks, wide) {
+        trace::answered("open", &name, 5);
+        write_user_u32(last_error_address(), 5); // ERROR_ACCESS_DENIED
+        return INVALID_HANDLE_VALUE;
+    }
     // FILE_FLAG_OPEN_REPARSE_POINT addresses a link instead of its target.
     let link = if creation == OPEN_EXISTING && stack_arg(regs, 6).unwrap_or(0) & 0x0020_0000 != 0 {
         files::open_reparse_point(&name, desired_access, regs.r8 as u32)
@@ -2523,9 +2530,7 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     };
     match opened {
         Ok((handle, info)) => {
-            // Read-only, hidden and system belong to a new file from the start.
-            // This handle keeps the access it was opened with.
-            let marks = stack_arg(regs, 6).unwrap_or(0) as u32 & 0x27;
+            // Only for a new file. This handle keeps the access it was opened with.
             if info == FILE_CREATED && marks & 7 != 0 {
                 let _ = files::set_attributes(name_ptr, marks, wide);
             }

@@ -311,6 +311,15 @@ pub(super) fn attributes_ex(ptr: u64, level: u32, out: u64) -> Result<u64, u32> 
     Ok(1)
 }
 
+/// CREATE_ALWAYS replaces a hidden or a system file only if the program
+/// names the same attribute. Otherwise it would lose it without a word.
+pub(super) fn would_unhide(ptr: u64, marks: u32, wide: bool) -> bool {
+    const HIDDEN_OR_SYSTEM: u32 = 6;
+    query_path(ptr, wide)
+        .and_then(|path| query_stat(&path))
+        .is_ok_and(|stat| u32::from(stat.dos_attrs) & HIDDEN_OR_SYSTEM & !marks != 0)
+}
+
 pub(super) fn set_attributes(ptr: u64, attrs: u32, wide: bool) -> Result<u64, u32> {
     set_path_attributes(&query_path(ptr, wide)?, attrs)
 }
