@@ -3251,6 +3251,9 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
             .get(slot_id as usize)
             .and_then(|e| e.as_ref())
             .ok_or(FsError::BadFd)?;
+        if extent::lost(file) {
+            return Err(FsError::BadFd);
+        }
         let fs_id = file.fs_id;
         let path = ReadPath::snapshot(&file.path);
         let backend = match fs_id {
@@ -3444,7 +3447,7 @@ pub(crate) fn try_read_user(
     }
     let state = vfs.as_mut()?;
     let file = state.open_files.get(slot as usize)?.as_ref()?;
-    if file.fs_id != 3 || state.pending_for(&file.path).next().is_some()
+    if file.fs_id != 3 || file.path_retired || state.pending_for(&file.path).next().is_some()
         || file_pages::stored(&file.path)
     {
         return None;
@@ -4342,7 +4345,13 @@ fn try_read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsErr
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_mut_ptr(), buf.len(), false) { return result; }
     if let Some(result) = smb::read(slot_id, None, buf) { return result; }
-    match prepare_detached_read(slot_id, buf.len())? {
+    #[cfg(feature = "kunit")]
+    extent_test::reads(slot_id);
+    let prepared = prepare_detached_read(slot_id, buf.len());
+    // `retire` marks the description before its content is in memory.
+    #[cfg(target_arch = "x86_64")]
+    if prepared.is_err() && shm::leaving(slot_id) != before { return Err(FsError::Busy); }
+    match prepared? {
         DetachedReadPrep::Eof => return Ok(0),
         DetachedReadPrep::Changed => return Err(FsError::Busy),
         DetachedReadPrep::Ready(plan) => {
@@ -4559,6 +4568,9 @@ fn try_read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Res
     {
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
         let file = state.open_files[slot_id as usize].as_ref().ok_or(FsError::BadFd)?;
+        if extent::lost(file) {
+            return Err(FsError::BadFd);
+        }
         if matches!(file.fs_id, 2 | 7) {
             if offset >= file.size {
                 return Ok(0);
@@ -5470,6 +5482,8 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     if let Some(plan) = prepare_detached_delete(path)? {
         let exfat = matches!(&plan.backend, DetachedDeleteBackend::ExFat(_));
         let _gate = extent::gate(path);
+        #[cfg(target_arch = "x86_64")]
+        let _leaving = shm::content_leaves(path);
         execute_detached_delete(plan)?;
         if exfat {
             #[cfg(target_arch = "x86_64")]
@@ -5575,6 +5589,8 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     sync_open_exfat_path(new_path, false)?;
     if let Some(plan) = prepare_detached_rename(old_path, new_path)? {
         let _gate = extent::gates(old_path, new_path);
+        #[cfg(target_arch = "x86_64")]
+        let _leaving = (!old_path.eq_ignore_ascii_case(new_path)).then(|| shm::content_leaves(new_path));
         execute_detached_rename(plan)?;
         retarget_open_exfat_paths_after_rename(old_path, new_path);
         return Ok(());

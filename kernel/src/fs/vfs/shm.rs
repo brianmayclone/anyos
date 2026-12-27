@@ -345,13 +345,27 @@ pub(super) fn leaving(slot: u32) -> u32 {
     }
 }
 
-struct Leaving(Vec<u32>);
+pub(super) struct Leaving(Vec<u32>);
 
 impl Leaving {
-    fn start(slots: Vec<u32>) -> Self {
-        for &slot in &slots { LEAVING[slot as usize].fetch_add(1, Ordering::SeqCst); }
+    /// One that `retire` has marked already stays its own.
+    fn start(mut slots: Vec<u32>) -> Self {
+        slots.retain(|&slot| {
+            let count = &LEAVING[slot as usize];
+            let now = count.load(Ordering::SeqCst);
+            now & 1 == 0 && count.compare_exchange(now, now + 1, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+        });
         Self(slots)
     }
+}
+
+/// The content of this file goes away without a copy, and its clusters get
+/// free. A read that has begun must not return what is in them afterwards.
+/// Call it with the gate held, and keep it until the descriptions are marked.
+pub(super) fn content_leaves(path: &str) -> Leaving {
+    let slots = vfs_lock().as_ref().map_or(Vec::new(), |state| state.open_files.iter().flatten()
+        .filter(|file| super::extent::same_name(file, path)).map(|file| file.fd).collect());
+    Leaving::start(slots)
 }
 
 impl Drop for Leaving {

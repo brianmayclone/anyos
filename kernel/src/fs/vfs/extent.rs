@@ -156,6 +156,12 @@ pub(super) fn removed(state: &VfsState, slot: FileDescriptor) -> bool {
         .is_some_and(|file| file.shm.is_some() || file.path_retired && matches!(file.fs_id, 3 | 6))
 }
 
+/// Whether nothing of the content is left for an open file. Its clusters can
+/// belong to another file by now.
+pub(super) fn lost(file: &OpenFile) -> bool {
+    file.path_retired && file.shm.is_none() && matches!(file.fs_id, 3 | 6)
+}
+
 fn appends(state: &VfsState, slot: FileDescriptor) -> bool {
     state.open_files.get(slot as usize).and_then(Option::as_ref)
         .is_some_and(|file| file.flags.append && matches!(file.fs_id, 3 | 6))

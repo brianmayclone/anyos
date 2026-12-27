@@ -274,6 +274,11 @@ const REMOVED: u32 = 5;
 const CHECK: u32 = 6;
 const CHECKED: u32 = 7;
 const GONE: u32 = 8;
+const READ: u32 = 9;
+const READING: u32 = 10;
+const KEEP: u32 = 11;
+const KEPT: u32 = 12;
+const FREED: u32 = 13;
 
 /// The thread that runs the tests cannot sleep, so look at the clock.
 fn until(limit: u32, done: impl Fn() -> bool) -> bool {
@@ -389,10 +394,20 @@ fn write_some(path: &str, at: u64) -> Result<(), FsError> {
 /// The clusters are free, but the descriptions do not know it yet. Give them
 /// to another file before somebody writes.
 pub(super) fn removed() {
+    if STEP.compare_exchange(KEPT, FREED, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+        until(30, || JOB.lock().busy == 0);
+    }
     if STEP.load(Ordering::Acquire) != REMOVE { return; }
     if let Err(e) = fill(&format!("{MOUNT}/rest")) { crate::serial_println!("    filling: {:?}", e); }
     STEP.store(REMOVED, Ordering::Release);
     until(30, || JOB.lock().busy == 0);
+}
+
+/// A read has begun and does not know its clusters yet. Let the file go away.
+pub(super) fn reads(slot: FileDescriptor) {
+    if STEP.load(Ordering::Acquire) != KEEP || JOB.lock().next != slot as usize { return; }
+    STEP.store(KEPT, Ordering::Release);
+    until(3000, || STEP.load(Ordering::Acquire) != KEPT);
 }
 
 extern "C" fn late_writer() {
@@ -580,6 +595,129 @@ fn write_to_nothing(remove: impl Fn(&str) -> Result<(), FsError>) -> Result<(), 
     Ok(())
 }
 
+/// Read through a description whose content has nobody any more. Its clusters
+/// belong to another file by then.
+fn read_from_nothing(remove: impl Fn(&str) -> Result<(), FsError>) -> Result<(), String> {
+    let fail = |e: FsError| format!("{e:?}");
+    let path = format!("{MOUNT}/unread");
+    let fd = open(&path, FileFlags { read: true, write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    write_back(fd, &[2; 20000]).map_err(fail)?;
+    fdatasync(fd).map_err(fail)?;
+    lseek(fd, 0, 0).map_err(fail)?;
+    // One that reads all the time, also at the very moment of the removal.
+    *JOB.lock() = Job { append: false, path: String::new(), order: Vec::new(), next: fd as usize, busy: 1, failed: None, seed: 0 };
+    STEP.store(READ, Ordering::Release);
+    scheduler::spawn_worker(steady_reader, 100, "kunit/extent");
+    let began = until(3000, || STEP.load(Ordering::Acquire) != READ);
+    let removed = remove(&path);
+    let filled = fill(&format!("{MOUNT}/rest"));
+    crate::fs::blockcache::writeback_flush(DISK);
+    let mut data = vec![0; 20000];
+    let results = [read_at(fd, 0, &mut data[..512]), read_at(fd, 4096, &mut data), super::read(fd, &mut data[..512]), super::read(fd, &mut data)];
+    STEP.store(IDLE, Ordering::Release);
+    let ended = until(3000, || JOB.lock().busy == 0);
+    let failed = JOB.lock().failed.take();
+    let closed = close(fd);
+    removed.map_err(fail)?;
+    filled.map_err(fail)?;
+    closed.map_err(fail)?;
+    if !began || !ended { return Err(format!("the reader hangs: {began} {ended}")); }
+    if data.contains(&9) { return Err(format!("reading returns another file: {results:?}")); }
+    if let Some(e) = failed { return Err(e); }
+    match results.iter().all(|result| matches!(result, Err(FsError::BadFd))) {
+        true => Ok(()),
+        false => Err(format!("reading from nothing: {results:?}")),
+    }
+}
+
+/// Reads until the test is over. It may get the old content or an error.
+extern "C" fn steady_reader() {
+    let fd = JOB.lock().next as FileDescriptor;
+    let (mut data, mut failed) = (vec![0; 8192], None);
+    while STEP.load(Ordering::Acquire) != IDLE {
+        let result = read_at(fd, 0, &mut data);
+        if STEP.compare_exchange(READ, READING, Ordering::AcqRel, Ordering::Relaxed).is_ok() && result.is_err() {
+            failed = Some(format!("the first read: {result:?}"));
+        }
+        if matches!(result, Ok(n) if data[..n].iter().any(|&byte| byte != 2)) {
+            failed = Some(String::from("a read beside the removal returned another file"));
+            break;
+        }
+        // The others need the processor too.
+        scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
+    }
+    let mut job = JOB.lock();
+    job.failed = failed;
+    job.busy -= 1;
+    drop(job);
+    scheduler::exit_current(0);
+}
+
+/// Reads once from the position of the file, beside its removal.
+#[cfg(target_arch = "x86_64")]
+extern "C" fn keeping_reader() {
+    let fd = JOB.lock().next as FileDescriptor;
+    let mut data = vec![0; 8192];
+    let result = super::read(fd, &mut data);
+    let mut job = JOB.lock();
+    if !matches!(result, Ok(n) if n > 0 && data[..n].iter().all(|&byte| byte == 2)) {
+        job.failed = Some(format!("a read beside the removal: {result:?}"));
+    }
+    job.busy -= 1;
+    drop(job);
+    scheduler::exit_current(0);
+}
+
+/// Programs that have a file open keep its content, also while it goes away.
+#[cfg(target_arch = "x86_64")]
+fn read_what_is_kept(remove: impl Fn(&str) -> Result<(), FsError>) -> Result<(), String> {
+    let fail = |e: FsError| format!("{e:?}");
+    let path = format!("{MOUNT}/unread");
+    let fd = open(&path, FileFlags { read: true, write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    write_back(fd, &[2; 20000]).map_err(fail)?;
+    fdatasync(fd).map_err(fail)?;
+    lseek(fd, 0, 0).map_err(fail)?;
+    *JOB.lock() = Job { append: false, path: String::new(), order: Vec::new(), next: fd as usize, busy: 1, failed: None, seed: 0 };
+    STEP.store(KEEP, Ordering::Release);
+    scheduler::spawn_worker(keeping_reader, 100, "kunit/extent");
+    let began = until(3000, || STEP.load(Ordering::Acquire) == KEPT);
+    let removed = remove(&path);
+    let between = STEP.swap(IDLE, Ordering::AcqRel) == FREED;
+    let ended = until(3000, || JOB.lock().busy == 0);
+    let failed = JOB.lock().failed.take();
+    let closed = close(fd);
+    removed.map_err(fail)?;
+    closed.map_err(fail)?;
+    if !began || !between || !ended { return Err(format!("no read beside the removal: {began} {between} {ended}")); }
+    failed.map_or(Ok(()), Err)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn read_beside_unlink() -> Result<(), String> {
+    read_what_is_kept(|path| shm::unlink(path))
+}
+
+#[cfg(target_arch = "x86_64")]
+fn read_beside_replacement() -> Result<(), String> {
+    read_what_is_kept(|path| {
+        let other = format!("{MOUNT}/other");
+        close(open(&other, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY })?)?;
+        shm::rename(&other, path)
+    })
+}
+
+fn read_after_removal() -> Result<(), String> {
+    read_from_nothing(|path| delete(path))
+}
+
+fn read_after_replacement() -> Result<(), String> {
+    read_from_nothing(|path| {
+        let other = format!("{MOUNT}/other");
+        close(open(&other, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY })?)?;
+        rename(&other, &path.replace("unread", "UNREAD"))
+    })
+}
+
 /// Returns the number of cases that went wrong.
 fn overwriting(seed: u64) -> usize {
     let mut wrong = 0;
@@ -619,6 +757,12 @@ fn overwriting(seed: u64) -> usize {
         (write_after_removal, "again"),
         (write_after_other_spelling, "again"),
         (write_after_replacement, "again"),
+        #[cfg(target_arch = "x86_64")]
+        (read_beside_unlink, "unread"),
+        #[cfg(target_arch = "x86_64")]
+        (read_beside_replacement, "unread"),
+        (read_after_removal, "unread"),
+        (read_after_replacement, "unread"),
         (write_after_rename, "moved"),
         (write_after_new_spelling, "a.txt"),
         (write_across_removal, "across"),
