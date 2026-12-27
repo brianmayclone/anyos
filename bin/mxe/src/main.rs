@@ -208,11 +208,7 @@ fn main() {
         }
         process::exit(1)
     }
-    // The tokenizer returns one char for each byte of the command line.
-    let words: Vec<String> = anyos_std::args::tokenize(raw)
-        .iter()
-        .map(|w| String::from_utf8_lossy(&w.chars().map(|c| c as u8).collect::<Vec<u8>>()).into_owned())
-        .collect();
+    let words = anyos_std::args::tokenize(raw);
     let words: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
     let result = match words[..] {
         ["run", _, ..] => process::exit(run(&words[1..])),

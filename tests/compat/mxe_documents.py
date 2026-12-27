@@ -49,11 +49,10 @@ def main():
     documents = [f"{PLACE}/Bild für Oma {n}.drp" for n in range(3)]
     for n, path in enumerate(documents):
         put(f"document{n}", b"x", path)
-    # The line after the name of the program is the path as it is, without quotation marks.
     script = "".join(f'mxe install "{PLACE}/{name}.app"\n' for name in ("Öffner", "Addresses"))
     for name in ("Öffner", "Addresses"):
-        script += f'mxe launch "/Applications/{name}.app" {documents[0]} &\nsleep 12\n'
-        script += "".join(f'mxe launch "/Applications/{name}.app" {d}\n' for d in documents[1:]) + "sleep 2\n"
+        script += f'mxe launch "/Applications/{name}.app" "{documents[0]}" &\nsleep 12\n'
+        script += "".join(f'mxe launch "/Applications/{name}.app" "{d}"\n' for d in documents[1:]) + "sleep 2\n"
     put("documents.sh", script.encode(), "/Users/Shared/documents.sh")
     disk = args.output / "test.qcow2"
     overlay(base, disk, files)

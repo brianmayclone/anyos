@@ -43,6 +43,8 @@ const ISSUER: &[u8] = b"\x06\x0a\x2a\x86\x48\x86\xf7\x63\x64\x06\x02\x06";
 const BAD: Error = Error::Damaged("signature");
 const CHANGED: Error = Error::Damaged("the program was changed after signing");
 const DEPTH: u32 = 6;
+/// Flag of a signature that the linker made.
+const LINKER: u32 = 0x2_0000;
 
 fn be32(data: &[u8], at: usize) -> Result<u32> {
     let bytes = data.get(at..).and_then(|d| d.get(..4)).ok_or(BAD)?;
@@ -215,14 +217,15 @@ impl Check<'_> {
             Err(_) if layout.is_none() && !self.volume.nodes[program].signature.is_empty() => parts.push(self.beside(program)?),
             Err(_) => return Err(Error::Unsupported("nested code without a signature")),
         }
-        let single = parts.len() == 1;
+        // Without any signature it is a program that nobody signed. A bundle that
+        // was signed, or code inside one, does not become that by losing it.
+        if expected.is_none() && seal.is_none() && parts.iter().all(Option::is_none) {
+            return Ok(Signature::None);
+        }
         let mut signer: Option<Signature> = None;
         for part in parts {
             let Some((hash, found)) = part else {
-                if expected.is_some() || seal.is_some() || !single {
-                    return Err(Error::Damaged("a part of the program is not signed"));
-                }
-                return Ok(Signature::None);
+                return Err(Error::Damaged("a part of the program is not signed"));
             };
             // The seal names one architecture. The others need the same signer.
             if let Some(e) = &expected {
@@ -291,6 +294,13 @@ impl Check<'_> {
             let at = be32(&blob, 16 + i * 8)? as usize;
             let len = be32(&blob, at.checked_add(4).ok_or(BAD)?)? as usize;
             items.push((be32(&blob, 12 + i * 8)?, part(&blob, at, len)?));
+        }
+        // The linker for Apple Silicon marks every program, since the processor
+        // of a Mac asks for it. That covers the code but not the bundle.
+        let first = items.iter().find(|i| i.0 == 0).map(|i| i.1).ok_or(BAD)?;
+        if info.is_some() && be32(first, 12)? & LINKER != 0 && !items.iter().any(|i| i.0 == 0x10000 && i.1.len() > 8) {
+            self.judge(file, start, place, &items, None, None)?;
+            return Ok(None);
         }
         self.judge(file, start, place, &items, info, seal).map(Some)
     }

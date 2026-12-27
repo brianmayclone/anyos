@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
@@ -197,8 +198,28 @@ static void send_while_connecting(void) {
     }
 }
 
+/* A packet goes completely or not at all. When poll and epoll tell that there
+ * is room, the largest one has to go, or a program would run in circles. */
+static void packets(void) {
+    static char bytes[16000];
+    int pair[2], sent = 0, rounds = 0;
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair) == 0, "packets", "socketpair");
+    int queue = epoll_create1(0);
+    struct epoll_event event = {.events = EPOLLOUT};
+    epoll_ctl(queue, EPOLL_CTL_ADD, pair[0], &event);
+    while (send(pair[0], bytes, 900, 0) == 900) sent++;
+    check(errno == EAGAIN && sent >= 32, "packets", "many small ones wait");
+    struct pollfd out = {pair[0], POLLOUT, 0};
+    check(poll(&out, 1, 0) == 0 && epoll_wait(queue, &event, 1, 0) == 0, "packets", "no room in a full queue");
+    while (poll(&out, 1, 0) == 0 && recv(pair[1], bytes, sizeof bytes, 0) == 900) rounds++;
+    check(rounds > 0 && epoll_wait(queue, &event, 1, 0) == 1, "packets", "room after reading");
+    check(send(pair[0], bytes, sizeof bytes, 0) == sizeof bytes, "packets", "a large one goes when there is room");
+    close(queue); close(pair[0]); close(pair[1]);
+}
+
 int main(void) {
     repeat_connect();
+    packets();
     send_while_connecting();
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     socklen_t size = sizeof address;
