@@ -106,7 +106,7 @@ int axe_spawn(const char *name, bool isolated, int screen, int width, int height
 // An app restarts itself by asking for its first activity and ending. It
 // becomes a new program then and keeps its window.
 namespace {
-std::atomic<bool> again;
+std::atomic<bool> again, closed;
 std::atomic<int> again_width, again_height;
 std::mutex requests;
 std::string wanted_request;  // of this process
@@ -138,7 +138,7 @@ void hand_over() {
 char **successor;
 
 void restart() {
-  if (!axe_binder_first() || !again.exchange(false) || command.empty() || !axe_hold_output()) return;
+  if (!axe_binder_first() || !again.exchange(false) || closed || command.empty() || !axe_hold_output()) return;
   __android_log_print(ANDROID_LOG_INFO, "AXE", "AXE_RESTART");
   const char *in = getenv("AXE_IN_FD"), *out = getenv("AXE_OUT_FD");
   const int keep[] = {in ? atoi(in) : -1, out ? atoi(out) : -1};
@@ -178,6 +178,7 @@ void axe_restart(bool wanted, int width, int height, std::string request) {
   again_height = height;
   again = wanted;
 }
+void axe_stay_closed() { closed = true; }
 void axe_end_soon(int width, int height) {
   again_width = width;
   again_height = height;

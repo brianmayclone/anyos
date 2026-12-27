@@ -296,7 +296,10 @@ jlongArray host_next(JNIEnv *e, jclass) {
   axe_event v;
   int file;
   for (;;) {
-    if (!receive(in_fd, &v, sizeof v, &file)) return nullptr;
+    bool open = receive(in_fd, &v, sizeof v, &file);
+    // The services that all apps share live longer than their window.
+    if ((!open || v.type == AXE_CLOSE) && !passing) axe_stay_closed();
+    if (!open) return nullptr;
     if (v.type != AXE_FILE && v.type != AXE_ANSWER && file >= 0) close(file);
     if (v.type == AXE_SOUND) {
       std::vector<char> sound(std::clamp(v.a, 0, 65536));

@@ -677,3 +677,10 @@ if it takes longer than six seconds.
 to a chosen place, after an interruption, one that is missing, and one that is removed meanwhile.
 Then it asks for a certificate of the device, and there is none. The log ends with `LOADS_TEST_OK`.
 It needs no Internet. Two messages offer to save a copy.
+
+## Restarts
+
+`tests/axe/restarts` ends like an app with its own report of errors: it asks for a page in another
+process and kills itself, after four seconds or when its window closes. After four seconds the
+report has to appear in the same window (`report shown`) and close with it. If the window closes
+earlier, the app has to end at once, without a new start.
