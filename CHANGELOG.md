@@ -56,6 +56,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **anyOS in a virtual machine:** the processors notify each other with less work for the computer below. In our measurement, a short message to a program on another processor and its answer take about 21 instead of 43 microseconds.
 - **Linux programs with long commands:** a program gets all of its arguments, also if one is longer than 4096 characters. Before, the rest was cut off, which could break large builds.
 - **Programs start with less work:** a program that brings no new settings no longer makes the settings service write to the disk at each start, and the log of that service no longer grows with it.
+- **OBS Studio for Windows records:** version 33.0.3 starts and records a scene as MP4. Tested in a virtual machine after an administrator had installed it. On a busy computer without a graphics card, 4.5 percent of the pictures came late. Sound and camera do not work there yet, and other users cannot start it yet.
+- **Windows programs that build their own shaders** find the compiler they expect (D3DCompiler_47). A copy that a program brings itself is still preferred.
+- **Windows programs and languages:** programs can ask for the German, British or American way to write numbers. Before, some of them ended with an error.
 
 ## 0.5.6435 (2026-12-26)
 
