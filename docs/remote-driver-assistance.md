@@ -1,8 +1,8 @@
 # Remote Driver Assistance
 
 **Status: being built.** The protocol library `libs/libassist` exists and passes
-its tests on the host (`tests/assist/protocol.sh`). The relay, the app, the
-desk, the signer and the changes to the kernel do not exist yet, and nothing
+its tests on the host (`tests/assist/protocol.sh`), also over HTTP with a relay
+for tests that behaves like Firebase (`tests/assist/relay.py`). The app, the desk, the signer and the changes to the kernel do not exist yet, and nothing
 has been set up at a cloud provider.
 
 Somebody runs a Testing version of anyOS on a computer whose hardware is not

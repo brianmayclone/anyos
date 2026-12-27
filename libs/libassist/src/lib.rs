@@ -14,4 +14,5 @@ pub mod message;
 pub mod pairing;
 #[path = "../../../drivers/module/permit.rs"]
 pub mod permit;
+pub mod relay;
 pub mod ticket;

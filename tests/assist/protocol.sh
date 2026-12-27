@@ -13,4 +13,4 @@ mkdir -p "$work/libs/libassist"
 cp -r "$root/libs/libassist/." "$work/libs/libassist/"
 printf '[workspace]\nmembers = ["libs/libassist"]\nresolver = "2"\n' > "$work/Cargo.toml"
 cd "$work/libs/libassist"
-exec cargo +stable test --target x86_64-unknown-linux-gnu --features host
+ASSIST_RELAY="$root/tests/assist/relay.py" exec cargo +stable test --target x86_64-unknown-linux-gnu --features host
