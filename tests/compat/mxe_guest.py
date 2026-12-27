@@ -158,7 +158,7 @@ def main():
                    ("mac print | grep -i -e checks -e fail", "79 checks, 0 failures"),
                    ("mac watch | grep -i -e checks -e fail", "watch: 17 checks, 0 failures"),
                    ("mac events | grep -i -e checks -e fail", "events: 22 checks, 0 failures"),
-                   ("mac ports | grep -i -e checks -e fail", "ports: 114 checks, 0 failures"),
+                   ("mac ports | grep -i -e checks -e fail", "ports: 115 checks, 0 failures"),
                    ("mac zones | grep -i -e checks -e fail", "zones: 50 checks, 0 failures"),
                    ("mac quick | grep -i -e checks -e fail", "6625 checks, 0 failures"),
                    ("mac surfaces | grep -i -e checks -e fail", "surfaces: 21 checks, 0 failures"),

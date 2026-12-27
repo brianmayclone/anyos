@@ -10,8 +10,9 @@ use std::sync::Arc;
 const MAGIC: u32 = 0x6d78_6531;
 const HEAD: usize = 24;
 const SLOT: usize = 24;
-/// Larger packets go through a file in memory.
-const DIRECT: usize = 32 << 10;
+/// Larger packets go through a file in memory. The kernel of anyOS takes no
+/// larger ones (`UNIX_PACKET_MAX`).
+const DIRECT: usize = 16 << 10;
 const MOST_DESCRIPTORS: usize = 250;
 const MOST_BYTES: usize = 256 << 20;
 pub const COMPLEX: u32 = 0x8000_0000;

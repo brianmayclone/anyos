@@ -193,6 +193,9 @@ int main(int argc, char **argv) {
     // Who asked before the receive right went to another process still hears of its end.
     mach_port_t gone = receiver(), told = receiver(), before = 0; mach_port_insert_right(mach_task_self(), gone, gone, MAKE_SEND);
     CHECK(mach_port_request_notification(mach_task_self(), gone, DEAD_NAME, 0, told, MAKE_ONCE, &before) == 0 && !before); CHECK(one(to, gone, MOVE_RECEIVE, 2) == 0); CHECK(next(told, room, sizeof room, 50) == -0x10004003);
+    // The kernel takes packets of 16 KB. Larger messages find another way.
+    static struct { mach_msg_header_t head; char body[24000]; } wide; wide.head.msgh_bits = COPY_SEND; wide.head.msgh_size = sizeof wide; wide.head.msgh_remote_port = to; wide.head.msgh_id = 9;
+    CHECK(mach_msg(&wide.head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof wide, 0, 0, 5000, 0) == 0);
     // The queue of a port that nobody reads is full at some time, but not at once.
     int sent = 0, r = 0; while (sent < 100000 && !(r = small(to, COPY_SEND, 0, 0, 9, 0))) sent++; CHECK(sent >= 5 && r == 0x10000004);
     mach_port_t note = receiver(), old = 0; CHECK(mach_port_request_notification(mach_task_self(), to, DEAD_NAME, 0, note, MAKE_ONCE, &old) == 0);
