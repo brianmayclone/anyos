@@ -1,4 +1,4 @@
-use crate::{lib, Container, Control, Widget, KIND_VIEW};
+use crate::{events, lib, ClickEvent, Container, Control, Widget, KIND_VIEW};
 
 container_control!(View, KIND_VIEW);
 
@@ -22,5 +22,12 @@ impl View {
                 ctrl: Control { id },
             },
         }
+    }
+
+    /// Make the view a button, for example a whole row of a list. Views on top
+    /// of its other contents also take clicks that land on texts and pictures.
+    pub fn on_click(&self, mut f: impl FnMut(&ClickEvent) + 'static) {
+        let (thunk, ud) = events::register(move |id, _| f(&ClickEvent { id }));
+        (lib().on_click_fn)(self.id(), thunk, ud);
     }
 }

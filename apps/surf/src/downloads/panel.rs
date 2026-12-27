@@ -110,17 +110,23 @@ impl Panel {
             line.set_color(tc.separator);
             content.add(&line);
 
+            // Shows where the pointer is. Stays below the texts.
+            let glow = ui::View::new();
+            glow.set_position(6, y + 5);
+            glow.set_size(WIDTH - 56, ROW as u32 - 9);
+            content.add(&glow);
+
             let ending = item.name.rsplit_once('.').map_or("", |(_, e)| e);
             if let Some(icon) = ui::Icon::for_filetype_sized(ending, 32) {
                 let view = icon.into_image_view(32, 32);
                 view.set_position(14, y + 13);
                 content.add(&view);
             }
-            let name = ui::Label::new(&shorten(&item.name));
+            let short = shorten(&item.name);
+            let name = ui::Label::new(&short);
             name.set_position(56, y + 8);
             name.set_size(WIDTH - 56 - 48, 18);
             name.set_text_color(tc.text);
-            name.set_tooltip(&item.name);
             content.add(&name);
             let bar = ui::ProgressBar::new(0);
             bar.set_position(56, y + 28);
@@ -159,10 +165,22 @@ impl Panel {
                 _ => super::cancel(id),
             });
             content.add(&button);
+            // The whole line answers, not only the letters of the name.
+            let line = ui::View::new();
+            line.set_position(6, y + 5);
+            line.set_size(WIDTH - 56, ROW as u32 - 9);
+            if short != item.name {
+                line.set_tooltip(&item.name);
+            }
+            content.add(&line);
             if phase == Phase::Done {
+                let hover = tc.control_hover;
+                let left = glow;
+                line.on_mouse_enter(move |_| glow.set_color(hover));
+                line.on_mouse_leave(move |_| left.set_color(0));
                 let path = item.path.clone();
                 let kind = item.shared.kind.with_queue(|kinds| kinds.front().cloned()).unwrap_or_default();
-                name.on_click(move |_| {
+                line.on_click(move |_| {
                     open(&path, &kind);
                     super::close_panel();
                 });
