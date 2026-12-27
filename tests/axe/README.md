@@ -612,3 +612,10 @@ beside it. The green field says `Passed 1`, then `Passed 2`. The log shows the e
 `share/` shares one file without an extension, two files, or a text, and removes the files as soon as
 it is active again. The dialog must suggest `letter.txt`, `first.txt` and `second.txt`, each saved file
 has 3145735 bytes, and refusing the first of two files must not show a second dialog.
+
+## Layers and shaders
+
+`layers/` draws a recorded layer and a shader straight into its window, reads the window back
+with `PixelCopy` and draws into a surface with the graphics driver. The log must end with
+`LAYER_TEST_OK`. Without `Layers.java`, `screens.cpp` and `copies.cpp` the app ends at its first
+picture.

@@ -84,38 +84,17 @@ struct Layer {
     AHardwareBuffer *b = library().next(texture, &slot, &space, &hdr, light, colors, matrix, &turn, &fresh, no_release_fence, wait_for, nullptr, &crop);
     if (!b) return;
     if ((fresh || picture.empty()) && axe_pixels(b, crop, space, opaque, picture, width, height)) {
-      if (turn & 7) rotate(turn);
+      if (turn & 7) axe_turn(picture, width, height, turn);
     }
     AHardwareBuffer_release(b);
-  }
-  /// Mirrored first (1 left and right, 2 top and bottom), then a quarter to the right (4).
-  void rotate(uint32_t turn) {
-    std::vector<uint32_t> out(picture.size());
-    const int w = turn & 4 ? height : width;
-    for (int y = 0; y < height; y++)
-      for (int x = 0; x < width; x++) {
-        const int mx = turn & 1 ? width - 1 - x : x, my = turn & 2 ? height - 1 - y : y;
-        out[turn & 4 ? (size_t)mx * w + (height - 1 - my) : (size_t)my * w + mx] = picture[(size_t)y * width + x];
-      }
-    if (turn & 4) std::swap(width, height);
-    picture.swap(out);
   }
   bool copy(void *bitmap) {
     std::lock_guard g(lock);
     if (picture.empty() || !bitmap) return false;
-    const AndroidBitmapInfo i = library().info(bitmap);
-    auto *to = (uint8_t *)library().pixels(bitmap);
-    if (!to || i.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || !i.width || !i.height) return false;
-    if ((int)i.width == width && (int)i.height == height)
-      for (int y = 0; y < height; y++) memcpy(to + (size_t)y * i.stride, &picture[(size_t)y * width], (size_t)width * 4);
-    else if (library().scale((const uint8_t *)picture.data(), width * 4, width, height, to, i.stride, i.width, i.height, 3)) return false;
-    if (library().changed) library().changed(bitmap);
-    return true;
+    return axe_fill(bitmap, picture.data(), width, width, height);
   }
 };
 Layer *layer(jlong l) { return (Layer *)l; }
-/// The object behind a Bitmap begins with the pointer to the shared bitmap.
-void *shared(jlong bitmap) { return bitmap ? *(void **)bitmap : nullptr; }
 
 void replace(JNIEnv *e, const char *name, std::initializer_list<JNINativeMethod> methods) {
   jclass c = e->FindClass(name);
@@ -123,6 +102,50 @@ void replace(JNIEnv *e, const char *name, std::initializer_list<JNINativeMethod>
   e->ExceptionClear();
 }
 }  // namespace
+
+void axe_turn(std::vector<uint32_t> &picture, int &width, int &height, uint32_t turn) {
+  std::vector<uint32_t> out(picture.size());
+  const int w = turn & 4 ? height : width;
+  for (int y = 0; y < height; y++)
+    for (int x = 0; x < width; x++) {
+      const int mx = turn & 1 ? width - 1 - x : x, my = turn & 2 ? height - 1 - y : y;
+      out[turn & 4 ? (size_t)mx * w + (height - 1 - my) : (size_t)my * w + mx] = picture[(size_t)y * width + x];
+    }
+  if (turn & 4) std::swap(width, height);
+  picture.swap(out);
+}
+
+void *axe_shared(jlong bitmap) { return bitmap ? *(void **)bitmap : nullptr; }
+
+bool axe_fill(void *bitmap, const uint32_t *from, int stride, int width, int height) {
+  const AndroidBitmapInfo i = library().info(bitmap);
+  auto *to = (uint8_t *)library().pixels(bitmap);
+  if (!to || !i.width || !i.height) return false;
+  const bool small = i.format == ANDROID_BITMAP_FORMAT_RGB_565;
+  if (!small && i.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return false;
+  const bool same = (int)i.width == width && (int)i.height == height;
+  std::vector<uint32_t> scaled;
+  if (!same) {
+    uint8_t *out = to;
+    int step = i.stride;
+    if (small) {
+      scaled.resize((size_t)i.width * i.height);
+      out = (uint8_t *)scaled.data();
+      step = i.width * 4;
+    }
+    if (library().scale((const uint8_t *)from, stride * 4, width, height, out, step, i.width, i.height, 3)) return false;
+    from = scaled.data();
+    stride = i.width;
+  }
+  for (uint32_t y = 0; y < i.height && (same || small); y++) {
+    const uint32_t *row = from + (size_t)y * stride;
+    if (!small) memcpy(to + (size_t)y * i.stride, row, (size_t)i.width * 4);
+    else for (uint32_t x = 0; x < i.width; x++)
+      ((uint16_t *)(to + (size_t)y * i.stride))[x] = (row[x] & 0xf8) << 8 | (row[x] >> 5 & 0x7e0) | (row[x] >> 19 & 0x1f);
+  }
+  if (library().changed) library().changed(bitmap);
+  return true;
+}
 
 void axe_textures(JNIEnv *e) {
   replace(e, "org/anyos/axe/Textures", {
@@ -143,5 +166,5 @@ void axe_textures(JNIEnv *e) {
       {"nCancelLayerUpdate", "(JJ)V", (void *)+[](JNIEnv *, jclass, jlong, jlong) {}},
       {"nBuildLayer", "(JJ)V", (void *)+[](JNIEnv *, jclass, jlong, jlong) {}},
       {"nDetachSurfaceTexture", "(JJ)V", (void *)+[](JNIEnv *, jclass, jlong, jlong l) { layer(l)->detach(); }},
-      {"nCopyLayerInto", "(JJJ)Z", (void *)+[](JNIEnv *, jclass, jlong, jlong l, jlong b) -> jboolean { return layer(l)->copy(shared(b)); }}});
+      {"nCopyLayerInto", "(JJJ)Z", (void *)+[](JNIEnv *, jclass, jlong, jlong l, jlong b) -> jboolean { return layer(l)->copy(axe_shared(b)); }}});
 }

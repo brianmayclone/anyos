@@ -241,6 +241,7 @@ final class Windows {
                     if (!w.shown) {
                         result |= WindowManagerGlobal.RELAYOUT_RES_FIRST_TIME;
                         Textures.watch(view(w));
+                        Layers.watch(view(w));
                         calmFocus(view(w));
                     }
                     w.shown = true;

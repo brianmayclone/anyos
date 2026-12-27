@@ -5,6 +5,7 @@
 #include "partner.h"
 #include "camera.h"
 #include "display.h"
+#include "copies.h"
 #include "images.h"
 #include "library.h"
 #include "process.h"
@@ -163,6 +164,7 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
   axe_images(e);
   axe_camera(e);
   axe_textures(e);
+  axe_copies(e);
   axe_library(e);
   bind(e, "org/anyos/axe/Host", {
       {"bind", "()V", (void *)host_bind},

@@ -194,3 +194,20 @@ this problem. `axe window PACKAGE arm64` starts it for tests.
 
 1. No real graphics card has been tried yet, only a virtual one that the processor of the host computes.
 2. The time of a frame was only measured on the Linux host.
+
+## Windows drawn in software
+
+AXE draws the windows of apps in software, and Android then refuses three things that apps
+with a modern interface expect from every phone:
+
+- **Recorded layers** (`RenderNode`). Some versions of Compose draw them without asking, for
+  example while an entry leaves a list. `Layers.java` gives each window a canvas that has such a
+  layer drawn by Android's own renderer and takes over the picture.
+- **Shaders of the app** (`RuntimeShader`) are allowed in this canvas. Android's software
+  drawing can do them.
+- **`PixelCopy`** reads back what a window, a map or a video shows. `copies.cpp` takes the last
+  frame of the surface instead of asking the graphics driver.
+
+Android's renderer looks for a screen before it draws for the first time and ends the app if
+there is none. `screens.cpp` describes one, so `HardwareRenderer` and `lockHardwareCanvas` work too.
+`tests/axe/layers` checks all of this.
