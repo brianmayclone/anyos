@@ -35,7 +35,9 @@ tracked in issue #2224.
 | Metal | on Vulkan, for now with the processor; the Metal test passes on the host with Intel and ARM64 code; in progress, see [architecture](architecture.md#metal) |
 | Films (VideoToolbox, CoreMedia, CoreVideo) | H.264, HEVC and ProRes are decoded, H.264 and ProRes encoded; the tests pass on the host, and DaVinci Resolve exports H.264 in the guest; no encoder for HEVC |
 | Accelerate | arrays, Fourier transforms, filters, BLAS and LAPACK; the tests pass on the host; no sparse matrices |
-| Rest of Foundation (network) and other frameworks | missing |
+| Foundation: XML | documents as a tree with XPath, and piece by piece; entities outside of the document are never loaded; no check against a DTD |
+| Foundation: network | `NSURLSession` and `NSURLConnection`; no services of the local network (Bonjour) |
+| Other frameworks | many are missing or have only a part, see the lists of each program |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
 | Archives (`.zip`, `.tar.gz`, `.tbz`) with an application | installed in a terminal with `mxe install` |

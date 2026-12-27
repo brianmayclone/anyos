@@ -264,7 +264,8 @@ class Builder:
         foundation = self.objects("corefoundation", [*sorted(self.cf.glob("*.c")),
                                   *(HERE / f"foundation/{s}.m" for s in CF_CLASSES)], flags)
         foundation += self.objects("corefoundation", [HERE / f"foundation/invoke-{ARCH}.S"], [])
-        kit = self.objects("foundation", sorted((HERE / "foundation/kit").glob("*.m")), [*flags, "-I", HERE.parent.parent / "third_party/curl/include"])
+        party = HERE.parent.parent / "third_party"
+        kit = self.objects("foundation", sorted((HERE / "foundation/kit").glob("*.m")), [*flags, "-I", party / "curl/include", "-I", HERE / "xml", "-I", party / "libxml2/include"])
         graphics = self.objects("graphics", sorted((HERE / "graphics").glob("*.c")), flags)
         imageio = self.objects("imageio", sorted((HERE / "imageio").glob("*.c")), flags)
         # CoreText has the classes of AppKit for fonts and paragraphs in it.
@@ -274,7 +275,6 @@ class Builder:
         appkit += self.objects("appkit", [self.symbols()], [])
         kit += self.objects("foundation", [self.protocols("Foundation")], flags)
         appkit += self.objects("appkit", [self.protocols("AppKit")], plain)
-        party = HERE.parent.parent / "third_party"
         zlib = self.objects("zlib", sorted((party / "zlib").glob("*.c")), ["-DHAVE_UNISTD_H", "-DHAVE_STDARG_H", *self.system])
         flags = ["-w", "-D_FILE_OFFSET_BITS=64", *self.system]
         bzip2 = self.objects("bzip2", [party / f"bzip2/{n}.c" for n in ("blocksort", "bzlib", "compress", "crctable", "decompress", "huffman", "randtable")], flags)
@@ -513,7 +513,7 @@ class Builder:
         run("ld64.lld", *common, *parts, *film, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *film]), "-o", out / "film")
         parts = self.objects("test", [source / "encode.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
         run("ld64.lld", *common, *parts, *film, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *film]), "-o", out / "encode")
-        for name in ("network", "remote", "service", "undo", "xpc"):
+        for name in ("network", "remote", "service", "undo", "xmltree", "xpc"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
         services = self.root / f"{FRAMEWORKS}/CoreServices.framework/CoreServices".lstrip("/")

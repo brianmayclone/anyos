@@ -33,4 +33,6 @@
 #import <Foundation/NSIndexPath.h>
 #import <Foundation/NSXPCConnection.h>
 #import <Foundation/NSURLComponents.h>
+#import <Foundation/NSXMLNode.h>
+#import <Foundation/NSXMLParser.h>
 #endif

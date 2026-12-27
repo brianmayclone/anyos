@@ -12,7 +12,7 @@ from linux_gui import boot, check, parser
 from mxe_guest import output, result
 from overlay_files import inject_esp_kernel
 
-TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound signals faults exceptions more arrays matrices video film encode service xpc watch events ports zones quick surfaces places arrange shapes pieces undo libs refusals confined".split()
+TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound signals faults exceptions more arrays matrices video film encode service xmltree xpc watch events ports zones quick surfaces places arrange shapes pieces undo libs refusals confined".split()
 PLACE = "/Users/Shared/mxe-arm64"
 WORDS = {"confined": " /Users/Shared/confined"}  # more on the command line
 
@@ -24,6 +24,7 @@ def main():
     cli.add_argument("--root", type=Path, required=True, help="libraries that libraries.py built with MXE_ARCH=arm64")
     cli.add_argument("--tests", type=Path, required=True, help="programs that it built with --test")
     cli.add_argument("--base", type=Path, default=ROOT / "current")
+    cli.add_argument("--online", action="store_true", help="with the internet, for names of other computers")
     cli.add_argument("only", nargs="*", help="names of tests")
     args = cli.parse_args()
     base = args.base.resolve(strict=True)
@@ -41,7 +42,7 @@ def main():
     args.audio_capture = args.output / "sound.wav"
     names, errors = args.only or TESTS, {}
     args.persistent_overlay = True  # The results are read from the disk afterwards.
-    with boot(args, disk, fresh=True) as guest:
+    with boot(args, disk, fresh=True, online=args.online) as guest:
         for name in names:
             # The kernel logs every signal, which takes long.
             errors[name] = output(guest, f"mxe run {PLACE}/{name}{WORDS.get(name, '')}", f"{PLACE}/{name}.txt", 180)
