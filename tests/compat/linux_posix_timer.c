@@ -138,6 +138,9 @@ int main(int argc, char **argv) {
     watching = 0;
     check(late >= 10 && late <= 30, "overrun");
     arm(t, 0, 0);
+    /* One that expired just before may still arrive, but none after it. */
+    rest(20);
+    caught = 0;
     rest(100);
     check(caught == 0, "cancel");
 
