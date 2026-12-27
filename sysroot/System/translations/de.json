@@ -3704,6 +3704,8 @@
   "Quit game": "Spiel beenden",
   "Health": "Leben",
   "Breath": "Atem",
+  "The connection broke. Trying again...": "Die Verbindung ist abgerissen. Neuer Versuch ...",
+  "Connected again.": "Wieder verbunden.",
   "You were sent away.": "Du wurdest weggeschickt.",
   "The server is closing.": "Der Server wird beendet.",
   "Join a game nearby or on the internet": "Einem Spiel in der Nähe oder im Internet beitreten",

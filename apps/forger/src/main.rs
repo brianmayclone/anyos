@@ -235,6 +235,15 @@ fn main() {
         net::alone::tell(order.trim());
         return;
     }
+    // --outage: a server that falls over; --outage-watch runs beside the game.
+    if opts.split_whitespace().any(|arg| arg == "--outage-watch") {
+        demo::outage();
+        return;
+    }
+    if opts.split_whitespace().any(|arg| arg == "--outage") {
+        anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --outage-watch");
+        anyos_std::process::sleep(2500);
+    }
     // --company: a server and a second guest come along, for pictures. With
     // --join=127.0.0.1 this window is the guest.
     if opts.split_whitespace().any(|arg| arg == "--company") {

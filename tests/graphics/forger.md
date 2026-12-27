@@ -575,3 +575,6 @@ bans), `forger_rules` the settings file. `noise_host.sh` runs the tests of
 `forger_gate`: right and wrong passwords, a false server, other versions,
 garbage. In anyOS: `--company --join=127.0.0.1 --password=Eikdal1903` starts a
 server with a password and joins it; any other password is turned away.
+`forger_retry` checks when a guest calls again after a broken connection. In
+anyOS: `--outage --join=127.0.0.1` kills the server after 26 seconds and starts
+it again five seconds later; the guest has to come back without help.

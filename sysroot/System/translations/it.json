@@ -2664,6 +2664,8 @@
   "Connected: {} | Server: {} | Local: {}": "Connesso: {} | Server: {} | Locale: {}",
   "{} services": "{} servizi",
   "Breath": "Fiato",
+  "The connection broke. Trying again...": "La connessione si è interrotta. Nuovo tentativo...",
+  "Connected again.": "Di nuovo connesso.",
   "You were sent away.": "Sei stato mandato via.",
   "The server is closing.": "Il server si chiude.",
   "Join a game nearby or on the internet": "Entra in una partita vicina o su Internet",

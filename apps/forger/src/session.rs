@@ -20,8 +20,7 @@ use crate::math::*;
 use crate::net::client::{Client, News};
 use crate::net::lan::Door;
 use crate::net::gate::Failed;
-use crate::net::link::State;
-use crate::net::visit::Visit;
+use crate::net::visit::{Came, Visit};
 use crate::net::protocol::{Look, ToServer};
 use crate::net::rules::Rules;
 use crate::net::server::{turned, Notice, Server, HOST};
@@ -146,17 +145,41 @@ pub fn read(s: &mut GameState) {
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut lost = None;
     if let Session::Guest { visit, client } = &mut session {
-        let bytes = visit.read().unwrap_or_else(|why| {
-            s.menu.doubt = why == Failed::Changed && !visit.invited;
-            lost = Some(stopped(why));
-            Vec::new()
-        });
+        let name = s.settings.name();
+        let bytes = match visit.read(&name) {
+            Came::Bytes(bytes) => bytes,
+            Came::Nothing => {
+                client.out.clear();
+                Vec::new()
+            }
+            Came::Broke => {
+                say(s, "", t("The connection broke. Trying again..."));
+                Vec::new()
+            }
+            Came::Again => {
+                *client = Client::new(&name);
+                Vec::new()
+            }
+            Came::Failed(why) => {
+                s.menu.doubt = why == Failed::Changed && !visit.invited;
+                lost = Some(stopped(why));
+                Vec::new()
+            }
+            Came::Gone => {
+                let why = if visit.played { "The connection to the game was lost." } else { "There is no game at this address." };
+                lost = Some(String::from(t(why)));
+                Vec::new()
+            }
+        };
         for news in client.receive(&bytes, &mut s.sim) {
             match news {
                 News::Begin { survival, spawn, day_seconds, hour } => {
                     render::set_day(day_seconds, hour);
                     s.day_seconds = day_seconds;
                     crate::state::enter_as_guest(s, survival, spawn);
+                    if core::mem::replace(&mut visit.played, true) {
+                        say(s, "", t("Connected again."));
+                    }
                 }
                 News::Supplies(counts) => {
                     s.inventory.receive(&counts);
@@ -180,10 +203,6 @@ pub fn read(s: &mut GameState) {
             }
         }
         visit.write(&mut client.out);
-        if lost.is_none() && visit.state() == State::Lost {
-            let why = if visit.inside() { "The connection to the game was lost." } else { "There is no game at this address." };
-            lost = Some(String::from(t(why)));
-        }
     }
     s.session = session;
     if let Some(why) = lost {

@@ -645,6 +645,18 @@ pub fn company(alone: bool) {
     anyos_std::process::sleep(5000);
 }
 
+/// A server that falls over and comes back, for guests to live through.
+pub fn outage() {
+    const FORGER: &str = "/Applications/Forger.app/Forger";
+    let server = anyos_std::process::spawn_here(FORGER, "Forger --server --world=Outage --creative");
+    anyos_std::process::sleep(26_000);
+    anyos_std::println!("forger: server killed, {}", anyos_std::process::kill(server));
+    anyos_std::process::sleep(5000);
+    anyos_std::process::spawn_here(FORGER, "Forger --server --world=Outage --creative");
+    // It would end together with this process.
+    anyos_std::process::sleep(600_000);
+}
+
 /// A guest of the game in this process.
 pub fn visitor() {
     anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --join=127.0.0.1 --aboard --fps-log");

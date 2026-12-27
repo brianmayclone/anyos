@@ -2663,6 +2663,8 @@
   "Connected: {} | Server: {} | Local: {}": "Connecté : {} | Serveur : {} | Local : {}",
   "{} services": "{} services",
   "Breath": "Souffle",
+  "The connection broke. Trying again...": "La connexion est coupée. Nouvel essai...",
+  "Connected again.": "De nouveau connecté.",
   "You were sent away.": "Tu as été renvoyé.",
   "The server is closing.": "Le serveur ferme.",
   "Join a game nearby or on the internet": "Rejoindre une partie proche ou sur Internet",

@@ -10,6 +10,8 @@ pub const POSSIBLE: bool = !cfg!(target_family = "wasm");
 pub mod access;
 #[path = "net/client.rs"]
 pub mod client;
+#[path = "net/retry.rs"]
+pub mod retry;
 #[path = "net/rules.rs"]
 pub mod rules;
 #[path = "net/orders.rs"]

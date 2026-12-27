@@ -14,7 +14,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
 - **Back to the Future: The Game, episode 5** starts. A Windows function was missing for 32-bit programs, and Steam showed "Application load error".
 - **Windows programs, certificates:** revoked certificates are also recognized when a certificate has expired as well or when another revocation list is not available. This applies to signed files and to servers.
-- **Forger, playing together:** the connection is encrypted and can be protected with a password. A name belongs to the player who used it first on a server. An invitation contains the key of the server, so you know that it is the right one.
+- **Forger, playing together:** the connection is encrypted and can be protected with a password. A name belongs to the player who used it first on a server. An invitation contains the key of the server, so you know that it is the right one. If the connection breaks, the game connects again by itself for about a minute.
 - **Forger, own servers:** `Forger --server` runs a world without a window, in the local network or on the internet, for up to 32 players. The file `server.conf` holds password, limits, rules and greeting, and `Forger --tell=stop` saves and ends it. Other orders send players away or keep them out. For the internet, your router has to forward the port. All players need the new version.
 - **Forger, saving:** a crash or a power cut while a world is being saved no longer damages it. The last saved state stays.
 
