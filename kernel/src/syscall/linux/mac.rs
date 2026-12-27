@@ -7,6 +7,9 @@
 use super::*;
 use crate::task::capabilities::*;
 
+#[cfg(target_arch = "aarch64")]
+pub(super) mod arm64;
+
 const THREAD_CALL: u64 = 0x10000; // CLONE_THREAD
 /// "MXLK": the process confines itself.
 const CONFINE: u64 = 0x4d58_4c4b;

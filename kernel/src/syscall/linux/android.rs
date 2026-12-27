@@ -2,6 +2,12 @@
 use super::*;
 pub(super) mod binder;
 mod profile;
+#[cfg(target_arch = "aarch64")]
+mod arm64;
+#[cfg(target_arch = "aarch64")]
+use self::arm64::STAT_SIZE;
+#[cfg(not(target_arch = "aarch64"))]
+const STAT_SIZE: u64 = 144;
 #[cfg(target_arch = "x86_64")]
 mod package;
 
@@ -222,6 +228,7 @@ fn readlink(ptr: u64, dst: u64, len: u64) -> u64 {
 // ART uses compressed references and requests a managed heap below 2 GiB.
 // Reserve a free low range without replacing any pre-existing user mapping.
 // The normal anyOS fault handler commits pages on first access.
+#[cfg(target_arch = "x86_64")]
 fn low_heap(length: u64, prot: u64) -> u64 {
     use crate::memory::{user_vmap::MMAP_BASE, vma};
     const LIMIT: u64 = 1 << 31;
@@ -321,6 +328,10 @@ fn remap_readonly(r: &SyscallRegs) -> u64 {
 }
 
 pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
+    #[cfg(target_arch = "aarch64")]
+    if regs.rax == LINUX_SYS_OPENAT {
+        regs.rdx = arm64::open_flags(regs.rdx);
+    }
     if let Some(result) = binder::dispatch(regs) {
         return result.unwrap_or_else(linux_err);
     }
@@ -421,6 +432,7 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         // Bionic owns FS. ART uses a separate, per-thread GS base.
         #[cfg(target_arch = "x86_64")]
         LINUX_SYS_ARCH_PRCTL if regs.rdi == LINUX_ARCH_SET_GS => regs.rsi < 1u64 << 47,
+        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_ARCH_PRCTL => regs.rdi == LINUX_ARCH_SET_FS && regs.rsi < (1u64 << 47),
         #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MREMAP if regs.r10 == 1 => return grow_private(regs),
@@ -433,7 +445,9 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
             const MAP_NORESERVE: u64 = 0x4000;
             let flags = regs.r10 & !(MAP_NORESERVE | LINUX_MAP_FIXED);
             let rw = LINUX_PROT_READ | LINUX_PROT_WRITE;
+            #[cfg(target_arch = "x86_64")]
             const MAP_32BIT: u64 = 0x40;
+            #[cfg(target_arch = "x86_64")]
             if flags == (LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS | MAP_32BIT)
                 && regs.r10 & LINUX_MAP_FIXED == 0
                 && regs.rdx & !rw == 0

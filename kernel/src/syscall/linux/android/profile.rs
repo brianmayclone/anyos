@@ -288,7 +288,7 @@ fn handle(r: &SyscallRegs, raw: &str) -> Result<u64> {
             if r.r10 & !LINUX_AT_SYMLINK_NOFOLLOW != 0 {
                 return Err(EINVAL);
             }
-            if !handlers::helpers::is_user_range_writable(r.rdx, 144) {
+            if !handlers::helpers::is_user_range_writable(r.rdx, super::STAT_SIZE) {
                 return Err(EFAULT);
             }
             return Ok(fs::linux_stat_translated(&native, r.rdx, true));

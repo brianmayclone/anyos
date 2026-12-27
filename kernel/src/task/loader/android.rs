@@ -3,8 +3,19 @@
 use super::{inspect_linux_elf, lxe_resolve_rootfs_path, LinuxElfInfo, LinuxImage, AXE_ROOT};
 use alloc::string::String;
 
+#[cfg(target_arch = "aarch64")]
+#[path = "android_arm64.rs"]
+mod arm64;
+#[cfg(target_arch = "aarch64")]
+use self::arm64::LIB_PREFIX;
+#[cfg(not(target_arch = "aarch64"))]
+const LIB_PREFIX: &str = "lib/x86_64/lib";
+
 pub(super) fn validate(file: &LinuxImage) -> Result<LinuxElfInfo, &'static str> {
     let h = file.prefix();
+    #[cfg(target_arch = "aarch64")]
+    arm64::validate_header(h)?;
+    #[cfg(not(target_arch = "aarch64"))]
     if h.len() < 64 || h[4..7] != [2, 1, 1] || h[16..20] != [3, 0, 62, 0] {
         return Err("AXE: expected x86-64 PIE");
     }
@@ -72,7 +83,7 @@ pub(super) fn library(
             let member =
                 core::str::from_utf8(&buf[..count]).map_err(|_| "AXE: invalid APK entry")?;
             let Some(stem) = member
-                .strip_prefix("lib/x86_64/lib")
+                .strip_prefix(LIB_PREFIX)
                 .and_then(|v| v.strip_suffix(".so"))
             else {
                 break;

@@ -45,6 +45,9 @@ fn call(abi: AbiPersonality, frame: &mut ExceptionFrame) -> u64 {
     }
     // An unknown number must not be taken for one of x86-64.
     let Some(number) = numbers_arm64::to_x86_64(guest as u64) else {
+        if abi == AbiPersonality::MacX86_64 {
+            return super::mac::arm64::extension(frame);
+        }
         return linux_err(ENOSYS);
     };
     let mut regs = registers(number, frame);

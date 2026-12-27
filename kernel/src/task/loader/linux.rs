@@ -741,11 +741,7 @@ pub(crate) fn spawn_android(
     {
         return Err("AXE: invalid system image");
     }
-    #[cfg(target_arch = "x86_64")]
-    return load_and_run_with_args_x86_64(path, name, args, stdio, true, package, files, None);
-    // The checks of the package still expect the libraries for x86-64.
-    #[cfg(not(target_arch = "x86_64"))]
-    Err("AXE: x86-64 required")
+    load_and_run_with_args_x86_64(path, name, args, stdio, true, package, files, None)
 }
 
 pub(crate) const MXE_HOST: &str = "/System/mxe/bin/mxe-host";
@@ -782,15 +778,9 @@ pub(crate) fn spawn_mac(
     }
     let mut argv = alloc::vec!["mxe-host".into()];
     argv.extend(args);
-    #[cfg(target_arch = "x86_64")]
-    return load_and_run_with_args_x86_64(
+    load_and_run_with_args_x86_64(
         MXE_HOST, &name, "", stdio, false, None, None, Some(MacStart { argv, envp }),
-    );
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        let _ = (name, argv, envp, stdio);
-        Err("MXE: x86-64 required")
-    }
+    )
 }
 
 /// 64-bit programs are those of this processor. On ARM64 they have its ABI.
