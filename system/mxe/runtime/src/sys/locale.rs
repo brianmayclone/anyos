@@ -1,5 +1,5 @@
 //! Character classes and locale numbers.
-use super::{given, put};
+use super::{given, put, stream};
 use std::ffi::{c_char, c_int};
 
 /// `_RuneLocale`. Inline functions such as `isalpha` read it directly.
@@ -250,7 +250,6 @@ mod raw {
         pub fn vsnprintf(out: *mut c_char, len: usize, format: *const c_char, args: List) -> c_int;
         pub fn vasprintf(out: *mut *mut c_char, format: *const c_char, args: List) -> c_int;
         pub fn vsscanf(text: *const c_char, format: *const c_char, args: List) -> c_int;
-        pub fn vfprintf(file: List, format: *const c_char, args: List) -> c_int;
         pub fn vprintf(format: *const c_char, args: List) -> c_int;
     }
 }
@@ -262,7 +261,6 @@ mod list {
         pub fn vsnprintf(out: *mut c_char, len: usize, format: *const c_char, args: VaList) -> c_int;
         pub fn vasprintf(out: *mut *mut c_char, format: *const c_char, args: VaList) -> c_int;
         pub fn vsscanf(text: *const c_char, format: *const c_char, args: VaList) -> c_int;
-        pub fn vfprintf(file: List, format: *const c_char, args: VaList) -> c_int;
         pub fn vprintf(format: *const c_char, args: VaList) -> c_int;
     }
 }
@@ -284,9 +282,9 @@ pub unsafe extern "C" fn vsscanf_l(text: *const c_char, locale: Locale, format: 
     let _using = Using::new(locale);
     raw::vsscanf(text, format, args)
 }
-pub unsafe extern "C" fn vfprintf_l(file: List, locale: Locale, format: *const c_char, args: List) -> c_int {
+pub unsafe extern "C" fn vfprintf_l(file: *mut stream::File, locale: Locale, format: *const c_char, args: List) -> c_int {
     let _using = Using::new(locale);
-    raw::vfprintf(file, format, args)
+    stream::vfprintf(file, format, args.cast())
 }
 /// `vsprintf_l`: the program vouches for the room.
 pub unsafe extern "C" fn vsprintf_l(out: *mut c_char, locale: Locale, format: *const c_char, args: List) -> c_int {
@@ -316,7 +314,7 @@ pub unsafe extern "C" fn sscanf_l(text: *const c_char, locale: Locale, format: *
     let _using = Using::new(locale);
     list::vsscanf(text, format, args)
 }
-pub unsafe extern "C" fn fprintf_l(file: List, locale: Locale, format: *const c_char, args: ...) -> c_int {
+pub unsafe extern "C" fn fprintf_l(file: *mut stream::File, locale: Locale, format: *const c_char, args: ...) -> c_int {
     let _using = Using::new(locale);
-    list::vfprintf(file, format, args)
+    stream::print(file, format, args)
 }

@@ -4,7 +4,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 
 pub static mut STACK_GUARD: usize = 0;
 #[repr(transparent)]
-pub struct Stream(pub *mut libc::FILE);
+pub struct Stream(pub *mut super::stream::File);
 pub static mut STDIN: Stream = Stream(std::ptr::null_mut());
 pub static mut STDOUT: Stream = Stream(std::ptr::null_mut());
 pub static mut STDERR: Stream = Stream(std::ptr::null_mut());
@@ -16,10 +16,10 @@ pub fn init() {
         static stderr: *mut libc::FILE;
     }
     unsafe {
-        super::stream::standard(stdin, stdout, stderr);
-        STDIN = Stream(stdin);
-        STDOUT = Stream(stdout);
-        STDERR = Stream(stderr);
+        let [input, output, errors] = super::stream::standard([stdin, stdout, stderr]);
+        STDIN = Stream(input);
+        STDOUT = Stream(output);
+        STDERR = Stream(errors);
         let mut guard = 0usize;
         libc::getrandom((&raw mut guard).cast(), 8, 0);
         // A zero byte stops string functions from copying the guard.

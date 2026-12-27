@@ -1,21 +1,18 @@
 direct! {
     __divti3 __modti3 __udivti3 __umodti3
-    catclose catgets catopen fwprintf fwscanf swprintf swscanf vswscanf vfwscanf vfwprintf vwprintf wprintf wcscasecmp
+    catclose catgets catopen swprintf swscanf vswscanf vwprintf wprintf wcscasecmp
     __cxa_atexit __cxa_finalize a64l abs acos acosf acosh acoshf alarm     asctime asctime_r asin asinf asinh asinhf atan atan2 atan2f atan2l atanf atanh atanhf
     atexit atof atoi atol atoll basename bcopy btowc bzero cbrt cbrtf ceil ceilf
-    ceill chroot clearerr clock copysign copysignf copysignl cos cosf cosh coshf cosl
+    ceill chroot clock copysign copysignf copysignl cos cosf cosh coshf cosl
     crypt ctime ctime_r daemon difftime dirname div dprintf drand48 duplocale ecvt
     endgrent endpwent erand48 erf erfc erff err errx exp exp10 exp2 exp2f expf expl expm1 expm1f
-    fabs fabsf fabsl fchdir fchmod fchown fcvt fdatasync fdim feof ferror fflush ffs
-    ffsl ffsll fgetc fgetpos fgets fgetwc fileno flock flockfile floor floorf floorl fma fmaf fmax
-    fmaxf fmaxl fmin fminf fminl fmod fmodf fmodl fork fprintf fputc fputs fputwc fputws
-    fread freelocale frexp frexpf frexpl fscanf fseek fseeko fsetpos fsync ftell ftello
-    ftok ftruncate ftrylockfile funlockfile fwide fwrite gcvt getc getc_unlocked getchar
+    fabs fabsf fabsl fchdir fchmod fchown fcvt fdatasync fdim ffs
+    ffsl ffsll flock floor floorf floorl fma fmaf fmax
+    fmaxf fmaxl fmin fminf fminl fmod fmodf fmodl fork     freelocale frexp frexpf frexpl fsync     ftok ftruncate gcvt getchar
     getdtablesize getegid getentropy getenv geteuid getgid getgrent
     getgrouplist getgroups gethostname getlogin getlogin_r getopt
     getopt_long getopt_long_only getpgid getpgrp getpid getppid getpriority
-    getprotobyname getpwent gets getservbyname getservbyport getsid getsubopt getuid getw getwc
-    getwchar gmtime gmtime_r grantpt hcreate hdestroy herror hsearch hstrerror hypot hypotf hypotl
+    getprotobyname getpwent gets getservbyname getservbyport getsid getsubopt getuid     getwchar gmtime gmtime_r grantpt hcreate hdestroy herror hsearch hstrerror hypot hypotf hypotl
     iconv iconv_close iconv_open if_indextoname if_nametoindex ilogb inet_addr inet_aton
     inet_network inet_ntoa initgroups insque isalnum isalpha isalpha_l isascii isatty isblank
     iscntrl isdigit isdigit_l isgraph islower islower_l isprint ispunct isspace isspace_l isupper
@@ -27,10 +24,9 @@ direct! {
     logl longjmp lrand48 lrint lrintf lround lroundf lsearch lseek mblen mbrlen mbrtowc mbsinit
     mbsnrtowcs mbsrtowcs mbstowcs mbtowc memccpy memchr memmem mkdtemp mkostemp
     mkstemp mkstemps mktemp mktime mlock modf modff modfl  mrand48 munlock nan nanf
-    nanosleep nearbyint nearbyintf nextafter nextafterf nexttoward nftw nice nrand48 open_memstream
-    openpty pause pipe posix_openpt pow powf powl pread printf
-    ptsname putc putc_unlocked putchar putenv puts putwc putwchar pwrite quick_exit rand
-    rand_r random readv remainder remainderf     remque remquo rewind rint rintf rintl round roundf roundl scalb scalbln scalbn
+    nanosleep nearbyint nearbyintf nextafter nextafterf nexttoward nftw nice nrand48     openpty pause pipe posix_openpt pow powf powl pread printf
+    ptsname putchar putenv puts putwchar pwrite quick_exit rand
+    rand_r random readv remainder remainderf     remque remquo rint rintf rintl round roundf roundl scalb scalbln scalbn
     scalbnf scanf sched_get_priority_max sched_get_priority_min sched_yield seed48
     sem_close sem_open sem_post sem_trywait sem_unlink sem_wait setegid setenv seteuid
     setgid setgrent setgroups setpgid setpriority setpwent setregid setreuid setsid setuid
@@ -42,8 +38,8 @@ direct! {
     strxfrm strxfrm_l swab sync tan tanf tanh tanhf tanl tcdrain tcflush tcgetpgrp
     tcsetpgrp tdelete tfind tgamma time timegm tmpnam tolower tolower_l toupper
     toupper_l towlower towlower_l towupper towupper_l trunc truncf truncl tsearch ttyname
-    ttyname_r twalk tzset umask ungetc ungetwc unlockpt unsetenv uselocale usleep
-    vdprintf verr vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf vswprintf vwarn vwarnx verrx vsyslog warn
+    ttyname_r twalk tzset umask unlockpt unsetenv uselocale usleep
+    vdprintf verr vprintf vscanf vsnprintf vsprintf vsscanf vswprintf vwarn vwarnx verrx vsyslog warn
     warnx wcrtomb wcscat wcschr wcscmp wcscoll wcscoll_l wcscpy wcscspn wcsftime wcslen wcsncat
     wcsncmp wcsncpy wcsnlen wcsnrtombs wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstod wcstof wcstok
     wcstol wcstold wcstoll wcstombs wcstoul wcstoull wcswidth wcsxfrm wcsxfrm_l wctob wctomb

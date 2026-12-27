@@ -33,11 +33,16 @@ static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 
 /* The beginning of FILE as programs know it. */
-struct stream { unsigned char *p; int r, w; short flags, file; unsigned char *base; int size, lbfsize; };
+struct stream { unsigned char *p; int r, w; short flags, file; unsigned char *base; int size, pad, lbfsize; };
 extern int __srget(FILE *), __swbuf(int, FILE *);
 static int own_getc(FILE *f) { struct stream *s = (struct stream *)f; return --s->r < 0 ? __srget(f) : *s->p++; }
 static int own_putc(int c, FILE *f) { struct stream *s = (struct stream *)f; return --s->w >= 0 || (s->w >= s->lbfsize && (char)c != '\n') ? (*s->p++ = (unsigned char)c) : __swbuf(c, f); }
 
+/* What the library fmt does: it writes to the buffer itself if the stream says that it has one. */
+static void own_write(FILE *f, const char *text) {
+  struct stream *s = (struct stream *)f; size_t n = strlen(text); if (s->flags & 2) { fwrite(text, 1, n, f); return; }
+  if (!s->p) { putc_unlocked(0, f); --s->p; ++s->w; } if (n > (size_t)(s->base + s->size - s->p)) { fflush(f); } memcpy(s->p, text, n); s->p += n; s->w -= (int)n;
+}
 static char folder[] = "/tmp/mxe-more-XXXXXX";
 static void put(const char *name, const char *text) {
   char path[256]; snprintf(path, sizeof path, "%s/%s", folder, name); FILE *f = fopen(path, "w"); if (!f) { CHECK(f); return; }
@@ -55,6 +60,8 @@ static void streams(void) {
   for (int n = 0; n < 20000; n++) for (int i = 0; i < 40; i++) if (open[i] && own_getc(open[i]) != (n * 7 + i & 255)) bad++;
   for (int i = 0; i < 40; i++) if (open[i]) { if (own_getc(open[i]) != EOF || !feof(open[i])) bad++; rewind(open[i]); if (getc(open[i]) != i) bad++; fclose(open[i]); snprintf(path, sizeof path, "%s/s%d", folder, i); unlink(path); }
   CHECK(bad == 0);
+  { put("look", ""); char path[256], text[32] = ""; snprintf(path, sizeof path, "%s/look", folder); FILE *f = fopen(path, "w"); struct stream *s = (struct stream *)f; CHECK(f && s->file == fileno(f)); own_write(f, "seen"); fprintf(f, " %d", 7); own_write(f, "\n"); fclose(f);
+    f = fopen(path, "r"); s = (struct stream *)f; CHECK(f && fgets(text, sizeof text, f) && !strcmp(text, "seen 7\n") && !(s->flags & 0x20)); CHECK(getc(f) == EOF && s->flags & 0x20 && !(s->flags & 0x40)); rewind(f); CHECK(!(s->flags & 0x20)); int d = 0; CHECK(fscanf(f, "seen %d", &d) == 1 && d == 7); CHECK(s->p != s->base); fclose(f); unlink(path); }
   FILE *p = popen("echo one; echo two", "r"); char text[32] = ""; int n = 0, c; while (p && (c = own_getc(p)) != EOF && n < 31) text[n++] = (char)c;
   CHECK(!strcmp(text, "one\ntwo\n")); CHECK(p && pclose(p) == 0); CHECK(system("exit 3") == 3 << 8 && system("kill -9 $$") == 9 && system(NULL)); p = popen("read a; exit $a", "w"); CHECK(p && fputs("7\n", p) >= 0 && pclose(p) == 7 << 8);
   char mine[64]; put("b", "0123456789"); snprintf(path, sizeof path, "%s/b", folder); FILE *f = fopen(path, "r");
