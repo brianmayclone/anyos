@@ -1,0 +1,9 @@
+src/rules.txt is derived from the public suffix list,
+https://publicsuffix.org/list/public_suffix_list.dat
+
+This Source Code Form is subject to the terms of the Mozilla Public License,
+v. 2.0. If a copy of the MPL was not distributed with this file, You can
+obtain one at https://mozilla.org/MPL/2.0/.
+
+update.py describes the changes: comments removed, names converted to the
+form used in the network, sorted.
