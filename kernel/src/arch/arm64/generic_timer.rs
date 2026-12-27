@@ -84,6 +84,30 @@ pub fn read_counter() -> u64 {
     cnt
 }
 
+/// Time since the counter started, in units of which `per_second` make a second.
+pub fn elapsed(per_second: u64) -> u64 {
+    let (count, hz): (u64, u64);
+    unsafe {
+        // Without the barrier the counter may be read too early.
+        core::arch::asm!(
+            "isb",
+            "mrs {}, cntpct_el0",
+            "mrs {}, cntfrq_el0",
+            out(reg) count, out(reg) hz, options(nostack),
+        );
+    }
+    scale(count, hz, per_second)
+}
+
+/// `count` steps of a counter with `hz` in units of which `per_second` make a
+/// second. Zero if the firmware did not set the frequency.
+fn scale(count: u64, hz: u64, per_second: u64) -> u64 {
+    if hz == 0 {
+        return 0;
+    }
+    count / hz * per_second + ((count % hz) as u128 * per_second as u128 / hz as u128) as u64
+}
+
 /// Get the timer frequency in Hz.
 #[inline]
 pub fn frequency() -> u32 {

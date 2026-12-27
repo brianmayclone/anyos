@@ -128,7 +128,7 @@ pub fn halt() {
 #[inline]
 pub fn halt() {
     unsafe {
-        core::arch::asm!("wfi", options(nomem, nostack));
+        core::arch::asm!("wfi", options(nostack));
     }
 }
 
@@ -212,7 +212,16 @@ pub fn timer_elapsed_ns() -> u64 {
     #[cfg(target_arch = "x86_64")]
     return crate::arch::x86::pit::elapsed_ns();
     #[cfg(not(target_arch = "x86_64"))]
-    return (timer_current_ticks64() as u128 * 1_000_000_000 / timer_frequency_hz().max(1) as u128) as u64;
+    return crate::arch::arm64::generic_timer::elapsed(1_000_000_000);
+}
+
+/// Steps of 100 ns since boot, the unit of Windows.
+#[inline]
+pub fn timer_elapsed_100ns() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    return crate::arch::x86::pit::elapsed_100ns();
+    #[cfg(not(target_arch = "x86_64"))]
+    return crate::arch::arm64::generic_timer::elapsed(10_000_000);
 }
 
 /// The first tick at which at least `ns` have passed from now.
