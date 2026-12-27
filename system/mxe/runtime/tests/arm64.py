@@ -1,6 +1,7 @@
 """Run an ARM64 mxe-host on self-contained Mach-O fixtures under Linux."""
+import argparse
+import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from struct import pack
@@ -28,23 +29,69 @@ def universal(wide, cpus):
     return data.ljust(PAGE, b"\0") + b"".join(map(thin, cpus))
 
 
-def test(host):
-    cases = [
+def cases():
+    return [
         (thin(ARM64), 42),
         (thin(INTEL), 126),
         (universal(False, [INTEL, ARM64]), 42),
         (universal(True, [ARM64, INTEL]), 42),
         (universal(True, [INTEL, ARM64])[:-1], 126),
     ]
+
+
+def build_tlv(output, root):
+    here = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory() as folder:
-        for index, (data, expected) in enumerate(cases):
+        obj = Path(folder) / "tlv.o"
+        # Same link-time interface as libraries.py. MXE supplies these symbols.
+        stub = Path(folder) / "libSystem.tbd"
+        stub.write_text("""--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ __tlv_bootstrap, _pthread_create, _pthread_join, dyld_stub_binder ]
+...
+""")
+        subprocess.run([os.environ.get("MXE_CLANG", "clang"), "-target", "arm64-apple-macos11",
+                        "-nostdlibinc", "-isystem", here.parents[1] / "include",
+                        "-O2", "-c", here / "arm64_tlv.c", "-o", obj], check=True)
+        subprocess.run([os.environ.get("MXE_LINKER", "ld64.lld"), "-arch", "arm64",
+                        "-platform_version", "macos", "11.0", "11.0", "-fixup_chains",
+                        "-syslibroot", root or folder, obj, stub, "-o", output], check=True)
+
+
+def emit(folder, root):
+    folder.mkdir(parents=True, exist_ok=True)
+    for index, (data, _) in enumerate(cases()):
+        (folder / f"case{index}.macho").write_bytes(data)
+    build_tlv(folder / "case5.macho", root)
+
+
+def test(host):
+    # The original host smoke test remains usable without the cross tools.
+    with tempfile.TemporaryDirectory() as folder:
+        for index, (data, expected) in enumerate(cases()):
             path = Path(folder) / f"case{index}.macho"
             path.write_bytes(data)
             result = subprocess.run([host, path], timeout=5, capture_output=True)
             if result.returncode != expected:
                 raise RuntimeError(f"{path.name}: exit {result.returncode}, expected {expected}, {result.stderr!r}")
-    print(f"{len(cases)} Mach-O cases passed")
+    print(f"{len(cases())} Mach-O cases passed")
 
 
 if __name__ == "__main__":
-    test(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("host", nargs="?", type=Path, help="run the five prebuilt-format cases")
+    mode.add_argument("--emit", type=Path, metavar="DIR",
+                      help="write six fixtures with exit codes 42, 126, 42, 42, 126, 42")
+    parser.add_argument("--root", type=Path, metavar="DIR", help="optional MXE linker sysroot")
+    args = parser.parse_args()
+    if args.emit:
+        emit(args.emit.resolve(), args.root.resolve() if args.root else None)
+    elif args.root:
+        parser.error("--root requires --emit")
+    else:
+        test(args.host.resolve())
