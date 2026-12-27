@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-// CNG digests, HMAC, PBKDF2 and RNG for PE32 and PE32+. They come from the
+// CNG digests, HMAC, PBKDF2 and RNG for PE32 and PE32+, and the handles of
+// all algorithms. They come from the
 // default provider, by its name or without one. No other provider exists.
 #include "dispatcher.h"
+#include "bcrypt_ecdsa.h"
 #include <bearssl.h>
 
 extern uint8_t __stdcall SystemFunction036(void *, u32);
@@ -20,6 +22,7 @@ enum {
     REUSABLE = 0x20,
     RNG = 1,
     AES = 2,
+    ECDSA = 8, // ECDSA + curve
     DIGEST = 16, // DIGEST + index into digests
     HASHES = 256,
     OBJECT = sizeof(br_hash_compat_context), // size asked of a caller that brings its own memory
@@ -141,6 +144,8 @@ u32 WIN(BCryptOpenAlgorithmProvider, 16)
 #ifdef _WIN64
     if (equal(name, L"AES")) kind = AES;
 #endif
+    for (u32 i = 0; i < ECDSA_CURVES; ++i)
+        if (equal(name, wxe_ecdsa_names[i])) kind = ECDSA + i;
     if (!kind || (provider && !equal(provider, L"Microsoft Primitive Provider")))
         return NOT_FOUND;
     if (flags & ~(kind >= DIGEST ? REUSABLE | KEYED : 0u))
@@ -172,6 +177,22 @@ u32 WIN(BCryptCloseAlgorithmProvider, 8) BCryptCloseAlgorithmProvider(uintptr_t 
     return valid ? 0 : INVALID_HANDLE;
 }
 
+int wxe_bcrypt_curve(uintptr_t h) {
+    lock();
+    Algorithm a = algorithms[h & 31];
+    unlock();
+    if (!h || a.id != h) return -1;
+    return a.kind >= ECDSA && a.kind < ECDSA + ECDSA_CURVES ? (int)a.kind - ECDSA : -2;
+}
+u32 WIN(BCryptDestroyKey, 4) BCryptDestroyKey(uintptr_t h) {
+    if (wxe_ecdsa_destroy(h)) return 0;
+#ifdef _WIN64
+    return aes_destroy(h);
+#else
+    return INVALID_HANDLE;
+#endif
+}
+
 // The digest behind an algorithm handle, or NULL. Call it with the lock held.
 static const Digest *digest_of(uintptr_t h, u32 *flags) {
     for (u32 i = 0; i < DIGESTS; ++i)
@@ -199,13 +220,17 @@ u32 WIN(BCryptGetProperty, 24)
     if (h && aes_keys[h & 31].id == h) kind = AES;
 #endif
     unlock();
+    int curve = wxe_ecdsa_key_curve(h);
+    if (curve >= 0) kind = ECDSA + (u32)curve;
     if (!h || !kind)
         return INVALID_HANDLE;
+    int ecdsa = kind >= ECDSA && kind < ECDSA + ECDSA_CURVES;
     u32 value;
     const void *data = &value;
     u32 length = sizeof(value);
     if (equal(key, L"AlgorithmName")) {
-        const u16 *name = digest ? digest->name : kind == AES ? L"AES" : L"RNG";
+        const u16 *name = digest ? digest->name : ecdsa ? wxe_ecdsa_names[kind - ECDSA]
+                        : kind == AES ? L"AES" : L"RNG";
         for (length = 2; name[length / 2 - 1]; length += 2) {}
         data = name;
 #ifdef _WIN64
@@ -217,6 +242,10 @@ u32 WIN(BCryptGetProperty, 24)
         data = L"ChainingModeCBC";
         length = sizeof(L"ChainingModeCBC");
 #endif
+    } else if (ecdsa && equal(key, L"KeyLength")) {
+        value = wxe_ecdsa_bits(kind - ECDSA);
+    } else if (ecdsa && equal(key, L"SignatureLength")) {
+        value = (wxe_ecdsa_bits(kind - ECDSA) + 7) / 8 * 2;
     } else if (digest && equal(key, L"ObjectLength"))
         value = OBJECT;
     else if (digest && equal(key, L"HashDigestLength"))

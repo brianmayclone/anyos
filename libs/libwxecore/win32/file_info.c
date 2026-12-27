@@ -3,6 +3,7 @@
 // The icon comes from the file itself, from the program that registered its
 // extension, or from the icons of anyOS that WXE keeps on drive C.
 #include "dispatcher.h"
+#include "image_list_object.h"
 #ifdef _M_IX86
 #define API __stdcall
 #define IMPORT
@@ -21,6 +22,10 @@ uintptr_t API ImageList_Create(int, int, u32, int, int);
 int API ImageList_ReplaceIcon(uintptr_t, int, uintptr_t);
 int API DestroyIcon(uintptr_t);
 int API GetSystemMetrics(int);
+int API ImageList_GetIconSize(uintptr_t, int *, int *);
+uintptr_t API ImageList_GetIcon(uintptr_t, int, u32);
+void *malloc(size_t);
+void free(void *);
 
 enum { PATH = 260, FOLDER = 16, CACHED = 256 };
 enum {
@@ -166,9 +171,11 @@ static int find(const u16 *path, u32 attributes, int exists, Source *s, uintptr_
     return load(s, icons);
 }
 
-// ---- The system image lists: the same index in both sizes
-static uintptr_t lists[2];
-static struct { u32 hash; int index; } cache[CACHED];
+// ---- The system image lists: the same index in all sizes. The two for large
+// pictures come into being when a program asks for one of them.
+enum { LARGE_LIST, SMALL_LIST, EXTRA_LIST, JUMBO_LIST, LISTS };
+static uintptr_t lists[LISTS];
+static struct { u32 hash; int index; Source *source; } cache[CACHED];
 static u32 cached;
 static uint8_t busy;
 
@@ -176,6 +183,15 @@ static u32 hash_of(const Source *s) {
     u32 h = 2166136261u;
     for (const u16 *p = s->path; *p; ++p) h = (h ^ lower(*p)) * 16777619u;
     return (h ^ (u32)s->index) * 16777619u;
+}
+// The picture of a source in the size of a list. Without one, the usual icon
+// keeps the place, so that the index stays the same.
+static void add_picture(int which, const Source *s, uintptr_t instead) {
+    int w, h;
+    if (!lists[which] || !ImageList_GetIconSize(lists[which], &w, &h)) return;
+    uintptr_t icon = s ? wxe_file_icon(s->path, s->index, w, h) : 0;
+    ImageList_ReplaceIcon(lists[which], -1, icon ? icon : instead);
+    if (icon) DestroyIcon(icon);
 }
 static int listed(const Source *s, uintptr_t large, uintptr_t small) {
     u32 hash = hash_of(s);
@@ -186,10 +202,15 @@ static int listed(const Source *s, uintptr_t large, uintptr_t small) {
     if (!lists[1]) lists[1] = ImageList_Create(GetSystemMetrics(49), GetSystemMetrics(50), 0x21, 16, 16);
     if (index < 0 && cached < CACHED && lists[0] && lists[1]) {
         index = ImageList_ReplaceIcon(lists[0], -1, large);
+        Source *source = malloc(sizeof *source);
+        if (source) *source = *s;
+        for (int i = EXTRA_LIST; index >= 0 && i < LISTS; ++i) add_picture(i, s, large);
         if (index >= 0 && ImageList_ReplaceIcon(lists[1], -1, small) == index) {
+            cache[cached].source = source;
             cache[cached].hash = hash;
             cache[cached++].index = index;
         } else {
+            free(source);
             index = -1;
         }
     }
@@ -270,4 +291,29 @@ uintptr_t WIN(SHGetFileInfoW, 20) SHGetFileInfoW(const u16 *path, u32 attrs, Fil
         info->attributes = 0x40000000 | (attrs & 16 ? 0x20000000 : 0) | (attrs & 1 ? 0x40000 : 0) | (attrs & 2 ? 0x80000 : 0);
     }
     return result;
+}
+
+u32 WIN(SHGetImageList, 12) SHGetImageList(int kind, const void *interface, void **out) {
+    if (!out) return 0x80004003;
+    *out = NULL;
+    if (kind < 0 || kind > 4 || !interface) return 0x80070057;
+    // SHIL_SYSSMALL has the size of small icons, as SHIL_SMALL here.
+    int which = kind == 3 ? SMALL_LIST : kind == 4 ? JUMBO_LIST : kind;
+    while (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) __asm__ volatile("pause");
+    if (!lists[which]) {
+        int side = which == EXTRA_LIST ? 48 : 256;
+        lists[which] = which == LARGE_LIST ? ImageList_Create(GetSystemMetrics(11), GetSystemMetrics(12), 0x21, 16, 16)
+                     : which == SMALL_LIST ? ImageList_Create(GetSystemMetrics(49), GetSystemMetrics(50), 0x21, 16, 16)
+                                           : ImageList_Create(side, side, 0x21, 16, 16);
+        for (u32 i = 0; which >= EXTRA_LIST && i < cached; ++i) {
+            uintptr_t usual = ImageList_GetIcon(lists[LARGE_LIST], cache[i].index, 0);
+            add_picture(which, cache[i].source, usual);
+            if (usual) DestroyIcon(usual);
+        }
+    }
+    uintptr_t list = lists[which];
+    __atomic_clear(&busy, __ATOMIC_RELEASE);
+    if (!list) return 0x8007000e;
+    typedef u32(__stdcall *Query)(uintptr_t, const void *, void **);
+    return ((Query)wxe_image_list_methods[0])(list, interface, out);
 }

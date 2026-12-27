@@ -136,6 +136,14 @@ static uintptr_t file_icon64(const IconFile *f, int index, u32 w, u32 h) {
 
 // Returns the number of icons of the file if no icon is requested, otherwise
 // the number of extracted ones. A negative index names a resource id.
+uintptr_t wxe_file_icon(const u16 *name, int index, int width, int height) {
+    IconFile f;
+    if (!open_icon_file(name, &f)) return 0;
+    if (dword(f.bytes) != 0x10000) find_resources(&f);
+    uintptr_t icon = file_icon64(&f, index, width, height);
+    free(f.bytes);
+    return icon;
+}
 u32 WIN(ExtractIconExW, 20) ExtractIconExW(const u16 *name, int index, uintptr_t *large, uintptr_t *small, u32 count) {
     IconFile f;
     if (!name) {

@@ -62,7 +62,7 @@ BCryptGenerateSymmetricKey(uintptr_t h, uintptr_t *out, void *object, u32 capaci
     return NO_MEMORY;
 }
 
-u32 WIN(BCryptDestroyKey, 4) BCryptDestroyKey(uintptr_t h) {
+static u32 aes_destroy(uintptr_t h) {
     lock();
     AesKey *key = &aes_keys[h & 31];
     if (!h || key->id != h) {

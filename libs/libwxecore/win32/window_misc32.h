@@ -127,3 +127,17 @@ int WIN(ShowScrollBar, 12) ShowScrollBar(u32 h, int bar, int show) {
     SetWindowPos(h, 0, 0, 0, 0, 0, 0x37); // SWP_FRAMECHANGED
     return 1;
 }
+int __stdcall EnableWindow(u32, int);
+int WIN(EnableScrollBar, 12) EnableScrollBar(u32 h, u32 bar, u32 arrows) {
+    if (!IsWindow(h)) return fail(1400);
+    if (bar > 3 || arrows > 3) return fail(87);
+    if (bar == 2) return EnableWindow(h, arrows != 3) == (arrows != 3);
+    return fail(50); // window scroll bars have no separate disabled state
+}
+// The compositor animates windows itself, so only the final state applies.
+int WIN(AnimateWindow, 12) AnimateWindow(u32 h, u32 time, u32 flags) {
+    (void)time;
+    if (!IsWindow(h)) return fail(1400);
+    ShowWindow(h, flags & 0x10000 ? 0 : flags & 0x20000 ? 5 : 8);
+    return 1;
+}

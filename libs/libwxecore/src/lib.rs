@@ -29,6 +29,7 @@ pub mod pe;
 mod clr_registry;
 #[cfg(not(feature = "host"))]
 mod directx_registry;
+mod system_folders;
 #[cfg(not(feature = "host"))]
 mod environment;
 #[cfg(not(feature = "host"))]

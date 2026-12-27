@@ -32,6 +32,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     println!("cargo:rerun-if-changed={bear}/inc");
     println!("cargo:rerun-if-changed={bear}/src");
     println!("cargo:rerun-if-changed=win32/bcrypt_aes.h");
+    println!("cargo:rerun-if-changed=win32/bcrypt_ecdsa.h");
     println!("cargo:rerun-if-changed=win32/http_headers.h");
     println!("cargo:rerun-if-changed=win32/http_transfer.h");
     println!("cargo:rerun-if-changed=win32/http_cookies.h");
@@ -53,7 +54,8 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
         "int/i32_div32", "x509/x509_decoder",
         "x509/x509_minimal", "hash/sha2big", "hash/multihash",
         "codec/dec64be", "codec/enc64be", "codec/dec64le", "codec/enc64le",
-        "ec/ec_prime_i31", "ec/ecdsa_i31_vrfy_asn1", "ec/ecdsa_i31_vrfy_raw",
+        "ec/ec_prime_i31", "ec/ecdsa_i31_vrfy_asn1", "ec/ecdsa_i31_vrfy_raw", "ec/ecdsa_i31_sign_raw",
+        "ec/ec_keygen", "ec/ec_pubkey", "rand/hmac_drbg",
         "ec/ecdsa_atr", "ec/ecdsa_i31_bits", "ec/ec_secp256r1", "ec/ec_secp384r1",
         "ec/ec_secp521r1", "int/i31_reduce", "int/i31_decred", "int/i31_iszero",
         "int/i31_rshift", "int/i31_modpow", "int/i31_moddiv",
@@ -61,7 +63,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     ] {
         // PE32+ already links SHA-1, DES and these for its TLS client.
         if suffix == "64"
-            && (matches!(unit, "hash/sha1" | "mac/hmac") || unit.starts_with("symcipher/des_") || unit.starts_with("symcipher/aes_ct64"))
+            && (matches!(unit, "hash/sha1" | "mac/hmac" | "rand/hmac_drbg") || unit.starts_with("symcipher/des_") || unit.starts_with("symcipher/aes_ct64"))
         {
             continue;
         }
@@ -305,6 +307,13 @@ pub fn build() {
         "paths_ansi",
         "processors",
         "buffered_paint",
+        "theme_queries",
+        "flat_scrollbars",
+        "session_windows",
+        "stock_icon_info",
+        "set_dibits32",
+        "image_list_object",
+        "path_prepare",
         "winrt_iid",
         "http",
         "stream",
@@ -331,6 +340,7 @@ pub fn build() {
         "rstrtmgr",
         "msdelta",
         "bcrypt",
+        "bcrypt_ecdsa",
         "once",
         "rtl_bitmap",
         "apartment",
@@ -729,6 +739,13 @@ pub fn build() {
                 "paths_ansi32.obj",
                 "processors32.obj",
                 "buffered_paint32.obj",
+                "theme_queries32.obj",
+                "flat_scrollbars32.obj",
+                "session_windows32.obj",
+                "stock_icon_info32.obj",
+                "set_dibits3232.obj",
+                "image_list_object32.obj",
+                "path_prepare32.obj",
                 "http32.obj",
                 "stream32.obj",
                 "/export:SHCreateMemStream=_SHCreateMemStream@8",
@@ -755,6 +772,7 @@ pub fn build() {
                 "rstrtmgr32.obj",
                 "msdelta32.obj",
                 "bcrypt32.obj",
+                "bcrypt_ecdsa32.obj",
                 "once32.obj",
                 "nt_string32.obj",
                 "nt_avl32.obj",

@@ -312,3 +312,10 @@ QueryInformationJobObject(u32 job, u32 kind, void *out, u32 bytes, u32 *used) {
     return fail(job ? 6 : 5);
 }
 #endif
+
+// Besides programs for its own processor, WXE runs the ones for 32-bit x86.
+u32 WIN(IsWow64GuestMachineSupported, 8) IsWow64GuestMachineSupported(u16 machine, int *supported) {
+    if (!supported) return 0x80070057;
+    *supported = machine == 0x14c;
+    return 0;
+}

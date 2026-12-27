@@ -3208,6 +3208,54 @@ user32.dll!DdeClientTransaction=forward:wxegdi.dll!DdeClientTransaction
 uxtheme.dll!DrawThemeText=forward:wxegdi.dll!DrawThemeText
 uxtheme.dll!GetThemeSysColor=forward:wxegdi.dll!GetThemeSysColor
 uxtheme.dll!EnableThemeDialogTexture=forward:wxegdi.dll!EnableThemeDialogTexture
+user32.dll!DisableProcessWindowsGhosting=forward:wxegdi.dll!DisableProcessWindowsGhosting
+uxtheme.dll!DrawThemeEdge=forward:wxegdi.dll!DrawThemeEdge
+uxtheme.dll!DrawThemeIcon=forward:wxegdi.dll!DrawThemeIcon
+uxtheme.dll!DrawThemeParentBackground=forward:wxegdi.dll!DrawThemeParentBackground
+uxtheme.dll!DrawThemeTextEx=forward:wxegdi.dll!DrawThemeTextEx
+uxtheme.dll!EnableTheming=forward:wxegdi.dll!EnableTheming
+comctl32.dll!FlatSB_EnableScrollBar=forward:wxegdi.dll!FlatSB_EnableScrollBar
+comctl32.dll!FlatSB_GetScrollInfo=forward:wxegdi.dll!FlatSB_GetScrollInfo
+comctl32.dll!FlatSB_GetScrollPos=forward:wxegdi.dll!FlatSB_GetScrollPos
+comctl32.dll!FlatSB_GetScrollProp=forward:wxegdi.dll!FlatSB_GetScrollProp
+comctl32.dll!FlatSB_GetScrollRange=forward:wxegdi.dll!FlatSB_GetScrollRange
+comctl32.dll!FlatSB_SetScrollInfo=forward:wxegdi.dll!FlatSB_SetScrollInfo
+comctl32.dll!FlatSB_SetScrollPos=forward:wxegdi.dll!FlatSB_SetScrollPos
+comctl32.dll!FlatSB_SetScrollProp=forward:wxegdi.dll!FlatSB_SetScrollProp
+comctl32.dll!FlatSB_SetScrollRange=forward:wxegdi.dll!FlatSB_SetScrollRange
+comctl32.dll!FlatSB_ShowScrollBar=forward:wxegdi.dll!FlatSB_ShowScrollBar
+uxtheme.dll!GetThemeBackgroundContentRect=forward:wxegdi.dll!GetThemeBackgroundContentRect
+uxtheme.dll!GetThemeBackgroundExtent=forward:wxegdi.dll!GetThemeBackgroundExtent
+uxtheme.dll!GetThemeBackgroundRegion=forward:wxegdi.dll!GetThemeBackgroundRegion
+uxtheme.dll!GetThemeBool=forward:wxegdi.dll!GetThemeBool
+uxtheme.dll!GetThemeDocumentationProperty=forward:wxegdi.dll!GetThemeDocumentationProperty
+uxtheme.dll!GetThemeEnumValue=forward:wxegdi.dll!GetThemeEnumValue
+uxtheme.dll!GetThemeFilename=forward:wxegdi.dll!GetThemeFilename
+uxtheme.dll!GetThemeFont=forward:wxegdi.dll!GetThemeFont
+uxtheme.dll!GetThemeInt=forward:wxegdi.dll!GetThemeInt
+uxtheme.dll!GetThemeIntList=forward:wxegdi.dll!GetThemeIntList
+uxtheme.dll!GetThemeMargins=forward:wxegdi.dll!GetThemeMargins
+uxtheme.dll!GetThemeMetric=forward:wxegdi.dll!GetThemeMetric
+uxtheme.dll!GetThemePosition=forward:wxegdi.dll!GetThemePosition
+uxtheme.dll!GetThemePropertyOrigin=forward:wxegdi.dll!GetThemePropertyOrigin
+uxtheme.dll!GetThemeRect=forward:wxegdi.dll!GetThemeRect
+uxtheme.dll!GetThemeString=forward:wxegdi.dll!GetThemeString
+uxtheme.dll!GetThemeSysBool=forward:wxegdi.dll!GetThemeSysBool
+uxtheme.dll!GetThemeSysColorBrush=forward:wxegdi.dll!GetThemeSysColorBrush
+uxtheme.dll!GetThemeSysFont=forward:wxegdi.dll!GetThemeSysFont
+uxtheme.dll!GetThemeSysInt=forward:wxegdi.dll!GetThemeSysInt
+uxtheme.dll!GetThemeSysSize=forward:wxegdi.dll!GetThemeSysSize
+uxtheme.dll!GetThemeSysString=forward:wxegdi.dll!GetThemeSysString
+uxtheme.dll!GetThemeTextExtent=forward:wxegdi.dll!GetThemeTextExtent
+uxtheme.dll!GetThemeTextMetrics=forward:wxegdi.dll!GetThemeTextMetrics
+uxtheme.dll!HitTestThemeBackground=forward:wxegdi.dll!HitTestThemeBackground
+comctl32.dll!InitializeFlatSB=forward:wxegdi.dll!InitializeFlatSB
+uxtheme.dll!IsThemeDialogTextureEnabled=forward:wxegdi.dll!IsThemeDialogTextureEnabled
+shell32.dll!SHGetImageList=forward:wxegdi.dll!SHGetImageList
+shell32.dll!SHGetStockIconInfo=forward:wxegdi.dll!SHGetStockIconInfo
+shell32.dll!SHPathPrepareForWriteW=forward:wxegdi.dll!SHPathPrepareForWriteW
+uxtheme.dll!SetThemeAppProperties=forward:wxegdi.dll!SetThemeAppProperties
+comctl32.dll!UninitializeFlatSB=forward:wxegdi.dll!UninitializeFlatSB
 uxtheme.dll!BufferedPaintInit=forward:wxegdi.dll!BufferedPaintInit
 uxtheme.dll!BufferedPaintUnInit=forward:wxegdi.dll!BufferedPaintUnInit
 uxtheme.dll!BeginBufferedPaint=forward:wxegdi.dll!BeginBufferedPaint
@@ -3290,6 +3338,8 @@ kernelbase.dll!GetCurrentProcess=win32:pseudo:process
 kernelbase.dll!IsProcessorFeaturePresent=forward:wxegdi.dll!IsProcessorFeaturePresent
 kernel32.dll!IsProcessorFeaturePresent=forward:wxegdi.dll!IsProcessorFeaturePresent
 kernelbase.dll!IsWow64Process2=forward:wxegdi.dll!IsWow64Process2
+kernel32.dll!IsWow64GuestMachineSupported=forward:wxegdi.dll!IsWow64GuestMachineSupported
+kernelbase.dll!IsWow64GuestMachineSupported=forward:wxegdi.dll!IsWow64GuestMachineSupported
 kernel32.dll!IsWow64Process2=forward:wxegdi.dll!IsWow64Process2
 kernelbase.dll!IsWow64Process=forward:wxegdi.dll!IsWow64Process
 kernel32.dll!IsWow64Process=forward:wxegdi.dll!IsWow64Process
@@ -4909,6 +4959,12 @@ bcrypt.dll!BCryptSetProperty=forward:wxegdi.dll!BCryptSetProperty
 bcrypt.dll!BCryptGenerateSymmetricKey=forward:wxegdi.dll!BCryptGenerateSymmetricKey
 bcrypt.dll!BCryptDecrypt=forward:wxegdi.dll!BCryptDecrypt
 bcrypt.dll!BCryptDestroyKey=forward:wxegdi.dll!BCryptDestroyKey
+bcrypt.dll!BCryptGenerateKeyPair=forward:wxegdi.dll!BCryptGenerateKeyPair
+bcrypt.dll!BCryptFinalizeKeyPair=forward:wxegdi.dll!BCryptFinalizeKeyPair
+bcrypt.dll!BCryptExportKey=forward:wxegdi.dll!BCryptExportKey
+bcrypt.dll!BCryptImportKeyPair=forward:wxegdi.dll!BCryptImportKeyPair
+bcrypt.dll!BCryptSignHash=forward:wxegdi.dll!BCryptSignHash
+bcrypt.dll!BCryptVerifySignature=forward:wxegdi.dll!BCryptVerifySignature
 bcrypt.dll!BCryptGenRandom=forward:wxegdi.dll!BCryptGenRandom
 bcrypt.dll!BCryptGetFipsAlgorithmMode=forward:wxegdi.dll!BCryptGetFipsAlgorithmMode
 msdelta.dll!ApplyDeltaB=forward:wxegdi.dll!ApplyDeltaB
@@ -6729,6 +6785,7 @@ fn rest_ready(config: &WxeConfig) -> bool {
     if !crate::msi::service::present(&config.drive_c)
         || !crate::clr_registry::present(&config.drive_c)
         || !crate::directx_registry::present(&config.drive_c)
+        || !crate::system_folders::present(&config.drive_c)
         || !crate::environment::present(&config.drive_c)
         || !crate::typelib_registry::present(&config.drive_c)
         || !crate::time_zones::present(&config.drive_c)
@@ -7145,6 +7202,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok && crate::msi::service::seed(&config.drive_c)
         && crate::clr_registry::seed(&config.drive_c)
         && crate::directx_registry::seed(&config.drive_c)
+        && crate::system_folders::seed(&config.drive_c)
         && crate::environment::seed(&config.drive_c)
         && crate::typelib_registry::seed(&config.drive_c)
         && crate::time_zones::seed(&config.drive_c)

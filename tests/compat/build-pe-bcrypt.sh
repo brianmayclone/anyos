@@ -16,11 +16,13 @@ typedef unsigned char Byte;
 #define API __declspec(dllimport) __stdcall
 API void ExitProcess(U);
 #include "windows_bcrypt.h"
+#include "windows_ecdsa.h"
 #ifdef _WIN64
 #include "windows_cng64.h"
 #endif
 void mainCRTStartup(void) {
     int status = test_bcrypt();
+    if (!status) status = test_ecdsa();
 #ifdef _WIN64
     if (!status) status = test_cng64();
 #endif
@@ -30,6 +32,8 @@ EOF
 exports=(BCryptHash@28 BCryptDuplicateHash@20 BCryptDeriveKeyPBKDF2@40
          BCryptOpenAlgorithmProvider@16 BCryptCloseAlgorithmProvider@8 BCryptCreateHash@28
          BCryptHashData@16 BCryptFinishHash@16 BCryptDestroyHash@4 BCryptGetProperty@24 BCryptGenRandom@16)
+keys=(BCryptGenerateKeyPair@16 BCryptFinalizeKeyPair@8 BCryptExportKey@28 BCryptImportKeyPair@28
+      BCryptSignHash@32 BCryptVerifySignature@28 BCryptDestroyKey@4)
 for bits in 32 64; do
     extra=()
     if [[ $bits == 32 ]]; then
@@ -38,14 +42,15 @@ for bits in 32 64; do
         arch=i386:x86-64; target=x86_64; machine=x64; exit=ExitProcess
         exports=("${exports[@]:0:9}")
         exports=("${exports[@]%@*}")
+        keys=("${keys[@]%@*}")
         printf '%s\n' 'LIBRARY ncrypt.dll' EXPORTS BCryptGetProperty BCryptGenRandom \
-            BCryptSetProperty BCryptGenerateSymmetricKey BCryptDecrypt BCryptDestroyKey \
+            BCryptSetProperty BCryptGenerateSymmetricKey BCryptDecrypt \
             NCryptOpenKey NCryptGetProperty NCryptDecrypt NCryptSignHash NCryptSecretAgreement NCryptDeriveKey > "$tmp/ncrypt.def"
         llvm-dlltool -m "$arch" -d "$tmp/ncrypt.def" -l "$tmp/ncrypt.lib"
         extra+=("$tmp/ncrypt.lib")
     fi
     printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS "$exit" > "$tmp/kernel32.def"
-    printf '%s\n' 'LIBRARY bcrypt.dll' EXPORTS "${exports[@]}" > "$tmp/bcrypt.def"
+    printf '%s\n' 'LIBRARY bcrypt.dll' EXPORTS "${exports[@]}" "${keys[@]}" > "$tmp/bcrypt.def"
     for dll in kernel32 bcrypt; do
         llvm-dlltool -m "$arch" -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
     done

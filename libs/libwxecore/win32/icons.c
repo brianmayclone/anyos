@@ -3,6 +3,7 @@
 // including DWORDs at odd multiples of two. Decode in the PE process.
 #include "resource.h"
 #include "icon_bits.h"
+#include "image_list_object.h"
 #ifndef _M_IX86
 typedef uint8_t u8;
 int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
@@ -284,7 +285,10 @@ uintptr_t WIN(CopyImage, 20) CopyImage(uintptr_t h, u32 kind, int w, int v, u32 
 
 // COMCTL32 icon lists keep their own icon references, independent of the
 // caller's HICON lifetime. Hold the icon table lock only for metadata changes.
-enum { LIST_LIMIT = 64, IMAGE_LIMIT = 1024 };
+// A handle is the address of an object with the methods of IImageList. Each
+// place in the table has several of them in turn, so that the handle of a
+// destroyed list does not mean the next one at once.
+enum { LIST_LIMIT = 64, IMAGE_LIMIT = 1024, LIST_TURNS = 64 };
 typedef struct ListEntry {
     Icon *image;
     struct ListEntry *next;
@@ -292,14 +296,19 @@ typedef struct ListEntry {
 typedef struct {
     uintptr_t handle;
     int width, height, count;
+    u32 refs;
     ListEntry *first;
     u32 background; // CLR_NONE is stored as zero
 } ImageList;
 static ImageList lists[LIST_LIMIT];
+static struct { const uintptr_t *methods; } list_objects[LIST_LIMIT * LIST_TURNS];
+static u32 list_turns[LIST_LIMIT];
 
 static ImageList *lookup_list(uintptr_t h) {
-    ImageList *list = &lists[h % LIST_LIMIT];
-    return h && list->handle == h ? list : NULL;
+    uintptr_t offset = h - (uintptr_t)list_objects;
+    if (offset >= sizeof list_objects || offset % sizeof *list_objects) return NULL;
+    ImageList *list = &lists[offset / sizeof *list_objects % LIST_LIMIT];
+    return list->handle == h ? list : NULL;
 }
 static ListEntry **entry_at(ImageList *list, int index) {
     ListEntry **slot = &list->first;
@@ -324,8 +333,10 @@ uintptr_t WIN(ImageList_Create, 20) ImageList_Create(int w, int h, u32 flags, in
     lock();
     for (unsigned i = 0; i < LIST_LIMIT; i++) {
         if (!lists[i].handle) {
-            handle = 0x6d000000u | ((++sequence & 0x3ffffu) << 6) | i;
-            lists[i] = (ImageList){handle, w, h, 0, NULL, 0};
+            u32 object = (list_turns[i]++ % LIST_TURNS) * LIST_LIMIT + i;
+            list_objects[object].methods = wxe_image_list_methods;
+            handle = (uintptr_t)&list_objects[object];
+            lists[i] = (ImageList){handle, w, h, 0, 1, NULL, 0};
             break;
         }
     }
@@ -539,7 +550,7 @@ static int reset_list(uintptr_t h, int width, int height) {
     ImageList *list = lookup_list(h);
     ListEntry *old = list ? list->first : NULL;
     if (list)
-        *list = (ImageList){width ? h : 0, width, height, 0, NULL, 0};
+        *list = (ImageList){width ? h : 0, width, height, 0, list->refs, NULL, 0};
     unlock();
     free_entries(old);
     return list != NULL;
@@ -547,8 +558,20 @@ static int reset_list(uintptr_t h, int width, int height) {
 int WIN(ImageList_SetIconSize, 12) ImageList_SetIconSize(uintptr_t h, int w, int v) {
     return valid_size(w, v) && reset_list(h, w, v);
 }
+u32 wxe_image_list_refer(uintptr_t h, int change) {
+    lock();
+    ImageList *list = lookup_list(h);
+    u32 refs = list ? list->refs += (u32)change : 0;
+    unlock();
+    if (list && !refs) reset_list(h, 0, 0);
+    return refs;
+}
 int WIN(ImageList_Destroy, 4) ImageList_Destroy(uintptr_t h) {
-    return reset_list(h, 0, 0);
+    lock();
+    int found = lookup_list(h) != NULL;
+    unlock();
+    if (found) wxe_image_list_refer(h, -1);
+    return found;
 }
 
 // BITMAPINFOHEADER with a bottom-up color bitmap followed by the AND

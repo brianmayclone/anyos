@@ -157,13 +157,3 @@ intptr_t WIN(SetMessageExtraInfo, 4) SetMessageExtraInfo(intptr_t value) {
     FlsSetValue(extra_info_slot(), (void *)value);
     return old;
 }
-
-// Session end is not vetoed by applications on anyOS. Keep the reason for
-// the documented create, query and destroy sequence.
-int WIN(ShutdownBlockReasonCreate, 8) ShutdownBlockReasonCreate(uintptr_t h, const u16 *reason) {
-    if (!reason) return fail(87);
-    return GetWindowThreadProcessId(h, NULL) == me() ? 1 : fail(5);
-}
-int WIN(ShutdownBlockReasonDestroy, 4) ShutdownBlockReasonDestroy(uintptr_t h) {
-    return GetWindowThreadProcessId(h, NULL) == me() ? 1 : fail(5);
-}
