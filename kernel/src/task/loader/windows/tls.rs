@@ -2,6 +2,7 @@
 //! separate from CRT argument storage, including when the EXE has no TLS.
 use super::*;
 use crate::syscall::windows::{register_module, ThreadModule};
+use core::sync::atomic::AtomicBool;
 
 const SLOT_ARRAY: u64 = WXE_IMPORT_STUB_ADDR + PAGE_SIZE;
 const TEMPLATE: u64 = SLOT_ARRAY + PAGE_SIZE;
@@ -260,15 +261,21 @@ pub(super) fn plugin(
             module.calls.push(base + info.entry_rva as u64);
             attach(&mut code, base, base + info.entry_rva as u64);
             // On failure notify WXE and return NULL to the caller.
-            code.extend_from_slice(&[0x85, 0xc0, 0x75, 0x16, 0x49, 0xba]);
+            code.extend_from_slice(&[0x85, 0xc0, 0x75, 0x18, 0x49, 0xba]);
             code.extend_from_slice(&base.to_le_bytes());
             code.extend_from_slice(&[
+                0x31, 0xd2, // xor edx,edx
                 0xb8, 0x79, 0x02, 0, 0, 0x0f, 0x05, 0x48, 0x83, 0xc4, 0x28, 0xc3,
             ]);
         }
         if code.len() == 4 {
             return Ok((0, pages));
         }
+        // From now on, new threads call the library too: mov r10,base; mov edx,1.
+        module.starting = AtomicBool::new(true);
+        code.extend_from_slice(&[0x49, 0xba]);
+        code.extend_from_slice(&base.to_le_bytes());
+        code.extend_from_slice(&[0xba, 1, 0, 0, 0, 0xb8, 0x79, 0x02, 0, 0, 0x0f, 0x05]);
         code.extend_from_slice(&[0x48, 0x83, 0xc4, 0x28, 0x48, 0xb8]);
         code.extend_from_slice(&base.to_le_bytes());
         code.push(0xc3);

@@ -169,7 +169,7 @@ const WXE_PRIV_SET_FILE_POINTER: u32 = 0x0267;
 const WXE_PRIV_SYSTEM_INFO: u32 = 0x0229;
 const WXE_PRIV_FWRITE: u32 = 0x0231;
 const WXE_PRIV_FPUTC: u32 = 0x0232;
-const WXE_PRIV_PLUGIN_FAILURE: u32 = 0x0279;
+const WXE_PRIV_PLUGIN_STARTED: u32 = 0x0279;
 const WXE_PRIV_COMMAND_LINE_ARGV: u32 = 0x0233;
 const WXE_PRIV_VSWPRINTF: u32 = 0x0230;
 const WXE_PRIV_OSF_HANDLE: u32 = 0x0240;
@@ -816,7 +816,12 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_LOAD_LIBRARY_A | WXE_PRIV_LOAD_LIBRARY_W => {
             return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a3, a4);
         }
-        WXE_PRIV_PLUGIN_FAILURE => return plugin_failure(a1),
+        #[cfg(target_arch = "x86_64")]
+        WXE_PRIV_PLUGIN_STARTED if a2 != 0 => {
+            threads::library_ready(a1);
+            return 1;
+        }
+        WXE_PRIV_PLUGIN_STARTED => return plugin_failure(a1),
         #[cfg(target_arch = "x86_64")]
         unload32::SERVICE => return unload32::call(a1, a2),
         0x02ef => {

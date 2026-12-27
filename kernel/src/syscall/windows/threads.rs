@@ -6,7 +6,7 @@ use crate::syscall::handlers::{self, helpers};
 use crate::sync::mutex::Mutex;
 use crate::task::scheduler;
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 pub(super) const DISABLE_THREAD_CALLS: u32 = 0x028d;
 
@@ -46,6 +46,9 @@ pub(crate) struct ThreadModule {
     pub size: u64,
     pub initial: Vec<u8>,
     pub calls: Vec<u64>,
+    /// A library that the program loads itself has not run its own
+    /// DLL_PROCESS_ATTACH yet. New threads must not call it before that.
+    pub starting: AtomicBool,
 }
 
 impl ThreadModule {
@@ -54,6 +57,16 @@ impl ThreadModule {
             base,
             ..Self::default()
         }
+    }
+}
+
+/// DllMain of a loaded library returned TRUE.
+pub(super) fn library_ready(base: u64) {
+    let Some(pd) = current_process_pd() else { return };
+    let processes = WXE_PROCESSES.lock();
+    let Some(process) = processes.iter().find(|p| p.pd == pd) else { return };
+    for module in process.workers.modules.iter().filter(|m| m.base == base) {
+        module.starting.store(false, Ordering::Release);
     }
 }
 
@@ -330,6 +343,9 @@ impl Storage {
                     return None;
                 }
                 next += align_up(m.size, 16);
+            }
+            if m.starting.load(Ordering::Acquire) {
+                continue;
             }
             for &call in &m.calls {
                 words.push(m.base);
