@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+## 0.5.6893 (2026-12-27)
+
 Focus: Stabilize ([what that means](docs/releases.md)).
 
 - **A double click opens downloads with the right part of anyOS.** Windows programs, macOS disk images and packages, and Android apps start with their layer, from the Finder, the desktop, the search and the downloads in Surf. If something cannot be opened, anyOS says why. Files that anyOS does not know ask for a program, and "Always use for this file type" is remembered for each user. Settings has a new page "File Types" where you see and change all of them.
@@ -73,7 +75,6 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Virtual machines, VirtIO keyboard and mouse:** they work even when no other device shares their interrupt. Before, input could stay away completely.
 - **Only programs start as programs:** anyOS now refuses text, pictures and other files instead of running their content.
 - **Programs of anyOS are better protected.** They can no longer change their own code while they run, and their data can no longer run as code.
-- **Surf, web pages:** pages that choose their look with *true* and *false* now get both. The switches of MediaMarkt and Saturn were bare circles before.
 - **Files behind links:** programs of anyOS that write to a link now change the file behind it, as on other systems. Before, some of them replaced the link by a new file. The rights of the real file and its folder count, and a link never leads out of the area of a Linux, Windows, Android or Mac program.
 - **File details in the Terminal** name the real owner: `ls -l` and `stat` showed your own account for files of the system. `ls -l` also shows links whose file is missing.
 - **Names with quotes or backslashes** reach the commands of the Terminal unchanged. `head -5` and `tail -5` work.
