@@ -51,7 +51,8 @@ fn flags_of(regs: &mut SyscallRegs) -> Option<&mut u64> {
     }
 }
 
-fn registers(number: u64, frame: &ExceptionFrame) -> SyscallRegs {
+/// The registers in the order of x86-64, which the shared code uses.
+pub(crate) fn registers(number: u64, frame: &ExceptionFrame) -> SyscallRegs {
     let [a1, a2, a3, mut a4, mut a5, a6, ..] = frame.x;
     if number == CLONE {
         // ARM64 has the thread pointer before the address of the child number.
@@ -78,5 +79,6 @@ fn registers(number: u64, frame: &ExceptionFrame) -> SyscallRegs {
         cs: 0,
         rflags: 0,
         ss: 0,
+        frame,
     }
 }

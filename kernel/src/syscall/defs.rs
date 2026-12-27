@@ -447,4 +447,7 @@ pub struct SyscallRegs {
     pub rflags: u64,
     pub rsp: u64,
     pub ss: u64,
+    /// The registers of the program itself, valid for the whole call.
+    #[cfg(target_arch = "aarch64")]
+    pub frame: *const crate::arch::arm64::exceptions::ExceptionFrame,
 }

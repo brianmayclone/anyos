@@ -83,6 +83,17 @@ pub(super) fn run() -> Result<(), &'static str> {
             right = false;
         }
     }
+    // SAFETY: as above.
+    let [child, waited, status, pointer, numbers] =
+        core::array::from_fn(|i| unsafe { words.add(CALLS.len() * 8 + 8 + i).read_volatile() });
+    if child as i64 <= 0 || waited != child || status as u32 != 7 << 8 {
+        crate::serial_println!("[kunit] Linux child {:#x} waited {:#x} status {:#x}", child, waited, status);
+        right = false;
+    }
+    if pointer != 0x5678 || numbers as u32 == 0 || numbers as u32 != (numbers >> 32) as u32 {
+        crate::serial_println!("[kunit] Linux thread with pointer {:#x}, numbers {:#x}", pointer, numbers);
+        right = false;
+    }
     physical::free_frame(program.code);
     physical::free_frame(program.data);
     if right { Ok(()) } else { Err("a Linux call has a wrong result") }

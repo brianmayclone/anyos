@@ -78,10 +78,6 @@ use memory::*;
 pub(crate) use path::{invalidate_native_paths, link_leads_out};
 use path::*;
 use process::*;
-#[cfg(target_arch = "aarch64")]
-mod without_clone;
-#[cfg(target_arch = "aarch64")]
-use without_clone::*;
 use procfs::*;
 use socket::*;
 

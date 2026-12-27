@@ -54,7 +54,8 @@ fn extended(result: u32) -> u64 {
 /// an `eret`-based return path and X0=0.
 fn fork(frame: &ExceptionFrame) -> u64 {
     crate::task::scheduler::set_last_syscall(crate::arch::hal::cpu_id(), SYS_FORK);
-    let result = crate::syscall::handlers::sys_fork(frame);
+    let regs = crate::syscall::linux::arm64::registers(SYS_FORK as u64, frame);
+    let result = crate::syscall::handlers::sys_fork(&regs);
     crate::task::scheduler::check_current_stack_canary(SYS_FORK);
     extended(result)
 }

@@ -130,7 +130,6 @@ fn fork_failure() -> u64 {
 // clone3 explicitly rejects it, even when creating a thread.
 const CLONE_DETACHED: u64 = 0x0040_0000;
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_clone(
     regs: &SyscallRegs,
     flags: u64,
@@ -188,8 +187,6 @@ pub(super) fn linux_clone(
     let new_network = flags & netns::CLONE_NEWNET != 0;
     let new_mounts = flags & namespace::CLONE_NEWNS != 0;
     const IMPLEMENTED_NS: u64 = namespace::CLONE_NEWUSER | namespace::CLONE_NEWPID | namespace::CLONE_NEWNS | netns::CLONE_NEWNET | objects::FLAGS;
-    #[cfg(not(target_arch = "x86_64"))]
-    if flags & IMPLEMENTED_NS != 0 { return linux_err(EINVAL); }
     if flags & (NAMESPACE_FLAGS & !IMPLEMENTED_NS) != 0 {
         crate::serial_verbose_println!("lxe linux clone: unsupported namespaces flags={:#x}", flags);
         return linux_err(EINVAL);
@@ -237,7 +234,6 @@ pub(super) fn linux_clone(
     // A vfork helper can share filesystem restrictions without belonging
     // to the parent's pthread group. As with posix_spawn above, use a
     // private copy of memory. TLS and the shared root are set before wake.
-    #[cfg(target_arch = "x86_64")]
     if flags == (CLONE_VM | CLONE_VFORK | CLONE_FS | CLONE_SETTLS | SIGCHLD)
         || flags == (CLONE_FS | SIGCHLD)
     {
@@ -305,6 +301,7 @@ pub(super) fn linux_clone(
             0
         };
 
+        #[cfg(target_arch = "x86_64")]
         let fs_base = if !i386 && (flags & CLONE_SETTLS) != 0 {
             tls
         } else {
@@ -319,6 +316,11 @@ pub(super) fn linux_clone(
         } else {
             crate::task::scheduler::current_thread_user_gs_base()
         };
+        #[cfg(target_arch = "aarch64")]
+        let (gs_base, child_regs) = (0, crate::task::loader::ForkChildRegs::resume(
+            regs, child_stack, (flags & CLONE_SETTLS != 0).then_some(tls), child_set_tidptr,
+        ));
+        #[cfg(target_arch = "x86_64")]
         let child_regs = crate::task::loader::ForkChildRegs {
             rbx: regs.rbx,
             rcx: regs.rcx,
@@ -399,7 +401,6 @@ pub(super) fn linux_clone(
     let clear_child_tidptr = if flags & CLONE_CHILD_CLEARTID != 0 { child_tidptr } else { 0 };
     let child_tidptr = if flags & CLONE_CHILD_SETTID != 0 { child_tidptr } else { 0 };
 
-    #[cfg(target_arch = "x86_64")]
     let child_tid = {
         let identity = if flags & IMPLEMENTED_NS != 0 {
             let mut id = if new_user {
@@ -421,8 +422,6 @@ pub(super) fn linux_clone(
         } else { None };
         handlers::sys_fork_scoped(&child_regs, child_tidptr, clear_child_tidptr, identity, None, clone_parent)
     };
-    #[cfg(not(target_arch = "x86_64"))]
-    let child_tid = handlers::sys_fork(regs);
     crate::serial_verbose_println!(
         "lxe linux clone: tid={} flags={:#x} child_stack={:#x} child_tidptr={:#x} clear_child_tidptr={:#x} -> child={}",
         crate::task::scheduler::current_tid(),
@@ -443,7 +442,6 @@ pub(super) fn linux_clone(
     child_tid as u64
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_clone3(regs: &SyscallRegs, args_ptr: u64, size: u64) -> u64 {
     const CLONE_ARGS_MIN_SIZE: u64 = 64;
     const CLONE_ARGS_KNOWN_SIZE: u64 = 88;
@@ -520,7 +518,6 @@ pub(super) fn linux_clone3(regs: &SyscallRegs, args_ptr: u64, size: u64) -> u64 
     linux_clone(regs, clone_flags, child_stack, parent_tid, child_tid, tls)
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_fork(regs: &SyscallRegs) -> u64 {
     let child_tid = handlers::sys_fork(regs);
     crate::serial_verbose_println!(
@@ -535,7 +532,6 @@ pub(super) fn linux_fork(regs: &SyscallRegs) -> u64 {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_vfork(regs: &SyscallRegs) -> u64 {
     // vfork's shared-address-space/suspended-parent semantics are stricter
     // than fork. A real fork is conservative for early userland tools and

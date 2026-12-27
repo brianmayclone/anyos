@@ -476,7 +476,6 @@ pub(crate) fn prepare_thread_in_current_process(
 /// space. The child resumes through the fork return trampoline so the syscall
 /// returns twice: child sees RAX=0, parent sees the new TID. Returns a
 /// blocked thread. The caller publishes CLONE_PARENT_SETTID before wakeup.
-#[cfg(target_arch = "x86_64")]
 pub fn create_linux_clone_thread(
     regs: crate::task::loader::ForkChildRegs,
     user_gs_base: u64,
@@ -628,7 +627,10 @@ pub fn create_linux_clone_thread(
     };
     thread.args = parent_args;
     thread.fpu_state.data = parent_fpu_data;
-    thread.linux_fs_base = regs.fs_base;
+    #[cfg(target_arch = "x86_64")]
+    {
+        thread.linux_fs_base = regs.fs_base;
+    }
     thread.user_gs_base = user_gs_base;
     thread.pending_fork = Some(regs);
     thread.linux_clear_child_tid = clear_child_tid;

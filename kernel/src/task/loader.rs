@@ -384,16 +384,10 @@ pub struct ForkChildRegs {
     pub child_tidptr: u64,
 }
 
-/// User-mode register state saved by fork() for the child process on AArch64.
 #[cfg(target_arch = "aarch64")]
-#[repr(C)]
-pub struct ForkChildRegs {
-    pub x: [u64; 31],
-    pub sp_el0: u64,
-    pub elr_el1: u64,
-    pub spsr_el1: u64,
-    pub tpidr_el0: u64,
-}
+mod fork_arm64;
+#[cfg(target_arch = "aarch64")]
+pub use fork_arm64::ForkChildRegs;
 
 /// Resume the child's saved user frame with the fork result set to zero.
 pub extern "C" fn fork_child_trampoline() {
@@ -439,9 +433,7 @@ pub extern "C" fn fork_child_trampoline() {
     }
 
     #[cfg(target_arch = "aarch64")]
-    unsafe {
-        arm64_fork_return_to_user(&regs);
-    }
+    regs.enter(tid)
 }
 
 /// Restore all user-mode registers from a ForkChildRegs struct and IRETQ.
@@ -521,11 +513,6 @@ unsafe fn fork_return_to_user(regs: *const ForkChildRegs) -> ! {
         in("r15") regs,
         options(noreturn)
     );
-}
-
-#[cfg(target_arch = "aarch64")]
-extern "C" {
-    fn arm64_fork_return_to_user(regs: *const ForkChildRegs) -> !;
 }
 
 // =========================================================================
@@ -1715,6 +1702,7 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64) -> ! {
         "mov x27, #0",
         "mov x28, #0",
         "mov x29, #0",
+        "msr tpidr_el0, xzr",
         "eret",
         entry = in(reg) entry,
         sp = in(reg) user_stack,

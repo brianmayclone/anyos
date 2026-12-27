@@ -1390,14 +1390,11 @@ pub fn sys_getargs(buf_ptr: u64, buf_size: u32) -> u32 {
 ///
 /// `regs` is the register frame pushed by the INT 0x80 or SYSCALL stub.
 ///
-/// Currently x86_64-only: relies on IRETQ to restore the child's register
-/// state. ARM64 fork will use ERET with a separate register save/restore path.
-#[cfg(target_arch = "x86_64")]
+/// On ARM64 the frame of the exception holds the registers, see `ForkChildRegs`.
 pub fn sys_fork(regs: &super::super::SyscallRegs) -> u32 {
     sys_fork_with_child_tidptr(regs, 0, 0)
 }
 
-#[cfg(target_arch = "x86_64")]
 pub fn sys_fork_with_child_tidptr(
     regs: &super::super::SyscallRegs,
     child_tidptr: u64,
@@ -1406,7 +1403,6 @@ pub fn sys_fork_with_child_tidptr(
     sys_fork_scoped(regs, child_tidptr, clear_child_tidptr, None, None, None)
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn sys_fork_scoped(
     regs: &super::super::SyscallRegs,
     child_tidptr: u64,
@@ -1578,6 +1574,9 @@ pub(crate) fn sys_fork_scoped(
     }
 
     // 8. Build ForkChildRegs from parent's register frame
+    #[cfg(target_arch = "aarch64")]
+    let child_regs = ForkChildRegs::resume(regs, regs.rsp, child_tls, child_tidptr);
+    #[cfg(target_arch = "x86_64")]
     let child_regs = ForkChildRegs {
         rbx: regs.rbx,
         rcx: regs.rcx,
@@ -1619,168 +1618,6 @@ pub(crate) fn sys_fork_scoped(
     );
 
     // Parent returns child TID
-    child_tid
-}
-
-/// sys_fork - Create a child process that is a copy of the parent on AArch64.
-///
-/// The child returns via `eret` using the saved EL0 exception frame, with X0=0.
-#[cfg(target_arch = "aarch64")]
-pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
-    use crate::memory::virtual_mem;
-    use crate::task::dll;
-    use crate::task::env;
-    use crate::task::loader::{fork_child_trampoline, ForkChildRegs};
-    use crate::task::scheduler;
-
-    // The other threads change neither pages nor mappings until all is copied.
-    let gate = scheduler::current_thread_page_directory().map(virtual_mem::ForkGate::close);
-    let snap = match scheduler::current_thread_fork_snapshot() {
-        Some(s) => s,
-        None => {
-            crate::serial_verbose_println!("sys_fork: failed to snapshot current thread");
-            return u32::MAX;
-        }
-    };
-
-    let t_fork0 = crate::arch::hal::timer_current_ticks();
-    let parent_tid = scheduler::current_tid();
-
-    let child_pd = match virtual_mem::clone_user_page_directory(snap.pd) {
-        Some(pd) => pd,
-        None => {
-            crate::serial_verbose_println!("sys_fork: clone_user_page_directory failed (OOM)");
-            return u32::MAX;
-        }
-    };
-    let t_fork_cloned = crate::arch::hal::timer_current_ticks();
-
-    crate::memory::vma::clone_for_fork(snap.pd, child_pd);
-    drop(gate);
-
-    let name_len = snap
-        .name
-        .iter()
-        .position(|&b| b == 0)
-        .unwrap_or(snap.name.len());
-    let parent_name = core::str::from_utf8(&snap.name[..name_len]).unwrap_or("?");
-
-    let child_priority = if snap.abi.is_linux64() {
-        snap.priority.min(crate::task::abi::LINUX_MAX_USER_PRIORITY)
-    } else {
-        snap.priority
-    };
-    let child_tid = scheduler::spawn_blocked_fork(fork_child_trampoline, child_priority, parent_name);
-    if child_tid == 0 {
-        crate::memory::vma::destroy_process(child_pd);
-        crate::memory::virtual_mem::destroy_user_page_directory(child_pd);
-        crate::serial_verbose_println!("sys_fork: child thread allocation failed");
-        return u32::MAX;
-    }
-
-    scheduler::set_thread_user_info(child_tid, child_pd, snap.brk);
-    scheduler::set_thread_brk_start(child_tid, snap.brk_start);
-
-    let cwd_len = snap.cwd.iter().position(|&b| b == 0).unwrap_or(0);
-    if cwd_len > 0 {
-        if let Ok(cwd) = core::str::from_utf8(&snap.cwd[..cwd_len]) {
-            scheduler::set_thread_cwd(child_tid, cwd);
-        }
-    }
-
-    if let Some(exe) = &snap.linux_exe {
-        scheduler::set_thread_linux_exe(child_tid, exe.clone());
-    }
-    let linux_rootfs_len = snap.linux_rootfs.iter().position(|&b| b == 0).unwrap_or(0);
-    if linux_rootfs_len > 0 {
-        if let Ok(rootfs) = core::str::from_utf8(&snap.linux_rootfs[..linux_rootfs_len]) {
-            scheduler::set_thread_linux_rootfs(child_tid, rootfs);
-        }
-    }
-
-    if let Some(args) = &snap.args {
-        scheduler::set_thread_args(child_tid, args);
-    }
-
-    scheduler::set_thread_capabilities(child_tid, snap.capabilities);
-    scheduler::set_system_image(child_tid, snap.system_image);
-    scheduler::set_thread_app_id(child_tid, core::str::from_utf8(&snap.app_id[..snap.app_id.iter().position(|b| *b == 0).unwrap_or(snap.app_id.len())]).unwrap_or(""));
-    scheduler::set_thread_identity(child_tid, snap.uid, snap.gid);
-    scheduler::set_process_linux_ids(
-        child_tid,
-        true,
-        Some(snap.linux_real_uid),
-        Some(snap.uid),
-        Some(snap.linux_saved_uid),
-        Some(snap.linux_fs_uid),
-    );
-    scheduler::set_process_linux_ids(
-        child_tid,
-        false,
-        Some(snap.linux_real_gid),
-        Some(snap.gid),
-        Some(snap.linux_saved_gid),
-        Some(snap.linux_fs_gid),
-    );
-    scheduler::set_thread_abi(child_tid, snap.abi);
-    if snap.abi.is_linux64() {
-        scheduler::set_thread_linux_fs_base(child_tid, snap.linux_fs_base);
-        scheduler::set_linux_identity(child_tid, snap.linux_identity);
-    }
-
-    if snap.stdout_pipe != 0 {
-        scheduler::set_thread_stdout_pipe(child_tid, snap.stdout_pipe);
-    }
-    if snap.stdin_pipe != 0 {
-        scheduler::set_thread_stdin_pipe(child_tid, snap.stdin_pipe);
-    }
-    if snap.pty_id != 0 {
-        scheduler::set_thread_pty_id(child_tid, snap.pty_id);
-    }
-
-    scheduler::set_thread_fpu_state(child_tid, &snap.fpu_data);
-    scheduler::set_thread_mmap_next(child_tid, snap.mmap_next);
-    scheduler::set_thread_user_pages(child_tid, snap.user_pages);
-
-    snap.files.install(child_tid);
-
-    scheduler::set_thread_parent_tid(child_tid, scheduler::current_tid());
-    scheduler::set_thread_signals(child_tid, snap.signals.clone());
-
-    env::clone_env(snap.pd.0, child_pd.0);
-    dll::map_all_dlls_into(child_pd);
-
-    let tpidr_el0: u64;
-    unsafe {
-        core::arch::asm!(
-            "mrs {}, tpidr_el0",
-            out(reg) tpidr_el0,
-            options(nomem, nostack),
-        );
-    }
-
-    let child_regs = ForkChildRegs {
-        x: frame.x,
-        sp_el0: frame.sp_el0,
-        elr_el1: frame.elr_el1,
-        spsr_el1: frame.spsr_el1,
-        tpidr_el0,
-    };
-    if !scheduler::store_pending_fork(child_tid, child_regs) {
-        // The child was cancelled or woke prematurely. Never wake it again.
-        return u32::MAX;
-    }
-
-    scheduler::wake_thread(child_tid);
-    let t_fork_total = crate::arch::hal::timer_current_ticks();
-    crate::serial_verbose_println!(
-        "sys_fork: T{} -> T{} clone={}ms total={}ms",
-        parent_tid,
-        child_tid,
-        t_fork_cloned.wrapping_sub(t_fork0),
-        t_fork_total.wrapping_sub(t_fork0),
-    );
-
     child_tid
 }
 

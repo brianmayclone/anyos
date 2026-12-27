@@ -411,7 +411,7 @@ pub(super) fn control(epfd: u32, op: u32, fd: u32, ptr: u64) -> u64 {
             return linux_err(EFAULT);
         };
         watch.mask = u32::from_le_bytes(b[0..4].try_into().unwrap()) | 0x18;
-        watch.data.copy_from_slice(&b[EVENT_DATA..]);
+        watch.data.copy_from_slice(&b[EVENT_DATA..EVENT_DATA + 8]);
     }
     // Support one nested event loop. Serialize only graph additions,
     // from validation through insertion. Reject chains in either order,
