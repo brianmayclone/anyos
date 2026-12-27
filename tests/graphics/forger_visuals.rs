@@ -1186,3 +1186,40 @@ fn no_tile_is_drawn_out_into_streaks() {
     println!("{steep} steep and {level} level faces");
     assert!(steep > 100 && level > 5000);
 }
+
+/// Upright walls turn from sandstone into rock as softly as the land above.
+/// Each cell showed only its own kind, with straight borders in between.
+#[test]
+fn sandstone_and_rock_share_the_borders_of_a_wall() {
+    use std::collections::BTreeMap;
+    let slot = |v: f32| (v + 0.02).floor() as usize;
+    let mut borders: BTreeMap<([i32; 3], [i32; 2]), Vec<f32>> = BTreeMap::new();
+    for (land, seed) in [(3, 42), (4, 7)] {
+        let mut scene = world::World::with_land(seed, land);
+        let (x, _, z) = scene.spawn();
+        let (cx, cz) = ((x as i32).div_euclid(16), (z as i32).div_euclid(16));
+        scene.ensure_chunks_around(x as i32, z as i32, 9);
+        for (i, k) in (-7..=7).flat_map(|i| (-7..=7).map(move |k| (i, k))) {
+            let out = mesh::build_chunk_mesh(&scene, cx + i, cz + k);
+            for p in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|p| p[3] < 0.0 && p[7] == 0.0 && (0.0100001..0.085).contains(&p[9])) {
+                let own = (-p[3] * textures::ATLAS_COLS as f32) as usize + (p[4] * textures::ATLAS_ROWS as f32) as usize * textures::ATLAS_COLS;
+                let code = (p[9] - 0.01) / 0.0007;
+                let share = (code - slot(code) as f32) / 0.9;
+                assert_ne!(own, textures::slot(block::SANDSTONE), "looks like rock");
+                let sand = |s: usize| (s == textures::slot(block::SAND)) as u32 as f32;
+                if (p[1] - p[1].round()).abs() < 0.001 {
+                    let at = [p[0], p[1], p[2]].map(|v| v.round() as i32);
+                    borders.entry((at, [p[6] as i32, p[8] as i32])).or_default().push(sand(own) * (1.0 - share) + sand(slot(code)) * share);
+                }
+            }
+        }
+        scene.chunks.clear();
+    }
+    let (mut mixed, mut torn) = (0, 0);
+    for all in borders.values().filter(|a| a.iter().any(|s| *s > 0.1 && *s < 0.9)) {
+        mixed += 1;
+        torn += all.iter().any(|s| (s - all[0]).abs() > 0.05) as u32;
+    }
+    println!("{mixed} borders, {torn} torn");
+    assert!(mixed > 20 && torn * 10 < mixed, "{mixed} {torn}");
+}

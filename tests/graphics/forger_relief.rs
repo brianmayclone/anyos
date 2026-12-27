@@ -263,3 +263,42 @@ fn wide_feet_get_over_every_edge_of_the_land() {
     assert_eq!(caught, saved);
     println!("{caught} edges in {steps} steps");
 }
+
+/// A pond with sand around it and something built beside it. Corners there had
+/// no height of their own, so the sand fell down to the bed in sharp points.
+#[test]
+fn the_shore_of_a_pond_ends_at_what_stands_beside_it() {
+    let mut w = wild();
+    let (x, z) = w.start;
+    let y = 150;
+    let round = |i: i32, k: i32| i * i + k * k;
+    for (i, k) in (-7..=7).flat_map(|i| (-7..=7).map(move |k| (i, k))) {
+        let floor = if round(i, k) < 17 { block::SAND } else { block::BRICK };
+        // What is built stands on the land below.
+        (w.natural(x + i, z + k) + 1..y - 1).for_each(|y| w.set_block(x + i, y, z + k, block::BRICK));
+        w.set_block(x + i, y - 1, z + k, floor);
+        w.set_block(x + i, y, z + k, if round(i, k) < 10 { block::WATER } else { floor });
+        (y + 1..y + 8).for_each(|y| w.set_block(x + i, y, z + k, block::AIR));
+    }
+    let top = (y + 1) as f32;
+    let (mut land, mut built) = (0, 0);
+    for (i, k) in (-6..=6).flat_map(|i| (-6..=6).map(move |k| (i, k))) {
+        if !(10..17).contains(&round(i, k)) {
+            continue;
+        }
+        let four = |c: usize| [0, 1, 2, 3].map(|n| Column::of(&w, x + i - 1 + (c % 2) as i32 + n % 2, z + k - 1 + (c / 2) as i32 + n / 2));
+        let corners = Slope::of(&w, x + i, z + k).map_or([top; 4], |s| s.corners);
+        for (c, h) in corners.into_iter().enumerate() {
+            let (wet, cut) = (four(c).iter().any(|c| matches!(c, Column::Wet(_))), four(c).contains(&Column::Cut));
+            if wet && cut {
+                assert!((h - top).abs() < 0.03, "{h} at {i} {k}");
+                built += 1;
+            }
+            land += 1;
+        }
+    }
+    assert!(land > 40 && built > 3, "{land} {built}");
+    // The bed meets the sand there and does not end below it.
+    let meets = (-6..=6).flat_map(|i| (-6..=6).map(move |k| (i, k))).filter(|&(i, k)| round(i, k) < 10).all(|(i, k)| Slope::of(&w, x + i, z + k).is_none_or(|s| s.shared == [true; 4]));
+    assert!(meets);
+}

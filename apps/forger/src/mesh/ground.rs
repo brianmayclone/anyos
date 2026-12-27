@@ -88,6 +88,51 @@ fn beside(tiles: &[block::Id], x: usize, z: usize) -> Option<block::Id> {
     around.into_iter().filter(|&t| own != 0 && t != 0 && t != own).max_by_key(|&t| (stony(own) && !stony(t), times(t), t))
 }
 
+/// Sand, and what it turns into where it is steep.
+fn sandy(id: block::Id) -> bool {
+    matches!(id, block::SAND | block::SANDSTONE)
+}
+
+/// A side of a cell in the upright wall of a slope. It shows sandstone or
+/// rock, and both run into each other as they do on the land above.
+struct Wall {
+    /// What the shader makes sandstone or rock of.
+    tile: block::Id,
+    other: block::Id,
+    /// Share of the other kind at the corners: left and right at the lower
+    /// end, then at the upper end.
+    shares: [f32; 4],
+}
+
+impl Wall {
+    fn new(world: &World, [x, y, z]: [i32; 3], cell: MaskCell) -> Self {
+        let tile = if sandy(cell.tex_id) { block::SAND } else { cell.tex_id };
+        let (left, right) = ends(cell.face);
+        let along = [right as i32 % 2 - left as i32 % 2, right as i32 / 2 - left as i32 / 2];
+        let around: [block::Id; 9] = core::array::from_fn(|i| {
+            let (side, up) = (i as i32 % 3 - 1, i as i32 / 3 - 1);
+            let at = [x + along[0] * side, y + up, z + along[1] * side];
+            if world.is_solid(at[0], at[1], at[2]) { world.get_block(at[0], at[1], at[2]) } else { block::AIR }
+        });
+        let differs = |id: block::Id| id != block::AIR && sandy(id) != sandy(tile);
+        let times = |id: block::Id| around.iter().filter(|&&o| o == id).count();
+        let other = around.iter().copied().filter(|&id| differs(id)).max_by_key(|&id| (times(id), id));
+        let shares = core::array::from_fn(|k| {
+            let first = k % 2 + k / 2 * 3;
+            let four = [0, 1, 3, 4].map(|d| around[first + d]);
+            let solid = four.iter().filter(|&&id| id != block::AIR).count();
+            four.iter().filter(|&&id| differs(id)).count() as f32 / solid.max(1) as f32
+        });
+        let other = other.map_or(tile, |id| if sandy(id) { block::SAND } else { textures::face_block_id(id, textures::Face::North) });
+        Self { tile, other, shares }
+    }
+
+    fn share(&self, right: bool, tall: f32) -> f32 {
+        let [low, high] = [0, 2].map(|k| self.shares[k + right as usize]);
+        low + (high - low) * tall
+    }
+}
+
 /// Ends of the edge of a side, from left to right as seen from outside.
 fn ends(face: usize) -> (usize, usize) {
     match face {
@@ -229,7 +274,7 @@ impl Ground {
     }
 
     /// Take over a face if it belongs to a slope.
-    pub fn take(&self, out: &mut Vec<f32>, [x, y, z]: [i32; 3], cell: MaskCell) -> bool {
+    pub fn take(&self, world: &World, out: &mut Vec<f32>, [x, y, z]: [i32; 3], cell: MaskCell) -> bool {
         let Some(slope) = self.slope(x, z) else {
             let rim = cell.face == 0 && self.paved[((z - self.from[1] + 1) as usize) * WIDE + (x - self.from[0] + 1) as usize] == Some(y);
             if rim {
@@ -242,7 +287,7 @@ impl Ground {
             // Floor or ceiling of a cave that would look out of the slope.
             0 if y < slope.cell && y as f32 + 1.0 > slope.lowest() => self.cut(out, [x, y + 1, z], slope, cell),
             1 if y <= slope.cell && y as f32 > slope.lowest() => self.cut(out, [x, y, z], slope, cell),
-            2.. if y <= slope.cell => return self.side(out, [x, y, z], slope, cell),
+            2.. if y <= slope.cell => return self.side(world, out, [x, y, z], slope, cell),
             _ => return false,
         }
         true
@@ -283,7 +328,7 @@ impl Ground {
     }
 
     /// Sides end where the slope begins.
-    fn side(&self, out: &mut Vec<f32>, [x, y, z]: [i32; 3], slope: &Slope, cell: MaskCell) -> bool {
+    fn side(&self, world: &World, out: &mut Vec<f32>, [x, y, z]: [i32; 3], slope: &Slope, cell: MaskCell) -> bool {
         let (dx, _, dz) = FACE_DIRS[cell.face];
         let beside = (z + dz - self.from[1] + 1) as usize * WIDE + (x + dx - self.from[0] + 1) as usize;
         let cave = self.columns[beside].cell().is_some_and(|other| y <= other);
@@ -297,7 +342,8 @@ impl Ground {
             return true;
         }
         let (low, light) = (y as f32, FACE_LIGHT[cell.face] * cell.sky());
-        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
+        let wall = Wall::new(world, [x, y, z], cell);
+        let (u0, v0, u1, v1) = textures::block_uv(wall.tile);
         let point = |k: usize, up: bool| {
             // The uppermost cell has its whole slope, others are cut off by it.
             let high = if y == slope.cell && !cave { slope.corners[k] } else { slope.corners[k].min(low + 1.0) };
@@ -306,7 +352,7 @@ impl Ground {
         };
         for (k, u, up) in [(left, u0, false), (right, u1, true), (left, u0, true), (left, u0, false), (right, u1, false), (right, u1, true)] {
             let (at, tall) = point(k, up);
-            push_vertex(out, at, (-u, v1 + (v0 - v1) * tall), light, upright(cell.face), mark(cell.tex_id, 0.0));
+            push_vertex(out, at, (-u, v1 + (v0 - v1) * tall), light, upright(cell.face), mark(wall.other, wall.share(u == u1, tall)));
         }
         true
     }
