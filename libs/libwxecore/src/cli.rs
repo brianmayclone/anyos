@@ -214,10 +214,15 @@ pub fn run_cli(raw: &str) {
         // Applications made from the start menu name their shortcut.
         Some("link") => {
             let name = raw.split_once("link ").map_or("", |(_, rest)| rest.trim());
-            if name.contains("..") || !name.to_ascii_lowercase().ends_with(".lnk") || !ensure_runtime(&config) {
+            // A file for the program follows as a full path, as it is.
+            let (name, file) = match name.to_ascii_lowercase().find(".lnk /") {
+                Some(at) => (&name[..at + 4], Some(&name[at + 5..])),
+                None => (name, None),
+            };
+            if name.contains("..") || file.is_some_and(|file| file.contains(['"', '\0', '\r', '\n'])) || !name.to_ascii_lowercase().ends_with(".lnk") || !ensure_runtime(&config) {
                 process::exit(1);
             }
-            if let Err(message) = open_link(&config, &join_native(&config.drive_c, name)) {
+            if let Err(message) = open_link(&config, &join_native(&config.drive_c, name), file) {
                 show_error(message);
                 process::exit(1);
             }
@@ -399,26 +404,42 @@ fn inspect(config: &WxeConfig, args: &[&str]) {
     print!("{}", crate::pe::describe(inspect_file(&native_path)));
 }
 
+fn read_exactly(fd: u32, offset: u64, mut buf: &mut [u8]) -> Option<()> {
+    if fs::lseek64(fd, offset as i64, fs::SEEK_SET)? != offset {
+        return None;
+    }
+    while !buf.is_empty() {
+        let count = fs::read(fd, buf) as usize;
+        if count == 0 || count > buf.len() {
+            return None;
+        }
+        buf = &mut buf[count..];
+    }
+    Some(())
+}
+
 fn inspect_file(path: &str) -> Result<crate::pe::PeInfo, &'static str> {
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
         return Err("cannot open PE file");
     }
-    let result = crate::pe::inspect_reader(|offset, mut buf| {
-        if fs::lseek64(fd, offset as i64, fs::SEEK_SET)? != offset {
-            return None;
-        }
-        while !buf.is_empty() {
-            let count = fs::read(fd, buf) as usize;
-            if count == 0 || count > buf.len() {
-                return None;
-            }
-            buf = &mut buf[count..];
-        }
-        Some(())
-    });
+    let result = crate::pe::inspect_reader(|offset, buf| read_exactly(fd, offset, buf));
     fs::close(fd);
     result
+}
+
+/// Why this file cannot start, in words for the person who opened it
+fn program_problem(path: &str) -> Option<&'static str> {
+    let fd = fs::open(path, 0);
+    if fd == u32::MAX {
+        return Some(crate::program_check::UNREADABLE);
+    }
+    let problem = match fs::lseek64(fd, 0, fs::SEEK_END) {
+        Some(size) => crate::program_check::problem(size, |at, buf| read_exactly(fd, at, buf).is_some()),
+        None => Some(crate::program_check::UNREADABLE),
+    };
+    fs::close(fd);
+    problem
 }
 
 /// Programs start without a provider too, so its absence is no error.
@@ -724,17 +745,27 @@ fn quoted_program<'a>(raw: &'a str, first: Option<&str>) -> Option<(&'a str, &'a
 pub fn show_error(message: &str) {
     println!("wxe: {}", message);
     // The caption is as long as the number before it says.
-    let args = alloc::format!("wxeui 48 3 WXE{}", message);
+    let args = alloc::format!("wxeui 48 15 Windows program{}", message);
     let tid = process::spawn("/System/bin/wxeui", &args);
     if tid != 0 && tid != u32::MAX {
         process::waitpid(tid);
     }
 }
 
-fn open_link(config: &WxeConfig, path: &str) -> Result<(), &'static str> {
+/// `file` is what the program opens, a path of anyOS.
+fn open_link(config: &WxeConfig, path: &str, file: Option<&str>) -> Result<(), &'static str> {
     let link = crate::start_menu::read(path).ok_or("WXE could not read this shortcut.")?;
     let program = crate::start_menu::program(config, &link).ok_or("The program of this shortcut is missing.")?;
-    launch(&program, &[&link.arguments]).map(|_| ()).ok_or("WXE could not start this Windows program.")
+    let mut arguments = link.arguments.clone();
+    if let Some(file) = file {
+        // Programs take a path apart at its backslashes. A file outside of drive C keeps its path.
+        let file = match file.strip_prefix(config.drive_c.trim_end_matches('/')) {
+            Some(rest) if rest.starts_with('/') => alloc::format!("C:{}", rest.replace('/', "\\")),
+            _ => String::from(file),
+        };
+        arguments = crate::file_types::arguments(&crate::start_menu::file_types(config), &link.target, &file);
+    }
+    launch(&program, &[&arguments]).map(|_| ()).ok_or("WXE could not start this Windows program.")
 }
 
 /// Desktop opens are always literal native paths, never CLI subcommands.
@@ -757,19 +788,22 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
         return Err("WXE setup failed. Check free space and run wxe repair.");
     }
     if link {
-        return open_link(&config, path);
+        return open_link(&config, path, None);
     }
     if !msi {
+        if let Some(problem) = program_problem(path) {
+            return Err(problem);
+        }
         return launch(path, &[]).map(|_| ()).ok_or("WXE could not start this Windows program.");
     }
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
-        return Err("WXE could not read this Windows Installer package.");
+        return Err("This installation package cannot be read. Check that the file still exists and that you may open it.");
     }
     let package = installer_database(fd);
     fs::close(fd);
     if !package {
-        return Err("This file is not a Windows Installer database.");
+        return Err("This installation package is damaged or incomplete. Download it again.");
     }
     // The native installer shows what it installs and where. Packages with
     // actions or files next to them need the Windows one. It runs as a 32-bit
@@ -783,14 +817,15 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     }
     let engine = join_native(&config.drive_c, "Windows/SysWOW64/msiexec.exe");
     let quoted = alloc::format!("\"{}\"", path);
-    match launch(&engine, &["/i", &quoted]) {
+    // It asks first, and it tells the user how it ended.
+    match launch(&engine, &["/i", &quoted, "/qf+"]) {
         Some(0 | 1641 | 3010) => Ok(()),
         // The installer explains its own results, a cancellation needs no word.
         Some(code) if code < 0x10000 => {
             println!("wxe: Windows Installer ended with {}", code);
             Ok(())
         }
-        _ => Err("Windows Installer could not install this package."),
+        _ => Err("Windows Installer could not be started."),
     }
 }
 

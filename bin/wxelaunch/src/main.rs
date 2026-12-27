@@ -13,7 +13,14 @@ fn main() {
     let Some(link) = info.lines().find_map(|line| line.strip_prefix("wxe_link=")) else {
         process::exit(1);
     };
-    let tid = process::spawn("/System/bin/wxe", &format!("wxe link {link}"));
+    // A file to open is one full path, as it is.
+    let mut buffer = [0; process::ARGS_MAX];
+    let args = process::args(&mut buffer);
+    let line = if args.starts_with('/') { format!("wxe link {link} {args}") } else { format!("wxe link {link}") };
+    if line.len() >= process::ARGS_MAX {
+        process::exit(1); // Never another file through a path that is cut
+    }
+    let tid = process::spawn("/System/bin/wxe", &line);
     if tid == 0 || tid == u32::MAX {
         process::exit(1);
     }
