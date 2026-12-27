@@ -60,6 +60,9 @@ struct FdtHeader {
     _size_dt_struct: u32,
 }
 
+/// RAM that `boot.S` maps, from the start of RAM.
+const MAPPED_RAM: u64 = 1 << 30;
+
 #[inline]
 fn be32(p: *const u8) -> u32 {
     unsafe {
@@ -132,8 +135,8 @@ fn parse_dtb_memory(dtb_phys: u64) -> Option<(u64, u64)> {
                 ptr = unsafe { ptr.add(padded) };
 
                 depth += 1;
-                // Check if this is a `memory` or `memory@…` node at depth 1
-                if depth == 1 {
+                // The root node is depth 1, so its children `memory@…` are at depth 2
+                if depth == 2 {
                     in_memory_node = name.starts_with(b"memory");
                 } else {
                     in_memory_node = false;
@@ -192,7 +195,10 @@ pub fn detect_memory() -> (u64, u64) {
             base + size,
             size / (1024 * 1024),
         );
-        return (base, size);
+        if size > MAPPED_RAM {
+            crate::serial_println!("  Only the first {} MiB are used, boot.S maps no more", MAPPED_RAM >> 20);
+        }
+        return (base, size.min(MAPPED_RAM));
     }
 
     // Fallback: QEMU virt default — 512 MiB at 1 GiB
@@ -250,14 +256,14 @@ pub fn detect_cpu_count() -> usize {
                 ptr = unsafe { ptr.add(padded) };
 
                 depth += 1;
-                if depth == 1 {
+                if depth == 2 {
                     in_cpus = name == b"cpus";
-                } else if in_cpus && depth == 2 && name.starts_with(b"cpu@") {
+                } else if in_cpus && depth == 3 && name.starts_with(b"cpu@") {
                     cpu_count += 1;
                 }
             }
             FDT_END_NODE => {
-                if depth == 1 {
+                if depth == 2 {
                     in_cpus = false;
                 }
                 depth -= 1;
