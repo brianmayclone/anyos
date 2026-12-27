@@ -276,7 +276,18 @@ fn test_local_hardware_clock(ctx: &mut TestContext) {
         ctx.expect_eq(quarters_ahead(), quarters, "hardware clock offset");
         let off = civil::to_unix(read_datetime()) - late;
         ctx.expect_eq((0..=2).contains(&off), true, "UTC does not move");
+        let shown = civil::to_unix({
+            let t = crate::drivers::rtc::read_time();
+            (t.year, t.month, t.day, t.hours, t.minutes, t.seconds)
+        });
+        ctx.expect_true((shown - civil::to_unix(read_datetime())).abs() <= 2, "both clocks agree");
     }
+    // A computer that slept for three days: only the hardware clock went on.
+    let known = civil::to_unix(read_datetime());
+    crate::time::clock_was_set((known - 3 * 86_400) as u64);
+    ctx.expect_true((known - 3 * 86_400 - civil::to_unix(read_datetime())).abs() <= 2, "the kernel's clock stood still");
+    crate::drivers::rtc::follow();
+    ctx.expect_true((0..=3).contains(&(civil::to_unix(read_datetime()) - known + 1)), "right again after waking up");
     let passed = (crate::arch::x86::pit::real_ms_since_boot() - started) / 1000;
     set_utc(before + passed as i64, 0);
 }
