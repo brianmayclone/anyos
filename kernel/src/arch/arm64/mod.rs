@@ -9,6 +9,7 @@ pub mod gic;
 pub mod mmu;
 pub mod power;
 pub mod psci;
+pub mod pte;
 pub mod serial;
 pub mod smp;
 pub mod syscall;

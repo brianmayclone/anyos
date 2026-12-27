@@ -80,8 +80,10 @@ _boot_start:
     /* ---- MAIR_EL1 ----
      * Attr[0] = 0x00 : Device-nGnRnE (MMIO: UART, GIC)
      * Attr[1] = 0xFF : Normal, Inner/Outer Write-Back, Read-Allocate, Write-Allocate
+     * Attr[2] = 0x44 : Normal, not cached (picture memory)
+     * The same numbers as in arch/arm64/mmu.rs and pte.rs.
      */
-    mov     x0, #0xFF00
+    ldr     x0, =0x44FF00
     msr     mair_el1, x0
 
     /* ---- TCR_EL1 ----
