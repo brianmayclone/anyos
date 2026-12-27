@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -343,6 +344,13 @@ int main(int argc, char** argv) {
   if (!uid && (setgroups(0, NULL) || setresgid(APP, APP, APP) || setresuid(APP, APP, APP))) die("drop rights");
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+  // Android gives apps many more files than Linux gives programs. Every thread
+  // with a message queue needs two.
+  struct rlimit files;
+  if (!getrlimit(RLIMIT_NOFILE, &files)) {
+    files.rlim_cur = files.rlim_max;
+    setrlimit(RLIMIT_NOFILE, &files);
+  }
   if (compile) {
     env[n] = NULL;
     ahead_run(compile, env);

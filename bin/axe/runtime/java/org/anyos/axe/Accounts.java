@@ -80,7 +80,27 @@ final class Accounts extends IAccountManager.Stub {
             if (b == null) throw new DeadObjectException("no accounts");
             return IAccountManager.Stub.asInterface(b);
         }
+        /**
+         * A question with a place for the answer does not hold the app up,
+         * even if the services have to start first.
+         */
         @Override public Object pass(Method m, Object[] args) throws Throwable {
+            if (args == null || args.length == 0 || !(args[0] instanceof IAccountManagerResponse)) return now(m, args);
+            LATER.execute(() -> {
+                try {
+                    now(m, args);
+                } catch (Throwable e) {
+                    Log.w("AXE", "accounts", e);
+                    try {
+                        ((IAccountManagerResponse) args[0]).onError(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, String.valueOf(e.getMessage()));
+                    } catch (RemoteException gone) { }
+                }
+            });
+            return Services.neutral(m.getReturnType());
+        }
+        private static final java.util.concurrent.ExecutorService LATER = java.util.concurrent.Executors.newSingleThreadExecutor(
+                r -> { Thread t = new Thread(r, "axe-accounts"); t.setDaemon(true); return t; });
+        private static Object now(Method m, Object[] args) throws Throwable {
             try {
                 return m.invoke(to(), args);
             } catch (InvocationTargetException e) {
