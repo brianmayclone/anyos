@@ -187,9 +187,13 @@ pub unsafe extern "C" fn mach_make_memory_entry_64(_task: u32, size: *mut u64, a
         None if rights & NEW_MEMORY != 0 => new_file(length).map(|f| (f, 0)),
         None => file_of(at as usize & !(PAGE - 1), length),
     };
-    let Some((mut file, offset)) = found else { return FAILURE };
+    let refused = |step: &str| {
+        eprintln!("mxe: {length} bytes of shared memory: {step} failed: {}", std::io::Error::last_os_error());
+        FAILURE
+    };
+    let Some((mut file, offset)) = found else { return refused("making them") };
     if rights & WRITE == 0 {
-        let Some(f) = read_only(&file) else { return FAILURE };
+        let Some(f) = read_only(&file) else { return refused("opening them only to read") };
         file = f;
     }
     *size = length as u64;
