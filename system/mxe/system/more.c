@@ -359,7 +359,6 @@ double _Complex __muldc3(double a, double b, double c, double d) { double _Compl
 void *getutxent(void) { return NULL; } void setutxent(void) { } void endutxent(void) { }
 // Files cannot share their contents. Programs copy them then.
 int clonefile(const char *from, const char *to, uint32_t f) { errno = ENOTSUP; return -1; } int clonefileat(int a, const char *from, int b, const char *to, uint32_t f) { errno = ENOTSUP; return -1; } int fclonefileat(int fd, int at, const char *to, uint32_t f) { errno = ENOTSUP; return -1; }
-int copyfile_state_get(void *s, uint32_t what, void *v) { errno = EINVAL; return -1; }
 int copyfile_state_set(void *s, uint32_t what, const void *v) { return 0; } // who wants to hear of the progress hears nothing
 // Times are the only attributes that can be set. The time of creation is accepted without effect.
 struct attributes { unsigned short count, reserved; uint32_t common, volume, directory, file, fork; };

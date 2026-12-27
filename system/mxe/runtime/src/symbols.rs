@@ -127,7 +127,7 @@ fn own(t: &mut Table) {
         "readdir" => fs::readdir, "readdir_r" => fs::readdir_r, "rewinddir" => fs::rewinddir,
         "telldir" => fs::telldir, "seekdir" => fs::seekdir, "sendfile" => fs::sendfile,
         "statvfs" => fs::statvfs, "fstatvfs" => fs::fstatvfs, "fcopyfile" => fs::fcopyfile,
-        "copyfile_state_alloc" => fs::copyfile_state_alloc, "copyfile_state_free" => fs::copyfile_state_free,
+        "copyfile_state_alloc" => fs::copyfile_state_alloc, "copyfile_state_free" => fs::copyfile_state_free, "copyfile_state_get" => fs::copyfile_state_get,
         "CC_MD5_Init" => digest::start::<digest::Md5>, "CC_MD5_Update" => digest::update::<digest::Md5>,
         "CC_MD5_Final" => digest::finish::<digest::Md5>, "CC_MD5" => digest::whole::<digest::Md5>,
         "CC_SHA1_Init" => digest::start::<digest::Sha1>, "CC_SHA1_Update" => digest::update::<digest::Sha1>,

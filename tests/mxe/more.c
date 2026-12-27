@@ -193,6 +193,10 @@ static void files(void) {
   int ask[] = {8, 1}; size_t n = 0; char list[200]; CHECK(!sysctl(ask, 2, NULL, &n, NULL, 0) && n > 4 && n < sizeof list && !sysctl(ask, 2, list, &n, NULL, 0) && strlen(list) == n - 1 && strstr(list, "/usr/bin"));
   char a[80], b[80], got[8] = ""; snprintf(a, sizeof a, "%s/from", folder); snprintf(b, sizeof b, "%s/to", folder); FILE *f = fopen(a, "w"); fputs("text", f); fclose(f); chmod(a, 0640);
   struct stat s; CHECK(!copyfile(a, b, NULL, 15) && !stat(b, &s) && s.st_size == 4 && (s.st_mode & 0777) == 0640); CHECK(copyfile(a, b, NULL, 8 | 1 << 17) == -1 && errno == EEXIST);
+  // A copy with a report: as a clone if possible, with the time of the file.
+  extern void *copyfile_state_alloc(void); extern int copyfile_state_free(void *), copyfile_state_get(void *, unsigned, void *); void *state = copyfile_state_alloc(); off_t bytes = 0; bool cloned = true;
+  struct timeval old[2] = {{1000000000, 0}, {1200000000, 0}}; utimes(a, old); unlink(b); CHECK(!copyfile(a, b, state, 1 << 24) && !stat(b, &s) && s.st_size == 4 && s.st_mtimespec.tv_sec == 1200000000);
+  CHECK(!copyfile_state_get(state, 8, &bytes) && bytes == 4 && !copyfile_state_get(state, 10, &cloned) && !cloned && copyfile_state_get(state, 99, &bytes) == -1 && errno == EINVAL); copyfile_state_free(state);
   CHECK(!copyfile(a, a, NULL, 8) && !stat(a, &s) && s.st_size == 4); CHECK(!copyfile(a, b, NULL, 8 | 1 << 20 | 1 << 21) && access(a, F_OK) && (f = fopen(b, "r")) && fread(got, 1, 8, f) == 4 && !strcmp(got, "text")); if (f) fclose(f);
   struct dirent **all; int count = scandir(folder, &all, NULL, alphasort), seen = 0, sorted = 1; for (int i = 0; i < count; i++) { seen += !strcmp(all[i]->d_name, "to") || !strcmp(all[i]->d_name, "."); sorted &= !i || strcoll(all[i - 1]->d_name, all[i]->d_name) <= 0; free(all[i]); } CHECK(count > 2 && seen == 2 && sorted); free(all);
 }
