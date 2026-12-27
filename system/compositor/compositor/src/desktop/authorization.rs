@@ -6,7 +6,7 @@ use super::{
 };
 use crate::compositor::alpha_blend;
 use crate::keys::{encode_scancode, KEY_BACKSPACE, KEY_ENTER, KEY_ESCAPE, KEY_TAB};
-use alloc::{vec, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 use anyos_std::{
     authorization::{Action, Prompt},
     ui::window::{font_measure, font_render_buf},
@@ -297,10 +297,22 @@ impl Dialog {
                 tr("Authorize", "Erlauben"),
             ),
         };
-        let driver = match self.prompt.action {
+        // LXE puts what it does before the names.
+        let (deed, packages) = self.prompt.subject().split_once(' ').unwrap_or_default();
+        let about = match self.prompt.action {
             Action::InstallDriver => tr("Install the driver", "Treiber installieren:"),
             Action::RemoveDriver => tr("Remove the driver", "Treiber entfernen:"),
+            Action::LinuxPackages | Action::LinuxSetup => match deed {
+                "install" => tr("Install for Linux:", "Für Linux installieren:"),
+                "remove" => tr("Remove from Linux:", "Aus Linux entfernen:"),
+                _ => "",
+            },
             _ => "",
+        };
+        let verb = match (self.prompt.action, deed) {
+            (Action::LinuxPackages, "install") => tr("Install", "Installieren"),
+            (Action::LinuxPackages, "remove") => tr("Remove", "Entfernen"),
+            _ => verb,
         };
         let app = match self.prompt.system_image {
             1 => "LXE Manager",
@@ -329,19 +341,23 @@ impl Dialog {
         panel(p, 72, 64, 28, 28, 14, 0xff086ce5);
         lock(p, 79, 69, 0xffffffff, 0xff086ce5);
         text(p, 116, 29, 21, fg, app);
-        if driver.is_empty() {
+        if about.is_empty() {
             text(p, 116, 60, 15, secondary, message);
         } else {
-            // The kernel allows only letters, digits and hyphens in the name.
-            let mut name = self.prompt.subject();
-            let line = |name: &str, more: &str| alloc::format!("{driver} {name}{more}");
-            let mut shown = line(name, "");
-            while font_measure(FONT_ID, 15, &shown).0 > 310 && !name.is_empty() {
-                name = &name[..name.len() - 1];
-                shown = line(name, "…");
+            // The kernel allows only plain ASCII names here.
+            let name = if deed.is_empty() { self.prompt.subject() } else { packages };
+            let whole = alloc::format!("{about} {name}");
+            let small = lines(&whole);
+            if small.len() == 1 {
+                let size = if font_measure(FONT_ID, 15, &whole).0 <= 310 { 15 } else { 13 };
+                text(p, 116, 57, size, fg, &small[0]);
+                text(p, 116, 79, 13, secondary, message);
+            } else {
+                // All names count more than the general sentence.
+                for (y, line) in [53, 69, 85].into_iter().zip(small) {
+                    text(p, 116, y, 13, fg, &line);
+                }
             }
-            text(p, 116, 57, 15, fg, &shown);
-            text(p, 116, 79, 13, secondary, message);
         }
         panel(p, 28, 106, 400, 1, 0, border);
         for (y, label, active) in [
@@ -413,6 +429,28 @@ impl Dialog {
             text(p, cx - w as i32 / 2, 283 - h as i32 / 2, 15, color, label);
         }
     }
+}
+
+/// Breaks between names. A name that is wider than a line ends with an ellipsis.
+fn lines(whole: &str) -> Vec<String> {
+    let fits = |line: &str| font_measure(FONT_ID, 13, line).0 <= 310;
+    let mut lines: Vec<String> = Vec::new();
+    for word in whole.split(' ') {
+        if let Some(last) = lines.last_mut() {
+            let longer = alloc::format!("{last} {word}");
+            if fits(&longer) {
+                *last = longer;
+                continue;
+            }
+        }
+        let (mut shown, mut line) = (word, String::from(word));
+        while !fits(&line) && !shown.is_empty() {
+            shown = &shown[..shown.len() - 1];
+            line = alloc::format!("{shown}…");
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 fn text(p: &mut [u32], x: i32, y: i32, size: u16, color: u32, label: &str) {

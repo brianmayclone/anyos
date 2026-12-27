@@ -20,6 +20,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Forger:** a hint that is given again replaces the same one still on the screen, so the keys no longer stand there twice after boarding a raft.
 - **OpenGL programs** can ask for a larger shadow map with `gl_shadow_set_map_size` (1024, 2048 or 4096). A processor stays at 1024.
 - **More files open at once:** Linux programs that ask for it can have 8192 files open instead of 1024. Programs with very many files leave some to the others.
+- **Installing Linux programs:** the question for an administrator names the packages.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
 - **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
 - **Surf: pages where programs are downloaded.** We tried about 70 of them, such as those of Firefox, Steam, VLC and LibreOffice, and corrected what was broken: columns that were too narrow, headers that fell apart, pictures that did not change.

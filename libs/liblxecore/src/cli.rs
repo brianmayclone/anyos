@@ -72,6 +72,7 @@ pub fn run_cli(raw: &str) {
         args.next();
     }
     let argv: Vec<&str> = args.collect();
+    daemon::set_subject(crate::subject::of(&argv));
     let mut config = match argv.first().copied() {
         Some("run" | "gui" | "desktop-run" | "chrome") => LxeConfig::launch_paths(),
         _ => LxeConfig::load(),

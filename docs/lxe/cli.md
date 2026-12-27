@@ -294,6 +294,15 @@ The administrator answers one question that names both. The approval belongs
 to this process and ends after ten minutes. `lxe setup` alone does not cover
 packages. The App Store uses this for the first Linux program.
 
+### What the question names
+
+The question for `lxe apt install`, `lxe apt remove`, `lxe desktop-install` and
+`lxe gimp --setup` says whether packages are installed or removed and shows their
+names, up to about 55 characters. Then it counts the others: `krita gimp +3`. Packages that these need are not listed. If
+something is not a plain package name, such as a downloaded file, the question
+stays general. The kernel takes the names from the tools of LXE only, and only
+small letters, digits, spaces and `+ . -`.
+
 ### Desktop applications in Finder
 
 Install a Debian desktop package by name. These examples use the same

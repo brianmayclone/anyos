@@ -57,6 +57,8 @@ mod elf;
 #[cfg_attr(feature = "host", allow(dead_code))]
 mod case_names;
 #[cfg_attr(feature = "host", allow(dead_code))]
+mod subject;
+#[cfg_attr(feature = "host", allow(dead_code))]
 mod removal;
 #[cfg(not(feature = "host"))]
 mod package;

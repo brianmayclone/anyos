@@ -1,5 +1,5 @@
-use alloc::format;
-use alloc::string::String;
+use alloc::{boxed::Box, format, string::String};
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 use anyos_std::{authorization::{Action, Approval}, ipc, process, sys};
 
@@ -66,9 +66,26 @@ pub fn acquire_gui(config: &mut LxeConfig, mut waiting: impl FnMut() -> bool) ->
     acquire(config, LeaseKind::Run, "BEGIN_RUN gui", Some(&mut waiting))
 }
 
+/// The packages this run of `lxe` changes, named in the question.
+static SUBJECT: AtomicPtr<String> = AtomicPtr::new(core::ptr::null_mut());
+
+/// Called once, before the command begins.
+pub(crate) fn set_subject(text: String) {
+    SUBJECT.store(Box::into_raw(Box::new(text)), Ordering::Release);
+}
+
+fn subject() -> &'static str {
+    // Never freed or changed after it has been stored.
+    unsafe { SUBJECT.load(Ordering::Acquire).as_ref() }.map_or("", String::as_str)
+}
+
 /// Asks an administrator. The approval holds for this thread.
 pub(crate) fn approve(action: Action) -> Result<Approval, String> {
-    action.request().map_err(|error| {
+    let subject = match action {
+        Action::LinuxPackages | Action::LinuxSetup => subject(),
+        _ => "",
+    };
+    action.request_for(subject).map_err(|error| {
         if crate::package::REPORT_PROGRESS.load(core::sync::atomic::Ordering::Relaxed) {
             anyos_std::println!("[ERROR] {}", error);
             process::exit(APPROVAL_FAILED);
