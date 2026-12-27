@@ -75,7 +75,7 @@ wxe msi /x /check/Package Demo.MsI
 
 ### explorer
 
-`C:\Windows\explorer.exe` opens the program or web address of its command line.
+`C:\Windows\explorer.exe` opens the program, shortcut or web address of its command line.
 Setup programs start the installed program this way. Folders and documents are
 not opened yet, WXE says so in a message.
 

@@ -976,6 +976,7 @@ static int unsupported_options(ShellInfo *info, u32 options) {
     OutputDebugStringA(line);
     return shell_error(info, 50, 31);
 }
+#include "shell_shortcut.h"
 static int execute(ShellInfo *info, int wide) {
     if (!info || info->size != sizeof *info) {
         SetLastError(87);
@@ -983,7 +984,8 @@ static int execute(ShellInfo *info, int wide) {
     }
     info->process = 0;
     // Direct executable launches are synchronous up to process creation.
-    // No implicit association or class activation. Web pages open in the browser.
+    // No implicit association or class activation. Web pages open in the browser,
+    // shortcuts start their program.
     // Shares are reached by their path and files carry no zone, so the options
     // for a drive letter (0x80) and against zone checks (0x800000) change
     // nothing. Neither do NOASYNC, NO_UI, NO_CONSOLE and ASYNCOK.
@@ -1041,6 +1043,8 @@ static int execute(ShellInfo *info, int wide) {
         info->instance = 33;
         return 1;
     }
+    if (page && n > 4 && shell_equal(file, n - 4, wide, ".lnk"))
+        return open_shortcut(info, file, wide);
     if (!page || n < 4 || !shell_equal(file, n - 4, wide, ".exe"))
         return shell_error(info, 1155, 31);
     Result child;
