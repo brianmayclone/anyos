@@ -178,7 +178,7 @@ def main():
                    ("mac share | grep -i -e checks -e fail", "share: 69 checks, 0 failures"),
                    ("mac service | grep -i -e checks -e fail", "service: 26 checks, 0 failures"),
                    ("mac keychain | grep -i -e checks -e fail", "keychain: 17 checks, 0 failures"),
-                   ("mac refusals | grep -i -e checks -e fail", "refusals: 9 checks, 0 failures"),
+                   ("mac refusals | grep -i -e checks -e fail", "refusals: 14 checks, 0 failures"),
                    ("mac trust | grep -i -e checks -e fail", "trust: 8 checks, 0 failures"),
                    ("mac undo | grep -i -e checks -e fail", "undo: 138 checks, 0 failures"),
                    ("mac libs | grep -i -e checks -e fail", "libs: 51 checks, 0 failures"),

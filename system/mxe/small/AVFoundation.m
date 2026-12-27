@@ -13,15 +13,17 @@ NAME(AVCaptureSessionErrorKey, "AVCaptureSessionErrorKey") NAME(AVCaptureSession
 typedef struct { int64_t value; int32_t scale; uint32_t flags; int64_t epoch; } Time;
 extern Time CMTimeMake(int64_t, int32_t); extern CFTypeRef MXESampleOfSound(NSData *, const Format *, long, Time);
 
-// anyOS asks the user when a recording begins, so a program is told that it may.
+// anyOS asks the user when a recording begins, so a program is told that it may. Cameras are refused.
+@interface AVCaptureDeviceFormat : NSObject @end
+@implementation AVCaptureDeviceFormat @end
 @interface AVCaptureDevice : NSObject @end
 @implementation AVCaptureDevice
 + (NSArray *)devices { static AVCaptureDevice *one; static dispatch_once_t once; dispatch_once(&once, ^{ one = [[AVCaptureDevice alloc] init]; }); return microphone() ? @[one] : @[]; }
 + (NSArray *)devicesWithMediaType:(NSString *)type { return [type isEqual:AVMediaTypeAudio] ? [self devices] : @[]; }
 + (instancetype)defaultDeviceWithMediaType:(NSString *)type { return [self devicesWithMediaType:type].firstObject; }
 + (instancetype)deviceWithUniqueID:(NSString *)name { for (AVCaptureDevice *d in [self devices]) if ([d.uniqueID isEqual:name]) return d; return nil; }
-+ (NSInteger)authorizationStatusForMediaType:(NSString *)type { return 3; }
-+ (void)requestAccessForMediaType:(NSString *)type completionHandler:(void (^)(BOOL))done { done = [[done copy] autorelease]; dispatch_async(dispatch_get_global_queue(0, 0), ^{ done(YES); }); }
++ (NSInteger)authorizationStatusForMediaType:(NSString *)type { return [type isEqual:AVMediaTypeAudio] ? 3 : 2; }
++ (void)requestAccessForMediaType:(NSString *)type completionHandler:(void (^)(BOOL))done { BOOL sound = [type isEqual:AVMediaTypeAudio]; done = [[done copy] autorelease]; dispatch_async(dispatch_get_global_queue(0, 0), ^{ done(sound); }); }
 - (NSString *)uniqueID { return @"org.anyos.microphone"; } - (NSString *)modelID { return @"anyOS"; } - (NSString *)manufacturer { return @"anyOS"; }
 - (NSString *)localizedName { UInt32 d = 0, n = 4; CFStringRef name = NULL; struct { UInt32 what, scope, element; } a = {'dIn ', 'glob', 0}; OSStatus (*get)(UInt32, const void *, UInt32, const void *, UInt32 *, void *) = dlsym(RTLD_DEFAULT, "AudioObjectGetPropertyData"); if (get && !get(1, &a, 0, NULL, &n, &d) && d) { a.what = 'lnam'; n = 8; get(d, &a, 0, NULL, &n, &name); } return name ? [(NSString *)name autorelease] : @"Microphone"; }
 - (BOOL)hasMediaType:(NSString *)type { return [type isEqual:AVMediaTypeAudio]; } - (BOOL)supportsAVCaptureSessionPreset:(NSString *)p { return YES; } - (BOOL)isConnected { return microphone(); } - (BOOL)isSuspended { return NO; } - (BOOL)isInUseByAnotherApplication { return NO; }

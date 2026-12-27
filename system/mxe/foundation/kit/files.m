@@ -22,7 +22,7 @@ NSFileAttributeType const NSFileTypeDirectory = @"NSFileTypeDirectory", NSFileTy
 #define KEY(name) NSURLResourceKey const NSURL##name = @"NSURL" #name;
 KEY(NameKey) KEY(LocalizedNameKey) KEY(IsRegularFileKey) KEY(IsDirectoryKey) KEY(IsSymbolicLinkKey) KEY(IsAliasFileKey) KEY(IsVolumeKey) KEY(IsPackageKey) KEY(IsApplicationKey) KEY(IsHiddenKey) KEY(IsReadableKey) KEY(IsWritableKey) KEY(IsExecutableKey) KEY(CreationDateKey) KEY(ContentAccessDateKey)
 KEY(ContentModificationDateKey) KEY(AttributeModificationDateKey) KEY(LinkCountKey) KEY(TypeIdentifierKey) KEY(ContentTypeKey) KEY(FileSizeKey) KEY(TotalFileSizeKey) KEY(FileAllocatedSizeKey) KEY(TotalFileAllocatedSizeKey) KEY(FileResourceTypeKey) KEY(IsExcludedFromBackupKey)
-KEY(QuarantinePropertiesKey) KEY(VolumeTotalCapacityKey) KEY(VolumeAvailableCapacityKey) KEY(VolumeNameKey) KEY(VolumeIsReadOnlyKey)
+KEY(QuarantinePropertiesKey) KEY(VolumeTotalCapacityKey) KEY(VolumeAvailableCapacityKey) KEY(VolumeAvailableCapacityForImportantUsageKey) KEY(VolumeAvailableCapacityForOpportunisticUsageKey) KEY(VolumeNameKey) KEY(VolumeIsReadOnlyKey)
 NSURLResourceKey const NSURLParentDirectoryURLKey = @"NSURLParentDirectoryURLKey", NSURLVolumeURLKey = @"NSURLVolumeURLKey", NSURLPathKey = @"_NSURLPathKey";
 #define TYPE(name) NSURLFileResourceType const NSURLFileResourceType##name = @"NSURLFileResourceType" #name;
 TYPE(Regular) TYPE(Directory) TYPE(SymbolicLink) TYPE(NamedPipe) TYPE(CharacterSpecial) TYPE(BlockSpecial) TYPE(Socket) TYPE(Unknown)
@@ -319,7 +319,7 @@ static id property(NSURL *u, NSString *k, const struct stat *s) {
     if (IS(VolumeURLKey)) return [NSURL fileURLWithPath:[NSString stringWithUTF8String:f.f_mntonname] isDirectory:YES];
     if (IS(VolumeNameKey)) return [[NSString stringWithUTF8String:f.f_mntonname] lastPathComponent];
     if (IS(VolumeTotalCapacityKey)) return big(f.f_blocks * f.f_bsize);
-    if (IS(VolumeAvailableCapacityKey)) return big(f.f_bavail * f.f_bsize);
+    if (IS(VolumeAvailableCapacityKey) || IS(VolumeAvailableCapacityForImportantUsageKey) || IS(VolumeAvailableCapacityForOpportunisticUsageKey)) return big(f.f_bavail * f.f_bsize);
     if ([k isEqual:@"NSURLVolumeLocalizedNameKey"]) return !strcmp(f.f_mntonname, "/") ? @"anyOS" : [[NSString stringWithUTF8String:f.f_mntonname] lastPathComponent];
     if ([k isEqual:@"NSURLVolumeSupportsCaseSensitiveNamesKey"] || [k isEqual:@"NSURLVolumeIsLocalKey"] || [k isEqual:@"NSURLVolumeIsBrowsableKey"] || [k isEqual:@"NSURLVolumeIsInternalKey"]) return flag(YES);
     if ([k isEqual:@"NSURLVolumeIsRemovableKey"] || [k isEqual:@"NSURLVolumeIsEjectableKey"]) return flag(NO);
