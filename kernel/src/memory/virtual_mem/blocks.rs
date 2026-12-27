@@ -175,7 +175,7 @@ fn supported() -> bool {
 }
 
 /// Whether a quarter of the memory is free.
-fn plenty() -> bool {
+pub(super) fn plenty() -> bool {
     physical::free_frame_count() > physical::total_frames() / 4
 }
 

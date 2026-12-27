@@ -716,9 +716,32 @@ fn live_mmap<T>(
 /// program may write everywhere, without any page that is swapped out.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn with_block<T>(pd: PhysAddr, base: u64, f: impl FnOnce(u8) -> Option<T>) -> Option<T> {
-    let end = base + crate::memory::virtual_mem::blocks::SIZE;
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
+    writable(proc, base, base + crate::memory::virtual_mem::blocks::SIZE, f)
+}
+
+/// The same for all of a small reservation around `addr`. The callback gets
+/// its first and last address besides.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn with_small<T>(pd: PhysAddr, addr: u64, f: impl FnOnce(u64, u64, u8) -> Option<T>) -> Option<T> {
+    let mut reg = VMA_REGISTRY.lock();
+    let proc = reg.iter_mut().find(|p| p.pd == pd)?;
+    let region = proc.reservations.get(proc.reservations.partition_point(|r| r.end <= addr))?;
+    let (base, end) = (region.base, region.end);
+    if addr < base || end - base > SMALL {
+        return None;
+    }
+    writable(proc, base, end, |protection| f(base, end, protection))
+}
+
+/// The smallest reservation of Windows. Programs that take one use all of it
+/// as a rule.
+#[cfg(target_arch = "x86_64")]
+const SMALL: u64 = 1 << 16;
+
+#[cfg(target_arch = "x86_64")]
+fn writable<T>(proc: &mut ProcessVmas, base: u64, end: u64, f: impl FnOnce(u8) -> Option<T>) -> Option<T> {
     if !proc.vmas.next(base).is_some_and(|(lo, hi)| lo <= base && end <= hi)
         || proc.is_leaving(base, end)
         || proc.lazy.overlaps(base, end)

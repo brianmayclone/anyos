@@ -1811,6 +1811,7 @@ pub use forking::{ForkGate, LayoutChange};
 pub(crate) mod debug_access;
 pub(crate) mod foreign;
 pub(crate) mod blocks;
+mod small;
 /// A genuinely read-only user mapping (for example ELF text). Share and
 /// account it like writable data but never grant it write access on a fault.
 const PTE_COW_READONLY: u64 = 1 << 11;
@@ -3361,47 +3362,49 @@ fn demand_zero_page(virt: VirtAddr, flags: u64) -> Option<bool> {
 
 fn demand_page(virt: VirtAddr, flags: u64, shared: Option<PhysAddr>) -> Option<bool> {
     let saved = lock_page_table_mutation();
-    let result = (|| {
-        let (pte, slot) = lookup_pte(virt, flags);
-        if pte & PAGE_PRESENT != 0 {
-            // A sibling installed this mapping while we entered the fault.
-            // A write to a CoW page retries with a protection fault.
-            unsafe { asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags)) };
-            return Some(false);
-        }
-        // Only a genuinely empty slot can be faulted in. Non-present
-        // entries can still own a frame (e.g. a kernel stack guard).
-        if pte != 0 {
-            return None;
-        }
-        let install = |frame: PhysAddr, bits: u64| {
-            let Some(slot) = slot else {
-                // Missing table or ancestor PAGE_USER promotion.
-                return map_page_locked(virt, frame, bits);
-            };
-            // No other mapping writer can change the walk above while
-            // this lock is held. Publish only after zeroing or retaining.
-            unsafe { publish_leaf(slot, virt, frame, bits) };
-            true
-        };
-        if let Some(frame) = shared {
-            if !retain_shared_frame(frame) { return None; }
-            let extra = if flags & PAGE_WRITABLE == 0 { PTE_SHARED_READONLY } else { 0 };
-            if !install(frame, flags | PTE_SHARED | extra) {
-                release_shared_frame(frame);
-                return None;
-            }
-            return Some(true);
-        }
-        let phys = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
-        if !zero_frame(phys) || !install(phys, flags) {
-            physical::free_frame(phys);
-            return None;
-        }
-        Some(true)
-    })();
+    let result = demand_page_locked(virt, flags, shared);
     unlock_page_table_mutation(saved);
     result
+}
+
+fn demand_page_locked(virt: VirtAddr, flags: u64, shared: Option<PhysAddr>) -> Option<bool> {
+    let (pte, slot) = lookup_pte(virt, flags);
+    if pte & PAGE_PRESENT != 0 {
+        // A sibling installed this mapping while we entered the fault.
+        // A write to a CoW page retries with a protection fault.
+        unsafe { asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags)) };
+        return Some(false);
+    }
+    // Only a genuinely empty slot can be faulted in. Non-present
+    // entries can still own a frame (e.g. a kernel stack guard).
+    if pte != 0 {
+        return None;
+    }
+    let install = |frame: PhysAddr, bits: u64| {
+        let Some(slot) = slot else {
+            // Missing table or ancestor PAGE_USER promotion.
+            return map_page_locked(virt, frame, bits);
+        };
+        // No other mapping writer can change the walk above while
+        // this lock is held. Publish only after zeroing or retaining.
+        unsafe { publish_leaf(slot, virt, frame, bits) };
+        true
+    };
+    if let Some(frame) = shared {
+        if !retain_shared_frame(frame) { return None; }
+        let extra = if flags & PAGE_WRITABLE == 0 { PTE_SHARED_READONLY } else { 0 };
+        if !install(frame, flags | PTE_SHARED | extra) {
+            release_shared_frame(frame);
+            return None;
+        }
+        return Some(true);
+    }
+    let phys = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+    if !zero_frame(phys) || !install(phys, flags) {
+        physical::free_frame(phys);
+        return None;
+    }
+    Some(true)
 }
 
 /// Handle a non-present page fault inside the committed kernel heap.
@@ -3451,11 +3454,16 @@ fn demand_install(
         if prot & 7 == 0 {
             return None;
         }
-        let mut flags = PAGE_USER;
-        if prot & 2 != 0 { flags |= PAGE_WRITABLE; }
-        if prot & 4 == 0 { flags |= page_nx_flag(); }
-        install(page, flags, shared)
+        install(page, user_flags(prot), shared)
     }
+}
+
+/// Entry of a page with the access `prot`: 1 read, 2 write, 4 code.
+fn user_flags(prot: u8) -> u64 {
+    let mut flags = PAGE_USER;
+    if prot & 2 != 0 { flags |= PAGE_WRITABLE; }
+    if prot & 4 == 0 { flags |= page_nx_flag(); }
+    flags
 }
 
 /// The same for another process. `Some(true)` if this added a page to it.
@@ -3479,6 +3487,9 @@ pub fn handle_user_mmap_demand_page(vaddr: u64) -> bool {
     }
     if let Some(loaded) = super::vma::lazy_files::fault(pd, page.as_u64()) {
         return loaded;
+    }
+    if small::fault(pd, page) {
+        return true;
     }
     if blocks::fault(pd, vaddr) {
         crate::task::scheduler::adjust_current_user_pages(blocks::PAGES as i32);
