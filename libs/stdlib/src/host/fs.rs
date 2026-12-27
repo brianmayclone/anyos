@@ -235,6 +235,20 @@ pub fn fstat(fd: u32, stat_buf: &mut [u32; 4]) -> u32 {
     0
 }
 
+pub struct DirEntry {
+    pub name: String,
+    /// 0 = file, 1 = directory, 2 = symlink
+    pub file_type: u8,
+}
+
+pub fn read_dir(path: &str) -> Result<std::vec::IntoIter<DirEntry>, ()> {
+    let entries = std::fs::read_dir(path).map_err(|_| ())?.flatten().map(|entry| DirEntry {
+        name: entry.file_name().to_string_lossy().into_owned(),
+        file_type: entry.file_type().map_or(0, |kind| if kind.is_dir() { 1 } else if kind.is_symlink() { 2 } else { 0 }),
+    });
+    Ok(entries.collect::<std::vec::Vec<_>>().into_iter())
+}
+
 pub fn readdir(_path: &str, _buf: &mut [u8]) -> u32 {
     let path = _path;
     let buf = _buf;

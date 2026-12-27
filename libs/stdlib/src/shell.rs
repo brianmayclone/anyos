@@ -21,9 +21,13 @@ use crate::{String, Vec};
 mod arithmetic;
 mod expand;
 mod glob;
+#[cfg(not(feature = "host"))]
 mod pipeline;
+#[cfg(not(feature = "host"))]
 mod redirect;
+#[cfg(not(feature = "host"))]
 mod resolve;
+#[cfg(not(feature = "host"))]
 mod substitution;
 
 pub use crate::shell_line::{
@@ -32,12 +36,24 @@ pub use crate::shell_line::{
 };
 pub use expand::{assignment, expand_args, expand_tilde, expand_vars, home_folder};
 pub use glob::{glob_match, has_glob_chars};
+#[cfg(not(feature = "host"))]
 pub use pipeline::{
     create_job_pipe, has_pipe, run_pipeline, run_pipeline_err, spawn_job, InputFeed, PipelineResult,
 };
-pub use redirect::{finish_redirect, open_redirect, parse_input_redirect, parse_redirects, write_redirect, FileOutput};
+#[cfg(not(feature = "host"))]
+pub use redirect::{finish_redirect, open_redirect, parse_input_redirect, parse_redirects, write_redirect, FileOutput, PIPE_ROOM};
+#[cfg(not(feature = "host"))]
 pub use resolve::{is_app, resolve_cmd_path, resolve_from_applications, resolve_from_path};
+#[cfg(not(feature = "host"))]
 pub use substitution::capture_command_output;
+
+/// Tests on the build computer start no programs.
+#[cfg(feature = "host")]
+mod substitution {
+    pub fn capture_command_output(_command: &str) -> crate::String {
+        crate::String::new()
+    }
+}
 
 /// Re-join tokens into a shell-safe string (quote tokens containing spaces).
 pub fn join(tokens: &[String]) -> String {

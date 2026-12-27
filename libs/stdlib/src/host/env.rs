@@ -37,3 +37,9 @@ pub fn list(buf: &mut [u8]) -> u32 {
     }
     offset as u32
 }
+
+/// Get an environment variable of any length.
+pub fn value(key: &str) -> Option<crate::String> {
+    // Not every name is one here: "?" and "@" belong to the shell.
+    std::env::var(key).ok().map(|value| crate::String::from(value.as_str()))
+}

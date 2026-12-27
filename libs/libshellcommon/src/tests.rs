@@ -1,0 +1,62 @@
+//! Scripts as people write them. Commands only say that they would run.
+use crate::script::*;
+use anyos_std::{format, shell, String, Vec};
+
+#[derive(Default)]
+struct Log(Vec<String>);
+
+impl ScriptExecutor for Log {
+    fn run_command(&mut self, command: &str) -> ScriptExecResult {
+        self.0.push(shell::expand_vars(command));
+        ScriptExecResult { status: 0, control: ScriptControl::None }
+    }
+    fn set_var(&mut self, name: &str, value: &str) {
+        anyos_std::env::set(name, value);
+    }
+    fn expand_words(&mut self, words: &str) -> Vec<String> {
+        shell::expand_args(words, "/")
+    }
+    fn error(&mut self, message: &str) {
+        self.0.push(format!("error: {}", message));
+    }
+}
+
+fn run(script: &str) -> Vec<String> {
+    let mut log = Log::default();
+    let program = parse_shell_program(&parse_shell_script(script)).unwrap_or_else(|error| panic!("{}", error.message()));
+    run_shell_program(&program, &mut log);
+    log.0
+}
+
+#[test]
+fn functions_fit_on_one_line() {
+    for script in [
+        "f() { say inside; }\nf\nsay after",
+        "f() { say inside; }; f; say after",
+        "f(){ say inside; }\nf\nsay after",
+        "function f { say inside; }\nf\nsay after",
+        "f() {\n say inside\n}\nf\nsay after",
+        "f()\n{\n say inside\n}\nf\nsay after",
+        "f() { if true; then say inside; fi; }\nf\nsay after",
+        "{ say inside; }\nsay after",
+    ] {
+        let said = run(script);
+        let said: Vec<&str> = said.iter().map(String::as_str).filter(|line| *line != "true").collect();
+        assert_eq!(said, ["say inside", "say after"], "{script}");
+    }
+    assert_eq!(run("echo '{ a; }' \"f() { b\""), ["echo '{ a; }' \"f() { b\""]);
+}
+
+#[test]
+fn quotes_in_patterns_stand_for_themselves() {
+    for (pattern, text, fits) in [
+        ("'a b'*", "a b c", true), ("\"a b\"*", "a b c", true), ("a' 'b*", "a b c", true), ("*\"b c\"", "a b c", true),
+        ("'a b'*", "a c", false), ("'*'", "abc", false), ("'*'", "*", true), ("a'?'c", "abc", false), ("a'?'c", "a?c", true),
+        ("\"[a]\"*", "a", false), ("\"[a]\"*", "[a]x", true), ("'a'*'c'", "a b c", true), ("\\*", "*", true), ("\\*", "\\", false),
+        ("*.txt", "a.txt", true), ("[a-c]?", "bx", true), ("\"it's\"*", "it's fine", true), ("\"a\\\"b\"", "a\"b", true),
+    ] {
+        assert_eq!(shell_pattern_match(text, pattern), fits, "{pattern} {text}");
+    }
+    let script = |word: &str| run(&format!("case \"{word}\" in\n 'a b'*) say one ;;\n x|\"y z\") say two ;;\n *) say rest ;;\nesac"));
+    assert_eq!((script("a b c"), script("y z"), script("a")), (vec!["say one".into()], vec!["say two".into()], vec!["say rest".into()]));
+}

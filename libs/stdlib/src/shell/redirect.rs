@@ -62,6 +62,10 @@ pub fn finish_redirect(redirect: &mut Redirect) -> Result<(), String> {
     }
 }
 
+/// Room of a pipe. More cannot be left of a program that has ended. Others can
+/// still write into its pipe, nobody waits for them.
+pub const PIPE_ROOM: usize = 256 * 1024;
+
 /// Output of a running program on its way to a file.
 pub struct FileOutput {
     pub(super) redirect: Redirect,
@@ -94,7 +98,8 @@ impl FileOutput {
         let mut bytes = alloc::vec![0u8; 64 * 1024];
         let start = crate::sys::uptime_ms();
         let mut any = false;
-        while last || crate::sys::uptime_ms().wrapping_sub(start) < 25 {
+        let mut left = PIPE_ROOM;
+        while last && left > 0 || !last && crate::sys::uptime_ms().wrapping_sub(start) < 25 {
             match ipc::pipe_read(self.pipe, &mut bytes) {
                 0 | u32::MAX if any && !last => {
                     any = false;
@@ -103,6 +108,7 @@ impl FileOutput {
                 0 | u32::MAX => return,
                 n => {
                     any = true;
+                    left = left.saturating_sub(n as usize);
                     write_redirect(&mut self.redirect, &bytes[..n as usize]);
                 }
             }
