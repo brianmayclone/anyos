@@ -28,6 +28,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** rules that a page writes for one other browser only, such as the Internet Explorer, no longer apply. They made boxes too large.
 - **Surf:** the small arrow behind a link stands at its end when the link goes on in the next line, as on the pages of MDN.
 - **Surf:** the download page of Node.js works. Scripts with private fields in classes failed when a class called its parent in a certain way.
+- **Surf:** an error in an `async` function of a page no longer stops the code that called it. The download page of TeamViewer showed an error message because of this.
 - **Surf:** text that a page has made transparent is no longer visible, and half-transparent text is paler. This removes stray marks beside headings.
 - **Surf:** style rules for one language apply, and tables that a page has centred keep their text on the left.
 - **The system log is complete.** Messages of the kernel no longer stop shortly after the start.
