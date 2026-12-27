@@ -108,6 +108,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Mac apps with a protected part, such as browsers:** that part can reach the internet if the app allows it, but neither this computer's own services nor its network settings.
 - **More Mac apps:** Shotcut, LosslessCut, MarkText, Joplin, VSCodium and draw.io work in anyOS: videos were cut and exported, texts, notes and diagrams written and saved. The App Store has them. VSCodium needs 8 GB of memory. draw.io can take several seconds to quit.
 - **Mac apps:** lists and menus of apps built with Qt react to the mouse, and their windows with 3D or video show a picture. Warnings have their text and buttons.
+- **Large installations:** installing a program with tens of thousands of files no longer fills the memory of the system and stops it. (#2430)
 
 ## 0.5.6915 (2026-12-27)
 
