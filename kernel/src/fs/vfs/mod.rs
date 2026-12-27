@@ -29,6 +29,9 @@ pub(crate) mod shm_test;
 pub(crate) mod enter_test;
 #[cfg(feature = "kunit")]
 pub(crate) mod maintain_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod unplug_test;
+mod unplug;
 pub(crate) mod file_bind;
 pub(crate) mod links;
 pub(crate) mod follow;
@@ -234,6 +237,17 @@ fn flush_hardware_for_disks(disks: &[u8]) {
     for &disk_id in disks {
         crate::drivers::storage::flush_disk(disk_id);
     }
+    // New parts of folders are on the medium now and can be linked.
+    // Nobody waits for a volume on another disk, which can be slow or gone.
+    for driver in exfat_drivers().iter().filter(|driver| disks.contains(&driver.disk)) {
+        let disk = driver.disk;
+        let mut exfat = driver.lock_inner();
+        if exfat.has_growth() && exfat.flush_metadata().is_ok() {
+            drop(exfat);
+            crate::fs::blockcache::writeback_flush(disk);
+            crate::drivers::storage::flush_disk(disk);
+        }
+    }
 }
 
 struct DetachedExFatCommit {
@@ -354,6 +368,15 @@ fn sync_exfat_commit(slot_id: FileDescriptor, times: bool) -> Result<(), FsError
     }
     #[cfg(target_arch = "aarch64")]
     crate::drivers::storage::flush();
+    if commit.driver.lock_inner().has_growth() {
+        // The name can be in a part of the folder that only now may be linked.
+        commit.driver.lock_inner().flush_metadata()?;
+        if !crate::fs::blockcache::writeback_flush_checked(disk).1
+            || !crate::fs::blockcache::order::barrier(disk)
+        {
+            return Err(FsError::IoError);
+        }
+    }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     mark_detached_exfat_commit_clean(state, slot_id as usize, &commit);
@@ -573,7 +596,18 @@ fn time_is_old<'a>(state: &'a VfsState, path: &'a str) -> impl Iterator<Item = u
     })
 }
 
-fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
+/// How far `sync_open_exfat_path` takes the pending changes of open files.
+#[derive(Clone, Copy, PartialEq)]
+enum Reach {
+    /// The next one to look at the file sees them. No disk is involved.
+    Others,
+    /// They left the memory, before a rename puts the file over another one.
+    Disk,
+    /// They survive a loss of power.
+    Media,
+}
+
+fn sync_open_exfat_path(path: &str, reach: Reach) -> Result<(), FsError> {
     let slots: Vec<usize> = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
@@ -601,7 +635,7 @@ fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
             }
         }
         flush_exfat_append_locked(slot as FileDescriptor, &_writer)?;
-        if let Some((commit, disk_id)) = extent::commit(slot, durable, true)? {
+        if let Some((commit, disk_id)) = extent::commit(slot, reach == Reach::Media, true)? {
             queue_disk_flush(&mut disks_to_flush, disk_id);
             let mut vfs = vfs_lock();
             if let Some(state) = vfs.as_mut() {
@@ -610,8 +644,10 @@ fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
         }
     }
 
-    flush_blockcache_for_disks(&disks_to_flush);
-    if durable {
+    if reach != Reach::Others {
+        flush_blockcache_for_disks(&disks_to_flush);
+    }
+    if reach == Reach::Media {
         flush_hardware_for_disks(&disks_to_flush);
     }
     Ok(())
@@ -2497,7 +2533,7 @@ fn open_backing(
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::open(&driver, path, rel, flags);
     }
-    sync_open_exfat_path(path, false)?;
+    sync_open_exfat_path(path, Reach::Others)?;
     if let Some(plan) = prepare_detached_open(path, flags)? {
         let _name = name_gate(path);
         let _file = if flags.truncate { extent::gate(path) } else { extent::gate_beside_overwriters(path) };
@@ -3151,7 +3187,10 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
 
     if exfat_commit {
         match extent::commit(slot_id as usize, durable, true) {
-            Ok(Some((_, disk_id))) => queue_disk_flush(&mut disks_to_flush, disk_id),
+            Ok(Some((_, disk_id))) => {
+                queue_disk_flush(&mut disks_to_flush, disk_id);
+                unplug::closed(disk_id);
+            }
             Ok(None) => {}
             Err(err) => result = result.and(Err(err)),
         }
@@ -3168,9 +3207,13 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
     if let Some((session, req)) = fuse_release {
         let _ = crate::fs::fuse::fuse_call(&session, &req);
     }
-    // Flush write-back cache outside VFS lock (may block on disk I/O)
+    // Outside the VFS lock, this may block on disk I/O. The entry follows with
+    // the next pass of the daemon, see `unplug`: the drive would have to flush
+    // its cache before each one, and a slow stick takes long for that.
     if do_writeback {
-        flush_blockcache_for_disks(&disks_to_flush);
+        for &disk in &disks_to_flush {
+            crate::fs::blockcache::writeback_early(disk);
+        }
     }
     result
 }
@@ -3536,7 +3579,7 @@ fn positional_read_lock(slot_id: FileDescriptor) -> Result<VfsLockGuard, FsError
     }
     let path = ReadPath::snapshot(&file.path);
     drop(vfs);
-    sync_open_exfat_path(&path, false)?;
+    sync_open_exfat_path(&path, Reach::Others)?;
     let vfs = vfs_lock();
     let file = vfs.as_ref().and_then(|state| state.open_files.get(slot_id as usize))
         .and_then(Option::as_ref).ok_or(FsError::BadFd)?;
@@ -5407,7 +5450,7 @@ fn read_backing(path: &str) -> Result<Vec<u8>, FsError> {
         return Err(FsError::PermissionDenied);
     }
 
-    sync_open_exfat_path(path, false)?;
+    sync_open_exfat_path(path, Reach::Others)?;
 
     // Try mount point path (e.g. /mnt/cdrom0/..., /mnt/share/...)
     {
@@ -5521,7 +5564,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
-    sync_open_exfat_path(path, false)?;
+    sync_open_exfat_path(path, Reach::Others)?;
     if let Some(plan) = prepare_detached_delete(path)? {
         let exfat = matches!(&plan.backend, DetachedDeleteBackend::ExFat(_));
         let _gate = extent::gate(path);
@@ -5631,8 +5674,8 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     if let Some(result) = links::rename(old_path, new_path) {
         return result;
     }
-    sync_open_exfat_path(old_path, false)?;
-    sync_open_exfat_path(new_path, false)?;
+    sync_open_exfat_path(old_path, Reach::Disk)?;
+    sync_open_exfat_path(new_path, Reach::Disk)?;
     if let Some(plan) = prepare_detached_rename(old_path, new_path)? {
         let _gate = extent::gates(old_path, new_path);
         #[cfg(target_arch = "x86_64")]
@@ -5907,7 +5950,7 @@ fn stat_backing(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
         if state.pending_for(path).next().is_some() || time_is_old(state, path).next().is_some() {
             drop(vfs);
-            sync_open_exfat_path(path, false)?;
+            sync_open_exfat_path(path, Reach::Others)?;
             prepare_detached_stat(path, follow_last)
         } else {
             stat_plan(state, path, follow_last)
@@ -6399,7 +6442,7 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
     // pre-truncate inode/size) flushes AFTER the truncate into now-freed /
     // reallocated clusters, leaving the file unreadable. Must run before
     // vfs_lock: sync_open_exfat_path acquires the VFS lock internally.
-    sync_open_exfat_path(path, false)?;
+    sync_open_exfat_path(path, Reach::Others)?;
     if let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, true)
     {
@@ -6895,6 +6938,12 @@ fn sync_all_inner(flush_hardware: bool) {
     }
 }
 
+fn exfat_drivers() -> Vec<Arc<ExFatFsDriver>> {
+    let vfs = vfs_lock();
+    let Some(state) = vfs.as_ref() else { return Vec::new() };
+    state.exfat_fs.iter().chain(state.mounted_exfat.iter().map(|(_, driver)| driver)).cloned().collect()
+}
+
 /// Flush all dirty filesystem metadata and storage write caches.
 pub fn sync_all() {
     #[cfg(target_arch = "x86_64")]
@@ -6902,6 +6951,11 @@ pub fn sync_all() {
     #[cfg(target_arch = "x86_64")]
     file_pages::settle(true);
     sync_all_inner(true);
+    // Clusters of deleted files are free now that no entry has them. That
+    // must not get lost if the volume goes away.
+    if exfat_drivers().iter().any(|driver| driver.lock_inner().has_freed()) {
+        sync_all_inner(true);
+    }
 }
 
 /// Background writeback daemon — bounds the crash-loss window for dirty data.
@@ -6927,6 +6981,7 @@ pub extern "C" fn writeback_daemon() {
         let flush_hardware = cycle % HARDWARE_FLUSH_EVERY == 0;
         WRITEBACK_BUSY.store(true, Ordering::SeqCst);
         if !WRITEBACK_OVER.load(Ordering::SeqCst) {
+            unplug::put_away();
             #[cfg(target_arch = "x86_64")]
             file_pages::settle(false);
             sync_all_inner(flush_hardware);
@@ -7007,7 +7062,8 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
     };
     if !gone {
         for driver in &exfat {
-            driver.lock_inner().flush_metadata().ok()?;
+            let mut exfat = driver.lock_inner();
+            exfat.finish().ok()?;
         }
         for drive in &sticks {
             fat_drive::put_away(drive, true);
@@ -7131,6 +7187,14 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
     if let Some((drive, "/" | "")) = fat_drive::volume(mount_path) {
         fat_drive::settle(&drive)?;
     }
+    // The space of deleted files is free only after a flush of the drive. That
+    // can take long, so it happens before the lock that everybody needs.
+    let driver = vfs_lock().as_ref()
+        .and_then(|state| state.mounted_exfat.iter().find(|(path, _)| path == mount_path))
+        .map(|(_, driver)| driver.clone());
+    if let Some(driver) = driver {
+        let _ = driver.lock_inner().finish();
+    }
     let uid = crate::task::scheduler::current_thread_uid();
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -7191,7 +7255,8 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
                 let unused = fs.orphans().to_vec();
                 let _ = if unused.is_empty() { Ok(()) } else { fs.release_objects(&unused) }
                     .and_then(|_| fs.settle_links());
-                let _ = fs.flush_metadata();
+                // Only for files that were open until now.
+                let _ = fs.finish();
                 drop(fs);
                 state.mounted_exfat.remove(idx);
             }
@@ -7558,7 +7623,7 @@ fn set_stored_times(
     }
     // A later close must not overwrite an explicit mtime with the timestamp
     // of an earlier buffered write. No global VFS lock during disk I/O.
-    sync_open_exfat_path(path, false)?;
+    sync_open_exfat_path(path, Reach::Others)?;
     let times = driver.lock_inner().set_times(&relative, change, checked_permissions)?;
     let mut vfs = vfs_lock();
     if let Some(state) = vfs.as_mut() {

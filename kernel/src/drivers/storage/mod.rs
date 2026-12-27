@@ -1205,6 +1205,24 @@ pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
 
 /// Write `count` sectors to a specific physical disk from `buf`.
 pub fn write_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
+    write_ordered(disk_id, lba, count, buf, crate::fs::blockcache::order::When::First)
+}
+
+/// Write entries of a folder. They reach the disk after what they refer to.
+pub(crate) fn write_entries_on_disk(
+    disk_id: u8, lba: u32, count: u32, buf: &[u8], when: crate::fs::blockcache::order::When,
+) -> bool {
+    // Never past the cache, also with large clusters.
+    buf.len() / 512 >= count as usize
+        && (0..count).step_by(WRITE_BACK_MAX_SECTORS as usize).all(|at| {
+            let n = (count - at).min(WRITE_BACK_MAX_SECTORS);
+            write_ordered(disk_id, lba + at, n, &buf[at as usize * 512..(at + n) as usize * 512], when)
+        })
+}
+
+fn write_ordered(
+    disk_id: u8, lba: u32, count: u32, buf: &[u8], when: crate::fs::blockcache::order::When,
+) -> bool {
     #[cfg(target_arch = "x86_64")]
     if read_only(disk_id) {
         return false;
@@ -1235,10 +1253,10 @@ pub fn write_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> b
     // Write-back path: small writes go to cache, bulk writes bypass.
     if cache_active && count <= WRITE_BACK_MAX_SECTORS && buf.len() >= data_len {
         if crate::fs::blockcache::should_flush_before_write_back(disk_id, count) {
-            crate::fs::blockcache::writeback_flush(disk_id);
+            crate::fs::blockcache::writeback_relieve(disk_id);
         }
         note_disk_write(disk_id, lba, count as u64);
-        crate::fs::blockcache::write_back(disk_id, lba, count, &buf[..data_len]);
+        crate::fs::blockcache::write_back_as(disk_id, lba, count, &buf[..data_len], when);
         return true;
     }
 
@@ -1335,6 +1353,28 @@ pub fn write_sectors_direct_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8
     ok
 }
 
+/// Write runs of sectors for a writeback, each as `write_sectors_direct_on_disk`
+/// does, and tell which ones worked.
+pub(crate) fn write_back_runs(disk_id: u8, runs: &[(u32, &[u8])]) -> alloc::vec::Vec<bool> {
+    let together = runs.len() > 1 && nvme::owns(disk_id) && runs.iter().all(|(lba, data)| {
+        let count = (data.len() / 512) as u32;
+        count != 0 && check_backend_io_bounds(disk_id, *lba, count, "writeback")
+            && crate::fs::blockcache::write_range_allows(disk_id, *lba, count)
+    });
+    if !together {
+        return runs.iter().map(|(lba, data)| {
+            write_sectors_direct_on_disk(disk_id, *lba, (data.len() / 512) as u32, data)
+        }).collect();
+    }
+    let ok = nvme::write_runs(disk_id, runs);
+    for (lba, data) in runs {
+        let count = (data.len() / 512) as u64;
+        note_disk_write(disk_id, *lba, count);
+        crate::fs::blockcache::large_reads::invalidate(disk_id, *lba, count);
+    }
+    alloc::vec![ok; runs.len()]
+}
+
 fn issue_direct_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
     #[cfg(target_arch = "x86_64")]
     if read_only(disk_id) {
@@ -1372,10 +1412,18 @@ pub fn flush_disk(disk_id: u8) {
 }
 
 pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
-    #[cfg(feature = "kunit")]
-    if crate::fs::exfat::links_test::flushed(disk_id) {
-        return true;
+    use crate::fs::blockcache::order;
+    let written = order::before_flush(disk_id);
+    let done = flush_disk_now(disk_id);
+    if done {
+        #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+        let _ = crate::fs::exfat::links_test::flushed(disk_id);
+        order::after_flush(disk_id, written);
     }
+    done
+}
+
+fn flush_disk_now(disk_id: u8) -> bool {
     if network_block::owns(disk_id){return network_block::flush(disk_id);}
     #[cfg(all(target_arch = "x86_64", not(test)))]
     if let Some(done) = crate::drivers::nt::flush(disk_id) {

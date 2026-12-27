@@ -12,7 +12,11 @@ pub(crate) mod dir_size_test;
 pub(crate) mod links;
 #[cfg(feature = "kunit")]
 pub(crate) mod links_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod order_test;
 mod lookup;
+mod growth;
+mod order;
 mod overwrite;
 mod rename;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
@@ -490,6 +494,11 @@ pub struct ExFatFs {
     link_counts: RefCell<BTreeMap<u32, u32>>,
     /// First cluster of the store, or 0.
     link_store: u32,
+    /// Do not give out a free cluster that still has a chain. Older versions
+    /// could lose the allocation of a file on the system volume in a loss of
+    /// power. Elsewhere only the bitmap counts: other systems leave old chains
+    /// behind when they delete a file or format a medium.
+    careful: bool,
     /// Linked files with a new name that may not be on the medium yet.
     fresh_names: BTreeSet<u32>,
     pub device_id: u32,
@@ -540,6 +549,15 @@ pub struct ExFatFs {
     /// Set by write_file/alloc_cluster/free_chain, cleared by flush_metadata.
     /// Allows deferring expensive metadata flushes until fsync/close/sync.
     pub metadata_dirty: bool,
+    /// Bytes of `fat_dirty` and `bitmap_dirty` that can have bits set.
+    fat_span: core::ops::Range<usize>,
+    bitmap_span: core::ops::Range<usize>,
+    /// Clusters that the medium can still have an entry for.
+    freed: alloc::collections::VecDeque<order::Freed>,
+    /// Folders without an entry on the medium, with the pass that brings it.
+    new_dirs: BTreeMap<u32, u64>,
+    /// Clusters of folders that the medium does not know yet.
+    growing: alloc::collections::VecDeque<growth::Growth>,
 }
 
 /// Pre-computed read plan for exFAT files (matches FAT16 FileReadPlan pattern).
@@ -915,6 +933,7 @@ impl ExFatFs {
             orphans: Vec::new(),
             link_counts: RefCell::new(BTreeMap::new()),
             link_store: 0,
+            careful: false,
             fresh_names: BTreeSet::new(),
             device_id,
             partition_start_lba,
@@ -942,6 +961,11 @@ impl ExFatFs {
             dir_lookup_cache: core::cell::UnsafeCell::new(DirLookupCache::new()),
             missed: RefCell::new(lookup::Missed::new()),
             metadata_dirty: false,
+            fat_span: 0..0,
+            bitmap_span: 0..0,
+            freed: Default::default(),
+            new_dirs: BTreeMap::new(),
+            growing: Default::default(),
         };
 
         // Scan root directory for the allocation bitmap entry
@@ -1019,94 +1043,25 @@ impl ExFatFs {
     // Metadata flush — batched write of dirty FAT and bitmap sectors
     // =================================================================
 
-    /// Flush all dirty FAT sectors and bitmap sectors to disk.
+    /// Hand all changes of the FAT and the bitmap to the disk.
     /// Called on fsync, close, sync, or when metadata_dirty is set and a
     /// structural operation (create/delete/rename) needs consistency.
     pub fn flush_metadata(&mut self) -> Result<(), FsError> {
-        // Flush dirty FAT sectors — coalesce runs of consecutive dirty sectors
-        let fat_sectors = self.fat_length as usize;
-        let mut i = 0;
-        while i < fat_sectors {
-            let byte = i / 8;
-            let bit = i % 8;
-            if byte < self.fat_dirty.len() && self.fat_dirty[byte] & (1 << bit) != 0 {
-                // Find run of consecutive dirty sectors
-                let run_start = i;
-                while i < fat_sectors {
-                    let b = i / 8;
-                    let bi = i % 8;
-                    if b >= self.fat_dirty.len() || self.fat_dirty[b] & (1 << bi) == 0 {
-                        break;
-                    }
-                    i += 1;
-                }
-                let run_len = i - run_start;
-                let src_start = run_start * 512;
-                let src_end = (src_start + run_len * 512).min(self.fat_cache.len());
-                let abs_lba = self.partition_start_lba + self.fat_offset + run_start as u32;
-                self.write_sectors(abs_lba, run_len as u32, &self.fat_cache[src_start..src_end])?;
-            } else {
-                i += 1;
-            }
-        }
-        // Clear FAT dirty bits
-        for b in &mut self.fat_dirty {
-            *b = 0;
-        }
-
-        // Flush dirty bitmap sectors
-        let bm_sectors = (self.bitmap.len() + 511) / 512;
-        let cs = self.cluster_size() as usize;
-        let mut j = 0;
-        while j < bm_sectors {
-            let byte = j / 8;
-            let bit = j % 8;
-            if byte < self.bitmap_dirty.len() && self.bitmap_dirty[byte] & (1 << bit) != 0 {
-                // Find run of consecutive dirty bitmap sectors
-                let run_start = j;
-                while j < bm_sectors {
-                    let b = j / 8;
-                    let bi = j % 8;
-                    if b >= self.bitmap_dirty.len() || self.bitmap_dirty[b] & (1 << bi) == 0 {
-                        break;
-                    }
-                    j += 1;
-                }
-                let run_len = j - run_start;
-                // Calculate LBA: bitmap starts at bitmap_cluster, sectors are within clusters
-                let global_sector = run_start;
-                let cluster_idx = global_sector / (cs / 512);
-                let sector_in_cluster = global_sector % (cs / 512);
-                let target_cluster = self.bitmap_cluster + cluster_idx as u32;
-                let lba = self.cluster_to_lba(target_cluster)? + sector_in_cluster as u32;
-                let src_start = run_start * 512;
-                let src_end = (src_start + run_len * 512).min(self.bitmap.len());
-                // Pad last sector if needed
-                if src_end - src_start < run_len * 512 {
-                    let mut padded = vec![0u8; run_len * 512];
-                    padded[..src_end - src_start].copy_from_slice(&self.bitmap[src_start..src_end]);
-                    self.write_sectors(lba, run_len as u32, &padded)?;
-                } else {
-                    self.write_sectors(lba, run_len as u32, &self.bitmap[src_start..src_end])?;
-                }
-            } else {
-                j += 1;
-            }
-        }
-        // Clear bitmap dirty bits
-        for b in &mut self.bitmap_dirty {
-            *b = 0;
-        }
+        self.finish_growth();
+        self.release_freed();
+        self.store_tables()?;
 
         // Only together with other changes: a volume that is just read, such
         // as an installation medium, stays as it is.
         if core::mem::replace(&mut self.metadata_dirty, false) {
             self.repair_dir_sizes();
         }
+        // Come back for the clusters that still wait.
+        self.metadata_dirty |= !self.freed.is_empty() || self.has_growth();
 
         // Note: we do NOT call storage::flush() here (AHCI FLUSH CACHE EXT is
-        // extremely expensive — 10-100ms). The drive's own write cache handles
-        // ordering. An explicit storage::flush() is only done on sync()/shutdown.
+        // extremely expensive — 10-100ms). The writeback flushes the drive
+        // where the order matters, and sync() and shutdown do it at the end.
 
         Ok(())
     }
@@ -1316,6 +1271,7 @@ impl ExFatFs {
         let sector_idx = off / 512;
         if sector_idx / 8 < self.fat_dirty.len() {
             self.fat_dirty[sector_idx / 8] |= 1 << (sector_idx % 8);
+            order::widen(&mut self.fat_span, sector_idx / 8);
         }
         Ok(())
     }
@@ -1467,6 +1423,7 @@ impl ExFatFs {
         let sector_idx = byte_idx / 512;
         if sector_idx / 8 < self.bitmap_dirty.len() {
             self.bitmap_dirty[sector_idx / 8] |= 1 << (sector_idx % 8);
+            order::widen(&mut self.bitmap_span, sector_idx / 8);
         }
     }
 
@@ -1514,22 +1471,16 @@ impl ExFatFs {
         }
     }
 
-    fn mark_cluster_free(&mut self, idx: u32) {
-        if idx >= self.cluster_count {
-            return;
-        }
+    /// True if it was in use.
+    fn clear_cluster(&mut self, idx: u32) -> bool {
         let byte_idx = idx as usize / 8;
-        let bit_idx = idx as usize % 8;
-        if byte_idx >= self.bitmap.len() {
-            return;
+        let mask = 1 << (idx % 8);
+        if idx >= self.cluster_count || self.bitmap.get(byte_idx).is_none_or(|byte| byte & mask == 0) {
+            return false;
         }
-        let mask = 1 << bit_idx;
-        if self.bitmap[byte_idx] & mask != 0 {
-            self.bitmap[byte_idx] &= !mask;
-            let v = self.free_clusters.saturating_add(1).min(self.cluster_count);
-            self.set_free_clusters(v);
-            self.mark_bitmap_dirty(byte_idx);
-        }
+        self.bitmap[byte_idx] &= !mask;
+        self.mark_bitmap_dirty(byte_idx);
+        true
     }
 
     fn is_cluster_free_idx(&self, idx: u32) -> bool {
@@ -1544,9 +1495,13 @@ impl ExFatFs {
         self.bitmap[byte_idx] & (1 << bit_idx) == 0
     }
 
+    /// Whether a cluster that is free in the bitmap can be given out.
     fn fat_entry_is_free_idx(&self, idx: u32) -> bool {
         if idx >= self.cluster_count {
             return false;
+        }
+        if !self.careful {
+            return true;
         }
         let cluster = idx + 2;
         let off = (cluster as usize) * 4;
@@ -1655,6 +1610,9 @@ impl ExFatFs {
     fn alloc_cluster(&mut self) -> Result<u32, FsError> {
         for _ in 0..self.cluster_count {
             let Some(i) = self.find_free_cluster_idx() else {
+                if self.make_room() {
+                    continue;
+                }
                 return Err(FsError::NoSpace);
             };
             if !self.fat_entry_is_free_idx(i) {
@@ -1819,7 +1777,9 @@ impl ExFatFs {
         Ok(())
     }
 
-    /// Free a cluster chain (FAT-chained or contiguous).
+    /// Free a cluster chain (FAT-chained or contiguous). Call it after the
+    /// change of the entry that referred to it. The clusters can be used again
+    /// once that change is on the medium.
     fn free_chain(
         &mut self,
         start: u32,
@@ -1833,26 +1793,7 @@ impl ExFatFs {
             return Err(FsError::PermissionDenied);
         }
         self.unwritten.get_mut().remove(&start);
-        if contiguous {
-            let cs = self.cluster_size() as u64;
-            let n = ((data_length + cs - 1) / cs) as u32;
-            for j in 0..n {
-                let idx = (start - 2 + j) as usize;
-                self.mark_cluster_free(idx as u32);
-            }
-        } else {
-            let mut c = start;
-            loop {
-                let next = self.next_cluster(c);
-                let idx = (c - 2) as usize;
-                self.write_fat_entry(c, EXFAT_FREE)?;
-                self.mark_cluster_free(idx as u32);
-                match next {
-                    Some(n) => c = n,
-                    None => break,
-                }
-            }
-        }
+        self.free_when_forgotten(start, contiguous, data_length);
         self.metadata_dirty = true;
         Ok(())
     }
@@ -3368,43 +3309,30 @@ impl ExFatFs {
         }
     }
 
-    /// Find `count` consecutive free 32-byte entry slots in a directory buffer.
-    fn find_free_entries(buf: &[u8], count: usize) -> Option<usize> {
-        let max = buf.len() / 32;
-        let mut run_start = 0;
-        let mut run_len = 0;
-
-        for idx in 0..max {
-            let off = idx * 32;
-            let etype = buf[off];
-
-            if etype == 0x00 {
-                // End-of-directory — all remaining slots are free
-                if run_len == 0 {
-                    run_start = idx;
-                }
-                let available = max - run_start;
-                return if available >= count {
-                    Some(run_start * 32)
-                } else {
-                    None
-                };
+    /// Put an entry set into free slots of a directory cluster and return its
+    /// offset. A disk stores a sector completely or not at all, so a set stays
+    /// within one sector if it can. Only names above 210 characters cannot.
+    fn place_entries(buf: &mut [u8], set: &[u8]) -> Option<usize> {
+        let free = |buf: &[u8], at: usize| buf[at] & 0x80 == 0;
+        let mut run = 0;
+        let mut found = None;
+        for at in (0..buf.len()).step_by(32) {
+            if at % 512 == 0 && set.len() <= 512 && !order::test_across_sectors() {
+                run = 0;
             }
-
-            if etype & 0x80 == 0 {
-                // Deleted entry (InUse bit cleared)
-                if run_len == 0 {
-                    run_start = idx;
-                }
-                run_len += 1;
-                if run_len >= count {
-                    return Some(run_start * 32);
-                }
-            } else {
-                run_len = 0;
+            run = if free(buf, at) { run + 32 } else { 0 };
+            if run >= set.len() {
+                found = Some(at + 32 - set.len());
+                break;
             }
         }
-        None
+        let off = found?;
+        // A zero ends the directory for other systems.
+        for kind in buf[..off].iter_mut().step_by(32).filter(|kind| **kind == 0) {
+            *kind = 1;
+        }
+        buf[off..off + set.len()].copy_from_slice(set);
+        Some(off)
     }
 
     /// Create a new file or directory entry in a parent directory.
@@ -3475,7 +3403,6 @@ impl ExFatFs {
         entry_set: &[u8],
         entry: FoundEntry,
     ) -> Result<(), FsError> {
-        let num = entry_set.len() / 32;
         let cs = self.cluster_size() as usize;
         self.repair_dir_size(parent_cluster);
         self.ensure_dir_indexed(parent_cluster)?;
@@ -3494,9 +3421,8 @@ impl ExFatFs {
                 }
                 cbuf.truncate(cs);
 
-                if let Some(off) = Self::find_free_entries(&cbuf, num) {
-                    cbuf[off..off + entry_set.len()].copy_from_slice(entry_set);
-                    self.write_cluster(cur, &cbuf)?;
+                if let Some(off) = Self::place_entries(&mut cbuf, entry_set) {
+                    self.write_entries(cur, &cbuf)?;
                     self.metadata_dirty = true;
                     self.set_dir_insert_hint(parent_cluster, cur);
                     self.dir_cache_insert(
@@ -3532,9 +3458,8 @@ impl ExFatFs {
             let mut cbuf = vec![0u8; cs];
             self.read_cluster(cur, &mut cbuf)?;
 
-            if let Some(off) = Self::find_free_entries(&cbuf, num) {
-                cbuf[off..off + entry_set.len()].copy_from_slice(entry_set);
-                self.write_cluster(cur, &cbuf)?;
+            if let Some(off) = Self::place_entries(&mut cbuf, entry_set) {
+                self.write_entries(cur, &cbuf)?;
                 self.metadata_dirty = true;
                 self.set_dir_insert_hint(parent_cluster, cur);
                 self.dir_cache_insert(
@@ -3577,6 +3502,7 @@ impl ExFatFs {
         let zeros = vec![0u8; cs];
         // Even an empty directory owns one full cluster. A zero DataLength
         // coupled with an allocated first cluster is invalid on exFAT.
+        self.note_new_dir(cluster);
         if let Err(err) = self.write_cluster(cluster, &zeros).and_then(|_| {
             self.create_entry_with_mode(parent_cluster, name, true, cluster, cs as u64, false, mode, owner)
         }) {
@@ -3642,6 +3568,7 @@ impl ExFatFs {
     /// Delete a file or directory and free its cluster chain.
     pub fn delete_file(&mut self, parent_cluster: u32, name: &str) -> Result<(), FsError> {
         let mut cur = parent_cluster;
+        let mut announced = false;
 
         loop {
             let mut part = self.read_dir_part(cur)?;
@@ -3657,8 +3584,11 @@ impl ExFatFs {
                         return Err(FsError::DirectoryNotEmpty);
                     }
                 }
-                if let Some(id) = found.link() {
+                if let Some(id) = found.link().filter(|_| !announced) {
                     self.begin_name_removal(id)?;
+                    // This can have changed the folder.
+                    announced = true;
+                    continue;
                 }
                 let total = 1 + found.secondary_count as usize;
                 let off = found.file_entry_offset;
@@ -3821,10 +3751,10 @@ impl ExFatFs {
         }
 
         if new_size == 0 {
+            self.update_entry(parent_cluster, name, 0, 0)?;
             if start_cluster >= 2 {
                 self.free_chain(start_cluster, was_contiguous, old_size)?;
             }
-            self.update_entry(parent_cluster, name, 0, 0)?;
             return Ok(0);
         }
 
@@ -3845,6 +3775,8 @@ impl ExFatFs {
             // Publish the shorter stream before returning clusters to the allocator.
             self.update_entry(parent_cluster, name, new_size, current_inode)?;
             if let Some(tail) = self.next_cluster(last) {
+                // The entry with the old size needs the whole chain.
+                self.link_barrier()?;
                 self.write_fat_entry(last, EXFAT_EOC)?;
                 self.free_chain(tail, false, 0)?;
             }
@@ -4034,6 +3966,8 @@ use crate::sync::mutex::Mutex;
 /// FAT cache / bitmap / dirent buffers via interior locking.
 pub struct ExFatFsDriver {
     pub(crate) volume_serial: u32,
+    /// Immutable, so nobody waits for the volume to learn where it is.
+    pub(crate) disk: u8,
     inner: Mutex<ExFatFs>,
     /// Immutable volume size (bytes), captured at mount time.
     stats_total_bytes: u64,
@@ -4049,6 +3983,7 @@ impl ExFatFsDriver {
         let (stats_total_bytes, stats_cluster_size, stats_free_clusters) = fs.stats_handles();
         Self {
             volume_serial: fs.volume_serial,
+            disk: fs.device_id as u8,
             inner: Mutex::new(fs),
             stats_total_bytes,
             stats_cluster_size,
@@ -4441,7 +4376,7 @@ pub fn try_mount_root_typed(
     if &buf[3..11] != b"EXFAT   " {
         return None;
     }
-    ExFatFs::new(device_id, partition_lba)
-        .ok()
-        .map(ExFatFsDriver::new)
+    let mut fs = ExFatFs::new(device_id, partition_lba).ok()?;
+    fs.careful = true;
+    Some(ExFatFsDriver::new(fs))
 }

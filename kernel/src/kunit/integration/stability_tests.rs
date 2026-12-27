@@ -26,6 +26,18 @@ use crate::task::scheduler;
 pub static SUITE: TestSuite = TestSuite {
     name: "stability",
     cases: &[
+        // The next three use the sector cache, as the running system does. The
+        // first one turns it on.
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "exfat_files_are_whole_after_a_loss_of_power",
+            run: crate::fs::exfat::order_test::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "exfat_hard_links_survive_interrupted_writes",
+            run: crate::fs::exfat::links_test::test,
+        },
         TestCase {
             name: "exfat_several_writers",
             run: crate::fs::vfs::extent_test::test,
@@ -44,6 +56,10 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "kernel_stacks_return_memory",
             run: test_kernel_stacks,
+        },
+        TestCase {
+            name: "closed_files_are_on_the_stick",
+            run: crate::fs::vfs::unplug_test::test,
         },
         TestCase {
             name: "large_anonymous_file",

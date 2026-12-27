@@ -84,6 +84,12 @@ pub fn write_sectors_direct_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8
     write_sectors_on_disk(disk_id, lba, count, buf)
 }
 
+pub(crate) fn write_back_runs(disk_id: u8, runs: &[(u32, &[u8])]) -> alloc::vec::Vec<bool> {
+    runs.iter().map(|(lba, data)| {
+        write_sectors_direct_on_disk(disk_id, *lba, (data.len() / 512) as u32, data)
+    }).collect()
+}
+
 pub fn set_disk_sector_count(disk_id: u8, sector_count: u64) {
     if (disk_id as usize) < MAX_DISKS {
         DISK_SECTORS[disk_id as usize].store(sector_count, Ordering::Relaxed);

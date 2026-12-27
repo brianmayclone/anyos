@@ -109,6 +109,14 @@ impl ExFatFs {
         Ok(())
     }
 
+    pub(super) fn update_dir_size(&mut self, dir: u32, clusters: usize) -> Result<(), FsError> {
+        let stream = self.directory_stream(dir)?;
+        let parent = stream.parent;
+        self.store_dir_size(dir, stream, clusters)?;
+        self.dir_cache_clear_dir(parent);
+        Ok(())
+    }
+
     /// An end marker terminates the entire directory, even across FAT links.
     /// Leave unused slots reusable as inactive entries.
     fn remove_end_markers(&mut self, cluster: u32) -> Result<(), FsError> {
@@ -119,7 +127,7 @@ impl ExFatFs {
             slot[0] = 1;
             changed = true;
         }
-        if changed { self.write_cluster(cluster, &data)?; }
+        if changed { self.write_entries(cluster, &data)?; }
         Ok(())
     }
 
@@ -172,6 +180,10 @@ impl ExFatFs {
     /// Store the real size of a directory if it is missing.
     pub(super) fn repair_dir_size(&mut self, dir: u32) {
         if self.unsized_dirs.get_mut().get(&dir) != Some(&Repair::Wanted) {
+            return;
+        }
+        if self.is_growing(dir) {
+            // The medium does not know all its clusters. It gets a size then.
             return;
         }
         let result = self.repairable(dir).and_then(|found| {
@@ -250,19 +262,40 @@ impl ExFatFs {
         }
         let stream = if dir == self.root_cluster { None } else { Some(self.directory_stream(dir)?) };
         self.remove_end_markers(tail)?;
-        let mut buf = vec![0u8; cs];
-        buf[..entry.len()].copy_from_slice(entry);
-        let new = self.alloc_cluster()?;
+        // Several at once for a large folder, so that this is rare.
+        let wanted = (chain.len() as u32 / 2).clamp(1, 32);
+        let count = if self.free_clusters > wanted * 64 { wanted } else { 1 };
+        let new = self.alloc_clusters(count)?;
         let result = (|| {
-            self.write_cluster(new, &buf)?;
-            if stream.as_ref().is_some_and(|stream| stream.parent == self.link_store) {
+            // What the entry refers to, and the chain of the new clusters.
+            self.store_tables()?;
+            let mut cluster = Some(new);
+            while let Some(at) = cluster {
+                cluster = self.next_cluster(at);
+                let mut buf = vec![0u8; cs];
+                if cluster.is_some() {
+                    buf.iter_mut().step_by(32).for_each(|kind| *kind = 1);
+                }
+                if at == new {
+                    buf[..entry.len()].copy_from_slice(entry);
+                }
+                self.write_cluster(at, &buf)?;
+            }
+            // Nobody may find the old content of these clusters in the folder.
+            let at_once = self.settled(dir, new);
+            if !at_once && stream.as_ref().is_some_and(|stream| stream.parent == self.link_store) {
+                // Names elsewhere depend on these entries.
                 self.link_barrier()?;
+            } else if !at_once {
+                self.write_fat_entry(tail, new)?;
+                self.note_growth(dir, tail);
+                return Ok(());
             }
             self.write_fat_entry(tail, new)?;
             match stream {
                 Some(stream) => {
                     let parent = stream.parent;
-                    self.store_dir_size(dir, stream, chain.len() + 1)?;
+                    self.store_dir_size(dir, stream, chain.len() + count as usize)?;
                     self.dir_cache_clear_dir(parent);
                     Ok(())
                 }

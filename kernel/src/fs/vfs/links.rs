@@ -139,7 +139,7 @@ fn object_moved(old: &str, id: u32, shard: u32) -> Result<(), FsError> {
 /// object without names is released by `maintain` after the last close.
 /// `NotSupported` means that the volume has no such objects.
 pub(super) fn keep_open(path: &str) -> Result<(), FsError> {
-    sync_open_exfat_path(path, false)?;
+    sync_open_exfat_path(path, Reach::Others)?;
     let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, false) else { return Err(FsError::NotSupported) };
     let (parent, name) = split_parent_name(relative)?;
@@ -176,7 +176,7 @@ pub(crate) fn create(old: &str, new: &str) -> Result<(), FsError> {
         return Err(FsError::NotSupported);
     }
     let _change = file_bind::changing(new, None)?;
-    sync_open_exfat_path(old, false)?;
+    sync_open_exfat_path(old, Reach::Others)?;
     let (from, to) = (prepare_detached_stat(old, false), prepare_detached_stat(new, false));
     let (
         Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: from, .. }),
