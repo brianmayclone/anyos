@@ -1,5 +1,5 @@
 {
-  "llvm-target": "aarch64-unknown-none-softfloat",
+  "llvm-target": "aarch64-unknown-none",
   "metadata": {
     "description": "anyOS 64-bit AArch64 kernel target"
   },
@@ -11,7 +11,9 @@
   "os": "none",
   "env": "",
   "vendor": "unknown",
-  "features": "+strict-align",
+  "abi": "softfloat",
+  "rustc-abi": "softfloat",
+  "features": "+v8a,+strict-align,-neon",
   "executables": true,
   "linker-flavor": "gnu-lld",
   "linker": "rust-lld",

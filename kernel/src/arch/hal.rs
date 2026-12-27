@@ -721,6 +721,9 @@ pub fn fpu_save(buf: *mut u8) {
     // Caller must ensure buf is at least 528 bytes and 16-byte aligned.
     unsafe {
         core::arch::asm!(
+            // The kernel is built without these registers.
+            ".arch_extension fp",
+            ".arch_extension simd",
             // Save Q0-Q7
             "stp q0,  q1,  [{buf}, #0]",
             "stp q2,  q3,  [{buf}, #32]",
@@ -780,6 +783,9 @@ pub fn fpu_restore(buf: *const u8) {
     // Buffer layout must match fpu_save().
     unsafe {
         core::arch::asm!(
+            // The kernel is built without these registers.
+            ".arch_extension fp",
+            ".arch_extension simd",
             // Restore FPCR and FPSR first
             "ldr {tmp0}, [{buf}, #512]",
             "ldr {tmp1}, [{buf}, #520]",
