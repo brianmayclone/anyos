@@ -106,6 +106,7 @@ fn main() {
     println!("cargo:rerun-if-changed=gdi_frames.h");
     println!("cargo:rerun-if-changed=win32/shell_link.h");
     println!("cargo:rerun-if-changed=win32/shell_shortcut.h");
+    println!("cargo:rerun-if-changed=win32/shell_document.h");
     println!("cargo:rerun-if-changed=win32/link_properties.h");
     println!("cargo:rerun-if-changed=win32/propvariant.h");
     println!("cargo:rerun-if-changed=win32/property_keys.h");

@@ -53,6 +53,28 @@ pub(super) fn open_page(url: u64) -> u64 {
     helper as u64
 }
 
+/// Open a document or a folder like the Finder does, with the program that the
+/// user chose for its kind. As with a page, the program itself gains no right.
+pub(super) fn open_file(path: u64) -> u64 {
+    if !syscall::syscall_capability_allowed(syscall::SYS_SPAWN) {
+        return 0;
+    }
+    let Some(native) = super::read_wxe_string(path, true).and_then(|name| super::dos_path_to_native(&name)) else {
+        return 0;
+    };
+    // The caller may only show what it can see. Control characters and quotes
+    // would end the name on the command line.
+    if native.chars().any(|c| c < ' ' || c == '"') || super::files::query_stat(&native).is_err() {
+        return 0;
+    }
+    let args = alloc::format!("open --choose \"{native}\"");
+    let Ok(helper) = crate::task::loader::load_and_run_with_args("/System/bin/open", "open", &args) else {
+        return 0;
+    };
+    crate::task::scheduler::detach_child(crate::task::scheduler::current_tid(), helper);
+    helper as u64
+}
+
 /// Subcommand of the network queries: all TCP connections with their process.
 pub(super) const TCP_TABLE: u64 = 0x100;
 /// Rows of 48 bytes: state (MIB_TCP_STATE), process, 6 for IPv6, both ports in

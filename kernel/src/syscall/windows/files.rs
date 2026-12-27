@@ -246,7 +246,7 @@ fn named_path(name: &str) -> Result<String, u32> {
     dos_path_to_native(name).ok_or(3)
 }
 
-fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
+pub(super) fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
     use crate::fs::vfs::{self, FsError};
     if matches!(vfs::confined::read(path), Err(FsError::PermissionDenied)) { return Err(5); }
     match vfs::lstat(path) {
