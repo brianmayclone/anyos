@@ -92,7 +92,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Terminal:** a command that failed stops a chain with `&&`. Before, `cd folder && rm *` went on in the wrong folder when the folder was missing. `$?` holds the real result, also after `ls` for a missing file.
 - **Terminal and scripts:** Ctrl+D ends the input of every program, for example of `cat > note.txt`. When `lxe apt` or `apkg` asks whether to go on, it means no. A program whose output goes to a file can still ask for input. A Windows program starts by its path alone, such as `./tool.exe`.
 - **anyOS Studio, debugger:** if a program crashes while it is being debugged, Studio says why in words.
-- **More Mac apps start:** Thunderbird, Krita, Shotcut and Prism Launcher now start and can be used. VLC no longer fails at its first start.
+- **More Mac apps start:** Thunderbird, Krita and Prism Launcher. VLC no longer fails at its first start.
 - **Mac apps and your files:** Mac apps are offered for the documents they can open, such as DaVinci projects. If the app already runs, the document opens there. An app that lies unpacked in a folder can be installed with a double click.
 - **Mac apps for Apple processors:** apps that ask which parts of their memory are loaded no longer damage their own data. Apps made of several processes no longer wait forever after they sent very many messages at once.
 - **Mac apps:** a request that the desktop cannot fulfil no longer closes the app, and a question beside an open file dialog can be answered.
@@ -105,7 +105,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Mac apps:** a file that an app wants to show opens its folder in the Finder. If an app asks to open a program, the Finder asks you first.
 - **Mac apps with a protected part, such as browsers:** that part can reach the internet if the app allows it, but neither this computer's own services nor its network settings.
 - **More Mac apps:** Shotcut, LosslessCut, MarkText, Joplin, VSCodium and draw.io work in anyOS: videos were cut and exported, texts, notes and diagrams written and saved. The App Store has them. VSCodium needs 8 GB of memory. draw.io can take several seconds to quit.
-- **Mac apps:** Krita and Prism Launcher start. VLC no longer fails at its first start.
 - **Mac apps:** lists and menus of apps built with Qt react to the mouse, and their windows with 3D or video show a picture. Warnings have their text and buttons.
 
 ## 0.5.6915 (2026-12-27)
