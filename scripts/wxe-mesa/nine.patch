@@ -176,10 +176,21 @@ index 67febdd..3a1b2dc 100644
  
  #include "util/list.h"
 diff --git a/src/gallium/frontends/nine/nine_shader.c b/src/gallium/frontends/nine/nine_shader.c
-index 4694c18..8957eae 100644
 --- a/src/gallium/frontends/nine/nine_shader.c
 +++ b/src/gallium/frontends/nine/nine_shader.c
-@@ -3880,6 +3880,16 @@ static void parse_shader(struct shader_translator *tx)
+@@ -3706,7 +3706,10 @@
+      * (Some drivers like nv50 are buggy and rely on that.)
+      */
+     if (IS_VS) {
+-        tx->regs.oPos_out = ureg_DECL_output(tx->ureg, TGSI_SEMANTIC_POSITION, 0);
++        /* Games draw the same triangles again with another shader and an equal
++         * depth. The same position has to come out each time. */
++        tx->regs.oPos_out = ureg_DECL_output_layout(tx->ureg, TGSI_SEMANTIC_POSITION, 0, 0, 0,
++                                                    TGSI_WRITEMASK_XYZW, 0, 1, true);
+     } else {
+         ureg_property(tx->ureg, TGSI_PROPERTY_FS_COORD_ORIGIN, TGSI_FS_COORD_ORIGIN_UPPER_LEFT);
+         if (!tx->shift_wpos)
+@@ -3880,6 +3883,16 @@
          ureg_MOV(tx->ureg, oCol0, ureg_src(tmp_oCol0));
      }
  
@@ -196,7 +207,7 @@ index 4694c18..8957eae 100644
      if (IS_VS && tx->version.major < 3 && ureg_dst_is_undef(tx->regs.oFog) && info->fog_enable) {
          tx->regs.oFog = ureg_DECL_output(tx->ureg, TGSI_SEMANTIC_GENERIC, 16);
          ureg_MOV(tx->ureg, ureg_writemask(tx->regs.oFog, TGSI_WRITEMASK_X), ureg_imm1f(tx->ureg, 0.0f));
-@@ -3970,6 +3980,10 @@ nine_pipe_nir_shader_state_from_tgsi(struct pipe_shader_state *state, const stru
+@@ -3970,6 +3983,10 @@
                                       struct pipe_screen *screen)
  {
      struct nir_shader *nir = tgsi_to_nir(tgsi_tokens, screen, screen->get_disk_shader_cache != NULL);
@@ -737,3 +748,35 @@ index 8b3c37d..aae23d9 100644
     if (!query->ready) {
        struct virgl_screen *vs = virgl_screen(ctx->screen);
        struct virgl_context *vctx = virgl_context(ctx);
+diff --git a/src/gallium/frontends/nine/nine_ff.c b/src/gallium/frontends/nine/nine_ff.c
+--- a/src/gallium/frontends/nine/nine_ff.c
++++ b/src/gallium/frontends/nine/nine_ff.c
+@@ -422,7 +422,8 @@
+ 
+     /* Declare outputs:
+      */
+-    oPos = ureg_DECL_output(ureg, TGSI_SEMANTIC_POSITION, 0); /* HPOS */
++    oPos = ureg_DECL_output_layout(ureg, TGSI_SEMANTIC_POSITION, 0, 0, 0,
++                                   TGSI_WRITEMASK_XYZW, 0, 1, true); /* HPOS */
+     oCol[0] = ureg_saturate(ureg_DECL_output(ureg, TGSI_SEMANTIC_COLOR, 0));
+     oCol[1] = ureg_saturate(ureg_DECL_output(ureg, TGSI_SEMANTIC_COLOR, 1));
+     if (key->fog || key->passthrough & (1 << NINE_DECLUSAGE_FOG)) {
+diff --git a/src/gallium/auxiliary/nir/tgsi_to_nir.c b/src/gallium/auxiliary/nir/tgsi_to_nir.c
+--- a/src/gallium/auxiliary/nir/tgsi_to_nir.c
++++ b/src/gallium/auxiliary/nir/tgsi_to_nir.c
+@@ -361,6 +361,7 @@
+             var->data.mode = nir_var_shader_out;
+             var->name = ralloc_asprintf(var, "out_%d", idx);
+             var->data.index = 0;
++            var->data.invariant = decl->Declaration.Invariant;
+             var->data.interpolation =
+                ttn_translate_interp_mode(decl->Interp.Interpolate);
+             var->data.patch = semantic_name == TGSI_SEMANTIC_TESSINNER ||
+@@ -2531,6 +2532,7 @@
+    NIR_PASS_V(nir, nir_lower_global_vars_to_local);
+    NIR_PASS_V(nir, nir_split_var_copies);
+    NIR_PASS_V(nir, nir_lower_var_copies);
++   NIR_PASS_V(nir, nir_propagate_invariant, false);
+    NIR_PASS_V(nir, nir_lower_system_values);
+    NIR_PASS_V(nir, nir_lower_compute_system_values, NULL);
+ 
