@@ -36,6 +36,7 @@ pub type PathBuffer = [u8; PATH_MAX + 1];
 /// Stands for a path that is too long. The folder cannot exist, so every call
 /// fails. A shortened path would name another file.
 const NO_PATH: &[u8] = b"/\x01path too long/file";
+const NO_FOLDER: &[u8] = b"/\x01no folder/";
 
 /// Resolve a path into a null-terminated absolute path in `buf`.
 /// Handles ".", "./relative", and bare relative paths by prepending CWD.
@@ -46,7 +47,9 @@ pub fn prepare_path(path: &str, buf: &mut PathBuffer) -> usize {
         (b"", path)
     } else {
         let len = syscall2(SYS_GETCWD, cwd.as_mut_ptr() as u64, cwd.len() as u64) as i32;
-        let folder: &[u8] = if len > 0 { &cwd[..(len as usize).min(PATH_MAX)] } else { b"/" };
+        // Without its folder the name could mean a file in another one. A
+        // full buffer may hold only the beginning.
+        let folder: &[u8] = if len > 0 && (len as usize) < PATH_MAX { &cwd[..len as usize] } else { NO_FOLDER };
         (folder, if path == "." { "" } else { path.strip_prefix("./").unwrap_or(path) })
     };
     let between = !folder.is_empty() && !folder.ends_with(b"/") && path != ".";
