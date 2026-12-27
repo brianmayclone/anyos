@@ -14,6 +14,9 @@
 @end
 
 @implementation NSWindow (NSTabGroups)
+// Windows with tabs do not exist here, so every window stays one of its own.
+- (void)addTabbedWindow:(NSWindow *)w ordered:(NSWindowOrderingMode)o { [w orderWindow:o relativeTo:[self windowNumber]]; }
+- (void)mergeAllWindows:(id)s { } - (void)moveTabToNewWindow:(id)s { }
 - (NSWindowTabGroup *)tabGroup {
   NSWindowTabGroup *g = objc_getAssociatedObject(self, @selector(tabGroup)); if (g) return g;
   g = [[[NSWindowTabGroup alloc] _initWithWindow:self] autorelease]; objc_setAssociatedObject(self, @selector(tabGroup), g, OBJC_ASSOCIATION_RETAIN); return g;

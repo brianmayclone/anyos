@@ -180,8 +180,16 @@ static void controllers(void) {
     [w orderOut:nil]; CHECK([a.story isEqual:@"aAdD"]);
 }
 
+@interface Strip : NSView { @public int resets; } @end
+@implementation Strip
+- (void)resetCursorRects { resets++; }
+@end
+
 int main(void) { @autoreleasepool {
     [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); ordering(); groups(); offers(); controllers();
+    Strip *asked = [[Strip alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+    [w.contentView addSubview:asked]; [w resetCursorRects]; CHECK(asked->resets == 1);
+    const CGFloat top = NSMaxY([[NSScreen mainScreen] visibleFrame]); CHECK(NSMaxY([w constrainFrameRect:NSMakeRect(5, top, 90, 90) toScreen:[NSScreen mainScreen]]) == top);
     // This program is not linked with Metal.
     CHECK(getenv("MXE_METAL") || !strcmp(getenv("QT_QUICK_BACKEND") ?: "", "software"));
     printf("arrange: %d checks, %d failures\n", checks, failures);

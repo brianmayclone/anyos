@@ -73,6 +73,12 @@ NSInteger NSBitsPerPixelFromDepth(int d) { return 24; } NSInteger NSBitsPerSampl
 - (void)translateRectsNeedingDisplayInRect:(NSRect)r by:(NSSize)d { [self setNeedsDisplayInRect:NSOffsetRect(r, d.width, d.height)]; }
 @end
 @implementation NSWindow (MXEToolkits)
+// The title bar stays reachable, everything else is the choice of the program.
+- (NSRect)constrainFrameRect:(NSRect)r toScreen:(NSScreen *)s {
+  if (!s || !([self styleMask] & NSWindowStyleMaskTitled)) return r;
+  const CGFloat top = NSMaxY([s visibleFrame]); if (NSMaxY(r) > top) r.origin.y = top - r.size.height;
+  return r;
+}
 - (void)disableCursorRects { } - (void)enableCursorRects { } - (BOOL)areCursorRectsEnabled { return YES; }
 // The desktop changes the size of windows and knows no fixed proportions.
 - (NSSize)contentAspectRatio { return NSZeroSize; } - (void)setContentAspectRatio:(NSSize)s { } - (NSSize)aspectRatio { return NSZeroSize; } - (void)setAspectRatio:(NSSize)s { }

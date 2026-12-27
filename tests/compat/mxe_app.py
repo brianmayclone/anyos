@@ -95,7 +95,7 @@ with boot(args, disk, fresh=True, qmp=q, cpus=args.cpus, online=args.online, sta
         guest.open_terminal()
         if args.root_arm64:
             guest.enter("export MXE_ARCH=arm64")
-        guest.enter(args.run or f"mxe run /Applications/{app.name}/Contents/MacOS/{app.stem}")
+        guest.enter(args.run or f'mxe run "/Applications/{app.name}/Contents/MacOS/{app.stem}"')
     with pointer(guest, q) as mouse:
         for line in steps(args.steps):
             step = shlex.split(line, comments=True)

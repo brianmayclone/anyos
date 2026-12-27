@@ -34,6 +34,11 @@ CURSOR(arrowCursor) CURSOR(IBeamCursor) CURSOR(pointingHandCursor) CURSOR(closed
 - (void)push { if (!pushed) pushed = [[NSMutableArray alloc] init]; [pushed addObject:[NSCursor currentCursor]]; [self set]; } + (void)pop { NSCursor *c = [pushed lastObject]; if (c) { [c set]; [pushed removeLastObject]; } } - (void)pop { [NSCursor pop]; }
 + (void)hide {} + (void)unhide {} + (void)setHiddenUntilMouseMoves:(BOOL)y {}
 @end
+static void rects(NSView *v, SEL what) { [v performSelector:what]; for (NSView *s in [[[v subviews] copy] autorelease]) rects(s, what); }
+@implementation NSWindow (NSCursorRects)
+- (void)discardCursorRects { if ([self contentView]) rects([self contentView], _cmd); }
+- (void)resetCursorRects { [self discardCursorRects]; if ([self contentView]) rects([self contentView], _cmd); }
+@end
 @implementation NSView (NSCursorRects)
 - (void)addCursorRect:(NSRect)r cursor:(NSCursor *)c {} - (void)removeCursorRect:(NSRect)r cursor:(NSCursor *)c {} - (void)discardCursorRects {} - (void)resetCursorRects {}
 @end

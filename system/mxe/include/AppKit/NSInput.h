@@ -38,6 +38,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)unhide;
 + (void)setHiddenUntilMouseMoves:(BOOL)y;
 @end
+@interface NSWindow (NSCursorRects)
+- (void)discardCursorRects;
+- (void)resetCursorRects;
+@end
 @interface NSView (NSCursorRects)
 - (void)addCursorRect:(NSRect)r cursor:(NSCursor *)c;
 - (void)removeCursorRect:(NSRect)r cursor:(NSCursor *)c;
@@ -117,6 +121,7 @@ APPKIT_EXTERN NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPi
 + (void)removeMonitor:(id)m;
 @end
 @interface NSWindow (NSMoreOfWindows)
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(nullable NSScreen *)screen;
 @property (nullable, strong) NSColorSpace *colorSpace;
 @property (copy) NSString *representedFilename;
 @property (nullable, copy) NSURL *representedURL;
