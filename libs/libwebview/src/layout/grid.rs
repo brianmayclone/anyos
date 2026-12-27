@@ -487,7 +487,8 @@ impl<'a> Item<'a> {
         };
         let (_, right, _, left) = self.margins(basis);
         let mut width = width;
-        if kind == Contribution::Minimum {
+        let scrolls = || self.own().is_some_and(|style| !matches!(style.overflow_x, OverflowVal::Visible));
+        if kind == Contribution::Minimum || kind == Contribution::Shown && scrolls() {
             // Sections 6.6 and 12.5: the content only counts for an automatic
             // minimum width, and never for a scroll container. A percentage
             // of the track that is being sized counts as nothing.

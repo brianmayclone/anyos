@@ -520,6 +520,25 @@ fn fine(pixels: i32) -> i32 {
 
 /// The width the box itself would like, also for a positioned box that adds
 /// nothing to its parent.
+/// What an item adds to the width of its row: its content, limited by the
+/// basis where the item may not shrink or grow (CSS Flexbox, section 9.9).
+pub(super) fn with_basis(style: &ComputedStyle, content: i32) -> i32 {
+    let Some(basis) = style.flex_basis.filter(|_| style.flex_basis_pct.is_none() && style.mixed.flex_basis_calc.is_none()) else {
+        return content;
+    };
+    let edges = super::inline_edges(style);
+    let basis = if style.box_sizing == BoxSizing::BorderBox { basis.max(edges) } else { basis.saturating_add(edges) };
+    let mut width = content;
+    if style.flex_shrink == 0 {
+        width = width.max(basis);
+    }
+    // Other items are at least as wide as their content.
+    if style.flex_grow == 0 && (!style.min_width_auto || !matches!(style.overflow_x, crate::style::OverflowVal::Visible)) {
+        width = width.min(basis);
+    }
+    limit_content_width(style, width, edges)
+}
+
 pub(super) fn max_content_width(
     dom: &Dom,
     styles: &[ComputedStyle],
@@ -769,7 +788,7 @@ fn content_width_fine(
             }
             // Even a zero-width item contributes its margins and creates a
             // gap. Omitting these shrinks neighboring buttons in nested rows.
-            let cw = measure_max_content(dom, styles, pseudo, cid, images, viewport_w);
+            let cw = with_basis(cst, measure_max_content(dom, styles, pseudo, cid, images, viewport_w));
             if count > 0 {
                 total += gap;
             }

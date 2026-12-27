@@ -20,6 +20,10 @@ pub(super) enum Space {
 pub(super) enum Contribution {
     /// The size below which the item may not shrink.
     Minimum,
+    /// The narrowest content, or nothing for a scroll container. This is what
+    /// other browsers use for automatic tracks of a grid as narrow as its
+    /// content; otherwise a row that scrolls would widen the whole page.
+    Shown,
     MinContent,
     MaxContent,
 }
@@ -206,9 +210,12 @@ impl Sizing<'_> {
         self.raise_bases(group, |t| concerns(t) && !t.fixed_min(), &mut |item| measure(item, Contribution::Minimum));
         self.raise_bases(
             group,
-            |t| concerns(t) && (matches!(t.min, MinContent | MaxContent) || matches!(t.min, Auto) && space == Space::MinContent),
+            |t| concerns(t) && matches!(t.min, MinContent | MaxContent),
             &mut |item| measure(item, Contribution::MinContent),
         );
+        if space == Space::MinContent {
+            self.raise_bases(group, |t| concerns(t) && matches!(t.min, Auto), &mut |item| measure(item, Contribution::Shown));
+        }
         self.raise_bases(
             group,
             |t| concerns(t) && (matches!(t.min, MaxContent) || matches!(t.min, Auto) && space == Space::MaxContent && !t.fixed_max()),

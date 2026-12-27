@@ -3931,7 +3931,10 @@ fn min_content_width(
         {
             continue;
         }
-        let cw = measure_min_content(dom, styles, pseudo, cid, images, viewport_w);
+        let mut cw = measure_min_content(dom, styles, pseudo, cid, images, viewport_w);
+        if row {
+            cw = flex::with_basis(child, cw);
+        }
         // A capped child cannot force a fit-content parent to the width of
         // its overflowing descendants. Percentage caps need a definite basis.
         let edges = if child.box_sizing == BoxSizing::BorderBox { 0 } else { inline_edges(child) };

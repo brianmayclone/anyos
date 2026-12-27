@@ -3703,3 +3703,13 @@ fn gaps_may_be_shares_of_the_container() {
     assert_eq!(["a", "b", "c", "d"].map(|id| rect(&view, id).0), [35, 27, 29, 70]);
     assert_eq!(rect(&view, "e").1 - rect(&view, "v").1, 20);
 }
+
+#[test]
+fn a_scrolling_row_of_fixed_cards_does_not_widen_its_grid() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js("<body style='margin:0'><div style='display:grid;width:500px'><section id=s style='width:100%;max-width:800px'>\
+        <div style='display:grid'><div id=r style='display:flex;overflow-x:scroll'>\
+        <i style='flex:0 0 300px'></i><i style='flex:0 0 300px'></i><i style='flex:0 0 300px'></i></div></div></section></div>\
+        <div id=m style='display:flex;width:max-content'><i style='flex:0 0 300px'></i><i style='flex:0 1 300px'></i></div>");
+    assert_eq!(["s", "r", "m"].map(|id| rect(&view, id).2), [500, 500, 300]);
+}
