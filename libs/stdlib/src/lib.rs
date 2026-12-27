@@ -244,8 +244,22 @@ macro_rules! entry {
     ($main:path) => {
         extern crate alloc;
 
-        #[no_mangle]
-        pub extern "C" fn _start() -> ! {
+        // The kernel and `anyelf` recognize a program by these first bytes, so
+        // they do not depend on what the compiler makes of a small `main`.
+        #[cfg(target_arch = "x86_64")]
+        core::arch::global_asm!(
+            ".pushsection .text._start,\"ax\",@progbits",
+            ".globl _start",
+            "_start:",
+            "push rax",
+            "call {start}",
+            "ud2",
+            ".popsection",
+            start = sym __anyos_start,
+        );
+
+        #[cfg_attr(not(target_arch = "x86_64"), export_name = "_start")]
+        extern "C" fn __anyos_start() -> ! {
             $crate::heap::init();
             let code = $crate::MainReturn::to_exit_code($main());
             $crate::process::exit(code);
