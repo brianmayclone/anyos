@@ -3864,3 +3864,15 @@ fn a_sticky_box_can_be_moved_by_a_transform() {
     view.execute_js(&[String::from("document.title = getComputedStyle(document.getElementById('b')).color")]);
     assert_eq!(view.get_title().as_deref(), Some("rgb(17, 17, 17)"));
 }
+
+/// Font Awesome gives its icons `height="1em"` and sets the font by a class.
+#[test]
+fn drawings_sized_in_em_follow_their_own_font() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_html(r#"<!DOCTYPE html><style>body{font-size:14px}.x3{font-size:3em}.h{height:9px}</style>
+        <svg class=x3 height="1em" viewBox="0 0 5 10"></svg><svg class=x3 height="2em" width="1em" viewBox="0 0 5 10"></svg>
+        <svg style="font-size:20px" height="1em" viewBox="0 0 5 10"></svg><svg class="x3 h" height="1em" viewBox="0 0 5 10"></svg>
+        <svg class=x3 height="30" viewBox="0 0 5 10"></svg><svg height="1em" viewBox="0 0 5 10"></svg>"#);
+    page.eval_js_for_devtools("[...document.querySelectorAll('svg')].map(e => { const r = e.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height) }).join(' ')");
+    assert_eq!(page.js_console().last().unwrap(), "< 21x42 42x84 10x20 5x9 15x30 7x14");
+}

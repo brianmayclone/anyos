@@ -1109,7 +1109,14 @@ fn apply_author_rules(
                 is_basis(&decl.property) || in_lines(decl) || matches!(decl.property, Property::CustomProperty(_))
             }));
     let inline = if mixed { inline } else { &[] };
-    if matches.is_empty() || mixed || !selector_state.scopes.is_empty() {
+    // The size in the markup of a drawing can follow the font of the rules.
+    let sized_by_font = *tag == Tag::Svg && ["width", "height"].iter().any(|name| {
+        dom.attr(node_id, name).is_some_and(|text| {
+            let text = text.trim_end();
+            text.ends_with(|end: char| end.is_ascii_alphabetic()) && !text.ends_with("px")
+        })
+    });
+    if matches.is_empty() || mixed || sized_by_font || !selector_state.scopes.is_empty() {
         shared = None;
     }
     let lines = phases & LINES != 0 || inline.iter().any(in_lines);
@@ -1187,6 +1194,9 @@ fn apply_author_rules(
     ] {
         if phase == NORMAL {
             fit_monospace_size(style, parent_style, &mut set_flags);
+            if sized_by_font {
+                apply_drawing_size(style, dom, node_id, parent_fs, root_fs);
+            }
             if lines {
                 super::lengths::set_font_basis(super::lengths::FontBasis {
                     line: parent_style.map_or(0, |parent| parent.line_height),
