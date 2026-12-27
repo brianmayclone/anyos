@@ -74,7 +74,7 @@ impl FirmwareGpu {
 
     fn from_firmware(
         fb: &FramebufferInfo,
-        pci: &PciDevice,
+        pci: Option<&PciDevice>,
         name: &'static str,
         driver_type: &'static str,
     ) -> Option<Self> {
@@ -93,15 +93,15 @@ impl FirmwareGpu {
         {
             return None;
         }
-        let adapter = Adapter {
+        let adapter = pci.map_or(Adapter { pci_id: 0, location: 0 }, |pci| Adapter {
             pci_id: pci.vendor_id as u32 | ((pci.device_id as u32) << 16),
             location: u32::from_le_bytes([pci.bus, pci.device, pci.function, pci.revision_id]),
-        };
+        });
         Some(Self {
             name,
             driver_type,
             #[cfg(target_arch = "x86_64")]
-            ports: super::intel_port::Ports::map(pci, fb.gop_owner),
+            ports: pci.and_then(|pci| super::intel_port::Ports::map(pci, fb.gop_owner)),
             queue: Queue::new(adapter),
             blitter: None,
             pointer: None,
@@ -319,6 +319,16 @@ fn owner() -> u64 {
     crate::memory::virtual_mem::current_cr3() & !0xfff
 }
 
+/// The picture of a start where nobody knows which card shows it. It keeps its
+/// one size, and no card is touched.
+pub(crate) fn register_unowned(fb: &FramebufferInfo) -> bool {
+    let Some(gpu) = FirmwareGpu::from_firmware(fb, None, "Firmware framebuffer", "firmware") else {
+        return false;
+    };
+    super::register(Box::new(gpu), None);
+    true
+}
+
 pub(super) fn register(
     pci: &PciDevice,
     name: &'static str,
@@ -356,7 +366,7 @@ pub(super) fn register_2d(
             return false;
         }
     }
-    let Some(mut gpu) = FirmwareGpu::from_firmware(fb, pci, name, driver_type) else {
+    let Some(mut gpu) = FirmwareGpu::from_firmware(fb, Some(pci), name, driver_type) else {
         crate::serial_println!("{}: no usable 32-bit firmware framebuffer", vendor);
         return false;
     };

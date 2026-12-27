@@ -8,6 +8,8 @@
 
 use crate::boot_info::BootInfo;
 
+mod owner;
+
 /// Framebuffer information from VESA VBE mode
 pub struct FramebufferInfo {
     pub gop_owner: Option<(u8, u8, u8)>,
@@ -67,6 +69,20 @@ pub fn init(boot_info: &BootInfo) {
         addr,
         pitch
     );
+}
+
+/// Some firmware does not tell which card shows the picture. With a second
+/// card in the computer no driver would take it then. Needs the list of devices.
+pub fn find_owner(devices: &[super::pci::PciDevice]) {
+    let Some(fb) = info().filter(|fb| fb.gop_owner.is_none()) else { return };
+    let cards = devices.iter().map(|d| ((d.bus, d.device, d.function), d.bars, d.class_code == 3));
+    let Some(owner) = owner::holder(fb.addr, cards) else { return };
+    crate::serial_println!("The picture lies in the memory of {:02x}:{:02x}.{}", owner.0, owner.1, owner.2);
+    unsafe {
+        if let Some(info) = (*core::ptr::addr_of_mut!(FB_INFO)).as_mut() {
+            info.gop_owner = Some(owner);
+        }
+    }
 }
 
 /// Take the picture of the emulated card at 00:02.0, which has no UEFI driver.

@@ -131,6 +131,7 @@ pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::
     crate::drivers::rsod::stage(&"PCI enumeration");
     drivers::pci::scan_all();
     drivers::pci::print_devices();
+    drivers::framebuffer::find_owner(&drivers::pci::devices());
     #[cfg(not(test))]
     crate::drivers::rsod::stage(&"Firmware graphics handoff");
     drivers::gpu::video::handoff::early(boot_info, acpi);

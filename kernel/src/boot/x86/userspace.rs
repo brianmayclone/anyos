@@ -19,12 +19,16 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
 
     crate::drivers::rsod::stage(&"Display mode");
     if !drivers::gpu::is_available() {
-        drivers::gpu::bochs_vga::init(
-            framebuffer.addr,
-            framebuffer.width,
-            framebuffer.height,
-            framebuffer.pitch,
-        );
+        if drivers::gpu::bochs_vga::present() {
+            drivers::gpu::bochs_vga::init_and_register(
+                framebuffer.addr,
+                framebuffer.width,
+                framebuffer.height,
+                framebuffer.pitch,
+            );
+        } else if !drivers::gpu::firmware::register_unowned(framebuffer) {
+            serial_println!("GPU: the firmware's picture cannot be used");
+        }
     }
 
     log_gpu_driver();

@@ -12,6 +12,7 @@ const VBE_DISPI_IOPORT_INDEX: u16 = 0x01CE;
 const VBE_DISPI_IOPORT_DATA: u16 = 0x01CF;
 
 // DISPI register indices
+const VBE_DISPI_INDEX_ID: u16 = 0x00;
 const VBE_DISPI_INDEX_XRES: u16 = 0x01;
 const VBE_DISPI_INDEX_YRES: u16 = 0x02;
 const VBE_DISPI_INDEX_BPP: u16 = 0x03;
@@ -38,6 +39,12 @@ fn dispi_read(index: u16) -> u16 {
         crate::arch::x86::port::outw(VBE_DISPI_IOPORT_INDEX, index);
         crate::arch::x86::port::inw(VBE_DISPI_IOPORT_DATA)
     }
+}
+
+/// Whether the interface is there. On most real computers nothing answers at
+/// its ports, and every register reads as ones.
+pub fn present() -> bool {
+    dispi_read(VBE_DISPI_INDEX_ID) & 0xFFF0 == 0xB0C0
 }
 
 /// Bochs VGA GPU driver state, tracking framebuffer address and double-buffer page.
@@ -227,11 +234,6 @@ pub fn init_and_register(fb_phys: u64, width: u32, height: u32, pitch: u32) -> b
     let gpu = BochsVgaGpu::new(fb_phys, width, height, pitch);
     super::register(Box::new(gpu), super::adapters::display_owner());
     true
-}
-
-/// Legacy init function — calls init_and_register.
-pub fn init(fb_phys: u64, width: u32, height: u32, pitch: u32) {
-    init_and_register(fb_phys, width, height, pitch);
 }
 
 /// Check if double-buffering is active (legacy API).
