@@ -205,6 +205,7 @@ fn simulate(s: &mut crate::state::GameState) {
         if let Some(client) = s.session.guest() {
             client.send(crate::net::protocol::ToServer::Rescue);
         }
+        s.sim.life.spare(crate::net::server::HOST);
         s.vitals.rescue();
         s.rescue_notice = 180;
         s.mining_active = false;

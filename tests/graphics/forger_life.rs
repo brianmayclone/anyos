@@ -536,3 +536,110 @@ fn the_trail_of_the_wolves_stays_on_dry_land() {
     assert!(far.len() > 6 && far.iter().all(|f| *f > 150));
     assert_eq!([heading([0, 0], [0, -9]), heading([0, 0], [9, 0]), heading([0, 0], [-9, 9])], ["to the north", "to the east", "to the southwest"]);
 }
+
+/// A closed hut of planks with an open door to the south, and a dark one.
+fn hut(w: &mut World, light: bool) {
+    for ([x, y, z], id) in mind::plan() {
+        if light || id != block::TORCH {
+            w.set_block(x - 2, 151 + y, z - 2, id);
+        }
+    }
+    let open = (0..u16::MAX).find(|&id| block::set(id).is_some_and(|s| s.item == block::DOOR && s.open && !s.second)).unwrap();
+    w.set_block(0, 151, 2, open);
+}
+
+/// Four walkers for a minute of night: strikes, how close the closest came,
+/// and how many are left.
+fn besieged(prepare: impl Fn(&mut World), who: Person) -> (usize, f32, usize) {
+    let mut w = field();
+    prepare(&mut w);
+    let mut life = Life::new(5);
+    for (x, z) in [(14.5, 0.5), (0.5, 14.5), (-13.5, 3.5), (2.5, -13.5)] {
+        life.add(Species::Husk, [x, 151.0, z]);
+    }
+    let (mut strikes, mut close) = (0, f32::MAX);
+    for _ in 0..(60.0 / DT) as usize {
+        strikes += life.step(&w, &[who], true, DT).iter().filter(|d| matches!(d, Deed::Strike { .. })).count();
+        life.creatures.retain(|c| c.id <= 4);
+        close = life.creatures.iter().map(|c| math::length(math::sub(c.pos, who.pos))).fold(close, f32::min);
+    }
+    (strikes, close, of(&life, Species::Husk))
+}
+
+#[test]
+fn night_walkers_stay_out_of_the_light_and_of_houses() {
+    let who = person(0.5, 0.5);
+    let open = besieged(|_| {}, who);
+    let torch = besieged(|w| { w.set_block(1, 151, 1, block::TORCH); }, who);
+    let held = besieged(|_| {}, Person { hand: block::TORCH, ..who });
+    let dark_hut = besieged(|w| hut(w, false), who);
+    let wall = besieged(|w| hut(w, false), person(-0.5, 0.5));
+    println!("strikes, closest, left: open {open:?}, torch {torch:?}, held {held:?}, dark hut {dark_hut:?}, by the wall {wall:?}");
+    assert!(open.0 > 0);
+    for safe in [torch, held, dark_hut, wall] {
+        assert_eq!(safe.0, 0, "{safe:?}");
+    }
+    assert!(torch.1 > 5.0 && held.1 > 4.5);
+}
+
+#[test]
+fn they_go_away_from_who_is_safe_and_from_who_was_struck_down() {
+    let distance = |life: &Life, who: &Person| life.creatures.iter().filter(|c| c.species == Species::Husk).map(|c| math::length(math::sub(c.pos, who.pos))).fold(f32::MAX, f32::min);
+    let mut w = field();
+    let who = person(0.5, 0.5);
+    let mut life = Life::new(5);
+    let id = life.add(Species::Husk, [3.5, 151.0, 0.5]).id;
+    let struck = (0..(5.0 / DT) as usize).any(|_| life.step(&w, &[who], true, DT).iter().any(|d| matches!(d, Deed::Strike { .. })));
+    assert!(struck);
+    life.spare(who.id);
+    for _ in 0..(12.0 / DT) as usize {
+        assert!(!life.step(&w, &[who], true, DT).iter().any(|d| matches!(d, Deed::Strike { .. })), "struck again at once");
+        life.creatures.retain(|c| c.id == id);
+    }
+    let spared = distance(&life, &who);
+    // Beside a torch: they come, wait, and are off.
+    w.set_block(1, 151, 1, block::TORCH);
+    let mut life = Life::new(5);
+    let id = life.add(Species::Husk, [12.5, 151.0, 0.5]).id;
+    let mut waits = f32::MAX;
+    for i in 0..(35.0 / DT) as usize {
+        life.step(&w, &[who], true, DT);
+        life.creatures.retain(|c| c.id == id);
+        if i as f32 * DT < 8.0 { waits = waits.min(distance(&life, &who)) }
+    }
+    println!("spared {spared:.1}, waited at {waits:.1}, then {:.1}", distance(&life, &who));
+    assert!(spared > 14.0 && waits < 12.6 && distance(&life, &who) > 18.0);
+}
+
+#[test]
+fn light_turns_night_walkers_to_dust() {
+    let mut w = field();
+    let mut life = Life::new(5);
+    life.add(Species::Husk, [3.5, 151.0, 0.5]);
+    // A ring of walls keeps it in the light.
+    for i in -1..=1 {
+        for h in 0..3 {
+            [(3 + i, -1), (3 + i, 1), (2, i), (4, i)].into_iter().for_each(|(x, z)| w.set_block(x, 151 + h, z, block::STONE));
+        }
+    }
+    w.set_block(0, 151, 0, block::TORCH);
+    let who = Person { mortal: false, ..person(0.5, 20.5) };
+    let deeds = run(&mut w, &mut life, who, true, 8.0);
+    assert!(deeds.iter().any(|d| matches!(d, Deed::Gone { species: Species::Husk, .. })));
+}
+
+#[test]
+fn the_first_nights_are_quiet() {
+    let w = field();
+    let mut life = Life::new(9);
+    let mut most = [0; 9];
+    for night in &mut most {
+        for i in 0..(150.0 / DT) as usize {
+            life.step(&w, &[person(0.5, 0.5)], i as f32 * DT < 140.0, DT);
+            *night = of(&life, Species::Husk).max(*night);
+        }
+    }
+    println!("at once {most:?}, {} nights", life.lore.nights);
+    assert!(most[0] <= 1 && most[1] <= 2 && most[8] > 3 && life.lore.nights == 9);
+    assert!(life::dread::blow(0) < life::dread::blow(9));
+}

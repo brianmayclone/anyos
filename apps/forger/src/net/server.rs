@@ -458,6 +458,7 @@ impl Server {
                 sim.life.call_helper(id, pos);
             }
             ToServer::Rescue => {
+                sim.life.spare(guest.id);
                 guest.pos = match guest.home.filter(|_| guest.home.is_some_and(|[x, y, z]| {
                     sim.world.ensure_chunks_around(x, z, 2);
                     block::item(sim.world.get_block(x, y, z)) == block::BED

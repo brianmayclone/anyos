@@ -39,6 +39,7 @@ fn lesson(v: &Value) -> Lesson {
 pub fn write(lore: &Lore) -> Value {
     let mut out = Value::new_object();
     out.set("tactics", list(lore.tactics.worth.iter().map(|w| *w as f64)));
+    out.set("nights", (lore.nights as u32).into());
     if let Some(h) = lore.helpers.get(&HOST) {
         let mut item = Value::new_object();
         item.set("now", set_lesson(&h.works.now));
@@ -56,6 +57,7 @@ pub fn read(v: &Value) -> Lore {
     for (to, from) in lore.tactics.worth.iter_mut().zip(numbers(&v["tactics"])) {
         *to = (from as f32).clamp(0.0, 1.0);
     }
+    lore.nights = v["nights"].as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
     let h = &v["helper"];
     if h.as_object().is_none() {
         return lore;

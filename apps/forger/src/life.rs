@@ -25,6 +25,12 @@ mod copy;
 mod collect;
 #[path = "life/prowl.rs"]
 mod prowl;
+#[path = "life/dread.rs"]
+pub mod dread;
+#[path = "life/mercy.rs"]
+mod mercy;
+#[path = "life/sight.rs"]
+pub mod sight;
 #[path = "life/market.rs"]
 pub mod market;
 #[path = "life/village.rs"]
@@ -224,9 +230,12 @@ pub struct Life {
     pub winter: bool,
     /// They have been here this night.
     howled: bool,
+    night: bool,
     /// Prints that lead somewhere: place and direction.
     pub trail: Vec<(V3, V3)>,
     steps: wild::Steps,
+    /// Who is left alone for a while.
+    mercy: mercy::Mercy,
     next: u32,
     until_spawn: f32,
 }
@@ -238,7 +247,7 @@ const PLAYER: u32 = u32::MAX;
 
 impl Life {
     pub fn new(seed: u32) -> Self {
-        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), lore: Default::default(), litter: Vec::new(), air: Default::default(), spring: false, winter: false, howled: false, trail: Vec::new(), steps: Default::default(), next: 1, until_spawn: 1.0 }
+        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), lore: Default::default(), litter: Vec::new(), air: Default::default(), spring: false, winter: false, howled: false, night: false, trail: Vec::new(), steps: Default::default(), mercy: Default::default(), next: 1, until_spawn: 1.0 }
     }
 
     pub fn add(&mut self, species: Species, pos: V3) -> &mut Creature {
@@ -252,7 +261,10 @@ impl Life {
     /// One step of everybody. `dark` is true at night.
     pub fn step(&mut self, world: &World, people: &[Person], dark: bool, dt: f32) -> Vec<Deed> {
         let mut deeds = Vec::new();
+        let people = &self.mercy.step(people, dt)[..];
         self.steps.listen(people, dt);
+        // A night is over.
+        self.lore.nights = self.lore.nights.saturating_add((core::mem::replace(&mut self.night, dark) && !dark) as u16);
         self.until_spawn -= dt;
         if self.until_spawn <= 0.0 {
             self.until_spawn = family::BEAT;
@@ -304,8 +316,8 @@ impl Life {
             }
             let near = people.iter().any(|p| length(sub(p.pos, c.pos)) < FAR);
             let stays = |burnt: bool| c.pos[1] > -8.0 && !burnt && (near || c.farm.kept || c.species == Species::Helper || errand::stays(c));
-            // Day turns the night walkers back to dust.
-            let burnt = c.species == Species::Husk && !dark && c.mind.age > 8.0;
+            // Day and light turn the night walkers back to dust.
+            let burnt = c.species == Species::Husk && (!dark && c.mind.age > 8.0 || c.health <= 0.0);
             if burnt {
                 deeds.push(Deed::Gone { species: c.species, pos: c.pos });
             }
@@ -405,7 +417,7 @@ impl Life {
         }
         let animals = self.creatures.iter().filter(|c| c.is_animal() && !c.farm.kept).count();
         let walkers = self.creatures.iter().filter(|c| c.species == Species::Husk).count();
-        let species = if dark && walkers < WALKERS && people.iter().any(|p| p.mortal) {
+        let species = if dark && walkers < dread::crowd(self.lore.nights) && people.iter().any(|p| p.mortal) {
             Species::Husk
         } else if animals < ANIMALS {
             match self.random.next() % 9 {
@@ -420,7 +432,8 @@ impl Life {
             return;
         };
         let side = normalize([self.random.around(1.0), 0.0, self.random.around(1.0) + 0.001]);
-        let far = 16.0 + self.random.unit() * 26.0;
+        let near = if species == Species::Husk { 24.0 } else { 16.0 };
+        let far = near + self.random.unit() * (42.0 - near);
         let place = add(who.pos, scale(side, far));
         let (x, z) = (floor(place[0]), floor(place[2]));
         let Some(y) = ground(world, x, z) else { return };
@@ -428,7 +441,7 @@ impl Life {
             return;
         }
         // Lights keep the night walkers away.
-        if species == Species::Husk && lit(world, [x, y, z]) {
+        if species == Species::Husk && (lit(world, [x, y, z]) || dread::indoors(world, [x, y, z])) {
             return;
         }
         let genes = family::Genes::random(&mut self.random);

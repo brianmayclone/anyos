@@ -68,13 +68,8 @@ fn spots(c: &Creature, world: &World, who: &Person, far: f32) -> bool {
     if far > WATCHES || dot(normalize([c.ahead[0], 0.0, c.ahead[2]]), normalize([to[0], 0.0, to[2]])) < 0.7 {
         return false;
     }
-    let steps = floor(far * 2.0).max(1);
     let eyes = add(c.pos, [0.0, 1.5, 0.0]);
-    let way = add(to, [0.0, -0.2, 0.0]);
-    (1..steps).all(|i| {
-        let [x, y, z] = cell(add(eyes, scale(way, i as f32 / steps as f32)));
-        !world.is_solid(x, y, z)
-    })
+    super::sight::clear(world, eyes, add(eyes, add(to, [0.0, -0.2, 0.0])))
 }
 
 pub(super) fn run(c: &mut Creature, errand: Errand, world: &World, people: &[Person], deeds: &mut Vec<Deed>, dt: f32) -> Wish {
