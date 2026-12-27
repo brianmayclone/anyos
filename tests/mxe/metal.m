@@ -148,11 +148,22 @@ kernel void shorten(device const float2 *f [[buffer(0)]], device const uint2 *n 
   o.words[7] = uint(int(x) < int(y) ? -1 : int(x) > int(y)); o.words[8] = (x << 24) | ((x << 8) & 0xff0000) | ((x >> 8) & 0xff00) | (x >> 24); o.words[9] = isinf(f[i].y) || isnan(f[i].y); uint p = x * y; o.words[10] = x && p / x != y; ushort xs = ushort(x), ys = ushort(y), ps = ushort(xs * ys); o.words[11] = xs && ps / xs != ys;
   o.small = short(max(min(int(short(x)) + int(short(y)), 32767), -32768)); o.few = ushort(popcount(ushort(x)) * 256 + clz(ushort(x))); o.wide = uint(popcount(ulong(x) << 20 | y));
 }
+volatile constexpr constant uint nothing = 0u;
+volatile constant uint steps[] = {3, 5, 8, 13};
+kernel void careful(device uint *out [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+  uint n = 0; while (true) { if (nothing == 0u) { if (n == i) break; } n++; }
+  out[i] = n + steps[i & 3] * 100 + steps[2] * 10000;
+}
 )";
+static void careful(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:shorts options:nil error:&e] newFunctionWithName:@"careful"] error:&e], out = [d newBufferWithLength:16 options:0]; check(k != nil, "kernel with volatile constants"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+  const uint32_t *o = [out contents]; check(o[0] == 80300 && o[1] == 80501 && o[2] == 80802 && o[3] == 81303, "volatile constants");
+}
 static void shortened(id<Metal> d, id<Metal> queue) {
   typedef struct { float sign; uint32_t words[12]; int16_t small; uint16_t few; uint32_t wide; } Out;
   float f[][2] = {{-0.f, INFINITY}, {3, NAN}, {-7, 1}, {0, -INFINITY}, {1, 0}}; uint32_t n[][2] = {{0, 5}, {0x80000001u, 0x80000001u}, {0x12345678, 31}, {0xffffffff, 1}, {0x7fff, 0x7fff}};
-  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:shorts options:nil error:&e] newFunctionWithName:@"shorten"] error:&e], out = [d newBufferWithLength:sizeof(Out) * 5 options:0]; check(k != nil, "kernel that the compiler shortens"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:shorts options:nil error:&e] newFunctionWithName:@"shorten"] error:&e], out = [d newBufferWithLength:sizeof(Out) * 5 options:0]; check(k != nil, "kernel that the compiler shortens"); careful(d, queue); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
   id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBytes:f length:sizeof f atIndex:0]; [x setBytes:n length:sizeof n atIndex:1]; [x setBuffer:out offset:0 atIndex:2]; [x dispatchThreadgroups:(Extent){5, 1, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
   const Out *o = [out contents]; for (int i = 0; i < 5; i++) {
     uint32_t a = n[i][0], b = n[i][1], turned = 0; for (int j = 0; j < 32; j++) turned |= (a >> j & 1) << (31 - j); int16_t half = (int16_t)a; int sum = half + (int16_t)b; uint16_t low = (uint16_t)a;

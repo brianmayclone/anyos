@@ -122,9 +122,21 @@ static void notes(Module &m) {
     if (!x->use_empty()) x->replaceAllUsesWith(x->getArgOperand(0)); x->eraseFromParent();
   }
 }
+/// The passes that find the kind of memory leave volatile reads alone. Those of a constant are told here.
+static void read_careful(Module &m, GlobalVariable *from, GlobalVariable *to) {
+  const DataLayout &d = m.getDataLayout(); SmallVector<LoadInst *, 8> all;
+  for (Function &f : m) for (Instruction &i : instructions(f)) if (auto *l = dyn_cast<LoadInst>(&i)) if (l->isVolatile() && l->getPointerAddressSpace() == Thread) all.push_back(l);
+  for (LoadInst *l : all) {
+    Value *p = l->getPointerOperand(); unsigned bits = d.getIndexTypeSizeInBits(p->getType()); APInt fixed(bits, 0); MapVector<Value *, APInt> moving; bool known = true;
+    while (auto *g = dyn_cast<GEPOperator>(p)) { if (!(known = g->collectOffset(d, bits, moving, fixed))) break; p = g->getPointerOperand(); }
+    if (!known || p != from) continue;
+    IRBuilder<> b(l); Value *at = b.getInt64(fixed.getZExtValue()); for (auto &x : moving) at = b.CreateAdd(at, b.CreateMul(b.CreateSExtOrTrunc(x.first, b.getInt64Ty()), b.getInt64(x.second.getSExtValue())));
+    l->setOperand(LoadInst::getPointerOperandIndex(), b.CreateGEP(b.getInt8Ty(), to, at));
+  }
+}
 static void constants(Module &m) {
   SmallVector<GlobalVariable *, 16> all; for (GlobalVariable &g : m.globals()) if (g.getAddressSpace() == Thread && g.isConstant() && g.hasInitializer() && !g.use_empty() && g.getSection() != "llvm.metadata") all.push_back(&g);
-  for (GlobalVariable *g : all) { auto *n = new GlobalVariable(m, g->getValueType(), true, GlobalValue::InternalLinkage, g->getInitializer(), "fixed", nullptr, GlobalValue::NotThreadLocal, Constants); n->setAlignment(g->getAlign()); g->replaceAllUsesWith(ConstantExpr::getAddrSpaceCast(n, g->getType())); }
+  for (GlobalVariable *g : all) { auto *n = new GlobalVariable(m, g->getValueType(), true, GlobalValue::InternalLinkage, g->getInitializer(), "fixed", nullptr, GlobalValue::NotThreadLocal, Constants); n->setAlignment(g->getAlign()); read_careful(m, g, n); g->replaceAllUsesWith(ConstantExpr::getAddrSpaceCast(n, g->getType())); }
 }
 /// A pointer read from a buffer leads into a buffer.
 static bool loaded(Function &f) {
